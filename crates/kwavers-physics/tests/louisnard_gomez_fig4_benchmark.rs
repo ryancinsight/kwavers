@@ -18,12 +18,13 @@
 //! `cargo test --release -p kwavers-physics --test louisnard_gomez_fig4_benchmark -- --ignored`
 
 use aequitas::systems::si::quantities::PressureRate;
+use kwavers_physics::acoustics::bubble_dynamics::keller_miksis::{KmHistory, KmRegime};
 use kwavers_physics::acoustics::bubble_dynamics::{
     AdaptiveBubbleConfig, BubbleParameters, BubbleState, GasSpecies, ImplicitBubbleIntegrator,
     InstantaneousPressure, KellerMiksisModel,
 };
 use kwavers_physics::acoustics::mechanics::cavitation::core::louisnard_gomez::{
-    louisnard_gomez_growth_rate, LouisnardGomezParams,
+    louisnard_gomez_growth_rate_with_regime, LouisnardGomezParams,
 };
 
 const P0: f64 = 101_325.0;
@@ -93,7 +94,7 @@ fn fig4_grid_step(
 
 /// Post-discard history window (cycles 5–60, 400 pts/cycle),
 /// matching the prototype's evaluation protocol.
-fn km_history(r0: f64, p_ac: f64) -> (Vec<f64>, Vec<f64>) {
+fn km_history(r0: f64, p_ac: f64) -> (Vec<f64>, Vec<f64>, KmHistory) {
     let n_cycles = 60;
     let discard = 5;
     let pts_per_cycle = 400;
@@ -119,7 +120,11 @@ fn km_history(r0: f64, p_ac: f64) -> (Vec<f64>, Vec<f64>) {
     let window_pts = total_pts - start;
     let radius = grid_r[start..=total_pts].to_vec();
     let time: Vec<f64> = (0..=window_pts).map(|i| i as f64 * grid_dt).collect();
-    (radius, time)
+    (
+        radius,
+        time,
+        state.km_history.expect("accepted KM trajectory"),
+    )
 }
 
 /// Trajectory extremes over cycles 2..=n_cycles (fresh integrator
@@ -156,6 +161,10 @@ fn km_trajectory_extremes(r0: f64, p_ac: f64, n_cycles: usize) -> (f64, f64) {
             max_v = max_v.max(integrator.max_wall_speed_seen());
         }
     }
+    let history = state.km_history.expect("accepted samples");
+    assert_eq!(history.regime, KmRegime::Extrapolated);
+    assert!(history.min_mach.0 < -1.0 && history.max_mach.0 < 1.0);
+    assert!(!history.used_floor && history.first_extrapolation_s.is_some());
     (min_r, max_v)
 }
 
@@ -169,12 +178,12 @@ fn km_trajectory_extremes(r0: f64, p_ac: f64, n_cycles: usize) -> (f64, f64) {
 fn fig4_collapse_cycles_complete() {
     let (min_r, max_v) = km_trajectory_extremes(3e-6, 200_000.0, 2);
     assert!(
-        min_r > 0.00596e-6 && min_r < 0.03725e-6,
-        "collapse spike must be resolved: min radius {min_r} m (LSODA 0.0149 µm, factor 2.5)"
+        (min_r / 14.90993e-9 - 1.0).abs() < 0.005,
+        "collapse spike must be resolved: min radius {min_r} m (LSODA 0.0149 µm, within 0.5%)"
     );
     assert!(
-        max_v > 11_792.0 && max_v < 73_698.0,
-        "collapse spike must be resolved: max |Ṙ| {max_v} m/s (LSODA 29,479 m/s, factor 2.5)"
+        (max_v / 29_478.71 - 1.0).abs() < 0.005,
+        "collapse spike must be resolved: max |Ṙ| {max_v} m/s (LSODA 29,479 m/s, within 0.5%)"
     );
 }
 
@@ -194,8 +203,11 @@ fn fig4_six_anchor_benchmark() {
     ];
     let mut rates = Vec::new();
     for (r0, p_ac, anchor_um_s) in anchors {
-        let (radius, time) = km_history(r0, p_ac);
-        let rate_um_s = louisnard_gomez_growth_rate(&radius, &time, r0, 1.0, &params) * 1e6;
+        let (radius, time, history) = km_history(r0, p_ac);
+        let (rate, regime) =
+            louisnard_gomez_growth_rate_with_regime(&radius, &time, r0, 1.0, &params, &history);
+        assert_eq!(regime, history.regime);
+        let rate_um_s = rate * 1e6;
         rates.push(rate_um_s);
         eprintln!("anchor R0 = {r0} m, p = {p_ac} Pa: {rate_um_s:.1} µm/s (paper ~{anchor_um_s})");
         assert!(
@@ -211,11 +223,44 @@ fn fig4_six_anchor_benchmark() {
         "(5 µm, 5 bar) trajectory: Rmin = {min_r} m, max |Ṙ| = {max_v} m/s (LSODA 0.016 µm, 54,157 m/s, spike-resolved)"
     );
     assert!(
-        min_r > 0.0064e-6 && min_r < 0.040e-6,
-        "min radius {min_r} m must sit at the LSODA spike scale (0.016 µm, factor 2.5)"
+        (min_r / 15.99904e-9 - 1.0).abs() < 0.005,
+        "min radius {min_r} m must sit at the LSODA spike scale (0.016 µm, within 0.5%)"
     );
     assert!(
-        max_v > 21_663.0 && max_v < 135_393.0,
-        "max |Ṙ| {max_v} m/s must sit at the LSODA spike scale (54,157 m/s, factor 2.5)"
+        (max_v / 54_156.92 - 1.0).abs() < 0.005,
+        "max |Ṙ| {max_v} m/s must sit at the LSODA spike scale (54,157 m/s, within 0.5%)"
     );
+}
+
+/// Independent continuous-drive DOP853/Radau solution, with output-time and
+/// forcing refinement together. Rebound and linear monopole pressure are
+/// compared in a single resolved collapse at low ambient Mach (~0.024).
+#[test]
+fn rebound_and_monopole_proxy_converge_at_low_mach() {
+    let params = fig4_params(5e-6);
+    let period = 1.0 / FREQUENCY;
+    let omega = std::f64::consts::TAU * FREQUENCY;
+    let model = KellerMiksisModel::new(params.clone());
+    for n in [20_000, 40_000] {
+        let mut state = BubbleState::new(&params);
+        let mut integrator = ImplicitBubbleIntegrator::new(&model, fig4_config(period));
+        let dt = period / f64::from(n);
+        let mut rebound_m = 0.0_f64;
+        let mut pressure_pa = 0.0_f64;
+        for i in 0..2 * n {
+            let start = f64::from(i) * dt;
+            fig4_grid_step(&mut integrator, &mut state, 105_000.0, omega, dt, start);
+            let t = start + dt;
+            if (56e-6..57e-6).contains(&t) {
+                rebound_m = rebound_m.max(state.radius);
+            }
+            if (55e-6..56e-6).contains(&t) {
+                let source = state.radius
+                    * (state.radius * state.wall_acceleration + 2. * state.wall_velocity.powi(2));
+                pressure_pa = pressure_pa.max(params.rho_liquid * source / 0.01);
+            }
+        }
+        assert!((rebound_m / 8.89730e-6 - 1.).abs() < 0.01, "{rebound_m}");
+        assert!((pressure_pa / 735.243 - 1.).abs() < 0.02, "{pressure_pa}");
+    }
 }

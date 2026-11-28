@@ -1,10 +1,28 @@
 //! Bubble and population emission simulation PyO3 wrappers.
 
 use kwavers_physics::acoustics::bubble_dynamics::acoustic_pressure::PressureAmplitude;
+use kwavers_physics::acoustics::bubble_dynamics::keller_miksis::KmRegime;
 use kwavers_physics::analytical::cavitation;
 use numpy::{PyArray1, PyReadonlyArray1, ToPyArray};
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::prelude::*;
+
+pub(super) fn warn_km_regime(py: Python<'_>, regime: Option<KmRegime>) -> PyResult<()> {
+    let message = match regime {
+        Some(KmRegime::Extrapolated) => "Keller–Miksis extrapolation: collapse and emission amplitudes require independent physical validation.",
+        Some(KmRegime::RequiresValidation) => "Keller–Miksis wall Mach reached 0.1: validate the requested observable in this regime.",
+        _ => return Ok(()),
+    };
+    py.import("warnings")?.call_method1(
+        "warn",
+        (
+            message,
+            py.get_type::<pyo3::exceptions::PyRuntimeWarning>(),
+            2,
+        ),
+    )?;
+    Ok(())
+}
 
 /// True single-bubble acoustic-emission simulation via the production adaptive
 /// Keller–Miksis solver (gas thermodynamics, mass transfer, compressible
@@ -77,6 +95,7 @@ pub fn simulate_bubble_emission(
         thermal_effects,
     };
     let tr = cavitation::simulate_bubble_emission(&cfg);
+    warn_km_regime(py, tr.km_history.map(|history| history.regime))?;
     Ok((
         tr.time.to_pyarray(py).unbind(),
         tr.radius.to_pyarray(py).unbind(),
@@ -268,6 +287,7 @@ pub fn simulate_population_emission(
             })
         })
         .ok_or_else(|| PyRuntimeError::new_err("invalid population emission parameters"))?;
+    warn_km_regime(py, result.km_regime)?;
     let stable = result.bands.stable_emission();
     let total = result.bands.fundamental + stable + result.bands.broadband;
     Ok((
@@ -378,6 +398,7 @@ pub fn population_emission_sweep(
             })
         })
         .ok_or_else(|| PyRuntimeError::new_err("invalid population emission sweep parameters"))?;
+    warn_km_regime(py, sweep.km_regime.iter().copied().flatten().max())?;
 
     Ok((
         sweep.harmonic.to_pyarray(py).unbind(),

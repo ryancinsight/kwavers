@@ -53,7 +53,7 @@
 //! **Bubble-wall pressure closure**
 //!
 //! ```text
-//! p_B = (p_0 + 2σ/R_0)(R_0/R)^{3κ} - 2σ/R - 4μ Ṙ/R + p_v
+//! p_B = (p_0 + 2σ/R_0 − p_v)(R_0/R)^{3κ} - 2σ/R - 4μ Ṙ/R + p_v
 //! ```
 //!
 //! where σ = surface tension, μ = liquid viscosity, κ = polytropic index,
@@ -77,35 +77,24 @@
 //!
 //! ```text
 //! R̈ = [ (1 + Ṙ/c_L)(p_B - p_∞)/ρ_L + (R/ρ_L c_L) ṗ_net - (3/2)(1 - Ṙ/3c_L) Ṙ² ]
-//!      / [ (1 - Ṙ/c_L) R ]
+//!      / [ f(1 - Ṙ/c_L) R + 4μ/(ρ_L c_L) ]
 //! ```
 //!
-//! Integration options implemented or planned:
-//!
-//! * **Classical RK4** — explicit, fixed-step, suitable for weakly driven
-//!   regimes where Ṙ/c_L ≪ 1.
-//! * **Adaptive Dormand-Prince (RK45)** — variable step-size with error
-//!   control; preferred for collapse events where Ṙ/c_L approaches unity and
-//!   the ODE becomes stiff.
-//! * **IMEX schemes** — treat the stiff linear damping term implicitly while
-//!   keeping the nonlinear gas pressure explicit; reserved for future
-//!   multi-bubble ensemble simulations.
-//!
-//! The time derivative ṗ_net = d(p_B - p_∞)/dt required on the right-hand
-//! side is evaluated using a second-order backward-difference formula at each
-//! stage.
+//! The analytic pressure derivative in the numerator excludes the term
+//! proportional to acceleration from the viscous traction. That term is
+//! collected in the denominator, where f floors |1 − Ṙ/c_L| at 0.05.
+//! Adaptive RK4 and SDIRK2 both use step doubling. SDIRK2 adds a midpoint
+//! accuracy check for the short collapse transient.
 //!
 //! ---
 //!
 //! ## Implementation Notes
 //!
-//! * The denominator `(1 - Ṙ/c_L) R` is singular only at Ṙ = +c_L exactly;
-//!   the solver regularises the `(1 - Ṙ/c_L)` factor away from zero
-//!   (KW-PHYS-009 item 5) instead of erroring above Mach 0.95, and flags
-//!   Mach ≳ 1 states via `BubbleState::mach_number`. Inertial-collapse
-//!   trajectories cross Mach 1 every cycle (peak wall Mach ≈ 37 at the
-//!   (5 µm, 5 bar) Louisnard & Gomez Fig. 4 anchor) and are integrated
-//!   with the implicit SDIRK2 path in `adaptive_integration`.
+//! * The acceleration denominator is R(1 − U/c₀) + 4μ/(ρc₀) before
+//!   flooring the first factor. The adaptive path checks the complete raw
+//!   and used coefficients and records the worst accepted Mach regime.
+//!   At the 5 µm, 5 bar growth fixture |U|/c₀ reaches about 37. Its spike
+//!   is a numerical regression fixture outside first-order model validity.
 //! * `ThermodynamicsCalculator` drives vapor pressure in the mass-transfer
 //!   update via `model.thermo_calc.vapor_pressure(state.temperature)`.
 //!   Full conduction coupling (heat conduction into the liquid shell,
@@ -135,7 +124,12 @@
 //! 4. Brennen, C. E. (1995). *Cavitation and Bubble Dynamics*. Oxford
 //!    University Press.
 
+mod validity;
+pub use validity::{KmCoefficient, KmHistory, KmRegime};
+
 pub mod equation;
+mod radial;
+pub(super) use radial::pressure_driven_acceleration;
 pub mod shape_instability;
 pub mod thermodynamics;
 #[cfg(test)]
@@ -396,6 +390,17 @@ impl KellerHerringModel {
 crate::delegate_adaptive_bubble_model!(KellerHerringModel, inner);
 
 impl AdaptiveBubbleModel for KellerMiksisModel {
+    fn observe_sample(
+        &self,
+        history: &mut Option<KmHistory>,
+        r: f64,
+        u: f64,
+        time: f64,
+    ) -> KwaversResult<()> {
+        let (sample, _) = KmCoefficient::evaluate(&self.params, r, u)?;
+        KmHistory::observe(history, sample, time)
+    }
+
     fn params(&self) -> &BubbleParameters {
         self.params()
     }

@@ -174,6 +174,13 @@ where
         dt_main: f64,
         t_start: f64,
     ) -> KwaversResult<()> {
+        let mut initial_history = state.km_history;
+        self.solver.observe_sample(
+            &mut initial_history,
+            state.radius,
+            state.wall_velocity,
+            t_start,
+        )?;
         let mut t = t_start;
         let t_end = t_start + dt_main;
         let mut substeps = 0;
@@ -247,36 +254,28 @@ where
 
         // Full step (auxiliary; Richardson error estimation only).
         let mut state_full = state_orig;
-        let full_ok = self
+        let retry = (false, dt * self.config.dt_decrease_max);
+        if self
             .step_sdirk2(&mut state_full, p_acoustic, dp_dt, dt, t)
-            .is_ok();
-
-        // Two half steps (the accepted state if the step passes).
-        // The midpoint (first half step's endpoint) is kept: it is
-        // part of the accepted trajectory, so it is certified
-        // separately below — endpoint agreement alone cannot see an
-        // intermediate excursion in this stiff, strongly restoring
-        // system (measured in the Build 22 Part 3 build: an accepted
-        // pair whose midpoint reached |Ṙ| ≈ 54 km/s against the
-        // LSODA reference's 6 km/s, with endpoints in agreement).
-        let mut state_half = state_orig;
-        let dt_half = dt * HALF_STEP_FACTOR;
-        let mut min_r_half = f64::INFINITY;
-        let mut max_v_half = 0.0_f64;
-        let mut state_mid = state_orig;
-        let mut half_ok = self
-            .step_sdirk2(&mut state_half, p_acoustic, dp_dt, dt_half, t)
-            .is_ok();
-        if half_ok {
-            min_r_half = min_r_half.min(state_half.radius);
-            max_v_half = max_v_half.max(state_half.wall_velocity.abs());
-            state_mid = state_half;
-            half_ok = self
-                .step_sdirk2(&mut state_half, p_acoustic, dp_dt, dt_half, t + dt_half)
-                .is_ok();
+            .is_err()
+        {
+            return Ok(retry);
         }
-        min_r_half = min_r_half.min(state_half.radius);
-        max_v_half = max_v_half.max(state_half.wall_velocity.abs());
+
+        // Only this pair contributes to the accepted history. Retain both
+        // converged interior stages to check the path between saved samples.
+        let dt_half = dt * HALF_STEP_FACTOR;
+        let mut state_mid = state_orig;
+        let Ok(first_stage) = self.step_sdirk2(&mut state_mid, p_acoustic, dp_dt, dt_half, t)
+        else {
+            return Ok(retry);
+        };
+        let mut state_half = state_mid;
+        let Ok(second_stage) =
+            self.step_sdirk2(&mut state_half, p_acoustic, dp_dt, dt_half, t + dt_half)
+        else {
+            return Ok(retry);
+        };
 
         // Two quarter steps over the first half, certifying the
         // midpoint against a finer computation of the same point.
@@ -295,7 +294,7 @@ where
                 )
                 .is_ok();
 
-        if !full_ok || !half_ok || !quarter_ok {
+        if !quarter_ok {
             return Ok((false, dt * self.config.dt_decrease_max));
         }
 
@@ -343,9 +342,30 @@ where
         let accept = error_norm <= 1.0 && bubble_state_is_stable(&self.config, &state_half);
 
         if accept {
+            for (r, u, time) in [
+                (state_orig.radius, state_orig.wall_velocity, t),
+                (first_stage.0, first_stage.1, t + SDIRK_GAMMA * dt_half),
+                (state_mid.radius, state_mid.wall_velocity, t + dt_half),
+                (
+                    second_stage.0,
+                    second_stage.1,
+                    t + dt_half + SDIRK_GAMMA * dt_half,
+                ),
+                (state_half.radius, state_half.wall_velocity, t + dt),
+            ] {
+                self.solver
+                    .observe_sample(&mut state_half.km_history, r, u, time)?;
+            }
             *state = state_half;
-            self.min_radius_seen = self.min_radius_seen.min(min_r_half);
-            self.max_wall_speed_seen = self.max_wall_speed_seen.max(max_v_half);
+            self.min_radius_seen = self
+                .min_radius_seen
+                .min(state_mid.radius.min(state_half.radius));
+            self.max_wall_speed_seen = self.max_wall_speed_seen.max(
+                state_mid
+                    .wall_velocity
+                    .abs()
+                    .max(state_half.wall_velocity.abs()),
+            );
         }
 
         Ok((accept, dt_next))
@@ -369,7 +389,7 @@ where
         dp_dt: PressureRate,
         h: f64,
         t: f64,
-    ) -> KwaversResult<()> {
+    ) -> KwaversResult<(f64, f64)> {
         let y = *state;
 
         // Stage 1: implicit solve about y, explicit-predictor guess.
@@ -401,21 +421,10 @@ where
         );
         let z2 = self.implicit_stage_solve(&y, w.0, w.1, h, t + h, p_acoustic, dp_dt, guess2)?;
 
-        // Commit the stiffly accurate stage-2 state, then refresh the
-        // derived quantities (wall acceleration, pressures, Mach) at
-        // the committed state — the same end-of-step state the
-        // explicit path leaves after its k4 evaluation.
         state.radius = z2.0;
         state.wall_velocity = z2.1;
-        let _ = self.accel(state, z2.0, z2.1, p_acoustic, dp_dt, t + h)?;
-        state.update_compression(self.solver.params().r0);
-        state.update_collapse_state();
-
-        // Operator splitting: thermal / chemical step over h.
-        self.solver.update_temperature(state, h)?;
-        self.solver.update_mass_transfer(state, h)?;
-
-        Ok(())
+        super::finish_substep(self.solver, state, p_acoustic, dp_dt, h, t + h)?;
+        Ok(z1)
     }
 
     /// Solve one SDIRK stage equation z = w + hγ·f(t_stage, z) by
