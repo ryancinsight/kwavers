@@ -669,7 +669,9 @@ mod tests {
             .map(|i| i as f64 / (n - 1) as f64 / 26_500.0)
             .collect();
         let call = |r0: f64, params: &LouisnardGomezParams| {
-            louisnard_gomez_growth_rate_checked(&radius, &time, r0, 1.0, 200_000.0, 26_500.0, params)
+            louisnard_gomez_growth_rate_checked(
+                &radius, &time, r0, 1.0, 200_000.0, 26_500.0, params,
+            )
         };
         assert!(call(f64::NAN, &params).is_err());
         let mut q = params.clone();
