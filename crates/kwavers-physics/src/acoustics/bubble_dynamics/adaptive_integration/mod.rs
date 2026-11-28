@@ -108,6 +108,11 @@ pub trait AdaptiveBubbleModel {
     /// Observe a resolved mechanical sample in a candidate trajectory.
     /// Implementations may reject a domain crossing. The caller publishes
     /// history only when the candidate passes all numerical checks.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the sample violates the model domain or crosses
+    /// a singularity or discontinuity detected between consecutive samples.
     fn observe_sample(
         &self,
         _history: &mut Option<super::keller_miksis::KmHistory>,

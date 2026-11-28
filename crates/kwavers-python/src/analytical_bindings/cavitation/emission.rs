@@ -24,15 +24,14 @@ pub(super) fn warn_km_regime(py: Python<'_>, regime: Option<KmRegime>) -> PyResu
     Ok(())
 }
 
-/// True single-bubble acoustic-emission simulation via the production adaptive
-/// Keller–Miksis solver (gas thermodynamics, mass transfer, compressible
-/// radiation damping; Richardson-extrapolation adaptive sub-stepping that
-/// survives inertial collapse where a fixed-step RK4 diverges).
+/// Single-bubble acoustic-emission simulation using the adaptive Keller–Miksis
+/// solver with optional gas thermodynamics and mass transfer. A RuntimeWarning
+/// identifies runs whose wall Mach or regularization history requires
+/// independent validation of the requested observable.
 ///
 /// Drives the bubble with p_ac(t) = drive_amp·sin(2π f t) and records the
-/// far-field emission p_sc(t) = rho·R/r_obs·(2 Rdot² + R Rddot) using the exact
-/// wall acceleration. The harmonic/subharmonic/broadband content of the
-/// resulting spectrum is emergent, not imposed.
+/// linear far-field pressure proxy p_sc(t) = rho·R/r_obs·(2 Rdot² + R Rddot)
+/// using the modeled wall acceleration.
 ///
 /// Args:
 ///     r0_m: Equilibrium radius `m`.
