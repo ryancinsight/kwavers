@@ -163,7 +163,7 @@ fn enthalpy_derivative_uses_state_wall_acceleration() {
     // Two states with different R̈ but identical (R, U, gas) must give different R̈_out.
     let r_ddot_a = solver
         .calculate_acceleration(
-            &state_a,
+            &mut state_a,
             InstantaneousPressure::from_pascals(p_acoustic),
             dp_dt,
             t,
@@ -171,7 +171,7 @@ fn enthalpy_derivative_uses_state_wall_acceleration() {
         .expect("acceleration A");
     let r_ddot_b = solver
         .calculate_acceleration(
-            &state_b,
+            &mut state_b,
             InstantaneousPressure::from_pascals(p_acoustic),
             dp_dt,
             t,
@@ -243,4 +243,169 @@ fn test_gilmore_vs_keller_miksis_threshold() {
     // High amplitude - should use Gilmore
     state.wall_velocity = 200.0; // m/s (Mach > 0.1)
     assert!(solver.should_use_gilmore(&state));
+}
+
+// ── High-Mach regime (improvement pass 2026-11-28) ─────────────────────
+//
+// The old `|u/C| > 0.99` hard error is replaced by the sign-preserving
+// floor on the divisor coefficient (see the Mach contract on
+// `calculate_acceleration`). These tests pin: (1) in-regime outputs are
+// unchanged (goldens recorded from the pre-change code), (2) beyond the
+// old boundary the result equals the Gilmore equation as written —
+// raw divisor outside the floor band, floored divisor inside it — and
+// (3) the excursion is recorded in `state.mach_number`.
+
+/// Numerator of the Gilmore RHS and the wall Mach ratio `u/C`, computed
+/// by transcribing `calculate_acceleration`'s documented formula with
+/// the module's own helpers. Returns `(rhs − nonlinear_term, u_c)`.
+fn gilmore_parts(
+    solver: &GilmoreSolver,
+    state: &BubbleState,
+    p_acoustic: f64,
+    dp_dt: PressureRate,
+) -> (f64, f64) {
+    let params = &solver.params;
+    let r = state.radius;
+    let u = state.wall_velocity;
+    let p_inf = params.p0 + p_acoustic;
+    let gamma = state.gas_species.gamma();
+    let p_eq = params.p0 + params.surface_tension_pressure(params.r0) - params.pv;
+    let p_gas = p_eq * (params.r0 / r).powf(3.0 * gamma) + params.pv;
+    let p_wall = p_gas - params.surface_tension_pressure(r) - params.viscous_wall_stress(u, r);
+    let h = GilmoreSolver::calculate_enthalpy(p_wall, params.rho_liquid, solver.tait_b, solver.tait_n)
+        - GilmoreSolver::calculate_enthalpy(p_inf, params.rho_liquid, solver.tait_b, solver.tait_n);
+    let c_wall = solver.calculate_sound_speed(p_wall);
+    let dh_dt = solver.estimate_enthalpy_derivative(state, p_wall, dp_dt);
+    let u_c = u / c_wall;
+    let rhs = (1.0 + u_c).mul_add(h, (1.0 - u_c) * r / c_wall * dh_dt);
+    let nonlinear_term = 1.5 * (1.0 - u_c / 3.0) * u * u;
+    (rhs - nonlinear_term, u_c)
+}
+
+fn gilmore_state(params: &BubbleParameters, radius_frac: f64, u: f64) -> BubbleState {
+    let mut state = BubbleState::new(params);
+    state.radius = params.r0 * radius_frac;
+    state.wall_velocity = u;
+    state.wall_acceleration = 0.0;
+    state
+}
+
+#[test]
+fn gilmore_in_regime_goldens_unchanged() {
+    // Golden bit patterns recorded from the pre-change implementation
+    // (velocity scan, dp_dt = 0, wall_acceleration = 0). Asserted to
+    // 1e-12 relative — the change is constructed to be bit-identical
+    // in-regime; the tolerance only absorbs platform powf variation.
+    let params = BubbleParameters::default();
+    let solver = GilmoreSolver::new(params.clone());
+    let cases: [(f64, f64, f64, u64); 5] = [
+        (1.0, 0.0, -990.0, 0xc249_0e36_51bf_6c94),
+        (1.0, 0.0, 495.0, 0xc236_e871_a9ce_f0c9),
+        (1.0, 0.0, 990.0, 0xc264_355b_6075_4f4b),
+        (0.5, 0.0, 0.0, 0x41ca_3a35_33ee_86a4),
+        (1.0, 200_000.0, 990.0, 0xc264_36df_60f3_2c49),
+    ];
+    for (frac, p_ac, u, bits) in cases {
+        let mut state = gilmore_state(&params, frac, u);
+        let got = solver
+            .calculate_acceleration(
+                &mut state,
+                InstantaneousPressure::from_pascals(p_ac),
+                PressureRate::from_base(0.0),
+                0.0,
+            )
+            .expect("in-regime evaluation must succeed");
+        let want = f64::from_bits(bits);
+        let rel = (got - want).abs() / want.abs().max(1.0);
+        assert!(
+            rel < 1e-12,
+            "golden mismatch at frac={frac}, p={p_ac}, u={u}: got {got:.6e}, want {want:.6e}"
+        );
+    }
+    // step_rk4 golden (production entry point), pre-change bits.
+    let state = BubbleState::new(&params);
+    let out = solver.step_rk4(
+        &state,
+        InstantaneousPressure::from_pascals(200_000.0),
+        PressureRate::from_base(0.0),
+        0.0,
+        1e-8,
+    );
+    let want_r = f64::from_bits(0x3ed4_f68f_47c7_6db8);
+    let want_v = f64::from_bits(0xbfd9_9d12_ac7f_3922);
+    assert!((out.radius - want_r).abs() / want_r < 1e-12);
+    assert!((out.wall_velocity - want_v).abs() / want_v.abs() < 1e-12);
+}
+
+#[test]
+fn gilmore_beyond_old_boundary_matches_equation_as_written() {
+    let params = BubbleParameters::default();
+    let solver = GilmoreSolver::new(params.clone());
+    // Velocities whose |1 − u/C| clears the 0.01 floor band on both
+    // sides of the old 0.99 boundary: the production result must equal
+    // the raw (unregularised) Gilmore RHS exactly (to transcription
+    // precision), and the recorded Mach must match |u|/C_wall.
+    for u in [1600.0, -1600.0, -3000.0, 3000.0] {
+        let mut state = gilmore_state(&params, 1.0, u);
+        let (numerator, u_c) = gilmore_parts(&solver, &state, 0.0, PressureRate::from_base(0.0));
+        assert!(
+            (1.0 - u_c).abs() > WALL_MACH_COEFFICIENT_FLOOR,
+            "test velocity u={u} must sit outside the floor band (u/C = {u_c})"
+        );
+        let got = solver
+            .calculate_acceleration(
+                &mut state,
+                InstantaneousPressure::ZERO,
+                PressureRate::from_base(0.0),
+                0.0,
+            )
+            .expect("beyond-boundary evaluation must no longer error");
+        let want = numerator / (state.radius * (1.0 - u_c));
+        let rel = (got - want).abs() / want.abs().max(1.0);
+        assert!(
+            rel < 1e-12,
+            "raw-formula mismatch at u={u}: got {got:.6e}, want {want:.6e}"
+        );
+        assert!(got.is_finite());
+        assert!(
+            (state.mach_number - u_c.abs()).abs() < 1e-12,
+            "mach_number must record |u|/C_wall: got {}, u/C = {u_c}",
+            state.mach_number
+        );
+    }
+}
+
+#[test]
+fn gilmore_inside_floor_band_uses_floored_divisor() {
+    let params = BubbleParameters::default();
+    let solver = GilmoreSolver::new(params.clone());
+    // Drive u/C to ≈ 0.995 (1 − u/C = 0.005, inside the floor band) by
+    // fixed-point iteration on the recorded Mach.
+    let mut u = 1470.0;
+    for _ in 0..4 {
+        let probe = gilmore_state(&params, 1.0, u);
+        let (_, u_c) = gilmore_parts(&solver, &probe, 0.0, PressureRate::from_base(0.0));
+        u *= 0.995 / u_c;
+    }
+    let mut state = gilmore_state(&params, 1.0, u);
+    let (numerator, u_c) = gilmore_parts(&solver, &state, 0.0, PressureRate::from_base(0.0));
+    assert!(
+        (1.0 - u_c).abs() < WALL_MACH_COEFFICIENT_FLOOR && u_c < 1.0,
+        "iteration must land inside the floor band below u/C = 1 (u/C = {u_c})"
+    );
+    let got = solver
+        .calculate_acceleration(
+            &mut state,
+            InstantaneousPressure::ZERO,
+            PressureRate::from_base(0.0),
+            0.0,
+        )
+        .expect("inside-band evaluation must succeed");
+    let want = numerator / (state.radius * WALL_MACH_COEFFICIENT_FLOOR);
+    let rel = (got - want).abs() / want.abs().max(1.0);
+    assert!(
+        rel < 1e-12,
+        "floored-divisor mismatch: got {got:.6e}, want {want:.6e}"
+    );
+    assert!(got.is_finite());
 }
