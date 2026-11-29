@@ -55,6 +55,7 @@ allow-git = [
     "https://github.com/ryancinsight/athena.git",
     "https://github.com/ryancinsight/Coeus.git",
     "https://github.com/ryancinsight/consus.git",
+    "https://github.com/ryancinsight/electra.git",
     "https://github.com/ryancinsight/eunomia",
     "https://github.com/ryancinsight/gaia.git",
     "https://github.com/ryancinsight/hephaestus.git",
