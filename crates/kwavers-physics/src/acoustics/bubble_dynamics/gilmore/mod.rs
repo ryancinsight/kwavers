@@ -22,6 +22,40 @@ pub struct GilmoreSolver {
     pub(super) tait_n: f64,
 }
 
+/// Floor on |(1 − u/C)| in the Gilmore left-hand coefficient, where
+/// `C` is the local Tait sound speed at the bubble wall.
+///
+/// The coefficient (1 − u/C) is singular only at u = +C exactly. It is
+/// regularised to this floor (sign preserved) so the acceleration
+/// stays defined in a neighbourhood of the singularity instead of the
+/// model erroring out: the inertial-collapse trajectories this model
+/// exists for pass wall Mach numbers (against the local wall sound
+/// speed) beyond the old |u/C| > 0.99 hard error. The floor value
+/// 0.01 is the complement of the old 0.99 guard, so every evaluation
+/// the old guard admitted is computed with the unmodified coefficient
+/// and is bit-identical; only the previously-erroring domain is
+/// extended. States with |u| ≳ C are outside the Kirkwood–Bethe
+/// derivation regime — they are *flagged* via `state.mach_number`,
+/// not errored. (The Keller–Miksis floor is 0.05 against its
+/// ambient-c Mach and its old 0.95 guard — same construction,
+/// model-local values; see KW-PHYS-009 item 5.)
+const WALL_MACH_COEFFICIENT_FLOOR: f64 = 0.01;
+
+/// Regularised (1 − u/C): clamped away from zero at
+/// [`WALL_MACH_COEFFICIENT_FLOOR`], sign preserved.
+fn regularised_one_minus_wall_mach(u_c: f64) -> f64 {
+    let x = 1.0 - u_c;
+    if x.abs() < WALL_MACH_COEFFICIENT_FLOOR {
+        if x < 0.0 {
+            -WALL_MACH_COEFFICIENT_FLOOR
+        } else {
+            WALL_MACH_COEFFICIENT_FLOOR
+        }
+    } else {
+        x
+    }
+}
+
 impl GilmoreSolver {
     /// Create a new Gilmore solver
     #[must_use]
@@ -90,12 +124,46 @@ impl GilmoreSolver {
     /// function treated `p_acoustic` as an amplitude and multiplied by
     /// `sin(ωt)` internally, which double-modulated every caller that
     /// already passed an instantaneous field value.
+    ///
+    /// # Mach contract
+    ///
+    /// This function does **not** error at high wall Mach number. The
+    /// Gilmore divisor coefficient `(1 − u/C)` — with `C` the local
+    /// Tait sound speed at the bubble wall — is singular only at
+    /// `u = +C` exactly (pure expansion); on the collapse side
+    /// (`u < 0`) the coefficient exceeds 1 and the equation as written
+    /// is regular, so the previous blanket `|u/C| > 0.99` error blocked
+    /// precisely the violent-collapse regime this model exists for —
+    /// the same defect removed from Keller–Miksis under KW-PHYS-009
+    /// item 5. The coefficient is therefore regularised to a
+    /// sign-preserving floor ([`WALL_MACH_COEFFICIENT_FLOOR`] = 0.01,
+    /// the old guard's complement, so every evaluation the old code
+    /// returned `Ok` for is bit-identical; only the
+    /// previously-erroring domain is new) and the excursion is
+    /// recorded in `state.mach_number` as `|u|/C_wall`. The RHS
+    /// factors `(1 + u/C)` and `(1 − u/C)·R/C·dH/dt` are regular
+    /// functions of `u/C` and are evaluated exactly as written.
+    ///
+    /// **Validity regime:** Gilmore's equation rests on the
+    /// Kirkwood–Bethe hypothesis (Gilmore 1952, §2–§4) and is the
+    /// library's higher-Mach bubble model, but wall motion at or
+    /// above the local sound speed (`mach_number ≳ 1`) lies outside
+    /// the regime any of these single-bubble ODE models is derived
+    /// for; such states are *flagged* via `mach_number`, not errored,
+    /// and the caller's error control judges the steps — the same
+    /// contract as Keller–Miksis. Note the recorded Mach is against
+    /// the *local wall* sound speed `C(p_wall)`, which rises steeply
+    /// during collapse, unlike the ambient-`c` Mach recorded by
+    /// Keller–Miksis; the two are not interchangeable.
+    ///
     /// # Errors
-    /// - Returns [`Err`] if an internal constraint is violated.
+    /// - Returns [`Err`] only on the structural singularity: the
+    ///   regularised divisor `R·(1 − u/C)` vanishes, which requires a
+    ///   vanishing radius.
     ///
     pub fn calculate_acceleration(
         &self,
-        state: &BubbleState,
+        state: &mut BubbleState,
         p_acoustic: InstantaneousPressure,
         dp_dt: PressureRate,
         t: f64,
@@ -146,11 +214,22 @@ impl GilmoreSolver {
         // wall_acceleration, gas_species.gamma()} for dp_wall/dt — no quasi-static reduction.
         let dh_dt = self.estimate_enthalpy_derivative(state, p_wall, dp_dt);
 
-        // Gilmore equation solved for R_ddot
+        // Gilmore equation solved for R_ddot. Record the wall Mach
+        // number against the local Tait sound speed at the wall (the
+        // speed entering Gilmore's own formulation — not the ambient
+        // c used by Keller–Miksis) so regime excursions are visible to
+        // callers instead of erroring (see the Mach contract above).
         let u_c = u / c_wall;
+        state.mach_number = u_c.abs();
 
-        // Avoid singularity when u approaches c
-        if u_c.abs() > 0.99 {
+        // The divisor coefficient R·(1 − u/C) is regularised away from
+        // its u = +C singularity; the RHS factors are regular
+        // functions of u/C and are evaluated exactly as written.
+        let lhs_coeff = r * regularised_one_minus_wall_mach(u_c);
+        if lhs_coeff.abs() < 1e-12 {
+            // Structural only: with the coefficient floored at
+            // WALL_MACH_COEFFICIENT_FLOOR, the divisor can vanish no
+            // other way than through a vanishing radius.
             return Err(kwavers_core::error::PhysicsError::NumericalInstability {
                 timestep: 0.0,
                 cfl_limit: u_c.abs(),
@@ -158,7 +237,6 @@ impl GilmoreSolver {
             .into());
         }
 
-        let lhs_coeff = r * (1.0 - u_c);
         let rhs = (1.0 + u_c).mul_add(h, (1.0 - u_c) * r / c_wall * dh_dt);
         let nonlinear_term = 1.5 * (1.0 - u_c / 3.0) * u * u;
 
@@ -289,11 +367,15 @@ impl GilmoreSolver {
     /// **Global order:** O(dt³) (local truncation O(dt⁴), classical RK4 per
     /// Hairer, Nørsett & Wanner 1993 §II.1).
     ///
-    /// **Singularity handling:** when `|Ṙ/C| ≥ 0.99` in any stage,
-    /// `calculate_acceleration` returns `Err`; that stage's acceleration is
-    /// clamped to `0.0`. The bubble wall freezes for that step rather than
-    /// propagating a numerical divergence, matching the behaviour of the KM
-    /// adaptive integrator's convergence guard.
+    /// **Singularity handling:** the Gilmore divisor coefficient
+    /// `R·(1 − Ṙ/C)` is regularised away from its `Ṙ = +C` singularity
+    /// inside `calculate_acceleration` (see its Mach contract), so RK4
+    /// stages no longer freeze at the old `|Ṙ/C| = 0.99` error
+    /// boundary; `stage_acceleration` clamps a stage to `0.0` only if
+    /// the structural error (vanishing radius) is returned. The
+    /// end-of-step wall Mach number (against the local wall sound
+    /// speed) is stored in the returned state's `mach_number`, taken
+    /// from the k₄ stage — mirroring the `wall_acceleration` choice.
     ///
     /// **Radius floor:** `R_n+1` is clamped to `f64::MIN_POSITIVE` to prevent
     /// numerical collapse through R = 0, which would cause the polytropic gas
@@ -324,8 +406,9 @@ impl GilmoreSolver {
         dt: f64,
     ) -> BubbleState {
         // ── k₁ : evaluated at (t, y_n) ─────────────────────────────────────
+        let mut s1 = *state;
         let k1_r = state.wall_velocity;
-        let k1_v = self.stage_acceleration(state, p_acoustic, dp_dt, t);
+        let k1_v = self.stage_acceleration(&mut s1, p_acoustic, dp_dt, t);
 
         // ── k₂ : evaluated at (t + dt/2, y_n + dt/2·k₁) ───────────────────
         let mut s2 = *state;
@@ -334,7 +417,7 @@ impl GilmoreSolver {
             .max(f64::MIN_POSITIVE);
         s2.wall_velocity = (0.5 * dt).mul_add(k1_v, state.wall_velocity);
         let k2_r = s2.wall_velocity;
-        let k2_v = self.stage_acceleration(&s2, p_acoustic, dp_dt, 0.5f64.mul_add(dt, t));
+        let k2_v = self.stage_acceleration(&mut s2, p_acoustic, dp_dt, 0.5f64.mul_add(dt, t));
 
         // ── k₃ : evaluated at (t + dt/2, y_n + dt/2·k₂) ───────────────────
         let mut s3 = *state;
@@ -343,14 +426,14 @@ impl GilmoreSolver {
             .max(f64::MIN_POSITIVE);
         s3.wall_velocity = (0.5 * dt).mul_add(k2_v, state.wall_velocity);
         let k3_r = s3.wall_velocity;
-        let k3_v = self.stage_acceleration(&s3, p_acoustic, dp_dt, 0.5f64.mul_add(dt, t));
+        let k3_v = self.stage_acceleration(&mut s3, p_acoustic, dp_dt, 0.5f64.mul_add(dt, t));
 
         // ── k₄ : evaluated at (t + dt, y_n + dt·k₃) ───────────────────────
         let mut s4 = *state;
         s4.radius = dt.mul_add(k3_r, state.radius).max(f64::MIN_POSITIVE);
         s4.wall_velocity = dt.mul_add(k3_v, state.wall_velocity);
         let k4_r = s4.wall_velocity;
-        let k4_v = self.stage_acceleration(&s4, p_acoustic, dp_dt, t + dt);
+        let k4_v = self.stage_acceleration(&mut s4, p_acoustic, dp_dt, t + dt);
 
         // ── Combine via standard Butcher weights (shared RK4 SSOT) ──────────
         use crate::acoustics::bubble_dynamics::integration::rk4_weighted_sum;
@@ -361,21 +444,25 @@ impl GilmoreSolver {
         // Store the k₄ acceleration as the best available approximation of the
         // acceleration at the end of the step (used by downstream diagnostics).
         out.wall_acceleration = k4_v;
+        // End-of-step wall Mach from the k4 stage, mirroring the
+        // wall_acceleration choice above.
+        out.mach_number = s4.mach_number;
         out
     }
 
-    /// Wall acceleration for one RK4 stage, clamped to `0` at the Gilmore
-    /// validity boundary.
+    /// Wall acceleration for one RK4 stage, clamped to `0` only on the
+    /// structural error path.
     ///
-    /// `calculate_acceleration` returns `Err` only as the wall Mach number
-    /// `|u|/c → 1`, where the Gilmore enthalpy formulation is singular (its model
-    /// validity limit). Rather than fail the whole step or silently swallow the
-    /// condition, the stage acceleration is clamped to `0` and the event is
-    /// logged at `trace` level so a run that repeatedly grazes the boundary is
-    /// observable instead of quietly producing a frozen-wall artifact.
+    /// Since the Mach regularisation in `calculate_acceleration` (see
+    /// its Mach contract), `Err` is returned only for a vanishing
+    /// radius — the floored divisor can vanish no other way. The stage
+    /// acceleration is then clamped to `0` and the event logged at
+    /// `trace` level. High-Mach stages are NOT clamped: the excursion
+    /// is recorded in the stage state's `mach_number` instead of
+    /// quietly producing a frozen-wall artifact.
     fn stage_acceleration(
         &self,
-        state: &BubbleState,
+        state: &mut BubbleState,
         p_acoustic: InstantaneousPressure,
         dp_dt: PressureRate,
         t: f64,
@@ -384,7 +471,7 @@ impl GilmoreSolver {
             Ok(a) => a,
             Err(_) => {
                 log::trace!(
-                    "Gilmore acceleration undefined at |u|→c (R={}, u={}, Mach={}); clamping RK4 stage to 0",
+                    "Gilmore acceleration undefined (structural singularity) at R={}, u={}, Mach={}); clamping RK4 stage to 0",
                     state.radius,
                     state.wall_velocity,
                     state.wall_velocity.abs() / self.params.c_liquid
