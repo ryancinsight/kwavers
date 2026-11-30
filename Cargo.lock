@@ -2355,7 +2355,6 @@ dependencies = [
  "aequitas",
  "anyhow",
  "apollo-fft",
- "consus-npy",
  "egui",
  "eunomia",
  "flume",
