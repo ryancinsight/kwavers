@@ -1,3 +1,5 @@
+mod phase_acquisition;
+
 use super::*;
 
 #[test]
