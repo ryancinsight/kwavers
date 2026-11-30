@@ -6,6 +6,7 @@ use crate::acoustics::bubble_dynamics::{
 use aequitas::systems::si::quantities::PressureRate;
 use eunomia::assert_relative_eq;
 use kwavers_core::constants::fundamental::ATMOSPHERIC_PRESSURE;
+use kwavers_core::error::{KwaversError, PhysicsError};
 
 const P0: f64 = ATMOSPHERIC_PRESSURE;
 
@@ -119,13 +120,17 @@ fn test_checked_rejects_burst_extrapolation() {
     let time: Vec<f64> = (0..n)
         .map(|i| i as f64 / (n - 1) as f64 / 26_500.0)
         .collect();
-    // In-regime call succeeds.
-    let ok = louisnard_gomez_growth_rate_checked(
+    // In regime the checked form is the unchecked law, bit for bit.
+    let checked = louisnard_gomez_growth_rate_checked(
         &radius, &time, 5e-6, 1.0, 200_000.0, 26_500.0, &params,
-    );
-    assert!(ok.is_ok());
-    // Burst extrapolation (1 MHz) is refused by the checked form.
-    let err = louisnard_gomez_growth_rate_checked(
+    )
+    .unwrap();
+    let plain = louisnard_gomez_growth_rate(&radius, &time, 5e-6, 1.0, &params);
+    assert_eq!(checked.to_bits(), plain.to_bits());
+    // Burst extrapolation (1 MHz) is refused by the checked form. The
+    // frequency bound is tested before the pressure bound, so it is
+    // the parameter the error names.
+    let burst = louisnard_gomez_growth_rate_checked(
         &radius,
         &time,
         5e-6,
@@ -134,7 +139,14 @@ fn test_checked_rejects_burst_extrapolation() {
         1_000_000.0,
         &params,
     );
-    assert!(err.is_err());
+    assert!(matches!(
+        burst,
+        Err(KwaversError::Physics(PhysicsError::InvalidParameter {
+            ref parameter,
+            value,
+            ..
+        })) if parameter == "frequency" && value.to_bits() == 1_000_000.0_f64.to_bits()
+    ));
 }
 
 #[test]
@@ -150,30 +162,26 @@ fn test_checked_rejects_nan_and_degenerate_params() {
         .map(|i| i as f64 / (n - 1) as f64 / 26_500.0)
         .collect();
     let call = |r0: f64, params: &LouisnardGomezParams| {
-        louisnard_gomez_growth_rate_checked(
-            &radius, &time, r0, 1.0, 200_000.0, 26_500.0, params,
-        )
+        louisnard_gomez_growth_rate_checked(&radius, &time, r0, 1.0, 200_000.0, 26_500.0, params)
     };
     assert!(call(f64::NAN, &params).is_err());
-    let mut q = params.clone();
+    let mut q = params;
     q.diffusivity = 0.0;
     assert!(call(5e-6, &q).is_err());
-    q = params.clone();
+    q = params;
     q.diffusivity = f64::NAN;
     assert!(call(5e-6, &q).is_err());
-    q = params.clone();
+    q = params;
     q.saturation_concentration = 0.0;
     assert!(call(5e-6, &q).is_err());
-    q = params.clone();
+    q = params;
     q.temperature = -1.0;
     assert!(call(5e-6, &q).is_err());
-    q = params.clone();
+    q = params;
     q.ambient_pressure = 0.0;
     assert!(call(5e-6, &q).is_err());
     // The regime classifier flags a NaN radius as outside.
-    assert!(
-        louisnard_gomez_regime(f64::NAN, 200_000.0, 26_500.0, 1.0).radius_outside_validated
-    );
+    assert!(louisnard_gomez_regime(f64::NAN, 200_000.0, 26_500.0, 1.0).radius_outside_validated);
 }
 
 /// Keller–Miksis parameters at the Louisnard & Gomez Fig. 4

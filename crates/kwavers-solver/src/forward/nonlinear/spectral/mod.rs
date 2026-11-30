@@ -2,4 +2,4 @@
 
 mod laplacian;
 
-pub use laplacian::PeriodicLaplacian;
+pub use laplacian::KuznetsovSpectralOperator;

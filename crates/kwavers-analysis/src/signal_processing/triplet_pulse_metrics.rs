@@ -154,7 +154,6 @@ impl RectRoi {
 /// # Errors
 /// [`KwaversError::InvalidInput`] on shape/geometry mismatch, empty
 /// grid, or non-finite input.
-#[allow(clippy::too_many_arguments)]
 pub fn coherent_das_envelope(
     rf: ArrayView2<'_, f64>,
     geometry: &TripletPulseGeometry,
@@ -213,7 +212,6 @@ pub fn coherent_das_envelope(
 ///
 /// # Errors
 /// Propagates shape/filter/DAS validation errors.
-#[allow(clippy::too_many_arguments)]
 pub fn kuji_images(
     ph0: ArrayView2<'_, f64>,
     ph120: ArrayView2<'_, f64>,
@@ -316,7 +314,6 @@ impl KujiReductions {
 ///
 /// # Errors
 /// Propagates [`roi_mean_reduction`] errors.
-#[allow(clippy::too_many_arguments)]
 pub fn kuji_contrast_from_images(
     before_1p: ArrayView2<'_, f64>,
     before_3p: ArrayView2<'_, f64>,
