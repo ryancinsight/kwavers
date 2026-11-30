@@ -4,6 +4,7 @@ use super::{
     LOUISNARD_GOMEZ_MAX_RADIUS_M, LOUISNARD_GOMEZ_MIN_FREQUENCY_HZ,
     LOUISNARD_GOMEZ_MIN_PRESSURE_PA,
 };
+use eunomia::FloatElement;
 use kwavers_core::error::{KwaversError, KwaversResult, PhysicsError};
 
 /// Checked form of [`louisnard_gomez_growth_rate`]: same growth rate
@@ -88,7 +89,7 @@ pub fn louisnard_gomez_growth_rate_checked(
     if radius.len() < 2 || radius.len() != time.len() {
         return Err(reject(
             "radius history",
-            radius.len() as f64,
+            f64::from_count(radius.len()),
             "A radius history of at least 2 samples over one cycle is required".to_owned(),
         ));
     }

@@ -5,6 +5,7 @@ use super::{
     coupling_field, pair_geometry, CoupledBubble, CoupledCloudConfig, BAND_1P5_HZ,
     COUPLED_VALIDATED_FREQUENCY_HZ,
 };
+use eunomia::{convert::IntegerTarget, FloatElement};
 use kwavers_core::error::{KwaversError, KwaversResult};
 use std::f64::consts::PI;
 
@@ -25,17 +26,19 @@ pub fn segment_band_power(
     let seg = &vddot_row[segment_start..];
     let n = seg.len();
     let scale = density_kg_m3 / (4.0 * PI * 1e-3);
-    let duration = n as f64 * dt;
+    let duration = f64::from_count(n) * dt;
     let mut power = 0.0;
-    let mut bin = (BAND_1P5_HZ.0 * duration).floor() as usize;
-    while (bin as f64) / duration <= BAND_1P5_HZ.1 {
-        let f = bin as f64 / duration;
+    let mut bin = usize::from_truncated((BAND_1P5_HZ.0 * duration).floor());
+    while f64::from_count(bin) / duration <= BAND_1P5_HZ.1 {
+        let f = f64::from_count(bin) / duration;
         if f >= BAND_1P5_HZ.0 {
             let (mut re, mut im) = (0.0, 0.0);
             for (k, &v) in seg.iter().enumerate() {
-                let hann = 0.5 * (1.0 - (2.0 * PI * k as f64 / (n - 1) as f64).cos());
-                let phase = -2.0 * PI * bin as f64 * k as f64 / n as f64;
-                let s = scale * v * hann / n as f64;
+                let hann =
+                    0.5 * (1.0 - (2.0 * PI * f64::from_count(k) / f64::from_count(n - 1)).cos());
+                let phase =
+                    -2.0 * PI * f64::from_count(bin) * f64::from_count(k) / f64::from_count(n);
+                let s = scale * v * hann / f64::from_count(n);
                 re += s * phase.cos();
                 im += s * phase.sin();
             }
@@ -108,7 +111,7 @@ pub fn solve_coupled_cloud<M: AdaptiveBubbleModel>(
             "coupled_driving: damping theta must lie in [0, 1]".to_owned(),
         ));
     }
-    let dt = 1.0 / (COUPLED_VALIDATED_FREQUENCY_HZ * config.steps_per_cycle as f64);
+    let dt = 1.0 / (COUPLED_VALIDATED_FREQUENCY_HZ * f64::from_count(config.steps_per_cycle));
     let positions: Vec<[f64; 3]> = bubbles.iter().map(|b| b.position_m).collect();
     let (weights, delays) = pair_geometry(
         &positions,

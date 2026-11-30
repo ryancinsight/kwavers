@@ -14,6 +14,7 @@
 //!   *J. Comput. Phys.*, 148(2), 433–466.
 
 use super::mode::ConservationMode;
+use eunomia::convert::IntegerTarget;
 
 /// One CSR transfer-matrix entry: `(source_cell_linear_index, weight)`.
 type TransferEntry = (usize, f64);
@@ -284,15 +285,15 @@ impl UtilConservativeInterpolator {
     fn find_overlapping_cells(source: &Grid, target_bounds: CellBounds) -> Vec<(usize, f64)> {
         let mut overlaps = Vec::new();
 
-        let ix_start =
-            ((target_bounds.x_min / source.dx).floor() as usize).min(source.nx.saturating_sub(1));
-        let ix_end = ((target_bounds.x_max / source.dx).ceil() as usize).min(source.nx);
-        let iy_start =
-            ((target_bounds.y_min / source.dy).floor() as usize).min(source.ny.saturating_sub(1));
-        let iy_end = ((target_bounds.y_max / source.dy).ceil() as usize).min(source.ny);
-        let iz_start =
-            ((target_bounds.z_min / source.dz).floor() as usize).min(source.nz.saturating_sub(1));
-        let iz_end = ((target_bounds.z_max / source.dz).ceil() as usize).min(source.nz);
+        let ix_start = usize::from_truncated((target_bounds.x_min / source.dx).floor())
+            .min(source.nx.saturating_sub(1));
+        let ix_end = usize::from_truncated((target_bounds.x_max / source.dx).ceil()).min(source.nx);
+        let iy_start = usize::from_truncated((target_bounds.y_min / source.dy).floor())
+            .min(source.ny.saturating_sub(1));
+        let iy_end = usize::from_truncated((target_bounds.y_max / source.dy).ceil()).min(source.ny);
+        let iz_start = usize::from_truncated((target_bounds.z_min / source.dz).floor())
+            .min(source.nz.saturating_sub(1));
+        let iz_end = usize::from_truncated((target_bounds.z_max / source.dz).ceil()).min(source.nz);
 
         for iz_s in iz_start..iz_end {
             for iy_s in iy_start..iy_end {

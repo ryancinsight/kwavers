@@ -1,4 +1,5 @@
 use super::filter::{kuji_filter_trace, KujiFilterShape};
+use eunomia::FloatElement;
 use kwavers_core::error::{KwaversError, KwaversResult};
 use leto::{Array2, ArrayView2};
 
@@ -86,7 +87,10 @@ impl NoiseStream {
 
     fn next_unit(&mut self) -> f64 {
         // 53-bit uniform on (0, 1].
-        let v = (self.next_word() >> 11) as f64 / (1u64 << 53) as f64;
+        let v = f64::from_integer(
+            i64::try_from(self.next_word() >> 11)
+                .expect("invariant: shifted RNG word fits signed integer"),
+        ) / f64::from_integer(1_i64 << 53);
         1.0 - v
     }
 
@@ -138,12 +142,15 @@ pub fn add_declared_noise_to_rf(
     let mut out = Array2::zeros([n_rows, n_samples]);
     for e in 0..n_rows {
         let mut stream = NoiseStream {
-            state: floor.seed ^ (e as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15),
+            state: floor.seed
+                ^ u64::try_from(e)
+                    .expect("invariant: channel index fits RNG seed word")
+                    .wrapping_mul(0x9E37_79B9_7F4A_7C15),
             spare: None,
         };
         let white: Vec<f64> = (0..n_samples).map(|_| stream.next_gaussian()).collect();
         let banded = kuji_filter_trace(&white, dt_s, fc_hz, shape, probe_band)?;
-        let rms = (banded.iter().map(|v| v * v).sum::<f64>() / n_samples as f64).sqrt();
+        let rms = (banded.iter().map(|v| v * v).sum::<f64>() / f64::from_count(n_samples)).sqrt();
         if rms <= 0.0 {
             return Err(KwaversError::InvalidInput(
                 "kuji_metric: band-limited noise stream has zero RMS".to_owned(),

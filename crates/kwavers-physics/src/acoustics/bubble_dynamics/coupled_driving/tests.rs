@@ -1,6 +1,7 @@
 use super::super::bubble_state::BubbleParameters;
 use super::*;
 use crate::acoustics::bubble_dynamics::keller_miksis::KellerMiksisModel;
+use eunomia::FloatElement;
 use std::f64::consts::PI;
 
 /// WS-B medium (km_coupled.py constants): ρ = 998, σ = 0.0725,
@@ -24,7 +25,7 @@ fn imaging_params(r0: f64) -> BubbleParameters {
 fn tone_history(n: usize, dt: f64, amp: f64) -> Vec<f64> {
     let omega = 2.0 * PI * COUPLED_VALIDATED_FREQUENCY_HZ;
     (0..=n)
-        .map(|k| amp * (omega * k as f64 * dt).sin())
+        .map(|k| amp * (omega * f64::from_count(k) * dt).sin())
         .collect()
 }
 
@@ -36,7 +37,7 @@ fn test_config() -> CoupledCloudConfig {
 }
 
 fn cloud_band_power_db(sol: &CoupledSolution, config: &CoupledCloudConfig) -> f64 {
-    let dt = 1.0 / (COUPLED_VALIDATED_FREQUENCY_HZ * config.steps_per_cycle as f64);
+    let dt = 1.0 / (COUPLED_VALIDATED_FREQUENCY_HZ * f64::from_count(config.steps_per_cycle));
     let seg = config.segment_start_cycle * config.steps_per_cycle;
     let total: f64 = sol
         .volume_accel
@@ -66,7 +67,7 @@ fn pair_geometry_weights_and_delays() {
 fn dilute_limit_recovers_independent_driving() {
     let config = test_config();
     let n = config.n_cycles * config.steps_per_cycle;
-    let dt = 1.0 / (COUPLED_VALIDATED_FREQUENCY_HZ * config.steps_per_cycle as f64);
+    let dt = 1.0 / (COUPLED_VALIDATED_FREQUENCY_HZ * f64::from_count(config.steps_per_cycle));
     let incident = tone_history(n, dt, 0.268e6);
     // Three bubbles ≥ 7 mm apart (cf. WS-B dilute radius ×5).
     let bubbles = vec![
@@ -103,7 +104,7 @@ fn dilute_limit_recovers_independent_driving() {
 fn two_identical_bubbles_are_symmetric() {
     let config = test_config();
     let n = config.n_cycles * config.steps_per_cycle;
-    let dt = 1.0 / (COUPLED_VALIDATED_FREQUENCY_HZ * config.steps_per_cycle as f64);
+    let dt = 1.0 / (COUPLED_VALIDATED_FREQUENCY_HZ * f64::from_count(config.steps_per_cycle));
     let incident = tone_history(n, dt, 0.268e6);
     let bubbles = vec![
         CoupledBubble {
@@ -144,7 +145,7 @@ fn two_identical_bubbles_are_symmetric() {
 fn damped_picard_converges_to_fixed_point() {
     let config = test_config();
     let n = config.n_cycles * config.steps_per_cycle;
-    let dt = 1.0 / (COUPLED_VALIDATED_FREQUENCY_HZ * config.steps_per_cycle as f64);
+    let dt = 1.0 / (COUPLED_VALIDATED_FREQUENCY_HZ * f64::from_count(config.steps_per_cycle));
     let incident = tone_history(n, dt, 0.123e6);
     let bubbles = vec![
         CoupledBubble {

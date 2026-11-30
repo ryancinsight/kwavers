@@ -1,4 +1,5 @@
 use super::*;
+use eunomia::FloatElement;
 
 #[test]
 fn test_saturation_pressure_anchors() {
@@ -36,7 +37,7 @@ fn test_convolution_reduces_to_epstein_plesset() {
     for _ in 0..n_steps {
         hist.add_step(r_fix, r_fix, dt, -c_inf);
     }
-    let t_tot = n_steps as f64 * dt;
+    let t_tot = f64::from_count(n_steps) * dt;
     let m_model = -4.0 * (std::f64::consts::PI * d).sqrt() * hist.integral_j();
     let m_ep = 8.0 * r_fix * r_fix * c_inf * (std::f64::consts::PI * d * t_tot).sqrt();
     let rel = (m_model - m_ep).abs() / m_ep;
@@ -86,10 +87,10 @@ fn test_integrator_quiescent_history() {
     let mut model = KreiderGainModel::new(n0, params);
     let ppc = 200;
     let f = 1.0e6;
-    let dt = 1.0 / (f * ppc as f64);
+    let dt = 1.0 / (f * f64::from_count(ppc));
     let radius = vec![r_eq; 5 * ppc + 1];
     let radius_dot = vec![0.0; 5 * ppc + 1];
-    let time: Vec<f64> = (0..=5 * ppc).map(|i| i as f64 * dt).collect();
+    let time: Vec<f64> = (0..=5 * ppc).map(|i| f64::from_count(i) * dt).collect();
     let diags = model.integrate_cycles(&radius, &radius_dot, &time, ppc, r_eq);
     assert_eq!(diags.len(), 5);
     let dn = model.gas_content_mol() - n0;

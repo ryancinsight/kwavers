@@ -5,6 +5,7 @@ use crate::acoustics::bubble_dynamics::{
 };
 use aequitas::systems::si::quantities::PressureRate;
 use eunomia::assert_relative_eq;
+use eunomia::FloatElement;
 use kwavers_core::constants::fundamental::ATMOSPHERIC_PRESSURE;
 use kwavers_core::error::{KwaversError, PhysicsError};
 
@@ -39,7 +40,7 @@ fn test_constant_history_exact_terms() {
     let n = 200;
     let radius = vec![r0; n];
     let time: Vec<f64> = (0..n)
-        .map(|i| i as f64 / (n - 1) as f64 / 26_500.0)
+        .map(|i| f64::from_count(i) / f64::from_count(n - 1) / 26_500.0)
         .collect();
     let terms = cycle_average_terms(&radius, &time, r0, P0, 0.073);
     let alpha_s = 2.0 * 0.073 / (P0 * r0);
@@ -61,12 +62,12 @@ fn test_integral_i_against_direct_s_integration() {
     let n = 400;
     let radius: Vec<f64> = (0..n)
         .map(|i| {
-            let phase = i as f64 / (n - 1) as f64;
+            let phase = f64::from_count(i) / f64::from_count(n - 1);
             r0 * (1.0 + 5.0 * (std::f64::consts::PI * phase).sin())
         })
         .collect();
     let time: Vec<f64> = (0..n)
-        .map(|i| i as f64 / (n - 1) as f64 / 26_500.0)
+        .map(|i| f64::from_count(i) / f64::from_count(n - 1) / 26_500.0)
         .collect();
     let terms = cycle_average_terms(&radius, &time, r0, P0, 0.073);
 
@@ -76,8 +77,8 @@ fn test_integral_i_against_direct_s_integration() {
     let s_max = 200.0;
     let n_s = 200_000;
     for i in 1..=n_s {
-        let s_prev = s_max * (i - 1) as f64 / n_s as f64;
-        let s = s_max * i as f64 / n_s as f64;
+        let s_prev = s_max * f64::from_count(i - 1) / f64::from_count(n_s);
+        let s = s_max * f64::from_count(i) / f64::from_count(n_s);
         let g = |sv: f64| {
             let vals: Vec<f64> = r_star
                 .iter()
@@ -118,7 +119,7 @@ fn test_checked_rejects_burst_extrapolation() {
     let n = 100;
     let radius = vec![5e-6; n];
     let time: Vec<f64> = (0..n)
-        .map(|i| i as f64 / (n - 1) as f64 / 26_500.0)
+        .map(|i| f64::from_count(i) / f64::from_count(n - 1) / 26_500.0)
         .collect();
     // In regime the checked form is the unchecked law, bit for bit.
     let checked = louisnard_gomez_growth_rate_checked(
@@ -159,7 +160,7 @@ fn test_checked_rejects_nan_and_degenerate_params() {
     let n = 100;
     let radius = vec![5e-6; n];
     let time: Vec<f64> = (0..n)
-        .map(|i| i as f64 / (n - 1) as f64 / 26_500.0)
+        .map(|i| f64::from_count(i) / f64::from_count(n - 1) / 26_500.0)
         .collect();
     let call = |r0: f64, params: &LouisnardGomezParams| {
         louisnard_gomez_growth_rate_checked(&radius, &time, r0, 1.0, 200_000.0, 26_500.0, params)
@@ -271,7 +272,7 @@ fn km_history(r0: f64, p_ac: f64, frequency: f64) -> (Vec<f64>, Vec<f64>) {
     let discard = 5;
     let pts_per_cycle = 400;
     let period = 1.0 / frequency;
-    let grid_dt = period / pts_per_cycle as f64;
+    let grid_dt = period / f64::from_count(pts_per_cycle);
     let total_pts = n_cycles * pts_per_cycle;
 
     let params = fig4_params(r0);
@@ -291,7 +292,9 @@ fn km_history(r0: f64, p_ac: f64, frequency: f64) -> (Vec<f64>, Vec<f64>) {
     let start = discard * pts_per_cycle;
     let window_pts = total_pts - start;
     let radius = grid_r[start..=total_pts].to_vec();
-    let time: Vec<f64> = (0..=window_pts).map(|i| i as f64 * grid_dt).collect();
+    let time: Vec<f64> = (0..=window_pts)
+        .map(|i| f64::from_count(i) * grid_dt)
+        .collect();
     (radius, time)
 }
 
@@ -315,7 +318,7 @@ fn km_history(r0: f64, p_ac: f64, frequency: f64) -> (Vec<f64>, Vec<f64>) {
 fn km_trajectory_extremes(r0: f64, p_ac: f64, frequency: f64, n_cycles: usize) -> (f64, f64) {
     let period = 1.0 / frequency;
     let pts_per_cycle = 400;
-    let grid_dt = period / pts_per_cycle as f64;
+    let grid_dt = period / f64::from_count(pts_per_cycle);
 
     let params = fig4_params(r0);
     let model = KellerMiksisModel::new(params.clone());

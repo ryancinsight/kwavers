@@ -1,3 +1,4 @@
+use eunomia::{convert::IntegerTarget, FloatElement};
 use std::f64::consts::PI;
 
 /// Pair geometry: coupling weights `W[i][j] = ρ/(4π d_ij)`
@@ -37,12 +38,12 @@ fn interp_row(row: &[f64], dt: f64, tq: f64) -> f64 {
     }
     let x = tq / dt;
     let i0 = x.floor();
-    if i0 < 0.0 || i0 as usize >= row.len() - 1 {
+    let i0_index = usize::from_truncated(i0);
+    if i0 < 0.0 || i0_index >= row.len() - 1 {
         return 0.0;
     }
-    let i0 = i0 as usize;
-    let frac = x - i0 as f64;
-    row[i0] * (1.0 - frac) + row[i0 + 1] * frac
+    let frac = x - f64::from_count(i0_index);
+    row[i0_index] * (1.0 - frac) + row[i0_index + 1] * frac
 }
 
 /// Coupling field on the grid: `coup[i][k] = Σ_j W[i][j] ·
@@ -59,7 +60,7 @@ pub fn coupling_field(
     let mut coup = vec![vec![0.0; nsteps]; n];
     for i in 0..n {
         for (k, slot) in coup[i].iter_mut().enumerate() {
-            let t = k as f64 * dt;
+            let t = f64::from_count(k) * dt;
             let mut sum = 0.0;
             for j in 0..n {
                 if weights[i][j] != 0.0 {

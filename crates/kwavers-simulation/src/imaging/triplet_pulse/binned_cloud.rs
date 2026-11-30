@@ -41,6 +41,7 @@
 //! test below.
 
 use super::TripletPulseCloud;
+use eunomia::{FloatElement, IntegerTarget};
 
 /// A bubble size distribution on a binned radius grid, in the
 /// formation model's format: bin-centre radii (m) and per-bin
@@ -122,8 +123,8 @@ impl BinnedSizeDistribution {
 /// so the result is deterministic.
 #[must_use]
 pub fn largest_remainder_counts(fractions: &[f64], n: usize) -> Vec<usize> {
-    let exact: Vec<f64> = fractions.iter().map(|f| f * n as f64).collect();
-    let mut counts: Vec<usize> = exact.iter().map(|e| e.floor() as usize).collect();
+    let exact: Vec<f64> = fractions.iter().map(|f| f * f64::from_count(n)).collect();
+    let mut counts: Vec<usize> = exact.iter().map(|e| usize::from_truncated(*e)).collect();
     let mut remaining = n.saturating_sub(counts.iter().sum());
     let mut order: Vec<usize> = (0..fractions.len()).collect();
     order.sort_by(|&a, &b| {
@@ -158,7 +159,10 @@ impl SplitMix64 {
 
     /// Uniform double in [0, 1).
     fn next_unit(&mut self) -> f64 {
-        (self.next_word() >> 11) as f64 / (1u64 << 53) as f64
+        f64::from_integer(
+            i64::try_from(self.next_word() >> 11)
+                .expect("invariant: shifted RNG word fits signed integer"),
+        ) / f64::from_integer(1_i64 << 53)
     }
 }
 
@@ -185,7 +189,10 @@ pub fn sample_binned_cloud(
     // shuffled order (no spatial size segregation in the source
     // model).
     for i in (1..radii.len()).rev() {
-        let j = (rng.next_word() % (i as u64 + 1)) as usize;
+        let j = usize::try_from(
+            rng.next_word() % (u64::try_from(i).expect("invariant: index fits RNG word") + 1),
+        )
+        .expect("invariant: shuffle index fits usize");
         radii.swap(i, j);
     }
     radii
@@ -244,9 +251,9 @@ mod tests {
             let counts = largest_remainder_counts(&dist.fractions(), n);
             assert_eq!(counts.iter().sum::<usize>(), n);
             for (i, &c) in counts.iter().enumerate() {
-                let exact = dist.fractions()[i] * n as f64;
+                let exact = dist.fractions()[i] * f64::from_count(n);
                 assert!(
-                    (c as f64 - exact).abs() < 1.0,
+                    (f64::from_count(c) - exact).abs() < 1.0,
                     "bin {i}: count {c} vs exact {exact}"
                 );
             }
@@ -274,7 +281,7 @@ mod tests {
         let dist = kuji_like();
         assert!((dist.median_radius_m() - 2.772e-6).abs() < 1e-12);
         let sampled = sample_binned_cloud(&dist, 1000, 7, [0.0, 0.0, 0.0], 1.0e-3);
-        let mean = sampled.iter().map(|&(_, r)| r).sum::<f64>() / sampled.len() as f64;
+        let mean = sampled.iter().map(|&(_, r)| r).sum::<f64>() / f64::from_count(sampled.len());
         // Largest-remainder error on the mean is < one bin spacing / N.
         assert!(
             (mean - dist.mean_radius_m()).abs() < 5e-9,
