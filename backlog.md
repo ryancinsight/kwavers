@@ -45,7 +45,7 @@
 <a id="kw-ray-040"></a>- [KW-RAY-040](backlog/kw-ray-040.md) — Layered focus-path contract [minor] — todo
 <a id="kw-sim-test-compile-graph"></a>- [KW-SIM-TEST-COMPILE-GRAPH](backlog/kw-sim-test-compile-graph.md) — Reduce simulation test build latency [patch] [perf] — todo
 <a id="kw-sol-001"></a>- [KW-SOL-001](backlog/kw-sol-001.md) — PSTD exponential instability at NY=768 observed via the Python bindings (reproduction in the Rust solver required) [patch] — todo
-<a id="kw-sol-002"></a>- [KW-SOL-002](backlog/kw-sol-002.md) — apollo-fft kernel panics on transform lengths with unsupported radix (e.g. 380 = 2²·5·19) [major] — todo
+<a id="kw-sol-002"></a>- [KW-SOL-002](backlog/kw-sol-002.md) — Support arbitrary PSTD transform lengths [major] — blocked
 <a id="kw-vis-105"></a>- [KW-VIS-105](backlog/kw-vis-105.md) — Visualization renderer ignores the field type, and engine tests leave four behaviours unpinned [patch] — todo
 <a id="kwavers-aeq-met-66"></a>- [KWAVERS-AEQ-MET-66](backlog/kwavers-aeq-met-66.md) — Type thermal-diffusion quantities [major] [arch] — blocked
 <a id="kwavers-aeq-met-69"></a>- [KWAVERS-AEQ-MET-69](backlog/kwavers-aeq-met-69.md) — Type B-mode scan-conversion geometry [major] [arch] — todo
