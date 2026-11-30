@@ -42,7 +42,7 @@
 use crate::forward::nonlinear::conservation::{
     ConservationDiagnostics, ConservationTolerances, ConservationTracker, ViolationSeverity,
 };
-use crate::forward::nonlinear::spectral::PeriodicLaplacian;
+use crate::forward::nonlinear::spectral::KuznetsovSpectralOperator;
 use kwavers_grid::Grid;
 use kwavers_medium::Medium;
 use leto::Array3;
@@ -64,7 +64,7 @@ pub(super) struct MediumProperties {
 /// Westervelt equation solver with proper second-order time derivatives
 #[derive(Debug)]
 pub struct WesterveltWave {
-    laplacian: PeriodicLaplacian,
+    laplacian: KuznetsovSpectralOperator,
     pub(super) nonlinearity_scaling: f64,
     /// Scales the viscoelastic damping term `δ∇²(∂p/∂t)`. Default 1.0; set to
     /// 0.0 for a lossless linear run. NOTE: the explicit FD discretization of this
@@ -97,7 +97,7 @@ impl WesterveltWave {
         let shape = (grid.nx, grid.ny, grid.nz);
 
         Self {
-            laplacian: PeriodicLaplacian::new(grid),
+            laplacian: KuznetsovSpectralOperator::new(grid),
             nonlinearity_scaling: 1.0,
             damping_scaling: 1.0,
             pressure_buffers: [
