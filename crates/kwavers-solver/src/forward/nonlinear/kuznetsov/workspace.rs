@@ -3,7 +3,7 @@
 //! This module provides pre-allocated workspace arrays to eliminate
 //! heap allocations in the main simulation loop.
 
-use super::spectral::KuznetsovSpectralOperator;
+use crate::forward::nonlinear::spectral::KuznetsovSpectralOperator;
 use crate::workspace::ScratchArena;
 use kwavers_core::error::KwaversResult;
 use kwavers_grid::Grid;
