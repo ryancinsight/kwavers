@@ -15,8 +15,8 @@ exclude = ["/docs/datasheets/", "/docs/renders/"]
 authors = ["Ryan Clanton <ryanclanton@outlook.com>"]
 
 [dependencies]
-electra-board = { git = "https://github.com/ryancinsight/electra.git", rev = "cd137f157210ab338f517702abe4302fa5b6e274", version = "0.9.0" }
-electra-network = { git = "https://github.com/ryancinsight/electra.git", rev = "cd137f157210ab338f517702abe4302fa5b6e274", version = "0.9.0" }
+electra-board = { git = "https://github.com/ryancinsight/electra.git", rev = "29a575b699aeaae58b1cda20db4c4be91ac89730", version = "0.9.1" }
+electra-network = { git = "https://github.com/ryancinsight/electra.git", rev = "29a575b699aeaae58b1cda20db4c4be91ac89730", version = "0.9.1" }
 aequitas = { workspace = true }
 eunomia = { workspace = true }
 thiserror = "1"
