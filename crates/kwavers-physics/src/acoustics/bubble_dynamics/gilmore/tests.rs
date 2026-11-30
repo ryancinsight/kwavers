@@ -2,8 +2,8 @@ use super::wall_mach::WALL_MACH_COEFFICIENT_FLOOR;
 use super::*;
 use crate::acoustics::bubble_dynamics::acoustic_pressure::InstantaneousPressure;
 use aequitas::systems::si::quantities::PressureRate;
-use kwavers_core::constants::ATMOSPHERIC_PRESSURE;
 use kwavers_core::constants::numerical::TWO_PI;
+use kwavers_core::constants::ATMOSPHERIC_PRESSURE;
 
 #[test]
 fn test_gilmore_initialization() {

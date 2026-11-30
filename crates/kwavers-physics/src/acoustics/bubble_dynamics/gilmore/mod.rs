@@ -8,7 +8,7 @@
 //! in a viscous compressible liquid". Hydrodynamics Laboratory Report 26-4,
 //! California Institute of Technology.
 
-use super::{BubbleParameters, BubbleState, acoustic_pressure::InstantaneousPressure};
+use super::{acoustic_pressure::InstantaneousPressure, BubbleParameters, BubbleState};
 use aequitas::systems::si::quantities::PressureRate;
 use kwavers_core::constants::{ATMOSPHERIC_PRESSURE, WATER_TAIT_B, WATER_TAIT_N};
 use kwavers_core::error::KwaversResult;
