@@ -32,15 +32,14 @@ where
     /// Newton iteration with a finite-difference Jacobian on the
     /// 2×2 (R, Ṙ) system.
     ///
-    /// The problem's `template` supplies the state's non-mechanical
-    /// fields (temperature, gas content, species) held fixed across
-    /// the step, exactly as the explicit path's stage states do.
+    /// The `template` supplies the state's non-mechanical fields
+    /// (temperature, gas content, species) held fixed across the step,
+    /// exactly as the explicit path's stage states do.
     /// # Errors
     /// - [`PhysicsError::ConvergenceFailure`] when Newton does not
     ///   converge in [`MAX_NEWTON_ITERATIONS`] iterations (a soft
     ///   failure: callers reject the step and retry smaller).
     ///
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn implicit_stage_solve(
         &self,
         template: &BubbleState,

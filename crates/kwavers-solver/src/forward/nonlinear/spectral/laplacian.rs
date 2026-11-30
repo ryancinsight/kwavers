@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 /// Spectral Laplacian of a real field on a periodic grid.
 #[derive(Debug)]
-pub struct PeriodicLaplacian {
+pub struct KuznetsovSpectralOperator {
     kx_vec: Array1<f64>,
     ky_vec: Array1<f64>,
     /// The z wavenumbers of the half spectrum's `nz/2+1` bins, all
@@ -40,7 +40,7 @@ fn wavenumbers(n: usize, nyquist: f64, len: usize) -> Array1<f64> {
         .collect()
 }
 
-impl PeriodicLaplacian {
+impl KuznetsovSpectralOperator {
     /// Create a new spectral operator for the given grid
     pub fn new(grid: &Grid) -> Self {
         let (nx, ny, nz) = (grid.nx, grid.ny, grid.nz);
