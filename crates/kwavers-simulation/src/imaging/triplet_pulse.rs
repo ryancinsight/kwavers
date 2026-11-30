@@ -142,7 +142,7 @@ use kwavers_physics::acoustics::bubble_dynamics::{
 /// One radius sample of a solved bubble oscillation.
 #[derive(Debug, Clone, Copy)]
 pub struct RadiusSample {
-    /// Bubble radius [m].
+    /// Bubble radius (m).
     pub radius: f64,
     /// Wall velocity dR/dt [m/s].
     pub wall_velocity: f64,
@@ -160,7 +160,7 @@ pub struct RadiusSample {
 /// `steady_start_cycle..steady_end_cycle`, prototype: 6–10).
 #[derive(Debug, Clone)]
 pub struct TripletPulseDrive {
-    /// Imaging fundamental frequency [Hz].
+    /// Imaging fundamental frequency (Hz).
     pub frequency_hz: f64,
     /// Drive pressure amplitude at the cloud — the slab PNP.
     pub amplitude_pa: PressureAmplitude,
@@ -190,7 +190,7 @@ impl TripletPulseDrive {
         }
     }
 
-    /// Solve duration [s].
+    /// Solve duration (s).
     #[must_use]
     pub fn solve_duration_s(&self) -> f64 {
         self.solve_cycles as f64 / self.frequency_hz
@@ -407,7 +407,7 @@ pub struct TripletPulseCloud {
     pub density: f64,
     /// Sound speed in the liquid [m/s] (water 20 °C: 1481).
     pub sound_speed: f64,
-    /// Bubbles: (position [m; 3], equilibrium radius [m]).
+    /// Bubbles: (position [m; 3], equilibrium radius (m)).
     pub bubbles: Vec<([f64; 3], f64)>,
     /// Thermal/mass-transfer path for the cloud bubbles: `false`
     /// (default) runs thermal-off, matching the prototype's adiabatic

@@ -43,11 +43,11 @@
 use super::TripletPulseCloud;
 
 /// A bubble size distribution on a binned radius grid, in the
-/// formation model's format: bin-centre radii [m] and per-bin
+/// formation model's format: bin-centre radii (m) and per-bin
 /// counts (any normalisation; fractions are counts / total).
 #[derive(Debug, Clone, PartialEq)]
 pub struct BinnedSizeDistribution {
-    /// Bin-centre radii [m], ascending.
+    /// Bin-centre radii (m), ascending.
     pub bin_radii_m: Vec<f64>,
     /// Per-bin counts (ensemble weights, same length as radii).
     pub bin_counts: Vec<f64>,
@@ -90,7 +90,7 @@ impl BinnedSizeDistribution {
         self.bin_counts.iter().map(|c| c / total).collect()
     }
 
-    /// Count-weighted mean radius [m].
+    /// Count-weighted mean radius (m).
     #[must_use]
     pub fn mean_radius_m(&self) -> f64 {
         self.fractions()
@@ -100,7 +100,7 @@ impl BinnedSizeDistribution {
             .sum()
     }
 
-    /// Count-median radius [m]: the bin centre at which the
+    /// Count-median radius (m): the bin centre at which the
     /// cumulative fraction first reaches 0.5 (the formation
     /// harness's convention on a binned grid).
     #[must_use]
