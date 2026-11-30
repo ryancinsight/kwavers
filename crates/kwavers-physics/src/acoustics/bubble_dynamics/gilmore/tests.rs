@@ -272,8 +272,14 @@ fn gilmore_parts(
     let p_eq = params.p0 + params.surface_tension_pressure(params.r0) - params.pv;
     let p_gas = p_eq * (params.r0 / r).powf(3.0 * gamma) + params.pv;
     let p_wall = p_gas - params.surface_tension_pressure(r) - params.viscous_wall_stress(u, r);
-    let h = GilmoreSolver::calculate_enthalpy(p_wall, params.rho_liquid, solver.tait_b, solver.tait_n)
-        - GilmoreSolver::calculate_enthalpy(p_inf, params.rho_liquid, solver.tait_b, solver.tait_n);
+    let h =
+        GilmoreSolver::calculate_enthalpy(p_wall, params.rho_liquid, solver.tait_b, solver.tait_n)
+            - GilmoreSolver::calculate_enthalpy(
+                p_inf,
+                params.rho_liquid,
+                solver.tait_b,
+                solver.tait_n,
+            );
     let c_wall = solver.calculate_sound_speed(p_wall);
     let dh_dt = solver.estimate_enthalpy_derivative(state, p_wall, dp_dt);
     let u_c = u / c_wall;
