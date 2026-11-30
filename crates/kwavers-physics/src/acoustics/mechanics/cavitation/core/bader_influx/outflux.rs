@@ -4,9 +4,9 @@ use std::f64::consts::PI;
 /// Radius samples over one compression phase.
 #[derive(Debug, Clone, Copy)]
 pub struct CompressionSamples<'a> {
-    /// Bubble-wall radius at each sample [m].
+    /// Bubble-wall radius at each sample (m).
     pub radius: &'a [f64],
-    /// Sample times measured from the cycle start [s], one per radius.
+    /// Sample times measured from the cycle start (s), one per radius.
     pub time: &'a [f64],
 }
 
@@ -20,15 +20,15 @@ pub struct OutfluxMedium {
     /// Saturation concentration `C_0` at the reference pressure
     /// [molecules/m³].
     pub saturation_concentration: f64,
-    /// Gas temperature `T` [K].
+    /// Gas temperature `T` (K).
     pub temperature: f64,
     /// Polytropic exponent `γ` of the gas.
     pub polytropic_exponent: f64,
-    /// Reference (ambient) pressure `P_0` [Pa].
+    /// Reference (ambient) pressure `P_0` (Pa).
     pub ambient_pressure: f64,
 }
 
-/// Net gas transfer [molecules] over a compression-phase radius
+/// Net gas transfer (molecules) over a compression-phase radius
 /// segment (prototype Build 6 generalisation of the Bader 2019a
 /// Eq. (4) thin-boundary-layer flux):
 ///

@@ -77,7 +77,7 @@
 /// this gate compares the expansion ratio against equilibrium.
 pub const IMAGING_FRAGMENTATION_GATE_RMAX_R0: f64 = 5.0;
 
-/// Dissolution removal radius [m] (B2 rule): below this a bubble
+/// Dissolution removal radius (m) (B2 rule): below this a bubble
 /// is counted as dissolved (population loss).
 pub const DISSOLUTION_REMOVAL_RADIUS_M: f64 = 0.1e-6;
 
@@ -92,7 +92,7 @@ pub struct EpsteinPlessetMedium {
     pub gas_density_kg_m3: f64,
     /// Surface tension `σ` [N/m].
     pub surface_tension_n_m: f64,
-    /// Ambient pressure `p0` [Pa].
+    /// Ambient pressure `p0` (Pa).
     pub ambient_pressure_pa: f64,
     /// Far-field saturation ratio `C∞ / C_sat` (dimensionless).
     pub saturation_ratio: f64,
@@ -123,7 +123,7 @@ impl EpsteinPlessetMedium {
 /// `dR² = −2D (C_s − C∞) R / (ρ_g0 (R + 2a/3)) · (dt + 2R(√(age+dt) − √age)/√(πD))`,
 /// with `a = 2σ/p0` and `C_s = C_sat (1 + a/R)`.
 ///
-/// Returns the new radius [m]; 0 when the bubble dissolves within
+/// Returns the new radius (m); 0 when the bubble dissolves within
 /// the step.
 #[must_use]
 pub fn epstein_plesset_step(
@@ -157,11 +157,11 @@ pub fn epstein_plesset_step(
 pub struct ImagingTrain {
     /// Number of imaging pulses in one acquisition.
     pub n_pulses: usize,
-    /// Inter-pulse gap [s] (both papers: 200 µs, 5 kHz PRF).
+    /// Inter-pulse gap (s) (both papers: 200 µs, 5 kHz PRF).
     pub gap_s: f64,
-    /// Bubble age at the first pulse [s] (burst → imaging delay).
+    /// Bubble age at the first pulse (s) (burst → imaging delay).
     pub initial_age_s: f64,
-    /// Acoustic on-time per pulse [s].
+    /// Acoustic on-time per pulse (s).
     pub pulse_on_time_s: f64,
 }
 
@@ -210,7 +210,7 @@ pub struct ImagingPulseEffect {
 /// Outcome of evolving one bubble over an imaging train.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ImagingEvolution {
-    /// Radius after the last pulse [m] (0 if dissolved).
+    /// Radius after the last pulse (m) (0 if dissolved).
     pub final_radius_m: f64,
     /// Signed fractional change `(final − initial) / initial`.
     pub fractional_change: f64,

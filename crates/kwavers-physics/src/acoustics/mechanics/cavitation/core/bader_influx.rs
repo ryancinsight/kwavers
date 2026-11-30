@@ -105,15 +105,15 @@ pub use equilibrium::{
 pub use outflux::{compression_phase_outflux, CompressionSamples, OutfluxMedium};
 
 /// Lower peak-negative-pressure bound of the published influx regime
-/// [Pa] (Bader & Bollen 2018: 14.5 MPa).
+/// (Pa) (Bader & Bollen 2018: 14.5 MPa).
 pub const BADER_INFLUX_MIN_PRESSURE_PA: f64 = 14.5e6;
 /// Upper peak-negative-pressure bound of the published influx regime
-/// [Pa] (Bader et al. 2021: 40 MPa).
+/// (Pa) (Bader et al. 2021: 40 MPa).
 pub const BADER_INFLUX_MAX_PRESSURE_PA: f64 = 40.0e6;
-/// Maximum pulse length of the published influx regime [cycles]
+/// Maximum pulse length of the published influx regime (cycles)
 /// (validated to 5 cycles).
 pub const BADER_INFLUX_MAX_CYCLES: u32 = 5;
-/// Continual-growth threshold [Pa] (Bader & Holland 2016 §3.1:
+/// Continual-growth threshold (Pa) (Bader & Holland 2016 §3.1:
 /// numerical 14.7 MPa; analytic Eq. (9) gives 12.3 MPa). Below this
 /// peak negative pressure a bubble does not grow cycle-over-cycle.
 pub const CONTINUAL_GROWTH_THRESHOLD_PA: f64 = 14.7e6;
@@ -146,12 +146,12 @@ impl BaderHollandFlags {
     }
 }
 
-/// Maximum bubble diameter [m] for a shock-scattering histotripsy
+/// Maximum bubble diameter (m) for a shock-scattering histotripsy
 /// pulse (Bader & Holland 2016, Eq. (10), shock-scattering branch),
 /// with the fit-range flags for the call.
 ///
 /// `peak_negative_pressure` is the peak negative pressure magnitude
-/// [Pa]; `frequency` is in Hz (converted to MHz internally, as the
+/// (Pa); `frequency` is in Hz (converted to MHz internally, as the
 /// fit is stated).
 #[must_use]
 pub fn bader_holland_dmax(peak_negative_pressure: f64, frequency: f64) -> (f64, BaderHollandFlags) {
@@ -168,7 +168,7 @@ pub fn bader_holland_dmax(peak_negative_pressure: f64, frequency: f64) -> (f64, 
     (d_max_um * 1e-6, flags)
 }
 
-/// Time to maximum radius [s], approximated as the tensile-phase
+/// Time to maximum radius (s), approximated as the tensile-phase
 /// duration `1/(2f)` (Bader & Holland 2016 Eq. (7) relation; Bader et
 /// al. 2021 §2D).
 #[must_use]
@@ -179,10 +179,10 @@ pub fn tensile_phase_duration(frequency: f64) -> f64 {
     0.5 / frequency
 }
 
-/// Per-pulse expansion-phase gas influx [molecules] (Bader et al.
+/// Per-pulse expansion-phase gas influx (molecules) (Bader et al.
 /// 2021, Eq. (7)): `Δn = 8·C∞·√(π·D·t_M)·R_M²`.
 ///
-/// `max_radius` is `R_M` [m], `time_to_max` is `t_M` [s],
+/// `max_radius` is `R_M` (m), `time_to_max` is `t_M` (s),
 /// `diffusivity` is `D` [m²/s], and `far_field_concentration` is `C∞`
 /// in **molecules/m³** (multiply a molar concentration by Avogadro's
 /// number). Degenerate inputs return 0.0. This function does not
@@ -270,7 +270,7 @@ pub fn henry_surface_concentration(
     saturation_concentration * p_gas / ambient_pressure
 }
 
-/// Signed expansion-phase influx [molecules] with the surface
+/// Signed expansion-phase influx (molecules) with the surface
 /// concentration in the gradient (Bader et al. 2019a, Eqs. (4)–(6),
 /// generalised form):
 /// `Δn = 8·√(π·D·t_M)·R_M²·(C∞ − C_s)`.

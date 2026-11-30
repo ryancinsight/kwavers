@@ -28,7 +28,7 @@ pub struct IvusTherapyResponse {
 /// The five vessel-wall tissue masks, one flag per sample.
 ///
 /// Factored out because [`ivus_therapy_response`] and
-/// [`ivus_therapy_fields`] take **all five** — 14 of 17 and 14 of 21 of their
+/// [`ivus_therapy_fields`](super::fields::ivus_therapy_fields) take **all five** — 14 of 17 and 14 of 21 of their
 /// parameters respectively. `ivus_chapter_metrics` takes three and is
 /// deliberately left with named fields: a type it would only half-use is
 /// speculative generality, not consolidation.
@@ -55,7 +55,7 @@ pub struct IvusTissueMasks<'a> {
 pub struct IvusTherapyDose {
     /// Radius of the catheter itself `m`.
     pub catheter_radius_m: f64,
-    /// Therapy frequency `[Hz]`.
+    /// Therapy frequency `(Hz)`.
     pub therapy_frequency_hz: f64,
     /// Duty cycle in the interval `[0, 1]`.
     pub therapy_duty_cycle: f64,
@@ -72,7 +72,7 @@ pub struct IvusTherapyDose {
 /// Inputs for [`ivus_therapy_response`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct IvusTherapyResponseInput<'a> {
-    /// Acoustic pressure `[Pa]`, one per sample.
+    /// Acoustic pressure `(Pa)`, one per sample.
     pub pressure_pa: &'a [f64],
     /// Radius from catheter center `m`, same length as [`Self::pressure_pa`].
     pub radius_m: &'a [f64],

@@ -95,8 +95,8 @@ pub fn duryea_aggregation_regime(mechanical_index: f64) -> AggregationRegime {
     }
 }
 
-/// Wall displacement amplitude ξ [m] implied by a peak volume
-/// oscillation amplitude `ΔV` [m³] at equilibrium radius `radius`:
+/// Wall displacement amplitude ξ (m) implied by a peak volume
+/// oscillation amplitude `ΔV` (m³) at equilibrium radius `radius`:
 /// linearised, `ΔV ≈ 4πR0²·ξ`.
 #[must_use]
 pub fn displacement_amplitude(volume_amplitude: f64, radius: f64) -> f64 {
@@ -134,8 +134,8 @@ impl BjerknesRegime {
     }
 }
 
-/// Assess the linear regime of a pair from their radii [m] and peak
-/// volume oscillation amplitudes [m³] (the same amplitudes
+/// Assess the linear regime of a pair from their radii (m) and peak
+/// volume oscillation amplitudes (m³) (the same amplitudes
 /// [`BjerknesCalculator::secondary_bjerknes_force`] takes).
 #[must_use]
 pub fn bjerknes_regime(
@@ -157,8 +157,8 @@ pub fn bjerknes_regime(
     }
 }
 
-/// Radiated pressure amplitude [Pa] of an oscillating bubble at
-/// distance `distance` [m]: `p_rad = ρ·ω²·ΔV/(4πd)`. Compare against
+/// Radiated pressure amplitude (Pa) of an oscillating bubble at
+/// distance `distance` (m): `p_rad = ρ·ω²·ΔV/(4πd)`. Compare against
 /// the drive amplitude for the weak-coupling check (linear pair
 /// theory wants `p_rad ≪ P_A`; the formation conditions give
 /// 26–60%).

@@ -49,7 +49,7 @@ pub fn segment_band_power(
 /// Outcome of a coupled solve.
 #[derive(Debug, Clone)]
 pub struct CoupledSolution {
-    /// Radius histories [m], per bubble, on the grid.
+    /// Radius histories (m), per bubble, on the grid.
     pub radius: Vec<Vec<f64>>,
     /// Wall-velocity histories [m/s], per bubble.
     pub velocity: Vec<Vec<f64>>,
@@ -57,7 +57,7 @@ pub struct CoupledSolution {
     /// (the final pass's output; the coupling source term).
     pub volume_accel: Vec<Vec<f64>>,
     /// Per-pass change of the cloud's total 1.5f₀ segment band
-    /// power [dB] between successive pass outputs (index 0 is the
+    /// power (dB) between successive pass outputs (index 0 is the
     /// change from independent driving to pass 1's input history
     /// blend — see [`solve_coupled_cloud`]). The Picard residual:
     /// it tends to 0 at the fixed point.
@@ -68,7 +68,7 @@ pub struct CoupledSolution {
 ///
 /// `models` holds one bubble model per bubble (each model's
 /// parameters carry that bubble's `r0` and medium); `incident` is
-/// the incident instantaneous-pressure history [Pa] on the same
+/// the incident instantaneous-pressure history (Pa) on the same
 /// grid (`config.n_cycles * config.steps_per_cycle + 1` samples),
 /// spatially uniform over the cloud (the focal-region convention
 /// of WS-B — propagation phase across the cloud is not part of the

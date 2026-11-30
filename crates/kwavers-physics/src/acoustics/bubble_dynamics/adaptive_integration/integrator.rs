@@ -332,7 +332,7 @@ where
 
     /// Check if the state is physically stable
     ///
-    /// Delegates to [`bubble_state_is_stable`], the predicate shared
+    /// Delegates to `bubble_state_is_stable`, the predicate shared
     /// with the implicit SDIRK2 integrator (no absolute
     /// wall-velocity bound — see its docs, KW-PHYS-009 item 5).
     #[must_use]

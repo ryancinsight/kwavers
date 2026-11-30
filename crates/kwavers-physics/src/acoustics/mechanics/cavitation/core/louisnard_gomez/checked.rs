@@ -17,7 +17,7 @@ use kwavers_core::error::{KwaversError, KwaversResult, PhysicsError};
 ///   [`louisnard_gomez_regime`] reports the frequency, pressure,
 ///   radius, or saturation ratio outside the validated range
 ///   (20–100 kHz, 1–5 bar, `R0 < 15 µm`, `0 < C∞* ≤ 1`).
-///   `acoustic_pressure` is the drive amplitude [Pa] the regime bounds
+///   `acoustic_pressure` is the drive amplitude (Pa) the regime bounds
 ///   refer to; it is not otherwise used by the law, which is a
 ///   functional of the radius history.
 pub fn louisnard_gomez_growth_rate_checked(

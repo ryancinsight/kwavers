@@ -1,7 +1,7 @@
 use std::f64::consts::PI;
 
 /// Pair geometry: coupling weights `W[i][j] = ρ/(4π d_ij)`
-/// (diagonal 0) and retardation delays `d_ij / c` [s].
+/// (diagonal 0) and retardation delays `d_ij / c` (s).
 #[must_use]
 pub fn pair_geometry(
     positions: &[[f64; 3]],

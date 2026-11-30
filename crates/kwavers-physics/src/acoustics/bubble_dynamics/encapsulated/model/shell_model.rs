@@ -53,7 +53,7 @@ pub trait EncapsulatedShellModel {
     /// # Acoustic-drive contract
     ///
     /// `p_acoustic` is the INSTANTANEOUS acoustic pressure `p_∞(t) − p0`
-    /// [Pa] at time `t`. The coated-bubble models are all written in terms
+    /// (Pa) at time `t`. The coated-bubble models are all written in terms
     /// of a general time-dependent far-field pressure — Marmottant et al.
     /// (2005, JASA 118(6):3499–3505), Church (1995, JASA 97(3):1510–1521),
     /// de Jong et al. (1994, Ultrasonics 32:447–453) — and instantiate it
