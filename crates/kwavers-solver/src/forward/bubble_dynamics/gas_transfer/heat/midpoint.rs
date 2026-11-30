@@ -1,4 +1,4 @@
-use super::state::{density_fraction, GasHeat, HeatGeometry, HeatPressure};
+use super::state::{GasHeat, HeatGeometry, HeatPressure, density_fraction};
 use crate::forward::bubble_dynamics::gas_transfer::DiffusiveBubbleError;
 use eunomia::RealField;
 
@@ -25,53 +25,65 @@ impl<T: RealField> GasHeat<T> {
         let rate = (self.trial_pressure - self.old_pressure) / geometry.dt;
         let diffusion = self.diffusivity / (mid_pressure * geometry.radius * geometry.radius);
         let thermal_source = (self.gamma - T::ONE) / (self.gamma * mid_pressure);
-        let intervals = self.accepted.len();
         let inverse = self.inverse_step;
         let advection = geometry.velocity / geometry.radius
             + rate / (T::from_count(3) * self.gamma * mid_pressure);
-        let midpoint = |j: usize| {
-            if j == intervals {
-                T::ZERO
-            } else {
-                half * (self.accepted[j] + self.trial[j])
-            }
-        };
-        for j in 0..intervals {
-            let temperature = T::ONE + midpoint(j);
+        // The surface is held at the reference temperature. Advance the
+        // midpoint stencil and the forward elimination in the same order.
+        let mut midpoints = self
+            .accepted
+            .iter()
+            .zip(&self.trial)
+            .map(|(&old, &trial)| half * (old + trial))
+            .chain(std::iter::once(T::ZERO));
+        let mut midpoint = midpoints
+            .next()
+            .expect("invariant: the surface supplies a midpoint");
+        let mut previous = None;
+        for ((row, &accepted), next) in self.rows.iter_mut().zip(&self.accepted).zip(midpoints) {
+            let temperature = T::ONE + midpoint;
             let center = temperature * diffusion * inverse * inverse;
-            let (left, right) = if j == 0 {
-                // The even spherical temperature has ∇²q(0)=3q_yy(0).
-                (T::ZERO, T::from_count(6) * center)
-            } else {
-                let y = T::from_count(j) / inverse;
-                let gradient = (midpoint(j + 1) - midpoint(j - 1)) * half * inverse;
-                let drift = (two * temperature * diffusion / y + y * advection
-                    - diffusion * gradient)
-                    * half
-                    * inverse;
-                (center - drift, center + drift)
-            };
-            let left = left * half * geometry.dt;
-            let right = right * half * geometry.dt;
-            let previous = j.checked_sub(1);
-            let pivot = T::ONE + left + right + previous.map_or(T::ZERO, |k| left * self.upper[k]);
+            let (left, right, upper, base, response) =
+                if let Some((previous_midpoint, upper, base, response)) = previous {
+                    let y = row.coordinate;
+                    let gradient = (next - previous_midpoint) * half * inverse;
+                    let drift = (two * temperature * diffusion / y + y * advection
+                        - diffusion * gradient)
+                        * half
+                        * inverse;
+                    let left = (center - drift) * half * geometry.dt;
+                    let right = (center + drift) * half * geometry.dt;
+                    (left, right, left * upper, left * base, left * response)
+                } else {
+                    // The even spherical temperature has ∇²q(0)=3q_yy(0).
+                    (
+                        T::ZERO * half * geometry.dt,
+                        (T::from_count(6) * center) * half * geometry.dt,
+                        T::ZERO,
+                        T::ZERO,
+                        T::ZERO,
+                    )
+                };
+            let pivot = T::ONE + left + right + upper;
             if !pivot.is_finite() || pivot <= T::ZERO {
                 return Err(DiffusiveBubbleError::InvalidState("gas heat pivot"));
             }
-            self.upper[j] = -right / pivot;
-            self.base[j] =
-                (self.accepted[j] + previous.map_or(T::ZERO, |k| left * self.base[k])) / pivot;
-            self.response[j] = (half * thermal_source * temperature
-                + previous.map_or(T::ZERO, |k| left * self.response[k]))
-                / pivot;
+            row.upper = -right / pivot;
+            row.base = (accepted + base) / pivot;
+            row.response = (half * thermal_source * temperature + response) / pivot;
+            previous = Some((midpoint, row.upper, row.base, row.response));
+            midpoint = next;
         }
-        for j in (0..intervals - 1).rev() {
-            self.base[j] = self.base[j] - self.upper[j] * self.base[j + 1];
-            self.response[j] = self.response[j] - self.upper[j] * self.response[j + 1];
-        }
-        for j in 0..intervals {
-            self.base[j] = two * self.base[j] - self.accepted[j];
-            self.response[j] = two * self.response[j];
+
+        let mut next = None;
+        for (row, &accepted) in self.rows.iter_mut().zip(&self.accepted).rev() {
+            if let Some((base, response)) = next {
+                row.base = row.base - row.upper * base;
+                row.response = row.response - row.upper * response;
+            }
+            next = Some((row.base, row.response));
+            row.base = two * row.base - accepted;
+            row.response = two * row.response;
         }
 
         let iso = density_fraction(
@@ -82,10 +94,10 @@ impl<T: RealField> GasHeat<T> {
         let increment = self.increment(iso, tolerance)?;
         let endpoint = self.old_pressure + increment;
         let mut change = (endpoint - self.trial_pressure).abs();
-        for j in 0..intervals {
-            let value = self.base[j] + increment * self.response[j];
-            change = change.max((value - self.trial[j]).abs());
-            self.trial[j] = value;
+        for (row, trial) in self.rows.iter().zip(&mut self.trial) {
+            let value = row.base + increment * row.response;
+            change = change.max((value - *trial).abs());
+            *trial = value;
         }
         self.trial_pressure = endpoint;
         Ok(HeatPressure {
@@ -104,15 +116,15 @@ impl<T: RealField> GasHeat<T> {
             }
             let mut integral = T::ZERO;
             let mut derivative = T::ZERO;
-            for j in 0..self.accepted.len() {
-                let q = self.base[j] + increment * self.response[j];
+            for row in &self.rows {
+                let q = row.base + increment * row.response;
                 let temperature = T::ONE + q;
                 if !temperature.is_finite() || temperature <= T::ZERO {
                     return Err(DiffusiveBubbleError::InvalidState("gas temperature"));
                 }
-                let weight = self.weights[j] / temperature;
+                let weight = row.weight / temperature;
                 integral -= weight * q;
-                derivative -= weight * self.response[j] / temperature;
+                derivative -= weight * row.response / temperature;
             }
             // Use I−1 and the pressure perturbation to preserve sub-ppm changes.
             let residual = self.old_pressure + increment - iso + pressure * integral;

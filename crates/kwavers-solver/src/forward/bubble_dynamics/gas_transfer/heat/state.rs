@@ -22,14 +22,19 @@ pub(in super::super) struct GasHeat<T> {
     pub(super) diffusivity: T,
     pub(super) radius: T,
     pub(super) inverse_step: T,
-    pub(super) weights: Vec<T>,
+    pub(super) rows: Vec<HeatRow<T>>,
     pub(super) accepted: Vec<T>,
     pub(super) trial: Vec<T>,
-    pub(super) upper: Vec<T>,
-    pub(super) base: Vec<T>,
-    pub(super) response: Vec<T>,
     pub(super) old_pressure: T,
     pub(super) trial_pressure: T,
+}
+
+pub(super) struct HeatRow<T> {
+    pub(super) coordinate: T,
+    pub(super) weight: T,
+    pub(super) upper: T,
+    pub(super) base: T,
+    pub(super) response: T,
 }
 
 impl<T: RealField> GasHeat<T> {
@@ -53,11 +58,21 @@ impl<T: RealField> GasHeat<T> {
         if !inverse_step.is_finite() {
             return Err(DiffusiveBubbleError::InvalidState("gas heat grid"));
         }
-        let weights = (0..count)
+        let rows = (0..count)
             .map(|j| {
-                let y = T::from_count(j) / inverse_step;
+                let coordinate = T::from_count(j) / inverse_step;
                 // Simpson weights for 3 times the spherical volume integral.
-                T::from_count(if j.is_multiple_of(2) { 2 } else { 4 }) * y * y / inverse_step
+                let weight = T::from_count(if j.is_multiple_of(2) { 2 } else { 4 })
+                    * coordinate
+                    * coordinate
+                    / inverse_step;
+                HeatRow {
+                    coordinate,
+                    weight,
+                    upper: T::ZERO,
+                    base: T::ZERO,
+                    response: T::ZERO,
+                }
             })
             .collect();
         Ok(Self {
@@ -65,12 +80,9 @@ impl<T: RealField> GasHeat<T> {
             diffusivity,
             radius,
             inverse_step,
-            weights,
+            rows,
             accepted: vec![T::ZERO; count],
             trial: vec![T::ZERO; count],
-            upper: vec![T::ZERO; count],
-            base: vec![T::ZERO; count],
-            response: vec![T::ZERO; count],
             old_pressure: T::ZERO,
             trial_pressure: T::ZERO,
         })
@@ -78,10 +90,12 @@ impl<T: RealField> GasHeat<T> {
 
     pub(in super::super) fn pressure_fraction(&self, radius: T, gas_fraction: T) -> T {
         let integral = self
-            .weights
+            .rows
             .iter()
             .zip(&self.accepted)
-            .fold(T::ZERO, |sum, (&w, &q)| sum - w * q / (T::ONE + q));
+            .fold(T::ZERO, |sum, (row, &q)| {
+                sum - row.weight * q / (T::ONE + q)
+            });
         (density_fraction(self.radius, radius, gas_fraction) - integral) / (T::ONE + integral)
     }
 

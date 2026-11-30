@@ -4,7 +4,7 @@ use aequitas::systems::si::quantities::{AmountOfSubstance, Length, MolarConcentr
 use eunomia::FloatElement;
 use kwavers_core::constants::numerical::FOUR_PI;
 use kwavers_physics::acoustics::bubble_dynamics::gas_transfer::{
-    spherical_diffusion_metric, GasDiffusionWall, SphericalGasDiffusion,
+    GasDiffusionWall, SphericalGasDiffusion, spherical_diffusion_metric,
 };
 /// Gas exchanged across the two boundaries during one step.
 #[derive(Debug, Clone, Copy)]
@@ -180,58 +180,67 @@ impl<T: FloatElement> TransientGasDiffusion<T> {
         boundary: T,
         implicit: T,
     ) -> Result<GasTransfer<T>, GasTransferError> {
-        let cells = self.liquid.len();
         let explicit = T::ONE - implicit;
+        let size = implicit * time;
         let wall_metric = spherical_diffusion_metric(radius_cubed, T::ZERO);
         let [wall_first, wall_second] = self.grid.inner_weights.map(|w| w * wall_metric);
         let mut left = T::ZERO;
         let mut rhs_previous = T::ZERO;
+        let mut upper_previous = None;
         // Factor and solve for concentration at the time quadrature point.
         // Each row is h_j q_j − θ∆τ(F_right(q) − F_left(q)) = h_j c_j.
         // The row sum before imposing the boundary is h_j > 0. The wall
         // weight on the second cell is negative, so the coupled off-diagonal
         // entries are nonpositive and the wall adds a positive row sum.
-        for j in 0..cells {
-            let metric = spherical_diffusion_metric(radius_cubed, self.grid.faces[j + 1]);
-            let right = metric * self.grid.inverse_distances[j];
-            let width = self.grid.widths[j];
-            let size = implicit * time;
-            let (diagonal, right_neighbor, boundary_term) = if j == 0 {
-                (
-                    right + wall_first,
-                    right - wall_second,
-                    (wall_first + wall_second) * boundary,
-                )
-            } else {
-                (left + right, right, T::ZERO)
-            };
-            let pivot = width
-                + size * diagonal
-                + if j == 0 {
-                    T::ZERO
+        let grid = self.grid.faces[1..]
+            .iter()
+            .zip(&self.grid.inverse_distances)
+            .zip(&self.grid.widths);
+        for ((((face, distance), width), &old), (upper, trial)) in grid
+            .zip(&self.liquid)
+            .zip(self.upper.iter_mut().zip(&mut self.trial))
+        {
+            let metric = spherical_diffusion_metric(radius_cubed, *face);
+            let right = metric * *distance;
+            let (diagonal, right_neighbor, boundary_term, correction) =
+                if let Some(previous) = upper_previous {
+                    (left + right, right, T::ZERO, size * left * previous)
                 } else {
-                    size * left * self.upper[j - 1]
+                    (
+                        right + wall_first,
+                        right - wall_second,
+                        (wall_first + wall_second) * boundary,
+                        T::ZERO,
+                    )
                 };
+            let pivot = *width + size * diagonal + correction;
             if pivot <= T::ZERO || !pivot.is_finite() {
                 return Err(GasTransferError::Unrepresentable);
             }
-            let rhs = width * self.liquid[j] + size * (boundary_term + left * rhs_previous);
-            self.upper[j] = (T::ZERO - size * right_neighbor) / pivot;
-            self.trial[j] = rhs / pivot;
-            rhs_previous = self.trial[j];
+            let rhs = *width * old + size * (boundary_term + left * rhs_previous);
+            *upper = (T::ZERO - size * right_neighbor) / pivot;
+            *trial = rhs / pivot;
+            upper_previous = Some(*upper);
+            rhs_previous = *trial;
             left = right;
         }
-        for j in (0..cells - 1).rev() {
-            let neighbor = self.trial[j + 1];
-            self.trial[j] -= self.upper[j] * neighbor;
+
+        let Some((last, preceding)) = self.trial.split_last_mut() else {
+            unreachable!("invariant: the constructed radial grid has at least two cells");
+        };
+        let reservoir_flux = left * *last;
+        let mut neighbor = *last;
+        for (trial, &upper) in preceding.iter_mut().zip(&self.upper).rev() {
+            *trial -= upper * neighbor;
+            neighbor = *trial;
         }
 
         let wall_flux =
             wall_first * (self.trial[0] - boundary) + wall_second * (self.trial[1] - boundary);
-        let reservoir_flux = left * self.trial[cells - 1];
         for (trial, &old) in self.trial.iter_mut().zip(&self.liquid) {
             *trial = (*trial - explicit * old) / implicit;
         }
+
         let to_moles = self.volume_scale * time;
         let wall_amount = to_moles * wall_flux;
         let reservoir_amount = to_moles * reservoir_flux;
