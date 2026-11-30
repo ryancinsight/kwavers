@@ -191,14 +191,15 @@ fn regime_guard_flags_trigger_pressures() {
 
 #[test]
 fn column_major_history_uses_logical_indices() {
+    // Logical rows are [1, 2] and [3, 4], stored column-major.
     let history = Array2::new(
         Layout::f_contiguous([2, 2]).unwrap(),
-        VecStorage::fill(4, 1.0),
+        VecStorage::new(vec![1.0, 3.0, 2.0, 4.0]),
     )
     .unwrap();
     let weights = Array2::from_shape_vec([2, 2], vec![0.0, 1.0, 1.0, 0.0]).unwrap();
     let delays = Array2::zeros([2, 2]);
     let coupled = coupling_field(&history, &weights, &delays, 1.0);
-    assert_eq!(coupled[[0, 0]], 1.0);
+    assert_eq!(coupled[[0, 0]], 3.0);
     assert_eq!(coupled[[1, 0]], 1.0);
 }
