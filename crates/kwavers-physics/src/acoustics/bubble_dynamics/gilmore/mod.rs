@@ -8,10 +8,14 @@
 //! in a viscous compressible liquid". Hydrodynamics Laboratory Report 26-4,
 //! California Institute of Technology.
 
-use super::{acoustic_pressure::InstantaneousPressure, BubbleParameters, BubbleState};
+use super::{BubbleParameters, BubbleState, acoustic_pressure::InstantaneousPressure};
 use aequitas::systems::si::quantities::PressureRate;
 use kwavers_core::constants::{ATMOSPHERIC_PRESSURE, WATER_TAIT_B, WATER_TAIT_N};
 use kwavers_core::error::KwaversResult;
+
+mod wall_mach;
+
+use wall_mach::regularised_one_minus_wall_mach;
 
 /// Gilmore equation solver for high-amplitude bubble dynamics
 #[derive(Debug)]
@@ -20,40 +24,6 @@ pub struct GilmoreSolver {
     /// Tait equation parameters for water
     pub(super) tait_b: f64,
     pub(super) tait_n: f64,
-}
-
-/// Floor on |(1 − u/C)| in the Gilmore left-hand coefficient, where
-/// `C` is the local Tait sound speed at the bubble wall.
-///
-/// The coefficient (1 − u/C) is singular only at u = +C exactly. It is
-/// regularised to this floor (sign preserved) so the acceleration
-/// stays defined in a neighbourhood of the singularity instead of the
-/// model erroring out: the inertial-collapse trajectories this model
-/// exists for pass wall Mach numbers (against the local wall sound
-/// speed) beyond the old |u/C| > 0.99 hard error. The floor value
-/// 0.01 is the complement of the old 0.99 guard, so every evaluation
-/// the old guard admitted is computed with the unmodified coefficient
-/// and is bit-identical; only the previously-erroring domain is
-/// extended. States with |u| ≳ C are outside the Kirkwood–Bethe
-/// derivation regime — they are *flagged* via `state.mach_number`,
-/// not errored. (The Keller–Miksis floor is 0.05 against its
-/// ambient-c Mach and its old 0.95 guard — same construction,
-/// model-local values; see KW-PHYS-009 item 5.)
-const WALL_MACH_COEFFICIENT_FLOOR: f64 = 0.01;
-
-/// Regularised (1 − u/C): clamped away from zero at
-/// [`WALL_MACH_COEFFICIENT_FLOOR`], sign preserved.
-fn regularised_one_minus_wall_mach(u_c: f64) -> f64 {
-    let x = 1.0 - u_c;
-    if x.abs() < WALL_MACH_COEFFICIENT_FLOOR {
-        if x < 0.0 {
-            -WALL_MACH_COEFFICIENT_FLOOR
-        } else {
-            WALL_MACH_COEFFICIENT_FLOOR
-        }
-    } else {
-        x
-    }
 }
 
 impl GilmoreSolver {
@@ -136,7 +106,7 @@ impl GilmoreSolver {
     /// precisely the violent-collapse regime this model exists for —
     /// the same defect removed from Keller–Miksis under KW-PHYS-009
     /// item 5. The coefficient is therefore regularised to a
-    /// sign-preserving floor ([`WALL_MACH_COEFFICIENT_FLOOR`] = 0.01,
+    /// sign-preserving floor (0.01,
     /// the old guard's complement, so every evaluation the old code
     /// returned `Ok` for is bit-identical; only the
     /// previously-erroring domain is new) and the excursion is
