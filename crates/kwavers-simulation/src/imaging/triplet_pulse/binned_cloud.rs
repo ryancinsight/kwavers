@@ -41,7 +41,8 @@
 //! test below.
 
 use super::TripletPulseCloud;
-use eunomia::{FloatElement, IntegerTarget};
+use eunomia::convert::IntegerTarget;
+use eunomia::FloatElement;
 
 /// A bubble size distribution on a binned radius grid, in the
 /// formation model's format: bin-centre radii (m) and per-bin

@@ -1,7 +1,8 @@
 mod phase_acquisition;
 
 use super::*;
-use eunomia::{FloatElement, IntegerTarget};
+use eunomia::convert::IntegerTarget;
+use eunomia::FloatElement;
 
 #[test]
 fn hp_response_matches_kuji_shape() {
