@@ -41,8 +41,11 @@ pub struct TimeScaleSeparator {
     grid: Grid,
     /// Minimum time scale ratio for separation
     min_separation_ratio: f64,
-    /// History of time scales
-    time_scale_history: Vec<Vec<f64>>,
+    /// Summary of the most recently analyzed time scales: count, fastest, slowest.
+    ///
+    /// Stiffness only depends on these values, so retaining every previous vector
+    /// would add allocations without changing the separator's observable behavior.
+    last_time_scale_range: Option<(usize, f64, f64)>,
 }
 
 impl TimeScaleSeparator {
@@ -51,7 +54,7 @@ impl TimeScaleSeparator {
         Self {
             grid: grid.clone(),
             min_separation_ratio: 10.0,
-            time_scale_history: Vec::new(),
+            last_time_scale_range: None,
         }
     }
 
@@ -90,17 +93,20 @@ impl TimeScaleSeparator {
         // Sort time scales from fastest to slowest
         time_scales.sort_by(|a, b| a.total_cmp(b));
 
-        // Store in history
-        self.time_scale_history.push(time_scales.clone());
+        // Stiffness only needs the range and count of the latest analysis.
+        self.last_time_scale_range = time_scales
+            .first()
+            .zip(time_scales.last())
+            .map(|(&fastest, &slowest)| (time_scales.len(), fastest, slowest));
 
         Ok(time_scales)
     }
 
     /// Determine if the system is stiff based on time scale separation
     pub fn is_stiff(&self) -> bool {
-        if let Some(last_scales) = self.time_scale_history.last() {
-            if last_scales.len() >= 2 {
-                let ratio = last_scales[last_scales.len() - 1] / last_scales[0];
+        if let Some((count, fastest, slowest)) = self.last_time_scale_range {
+            if count >= 2 {
+                let ratio = slowest / fastest;
                 return ratio > self.min_separation_ratio;
             }
         }

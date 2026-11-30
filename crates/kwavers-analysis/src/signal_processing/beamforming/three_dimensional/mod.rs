@@ -55,7 +55,7 @@ mod streaming;
 pub use config::{
     Beamforming3dApodizationWindow, BeamformingAlgorithm3D, BeamformingConfig3D, BeamformingMetrics,
 };
-pub use cpu::delay_and_sum_cpu as delay_and_sum_cpu_reference;
+pub use cpu::delay_and_sum_cpu_reference;
 pub use processor::BeamformingProcessor3D;
 #[cfg(feature = "gpu")]
 pub use provider::BeamformingGpuProvider;

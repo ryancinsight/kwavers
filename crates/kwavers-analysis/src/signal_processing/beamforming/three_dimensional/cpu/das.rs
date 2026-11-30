@@ -63,7 +63,7 @@ use kwavers_core::error::{KwaversError, KwaversResult};
 // non-test caller (`processing::algorithms`) is `cfg(not(gpu))`, so the lib
 // build sees no caller; tests still use it. Keep it, silence dead_code on gpu.
 #[cfg_attr(feature = "gpu", allow(dead_code))]
-pub fn delay_and_sum_cpu(
+pub fn delay_and_sum_cpu_reference(
     rf_data: &Array4<f32>,
     config: &BeamformingConfig3D,
     apodization: &Beamforming3dApodizationWindow,
@@ -231,7 +231,8 @@ mod tests {
         rf[[0, 0, 0, 0]] = 7.0;
 
         let vol =
-            delay_and_sum_cpu(&rf, &config, &Beamforming3dApodizationWindow::Rectangular).unwrap();
+            delay_and_sum_cpu_reference(&rf, &config, &Beamforming3dApodizationWindow::Rectangular)
+                .unwrap();
         assert!(
             (vol[[0, 0, 0]] - 7.0_f32).abs() < 1e-5_f32,
             "DAS zero-delay passthrough: expected 7.0, got {}",
@@ -241,11 +242,11 @@ mod tests {
 
     /// ## Theorem: Channel-count mismatch rejected
     ///
-    /// `delay_and_sum_cpu` returns `KwaversError::InvalidInput` when the RF
+    /// `delay_and_sum_cpu_reference` returns `KwaversError::InvalidInput` when the RF
     /// channel axis ≠ nel_x × nel_y × nel_z.
     ///
     /// ## Proof
-    /// The guard at the top of `delay_and_sum_cpu` checks `channels ==
+    /// The guard at the top of `delay_and_sum_cpu_reference` checks `channels ==
     /// expected_channels` and short-circuits with an error otherwise.
     /// # Panics
     /// - Panics with `"expected InvalidInput, got {other:?}"`.
@@ -261,7 +262,8 @@ mod tests {
         );
         // RF supplies 5 channels; config expects 1.
         let rf = Array4::<f32>::zeros((1, 5, 4, 1));
-        let result = delay_and_sum_cpu(&rf, &config, &Beamforming3dApodizationWindow::Rectangular);
+        let result =
+            delay_and_sum_cpu_reference(&rf, &config, &Beamforming3dApodizationWindow::Rectangular);
         match result.expect_err("DAS must reject channel count mismatch") {
             KwaversError::InvalidInput(msg) => {
                 assert!(
@@ -302,7 +304,8 @@ mod tests {
             rf[[0, ch, 0, 0]] = 1.0;
         }
         let vol =
-            delay_and_sum_cpu(&rf, &config, &Beamforming3dApodizationWindow::Rectangular).unwrap();
+            delay_and_sum_cpu_reference(&rf, &config, &Beamforming3dApodizationWindow::Rectangular)
+                .unwrap();
         let expected = M as f32;
         assert!(
             (vol[[0, 0, 0]] - expected).abs() < 1e-5_f32,
@@ -348,7 +351,8 @@ mod tests {
         rf[[0, 1, 1, 0]] = 5.0;
 
         let vol =
-            delay_and_sum_cpu(&rf, &config, &Beamforming3dApodizationWindow::Rectangular).unwrap();
+            delay_and_sum_cpu_reference(&rf, &config, &Beamforming3dApodizationWindow::Rectangular)
+                .unwrap();
         assert!(
             (vol[[0, 0, 0]] - 10.0_f32).abs() < 1e-4_f32,
             "DAS delay geometry: expected 10.0, got {}",

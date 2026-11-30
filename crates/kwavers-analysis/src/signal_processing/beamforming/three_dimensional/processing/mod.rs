@@ -82,7 +82,7 @@ impl BeamformingProcessor3D {
     /// CPU 3D beamforming dispatcher — active when the `gpu` feature is absent.
     ///
     /// Dispatches to the analytically specified CPU kernels in `super::cpu`:
-    /// - `DelayAndSum` → `cpu::delay_and_sum_cpu`
+    /// - `DelayAndSum` → `cpu::delay_and_sum_cpu_reference`
     /// - `MVDR3D`     → `cpu::mvdr_cpu`
     /// - `SAFT3D`     → [`SaftProcessor::reconstruct_volume`] (pure-CPU, no GPU dependency)
     ///

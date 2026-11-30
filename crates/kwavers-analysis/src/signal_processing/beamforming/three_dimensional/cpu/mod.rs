@@ -22,6 +22,6 @@ pub mod mvdr;
 // tests (via `super::cpu::*`). Under `gpu` the non-test consumers vanish, so the
 // lib build reports them unused; silence only there.
 #[cfg_attr(feature = "gpu", allow(unused_imports))]
-pub use das::delay_and_sum_cpu;
+pub use das::delay_and_sum_cpu_reference;
 #[cfg_attr(feature = "gpu", allow(unused_imports))]
 pub use mvdr::mvdr_cpu;

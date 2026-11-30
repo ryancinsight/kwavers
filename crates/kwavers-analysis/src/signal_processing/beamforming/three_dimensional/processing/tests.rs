@@ -1,6 +1,3 @@
-#[allow(unused_imports)]
-use super::*;
-
 #[cfg(feature = "gpu")]
 #[derive(Debug)]
 struct TestBeamformingProvider;

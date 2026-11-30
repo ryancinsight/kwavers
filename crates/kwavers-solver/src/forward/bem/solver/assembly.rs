@@ -90,7 +90,6 @@ impl BemSolver {
 ///
 /// Uses a hand-rolled complex BiCGSTAB to avoid the `RealField` bound
 /// required by `leto_ops::bicgstab`, which is designed for real-valued systems.
-#[allow(unused_assignments)]
 pub fn solve_csr_complex(
     a_matrix: &CompressedSparseRowMatrix<Complex64>,
     b: &Array1<Complex64>,
@@ -102,9 +101,6 @@ pub fn solve_csr_complex(
     let mut r = b.clone();
     let mut p = Array1::zeros([n]);
     let mut ap = Array1::zeros([n]);
-    let mut alpha = Complex64::new(0.0, 0.0);
-    let mut beta = Complex64::new(0.0, 0.0);
-    let mut rho = Complex64::new(0.0, 0.0);
     let mut rho_old = Complex64::new(0.0, 0.0);
     let mut k = 0usize;
 
@@ -132,7 +128,7 @@ pub fn solve_csr_complex(
     }
 
     while k < max_iter {
-        rho = r.iter().map(|&v| v * v.conj()).sum();
+        let rho: Complex64 = r.iter().map(|&v| v * v.conj()).sum();
         if rho.norm() < tol {
             break;
         }
@@ -141,7 +137,7 @@ pub fn solve_csr_complex(
                 p[i] = r[i];
             }
         } else {
-            beta = rho / rho_old;
+            let beta = rho / rho_old;
             for i in 0..n {
                 p[i] = r[i] + beta * p[i];
             }
@@ -169,7 +165,7 @@ pub fn solve_csr_complex(
                 ap[i] = sum;
             }
         }
-        alpha = rho
+        let alpha = rho
             / (p.iter()
                 .zip(ap.iter())
                 .map(|(pi, api)| pi * api.conj())

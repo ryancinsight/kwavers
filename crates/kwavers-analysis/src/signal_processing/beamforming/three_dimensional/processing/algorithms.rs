@@ -58,7 +58,7 @@ where
 impl BeamformingProcessor3D {
     /// CPU delay-and-sum dispatch.
     ///
-    /// Forwards to [`super::super::cpu::delay_and_sum_cpu`].  The `dynamic_focusing`
+    /// Forwards to [`super::super::cpu::delay_and_sum_cpu_reference`].  The `dynamic_focusing`
     /// and `sub_volume_size` flags are accepted for API symmetry with the GPU path;
     /// the CPU kernel processes the whole volume through Moirai data parallelism.
     /// # Errors
@@ -71,7 +71,7 @@ impl BeamformingProcessor3D {
         apodization: &Beamforming3dApodizationWindow,
         _sub_volume_size: Option<(usize, usize, usize)>,
     ) -> KwaversResult<Array3<f32>> {
-        super::super::cpu::delay_and_sum_cpu(rf_data, &self.config, apodization)
+        super::super::cpu::delay_and_sum_cpu_reference(rf_data, &self.config, apodization)
     }
 }
 

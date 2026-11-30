@@ -11,22 +11,8 @@ impl OptimizedRuntime {
         let input_size = 3;
         let output_size = 1;
 
-        let mut w0 = Vec::new();
-        let mut b0 = Vec::new();
-        for _ in 0..hidden_size {
-            w0.push(vec![0.0; input_size]);
-            b0.push(0.0);
-        }
-
-        let mut w1 = Vec::new();
-        let mut b1 = Vec::new();
-        for _ in 0..output_size {
-            w1.push(vec![0.0; hidden_size]);
-            b1.push(0.0);
-        }
-
-        let weights = vec![w0, w1];
-        let biases = vec![b0, b1];
+        let weights = vec![0.0; hidden_size * input_size + output_size * hidden_size];
+        let biases = vec![0.0; hidden_size + output_size];
 
         Self {
             compiler,
@@ -83,25 +69,29 @@ impl OptimizedRuntime {
     }
 
     fn simulate_optimized_inference(&self, input: &[f32], output: &mut [f32]) {
+        let input_size = 3;
         let x = input[0];
         let y = input[1];
         let t = input[2];
 
         let mut h1 = Vec::with_capacity(self.config.hidden_sizes[0]);
+        let hidden_size = self.config.hidden_sizes[0];
+        let first_layer_weights = input_size * hidden_size;
         for i in 0..self.config.hidden_sizes[0] {
-            let mut sum = self.weights[0][i][0] * x
-                + self.weights[0][i][1] * y
-                + self.weights[0][i][2] * t
-                + self.biases[0][i];
+            let weight_offset = i * input_size;
+            let mut sum = self.weights[weight_offset] * x
+                + self.weights[weight_offset + 1] * y
+                + self.weights[weight_offset + 2] * t
+                + self.biases[i];
             sum = sum.tanh();
             h1.push(sum);
         }
 
         let mut result = 0.0;
-        for (w, &h) in self.weights[1][0].iter().zip(h1.iter()) {
+        for (w, &h) in self.weights[first_layer_weights..].iter().zip(h1.iter()) {
             result += w * h;
         }
-        result += self.biases[1][0];
+        result += self.biases[hidden_size];
 
         let c = kwavers_core::constants::fundamental::SOUND_SPEED_WATER_SIM as f32;
         let residual_correction = Self::compute_wave_residual_jit(x, y, t, result, c);

@@ -100,11 +100,8 @@ impl EnsembleQuantifier {
         training_data: &[Array2<f32>],
         training_targets: &[Array2<f32>],
     ) -> KwaversResult<()> {
-        let bootstrap_samples: Vec<Vec<usize>> = (0..self.ensemble_models.len())
-            .map(|_| Self::bootstrap_sample(training_data.len()))
-            .collect();
-
-        for (model_idx, bootstrap_indices) in bootstrap_samples.into_iter().enumerate() {
+        for model in &mut self.ensemble_models {
+            let bootstrap_indices = Self::bootstrap_sample(training_data.len());
             let bootstrap_data: Vec<_> = bootstrap_indices
                 .iter()
                 .map(|&idx| training_data[idx].clone())
@@ -114,7 +111,7 @@ impl EnsembleQuantifier {
                 .map(|&idx| training_targets[idx].clone())
                 .collect();
 
-            self.ensemble_models[model_idx].train(&bootstrap_data, &bootstrap_targets)?;
+            model.train(&bootstrap_data, &bootstrap_targets)?;
         }
 
         Ok(())

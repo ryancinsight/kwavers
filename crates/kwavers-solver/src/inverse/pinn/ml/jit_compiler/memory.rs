@@ -23,7 +23,7 @@ impl JitMemoryPool {
     ///
     pub fn allocate_for_kernel(&mut self, _kernel_id: &str) -> KwaversResult<()> {
         for &size in &self.buffer_sizes {
-            self.buffers.push(vec![0.0; size]);
+            self.buffers.extend(std::iter::repeat_n(0.0, size));
         }
         Ok(())
     }
@@ -44,8 +44,7 @@ impl JitMemoryPool {
 
     pub fn get_total_allocated(&self) -> usize {
         self.buffers
-            .iter()
-            .map(|b| (b.len()) * std::mem::size_of::<f32>())
-            .sum()
+            .len()
+            .saturating_mul(std::mem::size_of::<f32>())
     }
 }

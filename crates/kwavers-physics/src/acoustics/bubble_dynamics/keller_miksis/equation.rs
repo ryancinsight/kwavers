@@ -137,7 +137,7 @@ pub(crate) fn calculate_acceleration(
 
     // Time derivative of wall pressure for radiation damping term
     // This accounts for compressibility through the R/ρc × dp_B/dt term
-    let dp_wall_dt = estimate_wall_pressure_derivative(model, state, p_gas, r, v, gamma, dp_dt)?;
+    let dp_wall_dt = estimate_wall_pressure_derivative(model, p_gas, r, v, gamma, dp_dt)?;
 
     // Keller-Miksis equation components
     let v_c = v / c;
@@ -215,10 +215,8 @@ pub(crate) fn calculate_acceleration(
 /// # Errors
 /// - Returns [`Err`] if an internal constraint is violated.
 ///
-#[allow(clippy::too_many_arguments)]
 fn estimate_wall_pressure_derivative(
     model: &KellerMiksisModel,
-    _state: &BubbleState,
     p_gas: f64,
     r: f64,
     v: f64,

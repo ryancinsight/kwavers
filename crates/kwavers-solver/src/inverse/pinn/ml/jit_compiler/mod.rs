@@ -80,8 +80,8 @@ pub struct OptimizedRuntime {
     active_kernels: HashMap<String, CompiledKernel>,
     memory_pool: JitMemoryPool,
     config: RuntimeConfig,
-    weights: Vec<Vec<Vec<f32>>>,
-    biases: Vec<Vec<f32>>,
+    weights: Vec<f32>,
+    biases: Vec<f32>,
 }
 
 /// Runtime configuration for optimized inference
@@ -103,7 +103,7 @@ impl Default for RuntimeConfig {
 /// Memory pool for efficient inference allocation
 #[derive(Debug)]
 pub struct JitMemoryPool {
-    buffers: Vec<Vec<f32>>,
+    buffers: Vec<f32>,
     buffer_sizes: Vec<usize>,
     _current_index: usize,
 }
