@@ -12,10 +12,10 @@
 
 use std::collections::HashMap;
 
+use crate::board::{Board, NetId};
 use aequitas::systems::si::quantities::{
     ElectricConductance, ElectricCurrent, ElectricPotential, ElectricalImpedance,
 };
-use crate::board::{Board, NetId};
 
 /// Worst-case IR drop on a power net.
 #[derive(Debug, Clone, Copy)]
