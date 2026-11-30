@@ -58,7 +58,6 @@ pub(super) struct PassHistories {
 /// Integrate one Picard pass for the whole cloud under the given
 /// per-bubble total-drive grids. RK4 in the Python reference's
 /// stage arrangement.
-#[allow(clippy::type_complexity)]
 pub(super) fn integrate_pass<M: AdaptiveBubbleModel>(
     models: &[M],
     bubbles: &[CoupledBubble],
