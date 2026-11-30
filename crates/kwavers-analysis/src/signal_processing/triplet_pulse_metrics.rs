@@ -206,28 +206,6 @@ pub fn coherent_das_envelope(
     Ok(image)
 }
 
-/// Channel RF of the three transmit phases of one acquisition.
-pub struct PhaseRf<'a> {
-    /// RF of the 0° phase, one row per element.
-    pub ph0: ArrayView2<'a, f64>,
-    /// RF of the 120° phase, same shape as `ph0`.
-    pub ph120: ArrayView2<'a, f64>,
-    /// RF of the 240° phase, same shape as `ph0`.
-    pub ph240: ArrayView2<'a, f64>,
-}
-
-/// Declared Kuji high-pass applied to every channel before
-/// beamforming (spec step 2).
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct KujiFilter {
-    /// Passband edge `fc` [Hz].
-    pub fc_hz: f64,
-    /// Realisation of the high-pass.
-    pub shape: KujiFilterShape,
-    /// Whether the declared probe receive band is also applied.
-    pub probe_band: bool,
-}
-
 /// 1P and 3P envelope images from the three phase RF records at one
 /// cutoff: combine per channel, Kuji-filter each channel, coherent
 /// DAS (spec steps 1–3).
@@ -235,19 +213,17 @@ pub struct KujiFilter {
 /// # Errors
 /// Propagates shape/filter/DAS validation errors.
 pub fn kuji_images(
-    phases: PhaseRf<'_>,
+    ph0: ArrayView2<'_, f64>,
+    ph120: ArrayView2<'_, f64>,
+    ph240: ArrayView2<'_, f64>,
     geometry: &TripletPulseGeometry,
     xs_m: &[f64],
     ys_m: &[f64],
-    filter: KujiFilter,
+    fc_hz: f64,
+    shape: KujiFilterShape,
+    probe_band: bool,
     half_win: usize,
 ) -> KwaversResult<(Array2<f64>, Array2<f64>)> {
-    let PhaseRf { ph0, ph120, ph240 } = phases;
-    let KujiFilter {
-        fc_hz,
-        shape,
-        probe_band,
-    } = filter;
     let shape0 = ph0.shape();
     if ph120.shape() != shape0 || ph240.shape() != shape0 {
         return Err(KwaversError::InvalidInput(

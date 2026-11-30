@@ -200,19 +200,15 @@ fn noise_only_rf_reads_the_pure_noise_asymptote() {
     let xs: Vec<f64> = (0..9).map(|i| 15.0e-3 + i as f64 * 1.0e-3).collect();
     let ys: Vec<f64> = (0..9).map(|i| 16.0e-3 + i as f64 * 1.0e-3).collect();
     let (img1, img3) = kuji_images(
-        PhaseRf {
-            ph0: ph0.view(),
-            ph120: ph120.view(),
-            ph240: ph240.view(),
-        },
+        ph0.view(),
+        ph120.view(),
+        ph240.view(),
         &g,
         &xs,
         &ys,
-        KujiFilter {
-            fc_hz: 3.0e6,
-            shape: KujiFilterShape::KujiRaisedCosine,
-            probe_band: true,
-        },
+        3.0e6,
+        KujiFilterShape::KujiRaisedCosine,
+        true,
         8,
     )
     .unwrap();

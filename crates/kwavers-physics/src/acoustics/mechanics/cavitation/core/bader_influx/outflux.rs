@@ -1,33 +1,6 @@
 use kwavers_core::constants::fundamental::BOLTZMANN;
 use std::f64::consts::PI;
 
-/// Radius samples over one compression phase.
-#[derive(Debug, Clone, Copy)]
-pub struct CompressionSamples<'a> {
-    /// Bubble-wall radius at each sample [m].
-    pub radius: &'a [f64],
-    /// Sample times measured from the cycle start [s], one per radius.
-    pub time: &'a [f64],
-}
-
-/// Liquid and gas state entering the compression-phase flux.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct OutfluxMedium {
-    /// Gas diffusivity in the liquid `D` [m²/s].
-    pub diffusivity: f64,
-    /// Far-field dissolved-gas concentration `C∞` [molecules/m³].
-    pub far_field_concentration: f64,
-    /// Saturation concentration `C_0` at the reference pressure
-    /// [molecules/m³].
-    pub saturation_concentration: f64,
-    /// Gas temperature `T` [K].
-    pub temperature: f64,
-    /// Polytropic exponent `γ` of the gas.
-    pub polytropic_exponent: f64,
-    /// Reference (ambient) pressure `P_0` [Pa].
-    pub ambient_pressure: f64,
-}
-
 /// Net gas transfer [molecules] over a compression-phase radius
 /// segment (prototype Build 6 generalisation of the Bader 2019a
 /// Eq. (4) thin-boundary-layer flux):
@@ -50,20 +23,17 @@ pub struct OutfluxMedium {
 /// that the outflux is real but closes only ~1.33× of the gap.
 #[must_use]
 pub fn compression_phase_outflux(
-    samples: CompressionSamples<'_>,
-    medium: &OutfluxMedium,
+    radius: &[f64],
+    time: &[f64],
+    diffusivity: f64,
+    far_field_concentration: f64,
+    saturation_concentration: f64,
     gas_content_molecules: f64,
     max_radius: f64,
+    temperature: f64,
+    polytropic_exponent: f64,
+    ambient_pressure: f64,
 ) -> f64 {
-    let CompressionSamples { radius, time } = samples;
-    let OutfluxMedium {
-        diffusivity,
-        far_field_concentration,
-        saturation_concentration,
-        temperature,
-        polytropic_exponent,
-        ambient_pressure,
-    } = *medium;
     if radius.len() < 2
         || radius.len() != time.len()
         || diffusivity <= 0.0
@@ -128,22 +98,17 @@ mod tests {
             ambient_pressure * (4.0 / 3.0) * PI * radius.powi(3) / (BOLTZMANN * temperature);
         let times = [1.0e-7_f64, 3.0e-7_f64];
         let radii = [radius, radius];
-        let medium = OutfluxMedium {
-            diffusivity,
-            far_field_concentration: far_field,
-            saturation_concentration: saturation,
-            temperature,
-            polytropic_exponent: 1.4,
-            ambient_pressure,
-        };
         let got = compression_phase_outflux(
-            CompressionSamples {
-                radius: &radii,
-                time: &times,
-            },
-            &medium,
+            &radii,
+            &times,
+            diffusivity,
+            far_field,
+            saturation,
             gas_content,
             radius,
+            temperature,
+            1.4,
+            ambient_pressure,
         );
         let flux = |t: f64| {
             4.0 * PI * radius * radius * diffusivity * (far_field - saturation)

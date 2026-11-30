@@ -102,7 +102,7 @@ pub use equilibrium::{
     equilibrium_gas_content, equilibrium_gas_content_derivative, equilibrium_radius_for_pressure,
     residual_radius_as_printed, residual_radius_equilibrium, MOLECULES_PER_MOLE,
 };
-pub use outflux::{compression_phase_outflux, CompressionSamples, OutfluxMedium};
+pub use outflux::compression_phase_outflux;
 
 /// Lower peak-negative-pressure bound of the published influx regime
 /// [Pa] (Bader & Bollen 2018: 14.5 MPa).
