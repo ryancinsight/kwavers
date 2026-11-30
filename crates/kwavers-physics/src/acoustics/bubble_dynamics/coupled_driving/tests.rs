@@ -2,6 +2,7 @@ use super::coupling::history_row;
 use super::*;
 use crate::acoustics::bubble_dynamics::bubble_state::BubbleParameters;
 use crate::acoustics::bubble_dynamics::keller_miksis::KellerMiksisModel;
+use leto::{Array2, Layout, VecStorage};
 use std::f64::consts::PI;
 
 /// WS-B medium (km_coupled.py constants): ρ = 998, σ = 0.0725,
@@ -186,4 +187,18 @@ fn regime_guard_flags_trigger_pressures() {
     assert!(!coupled_regime_reasons(2.45e6, 20.0e6, 32.0).is_empty());
     assert!(!coupled_regime_reasons(1.0e6, 0.26e6, 32.0).is_empty());
     assert!(!coupled_regime_reasons(2.45e6, 0.26e6, 500.0).is_empty());
+}
+
+#[test]
+fn column_major_history_uses_logical_indices() {
+    let history = Array2::new(
+        Layout::f_contiguous([2, 2]).unwrap(),
+        VecStorage::fill(4, 1.0),
+    )
+    .unwrap();
+    let weights = Array2::from_shape_vec([2, 2], vec![0.0, 1.0, 1.0, 0.0]).unwrap();
+    let delays = Array2::zeros([2, 2]);
+    let coupled = coupling_field(&history, &weights, &delays, 1.0);
+    assert_eq!(coupled[[0, 0]], 1.0);
+    assert_eq!(coupled[[1, 0]], 1.0);
 }

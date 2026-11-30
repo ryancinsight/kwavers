@@ -40,19 +40,20 @@ pub fn pair_geometry(
 }
 
 /// Linear interpolation of one history row at time `tq` (zero
-/// outside the history), the Python reference's `interp_rows`.
-fn interp_row(row: &[f64], dt: f64, tq: f64) -> f64 {
-    if row.len() < 2 || tq < 0.0 {
+/// outside the history), using logical indices for any array layout.
+fn interp_row(grid: &Array2<f64>, row: usize, dt: f64, tq: f64) -> f64 {
+    let width = grid.shape()[1];
+    if width < 2 || tq < 0.0 {
         return 0.0;
     }
     let x = tq / dt;
     let i0 = x.floor();
-    if i0 < 0.0 || i0 as usize >= row.len() - 1 {
+    if i0 < 0.0 || i0 as usize >= width - 1 {
         return 0.0;
     }
     let i0 = i0 as usize;
     let frac = x - i0 as f64;
-    row[i0] * (1.0 - frac) + row[i0 + 1] * frac
+    grid[[row, i0]] * (1.0 - frac) + grid[[row, i0 + 1]] * frac
 }
 
 /// Coupling field on the grid: `coup[[i, k]] = Σ_j W[[i, j]] ·
@@ -73,8 +74,7 @@ pub fn coupling_field(
             let mut sum = 0.0;
             for j in 0..n {
                 if weights[[i, j]] != 0.0 {
-                    sum += weights[[i, j]]
-                        * interp_row(history_row(vddot_prev, j), dt, t - delays[[i, j]]);
+                    sum += weights[[i, j]] * interp_row(vddot_prev, j, dt, t - delays[[i, j]]);
                 }
             }
             coup[[i, k]] = sum;
