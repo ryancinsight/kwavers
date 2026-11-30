@@ -143,9 +143,16 @@
 //!   eqs. (3.6)–(3.19)) and §2.2 (thermal effects, eqs. (2.44),
 //!   (2.48)–(2.52)).
 
+mod microstreaming;
 mod saturation;
+mod smith_wang;
 
+pub use microstreaming::{
+    church_decay_time, eller_flynn_decay_factor, rectified_diffusion_rate_microstreaming,
+    rectified_diffusion_rate_microstreaming_checked, rectified_diffusion_terms_microstreaming,
+};
 pub use saturation::rectified_diffusion_rate_with_concentrations;
+pub use smith_wang::SmithWangHistory;
 
 use kwavers_core::constants::cavitation::SURFACE_TENSION_WATER;
 use kwavers_core::constants::fundamental::{DENSITY_WATER_NOMINAL, SOUND_SPEED_WATER_SIM};
