@@ -1,16 +1,35 @@
-# Electra network and board 0.9.2 migration
+# Electra network and board migration
 
-The Electra 0.9.2 switch changes the provider revision of the public
-`kwavers_driver::geom::{Point, Nm}` re-exports from `electra-board` 0.6.1 to
-0.9.2. These types are distinct Rust identities even though their source
-layout is unchanged. A caller that keeps the old `electra-board` dependency
-cannot pass its `Point` or `Nm` values to the new driver API.
+Published `kwavers-driver` 0.5.0 owns its board geometry. The development
+driver 0.5.1 uses `electra-board` and `electra-network` from Electra 0.9.4
+at revision `b17666d830a6e36337ff692e75d5f791e130ac29`.
 
-Update every direct `electra-board` and `electra-network` dependency to the
-same 0.9.2 revision and rebuild all downstream crates. After that unification,
-existing `Point` and `Nm` call sites work without a conversion wrapper. No
-alias, duplicate type, or compatibility shim is provided.
+The driver re-exports Electra's `Point` and `Nm` through
+`kwavers_driver::geom`, and `Net`, `Pad`, `Track`, and `Via` through
+`kwavers_driver::board`. The driver's `Board` specializes
+`electra_board::board::Board` with the driver's `GridSpec`.
+The driver adds conductance stamps locally and delegates the ordered
+relaxation sweep to Electra's network crate.
 
-The driver still adds conductance stamps locally and delegates only the
-ordered relaxation sweep. The 495 driver library tests cover the migration,
-including the six IR-drop oracle cases.
+## Upgrade from published 0.5.0
+
+Rebuild each caller against the selected dependency graph. A local
+trait with separate implementations for `kwavers_driver::geom::Point`
+and `electra_board::geom::Point` now needs one implementation for the
+shared type. Both import paths can refer to the same values.
+
+On Rust 1.97.0, the two-implementation caller compiled with the
+published 0.5.0 package. It failed with E0119 at driver Git revision
+`08c3c0170ad81e1f02ac5b2dbd7176464015c3b1` with Electra 0.9.4.
+A caller with one implementation then compiled and verified the point
+`(7, 11)` nm through both import paths. The
+[release SemVer check](https://github.com/ryancinsight/kwavers/actions/runs/46678196744)
+also rejects the 0.5.1 compatibility boundary against published 0.5.0.
+
+## Align direct Electra dependencies
+
+Git callers that depend on Electra directly should resolve those
+dependencies from the same Git revision used by the driver. Registry
+callers should resolve the same registry release as the driver.
+Cargo distinguishes Git and registry packages even at the same version.
+Rebuild downstream crates after aligning the sources.
