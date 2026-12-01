@@ -233,26 +233,19 @@ fn interpolation_distinguishes_the_exact_endpoint_from_later_times() {
         interp_row(&interval_appended, 0, 0.7, 3.5 - 2.0_f64.powi(-51)),
         1.0
     );
+    let max = Array2::from_shape_vec([1, 2], vec![f64::MAX, f64::MAX]).unwrap();
+    assert_eq!(interp_row(&max, 0, 0.4, 0.1), f64::MAX);
 }
 
 #[test]
-fn one_sample_history_returns_the_only_sample() {
+fn history_shapes_preserve_samples() {
     let history = Array2::from_shape_vec([2, 1], vec![3.0, 7.0]).unwrap();
     let weights = Array2::from_shape_vec([2, 2], vec![0.0, 1.0, 1.0, 0.0]).unwrap();
     let delays = Array2::zeros([2, 2]);
     let coupled = coupling_field(&history, &weights, &delays, 1.0);
     assert_eq!(coupled[[0, 0]], 7.0);
     assert_eq!(coupled[[1, 0]], 3.0);
-}
 
-#[test]
-fn constant_large_samples_do_not_overflow() {
-    let history = Array2::from_shape_vec([1, 2], vec![f64::MAX, f64::MAX]).unwrap();
-    assert_eq!(interp_row(&history, 0, 0.4, 0.1), f64::MAX);
-}
-
-#[test]
-fn empty_cloud_preserves_history_width() {
     let history = Array2::zeros([0, 3]);
     let weights = Array2::zeros([0, 0]);
     let delays = Array2::zeros([0, 0]);
