@@ -59,7 +59,10 @@ pub(super) fn interp_row(grid: &Array2<f64>, row: usize, dt: f64, tq: f64) -> f6
     if nearest < width && <f64 as FloatElement>::from_count(nearest) * dt == tq {
         return grid[[row, nearest]];
     }
-    let i0 = usize::from_floor(x).min(width - 2);
+    let mut i0 = usize::from_floor(x).min(width - 2);
+    if <f64 as FloatElement>::from_count(i0) * dt > tq {
+        i0 = i0.saturating_sub(1);
+    }
     let start = <f64 as FloatElement>::from_count(i0) * dt;
     let end = <f64 as FloatElement>::from_count(i0 + 1) * dt;
     let left = (end - tq) / (end - start);

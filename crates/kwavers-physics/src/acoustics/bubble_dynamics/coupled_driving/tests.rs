@@ -224,6 +224,15 @@ fn interpolation_distinguishes_the_exact_endpoint_from_later_times() {
     )
     .unwrap();
     assert_eq!(interp_row(&interval, 0, 0.7, 3.5 - 2.0_f64.powi(-51)), 1.0);
+    let interval_appended = Array2::from_shape_vec(
+        [1, 7],
+        vec![0.0, 0.0, 0.0, 0.0, 1_576_259_869_579_674.0, 0.0, 0.0],
+    )
+    .unwrap();
+    assert_eq!(
+        interp_row(&interval_appended, 0, 0.7, 3.5 - 2.0_f64.powi(-51)),
+        1.0
+    );
 }
 
 #[test]
