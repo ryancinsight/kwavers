@@ -67,7 +67,18 @@ pub(super) fn interp_row(grid: &Array2<f64>, row: usize, dt: f64, tq: f64) -> f6
     let end = <f64 as FloatElement>::from_count(i0 + 1) * dt;
     let left = (end - tq) / (end - start);
     let right = (tq - start) / (end - start);
-    grid[[row, i0]] * left + grid[[row, i0 + 1]] * right
+    let start_value = grid[[row, i0]];
+    let end_value = grid[[row, i0 + 1]];
+    if start_value == end_value {
+        return start_value;
+    }
+    let interpolated = start_value * left + end_value * right;
+    if interpolated.is_finite() {
+        return interpolated;
+    }
+    // The difference form avoids overflow when two large same-sign weighted
+    // terms overflow their sum; the direct form preserves small residuals.
+    start_value + (end_value - start_value) * right
 }
 
 /// Coupling field on the grid: `coup[[i, k]] = Σ_j W[[i, j]] ·
@@ -80,7 +91,7 @@ pub fn coupling_field(
     dt: f64,
 ) -> Array2<f64> {
     let [n, _] = weights.shape();
-    let nsteps = if n == 0 { 0 } else { vddot_prev.shape()[1] };
+    let nsteps = vddot_prev.shape()[1];
     let mut coup = Array2::zeros([n, nsteps]);
     for i in 0..n {
         for k in 0..nsteps {

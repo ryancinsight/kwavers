@@ -244,3 +244,18 @@ fn one_sample_history_returns_the_only_sample() {
     assert_eq!(coupled[[0, 0]], 7.0);
     assert_eq!(coupled[[1, 0]], 3.0);
 }
+
+#[test]
+fn constant_large_samples_do_not_overflow() {
+    let history = Array2::from_shape_vec([1, 2], vec![f64::MAX, f64::MAX]).unwrap();
+    assert_eq!(interp_row(&history, 0, 0.4, 0.1), f64::MAX);
+}
+
+#[test]
+fn empty_cloud_preserves_history_width() {
+    let history = Array2::zeros([0, 3]);
+    let weights = Array2::zeros([0, 0]);
+    let delays = Array2::zeros([0, 0]);
+    let coupled = coupling_field(&history, &weights, &delays, 1.0);
+    assert_eq!(coupled.shape(), [0, 3]);
+}
