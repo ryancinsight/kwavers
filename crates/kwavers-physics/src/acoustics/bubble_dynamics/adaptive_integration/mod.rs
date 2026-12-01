@@ -56,6 +56,16 @@ use kwavers_core::error::KwaversResult;
 macro_rules! delegate_adaptive_bubble_model {
     ($ty:ty, $field:ident) => {
         impl $crate::acoustics::bubble_dynamics::adaptive_integration::AdaptiveBubbleModel for $ty {
+            fn observe_sample(
+                &self,
+                history: &mut Option<$crate::acoustics::bubble_dynamics::keller_miksis::KmHistory>,
+                r: f64,
+                u: f64,
+                time: f64,
+            ) -> kwavers_core::error::KwaversResult<()> {
+                self.$field.observe_sample(history, r, u, time)
+            }
+
             fn params(
                 &self,
             ) -> &$crate::acoustics::bubble_dynamics::bubble_state::BubbleParameters {
@@ -95,6 +105,24 @@ macro_rules! delegate_adaptive_bubble_model {
 /// Contract implemented by bubble-equation models used by the adaptive RK4
 /// engine in this module.
 pub trait AdaptiveBubbleModel {
+    /// Observe a resolved mechanical sample in a candidate trajectory.
+    /// Implementations may reject a domain crossing. The caller publishes
+    /// history only when the candidate passes all numerical checks.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the sample violates the model domain or crosses
+    /// a singularity or discontinuity detected between consecutive samples.
+    fn observe_sample(
+        &self,
+        _history: &mut Option<super::keller_miksis::KmHistory>,
+        _r: f64,
+        _u: f64,
+        _time: f64,
+    ) -> KwaversResult<()> {
+        Ok(())
+    }
+
     /// Shared model parameters (sound speed, density, equilibrium radius, etc.).
     fn params(&self) -> &BubbleParameters;
 
@@ -150,6 +178,28 @@ pub trait AdaptiveBubbleModel {
     ///
     /// Propagates a model-specific mass-transfer update failure.
     fn update_mass_transfer(&self, state: &mut BubbleState, dt: f64) -> KwaversResult<()>;
+}
+
+/// Complete the mechanical/thermal split on a private candidate. The thermal
+/// hooks consume the endpoint pressure; if they change the EOS inputs the
+/// published diagnostics must use the updated composition and temperature.
+fn finish_substep<Model: AdaptiveBubbleModel>(
+    model: &Model,
+    state: &mut BubbleState,
+    drive: InstantaneousPressure,
+    rate: PressureRate,
+    dt: f64,
+    end: f64,
+) -> KwaversResult<()> {
+    state.wall_acceleration = model.calculate_acceleration(state, drive, rate, end)?;
+    state.update_compression(model.params().r0);
+    model.update_temperature(state, dt)?;
+    model.update_mass_transfer(state, dt)?;
+    if model.params().use_thermal_effects || model.params().use_mass_transfer {
+        state.wall_acceleration = model.calculate_acceleration(state, drive, rate, end)?;
+    }
+    state.update_collapse_state();
+    Ok(())
 }
 
 /// Replace the old fixed-timestep integration with adaptive version.

@@ -360,6 +360,25 @@ pub fn louisnard_gomez_growth_rate(
     prefactor * (saturation_ratio - terms.pg_over_p0_r4) / terms.integral_i
 }
 
+/// Evaluate the growth functional on a KM radius history while retaining its
+/// mechanical regime. Supply the final accepted history spanning the samples.
+pub fn louisnard_gomez_growth_rate_with_regime(
+    radius: &[f64],
+    time: &[f64],
+    equilibrium_radius: f64,
+    saturation_ratio: f64,
+    params: &LouisnardGomezParams,
+    history: &crate::acoustics::bubble_dynamics::keller_miksis::KmHistory,
+) -> (
+    f64,
+    crate::acoustics::bubble_dynamics::keller_miksis::KmRegime,
+) {
+    (
+        louisnard_gomez_growth_rate(radius, time, equilibrium_radius, saturation_ratio, params),
+        history.regime,
+    )
+}
+
 /// Per-cycle gas influx [molecules/cycle] under the Louisnard–Gomez
 /// law: `Δn = (dR0/dt)·(dn/dR0)·(1/f)`, with `dn/dR0` from the
 /// equilibrium gas-content map `n(R) = (p0 + 2σ/R)·(4π/3)·R³/(k_B·T)`
