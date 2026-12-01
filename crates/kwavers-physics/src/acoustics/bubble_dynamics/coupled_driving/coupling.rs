@@ -41,9 +41,16 @@ pub fn pair_geometry(
 
 /// Linear interpolation of one history row at time `tq` (zero
 /// outside the history), using logical indices for any array layout.
-fn interp_row(grid: &Array2<f64>, row: usize, dt: f64, tq: f64) -> f64 {
+pub(super) fn interp_row(grid: &Array2<f64>, row: usize, dt: f64, tq: f64) -> f64 {
     let width = grid.shape()[1];
     if width < 2 || tq < 0.0 {
+        return 0.0;
+    }
+    let final_time = (width - 1) as f64 * dt;
+    if tq == final_time {
+        return grid[[row, width - 1]];
+    }
+    if tq > final_time {
         return 0.0;
     }
     let x = tq / dt;
@@ -53,11 +60,7 @@ fn interp_row(grid: &Array2<f64>, row: usize, dt: f64, tq: f64) -> f64 {
     }
     let i0 = i0 as usize;
     if i0 >= width - 1 {
-        return if i0 == width - 1 {
-            grid[[row, width - 1]]
-        } else {
-            0.0
-        };
+        return grid[[row, width - 1]];
     }
     let frac = x - i0 as f64;
     grid[[row, i0]] * (1.0 - frac) + grid[[row, i0 + 1]] * frac

@@ -1,4 +1,4 @@
-use super::coupling::history_row;
+use super::coupling::{history_row, interp_row};
 use super::*;
 use crate::acoustics::bubble_dynamics::bubble_state::BubbleParameters;
 use crate::acoustics::bubble_dynamics::keller_miksis::KellerMiksisModel;
@@ -204,4 +204,15 @@ fn column_major_history_uses_logical_indices() {
     assert_eq!(coupled[[1, 0]], 1.0);
     assert_eq!(coupled[[0, 1]], 4.0);
     assert_eq!(coupled[[1, 1]], 2.0);
+}
+
+#[test]
+fn interpolation_distinguishes_the_exact_endpoint_from_later_times() {
+    let pair = Array2::from_shape_vec([1, 2], vec![3.0, 4.0]).unwrap();
+    assert_eq!(interp_row(&pair, 0, 1.0, 1.0), 4.0);
+    assert_eq!(interp_row(&pair, 0, 1.0, 1.5), 0.0);
+
+    let large = -(2.0_f64.powi(51) - 1.0);
+    let history = Array2::from_shape_vec([1, 4], vec![0.0, 0.0, large, 1.0]).unwrap();
+    assert_eq!(interp_row(&history, 0, 0.7, 3.0 * 0.7), 1.0);
 }
