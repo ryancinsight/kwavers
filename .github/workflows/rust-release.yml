@@ -62,8 +62,9 @@ jobs:
       dispatch-version: ${{ inputs.version }}
 
   # Version-change publishing (ADR 0068): a merged version bump publishes the
-  # packages whose manifest version crates.io lacks. Push and schedule runs
-  # reach only this job; the release and dispatch jobs above skip them.
+  # packages whose manifest version crates.io lacks. Installation keeps the
+  # caller unarmed until a reviewed cohort is approved. Push and schedule runs
+  # reach this job; the release and dispatch jobs above skip it.
   publish-pending:
     if: github.event_name == 'push' || github.event_name == 'schedule'
     uses: ryancinsight/atlas/.github/workflows/crates-publish-pending.yml@1bf5e7456114e89c4f53eee3d26bb11cb045e6df
@@ -72,15 +73,6 @@ jobs:
       id-token: write # OIDC trusted publishing; no stored registry token.
     with:
       rust-toolchain: "1.97.0"
-      cohort-json: >-
-        {
-          "kwavers-grid": "5.1.0",
-          "kwavers-physics": "6.0.0",
-          "kwavers-solver": "6.0.0",
-          "kwavers-analysis": "7.0.0",
-          "kwavers-gpu": "8.0.0",
-          "kwavers-diagnostics": "7.0.0",
-          "kwavers-simulation": "6.0.0",
-          "kwavers-therapy": "6.0.0",
-          "kwavers": "6.0.0"
-        }
+      # ADR 0068 requires an explicit empty cohort on installation. A later
+      # reviewed release-authority change may replace this with exact versions.
+      cohort-json: '{}'
