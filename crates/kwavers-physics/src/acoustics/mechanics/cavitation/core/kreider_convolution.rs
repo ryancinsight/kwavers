@@ -133,25 +133,25 @@ pub use thermo::{
 /// Parameters for the Kreider reduced-form integrator.
 #[derive(Debug, Clone)]
 pub struct KreiderGainParams {
-    /// Ambient pressure `p0` [Pa].
+    /// Ambient pressure `p0` \[Pa\].
     pub ambient_pressure: f64,
-    /// Far-field temperature `T_inf` [K].
+    /// Far-field temperature `T_inf` \[K\].
     pub temperature: f64,
-    /// Saturation concentration `C0` [mol/m³] at `p0`
+    /// Saturation concentration `C0` \[mol/m³\] at `p0`
     /// (0.822 mol/m³, Bader 2018 §2).
     pub saturation_concentration: f64,
     /// Saturation ratio `C*` = C∞/C0.
     pub saturation_ratio: f64,
-    /// Gas diffusivity in the liquid `D` [m²/s].
+    /// Gas diffusivity in the liquid `D` \[m²/s\].
     pub diffusivity: f64,
-    /// Surface tension σ [Pa·m].
+    /// Surface tension σ \[Pa·m\].
     pub surface_tension: f64,
-    /// Shear modulus `G` [Pa] of the medium (carried for the
+    /// Shear modulus `G` \[Pa\] of the medium (carried for the
     /// caller's dynamics; the convolution itself is G-free).
     pub shear_modulus: f64,
     /// Vapour kinetics on/off (sensitivity switch).
     pub vapour: bool,
-    /// Sound speed [m/s] for the Mach truncation guard.
+    /// Sound speed \[m/s\] for the Mach truncation guard.
     pub sound_speed: f64,
 }
 
@@ -176,12 +176,12 @@ impl Default for KreiderGainParams {
 /// Per-cycle diagnostics from the Kreider integrator.
 #[derive(Debug, Clone, Default)]
 pub struct KreiderCycleDiag {
-    /// Net gas change this cycle [mol] (signed).
+/// Net gas change this cycle \[mol\] (signed).
     pub dn_gas_mol: f64,
-    /// Gross influx this cycle [mol] (diagnostic, approximate —
+/// Gross influx this cycle \[mol\] (diagnostic, approximate —
     /// see [`EllerFlynnHistory::integral_j_split`]).
     pub gross_influx_mol: f64,
-    /// Gross outflux this cycle [mol] (diagnostic, approximate).
+    /// Gross outflux this cycle \[mol\] (diagnostic, approximate).
     pub gross_outflux_mol: f64,
     /// Peak wall concentration `C_{g,w}` this cycle [mol/m³] —
     /// an **upper-bound diagnostic** when the dynamics history
@@ -216,7 +216,7 @@ pub struct KreiderGainModel {
 
 impl KreiderGainModel {
     /// New model with initial non-condensable content `n_g0`
-    /// [mol]. Vapour is initialised at saturation at `T_inf`
+    /// \[mol\]. Vapour is initialised at saturation at `T_inf`
     /// (Kreider lit §1.2: at 37 °C ≈ 6.3 % of the initial
     /// moles) when the params enable vapour.
     pub fn new(n_g0: f64, params: KreiderGainParams) -> Self {
@@ -238,12 +238,12 @@ impl KreiderGainModel {
         }
     }
 
-    /// Current non-condensable gas content [mol].
+    /// Current non-condensable gas content \[mol\].
     pub fn gas_content_mol(&self) -> f64 {
         self.n_gas
     }
 
-    /// Current vapour content [mol].
+    /// Current vapour content \[mol\].
     pub fn vapour_content_mol(&self) -> f64 {
         self.n_vapour
     }
@@ -256,7 +256,7 @@ impl KreiderGainModel {
 
     /// Integrate `radius`/`radius_dot`/`time` samples spanning
     /// one or more whole cycles at equilibrium radius `r_eq`
-    /// [m] (the dynamics were solved at `r_eq`; re-solve and
+    /// \[m\] (the dynamics were solved at `r_eq`; re-solve and
     /// call again as `n_g` — hence `r_eq` — evolves; blocks of
     /// ≤ 5 cycles, per the Build 11 finding that larger blocks
     /// silently skip the collapse branch in scaffold harnesses).

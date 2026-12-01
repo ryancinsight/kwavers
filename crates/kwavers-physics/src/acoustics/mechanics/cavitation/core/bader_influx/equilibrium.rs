@@ -1,7 +1,7 @@
 use kwavers_core::constants::fundamental::{AVOGADRO, BOLTZMANN};
 use std::f64::consts::PI;
 
-/// Gas content [molecules] of a bubble at mechanical equilibrium:
+/// Gas content \[molecules\] of a bubble at mechanical equilibrium:
 /// `n = (p0 + 2σ/R)·(4π/3)·R³/(k_B·T)`. The forward direction of the
 /// implicit residual-radius map.
 #[must_use]
@@ -18,7 +18,7 @@ pub fn equilibrium_gas_content(
         / (BOLTZMANN * temperature)
 }
 
-/// `dn/dR` [molecules/m] of the equilibrium gas-content map:
+/// `dn/dR` \[molecules/m\] of the equilibrium gas-content map:
 /// `(4π·p0·R² + 16π·σ·R/3)/(k_B·T)`. The conversion between a molar /
 /// molecular flux and a radius rate in quasi-static integration.
 #[must_use]
@@ -35,9 +35,9 @@ pub fn equilibrium_gas_content_derivative(
         / (BOLTZMANN * temperature)
 }
 
-/// Solve `R³·(P + 2σ/R) = 3·k_B·T·n/(4π)` for `R` [m] by bisection —
+/// Solve `R³·(P + 2σ/R) = 3·k_B·T·n/(4π)` for `R` \[m\] by bisection —
 /// the equilibrium radius of a bubble holding `gas_molecules` under a
-/// total external pressure `external_pressure` [Pa].
+/// total external pressure `external_pressure` \[Pa\].
 ///
 /// With `external_pressure = p0` this is the implicit residual-radius
 /// map; with `external_pressure = p0 + p+` it is the pressure-balance
@@ -75,7 +75,7 @@ pub fn equilibrium_radius_for_pressure(
     0.5 * (lo + hi)
 }
 
-/// Residual (equilibrium) radius [m] from gas content [molecules] —
+/// Residual (equilibrium) radius \[m\] from gas content \[molecules\] —
 /// the implicit mechanical-equilibrium map
 /// `R³·(p0 + 2σ/R) = 3·k_B·T·n/(4π)`. The formation model's primary
 /// map; see the module docs for the arbitration against the
@@ -95,10 +95,10 @@ pub fn residual_radius_equilibrium(
     )
 }
 
-/// Residual radius [m] from gas content [molecules] — the as-printed
+/// Residual radius \[m\] from gas content \[molecules\] — the as-printed
 /// Bader Eq. (8) map, `R = [3·k_B·T·n/(4π·(p0 + 2σ/R_nuc))]^(1/3)`,
 /// with the Laplace pressure evaluated at the **pre-exposure nucleus
-/// radius** `nucleus_radius` [m].
+/// radius** `nucleus_radius` \[m\].
 ///
 /// Retained as the published law and as a labelled sensitivity; it is
 /// **not** a mechanical equilibrium (see the module docs). Do not

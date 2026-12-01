@@ -23,7 +23,7 @@ impl RayleighPlessetSolver {
     /// # Acoustic-drive contract
     ///
     /// `p_acoustic` is the INSTANTANEOUS acoustic pressure `p_∞(t) − p0`
-    /// [Pa] at time `t`. The Rayleigh–Plesset equation is written in
+    /// \[Pa\] at time `t`. The Rayleigh–Plesset equation is written in
     /// terms of a general far-field pressure `p_∞(t)` (Brennen 1995,
     /// "Cavitation and Bubble Dynamics"); the sinusoidal form
     /// `p_∞(t) = p0 ± P_A·sin(ωt + φ)` is the standard specialisation

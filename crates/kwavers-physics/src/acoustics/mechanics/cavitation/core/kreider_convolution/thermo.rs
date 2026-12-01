@@ -13,9 +13,9 @@ pub const KREIDER_F_M_FITTED: f64 = 0.998;
 pub const KREIDER_A_H: f64 = 0.5;
 /// SCL liquid-layer scale `A_T` (Kreider §II.C.2).
 pub const KREIDER_A_T: f64 = 1.3;
-/// Critical temperature of water [K].
+/// Critical temperature of water \[K\].
 pub const WATER_T_CRIT_K: f64 = 647.096;
-/// Critical pressure of water [Pa].
+/// Critical pressure of water \[Pa\].
 pub const WATER_P_CRIT_PA: f64 = 22.064e6;
 /// Molar mass of water vapour [kg/mol].
 pub const WATER_MOLAR_MASS: f64 = 0.018015;
@@ -36,7 +36,7 @@ pub const GAMMA_GAS: f64 = 1.4;
 /// Molar heat capacity at constant pressure [J/(mol·K)] (air).
 pub const CP_MOL: f64 = 29.1;
 
-/// Saturation vapour pressure of water [Pa] at `t_k` [K], from
+/// Saturation vapour pressure of water \[Pa\] at `t_k` \[K\], from
 /// the crate's Wagner model (the same model family the
 /// prototype's IAPWS implementation used; anchors: 6.28 kPa at
 /// 37 °C, 101.3 kPa at 100 °C). At/above `T_c` returns `P_c`
@@ -48,7 +48,7 @@ pub fn saturation_vapour_pressure(t_k: f64) -> f64 {
     ThermodynamicsCalculator::default().vapor_pressure(t_k)
 }
 
-/// Molar latent heat of vaporisation [J/mol] at `t_k` [K]
+/// Molar latent heat of vaporisation \[J/mol\] at `t_k` \[K\]
 /// (Watson form; → 0 at `T_c` — the KW-PHYS-003 clamp, evaluated
 /// at the wall temperature, never the bulk gas temperature).
 pub fn latent_heat_molar(t_k: f64) -> f64 {
@@ -59,7 +59,7 @@ pub fn latent_heat_molar(t_k: f64) -> f64 {
     L_REF * ((WATER_T_CRIT_K - t_k) / (WATER_T_CRIT_K - 373.15)).powf(0.38)
 }
 
-/// SCL-fallback wall temperature [K] (Kreider §III.B): solves
+/// SCL-fallback wall temperature \[K\] (Kreider §III.B): solves
 /// the interface balance gas-conduction + latent load +
 /// liquid-conduction = 0 for `T_w` by fixed-point iteration on
 /// `p_sat(T_w)` inside the vapour flux. `ndot_v_area` is the
