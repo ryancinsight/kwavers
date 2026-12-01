@@ -217,4 +217,21 @@ fn interpolation_distinguishes_the_exact_endpoint_from_later_times() {
     assert_eq!(interp_row(&history, 0, 0.7, 3.0 * 0.7), 1.0);
     let appended = Array2::from_shape_vec([1, 5], vec![0.0, 0.0, large, 1.0, 0.0]).unwrap();
     assert_eq!(interp_row(&appended, 0, 0.7, 3.0 * 0.7), 1.0);
+
+    let interval = Array2::from_shape_vec(
+        [1, 6],
+        vec![0.0, 0.0, 0.0, 0.0, 1_576_259_869_579_674.0, 0.0],
+    )
+    .unwrap();
+    assert_eq!(interp_row(&interval, 0, 0.7, 3.5 - 2.0_f64.powi(-51)), 1.0);
+}
+
+#[test]
+fn one_sample_history_returns_the_only_sample() {
+    let history = Array2::from_shape_vec([2, 1], vec![3.0, 7.0]).unwrap();
+    let weights = Array2::from_shape_vec([2, 2], vec![0.0, 1.0, 1.0, 0.0]).unwrap();
+    let delays = Array2::zeros([2, 2]);
+    let coupled = coupling_field(&history, &weights, &delays, 1.0);
+    assert_eq!(coupled[[0, 0]], 7.0);
+    assert_eq!(coupled[[1, 0]], 3.0);
 }

@@ -44,14 +44,14 @@ pub fn pair_geometry(
 /// outside the history), using logical indices for any array layout.
 pub(super) fn interp_row(grid: &Array2<f64>, row: usize, dt: f64, tq: f64) -> f64 {
     let width = grid.shape()[1];
-    if width < 2 || tq < 0.0 {
+    if width == 0 || tq < 0.0 {
         return 0.0;
     }
     let final_time = <f64 as FloatElement>::from_count(width - 1) * dt;
     if tq == final_time {
         return grid[[row, width - 1]];
     }
-    if tq > final_time {
+    if tq > final_time || width == 1 {
         return 0.0;
     }
     let x = tq / dt;
@@ -59,12 +59,12 @@ pub(super) fn interp_row(grid: &Array2<f64>, row: usize, dt: f64, tq: f64) -> f6
     if nearest < width && <f64 as FloatElement>::from_count(nearest) * dt == tq {
         return grid[[row, nearest]];
     }
-    let i0 = usize::from_floor(x);
-    if i0 >= width - 1 {
-        return grid[[row, width - 1]];
-    }
-    let frac = x - <f64 as FloatElement>::from_count(i0);
-    grid[[row, i0]] * (1.0 - frac) + grid[[row, i0 + 1]] * frac
+    let i0 = usize::from_floor(x).min(width - 2);
+    let start = <f64 as FloatElement>::from_count(i0) * dt;
+    let end = <f64 as FloatElement>::from_count(i0 + 1) * dt;
+    let left = (end - tq) / (end - start);
+    let right = (tq - start) / (end - start);
+    grid[[row, i0]] * left + grid[[row, i0 + 1]] * right
 }
 
 /// Coupling field on the grid: `coup[[i, k]] = Σ_j W[[i, j]] ·
