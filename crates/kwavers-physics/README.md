@@ -45,7 +45,7 @@ manufactured solutions, published reference cases).
 
 - API reference: <https://docs.rs/kwavers-physics>
 - Workspace overview and crate map: [kwavers README](https://github.com/ryancinsight/kwavers#readme)
-- Coupled-bubble grid migration: [Array2 axes and shapes](../../docs/migrations/coupled-bubble-grids.md)
+- Coupled-bubble grid migration: [Array2 axes and shapes](https://github.com/ryancinsight/kwavers/blob/main/docs/migrations/coupled-bubble-grids.md)
 
 ## License
 
