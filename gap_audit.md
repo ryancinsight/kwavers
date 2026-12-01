@@ -4359,3 +4359,7 @@ and bubble history are needed for the next physical validation increment.
 ## KW-PHYS-009 item 6: the fitted influx cutoff is not a library law
 
 The cycle-number cutoff that reconciles the Kuji and Iwasaki protocols (`N_cut` in [21, 23] cycles, residual fraction `q` in [0, 0.01]) exists only as a fit; Build 10 exhausted the derivable mechanisms. It must not enter the physics layer as a law. Re-open when a derivation appears in the literature; a formation model that needs it implements it in the model, named as fitted with this window stated.
+
+### Shared optical transport
+
+Hyperion owns voxel flight, Fresnel interfaces and scattering. Kwavers supplies typed material coefficients, converts grid distances to Aequitas lengths and scores the returned segments and weights. The provider checks oblique flight and internal reflection. The high-level SDT entry point still supplies zero emission to chemistry.

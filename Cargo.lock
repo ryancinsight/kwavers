@@ -1780,6 +1780,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "hyperion-photon-mc"
+version = "0.2.0"
+source = "git+https://github.com/ryancinsight/hyperion?rev=584de5084193ab0901ad5d943b4bb54b2e3be711#584de5084193ab0901ad5d943b4bb54b2e3be711"
+dependencies = [
+ "aequitas",
+ "rand 0.8.8",
+]
+
+[[package]]
 name = "hyperion-transport"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2283,7 +2292,7 @@ dependencies = [
 
 [[package]]
 name = "kwavers"
-version = "5.0.0"
+version = "6.0.0"
 dependencies = [
  "aequitas",
  "anyhow",
@@ -2358,7 +2367,7 @@ dependencies = [
 
 [[package]]
 name = "kwavers-analysis"
-version = "6.0.0"
+version = "7.0.0"
 dependencies = [
  "aequitas",
  "anyhow",
@@ -2434,7 +2443,7 @@ dependencies = [
 
 [[package]]
 name = "kwavers-diagnostics"
-version = "6.0.0"
+version = "7.0.0"
 dependencies = [
  "aequitas",
  "anyhow",
@@ -2495,7 +2504,7 @@ dependencies = [
 
 [[package]]
 name = "kwavers-gpu"
-version = "7.0.0"
+version = "8.0.0"
 dependencies = [
  "aequitas",
  "bytemuck",
@@ -2629,7 +2638,7 @@ dependencies = [
 
 [[package]]
 name = "kwavers-physics"
-version = "5.2.1"
+version = "6.0.0"
 dependencies = [
  "aequitas",
  "anyhow",
@@ -2637,6 +2646,7 @@ dependencies = [
  "asclepius",
  "consus-npy",
  "eunomia",
+ "hyperion-photon-mc",
  "hyperion-transport",
  "kwavers-core",
  "kwavers-field",
@@ -2743,7 +2753,7 @@ dependencies = [
 
 [[package]]
 name = "kwavers-simulation"
-version = "5.0.0"
+version = "6.0.0"
 dependencies = [
  "aequitas",
  "eunomia",
@@ -2774,7 +2784,7 @@ dependencies = [
 
 [[package]]
 name = "kwavers-solver"
-version = "5.2.0"
+version = "6.0.0"
 dependencies = [
  "aequitas",
  "anyhow",
@@ -2839,7 +2849,7 @@ dependencies = [
 
 [[package]]
 name = "kwavers-therapy"
-version = "5.0.0"
+version = "6.0.0"
 dependencies = [
  "aequitas",
  "asclepius",
