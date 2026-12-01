@@ -1,1 +1,3 @@
 * text=auto eol=lf
+scripts/transforms/*.patch linguist-generated
+scripts/transforms/expected.json linguist-generated

@@ -12,6 +12,7 @@ use super::{
     BubbleDriveConfig, CavitationBandEnergies, ShellDriveConfig,
 };
 use crate::acoustics::bubble_dynamics::acoustic_pressure::PressureAmplitude;
+use crate::acoustics::bubble_dynamics::keller_miksis::KmRegime;
 use rand::{RngCore, SeedableRng};
 use rand_chacha::ChaCha8Rng;
 use rand_distr::{Distribution, LogNormal};
@@ -102,6 +103,8 @@ pub struct PopulationEmission {
     pub max_compression: f64,
     /// Maximum wall Mach number among accepted traces.
     pub max_mach: f64,
+    /// Worst accepted free-bubble KM regime. None for shell-only or empty populations.
+    pub km_regime: Option<KmRegime>,
 }
 
 /// Inputs for a population-emission pressure sweep.
@@ -158,6 +161,8 @@ pub struct PopulationEmissionSweep {
     pub max_compression: Vec<f64>,
     /// Maximum wall Mach number at each pressure.
     pub max_mach: Vec<f64>,
+    /// KM applicability at each pressure, in input order.
+    pub km_regime: Vec<Option<KmRegime>>,
 }
 
 /// Simulate passive-cavitation emission from a log-normal bubble population.
@@ -169,6 +174,7 @@ pub fn simulate_population_emission(input: PopulationEmissionInput) -> Option<Po
     let mut traces = Vec::with_capacity(input.n_bubbles);
     let mut max_compression = 0.0_f64;
     let mut max_mach = 0.0_f64;
+    let mut km_regime = None;
 
     for _ in 0..input.n_bubbles {
         let r0_m = distribution.sample(&mut rng);
@@ -209,11 +215,12 @@ pub fn simulate_population_emission(input: PopulationEmissionInput) -> Option<Po
                 thermal_effects: input.thermal_effects,
             })
         };
-        if !is_accepted_trace(&trace.emission) {
+        if (!input.shell.coated && !trace.converged) || !is_accepted_trace(&trace.emission) {
             continue;
         }
         max_compression = max_compression.max(trace.max_compression);
         max_mach = max_mach.max(trace.max_mach);
+        km_regime = km_regime.max(trace.km_history.map(|history| history.regime));
         traces.push(trace.emission);
     }
 
@@ -257,6 +264,7 @@ pub fn simulate_population_emission(input: PopulationEmissionInput) -> Option<Po
         n_active,
         max_compression,
         max_mach,
+        km_regime,
     })
 }
 
@@ -277,6 +285,7 @@ pub fn population_emission_sweep(
     let mut n_active = Vec::with_capacity(sample_count);
     let mut max_compression = Vec::with_capacity(sample_count);
     let mut max_mach = Vec::with_capacity(sample_count);
+    let mut km_regime = Vec::with_capacity(sample_count);
 
     for &drive_pa in input.pressures_pa {
         let emission = simulate_population_emission(PopulationEmissionInput {
@@ -306,6 +315,7 @@ pub fn population_emission_sweep(
         n_active.push(emission.n_active);
         max_compression.push(emission.max_compression);
         max_mach.push(emission.max_mach);
+        km_regime.push(emission.km_regime);
     }
 
     Some(PopulationEmissionSweep {
@@ -318,6 +328,7 @@ pub fn population_emission_sweep(
         n_active,
         max_compression,
         max_mach,
+        km_regime,
     })
 }
 
@@ -417,5 +428,6 @@ fn empty_population_emission() -> PopulationEmission {
         n_active: 0,
         max_compression: 0.0,
         max_mach: 0.0,
+        km_regime: None,
     }
 }

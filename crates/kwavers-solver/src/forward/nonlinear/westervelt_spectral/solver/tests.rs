@@ -305,7 +305,7 @@ fn lossy_westervelt_absorption_rate_matches_stokes_end_to_end() {
     let k_fd2 = (2.0 - 2.0 * (k0 * dx).cos()) / (dx * dx);
     let gamma_analytic = delta * k_fd2 / 2.0;
 
-    let mut operator = PeriodicLaplacian::new(&grid);
+    let mut operator = KuznetsovSpectralOperator::new(&grid);
     let mut lap = grid.array_zeros();
     let mut p = Array3::<f64>::zeros((nx, ny, nz));
     for i in 0..nx {
