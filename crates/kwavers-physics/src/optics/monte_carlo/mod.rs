@@ -81,7 +81,8 @@
 //! ```
 
 pub mod config;
-pub use hyperion_photon_mc::interfaces;
+// Preserve the public packet module paths from the versioned Kwavers API.
+pub use hyperion_photon_mc::{interfaces, photon, scatter};
 pub mod result;
 pub mod solver;
 pub mod source;

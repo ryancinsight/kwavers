@@ -43,7 +43,7 @@ impl MonteCarloSolver {
                 {
                     let n = sp.refractive_index();
                     if n > 1.0 + 1e-9 {
-                        photon.weight *= 1.0 - fresnel_reflectance(1.0, n, 1.0);
+                        photon.weight = photon.weight * (1.0 - fresnel_reflectance(1.0, n, 1.0));
                     }
                 }
                 self.trace_photon(

@@ -1,3 +1,4 @@
+use aequitas::systems::si::quantities::{Dimensionless, Length};
 use hyperion_photon_mc::transport::{Cell, Material, Observer};
 use std::sync::atomic::{AtomicU64, Ordering};
 pub(super) struct Fields<'a> {
@@ -11,11 +12,11 @@ impl Fields<'_> {
     }
 }
 impl Observer for Fields<'_> {
-    fn segment(&mut self, c: Cell, _: Material, d: f64, w: f64) {
-        atomic_add(&self.fluence[self.index(c)], w * d);
+    fn segment(&mut self, c: Cell, _: Material, d: Length, w: Dimensionless) {
+        atomic_add(&self.fluence[self.index(c)], (w * d).into_base());
     }
-    fn absorb(&mut self, c: Cell, w: f64) {
-        atomic_add(&self.absorbed[self.index(c)], w);
+    fn absorb(&mut self, c: Cell, w: Dimensionless) {
+        atomic_add(&self.absorbed[self.index(c)], w.into_base());
     }
 }
 /// Atomic add for f64 (using bits as u64)

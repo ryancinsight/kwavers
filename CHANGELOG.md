@@ -1,6 +1,10 @@
 # Changelog
 
-## 5.2.1 Physics (unreleased)
+## 5.3.0 Physics (unreleased)
+
+### Added
+
+- [minor] The public photon and scattering modules expose the shared Hyperion packet representation with Aequitas lengths and dimensionless packet weights. The acoustic grid and source adapters use SI quantities at the provider boundary.
 
 - [patch] Delegate optical photon transport to Hyperion. The Kwavers adapter retains sources, material lookup, parallel launches and field scoring. Oblique transparent paths follow the ray direction and internally reflected rays remain in the incident voxel.
 

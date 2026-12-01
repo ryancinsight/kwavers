@@ -4,7 +4,8 @@ use super::{
     MonteCarloSolver,
 };
 use crate::optics::monte_carlo::SimulationConfig;
-use aequitas::systems::si::units::PerMeter;
+use aequitas::systems::si::quantities::{Dimensionless, Length};
+
 use hyperion_photon_mc::{
     photon::Photon,
     transport::{trace, Boundary, Cell, End, Estimator, Grid, Material, Medium},
@@ -20,21 +21,21 @@ impl Medium for Tissue<'_> {
     fn material(&self, [i, j, k]: Cell) -> Option<Material> {
         let p = self.solver.optical_map.get_properties(i, j, k)?;
         Some(Material {
-            absorption: p.absorption_coefficient(),
+            absorption: *p.optical_coefficients().absorption().quantity(),
             extinction: p
                 .optical_coefficients()
                 .total_attenuation()
                 .expect("validated material")
-                .in_unit::<PerMeter>(),
-            anisotropy: p.anisotropy(),
-            index: p.refractive_index(),
+                .into_quantity(),
+            anisotropy: Dimensionless::from_base(p.anisotropy()),
+            index: Dimensionless::from_base(p.refractive_index()),
         })
     }
     fn exterior(&self, _: Cell, next: Option<Cell>, axis: usize, positive: bool) -> Boundary {
         if next.is_some() {
             Boundary::Open
         } else if axis == 2 && !positive {
-            Boundary::Dielectric(1.)
+            Boundary::Dielectric(Dimensionless::from_base(1.))
         } else if self.reflect {
             Boundary::Mirror
         } else {
@@ -46,7 +47,7 @@ impl MonteCarloSolver {
     pub(crate) fn transport_grid(&self) -> Grid {
         Grid {
             shape: [self.grid.nx, self.grid.ny, self.grid.nz],
-            spacing: [self.grid.dx, self.grid.dy, self.grid.dz],
+            spacing: [self.grid.dx, self.grid.dy, self.grid.dz].map(Length::from_base),
         }
     }
     pub(super) fn trace_photon<R: Rng>(
@@ -65,8 +66,8 @@ impl MonteCarloSolver {
             fluence,
         };
         let mode = Estimator::Weighted {
-            threshold: config.russian_roulette_threshold,
-            survival: config.russian_roulette_survival,
+            threshold: Dimensionless::from_base(config.russian_roulette_threshold),
+            survival: Dimensionless::from_base(config.russian_roulette_survival),
         };
         let medium = Tissue {
             solver: self,
@@ -88,7 +89,7 @@ impl MonteCarloSolver {
             ],
             rng,
         ) {
-            atomic_add(reflected, weight);
+            atomic_add(reflected, weight.into_base());
         }
     }
 }

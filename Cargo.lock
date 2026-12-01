@@ -1781,8 +1781,10 @@ dependencies = [
 
 [[package]]
 name = "hyperion-photon-mc"
-version = "0.1.0"
+version = "0.2.0"
+source = "git+https://github.com/ryancinsight/hyperion?rev=0982263fb5d09bd2f4e97349b5edae83b4a369b3#0982263fb5d09bd2f4e97349b5edae83b4a369b3"
 dependencies = [
+ "aequitas",
  "rand 0.8.8",
 ]
 
@@ -2636,7 +2638,7 @@ dependencies = [
 
 [[package]]
 name = "kwavers-physics"
-version = "5.2.1"
+version = "5.3.0"
 dependencies = [
  "aequitas",
  "anyhow",
