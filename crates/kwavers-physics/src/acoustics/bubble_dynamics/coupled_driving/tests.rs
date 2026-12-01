@@ -202,4 +202,6 @@ fn column_major_history_uses_logical_indices() {
     let coupled = coupling_field(&history, &weights, &delays, 1.0);
     assert_eq!(coupled[[0, 0]], 3.0);
     assert_eq!(coupled[[1, 0]], 1.0);
+    assert_eq!(coupled[[0, 1]], 4.0);
+    assert_eq!(coupled[[1, 1]], 2.0);
 }

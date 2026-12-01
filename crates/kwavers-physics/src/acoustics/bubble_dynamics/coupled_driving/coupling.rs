@@ -48,10 +48,17 @@ fn interp_row(grid: &Array2<f64>, row: usize, dt: f64, tq: f64) -> f64 {
     }
     let x = tq / dt;
     let i0 = x.floor();
-    if i0 < 0.0 || i0 as usize >= width - 1 {
+    if i0 < 0.0 {
         return 0.0;
     }
     let i0 = i0 as usize;
+    if i0 >= width - 1 {
+        return if i0 == width - 1 {
+            grid[[row, width - 1]]
+        } else {
+            0.0
+        };
+    }
     let frac = x - i0 as f64;
     grid[[row, i0]] * (1.0 - frac) + grid[[row, i0 + 1]] * frac
 }
