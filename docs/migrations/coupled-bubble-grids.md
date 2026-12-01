@@ -16,6 +16,9 @@ contracts explicit at the API boundary.
   interval and returns a grid with shape `[bubble, sample]`.
 - `CoupledSolution` exposes `radius`, `velocity`, and `volume_accel` with the
   same `[bubble, sample]` axes.
+- `solve_coupled_cloud` rejects an empty bubble list. The lower-level
+  `pair_geometry(&[])` returns `0 × 0` grids, while `coupling_field` preserves
+  a supplied `0 × N` history shape.
 
 The public functions use `Array2`'s logical indexing, so callers must address
 values with `grid[[row, column]]`. Storage layout remains an implementation
