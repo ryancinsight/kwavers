@@ -1,3 +1,4 @@
+use eunomia::{convert::IntegerTarget, FloatElement};
 use leto::Array2;
 use std::f64::consts::PI;
 
@@ -46,7 +47,7 @@ pub(super) fn interp_row(grid: &Array2<f64>, row: usize, dt: f64, tq: f64) -> f6
     if width < 2 || tq < 0.0 {
         return 0.0;
     }
-    let final_time = (width - 1) as f64 * dt;
+    let final_time = <f64 as FloatElement>::from_count(width - 1) * dt;
     if tq == final_time {
         return grid[[row, width - 1]];
     }
@@ -54,15 +55,15 @@ pub(super) fn interp_row(grid: &Array2<f64>, row: usize, dt: f64, tq: f64) -> f6
         return 0.0;
     }
     let x = tq / dt;
-    let i0 = x.floor();
-    if i0 < 0.0 {
-        return 0.0;
+    let nearest = usize::from_rounded(x);
+    if nearest < width && <f64 as FloatElement>::from_count(nearest) * dt == tq {
+        return grid[[row, nearest]];
     }
-    let i0 = i0 as usize;
+    let i0 = usize::from_floor(x);
     if i0 >= width - 1 {
         return grid[[row, width - 1]];
     }
-    let frac = x - i0 as f64;
+    let frac = x - <f64 as FloatElement>::from_count(i0);
     grid[[row, i0]] * (1.0 - frac) + grid[[row, i0 + 1]] * frac
 }
 

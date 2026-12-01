@@ -215,4 +215,6 @@ fn interpolation_distinguishes_the_exact_endpoint_from_later_times() {
     let large = -(2.0_f64.powi(51) - 1.0);
     let history = Array2::from_shape_vec([1, 4], vec![0.0, 0.0, large, 1.0]).unwrap();
     assert_eq!(interp_row(&history, 0, 0.7, 3.0 * 0.7), 1.0);
+    let appended = Array2::from_shape_vec([1, 5], vec![0.0, 0.0, large, 1.0, 0.0]).unwrap();
+    assert_eq!(interp_row(&appended, 0, 0.7, 3.0 * 0.7), 1.0);
 }
