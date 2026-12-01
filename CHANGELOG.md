@@ -2,6 +2,8 @@
 
 ## 5.2.1 Physics (unreleased)
 
+- [patch] Delegate optical photon transport to Hyperion. The Kwavers adapter retains sources, material lookup, parallel launches and field scoring. Oblique transparent paths follow the ray direction and internally reflected rays remain in the incident voxel.
+
 ### Fixed
 
 - [patch] Preserve circular-piston pressure magnitudes in steering patterns

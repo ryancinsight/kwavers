@@ -7,6 +7,7 @@ aequitas = { version = "0.5.0", default-features = false, features = ["std", "se
 # The published quantity protocol reader and `Dimensioned<D>` adapter.
 aequitas_python = { package = "aequitas-python", version = "0.1.0" }
 asclepius = { version = "0.5.0", default-features = false, features = ["std"] }
+hyperion-photon-mc = { version = "0.1.0", path = "../hyperion/crates/hyperion-photon-mc" }
 hyperion = { package = "hyperion-transport", version = "0.3.0" }
 proteus = { package = "proteus-mat", version = "0.3.0" }
 tyche-core = "0.5.0"

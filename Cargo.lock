@@ -1780,6 +1780,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "hyperion-photon-mc"
+version = "0.1.0"
+dependencies = [
+ "rand 0.8.8",
+]
+
+[[package]]
 name = "hyperion-transport"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2637,6 +2644,7 @@ dependencies = [
  "asclepius",
  "consus-npy",
  "eunomia",
+ "hyperion-photon-mc",
  "hyperion-transport",
  "kwavers-core",
  "kwavers-field",

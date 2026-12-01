@@ -4359,3 +4359,9 @@ and bubble history are needed for the next physical validation increment.
 ## KW-PHYS-009 item 6: the fitted influx cutoff is not a library law
 
 The cycle-number cutoff that reconciles the Kuji and Iwasaki protocols (`N_cut` in [21, 23] cycles, residual fraction `q` in [0, 0.01]) exists only as a fit; Build 10 exhausted the derivable mechanisms. It must not enter the physics layer as a law. Re-open when a derivation appears in the literature; a formation model that needs it implements it in the model, named as fitted with this window stated.
+
+### Shared optical transport
+
+[patch] Delegate optical photon transport to Hyperion. The Kwavers adapter retains sources, material lookup, parallel launches and field scoring. Oblique transparent paths follow the ray direction and internally reflected rays remain in the incident voxel.
+
+The therapy integration orchestrator's `chemical::update_chemical_reactions` currently initializes both its light field and emission spectrum to zero. Tests of photon transport, acoustic pressure generation or the standalone photochemistry benchmark do not demonstrate end-to-end bubble-emission-driven PDT chemistry through that particular entry point. A full coupling test requires a time- and wavelength-resolved bubble emission source and a documented conversion to the chemistry inputs.

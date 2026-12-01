@@ -37,6 +37,7 @@ anyhow = "1.0"
 ritk-block-matching = { workspace = true }
 ritk-registration = { workspace = true, optional = true }
 eunomia = { workspace = true }
+hyperion-photon-mc.workspace = true
 hyperion = { workspace = true }
 thiserror = { workspace = true }
 

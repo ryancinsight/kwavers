@@ -81,10 +81,8 @@
 //! ```
 
 pub mod config;
-pub mod interfaces;
-pub mod photon;
+pub use hyperion_photon_mc::interfaces;
 pub mod result;
-pub mod scatter;
 pub mod solver;
 pub mod source;
 

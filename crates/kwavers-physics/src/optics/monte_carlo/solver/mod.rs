@@ -1,7 +1,7 @@
 //! Monte Carlo photon transport solver facade.
 
-mod geometry;
 mod simulation;
+mod tally;
 mod trace;
 
 use kwavers_grid::Grid3D;

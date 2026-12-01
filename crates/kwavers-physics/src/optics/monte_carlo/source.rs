@@ -1,7 +1,5 @@
-use crate::optics::monte_carlo::photon::Photon;
-use crate::optics::monte_carlo::scatter::{
-    get_perpendicular, normalize, sample_isotropic_direction,
-};
+use hyperion_photon_mc::photon::Photon;
+use hyperion_photon_mc::scatter::{get_perpendicular, normalize, sample_isotropic_direction};
 use kwavers_core::constants::numerical::TWO_PI;
 use rand::Rng;
 
@@ -69,7 +67,7 @@ impl PhotonSource {
                 // Perpendicular directions to beam
                 let dir_norm = normalize(*direction);
                 let perp1 = get_perpendicular(dir_norm);
-                let perp2 = crate::optics::monte_carlo::scatter::cross(dir_norm, perp1);
+                let perp2 = hyperion_photon_mc::scatter::cross(dir_norm, perp1);
 
                 let offset = [
                     (r * theta.cos()).mul_add(perp1[0], r * theta.sin() * perp2[0]),
