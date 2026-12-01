@@ -91,31 +91,31 @@
 
 use kwavers_core::constants::fundamental::{BOLTZMANN, GAS_CONSTANT};
 
-/// Lower frequency bound of the Louisnard & Gomez validated range [Hz]
+/// Lower frequency bound of the Louisnard & Gomez validated range \[Hz\]
 /// (their study spans 20–100 kHz).
 pub const LOUISNARD_GOMEZ_MIN_FREQUENCY_HZ: f64 = 20_000.0;
-/// Upper frequency bound of the Louisnard & Gomez validated range [Hz].
+/// Upper frequency bound of the Louisnard & Gomez validated range \[Hz\].
 pub const LOUISNARD_GOMEZ_MAX_FREQUENCY_HZ: f64 = 100_000.0;
-/// Lower drive-pressure bound of the validated range [Pa] (1 bar).
+/// Lower drive-pressure bound of the validated range \[Pa\] (1 bar).
 pub const LOUISNARD_GOMEZ_MIN_PRESSURE_PA: f64 = 100_000.0;
-/// Upper drive-pressure bound of the validated range [Pa] (5 bar).
+/// Upper drive-pressure bound of the validated range \[Pa\] (5 bar).
 pub const LOUISNARD_GOMEZ_MAX_PRESSURE_PA: f64 = 500_000.0;
-/// Upper equilibrium-radius bound of the validated range [m] (15 µm).
+/// Upper equilibrium-radius bound of the validated range \[m\] (15 µm).
 pub const LOUISNARD_GOMEZ_MAX_RADIUS_M: f64 = 15e-6;
 
 /// Medium / gas parameters for the Louisnard–Gomez law.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LouisnardGomezParams {
-    /// Gas diffusivity in the liquid `D` [m²/s].
+    /// Gas diffusivity in the liquid `D` \[m²/s\].
     pub diffusivity: f64,
     /// Saturation molar concentration of the gas in the liquid `C0`
-    /// [mol/m³] (the concentration at saturation ratio 1).
+    /// \[mol/m³\] (the concentration at saturation ratio 1).
     pub saturation_concentration: f64,
-    /// Liquid temperature `T` [K].
+    /// Liquid temperature `T` \[K\].
     pub temperature: f64,
-    /// Ambient pressure `p0` [Pa].
+    /// Ambient pressure `p0` \[Pa\].
     pub ambient_pressure: f64,
-    /// Surface tension `σ` [N/m].
+    /// Surface tension `σ` \[N/m\].
     pub surface_tension: f64,
 }
 
@@ -170,9 +170,9 @@ impl LouisnardGomezRegime {
 
 /// Report which validated-regime bounds a Louisnard–Gomez call exceeds.
 ///
-/// `acoustic_pressure` is the drive pressure *amplitude* [Pa] (the
+/// `acoustic_pressure` is the drive pressure *amplitude* \[Pa\] (the
 /// quantity the paper's 1–5 bar range refers to), `frequency` the drive
-/// frequency [Hz], `radius` the equilibrium radius `R0` [m], and
+/// frequency \[Hz\], `radius` the equilibrium radius `R0` \[m\], and
 /// `saturation_ratio` the far-field saturation ratio `C∞*`.
 #[must_use]
 pub fn louisnard_gomez_regime(
@@ -232,9 +232,9 @@ fn time_average(values: &[f64], time: &[f64]) -> f64 {
 /// Cycle-averaged terms of the Louisnard–Gomez law from a radius
 /// history over one steady cycle.
 ///
-/// `radius` [m] and `time` [s] are the samples of one cycle (uniform
+/// `radius` \[m\] and `time` \[s\] are the samples of one cycle (uniform
 /// or not; trapezoidal averages are used), `equilibrium_radius` is
-/// `R0` [m]. Degenerate inputs (fewer than 2 samples, non-positive
+/// `R0` \[m\]. Degenerate inputs (fewer than 2 samples, non-positive
 /// `R0`) return zeroed terms rather than NaN.
 #[must_use]
 pub fn cycle_average_terms(
@@ -312,7 +312,7 @@ pub fn cycle_average_terms(
     }
 }
 
-/// Cycle-averaged growth rate `dR0/dt` [m/s] of the equilibrium radius
+/// Cycle-averaged growth rate `dR0/dt` \[m/s\] of the equilibrium radius
 /// (Louisnard & Gomez Eq. (16)). Positive = growth, negative =
 /// dissolution; the sign flips at the rectified-diffusion threshold
 /// `C∞* = ⟨pg/p0⟩₄` (their Eq. (9)).
@@ -378,7 +378,7 @@ pub fn louisnard_gomez_growth_rate_with_regime(
     )
 }
 
-/// Per-cycle gas influx [molecules/cycle] under the Louisnard–Gomez
+/// Per-cycle gas influx \[molecules/cycle\] under the Louisnard–Gomez
 /// law: `Δn = (dR0/dt)·(dn/dR0)·(1/f)`, with `dn/dR0` from the
 /// equilibrium gas-content map `n(R) = (p0 + 2σ/R)·(4π/3)·R³/(k_B·T)`
 /// (the implicit residual-radius relation; see

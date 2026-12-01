@@ -12,7 +12,7 @@ pub(super) fn history_row(grid: &Array2<f64>, i: usize) -> &[f64] {
 }
 
 /// Pair geometry: coupling weights `W[[i, j]] = ρ/(4π d_ij)`
-/// (diagonal 0) and retardation delays `d_ij / c` [s].
+/// (diagonal 0) and retardation delays `d_ij / c` \[s\].
 #[must_use]
 pub fn pair_geometry(
     positions: &[[f64; 3]],

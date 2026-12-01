@@ -118,25 +118,25 @@ pub use solve::{segment_band_power, solve_coupled_cloud, CoupledSolution};
 /// the `V̈` history.
 pub const PICARD_DAMPING_THETA: f64 = 0.5;
 
-/// Validated drive frequency [Hz] (Kuji imaging, WS-B).
+/// Validated drive frequency \[Hz\] (Kuji imaging, WS-B).
 pub const COUPLED_VALIDATED_FREQUENCY_HZ: f64 = 2.45e6;
 
-/// Validated incident PNP range [Pa] (WS-B sweep).
+/// Validated incident PNP range \[Pa\] (WS-B sweep).
 pub const COUPLED_VALIDATED_PNP_PA: (f64, f64) = (0.12e6, 1.27e6);
 
-/// Highest density [bubbles/mm³] in the WS-B bracket (4× the
+/// Highest density \[bubbles/mm³\] in the WS-B bracket (4× the
 /// ≈ 32 bubbles/mm³ formation density).
 pub const COUPLED_VALIDATED_MAX_DENSITY_PER_MM3: f64 = 128.0;
 
-/// 1.5f₀ diagnostic band [Hz] at 2.45 MHz (prototype convention).
+/// 1.5f₀ diagnostic band \[Hz\] at 2.45 MHz (prototype convention).
 pub const BAND_1P5_HZ: (f64, f64) = (3.425e6, 3.925e6);
 
 /// One bubble of the coupled cloud.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CoupledBubble {
-    /// Equilibrium radius `R0` [m].
+    /// Equilibrium radius `R0` \[m\].
     pub radius0_m: f64,
-    /// Position [m] (3D; coupling distances are the full 3D
+    /// Position \[m\] (3D; coupling distances are the full 3D
     /// distances, as in WS-B).
     pub position_m: [f64; 3],
 }
@@ -145,10 +145,10 @@ pub struct CoupledBubble {
 /// WS-B production conventions.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CoupledCloudConfig {
-    /// Liquid density `ρ` [kg/m³] in the monopole coupling weight
+    /// Liquid density `ρ` \[kg/m³\] in the monopole coupling weight
     /// `ρ/(4πd)` (WS-B: 998).
     pub density_kg_m3: f64,
-    /// Propagation sound speed [m/s] for the retardation delays
+    /// Propagation sound speed \[m/s\] for the retardation delays
     /// `d/c` (WS-B: 1540, the prototype imaging convention — the
     /// KM-internal sound speed stays each model's own `c_liquid`).
     pub propagation_sound_speed_m_s: f64,

@@ -1,7 +1,7 @@
 use kwavers_core::constants::fundamental::BOLTZMANN;
 use std::f64::consts::PI;
 
-/// Net gas transfer [molecules] over a compression-phase radius
+/// Net gas transfer \[molecules\] over a compression-phase radius
 /// segment (prototype Build 6 generalisation of the Bader 2019a
 /// Eq. (4) thin-boundary-layer flux):
 ///

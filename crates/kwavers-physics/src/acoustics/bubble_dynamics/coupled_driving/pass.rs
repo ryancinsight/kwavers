@@ -47,7 +47,7 @@ fn accel<M: AdaptiveBubbleModel>(
 /// bubble on the integration grid.
 #[derive(Debug)]
 pub(super) struct PassHistories {
-    /// Radius [m].
+    /// Radius \[m\].
     pub(super) radius: Array2<f64>,
     /// Wall velocity [m/s].
     pub(super) velocity: Array2<f64>,

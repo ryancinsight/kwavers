@@ -86,7 +86,7 @@ impl GilmoreSolver {
     /// # Acoustic-drive contract
     ///
     /// `p_acoustic` is the INSTANTANEOUS acoustic pressure `p_∞(t) − p0`
-    /// [Pa] at time `t`, and `dp_dt` is its time derivative `dp_∞/dt`
+    /// \[Pa\] at time `t`, and `dp_dt` is its time derivative `dp_∞/dt`
     /// [Pa/s]. Gilmore's equation is written in terms of a general
     /// far-field pressure `P_∞(t)` entering through the enthalpy `H`
     /// (Gilmore 1952, Caltech Hydro. Lab. Report 26-4, §4); the harmonic

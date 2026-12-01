@@ -9,12 +9,12 @@ pub struct EllerFlynnHistory {
     s_lo: Vec<f64>,
     s_hi: Vec<f64>,
     f_seg: Vec<f64>,
-    /// Current transformed time `s_now` [m⁴·s].
+    /// Current transformed time `s_now` \[m⁴·s\].
     pub s_now: f64,
 }
 
 impl EllerFlynnHistory {
-    /// New empty history for gas diffusivity `d` [m²/s].
+    /// New empty history for gas diffusivity `d` \[m²/s\].
     pub fn new(diffusivity: f64) -> Self {
         Self {
             diffusivity,
@@ -26,8 +26,8 @@ impl EllerFlynnHistory {
     }
 
     /// Append one integrator step: radius goes `r → r_next` over
-    /// `dt` [s] with wall-minus-far-field concentration
-    /// difference `f_val` [mol/m³] held constant over the step.
+    /// `dt` \[s\] with wall-minus-far-field concentration
+    /// difference `f_val` \[mol/m³\] held constant over the step.
     pub fn add_step(&mut self, r: f64, r_next: f64, dt: f64, f_val: f64) {
         let mut ds = 0.5 * (r.powi(4) + r_next.powi(4)) * dt;
         if ds <= 0.0 {
@@ -107,7 +107,7 @@ impl EllerFlynnHistory {
         (jp, jn)
     }
 
-    /// Gas content [mol] given the initial content `n_g0` [mol]:
+    /// Gas content \[mol\] given the initial content `n_g0` \[mol\]:
     /// `n_g = n_g0 − 4√(πD)·J` (Kreider Eq. (14)).
     pub fn gas_content(&self, n_g0: f64) -> f64 {
         n_g0 - 4.0 * (std::f64::consts::PI * self.diffusivity).sqrt() * self.integral_j()

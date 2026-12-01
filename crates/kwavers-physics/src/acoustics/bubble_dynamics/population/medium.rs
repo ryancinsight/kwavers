@@ -2,16 +2,16 @@
 /// gas content through the equilibrium map.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PopulationMedium {
-    /// Ambient pressure `p0` [Pa].
+    /// Ambient pressure `p0` \[Pa\].
     pub ambient_pressure: f64,
     /// Surface tension `σ` [N/m].
     pub surface_tension: f64,
-    /// Temperature `T` [K].
+    /// Temperature `T` \[K\].
     pub temperature: f64,
 }
 
 impl PopulationMedium {
-    /// Gas content [molecules] of an equilibrium bubble of the
+    /// Gas content \[molecules\] of an equilibrium bubble of the
     /// given radius in this medium.
     #[must_use]
     pub fn gas_at_radius(&self, radius: f64) -> f64 {
@@ -23,7 +23,7 @@ impl PopulationMedium {
         )
     }
 
-    /// Equilibrium radius [m] of a bubble holding `gas_molecules`
+    /// Equilibrium radius \[m\] of a bubble holding `gas_molecules`
     /// in this medium.
     #[must_use]
     pub fn radius_at_gas(&self, gas_molecules: f64) -> f64 {

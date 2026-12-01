@@ -4,7 +4,7 @@
 //!
 //! # Two attenuation routes — use the right one
 //!
-//! - **Linear, monodisperse clouds:** [`commander_prosperetti_attenuation`]
+//! - **Linear, monodisperse clouds:** `commander_prosperetti_attenuation`
 //!   in [`bubbly_medium`](super::bubbly_medium) is the canonical
 //!   implementation (Commander & Prosperetti 1989). It assumes
 //!   small-amplitude oscillation and is a lower bound (thermal damping
@@ -55,12 +55,12 @@
 
 use std::f64::consts::PI;
 
-/// Energy [J] a bubble extracts from the incident wave over one
+/// Energy \[J\] a bubble extracts from the incident wave over one
 /// cycle: `W = |∮ p_ac dV|`, with `V = (4π/3)·R³`.
 ///
 /// `pressure` is the instantaneous acoustic pressure `p∞(t) − p0`
-/// [Pa] (see [`InstantaneousPressure`](super::InstantaneousPressure))
-/// and `radius` the radius [m], sampled over exactly one cycle; the
+/// \[Pa\] (see [`InstantaneousPressure`](super::InstantaneousPressure))
+/// and `radius` the radius \[m\], sampled over exactly one cycle; the
 /// loop is closed from the last sample back to the first. In the
 /// linear regime `|W|` equals the radiated + viscous dissipated power
 /// (the prototype's dissipation check agreed to 0.05%).
@@ -82,12 +82,12 @@ pub fn cycle_work(pressure: &[f64], radius: &[f64]) -> f64 {
     work.abs()
 }
 
-/// Extinction cross-section [m²] of one bubble (Xia 2020, Eqs.
+/// Extinction cross-section \[m²\] of one bubble (Xia 2020, Eqs.
 /// (8)–(10)): `σ_e = W·f/I` with incident intensity
 /// `I = P_A²/(2ρc)`.
 ///
 /// `work_per_cycle` is from [`cycle_work`]; `pressure_amplitude` is
-/// the drive pressure *amplitude* `P_A` [Pa].
+/// the drive pressure *amplitude* `P_A` \[Pa\].
 #[must_use]
 pub fn extinction_cross_section(
     work_per_cycle: f64,
@@ -108,12 +108,11 @@ pub fn extinction_cross_section(
     work_per_cycle * frequency / intensity
 }
 
-/// Amplitude attenuation coefficient [Np/m] of a bubble cloud:
+/// Amplitude attenuation coefficient \[Np/m\] of a bubble cloud:
 /// `α = N·σ_e/2` (Xia 2020, Eq. (13)).
 ///
 /// `number_density` is in bubbles/m³. For the linear-regime
-/// alternative see
-/// [`commander_prosperetti_attenuation`](super::bubbly_medium::commander_prosperetti_attenuation).
+/// alternative see `commander_prosperetti_attenuation`.
 #[must_use]
 pub fn cloud_attenuation_coefficient(number_density: f64, extinction_cross_section: f64) -> f64 {
     if number_density <= 0.0 || extinction_cross_section <= 0.0 {
@@ -122,7 +121,7 @@ pub fn cloud_attenuation_coefficient(number_density: f64, extinction_cross_secti
     number_density * extinction_cross_section / 2.0
 }
 
-/// Cloud length [m] after `cycles` cycles of cloud formation:
+/// Cloud length \[m\] after `cycles` cycles of cloud formation:
 /// `L(n) = (n − n_crit)·λ/3` (Bader & Holland 2016, §3.4, Eqs.
 /// (15)–(17)), with `λ = c/f` and `formation_cycles` the cloud
 /// formation delay `n_crit ≈ 3.5`. Zero before the cloud forms.
@@ -136,7 +135,7 @@ pub fn cloud_length(cycles: f64, formation_cycles: f64, frequency: f64, sound_sp
 }
 
 /// Population-averaged influx multiplier for a coherent wave crossing
-/// a uniform cloud slab of length `length` [m] with attenuation
+/// a uniform cloud slab of length `length` \[m\] with attenuation
 /// `alpha` [Np/m], when the local influx scales as `p^m`
 /// (`influx_exponent` `m`; the Bader influx's D_MAX exponent gives
 /// `m ≈ 1.12`):

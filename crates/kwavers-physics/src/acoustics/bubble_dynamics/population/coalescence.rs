@@ -24,9 +24,9 @@
 use super::{BubbleGroup, PopulationMedium};
 use std::f64::consts::PI;
 
-/// Probability that a bubble expanding to `r_max` [m] has at least
+/// Probability that a bubble expanding to `r_max` \[m\] has at least
 /// one neighbour in contact range, for `count` bubbles in
-/// `focal_volume` [m³]: `1 − exp(−(4π/3)·(2R_max)³·N/V)`.
+/// `focal_volume` \[m³\]: `1 − exp(−(4π/3)·(2R_max)³·N/V)`.
 #[must_use]
 pub fn neighbour_merge_probability(r_max: f64, count: f64, focal_volume: f64) -> f64 {
     if r_max <= 0.0 || count <= 0.0 || focal_volume <= 0.0 {
