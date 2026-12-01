@@ -1102,13 +1102,13 @@ checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
 
 [[package]]
 name = "electra-board"
-version = "0.9.2"
-source = "git+https://github.com/ryancinsight/electra.git?rev=0014a4a90f0623fbb023a3d5847dc383ced7bd0e#0014a4a90f0623fbb023a3d5847dc383ced7bd0e"
+version = "0.9.4"
+source = "git+https://github.com/ryancinsight/electra.git?rev=b17666d830a6e36337ff692e75d5f791e130ac29#b17666d830a6e36337ff692e75d5f791e130ac29"
 
 [[package]]
 name = "electra-network"
-version = "0.9.2"
-source = "git+https://github.com/ryancinsight/electra.git?rev=0014a4a90f0623fbb023a3d5847dc383ced7bd0e#0014a4a90f0623fbb023a3d5847dc383ced7bd0e"
+version = "0.9.4"
+source = "git+https://github.com/ryancinsight/electra.git?rev=b17666d830a6e36337ff692e75d5f791e130ac29#b17666d830a6e36337ff692e75d5f791e130ac29"
 dependencies = [
  "aequitas",
 ]
