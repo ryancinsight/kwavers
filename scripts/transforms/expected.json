@@ -1,0 +1,40 @@
+{
+  "base": "39204bd17c26d67a705603d560d49bb98d92451b",
+  "contiguous-history": {
+    "crates/kwavers-physics/src/acoustics/bubble_dynamics/coupled_driving.rs": "350e7e3016e114a936074a9015af4301c9bc3a705c170cfb0ad04eda1ae1a1ab",
+    "crates/kwavers-physics/src/acoustics/bubble_dynamics/coupled_driving/coupling.rs": "71470d95fe49e78fb6bc528b0ff024a90450438ccb0284b8356586ad5918cfc9",
+    "crates/kwavers-physics/src/acoustics/bubble_dynamics/coupled_driving/pass.rs": "48354ec17f5046502d403fb0667b9edc8bc963838ba0263fd00721b1816b14be",
+    "crates/kwavers-physics/src/acoustics/bubble_dynamics/coupled_driving/solve.rs": "9f49bb7797e8c94e8d75375f1e25c8cb1b972a0fc24938cb79dbb08b4f40dc97",
+    "crates/kwavers-physics/src/acoustics/bubble_dynamics/coupled_driving/tests.rs": "bf2c8eab40b5f672da9b031d02e7a446bde638effe0a33f6f58f397e0f9dcd61"
+  },
+  "module-splits": {
+    "crates/kwavers-analysis/src/signal_processing/triplet_pulse_metrics.rs": "ba737847ece4293a209813178c5352d744cba62fd4148b957e1eba261158f445",
+    "crates/kwavers-analysis/src/signal_processing/triplet_pulse_metrics/filter.rs": "b2bfa9b55c039c27ec0739cb5ccdf994d8ee111897bd0cd94ff304d7250bf044",
+    "crates/kwavers-analysis/src/signal_processing/triplet_pulse_metrics/noise.rs": "3af273878487015d9356d860c03751b76bd0c58fd5f72ccccdb3f8c7c9042724",
+    "crates/kwavers-analysis/src/signal_processing/triplet_pulse_metrics/tests.rs": "6fcfcf4e54ae08c9f684340eca9089457736689e078a9113e5632ef19e081176",
+    "crates/kwavers-physics/src/acoustics/bubble_dynamics/adaptive_integration/implicit.rs": "69473d1985b146503c701f2d96c50cad24f0cd0274e77d578e3fd935f662622d",
+    "crates/kwavers-physics/src/acoustics/bubble_dynamics/adaptive_integration/implicit/stage.rs": "bb71a9dc6624781036a7777acd0c7d69c1a283049f1fef18edccf1d997e8bb36",
+    "crates/kwavers-physics/src/acoustics/bubble_dynamics/gilmore/mod.rs": "c72c6137706f3c44e8ac8b0a7e9ded540913527e86bbfa73607e60f06b8650da",
+    "crates/kwavers-physics/src/acoustics/bubble_dynamics/gilmore/tests.rs": "a54124a5ea4f202bf87d2b8107f0c4efd3d5d6bff8115218d0af4d3ee208cd84",
+    "crates/kwavers-physics/src/acoustics/bubble_dynamics/gilmore/wall_mach.rs": "d201ae06cc9806499e183370162bf773d0d8e6381346f0066a01c90f73698f0d",
+    "crates/kwavers-physics/src/acoustics/bubble_dynamics/population/group.rs": "5828706c239bf5138332dcfb413d2d7646aa36c96f49004c4409fdeb9df865ef",
+    "crates/kwavers-physics/src/acoustics/bubble_dynamics/population/medium.rs": "8c75d3acaad532549350c26ff29727f6e18087f7e29eab34a443fbcb41f30d7f",
+    "crates/kwavers-physics/src/acoustics/bubble_dynamics/population/mod.rs": "0239d429ceed4d0381a71eff2b8c24c8760f732103f52bf3e33adbb2137c8166",
+    "crates/kwavers-physics/src/acoustics/mechanics/cavitation/core/bader_influx.rs": "0005293171593c889d2bbdf5b248fbc337b740130a15a5a76275be4c3f94fb4e",
+    "crates/kwavers-physics/src/acoustics/mechanics/cavitation/core/bader_influx/equilibrium.rs": "c3786b66716fe877dc784e7b1b263d0cd893064631f4e54b02c1a66ff3e6350e",
+    "crates/kwavers-physics/src/acoustics/mechanics/cavitation/core/bader_influx/outflux.rs": "7df2ff5d358b7d0a16673ce9f51b84bc96fb844a0ab0666ca15765a92487122e",
+    "crates/kwavers-physics/src/acoustics/mechanics/cavitation/core/kreider_convolution.rs": "f30dba28aed91cabe5d12e84cba17afb20729aac6dd5ff08211de3b5cec53864",
+    "crates/kwavers-physics/src/acoustics/mechanics/cavitation/core/kreider_convolution/history.rs": "3dc6e8c43c0e4b7c048685aacec8889cc66d0cb1b9077ac54163a6f2fd4b245c",
+    "crates/kwavers-physics/src/acoustics/mechanics/cavitation/core/kreider_convolution/tests.rs": "2f665ffacb8af3fb15d96c247f7ffecbfbe5d5dc60477cf0967435a00a7d055d",
+    "crates/kwavers-physics/src/acoustics/mechanics/cavitation/core/kreider_convolution/thermo.rs": "7ff36975a49444d438e08e015ad59e5a82be8097406e9e50aa4eb6d08a9deb7f",
+    "crates/kwavers-physics/src/acoustics/mechanics/cavitation/core/louisnard_gomez.rs": "ab2c14c5e54beb92efc219930247fd3a01189c57643d38425b7e275ec7a5f7ca",
+    "crates/kwavers-physics/src/acoustics/mechanics/cavitation/core/louisnard_gomez/checked.rs": "fe061838fe75e41a4f8acc506b2c4719538cfbd14afca281f35c39533f162ed3",
+    "crates/kwavers-physics/src/acoustics/mechanics/cavitation/core/louisnard_gomez/tests.rs": "b7e0140fa6ae9cb0ee9c313c5798eba1dcfd45680d3774427b8a6e3403713972",
+    "crates/kwavers-physics/src/analytical/cavitation/mod.rs": "5238b9a81d8ed2f323e70f20724d5d551706cec4b3dd3f2a6819e55e0a05ebb6",
+    "crates/kwavers-physics/src/analytical/cavitation/shelled_tests.rs": "02ef55a8e401418127ccf2c9155965b8468888477c37b1800c0d6541a0687a3a",
+    "crates/kwavers-physics/src/analytical/cavitation/tests.rs": "a7674635849455f5574427e2c7d82dc503f521fe5f5905e6177862b77fd2ea5e",
+    "crates/kwavers-solver/src/forward/bubble_dynamics/gas_transfer/heat/midpoint.rs": "32285e7e99e28e6b2c88e4ba08a221b3459e31499965beac494459d885123883",
+    "crates/kwavers-solver/src/forward/bubble_dynamics/gas_transfer/heat/mod.rs": "b4b9cd575dc9372b4c38035707ef3daaa237abcc0407d92e11c7e30101b5fd57",
+    "crates/kwavers-solver/src/forward/bubble_dynamics/gas_transfer/heat/state.rs": "18d2a4c84f4c9647b230014c3048416d086963a050c8931cb9681774f390fb8a"
+  }
+}
