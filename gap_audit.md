@@ -4362,8 +4362,4 @@ The cycle-number cutoff that reconciles the Kuji and Iwasaki protocols (`N_cut` 
 
 ### Shared optical transport
 
-[patch] Delegate optical photon transport to Hyperion. The Kwavers adapter retains sources, material lookup, parallel launches and field scoring. Oblique transparent paths follow the ray direction and internally reflected rays remain in the incident voxel.
-
-The therapy integration orchestrator's `chemical::update_chemical_reactions` currently initializes both its light field and emission spectrum to zero. Tests of photon transport, acoustic pressure generation or the standalone photochemistry benchmark do not demonstrate end-to-end bubble-emission-driven PDT chemistry through that particular entry point. A full coupling test requires a time- and wavelength-resolved bubble emission source and a documented conversion to the chemistry inputs.
-
-The provider boundary carries Aequitas lengths, reciprocal lengths and dimensionless weights. Existing metre-based source and field APIs convert at the boundary. The Hyperion compile-fail test rejects lengths supplied as optical coefficients.
+Hyperion owns voxel flight, Fresnel interfaces and scattering. Kwavers supplies typed material coefficients, converts grid distances to Aequitas lengths and scores the returned segments and weights. The provider checks oblique flight and internal reflection. The high-level SDT entry point still supplies zero emission to chemistry.
