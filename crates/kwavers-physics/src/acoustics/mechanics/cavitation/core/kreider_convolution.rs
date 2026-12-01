@@ -176,9 +176,9 @@ impl Default for KreiderGainParams {
 /// Per-cycle diagnostics from the Kreider integrator.
 #[derive(Debug, Clone, Default)]
 pub struct KreiderCycleDiag {
-/// Net gas change this cycle \[mol\] (signed).
+    /// Net gas change this cycle \[mol\] (signed).
     pub dn_gas_mol: f64,
-/// Gross influx this cycle \[mol\] (diagnostic, approximate —
+    /// Gross influx this cycle \[mol\] (diagnostic, approximate —
     /// see [`EllerFlynnHistory::integral_j_split`]).
     pub gross_influx_mol: f64,
     /// Gross outflux this cycle \[mol\] (diagnostic, approximate).
