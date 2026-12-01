@@ -1,6 +1,12 @@
 # Changelog
 
-## 5.3.0 Physics (unreleased)
+## Physics 6.0.0 and downstream migration (unreleased)
+
+### Breaking
+
+- Move the facade, Physics, Solver, Simulation and Therapy to 6.0.0, Analysis and Diagnostics to 7.0.0, and GPU to 8.0.0. Update all direct requirements together. The unpublished Python binding uses the new graph.
+- Import oscillation-stability analysis from `bubble_dynamics::epstein_plesset_stability`. Use `bjerknes_forces::BjerknesInteractionType` for interaction classification and `bubbly_medium::wood_sound_speed` for the mixture sound speed. For bubble states use `BubbleState::new` to initialize the Keller–Miksis history. Emission and population record literals must supply the new history or regime field from the corresponding simulation.
+- The optical packet and Fresnel types now originate in Hyperion. The Kwavers solver and source entry points accept the existing SI inputs. Code that constructs the shared packet directly supplies Aequitas position, direction and weight. [Ownership and version decision](docs/adr/147-dimensioned-photon-transport.md).
 
 ### Added
 
