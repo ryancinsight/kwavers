@@ -28,7 +28,7 @@ pub struct IntegratedSonoluminescence {
     /// Acoustic pressure AMPLITUDE field driving bubble oscillations (Pa).
     /// Each voxel holds the local drive amplitude; the tone
     /// `p(t) = amplitude·sin(ωt)` (and its derivative) is synthesised per
-    /// step in [`simulate_step`] — the Keller–Miksis model takes the
+    /// step in `simulate_step` — the Keller–Miksis model takes the
     /// instantaneous pressure, not an amplitude (see the drive contract on
     /// `AdaptiveBubbleModel::calculate_acceleration`).
     pub acoustic_pressure: Array3<f64>,
