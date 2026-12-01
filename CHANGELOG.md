@@ -2,6 +2,10 @@
 
 ## Physics 6.0.0 and downstream migration (unreleased)
 
+### Added
+
+- Grid 5.1.0 exposes the centered second-derivative coefficients used by the Westervelt Laplacian. Solver 6 requires this Grid version. Both ship in the same registry release.
+
 ### Breaking
 
 - Move the facade, Physics, Solver, Simulation and Therapy to 6.0.0, Analysis and Diagnostics to 7.0.0, and GPU to 8.0.0. Update all direct requirements together. The unpublished Python binding uses the new graph.
