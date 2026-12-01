@@ -1,6 +1,6 @@
-use aequitas::systems::si::quantities::{Dimensionless, Length};
 use super::*;
 use crate::optics::monte_carlo::config::SimulationConfig;
+use aequitas::systems::si::quantities::{Dimensionless, Length};
 use hyperion_photon_mc::photon::Photon;
 use hyperion_photon_mc::{grid::next_face, scatter::*};
 use kwavers_core::constants::optical::REFRACTIVE_INDEX_SOFT_TISSUE;
@@ -72,23 +72,47 @@ fn test_position_to_voxel() {
 
     // Origin maps to (0,0,0)
     assert_eq!(
-        solver.transport_grid().locate([0.0, 0.0, 0.0].map(Length::from_base)),
+        solver
+            .transport_grid()
+            .locate([0.0, 0.0, 0.0].map(Length::from_base)),
         Some([0, 0, 0])
     );
 
     // Interior: pos = (2.5, 3.5, 4.5) * dx → floor → (2, 3, 4)
     assert_eq!(
-        solver.transport_grid().locate([2.5e-3, 3.5e-3, 4.5e-3].map(Length::from_base)),
+        solver
+            .transport_grid()
+            .locate([2.5e-3, 3.5e-3, 4.5e-3].map(Length::from_base)),
         Some([2, 3, 4])
     );
 
     // Negative position rejected
-    assert_eq!(solver.transport_grid().locate([-1e-6, 0.0, 0.0].map(Length::from_base)), None);
+    assert_eq!(
+        solver
+            .transport_grid()
+            .locate([-1e-6, 0.0, 0.0].map(Length::from_base)),
+        None
+    );
 
     // Position at domain extent (exclusive upper bound) rejected
-    assert_eq!(solver.transport_grid().locate([0.010, 0.0, 0.0].map(Length::from_base)), None);
-    assert_eq!(solver.transport_grid().locate([0.0, 0.010, 0.0].map(Length::from_base)), None);
-    assert_eq!(solver.transport_grid().locate([0.0, 0.0, 0.010].map(Length::from_base)), None);
+    assert_eq!(
+        solver
+            .transport_grid()
+            .locate([0.010, 0.0, 0.0].map(Length::from_base)),
+        None
+    );
+    assert_eq!(
+        solver
+            .transport_grid()
+            .locate([0.0, 0.010, 0.0].map(Length::from_base)),
+        None
+    );
+    assert_eq!(
+        solver
+            .transport_grid()
+            .locate([0.0, 0.0, 0.010].map(Length::from_base)),
+        None
+    );
 }
 
 #[test]
@@ -104,7 +128,8 @@ fn test_scatter_photon_isotropic() {
 
     let len = (photon.direction[0] * photon.direction[0]
         + photon.direction[1] * photon.direction[1]
-        + photon.direction[2] * photon.direction[2]).into_base()
+        + photon.direction[2] * photon.direction[2])
+        .into_base()
         .sqrt();
     assert!((len - 1.0).abs() < 1e-6);
 }
@@ -154,7 +179,12 @@ fn test_scatter_photon_forward_hg_mean_cosine() {
         mean_cos_theta += photon.direction[2].into_base();
 
         // Deterministic property: direction remains a unit vector.
-        let len = photon.direction.iter().map(|v| (*v * *v).into_base()).sum::<f64>().sqrt();
+        let len = photon
+            .direction
+            .iter()
+            .map(|v| (*v * *v).into_base())
+            .sum::<f64>()
+            .sqrt();
         assert!(
             (len - 1.0).abs() < 1e-10,
             "direction not unit-length: {len}"
@@ -180,8 +210,14 @@ fn test_scatter_photon_forward_hg_mean_cosine() {
 fn test_photon_step_to_boundary_center_to_face() {
     let pos = [0.0005, 0.0005, 0.0005]; // centre of voxel (0,0,0), d=0.001 m
     let dir = [0.0, 0.0, 1.0];
-    let (dist, _, next) = next_face(pos.map(Length::from_base), dir.map(Dimensionless::from_base), [0,0,0], [Length::from_base(0.001);3], [10;3]);
-    let dist=dist.into_base();
+    let (dist, _, next) = next_face(
+        pos.map(Length::from_base),
+        dir.map(Dimensionless::from_base),
+        [0, 0, 0],
+        [Length::from_base(0.001); 3],
+        [10; 3],
+    );
+    let dist = dist.into_base();
     assert!((dist - 0.0005).abs() < 1e-12, "dist = {dist}");
     assert_eq!(next, Some((0, 0, 1)));
 }
@@ -196,8 +232,14 @@ fn test_photon_step_to_boundary_center_to_face() {
 fn test_photon_step_to_boundary_exit() {
     let pos = [0.0005, 0.0005, 0.0095]; // centre of voxel (0,0,9)
     let dir = [0.0, 0.0, 1.0];
-    let (dist, _, next) = next_face(pos.map(Length::from_base), dir.map(Dimensionless::from_base), [0,0,9], [Length::from_base(0.001);3], [10;3]);
-    let dist=dist.into_base();
+    let (dist, _, next) = next_face(
+        pos.map(Length::from_base),
+        dir.map(Dimensionless::from_base),
+        [0, 0, 9],
+        [Length::from_base(0.001); 3],
+        [10; 3],
+    );
+    let dist = dist.into_base();
     assert!((dist - 0.0005).abs() < 1e-12, "dist = {dist}");
     assert_eq!(next, None);
 }
@@ -213,8 +255,14 @@ fn test_photon_step_to_boundary_exit() {
 fn test_photon_step_to_boundary_negative_dir() {
     let pos = [0.0005, 0.0005, 0.0005]; // centre of voxel (0,0,0)
     let dir = [0.0, 0.0, -1.0];
-    let (dist, _, next) = next_face(pos.map(Length::from_base), dir.map(Dimensionless::from_base), [0,0,0], [Length::from_base(0.001);3], [10;3]);
-    let dist=dist.into_base();
+    let (dist, _, next) = next_face(
+        pos.map(Length::from_base),
+        dir.map(Dimensionless::from_base),
+        [0, 0, 0],
+        [Length::from_base(0.001); 3],
+        [10; 3],
+    );
+    let dist = dist.into_base();
     assert!((dist - 0.0005).abs() < 1e-12, "dist = {dist}");
     assert_eq!(next, None);
 }

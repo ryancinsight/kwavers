@@ -81,7 +81,8 @@ impl PhotonSource {
                         origin[0] + offset[0],
                         origin[1] + offset[1],
                         origin[2] + offset[2],
-                    ].map(Length::from_base),
+                    ]
+                    .map(Length::from_base),
                     direction: dir_norm.map(Dimensionless::from_base),
                     weight: Dimensionless::from_base(1.),
                 }
