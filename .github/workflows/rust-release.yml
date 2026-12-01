@@ -74,6 +74,7 @@ jobs:
       rust-toolchain: "1.97.0"
       cohort-json: >-
         {
+          "kwavers-grid": "5.1.0",
           "kwavers-physics": "6.0.0",
           "kwavers-solver": "6.0.0",
           "kwavers-analysis": "7.0.0",
