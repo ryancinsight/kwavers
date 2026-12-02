@@ -31,6 +31,10 @@ pub struct BubbleState {
     /// breakup criterion).  Set by `KellerMiksisModel::update_shape_stability`.
     pub is_shape_unstable: bool,
 
+    /// Accepted adaptive Keller–Miksis samples, carried across outer calls.
+    /// Absent until an adaptive KM model observes the trajectory.
+    pub km_history: Option<super::super::keller_miksis::KmHistory>,
+
     // History tracking
     pub max_temperature: f64, // Maximum T reached
     pub max_compression: f64, // Maximum compression
@@ -60,6 +64,7 @@ impl BubbleState {
             is_shape_unstable: false,
             max_temperature: T_AMBIENT,
             max_compression: 1.0,
+            km_history: None,
             collapse_count: 0,
         }
     }
@@ -103,6 +108,7 @@ impl BubbleState {
             is_shape_unstable: false,
             max_temperature: T_AMBIENT,
             max_compression: 1.0,
+            km_history: None,
             collapse_count: 0,
         }
     }

@@ -1,0 +1,4455 @@
+diff --git a/crates/kwavers-analysis/src/signal_processing/triplet_pulse_metrics.rs b/crates/kwavers-analysis/src/signal_processing/triplet_pulse_metrics.rs
+index 072a914646..8e6e958e3a 100644
+--- a/crates/kwavers-analysis/src/signal_processing/triplet_pulse_metrics.rs
++++ b/crates/kwavers-analysis/src/signal_processing/triplet_pulse_metrics.rs
+@@ -70,8 +70,16 @@
+ //! is linear or dB-brightness; both are provided
+ //! ([`IwasakiBackgroundAveraging`]) and the choice must be declared.
+ 
++mod filter;
++mod noise;
++
++pub use filter::{kuji_filter_trace, kuji_hp_response, KujiFilterShape};
++pub use noise::{
++    add_declared_noise_to_rf, inband_noise_sigma, DeclaredNoiseFloor,
++    KUJI_EXPERIMENT_INBAND_SNR_DB, KUJI_PURE_NOISE_REDUCTION_ASYMPTOTE,
++};
++
+ use super::triplet_pulse::TripletPulseGeometry;
+-use apollo::{fft_1d_slice_half, ifft_1d_slice_half_into};
+ use kwavers_core::error::{KwaversError, KwaversResult};
+ use kwavers_signal::analytic::instantaneous_envelope;
+ use leto::{Array1, Array2, ArrayView2};
+@@ -92,238 +100,6 @@ pub const KUJI_PROBE_BAND_HZ: (f64, f64) = (1.5e6, 4.3e6);
+ /// Kuji imaging PNP set [Pa] (paper §3.1).
+ pub const KUJI_PNP_PA: [f64; 4] = [0.12e6, 0.26e6, 0.72e6, 1.23e6];
+ 
+-/// High-pass realisation for the Kuji filter. The paper specifies
+-/// only passband edge, −60 dB stopband and 0.15·fc transition
+-/// (§2.7); the realisation must be declared with any result.
+-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+-pub enum KujiFilterShape {
+-    /// Zero-phase raised-cosine ramp: 1e-3 (−60 dB) below 0.85·fc,
+-    /// raised-cosine over the transition, 1 at/above fc (D8/B1).
+-    KujiRaisedCosine,
+-    /// Brick-wall at fc (sensitivity only; not the paper's shape).
+-    BrickWall,
+-}
+-
+-/// Kuji high-pass amplitude response at frequency `f_hz` for
+-/// passband edge `fc_hz`.
+-#[must_use]
+-pub fn kuji_hp_response(f_hz: f64, fc_hz: f64, shape: KujiFilterShape) -> f64 {
+-    if fc_hz <= 0.0 {
+-        return 1.0;
+-    }
+-    match shape {
+-        KujiFilterShape::BrickWall => {
+-            if f_hz >= fc_hz {
+-                1.0
+-            } else {
+-                0.0
+-            }
+-        }
+-        KujiFilterShape::KujiRaisedCosine => {
+-            let lo = 0.85 * fc_hz;
+-            if f_hz < lo {
+-                1e-3
+-            } else if f_hz >= fc_hz {
+-                1.0
+-            } else {
+-                let u = (f_hz - lo) / (0.15 * fc_hz);
+-                1e-3 + (1.0 - 1e-3) * 0.5 * (1.0 - (std::f64::consts::PI * u).cos())
+-            }
+-        }
+-    }
+-}
+-
+-/// Zero-phase FFT filtering of one trace with the Kuji high-pass
+-/// (and, when `probe_band` is set, the declared probe band).
+-///
+-/// # Errors
+-/// [`KwaversError::InvalidInput`] on empty input or non-positive dt.
+-pub fn kuji_filter_trace(
+-    signal: &[f64],
+-    dt_s: f64,
+-    fc_hz: f64,
+-    shape: KujiFilterShape,
+-    probe_band: bool,
+-) -> KwaversResult<Vec<f64>> {
+-    let n = signal.len();
+-    if n == 0 || !dt_s.is_finite() || dt_s <= 0.0 {
+-        return Err(KwaversError::InvalidInput(
+-            "kuji_metric: trace must be non-empty and dt > 0".to_owned(),
+-        ));
+-    }
+-    // Half-spectrum FFT (n/2+1 bins in standard order). The full
+-    // apollo FFT uses a packed split layout for real input, which
+-    // is not the DFT bin layout this response is defined on.
+-    let mut spectrum = fft_1d_slice_half(signal);
+-    let df = 1.0 / (n as f64 * dt_s);
+-    for (i, val) in spectrum.iter_mut().enumerate() {
+-        let f = i as f64 * df;
+-        let mut resp = kuji_hp_response(f, fc_hz, shape);
+-        if probe_band && (f < KUJI_PROBE_BAND_HZ.0 || f > KUJI_PROBE_BAND_HZ.1) {
+-            resp = 0.0;
+-        }
+-        *val *= resp;
+-    }
+-    let mut out = vec![0.0_f64; n];
+-    ifft_1d_slice_half_into(&mut spectrum, &mut out);
+-    Ok(out)
+-}
+-
+-/// Pure-noise asymptote of the mean-of-ratios reduction statistic
+-/// (Build 15 / WS-C): with noise-only channel RF the reduction
+-/// reads ≈ 2.40 linear, independent of the RF content. Any
+-/// measured reduction within a few percent of this value carries
+-/// essentially no RF information.
+-pub const KUJI_PURE_NOISE_REDUCTION_ASYMPTOTE: f64 = 2.40;
+-
+-/// In-band SNR headroom of the Kuji experiment's own noise floor
+-/// [dB, power] relative to the tissue 1P echo in the HP band
+-/// (WS-C bound from Kuji Figs. 8/9: the effective floor sits
+-/// ≈ 33 dB below the tissue echo and ~10 dB below the measured
+-/// in-band 3P residual, so the paper's ~31 dB tissue reduction is
+-/// physics-limited, not floor-limited).
+-pub const KUJI_EXPERIMENT_INBAND_SNR_DB: f64 = 33.0;
+-
+-/// Declared physical noise floor for the corrected Kuji metric.
+-///
+-/// # The failure this prevents (Build 15 / WS-C)
+-///
+-/// Build 14's B1 added white noise at `σ = 1e-3 × max|channel RF|`
+-/// — nominally "−60 dB". But `max|RF|` is the direct / slab-top
+-/// arrival, while the ROI in-band tissue echo is only
+-/// `3.5 × 10⁻⁶ × max|RF|`: the imposed DAS-level in-band SNR was
+-/// ≈ **−23 dB** (noise ≈ 14× the signal), and B1's headline
+-/// reductions (2.44–2.50) sat on the statistic's pure-noise
+-/// asymptote ([`KUJI_PURE_NOISE_REDUCTION_ASYMPTOTE`], 2.40) at
+-/// every PNP — they carried essentially no RF information.
+-/// Removing the noise on the same RF, the tissue reduction is
+-/// 99.7 linear (40.0 dB) at 0.26 MPa / fc 3.0 MHz: the imposed
+-/// floor accounted for ≥ 100 % of the tissue-side gap at low PNP.
+-///
+-/// The invariant is therefore the **in-band SNR relative to the
+-/// tissue-echo level** — never a raw σ relative to `max|RF|`.
+-/// In B1's normalisation, the floor that reproduces the paper's
+-/// tissue target is `σ* ≈ 4.8 × 10⁻⁶ × max|RF|` (≈ 200× below
+-/// B1's σ), and the experiment's own floor
+-/// ([`KUJI_EXPERIMENT_INBAND_SNR_DB`]) leaves ≈ 33 dB of in-band
+-/// headroom.
+-///
+-/// The default for every metric entry point in this module remains
+-/// **no added noise** (the pre-Build-15 behaviour); a floor is
+-/// applied only when the caller constructs one of these and calls
+-/// [`add_declared_noise_to_rf`] on the channel RF before
+-/// beamforming.
+-#[derive(Debug, Clone, Copy, PartialEq)]
+-pub struct DeclaredNoiseFloor {
+-    /// In-band SNR [dB, power] of the added noise relative to the
+-    /// tissue-echo level supplied to
+-    /// [`add_declared_noise_to_rf`]. Positive = noise below the
+-    /// echo. The experiment's floor corresponds to ≈ +33 dB;
+-    /// B1's accidental floor was ≈ −23 dB at DAS level.
+-    pub inband_snr_db: f64,
+-    /// Seed of the deterministic noise stream (SplitMix64 +
+-    /// Box–Muller, local to this module; no new dependency).
+-    /// Use a distinct seed per phase record so the three phases
+-    /// carry independent noise, as a physical receiver does.
+-    pub seed: u64,
+-}
+-
+-/// Per-channel in-band noise RMS [same units as the RF] for a
+-/// declared in-band SNR relative to the tissue-echo in-band RMS:
+-/// `σ = echo_rms · 10^(−SNR/20)`.
+-#[must_use]
+-pub fn inband_noise_sigma(tissue_echo_rms_inband: f64, inband_snr_db: f64) -> f64 {
+-    tissue_echo_rms_inband * 10f64.powf(-inband_snr_db / 20.0)
+-}
+-
+-/// Deterministic Gaussian stream (SplitMix64 + Box–Muller).
+-struct NoiseStream {
+-    state: u64,
+-    spare: Option<f64>,
+-}
+-
+-impl NoiseStream {
+-    fn next_u64(&mut self) -> u64 {
+-        self.state = self.state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+-        let mut z = self.state;
+-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+-        z ^ (z >> 31)
+-    }
+-
+-    fn next_unit(&mut self) -> f64 {
+-        // 53-bit uniform on (0, 1].
+-        let v = (self.next_u64() >> 11) as f64 / (1u64 << 53) as f64;
+-        1.0 - v
+-    }
+-
+-    fn next_gaussian(&mut self) -> f64 {
+-        if let Some(s) = self.spare.take() {
+-            return s;
+-        }
+-        let u1 = self.next_unit();
+-        let u2 = self.next_unit();
+-        let r = (-2.0 * u1.ln()).sqrt();
+-        let theta = 2.0 * std::f64::consts::PI * u2;
+-        self.spare = Some(r * theta.sin());
+-        r * theta.cos()
+-    }
+-}
+-
+-/// Add a [`DeclaredNoiseFloor`] to one phase's channel RF, before
+-/// beamforming (spec step 4's "caller's declared noise model").
+-///
+-/// White Gaussian noise is generated per channel, passed through
+-/// the same Kuji high-pass (+ optional probe band) the metric
+-/// applies, and scaled so its **in-band RMS equals
+-/// [`inband_noise_sigma`]** for the caller-supplied tissue-echo
+-/// in-band RMS — the SNR is therefore a property of the band the
+-/// metric reads, not of the trace maximum. The input RF is not
+-/// modified; the noised copy is returned.
+-///
+-/// # Errors
+-/// [`KwaversError::InvalidInput`] on empty RF or a non-positive
+-/// tissue-echo level; propagates filter errors.
+-#[allow(clippy::too_many_arguments)]
+-pub fn add_declared_noise_to_rf(
+-    rf: ArrayView2<'_, f64>,
+-    dt_s: f64,
+-    fc_hz: f64,
+-    shape: KujiFilterShape,
+-    probe_band: bool,
+-    tissue_echo_rms_inband: f64,
+-    floor: &DeclaredNoiseFloor,
+-) -> KwaversResult<Array2<f64>> {
+-    let [n_rows, n_samples] = rf.shape();
+-    if n_rows == 0 || n_samples == 0 || tissue_echo_rms_inband <= 0.0 {
+-        return Err(KwaversError::InvalidInput(
+-            "kuji_metric: noise floor needs non-empty RF and a positive tissue-echo level"
+-                .to_owned(),
+-        ));
+-    }
+-    let sigma = inband_noise_sigma(tissue_echo_rms_inband, floor.inband_snr_db);
+-    let mut out = Array2::zeros([n_rows, n_samples]);
+-    for e in 0..n_rows {
+-        let mut stream = NoiseStream {
+-            state: floor.seed ^ (e as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15),
+-            spare: None,
+-        };
+-        let white: Vec<f64> = (0..n_samples).map(|_| stream.next_gaussian()).collect();
+-        let banded = kuji_filter_trace(&white, dt_s, fc_hz, shape, probe_band)?;
+-        let rms = (banded.iter().map(|v| v * v).sum::<f64>() / n_samples as f64).sqrt();
+-        if rms <= 0.0 {
+-            return Err(KwaversError::InvalidInput(
+-                "kuji_metric: band-limited noise stream has zero RMS".to_owned(),
+-            ));
+-        }
+-        let scale = sigma / rms;
+-        for t in 0..n_samples {
+-            out[[e, t]] = rf[[e, t]] + scale * banded[t];
+-        }
+-    }
+-    Ok(out)
+-}
+-
+ /// Rectangular region of interest (metres, inclusive bounds).
+ #[derive(Debug, Clone, Copy, PartialEq)]
+ pub struct RectRoi {
+@@ -691,233 +467,4 @@ pub fn iwasaki_contrast(
+ }
+ 
+ #[cfg(test)]
+-mod tests {
+-    use super::*;
+-
+-    #[test]
+-    fn hp_response_matches_kuji_shape() {
+-        let fc = 2.5e6;
+-        assert_eq!(
+-            kuji_hp_response(fc, fc, KujiFilterShape::KujiRaisedCosine),
+-            1.0
+-        );
+-        assert_eq!(
+-            kuji_hp_response(0.85 * fc, fc, KujiFilterShape::KujiRaisedCosine),
+-            1e-3
+-        );
+-        assert_eq!(
+-            kuji_hp_response(0.5 * fc, fc, KujiFilterShape::KujiRaisedCosine),
+-            1e-3
+-        );
+-        // Transition midpoint u = 0.5: 1e-3 + (1 - 1e-3) * 0.5.
+-        let mid = kuji_hp_response(0.925 * fc, fc, KujiFilterShape::KujiRaisedCosine);
+-        assert!((mid - 0.5005).abs() < 1e-12, "mid {mid}");
+-        assert_eq!(
+-            kuji_hp_response(0.9 * fc, fc, KujiFilterShape::BrickWall),
+-            0.0
+-        );
+-        assert_eq!(KUJI_FC_GRID_HZ.len(), 15);
+-        assert_eq!(KUJI_FC_GRID_HZ[0], 2.3e6);
+-        assert_eq!(KUJI_FC_GRID_HZ[14], 3.7e6);
+-    }
+-
+-    #[test]
+-    fn filter_trace_suppresses_below_stopband_and_passes_passband() {
+-        // Bin-centred tones: n = 10000 at dt = 20 ns gives df = 5 kHz,
+-        // so 2 MHz (bin 400) and 3 MHz (bin 600) are exactly periodic
+-        // in the window — no leakage to confuse the response check.
+-        let dt = 20e-9;
+-        let n = 10000;
+-        let low: Vec<f64> = (0..n)
+-            .map(|i| (2.0 * std::f64::consts::PI * 2.0e6 * i as f64 * dt).sin())
+-            .collect();
+-        let out =
+-            kuji_filter_trace(&low, dt, 2.5e6, KujiFilterShape::KujiRaisedCosine, false).unwrap();
+-        let amp = out.iter().fold(0.0_f64, |a, &b| a.max(b.abs()));
+-        assert!(amp < 2e-3, "2 MHz amplitude after HP: {amp}");
+-        let high: Vec<f64> = (0..n)
+-            .map(|i| (2.0 * std::f64::consts::PI * 3.0e6 * i as f64 * dt).sin())
+-            .collect();
+-        let out =
+-            kuji_filter_trace(&high, dt, 2.5e6, KujiFilterShape::KujiRaisedCosine, false).unwrap();
+-        let amp = out.iter().fold(0.0_f64, |a, &b| a.max(b.abs()));
+-        assert!((amp - 1.0).abs() < 0.02, "3 MHz amplitude after HP: {amp}");
+-    }
+-
+-    fn impulse_rf(geom: &TripletPulseGeometry, sx: f64, sy: f64, scale: f64) -> Array2<f64> {
+-        let n_samples = 1800;
+-        let mut rf = Array2::zeros([geom.n_elem(), n_samples]);
+-        for (e, &x_el) in geom.element_x_m.iter().enumerate() {
+-            let d_tx = geom.transmit_delay_s(sx, sy);
+-            let dx = sx - x_el;
+-            let dy = sy - geom.element_depth_m;
+-            let d_rx = (dx * dx + dy * dy).sqrt() / geom.sound_speed_m_s;
+-            let idx = ((d_tx + d_rx) / geom.dt_s).round() as usize;
+-            rf[[e, idx]] = scale;
+-        }
+-        rf
+-    }
+-
+-    #[test]
+-    fn coherent_das_envelope_localizes_impulse() {
+-        let g = TripletPulseGeometry::stage1().unwrap();
+-        let rf = impulse_rf(&g, 19.0e-3, 20.0e-3, 1.0);
+-        let xs: Vec<f64> = (0..57).map(|i| 5.0e-3 + i as f64 * 0.5e-3).collect();
+-        let ys: Vec<f64> = (0..49).map(|i| 12.0e-3 + i as f64 * 0.5e-3).collect();
+-        let img = coherent_das_envelope(rf.view(), &g, &xs, &ys, 8).unwrap();
+-        // Source pixel: x = 19.0 mm is index 28, y = 20 mm is index 16.
+-        assert!((img[[16, 28]] - 1.0).abs() < 0.05, "peak {}", img[[16, 28]]);
+-    }
+-
+-    #[test]
+-    fn known_ratio_images_give_known_contrast() {
+-        // img1 = 4 * img3 before, img1 = 2 * img3 after, uniformly:
+-        // reductions 4 and 2, contrast = 20*log10(2) = 6.0206 dB.
+-        let xs = vec![0.0, 1.0e-3];
+-        let ys = vec![0.0, 1.0e-3];
+-        let roi = RectRoi {
+-            x_lo_m: -1.0e-3,
+-            x_hi_m: 2.0e-3,
+-            y_lo_m: -1.0e-3,
+-            y_hi_m: 2.0e-3,
+-        };
+-        let b3 = Array2::from_elem([2, 2], 0.5);
+-        let b1 = Array2::from_elem([2, 2], 2.0);
+-        let a3 = Array2::from_elem([2, 2], 0.25);
+-        let a1 = Array2::from_elem([2, 2], 0.5);
+-        let r =
+-            kuji_contrast_from_images(b1.view(), b3.view(), a1.view(), a3.view(), &xs, &ys, &roi)
+-                .unwrap();
+-        assert_eq!(r.red_tissue, 4.0);
+-        assert_eq!(r.red_cavitation, 2.0);
+-        assert!((r.contrast_db - 20.0 * 2.0_f64.log10()).abs() < 1e-12);
+-    }
+-
+-    #[test]
+-    fn ensemble_averages_reductions_before_contrast() {
+-        let results = [KujiReductions::new(4.0, 2.0), KujiReductions::new(2.0, 2.0)];
+-        let ens = kuji_ensemble(&results).unwrap();
+-        assert_eq!(ens.mean_red_tissue, 3.0);
+-        assert_eq!(ens.mean_red_cavitation, 2.0);
+-        assert!((ens.contrast_db - 20.0 * 1.5_f64.log10()).abs() < 1e-12);
+-        // Per-realisation contrasts 6.0206 and 0 dB: mean 3.0103,
+-        // sample SD 4.2568.
+-        assert!((ens.per_realization_mean_db - 10.0 * 2.0_f64.log10()).abs() < 1e-9);
+-        assert!((ens.per_realization_sd_db - 4.2568).abs() < 1e-3);
+-        let lower = kuji_ensemble(&[KujiReductions::new(2.0, 2.0)]).unwrap();
+-        let (fc, c) = optimal_cutoff(&[(2.5e6, ens), (3.0e6, lower)]).unwrap();
+-        assert_eq!(fc, 2.5e6);
+-        assert!(c > 0.0);
+-    }
+-
+-    #[test]
+-    fn iwasaki_contrast_known_values() {
+-        let xs = vec![0.0, 1.0e-3, 2.0e-3];
+-        let ys = vec![0.0, 1.0e-3, 2.0e-3];
+-        let bg = RectRoi {
+-            x_lo_m: -1.0e-3,
+-            x_hi_m: 3.0e-3,
+-            y_lo_m: -1.0e-3,
+-            y_hi_m: 3.0e-3,
+-        };
+-        let mut frame = Array2::from_elem([3, 3], 1.0);
+-        frame[[1, 1]] = 10.0;
+-        // Background mean includes the peak pixel: (8*1 + 10)/9 = 2.
+-        let c = iwasaki_contrast(
+-            std::slice::from_ref(&frame),
+-            &xs,
+-            &ys,
+-            &bg,
+-            IwasakiBackgroundAveraging::Linear,
+-        )
+-        .unwrap();
+-        assert!((c - 20.0 * 5.0_f64.log10()).abs() < 1e-12, "contrast {c}");
+-        // Spatiotemporal max: a later frame's larger peak wins.
+-        let mut frame2 = Array2::from_elem([3, 3], 1.0);
+-        frame2[[0, 0]] = 20.0;
+-        let c2 = iwasaki_contrast(
+-            &[frame.clone(), frame2],
+-            &xs,
+-            &ys,
+-            &bg,
+-            IwasakiBackgroundAveraging::Linear,
+-        )
+-        .unwrap();
+-        assert!(
+-            c2 > c,
+-            "spatiotemporal max must raise contrast: {c2} vs {c}"
+-        );
+-    }
+-
+-    #[test]
+-    fn noise_sigma_is_parameterised_by_inband_snr_not_trace_max() {
+-        // WS-C arithmetic: σ = echo_rms · 10^(−SNR/20).
+-        assert_eq!(inband_noise_sigma(2.0, 0.0), 2.0);
+-        let s33 = inband_noise_sigma(1.0, KUJI_EXPERIMENT_INBAND_SNR_DB);
+-        assert!((s33 - 10f64.powf(-33.0 / 20.0)).abs() < 1e-15, "σ33 {s33}");
+-        // B1's accidental DAS-level floor was ≈ −23 dB: the noise
+-        // RMS is then ≈ 14× the echo it was meant to perturb.
+-        let s_neg23 = inband_noise_sigma(1.0, -23.0);
+-        assert!((s_neg23 - 14.13).abs() < 0.01, "σ(−23 dB) {s_neg23}");
+-        // Monotone: more headroom, less noise.
+-        assert!(inband_noise_sigma(1.0, 40.0) < s33);
+-    }
+-
+-    /// WS-C pure-noise asymptote: noise-only channel RF through the
+-    /// full metric pipeline (declared floor → filter → coherent
+-    /// DAS → ROI reduction) reads ≈ 2.40 linear — the value B1's
+-    /// floored headline reductions (2.44–2.50) were pinned to.
+-    /// Tolerance ±0.6: the asymptote is a statistic of the DAS
+-    /// noise field (finite grid/ROI realisation), not an identity.
+-    #[test]
+-    fn noise_only_rf_reads_the_pure_noise_asymptote() {
+-        let g = TripletPulseGeometry::stage1().unwrap();
+-        let n_samples = 1800;
+-        let zeros = Array2::zeros([g.n_elem(), n_samples]);
+-        let echo_rms = 1.0;
+-        let mk_phase = |seed: u64| {
+-            add_declared_noise_to_rf(
+-                zeros.view(),
+-                g.dt_s,
+-                3.0e6,
+-                KujiFilterShape::KujiRaisedCosine,
+-                true,
+-                echo_rms,
+-                &DeclaredNoiseFloor {
+-                    inband_snr_db: 0.0,
+-                    seed,
+-                },
+-            )
+-            .unwrap()
+-        };
+-        let ph0 = mk_phase(21_000);
+-        let ph120 = mk_phase(21_001);
+-        let ph240 = mk_phase(21_002);
+-        let xs: Vec<f64> = (0..9).map(|i| 15.0e-3 + i as f64 * 1.0e-3).collect();
+-        let ys: Vec<f64> = (0..9).map(|i| 16.0e-3 + i as f64 * 1.0e-3).collect();
+-        let (img1, img3) = kuji_images(
+-            ph0.view(),
+-            ph120.view(),
+-            ph240.view(),
+-            &g,
+-            &xs,
+-            &ys,
+-            3.0e6,
+-            KujiFilterShape::KujiRaisedCosine,
+-            true,
+-            8,
+-        )
+-        .unwrap();
+-        let roi = RectRoi {
+-            x_lo_m: 14.0e-3,
+-            x_hi_m: 24.0e-3,
+-            y_lo_m: 15.0e-3,
+-            y_hi_m: 25.0e-3,
+-        };
+-        let red = roi_mean_reduction(img1.view(), img3.view(), &xs, &ys, &roi).unwrap();
+-        assert!(
+-            (red - KUJI_PURE_NOISE_REDUCTION_ASYMPTOTE).abs() < 0.6,
+-            "noise-only reduction {red} vs asymptote {KUJI_PURE_NOISE_REDUCTION_ASYMPTOTE}"
+-        );
+-    }
+-}
++mod tests;
+diff --git a/crates/kwavers-analysis/src/signal_processing/triplet_pulse_metrics/filter.rs b/crates/kwavers-analysis/src/signal_processing/triplet_pulse_metrics/filter.rs
+new file mode 100644
+index 0000000000..4e857304af
+--- /dev/null
++++ b/crates/kwavers-analysis/src/signal_processing/triplet_pulse_metrics/filter.rs
+@@ -0,0 +1,80 @@
++use super::KUJI_PROBE_BAND_HZ;
++use apollo::{fft_1d_slice_half, ifft_1d_slice_half_into};
++use kwavers_core::error::{KwaversError, KwaversResult};
++
++/// High-pass realisation for the Kuji filter. The paper specifies
++/// only passband edge, −60 dB stopband and 0.15·fc transition
++/// (§2.7); the realisation must be declared with any result.
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum KujiFilterShape {
++    /// Zero-phase raised-cosine ramp: 1e-3 (−60 dB) below 0.85·fc,
++    /// raised-cosine over the transition, 1 at/above fc (D8/B1).
++    KujiRaisedCosine,
++    /// Brick-wall at fc (sensitivity only; not the paper's shape).
++    BrickWall,
++}
++
++/// Kuji high-pass amplitude response at frequency `f_hz` for
++/// passband edge `fc_hz`.
++#[must_use]
++pub fn kuji_hp_response(f_hz: f64, fc_hz: f64, shape: KujiFilterShape) -> f64 {
++    if fc_hz <= 0.0 {
++        return 1.0;
++    }
++    match shape {
++        KujiFilterShape::BrickWall => {
++            if f_hz >= fc_hz {
++                1.0
++            } else {
++                0.0
++            }
++        }
++        KujiFilterShape::KujiRaisedCosine => {
++            let lo = 0.85 * fc_hz;
++            if f_hz < lo {
++                1e-3
++            } else if f_hz >= fc_hz {
++                1.0
++            } else {
++                let u = (f_hz - lo) / (0.15 * fc_hz);
++                1e-3 + (1.0 - 1e-3) * 0.5 * (1.0 - (std::f64::consts::PI * u).cos())
++            }
++        }
++    }
++}
++
++/// Zero-phase FFT filtering of one trace with the Kuji high-pass
++/// (and, when `probe_band` is set, the declared probe band).
++///
++/// # Errors
++/// [`KwaversError::InvalidInput`] on empty input or non-positive dt.
++pub fn kuji_filter_trace(
++    signal: &[f64],
++    dt_s: f64,
++    fc_hz: f64,
++    shape: KujiFilterShape,
++    probe_band: bool,
++) -> KwaversResult<Vec<f64>> {
++    let n = signal.len();
++    if n == 0 || !dt_s.is_finite() || dt_s <= 0.0 {
++        return Err(KwaversError::InvalidInput(
++            "kuji_metric: trace must be non-empty and dt > 0".to_owned(),
++        ));
++    }
++    // Half-spectrum FFT (n/2+1 bins in standard order). The full
++    // apollo FFT uses a packed split layout for real input, which
++    // is not the DFT bin layout this response is defined on.
++    let mut spectrum = fft_1d_slice_half(signal);
++    let df = 1.0 / (n as f64 * dt_s);
++    for (i, val) in spectrum.iter_mut().enumerate() {
++        let f = i as f64 * df;
++        let mut resp = kuji_hp_response(f, fc_hz, shape);
++        if probe_band && (f < KUJI_PROBE_BAND_HZ.0 || f > KUJI_PROBE_BAND_HZ.1) {
++            resp = 0.0;
++        }
++        *val *= resp;
++    }
++    let mut out = vec![0.0_f64; n];
++    ifft_1d_slice_half_into(&mut spectrum, &mut out);
++    Ok(out)
++}
+diff --git a/crates/kwavers-analysis/src/signal_processing/triplet_pulse_metrics/noise.rs b/crates/kwavers-analysis/src/signal_processing/triplet_pulse_metrics/noise.rs
+new file mode 100644
+index 0000000000..aa96e52552
+--- /dev/null
++++ b/crates/kwavers-analysis/src/signal_processing/triplet_pulse_metrics/noise.rs
+@@ -0,0 +1,158 @@
++use super::filter::{kuji_filter_trace, KujiFilterShape};
++use kwavers_core::error::{KwaversError, KwaversResult};
++use leto::{Array2, ArrayView2};
++
++/// Pure-noise asymptote of the mean-of-ratios reduction statistic
++/// (Build 15 / WS-C): with noise-only channel RF the reduction
++/// reads ≈ 2.40 linear, independent of the RF content. Any
++/// measured reduction within a few percent of this value carries
++/// essentially no RF information.
++pub const KUJI_PURE_NOISE_REDUCTION_ASYMPTOTE: f64 = 2.40;
++
++/// In-band SNR headroom of the Kuji experiment's own noise floor
++/// [dB, power] relative to the tissue 1P echo in the HP band
++/// (WS-C bound from Kuji Figs. 8/9: the effective floor sits
++/// ≈ 33 dB below the tissue echo and ~10 dB below the measured
++/// in-band 3P residual, so the paper's ~31 dB tissue reduction is
++/// physics-limited, not floor-limited).
++pub const KUJI_EXPERIMENT_INBAND_SNR_DB: f64 = 33.0;
++
++/// Declared physical noise floor for the corrected Kuji metric.
++///
++/// # The failure this prevents (Build 15 / WS-C)
++///
++/// Build 14's B1 added white noise at `σ = 1e-3 × max|channel RF|`
++/// — nominally "−60 dB". But `max|RF|` is the direct / slab-top
++/// arrival, while the ROI in-band tissue echo is only
++/// `3.5 × 10⁻⁶ × max|RF|`: the imposed DAS-level in-band SNR was
++/// ≈ **−23 dB** (noise ≈ 14× the signal), and B1's headline
++/// reductions (2.44–2.50) sat on the statistic's pure-noise
++/// asymptote ([`KUJI_PURE_NOISE_REDUCTION_ASYMPTOTE`], 2.40) at
++/// every PNP — they carried essentially no RF information.
++/// Removing the noise on the same RF, the tissue reduction is
++/// 99.7 linear (40.0 dB) at 0.26 MPa / fc 3.0 MHz: the imposed
++/// floor accounted for ≥ 100 % of the tissue-side gap at low PNP.
++///
++/// The invariant is therefore the **in-band SNR relative to the
++/// tissue-echo level** — never a raw σ relative to `max|RF|`.
++/// In B1's normalisation, the floor that reproduces the paper's
++/// tissue target is `σ* ≈ 4.8 × 10⁻⁶ × max|RF|` (≈ 200× below
++/// B1's σ), and the experiment's own floor
++/// ([`KUJI_EXPERIMENT_INBAND_SNR_DB`]) leaves ≈ 33 dB of in-band
++/// headroom.
++///
++/// The default for every metric entry point in this module remains
++/// **no added noise** (the pre-Build-15 behaviour); a floor is
++/// applied only when the caller constructs one of these and calls
++/// [`add_declared_noise_to_rf`] on the channel RF before
++/// beamforming.
++#[derive(Debug, Clone, Copy, PartialEq)]
++pub struct DeclaredNoiseFloor {
++    /// In-band SNR [dB, power] of the added noise relative to the
++    /// tissue-echo level supplied to
++    /// [`add_declared_noise_to_rf`]. Positive = noise below the
++    /// echo. The experiment's floor corresponds to ≈ +33 dB;
++    /// B1's accidental floor was ≈ −23 dB at DAS level.
++    pub inband_snr_db: f64,
++    /// Seed of the deterministic noise stream (SplitMix64 +
++    /// Box–Muller, local to this module; no new dependency).
++    /// Use a distinct seed per phase record so the three phases
++    /// carry independent noise, as a physical receiver does.
++    pub seed: u64,
++}
++
++/// Per-channel in-band noise RMS [same units as the RF] for a
++/// declared in-band SNR relative to the tissue-echo in-band RMS:
++/// `σ = echo_rms · 10^(−SNR/20)`.
++#[must_use]
++pub fn inband_noise_sigma(tissue_echo_rms_inband: f64, inband_snr_db: f64) -> f64 {
++    tissue_echo_rms_inband * 10f64.powf(-inband_snr_db / 20.0)
++}
++
++/// Deterministic Gaussian stream (SplitMix64 + Box–Muller).
++struct NoiseStream {
++    state: u64,
++    spare: Option<f64>,
++}
++
++impl NoiseStream {
++    fn next_u64(&mut self) -> u64 {
++        self.state = self.state.wrapping_add(0x9E37_79B9_7F4A_7C15);
++        let mut z = self.state;
++        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
++        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
++        z ^ (z >> 31)
++    }
++
++    fn next_unit(&mut self) -> f64 {
++        // 53-bit uniform on (0, 1].
++        let v = (self.next_u64() >> 11) as f64 / (1u64 << 53) as f64;
++        1.0 - v
++    }
++
++    fn next_gaussian(&mut self) -> f64 {
++        if let Some(s) = self.spare.take() {
++            return s;
++        }
++        let u1 = self.next_unit();
++        let u2 = self.next_unit();
++        let r = (-2.0 * u1.ln()).sqrt();
++        let theta = 2.0 * std::f64::consts::PI * u2;
++        self.spare = Some(r * theta.sin());
++        r * theta.cos()
++    }
++}
++
++/// Add a [`DeclaredNoiseFloor`] to one phase's channel RF, before
++/// beamforming (spec step 4's "caller's declared noise model").
++///
++/// White Gaussian noise is generated per channel, passed through
++/// the same Kuji high-pass (+ optional probe band) the metric
++/// applies, and scaled so its **in-band RMS equals
++/// [`inband_noise_sigma`]** for the caller-supplied tissue-echo
++/// in-band RMS — the SNR is therefore a property of the band the
++/// metric reads, not of the trace maximum. The input RF is not
++/// modified; the noised copy is returned.
++///
++/// # Errors
++/// [`KwaversError::InvalidInput`] on empty RF or a non-positive
++/// tissue-echo level; propagates filter errors.
++#[allow(clippy::too_many_arguments)]
++pub fn add_declared_noise_to_rf(
++    rf: ArrayView2<'_, f64>,
++    dt_s: f64,
++    fc_hz: f64,
++    shape: KujiFilterShape,
++    probe_band: bool,
++    tissue_echo_rms_inband: f64,
++    floor: &DeclaredNoiseFloor,
++) -> KwaversResult<Array2<f64>> {
++    let [n_rows, n_samples] = rf.shape();
++    if n_rows == 0 || n_samples == 0 || tissue_echo_rms_inband <= 0.0 {
++        return Err(KwaversError::InvalidInput(
++            "kuji_metric: noise floor needs non-empty RF and a positive tissue-echo level"
++                .to_owned(),
++        ));
++    }
++    let sigma = inband_noise_sigma(tissue_echo_rms_inband, floor.inband_snr_db);
++    let mut out = Array2::zeros([n_rows, n_samples]);
++    for e in 0..n_rows {
++        let mut stream = NoiseStream {
++            state: floor.seed ^ (e as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15),
++            spare: None,
++        };
++        let white: Vec<f64> = (0..n_samples).map(|_| stream.next_gaussian()).collect();
++        let banded = kuji_filter_trace(&white, dt_s, fc_hz, shape, probe_band)?;
++        let rms = (banded.iter().map(|v| v * v).sum::<f64>() / n_samples as f64).sqrt();
++        if rms <= 0.0 {
++            return Err(KwaversError::InvalidInput(
++                "kuji_metric: band-limited noise stream has zero RMS".to_owned(),
++            ));
++        }
++        let scale = sigma / rms;
++        for t in 0..n_samples {
++            out[[e, t]] = rf[[e, t]] + scale * banded[t];
++        }
++    }
++    Ok(out)
++}
+diff --git a/crates/kwavers-analysis/src/signal_processing/triplet_pulse_metrics/tests.rs b/crates/kwavers-analysis/src/signal_processing/triplet_pulse_metrics/tests.rs
+new file mode 100644
+index 0000000000..c92247a2b1
+--- /dev/null
++++ b/crates/kwavers-analysis/src/signal_processing/triplet_pulse_metrics/tests.rs
+@@ -0,0 +1,226 @@
++use super::*;
++
++#[test]
++fn hp_response_matches_kuji_shape() {
++    let fc = 2.5e6;
++    assert_eq!(
++        kuji_hp_response(fc, fc, KujiFilterShape::KujiRaisedCosine),
++        1.0
++    );
++    assert_eq!(
++        kuji_hp_response(0.85 * fc, fc, KujiFilterShape::KujiRaisedCosine),
++        1e-3
++    );
++    assert_eq!(
++        kuji_hp_response(0.5 * fc, fc, KujiFilterShape::KujiRaisedCosine),
++        1e-3
++    );
++    // Transition midpoint u = 0.5: 1e-3 + (1 - 1e-3) * 0.5.
++    let mid = kuji_hp_response(0.925 * fc, fc, KujiFilterShape::KujiRaisedCosine);
++    assert!((mid - 0.5005).abs() < 1e-12, "mid {mid}");
++    assert_eq!(
++        kuji_hp_response(0.9 * fc, fc, KujiFilterShape::BrickWall),
++        0.0
++    );
++    assert_eq!(KUJI_FC_GRID_HZ.len(), 15);
++    assert_eq!(KUJI_FC_GRID_HZ[0], 2.3e6);
++    assert_eq!(KUJI_FC_GRID_HZ[14], 3.7e6);
++}
++
++#[test]
++fn filter_trace_suppresses_below_stopband_and_passes_passband() {
++    // Bin-centred tones: n = 10000 at dt = 20 ns gives df = 5 kHz,
++    // so 2 MHz (bin 400) and 3 MHz (bin 600) are exactly periodic
++    // in the window — no leakage to confuse the response check.
++    let dt = 20e-9;
++    let n = 10000;
++    let low: Vec<f64> = (0..n)
++        .map(|i| (2.0 * std::f64::consts::PI * 2.0e6 * i as f64 * dt).sin())
++        .collect();
++    let out = kuji_filter_trace(&low, dt, 2.5e6, KujiFilterShape::KujiRaisedCosine, false).unwrap();
++    let amp = out.iter().fold(0.0_f64, |a, &b| a.max(b.abs()));
++    assert!(amp < 2e-3, "2 MHz amplitude after HP: {amp}");
++    let high: Vec<f64> = (0..n)
++        .map(|i| (2.0 * std::f64::consts::PI * 3.0e6 * i as f64 * dt).sin())
++        .collect();
++    let out =
++        kuji_filter_trace(&high, dt, 2.5e6, KujiFilterShape::KujiRaisedCosine, false).unwrap();
++    let amp = out.iter().fold(0.0_f64, |a, &b| a.max(b.abs()));
++    assert!((amp - 1.0).abs() < 0.02, "3 MHz amplitude after HP: {amp}");
++}
++
++fn impulse_rf(geom: &TripletPulseGeometry, sx: f64, sy: f64, scale: f64) -> Array2<f64> {
++    let n_samples = 1800;
++    let mut rf = Array2::zeros([geom.n_elem(), n_samples]);
++    for (e, &x_el) in geom.element_x_m.iter().enumerate() {
++        let d_tx = geom.transmit_delay_s(sx, sy);
++        let dx = sx - x_el;
++        let dy = sy - geom.element_depth_m;
++        let d_rx = (dx * dx + dy * dy).sqrt() / geom.sound_speed_m_s;
++        let idx = ((d_tx + d_rx) / geom.dt_s).round() as usize;
++        rf[[e, idx]] = scale;
++    }
++    rf
++}
++
++#[test]
++fn coherent_das_envelope_localizes_impulse() {
++    let g = TripletPulseGeometry::stage1().unwrap();
++    let rf = impulse_rf(&g, 19.0e-3, 20.0e-3, 1.0);
++    let xs: Vec<f64> = (0..57).map(|i| 5.0e-3 + i as f64 * 0.5e-3).collect();
++    let ys: Vec<f64> = (0..49).map(|i| 12.0e-3 + i as f64 * 0.5e-3).collect();
++    let img = coherent_das_envelope(rf.view(), &g, &xs, &ys, 8).unwrap();
++    // Source pixel: x = 19.0 mm is index 28, y = 20 mm is index 16.
++    assert!((img[[16, 28]] - 1.0).abs() < 0.05, "peak {}", img[[16, 28]]);
++}
++
++#[test]
++fn known_ratio_images_give_known_contrast() {
++    // img1 = 4 * img3 before, img1 = 2 * img3 after, uniformly:
++    // reductions 4 and 2, contrast = 20*log10(2) = 6.0206 dB.
++    let xs = vec![0.0, 1.0e-3];
++    let ys = vec![0.0, 1.0e-3];
++    let roi = RectRoi {
++        x_lo_m: -1.0e-3,
++        x_hi_m: 2.0e-3,
++        y_lo_m: -1.0e-3,
++        y_hi_m: 2.0e-3,
++    };
++    let b3 = Array2::from_elem([2, 2], 0.5);
++    let b1 = Array2::from_elem([2, 2], 2.0);
++    let a3 = Array2::from_elem([2, 2], 0.25);
++    let a1 = Array2::from_elem([2, 2], 0.5);
++    let r = kuji_contrast_from_images(b1.view(), b3.view(), a1.view(), a3.view(), &xs, &ys, &roi)
++        .unwrap();
++    assert_eq!(r.red_tissue, 4.0);
++    assert_eq!(r.red_cavitation, 2.0);
++    assert!((r.contrast_db - 20.0 * 2.0_f64.log10()).abs() < 1e-12);
++}
++
++#[test]
++fn ensemble_averages_reductions_before_contrast() {
++    let results = [KujiReductions::new(4.0, 2.0), KujiReductions::new(2.0, 2.0)];
++    let ens = kuji_ensemble(&results).unwrap();
++    assert_eq!(ens.mean_red_tissue, 3.0);
++    assert_eq!(ens.mean_red_cavitation, 2.0);
++    assert!((ens.contrast_db - 20.0 * 1.5_f64.log10()).abs() < 1e-12);
++    // Per-realisation contrasts 6.0206 and 0 dB: mean 3.0103,
++    // sample SD 4.2568.
++    assert!((ens.per_realization_mean_db - 10.0 * 2.0_f64.log10()).abs() < 1e-9);
++    assert!((ens.per_realization_sd_db - 4.2568).abs() < 1e-3);
++    let lower = kuji_ensemble(&[KujiReductions::new(2.0, 2.0)]).unwrap();
++    let (fc, c) = optimal_cutoff(&[(2.5e6, ens), (3.0e6, lower)]).unwrap();
++    assert_eq!(fc, 2.5e6);
++    assert!(c > 0.0);
++}
++
++#[test]
++fn iwasaki_contrast_known_values() {
++    let xs = vec![0.0, 1.0e-3, 2.0e-3];
++    let ys = vec![0.0, 1.0e-3, 2.0e-3];
++    let bg = RectRoi {
++        x_lo_m: -1.0e-3,
++        x_hi_m: 3.0e-3,
++        y_lo_m: -1.0e-3,
++        y_hi_m: 3.0e-3,
++    };
++    let mut frame = Array2::from_elem([3, 3], 1.0);
++    frame[[1, 1]] = 10.0;
++    // Background mean includes the peak pixel: (8*1 + 10)/9 = 2.
++    let c = iwasaki_contrast(
++        std::slice::from_ref(&frame),
++        &xs,
++        &ys,
++        &bg,
++        IwasakiBackgroundAveraging::Linear,
++    )
++    .unwrap();
++    assert!((c - 20.0 * 5.0_f64.log10()).abs() < 1e-12, "contrast {c}");
++    // Spatiotemporal max: a later frame's larger peak wins.
++    let mut frame2 = Array2::from_elem([3, 3], 1.0);
++    frame2[[0, 0]] = 20.0;
++    let c2 = iwasaki_contrast(
++        &[frame.clone(), frame2],
++        &xs,
++        &ys,
++        &bg,
++        IwasakiBackgroundAveraging::Linear,
++    )
++    .unwrap();
++    assert!(
++        c2 > c,
++        "spatiotemporal max must raise contrast: {c2} vs {c}"
++    );
++}
++
++#[test]
++fn noise_sigma_is_parameterised_by_inband_snr_not_trace_max() {
++    // WS-C arithmetic: σ = echo_rms · 10^(−SNR/20).
++    assert_eq!(inband_noise_sigma(2.0, 0.0), 2.0);
++    let s33 = inband_noise_sigma(1.0, KUJI_EXPERIMENT_INBAND_SNR_DB);
++    assert!((s33 - 10f64.powf(-33.0 / 20.0)).abs() < 1e-15, "σ33 {s33}");
++    // B1's accidental DAS-level floor was ≈ −23 dB: the noise
++    // RMS is then ≈ 14× the echo it was meant to perturb.
++    let s_neg23 = inband_noise_sigma(1.0, -23.0);
++    assert!((s_neg23 - 14.13).abs() < 0.01, "σ(−23 dB) {s_neg23}");
++    // Monotone: more headroom, less noise.
++    assert!(inband_noise_sigma(1.0, 40.0) < s33);
++}
++
++/// WS-C pure-noise asymptote: noise-only channel RF through the
++/// full metric pipeline (declared floor → filter → coherent
++/// DAS → ROI reduction) reads ≈ 2.40 linear — the value B1's
++/// floored headline reductions (2.44–2.50) were pinned to.
++/// Tolerance ±0.6: the asymptote is a statistic of the DAS
++/// noise field (finite grid/ROI realisation), not an identity.
++#[test]
++fn noise_only_rf_reads_the_pure_noise_asymptote() {
++    let g = TripletPulseGeometry::stage1().unwrap();
++    let n_samples = 1800;
++    let zeros = Array2::zeros([g.n_elem(), n_samples]);
++    let echo_rms = 1.0;
++    let mk_phase = |seed: u64| {
++        add_declared_noise_to_rf(
++            zeros.view(),
++            g.dt_s,
++            3.0e6,
++            KujiFilterShape::KujiRaisedCosine,
++            true,
++            echo_rms,
++            &DeclaredNoiseFloor {
++                inband_snr_db: 0.0,
++                seed,
++            },
++        )
++        .unwrap()
++    };
++    let ph0 = mk_phase(21_000);
++    let ph120 = mk_phase(21_001);
++    let ph240 = mk_phase(21_002);
++    let xs: Vec<f64> = (0..9).map(|i| 15.0e-3 + i as f64 * 1.0e-3).collect();
++    let ys: Vec<f64> = (0..9).map(|i| 16.0e-3 + i as f64 * 1.0e-3).collect();
++    let (img1, img3) = kuji_images(
++        ph0.view(),
++        ph120.view(),
++        ph240.view(),
++        &g,
++        &xs,
++        &ys,
++        3.0e6,
++        KujiFilterShape::KujiRaisedCosine,
++        true,
++        8,
++    )
++    .unwrap();
++    let roi = RectRoi {
++        x_lo_m: 14.0e-3,
++        x_hi_m: 24.0e-3,
++        y_lo_m: 15.0e-3,
++        y_hi_m: 25.0e-3,
++    };
++    let red = roi_mean_reduction(img1.view(), img3.view(), &xs, &ys, &roi).unwrap();
++    assert!(
++        (red - KUJI_PURE_NOISE_REDUCTION_ASYMPTOTE).abs() < 0.6,
++        "noise-only reduction {red} vs asymptote {KUJI_PURE_NOISE_REDUCTION_ASYMPTOTE}"
++    );
++}
+diff --git a/crates/kwavers-physics/src/acoustics/bubble_dynamics/adaptive_integration/implicit.rs b/crates/kwavers-physics/src/acoustics/bubble_dynamics/adaptive_integration/implicit.rs
+index 0a6a06ce2f..abebf556cc 100644
+--- a/crates/kwavers-physics/src/acoustics/bubble_dynamics/adaptive_integration/implicit.rs
++++ b/crates/kwavers-physics/src/acoustics/bubble_dynamics/adaptive_integration/implicit.rs
+@@ -75,32 +75,13 @@ use crate::acoustics::bubble_dynamics::{acoustic_pressure::InstantaneousPressure
+ use aequitas::systems::si::quantities::PressureRate;
+ use kwavers_core::constants::numerical::{HALF_STEP_FACTOR, INITIAL_TIME_STEP_FRACTION};
+ use kwavers_core::error::{KwaversResult, PhysicsError};
++mod stage;
+ 
+ /// SDIRK2 diagonal coefficient γ = 1 − 1/√2 (Alexander 1977): the
+ /// value that makes the two-stage SDIRK method second-order and
+ /// L-stable.
+ const SDIRK_GAMMA: f64 = 1.0 - std::f64::consts::FRAC_1_SQRT_2;
+ 
+-/// Newton iteration cap per implicit stage solve. Through the
+-/// collapse spike the stage equations are severely stiff; the cap is
+-/// generous because a failed solve is a soft step rejection (the
+-/// controller retries at smaller h, where the implicit system is
+-/// better conditioned), never a silently accepted state.
+-const MAX_NEWTON_ITERATIONS: usize = 50;
+-
+-/// Newton convergence threshold on the scaled increment norm (scales
+-/// from the config tolerances, as in the step error norm). Kept far
+-/// below the step controller's unit threshold so the step-doubling
+-/// error estimate stays truncation-dominated rather than
+-/// solver-noise-dominated: at the collapse turnaround the stiff
+-/// coupling ∂R̈/∂R ≈ −6×10²⁵ m⁻¹s⁻² amplifies any residual radius
+-/// increment of a stage solve into the velocity component. Newton
+-/// contracts quadratically in smooth phases, so the tight bound
+-/// costs about one extra iteration per stage there; the f64
+-/// rounding floor of the scaled increment is ≲10⁻⁴ even at the
+-/// spike, so 10⁻³ remains reachable.
+-const NEWTON_TOLERANCE: f64 = 1e-3;
+-
+ /// Step-doubling error-control exponent for a second-order method,
+ /// 1/(p + 1) with p = 2. (The explicit path's
+ /// `ERROR_CONTROL_EXPONENT` = 0.2 is the p = 4 value.)
+@@ -418,123 +399,6 @@ where
+         Ok(())
+     }
+ 
+-    /// Solve one SDIRK stage equation z = w + hγ·f(t_stage, z) by
+-    /// Newton iteration with a finite-difference Jacobian on the
+-    /// 2×2 (R, Ṙ) system.
+-    ///
+-    /// `template` supplies the state's non-mechanical fields
+-    /// (temperature, gas content, species) held fixed across the
+-    /// step, exactly as the explicit path's stage states do.
+-    /// # Errors
+-    /// - [`PhysicsError::ConvergenceFailure`] when Newton does not
+-    ///   converge in [`MAX_NEWTON_ITERATIONS`] iterations (a soft
+-    ///   failure: callers reject the step and retry smaller).
+-    ///
+-    #[allow(clippy::too_many_arguments)]
+-    fn implicit_stage_solve(
+-        &self,
+-        template: &BubbleState,
+-        w_r: f64,
+-        w_v: f64,
+-        h: f64,
+-        t_stage: f64,
+-        p_acoustic: InstantaneousPressure,
+-        dp_dt: PressureRate,
+-        guess: (f64, f64),
+-    ) -> KwaversResult<(f64, f64)> {
+-        let hg = h * SDIRK_GAMMA;
+-        let (mut zr, mut zv) = guess;
+-        if !zr.is_finite() || !zv.is_finite() {
+-            (zr, zv) = (w_r, w_v);
+-        }
+-        let mut prev_norm = f64::INFINITY;
+-
+-        for iteration in 0..MAX_NEWTON_ITERATIONS {
+-            let f = self.accel(template, zr, zv, p_acoustic, dp_dt, t_stage)?;
+-            let g_r = hg.mul_add(-f.0, zr) - w_r;
+-            let g_v = hg.mul_add(-f.1, zv) - w_v;
+-
+-            // Finite-difference Jacobian of f wrt (R, Ṙ).
+-            let dr = 1e-6 * zr.abs().max(1e-12);
+-            let dv = 1e-6 * zv.abs().max(1.0);
+-            let f_r = self.accel(template, zr + dr, zv, p_acoustic, dp_dt, t_stage)?;
+-            let f_v = self.accel(template, zr, zv + dv, p_acoustic, dp_dt, t_stage)?;
+-
+-            // J = I − hγ·∂f/∂z, with ∂f/∂z = [[∂Ṙ/∂R, ∂Ṙ/∂Ṙ], [∂a/∂R, ∂a/∂Ṙ]]
+-            // (the ∂Ṙ/∂R = 0, ∂Ṙ/∂Ṙ = 1 row comes out of the differences
+-            // like everything else — no analytic structure is assumed).
+-            let j00 = 1.0 - hg * (f_r.0 - f.0) / dr;
+-            let j01 = -hg * (f_v.0 - f.0) / dv;
+-            let j10 = -hg * (f_r.1 - f.1) / dr;
+-            let j11 = 1.0 - hg * (f_v.1 - f.1) / dv;
+-            let det = j00.mul_add(j11, -(j01 * j10));
+-            if !det.is_finite() || det == 0.0 {
+-                break;
+-            }
+-
+-            // Solve J·Δ = −G by Cramer's rule:
+-            // Δ_r = (j01·G_v − j11·G_r)/det, Δ_v = (j10·G_r − j00·G_v)/det.
+-            let d_r = j01.mul_add(g_v, -(j11 * g_r)) / det;
+-            let d_v = j10.mul_add(g_r, -(j00 * g_v)) / det;
+-            zr += d_r;
+-            zv += d_v;
+-            if !zr.is_finite() || !zv.is_finite() {
+-                break;
+-            }
+-
+-            let norm = self.scaled_increment_norm(d_r, d_v, zr, zv);
+-            if norm < NEWTON_TOLERANCE {
+-                return Ok((zr, zv));
+-            }
+-            // Divergence guard: a growing increment after the first
+-            // iterations means the guess is outside Newton's basin at
+-            // this h — fail soft and let the controller shrink h.
+-            if iteration > 3 && norm > prev_norm {
+-                break;
+-            }
+-            prev_norm = norm;
+-        }
+-
+-        Err(PhysicsError::ConvergenceFailure {
+-            solver: "ImplicitBubbleIntegrator::implicit_stage_solve".to_owned(),
+-            iterations: MAX_NEWTON_ITERATIONS,
+-            residual: prev_norm,
+-        }
+-        .into())
+-    }
+-
+-    /// Evaluate the ODE right-hand side (Ṙ, R̈) at an arbitrary
+-    /// (R, Ṙ) on a copy of `template` (whose non-mechanical fields
+-    /// are held fixed), returning (Ṙ, R̈).
+-    /// # Errors
+-    /// - Propagates any `KwaversError` returned by called functions.
+-    ///
+-    fn accel(
+-        &self,
+-        template: &BubbleState,
+-        r: f64,
+-        v: f64,
+-        p_acoustic: InstantaneousPressure,
+-        dp_dt: PressureRate,
+-        t: f64,
+-    ) -> KwaversResult<(f64, f64)> {
+-        let mut scratch = *template;
+-        scratch.radius = r;
+-        scratch.wall_velocity = v;
+-        let a = self
+-            .solver
+-            .calculate_acceleration(&mut scratch, p_acoustic, dp_dt, t)?;
+-        Ok((v, a))
+-    }
+-
+-    /// Scaled norm of a Newton increment, using the config tolerance
+-    /// scales (same scales as the step-doubling error norm).
+-    fn scaled_increment_norm(&self, d_r: f64, d_v: f64, r: f64, v: f64) -> f64 {
+-        let scale_r = self.config.rtol.mul_add(r.abs(), self.config.atol);
+-        let scale_v = self.config.rtol.mul_add(v.abs(), self.config.atol);
+-        (d_r / scale_r).hypot(d_v / scale_v)
+-    }
+-
+     /// Smallest radius over accepted sub-steps since construction
+     /// (or the last [`Self::reset_statistics`]). The collapse spike
+     /// lasts ~ns, so caller output grids undersample it; this tracks
+diff --git a/crates/kwavers-physics/src/acoustics/bubble_dynamics/adaptive_integration/implicit/stage.rs b/crates/kwavers-physics/src/acoustics/bubble_dynamics/adaptive_integration/implicit/stage.rs
+new file mode 100644
+index 0000000000..092be67578
+--- /dev/null
++++ b/crates/kwavers-physics/src/acoustics/bubble_dynamics/adaptive_integration/implicit/stage.rs
+@@ -0,0 +1,147 @@
++use super::super::AdaptiveBubbleModel;
++use super::{ImplicitBubbleIntegrator, SDIRK_GAMMA};
++use crate::acoustics::bubble_dynamics::{acoustic_pressure::InstantaneousPressure, BubbleState};
++use aequitas::systems::si::quantities::PressureRate;
++use kwavers_core::error::{KwaversResult, PhysicsError};
++
++/// Newton iteration cap per implicit stage solve. Through the
++/// collapse spike the stage equations are severely stiff; the cap is
++/// generous because a failed solve is a soft step rejection (the
++/// controller retries at smaller h, where the implicit system is
++/// better conditioned), never a silently accepted state.
++const MAX_NEWTON_ITERATIONS: usize = 50;
++
++/// Newton convergence threshold on the scaled increment norm (scales
++/// from the config tolerances, as in the step error norm). Kept far
++/// below the step controller's unit threshold so the step-doubling
++/// error estimate stays truncation-dominated rather than
++/// solver-noise-dominated: at the collapse turnaround the stiff
++/// coupling ∂R̈/∂R ≈ −6×10²⁵ m⁻¹s⁻² amplifies any residual radius
++/// increment of a stage solve into the velocity component. Newton
++/// contracts quadratically in smooth phases, so the tight bound
++/// costs about one extra iteration per stage there; the f64
++/// rounding floor of the scaled increment is ≲10⁻⁴ even at the
++/// spike, so 10⁻³ remains reachable.
++const NEWTON_TOLERANCE: f64 = 1e-3;
++
++impl<Model> ImplicitBubbleIntegrator<'_, Model>
++where
++    Model: AdaptiveBubbleModel,
++{
++    /// Solve one SDIRK stage equation z = w + hγ·f(t_stage, z) by
++    /// Newton iteration with a finite-difference Jacobian on the
++    /// 2×2 (R, Ṙ) system.
++    ///
++    /// The problem's `template` supplies the state's non-mechanical
++    /// fields (temperature, gas content, species) held fixed across
++    /// the step, exactly as the explicit path's stage states do.
++    /// # Errors
++    /// - [`PhysicsError::ConvergenceFailure`] when Newton does not
++    ///   converge in [`MAX_NEWTON_ITERATIONS`] iterations (a soft
++    ///   failure: callers reject the step and retry smaller).
++    ///
++    #[allow(clippy::too_many_arguments)]
++    pub(super) fn implicit_stage_solve(
++        &self,
++        template: &BubbleState,
++        w_r: f64,
++        w_v: f64,
++        h: f64,
++        t_stage: f64,
++        p_acoustic: InstantaneousPressure,
++        dp_dt: PressureRate,
++        guess: (f64, f64),
++    ) -> KwaversResult<(f64, f64)> {
++        let hg = h * SDIRK_GAMMA;
++        let (mut zr, mut zv) = guess;
++        if !zr.is_finite() || !zv.is_finite() {
++            (zr, zv) = (w_r, w_v);
++        }
++        let mut prev_norm = f64::INFINITY;
++
++        for iteration in 0..MAX_NEWTON_ITERATIONS {
++            let f = self.accel(template, zr, zv, p_acoustic, dp_dt, t_stage)?;
++            let g_r = hg.mul_add(-f.0, zr) - w_r;
++            let g_v = hg.mul_add(-f.1, zv) - w_v;
++
++            // Finite-difference Jacobian of f wrt (R, Ṙ).
++            let dr = 1e-6 * zr.abs().max(1e-12);
++            let dv = 1e-6 * zv.abs().max(1.0);
++            let f_r = self.accel(template, zr + dr, zv, p_acoustic, dp_dt, t_stage)?;
++            let f_v = self.accel(template, zr, zv + dv, p_acoustic, dp_dt, t_stage)?;
++
++            // J = I − hγ·∂f/∂z, with ∂f/∂z = [[∂Ṙ/∂R, ∂Ṙ/∂Ṙ], [∂a/∂R, ∂a/∂Ṙ]]
++            // (the ∂Ṙ/∂R = 0, ∂Ṙ/∂Ṙ = 1 row comes out of the differences
++            // like everything else — no analytic structure is assumed).
++            let j00 = 1.0 - hg * (f_r.0 - f.0) / dr;
++            let j01 = -hg * (f_v.0 - f.0) / dv;
++            let j10 = -hg * (f_r.1 - f.1) / dr;
++            let j11 = 1.0 - hg * (f_v.1 - f.1) / dv;
++            let det = j00.mul_add(j11, -(j01 * j10));
++            if !det.is_finite() || det == 0.0 {
++                break;
++            }
++
++            // Solve J·Δ = −G by Cramer's rule:
++            // Δ_r = (j01·G_v − j11·G_r)/det, Δ_v = (j10·G_r − j00·G_v)/det.
++            let d_r = j01.mul_add(g_v, -(j11 * g_r)) / det;
++            let d_v = j10.mul_add(g_r, -(j00 * g_v)) / det;
++            zr += d_r;
++            zv += d_v;
++            if !zr.is_finite() || !zv.is_finite() {
++                break;
++            }
++
++            let norm = self.scaled_increment_norm(d_r, d_v, zr, zv);
++            if norm < NEWTON_TOLERANCE {
++                return Ok((zr, zv));
++            }
++            // Divergence guard: a growing increment after the first
++            // iterations means the guess is outside Newton's basin at
++            // this h — fail soft and let the controller shrink h.
++            if iteration > 3 && norm > prev_norm {
++                break;
++            }
++            prev_norm = norm;
++        }
++
++        Err(PhysicsError::ConvergenceFailure {
++            solver: "ImplicitBubbleIntegrator::implicit_stage_solve".to_owned(),
++            iterations: MAX_NEWTON_ITERATIONS,
++            residual: prev_norm,
++        }
++        .into())
++    }
++
++    /// Evaluate the ODE right-hand side (Ṙ, R̈) at an arbitrary
++    /// (R, Ṙ) on a copy of `template` (whose non-mechanical fields
++    /// are held fixed), returning (Ṙ, R̈).
++    /// # Errors
++    /// - Propagates any `KwaversError` returned by called functions.
++    ///
++    pub(super) fn accel(
++        &self,
++        template: &BubbleState,
++        r: f64,
++        v: f64,
++        p_acoustic: InstantaneousPressure,
++        dp_dt: PressureRate,
++        t: f64,
++    ) -> KwaversResult<(f64, f64)> {
++        let mut scratch = *template;
++        scratch.radius = r;
++        scratch.wall_velocity = v;
++        let a = self
++            .solver
++            .calculate_acceleration(&mut scratch, p_acoustic, dp_dt, t)?;
++        Ok((v, a))
++    }
++
++    /// Scaled norm of a Newton increment, using the config tolerance
++    /// scales (same scales as the step-doubling error norm).
++    fn scaled_increment_norm(&self, d_r: f64, d_v: f64, r: f64, v: f64) -> f64 {
++        let scale_r = self.config.rtol.mul_add(r.abs(), self.config.atol);
++        let scale_v = self.config.rtol.mul_add(v.abs(), self.config.atol);
++        (d_r / scale_r).hypot(d_v / scale_v)
++    }
++}
+diff --git a/crates/kwavers-physics/src/acoustics/bubble_dynamics/gilmore/mod.rs b/crates/kwavers-physics/src/acoustics/bubble_dynamics/gilmore/mod.rs
+index 1e8aed55b1..645bc64c40 100644
+--- a/crates/kwavers-physics/src/acoustics/bubble_dynamics/gilmore/mod.rs
++++ b/crates/kwavers-physics/src/acoustics/bubble_dynamics/gilmore/mod.rs
+@@ -13,6 +13,12 @@ use aequitas::systems::si::quantities::PressureRate;
+ use kwavers_core::constants::{ATMOSPHERIC_PRESSURE, WATER_TAIT_B, WATER_TAIT_N};
+ use kwavers_core::error::KwaversResult;
+ 
++mod wall_mach;
++
++use wall_mach::regularised_one_minus_wall_mach;
++#[cfg(test)]
++use wall_mach::WALL_MACH_COEFFICIENT_FLOOR;
++
+ /// Gilmore equation solver for high-amplitude bubble dynamics
+ #[derive(Debug)]
+ pub struct GilmoreSolver {
+@@ -22,40 +28,6 @@ pub struct GilmoreSolver {
+     pub(super) tait_n: f64,
+ }
+ 
+-/// Floor on |(1 − u/C)| in the Gilmore left-hand coefficient, where
+-/// `C` is the local Tait sound speed at the bubble wall.
+-///
+-/// The coefficient (1 − u/C) is singular only at u = +C exactly. It is
+-/// regularised to this floor (sign preserved) so the acceleration
+-/// stays defined in a neighbourhood of the singularity instead of the
+-/// model erroring out: the inertial-collapse trajectories this model
+-/// exists for pass wall Mach numbers (against the local wall sound
+-/// speed) beyond the old |u/C| > 0.99 hard error. The floor value
+-/// 0.01 is the complement of the old 0.99 guard, so every evaluation
+-/// the old guard admitted is computed with the unmodified coefficient
+-/// and is bit-identical; only the previously-erroring domain is
+-/// extended. States with |u| ≳ C are outside the Kirkwood–Bethe
+-/// derivation regime — they are *flagged* via `state.mach_number`,
+-/// not errored. (The Keller–Miksis floor is 0.05 against its
+-/// ambient-c Mach and its old 0.95 guard — same construction,
+-/// model-local values; see KW-PHYS-009 item 5.)
+-const WALL_MACH_COEFFICIENT_FLOOR: f64 = 0.01;
+-
+-/// Regularised (1 − u/C): clamped away from zero at
+-/// [`WALL_MACH_COEFFICIENT_FLOOR`], sign preserved.
+-fn regularised_one_minus_wall_mach(u_c: f64) -> f64 {
+-    let x = 1.0 - u_c;
+-    if x.abs() < WALL_MACH_COEFFICIENT_FLOOR {
+-        if x < 0.0 {
+-            -WALL_MACH_COEFFICIENT_FLOOR
+-        } else {
+-            WALL_MACH_COEFFICIENT_FLOOR
+-        }
+-    } else {
+-        x
+-    }
+-}
+-
+ impl GilmoreSolver {
+     /// Create a new Gilmore solver
+     #[must_use]
+@@ -136,7 +108,7 @@ impl GilmoreSolver {
+     /// precisely the violent-collapse regime this model exists for —
+     /// the same defect removed from Keller–Miksis under KW-PHYS-009
+     /// item 5. The coefficient is therefore regularised to a
+-    /// sign-preserving floor ([`WALL_MACH_COEFFICIENT_FLOOR`] = 0.01,
++    /// sign-preserving floor (`0.01`,
+     /// the old guard's complement, so every evaluation the old code
+     /// returned `Ok` for is bit-identical; only the
+     /// previously-erroring domain is new) and the excursion is
+diff --git a/crates/kwavers-physics/src/acoustics/bubble_dynamics/gilmore/tests.rs b/crates/kwavers-physics/src/acoustics/bubble_dynamics/gilmore/tests.rs
+index bdcae6535c..0d1e47dc9d 100644
+--- a/crates/kwavers-physics/src/acoustics/bubble_dynamics/gilmore/tests.rs
++++ b/crates/kwavers-physics/src/acoustics/bubble_dynamics/gilmore/tests.rs
+@@ -272,8 +272,14 @@ fn gilmore_parts(
+     let p_eq = params.p0 + params.surface_tension_pressure(params.r0) - params.pv;
+     let p_gas = p_eq * (params.r0 / r).powf(3.0 * gamma) + params.pv;
+     let p_wall = p_gas - params.surface_tension_pressure(r) - params.viscous_wall_stress(u, r);
+-    let h = GilmoreSolver::calculate_enthalpy(p_wall, params.rho_liquid, solver.tait_b, solver.tait_n)
+-        - GilmoreSolver::calculate_enthalpy(p_inf, params.rho_liquid, solver.tait_b, solver.tait_n);
++    let h =
++        GilmoreSolver::calculate_enthalpy(p_wall, params.rho_liquid, solver.tait_b, solver.tait_n)
++            - GilmoreSolver::calculate_enthalpy(
++                p_inf,
++                params.rho_liquid,
++                solver.tait_b,
++                solver.tait_n,
++            );
+     let c_wall = solver.calculate_sound_speed(p_wall);
+     let dh_dt = solver.estimate_enthalpy_derivative(state, p_wall, dp_dt);
+     let u_c = u / c_wall;
+diff --git a/crates/kwavers-physics/src/acoustics/bubble_dynamics/gilmore/wall_mach.rs b/crates/kwavers-physics/src/acoustics/bubble_dynamics/gilmore/wall_mach.rs
+new file mode 100644
+index 0000000000..526c42b8f4
+--- /dev/null
++++ b/crates/kwavers-physics/src/acoustics/bubble_dynamics/gilmore/wall_mach.rs
+@@ -0,0 +1,35 @@
++//! Sign-preserving wall Mach coefficient for the Gilmore equation.
++
++/// Floor on |(1 − u/C)| in the Gilmore left-hand coefficient, where
++/// `C` is the local Tait sound speed at the bubble wall.
++///
++/// The coefficient (1 − u/C) is singular only at u = +C exactly. It is
++/// regularised to this floor (sign preserved) so the acceleration
++/// stays defined in a neighbourhood of the singularity instead of the
++/// model erroring out: the inertial-collapse trajectories this model
++/// exists for pass wall Mach numbers (against the local wall sound
++/// speed) beyond the old |u/C| > 0.99 hard error. The floor value
++/// 0.01 is the complement of the old 0.99 guard, so every evaluation
++/// the old guard admitted is computed with the unmodified coefficient
++/// and is bit-identical; only the previously-erroring domain is
++/// extended. States with |u| ≳ C are outside the Kirkwood–Bethe
++/// derivation regime — they are *flagged* via `state.mach_number`,
++/// not errored. (The Keller–Miksis floor is 0.05 against its
++/// ambient-c Mach and its old 0.95 guard — same construction,
++/// model-local values; see KW-PHYS-009 item 5.)
++pub(super) const WALL_MACH_COEFFICIENT_FLOOR: f64 = 0.01;
++
++/// Regularised (1 − u/C): clamped away from zero at
++/// [`WALL_MACH_COEFFICIENT_FLOOR`], sign preserved.
++pub(super) fn regularised_one_minus_wall_mach(u_c: f64) -> f64 {
++    let x = 1.0 - u_c;
++    if x.abs() < WALL_MACH_COEFFICIENT_FLOOR {
++        if x < 0.0 {
++            -WALL_MACH_COEFFICIENT_FLOOR
++        } else {
++            WALL_MACH_COEFFICIENT_FLOOR
++        }
++    } else {
++        x
++    }
++}
+diff --git a/crates/kwavers-physics/src/acoustics/bubble_dynamics/population/group.rs b/crates/kwavers-physics/src/acoustics/bubble_dynamics/population/group.rs
+new file mode 100644
+index 0000000000..6c61467629
+--- /dev/null
++++ b/crates/kwavers-physics/src/acoustics/bubble_dynamics/population/group.rs
+@@ -0,0 +1,23 @@
++/// A monodisperse slice of a bubble population: `count` bubbles,
++/// each of equilibrium radius `radius` [m] holding
++/// `gas_per_bubble` molecules.
++///
++/// Counts are real-valued (ensemble weights), not integers — the
++/// operators are ensemble bookkeeping.
++#[derive(Debug, Clone, Copy, PartialEq)]
++pub struct BubbleGroup {
++    /// Equilibrium radius of each bubble [m].
++    pub radius: f64,
++    /// Number of bubbles in the group (ensemble weight).
++    pub count: f64,
++    /// Gas content of each bubble [molecules].
++    pub gas_per_bubble: f64,
++}
++
++impl BubbleGroup {
++    /// Total gas held by the group [molecules].
++    #[must_use]
++    pub fn total_gas(&self) -> f64 {
++        self.count * self.gas_per_bubble
++    }
++}
+diff --git a/crates/kwavers-physics/src/acoustics/bubble_dynamics/population/medium.rs b/crates/kwavers-physics/src/acoustics/bubble_dynamics/population/medium.rs
+new file mode 100644
+index 0000000000..a2b11321cd
+--- /dev/null
++++ b/crates/kwavers-physics/src/acoustics/bubble_dynamics/population/medium.rs
+@@ -0,0 +1,37 @@
++/// Medium properties the population operators need to tie radii to
++/// gas content through the equilibrium map.
++#[derive(Debug, Clone, Copy, PartialEq)]
++pub struct PopulationMedium {
++    /// Ambient pressure `p0` [Pa].
++    pub ambient_pressure: f64,
++    /// Surface tension `σ` [N/m].
++    pub surface_tension: f64,
++    /// Temperature `T` [K].
++    pub temperature: f64,
++}
++
++impl PopulationMedium {
++    /// Gas content [molecules] of an equilibrium bubble of the
++    /// given radius in this medium.
++    #[must_use]
++    pub fn gas_at_radius(&self, radius: f64) -> f64 {
++        crate::acoustics::mechanics::cavitation::core::bader_influx::equilibrium_gas_content(
++            radius,
++            self.ambient_pressure,
++            self.surface_tension,
++            self.temperature,
++        )
++    }
++
++    /// Equilibrium radius [m] of a bubble holding `gas_molecules`
++    /// in this medium.
++    #[must_use]
++    pub fn radius_at_gas(&self, gas_molecules: f64) -> f64 {
++        crate::acoustics::mechanics::cavitation::core::bader_influx::residual_radius_equilibrium(
++            gas_molecules,
++            self.ambient_pressure,
++            self.surface_tension,
++            self.temperature,
++        )
++    }
++}
+diff --git a/crates/kwavers-physics/src/acoustics/bubble_dynamics/population/mod.rs b/crates/kwavers-physics/src/acoustics/bubble_dynamics/population/mod.rs
+index dba100c5f4..82fd3b3aeb 100644
+--- a/crates/kwavers-physics/src/acoustics/bubble_dynamics/population/mod.rs
++++ b/crates/kwavers-physics/src/acoustics/bubble_dynamics/population/mod.rs
+@@ -42,77 +42,19 @@
+ 
+ pub mod coalescence;
+ pub mod fragmentation;
++mod group;
+ pub mod imaging_evolution;
++mod medium;
+ 
+ pub use coalescence::{coalesce_group, merge_pair, neighbour_merge_probability};
+ pub use fragmentation::{
+     collapse_ratio, EqualSplitKernel, FragmentationKernel, LognormalKernel,
+     CHOMAS_FRAGMENTATION_DIAMETER_RATIO, P_FRAG_FITTED_LI_2021,
+ };
++pub use group::BubbleGroup;
+ pub use imaging_evolution::{
+     epstein_plesset_step, evolve_under_imaging_train, EpsteinPlessetMedium, ImagingEvolution,
+     ImagingPulseEffect, ImagingTrain, DISSOLUTION_REMOVAL_RADIUS_M,
+     IMAGING_FRAGMENTATION_GATE_RMAX_R0,
+ };
+-
+-/// A monodisperse slice of a bubble population: `count` bubbles,
+-/// each of equilibrium radius `radius` [m] holding
+-/// `gas_per_bubble` molecules.
+-///
+-/// Counts are real-valued (ensemble weights), not integers — the
+-/// operators are ensemble bookkeeping.
+-#[derive(Debug, Clone, Copy, PartialEq)]
+-pub struct BubbleGroup {
+-    /// Equilibrium radius of each bubble [m].
+-    pub radius: f64,
+-    /// Number of bubbles in the group (ensemble weight).
+-    pub count: f64,
+-    /// Gas content of each bubble [molecules].
+-    pub gas_per_bubble: f64,
+-}
+-
+-impl BubbleGroup {
+-    /// Total gas held by the group [molecules].
+-    #[must_use]
+-    pub fn total_gas(&self) -> f64 {
+-        self.count * self.gas_per_bubble
+-    }
+-}
+-
+-/// Medium properties the population operators need to tie radii to
+-/// gas content through the equilibrium map.
+-#[derive(Debug, Clone, Copy, PartialEq)]
+-pub struct PopulationMedium {
+-    /// Ambient pressure `p0` [Pa].
+-    pub ambient_pressure: f64,
+-    /// Surface tension `σ` [N/m].
+-    pub surface_tension: f64,
+-    /// Temperature `T` [K].
+-    pub temperature: f64,
+-}
+-
+-impl PopulationMedium {
+-    /// Gas content [molecules] of an equilibrium bubble of the
+-    /// given radius in this medium.
+-    #[must_use]
+-    pub fn gas_at_radius(&self, radius: f64) -> f64 {
+-        crate::acoustics::mechanics::cavitation::core::bader_influx::equilibrium_gas_content(
+-            radius,
+-            self.ambient_pressure,
+-            self.surface_tension,
+-            self.temperature,
+-        )
+-    }
+-
+-    /// Equilibrium radius [m] of a bubble holding `gas_molecules`
+-    /// in this medium.
+-    #[must_use]
+-    pub fn radius_at_gas(&self, gas_molecules: f64) -> f64 {
+-        crate::acoustics::mechanics::cavitation::core::bader_influx::residual_radius_equilibrium(
+-            gas_molecules,
+-            self.ambient_pressure,
+-            self.surface_tension,
+-            self.temperature,
+-        )
+-    }
+-}
++pub use medium::PopulationMedium;
+diff --git a/crates/kwavers-physics/src/acoustics/mechanics/cavitation/core/bader_influx.rs b/crates/kwavers-physics/src/acoustics/mechanics/cavitation/core/bader_influx.rs
+index c11563e716..8376b9c375 100644
+--- a/crates/kwavers-physics/src/acoustics/mechanics/cavitation/core/bader_influx.rs
++++ b/crates/kwavers-physics/src/acoustics/mechanics/cavitation/core/bader_influx.rs
+@@ -91,10 +91,19 @@
+ //! [`bader_expansion_influx_checked`] refuses inputs outside the
+ //! published regime.
+ 
+-use kwavers_core::constants::fundamental::{AVOGADRO, BOLTZMANN};
++use kwavers_core::constants::fundamental::BOLTZMANN;
+ use kwavers_core::error::{KwaversError, KwaversResult, PhysicsError};
+ use std::f64::consts::PI;
+ 
++mod equilibrium;
++mod outflux;
++
++pub use equilibrium::{
++    equilibrium_gas_content, equilibrium_gas_content_derivative, equilibrium_radius_for_pressure,
++    residual_radius_as_printed, residual_radius_equilibrium, MOLECULES_PER_MOLE,
++};
++pub use outflux::compression_phase_outflux;
++
+ /// Lower peak-negative-pressure bound of the published influx regime
+ /// [Pa] (Bader & Bollen 2018: 14.5 MPa).
+ pub const BADER_INFLUX_MIN_PRESSURE_PA: f64 = 14.5e6;
+@@ -286,199 +295,11 @@ pub fn bader_signed_expansion_influx(
+         * (far_field_concentration - surface_concentration)
+ }
+ 
+-/// Net gas transfer [molecules] over a compression-phase radius
+-/// segment (prototype Build 6 generalisation of the Bader 2019a
+-/// Eq. (4) thin-boundary-layer flux):
+-///
+-/// ```text
+-/// Δn = ∫ 4π·R(t)²·D·(C∞ − C_s(R(t))) / δ(t) dt,
+-/// δ(t) = √(π·D·t),   C_s(R) = C_0·P_g(R)/P_0,
+-/// P_g(R) = P_gM·(R_M/R)^(3γ),  P_gM = n·k_B·T/((4π/3)·R_M³)
+-/// ```
+-///
+-/// Signed: positive = net influx during compression, negative = net
+-/// outflux. The outflux is driven by `C_s ~ R^(−3γ)` and dominated by
+-/// the small-`R` state. `time` is measured from the **cycle start**
+-/// (the boundary layer grows from cycle start in the primary
+-/// formulation), and the samples should cover the compression phase
+-/// (`R` falling from `R_M`). This is a generalisation anchored to the
+-/// published flux form, not itself a published law — it was
+-/// investigated in the prototype because the published influx-only
+-/// law cannot close the formation gas budget; its verdict there was
+-/// that the outflux is real but closes only ~1.33× of the gap.
+-#[must_use]
+-#[allow(clippy::too_many_arguments)]
+-pub fn compression_phase_outflux(
+-    radius: &[f64],
+-    time: &[f64],
+-    diffusivity: f64,
+-    far_field_concentration: f64,
+-    saturation_concentration: f64,
+-    gas_content_molecules: f64,
+-    max_radius: f64,
+-    temperature: f64,
+-    polytropic_exponent: f64,
+-    ambient_pressure: f64,
+-) -> f64 {
+-    if radius.len() < 2
+-        || radius.len() != time.len()
+-        || diffusivity <= 0.0
+-        || max_radius <= 0.0
+-        || temperature <= 0.0
+-        || ambient_pressure <= 0.0
+-    {
+-        return 0.0;
+-    }
+-    let p_gm =
+-        gas_content_molecules * BOLTZMANN * temperature / ((4.0 / 3.0) * PI * max_radius.powi(3));
+-    let integrand: Vec<f64> = radius
+-        .iter()
+-        .zip(time.iter())
+-        .map(|(&r, &t)| {
+-            if r <= 0.0 || t <= 0.0 {
+-                return 0.0;
+-            }
+-            let p_g = p_gm * (max_radius / r).powf(3.0 * polytropic_exponent);
+-            let c_s = saturation_concentration * p_g / ambient_pressure;
+-            let delta = (PI * diffusivity * t).sqrt();
+-            4.0 * PI * r * r * diffusivity * (far_field_concentration - c_s) / delta
+-        })
+-        .collect();
+-    let mut integral = 0.0;
+-    for i in 1..integrand.len() {
+-        integral += 0.5 * (integrand[i - 1] + integrand[i]) * (time[i] - time[i - 1]);
+-    }
+-    integral
+-}
+-
+-/// Gas content [molecules] of a bubble at mechanical equilibrium:
+-/// `n = (p0 + 2σ/R)·(4π/3)·R³/(k_B·T)`. The forward direction of the
+-/// implicit residual-radius map.
+-#[must_use]
+-pub fn equilibrium_gas_content(
+-    radius: f64,
+-    ambient_pressure: f64,
+-    surface_tension: f64,
+-    temperature: f64,
+-) -> f64 {
+-    if radius <= 0.0 || temperature <= 0.0 {
+-        return 0.0;
+-    }
+-    (ambient_pressure + 2.0 * surface_tension / radius) * (4.0 / 3.0) * PI * radius.powi(3)
+-        / (BOLTZMANN * temperature)
+-}
+-
+-/// `dn/dR` [molecules/m] of the equilibrium gas-content map:
+-/// `(4π·p0·R² + 16π·σ·R/3)/(k_B·T)`. The conversion between a molar /
+-/// molecular flux and a radius rate in quasi-static integration.
+-#[must_use]
+-pub fn equilibrium_gas_content_derivative(
+-    radius: f64,
+-    ambient_pressure: f64,
+-    surface_tension: f64,
+-    temperature: f64,
+-) -> f64 {
+-    if temperature <= 0.0 {
+-        return 0.0;
+-    }
+-    (4.0 * PI * ambient_pressure * radius * radius + 16.0 * PI * surface_tension * radius / 3.0)
+-        / (BOLTZMANN * temperature)
+-}
+-
+-/// Solve `R³·(P + 2σ/R) = 3·k_B·T·n/(4π)` for `R` [m] by bisection —
+-/// the equilibrium radius of a bubble holding `gas_molecules` under a
+-/// total external pressure `external_pressure` [Pa].
+-///
+-/// With `external_pressure = p0` this is the implicit residual-radius
+-/// map; with `external_pressure = p0 + p+` it is the pressure-balance
+-/// (collapse-floor) radius of the Build 6 outflux analysis — a bubble
+-/// **can** contract below its `p0`-equilibrium radius when the
+-/// external pressure exceeds `p0` by ~100×, so the collapse floor is
+-/// this radius, not the residual radius.
+-#[must_use]
+-pub fn equilibrium_radius_for_pressure(
+-    gas_molecules: f64,
+-    external_pressure: f64,
+-    surface_tension: f64,
+-    temperature: f64,
+-) -> f64 {
+-    if gas_molecules <= 0.0 || external_pressure <= 0.0 || temperature <= 0.0 {
+-        return 0.0;
+-    }
+-    let rhs = 3.0 * BOLTZMANN * temperature * gas_molecules / (4.0 * PI);
+-    let f = |r: f64| external_pressure * r.powi(3) + 2.0 * surface_tension * r.powi(2) - rhs;
+-    let (mut lo, mut hi) = (1e-12_f64, 1e-2_f64);
+-    if f(lo) > 0.0 {
+-        return lo;
+-    }
+-    if f(hi) < 0.0 {
+-        return hi;
+-    }
+-    for _ in 0..200 {
+-        let mid = 0.5 * (lo + hi);
+-        if f(mid) > 0.0 {
+-            hi = mid;
+-        } else {
+-            lo = mid;
+-        }
+-    }
+-    0.5 * (lo + hi)
+-}
+-
+-/// Residual (equilibrium) radius [m] from gas content [molecules] —
+-/// the implicit mechanical-equilibrium map
+-/// `R³·(p0 + 2σ/R) = 3·k_B·T·n/(4π)`. The formation model's primary
+-/// map; see the module docs for the arbitration against the
+-/// as-printed form.
+-#[must_use]
+-pub fn residual_radius_equilibrium(
+-    gas_molecules: f64,
+-    ambient_pressure: f64,
+-    surface_tension: f64,
+-    temperature: f64,
+-) -> f64 {
+-    equilibrium_radius_for_pressure(
+-        gas_molecules,
+-        ambient_pressure,
+-        surface_tension,
+-        temperature,
+-    )
+-}
+-
+-/// Residual radius [m] from gas content [molecules] — the as-printed
+-/// Bader Eq. (8) map, `R = [3·k_B·T·n/(4π·(p0 + 2σ/R_nuc))]^(1/3)`,
+-/// with the Laplace pressure evaluated at the **pre-exposure nucleus
+-/// radius** `nucleus_radius` [m].
+-///
+-/// Retained as the published law and as a labelled sensitivity; it is
+-/// **not** a mechanical equilibrium (see the module docs). Do not
+-/// silently swap it for [`residual_radius_equilibrium`].
+-#[must_use]
+-pub fn residual_radius_as_printed(
+-    gas_molecules: f64,
+-    nucleus_radius: f64,
+-    ambient_pressure: f64,
+-    surface_tension: f64,
+-    temperature: f64,
+-) -> f64 {
+-    if gas_molecules <= 0.0 || nucleus_radius <= 0.0 || temperature <= 0.0 {
+-        return 0.0;
+-    }
+-    let rhs = 3.0 * BOLTZMANN * temperature * gas_molecules / (4.0 * PI);
+-    let p_eff = ambient_pressure + 2.0 * surface_tension / nucleus_radius;
+-    (rhs / p_eff).powf(1.0 / 3.0)
+-}
+-
+-/// Avogadro conversion kept beside the laws that need it: molecules
+-/// per mole (the papers in this family mix the two; see the module
+-/// docs' units trap).
+-pub const MOLECULES_PER_MOLE: f64 = AVOGADRO;
+-
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+     use eunomia::assert_relative_eq;
+-    use kwavers_core::constants::fundamental::ATMOSPHERIC_PRESSURE;
++    use kwavers_core::constants::fundamental::{ATMOSPHERIC_PRESSURE, AVOGADRO};
+ 
+     const P0: f64 = ATMOSPHERIC_PRESSURE;
+     const SIGMA_BADER: f64 = 0.056;
+diff --git a/crates/kwavers-physics/src/acoustics/mechanics/cavitation/core/bader_influx/equilibrium.rs b/crates/kwavers-physics/src/acoustics/mechanics/cavitation/core/bader_influx/equilibrium.rs
+new file mode 100644
+index 0000000000..e77d228d7e
+--- /dev/null
++++ b/crates/kwavers-physics/src/acoustics/mechanics/cavitation/core/bader_influx/equilibrium.rs
+@@ -0,0 +1,125 @@
++use kwavers_core::constants::fundamental::{AVOGADRO, BOLTZMANN};
++use std::f64::consts::PI;
++
++/// Gas content [molecules] of a bubble at mechanical equilibrium:
++/// `n = (p0 + 2σ/R)·(4π/3)·R³/(k_B·T)`. The forward direction of the
++/// implicit residual-radius map.
++#[must_use]
++pub fn equilibrium_gas_content(
++    radius: f64,
++    ambient_pressure: f64,
++    surface_tension: f64,
++    temperature: f64,
++) -> f64 {
++    if radius <= 0.0 || temperature <= 0.0 {
++        return 0.0;
++    }
++    (ambient_pressure + 2.0 * surface_tension / radius) * (4.0 / 3.0) * PI * radius.powi(3)
++        / (BOLTZMANN * temperature)
++}
++
++/// `dn/dR` [molecules/m] of the equilibrium gas-content map:
++/// `(4π·p0·R² + 16π·σ·R/3)/(k_B·T)`. The conversion between a molar /
++/// molecular flux and a radius rate in quasi-static integration.
++#[must_use]
++pub fn equilibrium_gas_content_derivative(
++    radius: f64,
++    ambient_pressure: f64,
++    surface_tension: f64,
++    temperature: f64,
++) -> f64 {
++    if temperature <= 0.0 {
++        return 0.0;
++    }
++    (4.0 * PI * ambient_pressure * radius * radius + 16.0 * PI * surface_tension * radius / 3.0)
++        / (BOLTZMANN * temperature)
++}
++
++/// Solve `R³·(P + 2σ/R) = 3·k_B·T·n/(4π)` for `R` [m] by bisection —
++/// the equilibrium radius of a bubble holding `gas_molecules` under a
++/// total external pressure `external_pressure` [Pa].
++///
++/// With `external_pressure = p0` this is the implicit residual-radius
++/// map; with `external_pressure = p0 + p+` it is the pressure-balance
++/// (collapse-floor) radius of the Build 6 outflux analysis — a bubble
++/// **can** contract below its `p0`-equilibrium radius when the
++/// external pressure exceeds `p0` by ~100×, so the collapse floor is
++/// this radius, not the residual radius.
++#[must_use]
++pub fn equilibrium_radius_for_pressure(
++    gas_molecules: f64,
++    external_pressure: f64,
++    surface_tension: f64,
++    temperature: f64,
++) -> f64 {
++    if gas_molecules <= 0.0 || external_pressure <= 0.0 || temperature <= 0.0 {
++        return 0.0;
++    }
++    let rhs = 3.0 * BOLTZMANN * temperature * gas_molecules / (4.0 * PI);
++    let f = |r: f64| external_pressure * r.powi(3) + 2.0 * surface_tension * r.powi(2) - rhs;
++    let (mut lo, mut hi) = (1e-12_f64, 1e-2_f64);
++    if f(lo) > 0.0 {
++        return lo;
++    }
++    if f(hi) < 0.0 {
++        return hi;
++    }
++    for _ in 0..200 {
++        let mid = 0.5 * (lo + hi);
++        if f(mid) > 0.0 {
++            hi = mid;
++        } else {
++            lo = mid;
++        }
++    }
++    0.5 * (lo + hi)
++}
++
++/// Residual (equilibrium) radius [m] from gas content [molecules] —
++/// the implicit mechanical-equilibrium map
++/// `R³·(p0 + 2σ/R) = 3·k_B·T·n/(4π)`. The formation model's primary
++/// map; see the module docs for the arbitration against the
++/// as-printed form.
++#[must_use]
++pub fn residual_radius_equilibrium(
++    gas_molecules: f64,
++    ambient_pressure: f64,
++    surface_tension: f64,
++    temperature: f64,
++) -> f64 {
++    equilibrium_radius_for_pressure(
++        gas_molecules,
++        ambient_pressure,
++        surface_tension,
++        temperature,
++    )
++}
++
++/// Residual radius [m] from gas content [molecules] — the as-printed
++/// Bader Eq. (8) map, `R = [3·k_B·T·n/(4π·(p0 + 2σ/R_nuc))]^(1/3)`,
++/// with the Laplace pressure evaluated at the **pre-exposure nucleus
++/// radius** `nucleus_radius` [m].
++///
++/// Retained as the published law and as a labelled sensitivity; it is
++/// **not** a mechanical equilibrium (see the module docs). Do not
++/// silently swap it for [`residual_radius_equilibrium`].
++#[must_use]
++pub fn residual_radius_as_printed(
++    gas_molecules: f64,
++    nucleus_radius: f64,
++    ambient_pressure: f64,
++    surface_tension: f64,
++    temperature: f64,
++) -> f64 {
++    if gas_molecules <= 0.0 || nucleus_radius <= 0.0 || temperature <= 0.0 {
++        return 0.0;
++    }
++    let rhs = 3.0 * BOLTZMANN * temperature * gas_molecules / (4.0 * PI);
++    let p_eff = ambient_pressure + 2.0 * surface_tension / nucleus_radius;
++    (rhs / p_eff).powf(1.0 / 3.0)
++}
++
++/// Avogadro conversion kept beside the laws that need it: molecules
++/// per mole (the papers in this family mix the two; see the module
++/// docs' units trap).
++pub const MOLECULES_PER_MOLE: f64 = AVOGADRO;
+diff --git a/crates/kwavers-physics/src/acoustics/mechanics/cavitation/core/bader_influx/outflux.rs b/crates/kwavers-physics/src/acoustics/mechanics/cavitation/core/bader_influx/outflux.rs
+new file mode 100644
+index 0000000000..f8a77c1c2b
+--- /dev/null
++++ b/crates/kwavers-physics/src/acoustics/mechanics/cavitation/core/bader_influx/outflux.rs
+@@ -0,0 +1,68 @@
++use kwavers_core::constants::fundamental::BOLTZMANN;
++use std::f64::consts::PI;
++
++/// Net gas transfer [molecules] over a compression-phase radius
++/// segment (prototype Build 6 generalisation of the Bader 2019a
++/// Eq. (4) thin-boundary-layer flux):
++///
++/// ```text
++/// Δn = ∫ 4π·R(t)²·D·(C∞ − C_s(R(t))) / δ(t) dt,
++/// δ(t) = √(π·D·t),   C_s(R) = C_0·P_g(R)/P_0,
++/// P_g(R) = P_gM·(R_M/R)^(3γ),  P_gM = n·k_B·T/((4π/3)·R_M³)
++/// ```
++///
++/// Signed: positive = net influx during compression, negative = net
++/// outflux. The outflux is driven by `C_s ~ R^(−3γ)` and dominated by
++/// the small-`R` state. `time` is measured from the **cycle start**
++/// (the boundary layer grows from cycle start in the primary
++/// formulation), and the samples should cover the compression phase
++/// (`R` falling from `R_M`). This is a generalisation anchored to the
++/// published flux form, not itself a published law — it was
++/// investigated in the prototype because the published influx-only
++/// law cannot close the formation gas budget; its verdict there was
++/// that the outflux is real but closes only ~1.33× of the gap.
++#[must_use]
++#[allow(clippy::too_many_arguments)]
++pub fn compression_phase_outflux(
++    radius: &[f64],
++    time: &[f64],
++    diffusivity: f64,
++    far_field_concentration: f64,
++    saturation_concentration: f64,
++    gas_content_molecules: f64,
++    max_radius: f64,
++    temperature: f64,
++    polytropic_exponent: f64,
++    ambient_pressure: f64,
++) -> f64 {
++    if radius.len() < 2
++        || radius.len() != time.len()
++        || diffusivity <= 0.0
++        || max_radius <= 0.0
++        || temperature <= 0.0
++        || ambient_pressure <= 0.0
++    {
++        return 0.0;
++    }
++    let p_gm =
++        gas_content_molecules * BOLTZMANN * temperature / ((4.0 / 3.0) * PI * max_radius.powi(3));
++    let integrand: Vec<f64> = radius
++        .iter()
++        .zip(time.iter())
++        .map(|(&r, &t)| {
++            if r <= 0.0 || t <= 0.0 {
++                return 0.0;
++            }
++            let p_g = p_gm * (max_radius / r).powf(3.0 * polytropic_exponent);
++            let c_s = saturation_concentration * p_g / ambient_pressure;
++            let delta = (PI * diffusivity * t).sqrt();
++            4.0 * PI * r * r * diffusivity * (far_field_concentration - c_s) / delta
++        })
++        .collect();
++    let mut integral = 0.0;
++    for i in 1..integrand.len() {
++        integral += 0.5 * (integrand[i - 1] + integrand[i]) * (time[i] - time[i - 1]);
++    }
++    integral
++}
++
+diff --git a/crates/kwavers-physics/src/acoustics/mechanics/cavitation/core/kreider_convolution.rs b/crates/kwavers-physics/src/acoustics/mechanics/cavitation/core/kreider_convolution.rs
+index b6768a6489..17ba81a4ca 100644
+--- a/crates/kwavers-physics/src/acoustics/mechanics/cavitation/core/kreider_convolution.rs
++++ b/crates/kwavers-physics/src/acoustics/mechanics/cavitation/core/kreider_convolution.rs
+@@ -119,262 +119,16 @@
+ //! count molecules — convert with Avogadro's number explicitly
+ //! at the interface.
+ 
+-use crate::acoustics::bubble_dynamics::thermodynamics::ThermodynamicsCalculator;
++mod history;
++mod thermo;
+ 
+-/// Accommodation coefficient α (Kreider §II.B.2, as published).
+-pub const KREIDER_ALPHA_ACCOMMODATION: f64 = 0.4;
+-/// Trapping-layer scale `A_m` (Kreider Eq. (17)) — **fitted by
+-/// Kreider** to lithotripsy rebounds (§IV.A); used as published.
+-pub const KREIDER_A_M_FITTED: f64 = 0.8;
+-/// Critical vapour fraction `f_m` below which trapping applies
+-/// (Kreider Eq. (16)) — **fitted by Kreider** (§IV.A); used as
+-/// published.
+-pub const KREIDER_F_M_FITTED: f64 = 0.998;
+-/// Thermal boundary-layer scale `A_h` (Kreider §II.C.1).
+-pub const KREIDER_A_H: f64 = 0.5;
+-/// SCL liquid-layer scale `A_T` (Kreider §II.C.2).
+-pub const KREIDER_A_T: f64 = 1.3;
+-/// Critical temperature of water [K].
+-pub const WATER_T_CRIT_K: f64 = 647.096;
+-/// Critical pressure of water [Pa].
+-pub const WATER_P_CRIT_PA: f64 = 22.064e6;
+-/// Molar mass of water vapour [kg/mol].
+-pub const WATER_MOLAR_MASS: f64 = 0.018015;
+-/// Ideal-gas constant [J/(mol·K)].
+-pub const R_GAS: f64 = 8.314_462_618;
+-/// Gas thermal conductivity [W/(m·K)] (air, ~300 K).
+-pub const K_GAS_W_MK: f64 = 0.026;
+-/// Liquid thermal conductivity [W/(m·K)] (water).
+-pub const K_LIQ_W_MK: f64 = 0.60;
+-/// Liquid thermal diffusivity [m²/s] (water).
+-pub const ALPHA_LIQ: f64 = 1.43e-7;
+-/// Gas thermal diffusivity at ~STP [m²/s] (air).
+-pub const ALPHA_GAS_STP: f64 = 2.2e-5;
+-/// Vapour-in-air diffusivity at 298 K [m²/s].
+-pub const D12_298: f64 = 2.6e-5;
+-/// Ratio of specific heats of the gas mixture.
+-pub const GAMMA_GAS: f64 = 1.4;
+-/// Molar heat capacity at constant pressure [J/(mol·K)] (air).
+-pub const CP_MOL: f64 = 29.1;
+-
+-/// Saturation vapour pressure of water [Pa] at `t_k` [K], from
+-/// the crate's Wagner model (the same model family the
+-/// prototype's IAPWS implementation used; anchors: 6.28 kPa at
+-/// 37 °C, 101.3 kPa at 100 °C). At/above `T_c` returns `P_c`
+-/// (phase change is off there anyway, Kreider §II.B.2).
+-pub fn saturation_vapour_pressure(t_k: f64) -> f64 {
+-    if t_k >= WATER_T_CRIT_K {
+-        return WATER_P_CRIT_PA;
+-    }
+-    ThermodynamicsCalculator::default().vapor_pressure(t_k)
+-}
+-
+-/// Molar latent heat of vaporisation [J/mol] at `t_k` [K]
+-/// (Watson form; → 0 at `T_c` — the KW-PHYS-003 clamp, evaluated
+-/// at the wall temperature, never the bulk gas temperature).
+-pub fn latent_heat_molar(t_k: f64) -> f64 {
+-    if t_k >= WATER_T_CRIT_K {
+-        return 0.0;
+-    }
+-    const L_REF: f64 = 40_660.0; // J/mol at 373.15 K
+-    L_REF * ((WATER_T_CRIT_K - t_k) / (WATER_T_CRIT_K - 373.15)).powf(0.38)
+-}
+-
+-/// Eller–Flynn convolution state: segments `(s_lo, s_hi, F)` in
+-/// transformed time `s = ∫R⁴dt` with product integration,
+-/// `J = ∫ F(s′) (s_now − s′)^(−1/2) ds′` evaluated analytically
+-/// per segment. Old segments are compressed into s-weighted
+-/// blocks so the sum stays O(cycles + steps in current cycle).
+-#[derive(Debug, Clone)]
+-pub struct EllerFlynnHistory {
+-    diffusivity: f64,
+-    s_lo: Vec<f64>,
+-    s_hi: Vec<f64>,
+-    f_seg: Vec<f64>,
+-    /// Current transformed time `s_now` [m⁴·s].
+-    pub s_now: f64,
+-}
+-
+-impl EllerFlynnHistory {
+-    /// New empty history for gas diffusivity `d` [m²/s].
+-    pub fn new(diffusivity: f64) -> Self {
+-        Self {
+-            diffusivity,
+-            s_lo: Vec::new(),
+-            s_hi: Vec::new(),
+-            f_seg: Vec::new(),
+-            s_now: 0.0,
+-        }
+-    }
+-
+-    /// Append one integrator step: radius goes `r → r_next` over
+-    /// `dt` [s] with wall-minus-far-field concentration
+-    /// difference `f_val` [mol/m³] held constant over the step.
+-    pub fn add_step(&mut self, r: f64, r_next: f64, dt: f64, f_val: f64) {
+-        let mut ds = 0.5 * (r.powi(4) + r_next.powi(4)) * dt;
+-        if ds <= 0.0 {
+-            ds = r.powi(4) * dt;
+-        }
+-        self.s_lo.push(self.s_now);
+-        self.s_now += ds;
+-        self.s_hi.push(self.s_now);
+-        self.f_seg.push(f_val);
+-    }
+-
+-    /// Compress all but the last `keep_last_steps` segments into
+-    /// s-weighted blocks of ~200 (kernel is smooth for old
+-    /// segments).
+-    pub fn compress(&mut self, keep_last_steps: usize) {
+-        let n = self.f_seg.len();
+-        if n <= keep_last_steps + 200 {
+-            return;
+-        }
+-        let cut = n - keep_last_steps;
+-        let (mut lo, mut hi, mut f) = (Vec::new(), Vec::new(), Vec::new());
+-        let mut j = 0;
+-        while j < cut {
+-            let k = (j + 200).min(cut);
+-            let mut w_sum = 0.0;
+-            let mut fw_sum = 0.0;
+-            for m in j..k {
+-                let w = self.s_hi[m] - self.s_lo[m];
+-                w_sum += w;
+-                fw_sum += self.f_seg[m] * w;
+-            }
+-            lo.push(self.s_lo[j]);
+-            hi.push(self.s_hi[k - 1]);
+-            f.push(fw_sum / w_sum.max(1e-300));
+-            j = k;
+-        }
+-        lo.extend_from_slice(&self.s_lo[cut..]);
+-        hi.extend_from_slice(&self.s_hi[cut..]);
+-        f.extend_from_slice(&self.f_seg[cut..]);
+-        self.s_lo = lo;
+-        self.s_hi = hi;
+-        self.f_seg = f;
+-    }
+-
+-    /// The convolution integral `J` [mol/m³ · m²·s^½] at `s_now`.
+-    pub fn integral_j(&self) -> f64 {
+-        let mut j = 0.0;
+-        for m in 0..self.f_seg.len() {
+-            let w = 2.0
+-                * ((self.s_now - self.s_lo[m]).max(0.0).sqrt()
+-                    - (self.s_now - self.s_hi[m]).max(0.0).sqrt());
+-            j += self.f_seg[m] * w;
+-        }
+-        j
+-    }
+-
+-    /// `(J_pos, J_neg)` restricted to segments starting at or
+-    /// after `s_from` — gross outflux/influx bookkeeping for the
+-    /// current cycle (diagnostic; older segments' kernel weights
+-    /// also evolve, so this is approximate by construction).
+-    pub fn integral_j_split(&self, s_from: f64) -> (f64, f64) {
+-        let (mut jp, mut jn) = (0.0, 0.0);
+-        for m in 0..self.f_seg.len() {
+-            if self.s_lo[m] < s_from - 1e-12 {
+-                continue;
+-            }
+-            let w = 2.0
+-                * ((self.s_now - self.s_lo[m]).max(0.0).sqrt()
+-                    - (self.s_now - self.s_hi[m]).max(0.0).sqrt());
+-            let c = self.f_seg[m] * w;
+-            if c > 0.0 {
+-                jp += c;
+-            } else {
+-                jn += c;
+-            }
+-        }
+-        (jp, jn)
+-    }
+-
+-    /// Gas content [mol] given the initial content `n_g0` [mol]:
+-    /// `n_g = n_g0 − 4√(πD)·J` (Kreider Eq. (14)).
+-    pub fn gas_content(&self, n_g0: f64) -> f64 {
+-        n_g0 - 4.0 * (std::f64::consts::PI * self.diffusivity).sqrt() * self.integral_j()
+-    }
+-}
+-
+-/// SCL-fallback wall temperature [K] (Kreider §III.B): solves
+-/// the interface balance gas-conduction + latent load +
+-/// liquid-conduction = 0 for `T_w` by fixed-point iteration on
+-/// `p_sat(T_w)` inside the vapour flux. `ndot_v_area` is the
+-/// vapour molar flux per unit area [mol/(m²·s)] from the
+-/// previous estimate. Returns `(T_w, delta_h, delta_T)`.
+-/// The Eq. (22) PZ convolution is **not** implemented.
+-pub fn wall_temperature_scl(
+-    theta_bar: f64,
+-    r: f64,
+-    r_dot: f64,
+-    p_i: f64,
+-    ndot_v_area: f64,
+-    t_inf: f64,
+-    p_0: f64,
+-) -> (f64, f64, f64) {
+-    let v = r_dot.abs().max(1.0);
+-    let tau_dyn = r / v;
+-    let alpha_g = ALPHA_GAS_STP * (p_0 / p_i.max(p_0)) * (theta_bar / 273.0);
+-    let delta_h = (r)
+-        .min(KREIDER_A_H * (alpha_g * tau_dyn).max(0.0).sqrt())
+-        .max(1e-10);
+-    let delta_t = (r)
+-        .min(KREIDER_A_T * (ALPHA_LIQ * tau_dyn).max(0.0).sqrt())
+-        .max(1e-10);
+-    let mut t_w = t_inf;
+-    for _ in 0..4 {
+-        let q_lat = latent_heat_molar(t_w) * ndot_v_area;
+-        let num = K_GAS_W_MK * theta_bar / delta_h + K_LIQ_W_MK * t_inf / delta_t - q_lat;
+-        let den = K_GAS_W_MK / delta_h + K_LIQ_W_MK / delta_t;
+-        let t_new = (num / den).clamp(t_inf - 5.0, WATER_T_CRIT_K - 1.0);
+-        if (t_new - t_w).abs() < 0.01 * t_w.max(1.0) {
+-            t_w = t_new;
+-            break;
+-        }
+-        t_w = t_new;
+-    }
+-    (t_w, delta_h, delta_t)
+-}
+-
+-/// Hertz–Knudsen vapour rate [mol/s] (Kreider Eq. (15)) with
+-/// the Eq. (16) trapping cap on condensation. Zero when either
+-/// temperature reaches `T_c` (Kreider §II.B.2, following
+-/// Akhatov et al.).
+-#[allow(clippy::too_many_arguments)]
+-pub fn vapour_rate_hertz_knudsen(
+-    r: f64,
+-    r_dot: f64,
+-    t_w: f64,
+-    theta_bar: f64,
+-    vapour_fraction: f64,
+-    p_i: f64,
+-    n_v: f64,
+-) -> f64 {
+-    if theta_bar >= WATER_T_CRIT_K || t_w >= WATER_T_CRIT_K {
+-        return 0.0;
+-    }
+-    let kin = KREIDER_ALPHA_ACCOMMODATION
+-        * (WATER_MOLAR_MASS / (2.0 * std::f64::consts::PI * R_GAS * t_w)).sqrt();
+-    let mut ndot = 4.0
+-        * std::f64::consts::PI
+-        * r
+-        * r
+-        * kin
+-        * (saturation_vapour_pressure(t_w) - vapour_fraction * p_i);
+-    if ndot < 0.0 {
+-        // Trapping cap (Eq. (16)): condensation limited by
+-        // diffusion past the non-condensable gas near the wall.
+-        let d12 = D12_298 * (t_w / 298.0).powf(1.75);
+-        let tau_v = r / (3.0 * r_dot.abs().max(1.0));
+-        let delta_m = r.min(KREIDER_A_M_FITTED * (d12 * tau_v).sqrt()).max(1e-12);
+-        let volume = 4.0 / 3.0 * std::f64::consts::PI * r.powi(3);
+-        let c_v = n_v / volume;
+-        let c_vsat = saturation_vapour_pressure(t_w) / (R_GAS * t_w);
+-        let cap = 4.0 * std::f64::consts::PI * r * r * d12 * (c_v - c_vsat).max(0.0) / delta_m;
+-        ndot = -(-ndot).min(cap);
+-    }
+-    ndot
+-}
++pub use history::EllerFlynnHistory;
++pub use thermo::{
++    latent_heat_molar, saturation_vapour_pressure, vapour_rate_hertz_knudsen, wall_temperature_scl,
++    ALPHA_GAS_STP, ALPHA_LIQ, CP_MOL, D12_298, GAMMA_GAS, KREIDER_ALPHA_ACCOMMODATION, KREIDER_A_H,
++    KREIDER_A_M_FITTED, KREIDER_A_T, KREIDER_F_M_FITTED, K_GAS_W_MK, K_LIQ_W_MK, R_GAS,
++    WATER_MOLAR_MASS, WATER_P_CRIT_PA, WATER_T_CRIT_K,
++};
+ 
+ /// Parameters for the Kreider reduced-form integrator.
+ #[derive(Debug, Clone)]
+@@ -653,108 +407,4 @@ impl KreiderGainModel {
+ }
+ 
+ #[cfg(test)]
+-mod tests {
+-    use super::*;
+-
+-    #[test]
+-    fn test_saturation_pressure_anchors() {
+-        // Prototype self-test anchors (IAPWS Wagner).
+-        let p37 = saturation_vapour_pressure(310.15);
+-        assert!((p37 - 6280.0).abs() / 6280.0 < 0.02, "p_sat(37 C) = {p37}");
+-        let p100 = saturation_vapour_pressure(373.15);
+-        assert!(
+-            (p100 - 101_325.0).abs() / 101_325.0 < 0.02,
+-            "p_sat(100 C) = {p100}"
+-        );
+-        assert_eq!(saturation_vapour_pressure(WATER_T_CRIT_K), WATER_P_CRIT_PA);
+-    }
+-
+-    #[test]
+-    fn test_latent_heat_vanishes_at_critical() {
+-        assert_eq!(latent_heat_molar(WATER_T_CRIT_K), 0.0);
+-        assert!(latent_heat_molar(310.0) > 0.0);
+-    }
+-
+-    #[test]
+-    fn test_convolution_reduces_to_epstein_plesset() {
+-        // Fixed R, F = −C∞ (wall concentration zero): the
+-        // product-integration form must reproduce the
+-        // Epstein–Plesset transient uptake 8R²C∞√(πDt) — the
+-        // derivation that verifies the Eq. (14) prefactor
+-        // (prototype relative error 1.5e-15; assert < 1 %).
+-        let d = 2.42e-9;
+-        let r_fix = 40e-6;
+-        let c_inf = 0.2 * 0.822;
+-        let f = 1.0e6;
+-        let dt = 1.0 / (f * 200.0);
+-        let n_steps = 200 * 25;
+-        let mut hist = EllerFlynnHistory::new(d);
+-        for _ in 0..n_steps {
+-            hist.add_step(r_fix, r_fix, dt, -c_inf);
+-        }
+-        let t_tot = n_steps as f64 * dt;
+-        let m_model = -4.0 * (std::f64::consts::PI * d).sqrt() * hist.integral_j();
+-        let m_ep = 8.0 * r_fix * r_fix * c_inf * (std::f64::consts::PI * d * t_tot).sqrt();
+-        let rel = (m_model - m_ep).abs() / m_ep;
+-        assert!(
+-            rel < 0.01,
+-            "EF vs EP: model {m_model:e}, EP {m_ep:e}, rel {rel:e}"
+-        );
+-        // No-renewal limit: cumulative ratio vs the flat
+-        // per-cycle law is exactly √(2/N) at N = 25.
+-        let q0 = 8.0 * c_inf * (std::f64::consts::PI * d * 0.5 / f).sqrt() * r_fix * r_fix;
+-        let rn = m_model / (25.0 * q0);
+-        assert!(
+-            (rn - (2.0f64 / 25.0).sqrt()).abs() < 0.01,
+-            "r(25) = {rn}, bound {}",
+-            (2.0f64 / 25.0).sqrt()
+-        );
+-    }
+-
+-    #[test]
+-    fn test_vapour_rate_signs_and_cap() {
+-        // Undersaturated wall (p_sat > f·p_i): evaporation > 0.
+-        let evap = vapour_rate_hertz_knudsen(10e-6, -1.0, 310.0, 310.0, 0.0, 101_325.0, 0.0);
+-        assert!(evap > 0.0, "evaporation rate {evap}");
+-        // Above T_c: phase change off.
+-        let off =
+-            vapour_rate_hertz_knudsen(10e-6, -1.0, WATER_T_CRIT_K, 310.0, 0.0, 101_325.0, 0.0);
+-        assert_eq!(off, 0.0);
+-    }
+-
+-    #[test]
+-    fn test_integrator_quiescent_history() {
+-        // A bubble held at its equilibrium radius with C* = 1
+-        // and vapour off: F ≈ C_{g,w} − C∞ with C_{g,w} ≈ C0 at
+-        // p_i ≈ p0 + 2σ/R — slightly supersaturated wall, so the
+-        // signed flux must be a small OUTFLOW (dissolution
+-        // direction), and nothing may blow up over 5 cycles.
+-        let params = KreiderGainParams {
+-            vapour: false,
+-            saturation_ratio: 1.0,
+-            ..KreiderGainParams::default()
+-        };
+-        // Equilibrium content at R_eq = 5 µm (implicit-map-free
+-        // estimate: p_g = p0 + 2σ/R, ideal gas at 310 K).
+-        let r_eq = 5e-6;
+-        let p_g = params.ambient_pressure + 2.0 * params.surface_tension / r_eq;
+-        let volume = 4.0 / 3.0 * std::f64::consts::PI * r_eq.powi(3);
+-        let n0 = p_g * volume / (R_GAS * params.temperature);
+-        let mut model = KreiderGainModel::new(n0, params);
+-        let ppc = 200;
+-        let f = 1.0e6;
+-        let dt = 1.0 / (f * ppc as f64);
+-        let radius = vec![r_eq; 5 * ppc + 1];
+-        let radius_dot = vec![0.0; 5 * ppc + 1];
+-        let time: Vec<f64> = (0..=5 * ppc).map(|i| i as f64 * dt).collect();
+-        let diags = model.integrate_cycles(&radius, &radius_dot, &time, ppc, r_eq);
+-        assert_eq!(diags.len(), 5);
+-        let dn = model.gas_content_mol() - n0;
+-        assert!(
+-            dn < 0.0 && dn.abs() / n0 < 0.05,
+-            "quiescent dn/n0 = {}",
+-            dn / n0
+-        );
+-        assert_eq!(model.choke_events(), 0);
+-    }
+-}
++mod tests;
+diff --git a/crates/kwavers-physics/src/acoustics/mechanics/cavitation/core/kreider_convolution/history.rs b/crates/kwavers-physics/src/acoustics/mechanics/cavitation/core/kreider_convolution/history.rs
+new file mode 100644
+index 0000000000..e32eac398e
+--- /dev/null
++++ b/crates/kwavers-physics/src/acoustics/mechanics/cavitation/core/kreider_convolution/history.rs
+@@ -0,0 +1,115 @@
++/// Eller–Flynn convolution state: segments `(s_lo, s_hi, F)` in
++/// transformed time `s = ∫R⁴dt` with product integration,
++/// `J = ∫ F(s′) (s_now − s′)^(−1/2) ds′` evaluated analytically
++/// per segment. Old segments are compressed into s-weighted
++/// blocks so the sum stays O(cycles + steps in current cycle).
++#[derive(Debug, Clone)]
++pub struct EllerFlynnHistory {
++    diffusivity: f64,
++    s_lo: Vec<f64>,
++    s_hi: Vec<f64>,
++    f_seg: Vec<f64>,
++    /// Current transformed time `s_now` [m⁴·s].
++    pub s_now: f64,
++}
++
++impl EllerFlynnHistory {
++    /// New empty history for gas diffusivity `d` [m²/s].
++    pub fn new(diffusivity: f64) -> Self {
++        Self {
++            diffusivity,
++            s_lo: Vec::new(),
++            s_hi: Vec::new(),
++            f_seg: Vec::new(),
++            s_now: 0.0,
++        }
++    }
++
++    /// Append one integrator step: radius goes `r → r_next` over
++    /// `dt` [s] with wall-minus-far-field concentration
++    /// difference `f_val` [mol/m³] held constant over the step.
++    pub fn add_step(&mut self, r: f64, r_next: f64, dt: f64, f_val: f64) {
++        let mut ds = 0.5 * (r.powi(4) + r_next.powi(4)) * dt;
++        if ds <= 0.0 {
++            ds = r.powi(4) * dt;
++        }
++        self.s_lo.push(self.s_now);
++        self.s_now += ds;
++        self.s_hi.push(self.s_now);
++        self.f_seg.push(f_val);
++    }
++
++    /// Compress all but the last `keep_last_steps` segments into
++    /// s-weighted blocks of ~200 (kernel is smooth for old
++    /// segments).
++    pub fn compress(&mut self, keep_last_steps: usize) {
++        let n = self.f_seg.len();
++        if n <= keep_last_steps + 200 {
++            return;
++        }
++        let cut = n - keep_last_steps;
++        let (mut lo, mut hi, mut f) = (Vec::new(), Vec::new(), Vec::new());
++        let mut j = 0;
++        while j < cut {
++            let k = (j + 200).min(cut);
++            let mut w_sum = 0.0;
++            let mut fw_sum = 0.0;
++            for m in j..k {
++                let w = self.s_hi[m] - self.s_lo[m];
++                w_sum += w;
++                fw_sum += self.f_seg[m] * w;
++            }
++            lo.push(self.s_lo[j]);
++            hi.push(self.s_hi[k - 1]);
++            f.push(fw_sum / w_sum.max(1e-300));
++            j = k;
++        }
++        lo.extend_from_slice(&self.s_lo[cut..]);
++        hi.extend_from_slice(&self.s_hi[cut..]);
++        f.extend_from_slice(&self.f_seg[cut..]);
++        self.s_lo = lo;
++        self.s_hi = hi;
++        self.f_seg = f;
++    }
++
++    /// The convolution integral `J` [mol/m³ · m²·s^½] at `s_now`.
++    pub fn integral_j(&self) -> f64 {
++        let mut j = 0.0;
++        for m in 0..self.f_seg.len() {
++            let w = 2.0
++                * ((self.s_now - self.s_lo[m]).max(0.0).sqrt()
++                    - (self.s_now - self.s_hi[m]).max(0.0).sqrt());
++            j += self.f_seg[m] * w;
++        }
++        j
++    }
++
++    /// `(J_pos, J_neg)` restricted to segments starting at or
++    /// after `s_from` — gross outflux/influx bookkeeping for the
++    /// current cycle (diagnostic; older segments' kernel weights
++    /// also evolve, so this is approximate by construction).
++    pub fn integral_j_split(&self, s_from: f64) -> (f64, f64) {
++        let (mut jp, mut jn) = (0.0, 0.0);
++        for m in 0..self.f_seg.len() {
++            if self.s_lo[m] < s_from - 1e-12 {
++                continue;
++            }
++            let w = 2.0
++                * ((self.s_now - self.s_lo[m]).max(0.0).sqrt()
++                    - (self.s_now - self.s_hi[m]).max(0.0).sqrt());
++            let c = self.f_seg[m] * w;
++            if c > 0.0 {
++                jp += c;
++            } else {
++                jn += c;
++            }
++        }
++        (jp, jn)
++    }
++
++    /// Gas content [mol] given the initial content `n_g0` [mol]:
++    /// `n_g = n_g0 − 4√(πD)·J` (Kreider Eq. (14)).
++    pub fn gas_content(&self, n_g0: f64) -> f64 {
++        n_g0 - 4.0 * (std::f64::consts::PI * self.diffusivity).sqrt() * self.integral_j()
++    }
++}
+diff --git a/crates/kwavers-physics/src/acoustics/mechanics/cavitation/core/kreider_convolution/tests.rs b/crates/kwavers-physics/src/acoustics/mechanics/cavitation/core/kreider_convolution/tests.rs
+new file mode 100644
+index 0000000000..365c3c5ee3
+--- /dev/null
++++ b/crates/kwavers-physics/src/acoustics/mechanics/cavitation/core/kreider_convolution/tests.rs
+@@ -0,0 +1,102 @@
++use super::*;
++
++#[test]
++fn test_saturation_pressure_anchors() {
++    // Prototype self-test anchors (IAPWS Wagner).
++    let p37 = saturation_vapour_pressure(310.15);
++    assert!((p37 - 6280.0).abs() / 6280.0 < 0.02, "p_sat(37 C) = {p37}");
++    let p100 = saturation_vapour_pressure(373.15);
++    assert!(
++        (p100 - 101_325.0).abs() / 101_325.0 < 0.02,
++        "p_sat(100 C) = {p100}"
++    );
++    assert_eq!(saturation_vapour_pressure(WATER_T_CRIT_K), WATER_P_CRIT_PA);
++}
++
++#[test]
++fn test_latent_heat_vanishes_at_critical() {
++    assert_eq!(latent_heat_molar(WATER_T_CRIT_K), 0.0);
++    assert!(latent_heat_molar(310.0) > 0.0);
++}
++
++#[test]
++fn test_convolution_reduces_to_epstein_plesset() {
++    // Fixed R, F = −C∞ (wall concentration zero): the
++    // product-integration form must reproduce the
++    // Epstein–Plesset transient uptake 8R²C∞√(πDt) — the
++    // derivation that verifies the Eq. (14) prefactor
++    // (prototype relative error 1.5e-15; assert < 1 %).
++    let d = 2.42e-9;
++    let r_fix = 40e-6;
++    let c_inf = 0.2 * 0.822;
++    let f = 1.0e6;
++    let dt = 1.0 / (f * 200.0);
++    let n_steps = 200 * 25;
++    let mut hist = EllerFlynnHistory::new(d);
++    for _ in 0..n_steps {
++        hist.add_step(r_fix, r_fix, dt, -c_inf);
++    }
++    let t_tot = n_steps as f64 * dt;
++    let m_model = -4.0 * (std::f64::consts::PI * d).sqrt() * hist.integral_j();
++    let m_ep = 8.0 * r_fix * r_fix * c_inf * (std::f64::consts::PI * d * t_tot).sqrt();
++    let rel = (m_model - m_ep).abs() / m_ep;
++    assert!(
++        rel < 0.01,
++        "EF vs EP: model {m_model:e}, EP {m_ep:e}, rel {rel:e}"
++    );
++    // No-renewal limit: cumulative ratio vs the flat
++    // per-cycle law is exactly √(2/N) at N = 25.
++    let q0 = 8.0 * c_inf * (std::f64::consts::PI * d * 0.5 / f).sqrt() * r_fix * r_fix;
++    let rn = m_model / (25.0 * q0);
++    assert!(
++        (rn - (2.0f64 / 25.0).sqrt()).abs() < 0.01,
++        "r(25) = {rn}, bound {}",
++        (2.0f64 / 25.0).sqrt()
++    );
++}
++
++#[test]
++fn test_vapour_rate_signs_and_cap() {
++    // Undersaturated wall (p_sat > f·p_i): evaporation > 0.
++    let evap = vapour_rate_hertz_knudsen(10e-6, -1.0, 310.0, 310.0, 0.0, 101_325.0, 0.0);
++    assert!(evap > 0.0, "evaporation rate {evap}");
++    // Above T_c: phase change off.
++    let off = vapour_rate_hertz_knudsen(10e-6, -1.0, WATER_T_CRIT_K, 310.0, 0.0, 101_325.0, 0.0);
++    assert_eq!(off, 0.0);
++}
++
++#[test]
++fn test_integrator_quiescent_history() {
++    // A bubble held at its equilibrium radius with C* = 1
++    // and vapour off: F ≈ C_{g,w} − C∞ with C_{g,w} ≈ C0 at
++    // p_i ≈ p0 + 2σ/R — slightly supersaturated wall, so the
++    // signed flux must be a small OUTFLOW (dissolution
++    // direction), and nothing may blow up over 5 cycles.
++    let params = KreiderGainParams {
++        vapour: false,
++        saturation_ratio: 1.0,
++        ..KreiderGainParams::default()
++    };
++    // Equilibrium content at R_eq = 5 µm (implicit-map-free
++    // estimate: p_g = p0 + 2σ/R, ideal gas at 310 K).
++    let r_eq = 5e-6;
++    let p_g = params.ambient_pressure + 2.0 * params.surface_tension / r_eq;
++    let volume = 4.0 / 3.0 * std::f64::consts::PI * r_eq.powi(3);
++    let n0 = p_g * volume / (R_GAS * params.temperature);
++    let mut model = KreiderGainModel::new(n0, params);
++    let ppc = 200;
++    let f = 1.0e6;
++    let dt = 1.0 / (f * ppc as f64);
++    let radius = vec![r_eq; 5 * ppc + 1];
++    let radius_dot = vec![0.0; 5 * ppc + 1];
++    let time: Vec<f64> = (0..=5 * ppc).map(|i| i as f64 * dt).collect();
++    let diags = model.integrate_cycles(&radius, &radius_dot, &time, ppc, r_eq);
++    assert_eq!(diags.len(), 5);
++    let dn = model.gas_content_mol() - n0;
++    assert!(
++        dn < 0.0 && dn.abs() / n0 < 0.05,
++        "quiescent dn/n0 = {}",
++        dn / n0
++    );
++    assert_eq!(model.choke_events(), 0);
++}
+diff --git a/crates/kwavers-physics/src/acoustics/mechanics/cavitation/core/kreider_convolution/thermo.rs b/crates/kwavers-physics/src/acoustics/mechanics/cavitation/core/kreider_convolution/thermo.rs
+new file mode 100644
+index 0000000000..c076af16d4
+--- /dev/null
++++ b/crates/kwavers-physics/src/acoustics/mechanics/cavitation/core/kreider_convolution/thermo.rs
+@@ -0,0 +1,139 @@
++use crate::acoustics::bubble_dynamics::thermodynamics::ThermodynamicsCalculator;
++
++/// Accommodation coefficient α (Kreider §II.B.2, as published).
++pub const KREIDER_ALPHA_ACCOMMODATION: f64 = 0.4;
++/// Trapping-layer scale `A_m` (Kreider Eq. (17)) — **fitted by
++/// Kreider** to lithotripsy rebounds (§IV.A); used as published.
++pub const KREIDER_A_M_FITTED: f64 = 0.8;
++/// Critical vapour fraction `f_m` below which trapping applies
++/// (Kreider Eq. (16)) — **fitted by Kreider** (§IV.A); used as
++/// published.
++pub const KREIDER_F_M_FITTED: f64 = 0.998;
++/// Thermal boundary-layer scale `A_h` (Kreider §II.C.1).
++pub const KREIDER_A_H: f64 = 0.5;
++/// SCL liquid-layer scale `A_T` (Kreider §II.C.2).
++pub const KREIDER_A_T: f64 = 1.3;
++/// Critical temperature of water [K].
++pub const WATER_T_CRIT_K: f64 = 647.096;
++/// Critical pressure of water [Pa].
++pub const WATER_P_CRIT_PA: f64 = 22.064e6;
++/// Molar mass of water vapour [kg/mol].
++pub const WATER_MOLAR_MASS: f64 = 0.018015;
++/// Ideal-gas constant [J/(mol·K)].
++pub const R_GAS: f64 = 8.314_462_618;
++/// Gas thermal conductivity [W/(m·K)] (air, ~300 K).
++pub const K_GAS_W_MK: f64 = 0.026;
++/// Liquid thermal conductivity [W/(m·K)] (water).
++pub const K_LIQ_W_MK: f64 = 0.60;
++/// Liquid thermal diffusivity [m²/s] (water).
++pub const ALPHA_LIQ: f64 = 1.43e-7;
++/// Gas thermal diffusivity at ~STP [m²/s] (air).
++pub const ALPHA_GAS_STP: f64 = 2.2e-5;
++/// Vapour-in-air diffusivity at 298 K [m²/s].
++pub const D12_298: f64 = 2.6e-5;
++/// Ratio of specific heats of the gas mixture.
++pub const GAMMA_GAS: f64 = 1.4;
++/// Molar heat capacity at constant pressure [J/(mol·K)] (air).
++pub const CP_MOL: f64 = 29.1;
++
++/// Saturation vapour pressure of water [Pa] at `t_k` [K], from
++/// the crate's Wagner model (the same model family the
++/// prototype's IAPWS implementation used; anchors: 6.28 kPa at
++/// 37 °C, 101.3 kPa at 100 °C). At/above `T_c` returns `P_c`
++/// (phase change is off there anyway, Kreider §II.B.2).
++pub fn saturation_vapour_pressure(t_k: f64) -> f64 {
++    if t_k >= WATER_T_CRIT_K {
++        return WATER_P_CRIT_PA;
++    }
++    ThermodynamicsCalculator::default().vapor_pressure(t_k)
++}
++
++/// Molar latent heat of vaporisation [J/mol] at `t_k` [K]
++/// (Watson form; → 0 at `T_c` — the KW-PHYS-003 clamp, evaluated
++/// at the wall temperature, never the bulk gas temperature).
++pub fn latent_heat_molar(t_k: f64) -> f64 {
++    if t_k >= WATER_T_CRIT_K {
++        return 0.0;
++    }
++    const L_REF: f64 = 40_660.0; // J/mol at 373.15 K
++    L_REF * ((WATER_T_CRIT_K - t_k) / (WATER_T_CRIT_K - 373.15)).powf(0.38)
++}
++
++/// SCL-fallback wall temperature [K] (Kreider §III.B): solves
++/// the interface balance gas-conduction + latent load +
++/// liquid-conduction = 0 for `T_w` by fixed-point iteration on
++/// `p_sat(T_w)` inside the vapour flux. `ndot_v_area` is the
++/// vapour molar flux per unit area [mol/(m²·s)] from the
++/// previous estimate. Returns `(T_w, delta_h, delta_T)`.
++/// The Eq. (22) PZ convolution is **not** implemented.
++pub fn wall_temperature_scl(
++    theta_bar: f64,
++    r: f64,
++    r_dot: f64,
++    p_i: f64,
++    ndot_v_area: f64,
++    t_inf: f64,
++    p_0: f64,
++) -> (f64, f64, f64) {
++    let v = r_dot.abs().max(1.0);
++    let tau_dyn = r / v;
++    let alpha_g = ALPHA_GAS_STP * (p_0 / p_i.max(p_0)) * (theta_bar / 273.0);
++    let delta_h = (r)
++        .min(KREIDER_A_H * (alpha_g * tau_dyn).max(0.0).sqrt())
++        .max(1e-10);
++    let delta_t = (r)
++        .min(KREIDER_A_T * (ALPHA_LIQ * tau_dyn).max(0.0).sqrt())
++        .max(1e-10);
++    let mut t_w = t_inf;
++    for _ in 0..4 {
++        let q_lat = latent_heat_molar(t_w) * ndot_v_area;
++        let num = K_GAS_W_MK * theta_bar / delta_h + K_LIQ_W_MK * t_inf / delta_t - q_lat;
++        let den = K_GAS_W_MK / delta_h + K_LIQ_W_MK / delta_t;
++        let t_new = (num / den).clamp(t_inf - 5.0, WATER_T_CRIT_K - 1.0);
++        if (t_new - t_w).abs() < 0.01 * t_w.max(1.0) {
++            t_w = t_new;
++            break;
++        }
++        t_w = t_new;
++    }
++    (t_w, delta_h, delta_t)
++}
++
++/// Hertz–Knudsen vapour rate [mol/s] (Kreider Eq. (15)) with
++/// the Eq. (16) trapping cap on condensation. Zero when either
++/// temperature reaches `T_c` (Kreider §II.B.2, following
++/// Akhatov et al.).
++pub fn vapour_rate_hertz_knudsen(
++    r: f64,
++    r_dot: f64,
++    t_w: f64,
++    theta_bar: f64,
++    vapour_fraction: f64,
++    p_i: f64,
++    n_v: f64,
++) -> f64 {
++    if theta_bar >= WATER_T_CRIT_K || t_w >= WATER_T_CRIT_K {
++        return 0.0;
++    }
++    let kin = KREIDER_ALPHA_ACCOMMODATION
++        * (WATER_MOLAR_MASS / (2.0 * std::f64::consts::PI * R_GAS * t_w)).sqrt();
++    let mut ndot = 4.0
++        * std::f64::consts::PI
++        * r
++        * r
++        * kin
++        * (saturation_vapour_pressure(t_w) - vapour_fraction * p_i);
++    if ndot < 0.0 {
++        // Trapping cap (Eq. (16)): condensation limited by
++        // diffusion past the non-condensable gas near the wall.
++        let d12 = D12_298 * (t_w / 298.0).powf(1.75);
++        let tau_v = r / (3.0 * r_dot.abs().max(1.0));
++        let delta_m = r.min(KREIDER_A_M_FITTED * (d12 * tau_v).sqrt()).max(1e-12);
++        let volume = 4.0 / 3.0 * std::f64::consts::PI * r.powi(3);
++        let c_v = n_v / volume;
++        let c_vsat = saturation_vapour_pressure(t_w) / (R_GAS * t_w);
++        let cap = 4.0 * std::f64::consts::PI * r * r * d12 * (c_v - c_vsat).max(0.0) / delta_m;
++        ndot = -(-ndot).min(cap);
++    }
++    ndot
++}
+diff --git a/crates/kwavers-physics/src/acoustics/mechanics/cavitation/core/louisnard_gomez.rs b/crates/kwavers-physics/src/acoustics/mechanics/cavitation/core/louisnard_gomez.rs
+index 3d25389eb2..c7984ff65d 100644
+--- a/crates/kwavers-physics/src/acoustics/mechanics/cavitation/core/louisnard_gomez.rs
++++ b/crates/kwavers-physics/src/acoustics/mechanics/cavitation/core/louisnard_gomez.rs
+@@ -90,7 +90,6 @@
+ //! [`bader_expansion_influx`](super::bader_expansion_influx)).
+ 
+ use kwavers_core::constants::fundamental::{BOLTZMANN, GAS_CONSTANT};
+-use kwavers_core::error::{KwaversError, KwaversResult, PhysicsError};
+ 
+ /// Lower frequency bound of the Louisnard & Gomez validated range [Hz]
+ /// (their study spans 20–100 kHz).
+@@ -386,543 +385,9 @@ pub fn louisnard_gomez_per_cycle_influx(
+     d_r0_dt * dn_dr0 / frequency
+ }
+ 
+-/// Checked form of [`louisnard_gomez_growth_rate`]: same growth rate
+-/// [m/s], but rejects inputs outside the Louisnard & Gomez validated
+-/// regime instead of silently returning an extrapolation.
+-///
+-/// # Errors
+-/// - [`KwaversError::Physics`] with `PhysicsError::InvalidParameter`
+-///   when any input is degenerate (non-positive `R0`, `D`, `C0`, `T`,
+-///   `p0`; fewer than 2 history samples), or when
+-///   [`louisnard_gomez_regime`] reports the frequency, pressure,
+-///   radius, or saturation ratio outside the validated range
+-///   (20–100 kHz, 1–5 bar, `R0 < 15 µm`, `0 < C∞* ≤ 1`).
+-///   `acoustic_pressure` is the drive amplitude [Pa] the regime bounds
+-///   refer to; it is not otherwise used by the law, which is a
+-///   functional of the radius history.
+-pub fn louisnard_gomez_growth_rate_checked(
+-    radius: &[f64],
+-    time: &[f64],
+-    equilibrium_radius: f64,
+-    saturation_ratio: f64,
+-    acoustic_pressure: f64,
+-    frequency: f64,
+-    params: &LouisnardGomezParams,
+-) -> KwaversResult<f64> {
+-    let regime = louisnard_gomez_regime(
+-        equilibrium_radius,
+-        acoustic_pressure,
+-        frequency,
+-        saturation_ratio,
+-    );
+-    let reject = |parameter: &str, value: f64, reason: String| {
+-        KwaversError::Physics(PhysicsError::InvalidParameter {
+-            parameter: parameter.to_owned(),
+-            value,
+-            reason,
+-        })
+-    };
+-    // Each reject carries an explicit NaN disjunct: a bare
+-    // `x <= 0.0` test is false for NaN and would wave it through —
+-    // the NaN-tightness convention of the regime flags and the
+-    // Bader checked variant.
+-    if equilibrium_radius <= 0.0 || equilibrium_radius.is_nan() {
+-        return Err(reject(
+-            "equilibrium_radius",
+-            equilibrium_radius,
+-            "Equilibrium radius must be positive".to_owned(),
+-        ));
+-    }
+-    // Medium-parameter rejects, per this function's documented
+-    // contract: the unchecked law silently returns 0.0 for degenerate
+-    // D / C0 / T / p0, which a checked variant must not wave through
+-    // as Ok(0.0). NaN-tight for the same reason as above.
+-    if params.diffusivity <= 0.0 || params.diffusivity.is_nan() {
+-        return Err(reject(
+-            "diffusivity",
+-            params.diffusivity,
+-            "Diffusivity must be positive".to_owned(),
+-        ));
+-    }
+-    if params.saturation_concentration <= 0.0 || params.saturation_concentration.is_nan() {
+-        return Err(reject(
+-            "saturation_concentration",
+-            params.saturation_concentration,
+-            "Saturation concentration must be positive".to_owned(),
+-        ));
+-    }
+-    if params.temperature <= 0.0 || params.temperature.is_nan() {
+-        return Err(reject(
+-            "temperature",
+-            params.temperature,
+-            "Temperature must be positive".to_owned(),
+-        ));
+-    }
+-    if params.ambient_pressure <= 0.0 || params.ambient_pressure.is_nan() {
+-        return Err(reject(
+-            "ambient_pressure",
+-            params.ambient_pressure,
+-            "Ambient pressure must be positive".to_owned(),
+-        ));
+-    }
+-    if radius.len() < 2 || radius.len() != time.len() {
+-        return Err(reject(
+-            "radius history",
+-            radius.len() as f64,
+-            "A radius history of at least 2 samples over one cycle is required".to_owned(),
+-        ));
+-    }
+-    if regime.frequency_outside_validated {
+-        return Err(reject(
+-            "frequency",
+-            frequency,
+-            format!(
+-                "Louisnard-Gomez law validated at {LOUISNARD_GOMEZ_MIN_FREQUENCY_HZ}..={LOUISNARD_GOMEZ_MAX_FREQUENCY_HZ} Hz; got {frequency}"
+-            ),
+-        ));
+-    }
+-    if regime.pressure_outside_validated {
+-        return Err(reject(
+-            "acoustic_pressure",
+-            acoustic_pressure,
+-            format!(
+-                "Louisnard-Gomez law validated at {LOUISNARD_GOMEZ_MIN_PRESSURE_PA}..={LOUISNARD_GOMEZ_MAX_PRESSURE_PA} Pa; got {acoustic_pressure}"
+-            ),
+-        ));
+-    }
+-    if regime.radius_outside_validated {
+-        return Err(reject(
+-            "equilibrium_radius",
+-            equilibrium_radius,
+-            format!(
+-                "Louisnard-Gomez law validated for R0 < {LOUISNARD_GOMEZ_MAX_RADIUS_M} m; got {equilibrium_radius}"
+-            ),
+-        ));
+-    }
+-    if regime.saturation_outside_validated {
+-        return Err(reject(
+-            "saturation_ratio",
+-            saturation_ratio,
+-            "Louisnard-Gomez law validated for near-saturated liquid, 0 < C* <= 1".to_owned(),
+-        ));
+-    }
+-    Ok(louisnard_gomez_growth_rate(
+-        radius,
+-        time,
+-        equilibrium_radius,
+-        saturation_ratio,
+-        params,
+-    ))
+-}
+-
+-#[cfg(test)]
+-mod tests {
+-    use super::*;
+-    use crate::acoustics::bubble_dynamics::{
+-        AdaptiveBubbleConfig, BubbleParameters, BubbleState, GasSpecies, ImplicitBubbleIntegrator,
+-        InstantaneousPressure, KellerMiksisModel,
+-    };
+-    use aequitas::systems::si::quantities::PressureRate;
+-    use eunomia::assert_relative_eq;
+-    use kwavers_core::constants::fundamental::ATMOSPHERIC_PRESSURE;
++mod checked;
+ 
+-    const P0: f64 = ATMOSPHERIC_PRESSURE;
+-
+-    fn paper_params() -> LouisnardGomezParams {
+-        // Louisnard & Gomez Fig. 4 conditions (air in water, 293 K).
+-        LouisnardGomezParams {
+-            diffusivity: 2.0e-9,
+-            saturation_concentration: 0.83,
+-            temperature: 293.0,
+-            ambient_pressure: P0,
+-            surface_tension: 0.073,
+-        }
+-    }
+-
+-    #[test]
+-    fn test_van_der_waals_at_equilibrium() {
+-        // At R = R0 the van der Waals law returns pg0 = p0 + 2σ/R0.
+-        let r0 = 5e-6;
+-        let sigma = 0.073;
+-        let pg = van_der_waals_gas_pressure(r0, r0, P0, sigma);
+-        assert_relative_eq!(pg, P0 + 2.0 * sigma / r0, epsilon = 1e-9);
+-    }
++pub use checked::louisnard_gomez_growth_rate_checked;
+ 
+-    #[test]
+-    fn test_constant_history_exact_terms() {
+-        // R ≡ R0: R* ≡ 1, Rmax* = 1, q ≡ 1, so ⟨(u+1)^(4/3)⟩ = (u+1)^(4/3)
+-        // and I = (1/3)·∫₀^∞ (u+1)^(−4/3) du = (1/3)·3 = 1 exactly.
+-        // ⟨pg/p0⟩₄ = pg0/p0 = 1 + α_S.
+-        let r0 = 5e-6;
+-        let n = 200;
+-        let radius = vec![r0; n];
+-        let time: Vec<f64> = (0..n)
+-            .map(|i| i as f64 / (n - 1) as f64 / 26_500.0)
+-            .collect();
+-        let terms = cycle_average_terms(&radius, &time, r0, P0, 0.073);
+-        let alpha_s = 2.0 * 0.073 / (P0 * r0);
+-        assert_relative_eq!(terms.pg_over_p0_r4, 1.0 + alpha_s, epsilon = 1e-9);
+-        assert!(
+-            (terms.integral_i - 1.0).abs() < 0.01,
+-            "I for a constant history must be 1; got {}",
+-            terms.integral_i
+-        );
+-        assert_relative_eq!(terms.r_max_star, 1.0, epsilon = 1e-12);
+-    }
+-
+-    #[test]
+-    fn test_integral_i_against_direct_s_integration() {
+-        // Cross-check the u-substitution against a brute-force evaluation
+-        // of the defining integral I = ∫₀^∞ ds/⟨(3s + R*³)^(4/3)⟩ on a
+-        // synthetic expansion history (half-sine bump to R* = 6).
+-        let r0 = 5e-6;
+-        let n = 400;
+-        let radius: Vec<f64> = (0..n)
+-            .map(|i| {
+-                let phase = i as f64 / (n - 1) as f64;
+-                r0 * (1.0 + 5.0 * (std::f64::consts::PI * phase).sin())
+-            })
+-            .collect();
+-        let time: Vec<f64> = (0..n)
+-            .map(|i| i as f64 / (n - 1) as f64 / 26_500.0)
+-            .collect();
+-        let terms = cycle_average_terms(&radius, &time, r0, P0, 0.073);
+-
+-        // Direct s-integration with the substitution-free definition.
+-        let r_star: Vec<f64> = radius.iter().map(|&r| r / r0).collect();
+-        let mut integral = 0.0;
+-        let s_max = 200.0;
+-        let n_s = 200_000;
+-        for i in 1..=n_s {
+-            let s_prev = s_max * (i - 1) as f64 / n_s as f64;
+-            let s = s_max * i as f64 / n_s as f64;
+-            let g = |sv: f64| {
+-                let vals: Vec<f64> = r_star
+-                    .iter()
+-                    .map(|&x| (3.0 * sv + x.powi(3)).powf(4.0 / 3.0))
+-                    .collect();
+-                time_average(&vals, &time)
+-            };
+-            integral += 0.5 * (1.0 / g(s_prev) + 1.0 / g(s)) * (s - s_prev);
+-        }
+-        // Tail beyond s_max: ⟨(3s)^(4/3)⟩ → integrand ~ (3s)^(−4/3),
+-        // ∫ = (3)^(−4/3) · 3 · s_max^(−1/3).
+-        integral += 3.0_f64.powf(-4.0 / 3.0) * 3.0 * s_max.powf(-1.0 / 3.0);
+-        assert!(
+-            (terms.integral_i - integral).abs() / integral < 0.05,
+-            "u-substitution I = {} vs direct s-integration {integral}",
+-            terms.integral_i
+-        );
+-    }
+-
+-    #[test]
+-    fn test_regime_flags() {
+-        // Paper conditions: in regime.
+-        let r = louisnard_gomez_regime(5e-6, 200_000.0, 26_500.0, 1.0);
+-        assert!(r.in_validated_regime());
+-        // Formation-model burst conditions (1 MHz, 10 MPa): out of regime
+-        // in frequency and pressure, in regime in radius and saturation.
+-        let r = louisnard_gomez_regime(5e-6, 10_530_000.0, 1_000_000.0, 0.2);
+-        assert!(r.frequency_outside_validated);
+-        assert!(r.pressure_outside_validated);
+-        assert!(!r.radius_outside_validated);
+-        assert!(!r.saturation_outside_validated);
+-        assert!(!r.in_validated_regime());
+-    }
+-
+-    #[test]
+-    fn test_checked_rejects_burst_extrapolation() {
+-        let params = paper_params();
+-        let n = 100;
+-        let radius = vec![5e-6; n];
+-        let time: Vec<f64> = (0..n)
+-            .map(|i| i as f64 / (n - 1) as f64 / 26_500.0)
+-            .collect();
+-        // In-regime call succeeds.
+-        let ok = louisnard_gomez_growth_rate_checked(
+-            &radius, &time, 5e-6, 1.0, 200_000.0, 26_500.0, &params,
+-        );
+-        assert!(ok.is_ok());
+-        // Burst extrapolation (1 MHz) is refused by the checked form.
+-        let err = louisnard_gomez_growth_rate_checked(
+-            &radius,
+-            &time,
+-            5e-6,
+-            0.2,
+-            10_530_000.0,
+-            1_000_000.0,
+-            &params,
+-        );
+-        assert!(err.is_err());
+-    }
+-
+-    #[test]
+-    fn test_checked_rejects_nan_and_degenerate_params() {
+-        // Guard soundness (physics review 2026-11-27): a checked
+-        // variant must refuse NaN and degenerate medium parameters,
+-        // not return Ok(0.0) / Ok(NaN) — the unchecked law's silent
+-        // 0.0 is exactly what the checked form exists to prevent.
+-        let params = paper_params();
+-        let n = 100;
+-        let radius = vec![5e-6; n];
+-        let time: Vec<f64> = (0..n)
+-            .map(|i| i as f64 / (n - 1) as f64 / 26_500.0)
+-            .collect();
+-        let call = |r0: f64, params: &LouisnardGomezParams| {
+-            louisnard_gomez_growth_rate_checked(
+-                &radius, &time, r0, 1.0, 200_000.0, 26_500.0, params,
+-            )
+-        };
+-        assert!(call(f64::NAN, &params).is_err());
+-        let mut q = params.clone();
+-        q.diffusivity = 0.0;
+-        assert!(call(5e-6, &q).is_err());
+-        q = params.clone();
+-        q.diffusivity = f64::NAN;
+-        assert!(call(5e-6, &q).is_err());
+-        q = params.clone();
+-        q.saturation_concentration = 0.0;
+-        assert!(call(5e-6, &q).is_err());
+-        q = params.clone();
+-        q.temperature = -1.0;
+-        assert!(call(5e-6, &q).is_err());
+-        q = params.clone();
+-        q.ambient_pressure = 0.0;
+-        assert!(call(5e-6, &q).is_err());
+-        // The regime classifier flags a NaN radius as outside.
+-        assert!(
+-            louisnard_gomez_regime(f64::NAN, 200_000.0, 26_500.0, 1.0).radius_outside_validated
+-        );
+-    }
+-
+-    /// Keller–Miksis parameters at the Louisnard & Gomez Fig. 4
+-    /// closure (the prototype's validated implementation,
+-    /// formation/b6a_law.py): isothermal gas (κ = 1), vapour
+-    /// neglected, ρ = 1000 kg/m³, c = 1481 m/s (the paper's value),
+-    /// σ = 0.073 N/m, μ = 0.001 Pa·s.
+-    fn fig4_params(r0: f64) -> BubbleParameters {
+-        BubbleParameters {
+-            r0,
+-            p0: P0,
+-            rho_liquid: 1000.0,
+-            c_liquid: 1481.0,
+-            mu_liquid: 0.001,
+-            sigma: 0.073,
+-            pv: 0.0,
+-            gas_species: GasSpecies::Custom {
+-                gamma: 1.0,
+-                molecular_weight: 0.029,
+-            },
+-            use_thermal_effects: false,
+-            use_mass_transfer: false,
+-            driving_frequency: 26_500.0,
+-            ..Default::default()
+-        }
+-    }
+-
+-    /// Integrator configuration for the Fig. 4 histories: tolerances
+-    /// an order tighter than the library defaults (the law reads the
+-    /// expansion phase of a stiff trajectory; the prototype's LSODA
+-    /// ground truth ran at rtol 1e-9), a step floor far below the
+-    /// collapse spike's timescale (LSODA itself needed steps to
+-    /// 1.6×10⁻¹⁷ s; a step starting at the turnaround needs ~10⁻¹⁹ s
+-    /// at these tolerances, so the floor must not bind), and a
+-    /// substep budget sized for sub-cycling through two collapses
+-    /// per main step at the strongest anchor.
+-    fn fig4_config(period: f64) -> AdaptiveBubbleConfig {
+-        AdaptiveBubbleConfig {
+-            dt_max: period,
+-            dt_min: 1e-20,
+-            rtol: 1e-8,
+-            atol: 1e-12,
+-            max_substeps: 100_000,
+-            ..AdaptiveBubbleConfig::default()
+-        }
+-    }
+-
+-    /// Advance the library Keller–Miksis model by one output-grid
+-    /// step (T/400) under the Fig. 4 tone, following the integrator's
+-    /// zero-order-hold drive contract: instantaneous pressure
+-    /// p(t) = −p_ac·sin(ωt) and dp/dt = −p_ac·ω·cos(ωt) sampled at
+-    /// the step start.
+-    fn fig4_grid_step(
+-        integrator: &mut ImplicitBubbleIntegrator<'_, KellerMiksisModel>,
+-        state: &mut BubbleState,
+-        p_ac: f64,
+-        omega: f64,
+-        grid_dt: f64,
+-        t: f64,
+-    ) {
+-        let p = InstantaneousPressure::from_pascals(-p_ac * (omega * t).sin());
+-        let dp_dt = PressureRate::from_base(-p_ac * omega * (omega * t).cos());
+-        integrator
+-            .integrate_adaptive(state, p, dp_dt, grid_dt, t)
+-            .expect("library KM + implicit SDIRK2 must traverse the Fig. 4 cycles");
+-    }
+-
+-    /// Integrate the library Keller–Miksis model at the Louisnard &
+-    /// Gomez Fig. 4 conditions and return the post-discard history
+-    /// window (cycles 5–60, uniform 400-points-per-cycle grid),
+-    /// matching the prototype's evaluation protocol (b6a_law.km_solve:
+-    /// 60 cycles, first 5 discarded, the law evaluated over the whole
+-    /// post-discard window — a last-cycle evaluation is poisoned at
+-    /// the strongest anchor by individual afterbounce-heavy cycles).
+-    ///
+-    /// Histories come from the library's own KM model driven by the
+-    /// implicit SDIRK2 integrator (KW-PHYS-009 item 5): the previous
+-    /// test-local explicit RK4 transcription is gone. The explicit
+-    /// step-doubling family cannot traverse the collapse spike
+-    /// without injecting energy (at (5 µm, 5 bar) it returned a
+-    /// window rate of ~10⁷ µm/s against the paper's ~300 µm/s, and
+-    /// it stalled outright at (3 µm, 2 bar)); the L-stable implicit
+-    /// path damps the unresolved spike instead, and the law's R⁴
+-    /// weighting reads the expansion phase it resolves.
+-    fn km_history(r0: f64, p_ac: f64, frequency: f64) -> (Vec<f64>, Vec<f64>) {
+-        let n_cycles = 60;
+-        let discard = 5;
+-        let pts_per_cycle = 400;
+-        let period = 1.0 / frequency;
+-        let grid_dt = period / pts_per_cycle as f64;
+-        let total_pts = n_cycles * pts_per_cycle;
+-
+-        let params = fig4_params(r0);
+-        let model = KellerMiksisModel::new(params.clone());
+-        let mut state = BubbleState::new(&params);
+-        let mut integrator = ImplicitBubbleIntegrator::new(&model, fig4_config(period));
+-        let omega = 2.0 * std::f64::consts::PI * frequency;
+-
+-        let mut grid_r = Vec::with_capacity(total_pts + 1);
+-        grid_r.push(state.radius);
+-        let mut t = 0.0;
+-        for _ in 0..total_pts {
+-            fig4_grid_step(&mut integrator, &mut state, p_ac, omega, grid_dt, t);
+-            t += grid_dt;
+-            grid_r.push(state.radius);
+-        }
+-        let start = discard * pts_per_cycle;
+-        let window_pts = total_pts - start;
+-        let radius = grid_r[start..=total_pts].to_vec();
+-        let time: Vec<f64> = (0..=window_pts).map(|i| i as f64 * grid_dt).collect();
+-        (radius, time)
+-    }
+-
+-    /// Trajectory extremes (min radius, max |Ṙ|) over cycles
+-    /// 2..=n_cycles at the Fig. 4 conditions, from a fresh implicit
+-    /// integrator per cycle so the start-up cycle's extremes do not
+-    /// pollute the window. The output grid undersamples the ~ns
+-    /// collapse spike by construction, so the extremes come from the
+-    /// integrator's accepted sub-steps. LSODA reference,
+-    /// spike-resolved (solver internal nodes and fs-scale
+-    /// dense-output windows around the turnaround; two tolerance
+-    /// levels in exact agreement — physics review 2026-11-27): at
+-    /// (5 µm, 5 bar) Rmin = 0.016 µm, max |Ṙ| = 54,157 m/s; at
+-    /// (5 µm, 2 bar) Rmin = 0.0297 µm, max |Ṙ| = 20,842 m/s; at
+-    /// (3 µm, 2 bar) Rmin = 0.0149 µm, max |Ṙ| = 29,479 m/s.
+-    /// (Earlier reference readings — the B22 Part 3 diagnosis's
+-    /// 0.023 µm / 6044 m/s and the Part 3 build's 0.018 µm /
+-    /// ≈1.5×10⁴ m/s at the 2-bar anchors — were uniform-grid
+-    /// samplings that missed the ~ps-wide spike apex; their Rmax
+-    /// values were exact.)
+-    fn km_trajectory_extremes(r0: f64, p_ac: f64, frequency: f64, n_cycles: usize) -> (f64, f64) {
+-        let period = 1.0 / frequency;
+-        let pts_per_cycle = 400;
+-        let grid_dt = period / pts_per_cycle as f64;
+-
+-        let params = fig4_params(r0);
+-        let model = KellerMiksisModel::new(params.clone());
+-        let mut state = BubbleState::new(&params);
+-        let omega = 2.0 * std::f64::consts::PI * frequency;
+-
+-        let mut t = 0.0;
+-        let mut min_r = f64::INFINITY;
+-        let mut max_v: f64 = 0.0;
+-        for cycle in 0..n_cycles {
+-            let mut integrator = ImplicitBubbleIntegrator::new(&model, fig4_config(period));
+-            for _ in 0..pts_per_cycle {
+-                fig4_grid_step(&mut integrator, &mut state, p_ac, omega, grid_dt, t);
+-                t += grid_dt;
+-            }
+-            if cycle >= 1 {
+-                min_r = min_r.min(integrator.min_radius_seen());
+-                max_v = max_v.max(integrator.max_wall_speed_seen());
+-            }
+-        }
+-        (min_r, max_v)
+-    }
+-
+-    #[test]
+-    fn test_louisnard_gomez_fig4_anchor() {
+-        // Louisnard & Gomez (2003) Fig. 4 anchor: R0 = 5 µm,
+-        // p = 2 bar at 26.5 kHz in saturated water grows at
+-        // ~100 µm/s. The paper's anchors are order-of-magnitude
+-        // reads (factor ~2 per the prototype's validation notes);
+-        // the prototype's LSODA gave 94.6 µm/s for this anchor.
+-        // Assert the factor-of-2 band. The history is produced by
+-        // the library's own KM + implicit SDIRK2 integrator
+-        // (KW-PHYS-009 item 5); the six-anchor sweep is the ignored
+-        // benchmark below.
+-        let params = paper_params();
+-        let (radius, time) = km_history(5e-6, 200_000.0, 26_500.0);
+-        let rate_um_s = louisnard_gomez_growth_rate(&radius, &time, 5e-6, 1.0, &params) * 1e6;
+-        assert!(
+-            rate_um_s > 50.0 && rate_um_s < 200.0,
+-            "Fig. 4 anchor R0 = 5 µm, p = 2 bar: got {rate_um_s} µm/s, paper ~100 µm/s"
+-        );
+-    }
+-
+-    #[test]
+-    #[ignore = "expensive benchmark: six Keller-Miksis histories; run with -- --ignored"]
+-    fn test_louisnard_gomez_fig4_benchmark() {
+-        // Louisnard & Gomez (2003) Fig. 4 growth rates at 26.5 kHz,
+-        // saturated water — all six of the paper's anchors, with the
+-        // histories generated by the library's own KM model and the
+-        // implicit SDIRK2 integrator (KW-PHYS-009 item 5). Assert a
+-        // factor-of-2 band around each anchor and the correct
+-        // ordering in R0 and p. Prototype LSODA references:
+-        // (3, 2) 222.9, (5, 2) 94.6, (5, 5) 275.3 µm/s against the
+-        // paper's ~200 / ~100 / ~300 µm/s reads.
+-        let params = paper_params();
+-        let anchors: [(f64, f64, f64); 6] = [
+-            (3e-6, 200_000.0, 200.0),
+-            (5e-6, 200_000.0, 100.0),
+-            (10e-6, 200_000.0, 30.0),
+-            (20e-6, 200_000.0, 10.0),
+-            (5e-6, 130_000.0, 30.0),
+-            (5e-6, 500_000.0, 300.0),
+-        ];
+-        let mut rates = Vec::new();
+-        for (r0, p_ac, anchor_um_s) in anchors {
+-            let (radius, time) = km_history(r0, p_ac, 26_500.0);
+-            let rate_um_s = louisnard_gomez_growth_rate(&radius, &time, r0, 1.0, &params) * 1e6;
+-            rates.push(rate_um_s);
+-            assert!(
+-                rate_um_s > 0.5 * anchor_um_s && rate_um_s < 2.0 * anchor_um_s,
+-                "Fig. 4 anchor R0 = {r0} m, p = {p_ac} Pa: got {rate_um_s} µm/s, paper ~{anchor_um_s} µm/s"
+-            );
+-        }
+-        // Ordering: at 2 bar the rate falls with R0; at R0 = 5 µm
+-        // the rate rises with p (1.3 bar < 2 bar < 5 bar).
+-        assert!(rates[0] > rates[1] && rates[1] > rates[2] && rates[2] > rates[3]);
+-        assert!(rates[4] < rates[1] && rates[1] < rates[5]);
+-
+-        // Trajectory check at the strongest anchor: the accepted
+-        // sub-steps must resolve the collapse spike to the
+-        // spike-resolved LSODA reference's scale (Rmin = 0.016 µm,
+-        // max |Ṙ| = 54,157 m/s), within a factor 2.5 either way —
+-        // an integrator that skips or damps the collapse entirely,
+-        // or one whose rebound runs away, fails here even if a
+-        // growth-rate band elsewhere hid it. (Library measurement,
+-        // physics review 2026-11-27: Rmin = 0.0160 µm,
+-        // max |Ṙ| = 54,157 m/s — the LSODA value to printed
+-        // precision, after the +4μ/(ρc) LHS term was restored.)
+-        let (min_r, max_v) = km_trajectory_extremes(5e-6, 500_000.0, 26_500.0, 3);
+-        assert!(
+-            min_r > 0.0064e-6 && min_r < 0.040e-6,
+-            "Fig. 4 (5 µm, 5 bar) trajectory: min radius {min_r} m must sit at the LSODA spike scale (0.016 µm, factor 2.5)"
+-        );
+-        assert!(
+-            max_v > 21_663.0 && max_v < 135_393.0,
+-            "Fig. 4 (5 µm, 5 bar) trajectory: max |Ṙ| {max_v} m/s must sit at the LSODA spike scale (54,157 m/s, factor 2.5)"
+-        );
+-    }
+-}
++#[cfg(test)]
++mod tests;
+diff --git a/crates/kwavers-physics/src/acoustics/mechanics/cavitation/core/louisnard_gomez/checked.rs b/crates/kwavers-physics/src/acoustics/mechanics/cavitation/core/louisnard_gomez/checked.rs
+new file mode 100644
+index 0000000000..2cabc4bee3
+--- /dev/null
++++ b/crates/kwavers-physics/src/acoustics/mechanics/cavitation/core/louisnard_gomez/checked.rs
+@@ -0,0 +1,136 @@
++use super::{
++    louisnard_gomez_growth_rate, louisnard_gomez_regime, LouisnardGomezParams,
++    LOUISNARD_GOMEZ_MAX_FREQUENCY_HZ, LOUISNARD_GOMEZ_MAX_PRESSURE_PA,
++    LOUISNARD_GOMEZ_MAX_RADIUS_M, LOUISNARD_GOMEZ_MIN_FREQUENCY_HZ,
++    LOUISNARD_GOMEZ_MIN_PRESSURE_PA,
++};
++use kwavers_core::error::{KwaversError, KwaversResult, PhysicsError};
++
++/// Checked form of [`louisnard_gomez_growth_rate`]: same growth rate
++/// [m/s], but rejects inputs outside the Louisnard & Gomez validated
++/// regime instead of silently returning an extrapolation.
++///
++/// # Errors
++/// - [`KwaversError::Physics`] with `PhysicsError::InvalidParameter`
++///   when any input is degenerate (non-positive `R0`, `D`, `C0`, `T`,
++///   `p0`; fewer than 2 history samples), or when
++///   [`louisnard_gomez_regime`] reports the frequency, pressure,
++///   radius, or saturation ratio outside the validated range
++///   (20–100 kHz, 1–5 bar, `R0 < 15 µm`, `0 < C∞* ≤ 1`).
++///   `acoustic_pressure` is the drive amplitude [Pa] the regime bounds
++///   refer to; it is not otherwise used by the law, which is a
++///   functional of the radius history.
++pub fn louisnard_gomez_growth_rate_checked(
++    radius: &[f64],
++    time: &[f64],
++    equilibrium_radius: f64,
++    saturation_ratio: f64,
++    acoustic_pressure: f64,
++    frequency: f64,
++    params: &LouisnardGomezParams,
++) -> KwaversResult<f64> {
++    let regime = louisnard_gomez_regime(
++        equilibrium_radius,
++        acoustic_pressure,
++        frequency,
++        saturation_ratio,
++    );
++    let reject = |parameter: &str, value: f64, reason: String| {
++        KwaversError::Physics(PhysicsError::InvalidParameter {
++            parameter: parameter.to_owned(),
++            value,
++            reason,
++        })
++    };
++    // Each reject carries an explicit NaN disjunct: a bare
++    // `x <= 0.0` test is false for NaN and would wave it through —
++    // the NaN-tightness convention of the regime flags and the
++    // Bader checked variant.
++    if equilibrium_radius <= 0.0 || equilibrium_radius.is_nan() {
++        return Err(reject(
++            "equilibrium_radius",
++            equilibrium_radius,
++            "Equilibrium radius must be positive".to_owned(),
++        ));
++    }
++    // Medium-parameter rejects, per this function's documented
++    // contract: the unchecked law silently returns 0.0 for degenerate
++    // D / C0 / T / p0, which a checked variant must not wave through
++    // as Ok(0.0). NaN-tight for the same reason as above.
++    if params.diffusivity <= 0.0 || params.diffusivity.is_nan() {
++        return Err(reject(
++            "diffusivity",
++            params.diffusivity,
++            "Diffusivity must be positive".to_owned(),
++        ));
++    }
++    if params.saturation_concentration <= 0.0 || params.saturation_concentration.is_nan() {
++        return Err(reject(
++            "saturation_concentration",
++            params.saturation_concentration,
++            "Saturation concentration must be positive".to_owned(),
++        ));
++    }
++    if params.temperature <= 0.0 || params.temperature.is_nan() {
++        return Err(reject(
++            "temperature",
++            params.temperature,
++            "Temperature must be positive".to_owned(),
++        ));
++    }
++    if params.ambient_pressure <= 0.0 || params.ambient_pressure.is_nan() {
++        return Err(reject(
++            "ambient_pressure",
++            params.ambient_pressure,
++            "Ambient pressure must be positive".to_owned(),
++        ));
++    }
++    if radius.len() < 2 || radius.len() != time.len() {
++        return Err(reject(
++            "radius history",
++            radius.len() as f64,
++            "A radius history of at least 2 samples over one cycle is required".to_owned(),
++        ));
++    }
++    if regime.frequency_outside_validated {
++        return Err(reject(
++            "frequency",
++            frequency,
++            format!(
++                "Louisnard-Gomez law validated at {LOUISNARD_GOMEZ_MIN_FREQUENCY_HZ}..={LOUISNARD_GOMEZ_MAX_FREQUENCY_HZ} Hz; got {frequency}"
++            ),
++        ));
++    }
++    if regime.pressure_outside_validated {
++        return Err(reject(
++            "acoustic_pressure",
++            acoustic_pressure,
++            format!(
++                "Louisnard-Gomez law validated at {LOUISNARD_GOMEZ_MIN_PRESSURE_PA}..={LOUISNARD_GOMEZ_MAX_PRESSURE_PA} Pa; got {acoustic_pressure}"
++            ),
++        ));
++    }
++    if regime.radius_outside_validated {
++        return Err(reject(
++            "equilibrium_radius",
++            equilibrium_radius,
++            format!(
++                "Louisnard-Gomez law validated for R0 < {LOUISNARD_GOMEZ_MAX_RADIUS_M} m; got {equilibrium_radius}"
++            ),
++        ));
++    }
++    if regime.saturation_outside_validated {
++        return Err(reject(
++            "saturation_ratio",
++            saturation_ratio,
++            "Louisnard-Gomez law validated for near-saturated liquid, 0 < C* <= 1".to_owned(),
++        ));
++    }
++    Ok(louisnard_gomez_growth_rate(
++        radius,
++        time,
++        equilibrium_radius,
++        saturation_ratio,
++        params,
++    ))
++}
+diff --git a/crates/kwavers-physics/src/acoustics/mechanics/cavitation/core/louisnard_gomez/tests.rs b/crates/kwavers-physics/src/acoustics/mechanics/cavitation/core/louisnard_gomez/tests.rs
+new file mode 100644
+index 0000000000..981cd0ca08
+--- /dev/null
++++ b/crates/kwavers-physics/src/acoustics/mechanics/cavitation/core/louisnard_gomez/tests.rs
+@@ -0,0 +1,408 @@
++use super::*;
++use crate::acoustics::bubble_dynamics::{
++    AdaptiveBubbleConfig, BubbleParameters, BubbleState, GasSpecies, ImplicitBubbleIntegrator,
++    InstantaneousPressure, KellerMiksisModel,
++};
++use aequitas::systems::si::quantities::PressureRate;
++use eunomia::assert_relative_eq;
++use kwavers_core::constants::fundamental::ATMOSPHERIC_PRESSURE;
++
++const P0: f64 = ATMOSPHERIC_PRESSURE;
++
++fn paper_params() -> LouisnardGomezParams {
++    // Louisnard & Gomez Fig. 4 conditions (air in water, 293 K).
++    LouisnardGomezParams {
++        diffusivity: 2.0e-9,
++        saturation_concentration: 0.83,
++        temperature: 293.0,
++        ambient_pressure: P0,
++        surface_tension: 0.073,
++    }
++}
++
++#[test]
++fn test_van_der_waals_at_equilibrium() {
++    // At R = R0 the van der Waals law returns pg0 = p0 + 2σ/R0.
++    let r0 = 5e-6;
++    let sigma = 0.073;
++    let pg = van_der_waals_gas_pressure(r0, r0, P0, sigma);
++    assert_relative_eq!(pg, P0 + 2.0 * sigma / r0, epsilon = 1e-9);
++}
++
++#[test]
++fn test_constant_history_exact_terms() {
++    // R ≡ R0: R* ≡ 1, Rmax* = 1, q ≡ 1, so ⟨(u+1)^(4/3)⟩ = (u+1)^(4/3)
++    // and I = (1/3)·∫₀^∞ (u+1)^(−4/3) du = (1/3)·3 = 1 exactly.
++    // ⟨pg/p0⟩₄ = pg0/p0 = 1 + α_S.
++    let r0 = 5e-6;
++    let n = 200;
++    let radius = vec![r0; n];
++    let time: Vec<f64> = (0..n)
++        .map(|i| i as f64 / (n - 1) as f64 / 26_500.0)
++        .collect();
++    let terms = cycle_average_terms(&radius, &time, r0, P0, 0.073);
++    let alpha_s = 2.0 * 0.073 / (P0 * r0);
++    assert_relative_eq!(terms.pg_over_p0_r4, 1.0 + alpha_s, epsilon = 1e-9);
++    assert!(
++        (terms.integral_i - 1.0).abs() < 0.01,
++        "I for a constant history must be 1; got {}",
++        terms.integral_i
++    );
++    assert_relative_eq!(terms.r_max_star, 1.0, epsilon = 1e-12);
++}
++
++#[test]
++fn test_integral_i_against_direct_s_integration() {
++    // Cross-check the u-substitution against a brute-force evaluation
++    // of the defining integral I = ∫₀^∞ ds/⟨(3s + R*³)^(4/3)⟩ on a
++    // synthetic expansion history (half-sine bump to R* = 6).
++    let r0 = 5e-6;
++    let n = 400;
++    let radius: Vec<f64> = (0..n)
++        .map(|i| {
++            let phase = i as f64 / (n - 1) as f64;
++            r0 * (1.0 + 5.0 * (std::f64::consts::PI * phase).sin())
++        })
++        .collect();
++    let time: Vec<f64> = (0..n)
++        .map(|i| i as f64 / (n - 1) as f64 / 26_500.0)
++        .collect();
++    let terms = cycle_average_terms(&radius, &time, r0, P0, 0.073);
++
++    // Direct s-integration with the substitution-free definition.
++    let r_star: Vec<f64> = radius.iter().map(|&r| r / r0).collect();
++    let mut integral = 0.0;
++    let s_max = 200.0;
++    let n_s = 200_000;
++    for i in 1..=n_s {
++        let s_prev = s_max * (i - 1) as f64 / n_s as f64;
++        let s = s_max * i as f64 / n_s as f64;
++        let g = |sv: f64| {
++            let vals: Vec<f64> = r_star
++                .iter()
++                .map(|&x| (3.0 * sv + x.powi(3)).powf(4.0 / 3.0))
++                .collect();
++            time_average(&vals, &time)
++        };
++        integral += 0.5 * (1.0 / g(s_prev) + 1.0 / g(s)) * (s - s_prev);
++    }
++    // Tail beyond s_max: ⟨(3s)^(4/3)⟩ → integrand ~ (3s)^(−4/3),
++    // ∫ = (3)^(−4/3) · 3 · s_max^(−1/3).
++    integral += 3.0_f64.powf(-4.0 / 3.0) * 3.0 * s_max.powf(-1.0 / 3.0);
++    assert!(
++        (terms.integral_i - integral).abs() / integral < 0.05,
++        "u-substitution I = {} vs direct s-integration {integral}",
++        terms.integral_i
++    );
++}
++
++#[test]
++fn test_regime_flags() {
++    // Paper conditions: in regime.
++    let r = louisnard_gomez_regime(5e-6, 200_000.0, 26_500.0, 1.0);
++    assert!(r.in_validated_regime());
++    // Formation-model burst conditions (1 MHz, 10 MPa): out of regime
++    // in frequency and pressure, in regime in radius and saturation.
++    let r = louisnard_gomez_regime(5e-6, 10_530_000.0, 1_000_000.0, 0.2);
++    assert!(r.frequency_outside_validated);
++    assert!(r.pressure_outside_validated);
++    assert!(!r.radius_outside_validated);
++    assert!(!r.saturation_outside_validated);
++    assert!(!r.in_validated_regime());
++}
++
++#[test]
++fn test_checked_rejects_burst_extrapolation() {
++    let params = paper_params();
++    let n = 100;
++    let radius = vec![5e-6; n];
++    let time: Vec<f64> = (0..n)
++        .map(|i| i as f64 / (n - 1) as f64 / 26_500.0)
++        .collect();
++    // In-regime call succeeds.
++    let ok = louisnard_gomez_growth_rate_checked(
++        &radius, &time, 5e-6, 1.0, 200_000.0, 26_500.0, &params,
++    );
++    assert!(ok.is_ok());
++    // Burst extrapolation (1 MHz) is refused by the checked form.
++    let err = louisnard_gomez_growth_rate_checked(
++        &radius,
++        &time,
++        5e-6,
++        0.2,
++        10_530_000.0,
++        1_000_000.0,
++        &params,
++    );
++    assert!(err.is_err());
++}
++
++#[test]
++fn test_checked_rejects_nan_and_degenerate_params() {
++    // Guard soundness (physics review 2026-11-27): a checked
++    // variant must refuse NaN and degenerate medium parameters,
++    // not return Ok(0.0) / Ok(NaN) — the unchecked law's silent
++    // 0.0 is exactly what the checked form exists to prevent.
++    let params = paper_params();
++    let n = 100;
++    let radius = vec![5e-6; n];
++    let time: Vec<f64> = (0..n)
++        .map(|i| i as f64 / (n - 1) as f64 / 26_500.0)
++        .collect();
++    let call = |r0: f64, params: &LouisnardGomezParams| {
++        louisnard_gomez_growth_rate_checked(
++            &radius, &time, r0, 1.0, 200_000.0, 26_500.0, params,
++        )
++    };
++    assert!(call(f64::NAN, &params).is_err());
++    let mut q = params.clone();
++    q.diffusivity = 0.0;
++    assert!(call(5e-6, &q).is_err());
++    q = params.clone();
++    q.diffusivity = f64::NAN;
++    assert!(call(5e-6, &q).is_err());
++    q = params.clone();
++    q.saturation_concentration = 0.0;
++    assert!(call(5e-6, &q).is_err());
++    q = params.clone();
++    q.temperature = -1.0;
++    assert!(call(5e-6, &q).is_err());
++    q = params.clone();
++    q.ambient_pressure = 0.0;
++    assert!(call(5e-6, &q).is_err());
++    // The regime classifier flags a NaN radius as outside.
++    assert!(
++        louisnard_gomez_regime(f64::NAN, 200_000.0, 26_500.0, 1.0).radius_outside_validated
++    );
++}
++
++/// Keller–Miksis parameters at the Louisnard & Gomez Fig. 4
++/// closure (the prototype's validated implementation,
++/// formation/b6a_law.py): isothermal gas (κ = 1), vapour
++/// neglected, ρ = 1000 kg/m³, c = 1481 m/s (the paper's value),
++/// σ = 0.073 N/m, μ = 0.001 Pa·s.
++fn fig4_params(r0: f64) -> BubbleParameters {
++    BubbleParameters {
++        r0,
++        p0: P0,
++        rho_liquid: 1000.0,
++        c_liquid: 1481.0,
++        mu_liquid: 0.001,
++        sigma: 0.073,
++        pv: 0.0,
++        gas_species: GasSpecies::Custom {
++            gamma: 1.0,
++            molecular_weight: 0.029,
++        },
++        use_thermal_effects: false,
++        use_mass_transfer: false,
++        driving_frequency: 26_500.0,
++        ..Default::default()
++    }
++}
++
++/// Integrator configuration for the Fig. 4 histories: tolerances
++/// an order tighter than the library defaults (the law reads the
++/// expansion phase of a stiff trajectory; the prototype's LSODA
++/// ground truth ran at rtol 1e-9), a step floor far below the
++/// collapse spike's timescale (LSODA itself needed steps to
++/// 1.6×10⁻¹⁷ s; a step starting at the turnaround needs ~10⁻¹⁹ s
++/// at these tolerances, so the floor must not bind), and a
++/// substep budget sized for sub-cycling through two collapses
++/// per main step at the strongest anchor.
++fn fig4_config(period: f64) -> AdaptiveBubbleConfig {
++    AdaptiveBubbleConfig {
++        dt_max: period,
++        dt_min: 1e-20,
++        rtol: 1e-8,
++        atol: 1e-12,
++        max_substeps: 100_000,
++        ..AdaptiveBubbleConfig::default()
++    }
++}
++
++/// Advance the library Keller–Miksis model by one output-grid
++/// step (T/400) under the Fig. 4 tone, following the integrator's
++/// zero-order-hold drive contract: instantaneous pressure
++/// p(t) = −p_ac·sin(ωt) and dp/dt = −p_ac·ω·cos(ωt) sampled at
++/// the step start.
++fn fig4_grid_step(
++    integrator: &mut ImplicitBubbleIntegrator<'_, KellerMiksisModel>,
++    state: &mut BubbleState,
++    p_ac: f64,
++    omega: f64,
++    grid_dt: f64,
++    t: f64,
++) {
++    let p = InstantaneousPressure::from_pascals(-p_ac * (omega * t).sin());
++    let dp_dt = PressureRate::from_base(-p_ac * omega * (omega * t).cos());
++    integrator
++        .integrate_adaptive(state, p, dp_dt, grid_dt, t)
++        .expect("library KM + implicit SDIRK2 must traverse the Fig. 4 cycles");
++}
++
++/// Integrate the library Keller–Miksis model at the Louisnard &
++/// Gomez Fig. 4 conditions and return the post-discard history
++/// window (cycles 5–60, uniform 400-points-per-cycle grid),
++/// matching the prototype's evaluation protocol (b6a_law.km_solve:
++/// 60 cycles, first 5 discarded, the law evaluated over the whole
++/// post-discard window — a last-cycle evaluation is poisoned at
++/// the strongest anchor by individual afterbounce-heavy cycles).
++///
++/// Histories come from the library's own KM model driven by the
++/// implicit SDIRK2 integrator (KW-PHYS-009 item 5): the previous
++/// test-local explicit RK4 transcription is gone. The explicit
++/// step-doubling family cannot traverse the collapse spike
++/// without injecting energy (at (5 µm, 5 bar) it returned a
++/// window rate of ~10⁷ µm/s against the paper's ~300 µm/s, and
++/// it stalled outright at (3 µm, 2 bar)); the L-stable implicit
++/// path damps the unresolved spike instead, and the law's R⁴
++/// weighting reads the expansion phase it resolves.
++fn km_history(r0: f64, p_ac: f64, frequency: f64) -> (Vec<f64>, Vec<f64>) {
++    let n_cycles = 60;
++    let discard = 5;
++    let pts_per_cycle = 400;
++    let period = 1.0 / frequency;
++    let grid_dt = period / pts_per_cycle as f64;
++    let total_pts = n_cycles * pts_per_cycle;
++
++    let params = fig4_params(r0);
++    let model = KellerMiksisModel::new(params.clone());
++    let mut state = BubbleState::new(&params);
++    let mut integrator = ImplicitBubbleIntegrator::new(&model, fig4_config(period));
++    let omega = 2.0 * std::f64::consts::PI * frequency;
++
++    let mut grid_r = Vec::with_capacity(total_pts + 1);
++    grid_r.push(state.radius);
++    let mut t = 0.0;
++    for _ in 0..total_pts {
++        fig4_grid_step(&mut integrator, &mut state, p_ac, omega, grid_dt, t);
++        t += grid_dt;
++        grid_r.push(state.radius);
++    }
++    let start = discard * pts_per_cycle;
++    let window_pts = total_pts - start;
++    let radius = grid_r[start..=total_pts].to_vec();
++    let time: Vec<f64> = (0..=window_pts).map(|i| i as f64 * grid_dt).collect();
++    (radius, time)
++}
++
++/// Trajectory extremes (min radius, max |Ṙ|) over cycles
++/// 2..=n_cycles at the Fig. 4 conditions, from a fresh implicit
++/// integrator per cycle so the start-up cycle's extremes do not
++/// pollute the window. The output grid undersamples the ~ns
++/// collapse spike by construction, so the extremes come from the
++/// integrator's accepted sub-steps. LSODA reference,
++/// spike-resolved (solver internal nodes and fs-scale
++/// dense-output windows around the turnaround; two tolerance
++/// levels in exact agreement — physics review 2026-11-27): at
++/// (5 µm, 5 bar) Rmin = 0.016 µm, max |Ṙ| = 54,157 m/s; at
++/// (5 µm, 2 bar) Rmin = 0.0297 µm, max |Ṙ| = 20,842 m/s; at
++/// (3 µm, 2 bar) Rmin = 0.0149 µm, max |Ṙ| = 29,479 m/s.
++/// (Earlier reference readings — the B22 Part 3 diagnosis's
++/// 0.023 µm / 6044 m/s and the Part 3 build's 0.018 µm /
++/// ≈1.5×10⁴ m/s at the 2-bar anchors — were uniform-grid
++/// samplings that missed the ~ps-wide spike apex; their Rmax
++/// values were exact.)
++fn km_trajectory_extremes(r0: f64, p_ac: f64, frequency: f64, n_cycles: usize) -> (f64, f64) {
++    let period = 1.0 / frequency;
++    let pts_per_cycle = 400;
++    let grid_dt = period / pts_per_cycle as f64;
++
++    let params = fig4_params(r0);
++    let model = KellerMiksisModel::new(params.clone());
++    let mut state = BubbleState::new(&params);
++    let omega = 2.0 * std::f64::consts::PI * frequency;
++
++    let mut t = 0.0;
++    let mut min_r = f64::INFINITY;
++    let mut max_v: f64 = 0.0;
++    for cycle in 0..n_cycles {
++        let mut integrator = ImplicitBubbleIntegrator::new(&model, fig4_config(period));
++        for _ in 0..pts_per_cycle {
++            fig4_grid_step(&mut integrator, &mut state, p_ac, omega, grid_dt, t);
++            t += grid_dt;
++        }
++        if cycle >= 1 {
++            min_r = min_r.min(integrator.min_radius_seen());
++            max_v = max_v.max(integrator.max_wall_speed_seen());
++        }
++    }
++    (min_r, max_v)
++}
++
++#[test]
++fn test_louisnard_gomez_fig4_anchor() {
++    // Louisnard & Gomez (2003) Fig. 4 anchor: R0 = 5 µm,
++    // p = 2 bar at 26.5 kHz in saturated water grows at
++    // ~100 µm/s. The paper's anchors are order-of-magnitude
++    // reads (factor ~2 per the prototype's validation notes);
++    // the prototype's LSODA gave 94.6 µm/s for this anchor.
++    // Assert the factor-of-2 band. The history is produced by
++    // the library's own KM + implicit SDIRK2 integrator
++    // (KW-PHYS-009 item 5); the six-anchor sweep is the ignored
++    // benchmark below.
++    let params = paper_params();
++    let (radius, time) = km_history(5e-6, 200_000.0, 26_500.0);
++    let rate_um_s = louisnard_gomez_growth_rate(&radius, &time, 5e-6, 1.0, &params) * 1e6;
++    assert!(
++        rate_um_s > 50.0 && rate_um_s < 200.0,
++        "Fig. 4 anchor R0 = 5 µm, p = 2 bar: got {rate_um_s} µm/s, paper ~100 µm/s"
++    );
++}
++
++#[test]
++#[ignore = "expensive benchmark: six Keller-Miksis histories; run with -- --ignored"]
++fn test_louisnard_gomez_fig4_benchmark() {
++    // Louisnard & Gomez (2003) Fig. 4 growth rates at 26.5 kHz,
++    // saturated water — all six of the paper's anchors, with the
++    // histories generated by the library's own KM model and the
++    // implicit SDIRK2 integrator (KW-PHYS-009 item 5). Assert a
++    // factor-of-2 band around each anchor and the correct
++    // ordering in R0 and p. Prototype LSODA references:
++    // (3, 2) 222.9, (5, 2) 94.6, (5, 5) 275.3 µm/s against the
++    // paper's ~200 / ~100 / ~300 µm/s reads.
++    let params = paper_params();
++    let anchors: [(f64, f64, f64); 6] = [
++        (3e-6, 200_000.0, 200.0),
++        (5e-6, 200_000.0, 100.0),
++        (10e-6, 200_000.0, 30.0),
++        (20e-6, 200_000.0, 10.0),
++        (5e-6, 130_000.0, 30.0),
++        (5e-6, 500_000.0, 300.0),
++    ];
++    let mut rates = Vec::new();
++    for (r0, p_ac, anchor_um_s) in anchors {
++        let (radius, time) = km_history(r0, p_ac, 26_500.0);
++        let rate_um_s = louisnard_gomez_growth_rate(&radius, &time, r0, 1.0, &params) * 1e6;
++        rates.push(rate_um_s);
++        assert!(
++            rate_um_s > 0.5 * anchor_um_s && rate_um_s < 2.0 * anchor_um_s,
++            "Fig. 4 anchor R0 = {r0} m, p = {p_ac} Pa: got {rate_um_s} µm/s, paper ~{anchor_um_s} µm/s"
++        );
++    }
++    // Ordering: at 2 bar the rate falls with R0; at R0 = 5 µm
++    // the rate rises with p (1.3 bar < 2 bar < 5 bar).
++    assert!(rates[0] > rates[1] && rates[1] > rates[2] && rates[2] > rates[3]);
++    assert!(rates[4] < rates[1] && rates[1] < rates[5]);
++
++    // Trajectory check at the strongest anchor: the accepted
++    // sub-steps must resolve the collapse spike to the
++    // spike-resolved LSODA reference's scale (Rmin = 0.016 µm,
++    // max |Ṙ| = 54,157 m/s), within a factor 2.5 either way —
++    // an integrator that skips or damps the collapse entirely,
++    // or one whose rebound runs away, fails here even if a
++    // growth-rate band elsewhere hid it. (Library measurement,
++    // physics review 2026-11-27: Rmin = 0.0160 µm,
++    // max |Ṙ| = 54,157 m/s — the LSODA value to printed
++    // precision, after the +4μ/(ρc) LHS term was restored.)
++    let (min_r, max_v) = km_trajectory_extremes(5e-6, 500_000.0, 26_500.0, 3);
++    assert!(
++        min_r > 0.0064e-6 && min_r < 0.040e-6,
++        "Fig. 4 (5 µm, 5 bar) trajectory: min radius {min_r} m must sit at the LSODA spike scale (0.016 µm, factor 2.5)"
++    );
++    assert!(
++        max_v > 21_663.0 && max_v < 135_393.0,
++        "Fig. 4 (5 µm, 5 bar) trajectory: max |Ṙ| {max_v} m/s must sit at the LSODA spike scale (54,157 m/s, factor 2.5)"
++    );
++}
+diff --git a/crates/kwavers-physics/src/analytical/cavitation/mod.rs b/crates/kwavers-physics/src/analytical/cavitation/mod.rs
+index 2a7ca5b718..717c20e13c 100644
+--- a/crates/kwavers-physics/src/analytical/cavitation/mod.rs
++++ b/crates/kwavers-physics/src/analytical/cavitation/mod.rs
+@@ -8,6 +8,8 @@ mod dynamics;
+ mod histotripsy;
+ mod passive_dose;
+ mod power_spectrum;
++#[cfg(test)]
++mod shelled_tests;
+ mod shielding;
+ mod sonication;
+ mod swept_frequency;
+diff --git a/crates/kwavers-physics/src/analytical/cavitation/shelled_tests.rs b/crates/kwavers-physics/src/analytical/cavitation/shelled_tests.rs
+new file mode 100644
+index 0000000000..34e97bd25a
+--- /dev/null
++++ b/crates/kwavers-physics/src/analytical/cavitation/shelled_tests.rs
+@@ -0,0 +1,157 @@
++use super::*;
++use crate::acoustics::bubble_dynamics::acoustic_pressure::PressureAmplitude;
++use kwavers_core::constants::fundamental::{
++    ATMOSPHERIC_PRESSURE, DENSITY_WATER_NOMINAL, SOUND_SPEED_WATER_SIM,
++};
++use kwavers_core::constants::numerical::{MHZ_TO_HZ, MPA_TO_PA};
++
++#[test]
++fn km_shelled_zero_xi_matches_bare_bitexact() {
++    // xi_s = 0 must reproduce the bare Keller–Miksis solution bit-for-bit:
++    // keller_miksis_rk4 is defined as keller_miksis_shelled_rk4(..., 0.0, ..).
++    let t: Vec<f64> = (0..400).map(|i| i as f64 * 2e-9).collect();
++    let bare = keller_miksis_rk4(
++        2e-6,
++        0.0,
++        PressureAmplitude::from_pascals(0.5 * MPA_TO_PA),
++        MHZ_TO_HZ,
++        &t,
++        ATMOSPHERIC_PRESSURE,
++        DENSITY_WATER_NOMINAL,
++        0.072,
++        1.0e-3,
++        1.4,
++        2_330.0,
++        SOUND_SPEED_WATER_SIM,
++    );
++    let shelled0 = keller_miksis_shelled_rk4(
++        2e-6,
++        0.0,
++        PressureAmplitude::from_pascals(0.5 * MPA_TO_PA),
++        MHZ_TO_HZ,
++        &t,
++        ATMOSPHERIC_PRESSURE,
++        DENSITY_WATER_NOMINAL,
++        0.072,
++        1.0e-3,
++        1.4,
++        2_330.0,
++        0.0,
++        SOUND_SPEED_WATER_SIM,
++    );
++    assert_eq!(bare.0, shelled0.0, "radius diverges at xi_s=0");
++    assert_eq!(bare.1, shelled0.1, "wall velocity diverges at xi_s=0");
++}
++
++#[test]
++fn km_shelled_damps_radial_excursion() {
++    // Sub-threshold stable-cavitation LIFU regime (ch24 BBB opening): 2 µm
++    // coated microbubble, 350 kPa @ 1 MHz, fine fixed-step RK4 (~333 ps). A
++    // finite shell viscosity adds wall damping, reducing the sustained
++    // oscillation energy relative to the bare bubble.
++    let n = 30_000usize; // ch24 N_STEPS_KM: dt = 10 µs / 30000 ≈ 333 ps
++    let dt = (10.0 / MHZ_TO_HZ) / n as f64;
++    let t: Vec<f64> = (0..n).map(|i| i as f64 * dt).collect();
++    // Sub-inertial drive: at 100 kPa a 2 µm bubble oscillates stably (no full
++    // collapse to the floor), the regime where the fixed-step RK4 is valid and
++    // shell damping is the dominant effect. (At ≥350 kPa the *bare* bubble
++    // collapses inertially to the clamp — an explicit-integrator limitation, not
++    // a shell-model property.)
++    let amp = 100e3;
++    let (r_bare, _) = keller_miksis_shelled_rk4(
++        2e-6,
++        0.0,
++        PressureAmplitude::from_pascals(amp),
++        MHZ_TO_HZ,
++        &t,
++        ATMOSPHERIC_PRESSURE,
++        DENSITY_WATER_NOMINAL,
++        0.072,
++        1.0e-3,
++        1.4,
++        2_330.0,
++        0.0,
++        SOUND_SPEED_WATER_SIM,
++    );
++    let (r_shell, _) = keller_miksis_shelled_rk4(
++        2e-6,
++        0.0,
++        PressureAmplitude::from_pascals(amp),
++        MHZ_TO_HZ,
++        &t,
++        ATMOSPHERIC_PRESSURE,
++        DENSITY_WATER_NOMINAL,
++        0.072,
++        1.0e-3,
++        1.4,
++        2_330.0,
++        1.5e-9,
++        SOUND_SPEED_WATER_SIM,
++    );
++    assert!(r_bare.iter().all(|x| x.is_finite()) && r_shell.iter().all(|x| x.is_finite()));
++    // Robust damping signature: the *sustained* oscillation energy (variance of
++    // R about its mean over the full window) is reduced by a finite shell
++    // viscosity. Global-peak monotonicity is not guaranteed because the added
++    // damping also phase-shifts the nonlinear transient.
++    let var = |r: &[f64]| {
++        let m = r.iter().sum::<f64>() / r.len() as f64;
++        r.iter().map(|x| (x - m) * (x - m)).sum::<f64>() / r.len() as f64
++    };
++    let var_bare = var(&r_bare);
++    let var_shell = var(&r_shell);
++    assert!(
++        var_shell < var_bare,
++        "shell viscosity did not damp oscillation: var_bare={var_bare:.4e} var_shell={var_shell:.4e}"
++    );
++    // The shell genuinely changes the trajectory (not a no-op delegation).
++    let max_diff = r_bare
++        .iter()
++        .zip(&r_shell)
++        .map(|(a, b)| (a - b).abs())
++        .fold(0.0_f64, f64::max);
++    assert!(
++        max_diff > 1e-9,
++        "shell viscosity had no effect: max_diff={max_diff:.2e}"
++    );
++}
++
++#[test]
++fn km_shelled_inertial_collapse_stays_finite() {
++    // Super-threshold drive (350 kPa, ch24's highest LIFU amplitude) collapses
++    // the 2 µm coated bubble inertially. The stiff shell-damping term would
++    // diverge the explicit RK4, but the inertial-collapse arrest must keep the
++    // returned trajectory finite and bounded (held at the collapse radius).
++    let n = 30_000usize;
++    let dt = (10.0 / MHZ_TO_HZ) / n as f64;
++    let t: Vec<f64> = (0..n).map(|i| i as f64 * dt).collect();
++    let (r, v) = keller_miksis_shelled_rk4(
++        2e-6,
++        0.0,
++        PressureAmplitude::from_pascals(350e3),
++        MHZ_TO_HZ,
++        &t,
++        ATMOSPHERIC_PRESSURE,
++        DENSITY_WATER_NOMINAL,
++        0.072,
++        1.0e-3,
++        1.4,
++        2_330.0,
++        1.5e-9,
++        SOUND_SPEED_WATER_SIM,
++    );
++    assert!(
++        r.iter().all(|x| x.is_finite() && *x > 0.0),
++        "radius non-finite after collapse arrest"
++    );
++    assert!(
++        v.iter().all(|x| x.is_finite()),
++        "wall velocity non-finite after collapse arrest"
++    );
++    // The bubble did reach a strong compression before arrest (genuine collapse,
++    // not an early bail-out).
++    let rmin = r.iter().cloned().fold(f64::INFINITY, f64::min);
++    assert!(
++        rmin < 1.0e-6,
++        "expected strong compression below r0/2, got rmin={rmin:.3e}"
++    );
++}
+diff --git a/crates/kwavers-physics/src/analytical/cavitation/tests.rs b/crates/kwavers-physics/src/analytical/cavitation/tests.rs
+index ca9ed17e43..55f50e8cb2 100644
+--- a/crates/kwavers-physics/src/analytical/cavitation/tests.rs
++++ b/crates/kwavers-physics/src/analytical/cavitation/tests.rs
+@@ -166,157 +166,6 @@ fn km_rk4_length_matches() {
+     assert_eq!(v.len(), 5);
+ }
+ 
+-#[test]
+-fn km_shelled_zero_xi_matches_bare_bitexact() {
+-    // xi_s = 0 must reproduce the bare Keller–Miksis solution bit-for-bit:
+-    // keller_miksis_rk4 is defined as keller_miksis_shelled_rk4(..., 0.0, ..).
+-    let t: Vec<f64> = (0..400).map(|i| i as f64 * 2e-9).collect();
+-    let bare = keller_miksis_rk4(
+-        2e-6,
+-        0.0,
+-        PressureAmplitude::from_pascals(0.5 * MPA_TO_PA),
+-        MHZ_TO_HZ,
+-        &t,
+-        ATMOSPHERIC_PRESSURE,
+-        DENSITY_WATER_NOMINAL,
+-        0.072,
+-        1.0e-3,
+-        1.4,
+-        2_330.0,
+-        SOUND_SPEED_WATER_SIM,
+-    );
+-    let shelled0 = keller_miksis_shelled_rk4(
+-        2e-6,
+-        0.0,
+-        PressureAmplitude::from_pascals(0.5 * MPA_TO_PA),
+-        MHZ_TO_HZ,
+-        &t,
+-        ATMOSPHERIC_PRESSURE,
+-        DENSITY_WATER_NOMINAL,
+-        0.072,
+-        1.0e-3,
+-        1.4,
+-        2_330.0,
+-        0.0,
+-        SOUND_SPEED_WATER_SIM,
+-    );
+-    assert_eq!(bare.0, shelled0.0, "radius diverges at xi_s=0");
+-    assert_eq!(bare.1, shelled0.1, "wall velocity diverges at xi_s=0");
+-}
+-
+-#[test]
+-fn km_shelled_damps_radial_excursion() {
+-    // Sub-threshold stable-cavitation LIFU regime (ch24 BBB opening): 2 µm
+-    // coated microbubble, 350 kPa @ 1 MHz, fine fixed-step RK4 (~333 ps). A
+-    // finite shell viscosity adds wall damping, reducing the sustained
+-    // oscillation energy relative to the bare bubble.
+-    let n = 30_000usize; // ch24 N_STEPS_KM: dt = 10 µs / 30000 ≈ 333 ps
+-    let dt = (10.0 / MHZ_TO_HZ) / n as f64;
+-    let t: Vec<f64> = (0..n).map(|i| i as f64 * dt).collect();
+-    // Sub-inertial drive: at 100 kPa a 2 µm bubble oscillates stably (no full
+-    // collapse to the floor), the regime where the fixed-step RK4 is valid and
+-    // shell damping is the dominant effect. (At ≥350 kPa the *bare* bubble
+-    // collapses inertially to the clamp — an explicit-integrator limitation, not
+-    // a shell-model property.)
+-    let amp = 100e3;
+-    let (r_bare, _) = keller_miksis_shelled_rk4(
+-        2e-6,
+-        0.0,
+-        PressureAmplitude::from_pascals(amp),
+-        MHZ_TO_HZ,
+-        &t,
+-        ATMOSPHERIC_PRESSURE,
+-        DENSITY_WATER_NOMINAL,
+-        0.072,
+-        1.0e-3,
+-        1.4,
+-        2_330.0,
+-        0.0,
+-        SOUND_SPEED_WATER_SIM,
+-    );
+-    let (r_shell, _) = keller_miksis_shelled_rk4(
+-        2e-6,
+-        0.0,
+-        PressureAmplitude::from_pascals(amp),
+-        MHZ_TO_HZ,
+-        &t,
+-        ATMOSPHERIC_PRESSURE,
+-        DENSITY_WATER_NOMINAL,
+-        0.072,
+-        1.0e-3,
+-        1.4,
+-        2_330.0,
+-        1.5e-9,
+-        SOUND_SPEED_WATER_SIM,
+-    );
+-    assert!(r_bare.iter().all(|x| x.is_finite()) && r_shell.iter().all(|x| x.is_finite()));
+-    // Robust damping signature: the *sustained* oscillation energy (variance of
+-    // R about its mean over the full window) is reduced by a finite shell
+-    // viscosity. Global-peak monotonicity is not guaranteed because the added
+-    // damping also phase-shifts the nonlinear transient.
+-    let var = |r: &[f64]| {
+-        let m = r.iter().sum::<f64>() / r.len() as f64;
+-        r.iter().map(|x| (x - m) * (x - m)).sum::<f64>() / r.len() as f64
+-    };
+-    let var_bare = var(&r_bare);
+-    let var_shell = var(&r_shell);
+-    assert!(
+-        var_shell < var_bare,
+-        "shell viscosity did not damp oscillation: var_bare={var_bare:.4e} var_shell={var_shell:.4e}"
+-    );
+-    // The shell genuinely changes the trajectory (not a no-op delegation).
+-    let max_diff = r_bare
+-        .iter()
+-        .zip(&r_shell)
+-        .map(|(a, b)| (a - b).abs())
+-        .fold(0.0_f64, f64::max);
+-    assert!(
+-        max_diff > 1e-9,
+-        "shell viscosity had no effect: max_diff={max_diff:.2e}"
+-    );
+-}
+-
+-#[test]
+-fn km_shelled_inertial_collapse_stays_finite() {
+-    // Super-threshold drive (350 kPa, ch24's highest LIFU amplitude) collapses
+-    // the 2 µm coated bubble inertially. The stiff shell-damping term would
+-    // diverge the explicit RK4, but the inertial-collapse arrest must keep the
+-    // returned trajectory finite and bounded (held at the collapse radius).
+-    let n = 30_000usize;
+-    let dt = (10.0 / MHZ_TO_HZ) / n as f64;
+-    let t: Vec<f64> = (0..n).map(|i| i as f64 * dt).collect();
+-    let (r, v) = keller_miksis_shelled_rk4(
+-        2e-6,
+-        0.0,
+-        PressureAmplitude::from_pascals(350e3),
+-        MHZ_TO_HZ,
+-        &t,
+-        ATMOSPHERIC_PRESSURE,
+-        DENSITY_WATER_NOMINAL,
+-        0.072,
+-        1.0e-3,
+-        1.4,
+-        2_330.0,
+-        1.5e-9,
+-        SOUND_SPEED_WATER_SIM,
+-    );
+-    assert!(
+-        r.iter().all(|x| x.is_finite() && *x > 0.0),
+-        "radius non-finite after collapse arrest"
+-    );
+-    assert!(
+-        v.iter().all(|x| x.is_finite()),
+-        "wall velocity non-finite after collapse arrest"
+-    );
+-    // The bubble did reach a strong compression before arrest (genuine collapse,
+-    // not an early bail-out).
+-    let rmin = r.iter().cloned().fold(f64::INFINITY, f64::min);
+-    assert!(
+-        rmin < 1.0e-6,
+-        "expected strong compression below r0/2, got rmin={rmin:.3e}"
+-    );
+-}
+-
+ #[test]
+ fn mechanical_index_known_value() {
+     let mi = mechanical_index(-MPA_TO_PA, MHZ_TO_HZ);
+diff --git a/crates/kwavers-solver/src/forward/bubble_dynamics/gas_transfer/heat/midpoint.rs b/crates/kwavers-solver/src/forward/bubble_dynamics/gas_transfer/heat/midpoint.rs
+index 85244a5fd5..cdfd25b7b5 100644
+--- a/crates/kwavers-solver/src/forward/bubble_dynamics/gas_transfer/heat/midpoint.rs
++++ b/crates/kwavers-solver/src/forward/bubble_dynamics/gas_transfer/heat/midpoint.rs
+@@ -1,4 +1,4 @@
+-use super::{density_fraction, GasHeat, HeatGeometry, HeatPressure};
++use super::state::{density_fraction, GasHeat, HeatGeometry, HeatPressure};
+ use crate::forward::bubble_dynamics::gas_transfer::DiffusiveBubbleError;
+ use eunomia::RealField;
+ 
+diff --git a/crates/kwavers-solver/src/forward/bubble_dynamics/gas_transfer/heat/mod.rs b/crates/kwavers-solver/src/forward/bubble_dynamics/gas_transfer/heat/mod.rs
+index 3911ee1c8d..42aaf3b0f1 100644
+--- a/crates/kwavers-solver/src/forward/bubble_dynamics/gas_transfer/heat/mod.rs
++++ b/crates/kwavers-solver/src/forward/bubble_dynamics/gas_transfer/heat/mod.rs
+@@ -1,103 +1,4 @@
+-use super::{DiffusiveBubbleError, GasHeatTransfer};
+-use eunomia::RealField;
+-
+ mod midpoint;
++mod state;
+ 
+-/// Trial wall geometry and inventory for one temperature step.
+-pub(super) struct HeatGeometry<T> {
+-    pub(super) dt: T,
+-    pub(super) radius: T,
+-    pub(super) velocity: T,
+-    pub(super) endpoint_radius: T,
+-    pub(super) endpoint_gas_fraction: T,
+-}
+-
+-/// Dimensionless gas pressure increments relative to the initial dry pressure.
+-pub(super) struct HeatPressure<T> {
+-    pub(super) old: T,
+-    pub(super) endpoint: T,
+-    pub(super) settled: bool,
+-}
+-
+-pub(super) struct GasHeat<T> {
+-    gamma: T,
+-    diffusivity: T,
+-    radius: T,
+-    inverse_step: T,
+-    weights: Vec<T>,
+-    accepted: Vec<T>,
+-    trial: Vec<T>,
+-    upper: Vec<T>,
+-    base: Vec<T>,
+-    response: Vec<T>,
+-    old_pressure: T,
+-    trial_pressure: T,
+-}
+-
+-impl<T: RealField> GasHeat<T> {
+-    pub(super) fn new(config: GasHeatTransfer<T>, radius: T) -> Result<Self, DiffusiveBubbleError> {
+-        let gamma = config.heat_capacity_ratio;
+-        let diffusivity = config.reference_diffusivity.into_base();
+-        let count = config.radial_intervals;
+-        if !gamma.is_finite()
+-            || gamma <= T::ONE
+-            || !diffusivity.is_finite()
+-            || diffusivity <= T::ZERO
+-            || count < 4
+-            || !count.is_multiple_of(2)
+-        {
+-            return Err(DiffusiveBubbleError::InvalidState("gas heat parameters"));
+-        }
+-        let inverse_step = T::from_count(count);
+-        if !inverse_step.is_finite() {
+-            return Err(DiffusiveBubbleError::InvalidState("gas heat grid"));
+-        }
+-        let weights = (0..count)
+-            .map(|j| {
+-                let y = T::from_count(j) / inverse_step;
+-                // Simpson weights for 3 times the spherical volume integral.
+-                T::from_count(if j.is_multiple_of(2) { 2 } else { 4 }) * y * y / inverse_step
+-            })
+-            .collect();
+-        Ok(Self {
+-            gamma,
+-            diffusivity,
+-            radius,
+-            inverse_step,
+-            weights,
+-            accepted: vec![T::ZERO; count],
+-            trial: vec![T::ZERO; count],
+-            upper: vec![T::ZERO; count],
+-            base: vec![T::ZERO; count],
+-            response: vec![T::ZERO; count],
+-            old_pressure: T::ZERO,
+-            trial_pressure: T::ZERO,
+-        })
+-    }
+-
+-    pub(super) fn pressure_fraction(&self, radius: T, gas_fraction: T) -> T {
+-        let integral = self
+-            .weights
+-            .iter()
+-            .zip(&self.accepted)
+-            .fold(T::ZERO, |sum, (&w, &q)| sum - w * q / (T::ONE + q));
+-        (density_fraction(self.radius, radius, gas_fraction) - integral) / (T::ONE + integral)
+-    }
+-
+-    pub(super) fn begin(&mut self, radius: T, gas_fraction: T) {
+-        self.trial.copy_from_slice(&self.accepted);
+-        self.old_pressure = self.pressure_fraction(radius, gas_fraction);
+-        self.trial_pressure = self.old_pressure;
+-    }
+-
+-    pub(super) fn commit(&mut self) {
+-        std::mem::swap(&mut self.accepted, &mut self.trial);
+-    }
+-}
+-
+-fn density_fraction<T: RealField>(reference: T, radius: T, gas_fraction: T) -> T {
+-    let relative_gap = (reference - radius) / radius;
+-    let three = T::from_count(3);
+-    let volume = relative_gap * (three + relative_gap * (three + relative_gap));
+-    volume + gas_fraction * (T::ONE + volume)
+-}
++pub(super) use state::{GasHeat, HeatGeometry};
+diff --git a/crates/kwavers-solver/src/forward/bubble_dynamics/gas_transfer/heat/state.rs b/crates/kwavers-solver/src/forward/bubble_dynamics/gas_transfer/heat/state.rs
+new file mode 100644
+index 0000000000..a7c7a7e789
+--- /dev/null
++++ b/crates/kwavers-solver/src/forward/bubble_dynamics/gas_transfer/heat/state.rs
+@@ -0,0 +1,104 @@
++use crate::forward::bubble_dynamics::gas_transfer::{DiffusiveBubbleError, GasHeatTransfer};
++use eunomia::RealField;
++
++/// Trial wall geometry and inventory for one temperature step.
++pub(in super::super) struct HeatGeometry<T> {
++    pub(in super::super) dt: T,
++    pub(in super::super) radius: T,
++    pub(in super::super) velocity: T,
++    pub(in super::super) endpoint_radius: T,
++    pub(in super::super) endpoint_gas_fraction: T,
++}
++
++/// Dimensionless gas pressure increments relative to the initial dry pressure.
++pub(in super::super) struct HeatPressure<T> {
++    pub(in super::super) old: T,
++    pub(in super::super) endpoint: T,
++    pub(in super::super) settled: bool,
++}
++
++pub(in super::super) struct GasHeat<T> {
++    pub(super) gamma: T,
++    pub(super) diffusivity: T,
++    pub(super) radius: T,
++    pub(super) inverse_step: T,
++    pub(super) weights: Vec<T>,
++    pub(super) accepted: Vec<T>,
++    pub(super) trial: Vec<T>,
++    pub(super) upper: Vec<T>,
++    pub(super) base: Vec<T>,
++    pub(super) response: Vec<T>,
++    pub(super) old_pressure: T,
++    pub(super) trial_pressure: T,
++}
++
++impl<T: RealField> GasHeat<T> {
++    pub(in super::super) fn new(
++        config: GasHeatTransfer<T>,
++        radius: T,
++    ) -> Result<Self, DiffusiveBubbleError> {
++        let gamma = config.heat_capacity_ratio;
++        let diffusivity = config.reference_diffusivity.into_base();
++        let count = config.radial_intervals;
++        if !gamma.is_finite()
++            || gamma <= T::ONE
++            || !diffusivity.is_finite()
++            || diffusivity <= T::ZERO
++            || count < 4
++            || !count.is_multiple_of(2)
++        {
++            return Err(DiffusiveBubbleError::InvalidState("gas heat parameters"));
++        }
++        let inverse_step = T::from_count(count);
++        if !inverse_step.is_finite() {
++            return Err(DiffusiveBubbleError::InvalidState("gas heat grid"));
++        }
++        let weights = (0..count)
++            .map(|j| {
++                let y = T::from_count(j) / inverse_step;
++                // Simpson weights for 3 times the spherical volume integral.
++                T::from_count(if j.is_multiple_of(2) { 2 } else { 4 }) * y * y / inverse_step
++            })
++            .collect();
++        Ok(Self {
++            gamma,
++            diffusivity,
++            radius,
++            inverse_step,
++            weights,
++            accepted: vec![T::ZERO; count],
++            trial: vec![T::ZERO; count],
++            upper: vec![T::ZERO; count],
++            base: vec![T::ZERO; count],
++            response: vec![T::ZERO; count],
++            old_pressure: T::ZERO,
++            trial_pressure: T::ZERO,
++        })
++    }
++
++    pub(in super::super) fn pressure_fraction(&self, radius: T, gas_fraction: T) -> T {
++        let integral = self
++            .weights
++            .iter()
++            .zip(&self.accepted)
++            .fold(T::ZERO, |sum, (&w, &q)| sum - w * q / (T::ONE + q));
++        (density_fraction(self.radius, radius, gas_fraction) - integral) / (T::ONE + integral)
++    }
++
++    pub(in super::super) fn begin(&mut self, radius: T, gas_fraction: T) {
++        self.trial.copy_from_slice(&self.accepted);
++        self.old_pressure = self.pressure_fraction(radius, gas_fraction);
++        self.trial_pressure = self.old_pressure;
++    }
++
++    pub(in super::super) fn commit(&mut self) {
++        std::mem::swap(&mut self.accepted, &mut self.trial);
++    }
++}
++
++pub(super) fn density_fraction<T: RealField>(reference: T, radius: T, gas_fraction: T) -> T {
++    let relative_gap = (reference - radius) / radius;
++    let three = T::from_count(3);
++    let volume = relative_gap * (three + relative_gap * (three + relative_gap));
++    volume + gas_fraction * (T::ONE + volume)
++}

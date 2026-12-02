@@ -136,12 +136,14 @@ use kwavers_physics::acoustics::bubble_dynamics::{
     acoustic_pressure::{InstantaneousPressure, PressureAmplitude},
     adaptive_integration::integrate_bubble_dynamics_adaptive,
     bubble_state::{BubbleParameters, BubbleState},
-    keller_miksis::KellerMiksisModel,
+    keller_miksis::{KellerMiksisModel, KmRegime},
 };
 
 /// One radius sample of a solved bubble oscillation.
 #[derive(Debug, Clone, Copy)]
 pub struct RadiusSample {
+    /// Worst accepted KM regime through this time, including internal samples.
+    pub km_regime: KmRegime,
     /// Bubble radius [m].
     pub radius: f64,
     /// Wall velocity dR/dt [m/s].
@@ -305,6 +307,7 @@ pub fn solve_radius_waveform(
     for i in 0..=n_steps {
         let t = i as f64 * dt;
         history.push(RadiusSample {
+            km_regime: state.km_history.map_or(KmRegime::LowMach, |h| h.regime),
             radius: state.radius,
             wall_velocity: state.wall_velocity,
             wall_acceleration: state.wall_acceleration,
@@ -490,13 +493,31 @@ impl TripletPulseCloud {
     ///
     /// # Errors
     ///
-    /// Propagates KM integration failures.
+    /// Propagates integration errors or a regime requiring qualified output.
+    /// Use [`Self::simulate_phase_with_regime`] to retain diagnostic traces.
     pub fn simulate_phase(
         &self,
         receiver_m: [f64; 3],
         phase_deg: f64,
         steps_per_cycle: usize,
     ) -> KwaversResult<Vec<f64>> {
+        let (trace, regime) =
+            self.simulate_phase_with_regime(receiver_m, phase_deg, steps_per_cycle)?;
+        require_low_mach(regime)?;
+        Ok(trace)
+    }
+
+    /// Return a diagnostic receiver trace and its worst contributing KM regime.
+    /// A high-Mach trace is an extrapolation of the emission equation.
+    /// # Errors
+    /// Propagates mechanical integration failures.
+    pub fn simulate_phase_with_regime(
+        &self,
+        receiver_m: [f64; 3],
+        phase_deg: f64,
+        steps_per_cycle: usize,
+    ) -> KwaversResult<(Vec<f64>, KmRegime)> {
+        let mut regime = KmRegime::LowMach;
         let dt = 1.0 / (self.config.frequency_hz * steps_per_cycle as f64);
         let (start, end) = steady_state_range(&self.drive, steps_per_cycle);
         let distance_to = |position: &[f64; 3]| {
@@ -534,11 +555,17 @@ impl TripletPulseCloud {
             let delay_samples = distance / self.sound_speed / dt;
             let lo = (start as f64 + delay_samples).ceil() as usize;
             let hi = (end as f64 + delay_samples).ceil() as usize;
+            if hi > lo {
+                // Mirror radiate's interpolation support at the final retained sample.
+                let last_source = (hi - 1).saturating_sub(delay_samples.floor() as usize)
+                    + usize::from(delay_samples.fract() != 0.0);
+                regime = regime.max(history[last_source.min(history.len() - 1)].km_regime);
+            }
             for (acc, val) in trace[lo..hi].iter_mut().zip(radiated[lo..hi].iter()) {
                 *acc += val;
             }
         }
-        Ok(trace)
+        Ok((trace, regime))
     }
 
     /// 1P / PI / 3P echoes at one receiver, from the four phase
@@ -559,6 +586,13 @@ impl TripletPulseCloud {
         let phase_180 = self.simulate_phase(receiver_m, ph.phase_180_deg, steps_per_cycle)?;
         Ok(combine_echoes(&phase_0, &phase_120, &phase_240, &phase_180))
     }
+}
+
+fn require_low_mach(regime: KmRegime) -> KwaversResult<()> {
+    if regime != KmRegime::LowMach {
+        return Err(KwaversError::InvalidInput(format!("unqualified triplet-pulse response in KM regime {regime:?}; inspect the waveform or qualified phase trace")));
+    }
+    Ok(())
 }
 
 /// Goertzel magnitude of `signal` at `freq_hz`, sampled at `dt`.
@@ -656,6 +690,9 @@ pub fn three_p_over_one_p_ratio(
     let mut phases = Vec::new();
     for phase_deg in [0.0, 120.0, 240.0] {
         let history = solve_radius_waveform(&params, &drive, phase_deg, steps_per_cycle)?;
+        if let Some(sample) = history[start..end].last() {
+            require_low_mach(sample.km_regime)?;
+        }
         phases.push(monopole_source(&history[start..end]));
     }
     let one_p = goertzel_magnitude(&phases[0], analysis_freq_hz, dt);

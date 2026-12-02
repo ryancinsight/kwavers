@@ -28,7 +28,7 @@ pub struct IvusTherapyResponse {
 /// The five vessel-wall tissue masks, one flag per sample.
 ///
 /// Factored out because [`ivus_therapy_response`] and
-/// [`ivus_therapy_fields`] take **all five** — 14 of 17 and 14 of 21 of their
+/// `ivus_therapy_fields` take **all five** — 14 of 17 and 14 of 21 of their
 /// parameters respectively. `ivus_chapter_metrics` takes three and is
 /// deliberately left with named fields: a type it would only half-use is
 /// speculative generality, not consolidation.

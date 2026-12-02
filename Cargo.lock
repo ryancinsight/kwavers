@@ -1102,8 +1102,16 @@ checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
 
 [[package]]
 name = "electra-board"
-version = "0.6.1"
-source = "git+https://github.com/ryancinsight/electra.git?rev=7a5d4c652f4bc70eefda9d06c5a0e0a6ae566105#7a5d4c652f4bc70eefda9d06c5a0e0a6ae566105"
+version = "0.9.4"
+source = "git+https://github.com/ryancinsight/electra.git?rev=b17666d830a6e36337ff692e75d5f791e130ac29#b17666d830a6e36337ff692e75d5f791e130ac29"
+
+[[package]]
+name = "electra-network"
+version = "0.9.4"
+source = "git+https://github.com/ryancinsight/electra.git?rev=b17666d830a6e36337ff692e75d5f791e130ac29#b17666d830a6e36337ff692e75d5f791e130ac29"
+dependencies = [
+ "aequitas",
+]
 
 [[package]]
 name = "emath"
@@ -1772,6 +1780,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "hyperion-photon-mc"
+version = "0.2.0"
+source = "git+https://github.com/ryancinsight/hyperion?rev=584de5084193ab0901ad5d943b4bb54b2e3be711#584de5084193ab0901ad5d943b4bb54b2e3be711"
+dependencies = [
+ "aequitas",
+ "rand 0.8.8",
+]
+
+[[package]]
 name = "hyperion-transport"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2275,7 +2292,7 @@ dependencies = [
 
 [[package]]
 name = "kwavers"
-version = "5.0.0"
+version = "6.0.0"
 dependencies = [
  "aequitas",
  "anyhow",
@@ -2350,7 +2367,7 @@ dependencies = [
 
 [[package]]
 name = "kwavers-analysis"
-version = "6.0.0"
+version = "7.0.0"
 dependencies = [
  "aequitas",
  "anyhow",
@@ -2426,7 +2443,7 @@ dependencies = [
 
 [[package]]
 name = "kwavers-diagnostics"
-version = "6.0.0"
+version = "7.0.0"
 dependencies = [
  "aequitas",
  "anyhow",
@@ -2467,6 +2484,7 @@ version = "0.5.1"
 dependencies = [
  "aequitas",
  "electra-board",
+ "electra-network",
  "eunomia",
  "kwavers-transducer",
  "serde_json",
@@ -2486,7 +2504,7 @@ dependencies = [
 
 [[package]]
 name = "kwavers-gpu"
-version = "7.0.0"
+version = "8.0.0"
 dependencies = [
  "aequitas",
  "bytemuck",
@@ -2520,7 +2538,7 @@ dependencies = [
 
 [[package]]
 name = "kwavers-grid"
-version = "5.0.0"
+version = "5.1.0"
 dependencies = [
  "criterion",
  "eunomia",
@@ -2620,7 +2638,7 @@ dependencies = [
 
 [[package]]
 name = "kwavers-physics"
-version = "5.2.1"
+version = "6.0.0"
 dependencies = [
  "aequitas",
  "anyhow",
@@ -2628,6 +2646,7 @@ dependencies = [
  "asclepius",
  "consus-npy",
  "eunomia",
+ "hyperion-photon-mc",
  "hyperion-transport",
  "kwavers-core",
  "kwavers-field",
@@ -2734,7 +2753,7 @@ dependencies = [
 
 [[package]]
 name = "kwavers-simulation"
-version = "5.0.0"
+version = "6.0.0"
 dependencies = [
  "aequitas",
  "eunomia",
@@ -2765,7 +2784,7 @@ dependencies = [
 
 [[package]]
 name = "kwavers-solver"
-version = "5.2.0"
+version = "6.0.0"
 dependencies = [
  "aequitas",
  "anyhow",
@@ -2830,7 +2849,7 @@ dependencies = [
 
 [[package]]
 name = "kwavers-therapy"
-version = "5.0.0"
+version = "6.0.0"
 dependencies = [
  "aequitas",
  "asclepius",

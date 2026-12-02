@@ -115,6 +115,13 @@ where
         dt_main: f64,
         t_start: f64,
     ) -> KwaversResult<()> {
+        let mut initial_history = state.km_history;
+        self.solver.observe_sample(
+            &mut initial_history,
+            state.radius,
+            state.wall_velocity,
+            t_start,
+        )?;
         let mut t = t_start;
         let t_end = t_start + dt_main;
         let mut substeps = 0;
@@ -211,9 +218,9 @@ where
         // Errors here are also soft: reject the step.
         let mut state_half = state_orig;
         let dt_half = dt * HALF_STEP_FACTOR;
-        let half_ok = self
-            .step_rk4(&mut state_half, p_acoustic, dp_dt, dt_half, t)
-            .is_ok()
+        let first_half = self.step_rk4(&mut state_half, p_acoustic, dp_dt, dt_half, t);
+        let midpoint = (state_half.radius, state_half.wall_velocity);
+        let half_ok = first_half.is_ok()
             && self
                 .step_rk4(&mut state_half, p_acoustic, dp_dt, dt_half, t + dt_half)
                 .is_ok();
@@ -255,7 +262,14 @@ where
         let accept = error_norm <= 1.0 && self.check_stability(&state_half);
 
         if accept {
-            // Use the more accurate half-step result (5th order)
+            for (r, u, time) in [
+                (state_orig.radius, state_orig.wall_velocity, t),
+                (midpoint.0, midpoint.1, t + dt_half),
+                (state_half.radius, state_half.wall_velocity, t + dt),
+            ] {
+                self.solver
+                    .observe_sample(&mut state_half.km_history, r, u, time)?;
+            }
             *state = state_half;
         }
 
@@ -274,8 +288,6 @@ where
         dt: f64,
         t: f64,
     ) -> KwaversResult<()> {
-        let r0 = self.solver.params().r0;
-
         // RK4 integration
         let state0 = *state;
 
@@ -315,24 +327,12 @@ where
         state.radius = rk4_weighted_sum(state0.radius, k1_v, k2_v, k3_v, k4_v, dt);
         state.wall_velocity = rk4_weighted_sum(state0.wall_velocity, k1_a, k2_a, k3_a, k4_a, dt);
 
-        // Update derived quantities
-        state.update_compression(r0);
-        state.update_collapse_state();
-
-        // Update temperature and mass transfer after each RK4 sub-step.
-        // Operator splitting: mechanical step (RK4) then thermal/chemical step (Euler).
-        // update_temperature is fully implemented (Hertz-Knudsen latent heat, Fourier
-        // conduction, Stefan-Boltzmann radiation); errors are propagated so the
-        // adaptive stepper can reject the step on thermodynamic instability.
-        self.solver.update_temperature(state, dt)?;
-        self.solver.update_mass_transfer(state, dt)?;
-
-        Ok(())
+        super::finish_substep(self.solver, state, p_acoustic, dp_dt, dt, t + dt)
     }
 
     /// Check if the state is physically stable
     ///
-    /// Delegates to [`bubble_state_is_stable`], the predicate shared
+    /// Delegates to `bubble_state_is_stable`, the predicate shared
     /// with the implicit SDIRK2 integrator (no absolute
     /// wall-velocity bound — see its docs, KW-PHYS-009 item 5).
     #[must_use]

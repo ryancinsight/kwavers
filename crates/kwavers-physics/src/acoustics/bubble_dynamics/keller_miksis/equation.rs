@@ -5,35 +5,6 @@ use crate::acoustics::bubble_dynamics::{
 use aequitas::systems::si::quantities::PressureRate;
 use kwavers_core::error::KwaversResult;
 
-/// Floor on |(1 − Ṙ/c)| in the Keller–Miksis left-hand coefficient.
-///
-/// The coefficient (1 − Ṙ/c) is singular only at Ṙ = +c exactly. It is
-/// regularised to this floor (sign preserved) so the acceleration stays
-/// defined in a neighbourhood of the singularity instead of the model
-/// erroring out: the true inertial-collapse trajectory of the equation
-/// as written crosses Mach 1 every cycle (LSODA reference at the
-/// Louisnard & Gomez Fig. 4 conditions reaches Mach ≈ 4.08 in
-/// collapse; see KW-PHYS-009 item 5). Keller–Miksis is a
-/// first-order-in-Mach theory, so states with Mach ≳ 1 are outside its
-/// asymptotic validity — they are *flagged* via `state.mach_number`,
-/// not errored, and the integrator's error control judges the steps.
-const MACH_COEFFICIENT_FLOOR: f64 = 0.05;
-
-/// Regularised (1 − Ṙ/c): clamped away from zero at
-/// [`MACH_COEFFICIENT_FLOOR`], sign preserved.
-fn regularised_one_minus_mach(v_c: f64) -> f64 {
-    let x = 1.0 - v_c;
-    if x.abs() < MACH_COEFFICIENT_FLOOR {
-        if x < 0.0 {
-            -MACH_COEFFICIENT_FLOOR
-        } else {
-            MACH_COEFFICIENT_FLOOR
-        }
-    } else {
-        x
-    }
-}
-
 /// Calculate bubble wall acceleration using Keller-Miksis equation.
 ///
 /// Computes the spherical K-M ODE RHS only.  Non-spherical shape mode
@@ -63,14 +34,11 @@ fn regularised_one_minus_mach(v_c: f64) -> f64 {
 ///
 /// # Mach contract
 ///
-/// This function does **not** error at high wall Mach number
-/// (KW-PHYS-009 item 5): the (1 − Ṙ/c) coefficient is regularised
-/// away from its Ṙ = +c singularity and the state records
-/// `mach_number` so the regime is visible to callers. Integrate
-/// inertial-collapse trajectories with the implicit SDIRK2 path
-/// ([`ImplicitBubbleIntegrator`](crate::acoustics::bubble_dynamics::ImplicitBubbleIntegrator));
-/// the explicit RK4 path cannot traverse the collapse spike without
-/// injecting energy.
+/// Instantaneous Mach is |U|/c₀. The raw and floored full acceleration
+/// coefficients must be finite and separated from zero. Inward supersonic
+/// trajectories may be integrated for numerical comparison; their pressure
+/// and wall motion extrapolate the first-order equation. Adaptive integrators
+/// retain the worst sampled regime on the returned bubble state.
 /// # Errors
 /// - Propagates any `KwaversError` returned by called functions.
 ///
@@ -90,20 +58,7 @@ pub(crate) fn calculate_acceleration(
     // derivative helper extracts it.
     let p_acoustic = p_acoustic.as_pascals();
 
-    // Update Mach number based on wall velocity
-    // Reference: Keller & Miksis (1980), Eq. 2.5
-    let mach = v.abs() / c;
-    state.mach_number = mach;
-
-    // No Mach error (KW-PHYS-009 item 5): the equation as written is
-    // singular only at Ṙ = +c exactly, and its true collapse
-    // trajectory crosses Mach 1 every cycle, so erroring above
-    // Mach 0.95 made the library unable to produce any history in
-    // the inertial-collapse regime. The (1 − Ṙ/c) coefficient below
-    // is regularised away from the singularity instead
-    // ([`regularised_one_minus_mach`]); Mach ≳ 1 states are outside
-    // the first-order theory's validity and are flagged via
-    // `state.mach_number` for the caller / integrator to judge.
+    let (coefficient, lhs_coeff) = super::validity::KmCoefficient::evaluate(&model.params, r, v)?;
 
     // Far-field pressure p_∞(t) = p0 + p_acoustic(t); see the contract on
     // this function. The `t` argument is unused by the RHS: the drive is
@@ -145,30 +100,17 @@ pub(crate) fn calculate_acceleration(
     let radiation_term = r / (model.params.rho_liquid * c) * dp_wall_dt;
     let nonlinear_term = 1.5 * (1.0 - v_c / 3.0) * v * v;
 
-    // Solve for R̈ from the K-M equation. The (1 − Ṙ/c) factor is
-    // regularised away from its Ṙ = +c singularity (see
-    // [`MACH_COEFFICIENT_FLOOR`]), so the coefficient can vanish
-    // only through r itself. The +4μ/(ρc) term collects the R̈ part
-    // of d/dt[4μṘ/R] onto the LHS (see
-    // [`estimate_wall_pressure_derivative`]): with it, the
-    // coefficient is the standard form (1 − Ṙ/c)·R + 4μ/(ρc)
-    // carried by the validated prototype RHS (formation/b6a_law.py,
-    // `km_rhs`: "The viscous term -4 mu Rdd/R inside d(p_w)/dt is
-    // collected onto the LHS coefficient of Rdd (standard form)").
-    let lhs_coeff = r * regularised_one_minus_mach(v_c)
-        + 4.0 * model.params.mu_liquid / (model.params.rho_liquid * c);
-
-    // Check for division by zero (structural: a non-positive radius)
-    if lhs_coeff.abs() < 1e-12 {
-        return Err(kwavers_core::error::PhysicsError::NumericalInstability {
-            timestep: 0.0,
-            cfl_limit: mach,
-        }
-        .into());
-    }
-
     let acceleration = (pressure_term + radiation_term - nonlinear_term) / lhs_coeff;
 
+    if !acceleration.is_finite() {
+        return Err(
+            kwavers_core::error::PhysicsError::NumericalInstabilityGeneral {
+                message: "nonfinite Keller–Miksis acceleration".into(),
+            }
+            .into(),
+        );
+    }
+    state.mach_number = coefficient.mach.abs();
     // Update state
     state.wall_acceleration = acceleration;
     state.pressure_internal = p_gas;

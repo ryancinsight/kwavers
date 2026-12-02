@@ -172,6 +172,7 @@ pub fn simulated_population_monitor_timeseries(
         .ok_or_else(|| {
             PyRuntimeError::new_err("invalid simulated population monitor parameters")
         })?;
+    super::emission::warn_km_regime(py, trace.km_regime)?;
 
     Ok((
         trace.time_s.to_pyarray(py).unbind(),
