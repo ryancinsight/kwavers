@@ -1102,13 +1102,15 @@ checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
 
 [[package]]
 name = "electra-board"
-version = "0.9.5"
-source = "git+https://github.com/ryancinsight/electra.git?rev=f65350eaee80b47eaca3cf08a4e654b95f41c4b0#f65350eaee80b47eaca3cf08a4e654b95f41c4b0"
+version = "0.9.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4adad7fa6c32cd04b396f30d5c3e7d53074318f61d333d72116e262d623ae31a"
 
 [[package]]
 name = "electra-network"
-version = "0.9.5"
-source = "git+https://github.com/ryancinsight/electra.git?rev=f65350eaee80b47eaca3cf08a4e654b95f41c4b0#f65350eaee80b47eaca3cf08a4e654b95f41c4b0"
+version = "0.9.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "01ce997ab8e8c65dad82a4866ffe987f41bd96565c3913878a20209577316790"
 dependencies = [
  "aequitas",
 ]
@@ -2480,7 +2482,7 @@ dependencies = [
 
 [[package]]
 name = "kwavers-driver"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "aequitas",
  "electra-board",
