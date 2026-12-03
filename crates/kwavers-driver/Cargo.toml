@@ -4,7 +4,7 @@
 
 [package]
 name = "kwavers-driver"
-version = "0.5.1"
+version = "0.6.0"
 publish = true
 edition = "2021"
 rust-version = "1.97"
@@ -15,8 +15,8 @@ exclude = ["/docs/datasheets/", "/docs/renders/"]
 authors = ["Ryan Clanton <ryanclanton@outlook.com>"]
 
 [dependencies]
-electra-board = { git = "https://github.com/ryancinsight/electra.git", rev = "f65350eaee80b47eaca3cf08a4e654b95f41c4b0", version = "0.9.5" }
-electra-network = { git = "https://github.com/ryancinsight/electra.git", rev = "f65350eaee80b47eaca3cf08a4e654b95f41c4b0", version = "0.9.5" }
+electra-board = "0.9.7"
+electra-network = "0.9.7"
 aequitas = { workspace = true }
 eunomia = { workspace = true }
 thiserror = "1"
