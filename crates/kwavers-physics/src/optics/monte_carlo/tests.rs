@@ -418,3 +418,38 @@ fn test_mcml_semi_infinite_phantom() {
          (Fresnel gate, n=1.4; μ_a=10, μ_s=1000, g=0.9)"
     );
 }
+
+#[test]
+fn prepared_transport_preserves_equal_index_paths_and_blocks_a_layer_at_tir() {
+    use kwavers_medium::optical_map::{Layer, OpticalPropertyMapBuilder};
+
+    let width = 0.001;
+    let dims = GridDimensions::new(1, 4, 2, width, width, width);
+    let source =
+        PhotonSource::pencil_beam([0.5 * width, 0.5 * width, 0.5 * width], [0.0, 0.8, 0.6]);
+    let config = SimulationConfig::default().num_photons(64).max_steps(8);
+    for (index, transmits) in [(1.5, true), (1.0, false)] {
+        let mut materials = OpticalPropertyMapBuilder::new(dims);
+        materials.set_background(OpticalPropertyData::new(0.0, 0.0, 0.0, 1.5).unwrap());
+        materials.add_layer(Layer::new(
+            width,
+            2.0 * width,
+            OpticalPropertyData::new(0.0, 0.0, 0.0, index).unwrap(),
+        ));
+        let grid = Grid3D::new(1, 4, 2, width, width, width).unwrap();
+        let result = MonteCarloSolver::new(grid, materials.build())
+            .simulate(&source, &config)
+            .unwrap();
+
+        let upper_layer_track: f64 = result.fluence()[4..].iter().sum();
+        if transmits {
+            // Normal-entry coupling is 1 − ((1.5 − 1)/(1.5 + 1))² = 0.96.
+            let expected = 64.0 * 0.96 * width / 0.6;
+            assert!((upper_layer_track - expected).abs() < 1e-12);
+        } else {
+            // An incident sine of 0.8 exceeds the critical ratio 1/1.5.
+            assert_eq!(upper_layer_track.to_bits(), 0.0_f64.to_bits());
+        }
+        assert_eq!(result.total_absorbed_energy().to_bits(), 0.0_f64.to_bits());
+    }
+}
