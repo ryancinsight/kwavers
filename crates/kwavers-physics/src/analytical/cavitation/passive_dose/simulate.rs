@@ -1,17 +1,9 @@
-//! True bubble-emission simulation via the production adaptive Keller–Miksis
-//! solver.
-//!
-//! Unlike a fixed-step RK4 (which blows up above ~250 kPa), this drives the
-//! full [`KellerMiksisModel`] — gas thermodynamics, mass transfer, compressible
-//! radiation damping — with the
-//! [`AdaptiveBubbleIntegrator`](crate::acoustics::bubble_dynamics::AdaptiveBubbleIntegrator)
-//! whose Richardson-extrapolation step control sub-cycles through violent
-//! inertial collapse. The radiated far-field acoustic emission
-//! `p_sc(t) = ρ R/r_obs·(2Ṙ² + R R̈)` is recorded on a uniform output grid using
-//! the *exact* wall acceleration the solver computes (not a finite difference),
-//! so the harmonic / subharmonic / broadband content of the spectrum is an
-//! emergent property of the simulated dynamics rather than an imposed shape.
+//! Adaptive Keller–Miksis free-bubble emission and fixed-step coated-bubble
+//! emission. The linear monopole maps wall motion to a pressure proxy at the
+//! observer. A completed free-bubble trace carries its accepted KM history;
+//! high-Mach pressure amplitudes require separate physical validation.
 
+use crate::acoustics::bubble_dynamics::keller_miksis::KmHistory;
 use crate::acoustics::bubble_dynamics::{
     acoustic_pressure::PressureAmplitude, AdaptiveBubbleConfig, AdaptiveBubbleIntegrator,
     BubbleParameters, BubbleState, KellerMiksisModel, MarmottantModel, ShellProperties,
@@ -66,6 +58,9 @@ pub struct BubbleEmissionTrace {
     pub max_compression: f64,
     /// Maximum wall Mach number reached.
     pub max_mach: f64,
+    /// Accepted adaptive KM history, including sub-output-grid Mach excursions.
+    /// None for the shell model or a simulation without an accepted step.
+    pub km_history: Option<KmHistory>,
     /// Number of inertial collapse events detected.
     pub collapse_count: u32,
     /// `true` if the adaptive integrator reached `t_end` without failing.
@@ -111,6 +106,7 @@ pub fn simulate_bubble_emission(cfg: &BubbleDriveConfig) -> BubbleEmissionTrace 
         emission: Vec::with_capacity(n_out),
         max_compression: 1.0,
         max_mach: 0.0,
+        km_history: None,
         collapse_count: 0,
         converged: true,
     };
@@ -154,9 +150,10 @@ pub fn simulate_bubble_emission(cfg: &BubbleDriveConfig) -> BubbleEmissionTrace 
     };
 
     let (p0_ac, dp0) = drive(0.0);
-    let r0ddot = model
-        .calculate_acceleration(&mut state, p0_ac, dp0, 0.0)
-        .unwrap_or(0.0);
+    let Ok(r0ddot) = model.calculate_acceleration(&mut state, p0_ac, dp0, 0.0) else {
+        trace.converged = false;
+        return trace;
+    };
     push_sample(&mut trace, 0.0, &state, r0ddot);
 
     for i in 1..n_out {
@@ -174,14 +171,19 @@ pub fn simulate_bubble_emission(cfg: &BubbleDriveConfig) -> BubbleEmissionTrace 
         }
         // Exact wall acceleration at the output instant for the emission.
         let (p_ac1, dp1) = drive(t1);
-        let rddot = model
-            .calculate_acceleration(&mut state, p_ac1, dp1, t1)
-            .unwrap_or(0.0);
+        let Ok(rddot) = model.calculate_acceleration(&mut state, p_ac1, dp1, t1) else {
+            trace.converged = false;
+            break;
+        };
         push_sample(&mut trace, t1, &state, rddot);
 
         trace.max_compression = trace.max_compression.max(state.compression_ratio);
-        trace.max_mach = trace.max_mach.max(state.mach_number.abs());
+
         trace.collapse_count = trace.collapse_count.max(state.collapse_count);
+    }
+    trace.km_history = state.km_history;
+    if let Some(history) = state.km_history {
+        trace.max_mach = history.max_mach.0.abs().max(history.min_mach.0.abs());
     }
     trace
 }
@@ -244,6 +246,7 @@ pub fn simulate_coated_bubble_emission(cfg: &ShellDriveConfig) -> BubbleEmission
         emission: Vec::with_capacity(n_out),
         max_compression: 1.0,
         max_mach: 0.0,
+        km_history: None,
         collapse_count: 0,
         converged: true,
     };

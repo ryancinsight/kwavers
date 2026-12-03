@@ -39,7 +39,9 @@ jobs:
     uses: ryancinsight/atlas/.github/workflows/semver-gate.yml@50802ef4c975bdb1e668b94a700d8310f0348e9c
     with:
       release-gate: true
-      package: kwavers-analysis,kwavers-boundary,kwavers-core,kwavers-diagnostics,kwavers-driver,kwavers-field,kwavers-gpu,kwavers-grid,kwavers-imaging,kwavers-math,kwavers-medium,kwavers-mesh,kwavers-phantom,kwavers-physics,kwavers-receiver,kwavers-signal,kwavers-simulation,kwavers-solver,kwavers-source,kwavers-therapy,kwavers-transducer,kwavers
+      package: >-
+        ${{ github.event_name == 'workflow_dispatch' && inputs.package ||
+        'kwavers-analysis,kwavers-boundary,kwavers-core,kwavers-diagnostics,kwavers-driver,kwavers-field,kwavers-gpu,kwavers-grid,kwavers-imaging,kwavers-math,kwavers-medium,kwavers-mesh,kwavers-phantom,kwavers-physics,kwavers-receiver,kwavers-signal,kwavers-simulation,kwavers-solver,kwavers-source,kwavers-therapy,kwavers-transducer,kwavers' }}
       rust-toolchain: "1.97.0"
     permissions:
       contents: read
@@ -72,5 +74,15 @@ jobs:
       id-token: write # OIDC trusted publishing; no stored registry token.
     with:
       rust-toolchain: "1.97.0"
-      # Explicit release tags select the packages for the 5.2.0 release.
-      cohort-json: '{}'
+      cohort-json: >-
+        {
+          "kwavers-grid": "5.1.0",
+          "kwavers-physics": "6.0.0",
+          "kwavers-solver": "6.0.0",
+          "kwavers-analysis": "7.0.0",
+          "kwavers-gpu": "8.0.0",
+          "kwavers-diagnostics": "7.0.0",
+          "kwavers-simulation": "6.0.0",
+          "kwavers-therapy": "6.0.0",
+          "kwavers": "6.0.0"
+        }

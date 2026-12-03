@@ -1,6 +1,6 @@
 [package]
 name = "kwavers-analysis"
-version = "6.0.0"
+version = "7.0.0"
 publish = true
 edition = "2021"
 authors = ["Ryan Clanton PhD <ryanclanton@outlook.com>"]
@@ -18,7 +18,7 @@ kwavers-receiver = { path = "../kwavers-receiver", version = "5.0.0" }
 kwavers-medium = { path = "../kwavers-medium", version = "6.0.0" }
 kwavers-field = { path = "../kwavers-field", version = "5.0.0" }
 kwavers-signal = { path = "../kwavers-signal", version = "5.0.0" }
-kwavers-solver = { path = "../kwavers-solver", version = "5.0.0" }
+kwavers-solver = { path = "../kwavers-solver", version = "6.0.0" }
 apollo = { workspace = true }
 eunomia = { workspace = true }
 leto = { workspace = true }

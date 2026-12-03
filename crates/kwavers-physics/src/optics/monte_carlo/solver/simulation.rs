@@ -1,6 +1,6 @@
 //! Parallel Monte Carlo launch and result assembly.
 
-use super::MonteCarloSolver;
+use super::{tally::Fields, MonteCarloSolver};
 use anyhow::Result;
 use moirai_parallel::{for_each_index_with, Adaptive};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -18,6 +18,9 @@ impl MonteCarloSolver {
     /// - Returns [`Err`] if an internal constraint is violated.
     ///
     pub fn simulate(&self, source: &PhotonSource, config: &SimulationConfig) -> Result<MCResult> {
+        let transport_grid = self.transport_grid();
+        let shape = transport_grid.shape;
+        let grid = transport_grid.prepare()?;
         let num_photons = config.num_photons;
         let lanes = std::thread::available_parallelism()
             .map(std::num::NonZeroUsize::get)
@@ -33,20 +36,28 @@ impl MonteCarloSolver {
             let start = chunk_idx * chunk_size;
             let end = (start + chunk_size).min(num_photons);
             let mut rng = rand::thread_rng();
+            let mut fields = Fields {
+                shape,
+                absorbed: &absorbed_energy,
+                fluence: &fluence,
+            };
 
             for _ in start..end {
                 let mut photon = source.launch_photon(&mut rng);
-                if let Some(sp) = self.optical_map.get_properties(0, 0, 0) {
+                if let Some(sp) = grid
+                    .locate(photon.position)
+                    .and_then(|[i, j, k]| self.optical_map.get_properties(i, j, k))
+                {
                     let n = sp.refractive_index();
                     if n > 1.0 + 1e-9 {
                         photon.weight *= 1.0 - fresnel_reflectance(1.0, n, 1.0);
                     }
                 }
                 self.trace_photon(
+                    &grid,
                     photon,
                     config,
-                    &absorbed_energy,
-                    &fluence,
+                    &mut fields,
                     &reflected_weight,
                     &mut rng,
                 );

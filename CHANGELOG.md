@@ -1,6 +1,22 @@
 # Changelog
 
-## 5.2.1 Physics (unreleased)
+## Physics 6.0.0 and downstream migration (unreleased)
+
+### Added
+
+- Grid 5.1.0 exposes the centered second-derivative coefficients used by the Westervelt Laplacian. Solver 6 requires this Grid version. Both ship in the same registry release.
+
+### Breaking
+
+- Move the facade, Physics, Solver, Simulation and Therapy to 6.0.0, Analysis and Diagnostics to 7.0.0, and GPU to 8.0.0. Update all direct requirements together. The unpublished Python binding uses the new graph.
+- Import oscillation-stability analysis from `bubble_dynamics::epstein_plesset_stability`. Use `bjerknes_forces::BjerknesInteractionType` for interaction classification and `bubbly_medium::wood_sound_speed` for the mixture sound speed. For bubble states use `BubbleState::new` to initialize the Keller–Miksis history. Emission and population record literals must supply the new history or regime field from the corresponding simulation.
+- The optical packet and Fresnel types now originate in Hyperion. The Kwavers solver and source entry points accept the existing SI inputs. Code that constructs the shared packet directly supplies Aequitas position, direction and weight. [Ownership and version decision](docs/adr/147-dimensioned-photon-transport.md).
+
+### Added
+
+- [minor] The public photon and scattering modules expose the shared Hyperion packet representation with Aequitas lengths and dimensionless packet weights. The acoustic grid and source adapters use SI quantities at the provider boundary.
+
+- [patch] Delegate optical photon transport to Hyperion. The Kwavers adapter retains sources, material lookup, parallel launches and field scoring. Oblique transparent paths follow the ray direction and internally reflected rays remain in the incident voxel.
 
 ### Fixed
 

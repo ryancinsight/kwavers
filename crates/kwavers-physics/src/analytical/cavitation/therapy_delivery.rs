@@ -8,6 +8,7 @@ use super::{
     histotripsy_kill_fraction, simulate_population_emission, PopulationEmissionInput,
     PopulationMedium, PopulationShell,
 };
+use crate::acoustics::bubble_dynamics::keller_miksis::KmRegime;
 use crate::analytical::transducer::electronic_steering_efficiency;
 use crate::analytical::wave::{shock_formation_distance, shock_heat_source_density};
 use rand::{RngCore, SeedableRng};
@@ -276,6 +277,8 @@ pub struct SimulatedPopulationMonitorInput {
 /// Simulated monitor trace with stable and broadband channels retained.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SimulatedPopulationMonitorTrace {
+    /// Worst KM regime across contributing pulses, inherited by cumulative dose.
+    pub km_regime: Option<KmRegime>,
     /// Time samples `s`.
     pub time_s: Vec<f64>,
     /// Stable + broadband cavitation signal per pulse.
@@ -571,6 +574,7 @@ pub fn simulated_population_monitor_trace(
     let mut signal = Vec::with_capacity(input.n_pulses);
     let mut power_percent = Vec::with_capacity(input.n_pulses);
     let mut stable = Vec::with_capacity(input.n_pulses);
+    let mut km_regime = None;
     let mut broadband = Vec::with_capacity(input.n_pulses);
 
     for _ in 0..input.n_pulses {
@@ -590,6 +594,10 @@ pub fn simulated_population_monitor_trace(
             medium: input.medium,
             shell: input.shell,
         })?;
+        if emission.n_active == 0 {
+            return None;
+        }
+        km_regime = km_regime.max(emission.km_regime);
         let stable_signal = emission.bands.subharmonic + emission.bands.ultraharmonic;
         let broadband_signal = emission.bands.broadband;
         stable.push(stable_signal);
@@ -612,6 +620,7 @@ pub fn simulated_population_monitor_trace(
         finalize_monitor_trace(&signal, input.n_pulses, dt_s, input.goal_fraction);
 
     Some(SimulatedPopulationMonitorTrace {
+        km_regime,
         time_s,
         cavitation_signal: signal,
         power_percent,

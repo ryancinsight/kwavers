@@ -9,6 +9,9 @@
 
 ![Theranostic feedback loop](docs/book/figures/theranostics_feedback_loop.svg)
 
+
+The optical Monte Carlo adapter consumes Hyperion’s photon transport. Kwavers owns acoustic excitation, bubble-driven emission, SDT orchestration and optoacoustic pressure generation. Standalone laser and LED studies can consume the same transport directly.
+
 ## 📋 Library Components
 
 ### Physics Models
