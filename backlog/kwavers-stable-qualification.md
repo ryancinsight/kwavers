@@ -1,3 +1,5 @@
+[Atlas v1 dependency backlog and release checklist](../docs/atlas-v1-handoffs.md)
+
 <a id="kwavers-stable-qualification"></a>
 ## KWAVERS-STABLE-QUALIFICATION — kwavers stable-release qualification [patch] — todo
 - priority: verification; milestone: M-solvers-core; basis: `2e2ef3028a88`.
