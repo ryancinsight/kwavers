@@ -2,8 +2,8 @@
 
 Published `kwavers-driver` 0.5.0 owns its board geometry. The development
 driver 0.5.1 uses `electra-board` and `electra-network` from the
-[Electra 0.9.5 candidate](https://github.com/ryancinsight/electra/pull/112)
-at revision `b94744a4ff77acd836524e4919f3257db7147db7`. The Driver registry
+[Electra 0.9.5 source release](https://github.com/ryancinsight/electra/pull/112)
+at revision `f65350eaee80b47eaca3cf08a4e654b95f41c4b0`. The Driver registry
 release requires the Electra 0.9.5 archives.
 
 The driver re-exports Electra's `Point` and `Nm` through
