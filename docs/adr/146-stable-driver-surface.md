@@ -6,7 +6,7 @@
 
 ## Context
 
-The published 5.0.0 facade, 5.1.0 Physics and Solver, 6.x layers and 7.x GPU crate have independent major versions. The published Driver is at 0.5.0. Its default feature is `io`; its optional `kwavers` feature selects the Transducer 6.x dependency. [ADR 138](138-release-scope-4-0.md) scopes an earlier simulation release. The [Driver architecture](../../crates/kwavers-driver/docs/ARCHITECTURE.md) and its crate checklist govern its implementation.
+The published 5.0.0 facade, 5.1.0 Physics and Solver, 6.x layers and 7.x GPU crate have independent major versions. The Driver manifest is at 0.5.1; its release review remains open. Its default feature is `io`; its optional `kwavers` feature selects the Transducer 6.x dependency. The current Electra board and network requirements resolve to 0.9.4 at Git revision `b17666d830a6e36337ff692e75d5f791e130ac29`. [ADR 138](138-release-scope-4-0.md) scopes an earlier simulation release. The [Driver architecture](../../crates/kwavers-driver/docs/ARCHITECTURE.md) and its crate checklist govern its implementation.
 
 ## Proposed decision
 
