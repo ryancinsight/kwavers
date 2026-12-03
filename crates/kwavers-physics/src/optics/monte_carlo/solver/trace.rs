@@ -8,7 +8,7 @@ use aequitas::systems::si::quantities::{Dimensionless, Length};
 
 use hyperion_photon_mc::{
     photon::Photon,
-    transport::{trace, Boundary, Cell, End, Estimator, Grid, Material, Medium},
+    transport::{Boundary, Cell, End, Estimator, Grid, Material, Medium, PreparedGrid},
 };
 use rand::Rng;
 use std::sync::atomic::AtomicU64;
@@ -52,19 +52,13 @@ impl MonteCarloSolver {
     }
     pub(super) fn trace_photon<R: Rng>(
         &self,
+        grid: &PreparedGrid,
         photon: Photon,
         config: &SimulationConfig,
-        absorbed: &[AtomicU64],
-        fluence: &[AtomicU64],
+        fields: &mut Fields<'_>,
         reflected: &AtomicU64,
         rng: &mut R,
     ) {
-        let grid = self.transport_grid();
-        let mut fields = Fields {
-            shape: grid.shape,
-            absorbed,
-            fluence,
-        };
         let mode = Estimator::Weighted {
             threshold: Dimensionless::from_base(config.russian_roulette_threshold),
             survival: Dimensionless::from_base(config.russian_roulette_survival),
@@ -77,18 +71,20 @@ impl MonteCarloSolver {
             axis: 2,
             positive: false,
             weight,
-        } = trace(
-            grid,
-            photon,
-            &medium,
-            &mut fields,
-            mode,
-            [
-                config.max_steps,
-                config.max_steps.saturating_mul(grid.shape.iter().sum()),
-            ],
-            rng,
-        ) {
+        } = grid
+            .try_trace(
+                photon,
+                &medium,
+                fields,
+                mode,
+                [
+                    config.max_steps,
+                    config.max_steps.saturating_mul(fields.shape.iter().sum()),
+                ],
+                rng,
+            )
+            .expect("valid optical transport")
+        {
             atomic_add(reflected, weight.into_base());
         }
     }

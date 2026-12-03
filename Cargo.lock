@@ -1781,8 +1781,8 @@ dependencies = [
 
 [[package]]
 name = "hyperion-photon-mc"
-version = "0.2.0"
-source = "git+https://github.com/ryancinsight/hyperion?rev=584de5084193ab0901ad5d943b4bb54b2e3be711#584de5084193ab0901ad5d943b4bb54b2e3be711"
+version = "0.4.0"
+source = "git+https://github.com/ryancinsight/hyperion?rev=eb8ee3cc58c7791168b7697b68618f3412d720f0#eb8ee3cc58c7791168b7697b68618f3412d720f0"
 dependencies = [
  "aequitas",
  "rand 0.8.8",
