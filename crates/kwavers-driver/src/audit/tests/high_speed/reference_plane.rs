@@ -288,7 +288,7 @@ fn detects_high_speed_track_without_adjacent_reference_plane() {
     let partial = audit(&b, &[], &[], &DesignRules::holohv());
     assert_eq!(
         partial.reference_plane_absence_violations, 1,
-        "adjacent reference coverage must cover the segment start, middle, and end"
+        "adjacent reference coverage must contain the entire track centerline"
     );
 
     b.zones[0].polygon = vec![
@@ -302,6 +302,66 @@ fn detects_high_speed_track_without_adjacent_reference_plane() {
         covered.reference_plane_absence_violations, 0,
         "a full adjacent ground zone supplies the high-speed reference plane"
     );
+}
+
+#[test]
+fn concave_gap_breaks_ground_reference_even_when_all_three_samples_are_inside() {
+    let spec = GridSpec::cover(Nm::from_mm(20.0), Nm::from_mm(20.0), Nm::from_mm(0.5), 4).unwrap();
+    let mut b = Board::new(spec);
+    let signal = b.add_net("TX_NOTCH", NetClassKind::Signal);
+    let ground = b.add_net("GND", NetClassKind::Ground);
+    let power = b.add_net("VDD", NetClassKind::Power);
+    let point = |x, y| Point::new(Nm::from_mm(x), Nm::from_mm(y));
+    b.tracks.push(Track {
+        start: point(2.0, 4.0),
+        end: point(18.0, 4.0),
+        width: Nm::from_mm(0.15),
+        layer: LayerId(1),
+        net: signal,
+    });
+    b.zones.push(Zone {
+        net: ground,
+        layer: LayerId(0),
+        polygon: vec![
+            point(0.0, 0.0),
+            point(4.0, 0.0),
+            point(4.0, 6.0),
+            point(6.0, 6.0),
+            point(6.0, 0.0),
+            point(20.0, 0.0),
+            point(20.0, 10.0),
+            point(0.0, 10.0),
+        ],
+        fill: ZoneFill::ThermalRelief,
+    });
+    let rules = DesignRules::holohv();
+    let missing = audit(&b, &[], &[], &rules);
+    assert_eq!(missing.reference_plane_absence_violations, 1);
+
+    let full = vec![
+        point(0.0, 0.0),
+        point(20.0, 0.0),
+        point(20.0, 10.0),
+        point(0.0, 10.0),
+    ];
+    b.zones.push(Zone {
+        net: power,
+        layer: LayerId(2),
+        polygon: full.clone(),
+        fill: ZoneFill::ThermalRelief,
+    });
+    let power_referenced = audit(&b, &[], &[], &rules);
+    assert_eq!(power_referenced.reference_plane_absence_violations, 0);
+    assert_eq!(power_referenced.power_reference_stitching_cap_violations, 1);
+
+    b.zones[1].net = ground;
+    let one_sided = audit(&b, &[], &[], &rules);
+    assert_eq!(one_sided.inner_layer_dual_ground_reference_violations, 1);
+    assert_eq!(one_sided.power_reference_stitching_cap_violations, 0);
+
+    b.zones[0].polygon = full;
+    let dual = audit(&b, &[], &[], &rules);
+    assert_eq!(dual.inner_layer_dual_ground_reference_violations, 0);
 }
 
 #[test]

@@ -34,6 +34,7 @@ pub mod detect_power;
 pub mod detect_track;
 pub mod fault_report;
 pub mod net_util;
+mod reference;
 pub mod shorts;
 
 /// Integration tests — `#[cfg(test)]` so the test surface stays out of the

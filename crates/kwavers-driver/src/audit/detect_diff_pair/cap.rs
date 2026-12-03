@@ -1,7 +1,5 @@
-use crate::audit::net_util::{
-    diff_pair_coupling_caps, diff_pair_members, power_reference_zone_for_track, reference_zones,
-    track_midpoint,
-};
+use crate::audit::net_util::{diff_pair_coupling_caps, diff_pair_members, track_midpoint};
+use crate::audit::reference::{power_reference_zone_for_track, reference_zones};
 use crate::board::{Board, NetClassKind};
 use crate::geom::Point;
 use crate::place::{Component, FootprintDef};

@@ -1,8 +1,10 @@
 # Electra network and board migration
 
 Published `kwavers-driver` 0.5.0 owns its board geometry. The development
-driver 0.5.1 uses `electra-board` and `electra-network` from Electra 0.9.4
-at revision `b17666d830a6e36337ff692e75d5f791e130ac29`.
+driver 0.5.1 uses `electra-board` and `electra-network` from the
+[Electra 0.9.5 source release](https://github.com/ryancinsight/electra/pull/112)
+at revision `f65350eaee80b47eaca3cf08a4e654b95f41c4b0`. The Driver registry
+release requires the Electra 0.9.5 archives.
 
 The driver re-exports Electra's `Point` and `Nm` through
 `kwavers_driver::geom`, and `Net`, `Pad`, `Track`, and `Via` through
@@ -10,6 +12,11 @@ The driver re-exports Electra's `Point` and `Nm` through
 `electra_board::board::Board` with the driver's `GridSpec`.
 The driver adds conductance stamps locally and delegates the ordered
 relaxation sweep to Electra's network crate.
+
+Adjacent reference-plane audits use Electra's strict segment containment.
+One drawn zone must contain the full track centerline, and contact with
+the outline counts as a coverage gap. The predicate models drawn polygon
+coverage. Filled copper and trace-width clearance require separate checks.
 
 ## Upgrade from published 0.5.0
 
