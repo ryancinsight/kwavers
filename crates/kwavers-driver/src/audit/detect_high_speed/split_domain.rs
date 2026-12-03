@@ -1,9 +1,8 @@
 //! Split-domain reference crossing, mixed-domain shared reference, and
 //! virtual split-line crossing violation detectors.
 
-use crate::audit::net_util::{
-    adjacent_ground_reference_zone_indices, reference_zones, track_midpoint,
-};
+use crate::audit::net_util::track_midpoint;
+use crate::audit::reference::{adjacent_ground_reference_zone_indices, reference_zones};
 use crate::board::{split_domain_from_name, Board, NetClassKind, SplitDomain};
 use crate::geom::{dist_seg_seg, point_in_polygon, Nm, Point};
 use crate::rules::DesignRules;
@@ -45,6 +44,7 @@ pub(crate) fn detect_mixed_domain_shared_reference_violations(
     board: &Board,
     rules: &DesignRules,
 ) -> (usize, Vec<Point>) {
+    let zones = reference_zones(board);
     let mut domain_tracks = Vec::new();
     for track in &board.tracks {
         if board.class_of(track.net) != NetClassKind::Signal {
@@ -54,7 +54,7 @@ pub(crate) fn detect_mixed_domain_shared_reference_violations(
         let Some(domain) = split_domain_from_name(signal_name) else {
             continue;
         };
-        let references = adjacent_ground_reference_zone_indices(board, track);
+        let references = adjacent_ground_reference_zone_indices(board, &zones, track);
         if !references.is_empty() {
             domain_tracks.push((track, domain, references));
         }

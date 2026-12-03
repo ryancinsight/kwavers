@@ -4,9 +4,12 @@
 use std::collections::BTreeMap;
 
 use crate::audit::antenna::polygon_vertex_mean;
-use crate::audit::net_util::{is_high_speed_net, reference_zones, track_midpoint};
+use crate::audit::net_util::{is_high_speed_net, track_midpoint};
+use crate::audit::reference::{
+    adjacent_reference_covers, power_reference_zone_for_track, reference_zones,
+};
 use crate::board::{Board, LayerId, NetClassKind, NetId, ZoneFill};
-use crate::geom::{distance_to_polygon_boundary, point_in_polygon, Nm, Point};
+use crate::geom::{distance_to_polygon_boundary, point_in_polygon, Point};
 use crate::place::Component;
 use crate::rules::DesignRules;
 
@@ -22,10 +25,7 @@ pub(crate) fn detect_reference_plane_margin_violations(
         if !is_high_speed_net(board, t.net) {
             continue;
         }
-        let mid = Point::new(
-            Nm((t.start.x.0 + t.end.x.0) / 2),
-            Nm((t.start.y.0 + t.end.y.0) / 2),
-        );
+        let mid = track_midpoint(t);
         let required = rules.high_speed_reference_plane_margin_widths * t.width.0 as f64;
         let mut margin = None;
         for zone in zones.iter().filter(|z| z.layer == t.layer) {
@@ -51,18 +51,12 @@ pub(crate) fn detect_reference_plane_absence_violations(board: &Board) -> (usize
         if !is_high_speed_net(board, track.net) {
             continue;
         }
-        let mid = Point::new(
-            Nm((track.start.x.0 + track.end.x.0) / 2),
-            Nm((track.start.y.0 + track.end.y.0) / 2),
-        );
-        let samples = [track.start, mid, track.end];
-        let has_adjacent_reference = zones.iter().any(|zone| {
-            let dz = zone.layer.0.abs_diff(track.layer.0);
-            dz == 1 && samples.iter().all(|&p| point_in_polygon(p, &zone.polygon))
-        });
+        let has_adjacent_reference = zones
+            .iter()
+            .any(|zone| adjacent_reference_covers(zone, track));
         if !has_adjacent_reference {
             count += 1;
-            pts.push(mid);
+            pts.push(track_midpoint(track));
         }
     }
 
@@ -84,20 +78,18 @@ pub(crate) fn detect_inner_layer_dual_ground_reference_violations(
         if layer == 0 || layer + 1 >= board.spec.nlayers {
             continue;
         }
-        let mid = track_midpoint(track);
-        let samples = [track.start, mid, track.end];
         let has_ground_on = |adjacent: LayerId| {
             zones.iter().any(|zone| {
                 zone.layer == adjacent
                     && board.class_of(zone.net) == NetClassKind::Ground
-                    && samples.iter().all(|&p| point_in_polygon(p, &zone.polygon))
+                    && adjacent_reference_covers(zone, track)
             })
         };
         let lower = LayerId(track.layer.0 - 1);
         let upper = LayerId(track.layer.0 + 1);
         if !has_ground_on(lower) || !has_ground_on(upper) {
             count += 1;
-            pts.push(mid);
+            pts.push(track_midpoint(track));
         }
     }
 
@@ -118,25 +110,7 @@ pub(crate) fn detect_power_reference_stitching_cap_violations(
         if !is_high_speed_net(board, track.net) {
             continue;
         }
-        let mid = Point::new(
-            Nm((track.start.x.0 + track.end.x.0) / 2),
-            Nm((track.start.y.0 + track.end.y.0) / 2),
-        );
-        let samples = [track.start, mid, track.end];
-        let has_ground_reference = zones.iter().any(|zone| {
-            board.class_of(zone.net) == NetClassKind::Ground
-                && zone.layer.0.abs_diff(track.layer.0) == 1
-                && samples.iter().all(|&p| point_in_polygon(p, &zone.polygon))
-        });
-        if has_ground_reference {
-            continue;
-        }
-        let power_reference = zones.iter().find(|zone| {
-            board.class_of(zone.net) == NetClassKind::Power
-                && zone.layer.0.abs_diff(track.layer.0) == 1
-                && samples.iter().all(|&p| point_in_polygon(p, &zone.polygon))
-        });
-        let Some(power_zone) = power_reference else {
+        let Some(power_zone) = power_reference_zone_for_track(board, &zones, track) else {
             continue;
         };
         let has_stitching_at = |point: Point| {
@@ -152,7 +126,7 @@ pub(crate) fn detect_power_reference_stitching_cap_violations(
         };
         if !has_stitching_at(track.start) || !has_stitching_at(track.end) {
             count += 1;
-            pts.push(mid);
+            pts.push(track_midpoint(track));
         }
     }
 

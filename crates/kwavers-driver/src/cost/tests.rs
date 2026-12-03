@@ -314,7 +314,7 @@ fn high_speed_signal_cost_prefers_ground_reference_over_power_reference() {
 
 #[test]
 fn high_speed_signal_cost_prefers_reference_plane_margin() {
-    let spec = GridSpec::cover(Nm::from_mm(8.0), Nm::from_mm(6.0), Nm::from_mm(0.5), 4).unwrap();
+    let spec = GridSpec::cover(Nm::from_mm(8.0), Nm::from_mm(6.0), Nm::from_mm(0.1), 4).unwrap();
     let mut board = Board::new(spec);
     let gnd = board.add_net("GND", NetClassKind::Ground);
     board.zones.push(Zone {
@@ -352,6 +352,11 @@ fn high_speed_signal_cost_prefers_reference_plane_margin() {
         LayerId(0),
         NetClassKind::Signal,
     );
+    let boundary = cost.node_base(
+        Point::new(Nm::from_mm(1.0), Nm::from_mm(2.0)),
+        LayerId(0),
+        NetClassKind::Signal,
+    );
 
     assert!(
         weak_margin > strong_margin,
@@ -361,6 +366,7 @@ fn high_speed_signal_cost_prefers_reference_plane_margin() {
         unreferenced > weak_margin,
         "no adjacent reference plane remains worse than a referenced node with weak margin"
     );
+    assert_eq!(boundary, unreferenced, "the exact polygon edge is outside");
 }
 
 #[test]

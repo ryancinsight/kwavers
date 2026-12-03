@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- [patch] Require continuous centerline coverage for adjacent reference-plane audits. A concave gap can fall between sampled points and still interrupt the reference.
 - [patch] Compute fallback pulse-average intensity from peak sinusoidal pressure in the experiment and validator. Previously both reported twice the within-pulse mean.
 - [patch] Preserve readable v1 text when saving a manifest without a stimulation block.
 

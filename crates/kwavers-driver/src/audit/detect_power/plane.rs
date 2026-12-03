@@ -1,6 +1,6 @@
 //! Power plane, split-plane crossing, charge-recycling, and pulse-skip violation detectors.
 
-use crate::audit::net_util::reference_zones;
+use crate::audit::reference::reference_zones;
 use crate::board::{Board, NetClassKind, NetId};
 use crate::geom::point_in_polygon;
 use crate::geom::{Nm, Point};

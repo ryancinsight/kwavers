@@ -4,8 +4,8 @@
 
 use std::collections::HashMap;
 
-use crate::board::{Board, NetClassKind, NetId, Track};
-use crate::geom::{point_in_polygon, Point};
+use crate::board::{Board, NetClassKind, NetId};
+use crate::geom::Point;
 
 pub(crate) use electra_board::route::{diff_pair_layer_segment_lengths, track_midpoint};
 
@@ -143,57 +143,4 @@ pub(crate) fn diff_pair_member_to_pair(pairs: &[(NetId, NetId)]) -> HashMap<NetI
         out.insert(n, idx);
     }
     out
-}
-
-/// Reference-plane zones (Ground or Power class) used by high-speed and diff-pair detectors.
-pub(crate) fn reference_zones(board: &Board) -> Vec<&crate::board::Zone> {
-    board
-        .zones
-        .iter()
-        .filter(|z| {
-            let class = board.class_of(z.net);
-            matches!(class, NetClassKind::Ground | NetClassKind::Power)
-        })
-        .collect()
-}
-
-/// Returns the power-reference zone adjacent to `track` if no ground reference exists adjacent,
-/// or `None` if the track has a ground reference or no reference at all.
-pub(crate) fn power_reference_zone_for_track<'a>(
-    board: &Board,
-    zones: &'a [&'a crate::board::Zone],
-    track: &Track,
-) -> Option<&'a crate::board::Zone> {
-    let mid = track_midpoint(track);
-    let samples = [track.start, mid, track.end];
-    let has_ground_reference = zones.iter().any(|zone| {
-        board.class_of(zone.net) == NetClassKind::Ground
-            && zone.layer.0.abs_diff(track.layer.0) == 1
-            && samples.iter().all(|&p| point_in_polygon(p, &zone.polygon))
-    });
-    if has_ground_reference {
-        return None;
-    }
-    zones.iter().copied().find(|zone| {
-        board.class_of(zone.net) == NetClassKind::Power
-            && zone.layer.0.abs_diff(track.layer.0) == 1
-            && samples.iter().all(|&p| point_in_polygon(p, &zone.polygon))
-    })
-}
-
-/// Indices (into the `reference_zones(board)` slice) of ground reference zones adjacent to `track`.
-pub(crate) fn adjacent_ground_reference_zone_indices(board: &Board, track: &Track) -> Vec<usize> {
-    let zones = reference_zones(board);
-    let mid = track_midpoint(track);
-    let samples = [track.start, mid, track.end];
-    zones
-        .iter()
-        .enumerate()
-        .filter_map(|(idx, zone)| {
-            (board.class_of(zone.net) == NetClassKind::Ground
-                && zone.layer.0.abs_diff(track.layer.0) == 1
-                && samples.iter().all(|&p| point_in_polygon(p, &zone.polygon)))
-            .then_some(idx)
-        })
-        .collect()
 }
