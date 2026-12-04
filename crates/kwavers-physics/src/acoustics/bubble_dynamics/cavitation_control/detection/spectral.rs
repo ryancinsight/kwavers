@@ -95,77 +95,44 @@ impl SpectralDetector {
         psd
     }
 
-    /// Detect subharmonics
-    fn bin_for_freq(&self, freq_hz: f64) -> usize {
-        let freq_resolution = self.sample_rate / SPECTRAL_WINDOW_SIZE as f64;
-        (freq_hz / freq_resolution).round().max(0.0) as usize
-    }
-    fn lobe_max(psd: &Array1<f64>, bin: usize) -> f64 {
-        if bin >= psd.size() {
-            return 0.0;
-        }
-        let start = bin.saturating_sub(2);
-        let end = (bin + 2).min(psd.size() - 1);
-        let mut peak = 0.0;
-        let mut i = start;
-        while i <= end {
-            let v = psd[[i]];
-            if v > peak {
-                peak = v;
-            }
-            i += 1;
-        }
-        peak
-    }
-    fn detect_subharmonics(&self, psd: &Array1<f64>) -> f64 {
-        let freq_resolution = self.sample_rate / SPECTRAL_WINDOW_SIZE as f64;
-        let fundamental_bin = self.bin_for_freq(self.fundamental_freq);
-
-        if fundamental_bin >= psd.size() {
+    /// Integrate the Hann main lobe on its fractional FFT-bin center.
+    fn line_power(psd: &Array1<f64>, fundamental_bin: f64, multiple: f64) -> f64 {
+        let center = multiple * fundamental_bin;
+        let end_of_spectrum = psd.size() as f64;
+        if !(1.0..end_of_spectrum).contains(&center) {
             return 0.0;
         }
 
-        // Get power around fundamental (with tolerance for frequency shift)
-        let fundamental_power = if fundamental_bin > 0 && fundamental_bin < psd.size() - 1 {
-            let start = fundamental_bin.saturating_sub(1);
-            let end = (fundamental_bin + 1).min(psd.size() - 1);
-            (start..=end)
-                .map(|i| psd[[i]])
-                .fold(0.0_f64, |a, b| a.max(b))
+        // Half-harmonic lines are spaced f0/2 apart. Keep their bands disjoint
+        // when that spacing is narrower than the four-bin Hann main lobe.
+        let radius = (0.25 * fundamental_bin).min(2.0);
+        let first = (center - radius).ceil().max(1.0) as usize;
+        let end = (center + radius).ceil().min(end_of_spectrum) as usize;
+        (first..end).map(|bin| psd[[bin]]).sum()
+    }
+
+    fn line_metrics(&self, psd: &Array1<f64>) -> (f64, f64, f64) {
+        let bin_width = self.sample_rate / SPECTRAL_WINDOW_SIZE as f64;
+        let fundamental_bin = self.fundamental_freq / bin_width;
+        if !(1.0..psd.size() as f64).contains(&fundamental_bin) {
+            return (0.0, 0.0, 0.0);
+        }
+
+        let power = |multiple| Self::line_power(psd, fundamental_bin, multiple);
+        let fundamental = power(1.0).max(MIN_SPECTRAL_POWER);
+        let subharmonic = power(0.5);
+        let subharmonic_level = if subharmonic > MIN_SPECTRAL_POWER {
+            (subharmonic / fundamental).min(1.0)
         } else {
-            psd[fundamental_bin]
+            0.0
         };
-
-        // Check f0/2 with Hann main-lobe tolerance.
-        let subharmonic_bin = self.bin_for_freq(0.5 * self.fundamental_freq);
-        if subharmonic_bin < psd.size() {
-            let subharmonic_power = Self::lobe_max(psd, subharmonic_bin);
-
-            if subharmonic_power > MIN_SPECTRAL_POWER {
-                return (subharmonic_power / fundamental_power.max(MIN_SPECTRAL_POWER)).min(1.0);
-            }
-        }
-
-        0.0
-    }
-
-    /// Detect ultraharmonics (n*f0/2 where n is odd)
-    fn detect_ultraharmonics(&self, psd: &Array1<f64>) -> f64 {
-        let freq_resolution = self.sample_rate / SPECTRAL_WINDOW_SIZE as f64;
-        let fundamental_bin = self.bin_for_freq(self.fundamental_freq);
-
-        if fundamental_bin >= psd.size() {
-            return 0.0;
-        }
-
-        let fundamental_power = Self::lobe_max(psd, fundamental_bin);
-        let mut ultraharmonic_sum = 0.0;
-        for n in &[3, 5, 7] {
-            let freq = (*n as f64) * self.fundamental_freq / 2.0;
-            ultraharmonic_sum += Self::lobe_max(psd, self.bin_for_freq(freq));
-        }
-
-        ultraharmonic_sum / fundamental_power.max(MIN_SPECTRAL_POWER)
+        let ultraharmonics: f64 = [1.5, 2.5, 3.5].into_iter().map(power).sum();
+        let harmonics: f64 = [2.0, 3.0, 4.0, 5.0].into_iter().map(power).sum();
+        (
+            subharmonic_level,
+            ultraharmonics / fundamental,
+            harmonics / fundamental,
+        )
     }
 
     /// Detect broadband noise increase
@@ -194,25 +161,6 @@ impl SpectralDetector {
         }
     }
 
-    /// Detect harmonic distortion
-    fn detect_harmonics(&self, psd: &Array1<f64>) -> f64 {
-        let freq_resolution = self.sample_rate / SPECTRAL_WINDOW_SIZE as f64;
-        let fundamental_bin = self.bin_for_freq(self.fundamental_freq);
-
-        if fundamental_bin >= psd.size() {
-            return 0.0;
-        }
-
-        let fundamental_power = Self::lobe_max(psd, fundamental_bin);
-        let mut harmonic_sum = 0.0;
-        for n in 2..=5 {
-            let freq = (n as f64) * self.fundamental_freq;
-            harmonic_sum += Self::lobe_max(psd, self.bin_for_freq(freq));
-        }
-
-        harmonic_sum / fundamental_power.max(MIN_SPECTRAL_POWER)
-    }
-
     /// Classify cavitation state based on spectral features
     fn classify_state(metrics: &CavitationMetrics) -> CavitationDetectionState {
         if metrics.confidence < 0.1 {
@@ -238,10 +186,8 @@ impl CavitationDetector for SpectralDetector {
         let psd = self.compute_psd(signal);
 
         // Detect various spectral features
-        let subharmonic_level = self.detect_subharmonics(&psd);
-        let ultraharmonic_level = self.detect_ultraharmonics(&psd);
+        let (subharmonic_level, ultraharmonic_level, harmonic_distortion) = self.line_metrics(&psd);
         let broadband_level = self.detect_broadband(&psd);
-        let harmonic_distortion = self.detect_harmonics(&psd);
 
         // Calculate confidence based on signal quality
         let total_power: f64 = sum_all(&psd).unwrap_or(0.0);
@@ -294,5 +240,66 @@ impl CavitationDetector for SpectralDetector {
         self.sample_rate = params.sample_rate;
         // Recreate window if size changes
         self.window = Self::create_hann_window(SPECTRAL_WINDOW_SIZE);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hann_line_power_is_stable_across_fractional_bin_offsets() {
+        let sample_rate = 10e6;
+        let bin_width = sample_rate / SPECTRAL_WINDOW_SIZE as f64;
+        let lines = [
+            (0.5, 0.5),
+            (1.0, 1.0),
+            (1.5, 0.4),
+            (2.0, 0.6),
+            (2.5, 0.3),
+            (3.0, 0.4),
+            (3.5, 0.2),
+            (4.0, 0.5),
+        ];
+        for fundamental_bin in [96.0, 101.125, 102.4] {
+            let fundamental = fundamental_bin * bin_width;
+            let signal = Array1::from_shape_fn([SPECTRAL_WINDOW_SIZE], |[i]| {
+                lines
+                    .iter()
+                    .map(|(multiple, amplitude)| {
+                        let phase = TWO_PI * multiple * fundamental * i as f64 / sample_rate;
+                        amplitude * phase.cos()
+                    })
+                    .sum()
+            });
+            let metrics = SpectralDetector::new(fundamental, sample_rate).detect(&signal.view());
+            for (actual, expected) in [
+                (metrics.harmonic_distortion, 0.77),
+                (metrics.ultraharmonic_level, 0.29),
+                (metrics.subharmonic_level, 0.25),
+            ] {
+                assert!(
+                    (actual - expected).abs() < 0.002,
+                    "fundamental bin {fundamental_bin}: expected {expected}, got {actual}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn fifth_harmonic_is_measured_below_nyquist_only() {
+        let sample_rate = 10e6;
+        let bin_width = sample_rate / SPECTRAL_WINDOW_SIZE as f64;
+        for (fundamental_bin, expected) in [(96.25, 0.25), (102.4, 0.0)] {
+            let fundamental = fundamental_bin * bin_width;
+            let signal = Array1::from_shape_fn([SPECTRAL_WINDOW_SIZE], |[i]| {
+                let phase = TWO_PI * fundamental * i as f64 / sample_rate;
+                phase.cos() + 0.5 * (5.0 * phase).cos()
+            });
+            let actual = SpectralDetector::new(fundamental, sample_rate)
+                .detect(&signal.view())
+                .harmonic_distortion;
+            assert!((actual - expected).abs() < 0.002, "{actual} != {expected}");
+        }
     }
 }
