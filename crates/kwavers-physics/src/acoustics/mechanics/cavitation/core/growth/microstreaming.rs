@@ -86,10 +86,10 @@
 use super::{rectified_diffusion_terms, RectifiedDiffusionTerms};
 use kwavers_core::error::{KwaversError, KwaversResult, PhysicsError};
 
-/// Decay time [s] of the Eller–Flynn transient term under Church's
+/// Decay time \[s\] of the Eller–Flynn transient term under Church's
 /// (1988) reinterpretation.
 ///
-/// `elapsed_time` is the duration of sonification [s].
+/// `elapsed_time` is the duration of sonification \[s\].
 /// `streaming_velocity` is the microstreaming velocity at the bubble
 /// wall [m/s]: `None` (or a non-positive value) means no streaming,
 /// and the decay time is the elapsed time itself. With streaming,
@@ -115,9 +115,9 @@ pub fn church_decay_time(
     }
 }
 
-/// Eller–Flynn decay factor `1 + R₀/√(π D t_d)` [dimensionless].
+/// Eller–Flynn decay factor `1 + R₀/√(π D t_d)` \[dimensionless\].
 ///
-/// `t_d` is a decay time [s] as returned by [`church_decay_time`].
+/// `t_d` is a decay time \[s\] as returned by [`church_decay_time`].
 /// Returns 1 (the steady limit) for degenerate inputs
 /// (non-positive radius, diffusivity, or decay time).
 #[must_use]
@@ -136,7 +136,7 @@ pub fn eller_flynn_decay_factor(
 /// decay factor applied (see the module docs).
 ///
 /// The arguments of [`super::rectified_diffusion_terms`] are
-/// supplemented by `elapsed_time` (duration of sonification [s]) and
+/// supplemented by `elapsed_time` (duration of sonification \[s\]) and
 /// `streaming_velocity` (microstreaming velocity at the wall [m/s];
 /// `None` = no streaming). `acoustic_pressure` is the pressure
 /// **amplitude** `P_ac`, as in the parent law — not an instantaneous
