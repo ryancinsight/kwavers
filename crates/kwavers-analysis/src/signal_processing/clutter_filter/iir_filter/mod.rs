@@ -173,17 +173,26 @@ impl IirFilter {
         // H(z) = (1 - z^-1) / (1 - α·z^-1)
         // where α = exp(-2π·fc)
 
-        let alpha = (-TWO_PI * cutoff).exp();
+        // Per-stage cutoff so the cascaded -3 dB point stays at `cutoff`:
+        // stage_fc = cutoff * sqrt(2^(1/order) - 1).
+        let stage_cutoff = if order > 1 {
+            cutoff * (2.0f64.powf(1.0 / order as f64) - 1.0).sqrt()
+        } else {
+            cutoff
+        };
+        let alpha = (-TWO_PI * stage_cutoff).exp();
+        // Unity passband gain per section: (1+alpha)/2.
+        let gain = 0.5 * (1.0 + alpha);
 
-        let mut b = vec![1.0, -1.0]; // Numerator: [1, -1]
-        let mut a = vec![1.0, -alpha]; // Denominator: [1, -α]
+        let mut b = vec![gain, -gain];
+        let mut a = vec![1.0, -alpha];
 
         // For higher orders, cascade multiple first-order sections
         if order > 1 {
             // Simplified: just scale cutoff for each stage
             // Production version would use proper Butterworth/Chebyshev design
             for _ in 1..order {
-                b = Self::convolve(&b, &[1.0, -1.0]);
+                b = Self::convolve(&b, &[gain, -gain]);
                 a = Self::convolve(&a, &[1.0, -alpha]);
             }
         }
