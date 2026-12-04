@@ -2,9 +2,12 @@
 //!
 //! The explicit step, the backward-Euler step, and the steady solve all call
 //! [`HeterogeneousPennes`](kwavers_physics::thermal::diffusion::HeterogeneousPennes).
-//! Conductivity, volumetric heat capacity, and perfusion are sampled from the
-//! medium (and from the optional perfusion field) on every call, so a
-//! temperature-dependent medium stays current.
+//! Every call writes the current grid into the operator before stepping.
+//! Shape, spacing, and arterial temperature are not a shape-only cache: face
+//! weights are `k_f / h²`, so a same-shaped grid with a new spacing is a
+//! different operator. Conductivity, volumetric heat capacity, and perfusion
+//! are resampled from the medium and the optional perfusion field on that
+//! same call.
 //!
 //! # Linear systems
 //!
@@ -28,13 +31,43 @@
 //! Callers that already divided a volumetric source by one scalar `ρ c_p`
 //! remain exact on a uniform medium.
 //!
+//! # Spatial order
+//!
+//! Bioheat accepts `spatial_order == 2` only. The flux stencil is the
+//! second-order harmonic interface law. A fourth-order request is rejected
+//! before any temperature update. It is not run as a silent downgrade, and
+//! this operator does not claim fourth-order convergence across a
+//! conductivity jump. `spatial_order` 4 remains the non-bioheat Laplacian.
+//!
+//! # Explicit timestep
+//!
+//! [`super::ThermalDiffusionSolver::explicit_stable_dt`] is the monotonicity
+//! bound `Δt ≤ min_i C_i / (Σ k_f/h² + W_i)` for the geometry and coefficients
+//! of the call. [`super::ThermalDiffusionSolver::update`] rejects a larger
+//! explicit step before changing the temperature. The bound is sufficient for
+//! a discrete maximum principle. It is not the spectral stability limit.
+//! Backward Euler is not limited by it.
+//!
 //! # Perfusion
 //!
-//! With no perfusion field, every voxel gets
-//! `W = perfusion_rate · ρ_b · c_b` [W/(m³·K)], i.e. `w_b · c_b` with mass
-//! perfusion `w_b = perfusion_rate · ρ_b`. CSF and water must be marked with
-//! `W = 0` on the field from [`super::ThermalDiffusionSolver::set_perfusion_coefficient`].
-//! No blood or CSF advection is modelled.
+//! `W` [W/(m³·K)] = `w_b · c_b` is prescribed tissue perfusion, not a
+//! predicted velocity. Public entry points:
+//!
+//! - [`HeterogeneousPennes::new`](kwavers_physics::thermal::diffusion::HeterogeneousPennes::new)
+//!   and [`assign_coefficients`](kwavers_physics::thermal::diffusion::HeterogeneousPennes::assign_coefficients)
+//!   take the field directly.
+//! - [`super::ThermalDiffusionSolver::set_perfusion_coefficient`] replaces the
+//!   scalar on the solver. [`super::ThermalDiffusionSolver::clear_perfusion_coefficient`]
+//!   restores the broadcast.
+//! - With no field, `perfusion_rate · ρ_b · c_b` is written onto every voxel,
+//!   including CSF and water. The medium trait has no perfusion channel.
+//! - Python `ThermalSimulation` exposes only that scalar. It does not set a
+//!   per-voxel field.
+//!
+//! `W (T − T_a)` is perfusion heat exchange. Resolved blood or CSF flow, and
+//! the fluid-side heat transport that would go with it, belong in a separate
+//! CFD coupling. This module does not carry a velocity and does not add a
+//! second heat-exchange term.
 
 use aequitas::systems::si::quantities::Time;
 use athena_core::ConvergencePolicy;
@@ -80,7 +113,14 @@ impl ThermalDiffusionSolver {
         self.perfusion_coefficient = None;
     }
 
-    /// Explicit-Euler positivity bound for the current medium, in seconds.
+    /// Sufficient explicit monotonicity bound for this medium and grid, in seconds.
+    ///
+    /// `Δt ≤ min_i (ρ c_p)_i / (Σ_faces k_f / h² + W_i)`, using the spacing and
+    /// coefficients of this call. A forward-Euler step at or below the bound
+    /// has non-negative weights, which is a discrete maximum principle. A
+    /// larger step can still be bounded in a norm, so this is not the spectral
+    /// stability limit. [`Self::update`] rejects an explicit step above it.
+    /// [`Self::step_implicit`] does not use this bound.
     ///
     /// # Errors
     ///
@@ -151,6 +191,16 @@ impl ThermalDiffusionSolver {
             return Err(invalid_dt(dt_s));
         }
         self.prepare_bioheat(medium, grid, external_source)?;
+        let bound = self.operator()?.stable_dt();
+        if dt_s > bound {
+            return Err(KwaversError::Validation(ValidationError::InvalidValue {
+                parameter: "dt".to_owned(),
+                value: dt_s,
+                reason: format!(
+                    "explicit step exceeds the monotonicity bound {bound}; the bound is sufficient for a discrete maximum principle and is not the spectral stability limit"
+                ),
+            }));
+        }
         let ThermalDiffusionSolver {
             bioheat,
             bioheat_scratch,
@@ -179,6 +229,7 @@ impl ThermalDiffusionSolver {
         grid: &Grid,
         external_source: Option<ArrayView3<'_, f64>>,
     ) -> KwaversResult<()> {
+        self.require_second_order_bioheat()?;
         self.check_source_shape(external_source)?;
         let shape = [grid.nx, grid.ny, grid.nz];
         if self.temperature.shape() != shape {
@@ -214,6 +265,16 @@ impl ThermalDiffusionSolver {
                     .map_err(coefficient_error)?,
             );
         }
+        let geometry = {
+            let Some(operator) = self.bioheat.as_mut() else {
+                return Err(missing_operator());
+            };
+            operator.set_geometry(arterial, spacing)
+        };
+        if let Err(error) = geometry {
+            self.bioheat = None;
+            return Err(coefficient_error(error));
+        }
         let perfusion = self.perfusion_coefficient.as_ref();
         let Some(operator) = self.bioheat.as_mut() else {
             return Err(missing_operator());
@@ -231,6 +292,17 @@ impl ThermalDiffusionSolver {
             return Err(coefficient_error(error));
         }
         Ok(())
+    }
+
+    fn require_second_order_bioheat(&self) -> KwaversResult<()> {
+        if self.config.spatial_order == 2 {
+            return Ok(());
+        }
+        Err(KwaversError::Validation(ValidationError::InvalidValue {
+            parameter: "spatial_order".to_owned(),
+            value: self.config.spatial_order as f64,
+            reason: "bioheat accepts only the second-order conservative flux stencil; a fourth-order request is rejected rather than downgraded, because that stencil is what keeps the harmonic interface law and global heat balance".to_owned(),
+        }))
     }
 
     fn uniform_perfusion_coefficient(&self) -> f64 {

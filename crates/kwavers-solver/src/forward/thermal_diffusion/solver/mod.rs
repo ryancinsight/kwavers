@@ -7,8 +7,11 @@
 //! [`HeterogeneousPennes`](kwavers_physics::thermal::diffusion::HeterogeneousPennes),
 //! a flux-conservative `∇·(k ∇T)` with harmonic-mean face conductivity and
 //! per-voxel heat capacity and perfusion. `spatial_order` does not apply to
-//! the Pennes branch. On a uniform conductivity the flux form matches the
-//! second-order Laplacian, not the fourth-order stencil.
+//! the Pennes branch. Bioheat accepts `spatial_order == 2` only and rejects
+//! any other value before the temperature changes. The default config still
+//! carries `spatial_order: 4` for the non-bioheat Laplacian, so a bioheat
+//! step with that default fails until the caller selects order 2. On a
+//! uniform conductivity the flux form matches the second-order Laplacian.
 //!
 //! Backward Euler ([`ThermalDiffusionSolver::step_implicit`]) and the steady
 //! solve ([`ThermalDiffusionSolver::solve_steady`]) hand Athena CG the

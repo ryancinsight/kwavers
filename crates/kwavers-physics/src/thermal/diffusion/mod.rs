@@ -73,7 +73,12 @@ pub struct ThermalDiffusionConfig {
     pub relaxation_time: Time<f64>,
     /// Enable thermal dose tracking
     pub track_thermal_dose: bool,
-    /// Spatial discretization order (2 or 4)
+    /// Laplacian order for the non-bioheat branch, 2 or 4.
+    ///
+    /// Bioheat accepts only 2. A fourth-order request is rejected at the
+    /// bioheat step rather than run as a second-order flux update. The
+    /// default stays 4 so the non-bioheat branch keeps its historical
+    /// stencil; callers who enable bioheat set this to 2.
     pub spatial_order: usize,
 }
 

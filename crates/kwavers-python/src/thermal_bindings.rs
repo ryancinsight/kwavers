@@ -140,14 +140,18 @@ impl ThermalSimulation {
     /// density : ρ [kg/m³]. Default 1000.
     /// specific_heat : c_p [J/(kg·K)]. Default 3600.
     /// enable_bioheat : enable Pennes perfusion + metabolic terms. Default False.
-    /// perfusion_rate : w_b [1/s]. Default 5e-3.
+    /// perfusion_rate : scalar ω_b [1/s], broadcast onto every voxel as
+    /// W = ω_b·ρ_b·c_b, including CSF and water. There is no per-voxel field
+    /// on this binding; set that on `ThermalDiffusionSolver` in Rust.
+    /// Default 5e-3.
     /// blood_density : ρ_b [kg/m³]. Default 1050.
     /// blood_specific_heat : c_b [J/(kg·K)]. Default 3840.
     /// arterial_temperature : T_a [°C]. Default 37.
     /// metabolic_heat : Q_m [W/m³]. Default 0.
     /// initial_temperature : T_0 [°C]. Default 37.
     /// track_thermal_dose : compute CEM43 field. Default True.
-    /// spatial_order : Laplacian finite-difference order (2 or 4). Default 2.
+    /// spatial_order : 2 or 4 for diffusion without bioheat. Bioheat accepts
+    /// only 2 and rejects 4. Default 2.
     #[new]
     #[pyo3(signature = (
         nx, ny, nz, dx, dy, dz,

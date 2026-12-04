@@ -7,6 +7,7 @@ use super::*;
 use aequitas::systems::si::quantities::{
     MassDensity, ReciprocalTime, SpecificHeatCapacity, ThermodynamicTemperature,
 };
+use kwavers_core::error::{KwaversError, ValidationError};
 use kwavers_medium::heterogeneous::HeterogeneousMedium;
 use kwavers_medium::HomogeneousMedium;
 use kwavers_physics::thermal::diffusion::{
@@ -18,7 +19,8 @@ fn bioheat_config(arterial: f64, perfusion_rate: f64) -> ThermalDiffusionConfig 
         enable_bioheat: true,
         enable_hyperbolic: false,
         track_thermal_dose: false,
-        spatial_order: 4,
+        // Bioheat accepts only the second-order flux stencil.
+        spatial_order: 2,
         perfusion_rate: ReciprocalTime::from_base(perfusion_rate),
         arterial_temperature: ThermodynamicTemperature::from_base(arterial),
         ..ThermalDiffusionConfig::default()
@@ -218,7 +220,7 @@ fn public_update_conserves_heat_across_a_conductivity_jump() {
 }
 
 /// One public explicit step on a uniform medium matches [`PennesBioheat`]
-/// fed a second-order Laplacian, including when `spatial_order` is 4.
+/// fed a second-order Laplacian. Fourth order is not a bioheat option.
 #[test]
 fn public_update_matches_scalar_pennes_on_a_uniform_medium() {
     let grid = Grid::new(5, 5, 5, 1.0e-3, 1.0e-3, 1.0e-3).expect("cube grid");
@@ -490,4 +492,346 @@ fn solve_dense(columns: &[Vec<f64>], mut rhs: Vec<f64>) -> Vec<f64> {
         solution[row] = sum / matrix[row][row];
     }
     solution
+}
+
+fn order_two_config(arterial: f64) -> ThermalDiffusionConfig {
+    ThermalDiffusionConfig {
+        spatial_order: 2,
+        ..bioheat_config(arterial, 0.0)
+    }
+}
+
+fn unit_medium(grid: &Grid) -> HomogeneousMedium {
+    let mut medium = HomogeneousMedium::from_minimal(1.0, 1_500.0, grid);
+    medium
+        .set_thermal_properties(1.0, 1.0)
+        .expect("unit conductivity and heat capacity");
+    medium
+}
+
+fn assert_pair(temperature: &Array3<f64>, expected: [f64; 2]) {
+    let got = [temperature[[0, 0, 0]], temperature[[1, 0, 0]]];
+    for (index, (actual, oracle)) in got.iter().zip(expected.iter()).enumerate() {
+        let error = (actual - oracle).abs();
+        assert!(
+            error < 1.0e-9,
+            "cell {index}: got {actual:.12}, oracle {oracle:.12}, error {error:.3e}"
+        );
+    }
+}
+
+/// Insulated two-cell line, unit `k` and `ρ c_p`, zero perfusion and source.
+///
+/// Real arithmetic: the face weight is `1/dx²`. From `(300, 310)` at `dx = 1`
+/// and `dt = 0.1` the step is `(301, 309)`. The next step at `dx = 2` is
+/// `(301.2, 308.8)`. Reusing `dx = 1` produces `(301.8, 308.2)`.
+#[test]
+fn explicit_step_refreshes_spacing_on_the_same_solver() {
+    let arterial = 300.0;
+    let dt = 0.1;
+    let grid_dx1 = Grid::new(2, 1, 1, 1.0, 1.0, 1.0).expect("dx = 1");
+    let grid_dx2 = Grid::new(2, 1, 1, 2.0, 1.0, 1.0).expect("dx = 2");
+    let medium = unit_medium(&grid_dx1);
+    let mut solver = ThermalDiffusionSolver::new(order_two_config(arterial), &grid_dx1);
+    let mut initial = Array3::from_elem([2, 1, 1], arterial);
+    initial[[0, 0, 0]] = 300.0;
+    initial[[1, 0, 0]] = 310.0;
+    solver.set_temperature(initial);
+    solver
+        .update(&medium, &grid_dx1, Time::from_base(dt), None)
+        .expect("first explicit step");
+    assert_pair(solver.temperature(), [301.0, 309.0]);
+
+    solver
+        .update(&medium, &grid_dx2, Time::from_base(dt), None)
+        .expect("second explicit step on the same solver");
+    assert_pair(solver.temperature(), [301.2, 308.8]);
+
+    let mut fresh = ThermalDiffusionSolver::new(order_two_config(arterial), &grid_dx2);
+    let mut intermediate = Array3::from_elem([2, 1, 1], arterial);
+    intermediate[[0, 0, 0]] = 301.0;
+    intermediate[[1, 0, 0]] = 309.0;
+    fresh.set_temperature(intermediate);
+    fresh
+        .update(&medium, &grid_dx2, Time::from_base(dt), None)
+        .expect("fresh solver at the intermediate state");
+    assert_pair(fresh.temperature(), [301.2, 308.8]);
+}
+
+/// Backward Euler on the same solver must use the new spacing.
+///
+/// The reference is the 2×2 mass-matrix system at `dx = 2`, solved by
+/// Cramer's rule. It does not call the production operator.
+#[test]
+fn implicit_step_refreshes_spacing_against_dense_reference() {
+    let arterial = 300.0;
+    let dt = 0.1;
+    let grid_dx1 = Grid::new(2, 1, 1, 1.0, 1.0, 1.0).expect("dx = 1");
+    let grid_dx2 = Grid::new(2, 1, 1, 2.0, 1.0, 1.0).expect("dx = 2");
+    let medium = unit_medium(&grid_dx1);
+    let mut solver = ThermalDiffusionSolver::new(order_two_config(arterial), &grid_dx1);
+    let mut initial = Array3::from_elem([2, 1, 1], arterial);
+    initial[[0, 0, 0]] = 300.0;
+    initial[[1, 0, 0]] = 310.0;
+    solver.set_temperature(initial);
+    solver
+        .step_implicit(&medium, &grid_dx1, Time::from_base(dt), None)
+        .expect("implicit step at dx = 1");
+    let intermediate = [
+        solver.temperature()[[0, 0, 0]],
+        solver.temperature()[[1, 0, 0]],
+    ];
+    solver
+        .step_implicit(&medium, &grid_dx2, Time::from_base(dt), None)
+        .expect("implicit step at dx = 2");
+    let oracle = two_cell_backward_euler(intermediate[0], intermediate[1], 2.0, dt, 0.0, 0.0);
+    assert_pair(solver.temperature(), oracle);
+
+    let mut fresh = ThermalDiffusionSolver::new(order_two_config(arterial), &grid_dx2);
+    let mut seeded = Array3::from_elem([2, 1, 1], arterial);
+    seeded[[0, 0, 0]] = intermediate[0];
+    seeded[[1, 0, 0]] = intermediate[1];
+    fresh.set_temperature(seeded);
+    fresh
+        .step_implicit(&medium, &grid_dx2, Time::from_base(dt), None)
+        .expect("fresh implicit step");
+    assert_pair(fresh.temperature(), oracle);
+}
+
+/// Steady state with nonzero perfusion and a spatially varying source.
+///
+/// `K` contains `k_f/h²`, so the solution changes when `dx` changes and the
+/// shape does not.
+#[test]
+fn steady_solve_refreshes_spacing_against_dense_reference() {
+    let arterial = 300.0;
+    let (w0, w1) = (2.0, 5.0);
+    let (q0, q1) = (4.0, 1.0);
+    let grid_dx1 = Grid::new(2, 1, 1, 1.0, 1.0, 1.0).expect("dx = 1");
+    let grid_dx2 = Grid::new(2, 1, 1, 2.0, 1.0, 1.0).expect("dx = 2");
+    let medium = unit_medium(&grid_dx1);
+    let mut perfusion = Array3::zeros([2, 1, 1]);
+    perfusion[[0, 0, 0]] = w0;
+    perfusion[[1, 0, 0]] = w1;
+    let mut source = Array3::zeros([2, 1, 1]);
+    // `C = 1`, so the K/s source equals the volumetric source.
+    source[[0, 0, 0]] = q0;
+    source[[1, 0, 0]] = q1;
+
+    let mut solver = ThermalDiffusionSolver::new(order_two_config(arterial), &grid_dx1);
+    solver
+        .set_perfusion_coefficient(perfusion.clone())
+        .expect("perfusion field");
+    solver
+        .solve_steady(&medium, &grid_dx1, Some(source.view()))
+        .expect("steady state at dx = 1");
+    let at_dx1 = two_cell_steady(arterial, 1.0, w0, w1, q0, q1);
+    assert_pair(solver.temperature(), at_dx1);
+
+    solver
+        .solve_steady(&medium, &grid_dx2, Some(source.view()))
+        .expect("steady state at dx = 2 on the same solver");
+    let at_dx2 = two_cell_steady(arterial, 2.0, w0, w1, q0, q1);
+    assert_pair(solver.temperature(), at_dx2);
+    let separation = (at_dx1[0] - at_dx2[0]).abs();
+    assert!(
+        separation > 0.1,
+        "the two spacings must produce different solutions, separation {separation}"
+    );
+
+    let mut fresh = ThermalDiffusionSolver::new(order_two_config(arterial), &grid_dx2);
+    fresh
+        .set_perfusion_coefficient(perfusion)
+        .expect("perfusion field");
+    fresh
+        .solve_steady(&medium, &grid_dx2, Some(source.view()))
+        .expect("fresh steady solve");
+    assert_pair(fresh.temperature(), at_dx2);
+}
+
+/// `spatial_order = 4` with bioheat enabled is a rejected request, not a
+/// silent second-order run.
+#[test]
+fn bioheat_rejects_spatial_order_other_than_two() {
+    let grid = Grid::new(2, 1, 1, 1.0, 1.0, 1.0).expect("two-cell grid");
+    let medium = unit_medium(&grid);
+    let mut solver = ThermalDiffusionSolver::new(
+        ThermalDiffusionConfig {
+            spatial_order: 4,
+            ..bioheat_config(300.0, 0.0)
+        },
+        &grid,
+    );
+    let initial = Array3::from_elem([2, 1, 1], 305.0);
+    solver.set_temperature(initial.clone());
+    let err = solver
+        .update(&medium, &grid, Time::from_base(0.1), None)
+        .expect_err("fourth-order bioheat must be rejected");
+    match err {
+        KwaversError::Validation(ValidationError::InvalidValue {
+            parameter, value, ..
+        }) => {
+            assert_eq!(parameter, "spatial_order");
+            assert_eq!(value, 4.0);
+        }
+        other => panic!("expected a spatial_order validation error, got {other:?}"),
+    }
+    assert_eq!(solver.temperature(), &initial);
+}
+
+/// The explicit step accepts `dt` at and just below the monotonicity bound
+/// and rejects a step just above it. After `dx` shrinks, a `dt` that was
+/// legal for the old spacing is rejected instead of using the stale bound.
+#[test]
+fn explicit_update_enforces_the_current_monotonicity_bound() {
+    let arterial = 300.0;
+    let grid = Grid::new(2, 1, 1, 1.0, 1.0, 1.0).expect("dx = 1");
+    let medium = unit_medium(&grid);
+    let mut solver = ThermalDiffusionSolver::new(order_two_config(arterial), &grid);
+    let mut initial = Array3::from_elem([2, 1, 1], arterial);
+    initial[[0, 0, 0]] = 300.0;
+    initial[[1, 0, 0]] = 310.0;
+    solver.set_temperature(initial.clone());
+    let bound = solver
+        .explicit_stable_dt(&medium, &grid)
+        .expect("bound at dx = 1");
+    assert!((bound - 1.0).abs() < 1.0e-12, "bound {bound}");
+
+    let below = bound * (1.0 - 1.0e-9);
+    solver
+        .update(&medium, &grid, Time::from_base(below), None)
+        .expect("dt just below the monotonicity bound");
+    let cold = solver.temperature()[[0, 0, 0]];
+    let hot = solver.temperature()[[1, 0, 0]];
+    // Near the bound the cells exchange. Monotonicity is the maximum
+    // principle: both values stay inside the previous range, the cold cell
+    // rises, and the hot cell falls.
+    assert!(
+        (300.0..=310.0).contains(&cold) && (300.0..=310.0).contains(&hot),
+        "step left the initial range: {cold}, {hot}"
+    );
+    assert!(cold > 300.0, "cold cell did not rise: {cold}");
+    assert!(hot < 310.0, "hot cell did not fall: {hot}");
+
+    solver.set_temperature(initial.clone());
+    solver
+        .update(&medium, &grid, Time::from_base(bound), None)
+        .expect("dt equal to the monotonicity bound");
+    let at_bound = [
+        solver.temperature()[[0, 0, 0]],
+        solver.temperature()[[1, 0, 0]],
+    ];
+    assert!(
+        at_bound[0] >= 300.0
+            && at_bound[0] <= 310.0
+            && at_bound[1] >= 300.0
+            && at_bound[1] <= 310.0,
+        "bound step left the initial range: {at_bound:?}"
+    );
+
+    solver.set_temperature(initial.clone());
+    let above = bound + 1.0e-9;
+    let err = solver
+        .update(&medium, &grid, Time::from_base(above), None)
+        .expect_err("dt above the monotonicity bound");
+    assert!(
+        matches!(err, KwaversError::Validation(_)),
+        "expected a validation error, got {err:?}"
+    );
+    assert_eq!(solver.temperature(), &initial);
+}
+
+/// A `dt` inside the old monotonicity bound and outside the new one must be
+/// rejected after `dx` changes. The reported bound must be the new one.
+#[test]
+fn explicit_bound_tracks_spacing_change() {
+    let arterial = 300.0;
+    let coarse = Grid::new(2, 1, 1, 1.0, 1.0, 1.0).expect("dx = 1");
+    let finer = Grid::new(2, 1, 1, 0.5, 1.0, 1.0).expect("dx = 0.5");
+    let medium = unit_medium(&coarse);
+    let mut solver = ThermalDiffusionSolver::new(order_two_config(arterial), &coarse);
+    let mut initial = Array3::from_elem([2, 1, 1], arterial);
+    initial[[0, 0, 0]] = 300.0;
+    initial[[1, 0, 0]] = 310.0;
+    solver.set_temperature(initial);
+    solver
+        .update(&medium, &coarse, Time::from_base(0.1), None)
+        .expect("legal step at dx = 1");
+    let intermediate = solver.temperature().clone();
+    let refreshed = solver
+        .explicit_stable_dt(&medium, &finer)
+        .expect("bound at dx = 0.5");
+    assert!(
+        (refreshed - 0.25).abs() < 1.0e-12,
+        "bound after dx = 0.5 is {refreshed}, expected 0.25"
+    );
+    let stale_dt = 0.5;
+    let err = solver
+        .update(&medium, &finer, Time::from_base(stale_dt), None)
+        .expect_err("a dt legal only for the old spacing must be rejected");
+    assert!(matches!(err, KwaversError::Validation(_)), "{err:?}");
+    assert_eq!(solver.temperature(), &intermediate);
+}
+
+/// A public per-voxel `W = 0` on a CSF/water cell is not replaced by the
+/// scalar broadcast. At uniform temperature the conduction term is zero, so
+/// that cell does not move.
+#[test]
+fn zero_perfusion_field_leaves_csf_uncooled_by_perfusion() {
+    let arterial = 300.0;
+    let grid = Grid::new(2, 1, 1, 1.0, 1.0, 1.0).expect("two-cell grid");
+    let medium = unit_medium(&grid);
+    // Nonzero scalar. Without the field, both cells would cool.
+    let mut solver = ThermalDiffusionSolver::new(order_two_config(arterial), &grid);
+    solver.config.perfusion_rate = ReciprocalTime::from_base(1.0);
+    let mut perfusion = Array3::from_elem([2, 1, 1], 0.0);
+    perfusion[[1, 0, 0]] = 4.0;
+    solver
+        .set_perfusion_coefficient(perfusion)
+        .expect("perfusion field");
+    let temperature = Array3::from_elem([2, 1, 1], arterial + 1.0);
+    solver.set_temperature(temperature);
+    let dt = 0.1;
+    solver
+        .update(&medium, &grid, Time::from_base(dt), None)
+        .expect("explicit step");
+    let csf = solver.temperature()[[0, 0, 0]];
+    let tissue = solver.temperature()[[1, 0, 0]];
+    assert!(
+        (csf - (arterial + 1.0)).abs() < 1.0e-12,
+        "CSF cell with W = 0 moved to {csf}"
+    );
+    let expected_tissue = arterial + 1.0 - dt * 4.0;
+    assert!(
+        (tissue - expected_tissue).abs() < 1.0e-12,
+        "perfused cell {tissue}, expected {expected_tissue}"
+    );
+}
+
+/// Two-cell backward Euler, unit `k` and `C`, optional perfusion on each cell.
+///
+/// `W` is zero for the spacing regression. The matrix is written out here so
+/// the oracle does not call [`HeterogeneousPennes`].
+fn two_cell_backward_euler(t0: f64, t1: f64, spacing: f64, dt: f64, w0: f64, w1: f64) -> [f64; 2] {
+    let face = 1.0 / (spacing * spacing);
+    let mass = 1.0 / dt;
+    solve_2x2(
+        mass + face + w0,
+        -face,
+        -face,
+        mass + face + w1,
+        mass * t0 + w0 * 0.0,
+        mass * t1 + w1 * 0.0,
+    )
+}
+
+fn two_cell_steady(arterial: f64, spacing: f64, w0: f64, w1: f64, q0: f64, q1: f64) -> [f64; 2] {
+    let face = 1.0 / (spacing * spacing);
+    let theta = solve_2x2(face + w0, -face, -face, face + w1, q0, q1);
+    [arterial + theta[0], arterial + theta[1]]
+}
+
+fn solve_2x2(a00: f64, a01: f64, a10: f64, a11: f64, b0: f64, b1: f64) -> [f64; 2] {
+    let det = a00 * a11 - a01 * a10;
+    [(b0 * a11 - a01 * b1) / det, (a00 * b1 - b0 * a10) / det]
 }

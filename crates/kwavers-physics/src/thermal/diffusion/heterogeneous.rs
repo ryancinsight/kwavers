@@ -257,7 +257,43 @@ impl HeterogeneousPennes {
         &self.conductivity
     }
 
-    /// Largest explicit-Euler step that keeps every update weight non-negative.
+    /// Replace the arterial temperature and the voxel spacing.
+    ///
+    /// Coefficients are left unchanged. Callers that resample `k`, `ρ c_p`,
+    /// and `W` do that separately. Spacing is part of the face weights
+    /// `k_f / h²`, so a same-shaped grid with a new `h` must come through here
+    /// before the next step.
+    ///
+    /// # Errors
+    ///
+    /// Non-finite arterial temperature, or a spacing component that is not
+    /// finite and positive.
+    pub fn set_geometry(
+        &mut self,
+        arterial: f64,
+        spacing: [f64; 3],
+    ) -> Result<(), HeterogeneousPennesError> {
+        if !arterial.is_finite() {
+            return Err(HeterogeneousPennesError::InvalidCoefficient {
+                field: "arterial",
+                index: [0, 0, 0],
+                value: arterial,
+            });
+        }
+        if spacing.iter().any(|h| !(h.is_finite() && *h > 0.0)) {
+            return Err(HeterogeneousPennesError::InvalidSpacing);
+        }
+        self.arterial = arterial;
+        self.spacing = spacing;
+        Ok(())
+    }
+
+    /// Sufficient explicit-Euler monotonicity bound, in seconds.
+    ///
+    /// `Δt ≤ min_i (ρ c_p)_i / (Σ_faces k_f / h² + W_i)`. At this value every
+    /// forward-Euler weight is non-negative, so the step obeys a discrete
+    /// maximum principle. It is not the spectral stability limit: a larger
+    /// step can still be bounded in a norm while creating a new extremum.
     ///
     /// Returns [`f64::INFINITY`] when every voxel has `W = 0` and no neighbour
     /// (a single-cell domain): the explicit step is then an identity.
