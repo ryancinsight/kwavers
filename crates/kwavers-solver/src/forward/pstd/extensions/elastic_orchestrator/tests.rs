@@ -61,6 +61,32 @@ fn pstd_orchestrator_keeps_shear_stress_zero_when_mu_is_zero() {
     }
 }
 
+#[test]
+fn two_layer_stress_update_uses_the_local_lame_coefficient() {
+    let shape = [16, 1, 4];
+    let dx = 1.0e-3;
+    let dt = 2.0e-8;
+    let grid = Grid::new(shape[0], shape[1], shape[2], dx, dx, dx).unwrap();
+    let lambda_at = |i| if i < shape[0] / 2 { 2.25e9 } else { 9.0e9 };
+    let medium = ElasticPstdMedium {
+        lame_lambda: Array3::from_shape_fn(shape, |[i, _, _]| lambda_at(i)),
+        lame_mu: Array3::zeros(shape),
+        density: Array3::from_elem(shape, DENSITY_WATER_NOMINAL),
+    };
+    let mut orch = ElasticPstdOrchestrator::new(&grid, medium, dt).unwrap();
+    let k = TWO_PI / (shape[0] as f64 * dx);
+    let kappa = orch.kappa[[1, 0, 0]];
+    orch.velocity_mut().vx = Array3::from_shape_fn(shape, |[i, _, _]| (k * i as f64 * dx).sin());
+
+    orch.step().unwrap();
+
+    for i in 0..shape[0] {
+        let derivative = (k * (i as f64 - 0.5) * dx).cos();
+        let scale = dt * lambda_at(i) * kappa * k;
+        assert!((orch.stress().txx[[i, 0, 0]] / scale - derivative).abs() < 1.0e-12);
+    }
+}
+
 // ─── Split-field PML tests ────────────────────────────────────────────────────
 
 /// Construction: α ∈ (0,1], β > 0, interior cells have α = 1 and β = dt exactly.
