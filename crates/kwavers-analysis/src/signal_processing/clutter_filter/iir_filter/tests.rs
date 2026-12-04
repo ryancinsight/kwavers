@@ -120,3 +120,42 @@ fn test_higher_order_filter() {
     let filtered = filter.filter(&data).unwrap();
     assert_eq!(filtered.shape(), data.shape());
 }
+
+#[test]
+fn cutoff_and_nyquist_gain_hold_for_every_order_and_both_filter_modes() {
+    let frames = 8192;
+    let interior = 2000..6000;
+    for order in 1..=4 {
+        for cutoff in [0.01, 0.05, 0.2, 0.45] {
+            for zero_phase in [false, true] {
+                let config = IirFilterConfig {
+                    cutoff_frequency: cutoff,
+                    order,
+                    zero_phase,
+                };
+                let filter = IirFilter::new(config).unwrap();
+                let data = Array2::from_shape_fn([2, frames], |[row, t]| {
+                    if row == 0 {
+                        (TWO_PI * cutoff * t as f64).sin()
+                    } else if t.is_multiple_of(2) {
+                        1.0
+                    } else {
+                        -1.0
+                    }
+                });
+                let output = filter.filter(&data).unwrap();
+                for (row, expected) in [(0, 0.5), (1, 1.0)] {
+                    let power = |samples: &Array2<f64>| {
+                        interior
+                            .clone()
+                            .map(|t| samples[[row, t]].powi(2))
+                            .sum::<f64>()
+                    };
+                    let gain = power(&output) / power(&data);
+                    assert!((gain - expected).abs() < 1e-7,
+                        "order={order}, cutoff={cutoff}, zero_phase={zero_phase}, row={row}, power gain={gain}, expected={expected}");
+                }
+            }
+        }
+    }
+}
