@@ -66,23 +66,19 @@ impl OrmsbyWavelet {
         Self { f1, f2, f3, f4 }
     }
 
-    /// Evaluate the Ormsby wavelet at time t
+    /// Evaluate the zero-phase Ormsby wavelet at time t.
     #[must_use]
     pub fn evaluate(&self, t: f64) -> f64 {
-        if t.abs() < 1e-10 {
-            // Handle singularity at t=0
-            return 0.0;
-        }
-
         let pi_t = PI * t;
-        let sinc = |f: f64| (f * pi_t).sin() / pi_t;
+        let sinc = |x: f64| if x == 0.0 { 1.0 } else { x.sin() / x };
+        let taper = |low: f64, high: f64| {
+            // Factor the difference of the squared sine terms. This also
+            // evaluates their limit at t = 0 and avoids dividing by a narrow band.
+            let sum = high + low;
+            sum * sinc(pi_t * sum) * sinc(pi_t * (high - low))
+        };
 
-        let a4 = self.f4.powi(2) * sinc(self.f4) / (self.f4 - self.f3);
-        let a3 = self.f3.powi(2) * sinc(self.f3) / (self.f4 - self.f3);
-        let a2 = self.f2.powi(2) * sinc(self.f2) / (self.f2 - self.f1);
-        let a1 = self.f1.powi(2) * sinc(self.f1) / (self.f2 - self.f1);
-
-        PI * (a4 - a3 - a2 + a1)
+        PI * (taper(self.f3, self.f4) - taper(self.f1, self.f2))
     }
 
     /// Generate a time series of the wavelet
@@ -94,5 +90,56 @@ impl OrmsbyWavelet {
                 self.evaluate(t)
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ormsby_center_sample_matches_the_zero_time_limit() {
+        let wavelet = OrmsbyWavelet::new(5.0, 10.0, 40.0, 60.0);
+        let peak = PI * 85.0;
+        let series = wavelet.generate_time_series(1e-3, 2048);
+        assert_eq!(series[1024], peak);
+        assert!((wavelet.evaluate(1e-12) - peak).abs() < 1e-10);
+        assert_eq!(wavelet.evaluate(0.003), wavelet.evaluate(-0.003));
+    }
+
+    #[test]
+    fn ormsby_spectrum_has_both_tapers_and_the_flat_passband() {
+        const DT: f64 = 1e-3;
+        let wavelet = OrmsbyWavelet::new(5.0, 10.0, 40.0, 60.0);
+        let series = wavelet.generate_time_series(DT, 2048);
+        let amplitude = |frequency: f64| {
+            let (real, imag) = series.iter().zip(0_u32..).fold(
+                (0.0, 0.0),
+                |(real, imag), (&sample, index)| {
+                    let phase = TWO_PI * frequency * DT * (f64::from(index) - 1024.0);
+                    let (sin, cos) = phase.sin_cos();
+                    (real + sample * cos, imag + sample * sin)
+                },
+            );
+            real.hypot(imag)
+        };
+
+        let passband = amplitude(25.0);
+        for (frequency, expected) in [
+            (2.0, 0.0),
+            (5.0, 0.0),
+            (7.0, 0.4),
+            (10.0, 1.0),
+            (40.0, 1.0),
+            (50.0, 0.5),
+            (60.0, 0.0),
+            (70.0, 0.0),
+        ] {
+            let normalized = amplitude(frequency) / passband;
+            assert!(
+                (normalized - expected).abs() < 0.02,
+                "normalized amplitude at {frequency} Hz was {normalized}, expected {expected}"
+            );
+        }
     }
 }
