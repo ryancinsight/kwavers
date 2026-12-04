@@ -161,10 +161,31 @@ impl PSTDKSOperators {
 
     /// Drop the leapfrog coefficient and the stored `pⁿ⁻¹`.
     ///
-    /// The coefficient is `2·cos(c_ref·|k|·Δt)`. A new time step is a different
-    /// operator, and the previous pressure belongs to the old one.
+    /// The coefficient is `2·cos(c_ref·|k|·Δt)`. Restarting a run drops both;
+    /// a live change of `Δt` does not, because `pⁿ⁻¹` is the derivative of an
+    /// active mode.
     pub(crate) fn restart_leapfrog(&mut self) {
         self.leapfrog = None;
+    }
+
+    /// Whether a previous pressure `pⁿ⁻¹` is stored.
+    #[must_use]
+    pub(crate) fn has_previous_pressure(&self) -> bool {
+        self.leapfrog
+            .as_ref()
+            .is_some_and(|state| state.previous.is_some())
+    }
+
+    /// Install `pⁿ⁻¹` and build the coefficient for `(c_ref, dt)`.
+    ///
+    /// The stored field is the derivative of a source-free mode: with `pⁿ = 0`
+    /// and `pⁿ⁻¹ = sin θ · mode`, one step is `pⁿ⁺¹ = −sin θ · mode`.
+    #[cfg(test)]
+    pub(crate) fn seed_previous_pressure(&mut self, c_ref: f64, dt: f64, previous: Array3<f64>) {
+        let _ = self.leapfrog(c_ref, dt);
+        if let Some(state) = self.leapfrog.as_mut() {
+            state.previous = Some(previous);
+        }
     }
 
     /// The transform plan beside the leapfrog state, which is built on first use

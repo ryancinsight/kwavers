@@ -338,15 +338,13 @@ impl PSTDSolver {
         Ok(())
     }
 
-    /// Rebuild the FullKSpace mass-source weights for a new `Δt`.
+    /// Rebuild the FullKSpace mass-source weights for a new `Δt` at restart.
     ///
+    /// Called only when the clock and the wave are still the initial state.
     /// `ρ_src = 2·Δt/(N·c₀·Δx)` and `source_kappa = cos(c₀·|k|·Δt/2)` are
-    /// stored on the solver. Both depend on `Δt`, and `source_kappa` also
-    /// depends on the wavenumber grid through `|k|`. `|k|` stays on
-    /// `k_mag_half` from the grid this solver was built with; it is not a
-    /// shape-keyed cache. The previous pressure equivalent was scaled with
-    /// the old `Δt`, so it is cleared, and the leapfrog coefficient
-    /// `2·cos(c₀·|k|·Δt)` is dropped with its `pⁿ⁻¹`.
+    /// stored on the solver. `|k|` stays on `k_mag_half` from the grid this
+    /// solver was built with; it is not a shape-keyed cache. Any leftover
+    /// `p_eq` and `pⁿ⁻¹` are cleared because a restart has no history.
     pub(super) fn rebuild_fullkspace_source_for_time_step(&mut self, dt: f64) {
         let dx_min = self.grid.dx.min(self.grid.dy).min(self.grid.dz);
         self.mass_source_scale =

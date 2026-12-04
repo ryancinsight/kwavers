@@ -391,10 +391,12 @@ fn fullkspace_dynamic_point_source_matches_standard_pstd() {
     )]);
 }
 
-/// Same grid shape, two time steps. `ρ_src ∝ Δt` and `source_kappa = cos(c|k|Δt/2)`
-/// both change with `Δt`, and so does the leapfrog coefficient. A second run on
-/// the solver that already stepped at `Δt₁` must match a solver built at `Δt₂`,
-/// not the weights and `p_eq` history left by the first run.
+/// Same grid shape, two time steps, as a fresh restart.
+///
+/// `ρ_src ∝ Δt` and `source_kappa = cos(c|k|Δt/2)` both change with `Δt`.
+/// The second run calls [`PSTDSolver::restart_fullkspace`] before assigning
+/// `Δt₂`, so it is a new initial-value problem and must match a solver built
+/// at `Δt₂`. It is not a continuation of the first wave.
 #[test]
 fn fullkspace_same_solver_dt_change_matches_a_fresh_solver() {
     const NX: usize = 48;
@@ -456,9 +458,8 @@ fn fullkspace_same_solver_dt_change_matches_a_fresh_solver() {
         "the first run must leave a p_eq history, got {history}"
     );
 
+    reused.restart_fullkspace();
     reused.config.dt = dt2;
-    reused.fields.p.fill(0.0);
-    reused.time_step_index = 0;
     let second_run = run(&mut reused);
 
     let mut fresh = build(dt2);
@@ -479,5 +480,220 @@ fn fullkspace_same_solver_dt_change_matches_a_fresh_solver() {
     assert!(
         worst <= 1.0e-9,
         "same solver after Δt {dt1:.3e} → {dt2:.3e} differs from a fresh Δt₂ solver by {worst:.3e}"
+    );
+}
+
+fn field_bits(field: &leto::Array3<f64>) -> Vec<u64> {
+    field.iter().map(|value| value.to_bits()).collect()
+}
+
+/// A `config.dt` change while a wave or the clock is live is rejected, and the
+/// rejection does not touch pressure, velocity, `p_eq`, or the clock.
+#[test]
+fn fullkspace_live_dt_change_is_rejected_without_touching_state() {
+    const NX: usize = 32;
+    const STEPS: usize = 8;
+    let dx = 2.0e-4;
+    let dt1 = 0.2 * dx / SOUND_SPEED_WATER_SIM;
+    let dt2 = 2.0 * dt1;
+    let grid = Grid::new(NX, 1, 1, dx, dx, dx).unwrap();
+    let medium = HomogeneousMedium::new(
+        DENSITY_WATER_NOMINAL,
+        SOUND_SPEED_WATER_SIM,
+        0.0,
+        0.0,
+        &grid,
+    );
+    let mut mask = Array3::<f64>::zeros((NX, 1, 1));
+    mask[[NX / 2, 0, 0]] = 1.0;
+    let mut signal = Array2::<f64>::zeros((1, STEPS));
+    signal[[0, 1]] = 1.0;
+    let source = GridSource {
+        p_mask: Some(mask),
+        p_signal: Some(signal),
+        p_mode: SourceMode::Additive,
+        ..GridSource::new_empty()
+    };
+    let config = PSTDConfig {
+        dt: dt1,
+        nt: STEPS,
+        boundary: BoundaryConfig::None,
+        smooth_sources: false,
+        kspace_method: KSpaceMethod::FullKSpace,
+        ..PSTDConfig::default()
+    };
+    let mut solver = PSTDSolver::new(config, grid, &medium, source).unwrap();
+    for _ in 0..STEPS {
+        solver.step_forward().unwrap();
+    }
+
+    let clock = solver.time_step_index;
+    let pressure = field_bits(&solver.fields.p);
+    let velocity = (
+        field_bits(&solver.fields.ux),
+        field_bits(&solver.fields.uy),
+        field_bits(&solver.fields.uz),
+    );
+    let history = field_bits(
+        &solver
+            .kspace_operators
+            .as_ref()
+            .unwrap()
+            .mass_source_pressure,
+    );
+    let built_dt = solver.fullkspace_source_dt.to_bits();
+
+    solver.config.dt = dt2;
+    let error = solver
+        .step_forward()
+        .expect_err("a live timestep change must be rejected");
+
+    assert!(
+        error.to_string().contains("restart"),
+        "rejection must name the restart contract, got {error}"
+    );
+    assert_eq!(solver.time_step_index, clock);
+    assert_eq!(solver.fullkspace_source_dt.to_bits(), built_dt);
+    assert_eq!(field_bits(&solver.fields.p), pressure);
+    assert_eq!(field_bits(&solver.fields.ux), velocity.0);
+    assert_eq!(field_bits(&solver.fields.uy), velocity.1);
+    assert_eq!(field_bits(&solver.fields.uz), velocity.2);
+    assert_eq!(
+        field_bits(
+            &solver
+                .kspace_operators
+                .as_ref()
+                .unwrap()
+                .mass_source_pressure
+        ),
+        history
+    );
+}
+
+/// Pressure sources are sampled by the pressure pass only. The velocity pass
+/// must not call `amplitude` again.
+#[test]
+fn fullkspace_dynamic_pressure_source_is_sampled_once_per_step() {
+    use kwavers_signal::{NullSignal, Signal};
+    use kwavers_source::Source;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[derive(Debug)]
+    struct CountingSource {
+        calls: std::sync::Arc<AtomicUsize>,
+        signal: NullSignal,
+    }
+
+    impl Source for CountingSource {
+        fn create_mask(&self, grid: &Grid) -> Array3<f64> {
+            let mut mask = grid.array_zeros();
+            mask[[grid.nx / 2, 0, 0]] = 1.0;
+            mask
+        }
+
+        fn amplitude(&self, _t: f64) -> f64 {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            1.0
+        }
+
+        fn positions(&self) -> Vec<(f64, f64, f64)> {
+            Vec::new()
+        }
+
+        fn signal(&self) -> &dyn Signal {
+            &self.signal
+        }
+    }
+
+    let dx = 2.0e-4;
+    let dt = 0.2 * dx / SOUND_SPEED_WATER_SIM;
+    let grid = Grid::new(24, 1, 1, dx, dx, dx).unwrap();
+    let medium = HomogeneousMedium::new(
+        DENSITY_WATER_NOMINAL,
+        SOUND_SPEED_WATER_SIM,
+        0.0,
+        0.0,
+        &grid,
+    );
+    let config = PSTDConfig {
+        dt,
+        nt: 4,
+        boundary: BoundaryConfig::None,
+        smooth_sources: false,
+        kspace_method: KSpaceMethod::FullKSpace,
+        ..PSTDConfig::default()
+    };
+    let calls = std::sync::Arc::new(AtomicUsize::new(0));
+    let source = CountingSource {
+        calls: std::sync::Arc::clone(&calls),
+        signal: NullSignal::new(),
+    };
+    let mut solver = PSTDSolver::new(config, grid, &medium, GridSource::new_empty()).unwrap();
+    solver.add_source_arc(std::sync::Arc::new(source)).unwrap();
+    const STEPS: usize = 3;
+    for _ in 0..STEPS {
+        solver.step_forward().unwrap();
+    }
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        STEPS,
+        "each step may evaluate a dynamic pressure source once"
+    );
+}
+
+/// Source-free mode at a pressure zero crossing, with a nonzero derivative.
+///
+/// Phase `π/2` is pressure 0. Advancing that phase by `θ = 0.2` gives
+/// `cos(π/2 + θ) = −sin(θ) ≈ −0.19866933` times the mode shape. The
+/// zero-velocity first step would instead return 0, because it has no `pⁿ⁻¹`.
+#[test]
+fn fullkspace_fourier_mode_at_zero_crossing_keeps_its_derivative() {
+    let (nx, ny, nz) = (16usize, 4, 8);
+    let dx = 1.0e-3;
+    let c0 = SOUND_SPEED_WATER_SIM;
+    let kx = TAU / (nx as f64 * dx);
+    let theta = 0.2;
+    let dt = theta / (c0 * kx);
+    let grid = Grid::new(nx, ny, nz, dx, dx, dx).unwrap();
+    let medium = HomogeneousMedium::new(DENSITY_WATER_NOMINAL, c0, 0.0, 0.0, &grid);
+    let config = PSTDConfig {
+        dt,
+        nt: 1,
+        boundary: BoundaryConfig::None,
+        smooth_sources: false,
+        kspace_method: KSpaceMethod::FullKSpace,
+        ..PSTDConfig::default()
+    };
+    let mut solver = PSTDSolver::new(config, grid, &medium, GridSource::new_empty()).unwrap();
+    let sine = theta.sin();
+    let mut previous = Array3::<f64>::zeros((nx, ny, nz));
+    for i in 0..nx {
+        let mode = (kx * i as f64 * dx).cos();
+        for j in 0..ny {
+            for k in 0..nz {
+                previous[[i, j, k]] = sine * mode;
+            }
+        }
+    }
+    solver.seed_fullkspace_previous_pressure(previous);
+    solver.step_forward().unwrap();
+    let mut worst = 0.0_f64;
+    for i in 0..nx {
+        let expected = -sine * (kx * i as f64 * dx).cos();
+        for j in 0..ny {
+            for k in 0..nz {
+                worst = worst.max((solver.pressure_field()[[i, j, k]] - expected).abs());
+            }
+        }
+    }
+    let at_crest = solver.pressure_field()[[0, 0, 0]];
+    assert!(
+        worst < 1.0e-9,
+        "zero-crossing advance by {theta}: worst {worst:.3e}, crest {at_crest:.10}, expected {:.10}",
+        -sine
+    );
+    assert!(
+        (at_crest + sine).abs() < 1.0e-9,
+        "crest must be -sin({theta}) = {sine:.10} with a minus, got {at_crest:.10}"
     );
 }
