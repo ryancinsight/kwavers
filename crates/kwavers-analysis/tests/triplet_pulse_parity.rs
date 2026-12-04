@@ -2,7 +2,7 @@
 //!
 //! Reference data: `stage1/out/rf_<tag>_ph*.npy` (the prototype's saved RF),
 //! located via `KWAVERS_TRIPLET_STAGE1_OUT` or the default
-//! `<crate>/../../kwavers-work/stage1/out`. Expected numbers are the
+//! `<crate>/../../../kwavers-work/stage1/out`. Expected numbers are the
 //! prototype's own `stage2/contrast.py` output, re-run 2026-11-19 — NOT the
 //! papers' numbers (see the module docs in
 //! `kwavers_analysis::signal_processing::triplet_pulse` for why the two
@@ -15,6 +15,7 @@
 //! the strict-vs-inclusive band-edge convention only.
 
 use consus_npy::read_npy;
+use eunomia::FloatElement;
 use kwavers_analysis::signal_processing::triplet_pulse::{
     combine_methods, envelope_das, triplet_pulse_contrast, ImageRoi, TripletPulseContrast,
     TripletPulseGeometry,
@@ -69,13 +70,13 @@ const TISSUE_ONLY_BAND_MEAN: [f64; 3] = [0.3, 3.3, 0.2];
 /// by ~0.4 dB. The DAS image itself is unaffected (1 ulp cannot flip a
 /// nearest-sample delay); only the ROI membership is.
 fn linspace(start: f64, stop: f64, n: usize) -> Vec<f64> {
-    let step = (stop - start) / (n - 1) as f64;
+    let step = (stop - start) / f64::from_count(n - 1);
     (0..n)
         .map(|i| {
             if i + 1 == n {
                 stop
             } else {
-                start + i as f64 * step
+                start + f64::from_count(i) * step
             }
         })
         .collect()
@@ -237,6 +238,7 @@ fn check_table(
 }
 
 #[test]
+#[ignore = "needs the external Stage 1 RF archive (KWAVERS_TRIPLET_STAGE1_OUT); see docs/ref/triplet-stage2-fixture.md; run with --run-ignored only"]
 fn stage2_image_parity_vs_prototype() {
     let dir = reference_dir();
     assert!(
