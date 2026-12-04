@@ -191,17 +191,51 @@ fn fubini_waveform_matches_harmonic_expansion() {
 
 #[test]
 fn pstd_error_matches_leapfrog_temporal_error() {
-    use std::f64::consts::PI;
-    let cfl = 0.3;
-    let err = pstd_phase_error(&[0.0, 1.0, 2.0, PI], cfl);
-    assert_eq!(err[0], 0.0);
-    // Reference values from 2*asin(CFL*kh/2)/(CFL*kh) - 1.
-    let expected = [0.0, 0.0038, 0.0156, 0.0413];
-    for (e, x) in expected.iter().zip(err.iter()) {
-        assert!((e - x).abs() < 1e-3, "expected {e}, got {x}");
+    let kh = [0.0, 1.0, 2.0, PI];
+    let reference = [
+        (
+            0.3,
+            [
+                0.0,
+                0.003_788_485_177_907,
+                0.015_642_180_051_325,
+                0.041_286_895_471_606,
+            ],
+        ),
+        (
+            0.5,
+            [
+                0.0,
+                0.010_721_020_568_315,
+                0.047_197_551_196_598,
+                0.150_167_078_133_821,
+            ],
+        ),
+    ];
+    for (cfl, expected) in reference {
+        let plain = pstd_phase_error(&kh, cfl);
+        for (actual, expected) in plain.into_iter().zip(expected) {
+            assert!(
+                (actual - expected).abs() < 1e-12,
+                "expected {expected}, got {actual}"
+            );
+        }
+        assert_eq!(kspace_correction_error(&kh, cfl), vec![0.0; kh.len()]);
     }
-    let kerr = kspace_correction_error(&[0.1, 0.5, 1.0, PI], cfl);
-    assert!(kerr.iter().all(|&e| e == 0.0));
+}
+
+#[test]
+fn pstd_dispersion_treats_limits_and_unresolved_modes_explicitly() {
+    assert_eq!(pstd_phase_error(&[-1.0, 0.0, 1.0], 0.0), vec![0.0; 3]);
+    assert!(pstd_phase_error(&[1e-8], 0.5)[0] > 0.0);
+    let edge = pstd_phase_error(&[-2.0, 2.0, PI], 1.0);
+    assert!((edge[0] - (PI / 2.0 - 1.0)).abs() < 1e-15);
+    assert_eq!(edge[0], edge[1]);
+    assert!(edge[2].is_nan());
+
+    let corrected_edge = kspace_correction_error(&[-PI, PI], 1.0);
+    assert_eq!(corrected_edge, vec![0.0; 2]);
+    assert!(kspace_correction_error(&[PI], 1.1)[0].is_nan());
 }
 
 #[test]

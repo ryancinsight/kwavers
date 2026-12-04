@@ -41,3 +41,13 @@ def test_geometric_spreading_binding_rejects_invalid_radii():
         kw.geometric_spreading_intensity_envelopes(np.asarray([0.0], dtype=np.float64))
     with pytest.raises(ValueError):
         kw.geometric_spreading_intensity_envelopes(np.asarray([1.0, np.nan], dtype=np.float64))
+
+@pytest.mark.parametrize("cfl", [0.3, 0.5])
+def test_dispersion_bindings_distinguish_plain_pstd_and_kspace(cfl):
+    import pykwavers as kw
+
+    kh = np.asarray([0.0, 1.0, 2.0, np.pi], dtype=np.float64)
+    x = cfl * kh[1:] / 2.0
+    expected = np.concatenate(([0.0], np.arcsin(x) / x - 1.0))
+    np.testing.assert_allclose(kw.pstd_phase_error(kh, cfl), expected, rtol=0, atol=1e-14)
+    np.testing.assert_array_equal(kw.kspace_correction_error(kh, cfl), np.zeros_like(kh))

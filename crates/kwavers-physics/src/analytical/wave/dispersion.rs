@@ -56,11 +56,13 @@ pub fn centered_fd_modified_wavenumber(kh_arr: &[f64], order: u32) -> Result<Vec
 /// Relative phase-velocity error of plain PSTD with leapfrog time stepping
 /// (no k-space correction).
 ///
-/// The spatial derivative is spectrally exact; the leapfrog time step is not:
+/// The spectral derivative is exact for resolved modes. Leapfrog stepping adds
+/// temporal dispersion with the relative phase-velocity error
 /// ```text
 /// ε(kh) = 2·arcsin(CFL·kh/2) / (CFL·kh) − 1
 /// ```
-/// with ε(0) = 0. Arguments with |CFL·kh/2| > 1 are clamped (evanescent).
+/// The zero-step and zero-wavenumber limits are zero. A mode with
+/// `|CFL·kh/2| > 1` is unstable and has no real phase error (`NaN`).
 ///
 /// # Reference
 /// Tabei et al. (2002), *J. Acoust. Soc. Am.* 111, 53; Treeby & Cox (2010).
@@ -69,11 +71,14 @@ pub fn pstd_phase_error(kh_arr: &[f64], cfl: f64) -> Vec<f64> {
     kh_arr
         .iter()
         .map(|&kh| {
-            if kh == 0.0 {
-                return 0.0;
+            let x = 0.5 * cfl * kh;
+            if x.abs() < 1e-3 {
+                // Taylor expansion of asin(x)/x - 1 near zero.
+                let x2 = x * x;
+                x2 * (0.075_f64.mul_add(x2, 1.0 / 6.0))
+            } else {
+                x.asin() / x - 1.0
             }
-            let arg = (cfl * kh / 2.0).clamp(-1.0, 1.0);
-            2.0 * arg.asin() / (cfl * kh) - 1.0
         })
         .collect()
 }
@@ -82,8 +87,8 @@ pub fn pstd_phase_error(kh_arr: &[f64], cfl: f64) -> Vec<f64> {
 ///
 /// With κ = sinc(c·dt·k/2) the scheme satisfies
 /// sin(ω·dt/2) = sin(c·k·dt/2), so ω = c·k exactly in a homogeneous medium
-/// (c = c_ref): the residual error is 0. The `cfl` argument is retained for
-/// API compatibility and ignored.
+/// (`c = c_ref`) for frequencies up to and including the temporal Nyquist
+/// limit. Modes above that limit alias and return `NaN`.
 ///
 /// For heterogeneous media (c ≠ c_ref) the error is
 /// 2·arcsin(sinc(c_ref·dt·k/2)·c·dt·k/2)/(c·dt·k) − 1.
@@ -91,8 +96,17 @@ pub fn pstd_phase_error(kh_arr: &[f64], cfl: f64) -> Vec<f64> {
 /// # Reference
 /// Tabei et al. (2002), *J. Acoust. Soc. Am.* 111, 53.
 #[must_use]
-pub fn kspace_correction_error(kh_arr: &[f64], _cfl: f64) -> Vec<f64> {
-    vec![0.0; kh_arr.len()]
+pub fn kspace_correction_error(kh_arr: &[f64], cfl: f64) -> Vec<f64> {
+    kh_arr
+        .iter()
+        .map(|&kh| {
+            if (0.5 * cfl * kh).abs() <= std::f64::consts::FRAC_PI_2 {
+                0.0
+            } else {
+                f64::NAN
+            }
+        })
+        .collect()
 }
 
 /// Temporal sinc correction factor used by k-space PSTD updates.

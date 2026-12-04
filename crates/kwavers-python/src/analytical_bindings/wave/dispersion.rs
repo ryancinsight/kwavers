@@ -51,7 +51,7 @@ pub fn centered_fd_modified_wavenumber(
 ///     cfl: CFL number.
 ///
 /// Returns:
-///     Relative phase error array.
+///     Relative phase error array with NaN for unstable modes.
 #[pyfunction]
 #[pyo3(signature = (kh, cfl))]
 pub fn pstd_phase_error(
@@ -73,7 +73,7 @@ pub fn pstd_phase_error(
 ///     cfl: CFL number.
 ///
 /// Returns:
-///     Residual phase error array after k-space correction.
+///     Homogeneous-medium phase error with NaN above temporal Nyquist.
 #[pyfunction]
 #[pyo3(signature = (kh, cfl))]
 pub fn kspace_correction_error(
