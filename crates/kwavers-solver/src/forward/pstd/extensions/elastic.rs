@@ -2,6 +2,16 @@
 //! kernels that turn the canonical [`super::super::PSTDSolver`] into a
 //! μ-aware elastic stepper.
 //!
+//! # Heterogeneous-media warning
+//!
+//! The two `apply_*_in_place` kernels below multiply **spectral** fields by
+//! **real-space** `λ/μ/ρ` pointwise. That is exact only for homogeneous media.
+//! For heterogeneous media it is a convolution error (wrong wave speed,
+//! broken Hermitian symmetry); use
+//! [`super::elastic_orchestrator::ElasticPstdOrchestrator`] instead, which
+//! differentiates in k-space and applies coefficients in real space (see
+//! `elastic_orchestrator/leapfrog_step.rs`).
+//!
 //! # Theorem (acoustic-fluid limit)
 //!
 //! For Lamé parameters with `μ ≡ 0` everywhere on the grid, both spectral
@@ -102,6 +112,11 @@ impl PstdElasticPlugin {
     }
 
     /// Update the spectral stress tensor in place.
+    ///
+    /// # Heterogeneous-media warning
+    ///
+    /// Exact only for spatially constant `λ/μ`. For heterogeneous media use
+    /// [`super::elastic_orchestrator::ElasticPstdOrchestrator`].
     ///
     /// # Mathematical specification
     ///

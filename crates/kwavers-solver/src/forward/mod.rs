@@ -10,7 +10,7 @@
 //! | Acoustic fluid (μ = 0)      | Pseudospectral (FFT)  | k-space corrected   | [`pstd::PSTDSolver`]                                                                                              |
 //! | Acoustic fluid (μ = 0)      | 4th-order FD          | Leapfrog            | [`crate::forward::fdtd::solver::GenericFdtdSolver`]                                                                                       |
 //! | Acoustic fluid (μ = 0)      | Pseudospectral (GPU)  | k-space corrected   | `kwavers_gpu::pstd_gpu::GpuPstdSolver` (consolidated into the kwavers-gpu crate) |
-//! | Elastic isotropic (μ ≥ 0)   | Pseudospectral (FFT)  | k-space corrected   | [`pstd::PSTDSolver`] **+ `pstd::extensions::PstdElasticPlugin`** — μ = 0 reduces to baseline acoustic PSTD      |
+//! | Elastic isotropic (μ ≥ 0)   | Pseudospectral (FFT)  | k-space corrected   | [`pstd::PSTDSolver`] **+ `pstd::extensions::PstdElasticPlugin`** (homogeneous media only) or `pstd::extensions::ElasticPstdOrchestrator` (heterogeneous) — μ = 0 reduces to baseline acoustic PSTD |
 //! | Elastic isotropic (μ ≥ 0)   | 4th-order FD coll.    | Velocity-Verlet     | [`elastic::swe::ElasticWaveSolver`]                                                                               |
 //! | Elastic nonlinear           | 4th-order FD          | RK / IMEX           | [`elastic::nonlinear::NonlinearElasticWaveSolver`]                                                                |
 //! | Poroelastic                 | FD                    | Leapfrog            | [`poroelastic`]                                                                                                   |
