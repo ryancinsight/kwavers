@@ -156,11 +156,10 @@ impl SourceHandler {
                     },
                 ));
             }
-            for ([i, j, k], &val) in mask.indexed_iter() {
-                if val != 0.0 {
-                    u_indices.push((i, j, k, val));
-                }
-            }
+            // Use the same Fortran (k-Wave) active-point order as pressure.
+            // leto indexed_iter is row-major (k fastest); multi-row u_signal
+            // rows follow the Fortran order, so enumerate explicitly here.
+            u_indices = collect_pressure_indices_fortran(mask);
         }
 
         if source.p_mask.is_some() {
@@ -276,5 +275,53 @@ impl SourceHandler {
     #[must_use]
     pub fn velocity_mode(&self) -> SourceMode {
         self.source.u_mode
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn velocity_source_rows_follow_fortran_mask_order() {
+        let grid = Grid::new(3, 2, 2, 1e-3, 1e-3, 1e-3).unwrap();
+        let shape = [grid.nx, grid.ny, grid.nz];
+        // Active points in x-fastest order, with gaps and unequal mask weights.
+        let sources = [([2, 0, 0], 2.0), ([0, 1, 0], 3.0), ([0, 0, 1], 4.0)];
+        let mut mask = Array3::zeros(shape);
+        for (point, weight) in sources {
+            mask[point] = weight;
+        }
+
+        // Each axis, source row, and time sample has a distinct signal.
+        let sample = |axis, row, time| (100 * axis + 10 * row + time + 1) as f64;
+        let signal = Array3::from_shape_fn([3, sources.len(), 2], |[axis, row, time]| {
+            sample(axis, row, time)
+        });
+        let handler = SourceHandler::new(
+            GridSource {
+                u_mask: Some(mask),
+                u_signal: Some(signal),
+                u_mode: SourceMode::Dirichlet,
+                ..GridSource::default()
+            },
+            &grid,
+        )
+        .unwrap();
+
+        for time in 0..2 {
+            let mut ux = Array3::zeros(shape);
+            let mut uy = Array3::zeros(shape);
+            let mut uz = Array3::zeros(shape);
+            handler.inject_force_source(time, &mut ux, &mut uy, &mut uz);
+
+            for (axis, field) in [ux, uy, uz].into_iter().enumerate() {
+                let mut expected = Array3::zeros(shape);
+                for (row, (point, weight)) in sources.into_iter().enumerate() {
+                    expected[point] = weight * sample(axis, row, time);
+                }
+                assert_eq!(field, expected, "axis {axis}, time {time}");
+            }
+        }
     }
 }
