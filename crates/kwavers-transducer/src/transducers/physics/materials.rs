@@ -300,7 +300,7 @@ impl AcousticLens {
         let sound_speed_tissue = SOUND_SPEED_TISSUE; // m/s in tissue
 
         // Calculate radius of curvature using lens equation
-        let radius = focal_length * (sound_speed_tissue - sound_speed_lens) / sound_speed_tissue;
+        let radius = focal_length * (sound_speed_tissue - sound_speed_lens) / sound_speed_lens;
 
         // Calculate center thickness
         let sagitta = aperture.powi(2) / (8.0 * radius.abs());
@@ -319,8 +319,8 @@ impl AcousticLens {
     /// Calculate focal length in the medium
     #[must_use]
     pub fn focal_length(&self, medium_sound_speed: f64) -> f64 {
-        let _speed_ratio = medium_sound_speed / self.sound_speed;
-        self.radius_of_curvature * medium_sound_speed / (medium_sound_speed - self.sound_speed)
+        let _speed_ratio = medium_sound_speed / self.sound_speed; // kept for API clarity
+        self.radius_of_curvature * self.sound_speed / (medium_sound_speed - self.sound_speed)
     }
 
     /// Calculate f-number (focal length / aperture)
