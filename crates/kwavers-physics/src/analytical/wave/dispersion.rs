@@ -53,28 +53,45 @@ pub fn centered_fd_modified_wavenumber(kh_arr: &[f64], order: u32) -> Result<Vec
         .collect())
 }
 
-/// Relative phase-velocity error of the PSTD / k-space scheme.
+/// Relative phase-velocity error of plain PSTD with leapfrog time stepping
+/// (no k-space correction).
 ///
-/// PSTD is spectrally exact up to the Nyquist limit; returns zeros for all
-/// spatial frequencies within that range. Values outside the Nyquist limit
-/// (kh > π) are undefined and also returned as 0.
+/// The spectral derivative is exact for resolved modes. Leapfrog stepping adds
+/// temporal dispersion with the relative phase-velocity error
+/// ```text
+/// ε(kh) = 2·arcsin(CFL·kh/2) / (CFL·kh) − 1
+/// ```
+/// The zero-step and zero-wavenumber limits are zero. A mode with
+/// `|CFL·kh/2| > 1` is unstable and has no real phase error (`NaN`).
 ///
 /// # Reference
-/// Liu (1997), *J. Comput. Phys.* 131, 306.
+/// Tabei et al. (2002), *J. Acoust. Soc. Am.* 111, 53; Treeby & Cox (2010).
 #[must_use]
-#[inline]
-pub fn pstd_phase_error(kh_arr: &[f64]) -> Vec<f64> {
-    vec![0.0; kh_arr.len()]
+pub fn pstd_phase_error(kh_arr: &[f64], cfl: f64) -> Vec<f64> {
+    kh_arr
+        .iter()
+        .map(|&kh| {
+            let x = 0.5 * cfl * kh;
+            if x.abs() < 1e-3 {
+                // Taylor expansion of asin(x)/x - 1 near zero.
+                let x2 = x * x;
+                x2 * (0.075_f64.mul_add(x2, 1.0 / 6.0))
+            } else {
+                x.asin() / x - 1.0
+            }
+        })
+        .collect()
 }
 
-/// Relative temporal dispersion error of the k-space correction.
+/// Residual relative error of the k-space-corrected staggered leapfrog.
 ///
-/// The k-space method applies a temporal sinc correction; the remaining
-/// relative error compared with the exact continuous dispersion relation is:
-/// ```text
-/// ε(kh) = sinc(CFL·kh/2) / sinc(kh/2) − 1
-/// ```
-/// where sinc(x) = sin(x)/x (normalized sinc is NOT used here).
+/// With κ = sinc(c·dt·k/2) the scheme satisfies
+/// sin(ω·dt/2) = sin(c·k·dt/2), so ω = c·k exactly in a homogeneous medium
+/// (`c = c_ref`) for frequencies up to and including the temporal Nyquist
+/// limit. Modes above that limit alias and return `NaN`.
+///
+/// For heterogeneous media (c ≠ c_ref) the error is
+/// 2·arcsin(sinc(c_ref·dt·k/2)·c·dt·k/2)/(c·dt·k) − 1.
 ///
 /// # Reference
 /// Tabei et al. (2002), *J. Acoust. Soc. Am.* 111, 53.
@@ -83,12 +100,10 @@ pub fn kspace_correction_error(kh_arr: &[f64], cfl: f64) -> Vec<f64> {
     kh_arr
         .iter()
         .map(|&kh| {
-            let numerator = sinc(cfl * kh / 2.0);
-            let denominator = sinc(kh / 2.0);
-            if denominator.abs() < 1e-15 {
+            if (0.5 * cfl * kh).abs() <= std::f64::consts::FRAC_PI_2 {
                 0.0
             } else {
-                numerator / denominator - 1.0
+                f64::NAN
             }
         })
         .collect()
