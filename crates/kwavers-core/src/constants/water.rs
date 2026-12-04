@@ -167,8 +167,26 @@ impl WaterProperties {
         NEPER2DB * 1e12 * frequency_mhz * frequency_mhz * a_on_fsqr
     }
 
-    /// Calculate water absorption coefficient
-    /// Based on Francois & Garrison (1982) model
+    /// Calculate seawater absorption with the Francois & Garrison (1982) model.
+    ///
+    /// Sums the boric-acid and magnesium-sulfate relaxations and the
+    /// pure-water viscous term, each with its pressure (depth) correction.
+    /// Depth enters every correction in metres, as in the published fit.
+    ///
+    /// # Arguments
+    /// * `frequency` — Frequency in Hz
+    /// * `temperature` — Temperature in degrees Celsius
+    /// * `depth` — Depth in metres
+    /// * `salinity` — Salinity in parts per thousand
+    /// * `ph` — pH
+    ///
+    /// # Returns
+    /// Absorption in Np/m
+    ///
+    /// # References
+    /// R. E. Francois and G. R. Garrison (1982) "Sound absorption based on
+    /// ocean measurements. Part II: Boric acid contribution and equation for
+    /// total absorption," J. Acoust. Soc. Am. 72(6), 1879-1890.
     #[must_use]
     pub fn absorption_coefficient(
         frequency: f64,   // Hz
@@ -180,17 +198,20 @@ impl WaterProperties {
         let f = frequency / 1e3; // Convert to kHz
         let t = temperature;
         let s = salinity;
-        let d = depth / 1e3; // Convert to km
+        let d = depth; // metres in every pressure correction
+        let theta = 273.0 + t;
+        // The fit's own sound speed, with salinity and depth terms.
+        let c = 0.0167f64.mul_add(d, 1.19f64.mul_add(s, 3.21f64.mul_add(t, 1412.0)));
 
         // Boric acid contribution
-        let f1 = 0.78 * (s / 35.0).sqrt() * (t / 26.0).exp();
-        let a1 = 8.86 / Self::sound_speed(t) * 10.0_f64.powf(0.78f64.mul_add(ph, -5.0));
+        let f1 = 2.8 * (s / 35.0).sqrt() * 10.0_f64.powf(4.0 - 1245.0 / theta);
+        let a1 = 8.86 / c * 10.0_f64.powf(0.78f64.mul_add(ph, -5.0));
         let p1 = 1.0;
         let boric = a1 * p1 * f1 * f * f / (f1 * f1 + f * f);
 
         // Magnesium sulfate contribution
-        let f2 = 42.0 * (t / 17.0).exp();
-        let a2 = 21.44 * s / Self::sound_speed(t) * 0.025f64.mul_add(t, 1.0);
+        let f2 = 8.17 * 10.0_f64.powf(8.0 - 1990.0 / theta) / 0.0018f64.mul_add(s - 35.0, 1.0);
+        let a2 = 21.44 * s / c * 0.025f64.mul_add(t, 1.0);
         let p2 = (6.2e-9 * d).mul_add(d, 1.37e-4f64.mul_add(-d, 1.0));
         let magnesium = a2 * p2 * f2 * f * f / (f2 * f2 + f * f);
 
@@ -237,5 +258,31 @@ mod tests {
             assert!(a.is_finite() && a > prev, "non-monotone at {f} Hz: {a}");
             prev = a;
         }
+    }
+
+    /// Fresh water keeps only the pure-water term, A3 P3 f^2 dB/km. At
+    /// 10 C, A3 = 4.937e-4 - 2.59e-5 T + 9.11e-7 T^2 - 1.50e-8 T^3
+    /// = 3.108e-4 dB/(km kHz^2), and at 1000 m the pressure correction is
+    /// P3 = 1 - 3.83e-5 D + 4.9e-10 D^2 = 0.96219 with D in metres.
+    #[test]
+    fn francois_garrison_pure_water_depth_correction_uses_metres() {
+        use crate::constants::acoustic_parameters::DB_TO_NP;
+        let surface = WaterProperties::absorption_coefficient(100e3, 10.0, 0.0, 0.0, 7.0);
+        let deep = WaterProperties::absorption_coefficient(100e3, 10.0, 1000.0, 0.0, 7.0);
+        let expected_surface = 3.108e-4 * 1e4 * DB_TO_NP / 1e3;
+        assert!((surface - expected_surface).abs() < 1e-12, "surface {surface}");
+        assert!((deep / surface - 0.96219).abs() < 1e-12, "P3 {}", deep / surface);
+    }
+
+    /// The magnesium-sulfate relaxation dominates near 100 kHz in seawater,
+    /// so its depth correction P2 = 1 - 1.37e-4 D + 6.2e-9 D^2 (D in metres)
+    /// must reduce absorption at 4 km by roughly 40-50%, not by the 0.05% a
+    /// kilometre-scaled depth would give.
+    #[test]
+    fn francois_garrison_seawater_depth_reduces_relaxation_absorption() {
+        let surface = WaterProperties::absorption_coefficient(100e3, 4.0, 0.0, 35.0, 8.0);
+        let deep = WaterProperties::absorption_coefficient(100e3, 4.0, 4000.0, 35.0, 8.0);
+        let ratio = deep / surface;
+        assert!((0.5..0.65).contains(&ratio), "depth ratio {ratio}");
     }
 }
