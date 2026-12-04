@@ -270,8 +270,15 @@ mod tests {
         let surface = WaterProperties::absorption_coefficient(100e3, 10.0, 0.0, 0.0, 7.0);
         let deep = WaterProperties::absorption_coefficient(100e3, 10.0, 1000.0, 0.0, 7.0);
         let expected_surface = 3.108e-4 * 1e4 * DB_TO_NP / 1e3;
-        assert!((surface - expected_surface).abs() < 1e-12, "surface {surface}");
-        assert!((deep / surface - 0.96219).abs() < 1e-12, "P3 {}", deep / surface);
+        assert!(
+            (surface - expected_surface).abs() < 1e-12,
+            "surface {surface}"
+        );
+        assert!(
+            (deep / surface - 0.96219).abs() < 1e-12,
+            "P3 {}",
+            deep / surface
+        );
     }
 
     /// The magnesium-sulfate relaxation dominates near 100 kHz in seawater,
