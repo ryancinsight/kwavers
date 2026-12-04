@@ -51,25 +51,35 @@ impl TDOAProcessor {
 
         let mut residuals = vec![0.0; sensor_positions.len()];
         for _ in 0..self.config.refinement_iterations {
-            let mut jacobian = [[0.0; 3]; 16]; // Up to 16 sensors
+            let mut jacobian = vec![[0.0; 3]; sensor_positions.len()];
             for r in residuals.iter_mut() {
                 *r = 0.0;
             }
-            let n_sensors = sensor_positions.len().min(16);
+            let n_sensors = sensor_positions.len();
 
+            // TDOA (range-difference) model: residual = (Ri - R0)/c - tau_i.
+            // Reference is sensor 0, matching documented time-difference inputs.
+            let dx0 = position[0] - sensor_positions[0][0];
+            let dy0 = position[1] - sensor_positions[0][1];
+            let dz0 = position[2] - sensor_positions[0][2];
+            let r0 = dz0.mul_add(dz0, dx0.mul_add(dx0, dy0 * dy0)).sqrt();
+            let inv_r0 = if r0 > 1e-6 { 1.0 / r0 } else { 0.0 };
             // Compute Jacobian and residuals
-            for (i, sensor_pos) in sensor_positions.iter().enumerate().take(16) {
+            for (i, sensor_pos) in sensor_positions.iter().enumerate() {
                 let dx = position[0] - sensor_pos[0];
                 let dy = position[1] - sensor_pos[1];
                 let dz = position[2] - sensor_pos[2];
                 let distance = dz.mul_add(dz, dx.mul_add(dx, dy * dy)).sqrt();
 
                 if distance > 1e-6 {
-                    jacobian[i][0] = dx / (distance * c);
-                    jacobian[i][1] = dy / (distance * c);
-                    jacobian[i][2] = dz / (distance * c);
+                    let inv_ri = 1.0 / distance;
+                    // Range-difference Jacobian: (ui - u0)/c.
+                    jacobian[i][0] = (dx * inv_ri - dx0 * inv_r0) / c;
+                    jacobian[i][1] = (dy * inv_ri - dy0 * inv_r0) / c;
+                    jacobian[i][2] = (dz * inv_ri - dz0 * inv_r0) / c;
 
-                    residuals[i] = distance / c - time_delays.get(i).copied().unwrap_or(0.0);
+                    residuals[i] =
+                        (distance - r0) / c - time_delays.get(i).copied().unwrap_or(0.0);
                 }
             }
 
@@ -172,14 +182,18 @@ impl LocalizationProcessor for TDOAProcessor {
         // on the order of one sample period (dt) yields ~37% confidence.
         let c = self.config.config.sound_speed;
         let dt = 1.0 / self.config.config.sampling_frequency;
-        let n_sensors = sensor_positions.len().min(16);
+        let n_sensors = sensor_positions.len();
         let mut rss = 0.0_f64;
+        let dx0 = refined_position[0] - sensor_positions[0][0];
+        let dy0 = refined_position[1] - sensor_positions[0][1];
+        let dz0 = refined_position[2] - sensor_positions[0][2];
+        let r0 = dz0.mul_add(dz0, dx0.mul_add(dx0, dy0 * dy0)).sqrt();
         for (i, sensor_pos) in sensor_positions.iter().enumerate().take(n_sensors) {
             let dx = refined_position[0] - sensor_pos[0];
             let dy = refined_position[1] - sensor_pos[1];
             let dz = refined_position[2] - sensor_pos[2];
             let distance = dz.mul_add(dz, dx.mul_add(dx, dy * dy)).sqrt();
-            let predicted_delay = distance / c;
+            let predicted_delay = (distance - r0) / c;
             let residual = predicted_delay - time_delays.get(i).copied().unwrap_or(0.0);
             rss += residual * residual;
         }
