@@ -16,6 +16,43 @@ impl PressureSamples3 for leto::Array3<f64> {
 }
 
 impl SensorRecorder {
+    /// Start a new recording with the same sensor selection and capacity.
+    ///
+    /// Clears samples and statistics in place. Existing buffers are retained,
+    /// including storage visible through full-capacity and checkpoint views.
+    pub fn reset(&mut self) {
+        self.next_step = 0;
+        for buffer in [
+            &mut self.pressure,
+            &mut self.ux_data,
+            &mut self.uy_data,
+            &mut self.uz_data,
+            &mut self.ix_data,
+            &mut self.iy_data,
+            &mut self.iz_data,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            buffer.fill(0.0);
+        }
+        for sum in [&mut self.ix_sum, &mut self.iy_sum, &mut self.iz_sum]
+            .into_iter()
+            .flatten()
+        {
+            sum.fill(0.0);
+        }
+        if let Some(stats) = &mut self.stats {
+            stats.reset();
+        }
+        for stats in [&mut self.ux_stats, &mut self.uy_stats, &mut self.uz_stats]
+            .into_iter()
+            .flatten()
+        {
+            stats.reset();
+        }
+    }
+
     /// Record one pressure time step at all sensor positions.
     ///
     /// Also updates pressure spatial statistics (max/min/rms/final) when
