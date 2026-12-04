@@ -18,6 +18,8 @@
 <a id="kw-ci-therapy-exclusive"></a>- [KW-CI-THERAPY-EXCLUSIVE](backlog/kw-ci-therapy-exclusive.md) — Four kwavers-therapy tests still run alone [patch] — todo
 <a id="kw-ci-per-pr-matrix-starvation-2026-09-08"></a>- [KW-CI-PER-PR-MATRIX-STARVATION-2026-09-08](backlog/kw-ci-per-pr-matrix-starvation-2026-09-08.md) — Per-PR CI runs the scheduled matrix [patch] [ci] [perf] — todo
 <a id="kw-ci-sccache-startup"></a>- [KW-CI-SCCACHE-STARTUP](backlog/kw-ci-sccache-startup.md) — A hosted job fails before compiling when the sccache server does not start [patch] — todo
+<a id="kw-conf-long-parameter-lists"></a>- [KW-CONF-LONG-PARAMETER-LISTS](backlog/kw-conf-long-parameter-lists.md) — `implicit_stage_solve` takes nine parameters behind a workspace-wide `too_many_arguments` allow [patch] — todo
+<a id="kw-conf-public-parameter-lists"></a>- [KW-CONF-PUBLIC-PARAMETER-LISTS](backlog/kw-conf-public-parameter-lists.md) — `kuji_images` and `compression_phase_outflux` take ten parameters in published crates [major] — blocked
 <a id="kw-dep-039"></a>- [KW-DEP-039](backlog/kw-dep-039.md) — Make Gaia an Atlas-local dependency [patch] — todo
 <a id="kw-dep-040"></a>- [KW-DEP-040](backlog/kw-dep-040.md) — Migrate first-party floors past Apollo 0.28 / Consus 0.2 [minor] — todo
 <a id="kw-diag-037"></a>- [KW-DIAG-037](backlog/kw-diag-037.md) — Promote multimodal fusion to Diagnostics [major] — todo
