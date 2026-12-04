@@ -46,7 +46,7 @@ pub enum PistonApodization {
     Uniform,
     /// Gaussian apodization
     Gaussian { sigma: f64 },
-    /// Cosine apodization (edge tapering)
+    /// Raised-cosine taper from unity at the centre to zero at the rim.
     Cosine,
     /// Custom apodization function
     Custom {
@@ -135,8 +135,8 @@ impl PistonSource {
                 }
             }
             PistonApodization::Cosine => {
-                if radial_distance <= self.radius {
-                    (PI * radial_distance / self.radius).cos()
+                if radial_distance < self.radius {
+                    0.5 * (1.0 + (PI * (radial_distance / self.radius)).cos())
                 } else {
                     0.0
                 }
@@ -258,6 +258,23 @@ impl PistonBuilder {
 mod tests {
     use super::*;
     use kwavers_signal::NullSignal;
+
+    #[test]
+    fn cosine_mask_tapers_to_zero_without_inverting_the_outer_aperture() {
+        let grid = Grid::new(6, 2, 2, 1.0e-3, 1.0e-3, 1.0e-3).unwrap();
+        let piston = PistonBuilder::new()
+            .diameter(8.0e-3)
+            .apodization(PistonApodization::Cosine)
+            .build(Arc::new(NullSignal));
+
+        let mask = piston.create_mask(&grid);
+        let radial = [0, 1, 2, 3, 4, 5].map(|i| mask[[i, 0, 0]]);
+        assert_eq!(radial[0], 1.0);
+        assert!((radial[2] - 0.5).abs() < 1.0e-12);
+        assert!(radial[3] > 0.0);
+        assert_eq!(&radial[4..], &[0.0, 0.0]);
+        assert!(radial[..5].windows(2).all(|pair| pair[0] > pair[1]));
+    }
 
     #[test]
     fn position_visitor_matches_owned_positions() {
