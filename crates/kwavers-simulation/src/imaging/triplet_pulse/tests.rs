@@ -1,6 +1,7 @@
 //! Tests for the triplet-pulse simulation orchestration.
 
 use super::*;
+use eunomia::F64;
 
 fn approx_eq(a: f64, b: f64, tol: f64) -> bool {
     (a - b).abs() <= tol
@@ -354,7 +355,7 @@ fn simulate_receiver_returns_nonzero_trace() {
         .expect("single-bubble cloud solve must converge");
     // Causality: nothing arrives before the window start's
     // retarded time.
-    let lo = (start as f64 + delay_samples).ceil() as usize;
+    let lo = (F64::from_count(start).0 + delay_samples).ceil() as usize;
     assert!(
         trace[..lo].iter().all(|&v| v == 0.0),
         "trace is nonzero before the first arrival (D1)"
@@ -365,9 +366,9 @@ fn simulate_receiver_returns_nonzero_trace() {
         .max_by(|(_, a), (_, b)| a.abs().partial_cmp(&b.abs()).unwrap())
         .map(|(i, _)| i)
         .unwrap();
-    let expected = start as f64 + peak_off as f64 + delay_samples;
+    let expected = F64::from_count(start).0 + F64::from_count(peak_off).0 + delay_samples;
     assert!(
-        (peak_idx as f64 - expected).abs() <= 2.0,
+        (F64::from_count(peak_idx).0 - expected).abs() <= 2.0,
         "trace peak at sample {peak_idx}, expected {expected:.1} (window start {start} + peak offset {peak_off} + delay {delay_samples:.1} samples)"
     );
     assert!(peak(&trace) > 0.0, "single-bubble trace is all zero (D1)");
@@ -419,7 +420,7 @@ fn cloud_bubble_only_rf_peak_matches_prototype() {
     let dt = 1.0 / (cloud.config.frequency_hz * 500.0);
     let mut peak_env = 0.0_f64;
     for (k, &s) in source.iter().enumerate() {
-        let t_local = (start + k) as f64 * dt - 9.0 / cloud.config.frequency_hz;
+        let t_local = F64::from_count(start + k).0 * dt - 9.0 / cloud.config.frequency_hz;
         let env = (-0.5 * (t_local / 0.7e-6).powi(2)).exp();
         peak_env = peak_env.max((s * env).abs());
     }

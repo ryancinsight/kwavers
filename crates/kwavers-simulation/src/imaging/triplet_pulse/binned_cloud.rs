@@ -41,6 +41,7 @@
 //! test below.
 
 use super::TripletPulseCloud;
+use eunomia::F64;
 
 /// A bubble size distribution on a binned radius grid, in the
 /// formation model's format: bin-centre radii `[m]` and per-bin
@@ -122,7 +123,7 @@ impl BinnedSizeDistribution {
 /// so the result is deterministic.
 #[must_use]
 pub fn largest_remainder_counts(fractions: &[f64], n: usize) -> Vec<usize> {
-    let exact: Vec<f64> = fractions.iter().map(|f| f * n as f64).collect();
+    let exact: Vec<f64> = fractions.iter().map(|f| f * F64::from_count(n).0).collect();
     let mut counts: Vec<usize> = exact.iter().map(|e| e.floor() as usize).collect();
     let mut remaining = n.saturating_sub(counts.iter().sum());
     let mut order: Vec<usize> = (0..fractions.len()).collect();
@@ -244,9 +245,9 @@ mod tests {
             let counts = largest_remainder_counts(&dist.fractions(), n);
             assert_eq!(counts.iter().sum::<usize>(), n);
             for (i, &c) in counts.iter().enumerate() {
-                let exact = dist.fractions()[i] * n as f64;
+                let exact = dist.fractions()[i] * F64::from_count(n).0;
                 assert!(
-                    (c as f64 - exact).abs() < 1.0,
+                    (F64::from_count(c).0 - exact).abs() < 1.0,
                     "bin {i}: count {c} vs exact {exact}"
                 );
             }
@@ -274,7 +275,7 @@ mod tests {
         let dist = kuji_like();
         assert!((dist.median_radius_m() - 2.772e-6).abs() < 1e-12);
         let sampled = sample_binned_cloud(&dist, 1000, 7, [0.0, 0.0, 0.0], 1.0e-3);
-        let mean = sampled.iter().map(|&(_, r)| r).sum::<f64>() / sampled.len() as f64;
+        let mean = sampled.iter().map(|&(_, r)| r).sum::<f64>() / F64::from_count(sampled.len()).0;
         // Largest-remainder error on the mean is < one bin spacing / N.
         assert!(
             (mean - dist.mean_radius_m()).abs() < 5e-9,
