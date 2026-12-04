@@ -151,7 +151,11 @@ fn real_svd_removes_stationary_tissue_and_preserves_flow() {
         let filter = SignalSvdClutterFilter::new(config).unwrap();
         let output = filter.filter(&data).unwrap();
         for ([pixel, frame], &actual) in output.indexed_iter() {
-            let expected = if pixel == 2 { blood[frame % blood.len()] } else { 0.0 };
+            let expected = if pixel == 2 {
+                blood[frame % blood.len()]
+            } else {
+                0.0
+            };
             assert!(
                 (actual - expected).abs() < 1e-12,
                 "pixel {pixel}, frame {frame}: expected {expected}, got {actual}"
