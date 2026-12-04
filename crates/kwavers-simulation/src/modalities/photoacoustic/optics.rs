@@ -121,11 +121,11 @@ pub fn initialize_optical_properties(
 ///
 /// - `grid`: Computational grid
 /// - `optical_properties`: Spatial distribution of optical properties
-/// - `laser_fluence`: Incident laser fluence at surface [W/m² or J/m²]
+/// - `laser_fluence`: Incident laser fluence at surface [J/m²]
 ///
 /// # Returns
 ///
-/// Optical fluence field Φ(r) in W/m² (steady-state) or J/m² (pulsed)
+/// Optical pulse fluence field Φ(r) in J/m².
 ///
 /// # Implementation Details
 ///
@@ -172,7 +172,7 @@ pub fn compute_fluence_at_wavelength(
     let solver = DiffusionSolver::new(grid.clone(), optical_properties.clone(), config)?;
 
     // Create source term: uniform illumination from top surface (z=0)
-    // Source units: W/m³ for steady-state (or J/m³ for pulsed)
+    // Pulse-integrated source units: J/m³.
     let mut source = LetoArray3::zeros([nx, ny, nz]);
 
     // Top surface illumination (first layer in z)
@@ -197,12 +197,12 @@ pub fn compute_fluence_at_wavelength(
 ///
 /// - `grid`: Computational grid
 /// - `optical_properties`: Spatial distribution of optical properties
-/// - `laser_fluence`: Incident laser fluence [W/m² or J/m²]
+/// - `laser_fluence`: Incident laser fluence [J/m²]
 /// - `wavelengths`: Vector of wavelengths in nanometers
 ///
 /// # Returns
 ///
-/// Vector of fluence fields, one per wavelength
+/// Vector of pulse fluence fields in J/m², one per wavelength.
 ///
 /// # Performance
 ///
@@ -223,7 +223,7 @@ pub fn compute_fluence_at_wavelength(
 /// let fluence_fields = compute_multi_wavelength_fluence(
 ///     &grid,
 ///     &optical_properties,
-///     1e6, // 1 MJ/m² laser fluence
+///     200.0, // J/m² (20 mJ/cm²)
 ///     &wavelengths,
 /// )?;
 /// assert_eq!(fluence_fields.len(), 4);
