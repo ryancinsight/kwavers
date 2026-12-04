@@ -176,7 +176,7 @@ pub fn instantaneous_frequency(signal: &Array1<f64>, dt: f64) -> Array1<f64> {
         while dphi < -std::f64::consts::PI {
             dphi += TWO_PI;
         }
-        freq[i] = dphi / (2.0 * dt) * factor;
+        freq[i] = dphi * 0.5 * factor;
     }
 
     // Backward difference for last point
