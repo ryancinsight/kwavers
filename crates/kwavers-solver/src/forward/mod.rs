@@ -10,7 +10,7 @@
 //! | Acoustic fluid (μ = 0)      | Pseudospectral (FFT)  | k-space corrected   | [`pstd::PSTDSolver`]                                                                                              |
 //! | Acoustic fluid (μ = 0)      | 4th-order FD          | Leapfrog            | [`crate::forward::fdtd::solver::GenericFdtdSolver`]                                                                                       |
 //! | Acoustic fluid (μ = 0)      | Pseudospectral (GPU)  | k-space corrected   | `kwavers_gpu::pstd_gpu::GpuPstdSolver` (consolidated into the kwavers-gpu crate) |
-//! | Elastic isotropic (μ ≥ 0)   | Pseudospectral (FFT)  | k-space corrected   | [`pstd::PSTDSolver`] **+ `pstd::extensions::PstdElasticPlugin`** (homogeneous media only) or `pstd::extensions::ElasticPstdOrchestrator` (heterogeneous) — μ = 0 reduces to baseline acoustic PSTD |
+//! | Elastic isotropic (μ ≥ 0)   | Pseudospectral (FFT)  | k-space corrected   | [pstd::extensions::ElasticPstdOrchestrator] (including heterogeneous media) |
 //! | Elastic isotropic (μ ≥ 0)   | 4th-order FD coll.    | Velocity-Verlet     | [`elastic::swe::ElasticWaveSolver`]                                                                               |
 //! | Elastic nonlinear           | 4th-order FD          | RK / IMEX           | [`elastic::nonlinear::NonlinearElasticWaveSolver`]                                                                |
 //! | Poroelastic                 | FD                    | Leapfrog            | [`poroelastic`]                                                                                                   |
@@ -20,17 +20,10 @@
 //!
 //! # Architecture: elastic-as-PSTD-plugin
 //!
-//! Pseudospectral acoustic and pseudospectral elastic share the same FFT
-//! kernel; only the stress tensor differs (acoustic = isotropic pressure;
-//! elastic = full λ/μ stress). `pstd::extensions::PstdElasticPlugin`
-//! exposes the spectral elastic stress and velocity primitives so that
-//! [`pstd::PSTDSolver`] can be extended in place rather than duplicated.
-//!
-//! With `μ ≡ 0` the plugin's `apply_stress_update_in_place` reduces
-//! mathematically to the baseline acoustic stress update (the shear pass
-//! constant-folds to zero — see the theorem on
-//! [`pstd::extensions::elastic`]); the elastic plugin therefore strictly
-//! generalises rather than competes with the acoustic path.
+//! Acoustic and elastic PSTD share FFT differentiation. The elastic
+//! orchestrator applies heterogeneous coefficients in real space.
+//! [pstd::extensions::PstdElasticPlugin] exposes lower-level spectral
+//! update kernels for homogeneous materials.
 //!
 //! Prior to consolidation, two pseudospectral wave steppers existed in
 //! parallel: [`pstd::PSTDSolver`] (acoustic) and a duplicate
