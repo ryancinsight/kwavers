@@ -296,6 +296,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn registered_fields_reports_sparse_discriminant_slots() {
+        let grid = Grid::new(2, 2, 2, 1.0, 1.0, 1.0).unwrap();
+        let mut registry = FieldRegistry::new(&grid);
+        let expected = [
+            UnifiedFieldType::Pressure,
+            UnifiedFieldType::Density,
+            UnifiedFieldType::LightFluence,
+        ];
+        registry.register_fields(&expected).unwrap();
+        registry.build().unwrap();
+
+        assert_eq!(registry.registered_fields(), expected);
+        assert!(!registry.has_field(UnifiedFieldType::VelocityY));
+    }
+
+    #[test]
     fn test_field_registry() {
         let grid = Grid::new(10, 10, 10, 1.0, 1.0, 1.0).unwrap();
         let mut registry = FieldRegistry::new(&grid);

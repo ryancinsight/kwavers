@@ -107,7 +107,7 @@ impl UnifiedFieldType {
         }
     }
 
-    /// Get unit string for this field
+    /// Get the unit for the typed field. Legacy arrays use [crate::indices::field_unit].
     #[must_use]
     pub fn unit(&self) -> &'static str {
         match self {
@@ -129,33 +129,44 @@ impl UnifiedFieldType {
         }
     }
 
-    /// Get all field types
+    const BY_INDEX: [Self; Self::COUNT] = [
+        Self::Pressure,
+        Self::Temperature,
+        Self::BubbleRadius,
+        Self::BubbleVelocity,
+        Self::Density,
+        Self::SoundSpeed,
+        Self::VelocityX,
+        Self::VelocityY,
+        Self::VelocityZ,
+        Self::StressXX,
+        Self::StressYY,
+        Self::StressZZ,
+        Self::StressXY,
+        Self::StressXZ,
+        Self::StressYZ,
+        Self::LightFluence,
+        Self::ChemicalConcentration,
+    ];
+
+    /// Get all typed fields in discriminant order.
     #[must_use]
     pub fn all() -> Vec<Self> {
-        vec![
-            Self::Pressure,
-            Self::Temperature,
-            Self::BubbleRadius,
-            Self::BubbleVelocity,
-            Self::Density,
-            Self::SoundSpeed,
-            Self::VelocityX,
-            Self::VelocityY,
-            Self::VelocityZ,
-            Self::StressXX,
-            Self::StressYY,
-            Self::StressZZ,
-            Self::StressXY,
-            Self::StressXZ,
-            Self::StressYZ,
-            Self::LightFluence,
-            Self::ChemicalConcentration,
-        ]
+        Self::BY_INDEX.to_vec()
     }
 
-    /// Create from index (efficient constant-time lookup)
+    /// Decode the index returned by [Self::index].
     #[must_use]
     pub fn from_index(index: usize) -> Option<Self> {
+        Self::BY_INDEX.get(index).copied()
+    }
+
+    /// Decode a slot in the legacy simulation-field array.
+    ///
+    /// This translates field identifiers. The two layouts can store different
+    /// physical quantities and units under corresponding identifiers.
+    #[must_use]
+    pub fn from_legacy_index(index: usize) -> Option<Self> {
         match index {
             field_indices::PRESSURE_IDX => Some(Self::Pressure),
             field_indices::TEMPERATURE_IDX => Some(Self::Temperature),
@@ -182,5 +193,26 @@ impl UnifiedFieldType {
 impl fmt::Display for UnifiedFieldType {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{} ({})", self.name(), self.unit())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn typed_and_legacy_indices_round_trip_in_their_own_layouts() {
+        for field in UnifiedFieldType::all() {
+            assert_eq!(UnifiedFieldType::from_index(field.index()), Some(field));
+            assert_eq!(
+                UnifiedFieldType::from_legacy_index(field.legacy_index()),
+                Some(field)
+            );
+        }
+        assert_eq!(UnifiedFieldType::from_index(UnifiedFieldType::COUNT), None);
+        assert_eq!(
+            UnifiedFieldType::from_legacy_index(field_indices::TOTAL_FIELDS),
+            None
+        );
     }
 }
