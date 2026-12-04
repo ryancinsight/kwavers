@@ -1,7 +1,7 @@
 // frequency_sweep/hyperbolic.rs - Hyperbolic frequency sweep
 
 use super::{
-    constants::{EPSILON, MIN_FREQUENCY, MIN_SWEEP_DURATION, SINGULARITY_AVOIDANCE_FACTOR, TWO_PI},
+    constants::{EPSILON, MIN_FREQUENCY, MIN_SWEEP_DURATION, TWO_PI},
     FrequencySweep,
 };
 use crate::Signal;
@@ -72,14 +72,19 @@ impl FrequencySweep for HyperbolicSweep {
             return 0.0;
         }
 
-        // Avoid singularity at t = duration
-        let t_safe = t.min(self.duration * SINGULARITY_AVOIDANCE_FACTOR);
-        let denominator = 1.0 - t_safe / self.duration;
+        // Linear-period (hyperbolic) sweep from f0 to f1:
+        // f(t) = f0*f1*T / (f1*T - (f1-f0)*t), so f(0) = f0 and f(T) = f1.
+        let f0 = self.start_frequency;
+        let f1 = self.stop_frequency;
+        if (f1 - f0).abs() < EPSILON {
+            return f0;
+        }
+        let denominator = f1 * self.duration - (f1 - f0) * t;
 
         if denominator.abs() < EPSILON {
-            self.stop_frequency
+            f1
         } else {
-            self.start_frequency / denominator
+            f0 * f1 * self.duration / denominator
         }
     }
 
@@ -88,14 +93,19 @@ impl FrequencySweep for HyperbolicSweep {
             return 0.0;
         }
 
-        // Integral of 1/(1-t/T) is -T*ln(1-t/T)
-        let t_safe = t.min(self.duration * SINGULARITY_AVOIDANCE_FACTOR);
-        let normalized = t_safe / self.duration;
+        // Phase is the integral of 2*pi*f(t):
+        // phi(t) = -2*pi*f0*f1*T/(f1-f0) * ln(1 - (f1-f0)*t/(f1*T))
+        let f0 = self.start_frequency;
+        let f1 = self.stop_frequency;
+        if (f1 - f0).abs() < EPSILON {
+            return TWO_PI * f0 * t;
+        }
+        let argument = 1.0 - (f1 - f0) * t / (f1 * self.duration);
 
-        if (1.0 - normalized).abs() < EPSILON {
-            TWO_PI * self.stop_frequency * t_safe
+        if argument.abs() < EPSILON {
+            TWO_PI * f1 * t
         } else {
-            -TWO_PI * self.start_frequency * self.duration * (1.0 - normalized).ln()
+            -TWO_PI * f0 * f1 * self.duration / (f1 - f0) * argument.ln()
         }
     }
 
@@ -104,8 +114,13 @@ impl FrequencySweep for HyperbolicSweep {
             return 0.0;
         }
 
+        let f0 = self.start_frequency;
+        let f1 = self.stop_frequency;
+        if (f1 - f0).abs() < EPSILON {
+            return 0.0;
+        }
         let freq = self.instantaneous_frequency(t);
-        freq * freq / (self.start_frequency * self.duration)
+        freq * freq * (f1 - f0) / (f0 * f1 * self.duration)
     }
 
     fn start_frequency(&self) -> f64 {
