@@ -153,7 +153,7 @@ pub struct SmithWangHistory {
 
 impl SmithWangHistory {
     /// New empty history for a bubble of reference radius
-    /// `reference_radius` [m], gas diffusivity `diffusivity`
+    /// `reference_radius` \[m\], gas diffusivity `diffusivity`
     /// [m²/s], and far-field concentration `far_field_concentration`
     /// [mol/m³]. The initial node is `t = 0`, `R = R_ref`, with the
     /// wall concentration set by the first step's start value —
@@ -192,7 +192,7 @@ impl SmithWangHistory {
         }
     }
 
-    /// Impose (or clear) a memory limit [s]: when the flux is
+    /// Impose (or clear) a memory limit \[s\]: when the flux is
     /// evaluated, history older than the limit is dropped and the
     /// kernel is rebased at the window start (segment granularity).
     /// This is Church's (1988) streaming-renewal composition; see
@@ -201,13 +201,13 @@ impl SmithWangHistory {
         self.memory_limit = memory_limit.filter(|m| *m > 0.0);
     }
 
-    /// Elapsed time [s].
+    /// Elapsed time \[s\].
     #[must_use]
     pub fn elapsed(&self) -> f64 {
         *self.t_nodes.last().unwrap_or(&0.0)
     }
 
-    /// Transformed time `A = ∫R̂⁴ dt` [s].
+    /// Transformed time `A = ∫R̂⁴ dt` \[s\].
     #[must_use]
     pub fn transformed_time(&self) -> f64 {
         *self.a_nodes.last().unwrap_or(&0.0)
@@ -225,8 +225,8 @@ impl SmithWangHistory {
         self.t_nodes.len()
     }
 
-    /// Advance one step: over `dt` [s] the bubble radius moves to
-    /// `radius` [m] (from the previous step's radius) and the wall
+    /// Advance one step: over `dt` \[s\] the bubble radius moves to
+    /// `radius` \[m\] (from the previous step's radius) and the wall
     /// concentration at the end of the step is `wall_concentration`
     /// [mol/m³] (Henry's law at the instantaneous gas pressure).
     /// Returns the molar flux `dn/dt` [mol/s] at the end of the
