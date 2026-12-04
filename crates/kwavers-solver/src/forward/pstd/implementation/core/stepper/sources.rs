@@ -244,15 +244,20 @@ impl PSTDSolver {
         self.fft.inverse_c2r_into(&mut self.p_k, &mut self.dpx);
     }
 
-    /// Convert a FullKSpace `GridSource` mass increment into the leapfrog forcing.
+    /// Convert FullKSpace grid and dynamic pressure sources into the leapfrog forcing.
     ///
-    /// Dynamic `Arc<dyn Source>` pressure sources stay on the historical path
-    /// in this slice. Dirichlet replacement is not differenced.
+    /// Both are the same per-component density increment StandardPSTD adds to
+    /// each active split-density array. Dirichlet replacement is not differenced,
+    /// and dynamic pressure sources are omitted in that case.
     ///
     /// # Errors
     ///
     /// Missing k-space operators when a mass source has to be differenced.
-    pub(super) fn inject_fullkspace_grid_source(&mut self, time_index: usize) -> KwaversResult<()> {
+    pub(super) fn inject_fullkspace_pressure_source(
+        &mut self,
+        time_index: usize,
+        dt: f64,
+    ) -> KwaversResult<()> {
         let pressure_mode = self.source_handler.pressure_mode();
         let grid_pressure = self.source_handler.has_pressure_source();
         let grid_is_mass = grid_pressure
@@ -260,6 +265,7 @@ impl PSTDSolver {
                 pressure_mode,
                 SourceMode::Additive | SourceMode::AdditiveNoCorrection
             );
+        let grid_is_dirichlet = grid_pressure && pressure_mode == SourceMode::Dirichlet;
         if grid_is_mass {
             let shifted = shifted_source_index(time_index, self.source_time_shift_samples);
             self.source_handler
@@ -267,24 +273,65 @@ impl PSTDSolver {
             if self.source_gain != 1.0 {
                 scale_real_field(&mut self.dpx, self.source_gain);
             }
-            if pressure_mode == SourceMode::Additive {
-                self.apply_kspace_source_correction();
-            }
-            let components = self.grid.dimensionality as f64;
-            let sound_speed = self.c_ref;
-            let (density, operators) = (&mut self.dpx, &mut self.kspace_operators);
-            let operators = operators.as_mut().ok_or_else(missing_kspace_operators)?;
-            commit_split_density_source(
-                density,
-                &mut operators.mass_source_pressure,
-                components,
-                sound_speed,
-            );
-        } else if grid_pressure && pressure_mode == SourceMode::Dirichlet {
+        } else if grid_is_dirichlet {
             self.source_handler
                 .add_pressure_source_into_density(time_index, &mut self.dpx);
         }
+
+        let sample_time = if grid_is_dirichlet {
+            time_index as f64 * dt
+        } else {
+            shifted_source_index(time_index, self.source_time_shift_samples) as f64 * dt
+        };
+        let mut dynamic_mass = false;
+        for (idx, (source, mask)) in self.dynamic_sources.iter().enumerate() {
+            if source.source_type() != SourceField::Pressure {
+                continue;
+            }
+            let amplitude = source.amplitude(sample_time);
+            let scale = injection_scale(self.source_injection_modes[idx]);
+            if grid_is_dirichlet {
+                if amplitude.abs() < 1e-12 {
+                    continue;
+                }
+                add_masked_source_term(&mut self.dpx, mask, amplitude * scale);
+                continue;
+            }
+            dynamic_mass = true;
+            if amplitude.abs() < 1e-12 {
+                continue;
+            }
+            add_masked_source_term(
+                &mut self.dpx,
+                mask,
+                amplitude * scale * self.mass_source_scale * self.source_gain,
+            );
+        }
+
+        if !grid_is_mass && !dynamic_mass {
+            return Ok(());
+        }
+        if pressure_mode == SourceMode::Additive {
+            self.apply_kspace_source_correction();
+        }
+        let components = self.grid.dimensionality as f64;
+        let sound_speed = self.c_ref;
+        let (density, operators) = (&mut self.dpx, &mut self.kspace_operators);
+        let operators = operators.as_mut().ok_or_else(missing_kspace_operators)?;
+        commit_split_density_source(
+            density,
+            &mut operators.mass_source_pressure,
+            components,
+            sound_speed,
+        );
         Ok(())
+    }
+}
+
+fn injection_scale(mode: SourceInjectionMode) -> f64 {
+    match mode {
+        SourceInjectionMode::Additive { scale } => scale,
+        SourceInjectionMode::Boundary => 1.0,
     }
 }
 

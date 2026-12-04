@@ -26,10 +26,11 @@ use crate::forward::pstd::implementation::core::orchestrator::PSTDSolver;
 use kwavers_core::constants::fundamental::{DENSITY_WATER_NOMINAL, SOUND_SPEED_WATER_SIM};
 use kwavers_grid::Grid;
 use kwavers_medium::HomogeneousMedium;
-
-use kwavers_source::{GridSource, SourceMode};
+use kwavers_signal::SineWave;
+use kwavers_source::{GridSource, PointSource, SourceMode};
 use leto::{Array2, Array3};
 use std::f64::consts::TAU;
+use std::sync::Arc;
 
 /// CFL number `c Δt / Δx`. Travel across `n` cells takes `n / CFL` steps.
 const CFL: f64 = 0.3;
@@ -336,5 +337,127 @@ fn fullkspace_cw_plane_wave_steady_amplitude_matches_drive() {
     assert!(
         error <= PLANE_WAVE_DRIVE_TOLERANCE,
         "1D CW steady amplitude {amplitude:.6e} Pa for a 1 Pa drive; |error| {error:.3e} exceeds {PLANE_WAVE_DRIVE_TOLERANCE}"
+    );
+}
+
+#[test]
+fn fullkspace_dynamic_point_source_matches_standard_pstd() {
+    let layout = PLANE_1D;
+    let geometry = window_for(layout);
+    let steps = geometry.image - 2;
+    let dx = spacing(layout.ppw);
+    let dt = CFL * dx / SOUND_SPEED_WATER_SIM;
+    let run = |method| {
+        let grid = Grid::new(layout.nx, layout.ny, layout.nz, dx, dx, dx).unwrap();
+        let medium = HomogeneousMedium::new(
+            DENSITY_WATER_NOMINAL,
+            SOUND_SPEED_WATER_SIM,
+            0.0,
+            0.0,
+            &grid,
+        );
+        let config = PSTDConfig {
+            dt,
+            nt: steps,
+            boundary: BoundaryConfig::None,
+            smooth_sources: false,
+            kspace_method: method,
+            ..PSTDConfig::default()
+        };
+        let source_index = layout.nx / 2;
+        let position = ((source_index as f64 + 0.5) * dx, 0.5 * dx, 0.5 * dx);
+        let source = PointSource::new(position, Arc::new(SineWave::new(FREQUENCY_HZ, 1.0, 0.0)));
+        let mut solver = PSTDSolver::new(config, grid, &medium, GridSource::new_empty()).unwrap();
+        solver.add_source_arc(Arc::new(source)).unwrap();
+        let receiver_x = source_index + layout.separation;
+        let mut samples = Vec::with_capacity(steps);
+        for _ in 0..steps {
+            solver.step_forward().unwrap();
+            samples.push(solver.pressure_field()[[receiver_x, 0, 0]]);
+        }
+        samples
+    };
+    let full = run(KSpaceMethod::FullKSpace);
+    let standard = run(KSpaceMethod::StandardPSTD);
+    let start = geometry.arrival + geometry.period;
+    let end = geometry.image - 2;
+    assert_all([compare_window(
+        "1d-plane dynamic PointSource cw",
+        &full,
+        &standard,
+        start,
+        end,
+        true,
+    )]);
+}
+
+/// Pressure sources are sampled by the pressure pass only. The velocity pass
+/// must not call `amplitude` again.
+#[test]
+fn fullkspace_dynamic_pressure_source_is_sampled_once_per_step() {
+    use kwavers_signal::{NullSignal, Signal};
+    use kwavers_source::Source;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[derive(Debug)]
+    struct CountingSource {
+        calls: std::sync::Arc<AtomicUsize>,
+        signal: NullSignal,
+    }
+
+    impl Source for CountingSource {
+        fn create_mask(&self, grid: &Grid) -> Array3<f64> {
+            let mut mask = grid.array_zeros();
+            mask[[grid.nx / 2, 0, 0]] = 1.0;
+            mask
+        }
+
+        fn amplitude(&self, _t: f64) -> f64 {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            1.0
+        }
+
+        fn positions(&self) -> Vec<(f64, f64, f64)> {
+            Vec::new()
+        }
+
+        fn signal(&self) -> &dyn Signal {
+            &self.signal
+        }
+    }
+
+    let dx = 2.0e-4;
+    let dt = 0.2 * dx / SOUND_SPEED_WATER_SIM;
+    let grid = Grid::new(24, 1, 1, dx, dx, dx).unwrap();
+    let medium = HomogeneousMedium::new(
+        DENSITY_WATER_NOMINAL,
+        SOUND_SPEED_WATER_SIM,
+        0.0,
+        0.0,
+        &grid,
+    );
+    let config = PSTDConfig {
+        dt,
+        nt: 4,
+        boundary: BoundaryConfig::None,
+        smooth_sources: false,
+        kspace_method: KSpaceMethod::FullKSpace,
+        ..PSTDConfig::default()
+    };
+    let calls = std::sync::Arc::new(AtomicUsize::new(0));
+    let source = CountingSource {
+        calls: std::sync::Arc::clone(&calls),
+        signal: NullSignal::new(),
+    };
+    let mut solver = PSTDSolver::new(config, grid, &medium, GridSource::new_empty()).unwrap();
+    solver.add_source_arc(std::sync::Arc::new(source)).unwrap();
+    const STEPS: usize = 3;
+    for _ in 0..STEPS {
+        solver.step_forward().unwrap();
+    }
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        STEPS,
+        "each step may evaluate a dynamic pressure source once"
     );
 }
