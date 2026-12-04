@@ -1389,6 +1389,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "gaia-cartesian"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4d725e0a051eae7c07cc3e2afed510464bc0944eeb5b2b3533173e1350cb69a4"
+
+[[package]]
 name = "gaia-mesh"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1783,10 +1789,11 @@ dependencies = [
 
 [[package]]
 name = "hyperion-photon-mc"
-version = "0.4.0"
-source = "git+https://github.com/ryancinsight/hyperion?rev=eb8ee3cc58c7791168b7697b68618f3412d720f0#eb8ee3cc58c7791168b7697b68618f3412d720f0"
+version = "0.4.5"
+source = "git+https://github.com/ryancinsight/hyperion?rev=0aaa3732539b1129266199d349ee810b62e06613#0aaa3732539b1129266199d349ee810b62e06613"
 dependencies = [
  "aequitas",
+ "gaia-cartesian",
  "rand 0.8.8",
 ]
 
