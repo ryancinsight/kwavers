@@ -142,15 +142,37 @@ impl SpectralAnalysis {
         let mut psd_sum = Array1::<f64>::zeros([out_len]);
         let mut n_segments = 0usize;
 
+        // Welch (1967): average only full-length segments.
+        // Tail samples that do not fill a window do not form a segment;
+        // zero-padding them and averaging with full weight biases the PSD low.
+        if n_signal < m {
+            // Edge case: record shorter than one window. Use a single
+            // zero-padded segment (documented behaviour).
+            let mut segment = Array1::<f64>::zeros([m]);
+            for i in 0..n_signal {
+                segment[i] = signal[i];
+            }
+            let windowed: Array1<f64> = Array1::from_shape_fn([m], |idx| {
+                let i = idx[0];
+                segment[i] * window[i]
+            });
+            let spectrum: Array1<Complex64> = fft_1d_array(&windowed);
+            let mut psd = Array1::<f64>::zeros([out_len]);
+            for k in 0..out_len {
+                let power = spectrum[k].norm_sqr();
+                let scale = if k == 0 || k == m / 2 { 1.0 } else { 2.0 };
+                psd[k] = scale * power / psd_scale;
+            }
+            return Ok(psd);
+        }
         let mut start = 0usize;
         loop {
-            // Zero-pad the last segment if it doesn't fill the window
-            let mut segment = Array1::<f64>::zeros([m]);
-            let copy_len = (n_signal.saturating_sub(start)).min(m);
-            if copy_len == 0 {
+            if start + m > n_signal {
                 break;
             }
-            for i in 0..copy_len {
+            // Full segment: no zero-padding.
+            let mut segment = Array1::<f64>::zeros([m]);
+            for i in 0..m {
                 segment[i] = signal[start + i];
             }
 
