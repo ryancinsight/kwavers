@@ -37,13 +37,21 @@ pub fn run(req: &SimulationRunRequest<'_>) -> KwaversResult<SimulationRunResult>
         .density(req.grid.nx / 2, req.grid.ny / 2, req.grid.nz / 2)
         .into_base();
     let transducer_frequency_hz = transducer.frequency().in_unit::<Hertz>();
-    let frequency = req.helmholtz.and_then(|h| h.frequency).unwrap_or_else(|| {
-        if transducer_frequency_hz > 0.0 {
-            transducer_frequency_hz
-        } else {
-            1.0 / req.dt
-        }
-    });
+    let Some(frequency) = req
+        .helmholtz
+        .and_then(|h| h.frequency)
+        .or_else(|| {
+            if transducer_frequency_hz > 0.0 {
+                Some(transducer_frequency_hz)
+            } else {
+                None
+            }
+        })
+    else {
+        return Err(kwavers_core::error::KwaversError::InvalidInput(
+            "RayleighSommerfeld dispatch requires an explicit frequency (helmholtz.frequency or transducer frequency); defaulting to f = 1/dt gives <1 point per wavelength (see #1289)".into(),
+        ));
+    };
 
     let rect_transducer = RectangularTransducer {
         width: transducer.aperture_width(),

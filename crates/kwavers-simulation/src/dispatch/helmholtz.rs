@@ -25,11 +25,12 @@ use kwavers_solver::forward::helmholtz::fem::{
 /// shape invariant during dispatch.
 pub fn run(req: &SimulationRunRequest<'_>) -> KwaversResult<SimulationRunResult> {
     let c_max = req.medium.max_sound_speed().into_base();
-    let wavenumber = if let Some(freq) = req.helmholtz.and_then(|h| h.frequency) {
-        TAU * freq / c_max
-    } else {
-        TAU / (c_max * req.dt)
+    let Some(freq) = req.helmholtz.and_then(|h| h.frequency) else {
+        return Err(kwavers_core::error::KwaversError::InvalidInput(
+            "Helmholtz dispatch requires an explicit frequency (helmholtz.frequency); defaulting to f = 1/dt gives <1 point per wavelength and is silently meaningless (see #1289)".into(),
+        ));
     };
+    let wavenumber = TAU * freq / c_max;
 
     let config = FemHelmholtzConfig {
         wavenumber,
