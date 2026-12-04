@@ -148,16 +148,11 @@ impl SourceHandler {
                     (rho_scale, 1.0)
                 }
                 SourceMode::Additive | SourceMode::AdditiveNoCorrection => {
-                    // K-Wave Python pre-scales source.p (Pa) → density (kg/m³) via:
-                    //   source_p *= 2*dt / (N * c0 * dx)
-                    // rho_scale = 2*dt / (n_dim * c0 * dx)
-                    // For the unsplit FDTD pressure field, p = c₀²·Σρᵢ, so the
-                    // total pressure injected per step is
-                    // p_scale = N·c₀²·rho_scale = 2·dt·c₀/dx,
-                    // independent of N and of source shape (see #1268).
-                    // Dividing by N_prop made point sources 1/2 (2-D) / 1/3 (3-D).
+                    // When the pressure field is split across N densities,
+                    // each density receives the per-component mass source.
+                    // Conversion to total pressure cancels the factor 1/N.
                     let rho_scale = 2.0 * dt / (n_dim * c0_val * dx);
-                    let p_scale = (2.0 * dt * c0_val) / dx;
+                    let p_scale = 2.0 * dt * c0_val / dx;
                     (rho_scale, p_scale)
                 }
             };

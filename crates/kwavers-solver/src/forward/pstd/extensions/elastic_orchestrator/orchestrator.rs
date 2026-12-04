@@ -8,11 +8,12 @@
 //!    `vx[mask] += s_n` (additive) or `vx[mask] = s_n` (Dirichlet),
 //!    matching KWave.jl `pstd_elastic_2d::Additive` / `Dirichlet` semantics.
 //! 2. **Forward FFT** of `(vx, vy, vz)` → spectral velocity field.
-//! 3. **Stress update** via [`crate::forward::pstd::extensions::PstdElasticPlugin::apply_stress_update_in_place`]:
-//!    `σ̃(t+dt) = σ̃(t) + dt · C : ε̃(t+dt/2)`.
-//! 4. **Velocity update** via [`crate::forward::pstd::extensions::PstdElasticPlugin::apply_velocity_update_in_place`]:
-//!    `ṽ(t+dt) = ṽ(t) + (dt/ρ) · ∇·σ̃(t+dt)`.
-//! 5. **Inverse FFT** of the new spectral velocity → real-space `(vx, vy, vz)`.
+//! 3. **Stress update** — differentiate velocity in k-space, then apply the
+//!    local Lamé coefficients to real-space derivatives and advance stress.
+//! 4. **Velocity update** — differentiate the updated stress in k-space,
+//!    apply the local inverse density in real space, and advance velocity.
+//! 5. **Boundary update** — apply the configured PML, when present.
+//!
 //! 6. **Sensor recording** — copy the per-component values at masked grid
 //!    points into the recorder matrices.
 

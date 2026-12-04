@@ -137,7 +137,8 @@ pub fn instantaneous_phase(signal: &Array1<f64>) -> Array1<f64> {
 /// The instantaneous frequency is the time derivative of the phase:
 /// `f(t) = (1/2π) * dφ/dt`
 ///
-/// Uses central differences for numerical differentiation.
+/// Uses central differences of the unwrapped phase, with one-sided differences
+/// at the first and last samples.
 ///
 /// # Arguments
 ///
@@ -163,24 +164,28 @@ pub fn instantaneous_frequency(signal: &Array1<f64>, dt: f64) -> Array1<f64> {
     let mut freq = Array1::zeros([n]);
     let factor = 1.0 / (TWO_PI * dt);
 
-    // Forward difference for first point
-    freq[0] = (phase[1] - phase[0]) * factor;
+    // Unwrap adjacent phase increments before averaging. A two-sample
+    // increment can legitimately exceed pi for a tone below Nyquist.
+    let wrapped_increment = |i: usize| {
+        let delta = phase[i] - phase[i - 1];
+        let pi = std::f64::consts::PI;
+        if delta > pi {
+            delta - TWO_PI
+        } else if delta < -pi {
+            delta + TWO_PI
+        } else {
+            delta
+        }
+    };
 
-    // Central difference for interior points
+    let mut previous = wrapped_increment(1);
+    freq[0] = previous * factor;
     for i in 1..n - 1 {
-        // Handle phase wrapping
-        let mut dphi = phase[i + 1] - phase[i - 1];
-        while dphi > std::f64::consts::PI {
-            dphi -= TWO_PI;
-        }
-        while dphi < -std::f64::consts::PI {
-            dphi += TWO_PI;
-        }
-        freq[i] = dphi / (2.0 * dt) * factor;
+        let next = wrapped_increment(i + 1);
+        freq[i] = (previous + next) * (0.5 * factor);
+        previous = next;
     }
-
-    // Backward difference for last point
-    freq[n - 1] = (phase[n - 1] - phase[n - 2]) * factor;
+    freq[n - 1] = previous * factor;
 
     freq
 }
@@ -336,6 +341,21 @@ mod tests {
         // Phase derivative should be approximately constant (allowing for wrapping)
         // This is a basic sanity check
         assert_eq!(phase.len(), n);
+    }
+
+    #[test]
+    fn instantaneous_frequency_is_correct_across_phase_wraps() {
+        let dt = 1.0e-7;
+        for expected_hz in [1.0e6, 3.0e6] {
+            // Bin-centred tones avoid Hilbert-transform end artefacts.
+            let signal: Array1<f64> = (0..200)
+                .map(|i| (TWO_PI * expected_hz * dt * f64::from(i) + 2.9).cos())
+                .collect();
+
+            for actual_hz in instantaneous_frequency(&signal, dt).iter() {
+                assert_relative_eq!(*actual_hz, expected_hz, epsilon = 1.0e-3);
+            }
+        }
     }
 
     #[test]

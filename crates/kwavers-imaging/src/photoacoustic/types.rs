@@ -33,6 +33,7 @@ pub struct PhotoacousticParameters {
     pub anisotropy_factors: Vec<f64>,
     pub gruneisen_parameters: Vec<f64>,
     pub pulse_duration: f64,
+    /// Incident laser pulse fluence in J/m² (1 mJ/cm² = 10 J/m²).
     pub laser_fluence: f64,
     pub speed_of_sound: f64,
     pub center_frequency: f64,

@@ -14,7 +14,7 @@ fig01  Plane-wave propagation snapshots at four time instants
 fig02  Spherical spreading: intensity decay 1/r² and 1/r (cylindrical)
 fig03  Normal-incidence reflection/transmission coefficients at layered interfaces
 fig04  Power-law absorption α(f) = α₀ f^y for six tissue types
-fig05  Phase-velocity error: PSTD vs FDTD as a function of kΔx
+fig05  Phase-velocity error of FDTD, plain PSTD, and k-space correction
 
 References
 ----------
@@ -82,7 +82,6 @@ def fig01_plane_wave_snapshots() -> None:
     ax.set_title("Plane-wave propagation at four time instants\n"
                  r"$p(x,t) = P_0\sin(kx - \omega t)$,  $f = 1\,\mathrm{MHz}$, $c = 1500\,\mathrm{m/s}$")
     ax.legend(ncol=2)
-    ax.axhline(0, color="k", linewidth=0.5)
     ax.xaxis.set_minor_locator(mticker.AutoMinorLocator())
     fig.tight_layout()
     savefig("fig01_plane_wave_snapshots")
@@ -181,12 +180,12 @@ def fig04_power_law_absorption() -> None:
     plt.close(fig)
 
 
-# ── Figure 05: PSTD vs FDTD phase velocity error ─────────────────────────────
+# ── Figure 05: PSTD, k-space and FDTD phase velocity error ─────────────────────────────
 def fig05_phase_velocity_error() -> None:
     """
-    FDTD (second-order centred difference): k_num = (2/Δx) arcsin(Δx k / 2)
-    PSTD (spectral): k_num = k (exact up to Nyquist by construction)
-    Phase velocity error: ε = (c_num - c) / c = (k_num/k - 1)
+    Relative phase velocity error (c_num - c) / c at a common CFL.
+    The PSTD curve includes leapfrog time dispersion. The k-space curve
+    uses the homogeneous-medium temporal correction.
     Parameterise by kΔx ∈ (0, π] (Nyquist at kΔx = π).
     """
     kdx = np.ascontiguousarray(np.linspace(0.01, np.pi - 0.01, 800))  # kΔx
@@ -196,15 +195,16 @@ def fig05_phase_velocity_error() -> None:
     CFL_1D = 0.5
     err_fdtd = np.asarray(kw.fdtd_phase_error_1d(kdx, CFL_1D))   # relative phase error
 
-    # PSTD phase error via kw.pstd_phase_error: zero below Nyquist by construction.
-    err_pstd = np.asarray(kw.pstd_phase_error(kdx))
+    err_pstd = np.asarray(kw.pstd_phase_error(kdx, CFL_1D))
+    err_kspace = np.asarray(kw.kspace_correction_error(kdx, CFL_1D))
 
     fig, ax = plt.subplots(figsize=(7, 4.5))
     ax.plot(kdx / np.pi, err_fdtd * 100, label="FDTD (2nd-order)")
-    ax.plot(kdx / np.pi, err_pstd * 100, "--", label="PSTD (spectral)", linewidth=2)
+    ax.plot(kdx / np.pi, err_pstd * 100, "--", label="Plain PSTD", linewidth=2)
+    ax.plot(kdx / np.pi, err_kspace * 100, ":", label="K-space corrected", linewidth=2)
     ax.set_xlabel(r"Normalised wavenumber $k\Delta x / \pi$")
     ax.set_ylabel("Phase velocity error (%)")
-    ax.set_title("Numerical dispersion: PSTD vs second-order FDTD")
+    ax.set_title("Numerical dispersion at CFL = 0.5")
     ax.legend()
     ax.axhline(0, color="k", linewidth=0.5)
     ax.set_xlim(0, 1)

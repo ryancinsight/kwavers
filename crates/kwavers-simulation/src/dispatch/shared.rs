@@ -3,9 +3,36 @@
 //! Contains utilities used across multiple per-solver dispatch modules:
 //! recording mode parsing, data trimming, and common utilities.
 
+use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_receiver::recorder::config::RecordingMode;
 use kwavers_receiver::recorder::fields::{SensorRecordField, SensorRecordSpec};
 use leto::SliceArg;
+
+/// Check the wavelength against the coarsest spacing used by the solver.
+/// # Errors
+///
+/// Returns an error for an invalid drive frequency or insufficient sampling.
+pub(crate) fn validate_frequency_sampling(
+    solver: &str,
+    frequency_hz: f64,
+    sound_speed_m_s: f64,
+    max_spacing_m: f64,
+    min_points_per_wavelength: f64,
+) -> KwaversResult<()> {
+    if !frequency_hz.is_finite() || frequency_hz <= 0.0 {
+        return Err(KwaversError::InvalidInput(format!(
+            "{solver} frequency must be finite and positive; got {frequency_hz} Hz"
+        )));
+    }
+
+    let points_per_wavelength = (sound_speed_m_s / frequency_hz) / max_spacing_m;
+    if !points_per_wavelength.is_finite() || points_per_wavelength < min_points_per_wavelength {
+        return Err(KwaversError::InvalidInput(format!(
+            "{solver} requires at least {min_points_per_wavelength} points per wavelength; got {points_per_wavelength:.3} at {frequency_hz} Hz with {max_spacing_m} m spacing"
+        )));
+    }
+    Ok(())
+}
 
 // ── Recording mode helpers ────────────────────────────────────────────────────
 

@@ -183,3 +183,74 @@ fn the_fused_pressure_update_is_the_sweeps_then_the_update_to_the_bit() {
         }
     }
 }
+
+#[test]
+fn additive_pressure_injection_matches_split_density_for_point_line_and_plane_masks() {
+    use crate::forward::pstd::config::BoundaryConfig;
+    use crate::forward::pstd::{PSTDConfig, PSTDSolver};
+    use leto::Array2;
+
+    const N: usize = 6;
+    const DX: f64 = 1e-3;
+    const C0: f64 = 1500.0;
+    const CFL: f64 = 0.1;
+    const AMPLITUDE: f64 = 0.75;
+    let dt = CFL * DX / C0;
+    let expected = 2.0 * C0 * dt * AMPLITUDE / DX;
+
+    for (nz, width, height) in [
+        (1, 1, 1),
+        (1, N, 1),
+        (N, 1, 1),
+        (N, 2, 1),
+        (N, N, 1),
+        (N, N, N),
+    ] {
+        let grid = Grid::new(N, N, nz, DX, DX, DX).unwrap();
+        let medium = HomogeneousMedium::new(1000.0, C0, 0.0, 0.0, &grid);
+        let mask = Array3::from_shape_fn([N, N, nz], |[x, y, z]| {
+            if x < width && y < height && z == nz / 2 {
+                1.0
+            } else {
+                0.0
+            }
+        });
+        let source = GridSource {
+            p_mask: Some(mask.clone()),
+            p_signal: Some(Array2::from_elem([1, 1], AMPLITUDE)),
+            p_mode: SourceMode::AdditiveNoCorrection,
+            ..GridSource::new_empty()
+        };
+        let fdtd_config = FdtdConfig {
+            spatial_order: 2,
+            cfl_factor: CFL,
+            dt,
+            nt: 1,
+            ..FdtdConfig::default()
+        };
+        let pstd_config = PSTDConfig {
+            dt,
+            nt: 1,
+            boundary: BoundaryConfig::None,
+            smooth_sources: false,
+            ..PSTDConfig::default()
+        };
+        let mut fdtd = FdtdSolver::new(fdtd_config, &grid, &medium, source.clone()).unwrap();
+        let mut pstd = PSTDSolver::new(pstd_config, grid, &medium, source).unwrap();
+        fdtd.step_forward().unwrap();
+        pstd.step_forward().unwrap();
+
+        for (index, &weight) in mask.indexed_iter() {
+            let (fd_pressure, ps_pressure) = (fdtd.fields.p[index], pstd.pressure_field()[index]);
+            let target = weight * expected;
+            assert!(
+                (ps_pressure - target).abs() < 1e-12,
+                "split-density pressure {ps_pressure} != {target}"
+            );
+            assert!(
+                (fd_pressure - target).abs() < 1e-12,
+                "FDTD pressure {fd_pressure} != {target} on grid depth {nz} and mask {width}×{height}",
+            );
+        }
+    }
+}

@@ -224,7 +224,7 @@ fn main() -> Result<()> {
 
         // Top-surface illumination source
         let mut source = Array3::zeros((nx, ny, nz));
-        let laser_fluence = 10.0; // J/m² (10 mJ/cm²)
+        let laser_fluence = 10.0; // J/m² (1 mJ/cm²)
         let source_strength = laser_fluence / grid.dz;
         for i in 0..nx {
             for j in 0..ny {

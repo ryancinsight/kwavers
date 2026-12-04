@@ -96,12 +96,6 @@ pub struct Simulation {
     /// Optional acoustic→thermal coupling configuration.
     /// When set, PSTD `run()` drives the coupled thermal loop.
     pub(crate) thermal: Option<KwaversThermalConfig>,
-    /// Helmholtz solver frequency override `Hz`.
-    /// When set, the wavenumber `k = 2π·f / cₘₐₓ`; when `None` (default),
-    /// the wavenumber is derived from `dt` via `k = 2π / (cₘₐₓ · dt)`.
-    /// Only used when `solver_type == SolverType::Helmholtz`.
-    pub(crate) helmholtz_frequency: Option<f64>,
-
     /// Poroelastic material configuration.
     /// When set, routes material properties through the Biot solver config.
     /// When `None`, the dispatch derives defaults from the Medium trait.
@@ -232,7 +226,6 @@ impl Simulation {
             power_law_dispersion: PowerLawDispersion::Causal,
             axisymmetric: false,
             thermal: None,
-            helmholtz_frequency: None,
             pml_config: Some(pml_config),
             helmholtz_config: None,
             nonlinear_config: Some(KwaversNonlinearConfig::default()),

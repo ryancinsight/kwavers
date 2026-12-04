@@ -61,7 +61,7 @@
 //!     absorption_coefficients: vec![10.0, 5.0, 2.0], // μₐ (m⁻¹)
 //!     gruneisen_parameters: vec![0.12, 0.12, 0.12], // Γ
 //!     pulse_duration: 10e-9, // 10 ns laser pulse
-//!     laser_fluence: 20.0, // 20 mJ/cm²
+//!     laser_fluence: 200.0, // J/m² (20 mJ/cm²)
 //!     speed_of_sound: 1540.0, // m/s (soft tissue)
 //!     ..Default::default()
 //! };

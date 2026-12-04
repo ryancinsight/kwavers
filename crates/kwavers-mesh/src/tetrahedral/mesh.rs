@@ -94,7 +94,7 @@ impl TetrahedralMesh {
 
         // Calculate element properties
         let volume = self.calculate_tetrahedron_volume(nodes)?;
-        let quality = self.calculate_element_quality(nodes)?;
+        let quality = self.calculate_element_quality(nodes, volume);
 
         let element = Tetrahedron {
             nodes,
@@ -132,14 +132,18 @@ impl TetrahedralMesh {
         let cross_y = v1[2].mul_add(v2[0], -(v1[0] * v2[2]));
         let cross_z = v1[0].mul_add(v2[1], -(v1[1] * v2[0]));
 
-        let volume = cross_z
+        let determinant = cross_z
             .mul_add(v3[2], cross_x.mul_add(v3[0], cross_y * v3[1]))
-            .abs()
-            / 6.0;
-
-        if volume < 1e-12 {
+            .abs();
+        let edge_norm = |[x, y, z]: [f64; 3]| x.hypot(y).hypot(z);
+        // Compare with the product of the edge lengths (Hadamard's bound).
+        // Both quantities scale with the cube of the element length.
+        let bound = edge_norm(v1) * edge_norm(v2) * edge_norm(v3);
+        let volume = determinant / 6.0;
+        if !volume.is_finite() || volume == 0.0 || determinant <= 1e-12 * bound {
             return Err(KwaversError::InvalidInput(
-                "Degenerate tetrahedron with zero volume".to_owned(),
+                "Degenerate tetrahedron with zero, near-zero, or non-finite relative volume"
+                    .to_owned(),
             ));
         }
 
@@ -148,14 +152,9 @@ impl TetrahedralMesh {
 
     /// Calculate element quality metric (0-1, higher is better)
     ///
-    /// Q = 6√2 * V / (∑_{edges} L_e^2)^{3/2}
-    /// where V is volume, L_e are edge lengths.
-    /// # Errors
-    /// - Propagates any `KwaversError` returned by called functions.
-    ///
-    fn calculate_element_quality(&self, nodes: [usize; 4]) -> KwaversResult<f64> {
-        let volume = self.calculate_tetrahedron_volume(nodes)?;
-
+    /// Q = 6√2 * V / (∑_{edges} L_e^2 / 6)^{3/2}
+    /// where V is volume and L_e are edge lengths.
+    fn calculate_element_quality(&self, nodes: [usize; 4], volume: f64) -> f64 {
         // Calculate edge lengths
         let edges = [
             (nodes[0], nodes[1]),
@@ -176,12 +175,9 @@ impl TetrahedralMesh {
             edge_sum_sq += dz.mul_add(dz, dx.mul_add(dx, dy * dy));
         }
 
-        if edge_sum_sq < 1e-12 {
-            return Ok(0.0); // Degenerate element
-        }
-
-        let quality = 6.0 * 2.0_f64.sqrt() * volume / edge_sum_sq.powf(1.5);
-        Ok(quality.clamp(0.0, 1.0))
+        let rms_edge = (edge_sum_sq / 6.0).sqrt();
+        let quality = 6.0 * 2.0_f64.sqrt() * (volume / rms_edge) / rms_edge / rms_edge;
+        quality.clamp(0.0, 1.0)
     }
 
     /// Update mesh connectivity information

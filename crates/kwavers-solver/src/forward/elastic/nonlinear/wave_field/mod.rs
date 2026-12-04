@@ -142,7 +142,7 @@ impl NonlinearElasticWaveField {
         match harmonic_index {
             1 => &self.u_fundamental,
             2 => &self.u_second,
-            n if n <= self.num_harmonics() => &self.u_harmonics[n - 3],
+            n if (3..=self.num_harmonics()).contains(&n) => &self.u_harmonics[n - 3],
             _ => panic!(
                 "Harmonic index {} out of range [1, {}]",
                 harmonic_index,
@@ -159,7 +159,7 @@ impl NonlinearElasticWaveField {
         match harmonic_index {
             1 => &mut self.u_fundamental,
             2 => &mut self.u_second,
-            n if n <= self.num_harmonics() => &mut self.u_harmonics[n - 3],
+            n if (3..=self.num_harmonics()).contains(&n) => &mut self.u_harmonics[n - 3],
             _ => panic!(
                 "Harmonic index {} out of range [1, {}]",
                 harmonic_index,
@@ -178,7 +178,7 @@ impl NonlinearElasticWaveField {
         match harmonic_index {
             1 => Ok(&self.u_fundamental),
             2 => Ok(&self.u_second),
-            n if n <= self.num_harmonics() => Ok(&self.u_harmonics[n - 3]),
+            n if (3..=self.num_harmonics()).contains(&n) => Ok(&self.u_harmonics[n - 3]),
             _ => Err(KwaversError::InvalidInput(format!(
                 "Harmonic index {} out of range [1, {}]",
                 harmonic_index,
@@ -201,7 +201,7 @@ impl NonlinearElasticWaveField {
         match harmonic_index {
             1 => Ok(&mut self.u_fundamental),
             2 => Ok(&mut self.u_second),
-            n if n <= n_harmonics => Ok(&mut self.u_harmonics[n - 3]),
+            n if (3..=n_harmonics).contains(&n) => Ok(&mut self.u_harmonics[n - 3]),
             _ => Err(KwaversError::InvalidInput(format!(
                 "Harmonic index {} out of range [1, {}]",
                 harmonic_index, n_harmonics
