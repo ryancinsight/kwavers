@@ -90,8 +90,7 @@ impl NoiseStream {
 
     fn next_unit(&mut self) -> f64 {
         // 53-bit uniform on (0, 1].
-        let bits = i64::try_from(self.next_word() >> 11)
-            .expect("invariant: a 64-bit word shifted right by 11 has at most 53 bits");
+        let bits = (self.next_word() >> 11).cast_signed();
         let v = f64::from_integer(bits) / UNIT_DENOMINATOR;
         1.0 - v
     }
@@ -160,4 +159,39 @@ pub fn add_declared_noise_to_rf(
         }
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// First three SplitMix64 outputs from state 0 (Vigna's `splitmix64.c`
+    /// reference stream), each mapped by `1 - (word >> 11) / 2^53`.
+    /// The unit values are the correctly rounded binary64 results of that
+    /// exact rational, computed independently of this module.
+    #[test]
+    fn noise_stream_matches_the_splitmix64_reference_words_and_units() {
+        let words = [
+            0xE220_A839_7B1D_CDAF_u64,
+            0x6E78_9E6A_A1B9_65F4,
+            0x06C4_5D18_8009_454F,
+        ];
+        let units = [
+            0.116_689_191_786_357_4,
+            0.568_472_002_951_49,
+            0.973_566_228_407_402_3,
+        ];
+        let mut words_stream = NoiseStream {
+            state: 0,
+            spare: None,
+        };
+        let mut units_stream = NoiseStream {
+            state: 0,
+            spare: None,
+        };
+        for (word, unit) in words.into_iter().zip(units) {
+            assert_eq!(words_stream.next_word(), word);
+            assert_eq!(units_stream.next_unit(), unit);
+        }
+    }
 }
