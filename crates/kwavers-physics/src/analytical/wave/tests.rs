@@ -190,9 +190,18 @@ fn fubini_waveform_matches_harmonic_expansion() {
 }
 
 #[test]
-fn pstd_error_is_zero() {
-    let err = pstd_phase_error(&[0.1, 0.5, 1.0, PI]);
-    assert!(err.iter().all(|&e| e == 0.0));
+fn pstd_error_matches_leapfrog_temporal_error() {
+    use std::f64::consts::PI;
+    let cfl = 0.3;
+    let err = pstd_phase_error(&[0.0, 1.0, 2.0, PI], cfl);
+    assert_eq!(err[0], 0.0);
+    // Reference values from 2*asin(CFL*kh/2)/(CFL*kh) - 1.
+    let expected = [0.0, 0.0038, 0.0156, 0.0413];
+    for (e, x) in expected.iter().zip(err.iter()) {
+        assert!((e - x).abs() < 1e-3, "expected {e}, got {x}");
+    }
+    let kerr = kspace_correction_error(&[0.1, 0.5, 1.0, PI], cfl);
+    assert!(kerr.iter().all(|&e| e == 0.0));
 }
 
 #[test]
