@@ -93,24 +93,24 @@ pub const KUJI_FC_GRID_HZ: [f64; 15] = [
     3.6e6, 3.7e6,
 ];
 
-/// Kuji probe (UST-52105) receive band [Hz] (paper §2.5). Declared
+/// Kuji probe (UST-52105) receive band \[Hz\] (paper §2.5). Declared
 /// model of the physical band; applied per channel before
 /// beamforming when enabled.
 pub const KUJI_PROBE_BAND_HZ: (f64, f64) = (1.5e6, 4.3e6);
 
-/// Kuji imaging PNP set [Pa] (paper §3.1).
+/// Kuji imaging PNP set \[Pa\] (paper §3.1).
 pub const KUJI_PNP_PA: [f64; 4] = [0.12e6, 0.26e6, 0.72e6, 1.23e6];
 
 /// Rectangular region of interest (metres, inclusive bounds).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RectRoi {
-    /// Lateral lower bound [m].
+    /// Lateral lower bound \[m\].
     pub x_lo_m: f64,
-    /// Lateral upper bound [m].
+    /// Lateral upper bound \[m\].
     pub x_hi_m: f64,
-    /// Depth lower bound [m].
+    /// Depth lower bound \[m\].
     pub y_lo_m: f64,
-    /// Depth upper bound [m].
+    /// Depth upper bound \[m\].
     pub y_hi_m: f64,
 }
 
@@ -303,7 +303,7 @@ pub struct KujiReductions {
     pub red_tissue: f64,
     /// Mean linear reduction in the after (cavitation) frame.
     pub red_cavitation: f64,
-    /// `20·log10(red_tissue / red_cavitation)` [dB].
+    /// `20·log10(red_tissue / red_cavitation)` \[dB\].
     pub contrast_db: f64,
 }
 
@@ -350,11 +350,11 @@ pub struct KujiEnsemble {
     pub mean_red_tissue: f64,
     /// Ensemble-mean cavitation reduction.
     pub mean_red_cavitation: f64,
-    /// Contrast from the ensemble-averaged reductions [dB].
+    /// Contrast from the ensemble-averaged reductions \[dB\].
     pub contrast_db: f64,
-    /// Mean of the per-realisation contrasts [dB].
+    /// Mean of the per-realisation contrasts \[dB\].
     pub per_realization_mean_db: f64,
-    /// Sample SD (n−1) of the per-realisation contrasts [dB];
+    /// Sample SD (n−1) of the per-realisation contrasts \[dB\];
     /// 0 for a single realisation (which carries no verdict).
     pub per_realization_sd_db: f64,
 }
