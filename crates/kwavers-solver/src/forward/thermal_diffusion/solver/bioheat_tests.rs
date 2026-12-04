@@ -799,3 +799,85 @@ fn solve_2x2(a00: f64, a01: f64, a10: f64, a11: f64, b0: f64, b1: f64) -> [f64; 
     let det = a00 * a11 - a01 * a10;
     [(b0 * a11 - a01 * b1) / det, (a00 * b1 - b0 * a10) / det]
 }
+
+fn two_cell_at(arterial: f64, excess: f64) -> Array3<f64> {
+    let mut temperature = Array3::from_elem([2, 1, 1], arterial + excess);
+    temperature[[0, 0, 0]] = arterial + excess;
+    temperature[[1, 0, 0]] = arterial + excess;
+    temperature
+}
+
+/// Adiabatic steady state with `W = 0` and `Q = 0` is singular: a constant
+/// excess temperature already has zero residual, so CG must not be allowed
+/// to report success.
+#[test]
+fn steady_solve_rejects_zero_perfusion_and_zero_heating() {
+    let arterial = 300.0;
+    let grid = Grid::new(2, 1, 1, 1.0, 1.0, 1.0).expect("two-cell grid");
+    let medium = unit_medium(&grid);
+    let mut solver = ThermalDiffusionSolver::new(order_two_config(arterial), &grid);
+    let initial = two_cell_at(arterial, 2.0);
+    solver.set_temperature(initial.clone());
+    let err = solver
+        .solve_steady(&medium, &grid, None)
+        .expect_err("unanchored steady state must be rejected");
+    assert!(
+        matches!(err, KwaversError::Validation(_)),
+        "expected a validation error, got {err:?}"
+    );
+    assert_eq!(solver.temperature(), &initial);
+}
+
+/// Nonzero net heating with `W = 0` has no steady solution on an insulated domain.
+#[test]
+fn steady_solve_rejects_zero_perfusion_with_net_heating() {
+    let arterial = 300.0;
+    let grid = Grid::new(2, 1, 1, 1.0, 1.0, 1.0).expect("two-cell grid");
+    let medium = unit_medium(&grid);
+    let mut solver = ThermalDiffusionSolver::new(order_two_config(arterial), &grid);
+    let initial = two_cell_at(arterial, 2.0);
+    solver.set_temperature(initial.clone());
+    let mut source = Array3::zeros([2, 1, 1]);
+    source[[0, 0, 0]] = 1.0;
+    let err = solver
+        .solve_steady(&medium, &grid, Some(source.view()))
+        .expect_err("incompatible net heating must be rejected");
+    assert!(
+        matches!(err, KwaversError::Validation(_)),
+        "expected a validation error, got {err:?}"
+    );
+    assert_eq!(solver.temperature(), &initial);
+}
+
+/// `C/Δt` anchors backward Euler when `W = 0`, so the transient step runs
+/// and the adiabatic flux form keeps the thermal energy.
+#[test]
+fn backward_euler_with_zero_perfusion_steps_and_conserves_energy() {
+    let arterial = 300.0;
+    let dt = 0.1;
+    let grid = Grid::new(2, 1, 1, 1.0, 1.0, 1.0).expect("two-cell grid");
+    let medium = unit_medium(&grid);
+    let mut solver = ThermalDiffusionSolver::new(order_two_config(arterial), &grid);
+    let mut initial = Array3::from_elem([2, 1, 1], arterial);
+    initial[[0, 0, 0]] = 300.0;
+    initial[[1, 0, 0]] = 310.0;
+    solver.set_temperature(initial.clone());
+    let energy = |temperature: &Array3<f64>| {
+        (temperature[[0, 0, 0]] - arterial) + (temperature[[1, 0, 0]] - arterial)
+    };
+    let before = energy(&initial);
+    solver
+        .step_implicit(&medium, &grid, Time::from_base(dt), None)
+        .expect("backward Euler at W = 0");
+    let after = energy(solver.temperature());
+    assert!(
+        (after - before).abs() < 1.0e-9,
+        "energy changed from {before} to {after}"
+    );
+    let oracle = two_cell_backward_euler(300.0, 310.0, 1.0, dt, 0.0, 0.0);
+    assert_pair(solver.temperature(), oracle);
+    assert!(
+        (solver.temperature()[[0, 0, 0]] - initial[[0, 0, 0]]).abs() > 1.0e-6,
+        "the transient step did not move heat"
+    );
+}

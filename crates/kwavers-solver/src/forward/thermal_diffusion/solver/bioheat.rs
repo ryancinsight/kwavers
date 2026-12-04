@@ -159,15 +159,24 @@ impl ThermalDiffusionSolver {
 
     /// Steady state of the conservative Pennes equation, `K (T − T_a) = Q`.
     ///
-    /// Heat capacity does not appear. The adiabatic conduction operator is
-    /// singular without perfusion, so at least one voxel must have `W > 0`
-    /// (the scalar default is positive). This replaces the temperature field
-    /// and does not advance the thermal-dose clock: it is not a time step.
+    /// Heat capacity does not appear. Conductivity is strictly positive, so
+    /// every grid neighbour is joined by a face of positive conductance and
+    /// the domain is one connected component. A single voxel with `W > 0`
+    /// anchors that component. With every `W = 0` the conduction operator
+    /// has a constant null vector: zero net heating leaves the mean
+    /// temperature undetermined, and nonzero net heating has no solution.
+    /// Positive Jacobi diagonals do not remove that null space, and a
+    /// residual-based CG exit can report success on a constant field. This
+    /// method therefore rejects an unanchored system before calling CG and
+    /// leaves the temperature unchanged. Backward Euler is not subject to
+    /// the check: `C/Δt` removes the constant mode.
+    ///
+    /// This replaces the temperature field and does not advance the
+    /// thermal-dose clock: it is not a time step.
     ///
     /// # Errors
     ///
-    /// Sampling fails, or CG does not converge (including a perfusion-free
-    /// adiabatic domain, whose operator has a constant null space).
+    /// Sampling fails, no voxel has `W > 0`, or CG does not converge.
     pub fn solve_steady(
         &mut self,
         medium: &dyn Medium,
@@ -175,6 +184,7 @@ impl ThermalDiffusionSolver {
         external_source: Option<ArrayView3<'_, f64>>,
     ) -> KwaversResult<()> {
         self.prepare_bioheat(medium, grid, external_source)?;
+        self.require_steady_anchor()?;
         let theta = self.solve_bioheat_system(0.0, external_source, false)?;
         self.write_excess(&theta)
     }
@@ -292,6 +302,17 @@ impl ThermalDiffusionSolver {
             return Err(coefficient_error(error));
         }
         Ok(())
+    }
+
+    fn require_steady_anchor(&self) -> KwaversResult<()> {
+        let anchored = self.operator()?.perfusion().iter().any(|&w| w > 0.0);
+        if anchored {
+            return Ok(());
+        }
+        Err(KwaversError::Validation(ValidationError::InvalidParameter {
+            parameter: "perfusion".to_owned(),
+            reason: "steady solve needs at least one voxel with W > 0; adiabatic conduction on this grid is one connected component because conductivity is positive, and without perfusion the constant mode is a null vector".to_owned(),
+        }))
     }
 
     fn require_second_order_bioheat(&self) -> KwaversResult<()> {
