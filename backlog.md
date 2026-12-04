@@ -76,3 +76,4 @@
 <a id="kw-athena-damped-lsqr"></a>- [KW-ATHENA-DAMPED-LSQR](backlog/kw-athena-damped-lsqr.md) — Damped LSQR results and tests are unchecked against the athena damping-rotation fix [patch] — blocked
 <a id="kw-board-gap-audit-budget"></a>- [KW-BOARD-GAP-AUDIT-BUDGET](backlog/kw-board-gap-audit-budget.md) — gap_audit.md holds 4,365 lines against a 1,000-line board budget [patch] — todo
 <a id="kw-board-schema-residuals"></a>- [KW-BOARD-SCHEMA-RESIDUALS](backlog/kw-board-schema-residuals.md) — Two items fail the board schema and one needs an id no board holds [patch] — todo
+<a id="kw-verif-louisnard-checked-refusals"></a>- [KW-VERIF-LOUISNARD-CHECKED-REFUSALS](backlog/kw-verif-louisnard-checked-refusals.md) — Six refusals of the checked Louisnard-Gomez law are asserted only as `Err` [patch] — todo
