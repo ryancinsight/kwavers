@@ -1101,18 +1101,26 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p coverage/core coverage/source-injection
-          mapfile -t integration_targets < <(
+          # Capture the list before using it: `mapfile < <(...)` reports only
+          # mapfile's own status, so a failing cargo or jq left the list empty
+          # and only the library and source-injection binaries were measured.
+          integration_list=$(
             cargo metadata --locked --no-deps --format-version 1 \
               | jq --raw-output '
                 .packages[]
                 | select(.name == "kwavers")
                 | .targets[]
                 | select((.kind | index("test")) != null)
-                | select((((.required-features // []) - ["plotting"]) | length) == 0)
+                | select((((.["required-features"] // []) - ["plotting"]) | length) == 0)
+                | select(.name != "session2_source_injection_test")
                 | .name
-              ' \
-              | grep --fixed-strings --invert-match --line-regexp session2_source_injection_test
+              '
           )
+          if [ -z "$integration_list" ]; then
+            echo "::error::no kwavers integration test targets were selected"
+            exit 1
+          fi
+          mapfile -t integration_targets <<< "$integration_list"
 
           cargo tarpaulin --locked -p kwavers --profile coverage \
             --engine llvm --skip-clean --lib --test "${integration_targets[@]}" \
