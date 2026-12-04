@@ -78,4 +78,4 @@
 <a id="kw-board-schema-residuals"></a>- [KW-BOARD-SCHEMA-RESIDUALS](backlog/kw-board-schema-residuals.md) — Two items fail the board schema and one needs an id no board holds [patch] — todo
 <a id="kw-verif-louisnard-checked-refusals"></a>- [KW-VERIF-LOUISNARD-CHECKED-REFUSALS](backlog/kw-verif-louisnard-checked-refusals.md) — Six refusals of the checked Louisnard-Gomez law are asserted only as `Err` [patch] — todo
 <a id="kw-conf-long-parameter-lists"></a>- [KW-CONF-LONG-PARAMETER-LISTS](backlog/kw-conf-long-parameter-lists.md) — `implicit_stage_solve` takes nine parameters behind a workspace-wide `too_many_arguments` allow [patch] — todo
-<a id="kw-conf-public-parameter-lists"></a>- [KW-CONF-PUBLIC-PARAMETER-LISTS](backlog/kw-conf-public-parameter-lists.md) — `kuji_images` and `compression_phase_outflux` take ten parameters in published crates [major] — todo
+<a id="kw-conf-public-parameter-lists"></a>- [KW-CONF-PUBLIC-PARAMETER-LISTS](backlog/kw-conf-public-parameter-lists.md) — `kuji_images` and `compression_phase_outflux` take ten parameters in published crates [major] — blocked
