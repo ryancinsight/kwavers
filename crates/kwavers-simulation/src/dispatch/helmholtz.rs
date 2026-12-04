@@ -4,9 +4,9 @@ use kwavers_math::fft::Complex64;
 use leto::Array3;
 use std::f64::consts::TAU;
 
-use crate::dispatch::shared::trim_initial_recorder_sample;
+use crate::dispatch::shared::{trim_initial_recorder_sample, validate_frequency_sampling};
 use crate::types::{SimulationRunRequest, SimulationRunResult};
-use kwavers_core::error::KwaversResult;
+use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_receiver::recorder::pressure_statistics::SampledStatistics;
 use kwavers_solver::forward::helmholtz::fem::{
     FemHelmholtzConfig, FemHelmholtzSolver, FemPreconditionerType,
@@ -16,8 +16,8 @@ use kwavers_solver::forward::helmholtz::fem::{
 ///
 /// # Errors
 ///
-/// Returns an error when the FEM system cannot be assembled, a source load is
-/// invalid, the linear solve fails, or result extraction cannot complete.
+/// Returns an error when the drive frequency is missing or invalid, the grid
+/// under-resolves the wavelength, or the FEM simulation cannot complete.
 ///
 /// # Panics
 ///
@@ -25,11 +25,16 @@ use kwavers_solver::forward::helmholtz::fem::{
 /// shape invariant during dispatch.
 pub fn run(req: &SimulationRunRequest<'_>) -> KwaversResult<SimulationRunResult> {
     let c_max = req.medium.max_sound_speed().into_base();
-    let wavenumber = if let Some(freq) = req.helmholtz.and_then(|h| h.frequency) {
-        TAU * freq / c_max
-    } else {
-        TAU / (c_max * req.dt)
-    };
+    let frequency = req
+        .helmholtz
+        .and_then(|config| config.frequency)
+        .ok_or_else(|| {
+            KwaversError::InvalidInput("Helmholtz requires an explicit drive frequency".into())
+        })?;
+    let max_spacing = req.grid.dx.max(req.grid.dy).max(req.grid.dz);
+    // Minimum sampling floor for this linear-tetrahedron dispatch.
+    validate_frequency_sampling("Helmholtz", frequency, c_max, max_spacing, 6.0)?;
+    let wavenumber = TAU * frequency / c_max;
 
     let config = FemHelmholtzConfig {
         wavenumber,
