@@ -1,10 +1,10 @@
 # Triplet-pulse Stage 2 RF fixture v1
 
-The integration target [triplet_pulse_parity.rs](../../crates/kwavers-analysis/tests/triplet_pulse_parity.rs) holds two tests.
+The integration target [triplet_pulse_parity](../../crates/kwavers-analysis/tests/triplet_pulse_parity/main.rs) holds two tests.
 
 | Test | Default run | Needs the archive | What it establishes |
 |---|---|---|---|
-| `contrast_pipeline_on_point_sources` | Runs | No | `combine_methods` → `envelope_das` → `triplet_pulse_contrast` on synthesized point-source RF against values derived from the delay-and-sum definition (peak amplitudes 6 / 4 / 3 for 1P / PI / 3P, ROI means recomputed independently). It does not compare with the Python prototype. |
+| `point_sources::contrast_pipeline_on_point_sources` | Runs | No | `combine_methods` → `envelope_das` → `triplet_pulse_contrast` on synthesized point-source RF against values derived from the delay-and-sum definition. Phases 0 / 120 / 240 / 180° carry amplitudes 4 / 2 / 0 / 12, so the peaks are 1P = 4, PI = (4 + 12) / 2 = 8 and 3P = (4 + 2 + 0) / 3 = 2; ROI means and the dB values are recomputed independently. It does not compare with the Python prototype. |
 | `stage2_image_parity_vs_prototype` | `#[ignore]`d: not executed, listed as skipped | Yes | The 36 bubble-tag, six tissue-only and three ordering oracles below against the prototype's RF. No default run, local or hosted, reports this comparison as run or passed. |
 
 The ignored test compares the Rust reconstruction with the original Python prototype. Recovery of the archive is tracked as [KW-IMG-058](../../backlog/kw-img-058.md). As of the review of [#1178](https://github.com/ryancinsight/kwavers/pull/1178), the original RF archive, its approved digest and the Python source snapshot are outstanding. [#1119](https://github.com/ryancinsight/kwavers/pull/1119) records historical results.
