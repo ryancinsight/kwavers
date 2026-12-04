@@ -166,7 +166,7 @@ impl SplitMix64 {
 /// radii (largest remainder) in seeded shuffled order, positions
 /// uniform in a disk of `disk_radius_m` around `centre_m`
 /// (z = centre z for every bubble — the prototype's planar cloud
-/// disk). Returns `(position `[m; 3]`, radius `[m]`)` pairs.
+/// disk). Each pair contains a position (three metre coordinates) and a radius in metres.
 #[must_use]
 pub fn sample_binned_cloud(
     distribution: &BinnedSizeDistribution,
