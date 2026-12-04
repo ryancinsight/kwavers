@@ -6,9 +6,12 @@ use super::ops::{
     scale_real_field,
 };
 use crate::geometry::SolverGeometry;
-use kwavers_core::error::KwaversResult;
+use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_math::fft::Fft3dInOutExt;
-use kwavers_source::{SourceField, SourceInjectionMode};
+use kwavers_source::{
+    mass_source_pressure_increment, split_density_source_pressure, SourceField,
+    SourceInjectionMode, SourceMode,
+};
 
 impl PSTDSolver {
     /// Apply pressure sources.
@@ -23,14 +26,7 @@ impl PSTDSolver {
         let p_mode = self.source_handler.pressure_mode();
         let mut has_sources = false;
         let source_gain = self.source_gain;
-        let shifted_time_index = {
-            let shift = self.source_time_shift_samples;
-            if shift >= 0 {
-                time_index.saturating_add(shift as usize)
-            } else {
-                time_index.saturating_sub((-shift) as usize)
-            }
-        };
+        let shifted_time_index = shifted_source_index(time_index, self.source_time_shift_samples);
 
         self.dpx.fill(0.0);
 
@@ -108,9 +104,7 @@ impl PSTDSolver {
             }
             kwavers_source::SourceMode::Additive => {
                 // R2C: dpx (nx,ny,nz) → p_k (nx,ny,nz_c); source_kappa pre-truncated to nz_c.
-                self.fft.forward_r2c_into(&self.dpx, &mut self.p_k);
-                multiply_complex_by_real_field(&mut self.p_k, &self.source_kappa);
-                self.fft.inverse_c2r_into(&mut self.p_k, &mut self.dpx);
+                self.apply_kspace_source_correction();
 
                 if is_axisymmetric {
                     add_density_source_components(
@@ -238,5 +232,98 @@ impl PSTDSolver {
                 SourceField::Pressure => {}
             }
         }
+    }
+
+    /// Filter `dpx` by the additive-source κ, `cos(c_ref·|k|·Δt/2)`.
+    ///
+    /// Same real-to-complex round trip StandardPSTD uses. `AdditiveNoCorrection`
+    /// does not call this.
+    pub(super) fn apply_kspace_source_correction(&mut self) {
+        self.fft.forward_r2c_into(&self.dpx, &mut self.p_k);
+        multiply_complex_by_real_field(&mut self.p_k, &self.source_kappa);
+        self.fft.inverse_c2r_into(&mut self.p_k, &mut self.dpx);
+    }
+
+    /// Convert a FullKSpace `GridSource` mass increment into the leapfrog forcing.
+    ///
+    /// Dynamic `Arc<dyn Source>` pressure sources stay on the historical path
+    /// in this slice. Dirichlet replacement is not differenced.
+    ///
+    /// # Errors
+    ///
+    /// Missing k-space operators when a mass source has to be differenced.
+    pub(super) fn inject_fullkspace_grid_source(&mut self, time_index: usize) -> KwaversResult<()> {
+        let pressure_mode = self.source_handler.pressure_mode();
+        let grid_pressure = self.source_handler.has_pressure_source();
+        let grid_is_mass = grid_pressure
+            && matches!(
+                pressure_mode,
+                SourceMode::Additive | SourceMode::AdditiveNoCorrection
+            );
+        if grid_is_mass {
+            let shifted = shifted_source_index(time_index, self.source_time_shift_samples);
+            self.source_handler
+                .add_pressure_source_into_density(shifted, &mut self.dpx);
+            if self.source_gain != 1.0 {
+                scale_real_field(&mut self.dpx, self.source_gain);
+            }
+            if pressure_mode == SourceMode::Additive {
+                self.apply_kspace_source_correction();
+            }
+            let components = self.grid.dimensionality as f64;
+            let sound_speed = self.c_ref;
+            let (density, operators) = (&mut self.dpx, &mut self.kspace_operators);
+            let operators = operators.as_mut().ok_or_else(missing_kspace_operators)?;
+            commit_split_density_source(
+                density,
+                &mut operators.mass_source_pressure,
+                components,
+                sound_speed,
+            );
+        } else if grid_pressure && pressure_mode == SourceMode::Dirichlet {
+            self.source_handler
+                .add_pressure_source_into_density(time_index, &mut self.dpx);
+        }
+        Ok(())
+    }
+}
+
+fn shifted_source_index(time_index: usize, shift: isize) -> usize {
+    if shift >= 0 {
+        time_index.saturating_add(shift as usize)
+    } else {
+        time_index.saturating_sub((-shift) as usize)
+    }
+}
+
+fn missing_kspace_operators() -> KwaversError {
+    KwaversError::Config(kwavers_core::error::ConfigError::InvalidValue {
+        parameter: "kspace_operators".to_owned(),
+        value: "None".to_owned(),
+        constraint: "k-space operators must be initialized for FullKSpace method".to_owned(),
+    })
+}
+
+fn commit_split_density_source(
+    density: &mut leto::Array3<f64>,
+    previous_pressure: &mut leto::Array3<f64>,
+    components: f64,
+    sound_speed: f64,
+) {
+    let density_values = density.as_slice_mut().expect(
+        "invariant: the FullKSpace mass-source buffer is the solver's owned contiguous array",
+    );
+    let previous_values = previous_pressure
+        .as_slice_mut()
+        .expect("invariant: the FullKSpace mass-source history is an owned contiguous array");
+    assert_eq!(
+        density_values.len(),
+        previous_values.len(),
+        "invariant: FullKSpace mass-source history matches the density buffer"
+    );
+    for (density, previous) in density_values.iter_mut().zip(previous_values) {
+        let pressure = split_density_source_pressure(*density, components, sound_speed);
+        *density = mass_source_pressure_increment(pressure, *previous);
+        *previous = pressure;
     }
 }

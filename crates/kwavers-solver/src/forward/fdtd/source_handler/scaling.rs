@@ -1,6 +1,6 @@
 use super::SourceHandler;
 use kwavers_grid::Grid;
-use kwavers_source::{velocity_source_scale, SourceMode};
+use kwavers_source::{pressure_density_source_scale, velocity_source_scale, SourceMode};
 
 pub(crate) trait Array3ValueAccess {
     fn at(&self, i: usize, j: usize, k: usize) -> f64;
@@ -119,21 +119,9 @@ impl SourceHandler {
             return;
         }
 
-        let mut dim_count = 0usize;
-        if grid.nx > 1 {
-            dim_count += 1;
-        }
-        if grid.ny > 1 {
-            dim_count += 1;
-        }
-        if grid.nz > 1 {
-            dim_count += 1;
-        }
-        let n_dim = if dim_count == 0 {
-            1.0
-        } else {
-            dim_count as f64
-        };
+        // Active split-density components. `Grid::dimensionality` is that count
+        // (at least 1), the same axes StandardPSTD will actually update.
+        let n_dim = grid.dimensionality as f64;
 
         let dx = grid.dx;
 
@@ -152,7 +140,7 @@ impl SourceHandler {
                     //   source_p *= 2*dt / (N * c0 * dx)
                     // rho_scale = 2*dt / (n_dim * c0 * dx)
                     // p_scale   = 2·dt·c₀ / (N_prop · dx)
-                    let rho_scale = 2.0 * dt / (n_dim * c0_val * dx);
+                    let rho_scale = pressure_density_source_scale(c0_val, dt, dx, n_dim);
                     let n_prop = self.source_propagation_dim.max(1.0);
                     let p_scale = (2.0 * dt * c0_val) / (n_prop * dx);
                     (rho_scale, p_scale)

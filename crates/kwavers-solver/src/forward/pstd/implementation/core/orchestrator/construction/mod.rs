@@ -18,7 +18,7 @@ use kwavers_math::fft::shift_operators::generate_shift_1d;
 use kwavers_medium::MaterialFields;
 use kwavers_medium::Medium;
 use kwavers_receiver::recorder::simple::SensorRecorder;
-use kwavers_source::GridSource;
+use kwavers_source::{pressure_density_source_scale, GridSource};
 use leto::Array3;
 use moirai_parallel::{enumerate_mut_with, for_each_chunk_triple_mut_enumerated_with, Adaptive};
 use std::sync::Arc;
@@ -255,13 +255,8 @@ impl PSTDSolver {
             k_max,
             c_ref,
             mass_source_scale: {
-                let n_dim = [grid.nx > 1, grid.ny > 1, grid.nz > 1]
-                    .iter()
-                    .filter(|&&d| d)
-                    .count()
-                    .max(1) as f64;
                 let dx_min = grid.dx.min(grid.dy).min(grid.dz);
-                2.0 * config_dt / (n_dim * c_ref * dx_min)
+                pressure_density_source_scale(c_ref, config_dt, dx_min, grid.dimensionality as f64)
             },
             source_time_shift_samples: pstd_source_time_shift_samples(),
             source_gain: pstd_source_gain(),
