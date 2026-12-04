@@ -772,6 +772,41 @@ fn explicit_bound_tracks_spacing_change() {
     assert_eq!(solver.temperature(), &intermediate);
 }
 
+/// A public per-voxel `W = 0` on a CSF/water cell is not replaced by the
+/// scalar broadcast. At uniform temperature the conduction term is zero, so
+/// that cell does not move.
+#[test]
+fn zero_perfusion_field_leaves_csf_uncooled_by_perfusion() {
+    let arterial = 300.0;
+    let grid = Grid::new(2, 1, 1, 1.0, 1.0, 1.0).expect("two-cell grid");
+    let medium = unit_medium(&grid);
+    // Nonzero scalar. Without the field, both cells would cool.
+    let mut solver = ThermalDiffusionSolver::new(order_two_config(arterial), &grid);
+    solver.config.perfusion_rate = ReciprocalTime::from_base(1.0);
+    let mut perfusion = Array3::from_elem([2, 1, 1], 0.0);
+    perfusion[[1, 0, 0]] = 4.0;
+    solver
+        .set_perfusion_coefficient(perfusion)
+        .expect("perfusion field");
+    let temperature = Array3::from_elem([2, 1, 1], arterial + 1.0);
+    solver.set_temperature(temperature);
+    let dt = 0.1;
+    solver
+        .update(&medium, &grid, Time::from_base(dt), None)
+        .expect("explicit step");
+    let csf = solver.temperature()[[0, 0, 0]];
+    let tissue = solver.temperature()[[1, 0, 0]];
+    assert!(
+        (csf - (arterial + 1.0)).abs() < 1.0e-12,
+        "CSF cell with W = 0 moved to {csf}"
+    );
+    let expected_tissue = arterial + 1.0 - dt * 4.0;
+    assert!(
+        (tissue - expected_tissue).abs() < 1.0e-12,
+        "perfused cell {tissue}, expected {expected_tissue}"
+    );
+}
+
 /// Two-cell backward Euler, unit `k` and `C`, optional perfusion on each cell.
 ///
 /// `W` is zero for the spacing regression. The matrix is written out here so
