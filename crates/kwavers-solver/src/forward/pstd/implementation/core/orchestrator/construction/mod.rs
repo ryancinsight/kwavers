@@ -282,6 +282,7 @@ impl PSTDSolver {
             k_mag_half,
             residual_gas_absorption: None,
             kspace_operators: None,
+            fullkspace_source_dt: config_dt,
             ddx_k_shift_pos,
             ddy_k_shift_pos,
             ddz_k_shift_pos,

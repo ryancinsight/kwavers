@@ -145,6 +145,15 @@ pub struct PSTDSolver {
     /// dependent Commander–Prosperetti attenuation spectrum each step.
     pub(crate) residual_gas_absorption: Option<ResidualGasAbsorption>,
     pub(crate) kspace_operators: Option<PSTDKSOperators>,
+    /// `Δt` for which the FullKSpace source weights and leapfrog coefficient
+    /// were built.
+    ///
+    /// A different `config.dt` is a restart, not a live update. [`PSTDSolver::restart_fullkspace`]
+    /// returns the wave, the source history, and the clock to the initial
+    /// state; the next step then rebuilds `ρ_src` and `source_kappa` for the
+    /// new `Δt`. Changing `config.dt` while that state is still live is
+    /// rejected and leaves every field untouched.
+    pub(crate) fullkspace_source_dt: f64,
     pub(crate) ddx_k_shift_pos: Array1<Complex64>,
     pub(crate) ddy_k_shift_pos: Array1<Complex64>,
     pub(crate) ddz_k_shift_pos: Array1<Complex64>,
@@ -339,6 +348,7 @@ impl std::fmt::Debug for PSTDSolver {
                 &self.residual_gas_absorption.is_some(),
             )
             .field("kspace_operators", &self.kspace_operators.is_some())
+            .field("fullkspace_source_dt", &self.fullkspace_source_dt)
             .field("ddx_k_shift_pos", &self.ddx_k_shift_pos.len())
             .field("ddy_k_shift_pos", &self.ddy_k_shift_pos.len())
             .field("ddz_k_shift_pos", &self.ddz_k_shift_pos.len())

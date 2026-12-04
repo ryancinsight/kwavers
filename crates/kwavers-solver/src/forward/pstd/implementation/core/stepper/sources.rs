@@ -9,8 +9,8 @@ use crate::geometry::SolverGeometry;
 use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_math::fft::Fft3dInOutExt;
 use kwavers_source::{
-    mass_source_pressure_increment, split_density_source_pressure, SourceField,
-    SourceInjectionMode, SourceMode,
+    mass_source_pressure_increment, pressure_density_source_scale, split_density_source_pressure,
+    SourceField, SourceInjectionMode, SourceMode,
 };
 
 impl PSTDSolver {
@@ -50,11 +50,7 @@ impl PSTDSolver {
             }
 
             if source.source_type() == SourceField::Pressure {
-                let mode = self.source_injection_modes[idx];
-                let scale = match mode {
-                    SourceInjectionMode::Additive { scale } => scale,
-                    SourceInjectionMode::Boundary => 1.0,
-                };
+                let scale = injection_scale(self.source_injection_modes[idx]);
 
                 add_masked_source_term(
                     &mut self.dpx,
@@ -237,18 +233,27 @@ impl PSTDSolver {
     /// Filter `dpx` by the additive-source κ, `cos(c_ref·|k|·Δt/2)`.
     ///
     /// Same real-to-complex round trip StandardPSTD uses. `AdditiveNoCorrection`
-    /// does not call this.
+    /// does not call this. The propagation sinc is a different operator and is
+    /// already inside the leapfrog coefficient, so it is not applied again.
     pub(super) fn apply_kspace_source_correction(&mut self) {
         self.fft.forward_r2c_into(&self.dpx, &mut self.p_k);
         multiply_complex_by_real_field(&mut self.p_k, &self.source_kappa);
         self.fft.inverse_c2r_into(&mut self.p_k, &mut self.dpx);
     }
 
-    /// Convert FullKSpace grid and dynamic pressure sources into the leapfrog forcing.
+    /// Assemble the FullKSpace pressure increment for additive mass sources.
     ///
-    /// Both are the same per-component density increment StandardPSTD adds to
-    /// each active split-density array. Dirichlet replacement is not differenced,
-    /// and dynamic pressure sources are omitted in that case.
+    /// Grid and dynamic pressure sources are written as the same per-component
+    /// density increment StandardPSTD adds to each active split-density array.
+    /// `SourceMode::Additive` (the default when no grid source is set) then
+    /// applies [`Self::apply_kspace_source_correction`]. The equation of state
+    /// converts that increment to pressure, and the second-order wave equation
+    /// is forced by the difference of consecutive equivalents, so the caller
+    /// keeps passing the raw waveform.
+    ///
+    /// A Dirichlet grid source is not a mass source. It stays on the historical
+    /// replacement path and is not differenced. Dynamic pressure sources are
+    /// omitted in that case, matching `apply_pressure_sources`.
     ///
     /// # Errors
     ///
@@ -266,6 +271,7 @@ impl PSTDSolver {
                 SourceMode::Additive | SourceMode::AdditiveNoCorrection
             );
         let grid_is_dirichlet = grid_pressure && pressure_mode == SourceMode::Dirichlet;
+
         if grid_is_mass {
             let shifted = shifted_source_index(time_index, self.source_time_shift_samples);
             self.source_handler
@@ -278,6 +284,8 @@ impl PSTDSolver {
                 .add_pressure_source_into_density(time_index, &mut self.dpx);
         }
 
+        // StandardPSTD evaluates dynamic pressure at the shifted sample.
+        // Dirichlet keeps the historical unshifted FullKSpace clock.
         let sample_time = if grid_is_dirichlet {
             time_index as f64 * dt
         } else {
@@ -297,6 +305,8 @@ impl PSTDSolver {
                 add_masked_source_term(&mut self.dpx, mask, amplitude * scale);
                 continue;
             }
+            // A quiet sample is a zero increment. The difference below still
+            // has to run, or the trailing edge of a pulse is never removed.
             dynamic_mass = true;
             if amplitude.abs() < 1e-12 {
                 continue;
@@ -314,6 +324,7 @@ impl PSTDSolver {
         if pressure_mode == SourceMode::Additive {
             self.apply_kspace_source_correction();
         }
+
         let components = self.grid.dimensionality as f64;
         let sound_speed = self.c_ref;
         let (density, operators) = (&mut self.dpx, &mut self.kspace_operators);
@@ -325,6 +336,45 @@ impl PSTDSolver {
             sound_speed,
         );
         Ok(())
+    }
+
+    /// Rebuild the FullKSpace mass-source weights for a new `Δt` at restart.
+    ///
+    /// Called only when the clock and the wave are still the initial state.
+    /// `ρ_src = 2·Δt/(N·c₀·Δx)` and `source_kappa = cos(c₀·|k|·Δt/2)` are
+    /// stored on the solver. `|k|` stays on `k_mag_half` from the grid this
+    /// solver was built with; it is not a shape-keyed cache. Any leftover
+    /// `p_eq` and `pⁿ⁻¹` are cleared because a restart has no history.
+    pub(super) fn rebuild_fullkspace_source_for_time_step(&mut self, dt: f64) {
+        let dx_min = self.grid.dx.min(self.grid.dy).min(self.grid.dz);
+        self.mass_source_scale =
+            pressure_density_source_scale(self.c_ref, dt, dx_min, self.grid.dimensionality as f64);
+        self.source_handler
+            .prepare_pressure_source_scaling(&self.grid, &self.materials.c0, dt);
+
+        let half_step = 0.5 * self.c_ref * dt;
+        let kappa = self
+            .source_kappa
+            .as_slice_mut()
+            .expect("invariant: FullKSpace source_kappa is the solver's owned contiguous array");
+        let wavenumber = self
+            .k_mag_half
+            .as_slice()
+            .expect("invariant: FullKSpace |k| is the solver's owned contiguous array");
+        assert_eq!(
+            kappa.len(),
+            wavenumber.len(),
+            "invariant: source_kappa and |k| share the r2c half spectrum"
+        );
+        for (kappa, &k) in kappa.iter_mut().zip(wavenumber) {
+            *kappa = (half_step * k).cos();
+        }
+
+        if let Some(operators) = self.kspace_operators.as_mut() {
+            operators.mass_source_pressure.fill(0.0);
+            operators.restart_leapfrog();
+        }
+        self.fullkspace_source_dt = dt;
     }
 }
 
