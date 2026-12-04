@@ -158,6 +158,24 @@ impl VtiElasticSolver {
             &mut self.spectral_scratch,
             &mut self.dvz_dx,
         );
+        spectral_derivative(
+            self.fft.as_ref(),
+            &self.vy,
+            &self.kx,
+            SpectralAxis::X,
+            &mut self.spectral_field,
+            &mut self.spectral_scratch,
+            &mut self.dvy_dx,
+        );
+        spectral_derivative(
+            self.fft.as_ref(),
+            &self.vy,
+            &self.kz,
+            SpectralAxis::Z,
+            &mut self.spectral_field,
+            &mut self.spectral_scratch,
+            &mut self.dvy_dz,
+        );
         if grid.ny > 1 {
             spectral_derivative(
                 self.fft.as_ref(),
@@ -170,24 +188,6 @@ impl VtiElasticSolver {
             );
             spectral_derivative(
                 self.fft.as_ref(),
-                &self.vy,
-                &self.kx,
-                SpectralAxis::X,
-                &mut self.spectral_field,
-                &mut self.spectral_scratch,
-                &mut self.dvy_dx,
-            );
-            spectral_derivative(
-                self.fft.as_ref(),
-                &self.vy,
-                &self.kz,
-                SpectralAxis::Z,
-                &mut self.spectral_field,
-                &mut self.spectral_scratch,
-                &mut self.dvy_dz,
-            );
-            spectral_derivative(
-                self.fft.as_ref(),
                 &self.vz,
                 &self.ky,
                 SpectralAxis::Y,
@@ -197,15 +197,13 @@ impl VtiElasticSolver {
             );
         } else {
             self.dvx_dy.fill(0.0);
-            self.dvy_dx.fill(0.0);
-            self.dvy_dz.fill(0.0);
             self.dvz_dy.fill(0.0);
         }
 
         let c12 = self.config.c11 - 2.0 * self.config.c66;
         for (
             ((((((((sxx, syy), szz), sxz), sxy), syz), &dvx_dx), &dvy_dy), &dvz_dz),
-            ((&dvx_dz, &dvz_dx), (&dvx_dy, &dvy_dx), (&dvy_dz, &dvz_dy)),
+            (((&dvx_dz, &dvz_dx), (&dvx_dy, &dvy_dx)), (&dvy_dz, &dvz_dy)),
         ) in self
             .sxx
             .iter_mut()
@@ -282,16 +280,25 @@ impl VtiElasticSolver {
             &mut self.spectral_scratch,
             &mut self.dsxz_dz,
         );
+        spectral_derivative(
+            self.fft.as_ref(),
+            &self.sxy,
+            &self.kx,
+            SpectralAxis::X,
+            &mut self.spectral_field,
+            &mut self.spectral_scratch,
+            &mut self.dsxy_dx,
+        );
+        spectral_derivative(
+            self.fft.as_ref(),
+            &self.syz,
+            &self.kz,
+            SpectralAxis::Z,
+            &mut self.spectral_field,
+            &mut self.spectral_scratch,
+            &mut self.dsyz_dz,
+        );
         if grid.ny > 1 {
-            spectral_derivative(
-                self.fft.as_ref(),
-                &self.sxy,
-                &self.kx,
-                SpectralAxis::X,
-                &mut self.spectral_field,
-                &mut self.spectral_scratch,
-                &mut self.dsxy_dx,
-            );
             spectral_derivative(
                 self.fft.as_ref(),
                 &self.sxy,
@@ -310,25 +317,14 @@ impl VtiElasticSolver {
                 &mut self.spectral_scratch,
                 &mut self.dsyz_dy,
             );
-            spectral_derivative(
-                self.fft.as_ref(),
-                &self.syz,
-                &self.kz,
-                SpectralAxis::Z,
-                &mut self.spectral_field,
-                &mut self.spectral_scratch,
-                &mut self.dsyz_dz,
-            );
         } else {
-            self.dsxy_dx.fill(0.0);
             self.dsxy_dy.fill(0.0);
             self.dsyz_dy.fill(0.0);
-            self.dsyz_dz.fill(0.0);
         }
 
         for (
             ((((((vx, vy), vz), &rho), &dsxx_dx), &dsyy_dy), &dszz_dz),
-            ((&dsxz_dx, &dsxz_dz), (&dsxy_dx, &dsxy_dy), (&dsyz_dy, &dsyz_dz)),
+            (((&dsxz_dx, &dsxz_dz), (&dsxy_dx, &dsxy_dy)), (&dsyz_dy, &dsyz_dz)),
         ) in self
             .vx
             .iter_mut()
@@ -368,5 +364,41 @@ impl VtiElasticSolver {
             *p = -(sxx + syy + szz) / 3.0;
         }
         pressure
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sh_modes_use_the_xy_and_yz_shear_stiffness_on_2d_and_3d_grids() {
+        let k = std::f64::consts::TAU / 16.0;
+        let dt = 0.05;
+        let (c44, c66, density) = (3.0, 5.0, 2.0);
+        for ny in [1, 4] {
+            let grid = Grid::new(16, ny, 16, 1.0, 1.0, 1.0).unwrap();
+            let config = VtiConfig {
+                c11: 12.0,
+                c13: 4.0,
+                c33: 10.0,
+                c44,
+                c66,
+                density: Array3::from_elem([16, ny, 16], density),
+            };
+            let mut solver = VtiElasticSolver::new(&grid, config);
+            solver.vy = Array3::from_shape_fn([16, ny, 16], |[x, _, z]| {
+                (k * x as f64).sin() + (k * z as f64).sin()
+            });
+
+            solver.step(dt, &grid);
+
+            assert!((solver.sxy[[0, 0, 0]] - dt * c66 * k).abs() < 1.0e-12);
+            assert!((solver.syz[[0, 0, 0]] - dt * c44 * k).abs() < 1.0e-12);
+            let expected_x_mode = 1.0 - dt * dt * c66 * k * k / density;
+            let expected_z_mode = 1.0 - dt * dt * c44 * k * k / density;
+            assert!((solver.vy[[4, 0, 0]] - expected_x_mode).abs() < 1.0e-12);
+            assert!((solver.vy[[0, 0, 4]] - expected_z_mode).abs() < 1.0e-12);
+        }
     }
 }
