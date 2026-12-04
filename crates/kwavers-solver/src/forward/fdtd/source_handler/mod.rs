@@ -156,11 +156,10 @@ impl SourceHandler {
                     },
                 ));
             }
-            for ([i, j, k], &val) in mask.indexed_iter() {
-                if val != 0.0 {
-                    u_indices.push((i, j, k, val));
-                }
-            }
+            // Use the same Fortran (k-Wave) active-point order as pressure.
+            // leto indexed_iter is row-major (k fastest); multi-row u_signal
+            // rows follow the Fortran order, so enumerate explicitly here.
+            u_indices = collect_pressure_indices_fortran(mask);
         }
 
         if source.p_mask.is_some() {
