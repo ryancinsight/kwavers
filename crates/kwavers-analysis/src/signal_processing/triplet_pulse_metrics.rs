@@ -80,6 +80,7 @@ pub use noise::{
 };
 
 use super::triplet_pulse::TripletPulseGeometry;
+use eunomia::FloatElement;
 use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_signal::analytic::instantaneous_envelope;
 use leto::{Array1, Array2, ArrayView2};
@@ -153,7 +154,8 @@ impl RectRoi {
 ///
 /// # Errors
 /// [`KwaversError::InvalidInput`] on shape/geometry mismatch, empty
-/// grid, or non-finite input.
+/// grid, non-finite RF, grid or geometry, or a `half_win` beyond the
+/// signed sample range. A finite delay outside the record adds nothing.
 pub fn coherent_das_envelope(
     rf: ArrayView2<'_, f64>,
     geometry: &TripletPulseGeometry,
@@ -168,12 +170,23 @@ pub fn coherent_das_envelope(
             geometry.n_elem()
         )));
     }
-    if xs_m.is_empty() || ys_m.is_empty() || !rf.iter().all(|v| v.is_finite()) {
+    if xs_m.is_empty() || ys_m.is_empty() {
         return Err(KwaversError::InvalidInput(
-            "kuji_metric: grid must be non-empty and RF finite".to_owned(),
+            "kuji_metric: grid must be non-empty".to_owned(),
         ));
     }
-    let n_elem = geometry.n_elem() as f64;
+    if !rf.iter().chain(xs_m).chain(ys_m).all(|v| v.is_finite()) {
+        return Err(KwaversError::InvalidInput(
+            "kuji_metric: RF and grid must contain only finite values".to_owned(),
+        ));
+    }
+    geometry.ensure_finite("kuji_metric")?;
+    let half = i64::try_from(half_win).map_err(|_| {
+        KwaversError::InvalidInput(format!(
+            "kuji_metric: half_win {half_win} exceeds the signed sample range"
+        ))
+    })?;
+    let n_elem = f64::from_count(geometry.n_elem());
     let win = 2 * half_win + 1;
     let mut image = Array2::zeros([ys_m.len(), xs_m.len()]);
     for (iy, &y) in ys_m.iter().enumerate() {
@@ -184,12 +197,16 @@ pub fn coherent_das_envelope(
                 let dx = x - x_el;
                 let dy = y - geometry.element_depth_m;
                 let d_rx = (dx * dx + dy * dy).sqrt();
-                let centre =
-                    ((d_tx + d_rx) / geometry.sound_speed_m_s / geometry.dt_s).round() as i64;
-                for (k, slot) in summed.iter_mut().enumerate() {
-                    let idx = centre - half_win as i64 + k as i64;
-                    if idx >= 0 && (idx as usize) < n_samples {
-                        *slot += rf[[e, idx as usize]];
+                let Some(centre) = geometry.two_way_sample(d_tx + d_rx) else {
+                    continue;
+                };
+                for (offset, slot) in (-half..=half).zip(summed.iter_mut()) {
+                    if let Some(idx) = centre
+                        .checked_add(offset)
+                        .and_then(|sample| usize::try_from(sample).ok())
+                        .filter(|&idx| idx < n_samples)
+                    {
+                        *slot += rf[[e, idx]];
                     }
                 }
             }
@@ -283,7 +300,7 @@ pub fn roi_mean_reduction(
             "kuji_metric: ROI contains no pixel".to_owned(),
         ));
     }
-    Ok(sum / count as f64)
+    Ok(sum / f64::from_count(count))
 }
 
 /// One realisation's Kuji reductions and contrast at one cutoff.
@@ -359,7 +376,7 @@ pub fn kuji_ensemble(results: &[KujiReductions]) -> KwaversResult<KujiEnsemble> 
             "kuji_metric: ensemble needs at least one realisation".to_owned(),
         ));
     }
-    let n = results.len() as f64;
+    let n = f64::from_count(results.len());
     let mean_t = results.iter().map(|r| r.red_tissue).sum::<f64>() / n;
     let mean_c = results.iter().map(|r| r.red_cavitation).sum::<f64>() / n;
     let mean_db = results.iter().map(|r| r.contrast_db).sum::<f64>() / n;
@@ -455,7 +472,7 @@ pub fn iwasaki_contrast(
             "iwasaki_metric: background region contains no pixel".to_owned(),
         ));
     }
-    let bg_mean = bg_sum / bg_count as f64;
+    let bg_mean = bg_sum / f64::from_count(bg_count);
     let denominator = match averaging {
         IwasakiBackgroundAveraging::Linear => bg_mean,
         IwasakiBackgroundAveraging::DbBrightness => 10f64.powf(bg_mean / 20.0),

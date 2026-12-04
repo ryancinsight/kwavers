@@ -31,6 +31,7 @@
 //! convention only.
 
 use consus_npy::read_npy;
+use eunomia::FloatElement;
 use kwavers_analysis::signal_processing::triplet_pulse::{
     combine_methods, envelope_das, triplet_pulse_contrast, ImageRoi, TripletPulseContrast,
     TripletPulseGeometry,
@@ -87,13 +88,13 @@ const TISSUE_ONLY_BAND_MEAN: [f64; 3] = [0.3, 3.3, 0.2];
 /// by ~0.4 dB. The DAS image itself is unaffected (1 ulp cannot flip a
 /// nearest-sample delay); only the ROI membership is.
 fn linspace(start: f64, stop: f64, n: usize) -> Vec<f64> {
-    let step = (stop - start) / (n - 1) as f64;
+    let step = (stop - start) / f64::from_count(n - 1);
     (0..n)
         .map(|i| {
             if i + 1 == n {
                 stop
             } else {
-                start + i as f64 * step
+                start + f64::from_count(i) * step
             }
         })
         .collect()

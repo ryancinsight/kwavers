@@ -1389,6 +1389,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "gaia-cartesian"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4d725e0a051eae7c07cc3e2afed510464bc0944eeb5b2b3533173e1350cb69a4"
+
+[[package]]
 name = "gaia-mesh"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1783,10 +1789,11 @@ dependencies = [
 
 [[package]]
 name = "hyperion-photon-mc"
-version = "0.4.0"
-source = "git+https://github.com/ryancinsight/hyperion?rev=eb8ee3cc58c7791168b7697b68618f3412d720f0#eb8ee3cc58c7791168b7697b68618f3412d720f0"
+version = "0.4.6"
+source = "git+https://github.com/ryancinsight/hyperion#d13ed5e17ca4e18f36b9a9299d3e1075a2160423"
 dependencies = [
  "aequitas",
+ "gaia-cartesian",
  "rand 0.8.8",
 ]
 
@@ -3726,9 +3733,9 @@ checksum = "9b4f627cb1b25917193a259e49bdad08f671f8d9708acfd5fe0a8c1455d87220"
 
 [[package]]
 name = "pin-project-lite"
-version = "0.2.18"
+version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c938015719552d665fd0553b90d96cd7ff58e83e4c061ca99e6bb78865a72752"
+checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "pkg-config"

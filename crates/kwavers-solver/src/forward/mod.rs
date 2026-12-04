@@ -85,6 +85,7 @@ pub mod optical;
 pub mod plugin_based;
 pub mod poroelastic;
 pub mod pstd;
+mod tetrahedron;
 pub mod thermal;
 pub mod thermal_diffusion;
 pub mod viscoacoustic;

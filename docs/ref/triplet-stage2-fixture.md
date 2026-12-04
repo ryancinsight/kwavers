@@ -41,8 +41,10 @@ run_dir="$(mktemp -d)"
 curl --fail --silent --show-error --location "$FIXTURE_URL" -o "$run_dir/rf.zip"
 python scripts/triplet_fixture.py unpack "$run_dir/rf.zip" "$FIXTURE_SHA256" "$run_dir/rf"
 export KWAVERS_TRIPLET_STAGE1_OUT="$run_dir/rf" KWAVERS_TRIPLET_PRINT_PARITY=1
-cargo nextest run --locked -p kwavers-analysis --test triplet_pulse_parity --run-ignored only --no-capture -E 'test(=stage2_image_parity_vs_prototype)'
+cargo nextest run --locked -p kwavers-analysis --run-ignored only --no-capture -E 'binary(triplet_pulse_parity) & test(=stage2_image_parity_vs_prototype)'
 ```
+
+`stage2_image_parity_vs_prototype` is `#[ignore]`d because it needs this archive: a default run reports it skipped, and only `--run-ignored only` executes it (without the archive it fails at its first assertion). `cargo test ... -- <name> --exact` without `--ignored` also reports it ignored and exits 0, so it does not run the comparison.
 
 With the variable pointing at a directory that lacks `rf_a2_ph0.npy` (or unset with no archive at the default location), the ignored test fails with a message naming the directory. For CI activation, cache the immutable archive by digest, verify it on every use, and require the ignored test to execute and pass (a skipped run does not count). Record the candidate SHA, Cargo.lock digest, archive digest and test log. The existing workspace library-test shards use `--lib`, which omits this integration target.
 
