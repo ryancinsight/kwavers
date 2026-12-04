@@ -5,7 +5,9 @@ use aequitas::systems::si::units::{Hertz, KilogramPerCubicMeter, Meter, MeterPer
 use kwavers_math::fft::Complex64;
 use leto::{Array1, Array2, Array3};
 
-use crate::dispatch::shared::{next_pow2, trim_initial_recorder_sample};
+use crate::dispatch::shared::{
+    next_pow2, trim_initial_recorder_sample, validate_frequency_sampling,
+};
 use crate::types::{SimulationRunRequest, SimulationRunResult};
 use kwavers_core::error::KwaversResult;
 use kwavers_receiver::recorder::pressure_statistics::SampledStatistics;
@@ -16,9 +18,8 @@ use kwavers_transducer::transducers::rectangular::RectangularTransducer;
 ///
 /// # Errors
 ///
-/// Returns an error when no transducer is configured, the near-field solver
-/// cannot be configured, or angular-spectrum evaluation and result extraction
-/// fail.
+/// Returns an error for a missing transducer, an invalid drive frequency,
+/// an under-resolved transverse grid, or a failure in the near-field solve.
 ///
 /// # Panics
 ///
@@ -37,13 +38,20 @@ pub fn run(req: &SimulationRunRequest<'_>) -> KwaversResult<SimulationRunResult>
         .density(req.grid.nx / 2, req.grid.ny / 2, req.grid.nz / 2)
         .into_base();
     let transducer_frequency_hz = transducer.frequency().in_unit::<Hertz>();
-    let frequency = req.helmholtz.and_then(|h| h.frequency).unwrap_or_else(|| {
-        if transducer_frequency_hz > 0.0 {
-            transducer_frequency_hz
-        } else {
-            1.0 / req.dt
-        }
-    });
+    let frequency = req
+        .helmholtz
+        .and_then(|config| config.frequency)
+        .unwrap_or(transducer_frequency_hz);
+    // The angular-spectrum FFT samples the transverse plane; depth is
+    // supplied separately as an evaluation distance.
+    let max_transverse_spacing = req.grid.dx.max(req.grid.dy);
+    validate_frequency_sampling(
+        "RayleighSommerfeld",
+        frequency,
+        c0,
+        max_transverse_spacing,
+        2.0,
+    )?;
 
     let rect_transducer = RectangularTransducer {
         width: transducer.aperture_width(),

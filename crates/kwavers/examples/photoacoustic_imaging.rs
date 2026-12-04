@@ -69,7 +69,7 @@ fn main() -> KwaversResult<()> {
     let _ = writeln!(
         std::io::stdout().lock(),
         "   Laser fluence: {:.0} mJ/cm²",
-        parameters.laser_fluence * 100.0
+        parameters.laser_fluence / 10.0
     );
 
     // 4. Create photoacoustic simulator
@@ -206,7 +206,7 @@ fn create_photoacoustic_parameters() -> KwaversResult<PhotoacousticParameters> {
         anisotropy_factors: vec![0.92, 0.88, 0.85, 0.82, 0.80],
         gruneisen_parameters: vec![0.15, 0.12, 0.10, 0.08, 0.06],
         pulse_duration: 5e-9,
-        laser_fluence: 20.0,
+        laser_fluence: 20.0, // J/m² (2 mJ/cm²)
         ..Default::default()
     })
 }

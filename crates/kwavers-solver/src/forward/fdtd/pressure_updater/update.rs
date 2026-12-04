@@ -16,6 +16,10 @@ impl FdtdSolver {
     ///
     #[inline]
     pub fn update_pressure(&mut self, dt: f64) -> KwaversResult<()> {
+        if self.config.enable_nonlinear {
+            self.snapshot_pressure_before_update();
+        }
+
         if self.config.enable_gpu_acceleration {
             // The GPU accelerator trait carries no relaxation state, so running
             // it with absorption configured would silently propagate a lossless
@@ -38,18 +42,13 @@ impl FdtdSolver {
                     constraint: "GPU accelerator must be configured".to_owned(),
                 })
             })?;
-            let new_pressure = self.update_pressure_gpu(accelerator.as_ref(), dt)?;
-            self.fields.p = new_pressure;
-            if self.config.enable_nonlinear {
-                self.apply_westervelt_nonlinear_correction(dt);
-                self.rotate_pressure_history();
-            }
-            return Ok(());
+            self.fields.p = self.update_pressure_gpu(accelerator.as_ref(), dt)?;
+        } else {
+            self.update_pressure_cpu(dt)?;
         }
-        self.update_pressure_cpu(dt)?;
+
         if self.config.enable_nonlinear {
-            self.apply_westervelt_nonlinear_correction(dt);
-            self.rotate_pressure_history();
+            self.apply_westervelt_nonlinear_correction();
         }
         Ok(())
     }

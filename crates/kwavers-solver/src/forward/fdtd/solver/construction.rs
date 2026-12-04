@@ -257,27 +257,23 @@ impl GenericFdtdSolver<Array3<f64>> {
         }
 
         // Precompute nonlinear medium property arrays (only when nonlinear mode is on)
-        let (p_prev, p_prev2, nl_scratch, nl_coeff) = if config.enable_nonlinear {
+        let (p_prev, nl_scratch, nl_coeff) = if config.enable_nonlinear {
             // β = 1 + B/(2A), from the sampled B/A field; c² likewise from the
             // sampled sound speed. Both were previously re-read from the medium
             // through per-point trait calls even though the same values had
             // just been sampled.
             let beta = materials.nonlinearity.mapv(|bn| bn.mul_add(0.5, 1.0));
             let c2 = materials.c0.mapv(|c| c * c);
-            // Precompute β/(ρ₀·c₀²) once; used every step in the hot nonlinear kernel.
-            // Reduces per-element inner-loop reads from 5 to 3, cutting memory traffic ~40%.
-            // beta and c2 are intermediate; only nl_coeff is retained in the struct.
-            // First-order Westervelt: Δp = (β/ρ₀c₀²) · ((p*)² − (pⁿ)²)
+            // Precompute β/(ρ₀·c₀²) for the first-order pressure-rate correction.
             let mut nl = Array3::<f64>::zeros(shape);
             fill_nonlinear_coeff(&mut nl, &beta, &materials.rho0, &c2);
             (
                 Some(Array3::<f64>::zeros(shape)),
                 Some(Array3::<f64>::zeros(shape)),
-                Some(Array3::<f64>::zeros(shape)),
                 Some(nl),
             )
         } else {
-            (None, None, None, None)
+            (None, None, None)
         };
 
         let staggered_density =
@@ -301,7 +297,6 @@ impl GenericFdtdSolver<Array3<f64>> {
             rho_c_squared,
             absorption,
             p_prev,
-            p_prev2,
             nl_scratch,
             nl_coeff,
             kspace_ops,

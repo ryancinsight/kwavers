@@ -11,10 +11,10 @@ pub struct TDOAConfig {
     /// Method for time-delay estimation
     pub method: TimeDelayMethod,
 
-    /// Number of Newton-Raphson iterations for refinement
+    /// Maximum number of iterations for range-difference refinement.
     pub refinement_iterations: usize,
 
-    /// Convergence tolerance for Newton-Raphson
+    /// Convergence tolerance in seconds, converted to distance for the fit.
     pub convergence_tolerance: f64,
 }
 

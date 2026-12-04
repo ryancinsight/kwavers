@@ -92,3 +92,37 @@ fn structured_grid_tetrahedralization_rejects_non_volume_grid() {
 
     assert!(format!("{error}").contains("at least 2 vertices per axis"));
 }
+
+#[test]
+fn fine_grid_preserves_volume_and_normalized_quality() {
+    let spacing: f64 = 50.0e-6;
+    let grid = Grid::new(2, 2, 2, spacing, spacing, spacing).unwrap();
+    let mesh = TetrahedralMesh::from_grid_vertices(&grid).unwrap();
+
+    assert_eq!(mesh.elements.len(), 6);
+    assert!((mesh.statistics().total_volume / spacing.powi(3) - 1.0).abs() < 1e-12);
+    let expected_quality = 2.0_f64.sqrt() / (5.0_f64 / 3.0).powf(1.5);
+    for element in &mesh.elements {
+        assert!((element.quality - expected_quality).abs() < 1e-12);
+    }
+}
+
+#[test]
+fn regular_tetrahedron_scores_one_and_coplanar_nodes_are_rejected() {
+    for scale in [50.0e-6, 1.0, 1000.0] {
+        let mut mesh = TetrahedralMesh::new();
+        for point in [
+            [scale, scale, scale],
+            [scale, -scale, -scale],
+            [-scale, scale, -scale],
+            [-scale, -scale, scale],
+            [scale / 2.0, scale / 2.0, 0.0],
+        ] {
+            mesh.add_node(point, MeshBoundaryType::Interior);
+        }
+
+        let element = mesh.add_element([0, 1, 2, 3], 0).unwrap();
+        assert!((mesh.elements[element].quality - 1.0).abs() < 1e-12);
+        assert!(mesh.add_element([0, 1, 2, 4], 0).is_err());
+    }
+}

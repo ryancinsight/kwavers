@@ -44,20 +44,25 @@ pub fn centered_fd_modified_wavenumber(
     Ok(result.to_pyarray(py).unbind())
 }
 
-/// Compute PSTD numerical phase error.
+/// Compute plain-PSTD leapfrog temporal phase error.
 ///
 /// Args:
 ///     kh: k*h array.
+///     cfl: CFL number.
 ///
 /// Returns:
-///     Relative phase error array.
+///     Relative phase error array with NaN for unstable modes.
 #[pyfunction]
-#[pyo3(signature = (kh,))]
-pub fn pstd_phase_error(py: Python<'_>, kh: PyReadonlyArray1<f64>) -> PyResult<Py<PyArray1<f64>>> {
+#[pyo3(signature = (kh, cfl))]
+pub fn pstd_phase_error(
+    py: Python<'_>,
+    kh: PyReadonlyArray1<f64>,
+    cfl: f64,
+) -> PyResult<Py<PyArray1<f64>>> {
     let kh_slice = kh
         .as_slice()
         .map_err(|e| PyRuntimeError::new_err(e.to_string()))?;
-    let result = wave::pstd_phase_error(kh_slice);
+    let result = wave::pstd_phase_error(kh_slice, cfl);
     Ok(result.to_pyarray(py).unbind())
 }
 
@@ -68,7 +73,7 @@ pub fn pstd_phase_error(py: Python<'_>, kh: PyReadonlyArray1<f64>) -> PyResult<P
 ///     cfl: CFL number.
 ///
 /// Returns:
-///     Residual phase error array after k-space correction.
+///     Homogeneous-medium phase error with NaN above temporal Nyquist.
 #[pyfunction]
 #[pyo3(signature = (kh, cfl))]
 pub fn kspace_correction_error(

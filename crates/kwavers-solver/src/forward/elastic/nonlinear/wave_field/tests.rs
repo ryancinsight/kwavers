@@ -112,3 +112,40 @@ fn test_num_harmonics() {
     let field5 = NonlinearElasticWaveField::new(10, 10, 10, 5);
     assert_eq!(field5.num_harmonics(), 5);
 }
+
+#[test]
+fn fallible_harmonic_access_checks_both_bounds() {
+    let mut field = NonlinearElasticWaveField::new(4, 4, 4, 3);
+
+    for index in [0, 4, usize::MAX] {
+        let expected = format!("Harmonic index {index} out of range [1, 3]");
+        assert!(matches!(
+            field.try_get_harmonic(index),
+            Err(KwaversError::InvalidInput(message)) if message == expected
+        ));
+        assert!(matches!(
+            field.try_get_harmonic_mut(index),
+            Err(KwaversError::InvalidInput(message)) if message == expected
+        ));
+    }
+
+    for (index, value) in [(1, 10.0), (2, 20.0), (3, 30.0)] {
+        field.try_get_harmonic_mut(index).unwrap()[[0, 0, 0]] = value;
+        assert_eq!(field.try_get_harmonic(index).unwrap()[[0, 0, 0]], value);
+    }
+    assert_eq!(field.harmonic_spectrum(0, 0, 0), vec![10.0, 20.0, 30.0]);
+}
+
+#[test]
+#[should_panic(expected = "Harmonic index 0 out of range [1, 3]")]
+fn infallible_harmonic_access_rejects_zero_with_range_message() {
+    let field = NonlinearElasticWaveField::new(4, 4, 4, 3);
+    let _ = field.get_harmonic(0);
+}
+
+#[test]
+#[should_panic(expected = "Harmonic index 0 out of range [1, 3]")]
+fn infallible_harmonic_mutation_rejects_zero_with_range_message() {
+    let mut field = NonlinearElasticWaveField::new(4, 4, 4, 3);
+    let _ = field.get_harmonic_mut(0);
+}

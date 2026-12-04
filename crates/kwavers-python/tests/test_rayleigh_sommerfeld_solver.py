@@ -107,11 +107,7 @@ def test_rs_steady_state_output(rs_grid, rs_medium, rs_transducer, rs_sensor):
 def test_rs_without_explicit_frequency_uses_transducer_fallback(
     rs_grid, rs_medium, rs_transducer, rs_sensor,
 ):
-    """Without ``set_helmholtz_wavenumber``, RS falls back to transducer frequency.
-
-    Unlike Helmholtz/BEM which fall back to ``dt``, the RS solver prefers
-    the transducer's own ``frequency`` property before trying ``1/dt``.
-    """
+    """Use the transducer drive frequency when no override is configured."""
     sim = kw.Simulation(
         rs_grid, rs_medium, rs_transducer, rs_sensor,
         solver=kw.SolverType.RayleighSommerfeld,
@@ -290,4 +286,16 @@ def test_rs_no_transducer_error(rs_grid, rs_medium):
     sim.set_helmholtz_wavenumber(50e3)
 
     with pytest.raises(RuntimeError, match="requires at least one TransducerArray2D"):
+        sim.run(time_steps=1)
+
+
+def test_rs_rejects_an_under_resolved_frequency_override(
+    rs_grid, rs_medium, rs_transducer, rs_sensor,
+):
+    sim = kw.Simulation(
+        rs_grid, rs_medium, rs_transducer, rs_sensor,
+        solver=kw.SolverType.RayleighSommerfeld,
+    )
+    sim.set_helmholtz_wavenumber(1e6)
+    with pytest.raises(RuntimeError, match="at least 2 points per wavelength"):
         sim.run(time_steps=1)

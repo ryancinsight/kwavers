@@ -120,7 +120,9 @@ impl PmlConfig {
 pub struct HelmholtzConfig {
     /// Source frequency in hertz for wavenumber derivation.
     /// `k = 2π · frequency / cₘₐₓ`.
-    /// When `None`, falls back to `k = 2π / (cₘₐₓ · dt)`.
+    /// Helmholtz requires a frequency. Rayleigh–Sommerfeld uses the transducer
+    /// frequency when this override is absent. BEM can derive its wavenumber
+    /// from the time step when no frequency is configured.
     pub frequency: Option<f64>,
 }
 
