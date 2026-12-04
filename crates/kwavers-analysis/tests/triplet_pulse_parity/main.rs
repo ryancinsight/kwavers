@@ -4,9 +4,11 @@
 //!
 //! * `point_sources::contrast_pipeline_on_point_sources` runs by default. It drives
 //!   `combine_methods` -> `envelope_das` -> `triplet_pulse_contrast` on
-//!   synthesized point-source RF whose image values follow from the
-//!   delay-and-sum definition, so every number it asserts has an analytic
-//!   or independently recomputed oracle.
+//!   synthesized point-source RF. The unit-source image is compared pixel by
+//!   pixel with a closed-form image (the analytic signal of an impulse and
+//!   the delay-and-sum definition, restated in the test); the method images
+//!   follow by exact homogeneity, and the ROI statistics and dB values are
+//!   compared with independent restatements.
 //! * `stage2_image_parity_vs_prototype` is `#[ignore]`d. It compares the
 //!   Rust pipeline with the Python prototype's saved RF
 //!   (`stage1/out/rf_<tag>_ph*.npy`, located via `KWAVERS_TRIPLET_STAGE1_OUT`
