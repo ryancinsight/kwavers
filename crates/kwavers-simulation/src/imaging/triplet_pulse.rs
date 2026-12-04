@@ -557,8 +557,8 @@ impl TripletPulseCloud {
             // differ by exactly `end - start` samples (the window
             // length), since `end - start` is an integer.
             let delay_samples = distance / self.sound_speed / dt;
-            let lo = (F64::from_count(start).0 + delay_samples).ceil() as usize;
-            let hi = (F64::from_count(end).0 + delay_samples).ceil() as usize;
+            let lo = (start as f64 + delay_samples).ceil() as usize;
+            let hi = (end as f64 + delay_samples).ceil() as usize;
             if hi > lo {
                 // Mirror radiate's interpolation support at the final retained sample.
                 let last_source = (hi - 1).saturating_sub(delay_samples.floor() as usize)

@@ -355,7 +355,7 @@ fn simulate_receiver_returns_nonzero_trace() {
         .expect("single-bubble cloud solve must converge");
     // Causality: nothing arrives before the window start's
     // retarded time.
-    let lo = (F64::from_count(start).0 + delay_samples).ceil() as usize;
+    let lo = (start as f64 + delay_samples).ceil() as usize;
     assert!(
         trace[..lo].iter().all(|&v| v == 0.0),
         "trace is nonzero before the first arrival (D1)"
