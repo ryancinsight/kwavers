@@ -21,7 +21,7 @@
 ### Fixed
 
 - [patch] `WaterProperties::absorption_coefficient` now follows Francois & Garrison (1982) as published. Depth enters the pressure corrections in metres instead of kilometres, so deep-water absorption is no longer overstated (by a factor of about 1.8 near 100 kHz at 4 km). The boric-acid and magnesium-sulfate relaxation frequencies and the sound speed use the fit's own temperature and salinity terms instead of the Ainslie–McColm approximations and the pure-water speed.
-- [patch] The FEM Helmholtz solver no longer rejects well-shaped tetrahedra smaller than about 20 µm as singular. Degeneracy is now judged relative to the element size instead of an absolute `1e-14` on the Jacobian determinant and volume, so fine high-frequency meshes assemble. Its assembly and interpolation share one linear-tetrahedron map.
+- [patch] The FEM Helmholtz solver and the BEM–FEM coupler no longer reject well-shaped tetrahedra smaller than about 20 µm as singular. Degeneracy is now judged relative to the element size instead of an absolute `1e-14` on the Jacobian determinant and volume, so fine high-frequency meshes assemble. Both share one linear-tetrahedron map.
 - [patch] Preserve circular-piston pressure magnitudes in steering patterns
   and secondary-lobe ratios, including negative-phase lobes.
 - [patch] Evaluate the signed uniform array factor at and near spatial
