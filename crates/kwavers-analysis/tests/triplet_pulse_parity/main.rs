@@ -1,18 +1,36 @@
-//! Stage 2 image parity: Rust envelope DAS + contrast vs the Python prototype.
+//! Stage 2 image pipeline: analytical default coverage and prototype parity.
 //!
-//! Reference data: `stage1/out/rf_<tag>_ph*.npy` (the prototype's saved RF),
-//! located via `KWAVERS_TRIPLET_STAGE1_OUT` or the default
-//! `<crate>/../../../kwavers-work/stage1/out`. Expected numbers are the
-//! prototype's own `stage2/contrast.py` output, re-run 2026-11-19 — NOT the
-//! papers' numbers (see the module docs in
+//! Two tests, with different execution conditions:
+//!
+//! * `point_sources::contrast_pipeline_on_point_sources` runs by default. It drives
+//!   `combine_methods` -> `envelope_das` -> `triplet_pulse_contrast` on
+//!   synthesized point-source RF. The unit-source image is compared pixel by
+//!   pixel with a closed-form image (the analytic signal of an impulse and
+//!   the delay-and-sum definition, restated in the test); the method images
+//!   follow by exact homogeneity, and the ROI statistics and dB values are
+//!   compared with independent restatements.
+//! * `stage2_image_parity_vs_prototype` is `#[ignore]`d. It compares the
+//!   Rust pipeline with the Python prototype's saved RF
+//!   (`stage1/out/rf_<tag>_ph*.npy`, located via `KWAVERS_TRIPLET_STAGE1_OUT`
+//!   or `<crate>/../../../kwavers-work/stage1/out`). That archive is in no
+//!   repository (`docs/ref/triplet-stage2-fixture.md`), so a default run
+//!   neither executes nor reports this comparison. Run it where the archive
+//!   exists with
+//!   `cargo nextest run -p kwavers-analysis --test triplet_pulse_parity --run-ignored only`;
+//!   it fails loudly when the archive is absent.
+//!
+//! Expected numbers of the ignored test are the prototype's own
+//! `stage2/contrast.py` output, re-run 2026-11-19 -- NOT the papers' numbers
+//! (see the module docs in
 //! `kwavers_analysis::signal_processing::triplet_pulse` for why the two
 //! statistics disagree about Iwasaki 2018).
 //!
-//! Tolerance is ±1.0 dB. The Rust pipeline mirrors the prototype operation
-//! for operation (FFT brick-wall filter → coherent mean → Hilbert envelope
-//! → nearest-sample DAS → ROI mean/max vs the tissue-only baseline), so
-//! agreement should be far tighter; the tolerance covers FFT-roundoff and
-//! the strict-vs-inclusive band-edge convention only.
+//! Its tolerance is +-1.0 dB. The Rust pipeline mirrors the prototype
+//! operation for operation (FFT brick-wall filter -> coherent mean ->
+//! Hilbert envelope -> nearest-sample DAS -> ROI mean/max vs the
+//! tissue-only baseline), so agreement should be far tighter; the
+//! tolerance covers FFT-roundoff and the strict-vs-inclusive band-edge
+//! convention only.
 
 use consus_npy::read_npy;
 use eunomia::FloatElement;
@@ -24,6 +42,8 @@ use kwavers_signal::FrequencyFilter;
 use leto::Array2;
 use std::fs::File;
 use std::path::{Path, PathBuf};
+
+mod point_sources;
 
 const DT_S: f64 = 30.0e-9;
 const N_ELEM: usize = 32;
