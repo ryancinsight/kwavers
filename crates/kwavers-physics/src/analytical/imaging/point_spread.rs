@@ -3,10 +3,10 @@ use std::f64::consts::PI;
 /// Lateral point spread function — sinc² approximation for a uniform aperture.
 ///
 /// ```text
-/// PSF_lat(x) = sinc²(x / (0.886·F#·λ))
+/// PSF_lat(x) = sinc²(x / (F#·λ))
 /// ```
-/// where `sinc(u) = sin(πu)/(πu)` and 0.886 accounts for the −6 dB width
-/// of the sinc² function equalling the Rayleigh criterion.
+/// where `sinc(u) = sin(πu)/(πu)`. sinc²(u) falls to half at |u| = 0.443,
+/// so the FWHM is 0.886·F#·λ, matching [`lateral_resolution_m`].
 ///
 /// Normalised to 1.0 at x = 0.
 ///
@@ -20,7 +20,7 @@ use std::f64::consts::PI;
 #[must_use]
 #[inline]
 pub fn lateral_psf_sinc2(x_arr: &[f64], f_number: f64, wavelength_m: f64) -> Vec<f64> {
-    let width = 0.886 * f_number * wavelength_m;
+    let width = f_number * wavelength_m;
     x_arr
         .iter()
         .map(|&x| {
@@ -63,7 +63,7 @@ pub fn axial_psf_rect(z_arr: &[f64], c: f64, bandwidth_hz: f64) -> Vec<f64> {
 /// averaging reduces the effective FWHM by roughly 1/√N_angles. The
 /// resulting PSF is approximated as:
 /// ```text
-/// PSF_comp(x) = sinc²(x / (0.886·F#·λ / √N_angles))
+/// PSF_comp(x) = sinc²(x / (F#·λ / √N_angles))
 /// ```
 ///
 /// # Arguments
@@ -82,7 +82,7 @@ pub fn pw_compounding_lateral_psf(
     f_number: f64,
     wavelength_m: f64,
 ) -> Vec<f64> {
-    let eff_width = 0.886 * f_number * wavelength_m / (n_angles as f64).sqrt();
+    let eff_width = f_number * wavelength_m / (n_angles as f64).sqrt();
     x_arr.iter().map(|&x| sinc2(x / eff_width)).collect()
 }
 
