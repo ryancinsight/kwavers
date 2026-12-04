@@ -267,7 +267,7 @@ impl GenericFdtdSolver<Array3<f64>> {
             // Precompute β/(ρ₀·c₀²) once; used every step in the hot nonlinear kernel.
             // Reduces per-element inner-loop reads from 5 to 3, cutting memory traffic ~40%.
             // beta and c2 are intermediate; only nl_coeff is retained in the struct.
-            // Correct leapfrog Westervelt: Δp = Δt² · (β/ρ₀c₀²) · ∂²(p²)/∂t²
+            // First-order Westervelt: Δp = (β/ρ₀c₀²) · ((p*)² − (pⁿ)²)
             let mut nl = Array3::<f64>::zeros(shape);
             fill_nonlinear_coeff(&mut nl, &beta, &materials.rho0, &c2);
             (
