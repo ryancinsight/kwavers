@@ -1,5 +1,6 @@
 use super::KUJI_PROBE_BAND_HZ;
 use apollo::{fft_1d_slice_half, ifft_1d_slice_half_into};
+use eunomia::FloatElement;
 use kwavers_core::error::{KwaversError, KwaversResult};
 
 /// High-pass realisation for the Kuji filter. The paper specifies
@@ -65,9 +66,9 @@ pub fn kuji_filter_trace(
     // apollo FFT uses a packed split layout for real input, which
     // is not the DFT bin layout this response is defined on.
     let mut spectrum = fft_1d_slice_half(signal);
-    let df = 1.0 / (n as f64 * dt_s);
+    let df = 1.0 / (f64::from_count(n) * dt_s);
     for (i, val) in spectrum.iter_mut().enumerate() {
-        let f = i as f64 * df;
+        let f = f64::from_count(i) * df;
         let mut resp = kuji_hp_response(f, fc_hz, shape);
         if probe_band && (f < KUJI_PROBE_BAND_HZ.0 || f > KUJI_PROBE_BAND_HZ.1) {
             resp = 0.0;

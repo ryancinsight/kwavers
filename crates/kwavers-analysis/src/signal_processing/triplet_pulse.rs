@@ -98,6 +98,8 @@
 //! * Marple (1999), "Computing the discrete-time analytic signal via FFT",
 //!   IEEE Trans. Signal Process. (Hilbert envelope).
 
+use eunomia::convert::IntegerTarget;
+use eunomia::FloatElement;
 use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_signal::analytic::instantaneous_envelope_2d;
 use leto::{Array2, ArrayView2};
@@ -174,8 +176,9 @@ impl TripletPulseGeometry {
         let element_x_m = if n_elem == 1 {
             vec![x0]
         } else {
+            let last = f64::from_count(n_elem - 1);
             (0..n_elem)
-                .map(|e| lo + (hi - lo) * e as f64 / (n_elem - 1) as f64)
+                .map(|e| lo + (hi - lo) * f64::from_count(e) / last)
                 .collect()
         };
         Ok(Self {
@@ -202,6 +205,16 @@ impl TripletPulseGeometry {
     #[must_use]
     pub fn n_elem(&self) -> usize {
         self.element_x_m.len()
+    }
+
+    /// Nearest receive sample (ties away from zero) of a two-way path of
+    /// `path_m` metres, or `None` when the path is NaN, infinite or its
+    /// rounded sample index lies outside `i64`.
+    ///
+    /// A `None` sample lies outside every trace, so delay-and-sum skips it
+    /// instead of reading a saturated or NaN-mapped index.
+    pub(super) fn two_way_sample(&self, path_m: f64) -> Option<i64> {
+        i64::try_from_rounded((path_m / self.sound_speed_m_s / self.dt_s).round()).ok()
     }
 
     /// Point-source transmit travel time from the array centre to `(x, y)`.
@@ -339,7 +352,7 @@ pub fn envelope_das(
             KwaversError::InvalidInput(format!("triplet_pulse: RF copy failed: {error}"))
         })?;
     let env = instantaneous_envelope_2d(&owned);
-    let n_elem = geometry.n_elem() as f64;
+    let n_elem = f64::from_count(geometry.n_elem());
     let mut image = Array2::zeros([ys_m.len(), xs_m.len()]);
     for (iy, &y) in ys_m.iter().enumerate() {
         for (ix, &x) in xs_m.iter().enumerate() {
@@ -349,9 +362,12 @@ pub fn envelope_das(
                 let dx = x - x_el;
                 let dy = y - geometry.element_depth_m;
                 let d_rx = (dx * dx + dy * dy).sqrt();
-                let idx = ((d_tx + d_rx) / geometry.sound_speed_m_s / geometry.dt_s).round() as i64;
-                if idx >= 0 && (idx as usize) < n_samples {
-                    acc += env[[e, idx as usize]];
+                if let Some(idx) = geometry
+                    .two_way_sample(d_tx + d_rx)
+                    .and_then(|sample| usize::try_from(sample).ok())
+                    .filter(|&idx| idx < n_samples)
+                {
+                    acc += env[[e, idx]];
                 }
             }
             image[[iy, ix]] = acc / n_elem;
@@ -475,7 +491,7 @@ pub fn roi_stats(
         ));
     }
     Ok(RoiStats {
-        mean: sum / count as f64,
+        mean: sum / f64::from_count(count),
         max,
         count,
     })
@@ -548,13 +564,13 @@ mod tests {
     /// difference flips that row and moves the band count 88 <-> 99.
     fn stage1_grid() -> (Vec<f64>, Vec<f64>) {
         fn linspace(start: f64, stop: f64, n: usize) -> Vec<f64> {
-            let step = (stop - start) / (n - 1) as f64;
+            let step = (stop - start) / f64::from_count(n - 1);
             (0..n)
                 .map(|i| {
                     if i + 1 == n {
                         stop
                     } else {
-                        start + i as f64 * step
+                        start + f64::from_count(i) * step
                     }
                 })
                 .collect()
@@ -649,7 +665,7 @@ mod tests {
             let dx = sx - x_el;
             let dy = sy - g.element_depth_m;
             let d_rx = (dx * dx + dy * dy).sqrt() / g.sound_speed_m_s;
-            let idx = ((d_tx + d_rx) / g.dt_s).round() as usize;
+            let idx = usize::try_from_rounded(((d_tx + d_rx) / g.dt_s).round()).unwrap();
             rf[[e, idx]] = 1.0;
         }
         let (xs, ys) = stage1_grid();
@@ -665,5 +681,62 @@ mod tests {
         // Row-count mismatch is an error.
         let wrong = Array2::zeros([31, n_samples]);
         assert!(envelope_das(wrong.view(), &g, &xs, &ys).is_err());
+    }
+
+    /// One element at the transmit origin of a unit-speed, unit-sample
+    /// geometry: the pixel `(1, y)` has a two-way path of `2 y` samples, so
+    /// the read sample and its tie rounding are visible in `y`.
+    fn unit_geometry() -> TripletPulseGeometry {
+        TripletPulseGeometry::new(1, 1.0, 2.0, 0.0, 1.0, 1.0).unwrap()
+    }
+
+    #[test]
+    fn two_way_sample_rounds_ties_away_and_rejects_unreadable_paths() {
+        let g = unit_geometry();
+        assert_eq!(g.two_way_sample(2.5), Some(3));
+        assert_eq!(g.two_way_sample(-2.5), Some(-3));
+        assert_eq!(g.two_way_sample(2.4), Some(2));
+        assert_eq!(g.two_way_sample(-0.4), Some(0));
+        // 2^63 is the first float past `i64::MAX`; -2^63 is `i64::MIN`.
+        assert_eq!(
+            g.two_way_sample(-9_223_372_036_854_775_808.0),
+            Some(i64::MIN)
+        );
+        assert_eq!(g.two_way_sample(9_223_372_036_854_775_808.0), None);
+        assert_eq!(g.two_way_sample(f64::NAN), None);
+        assert_eq!(g.two_way_sample(f64::INFINITY), None);
+        assert_eq!(g.two_way_sample(f64::NEG_INFINITY), None);
+    }
+
+    #[test]
+    fn envelope_das_reads_the_nearest_sample_and_stops_at_the_trace_end() {
+        let g = unit_geometry();
+        let rf = Array2::from_shape_vec([1, 3], vec![1.0, 3.0, 2.0]).unwrap();
+        let env = instantaneous_envelope_2d(&rf);
+        // Paths 0, 0.5 (tie, rounds away to 1), 2, 2.5 (tie, rounds to 3)
+        // and 4: the last two lie past the final sample and contribute 0.
+        let ys = [0.0, 0.25, 1.0, 1.25, 2.0];
+        let img = envelope_das(rf.view(), &g, &[1.0], &ys).unwrap();
+        let expected = [env[[0, 0]], env[[0, 1]], env[[0, 2]], 0.0, 0.0];
+        for (iy, want) in expected.iter().enumerate() {
+            assert_eq!(img[[iy, 0]], *want, "pixel y = {}", ys[iy]);
+        }
+        assert!(expected[..3].iter().all(|&v| v > 0.0));
+    }
+
+    #[test]
+    fn envelope_das_skips_negative_and_nan_delays() {
+        let rf = Array2::from_shape_vec([1, 3], vec![1.0, 3.0, 2.0]).unwrap();
+        let ys = [0.5, 1.0];
+        let valid = envelope_das(rf.view(), &unit_geometry(), &[1.0], &ys).unwrap();
+        assert!(valid.iter().all(|&v| v > 0.0));
+        for dt_s in [-1.0, f64::NAN] {
+            let g = TripletPulseGeometry {
+                dt_s,
+                ..unit_geometry()
+            };
+            let img = envelope_das(rf.view(), &g, &[1.0], &ys).unwrap();
+            assert!(img.iter().all(|&v| v == 0.0), "dt_s = {dt_s}: {img:?}");
+        }
     }
 }

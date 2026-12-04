@@ -1,4 +1,5 @@
 use super::filter::{kuji_filter_trace, KujiFilterShape};
+use eunomia::{FloatElement, F64};
 use kwavers_core::error::{KwaversError, KwaversResult};
 use leto::{Array2, ArrayView2};
 
@@ -69,6 +70,9 @@ pub fn inband_noise_sigma(tissue_echo_rms_inband: f64, inband_snr_db: f64) -> f6
     tissue_echo_rms_inband * 10f64.powf(-inband_snr_db / 20.0)
 }
 
+/// `2^53`: the 53-bit uniform draw divides by it, exact in binary64.
+const UNIT_DENOMINATOR: f64 = F64::from_integer(1 << 53).0;
+
 /// Deterministic Gaussian stream (SplitMix64 + Box–Muller).
 struct NoiseStream {
     state: u64,
@@ -86,7 +90,9 @@ impl NoiseStream {
 
     fn next_unit(&mut self) -> f64 {
         // 53-bit uniform on (0, 1].
-        let v = (self.next_word() >> 11) as f64 / (1u64 << 53) as f64;
+        let bits = i64::try_from(self.next_word() >> 11)
+            .expect("invariant: a 64-bit word shifted right by 11 has at most 53 bits");
+        let v = f64::from_integer(bits) / UNIT_DENOMINATOR;
         1.0 - v
     }
 
@@ -135,14 +141,14 @@ pub fn add_declared_noise_to_rf(
     }
     let sigma = inband_noise_sigma(tissue_echo_rms_inband, floor.inband_snr_db);
     let mut out = Array2::zeros([n_rows, n_samples]);
-    for e in 0..n_rows {
+    for (e, channel) in (0..n_rows).zip(0_u64..) {
         let mut stream = NoiseStream {
-            state: floor.seed ^ (e as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15),
+            state: floor.seed ^ channel.wrapping_mul(0x9E37_79B9_7F4A_7C15),
             spare: None,
         };
         let white: Vec<f64> = (0..n_samples).map(|_| stream.next_gaussian()).collect();
         let banded = kuji_filter_trace(&white, dt_s, fc_hz, shape, probe_band)?;
-        let rms = (banded.iter().map(|v| v * v).sum::<f64>() / n_samples as f64).sqrt();
+        let rms = (banded.iter().map(|v| v * v).sum::<f64>() / f64::from_count(n_samples)).sqrt();
         if rms <= 0.0 {
             return Err(KwaversError::InvalidInput(
                 "kuji_metric: band-limited noise stream has zero RMS".to_owned(),
