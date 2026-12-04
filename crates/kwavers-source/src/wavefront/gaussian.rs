@@ -129,14 +129,23 @@ impl GaussianSource {
         // Beam radius at this z position
         let w_z = self.beam_radius_at(z_dist);
 
-        // Gaussian amplitude profile
-        let amplitude = (-radial_distance.powi(2) / w_z.powi(2)).exp();
+        // Gaussian amplitude profile with power-conserving w0/w(z) factor.
+        let amplitude = self.config.waist_radius / w_z
+            * (-radial_distance.powi(2) / w_z.powi(2)).exp();
 
-        // Gouy phase shift
-        let gouy_phase = (z_dist / self.rayleigh_range).atan();
+        // Gouy phase shift (negative sign for cos(kz - wt) convention).
+        let gouy_phase = -(z_dist / self.rayleigh_range).atan();
 
-        // Total phase including propagation and Gouy phase
-        let total_phase = self.wave_number.mul_add(z_dist, gouy_phase) + self.config.phase;
+        // Wavefront curvature radius R(z) = z*(1 + (zR/z)^2); infinite at waist.
+        let inv_curvature = if z_dist.abs() < 1e-12 {
+            0.0
+        } else {
+            let r_z = z_dist * (1.0 + (self.rayleigh_range / z_dist).powi(2));
+            self.wave_number * radial_distance.powi(2) / (2.0 * r_z)
+        };
+        // Total phase including propagation, curvature, and Gouy phase.
+        let total_phase =
+            self.wave_number.mul_add(z_dist, gouy_phase + inv_curvature) + self.config.phase;
 
         amplitude * total_phase.cos()
     }
