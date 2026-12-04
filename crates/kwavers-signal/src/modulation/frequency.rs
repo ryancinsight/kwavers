@@ -24,13 +24,20 @@ impl Modulation for FrequencyModulation {
         let omega_c = TWO_PI * self.params.carrier_freq;
         let beta = self.params.modulation_index;
 
+        let default_dt = 1.0 / self.params.sample_rate;
         let mut phase = 0.0;
-        let dt = 1.0 / self.params.sample_rate;
+        let mut prev_t: Option<f64> = None;
 
         Ok(t.iter()
             .zip(carrier.iter())
             .map(|(&ti, &msg)| {
-                phase += msg * dt;
+                let step = match prev_t {
+                    Some(prev) => ti - prev,
+                    None => default_dt,
+                };
+                prev_t = Some(ti);
+                let step = if step > 0.0 { step } else { default_dt };
+                phase += msg * step;
                 (omega_c * ti + beta * phase).cos()
             })
             .collect())
@@ -68,11 +75,13 @@ impl Modulation for FrequencyModulation {
         // Compute instantaneous frequency using Hilbert transform
         let inst_freq = instantaneous_frequency(&signal_array, dt);
 
-        // Remove carrier frequency to get baseband signal
-        let omega_c = self.params.carrier_freq;
+        // Remove carrier frequency to get baseband signal.
+        // modulate() applies beta as an angular deviation (rad/s per unit m),
+        // so f_inst = f_c + beta*m/(2*pi) and m = (f - f_c)*2*pi/beta.
+        let carrier_freq = self.params.carrier_freq;
         let demodulated: Vec<f64> = inst_freq
             .iter()
-            .map(|&f| (f - omega_c) / self.params.modulation_index)
+            .map(|&f| (f - carrier_freq) * TWO_PI / self.params.modulation_index)
             .collect();
 
         Ok(demodulated)
