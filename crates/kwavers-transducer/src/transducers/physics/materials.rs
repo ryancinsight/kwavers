@@ -300,7 +300,7 @@ impl AcousticLens {
         let sound_speed_tissue = SOUND_SPEED_TISSUE; // m/s in tissue
 
         // Calculate radius of curvature using lens equation
-        let radius = focal_length * (sound_speed_tissue - sound_speed_lens) / sound_speed_tissue;
+        let radius = focal_length * (sound_speed_tissue - sound_speed_lens) / sound_speed_lens;
 
         // Calculate center thickness
         let sagitta = aperture.powi(2) / (8.0 * radius.abs());
@@ -316,11 +316,13 @@ impl AcousticLens {
         }
     }
 
-    /// Calculate focal length in the medium
+    /// Paraxial focal length of a plano-curved lens in the medium.
+    ///
+    /// The signed radius follows F = R / (n − 1), with relative index
+    /// n = c_medium / c_lens. Equal speeds yield an infinite focal length.
     #[must_use]
     pub fn focal_length(&self, medium_sound_speed: f64) -> f64 {
-        let _speed_ratio = medium_sound_speed / self.sound_speed;
-        self.radius_of_curvature * medium_sound_speed / (medium_sound_speed - self.sound_speed)
+        self.radius_of_curvature * self.sound_speed / (medium_sound_speed - self.sound_speed)
     }
 
     /// Calculate f-number (focal length / aperture)
@@ -353,7 +355,15 @@ impl AcousticLens {
         let inv_c = 1.0 / medium_sound_speed;
         radii_m
             .iter()
-            .map(|&r| (f.mul_add(f, r * r).sqrt() - f) * inv_c)
+            .map(|&r| {
+                if r == 0.0 {
+                    0.0
+                } else {
+                    // Rationalise the path difference to retain small delays
+                    // when the focus is far from the aperture.
+                    r * (r / (f.hypot(r) + f)) * inv_c
+                }
+            })
             .collect()
     }
 
@@ -536,14 +546,26 @@ mod lens_tests {
     }
 
     #[test]
-    fn lensmaker_focal_length_formula() {
-        // Plano-concave slow lens (c_lens = 1000) in c_medium = 1500, R = 10 mm.
-        // Lensmaker (single refractive surface): F = R·c_m/(c_m − c_lens).
-        let lens = custom_lens(10.0e-3, 1000.0);
-        let f = lens.focal_length(1500.0);
-        let expected = 10.0e-3 * 1500.0 / (1500.0 - 1000.0); // = 30 mm
-        assert!((f - expected).abs() < 1e-12, "F {f} != {expected}");
-        assert!((f - 0.030).abs() < 1e-9, "expected 30 mm focus");
+    fn lensmaker_focal_length_matches_a_plano_convex_ray_trace() {
+        let (radius, c_lens, c_medium) = (20.0e-3_f64, 1000.0, 1540.0);
+        let lens = custom_lens(radius, c_lens);
+        let height = radius * 1.0e-4;
+        let incidence = (height / radius).asin();
+        let refracted = (c_medium / c_lens * incidence.sin()).asin();
+        let sag = height * height / (radius + (radius * radius - height * height).sqrt());
+        let ray_focus = height / (refracted - incidence).tan() - sag;
+
+        assert!((lens.focal_length(c_medium) / ray_focus - 1.0).abs() < 1.0e-7);
+    }
+
+    #[test]
+    fn speed_matched_lens_has_no_focusing_delay() {
+        let lens = custom_lens(20.0e-3, 1540.0);
+        assert!(lens.focal_length(1540.0).is_infinite());
+        assert_eq!(
+            lens.aperture_delay_profile(&[0.0, 1.0e-3, 2.0e-3], 1540.0),
+            [0.0; 3]
+        );
     }
 
     #[test]
@@ -551,7 +573,13 @@ mod lens_tests {
         let (f_design, aperture) = (50.0e-3, 20.0e-3);
         let lens = AcousticLens::silicone(f_design, aperture);
         let f = lens.focal_length(SOUND_SPEED_TISSUE);
-        // silicone() sets R = F(c_t − c_l)/c_t, which focal_length inverts back to F.
+        // A small off-axis ray independently checks the constructor's radius.
+        let r = 0.1e-3;
+        let sag =
+            r * r / (lens.radius_of_curvature + (lens.radius_of_curvature.powi(2) - r * r).sqrt());
+        let material_delay = sag * (lens.sound_speed.recip() - SOUND_SPEED_TISSUE.recip());
+        let path_delay = lens.aperture_delay_profile(&[r], SOUND_SPEED_TISSUE)[0];
+        assert!((path_delay / material_delay - 1.0).abs() < 1.0e-4);
         assert!(
             (f - f_design).abs() < 1e-9,
             "focal length {f} != design {f_design}"
