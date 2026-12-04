@@ -48,6 +48,7 @@ pub struct GaussianSource {
     config: GaussianConfig,
     signal: Arc<dyn Signal>,
     wave_number: f64,
+    direction: (f64, f64, f64),
     rayleigh_range: f64,
 }
 
@@ -56,11 +57,19 @@ impl GaussianSource {
     pub fn new(config: GaussianConfig, signal: Arc<dyn Signal>) -> Self {
         let wave_number = TWO_PI / config.wavelength;
         let rayleigh_range = PI * config.waist_radius.powi(2) / config.wavelength;
+        let (nx, ny, nz) = config.direction;
+        let norm = nx.hypot(ny).hypot(nz);
+        let direction = if norm.is_finite() && norm > 0.0 {
+            (nx / norm, ny / norm, nz / norm)
+        } else {
+            (1.0, 0.0, 0.0)
+        };
 
         Self {
             config,
             signal,
             wave_number,
+            direction,
             rayleigh_range,
         }
     }
@@ -88,66 +97,32 @@ impl GaussianSource {
         self.config.focal_point
     }
 
-    /// Calculate beam radius at distance z from focus
-    fn beam_radius_at(&self, z: f64) -> f64 {
-        self.config.waist_radius
-            * (z / self.rayleigh_range)
-                .mul_add(z / self.rayleigh_range, 1.0)
-                .sqrt()
-    }
-
-    /// Calculate Gaussian amplitude at position (x, y, z)
+    /// Calculate Gaussian amplitude at position (x, y, z).
     fn gaussian_amplitude(&self, x: f64, y: f64, z: f64) -> f64 {
-        // Calculate distance from focal point
         let dx = x - self.config.focal_point.0;
         let dy = y - self.config.focal_point.1;
         let dz = z - self.config.focal_point.2;
+        let (nx, ny, nz) = self.direction;
+        let axial = nx.mul_add(dx, ny.mul_add(dy, nz * dz));
+        let rx = (-axial).mul_add(nx, dx);
+        let ry = (-axial).mul_add(ny, dy);
+        let rz = (-axial).mul_add(nz, dz);
+        let radial_sq = rx.mul_add(rx, ry.mul_add(ry, rz * rz));
 
-        // Project onto the propagation plane (perpendicular to direction)
-        let radial_distance = match self.config.direction {
-            (_nx, _ny, nz) if nz.abs() > 0.5 => {
-                // Mainly z-propagation: use x-y plane
-                dx.hypot(dy)
-            }
-            (_nx, ny, _nz) if ny.abs() > 0.5 => {
-                // Mainly y-propagation: use x-z plane
-                dx.hypot(dz)
-            }
-            _ => {
-                // Mainly x-propagation: use y-z plane
-                dy.hypot(dz)
-            }
-        };
+        let axial_ratio = axial / self.rayleigh_range;
+        let width_ratio = axial_ratio.hypot(1.0);
+        let radius = self.config.waist_radius * width_ratio;
+        let amplitude = (-radial_sq / radius.powi(2)).exp() / width_ratio;
+        // 1/R = z/(z² + z_R²), including zero curvature at the waist.
+        let scale = axial.hypot(self.rayleigh_range);
+        let inverse_curvature_radius = (axial / scale) / scale;
+        let curvature_phase = 0.5 * self.wave_number * radial_sq * inverse_curvature_radius;
+        let phase = self.wave_number.mul_add(
+            axial,
+            curvature_phase - axial_ratio.atan() + self.config.phase,
+        );
 
-        // Distance along propagation direction
-        let z_dist = match self.config.direction {
-            (_nx, _ny, nz) if nz.abs() > 0.5 => dz,
-            (_nx, ny, _nz) if ny.abs() > 0.5 => dy,
-            _ => dx,
-        };
-
-        // Beam radius at this z position
-        let w_z = self.beam_radius_at(z_dist);
-
-        // Gaussian amplitude profile with power-conserving w0/w(z) factor.
-        let amplitude = self.config.waist_radius / w_z
-            * (-radial_distance.powi(2) / w_z.powi(2)).exp();
-
-        // Gouy phase shift (negative sign for cos(kz - wt) convention).
-        let gouy_phase = -(z_dist / self.rayleigh_range).atan();
-
-        // Wavefront curvature radius R(z) = z*(1 + (zR/z)^2); infinite at waist.
-        let inv_curvature = if z_dist.abs() < 1e-12 {
-            0.0
-        } else {
-            let r_z = z_dist * (1.0 + (self.rayleigh_range / z_dist).powi(2));
-            self.wave_number * radial_distance.powi(2) / (2.0 * r_z)
-        };
-        // Total phase including propagation, curvature, and Gouy phase.
-        let total_phase =
-            self.wave_number.mul_add(z_dist, gouy_phase + inv_curvature) + self.config.phase;
-
-        amplitude * total_phase.cos()
+        amplitude * phase.cos()
     }
 }
 
@@ -212,11 +187,10 @@ impl Source for GaussianSource {
     }
 
     fn focal_depth(&self) -> Option<f64> {
-        // For Gaussian beams, focal depth is typically measured from z=0 to focal point
-        // along the propagation direction
+        // The beam has no explicit aperture plane, so use the origin as reference.
         let (fx, fy, fz) = self.config.focal_point;
-        let focal_distance = fz.mul_add(fz, fx.mul_add(fx, fy * fy)).sqrt();
-        Some(focal_distance)
+        let (nx, ny, nz) = self.direction;
+        Some(nx.mul_add(fx, ny.mul_add(fy, nz * fz)).abs())
     }
 
     fn spot_size(&self) -> Option<f64> {
@@ -267,6 +241,89 @@ mod tests {
 
         assert_eq!(visited, source.positions());
         assert_eq!(visited, vec![source.focal_point()]);
+    }
+
+    #[test]
+    fn gaussian_transverse_power_is_conserved_away_from_the_waist() {
+        let signal = Arc::new(NullSignal::new());
+        let config = GaussianConfig {
+            waist_radius: 2e-3,
+            ..GaussianConfig::default()
+        };
+        let in_phase = GaussianSource::new(config.clone(), signal.clone());
+        let quadrature = GaussianSource::new(
+            GaussianConfig {
+                phase: PI / 2.0,
+                ..config
+            },
+            signal,
+        );
+        let dr = in_phase.waist_radius() / 128.0;
+        let plane_power = |z| {
+            (0_u32..2048)
+                .map(|i| {
+                    let radius = (f64::from(i) + 0.5) * dr;
+                    let re = in_phase.gaussian_amplitude(radius, 0.0, z);
+                    let im = quadrature.gaussian_amplitude(radius, 0.0, z);
+                    TWO_PI * radius * dr * (re * re + im * im)
+                })
+                .sum::<f64>()
+        };
+        let waist_power = plane_power(0.0);
+        for z in [
+            -in_phase.rayleigh_range(),
+            in_phase.rayleigh_range(),
+            3.0 * in_phase.rayleigh_range(),
+        ] {
+            let ratio = plane_power(z) / waist_power;
+            assert!((ratio - 1.0).abs() < 2e-5, "power ratio {ratio} at z={z}");
+        }
+    }
+
+    #[test]
+    fn gaussian_oblique_source_has_curved_phase_and_signed_gouy_shift() {
+        use kwavers_signal::SineWave;
+
+        let waist = 2e-3;
+        let wavelength = 1.5e-3;
+        let phase_offset = 0.29;
+        let focal_point = (1e-3, -2e-3, 3e-3);
+        let source = GaussianSource::new(
+            GaussianConfig {
+                focal_point,
+                waist_radius: waist,
+                wavelength,
+                direction: (0.6, 0.0, 0.8),
+                phase: phase_offset,
+                ..GaussianConfig::default()
+            },
+            Arc::new(SineWave::new(1e6, 1.0, PI / 2.0)),
+        );
+        let grid = Grid::new(2, 2, 2, 1e-3, 1e-3, 1e-3).unwrap();
+        let rayleigh = PI * waist * waist / wavelength;
+        let wave_number = TWO_PI / wavelength;
+        for z in [-rayleigh, 0.0, rayleigh] {
+            for r in [0.0, waist] {
+                let x = focal_point.0 + 0.6 * z + 0.8 * r;
+                let y = focal_point.1;
+                let world_z = focal_point.2 + 0.8 * z - 0.6 * r;
+                let radius = waist * (1.0 + (z / rayleigh).powi(2)).sqrt();
+                let curvature = if z == 0.0 {
+                    0.0
+                } else {
+                    let radius_of_curvature = z * (1.0 + (rayleigh / z).powi(2));
+                    wave_number * r * r / (2.0 * radius_of_curvature)
+                };
+                let phase = wave_number * z - (z / rayleigh).atan() + curvature + phase_offset;
+                let expected = (waist / radius) * (-(r / radius).powi(2)).exp() * phase.cos();
+                let actual = source.get_source_term(0.0, x, y, world_z, &grid);
+                assert!(
+                    (actual - expected).abs() < 1e-12,
+                    "z={z}, r={r}: {actual} != {expected}"
+                );
+            }
+        }
+        assert!((source.focal_depth().unwrap() - 3e-3).abs() < 1e-14);
     }
 }
 
