@@ -25,16 +25,19 @@ fn all_positive(values: &[f64]) -> bool {
 
 use core::f64::consts::PI;
 
-/// CRLB on the **variance** of a time-delay (jitter) estimate from bandwidth
-/// cross-correlation of band-limited signals (narrowband form):
+/// CRLB on the **variance** of a time-delay (jitter) estimate from
+/// cross-correlation of narrowband signals in additive white noise.
 ///
 /// ```text
 /// Var[τ̂] ≥ 1 / (8 π² f₀² B T_w SNR)
 /// ```
 ///
 /// - `f0_hz`: signal centre frequency `Hz`
-/// - `window_s`: correlation window duration `T_w` `s`
+/// - `window_s`: effective window duration in seconds (signal energy
+///   divided by the signal power used to define SNR).
 /// - `snr_linear`: echo signal-to-noise ratio (linear power ratio, **not** dB)
+///
+/// - `bandwidth_hz`: one-sided equivalent noise bandwidth in Hz
 ///
 /// Returns the variance `s²`. Larger bandwidth-time-SNR product → tighter bound.
 #[must_use]
@@ -65,14 +68,15 @@ pub fn time_delay_crlb_std(f0_hz: f64, window_s: f64, snr_linear: f64, bandwidth
 /// `ε = δ / Δz`:
 ///
 /// ```text
-/// σ_ε ≥ c_P / (4 π f₀ √(B T_w SNR) Δz)
+/// σ_ε ≥ c_P / (4 √2 π f₀ √(B T_w SNR) Δz)
 /// ```
 ///
 /// - `c_p`: longitudinal (compressional) wave speed [m/s]
 /// - `f0_hz`: centre frequency `Hz`
 /// - `window_s`: correlation window `T_w` `s`
 /// - `snr_linear`: echo SNR (linear)
-/// - `axial_window_m`: axial gradient baseline `Δz` `m`
+/// - `axial_window_m`: axial gradient baseline in metres
+/// - `bandwidth_hz`: one-sided equivalent noise bandwidth in Hz
 ///
 /// Returns the dimensionless strain standard deviation.
 #[must_use]
@@ -84,12 +88,18 @@ pub fn strain_crlb_std(
     axial_window_m: f64,
     bandwidth_hz: f64,
 ) -> f64 {
-    if !all_positive(&[c_p, f0_hz, window_s, snr_linear, axial_window_m, bandwidth_hz]) {
+    if !all_positive(&[
+        c_p,
+        f0_hz,
+        window_s,
+        snr_linear,
+        axial_window_m,
+        bandwidth_hz,
+    ]) {
         return f64::INFINITY;
     }
-    let denom =
-        4.0 * PI * f0_hz * (bandwidth_hz * window_s * snr_linear).sqrt() * axial_window_m;
-    c_p / denom
+    let delay_std = time_delay_crlb_std(f0_hz, window_s, snr_linear, bandwidth_hz);
+    0.5 * (c_p / axial_window_m) * delay_std
 }
 
 /// CRLB-style **standard deviation of shear-wave speed** for the phase-gradient
@@ -248,6 +258,26 @@ mod tests {
     }
 
     #[test]
+    fn delay_bound_matches_discrete_fisher_information_for_a_sampled_tone() {
+        let (frequency, sample_rate, snr) = (5.0e6, 40.0e6, 100.0);
+        let samples = 40;
+        let omega = 2.0 * PI * frequency;
+        let derivative_energy: f64 = (0..samples)
+            .map(|n| (omega * (omega * f64::from(n) / sample_rate).cos()).powi(2))
+            .sum();
+        // Five whole tone cycles give signal power 1/2. White sample noise
+        // has the one-sided Nyquist bandwidth and variance (1/2)/SNR.
+        let expected = (0.5 / snr) / derivative_energy;
+        let variance = time_delay_crlb_variance(
+            frequency,
+            f64::from(samples) / sample_rate,
+            snr,
+            sample_rate / 2.0,
+        );
+        assert!((variance / expected - 1.0).abs() < 1.0e-12);
+    }
+
+    #[test]
     fn time_delay_crlb_is_monotone_in_snr_and_bandwidth() {
         let base = time_delay_crlb_variance(5.0e6, 1.0e-6, 100.0, 5.0e6);
         // higher SNR → strictly smaller variance
@@ -264,7 +294,8 @@ mod tests {
     fn strain_crlb_matches_closed_form() {
         let (cp, f0, tw, snr, dz, bw) = (1540.0, 5.0e6, 1.0e-6, 100.0, 1.0e-3, 5.0e6);
         let got = strain_crlb_std(cp, f0, tw, snr, dz, bw);
-        let expected = cp / (4.0 * PI * f0 * (bw * tw * snr).sqrt() * dz);
+        let expected =
+            cp / (4.0 * core::f64::consts::SQRT_2 * PI * f0 * (bw * tw * snr).sqrt() * dz);
         assert!(
             (got - expected).abs() / expected < 1e-12,
             "strain σ {got} must equal closed form {expected}"
