@@ -155,12 +155,12 @@ impl UlmSvdClutterFilter {
 /// For an n×m matrix (n ≤ m) corrupted by iid Gaussian noise with unknown variance σ²,
 /// β = n/m, the optimal hard threshold (unknown-σ case) is:
 /// ```text
-/// τ = ω(β) · s_med / μ_MP(β)
+/// τ = ω(β) · s_med
 /// ```
 /// where:
-/// - `ω(β) = 0.56·β³ − 0.95·β² + 1.82·β + 1.43`  (SVHT coefficient, eq. 11)
+/// - `ω(β) = 0.56·β³ − 0.95·β² + 1.82·β + 1.43`  (SVHT coefficient, eq. 11;
+///   already includes the √μ_β normalisation, so no extra MP-median division)
 /// - `s_med` = median singular value
-/// - `μ_MP(β)` = theoretical median of the Marchenko-Pastur distribution with parameter β
 ///
 /// Returns the number of singular values that exceed the threshold (tissue rank k).
 /// # Panics
@@ -188,13 +188,15 @@ pub(super) fn svht_threshold(sigma: &Array1<f64>, n_rows: usize, n_cols: usize) 
         s_sorted[s_sorted.len() / 2]
     };
 
-    let mu_mp = mp_median(beta);
-    let tau = omega * s_med / mu_mp;
+    let tau = omega * s_med;
 
     sigma.iter().filter(|&&sv| sv > tau).count()
 }
 
 /// Numerical median of the Marchenko-Pastur distribution with parameter β ∈ (0, 1].
+///
+/// Kept for diagnostics; the unknown-σ SVHT no longer divides by it (see #1285).
+#[allow(dead_code)]
 ///
 /// # Theorem
 ///
