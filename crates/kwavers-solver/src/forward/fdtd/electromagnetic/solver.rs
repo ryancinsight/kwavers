@@ -1,8 +1,8 @@
 //! ElectromagneticFdtdSolver constructor and field update methods.
 
 use super::types::ElectromagneticFdtdSolver;
-use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_core::constants::fundamental::{VACUUM_PERMEABILITY, VACUUM_PERMITTIVITY};
+use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_field::{ArrayD, EMFields, VecStorage};
 use kwavers_grid::Grid;
 use kwavers_physics::electromagnetic::equations::EMMaterialDistribution;
@@ -178,7 +178,7 @@ impl ElectromagneticFdtdSolver {
         // Crank-Nicolson loss update (Taflove & Hagness §3.7, Eq. 3.54):
         //   ca = (2ε − σ·dt) / (2ε + σ·dt)
         //   cb = 2·dt / (2ε + σ·dt)
-        //   E^{n+1} = ca·E^n + cb·curl_H^{n+1/2} / ε
+        //   E^{n+1} = ca·E^n + cb·curl_H^{n+1/2}
         //
         // This is unconditionally stable for the loss term (unlike forward-Euler
         // which requires σ·dt/ε < 2 separately from the CFL condition).  For σ=0
