@@ -1,7 +1,6 @@
 //! Public-path tests for the conservative heterogeneous Pennes step.
 //!
-//! Every temperature here is synthetic. No scan and no patient-derived field
-//! is loaded.
+//! Synthetic fields only; no patient geometry.
 
 use super::*;
 use aequitas::systems::si::quantities::{

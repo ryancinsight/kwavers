@@ -1088,7 +1088,7 @@ mod tests {
     /// A line source in a uniformly perfused medium converges to the Green
     /// function `T = Q' / (2 m k) exp(−m |x|)` at second order.
     ///
-    /// Coefficients are synthetic. Nothing here is a scan or a patient.
+    /// Synthetic fields only; no patient geometry.
     #[test]
     fn perfused_green_function_converges_at_second_order() {
         let conductivity: f64 = 0.5;
