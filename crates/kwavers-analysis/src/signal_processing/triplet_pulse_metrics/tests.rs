@@ -234,8 +234,38 @@ fn noise_only_rf_reads_the_pure_noise_asymptote() {
     );
 }
 
-/// One element at the transmit origin of a unit-speed, unit-sample
-/// geometry: the pixel `(1, y)` has a two-way path of `2 y` samples.
+/// Channel `e` seeds with `seed ^ e * GAMMA`: row 1 of seed `s` is row 0 of
+/// seed `s ^ GAMMA`.
+#[test]
+fn noise_channels_are_seeded_by_channel_index() {
+    const GAMMA: u64 = 0x9E37_79B9_7F4A_7C15;
+    const N_SAMPLES: usize = 256;
+    let zeros = Array2::zeros([2, N_SAMPLES]);
+    let run = |seed: u64| {
+        add_declared_noise_to_rf(
+            zeros.view(),
+            30.0e-9,
+            3.0e6,
+            KujiFilterShape::KujiRaisedCosine,
+            true,
+            1.0,
+            &DeclaredNoiseFloor {
+                inband_snr_db: 0.0,
+                seed,
+            },
+        )
+        .unwrap()
+    };
+    let seed = 21_000;
+    let (a, b) = (run(seed), run(seed ^ GAMMA));
+    for t in 0..N_SAMPLES {
+        assert_eq!(a[[1, t]], b[[0, t]], "sample {t}");
+    }
+    assert!((0..N_SAMPLES).any(|t| a[[0, t]] != a[[1, t]]));
+}
+
+/// One element at the origin of a unit-speed, unit-sample geometry: the
+/// pixel `(1, y)` has a two-way path of `2 y` samples.
 fn unit_geometry() -> TripletPulseGeometry {
     TripletPulseGeometry::new(1, 1.0, 2.0, 0.0, 1.0, 1.0).unwrap()
 }
@@ -253,9 +283,8 @@ fn coherent_das_window_clips_at_both_trace_ends() {
     let g = unit_geometry();
     let rf = Array2::from_shape_vec([1, 3], UNIT_RF.to_vec()).unwrap();
     let [r0, r1, r2] = UNIT_RF;
-    // Centre sample 0, 1 (path 0.5 ties away), 2, 3 (path 2.5 ties away)
-    // and 4 (path 3.5 ties away): the +-1 window loses the samples that
-    // fall before index 0 or past index 2.
+    // Centre samples 0..=4 (ties round away): the +-1 window loses the
+    // samples before index 0 or past index 2.
     let ys = [0.0, 0.25, 1.0, 1.25, 1.75];
     let windows = [
         [0.0, r0, r1],
@@ -276,28 +305,46 @@ fn coherent_das_window_clips_at_both_trace_ends() {
 }
 
 #[test]
-fn coherent_das_negative_delay_reaches_samples_and_nan_delay_reads_none() {
+fn coherent_das_negative_delay_reaches_samples_and_zero_dt_reads_none() {
     let rf = Array2::from_shape_vec([1, 3], UNIT_RF.to_vec()).unwrap();
+    let run = |dt_s, x, ys: &[f64]| {
+        let g = TripletPulseGeometry {
+            dt_s,
+            ..unit_geometry()
+        };
+        coherent_das_envelope(rf.view(), &g, &[x], ys, 1).unwrap()
+    };
     // dt = -1 puts the pixel y = 0.5 at centre sample -1: only the +1 slot
     // of the window lands on sample 0.
-    let negative = TripletPulseGeometry {
-        dt_s: -1.0,
-        ..unit_geometry()
-    };
-    let img = coherent_das_envelope(rf.view(), &negative, &[1.0], &[0.5], 1).unwrap();
+    let img = run(-1.0, 1.0, &[0.5]);
     assert_eq!(img[[0, 0]], centre_envelope([0.0, 0.0, UNIT_RF[0]]));
-    // A NaN delay has no sample: the window stays empty.
-    let unreadable = TripletPulseGeometry {
-        dt_s: f64::NAN,
-        ..unit_geometry()
-    };
-    let img = coherent_das_envelope(rf.view(), &unreadable, &[1.0], &[0.0, 0.5], 1).unwrap();
-    assert!(img.iter().all(|&v| v == 0.0), "{img:?}");
+    // dt = 0 gives an infinite delay, or NaN at the zero path of y = 0, and
+    // finite coordinates whose squared distance overflows give an infinite
+    // path: none has a sample, so the window stays empty.
+    for img in [run(0.0, 1.0, &[0.0, 0.5]), run(1.0, 1.0e300, &[0.5])] {
+        assert!(img.iter().all(|&v| v == 0.0), "{img:?}");
+    }
 }
 
 #[test]
-fn coherent_das_rejects_a_window_beyond_the_signed_sample_range() {
+fn coherent_das_rejects_unusable_inputs() {
     let rf = Array2::from_shape_vec([1, 3], UNIT_RF.to_vec()).unwrap();
+    let breaks: [fn(&mut TripletPulseGeometry, &mut [f64; 2]); 4] = [
+        |_, grid| grid[0] = f64::NAN,
+        |_, grid| grid[1] = f64::INFINITY,
+        |g, _| g.dt_s = f64::NAN,
+        |g, _| g.sound_speed_m_s = f64::NAN,
+    ];
+    for (case, make_bad) in breaks.into_iter().enumerate() {
+        let (mut g, mut grid) = (unit_geometry(), [1.0, 0.0]);
+        make_bad(&mut g, &mut grid);
+        let err = coherent_das_envelope(rf.view(), &g, &[grid[0]], &[grid[1]], 1).unwrap_err();
+        assert!(
+            matches!(err, KwaversError::InvalidInput(_)),
+            "case {case}: {err:?}"
+        );
+    }
+    // A window half-width past `i64::MAX` has no signed sample offsets.
     let err =
         coherent_das_envelope(rf.view(), &unit_geometry(), &[1.0], &[0.0], usize::MAX).unwrap_err();
     assert!(matches!(err, KwaversError::InvalidInput(_)), "{err:?}");

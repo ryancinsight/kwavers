@@ -2,7 +2,7 @@
 //!
 //! Reference data: `stage1/out/rf_<tag>_ph*.npy` (the prototype's saved RF),
 //! located via `KWAVERS_TRIPLET_STAGE1_OUT` or the default
-//! `<crate>/../../kwavers-work/stage1/out`. Expected numbers are the
+//! `<crate>/../../../kwavers-work/stage1/out`. Expected numbers are the
 //! prototype's own `stage2/contrast.py` output, re-run 2026-11-19 — NOT the
 //! papers' numbers (see the module docs in
 //! `kwavers_analysis::signal_processing::triplet_pulse` for why the two

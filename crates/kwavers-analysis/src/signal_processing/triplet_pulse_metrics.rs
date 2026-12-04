@@ -154,7 +154,8 @@ impl RectRoi {
 ///
 /// # Errors
 /// [`KwaversError::InvalidInput`] on shape/geometry mismatch, empty
-/// grid, non-finite input, or a `half_win` beyond the signed sample range.
+/// grid, non-finite RF, grid or geometry, or a `half_win` beyond the
+/// signed sample range. A finite delay outside the record adds nothing.
 pub fn coherent_das_envelope(
     rf: ArrayView2<'_, f64>,
     geometry: &TripletPulseGeometry,
@@ -169,11 +170,17 @@ pub fn coherent_das_envelope(
             geometry.n_elem()
         )));
     }
-    if xs_m.is_empty() || ys_m.is_empty() || !rf.iter().all(|v| v.is_finite()) {
+    if xs_m.is_empty() || ys_m.is_empty() {
         return Err(KwaversError::InvalidInput(
-            "kuji_metric: grid must be non-empty and RF finite".to_owned(),
+            "kuji_metric: grid must be non-empty".to_owned(),
         ));
     }
+    if !rf.iter().chain(xs_m).chain(ys_m).all(|v| v.is_finite()) {
+        return Err(KwaversError::InvalidInput(
+            "kuji_metric: RF and grid must contain only finite values".to_owned(),
+        ));
+    }
+    geometry.ensure_finite("kuji_metric")?;
     let half = i64::try_from(half_win).map_err(|_| {
         KwaversError::InvalidInput(format!(
             "kuji_metric: half_win {half_win} exceeds the signed sample range"

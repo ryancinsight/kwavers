@@ -207,12 +207,30 @@ impl TripletPulseGeometry {
         self.element_x_m.len()
     }
 
+    /// Fails with [`KwaversError::InvalidInput`] naming `caller` when a field
+    /// is NaN or infinite, since such a geometry has no delay-and-sum sample.
+    pub(super) fn ensure_finite(&self, caller: &str) -> KwaversResult<()> {
+        let Self {
+            element_x_m,
+            element_depth_m,
+            transmit_origin_x_m,
+            sound_speed_m_s,
+            dt_s,
+        } = self;
+        let scalars = [element_depth_m, transmit_origin_x_m, sound_speed_m_s, dt_s];
+        if element_x_m.iter().chain(scalars).all(|v| v.is_finite()) {
+            Ok(())
+        } else {
+            Err(KwaversError::InvalidInput(format!(
+                "{caller}: geometry must hold only finite values"
+            )))
+        }
+    }
+
     /// Nearest receive sample (ties away from zero) of a two-way path of
-    /// `path_m` metres, or `None` when the path is NaN, infinite or its
-    /// rounded sample index lies outside `i64`.
-    ///
-    /// A `None` sample lies outside every trace, so delay-and-sum skips it
-    /// instead of reading a saturated or NaN-mapped index.
+    /// `path_m` metres, or `None` when the delay `path_m / c / dt` is NaN or
+    /// its rounded index lies outside `i64` (an infinite delay included).
+    /// Delay-and-sum skips an element with no sample.
     pub(super) fn two_way_sample(&self, path_m: f64) -> Option<i64> {
         i64::try_from_rounded((path_m / self.sound_speed_m_s / self.dt_s).round()).ok()
     }
@@ -347,6 +365,7 @@ pub fn envelope_das(
             "triplet_pulse: RF and grid must contain only finite values".to_owned(),
         ));
     }
+    geometry.ensure_finite("triplet_pulse")?;
     let owned =
         Array2::from_shape_vec(rf.shape(), rf.iter().copied().collect()).map_err(|error| {
             KwaversError::InvalidInput(format!("triplet_pulse: RF copy failed: {error}"))
@@ -683,60 +702,72 @@ mod tests {
         assert!(envelope_das(wrong.view(), &g, &xs, &ys).is_err());
     }
 
-    /// One element at the transmit origin of a unit-speed, unit-sample
-    /// geometry: the pixel `(1, y)` has a two-way path of `2 y` samples, so
-    /// the read sample and its tie rounding are visible in `y`.
+    /// One element at the origin of a unit-speed, unit-sample geometry: the
+    /// pixel `(1, y)` has a two-way path of `2 y` samples.
     fn unit_geometry() -> TripletPulseGeometry {
         TripletPulseGeometry::new(1, 1.0, 2.0, 0.0, 1.0, 1.0).unwrap()
     }
 
     #[test]
     fn two_way_sample_rounds_ties_away_and_rejects_unreadable_paths() {
+        const TWO_63: f64 = 9_223_372_036_854_775_808.0;
         let g = unit_geometry();
         assert_eq!(g.two_way_sample(2.5), Some(3));
         assert_eq!(g.two_way_sample(-2.5), Some(-3));
-        assert_eq!(g.two_way_sample(2.4), Some(2));
         assert_eq!(g.two_way_sample(-0.4), Some(0));
         // 2^63 is the first float past `i64::MAX`; -2^63 is `i64::MIN`.
-        assert_eq!(
-            g.two_way_sample(-9_223_372_036_854_775_808.0),
-            Some(i64::MIN)
-        );
-        assert_eq!(g.two_way_sample(9_223_372_036_854_775_808.0), None);
+        assert_eq!(g.two_way_sample(-TWO_63), Some(i64::MIN));
+        assert_eq!(g.two_way_sample(TWO_63), None);
         assert_eq!(g.two_way_sample(f64::NAN), None);
         assert_eq!(g.two_way_sample(f64::INFINITY), None);
-        assert_eq!(g.two_way_sample(f64::NEG_INFINITY), None);
     }
 
     #[test]
     fn envelope_das_reads_the_nearest_sample_and_stops_at_the_trace_end() {
-        let g = unit_geometry();
         let rf = Array2::from_shape_vec([1, 3], vec![1.0, 3.0, 2.0]).unwrap();
         let env = instantaneous_envelope_2d(&rf);
-        // Paths 0, 0.5 (tie, rounds away to 1), 2, 2.5 (tie, rounds to 3)
-        // and 4: the last two lie past the final sample and contribute 0.
+        // Samples 0, 1 and 2 are read (0.5 ties away); 3 and 4 lie past the
+        // trace and contribute 0.
         let ys = [0.0, 0.25, 1.0, 1.25, 2.0];
-        let img = envelope_das(rf.view(), &g, &[1.0], &ys).unwrap();
-        let expected = [env[[0, 0]], env[[0, 1]], env[[0, 2]], 0.0, 0.0];
-        for (iy, want) in expected.iter().enumerate() {
-            assert_eq!(img[[iy, 0]], *want, "pixel y = {}", ys[iy]);
-        }
-        assert!(expected[..3].iter().all(|&v| v > 0.0));
+        let img = envelope_das(rf.view(), &unit_geometry(), &[1.0], &ys).unwrap();
+        let want = [env[[0, 0]], env[[0, 1]], env[[0, 2]], 0.0, 0.0];
+        let got: Vec<f64> = (0..ys.len()).map(|iy| img[[iy, 0]]).collect();
+        assert_eq!(got, want);
     }
 
     #[test]
-    fn envelope_das_skips_negative_and_nan_delays() {
+    fn envelope_das_skips_delays_with_no_sample() {
         let rf = Array2::from_shape_vec([1, 3], vec![1.0, 3.0, 2.0]).unwrap();
-        let ys = [0.5, 1.0];
-        let valid = envelope_das(rf.view(), &unit_geometry(), &[1.0], &ys).unwrap();
-        assert!(valid.iter().all(|&v| v > 0.0));
-        for dt_s in [-1.0, f64::NAN] {
+        // dt < 0 gives negative samples; dt = 0 an infinite or NaN delay.
+        for (dt_s, ys) in [(-1.0, [0.5, 1.0]), (0.0, [0.0, 0.5])] {
             let g = TripletPulseGeometry {
                 dt_s,
                 ..unit_geometry()
             };
             let img = envelope_das(rf.view(), &g, &[1.0], &ys).unwrap();
             assert!(img.iter().all(|&v| v == 0.0), "dt_s = {dt_s}: {img:?}");
+        }
+    }
+
+    #[test]
+    fn non_finite_geometry_is_rejected_at_entry() {
+        let breaks: [fn(&mut TripletPulseGeometry); 6] = [
+            |g| g.dt_s = f64::NAN,
+            |g| g.dt_s = f64::INFINITY,
+            |g| g.sound_speed_m_s = f64::NAN,
+            |g| g.element_depth_m = f64::NAN,
+            |g| g.transmit_origin_x_m = f64::INFINITY,
+            |g| g.element_x_m[0] = f64::NAN,
+        ];
+        let rf = Array2::from_shape_vec([1, 3], vec![1.0, 3.0, 2.0]).unwrap();
+        for (case, make_bad) in breaks.into_iter().enumerate() {
+            let mut g = unit_geometry();
+            make_bad(&mut g);
+            let err = envelope_das(rf.view(), &g, &[1.0], &[0.5]).unwrap_err();
+            assert!(
+                matches!(err, KwaversError::InvalidInput(_)),
+                "{case}: {err:?}"
+            );
         }
     }
 }

@@ -165,10 +165,9 @@ pub fn add_declared_noise_to_rf(
 mod tests {
     use super::*;
 
-    /// First three SplitMix64 outputs from state 0 (Vigna's `splitmix64.c`
-    /// reference stream), each mapped by `1 - (word >> 11) / 2^53`.
-    /// The unit values are the correctly rounded binary64 results of that
-    /// exact rational, computed independently of this module.
+    /// First three SplitMix64 words from state 0 (Vigna's `splitmix64.c`)
+    /// and their units `1 - (word >> 11) / 2^53`, rounded to binary64 from
+    /// the exact rational independently of this module.
     #[test]
     fn noise_stream_matches_the_splitmix64_reference_words_and_units() {
         let words = [
@@ -181,14 +180,11 @@ mod tests {
             0.568_472_002_951_49,
             0.973_566_228_407_402_3,
         ];
-        let mut words_stream = NoiseStream {
+        let fresh = || NoiseStream {
             state: 0,
             spare: None,
         };
-        let mut units_stream = NoiseStream {
-            state: 0,
-            spare: None,
-        };
+        let (mut words_stream, mut units_stream) = (fresh(), fresh());
         for (word, unit) in words.into_iter().zip(units) {
             assert_eq!(words_stream.next_word(), word);
             assert_eq!(units_stream.next_unit(), unit);
