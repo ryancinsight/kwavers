@@ -20,7 +20,7 @@
 
 ### Fixed
 
-- [patch] The FEM Helmholtz solver no longer rejects well-shaped tetrahedra smaller than about 20 µm as singular. Degeneracy is now judged relative to the element size instead of an absolute `1e-14` on the Jacobian determinant and volume, so fine high-frequency meshes assemble. Its assembly and interpolation share one linear-tetrahedron map.
+- [patch] The FEM Helmholtz solver and the BEM–FEM coupler no longer reject well-shaped tetrahedra smaller than about 20 µm as singular. Degeneracy is now judged relative to the element size instead of an absolute `1e-14` on the Jacobian determinant and volume, so fine high-frequency meshes assemble. Both share one linear-tetrahedron map.
 - [patch] Preserve circular-piston pressure magnitudes in steering patterns
   and secondary-lobe ratios, including negative-phase lobes.
 - [patch] Evaluate the signed uniform array factor at and near spatial
