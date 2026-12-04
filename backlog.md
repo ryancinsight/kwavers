@@ -2,7 +2,6 @@
 
 [Atlas v1 dependency backlog and release checklist](docs/atlas-v1-handoffs.md)
 
-
 <a id="atlas-kwavers-hephaestus-vis-104"></a>- [ATLAS-KWAVERS-HEPHAESTUS-VIS-104](backlog/atlas-kwavers-hephaestus-vis-104.md) — Multi-field hand-off and fallback render entries have no value test [patch] — todo
 <a id="kw-arch-036"></a>- [KW-ARCH-036](backlog/kw-arch-036.md) — Clinical-imaging dependency boundary [major] — todo
 <a id="kw-arch-065"></a>- [KW-ARCH-065](backlog/kw-arch-065.md) — Consolidate optical transport in Hyperion [major] [arch] — todo
@@ -75,3 +74,6 @@
 <a id="kw-sim-sensor-mask-doc"></a>- [KW-SIM-SENSOR-MASK-DOC](backlog/kw-sim-sensor-mask-doc.md) — The Rustdoc of `SimulationRunRequest::sensor_mask` says no sensors are requested by `None`, which is false beside `transducer_ordered_indices` [patch] — todo
 <a id="kwavers-stable-qualification"></a>- [KWAVERS-STABLE-QUALIFICATION](backlog/kwavers-stable-qualification.md) — kwavers stable-release qualification [patch] — todo
 <a id="kw-athena-damped-lsqr"></a>- [KW-ATHENA-DAMPED-LSQR](backlog/kw-athena-damped-lsqr.md) — Damped LSQR results and tests are unchecked against the athena damping-rotation fix [patch] — blocked
+<a id="kw-board-gap-audit-budget"></a>- [KW-BOARD-GAP-AUDIT-BUDGET](backlog/kw-board-gap-audit-budget.md) — gap_audit.md holds 4,365 lines against a 1,000-line board budget [patch] — todo
+<a id="kw-board-schema-residuals"></a>- [KW-BOARD-SCHEMA-RESIDUALS](backlog/kw-board-schema-residuals.md) — Two items fail the board schema and one needs an id no board holds [patch] — todo
+<a id="kw-verif-louisnard-checked-refusals"></a>- [KW-VERIF-LOUISNARD-CHECKED-REFUSALS](backlog/kw-verif-louisnard-checked-refusals.md) — Six refusals of the checked Louisnard-Gomez law are asserted only as `Err` [patch] — todo
