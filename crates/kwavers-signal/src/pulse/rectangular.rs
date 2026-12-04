@@ -68,7 +68,7 @@ impl RectangularPulse {
             0.0
         } else if relative_time < self.rise_time {
             // Smooth rise using raised cosine
-            0.5 * (1.0 - (PI * (1.0 - relative_time / self.rise_time)).cos())
+            0.5 * (1.0 - (PI * relative_time / self.rise_time).cos())
         } else if relative_time < self.pulse_width - self.fall_time {
             1.0
         } else if relative_time < self.pulse_width {
