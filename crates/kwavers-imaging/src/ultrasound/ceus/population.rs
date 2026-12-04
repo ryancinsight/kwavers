@@ -179,13 +179,13 @@ impl MicrobubblePopulation {
 
         let a = 6.0f64.mul_add(-sigma_ln, mu_ln);
         let b = 6.0f64.mul_add(sigma_ln, mu_ln);
-        let n: usize = 128;
-        let h = (b - a) / n as f64;
+        let n = 128_u32;
+        let h = (b - a) / f64::from(n);
         let norm = 1.0 / (sigma_ln * (TWO_PI).sqrt());
 
         let mut sum = 0.0;
         for i in 0..=n {
-            let y = h.mul_add(i as f64, a);
+            let y = h.mul_add(f64::from(i), a);
             let z = (y - mu_ln) / sigma_ln;
             let pdf = norm * (-0.5 * z * z).exp();
             let radius = y.exp();
