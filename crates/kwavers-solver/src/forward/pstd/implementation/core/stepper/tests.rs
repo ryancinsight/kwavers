@@ -5,6 +5,7 @@ use kwavers_grid::Grid;
 use kwavers_medium::HomogeneousMedium;
 use kwavers_source::{GridSource, SourceMode};
 
+mod fullkspace_source;
 mod phase_split;
 
 const CPML_REFERENCE_STEP2: f64 = 5.344_360e-1;

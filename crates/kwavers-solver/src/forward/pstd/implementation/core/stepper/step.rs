@@ -1,12 +1,12 @@
 //! PSTD time-stepping kernel: `step_forward` and k-space variant.
 
 use super::super::orchestrator::PSTDSolver;
-use super::ops::{add_gradient_source_term, add_masked_source_term};
+use super::ops::add_gradient_source_term;
 use crate::forward::pstd::config::KSpaceMethod;
 use crate::forward::pstd::implementation::k_space::PSTDKSOperators;
 use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_math::fft::Fft3dInOutExt;
-use kwavers_source::{SourceField, SourceInjectionMode};
+use kwavers_source::SourceField;
 use leto::Array3;
 use tracing::{enabled, trace, warn, Level};
 
@@ -97,38 +97,47 @@ impl PSTDSolver {
         Ok(())
     }
 
-    /// Time step using full k-space pseudospectral method (dispersion-free)
+    /// Time step using full k-space pseudospectral method (dispersion-free).
+    ///
+    /// # Timestep contract
+    ///
+    /// `config.dt` is fixed for the life of a run. Assigning a new value is
+    /// allowed only at a restart: the clock is 0, pressure and velocity are
+    /// zero, no `pⁿ⁻¹` is stored, and the mass-source history `p_eq` is zero.
+    /// [`Self::restart_fullkspace`] is that state. A live change, while any of
+    /// those is non-trivial, returns [`KwaversError::InvalidInput`] before
+    /// pressure, velocity, `p_eq`, or the clock are modified. `time_index * dt`
+    /// would not be the elapsed time after a step-size change, and dropping
+    /// `pⁿ⁻¹` would discard the derivative of an active mode.
+    ///
     /// # Errors
     /// - Propagates any [`crate::KwaversError`] returned by called functions.
+    /// - [`KwaversError::InvalidInput`] when `config.dt` changed during a live run.
     ///
     fn step_forward_kspace(&mut self, dt: f64, time_index: usize) -> KwaversResult<()> {
-        self.dpx.fill(0.0);
-
-        if self.source_handler.has_pressure_source() {
-            self.source_handler
-                .add_pressure_source_into_density(time_index, &mut self.dpx);
+        if self.fullkspace_source_dt.to_bits() != dt.to_bits() {
+            if !self.fullkspace_is_at_restart() {
+                return Err(live_timestep_change());
+            }
+            self.rebuild_fullkspace_source_for_time_step(dt);
         }
+        self.dpx.fill(0.0);
+        self.inject_fullkspace_pressure_source(time_index, dt)?;
 
         let t = time_index as f64 * dt;
-        for (idx, (source, mask)) in self.dynamic_sources.iter().enumerate() {
+        for (idx, (source, _mask)) in self.dynamic_sources.iter().enumerate() {
+            // The pressure pass already evaluated this callback. A second call
+            // would change a stateful source.
+            if source.source_type() == SourceField::Pressure {
+                continue;
+            }
             let amp = source.amplitude(t);
             if amp.abs() < 1e-12 {
                 continue;
             }
 
             match source.source_type() {
-                SourceField::Pressure => {
-                    let mode = self.source_injection_modes[idx];
-
-                    match mode {
-                        SourceInjectionMode::Boundary => {
-                            add_masked_source_term(&mut self.dpx, mask, amp);
-                        }
-                        SourceInjectionMode::Additive { scale } => {
-                            add_masked_source_term(&mut self.dpx, mask, amp * scale);
-                        }
-                    }
-                }
+                SourceField::Pressure => {}
                 SourceField::VelocityX | SourceField::VelocityY | SourceField::VelocityZ => {
                     // Pressure-equivalent injection for velocity sources in the FullKSpace
                     // pressure-only scheme.
@@ -183,6 +192,54 @@ impl PSTDSolver {
         Ok(())
     }
 
+    /// Clear the FullKSpace wave, source history, and clock so a new `config.dt` is a restart.
+    ///
+    /// Zeros pressure and velocity, clears `p_eq` and `pⁿ⁻¹`, and sets the
+    /// time index to 0. Does not change `config.dt`. The next
+    /// [`Self::step_forward`] rebuilds `ρ_src` and `source_kappa` when that
+    /// value differs from the one the weights were built with. Calling this
+    /// in the middle of a run discards the wave; it is the explicit restart,
+    /// not a way to continue an active mode under a new step.
+    pub fn restart_fullkspace(&mut self) {
+        self.fields.p.fill(0.0);
+        self.fields.ux.fill(0.0);
+        self.fields.uy.fill(0.0);
+        self.fields.uz.fill(0.0);
+        self.time_step_index = 0;
+        if let Some(operators) = self.kspace_operators.as_mut() {
+            operators.mass_source_pressure.fill(0.0);
+            operators.restart_leapfrog();
+        }
+    }
+
+    /// Install `pⁿ⁻¹` for a source-free mode that already has a derivative.
+    #[cfg(test)]
+    pub(crate) fn seed_fullkspace_previous_pressure(&mut self, previous: Array3<f64>) {
+        let dt = self.config.dt;
+        let c_ref = self.c_ref;
+        if let Some(operators) = self.kspace_operators.as_mut() {
+            operators.seed_previous_pressure(c_ref, dt, previous);
+        }
+    }
+
+    /// True when a new `config.dt` would not discard an active wave or clock.
+    fn fullkspace_is_at_restart(&self) -> bool {
+        if self.time_step_index != 0 {
+            return false;
+        }
+        let resting = |field: &Array3<f64>| field.iter().all(|value| *value == 0.0);
+        if !resting(&self.fields.p)
+            || !resting(&self.fields.ux)
+            || !resting(&self.fields.uy)
+            || !resting(&self.fields.uz)
+        {
+            return false;
+        }
+        self.kspace_operators.as_ref().is_none_or(|operators| {
+            !operators.has_previous_pressure() && resting(&operators.mass_source_pressure)
+        })
+    }
+
     /// Advance the pressure field one step with the EXACT second-order
     /// dispersion-free k-space wave-equation propagator (homogeneous `c_ref`).
     ///
@@ -204,11 +261,15 @@ impl PSTDSolver {
     /// (half the leapfrog coefficient). `kspace_ops.p_prev == None` selects this
     /// branch; thereafter the full `2cos` coefficient with explicit `pⁿ⁻¹`.
     ///
-    /// **Sources.** `source_term` (assembled in `step_forward_kspace`) is added as an
-    /// additive per-step pressure increment. Only the source-FREE propagation is
-    /// reference-validated (vs. the analytical 3-D Gaussian IVP in
-    /// `pstd_fullkspace_gaussian_ivp_matches_analytical`); the additive source
-    /// scaling for FullKSpace has not been validated against an external oracle.
+    /// **Sources.** `source_term` is the per-step pressure increment. For an
+    /// additive mass source it is `N·c₀²·(ρ_srcⁿ − ρ_srcⁿ⁻¹)` after the optional
+    /// `source_kappa` filter: the density increment StandardPSTD injects into
+    /// each active component, converted by the equation of state and differenced
+    /// because the wave equation is forced by `∂S_M/∂t`. Velocity sources are
+    /// already a pressure-equivalent body force and are added as assembled.
+    /// Source-free propagation is checked against the analytical 3-D Gaussian
+    /// IVP in `pstd_fullkspace_gaussian_ivp_matches_analytical`; additive
+    /// amplitude is checked in `fullkspace_source`.
     ///
     /// **Homogeneity.** `c_ref = medium.max_sound_speed()` is used for every mode,
     /// so this propagator is exact only for homogeneous media. Heterogeneous media
@@ -272,4 +333,10 @@ impl PSTDSolver {
         }
         Ok(())
     }
+}
+
+fn live_timestep_change() -> KwaversError {
+    KwaversError::InvalidInput(
+        "FullKSpace rejects a live timestep change. Call restart_fullkspace() before assigning a new config.dt. A live change would discard p^{n-1}, which is the derivative of an active mode, and time_index*dt would no longer be the elapsed time.".to_owned(),
+    )
 }
