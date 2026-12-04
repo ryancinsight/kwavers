@@ -238,6 +238,7 @@ fn check_table(
 }
 
 #[test]
+#[ignore = "needs the external Stage 1 RF archive (KWAVERS_TRIPLET_STAGE1_OUT); see docs/ref/triplet-stage2-fixture.md; run with --run-ignored only"]
 fn stage2_image_parity_vs_prototype() {
     let dir = reference_dir();
     assert!(
