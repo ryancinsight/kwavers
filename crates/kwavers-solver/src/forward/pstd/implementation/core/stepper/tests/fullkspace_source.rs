@@ -390,3 +390,94 @@ fn fullkspace_dynamic_point_source_matches_standard_pstd() {
         true,
     )]);
 }
+
+/// Same grid shape, two time steps. `ρ_src ∝ Δt` and `source_kappa = cos(c|k|Δt/2)`
+/// both change with `Δt`, and so does the leapfrog coefficient. A second run on
+/// the solver that already stepped at `Δt₁` must match a solver built at `Δt₂`,
+/// not the weights and `p_eq` history left by the first run.
+#[test]
+fn fullkspace_same_solver_dt_change_matches_a_fresh_solver() {
+    const NX: usize = 48;
+    const STEPS: usize = 24;
+    let dx = 2.0e-4;
+    let dt1 = 0.2 * dx / SOUND_SPEED_WATER_SIM;
+    let dt2 = 2.0 * dt1;
+
+    let mut signal = Array2::<f64>::zeros((1, STEPS));
+    for step in 0..STEPS {
+        signal[[0, step]] = (TAU * step as f64 / 16.0).sin();
+    }
+    let mut mask = Array3::<f64>::zeros((NX, 1, 1));
+    mask[[NX / 2, 0, 0]] = 1.0;
+
+    let build = |dt: f64| {
+        let grid = Grid::new(NX, 1, 1, dx, dx, dx).unwrap();
+        let medium = HomogeneousMedium::new(
+            DENSITY_WATER_NOMINAL,
+            SOUND_SPEED_WATER_SIM,
+            0.0,
+            0.0,
+            &grid,
+        );
+        let source = GridSource {
+            p_mask: Some(mask.clone()),
+            p_signal: Some(signal.clone()),
+            p_mode: SourceMode::Additive,
+            ..GridSource::new_empty()
+        };
+        let config = PSTDConfig {
+            dt,
+            nt: STEPS,
+            boundary: BoundaryConfig::None,
+            smooth_sources: false,
+            kspace_method: KSpaceMethod::FullKSpace,
+            ..PSTDConfig::default()
+        };
+        PSTDSolver::new(config, grid, &medium, source).unwrap()
+    };
+    let run = |solver: &mut PSTDSolver| {
+        for _ in 0..STEPS {
+            solver.step_forward().unwrap();
+        }
+        solver.pressure_field().iter().copied().collect::<Vec<_>>()
+    };
+
+    let mut reused = build(dt1);
+    let first_run = run(&mut reused);
+    let history = reused
+        .kspace_operators
+        .as_ref()
+        .unwrap()
+        .mass_source_pressure
+        .iter()
+        .fold(0.0_f64, |max, value| max.max(value.abs()));
+    assert!(
+        history > 0.0,
+        "the first run must leave a p_eq history, got {history}"
+    );
+
+    reused.config.dt = dt2;
+    reused.fields.p.fill(0.0);
+    reused.time_step_index = 0;
+    let second_run = run(&mut reused);
+
+    let mut fresh = build(dt2);
+    let fresh_run = run(&mut fresh);
+
+    let mut worst = 0.0_f64;
+    for (left, right) in second_run.iter().zip(&fresh_run) {
+        worst = worst.max((left - right).abs());
+    }
+    let mut spacing_effect = 0.0_f64;
+    for (left, right) in first_run.iter().zip(&fresh_run) {
+        spacing_effect = spacing_effect.max((left - right).abs());
+    }
+    assert!(
+        spacing_effect > 1.0e-3,
+        "Δt₁ and Δt₂ must not produce the same field (effect {spacing_effect:.3e}); a shape-only cache would hide the time step"
+    );
+    assert!(
+        worst <= 1.0e-9,
+        "same solver after Δt {dt1:.3e} → {dt2:.3e} differs from a fresh Δt₂ solver by {worst:.3e}"
+    );
+}

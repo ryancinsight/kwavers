@@ -9,8 +9,8 @@ use crate::geometry::SolverGeometry;
 use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_math::fft::Fft3dInOutExt;
 use kwavers_source::{
-    mass_source_pressure_increment, split_density_source_pressure, SourceField,
-    SourceInjectionMode, SourceMode,
+    mass_source_pressure_increment, pressure_density_source_scale, split_density_source_pressure,
+    SourceField, SourceInjectionMode, SourceMode,
 };
 
 impl PSTDSolver {
@@ -336,6 +336,47 @@ impl PSTDSolver {
             sound_speed,
         );
         Ok(())
+    }
+
+    /// Rebuild the FullKSpace mass-source weights for a new `Δt`.
+    ///
+    /// `ρ_src = 2·Δt/(N·c₀·Δx)` and `source_kappa = cos(c₀·|k|·Δt/2)` are
+    /// stored on the solver. Both depend on `Δt`, and `source_kappa` also
+    /// depends on the wavenumber grid through `|k|`. `|k|` stays on
+    /// `k_mag_half` from the grid this solver was built with; it is not a
+    /// shape-keyed cache. The previous pressure equivalent was scaled with
+    /// the old `Δt`, so it is cleared, and the leapfrog coefficient
+    /// `2·cos(c₀·|k|·Δt)` is dropped with its `pⁿ⁻¹`.
+    pub(super) fn rebuild_fullkspace_source_for_time_step(&mut self, dt: f64) {
+        let dx_min = self.grid.dx.min(self.grid.dy).min(self.grid.dz);
+        self.mass_source_scale =
+            pressure_density_source_scale(self.c_ref, dt, dx_min, self.grid.dimensionality as f64);
+        self.source_handler
+            .prepare_pressure_source_scaling(&self.grid, &self.materials.c0, dt);
+
+        let half_step = 0.5 * self.c_ref * dt;
+        let kappa = self
+            .source_kappa
+            .as_slice_mut()
+            .expect("invariant: FullKSpace source_kappa is the solver's owned contiguous array");
+        let wavenumber = self
+            .k_mag_half
+            .as_slice()
+            .expect("invariant: FullKSpace |k| is the solver's owned contiguous array");
+        assert_eq!(
+            kappa.len(),
+            wavenumber.len(),
+            "invariant: source_kappa and |k| share the r2c half spectrum"
+        );
+        for (kappa, &k) in kappa.iter_mut().zip(wavenumber) {
+            *kappa = (half_step * k).cos();
+        }
+
+        if let Some(operators) = self.kspace_operators.as_mut() {
+            operators.mass_source_pressure.fill(0.0);
+            operators.restart_leapfrog();
+        }
+        self.fullkspace_source_dt = dt;
     }
 }
 

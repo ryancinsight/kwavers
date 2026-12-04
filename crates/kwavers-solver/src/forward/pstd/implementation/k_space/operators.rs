@@ -159,8 +159,16 @@ impl PSTDKSOperators {
         }
     }
 
+    /// Drop the leapfrog coefficient and the stored `pⁿ⁻¹`.
+    ///
+    /// The coefficient is `2·cos(c_ref·|k|·Δt)`. A new time step is a different
+    /// operator, and the previous pressure belongs to the old one.
+    pub(crate) fn restart_leapfrog(&mut self) {
+        self.leapfrog = None;
+    }
+
     /// The transform plan beside the leapfrog state, which is built on first use
-    /// from `c_ref·Δt`; later calls return the cached state unchanged.
+    /// from `c_ref·Δt`. [`Self::restart_leapfrog`] drops that cache when `Δt` changes.
     pub(crate) fn leapfrog(&mut self, c_ref: f64, dt: f64) -> (&Fft3d, &mut KSpaceLeapfrog) {
         let Self {
             k_grid,

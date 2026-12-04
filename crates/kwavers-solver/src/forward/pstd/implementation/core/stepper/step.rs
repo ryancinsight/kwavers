@@ -102,6 +102,9 @@ impl PSTDSolver {
     /// - Propagates any [`crate::KwaversError`] returned by called functions.
     ///
     fn step_forward_kspace(&mut self, dt: f64, time_index: usize) -> KwaversResult<()> {
+        if self.fullkspace_source_dt.to_bits() != dt.to_bits() {
+            self.rebuild_fullkspace_source_for_time_step(dt);
+        }
         self.dpx.fill(0.0);
         self.inject_fullkspace_pressure_source(time_index, dt)?;
 
