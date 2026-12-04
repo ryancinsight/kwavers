@@ -25,15 +25,35 @@ fn lateral_psf_decreases_away_from_axis() {
 }
 
 #[test]
-fn compounding_narrower_than_single() {
-    let lam = SOUND_SPEED_WATER_SIM / (2.0 * MHZ_TO_HZ);
-    let psf1 = lateral_psf_sinc2(&[0.5e-3], 2.0, lam);
-    let psf4 = pw_compounding_lateral_psf(&[0.5e-3], 4, 2.0, lam);
-    // 4-angle compounding narrows the PSF (FWHM radius 1.33mm → 0.665mm).
-    // At x=0.5mm the compound PSF is past its −6 dB point while the
-    // single-angle PSF is still within its mainlobe → psf4 ≪ psf1.
-    // sinc²: u1≈0.376 → 0.613, u4≈0.752 → 0.088.
-    assert!(psf4[0] < psf1[0], "psf4={} psf1={}", psf4[0], psf1[0]);
+fn measured_lateral_width_matches_resolution_for_single_and_compounded_apertures() {
+    let f_number = 2.0;
+    let wavelength = 0.3e-3;
+    let expected = lateral_resolution_m(f_number, wavelength);
+
+    // Bisect the positive half of the main lobe and double the crossing
+    // position to measure the full width at half maximum.
+    let width = |profile: &dyn Fn(f64) -> f64| {
+        let (mut lo, mut hi) = (0.0, f_number * wavelength);
+        for _ in 0..40 {
+            let midpoint = (lo + hi) / 2.0;
+            if profile(midpoint) > 0.5 {
+                lo = midpoint;
+            } else {
+                hi = midpoint;
+            }
+        }
+        lo + hi
+    };
+
+    let single = width(&|x| lateral_psf_sinc2(&[x], f_number, wavelength)[0]);
+    // lateral_resolution_m rounds the numerical sinc² constant to 0.886.
+    assert!((single / expected - 1.0).abs() < 2.0e-4);
+
+    for angles in [1, 4, 9] {
+        let compounded =
+            width(&|x| pw_compounding_lateral_psf(&[x], angles, f_number, wavelength)[0]);
+        assert!((compounded * (angles as f64).sqrt() / single - 1.0).abs() < 1e-9);
+    }
 }
 
 #[test]
