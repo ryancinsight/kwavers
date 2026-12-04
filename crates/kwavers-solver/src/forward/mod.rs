@@ -15,7 +15,7 @@
 //! | Elastic nonlinear           | 4th-order FD          | RK / IMEX           | [`elastic::nonlinear::NonlinearElasticWaveSolver`]                                                                |
 //! | Poroelastic                 | FD                    | Leapfrog            | [`poroelastic`]                                                                                                   |
 //! | BEM                         | Boundary integral     | —                   | [`bem::BemSolver`]                                                                                                |
-//! | Pennes bioheat              | 2nd / 4th-order FD    | Forward Euler       | [`thermal_diffusion::ThermalDiffusionSolver`]                                                                     |
+//! | Pennes bioheat              | conservative flux, harmonic face `k` | Forward Euler; implicit CG | [`thermal_diffusion::ThermalDiffusionSolver`]                                                            |
 //! | Optical (RTE / diffusion)   | FD / Monte Carlo      | Stationary          | [`optical`]                                                                                                       |
 //!
 //! # Architecture: elastic-as-PSTD-plugin

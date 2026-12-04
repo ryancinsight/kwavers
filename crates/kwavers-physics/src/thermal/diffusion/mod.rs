@@ -38,10 +38,14 @@ use kwavers_core::constants::tissue_acoustics::DENSITY_BLOOD;
 
 pub mod bioheat;
 pub mod dose;
+pub mod heterogeneous;
 pub mod hyperbolic;
 
 pub use bioheat::{BioheatParameters, PennesBioheat};
 pub use dose::{thresholds, ThermalDoseCalculator};
+pub use heterogeneous::{
+    harmonic_face_conductivity, HeterogeneousPennes, HeterogeneousPennesError,
+};
 pub use hyperbolic::{CattaneoVernotte, HyperbolicParameters};
 
 /// Configuration for thermal diffusion solver
@@ -49,7 +53,13 @@ pub use hyperbolic::{CattaneoVernotte, HyperbolicParameters};
 pub struct ThermalDiffusionConfig {
     /// Enable Pennes bioheat equation terms
     pub enable_bioheat: bool,
-    /// Blood perfusion rate [1/s].
+    /// Blood perfusion rate `ω_b` [1/s].
+    ///
+    /// The Pennes coefficient broadcast from this scalar is
+    /// `W = ω_b · ρ_b · c_b` [W/(m³·K)], i.e. `w_b · c_b` with mass perfusion
+    /// `w_b = ω_b · ρ_b`. CSF and water are unperfused (`W = 0`) and must be
+    /// set on a per-voxel field; this scalar cannot represent that. The
+    /// bioheat model has no blood or CSF advection term.
     pub perfusion_rate: ReciprocalTime<f64>,
     /// Blood density [kg/m³].
     pub blood_density: MassDensity<f64>,
