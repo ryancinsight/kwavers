@@ -1,7 +1,7 @@
-//! Unified field indices - Single Source of Truth (SSOT)
+//! Slots and unit metadata for legacy simulation-field arrays.
 //!
-//! This module provides all field indices used throughout the simulation.
-//! All modules should import from here rather than defining their own.
+//! These slots are used by the coupled solver and acoustic state.
+//! The plugin registry uses the discriminant of [crate::UnifiedFieldType].
 
 /// Acoustic pressure field
 pub const PRESSURE_IDX: usize = 0;
@@ -9,7 +9,7 @@ pub const PRESSURE_IDX: usize = 0;
 /// Temperature field
 pub const TEMPERATURE_IDX: usize = 1;
 
-/// Light intensity/fluence field
+/// Optical irradiance in the coupled solver, in W/m².
 pub const LIGHT_IDX: usize = 2;
 
 /// Velocity X component
@@ -45,7 +45,7 @@ pub const BUBBLE_RADIUS_IDX: usize = 12;
 /// Bubble velocity field
 pub const BUBBLE_VELOCITY_IDX: usize = 13;
 
-/// Chemical concentration field
+/// Reserved legacy chemical concentration slot, in mol/L.
 pub const CHEMICAL_IDX: usize = 14;
 
 /// Density field
@@ -95,12 +95,12 @@ pub fn field_name(idx: usize) -> &'static str {
     }
 }
 
-/// Get physical unit for field from index
+/// Get the physical unit for a slot in the legacy simulation-field array.
 #[must_use]
 pub fn field_unit(idx: usize) -> &'static str {
     match idx {
         PRESSURE_IDX => "Pa",
-        TEMPERATURE_IDX => "°C",
+        TEMPERATURE_IDX => "K",
         LIGHT_IDX => "W/m²",
         VX_IDX | VY_IDX | VZ_IDX => "m/s",
         STRESS_XX_IDX | STRESS_YY_IDX | STRESS_ZZ_IDX | STRESS_XY_IDX | STRESS_XZ_IDX
