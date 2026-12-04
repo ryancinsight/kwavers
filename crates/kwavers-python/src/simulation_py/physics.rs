@@ -86,9 +86,8 @@ impl Simulation {
     /// k = 2π · frequency / cₘₐₓ
     /// ```
     ///
-    /// When no frequency is set (the default), the wavenumber is derived from
-    /// `dt` as `k = 2π / (cₘₐₓ · dt)`, which is convenient for quick
-    /// prototyping but couples the frequency-domain solve to the time step.
+    /// Set a finite, positive drive frequency before running Helmholtz.
+    /// Rayleigh-Sommerfeld uses its transducer frequency when no override is set.
     ///
     /// Parameters
     /// ----------
@@ -99,22 +98,23 @@ impl Simulation {
     /// --------
     /// >>> sim.set_helmholtz_wavenumber(1e6)  # 1 MHz Helmholtz solve
     fn set_helmholtz_wavenumber(&mut self, frequency: f64) -> PyResult<()> {
-        if frequency <= 0.0 {
+        if !frequency.is_finite() || frequency <= 0.0 {
             return Err(PyValueError::new_err(
-                "Helmholtz frequency must be positive (Hz)",
+                "Helmholtz frequency must be finite and positive (Hz)",
             ));
         }
-        self.helmholtz_frequency = Some(frequency);
-        if let Some(ref mut cfg) = self.helmholtz_config {
-            cfg.frequency = Some(frequency);
-        }
+        self.helmholtz_config
+            .get_or_insert_with(KwaversHelmholtzConfig::default)
+            .frequency = Some(frequency);
         Ok(())
     }
 
     /// Get the currently configured Helmholtz frequency, if any.
     #[getter]
     fn helmholtz_frequency(&self) -> Option<f64> {
-        self.helmholtz_frequency
+        self.helmholtz_config
+            .as_ref()
+            .and_then(|config| config.frequency)
     }
 
     // ── Run (delegated to kwavers SimulationRunner) ─────────────────────────
