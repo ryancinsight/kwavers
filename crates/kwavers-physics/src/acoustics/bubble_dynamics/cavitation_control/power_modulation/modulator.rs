@@ -69,18 +69,15 @@ impl PowerModulator {
                 let period = 1.0 / self.control.prf;
                 let phase = (self.time % period) / period;
 
-                // Smooth transition using cosine taper
-                let transition_width = 0.05; // 5% of period for transition
-
-                if phase < self.control.duty_cycle - transition_width {
+                // Place the entire trailing taper inside the on-time, including
+                // when the duty cycle is shorter than the usual taper.
+                let width = self.control.duty_cycle.min(0.05);
+                let taper_start = self.control.duty_cycle - width;
+                if phase < taper_start {
                     1.0
                 } else if phase < self.control.duty_cycle {
-                    let t =
-                        (phase - (self.control.duty_cycle - transition_width)) / transition_width;
+                    let t = (phase - taper_start) / width;
                     0.5 * (1.0 + (PI * t).cos())
-                } else if phase < self.control.duty_cycle + transition_width {
-                    let t = (phase - self.control.duty_cycle) / transition_width;
-                    0.5 * (1.0 - (PI * t).cos())
                 } else {
                     0.0
                 }
@@ -158,6 +155,31 @@ impl PowerModulator {
                 burst_duty * self.control.duty_cycle
             }
             _ => self.control.duty_cycle,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn duty_cycle_envelope_tapers_inside_the_on_time() {
+        for (duty, width) in [(0.5, 0.05), (MIN_DUTY_CYCLE, MIN_DUTY_CYCLE)] {
+            let sample = |phase| {
+                let mut modulator = PowerModulator::new(ModulationScheme::DutyCycleControl, 1.0);
+                modulator.update_control(PowerControl {
+                    duty_cycle: duty,
+                    prf: 1.0,
+                    ..PowerControl::default()
+                });
+                modulator.get_envelope(phase)
+            };
+
+            assert_eq!(sample(duty - width), 1.0);
+            assert!((sample(duty - width / 2.0) - 0.5).abs() < 1.0e-12);
+            assert_eq!(sample(duty), 0.0);
+            assert_eq!(sample(duty + width / 2.0), 0.0);
         }
     }
 }
