@@ -96,9 +96,30 @@ impl SpectralDetector {
     }
 
     /// Detect subharmonics
+    fn bin_for_freq(&self, freq_hz: f64) -> usize {
+        let freq_resolution = self.sample_rate / SPECTRAL_WINDOW_SIZE as f64;
+        (freq_hz / freq_resolution).round().max(0.0) as usize
+    }
+    fn lobe_max(psd: &Array1<f64>, bin: usize) -> f64 {
+        if bin >= psd.size() {
+            return 0.0;
+        }
+        let start = bin.saturating_sub(2);
+        let end = (bin + 2).min(psd.size() - 1);
+        let mut peak = 0.0;
+        let mut i = start;
+        while i <= end {
+            let v = psd[[i]];
+            if v > peak {
+                peak = v;
+            }
+            i += 1;
+        }
+        peak
+    }
     fn detect_subharmonics(&self, psd: &Array1<f64>) -> f64 {
         let freq_resolution = self.sample_rate / SPECTRAL_WINDOW_SIZE as f64;
-        let fundamental_bin = (self.fundamental_freq / freq_resolution) as usize;
+        let fundamental_bin = self.bin_for_freq(self.fundamental_freq);
 
         if fundamental_bin >= psd.size() {
             return 0.0;
@@ -115,14 +136,10 @@ impl SpectralDetector {
             psd[fundamental_bin]
         };
 
-        // Check f0/2 with tolerance
-        let subharmonic_bin = fundamental_bin / 2;
-        if subharmonic_bin > 0 && subharmonic_bin < psd.size() - 1 {
-            let start = subharmonic_bin.saturating_sub(1);
-            let end = (subharmonic_bin + 1).min(psd.size() - 1);
-            let subharmonic_power = (start..=end)
-                .map(|i| psd[[i]])
-                .fold(0.0_f64, |a, b| a.max(b));
+        // Check f0/2 with Hann main-lobe tolerance.
+        let subharmonic_bin = self.bin_for_freq(0.5 * self.fundamental_freq);
+        if subharmonic_bin < psd.size() {
+            let subharmonic_power = Self::lobe_max(psd, subharmonic_bin);
 
             if subharmonic_power > MIN_SPECTRAL_POWER {
                 return (subharmonic_power / fundamental_power.max(MIN_SPECTRAL_POWER)).min(1.0);
@@ -135,21 +152,17 @@ impl SpectralDetector {
     /// Detect ultraharmonics (n*f0/2 where n is odd)
     fn detect_ultraharmonics(&self, psd: &Array1<f64>) -> f64 {
         let freq_resolution = self.sample_rate / SPECTRAL_WINDOW_SIZE as f64;
-        let fundamental_bin = (self.fundamental_freq / freq_resolution) as usize;
+        let fundamental_bin = self.bin_for_freq(self.fundamental_freq);
 
         if fundamental_bin >= psd.size() {
             return 0.0;
         }
 
-        let fundamental_power = psd[fundamental_bin];
+        let fundamental_power = Self::lobe_max(psd, fundamental_bin);
         let mut ultraharmonic_sum = 0.0;
-
-        // Check 3f0/2, 5f0/2, 7f0/2
         for n in &[3, 5, 7] {
-            let ultra_bin = (n * fundamental_bin) / 2;
-            if ultra_bin < psd.size() {
-                ultraharmonic_sum += psd[ultra_bin];
-            }
+            let freq = (*n as f64) * self.fundamental_freq / 2.0;
+            ultraharmonic_sum += Self::lobe_max(psd, self.bin_for_freq(freq));
         }
 
         ultraharmonic_sum / fundamental_power.max(MIN_SPECTRAL_POWER)
@@ -184,21 +197,17 @@ impl SpectralDetector {
     /// Detect harmonic distortion
     fn detect_harmonics(&self, psd: &Array1<f64>) -> f64 {
         let freq_resolution = self.sample_rate / SPECTRAL_WINDOW_SIZE as f64;
-        let fundamental_bin = (self.fundamental_freq / freq_resolution) as usize;
+        let fundamental_bin = self.bin_for_freq(self.fundamental_freq);
 
         if fundamental_bin >= psd.size() {
             return 0.0;
         }
 
-        let fundamental_power = psd[fundamental_bin];
+        let fundamental_power = Self::lobe_max(psd, fundamental_bin);
         let mut harmonic_sum = 0.0;
-
-        // Check harmonics up to 5th
         for n in 2..=5 {
-            let harmonic_bin = n * fundamental_bin;
-            if harmonic_bin < psd.size() {
-                harmonic_sum += psd[harmonic_bin];
-            }
+            let freq = (n as f64) * self.fundamental_freq;
+            harmonic_sum += Self::lobe_max(psd, self.bin_for_freq(freq));
         }
 
         harmonic_sum / fundamental_power.max(MIN_SPECTRAL_POWER)
