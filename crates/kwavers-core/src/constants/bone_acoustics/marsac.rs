@@ -8,9 +8,9 @@ use crate::constants::numerical::{CM_TO_M, MHZ_TO_HZ};
 
 use super::reference::{AttenuationSlope, SOUND_SPEED_SKULL};
 
-/// Skull-bone attenuation upper bound in the Marsac et al. 2017 linear porosity model [Np/(m·MHz)].
+/// Kwavers’ skull-bone attenuation endpoint for the linear CT mixture [Np/(m·MHz)].
 ///
-/// The Marsac porosity-blend formula interpolates between soft tissue and this value:
+/// The implementation interpolates between soft tissue and this value:
 /// ```text
 /// α(φ) = α_soft·(1 − φ) + 70·φ   [Np/(m·MHz)]
 /// ```
@@ -18,9 +18,10 @@ use super::reference::{AttenuationSlope, SOUND_SPEED_SKULL};
 ///
 /// Conversion: α[dB/(cm·MHz)] = 70 × `NP_TO_DB` / 100 ≈ 6.08.
 ///
-/// Reference: Marsac L et al. (2017). "MR-guided adaptive focusing of therapeutic
-/// ultrasound beams in the human head." *Med. Phys.* 39(2), 1141–1149.
-/// DOI: 10.1002/mp.12168.
+/// Background on transcranial adaptive focusing: Marsac L et al. (2012),
+/// [*Medical Physics* 39(2), 1141–1149](https://doi.org/10.1118/1.3678988).
+/// The 70 Np/(m·MHz) endpoint is the current implementation parameter;
+/// this reference does not establish that numerical value.
 pub const SKULL_MARSAC_ATTENUATION_SLOPE: AttenuationSlope =
     AttenuationSlope::from_base(70.0 / MHZ_TO_HZ);
 

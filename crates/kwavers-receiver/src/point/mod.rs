@@ -72,16 +72,13 @@ impl PointSensorConfig {
         }
 
         let (nx, ny, nz) = grid.dimensions();
-        let (dx, dy, dz) = grid.spacing();
-        let origin = grid.origin;
-        // Last grid node is at origin + (n-1)*d, not n*d.
-        let lo = origin;
-        let hi = [
-            origin[0] + (nx.saturating_sub(1) as f64) * dx,
-            origin[1] + (ny.saturating_sub(1) as f64) * dy,
-            origin[2] + (nz.saturating_sub(1) as f64) * dz,
-        ];
-        let domain_size = [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]];
+        let lo = grid.origin;
+        let (x_max, y_max, z_max) = grid.indices_to_coordinates(
+            nx.saturating_sub(1),
+            ny.saturating_sub(1),
+            nz.saturating_sub(1),
+        );
+        let hi = [x_max, y_max, z_max];
 
         for (idx, &[x, y, z]) in self.locations.iter().enumerate() {
             if !x.is_finite() || !y.is_finite() || !z.is_finite() {
@@ -95,13 +92,7 @@ impl PointSensorConfig {
                 ));
             }
 
-            if x < lo[0]
-                || x > hi[0]
-                || y < lo[1]
-                || y > hi[1]
-                || z < lo[2]
-                || z > hi[2]
-            {
+            if x < lo[0] || x > hi[0] || y < lo[1] || y > hi[1] || z < lo[2] || z > hi[2] {
                 return Err(KwaversError::Validation(
                     kwavers_core::error::validation::ValidationError::ConstraintViolation {
                         message: format!(
@@ -218,12 +209,9 @@ impl PointSensor {
 
                 // Clamp lower-corner indices to [0, n-2] so the upper face
                 // interpolates to the last node instead of indexing n.
-                let i_max = nx.saturating_sub(2).max(0);
-                let j_max = ny.saturating_sub(2).max(0);
-                let k_max = nz.saturating_sub(2).max(0);
-                let i = (fi.floor() as isize).clamp(0, i_max as isize) as usize;
-                let j = (fj.floor() as isize).clamp(0, j_max as isize) as usize;
-                let k = (fk.floor() as isize).clamp(0, k_max as isize) as usize;
+                let i = (fi as usize).min(nx.saturating_sub(2));
+                let j = (fj as usize).min(ny.saturating_sub(2));
+                let k = (fk as usize).min(nz.saturating_sub(2));
 
                 let xi = (fi - (i as f64)).clamp(0.0, 1.0);
                 let eta = (fj - (j as f64)).clamp(0.0, 1.0);
