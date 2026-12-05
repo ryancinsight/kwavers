@@ -155,9 +155,22 @@ impl PhotoacousticSimulator {
     /// - Returns [`Err`] if an internal constraint is violated.
     ///
     pub fn compute_multi_wavelength_fluence(&self) -> KwaversResult<Vec<LetoArray3<f64>>> {
+        Ok(self
+            .compute_multi_wavelength_fluence_typed()?
+            .into_iter()
+            .map(EnergyPerArea::into_base)
+            .collect())
+    }
+
+    /// Compute dimensional fluence fields in configured spectral order.
+    ///
+    /// # Errors
+    /// Propagates the spectral optical-property and diffusion solver errors.
+    pub fn compute_multi_wavelength_fluence_typed(
+        &self,
+    ) -> KwaversResult<Vec<EnergyPerArea<Array3<f64>>>> {
         map_collect_with::<Adaptive, _, _, _>(&self.parameters.wavelengths, |&wavelength| {
             self.compute_fluence_at_typed_wavelength(wavelength)
-                .map(EnergyPerArea::into_base)
         })
         .into_iter()
         .collect()
