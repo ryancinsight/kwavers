@@ -18,7 +18,8 @@
 //!
 //! - Cox & Beard (2005): "Fast calculation of pulsed photoacoustic fields"
 
-use kwavers_core::error::KwaversResult;
+use aequitas::systems::si::quantities::{Dimensionless, Pressure, Velocity};
+use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_grid::Grid;
 use kwavers_imaging::photoacoustic::InitialPressure;
 use leto::Array3;
@@ -39,12 +40,48 @@ pub fn propagate_acoustic_wave(
     num_time_steps: usize,
     snapshot_interval: usize,
 ) -> KwaversResult<(Vec<Array3<f64>>, Vec<f64>)> {
+    propagate_acoustic_wave_typed(
+        grid,
+        initial_pressure.pressure_quantity(),
+        Velocity::from_base(speed_of_sound),
+        Dimensionless::from_base(cfl_factor),
+        num_time_steps,
+        snapshot_interval,
+    )
+}
+
+/// Propagate a borrowed pressure field with dimensional acoustic inputs.
+///
+/// # Errors
+/// Rejects mismatched field geometry or invalid time discretization.
+pub fn propagate_acoustic_wave_typed(
+    grid: &Grid,
+    initial_pressure: Pressure<&Array3<f64>>,
+    speed_of_sound: Velocity,
+    cfl_factor: Dimensionless,
+    num_time_steps: usize,
+    snapshot_interval: usize,
+) -> KwaversResult<(Vec<Array3<f64>>, Vec<f64>)> {
     let (nx, ny, nz) = grid.dimensions();
+    let pressure = initial_pressure.into_base();
+    if pressure.shape() != [nx, ny, nz] {
+        return Err(KwaversError::InvalidInput("initial pressure shape must match grid".into()));
+    }
+    let speed_of_sound = speed_of_sound.into_base();
+    let cfl_factor = cfl_factor.into_base();
+    if !speed_of_sound.is_finite()
+        || speed_of_sound <= 0.0
+        || !cfl_factor.is_finite()
+        || cfl_factor <= 0.0
+        || snapshot_interval == 0
+    {
+        return Err(KwaversError::InvalidInput("invalid acoustic time discretization".into()));
+    }
 
     let min_h = grid.dx.min(grid.dy).min(grid.dz);
     let dt = cfl_factor * min_h / speed_of_sound;
 
-    let p_curr = initial_pressure.pressure.clone();
+    let p_curr = pressure.clone();
     let p_prev = p_curr.clone();
     let mut p_next = Array3::zeros([nx, ny, nz]);
 
