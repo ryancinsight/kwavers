@@ -82,15 +82,21 @@ impl Medium {
                     "absorption shape must match sound_speed shape",
                 ));
             }
-            if abs_arr.iter().any(|&v| !v.is_finite() || v < 0.0) {
-                return Err(PyValueError::new_err(
-                    "All absorption values must be finite and non-negative",
-                ));
-            }
             let mut absorption_np_m = into_leto(abs_arr);
-            absorption_np_m.iter_mut().for_each(|value| {
-                *value = reference_loss_from_decibels_per_centimetre(*value).into_base();
-            });
+            for value in absorption_np_m.iter_mut() {
+                if !value.is_finite() || *value < 0.0 {
+                    return Err(PyValueError::new_err(
+                        "All absorption values must be finite and non-negative",
+                    ));
+                }
+                let converted = reference_loss_from_decibels_per_centimetre(*value).into_base();
+                if !converted.is_finite() {
+                    return Err(PyValueError::new_err(
+                        "Absorption conversion to Np/m must be finite",
+                    ));
+                }
+                *value = converted;
+            }
             het.absorption =
                 kwavers_medium::heterogeneous::AbsorptionField::from_base(absorption_np_m);
         }
@@ -229,20 +235,51 @@ impl Medium {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use numpy::{ndarray::Array3, PyArray3, PyArrayMethods};
+
+    #[test]
+    fn heterogeneous_constructor_rejects_converted_overflow() {
+        Python::attach(|py| {
+            let np = py.import("numpy").unwrap();
+            let shape = (4, 4, 4);
+            let sound_speed = np.call_method1("full", (shape, 1500.0)).unwrap();
+            let density = np.call_method1("full", (shape, 1000.0)).unwrap();
+            for index in [(0, 0, 0), (3, 3, 3)] {
+                let absorption = np.call_method1("full", (shape, 0.75)).unwrap();
+                absorption.set_item(index, f64::MAX).unwrap();
+                let error = Medium::new(
+                    sound_speed.extract().unwrap(),
+                    density.extract().unwrap(),
+                    Some(absorption.extract().unwrap()),
+                    None,
+                    None,
+                )
+                .err()
+                .expect("overflow must be rejected");
+                assert!(error.is_instance_of::<PyValueError>(py));
+                assert!(error.to_string().contains("Absorption conversion to Np/m"));
+            }
+        });
+    }
 
     #[test]
     fn heterogeneous_constructor_converts_each_absorption_coefficient_once() {
         Python::attach(|py| {
             let shape = (4, 4, 4);
-            let sound_speed = PyArray3::from_owned_array(py, Array3::from_elem(shape, 1500.0));
-            let density = PyArray3::from_owned_array(py, Array3::from_elem(shape, 1000.0));
-            let coefficients = Array3::from_shape_fn(shape, |(i, _, _)| [0.0, 0.75, 1.5, 3.0][i]);
-            let absorption = PyArray3::from_owned_array(py, coefficients);
+            let np = py.import("numpy").unwrap();
+            let sound_speed = np.call_method1("full", (shape, 1500.0)).unwrap();
+            let density = np.call_method1("full", (shape, 1000.0)).unwrap();
+            let absorption = np.call_method1("zeros", (shape,)).unwrap();
+            for (i, db) in [0.0, 0.75, 1.5, 3.0].into_iter().enumerate() {
+                for j in 0..4 {
+                    for k in 0..4 {
+                        absorption.set_item((i, j, k), db).unwrap();
+                    }
+                }
+            }
             let medium = Medium::new(
-                sound_speed.readonly(),
-                density.readonly(),
-                Some(absorption.readonly()),
+                sound_speed.extract().unwrap(),
+                density.extract().unwrap(),
+                Some(absorption.extract().unwrap()),
                 None,
                 None,
             )
