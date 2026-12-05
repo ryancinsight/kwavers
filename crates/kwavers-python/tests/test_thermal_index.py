@@ -1,4 +1,4 @@
-"""Mode-specific thermal-index bindings and the legacy migration path."""
+"""Mode-specific thermal-index bindings and removal of invalid scalar APIs."""
 
 import pytest
 
@@ -41,7 +41,9 @@ def test_combined_tib_compares_sums_of_mode_contributions():
     )
 
 
-def test_scalar_bone_ratio_preserves_legacy_keywords_and_value():
-    with pytest.warns(DeprecationWarning, match="legacy ratio"):
-        result = kw.thermal_index_bone(w_mw=40.0, f_mhz=3.0)
-    assert result == pytest.approx(3.0)
+def test_invalid_scalar_bone_index_is_not_exported():
+    from pykwavers import _pykwavers
+
+    assert not hasattr(kw, "thermal_index_bone")
+    assert not hasattr(_pykwavers, "thermal_index_bone")
+    assert "thermal_index_bone" not in kw.__all__

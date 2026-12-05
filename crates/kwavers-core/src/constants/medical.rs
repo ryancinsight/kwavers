@@ -83,25 +83,11 @@ pub const BLOOD_SPECIFIC_HEAT: f64 = 3617.0;
 /// Typical HIFU focal intensity (W/cm²)
 pub const HIFU_FOCAL_INTENSITY: f64 = 1000.0;
 
-/// Historic normalization in watts for the legacy acoustic thermal ratio.
-pub const LEGACY_THERMAL_RATIO_REFERENCE_POWER_W: f64 = 0.040;
-
-/// Deprecated name for the historic thermal-ratio normalization.
-#[deprecated(note = "This is a legacy ratio constant. Use the mode-specific index constants.")]
-pub const IEC_REFERENCE_ACOUSTIC_POWER_W: f64 = LEGACY_THERMAL_RATIO_REFERENCE_POWER_W;
-
 /// IEC 62359:2010+A1:2017 Eqs. (12), (22), and (25) denominator in mW·MHz.
 ///
 /// Used with bounded-square output power and acoustic working frequency
 /// for at-surface TIS and below-surface scanning TIB.
 pub const IEC_TIS_DIVISOR: f64 = 210.0;
-
-/// Historic divisor in mW·MHz for the deprecated scalar bone ratio.
-pub const LEGACY_BONE_INDEX_DIVISOR_MW_MHZ: f64 = 40.0;
-
-/// Deprecated name for the historic scalar bone-ratio divisor.
-#[deprecated(note = "Use the mode-specific bone thermal-index functions.")]
-pub const IEC_TIB_DIVISOR: f64 = LEGACY_BONE_INDEX_DIVISOR_MW_MHZ;
 
 /// IEC 62359:2010+A1:2017 Eq. (19) denominator for the power–intensity
 /// branch of below-surface non-scanning TIB, in mW/cm.

@@ -11,7 +11,7 @@ use asclepius::{
 };
 use kwavers_core::constants::medical::{
     IEC_TIB_POWER_DIVISOR_MW, IEC_TIB_POWER_INTENSITY_DIVISOR_MW_PER_CM,
-    IEC_TIC_COEFFICIENT_MW_PER_CM, IEC_TIS_DIVISOR, LEGACY_BONE_INDEX_DIVISOR_MW_MHZ,
+    IEC_TIC_COEFFICIENT_MW_PER_CM, IEC_TIS_DIVISOR,
 };
 use kwavers_core::constants::numerical::SECONDS_PER_MINUTE;
 use kwavers_core::constants::thermodynamic::KELVIN_OFFSET_C;
@@ -132,19 +132,6 @@ pub fn thermal_index_soft_tissue(wstp_mw: f64, f_mhz: f64) -> f64 {
         return 0.0;
     }
     wstp_mw * f_mhz / IEC_TIS_DIVISOR
-}
-
-/// Historical scalar bone ratio, retained for callers migrating to a
-/// mode-specific thermal index.
-#[deprecated(
-    note = "Use thermal_index_bone_scanning or thermal_index_bone_non_scanning with mode-specific inputs."
-)]
-#[inline]
-pub fn thermal_index_bone(w_mw: f64, f_mhz: f64) -> f64 {
-    if !(w_mw.is_finite() && f_mhz.is_finite() && w_mw >= 0.0 && f_mhz >= 0.0) {
-        return 0.0;
-    }
-    w_mw * f_mhz / LEGACY_BONE_INDEX_DIVISOR_MW_MHZ
 }
 
 /// Below-surface bone thermal index for one scanning transmit pattern.

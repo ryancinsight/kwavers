@@ -120,8 +120,6 @@ pub use tissue_thermal::{
 };
 
 // Medical constants (FDA limits)
-#[allow(deprecated)]
-pub use medical::IEC_TIB_DIVISOR;
 pub use medical::{
     BLOOD_PERFUSION_RATE, BLOOD_PERFUSION_RATE_BRAIN, FDA_DERATING_FACTOR,
     IEC_TISSUE_ABSORPTION_DB_CM_MHZ, IEC_TIS_DIVISOR, ISPPA_LIMIT, ISPTA_LIMIT,

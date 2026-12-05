@@ -88,15 +88,6 @@ fn combined_tib_sums_pattern_indices_before_the_surface_comparison() {
 }
 
 #[test]
-#[allow(deprecated)]
-fn legacy_scalar_bone_signature_retains_its_historical_value() {
-    assert!((thermal_index_bone(40.0, 3.0) - 3.0).abs() < 1e-12);
-    assert_eq!(thermal_index_bone(-1.0, 1.0), 0.0);
-    assert_eq!(thermal_index_bone(1.0, -1.0), 0.0);
-    assert_eq!(thermal_index_bone(1.0, f64::INFINITY), 0.0);
-}
-
-#[test]
 fn thermal_indices_reject_invalid_domains() {
     assert_eq!(thermal_index_soft_tissue(1.0, 0.0), 0.0);
     assert_eq!(thermal_index_soft_tissue(-1.0, 1.0), 0.0);
