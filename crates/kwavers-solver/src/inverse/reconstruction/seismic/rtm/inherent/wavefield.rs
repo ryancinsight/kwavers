@@ -45,17 +45,18 @@ use super::super::types::ReverseTimeMigration;
 use super::parallel::for_each_view_mut;
 
 impl ReverseTimeMigration {
-    /// Advance `pressure` by one finite-difference time step in-place.
+    /// Compute the next pressure level in the previous-level buffer.
     ///
-    /// `pressure_previous` holds the field at `t - dt` (staggered two-level
-    /// leapfrog storage; caller swaps after this call).
+    /// On entry `pressure` holds `p(t)` and `pressure_previous` holds the
+    /// preceding time level. The caller swaps the buffers after this update
+    /// so that they hold the next and current levels on the following step.
     /// # Errors
     /// - Returns [`Err`] if an internal constraint is violated.
     ///
     pub(super) fn update_wavefield(
         &self,
-        pressure: &mut Array3<f64>,
-        pressure_previous: &Array3<f64>,
+        pressure: &Array3<f64>,
+        pressure_previous: &mut Array3<f64>,
         grid: &Grid,
     ) -> KwaversResult<()> {
         let dt = self.config.dt;
@@ -175,14 +176,13 @@ impl ReverseTimeMigration {
         );
 
         // ── Leapfrog pressure update: p^{n+1} = 2p^n − p^{n-1} + c²dt²∇²p ─
-        let previous = pressure_previous.view();
+        let current = pressure.view();
         let laplacian = laplacian.view();
         let velocity = self.velocity_model.view();
-        for_each_view_mut(pressure.view_mut(), |idx, p| {
-            let p_prev = previous[idx];
+        for_each_view_mut(pressure_previous.view_mut(), |idx, p_prev| {
             let lap = laplacian[idx];
             let vel = velocity[idx];
-            *p = (vel * vel * dt * dt).mul_add(lap, 2.0f64.mul_add(*p, -p_prev));
+            *p_prev = (vel * vel * dt * dt).mul_add(lap, 2.0f64.mul_add(current[idx], -*p_prev));
         });
 
         Ok(())

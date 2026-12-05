@@ -52,7 +52,7 @@ impl ReverseTimeMigration {
                 .expect("invariant: RTM source time slice in range")
                 .assign(&pressure);
 
-            self.update_wavefield(&mut pressure, &pressure_prev, grid)?;
+            self.update_wavefield(&pressure, &mut pressure_prev, grid)?;
             std::mem::swap(&mut pressure, &mut pressure_prev);
         }
 
@@ -89,7 +89,7 @@ impl ReverseTimeMigration {
                 .expect("invariant: RTM receiver time slice in range")
                 .assign(&pressure);
 
-            self.update_wavefield(&mut pressure, &pressure_prev, grid)?;
+            self.update_wavefield(&pressure, &mut pressure_prev, grid)?;
             std::mem::swap(&mut pressure, &mut pressure_prev);
         }
 
