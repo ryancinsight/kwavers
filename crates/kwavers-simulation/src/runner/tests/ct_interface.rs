@@ -83,19 +83,18 @@ fn ct_air_and_bone_first_arrival_match_pressure_transmission() {
     let model = HuAcousticModel::default();
     let water = model.properties_from_hu(0.0).expect("water");
     let z_water = water.impedance().into_base();
-    let mut finest = [f64::INFINITY; 2];
     // Compare to a homogeneous run with the same discretization and source
     // to remove the half-amplitude IVP split and source normalization.
     for nx in [512, 1024] {
         let incident = transmitted_peak(nx, 0.0, WATER_SPEED);
-        for (i, hu) in [-1000.0, 1500.0].into_iter().enumerate() {
+        for hu in [-1000.0, 1500.0] {
             let properties = model.properties_from_hu(hu).expect("material");
             let z = properties.impedance().into_base();
             let pressure_ratio = transmitted_peak(nx, hu, properties.sound_speed.into_base())
                 / incident;
             let measured = pressure_ratio.powi(2) * z_water / z;
             let expected = 4.0 * z_water * z / (z_water + z).powi(2);
-            finest[i] = (measured - expected).abs() / expected;
+            let relative_error = (measured - expected).abs() / expected;
             assert!(
                 measured.is_finite() && measured > 0.0,
                 "nx={nx}, HU={hu}, T={measured}"
@@ -104,9 +103,8 @@ fn ct_air_and_bone_first_arrival_match_pressure_transmission() {
             // relax this tolerance to hide a failed high-contrast solver.
             if nx == 1024 {
                 assert!(
-                    finest[i] < 0.05,
-                    "nx={nx}, HU={hu}, T={measured}, oracle={expected}, relative={}",
-                    finest[i]
+                    relative_error < 0.05,
+                    "nx={nx}, HU={hu}, T={measured}, oracle={expected}, relative={relative_error}"
                 );
             }
         }
