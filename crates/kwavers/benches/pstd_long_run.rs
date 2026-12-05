@@ -73,7 +73,7 @@ impl Arm {
         match self {
             Self::Lossless => "lossless",
             Self::PowerLaw => "power_law",
-            Self::KSpaceSecondOrder => "full_kspace",
+            Self::KSpaceSecondOrder => "kspace_second_order_periodic",
         }
     }
 }
@@ -118,7 +118,11 @@ fn solver(n: usize, arm: Arm) -> PSTDSolver {
     let config = PSTDConfig {
         dt: CFL * SPACING / SOUND_SPEED,
         nt: STEP_BUDGET,
-        boundary: BoundaryConfig::CPML(CPMLConfig::with_thickness(n / 4)),
+        boundary: if kspace_method == KSpaceMethod::KSpaceSecondOrder {
+            BoundaryConfig::None
+        } else {
+            BoundaryConfig::CPML(CPMLConfig::with_thickness(n / 4))
+        },
         absorption_mode,
         kspace_method,
         smooth_sources: false,

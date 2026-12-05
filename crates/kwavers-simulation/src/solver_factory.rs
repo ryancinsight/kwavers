@@ -12,7 +12,7 @@ use kwavers_solver::config::{FftBackend, SolverConfiguration, SolverType};
 use kwavers_solver::factory::SolverFactoryRegistry;
 use kwavers_solver::forward::fdtd::FdtdConfig;
 use kwavers_solver::forward::hybrid::config::HybridConfig;
-use kwavers_solver::forward::pstd::config::KSpaceMethod;
+use kwavers_solver::forward::pstd::config::{BoundaryConfig, KSpaceMethod};
 use kwavers_solver::forward::pstd::{PSTDConfig, PSTDSolver};
 use kwavers_solver::interface::factory::{
     FactoryConfiguration, FactoryGridParameters, FactoryMediumParameters,
@@ -158,6 +158,12 @@ impl SimulationSolverFactory {
                 ))
             }
             SolverType::KSpaceSecondOrder => {
+                if config.absorbing_boundary.is_some() {
+                    return Err(KwaversError::FeatureNotAvailable(
+                        "KSpaceSecondOrder requires a periodic domain (no absorbing boundary)"
+                            .to_owned(),
+                    ));
+                }
                 let solver = PSTDSolver::new(
                     pstd_config_from(&config, KSpaceMethod::KSpaceSecondOrder),
                     grid.clone(),
@@ -205,6 +211,11 @@ fn pstd_config_from(config: &SolverConfiguration, kspace_method: KSpaceMethod) -
         nt: config.max_steps,
         dt: config.dt,
         kspace_method,
+        boundary: if kspace_method == KSpaceMethod::KSpaceSecondOrder {
+            BoundaryConfig::None
+        } else {
+            BoundaryConfig::default()
+        },
         ..PSTDConfig::default()
     }
 }
