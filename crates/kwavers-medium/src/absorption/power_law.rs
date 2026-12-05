@@ -3,6 +3,7 @@
 use aequitas::systems::si::quantities::{
     Dimensionless, Frequency, Length, ReciprocalLength, Velocity,
 };
+use kwavers_core::acoustic_loss::evaluate_reference_loss as evaluate;
 use kwavers_core::constants::acoustic_parameters::{ABSORPTION_TISSUE, WATER_ABSORPTION_ALPHA_0};
 use kwavers_core::constants::numerical::{CM_TO_M, TWO_PI};
 use kwavers_core::constants::{DB_TO_NP, REFERENCE_FREQUENCY_HZ};
@@ -141,18 +142,6 @@ impl PowerLawAbsorption {
 }
 
 pub use kwavers_core::units::reference_loss_from_decibels_per_centimetre;
-
-#[inline]
-fn evaluate(
-    reference_loss: ReciprocalLength,
-    ratio: Dimensionless,
-    exponent: Dimensionless,
-) -> ReciprocalLength {
-    if reference_loss.into_base() == 0.0 {
-        return reference_loss;
-    }
-    reference_loss * ratio.into_base().powf(exponent.into_base())
-}
 
 /// Convert the k-Wave power-law absorption coefficient from
 /// `dB/(MHz^y·cm)` to the spectral coefficient `Np/((rad/s)^y·m)`.
