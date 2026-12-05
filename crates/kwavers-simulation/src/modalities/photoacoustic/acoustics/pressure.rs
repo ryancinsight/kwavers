@@ -70,7 +70,8 @@ pub(in crate::modalities::photoacoustic) fn resolve_gruneisen(
     if !gamma.is_finite() || gamma < 0.0 || values.iter().any(|&value| value != gamma) {
         return Err(ValidationError::InvalidParameter {
             parameter: "gruneisen_parameters".into(),
-            reason: "expected one finite nonnegative medium coefficient or identical repeats".into(),
+            reason: "expected one finite nonnegative medium coefficient or identical repeats"
+                .into(),
         }
         .into());
     }
