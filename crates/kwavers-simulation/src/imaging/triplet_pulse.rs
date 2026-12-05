@@ -128,6 +128,7 @@
 //! (Minnaert f_r ≈ 1.6 MHz, f/f_r ≈ 1.1).
 
 use aequitas::systems::si::quantities::PressureRate;
+use eunomia::F64;
 use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_imaging::ultrasound::triplet_pulse::{
     combine_echoes, TripletPulseConfig, TripletPulseEchoes,
@@ -144,7 +145,7 @@ use kwavers_physics::acoustics::bubble_dynamics::{
 pub struct RadiusSample {
     /// Worst accepted KM regime through this time, including internal samples.
     pub km_regime: KmRegime,
-    /// Bubble radius [m].
+    /// Bubble radius `[m]`.
     pub radius: f64,
     /// Wall velocity dR/dt [m/s].
     pub wall_velocity: f64,
@@ -162,7 +163,7 @@ pub struct RadiusSample {
 /// `steady_start_cycle..steady_end_cycle`, prototype: 6–10).
 #[derive(Debug, Clone)]
 pub struct TripletPulseDrive {
-    /// Imaging fundamental frequency [Hz].
+    /// Imaging fundamental frequency `[Hz]`.
     pub frequency_hz: f64,
     /// Drive pressure amplitude at the cloud — the slab PNP.
     pub amplitude_pa: PressureAmplitude,
@@ -192,10 +193,10 @@ impl TripletPulseDrive {
         }
     }
 
-    /// Solve duration [s].
+    /// Solve duration `[s]`.
     #[must_use]
     pub fn solve_duration_s(&self) -> f64 {
-        self.solve_cycles as f64 / self.frequency_hz
+        F64::from_count(self.solve_cycles).0 / self.frequency_hz
     }
 
     /// Flat-top envelope over the solve window — unshifted by transmit
@@ -213,14 +214,16 @@ impl TripletPulseDrive {
     #[must_use]
     pub fn envelope(&self, t: f64) -> f64 {
         let cyc = t * self.frequency_hz;
-        if cyc < 0.0 || cyc > self.solve_cycles as f64 {
+        if cyc < 0.0 || cyc > F64::from_count(self.solve_cycles).0 {
             0.0
         } else if cyc < 2.0 {
             0.5 * (1.0 - (std::f64::consts::PI * cyc / 2.0).cos())
-        } else if cyc <= self.steady_end_cycle as f64 {
+        } else if cyc <= F64::from_count(self.steady_end_cycle).0 {
             1.0
         } else {
-            0.5 * (1.0 + (std::f64::consts::PI * (cyc - self.steady_end_cycle as f64) / 2.0).cos())
+            0.5 * (1.0
+                + (std::f64::consts::PI * (cyc - F64::from_count(self.steady_end_cycle).0) / 2.0)
+                    .cos())
         }
     }
 
@@ -228,16 +231,17 @@ impl TripletPulseDrive {
     #[must_use]
     pub fn envelope_derivative(&self, t: f64) -> f64 {
         let cyc = t * self.frequency_hz;
-        if cyc < 0.0 || cyc > self.solve_cycles as f64 {
+        if cyc < 0.0 || cyc > F64::from_count(self.solve_cycles).0 {
             0.0
         } else if cyc < 2.0 {
             (std::f64::consts::PI * self.frequency_hz / 4.0)
                 * (std::f64::consts::PI * cyc / 2.0).sin()
-        } else if cyc <= self.steady_end_cycle as f64 {
+        } else if cyc <= F64::from_count(self.steady_end_cycle).0 {
             0.0
         } else {
             -(std::f64::consts::PI * self.frequency_hz / 4.0)
-                * (std::f64::consts::PI * (cyc - self.steady_end_cycle as f64) / 2.0).sin()
+                * (std::f64::consts::PI * (cyc - F64::from_count(self.steady_end_cycle).0) / 2.0)
+                    .sin()
         }
     }
 
@@ -301,11 +305,11 @@ pub fn solve_radius_waveform(
 ) -> KwaversResult<Vec<RadiusSample>> {
     let model = KellerMiksisModel::new(params.clone());
     let mut state = BubbleState::new(params);
-    let dt = 1.0 / (drive.frequency_hz * steps_per_cycle as f64);
+    let dt = 1.0 / (drive.frequency_hz * F64::from_count(steps_per_cycle).0);
     let n_steps = drive.solve_cycles * steps_per_cycle;
     let mut history = Vec::with_capacity(n_steps + 1);
     for i in 0..=n_steps {
-        let t = i as f64 * dt;
+        let t = F64::from_count(i).0 * dt;
         history.push(RadiusSample {
             km_regime: state.km_history.map_or(KmRegime::LowMach, |h| h.regime),
             radius: state.radius,
@@ -371,7 +375,7 @@ pub fn radiate(
     let delay_s = distance_m / sound_speed;
     let delay_samples = delay_s / dt;
     let whole = delay_samples.floor() as usize;
-    let frac = delay_samples - whole as f64;
+    let frac = delay_samples - F64::from_count(whole).0;
     let scale = density / (4.0 * std::f64::consts::PI * distance_m);
     (0..out_len)
         .map(|i| {
@@ -410,7 +414,7 @@ pub struct TripletPulseCloud {
     pub density: f64,
     /// Sound speed in the liquid [m/s] (water 20 °C: 1481).
     pub sound_speed: f64,
-    /// Bubbles: (position [m; 3], equilibrium radius [m]).
+    /// Bubbles: (position `[m; 3]`, equilibrium radius `[m]`).
     pub bubbles: Vec<([f64; 3], f64)>,
     /// Thermal/mass-transfer path for the cloud bubbles: `false`
     /// (default) runs thermal-off, matching the prototype's adiabatic
@@ -518,7 +522,7 @@ impl TripletPulseCloud {
         steps_per_cycle: usize,
     ) -> KwaversResult<(Vec<f64>, KmRegime)> {
         let mut regime = KmRegime::LowMach;
-        let dt = 1.0 / (self.config.frequency_hz * steps_per_cycle as f64);
+        let dt = 1.0 / (self.config.frequency_hz * F64::from_count(steps_per_cycle).0);
         let (start, end) = steady_state_range(&self.drive, steps_per_cycle);
         let distance_to = |position: &[f64; 3]| {
             let dx = receiver_m[0] - position[0];
@@ -686,7 +690,7 @@ pub fn three_p_over_one_p_ratio(
     params.use_mass_transfer = thermal;
     params.accommodation_coeff = accommodation_coeff;
     let (start, end) = steady_state_range(&drive, steps_per_cycle);
-    let dt = 1.0 / (drive.frequency_hz * steps_per_cycle as f64);
+    let dt = 1.0 / (drive.frequency_hz * F64::from_count(steps_per_cycle).0);
     let mut phases = Vec::new();
     for phase_deg in [0.0, 120.0, 240.0] {
         let history = solve_radius_waveform(&params, &drive, phase_deg, steps_per_cycle)?;

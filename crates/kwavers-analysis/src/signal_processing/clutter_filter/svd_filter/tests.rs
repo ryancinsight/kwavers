@@ -129,3 +129,37 @@ fn test_ensemble_length_validation() {
     let filtered_good = filter.filter(&good_data).unwrap();
     assert_eq!(filtered_good.shape(), good_data.shape());
 }
+
+#[test]
+fn real_svd_removes_stationary_tissue_and_preserves_flow() {
+    let stationary = [120.0, -80.0, 70.0, -50.0];
+    let motion = [20.0, 20.0, -20.0, -20.0, 20.0, 20.0, -20.0, -20.0];
+    let blood = [0.8, -0.8, 0.8, -0.8, 0.8, -0.8, 0.8, -0.8];
+    let data = Array2::from_shape_fn([4, 128], |[pixel, frame]| {
+        stationary[pixel]
+            + match pixel {
+                1 => motion[frame % motion.len()],
+                2 => blood[frame % blood.len()],
+                _ => 0.0,
+            }
+    });
+
+    for config in [
+        SvdClutterFilterConfig::with_fixed_rank(1),
+        SvdClutterFilterConfig::with_auto_rank(0.95),
+    ] {
+        let filter = SignalSvdClutterFilter::new(config).unwrap();
+        let output = filter.filter(&data).unwrap();
+        for ([pixel, frame], &actual) in output.indexed_iter() {
+            let expected = if pixel == 2 {
+                blood[frame % blood.len()]
+            } else {
+                0.0
+            };
+            assert!(
+                (actual - expected).abs() < 1e-12,
+                "pixel {pixel}, frame {frame}: expected {expected}, got {actual}"
+            );
+        }
+    }
+}
