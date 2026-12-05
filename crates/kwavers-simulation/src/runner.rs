@@ -16,6 +16,45 @@ use crate::types::{SimulationRunRequest, SimulationRunResult};
 pub struct SimulationRunner;
 
 impl SimulationRunner {
+    /// Run a prepared CT acoustic plan through a heterogeneous wave solver.
+    ///
+    /// The prepared grid and material fields replace the request's grid and
+    /// medium. The caller supplies calibrated grid sources and/or dynamic
+    /// sources using the prepared element geometry and phases. This API does
+    /// not infer a physical source pressure from normalized element weights.
+    ///
+    /// # Errors
+    /// Rejects a mismatched grid, non-acoustic solver or thermal coupling.
+    /// Propagates errors from the selected concrete solver.
+    pub fn run_prepared_ct_acoustic(
+        plan: &kwavers_physics::acoustics::transcranial::treatment_planning::PreparedCtAcousticPlan,
+        request: SimulationRunRequest<'_>,
+        sources: Vec<Box<dyn KwaversSource>>,
+    ) -> KwaversResult<SimulationRunResult> {
+        let grid = plan.grid();
+        if request.grid.dimensions() != grid.dimensions()
+            || [request.grid.dx, request.grid.dy, request.grid.dz]
+                != [grid.dx, grid.dy, grid.dz]
+        {
+            return Err(KwaversError::InvalidInput(
+                "CT acoustic request grid must match the prepared plan".into(),
+            ));
+        }
+        if request.thermal.is_some()
+            || !matches!(request.solver_type, SolverType::PSTD | SolverType::FDTD)
+        {
+            return Err(KwaversError::FeatureNotAvailable(
+                "Prepared CT propagation supports acoustic-only PSTD/FDTD; intrinsic absorption and thermal material parameters require independent qualification".into(),
+            ));
+        }
+        let request = SimulationRunRequest {
+            grid,
+            medium: plan.medium(),
+            ..request
+        };
+        Self::run(&request, sources)
+    }
+
     /// Dispatch and run a simulation based on the request config.
     ///
     /// # Errors
