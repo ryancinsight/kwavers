@@ -341,6 +341,28 @@ mod tests {
     }
 
     #[test]
+    fn typed_fluence_matches_legacy_solver_and_rejects_invalid_input() {
+        let grid = Grid::new(8, 8, 4, 0.001, 0.001, 0.001).unwrap();
+        let properties = initialize_optical_properties_at_wavelength(&grid, 750.0).unwrap();
+        let incident = EnergyFluence::new(EnergyPerArea::from_base(10.0)).unwrap();
+        let typed = compute_fluence_typed(&grid, &properties, incident).unwrap();
+        let legacy = compute_fluence_at_wavelength(&grid, &properties, 10.0, 750.0).unwrap();
+        assert_eq!(typed.into_base(), legacy);
+
+        for invalid in [-1.0, f64::NAN, f64::INFINITY] {
+            let err = compute_fluence_at_wavelength(&grid, &properties, invalid, 750.0)
+                .unwrap_err();
+            assert!(matches!(err, KwaversError::InvalidInput(_)));
+        }
+        let wrong_shape = Array3::from_elem([4, 4, 4], OpticalPropertyData::soft_tissue());
+        let err = compute_fluence_typed(&grid, &wrong_shape, incident).unwrap_err();
+        assert!(matches!(
+            err,
+            KwaversError::InvalidInput(message) if message.contains("does not match grid")
+        ));
+    }
+
+    #[test]
     fn test_multi_wavelength_fluence() {
         let grid = Grid::new(8, 8, 4, 0.001, 0.001, 0.001).unwrap();
         let medium = HomogeneousMedium::new(
