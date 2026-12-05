@@ -6,7 +6,7 @@ use super::types::{
 };
 use crate::transcranial::aberration_correction::TranscranialAberrationCorrection;
 use kwavers_core::constants::numerical::TWO_PI;
-use kwavers_core::error::KwaversResult;
+use kwavers_core::error::{KwaversError, KwaversResult};
 
 /// Millimetre→metre factor. `TransducerSpecification` distances (`radius`,
 /// `focal_distance`) and the stored `element_positions` are in millimetres
@@ -77,6 +77,14 @@ impl TreatmentPlanner {
         targets: &[TranscranialTargetVolume],
         spec: &TranscranialTransducerSpecification,
     ) -> KwaversResult<TransducerSetup> {
+        if targets.len() != 1 || spec.num_elements == 0
+            || !spec.frequency.is_finite() || spec.frequency <= 0.0
+            || !spec.focal_distance.is_finite() || spec.focal_distance <= 0.0
+            || !spec.sound_speed.is_finite() || spec.sound_speed <= 0.0
+            || !targets[0].center.iter().all(|x| x.is_finite())
+        {
+            return Err(KwaversError::InvalidInput("Acoustic plan requires exactly one finite target and positive transducer parameters".into()));
+        }
         let num_elements = spec.num_elements;
         let element_amplitudes = vec![1.0; num_elements];
 
