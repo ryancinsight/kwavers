@@ -283,3 +283,26 @@ impl SonochemistryModel {
         }
     }
 }
+
+#[cfg(test)]
+mod liquid_phase_tests {
+    use super::*;
+
+    #[test]
+    fn integrated_liquid_phase_applies_singlet_quenching_only_once() {
+        let mut model = SonochemistryModel::new(3, 3, 3, 7.0);
+        let initial = 1e-3;
+        let species = ROSSpecies::SingletOxygen;
+        let field = model.ros_concentrations.get_mut(species).unwrap();
+        for cell in field.iter_mut() {
+            *cell = initial;
+        }
+        let dt = 5e-6;
+        let spacing = [Length::from_base(1e-3); 3];
+        model.advance_liquid_phase(Time::from_base(dt), spacing).unwrap();
+        let expected = initial * (-2.9e5_f64 * dt).exp();
+        for &cell in model.ros_concentrations.get(species).unwrap().iter() {
+            assert!((cell - expected).abs() < 1e-9);
+        }
+    }
+}
