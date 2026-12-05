@@ -1,4 +1,7 @@
-//! Linear soft-tissue and skull mixtures for the Marsac CT model.
+//! Kwavers’ linear CT mixtures for soft tissue and skull.
+//!
+//! The public identifiers retain the historical Marsac name. The mixture
+//! and attenuation endpoints are implementation parameters.
 
 use aequitas::systems::si::quantities::{Frequency, Velocity};
 
@@ -37,7 +40,7 @@ pub const SKULL_MARSAC_ATTENUATION_SLOPE: AttenuationSlope =
 /// Reference frequency used by the linear skull/soft-tissue CT model.
 pub const MARSAC_REFERENCE_FREQUENCY: Frequency = Frequency::from_base(MHZ_TO_HZ);
 
-/// Linear soft-tissue amplitude loss slope in the Marsac model.
+/// Linear soft-tissue amplitude loss slope for this CT mixture.
 pub const MARSAC_SOFT_TISSUE_ATTENUATION_SLOPE: AttenuationSlope =
     AttenuationSlope::from_base(ACOUSTIC_ABSORPTION_TISSUE * DB_TO_NP / CM_TO_M / MHZ_TO_HZ);
 
