@@ -8,9 +8,13 @@
 //!
 //! ```text
 //! φ  = HU / 1000   (porosity proxy, clamped to [0, 1])
-//! c  = 1500(1−φ) + 2900φ   [m/s]   (Marsac et al. 2017)
+//! c  = 1500(1−φ) + 2900φ   [m/s]
 //! α  = α_soft(1−φ) + 70φ   [Np/m/MHz]
 //! ```
+//!
+//! The sound-speed mapping above is this implementation's linear CT
+//! mixture; it is not the model of Marsac et al. (2017), which uses
+//! different HU bounds, a CT-to-density step, and c_max = 4000 m/s.
 //!
 //! Soft tissue: `c ≈ 1510 + 55·HU_norm` (empirical, HU in [−20, 120]).
 //! Attenuation: 0.5 dB/cm/MHz → `α_soft = 0.5 × 100 × ln10/20 Np/m/MHz`.
