@@ -27,7 +27,7 @@ pub fn shock_formation_distance(
     //   l_s = ρ₀ c₀³ / (β ω P₀)
     // Returns +∞ for P₀ = 0 (correct limit: no shock at zero amplitude).
     // For absorbing media, use the Goldberg-number-corrected form; this lossless
-    // formula overestimates l_s when Γ = β ω P₀ / (ρ₀ c₀² α l_s) ≲ 1.
+    // formula overestimates l_s when Γ = β ω P₀ / (ρ₀ c₀³ α) = 1/(α l_s) ≲ 1.
     if initial_pressure == 0.0 {
         return f64::INFINITY;
     }
