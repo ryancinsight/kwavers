@@ -45,7 +45,7 @@
 use kwavers_core::constants::fundamental::SOUND_SPEED_WATER_SIM;
 use kwavers_core::constants::hu_mapping::HuAcousticModel;
 use kwavers_core::constants::numerical::TWO_PI;
-use kwavers_core::error::KwaversResult;
+use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_grid::Grid;
 use log::info;
 
@@ -116,7 +116,7 @@ impl TranscranialAberrationCorrection {
     ///
     /// 1. Trace a ray from each transducer element to the target (100 samples).
     /// 2. Accumulate the aberration phase `Δφ = ∫(k_local − k_water) ds`
-    ///    using the trapezoidal rule along the ray.
+    ///    using the midpoint rule along the ray.
     /// 3. The correction phase for element i is `−Δφ_i`.
     /// 4. Amplitudes are set to 1.0 (uniform weighting).
     ///
@@ -163,10 +163,10 @@ impl TranscranialAberrationCorrection {
     /// ```text
     ///   Δφ_i = ∫_{ray_i} [ 2π f / c(s) − 2π f / c_water ] ds
     /// ```
-    /// evaluated by a 100-sample composite trapezoidal rule.
+    /// evaluated by a 100-sample composite midpoint rule.
     ///
-    /// Grid coordinates are recovered by dividing the physical position by the
-    /// grid spacing and clamping to valid index range before lookup in the CT array.
+    /// Outside the CT volume, the explicit reference coupling speed applies.
+    /// Never extrapolate the nearest CT boundary voxel into the coupling path.
     ///
     /// **References**: Aubry et al. (2003) §II.B; Marquet et al. (2009) §2.1.
     /// # Errors
@@ -178,6 +178,27 @@ impl TranscranialAberrationCorrection {
         transducer_positions: &[[f64; 3]],
         target_point: &[f64; 3],
     ) -> KwaversResult<Vec<f64>> {
+        let dims = [self.grid.nx, self.grid.ny, self.grid.nz];
+        let spacing = [self.grid.dx, self.grid.dy, self.grid.dz];
+        let inside = |point: &[f64; 3]| {
+            (0..3).all(|axis| {
+                point[axis] >= 0.0
+                    && point[axis] / spacing[axis] < dims[axis] as f64
+            })
+        };
+        if skull_ct_data.shape() != dims
+            || !self.frequency.is_finite()
+            || self.frequency <= 0.0
+            || !self.reference_speed.is_finite()
+            || self.reference_speed <= 0.0
+            || !inside(target_point)
+            || transducer_positions.is_empty()
+            || transducer_positions.iter().flatten().any(|x| !x.is_finite())
+        {
+            return Err(KwaversError::InvalidInput(
+                "Invalid CT phase-screen geometry or reference properties".into(),
+            ));
+        }
         let mut aberration_phases = Vec::with_capacity(transducer_positions.len());
 
         for &transducer_pos in transducer_positions {
@@ -206,9 +227,13 @@ impl TranscranialAberrationCorrection {
                     transducer_pos[2] + t * path_vector[2],
                 ];
 
-                let ix = ((point[0] / self.grid.dx) as usize).min(self.grid.nx - 1);
-                let iy = ((point[1] / self.grid.dy) as usize).min(self.grid.ny - 1);
-                let iz = ((point[2] / self.grid.dz) as usize).min(self.grid.nz - 1);
+                if !inside(&point) {
+                    // Reference coupling has zero differential phase.
+                    continue;
+                }
+                let ix = (point[0] / self.grid.dx) as usize;
+                let iy = (point[1] / self.grid.dy) as usize;
+                let iz = (point[2] / self.grid.dz) as usize;
 
                 let hu = skull_ct_data[[ix, iy, iz]];
                 let local_speed = self
