@@ -4,6 +4,13 @@
 //! ρc ∂T/∂t = ∇·(k∇T) + `w_b` `c_b` (`T_a` - T) + `Q_m` + Q
 //!
 //! Where Q is the heat source from ultrasound absorption.
+//!
+//! This solver is a uniform-property explicit update (`α ∇²T`) with a
+//! copied-edge Neumann closure. It is not flux-conservative across a
+//! conductivity jump, and it does not share coefficients with
+//! [`crate::forward::thermal_diffusion::ThermalDiffusionSolver`]. Simulations
+//! that need per-voxel conductivity, heat capacity, and perfusion (`W = 0` in
+//! CSF and water; no blood or CSF advection) should use that solver.
 
 use kwavers_medium::properties::ThermalPropertyData;
 use leto::Array3;
