@@ -24,7 +24,8 @@ impl SimulationRunner {
     /// not infer a physical source pressure from normalized element weights.
     ///
     /// # Errors
-    /// Rejects a mismatched grid, non-acoustic solver or thermal coupling.
+    /// Rejects a mismatched grid, non-acoustic solver, thermal coupling, or
+    /// nonzero propagation loss with the current lossless FDTD dispatch.
     /// Propagates errors from the selected concrete solver.
     pub fn run_prepared_ct_acoustic(
         plan: &kwavers_physics::acoustics::transcranial::treatment_planning::PreparedCtAcousticPlan,
@@ -46,6 +47,20 @@ impl SimulationRunner {
             return Err(KwaversError::FeatureNotAvailable(
                 "Prepared CT propagation supports acoustic-only PSTD/FDTD; intrinsic absorption and thermal material parameters require independent qualification".into(),
             ));
+        }
+        if matches!(request.solver_type, SolverType::FDTD) {
+            use kwavers_medium::CoreMedium;
+            for i in 0..grid.nx {
+                for j in 0..grid.ny {
+                    for k in 0..grid.nz {
+                        if plan.medium().absorption(i, j, k).into_base() != 0.0 {
+                            return Err(KwaversError::FeatureNotAvailable(
+                                "Prepared CT FDTD dispatch is lossless; use PSTD for nonzero propagation loss".into(),
+                            ));
+                        }
+                    }
+                }
+            }
         }
         let request = SimulationRunRequest {
             grid,
