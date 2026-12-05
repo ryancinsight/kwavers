@@ -2,23 +2,22 @@
 
 use std::collections::HashMap;
 
+use kwavers_analysis::signal_processing::tissue_staging::classify_liver_fibrosis;
+
 use super::super::statistics::VolumetricStatistics;
 use super::types::{
-    BreastLesionClassification, ClassificationConfidence, FibrosisStage, LiverFibrosisStage,
-    TissueReference,
+    BreastLesionClassification, ClassificationConfidence, LiverFibrosisStage, TissueReference,
 };
 
 /// Clinical decision support for 3D SWE classification.
 #[derive(Debug)]
 pub struct Swe3dClinicalDecisionSupport {
     _reference_ranges: HashMap<String, TissueReference>,
-    classification_thresholds: HashMap<String, Vec<f64>>,
 }
 
 impl Default for Swe3dClinicalDecisionSupport {
     fn default() -> Self {
         let mut reference_ranges = HashMap::new();
-        let mut classification_thresholds = HashMap::new();
 
         reference_ranges.insert(
             "liver_normal".to_owned(),
@@ -39,9 +38,6 @@ impl Default for Swe3dClinicalDecisionSupport {
                 max_modulus: 25.0,
             },
         );
-
-        // Liver fibrosis METAVIR thresholds (kPa): F0F1|F2, F2|F3, F3|F4.
-        classification_thresholds.insert("liver_metavir".to_owned(), vec![6.5, 8.5, 11.0]);
 
         reference_ranges.insert(
             "breast_normal".to_owned(),
@@ -65,33 +61,25 @@ impl Default for Swe3dClinicalDecisionSupport {
 
         Self {
             _reference_ranges: reference_ranges,
-            classification_thresholds,
         }
     }
 }
 
 impl Swe3dClinicalDecisionSupport {
-    /// Classify liver fibrosis stage using METAVIR scoring.
-    ///
-    /// # Panics
-    /// - Panics if `liver_metavir` thresholds are missing from the internal map.
+    /// Use the preliminary Bavu SSI thresholds on median Young's modulus.
+    /// An absent or invalid measurement produces no stage.
     #[must_use]
     pub fn classify_liver_fibrosis(&self, stats: &VolumetricStatistics) -> LiverFibrosisStage {
-        let thresholds = self.classification_thresholds.get("liver_metavir").unwrap();
         let mean_kpa = stats.mean_modulus / 1000.0;
-
-        let stage = if mean_kpa < thresholds[0] {
-            FibrosisStage::F0F1
-        } else if mean_kpa < thresholds[1] {
-            FibrosisStage::F2
-        } else if mean_kpa < thresholds[2] {
-            FibrosisStage::F3
+        let stage = if stats.valid_voxels == 0 {
+            None
         } else {
-            FibrosisStage::F4
+            classify_liver_fibrosis(stats.median_modulus / 3000.0)
         };
 
-        let confidence = if stats.std_modulus / stats.mean_modulus < 0.3 && stats.mean_quality > 0.7
-        {
+        let confidence = if stage.is_none() {
+            ClassificationConfidence::Low
+        } else if stats.std_modulus / stats.mean_modulus < 0.3 && stats.mean_quality > 0.7 {
             ClassificationConfidence::High
         } else if stats.std_modulus / stats.mean_modulus < 0.5 && stats.mean_quality > 0.5 {
             ClassificationConfidence::Medium
@@ -102,6 +90,7 @@ impl Swe3dClinicalDecisionSupport {
         LiverFibrosisStage {
             stage,
             mean_stiffness_kpa: mean_kpa,
+            median_stiffness_kpa: stats.median_modulus / 1000.0,
             confidence,
             quality_score: stats.mean_quality,
         }
@@ -184,7 +173,15 @@ impl Swe3dClinicalDecisionSupport {
             "liver" => {
                 let classification = self.classify_liver_fibrosis(stats);
                 report.push_str("Liver Fibrosis Assessment (METAVIR):\n");
-                report.push_str(&format!("- Stage: {:?}\n", classification.stage));
+                if let Some(stage) = classification.stage {
+                    report.push_str(&format!("- Stage: {stage:?}\n"));
+                } else {
+                    report.push_str("- Stage: unclassified (no valid measurement)\n");
+                }
+                report.push_str(&format!(
+                    "- Median Young's modulus: {:.1} kPa\n",
+                    classification.median_stiffness_kpa
+                ));
                 report.push_str(&format!("- Confidence: {:?}\n", classification.confidence));
                 report.push_str(&format!(
                     "- Quality score: {:.2}\n",

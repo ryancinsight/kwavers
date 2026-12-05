@@ -33,9 +33,7 @@ use crate::pstd::utils::{compute_anti_aliasing_filter, compute_wavenumbers};
 /// Initialize spectral operators and correction factors.
 ///
 /// Kappa is computed via [`compute_spectral_correction`] — the single canonical
-/// dispatch path in `numerics::spectral_correction`. This ensures every
-/// `SpectralCorrectionMethod` variant reaches its distinct mathematical
-/// formula and the dispatch is non-lossy.
+/// path in `numerics::spectral_correction`, without interpolation compensation.
 ///
 /// # Errors
 /// - Returns [`Err`] if an internal constraint is violated.
@@ -62,13 +60,10 @@ pub fn initialize_spectral_operators(
         ));
     }
 
-    // Route through the unified spectral correction dispatch so every
-    // SpectralCorrectionMethod variant reaches its distinct formula.
+    // Use the canonical temporal correction, without spatial compensation.
     let correction_config = SpectralCorrectionConfig {
         enabled: config.spectral_correction.enabled,
         method: config.spectral_correction.method,
-        cfl_number: config.spectral_correction.cfl_number,
-        max_correction: config.spectral_correction.max_correction,
     };
     let kappa_nd = compute_spectral_correction(grid, &correction_config, config.dt, c_ref);
     let kappa = Array3::from_shape_vec(
