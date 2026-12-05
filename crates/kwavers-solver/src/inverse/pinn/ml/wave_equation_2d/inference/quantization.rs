@@ -21,17 +21,11 @@ impl WaveQuantizer2D {
         sizes
     }
 
-    /// Extract activation functions
+    /// Extract one tanh per hidden projection, followed by a linear output.
     pub fn extract_activations<B: coeus_ops::BackendOps<f32> + coeus_ops::CpuBackend + Default>(
-        _pinn: &PinnWave2D<B>,
+        pinn: &PinnWave2D<B>,
     ) -> Vec<ActivationType> {
-        let mut activations = Vec::with_capacity(_pinn.hidden_layers.len() + 2);
-        // `PinnWave2D::forward` applies the first hidden projection directly,
-        // then applies tanh after each subsequent hidden projection.
-        activations.push(ActivationType::Linear);
-        for _ in &_pinn.hidden_layers {
-            activations.push(ActivationType::Tanh);
-        }
+        let mut activations = vec![ActivationType::Tanh; pinn.hidden_layers.len() + 1];
         activations.push(ActivationType::Linear);
         activations
     }
@@ -146,10 +140,14 @@ impl WaveQuantizer2D {
 #[cfg(test)]
 mod tests {
     use super::WaveQuantizer2D;
-    use crate::inverse::pinn::ml::wave_equation_2d::inference::ActivationType;
+    use crate::inverse::pinn::ml::wave_equation_2d::inference::{
+        ActivationType, RealTimePINNInference,
+    };
     use crate::inverse::pinn::ml::wave_equation_2d::{PinnConfig2D, PinnWave2D};
+    use coeus_autograd::Var;
     use coeus_core::SequentialBackend;
     use coeus_tensor::Tensor;
+    use leto::Array1;
 
     #[test]
     fn extracted_layout_matches_every_pinn_projection_and_activation() {
@@ -166,11 +164,84 @@ mod tests {
         assert_eq!(
             WaveQuantizer2D::extract_activations(&pinn),
             vec![
-                ActivationType::Linear,
+                ActivationType::Tanh,
                 ActivationType::Tanh,
                 ActivationType::Linear,
             ]
         );
+    }
+
+    fn unit_path_pinn(hidden_layers: Vec<usize>) -> PinnWave2D<SequentialBackend> {
+        let mut pinn = PinnWave2D::new(PinnConfig2D {
+            hidden_layers,
+            ..PinnConfig2D::default()
+        })
+        .unwrap();
+        // The first channel carries x through every affine layer. Integer
+        // weights and zero biases are exactly represented by the quantizer.
+        let parameters = pinn
+            .parameters()
+            .iter()
+            .enumerate()
+            .map(|(index, parameter)| {
+                let shape = parameter.tensor.shape();
+                let mut values = vec![0.0; shape.iter().product()];
+                if index % 2 == 0 {
+                    values[0] = 1.0;
+                }
+                Var::new(
+                    Tensor::from_slice_on(shape.to_vec(), &values, &SequentialBackend).unwrap(),
+                    false,
+                )
+                .unwrap()
+            })
+            .collect::<Vec<_>>();
+        pinn.load_parameters(&parameters);
+        pinn
+    }
+
+    #[test]
+    fn pinn_activation_2d_applies_tanh_with_a_single_hidden_width() {
+        let pinn = unit_path_pinn(vec![1]);
+        let x = Array1::from_vec(2, vec![0.5_f64, 1.25]).unwrap();
+        let zeros = Array1::zeros(2);
+
+        for (&actual, &coordinate) in pinn
+            .predict(&x, &zeros, &zeros)
+            .unwrap()
+            .iter()
+            .zip(x.iter())
+        {
+            assert!(
+                (actual - coordinate.tanh()).abs() < 1e-6,
+                "x={coordinate}: expected tanh(x), got {actual}"
+            );
+        }
+    }
+
+    #[test]
+    fn pinn_activation_quantized_matches_float_with_single_and_expanding_widths() {
+        let x = [0.5_f32, 1.25];
+        let zeros = [0.0_f32; 2];
+        let x_f64 = Array1::from_vec(2, x.into_iter().map(f64::from).collect()).unwrap();
+        let zeros_f64 = Array1::zeros(2);
+
+        for widths in [vec![4, 5], vec![1]] {
+            let activated_layers = widths.len();
+            let pinn = unit_path_pinn(widths);
+            let float = pinn.predict(&x_f64, &zeros_f64, &zeros_f64).unwrap();
+            let mut engine = RealTimePINNInference::new(pinn).unwrap();
+            let (quantized, _) = engine.predict_realtime(&x, &zeros, &zeros).unwrap();
+
+            for ((&actual, &reference), coordinate) in quantized.iter().zip(float.iter()).zip(x) {
+                let expected = (0..activated_layers).fold(coordinate, |value, _| value.tanh());
+                assert!(
+                    (actual - expected).abs() < 1e-6,
+                    "x={coordinate}: quantized model with {activated_layers} tanh layers produced {actual}, expected {expected}"
+                );
+                assert!((f64::from(actual) - reference).abs() < 1e-6);
+            }
+        }
     }
 
     #[test]
