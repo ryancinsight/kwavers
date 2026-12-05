@@ -146,9 +146,20 @@ impl OptoacousticEmitter {
 /// G_max ≈ 280: `48e6 / (280 · 6.2)`.
 const S_CS: f64 = 48.0e6 / (280.0 * 6.2);
 
-/// Grüneisen parameter of the cured-PDMS thermoelastic host (Sylgard 184).
-/// Γ = β c²/C_p with β_vol ≈ 9.2e-4 /K, c ≈ 1030 m/s, C_p ≈ 1460 J/(kg·K).
-const GRUENEISEN_PDMS: f64 = 0.90;
+// Representative cured Sylgard 184 host inputs for the preset model.
+const PDMS_VOLUMETRIC_EXPANSION_PER_K: f64 = 9.2e-4;
+const PDMS_SOUND_SPEED_M_S: f64 = 1030.0;
+const PDMS_SPECIFIC_HEAT_J_PER_KG_K: f64 = 1460.0;
+
+/// Host Grüneisen estimate Γ = β_vol·c²/C_p ≈ 0.669 for the PDMS presets.
+///
+/// The estimate uses nominal host properties. Sound speed and thermal
+/// expansion vary with sample preparation. See [Xu et al. (2020)](https://doi.org/10.1103/PhysRevApplied.13.054069)
+/// and [Müller et al. (2019)](https://doi.org/10.1039/C8SM02105H). The presets
+/// use their own optical absorption and empirically calibrated surface sensitivity.
+const GRUENEISEN_PDMS: f64 =
+    PDMS_VOLUMETRIC_EXPANSION_PER_K * PDMS_SOUND_SPEED_M_S * PDMS_SOUND_SPEED_M_S
+        / PDMS_SPECIFIC_HEAT_J_PER_KG_K;
 
 /// Representative power-law acoustic absorption of the soft polymer host
 /// \[dB/(cm·MHz^y)\], y = 1. Polymer hosts attenuate far more than water; the
@@ -162,7 +173,7 @@ const ALPHA_POWER_HOST: f64 = 1.0;
 pub const PDMS: OptoacousticEmitter = OptoacousticEmitter {
     name: "PDMS (Sylgard 184)",
     density: 1030.0,
-    sound_speed: 1030.0,
+    sound_speed: PDMS_SOUND_SPEED_M_S,
     absorption_coefficient: ALPHA_HOST,
     absorption_power: ALPHA_POWER_HOST,
     gruneisen: GRUENEISEN_PDMS,
@@ -179,7 +190,7 @@ pub const PDMS: OptoacousticEmitter = OptoacousticEmitter {
 pub const CS_PDMS: OptoacousticEmitter = OptoacousticEmitter {
     name: "CS-PDMS (candle soot)",
     density: 1040.0,
-    sound_speed: 1030.0,
+    sound_speed: PDMS_SOUND_SPEED_M_S,
     absorption_coefficient: ALPHA_HOST,
     absorption_power: ALPHA_POWER_HOST,
     gruneisen: GRUENEISEN_PDMS,

@@ -610,6 +610,38 @@ mod tests {
     }
 
     #[test]
+    fn pdms_presets_supply_thermodynamic_gruneisen_for_bulk_pressure() {
+        use kwavers_medium::properties::{CNP_PDMS, CNT_PDMS, CS_PDMS, PDMS};
+
+        // Independent value from the preset host inputs β = 9.2e−4 K⁻¹,
+        // c = 1030 m/s, Cp = 1460 J/(kg·K).
+        const EXPECTED_HOST_GRUNEISEN: f64 = 0.668_512_328_767_123_3;
+        const FLUENCE: f64 = 1.0;
+
+        for emitter in [CS_PDMS, CNT_PDMS, CNP_PDMS, PDMS] {
+            let input = GaussianAbsorberPhotoacousticProfileInput {
+                depth_axis_m: &[0.0],
+                time_axis_s: &[0.0],
+                gruneisen: emitter.gruneisen,
+                absorption_per_m: emitter.optical_absorption,
+                fluence_j_m2: FLUENCE,
+                center_m: 0.0,
+                sigma_m: 1.0e-6,
+                sound_speed_m_s: emitter.sound_speed,
+            };
+            let profile = gaussian_absorber_photoacoustic_profile(input).unwrap();
+            let expected = EXPECTED_HOST_GRUNEISEN * emitter.optical_absorption * FLUENCE;
+            let actual = profile.initial_pressure_pa[0];
+            assert!(
+                (actual - expected).abs() < 1.0e-8,
+                "{} bulk peak pressure was {actual} Pa, expected {expected} Pa",
+                emitter.name
+            );
+            assert!((emitter.gruneisen - EXPECTED_HOST_GRUNEISEN).abs() < 1.0e-12);
+        }
+    }
+
+    #[test]
     fn gaussian_absorber_photoacoustic_profile_rejects_invalid_width() {
         let err =
             gaussian_absorber_photoacoustic_profile(GaussianAbsorberPhotoacousticProfileInput {
