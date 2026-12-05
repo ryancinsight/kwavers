@@ -543,4 +543,3 @@ fn residual_gas_dispersion_is_the_per_element_formula_to_the_bit() {
         assert!(same, "residual-gas dispersion diverges at {shape:?}");
     }
 }
-
