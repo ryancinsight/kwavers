@@ -72,12 +72,13 @@ pub const K_WATER_DECOMPOSITION_PRE_EXP: f64 = 1.912e16; // s⁻¹
 /// Reference: Buxton et al. (1988) Table II-B, reaction 1.
 pub const K_OH_SELF_RECOMBINATION: f64 = 5.5e9; // M⁻¹·s⁻¹
 
-/// Superoxide dismutation pseudo-rate constant in aqueous phase at 25°C [M⁻¹·s⁻¹].
-///
-/// 2·O₂⁻ → H₂O₂ + ¹O₂ (pH-dependent; this value applies near neutral pH).
-///
-/// Reference: Bielski BHJ et al. (1985) J. Phys. Chem. Ref. Data 14(4):1041–1100.
-pub const K_SUPEROXIDE_DISMUTATION: f64 = 1e8; // M⁻¹·s⁻¹
+/// Hydroperoxyl self-dismutation extent coefficient [M⁻¹ s⁻¹].
+/// Bielski et al. (1985); two HO2 radicals form H2O2 and ground-state O2.
+pub const K_HO2_SELF_DISMUTATION: f64 = 8.3e5;
+
+/// Hydroperoxyl + superoxide extent coefficient [M⁻¹ s⁻¹].
+/// Bielski et al. (1985); buffered proton supplies H2O2, with ground-state O2.
+pub const K_HO2_SUPEROXIDE: f64 = 9.7e7;
 
 /// H₂O₂ + OH rate constant in aqueous phase at 25°C [M⁻¹·s⁻¹].
 ///
