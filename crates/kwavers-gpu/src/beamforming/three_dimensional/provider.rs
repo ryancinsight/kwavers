@@ -326,8 +326,7 @@ mod tests {
                     let arrival = (tx_distance + rx_distance) * 10.0e6 / 1500.0;
                     for sample in 0..256 {
                         let delta = sample as f64 - arrival;
-                        rf[[frame, ex * 5 + ey, sample, 0]] =
-                            (-0.5 * delta * delta).exp() as f32;
+                        rf[[frame, ex * 5 + ey, sample, 0]] = (-0.5 * delta * delta).exp() as f32;
                     }
                 }
             }
