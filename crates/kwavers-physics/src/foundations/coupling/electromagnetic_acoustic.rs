@@ -65,6 +65,7 @@
 //!   Rev. Sci. Instrum. 77(4), 041101. DOI: 10.1063/1.2195024
 
 use super::{CouplingPosition, MultiPhysicsCoupling};
+use crate::photoacoustics::pressure_from_fluence;
 use aequitas::systems::si::quantities::{
     Dimensionless, EnergyPerArea, EnergyPerVolume, Length, Pressure, ReciprocalLength, Time,
     Velocity,
@@ -106,15 +107,13 @@ pub trait ElectromagneticAcousticCoupling: MultiPhysicsCoupling {
         position: &CouplingPosition,
         wavelength: Length,
     ) -> Pressure<Array3<f64>> {
-        let gain = self.gruneisen_parameter(position)
-            * self
-                .optical_absorption_coefficient(position, wavelength)
-                .into_quantity();
-        Pressure::from_base(
-            fluence
-                .into_base()
-                .mapv(|value| (gain * EnergyPerArea::from_base(value)).into_base()),
-        )
+        let gamma = self.gruneisen_parameter(position);
+        let absorption = self
+            .optical_absorption_coefficient(position, wavelength)
+            .into_quantity();
+        Pressure::from_base(fluence.into_base().mapv(|value| {
+            pressure_from_fluence(gamma, absorption, EnergyPerArea::from_base(value)).into_base()
+        }))
     }
 
     /// Fluence for energy density held constant over the pulse duration.

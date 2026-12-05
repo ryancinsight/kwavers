@@ -2568,6 +2568,7 @@ dependencies = [
 name = "kwavers-imaging"
 version = "5.0.0"
 dependencies = [
+ "aequitas",
  "coeus-core",
  "eunomia",
  "kwavers-core",

@@ -1,3 +1,6 @@
+use aequitas::systems::si::quantities::{
+    MassDensity, SpecificHeatCapacity, ThermalConductivity, ThermalDiffusivity, Velocity,
+};
 use kwavers_medium::optical_map::OpticalPropertyMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,16 +43,22 @@ impl Default for MonteCarloModelConfig {
 
 #[derive(Debug, Clone, Copy)]
 pub struct ThermoelasticProperties {
-    pub density_kg_m3: f64,
-    pub sound_speed_m_s: f64,
-    pub specific_heat_j_kgk: f64,
-    pub thermal_conductivity_w_mk: f64,
+    pub density: MassDensity,
+    pub sound_speed: Velocity,
+    pub specific_heat: SpecificHeatCapacity,
+    pub thermal_conductivity: ThermalConductivity,
 }
 
 impl ThermoelasticProperties {
     #[must_use]
+    pub fn thermal_diffusivity(&self) -> ThermalDiffusivity {
+        self.thermal_conductivity / (self.density * self.specific_heat)
+    }
+
+    /// Compatibility adapter for callers expecting coherent SI scalars.
+    #[must_use]
     pub fn thermal_diffusivity_m2_s(&self) -> f64 {
-        self.thermal_conductivity_w_mk / (self.density_kg_m3 * self.specific_heat_j_kgk)
+        self.thermal_diffusivity().into_base()
     }
 }
 
