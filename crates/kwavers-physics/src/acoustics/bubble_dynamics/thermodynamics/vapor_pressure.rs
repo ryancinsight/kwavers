@@ -1,7 +1,7 @@
 //! Vapor pressure models for phase equilibrium
 
 use kwavers_core::constants::fundamental::{ATMOSPHERIC_PRESSURE, GAS_CONSTANT as R_GAS};
-use kwavers_core::constants::numerical::{MMHG_TO_PA, MPA_TO_PA};
+use kwavers_core::constants::numerical::MMHG_TO_PA;
 use kwavers_core::constants::thermodynamic::{WATER_ANTOINE_A, WATER_ANTOINE_B, WATER_ANTOINE_C};
 use kwavers_core::constants::{
     H_VAP_WATER_100C, M_WATER, P_CRITICAL_WATER, P_TRIPLE_WATER, T_BOILING_WATER, T_CRITICAL_WATER,
@@ -172,27 +172,12 @@ impl ThermodynamicsCalculator {
     ///
     /// Implementation of IAPWS-IF97 for saturation line
     fn iapws_if97(temperature: f64) -> f64 {
-        // Coefficients for Region 4 (saturation line)
-        const N: [f64; 10] = [
-            0.11670521452767e4,
-            -0.72421316703206e6,
-            -0.17073846940092e2,
-            0.12020824702470e5,
-            -0.32325550322333e7,
-            0.14915108613530e2,
-            -0.48232657361591e4,
-            0.40511340542057e6,
-            -0.23855557567849,
-            0.65017534844798e3,
-        ];
+        use aequitas::systems::si::quantities::ThermodynamicTemperature;
 
-        let theta = temperature + N[8] / (temperature - N[9]);
-        let a = theta.mul_add(theta, N[0] * theta) + N[1];
-        let b = (N[2] * theta).mul_add(theta, N[3] * theta) + N[4];
-        let c = (N[5] * theta).mul_add(theta, N[6] * theta) + N[7];
-
-        let p_mpa = (2.0 * c / (-b + b.mul_add(b, -(4.0 * a * c)).sqrt())).powi(4);
-        p_mpa * MPA_TO_PA // Convert MPa to Pa
+        kwavers_core::constants::water::if97_saturation_pressure(
+            ThermodynamicTemperature::from_base(temperature),
+        )
+        .into_base()
     }
 
     /// Calculate vapor pressure over ice (below triple point)
