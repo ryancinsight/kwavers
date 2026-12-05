@@ -48,8 +48,9 @@ impl PhotoacousticSimulator {
         medium: &dyn Medium,
     ) -> KwaversResult<Self> {
         let gruneisen = resolve_gruneisen(&parameters.gruneisen_parameters)?;
-        let incident_fluence = EnergyFluence::new(EnergyPerArea::from_base(parameters.laser_fluence))
-            .map_err(|error| KwaversError::InvalidInput(error.to_string()))?;
+        let incident_fluence =
+            EnergyFluence::new(EnergyPerArea::from_base(parameters.laser_fluence))
+                .map_err(|error| KwaversError::InvalidInput(error.to_string()))?;
         let primary_wavelength_nm = parameters
             .wavelengths
             .first()
