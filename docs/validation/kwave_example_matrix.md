@@ -27,10 +27,10 @@ Excluded, because it is a helper imported by the B-mode script and not an exampl
 
 ## Counts
 
-- pass: 4
-- fail: 0
+- pass: 6
+- fail: 1
 - gap: 10
-- not covered: 63
+- not covered: 60
 - rows: 77
 
 Regenerate a comparison with `scripts/run_kwave_example_parity.py`.
@@ -55,10 +55,10 @@ The script runs both solvers. It does not read a stored pressure file.
 | `ivp_axisymmetric_simulation` | Axisymmetric coordinate system | ivp | `example_ivp_axisymmetric_simulation.m` | — | — | p0, axisymmetric | missing | not_covered | fast | pykwavers.Simulation.set_axisymmetric exists. No k-wave-python port of this example. Parity is not claimed until a fresh run exists. |
 | `ivp_photoacoustic_waveforms` | Photoacoustic waveforms in 1D, 2D, and 3D | ivp | `example_ivp_photoacoustic_waveforms.m` | `ivp_photoacoustic_waveforms.py`<br>`legacy/ivp_photoacoustic_waveforms/ivp_photoacoustic_waveforms.py` | — | p0, 1d, 2d, 3d, analytical waveform | missing | not_covered | scheduled | The legacy script is the same example as the top-level port. |
 | `tvsp_homogeneous_medium_monopole` | Monopole point source | tvsp | `example_tvsp_homogeneous_medium_monopole.m` | `tvsp_homogeneous_medium_monopole.py` | — | time-varying pressure source, power-law absorption, 2d | `tvsp_homogeneous_medium_monopole` | pass | fast | k-wave-python 0.6.2 NumPy CPU, one sensor, 604 steps: L2 6.5e-15, L∞ 1.3e-14, RMS ratio 1, lag 0. Bound L2/L∞ 1e-8. |
-| `tvsp_homogeneous_medium_dipole` | Dipole point source | tvsp | `example_tvsp_homogeneous_medium_dipole.m` | `tvsp_homogeneous_medium_dipole.py` | — | dipole source, power-law absorption, 2d | missing | not_covered | fast | — |
+| `tvsp_homogeneous_medium_dipole` | Dipole point source | tvsp | `example_tvsp_homogeneous_medium_dipole.m` | `tvsp_homogeneous_medium_dipole.py` | — | dipole source, power-law absorption, 2d | `tvsp_homogeneous_medium_dipole` | fail | fast | k-wave-python 0.6.2, 604 steps: L2 0.0240, L∞ 0.0241, RMS ratio 0.976, r=1, lag 0. The trace is a pure 2.4% low velocity-source scale. Bound stays L2 0.01. |
 | `tvsp_transducer_field_patterns` | Transducer field patterns | tvsp | `example_tvsp_transducer_field_patterns.m` | — | — | focused source, time-varying pressure, 2d | missing | not_covered | fast | No k-wave-python port. A focused bowl or arc can be built from KWaveArray. |
-| `tvsp_steering_linear_array` | Steering a linear array | tvsp | `example_tvsp_steering_linear_array.m` | `tvsp_steering_linear_array.py` | — | linear array, per-element delay, 2d | missing | not_covered | fast | — |
-| `tvsp_snells_law` | Snell's law and critical angle | tvsp | `example_tvsp_snells_law.m` | `tvsp_snells_law.py` | — | time-varying source, fluid interface, 2d | missing | not_covered | fast | — |
+| `tvsp_steering_linear_array` | Steering a linear array | tvsp | `example_tvsp_steering_linear_array.m` | `tvsp_steering_linear_array.py` | — | linear array, per-element delay, 2d | `tvsp_steering_linear_array` | pass | fast | k-wave-python 0.6.2 final pressure, PML interior 88×88: L2 3.2e-11, L∞ 5.1e-11. Bound 1e-8. |
+| `tvsp_snells_law` | Snell's law and critical angle | tvsp | `example_tvsp_snells_law.m` | `tvsp_snells_law.py` | — | time-varying source, fluid interface, 2d | `tvsp_snells_law` | pass | fast | k-wave-python 0.6.2 final pressure, 1500/3000 interface, PML interior: L2 1.3e-11, L∞ 1.3e-11. Bound 1e-8. |
 | `tvsp_doppler_effect` | Doppler effect | tvsp | `example_tvsp_doppler_effect.m` | `tvsp_doppler_effect.py` | — | moving source, 2d | missing | not_covered | fast | The example approximates motion with a sequence of source points. Not yet run. |
 | `tvsp_slit_diffraction` | Diffraction through a slit | tvsp | `example_tvsp_slit_diffraction.m` | — | — | time-varying source, aperture, 2d | missing | not_covered | fast | No k-wave-python port. |
 | `tvsp_3D_simulation` | Time-varying source in three dimensions | tvsp | `example_tvsp_3D_simulation.m` | `tvsp_3D_simulation.py` | — | time-varying source, 3d | missing | not_covered | scheduled | — |
