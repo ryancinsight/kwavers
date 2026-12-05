@@ -1,0 +1,101 @@
+use super::*;
+
+fn identity_tv(input: &[f64], weight: f64, shape: [usize; 3]) -> KwaversResult<Array1<f64>> {
+    let n = input.len();
+    let identity = Array2::from_shape_fn([n, n], |[row, col]| if row == col { 1.0 } else { 0.0 });
+    let b = Array1::from_shape_vec([n], input.to_vec()).unwrap();
+    let solver = PhotoacousticLinearSolver {
+        max_iterations: 1,
+        tolerance: 1e-8,
+    };
+    // With A = I, one production ISTA step evaluates prox_(weight * TV)(b).
+    solver.solve_tv_regularized(&identity, b.view(), weight, shape)
+}
+
+#[test]
+fn tv_regularized_solve_shrinks_a_step_on_every_singleton_axis() {
+    for (shape, input) in [
+        ([2, 2, 1], [0.0, 0.0, 1.0, 1.0]),
+        ([2, 1, 2], [0.0, 0.0, 1.0, 1.0]),
+        ([1, 2, 2], [0.0, 1.0, 0.0, 1.0]),
+    ] {
+        // Each identical pair solves 0.5(x² + (y-1)²) + weight |y-x|.
+        for (weight, shift) in [(0.2, 0.2), (0.6, 0.5)] {
+            let result = identity_tv(&input, weight, shape).unwrap();
+            for (&actual, target) in
+                result
+                    .iter()
+                    .zip(input.map(|value| if value == 0.0 { shift } else { 1.0 - shift }))
+            {
+                assert!(
+                    (actual - target).abs() < 1e-6,
+                    "{shape:?}: {actual} != {target}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn tv_regularized_solve_reduces_isotropic_volume_objective() {
+    let shape = [2, 2, 2];
+    let input = [1.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0];
+    let weight = 0.05;
+    let variation = |image: &[f64]| {
+        (0..8)
+            .map(|idx| {
+                // Independently enumerate each voxel's forward differences.
+                [4, 2, 1]
+                    .into_iter()
+                    .filter(|offset| idx & offset == 0)
+                    .map(|offset| (image[idx + offset] - image[idx]).powi(2))
+                    .sum::<f64>()
+                    .sqrt()
+            })
+            .sum::<f64>()
+    };
+
+    let result = identity_tv(&input, weight, shape).unwrap();
+    let values = result.as_slice().unwrap();
+    let tv_before = variation(&input);
+    let tv_after = variation(values);
+    let fidelity = 0.5
+        * values
+            .iter()
+            .zip(input)
+            .map(|(actual, original)| (actual - original).powi(2))
+            .sum::<f64>();
+    assert!(tv_after < 0.9 * tv_before);
+    assert!(fidelity + weight * tv_after < weight * tv_before);
+    assert!((values.iter().sum::<f64>() - input.iter().sum::<f64>()).abs() < 1e-10);
+}
+
+#[test]
+fn tv_regularized_solve_handles_empty_volumes_and_zero_weight() {
+    for shape in [[0, 3, 2], [3, 0, 2], [3, 2, 0]] {
+        assert!(identity_tv(&[], 0.1, shape).unwrap().is_empty());
+        assert!(identity_tv(&[1.0], 0.1, shape).is_err());
+    }
+    assert!(identity_tv(&[1.0; 3], 0.1, [2, 2, 1]).is_err());
+    let input = [1.0, -2.0, 4.0, -8.0];
+    let result = identity_tv(&input, 0.0, [2, 2, 1]).unwrap();
+    assert_eq!(result.as_slice().unwrap(), input.as_slice());
+}
+
+#[test]
+fn tv_regularized_solve_handles_a_constant_vector_in_the_model_null_space() {
+    let a = Array2::from_shape_vec([1, 2], vec![1.0, -1.0]).unwrap();
+    let b = Array1::from_shape_vec([1], vec![1.0]).unwrap();
+    let solver = PhotoacousticLinearSolver::new();
+    let result = solver
+        .solve_tv_regularized(&a, b.view(), 0.2, [2, 1, 1])
+        .unwrap();
+    assert!((result[0] - 0.4).abs() < 1e-6);
+    assert!((result[1] + 0.4).abs() < 1e-6);
+
+    let a = Array2::zeros([1, 2]);
+    let result = solver
+        .solve_tv_regularized(&a, b.view(), 0.2, [2, 1, 1])
+        .unwrap();
+    assert_eq!(result.as_slice().unwrap(), [0.0, 0.0].as_slice());
+}
