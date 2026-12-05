@@ -2,21 +2,21 @@
 
 use leto::{Array1, Array2, ArrayView1};
 
-use kwavers_core::error::KwaversResult;
+use kwavers_core::error::{KwaversError, KwaversResult};
 
 use super::PhotoacousticLinearSolver;
 
 impl PhotoacousticLinearSolver {
     /// Solve using Total Variation regularization.
     ///
-    /// min ‖Ax − b‖² + λ TV(x)
+    /// min ½‖Ax − b‖² + λ TV(x)
     ///
     /// Uses the Iterative Shrinkage-Thresholding Algorithm (ISTA). The
     /// Lipschitz constant is estimated via power iteration.
     ///
     /// # Errors
-    /// Returns `Err` when the RHS vector length does not match the matrix row
-    /// count, or when the Lipschitz power iteration fails.
+    /// Returns `Err` for a mismatched RHS or volume shape, or when `lambda`
+    /// is negative or nonfinite.
     pub fn solve_tv_regularized(
         &self,
         a: &Array2<f64>,
@@ -35,7 +35,26 @@ impl PhotoacousticLinearSolver {
             .into());
         }
 
+        let voxels = if shape.contains(&0) {
+            Some(0)
+        } else {
+            shape.into_iter().try_fold(1_usize, usize::checked_mul)
+        };
+        if voxels != Some(n) {
+            return Err(KwaversError::InvalidInput(format!(
+                "TV volume shape {shape:?} does not contain {n} voxels"
+            )));
+        }
+        if !lambda.is_finite() || lambda < 0.0 {
+            return Err(KwaversError::InvalidInput(
+                "TV regularization weight must be finite and nonnegative".to_owned(),
+            ));
+        }
+
         let mut x = Array1::<f64>::zeros(n);
+        if n == 0 {
+            return Ok(x);
+        }
         // AᵀA (n×n) and Aᵀb (n) via native leto linear algebra.
         let at = a.transpose([1, 0]).expect("invariant: TV transpose valid");
         let mut ata = Array2::<f64>::zeros((n, n));
@@ -44,6 +63,10 @@ impl PhotoacousticLinearSolver {
         leto_ops::matvec(&at, &b, &mut atb.view_mut()).expect("invariant: TV Aᵀb conforms");
 
         let lipschitz = Self::power_method(&ata)?;
+        if lipschitz == 0.0 {
+            // A zero forward model makes the data term independent of x.
+            return Ok(x);
+        }
         let step_size = 1.0 / lipschitz;
 
         for _iter in 0..self.max_iterations {
@@ -59,7 +82,17 @@ impl PhotoacousticLinearSolver {
             for j in 0..n {
                 x_grad[j] = x[j] - step_size * gradient[j];
             }
-            x = Self::tv_proximal(&x_grad, lambda * step_size, shape)?;
+            let next = Self::tv_proximal(&x_grad, lambda * step_size, shape);
+            let update_norm_squared: f64 = next
+                .iter()
+                .zip(x.iter())
+                .map(|(next, previous)| (next - previous).powi(2))
+                .sum();
+            x = next;
+            // A regularized solution can leave a nonzero data residual.
+            if update_norm_squared <= self.tolerance.powi(2) {
+                break;
+            }
 
             // residual = A·x − b
             let mut residual = Array1::<f64>::zeros(m);
@@ -107,6 +140,13 @@ impl PhotoacousticLinearSolver {
             let av_norm = leto_ops::dot(&av.view(), &av.view())
                 .expect("invariant: power-method ‖Av‖ conforms")
                 .sqrt();
+            if av_norm == 0.0 {
+                // The initial vector may be in the null space. The maximum
+                // absolute row sum still bounds the Lipschitz constant.
+                return Ok((0..n)
+                    .map(|row| (0..n).map(|col| a[[row, col]].abs()).sum::<f64>())
+                    .fold(0.0, f64::max));
+            }
             for j in 0..n {
                 v[j] = av[j] / av_norm;
             }
@@ -115,47 +155,97 @@ impl PhotoacousticLinearSolver {
         Ok(eigenvalue)
     }
 
-    /// Proximal operator for Total Variation (3-D finite-difference).
-    ///
-    /// Applies soft thresholding to each finite-difference gradient triplet
-    /// `(Δx, Δy, Δz)` at every interior voxel.
-    ///
-    /// # Errors
-    /// Always returns `Ok`; signature matches callers that propagate errors.
-    fn tv_proximal(
-        x: &Array1<f64>,
-        threshold: f64,
-        shape: [usize; 3],
-    ) -> KwaversResult<Array1<f64>> {
-        let [nx, ny, nz] = shape;
-        let mut result = x.clone();
+    /// Approximate the isotropic ROF proximal map with Chambolle–Pock
+    /// iterations. Forward differences vanish at the volume boundary.
+    fn tv_proximal(x: &Array1<f64>, weight: f64, [nx, ny, nz]: [usize; 3]) -> Array1<f64> {
+        if weight == 0.0 || x.len() <= 1 {
+            return x.clone();
+        }
 
-        for i in 0..nx - 1 {
-            for j in 0..ny - 1 {
-                for k in 0..nz - 1 {
-                    let idx = i * ny * nz + j * nz + k;
-                    let idx_x = (i + 1) * ny * nz + j * nz + k;
-                    let idx_y = i * ny * nz + (j + 1) * nz + k;
-                    let idx_z = i * ny * nz + j * nz + (k + 1);
+        // The squared norm of the 3-D forward-difference operator is at most
+        // 12. Equal primal/dual steps of 1/4 satisfy the stability bound.
+        const STEP: f64 = 0.25;
+        const PRIMAL_STEP: f64 = STEP / (1.0 + STEP);
+        const SWEEPS: usize = 128;
+        let stride_x = ny * nz;
+        let mut solution = x.clone();
+        let mut extrapolated = x.clone();
+        let mut dual = vec![[0.0_f64; 3]; x.len()];
+        let stop = 1e-8
+            * x.iter()
+                .map(|value| (value - x[0]).abs())
+                .fold(0.0, f64::max);
 
-                    if idx_x < (x.len()) && idx_y < (x.len()) && idx_z < (x.len()) {
-                        let grad_x = x[idx_x] - x[idx];
-                        let grad_y = x[idx_y] - x[idx];
-                        let grad_z = x[idx_z] - x[idx];
-                        let grad_mag = grad_z
-                            .mul_add(grad_z, grad_x.mul_add(grad_x, grad_y * grad_y))
-                            .sqrt();
-
-                        if grad_mag > threshold {
-                            let factor = (grad_mag - threshold) / grad_mag;
-                            result[idx] = factor
-                                .mul_add(x[idx] - (x[idx_x] + x[idx_y] + x[idx_z]) / 3.0, x[idx]);
+        for _ in 0..SWEEPS {
+            let mut max_update = 0.0_f64;
+            for i in 0..nx {
+                for j in 0..ny {
+                    for k in 0..nz {
+                        let idx = (i * ny + j) * nz + k;
+                        let value = extrapolated[idx];
+                        let forward = [
+                            if i + 1 < nx {
+                                extrapolated[idx + stride_x] - value
+                            } else {
+                                0.0
+                            },
+                            if j + 1 < ny {
+                                extrapolated[idx + nz] - value
+                            } else {
+                                0.0
+                            },
+                            if k + 1 < nz {
+                                extrapolated[idx + 1] - value
+                            } else {
+                                0.0
+                            },
+                        ];
+                        let previous = dual[idx];
+                        let [px, py, pz] = &mut dual[idx];
+                        *px = STEP.mul_add(forward[0], *px);
+                        *py = STEP.mul_add(forward[1], *py);
+                        *pz = STEP.mul_add(forward[2], *pz);
+                        let norm = px.hypot(*py).hypot(*pz);
+                        if norm > weight {
+                            let scale = weight / norm;
+                            *px *= scale;
+                            *py *= scale;
+                            *pz *= scale;
+                        }
+                        for (old, new) in previous.into_iter().zip(dual[idx]) {
+                            max_update = max_update.max((new - old).abs());
                         }
                     }
                 }
             }
+
+            for i in 0..nx {
+                for j in 0..ny {
+                    for k in 0..nz {
+                        let idx = (i * ny + j) * nz + k;
+                        // Negative adjoint of the forward differences.
+                        let incoming = [
+                            if i > 0 { dual[idx - stride_x][0] } else { 0.0 },
+                            if j > 0 { dual[idx - nz][1] } else { 0.0 },
+                            if k > 0 { dual[idx - 1][2] } else { 0.0 },
+                        ];
+                        let [px, py, pz] = dual[idx];
+                        let div = (px - incoming[0]) + (py - incoming[1]) + (pz - incoming[2]);
+                        let delta = PRIMAL_STEP * (div + (x[idx] - solution[idx]));
+                        solution[idx] += delta;
+                        extrapolated[idx] = solution[idx] + delta;
+                        max_update = max_update.max(delta.abs());
+                    }
+                }
+            }
+            if max_update <= stop {
+                break;
+            }
         }
 
-        Ok(result)
+        solution
     }
 }
+
+#[cfg(test)]
+mod tests;
