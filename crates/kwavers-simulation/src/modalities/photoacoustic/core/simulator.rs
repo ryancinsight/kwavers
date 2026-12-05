@@ -2,7 +2,10 @@
 
 use std::borrow::Cow;
 
-use aequitas::systems::si::{quantities::{EnergyPerArea, Length}, units::Nanometer};
+use aequitas::systems::si::{
+    quantities::{EnergyPerArea, Length},
+    units::Nanometer,
+};
 use kwavers_core::error::KwaversResult;
 use kwavers_grid::Grid;
 use kwavers_imaging::photoacoustic::{PhotoacousticParameters, TypedPhotoacousticParameters};
@@ -126,7 +129,8 @@ impl PhotoacousticSimulator {
         &self,
         wavelength_nm: f64,
     ) -> KwaversResult<LetoArray3<f64>> {
-        Ok(self.compute_fluence_at_typed_wavelength(Length::from_unit::<Nanometer>(wavelength_nm))?
+        Ok(self
+            .compute_fluence_at_typed_wavelength(Length::from_unit::<Nanometer>(wavelength_nm))?
             .into_base())
     }
 
@@ -139,7 +143,11 @@ impl PhotoacousticSimulator {
         wavelength: Length,
     ) -> KwaversResult<EnergyPerArea<Array3<f64>>> {
         let optical_properties = self.optical_properties_at_wavelength(wavelength)?;
-        optics::compute_fluence_typed(&self.grid, &optical_properties, self.parameters.laser_fluence)
+        optics::compute_fluence_typed(
+            &self.grid,
+            &optical_properties,
+            self.parameters.laser_fluence,
+        )
     }
 
     /// Compute fluence for all wavelengths in parallel
@@ -148,7 +156,8 @@ impl PhotoacousticSimulator {
     ///
     pub fn compute_multi_wavelength_fluence(&self) -> KwaversResult<Vec<LetoArray3<f64>>> {
         map_collect_with::<Adaptive, _, _, _>(&self.parameters.wavelengths, |&wavelength| {
-            Ok(self.compute_fluence_at_typed_wavelength(wavelength)?.into_base())
+            self.compute_fluence_at_typed_wavelength(wavelength)
+                .map(EnergyPerArea::into_base)
         })
         .into_iter()
         .collect()
@@ -161,8 +170,11 @@ impl PhotoacousticSimulator {
         if wavelength == self.primary_wavelength {
             Ok(Cow::Borrowed(&self.optical_properties))
         } else {
-            optics::initialize_optical_properties_at_wavelength(&self.grid, wavelength.in_unit::<Nanometer>())
-                .map(Cow::Owned)
+            optics::initialize_optical_properties_at_wavelength(
+                &self.grid,
+                wavelength.in_unit::<Nanometer>(),
+            )
+            .map(Cow::Owned)
         }
     }
 
