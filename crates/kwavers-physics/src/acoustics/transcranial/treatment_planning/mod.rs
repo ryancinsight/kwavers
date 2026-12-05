@@ -16,7 +16,7 @@ mod tests;
 // Re-export common public types
 pub use planner::TreatmentPlanner;
 pub use types::{
-    TranscranialSafetyConstraints, TranscranialSkullProperties, TranscranialTargetShape,
+    PreparedCtAcousticPlan, TranscranialSafetyConstraints, TranscranialSkullProperties, TranscranialTargetShape,
     TranscranialTargetVolume, TranscranialTransducerSpecification, TranscranialTreatmentPlan,
     TransducerSetup,
 };
