@@ -887,9 +887,9 @@ systems (Lipsman et al. 2013).
 
 Two routes exist, trading fidelity for turnkey convenience.
 
-**Turnkey planning (analytic, no full-wave solve).**
-`kwavers_physics::acoustics::transcranial::TreatmentPlanner::generate_plan(patient_id, targets,
-spec)` is a *single call* that runs the whole planning pipeline: skull-property analysis from the
+**Research-only planning (analytic, no full-wave solve).**
+`kwavers_physics::acoustics::transcranial::TreatmentPlanner::generate_research_plan(patient_id, targets,
+spec)` runs the approximate planning pipeline: skull-property analysis from the
 CT volume → focused-bowl element placement (Fibonacci hemisphere on the focal sphere) → **geometric
 phase conjugation + CT skull-aberration correction** → Rayleigh–Sommerfeld intensity field → Pennes
 steady-state thermal field → safety validation → treatment-time estimate, returning a
@@ -899,6 +899,12 @@ $\Delta\phi_i=\int(k_{\text{local}}-k_{\text{water}})\,ds$ (`TranscranialAberrat
 homogeneous CT leaves the equidistant bowl in phase while a real skull induces the ray-dependent
 correction. (Element positions are stored in millimetres; all physics is computed in metres — the
 target centre and grid spacing units.)
+
+`generate_plan` now rejects unsupported quantitative clinical planning rather than presenting
+this approximation as a qualified heterogeneous treatment. `prepare_acoustic_plan` supplies a
+CT-calibrated heterogeneous medium and element setup to `SimulationRunner::run_prepared_ct_acoustic`.
+The caller must supply calibrated source waveforms and apply the prepared phases; normalized array
+weights are not physical pressure amplitudes. This acoustic-only route does not qualify thermal dose.
 
 **High-fidelity (full-wave PSTD).** For an *exact* aberration map (Theorem 15.5) the caller drives
 the building blocks directly: a forward PSTD solve from a virtual point source at the target records
