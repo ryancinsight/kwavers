@@ -420,4 +420,63 @@ mod tests {
         }
     }
 
+
+    #[test]
+    fn stiff_superoxide_pool_conserves_radical_equivalents() {
+        let kinetics = RadicalKinetics::new(7.0, 298.15);
+        let mut solver = AqueousReactionIntegrator::new().unwrap();
+        let mut state = initial(ROSSpecies::Superoxide);
+        let stats = solver.advance(&kinetics, &mut state, Time::from_base(1.0)).unwrap();
+        let superoxide = state[ROSSpecies::Superoxide.index()].into_base();
+        let hydroperoxyl = state[ROSSpecies::HydroperoxylRadical.index()].into_base();
+        let peroxide = state[ROSSpecies::HydrogenPeroxide.index()].into_base();
+        // Independent equilibrium-pool approximation: k_eff = 6.044e5 M^-1 s^-1.
+        // The small tolerance allows the finite-rate protonation transient.
+        let expected_pool = 1e-3 / (1.0 + 2.0 * 6.044e5 * 1e-6);
+        assert!(((superoxide + hydroperoxyl) / expected_pool - 1.0).abs() < 5e-4);
+        assert!(((superoxide + hydroperoxyl + 2.0 * peroxide) / 1e-3 - 1.0).abs() < 1e-7);
+        assert_eq!(stats.exact, 0);
+        assert!(stats.accepted < 20_000);
+    }
+
+    // This manual release-mode test deliberately makes no wall-clock pass
+    // claim: shared CI runners are unsuitable for a controlled timing gate.
+    #[test]
+    #[ignore = "manual native performance measurement"]
+    fn benchmark_aqueous_reaction_paths() {
+        use std::hint::black_box;
+        use std::time::Instant as WallClock;
+
+        let kinetics = RadicalKinetics::new(7.0, 298.15);
+        let mut solver = AqueousReactionIntegrator::new().unwrap();
+        for (species, duration, repetitions) in [
+            (ROSSpecies::NitricOxide, 1.0, 10_000),
+            (ROSSpecies::SingletOxygen, 5e-6, 10_000),
+            (ROSSpecies::Superoxide, 1.0, 10),
+            (ROSSSpecies::AtomicHydrogen, 1e-6, 10),
+        ] {
+            let mut samples = Vec::with_capacity(5);
+            let mut steps = 0;
+            let mut exact = 0;
+            let mut rejected = 0;
+            // Warm the workspace before measuring.
+            let mut state = initial(species);
+            solver.advance(&kinetics, &mut state, Time::from_base(duration)).unwrap();
+            for _ in 0..5 {
+                let start = WallClock::now();
+                for _ in 0..repetitions {
+                    let mut state = initial(species);
+                    let stats = solver.advance(&kinetics, &mut state, Time::from_base(duration)).unwrap();
+                    steps = stats.accepted;
+                    exact = stats.exact;
+                    rejected = stats.rejected;
+                    black_box(state);
+                }
+                samples.push(start.elapsed().as_secs_f64() / f64::from(repetitions));
+            }
+            samples.sort_by(f64::total_cmp);
+            eprintln!("{species:?}: median seconds/cell={:.9e}, accepted={steps}, rejected={rejected}, exact={exact}", samples[2]);
+        }
+    }
+
 }
