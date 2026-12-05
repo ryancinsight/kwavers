@@ -232,8 +232,7 @@ fn goldberg_number_matches_absorption_shock_ratio() {
 
 #[test]
 fn goldberg_number_is_infinite_without_absorption() {
-    let mut config =
-        minimal_config(SOUND_SPEED_WATER_SIM, DENSITY_WATER_NOMINAL, 5.0, MHZ_TO_HZ);
+    let mut config = minimal_config(SOUND_SPEED_WATER_SIM, DENSITY_WATER_NOMINAL, 5.0, MHZ_TO_HZ);
     for (enabled, alpha0) in [(false, 0.01), (true, 0.0)] {
         config.include_absorption = enabled;
         config.alpha0 = alpha0;
@@ -244,8 +243,7 @@ fn goldberg_number_is_infinite_without_absorption() {
 
 #[test]
 fn goldberg_number_distinguishes_invalid_inputs_from_zero_attenuation() {
-    let mut config =
-        minimal_config(SOUND_SPEED_WATER_SIM, DENSITY_WATER_NOMINAL, 5.0, MHZ_TO_HZ);
+    let mut config = minimal_config(SOUND_SPEED_WATER_SIM, DENSITY_WATER_NOMINAL, 5.0, MHZ_TO_HZ);
     config.include_absorption = true;
     config.alpha0 = 0.01;
     let op = KzkNonlinearOperator::new(&config);
