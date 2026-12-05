@@ -9,7 +9,7 @@
 use aequitas::{
     systems::si::{
         quantities::{
-            Dimensionless, EnergyPerArea, Frequency, Length, ReciprocalLength, Time, Velocity,
+            Dimensionless, EnergyPerArea, Frequency, Length, Time, Velocity,
         },
         units::{Joule, Nanometer, PerCentimeter, Second, SquareCentimeter},
     },
@@ -308,20 +308,20 @@ fn demonstrate_tissue_contrast(_simulator: &PhotoacousticSimulator) -> KwaversRe
     let _ = writeln!(
         std::io::stdout().lock(),
         "     Blood:     μ_a = {:.1} cm⁻¹, μ_s = {:.1} cm⁻¹",
-        ReciprocalLength::from_base(blood_props.absorption_coefficient()).in_unit::<PerCentimeter>(),
-        ReciprocalLength::from_base(blood_props.scattering_coefficient()).in_unit::<PerCentimeter>()
+        blood_props.optical_coefficients().absorption().in_unit::<PerCentimeter>(),
+        blood_props.optical_coefficients().scattering().in_unit::<PerCentimeter>()
     );
     let _ = writeln!(
         std::io::stdout().lock(),
         "     Soft tissue: μ_a = {:.1} cm⁻¹, μ_s = {:.1} cm⁻¹",
-        ReciprocalLength::from_base(tissue_props.absorption_coefficient()).in_unit::<PerCentimeter>(),
-        ReciprocalLength::from_base(tissue_props.scattering_coefficient()).in_unit::<PerCentimeter>()
+        tissue_props.optical_coefficients().absorption().in_unit::<PerCentimeter>(),
+        tissue_props.optical_coefficients().scattering().in_unit::<PerCentimeter>()
     );
     let _ = writeln!(
         std::io::stdout().lock(),
         "     Tumor:    μ_a = {:.1} cm⁻¹, μ_s = {:.1} cm⁻¹",
-        ReciprocalLength::from_base(tumor_props.absorption_coefficient()).in_unit::<PerCentimeter>(),
-        ReciprocalLength::from_base(tumor_props.scattering_coefficient()).in_unit::<PerCentimeter>()
+        tumor_props.optical_coefficients().absorption().in_unit::<PerCentimeter>(),
+        tumor_props.optical_coefficients().scattering().in_unit::<PerCentimeter>()
     );
 
     // Calculate expected contrast ratios
