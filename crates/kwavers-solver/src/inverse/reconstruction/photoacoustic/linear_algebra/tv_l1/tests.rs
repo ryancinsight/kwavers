@@ -181,7 +181,10 @@ fn tv_rejects_an_overflowing_normal_matrix() {
     let b = Array1::ones(1);
     let result =
         PhotoacousticLinearSolver::new().solve_tv_regularized(&a, b.view(), 0.0, [1, 1, 1]);
-    assert!(result.is_err(), "unrepresentable curvature: {result:?}");
+    assert!(
+        matches!(result, Err(KwaversError::InvalidInput(ref message)) if message == "TV normal equations must be finite"),
+        "unrepresentable curvature: {result:?}"
+    );
 }
 
 #[test]
