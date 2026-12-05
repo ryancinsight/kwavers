@@ -119,7 +119,8 @@ impl TreatmentPlanner {
         // CT skull-aberration correction (phase-screen ray integral). Built with
         // the spec's frequency and coupling speed so its water reference k_water
         // matches the geometric k above.
-        let mut corrector = TranscranialAberrationCorrection::new(&self.brain_grid)?;
+        let mut corrector = TranscranialAberrationCorrection::new(&self.brain_grid)?
+            .with_calibration(self.calibration);
         corrector.frequency = spec.frequency;
         corrector.reference_speed = spec.sound_speed;
         let correction =
