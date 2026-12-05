@@ -27,9 +27,10 @@ fn test_treatment_plan_generation() {
 
     let spec = TranscranialTransducerSpecification::default();
     let plan = planner
-        .generate_plan("test_patient", &[target], &spec)
+        .generate_research_plan("test_patient", std::slice::from_ref(&target), &spec)
         .unwrap();
     assert_eq!(plan.patient_id, "test_patient");
+    assert!(planner.generate_plan("test_patient", &[target], &spec).is_err());
 }
 
 /// Grid + spec + target sized so the focused bowl (radius = focal_distance)
@@ -170,4 +171,19 @@ fn planner_and_phase_screen_share_custom_scanner_calibration() {
     for (before, after) in baseline.element_phases.iter().zip(&calibrated.element_phases) {
         assert!((after - before - expected_delta).abs() < 1e-8);
     }
+}
+
+#[test]
+fn prepared_medium_contains_calibrated_material_and_rejects_missing_target() {
+    use kwavers_medium::CoreMedium;
+    let (grid, spec, target) = aberration_fixture();
+    let mut ct = Array3::from_elem([40, 40, 40], 0.0);
+    ct[[1, 1, 1]] = -1000.0;
+    ct[[2, 2, 2]] = 1500.0;
+    let planner = TreatmentPlanner::new(&grid, &ct).expect("valid CT");
+    assert!(planner.prepare_acoustic_plan(&[], &spec).is_err());
+    let prepared = planner.prepare_acoustic_plan(&[target], &spec).expect("acoustic inputs");
+    assert!((prepared.medium().density(1, 1, 1).into_base() - 1.204).abs() < 1e-12);
+    assert!((prepared.medium().sound_speed(2, 2, 2).into_base() - 2900.0).abs() < 1e-12);
+    assert_eq!(prepared.transducer_setup().element_phases.len(), spec.num_elements);
 }
