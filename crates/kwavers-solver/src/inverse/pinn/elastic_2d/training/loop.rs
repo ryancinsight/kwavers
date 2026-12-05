@@ -41,6 +41,15 @@ pub struct ElasticPinnLoopConfig {
 ///
 /// Material parameters are fixed at typical soft-tissue values
 /// (ρ = 1000 kg/m³, λ = 2.25 GPa, μ = 0 Pa) for the forward problem.
+///
+/// A cosine schedule binds its horizon to `max_epochs` on the first
+/// successful update. Keep the optimizer and scheduler together when resuming;
+/// subsequent `max_epochs` values limit only the updates in that call.
+/// A scheduler first advanced by [`LRScheduler::step`] uses the standalone
+/// 1,000-epoch horizon.
+/// Once the scheduler reaches its minimum, use a new scheduler to start
+/// another annealing cycle.
+///
 /// # Errors
 /// - Returns [`crate::KwaversError::Numerical`] if the precondition for a Numerical-class constraint is violated.
 ///
@@ -74,9 +83,22 @@ where
     let mut metrics = ElasticPinnTrainingMetrics::new();
     let training_start = Instant::now();
 
+    let cosine = matches!(
+        scheduler.scheduler,
+        ElasticPinnLrScheduler::CosineAnnealing { .. }
+    );
+    let horizon = if cosine {
+        optimizer.training_cosine_horizon(scheduler.epoch, config.max_epochs)
+    } else {
+        config.max_epochs
+    };
     for epoch in 0..config.max_epochs {
         let epoch_start = Instant::now();
-        let lr = scheduler.get_lr();
+        let lr = if epoch == 0 {
+            scheduler.rate_for_horizon(horizon)
+        } else {
+            scheduler.get_lr()
+        };
 
         for p in model.parameters() {
             be(p.zero_grad())?;
@@ -176,7 +198,10 @@ where
         optimizer.step(model)?;
 
         // ── LR scheduler ─────────────────────────────────────────────────────
-        scheduler.step_with_horizon(Some(total_val), config.max_epochs);
+        if cosine && epoch == 0 {
+            optimizer.bind_cosine_horizon(horizon);
+        }
+        scheduler.step_with_horizon(Some(total_val), horizon);
 
         let epoch_time = epoch_start.elapsed().as_secs_f64();
         metrics.record_epoch(total_val, pde_val, bc_val, ic_val, data_val, lr, epoch_time);
