@@ -35,6 +35,7 @@
 
 use kwavers_core::error::KwaversResult;
 use kwavers_grid::Grid;
+use kwavers_imaging::photoacoustic::PhotoacousticOpticalProperties;
 use kwavers_medium::properties::OpticalPropertyData;
 use kwavers_medium::Medium;
 use kwavers_solver::forward::optical::diffusion::{
@@ -44,7 +45,9 @@ use leto::Array3 as LetoArray3;
 use leto::Array3;
 use moirai_parallel::{map_collect_with, Adaptive};
 
-/// Initialize optical properties based on tissue type and geometry
+pub(super) const DEFAULT_OPTICAL_WAVELENGTH_NM: f64 = 750.0;
+
+/// Initialize the optical phantom at the 750 nm reference wavelength
 ///
 /// Creates a heterogeneous optical property map with anatomically-inspired structures:
 /// - Background: Soft tissue properties
@@ -72,11 +75,18 @@ pub fn initialize_optical_properties(
     grid: &Grid,
     _medium: &dyn Medium,
 ) -> KwaversResult<Array3<OpticalPropertyData>> {
+    initialize_optical_properties_at_wavelength(grid, DEFAULT_OPTICAL_WAVELENGTH_NM)
+}
+
+pub(super) fn initialize_optical_properties_at_wavelength(
+    grid: &Grid,
+    wavelength_nm: f64,
+) -> KwaversResult<Array3<OpticalPropertyData>> {
     let (nx, ny, nz) = grid.dimensions();
-    let mut properties = Array3::from_elem(
-        (nx, ny, nz),
-        kwavers_imaging::photoacoustic::PhotoacousticOpticalProperties::soft_tissue(750.0)?,
-    );
+    let background = PhotoacousticOpticalProperties::soft_tissue(wavelength_nm)?;
+    let blood = PhotoacousticOpticalProperties::blood(wavelength_nm)?;
+    let tumor = PhotoacousticOpticalProperties::tumor(wavelength_nm)?;
+    let mut properties = Array3::from_elem((nx, ny, nz), background);
 
     // Add blood vessels and tumor regions
     for i in 0..nx {
@@ -88,10 +98,7 @@ pub fn initialize_optical_properties(
                 let vessel_dist = (x - 0.025).hypot(y - 0.025);
                 if vessel_dist < 0.002 {
                     // 2mm diameter vessel
-                    properties[[i, j, k]] =
-                        kwavers_imaging::photoacoustic::PhotoacousticOpticalProperties::blood(
-                            750.0,
-                        )?;
+                    properties[[i, j, k]] = blood;
                 }
 
                 // Add spherical tumor
@@ -100,10 +107,7 @@ pub fn initialize_optical_properties(
                     .sqrt();
                 if tumor_dist < 0.005 {
                     // 5mm diameter tumor
-                    properties[[i, j, k]] =
-                        kwavers_imaging::photoacoustic::PhotoacousticOpticalProperties::tumor(
-                            750.0,
-                        )?;
+                    properties[[i, j, k]] = tumor;
                 }
             }
         }
@@ -120,8 +124,9 @@ pub fn initialize_optical_properties(
 /// # Arguments
 ///
 /// - `grid`: Computational grid
-/// - `optical_properties`: Spatial distribution of optical properties
+/// - `optical_properties`: Spatial distribution of optical properties evaluated at the requested wavelength
 /// - `laser_fluence`: Incident laser fluence at surface [J/m²]
+/// - `_wavelength_nm`: Wavelength label in nanometers. The supplied coefficients determine the spectrum.
 ///
 /// # Returns
 ///
@@ -189,9 +194,8 @@ pub fn compute_fluence_at_wavelength(
 
 /// Compute fluence for all wavelengths in parallel
 ///
-/// Leverages the Atlas execution provider for parallel computation across
-/// wavelengths, enabling efficient multi-spectral photoacoustic imaging
-/// simulations.
+/// Uses the supplied optical property field for every wavelength. For a
+/// wavelength-dependent phantom, use the simulator's spectral fluence method.
 ///
 /// # Arguments
 ///

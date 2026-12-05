@@ -3,6 +3,7 @@
 use super::super::core::PhotoacousticSimulator;
 use kwavers_core::constants::fundamental::{DENSITY_WATER_NOMINAL, SOUND_SPEED_WATER_SIM};
 use kwavers_grid::Grid;
+use kwavers_imaging::photoacoustic::{PhotoacousticOpticalProperties, PhotoacousticParameters};
 use kwavers_medium::homogeneous::HomogeneousMedium;
 
 #[test]
@@ -15,7 +16,7 @@ fn test_simulation() {
         1.0,
         &grid,
     );
-    let parameters = kwavers_imaging::photoacoustic::PhotoacousticParameters::default();
+    let parameters = PhotoacousticParameters::default();
     let mut simulator = PhotoacousticSimulator::new(grid, parameters, &medium).unwrap();
 
     let fluence = simulator.compute_fluence().unwrap();
@@ -52,8 +53,11 @@ fn test_multi_wavelength_simulation() {
         1.0,
         &grid,
     );
-    let parameters = kwavers_imaging::photoacoustic::PhotoacousticParameters {
-        wavelengths: vec![700.0, 800.0],
+    let wavelengths = [650.0, 900.0];
+    let gruneisen = 0.2;
+    let parameters = PhotoacousticParameters {
+        wavelengths: wavelengths.to_vec(),
+        gruneisen_parameters: vec![gruneisen; wavelengths.len()],
         ..Default::default()
     };
 
@@ -62,9 +66,27 @@ fn test_multi_wavelength_simulation() {
     let multi_results = simulator.simulate_multi_wavelength().unwrap();
     assert_eq!(multi_results.len(), 2, "Should simulate all wavelengths");
 
-    for (fluence, pressure) in &multi_results {
+    let center = [4, 4, 2];
+    assert_ne!(multi_results[0].0[center], multi_results[1].0[center]);
+
+    let fluence_fields = simulator.compute_multi_wavelength_fluence().unwrap();
+    let pressures = simulator
+        .compute_multi_wavelength_pressure(&fluence_fields)
+        .unwrap();
+
+    for (index, wavelength) in wavelengths.into_iter().enumerate() {
+        let (fluence, pressure) = &multi_results[index];
+        assert_eq!(fluence, &fluence_fields[index]);
+        assert_eq!(pressure.pressure, pressures[index].pressure);
         assert_eq!(fluence.shape(), [8, 8, 4]);
         assert_eq!(pressure.pressure.shape(), [8, 8, 4]);
         assert!(pressure.max_pressure > 0.0);
+
+        // This small phantom contains only the soft-tissue background.
+        let absorption = PhotoacousticOpticalProperties::soft_tissue(wavelength)
+            .unwrap()
+            .absorption_coefficient();
+        let expected = gruneisen * absorption * fluence[center];
+        assert!((pressure.pressure[center] - expected).abs() <= expected * 1e-12);
     }
 }
