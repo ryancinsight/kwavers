@@ -82,6 +82,8 @@ pub struct TranscranialAberrationCorrection {
     pub(crate) frequency: f64,
     /// Reference sound speed in water (m/s)
     pub(crate) reference_speed: f64,
+    /// Scanner-specific CT acoustic calibration.
+    pub(crate) calibration: HuAcousticModel,
     /// Number of transducer elements (reserved for future array geometry)
     pub(crate) _num_elements: usize,
 }
@@ -96,8 +98,16 @@ impl TranscranialAberrationCorrection {
             grid: grid.clone(),
             frequency: 650e3,
             reference_speed: SOUND_SPEED_WATER_SIM,
+            calibration: HuAcousticModel::default(),
             _num_elements: 1024,
         })
+    }
+
+    /// Set the validated scanner-specific acoustic calibration.
+    #[must_use]
+    pub fn with_calibration(mut self, calibration: HuAcousticModel) -> Self {
+        self.calibration = calibration;
+        self
     }
 
     /// Calculate CT-based phase correction for each transducer element.
@@ -169,7 +179,6 @@ impl TranscranialAberrationCorrection {
         target_point: &[f64; 3],
     ) -> KwaversResult<Vec<f64>> {
         let mut aberration_phases = Vec::with_capacity(transducer_positions.len());
-        let hu_acoustic_model = HuAcousticModel::default();
 
         for &transducer_pos in transducer_positions {
             let path_vector = [
@@ -202,7 +211,7 @@ impl TranscranialAberrationCorrection {
                 let iz = ((point[2] / self.grid.dz) as usize).min(self.grid.nz - 1);
 
                 let hu = skull_ct_data[[ix, iy, iz]];
-                let local_speed = hu_acoustic_model.sound_speed(hu);
+                let local_speed = self.calibration.properties_from_hu(hu)?.sound_speed.into_base();
 
                 let k_local = TWO_PI * self.frequency / local_speed;
                 total_aberration += (k_local - k_water) * ds;
