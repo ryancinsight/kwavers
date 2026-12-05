@@ -99,7 +99,7 @@ impl PSTDSolver {
     /// # Errors
     /// - Propagates any [`crate::KwaversError`] returned by called functions.
     ///
-    fn step_forward_kspace(&mut self, dt: f64, time_index: usize) -> KwaversResult<()> {
+    fn step_forward_second_order(&mut self, dt: f64, time_index: usize) -> KwaversResult<()> {
         self.dpx.fill(0.0);
 
         if self.source_handler.has_pressure_source() {
@@ -202,10 +202,10 @@ impl PSTDSolver {
     /// (half the leapfrog coefficient). `kspace_ops.p_prev == None` selects this
     /// branch; thereafter the full `2cos` coefficient with explicit `pⁿ⁻¹`.
     ///
-    /// **Sources.** `source_term` (assembled in `step_forward_kspace`) is added as an
+    /// **Sources.** `source_term` (assembled in `step_forward_second_order`) is added as an
     /// additive per-step pressure increment. Only the source-FREE propagation is
     /// reference-validated (vs. the analytical 3-D Gaussian IVP in
-    /// `pstd_fullkspace_gaussian_ivp_matches_analytical`); the additive source
+    /// `pstd_kspace_second_order_gaussian_ivp_matches_analytical`); the additive source
     /// scaling for KSpaceSecondOrder has not been validated against an external oracle.
     ///
     /// **Homogeneity.** `c_ref = medium.max_sound_speed()` is used for every mode,
@@ -215,7 +215,7 @@ impl PSTDSolver {
     /// # Errors
     /// - Propagates any [`crate::KwaversError`] returned by called functions.
     ///
-    fn propagate_kspace(
+    fn propagate_second_order(
         &mut self,
         dt: f64,
         source_term: &Array3<f64>,
