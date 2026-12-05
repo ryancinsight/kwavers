@@ -2571,6 +2571,7 @@ dependencies = [
  "aequitas",
  "coeus-core",
  "eunomia",
+ "hyperion-transport",
  "kwavers-core",
  "kwavers-grid",
  "kwavers-medium",
@@ -2768,6 +2769,7 @@ version = "6.0.0"
 dependencies = [
  "aequitas",
  "eunomia",
+ "hyperion-transport",
  "kwavers-boundary",
  "kwavers-core",
  "kwavers-field",
