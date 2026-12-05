@@ -34,8 +34,6 @@ pub struct SourceHandler {
     pub(super) u_indices: Vec<(usize, usize, usize, f64)>,
     pub(super) p_scale_rho: Vec<f64>,
     pub(super) p_scale_p: Vec<f64>,
-    /// Effective propagation dimensionality for the FDTD pressure source.
-    pub(super) source_propagation_dim: f64,
     /// Per-voxel k-space source correction for velocity sources in additive mode.
     ///
     /// ## Theorem (K-Wave Source Kappa, Treeby & Cox 2010)
@@ -90,7 +88,6 @@ impl SourceHandler {
         }
 
         let mut p_indices = Vec::new();
-        let mut source_propagation_dim = 0.0;
         if let Some(mask) = &source.p_mask {
             if mask.shape() != shape {
                 return Err(KwaversError::Validation(
@@ -104,43 +101,6 @@ impl SourceHandler {
                 ));
             }
             p_indices = collect_pressure_indices_fortran(mask);
-
-            if !p_indices.is_empty() {
-                let [nx, ny, nz] = shape;
-
-                let mut x_set = std::collections::HashSet::new();
-                let mut y_set = std::collections::HashSet::new();
-                let mut z_set = std::collections::HashSet::new();
-                for &(i, j, k, _) in &p_indices {
-                    x_set.insert(i);
-                    y_set.insert(j);
-                    z_set.insert(k);
-                }
-
-                let mut dim_count = 0usize;
-                if nx > 1 {
-                    dim_count += 1;
-                }
-                if ny > 1 {
-                    dim_count += 1;
-                }
-                if nz > 1 {
-                    dim_count += 1;
-                }
-
-                let mut source_fill_dims = 0;
-                if nx > 1 && (x_set.len()) > nx / 2 {
-                    source_fill_dims += 1;
-                }
-                if ny > 1 && (y_set.len()) > ny / 2 {
-                    source_fill_dims += 1;
-                }
-                if nz > 1 && (z_set.len()) > nz / 2 {
-                    source_fill_dims += 1;
-                }
-
-                source_propagation_dim = (dim_count - source_fill_dims).max(1) as f64;
-            }
         }
 
         let mut u_indices = Vec::new();
@@ -239,7 +199,6 @@ impl SourceHandler {
             u_indices,
             p_scale_rho: Vec::new(),
             p_scale_p: Vec::new(),
-            source_propagation_dim,
             u_kappa: Vec::new(),
             u_scale_x: Vec::new(),
             u_scale_y: Vec::new(),
