@@ -88,3 +88,106 @@ fn test_default_config_valid() {
     let cfl_th = config.alpha_thermal * config.dt / (config.dx * config.dx);
     assert!(cfl_th < 0.25);
 }
+
+/// The config is uploaded raw into the WGSL `Config` uniform; pin the
+/// total size so a field added on only one side of the Rust/WGSL mirror
+/// is caught. 17 original fields (68 B) + c_p + c_b appended (8 B) = 76 B.
+#[test]
+fn test_config_layout_size_includes_specific_heats() {
+    assert_eq!(core::mem::size_of::<GpuThermalAcousticConfig>(), 76);
+}
+
+#[test]
+fn test_config_rejects_nonpositive_c_p() {
+    let config = GpuThermalAcousticConfig {
+        c_p: 0.0,
+        ..Default::default()
+    };
+    assert!(config.validate().is_err());
+}
+
+/// Shader-source regression (issue #1261): the thermal pass must convert
+/// volumetric heating (W/m³) into a temperature rate through ρ·c_p, double
+/// the α-weighted acoustic term (intensity decays as exp(−2αx)), and run
+/// the Pennes perfusion sink through c_b/(ρ·c_p) — not add Q_ac to dT/dt
+/// raw and not use w_b as a bare 1/s rate. This VM has no GPU, so the
+/// WGSL is asserted at source level; the numeric content of the same
+/// formula is asserted against the host reference below.
+#[test]
+fn thermal_shader_uses_pennes_rate_form() {
+    let wgsl = super::shader::thermal_acoustic_wgsl();
+    assert!(
+        wgsl.contains("c_p: f32") && wgsl.contains("c_b: f32"),
+        "WGSL Config must carry c_p and c_b, mirroring the Rust struct"
+    );
+    assert!(
+        wgsl.contains("(cfg.Q_met + 2.0 * Q_ac[idx]) / rho_cp"),
+        "heating must enter as (Q_met + 2·Q_ac)/(ρ·c_p)"
+    );
+    assert!(
+        wgsl.contains("(cfg.w_b * cfg.c_b / rho_cp) * (cfg.T_arterial - T)"),
+        "perfusion must enter as (w_b·c_b/(ρ·c_p))·(T_arterial − T)"
+    );
+    assert!(
+        !wgsl.contains("+ cfg.Q_met + Q_ac[idx]"),
+        "raw Q addition to dT/dt must be gone"
+    );
+}
+
+/// Numeric regression (issue #1261): uniform 1 MPa peak CW field at the
+/// default config, zero perfusion, no metabolic heat, uniform temperature
+/// (∇²T = 0, T = T_ref so ρ = ρ_ref, c = c_ref).
+///
+/// ⟨p²⟩ = P²/2 = 5·10¹¹ Pa²; Q_ac = α·⟨p²⟩/(ρ·c) ≈ 1.546·10⁵ W/m³ (the
+/// quantity the pre-fix shader added directly to dT/dt, in K/s);
+/// the correct rate is (2·Q_ac)/(ρ·c_p) ≈ 0.0818 K/s.
+#[test]
+fn thermal_rate_cw_heating_matches_pennes_value() {
+    let config = GpuThermalAcousticConfig {
+        w_b: 0.0, // zero perfusion
+        ..Default::default()
+    };
+    let rho = config.rho_ref;
+    let c = config.c_ref;
+    let p_peak = 1.0e6_f32;
+    let mean_square_p = p_peak * p_peak / 2.0;
+    let q_ac = config.alpha_ac * mean_square_p / (rho * c);
+    assert!(
+        (q_ac - 154_607.3).abs() < 1.0,
+        "Q_ac sanity: expected ≈154607 W/m³, got {q_ac}"
+    );
+
+    let rate = config.thermal_rate_k_per_s(0.0, config.T_ref, rho, q_ac);
+    assert!(
+        (rate - 0.0818).abs() < 5.0e-4,
+        "CW heating rate: expected ≈0.0818 K/s, got {rate}"
+    );
+
+    // The dedicated heating helper must agree with the thermal-rate path.
+    let q = config.acoustic_heating_w_per_m3(mean_square_p, rho, c);
+    let rate_via_q = q / (rho * config.c_p);
+    assert!(
+        (rate_via_q - rate).abs() < 1.0e-6,
+        "heating helper {rate_via_q} disagrees with thermal rate {rate}"
+    );
+}
+
+/// Numeric regression (issue #1261): the Pennes perfusion coefficient at
+/// the defaults is w_b·c_b/(ρ·c_p) ≈ 0.00478 s⁻¹, not w_b = 5 s⁻¹.
+#[test]
+fn perfusion_rate_matches_pennes_coefficient() {
+    let config = GpuThermalAcousticConfig::default();
+    let rate = config.perfusion_rate_per_s(config.rho_ref);
+    assert!(
+        (rate - 0.004_784_4).abs() < 2.0e-5,
+        "perfusion coefficient: expected ≈0.004784 s⁻¹, got {rate}"
+    );
+
+    // A 1 K arterial–tissue difference drives exactly that rate when all
+    // other terms are zero.
+    let d_t = config.thermal_rate_k_per_s(0.0, config.T_arterial - 1.0, config.rho_ref, 0.0);
+    assert!(
+        (d_t - rate).abs() < 1.0e-6,
+        "1 K perfusion drive: expected {rate} K/s, got {d_t}"
+    );
+}

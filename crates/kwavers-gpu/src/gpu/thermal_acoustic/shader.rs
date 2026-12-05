@@ -64,6 +64,8 @@ struct Config {
     T_arterial: f32,
     w_b: f32,
     Q_met: f32,
+    c_p: f32,
+    c_b: f32,
 }
 
 // Bindings — all three passes share the same bind group layout.
@@ -95,8 +97,10 @@ fn compute_density(T: f32) -> f32 {
 // ── Pass 1: pressure update ───────────────────────────────────────────────────
 //
 // p_curr[idx] = p_prev[idx] − K · dt · div(u_prev)
-// Q_ac[idx]   = α_ac · p_curr[idx]² / (ρ · c)
+// Q_ac[idx]   = α_ac · p_curr[idx]² / (ρ · c)   [W/m³ before the factor 2]
 //
+// Q_ac is the α-weighted intensity α·p²/(ρ·c); the absorbed heating is
+// 2·Q_ac (intensity decays as exp(−2αx)), applied in the thermal pass.
 // Reads exclusively from _prev buffers → race-free within this pass.
 // T_prev used for temperature-dependent material properties.
 @compute @workgroup_size(8, 8, 4)
@@ -158,7 +162,11 @@ fn update_velocity(@builtin(global_invocation_id) gid: vec3<u32>) {
 
 // ── Pass 3: thermal update ────────────────────────────────────────────────────
 //
-// T_curr[idx] = T_prev[idx] + dt · (α∇²T_prev + w_b·(T_art−T_prev) + Q_met + Q_ac)
+// Pennes bioheat equation, divided through by ρ·c_p so every term is a
+// temperature rate (K/s):
+//
+//   dT/dt = α_th·∇²T_prev + (w_b·c_b/(ρ·c_p))·(T_art − T_prev)
+//           + (Q_met + 2·Q_ac) / (ρ·c_p)
 //
 // Laplacian uses T_PREV (immutable in this pass) → no read-write race.
 // Q_ac is committed by the Pass 1 barrier.
@@ -186,9 +194,12 @@ fn update_thermal(@builtin(global_invocation_id) gid: vec3<u32>) {
     let Tzz = (T_prev[index_3d(x, y, zp1)] - 2.0 * T + T_prev[index_3d(x, y, zm1)])
               / (cfg.dz * cfg.dz);
 
-    let laplacian_T    = Txx + Tyy + Tzz;
-    let perfusion_term = cfg.w_b * (cfg.T_arterial - T);
-    let dT_dt = cfg.alpha_thermal * laplacian_T + perfusion_term + cfg.Q_met + Q_ac[idx];
+    let laplacian_T = Txx + Tyy + Tzz;
+    let rho    = compute_density(T);
+    let rho_cp = rho * cfg.c_p;
+    let perfusion_term = (cfg.w_b * cfg.c_b / rho_cp) * (cfg.T_arterial - T);
+    let heating_term   = (cfg.Q_met + 2.0 * Q_ac[idx]) / rho_cp;
+    let dT_dt = cfg.alpha_thermal * laplacian_T + perfusion_term + heating_term;
     T_curr[idx] = T + cfg.dt * dT_dt;
 }
 "
