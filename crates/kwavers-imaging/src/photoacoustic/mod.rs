@@ -23,6 +23,7 @@ pub use scenario::PhotoacousticScenario;
 pub use state::PhotoacousticState;
 pub use types::{
     InitialPressure, PhotoacousticOpticalProperties, PhotoacousticParameters, PhotoacousticResult,
-    PhotoacousticSignalSet, PhotoacousticSimulation, PhotoacousticValidationReport, WavelengthBand,
+    PhotoacousticSignalSet, PhotoacousticSimulation, PhotoacousticValidationReport,
+    TypedInitialPressure, WavelengthBand,
 };
 pub use validation::{AcceptanceCheck, AcceptanceStatus};
