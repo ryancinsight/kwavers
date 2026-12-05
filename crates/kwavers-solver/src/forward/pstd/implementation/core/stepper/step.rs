@@ -103,11 +103,7 @@ impl PSTDSolver {
     ///
     fn step_forward_kspace(&mut self, dt: f64, time_index: usize) -> KwaversResult<()> {
         self.dpx.fill(0.0);
-
-        if self.source_handler.has_pressure_source() {
-            self.source_handler
-                .add_pressure_source_into_density(time_index, &mut self.dpx);
-        }
+        self.inject_fullkspace_grid_source(time_index)?;
 
         let t = time_index as f64 * dt;
         for (idx, (source, mask)) in self.dynamic_sources.iter().enumerate() {
@@ -204,11 +200,11 @@ impl PSTDSolver {
     /// (half the leapfrog coefficient). `kspace_ops.p_prev == None` selects this
     /// branch; thereafter the full `2cos` coefficient with explicit `pⁿ⁻¹`.
     ///
-    /// **Sources.** `source_term` (assembled in `step_forward_kspace`) is added as an
-    /// additive per-step pressure increment. Only the source-FREE propagation is
-    /// reference-validated (vs. the analytical 3-D Gaussian IVP in
-    /// `pstd_fullkspace_gaussian_ivp_matches_analytical`); the additive source
-    /// scaling for FullKSpace has not been validated against an external oracle.
+    /// **Sources.** For an additive `GridSource`, `source_term` is
+    /// `N·c₀²·(ρ_srcⁿ − ρ_srcⁿ⁻¹)` after the optional `source_kappa` filter.
+    /// Dynamic pressure sources are still added as assembled. Source-free
+    /// propagation is checked against the analytical 3-D Gaussian IVP in
+    /// `pstd_fullkspace_gaussian_ivp_matches_analytical`.
     ///
     /// **Homogeneity.** `c_ref = medium.max_sound_speed()` is used for every mode,
     /// so this propagator is exact only for homogeneous media. Heterogeneous media
