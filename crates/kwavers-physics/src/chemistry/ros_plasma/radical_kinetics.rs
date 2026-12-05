@@ -3,14 +3,56 @@
 //! Reactions of ROS in the liquid surrounding the bubble
 
 use super::ros_species::ROSSpecies;
+use aequitas::systems::si::quantities::{Length, MolarConcentration, ReciprocalTime, Time};
 use kwavers_core::constants::cavitation::L_TO_M3;
 use kwavers_core::constants::chemistry::{
     EA_H2O2_OH, G_OH_NEUTRAL_PH, K_H2O2_OH, K_H_ATOM_RECOMBINATION, K_OH_SELF_RECOMBINATION,
-    K_OZONE_OH, K_SINGLET_OXYGEN_DECAY, K_SUPEROXIDE_DISMUTATION,
+    K_OZONE_OH, K_SINGLET_OXYGEN_DECAY, K_HO2_SELF_DISMUTATION, K_HO2_SUPEROXIDE,
 };
 use kwavers_core::constants::fundamental::{AVOGADRO, GAS_CONSTANT};
 use kwavers_core::constants::numerical::EV_PER_JOULE;
 use std::collections::HashMap;
+
+/// Environmental dependence of a reaction coefficient.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RateCondition {
+    /// No additional environmental factor.
+    Fixed,
+    /// Buffered proton activity for superoxide protonation.
+    Protonation,
+    /// Buffered dissolved molecular oxygen.
+    Oxygen,
+    /// Dissolved CO2 times the peroxynitrite anion fraction.
+    CarbonDioxide,
+    /// Buffered active SOD.
+    SuperoxideDismutase,
+    /// Protonated fraction of the total peroxynitrite pool.
+    PeroxynitrousAcid,
+    /// Acid times anion fraction of total peroxynitrite.
+    PeroxynitritePair,
+}
+
+/// Dilute aqueous fixed-reservoir approximation. Reservoir depletion and
+/// stable reaction products are not tracked. No tissue scavenging is assumed.
+#[derive(Debug, Clone, Copy)]
+pub struct AqueousReservoirs {
+    /// Ground-state dissolved molecular oxygen.
+    pub oxygen: MolarConcentration,
+    /// Dissolved CO2, not bicarbonate or total inorganic carbon.
+    pub carbon_dioxide: MolarConcentration,
+    /// Active SOD enzyme concentration.
+    pub active_sod: MolarConcentration,
+}
+
+impl Default for AqueousReservoirs {
+    fn default() -> Self {
+        Self {
+            oxygen: MolarConcentration::from_base(0.26),
+            carbon_dioxide: MolarConcentration::from_base(0.0),
+            active_sod: MolarConcentration::from_base(0.0),
+        }
+    }
+}
 
 /// Radical reaction in aqueous phase
 #[derive(Debug, Clone)]
@@ -27,6 +69,8 @@ pub struct RadicalReaction {
     pub activation_energy: f64,
     /// pH dependence factor
     pub ph_factor: f64,
+    /// Additional environmental coefficient factor.
+    pub condition: RateCondition,
 }
 
 /// Radical kinetics solver
@@ -38,6 +82,8 @@ pub struct RadicalKinetics {
     pub ph: f64,
     /// Temperature (K)
     pub temperature: f64,
+    /// Fixed aqueous reactant reservoirs.
+    pub reservoirs: AqueousReservoirs,
 }
 
 impl RadicalKinetics {
@@ -48,6 +94,7 @@ impl RadicalKinetics {
             reactions: Vec::new(),
             ph,
             temperature,
+            reservoirs: AqueousReservoirs::default(),
         };
 
         kinetics.add_standard_reactions();
@@ -64,19 +111,129 @@ impl RadicalKinetics {
             rate_constant: K_OH_SELF_RECOMBINATION,
             activation_energy: 0.0,
             ph_factor: 0.0,
+            condition: RateCondition::Fixed,
         });
 
-        // Superoxide reactions
+        // Explicit HO2/O2 radical speciation. H+ is a fixed-pH reservoir.
+        // Divisek & Kastening (1975), DOI 10.1016/0368-1874(75)85147-1.
+        // Dissociation follows detailed balance at pKa 4.8.
         self.reactions.push(RadicalReaction {
-            name: "Superoxide dismutation".to_owned(),
-            reactants: vec![(ROSSpecies::Superoxide, 2.0)],
-            products: vec![
-                (ROSSpecies::HydrogenPeroxide, 1.0),
-                (ROSSpecies::SingletOxygen, 1.0),
-            ],
-            rate_constant: K_SUPEROXIDE_DISMUTATION,
+            name: "Superoxide protonation".to_owned(),
+            reactants: vec![(ROSSpecies::Superoxide, 1.0)],
+            products: vec![(ROSSpecies::HydroperoxylRadical, 1.0)],
+            rate_constant: 5.0e10,
             activation_energy: 0.0,
-            ph_factor: -1.0, // Faster at low pH
+            ph_factor: 0.0,
+            condition: RateCondition::Protonation,
+        });
+        self.reactions.push(RadicalReaction {
+            name: "Hydroperoxyl dissociation".to_owned(),
+            reactants: vec![(ROSSpecies::HydroperoxylRadical, 1.0)],
+            products: vec![(ROSSpecies::Superoxide, 1.0)],
+            rate_constant: 5.0e10 * 10f64.powf(-4.8),
+            activation_energy: 0.0,
+            ph_factor: 0.0,
+            condition: RateCondition::Fixed,
+        });
+        // Bielski et al. (1985): extent coefficients, not disappearance rates.
+        // Ground-state oxygen and buffered protons are outside the ROS inventory.
+        self.reactions.push(RadicalReaction {
+            name: "HO2 self-dismutation".to_owned(),
+            reactants: vec![(ROSSpecies::HydroperoxylRadical, 2.0)],
+            products: vec![(ROSSpecies::HydrogenPeroxide, 1.0)],
+            rate_constant: K_HO2_SELF_DISMUTATION,
+            activation_energy: 0.0,
+            ph_factor: 0.0,
+            condition: RateCondition::Fixed,
+        });
+        self.reactions.push(RadicalReaction {
+            name: "HO2-superoxide dismutation".to_owned(),
+            reactants: vec![(ROSSpecies::HydroperoxylRadical, 1.0), (ROSSpecies::Superoxide, 1.0)],
+            products: vec![(ROSSpecies::HydrogenPeroxide, 1.0)],
+            rate_constant: K_HO2_SUPEROXIDE,
+            activation_energy: 0.0,
+            ph_factor: 0.0,
+            condition: RateCondition::Fixed,
+        });
+        self.reactions.push(RadicalReaction {
+            name: "SOD catalytic superoxide consumption".to_owned(),
+            reactants: vec![(ROSSpecies::Superoxide, 1.0)],
+            products: vec![(ROSSpecies::HydrogenPeroxide, 0.5)],
+            rate_constant: 2.37e9,
+            activation_energy: 0.0,
+            ph_factor: 0.0,
+            condition: RateCondition::SuperoxideDismutase,
+        });
+        // Lewis & Deen (1994): NO loss = 4 k [NO]^2 [O2].
+        // Two NO per effective event => extent coefficient 2*k*[O2].
+        // Stable nitrogen products are not tracked.
+        self.reactions.push(RadicalReaction {
+            name: "NO autoxidation".to_owned(),
+            reactants: vec![(ROSSpecies::NitricOxide, 2.0)],
+            products: vec![],
+            rate_constant: 2.0 * 2.1e6,
+            activation_energy: 0.0,
+            ph_factor: 0.0,
+            condition: RateCondition::Oxygen,
+        });
+        self.reactions.push(RadicalReaction {
+            name: "NO-superoxide coupling".to_owned(),
+            reactants: vec![(ROSSpecies::NitricOxide, 1.0), (ROSSpecies::Superoxide, 1.0)],
+            products: vec![(ROSSpecies::Peroxynitrite, 1.0)],
+            rate_constant: 6.7e9,
+            activation_energy: 0.0,
+            ph_factor: 0.0,
+            condition: RateCondition::Fixed,
+        });
+        // Molina et al. (2013), pKa 6.7 at I=0.2 M, phosphate, 25 C.
+        // ONOO field represents total ONOOH + ONOO-. CO2 coefficient:
+        // Denicola et al. (1996), 37 C. No unsupported T interpolation.
+        // Stable reaction products are not tracked.
+        self.reactions.push(RadicalReaction {
+            name: "Peroxynitrous acid isomerization".to_owned(),
+            reactants: vec![(ROSSpecies::Peroxynitrite, 1.0)],
+            products: vec![],
+            rate_constant: 1.11,
+            activation_energy: 0.0,
+            ph_factor: 0.0,
+            condition: RateCondition::PeroxynitrousAcid,
+        });
+        self.reactions.push(RadicalReaction {
+            name: "Peroxynitrite disproportionation".to_owned(),
+            reactants: vec![(ROSSpecies::Peroxynitrite, 2.0)],
+            products: vec![],
+            rate_constant: 1.3e3,
+            activation_energy: 0.0,
+            ph_factor: 0.0,
+            condition: RateCondition::PeroxynitritePair,
+        });
+        self.reactions.push(RadicalReaction {
+            name: "Peroxynitrite CO2 reaction".to_owned(),
+            reactants: vec![(ROSSpecies::Peroxynitrite, 1.0)],
+            products: vec![],
+            rate_constant: 5.8e4,
+            activation_energy: 0.0,
+            ph_factor: 0.0,
+            condition: RateCondition::CarbonDioxide,
+        });
+        // NIST recommended H + O2 -> HO2; H + H -> H2 (untracked).
+        self.reactions.push(RadicalReaction {
+            name: "Hydrogen oxygen reaction".to_owned(),
+            reactants: vec![(ROSSpecies::AtomicHydrogen, 1.0)],
+            products: vec![(ROSSpecies::HydroperoxylRadical, 1.0)],
+            rate_constant: 1.2e10,
+            activation_energy: 0.0,
+            ph_factor: 0.0,
+            condition: RateCondition::Oxygen,
+        });
+        self.reactions.push(RadicalReaction {
+            name: "Hydrogen recombination".to_owned(),
+            reactants: vec![(ROSSpecies::AtomicHydrogen, 2.0)],
+            products: vec![],
+            rate_constant: K_H_ATOM_RECOMBINATION,
+            activation_energy: 0.0,
+            ph_factor: 0.0,
+            condition: RateCondition::Fixed,
         });
 
         // Fenton-like reactions
@@ -90,6 +247,7 @@ impl RadicalKinetics {
             rate_constant: K_H2O2_OH,
             activation_energy: EA_H2O2_OH,
             ph_factor: 0.0,
+            condition: RateCondition::Fixed,
         });
 
         // Ozone reactions
@@ -100,6 +258,7 @@ impl RadicalKinetics {
             rate_constant: K_OZONE_OH,
             activation_energy: 0.0,
             ph_factor: 0.0,
+            condition: RateCondition::Fixed,
         });
 
         // Singlet oxygen quenching
@@ -110,6 +269,7 @@ impl RadicalKinetics {
             rate_constant: K_SINGLET_OXYGEN_DECAY,
             activation_energy: 0.0,
             ph_factor: 0.0,
+            condition: RateCondition::Fixed,
         });
     }
 
@@ -129,7 +289,21 @@ impl RadicalKinetics {
             1.0
         };
 
-        k_t * ph_correction
+        let acid_fraction = 1.0 / (1.0 + 10f64.powf(self.ph - 6.7));
+        let environmental = match reaction.condition {
+            RateCondition::Fixed => 1.0,
+            RateCondition::Protonation => 10f64.powf(-self.ph),
+            RateCondition::Oxygen => self.reservoirs.oxygen.into_base() * L_TO_M3,
+            RateCondition::CarbonDioxide => {
+                (1.0 - acid_fraction) * self.reservoirs.carbon_dioxide.into_base() * L_TO_M3
+            }
+            RateCondition::SuperoxideDismutase => {
+                self.reservoirs.active_sod.into_base() * L_TO_M3
+            }
+            RateCondition::PeroxynitrousAcid => acid_fraction,
+            RateCondition::PeroxynitritePair => acid_fraction * (1.0 - acid_fraction),
+        };
+        k_t * ph_correction * environmental
     }
 
     /// Calculate species production and consumption rates in mol/(m³·s).
@@ -191,6 +365,7 @@ impl RadicalKinetics {
                 rate_constant: oh_rate,
                 activation_energy: 0.0,
                 ph_factor: 0.0,
+                condition: RateCondition::Fixed,
             });
         }
 
@@ -204,6 +379,7 @@ impl RadicalKinetics {
                     rate_constant: rate,
                     activation_energy: 0.0,
                     ph_factor: 0.0,
+                    condition: RateCondition::Fixed,
                 });
             }
         }
@@ -228,28 +404,24 @@ pub fn calculate_oh_yield(energy_density: f64, ph: f64) -> f64 {
     G_OH_NEUTRAL_PH * ph_factor * energy_density * EV_PER_JOULE / (100.0 * AVOGADRO)
 }
 
-/// Estimate radical diffusion length before recombination
+/// RMS displacement over a specified elapsed time, not a penetration prediction.
 #[must_use]
-pub fn radical_diffusion_length(species: ROSSpecies, concentration: f64) -> f64 {
-    let d = species.diffusion_coefficient();
-    let lifetime = species.lifetime_water();
+pub fn radical_rms_displacement(species: ROSSpecies, time: Time, dimensions: u8) -> Option<Length> {
+    let t = time.into_base();
+    if !t.is_finite() || t < 0.0 || !(1..=3).contains(&dimensions) {
+        return None;
+    }
+    Some(Length::from_base((2.0 * f64::from(dimensions) * species.diffusion_coefficient() * t).sqrt()))
+}
 
-    // For second-order recombination
-    let k_recomb = match species {
-        ROSSpecies::HydroxylRadical => K_OH_SELF_RECOMBINATION,
-        ROSSpecies::AtomicHydrogen => K_H_ATOM_RECOMBINATION,
-        _ => K_SUPEROXIDE_DISMUTATION, // Generic default for unspecified ROS
-    };
-
-    // Effective lifetime considering recombination.  Aqueous-phase rate
-    // constants k_recomb are in M^-1 s^-1, so the second-order recombination
-    // requires concentration in M (mol/L), not mol/m^3.  L_TO_M3 = 1e-3, so
-    // 1/L_TO_M3 = 1000 L/m^3 converts mol/m^3 -> mol/L.
-    let conc_m = concentration * L_TO_M3; // (mol/m^3) * (m^3 / 1000 L) = mol/L
-    let tau_eff = 1.0 / (1.0 / lifetime + k_recomb * conc_m);
-
-    // Diffusion length
-    (2.0 * d * tau_eff).sqrt()
+/// Steady first-order reaction-diffusion attenuation length for a specified loss.
+#[must_use]
+pub fn radical_attenuation_length(species: ROSSpecies, loss: ReciprocalTime) -> Option<Length> {
+    let lambda = loss.into_base();
+    if !lambda.is_finite() || lambda <= 0.0 {
+        return None;
+    }
+    Some(Length::from_base((species.diffusion_coefficient() / lambda).sqrt()))
 }
 
 #[cfg(test)]
@@ -291,6 +463,7 @@ mod tests {
             rate_constant: 2.0e6,
             activation_energy: 0.0,
             ph_factor: 0.0,
+            condition: RateCondition::Fixed,
         }];
         kinetics.add_scavenger("fixture", 4.0, HashMap::new());
         let concentrations = HashMap::from([
@@ -311,21 +484,53 @@ mod tests {
     }
 
     #[test]
-    fn test_ph_dependence() {
-        let kinetics_acid = RadicalKinetics::new(3.0, 298.15);
-        let kinetics_base = RadicalKinetics::new(11.0, 298.15);
+    fn equilibrium_superoxide_dismutation_matches_reference() {
+        for (ph, expected) in [(7.0, 6.044e5), (7.4, 2.424e5)] {
+            let kinetics = RadicalKinetics::new(ph, 298.15);
+            let f = 1.0 / (1.0 + 10f64.powf(ph - 4.8));
+            let c = 1e-3;
+            let rates = kinetics.calculate_rates(&HashMap::from([
+                (ROSSpecies::Superoxide, c * (1.0 - f)),
+                (ROSSpecies::HydroperoxylRadical, c * f),
+            ]));
+            let observed = rates[&ROSSpecies::HydrogenPeroxide] / (c * c * L_TO_M3);
+            assert!((observed / expected - 1.0).abs() < 0.002);
+            assert_eq!(rates[&ROSSpecies::SingletOxygen], 0.0);
+        }
+    }
 
-        // Find superoxide dismutation reaction
-        let reaction = kinetics_acid
-            .reactions
-            .iter()
-            .find(|r| r.name.contains("dismutation"))
-            .unwrap();
+    #[test]
+    fn no_and_hydrogen_depend_on_oxygen_reservoir() {
+        let mut kinetics = RadicalKinetics::new(7.0, 298.15);
+        let no = HashMap::from([(ROSSpecies::NitricOxide, 1e-3)]);
+        let rates = kinetics.calculate_rates(&no);
+        assert!((rates[&ROSSpecies::NitricOxide] + 2.184e-6).abs() < 1e-15);
+        let h = HashMap::from([(ROSSpecies::AtomicHydrogen, 1e-3)]);
+        let rates = kinetics.calculate_rates(&h);
+        assert!((rates[&ROSSpecies::HydroperoxylRadical] - 3120.0).abs() < 1e-9);
+        kinetics.reservoirs.oxygen = MolarConcentration::from_base(0.0);
+        assert_eq!(kinetics.calculate_rates(&no)[&ROSSpecies::NitricOxide], 0.0);
+        assert_eq!(kinetics.calculate_rates(&h)[&ROSSpecies::HydroperoxylRadical], 0.0);
+    }
 
-        let k_acid = kinetics_acid.rate_constant(reaction);
-        let k_base = kinetics_base.rate_constant(reaction);
+    #[test]
+    fn no_superoxide_produces_peroxynitrite_with_si_extent() {
+        let kinetics = RadicalKinetics::new(7.0, 298.15);
+        let rates = kinetics.calculate_rates(&HashMap::from([
+            (ROSSpecies::NitricOxide, 1e-3), (ROSSpecies::Superoxide, 1e-3),
+        ]));
+        assert!((rates[&ROSSpecies::Peroxynitrite] - 6.7).abs() < 1e-12);
+    }
 
-        assert!(k_acid > k_base); // Should be faster at low pH
+    #[test]
+    fn peroxynitrite_sink_changes_with_ph_and_co2() {
+        let mut kinetics = RadicalKinetics::new(7.4, 298.15);
+        let state = HashMap::from([(ROSSpecies::Peroxynitrite, 1e-3)]);
+        let before = kinetics.calculate_rates(&state)[&ROSSpecies::Peroxynitrite];
+        kinetics.reservoirs.carbon_dioxide = MolarConcentration::from_base(1.3);
+        let after = kinetics.calculate_rates(&state)[&ROSSpecies::Peroxynitrite];
+        let expected = 5.8e4 * 1.3e-3 * (1.0 - 1.0 / (1.0 + 10f64.powf(0.7))) * 1e-3;
+        assert!((before - after - expected).abs() < 1e-12);
     }
 
     #[test]
@@ -340,7 +545,7 @@ mod tests {
 
     #[test]
     fn test_diffusion_length() {
-        let length = radical_diffusion_length(ROSSpecies::HydroxylRadical, 1e-3);
-        assert!(length > 0.0 && length < 1e-6); // Should be sub-micron
+        let length = radical_rms_displacement(ROSSpecies::NitricOxide, Time::from_base(1e-6), 3).unwrap();
+        assert!((length.into_base() - 1.151520733e-7).abs() < 1e-15);
     }
 }
