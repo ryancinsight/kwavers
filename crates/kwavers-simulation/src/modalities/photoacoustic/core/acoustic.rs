@@ -4,7 +4,7 @@ use aequitas::systems::si::{
     quantities::{Dimensionless, EnergyPerArea, Length, Pressure},
     units::Nanometer,
 };
-use kwavers_core::error::KwaversResult;
+use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_imaging::photoacoustic::{
     InitialPressure, PhotoacousticResult, PressureFieldSeries, TypedInitialPressure,
 };
@@ -85,6 +85,36 @@ impl PhotoacousticSimulator {
                     &self.grid,
                     &optical_properties,
                     EnergyPerArea::from_base(fluence),
+                    self.parameters.gruneisen,
+                )
+            })
+            .collect()
+    }
+
+    /// Transfer ownership of one fluence field per configured wavelength.
+    ///
+    /// # Errors
+    /// Rejects a field-count mismatch or invalid optical/fluence fields.
+    pub fn compute_multi_wavelength_pressure_typed(
+        &self,
+        fluence_fields: Vec<EnergyPerArea<Array3<f64>>>,
+    ) -> KwaversResult<Vec<TypedInitialPressure>> {
+        if fluence_fields.len() != self.parameters.wavelengths.len() {
+            return Err(KwaversError::InvalidInput(
+                "fluence field count must match configured wavelength count".into(),
+            ));
+        }
+        self.parameters
+            .wavelengths
+            .iter()
+            .copied()
+            .zip(fluence_fields)
+            .map(|(wavelength, fluence)| {
+                let optical_properties = self.optical_properties_at_wavelength(wavelength)?;
+                compute_owned_pressure(
+                    &self.grid,
+                    &optical_properties,
+                    fluence,
                     self.parameters.gruneisen,
                 )
             })
