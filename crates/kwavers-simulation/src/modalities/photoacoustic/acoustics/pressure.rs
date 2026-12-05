@@ -54,7 +54,12 @@ pub fn compute_initial_pressure(
     _wavelengths: &[f64],
 ) -> KwaversResult<InitialPressure> {
     let gamma = resolve_gruneisen(gruneisen_parameters)?;
-    compute_pressure_with_gamma(grid, optical_properties, EnergyPerArea::from_base(fluence), gamma)
+    compute_pressure_with_gamma(
+        grid,
+        optical_properties,
+        EnergyPerArea::from_base(fluence),
+        gamma,
+    )
 }
 
 /// Resolve the legacy vector to one medium coefficient, independent of wavelength.
@@ -62,10 +67,7 @@ pub(in crate::modalities::photoacoustic) fn resolve_gruneisen(
     values: &[f64],
 ) -> KwaversResult<Dimensionless> {
     let gamma = values.first().copied().unwrap_or(GRUNEISEN_WATER_20C);
-    if !gamma.is_finite()
-        || gamma < 0.0
-        || values.iter().any(|&value| value != gamma)
-    {
+    if !gamma.is_finite() || gamma < 0.0 || values.iter().any(|&value| value != gamma) {
         return Err(ValidationError::InvalidParameter {
             parameter: "gruneisen_parameters".into(),
             reason: "expected one finite nonnegative medium coefficient or identical repeats".into(),
@@ -106,7 +108,9 @@ pub(in crate::modalities::photoacoustic) fn compute_pressure_with_gamma(
                     pressure_from_fluence(gamma, absorption, EnergyPerArea::from_base(phi))
                         .into_base();
                 if !local_pressure.is_finite() {
-                    return Err(KwaversError::InvalidInput("initial pressure is nonfinite".into()));
+                    return Err(KwaversError::InvalidInput(
+                        "initial pressure is nonfinite".into(),
+                    ));
                 }
                 pressure[[i, j, k]] = local_pressure;
                 max_pressure = max_pressure.max(local_pressure);
