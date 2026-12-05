@@ -301,7 +301,8 @@ impl PhotoacousticLinearSolver {
         // With zero dual, the input is a feasible primal baseline and its
         // objective is also its gap. Keep a matching image, gap and dual.
         let mut best = TvProximalStep {
-            image: x.clone(),
+            image: Array1::from_shape_vec([samples.len()], samples.to_vec())
+                .expect("invariant: TV sample count matches the copied image"),
             objective: baseline,
             weighted_variation: baseline,
             error_bound: baseline_error,

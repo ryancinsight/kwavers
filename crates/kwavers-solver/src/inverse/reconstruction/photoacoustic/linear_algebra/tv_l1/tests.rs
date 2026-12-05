@@ -379,3 +379,38 @@ fn identity_and_permuted_identity_share_the_tv_result() {
         );
     }
 }
+
+#[test]
+fn tv_proximal_reverse_stride_matches_contiguous_logical_order() {
+    let samples = [-0.0, 0.75, -0.25, 2.0, -1.0, 0.5];
+    let packed = Array1::from_shape_vec([6], samples.to_vec()).unwrap();
+    let mut backing = vec![999.0; 11];
+    for (i, value) in samples.into_iter().enumerate() {
+        backing[10 - 2 * i] = value;
+    }
+    let reversed = Array1::new(
+        leto::Layout::try_new([6], [-2], 10).unwrap(),
+        leto::VecStorage::new(backing),
+    )
+    .unwrap();
+    assert!(reversed.as_slice().is_none());
+    let (mut expected_dual, mut actual_dual) = (Vec::new(), Vec::new());
+    let expected =
+        PhotoacousticLinearSolver::tv_proximal(&packed, 0.4, [2, 3, 1], &mut expected_dual)
+            .unwrap();
+    let actual =
+        PhotoacousticLinearSolver::tv_proximal(&reversed, 0.4, [2, 3, 1], &mut actual_dual)
+            .unwrap();
+    assert_eq!(actual.objective.to_bits(), expected.objective.to_bits());
+    assert_eq!(actual.error_bound.to_bits(), expected.error_bound.to_bits());
+    assert_eq!(
+        actual.image.iter().map(|x| x.to_bits()).collect::<Vec<_>>(),
+        expected
+            .image
+            .iter()
+            .map(|x| x.to_bits())
+            .collect::<Vec<_>>(),
+    );
+    assert_eq!(actual_dual, expected_dual);
+    assert!(!expected_dual.is_empty());
+}
