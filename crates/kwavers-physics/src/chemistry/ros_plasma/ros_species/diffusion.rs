@@ -41,23 +41,25 @@ impl ROSConcentrations {
                         for k in 0..shape[2] {
                             let index = [i, j, k];
                             let center = field[index];
-                            let mut weight: f64 = 1.0;
+                            let mut outgoing: f64 = 0.0;
                             let mut incoming = 0.0;
                             for axis in 0..3 {
+                                let mut degree = 0.0;
                                 if index[axis] > 0 {
                                     let mut neighbor = index;
                                     neighbor[axis] -= 1;
-                                    weight -= alpha[axis];
+                                    degree += 1.0;
                                     incoming += alpha[axis] * field[neighbor];
                                 }
                                 if index[axis] + 1 < shape[axis] {
                                     let mut neighbor = index;
                                     neighbor[axis] += 1;
-                                    weight -= alpha[axis];
+                                    degree += 1.0;
                                     incoming += alpha[axis] * field[neighbor];
                                 }
+                                outgoing += degree * alpha[axis];
                             }
-                            next[index] = weight.mul_add(center, incoming);
+                            next[index] = (1.0 - outgoing).mul_add(center, incoming);
                         }
                     }
                 }
