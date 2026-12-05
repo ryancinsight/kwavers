@@ -137,6 +137,7 @@ def _run_pykwavers(
     dt: float,
     absorption: float,
     alpha_power: float,
+    pml_alpha: float | None = None,
 ):
     import pykwavers as kw
 
@@ -151,6 +152,10 @@ def _run_pykwavers(
     sim = kw.Simulation(grid, medium, source, sensor, solver=kw.SolverType.PSTD)
     sim.set_pml_size(20)
     sim.set_pml_inside(True)
+    if pml_alpha is not None:
+        # k-Wave's default pml_alpha is 2. A caller-supplied value is a
+        # kwavers-only change: the reference run does not see it.
+        sim.set_pml_alpha(pml_alpha)
     # Reference mode selects the Treeby & Cox 2010 k-space correction, which is
     # also the solver default. Setting it keeps the example on that correction
     # if the default later changes.
@@ -270,7 +275,7 @@ def ivp_homogeneous_medium() -> ExampleComparison:
     )
 
 
-def ivp_binary_sensor_mask() -> ExampleComparison:
+def ivp_binary_sensor_mask(*, pml_alpha: float | None = None) -> ExampleComparison:
     """``example_ivp_binary_sensor_mask``: the same discs sampled on a binary arc."""
     from kwave.data import Vector
     from kwave.kgrid import kWaveGrid
@@ -311,6 +316,7 @@ def ivp_binary_sensor_mask() -> ExampleComparison:
         dt=float(kgrid.dt),
         absorption=0.75,
         alpha_power=1.5,
+        pml_alpha=pml_alpha,
     )
     return _finish(
         "ivp_binary_sensor_mask",
