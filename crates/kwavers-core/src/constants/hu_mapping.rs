@@ -295,6 +295,26 @@ mod tests {
     }
 
     #[test]
+    fn lossless_cortical_slab_reference_transmission() {
+        let model = HuAcousticModel::default();
+        let water = model.properties_from_hu(0.0).expect("water");
+        let bone = model.properties_from_hu(1500.0).expect("bone");
+        let r = (bone.impedance() / water.impedance()).into_base();
+        let transit = Length::from_base(0.006) / bone.sound_speed;
+        near(transit.into_base(), 2.068_965_517_241_379e-6, 1e-15);
+        for (f, expected) in [
+            (220e3, 0.780_694_969_574_605_9),
+            (500e3, 0.856_141_686_786_373_9),
+            (1e6, 0.609_360_951_317_980_1),
+        ] {
+            let cycles: Dimensionless = Frequency::from_base(f) * transit;
+            let q = 2.0 * core::f64::consts::PI * cycles.into_base();
+            let slab = 1.0 / (1.0 + 0.25 * (r - r.recip()).powi(2) * q.sin().powi(2));
+            near(slab, expected, 1e-12);
+        }
+    }
+
+    #[test]
     fn effective_loss_and_exponent_are_typed_and_bounded() {
         let model = HuAcousticModel::default();
         let air = model.properties_from_hu(-1000.0).expect("air");
