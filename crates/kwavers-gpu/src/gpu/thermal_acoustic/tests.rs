@@ -272,3 +272,104 @@ fn rejects_nonfinite_specific_heats() {
         .is_err());
     }
 }
+
+/// The actual per-entry pipeline layout must fit the baseline WGPU profile.
+#[test]
+fn thermal_pass_layouts_fit_the_baseline_device_limits() {
+    use super::solver::PASS_BINDINGS;
+
+    let expected: [(&str, &[u32]); 4] = [
+        ("update_pressure", &[0, 1, 3, 5, 7, 9, 10, 11]),
+        ("update_velocity_xy", &[0, 2, 3, 4, 5, 9, 11]),
+        ("update_velocity_z", &[0, 6, 7, 9, 11]),
+        ("update_thermal", &[8, 9, 10, 11]),
+    ];
+    assert_eq!(PASS_BINDINGS, expected);
+    let limits = crate::gpu::device::minimal_compute_limits();
+    for (_, bindings) in PASS_BINDINGS {
+        let storage = bindings.iter().filter(|&&binding| binding != 11).count();
+        assert!(storage <= limits.max_storage_buffers_per_shader_stage.unwrap() as usize);
+        assert!(
+            bindings.len()
+                <= limits
+                    .max_buffers_and_acceleration_structures_per_shader_stage
+                    .unwrap() as usize
+        );
+    }
+}
+
+/// Physical-device qualification: no adapter skip is counted as success.
+/// A uniform field removes spatial derivative effects, isolating the heating
+/// and perfusion equations and checking that consecutive steps accumulate.
+#[test]
+#[ignore = "requires a GPU device"]
+fn thermal_upload_step_readback_accumulates_pennes_sources() {
+    use leto::Array3;
+
+    let base = GpuThermalAcousticConfig {
+        nx: 3,
+        ny: 2,
+        nz: 2,
+        dt: 1e-7,
+        c_ref: 1500.0,
+        rho_ref: 1000.0,
+        dc_dT: 0.0,
+        drho_dT: 0.0,
+        T_ref: 0.0,
+        T_arterial: 0.0,
+        alpha_thermal: 0.0,
+        alpha_ac: 0.5,
+        w_b: 0.0,
+        Q_met: 0.0,
+        c_p: 4000.0,
+        c_b: 4000.0,
+        ..Default::default()
+    };
+    for (config, pressure_pa) in [
+        (base, 1.0e6_f32),
+        (
+            GpuThermalAcousticConfig {
+                T_arterial: 10.0,
+                w_b: 5.0,
+                Q_met: 1.0e6,
+                ..base
+            },
+            0.0,
+        ),
+    ] {
+        let solver = GpuThermalAcousticSolver::new(config).expect("physical GPU required");
+        let provider = solver.provider();
+        let device = provider.context.device();
+        let queue = provider.context.queue();
+        let pressure = Array3::from_elem([3, 2, 2], pressure_pa);
+        let zero = Array3::zeros([3, 2, 2]);
+        solver
+            .buffers()
+            .upload_fields(queue, &pressure, &zero, &zero, &zero, &zero)
+            .unwrap();
+
+        let rho_cp = f64::from(config.rho_ref) * f64::from(config.c_p);
+        let acoustic = 2.0 * f64::from(config.alpha_ac) * f64::from(pressure_pa).powi(2)
+            / (f64::from(config.rho_ref) * f64::from(config.c_ref));
+        let mut expected = 0.0;
+        for _ in 0..3 {
+            expected += f64::from(config.dt)
+                * (f64::from(config.w_b) * f64::from(config.c_b)
+                    * (f64::from(config.T_arterial) - expected)
+                    + f64::from(config.Q_met)
+                    + acoustic)
+                / rho_cp;
+            solver.step().unwrap();
+            let (p, u, t) =
+                pollster::block_on(solver.buffers().download_fields(device, queue)).unwrap();
+            assert!(p.iter().all(|&value| value == pressure_pa));
+            assert!(u.iter().all(|&value| value == 0.0));
+            for &value in t.iter() {
+                assert!(
+                    (f64::from(value) - expected).abs() <= 2e-5 * expected.abs(),
+                    "thermal step: {value} K versus {expected} K"
+                );
+            }
+        }
+    }
+}

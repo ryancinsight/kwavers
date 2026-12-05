@@ -1,4 +1,4 @@
-//! Three-pass thermal-acoustic compute kernels (WGSL source).
+//! Thermal-acoustic compute kernels (WGSL source).
 //!
 //! ## Race-condition analysis (original single-pass design)
 //!
@@ -14,9 +14,9 @@
 //!    (for the Laplacian) while writing `T_curr[x, y, z]`; the neighboring thread
 //!    did the opposite → read-write race.
 //!
-//! ## Three-pass fix
+//! ## Ordered compute passes
 //!
-//! The kernel is split into three entry points, each dispatched as a **separate
+//! The kernel has four entry points, with velocity split by component to satisfy buffer limits. Each uses a **separate
 //! `ComputePass`** from `GpuThermalAcousticSolver::step()`.  wgpu inserts a
 //! full pipeline barrier between any two compute passes in the same encoder,
 //! making all writes from pass N visible to pass N+1.
@@ -24,8 +24,9 @@
 //! | Pass | Entry                  | Reads                         | Writes           |
 //! |------|------------------------|-------------------------------|------------------|
 //! | 1    | `update_pressure`      | p_prev, ux_prev…uz_prev, T_prev | p_curr, Q_ac   |
-//! | 2    | `update_velocity`      | p_curr (fully written), _prev   | ux_curr…uz_curr |
-//! | 3    | `update_thermal`       | T_prev (Laplacian), Q_ac        | T_curr          |
+//! | 2a   | `update_velocity_xy`   | p_curr (fully written), _prev   | ux_curr, uy_curr |
+//! | 2b   | `update_velocity_z`    | p_curr (fully written), _prev   | uz_curr          |
+//! | 3    | `update_thermal`       | T_prev (Laplacian), Q_ac        | T_curr           |
 //!
 //! ## Theorem (race-freedom, each pass)
 //!
@@ -68,7 +69,7 @@ struct Config {
     c_b: f32,
 }
 
-// Bindings — all three passes share the same bind group layout.
+// Global binding indices are stable; each entry point binds only its own subset.
 @group(0) @binding(0)  var<storage, read_write> p_curr:  array<f32>;
 @group(0) @binding(1)  var<storage, read>       p_prev:  array<f32>;
 @group(0) @binding(2)  var<storage, read_write> ux_curr: array<f32>;
@@ -135,7 +136,7 @@ fn update_pressure(@builtin(global_invocation_id) gid: vec3<u32>) {
 // Reads p_curr (committed by Pass 1 barrier) and _prev velocity buffers.
 // Writes ux_curr, uy_curr, uz_curr.  Each idx is written by exactly one thread.
 @compute @workgroup_size(8, 8, 4)
-fn update_velocity(@builtin(global_invocation_id) gid: vec3<u32>) {
+fn update_velocity_xy(@builtin(global_invocation_id) gid: vec3<u32>) {
     let x = gid.x; let y = gid.y; let z = gid.z;
     if x >= cfg.nx || y >= cfg.ny || z >= cfg.nz { return; }
     let idx = index_3d(x, y, z);
@@ -148,15 +149,32 @@ fn update_velocity(@builtin(global_invocation_id) gid: vec3<u32>) {
     // select(fallback, value, condition) avoids u32 underflow at boundaries.
     let xm1 = select(0u, x - 1u, x > 0u);
     let ym1 = select(0u, y - 1u, y > 0u);
-    let zm1 = select(0u, z - 1u, z > 0u);
 
     let dp_dx = select(0.0, (p - p_curr[index_3d(xm1, y, z)]) / cfg.dx, x > 0u);
     let dp_dy = select(0.0, (p - p_curr[index_3d(x, ym1, z)]) / cfg.dy, y > 0u);
-    let dp_dz = select(0.0, (p - p_curr[index_3d(x, y, zm1)]) / cfg.dz, z > 0u);
 
     let coeff = cfg.dt / rho;
     ux_curr[idx] = ux_prev[idx] - coeff * dp_dx;
     uy_curr[idx] = uy_prev[idx] - coeff * dp_dy;
+}
+
+@compute @workgroup_size(8, 8, 4)
+fn update_velocity_z(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let x = gid.x; let y = gid.y; let z = gid.z;
+    if x >= cfg.nx || y >= cfg.ny || z >= cfg.nz { return; }
+    let idx = index_3d(x, y, z);
+
+    let T   = T_prev[idx];
+    let rho = compute_density(T);
+    let p   = p_curr[idx];
+
+    // Backward difference pressure gradient.
+    // select(fallback, value, condition) avoids u32 underflow at boundaries.
+    let zm1 = select(0u, z - 1u, z > 0u);
+
+    let dp_dz = select(0.0, (p - p_curr[index_3d(x, y, zm1)]) / cfg.dz, z > 0u);
+
+    let coeff = cfg.dt / rho;
     uz_curr[idx] = uz_prev[idx] - coeff * dp_dz;
 }
 
