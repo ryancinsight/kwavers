@@ -49,6 +49,7 @@ impl<'a> DelaySumGPU<'a> {
 
         let rf_dims = rf_data.shape();
         let frames = rf_dims[0];
+        self.config.validate_transmit_frames(frames)?;
         let _channels = rf_dims[1];
         let samples = rf_dims[2];
         let (vol_x, vol_y, vol_z) = (
@@ -91,6 +92,23 @@ impl<'a> DelaySumGPU<'a> {
                 .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: Some("Element Positions Buffer"),
                     contents: bytemuck::cast_slice(&element_positions),
+                    usage: wgpu::BufferUsages::STORAGE,
+                });
+
+        // Per-frame plane-wave transmit steering directions (unit vectors,
+        // .xyz used, .w padding), expanded host-side with the config's
+        // validated broadcast/per-frame rule so the shader indexes by frame.
+        let steering_dirs: Vec<[f32; 4]> = (0..frames)
+            .map(|frame| {
+                let u = self.config.transmit_direction_for_frame(frame);
+                [u[0] as f32, u[1] as f32, u[2] as f32, 0.0]
+            })
+            .collect();
+        let steering_dirs_buffer =
+            self.device
+                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("Steering Directions Buffer"),
+                    contents: bytemuck::cast_slice(&steering_dirs),
                     usage: wgpu::BufferUsages::STORAGE,
                 });
 
@@ -182,6 +200,14 @@ impl<'a> DelaySumGPU<'a> {
                     binding: 4,
                     resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
                         buffer: &element_positions_buffer,
+                        offset: 0,
+                        size: None,
+                    }),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                        buffer: &steering_dirs_buffer,
                         offset: 0,
                         size: None,
                     }),
