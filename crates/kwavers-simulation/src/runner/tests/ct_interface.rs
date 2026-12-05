@@ -60,8 +60,8 @@ fn transmitted_peak(nx: usize, layer_hu: f64, layer_speed: f64) -> f64 {
         ..leto_request(&grid, &baseline)
     };
     let result = SimulationRunner::run(&req, Vec::new()).expect("FDTD pulse propagation");
-    let arrival = (INTERFACE_X - SOURCE_X) / WATER_SPEED
-        + (sensor_i as f64 * dx - INTERFACE_X) / layer_speed;
+    let arrival =
+        (INTERFACE_X - SOURCE_X) / WATER_SPEED + (sensor_i as f64 * dx - INTERFACE_X) / layer_speed;
     // +/- six incident Gaussian time widths. The first arrival is isolated
     // before either external boundary can return a reflected pulse.
     let half_window = 6.0 * SIGMA / WATER_SPEED;
@@ -74,7 +74,10 @@ fn transmitted_peak(nx: usize, layer_hu: f64, layer_speed: f64) -> f64 {
             peak = peak.max(sample.abs());
         }
     }
-    assert!(peak > 0.0, "transmitted pulse missing at predicted first arrival");
+    assert!(
+        peak > 0.0,
+        "transmitted pulse missing at predicted first arrival"
+    );
     peak
 }
 
@@ -90,8 +93,8 @@ fn ct_air_and_bone_first_arrival_match_pressure_transmission() {
         for hu in [-1000.0, 1500.0] {
             let properties = model.properties_from_hu(hu).expect("material");
             let z = properties.impedance().into_base();
-            let pressure_ratio = transmitted_peak(nx, hu, properties.sound_speed.into_base())
-                / incident;
+            let pressure_ratio =
+                transmitted_peak(nx, hu, properties.sound_speed.into_base()) / incident;
             let measured = pressure_ratio.powi(2) * z_water / z;
             let expected = 4.0 * z_water * z / (z_water + z).powi(2);
             let relative_error = (measured - expected).abs() / expected;
