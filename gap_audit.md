@@ -1310,7 +1310,7 @@ do not assert an unconfirmed physics error.
   -p kwavers-solver` passes, `rustup run nightly cargo clippy -p
   kwavers-solver --lib -- -D warnings` passes, and focused `rustup run nightly
   cargo nextest run -p kwavers-solver -E "test(source) or test(step) or
-  test(kspace) or test(fullkspace) or test(pstd)" --status-level fail
+  test(kspace) or test(kspace_second_order) or test(pstd)" --status-level fail
   --no-fail-fast` passes 231/231. Residual: broader PSTD direct-provider
   holdouts remain in source handlers, construction paths, derivatives,
   physics, and extension paths pending separate slices.
@@ -1332,7 +1332,7 @@ do not assert an unconfirmed physics error.
   nightly cargo check -p kwavers-solver` passes, `rustup run nightly cargo
   clippy -p kwavers-solver --lib -- -D warnings` passes, and focused `rustup
   run nightly cargo nextest run -p kwavers-solver -E "test(source) or
-  test(step) or test(kspace) or test(fullkspace) or test(anti_aliasing) or
+  test(step) or test(kspace) or test(kspace_second_order) or test(anti_aliasing) or
   test(filter) or test(pstd)" --status-level fail --no-fail-fast` passes
   234/234. Residual: broader PSTD direct-provider holdouts remain in
   construction, thermal/orchestrator, derivatives, physics, and extension paths

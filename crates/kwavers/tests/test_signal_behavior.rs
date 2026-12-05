@@ -349,7 +349,7 @@ fn test_cpml_absorption_effectiveness() -> kwavers_core::error::KwaversResult<()
     let config_none = PSTDConfig {
         dt,
         nt,
-        kspace_method: KSpaceMethod::StandardPSTD,
+        kspace_method: KSpaceMethod::KSpaceFirstOrder,
         boundary: BoundaryConfig::None,
         ..Default::default()
     };
@@ -398,7 +398,7 @@ fn test_cpml_absorption_effectiveness() -> kwavers_core::error::KwaversResult<()
     let config_cpml = PSTDConfig {
         dt,
         nt,
-        kspace_method: KSpaceMethod::StandardPSTD,
+        kspace_method: KSpaceMethod::KSpaceFirstOrder,
         boundary: BoundaryConfig::CPML(cpml_config),
         ..Default::default()
     };

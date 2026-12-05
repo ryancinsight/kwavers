@@ -1,4 +1,5 @@
 mod ivp_velocity;
+mod second_order_contract;
 
 use super::{pstd_source_gain, pstd_source_time_shift_samples, PSTDSolver};
 use crate::fdtd::SourceHandler;
@@ -134,6 +135,7 @@ impl PSTDSolver {
         source: GridSource,
     ) -> KwaversResult<Self> {
         config.validate_time_step()?;
+        second_order_contract::validate(&config, medium, &source)?;
         let grid = Arc::new(grid);
         let nz_c = grid.nz / 2 + 1; // half-spectrum length for r2c z-axis
         if config.compatibility_mode == CompatibilityMode::Reference {
@@ -246,7 +248,6 @@ impl PSTDSolver {
             source_handler,
             dynamic_sources: Vec::new(),
             source_injection_modes: Vec::new(),
-            velocity_source_grad_masks: Vec::new(),
             time_step_index: 0,
             fft: kwavers_math::fft::get_fft_for_grid(grid.nx, grid.ny, grid.nz),
             kappa,
@@ -307,7 +308,7 @@ impl PSTDSolver {
             pml_bypass_plane_scratch: leto::Array3::zeros((0, grid.ny, grid.nz)),
         };
 
-        if solver.config.kspace_method == KSpaceMethod::FullKSpace {
+        if solver.config.kspace_method == KSpaceMethod::KSpaceSecondOrder {
             let k_grid = PSTDKSGrid::from_spatial_grid(&grid)?;
             solver.kspace_operators = Some(PSTDKSOperators::new(k_grid));
         }

@@ -219,7 +219,7 @@ fn run_pstd(grid: &Grid, medium: &HomogeneousMedium, dt: f64, nt: usize) -> Kwav
         dt,
         nt,
         boundary: BoundaryConfig::None,
-        kspace_method: KSpaceMethod::StandardPSTD,
+        kspace_method: KSpaceMethod::KSpaceFirstOrder,
         ..PSTDConfig::default()
     };
     let source = gaussian_initial_source(grid, dt);

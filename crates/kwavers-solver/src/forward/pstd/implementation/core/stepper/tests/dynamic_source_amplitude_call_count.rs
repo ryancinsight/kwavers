@@ -1,5 +1,5 @@
 //! Issue #1243: `Source::amplitude` must be evaluated exactly once per
-//! source per step in StandardPSTD (the trait contract states it is
+//! source per step in KSpaceFirstOrder (the trait contract states it is
 //! "called once per time step"). Before the fix, both source passes
 //! sampled every dynamic source before dispatching on its type: the
 //! velocity pass discarded the value for pressure sources and the
@@ -62,7 +62,7 @@ fn counting_solver(
         nt: 4,
         boundary: BoundaryConfig::None,
         smooth_sources: false,
-        kspace_method: KSpaceMethod::StandardPSTD,
+        kspace_method: KSpaceMethod::KSpaceFirstOrder,
         ..Default::default()
     };
     let mut solver = PSTDSolver::new(config, grid, &medium, GridSource::new_empty()).unwrap();

@@ -23,7 +23,6 @@ mod checkpoint;
 mod construction;
 mod interface;
 mod source;
-mod stepping;
 pub mod thermal;
 #[cfg(test)]
 mod thermal_tests;
@@ -79,12 +78,6 @@ pub struct PSTDSolver {
     pub(crate) source_handler: SourceHandler,
     pub(crate) dynamic_sources: Vec<(Arc<dyn Source>, Array3<f64>)>,
     pub(crate) source_injection_modes: Vec<SourceInjectionMode>,
-    /// Spectral gradient masks for velocity sources, indexed parallel to `dynamic_sources`.
-    ///
-    /// Entry `i` is `Some(∂mask/∂α)` when `dynamic_sources[i]` is a `VelocityX/Y/Z` source
-    /// **and** `FullKSpace` operators were available at registration time; `None` otherwise.
-    /// Used in `step_forward_kspace` to inject the pressure-equivalent `−c²·amp·∂mask/∂α`.
-    pub(crate) velocity_source_grad_masks: Vec<Option<Array3<f64>>>,
     pub(crate) time_step_index: usize,
     pub(crate) fft: Arc<Fft3d>,
     /// k-space correction sinc(c_ref·|k|·dt) in r2c half-spectrum order.
@@ -258,9 +251,16 @@ impl PSTDSolver {
     pub fn pressure_field(&self) -> &leto::Array3<f64> {
         &self.fields.p
     }
-    /// Velocity fields.
+    /// Particle velocity fields, available only for the coupled first-order method.
+    ///
+    /// # Panics
+    /// Panics for KSpaceSecondOrder, which does not evolve particle velocity.
     #[must_use]
     pub fn velocity_fields(&self) -> (&leto::Array3<f64>, &leto::Array3<f64>, &leto::Array3<f64>) {
+        assert!(
+            self.config.kspace_method == crate::forward::pstd::config::KSpaceMethod::KSpaceFirstOrder,
+            "KSpaceSecondOrder does not evolve particle velocity"
+        );
         (&self.fields.ux, &self.fields.uy, &self.fields.uz)
     }
     /// Run orchestrated.

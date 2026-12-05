@@ -153,7 +153,7 @@ fn test_plane_wave_boundary_injection_pstd() -> KwaversResult<()> {
     let pstd_config = PSTDConfig {
         dt,
         nt,
-        kspace_method: KSpaceMethod::StandardPSTD,
+        kspace_method: KSpaceMethod::KSpaceFirstOrder,
         boundary: kwavers_solver::forward::pstd::config::BoundaryConfig::None,
         ..Default::default()
     };
