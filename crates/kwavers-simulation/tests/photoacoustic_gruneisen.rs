@@ -34,7 +34,9 @@ fn simulator_paths_agree_for_singleton_gamma_and_spectral_optics() {
         Array3::from_elem([8, 8, 4], 5.0),
     ];
     let single = simulator.compute_initial_pressure(&supplied[0]).unwrap();
-    let direct = simulator.compute_multi_wavelength_pressure(&supplied).unwrap();
+    let direct = simulator
+        .compute_multi_wavelength_pressure(&supplied)
+        .unwrap();
     assert_eq!(single.pressure, direct[0].pressure);
     assert_eq!(single.max_pressure, direct[0].max_pressure);
     assert_eq!(direct.len(), 2);
@@ -47,7 +49,9 @@ fn simulator_paths_agree_for_singleton_gamma_and_spectral_optics() {
 
     let full = simulator.simulate_multi_wavelength().unwrap();
     let fields = simulator.compute_multi_wavelength_fluence().unwrap();
-    let direct = simulator.compute_multi_wavelength_pressure(&fields).unwrap();
+    let direct = simulator
+        .compute_multi_wavelength_pressure(&fields)
+        .unwrap();
     assert_eq!(full.len(), 2);
     assert_ne!(fields[0][[4, 4, 2]], fields[1][[4, 4, 2]]);
     for (index, absorption) in [0.75, 1.0].into_iter().enumerate() {
