@@ -31,11 +31,15 @@ pub struct PhotoacousticResult {
     pub snr: f64,
 }
 
+/// Legacy scalar input adapter. New callers should use `TypedPhotoacousticParameters`.
 #[derive(Debug, Clone)]
 pub struct PhotoacousticParameters {
     pub wavelengths: Vec<f64>,
+    /// Legacy metadata; the spectral phantom owns the actual optical coefficients.
     pub absorption_coefficients: Vec<f64>,
+    /// Legacy metadata; not consumed by the spectral phantom.
     pub scattering_coefficients: Vec<f64>,
+    /// Legacy metadata; not consumed by the spectral phantom.
     pub anisotropy_factors: Vec<f64>,
     /// One medium coefficient or identical repeats; empty selects water at 20 °C.
     /// Values are not indexed by optical wavelength.
@@ -144,6 +148,25 @@ pub struct InitialPressure {
     pub pressure: Array3<f64>,
     pub max_pressure: f64,
     pub fluence: Array3<f64>,
+}
+
+/// Owning, dimensional initial-pressure result. The fluence buffer is moved
+/// into this result, so the spectral path does not retain a second copy.
+#[derive(Debug, Clone)]
+pub struct TypedInitialPressure {
+    pub pressure: Pressure<Array3<f64>>,
+    pub max_pressure: Pressure,
+    pub fluence: EnergyPerArea<Array3<f64>>,
+}
+
+impl From<TypedInitialPressure> for InitialPressure {
+    fn from(value: TypedInitialPressure) -> Self {
+        Self {
+            pressure: value.pressure.into_base(),
+            max_pressure: value.max_pressure.into_base(),
+            fluence: value.fluence.into_base(),
+        }
+    }
 }
 
 impl InitialPressure {
