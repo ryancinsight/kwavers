@@ -22,7 +22,9 @@ pub use beam_pattern::{
 pub use beam_patterns::BeamPatterns;
 pub use focus::{calculate_beam_width, find_focal_plane, find_focus};
 pub use metrics::{calculate_field_metrics, find_peak_pressure, FieldMetrics};
-pub use pressure::{calculate_intensity, calculate_mechanical_index, calculate_thermal_index};
+#[allow(deprecated)]
+pub use pressure::calculate_thermal_index;
+pub use pressure::{calculate_intensity, calculate_mechanical_index, legacy_thermal_ratio};
 
 /// Shared peak-pressure locator used by both `focus` and `metrics`.
 ///

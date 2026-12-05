@@ -16,7 +16,8 @@ pub use mechanical::{
     mechanical_index_frequency_sweep,
 };
 pub use thermal::{
-    cem43_cumulative, closed_loop_cem43_fixture, thermal_index_bone, thermal_index_cranial,
+    cem43_cumulative, closed_loop_cem43_fixture, thermal_index_bone, thermal_index_bone_combined,
+    thermal_index_bone_non_scanning, thermal_index_bone_scanning, thermal_index_cranial,
     thermal_index_soft_tissue,
 };
 
