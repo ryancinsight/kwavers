@@ -172,10 +172,11 @@ where
         total_loss.backward().map_err(|error| {
             KwaversError::InternalError(format!("elastic PINN backward: {error}"))
         })?;
+        optimizer.set_learning_rate(lr);
         optimizer.step(model)?;
 
         // ── LR scheduler ─────────────────────────────────────────────────────
-        scheduler.step(Some(total_val));
+        scheduler.step_with_horizon(Some(total_val), config.max_epochs);
 
         let epoch_time = epoch_start.elapsed().as_secs_f64();
         metrics.record_epoch(total_val, pde_val, bc_val, ic_val, data_val, lr, epoch_time);
@@ -371,3 +372,6 @@ mod tests {
         assert!(metrics.final_loss().unwrap().is_finite());
     }
 }
+
+#[cfg(test)]
+mod scheduler_tests;

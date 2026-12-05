@@ -12,7 +12,7 @@ pub enum ElasticPinnLrScheduler {
     Exponential { decay_rate: f64 },
     /// Step decay: multiply by factor every step_size epochs
     Step { factor: f64, step_size: usize },
-    /// Cosine annealing: cyclical learning rate decay
+    /// Cosine annealing: decay to the minimum rate over the training horizon
     CosineAnnealing { lr_min: f64 },
     /// Reduce on plateau: reduce LR when loss stops improving
     ReduceOnPlateau {
@@ -98,7 +98,7 @@ impl LRScheduler {
         self.current_lr
     }
 
-    /// Step the scheduler
+    /// Step the scheduler using the standalone cosine horizon of 1,000 epochs.
     ///
     /// Updates learning rate based on epoch and optionally loss value.
     ///
@@ -106,6 +106,14 @@ impl LRScheduler {
     ///
     /// * `loss` - Current loss value (for ReduceOnPlateau)
     pub fn step(&mut self, loss: Option<f64>) {
+        self.step_with_horizon(loss, 1_000);
+    }
+
+    /// Advance to the next epoch and update its learning rate.
+    ///
+    /// For cosine annealing, `max_epochs` is the total epoch count at which
+    /// the rate reaches its minimum. Later steps hold the minimum.
+    pub fn step_with_horizon(&mut self, loss: Option<f64>, max_epochs: usize) {
         self.epoch += 1;
 
         match &self.scheduler {
@@ -121,11 +129,15 @@ impl LRScheduler {
                 }
             }
             ElasticPinnLrScheduler::CosineAnnealing { lr_min } => {
-                let progress = self.epoch as f64 / 1000.0; // Assume max 1000 epochs
-                self.current_lr = lr_min
-                    + (self.initial_lr - lr_min)
-                        * 0.5
-                        * (1.0 + (std::f64::consts::PI * progress).cos());
+                self.current_lr = if self.epoch < max_epochs {
+                    let progress = self.epoch as f64 / max_epochs as f64;
+                    lr_min
+                        + (self.initial_lr - lr_min)
+                            * 0.5
+                            * (1.0 + (std::f64::consts::PI * progress).cos())
+                } else {
+                    *lr_min
+                };
             }
             ElasticPinnLrScheduler::ReduceOnPlateau {
                 factor,
