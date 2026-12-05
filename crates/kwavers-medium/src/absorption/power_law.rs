@@ -140,7 +140,7 @@ impl PowerLawAbsorption {
     }
 }
 
-pub use kwavers_core::constants::hu_mapping::reference_loss_from_decibels_per_centimetre;
+pub use kwavers_core::units::reference_loss_from_decibels_per_centimetre;
 
 #[inline]
 fn evaluate(
