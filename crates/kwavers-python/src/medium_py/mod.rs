@@ -253,9 +253,9 @@ mod tests {
             // Independent conversion: 20 log10(amplitude), with 100 cm/m.
             let conversion = 100.0 * 10.0_f64.ln() / 20.0;
             for (i, db) in [0.0, 0.75, 1.5, 3.0].into_iter().enumerate() {
-                let x = (i as f64).mul_add(grid.dx, grid.origin[0]);
+                let (x, y, z) = grid.indices_to_coordinates(i, 0, 0);
                 let actual = heterogeneous
-                    .alpha_coefficient(x, grid.origin[1], grid.origin[2], &grid)
+                    .alpha_coefficient(x, y, z, &grid)
                     .into_base();
                 assert!((actual - db * conversion).abs() < 1e-12);
             }
