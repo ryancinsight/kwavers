@@ -1,4 +1,10 @@
+use aequitas::systems::si::{
+    quantities::{Length, Pressure, SurfaceTension, ThermodynamicTemperature},
+    units::DegreeCelsius,
+};
+
 use super::StateDependentConstants;
+use crate::constants::cavitation::blake_rarefaction_amplitude;
 use crate::constants::numerical::MMHG_TO_PA;
 use crate::constants::thermodynamic::{
     KELVIN_OFFSET_C, WATER_ANTOINE_A, WATER_ANTOINE_B, WATER_ANTOINE_C,
@@ -65,22 +71,11 @@ impl StateDependentConstants {
         p_mmhg * MMHG_TO_PA
     }
 
-    /// Calculate cavitation threshold pressure.
+    /// Signed acoustic-pressure excursion (Pa) at the static Blake limit.
     ///
-    /// The threshold is the minimum negative pressure (tension) required to initiate cavitation.
-    /// P_threshold (tension) = P_v + sqrt(2·σ/(3·R_nuclei)) - P_ambient
-    ///
-    /// All parameters are temperature-dependent.
-    ///
-    /// # Arguments
-    /// * `temperature` - Temperature [°C]
-    /// * `nuclei_radius` - Bubble nuclei radius (m)
-    /// * `ambient_pressure` - Ambient pressure (Pa)
-    ///
-    /// # Returns
-    /// Cavitation threshold pressure amplitude (negative = tension) (Pa).
-    /// Returns `f64::NEG_INFINITY` for a non-positive nuclei radius
-    /// (no finite threshold).
+    /// Accepts temperature in °C, nucleus radius in m, and ambient absolute
+    /// pressure in Pa. Returns negative infinity when no finite threshold is
+    /// available. Use [Self::cavitation_threshold_typed] for typed inputs.
     #[must_use]
     pub fn cavitation_threshold(
         &self,
@@ -88,18 +83,30 @@ impl StateDependentConstants {
         nuclei_radius: f64,
         ambient_pressure: f64,
     ) -> f64 {
-        // Guard (core cavitation-thresholds convention, adapted to this
-        // function's negative-tension sign): a non-positive nucleus radius
-        // has no finite threshold, so return NEG_INFINITY (a tension no
-        // pressure can reach) instead of the closed form's artefacts —
-        // +INFINITY at R = 0 via the √(2σ/3R) term, or NaN for R < 0.
-        if nuclei_radius <= 0.0 {
-            return f64::NEG_INFINITY;
-        }
-        let p_v = self.vapor_pressure_water(temperature);
-        let sigma = self.surface_tension_water(temperature);
-        let p_blake = (2.0 * sigma / (3.0 * nuclei_radius)).sqrt();
+        self.cavitation_threshold_typed(
+            ThermodynamicTemperature::from_affine_unit::<DegreeCelsius>(temperature),
+            Length::from_base(nuclei_radius),
+            Pressure::from_base(ambient_pressure),
+        )
+        .into_base()
+    }
 
-        -(ambient_pressure - p_v - p_blake)
+    /// Signed acoustic-pressure excursion relative to ambient pressure, not
+    /// absolute liquid pressure. This equilibrium criterion does not model
+    /// dynamic inception under a finite-duration pulse.
+    #[must_use]
+    pub fn cavitation_threshold_typed(
+        &self,
+        temperature: ThermodynamicTemperature,
+        radius: Length,
+        ambient: Pressure,
+    ) -> Pressure {
+        let celsius = temperature.in_affine_unit::<DegreeCelsius>();
+        if !(0.0..=100.0).contains(&celsius) {
+            return Pressure::from_base(f64::NEG_INFINITY);
+        }
+        let vapor = Pressure::from_base(self.vapor_pressure_water(celsius));
+        let surface = SurfaceTension::from_base(self.surface_tension_water(celsius));
+        -blake_rarefaction_amplitude(surface, radius, ambient, vapor)
     }
 }

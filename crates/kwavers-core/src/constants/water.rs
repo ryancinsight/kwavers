@@ -7,6 +7,10 @@
 //! - Francois & Garrison (1982): Absorption model
 //! - Pinkerton (1949): Simplified absorption model
 
+mod if97;
+
+pub use if97::{if97_liquid_sound_speed, if97_saturation_pressure};
+
 use super::acoustic_parameters::DB_TO_NP;
 
 /// Water properties and attenuation models

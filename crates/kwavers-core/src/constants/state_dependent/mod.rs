@@ -5,22 +5,22 @@
 //!
 //! ## Literature References
 //!
-//! - **Speed of Sound**: Del Grosso (1972) "A new equation for the speed of sound in natural waters"
+//! - **Speed of Sound**: IAPWS IF97 Region 1, Gibbs energy derivatives for liquid water
 //! - **Viscosity**: Vogel-Fulcher-Tammann (VFT) equation, NIST data fit
 //! - **Surface Tension**: IAPWS correlation (International Association for Properties of Water and Steam)
 //! - **Nonlinear Parameter**: Duck (1990) "Physical Properties of Tissue", Law et al. (1985)
-//! - **Pressure Effects**: Holton (1951), Wilson (1959)
+//! - **Viscosity pressure dependence**: Barus equation
 //!
 //! ## Physical Models
 //!
 //! 1. **Temperature Dependence** (Primary)
-//!    - Speed of sound: dc/dT ≈ 3.0 m/s/K (Del Grosso)
+//!    - Speed of sound: Gibbs energy derivatives (IAPWS IF97)
 //!    - Viscosity: η(T) = A·exp(B/(T-C)) (VFT equation with NIST-fit constants)
 //!    - Surface tension: σ(T) = B·τ^μ·(1 + b·τ) (IAPWS correlation)
 //!    - B/A: Linear temperature dependence
 //!
 //! 2. **Pressure Dependence** (Secondary)
-//!    - Speed of sound: c(p) = c₀(1 + βp) for compressibility
+//!    - Speed of sound: compressibility from the IAPWS IF97 Gibbs equation
 //!    - Viscosity: Barus equation η(p) = η₀·exp(αp)
 //!
 //! 3. **Frequency Dependence**
