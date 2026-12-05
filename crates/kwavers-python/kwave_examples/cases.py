@@ -478,9 +478,11 @@ RUNNERS: dict[str, Callable[[], ExampleComparison]] = {
 
 
 def _register_later_runners() -> None:
+    from kwave_examples.cases_sensors import SENSOR_RUNNERS
     from kwave_examples.cases_tvsp import TVSP_RUNNERS
 
     RUNNERS.update(TVSP_RUNNERS)
+    RUNNERS.update(SENSOR_RUNNERS)
 
 
 _register_later_runners()
