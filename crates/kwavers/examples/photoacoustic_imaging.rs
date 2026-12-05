@@ -131,7 +131,7 @@ fn main() -> KwaversResult<()> {
         std::io::stdout().lock(),
         "\n🌊 Running Photoacoustic Wave Propagation..."
     );
-    let result = simulator.simulate(&initial_pressure.into())?;
+    let result = simulator.simulate_typed(&initial_pressure)?;
     let _ = writeln!(
         std::io::stdout().lock(),
         "   Simulation completed successfully"
@@ -223,7 +223,7 @@ fn create_photoacoustic_parameters() -> KwaversResult<TypedPhotoacousticParamete
         pulse_duration: Time::from_unit::<Prefixed<Nano, Second>>(5.0),
         laser_fluence: EnergyFluence::new(EnergyPerArea::from_unit::<PulseFluenceUnit>(2.0))
             .map_err(|error| KwaversError::InvalidInput(error.to_string()))?,
-        speed_of_sound: Velocity::from_base(1580.0),
+        speed_of_sound: Velocity::from_base(1500.0),
         center_frequency: Frequency::from_base(5e6),
         dt: Time::from_base(1e-9),
         sensors: None,
