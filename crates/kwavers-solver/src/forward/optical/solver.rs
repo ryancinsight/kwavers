@@ -1,25 +1,29 @@
 //! Optical diffusion solver implementation.
 
 use crate::forward::nonlinear::kzk::spectral_helpers::wavenumber_vec;
+use crate::krylov::{convergence_failure, policy, solve_cg, SliceOperator, SlicePreconditioner};
 use kwavers_grid::Grid;
-use leto::Array3;
+use leto::{Array1, Array3, ArrayView3};
 
+use std::cell::RefCell;
 use std::sync::Arc;
 
-use kwavers_core::error::{KwaversError, KwaversResult};
-use kwavers_math::fft::{get_fft_for_grid, Complex64, Fft3d, Fft3dInOutExt};
+use kwavers_core::error::{KwaversError, KwaversResult, NumericalError};
+use kwavers_math::fft::{get_fft_for_grid, Complex64, Fft3d};
 use kwavers_medium::Medium;
-use leto::ArrayView3;
 
-/// FFT-based optical diffusion solver for absorbed-energy generation.
+const RELATIVE_RESIDUAL_TOLERANCE: f64 = 1e-10;
+const MAX_REFINEMENT_ITERATIONS: usize = 256;
+
+/// Periodic FFT-based optical diffusion solver for absorbed-energy generation.
 #[derive(Debug)]
 pub struct OpticalDiffusionSolver {
     /// Absorption coefficient `μ_a` [m⁻¹].
     mu_a: Array3<f64>,
     /// Reduced scattering coefficient `μ_s'` [m⁻¹].
     mu_s_prime: Array3<f64>,
-    /// Effective attenuation `μ_eff = √(3μ_a(μ_a+μ_s'))`.
-    mu_eff: Array3<f64>,
+    /// Squared effective attenuation `μ_eff² = 3μ_a(μ_a+μ_s')`.
+    mu_eff_squared: Array3<f64>,
     /// Fluence `Φ(r)` [W/m²].
     fluence: Array3<f64>,
     /// Absorbed energy density `H = μ_a Φ` [W/m³].
@@ -28,15 +32,14 @@ pub struct OpticalDiffusionSolver {
     fft: Arc<Fft3d>,
     k_squared: Array3<f64>,
     spectral_field: Array3<Complex64>,
-    spectral_scratch: Array3<Complex64>,
-    laplacian: Array3<f64>,
 }
 
 impl OpticalDiffusionSolver {
     /// Build the optical solver from explicit material fields.
     ///
     /// # Errors
-    /// Returns [`Err`] when the input shapes do not match the grid.
+    /// Returns [`Err`] when the input shapes do not match the grid or the
+    /// coefficient fields are negative, non-finite, or overflow `μ_eff²`.
     pub fn new(grid: Grid, mu_a: Array3<f64>, mu_s_prime: Array3<f64>) -> KwaversResult<Self> {
         if mu_a.shape() != [grid.nx, grid.ny, grid.nz]
             || mu_s_prime.shape() != [grid.nx, grid.ny, grid.nz]
@@ -46,11 +49,19 @@ impl OpticalDiffusionSolver {
             ));
         }
 
-        let mut mu_eff = Array3::zeros((grid.nx, grid.ny, grid.nz));
-        for ((mu_eff_value, &mu_a_value), &mu_s_prime_value) in
-            mu_eff.iter_mut().zip(mu_a.iter()).zip(mu_s_prime.iter())
+        let mut mu_eff_squared = Array3::zeros((grid.nx, grid.ny, grid.nz));
+        for ((reaction, &absorption), &scattering) in mu_eff_squared
+            .iter_mut()
+            .zip(mu_a.iter())
+            .zip(mu_s_prime.iter())
         {
-            *mu_eff_value = (3.0 * mu_a_value * (mu_a_value + mu_s_prime_value)).sqrt();
+            *reaction = 3.0 * absorption * (absorption + scattering);
+            if !(absorption >= 0.0 && scattering >= 0.0 && reaction.is_finite()) {
+                return Err(KwaversError::InvalidInput(
+                    "optical coefficients must be finite, nonnegative, and yield finite squared attenuation"
+                        .to_owned(),
+                ));
+            }
         }
 
         let kx = wavenumber_vec(grid.nx, grid.dx);
@@ -69,14 +80,12 @@ impl OpticalDiffusionSolver {
         Ok(Self {
             mu_a,
             mu_s_prime,
-            mu_eff,
+            mu_eff_squared,
             fluence: Array3::zeros((grid.nx, grid.ny, grid.nz)),
             absorbed_energy: Array3::zeros((grid.nx, grid.ny, grid.nz)),
             fft: get_fft_for_grid(grid.nx, grid.ny, grid.nz),
             k_squared,
             spectral_field: Array3::zeros((grid.nx, grid.ny, grid.nz)),
-            spectral_scratch: Array3::zeros((grid.nx, grid.ny, grid.nz)),
-            laplacian: Array3::zeros((grid.nx, grid.ny, grid.nz)),
             grid,
         })
     }
@@ -111,72 +120,129 @@ impl OpticalDiffusionSolver {
         Self::new(grid, mu_a, mu_s_prime)
     }
 
-    fn mu_eff_mean_squared(&self) -> f64 {
-        let sum: f64 = self.mu_eff.iter().map(|value| value * value).sum();
-        sum / self.mu_eff.len() as f64
-    }
-
-    fn compute_laplacian(&mut self, field: &Array3<f64>) {
-        self.fft.forward_into(field, &mut self.spectral_field);
-        for (value, &k_sq) in self.spectral_field.iter_mut().zip(self.k_squared.iter()) {
-            *value *= -k_sq;
-        }
-        self.fft.inverse_into(
-            &self.spectral_field,
-            &mut self.laplacian,
-            &mut self.spectral_scratch,
-        );
-    }
-
-    /// Solve the steady-state diffusion equation for a given optical source.
+    /// Solve `(-∇² + μ_eff²) Φ = source` with periodic boundaries.
+    ///
+    /// The source is the right-hand side of the normalized equation. For the
+    /// constant-`D` equation `-D∇²Φ + μ_aΦ = S`, pass `S/D`.
+    /// A fully nonabsorbing periodic domain requires a zero-mean source,
+    /// in which case the solution is chosen to have zero mean.
     ///
     /// # Errors
-    /// Returns [`Err`] when the source shape does not match the solver grid.
+    /// Returns [`Err`] for an invalid source, an incompatible periodic zero
+    /// mode, or a heterogeneous solve that fails to converge.
     pub fn solve(&mut self, source: &Array3<f64>) -> KwaversResult<&Array3<f64>> {
+        self.solve_with_budget(source, MAX_REFINEMENT_ITERATIONS)
+    }
+
+    fn solve_with_budget(
+        &mut self,
+        source: &Array3<f64>,
+        max_iterations: usize,
+    ) -> KwaversResult<&Array3<f64>> {
         if source.shape() != [self.grid.nx, self.grid.ny, self.grid.nz] {
             return Err(KwaversError::DimensionMismatch(
-                "optical source shape must match the solver grid".to_owned(),
+                "optical source shape must match the simulation grid".to_owned(),
+            ));
+        }
+        if source.iter().any(|value| !value.is_finite()) {
+            return Err(KwaversError::InvalidInput(
+                "optical source must be finite".to_owned(),
             ));
         }
 
-        let mu_eff_mean_sq = self.mu_eff_mean_squared().max(1.0e-12);
+        let first = self.mu_eff_squared[[0, 0, 0]];
+        let uniform = self.mu_eff_squared.iter().all(|&value| value == first);
+        let reference = if uniform {
+            if first == 0.0 {
+                check_periodic_zero_mode(source)?;
+            }
+            first
+        } else {
+            let count = self.mu_eff_squared.len() as f64;
+            self.mu_eff_squared.iter().map(|&value| value / count).sum()
+        };
 
-        self.fft.forward_into(source, &mut self.spectral_field);
-        for (value, &k_sq) in self.spectral_field.iter_mut().zip(self.k_squared.iter()) {
-            *value /= k_sq + mu_eff_mean_sq;
-        }
-        self.fft.inverse_into(
-            &self.spectral_field,
-            &mut self.fluence,
-            &mut self.spectral_scratch,
+        let invert_reference = |mode: &mut Complex64, k_squared| {
+            let eigenvalue = k_squared + reference;
+            if eigenvalue > 0.0 {
+                *mode /= eigenvalue;
+            } else {
+                *mode = Complex64::default();
+            }
+        };
+        apply_spectral_filter(
+            &self.fft,
+            &self.k_squared,
+            &mut self.spectral_field,
+            source.iter().copied(),
+            invert_reference,
         );
 
-        let relaxation = 0.6_f64;
-        let mut residual = Array3::zeros((self.grid.nx, self.grid.ny, self.grid.nz));
-        for _ in 0..6 {
-            let current = self.fluence.clone();
-            self.compute_laplacian(&current);
-            for ((((residual_value, &source_value), &laplacian_value), &mu_eff_value), fluence) in
-                residual
+        if uniform {
+            // The spectral inverse is already the solution in a uniform medium.
+            store_fluence(
+                &mut self.fluence,
+                &mut self.absorbed_energy,
+                &self.mu_a,
+                || self.spectral_field.iter().map(|mode| mode.re),
+            )?;
+        } else {
+            let rhs: Array1<f64> = source.iter().copied().collect();
+            let mut solution: Array1<f64> =
+                self.spectral_field.iter().map(|mode| mode.re).collect();
+            let spectrum = RefCell::new(&mut self.spectral_field);
+            let fft = &self.fft;
+            let k_squared = &self.k_squared;
+            let mu_eff_squared = &self.mu_eff_squared;
+            let operator = SliceOperator::new(rhs.len(), |input, output| {
+                let mut buffer = spectrum.borrow_mut();
+                apply_spectral_filter(
+                    fft,
+                    k_squared,
+                    &mut buffer,
+                    input.iter().copied(),
+                    |mode, k_sq| {
+                        *mode *= k_sq;
+                    },
+                );
+                for (((value, laplacian), &reaction), &phi) in output
                     .iter_mut()
-                    .zip(source.iter())
-                    .zip(self.laplacian.iter())
-                    .zip(self.mu_eff.iter())
-                    .zip(self.fluence.iter_mut())
-            {
-                let operator_phi = laplacian_value - mu_eff_value * mu_eff_value * *fluence;
-                *residual_value = source_value - operator_phi;
-                *fluence += relaxation * *residual_value / mu_eff_mean_sq;
+                    .zip(buffer.iter())
+                    .zip(mu_eff_squared.iter())
+                    .zip(input)
+                {
+                    *value = reaction.mul_add(phi, laplacian.re);
+                }
+            });
+            let preconditioner = SlicePreconditioner::new(|input: &[f64], output: &mut [f64]| {
+                let mut buffer = spectrum.borrow_mut();
+                apply_spectral_filter(
+                    fft,
+                    k_squared,
+                    &mut buffer,
+                    input.iter().copied(),
+                    invert_reference,
+                );
+                for (value, mode) in output.iter_mut().zip(buffer.iter()) {
+                    *value = mode.re;
+                }
+            });
+            let report = solve_cg(
+                &operator,
+                &preconditioner,
+                &rhs,
+                &mut solution,
+                policy(0.0, RELATIVE_RESIDUAL_TOLERANCE, max_iterations)?,
+            )?;
+            if !report.converged() {
+                return Err(convergence_failure("optical diffusion", &report));
             }
-        }
-
-        for ((absorbed, &mu_a_value), &fluence_value) in self
-            .absorbed_energy
-            .iter_mut()
-            .zip(self.mu_a.iter())
-            .zip(self.fluence.iter())
-        {
-            *absorbed = mu_a_value * fluence_value;
+            store_fluence(
+                &mut self.fluence,
+                &mut self.absorbed_energy,
+                &self.mu_a,
+                || solution.iter().copied(),
+            )?;
         }
 
         Ok(&self.fluence)
@@ -197,3 +263,67 @@ impl OpticalDiffusionSolver {
         self.mu_s_prime.view()
     }
 }
+
+fn check_periodic_zero_mode(source: &Array3<f64>) -> KwaversResult<()> {
+    let scale = source.iter().map(|value| value.abs()).fold(0.0, f64::max);
+    if scale == 0.0 {
+        return Ok(());
+    }
+
+    let (signed, magnitude) = source
+        .iter()
+        .map(|&value| value / scale)
+        .fold((0.0, 0.0), |(signed, magnitude), value| {
+            (signed + value, magnitude + value.abs())
+        });
+    if signed.abs() > 64.0 * f64::EPSILON * magnitude {
+        return Err(KwaversError::InvalidInput(
+            "nonabsorbing periodic optical diffusion requires a zero-mean source".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+fn apply_spectral_filter(
+    fft: &Fft3d,
+    k_squared: &Array3<f64>,
+    field: &mut Array3<Complex64>,
+    values: impl Iterator<Item = f64>,
+    filter: impl Fn(&mut Complex64, f64),
+) {
+    for (mode, value) in field.iter_mut().zip(values) {
+        *mode = Complex64::new(value, 0.0);
+    }
+    fft.forward_complex_inplace(field);
+    for (mode, &k_squared) in field.iter_mut().zip(k_squared.iter()) {
+        filter(mode, k_squared);
+    }
+    fft.inverse_complex_inplace(field);
+}
+
+fn store_fluence<I: Iterator<Item = f64>>(
+    fluence: &mut Array3<f64>,
+    absorbed_energy: &mut Array3<f64>,
+    mu_a: &Array3<f64>,
+    values: impl Fn() -> I,
+) -> KwaversResult<()> {
+    if values()
+        .zip(mu_a.iter())
+        .any(|(phi, &absorption)| !phi.is_finite() || !(absorption * phi).is_finite())
+    {
+        return Err(KwaversError::Numerical(NumericalError::Overflow));
+    }
+    for (((target, absorbed), &absorption), phi) in fluence
+        .iter_mut()
+        .zip(absorbed_energy.iter_mut())
+        .zip(mu_a.iter())
+        .zip(values())
+    {
+        *target = phi;
+        *absorbed = absorption * phi;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;
