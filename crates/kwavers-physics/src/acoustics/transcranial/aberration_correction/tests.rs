@@ -263,3 +263,22 @@ fn test_time_reversal_focal_gain_positive_for_aberrated_field() {
         correction.focal_gain_db
     );
 }
+
+#[test]
+fn exterior_coupling_does_not_extend_boundary_bone() {
+    let grid = Grid::new(10, 10, 10, 1e-3, 1e-3, 1e-3).expect("valid grid");
+    let ct = Array3::from_elem([10, 10, 10], 1500.0);
+    let corrector = TranscranialAberrationCorrection::new(&grid).expect("corrector");
+    let target = [0.005, 0.005, 0.005];
+    // Twenty millimetres of ray; only five are within the CT volume.
+    let phases = corrector
+        .calculate_aberration_phases(&ct, &[[0.005, 0.005, 0.025]], &target)
+        .expect("finite ray");
+    let expected = TWO_PI * corrector.frequency
+        * (1.0 / 2900.0 - 1.0 / corrector.reference_speed)
+        * 0.005;
+    assert!((phases[0] - expected).abs() < 1e-10);
+    assert!(corrector
+        .calculate_aberration_phases(&ct, &[[0.005, 0.005, 0.025]], &[0.02, 0.0, 0.0])
+        .is_err());
+}
