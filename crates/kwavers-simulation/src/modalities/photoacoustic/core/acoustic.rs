@@ -1,7 +1,7 @@
 //! Acoustic propagation and reconstruction methods for PhotoacousticSimulator.
 
 use aequitas::systems::si::{
-    quantities::{EnergyPerArea, Length},
+    quantities::{Dimensionless, EnergyPerArea, Length, Pressure},
     units::Nanometer,
 };
 use kwavers_core::error::KwaversResult;
@@ -15,7 +15,7 @@ use leto::Array2;
 use leto::Array3;
 use moirai_parallel::{map_collect_with, Adaptive};
 
-use super::super::acoustics;
+use super::super::acoustics::propagation::propagate_acoustic_wave_typed;
 use super::super::acoustics::pressure::{compute_owned_pressure, compute_pressure_with_gamma};
 use super::super::optics;
 use super::super::reconstruction;
@@ -148,14 +148,32 @@ impl PhotoacousticSimulator {
         &mut self,
         initial_pressure: &InitialPressure,
     ) -> KwaversResult<PhotoacousticResult> {
+        self.simulate_pressure_field(initial_pressure.pressure_quantity())
+    }
+
+    /// Propagate an owning typed initial-pressure result without cloning fluence.
+    ///
+    /// # Errors
+    /// Propagates acoustic and reconstruction errors.
+    pub fn simulate_typed(
+        &mut self,
+        initial_pressure: &TypedInitialPressure,
+    ) -> KwaversResult<PhotoacousticResult> {
+        self.simulate_pressure_field(Pressure::from_base(initial_pressure.pressure.as_base()))
+    }
+
+    fn simulate_pressure_field(
+        &self,
+        initial_pressure: Pressure<&Array3<f64>>,
+    ) -> KwaversResult<PhotoacousticResult> {
         let num_time_steps = 400;
         let snapshot_interval = 10;
 
-        let (pressure_fields, time_points) = acoustics::propagate_acoustic_wave(
+        let (pressure_fields, time_points) = propagate_acoustic_wave_typed(
             &self.grid,
             initial_pressure,
-            self.parameters.speed_of_sound.into_base(),
-            self.fdtd_solver.config.cfl_factor,
+            self.parameters.speed_of_sound,
+            Dimensionless::from_base(self.fdtd_solver.config.cfl_factor),
             num_time_steps,
             snapshot_interval,
         )?;
