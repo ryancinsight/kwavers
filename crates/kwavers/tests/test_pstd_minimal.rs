@@ -48,7 +48,7 @@ fn test_pstd_sine_wave_polarity() -> KwaversResult<()> {
     let pstd_config = PSTDConfig {
         dt,
         nt,
-        kspace_method: KSpaceMethod::StandardPSTD,
+        kspace_method: KSpaceMethod::KSpaceFirstOrder,
         boundary: kwavers_solver::forward::pstd::config::BoundaryConfig::None,
         ..Default::default()
     };
@@ -164,7 +164,7 @@ fn test_pstd_pressure_equation_of_state() -> KwaversResult<()> {
     let pstd_config = PSTDConfig {
         dt,
         nt,
-        kspace_method: KSpaceMethod::StandardPSTD,
+        kspace_method: KSpaceMethod::KSpaceFirstOrder,
         boundary: kwavers_solver::forward::pstd::config::BoundaryConfig::None,
         ..Default::default()
     };
@@ -246,7 +246,7 @@ fn test_pstd_fft_normalization() -> KwaversResult<()> {
     let pstd_config = PSTDConfig {
         dt,
         nt,
-        kspace_method: KSpaceMethod::StandardPSTD,
+        kspace_method: KSpaceMethod::KSpaceFirstOrder,
         boundary: kwavers_solver::forward::pstd::config::BoundaryConfig::None,
         ..Default::default()
     };
@@ -350,7 +350,7 @@ fn test_pstd_source_amplitude_scaling() -> KwaversResult<()> {
         let pstd_config = PSTDConfig {
             dt,
             nt,
-            kspace_method: KSpaceMethod::StandardPSTD,
+            kspace_method: KSpaceMethod::KSpaceFirstOrder,
             boundary: kwavers_solver::forward::pstd::config::BoundaryConfig::None,
             ..Default::default()
         };
@@ -434,7 +434,7 @@ fn test_pstd_time_reversal_symmetry() -> KwaversResult<()> {
     let pstd_config = PSTDConfig {
         dt,
         nt,
-        kspace_method: KSpaceMethod::StandardPSTD,
+        kspace_method: KSpaceMethod::KSpaceFirstOrder,
         boundary: kwavers_solver::forward::pstd::config::BoundaryConfig::None,
         ..Default::default()
     };
@@ -523,7 +523,7 @@ fn test_pstd_source_timing_phase_alignment() -> KwaversResult<()> {
     let pstd_config = PSTDConfig {
         dt,
         nt,
-        kspace_method: KSpaceMethod::StandardPSTD,
+        kspace_method: KSpaceMethod::KSpaceFirstOrder,
         boundary: kwavers_solver::forward::pstd::config::BoundaryConfig::None,
         ..Default::default()
     };
