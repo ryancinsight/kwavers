@@ -1,3 +1,13 @@
+//! Issue #1243: `Source::amplitude` must be evaluated exactly once per
+//! source per step in StandardPSTD (the trait contract states it is
+//! "called once per time step"). Before the fix, both source passes
+//! sampled every dynamic source before dispatching on its type: the
+//! velocity pass discarded the value for pressure sources and the
+//! pressure pass discarded it for velocity sources, so a stateful
+//! (e.g. counting) source saw 2 calls per step — and for pressure
+//! sources the two calls were at different times (unshifted in the
+//! velocity pass, time-shifted in the pressure pass).
+
 use super::*;
 use kwavers_signal::{NullSignal, Signal};
 use kwavers_source::{Source, SourceField};
