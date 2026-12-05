@@ -1,7 +1,6 @@
 use kwavers_grid::Grid;
 use leto::Array3;
 use moirai_parallel::{enumerate_mut_with, Adaptive};
-use std::f64::consts::PI;
 
 use super::SpectralCorrectionMethod;
 use kwavers_core::constants::numerical::TWO_PI;
@@ -12,6 +11,7 @@ use kwavers_core::constants::numerical::TWO_PI;
 /// to spectral derivatives.  Each element is independent of its neighbours, so
 /// every function routes dense standard-layout arrays through Moirai's adaptive
 /// traversal policy over the grid volume.
+#[allow(deprecated)] // the dispatch must keep serving the deprecated alias variants
 pub fn compute_spectral_correction_dispatch(
     grid: &Grid,
     method: SpectralCorrectionMethod,
@@ -72,71 +72,37 @@ fn fill_spectral_correction(
     }
 }
 
-/// Exact dispersion correction: compensates the phase-velocity error of the
-/// modified-wavenumber k_mod relative to the physical wavenumber k_phys.
+/// Clamp a kappa array into `(0, 1]`: the exact sinc correction satisfies
+/// `0 < κ ≤ 1` throughout the stable CFL envelope, and the deprecated alias
+/// variants guarantee that range structurally, independent of the caller's
+/// `max_correction` safety clamp.
+fn clamp_kappa_to_unit_interval(kappa: Array3<f64>) -> Array3<f64> {
+    kappa.mapv(|v| v.clamp(f64::MIN_POSITIVE, 1.0))
+}
+
+/// Exact dispersion correction — **deprecated alias** of the Treeby & Cox
+/// (2010) sinc correction (issue #1257).
 ///
-/// ## Algorithm
-///
-/// For each spectral bin (i,j,k):
-///
-/// ```text
-/// k_phys = √(kx² + ky² + kz²)
-/// k_mod  = √(kx_mod² + ky_mod² + kz_mod²)   (modified wavenumber after FD stencil)
-///
-/// kx_mod = 2 sin(kx·dx/2) / dx
-/// ω_phys = c_ref · k_phys
-/// ω_num  = 2 asin(c_ref · dt · k_mod / 2) / dt
-///
-/// κ = ω_phys / ω_num    (clipped to [1/max, max])
-/// ```
-///
-/// ## Theorem (race-freedom)
-///
-/// Each element `kappa[[i,j,k]]` depends only on `(i,j,k)` via
-/// `compute_wavenumber_component` (pure function of the grid constants).
-/// No two Moirai tasks share a write target, so dense traversal is race-free.
+/// The historical implementation formed `κ = ω_phys/ω_num` from the
+/// *finite-difference* modified wavenumber `k_mod = 2·sin(k·dx/2)/dx`. That
+/// compensates a stencil error spectral derivatives do not have: at 4 points
+/// per wavelength it over-corrects by ~10 %, and near Nyquist at CFL 0.5 the
+/// resulting `κ·x > 1` is unstable. The exact correction for the leapfrog
+/// k-space scheme is `κ = sinc(c_ref·dt·|k|/2)` (Treeby & Cox 2010, Eq. 18),
+/// which this now computes, clamped to `(0, 1]`.
 fn compute_exact_dispersion_correction(
     grid: &Grid,
     dt: f64,
     c_ref: f64,
     max_correction: f64,
 ) -> Array3<f64> {
-    let mut kappa = grid.array_fill(1.0);
-    let (nx, ny, nz) = (grid.nx, grid.ny, grid.nz);
-    let (dx, dy, dz) = (grid.dx, grid.dy, grid.dz);
-
-    fill_spectral_correction(&mut kappa, |i, j, k| {
-        let kx = compute_wavenumber_component(i, nx, dx);
-        let ky = compute_wavenumber_component(j, ny, dy);
-        let kz = compute_wavenumber_component(k, nz, dz);
-
-        let k_phys = kz.mul_add(kz, kx.mul_add(kx, ky * ky)).sqrt();
-        if k_phys <= 0.0 {
-            return 1.0;
-        }
-
-        let kx_mod = 2.0 * (kx * dx / 2.0).sin() / dx;
-        let ky_mod = 2.0 * (ky * dy / 2.0).sin() / dy;
-        let kz_mod = 2.0 * (kz * dz / 2.0).sin() / dz;
-        let k_mod = (kx_mod * kx_mod + ky_mod * ky_mod + kz_mod * kz_mod).sqrt();
-
-        if k_mod <= 0.0 {
-            return 1.0;
-        }
-
-        let omega_phys = c_ref * k_phys;
-        let arg = c_ref * dt * k_mod / 2.0;
-
-        if arg < 1.0 {
-            let omega_num = 2.0 * arg.asin() / dt;
-            let correction = omega_phys / omega_num;
-            correction.min(max_correction).max(1.0 / max_correction)
-        } else {
-            1.0 / max_correction
-        }
-    });
-
-    kappa
+    clamp_kappa_to_unit_interval(compute_treeby2010_correction(
+        grid,
+        dt,
+        c_ref,
+        0.0,
+        max_correction,
+    ))
 }
 
 /// Treeby & Cox 2010 k-space correction κ = sinc(c_ref·dt·|k|/2).
@@ -194,18 +160,14 @@ fn compute_treeby2010_correction(
     kappa
 }
 
-/// Liu (1995) PSTD k-space correction.
+/// Liu (1995) PSTD k-space correction — **deprecated alias** of the Treeby &
+/// Cox (2010) sinc correction (issue #1257).
 ///
-/// Combines a Taylor-expansion low-k correction with a sinc-based high-k
-/// correction to improve dispersion across the full wavenumber range of the
-/// pseudospectral method.
-///
-/// ## Formula
-///
-/// ```text
-/// For k·dx < π:   κ = 1 + (c·dt/dx)² · (k·dx)² / 24
-/// Otherwise:       κ = (k·dx/2) / sin(k·dx/2)        [inverse sinc]
-/// ```
+/// The historical factor (`κ = 1 + (c·dt/dx)²·(k·dx)²/24` below Nyquist,
+/// `κ = 1/sinc(k·dx/2)` above) exceeds 1 and *grows* with `k` — the opposite
+/// direction of the exact correction `κ = sinc(c_ref·dt·|k|/2) ≤ 1` — and
+/// reaches `κ·x > 1` near Nyquist at CFL 0.5. It now computes the exact sinc
+/// correction, clamped to `(0, 1]`.
 ///
 /// Reference: Liu Y (1995). Geophysics 60(4), 1038–1042. DOI: 10.1190/1.1443854
 fn compute_liu_pstd_correction(
@@ -214,79 +176,38 @@ fn compute_liu_pstd_correction(
     c_ref: f64,
     max_correction: f64,
 ) -> Array3<f64> {
-    let mut kappa = grid.array_fill(1.0);
-    let (nx, ny, nz) = (grid.nx, grid.ny, grid.nz);
-    let (dx, dy, dz) = (grid.dx, grid.dy, grid.dz);
-    let dx_min = dx.min(dy).min(dz);
-    let stability_factor = c_ref * dt / dx_min;
-
-    fill_spectral_correction(&mut kappa, |i, j, k| {
-        let kx = compute_wavenumber_component(i, nx, dx);
-        let ky = compute_wavenumber_component(j, ny, dy);
-        let kz = compute_wavenumber_component(k, nz, dz);
-
-        let k_mag = kz.mul_add(kz, kx.mul_add(kx, ky * ky)).sqrt();
-        if k_mag <= 0.0 {
-            return 1.0;
-        }
-
-        let k_dx = k_mag * dx_min;
-        let correction = if k_dx < PI {
-            1.0 + stability_factor * stability_factor * k_dx * k_dx / 24.0
-        } else {
-            let sinc = (k_dx / 2.0).sin() / (k_dx / 2.0);
-            1.0 / sinc
-        };
-
-        correction.min(max_correction).max(1.0 / max_correction)
-    });
-
-    kappa
+    clamp_kappa_to_unit_interval(compute_treeby2010_correction(
+        grid,
+        dt,
+        c_ref,
+        0.0,
+        max_correction,
+    ))
 }
 
-/// Low-dispersion PSTD correction: κ = c·dt·|k| / (2·sin(c·dt·|k|/2)).
+/// Low-dispersion PSTD correction — **deprecated alias** of the Treeby & Cox
+/// (2010) sinc correction (issue #1257).
 ///
-/// This is the exact inverse of the temporal phase error introduced by the
-/// leapfrog time-integration scheme.  It cancels the sin(ωΔt/2)/(ωΔt/2)
-/// frequency-dependent amplitude attenuation, restoring dispersion-free
-/// propagation for all resolved wavenumbers.
-///
-/// ## Theorem (cancellation of leapfrog dispersion)
-///
-/// The leapfrog scheme advances as exp(i·ω_num·dt) where sin(ω_num·dt/2) =
-/// sin(c·|k|·dt/2).  Multiplying the spectral derivative by κ = c·dt·|k| /
-/// (2·sin(c·|k|·dt/2)) restores the exact phase velocity c for all |k| ≤ π/dx.
+/// The historical factor `κ = c·dt·|k| / (2·sin(c·dt·|k|/2)) = x/sin(x)` is
+/// the *reciprocal* of the leapfrog correction: the k-space leapfrog scheme
+/// needs the derivative multiplied by `sinc(c·dt·|k|/2) = sin(x)/x ≤ 1`, not
+/// divided by it. (The old doc's "cancellation theorem" was backwards: with
+/// `κ = sinc`, the leapfrog update reproduces `exp(±i·c·|k|·dt)` exactly —
+/// see [`compute_treeby2010_correction`].) It now computes the exact sinc
+/// correction, clamped to `(0, 1]`.
 fn compute_low_dispersion_pstd_correction(
     grid: &Grid,
     dt: f64,
     c_ref: f64,
     max_correction: f64,
 ) -> Array3<f64> {
-    let mut kappa = grid.array_fill(1.0);
-    let (nx, ny, nz) = (grid.nx, grid.ny, grid.nz);
-    let (dx, dy, dz) = (grid.dx, grid.dy, grid.dz);
-
-    fill_spectral_correction(&mut kappa, |i, j, k| {
-        let kx = compute_wavenumber_component(i, nx, dx);
-        let ky = compute_wavenumber_component(j, ny, dy);
-        let kz = compute_wavenumber_component(k, nz, dz);
-
-        let k_mag = kz.mul_add(kz, kx.mul_add(kx, ky * ky)).sqrt();
-        if k_mag <= 0.0 {
-            return 1.0;
-        }
-
-        let omega_dt = c_ref * dt * k_mag;
-        let correction = if omega_dt > 1e-12 {
-            omega_dt / (2.0 * (omega_dt / 2.0).sin())
-        } else {
-            1.0 // L'Hôpital limit as ω·dt → 0
-        };
-
-        correction.min(max_correction).max(1.0 / max_correction)
-    });
-
-    kappa
+    clamp_kappa_to_unit_interval(compute_treeby2010_correction(
+        grid,
+        dt,
+        c_ref,
+        0.0,
+        max_correction,
+    ))
 }
 
 /// Sinc spatial correction: 1 / sinc(kx·dx/2) × 1/sinc(ky·dy/2) × 1/sinc(kz·dz/2).

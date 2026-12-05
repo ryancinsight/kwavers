@@ -5,19 +5,18 @@
 //!
 //! # Theory
 //!
-//! The spectral pseudospectral method introduces numerical dispersion due to:
-//! 1. Spatial discretization: The finite difference approximation of spatial derivatives
-//! 2. Temporal discretization: The finite difference approximation of time derivatives
+//! Spatial derivatives in the pseudospectral method are spectral (FFT-based)
+//! and carry **no** finite-difference modified-wavenumber error. The only
+//! dispersion to correct is the leapfrog *time* integration: multiplying the
+//! spectral derivative `i·k` by the Treeby & Cox (2010) factor
+//! `κ = sinc(c_ref·dt·|k|/2)` makes the leapfrog update reproduce the exact
+//! plane-wave propagator `exp(±i·c·|k|·dt)` at `c = c_ref`.
 //!
-//! The correct approach is to modify the wavenumber k such that the numerical
-//! dispersion relation matches the true physical relation ω = ck.
-//!
-//! For the PSTD method with leapfrog time stepping:
-//! - Numerical dispersion: sin(ωΔt/2) = (cΔt/2) * |`k_mod`|
-//! - Physical dispersion: ω = c|k|
-//!
-//! The correction factor κ is derived to ensure the numerical scheme propagates
-//! waves at the correct phase velocity.
+//! Earlier variants in this module compensated a finite-difference
+//! modified wavenumber (`k_mod = 2·sin(k·dx/2)/dx`) or applied the reciprocal
+//! correction; both move κ the wrong way (κ > 1) for a spectral method. They
+//! are retained only as deprecated aliases of the sinc correction (issue
+//! #1257); see [`SpectralCorrectionMethod`].
 //!
 //! # References
 //!
@@ -53,15 +52,36 @@ pub struct SpectralCorrectionConfig {
 }
 
 /// Correction method selection
+///
+/// Only [`Treeby2010`](Self::Treeby2010) computes a distinct correction: the
+/// exact k-space factor `κ = sinc(c_ref·dt·|k|/2)` of Treeby & Cox (2010),
+/// Eq. 18. `ExactDispersion`, `LiuPSTD`, and `LowDispersionPSTD` are
+/// **deprecated aliases** kept for serde compatibility of saved
+/// configurations; they now compute the identical sinc correction (see
+/// issue #1257). Their historical formulas were incorrect for a spectral
+/// method: they compensated a finite-difference modified-wavenumber error
+/// that spectral derivatives do not have, or applied the *reciprocal* of the
+/// leapfrog correction, producing `κ > 1` (and, for the FD-based form,
+/// `κ·x > 1` instability near Nyquist).
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub enum SpectralCorrectionMethod {
-    /// Exact dispersion correction (most accurate)
+    /// Deprecated alias of [`Treeby2010`](Self::Treeby2010) — computes the
+    /// exact sinc correction `κ = sinc(c_ref·dt·|k|/2)`. (Historically an
+    /// FD modified-wavenumber compensation; not applicable to spectral
+    /// derivatives.)
+    #[deprecated = "alias of Treeby2010: the FD modified-wavenumber compensation does not apply to spectral derivatives"]
     ExactDispersion,
-    /// Treeby & Cox (2010) methodology
+    /// Treeby & Cox (2010) methodology: `κ = sinc(c_ref·dt·|k|/2)`.
     Treeby2010,
-    /// Liu's PSTD correction (Liu 1997)
+    /// Deprecated alias of [`Treeby2010`](Self::Treeby2010) — computes the
+    /// exact sinc correction `κ = sinc(c_ref·dt·|k|/2)`. (Historically the
+    /// Liu (1995) PSTD factor, which exceeds 1 and grows with `k`.)
+    #[deprecated = "alias of Treeby2010: the historical Liu PSTD factor moves kappa the wrong way (kappa > 1)"]
     LiuPSTD,
-    /// Low-dispersion correction (for PSTD)
+    /// Deprecated alias of [`Treeby2010`](Self::Treeby2010) — computes the
+    /// exact sinc correction `κ = sinc(c_ref·dt·|k|/2)`. (Historically
+    /// `κ = x/sin(x)`, the reciprocal of the correction.)
+    #[deprecated = "alias of Treeby2010: the historical form x/sin(x) is the reciprocal of the correction"]
     LowDispersionPSTD,
     /// Sinc correction (spatial only)
     SincSpatial,

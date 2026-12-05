@@ -26,6 +26,101 @@ fn test_exact_dispersion_correction() {
     }
 }
 
+/// Issue #1257 regression: every correction method must return the exact
+/// Treeby & Cox sinc value `κ = sinc(c_ref·dt·|k|/2)` at CFL 0.5, including
+/// near Nyquist, and every value must lie in `(0, 1]`.
+///
+/// Pre-fix this fails for all three legacy variants: `ExactDispersion`
+/// compensates an FD modified-wavenumber error spectral derivatives do not
+/// have (κ ≈ 1.087 at 4 PPW where sinc gives 0.9745), `LiuPSTD` returns
+/// κ > 1 growing with k, and `LowDispersionPSTD` returns `1/sinc` — the
+/// reciprocal of the correction.
+#[test]
+#[allow(deprecated)] // the test must exercise the deprecated alias variants
+fn test_all_methods_equal_exact_sinc_at_cfl_0p5() {
+    let c_ref = SOUND_SPEED_WATER_SIM;
+    let dx = 1e-3;
+    // CFL = c·dt/dx = 0.5 exactly.
+    let dt = 0.5 * dx / c_ref;
+
+    let methods = [
+        SpectralCorrectionMethod::ExactDispersion,
+        SpectralCorrectionMethod::Treeby2010,
+        SpectralCorrectionMethod::LiuPSTD,
+        SpectralCorrectionMethod::LowDispersionPSTD,
+    ];
+
+    let sinc = |arg: f64| {
+        if arg.abs() < 1e-12 {
+            1.0
+        } else {
+            arg.sin() / arg
+        }
+    };
+    let wavenumber = |index: usize, n: usize| {
+        if index <= n / 2 {
+            TWO_PI * index as f64 / (n as f64 * dx)
+        } else {
+            TWO_PI * (index as f64 - n as f64) / (n as f64 * dx)
+        }
+    };
+
+    // 1-D sweep over every FFT bin, DC → Nyquist → negative frequencies.
+    let nx = 64usize;
+    let grid_1d = Grid::new(nx, 1, 1, dx, dx, dx).unwrap();
+    for method in methods {
+        let config = SpectralCorrectionConfig {
+            enabled: true,
+            method,
+            cfl_number: 0.5,
+            max_correction: 2.0,
+        };
+        let kappa = compute_spectral_correction(&grid_1d, &config, dt, c_ref);
+        for i in 0..nx {
+            let k_mag = wavenumber(i, nx).abs();
+            let expected = sinc(0.5 * c_ref * dt * k_mag);
+            let observed = kappa[[i, 0, 0]];
+            assert!(
+                (observed - expected).abs() < 1e-9,
+                "{method:?} kappa[{i}] = {observed:.12}, expected exact sinc {expected:.12} \
+                 (k·dx = {:.4})",
+                k_mag * dx
+            );
+            assert!(
+                observed > 0.0 && observed <= 1.0,
+                "{method:?} kappa[{i}] = {observed} outside (0, 1]"
+            );
+        }
+    }
+
+    // 3-D corner bin: |k| = √3·π/dx (near-Nyquist in all three axes at once).
+    let n3 = 16usize;
+    let grid_3d = Grid::new(n3, n3, n3, dx, dx, dx).unwrap();
+    let k_corner = (3.0_f64).sqrt() * PI / dx;
+    let expected_corner = sinc(0.5 * c_ref * dt * k_corner);
+    for method in methods {
+        let config = SpectralCorrectionConfig {
+            enabled: true,
+            method,
+            cfl_number: 0.5,
+            max_correction: 2.0,
+        };
+        let kappa = compute_spectral_correction(&grid_3d, &config, dt, c_ref);
+        let observed = kappa[[n3 / 2, n3 / 2, n3 / 2]];
+        assert!(
+            (observed - expected_corner).abs() < 1e-9,
+            "{method:?} 3-D corner kappa = {observed:.12}, expected exact sinc \
+             {expected_corner:.12}"
+        );
+        for val in kappa.iter() {
+            assert!(
+                *val > 0.0 && *val <= 1.0,
+                "{method:?} kappa value {val} outside (0, 1]"
+            );
+        }
+    }
+}
+
 #[test]
 fn test_dispersion_error() {
     let dx = 1e-3;
@@ -139,6 +234,7 @@ fn test_treeby2010_kappa_equals_sinc() {
 }
 
 #[test]
+#[allow(deprecated)] // exercises the deprecated alias variants for consistency
 fn test_correction_methods_consistency() {
     let grid = Grid::new(32, 32, 32, 1e-3, 1e-3, 1e-3).unwrap();
     let dt = 1e-6;
