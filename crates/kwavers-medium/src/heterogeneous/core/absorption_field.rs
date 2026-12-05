@@ -2,7 +2,7 @@
 
 use aequitas::Quantity;
 use leto::Array3;
-use std::marker::PhantomData;
+use leto::QuantityField;
 
 /// A spatial field whose samples share one Aequitas dimension.
 ///
@@ -20,8 +20,7 @@ use std::marker::PhantomData;
 #[repr(transparent)]
 #[derive(Clone, Debug)]
 pub struct AbsorptionField<D> {
-    values: Array3<f64>,
-    dimension: PhantomData<D>,
+    values: QuantityField<D>,
 }
 
 impl<D> AbsorptionField<D> {
@@ -29,32 +28,31 @@ impl<D> AbsorptionField<D> {
     #[must_use]
     pub fn from_base(values: Array3<f64>) -> Self {
         Self {
-            values,
-            dimension: PhantomData,
+            values: QuantityField::from_base(values),
         }
     }
 
     /// Read the typed sample at a grid index.
     #[must_use]
     pub fn get(&self, index: [usize; 3]) -> Quantity<f64, D> {
-        Quantity::from_base(self.values[index])
+        self.values.get(index)
     }
 
     /// Replace the sample at a grid index.
     pub fn set(&mut self, index: [usize; 3], sample: Quantity<f64, D>) {
-        self.values[index] = sample.into_base();
+        self.values.set(index, sample);
     }
 
     /// Assign the same typed sample to every grid cell.
     pub fn fill(&mut self, sample: Quantity<f64, D>) {
-        self.values.fill(sample.into_base());
+        self.values.fill(sample);
     }
 
     pub(crate) fn base(&self) -> &Array3<f64> {
-        &self.values
+        self.values.as_base_array()
     }
 
     pub(crate) fn base_mut(&mut self) -> &mut Array3<f64> {
-        &mut self.values
+        self.values.as_base_array_mut()
     }
 }
