@@ -55,16 +55,19 @@ fn test_minnaert_radius_frequency_scaling() {
 
 // ── Blake threshold ───────────────────────────────────────────────────────
 
-/// Blake threshold for a vapour nucleus with R₀=5 µm must be negative (tensile).
+/// Blake threshold for the gas-filled SBSL nucleus (R₀ = 5 µm) must be
+/// negative (tensile) and match the Blake critical pressure.
 ///
-/// For a vapour-only nucleus (no dissolved gas) using the Apfel (1981) formula:
-/// `p_B = p_v − (4/3)√(3p₀σ/(2R₀))`
-/// = 2340 − (4/3)√(3×101325×0.0728/(2×5e-6))
-/// = 2340 − 62717 ≈ −60 380 Pa ≈ −0.596 atm
+/// Blake (1949); Leighton (1994): with the equilibrium gas pressure
+/// P_g0 = p₀ − p_v + 2σ/R₀, the critical liquid pressure is
+/// `p_B = p_v − (4σ/3R₀)·√(2σ/(3·P_g0·R₀))`.
+/// With the Brenner constants (p₀ = 101 325 Pa, p_v = 2 340 Pa,
+/// σ = 0.0728 N/m): P_g0 = 128 105 Pa and p_B ≈ −3 004 Pa.
 ///
-/// Note: this represents the threshold for a pure vapour nucleus. For a
-/// gas-filled bubble (the SBSL case), the threshold is less negative
-/// because the non-condensable gas stabilises the bubble (Brenner 2002 §II.B).
+/// (This test previously pinned −60 380 Pa, the output of a kernel that
+/// multiplied by R_c/R₀ = √(3p₀R₀/2σ) instead of R₀/R_c and used p₀ in
+/// place of P_g0; the value was misattributed to an Apfel (1981)
+/// vapour-nucleus formula. See issue #1247.)
 /// # Panics
 /// - Panics if assertion fails: `Blake threshold must be tensile (negative), got {p_b:.3e} Pa`.
 ///
@@ -76,13 +79,50 @@ fn test_blake_threshold_negative_brenner() {
         p_b < 0.0,
         "Blake threshold must be tensile (negative), got {p_b:.3e} Pa"
     );
-    // −60 380 Pa ≈ −0.596 atm (vapour nucleus, Apfel 1981)
-    let expected = -60_380.0;
+    // Gas-nucleus Blake threshold at R₀ = 5 µm (Blake 1949; Leighton 1994)
+    let expected = -3_003.82;
     let rel_err = (p_b - expected).abs() / expected.abs();
     assert!(
         rel_err < 0.01, // 1%
         "Blake threshold: got {p_b:.3e} Pa, expected ≈ {expected:.3e} Pa (err {:.2}%)",
         100.0 * rel_err
+    );
+}
+
+/// Blake threshold across nucleus radii, recomputed from the Blake formula
+/// with the Brenner constants (p₀ = 101 325 Pa, p_v = 2 340 Pa,
+/// σ = 0.0728 N/m), plus the R₀ → ∞ limit p_B → p_v.
+///
+/// The radius sweep is the regression that catches the inverted
+/// R_c/R₀ ratio: the defective kernel returned −137.6 kPa at 1 µm and
+/// −17.5 kPa at 50 µm, wrong in both magnitude and trend.
+/// # Panics
+/// - Panics if assertion fails.
+///
+#[test]
+fn test_blake_threshold_radius_sweep_and_large_radius_limit() {
+    let c = COND();
+    let cases = [
+        (1.0e-6, -40_898.96),
+        (5.0e-6, -3_003.82),
+        (50.0e-6, 2_150.52),
+    ];
+    for (r0, expected) in cases {
+        let p_b = blake_threshold(c.p0_pa, c.p_v, r0, c.sigma);
+        let rel_err = (p_b - expected).abs() / expected.abs();
+        assert!(
+            rel_err < 1e-3,
+            "Blake threshold at R₀ = {r0:.0e} m: got {p_b:.3e} Pa, \
+             expected ≈ {expected:.3e} Pa (err {:.3}%)",
+            100.0 * rel_err
+        );
+    }
+    // R₀ → ∞: surface tension negligible, p_B → p_v.
+    let p_b_large = blake_threshold(c.p0_pa, c.p_v, 1.0e-2, c.sigma);
+    assert!(
+        (p_b_large - c.p_v).abs() < 0.1,
+        "Blake threshold at R₀ = 1 cm must approach p_v = {:.1} Pa, got {p_b_large:.3e} Pa",
+        c.p_v
     );
 }
 
