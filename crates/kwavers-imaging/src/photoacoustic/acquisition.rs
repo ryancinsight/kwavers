@@ -97,7 +97,8 @@ pub fn resolve_medium_gruneisen(values: &[f64]) -> KwaversResult<Dimensionless> 
     if !gamma.is_finite() || gamma < 0.0 || values.iter().any(|&value| value != gamma) {
         return Err(ValidationError::InvalidParameter {
             parameter: "gruneisen_parameters".into(),
-            reason: "expected one finite nonnegative medium coefficient or identical repeats".into(),
+            reason: "expected one finite nonnegative medium coefficient or identical repeats"
+                .into(),
         }
         .into());
     }
