@@ -4,10 +4,10 @@
 //! calibration and the medium power-law model use the same canonical units.
 //! Frequency-dependent and spectral forms remain with the power-law model.
 
-use aequitas::systems::si::quantities::ReciprocalLength;
 use crate::constants::acoustic_parameters::DB_TO_NP;
 use crate::constants::numerical::{CM_TO_M, TWO_PI};
 use crate::error::{KwaversError, KwaversResult};
+use aequitas::systems::si::quantities::ReciprocalLength;
 
 /// Convert pressure-amplitude loss in dB/cm to reciprocal metres.
 #[must_use]
