@@ -30,7 +30,9 @@ fn test_treatment_plan_generation() {
         .generate_research_plan("test_patient", std::slice::from_ref(&target), &spec)
         .unwrap();
     assert_eq!(plan.patient_id, "test_patient");
-    assert!(planner.generate_plan("test_patient", &[target], &spec).is_err());
+    assert!(planner
+        .generate_plan("test_patient", &[target], &spec)
+        .is_err());
 }
 
 /// Grid + spec + target sized so the focused bowl (radius = focal_distance)
@@ -166,9 +168,16 @@ fn planner_and_phase_screen_share_custom_scanner_calibration() {
     let calibrated = planner
         .optimize_transducer_setup(&[target], &spec)
         .expect("scanner phases");
-    let expected_delta = -2.0 * core::f64::consts::PI * spec.frequency
-        * (spec.focal_distance * 1e-3) * (1.0 / 3100.0 - 1.0 / 2900.0);
-    for (before, after) in baseline.element_phases.iter().zip(&calibrated.element_phases) {
+    let expected_delta = -2.0
+        * core::f64::consts::PI
+        * spec.frequency
+        * (spec.focal_distance * 1e-3)
+        * (1.0 / 3100.0 - 1.0 / 2900.0);
+    for (before, after) in baseline
+        .element_phases
+        .iter()
+        .zip(&calibrated.element_phases)
+    {
         assert!((after - before - expected_delta).abs() < 1e-8);
     }
 }
@@ -182,8 +191,13 @@ fn prepared_medium_contains_calibrated_material_and_rejects_missing_target() {
     ct[[2, 2, 2]] = 1500.0;
     let planner = TreatmentPlanner::new(&grid, &ct).expect("valid CT");
     assert!(planner.prepare_acoustic_plan(&[], &spec).is_err());
-    let prepared = planner.prepare_acoustic_plan(&[target], &spec).expect("acoustic inputs");
+    let prepared = planner
+        .prepare_acoustic_plan(&[target], &spec)
+        .expect("acoustic inputs");
     assert!((prepared.medium().density(1, 1, 1).into_base() - 1.204).abs() < 1e-12);
     assert!((prepared.medium().sound_speed(2, 2, 2).into_base() - 2900.0).abs() < 1e-12);
-    assert_eq!(prepared.transducer_setup().element_phases.len(), spec.num_elements);
+    assert_eq!(
+        prepared.transducer_setup().element_phases.len(),
+        spec.num_elements
+    );
 }
