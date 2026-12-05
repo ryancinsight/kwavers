@@ -19,7 +19,7 @@ pub struct PhotoacousticScenario {
 impl PhotoacousticScenario {
     /// New.
     /// # Errors
-    /// - Returns `KwaversError::InvalidInput` if the precondition for invalid or out-of-range input parameters is violated.
+    /// - Rejects invalid acquisition quantities or inconsistent geometry.
     ///
     pub fn new(
         grid: Grid,
@@ -59,7 +59,10 @@ impl PhotoacousticScenario {
         }
         for (name, value) in [
             ("wavelength", wavelength.into_base()),
-            ("incident_fluence", config.incident_fluence.into_quantity().into_base()),
+            (
+                "incident_fluence",
+                config.incident_fluence.into_quantity().into_base(),
+            ),
             ("pulse_duration", config.pulse_duration.into_base()),
             ("speed_of_sound", config.acoustic.speed_of_sound.into_base()),
             ("cfl_factor", config.acoustic.cfl_factor.into_base()),
@@ -71,7 +74,11 @@ impl PhotoacousticScenario {
                 "optical map geometry must match the scenario grid".to_owned(),
             ));
         }
-        if sensor_positions.iter().flatten().any(|value| !value.into_base().is_finite()) {
+        if sensor_positions
+            .iter()
+            .flatten()
+            .any(|value| !value.into_base().is_finite())
+        {
             return Err(KwaversError::InvalidInput(
                 "sensor coordinates must be finite".to_owned(),
             ));
