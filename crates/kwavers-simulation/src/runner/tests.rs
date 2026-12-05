@@ -11,10 +11,10 @@ use kwavers_solver::forward::fdtd::config::KSpaceCorrectionMode;
 use kwavers_solver::forward::pstd::config::CompatibilityMode;
 use kwavers_source::{GridSource, SourceMode};
 
+mod ct_interface;
 #[cfg(feature = "gpu")]
 mod fft_capacity;
 mod frequency_domain;
-mod ct_interface;
 
 const HYBRID_REFUSAL: &str = "Feature not available: SolverType::Hybrid is not supported by \
      SimulationRunner: HybridSolver builds its inner solvers with an empty grid source and \
@@ -546,19 +546,23 @@ fn prepared_ct_acoustic_run_consumes_heterogeneous_material() {
         }
     }
     let run = |ct: &Array3<f64>| {
-        let planner = TreatmentPlanner::with_calibration(&grid, ct, calibration)
-            .expect("calibrated CT");
-        let plan = planner.prepare_acoustic_plan(std::slice::from_ref(&target), &spec)
+        let planner =
+            TreatmentPlanner::with_calibration(&grid, ct, calibration).expect("calibrated CT");
+        let plan = planner
+            .prepare_acoustic_plan(std::slice::from_ref(&target), &spec)
             .expect("prepared inputs");
         let mut req = dirichlet_source_request(&grid, &baseline, FftBackend::Leto);
         req.dt = 5e-8;
         SimulationRunner::run_prepared_ct_acoustic(&plan, req, Vec::new())
-            .expect("heterogeneous acoustic run").sensor_data
+            .expect("heterogeneous acoustic run")
+            .sensor_data
     };
     let a = run(&water);
     let b = run(&skull);
     assert_eq!(a.shape(), b.shape());
     assert!(a.iter().chain(b.iter()).all(|v| v.is_finite()));
-    assert!(a.iter().zip(b.iter()).any(|(x, y)| (x - y).abs() > 1e-8),
-        "the prepared CT must affect the actual recorded pressure field");
+    assert!(
+        a.iter().zip(b.iter()).any(|(x, y)| (x - y).abs() > 1e-8),
+        "the prepared CT must affect the actual recorded pressure field"
+    );
 }
