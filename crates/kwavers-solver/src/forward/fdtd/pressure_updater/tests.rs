@@ -7,56 +7,108 @@ use kwavers_source::GridSource;
 use leto::Array3;
 use leto_ops::Axis;
 
-fn clone_array3(field: &Array3<f64>) -> Array3<f64> {
-    let shape = field.shape();
-    let mut copied = Array3::zeros((shape[0], shape[1], shape[2]));
-    for (dst, src) in copied.iter_mut().zip(field.iter()) {
-        *dst = *src;
-    }
-    copied
-}
-
-/// Westervelt correction must produce non-zero perturbation after two history steps.
-///
-/// For c=1500 m/s, ρ=1000 kg/m³, B/A=6 (β=4), p=1 MPa initial:
-/// the nonlinear correction at step 2 is non-zero.
-/// # Panics
-/// - Panics if an internal invariant assumed to hold at this call site is violated.
-///
 #[test]
-fn test_westervelt_correction_nonzero_after_history() {
-    let n = 4usize;
-    let dx = 1e-3_f64;
-    let c0 = SOUND_SPEED_WATER_SIM;
-    let rho0 = DENSITY_WATER_NOMINAL;
-    let dt = 0.3 * dx / c0;
-
-    let grid = Grid::new(n, n, n, dx, dx, dx).unwrap();
-    let medium = HomogeneousMedium::new(rho0, c0, 0.0, 6.0, &grid);
-
+fn nonlinear_fdtd_preserves_nonzero_static_initial_pressure() {
+    let grid = Grid::new(8, 1, 1, 1e-3, 1e-3, 1e-3).unwrap();
+    let medium = HomogeneousMedium::new(1000.0, 1500.0, 0.0, 0.0, &grid);
+    let initial = 1e6;
+    let source = GridSource {
+        p0: Some(Array3::from_elem([8, 1, 1], initial)),
+        ..GridSource::new_empty()
+    };
     let config = FdtdConfig {
         enable_nonlinear: true,
-        staggered_grid: false,
         spatial_order: 2,
-        dt,
-        nt: 4,
-        cfl_factor: 0.3,
-        ..Default::default()
+        dt: 1e-7,
+        nt: 3,
+        ..FdtdConfig::default()
     };
+    let mut solver = FdtdSolver::new(config, &grid, &medium, source).unwrap();
 
-    let mut solver = FdtdSolver::new(config, &grid, &medium, GridSource::new_empty()).unwrap();
+    for _ in 0..3 {
+        solver.step_forward().unwrap();
+        assert!(solver.fields.p.iter().all(|&p| p == initial));
+    }
+}
 
-    solver.fields.p.fill(1e6_f64);
-    solver.p_prev = Some(clone_array3(&solver.fields.p));
-    solver.p_prev2 = Some(Array3::zeros((n, n, n)));
+#[test]
+fn nonlinear_fdtd_second_harmonic_converges_to_fubini() {
+    use kwavers_physics::analytical::wave::{
+        fubini_harmonic_amplitude, hann_windowed_harmonic_amplitudes,
+    };
+    use kwavers_source::SourceMode;
+    use leto::Array2;
+    use std::f64::consts::TAU;
 
-    let p_before = solver.fields.p[[1, 1, 1]];
-    solver.apply_westervelt_nonlinear_correction(dt);
-    let p_after = solver.fields.p[[1, 1, 1]];
+    const NX: usize = 1280;
+    const RECEIVER: usize = 800;
+    const DISTANCE: f64 = 0.03;
+    const DX: f64 = DISTANCE / 800.0;
+    const C0: f64 = 1500.0;
+    const RHO: f64 = 1000.0;
+    const B_OVER_A: f64 = 5.0;
+    const DRIVE: f64 = 1e6;
+    const AMPLITUDE: f64 = 1e6;
 
-    assert_ne!(
-        p_before, p_after,
-        "Westervelt correction must change pressure when history is available"
+    let grid = Grid::new(NX, 1, 1, DX, DX, DX).unwrap();
+    let mut medium = HomogeneousMedium::new(RHO, C0, 0.0, 0.0, &grid);
+    medium.set_nonlinearity(B_OVER_A);
+    let sigma = DISTANCE * (1.0 + B_OVER_A / 2.0) * TAU * DRIVE * AMPLITUDE / (RHO * C0.powi(3));
+    let expected = fubini_harmonic_amplitude(2, sigma);
+    let mut measured = [0.0_f64; 3];
+
+    for (result, samples_per_period) in measured.iter_mut().zip([80_u32, 160, 320]) {
+        let dt = 1.0 / (DRIVE * f64::from(samples_per_period));
+        // Record four steady cycles after the drive reaches the receiver.
+        // The reflection from the far boundary arrives after 44 cycles.
+        let total_samples = 33 * samples_per_period;
+        let nt = usize::try_from(total_samples).unwrap();
+        let signal: Vec<f64> = (0..total_samples)
+            .map(|sample| {
+                let cycles = f64::from(sample) / f64::from(samples_per_period);
+                let ramp = (cycles / 3.0).min(1.0);
+                AMPLITUDE * (TAU * cycles).sin() * (TAU * 0.25 * ramp).sin().powi(2)
+            })
+            .collect();
+        let mut mask = Array3::zeros([NX, 1, 1]);
+        mask[[0, 0, 0]] = 1.0;
+        let source = GridSource {
+            p_mask: Some(mask),
+            p_signal: Some(Array2::from_shape_vec([1, nt], signal).unwrap()),
+            p_mode: SourceMode::Dirichlet,
+            ..GridSource::new_empty()
+        };
+        let config = FdtdConfig {
+            enable_nonlinear: true,
+            spatial_order: 2,
+            cfl_factor: C0 * dt / DX,
+            dt,
+            nt,
+            ..FdtdConfig::default()
+        };
+        let mut solver = FdtdSolver::new(config, &grid, &medium, source).unwrap();
+        let window_len = usize::try_from(4 * samples_per_period).unwrap();
+        let mut trace = Vec::with_capacity(window_len);
+        for t in 0..nt {
+            solver.step_forward().unwrap();
+            if t >= nt - window_len {
+                trace.push(solver.fields.p[[RECEIVER, 0, 0]]);
+            }
+        }
+        let harmonics =
+            hann_windowed_harmonic_amplitudes(&trace, 1, window_len, dt, DRIVE, 2).unwrap();
+        *result = harmonics[1] / AMPLITUDE;
+    }
+
+    for actual in measured {
+        assert!(
+            (actual - expected).abs() < 0.005,
+            "second harmonic ratios at CFL 0.5, 0.25, 0.125: {measured:?}; Fubini {expected}"
+        );
+    }
+    assert!(
+        (measured[0] - measured[2]).abs() < 0.003,
+        "halving timestep twice changed the harmonic: {measured:?}"
     );
 }
 

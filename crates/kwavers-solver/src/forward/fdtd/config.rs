@@ -93,9 +93,9 @@ pub struct FdtdConfig {
 
     /// Enable Westervelt nonlinear acoustic propagation.
     ///
-    /// When `true`, the nonlinear source term `(β/ρ₀c₀⁴) ∂²p²/∂t²` is added to
-    /// the pressure update at each time step. Two historical pressure fields
-    /// (`p^{n-1}`, `p^{n-2}`) are maintained in solver state.
+    /// Adds the first-order pressure-rate term `(β/(ρ₀c₀²)) · ∂(p²)/∂t`.
+    /// Each pressure sub-step uses the pressure snapshot taken before its
+    /// linear update.
     ///
     /// **Reference**: Westervelt (1963), J. Acoust. Soc. Am. 35(4), 535–537.
     pub enable_nonlinear: bool,
