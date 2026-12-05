@@ -47,7 +47,9 @@ impl ReferenceLossLaw {
             || !exponent.into_base().is_finite()
             || exponent.into_base() < 0.0
         {
-            return Err(KwaversError::InvalidInput("Invalid reference loss law".into()));
+            return Err(KwaversError::InvalidInput(
+                "Invalid reference loss law".into(),
+            ));
         }
         Ok(Self {
             reference,
@@ -82,13 +84,12 @@ impl ReferenceLossLaw {
         if !frequency.into_base().is_finite() || frequency.into_base() < 0.0 {
             return Err(KwaversError::InvalidInput("Invalid loss frequency".into()));
         }
-        let result = evaluate_reference_loss(
-            self.reference,
-            frequency / self.frequency,
-            self.exponent,
-        );
+        let result =
+            evaluate_reference_loss(self.reference, frequency / self.frequency, self.exponent);
         if !result.into_base().is_finite() {
-            return Err(KwaversError::InvalidInput("Loss is not representable".into()));
+            return Err(KwaversError::InvalidInput(
+                "Loss is not representable".into(),
+            ));
         }
         Ok(result)
     }
@@ -141,11 +142,15 @@ impl IntrinsicAbsorption {
         intensity: Intensity,
     ) -> KwaversResult<VolumetricPowerDensity> {
         if !intensity.into_base().is_finite() || intensity.into_base() < 0.0 {
-            return Err(KwaversError::InvalidInput("Invalid acoustic intensity".into()));
+            return Err(KwaversError::InvalidInput(
+                "Invalid acoustic intensity".into(),
+            ));
         }
         let heat: VolumetricPowerDensity = self.0.at_frequency(frequency)? * intensity * 2.0;
         if !heat.into_base().is_finite() {
-            return Err(KwaversError::InvalidInput("Heating is not representable".into()));
+            return Err(KwaversError::InvalidInput(
+                "Heating is not representable".into(),
+            ));
         }
         Ok(heat)
     }
@@ -171,7 +176,9 @@ mod tests {
         );
         let absorption = IntrinsicAbsorption::new(law);
         assert_eq!(
-            absorption.heating(f, Intensity::from_base(10.0)).expect("valid intensity"),
+            absorption
+                .heating(f, Intensity::from_base(10.0))
+                .expect("valid intensity"),
             VolumetricPowerDensity::from_base(40.0)
         );
         assert!(absorption.heating(f, Intensity::from_base(-1.0)).is_err());
