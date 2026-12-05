@@ -106,11 +106,9 @@ impl PowerLawResolver {
         if coefficient == 0.0 {
             return Ok(());
         }
-        // y = 1 is degenerate only for the causal form.
-        let degenerate = medium_power.abs() <= POWER_LAW_SENTINEL_TOLERANCE
-            || (self.dispersion == PowerLawDispersion::Causal
-                && (medium_power - 1.0).abs() <= POWER_LAW_SENTINEL_TOLERANCE);
-        let effective_power = if degenerate {
+        // Only the existing zero/unset sentinel delegates to configuration.
+        // An active y=1 is not an unset value; causal validation rejects it.
+        let effective_power = if medium_power.abs() <= POWER_LAW_SENTINEL_TOLERANCE {
             self.fallback_exponent
         } else {
             medium_power
@@ -367,14 +365,12 @@ mod tests {
     }
 
     #[test]
-    fn medium_absorption_sentinel_uses_configuration_fallback() {
+    fn active_medium_unit_exponent_is_not_a_configuration_sentinel() {
+        let error = resolve_power_law_absorption(0.0, 1.5, Causal, [(0.2, 1.0)])
+            .expect_err("causal medium y=1 must reject regardless of configured exponent");
         assert_eq!(
-            resolve_power_law_absorption(0.0, 1.5, Causal, [(0.2, 1.0)])
-                .expect("sentinel exponent delegates to configuration"),
-            Some(PowerLawAbsorption {
-                exponent: 1.5,
-                explicit_coefficient: None,
-            })
+            error.to_string(),
+            "Invalid input: GPU PSTD alpha_power must not equal 1.0 with causal dispersion, where tan(pi*y/2) is singular; set PowerLawDispersion::Omitted to absorb without dispersion; got 1"
         );
     }
 
