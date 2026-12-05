@@ -285,4 +285,92 @@ mod tests {
             );
         }
     }
+
+    /// Independent three-frame pulse-echo fixture on the production GPU path.
+    /// This test must be explicitly selected on an adapter; absence is not a pass.
+    #[test]
+    #[ignore = "requires a GPU device"]
+    fn wgpu_compounded_reflector_matches_physical_depth_and_cpu() {
+        let theta = 20.0_f64.to_radians();
+        let phi = -25.0_f64.to_radians();
+        let config = BeamformingConfig3D {
+            num_elements_3d: (5, 5, 1),
+            element_spacing_3d: (1e-3, 1e-3, 1e-3),
+            volume_dims: (31, 31, 51),
+            voxel_spacing: (1e-3, 1e-3, 1e-3),
+            sound_speed: 1500.0,
+            sampling_frequency: 10.0e6,
+            transmit_steering_angles: vec![(0.0, 0.0), (theta, 0.0), (0.0, phi)],
+            ..BeamformingConfig3D::default()
+        };
+        let reflector = [6e-3_f64, -4e-3, 12e-3];
+        let directions = [
+            [0.0, 0.0, 1.0],
+            [theta.sin(), 0.0, theta.cos()],
+            [0.0, phi.sin(), phi.cos()],
+        ];
+        let mut rf = Array4::<f32>::zeros((3, 25, 256, 1));
+        for (frame, direction) in directions.into_iter().enumerate() {
+            let tx_distance = reflector
+                .iter()
+                .zip(direction)
+                .map(|(&r, u)| r * u)
+                .sum::<f64>();
+            for ex in 0..5 {
+                for ey in 0..5 {
+                    let x = (ex as f64 - 2.0) * 1e-3;
+                    let y = (ey as f64 - 2.0) * 1e-3;
+                    let rx_distance = (reflector[0] - x)
+                        .hypot(reflector[1] - y)
+                        .hypot(reflector[2]);
+                    let arrival = (tx_distance + rx_distance) * 10.0e6 / 1500.0;
+                    for sample in 0..256 {
+                        let delta = sample as f64 - arrival;
+                        rf[[frame, ex * 5 + ey, sample, 0]] =
+                            (-0.5 * delta * delta).exp() as f32;
+                    }
+                }
+            }
+        }
+        let cpu =
+            delay_and_sum_cpu_reference(&rf, &config, &Beamforming3dApodizationWindow::Rectangular)
+                .expect("CPU reference");
+        let provider = WgpuBeamformingProvider::new().expect("physical GPU required");
+        let mut processor = BeamformingProcessor3D::with_provider(config, provider)
+            .expect("production WGPU processor");
+        let gpu = processor
+            .process_volume(
+                &rf,
+                &BeamformingAlgorithm3D::DelayAndSum {
+                    dynamic_focusing: false,
+                    apodization: Beamforming3dApodizationWindow::Rectangular,
+                    sub_volume_size: None,
+                },
+            )
+            .expect("production GPU dispatch");
+        assert_eq!(gpu.shape(), cpu.shape());
+        let mut peak = [0_usize; 3];
+        let mut peak_value = f32::NEG_INFINITY;
+        for x in 0..31 {
+            for y in 0..31 {
+                for z in 0..51 {
+                    let actual = gpu[[x, y, z]];
+                    let reference = cpu[[x, y, z]];
+                    assert!(
+                        (actual - reference).abs() <= 1e-3 * reference.abs() + 1e-2,
+                        "voxel [{x}, {y}, {z}]: GPU {actual}, CPU {reference}"
+                    );
+                    if actual > peak_value {
+                        peak = [x, y, z];
+                        peak_value = actual;
+                    }
+                }
+            }
+        }
+        assert!(
+            peak[0].abs_diff(21) <= 1 && peak[1].abs_diff(11) <= 1 && peak[2].abs_diff(37) <= 1,
+            "physical reflector peak {peak:?}"
+        );
+        assert!(gpu[[21, 11, 37]] > 18.0);
+    }
 }
