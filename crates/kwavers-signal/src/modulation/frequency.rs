@@ -161,18 +161,6 @@ mod tests {
             max_abs
         );
     }
-// Regression tests for kwavers issue #1273 (fixed by PR #1323).
-//
-// Placement: append inside `#[cfg(test)] mod tests` in
-// crates/kwavers-signal/src/modulation/frequency.rs
-// (the module already has `use super::*;`, which brings in
-// FrequencyModulation, Modulation, ModulationParams and TWO_PI).
-//
-// Defect recap: modulate applied beta as an angular deviation
-// (f_inst = f_c + beta*m/(2*pi)) while demodulate returned (f - f_c)/beta,
-// so a round trip returned m/(2*pi). Secondary claim: modulate integrated
-// the message with a fixed dt = 1/sample_rate and ignored the supplied
-// t array's spacing.
 
     #[test]
     fn test_fm_round_trip_constant_message_regression_1273() {
@@ -196,10 +184,7 @@ mod tests {
         assert_eq!(demodulated.len(), n);
         // Interior only: keep clear of any Hilbert edge behaviour.
         for (i, &m) in demodulated.iter().enumerate().take(n - 10).skip(10) {
-            assert!(
-                (m - 1.0).abs() < 0.01,
-                "sample {i}: expected ~1.0, got {m}"
-            );
+            assert!((m - 1.0).abs() < 0.01, "sample {i}: expected ~1.0, got {m}");
         }
     }
 
@@ -226,10 +211,7 @@ mod tests {
 
         assert_eq!(demodulated.len(), n);
         for (i, &m) in demodulated.iter().enumerate().take(n - 10).skip(10) {
-            assert!(
-                (m - 1.0).abs() < 0.01,
-                "sample {i}: expected ~1.0, got {m}"
-            );
+            assert!((m - 1.0).abs() < 0.01, "sample {i}: expected ~1.0, got {m}");
         }
     }
 }
