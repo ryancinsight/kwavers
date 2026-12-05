@@ -48,7 +48,7 @@ fn test_report_generation() {
         initial_value: 0.0,
         current_value: 1.0,
         absolute_change: 1.0,
-        relative_error: f64::MAX,
+        relative_error: f64::INFINITY,
         tolerance: 1e-6,
         passed: false,
         error_message: None,

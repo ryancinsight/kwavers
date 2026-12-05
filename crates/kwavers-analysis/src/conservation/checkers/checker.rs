@@ -5,17 +5,19 @@ use std::collections::HashMap;
 use aequitas::systems::si::quantities::Dimensionless;
 use leto::Array3;
 use log::{debug, warn};
+use num_bigint::{BigInt, BigUint};
 
 use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_grid::Grid;
 
+use super::reduction::{integral, normalization_scale, relative_error, sums};
 use super::types::{AnalysisConservationLaw, ConservationResult, ConservedQuantity};
 
 #[derive(Debug)]
 struct Baseline {
     integral: f64,
-    sum: f64,
-    l1_sum: f64,
+    sum: BigInt,
+    scale: BigUint,
 }
 
 /// Conservation law checker for multiphysics simulations.
@@ -56,7 +58,7 @@ impl ConservationChecker {
     ///
     /// # Errors
     /// Returns an error for invalid grid volume or tolerance, nonfinite field
-    /// values, or overflow in baseline sums or integrals.
+    /// values, or overflow in a reported baseline integral.
     pub fn initialize(
         &mut self,
         fields: &HashMap<String, Array3<f64>>,
@@ -69,14 +71,12 @@ impl ConservationChecker {
         for &name in field_names {
             if let Some(field) = fields.get(name) {
                 let (sum, l1_sum, magnitude) =
-                    field.iter().fold((0.0, 0.0, 0.0_f64), |(sum, l1, max), v| {
-                        let magnitude = v.abs();
-                        (sum + v, l1 + magnitude, max.max(magnitude))
-                    });
-                let integral = sum * volume;
-                if !l1_sum.is_finite() || !integral.is_finite() {
+                    sums::<true>(field).ok_or_else(|| invalid_field(name))?;
+                let integral = integral(&sum, volume);
+                if !integral.is_finite() {
                     return Err(invalid_field(name));
                 }
+                let scale = normalization_scale(&sum, l1_sum);
                 let quantity = ConservedQuantity {
                     name: name.to_string(),
                     integral,
@@ -89,7 +89,7 @@ impl ConservationChecker {
                     Baseline {
                         integral,
                         sum,
-                        l1_sum,
+                        scale,
                     },
                 );
             }
@@ -111,12 +111,12 @@ impl ConservationChecker {
     /// Normalize the absolute integral drift by the initial net integral
     /// magnitude. If cancellation makes the net integral negligible, use the
     /// initial absolute integral as the scale. Cell volume cancels in both
-    /// ratios. Unscaled drift and overflow report the largest finite error; positive
-    /// underflow reports the smallest positive value. Missing fields are skipped.
+    /// ratios. Unscaled drift and ratios exceeding binary64 use positive infinity
+    /// until the detector converts them to finite reports. Missing fields are skipped.
     ///
     /// # Errors
     /// Returns an error for invalid grid volume or tolerance, nonfinite field
-    /// values, or overflow in the signed sum or reported absolute quantities.
+    /// values, or overflow in the reported integral or absolute drift.
     pub fn check(
         &mut self,
         fields: &HashMap<String, Array3<f64>>,
@@ -128,43 +128,19 @@ impl ConservationChecker {
 
         for (name, initial) in &self.initial_quantities {
             if let Some(field) = fields.get(name) {
-                let current_sum = field.iter().sum::<f64>();
-                let current_integral = current_sum * volume;
-                let delta = (current_sum - initial.sum).abs();
-                let absolute_change = if delta.is_finite() {
-                    delta * volume
-                } else {
-                    (current_integral - initial.integral).abs()
-                };
+                let (current_sum, _, _) =
+                    sums::<false>(field).ok_or_else(|| invalid_field(name))?;
+                let current_integral = integral(&current_sum, volume);
+                let delta = current_sum - &initial.sum;
+                let absolute_change = integral(&delta, volume).abs();
                 if !current_integral.is_finite() || !absolute_change.is_finite() {
                     return Err(invalid_field(name));
                 }
-                let net_scale = initial.sum.abs();
-                // Compare dimensionless scales so the fallback is independent of
-                // field units and voxel size.
-                let scale = if net_scale <= 1e-15 * initial.l1_sum {
-                    initial.l1_sum
-                } else {
-                    net_scale
-                };
-                let relative_error = if delta == 0.0 {
-                    0.0
-                } else if scale == 0.0 {
-                    f64::MAX
-                } else if delta.is_finite() {
-                    // Keep positive drift observable even when division underflows.
-                    (delta / scale).max(f64::from_bits(1))
-                } else {
-                    // The subtraction could overflow before division even
-                    // when the normalized error itself is representable.
-                    (current_sum / scale - initial.sum / scale).abs()
-                }
-                .min(f64::MAX);
-
-                let passed = relative_error < f64::MAX && relative_error <= tolerance;
+                let relative_error = relative_error(delta.magnitude(), &initial.scale);
+                let passed = relative_error <= tolerance;
                 let error_message = if !passed {
                     Some(format!(
-                        "Conservation violation for {}: relative error {:.3e} (tolerance {:.3e}; saturated errors always fail)",
+                        "Conservation violation for {}: relative error {:.3e} (tolerance {:.3e})",
                         name, relative_error, tolerance
                     ))
                 } else {

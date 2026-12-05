@@ -10,7 +10,7 @@ use kwavers_grid::Grid;
 use crate::conservation::detectors::ConservationViolationDetector;
 
 use super::checker::ConservationChecker;
-use super::types::AnalysisConservationLaw;
+use super::types::{AnalysisConservationLaw, ConservationResult};
 
 #[test]
 fn test_conservation_checker_creation() -> KwaversResult<()> {
@@ -118,86 +118,117 @@ fn test_infer_law_from_name() -> KwaversResult<()> {
     Ok(())
 }
 
+fn charge_values(values: &[f64]) -> HashMap<String, Array3<f64>> {
+    let field = Array3::from_shape_vec((values.len(), 1, 1), values.to_vec()).unwrap();
+    HashMap::from([("charge".to_string(), field)])
+}
+
+fn check_charge(
+    initial: &[f64],
+    current: &[f64],
+    spacing: f64,
+    tolerance: f64,
+) -> KwaversResult<ConservationResult> {
+    let mut checker = ConservationChecker::new(
+        Grid::new(initial.len(), 1, 1, spacing, spacing, spacing)?,
+        tolerance,
+    );
+    checker.initialize(&charge_values(initial), &["charge"])?;
+    Ok(checker
+        .check(&charge_values(current), 1.0)?
+        .remove("charge")
+        .unwrap())
+}
+
 #[test]
-fn cancellation_error_is_relative_to_the_initial_l1_scale() -> KwaversResult<()> {
-    let mut fields = HashMap::from([("momentum".to_string(), Array3::zeros((2, 2, 2)))]);
-    // Exact signed integrals before multiplying by cell volume: 0 initially,
-    // then scale/8 and scale/2. The fixed initial L1 sum is 2 * scale.
+fn normalization_is_invariant_to_cell_volume_and_field_units() -> KwaversResult<()> {
     for (spacing, scale) in [
         (0.5, 1.0),
         (0.25, 2.0_f64.powi(-330)),
         (0.125, 2.0_f64.powi(330)),
     ] {
-        let grid = Grid::new(2, 2, 2, spacing, spacing, spacing)?;
-        let cell_volume = grid.cell_volume();
-        let mut checker = ConservationChecker::new(grid, 0.125);
-        let field = fields.get_mut("momentum").unwrap();
-        field[[0, 0, 0]] = scale;
-        field[[1, 0, 0]] = -scale;
-        field[[0, 1, 0]] = 0.0;
-
-        let initial = checker.initialize(&fields, &["momentum"])?;
-        assert_eq!(initial["momentum"].integral, 0.0);
-        assert_eq!(initial["momentum"].magnitude, scale);
-
-        fields.get_mut("momentum").unwrap()[[0, 1, 0]] = scale / 8.0;
-        let small = checker.check(&fields, 1.0)?;
-        assert_eq!(small["momentum"].relative_error, 0.0625);
-        assert_eq!(small["momentum"].absolute_change, scale / 8.0 * cell_volume);
-        assert!(small["momentum"].passed);
-
-        fields.get_mut("momentum").unwrap()[[0, 1, 0]] = scale / 2.0;
-        let large = checker.check(&fields, 2.0)?;
-        assert_eq!(large["momentum"].relative_error, 0.25);
-        assert_eq!(large["momentum"].absolute_change, scale / 2.0 * cell_volume);
-        assert!(!large["momentum"].passed);
-        let violations = ConservationViolationDetector::new(0.125).detect(&large, 2.0)?;
-        assert_eq!(violations[0].severity, 0.5);
+        let balanced = [scale, -scale, 0.0];
+        let small = check_charge(&balanced, &[scale, -scale, scale / 8.0], spacing, 0.125)?;
+        let large = check_charge(&balanced, &[scale, -scale, scale / 2.0], spacing, 0.125)?;
+        let resolved = check_charge(
+            &[4.0 * scale, -3.0 * scale],
+            &[5.0 * scale, -3.0 * scale],
+            spacing,
+            0.5,
+        )?;
+        assert_eq!((small.relative_error, small.passed), (0.0625, true));
+        assert_eq!((large.relative_error, large.passed), (0.25, false));
+        assert_eq!(large.absolute_change, scale * 0.5 * spacing.powi(3));
+        assert_eq!((resolved.relative_error, resolved.passed), (1.0, false));
     }
+    let nearly_balanced = check_charge(
+        &[1.0, -1.0 + f64::EPSILON],
+        &[1.125, -1.0 + f64::EPSILON],
+        1.0,
+        0.01,
+    )?;
+    assert!((nearly_balanced.relative_error - 0.0625).abs() < f64::EPSILON);
+    assert!(!nearly_balanced.passed);
     Ok(())
 }
 
 #[test]
-fn initially_zero_fields_pass_only_with_zero_net_change() -> KwaversResult<()> {
-    let grid = Grid::new(2, 2, 2, 0.5, 0.25, 0.125)?;
-    let mut checker = ConservationChecker::new(grid.clone(), 1e-6);
-    let mut fields = HashMap::from([("charge".to_string(), Array3::zeros((2, 2, 2)))]);
-    checker.initialize(&fields, &["charge"])?;
-
-    let unchanged = checker.check(&fields, 0.0)?;
-    assert!(unchanged["charge"].passed);
-    assert_eq!(unchanged["charge"].relative_error, 0.0);
-
-    let field = fields.get_mut("charge").unwrap();
-    field[[0, 0, 0]] = 8.0;
-    field[[1, 0, 0]] = -8.0;
-    let balanced = checker.check(&fields, 1.0)?;
-    assert!(balanced["charge"].passed);
-    assert_eq!(balanced["charge"].relative_error, 0.0);
-
-    fields.get_mut("charge").unwrap()[[0, 0, 0]] = 4.0;
-    let drifted = checker.check(&fields, 2.0)?;
-    assert!(!drifted["charge"].passed);
-    assert_eq!(drifted["charge"].absolute_change, 0.0625);
-    assert_eq!(drifted["charge"].relative_error, f64::MAX);
-    let mut detector = ConservationViolationDetector::new(1e-6);
-    let violations = detector.detect(&drifted, 2.0)?;
+fn zero_reference_distinguishes_exact_cancellation_and_positive_drift() -> KwaversResult<()> {
+    let large = 2.0_f64.powi(54);
+    for balanced in [[0.0; 3], [large, 0.0, -large]] {
+        assert!(check_charge(&[0.0; 3], &balanced, 1.0, 0.0)?.passed);
+    }
+    let drift = check_charge(&[0.0; 3], &[large, 1.0, -large], 1.0, 1e-6)?;
+    assert_eq!(drift.current_value, 1.0);
+    assert_eq!(drift.absolute_change, 1.0);
+    assert_eq!(drift.relative_error, f64::INFINITY);
+    assert!(!drift.passed);
+    let violations = ConservationViolationDetector::new(1e-6)
+        .detect(&HashMap::from([("charge".into(), drift)]), 1.0)?;
     assert_eq!(violations[0].severity, 1.0);
-    assert_eq!(detector.statistics().critical_violations, 1);
+    Ok(())
+}
 
-    let mut exact = ConservationChecker::new(grid, 0.0);
-    let field = fields.get_mut("charge").unwrap();
-    field[[0, 0, 0]] = 2.0_f64.powi(899);
-    field[[1, 0, 0]] = -field[[0, 0, 0]];
-    exact.initialize(&fields, &["charge"])?;
-    let field = fields.get_mut("charge").unwrap();
-    field[[0, 0, 0]] = 2.0_f64.powi(-900);
-    field[[1, 0, 0]] = 0.0;
-    let underflow = exact.check(&fields, 3.0)?;
-    assert!(underflow["charge"].absolute_change > 0.0);
+#[test]
+fn permuting_a_resolved_charge_integral_has_zero_drift() -> KwaversResult<()> {
+    let large = 2.0_f64.powi(53);
+    let reordered = check_charge(
+        &[large, 1.0, -large, 256.0],
+        &[large, -large, 1.0, 256.0],
+        1.0,
+        1e-6,
+    )?;
+    assert_eq!(reordered.initial_value, 257.0);
+    assert_eq!(reordered.current_value, 257.0);
+    assert_eq!(reordered.relative_error, 0.0);
+    assert!(reordered.passed);
+    Ok(())
+}
+
+#[test]
+fn zero_tolerance_rejects_sub_ulp_drift_and_positive_ratio_underflow() -> KwaversResult<()> {
+    let large = 2.0_f64.powi(54);
+    let drift = check_charge(&[large, 0.0], &[large, 1.0], 1.0, 0.0)?;
+    assert_eq!(drift.initial_value, drift.current_value);
+    assert_eq!(
+        (drift.absolute_change, drift.relative_error, drift.passed),
+        (1.0, 2.0_f64.powi(-54), false)
+    );
+
+    let large = 2.0_f64.powi(899);
+    let tiny = 2.0_f64.powi(-900);
+    let underflow = check_charge(&[large, -large], &[tiny, 0.0], 1.0, 0.0)?;
+    assert_eq!(
+        (
+            underflow.absolute_change,
+            underflow.relative_error,
+            underflow.passed
+        ),
+        (tiny, f64::from_bits(1), false)
+    );
     assert_eq!(
         ConservationViolationDetector::new(0.0)
-            .detect(&underflow, 3.0)?
+            .detect(&HashMap::from([("charge".into(), underflow)]), 1.0)?
             .len(),
         1
     );
@@ -205,66 +236,68 @@ fn initially_zero_fields_pass_only_with_zero_net_change() -> KwaversResult<()> {
 }
 
 #[test]
-fn non_finite_fields_are_rejected_without_changing_the_baseline_or_count() -> KwaversResult<()> {
-    use kwavers_core::error::KwaversError;
+fn largest_finite_error_is_distinct_from_saturation() -> KwaversResult<()> {
+    let max = f64::MAX;
+    let initial = [1.0, 0.0, 0.0];
+    let exact = [max, 1.0, 0.0];
+    let result = check_charge(&initial, &exact, 0.5, max)?;
+    assert_eq!((result.relative_error, result.passed), (max, true));
 
-    let grid = Grid::new(2, 2, 2, 1.0, 1.0, 1.0)?;
-    let mut checker = ConservationChecker::new(grid, 0.125);
-    let mut fields = HashMap::from([("density".to_string(), Array3::ones((2, 2, 2)))]);
-    checker.initialize(&fields, &["density"])?;
+    for (current, threshold, severity) in [([max, 1.0, 1.0], max, 1.0), (exact, max / 2.0, 0.5)] {
+        let result = check_charge(&initial, &current, 0.5, threshold)?;
+        assert!(!result.passed);
+        let violations = ConservationViolationDetector::new(threshold)
+            .detect(&HashMap::from([("charge".into(), result)]), 1.0)?;
+        assert_eq!(
+            (violations[0].relative_error, violations[0].severity),
+            (max, severity)
+        );
+    }
+    Ok(())
+}
 
+#[test]
+fn extreme_fields_are_valid_when_integrals_fit() -> KwaversResult<()> {
+    let max = f64::MAX;
+    let initial = [max, max, -max, -max];
+    let reordered = check_charge(&initial, &[-max, max, -max, max], 0.5, 1e-6)?;
+    assert_eq!((reordered.relative_error, reordered.passed), (0.0, true));
+    let drift = check_charge(&initial, &[max, max, 0.0, 0.0], 0.5, 1e-6)?;
+    assert_eq!((drift.relative_error, drift.passed), (0.5, false));
+    assert_eq!(drift.current_value, max * 0.25);
+    assert_eq!(drift.absolute_change, max * 0.25);
+    Ok(())
+}
+
+#[test]
+fn nonfinite_fields_leave_the_baseline_and_check_count_intact() -> KwaversResult<()> {
+    let mut checker = ConservationChecker::new(Grid::new(2, 1, 1, 1.0, 1.0, 1.0)?, 0.125);
+    checker.initialize(&charge_values(&[4.0, 4.0]), &["charge"])?;
     for invalid in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
-        fields.get_mut("density").unwrap()[[0, 0, 0]] = invalid;
-        assert!(
-            matches!(checker.initialize(&fields, &["density"]), Err(KwaversError::InvalidInput(message)) if message.contains("density"))
-        );
-        assert!(
-            matches!(checker.check(&fields, 1.0), Err(KwaversError::InvalidInput(message)) if message.contains("density"))
-        );
+        let fields = charge_values(&[invalid, 4.0]);
+        assert!(checker.initialize(&fields, &["charge"]).is_err());
+        assert!(checker.check(&fields, 1.0).is_err());
         assert_eq!(checker.check_count(), 0);
     }
-    fields.get_mut("density").unwrap()[[0, 0, 0]] = 2.0;
-    let boundary = checker.check(&fields, 1.0)?;
-    assert_eq!(boundary["density"].initial_value, 8.0);
-    assert_eq!(boundary["density"].relative_error, 0.125);
-    assert!(boundary["density"].passed);
+    let boundary = checker.check(&charge_values(&[4.0, 5.0]), 1.0)?;
+    assert_eq!(boundary["charge"].initial_value, 8.0);
+    assert_eq!(
+        (boundary["charge"].relative_error, boundary["charge"].passed),
+        (0.125, true)
+    );
     Ok(())
 }
 
 #[test]
-fn nearly_cancelling_field_uses_its_initial_absolute_integral() -> KwaversResult<()> {
-    let grid = Grid::new(2, 1, 1, 1.0, 1.0, 1.0)?;
-    let mut checker = ConservationChecker::new(grid, 0.01);
-    let mut charge = Array3::ones((2, 1, 1));
-    charge[[1, 0, 0]] = -1.0 + f64::EPSILON;
-    let mut fields = HashMap::from([("charge".to_owned(), charge)]);
-    checker.initialize(&fields, &["charge"])?;
-
-    fields.get_mut("charge").unwrap()[[0, 0, 0]] = 1.125;
-    let results = checker.check(&fields, 0.0)?;
-    let result = &results["charge"];
-    assert!((result.relative_error - 0.0625).abs() < 1e-14);
+fn a_positive_tolerance_preserves_a_drift_just_above_its_boundary() -> KwaversResult<()> {
+    let threshold = 0.25_f64;
+    let tiny = f64::from_bits(1);
+    let result = check_charge(&[4.0, 0.0], &[5.0, tiny], 1.0, threshold)?;
+    assert_eq!(result.absolute_change, 1.0);
+    assert_eq!(result.relative_error, threshold.next_up());
     assert!(!result.passed);
-
-    Ok(())
-}
-
-#[test]
-fn resolved_signed_integral_keeps_net_normalization_at_any_scale() -> KwaversResult<()> {
-    for unit_scale in [1.0, 1e-20] {
-        let grid = Grid::new(2, 1, 1, 1.0, 1.0, 1.0)?;
-        let mut checker = ConservationChecker::new(grid, 0.5);
-        let mut charge = Array3::from_elem((2, 1, 1), 4.0 * unit_scale);
-        charge[[1, 0, 0]] = -3.0 * unit_scale;
-        let mut fields = HashMap::from([("charge".to_owned(), charge)]);
-        checker.initialize(&fields, &["charge"])?;
-
-        fields.get_mut("charge").unwrap()[[0, 0, 0]] = 5.0 * unit_scale;
-        let results = checker.check(&fields, 0.0)?;
-        let result = &results["charge"];
-        assert!((result.relative_error - 1.0).abs() < 1e-14);
-        assert!(!result.passed);
-    }
-
+    let violations = ConservationViolationDetector::new(threshold)
+        .detect(&HashMap::from([("charge".into(), result)]), 1.0)?;
+    assert_eq!(violations.len(), 1);
     Ok(())
 }

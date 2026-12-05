@@ -50,8 +50,8 @@ pub struct ConservationResult {
     pub absolute_change: f64,
     /// Dimensionless drift relative to the initial net integral magnitude,
     /// or to the initial absolute integral when the net nearly cancels.
-    /// The largest finite value marks unscaled or overflowing error.
-    /// Positive underflow is represented by the smallest positive value.
+    /// Rounded up so every representable tolerance compares against the true drift.
+    /// Positive infinity marks unscaled drift or a ratio beyond binary64.
     pub relative_error: f64,
     /// Tolerance used for verification.
     pub tolerance: f64,

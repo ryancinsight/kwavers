@@ -72,8 +72,8 @@ impl ConservationViolationDetector {
     /// * `time` - Current simulation time
     /// # Errors
     /// Returns an error for a nonfinite or negative detector threshold, or
-    /// for a nonfinite or negative relative error. The largest finite relative
-    /// error marks unscaled drift or ratio overflow and is always critical.
+    /// for a NaN or negative relative error. Unscaled drift and overflowing ratios
+    /// are reported as critical with the largest finite error.
     ///
     pub fn detect(
         &mut self,
@@ -88,7 +88,7 @@ impl ConservationViolationDetector {
         }
         if let Some((name, _)) = results
             .iter()
-            .find(|(_, r)| !r.relative_error.is_finite() || r.relative_error < 0.0)
+            .find(|(_, r)| r.relative_error.is_nan() || r.relative_error < 0.0)
         {
             return Err(KwaversError::InvalidInput(format!(
                 "invalid relative conservation error for {name}"
@@ -98,9 +98,9 @@ impl ConservationViolationDetector {
         let mut detected = Vec::new();
         for (name, result) in results {
             let error = result.relative_error;
-            if !result.passed && (error > threshold || error == f64::MAX) {
+            if !result.passed && (error > threshold) {
                 // Fraction of the measured error in excess of the threshold.
-                let severity = if error == f64::MAX {
+                let severity = if error.is_infinite() {
                     1.0
                 } else {
                     (error - threshold) / error
@@ -111,7 +111,7 @@ impl ConservationViolationDetector {
                     time,
                     quantity: name.clone(),
                     law: result.law,
-                    relative_error: result.relative_error,
+                    relative_error: error.min(f64::MAX),
                     threshold,
                     severity,
                 };
