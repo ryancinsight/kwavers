@@ -16,21 +16,26 @@
 
 use aequitas::systems::{
     ct::StandardHu,
-    si::quantities::{AcousticImpedance, Dimensionless, Frequency, MassDensity, ReciprocalLength, Velocity},
+    si::quantities::{
+        AcousticImpedance, Dimensionless, Frequency, MassDensity, ReciprocalLength, Velocity,
+    },
 };
 
-use crate::acoustic_loss::{EffectivePropagationLoss, ReferenceLossLaw};
-use crate::error::{KwaversError, KwaversResult};
 use super::fundamental::{DENSITY_WATER_NOMINAL, SOUND_SPEED_AIR, SOUND_SPEED_WATER_SIM};
 use super::tissue_acoustics::{
-    ACOUSTIC_ABSORPTION_BRAIN, ACOUSTIC_ABSORPTION_SKULL_MIN, B_OVER_A_BONE,
-    B_OVER_A_SOFT_TISSUE, DENSITY_AIR, SOFT_TISSUE_ABSORPTION_POWER_Y,
+    ACOUSTIC_ABSORPTION_BRAIN, ACOUSTIC_ABSORPTION_SKULL_MIN, B_OVER_A_BONE, B_OVER_A_SOFT_TISSUE,
+    DENSITY_AIR, SOFT_TISSUE_ABSORPTION_POWER_Y,
+};
+use crate::acoustic_loss::{EffectivePropagationLoss, ReferenceLossLaw};
+use crate::error::{KwaversError, KwaversResult};
+
+use crate::units::{
+    reference_loss_from_decibels_per_centimetre, reference_loss_to_decibels_per_centimetre,
 };
 
-use crate::units::{reference_loss_from_decibels_per_centimetre, reference_loss_to_decibels_per_centimetre};
-
 /// Common frequency for the CT reference loss; not an operating frequency.
-pub const CT_LOSS_REFERENCE_FREQUENCY: Frequency = Frequency::from_base(super::REFERENCE_FREQUENCY_HZ);
+pub const CT_LOSS_REFERENCE_FREQUENCY: Frequency =
+    Frequency::from_base(super::REFERENCE_FREQUENCY_HZ);
 
 /// Calibrated voxel properties in canonical units.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -119,9 +124,13 @@ impl HuAcousticModel {
             || points[2].hu.into_hu() != 0.0
             || points[3].hu.into_hu() <= 0.0
             || points.iter().any(|p| !p.properties.is_valid())
-            || points.windows(2).any(|p| p[1].hu.checked_difference(p[0].hu).is_none())
+            || points
+                .windows(2)
+                .any(|p| p[1].hu.checked_difference(p[0].hu).is_none())
         {
-            return Err(KwaversError::InvalidInput("Invalid CT calibration anchors".into()));
+            return Err(KwaversError::InvalidInput(
+                "Invalid CT calibration anchors".into(),
+            ));
         }
         Ok(Self { points })
     }
@@ -149,18 +158,25 @@ impl HuAcousticModel {
                 return Ok(right.properties);
             }
             if hu < right.hu {
-                let weight = hu.checked_difference(left.hu)
+                let weight = hu
+                    .checked_difference(left.hu)
                     .zip(right.hu.checked_difference(left.hu))
                     .and_then(|(x, width)| x.checked_ratio(width))
-                    .ok_or_else(|| KwaversError::InvalidInput("Invalid CT interpolation interval".into()))?;
+                    .ok_or_else(|| {
+                        KwaversError::InvalidInput("Invalid CT interpolation interval".into())
+                    })?;
                 let result = left.properties.interpolate(right.properties, weight);
                 if !result.is_valid() {
-                    return Err(KwaversError::InvalidInput("Nonrepresentable CT material interpolation".into()));
+                    return Err(KwaversError::InvalidInput(
+                        "Nonrepresentable CT material interpolation".into(),
+                    ));
                 }
                 return Ok(result);
             }
         }
-        Err(KwaversError::InvalidInput("CT coordinate not covered by calibration".into()))
+        Err(KwaversError::InvalidInput(
+            "CT coordinate not covered by calibration".into(),
+        ))
     }
 
     /// Decode a raw standard-HU scalar at an array or foreign-language boundary.
@@ -177,13 +193,15 @@ impl HuAcousticModel {
     /// Invalid input yields NaN, not a fabricated material.
     #[must_use]
     pub fn density(&self, hu: f64) -> f64 {
-        self.properties_from_hu(hu).map_or(f64::NAN, |p| p.density.into_base())
+        self.properties_from_hu(hu)
+            .map_or(f64::NAN, |p| p.density.into_base())
     }
 
     /// Scalar velocity at a legacy numerical boundary, in m/s.
     #[must_use]
     pub fn sound_speed(&self, hu: f64) -> f64 {
-        self.properties_from_hu(hu).map_or(f64::NAN, |p| p.sound_speed.into_base())
+        self.properties_from_hu(hu)
+            .map_or(f64::NAN, |p| p.sound_speed.into_base())
     }
 
     /// Bounded positive-HU interpolation fraction (not a measured porosity).
@@ -198,19 +216,23 @@ impl HuAcousticModel {
     /// Legacy reference-loss wire value in dB/cm at 1 MHz.
     #[must_use]
     pub fn absorption(&self, hu: f64) -> f64 {
-        self.properties_from_hu(hu).map_or(f64::NAN, |p| reference_loss_to_decibels_per_centimetre(p.reference_loss))
+        self.properties_from_hu(hu).map_or(f64::NAN, |p| {
+            reference_loss_to_decibels_per_centimetre(p.reference_loss)
+        })
     }
 
     /// Scalar loss exponent at a numerical boundary.
     #[must_use]
     pub fn power_law_exponent(&self, hu: f64) -> f64 {
-        self.properties_from_hu(hu).map_or(f64::NAN, |p| p.loss_exponent.into_base())
+        self.properties_from_hu(hu)
+            .map_or(f64::NAN, |p| p.loss_exponent.into_base())
     }
 
     /// Scalar B/A at a numerical boundary.
     #[must_use]
     pub fn nonlinearity(&self, hu: f64) -> f64 {
-        self.properties_from_hu(hu).map_or(f64::NAN, |p| p.nonlinearity.into_base())
+        self.properties_from_hu(hu)
+            .map_or(f64::NAN, |p| p.nonlinearity.into_base())
     }
 }
 
@@ -231,11 +253,30 @@ impl Default for HuAcousticModel {
         Self {
             points: [
                 point(-950.0, DENSITY_AIR, SOUND_SPEED_AIR, 0.0, 2.0, 0.4),
-                point(-100.0, 904.0, 1450.0, ACOUSTIC_ABSORPTION_BRAIN,
-                    SOFT_TISSUE_ABSORPTION_POWER_Y, B_OVER_A_SOFT_TISSUE),
-                point(0.0, DENSITY_WATER_NOMINAL, SOUND_SPEED_WATER_SIM,
-                    ACOUSTIC_ABSORPTION_BRAIN, SOFT_TISSUE_ABSORPTION_POWER_Y, B_OVER_A_SOFT_TISSUE),
-                point(1500.0, 2100.0, 2900.0, ACOUSTIC_ABSORPTION_SKULL_MIN, 1.0, B_OVER_A_BONE),
+                point(
+                    -100.0,
+                    904.0,
+                    1450.0,
+                    ACOUSTIC_ABSORPTION_BRAIN,
+                    SOFT_TISSUE_ABSORPTION_POWER_Y,
+                    B_OVER_A_SOFT_TISSUE,
+                ),
+                point(
+                    0.0,
+                    DENSITY_WATER_NOMINAL,
+                    SOUND_SPEED_WATER_SIM,
+                    ACOUSTIC_ABSORPTION_BRAIN,
+                    SOFT_TISSUE_ABSORPTION_POWER_Y,
+                    B_OVER_A_SOFT_TISSUE,
+                ),
+                point(
+                    1500.0,
+                    2100.0,
+                    2900.0,
+                    ACOUSTIC_ABSORPTION_SKULL_MIN,
+                    1.0,
+                    B_OVER_A_BONE,
+                ),
             ],
         }
     }
@@ -247,22 +288,29 @@ mod tests {
     use aequitas::systems::si::quantities::{Frequency, Length};
 
     fn near(actual: f64, expected: f64, tolerance: f64) {
-        assert!((actual - expected).abs() <= tolerance, "{actual} != {expected}");
+        assert!(
+            (actual - expected).abs() <= tolerance,
+            "{actual} != {expected}"
+        );
     }
 
     #[test]
     fn representative_standard_hu_regressions() {
         let model = HuAcousticModel::default();
         for (hu, rho, c) in [
-            (-1024.0, 1.204, 343.0), (-1000.0, 1.204, 343.0),
-            (-980.0, 1.204, 343.0), (-950.0, 1.204, 343.0),
+            (-1024.0, 1.204, 343.0),
+            (-1000.0, 1.204, 343.0),
+            (-980.0, 1.204, 343.0),
+            (-950.0, 1.204, 343.0),
             (-800.0, 160.520_941_176_470_61, 538.352_941_176_470_6),
-            (-100.0, 904.0, 1450.0), (0.0, 1000.0, 1500.0),
+            (-100.0, 904.0, 1450.0),
+            (0.0, 1000.0, 1500.0),
             (50.0, 1036.666_666_666_666_7, 1546.666_666_666_666_7),
             (299.0, 1219.266_666_666_666_7, 1779.066_666_666_666_6),
             (301.0, 1220.733_333_333_333_3, 1780.933_333_333_333_4),
             (1000.0, 1733.333_333_333_333_3, 2433.333_333_333_333),
-            (1500.0, 2100.0, 2900.0), (2000.0, 2100.0, 2900.0),
+            (1500.0, 2100.0, 2900.0),
+            (2000.0, 2100.0, 2900.0),
             (31_743.0, 2100.0, 2900.0),
         ] {
             let properties = model.properties_from_hu(hu).expect("valid fixture");
@@ -275,8 +323,16 @@ mod tests {
     fn continuity_and_scanner_override() {
         let model = HuAcousticModel::default();
         for anchor in [-950.0, -100.0, 0.0, 300.0, 1500.0] {
-            near(model.density(anchor - 1e-6), model.density(anchor + 1e-6), 1e-5);
-            near(model.sound_speed(anchor - 1e-6), model.sound_speed(anchor + 1e-6), 1e-5);
+            near(
+                model.density(anchor - 1e-6),
+                model.density(anchor + 1e-6),
+                1e-5,
+            );
+            near(
+                model.sound_speed(anchor - 1e-6),
+                model.sound_speed(anchor + 1e-6),
+                1e-5,
+            );
         }
         let mut points = *model.points();
         points[3].properties.sound_speed = Velocity::from_base(3100.0);
@@ -298,10 +354,13 @@ mod tests {
         let reflected = ((r - 1.0) / (r + 1.0)).powi(2);
         near(transmitted, 0.001_100_652_531_669_478_8, 1e-12);
         near(transmitted + reflected, 1.0, 1e-12);
-        for (f, expected) in [(220e3, 3.164_425_750_646_138_6e-7),
-            (500e3, 1.181_396_578_169_546_7e-6), (1e6, 3.973_161_723_878_772_4e-7)] {
-            let phase: Dimensionless = Frequency::from_base(f) * Length::from_base(0.002)
-                / air.sound_speed;
+        for (f, expected) in [
+            (220e3, 3.164_425_750_646_138_6e-7),
+            (500e3, 1.181_396_578_169_546_7e-6),
+            (1e6, 3.973_161_723_878_772_4e-7),
+        ] {
+            let phase: Dimensionless =
+                Frequency::from_base(f) * Length::from_base(0.002) / air.sound_speed;
             let q = 2.0 * core::f64::consts::PI * phase.into_base();
             let slab = 1.0 / (1.0 + 0.25 * (r - r.recip()).powi(2) * q.sin().powi(2));
             near(slab, expected, 1e-12);
@@ -336,8 +395,11 @@ mod tests {
         let water = model.properties_from_hu(0.0).expect("water");
         let bone = model.properties_from_hu(1500.0).expect("bone");
         let mid = model.properties_from_hu(750.0).expect("midpoint");
-        near(mid.reference_loss.into_base(),
-            (water.reference_loss.into_base() + bone.reference_loss.into_base()) / 2.0, 1e-12);
+        near(
+            mid.reference_loss.into_base(),
+            (water.reference_loss.into_base() + bone.reference_loss.into_base()) / 2.0,
+            1e-12,
+        );
         near(mid.loss_exponent.into_base(), 1.05, 1e-12);
     }
 }
