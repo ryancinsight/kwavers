@@ -10,9 +10,12 @@ The default PSTD gate is relative L2 < 0.01, relative L∞ < 0.05, and an RMS
 ratio inside [0.99, 1.01]. A one-sample delay fails because the best integer
 lag must be 0. That is the documented comparison criterion. A measured row
 can carry a tighter bound, stated in its note: the homogeneous cases below
-reproduced k-wave-python to about 1e-14 and are held to 1e-8. FDTD
-dispersion is not given this bound, and this suite does not use the loose
-solver profiles.
+reproduced k-wave-python to about 1e-14 and are held to 1e-8. That
+agreement is two float64 k-space updates: `Simulation.run` is the Rust
+extension, initial pressure is copied into it, and setting pykwavers
+`pml_alpha` to 0 moves only that side (L2 1.22) while k-wave-python is
+still called once. FDTD dispersion is not given this bound, and this
+suite does not use the loose solver profiles.
 
 MATLAB filenames: `ucl-bug/k-wave` `41c8d07b6f66d5533ed9255b180541fcb486f425`.
 k-wave-python paths: `waltsims/k-wave-python` `8a01d50d049a7c294d3084e0cff77e4acc1176f7` (51 example files).
