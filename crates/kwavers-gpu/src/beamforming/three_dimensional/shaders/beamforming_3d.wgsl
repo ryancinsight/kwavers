@@ -4,13 +4,19 @@
 // `three_dimensional::tests` asserts this shader and the CPU reference agree to
 // an epsilon bound; keep the two algorithms identical.
 //
-//   I_DAS(r_v) = (1/N_f) Σ_f Σ_i w_i · x_i^f(τ_i · f_s),  τ_i = |r_v − r_i| / c
+//   I_DAS(r_v) = (1/N_f) Σ_f Σ_i w_i · x_i^f(τ_i · f_s),
+//   τ_i = τ_tx^f(r_v) + |r_v − r_i| / c,   τ_tx^f(r_v) = (r_v · u_f) / c
+//
+// where u_f is frame f's plane-wave transmit steering direction (unit
+// vector; broadside = (0, 0, 1)) and time zero is the wave crossing the
+// array reference plane through the array centre.
 //
 // Buffer layout (must match `processor.rs` / `dispatch.rs`):
 //   rf_data           : f32[ (frame*channels + ch) * num_samples + sample ]
 //   output            : f32[ x + y*VX + z*VX*VY ]
 //   element_positions : f32[ 3*ch + {0,1,2} ]  (centred element coordinates, m)
 //   apodization       : f32[ ch ]              (per-element weight)
+//   steering_dirs     : vec4[ frame ]          (u_f in .xyz, .w unused)
 
 struct Params {
     // vec4 (not vec3) so each block is exactly 16 bytes, matching the host
@@ -36,6 +42,7 @@ struct Params {
 @group(0) @binding(2) var<uniform> params: Params;
 @group(0) @binding(3) var<storage, read> apodization: array<f32>;
 @group(0) @binding(4) var<storage, read> element_positions: array<f32>;
+@group(0) @binding(5) var<storage, read> steering_dirs: array<vec4<f32>>;
 
 // Linearly-interpolated RF sample at fractional index `tau_s`; 0 outside the
 // recorded window (no wrap-around), matching the CPU `rf_get` closure.
@@ -73,13 +80,16 @@ fn delay_and_sum_main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
     var acc = 0.0;
     for (var frame = 0u; frame < params.num_frames; frame = frame + 1u) {
+        // Plane-wave transmit leg for this frame's steering direction,
+        // shared by all receive elements: τ_tx = (r_v · u_f) / c.
+        let tau_tx_s = dot(pv, steering_dirs[frame].xyz) / c * fs;
         for (var ch = 0u; ch < channels; ch = ch + 1u) {
             let ep = vec3<f32>(
                 element_positions[3u * ch],
                 element_positions[3u * ch + 1u],
                 element_positions[3u * ch + 2u],
             );
-            let tau_s = length(pv - ep) / c * fs;
+            let tau_s = tau_tx_s + length(pv - ep) / c * fs;
             acc = acc + apodization[ch] * rf_interp(frame, ch, channels, tau_s);
         }
     }

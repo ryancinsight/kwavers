@@ -94,6 +94,23 @@ impl<'a> DelaySumGPU<'a> {
                     usage: wgpu::BufferUsages::STORAGE,
                 });
 
+        // Per-frame plane-wave transmit steering directions (unit vectors,
+        // .xyz used, .w padding), expanded host-side with the config's
+        // reuse-last rule so the shader indexes directly by frame.
+        let steering_dirs: Vec<[f32; 4]> = (0..frames)
+            .map(|frame| {
+                let u = self.config.transmit_direction_for_frame(frame);
+                [u[0] as f32, u[1] as f32, u[2] as f32, 0.0]
+            })
+            .collect();
+        let steering_dirs_buffer =
+            self.device
+                .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                    label: Some("Steering Directions Buffer"),
+                    contents: bytemuck::cast_slice(&steering_dirs),
+                    usage: wgpu::BufferUsages::STORAGE,
+                });
+
         let apodization_window_u32 = match apodization_window {
             Beamforming3dApodizationWindow::Rectangular => 0,
             Beamforming3dApodizationWindow::Hamming => 1,
@@ -182,6 +199,14 @@ impl<'a> DelaySumGPU<'a> {
                     binding: 4,
                     resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
                         buffer: &element_positions_buffer,
+                        offset: 0,
+                        size: None,
+                    }),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                        buffer: &steering_dirs_buffer,
                         offset: 0,
                         size: None,
                     }),

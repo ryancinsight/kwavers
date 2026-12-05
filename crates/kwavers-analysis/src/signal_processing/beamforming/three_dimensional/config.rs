@@ -84,6 +84,15 @@ pub struct BeamformingConfig3D {
     pub sampling_frequency: f64,
     /// Sound speed in tissue (m/s)
     pub sound_speed: f64,
+    /// Plane-wave transmit steering angles per compounded frame, as
+    /// `(θ_xz, θ_yz)` pairs in radians: θ_xz steers in the x–z plane,
+    /// θ_yz in the y–z plane. Frame `f` uses entry `min(f, len − 1)`
+    /// (the last entry is reused for extra frames); an empty list means
+    /// broadside (0, 0) for every frame. The transmit time-of-flight from
+    /// the array reference plane (through the array centre, normal +z) to
+    /// a voxel **r**_v is `(r_v · u) / c` with unit direction
+    /// `u = (sin θ_xz · cos θ_yz, sin θ_yz, cos θ_xz · cos θ_yz)`.
+    pub transmit_steering_angles: Vec<(f64, f64)>,
     /// GPU device selection
     pub gpu_device: Option<String>,
     /// Enable real-time streaming
@@ -103,10 +112,46 @@ impl Default for BeamformingConfig3D {
             center_frequency: 2.5 * MHZ_TO_HZ,
             sampling_frequency: 50e6,
             sound_speed: SOUND_SPEED_TISSUE,
+            transmit_steering_angles: Vec::new(),
             gpu_device: None,
             enable_streaming: true,
             streaming_buffer_size: 16,
         }
+    }
+}
+
+impl BeamformingConfig3D {
+    /// Steering angles `(θ_xz, θ_yz)` (radians) for compounded frame
+    /// `frame`: entry `min(frame, len − 1)` of
+    /// [`Self::transmit_steering_angles`], or broadside `(0.0, 0.0)` when
+    /// the list is empty.
+    #[must_use]
+    pub fn steering_angles_for_frame(&self, frame: usize) -> (f64, f64) {
+        if self.transmit_steering_angles.is_empty() {
+            (0.0, 0.0)
+        } else {
+            self.transmit_steering_angles[frame.min(self.transmit_steering_angles.len() - 1)]
+        }
+    }
+
+    /// Unit transmit direction for frame `frame`:
+    /// `u = (sin θ_xz · cos θ_yz, sin θ_yz, cos θ_xz · cos θ_yz)`.
+    /// Broadside is `(0, 0, 1)`.
+    #[must_use]
+    pub fn transmit_direction_for_frame(&self, frame: usize) -> [f64; 3] {
+        let (theta, phi) = self.steering_angles_for_frame(frame);
+        [theta.sin() * phi.cos(), phi.sin(), theta.cos() * phi.cos()]
+    }
+
+    /// Transmit time-of-flight (s) for frame `frame`'s plane wave from
+    /// the array reference plane (through the array centre, normal +z) to
+    /// `voxel` (m): `(r_v · u) / c`. Negative for voxels behind the
+    /// reference plane; the round-trip delay `τ_tx + |r_v − r_i| / c`
+    /// stays non-negative for voxels in front of every element plane.
+    #[must_use]
+    pub fn transmit_time_of_flight(&self, frame: usize, voxel: [f64; 3]) -> f64 {
+        let u = self.transmit_direction_for_frame(frame);
+        (voxel[0] * u[0] + voxel[1] * u[1] + voxel[2] * u[2]) / self.sound_speed
     }
 }
 
@@ -137,6 +182,36 @@ mod tests {
         assert_eq!(config.volume_dims, (128, 128, 128));
         assert_eq!(config.num_elements_3d, (32, 32, 16));
         assert_eq!(config.center_frequency, 2.5 * MHZ_TO_HZ);
+    }
+
+    #[test]
+    fn test_transmit_direction_broadside_default() {
+        let config = BeamformingConfig3D::default();
+        assert_eq!(config.steering_angles_for_frame(0), (0.0, 0.0));
+        assert_eq!(config.steering_angles_for_frame(7), (0.0, 0.0));
+        assert_eq!(config.transmit_direction_for_frame(3), [0.0, 0.0, 1.0]);
+        // Broadside transmit time-of-flight to a voxel at depth z is z / c.
+        let tof = config.transmit_time_of_flight(0, [0.0, 0.0, 0.015]);
+        assert!((tof - 0.015 / config.sound_speed).abs() < 1e-12);
+    }
+
+    #[test]
+    fn test_transmit_direction_steered_and_reuse_last() {
+        let theta = 20.0_f64.to_radians();
+        let config = BeamformingConfig3D {
+            transmit_steering_angles: vec![(theta, 0.0)],
+            ..BeamformingConfig3D::default()
+        };
+        // Frames past the end of the list reuse the last entry.
+        assert_eq!(config.steering_angles_for_frame(5), (theta, 0.0));
+        let u = config.transmit_direction_for_frame(0);
+        assert!((u[0] - theta.sin()).abs() < 1e-12);
+        assert!((u[1]).abs() < 1e-12);
+        assert!((u[2] - theta.cos()).abs() < 1e-12);
+        // τ_tx for voxel (x, 0, z) is (z·cos θ + x·sin θ) / c.
+        let tof = config.transmit_time_of_flight(0, [6e-3, 0.0, 12e-3]);
+        let expected = (12e-3 * theta.cos() + 6e-3 * theta.sin()) / config.sound_speed;
+        assert!((tof - expected).abs() < 1e-12);
     }
 
     #[test]

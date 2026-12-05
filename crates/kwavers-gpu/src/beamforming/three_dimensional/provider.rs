@@ -65,6 +65,7 @@ impl WgpuBeamformingProvider {
                     uniform(2),
                     storage_ro(3),
                     storage_ro(4),
+                    storage_ro(5),
                 ],
             });
 
