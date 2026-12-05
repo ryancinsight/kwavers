@@ -93,10 +93,12 @@ impl<T: eunomia::FloatElement + std::fmt::Debug + Clone + std::ops::Neg<Output =
     fn calculate_stiffness_factor(&self, youngs_modulus: T) -> T {
         let one = T::ONE;
         let zero = T::ZERO;
-        if youngs_modulus <= zero {
-            // Continuous extension of the corrected law: f(E) → 0 as
-            // E → 0⁺, so a non-positive (nonphysical) modulus takes the
-            // zero-stiffness limit, not the homogeneous limit.
+        if youngs_modulus < zero {
+            // A negative (invalid) modulus retains the homogeneous barrier.
+            return one;
+        }
+        if youngs_modulus == zero {
+            // Continuous zero-stiffness limit of the law for positive E.
             return zero;
         }
 
@@ -205,6 +207,17 @@ mod tests {
     }
 
     #[test]
+    fn test_negative_modulus_retains_homogeneous_barrier() {
+        let model = test_model();
+        let negative_factor = model.calculate_stiffness_factor(-1e4);
+        assert_eq!(negative_factor, 1.0);
+        assert_eq!(
+            model.calculate_nucleation_rate(-1e8, ROOM_TEMPERATURE_K, negative_factor),
+            model.calculate_nucleation_rate(-1e8, ROOM_TEMPERATURE_K, 1.0),
+        );
+    }
+
+    #[test]
     fn test_stiffness_factor_logic() {
         let model = test_model();
         let temp = ROOM_TEMPERATURE_K;
@@ -226,7 +239,11 @@ mod tests {
         // ΔG_c·f(E), so softer tissue nucleates faster than stiff tissue,
         // J(E_soft) > J(E_stiff). At −100 MPa both rates are
         // f64-representable (see test_nucleation_tension_invariant).
+        let j_zero =
+            model.calculate_nucleation_rate(-1e8, temp, model.calculate_stiffness_factor(0.0));
+        assert_eq!(j_zero, model.pre_exponential_factor);
         let j_soft = model.calculate_nucleation_rate(-1e8, temp, soft_factor);
+        assert!(j_soft < j_zero);
         let j_stiff =
             model.calculate_nucleation_rate(-1e8, temp, model.calculate_stiffness_factor(1e6));
         assert!(
