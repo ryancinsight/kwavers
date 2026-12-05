@@ -4,8 +4,8 @@ use leto::Array3;
 
 use kwavers_core::traversal::zip_mut;
 
+use super::super::dispersion::power_law_phase_velocity;
 use super::SpatiallyVaryingAbsorption;
-use kwavers_core::constants::numerical::TWO_PI;
 
 impl SpatiallyVaryingAbsorption {
     #[must_use]
@@ -103,73 +103,83 @@ impl SpatiallyVaryingAbsorption {
 
         Ok(())
     }
-    /// Phase velocity field.
+    /// Phase velocity at `frequency` in Hz.
     ///
-    /// Kramers–Kronig dispersion companion to the power-law absorption
-    /// `α(x, f) = α₀(x) · (f / f_ref)^γ(x)`:
+    /// The supplied sound-speed field is measured at this model’s
+    /// attenuation reference frequency. Use
+    /// [Self::phase_velocity_field_with_speed_reference] to select a
+    /// different sound-speed anchor.
     ///
-    /// ```text
-    /// c(x, f) = c₀(x) / (1 + c₀(x) · tan(πγ/2) · α(x, f) / ω)
-    /// ```
-    ///
-    /// with `ω = 2πf` and `α(x, f)` the absorption at the evaluation
-    /// frequency (not `α₀` itself: `α₀` is defined at `f_ref` and is not
-    /// a per-(rad/s)^γ prefactor). At `γ = 1` the tangent diverges and
-    /// the Szabo limit is logarithmic, taken against the same
-    /// per-(rad/s)^γ prefactor `a = α₀/ω_ref^γ` used by the
-    /// Kramers–Kronig relation in `kwavers-physics`:
-    ///
-    /// ```text
-    /// c(x, f) = c₀(x) / (1 − c₀(x) · (2/π) · a · ln(ω/ω_ref))   (γ = 1)
-    /// ```
-    ///
-    /// The logarithmic branch is used for `|γ − 1| < 1e-6`.
     /// # Errors
-    /// - Returns `KwaversError::InvalidInput` if the precondition for invalid or out-of-range input parameters is violated.
-    ///
+    /// Returns an error if a field shape or the dispersion inputs are invalid.
     pub fn phase_velocity_field(
         &self,
         frequency: f64,
-        c0_field: &Array3<f64>,
+        reference_speed_field: &Array3<f64>,
+    ) -> KwaversResult<Array3<f64>> {
+        self.phase_velocity_field_with_speed_reference(frequency, self.f_ref, reference_speed_field)
+    }
+
+    /// Phase velocity with separate attenuation and sound-speed anchors.
+    ///
+    /// The sound-speed anchor and evaluation frequency are in Hz. A zero
+    /// sound-speed anchor uses the low-frequency speed convention for lossy
+    /// exponents above one. For the logarithmic exponent-one case, supply
+    /// a positive sound-speed anchor. The attenuation includes any configured
+    /// temperature correction. See [super::super::dispersion::power_law_phase_velocity].
+    ///
+    /// # Errors
+    /// Returns an error for mismatched fields, invalid frequencies or
+    /// coefficients, or a nonpositive/nonfinite phase velocity.
+    pub fn phase_velocity_field_with_speed_reference(
+        &self,
+        frequency: f64,
+        speed_reference_hz: f64,
+        reference_speed_field: &Array3<f64>,
     ) -> KwaversResult<Array3<f64>> {
         if !self.dispersion_correction {
-            return Ok(c0_field.clone());
+            return Ok(reference_speed_field.clone());
         }
 
-        if c0_field.shape() != self.alpha_0_field.shape() {
+        if reference_speed_field.shape() != self.alpha_0_field.shape() {
             return Err(KwaversError::InvalidInput(
                 "Sound speed field dimension mismatch".to_owned(),
             ));
         }
 
-        let [nx, ny, nz] = c0_field.shape();
-        let mut c_field = Array3::zeros([nx, ny, nz]);
-
-        let omega = TWO_PI * frequency;
-        let omega_ref = TWO_PI * self.f_ref;
-        let freq_ratio = frequency / self.f_ref;
+        let attenuation = if self.temperature_field.is_some() {
+            std::borrow::Cow::Owned(self.compute_absorption_field(self.f_ref))
+        } else {
+            std::borrow::Cow::Borrowed(&self.alpha_0_field)
+        };
+        let mut c_field = Array3::zeros(self.alpha_0_field.shape());
 
         zip_mut(
             c_field.view_mut(),
             (
-                c0_field.view(),
-                self.alpha_0_field.view(),
+                reference_speed_field.view(),
+                attenuation.view(),
                 self.gamma_field.view(),
             ),
-            |c, (&c0, &alpha_0, &gamma)| {
-                let dispersion = if (gamma - 1.0).abs() < 1e-6 {
-                    // γ = 1 Szabo limit: −(2/π)·a·ln(ω/ω_ref) with
-                    // a = α₀/ω_ref^γ the per-(rad/s)^γ prefactor.
-                    let a = alpha_0 / omega_ref.powf(gamma);
-                    -(2.0 / std::f64::consts::PI) * a * (omega / omega_ref).ln()
-                } else {
-                    let tan_term = (std::f64::consts::PI * gamma / 2.0).tan();
-                    let alpha_omega = alpha_0 * freq_ratio.powf(gamma);
-                    tan_term * alpha_omega / omega
-                };
-                *c = c0 / c0.mul_add(dispersion, 1.0);
+            |c, (&reference_speed, &alpha, &gamma)| {
+                *c = power_law_phase_velocity(
+                    frequency,
+                    speed_reference_hz,
+                    reference_speed,
+                    self.f_ref,
+                    alpha,
+                    gamma,
+                )
+                .unwrap_or(f64::NAN);
             },
         );
+
+        if c_field.iter().any(|speed| speed.is_nan()) {
+            return Err(KwaversError::InvalidInput(
+                "Power-law dispersion inputs must yield a finite, positive phase velocity"
+                    .to_owned(),
+            ));
+        }
 
         Ok(c_field)
     }

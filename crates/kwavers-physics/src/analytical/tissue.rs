@@ -13,7 +13,6 @@ use kwavers_core::constants::tissue_acoustics::{
     DENSITY_MUSCLE, SOUND_SPEED_BLOOD, SOUND_SPEED_BRAIN, SOUND_SPEED_CARTILAGE, SOUND_SPEED_FAT,
     SOUND_SPEED_KIDNEY, SOUND_SPEED_LIVER, SOUND_SPEED_MUSCLE,
 };
-use std::f64::consts::PI;
 
 // ─── Water properties ─────────────────────────────────────────────────────────
 
@@ -150,10 +149,10 @@ pub fn tissue_absorption_db_cm(f_mhz: &[f64], tissue: &str) -> Vec<f64> {
 /// 1/c(ω) = 1/c_ref − (2/π)·α₀′·ln(ω/ω_ref)   (y = 1)
 /// ```
 ///
-/// On both branches `c` increases with frequency, `c(ω_ref) = c_ref`
-/// exactly, and the `y ≠ 1` branch is continuous into the logarithmic
-/// branch as `y → 1` from either side. The logarithmic branch is used
-/// for `|y − 1| < 1e-6`.
+/// For a finite positive phase velocity, `c` increases with frequency in
+/// the soft-tissue regime `1 ≤ y < 2`. At the anchor `c(ω_ref) = c_ref`,
+/// and the general form approaches the logarithmic limit on both sides.
+/// Invalid inputs or nonpositive phase velocities produce `NaN`.
 ///
 /// # Arguments
 /// * `f_hz` – frequencies `Hz`
@@ -173,29 +172,18 @@ pub fn kramers_kronig_sound_speed(
     f_ref_hz: f64,
     c_ref: f64,
 ) -> Vec<f64> {
-    let two_pi = 2.0 * PI;
-    // Per-(rad/s)^y prefactor of α(ω) = α₀′·ω^y.
-    let alpha0_rad = alpha0_np_m_hzy / two_pi.powf(y);
-    let omega_ref = two_pi * f_ref_hz;
-    if (y - 1.0).abs() < 1e-6 {
-        // y = 1 limit: logarithmic dispersion (not zero — the previous
-        // implementation returned c_ref unchanged here).
-        return f_hz
-            .iter()
-            .map(|&f| {
-                let omega = two_pi * f;
-                let inv_c = 1.0 / c_ref - (2.0 / PI) * alpha0_rad * (omega / omega_ref).ln();
-                1.0 / inv_c
-            })
-            .collect();
-    }
-    let tan_term = (PI * y / 2.0).tan();
-    let omega_ref_pow = omega_ref.powf(y - 1.0);
+    let attenuation_at_ref = alpha0_np_m_hzy * f_ref_hz.powf(y);
     f_hz.iter()
         .map(|&f| {
-            let omega = two_pi * f;
-            let inv_c = 1.0 / c_ref + alpha0_rad * tan_term * (omega.powf(y - 1.0) - omega_ref_pow);
-            1.0 / inv_c
+            kwavers_medium::absorption::dispersion::power_law_phase_velocity(
+                f,
+                f_ref_hz,
+                c_ref,
+                f_ref_hz,
+                attenuation_at_ref,
+                y,
+            )
+            .unwrap_or(f64::NAN)
         })
         .collect()
 }
