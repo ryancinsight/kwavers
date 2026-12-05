@@ -6,7 +6,7 @@
 //!
 //! Each first-order section has unity gain at Nyquist and a zero at DC:
 //!
-//! ```
+//! ```text
 //! H(z) = g (1 − z⁻¹) / (1 − α z⁻¹),  g = (1 + α)/2.
 //! ```
 //!
