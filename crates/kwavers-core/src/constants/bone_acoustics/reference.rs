@@ -28,7 +28,7 @@ pub const BONE_SOUND_SPEED: Velocity = Velocity::from_base(3500.0);
 /// primary acoustic barrier. Distinct from `BONE_SOUND_SPEED` (3500 m/s for
 /// dense cortical), which applies to long bones with minimal cancellous content.
 ///
-/// References:
+/// Background references for skull acoustics and transcranial focusing:
 /// - Fry & Barger (1978). "Acoustical properties of the human skull."
 ///   J. Acoust. Soc. Am. 63(5), 1576–1590. DOI: 10.1121/1.381852.
 /// - Marsac et al. (2012). "MR-guided adaptive focusing of therapeutic
