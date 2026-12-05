@@ -6,6 +6,15 @@ from dataclasses import dataclass
 
 MATLAB_TREE = "41c8d07b6f66d5533ed9255b180541fcb486f425"
 KWAVE_PYTHON_TREE = "8a01d50d049a7c294d3084e0cff77e4acc1176f7"
+# HEAD of JClingo/k-wave-julia main. KWave.jl requires Julia >= 1.12.
+KWAVE_JULIA_TREE = "dc5649fb768b18d10c2705fbbd491cfc70437825"
+
+JULIA_NOT_IN_CI = (
+    "Not a live third reference. The k-Wave comparison job has no Julia, and "
+    "KWave.jl requires Julia >= 1.12. The pinned script is also a reduced "
+    "variant: it does not use this example's grid, source, and sensor, so its "
+    "output is not the k-wave-python reference."
+)
 
 # Not an example. The B-mode script imports it.
 EXCLUDED_HELPERS = ("legacy/us_bmode_linear_transducer/example_utils.py",)
@@ -30,6 +39,10 @@ class ExampleRecord:
     tier: str
     note: str
     runner: str | None = None
+    python_aliases: tuple[str, ...] = ()
+    # True only when the Julia script is the same discrete problem as the
+    # MATLAB example. None of the pinned scripts are.
+    julia_same_problem: bool = False
 
     def __post_init__(self) -> None:
         if self.status not in {"pass", "fail", "gap", "not_covered"}:
@@ -42,6 +55,11 @@ class ExampleRecord:
             raise ValueError(f"{self.example_id}: {self.status} requires a runner")
         if self.status == "gap" and self.runner is not None:
             raise ValueError(f"{self.example_id}: a gap cannot claim a runner")
+        overlap = set(self.kwave_python) & set(self.python_aliases)
+        if overlap:
+            raise ValueError(f"{self.example_id}: alias repeats the canonical path {overlap}")
+        if self.julia_same_problem and self.kwave_jl is None:
+            raise ValueError(f"{self.example_id}: same-problem Julia port is missing")
 
 
 def row(
@@ -57,6 +75,8 @@ def row(
     *,
     kwave_jl: str | None = None,
     runner: str | None = None,
+    python_aliases: tuple[str, ...] = (),
+    julia_same_problem: bool = False,
 ) -> ExampleRecord:
     return ExampleRecord(
         example_id=example_id,
@@ -70,4 +90,6 @@ def row(
         tier=tier,
         note=note,
         runner=runner,
+        python_aliases=python_aliases,
+        julia_same_problem=julia_same_problem,
     )

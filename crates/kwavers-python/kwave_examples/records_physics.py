@@ -10,15 +10,13 @@ _NA = (
         "Controlling the absorbing boundary",
         "na",
         "example_na_controlling_the_PML.m",
-        (
-            "na_controlling_the_PML.py",
-            "legacy/na_controlling_the_pml/na_controlling_the_pml.ipynb",
-        ),
+        ("na_controlling_the_PML.py",),
         ("pml size", "pml alpha", "pml inside"),
         "not_covered",
         "fast",
         "pykwavers exposes PML size, per-axis alpha, and inside/outside. "
         "The legacy notebook is the same example.",
+        python_aliases=("legacy/na_controlling_the_pml/na_controlling_the_pml.ipynb",),
     ),
     row(
         "na_source_smoothing",
@@ -85,6 +83,7 @@ _NA = (
         "not_covered",
         "scheduled",
         "pykwavers.SolverType.Nonlinear and Medium.nonlinearity exist.",
+        kwave_jl="KWave.jl/examples/tvsp_nonlinear_propagation_1d.jl",
     ),
     row(
         "na_optimising_performance",
@@ -140,7 +139,7 @@ _EWP = (
         "pykwavers.SolverType.Elastic and ElasticPSTD exist. k-wave-python rejects elastic "
         "media (kWaveMedium.sound_speed_shear raises NotImplementedError), so a fresh "
         "reference needs MATLAB pstdElastic2D or KWave.jl.",
-        kwave_jl="examples/ewp_elastic_2d.jl",
+        kwave_jl="KWave.jl/examples/ewp_elastic_2d.jl",
     ),
     row(
         "ewp_plane_wave_absorption",
@@ -189,6 +188,7 @@ _DIFF = (
         "fast",
         "pykwavers.ThermalSimulation exists. k-wave-python has no kWaveDiffusion, so the "
         "reference is not regenerable from that package.",
+        kwave_jl="KWave.jl/examples/diff_bioheat_1d.jl",
     ),
     row(
         "diff_homogeneous_medium_source",
@@ -200,7 +200,6 @@ _DIFF = (
         "not_covered",
         "fast",
         "Same reference limit as diff_homogeneous_medium_diffusion.",
-        kwave_jl="examples/diff_bioheat_1d.jl",
     ),
     row(
         "diff_binary_sensor_mask",
@@ -249,7 +248,56 @@ _EXTRAS = (
         "fast",
         "Julia example with no MATLAB twin. The existing compare script reads a cached report; "
         "it is not a fresh comparison.",
-        kwave_jl="examples/us_beamforming_2d.jl",
+        kwave_jl="KWave.jl/examples/us_beamforming_2d.jl",
+    ),
+    row(
+        "kwave_jl_tvsp_homogeneous_medium_2d",
+        "k-Wave.jl line-source tone burst",
+        "tvsp",
+        None,
+        (),
+        ("time-varying source", "line source", "2d"),
+        "not_covered",
+        "fast",
+        "The file cites example_tvsp_homogeneous_medium_2D.m, which is not in the "
+        "k-Wave 1.4 example set. It is not the monopole or the dipole.",
+        kwave_jl="KWave.jl/examples/tvsp_homogeneous_medium_2d.jl",
+    ),
+    row(
+        "kwave_jl_vis_cairomakie_2d",
+        "k-Wave.jl CairoMakie figures",
+        "vis",
+        None,
+        (),
+        ("plotting",),
+        "not_covered",
+        "none",
+        "Plotting demo. It does not define a separate wave problem.",
+        kwave_jl="KWave.jl/examples/vis_cairomakie_2d.jl",
+    ),
+    row(
+        "kwave_jl_vis_glmakie_interactive",
+        "k-Wave.jl interactive GLMakie view",
+        "vis",
+        None,
+        (),
+        ("plotting",),
+        "not_covered",
+        "none",
+        "Interactive plotting demo. It does not define a separate wave problem.",
+        kwave_jl="KWave.jl/examples/vis_glmakie_interactive.jl",
+    ),
+    row(
+        "kwave_jl_vis_wglmakie_notebook",
+        "k-Wave.jl notebook plots",
+        "vis",
+        None,
+        (),
+        ("plotting",),
+        "not_covered",
+        "none",
+        "Notebook plotting demo. It does not define a separate wave problem.",
+        kwave_jl="KWave.jl/examples/vis_wglmakie_notebook.jl",
     ),
 )
 
