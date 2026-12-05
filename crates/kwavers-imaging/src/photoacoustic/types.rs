@@ -198,8 +198,7 @@ pub struct PhotoacousticSignalSet {
 
 #[derive(Debug, Clone)]
 pub struct PhotoacousticSimulation {
-    pub optical_fluence: EnergyPerArea<Array3<f64>>,
-    pub initial_pressure: InitialPressure,
+    pub initial_pressure: TypedInitialPressure,
     pub pressure_fields: PressureFieldSeries,
     pub time_points: Vec<Time>,
     pub signals: PhotoacousticSignalSet,
