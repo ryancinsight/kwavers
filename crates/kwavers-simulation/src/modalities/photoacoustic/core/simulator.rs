@@ -113,8 +113,10 @@ impl PhotoacousticSimulator {
         wavelength_nm: f64,
     ) -> KwaversResult<LetoArray3<f64>> {
         let optical_properties = self.optical_properties_at_wavelength(wavelength_nm)?;
-        Ok(optics::compute_fluence_typed(&self.grid, &optical_properties, self.incident_fluence)?
-            .into_base())
+        Ok(
+            optics::compute_fluence_typed(&self.grid, &optical_properties, self.incident_fluence)?
+                .into_base(),
+        )
     }
 
     /// Compute fluence for all wavelengths in parallel
@@ -182,8 +184,10 @@ impl PhotoacousticSimulator {
 
         let error = if analytical_pressure > 0.0 {
             ((computed_pressure - analytical_pressure) / analytical_pressure).abs()
+        } else if computed_pressure == 0.0 {
+            0.0
         } else {
-            computed_pressure.abs()
+            f64::INFINITY
         };
 
         Ok(error)
