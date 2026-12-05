@@ -23,7 +23,7 @@
 //!
 //! ## References
 //!
-//! - Wang et al. (2009): "Photoacoustic tomography: in vivo imaging from organelles to organs"
+//! - Wang & Hu (2012): "Photoacoustic tomography: in vivo imaging from organelles to organs"
 //! - Xu & Wang (2006): "Photoacoustic imaging in biomedicine"
 
 use kwavers_core::constants::thermodynamic::GRUNEISEN_WATER_20C;

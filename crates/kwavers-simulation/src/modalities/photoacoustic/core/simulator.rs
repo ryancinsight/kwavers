@@ -1,5 +1,7 @@
 //! Core Photoacoustic Simulator — struct definition, construction, and optical methods.
 
+use std::borrow::Cow;
+
 use kwavers_core::error::KwaversResult;
 use kwavers_grid::Grid;
 use kwavers_imaging::photoacoustic::PhotoacousticParameters;
@@ -9,6 +11,7 @@ use kwavers_solver::forward::fdtd::{FdtdConfig, FdtdSolver, KSpaceCorrectionMode
 use kwavers_source::GridSource;
 use leto::Array3 as LetoArray3;
 use leto::Array3;
+use moirai_parallel::{map_collect_with, Adaptive};
 
 use super::super::optics;
 
@@ -22,8 +25,9 @@ pub struct PhotoacousticSimulator {
     pub(super) grid: Grid,
     /// Simulation parameters
     pub(super) parameters: PhotoacousticParameters,
-    /// Optical properties field
+    /// Optical properties field at the primary wavelength
     pub(super) optical_properties: Array3<OpticalPropertyData>,
+    primary_wavelength_nm: f64,
     /// FDTD acoustic wave solver
     pub(super) fdtd_solver: FdtdSolver,
 }
@@ -38,7 +42,13 @@ impl PhotoacousticSimulator {
         parameters: PhotoacousticParameters,
         medium: &dyn Medium,
     ) -> KwaversResult<Self> {
-        let optical_properties = optics::initialize_optical_properties(&grid, medium)?;
+        let primary_wavelength_nm = parameters
+            .wavelengths
+            .first()
+            .copied()
+            .unwrap_or(optics::DEFAULT_OPTICAL_WAVELENGTH_NM);
+        let optical_properties =
+            optics::initialize_optical_properties_at_wavelength(&grid, primary_wavelength_nm)?;
 
         // Configure FDTD solver for photoacoustic wave propagation
         let dt = 1e-8;
@@ -69,6 +79,7 @@ impl PhotoacousticSimulator {
             grid,
             parameters,
             optical_properties,
+            primary_wavelength_nm,
             fdtd_solver,
         })
     }
@@ -80,13 +91,7 @@ impl PhotoacousticSimulator {
     /// - Returns [`Err`] if an internal constraint is violated.
     ///
     pub fn compute_fluence(&self) -> KwaversResult<LetoArray3<f64>> {
-        self.compute_fluence_at_wavelength(
-            self.parameters
-                .wavelengths
-                .first()
-                .copied()
-                .unwrap_or(750.0),
-        )
+        self.compute_fluence_at_wavelength(self.primary_wavelength_nm)
     }
 
     /// Compute optical fluence for a specific wavelength
@@ -97,9 +102,10 @@ impl PhotoacousticSimulator {
         &self,
         wavelength_nm: f64,
     ) -> KwaversResult<LetoArray3<f64>> {
+        let optical_properties = self.optical_properties_at_wavelength(wavelength_nm)?;
         optics::compute_fluence_at_wavelength(
             &self.grid,
-            &self.optical_properties,
+            &optical_properties,
             self.parameters.laser_fluence,
             wavelength_nm,
         )
@@ -110,12 +116,23 @@ impl PhotoacousticSimulator {
     /// - Returns [`Err`] if an internal constraint is violated.
     ///
     pub fn compute_multi_wavelength_fluence(&self) -> KwaversResult<Vec<LetoArray3<f64>>> {
-        optics::compute_multi_wavelength_fluence(
-            &self.grid,
-            &self.optical_properties,
-            self.parameters.laser_fluence,
-            &self.parameters.wavelengths,
-        )
+        map_collect_with::<Adaptive, _, _, _>(&self.parameters.wavelengths, |&wavelength| {
+            self.compute_fluence_at_wavelength(wavelength)
+        })
+        .into_iter()
+        .collect()
+    }
+
+    pub(super) fn optical_properties_at_wavelength(
+        &self,
+        wavelength_nm: f64,
+    ) -> KwaversResult<Cow<'_, Array3<OpticalPropertyData>>> {
+        if wavelength_nm == self.primary_wavelength_nm {
+            Ok(Cow::Borrowed(&self.optical_properties))
+        } else {
+            optics::initialize_optical_properties_at_wavelength(&self.grid, wavelength_nm)
+                .map(Cow::Owned)
+        }
     }
 
     /// Get grid reference
@@ -123,7 +140,7 @@ impl PhotoacousticSimulator {
         &self.grid
     }
 
-    /// Get optical properties reference
+    /// Get optical properties at the first configured wavelength, or at 750 nm by default.
     pub fn optical_properties(&self) -> &Array3<OpticalPropertyData> {
         &self.optical_properties
     }
