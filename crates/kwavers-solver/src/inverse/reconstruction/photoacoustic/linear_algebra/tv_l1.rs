@@ -11,12 +11,12 @@ impl PhotoacousticLinearSolver {
     ///
     /// min ½‖Ax − b‖² + λ TV(x)
     ///
-    /// Uses the Iterative Shrinkage-Thresholding Algorithm (ISTA). The
-    /// Lipschitz constant is estimated via power iteration.
+    /// Uses ISTA and index-space TV. Without normalization, λ is squared
+    /// data units per image unit.
     ///
     /// # Errors
-    /// Returns `Err` for a mismatched RHS or volume shape, or when `lambda`
-    /// is negative or nonfinite.
+    /// Returns `Err` for mismatched shapes, nonfinite values, negative
+    /// regularization, an unrepresentable scale, or an unqualified TV solve.
     pub fn solve_tv_regularized(
         &self,
         a: &Array2<f64>,
@@ -45,12 +45,11 @@ impl PhotoacousticLinearSolver {
                 "TV volume shape {shape:?} does not contain {n} voxels"
             )));
         }
-        if !lambda.is_finite() || lambda < 0.0 {
+        if b.iter().any(|value| !value.is_finite()) || !lambda.is_finite() || lambda < 0.0 {
             return Err(KwaversError::InvalidInput(
-                "TV regularization weight must be finite and nonnegative".to_owned(),
+                "TV data and weight must be finite, and the weight nonnegative".to_owned(),
             ));
         }
-
         let mut x = Array1::<f64>::zeros(n);
         if n == 0 {
             return Ok(x);
@@ -62,188 +61,163 @@ impl PhotoacousticLinearSolver {
         let mut atb = Array1::<f64>::zeros(n);
         leto_ops::matvec(&at, &b, &mut atb.view_mut()).expect("invariant: TV Aᵀb conforms");
 
-        let lipschitz = Self::power_method(&ata)?;
-        if lipschitz == 0.0 {
-            // A zero forward model makes the data term independent of x.
-            return Ok(x);
+        // The symmetric Hessian H = AᵀA has λ_max(H) ≤ ‖H‖∞. This bound\n        // also covers modes orthogonal to the constant vector.
+        let mut lipschitz = 0.0_f64;
+        for row in 0..n {
+            let sum = (0..n).map(|col| ata[[row, col]].abs()).sum::<f64>();
+            if !sum.is_finite() || !atb[row].is_finite() {
+                return Err(KwaversError::InvalidInput(
+                    "TV normal equations must be finite".to_owned(),
+                ));
+            }
+            lipschitz = lipschitz.max(sum);
         }
-        let step_size = 1.0 / lipschitz;
+        if lipschitz == 0.0 {
+            return if a.iter().all(|&value| value == 0.0) {
+                Ok(x)
+            } else {
+                Err(KwaversError::InvalidInput(
+                    "TV curvature underflowed".to_owned(),
+                ))
+            };
+        }
+        let weight = lambda / lipschitz;
+        if !weight.is_finite() || (lambda > 0.0 && weight == 0.0) {
+            return Err(KwaversError::InvalidInput(
+                "TV proximal weight is unrepresentable".to_owned(),
+            ));
+        }
+        let mut gradient = Array1::<f64>::zeros(n);
+        let mut x_grad = Array1::<f64>::zeros(n);
+        let mut residual = Array1::<f64>::zeros(if lambda == 0.0 { m } else { 0 });
 
-        for _iter in 0..self.max_iterations {
-            // gradient = AᵀA·x − Aᵀb
-            let mut gradient = Array1::<f64>::zeros(n);
+        for _ in 0..self.max_iterations {
             leto_ops::matvec(&ata.view(), &x.view(), &mut gradient.view_mut())
                 .expect("invariant: TV AᵀA·x conforms");
             for j in 0..n {
-                gradient[j] -= atb[j];
+                x_grad[j] = x[j] - (gradient[j] - atb[j]) / lipschitz;
             }
-            // x_grad = x − step·gradient
-            let mut x_grad = Array1::<f64>::zeros(n);
-            for j in 0..n {
-                x_grad[j] = x[j] - step_size * gradient[j];
+            if x_grad.iter().any(|value| !value.is_finite()) {
+                return Err(KwaversError::InvalidInput("nonfinite TV step".into()));
             }
-            let next = Self::tv_proximal(&x_grad, lambda * step_size, shape);
-            let update_norm_squared: f64 = next
-                .iter()
-                .zip(x.iter())
-                .map(|(next, previous)| (next - previous).powi(2))
-                .sum();
-            x = next;
-            // A regularized solution can leave a nonzero data residual.
-            if update_norm_squared <= self.tolerance.powi(2) {
-                break;
-            }
-
-            // residual = A·x − b
-            let mut residual = Array1::<f64>::zeros(m);
-            leto_ops::matvec(&a.view(), &x.view(), &mut residual.view_mut())
-                .expect("invariant: TV A·x conforms");
-            for i in 0..m {
-                residual[i] -= b[i];
-            }
-            if leto_ops::dot(&residual.view(), &residual.view())
-                .expect("invariant: TV residual norm conforms")
-                .sqrt()
-                < self.tolerance
-            {
-                break;
+            let next = Self::tv_proximal(&x_grad, weight, shape)?;
+            if lambda == 0.0 {
+                x = next;
+                leto_ops::matvec(&a.view(), &x.view(), &mut residual.view_mut())
+                    .expect("invariant: TV A·x conforms");
+                for i in 0..m {
+                    residual[i] -= b[i];
+                }
+                if leto_ops::dot(&residual.view(), &residual.view())
+                    .expect("invariant: TV residual norm conforms")
+                    .sqrt()
+                    < self.tolerance
+                {
+                    break;
+                }
+            } else {
+                let mapping_norm_squared = next
+                    .iter()
+                    .zip(x.iter())
+                    .map(|(next, previous)| (lipschitz * (next - previous)).powi(2))
+                    .sum::<f64>();
+                x = next;
+                if mapping_norm_squared <= self.tolerance.powi(2) {
+                    break;
+                }
             }
         }
 
         Ok(x)
     }
 
-    /// Power method to estimate the largest eigenvalue of a symmetric matrix.
-    ///
-    /// Runs 100 iterations of `v ← Av / ‖Av‖` and returns `vᵀAv`.
-    ///
-    /// # Errors
-    /// Always returns `Ok`; signature is `KwaversResult` for consistency with
-    /// callers that propagate the error chain.
-    fn power_method(a: &Array2<f64>) -> KwaversResult<f64> {
-        let n = a.shape()[0];
-        let mut v = Array1::<f64>::ones(n);
-        let norm0 = leto_ops::dot(&v.view(), &v.view())
-            .expect("invariant: power-method ‖v₀‖ conforms")
-            .sqrt();
-        for j in 0..n {
-            v[j] /= norm0;
+    /// Accelerated projected gradient on the dual ROF objective.
+    fn tv_proximal(x: &Array1<f64>, weight: f64, shape: [usize; 3]) -> KwaversResult<Array1<f64>> {
+        if weight == 0.0 || x.len() <= 1 || x.iter().all(|&value| value == x[0]) {
+            return Ok(x.clone());
         }
-
-        let mut eigenvalue = 0.0;
-        for _ in 0..100 {
-            let mut av = Array1::<f64>::zeros(n);
-            leto_ops::matvec(&a.view(), &v.view(), &mut av.view_mut())
-                .expect("invariant: power-method A·v conforms");
-            eigenvalue = leto_ops::dot(&v.view(), &av.view())
-                .expect("invariant: power-method vᵀAv conforms");
-            let av_norm = leto_ops::dot(&av.view(), &av.view())
-                .expect("invariant: power-method ‖Av‖ conforms")
-                .sqrt();
-            if av_norm == 0.0 {
-                // The initial vector may be in the null space. The maximum
-                // absolute row sum still bounds the Lipschitz constant.
-                return Ok((0..n)
-                    .map(|row| (0..n).map(|col| a[[row, col]].abs()).sum::<f64>())
-                    .fold(0.0, f64::max));
+        let [_, ny, nz] = shape;
+        let stride = [ny * nz, nz, 1];
+        let adjacent = |index: usize, axis: usize, forward: bool| {
+            let coordinate = index / stride[axis] % shape[axis];
+            if forward {
+                (coordinate + 1 < shape[axis]).then(|| index + stride[axis])
+            } else {
+                (coordinate > 0).then(|| index - stride[axis])
             }
-            for j in 0..n {
-                v[j] = av[j] / av_norm;
-            }
-        }
-
-        Ok(eigenvalue)
-    }
-
-    /// Approximate the isotropic ROF proximal map with Chambolle–Pock
-    /// iterations. Forward differences vanish at the volume boundary.
-    fn tv_proximal(x: &Array1<f64>, weight: f64, [nx, ny, nz]: [usize; 3]) -> Array1<f64> {
-        if weight == 0.0 || x.len() <= 1 {
-            return x.clone();
-        }
-
-        // The squared norm of the 3-D forward-difference operator is at most
-        // 12. Equal primal/dual steps of 1/4 satisfy the stability bound.
-        const STEP: f64 = 0.25;
-        const PRIMAL_STEP: f64 = STEP / (1.0 + STEP);
-        const SWEEPS: usize = 128;
-        let stride_x = ny * nz;
-        let mut solution = x.clone();
-        let mut extrapolated = x.clone();
-        let mut dual = vec![[0.0_f64; 3]; x.len()];
-        let stop = 1e-8
-            * x.iter()
-                .map(|value| (value - x[0]).abs())
-                .fold(0.0, f64::max);
-
-        for _ in 0..SWEEPS {
-            let mut max_update = 0.0_f64;
-            for i in 0..nx {
-                for j in 0..ny {
-                    for k in 0..nz {
-                        let idx = (i * ny + j) * nz + k;
-                        let value = extrapolated[idx];
-                        let forward = [
-                            if i + 1 < nx {
-                                extrapolated[idx + stride_x] - value
-                            } else {
-                                0.0
-                            },
-                            if j + 1 < ny {
-                                extrapolated[idx + nz] - value
-                            } else {
-                                0.0
-                            },
-                            if k + 1 < nz {
-                                extrapolated[idx + 1] - value
-                            } else {
-                                0.0
-                            },
-                        ];
-                        let previous = dual[idx];
-                        let [px, py, pz] = &mut dual[idx];
-                        *px = STEP.mul_add(forward[0], *px);
-                        *py = STEP.mul_add(forward[1], *py);
-                        *pz = STEP.mul_add(forward[2], *pz);
-                        let norm = px.hypot(*py).hypot(*pz);
-                        if norm > weight {
-                            let scale = weight / norm;
-                            *px *= scale;
-                            *py *= scale;
-                            *pz *= scale;
-                        }
-                        for (old, new) in previous.into_iter().zip(dual[idx]) {
-                            max_update = max_update.max((new - old).abs());
-                        }
-                    }
+        };
+        let diff = |u: &Array1<f64>, idx: usize| {
+            std::array::from_fn(|axis| adjacent(idx, axis, true).map_or(0.0, |j| u[j] - u[idx]))
+        };
+        let norm = |v: [f64; 3]| v[0].hypot(v[1]).hypot(v[2]);
+        let primal = |u: &mut Array1<f64>, p: &[[f64; 3]]| {
+            u.iter_mut()
+                .enumerate()
+                .map(|(i, value)| {
+                    let div = (0..3)
+                        .map(|a| p[i][a] - adjacent(i, a, false).map_or(0.0, |j| p[j][a]))
+                        .sum::<f64>();
+                    *value = x[i] + div;
+                    0.5 * ((*value - x[i]) - div).powi(2)
+                })
+                .sum::<f64>()
+        };
+        let baseline = weight * (0..x.len()).map(|i| norm(diff(x, i))).sum::<f64>();
+        // ‖D‖² ≤ 4 per non-singleton axis.
+        let active_dimensions: f64 = shape.into_iter().map(|size| f64::from(size > 1)).sum();
+        let step = 0.25 / active_dimensions;
+        let mut u = x.clone();
+        let mut p = vec![[0.0; 3]; x.len()];
+        let mut q = p.clone();
+        let mut t = 1.0_f64;
+        let limit = 16_384.min((64_000_000 / x.len()).max(16));
+        for iteration in 0..limit {
+            primal(&mut u, &q);
+            let next_t = (1.0 + (1.0 + 4.0 * t * t).sqrt()) * 0.5;
+            let momentum = (t - 1.0) / next_t;
+            let mut restart = 0.0;
+            for i in 0..x.len() {
+                let d = diff(&u, i);
+                let v = std::array::from_fn(|a| step.mul_add(d[a], q[i][a]));
+                let length = norm(v);
+                let factor = if length > weight {
+                    weight / length
+                } else {
+                    1.0
+                };
+                for a in 0..3 {
+                    let next = factor * v[a];
+                    let delta = next - p[i][a];
+                    restart += (q[i][a] - next) * delta;
+                    q[i][a] = next + momentum * delta;
+                    p[i][a] = next;
                 }
             }
-
-            for i in 0..nx {
-                for j in 0..ny {
-                    for k in 0..nz {
-                        let idx = (i * ny + j) * nz + k;
-                        // Negative adjoint of the forward differences.
-                        let incoming = [
-                            if i > 0 { dual[idx - stride_x][0] } else { 0.0 },
-                            if j > 0 { dual[idx - nz][1] } else { 0.0 },
-                            if k > 0 { dual[idx - 1][2] } else { 0.0 },
-                        ];
-                        let [px, py, pz] = dual[idx];
-                        let div = (px - incoming[0]) + (py - incoming[1]) + (pz - incoming[2]);
-                        let delta = PRIMAL_STEP * (div + (x[idx] - solution[idx]));
-                        solution[idx] += delta;
-                        extrapolated[idx] = solution[idx] + delta;
-                        max_update = max_update.max(delta.abs());
+            t = next_t;
+            if restart > 0.0 {
+                q.copy_from_slice(&p);
+                t = 1.0;
+            }
+            if iteration % 16 == 0 || iteration + 1 == limit {
+                let mut gap = primal(&mut u, &p);
+                let mut objective = 0.0;
+                for (i, p) in p.iter().enumerate() {
+                    let d = diff(&u, i);
+                    let length = norm(d);
+                    objective += 0.5 * (u[i] - x[i]).powi(2) + weight * length;
+                    if length > 0.0 {
+                        let support = (0..3).map(|a| p[a] * (d[a] / length)).sum::<f64>();
+                        gap += (weight - support).max(0.0) * length;
                     }
                 }
-            }
-            if max_update <= stop {
-                break;
+                if objective.is_normal() && objective <= baseline && gap / objective <= 1e-10 {
+                    return Ok(u);
+                }
             }
         }
-
-        solution
+        Err(KwaversError::InvalidInput(
+            "TV proximal gap did not converge".into(),
+        ))
     }
 }
 
