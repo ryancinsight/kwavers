@@ -209,6 +209,19 @@ fn owning_typed_spectral_output_matches_legacy_and_moves_fluence_buffer() {
 
     let typed = simulator.simulate_multi_wavelength_typed().unwrap();
     let legacy = simulator.simulate_multi_wavelength().unwrap();
+    let supplied = simulator.compute_multi_wavelength_fluence_typed().unwrap();
+    let original = std::ptr::from_ref(&supplied[1].as_base()[[0, 0, 0]]);
+    let direct = simulator.compute_multi_wavelength_pressure_typed(supplied).unwrap();
+    assert_eq!(
+        original,
+        std::ptr::from_ref(&direct[1].fluence.as_base()[[0, 0, 0]])
+    );
+    assert_eq!(typed[1].pressure, direct[1].pressure);
+    let error = simulator.compute_multi_wavelength_pressure_typed(Vec::new()).unwrap_err();
+    assert!(matches!(
+        error,
+        KwaversError::InvalidInput(message) if message.contains("wavelength count")
+    ));
     assert_eq!(typed.len(), 2);
     assert_eq!(legacy.len(), 2);
     for (typed_result, (fluence, legacy_result)) in typed.iter().zip(&legacy) {
