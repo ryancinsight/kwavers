@@ -7,7 +7,7 @@
 use super::source_mode_uses_kspace_correction;
 use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_grid::Grid;
-use kwavers_source::GridSource;
+use kwavers_source::{pressure_density_source_scale, GridSource};
 use std::borrow::Cow;
 
 /// Pressure-source payload ready for one GPU PSTD batch.
@@ -144,11 +144,6 @@ pub fn prepare_pstd_pressure_source(
     })?;
     signals.resize(signal_len, 0.0);
 
-    let active_dimensions = [grid.nx > 1, grid.ny > 1, grid.nz > 1]
-        .iter()
-        .filter(|&&active| active)
-        .count()
-        .max(1);
     let signal_steps = p_signal.shape()[1].min(time_steps);
     for (source_index, &(flat_index, weight)) in weighted_indices.iter().enumerate() {
         let flat_index = usize::try_from(flat_index).map_err(|_| {
@@ -162,8 +157,12 @@ pub fn prepare_pstd_pressure_source(
                 "GPU PSTD sound speed must be finite and positive at flat index {flat_index}; got {local_sound_speed}"
             )));
         }
-        let source_scale =
-            2.0 * dt / (active_dimensions as f64 * f64::from(local_sound_speed) * grid.dx);
+        let source_scale = pressure_density_source_scale(
+            f64::from(local_sound_speed),
+            dt,
+            grid.dx,
+            grid.dimensionality as f64,
+        );
         let signal_row = if signal_rows == 1 { 0 } else { source_index };
         for step in 0..signal_steps {
             let scaled = p_signal[[signal_row, step]] * weight * source_scale;

@@ -111,6 +111,10 @@ pub struct PSTDKSOperators {
     /// State of the exact second-order leapfrog, built on the first FullKSpace
     /// step (its coefficient needs `c_ref·Δt`).
     leapfrog: Option<KSpaceLeapfrog>,
+    /// Previous pressure equivalent `N·c₀²·ρ_src` of the additive grid source,
+    /// after the optional source-κ filter. The leapfrog is forced by the
+    /// difference of consecutive values.
+    pub(crate) mass_source_pressure: Array3<f64>,
 }
 
 /// Buffers of the exact second-order k-space leapfrog
@@ -151,6 +155,7 @@ impl PSTDKSOperators {
                 Shape3D::new(nx, ny, nz).expect("invariant: k-space grid dimensions are non-zero"),
             )),
             leapfrog: None,
+            mass_source_pressure: Array3::zeros([nx, ny, nz]),
         }
     }
 
@@ -161,6 +166,7 @@ impl PSTDKSOperators {
             k_grid,
             fft_processor,
             leapfrog,
+            mass_source_pressure: _,
         } = self;
         let state = leapfrog.get_or_insert_with(|| {
             let [nx, ny, nz] = k_grid.k_mag.shape();

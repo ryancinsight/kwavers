@@ -1,12 +1,12 @@
 //! PSTD time-stepping kernel: `step_forward` and k-space variant.
 
 use super::super::orchestrator::PSTDSolver;
-use super::ops::{add_gradient_source_term, add_masked_source_term};
+use super::ops::add_gradient_source_term;
 use crate::forward::pstd::config::KSpaceMethod;
 use crate::forward::pstd::implementation::k_space::PSTDKSOperators;
 use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_math::fft::Fft3dInOutExt;
-use kwavers_source::{SourceField, SourceInjectionMode};
+use kwavers_source::SourceField;
 use leto::Array3;
 use tracing::{enabled, trace, warn, Level};
 
@@ -103,32 +103,21 @@ impl PSTDSolver {
     ///
     fn step_forward_kspace(&mut self, dt: f64, time_index: usize) -> KwaversResult<()> {
         self.dpx.fill(0.0);
-
-        if self.source_handler.has_pressure_source() {
-            self.source_handler
-                .add_pressure_source_into_density(time_index, &mut self.dpx);
-        }
+        self.inject_fullkspace_pressure_source(time_index, dt)?;
 
         let t = time_index as f64 * dt;
-        for (idx, (source, mask)) in self.dynamic_sources.iter().enumerate() {
+        for (idx, (source, _mask)) in self.dynamic_sources.iter().enumerate() {
+            // The pressure pass already evaluated this callback.
+            if source.source_type() == SourceField::Pressure {
+                continue;
+            }
             let amp = source.amplitude(t);
             if amp.abs() < 1e-12 {
                 continue;
             }
 
             match source.source_type() {
-                SourceField::Pressure => {
-                    let mode = self.source_injection_modes[idx];
-
-                    match mode {
-                        SourceInjectionMode::Boundary => {
-                            add_masked_source_term(&mut self.dpx, mask, amp);
-                        }
-                        SourceInjectionMode::Additive { scale } => {
-                            add_masked_source_term(&mut self.dpx, mask, amp * scale);
-                        }
-                    }
-                }
+                SourceField::Pressure => {}
                 SourceField::VelocityX | SourceField::VelocityY | SourceField::VelocityZ => {
                     // Pressure-equivalent injection for velocity sources in the FullKSpace
                     // pressure-only scheme.
@@ -204,11 +193,11 @@ impl PSTDSolver {
     /// (half the leapfrog coefficient). `kspace_ops.p_prev == None` selects this
     /// branch; thereafter the full `2cos` coefficient with explicit `pⁿ⁻¹`.
     ///
-    /// **Sources.** `source_term` (assembled in `step_forward_kspace`) is added as an
-    /// additive per-step pressure increment. Only the source-FREE propagation is
-    /// reference-validated (vs. the analytical 3-D Gaussian IVP in
-    /// `pstd_fullkspace_gaussian_ivp_matches_analytical`); the additive source
-    /// scaling for FullKSpace has not been validated against an external oracle.
+    /// **Sources.** For an additive grid or dynamic pressure source, `source_term`
+    /// is `N·c₀²·(ρ_srcⁿ − ρ_srcⁿ⁻¹)` after the optional `source_kappa` filter.
+    /// Source-free
+    /// propagation is checked against the analytical 3-D Gaussian IVP in
+    /// `pstd_fullkspace_gaussian_ivp_matches_analytical`.
     ///
     /// **Homogeneity.** `c_ref = medium.max_sound_speed()` is used for every mode,
     /// so this propagator is exact only for homogeneous media. Heterogeneous media
