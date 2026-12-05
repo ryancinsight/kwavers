@@ -159,7 +159,10 @@ where
     ///
     pub fn forward(&self, x: &Var<f32, B>, t: &Var<f32, B>) -> KwaversResult<Var<f32, B>> {
         let input = be(coeus_autograd::cat(&[x, t], 1))?;
-        let mut h = map_forward(self.input_layer.forward(&input), "PINN 1D input layer")?;
+        let mut h = be(coeus_autograd::tanh(&map_forward(
+            self.input_layer.forward(&input),
+            "PINN 1D input layer",
+        )?))?;
         for layer in &self.hidden_layers {
             h = map_forward(layer.forward(&h), "PINN 1D hidden layer")?;
             h = be(coeus_autograd::tanh(&h))?;
