@@ -113,14 +113,15 @@ mod tests {
         let wavelet = OrmsbyWavelet::new(5.0, 10.0, 40.0, 60.0);
         let series = wavelet.generate_time_series(DT, 2048);
         let amplitude = |frequency: f64| {
-            let (real, imag) = series.iter().zip(0_u32..).fold(
-                (0.0, 0.0),
-                |(real, imag), (&sample, index)| {
-                    let phase = TWO_PI * frequency * DT * (f64::from(index) - 1024.0);
-                    let (sin, cos) = phase.sin_cos();
-                    (real + sample * cos, imag + sample * sin)
-                },
-            );
+            let (real, imag) =
+                series
+                    .iter()
+                    .zip(0_u32..)
+                    .fold((0.0, 0.0), |(real, imag), (&sample, index)| {
+                        let phase = TWO_PI * frequency * DT * (f64::from(index) - 1024.0);
+                        let (sin, cos) = phase.sin_cos();
+                        (real + sample * cos, imag + sample * sin)
+                    });
             real.hypot(imag)
         };
 
