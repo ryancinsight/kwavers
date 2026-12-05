@@ -43,7 +43,7 @@ impl crate::interface::Solver for PSTDSolver {
     }
 
     fn velocity_fields(&self) -> (&Array3<f64>, &Array3<f64>, &Array3<f64>) {
-        (&self.fields.ux, &self.fields.uy, &self.fields.uz)
+        PSTDSolver::velocity_fields(self)
     }
 
     fn statistics(&self) -> crate::interface::SolverStatistics {

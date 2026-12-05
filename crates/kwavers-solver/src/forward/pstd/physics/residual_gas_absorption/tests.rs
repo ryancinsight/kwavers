@@ -113,7 +113,7 @@ fn solver_damps_state_variables_with_true_cp_spectrum() {
     let beta = 1.0e-3;
     let void = Array3::from_elem([nx, 4, 4], beta);
     assert!(
-        solver.set_residual_gas_absorption(void.view(), c, rho, &props),
+        solver.set_residual_gas_absorption(void.view(), c, rho, &props).unwrap(),
         "operator installs when gas is present"
     );
 
@@ -293,7 +293,7 @@ fn plane_wave_decay_matches_exp_minus_alpha_cp() {
         let mut solver =
             PSTDSolver::new(config, grid.clone(), &medium, GridSource::default()).unwrap();
         let void = Array3::from_elem([nx, 1, 1], beta);
-        assert!(solver.set_residual_gas_absorption(void.view(), c, rho, &props));
+        assert!(solver.set_residual_gas_absorption(void.view(), c, rho, &props).unwrap());
 
         // Right-going plane wave of unit pressure amplitude: ρ carried by
         // ρx, u_x = p/(ρ₀c₀) (host impedance).
@@ -371,7 +371,7 @@ fn solver_applies_cp_dispersion_per_wavenumber() {
     let beta = 1.0e-3;
     let beta_ref = 1.0e-4; // SHAPE_REFERENCE_VOID_FRACTION
     let void = Array3::from_elem([nx, 4, 4], beta);
-    assert!(solver.set_residual_gas_absorption(void.view(), c, rho, &props));
+    assert!(solver.set_residual_gas_absorption(void.view(), c, rho, &props).unwrap());
 
     let freq_of = |m: usize| c * m as f64 / (nx as f64 * dx);
 
@@ -449,7 +449,7 @@ fn no_gas_is_noop_and_clear_works() {
         SOUND_SPEED_WATER_SIM,
         DENSITY_WATER_NOMINAL,
         &props
-    ));
+    ).unwrap());
 
     // Install then clear.
     let void = Array3::from_elem([16, 4, 4], 1e-3);
@@ -458,7 +458,7 @@ fn no_gas_is_noop_and_clear_works() {
         SOUND_SPEED_WATER_SIM,
         DENSITY_WATER_NOMINAL,
         &props
-    ));
+    ).unwrap());
     solver.clear_residual_gas_absorption();
     fill_mode(&mut solver.fields.p, 3);
     let before2 = solver.fields.p.clone();

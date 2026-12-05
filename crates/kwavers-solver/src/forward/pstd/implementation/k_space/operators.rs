@@ -1,7 +1,7 @@
 //! PSTD k-Space Operators Implementation
 
 use super::grid::PSTDKSGrid;
-use kwavers_core::error::KwaversResult;
+use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_math::fft::{Complex64, Fft3d, Fft3dInOutExt, Shape3D};
 use leto::Array3;
 use leto::{Array1, Array3 as LetoArray3};
@@ -114,7 +114,7 @@ pub struct PSTDKSOperators {
 }
 
 /// Buffers of the exact second-order k-space leapfrog
-/// `pⁿ⁺¹ = 2cos(c·|k|·Δt)·pⁿ − pⁿ⁻¹ + sⁿ`.
+/// `pⁿ⁺¹ = 2cos(c·|k|·Δt)·pⁿ − pⁿ⁻¹`.
 ///
 /// Pressure is real and `|k|` is even in every axis, so the coefficient acts
 /// on the half spectrum `(nx, ny, nz/2+1)` exactly: the Hermitian completion
@@ -123,6 +123,8 @@ pub struct PSTDKSOperators {
 /// reused across steps — a step allocates nothing.
 #[derive(Debug, Clone)]
 pub(crate) struct KSpaceLeapfrog {
+    dt: f64,
+    c_ref: f64,
     /// `2·cos(c_ref·|k|·Δt)` over the half spectrum.
     pub(crate) coefficient: Array3<f64>,
     /// Half spectrum of pⁿ; the inverse transform consumes it every step.
@@ -156,12 +158,24 @@ impl PSTDKSOperators {
 
     /// The transform plan beside the leapfrog state, which is built on first use
     /// from `c_ref·Δt`; later calls return the cached state unchanged.
-    pub(crate) fn leapfrog(&mut self, c_ref: f64, dt: f64) -> (&Fft3d, &mut KSpaceLeapfrog) {
+    pub(crate) fn leapfrog(
+        &mut self,
+        c_ref: f64,
+        dt: f64,
+    ) -> KwaversResult<(&Fft3d, &mut KSpaceLeapfrog)> {
         let Self {
             k_grid,
             fft_processor,
             leapfrog,
         } = self;
+        if leapfrog
+            .as_ref()
+            .is_some_and(|state| state.dt != dt || state.c_ref != c_ref)
+        {
+            return Err(KwaversError::InvalidInput(
+                "KSpaceSecondOrder requires a fixed time step and reference sound speed".to_owned(),
+            ));
+        }
         let state = leapfrog.get_or_insert_with(|| {
             let [nx, ny, nz] = k_grid.k_mag.shape();
             let depth = nz / 2 + 1;
@@ -175,13 +189,15 @@ impl PSTDKSOperators {
                 }
             }
             KSpaceLeapfrog {
+                dt,
+                c_ref,
                 coefficient,
                 spectrum: Array3::zeros([nx, ny, depth]),
                 previous: None,
                 next: Array3::zeros([nx, ny, nz]),
             }
         });
-        (fft_processor, state)
+        Ok((fft_processor, state))
     }
 
     /// Apply Helmholtz operator: (∇² + k₀²)p in wavenumber domain

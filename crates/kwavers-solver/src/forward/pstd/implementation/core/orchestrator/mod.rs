@@ -23,7 +23,6 @@ mod checkpoint;
 mod construction;
 mod interface;
 mod source;
-mod stepping;
 pub mod thermal;
 #[cfg(test)]
 mod thermal_tests;
@@ -252,9 +251,16 @@ impl PSTDSolver {
     pub fn pressure_field(&self) -> &leto::Array3<f64> {
         &self.fields.p
     }
-    /// Velocity fields.
+    /// Particle velocity fields, available only for the coupled first-order method.
+    ///
+    /// # Panics
+    /// Panics for KSpaceSecondOrder, which does not evolve particle velocity.
     #[must_use]
     pub fn velocity_fields(&self) -> (&leto::Array3<f64>, &leto::Array3<f64>, &leto::Array3<f64>) {
+        assert!(
+            self.config.kspace_method == crate::forward::pstd::config::KSpaceMethod::KSpaceFirstOrder,
+            "KSpaceSecondOrder does not evolve particle velocity"
+        );
         (&self.fields.ux, &self.fields.uy, &self.fields.uz)
     }
     /// Run orchestrated.

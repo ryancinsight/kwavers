@@ -151,7 +151,7 @@ impl PSTDSolver {
         dt: f64,
         kspace_ops: &mut PSTDKSOperators,
     ) -> KwaversResult<()> {
-        let (fft, leapfrog) = kspace_ops.leapfrog(self.c_ref, dt);
+        let (fft, leapfrog) = kspace_ops.leapfrog(self.c_ref, dt)?;
         fft.forward_r2c_into(&self.fields.p, &mut leapfrog.spectrum);
         let factor = if leapfrog.previous.is_none() {
             0.5
