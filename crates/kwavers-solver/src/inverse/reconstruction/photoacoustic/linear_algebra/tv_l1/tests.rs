@@ -115,7 +115,11 @@ fn tv_reports_the_iteration_limit_for_the_reported_ill_conditioned_system() {
     // The branch x₁ > x₀ gives the independent objective derivative below.
     let gradient = 0.0001 * result[1] - 0.01 + 1e-5;
     assert!(gradient.abs() > 0.009);
-    assert!((report.optimality_residual_norm - gradient.abs()).abs() < 1e-8);
+    assert!(report.gradient_mapping_norm_bound >= gradient.abs() - 1e-12);
+    assert!(
+        report.gradient_mapping_norm_bound <= gradient.abs() + 2e-6,
+        "{report:?}"
+    );
 }
 
 #[test]
@@ -130,7 +134,7 @@ fn tv_does_not_treat_exact_data_fit_as_optimal_with_regularization() {
     let gain = 1.0 + 2.0_f64.sqrt();
     let optimal = gain * 2.0_f64.sqrt() / (1.0 + gain * gain);
     assert_eq!(report.termination, Termination::Converged);
-    assert!(report.optimality_residual_norm <= 1e-8);
+    assert!(report.gradient_mapping_norm_bound <= 1e-8);
     for value in result.iter() {
         assert!((value - optimal).abs() < 1e-7);
     }
@@ -196,4 +200,151 @@ fn tv_proximal_matches_the_flat_optimum_for_a_long_step() {
     let objective = fidelity + 32.0 * tv;
     assert!((objective - 16.0).abs() < 1e-6, "objective {objective}");
     assert!(image.iter().all(|x| (x - 0.5).abs() < 1e-4));
+}
+
+#[test]
+fn tv_zero_budget_reports_a_large_finite_initial_residual_as_capped() {
+    let a = Array2::from_shape_vec([2, 2], vec![1.0, 0.0, 0.0, 1.0]).unwrap();
+    let b = Array1::from_shape_vec([2], vec![3e200, 4e200]).unwrap();
+    let solver = PhotoacousticLinearSolver {
+        max_iterations: 0,
+        tolerance: 1e-8,
+    };
+    let (image, report) = solver
+        .solve_tv_regularized(&a, b.view(), 1.0, [2, 1, 1])
+        .unwrap();
+    assert_eq!(image.as_slice().unwrap(), &[0.0, 0.0]);
+    assert_eq!(report.iterations, 0);
+    assert_eq!(report.termination, Termination::MaxIterations);
+    assert!(
+        (report.gradient_mapping_norm_bound / 5e200 - 1.0).abs() < 1e-15,
+        "{report:?}"
+    );
+}
+
+#[test]
+fn tv_reports_a_small_finite_initial_residual_without_rounding_it_to_zero() {
+    let a = Array2::from_shape_vec([2, 2], vec![1.0, 0.0, 0.0, 1.0]).unwrap();
+    let b = Array1::from_shape_vec([2], vec![3e-200, 4e-200]).unwrap();
+    let solver = PhotoacousticLinearSolver {
+        max_iterations: 0,
+        tolerance: 1e-8,
+    };
+    let (image, report) = solver
+        .solve_tv_regularized(&a, b.view(), 1.0, [2, 1, 1])
+        .unwrap();
+    assert_eq!(image.as_slice().unwrap(), &[0.0, 0.0]);
+    assert_eq!(report.iterations, 0);
+    assert_eq!(report.termination, Termination::InitialResidual);
+    assert!(
+        (report.gradient_mapping_norm_bound / 5e-200 - 1.0).abs() < 1e-15,
+        "{report:?}"
+    );
+}
+
+#[test]
+fn tv_noisy_square_returns_a_finite_denoised_estimate() {
+    let side = 64;
+    let shape = [side, side, 1];
+    let mut seed = 0_u64;
+    let mut uniform = || {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+        ((seed >> 11) as f64 + 0.5) / (1_u64 << 53) as f64
+    };
+    let signal: Vec<_> = (0..side * side)
+        .map(|i| f64::from((16..48).contains(&(i / side)) && (16..48).contains(&(i % side))))
+        .collect();
+    let input = Array1::from_shape_fn([signal.len()], |[i]| {
+        let noise = (-2.0 * uniform().ln()).sqrt() * (std::f64::consts::TAU * uniform()).cos();
+        signal[i] + 0.1 * noise
+    });
+    let n = input.len();
+    let identity = Array2::from_shape_fn([n, n], |[row, col]| f64::from(row == col));
+    let variation = |image: &Array1<f64>| {
+        (0..n)
+            .map(|i| {
+                let dx = if i / side + 1 < side {
+                    image[i + side] - image[i]
+                } else {
+                    0.0
+                };
+                let dy = if i % side + 1 < side {
+                    image[i + 1] - image[i]
+                } else {
+                    0.0
+                };
+                dx.hypot(dy)
+            })
+            .sum::<f64>()
+    };
+    let squared_error = |image: &Array1<f64>, reference: &[f64]| {
+        image
+            .iter()
+            .zip(reference)
+            .map(|(actual, reference)| (actual - reference).powi(2))
+            .sum::<f64>()
+    };
+
+    let mut dual = Vec::new();
+    let capped = PhotoacousticLinearSolver::tv_proximal(&input, 0.2, shape, &mut dual).unwrap();
+    assert!(capped.error_bound.is_finite());
+    assert!(!capped.is_gap_certified());
+    assert!(capped.objective < 0.2 * variation(&input));
+    assert_eq!(dual.len(), n);
+    assert!(dual
+        .iter()
+        .all(|p| p[0].hypot(p[1]).hypot(p[2]) <= 0.2 * (1.0 + 4.0 * f64::EPSILON)));
+
+    let one_step = PhotoacousticLinearSolver {
+        max_iterations: 1,
+        ..PhotoacousticLinearSolver::new()
+    };
+    let (estimate, report) = one_step
+        .solve_tv_regularized(&identity, input.view(), 0.2, shape)
+        .unwrap();
+    let step_norm = estimate.iter().copied().fold(0.0_f64, f64::hypot);
+    assert_eq!(report.termination, Termination::MaxIterations);
+    assert_eq!(report.iterations, 1);
+    assert!(report.gradient_mapping_norm_bound > step_norm);
+    assert_eq!(
+        report.gradient_mapping_norm_bound,
+        step_norm + capped.error_bound
+    );
+
+    for weight in [0.1, 0.2] {
+        let (estimate, report) = PhotoacousticLinearSolver::new()
+            .solve_tv_regularized(&identity, input.view(), weight, shape)
+            .unwrap();
+        assert_eq!(
+            report.termination,
+            Termination::Stagnated,
+            "{weight}: {report:?}"
+        );
+        assert!(report.gradient_mapping_norm_bound > 1e-8);
+        assert!(estimate.iter().all(|value| value.is_finite()));
+        let objective = 0.5 * squared_error(&estimate, input.as_slice().unwrap())
+            + weight * variation(&estimate);
+        assert!(
+            objective < weight * variation(&input),
+            "weight {weight}: {objective}"
+        );
+        assert!(squared_error(&estimate, &signal) < squared_error(&input, &signal));
+    }
+}
+
+#[test]
+fn tv_does_not_certify_large_scale_rounding_as_convergence() {
+    let a = Array2::from_shape_vec([2, 2], vec![1.0, 0.0, 0.0, 0.5]).unwrap();
+    let b = Array1::from_shape_vec([2], vec![0.0, 1e100]).unwrap();
+    for weight in [0.0, 1e-10] {
+        let (image, report) = PhotoacousticLinearSolver::new()
+            .solve_tv_regularized(&a, b.view(), weight, [2, 1, 1])
+            .unwrap();
+        // The second-coordinate derivative is nonzero even though subtracting
+        // it from the large finite iterate rounds to the original coordinate.
+        let residual = (0.25 * image[1] - 5e99 + weight).abs();
+        assert!(residual > 1e80, "{image:?}");
+        assert!(!report.termination.converged(), "{report:?}");
+        assert!(report.gradient_mapping_norm_bound >= residual, "{report:?}");
+    }
 }

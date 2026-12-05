@@ -304,8 +304,9 @@ impl PhotoacousticReconstructor {
 
     /// Model-based reconstruction with a TV convergence report.
     ///
-    /// The report is `None` for the direct truncated-SVD path. A successful TV
-    /// solve returns its latest finite image, including at the iteration limit.
+    /// The report is `None` for the direct truncated-SVD path. The TV path
+    /// returns its latest finite image after convergence, budget exhaustion,
+    /// or stalled descent. Inspect the termination to distinguish these outcomes.
     ///
     /// # Errors
     /// Returns an error if the input, forward model or solver is invalid.

@@ -17,12 +17,14 @@ use athena_core::Termination;
 #[must_use]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PhotoacousticTvReport {
-    /// Initial stationarity, convergence during iteration, or budget exhaustion.
+    /// Initial stationarity, convergence, budget exhaustion, or stalled descent.
     pub termination: Termination,
-    /// Number of completed outer ISTA iterations.
+    /// Number of accepted outer ISTA updates.
     pub iterations: usize,
-    /// Euclidean norm of the combined primal and projected-dual optimality residual.
-    pub optimality_residual_norm: f64,
+    /// Upper bound on the Euclidean norm of the proximal-gradient mapping
+    /// at the returned image, including the error from the bounded proximal
+    /// solve. Convergence uses this bound with the solver's absolute tolerance.
+    pub gradient_mapping_norm_bound: f64,
 }
 
 /// Linear algebra solver with various regularization methods.
