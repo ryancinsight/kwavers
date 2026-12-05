@@ -7,7 +7,10 @@ use std::sync::Arc;
 
 impl crate::interface::Solver for PSTDSolver {
     fn name(&self) -> &'static str {
-        "PSTD"
+        match self.config.kspace_method {
+            crate::forward::pstd::config::KSpaceMethod::KSpaceFirstOrder => "PSTD",
+            crate::forward::pstd::config::KSpaceMethod::KSpaceSecondOrder => "KSpaceSecondOrder",
+        }
     }
 
     fn initialize(&mut self, _grid: &Grid, _medium: &dyn Medium) -> KwaversResult<()> {

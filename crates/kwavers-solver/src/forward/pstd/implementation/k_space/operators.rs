@@ -108,7 +108,7 @@ fn clone_complex_field(field: LetoArray3<Complex64>) -> Array3<Complex64> {
 pub struct PSTDKSOperators {
     pub k_grid: PSTDKSGrid,
     pub fft_processor: std::sync::Arc<Fft3d>,
-    /// State of the exact second-order leapfrog, built on the first FullKSpace
+    /// State of the exact second-order leapfrog, built on the first KSpaceSecondOrder
     /// step (its coefficient needs `c_ref·Δt`).
     leapfrog: Option<KSpaceLeapfrog>,
 }
@@ -222,7 +222,7 @@ impl PSTDKSOperators {
     /// Spectral x-derivative: `IFFT(i·kx · FFT(field))`.
     ///
     /// Used to convert a velocity-source mask into its pressure-equivalent
-    /// contribution for the FullKSpace pressure-only wave equation.
+    /// contribution for the KSpaceSecondOrder pressure-only wave equation.
     /// # Errors
     /// - Propagates any [`crate::KwaversError`] returned by called functions.
     ///

@@ -131,7 +131,7 @@ impl SimulationSolverFactory {
                 match config.fft_backend {
                     FftBackend::Leto => {
                         let solver = PSTDSolver::new(
-                            pstd_config_from(&config, KSpaceMethod::StandardPSTD),
+                            pstd_config_from(&config, KSpaceMethod::KSpaceFirstOrder),
                             grid.clone(),
                             medium,
                             GridSource::default(),
@@ -151,15 +151,15 @@ impl SimulationSolverFactory {
                     )),
                 }
             }
-            SolverType::KSpace if config.fft_backend == FftBackend::Hephaestus => {
+            SolverType::KSpaceSecondOrder if config.fft_backend == FftBackend::Hephaestus => {
                 Err(KwaversError::FeatureNotAvailable(
-                    "KSpace does not yet support FftBackend::Hephaestus; select SolverType::PSTD and configure k-space correction"
+                    "KSpaceSecondOrder does not support FftBackend::Hephaestus; select SolverType::PSTD for the coupled first-order method"
                         .to_owned(),
                 ))
             }
-            SolverType::KSpace => {
+            SolverType::KSpaceSecondOrder => {
                 let solver = PSTDSolver::new(
-                    pstd_config_from(&config, KSpaceMethod::FullKSpace),
+                    pstd_config_from(&config, KSpaceMethod::KSpaceSecondOrder),
                     grid.clone(),
                     medium,
                     GridSource::default(),
@@ -211,7 +211,7 @@ fn pstd_config_from(config: &SolverConfiguration, kspace_method: KSpaceMethod) -
 
 fn hybrid_config_from(config: &SolverConfiguration) -> HybridConfig {
     HybridConfig {
-        pstd_config: pstd_config_from(config, KSpaceMethod::StandardPSTD),
+        pstd_config: pstd_config_from(config, KSpaceMethod::KSpaceFirstOrder),
         fdtd_config: fdtd_config_from(config),
         validation: kwavers_solver::forward::hybrid::config::HybridValidationConfig {
             enable_validation: config.validation_mode,

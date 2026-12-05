@@ -79,8 +79,8 @@ impl SimulationRunner {
             SolverType::RayleighSommerfeld => dispatch::rayleigh_sommerfeld::run(req),
 
             // ── Unsupported — these are plugin/external types ─────────────────
-            SolverType::KSpace => Err(KwaversError::InvalidInput(
-                "Simulation.run expects SolverType::PSTD with k-space correction; use KSpaceCorrectionMode".into(),
+            SolverType::KSpaceSecondOrder => Err(KwaversError::InvalidInput(
+                "SimulationRunner does not expose the second-order pressure recurrence; select SolverType::PSTD for the coupled first-order solver".into(),
             )),
             SolverType::DiscontinuousGalerkin | SolverType::FEM => Err(KwaversError::InvalidInput(
                 "Use SolverType::DG (DiscontinuousGalerkin) or SolverType::Helmholtz (FEM)".into(),
