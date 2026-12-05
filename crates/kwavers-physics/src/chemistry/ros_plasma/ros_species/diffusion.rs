@@ -8,6 +8,10 @@ impl ROSConcentrations {
     /// Forward Euler is used under the anisotropic positivity bound;
     /// otherwise use three successive conservative backward-Euler line solves.
     /// The latter is first-order accurate in time, not Crank–Nicolson.
+    ///
+    /// # Panics
+    /// Panics for nonfinite or negative time, nonpositive spacing, or an
+    /// unrepresentable diffusion Courant number.
     pub fn apply_diffusion(&mut self, dx: f64, dy: f64, dz: f64, dt: f64) {
         assert!(dt.is_finite() && dt >= 0.0);
         assert!([dx, dy, dz].iter().all(|h| h.is_finite() && *h > 0.0));
@@ -18,6 +22,7 @@ impl ROSConcentrations {
         let spacing = [dx, dy, dz];
         let longest = *shape.iter().max().unwrap_or(&0);
         let mut diagonal = vec![0.0; longest];
+        let mut ratio = vec![0.0; longest];
         let mut rhs = vec![0.0; longest];
         for (species, field) in &mut self.fields {
             let d = species.diffusion_coefficient();
@@ -36,20 +41,23 @@ impl ROSConcentrations {
                         for k in 0..shape[2] {
                             let index = [i, j, k];
                             let center = field[index];
-                            let mut change = 0.0;
+                            let mut weight: f64 = 1.0;
+                            let mut incoming = 0.0;
                             for axis in 0..3 {
                                 if index[axis] > 0 {
                                     let mut neighbor = index;
                                     neighbor[axis] -= 1;
-                                    change += alpha[axis] * (field[neighbor] - center);
+                                    weight -= alpha[axis];
+                                    incoming += alpha[axis] * field[neighbor];
                                 }
                                 if index[axis] + 1 < shape[axis] {
                                     let mut neighbor = index;
                                     neighbor[axis] += 1;
-                                    change += alpha[axis] * (field[neighbor] - center);
+                                    weight -= alpha[axis];
+                                    incoming += alpha[axis] * field[neighbor];
                                 }
                             }
-                            next[index] = center + change;
+                            next[index] = weight.mul_add(center, incoming);
                         }
                     }
                 }
@@ -57,7 +65,7 @@ impl ROSConcentrations {
             } else {
                 for (axis, &a) in alpha.iter().enumerate() {
                     if a > 0.0 {
-                        backward_axis(field, shape, axis, a, &mut diagonal, &mut rhs);
+                        backward_axis(field, shape, axis, a, &mut diagonal, &mut ratio, &mut rhs);
                     }
                 }
             }
@@ -74,30 +82,51 @@ fn backward_axis(
     axis: usize,
     alpha: f64,
     diagonal: &mut [f64],
+    ratio: &mut [f64],
     rhs: &mut [f64],
 ) {
     let n = shape[axis];
     let b = (axis + 1) % 3;
     let c = (axis + 2) % 3;
-    // Precompute the Thomas pivots once per axis, not once per line.
-    diagonal[0] = 1.0 + alpha;
-    for i in 1..n {
-        let degree = if i + 1 == n { 1.0 } else { 2.0 };
-        diagonal[i] = 1.0 + alpha * degree - (alpha / diagonal[i - 1]) * alpha;
+    // Write each interior pivot as alpha + q, rather than subtracting
+    // nearly equal O(alpha) terms. q advances by a positive recurrence,
+    // including the reflecting last row. This preserves the uniform mode
+    // even when alpha is much larger than 1/epsilon.
+    let mut q: f64 = 1.0;
+    for i in 0..n {
+        let last = i + 1 == n;
+        // Compute alpha/(alpha+q) without overflowing alpha+q.
+        let fraction = if alpha >= q {
+            1.0 / (1.0 + q / alpha)
+        } else {
+            let scaled = alpha / q;
+            scaled / (1.0 + scaled)
+        };
+        if last {
+            diagonal[i] = 1.0 / q;
+            ratio[i] = alpha / q;
+        } else {
+            diagonal[i] = if alpha >= q {
+                (1.0 / alpha) * fraction
+            } else {
+                (1.0 / q) * (1.0 - fraction)
+            };
+            ratio[i] = fraction;
+            q = fraction.mul_add(q, 1.0);
+        }
     }
     for j in 0..shape[b] {
         for k in 0..shape[c] {
             let mut index = [0; 3];
             index[b] = j;
             index[c] = k;
-            rhs[0] = field[index];
+            rhs[0] = field[index] * diagonal[0];
             for i in 1..n {
                 index[axis] = i;
-                rhs[i] = field[index] + (alpha / diagonal[i - 1]) * rhs[i - 1];
+                rhs[i] = ratio[i].mul_add(rhs[i - 1], field[index] * diagonal[i]);
             }
-            rhs[n - 1] /= diagonal[n - 1];
             for i in (0..n - 1).rev() {
-                rhs[i] = (rhs[i] + alpha * rhs[i + 1]) / diagonal[i];
+                rhs[i] = ratio[i].mul_add(rhs[i + 1], rhs[i]);
             }
             for (i, &value) in rhs[..n].iter().enumerate() {
                 index[axis] = i;
@@ -136,6 +165,18 @@ mod tests {
             for index in [[1, 2, 2], [2, 1, 2], [2, 2, 1]] {
                 assert!(field[index] > 0.0);
             }
+        }
+    }
+
+    #[test]
+    fn extreme_courant_number_approaches_uniform_mass_conservatively() {
+        let mut ros = ROSConcentrations::new(7, 1, 1);
+        let species = ROSSpecies::AtomicHydrogen;
+        ros.get_mut(species).unwrap()[[3, 0, 0]] = 1.0;
+        ros.apply_diffusion(1e-6, 1e-6, 1e-6, 1e15);
+        let field = ros.get(species).unwrap();
+        for &value in field.iter() {
+            assert!((value - 1.0 / 7.0).abs() < 1e-12);
         }
     }
 
