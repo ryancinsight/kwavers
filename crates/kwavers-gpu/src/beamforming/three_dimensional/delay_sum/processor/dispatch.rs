@@ -49,6 +49,7 @@ impl<'a> DelaySumGPU<'a> {
 
         let rf_dims = rf_data.shape();
         let frames = rf_dims[0];
+        self.config.validate_transmit_frames(frames)?;
         let _channels = rf_dims[1];
         let samples = rf_dims[2];
         let (vol_x, vol_y, vol_z) = (
@@ -96,7 +97,7 @@ impl<'a> DelaySumGPU<'a> {
 
         // Per-frame plane-wave transmit steering directions (unit vectors,
         // .xyz used, .w padding), expanded host-side with the config's
-        // reuse-last rule so the shader indexes directly by frame.
+        // validated broadcast/per-frame rule so the shader indexes by frame.
         let steering_dirs: Vec<[f32; 4]> = (0..frames)
             .map(|frame| {
                 let u = self.config.transmit_direction_for_frame(frame);

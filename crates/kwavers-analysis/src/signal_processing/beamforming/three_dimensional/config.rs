@@ -5,6 +5,7 @@
 
 use kwavers_core::constants::fundamental::SOUND_SPEED_TISSUE;
 use kwavers_core::constants::numerical::MHZ_TO_HZ;
+use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_transducer::beamforming::BeamformingCoreConfig;
 
 /// 3D beamforming algorithm types optimized for volumetric imaging
@@ -87,8 +88,8 @@ pub struct BeamformingConfig3D {
     /// Plane-wave transmit steering angles per compounded frame, as
     /// `(θ_xz, θ_yz)` pairs in radians: θ_xz steers in the x–z plane,
     /// θ_yz in the y–z plane. Frame `f` uses entry `min(f, len − 1)`
-    /// (the last entry is reused for extra frames); an empty list means
-    /// broadside (0, 0) for every frame. The transmit time-of-flight from
+    /// (one entry broadcasts to all frames; otherwise supply one per frame).
+    /// An empty list means broadside (0, 0) for every frame. The transmit time-of-flight from
     /// the array reference plane (through the array centre, normal +z) to
     /// a voxel **r**_v is `(r_v · u) / c` with unit direction
     /// `u = (sin θ_xz · cos θ_yz, sin θ_yz, cos θ_xz · cos θ_yz)`.
@@ -121,6 +122,30 @@ impl Default for BeamformingConfig3D {
 }
 
 impl BeamformingConfig3D {
+    /// Validate static plane-wave steering metadata before reconstruction.
+    ///
+    /// # Errors
+    /// Returns an error for an empty acquisition, nonfinite angles, or a
+    /// steering list that is neither empty, broadcast, nor one per frame.
+    pub fn validate_transmit_frames(&self, frames: usize) -> KwaversResult<()> {
+        let count = self.transmit_steering_angles.len();
+        if frames == 0 || (count > 1 && count != frames) {
+            return Err(KwaversError::InvalidInput(format!(
+                "Invalid plane-wave frame metadata: {frames} frames, {count} steering entries"
+            )));
+        }
+        if self
+            .transmit_steering_angles
+            .iter()
+            .any(|&(theta, phi)| !theta.is_finite() || !phi.is_finite())
+        {
+            return Err(KwaversError::InvalidInput(
+                "Plane-wave steering angles must be finite".to_owned(),
+            ));
+        }
+        Ok(())
+    }
+
     /// Steering angles `(θ_xz, θ_yz)` (radians) for compounded frame
     /// `frame`: entry `min(frame, len − 1)` of
     /// [`Self::transmit_steering_angles`], or broadside `(0.0, 0.0)` when
