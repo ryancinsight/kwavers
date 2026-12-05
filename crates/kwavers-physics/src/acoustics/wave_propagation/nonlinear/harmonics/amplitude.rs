@@ -6,7 +6,7 @@ use crate::acoustics::wave_propagation::nonlinear::shock::shock_formation_distan
 ///
 /// ## Algorithm
 /// 1. Shock formation distance: z_shock = ρ₀c₀³/(β ω P₀)
-/// 2. Gol'dberg number: σ = z / z_shock
+/// 2. Shock parameter: σ = z / z_shock
 /// 3. Fubini coefficient B₂(σ)
 /// 4. Apply second-harmonic attenuation: exp(−α(2f₀) · z)
 ///

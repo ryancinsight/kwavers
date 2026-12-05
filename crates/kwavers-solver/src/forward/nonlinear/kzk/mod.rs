@@ -149,7 +149,7 @@ pub struct KZKConfig {
     /// Reference: Hamilton MF, Blackstock DT (1998). Nonlinear Acoustics.
     ///   Academic Press. §2.3.2, eq. (2.3.10).
     pub b_over_a: f64,
-    /// Attenuation coefficient (Np/m/MHz^y)
+    /// Amplitude attenuation prefactor in dB/(cm·MHz^y).
     pub alpha0: f64,
     /// Attenuation power law exponent
     pub alpha_power: f64,

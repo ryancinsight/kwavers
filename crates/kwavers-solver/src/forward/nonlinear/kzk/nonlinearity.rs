@@ -302,15 +302,13 @@ impl KzkNonlinearOperator {
     /// σ = z / z_shock = β · ω · p₀ · z / (ρ₀c₀³)
     /// ```
     ///
-    /// σ < 1: weakly nonlinear (Fubini regime, harmonic amplitudes ~ σⁿ).
-    /// σ ≈ 1: shock formation.
-    /// σ > 1: sawtooth wave regime (Blackstock solution).
+    /// For a lossless sinusoidal plane wave, shock formation occurs at σ = 1.
+    /// The Fubini solution describes the waveform before shock formation.
     ///
-    /// σ is the local shock coordinate along the propagation path. It is
-    /// **not** the Gol'dberg number: Γ (see [`Self::goldberg_number`])
-    /// compares the shock distance with the absorption length and does not
-    /// depend on z. This is the same σ swept by
+    /// This is the local shock coordinate swept by
     /// `goldberg_shock_parameter_sweep` in the analytical wave module.
+    /// Calls to the former `goldberg_number(z, frequency, amplitude)`
+    /// can use `shock_parameter(z, frequency, amplitude)` for the same value.
     ///
     /// ## Reference
     ///
@@ -332,19 +330,17 @@ impl KzkNonlinearOperator {
     ///
     /// where α(f₀) is the small-signal attenuation at the source
     /// fundamental f₀ in Np/m, evaluated from this operator's power-law
-    /// absorption configuration exactly as the KZK absorption operator
-    /// evaluates it: `config.alpha0` [dB/(cm·MHz^y)] is converted to
-    /// Np/(m·Hz^y) and scaled by f₀^`config.alpha_power`.
+    /// absorption configuration. The prefactor `config.alpha0` is in
+    /// dB/(cm·MHz^y), where y is `config.alpha_power`.
     ///
-    /// Γ ≫ 1: nonlinearity dominates — the wave shocks well inside one
-    /// absorption length. Γ ≲ 1: absorption dissipates the wave before it
-    /// can shock. Γ is a property of the wave and the medium only; unlike
-    /// the shock parameter σ ([`Self::shock_parameter`]) it does not
-    /// depend on the observation distance z.
+    /// At Γ ≫ 1, nonlinear steepening dominates. At Γ ≲ 1, absorption
+    /// can suppress shock formation. Γ is independent of observation
+    /// distance z.
     ///
-    /// Returns `f64::INFINITY` when absorption is disabled or
-    /// `config.alpha0` is zero (lossless medium: the absorption length is
-    /// infinite, so Γ is unbounded).
+    /// Returns `f64::INFINITY` when absorption is disabled or the evaluated
+    /// attenuation is zero. A nonpositive or nonfinite frequency, a negative
+    /// or nonfinite amplitude, or an invalid absorption coefficient yields
+    /// `f64::NAN`.
     ///
     /// ## Reference
     ///
@@ -352,15 +348,21 @@ impl KzkNonlinearOperator {
     /// (1998). Nonlinear Acoustics §§3.3, 4.3.
     #[must_use]
     pub fn goldberg_number(&self, frequency: f64, amplitude: f64) -> f64 {
-        if !self.config.include_absorption || self.config.alpha0 <= 0.0 {
+        if !frequency.is_finite() || frequency <= 0.0 || !amplitude.is_finite() || amplitude < 0.0 {
+            return f64::NAN;
+        }
+        if !self.config.include_absorption || self.config.alpha0 == 0.0 {
             return f64::INFINITY;
         }
-        let alpha0_np = kwavers_medium::absorption::power_law::power_law_db_cm_to_np_m_hz(
+        let alpha = kwavers_medium::absorption::power_law::power_law_db_cm_to_np_m(
             self.config.alpha0,
             self.config.alpha_power,
+            frequency,
         );
-        let alpha = alpha0_np * frequency.powf(self.config.alpha_power);
-        if !(alpha > 0.0) {
+        if !alpha.is_finite() || alpha < 0.0 {
+            return f64::NAN;
+        }
+        if alpha == 0.0 {
             return f64::INFINITY;
         }
         1.0 / (alpha * self.shock_distance(frequency, amplitude))
@@ -560,7 +562,7 @@ mod tests {
 
         let mut config = minimal_config(c0, rho0, b_over_a, frequency);
         config.include_absorption = true;
-        config.alpha_power = 1.0;
+        config.alpha_power = 1.5;
         // Set the config prefactor (dB/(cm·MHz^y)) so the crate's power-law
         // convention yields α(f₀) = alpha_target Np/m at the fundamental.
         config.alpha0 = kwavers_medium::absorption::power_law::np_m_to_power_law_db_cm(
@@ -584,6 +586,13 @@ mod tests {
             "Γ = {gamma:.4} should be ≈ 26 for water at 1 MHz, 100 kPa, α = 0.025 Np/m"
         );
 
+        // Holding the prefactor fixed, doubling f₀ doubles 1/z_shock and
+        // multiplies α(f₀) by 2^y. A raw or reference-frequency attenuation
+        // would incorrectly make Γ double.
+        let gamma_at_twice_frequency = op.goldberg_number(2.0 * frequency, p0);
+        let expected_ratio = 2.0_f64.powf(1.0 - config.alpha_power);
+        assert!((gamma_at_twice_frequency / gamma - expected_ratio).abs() < 1e-12);
+
         // Γ has no observation coordinate. The z-dependent quantity is σ,
         // which does vary along the path for the same wave:
         let z_shock = op.shock_distance(frequency, p0);
@@ -594,13 +603,29 @@ mod tests {
         );
     }
 
-    /// In a lossless configuration (absorption disabled, α₀ = 0) the
-    /// absorption length is infinite, so Γ = ∞ — not 1 at z = z_shock, as
-    /// the pre-fix σ-under-Γ's-name implementation asserted.
     #[test]
     fn goldberg_number_is_infinite_without_absorption() {
-        let config = minimal_config(SOUND_SPEED_WATER_SIM, DENSITY_WATER_NOMINAL, 5.0, MHZ_TO_HZ);
+        let mut config =
+            minimal_config(SOUND_SPEED_WATER_SIM, DENSITY_WATER_NOMINAL, 5.0, MHZ_TO_HZ);
+        for (enabled, alpha0) in [(false, 0.01), (true, 0.0)] {
+            config.include_absorption = enabled;
+            config.alpha0 = alpha0;
+            let op = KzkNonlinearOperator::new(&config);
+            assert_eq!(op.goldberg_number(MHZ_TO_HZ, 1.0e5), f64::INFINITY);
+        }
+    }
+
+    #[test]
+    fn goldberg_number_distinguishes_invalid_inputs_from_zero_attenuation() {
+        let mut config =
+            minimal_config(SOUND_SPEED_WATER_SIM, DENSITY_WATER_NOMINAL, 5.0, MHZ_TO_HZ);
+        config.include_absorption = true;
+        config.alpha0 = 0.01;
         let op = KzkNonlinearOperator::new(&config);
-        assert_eq!(op.goldberg_number(MHZ_TO_HZ, 1.0e5), f64::INFINITY);
+        for frequency in [0.0, -MHZ_TO_HZ, f64::NAN, f64::INFINITY] {
+            assert!(op.goldberg_number(frequency, 1.0e5).is_nan());
+        }
+        assert!(op.goldberg_number(MHZ_TO_HZ, -1.0).is_nan());
+        assert_eq!(op.goldberg_number(MHZ_TO_HZ, 0.0), 0.0);
     }
 }
