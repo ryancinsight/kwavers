@@ -30,6 +30,11 @@ pub struct SpatiallyVaryingAbsorption {
     pub(super) dispersion_correction: bool,
     pub(super) temperature_field: Option<Array3<f64>>,
     pub(super) temperature_coefficient: f64,
+    /// Reference temperature for the temperature-dependence correction,
+    /// in **kelvin** (absolute temperature, matching `temperature_field`).
+    /// Defaults to `BODY_TEMPERATURE_K` = 310.15 K. Callers must not pass
+    /// Celsius: the correction uses `temperature_field − reference_temperature`
+    /// directly, so a Celsius value here would corrupt ΔT by −273.15.
     pub(super) reference_temperature: f64,
 }
 

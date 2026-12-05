@@ -104,6 +104,26 @@ impl SpatiallyVaryingAbsorption {
         Ok(())
     }
     /// Phase velocity field.
+    ///
+    /// Kramers–Kronig dispersion companion to the power-law absorption
+    /// `α(x, f) = α₀(x) · (f / f_ref)^γ(x)`:
+    ///
+    /// ```text
+    /// c(x, f) = c₀(x) / (1 + c₀(x) · tan(πγ/2) · α(x, f) / ω)
+    /// ```
+    ///
+    /// with `ω = 2πf` and `α(x, f)` the absorption at the evaluation
+    /// frequency (not `α₀` itself: `α₀` is defined at `f_ref` and is not
+    /// a per-(rad/s)^γ prefactor). At `γ = 1` the tangent diverges and
+    /// the Szabo limit is logarithmic, taken against the same
+    /// per-(rad/s)^γ prefactor `a = α₀/ω_ref^γ` used by the
+    /// Kramers–Kronig relation in `kwavers-physics`:
+    ///
+    /// ```text
+    /// c(x, f) = c₀(x) / (1 − c₀(x) · (2/π) · a · ln(ω/ω_ref))   (γ = 1)
+    /// ```
+    ///
+    /// The logarithmic branch is used for `|γ − 1| < 1e-6`.
     /// # Errors
     /// - Returns `KwaversError::InvalidInput` if the precondition for invalid or out-of-range input parameters is violated.
     ///
@@ -126,6 +146,8 @@ impl SpatiallyVaryingAbsorption {
         let mut c_field = Array3::zeros([nx, ny, nz]);
 
         let omega = TWO_PI * frequency;
+        let omega_ref = TWO_PI * self.f_ref;
+        let freq_ratio = frequency / self.f_ref;
 
         zip_mut(
             c_field.view_mut(),
@@ -135,9 +157,17 @@ impl SpatiallyVaryingAbsorption {
                 self.gamma_field.view(),
             ),
             |c, (&c0, &alpha_0, &gamma)| {
-                let tan_term = (std::f64::consts::PI * gamma / 2.0).tan();
-                let dispersion_factor = (alpha_0 * tan_term).mul_add(omega.powf(gamma - 1.0), 1.0);
-                *c = c0 / dispersion_factor;
+                let dispersion = if (gamma - 1.0).abs() < 1e-6 {
+                    // γ = 1 Szabo limit: −(2/π)·a·ln(ω/ω_ref) with
+                    // a = α₀/ω_ref^γ the per-(rad/s)^γ prefactor.
+                    let a = alpha_0 / omega_ref.powf(gamma);
+                    -(2.0 / std::f64::consts::PI) * a * (omega / omega_ref).ln()
+                } else {
+                    let tan_term = (std::f64::consts::PI * gamma / 2.0).tan();
+                    let alpha_omega = alpha_0 * freq_ratio.powf(gamma);
+                    tan_term * alpha_omega / omega
+                };
+                *c = c0 / c0.mul_add(dispersion, 1.0);
             },
         );
 

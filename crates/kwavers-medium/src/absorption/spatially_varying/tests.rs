@@ -59,6 +59,55 @@ fn test_compute_absorption_field() -> KwaversResult<()> {
     Ok(())
 }
 
+/// Verified fixture: uniform α₀ = 0.75 Np/m at f_ref = 1 MHz, γ = 1.1,
+/// c₀ = 1540 m/s, evaluated at f = f_ref. The Kramers–Kronig form
+/// `c = c₀/(1 + c₀·tan(πγ/2)·α(ω)/ω)` gives 1541.79 m/s. The pre-fix
+/// implementation (α₀ used directly as a per-(rad/s)^γ prefactor and no
+/// c₀ factor) returned −71.1 m/s for this fixture.
+#[test]
+fn test_phase_velocity_field_kramers_kronig() -> KwaversResult<()> {
+    let absorption = SpatiallyVaryingAbsorption::uniform(4, 4, 4, 0.75, 1.1)?;
+    let c0_field = Array3::from_elem([4, 4, 4], 1540.0);
+
+    let c = absorption.phase_velocity_field(MHZ_TO_HZ, &c0_field)?;
+    for &val in c.iter() {
+        assert!(
+            (val - 1541.79).abs() < 0.05,
+            "phase velocity should be ≈ 1541.79 m/s, got {val}"
+        );
+    }
+
+    Ok(())
+}
+
+/// At γ = 1 the dispersion takes the logarithmic Szabo branch: no
+/// correction at f = f_ref (ln 1 = 0), and c(2 MHz) ≈ 1540.12 m/s for
+/// the α₀ = 0.75 fixture. The pre-fix code evaluated tan(π/2) ≈ 1.6e16
+/// here and returned ≈ 0.
+#[test]
+fn test_phase_velocity_field_gamma_one_log_branch() -> KwaversResult<()> {
+    let absorption = SpatiallyVaryingAbsorption::uniform(4, 4, 4, 0.75, 1.0)?;
+    let c0_field = Array3::from_elem([4, 4, 4], 1540.0);
+
+    let c_ref = absorption.phase_velocity_field(MHZ_TO_HZ, &c0_field)?;
+    for &val in c_ref.iter() {
+        assert!(
+            (val - 1540.0).abs() < 1e-9,
+            "at f = f_ref the log branch must return c0, got {val}"
+        );
+    }
+
+    let c_2mhz = absorption.phase_velocity_field(2.0 * MHZ_TO_HZ, &c0_field)?;
+    for &val in c_2mhz.iter() {
+        assert!(
+            (val - 1540.12).abs() < 0.05,
+            "phase velocity at 2 MHz should be ≈ 1540.12 m/s, got {val}"
+        );
+    }
+
+    Ok(())
+}
+
 #[test]
 fn test_temperature_dependence() -> KwaversResult<()> {
     let absorption = SpatiallyVaryingAbsorption::uniform(5, 5, 5, 1.0, 1.0)?;

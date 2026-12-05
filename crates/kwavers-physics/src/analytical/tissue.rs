@@ -43,7 +43,12 @@ pub fn water_sound_speed_temperature(t_celsius: &[f64]) -> Vec<f64> {
 /// ```text
 /// ρ(T) = 1000.0 − 0.003975·(T − 4.0)²   [kg/m³]
 /// ```
-/// Error < 0.5 kg/m³ for T ∈ [0, 50] °C.
+/// The fit is anchored at the 4 °C density maximum. Its error against the
+/// Kell (1975) table is ≲ 0.1 kg/m³ near 4 °C but grows quadratically
+/// away from the anchor: ≈ 0.8 kg/m³ at 20 °C, ≈ 2.4 kg/m³ at 37 °C, and
+/// ≈ 3.6 kg/m³ at 50 °C. (An earlier revision of this doc claimed
+/// < 0.5 kg/m³ over the whole [0, 50] °C band; that bound holds only
+/// near the anchor.)
 ///
 /// # Reference
 /// Kell (1975), *J. Chem. Eng. Data* 20, 97.
@@ -128,11 +133,27 @@ pub fn tissue_absorption_db_cm(f_mhz: &[f64], tissue: &str) -> Vec<f64> {
 
 /// Sound speed dispersion from Kramers–Kronig relations for power-law media.
 ///
-/// For a medium with attenuation α(f) = α₀·f^y [Np/m]:
+/// Szabo's causal power-law model writes the attenuation against angular
+/// frequency, `α(ω) = α₀′·ω^y`, where `α₀′ = alpha0_np_m_hzy / (2π)^y` is
+/// the per-(rad/s)^y prefactor corresponding to this function's
+/// per-Hz^y `alpha0_np_m_hzy`. The Kramers–Kronig-consistent dispersion
+/// is then, for `y ≠ 1`,
+///
 /// ```text
-/// c(f) = c_ref + (α₀·c_ref²/π)·tan(πy/2)·(f^(y−1) − f_ref^(y−1))   [m/s]
+/// 1/c(ω) = 1/c_ref + α₀′·tan(πy/2)·(ω^(y−1) − ω_ref^(y−1))
 /// ```
-/// Valid for y ≠ 1; at y = 1 the dispersion is zero.
+///
+/// and in the `y → 1` limit (where `tan(πy/2)` diverges and the power
+/// difference vanishes, the product tending to a logarithm),
+///
+/// ```text
+/// 1/c(ω) = 1/c_ref − (2/π)·α₀′·ln(ω/ω_ref)   (y = 1)
+/// ```
+///
+/// On both branches `c` increases with frequency, `c(ω_ref) = c_ref`
+/// exactly, and the `y ≠ 1` branch is continuous into the logarithmic
+/// branch as `y → 1` from either side. The logarithmic branch is used
+/// for `|y − 1| < 1e-6`.
 ///
 /// # Arguments
 /// * `f_hz` – frequencies `Hz`
@@ -142,6 +163,7 @@ pub fn tissue_absorption_db_cm(f_mhz: &[f64], tissue: &str) -> Vec<f64> {
 /// * `c_ref` – sound speed at reference frequency [m/s]
 ///
 /// # Reference
+/// Szabo (1994), *J. Acoust. Soc. Am.* 96, 491;
 /// Szabo & Wu (2000), *J. Acoust. Soc. Am.* 107, 2437.
 #[must_use]
 pub fn kramers_kronig_sound_speed(
@@ -151,18 +173,29 @@ pub fn kramers_kronig_sound_speed(
     f_ref_hz: f64,
     c_ref: f64,
 ) -> Vec<f64> {
-    // For y = 1 the integral produces a logarithmic correction; tan(π/2) diverges.
-    // The KK correction is typically small; for y ≈ 1 use first-order expansion.
+    let two_pi = 2.0 * PI;
+    // Per-(rad/s)^y prefactor of α(ω) = α₀′·ω^y.
+    let alpha0_rad = alpha0_np_m_hzy / two_pi.powf(y);
+    let omega_ref = two_pi * f_ref_hz;
     if (y - 1.0).abs() < 1e-6 {
-        // Logarithmic KK for y = 1: c(f) ≈ c_ref (no dispersion in first order)
-        return vec![c_ref; f_hz.len()];
+        // y = 1 limit: logarithmic dispersion (not zero — the previous
+        // implementation returned c_ref unchanged here).
+        return f_hz
+            .iter()
+            .map(|&f| {
+                let omega = two_pi * f;
+                let inv_c = 1.0 / c_ref - (2.0 / PI) * alpha0_rad * (omega / omega_ref).ln();
+                1.0 / inv_c
+            })
+            .collect();
     }
     let tan_term = (PI * y / 2.0).tan();
-    let f_ref_pow = f_ref_hz.powf(y - 1.0);
+    let omega_ref_pow = omega_ref.powf(y - 1.0);
     f_hz.iter()
         .map(|&f| {
-            let f_pow = f.powf(y - 1.0);
-            c_ref + alpha0_np_m_hzy * c_ref * c_ref / PI * tan_term * (f_pow - f_ref_pow)
+            let omega = two_pi * f;
+            let inv_c = 1.0 / c_ref + alpha0_rad * tan_term * (omega.powf(y - 1.0) - omega_ref_pow);
+            1.0 / inv_c
         })
         .collect()
 }
@@ -254,12 +287,108 @@ mod tests {
         assert!((c - SOUND_SPEED_WATER).abs() < 1.0);
     }
 
-    #[test]
-    fn kk_dispersion_no_dispersion_at_y1() {
+    /// Convert a Duck-table α₀ in dB/(cm·MHz^y) to the function's
+    /// Np/m/Hz^y prefactor: ×100 (cm→m), ×ln(10)/20 (dB→Np), ÷(1 MHz)^y.
+    fn alpha0_db_cm_to_np_m_hzy(alpha0_db_cm: f64, y: f64) -> f64 {
         use kwavers_core::constants::numerical::MHZ_TO_HZ;
-        let f = vec![0.5 * MHZ_TO_HZ, MHZ_TO_HZ, 2.0 * MHZ_TO_HZ];
-        let c = kramers_kronig_sound_speed(&f, 1.0, 1.0, MHZ_TO_HZ, SOUND_SPEED_TISSUE);
-        // At y=1 dispersion is zero; all values equal c_ref
-        assert!(c.iter().all(|&v| (v - SOUND_SPEED_TISSUE).abs() < 1.0));
+        alpha0_db_cm * 100.0 * (10f64.ln() / 20.0) / MHZ_TO_HZ.powf(y)
+    }
+
+    /// Cartilage (α₀ = 2.0 dB/(cm·MHz^1.5), y = 1.5 from the crate table;
+    /// c_ref = 1540 m/s at f_ref = 1 MHz) against the exact Szabo form.
+    /// The pre-fix implementation returned 1532.8 / 1518.5 m/s here —
+    /// wrong sign and ≈2× magnitude.
+    #[test]
+    fn kk_cartilage_dispersion_matches_szabo_values() {
+        use kwavers_core::constants::numerical::MHZ_TO_HZ;
+        let alpha0 = alpha0_db_cm_to_np_m_hzy(2.0, 1.5);
+        let f = vec![2.0 * MHZ_TO_HZ, 5.0 * MHZ_TO_HZ];
+        let c = kramers_kronig_sound_speed(&f, alpha0, 1.5, MHZ_TO_HZ, SOUND_SPEED_TISSUE);
+        assert!(
+            (c[0] - 1543.61).abs() < 0.5,
+            "c(2 MHz) = {} should be ≈ 1543.61",
+            c[0]
+        );
+        assert!(
+            (c[1] - 1550.82).abs() < 0.5,
+            "c(5 MHz) = {} should be ≈ 1550.82",
+            c[1]
+        );
+    }
+
+    #[test]
+    fn kk_zero_shift_at_reference_frequency() {
+        use kwavers_core::constants::numerical::MHZ_TO_HZ;
+        // General branch (y = 1.5).
+        let alpha0 = alpha0_db_cm_to_np_m_hzy(2.0, 1.5);
+        let c =
+            kramers_kronig_sound_speed(&[MHZ_TO_HZ], alpha0, 1.5, MHZ_TO_HZ, SOUND_SPEED_TISSUE);
+        assert!((c[0] - SOUND_SPEED_TISSUE).abs() < 1e-9);
+        // Logarithmic branch (y = 1): ln(1) = 0 at f = f_ref.
+        let alpha0 = alpha0_db_cm_to_np_m_hzy(0.57, 1.0);
+        let c =
+            kramers_kronig_sound_speed(&[MHZ_TO_HZ], alpha0, 1.0, MHZ_TO_HZ, SOUND_SPEED_TISSUE);
+        assert!((c[0] - SOUND_SPEED_TISSUE).abs() < 1e-9);
+    }
+
+    #[test]
+    fn kk_shift_sign_flips_across_reference_and_monotone() {
+        use kwavers_core::constants::numerical::MHZ_TO_HZ;
+        let alpha0 = alpha0_db_cm_to_np_m_hzy(2.0, 1.5);
+        let f = vec![0.5 * MHZ_TO_HZ, MHZ_TO_HZ, 2.0 * MHZ_TO_HZ, 5.0 * MHZ_TO_HZ];
+        let c = kramers_kronig_sound_speed(&f, alpha0, 1.5, MHZ_TO_HZ, SOUND_SPEED_TISSUE);
+        assert!(
+            c[0] < SOUND_SPEED_TISSUE,
+            "below f_ref c must drop: {}",
+            c[0]
+        );
+        assert!(
+            c[2] > SOUND_SPEED_TISSUE,
+            "above f_ref c must rise: {}",
+            c[2]
+        );
+        assert!(
+            c[0] < c[1] && c[1] < c[2] && c[2] < c[3],
+            "c must increase monotonically with f: {c:?}"
+        );
+    }
+
+    /// At y = 1 the KK limit is logarithmic, not zero dispersion (the
+    /// previous test at this spot asserted the defective zero-dispersion
+    /// behavior). Muscle (α₀ = 0.57 dB/(cm·MHz), y = 1.0) against the
+    /// log form: 1541.09 m/s at 2 MHz, 1542.54 m/s at 5 MHz.
+    #[test]
+    fn kk_y1_logarithmic_dispersion() {
+        use kwavers_core::constants::numerical::MHZ_TO_HZ;
+        let alpha0 = alpha0_db_cm_to_np_m_hzy(0.57, 1.0);
+        let f = vec![2.0 * MHZ_TO_HZ, 5.0 * MHZ_TO_HZ];
+        let c = kramers_kronig_sound_speed(&f, alpha0, 1.0, MHZ_TO_HZ, SOUND_SPEED_TISSUE);
+        assert!(
+            (c[0] - 1541.09).abs() < 0.25,
+            "c(2 MHz) = {} should be ≈ 1541.09",
+            c[0]
+        );
+        assert!(
+            (c[1] - 1542.54).abs() < 0.25,
+            "c(5 MHz) = {} should be ≈ 1542.54",
+            c[1]
+        );
+    }
+
+    /// The general branch must approach the y = 1 logarithmic value as
+    /// y → 1 from both sides (muscle α₀ held fixed numerically).
+    #[test]
+    fn kk_y1_continuity_from_both_sides() {
+        use kwavers_core::constants::numerical::MHZ_TO_HZ;
+        let alpha0 = alpha0_db_cm_to_np_m_hzy(0.57, 1.0);
+        let f = [2.0 * MHZ_TO_HZ];
+        let at_one = kramers_kronig_sound_speed(&f, alpha0, 1.0, MHZ_TO_HZ, SOUND_SPEED_TISSUE)[0];
+        for y in [1.0 - 1e-3, 1.0 + 1e-3] {
+            let c = kramers_kronig_sound_speed(&f, alpha0, y, MHZ_TO_HZ, SOUND_SPEED_TISSUE)[0];
+            assert!(
+                (c - at_one).abs() < 0.05,
+                "y = {y}: c = {c} should approach the y=1 value {at_one}"
+            );
+        }
     }
 }
