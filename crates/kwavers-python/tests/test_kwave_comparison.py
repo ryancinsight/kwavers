@@ -83,14 +83,14 @@ def _assert_metrics(metrics, solver_type="fdtd"):
 
 
 @pytest.mark.parametrize(
-    ("solver_type", "native_solver", "first_sample"),
-    [("pstd", kw.SolverType.PSTD, 0), ("fdtd", kw.SolverType.FDTD, 1)],
+    ("solver_type", "native_solver"),
+    [("pstd", kw.SolverType.PSTD), ("fdtd", kw.SolverType.FDTD)],
 )
 @pytest.mark.parametrize("source_position", [None, (1.6e-3, 1.6e-3, 0.6e-3)], ids=["plane", "point"])
 def test_comparison_preserves_driven_recording_alignment(
-    solver_type, native_solver, first_sample, source_position
+    solver_type, native_solver, source_position
 ):
-    """Exercise both recorder conventions with the installed native extension."""
+    """Verify both solvers keep every driven sample through the comparison runner."""
     config = _build_config(
         grid_shape=(16, 16, 16),
         duration=6e-7,
@@ -107,8 +107,8 @@ def test_comparison_preserves_driven_recording_alignment(
 
     assert native.sensor_data.shape == native.time.shape == (nt,)
     assert np.ptp(native.sensor_data) > 0.0
-    np.testing.assert_array_equal(comparison.pressure, native.sensor_data[first_sample:])
-    np.testing.assert_array_equal(comparison.time, native.time[: nt - first_sample])
+    np.testing.assert_array_equal(comparison.pressure, native.sensor_data)
+    np.testing.assert_array_equal(comparison.time, native.time)
 
 
 @requires_kwave
