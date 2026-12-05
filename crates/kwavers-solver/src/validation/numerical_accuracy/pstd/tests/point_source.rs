@@ -10,17 +10,16 @@ use leto::{Array2, Array3};
 use std::f64::consts::PI;
 
 #[test]
-fn test_point_source_phase_accuracy() {
-    // Phase error test for point source (spherical wave)
-    // Point source generates spherical waves with 1/r amplitude decay
-    test_info!("\n=== Point Source Phase Accuracy Test ===");
+fn test_driven_point_source_propagates_in_two_dimensions() {
+    // Propagation smoke test only. The workspace kwave_reference_parity
+    // target compares the signed driven field with an independent solver.
+    test_info!("\n=== Driven 2-D Point Source Propagation ===");
 
     let n = 64;
     let frequency = MHZ_TO_HZ;
     let c0 = SOUND_SPEED_WATER_SIM;
     let wavelength = c0 / frequency;
     let dx = wavelength / 16.0; // 16 PPW
-    let k_num: f64 = TWO_PI / wavelength;
 
     let config = PstdConfig {
         dt: super::CFL_NUMBER * dx / c0,
@@ -65,9 +64,9 @@ fn test_point_source_phase_accuracy() {
         }
     }
 
-    // Measure phase at specific radius from source
+    // Measure pressure away from the source
     let measurement_radius = 10; // cells from center
-    let mut phase_samples = Vec::new();
+    let mut pressure_samples = Vec::new();
 
     for angle in 0..8 {
         let theta = angle as f64 * PI / 4.0;
@@ -75,27 +74,23 @@ fn test_point_source_phase_accuracy() {
         let j = (source_pos.1 as i32 + (measurement_radius as f64 * theta.sin()) as i32) as usize;
 
         if i < n && j < n {
-            let expected_phase = k_num * measurement_radius as f64 * dx;
-            let actual_pressure = solver.fields.p[[i, j, 0]];
-            phase_samples.push((expected_phase, actual_pressure));
+            pressure_samples.push(solver.fields.p[[i, j, 0]]);
         }
     }
 
-    // Phase error tolerance for point source (spherical wave is more complex)
-    // Allow slightly larger tolerance due to spherical wave complexity
-    let _phase_tolerance = PI / 2.0;
     test_info!(
-        "Point source: collected {} phase samples",
-        (phase_samples.len())
+        "Point source: collected {} off-source pressure samples",
+        (pressure_samples.len())
     );
     assert!(
-        (phase_samples.len()) >= 4,
-        "Need at least 4 phase samples for validation"
+        (pressure_samples.len()) >= 4,
+        "Need at least four off-source pressure samples"
     );
 
     // Verify wave propagated (non-zero pressure at measurement points)
-    let avg_pressure: f64 =
-        phase_samples.iter().map(|(_, p)| p.abs()).sum::<f64>() / (phase_samples.len()) as f64;
+    assert!(pressure_samples.iter().all(|p| p.is_finite()));
+    let avg_pressure =
+        pressure_samples.iter().map(|p| p.abs()).sum::<f64>() / pressure_samples.len() as f64;
     test_info!(
         "Average pressure at measurement radius: {:.2e}",
         avg_pressure
