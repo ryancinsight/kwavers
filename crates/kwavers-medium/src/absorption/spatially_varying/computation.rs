@@ -105,10 +105,11 @@ impl SpatiallyVaryingAbsorption {
     }
     /// Phase velocity at `frequency` in Hz.
     ///
-    /// The supplied sound-speed field is measured at this model’s
-    /// attenuation reference frequency. Use
-    /// [Self::phase_velocity_field_with_speed_reference] to select a
-    /// different sound-speed anchor.
+    /// The supplied sound-speed field is the low-frequency limit, matching
+    /// the PSTD power-law dispersion convention. Lossy exponents at or below
+    /// one require an explicit positive speed anchor; use
+    /// [Self::phase_velocity_field_with_speed_reference] for those models or
+    /// for sound speeds measured at a nonzero frequency.
     ///
     /// # Errors
     /// Returns an error if a field shape or the dispersion inputs are invalid.
@@ -117,7 +118,7 @@ impl SpatiallyVaryingAbsorption {
         frequency: f64,
         reference_speed_field: &Array3<f64>,
     ) -> KwaversResult<Array3<f64>> {
-        self.phase_velocity_field_with_speed_reference(frequency, self.f_ref, reference_speed_field)
+        self.phase_velocity_field_with_speed_reference(frequency, 0.0, reference_speed_field)
     }
 
     /// Phase velocity with separate attenuation and sound-speed anchors.
