@@ -1,6 +1,8 @@
 use super::{GrueneisenModel, ThermoelasticReport};
 use aequitas::systems::si::{
-    quantities::{EnergyPerArea, EnergyPerVolume, ReciprocalLength, ThermodynamicTemperature, Time},
+    quantities::{
+        EnergyPerArea, EnergyPerVolume, ReciprocalLength, ThermodynamicTemperature, Time,
+    },
     units::DegreeCelsius,
 };
 use kwavers_core::error::KwaversResult;
