@@ -11,6 +11,7 @@ use crate::{
 use aequitas::systems::si::quantities::{
     Dimensionless, Frequency, MassDensity, ReciprocalLength, Velocity,
 };
+use kwavers_core::constants::acoustic_parameters::REFERENCE_FREQUENCY_HZ;
 use kwavers_core::error::{KwaversError, KwaversResult, ValidationError};
 use kwavers_grid::Grid;
 
@@ -114,7 +115,8 @@ impl AcousticProperties for HeterogeneousMedium {
     /// fill; see the storage convention in `crate::core`), and y is the
     /// per-voxel power-law exponent stored in `self.alpha_power`.  Both α₀
     /// and y are trilinearly interpolated when `use_trilinear_interpolation`
-    /// is set.
+    /// is set. Nonzero loss with an invalid reference returns NaN, as does
+    /// scaling active loss away from the reference with a nonfinite exponent.
     fn absorption_coefficient(
         &self,
         x: f64,
@@ -123,25 +125,37 @@ impl AcousticProperties for HeterogeneousMedium {
         grid: &Grid,
         frequency: f64,
     ) -> ReciprocalLength<f64> {
-        let base_absorption = self.alpha_coefficient(x, y, z, grid);
+        let reference_loss =
+            ReciprocalLength::from_base(self.lookup_field(self.absorption.base(), x, y, z, grid));
+        if reference_loss.into_base() == 0.0 {
+            return reference_loss;
+        }
+        let reference_hz = self.reference_frequency.into_base();
+        // Public fields permit unchecked values. Signal invalid active loss rather
+        // than letting (finite / infinity)^y silently produce a lossless voxel.
+        if !reference_hz.is_finite() || reference_hz <= 0.0 {
+            return ReciprocalLength::from_base(f64::NAN);
+        }
+        if frequency == reference_hz {
+            return reference_loss;
+        }
         let exponent = self.alpha_power(x, y, z, grid);
+        if !exponent.is_finite() {
+            return ReciprocalLength::from_base(f64::NAN);
+        }
         let freq_ratio = Frequency::from_base(frequency) / self.reference_frequency;
-        // Storage is already Np/m at the reference frequency (storage
-        // convention in `crate::core`); scale to the requested frequency
-        // here (Szabo 1994).
-        base_absorption * freq_ratio.into_base().powf(exponent)
+        reference_loss * freq_ratio.into_base().powf(exponent)
     }
 
-    /// Power-law prefactor α₀ in Np/m at the medium reference, at the given
-    /// continuous coordinates.
+    /// Power-law prefactor in Np/m at the trait's fixed 1 MHz reference.
     ///
-    /// Returns the spatially interpolated absorption prefactor from
-    /// `self.absorption`, which stores Np/m (dB inputs convert at every fill;
-    /// see the storage convention in `crate::core`). The default trait
-    /// implementation returns 0 (lossless), so this override is required for
-    /// the solver to pick up the medium's field.
+    /// The indexed and array accessors expose storage at the medium's own
+    /// reference instead. Normalize here, so spectral consumers can keep a
+    /// single reference convention even when the stored material uses another.
+    /// A solver substituting its own exponent retains the 1 MHz anchor, not
+    /// the original attenuation curve.
     fn alpha_coefficient(&self, x: f64, y: f64, z: f64, grid: &Grid) -> ReciprocalLength<f64> {
-        ReciprocalLength::from_base(self.lookup_field(self.absorption.base(), x, y, z, grid))
+        self.absorption_coefficient(x, y, z, grid, REFERENCE_FREQUENCY_HZ)
     }
 
     /// Per-voxel power-law exponent y at the given continuous coordinates.
