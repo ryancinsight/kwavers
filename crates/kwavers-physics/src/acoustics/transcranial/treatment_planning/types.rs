@@ -1,11 +1,11 @@
 //! Core data structures for transcranial treatment planning
 
+use aequitas::systems::si::dimensions;
 use kwavers_core::constants::fundamental::SOUND_SPEED_WATER_SIM;
 use kwavers_core::constants::medical::{MI_LIMIT_SOFT_TISSUE, THERMAL_SAFETY_TEMPERATURE_LIMIT_C};
-use aequitas::systems::si::dimensions;
-use leto::{Array3, QuantityField};
 use kwavers_grid::Grid;
 use kwavers_medium::heterogeneous::HeterogeneousMedium;
+use leto::{Array3, QuantityField};
 
 /// Treatment target volume in brain coordinates
 #[derive(Debug, Clone)]
@@ -146,7 +146,11 @@ pub struct PreparedCtAcousticPlan {
 
 impl PreparedCtAcousticPlan {
     pub(crate) fn new(grid: Grid, medium: HeterogeneousMedium, setup: TransducerSetup) -> Self {
-        Self { grid, medium, setup }
+        Self {
+            grid,
+            medium,
+            setup,
+        }
     }
 
     /// Computational grid used for the phase correction and medium.
