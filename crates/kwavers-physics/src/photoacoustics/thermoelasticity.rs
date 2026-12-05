@@ -1,4 +1,8 @@
-use super::{ConfinementAssessment, GrueneisenModel};
+use super::{pressure_from_absorbed_energy, ConfinementAssessment, GrueneisenModel};
+use aequitas::systems::si::{
+    quantities::{EnergyPerVolume, ThermodynamicTemperature},
+    units::DegreeCelsius,
+};
 use kwavers_core::error::KwaversResult;
 use kwavers_imaging::photoacoustic::ThermoelasticProperties;
 
@@ -49,8 +53,14 @@ impl ThermoelasticReport {
     ) -> KwaversResult<Self> {
         let confinement =
             ConfinementAssessment::evaluate(mu_a_m_inv, pulse_duration_s, thermoelastic)?;
-        let gamma = model.evaluate(temperature_celsius);
-        let initial_pressure_pa = gamma * absorbed_energy_density_j_m3;
+        let gamma = model.evaluate_typed(
+            ThermodynamicTemperature::from_affine_unit::<DegreeCelsius>(temperature_celsius),
+        );
+        let initial_pressure_pa = pressure_from_absorbed_energy(
+            gamma,
+            EnergyPerVolume::from_base(absorbed_energy_density_j_m3),
+        )
+        .into_base();
         Ok(Self {
             absorbed_energy_density_j_m3,
             initial_pressure_pa,
