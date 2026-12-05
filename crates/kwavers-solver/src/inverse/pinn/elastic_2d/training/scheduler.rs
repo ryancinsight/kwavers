@@ -42,7 +42,7 @@ pub struct LRScheduler {
 }
 
 impl LRScheduler {
-    pub(super) const STANDALONE_COSINE_HORIZON: usize = 1_000;
+    const STANDALONE_COSINE_HORIZON: usize = 1_000;
 
     /// Create new scheduler
     #[must_use]
@@ -105,7 +105,6 @@ impl LRScheduler {
     /// Updates learning rate based on epoch and optionally loss value.
     /// In a managed run, a manual step advances the epoch but its standalone
     /// rate is replaced by the managed horizon's rate when training resumes.
-    /// A scheduler that has reached its minimum keeps that rate.
     ///
     /// # Arguments
     ///
@@ -118,7 +117,7 @@ impl LRScheduler {
         let ElasticPinnLrScheduler::CosineAnnealing { lr_min } = self.scheduler else {
             return self.current_lr;
         };
-        if self.current_lr == lr_min || self.epoch >= horizon {
+        if self.epoch >= horizon {
             return lr_min;
         }
         if self.epoch == 0 {
@@ -131,8 +130,8 @@ impl LRScheduler {
     /// Advance to the next epoch and update its learning rate.
     ///
     /// For cosine annealing, `max_epochs` is the total epoch count at which
-    /// the rate reaches its minimum. Once reached, later steps hold the
-    /// minimum even if called with a different horizon.
+    /// the rate reaches its minimum. Each call computes its rate from the
+    /// supplied horizon and clamps it to the minimum at and beyond that epoch.
     pub fn step_with_horizon(&mut self, loss: Option<f64>, max_epochs: usize) {
         self.epoch += 1;
 
@@ -226,16 +225,23 @@ mod tests {
     }
 
     #[test]
-    fn completed_cosine_stays_at_its_floor_if_stepped_manually() {
+    fn standalone_cosine_steps_use_the_supplied_horizon() {
         let mut schedule = LRScheduler::cosine_annealing(0.01, 0.002);
         for _ in 0..4 {
             schedule.step_with_horizon(None, 4);
         }
         assert_eq!(schedule.get_lr(), 0.002);
-        schedule.step(None);
-        assert_eq!(schedule.get_lr(), 0.002);
 
         schedule.step_with_horizon(None, 10);
+        assert_eq!(schedule.epoch, 5);
+        assert!((schedule.get_lr() - 0.006).abs() < 1e-12);
+        for _ in 5..11 {
+            schedule.step_with_horizon(None, 10);
+        }
         assert_eq!(schedule.get_lr(), 0.002);
+
+        schedule.step(None);
+        let expected = 0.006 + 0.004 * (std::f64::consts::PI * 12.0 / 1_000.0).cos();
+        assert!((schedule.get_lr() - expected).abs() < 1e-12);
     }
 }

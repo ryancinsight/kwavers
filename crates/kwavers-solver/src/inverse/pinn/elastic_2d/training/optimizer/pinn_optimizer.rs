@@ -12,7 +12,6 @@ use crate::inverse::pinn::be;
 use coeus_autograd::{Parameter, Var};
 use coeus_optim::{Adam, AdamW, Optimizer as CoeusOptimizer, SGD};
 
-use super::super::scheduler::LRScheduler;
 use super::types::OptimizerAlgorithm;
 use crate::inverse::pinn::elastic_2d::model::ElasticPINN2D;
 use crate::inverse::pinn::ml::coeus_forward::map_backend;
@@ -225,12 +224,11 @@ where
         &self,
         epoch: usize,
         requested: usize,
-    ) -> usize {
+    ) -> Option<usize> {
         if epoch == 0 {
-            return requested;
+            return Some(requested);
         }
         self.cosine_horizon
-            .unwrap_or(LRScheduler::STANDALONE_COSINE_HORIZON)
     }
 
     pub(in crate::inverse::pinn::elastic_2d::training) fn bind_cosine_horizon(

@@ -260,16 +260,63 @@ fn managed_resume_after_manual_tick_uses_bound_cosine_horizon() {
     assert_output_bias(&model, &data, before + rate as f32 * 15.0 * (1.0 - before));
     assert_eq!(scheduler.get_lr(), 0.002);
 
-    let mut model = scheduler_model();
-    let mut optimizer = PINNOptimizer::sgd(&model, 0.01, 0.0).unwrap();
-    let mut scheduler = LRScheduler::cosine_annealing(0.01, 0.002);
-    scheduler.step(None);
-    let mut standalone = scheduler.clone();
-    let manual_start =
-        train_pinn(&mut model, &data, &mut optimizer, &mut scheduler, &resume).unwrap();
-    for rate in manual_start.learning_rates {
-        assert_eq!(rate, standalone.get_lr());
-        standalone.step(None);
+    scheduler.step_with_horizon(None, 10);
+    assert!((scheduler.get_lr() - 0.006).abs() < 1e-12);
+    let more = train_pinn(&mut model, &data, &mut optimizer, &mut scheduler, &resume).unwrap();
+    assert_eq!(more.learning_rates, [0.002]);
+    let before = before + rate as f32 * 15.0 * (1.0 - before);
+    assert_output_bias(&model, &data, before + 0.002 * 15.0 * (1.0 - before));
+    assert_eq!(scheduler.get_lr(), 0.002);
+}
+
+#[test]
+fn manually_advanced_cosine_rejects_an_unbound_optimizer_without_mutating_state() {
+    use super::{train_pinn, KwaversError, LRScheduler, PINNOptimizer};
+
+    let data = scheduler_training_data();
+    let config = ElasticPinnLoopConfig {
+        max_epochs: 1,
+        convergence_tolerance: 0.0,
+        convergence_window: 2,
+        log_every: 1,
+        checkpoint_every: 1,
+    };
+    for horizon in [Some(4), None] {
+        let mut model = scheduler_model();
+        let mut optimizer = PINNOptimizer::sgd_momentum(&model, 0.02, 0.0, 0.9).unwrap();
+        let mut scheduler = LRScheduler::cosine_annealing(0.01, 0.002);
+        match horizon {
+            Some(horizon) => scheduler.step_with_horizon(None, horizon),
+            None => scheduler.step(None),
+        }
+        let rate = scheduler.get_lr();
+
+        let no_updates = ElasticPinnLoopConfig {
+            max_epochs: 0,
+            ..config
+        };
+        let metrics = train_pinn(
+            &mut model,
+            &data,
+            &mut optimizer,
+            &mut scheduler,
+            &no_updates,
+        )
+        .unwrap();
+        assert_eq!(metrics.epochs_completed, 0);
+
+        let result = train_pinn(&mut model, &data, &mut optimizer, &mut scheduler, &config);
+        assert!(
+            matches!(result, Err(KwaversError::InvalidInput(_))),
+            "{result:?}"
+        );
+        assert_eq!(scheduler.epoch, 1);
+        assert_eq!(scheduler.get_lr(), rate);
+        assert_eq!(optimizer.learning_rate, 0.02);
+        assert_output_bias(&model, &data, 0.0);
+
+        let mut fresh = LRScheduler::cosine_annealing(0.01, 0.002);
+        train_pinn(&mut model, &data, &mut optimizer, &mut fresh, &config).unwrap();
+        assert_output_bias(&model, &data, 0.15);
     }
-    assert_eq!(scheduler.get_lr(), standalone.get_lr());
 }

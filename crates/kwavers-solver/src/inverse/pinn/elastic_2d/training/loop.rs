@@ -45,12 +45,12 @@ pub struct ElasticPinnLoopConfig {
 /// A cosine schedule binds its horizon to `max_epochs` on the first
 /// successful update. Keep the optimizer and scheduler together when resuming;
 /// subsequent `max_epochs` values limit only the updates in that call.
-/// A scheduler first advanced by [`LRScheduler::step`] uses the standalone
-/// 1,000-epoch horizon.
-/// Once the scheduler reaches its minimum, use a new scheduler to start
-/// another annealing cycle.
+/// A resumed managed schedule keeps its minimum past that original horizon.
+/// Use a fresh scheduler when starting cosine training with a fresh optimizer.
 ///
 /// # Errors
+/// - Returns [`KwaversError::InvalidInput`] before any training update if an
+///   advanced cosine scheduler is paired with an optimizer that has no bound horizon.
 /// - Returns [`crate::KwaversError::Numerical`] if the precondition for a Numerical-class constraint is violated.
 ///
 /// # Panics
@@ -87,8 +87,15 @@ where
         scheduler.scheduler,
         ElasticPinnLrScheduler::CosineAnnealing { .. }
     );
-    let horizon = if cosine {
-        optimizer.training_cosine_horizon(scheduler.epoch, config.max_epochs)
+    let horizon = if cosine && config.max_epochs > 0 {
+        optimizer
+            .training_cosine_horizon(scheduler.epoch, config.max_epochs)
+            .ok_or_else(|| {
+                KwaversError::InvalidInput(
+                    "an advanced cosine scheduler requires its managed optimizer. Use a fresh cosine scheduler for a new optimizer."
+                        .to_owned(),
+                )
+            })?
     } else {
         config.max_epochs
     };
