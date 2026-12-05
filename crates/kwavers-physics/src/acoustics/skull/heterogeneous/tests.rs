@@ -236,3 +236,23 @@ fn hill_model_rejects_empty_ct_volume() {
         matches!(error, KwaversError::InvalidInput(message) if message.contains("at least one voxel"))
     );
 }
+
+#[test]
+fn both_ct_models_preserve_physical_air_and_explicit_cortical_material() {
+    let ct = Array3::from_shape_vec([1, 1, 3], vec![-1000.0, -100.0, 1500.0])
+        .expect("three CT samples");
+    let bone = bone_properties(3100.0, 2100.0, 20.0);
+    let models = [
+        HeterogeneousSkull::from_ct(&ct, &bone).expect("bounded CT"),
+        HeterogeneousSkull::from_ct_hill(&ct, &bone).expect("Hill CT"),
+    ];
+    for skull in models {
+        assert!((skull.density[[0, 0, 0]] - 1.204).abs() < 1e-12);
+        assert!((skull.sound_speed[[0, 0, 0]] - 343.0).abs() < 1e-12);
+        assert!(skull.attenuation[[0, 0, 0]].abs() < 1e-12);
+        assert!((skull.density[[0, 0, 1]] - 904.0).abs() < 1e-12);
+        assert!((skull.sound_speed[[0, 0, 2]] - 3100.0).abs() < 1e-12);
+        assert!((skull.density[[0, 0, 2]] - 2100.0).abs() < 1e-12);
+        assert!((skull.attenuation[[0, 0, 2]] - 20.0).abs() < 1e-12);
+    }
+}
