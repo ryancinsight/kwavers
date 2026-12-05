@@ -385,47 +385,41 @@ let z   = HounsfieldUnits::to_impedance(1300.0);   // ρc
 `HounsfieldUnits` lives in `kwavers-core` as the constants SSOT; `classify_tissue` returns the
 coarse tissue label (Air/Fat/Water/Soft Tissue/Muscle/Liver/Trabecular/Cortical Bone).
 
-### 4.5.3 Continuous tissue-varying model — `HuAcousticModel` (default)
+### 4.5.3 Continuous reference calibration — `HuAcousticModel`
 
-The workhorse for whole-volume, tissue-varying simulation is the **Schneider (1996)** continuous
-linear fit, which resolves the entire HU axis rather than thresholding bone:
+The default profile is a bounded, piecewise-linear cranial engineering
+reference, not a universal measured scanner calibration:
 
-| Property | Relation (standard HU) |
-|---|---|
-| Density | $\rho = \max\!\big(1000 + 0.96\,\text{HU},\; \rho_{\text{air}}\big)$ kg m⁻³ |
-| Sound speed | $c = \max\!\big(1500 + s\,\text{HU},\; c_{\text{air}}\big)$, $s = 0.50$ (HU < 0), $0.76$ (HU ≥ 0) m s⁻¹ |
-| Absorption | $\alpha_0 = (1-\phi)\,\alpha_{\text{soft}} + \phi\,\alpha_{\text{bone}}$, $\phi = \text{clamp}(\text{HU}/1000,0,1)$ |
+| Standard HU | Density (kg/m³) | Longitudinal speed (m/s) |
+|---:|---:|---:|
+| −950 and below | 1.204 | 343 |
+| −100 | 904 | 1450 |
+| 0 | 1000 | 1500 |
+| 1500 and above | 2100 | 2900 |
 
-This distinguishes fat (HU ≈ −100 → 904 kg m⁻³, 1450 m s⁻¹), water (0 → 1000, 1500), muscle
-(≈ 50 → 1048, 1576), and cortical bone (1000 → 1960, 2640) — contrast a binary bone/soft
-threshold erases. The air **floors** clamp gas voxels (HU ≪ −1000) to physical air values rather
-than the negative density / sub-300 m s⁻¹ the bare line extrapolates, which matters for abdominal
-and lung-adjacent simulations. Schneider's 0.76 m s⁻¹ HU⁻¹ bone slope matches Webb et al. (2018)'s
-120-kVp bone-kernel measurement (0.75), and its HU=1500 speed (2640 m s⁻¹) sits inside Webb's
-measured 1996–3114 m s⁻¹ skull range.
+The gas cutoff, transition to fat and cortical HU endpoint are modeling
+choices, not a lung calibration. The positive-HU segment is an Aubry-type
+bounded mixture (Aubry et al., 2003, DOI: 10.1121/1.1529663). Scanner and
+reconstruction dependence is documented by Webb et al. (2018,
+https://pmc.ncbi.nlm.nih.gov/articles/PMC6118210/). Schneider's CT
+radiotherapy calibration is not the source of an acoustic velocity fit.
+The reference loss is effective propagation loss; do not use it as
+validated intrinsic heat deposition.
 
 ```rust,ignore
+use aequitas::systems::ct::StandardHu;
 use kwavers_core::constants::hu_mapping::HuAcousticModel;
 
-let m = HuAcousticModel::default();              // Schneider 1996 + Aubry absorption
-let (rho, c, a) = (m.density(50.0), m.sound_speed(50.0), m.absorption(50.0)); // muscle
+let model = HuAcousticModel::default();
+let hu = StandardHu::try_from_hu(-1000.0).expect("finite");
+let properties = model.properties(hu)?;
+let impedance = properties.impedance();
 ```
 
-`HuAcousticModel` is the `kwavers-core` SSOT for the HU→property fit; the CT image loader
-(`CTImageLoader::hu_to_{density,sound_speed,absorption}`), the batched
-`kwavers_physics::analytical::skull::hu_to_*_schneider`, and `HeterogeneousSkull::from_ct` all
-delegate to it.
-
-**Calibration is scanner-dependent.** Webb et al. (2018) showed the HU→velocity slope in skull
-bone spans ~0.37–1.8 m s⁻¹ HU⁻¹ across photon energy and reconstruction kernel (best R² ≈ 0.53),
-so **no single mapping is universal**. Every coefficient on `HuAcousticModel` is therefore a public
-field: the default is Schneider/Aubry, and a caller substitutes a scanner-specific calibration by
-overriding fields. The alternative linear CT mixture in
-`kwavers_therapy::theranostic_guidance::medium` uses
-($c = 1500(1-\phi) + 2900\,\phi$, $\phi = \text{clamp}(\text{HU}/1000,0,1)$).
-[Marsac et al. (2017)](https://doi.org/10.1080/02656736.2017.1295322) use a different
-CT-to-density step and sound-speed endpoint. The density-linear skull relation
-$c = 1.33\rho + 167$ (BabelBrain, Pichardo) is realized by the bone-fraction mixing of §4.5.4.
+Callers can provide four validated, typed scanner-specific anchors using
+`HuAcousticModel::new`. Keep the shifted k-Wave numerical convention
+separate. Clinical validation requires acquisition-specific calibration,
+explicit material segmentation and wave-solver comparison.
 
 ### 4.5.4 Bone-volume-fraction mixing (Aubry / Hill)
 
@@ -460,7 +454,7 @@ let skull = HeterogeneousSkull::from_ct_hill(&ct, &bone)?;
 // skull.density, skull.sound_speed, skull.attenuation feed the heterogeneous medium (§4.6.4)
 ```
 
-`from_ct_hill` (Hill-averaged) and `from_ct` (continuous Schneider, §4.5.3) both live in
+`from_ct_hill` (Hill-averaged) and `from_ct` (continuous reference calibration, §4.5.3) both live in
 `kwavers_physics::acoustics::skull::heterogeneous`; the produced fields route directly into the
 heterogeneous medium of §4.6.4. CT volumes are ingested from NIfTI by
 `kwavers_imaging::medical::CTImageLoader` (ritk-backed).
