@@ -45,6 +45,8 @@ EXAMPLE_GATES: dict[str, ParityGate] = {
     "ivp_binary_sensor_mask": _ROUNDOFF,
     "ivp_1D_simulation": _LAYERED_1D,
     "tvsp_homogeneous_medium_monopole": _ROUNDOFF,
+    "tvsp_steering_linear_array": _ROUNDOFF,
+    "tvsp_snells_law": _ROUNDOFF,
 }
 
 
@@ -121,8 +123,10 @@ def _run_kwave(kgrid, medium, source, sensor) -> dict:
         pml_size=20,
         smooth_p0=False,
     )
-    if not isinstance(result, dict) or "p" not in result:
-        raise AssertionError(f"k-wave-python returned {type(result).__name__} without 'p'")
+    if not isinstance(result, dict) or ("p" not in result and "p_final" not in result):
+        raise AssertionError(
+            f"k-wave-python returned {type(result).__name__} without pressure"
+        )
     return result
 
 
@@ -138,6 +142,7 @@ def _run_pykwavers(
     absorption: float,
     alpha_power: float,
     pml_alpha: float | None = None,
+    record_modes: list[str] | None = None,
 ):
     import pykwavers as kw
 
@@ -166,7 +171,7 @@ def _run_pykwavers(
     if absorption > 0.0:
         sim.set_alpha_coeff(absorption)
         sim.set_alpha_power(alpha_power)
-    result = sim.run(time_steps=n_time, dt=dt)
+    result = sim.run(time_steps=n_time, dt=dt, record_modes=record_modes)
     return result
 
 
@@ -470,6 +475,15 @@ RUNNERS: dict[str, Callable[[], ExampleComparison]] = {
     "ivp_1D_simulation": ivp_1d_simulation,
     "tvsp_homogeneous_medium_monopole": tvsp_homogeneous_medium_monopole,
 }
+
+
+def _register_later_runners() -> None:
+    from kwave_examples.cases_tvsp import TVSP_RUNNERS
+
+    RUNNERS.update(TVSP_RUNNERS)
+
+
+_register_later_runners()
 
 
 def run_example(example_id: str) -> ExampleComparison:
