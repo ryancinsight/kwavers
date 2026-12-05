@@ -227,6 +227,63 @@ fn test_fused_pml_matches_sequential_pml() {
     }
 }
 
+/// `CPMLConfig::polynomial_order` must reach the profile kernel: two
+/// configs differing only in the order produce different σ profiles,
+/// graded `σ ∝ q^m`. Before the field was wired through, the kernel
+/// hardcoded `q⁴` and both builds below were identical.
+///
+/// The default order is 4.0 (the historical kernel behavior), so a
+/// default config and an explicit order-4 config produce identical
+/// profiles — behavior at default settings is unchanged.
+#[test]
+fn polynomial_order_changes_the_sigma_profile() {
+    let c0 = SOUND_SPEED_WATER_SIM;
+    let dx = 1e-3_f64;
+    let dt = 1e-7_f64;
+    let grid = Grid::new(32, 32, 32, dx, dx, dx).expect("grid");
+
+    assert_eq!(CPMLConfig::default().polynomial_order, 4.0);
+
+    let build = |config: &CPMLConfig| {
+        CPMLProfiles::new(config, &grid, c0, dt).expect("CPMLProfiles::new should succeed")
+    };
+    let base = CPMLConfig::with_thickness(10).with_alpha(2.0);
+    let m2 = build(&CPMLConfig {
+        polynomial_order: 2.0,
+        ..base.clone()
+    });
+    let m4 = build(&CPMLConfig {
+        polynomial_order: 4.0,
+        ..base
+    });
+
+    assert_ne!(
+        m2.sigma_x.as_slice(),
+        m4.sigma_x.as_slice(),
+        "polynomial_order must change the sigma profile"
+    );
+
+    // Innermost left-PML cell (index 9 of 10, shift 0): q = 0.1, so
+    // σ ∝ q^m and σ(m=2)/σ(m=4) = q^-2 = 100.
+    let ratio = m2.sigma_x[9] / m4.sigma_x[9];
+    assert!(
+        (ratio - 100.0).abs() / 100.0 < 1e-9,
+        "sigma ratio at q=0.1 should be 100, got {ratio}"
+    );
+
+    // Default settings are bit-identical to an explicit order-4 config.
+    let default_profiles = build(&CPMLConfig::default());
+    let explicit_m4 = build(&CPMLConfig {
+        polynomial_order: 4.0,
+        ..CPMLConfig::default()
+    });
+    assert_eq!(
+        default_profiles.sigma_x.as_slice(),
+        explicit_m4.sigma_x.as_slice(),
+        "default profile must equal the explicit m=4 profile"
+    );
+}
+
 /// Roden-Gedney coefficients reduce to `b = exp(-sigma dt)` and `a = b - 1`.
 /// # Panics
 /// - Panics if `grid`.

@@ -20,7 +20,9 @@
 //! ```
 //!
 //! k-Wave's default acoustic profile fixes `m = 4`, `kappa = 1`, and
-//! `alpha = 0`, with `sigma = pml_alpha * (c / dx) * q^4`.
+//! `alpha = 0`, with `sigma = pml_alpha * (c / dx) * q^4`. This module
+//! grades with `q^m` for `m = CPMLConfig::polynomial_order`, whose
+//! default is likewise `4`, so default profiles are exactly k-Wave's.
 //!
 //! **This module implements the k-Wave sigma form, not the R0-derived one
 //! above.** The Roden & Gedney `sigma_max` is stated here as the governing
@@ -301,6 +303,7 @@ impl CPMLProfiles {
             dt,
             kappa_max: config.kappa_max,
             alpha_max: config.alpha_max,
+            polynomial_order: config.polynomial_order,
             shift,
         };
 

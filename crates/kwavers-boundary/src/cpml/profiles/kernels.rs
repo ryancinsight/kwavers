@@ -25,6 +25,10 @@ pub(super) struct ProfileSpec {
     pub dt: f64,
     pub kappa_max: f64,
     pub alpha_max: f64,
+    /// Polynomial grading order `m`: `σ ∝ q^m` and `κ = 1 + (κ_max−1)·q^m`.
+    /// Sourced from `CPMLConfig::polynomial_order` (default 4.0, the k-Wave
+    /// grading this kernel historically hardcoded as `q.powi(4)`).
+    pub polynomial_order: f64,
     /// Sample position within the cell, in cells: `0.0` for collocated
     /// quantities (pressure, and the velocity gradient driving it) and `0.5`
     /// for staggered ones (velocity, and the pressure gradient driving it).
@@ -57,12 +61,14 @@ impl<'a> ProfileMut<'a> {
 
 /// CPML profile at a given intra-cell position, with optional CFS terms.
 ///
-/// The σ damping profile is the exact k-Wave form
-/// `σ(q) = pml_alpha·(c/dx)·q⁴`. On top of σ this computes the two CFS terms
+/// The σ damping profile is the k-Wave form graded by the configured
+/// polynomial order, `σ(q) = pml_alpha·(c/dx)·q^m` with
+/// `m = spec.polynomial_order` (k-Wave's default, and this crate's, is
+/// `m = 4`). On top of σ this computes the two CFS terms
 /// (Roden & Gedney 2000; Komatitsch & Martin 2007):
 ///
 /// ```text
-/// κ(q) = 1 + (κ_max − 1)·q⁴          real coordinate stretch  (κ_max ≥ 1)
+/// κ(q) = 1 + (κ_max − 1)·q^m          real coordinate stretch  (κ_max ≥ 1)
 /// α(q) = α_max·(1 − q)               frequency shift          (α_max ≥ 0)
 /// ```
 ///
@@ -96,6 +102,7 @@ pub(super) fn compute_profile(profile: ProfileMut<'_>, n: usize, spec: &ProfileS
         dt,
         kappa_max,
         alpha_max,
+        polynomial_order,
         shift,
     } = *spec;
 
@@ -105,7 +112,7 @@ pub(super) fn compute_profile(profile: ProfileMut<'_>, n: usize, spec: &ProfileS
     }
 
     let mut assign = |idx: usize, q: f64, sigma_val: f64| {
-        let kappa_val = (kappa_max - 1.0).mul_add(q.powi(4), 1.0); // 1 + (κ_max−1)·q⁴
+        let kappa_val = (kappa_max - 1.0).mul_add(q.powf(polynomial_order), 1.0); // 1 + (κ_max−1)·q^m
         let alpha_val = alpha_max * (1.0 - q); // α_max·(1−q)
         profile.sigma[idx] = sigma_val;
         profile.kappa[idx] = kappa_val;
@@ -127,13 +134,21 @@ pub(super) fn compute_profile(profile: ProfileMut<'_>, n: usize, spec: &ProfileS
     let t = thickness as f64;
     for i in 0..thickness.min(n) {
         let q = ((t - i as f64 - shift) / t).abs();
-        assign(i, q, pml_alpha * (sound_speed / dx) * q.powi(4));
+        assign(
+            i,
+            q,
+            pml_alpha * (sound_speed / dx) * q.powf(polynomial_order),
+        );
     }
 
     let right_start = n.saturating_sub(thickness);
     for i in right_start..n {
         let q = ((i - right_start) as f64 + 1.0 + shift) / t;
-        assign(i, q, pml_alpha * (sound_speed / dx) * q.powi(4));
+        assign(
+            i,
+            q,
+            pml_alpha * (sound_speed / dx) * q.powf(polynomial_order),
+        );
     }
 }
 
