@@ -77,10 +77,14 @@ impl TreatmentPlanner {
         targets: &[TranscranialTargetVolume],
         spec: &TranscranialTransducerSpecification,
     ) -> KwaversResult<TransducerSetup> {
-        if targets.len() != 1 || spec.num_elements == 0
-            || !spec.frequency.is_finite() || spec.frequency <= 0.0
-            || !spec.focal_distance.is_finite() || spec.focal_distance <= 0.0
-            || !spec.sound_speed.is_finite() || spec.sound_speed <= 0.0
+        if targets.len() != 1
+            || spec.num_elements == 0
+            || !spec.frequency.is_finite()
+            || spec.frequency <= 0.0
+            || !spec.focal_distance.is_finite()
+            || spec.focal_distance <= 0.0
+            || !spec.sound_speed.is_finite()
+            || spec.sound_speed <= 0.0
             || !targets[0].center.iter().all(|x| x.is_finite())
         {
             return Err(KwaversError::InvalidInput("Acoustic plan requires exactly one finite target and positive transducer parameters".into()));
