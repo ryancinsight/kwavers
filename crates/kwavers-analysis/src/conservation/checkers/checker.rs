@@ -2,21 +2,31 @@
 
 use std::collections::HashMap;
 
+use aequitas::systems::si::quantities::Dimensionless;
 use leto::Array3;
 use log::{debug, warn};
+use num_bigint::{BigInt, BigUint};
 
-use kwavers_core::error::KwaversResult;
+use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_grid::Grid;
 
+use super::reduction::{integral, normalization_scale, relative_error, sums};
 use super::types::{AnalysisConservationLaw, ConservationResult, ConservedQuantity};
+
+#[derive(Debug)]
+struct Baseline {
+    integral: f64,
+    sum: BigInt,
+    scale: BigUint,
+}
 
 /// Conservation law checker for multiphysics simulations.
 #[derive(Debug)]
 pub struct ConservationChecker {
     /// Initial conserved quantities (keyed by field name).
-    initial_quantities: HashMap<String, ConservedQuantity>,
+    initial_quantities: HashMap<String, Baseline>,
     /// Relative error tolerance.
-    tolerance: f64,
+    tolerance: Dimensionless,
     /// Grid for volume-element computation.
     grid: Grid,
     /// Number of checks performed.
@@ -30,11 +40,11 @@ impl ConservationChecker {
     ///
     /// # Arguments
     /// * `grid`      — Computational grid.
-    /// * `tolerance` — Relative error tolerance (typical: `1e-6`).
+    /// * `tolerance` — Finite nonnegative relative error tolerance (typical: `1e-6`).
     pub fn new(grid: Grid, tolerance: f64) -> Self {
         Self {
             initial_quantities: HashMap::new(),
-            tolerance,
+            tolerance: Dimensionless::from_base(tolerance),
             grid,
             check_count: 0,
             verbose: false,
@@ -47,31 +57,45 @@ impl ConservationChecker {
     /// simulation start before the first `check`.
     ///
     /// # Errors
-    /// Always returns `Ok`; signature matches callers that propagate errors.
+    /// Returns an error for invalid grid volume or tolerance, nonfinite field
+    /// values, or overflow in a reported baseline integral.
     pub fn initialize(
         &mut self,
         fields: &HashMap<String, Array3<f64>>,
         field_names: &[&str],
     ) -> KwaversResult<HashMap<String, ConservedQuantity>> {
-        self.initial_quantities.clear();
+        let volume = self.validate_parameters()?;
+        let mut baselines = HashMap::new();
+        let mut quantities = HashMap::new();
 
-        for name in field_names {
-            if let Some(field) = fields.get(*name) {
-                let integral = self.compute_integral(field);
-                let magnitude = field.iter().map(|v| v.abs()).fold(0.0, f64::max);
-
-                self.initial_quantities.insert(
+        for &name in field_names {
+            if let Some(field) = fields.get(name) {
+                let (sum, l1_sum, magnitude) =
+                    sums::<true>(field).ok_or_else(|| invalid_field(name))?;
+                let integral = integral(&sum, volume);
+                if !integral.is_finite() {
+                    return Err(invalid_field(name));
+                }
+                let scale = normalization_scale(&sum, l1_sum);
+                let quantity = ConservedQuantity {
+                    name: name.to_string(),
+                    integral,
+                    magnitude,
+                    time: 0.0,
+                };
+                quantities.insert(name.to_string(), quantity);
+                baselines.insert(
                     name.to_string(),
-                    ConservedQuantity {
-                        name: name.to_string(),
+                    Baseline {
                         integral,
-                        magnitude,
-                        time: 0.0,
+                        sum,
+                        scale,
                     },
                 );
             }
         }
 
+        self.initial_quantities = baselines;
         if self.verbose {
             debug!(
                 "Conservation checker initialized with {} fields",
@@ -79,37 +103,45 @@ impl ConservationChecker {
             );
         }
 
-        Ok(self.initial_quantities.clone())
+        Ok(quantities)
     }
 
     /// Verify conservation laws against baseline integrals.
     ///
-    /// Returns one `ConservationResult` per initialized field name.
+    /// Normalize the absolute integral drift by the initial net integral
+    /// magnitude. If cancellation makes the net integral negligible, use the
+    /// initial absolute integral as the scale. Cell volume cancels in both
+    /// ratios. Unscaled drift and ratios exceeding binary64 use positive infinity
+    /// until the detector converts them to finite reports. Missing fields are skipped.
     ///
     /// # Errors
-    /// Always returns `Ok`; signature matches callers that propagate errors.
+    /// Returns an error for invalid grid volume or tolerance, nonfinite field
+    /// values, or overflow in the reported integral or absolute drift.
     pub fn check(
         &mut self,
         fields: &HashMap<String, Array3<f64>>,
         _time: f64,
     ) -> KwaversResult<HashMap<String, ConservationResult>> {
+        let volume = self.validate_parameters()?;
+        let tolerance = self.tolerance.into_base();
         let mut results = HashMap::new();
 
         for (name, initial) in &self.initial_quantities {
             if let Some(field) = fields.get(name) {
-                let current_integral = self.compute_integral(field);
-                let absolute_change = (current_integral - initial.integral).abs();
-                let relative_error = if initial.integral.abs() > 1e-15 {
-                    absolute_change / initial.integral.abs()
-                } else {
-                    0.0
-                };
-
-                let passed = relative_error <= self.tolerance;
+                let (current_sum, _, _) =
+                    sums::<false>(field).ok_or_else(|| invalid_field(name))?;
+                let current_integral = integral(&current_sum, volume);
+                let delta = current_sum - &initial.sum;
+                let absolute_change = integral(&delta, volume).abs();
+                if !current_integral.is_finite() || !absolute_change.is_finite() {
+                    return Err(invalid_field(name));
+                }
+                let relative_error = relative_error(delta.magnitude(), &initial.scale);
+                let passed = relative_error <= tolerance;
                 let error_message = if !passed {
                     Some(format!(
-                        "Conservation violation for {}: relative error {:.3e} exceeds tolerance {:.3e}",
-                        name, relative_error, self.tolerance
+                        "Conservation violation for {}: relative error {:.3e} (tolerance {:.3e})",
+                        name, relative_error, tolerance
                     ))
                 } else {
                     None
@@ -121,7 +153,7 @@ impl ConservationChecker {
                     current_value: current_integral,
                     absolute_change,
                     relative_error,
-                    tolerance: self.tolerance,
+                    tolerance,
                     passed,
                     error_message: error_message.clone(),
                 };
@@ -158,10 +190,15 @@ impl ConservationChecker {
 
     // ── Private helpers ───────────────────────────────────────────────────────
 
-    /// Volume integral `∫f dV` via rectangular quadrature.
-    fn compute_integral(&self, field: &Array3<f64>) -> f64 {
-        let dv = self.grid.dx * self.grid.dy * self.grid.dz;
-        field.iter().sum::<f64>() * dv
+    fn validate_parameters(&self) -> KwaversResult<f64> {
+        let volume = self.grid.cell_volume();
+        let tolerance = self.tolerance.into_base();
+        if !volume.is_finite() || volume <= 0.0 || !tolerance.is_finite() || tolerance < 0.0 {
+            return Err(KwaversError::InvalidInput(
+                "conservation checking requires finite positive cell volume and finite nonnegative tolerance".to_string(),
+            ));
+        }
+        Ok(volume)
     }
 
     /// Infer `AnalysisConservationLaw` from a field name by keyword matching.
@@ -177,4 +214,10 @@ impl ConservationChecker {
             AnalysisConservationLaw::Charge
         }
     }
+}
+
+fn invalid_field(name: &str) -> KwaversError {
+    KwaversError::InvalidInput(format!(
+        "conservation field {name} is nonfinite or its reduction overflowed"
+    ))
 }

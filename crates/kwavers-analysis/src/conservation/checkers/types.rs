@@ -31,7 +31,7 @@ pub struct ConservedQuantity {
     pub name: String,
     /// Integral value (∫ quantity dV).
     pub integral: f64,
-    /// Relative magnitude for normalization.
+    /// Maximum absolute field value (diagnostic, not the L1 normalization).
     pub magnitude: f64,
     /// Timestamp when measured.
     pub time: f64,
@@ -48,7 +48,10 @@ pub struct ConservationResult {
     pub current_value: f64,
     /// Absolute change.
     pub absolute_change: f64,
-    /// Relative error (dimensionless).
+    /// Dimensionless drift relative to the initial net integral magnitude,
+    /// or to the initial absolute integral when the net nearly cancels.
+    /// Rounded up so every representable tolerance compares against the true drift.
+    /// Positive infinity marks unscaled drift or a ratio beyond binary64.
     pub relative_error: f64,
     /// Tolerance used for verification.
     pub tolerance: f64,
