@@ -482,12 +482,9 @@ def run_pykwavers(config: SimulationConfig, solver_type: str = "fdtd") -> Simula
         "hybrid": SimulatorType.PYKWAVERS_HYBRID,
     }
 
-    # This comparison generates driven pressure sources. PSTD and k-Wave
-    # both put the first post-update pressure at index zero. Legacy FDTD
-    # puts the pre-update field there, so only FDTD needs a shift (#1517).
+    # This comparison generates driven pressure sources. FDTD, PSTD and
+    # k-Wave place the first post-update pressure at index zero.
     pressure = result.sensor_data.flatten()
-    if solver_type == "fdtd" and pressure.size > 1:
-        pressure = pressure[1:]
 
     return SimulationResult(
         simulator=simulator_map[solver_type],

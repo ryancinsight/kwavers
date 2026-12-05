@@ -115,19 +115,23 @@ impl GenericFdtdSolver<Array3<f64>> {
     pub fn recorded_sensor_prefix_view(&self) -> Option<ArrayView2<'_, f64>> {
         self.sensor_recorder.recorded_pressure_view()
     }
-    /// Run orchestrated.
+    /// Advance the solver and return the populated pressure history.
+    ///
+    /// As in PSTD, initial-pressure runs record p0 before the first update.
+    /// For driven runs, column zero is the first post-step field.
+    ///
     /// # Errors
     /// - Propagates any [`crate::KwaversError`] returned by called functions.
-    ///
     pub fn run_orchestrated(&mut self, steps: usize) -> KwaversResult<Option<leto::Array2<f64>>> {
-        // Record initial state t=0 to match k-Wave's convention (returning Nt+1 points)
-        if self.time_step_index == 0 {
+        if steps > 0 && self.time_step_index == 0 && self.source_handler.has_initial_pressure() {
             self.sensor_recorder.record_step(&self.fields.p)?;
         }
         for _ in 0..steps {
             self.step_forward()?;
         }
-        Ok(self.sensor_recorder.extract_pressure_data())
+        Ok(self
+            .recorded_sensor_prefix_view()
+            .map(|recorded| recorded.to_contiguous()))
     }
 }
 
@@ -141,6 +145,63 @@ mod tests {
     use kwavers_grid::Grid;
     use kwavers_medium::HomogeneousMedium;
     use kwavers_source::GridSource;
+
+    const DRIVE: [f64; 4] = [2.0, -3.0, 4.0, 7.0];
+
+    fn recording_solver(initial_pressure: Option<f64>) -> FdtdSolver {
+        use kwavers_source::SourceMode;
+        use leto::{Array2, Array3};
+
+        let grid = Grid::new(8, 8, 8, 1e-3, 1e-3, 1e-3).unwrap();
+        let medium = HomogeneousMedium::from_minimal(1000.0, 1500.0, &grid);
+        let point = [4, 4, 4];
+        let mut sensor_mask = Array3::from_elem([8, 8, 8], false);
+        sensor_mask[point] = true;
+        let mut p_mask = Array3::zeros([8, 8, 8]);
+        p_mask[point] = 1.0;
+        let source = GridSource {
+            p0: initial_pressure.map(|p| {
+                let mut field = Array3::zeros([8, 8, 8]);
+                field[point] = p;
+                field
+            }),
+            p_mask: Some(p_mask),
+            p_signal: Some(Array2::from_shape_vec([1, DRIVE.len()], DRIVE.to_vec()).unwrap()),
+            p_mode: SourceMode::Dirichlet,
+            ..GridSource::new_empty()
+        };
+        let config = FdtdConfig {
+            dt: 1e-7,
+            nt: DRIVE.len(),
+            sensor_mask: Some(sensor_mask),
+            ..FdtdConfig::default()
+        };
+        FdtdSolver::new(config, &grid, &medium, source).unwrap()
+    }
+
+    #[test]
+    fn fdtd_sample_prefix_contains_first_and_last_driven_steps() {
+        let mut solver = recording_solver(None);
+        let first = solver.run_orchestrated(2).unwrap().unwrap();
+        assert_eq!(first.shape(), [1, 2]);
+        assert_eq!(first.as_slice().unwrap(), &DRIVE[..2]);
+
+        let completed = solver.run_orchestrated(2).unwrap().unwrap();
+        assert_eq!(completed.shape(), [1, DRIVE.len()]);
+        assert_eq!(completed.as_slice().unwrap(), &DRIVE);
+    }
+
+    #[test]
+    fn fdtd_sample_prefix_includes_initial_pressure_only_once() {
+        let mut solver = recording_solver(Some(13.0));
+        let empty = solver.run_orchestrated(0).unwrap().unwrap();
+        assert_eq!(empty.shape(), [1, 0]);
+        let first = solver.run_orchestrated(2).unwrap().unwrap();
+        assert_eq!(first.as_slice().unwrap(), &[13.0, 2.0, -3.0]);
+
+        let completed = solver.run_orchestrated(2).unwrap().unwrap();
+        assert_eq!(completed.as_slice().unwrap(), &[13.0, 2.0, -3.0, 4.0, 7.0]);
+    }
 
     /// Construct a minimal FdtdSolver for accessor tests.
     ///

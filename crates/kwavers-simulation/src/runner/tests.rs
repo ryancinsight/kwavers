@@ -148,6 +148,44 @@ fn leto_selection_runs_a_dirichlet_pressure_source() {
     assert_eq!(result.sensor_data.shape(), [512, 8]);
 }
 
+#[test]
+fn fdtd_sample_dispatch_keeps_the_driven_steps_and_ivp_convention() {
+    use leto::{Array2, Array3};
+
+    let grid = Grid::new(8, 8, 8, 1e-3, 1e-3, 1e-3).unwrap();
+    let medium = HomogeneousMedium::from_minimal(1000.0, 1500.0, &grid);
+    let mut req = dirichlet_source_request(&grid, &medium, FftBackend::Leto);
+    req.solver_type = SolverType::FDTD;
+    req.time_steps = 4;
+    let point = [4, 4, 4];
+    let mut sensor_mask = Array3::from_elem([8, 8, 8], false);
+    sensor_mask[point] = true;
+    req.sensor_mask = Some(sensor_mask);
+    req.grid_source.p_signal =
+        Some(Array2::from_shape_vec([1, 4], vec![2.0, -3.0, 4.0, 7.0]).unwrap());
+
+    let run = |request: &SimulationRunRequest<'_>| {
+        SimulationRunner::run(request, Vec::new())
+            .unwrap()
+            .sensor_data
+    };
+    let driven = run(&req);
+    assert_eq!(driven.shape(), [1, 4]);
+    assert_eq!(driven.as_slice().unwrap(), &[2.0, -3.0, 4.0, 7.0]);
+
+    req.record_start_index = 2;
+    assert_eq!(run(&req).as_slice().unwrap(), &[-3.0, 4.0, 7.0]);
+
+    let mut initial = Array3::zeros([8, 8, 8]);
+    initial[point] = 13.0;
+    req.grid_source.p0 = Some(initial);
+    req.record_start_index = 1;
+    assert_eq!(run(&req).as_slice().unwrap(), &[13.0, 2.0, -3.0, 4.0]);
+
+    req.record_start_index = 2;
+    assert_eq!(run(&req).as_slice().unwrap(), &[2.0, -3.0, 4.0]);
+}
+
 #[cfg(not(feature = "gpu"))]
 #[test]
 fn gpu_selection_without_feature_returns_feature_error() {
