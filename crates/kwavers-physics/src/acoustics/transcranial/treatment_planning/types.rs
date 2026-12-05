@@ -4,6 +4,8 @@ use kwavers_core::constants::fundamental::SOUND_SPEED_WATER_SIM;
 use kwavers_core::constants::medical::{MI_LIMIT_SOFT_TISSUE, THERMAL_SAFETY_TEMPERATURE_LIMIT_C};
 use aequitas::systems::si::dimensions;
 use leto::{Array3, QuantityField};
+use kwavers_grid::Grid;
+use kwavers_medium::heterogeneous::HeterogeneousMedium;
 
 /// Treatment target volume in brain coordinates
 #[derive(Debug, Clone)]
@@ -130,4 +132,38 @@ pub struct TranscranialSkullProperties {
     /// Effective pressure-amplitude propagation loss at 1 MHz in Np/m.
     /// Not an intrinsic heating coefficient.
     pub attenuation: QuantityField<dimensions::ReciprocalLength>,
+}
+
+/// Prepared acoustic-only CT plan, using one scanner calibration for phase
+/// correction and heterogeneous medium construction. It contains no qualified
+/// intrinsic thermal absorption or clinical treatment authorization.
+#[derive(Debug)]
+pub struct PreparedCtAcousticPlan {
+    grid: Grid,
+    medium: HeterogeneousMedium,
+    setup: TransducerSetup,
+}
+
+impl PreparedCtAcousticPlan {
+    pub(crate) fn new(grid: Grid, medium: HeterogeneousMedium, setup: TransducerSetup) -> Self {
+        Self { grid, medium, setup }
+    }
+
+    /// Computational grid used for the phase correction and medium.
+    #[must_use]
+    pub const fn grid(&self) -> &Grid {
+        &self.grid
+    }
+
+    /// Calibrated medium for acoustic-only propagation.
+    #[must_use]
+    pub const fn medium(&self) -> &HeterogeneousMedium {
+        &self.medium
+    }
+
+    /// Element geometry and phase corrections for calibrated source assembly.
+    #[must_use]
+    pub const fn transducer_setup(&self) -> &TransducerSetup {
+        &self.setup
+    }
 }
