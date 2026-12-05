@@ -278,3 +278,55 @@ fn omitted_dispersion_takes_unit_exponent_from_the_medium() {
     assert!(kernel.tau.iter().all(|&value| value == -2.0 * alpha_0_si));
     assert!(kernel.eta.iter().all(|&value| value == 0.0));
 }
+
+#[test]
+fn invalid_typed_medium_loss_is_not_silently_treated_as_lossless() {
+    use aequitas::systems::si::quantities::{Dimensionless, Frequency, ReciprocalLength};
+    use kwavers_medium::heterogeneous::HeterogeneousMedium;
+
+    let grid = Grid::new(8, 8, 8, 1e-3, 1e-3, 1e-3).unwrap();
+    let mut medium = HeterogeneousMedium::new(8, 8, 8, false);
+    let k_mag = test_k_mag(8, 8, 8, 1e-3);
+    let config = PSTDConfig {
+        absorption_mode: AbsorptionMode::PowerLaw {
+            alpha_coeff: None,
+            alpha_power: 1.5,
+        },
+        ..PSTDConfig::default()
+    };
+    for (reference, exponent, expected_error) in [
+        (
+            f64::INFINITY,
+            1.5,
+            "medium alpha coefficient must be finite",
+        ),
+        (0.0, 1.5, "medium alpha coefficient must be finite"),
+        (2.0e6, f64::INFINITY, "alpha_power must be finite"),
+        (2.0e6, f64::NEG_INFINITY, "alpha_power must be finite"),
+        (2.0e6, f64::NAN, "alpha_power must be finite"),
+    ] {
+        medium.reference_frequency = Frequency::from_base(reference);
+        medium.alpha_power.fill(Dimensionless::from_base(exponent));
+        medium.absorption.fill(ReciprocalLength::from_base(6.0));
+        let initialize = |medium: &HeterogeneousMedium| {
+            initialize_absorption_operators(
+                &config,
+                &grid,
+                medium,
+                &k_mag,
+                0.0,
+                SOUND_SPEED_WATER_SIM,
+            )
+        };
+        assert!(matches!(
+            initialize(&medium),
+            Err(KwaversError::Validation(ValidationError::ConstraintViolation { message }))
+                if message.contains(expected_error)
+        ));
+        medium.absorption.fill(ReciprocalLength::from_base(0.0));
+        let lossless = initialize(&medium).unwrap().unwrap();
+        assert!(lossless.alpha_si.iter().all(|&alpha| alpha == 0.0));
+        assert!(lossless.tau.iter().all(|&tau| tau == 0.0));
+        assert!(lossless.eta.iter().all(|&eta| eta == 0.0));
+    }
+}
