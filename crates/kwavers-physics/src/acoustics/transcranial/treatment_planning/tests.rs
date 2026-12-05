@@ -5,7 +5,7 @@ use leto::Array3;
 #[test]
 fn test_treatment_planner_creation() {
     let grid = Grid::new(64, 64, 64, 0.001, 0.001, 0.001).unwrap();
-    let ct_data = Array3::from_elem((64, 64, 64), 0.0); // Air
+    let ct_data = Array3::from_elem((64, 64, 64), 0.0); // Water-equivalent CT
 
     let _planner = TreatmentPlanner::new(&grid, &ct_data).unwrap();
 }
@@ -27,9 +27,12 @@ fn test_treatment_plan_generation() {
 
     let spec = TranscranialTransducerSpecification::default();
     let plan = planner
-        .generate_plan("test_patient", &[target], &spec)
+        .generate_research_plan("test_patient", std::slice::from_ref(&target), &spec)
         .unwrap();
     assert_eq!(plan.patient_id, "test_patient");
+    assert!(planner
+        .generate_plan("test_patient", &[target], &spec)
+        .is_err());
 }
 
 /// Grid + spec + target sized so the focused bowl (radius = focal_distance)
@@ -139,7 +142,62 @@ fn test_skull_properties_analysis() {
     let planner = TreatmentPlanner::new(&grid, &ct_data).unwrap();
 
     let props = planner.analyze_skull_properties().unwrap();
-    assert_eq!(props.sound_speed.shape(), [16, 16, 16]);
-    assert_eq!(props.density.shape(), [16, 16, 16]);
-    assert_eq!(props.attenuation.shape(), [16, 16, 16]);
+    assert_eq!(props.sound_speed.as_base_array().shape(), [16, 16, 16]);
+    assert_eq!(props.density.as_base_array().shape(), [16, 16, 16]);
+    assert_eq!(props.attenuation.as_base_array().shape(), [16, 16, 16]);
+}
+
+#[test]
+fn planner_and_phase_screen_share_custom_scanner_calibration() {
+    use aequitas::systems::si::quantities::Velocity;
+    use kwavers_core::constants::hu_mapping::HuAcousticModel;
+
+    let (grid, spec, target) = aberration_fixture();
+    let ct = Array3::from_elem((40, 40, 40), 1500.0);
+    let default_model = HuAcousticModel::default();
+    let mut points = *default_model.points();
+    points[3].properties.sound_speed = Velocity::from_base(3100.0);
+    let scanner = HuAcousticModel::new(points).expect("valid scanner calibration");
+    let planner = TreatmentPlanner::with_calibration(&grid, &ct, scanner).expect("valid CT");
+    let maps = planner.analyze_skull_properties().expect("material maps");
+    assert!((maps.sound_speed.get([0, 0, 0]).into_base() - 3100.0).abs() < 1e-12);
+    let baseline = TreatmentPlanner::new(&grid, &ct)
+        .expect("valid CT")
+        .optimize_transducer_setup(std::slice::from_ref(&target), &spec)
+        .expect("default phases");
+    let calibrated = planner
+        .optimize_transducer_setup(&[target], &spec)
+        .expect("scanner phases");
+    let expected_delta = -2.0
+        * core::f64::consts::PI
+        * spec.frequency
+        * (spec.focal_distance * 1e-3)
+        * (1.0 / 3100.0 - 1.0 / 2900.0);
+    for (before, after) in baseline
+        .element_phases
+        .iter()
+        .zip(&calibrated.element_phases)
+    {
+        assert!((after - before - expected_delta).abs() < 1e-8);
+    }
+}
+
+#[test]
+fn prepared_medium_contains_calibrated_material_and_rejects_missing_target() {
+    use kwavers_medium::CoreMedium;
+    let (grid, spec, target) = aberration_fixture();
+    let mut ct = Array3::from_elem([40, 40, 40], 0.0);
+    ct[[1, 1, 1]] = -1000.0;
+    ct[[2, 2, 2]] = 1500.0;
+    let planner = TreatmentPlanner::new(&grid, &ct).expect("valid CT");
+    assert!(planner.prepare_acoustic_plan(&[], &spec).is_err());
+    let prepared = planner
+        .prepare_acoustic_plan(&[target], &spec)
+        .expect("acoustic inputs");
+    assert!((prepared.medium().density(1, 1, 1).into_base() - 1.204).abs() < 1e-12);
+    assert!((prepared.medium().sound_speed(2, 2, 2).into_base() - 2900.0).abs() < 1e-12);
+    assert_eq!(
+        prepared.transducer_setup().element_phases.len(),
+        spec.num_elements
+    );
 }

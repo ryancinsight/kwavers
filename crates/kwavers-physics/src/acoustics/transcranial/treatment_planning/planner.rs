@@ -1,11 +1,13 @@
 //! Treatment planner core orchestration
 
 use super::types::{
-    TranscranialSafetyConstraints, TranscranialTargetVolume, TranscranialTransducerSpecification,
-    TranscranialTreatmentPlan,
+    PreparedCtAcousticPlan, TranscranialSafetyConstraints, TranscranialTargetVolume,
+    TranscranialTransducerSpecification, TranscranialTreatmentPlan,
 };
-use kwavers_core::error::KwaversResult;
+use kwavers_core::constants::hu_mapping::HuAcousticModel;
+use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_grid::Grid;
+use kwavers_medium::CtMediumBuilder;
 use leto::Array3;
 use log::info;
 
@@ -16,6 +18,8 @@ pub struct TreatmentPlanner {
     pub(crate) brain_grid: Grid,
     /// Skull CT data (Hounsfield units), grid-aligned
     pub(crate) skull_ct: Array3<f64>,
+    /// Shared scanner-specific acoustic calibration.
+    pub(crate) calibration: HuAcousticModel,
 }
 
 impl TreatmentPlanner {
@@ -24,17 +28,77 @@ impl TreatmentPlanner {
     /// - Propagates any `KwaversError` returned by called functions.
     ///
     pub fn new(brain_grid: &Grid, skull_ct_data: &Array3<f64>) -> KwaversResult<Self> {
+        Self::with_calibration(brain_grid, skull_ct_data, HuAcousticModel::default())
+    }
+
+    /// Create a planner with an explicitly configured scanner calibration.
+    ///
+    /// # Errors
+    /// Rejects a CT shape mismatch or nonfinite HU.
+    pub fn with_calibration(
+        brain_grid: &Grid,
+        skull_ct_data: &Array3<f64>,
+        calibration: HuAcousticModel,
+    ) -> KwaversResult<Self> {
+        let (nx, ny, nz) = brain_grid.dimensions();
+        if skull_ct_data.shape() != [nx, ny, nz] || skull_ct_data.iter().any(|hu| !hu.is_finite()) {
+            return Err(KwaversError::InvalidInput(
+                "Invalid grid-aligned CT volume".into(),
+            ));
+        }
         Ok(Self {
             brain_grid: brain_grid.clone(),
             skull_ct: skull_ct_data.clone(),
+            calibration,
         })
     }
 
-    /// Generate treatment plan for target volumes
+    /// Prepare calibrated acoustic medium and transducer phases for a real solver.
+    ///
+    /// # Errors
+    /// Rejects missing targets, invalid geometry or CT calibration.
+    pub fn prepare_acoustic_plan(
+        &self,
+        targets: &[TranscranialTargetVolume],
+        spec: &TranscranialTransducerSpecification,
+    ) -> KwaversResult<PreparedCtAcousticPlan> {
+        let setup = self.optimize_transducer_setup(targets, spec)?;
+        let medium = CtMediumBuilder::new(&self.skull_ct, &self.brain_grid)
+            .with_model(self.calibration)
+            .build()?;
+        Ok(PreparedCtAcousticPlan::new(
+            self.brain_grid.clone(),
+            medium,
+            setup,
+        ))
+    }
+
+    /// Clinical/quantitative treatment planning is not qualified by the legacy
+    /// homogeneous approximation. Use the acoustic preparation and simulation
+    /// runner for research, with independently qualified thermal parameters.
+    ///
+    /// # Errors
+    /// Returns FeatureNotAvailable until a calibrated heterogeneous thermal
+    /// and safety backend is qualified.
+    pub fn generate_plan(
+        &self,
+        _patient_id: &str,
+        _targets: &[TranscranialTargetVolume],
+        _transducer_spec: &TranscranialTransducerSpecification,
+    ) -> KwaversResult<TranscranialTreatmentPlan> {
+        Err(KwaversError::FeatureNotAvailable(
+            "Quantitative CT treatment planning requires a qualified heterogeneous acoustic and thermal backend; use prepare_acoustic_plan for research".into(),
+        ))
+    }
+
+    /// Generate a research-only approximate treatment plan for target volumes.
+    ///
+    /// The current forward field uses homogeneous spherical waves; it does not
+    /// model heterogeneous skull transmission or provide clinical validation.
     /// # Errors
     /// - Propagates any `KwaversError` returned by called functions.
     ///
-    pub fn generate_plan(
+    pub fn generate_research_plan(
         &self,
         patient_id: &str,
         targets: &[TranscranialTargetVolume],
@@ -43,13 +107,11 @@ impl TreatmentPlanner {
         info!("Generating tFUS treatment plan for patient: {}", patient_id);
         info!("Planning for {} target volumes", targets.len());
 
-        // Step 1: Analyze skull properties
-        let _skull_properties = self.analyze_skull_properties()?;
-
+        // No heterogeneous forward or thermal calculation is implied here.
         // Step 2: Calculate optimal transducer configuration
         let transducer_setup = self.optimize_transducer_setup(targets, transducer_spec)?;
 
-        // Step 3: Simulate acoustic field through skull
+        // Step 3: Approximate homogeneous field (not heterogeneous skull propagation)
         let acoustic_field = self.simulate_acoustic_field(&transducer_setup)?;
 
         // Step 4: Calculate thermal response

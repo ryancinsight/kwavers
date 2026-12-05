@@ -11,6 +11,7 @@ use kwavers_solver::forward::fdtd::config::KSpaceCorrectionMode;
 use kwavers_solver::forward::pstd::config::CompatibilityMode;
 use kwavers_source::{GridSource, SourceMode};
 
+mod ct_interface;
 #[cfg(feature = "gpu")]
 mod fft_capacity;
 mod frequency_domain;
@@ -504,4 +505,64 @@ fn gpu_selection_executes_a_hephaestus_request_on_a_device() {
     assert_eq!(result.sensor_data.shape(), [1, 3]);
     assert!(result.sensor_data.iter().all(|value| value.is_finite()));
     assert!(result.sensor_data.iter().any(|&value| value != 0.0));
+}
+
+#[test]
+fn prepared_ct_acoustic_run_consumes_heterogeneous_material() {
+    use aequitas::systems::si::quantities::ReciprocalLength;
+    use kwavers_core::constants::hu_mapping::HuAcousticModel;
+    use kwavers_physics::acoustics::transcranial::treatment_planning::{
+        TranscranialTargetShape, TranscranialTargetVolume, TranscranialTransducerSpecification,
+        TreatmentPlanner,
+    };
+    use leto::Array3;
+
+    let grid = Grid::new(8, 8, 8, 1e-3, 1e-3, 1e-3).expect("grid");
+    let baseline = HomogeneousMedium::from_minimal(1000.0, 1500.0, &grid);
+    let mut points = *HuAcousticModel::default().points();
+    for point in &mut points {
+        point.properties.reference_loss = ReciprocalLength::from_base(0.0);
+    }
+    let calibration = HuAcousticModel::new(points).expect("lossless test calibration");
+    let target = TranscranialTargetVolume {
+        center: [0.004, 0.004, 0.004],
+        dimensions: [0.001, 0.001, 0.001],
+        shape: TranscranialTargetShape::Ellipsoidal,
+        priority: 1,
+        max_temperature: 40.0,
+        required_intensity: 1.0,
+    };
+    let spec = TranscranialTransducerSpecification {
+        num_elements: 4,
+        focal_distance: 2.0,
+        radius: 2.0,
+        ..TranscranialTransducerSpecification::default()
+    };
+    let water = Array3::from_elem([8, 8, 8], 0.0);
+    let mut skull = water.clone();
+    for i in 0..8 {
+        for j in 0..8 {
+            skull[[i, j, 5]] = 1500.0;
+        }
+    }
+    let run = |ct: &Array3<f64>| {
+        let planner =
+            TreatmentPlanner::with_calibration(&grid, ct, calibration).expect("calibrated CT");
+        let plan = planner
+            .prepare_acoustic_plan(std::slice::from_ref(&target), &spec)
+            .expect("prepared inputs");
+        let mut req = dirichlet_source_request(&grid, &baseline, FftBackend::Leto);
+        req.dt = 5e-8;
+        SimulationRunner::run_prepared_ct_acoustic(&plan, req, Vec::new())
+            .expect("heterogeneous acoustic run")
+            .sensor_data
+    };
+    let a = run(&water);
+    let b = run(&skull);
+    assert_eq!(a.shape(), b.shape());
+    assert!(a.iter().chain(b.iter()).all(|v| v.is_finite()));
+    assert!(
+        a.iter().zip(b.iter()).any(|(x, y)| (x - y).abs() > 1e-8),
+        "the prepared CT must affect the actual recorded pressure field"
+    );
 }
