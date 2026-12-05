@@ -85,7 +85,15 @@ impl AqueousReactionIntegrator {
     ) -> Result<AqueousIntegrationStats, AqueousIntegrationError> {
         let duration = dt.into_base();
         let mut current = (*state).map(|value| value.into_base());
-        if !valid_nonnegative(duration) || !current.iter().copied().all(valid_nonnegative) {
+        if !valid_nonnegative(duration)
+            || !current.iter().copied().all(valid_nonnegative)
+            || !kinetics.ph.is_finite()
+            || !kinetics.temperature.is_finite()
+            || kinetics.temperature <= 0.0
+            || !valid_nonnegative(kinetics.reservoirs.oxygen.into_base())
+            || !valid_nonnegative(kinetics.reservoirs.carbon_dioxide.into_base())
+            || !valid_nonnegative(kinetics.reservoirs.active_sod.into_base())
+        {
             return Err(AqueousIntegrationError::InvalidInput);
         }
         self.coefficients.clear();
@@ -218,5 +226,72 @@ impl ImplicitSystem<f64> for CellSystem<'_> {
         }
         if jacobian.iter().all(|value| value.is_finite()) { Ok(()) }
         else { Err(AqueousIntegrationError::NonFiniteEvaluation) }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn isolated(name: &str) -> RadicalKinetics {
+        let mut kinetics = RadicalKinetics::new(7.0, 298.15);
+        kinetics.reactions.retain(|reaction| reaction.name == name);
+        assert_eq!(kinetics.reactions.len(), 1);
+        kinetics
+    }
+
+    fn initial(species: ROSSpecies) -> [MolarConcentration; N] {
+        let mut state = [MolarConcentration::from_base(0.0); N];
+        state[species.index()] = MolarConcentration::from_base(1e-3);
+        state
+    }
+
+    #[test]
+    fn nitric_oxide_autoxidation_analytic_half_life() {
+        let kinetics = isolated("NO autoxidation");
+        let mut state = initial(ROSSpecies::NitricOxide);
+        let mut solver = AqueousReactionIntegrator::new().unwrap();
+        // Independent analytic solution: c(t)=c0/(1+4*k*[O2]*c0*t),
+        // with the concentrations in M, not mol/m³.
+        let t_half = 1.0 / (4.0 * 2.1e6 * 260e-6 * 1e-6);
+        solver.advance(&kinetics, &mut state, Time::from_base(t_half)).unwrap();
+        assert!((state[ROSSpecies::NitricOxide.index()].into_base() / 1e-3 - 0.5).abs() < 1e-6);
+    }
+
+    #[test]
+    fn singlet_oxygen_single_first_order_sink() {
+        let kinetics = RadicalKinetics::new(7.0, 298.15);
+        let mut state = initial(ROSSpecies::SingletOxygen);
+        let mut solver = AqueousReactionIntegrator::new().unwrap();
+        let t = 5e-6;
+        solver.advance(&kinetics, &mut state, Time::from_base(t)).unwrap();
+        let expected = (-2.9e5_f64 * t).exp();
+        assert!((state[ROSSpecies::SingletOxygen.index()].into_base() / 1e-3 - expected).abs() < 1e-6);
+    }
+
+    #[test]
+    fn coupled_no_superoxide_preserves_stoichiometry() {
+        let kinetics = isolated("NO-superoxide coupling");
+        let mut state = initial(ROSSpecies::NitricOxide);
+        state[ROSSpecies::Superoxide.index()] = MolarConcentration::from_base(1e-3);
+        let mut solver = AqueousReactionIntegrator::new().unwrap();
+        solver.advance(&kinetics, &mut state, Time::from_base(1e-3)).unwrap();
+        let no = state[ROSSpecies::NitricOxide.index()].into_base();
+        let superoxide = state[ROSSpecies::Superoxide.index()].into_base();
+        let product = state[ROSSpecies::Peroxynitrite.index()].into_base();
+        assert!((no / 1e-3 - 1.0 / 7.7).abs() < 1e-6);
+        assert!((no - superoxide).abs() < 1e-12);
+        assert!((no + product - 1e-3).abs() < 1e-10);
+    }
+
+    #[test]
+    fn invalid_environment_leaves_state_unchanged() {
+        let mut kinetics = isolated("NO autoxidation");
+        kinetics.reservoirs.oxygen = MolarConcentration::from_base(-1.0);
+        let mut state = initial(ROSSpecies::NitricOxide);
+        let mut solver = AqueousReactionIntegrator::new().unwrap();
+        let before = state;
+        assert!(solver.advance(&kinetics, &mut state, Time::from_base(1.0)).is_err());
+        assert_eq!(before.map(|v| v.into_base()), state.map(|v| v.into_base()));
     }
 }
