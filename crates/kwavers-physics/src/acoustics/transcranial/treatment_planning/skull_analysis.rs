@@ -2,7 +2,7 @@
 
 use super::planner::TreatmentPlanner;
 use super::types::TranscranialSkullProperties;
-use kwavers_core::constants::hu_mapping::reference_loss_to_decibels_per_centimetre;
+use kwavers_core::units::reference_loss_to_decibels_per_centimetre;
 use kwavers_core::error::KwaversResult;
 use leto::Array3;
 
