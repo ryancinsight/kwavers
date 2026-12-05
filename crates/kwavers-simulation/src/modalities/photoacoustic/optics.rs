@@ -350,8 +350,8 @@ mod tests {
         assert_eq!(typed.into_base(), legacy);
 
         for invalid in [-1.0, f64::NAN, f64::INFINITY] {
-            let err = compute_fluence_at_wavelength(&grid, &properties, invalid, 750.0)
-                .unwrap_err();
+            let err =
+                compute_fluence_at_wavelength(&grid, &properties, invalid, 750.0).unwrap_err();
             assert!(matches!(err, KwaversError::InvalidInput(_)));
         }
         let wrong_shape = Array3::from_elem([4, 4, 4], OpticalPropertyData::soft_tissue());
