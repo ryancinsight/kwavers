@@ -13,6 +13,9 @@ use kwavers_core::constants::fundamental::{AVOGADRO, GAS_CONSTANT};
 use kwavers_core::constants::numerical::EV_PER_JOULE;
 use std::collections::HashMap;
 
+mod implicit;
+pub use implicit::{AqueousIntegrationError, AqueousIntegrationStats, AqueousReactionIntegrator, ROS_SPECIES_COUNT};
+
 /// Environmental dependence of a reaction coefficient.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RateCondition {
@@ -63,7 +66,8 @@ pub struct RadicalReaction {
     pub reactants: Vec<(ROSSpecies, f64)>,
     /// Product species
     pub products: Vec<(ROSSpecies, f64)>,
-    /// Rate constant at 25°C (M⁻ⁿ⁺¹·s⁻¹ where n is reaction order)
+    /// Published molar coefficient at its documented reference temperature;
+    /// includes any buffered reactant order before environmental reduction.
     pub rate_constant: f64,
     /// Activation energy (J/mol)
     pub activation_energy: f64,
@@ -306,11 +310,19 @@ impl RadicalKinetics {
         k_t * ph_correction * environmental
     }
 
+    /// Effective reaction-extent coefficient in coherent SI units.
+    /// Reservoir factors are evaluated before conversion; the remaining
+    /// dynamic reactant orders determine the conversion exponent.
+    #[must_use]
+    pub fn si_rate_constant(&self, reaction: &RadicalReaction) -> f64 {
+        let order = reaction.reactants.iter().map(|(_, order)| order).sum::<f64>();
+        self.rate_constant(reaction) * L_TO_M3.powf(order - 1.0)
+    }
+
     /// Calculate species production and consumption rates in mol/(m³·s).
     ///
-    /// Input concentrations are in mol/m³. Reaction constants retain their
-    /// molar convention (mol/L), so mass action is evaluated in mol/(L·s)
-    /// and the reaction extent rate is converted back to mol/(m³·s).
+    /// Input concentrations are in mol/m³. Published molar coefficients are
+    /// converted once to SI before evaluating mass action.
     #[must_use]
     pub fn calculate_rates(
         &self,
@@ -319,21 +331,10 @@ impl RadicalKinetics {
         let mut rate_changes: HashMap<ROSSpecies, f64> = HashMap::new();
 
         for reaction in &self.reactions {
-            let k = self.rate_constant(reaction);
-
-            // Evaluate mass action using molar concentrations.
-            let mut rate = k;
-            for (species, stoich) in &reaction.reactants {
-                if let Some(&conc) = concentrations.get(species) {
-                    rate *= (conc * L_TO_M3).powf(*stoich);
-                } else {
-                    rate = 0.0;
-                    break;
-                }
-            }
-
-            // Convert the reaction extent rate to mol/(m³·s).
-            rate /= L_TO_M3;
+            let coefficient = self.si_rate_constant(reaction);
+            let rate = mass_action_si(reaction, coefficient, |species| {
+                concentrations.get(&species).copied().unwrap_or(0.0)
+            }, None);
 
             // Apply stoichiometry
             for (species, stoich) in &reaction.reactants {
@@ -384,6 +385,42 @@ impl RadicalKinetics {
             }
         }
     }
+}
+
+/// Shared mass-action product and its analytic derivative. Integer orders
+/// avoid powf and preserve signed Newton trial states; the Jacobian never
+/// divides by a concentration, including when it is zero.
+fn mass_action_si(
+    reaction: &RadicalReaction,
+    coefficient: f64,
+    concentration: impl Fn(ROSSpecies) -> f64,
+    differentiate: Option<usize>,
+) -> f64 {
+    let mut rate = coefficient;
+    for (index, &(species, order)) in reaction.reactants.iter().enumerate() {
+        let exponent = if differentiate == Some(index) {
+            if order == 0.0 {
+                return 0.0;
+            }
+            rate *= order;
+            order - 1.0
+        } else {
+            order
+        };
+        let c = concentration(species);
+        rate *= if exponent == 0.0 {
+            1.0
+        } else if exponent == 1.0 {
+            c
+        } else if exponent == 2.0 {
+            c * c
+        } else if exponent == 3.0 {
+            c * c * c
+        } else {
+            c.powf(exponent)
+        };
+    }
+    rate
 }
 
 /// Calculate hydroxyl radical yield (G-value) from energy deposition
