@@ -20,6 +20,18 @@ fn thermal_indices_are_nonnegative_ratios() {
 }
 
 #[test]
+fn thermal_index_soft_tissue_scales_with_frequency() {
+    // IEC 62359 / AIUM-NEMA ODS: TIS = W · f_awf / 210 mW·MHz. At f ≠ 1 MHz
+    // this distinguishes ×f from the inverted ÷f form: 70 mW at 3 MHz must
+    // give exactly 1.0 (the ÷f form gives 1/9). Regression for issue #1248.
+    assert!((thermal_index_soft_tissue(70.0, 3.0) - 1.0).abs() < 1e-12);
+    assert!((thermal_index_soft_tissue(210.0, 2.0) - 2.0).abs() < 1e-12);
+    // TIS increases with frequency at fixed power.
+    assert!(thermal_index_soft_tissue(70.0, 3.0) > thermal_index_soft_tissue(70.0, 1.0));
+    assert!(thermal_index_soft_tissue(70.0, 5.0) > thermal_index_soft_tissue(70.0, 3.0));
+}
+
+#[test]
 fn thermal_indices_reject_invalid_domains() {
     assert_eq!(thermal_index_soft_tissue(1.0, 0.0), 0.0);
     assert_eq!(thermal_index_soft_tissue(-1.0, 1.0), 0.0);

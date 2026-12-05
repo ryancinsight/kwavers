@@ -85,16 +85,18 @@ pub const HIFU_FOCAL_INTENSITY: f64 = 1000.0;
 
 /// IEC 62359:2017 reference acoustic power for TIS computation, in watts.
 ///
-/// The standard defines TIS = W_stp in milliwatts / (210 · f_MHz), so
-/// W_stp_reference = 40 mW (the lowest acoustic output considered in the standard).
+/// The standard defines TIS = W_stp in milliwatts · f_MHz / 210, so the
+/// power producing TIS = 1 is W_deg = 210/f mW — 210 mW only at 1 MHz.
+/// The 40 mW value here is the lowest acoustic output considered in the
+/// standard, not a TIS = 1 reference point.
 ///
 /// Reference: IEC 62359:2017 §8.3; AIUM/NEMA UD-3:2012.
 pub const IEC_REFERENCE_ACOUSTIC_POWER_W: f64 = 0.040; // W (= 40 mW)
 
-/// IEC 62359 (2017) §8.3.2 — Thermal Index soft tissue (TIS) formula divisor
-/// (mW · MHz)⁻¹.
+/// IEC 62359 (2017) §8.3.2 — Thermal Index soft tissue (TIS) constant
+/// C_TIS = 210 mW·MHz.
 ///
-/// TIS = W_stp in milliwatts / (IEC_TIS_DIVISOR · f_MHz)
+/// TIS = W_stp in milliwatts · f_MHz / IEC_TIS_DIVISOR
 ///
 /// Reference: IEC 62359 (2017). *Ultrasonics — Field characterization —
 /// Test methods for the determination of thermal and mechanical indices

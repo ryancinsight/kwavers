@@ -116,23 +116,28 @@ pub fn mechanical_index_cavitation_risk(
 
 /// Thermal Index for soft tissue (TIS).
 ///
-/// Simplified IEC 62359 formula:
+/// IEC 62359 / AIUM-NEMA Output Display Standard formula:
 /// ```text
-/// TIS = W_stp [mW] / (210 · f_MHz)
+/// TIS = W_stp [mW] · f_MHz / 210
 /// ```
+/// The divisor `C_TIS = 210 mW·MHz` is a power–frequency product: the
+/// derated power that produces TIS = 1 falls with frequency
+/// (W_deg = 210/f mW), because soft-tissue heating scales with the
+/// absorbed power, which grows ∝ f·W. TIS therefore *increases* with
+/// frequency at fixed power.
 ///
 /// # Arguments
 /// * `wstp_mw` – spatial-temporal peak power at the focus in `mW`
 /// * `f_mhz` – centre frequency in `MHz`
 ///
 /// # Reference
-/// IEC 62359 (2017) §8.3.2.
+/// IEC 62359 (2017) §8.3.2; AIUM/NEMA UD-3 Output Display Standard.
 #[inline]
 pub fn thermal_index_soft_tissue(wstp_mw: f64, f_mhz: f64) -> f64 {
     if !(wstp_mw.is_finite() && f_mhz.is_finite() && wstp_mw >= 0.0 && f_mhz > 0.0) {
         return 0.0;
     }
-    wstp_mw / (IEC_TIS_DIVISOR * f_mhz)
+    wstp_mw * f_mhz / IEC_TIS_DIVISOR
 }
 
 /// Thermal Index for bone (TIB).
