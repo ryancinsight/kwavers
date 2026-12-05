@@ -24,9 +24,10 @@ fn tv_regularized_solve_shrinks_a_step_on_every_singleton_axis() {
         // Each identical pair solves 0.5(x² + (y-1)²) + weight |y-x|.
         for (weight, shift) in [(0.2, 0.2), (0.6, 0.5)] {
             let result = identity_tv(&input, weight, shape).unwrap();
-            for (&actual, target) in result
-                .iter()
-                .zip(input.map(|value| if value == 0.0 { shift } else { 1.0 - shift }))
+            for (&actual, target) in
+                result
+                    .iter()
+                    .zip(input.map(|value| if value == 0.0 { shift } else { 1.0 - shift }))
             {
                 assert!(
                     (actual - target).abs() < 1e-6,
@@ -293,10 +294,9 @@ fn tv_noisy_square_returns_a_finite_denoised_estimate() {
     assert!(!capped.is_gap_certified());
     assert!(capped.objective < 0.2 * variation(&input));
     assert_eq!(dual.len(), n);
-    assert!(
-        dual.iter()
-            .all(|p| p[0].hypot(p[1]).hypot(p[2]) <= 0.2 * (1.0 + 4.0 * f64::EPSILON))
-    );
+    assert!(dual
+        .iter()
+        .all(|p| p[0].hypot(p[1]).hypot(p[2]) <= 0.2 * (1.0 + 4.0 * f64::EPSILON)));
 
     let one_step = PhotoacousticLinearSolver {
         max_iterations: 1,

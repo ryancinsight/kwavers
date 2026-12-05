@@ -4,7 +4,7 @@ use aequitas::systems::si::quantities::{AmountOfSubstance, Length, MolarConcentr
 use eunomia::FloatElement;
 use kwavers_core::constants::numerical::FOUR_PI;
 use kwavers_physics::acoustics::bubble_dynamics::gas_transfer::{
-    GasDiffusionWall, SphericalGasDiffusion, spherical_diffusion_metric,
+    spherical_diffusion_metric, GasDiffusionWall, SphericalGasDiffusion,
 };
 /// Gas exchanged across the two boundaries during one step.
 #[derive(Debug, Clone, Copy)]
