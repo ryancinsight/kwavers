@@ -4,25 +4,82 @@ use kwavers_core::constants::numerical::TWO_PI;
 use kwavers_grid::Grid;
 use std::f64::consts::PI;
 
+/// Exact sinc must not be clipped, including the high-CFL 3-D corner.
 #[test]
-fn test_exact_dispersion_correction() {
-    let grid = Grid::new(64, 64, 64, 1e-3, 1e-3, 1e-3).unwrap();
-    let dt = 1e-6;
+fn exact_sinc_remains_unclipped_at_high_cfl() {
     let c_ref = SOUND_SPEED_WATER_SIM;
+    let dx = 1e-3;
+    // CFL = c·dt/dx = 0.5 exactly.
+    let dt = 0.5 * dx / c_ref;
 
-    let config = SpectralCorrectionConfig {
-        enabled: true,
-        method: SpectralCorrectionMethod::ExactDispersion,
-        cfl_number: 0.3,
-        max_correction: 2.0,
+    let methods = [SpectralCorrectionMethod::Treeby2010];
+
+    let sinc = |arg: f64| {
+        if arg.abs() < 1e-12 {
+            1.0
+        } else {
+            arg.sin() / arg
+        }
+    };
+    let wavenumber = |index: usize, n: usize| {
+        if index <= n / 2 {
+            TWO_PI * index as f64 / (n as f64 * dx)
+        } else {
+            TWO_PI * (index as f64 - n as f64) / (n as f64 * dx)
+        }
     };
 
-    let kappa = compute_spectral_correction(&grid, &config, dt, c_ref);
+    // 1-D sweep over every FFT bin, DC → Nyquist → negative frequencies.
+    let nx = 64usize;
+    let grid_1d = Grid::new(nx, 1, 1, dx, dx, dx).unwrap();
+    for method in methods {
+        let config = SpectralCorrectionConfig {
+            enabled: true,
+            method,
+        };
+        let kappa = compute_spectral_correction(&grid_1d, &config, dt, c_ref);
+        for i in 0..nx {
+            let k_mag = wavenumber(i, nx).abs();
+            let expected = sinc(0.5 * c_ref * dt * k_mag);
+            let observed = kappa[[i, 0, 0]];
+            assert!(
+                (observed - expected).abs() < 1e-9,
+                "{method:?} kappa[{i}] = {observed:.12}, expected exact sinc {expected:.12} \
+                 (k·dx = {:.4})",
+                k_mag * dx
+            );
+            assert!(
+                observed > 0.0 && observed <= 1.0,
+                "{method:?} kappa[{i}] = {observed} outside (0, 1]"
+            );
+        }
+    }
 
-    assert!((kappa[[0, 0, 0]] - 1.0).abs() < 1e-10);
-
-    for val in kappa.iter() {
-        assert!(*val >= 0.5 && *val <= 2.0);
+    // 3-D corner bin: |k| = √3·π/dx (near-Nyquist in all three axes at once).
+    let n3 = 16usize;
+    let grid_3d = Grid::new(n3, n3, n3, dx, dx, dx).unwrap();
+    let k_corner = (3.0_f64).sqrt() * PI / dx;
+    let dt = 0.9 * dx / c_ref;
+    let expected_corner = sinc(0.5 * c_ref * dt * k_corner);
+    assert!(expected_corner < 0.5);
+    for method in methods {
+        let config = SpectralCorrectionConfig {
+            enabled: true,
+            method,
+        };
+        let kappa = compute_spectral_correction(&grid_3d, &config, dt, c_ref);
+        let observed = kappa[[n3 / 2, n3 / 2, n3 / 2]];
+        assert!(
+            (observed - expected_corner).abs() < 1e-9,
+            "{method:?} 3-D corner kappa = {observed:.12}, expected exact sinc \
+             {expected_corner:.12}"
+        );
+        for val in kappa.iter() {
+            assert!(
+                *val > 0.0 && *val <= 1.0,
+                "{method:?} kappa value {val} outside (0, 1]"
+            );
+        }
     }
 }
 
@@ -76,8 +133,6 @@ fn test_treeby2010_kappa_equals_sinc() {
     let config = SpectralCorrectionConfig {
         enabled: true,
         method: SpectralCorrectionMethod::Treeby2010,
-        cfl_number: 0.3,
-        max_correction: 10.0, // wide enough to not clip the sinc values
     };
     let kappa = compute_spectral_correction(&grid, &config, dt, c_ref);
 
@@ -139,34 +194,15 @@ fn test_treeby2010_kappa_equals_sinc() {
 }
 
 #[test]
-fn test_correction_methods_consistency() {
-    let grid = Grid::new(32, 32, 32, 1e-3, 1e-3, 1e-3).unwrap();
-    let dt = 1e-6;
+fn disabled_temporal_correction_is_identity() {
+    let grid = Grid::new(8, 6, 4, 1e-3, 1e-3, 1e-3).unwrap();
     let c_ref = SOUND_SPEED_WATER_SIM;
-
-    let methods = vec![
-        SpectralCorrectionMethod::ExactDispersion,
-        SpectralCorrectionMethod::Treeby2010,
-        SpectralCorrectionMethod::LiuPSTD,
-        SpectralCorrectionMethod::SincSpatial,
-    ];
-
-    for method in methods {
-        let config = SpectralCorrectionConfig {
-            enabled: true,
-            method,
-            cfl_number: 0.3,
-            max_correction: 2.0,
-        };
-
-        let kappa = compute_spectral_correction(&grid, &config, dt, c_ref);
-
-        assert!((kappa[[0, 0, 0]] - 1.0).abs() < 0.01);
-
-        for val in kappa.iter() {
-            assert!(*val > 0.0);
-        }
-    }
+    let config = SpectralCorrectionConfig {
+        enabled: false,
+        method: SpectralCorrectionMethod::Treeby2010,
+    };
+    let kappa = compute_spectral_correction(&grid, &config, 0.3 * grid.dx / c_ref, c_ref);
+    assert!(kappa.iter().all(|&value| value == 1.0));
 }
 
 /// End-to-end k-space dispersion convergence test.
