@@ -144,6 +144,26 @@ pub struct InitialPressure {
     pub fluence: Array3<f64>,
 }
 
+impl InitialPressure {
+    /// Borrow the initial pressure field without allocating or copying.
+    #[must_use]
+    pub fn pressure_quantity(&self) -> Pressure<&Array3<f64>> {
+        Pressure::from_base(&self.pressure)
+    }
+
+    /// Borrow the optical pulse fluence without allocating or copying.
+    #[must_use]
+    pub fn fluence_quantity(&self) -> EnergyPerArea<&Array3<f64>> {
+        EnergyPerArea::from_base(&self.fluence)
+    }
+
+    /// Maximum initial pressure as a dimensional scalar.
+    #[must_use]
+    pub fn max_pressure_quantity(&self) -> Pressure {
+        Pressure::from_base(self.max_pressure)
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct PhotoacousticSignalSet {
     pub sensor_positions: Vec<[Length; 3]>,
