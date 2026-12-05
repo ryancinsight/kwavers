@@ -1,5 +1,6 @@
 #![doc = include_str!("../README.md")]
 
+pub mod acoustic_loss;
 pub mod arena;
 pub mod constants;
 pub mod error;
