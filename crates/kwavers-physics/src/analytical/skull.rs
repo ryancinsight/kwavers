@@ -294,23 +294,29 @@ mod tests {
         let water = model.properties_from_hu(0.0).expect("water");
         let z_water = water.impedance().into_base();
         for (hu, thickness, numerical) in [
-            (-1000.0, 0.002, [
-                3.164_421_020_201_676e-7,
-                1.181_619_780_433_509e-6,
-                3.232_835_194_132_682e-7,
-                3.975_025_099_253_020e-7,
-            ]),
-            (1500.0, 0.006, [
-                0.780_694_986_644_270_5,
-                0.856_137_675_134_901_2,
-                0.286_453_391_749_100_3,
-                0.609_331_081_721_595_4,
-            ]),
+            (
+                -1000.0,
+                0.002,
+                [
+                    3.164_421_020_201_676e-7,
+                    1.181_619_780_433_509e-6,
+                    3.232_835_194_132_682e-7,
+                    3.975_025_099_253_020e-7,
+                ],
+            ),
+            (
+                1500.0,
+                0.006,
+                [
+                    0.780_694_986_644_270_5,
+                    0.856_137_675_134_901_2,
+                    0.286_453_391_749_100_3,
+                    0.609_331_081_721_595_4,
+                ],
+            ),
         ] {
             let material = model.properties_from_hu(hu).expect("material");
-            for (frequency, expected) in
-                [220e3, 500e3, 650e3, 1e6].into_iter().zip(numerical)
-            {
+            for (frequency, expected) in [220e3, 500e3, 650e3, 1e6].into_iter().zip(numerical) {
                 let pressure = skull_transfer_matrix_transmission(
                     frequency,
                     z_water,
