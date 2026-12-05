@@ -202,7 +202,8 @@ fn test_treeby2010_kappa_equals_sinc() {
 #[test]
 fn test_correction_methods_consistency() {
     let grid = Grid::new(32, 32, 32, 1e-3, 1e-3, 1e-3).unwrap();
-    let dt = 1e-6;
+    // Use the declared CFL rather than a timestep beyond the Nyquist limit.
+    let dt = 0.3 * grid.dx / SOUND_SPEED_WATER_SIM;
     let c_ref = SOUND_SPEED_WATER_SIM;
 
     let methods = vec![
