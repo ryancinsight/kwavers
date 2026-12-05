@@ -169,7 +169,9 @@ mod tests {
         let grid = grid_4x4x4();
         let mut ct = Array3::<f64>::zeros((4, 4, 4));
         ct[[0, 0, 0]] = -1000.0;
-        let medium = CtMediumBuilder::new(&ct, &grid).build().expect("air medium");
+        let medium = CtMediumBuilder::new(&ct, &grid)
+            .build()
+            .expect("air medium");
         assert!((medium.density(0, 0, 0).into_base() - 1.204).abs() < 1e-12);
         assert!((medium.sound_speed(0, 0, 0).into_base() - 343.0).abs() < 1e-12);
         ct[[0, 0, 0]] = f64::NAN;
