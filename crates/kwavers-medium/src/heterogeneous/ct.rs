@@ -10,7 +10,11 @@
 //! `background` medium. See book Ch4 §4.5.
 //!
 //! ## References
-//! - Schneider U et al. (1996). *Phys. Med. Biol.* 41(1), 111–124. (ρ, c)
+//! - Aubry J-F et al. (2003). *J. Acoust. Soc. Am.* 113, 84–93 (bounded mixture).
+//! - Webb TD et al. (2018). *IEEE TUFFC* 65, 1111–1124 (scanner dependence).
+//!
+//! Effective propagation loss is not qualified intrinsic absorption; this
+//! acoustic builder must not be taken as a validated thermal-material map.
 //! - Duck FA (1990). *Physical Properties of Tissue.* (y, B/A)
 //! - Connor CW, Hynynen K (2002). *Phys. Med. Biol.* 47(12), 2213–2231. (skull y)
 
@@ -90,9 +94,7 @@ impl<'a> CtMediumBuilder<'a> {
 
         // Overwrite every acoustic field with the per-voxel HU mapping. These are
         // exactly the fields the solver's acoustic traits read: `absorption`
-        // stores Np/m at the reference frequency (the HU model's dB α₀
-        // prefactor converted here; see the storage convention in
-        // `crate::core`), `alpha_power` the exponent y, and
+        // stores the typed reference loss in Np/m (see `crate::core`), `alpha_power` the exponent y, and
         // `nonlinearity`/`b_a` the B/A parameter.
         medium.density = self.ct.mapv(|hu| model.density(hu));
         medium.sound_speed = self.ct.mapv(|hu| model.sound_speed(hu));
