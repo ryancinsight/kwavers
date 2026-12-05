@@ -1,5 +1,5 @@
 use super::HybridSolver;
-use kwavers_core::error::KwaversResult;
+use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_grid::Grid;
 use kwavers_medium::Medium;
 use kwavers_source::Source;
@@ -23,7 +23,9 @@ impl crate::interface::Solver for HybridSolver {
     }
 
     fn add_sensor(&mut self, _sensor: &kwavers_receiver::GridSensorSet) -> KwaversResult<()> {
-        Ok(())
+        Err(KwaversError::FeatureNotAvailable(
+            "Hybrid solver does not record its combined pressure field".to_owned(),
+        ))
     }
 
     fn run(&mut self, num_steps: usize) -> KwaversResult<()> {

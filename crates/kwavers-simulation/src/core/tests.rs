@@ -5,6 +5,8 @@ use kwavers_grid::Grid;
 use kwavers_medium::HomogeneousMedium;
 use kwavers_receiver::{GridPoint, GridSensorSet};
 use kwavers_signal::{Signal, SineWave};
+use kwavers_core::error::KwaversError;
+use kwavers_solver::config::{SolverConfiguration, SolverType};
 use kwavers_solver::feature::SolverFeature;
 use kwavers_source::{PointSource, Source};
 use std::sync::Arc;
@@ -152,6 +154,9 @@ fn test_run_forwards_configured_source_to_solver() {
     // fix the configured source never reached the solver, so the field —
     // and therefore every sensor sample — was identically zero.
     let solver = simulation.solver().expect("run must initialize the solver");
+    let recorded = solver.recorded_sensor_pressure().expect("registered sensors");
+    assert_eq!(recorded.shape(), [2, 10]);
+    assert!(recorded.iter().any(|value| value.abs() > 0.0));
     let samples = sensor.sample_pressure(solver.pressure_field());
     assert!(
         samples
@@ -186,13 +191,70 @@ fn test_run_rejects_dt_that_differs_from_initialized_step() {
 
     // Before the fix this reported total_time = 100 × 2e-7 = 2 µs for a run
     // that actually advanced 100 × 1e-7 = 1 µs. It must now fail loudly.
+    let before = simulation.solver().unwrap().statistics().current_step;
+    let error = simulation.run(100, 2e-7).unwrap_err();
     assert!(
-        simulation.run(100, 2e-7).is_err(),
-        "run with a dt differing from the initialized step must be rejected"
+        matches!(error, KwaversError::InvalidInput(ref message)
+            if message.contains("does not match the initialized solver time step"))
     );
+    assert_eq!(simulation.solver().unwrap().statistics().current_step, before);
 
     // A matching dt reports exactly the simulated time.
     let result = simulation.run(100, 1e-7).unwrap();
     assert!(result.success);
     assert_eq!(result.total_time, 100.0 * 1e-7);
+}
+
+#[test]
+fn cpu_backends_register_ordered_sensors_before_first_step_or_reject_late_registration() {
+    for solver_type in [SolverType::FDTD, SolverType::PSTD, SolverType::KSpace] {
+        let grid = Grid::new(16, 16, 16, 1e-3, 1e-3, 1e-3).unwrap();
+        let medium = HomogeneousMedium::new(
+            DENSITY_WATER_NOMINAL,
+            SOUND_SPEED_WATER_SIM,
+            0.0,
+            0.0,
+            &grid,
+        );
+        let mut simulation = SimulationBuilder::new()
+            .with_grid(grid)
+            .with_medium(&medium)
+            .with_sensor(GridSensorSet::from_points(vec![GridPoint::new(8, 8, 8)]))
+            .build()
+            .unwrap();
+        simulation.set_solver_config(SolverConfiguration {
+            solver_type,
+            max_steps: 10,
+            ..Default::default()
+        });
+        simulation.initialize().unwrap();
+        simulation
+            .add_source(Arc::new(PointSource::new(
+                (0.008, 0.008, 0.008),
+                Arc::new(ConstantSignal),
+            )))
+            .unwrap();
+        simulation
+            .add_sensor(GridSensorSet::from_points(vec![GridPoint::new(10, 8, 8)]))
+            .unwrap();
+        let invalid = simulation.add_sensor(GridSensorSet::from_points(vec![
+            GridPoint::new(1, 1, 1),
+            GridPoint::new(16, 1, 1),
+        ]));
+        assert!(matches!(invalid, Err(KwaversError::Validation(_))));
+        assert_eq!(simulation.statistics().num_sensors, 2);
+        simulation.run(10, 1e-7).unwrap();
+        let solver = simulation.solver().unwrap();
+        let samples = solver.recorded_sensor_pressure().expect("registered sensors");
+        assert_eq!(samples.shape()[0], 2);
+        assert!(samples.iter().any(|value| value.abs() > 0.0));
+        let error = simulation
+            .add_sensor(GridSensorSet::from_points(vec![GridPoint::new(3, 3, 3)]))
+            .unwrap_err();
+        assert!(
+            matches!(error, KwaversError::InvalidInput(ref message)
+                if message == "Cannot add pressure sensors after recording starts")
+        );
+        assert_eq!(simulation.statistics().num_sensors, 2);
+    }
 }
