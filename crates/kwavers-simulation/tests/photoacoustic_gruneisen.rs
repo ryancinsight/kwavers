@@ -33,7 +33,10 @@ fn simulator_paths_agree_for_singleton_gamma_and_spectral_optics() {
         Array3::from_elem([8, 8, 4], 4.0),
         Array3::from_elem([8, 8, 4], 5.0),
     ];
+    let single = simulator.compute_initial_pressure(&supplied[0]).unwrap();
     let direct = simulator.compute_multi_wavelength_pressure(&supplied).unwrap();
+    assert_eq!(single.pressure, direct[0].pressure);
+    assert_eq!(single.max_pressure, direct[0].max_pressure);
     assert_eq!(direct.len(), 2);
     for (field, expected) in direct.iter().zip([0.66, 1.1]) {
         for &value in field.pressure.iter() {
@@ -89,6 +92,15 @@ fn free_pressure_api_preserves_medium_coefficient() {
         for (index, (field, expected)) in fields.iter().zip(expected).enumerate() {
             assert!((field.max_pressure - expected).abs() <= 1e-9);
             assert_eq!(field.fluence, fluences[index]);
+            let single = acoustics::compute_initial_pressure(
+                &grid,
+                &properties,
+                &fluences[index],
+                &gamma,
+                &[532.0, 950.0][index..=index],
+            )
+            .unwrap();
+            assert_eq!(single.pressure, field.pressure);
             for &value in field.pressure.iter() {
                 assert!((value - expected).abs() <= 1e-9);
             }
@@ -146,20 +158,18 @@ fn invalid_fluence_and_shape_fail_without_panicking() {
     let properties = Array3::from_elem([8, 8, 4], OpticalPropertyData::soft_tissue());
     for invalid in [-1.0, f64::NAN, f64::INFINITY] {
         let fluence = Array3::from_elem([8, 8, 4], invalid);
-        let err = acoustics::compute_initial_pressure(
-            &grid, &properties, &fluence, &[0.15], &[650.0],
-        )
-        .unwrap_err();
+        let err =
+            acoustics::compute_initial_pressure(&grid, &properties, &fluence, &[0.15], &[650.0])
+                .unwrap_err();
         assert!(matches!(
             err,
             KwaversError::InvalidInput(message) if message.contains("finite and nonnegative")
         ));
     }
     let wrong_shape = Array3::zeros([4, 4, 4]);
-    let err = acoustics::compute_initial_pressure(
-        &grid, &properties, &wrong_shape, &[0.15], &[650.0],
-    )
-    .unwrap_err();
+    let err =
+        acoustics::compute_initial_pressure(&grid, &properties, &wrong_shape, &[0.15], &[650.0])
+            .unwrap_err();
     assert!(matches!(
         err,
         KwaversError::InvalidInput(message) if message.contains("grid shape")
