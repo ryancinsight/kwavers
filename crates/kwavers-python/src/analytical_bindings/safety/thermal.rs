@@ -2,7 +2,7 @@
 
 use kwavers_physics::analytical::safety;
 use numpy::{PyArray1, PyReadonlyArray1, ToPyArray};
-use pyo3::exceptions::{PyDeprecationWarning, PyRuntimeError, PyValueError};
+use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
@@ -18,23 +18,6 @@ use pyo3::types::PyDict;
 #[pyo3(signature = (wstp_mw, f_mhz))]
 pub fn thermal_index_soft_tissue(wstp_mw: f64, f_mhz: f64) -> PyResult<f64> {
     Ok(safety::thermal_index_soft_tissue(wstp_mw, f_mhz))
-}
-
-/// Deprecated historical scalar bone ratio.
-///
-/// Migrate to thermal_index_bone_scanning or thermal_index_bone_non_scanning
-/// with the inputs appropriate to the operating mode.
-#[pyfunction]
-#[pyo3(signature = (w_mw, f_mhz))]
-#[allow(deprecated)]
-pub fn thermal_index_bone(py: Python<'_>, w_mw: f64, f_mhz: f64) -> PyResult<f64> {
-    PyErr::warn(
-        py,
-        &py.get_type::<PyDeprecationWarning>(),
-        c"thermal_index_bone is a legacy ratio. Use thermal_index_bone_scanning or thermal_index_bone_non_scanning.",
-        1,
-    )?;
-    Ok(safety::thermal_index_bone(w_mw, f_mhz))
 }
 
 /// Below-surface bone thermal index for one scanning transmit pattern.

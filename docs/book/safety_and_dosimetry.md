@@ -326,6 +326,12 @@ For combined operation, `thermal_index_bone_combined` adds the scanning
 contributions to the larger of two sums: the at-surface TIS and below-surface
 TIB contributions of the non-scanning patterns (IEC Table 1).
 
+The former scalar `thermal_index_bone(w_mw, f_mhz)` and the pressure-only
+`calculate_thermal_index` / `legacy_thermal_ratio` APIs have been removed.
+They did not implement a valid thermal-index model. Select the appropriate
+mode-specific API and supply its required field measurements; do not reuse
+previous values calculated by the removed functions.
+
 ### 16.4.4 Cranial Bone Thermal Index (TIC)
 
 TIC applies to transcranial applications where the beam traverses the adult

@@ -1,8 +1,6 @@
-//! Pressure-based calculations (intensity, MI, TI)
+//! Pressure-based calculations (intensity, MI)
 
-use kwavers_core::constants::medical::{
-    FDA_DERATING_FACTOR, LEGACY_THERMAL_RATIO_REFERENCE_POWER_W,
-};
+use kwavers_core::constants::medical::FDA_DERATING_FACTOR;
 use kwavers_core::constants::numerical::{MHZ_TO_HZ, MPA_TO_PA};
 use leto::{Array3, ArrayView3};
 
@@ -85,32 +83,6 @@ pub fn calculate_mechanical_index(peak_negative_pressure: f64, frequency: f64) -
     let freq_mhz = frequency / MHZ_TO_HZ;
 
     p_neg_mpa / freq_mhz.sqrt()
-}
-
-/// Historical exposure ratio: power in watts times the supplied absorption
-/// factor and frequency in MHz, divided by the historic 40 mW normalization.
-#[must_use]
-pub fn legacy_thermal_ratio(acoustic_power: f64, frequency: f64, tissue_absorption: f64) -> f64 {
-    if !nonnegative_finite(acoustic_power)
-        || !positive_finite(frequency)
-        || !nonnegative_finite(tissue_absorption)
-    {
-        return 0.0;
-    }
-
-    let freq_mhz = frequency / MHZ_TO_HZ;
-    let absorption_factor = tissue_absorption * freq_mhz;
-
-    (acoustic_power * absorption_factor) / LEGACY_THERMAL_RATIO_REFERENCE_POWER_W
-}
-
-/// Deprecated name for [`legacy_thermal_ratio`].
-#[deprecated(
-    note = "Use a mode-specific thermal index in analytical::safety, or legacy_thermal_ratio for the historic ratio."
-)]
-#[must_use]
-pub fn calculate_thermal_index(acoustic_power: f64, frequency: f64, tissue_absorption: f64) -> f64 {
-    legacy_thermal_ratio(acoustic_power, frequency, tissue_absorption)
 }
 
 /// Calculate derated pressure (accounting for tissue attenuation).
@@ -230,28 +202,6 @@ mod tests {
         assert_eq!(calculate_mechanical_index(MPA_TO_PA, -MHZ_TO_HZ), 0.0);
         assert_eq!(calculate_mechanical_index(MPA_TO_PA, f64::NAN), 0.0);
         assert_eq!(calculate_mechanical_index(MPA_TO_PA, f64::INFINITY), 0.0);
-    }
-
-    // ── legacy_thermal_ratio ───────────────────────────────────────────────
-
-    #[test]
-    #[allow(deprecated)]
-    fn legacy_thermal_ratio_preserves_the_historical_normalization() {
-        let ratio = legacy_thermal_ratio(0.04, MHZ_TO_HZ, 1.0);
-        assert!((ratio - 1.0).abs() < 1e-12);
-        assert_eq!(calculate_thermal_index(0.04, MHZ_TO_HZ, 1.0), ratio);
-    }
-
-    /// Negative or nonfinite deposition factors cannot produce a valid
-    /// nonnegative thermal exposure ratio.
-    #[test]
-    fn thermal_index_rejects_negative_or_nonfinite_domains() {
-        assert_eq!(legacy_thermal_ratio(-0.04, MHZ_TO_HZ, 1.0), 0.0);
-        assert_eq!(legacy_thermal_ratio(0.04, 0.0, 1.0), 0.0);
-        assert_eq!(legacy_thermal_ratio(0.04, -MHZ_TO_HZ, 1.0), 0.0);
-        assert_eq!(legacy_thermal_ratio(0.04, MHZ_TO_HZ, -1.0), 0.0);
-        assert_eq!(legacy_thermal_ratio(f64::NAN, MHZ_TO_HZ, 1.0), 0.0);
-        assert_eq!(legacy_thermal_ratio(0.04, f64::INFINITY, 1.0), 0.0);
     }
 
     // ── calculate_derated_pressure ────────────────────────────────────────────

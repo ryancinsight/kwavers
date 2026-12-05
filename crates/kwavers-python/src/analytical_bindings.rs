@@ -423,7 +423,6 @@ pub fn register_book(m: &Bound<'_, PyModule>) -> PyResult<()> {
         m
     )?)?;
     m.add_function(wrap_pyfunction!(safety::thermal_index_soft_tissue, m)?)?;
-    m.add_function(wrap_pyfunction!(safety::thermal_index_bone, m)?)?;
     m.add_function(wrap_pyfunction!(safety::thermal_index_bone_combined, m)?)?;
     m.add_function(wrap_pyfunction!(
         safety::thermal_index_bone_non_scanning,
