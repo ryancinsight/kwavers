@@ -197,6 +197,9 @@ impl SonochemistryModel {
         if dt_s == 0.0 {
             return Ok(());
         }
+        if ROSSpecies::ALL.iter().any(|species| !self.ros_concentrations.fields.contains_key(species)) {
+            return Err(AqueousIntegrationError::InvalidInput);
+        }
         let mut integrator = AqueousReactionIntegrator::new()?;
         let mut next = self.ros_concentrations.fields.clone();
         let mut kinetics = self.radical_kinetics.clone();
