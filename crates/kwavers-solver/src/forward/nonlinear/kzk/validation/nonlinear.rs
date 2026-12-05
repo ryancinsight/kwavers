@@ -70,18 +70,18 @@ mod tests {
     /// ## Physical setup
     ///
     /// Plane wave (no diffraction, no absorption) propagating in water.
-    /// The normalised harmonic amplitudes at Gol'dberg numbers Γ = 0.25, 0.5, 1.0
+    /// The normalised harmonic amplitudes at shock parameters σ = 0.25, 0.5, 1.0
     /// follow the Fubini solution:
     ///
     /// ```text
-    /// |Pₙ| / |P₁| = (2/n) Jₙ(nΓ) / [Γ·J₁(Γ)]
+    /// |Pₙ| / |P₁| = Jₙ(nσ) / [n·J₁(σ)]
     /// ```
     ///
     /// (Aanonsen 1984, eq. 6–7; Hamilton & Blackstock 1998 §4.3.2).
     ///
     /// ## Reference data — exact Fubini solution (pre-computed Bessel values)
     ///
-    /// | Γ    | |P₂|/|P₁| | |P₃|/|P₁| | Source               |
+    /// | σ    | |P₂|/|P₁| | |P₃|/|P₁| | Source               |
     /// |------|------------|------------|----------------------|
     /// | 0.25 | 0.1234     | 0.02279    | exact Fubini (Bessel) |
     /// | 0.50 | 0.2371     | 0.08274    | exact Fubini (Bessel) |
@@ -122,12 +122,12 @@ mod tests {
         let dt = 1.0 / (16.0 * frequency);
 
         // Exact Fubini reference values (Bessel function evaluations)
-        let goldberg_targets = [0.25_f64, 0.50_f64, 1.00_f64];
+        let shock_parameter_targets = [0.25_f64, 0.50_f64, 1.00_f64];
         let expected_p2_p1 = [0.12337_f64, 0.23714_f64, 0.40090_f64];
         let expected_p3_p1 = [0.02279_f64, 0.08274_f64, 0.23411_f64];
 
-        for (idx, &gamma) in goldberg_targets.iter().enumerate() {
-            let z_target = gamma * z_shock;
+        for (idx, &sigma) in shock_parameter_targets.iter().enumerate() {
+            let z_target = sigma * z_shock;
             let n_steps = 200_usize;
             let dz = z_target / n_steps as f64;
 
@@ -182,10 +182,10 @@ mod tests {
 
             assert!(
                 (ratio2 - expected_p2_p1[idx]).abs() / expected_p2_p1[idx] < tol,
-                "Γ={:.2}: |P₂|/|P₁| — expected {:.5}, got {:.5} \
+                "σ={:.2}: |P₂|/|P₁| — expected {:.5}, got {:.5} \
                  (error = {:.1}% > 5%)\n\
                  Check: KzkNonlinearOperator β, buffered-update correctness.",
-                gamma,
+                sigma,
                 expected_p2_p1[idx],
                 ratio2,
                 (ratio2 - expected_p2_p1[idx]).abs() / expected_p2_p1[idx] * 100.0
@@ -194,10 +194,10 @@ mod tests {
             if k3 < nt / 2 {
                 assert!(
                     (ratio3 - expected_p3_p1[idx]).abs() / expected_p3_p1[idx] < tol,
-                    "Γ={:.2}: |P₃|/|P₁| — expected {:.5}, got {:.5} \
+                    "σ={:.2}: |P₃|/|P₁| — expected {:.5}, got {:.5} \
                      (error = {:.1}% > 5%)\n\
                      Check: Strang splitting accumulation, harmonic leakage.",
-                    gamma,
+                    sigma,
                     expected_p3_p1[idx],
                     ratio3,
                     (ratio3 - expected_p3_p1[idx]).abs() / expected_p3_p1[idx] * 100.0
