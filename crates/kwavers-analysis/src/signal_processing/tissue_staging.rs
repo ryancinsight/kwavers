@@ -30,10 +30,32 @@ pub enum FibrosisStage {
     F4,
 }
 
+/// Bavu et al. (2011) liver-fibrosis stage boundaries in **Young's modulus**
+/// `E` \[kPa] (onset of F2 / F3 / F4), 2D-SWE (supersonic shear imaging),
+/// fasting. This is what the source actually reports — Bavu et al. do not
+/// publish shear-modulus boundaries.
+pub const BAVU_LIVER_YOUNGS_MODULUS_CUTOFFS_KPA: [f64; 3] = [9.12, 10.08, 13.30];
+
 /// METAVIR shear-modulus cut-offs `[μ kPa]` separating consecutive stages
-/// (`F0|F1 = 1.7`, `F1|F2 = 2.9`, `F2|F3 = 4.8`, `F3|F4 = 9.0`); 2D-SWE,
-/// fasting (Chapter 11 Table 10.4, the `μ` column).
-pub const METAVIR_SHEAR_MODULUS_CUTOFFS_KPA: [f64; 4] = [1.7, 2.9, 4.8, 9.0];
+/// (`F0|F1 = 1.7`, `F1|F2 = 3.04`, `F2|F3 = 3.36`, `F3|F4 ≈ 4.43`).
+///
+/// The `F1|F2`, `F2|F3`, and `F3|F4` boundaries are derived from Bavu et al.
+/// (2011) via `μ = E/3` for nearly-incompressible tissue
+/// ([`BAVU_LIVER_YOUNGS_MODULUS_CUTOFFS_KPA`]). An earlier version of this
+/// table carried `[2.9, 4.8, 9.0]` in those slots — values matching neither
+/// Bavu's `E` boundaries nor their `μ` conversion, under which a Bavu F4
+/// liver (`E = 14 kPa ⇒ μ ≈ 4.67 kPa`) was staged F2 (issue #1286).
+///
+/// The `F0|F1 = 1.7` boundary has **no Bavu source** (Bavu et al. do not
+/// separate F0 from F1); it is retained as this implementation's
+/// no-fibrosis/portal-fibrosis threshold and carries no literature
+/// attribution.
+pub const METAVIR_SHEAR_MODULUS_CUTOFFS_KPA: [f64; 4] = [
+    1.7,
+    BAVU_LIVER_YOUNGS_MODULUS_CUTOFFS_KPA[0] / 3.0,
+    BAVU_LIVER_YOUNGS_MODULUS_CUTOFFS_KPA[1] / 3.0,
+    BAVU_LIVER_YOUNGS_MODULUS_CUTOFFS_KPA[2] / 3.0,
+];
 
 /// Classify liver fibrosis from a shear modulus `μ` \`kPa` using the METAVIR
 /// cut-offs. A value on a boundary is assigned to the **higher** stage
@@ -296,17 +318,18 @@ mod tests {
     use super::*;
 
     /// Each METAVIR stage is selected by a representative modulus, and stages
-    /// increase monotonically with stiffness.
+    /// increase monotonically with stiffness. Representatives sit inside the
+    /// Bavu-derived μ bands: F1 [1.7, 3.04), F2 [3.04, 3.36), F3 [3.36, 4.43).
     #[test]
     fn classifies_each_metavir_stage() {
         assert_eq!(classify_liver_fibrosis(1.0), FibrosisStage::F0);
         assert_eq!(classify_liver_fibrosis(2.0), FibrosisStage::F1);
-        assert_eq!(classify_liver_fibrosis(3.5), FibrosisStage::F2);
-        assert_eq!(classify_liver_fibrosis(6.0), FibrosisStage::F3);
+        assert_eq!(classify_liver_fibrosis(3.2), FibrosisStage::F2);
+        assert_eq!(classify_liver_fibrosis(4.0), FibrosisStage::F3);
         assert_eq!(classify_liver_fibrosis(15.0), FibrosisStage::F4);
 
         // Monotone: stiffer tissue never maps to a lower stage.
-        let mu = [1.0, 2.0, 3.5, 6.0, 15.0];
+        let mu = [1.0, 2.0, 3.2, 4.0, 15.0];
         for w in mu.windows(2) {
             assert!(classify_liver_fibrosis(w[0]) < classify_liver_fibrosis(w[1]));
         }
@@ -316,22 +339,40 @@ mod tests {
     /// goes to the higher stage; just below stays in the lower stage.
     #[test]
     fn boundary_values_round_to_higher_stage() {
+        let c = METAVIR_SHEAR_MODULUS_CUTOFFS_KPA;
         assert_eq!(classify_liver_fibrosis(1.7), FibrosisStage::F1);
         assert_eq!(classify_liver_fibrosis(1.7 - 1e-9), FibrosisStage::F0);
-        assert_eq!(classify_liver_fibrosis(9.0), FibrosisStage::F4);
-        assert_eq!(classify_liver_fibrosis(9.0 - 1e-9), FibrosisStage::F3);
+        // Bavu-derived boundaries: F1|F2 at μ = 9.12/3, F3|F4 at μ = 13.30/3.
+        assert_eq!(classify_liver_fibrosis(c[1]), FibrosisStage::F2);
+        assert_eq!(classify_liver_fibrosis(c[1] - 1e-9), FibrosisStage::F1);
+        assert_eq!(classify_liver_fibrosis(c[3]), FibrosisStage::F4);
+        assert_eq!(classify_liver_fibrosis(c[3] - 1e-9), FibrosisStage::F3);
         // Non-physical input → F0.
         assert_eq!(classify_liver_fibrosis(-1.0), FibrosisStage::F0);
         assert_eq!(classify_liver_fibrosis(f64::NAN), FibrosisStage::F0);
     }
 
+    /// Issue #1286 regression: the cut-offs are Bavu's **Young's-modulus**
+    /// boundaries converted by μ = E/3. A Bavu F4 liver (E = 14 kPa ⇒
+    /// μ ≈ 4.67 kPa) must stage F4 — under the old table (F3|F4 at 9.0 kPa
+    /// read as μ) it staged F2.
+    #[test]
+    fn bavu_f4_liver_stages_f4() {
+        assert_eq!(classify_liver_fibrosis(14.0 / 3.0), FibrosisStage::F4);
+        // Every Bavu E boundary converts to the matching μ stage onset.
+        for (i, &e_kpa) in BAVU_LIVER_YOUNGS_MODULUS_CUTOFFS_KPA.iter().enumerate() {
+            let expected = [FibrosisStage::F2, FibrosisStage::F3, FibrosisStage::F4][i];
+            assert_eq!(classify_liver_fibrosis(e_kpa / 3.0), expected);
+        }
+    }
+
     /// Speed-based classification: μ = ρ c_S². c_S = 2.0 m/s at ρ=1000 ⇒
-    /// μ = 4.0 kPa ⇒ F2.
+    /// μ = 4.0 kPa ⇒ F3 (Bavu band [3.36, 4.43)).
     #[test]
     fn classifies_from_shear_wave_speed() {
         assert_eq!(
             classify_liver_fibrosis_from_speed(2.0, 1000.0),
-            FibrosisStage::F2
+            FibrosisStage::F3
         );
         // c_S = 3.2 m/s ⇒ μ = 10.24 kPa ⇒ F4 (cirrhosis).
         assert_eq!(
@@ -342,17 +383,25 @@ mod tests {
             classify_liver_fibrosis_from_speed(0.0, 1000.0),
             FibrosisStage::F0
         );
+        // Issue #1286 regression: c_S = 2.11 m/s ⇒ μ = ρc² ≈ 4.45 kPa, just
+        // past the Bavu F4 boundary (E = 13.30 kPa ⇔ c_S ≈ 2.106 m/s) ⇒ F4.
+        // The old table staged this F2.
+        assert_eq!(
+            classify_liver_fibrosis_from_speed(2.11, 1000.0),
+            FibrosisStage::F4
+        );
     }
 
     /// ROI staging classifies the median and flags heterogeneity when
     /// `IQR > 0.3·median`.
     #[test]
     fn roi_classifies_median_and_flags_heterogeneity() {
-        // Homogeneous F2 ROI (tight spread around ~3.5 kPa).
-        let homo = [3.3, 3.4, 3.5, 3.6, 3.7];
+        // Homogeneous F2 ROI (tight spread around ~3.2 kPa, inside the
+        // Bavu-derived F2 band [3.04, 3.36)).
+        let homo = [3.1, 3.15, 3.2, 3.25, 3.3];
         let r = classify_liver_roi(&homo).expect("roi");
         assert_eq!(r.category, FibrosisStage::F2);
-        assert!((r.median_kpa - 3.5).abs() < 1e-9);
+        assert!((r.median_kpa - 3.2).abs() < 1e-9);
         assert!(!r.heterogeneous, "tight ROI must not be flagged");
 
         // Heterogeneous ROI: wide spread (IQR/median > 0.3).
@@ -365,8 +414,9 @@ mod tests {
         );
 
         // Drops invalid samples; empty after filtering → None.
+        // μ = 4.0 kPa sits in the Bavu-derived F3 band [3.36, 4.43).
         let cleaned = classify_liver_roi(&[f64::NAN, -1.0, 4.0]).expect("roi");
-        assert_eq!(cleaned.category, FibrosisStage::F2);
+        assert_eq!(cleaned.category, FibrosisStage::F3);
         assert!(classify_liver_roi(&[f64::NAN, -1.0]).is_none());
         assert!(classify_liver_roi(&[]).is_none());
     }

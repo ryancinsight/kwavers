@@ -47,6 +47,38 @@ fn test_liver_fibrosis_classification() {
     }
 }
 
+/// Issue #1286 regression: the therapy classifier consumes the Bavu-derived
+/// shear-modulus boundaries from kwavers-analysis, converting its Young's
+/// modulus input via μ = E/3. E = 10 kPa ⇒ μ ≈ 3.33 kPa ⇒ F2 (the previous
+/// unsourced [6.5, 8.5, 11.0] set, compared against E directly, staged this
+/// F3); a Bavu F4 liver (E = 14 kPa ⇒ μ ≈ 4.67 kPa) stages F4.
+#[test]
+fn test_liver_fibrosis_uses_bavu_shear_modulus_boundaries() {
+    let cds = Swe3dClinicalDecisionSupport::default();
+
+    let stats_for_e_kpa = |e_kpa: f64| VolumetricStatistics {
+        valid_voxels: 1000,
+        mean_modulus: e_kpa * 1000.0,
+        std_modulus: 1000.0,
+        median_modulus: e_kpa * 1000.0,
+        min_modulus: 3000.0,
+        max_modulus: 25000.0,
+        mean_speed: 1.8,
+        mean_confidence: 0.9,
+        mean_quality: 0.85,
+        volume_coverage: 0.95,
+    };
+
+    match cds.classify_liver_fibrosis(&stats_for_e_kpa(10.0)).stage {
+        FibrosisStage::F2 => {}
+        other => panic!("Expected F2 for E = 10 kPa (μ ≈ 3.33 kPa), got {other:?}"),
+    }
+    match cds.classify_liver_fibrosis(&stats_for_e_kpa(14.0)).stage {
+        FibrosisStage::F4 => {}
+        other => panic!("Expected F4 for E = 14 kPa (μ ≈ 4.67 kPa), got {other:?}"),
+    }
+}
+
 #[test]
 fn test_breast_lesion_classification() {
     let cds = Swe3dClinicalDecisionSupport::default();

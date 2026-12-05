@@ -2,6 +2,8 @@
 
 use std::collections::HashMap;
 
+use kwavers_analysis::signal_processing::tissue_staging::METAVIR_SHEAR_MODULUS_CUTOFFS_KPA;
+
 use super::super::statistics::VolumetricStatistics;
 use super::types::{
     BreastLesionClassification, ClassificationConfidence, FibrosisStage, LiverFibrosisStage,
@@ -40,8 +42,15 @@ impl Default for Swe3dClinicalDecisionSupport {
             },
         );
 
-        // Liver fibrosis METAVIR thresholds (kPa): F0F1|F2, F2|F3, F3|F4.
-        classification_thresholds.insert("liver_metavir".to_owned(), vec![6.5, 8.5, 11.0]);
+        // Liver fibrosis METAVIR thresholds (shear modulus μ, kPa):
+        // F0F1|F2, F2|F3, F3|F4. These are the Bavu-derived boundaries from
+        // the single source of truth in kwavers-analysis
+        // (`METAVIR_SHEAR_MODULUS_CUTOFFS_KPA[1..]`); this classifier's stage
+        // set merges F0/F1, so the F0|F1 boundary is not used here. (The
+        // previous local values [6.5, 8.5, 11.0] were an unsourced third set,
+        // compared against Young's modulus — issue #1286.)
+        let m = METAVIR_SHEAR_MODULUS_CUTOFFS_KPA;
+        classification_thresholds.insert("liver_metavir".to_owned(), vec![m[1], m[2], m[3]]);
 
         reference_ranges.insert(
             "breast_normal".to_owned(),
@@ -78,13 +87,17 @@ impl Swe3dClinicalDecisionSupport {
     #[must_use]
     pub fn classify_liver_fibrosis(&self, stats: &VolumetricStatistics) -> LiverFibrosisStage {
         let thresholds = self.classification_thresholds.get("liver_metavir").unwrap();
+        // `mean_modulus` is Young's modulus E (Pa); the METAVIR thresholds
+        // are shear-modulus μ values, and E ≈ 3μ for nearly-incompressible
+        // tissue, so convert before comparing.
         let mean_kpa = stats.mean_modulus / 1000.0;
+        let mean_mu_kpa = mean_kpa / 3.0;
 
-        let stage = if mean_kpa < thresholds[0] {
+        let stage = if mean_mu_kpa < thresholds[0] {
             FibrosisStage::F0F1
-        } else if mean_kpa < thresholds[1] {
+        } else if mean_mu_kpa < thresholds[1] {
             FibrosisStage::F2
-        } else if mean_kpa < thresholds[2] {
+        } else if mean_mu_kpa < thresholds[2] {
             FibrosisStage::F3
         } else {
             FibrosisStage::F4
