@@ -139,9 +139,9 @@ fn test_skull_properties_analysis() {
     let planner = TreatmentPlanner::new(&grid, &ct_data).unwrap();
 
     let props = planner.analyze_skull_properties().unwrap();
-    assert_eq!(props.sound_speed.shape(), [16, 16, 16]);
-    assert_eq!(props.density.shape(), [16, 16, 16]);
-    assert_eq!(props.attenuation.shape(), [16, 16, 16]);
+    assert_eq!(props.sound_speed.as_base_array().shape(), [16, 16, 16]);
+    assert_eq!(props.density.as_base_array().shape(), [16, 16, 16]);
+    assert_eq!(props.attenuation.as_base_array().shape(), [16, 16, 16]);
 }
 
 #[test]
@@ -157,7 +157,7 @@ fn planner_and_phase_screen_share_custom_scanner_calibration() {
     let scanner = HuAcousticModel::new(points).expect("valid scanner calibration");
     let planner = TreatmentPlanner::with_calibration(&grid, &ct, scanner).expect("valid CT");
     let maps = planner.analyze_skull_properties().expect("material maps");
-    assert!((maps.sound_speed[[0, 0, 0]] - 3100.0).abs() < 1e-12);
+    assert!((maps.sound_speed.get([0, 0, 0]).into_base() - 3100.0).abs() < 1e-12);
     let baseline = TreatmentPlanner::new(&grid, &ct)
         .expect("valid CT")
         .optimize_transducer_setup(std::slice::from_ref(&target), &spec)
