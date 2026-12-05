@@ -19,11 +19,14 @@ pub(crate) fn plan_end(start: UtcTimestamp, days: u32) -> Option<UtcTimestamp> {
 
 /// A legacy date-only limit expires at the start of that UTC day.
 pub(crate) fn expiration(text: &str) -> Option<UtcTimestamp> {
-    if text.len() == 10 {
-        format!("{text}T00:00:00Z").parse().ok()
+    let instant: UtcTimestamp = if text.len() == 10 {
+        format!("{text}T00:00:00Z").parse().ok()?
     } else {
-        text.parse().ok()
-    }
+        text.parse().ok()?
+    };
+    // The SystemTime clock cannot represent leap seconds; reject these inputs
+    // rather than treating any parsed insertion as a valid expiry.
+    (!instant.is_leap_second()).then_some(instant)
 }
 
 #[cfg(test)]

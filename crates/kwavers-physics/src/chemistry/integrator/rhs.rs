@@ -2,9 +2,11 @@
 
 use crate::chemistry::ros_plasma::radical_kinetics::RadicalKinetics;
 use crate::chemistry::ros_plasma::ros_species::ROSSpecies;
+use kwavers_core::constants::cavitation::L_TO_M3;
 use std::collections::{HashMap, HashSet};
 
-/// Evaluate the ODE right-hand side using `RadicalKinetics::calculate_rates`.
+/// Evaluate the molar ODE right-hand side using the SI kinetics API.
+/// The integrator state and absolute tolerance are in mol/L.
 pub(super) fn eval_rhs(
     kinetics: &RadicalKinetics,
     species: &[ROSSpecies],
@@ -14,11 +16,11 @@ pub(super) fn eval_rhs(
     let concs: HashMap<ROSSpecies, f64> = species
         .iter()
         .zip(y.iter())
-        .map(|(&s, &v)| (s, v.max(0.0)))
+        .map(|(&s, &v)| (s, v.max(0.0) / L_TO_M3))
         .collect();
     let rates = kinetics.calculate_rates(&concs);
     for (i, s) in species.iter().enumerate() {
-        out[i] = rates.get(s).copied().unwrap_or(0.0);
+        out[i] = rates.get(s).copied().unwrap_or(0.0) * L_TO_M3;
     }
 }
 

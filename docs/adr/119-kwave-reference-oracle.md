@@ -55,6 +55,22 @@ not a claim about bitwise agreement across platforms or across `k-wave-python`
 versions; a hash mismatch after either changes is expected and is what the
 recorded provenance exists to explain.
 
+### Driven receiver traces
+
+The `src_tone_burst_2d_probes.json` fixture records signed pressure at four
+off-axis receivers over 151 updates. It uses the pinned `k-wave-python==0.6.2`
+NumPy CPU backend and the source mask, signal and time step from the committed
+`src_tone_burst_2d.npz` archive. The generator verifies the archive SHA-256
+and compares the NumPy run's final pressure field with the archived OMP
+result before writing the traces and their NumPy and SciPy versions.
+Regenerate the traces separately with
+`python scripts/generate_kwave_reference.py --receiver-traces`. Pass `--out`
+to regenerate in a scratch directory for comparison.
+
+The Rust test maps recorder rows by grid coordinate and compares all signed
+samples at their recorded time indices. Each receiver must meet relative
+`L2 < 0.01` and `L∞ < 0.05`. A one-step delay must violate at least one bound.
+
 ## Case design
 
 Both cases are lossless homogeneous-water initial-value problems with an

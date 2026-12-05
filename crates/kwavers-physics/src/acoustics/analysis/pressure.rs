@@ -1,6 +1,6 @@
-//! Pressure-based calculations (intensity, MI, TI)
+//! Pressure-based calculations (intensity, MI)
 
-use kwavers_core::constants::medical::{FDA_DERATING_FACTOR, IEC_REFERENCE_ACOUSTIC_POWER_W};
+use kwavers_core::constants::medical::FDA_DERATING_FACTOR;
 use kwavers_core::constants::numerical::{MHZ_TO_HZ, MPA_TO_PA};
 use leto::{Array3, ArrayView3};
 
@@ -83,31 +83,6 @@ pub fn calculate_mechanical_index(peak_negative_pressure: f64, frequency: f64) -
     let freq_mhz = frequency / MHZ_TO_HZ;
 
     p_neg_mpa / freq_mhz.sqrt()
-}
-
-/// Calculate Thermal Index (TI)
-///
-/// **Implementation**: Basic TI₀ calculation per IEC 62359:2017 §5.2.1
-/// Uses acoustic power and tissue absorption to estimate thermal deposition.
-/// Full TIS/TIB/TIC calculations require detailed anatomical models and beam geometry.
-/// Current approximation suitable for general safety assessment.
-///
-/// **References**:
-/// - IEC 62359:2017 "Ultrasonics - Field characterization - Test methods for thermal index"
-/// - AIUM/NEMA (2004) "Standard for Real-Time Display of Thermal and Mechanical Indices"
-#[must_use]
-pub fn calculate_thermal_index(acoustic_power: f64, frequency: f64, tissue_absorption: f64) -> f64 {
-    if !nonnegative_finite(acoustic_power)
-        || !positive_finite(frequency)
-        || !nonnegative_finite(tissue_absorption)
-    {
-        return 0.0;
-    }
-
-    let freq_mhz = frequency / MHZ_TO_HZ;
-    let absorption_factor = tissue_absorption * freq_mhz;
-
-    (acoustic_power * absorption_factor) / IEC_REFERENCE_ACOUSTIC_POWER_W
 }
 
 /// Calculate derated pressure (accounting for tissue attenuation).
@@ -227,27 +202,6 @@ mod tests {
         assert_eq!(calculate_mechanical_index(MPA_TO_PA, -MHZ_TO_HZ), 0.0);
         assert_eq!(calculate_mechanical_index(MPA_TO_PA, f64::NAN), 0.0);
         assert_eq!(calculate_mechanical_index(MPA_TO_PA, f64::INFINITY), 0.0);
-    }
-
-    // ── calculate_thermal_index ───────────────────────────────────────────────
-
-    /// TI₀ = P_abs/P_ref. With P=40 mW, absorption factor=1, TI = 1.
-    #[test]
-    fn thermal_index_matches_reference_power_ratio() {
-        let ti = calculate_thermal_index(0.04, MHZ_TO_HZ, 1.0);
-        assert!((ti - 1.0).abs() < 1e-12, "TI reference ratio (got {ti:.6})");
-    }
-
-    /// Negative or nonfinite deposition factors cannot produce a valid
-    /// nonnegative thermal exposure ratio.
-    #[test]
-    fn thermal_index_rejects_negative_or_nonfinite_domains() {
-        assert_eq!(calculate_thermal_index(-0.04, MHZ_TO_HZ, 1.0), 0.0);
-        assert_eq!(calculate_thermal_index(0.04, 0.0, 1.0), 0.0);
-        assert_eq!(calculate_thermal_index(0.04, -MHZ_TO_HZ, 1.0), 0.0);
-        assert_eq!(calculate_thermal_index(0.04, MHZ_TO_HZ, -1.0), 0.0);
-        assert_eq!(calculate_thermal_index(f64::NAN, MHZ_TO_HZ, 1.0), 0.0);
-        assert_eq!(calculate_thermal_index(0.04, f64::INFINITY, 1.0), 0.0);
     }
 
     // ── calculate_derated_pressure ────────────────────────────────────────────
