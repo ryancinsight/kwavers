@@ -175,3 +175,46 @@ fn invalid_fluence_and_shape_fail_without_panicking() {
         KwaversError::InvalidInput(message) if message.contains("grid shape")
     ));
 }
+
+#[test]
+fn owning_typed_spectral_output_matches_legacy_and_moves_fluence_buffer() {
+    use aequitas::systems::si::{
+        quantities::{EnergyPerArea, Length},
+        units::Nanometer,
+    };
+    use kwavers_simulation::modalities::photoacoustic::TypedPhotoacousticParameters;
+
+    let grid = grid();
+    let medium = HomogeneousMedium::new(1000.0, 1500.0, 0.5, 1.0, &grid);
+    let parameters = TypedPhotoacousticParameters::try_from(PhotoacousticParameters {
+        wavelengths: vec![650.0, 900.0],
+        gruneisen_parameters: vec![0.22],
+        ..Default::default()
+    })
+    .unwrap();
+    let simulator = PhotoacousticSimulator::new_typed(grid, parameters, &medium).unwrap();
+
+    assert!(
+        (simulator.parameters().wavelengths[0].in_unit::<Nanometer>() - 650.0).abs() <= 1e-12
+    );
+    assert_eq!(simulator.parameters().gruneisen.into_base(), 0.22);
+    let typed_fluence = EnergyPerArea::from_base(Array3::from_elem([8, 8, 4], 4.0));
+    let original = std::ptr::from_ref(&typed_fluence.as_base()[[0, 0, 0]]);
+    let result = simulator.compute_initial_pressure_typed(typed_fluence).unwrap();
+    assert_eq!(original, std::ptr::from_ref(&result.fluence.as_base()[[0, 0, 0]]));
+    assert!((result.max_pressure.into_base() - 0.66).abs() <= 1e-12);
+
+    let typed = simulator.simulate_multi_wavelength_typed().unwrap();
+    let legacy = simulator.simulate_multi_wavelength().unwrap();
+    assert_eq!(typed.len(), 2);
+    assert_eq!(legacy.len(), 2);
+    for (typed_result, (fluence, legacy_result)) in typed.iter().zip(&legacy) {
+        assert_eq!(typed_result.fluence.as_base(), fluence);
+        assert_eq!(typed_result.pressure.as_base(), &legacy_result.pressure);
+        assert_eq!(typed_result.max_pressure.into_base(), legacy_result.max_pressure);
+    }
+    let expected = simulator
+        .compute_fluence_at_typed_wavelength(Length::from_unit::<Nanometer>(900.0))
+        .unwrap();
+    assert_eq!(typed[1].fluence, expected);
+}
