@@ -79,12 +79,6 @@ pub struct PSTDSolver {
     pub(crate) source_handler: SourceHandler,
     pub(crate) dynamic_sources: Vec<(Arc<dyn Source>, Array3<f64>)>,
     pub(crate) source_injection_modes: Vec<SourceInjectionMode>,
-    /// Spectral gradient masks for velocity sources, indexed parallel to `dynamic_sources`.
-    ///
-    /// Entry `i` is `Some(∂mask/∂α)` when `dynamic_sources[i]` is a `VelocityX/Y/Z` source
-    /// **and** `KSpaceSecondOrder` operators were available at registration time; `None` otherwise.
-    /// Used in `step_forward_kspace` to inject the pressure-equivalent `−c²·amp·∂mask/∂α`.
-    pub(crate) velocity_source_grad_masks: Vec<Option<Array3<f64>>>,
     pub(crate) time_step_index: usize,
     pub(crate) fft: Arc<Fft3d>,
     /// k-space correction sinc(c_ref·|k|·dt) in r2c half-spectrum order.

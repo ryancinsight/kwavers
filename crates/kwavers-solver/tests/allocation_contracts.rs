@@ -554,7 +554,11 @@ fn pstd_solver_with_initial_pressure(n: usize, kspace_method: KSpaceMethod) -> P
     let config = PSTDConfig {
         dt: 0.3 * 1.0e-4 / 1_500.0,
         nt: 16,
-        boundary: BoundaryConfig::CPML(CPMLConfig::with_thickness(n / 4)),
+        boundary: if kspace_method == KSpaceMethod::KSpaceSecondOrder {
+            BoundaryConfig::None
+        } else {
+            BoundaryConfig::CPML(CPMLConfig::with_thickness(n / 4))
+        },
         smooth_sources: false,
         kspace_method,
         ..PSTDConfig::default()
