@@ -9,6 +9,7 @@ license = "MIT"
 repository = "https://github.com/ryancinsight/kwavers"
 
 [dependencies]
+horae-civil-time = { workspace = true }
 aequitas = { workspace = true }
 asclepius = { workspace = true }
 kwavers-core = { path = "../kwavers-core", version = "5.0.0" }

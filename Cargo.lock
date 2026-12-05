@@ -2863,6 +2863,7 @@ dependencies = [
  "aequitas",
  "asclepius",
  "eunomia",
+ "horae-civil-time",
  "kwavers-analysis",
  "kwavers-core",
  "kwavers-grid",

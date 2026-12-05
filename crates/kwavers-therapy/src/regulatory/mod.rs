@@ -10,26 +10,6 @@ pub use performance::PerformanceTest;
 pub use risk::RiskRecord;
 pub use submission::SubmissionDocument;
 
-// ============================================================================
-// Helper Functions
-// ============================================================================
-
-use std::time::{SystemTime, UNIX_EPOCH};
-
-/// Get current ISO 8601 datetime string
-pub(crate) fn iso8601_now() -> String {
-    let now = SystemTime::now();
-    let duration = now.duration_since(UNIX_EPOCH).unwrap_or_default();
-
-    let seconds = duration.as_secs();
-    let days_since_epoch = seconds / 86400;
-    let year = 1970 + days_since_epoch / 365;
-    let month = (days_since_epoch % 365) / 30 + 1;
-    let day = (days_since_epoch % 365) % 30 + 1;
-
-    format!("{:04}-{:02}-{:02}T00:00:00Z", year, month, day)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
