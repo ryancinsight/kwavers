@@ -244,7 +244,10 @@ fn thermal_uniform_field_order_matches_host_offsets() {
             core::mem::offset_of!(GpuThermalAcousticConfig, T_arterial),
         ),
         ("w_b", core::mem::offset_of!(GpuThermalAcousticConfig, w_b)),
-        ("Q_met", core::mem::offset_of!(GpuThermalAcousticConfig, Q_met)),
+        (
+            "Q_met",
+            core::mem::offset_of!(GpuThermalAcousticConfig, Q_met),
+        ),
         ("c_p", core::mem::offset_of!(GpuThermalAcousticConfig, c_p)),
         ("c_b", core::mem::offset_of!(GpuThermalAcousticConfig, c_b)),
     ];
@@ -354,7 +357,8 @@ fn thermal_upload_step_readback_accumulates_pennes_sources() {
         let mut expected = 0.0;
         for _ in 0..3 {
             expected += f64::from(config.dt)
-                * (f64::from(config.w_b) * f64::from(config.c_b)
+                * (f64::from(config.w_b)
+                    * f64::from(config.c_b)
                     * (f64::from(config.T_arterial) - expected)
                     + f64::from(config.Q_met)
                     + acoustic)
