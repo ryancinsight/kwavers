@@ -11,10 +11,10 @@ use kwavers_solver::forward::fdtd::config::KSpaceCorrectionMode;
 use kwavers_solver::forward::pstd::config::CompatibilityMode;
 use kwavers_source::{GridSource, SourceMode};
 
+mod ct_interface;
 #[cfg(feature = "gpu")]
 mod fft_capacity;
 mod frequency_domain;
-mod ct_interface;
 
 const HYBRID_REFUSAL: &str = "Feature not available: SolverType::Hybrid is not supported by \
      SimulationRunner: HybridSolver builds its inner solvers with an empty grid source and \
