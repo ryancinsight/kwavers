@@ -204,7 +204,7 @@ fn create_photoacoustic_parameters() -> KwaversResult<PhotoacousticParameters> {
         absorption_coefficients: vec![50.0, 25.0, 15.0, 10.0, 8.0],
         scattering_coefficients: vec![120.0, 100.0, 80.0, 60.0, 50.0],
         anisotropy_factors: vec![0.92, 0.88, 0.85, 0.82, 0.80],
-        gruneisen_parameters: vec![0.15, 0.12, 0.10, 0.08, 0.06],
+        gruneisen_parameters: vec![0.15],
         pulse_duration: 5e-9,
         laser_fluence: 20.0, // J/m² (2 mJ/cm²)
         ..Default::default()
