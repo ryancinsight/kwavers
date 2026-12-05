@@ -142,8 +142,7 @@ fn test_blake_threshold_above_minus_p0() {
 
 /// Blake threshold guard: a non-positive radius or a negative surface
 /// tension has no finite threshold. `p_B` is tensile, so the sentinel is
-/// NEG_INFINITY (the R₀ → 0 limit), not the `p_v − p₀` small-value fallback.
-/// σ = 0 keeps the existing fallback.
+/// NEG_INFINITY (the R₀ → 0 limit). Zero surface tension gives p_v.
 /// # Panics
 /// - Panics if assertion fails.
 ///
@@ -167,9 +166,29 @@ fn test_blake_threshold_infinite_for_nonphysical_inputs() {
     );
     let p_sigma0 = blake_threshold(c.p0_pa, c.p_v, c.r0_m, 0.0);
     assert!(
-        (p_sigma0 - (c.p_v - c.p0_pa)).abs() < 1.0,
-        "σ = 0 must keep the p_v − p₀ fallback: got {p_sigma0:.3e}"
+        (p_sigma0 - c.p_v).abs() < 1e-9,
+        "σ = 0 must give the vapour pressure: got {p_sigma0:.3e}"
     );
+}
+
+#[test]
+fn blake_threshold_is_continuous_at_the_removed_cutoffs() {
+    let c = COND();
+    for sigma in [0.0, 0.9e-15, 1e-15, 1e-14, 1e-12] {
+        let actual = blake_threshold(c.p0_pa, c.p_v, c.r0_m, sigma);
+        assert!((actual - c.p_v).abs() < 1e-8, "sigma={sigma:e}: {actual}");
+    }
+
+    let mut previous = f64::NEG_INFINITY;
+    for radius in [1e-18, 0.9e-15, 1e-15, 1e-14, 1e-6, 5e-6] {
+        let laplace = 2.0 * c.sigma / radius;
+        let gas = c.p0_pa - c.p_v + laplace;
+        let expected = c.p_v - (2.0 * laplace / 3.0) * (laplace / (3.0 * gas)).sqrt();
+        let actual = blake_threshold(c.p0_pa, c.p_v, radius, c.sigma);
+        assert!((actual / expected - 1.0).abs() < 1e-12, "radius={radius:e}");
+        assert!(actual > previous, "nonmonotone pressure at {radius:e}");
+        previous = actual;
+    }
 }
 
 // ── Rayleigh collapse time fraction ──────────────────────────────────────
