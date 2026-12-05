@@ -1,5 +1,6 @@
 //! Acoustic propagation and reconstruction methods for PhotoacousticSimulator.
 
+use aequitas::systems::si::quantities::EnergyPerArea;
 use kwavers_core::error::KwaversResult;
 use kwavers_imaging::photoacoustic::{InitialPressure, PhotoacousticResult, PressureFieldSeries};
 use kwavers_solver::inverse::reconstruction::photoacoustic::{
@@ -10,6 +11,7 @@ use leto::Array3;
 use moirai_parallel::{map_collect_with, Adaptive};
 
 use super::super::acoustics;
+use super::super::acoustics::pressure::compute_pressure_with_gamma;
 use super::super::optics;
 use super::super::reconstruction;
 use super::simulator::PhotoacousticSimulator;
@@ -25,19 +27,18 @@ impl PhotoacousticSimulator {
         &self,
         fluence: &Array3<f64>,
     ) -> KwaversResult<InitialPressure> {
-        acoustics::compute_initial_pressure(
+        compute_pressure_with_gamma(
             &self.grid,
             &self.optical_properties,
-            fluence,
-            &self.parameters.gruneisen_parameters,
-            &self.parameters.wavelengths,
+            EnergyPerArea::from_base(fluence),
+            self.gruneisen,
         )
     }
 
     /// Compute initial pressure from supplied fluence fields.
     ///
-    /// Each field uses the wavelength and Grüneisen value configured at its index.
-    /// Missing entries use the reference wavelength and water Grüneisen value.
+    /// Each field uses its spectral optical map and the same medium coefficient.
+    /// Missing wavelength entries use the reference wavelength.
     ///
     /// # Errors
     /// - Returns [`Err`] if an internal constraint is violated.
@@ -57,13 +58,11 @@ impl PhotoacousticSimulator {
                     .copied()
                     .unwrap_or(optics::DEFAULT_OPTICAL_WAVELENGTH_NM);
                 let optical_properties = self.optical_properties_at_wavelength(wavelength)?;
-                let gruneisen = self.parameters.gruneisen_parameters.get(index).copied();
-                acoustics::compute_initial_pressure(
+                compute_pressure_with_gamma(
                     &self.grid,
                     &optical_properties,
-                    fluence,
-                    gruneisen.as_slice(),
-                    &[wavelength],
+                    EnergyPerArea::from_base(fluence),
+                    self.gruneisen,
                 )
             })
             .collect()
@@ -71,7 +70,7 @@ impl PhotoacousticSimulator {
 
     /// Run multi-wavelength photoacoustic simulation in the same thermoelastic medium.
     ///
-    /// The first configured Grüneisen parameter applies across the sweep. Each
+    /// The validated medium Grüneisen parameter applies across the sweep. Each
     /// wavelength uses its own phantom optical coefficients in diffusion and pressure.
     ///
     /// # Errors
@@ -80,18 +79,17 @@ impl PhotoacousticSimulator {
     pub fn simulate_multi_wavelength(&self) -> KwaversResult<Vec<(Array3<f64>, InitialPressure)>> {
         map_collect_with::<Adaptive, _, _, _>(&self.parameters.wavelengths, |&wavelength| {
             let optical_properties = self.optical_properties_at_wavelength(wavelength)?;
-            let fluence = optics::compute_fluence_at_wavelength(
+            let fluence = optics::compute_fluence_typed(
                 &self.grid,
                 &optical_properties,
-                self.parameters.laser_fluence,
-                wavelength,
-            )?;
-            let pressure = acoustics::compute_initial_pressure(
+                self.incident_fluence,
+            )?
+            .into_base();
+            let pressure = compute_pressure_with_gamma(
                 &self.grid,
                 &optical_properties,
-                &fluence,
-                &self.parameters.gruneisen_parameters,
-                &[wavelength],
+                EnergyPerArea::from_base(&fluence),
+                self.gruneisen,
             )?;
             Ok((fluence, pressure))
         })
