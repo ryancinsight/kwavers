@@ -24,10 +24,9 @@ fn tv_regularized_solve_shrinks_a_step_on_every_singleton_axis() {
         // Each identical pair solves 0.5(x² + (y-1)²) + weight |y-x|.
         for (weight, shift) in [(0.2, 0.2), (0.6, 0.5)] {
             let result = identity_tv(&input, weight, shape).unwrap();
-            for (&actual, target) in
-                result
-                    .iter()
-                    .zip(input.map(|value| if value == 0.0 { shift } else { 1.0 - shift }))
+            for (&actual, target) in result
+                .iter()
+                .zip(input.map(|value| if value == 0.0 { shift } else { 1.0 - shift }))
             {
                 assert!(
                     (actual - target).abs() < 1e-6,
@@ -294,9 +293,10 @@ fn tv_noisy_square_returns_a_finite_denoised_estimate() {
     assert!(!capped.is_gap_certified());
     assert!(capped.objective < 0.2 * variation(&input));
     assert_eq!(dual.len(), n);
-    assert!(dual
-        .iter()
-        .all(|p| p[0].hypot(p[1]).hypot(p[2]) <= 0.2 * (1.0 + 4.0 * f64::EPSILON)));
+    assert!(
+        dual.iter()
+            .all(|p| p[0].hypot(p[1]).hypot(p[2]) <= 0.2 * (1.0 + 4.0 * f64::EPSILON))
+    );
 
     let one_step = PhotoacousticLinearSolver {
         max_iterations: 1,
@@ -349,5 +349,33 @@ fn tv_does_not_certify_large_scale_rounding_as_convergence() {
         assert!(residual > 1e80, "{image:?}");
         assert!(!report.termination.converged(), "{report:?}");
         assert!(report.gradient_mapping_norm_bound >= residual, "{report:?}");
+    }
+}
+
+#[test]
+fn identity_and_permuted_identity_share_the_tv_result() {
+    let identity =
+        Array2::from_shape_vec([3, 3], vec![1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]).unwrap();
+    let permuted =
+        Array2::from_shape_vec([3, 3], vec![0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0]).unwrap();
+    let direct = Array1::from_shape_vec([3], vec![-0.0, -1.0, 2.0]).unwrap();
+    let reordered = Array1::from_shape_vec([3], vec![2.0, -0.0, -1.0]).unwrap();
+    let solver = PhotoacousticLinearSolver::new();
+    for lambda in [0.0, 0.2] {
+        let (fast, fast_report) = solver
+            .solve_tv_regularized(&identity, direct.view(), lambda, [3, 1, 1])
+            .unwrap();
+        let (dense, dense_report) = solver
+            .solve_tv_regularized(&permuted, reordered.view(), lambda, [3, 1, 1])
+            .unwrap();
+        for (&actual, &expected) in fast.iter().zip(dense.iter()) {
+            assert_eq!(actual.to_bits(), expected.to_bits(), "lambda={lambda}");
+        }
+        assert_eq!(fast_report.termination, dense_report.termination);
+        assert_eq!(fast_report.iterations, dense_report.iterations);
+        assert_eq!(
+            fast_report.gradient_mapping_norm_bound.to_bits(),
+            dense_report.gradient_mapping_norm_bound.to_bits()
+        );
     }
 }

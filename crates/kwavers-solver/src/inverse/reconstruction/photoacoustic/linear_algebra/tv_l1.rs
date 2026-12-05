@@ -75,24 +75,36 @@ impl PhotoacousticLinearSolver {
         if n == 0 {
             return Ok((x, report));
         }
-        // AᵀA (n×n) and Aᵀb (n) via native leto linear algebra.
-        let at = a.transpose([1, 0]).expect("invariant: TV transpose valid");
-        let mut ata = Array2::<f64>::zeros((n, n));
-        leto_ops::matmul(&at, &a.view(), &mut ata.view_mut()).expect("invariant: TV AᵀA conforms");
-        let mut atb = Array1::<f64>::zeros(n);
-        leto_ops::matvec(&at, &b, &mut atb.view_mut()).expect("invariant: TV Aᵀb conforms");
+        // Identity sensing has exactly unit curvature. Recognize it by logical
+        // coordinates without materializing the dense identity normal matrix.
+        let identity = m == n
+            && (0..n).all(|row| {
+                (0..n).all(|col| a[[row, col]].to_bits() == f64::from(row == col).to_bits())
+            });
+        let (ata, atb, lipschitz) = if identity {
+            // A dense dot starts at +0; keep its treatment of a signed zero RHS.
+            (None, Array1::from_shape_fn([n], |[j]| 0.0 + b[j]), 1.0)
+        } else {
+            let at = a.transpose([1, 0]).expect("invariant: TV transpose valid");
+            let mut ata = Array2::<f64>::zeros((n, n));
+            leto_ops::matmul(&at, &a.view(), &mut ata.view_mut())
+                .expect("invariant: TV AᵀA conforms");
+            let mut atb = Array1::<f64>::zeros(n);
+            leto_ops::matvec(&at, &b, &mut atb.view_mut()).expect("invariant: TV Aᵀb conforms");
 
-        // The symmetric Hessian H = AᵀA has λ_max(H) ≤ ‖H‖∞. This bound\n        // also covers modes orthogonal to the constant vector.
-        let mut lipschitz = 0.0_f64;
-        for row in 0..n {
-            let sum = (0..n).map(|col| ata[[row, col]].abs()).sum::<f64>();
-            if !sum.is_finite() || !atb[row].is_finite() {
-                return Err(KwaversError::InvalidInput(
-                    "TV normal equations must be finite".to_owned(),
-                ));
+            // H = AᵀA is symmetric: λ_max(H) ≤ ‖H‖∞, also on nonconstant modes.
+            let mut lipschitz = 0.0_f64;
+            for row in 0..n {
+                let sum = (0..n).map(|col| ata[[row, col]].abs()).sum::<f64>();
+                if !sum.is_finite() || !atb[row].is_finite() {
+                    return Err(KwaversError::InvalidInput(
+                        "TV normal equations must be finite".to_owned(),
+                    ));
+                }
+                lipschitz = lipschitz.max(sum);
             }
-            lipschitz = lipschitz.max(sum);
-        }
+            (Some(ata), atb, lipschitz)
+        };
         if lipschitz == 0.0 {
             return if a.iter().all(|&value| value == 0.0) {
                 Ok((x, report))
@@ -128,8 +140,14 @@ impl PhotoacousticLinearSolver {
         let mut weighted_variation = 0.0;
 
         for iteration in 1..=self.max_iterations {
-            leto_ops::matvec(&ata.view(), &x.view(), &mut gradient.view_mut())
-                .expect("invariant: TV AᵀA·x conforms");
+            if let Some(ata) = &ata {
+                leto_ops::matvec(&ata.view(), &x.view(), &mut gradient.view_mut())
+                    .expect("invariant: TV AᵀA·x conforms");
+            } else {
+                for (value, &source) in gradient.iter_mut().zip(x.iter()) {
+                    *value = 0.0 + source;
+                }
+            }
             for j in 0..n {
                 x_grad[j] = x[j] - (gradient[j] - atb[j]) / lipschitz;
             }
