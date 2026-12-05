@@ -64,11 +64,13 @@ pub fn time_delay_crlb_std(f0_hz: f64, window_s: f64, snr_linear: f64, bandwidth
 
 /// CRLB on the **standard deviation of axial strain** in strain elastography.
 ///
-/// Propagating the delay bound through displacement `δ = c_P τ̂ / 2` and strain
-/// `ε = δ / Δz`:
+/// Two nonoverlapping windows estimate independent delays with equal Fisher
+/// information. For pulse-echo displacement `δ = c_P τ̂ / 2`, axial strain
+/// is `ε = c_P(τ̂₂ − τ̂₁)/(2Δz)`. Both delay variances contribute.
+/// This bound does not model overlapping windows or correlated noise.
 ///
 /// ```text
-/// σ_ε ≥ c_P / (4 √2 π f₀ √(B T_w SNR) Δz)
+/// σ_ε ≥ c_P / (4 π f₀ √(B T_w SNR) Δz)
 /// ```
 ///
 /// - `c_p`: longitudinal (compressional) wave speed [m/s]
@@ -99,7 +101,7 @@ pub fn strain_crlb_std(
         return f64::INFINITY;
     }
     let delay_std = time_delay_crlb_std(f0_hz, window_s, snr_linear, bandwidth_hz);
-    0.5 * (c_p / axial_window_m) * delay_std
+    (c_p / axial_window_m) * (delay_std / core::f64::consts::SQRT_2)
 }
 
 /// CRLB-style **standard deviation of shear-wave speed** for the phase-gradient
@@ -294,12 +296,35 @@ mod tests {
     fn strain_crlb_matches_closed_form() {
         let (cp, f0, tw, snr, dz, bw) = (1540.0, 5.0e6, 1.0e-6, 100.0, 1.0e-3, 5.0e6);
         let got = strain_crlb_std(cp, f0, tw, snr, dz, bw);
-        let expected =
-            cp / (4.0 * core::f64::consts::SQRT_2 * PI * f0 * (bw * tw * snr).sqrt() * dz);
+        let expected = cp / (4.0 * PI * f0 * (bw * tw * snr).sqrt() * dz);
         assert!(
             (got - expected).abs() / expected < 1e-12,
             "strain σ {got} must equal closed form {expected}"
         );
+    }
+
+    #[test]
+    fn strain_bound_matches_two_independent_sampled_windows() {
+        let (frequency, sample_rate, snr) = (5.0e6, 40.0e6, 100.0);
+        let (cp, dz) = (1540.0_f64, 1e-3_f64);
+        let samples = 40;
+        let omega = 2.0 * PI * frequency;
+        let derivative_energy: f64 = (0..samples)
+            .map(|n| (omega * (omega * f64::from(n) / sample_rate).cos()).powi(2))
+            .sum();
+        let delay_variance = (0.5 / snr) / derivative_energy;
+        // Independent equal-information windows: the covariance is zero.
+        // The strain gradient has Jacobian [-cp/(2 dz), cp/(2 dz)].
+        let expected_variance = 2.0 * (cp / (2.0 * dz)).powi(2) * delay_variance;
+        let actual = strain_crlb_std(
+            cp,
+            frequency,
+            f64::from(samples) / sample_rate,
+            snr,
+            dz,
+            sample_rate / 2.0,
+        );
+        assert!((actual.powi(2) / expected_variance - 1.0).abs() < 1e-12);
     }
 
     #[test]
