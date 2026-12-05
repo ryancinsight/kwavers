@@ -94,6 +94,42 @@ fn an_explicit_coefficient_outranks_the_medium() {
     );
 }
 
+#[test]
+fn pstd_dispatch_rejects_invalid_reference_for_active_medium_loss() {
+    use crate::runner::SimulationRunner;
+    use aequitas::systems::si::quantities::Frequency;
+
+    let grid = Grid::new(4, 4, 4, 1.0e-3, 1.0e-3, 1.0e-3).unwrap();
+    let water = HomogeneousMedium::new(1000.0, 1500.0, 0.0, 0.0, &grid);
+    let implicit = NonlinearConfig::default();
+    let mut active = heterogeneous_medium(Some([2, 1, 3]));
+    active.reference_frequency = Frequency::from_base(0.0);
+    let req = SimulationRunRequest {
+        medium: &active,
+        ..request(&grid, &water, &implicit)
+    };
+    assert!(matches!(
+        SimulationRunner::run(&req, Vec::new()),
+        Err(KwaversError::Validation(ValidationError::ConstraintViolation { message }))
+            if message.contains("medium alpha coefficient must be finite")
+    ));
+
+    let mut zero_loss = heterogeneous_medium(None);
+    zero_loss.reference_frequency = active.reference_frequency;
+    let zero = SimulationRunRequest {
+        medium: &zero_loss,
+        ..request(&grid, &water, &implicit)
+    };
+    assert!(SimulationRunner::run(&zero, Vec::new()).is_ok());
+
+    let explicit = implicit.with_alpha_coeff(0.75).with_alpha_power(1.5);
+    let overridden = SimulationRunRequest {
+        medium: &active,
+        ..request(&grid, &water, &explicit)
+    };
+    assert!(SimulationRunner::run(&overridden, Vec::new()).is_ok());
+}
+
 /// A request without a sensor mask, and one whose mask has no true element,
 /// run and record nothing: `(0, time_steps)` for the three steps, and
 /// `(0, 2)` when `record_start_index = 2` skips one sample, the columns

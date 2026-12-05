@@ -105,6 +105,8 @@ impl RadicalIntegrator {
 
     /// Integrate the radical ODE system from `t_start` to `t_end`.
     ///
+    /// Input and output concentrations are in mol/L, matching the absolute
+    /// tolerance. The RHS converts to and from the SI kinetics boundary.
     /// Species not present in `concentrations` are treated as zero. Missing
     /// species are added to the output map if their rate changes during
     /// integration. Accepted states are clamped to non-negative concentrations.

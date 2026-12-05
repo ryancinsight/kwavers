@@ -99,3 +99,133 @@ fn tv_regularized_solve_handles_a_constant_vector_in_the_model_null_space() {
         .unwrap();
     assert_eq!(result.as_slice().unwrap(), [0.0, 0.0].as_slice());
 }
+
+#[test]
+fn tv_large_forward_scale_does_not_hide_unfit_data() {
+    let scale = 2.0_f64.powi(28);
+    let a = Array2::from_shape_vec([2, 2], vec![scale, 0.0, 0.0, scale / 2.0]).unwrap();
+    let b = Array1::ones(2);
+    for weight in [0.0, 0.2] {
+        let result = PhotoacousticLinearSolver::new()
+            .solve_tv_regularized(&a, b.view(), weight, [2, 1, 1])
+            .unwrap();
+        let predicted = [scale * result[0], scale * 0.5 * result[1]];
+        let expected = [1.0 + weight / scale, 1.0 - 2.0 * weight / scale];
+        for (actual, expected) in predicted.into_iter().zip(expected) {
+            assert!(
+                (actual - expected).abs() < 1e-8,
+                "{weight}: {actual} versus {expected}"
+            );
+        }
+    }
+}
+
+#[test]
+fn tv_antisymmetric_data_uses_a_safe_curvature_bound() {
+    let a = Array2::from_shape_vec([2, 2], vec![2.0, -1.0, -1.0, 2.0]).unwrap();
+    let b = Array1::from_shape_vec([2], vec![1.0, -1.0]).unwrap();
+    // Over x = (c, -c), minimizing (3c − 1)² + 2λc gives c = (3 − λ) / 9.
+    for (weight, expected) in [(0.0, 1.0 / 3.0), (0.2, 14.0 / 45.0)] {
+        let result = PhotoacousticLinearSolver::new()
+            .solve_tv_regularized(&a, b.view(), weight, [2, 1, 1])
+            .unwrap();
+        for (actual, expected) in result.iter().zip([expected, -expected]) {
+            assert!((actual - expected).abs() < 1e-8, "{weight}: {result:?}");
+        }
+    }
+}
+
+#[test]
+fn tv_rejects_an_overflowing_normal_matrix() {
+    let a = Array2::from_shape_vec([1, 1], vec![2.0_f64.powi(520)]).unwrap();
+    let b = Array1::ones(1);
+    let result =
+        PhotoacousticLinearSolver::new().solve_tv_regularized(&a, b.view(), 0.0, [1, 1, 1]);
+    assert!(result.is_err(), "unrepresentable curvature: {result:?}");
+}
+
+#[test]
+fn tv_proximal_matches_the_flat_optimum_for_a_long_step() {
+    let input: Vec<_> = (0..128).map(|i| f64::from(i >= 64)).collect();
+    // At λ=32 the exact solution for a length-128 unit step is 0.5 everywhere.
+    let result = identity_tv(&input, 32.0, [128, 1, 1]).unwrap();
+    let image = result.as_slice().unwrap();
+    let fidelity = 0.5
+        * image
+            .iter()
+            .zip(input)
+            .map(|(x, y)| (x - y).powi(2))
+            .sum::<f64>();
+    let tv: f64 = image.windows(2).map(|pair| (pair[1] - pair[0]).abs()).sum();
+    let objective = fidelity + 32.0 * tv;
+    assert!((objective - 16.0).abs() < 1e-6, "objective {objective}");
+    assert!(image.iter().all(|x| (x - 0.5).abs() < 1e-4));
+}
+
+#[test]
+fn tv_noisy_square_returns_a_finite_denoised_estimate() {
+    let side = 64;
+    let shape = [side, side, 1];
+    let mut seed = 0_u64;
+    let mut uniform = || {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+        ((seed >> 11) as f64 + 0.5) / (1_u64 << 53) as f64
+    };
+    let signal: Vec<_> = (0..side * side)
+        .map(|i| f64::from((16..48).contains(&(i / side)) && (16..48).contains(&(i % side))))
+        .collect();
+    let input = Array1::from_shape_fn([signal.len()], |[i]| {
+        let noise = (-2.0 * uniform().ln()).sqrt() * (std::f64::consts::TAU * uniform()).cos();
+        signal[i] + 0.1 * noise
+    });
+    let n = input.len();
+    let identity = Array2::from_shape_fn([n, n], |[row, col]| f64::from(row == col));
+    let variation = |image: &Array1<f64>| {
+        (0..n)
+            .map(|i| {
+                let dx = if i / side + 1 < side {
+                    image[i + side] - image[i]
+                } else {
+                    0.0
+                };
+                let dy = if i % side + 1 < side {
+                    image[i + 1] - image[i]
+                } else {
+                    0.0
+                };
+                dx.hypot(dy)
+            })
+            .sum::<f64>()
+    };
+    let squared_error = |image: &Array1<f64>, reference: &[f64]| {
+        image
+            .iter()
+            .zip(reference)
+            .map(|(actual, reference)| (actual - reference).powi(2))
+            .sum::<f64>()
+    };
+
+    let mut dual = Vec::new();
+    let capped = PhotoacousticLinearSolver::tv_proximal(&input, 0.2, shape, &mut dual).unwrap();
+    assert!(capped.error_bound.is_finite());
+    assert!(!capped.is_gap_certified());
+    assert!(capped.objective < 0.2 * variation(&input));
+    assert_eq!(dual.len(), n);
+    assert!(dual
+        .iter()
+        .all(|p| p[0].hypot(p[1]).hypot(p[2]) <= 0.2 * (1.0 + 4.0 * f64::EPSILON)));
+
+    for weight in [0.1, 0.2] {
+        let estimate = PhotoacousticLinearSolver::new()
+            .solve_tv_regularized(&identity, input.view(), weight, shape)
+            .unwrap();
+        assert!(estimate.iter().all(|value| value.is_finite()));
+        let objective = 0.5 * squared_error(&estimate, input.as_slice().unwrap())
+            + weight * variation(&estimate);
+        assert!(
+            objective < weight * variation(&input),
+            "weight {weight}: {objective}"
+        );
+        assert!(squared_error(&estimate, &signal) < squared_error(&input, &signal));
+    }
+}

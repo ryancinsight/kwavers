@@ -217,7 +217,23 @@ pub(crate) fn initialize_absorption_operators(
                                 // skips zero-coefficient voxels the same way.
                                 if alpha_np_m != 0.0 {
                                     validate_active_power_law_exponent(y, dispersive)?;
+                                    if !alpha_np_m.is_finite() {
+                                        return Err(KwaversError::Validation(
+                                            ValidationError::ConstraintViolation {
+                                                message: format!(
+                                                    "medium alpha coefficient must be finite at [{i}, {j}, {k}]; got {alpha_np_m}"
+                                                ),
+                                            },
+                                        ));
+                                    }
                                 }
+                                // A malformed but unused exponent must not reach the
+                                // spectral sort or multiply zero loss by NaN.
+                                let y = if alpha_np_m == 0.0 && !y.is_finite() {
+                                    2.0
+                                } else {
+                                    y
+                                };
                                 (0.0, alpha_np_m, y)
                             }
                         };

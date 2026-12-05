@@ -159,13 +159,11 @@ pub fn optoacoustic_center_frequency(pulse_fwhm_s: f64) -> f64 {
 /// F = E_pulse / A_tip = E_pulse / (π (d/2)²) = 4 E_pulse / (π d²).
 /// ```
 ///
-/// This is the lever behind fiber-optic optoacoustic emitters: the optoacoustic
-/// surface pressure is `p₀ = Γ μ_a F` (the source law of §10.1 / `OptoacousticEmitter`),
-/// and concentrating a fixed pulse energy into a smaller core raises the fluence
-/// — and hence the pressure — as `1/d²`. The achievable pressure is therefore
-/// bounded not by the laser but by the absorber's optical-damage fluence; a
-/// CS-PDMS coating tolerates tens of mJ/cm², far above the few mJ/cm² needed for
-/// MPa-level output.
+/// Concentrating a fixed pulse energy into a smaller core raises the fluence
+/// as `1/d²`. The bulk thermoelastic initial pressure is `p₀ = Γ μ_a F`.
+/// The built-in thin-emitter presets use the empirically calibrated relation
+/// `p_surface = S F` for the radiated surface pressure. Both relations apply
+/// in the linear fluence regime.
 ///
 /// # Reference
 /// Jiang et al. (2020), *Nat. Commun.* 11, 881; Shi et al. (2021), *Light: Sci.

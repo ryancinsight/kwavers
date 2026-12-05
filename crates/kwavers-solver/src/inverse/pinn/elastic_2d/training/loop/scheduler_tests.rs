@@ -67,6 +67,28 @@ fn scheduler_training_data() -> super::TrainingData<coeus_core::MoiraiBackend> {
     }
 }
 
+fn assert_output_bias(
+    model: &super::ElasticPINN2D<coeus_core::MoiraiBackend>,
+    data: &super::TrainingData<coeus_core::MoiraiBackend>,
+    positive_bias: f32,
+) {
+    let output = model
+        .forward(&data.boundary.x, &data.boundary.y, &data.boundary.t)
+        .unwrap();
+    assert_eq!(output.tensor.as_slice().len(), 2);
+    for (&actual, expected) in output
+        .tensor
+        .as_slice()
+        .iter()
+        .zip([positive_bias, -positive_bias])
+    {
+        assert!(
+            (actual - expected).abs() < 2e-6,
+            "actual {actual}, expected {expected}"
+        );
+    }
+}
+
 #[test]
 fn training_uses_each_scheduled_rate_in_the_backend() {
     use super::{train_pinn, ElasticPINN2D, LRScheduler, OptimizerAlgorithm, PINNOptimizer};
@@ -105,6 +127,16 @@ fn training_uses_each_scheduled_rate_in_the_backend() {
         let first = train_pinn(&mut model, &data, &mut optimizer, &mut scheduler, &config).unwrap();
         let updated = parameters(&model);
         assert_eq!(first.learning_rates, [0.01]);
+        // The fixture's displacement losses give an initial output-bias
+        // gradient [-15, 15]. Adam/AdamW normalize it on their first step.
+        assert_output_bias(
+            &model,
+            &data,
+            match algorithm {
+                OptimizerAlgorithm::SGD | OptimizerAlgorithm::SGDMomentum => 0.15,
+                OptimizerAlgorithm::Adam | OptimizerAlgorithm::AdamW => 0.01,
+            },
+        );
         assert_ne!(
             updated, initial,
             "{algorithm:?}: the first epoch must update weights"
@@ -142,7 +174,149 @@ fn cosine_schedule_for_training_uses_the_configured_horizon() {
     assert!((metrics.learning_rates[2] - 0.006).abs() < 1e-12);
     assert_eq!(scheduler.get_lr(), 0.002);
 
-    let more = train_pinn(&mut model, &data, &mut optimizer, &mut scheduler, &config).unwrap();
-    assert_eq!(more.learning_rates, [0.002; 4]);
+    let resumed_config = ElasticPinnLoopConfig {
+        max_epochs: 10,
+        ..config
+    };
+    let more = train_pinn(
+        &mut model,
+        &data,
+        &mut optimizer,
+        &mut scheduler,
+        &resumed_config,
+    )
+    .unwrap();
+    let quarter_turn = 0.004 * 0.5_f32.sqrt();
+    let original_rates = [0.01, 0.006 + quarter_turn, 0.006, 0.006 - quarter_turn];
+    let expected_bias = original_rates
+        .into_iter()
+        .chain([0.002; 10])
+        .fold(0.0, |bias, rate| bias + rate * 15.0 * (1.0 - bias));
+    assert_output_bias(&model, &data, expected_bias);
+    assert_eq!(more.learning_rates, [0.002; 10]);
     assert_eq!(scheduler.get_lr(), 0.002);
+}
+
+#[test]
+fn changing_rate_preserves_momentum_between_training_calls() {
+    use super::{train_pinn, LRScheduler, PINNOptimizer};
+
+    let mut model = scheduler_model();
+    let mut optimizer = PINNOptimizer::sgd_momentum(&model, 0.02, 0.0, 0.9).unwrap();
+    let mut scheduler = LRScheduler::step_decay(0.01, 0.5, 1);
+    let data = scheduler_training_data();
+    let config = ElasticPinnLoopConfig {
+        max_epochs: 1,
+        convergence_tolerance: 0.0,
+        convergence_window: 2,
+        log_every: 1,
+        checkpoint_every: 1,
+    };
+
+    train_pinn(&mut model, &data, &mut optimizer, &mut scheduler, &config).unwrap();
+    assert_output_bias(&model, &data, 0.15);
+    let second = train_pinn(&mut model, &data, &mut optimizer, &mut scheduler, &config).unwrap();
+    assert_eq!(second.learning_rates, [0.005]);
+    // b = 0.15 - 0.005 * (0.9 * (-15) + 15 * (0.15 - 1)).
+    // Reinitializing the optimizer would instead give b = 0.21375.
+    assert_output_bias(&model, &data, 0.28125);
+}
+
+#[test]
+fn managed_resume_after_manual_tick_uses_bound_cosine_horizon() {
+    use super::{train_pinn, LRScheduler, PINNOptimizer};
+
+    let mut model = scheduler_model();
+    let mut optimizer = PINNOptimizer::sgd(&model, 0.01, 0.0).unwrap();
+    let mut scheduler = LRScheduler::cosine_annealing(0.01, 0.002);
+    let data = scheduler_training_data();
+    let early_stop = ElasticPinnLoopConfig {
+        max_epochs: 4,
+        convergence_tolerance: f64::MAX,
+        convergence_window: 2,
+        log_every: 1,
+        checkpoint_every: 1,
+    };
+    let first = train_pinn(
+        &mut model,
+        &data,
+        &mut optimizer,
+        &mut scheduler,
+        &early_stop,
+    )
+    .unwrap();
+    assert_eq!(first.epochs_completed, 2);
+    assert!((scheduler.get_lr() - 0.006).abs() < 1e-12);
+    scheduler.step(None);
+    assert_eq!(scheduler.epoch, 3);
+    let resume = ElasticPinnLoopConfig {
+        max_epochs: 1,
+        ..early_stop
+    };
+    let rate = 0.006 - 0.004 * 0.5_f64.sqrt();
+    let more = train_pinn(&mut model, &data, &mut optimizer, &mut scheduler, &resume).unwrap();
+    assert!((more.learning_rates[0] - rate).abs() < 1e-12);
+    let before = 0.15 + (0.006 + 0.004 * 0.5_f32.sqrt()) * 15.0 * 0.85;
+    assert_output_bias(&model, &data, before + rate as f32 * 15.0 * (1.0 - before));
+    assert_eq!(scheduler.get_lr(), 0.002);
+
+    scheduler.step_with_horizon(None, 10);
+    assert!((scheduler.get_lr() - 0.006).abs() < 1e-12);
+    let more = train_pinn(&mut model, &data, &mut optimizer, &mut scheduler, &resume).unwrap();
+    assert_eq!(more.learning_rates, [0.002]);
+    let before = before + rate as f32 * 15.0 * (1.0 - before);
+    assert_output_bias(&model, &data, before + 0.002 * 15.0 * (1.0 - before));
+    assert_eq!(scheduler.get_lr(), 0.002);
+}
+
+#[test]
+fn manually_advanced_cosine_rejects_an_unbound_optimizer_without_mutating_state() {
+    use super::{train_pinn, KwaversError, LRScheduler, PINNOptimizer};
+
+    let data = scheduler_training_data();
+    let config = ElasticPinnLoopConfig {
+        max_epochs: 1,
+        convergence_tolerance: 0.0,
+        convergence_window: 2,
+        log_every: 1,
+        checkpoint_every: 1,
+    };
+    for horizon in [Some(4), None] {
+        let mut model = scheduler_model();
+        let mut optimizer = PINNOptimizer::sgd_momentum(&model, 0.02, 0.0, 0.9).unwrap();
+        let mut scheduler = LRScheduler::cosine_annealing(0.01, 0.002);
+        match horizon {
+            Some(horizon) => scheduler.step_with_horizon(None, horizon),
+            None => scheduler.step(None),
+        }
+        let rate = scheduler.get_lr();
+
+        let no_updates = ElasticPinnLoopConfig {
+            max_epochs: 0,
+            ..config
+        };
+        let metrics = train_pinn(
+            &mut model,
+            &data,
+            &mut optimizer,
+            &mut scheduler,
+            &no_updates,
+        )
+        .unwrap();
+        assert_eq!(metrics.epochs_completed, 0);
+
+        let result = train_pinn(&mut model, &data, &mut optimizer, &mut scheduler, &config);
+        assert!(
+            matches!(result, Err(KwaversError::InvalidInput(_))),
+            "{result:?}"
+        );
+        assert_eq!(scheduler.epoch, 1);
+        assert_eq!(scheduler.get_lr(), rate);
+        assert_eq!(optimizer.learning_rate, 0.02);
+        assert_output_bias(&model, &data, 0.0);
+
+        let mut fresh = LRScheduler::cosine_annealing(0.01, 0.002);
+        train_pinn(&mut model, &data, &mut optimizer, &mut fresh, &config).unwrap();
+        assert_output_bias(&model, &data, 0.15);
+    }
 }
