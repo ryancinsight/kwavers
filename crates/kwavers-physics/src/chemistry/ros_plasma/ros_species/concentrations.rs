@@ -39,6 +39,7 @@ impl ROSConcentrations {
             ROSSpecies::AtomicHydrogen,
             ROSSpecies::Peroxynitrite,
             ROSSpecies::NitricOxide,
+            ROSSpecies::NitrogenDioxide,
         ] {
             fields.insert(species, Array3::zeros([shape.0, shape.1, shape.2]));
         }
@@ -95,17 +96,4 @@ impl ROSConcentrations {
         total_stress / self.fields.values().next().map_or(1.0, |f| f.len() as f64)
     }
 
-    /// Apply decay based on species lifetime
-    pub fn apply_decay(&mut self, dt: f64) {
-        for (species, conc) in &mut self.fields {
-            let lifetime = species.lifetime_water();
-            let decay_rate = 1.0 / lifetime;
-            let decay_factor = (-dt * decay_rate).exp();
-
-            // Exponential decay: C(t+dt) = C(t) * exp(-dt/τ)
-            kwavers_core::traversal::zip_mut_indexed(conc.view_mut(), (), |_, c, ()| {
-                *c *= decay_factor;
-            });
-        }
-    }
 }
