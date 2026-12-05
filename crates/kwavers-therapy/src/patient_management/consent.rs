@@ -46,7 +46,10 @@ pub struct ConsentRecord {
     /// Consent date (ISO 8601)
     pub date: String,
     /// Expiration date if applicable
+    ///
     /// Date-only values expire at the start of the indicated UTC day.
+    /// Date-times require a UTC offset or `Z`. Leap-second values are invalid
+    /// because the `SystemTime` clock used for validation cannot represent them.
     pub expiration_date: Option<String>,
     /// Clinician who obtained consent
     pub clinician: String,
@@ -133,6 +136,15 @@ mod expiry_contract {
     fn malformed_is_not_missing_expiry() {
         assert!(!fixture(Some("2099-13-01T00:00:00Z")).is_valid_at(now()));
         assert!(fixture(None).is_valid_at(now()));
+    }
+
+    #[test]
+    fn leap_second_expiry_fails_closed_on_the_system_clock() {
+        let ordinary = fixture(Some("2026-12-04T23:30:59.5Z"));
+        assert!(ordinary.is_valid_at(now()));
+        for expiry in ["2026-12-04T23:30:60.5Z", "2026-12-05T01:30:60.5+02:00"] {
+            assert!(!fixture(Some(expiry)).is_valid_at(now()), "{expiry}");
+        }
     }
 
     #[test]
