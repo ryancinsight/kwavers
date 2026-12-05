@@ -111,14 +111,9 @@ pub trait ElectromagneticAcousticCoupling: MultiPhysicsCoupling {
         let absorption = self
             .optical_absorption_coefficient(position, wavelength)
             .into_quantity();
-        Pressure::from_base(
-            fluence
-                .into_base()
-                .mapv(|value| {
-                    pressure_from_fluence(gamma, absorption, EnergyPerArea::from_base(value))
-                        .into_base()
-                }),
-        )
+        Pressure::from_base(fluence.into_base().mapv(|value| {
+            pressure_from_fluence(gamma, absorption, EnergyPerArea::from_base(value)).into_base()
+        }))
     }
 
     /// Fluence for energy density held constant over the pulse duration.
