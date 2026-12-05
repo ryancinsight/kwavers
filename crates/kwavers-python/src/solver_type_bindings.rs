@@ -7,7 +7,7 @@ use pyo3::prelude::*;
 ///
 /// Mathematical Specifications:
 /// - FDTD: Finite Difference Time Domain (2nd/4th/6th order spatial accuracy)
-/// - PSTD: Pseudospectral Time Domain (spectral spatial accuracy)
+/// - PSTD: Coupled first-order Fourier solver, k-space corrected by default
 /// - Hybrid: Adaptive switching between FDTD and PSTD
 /// - Helmholtz: Frequency-domain Helmholtz FEM solver for monochromatic steady-state fields
 /// - BEM: Boundary Element Method solver for exterior/boundary-value problems
@@ -27,7 +27,8 @@ use pyo3::prelude::*;
 pub enum SolverType {
     /// Finite Difference Time Domain solver
     FDTD,
-    /// Pseudospectral Time Domain solver
+    /// Coupled first-order Fourier solver (k-space corrected by default).
+    /// The specialized second-order scalar propagator is not exposed here.
     PSTD,
     /// Hybrid FDTD/PSTD solver
     Hybrid,

@@ -307,7 +307,7 @@ impl PSTDSolver {
             pml_bypass_plane_scratch: leto::Array3::zeros((0, grid.ny, grid.nz)),
         };
 
-        if solver.config.kspace_method == KSpaceMethod::FullKSpace {
+        if solver.config.kspace_method == KSpaceMethod::KSpaceSecondOrder {
             let k_grid = PSTDKSGrid::from_spatial_grid(&grid)?;
             solver.kspace_operators = Some(PSTDKSOperators::new(k_grid));
         }

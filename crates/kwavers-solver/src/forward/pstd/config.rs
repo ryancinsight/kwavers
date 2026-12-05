@@ -36,21 +36,20 @@ pub enum CompatibilityMode {
     Reference,
 }
 
-/// Advanced k-space pseudospectral method options
+/// Governing-equation and time-propagation choice for Fourier acoustic solvers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum KSpaceMethod {
-    /// Standard PSTD with spectral corrections (default)
-    StandardPSTD,
-    /// Full k-space pseudospectral method: exact second-order dispersion-free
-    /// pressure propagator `pⁿ⁺¹ = 2cos(c·|k|·Δt)·pⁿ − pⁿ⁻¹` (Mast 2001, Tabei
-    /// 2002). Exact only for HOMOGENEOUS `c`; for heterogeneous media use
-    /// [`Self::StandardPSTD`].
-    FullKSpace,
-    /// Hybrid (k-space low band / PSTD high band) — NOT YET IMPLEMENTED. Selecting
-    /// it currently routes to the [`Self::StandardPSTD`] kernel (a correct, fully
-    /// dispersion-corrected solver), not a true band-split hybrid. Documented here
-    /// so the fall-through is explicit rather than silent.
-    Hybrid,
+    /// Coupled first-order pressure, density and particle-velocity system.
+    /// Uses the k-space temporal correction when enabled; disabling it gives
+    /// conventional Fourier PSTD. This is the general heterogeneous solver.
+    #[serde(alias = "StandardPSTD")]
+    KSpaceFirstOrder,
+    /// Second-order scalar pressure cosine recurrence. Exact modal evolution
+    /// only for the homogeneous linear lossless source-free periodic problem.
+    /// Sources, absorption and boundaries need separate qualification.
+    /// Not equivalent to all capabilities of k-Wave's kspaceSecondOrder.
+    #[serde(alias = "FullKSpace")]
+    KSpaceSecondOrder,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -99,7 +98,7 @@ pub struct PSTDConfig {
     pub smooth_sources: bool,
     /// Anti-aliasing filter configuration
     pub anti_aliasing: AntiAliasingConfig,
-    /// Advanced k-space pseudospectral method (eliminates numerical dispersion)
+    /// Governing-equation and time-propagation method
     pub kspace_method: KSpaceMethod,
     /// Spatial coordinate geometry (Cartesian 3-D or axisymmetric cylindrical).
     pub geometry: SolverGeometry,
@@ -144,7 +143,7 @@ impl Default for PSTDConfig {
             pml_inside: true,
             smooth_sources: true,
             anti_aliasing: AntiAliasingConfig::default(),
-            kspace_method: KSpaceMethod::StandardPSTD,
+            kspace_method: KSpaceMethod::KSpaceFirstOrder,
             geometry: SolverGeometry::Cartesian3D,
         }
     }
@@ -176,3 +175,35 @@ impl Default for AntiAliasingConfig {
 
 use crate::geometry::SolverGeometry;
 use kwavers_physics::acoustics::mechanics::absorption::AbsorptionMode;
+
+#[cfg(test)]
+mod method_selection_tests {
+    use super::KSpaceMethod;
+
+    #[test]
+    fn canonical_method_names_and_serialized_migration() {
+        for (method, canonical, previous) in [
+            (
+                KSpaceMethod::KSpaceFirstOrder,
+                "\"KSpaceFirstOrder\"",
+                "\"StandardPSTD\"",
+            ),
+            (
+                KSpaceMethod::KSpaceSecondOrder,
+                "\"KSpaceSecondOrder\"",
+                "\"FullKSpace\"",
+            ),
+        ] {
+            assert_eq!(serde_json::to_string(&method).unwrap(), canonical);
+            assert_eq!(
+                serde_json::from_str::<KSpaceMethod>(canonical).unwrap(),
+                method
+            );
+            assert_eq!(
+                serde_json::from_str::<KSpaceMethod>(previous).unwrap(),
+                method
+            );
+        }
+        assert!(serde_json::from_str::<KSpaceMethod>("\"Hybrid\"").is_err());
+    }
+}

@@ -20,11 +20,9 @@ impl PSTDSolver {
         let dt = self.config.dt;
         let time_index = self.time_step_index;
 
-        // FullKSpace → exact second-order k-space pressure propagator. StandardPSTD
-        // and Hybrid both fall through to the split-field first-order kernel below
-        // (Hybrid is not yet a true band-split; see KSpaceMethod::Hybrid docs).
-        if self.config.kspace_method == KSpaceMethod::FullKSpace {
-            return self.step_forward_kspace(dt, time_index);
+        // Select the scalar second-order recurrence or coupled first-order path.
+        if self.config.kspace_method == KSpaceMethod::KSpaceSecondOrder {
+            return self.step_forward_second_order(dt, time_index);
         }
 
         // Time loop order matching C++ k-wave binary (KSpaceFirstOrderSolver.cpp):
@@ -97,7 +95,7 @@ impl PSTDSolver {
         Ok(())
     }
 
-    /// Time step using full k-space pseudospectral method (dispersion-free)
+    /// Advance the second-order scalar pressure recurrence.
     /// # Errors
     /// - Propagates any [`crate::KwaversError`] returned by called functions.
     ///
@@ -130,7 +128,7 @@ impl PSTDSolver {
                     }
                 }
                 SourceField::VelocityX | SourceField::VelocityY | SourceField::VelocityZ => {
-                    // Pressure-equivalent injection for velocity sources in the FullKSpace
+                    // Pressure-equivalent injection for velocity sources in the KSpaceSecondOrder
                     // pressure-only scheme.
                     //
                     // From the linearised acoustic equations (eliminating velocity):
@@ -159,13 +157,13 @@ impl PSTDSolver {
             KwaversError::Config(kwavers_core::error::ConfigError::InvalidValue {
                 parameter: "kspace_operators".to_owned(),
                 value: "None".to_owned(),
-                constraint: "k-space operators must be initialized for FullKSpace method"
+                constraint: "k-space operators must be initialized for KSpaceSecondOrder method"
                     .to_owned(),
             })
         })?;
 
         let source_term = std::mem::replace(&mut self.dpx, Array3::zeros([0, 0, 0]));
-        self.propagate_kspace(dt, &source_term, &mut ops)?;
+        self.propagate_second_order(dt, &source_term, &mut ops)?;
         self.dpx = source_term;
         self.kspace_operators = Some(ops);
 
@@ -208,11 +206,11 @@ impl PSTDSolver {
     /// additive per-step pressure increment. Only the source-FREE propagation is
     /// reference-validated (vs. the analytical 3-D Gaussian IVP in
     /// `pstd_fullkspace_gaussian_ivp_matches_analytical`); the additive source
-    /// scaling for FullKSpace has not been validated against an external oracle.
+    /// scaling for KSpaceSecondOrder has not been validated against an external oracle.
     ///
     /// **Homogeneity.** `c_ref = medium.max_sound_speed()` is used for every mode,
     /// so this propagator is exact only for homogeneous media. Heterogeneous media
-    /// must use `StandardPSTD`, whose first-order split-field system carries `c(x)`
+    /// must use `KSpaceFirstOrder`, whose first-order split-field system carries `c(x)`
     /// in the equation of state.
     /// # Errors
     /// - Propagates any [`crate::KwaversError`] returned by called functions.
@@ -248,7 +246,7 @@ impl PSTDSolver {
             .as_slice_mut()
             .expect("invariant: the leapfrog next pressure is an owned contiguous array");
         let source = source_term.as_slice().expect(
-            "invariant: the FullKSpace source term is the solver's owned contiguous buffer",
+            "invariant: the KSpaceSecondOrder source term is the solver's owned contiguous buffer",
         );
         if let Some(previous) = leapfrog.previous.as_mut() {
             let old = previous
