@@ -1,8 +1,13 @@
 //! Acoustic propagation and reconstruction methods for PhotoacousticSimulator.
 
-use aequitas::systems::si::{quantities::{EnergyPerArea, Length}, units::Nanometer};
+use aequitas::systems::si::{
+    quantities::{EnergyPerArea, Length},
+    units::Nanometer,
+};
 use kwavers_core::error::KwaversResult;
-use kwavers_imaging::photoacoustic::{InitialPressure, PhotoacousticResult, PressureFieldSeries, TypedInitialPressure};
+use kwavers_imaging::photoacoustic::{
+    InitialPressure, PhotoacousticResult, PressureFieldSeries, TypedInitialPressure,
+};
 use kwavers_solver::inverse::reconstruction::photoacoustic::{
     PhotoacousticAlgorithm, PhotoacousticReconstructor, ReconstructionPhotoacousticConfig,
 };
@@ -72,7 +77,9 @@ impl PhotoacousticSimulator {
                     .wavelengths
                     .get(index)
                     .copied()
-                    .unwrap_or_else(|| Length::from_unit::<Nanometer>(optics::DEFAULT_OPTICAL_WAVELENGTH_NM));
+                    .unwrap_or_else(|| {
+                        Length::from_unit::<Nanometer>(optics::DEFAULT_OPTICAL_WAVELENGTH_NM)
+                    });
                 let optical_properties = self.optical_properties_at_wavelength(wavelength)?;
                 compute_pressure_with_gamma(
                     &self.grid,
