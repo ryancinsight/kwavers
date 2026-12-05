@@ -23,7 +23,7 @@ fn test_liver_fibrosis_classification() {
 
     let classification = cds.classify_liver_fibrosis(&normal_stats);
     match classification.stage {
-        FibrosisStage::F0F1 => {}
+        Some(FibrosisStage::F0F1) => {}
         _ => panic!("Expected F0F1 for normal liver"),
     }
 
@@ -42,7 +42,7 @@ fn test_liver_fibrosis_classification() {
 
     let classification = cds.classify_liver_fibrosis(&cirrhosis_stats);
     match classification.stage {
-        FibrosisStage::F4 => {}
+        Some(FibrosisStage::F4) => {}
         _ => panic!("Expected F4 for cirrhosis"),
     }
 }
@@ -70,13 +70,25 @@ fn test_liver_fibrosis_uses_bavu_shear_modulus_boundaries() {
     };
 
     match cds.classify_liver_fibrosis(&stats_for_e_kpa(10.0)).stage {
-        FibrosisStage::F2 => {}
+        Some(FibrosisStage::F2) => {}
         other => panic!("Expected F2 for E = 10 kPa (μ ≈ 3.33 kPa), got {other:?}"),
     }
     match cds.classify_liver_fibrosis(&stats_for_e_kpa(14.0)).stage {
-        FibrosisStage::F4 => {}
+        Some(FibrosisStage::F4) => {}
         other => panic!("Expected F4 for E = 14 kPa (μ ≈ 4.67 kPa), got {other:?}"),
     }
+
+    let mut heterogeneous = stats_for_e_kpa(10.0);
+    heterogeneous.mean_modulus = 14_000.0;
+    let result = cds.classify_liver_fibrosis(&heterogeneous);
+    assert_eq!(result.stage, Some(FibrosisStage::F2));
+    assert_eq!(result.median_stiffness_kpa, 10.0);
+    assert_eq!(result.mean_stiffness_kpa, 14.0);
+    heterogeneous.valid_voxels = 0;
+    assert_eq!(cds.classify_liver_fibrosis(&heterogeneous).stage, None);
+    heterogeneous.valid_voxels = 1;
+    heterogeneous.median_modulus = f64::NAN;
+    assert_eq!(cds.classify_liver_fibrosis(&heterogeneous).stage, None);
 }
 
 #[test]
