@@ -9,7 +9,9 @@ fn identity_tv(input: &[f64], weight: f64, shape: [usize; 3]) -> KwaversResult<A
         tolerance: 1e-8,
     };
     // With A = I, one production ISTA step evaluates prox_(weight * TV)(b).
-    solver.solve_tv_regularized(&identity, b.view(), weight, shape)
+    solver
+        .solve_tv_regularized(&identity, b.view(), weight, shape)
+        .map(|(image, _)| image)
 }
 
 #[test]
@@ -87,15 +89,49 @@ fn tv_regularized_solve_handles_a_constant_vector_in_the_model_null_space() {
     let a = Array2::from_shape_vec([1, 2], vec![1.0, -1.0]).unwrap();
     let b = Array1::from_shape_vec([1], vec![1.0]).unwrap();
     let solver = PhotoacousticLinearSolver::new();
-    let result = solver
+    let (result, _) = solver
         .solve_tv_regularized(&a, b.view(), 0.2, [2, 1, 1])
         .unwrap();
     assert!((result[0] - 0.4).abs() < 1e-6);
     assert!((result[1] + 0.4).abs() < 1e-6);
 
     let a = Array2::zeros([1, 2]);
-    let result = solver
+    let (result, _) = solver
         .solve_tv_regularized(&a, b.view(), 0.2, [2, 1, 1])
         .unwrap();
     assert_eq!(result.as_slice().unwrap(), [0.0, 0.0].as_slice());
+}
+
+#[test]
+fn tv_reports_the_iteration_limit_for_the_reported_ill_conditioned_system() {
+    let a = Array2::from_shape_vec([2, 2], vec![1.0, 0.0, 0.0, 0.01]).unwrap();
+    let b = Array1::from_shape_vec([2], vec![1.0, 1.0]).unwrap();
+    let (result, report) = PhotoacousticLinearSolver::new()
+        .solve_tv_regularized(&a, b.view(), 1e-5, [1, 2, 1])
+        .unwrap();
+    assert_eq!(report.termination, Termination::MaxIterations);
+    assert_eq!(report.iterations, 1000);
+    assert!((result[1] - 9.509).abs() < 0.001);
+    // The branch x₁ > x₀ gives the independent objective derivative below.
+    let gradient = 0.0001 * result[1] - 0.01 + 1e-5;
+    assert!(gradient.abs() > 0.009);
+    assert!((report.optimality_residual_norm - gradient.abs()).abs() < 1e-8);
+}
+
+#[test]
+fn tv_does_not_treat_exact_data_fit_as_optimal_with_regularization() {
+    // At this weight, (0, 1) fits the data exactly but has positive TV.
+    let a = Array2::from_shape_vec([2, 2], vec![1.0, 0.0, 1.0, 2.0_f64.sqrt()]).unwrap();
+    let b = Array1::from_shape_vec([2], vec![0.0, 2.0_f64.sqrt()]).unwrap();
+    let (result, report) = PhotoacousticLinearSolver::new()
+        .solve_tv_regularized(&a, b.view(), 3.0, [2, 1, 1])
+        .unwrap();
+    // A constant x minimizes ½[x² + ((1+√2)x−√2)²].
+    let gain = 1.0 + 2.0_f64.sqrt();
+    let optimal = gain * 2.0_f64.sqrt() / (1.0 + gain * gain);
+    assert_eq!(report.termination, Termination::Converged);
+    assert!(report.optimality_residual_norm <= 1e-8);
+    for value in result.iter() {
+        assert!((value - optimal).abs() < 1e-7);
+    }
 }

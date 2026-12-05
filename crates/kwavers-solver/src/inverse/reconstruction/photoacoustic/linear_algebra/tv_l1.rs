@@ -2,34 +2,31 @@
 
 use leto::{Array1, Array2, ArrayView1};
 
-use kwavers_core::error::{KwaversError, KwaversResult};
+use kwavers_core::error::{KwaversError, KwaversResult, NumericalError};
 
-use super::PhotoacousticLinearSolver;
+use athena_core::Termination;
+
+use super::{PhotoacousticLinearSolver, PhotoacousticTvReport};
 
 impl PhotoacousticLinearSolver {
-    /// Solve using Total Variation regularization.
+    /// Minimize ½‖Ax − b‖² + λ TV(x) by proximal gradient iteration.
     ///
-    /// min ½‖Ax − b‖² + λ TV(x)
-    ///
-    /// Uses the Iterative Shrinkage-Thresholding Algorithm (ISTA). The
-    /// Lipschitz constant is estimated via power iteration.
-    ///
-    /// # Errors
-    /// Returns `Err` for a mismatched RHS or volume shape, or when `lambda`
-    /// is negative or nonfinite.
-    pub fn solve_tv_regularized(
+    /// The returned estimate is usable when the budget is exhausted. The
+    /// report checks optimality at that estimate, so a small data residual
+    /// or a small step alone cannot declare convergence.
+    pub(crate) fn solve_tv_regularized(
         &self,
         a: &Array2<f64>,
         b: ArrayView1<f64>,
         lambda: f64,
         shape: [usize; 3],
-    ) -> KwaversResult<Array1<f64>> {
+    ) -> KwaversResult<(Array1<f64>, PhotoacousticTvReport)> {
         let [m, n] = a.shape();
 
         if b.shape()[0] != m {
-            return Err(kwavers_core::error::NumericalError::MatrixDimension {
+            return Err(NumericalError::MatrixDimension {
                 operation: "Total Variation regularized least squares".to_owned(),
-                expected: format!("RHS vector length {} to match matrix rows {}", m, m),
+                expected: format!("RHS vector length {m} to match matrix rows {m}"),
                 actual: format!("RHS vector length {}", b.shape()[0]),
             }
             .into());
@@ -52,65 +49,71 @@ impl PhotoacousticLinearSolver {
         }
 
         let mut x = Array1::<f64>::zeros(n);
+        let mut report = PhotoacousticTvReport {
+            termination: Termination::InitialResidual,
+            iterations: 0,
+            optimality_residual_norm: 0.0,
+        };
         if n == 0 {
-            return Ok(x);
+            return Ok((x, report));
         }
-        // AᵀA (n×n) and Aᵀb (n) via native leto linear algebra.
+
+        // At x = 0 the feasible zero TV dual leaves the residual ‖Aᵀb‖.
         let at = a.transpose([1, 0]).expect("invariant: TV transpose valid");
-        let mut ata = Array2::<f64>::zeros((n, n));
-        leto_ops::matmul(&at, &a.view(), &mut ata.view_mut()).expect("invariant: TV AᵀA conforms");
         let mut atb = Array1::<f64>::zeros(n);
         leto_ops::matvec(&at, &b, &mut atb.view_mut()).expect("invariant: TV Aᵀb conforms");
-
-        let lipschitz = Self::power_method(&ata)?;
-        if lipschitz == 0.0 {
-            // A zero forward model makes the data term independent of x.
-            return Ok(x);
+        let mut gradient = atb.mapv(|value| -value);
+        report.optimality_residual_norm = tv_optimality_norm(&x, &gradient, &[], lambda, shape)?;
+        if report.optimality_residual_norm <= self.tolerance {
+            return Ok((x, report));
         }
-        let step_size = 1.0 / lipschitz;
+        report.termination = Termination::MaxIterations;
+        if self.max_iterations == 0 {
+            return Ok((x, report));
+        }
 
-        for _iter in 0..self.max_iterations {
-            // gradient = AᵀA·x − Aᵀb
-            let mut gradient = Array1::<f64>::zeros(n);
+        let mut ata = Array2::<f64>::zeros((n, n));
+        leto_ops::matmul(&at, &a.view(), &mut ata.view_mut()).expect("invariant: TV AᵀA conforms");
+        let step_size = 1.0 / Self::power_method(&ata)?;
+        if !step_size.is_finite() || step_size <= 0.0 {
+            return Err(NumericalError::Overflow.into());
+        }
+        let proximal_weight = lambda * step_size;
+        if !proximal_weight.is_finite() {
+            return Err(NumericalError::Overflow.into());
+        }
+        if lambda > 0.0 && proximal_weight == 0.0 && n > 1 {
+            return Err(NumericalError::Underflow.into());
+        }
+        let mut x_grad = Array1::<f64>::zeros(n);
+        for iteration in 1..=self.max_iterations {
+            for j in 0..n {
+                x_grad[j] = (-step_size).mul_add(gradient[j], x[j]);
+            }
+            let (next, mut dual) =
+                Self::tv_proximal(&x_grad, proximal_weight, step_size * self.tolerance, shape);
+            x = next;
+            // The prox solves the scaled regularizer. Recover the dual
+            // variable for the original objective and check it at x.
+            for value in dual.iter_mut().flatten() {
+                *value /= step_size;
+            }
             leto_ops::matvec(&ata.view(), &x.view(), &mut gradient.view_mut())
                 .expect("invariant: TV AᵀA·x conforms");
             for j in 0..n {
                 gradient[j] -= atb[j];
             }
-            // x_grad = x − step·gradient
-            let mut x_grad = Array1::<f64>::zeros(n);
-            for j in 0..n {
-                x_grad[j] = x[j] - step_size * gradient[j];
-            }
-            let next = Self::tv_proximal(&x_grad, lambda * step_size, shape);
-            let update_norm_squared: f64 = next
-                .iter()
-                .zip(x.iter())
-                .map(|(next, previous)| (next - previous).powi(2))
-                .sum();
-            x = next;
-            // A regularized solution can leave a nonzero data residual.
-            if update_norm_squared <= self.tolerance.powi(2) {
-                break;
-            }
 
-            // residual = A·x − b
-            let mut residual = Array1::<f64>::zeros(m);
-            leto_ops::matvec(&a.view(), &x.view(), &mut residual.view_mut())
-                .expect("invariant: TV A·x conforms");
-            for i in 0..m {
-                residual[i] -= b[i];
-            }
-            if leto_ops::dot(&residual.view(), &residual.view())
-                .expect("invariant: TV residual norm conforms")
-                .sqrt()
-                < self.tolerance
-            {
+            report.iterations = iteration;
+            report.optimality_residual_norm =
+                tv_optimality_norm(&x, &gradient, &dual, lambda, shape)?;
+            if report.optimality_residual_norm <= self.tolerance {
+                report.termination = Termination::Converged;
                 break;
             }
         }
 
-        Ok(x)
+        Ok((x, report))
     }
 
     /// Power method to estimate the largest eigenvalue of a symmetric matrix.
@@ -157,9 +160,14 @@ impl PhotoacousticLinearSolver {
 
     /// Approximate the isotropic ROF proximal map with Chambolle–Pock
     /// iterations. Forward differences vanish at the volume boundary.
-    fn tv_proximal(x: &Array1<f64>, weight: f64, [nx, ny, nz]: [usize; 3]) -> Array1<f64> {
+    fn tv_proximal(
+        x: &Array1<f64>,
+        weight: f64,
+        proximal_tolerance: f64,
+        shape: [usize; 3],
+    ) -> (Array1<f64>, Vec<[f64; 3]>) {
         if weight == 0.0 || x.len() <= 1 {
-            return x.clone();
+            return (x.clone(), Vec::new());
         }
 
         // The squared norm of the 3-D forward-difference operator is at most
@@ -167,53 +175,36 @@ impl PhotoacousticLinearSolver {
         const STEP: f64 = 0.25;
         const PRIMAL_STEP: f64 = STEP / (1.0 + STEP);
         const SWEEPS: usize = 128;
-        let stride_x = ny * nz;
+        let [nx, ny, nz] = shape;
         let mut solution = x.clone();
         let mut extrapolated = x.clone();
         let mut dual = vec![[0.0_f64; 3]; x.len()];
-        let stop = 1e-8
+        let relative_stop = 1e-8
             * x.iter()
                 .map(|value| (value - x[0]).abs())
                 .fold(0.0, f64::max);
+        // A primal update is proportional to the proximal stationarity
+        // residual. Limit the update norm by the outer tolerance mapped
+        // into this scaled subproblem. The sweep budget stays fixed.
+        let stop = relative_stop.min(0.5 * PRIMAL_STEP * proximal_tolerance);
 
         for _ in 0..SWEEPS {
-            let mut max_update = 0.0_f64;
+            let mut update_squared = 0.0;
             for i in 0..nx {
                 for j in 0..ny {
                     for k in 0..nz {
                         let idx = (i * ny + j) * nz + k;
-                        let value = extrapolated[idx];
-                        let forward = [
-                            if i + 1 < nx {
-                                extrapolated[idx + stride_x] - value
-                            } else {
-                                0.0
-                            },
-                            if j + 1 < ny {
-                                extrapolated[idx + nz] - value
-                            } else {
-                                0.0
-                            },
-                            if k + 1 < nz {
-                                extrapolated[idx + 1] - value
-                            } else {
-                                0.0
-                            },
-                        ];
+                        let forward = tv_forward(&extrapolated, idx, [i, j, k], shape);
                         let previous = dual[idx];
-                        let [px, py, pz] = &mut dual[idx];
-                        *px = STEP.mul_add(forward[0], *px);
-                        *py = STEP.mul_add(forward[1], *py);
-                        *pz = STEP.mul_add(forward[2], *pz);
-                        let norm = px.hypot(*py).hypot(*pz);
-                        if norm > weight {
-                            let scale = weight / norm;
-                            *px *= scale;
-                            *py *= scale;
-                            *pz *= scale;
-                        }
+                        dual[idx] = project_tv_dual(
+                            core::array::from_fn(|axis| {
+                                STEP.mul_add(forward[axis], previous[axis])
+                            }),
+                            weight,
+                        );
                         for (old, new) in previous.into_iter().zip(dual[idx]) {
-                            max_update = max_update.max((new - old).abs());
+                            let delta = new - old;
+                            update_squared = delta.mul_add(delta, update_squared);
                         }
                     }
                 }
@@ -223,28 +214,114 @@ impl PhotoacousticLinearSolver {
                 for j in 0..ny {
                     for k in 0..nz {
                         let idx = (i * ny + j) * nz + k;
-                        // Negative adjoint of the forward differences.
-                        let incoming = [
-                            if i > 0 { dual[idx - stride_x][0] } else { 0.0 },
-                            if j > 0 { dual[idx - nz][1] } else { 0.0 },
-                            if k > 0 { dual[idx - 1][2] } else { 0.0 },
-                        ];
-                        let [px, py, pz] = dual[idx];
-                        let div = (px - incoming[0]) + (py - incoming[1]) + (pz - incoming[2]);
+                        let div = tv_divergence(&dual, idx, [i, j, k], shape);
                         let delta = PRIMAL_STEP * (div + (x[idx] - solution[idx]));
                         solution[idx] += delta;
                         extrapolated[idx] = solution[idx] + delta;
-                        max_update = max_update.max(delta.abs());
+                        update_squared = delta.mul_add(delta, update_squared);
                     }
                 }
             }
-            if max_update <= stop {
+            if update_squared <= stop * stop {
                 break;
             }
         }
 
-        solution
+        (solution, dual)
     }
+}
+
+fn tv_forward(
+    image: &Array1<f64>,
+    idx: usize,
+    [i, j, k]: [usize; 3],
+    [nx, ny, nz]: [usize; 3],
+) -> [f64; 3] {
+    let value = image[idx];
+    [
+        if i + 1 < nx {
+            image[idx + ny * nz] - value
+        } else {
+            0.0
+        },
+        if j + 1 < ny {
+            image[idx + nz] - value
+        } else {
+            0.0
+        },
+        if k + 1 < nz {
+            image[idx + 1] - value
+        } else {
+            0.0
+        },
+    ]
+}
+
+fn tv_divergence(
+    dual: &[[f64; 3]],
+    idx: usize,
+    [i, j, k]: [usize; 3],
+    [_, ny, nz]: [usize; 3],
+) -> f64 {
+    let incoming = [
+        if i > 0 { dual[idx - ny * nz][0] } else { 0.0 },
+        if j > 0 { dual[idx - nz][1] } else { 0.0 },
+        if k > 0 { dual[idx - 1][2] } else { 0.0 },
+    ];
+    let [px, py, pz] = dual[idx];
+    (px - incoming[0]) + (py - incoming[1]) + (pz - incoming[2])
+}
+
+fn project_tv_dual(vector: [f64; 3], radius: f64) -> [f64; 3] {
+    let norm = vector[0].hypot(vector[1]).hypot(vector[2]);
+    if norm > radius {
+        let scale = radius / norm;
+        vector.map(|value| value * scale)
+    } else {
+        vector
+    }
+}
+
+fn tv_optimality_norm(
+    image: &Array1<f64>,
+    gradient: &Array1<f64>,
+    dual: &[[f64; 3]],
+    lambda: f64,
+    shape: [usize; 3],
+) -> KwaversResult<f64> {
+    let squared: f64 = if dual.is_empty() {
+        gradient.iter().map(|value| value * value).sum()
+    } else {
+        let [nx, ny, nz] = shape;
+        let mut squared = 0.0;
+        for i in 0..nx {
+            for j in 0..ny {
+                for k in 0..nz {
+                    let idx = (i * ny + j) * nz + k;
+                    let voxel = [i, j, k];
+                    // Kᵀ = −divergence. The other KKT condition is that
+                    // the TV dual is unchanged by a projected ascent step.
+                    let stationarity = gradient[idx] - tv_divergence(dual, idx, voxel, shape);
+                    squared = stationarity.mul_add(stationarity, squared);
+                    let forward = tv_forward(image, idx, voxel, shape);
+                    let current = dual[idx];
+                    let projected = project_tv_dual(
+                        core::array::from_fn(|axis| current[axis] + forward[axis]),
+                        lambda,
+                    );
+                    for (value, projected_value) in current.into_iter().zip(projected) {
+                        let delta = value - projected_value;
+                        squared = delta.mul_add(delta, squared);
+                    }
+                }
+            }
+        }
+        squared
+    };
+    if !squared.is_finite() {
+        return Err(NumericalError::Overflow.into());
+    }
+    Ok(squared.sqrt())
 }
 
 #[cfg(test)]

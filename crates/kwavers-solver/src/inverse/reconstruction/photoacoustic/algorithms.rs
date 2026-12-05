@@ -12,7 +12,7 @@ use super::config::ReconstructionPhotoacousticConfig;
 use super::filters::Filters;
 use super::fourier::FourierReconstructor;
 use super::iterative::{IterativeAlgorithm, IterativeMethods};
-use super::linear_algebra::PhotoacousticLinearSolver;
+use super::linear_algebra::{PhotoacousticLinearSolver, PhotoacousticTvReport};
 use super::reconstruction_ops::Utils;
 use super::time_reversal::PhotoacousticTimeReversal;
 
@@ -281,7 +281,12 @@ impl PhotoacousticReconstructor {
             .reconstruct(sensor_data, sensor_positions, grid_size)
     }
 
-    /// Model-based reconstruction
+    /// Model-based reconstruction returning the latest image estimate.
+    ///
+    /// TV reconstructions may exhaust their iteration budget. Use
+    /// [`Self::model_based_reconstruction_with_report`] to distinguish that
+    /// outcome from convergence.
+    ///
     /// # Errors
     /// - Propagates any [`crate::KwaversError`] returned by called functions.
     ///
@@ -293,6 +298,25 @@ impl PhotoacousticReconstructor {
         sensor_data: ArrayView2<f64>,
         sensor_positions: &[[f64; 3]],
     ) -> KwaversResult<Array3<f64>> {
+        self.model_based_reconstruction_with_report(sensor_data, sensor_positions)
+            .map(|(image, _)| image)
+    }
+
+    /// Model-based reconstruction with a TV convergence report.
+    ///
+    /// The report is `None` for the direct truncated-SVD path. A successful TV
+    /// solve returns its latest finite image, including at the iteration limit.
+    ///
+    /// # Errors
+    /// Returns an error if the input, forward model or solver is invalid.
+    ///
+    /// # Panics
+    /// Panics if the sensor view is not contiguous.
+    pub fn model_based_reconstruction_with_report(
+        &self,
+        sensor_data: ArrayView2<f64>,
+        sensor_positions: &[[f64; 3]],
+    ) -> KwaversResult<(Array3<f64>, Option<PhotoacousticTvReport>)> {
         // Build forward model
         let forward_model = Utils::build_forward_model(
             sensor_positions,
@@ -310,21 +334,25 @@ impl PhotoacousticReconstructor {
         let b = leto::ArrayView1::new(b_layout, b_slice);
 
         // Solve using robust linear algebra with regularization
-        let solution = if self.config.regularization_parameter > 0.0 {
+        let (solution, report) = if self.config.regularization_parameter > 0.0 {
             // Use Total Variation regularization for better edge preservation
-            self.linear_solver.solve_tv_regularized(
+            let (image, report) = self.linear_solver.solve_tv_regularized(
                 &forward_model,
                 b,
                 self.config.regularization_parameter,
                 self.config.grid_size,
-            )?
+            )?;
+            (image, Some(report))
         } else {
             // Use truncated SVD for unregularized case
-            PhotoacousticLinearSolver::solve_truncated_svd(
-                &forward_model,
-                b,
-                0.01, // Truncation threshold
-            )?
+            (
+                PhotoacousticLinearSolver::solve_truncated_svd(
+                    &forward_model,
+                    b,
+                    0.01, // Truncation threshold
+                )?,
+                None,
+            )
         };
 
         // Reshape to 3D
@@ -339,6 +367,6 @@ impl PhotoacousticReconstructor {
             }
         }
 
-        Ok(reconstruction)
+        Ok((reconstruction, report))
     }
 }
