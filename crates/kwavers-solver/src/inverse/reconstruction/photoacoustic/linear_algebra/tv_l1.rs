@@ -2,9 +2,10 @@
 
 use leto::{Array1, Array2, ArrayView1};
 
-use kwavers_core::error::{KwaversError, KwaversResult};
+use athena_core::Termination;
+use kwavers_core::error::{KwaversError, KwaversResult, NumericalError};
 
-use super::PhotoacousticLinearSolver;
+use super::{PhotoacousticLinearSolver, PhotoacousticTvReport};
 
 struct TvProximalStep {
     image: Array1<f64>,
@@ -26,19 +27,19 @@ impl PhotoacousticLinearSolver {
     /// min ½‖Ax − b‖² + λ TV(x)
     ///
     /// Uses ISTA and index-space TV. Without normalization, λ is squared
-    /// data units per image unit. Returns a finite estimate when either the
-    /// outer or the inner iteration budget limits the accuracy.
+    /// data units per image unit. Returns the latest finite estimate with
+    /// an optimality bound and the reason iteration stopped.
     ///
     /// # Errors
     /// Returns `Err` for mismatched shapes, nonfinite values, negative
     /// regularization, or an unrepresentable scale or proximal objective.
-    pub fn solve_tv_regularized(
+    pub(crate) fn solve_tv_regularized(
         &self,
         a: &Array2<f64>,
         b: ArrayView1<f64>,
         lambda: f64,
         shape: [usize; 3],
-    ) -> KwaversResult<Array1<f64>> {
+    ) -> KwaversResult<(Array1<f64>, PhotoacousticTvReport)> {
         let [m, n] = a.shape();
 
         if b.shape()[0] != m {
@@ -66,8 +67,13 @@ impl PhotoacousticLinearSolver {
             ));
         }
         let mut x = Array1::<f64>::zeros(n);
+        let mut report = PhotoacousticTvReport {
+            termination: Termination::InitialResidual,
+            iterations: 0,
+            gradient_mapping_norm_bound: 0.0,
+        };
         if n == 0 {
-            return Ok(x);
+            return Ok((x, report));
         }
         // AᵀA (n×n) and Aᵀb (n) via native leto linear algebra.
         let at = a.transpose([1, 0]).expect("invariant: TV transpose valid");
@@ -89,13 +95,27 @@ impl PhotoacousticLinearSolver {
         }
         if lipschitz == 0.0 {
             return if a.iter().all(|&value| value == 0.0) {
-                Ok(x)
+                Ok((x, report))
             } else {
                 Err(KwaversError::InvalidInput(
                     "TV curvature underflowed".to_owned(),
                 ))
             };
         }
+        // At zero, nonexpansiveness of the prox and prox(0) = 0 give
+        // ‖L(0 − T(0))‖ ≤ ‖Aᵀb‖.
+        report.gradient_mapping_norm_bound = atb.iter().copied().fold(0.0_f64, f64::hypot);
+        if !report.gradient_mapping_norm_bound.is_finite() {
+            return Err(NumericalError::Overflow.into());
+        }
+        if report.gradient_mapping_norm_bound <= self.tolerance {
+            return Ok((x, report));
+        }
+        report.termination = Termination::MaxIterations;
+        if self.max_iterations == 0 {
+            return Ok((x, report));
+        }
+
         let weight = lambda / lipschitz;
         if !weight.is_finite() || (lambda > 0.0 && weight == 0.0) {
             return Err(KwaversError::InvalidInput(
@@ -104,11 +124,10 @@ impl PhotoacousticLinearSolver {
         }
         let mut gradient = Array1::<f64>::zeros(n);
         let mut x_grad = Array1::<f64>::zeros(n);
-        let mut residual = Array1::<f64>::zeros(if lambda == 0.0 { m } else { 0 });
         let mut dual = Vec::new();
         let mut weighted_variation = 0.0;
 
-        for _ in 0..self.max_iterations {
+        for iteration in 1..=self.max_iterations {
             leto_ops::matvec(&ata.view(), &x.view(), &mut gradient.view_mut())
                 .expect("invariant: TV AᵀA·x conforms");
             for j in 0..n {
@@ -117,22 +136,9 @@ impl PhotoacousticLinearSolver {
             if x_grad.iter().any(|value| !value.is_finite()) {
                 return Err(KwaversError::InvalidInput("nonfinite TV step".into()));
             }
-            if lambda == 0.0 {
-                x.clone_from(&x_grad);
-                leto_ops::matvec(&a.view(), &x.view(), &mut residual.view_mut())
-                    .expect("invariant: TV A·x conforms");
-                for i in 0..m {
-                    residual[i] -= b[i];
-                }
-                if leto_ops::dot(&residual.view(), &residual.view())
-                    .expect("invariant: TV residual norm conforms")
-                    .sqrt()
-                    < self.tolerance
-                {
-                    break;
-                }
-            } else {
-                let step = Self::tv_proximal(&x_grad, weight, shape, &mut dual)?;
+
+            let step = Self::tv_proximal(&x_grad, weight, shape, &mut dual)?;
+            let stalled = if weight > 0.0 {
                 let previous_objective = weighted_variation
                     + x.iter()
                         .zip(x_grad.iter())
@@ -143,40 +149,56 @@ impl PhotoacousticLinearSolver {
                         .sum::<f64>();
                 // Even an inexact step must reduce the quadratic upper model.
                 if step.objective > previous_objective {
+                    report.termination = Termination::Stagnated;
                     break;
                 }
-
-                let mapping_norm = step
-                    .image
-                    .iter()
-                    .zip(x.iter())
-                    .map(|(next, previous)| lipschitz * (next - previous))
-                    .fold(0.0_f64, f64::hypot);
-                let gradient_rounding = (0..n)
-                    .map(|j| lipschitz.mul_add(x_grad[j] - x[j], gradient[j] - atb[j]))
-                    .fold(0.0_f64, f64::hypot);
-                // The exact proximal-gradient update T is nonexpansive. At the
-                // returned image u, ‖u − T(u)‖ ≤ ‖x − u‖ + ‖u − T(x)‖.
-                // The latter includes rounding in the gradient step.
-                let mapping_bound =
-                    lipschitz.mul_add(step.error_bound, mapping_norm + gradient_rounding);
-                // A capped proximal step smaller than its uncertainty cannot
-                // resolve further progress. Preserve its estimate without
-                // treating it as stationarity.
-                let accuracy_limited =
-                    !step.is_gap_certified() && mapping_norm <= lipschitz * step.error_bound;
-                x = step.image;
-                weighted_variation = step.weighted_variation;
-                if mapping_bound <= self.tolerance
-                    || step.objective == previous_objective
-                    || accuracy_limited
-                {
-                    break;
+                step.objective == previous_objective
+            } else {
+                false
+            };
+            let mapping_norm = step
+                .image
+                .iter()
+                .zip(x.iter())
+                .map(|(&next, &previous)| {
+                    let difference = next - previous;
+                    if difference.is_finite() {
+                        lipschitz * difference
+                    } else {
+                        lipschitz * next - lipschitz * previous
+                    }
+                })
+                .fold(0.0_f64, f64::hypot);
+            let gradient_rounding = (0..n)
+                .map(|j| lipschitz.mul_add(x_grad[j] - x[j], gradient[j] - atb[j]))
+                .fold(0.0_f64, f64::hypot);
+            // The exact proximal-gradient update T is nonexpansive. At the
+            // returned image u, ‖u − T(u)‖ ≤ ‖x − u‖ + ‖u − T(x)‖.
+            // The latter includes rounding in the gradient step.
+            let mapping_bound =
+                lipschitz.mul_add(step.error_bound, mapping_norm + gradient_rounding);
+            if !mapping_bound.is_finite() {
+                return Err(NumericalError::Overflow.into());
+            }
+            let accuracy_limited =
+                !step.is_gap_certified() && mapping_norm <= lipschitz * step.error_bound;
+            x = step.image;
+            weighted_variation = step.weighted_variation;
+            report.iterations = iteration;
+            report.gradient_mapping_norm_bound = mapping_bound;
+            if mapping_bound <= self.tolerance {
+                report.termination = Termination::Converged;
+                break;
+            }
+            if stalled || accuracy_limited || mapping_norm == 0.0 {
+                if iteration < self.max_iterations {
+                    report.termination = Termination::Stagnated;
                 }
+                break;
             }
         }
 
-        Ok(x)
+        Ok((x, report))
     }
 
     /// Accelerated projected gradient on the dual ROF objective.
@@ -186,7 +208,7 @@ impl PhotoacousticLinearSolver {
         shape: [usize; 3],
         dual: &mut Vec<[f64; 3]>,
     ) -> KwaversResult<TvProximalStep> {
-        if x.len() <= 1 || x.iter().all(|&value| value == x[0]) {
+        if weight == 0.0 || x.len() <= 1 || x.iter().all(|&value| value == x[0]) {
             dual.clear();
             return Ok(TvProximalStep {
                 image: x.clone(),
