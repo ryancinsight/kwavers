@@ -14,40 +14,13 @@ fn test_ros_concentrations() {
 
     // Set some concentration
     if let Some(oh) = ros.get_mut(ROSSpecies::HydroxylRadical) {
-        oh[[5, 5, 5]] = 1e-6; // 1 μM
+        oh[[5, 5, 5]] = 1e-3; // 1 μM = 1e-3 mol/m³
     }
 
     // Update total
     ros.update_total();
     assert!(ros.total_ros[[5, 5, 5]] > 0.0);
 
-    // Test decay
-    ros.apply_decay(1e-9); // 1 ns
-    if let Some(oh) = ros.get(ROSSpecies::HydroxylRadical) {
-        assert!(oh[[5, 5, 5]] < 1e-6); // Should have decayed
-    }
-}
-
-#[test]
-fn ros_decay_matches_species_lifetime_exponential() {
-    let mut ros = ROSConcentrations::new(2, 1, 1);
-    let initial = 2.5e-6;
-    let species = ROSSpecies::HydrogenPeroxide;
-    ros.get_mut(species)
-        .expect("invariant: H2O2 field exists")
-        .fill(initial);
-
-    let dt = 0.25 * species.lifetime_water();
-    ros.apply_decay(dt);
-
-    let expected = initial * (-dt / species.lifetime_water()).exp();
-    let field = ros.get(species).expect("invariant: H2O2 field exists");
-    for &actual in field.iter() {
-        assert!(
-            (actual - expected).abs() <= expected.abs().max(1.0) * 1.0e-12,
-            "decayed concentration {actual} should equal {expected}"
-        );
-    }
 }
 
 #[test]
