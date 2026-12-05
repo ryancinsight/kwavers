@@ -114,13 +114,13 @@ impl GpuThermalAcousticConfig {
                 "Time step must be positive".to_string(),
             ));
         }
-        if self.c_p <= 0.0 {
+        if !self.c_p.is_finite() || self.c_p <= 0.0 {
             return Err(KwaversError::InvalidInput(
                 "Tissue specific heat c_p must be positive (it divides every heating term)"
                     .to_string(),
             ));
         }
-        if self.c_b < 0.0 {
+        if !self.c_b.is_finite() || self.c_b < 0.0 {
             return Err(KwaversError::InvalidInput(
                 "Blood specific heat c_b must be non-negative".to_string(),
             ));

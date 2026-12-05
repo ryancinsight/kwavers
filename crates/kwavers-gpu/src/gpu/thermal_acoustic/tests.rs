@@ -191,3 +191,60 @@ fn perfusion_rate_matches_pennes_coefficient() {
         "1 K perfusion drive: expected {rate} K/s, got {d_t}"
     );
 }
+
+#[test]
+fn thermal_uniform_field_order_matches_host_offsets() {
+    let shader = super::shader::thermal_acoustic_wgsl();
+    let config = shader.split("struct Config {").nth(1).unwrap();
+    let fields: Vec<_> = config
+        .split('}')
+        .next()
+        .unwrap()
+        .lines()
+        .filter_map(|line| line.trim().split_once(':').map(|(name, _)| name))
+        .collect();
+    let host = [
+        ("nx", core::mem::offset_of!(GpuThermalAcousticConfig, nx)),
+        ("ny", core::mem::offset_of!(GpuThermalAcousticConfig, ny)),
+        ("nz", core::mem::offset_of!(GpuThermalAcousticConfig, nz)),
+        ("dx", core::mem::offset_of!(GpuThermalAcousticConfig, dx)),
+        ("dy", core::mem::offset_of!(GpuThermalAcousticConfig, dy)),
+        ("dz", core::mem::offset_of!(GpuThermalAcousticConfig, dz)),
+        ("dt", core::mem::offset_of!(GpuThermalAcousticConfig, dt)),
+        ("c_ref", core::mem::offset_of!(GpuThermalAcousticConfig, c_ref)),
+        ("dc_dT", core::mem::offset_of!(GpuThermalAcousticConfig, dc_dT)),
+        ("rho_ref", core::mem::offset_of!(GpuThermalAcousticConfig, rho_ref)),
+        ("drho_dT", core::mem::offset_of!(GpuThermalAcousticConfig, drho_dT)),
+        ("T_ref", core::mem::offset_of!(GpuThermalAcousticConfig, T_ref)),
+        ("alpha_thermal", core::mem::offset_of!(GpuThermalAcousticConfig, alpha_thermal)),
+        ("alpha_ac", core::mem::offset_of!(GpuThermalAcousticConfig, alpha_ac)),
+        ("T_arterial", core::mem::offset_of!(GpuThermalAcousticConfig, T_arterial)),
+        ("w_b", core::mem::offset_of!(GpuThermalAcousticConfig, w_b)),
+        ("Q_met", core::mem::offset_of!(GpuThermalAcousticConfig, Q_met)),
+        ("c_p", core::mem::offset_of!(GpuThermalAcousticConfig, c_p)),
+        ("c_b", core::mem::offset_of!(GpuThermalAcousticConfig, c_b)),
+    ];
+    assert_eq!(fields.len(), host.len());
+    for (index, (name, offset)) in host.into_iter().enumerate() {
+        assert_eq!(fields[index], name);
+        assert_eq!(offset, index * 4);
+    }
+}
+
+#[test]
+fn rejects_nonfinite_specific_heats() {
+    for invalid in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        assert!(GpuThermalAcousticConfig {
+            c_p: invalid,
+            ..Default::default()
+        }
+        .validate()
+        .is_err());
+        assert!(GpuThermalAcousticConfig {
+            c_b: invalid,
+            ..Default::default()
+        }
+        .validate()
+        .is_err());
+    }
+}
