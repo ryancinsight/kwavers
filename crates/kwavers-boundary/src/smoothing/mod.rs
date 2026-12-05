@@ -13,10 +13,10 @@
 //!
 //! # Solution Approaches
 //!
-//! ## 1. Immersed Interface Method (IIM)
-//! - Modify finite-difference stencils near boundaries
-//! - Jump conditions incorporated into discretization
-//! - Maintains second-order accuracy
+//! ## 1. Local phase-fraction averaging
+//! - Estimate each material value from pure face-adjacent cells
+//! - Blend the two values by volume fraction
+//! - Property-map operation only; does not modify PDE stencils
 //!
 //! ## 2. Ghost Cell Method
 //! - Extrapolate values into ghost cells beyond boundary
@@ -30,16 +30,15 @@
 //!
 //! # Literature References
 //!
-//! - LeVeque, R.J. & Li, Z. (1994). "The immersed interface method for elliptic equations with discontinuous coefficients and singular sources". *SIAM J. Numer. Anal.*, 31(4), 1019-1044.
 //! - Mittal, R. & Iaccarino, G. (2005). "Immersed boundary methods". *Annual Review of Fluid Mechanics*, 37, 239-261.
 //! - Treeby, B.E. et al. (2012). "Modeling nonlinear ultrasound propagation in heterogeneous media with power law absorption using a k-space pseudospectral method". *J. Acoust. Soc. Am.*, 131(6), 4324-4336.
 
 pub mod ghost_cell;
-pub mod immersed_interface;
+pub mod phase_fraction;
 pub mod subgrid;
 
 pub use ghost_cell::{GhostCellConfig, GhostCellMethod};
-pub use immersed_interface::{IIMConfig, ImmersedInterfaceMethod, JumpConditionType};
+pub use phase_fraction::PhaseFractionAveraging;
 pub use subgrid::{SubgridAveraging, SubgridConfig};
 
 use kwavers_core::error::KwaversResult;
@@ -54,8 +53,8 @@ pub enum SmoothingMethod {
     Subgrid,
     /// Ghost cell extrapolation
     GhostCell,
-    /// Immersed interface method (most accurate)
-    ImmersedInterface,
+    /// Local two-material phase-fraction averaging.
+    PhaseFraction,
 }
 
 /// Boundary smoothing configuration
@@ -69,9 +68,6 @@ pub struct BoundarySmoothingConfig {
 
     /// Ghost cell parameters
     pub ghost_cell: Option<GhostCellConfig>,
-
-    /// Immersed interface parameters
-    pub iim: Option<IIMConfig>,
 }
 
 impl Default for BoundarySmoothingConfig {
@@ -80,7 +76,6 @@ impl Default for BoundarySmoothingConfig {
             method: SmoothingMethod::Subgrid,
             subgrid: Some(SubgridConfig::default()),
             ghost_cell: None,
-            iim: None,
         }
     }
 }
@@ -133,11 +128,7 @@ impl BoundarySmoothing {
                 let smoother = GhostCellMethod::new(config);
                 smoother.apply(property, geometry)
             }
-            SmoothingMethod::ImmersedInterface => {
-                let config = self.config.iim.clone().unwrap_or_default();
-                let smoother = ImmersedInterfaceMethod::new(config);
-                smoother.apply(property, geometry)
-            }
+            SmoothingMethod::PhaseFraction => PhaseFractionAveraging::apply(property, geometry),
         }
     }
 }
