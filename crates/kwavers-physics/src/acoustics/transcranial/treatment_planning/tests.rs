@@ -5,7 +5,7 @@ use leto::Array3;
 #[test]
 fn test_treatment_planner_creation() {
     let grid = Grid::new(64, 64, 64, 0.001, 0.001, 0.001).unwrap();
-    let ct_data = Array3::from_elem((64, 64, 64), 0.0); // Air
+    let ct_data = Array3::from_elem((64, 64, 64), 0.0); // Water-equivalent CT
 
     let _planner = TreatmentPlanner::new(&grid, &ct_data).unwrap();
 }
@@ -142,4 +142,32 @@ fn test_skull_properties_analysis() {
     assert_eq!(props.sound_speed.shape(), [16, 16, 16]);
     assert_eq!(props.density.shape(), [16, 16, 16]);
     assert_eq!(props.attenuation.shape(), [16, 16, 16]);
+}
+
+#[test]
+fn planner_and_phase_screen_share_custom_scanner_calibration() {
+    use aequitas::systems::si::quantities::Velocity;
+    use kwavers_core::constants::hu_mapping::HuAcousticModel;
+
+    let (grid, spec, target) = aberration_fixture();
+    let ct = Array3::from_elem((40, 40, 40), 1500.0);
+    let default_model = HuAcousticModel::default();
+    let mut points = *default_model.points();
+    points[3].properties.sound_speed = Velocity::from_base(3100.0);
+    let scanner = HuAcousticModel::new(points).expect("valid scanner calibration");
+    let planner = TreatmentPlanner::with_calibration(&grid, &ct, scanner).expect("valid CT");
+    let maps = planner.analyze_skull_properties().expect("material maps");
+    assert!((maps.sound_speed[[0, 0, 0]] - 3100.0).abs() < 1e-12);
+    let baseline = TreatmentPlanner::new(&grid, &ct)
+        .expect("valid CT")
+        .optimize_transducer_setup(std::slice::from_ref(&target), &spec)
+        .expect("default phases");
+    let calibrated = planner
+        .optimize_transducer_setup(&[target], &spec)
+        .expect("scanner phases");
+    let expected_delta = -2.0 * core::f64::consts::PI * spec.frequency
+        * (spec.focal_distance * 1e-3) * (1.0 / 3100.0 - 1.0 / 2900.0);
+    for (before, after) in baseline.element_phases.iter().zip(&calibrated.element_phases) {
+        assert!((after - before - expected_delta).abs() < 1e-8);
+    }
 }
