@@ -14,6 +14,7 @@ use kwavers_source::{GridSource, SourceMode};
 #[cfg(feature = "gpu")]
 mod fft_capacity;
 mod frequency_domain;
+mod ct_interface;
 
 const HYBRID_REFUSAL: &str = "Feature not available: SolverType::Hybrid is not supported by \
      SimulationRunner: HybridSolver builds its inner solvers with an empty grid source and \
