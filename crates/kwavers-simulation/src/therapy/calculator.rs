@@ -81,6 +81,14 @@ impl TherapyCalculator {
     }
 
     /// Calculate therapy effects
+    ///
+    /// The thermal solver owns the temperature state: on return, the solved
+    /// field is written back into `temperature`, so the thermal dose, peak
+    /// temperature, and the caller's field all describe the temperature the
+    /// solver actually computed over the full `dt`. The solver is sub-stepped
+    /// at its own (stability-validated) internal time step until the caller's
+    /// `dt` is covered, so one call advances the thermal state by `dt`, not
+    /// by a single solver step.
     /// # Errors
     /// - Propagates errors returned by called functions.
     ///
@@ -97,9 +105,11 @@ impl TherapyCalculator {
             // Calculate heat source from acoustic absorption
             let heat_source = self.calculate_heat_source(pressure, medium, grid)?;
 
-            // Update temperature
+            // Update temperature, then write the solved field back to the
+            // caller before dose/peak metrics are evaluated on it.
             if let Some(ref mut thermal_calc) = self.thermal {
-                thermal_calc.step(&heat_source);
+                Self::advance_thermal(thermal_calc, &heat_source, dt)?;
+                temperature.assign(thermal_calc.get_temperature());
             }
 
             // Update thermal dose
@@ -115,7 +125,54 @@ impl TherapyCalculator {
         Ok(())
     }
 
+    /// Advance the thermal solver by the caller's `dt`, sub-stepping at the
+    /// solver's internal time step (the final sub-step is shortened to land
+    /// exactly on `dt`, and the internal step is restored afterwards).
+    /// # Errors
+    /// - Returns [`Err`] if `dt` is negative or non-finite, or if a shortened
+    ///   sub-step fails the solver's stability validation.
+    ///
+    fn advance_thermal(
+        thermal_calc: &mut PennesSolver,
+        heat_source: &Array3<f64>,
+        dt: f64,
+    ) -> KwaversResult<()> {
+        if dt == 0.0 {
+            return Ok(());
+        }
+        if !dt.is_finite() || dt < 0.0 {
+            return Err(kwavers_core::error::KwaversError::InvalidInput(format!(
+                "TherapyCalculator::calculate requires a finite, non-negative dt, got {dt}"
+            )));
+        }
+
+        let internal_dt = thermal_calc.dt();
+        let mut remaining = dt;
+        while remaining > 0.0 {
+            let step_dt = remaining.min(internal_dt);
+            if step_dt != thermal_calc.dt() {
+                thermal_calc
+                    .set_dt(step_dt)
+                    .map_err(kwavers_core::error::KwaversError::InvalidInput)?;
+            }
+            thermal_calc.step(heat_source);
+            remaining -= step_dt;
+        }
+        if thermal_calc.dt() != internal_dt {
+            thermal_calc
+                .set_dt(internal_dt)
+                .map_err(kwavers_core::error::KwaversError::InvalidInput)?;
+        }
+        Ok(())
+    }
+
     /// Calculate heat source from acoustic absorption
+    ///
+    /// `pressure` is the **peak acoustic pressure amplitude** (Pa), not an
+    /// instantaneous pressure sample: the intensity is formed as
+    /// `I = p²/(2ρc)`, the cycle-averaged intensity of a sinusoid whose peak
+    /// amplitude is `p`. Passing an instantaneous pressure field would bias
+    /// the heat source by the waveform's crest statistics.
     /// # Errors
     /// - Returns [`Err`] if an internal constraint is violated.
     ///
@@ -233,5 +290,60 @@ mod tests {
                 "Q mismatch: got {got}, want {want}"
             );
         }
+    }
+
+    #[test]
+    fn calculate_writes_back_solved_temperature_and_advances_full_dt() {
+        let grid = Grid::new(4, 4, 4, 1.0e-3, 1.0e-3, 1.0e-3).unwrap();
+        let density = 1_000.0;
+        let sound_speed = 1_500.0;
+        let absorption = 3.0;
+        let mut medium = HomogeneousMedium::new(density, sound_speed, 0.0, 0.0, &grid);
+        medium
+            .set_acoustic_properties(absorption, 0.0, 5.0)
+            .unwrap();
+        let medium: Arc<dyn Medium> = Arc::new(medium);
+        let parameters = DomainTherapyParameters::new(1.0e6, 1.0e6, 1.0);
+        let mut calculator = TherapyCalculator::new(DomainTherapyModality::HIFU, parameters, &grid);
+
+        // Uniform peak-amplitude pressure → uniform heat source
+        // Q = α·p²/(ρc), α the typed Np/m value (see the heat-source test).
+        use kwavers_core::constants::acoustic_parameters::DB_TO_NP;
+        let alpha_np_m = absorption * DB_TO_NP * 100.0;
+        // Peak pressure chosen so Q = α·p²/(ρc) ≈ 1e8 W/m³.
+        let peak_pressure = 2_084_000.0;
+        let pressure = Array3::from_elem((4, 4, 4), peak_pressure);
+        let heat_source_q = alpha_np_m * peak_pressure * peak_pressure / (density * sound_speed);
+
+        let mut temperature = Array3::from_elem((4, 4, 4), BODY_TEMPERATURE_C);
+        let dt = 0.1;
+        for _ in 0..10 {
+            calculator
+                .calculate(&pressure, &mut temperature, dt, &medium, &grid)
+                .unwrap();
+        }
+
+        // Over the full 10 × 0.1 s the caller-visible field must rise by
+        // ≈ Q/(ρ·c_p) × 1 s (≈ 26.5 K for Q ≈ 1e8 W/m³). Perfusion,
+        // metabolic heat, and diffusion of a uniform field perturb this by
+        // < 0.1%. Before the fix the field never changed (the solved
+        // temperature was never written back) and each call advanced the
+        // solver by only its 1 ms internal step.
+        let expected_rise = heat_source_q / (DENSITY_TISSUE * SPECIFIC_HEAT_TISSUE) * (10.0 * dt);
+        let centre_rise = temperature[[2, 2, 2]] - BODY_TEMPERATURE_C;
+        assert!(
+            centre_rise > 0.9 * expected_rise && centre_rise < 1.1 * expected_rise,
+            "caller field rise {centre_rise} K, expected ≈ {expected_rise} K"
+        );
+        assert!(
+            calculator.metrics.peak_temperature > BODY_TEMPERATURE_C + 0.9 * expected_rise,
+            "peak temperature {} °C does not reflect the solved field",
+            calculator.metrics.peak_temperature
+        );
+        assert!(
+            calculator.metrics.thermal_dose > 100.0,
+            "thermal dose {} CEM43 does not reflect the solved field",
+            calculator.metrics.thermal_dose
+        );
     }
 }
