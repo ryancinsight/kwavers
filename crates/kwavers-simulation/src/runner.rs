@@ -34,8 +34,7 @@ impl SimulationRunner {
     ) -> KwaversResult<SimulationRunResult> {
         let grid = plan.grid();
         if request.grid.dimensions() != grid.dimensions()
-            || [request.grid.dx, request.grid.dy, request.grid.dz]
-                != [grid.dx, grid.dy, grid.dz]
+            || [request.grid.dx, request.grid.dy, request.grid.dz] != [grid.dx, grid.dy, grid.dz]
         {
             return Err(KwaversError::InvalidInput(
                 "CT acoustic request grid must match the prepared plan".into(),
