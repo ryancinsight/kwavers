@@ -77,21 +77,19 @@ fn test_cpml_config_dimension_methods_preserve_axis_values() {
 }
 
 #[test]
-fn test_theoretical_reflection_for_dimension_uses_axis_thickness() {
-    let cfg = CPMLConfig::default().with_pml_size(2, 3, 5).with_alpha(2.0);
-    let cos_theta = 0.5;
-    let dx = 1.0e-3;
-    let sound_speed = SOUND_SPEED_WATER_SIM;
-    let m = cfg.polynomial_order;
-    let sigma_max =
-        cfg.sigma_factor * (m + 1.0) * sound_speed / (150.0 * std::f64::consts::PI * dx);
+fn test_theoretical_reflection_for_dimension_uses_axis_thickness_and_damping() {
+    let config = CPMLConfig::default()
+        .with_pml_size(2, 3, 5)
+        .with_alpha_xyz(3.0, 4.0, 2.0);
 
-    for (dim, thickness) in [(0, 2.0), (1, 3.0), (2, 5.0)] {
-        let expected =
-            cfg.target_reflection * (-(m + 1.0) * sigma_max * thickness * cos_theta).exp();
-        let actual = cfg
-            .theoretical_reflection_for_dimension(dim, cos_theta, dx, sound_speed)
+    for (dim, exponent) in [(0, -1.2_f64), (1, -2.4), (2, -2.0)] {
+        let actual = config
+            .theoretical_reflection_for_dimension(dim, 0.5, 1e-3, SOUND_SPEED_WATER_SIM)
             .unwrap();
-        assert_eq!(actual.to_bits(), expected.to_bits());
+        let expected = exponent.exp();
+        assert!(
+            (actual - expected).abs() / expected < 1e-12,
+            "axis {dim}: expected {expected:e}, got {actual:e}"
+        );
     }
 }
