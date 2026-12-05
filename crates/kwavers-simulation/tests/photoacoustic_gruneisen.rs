@@ -201,7 +201,10 @@ fn owning_typed_spectral_output_matches_legacy_and_moves_fluence_buffer() {
     let typed_fluence = EnergyPerArea::from_base(Array3::from_elem([8, 8, 4], 4.0));
     let original = std::ptr::from_ref(&typed_fluence.as_base()[[0, 0, 0]]);
     let result = simulator.compute_initial_pressure_typed(typed_fluence).unwrap();
-    assert_eq!(original, std::ptr::from_ref(&result.fluence.as_base()[[0, 0, 0]]));
+    assert_eq!(
+        original,
+        std::ptr::from_ref(&result.fluence.as_base()[[0, 0, 0]])
+    );
     assert!((result.max_pressure.into_base() - 0.66).abs() <= 1e-12);
 
     let typed = simulator.simulate_multi_wavelength_typed().unwrap();
@@ -211,10 +214,57 @@ fn owning_typed_spectral_output_matches_legacy_and_moves_fluence_buffer() {
     for (typed_result, (fluence, legacy_result)) in typed.iter().zip(&legacy) {
         assert_eq!(typed_result.fluence.as_base(), fluence);
         assert_eq!(typed_result.pressure.as_base(), &legacy_result.pressure);
-        assert_eq!(typed_result.max_pressure.into_base(), legacy_result.max_pressure);
+        assert_eq!(
+            typed_result.max_pressure.into_base(),
+            legacy_result.max_pressure
+        );
     }
     let expected = simulator
         .compute_fluence_at_typed_wavelength(Length::from_unit::<Nanometer>(900.0))
         .unwrap();
     assert_eq!(typed[1].fluence, expected);
+}
+
+#[test]
+fn typed_propagation_matches_legacy_pressure_snapshots() {
+    use aequitas::systems::si::quantities::{Dimensionless, Pressure, Velocity};
+    use kwavers_simulation::modalities::photoacoustic::InitialPressure;
+
+    let grid = grid();
+    let mut pressure = Array3::zeros([8, 8, 4]);
+    pressure[[4, 4, 2]] = 15_000.0;
+    let initial = InitialPressure {
+        pressure,
+        max_pressure: 15_000.0,
+        fluence: Array3::zeros([8, 8, 4]),
+    };
+    let legacy = acoustics::propagate_acoustic_wave(&grid, &initial, 1500.0, 0.3, 10, 2)
+        .unwrap();
+    let typed = acoustics::propagate_acoustic_wave_typed(
+        &grid,
+        initial.pressure_quantity(),
+        Velocity::from_base(1500.0),
+        Dimensionless::from_base(0.3),
+        10,
+        2,
+    )
+    .unwrap();
+    assert_eq!(typed, legacy);
+    assert_eq!(typed.0.len(), 6);
+    assert_eq!(typed.0[0][[4, 4, 2]], 15_000.0);
+
+    let wrong_shape = Array3::zeros([4, 4, 4]);
+    let err = acoustics::propagate_acoustic_wave_typed(
+        &grid,
+        Pressure::from_base(&wrong_shape),
+        Velocity::from_base(1500.0),
+        Dimensionless::from_base(0.3),
+        10,
+        2,
+    )
+    .unwrap_err();
+    assert!(matches!(
+        err,
+        KwaversError::InvalidInput(message) if message.contains("shape")
+    ));
 }
