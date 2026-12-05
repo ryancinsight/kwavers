@@ -10,11 +10,13 @@ use asclepius::{
     EquivalentExposure,
 };
 use kwavers_core::constants::medical::{
-    IEC_TIB_DIVISOR, IEC_TIC_COEFFICIENT_MW_PER_CM, IEC_TIS_DIVISOR,
+    IEC_TIB_POWER_DIVISOR_MW, IEC_TIB_POWER_INTENSITY_DIVISOR_MW_PER_CM,
+    IEC_TIC_COEFFICIENT_MW_PER_CM, IEC_TIS_DIVISOR, LEGACY_BONE_INDEX_DIVISOR_MW_MHZ,
 };
 use kwavers_core::constants::numerical::SECONDS_PER_MINUTE;
 use kwavers_core::constants::thermodynamic::KELVIN_OFFSET_C;
 use kwavers_core::error::{KwaversError, KwaversResult};
+use kwavers_core::validation::{validate_nonnegative_finite, validate_positive_finite};
 use rand::{Rng, SeedableRng};
 use rand_chacha::ChaCha8Rng;
 
@@ -114,62 +116,183 @@ pub fn mechanical_index_cavitation_risk(
         .collect()
 }
 
-/// Thermal Index for soft tissue (TIS).
+/// At-surface soft-tissue thermal index for one transmit pattern.
 ///
-/// Simplified IEC 62359 formula:
-/// ```text
-/// TIS = W_stp [mW] / (210 · f_MHz)
-/// ```
+/// Also equals below-surface TIS in scanning mode (IEC 62359:2010+A1:2017
+/// Eqs. (12), (22), and (23)). Multiply the bounded-square output power
+/// from the 1 cm × 1 cm region at the transducer surface by the acoustic
+/// working frequency, then divide by 210 mW·MHz.
 ///
-/// # Arguments
-/// * `wstp_mw` – spatial-temporal peak power at the focus in `mW`
-/// * `f_mhz` – centre frequency in `MHz`
-///
-/// # Reference
-/// IEC 62359 (2017) §8.3.2.
+/// `wstp_mw` is the bounded-square output power in mW, retained under its
+/// original argument name. `f_mhz` is the acoustic working frequency in MHz.
+/// Invalid inputs return zero for compatibility.
 #[inline]
 pub fn thermal_index_soft_tissue(wstp_mw: f64, f_mhz: f64) -> f64 {
     if !(wstp_mw.is_finite() && f_mhz.is_finite() && wstp_mw >= 0.0 && f_mhz > 0.0) {
         return 0.0;
     }
-    wstp_mw / (IEC_TIS_DIVISOR * f_mhz)
+    wstp_mw * f_mhz / IEC_TIS_DIVISOR
 }
 
-/// Thermal Index for bone (TIB).
-///
-/// Simplified formula:
-/// ```text
-/// TIB = W [mW] · f_MHz / 40.0
-/// ```
-///
-/// # Reference
-/// IEC 62359 (2017) §8.4.
+/// Historical scalar bone ratio, retained for callers migrating to a
+/// mode-specific thermal index.
+#[deprecated(
+    note = "Use thermal_index_bone_scanning or thermal_index_bone_non_scanning with mode-specific inputs."
+)]
 #[inline]
 pub fn thermal_index_bone(w_mw: f64, f_mhz: f64) -> f64 {
     if !(w_mw.is_finite() && f_mhz.is_finite() && w_mw >= 0.0 && f_mhz >= 0.0) {
         return 0.0;
     }
-    w_mw * f_mhz / IEC_TIB_DIVISOR
+    w_mw * f_mhz / LEGACY_BONE_INDEX_DIVISOR_MW_MHZ
+}
+
+/// Below-surface bone thermal index for one scanning transmit pattern.
+///
+/// IEC 62359:2010+A1:2017 Eq. (25) uses the at-surface TIS formula. Supply
+/// bounded-square output power at the transducer surface in mW and acoustic
+/// working frequency in MHz.
+///
+/// # Errors
+/// Returns an error when the input or computed index is outside the finite
+/// physical domain.
+pub fn thermal_index_bone_scanning(bounded_square_power_mw: f64, f_mhz: f64) -> KwaversResult<f64> {
+    validate_nonnegative_finite(
+        "bounded_square_power_mw",
+        bounded_square_power_mw,
+        "bounded-square output power must be finite and nonnegative",
+    )?;
+    validate_positive_finite(
+        "f_mhz",
+        f_mhz,
+        "acoustic working frequency must be finite and positive",
+    )?;
+    let index = thermal_index_soft_tissue(bounded_square_power_mw, f_mhz);
+    validate_nonnegative_finite("index", index, "thermal index must be finite")?;
+    Ok(index)
+}
+
+/// Derated beam data at one depth for a non-scanning transmit pattern.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BoneThermalDepthSample {
+    /// Beam-axis depth from the transducer surface in cm.
+    pub depth_cm: f64,
+    /// Output power in mW, derated by 0.3 dB/(cm·MHz).
+    pub derated_power_mw: f64,
+    /// Spatial-peak temporal-average intensity in mW/cm², derated by
+    /// 0.3 dB/(cm·MHz).
+    pub derated_ispta_mw_cm2: f64,
+}
+
+/// Below-surface TIB and the beam-axis depth used to calculate it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BoneThermalIndexAtDepth {
+    /// Dimensionless below-surface bone thermal index.
+    pub index: f64,
+    /// Selected sample depth in cm.
+    pub depth_cm: f64,
+}
+
+/// Below-surface bone thermal index for one non-scanning transmit pattern.
+///
+/// IEC 62359:2010+A1:2017 Eqs. (18)–(21) select the sample maximizing the
+/// product of derated output power and derated spatial-peak temporal-average
+/// intensity at or beyond `1.5 * equivalent_aperture_diameter_cm`. At that
+/// depth, the index is the smaller of the square-root and power-only branches.
+/// Ties in the depth search use the shallower sample.
+///
+/// # Errors
+/// Returns an error for invalid inputs or if no sample reaches the break-point.
+pub fn thermal_index_bone_non_scanning(
+    samples: &[BoneThermalDepthSample],
+    equivalent_aperture_diameter_cm: f64,
+) -> KwaversResult<BoneThermalIndexAtDepth> {
+    validate_positive_finite(
+        "equivalent_aperture_diameter_cm",
+        equivalent_aperture_diameter_cm,
+        "equivalent aperture diameter must be finite and positive",
+    )?;
+    let break_point_cm = 1.5 * equivalent_aperture_diameter_cm;
+    let mut best: Option<(BoneThermalDepthSample, f64)> = None;
+    for &sample in samples {
+        for (parameter, value) in [
+            ("depth_cm", sample.depth_cm),
+            ("derated_power_mw", sample.derated_power_mw),
+            ("derated_ispta_mw_cm2", sample.derated_ispta_mw_cm2),
+        ] {
+            validate_nonnegative_finite(parameter, value, "sample must be finite and nonnegative")?;
+        }
+        if sample.depth_cm < break_point_cm {
+            continue;
+        }
+
+        // Compare square roots of the products to avoid overflow in P * I.
+        let strength = sample.derated_power_mw.sqrt() * sample.derated_ispta_mw_cm2.sqrt();
+        if best.is_none_or(|(previous, previous_strength)| {
+            strength > previous_strength
+                || (strength == previous_strength && sample.depth_cm < previous.depth_cm)
+        }) {
+            best = Some((sample, strength));
+        }
+    }
+    let (sample, strength) = best.ok_or_else(|| {
+        KwaversError::InvalidInput(
+            "TIB requires a depth sample at or beyond the break-point".into(),
+        )
+    })?;
+    Ok(BoneThermalIndexAtDepth {
+        index: (strength / IEC_TIB_POWER_INTENSITY_DIVISOR_MW_PER_CM)
+            .min(sample.derated_power_mw / IEC_TIB_POWER_DIVISOR_MW),
+        depth_cm: sample.depth_cm,
+    })
+}
+
+/// Displayed bone thermal index from per-pattern contributions.
+///
+/// IEC 62359:2010+A1:2017 §5.6.2, Table 1 adds the scanning indices to the
+/// larger of the two non-scanning sums. Supply one below-surface scanning TIB
+/// per scanning pattern, and one `(at_surface_tis, below_surface_tib)` pair per
+/// non-scanning pattern. Compute each pattern's contribution with its own
+/// working frequency and derated field as applicable. Either mode may be absent.
+///
+/// # Errors
+/// Returns an error for negative or nonfinite contributions or a nonfinite sum.
+pub fn thermal_index_bone_combined(
+    scanning_tib: &[f64],
+    non_scanning_tis_tib: &[(f64, f64)],
+) -> KwaversResult<f64> {
+    let mut scanning_sum = 0.0;
+    let mut surface_sum = 0.0_f64;
+    let mut below_surface_sum = 0.0_f64;
+    for &tib in scanning_tib {
+        validate_nonnegative_finite("scanning_tib", tib, "index must be finite and nonnegative")?;
+        scanning_sum += tib;
+    }
+    for &(tis, tib) in non_scanning_tis_tib {
+        validate_nonnegative_finite(
+            "non_scanning_tis",
+            tis,
+            "index must be finite and nonnegative",
+        )?;
+        validate_nonnegative_finite(
+            "non_scanning_tib",
+            tib,
+            "index must be finite and nonnegative",
+        )?;
+        surface_sum += tis;
+        below_surface_sum += tib;
+    }
+    let index = scanning_sum + surface_sum.max(below_surface_sum);
+    validate_nonnegative_finite("index", index, "combined thermal index must be finite")?;
+    Ok(index)
 }
 
 /// Thermal Index for cranial bone (TIC).
 ///
-/// Frequency-independent (IEC 62359 §8.5): for transcranial exposure the
-/// worst-case heating is at the skin–skull interface near the transducer, where
-/// the full source power is deposited over the aperture rather than concentrated
-/// by focal absorption — so TIC carries no `f` weighting (unlike TIS/TIB).
-/// ```text
-/// TIC = W_0 [mW] / (40 [mW/cm] · D_eq `cm`)
-/// ```
-/// `W_0` is the total acoustic power at the transducer face and `D_eq` the
-/// equivalent aperture diameter `√(4·A_aprt/π)`.
-///
-/// # Arguments
-/// * `w0_mw` – total acoustic power at the transducer face in `mW`
-/// * `aperture_diameter_cm` – equivalent aperture diameter `D_eq` in `cm`
-///
-/// # Reference
-/// IEC 62359 (2017) §8.5; AIUM/NEMA UD-3:2012.
+/// IEC 62359:2010+A1:2017 Eqs. (17) and (24) divide the total acoustic
+/// output power in mW by the equivalent aperture diameter in cm and by
+/// 40 mW/cm. Compute the diameter as `sqrt(4A/π)` using the output beam area
+/// for non-scanning modes and the scanned aperture area for scanning modes.
 #[inline]
 pub fn thermal_index_cranial(w0_mw: f64, aperture_diameter_cm: f64) -> f64 {
     if !(w0_mw.is_finite()

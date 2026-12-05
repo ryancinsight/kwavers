@@ -2,45 +2,110 @@
 
 use kwavers_physics::analytical::safety;
 use numpy::{PyArray1, PyReadonlyArray1, ToPyArray};
-use pyo3::exceptions::{PyRuntimeError, PyValueError};
+use pyo3::exceptions::{PyDeprecationWarning, PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
-/// Compute the Thermal Index for soft tissue (TIS).
+/// At-surface soft-tissue thermal index for a transmit pattern.
+///
+/// The same calculation gives below-surface TIS for scanning mode.
 ///
 /// Args:
-///     wstp_mw: W_STP — time-averaged power at the surface [mW].
-///     f_mhz: Frequency `MHz`.
-///
-/// Returns:
-///     TIS value.
+///     wstp_mw: Bounded-square output power from the 1 cm × 1 cm region
+///         at the transducer surface, in mW.
+///     f_mhz: Acoustic working frequency in MHz.
 #[pyfunction]
 #[pyo3(signature = (wstp_mw, f_mhz))]
 pub fn thermal_index_soft_tissue(wstp_mw: f64, f_mhz: f64) -> PyResult<f64> {
     Ok(safety::thermal_index_soft_tissue(wstp_mw, f_mhz))
 }
 
-/// Compute the Thermal Index for bone (TIB).
+/// Deprecated historical scalar bone ratio.
 ///
-/// Args:
-///     w_mw: Beam power at bone surface [mW].
-///     f_mhz: Frequency `MHz`.
-///
-/// Returns:
-///     TIB value.
+/// Migrate to thermal_index_bone_scanning or thermal_index_bone_non_scanning
+/// with the inputs appropriate to the operating mode.
 #[pyfunction]
 #[pyo3(signature = (w_mw, f_mhz))]
-pub fn thermal_index_bone(w_mw: f64, f_mhz: f64) -> PyResult<f64> {
+#[allow(deprecated)]
+pub fn thermal_index_bone(py: Python<'_>, w_mw: f64, f_mhz: f64) -> PyResult<f64> {
+    PyErr::warn(
+        py,
+        &py.get_type::<PyDeprecationWarning>(),
+        c"thermal_index_bone is a legacy ratio. Use thermal_index_bone_scanning or thermal_index_bone_non_scanning.",
+        1,
+    )?;
     Ok(safety::thermal_index_bone(w_mw, f_mhz))
+}
+
+/// Below-surface bone thermal index for one scanning transmit pattern.
+///
+/// Args:
+///     bounded_square_power_mw: Bounded-square output power at the
+///         transducer surface in mW.
+///     f_mhz: Acoustic working frequency in MHz.
+#[pyfunction]
+pub fn thermal_index_bone_scanning(bounded_square_power_mw: f64, f_mhz: f64) -> PyResult<f64> {
+    safety::thermal_index_bone_scanning(bounded_square_power_mw, f_mhz)
+        .map_err(|err| PyValueError::new_err(err.to_string()))
+}
+
+/// Below-surface bone thermal index for one non-scanning transmit pattern.
+///
+/// Args:
+///     samples: Tuples of (depth_cm, derated_power_mw, derated_ispta_mw_cm2).
+///         Supply spatial-peak temporal-average intensity and output power
+///         with 0.3 dB/(cm·MHz) derating already applied.
+///     equivalent_aperture_diameter_cm: Equivalent aperture diameter in cm.
+///         The search starts at 1.5 times this diameter.
+///
+/// Returns:
+///     (index, depth_cm), using the eligible sample with the largest product
+///     of derated power and intensity.
+#[pyfunction]
+pub fn thermal_index_bone_non_scanning(
+    samples: Vec<(f64, f64, f64)>,
+    equivalent_aperture_diameter_cm: f64,
+) -> PyResult<(f64, f64)> {
+    let samples: Vec<_> = samples
+        .into_iter()
+        .map(
+            |(depth_cm, derated_power_mw, derated_ispta_mw_cm2)| safety::BoneThermalDepthSample {
+                depth_cm,
+                derated_power_mw,
+                derated_ispta_mw_cm2,
+            },
+        )
+        .collect();
+    let result = safety::thermal_index_bone_non_scanning(&samples, equivalent_aperture_diameter_cm)
+        .map_err(|err| PyValueError::new_err(err.to_string()))?;
+    Ok((result.index, result.depth_cm))
+}
+
+/// Displayed bone thermal index from the individual transmit patterns.
+///
+/// Args:
+///     scanning_tib: Below-surface TIB value for each scanning pattern.
+///     non_scanning_tis_tib: (at_surface_tis, below_surface_tib) for each
+///         non-scanning pattern. Compute the values with that pattern's
+///         working frequency and derated field as applicable.
+#[pyfunction]
+pub fn thermal_index_bone_combined(
+    scanning_tib: Vec<f64>,
+    non_scanning_tis_tib: Vec<(f64, f64)>,
+) -> PyResult<f64> {
+    safety::thermal_index_bone_combined(&scanning_tib, &non_scanning_tis_tib)
+        .map_err(|err| PyValueError::new_err(err.to_string()))
 }
 
 /// Compute the Thermal Index for cranial bone (TIC).
 ///
-/// Frequency-independent (IEC 62359 §8.5): TIC = W_0 / (40·D_eq).
+/// IEC 62359:2010+A1:2017 Eqs. (17) and (24): TIC = W_0 / (40·D_eq).
 ///
 /// Args:
 ///     w0_mw: Total acoustic power at the transducer face [mW].
-///     aperture_diameter_cm: Equivalent aperture diameter D_eq = sqrt(4·A/pi) `cm`.
+///     aperture_diameter_cm: Equivalent diameter in cm. Compute it from the
+///         output beam area for non-scanning modes or the scanned aperture
+///         area for scanning modes.
 ///
 /// Returns:
 ///     TIC value.

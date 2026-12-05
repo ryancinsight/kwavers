@@ -83,42 +83,39 @@ pub const BLOOD_SPECIFIC_HEAT: f64 = 3617.0;
 /// Typical HIFU focal intensity (W/cm²)
 pub const HIFU_FOCAL_INTENSITY: f64 = 1000.0;
 
-/// IEC 62359:2017 reference acoustic power for TIS computation, in watts.
-///
-/// The standard defines TIS = W_stp in milliwatts / (210 · f_MHz), so
-/// W_stp_reference = 40 mW (the lowest acoustic output considered in the standard).
-///
-/// Reference: IEC 62359:2017 §8.3; AIUM/NEMA UD-3:2012.
-pub const IEC_REFERENCE_ACOUSTIC_POWER_W: f64 = 0.040; // W (= 40 mW)
+/// Historic normalization in watts for the legacy acoustic thermal ratio.
+pub const LEGACY_THERMAL_RATIO_REFERENCE_POWER_W: f64 = 0.040;
 
-/// IEC 62359 (2017) §8.3.2 — Thermal Index soft tissue (TIS) formula divisor
-/// (mW · MHz)⁻¹.
+/// Deprecated name for the historic thermal-ratio normalization.
+#[deprecated(note = "This is a legacy ratio constant. Use the mode-specific index constants.")]
+pub const IEC_REFERENCE_ACOUSTIC_POWER_W: f64 = LEGACY_THERMAL_RATIO_REFERENCE_POWER_W;
+
+/// IEC 62359:2010+A1:2017 Eqs. (12), (22), and (25) denominator in mW·MHz.
 ///
-/// TIS = W_stp in milliwatts / (IEC_TIS_DIVISOR · f_MHz)
-///
-/// Reference: IEC 62359 (2017). *Ultrasonics — Field characterization —
-/// Test methods for the determination of thermal and mechanical indices
-/// related to medical diagnostic ultrasonic fields.*
+/// Used with bounded-square output power and acoustic working frequency
+/// for at-surface TIS and below-surface scanning TIB.
 pub const IEC_TIS_DIVISOR: f64 = 210.0;
 
-/// IEC 62359 (2017) §8.4 — Thermal Index bone (TIB) formula divisor (mW · MHz).
-///
-/// TIB = W in milliwatts · f_MHz / IEC_TIB_DIVISOR
-///
-/// Reference: IEC 62359 (2017). *Ultrasonics — Field characterization —
-/// Test methods for the determination of thermal and mechanical indices
-/// related to medical diagnostic ultrasonic fields.*
-pub const IEC_TIB_DIVISOR: f64 = 40.0;
+/// Historic divisor in mW·MHz for the deprecated scalar bone ratio.
+pub const LEGACY_BONE_INDEX_DIVISOR_MW_MHZ: f64 = 40.0;
 
-/// IEC 62359 (2017) §8.5 — Thermal Index cranial bone (TIC) reference-power
-/// coefficient in milliwatts per centimetre.
+/// Deprecated name for the historic scalar bone-ratio divisor.
+#[deprecated(note = "Use the mode-specific bone thermal-index functions.")]
+pub const IEC_TIB_DIVISOR: f64 = LEGACY_BONE_INDEX_DIVISOR_MW_MHZ;
+
+/// IEC 62359:2010+A1:2017 Eq. (19) denominator for the power–intensity
+/// branch of below-surface non-scanning TIB, in mW/cm.
+pub const IEC_TIB_POWER_INTENSITY_DIVISOR_MW_PER_CM: f64 = 50.0;
+
+/// IEC 62359:2010+A1:2017 Eq. (20) denominator for the power-only
+/// branch of below-surface non-scanning TIB, in mW.
+pub const IEC_TIB_POWER_DIVISOR_MW: f64 = 4.4;
+
+/// IEC 62359:2010+A1:2017 Eqs. (17) and (24) denominator for TIC in mW/cm.
 ///
-/// TIC = W_0 in milliwatts / (IEC_TIC_COEFFICIENT_MW_PER_CM · D_eq in centimetres), where D_eq is the
-/// equivalent aperture diameter √(4·A_aprt/π). Unlike TIS/TIB, TIC carries **no**
-/// frequency weighting: cranial heating occurs at the skin–skull interface and is
-/// governed by total source power spread over the aperture, not focal absorption.
-///
-/// Reference: IEC 62359 (2017) §8.5; AIUM/NEMA UD-3:2012 Output Display Standard.
+/// Divide the output power by the equivalent aperture diameter in cm and
+/// then by this coefficient. Use the output beam area for non-scanning
+/// modes and the scanned aperture area for scanning modes.
 pub const IEC_TIC_COEFFICIENT_MW_PER_CM: f64 = 40.0;
 
 /// Default ultrasound frequency (Hz)
