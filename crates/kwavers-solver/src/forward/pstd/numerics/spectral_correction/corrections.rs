@@ -2,30 +2,7 @@ use kwavers_grid::Grid;
 use leto::Array3;
 use moirai_parallel::{enumerate_mut_with, Adaptive};
 
-use super::SpectralCorrectionMethod;
 use kwavers_core::constants::numerical::TWO_PI;
-
-/// Dispatch to the selected spectral correction method.
-///
-/// Both methods compute kappa as a 3D array of correction factors applied
-/// to spectral derivatives.  Each element is independent of its neighbours, so
-/// every function routes dense standard-layout arrays through Moirai's adaptive
-/// traversal policy over the grid volume.
-pub fn compute_spectral_correction_dispatch(
-    grid: &Grid,
-    method: SpectralCorrectionMethod,
-    dt: f64,
-    c_ref: f64,
-    cfl_number: f64,
-    max_correction: f64,
-) -> Array3<f64> {
-    match method {
-        SpectralCorrectionMethod::Treeby2010 => {
-            compute_treeby2010_correction(grid, dt, c_ref, cfl_number, max_correction)
-        }
-        SpectralCorrectionMethod::SincSpatial => compute_sinc_spatial_correction(grid),
-    }
-}
 
 #[inline]
 fn dense_indices(index: usize, ny: usize, nz: usize) -> (usize, usize, usize) {
@@ -82,13 +59,7 @@ fn fill_spectral_correction(
 ///
 /// where numpy's `sinc(x) = sin(πx)/(πx)`, so passing `(arg)/π` recovers the
 /// unnormalised `sin(arg)/arg`. Equivalent to `sin(c·k·dt/2)/(c·k·dt/2)`.
-fn compute_treeby2010_correction(
-    grid: &Grid,
-    dt: f64,
-    c_ref: f64,
-    _cfl: f64,
-    _max_correction: f64,
-) -> Array3<f64> {
+pub(super) fn compute_treeby2010_correction(grid: &Grid, dt: f64, c_ref: f64) -> Array3<f64> {
     let mut kappa = grid.array_fill(1.0);
     let (nx, ny, nz) = (grid.nx, grid.ny, grid.nz);
     let (dx, dy, dz) = (grid.dx, grid.dy, grid.dz);
@@ -111,53 +82,6 @@ fn compute_treeby2010_correction(
         } else {
             arg.sin() / arg
         }
-    });
-
-    kappa
-}
-
-/// Sinc spatial correction: 1 / sinc(kx·dx/2) × 1/sinc(ky·dy/2) × 1/sinc(kz·dz/2).
-///
-/// Corrects for the sinc-like spectral response of a nearest-neighbour grid
-/// interpolation or zero-order-hold source injection.  Each axis contributes
-/// an independent sinc factor; the correction is their product.
-///
-/// ## Theorem (axis-independence)
-///
-/// Because the correction factorises over axes, the product-form computation
-/// `1 / (sinc_x · sinc_y · sinc_z)` is mathematically equivalent to
-/// three independent 1D sinc corrections applied sequentially.  The dense
-/// Moirai traversal is therefore correct by independence of axes.
-fn compute_sinc_spatial_correction(grid: &Grid) -> Array3<f64> {
-    let mut kappa = grid.array_fill(1.0);
-    let (nx, ny, nz) = (grid.nx, grid.ny, grid.nz);
-    let (dx, dy, dz) = (grid.dx, grid.dy, grid.dz);
-
-    fill_spectral_correction(&mut kappa, |i, j, k| {
-        let kx = compute_wavenumber_component(i, nx, dx);
-        let ky = compute_wavenumber_component(j, ny, dy);
-        let kz = compute_wavenumber_component(k, nz, dz);
-
-        let sinc_x = if kx.abs() > 1e-12 {
-            let arg = kx * dx / 2.0;
-            arg.sin() / arg
-        } else {
-            1.0
-        };
-        let sinc_y = if ky.abs() > 1e-12 {
-            let arg = ky * dy / 2.0;
-            arg.sin() / arg
-        } else {
-            1.0
-        };
-        let sinc_z = if kz.abs() > 1e-12 {
-            let arg = kz * dz / 2.0;
-            arg.sin() / arg
-        } else {
-            1.0
-        };
-
-        1.0 / (sinc_x * sinc_y * sinc_z)
     });
 
     kappa

@@ -36,8 +36,6 @@ fn exact_sinc_remains_unclipped_at_high_cfl() {
         let config = SpectralCorrectionConfig {
             enabled: true,
             method,
-            cfl_number: 0.5,
-            max_correction: 2.0,
         };
         let kappa = compute_spectral_correction(&grid_1d, &config, dt, c_ref);
         for i in 0..nx {
@@ -68,8 +66,6 @@ fn exact_sinc_remains_unclipped_at_high_cfl() {
         let config = SpectralCorrectionConfig {
             enabled: true,
             method,
-            cfl_number: 0.9,
-            max_correction: 2.0,
         };
         let kappa = compute_spectral_correction(&grid_3d, &config, dt, c_ref);
         let observed = kappa[[n3 / 2, n3 / 2, n3 / 2]];
@@ -137,8 +133,6 @@ fn test_treeby2010_kappa_equals_sinc() {
     let config = SpectralCorrectionConfig {
         enabled: true,
         method: SpectralCorrectionMethod::Treeby2010,
-        cfl_number: 0.3,
-        max_correction: 10.0, // wide enough to not clip the sinc values
     };
     let kappa = compute_spectral_correction(&grid, &config, dt, c_ref);
 
@@ -200,33 +194,15 @@ fn test_treeby2010_kappa_equals_sinc() {
 }
 
 #[test]
-fn test_correction_methods_consistency() {
-    let grid = Grid::new(32, 32, 32, 1e-3, 1e-3, 1e-3).unwrap();
-    // Use the declared CFL rather than a timestep beyond the Nyquist limit.
-    let dt = 0.3 * grid.dx / SOUND_SPEED_WATER_SIM;
+fn disabled_temporal_correction_is_identity() {
+    let grid = Grid::new(8, 6, 4, 1e-3, 1e-3, 1e-3).unwrap();
     let c_ref = SOUND_SPEED_WATER_SIM;
-
-    let methods = vec![
-        SpectralCorrectionMethod::Treeby2010,
-        SpectralCorrectionMethod::SincSpatial,
-    ];
-
-    for method in methods {
-        let config = SpectralCorrectionConfig {
-            enabled: true,
-            method,
-            cfl_number: 0.3,
-            max_correction: 2.0,
-        };
-
-        let kappa = compute_spectral_correction(&grid, &config, dt, c_ref);
-
-        assert!((kappa[[0, 0, 0]] - 1.0).abs() < 0.01);
-
-        for val in kappa.iter() {
-            assert!(*val > 0.0);
-        }
-    }
+    let config = SpectralCorrectionConfig {
+        enabled: false,
+        method: SpectralCorrectionMethod::Treeby2010,
+    };
+    let kappa = compute_spectral_correction(&grid, &config, 0.3 * grid.dx / c_ref, c_ref);
+    assert!(kappa.iter().all(|&value| value == 1.0));
 }
 
 /// End-to-end k-space dispersion convergence test.

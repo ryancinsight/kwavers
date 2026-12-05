@@ -1,7 +1,6 @@
 //! Unified spectral correction module for spectral methods
 //!
-//! This module provides a theoretically correct spectral correction that accounts
-//! for both spatial and temporal discretization errors in pseudospectral methods.
+//! This module provides the canonical temporal correction for spectral derivatives.
 //!
 //! # Theory
 //!
@@ -42,10 +41,6 @@ pub struct SpectralCorrectionConfig {
     pub enabled: bool,
     /// Correction method
     pub method: SpectralCorrectionMethod,
-    /// CFL number for stability
-    pub cfl_number: f64,
-    /// Historical correction cap; the exact temporal sinc is not clipped.
-    pub max_correction: f64,
 }
 
 /// Correction method selection.
@@ -53,8 +48,6 @@ pub struct SpectralCorrectionConfig {
 pub enum SpectralCorrectionMethod {
     /// Treeby & Cox (2010) exact temporal sinc correction.
     Treeby2010,
-    /// Sinc correction (spatial only)
-    SincSpatial,
 }
 
 impl Default for SpectralCorrectionConfig {
@@ -64,8 +57,6 @@ impl Default for SpectralCorrectionConfig {
             // Treeby & Cox 2010 canonical kappa = sinc(c_ref·dt·|k|/2),
             // matching k-wave-python's `kspace_solver.py` default.
             method: SpectralCorrectionMethod::Treeby2010,
-            cfl_number: 0.3,
-            max_correction: 2.0,
         }
     }
 }
@@ -92,12 +83,9 @@ pub fn compute_spectral_correction(
         return grid.array_fill(1.0);
     }
 
-    corrections::compute_spectral_correction_dispatch(
-        grid,
-        config.method,
-        dt,
-        c_ref,
-        config.cfl_number,
-        config.max_correction,
-    )
+    match config.method {
+        SpectralCorrectionMethod::Treeby2010 => {
+            corrections::compute_treeby2010_correction(grid, dt, c_ref)
+        }
+    }
 }
