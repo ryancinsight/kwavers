@@ -22,6 +22,15 @@ use super::reference::{AttenuationSlope, SOUND_SPEED_SKULL};
 /// [*Medical Physics* 39(2), 1141–1149](https://doi.org/10.1118/1.3678988).
 /// The 70 Np/(m·MHz) endpoint is the current implementation parameter;
 /// this reference does not establish that numerical value.
+///
+/// Provenance of the 70 Np/(m·MHz) endpoint: the slope is a modelling
+/// choice, not a measured constant. The nearest measurement is White
+/// et al. (2006), Table 3, which reports 70 ± 28 Np/m at 0.840 MHz for
+/// skull bone; this slope gives 70 × 0.840 = 58.8 Np/m at that frequency,
+/// ≈0.4σ below the measured mean. As implemented, the slope is the total
+/// amplitude attenuation coefficient: it is the only loss term applied to
+/// the propagating wave (e.g. `exp(−α·L·f)` in the inversion kernels) and
+/// is not decomposed into absorption and scattering parts.
 pub const SKULL_MARSAC_ATTENUATION_SLOPE: AttenuationSlope =
     AttenuationSlope::from_base(70.0 / MHZ_TO_HZ);
 
