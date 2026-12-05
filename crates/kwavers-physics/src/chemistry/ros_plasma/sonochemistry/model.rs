@@ -193,7 +193,6 @@ impl SonochemistryModel {
 
         let (dx, dy, dz) = grid_spacing;
         self.ros_concentrations.apply_diffusion(dx, dy, dz, dt);
-        self.ros_concentrations.apply_decay(dt);
         self.ros_concentrations.update_total();
     }
 
