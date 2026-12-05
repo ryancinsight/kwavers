@@ -64,7 +64,15 @@ fn test_phase_velocity_field_kramers_kronig() -> KwaversResult<()> {
     let absorption = SpatiallyVaryingAbsorption::uniform(4, 4, 4, 0.75, 1.1)?;
     let c0_field = Array3::from_elem([4, 4, 4], 1540.0);
 
-    let c = absorption.phase_velocity_field_with_speed_reference(MHZ_TO_HZ, 0.0, &c0_field)?;
+    let c = absorption.phase_velocity_field(MHZ_TO_HZ, &c0_field)?;
+    assert_eq!(
+        c,
+        absorption.phase_velocity_field_with_speed_reference(MHZ_TO_HZ, 0.0, &c0_field)?
+    );
+    assert_eq!(
+        absorption.phase_velocity_field_with_speed_reference(MHZ_TO_HZ, MHZ_TO_HZ, &c0_field)?,
+        c0_field
+    );
     for &val in c.iter() {
         assert!(
             (val - 1_541.789_429_8).abs() < 1e-8,
@@ -87,7 +95,8 @@ fn voxel_phase_velocity_is_continuous_at_exponent_one() -> KwaversResult<()> {
     .unwrap();
     let absorption = SpatiallyVaryingAbsorption::new(alpha, gamma, MHZ_TO_HZ)?;
 
-    let center = absorption.phase_velocity_field(MHZ_TO_HZ, &c_ref)?;
+    let center =
+        absorption.phase_velocity_field_with_speed_reference(MHZ_TO_HZ, MHZ_TO_HZ, &c_ref)?;
     assert_eq!(center, c_ref);
 
     // Reference values from the referenced slowness equation, including the
@@ -116,7 +125,8 @@ fn voxel_phase_velocity_is_continuous_at_exponent_one() -> KwaversResult<()> {
             ],
         ),
     ] {
-        let speeds = absorption.phase_velocity_field(frequency, &c_ref)?;
+        let speeds =
+            absorption.phase_velocity_field_with_speed_reference(frequency, MHZ_TO_HZ, &c_ref)?;
         for (&value, expected) in speeds.iter().zip(expected) {
             assert!(
                 (value - expected).abs() < 1e-8,
@@ -159,6 +169,7 @@ fn voxel_phase_velocity_rejects_undefined_or_nonpositive_slowness() -> KwaversRe
     let strong_loss = SpatiallyVaryingAbsorption::uniform(1, 1, 1, 1.0e6, 1.5)?;
     for result in [
         linear.phase_velocity_field(f64::NAN, &c_ref),
+        linear.phase_velocity_field(MHZ_TO_HZ, &c_ref),
         linear.phase_velocity_field_with_speed_reference(MHZ_TO_HZ, 0.0, &c_ref),
         strong_loss.phase_velocity_field(2.0 * MHZ_TO_HZ, &c_ref),
     ] {
