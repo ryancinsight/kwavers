@@ -235,29 +235,49 @@ impl PhotoacousticLinearSolver {
                 error_bound: 0.0,
             });
         }
-        let [_, ny, nz] = shape;
+        let [nx, ny, nz] = shape;
         let stride = [ny * nz, nz, 1];
+        // Store both faces in one byte per voxel instead of decoding the
+        // same coordinates via division at every primal and dual sweep.
+        let mut neighbors = Vec::with_capacity(x.len());
+        for i in 0..nx {
+            let x_faces = u8::from(i > 0) | (u8::from(i + 1 < nx) << 3);
+            for j in 0..ny {
+                let xy_faces = x_faces | (u8::from(j > 0) << 1) | (u8::from(j + 1 < ny) << 4);
+                for k in 0..nz {
+                    neighbors.push(xy_faces | (u8::from(k > 0) << 2) | (u8::from(k + 1 < nz) << 5));
+                }
+            }
+        }
         let adjacent = |index: usize, axis: usize, forward: bool| {
-            let coordinate = index / stride[axis] % shape[axis];
-            if forward {
-                (coordinate + 1 < shape[axis]).then(|| index + stride[axis])
+            let bit = axis + if forward { 3 } else { 0 };
+            if neighbors[index] & (1 << bit) == 0 {
+                None
+            } else if forward {
+                Some(index + stride[axis])
             } else {
-                (coordinate > 0).then(|| index - stride[axis])
+                Some(index - stride[axis])
             }
         };
-        let diff = |u: &Array1<f64>, idx: usize| {
+        // The scratch iterate is contiguous. Bind the input slice once,
+        // packing logical order only if the caller supplied a strided array.
+        let samples = x.as_slice().map_or_else(
+            || std::borrow::Cow::Owned(x.iter().copied().collect::<Vec<_>>()),
+            std::borrow::Cow::Borrowed,
+        );
+        let diff = |u: &[f64], idx: usize| {
             std::array::from_fn(|axis| adjacent(idx, axis, true).map_or(0.0, |j| u[j] - u[idx]))
         };
         let norm = |v: [f64; 3]| v[0].hypot(v[1]).hypot(v[2]);
-        let primal = |u: &mut Array1<f64>, p: &[[f64; 3]], measure_error: bool| {
+        let primal = |u: &mut [f64], p: &[[f64; 3]], measure_error: bool| {
             let mut error = 0.0_f64;
             for (i, value) in u.iter_mut().enumerate() {
                 let div = (0..3)
                     .map(|a| p[i][a] - adjacent(i, a, false).map_or(0.0, |j| p[j][a]))
                     .sum::<f64>();
-                *value = x[i] + div;
+                *value = samples[i] + div;
                 if measure_error {
-                    error = error.hypot((*value - x[i]) - div);
+                    error = error.hypot((*value - samples[i]) - div);
                 }
             }
             error
@@ -269,7 +289,7 @@ impl PhotoacousticLinearSolver {
         let mut baseline = 0.0;
         let mut baseline_error = 0.0_f64;
         for i in 0..x.len() {
-            let length = norm(diff(x, i));
+            let length = norm(diff(&samples, i));
             baseline += weight * length;
             baseline_error = baseline_error.hypot(gap_component(weight, length));
         }
@@ -290,7 +310,7 @@ impl PhotoacousticLinearSolver {
         // ‖D‖² ≤ 4 per non-singleton axis.
         let active_dimensions: f64 = shape.into_iter().map(|size| f64::from(size > 1)).sum();
         let step = 0.25 / active_dimensions;
-        let mut u = x.clone();
+        let mut u = vec![0.0; x.len()];
         let mut p = std::mem::take(dual);
         p.resize(x.len(), [0.0; 3]);
         let mut q = p.clone();
@@ -304,7 +324,7 @@ impl PhotoacousticLinearSolver {
                 for (i, p) in p.iter().enumerate() {
                     let d = diff(&u, i);
                     let length = norm(d);
-                    let difference = u[i] - x[i];
+                    let difference = u[i] - samples[i];
                     fidelity += difference * (0.5 * difference);
                     weighted_variation += weight * length;
                     if length > 0.0 {
