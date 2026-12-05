@@ -4,7 +4,8 @@ use super::types::{
     TranscranialSafetyConstraints, TranscranialTargetVolume, TranscranialTransducerSpecification,
     TranscranialTreatmentPlan,
 };
-use kwavers_core::error::KwaversResult;
+use kwavers_core::constants::hu_mapping::HuAcousticModel;
+use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_grid::Grid;
 use leto::Array3;
 use log::info;
@@ -16,6 +17,8 @@ pub struct TreatmentPlanner {
     pub(crate) brain_grid: Grid,
     /// Skull CT data (Hounsfield units), grid-aligned
     pub(crate) skull_ct: Array3<f64>,
+    /// Shared scanner-specific acoustic calibration.
+    pub(crate) calibration: HuAcousticModel,
 }
 
 impl TreatmentPlanner {
@@ -24,13 +27,33 @@ impl TreatmentPlanner {
     /// - Propagates any `KwaversError` returned by called functions.
     ///
     pub fn new(brain_grid: &Grid, skull_ct_data: &Array3<f64>) -> KwaversResult<Self> {
+        Self::with_calibration(brain_grid, skull_ct_data, HuAcousticModel::default())
+    }
+
+    /// Create a planner with an explicitly configured scanner calibration.
+    ///
+    /// # Errors
+    /// Rejects a CT shape mismatch or nonfinite HU.
+    pub fn with_calibration(
+        brain_grid: &Grid,
+        skull_ct_data: &Array3<f64>,
+        calibration: HuAcousticModel,
+    ) -> KwaversResult<Self> {
+        let (nx, ny, nz) = brain_grid.dimensions();
+        if skull_ct_data.shape() != [nx, ny, nz] || skull_ct_data.iter().any(|hu| !hu.is_finite()) {
+            return Err(KwaversError::InvalidInput("Invalid grid-aligned CT volume".into()));
+        }
         Ok(Self {
             brain_grid: brain_grid.clone(),
             skull_ct: skull_ct_data.clone(),
+            calibration,
         })
     }
 
-    /// Generate treatment plan for target volumes
+    /// Generate a research-only approximate treatment plan for target volumes.
+    ///
+    /// The current forward field uses homogeneous spherical waves; it does not
+    /// model heterogeneous skull transmission or provide clinical validation.
     /// # Errors
     /// - Propagates any `KwaversError` returned by called functions.
     ///
@@ -49,7 +72,7 @@ impl TreatmentPlanner {
         // Step 2: Calculate optimal transducer configuration
         let transducer_setup = self.optimize_transducer_setup(targets, transducer_spec)?;
 
-        // Step 3: Simulate acoustic field through skull
+        // Step 3: Approximate homogeneous field (not heterogeneous skull propagation)
         let acoustic_field = self.simulate_acoustic_field(&transducer_setup)?;
 
         // Step 4: Calculate thermal response
