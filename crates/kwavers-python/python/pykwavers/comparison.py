@@ -482,15 +482,17 @@ def run_pykwavers(config: SimulationConfig, solver_type: str = "fdtd") -> Simula
         "hybrid": SimulatorType.PYKWAVERS_HYBRID,
     }
 
-    # kwavers records Nt+1 samples (includes t=0); k-Wave records Nt samples (starts at t=dt).
-    # Drop the first sample so both time series start at t=dt for aligned comparison.
-    raw = result.sensor_data.flatten()
-    pressure = raw[1:] if len(raw) > 1 else raw
+    # This comparison generates driven pressure sources. PSTD and k-Wave
+    # both put the first post-update pressure at index zero. Legacy FDTD
+    # puts the pre-update field there, so only FDTD needs a shift (#1517).
+    pressure = result.sensor_data.flatten()
+    if solver_type == "fdtd" and pressure.size > 1:
+        pressure = pressure[1:]
 
     return SimulationResult(
         simulator=simulator_map[solver_type],
         pressure=pressure,
-        time=result.time,
+        time=result.time[: pressure.size],
         execution_time=execution_time,
         metadata={"solver": solver_type, "dt": result.dt, "nt": result.time_steps},
     )
