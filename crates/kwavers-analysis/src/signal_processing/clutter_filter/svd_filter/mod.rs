@@ -148,12 +148,13 @@ impl SignalSvdClutterFilter {
     ///
     /// # Algorithm
     ///
-    /// 1. Center the data (subtract temporal mean from each pixel)
+    /// 1. Center the data (subtract temporal mean from each pixel).
+    ///    The mean is the zero-Doppler (stationary-tissue) component, so it is
+    ///    not restored: restoring it would put stationary clutter back.
     /// 2. Compute SVD: S = UΣV^T
     /// 3. Determine clutter rank K (fixed or automatic)
     /// 4. Zero out first K singular values: Σ[0:K, 0:K] = 0
-    /// 5. Reconstruct: S_filtered = UΣ_filtered V^T
-    /// 6. Add back temporal means
+    /// 5. Reconstruct: S_filtered = UΣ_filtered V^T (zero-mean blood + noise)
     /// # Errors
     /// - Returns `KwaversError::InvalidInput` if the precondition for invalid or out-of-range input parameters is violated.
     /// - Propagates any `KwaversError` returned by called functions.
@@ -228,15 +229,11 @@ impl SignalSvdClutterFilter {
         leto_ops::matmul(&u_sigma.view(), &vt.view(), &mut filtered_data.view_mut())
             .expect("reconstruction matmul shapes conform");
 
-        // Step 6: Add back temporal means
-        let mut final_data = filtered_data;
-        for (i, mean) in temporal_means.iter().enumerate() {
-            for j in 0..n_frames {
-                final_data[[i, j]] += mean;
-            }
-        }
-
-        Ok(final_data)
+        // Do NOT add the temporal means back: the per-pixel mean is the
+        // stationary-tissue (zero-Doppler) component. Restoring it returns
+        // tissue clutter unattenuated (see #1284). `compute_power_doppler`
+        // takes a variance so it is unaffected either way.
+        Ok(filtered_data)
     }
 
     /// Estimate clutter rank using energy threshold
