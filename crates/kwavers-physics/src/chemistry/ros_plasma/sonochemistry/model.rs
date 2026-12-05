@@ -2,10 +2,11 @@
 
 use super::super::{
     plasma_reactions::PlasmaChemistry,
-    radical_kinetics::RadicalKinetics,
+    radical_kinetics::{AqueousIntegrationError, AqueousReactionIntegrator, RadicalKinetics, ROS_SPECIES_COUNT},
     ros_species::{calculate_ros_generation, ROSConcentrations, ROSSpecies},
 };
 use super::transfer::estimate_collapse_energy;
+use aequitas::systems::si::quantities::{Length, MolarConcentration, Time};
 use kwavers_core::constants::fundamental::AVOGADRO;
 use leto::Array3;
 use std::collections::HashMap;
@@ -67,13 +68,20 @@ impl SonochemistryModel {
         }
     }
 
-    /// Update ROS generation from bubble collapse
+    /// Update ROS generation from bubble collapse, then advance liquid chemistry.
+    ///
+    /// # Errors
+    /// Returns an integration error for invalid inputs or an unsuccessful aqueous solve.
     pub fn update_ros_generation(
         &mut self,
         bubble_states: &Array3<SonochemBubbleState>,
-        dt: f64,
-        grid_spacing: (f64, f64, f64),
-    ) {
+        dt: Time,
+        grid_spacing: [Length; 3],
+    ) -> Result<(), AqueousIntegrationError> {
+        let dt_s = dt.into_base();
+        if !dt_s.is_finite() || dt_s < 0.0 || grid_spacing.iter().any(|h| !h.as_base().is_finite() || *h.as_base() <= 0.0) {
+            return Err(AqueousIntegrationError::InvalidInput);
+        }
         self.yields.clear();
 
         for ([i, j, k], state) in bubble_states.indexed_iter() {
@@ -125,14 +133,14 @@ impl SonochemistryModel {
                 } else {
                     for (species, rate) in generation_rates {
                         if let Some(conc) = self.ros_concentrations.get_mut(species) {
-                            conc[[i, j, k]] += rate * dt;
+                            conc[[i, j, k]] += rate * dt_s;
                         }
                     }
                 }
             }
         }
 
-        self.update_liquid_phase_chemistry(dt, grid_spacing);
+        self.advance_liquid_phase(dt, grid_spacing)
     }
 
     /// Transfer ROS from bubble to surrounding liquid
@@ -168,32 +176,50 @@ impl SonochemistryModel {
         }
     }
 
-    /// Update liquid phase radical chemistry
-    fn update_liquid_phase_chemistry(&mut self, dt: f64, grid_spacing: (f64, f64, f64)) {
+    /// Advance aqueous reactions and diffusion without generating new ROS.
+    /// Reaction fields are committed only if every voxel integrates successfully.
+    /// Sources already deposited by update_ros_generation are not rolled back.
+    /// The reaction workspace is reused across all voxels.
+    ///
+    /// # Errors
+    /// Rejects invalid time, spacing, concentrations or failed implicit solves.
+    pub fn advance_liquid_phase(
+        &mut self,
+        dt: Time,
+        grid_spacing: [Length; 3],
+    ) -> Result<(), AqueousIntegrationError> {
+        let dt_s = dt.into_base();
+        let [dx, dy, dz] = grid_spacing.map(|h| h.into_base());
+        if !dt_s.is_finite() || dt_s < 0.0 ||
+            [dx, dy, dz].iter().any(|h| !h.is_finite() || *h <= 0.0) {
+            return Err(AqueousIntegrationError::InvalidInput);
+        }
+        if dt_s == 0.0 {
+            return Ok(());
+        }
+        let mut integrator = AqueousReactionIntegrator::new()?;
+        let mut next = self.ros_concentrations.fields.clone();
+        let mut kinetics = self.radical_kinetics.clone();
         for i in 0..self.shape.0 {
             for j in 0..self.shape.1 {
                 for k in 0..self.shape.2 {
-                    let mut local_conc = HashMap::new();
+                    let index = [i, j, k];
+                    let mut state = [MolarConcentration::from_base(0.0); ROS_SPECIES_COUNT];
                     for (species, field) in &self.ros_concentrations.fields {
-                        local_conc.insert(*species, field[[i, j, k]]);
+                        state[species.index()] = MolarConcentration::from_base(field[index]);
                     }
-
-                    self.radical_kinetics.ph = self.ph_field[[i, j, k]];
-
-                    let rate_changes = self.radical_kinetics.calculate_rates(&local_conc);
-
-                    for (species, rate) in rate_changes {
-                        if let Some(field) = self.ros_concentrations.get_mut(species) {
-                            field[[i, j, k]] = (rate * dt + field[[i, j, k]]).max(0.0);
-                        }
+                    kinetics.ph = self.ph_field[index];
+                    integrator.advance(&kinetics, &mut state, dt)?;
+                    for (species, field) in &mut next {
+                        field[index] = state[species.index()].into_base();
                     }
                 }
             }
         }
-
-        let (dx, dy, dz) = grid_spacing;
-        self.ros_concentrations.apply_diffusion(dx, dy, dz, dt);
+        self.ros_concentrations.fields = next;
+        self.ros_concentrations.apply_diffusion(dx, dy, dz, dt_s);
         self.ros_concentrations.update_total();
+        Ok(())
     }
 
     /// Calculate total sonochemical yield
