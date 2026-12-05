@@ -254,9 +254,7 @@ mod tests {
             let conversion = 100.0 * 10.0_f64.ln() / 20.0;
             for (i, db) in [0.0, 0.75, 1.5, 3.0].into_iter().enumerate() {
                 let (x, y, z) = grid.indices_to_coordinates(i, 0, 0);
-                let actual = heterogeneous
-                    .alpha_coefficient(x, y, z, &grid)
-                    .into_base();
+                let actual = heterogeneous.alpha_coefficient(x, y, z, &grid).into_base();
                 assert!((actual - db * conversion).abs() < 1e-12);
             }
             let homogeneous = Medium::homogeneous(1500.0, 1000.0, 0.75, 0.0, 1.0, None)
