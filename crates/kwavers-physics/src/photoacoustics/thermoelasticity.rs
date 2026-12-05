@@ -75,8 +75,10 @@ impl ThermoelasticReport {
     ) -> KwaversResult<Self> {
         let confinement =
             ConfinementAssessment::evaluate_typed(absorption, pulse_duration, thermoelastic)?;
-        let initial_pressure =
-            pressure_from_absorbed_energy(model.evaluate_typed(temperature), absorbed_energy_density);
+        let initial_pressure = pressure_from_absorbed_energy(
+            model.evaluate_typed(temperature),
+            absorbed_energy_density,
+        );
         Ok(Self {
             absorbed_energy_density,
             initial_pressure,
