@@ -36,10 +36,11 @@ oracle rather than a coincidence:
 Usage
 -----
     python scripts/generate_kwave_reference.py [--out DIR] [--case NAME ...]
+    python scripts/generate_kwave_reference.py --receiver-traces [--out DIR]
 
-Requires `k-wave-python` and its `kspaceFirstOrder-OMP` binary; both are
-external to this repository by design. Vendoring the reference solver is a
-non-goal; reproducing and committing its output is the point.
+The field mode uses k-Wave's `kspaceFirstOrder-OMP` binary. The receiver mode
+uses the Python CPU backend in `k-wave-python==0.6.2`, and reuses the checked
+source mask, drive, and time grid from the committed driven-case archive.
 """
 
 from __future__ import annotations
@@ -472,11 +473,109 @@ def kwave_provenance() -> dict[str, str]:
     }
 
 
+def generate_receiver_traces(out_dir: Path) -> None:
+    """Generate signed driven-pressure traces from the pinned source archive."""
+    import scipy
+    from kwave import __version__
+    from kwave.kgrid import kWaveGrid
+    from kwave.kmedium import kWaveMedium
+    from kwave.ksensor import kSensor
+    from kwave.ksource import kSource
+    from kwave.kspaceFirstOrder import kspaceFirstOrder
+
+    if __version__ != "0.6.2":
+        raise ValueError(
+            f"receiver fixtures require k-wave-python 0.6.2, got {__version__}"
+        )
+
+    manifest = json.loads((DEFAULT_OUT / "manifest.json").read_text(encoding="utf-8"))
+    case = manifest["cases"]["src_tone_burst_2d"]
+    archive = DEFAULT_OUT / case["archive"]
+    digest = sha256_of(archive)
+    if digest != case["sha256"]:
+        raise ValueError(f"{archive}: SHA-256 does not match the pinned manifest")
+
+    grid = kWaveGrid(case["shape"], [case["dx_m"]] * 2)
+    grid.setTime(case["steps"], case["dt_s"])
+    medium = kWaveMedium(
+        sound_speed=manifest["medium"]["sound_speed_m_s"],
+        density=manifest["medium"]["density_kg_m3"],
+    )
+    source = kSource()
+    with np.load(archive) as fields:
+        source.p_mask = fields["p0"]
+        source.p = fields["p_signal"][:, : case["steps"]]
+        expected_final = fields["p_final"]
+    source.p_mode = case["source_mode"]
+
+    x, y = case["source_cell"]
+    offsets = [(6, 8), (-10, -3), (-3, -14), (12, -4)]
+    probes = [(x + dx, y + dy) for dx, dy in offsets]
+    sensor_mask = np.zeros(case["shape"], dtype=bool)
+    for probe in probes:
+        sensor_mask[probe] = True
+    output = kspaceFirstOrder(
+        grid,
+        medium,
+        source,
+        kSensor(sensor_mask, record=["p", "p_final"]),
+        pml_inside=False,
+        smooth_p0=False,
+        backend="python",
+        device="cpu",
+        quiet=True,
+    )
+
+    # The independently archived OMP result verifies the number of updates and
+    # orientation before we write a pressure sample from the NumPy run.
+    if output["p_final"].shape != expected_final.shape:
+        raise ValueError("NumPy final field shape differs from the OMP archive")
+    final_error = (
+        np.linalg.norm(output["p_final"] - expected_final)
+        / np.linalg.norm(expected_final)
+    )
+    if not final_error < 1e-4:
+        raise ValueError(
+            f"NumPy final field relative L2 against the OMP archive: {final_error:e}"
+        )
+    pressure = output["p"]
+    if pressure.shape != (len(probes), case["steps"]) or not np.isfinite(pressure).all():
+        raise ValueError("k-Wave returned invalid receiver pressure samples")
+
+    # The NumPy backend reads a binary mask in C order. Serialize in fixture
+    # order so consumers match rows by coordinate.
+    row = {tuple(cell): index for index, cell in enumerate(np.argwhere(sensor_mask))}
+    traces = {
+        "generator": f"k-wave-python {__version__} NumPy CPU",
+        "numpy_version": np.__version__,
+        "scipy_version": scipy.__version__,
+        "base_archive_sha256": digest,
+        "dt_s": case["dt_s"],
+        "probe_xy": probes,
+        "pressure_pa": pressure[[row[probe] for probe in probes]].tolist(),
+    }
+    out_dir.mkdir(parents=True, exist_ok=True)
+    path = out_dir / "src_tone_burst_2d_probes.json"
+    path.write_text(json.dumps(traces, separators=(",", ":")) + "\n", encoding="utf-8")
+    print(f"[kwave-reference] wrote {path} (final field relative L2 {final_error:.6e})")
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Generate k-Wave reference fields.")
+    parser = argparse.ArgumentParser(description="Generate k-Wave reference data.")
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT)
     parser.add_argument("--case", action="append", dest="cases", default=None)
+    parser.add_argument(
+        "--receiver-traces",
+        action="store_true",
+        help="regenerate the driven receiver traces from the pinned archive",
+    )
     args = parser.parse_args()
+
+    if args.receiver_traces:
+        if args.cases:
+            parser.error("--receiver-traces cannot be combined with --case")
+        generate_receiver_traces(args.out)
+        return 0
 
     selected = CASES
     if args.cases:

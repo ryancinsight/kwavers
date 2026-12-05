@@ -1185,8 +1185,11 @@ jobs:
           # This narrower consumer restores only.
           save-if: false
 
-      - name: k-Wave analytical comparison tests
+      - name: Analytical wave and error-metric helper tests
         run: cargo nextest run --locked -p kwavers-solver --lib validation::kwave_comparison
+
+      - name: Solver comparison against pinned k-Wave fields and receiver traces
+        run: cargo nextest run --locked -p kwavers --test kwave_reference_parity
 
       - name: Literature validation tests
         run: cargo nextest run --locked -p kwavers-solver --lib validation::literature

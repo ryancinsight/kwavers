@@ -4,7 +4,9 @@
 //! The reference fields under `tests/reference/kwave/` were produced by
 //! `k-wave-python` driving the reference `kspaceFirstOrder-OMP` binary, and are
 //! committed with a manifest recording their provenance and the exact
-//! discretization used. `scripts/generate_kwave_reference.py` regenerates them.
+//! discretization used. For the driven 2D case, the pinned NumPy k-Wave backend
+//! also supplies signed receiver traces. `scripts/generate_kwave_reference.py`
+//! regenerates the reference data.
 //!
 //! # Why this is a differential oracle and not a coincidence
 //!
@@ -74,6 +76,7 @@ struct Manifest {
 #[derive(Debug, Clone, Deserialize)]
 struct CaseRecord {
     archive: String,
+    sha256: String,
     shape: Vec<usize>,
     dx_m: f64,
     dt_s: f64,
@@ -529,20 +532,12 @@ fn run_fdtd(grid: &Grid, seed: &Array3<f64>, dt: f64, steps: usize) -> KwaversRe
         .to_contiguous())
 }
 
-/// Propagate the case's driven point source and return the final pressure.
-///
-/// This takes the solver directly rather than going through `PluginManager`,
-/// because the plugin path constructs its solver with an empty `GridSource` and
-/// never forwards the sources handed to `execute`. A driven comparison has to
-/// reach the solver's own source handling, which is where the mask indexing,
-/// the per-step signal lookup, and k-Wave's source scaling and k-space source
-/// correction actually live.
-fn run_pstd_driven(
+/// Configure the native PSTD solver with the source samples from the archive.
+fn driven_pstd_solver(
     grid: &Grid,
     case: &CaseRecord,
-    dt: f64,
-    steps: usize,
-) -> KwaversResult<Array3<f64>> {
+    mut config: PSTDConfig,
+) -> KwaversResult<PSTDSolver> {
     let cells = case.driven_cells();
     assert!(
         !cells.is_empty(),
@@ -568,12 +563,21 @@ fn run_pstd_driven(
         ..GridSource::new_empty()
     };
 
+    config.nonlinearity = case.bona.is_some();
+    let medium = reference_medium(grid, case, config.absorption_mode.clone())?;
+    PSTDSolver::new(config, grid.clone(), medium.as_ref(), source)
+}
+
+/// Propagate the case's driven point source and return the final pressure.
+fn run_pstd_driven(
+    grid: &Grid,
+    case: &CaseRecord,
+    dt: f64,
+    steps: usize,
+) -> KwaversResult<Array3<f64>> {
     let mut config = reference_pstd_config(dt);
     config.nt = steps;
-    config.nonlinearity = case.bona.is_some();
-
-    let medium = reference_medium(grid, case, config.absorption_mode.clone())?;
-    let mut solver = PSTDSolver::new(config, grid.clone(), medium.as_ref(), source)?;
+    let mut solver = driven_pstd_solver(grid, case, config)?;
     solver.run_orchestrated(steps)?;
     Ok(solver.fields.p.to_contiguous())
 }
@@ -1220,12 +1224,31 @@ fn pstd_matches_kwave_on_a_driven_point_source() {
     let reference = load_reference_field(case, "p_final");
 
     let radius = case.compare_radius_cells;
-    let measured = agreement(
-        &window(&field, &case.shape, radius),
-        &window(&reference, &case.shape, radius),
-    );
+    let reference_window = window(&reference, &case.shape, radius);
+    let measured = agreement(&window(&field, &case.shape, radius), &reference_window);
     report("src_tone_burst_2d", case.steps, case.dt_s, &measured);
     assert_parity("src_tone_burst_2d", &measured, DRIVEN_RELATIVE_L2_MAX);
+
+    // A correct-looking ring alone is insufficient: preserve both location
+    // and pressure amplitude, and reject a drive that deposits no pressure.
+    let amplified: Vec<_> = reference_window.iter().map(|p| p * 1.1).collect();
+    let one_cell_off =
+        Array3::from_shape_fn((nx, ny, nz), |[i, j, k]| reference[[(i + 1) % nx, j, k]]);
+    for (fault, candidate) in [
+        ("no pressure", vec![0.0; reference_window.len()]),
+        ("10% gain error", amplified),
+        (
+            "one-cell spatial shift",
+            window(&one_cell_off, &case.shape, radius),
+        ),
+    ] {
+        let rejected = agreement(&candidate, &reference_window);
+        assert!(
+            rejected.relative_l2 > DRIVEN_RELATIVE_L2_MAX,
+            "the driven reference does not distinguish {fault}: relative L2 {}",
+            rejected.relative_l2
+        );
+    }
 
     // The burst has ended by the final step, so the field is an outgoing ring
     // rather than a source still ringing. Requiring the peak to sit away from
@@ -1236,6 +1259,92 @@ fn pstd_matches_kwave_on_a_driven_point_source() {
         peak_radius >= 8.0,
         "the driven field peaks {peak_radius:.1} cells from the source at          {peak_value:.6}; a propagating burst should have left the source cell"
     );
+}
+
+#[derive(Deserialize)]
+struct ReceiverReference {
+    base_archive_sha256: String,
+    dt_s: f64,
+    probe_xy: Vec<[usize; 2]>,
+    pressure_pa: Vec<Vec<f64>>,
+}
+
+#[test]
+fn pstd_matches_kwave_driven_receiver_traces() {
+    const RELATIVE_LINF_MAX: f64 = 0.05;
+
+    let manifest = load_manifest();
+    let case = &manifest.cases["src_tone_burst_2d"];
+    let reference: ReceiverReference = serde_json::from_str(include_str!(
+        "reference/kwave/src_tone_burst_2d_probes.json"
+    ))
+    .expect("parse the k-Wave receiver fixture");
+    assert_eq!(reference.base_archive_sha256, case.sha256);
+    assert_eq!(reference.dt_s, case.dt_s);
+    assert_eq!(reference.probe_xy.len(), 4);
+    assert_eq!(reference.pressure_pa.len(), reference.probe_xy.len());
+
+    let (nx, ny, nz) = padded_shape(&case.shape);
+    let grid = Grid::new(nx, ny, nz, case.dx_m, case.dx_m, case.dx_m).expect("reference grid");
+    let mut sensor_mask = Array3::from_elem((nx, ny, nz), false);
+    for &[x, y] in &reference.probe_xy {
+        assert!(
+            !sensor_mask[[x, y, 0]],
+            "duplicate reference probe ({x}, {y})"
+        );
+        sensor_mask[[x, y, 0]] = true;
+    }
+
+    let mut config = reference_pstd_config(case.dt_s);
+    config.nt = case.steps;
+    config.sensor_mask = Some(sensor_mask);
+    let mut solver = driven_pstd_solver(&grid, case, config).expect("driven PSTD solver");
+    solver
+        .run_orchestrated(case.steps)
+        .expect("driven receiver run");
+    // The recorder also allocates space for an IVP initial-condition sample.
+    // The recorded view counts actual samples rather than that capacity.
+    let recorded = solver
+        .recorded_pressure_view()
+        .expect("recorded sensor pressure");
+    assert_eq!(recorded.shape(), [reference.probe_xy.len(), case.steps]);
+    assert_eq!(solver.sensor_indices().len(), reference.probe_xy.len());
+
+    for (&[x, y], expected) in reference.probe_xy.iter().zip(&reference.pressure_pa) {
+        let row = solver
+            .sensor_indices()
+            .iter()
+            .position(|&cell| cell == (x, y, 0))
+            .expect("reference probe corresponds to a recorded sensor");
+        let actual: Vec<_> = (0..case.steps).map(|step| recorded[[row, step]]).collect();
+        assert_eq!(expected.len(), case.steps);
+        assert!(actual.iter().chain(expected).all(|p| p.is_finite()));
+
+        let measured = agreement(&actual, expected);
+        eprintln!(
+            "src_tone_burst_2d receiver ({x}, {y}): {} samples at dt={:e} s, rel_l2={:.6e}, rel_linf={:.6e}",
+            case.steps, case.dt_s, measured.relative_l2, measured.relative_linf
+        );
+        assert!(
+            measured.relative_l2 < DRIVEN_RELATIVE_L2_MAX
+                && measured.relative_linf < RELATIVE_LINF_MAX,
+            "receiver ({x}, {y}): L2 = {}, L∞ = {}",
+            measured.relative_l2,
+            measured.relative_linf
+        );
+
+        // An unintended zero initial sample delays a driven trace by one update.
+        let delayed: Vec<_> = std::iter::once(0.0)
+            .chain(actual.iter().copied())
+            .take(case.steps)
+            .collect();
+        let shifted = agreement(&delayed, expected);
+        assert!(
+            shifted.relative_l2 >= DRIVEN_RELATIVE_L2_MAX
+                || shifted.relative_linf >= RELATIVE_LINF_MAX,
+            "receiver ({x}, {y}) did not distinguish a one-step delay"
+        );
+    }
 }
 
 /// Return the magnitude and source-relative radius of the field's largest cell.
