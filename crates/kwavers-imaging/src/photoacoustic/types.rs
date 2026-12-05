@@ -1,4 +1,8 @@
 use super::pressure_series::PressureFieldSeries;
+use aequitas::systems::si::{
+    quantities::{EnergyPerArea, Frequency, Length, Pressure, Time},
+    units::Nanometer,
+};
 use kwavers_core::constants::numerical::MHZ_TO_HZ;
 use kwavers_core::constants::optical::REFRACTIVE_INDEX_SOFT_TISSUE;
 use kwavers_core::constants::{GRUNEISEN_WATER_20C, SOUND_SPEED_WATER_SIM};
@@ -7,13 +11,15 @@ use leto::{Array2, Array3};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct WavelengthBand {
-    pub wavelength_nm: f64,
+    pub wavelength: Length,
 }
 
 impl WavelengthBand {
     #[must_use]
     pub fn new(wavelength_nm: f64) -> Self {
-        Self { wavelength_nm }
+        Self {
+            wavelength: Length::from_unit::<Nanometer>(wavelength_nm),
+        }
     }
 }
 
@@ -140,17 +146,17 @@ pub struct InitialPressure {
 
 #[derive(Debug, Clone)]
 pub struct PhotoacousticSignalSet {
-    pub sensor_positions: Vec<[f64; 3]>,
-    pub sensor_data: Array2<f64>,
-    pub sampling_frequency_hz: f64,
+    pub sensor_positions: Vec<[Length; 3]>,
+    pub sensor_data: Pressure<Array2<f64>>,
+    pub sampling_frequency: Frequency,
 }
 
 #[derive(Debug, Clone)]
 pub struct PhotoacousticSimulation {
-    pub optical_fluence: Array3<f64>,
+    pub optical_fluence: EnergyPerArea<Array3<f64>>,
     pub initial_pressure: InitialPressure,
     pub pressure_fields: PressureFieldSeries,
-    pub time_points: Vec<f64>,
+    pub time_points: Vec<Time>,
     pub signals: PhotoacousticSignalSet,
     pub reconstruction: Array3<f64>,
 }
@@ -158,11 +164,11 @@ pub struct PhotoacousticSimulation {
 #[derive(Debug, Clone)]
 pub struct PhotoacousticValidationReport {
     pub optical_model: String,
-    pub wavelength_nm: f64,
+    pub wavelength: Length,
     pub stress_confined: bool,
     pub thermal_confined: bool,
     pub total_optical_energy: f64,
-    pub max_initial_pressure: f64,
+    pub max_initial_pressure: Pressure,
     pub relative_pressure_balance_error: f64,
 }
 
