@@ -111,8 +111,16 @@ pub(super) fn compute_profile(profile: ProfileMut<'_>, n: usize, spec: &ProfileS
         return;
     }
 
-    let mut assign = |idx: usize, q: f64, sigma_val: f64| {
-        let kappa_val = (kappa_max - 1.0).mul_add(q.powf(polynomial_order), 1.0); // 1 + (κ_max−1)·q^m
+    let sigma_max = pml_alpha * (sound_speed / dx);
+    let mut assign = |idx: usize, q: f64| {
+        let grade = if polynomial_order == 4.0 {
+            // Preserve the historical quartic calculation at the default order.
+            q.powi(4)
+        } else {
+            q.powf(polynomial_order)
+        };
+        let sigma_val = sigma_max * grade;
+        let kappa_val = (kappa_max - 1.0).mul_add(grade, 1.0); // 1 + (κ_max−1)·q^m
         let alpha_val = alpha_max * (1.0 - q); // α_max·(1−q)
         profile.sigma[idx] = sigma_val;
         profile.kappa[idx] = kappa_val;
@@ -134,21 +142,13 @@ pub(super) fn compute_profile(profile: ProfileMut<'_>, n: usize, spec: &ProfileS
     let t = thickness as f64;
     for i in 0..thickness.min(n) {
         let q = ((t - i as f64 - shift) / t).abs();
-        assign(
-            i,
-            q,
-            pml_alpha * (sound_speed / dx) * q.powf(polynomial_order),
-        );
+        assign(i, q);
     }
 
     let right_start = n.saturating_sub(thickness);
     for i in right_start..n {
         let q = ((i - right_start) as f64 + 1.0 + shift) / t;
-        assign(
-            i,
-            q,
-            pml_alpha * (sound_speed / dx) * q.powf(polynomial_order),
-        );
+        assign(i, q);
     }
 }
 

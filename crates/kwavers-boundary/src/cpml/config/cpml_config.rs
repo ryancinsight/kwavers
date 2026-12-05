@@ -4,9 +4,6 @@ use super::per_dimension::{PerDimensionAlpha, PerDimensionPML};
 use kwavers_core::error::{ConfigError, KwaversResult};
 use serde::{Deserialize, Serialize};
 
-/// Minimum cosine theta value to prevent division by zero in reflection estimation.
-const MIN_COS_THETA_FOR_REFLECTION: f64 = 0.1;
-
 /// Configuration for Convolutional PML.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CPMLConfig {
@@ -76,17 +73,11 @@ pub struct CPMLConfig {
     /// `0` disables the α term. CFS-PML uses `≈ π·f₀` to absorb evanescent and
     /// low-frequency/grazing energy (Roden & Gedney 2000). Set via [`Self::with_cfs_pml`].
     pub alpha_max: f64,
-    /// Target reflection coefficient (e.g., 1e-6) used to *estimate* boundary
-    /// performance via [`Self::theoretical_reflection`].
+    /// Design reflection target (e.g., 1e-6), retained for configuration compatibility.
     ///
-    /// It does **not** shape the absorbing profile. σ follows the k-Wave form
-    /// `pml_alpha·(c/dx)·q^m` (`m = polynomial_order`, default 4), which
-    /// carries no R₀ term, so tightening this
-    /// value does not make the layer absorb more — raise `sigma_factor` or the
-    /// PML thickness instead. Asserted by
-    /// `target_reflection_does_not_enter_the_profile`; whether to adopt the
-    /// Roden–Gedney `σ_max = −(m+1)c₀ln(R₀)/(2d)` grading in its place is
-    /// tracked as KW-BND-099.
+    /// The active k-Wave grading and its theoretical estimate use per-axis
+    /// damping and thickness. A target-based conductivity calibration is tracked
+    /// in KW-BND-099.
     pub target_reflection: f64,
     /// Enable grazing angle absorption.
     pub grazing_angle_absorption: bool,
@@ -286,11 +277,11 @@ impl CPMLConfig {
             .into());
         }
 
-        if self.polynomial_order < 1.0 {
+        if !self.polynomial_order.is_finite() || self.polynomial_order < 1.0 {
             return Err(ConfigError::InvalidValue {
                 parameter: "polynomial_order".to_owned(),
                 value: self.polynomial_order.to_string(),
-                constraint: "Polynomial order must be >= 1.0".to_owned(),
+                constraint: "Polynomial order must be finite and >= 1.0".to_owned(),
             }
             .into());
         }
@@ -334,75 +325,56 @@ impl CPMLConfig {
         Ok(())
     }
 
-    /// Theoretical reflection coefficient for a given grazing angle.
+    /// Theoretical amplitude reflection for the thickest PML axis.
     ///
-    /// Uses maximum thickness across all dimensions.
-    /// Reference: Collino & Tsogka (2001).
+    /// The input is the cosine of the angle from the axis normal. When
+    /// multiple axes have the maximum thickness, this uses the smallest
+    /// damping factor among them.
     ///
-    /// # Reflection model
-    ///
-    /// Integrating the graded conductivity across the layer gives
-    ///
-    /// ```text
-    /// R(θ) = exp(−2·cosθ·σ_max·L / ((m + 1)·c))
-    /// ```
-    ///
-    /// with `L = thickness · dx` the layer depth in metres and
-    /// `m = polynomial_order`. `σ_max` is taken as the Roden & Gedney
-    /// R₀-derived value
-    ///
-    /// ```text
-    /// σ_max = −(m + 1)·c·ln(R₀) / (2·L),   R₀ = target_reflection
-    /// ```
-    ///
-    /// — the grading stated in the profiles module's governing theory —
-    /// rather than the k-Wave `pml_alpha·(c/dx)` scale of the implemented
-    /// profile. That choice makes the estimate exact at normal incidence
-    /// by construction (`R(0) = R₀`) and degrades it as `R₀^cosθ` toward
-    /// grazing. It remains an estimate of the design target, not of the
-    /// shipped profile (see [`Self::target_reflection`] and KW-BND-099).
-    /// A zero-thickness layer has no absorption length; the estimate then
-    /// degenerates to `R₀` itself.
+    /// The Collino–Tsogka (2001) continuous, conductivity-only model is
+    /// `R(θ) = exp(−2·cosθ·σ_max·L / ((m+1)·c))`. For k-Wave grading,
+    /// `σ_max = pml_alpha·c/dx` and `L = thickness·dx`, so the spacing and
+    /// speed cancel. Zero thickness or grazing incidence gives `R = 1`.
     #[must_use]
-    pub fn theoretical_reflection(&self, cos_theta: f64, dx: f64, sound_speed: f64) -> f64 {
-        let cos_theta = cos_theta.max(MIN_COS_THETA_FOR_REFLECTION);
-        let m = self.polynomial_order;
-        let layer_depth = self.per_dimension.max_thickness() as f64 * dx;
-        if layer_depth <= 0.0 {
-            return self.target_reflection;
-        }
-        let sigma_max =
-            -(m + 1.0) * sound_speed * self.target_reflection.ln() / (2.0 * layer_depth);
-        (-2.0 * cos_theta * sigma_max * layer_depth / ((m + 1.0) * sound_speed)).exp()
+    pub fn theoretical_reflection(&self, cos_theta: f64, _dx: f64, _sound_speed: f64) -> f64 {
+        let thickness = self.per_dimension.max_thickness();
+        let pml_alpha = [
+            (self.per_dimension.x, self.per_dimension_alpha.x),
+            (self.per_dimension.y, self.per_dimension_alpha.y),
+            (self.per_dimension.z, self.per_dimension_alpha.z),
+        ]
+        .into_iter()
+        .filter(|&(cells, _)| cells == thickness)
+        .map(|(_, alpha)| alpha)
+        .fold(f64::INFINITY, f64::min);
+        self.reflection_from_profile(cos_theta, thickness, pml_alpha)
     }
 
-    /// Theoretical reflection for a specific dimension.
+    /// Theoretical amplitude reflection for an axis (0=x, 1=y, 2=z).
     ///
-    /// Same model as [`Self::theoretical_reflection`], with the layer depth
-    /// taken from that dimension's thickness. Because `σ_max` is derived
-    /// from the same depth, the depth cancels and every dimension reports
-    /// the same estimate for a given angle; the per-dimension entry point
-    /// is retained for call-site symmetry with the other per-dimension
-    /// accessors.
+    /// Uses the model in [`Self::theoretical_reflection`] with the specified
+    /// axis's thickness and damping factor.
+    ///
     /// # Errors
-    /// - Propagates any [`kwavers_core::error::KwaversError`] returned by called functions.
-    ///
+    /// Returns an error when the axis index is out of range.
     pub fn theoretical_reflection_for_dimension(
         &self,
         dim: usize,
         cos_theta: f64,
-        dx: f64,
-        sound_speed: f64,
+        _dx: f64,
+        _sound_speed: f64,
     ) -> KwaversResult<f64> {
-        let cos_theta = cos_theta.max(MIN_COS_THETA_FOR_REFLECTION);
-        let m = self.polynomial_order;
-        let layer_depth = self.per_dimension.get(dim)? as f64 * dx;
-        if layer_depth <= 0.0 {
-            return Ok(self.target_reflection);
+        let thickness = self.per_dimension.get(dim)?;
+        let pml_alpha = self.sigma_factor_for_dimension(dim)?;
+        Ok(self.reflection_from_profile(cos_theta, thickness, pml_alpha))
+    }
+
+    fn reflection_from_profile(&self, cos_theta: f64, thickness: usize, pml_alpha: f64) -> f64 {
+        let cos_theta = cos_theta.clamp(0.0, 1.0);
+        if thickness == 0 || cos_theta == 0.0 {
+            return 1.0;
         }
-        let sigma_max =
-            -(m + 1.0) * sound_speed * self.target_reflection.ln() / (2.0 * layer_depth);
-        Ok((-2.0 * cos_theta * sigma_max * layer_depth / ((m + 1.0) * sound_speed)).exp())
+        (-2.0 * cos_theta * pml_alpha * thickness as f64 / (self.polynomial_order + 1.0)).exp()
     }
 }
 
@@ -425,42 +397,32 @@ mod tests {
         cfg.validate().expect("π·f₀ CFS config must be valid");
     }
 
-    /// With the R₀-derived `σ_max`, the reflection estimate must be exact
-    /// at normal incidence: `R(0) = R₀ = target_reflection`. The previous
-    /// formula multiplied `target_reflection` in as a prefactor over an
-    /// exponent of ≈ −3×10⁶ at these defaults and returned exactly 0.0.
     #[test]
-    fn theoretical_reflection_at_normal_incidence_equals_target() {
-        let cfg = CPMLConfig::default();
-        let r = cfg.theoretical_reflection(1.0, 1e-3, 1500.0);
-        let r0 = cfg.target_reflection;
-        assert!(
-            (r - r0).abs() / r0 < 1e-9,
-            "R(0) = {r:e} should equal R0 = {r0:e}"
-        );
+    fn theoretical_reflection_at_default_normal_incidence() {
+        let config = CPMLConfig::default();
+        let expected = (-16.0_f64).exp();
+        let actual = config.theoretical_reflection(1.0, 1e-3, 1500.0);
+        assert!((actual - expected).abs() / expected < 1e-12);
     }
 
-    /// The exponent is linear in `cosθ`, so `R(θ) = R₀^cosθ`: at
-    /// `cosθ = 0.5` the estimate is `sqrt(R₀)`, for the aggregate and the
-    /// per-dimension entry point alike.
     #[test]
-    fn theoretical_reflection_scales_as_r0_pow_cos_theta() {
-        let cfg = CPMLConfig::default();
-        let r0 = cfg.target_reflection;
-        let expected = r0.sqrt();
-        let r = cfg.theoretical_reflection(0.5, 1e-3, 1500.0);
-        assert!(
-            (r - expected).abs() / expected < 1e-9,
-            "R(60°) = {r:e} should equal sqrt(R0) = {expected:e}"
-        );
-        for dim in 0..3 {
-            let rd = cfg
-                .theoretical_reflection_for_dimension(dim, 1.0, 1e-3, 1500.0)
-                .expect("dimension in range");
-            assert!(
-                (rd - r0).abs() / r0 < 1e-9,
-                "R_dim{dim}(0) = {rd:e} should equal R0 = {r0:e}"
-            );
+    fn theoretical_reflection_uses_weakest_damping_for_tied_thickest_axes() {
+        let config = CPMLConfig::default()
+            .with_pml_size(5, 5, 4)
+            .with_alpha_xyz(6.0, 2.0, 1.0);
+        let expected = (-4.0_f64).exp();
+        let actual = config.theoretical_reflection(1.0, 1e-3, 1500.0);
+        assert!((actual - expected).abs() / expected < 1e-12);
+    }
+
+    #[test]
+    fn polynomial_order_must_be_finite() {
+        for polynomial_order in [f64::NAN, f64::INFINITY] {
+            let config = CPMLConfig {
+                polynomial_order,
+                ..CPMLConfig::default()
+            };
+            assert!(config.validate().is_err());
         }
     }
 

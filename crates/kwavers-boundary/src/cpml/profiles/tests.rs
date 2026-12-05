@@ -227,61 +227,56 @@ fn test_fused_pml_matches_sequential_pml() {
     }
 }
 
-/// `CPMLConfig::polynomial_order` must reach the profile kernel: two
-/// configs differing only in the order produce different σ profiles,
-/// graded `σ ∝ q^m`. Before the field was wired through, the kernel
-/// hardcoded `q⁴` and both builds below were identical.
-///
-/// The default order is 4.0 (the historical kernel behavior), so a
-/// default config and an explicit order-4 config produce identical
-/// profiles — behavior at default settings is unchanged.
 #[test]
-fn polynomial_order_changes_the_sigma_profile() {
+fn polynomial_order_grades_sigma_and_kappa() {
     let c0 = SOUND_SPEED_WATER_SIM;
-    let dx = 1e-3_f64;
-    let dt = 1e-7_f64;
+    let dx = 1e-3;
+    let dt = 1e-7;
     let grid = Grid::new(32, 32, 32, dx, dx, dx).expect("grid");
+    let config = CPMLConfig::with_thickness(10)
+        .with_alpha(2.0)
+        .with_cfs_pml(3.0, 0.0);
+    let quartic = CPMLProfiles::new(&config, &grid, c0, dt).expect("quartic profile");
+    let quadratic = CPMLProfiles::new(
+        &CPMLConfig {
+            polynomial_order: 2.0,
+            ..config
+        },
+        &grid,
+        c0,
+        dt,
+    )
+    .expect("quadratic profile");
 
-    assert_eq!(CPMLConfig::default().polynomial_order, 4.0);
+    // The innermost left PML cell is at q = 0.1, so q² / q⁴ = 100.
+    let sigma_ratio = quadratic.sigma_x[9] / quartic.sigma_x[9];
+    let kappa_ratio = (quadratic.kappa_x[9] - 1.0) / (quartic.kappa_x[9] - 1.0);
+    assert!((sigma_ratio - 100.0).abs() < 1e-9);
+    assert!((kappa_ratio - 100.0).abs() < 1e-9);
+}
 
-    let build = |config: &CPMLConfig| {
-        CPMLProfiles::new(config, &grid, c0, dt).expect("CPMLProfiles::new should succeed")
-    };
-    let base = CPMLConfig::with_thickness(10).with_alpha(2.0);
-    let m2 = build(&CPMLConfig {
-        polynomial_order: 2.0,
-        ..base.clone()
-    });
-    let m4 = build(&CPMLConfig {
-        polynomial_order: 4.0,
-        ..base
-    });
+#[test]
+fn default_order_preserves_legacy_quartic_grading() {
+    let c0 = SOUND_SPEED_WATER_SIM;
+    let dx = 1e-3;
+    let grid = Grid::new(48, 48, 48, dx, dx, dx).expect("grid");
+    let config = CPMLConfig::default();
+    assert_eq!(config.polynomial_order, 4.0);
+    let profiles = CPMLProfiles::new(&config, &grid, c0, 1e-7).expect("profiles");
+    let wall_sigma = config.per_dimension_alpha.x * (c0 / dx);
 
-    assert_ne!(
-        m2.sigma_x.as_slice(),
-        m4.sigma_x.as_slice(),
-        "polynomial_order must change the sigma profile"
-    );
-
-    // Innermost left-PML cell (index 9 of 10, shift 0): q = 0.1, so
-    // σ ∝ q^m and σ(m=2)/σ(m=4) = q^-2 = 100.
-    let ratio = m2.sigma_x[9] / m4.sigma_x[9];
-    assert!(
-        (ratio - 100.0).abs() / 100.0 < 1e-9,
-        "sigma ratio at q=0.1 should be 100, got {ratio}"
-    );
-
-    // Default settings are bit-identical to an explicit order-4 config.
-    let default_profiles = build(&CPMLConfig::default());
-    let explicit_m4 = build(&CPMLConfig {
-        polynomial_order: 4.0,
-        ..CPMLConfig::default()
-    });
-    assert_eq!(
-        default_profiles.sigma_x.as_slice(),
-        explicit_m4.sigma_x.as_slice(),
-        "default profile must equal the explicit m=4 profile"
-    );
+    for i in 0..config.per_dimension.x {
+        let q = (20.0 - i as f64) / 20.0;
+        let q_staggered = (20.0 - i as f64 - 0.5) / 20.0;
+        assert_eq!(
+            profiles.sigma_x[i].to_bits(),
+            (wall_sigma * q.powi(4)).to_bits()
+        );
+        assert_eq!(
+            profiles.sigma_x_sgx[i].to_bits(),
+            (wall_sigma * q_staggered.powi(4)).to_bits()
+        );
+    }
 }
 
 /// Roden-Gedney coefficients reduce to `b = exp(-sigma dt)` and `a = b - 1`.
@@ -429,16 +424,7 @@ fn test_cfs_pml_grading_and_coefficients() {
 }
 
 /// ## Theorem
-/// `target_reflection` does not enter the absorbing profile: the σ grading is
-/// the k-Wave `pml_alpha·(c/dx)·q⁴` form, which carries no R₀ term. Tightening
-/// it changes nothing about how much energy the layer absorbs.
-///
-/// ## Why this is pinned
-/// The field reads as the PML's design reflection, so it invites being tuned
-/// for a quieter boundary. It feeds only [`CPMLConfig::theoretical_reflection`].
-/// Whether to wire the Roden–Gedney `σ_max = −(m+1)c₀ln(R₀)/(2d)` form in its
-/// place is a live question (KW-BND-099); until then the silence is asserted
-/// rather than left for a user to discover by not observing an effect.
+/// The k-Wave profile uses the per-axis damping scale and polynomial order.
 #[test]
 fn target_reflection_does_not_enter_the_profile() {
     let grid = Grid::new(32, 32, 32, 1e-4, 1e-4, 1e-4).expect("grid");
@@ -470,4 +456,56 @@ fn target_reflection_does_not_enter_the_profile() {
     assert_eq!(loose.a_x.as_slice(), tight.a_x.as_slice());
     assert_eq!(loose.b_x_sgx.as_slice(), tight.b_x_sgx.as_slice());
     assert_eq!(loose.a_x_sgx.as_slice(), tight.a_x_sgx.as_slice());
+}
+
+#[test]
+fn reflection_uses_realized_conductivity() {
+    let dx = 0.001;
+    let c = SOUND_SPEED_WATER_SIM;
+    let mut config = CPMLConfig::default()
+        .with_pml_size(4, 9, 0)
+        .with_alpha_xyz(3.0, 1.0, 8.0);
+    config.polynomial_order = 2.5;
+    let profiles = CPMLProfiles::new(
+        &config,
+        &Grid::new(32, 32, 1, dx, dx, dx).expect("valid grid"),
+        c,
+        1e-7,
+    )
+    .expect("valid profile");
+
+    for (dim, cells, wall_sigma) in [(0, 4.0, profiles.sigma_x[0]), (1, 9.0, profiles.sigma_y[0])] {
+        // Collino–Tsogka round-trip attenuation through the continuous
+        // polynomial using the wall conductivity produced by the kernel.
+        let normal = (-2.0 * wall_sigma * (cells * dx) / ((2.5 + 1.0) * c)).exp();
+        let estimate = config
+            .theoretical_reflection_for_dimension(dim, 1.0, dx, c)
+            .unwrap();
+        assert!(
+            (estimate - normal).abs() < 1e-12,
+            "axis {dim}: profile predicts {normal:e}, got {estimate:e}"
+        );
+        let oblique = config
+            .theoretical_reflection_for_dimension(dim, 0.5, dx, c)
+            .unwrap();
+        assert!((oblique - normal.sqrt()).abs() < 1e-12);
+    }
+
+    let expected_y = (-2.0_f64 * 9.0 / 3.5).exp();
+    assert!((config.theoretical_reflection(1.0, dx, c) - expected_y).abs() < 1e-12);
+    let prior = config.theoretical_reflection(1.0, dx, c);
+    config.target_reflection = 1e-3;
+    assert_eq!(config.theoretical_reflection(1.0, dx, c), prior);
+}
+
+#[test]
+fn reflection_is_unattenuated_at_grazing_or_without_a_layer() {
+    let config = CPMLConfig::default().with_pml_size(4, 9, 0);
+    assert_eq!(config.theoretical_reflection(0.0, 0.001, 1500.0), 1.0);
+    assert_eq!(
+        config
+            .theoretical_reflection_for_dimension(2, 1.0, 0.001, 1500.0)
+            .unwrap(),
+        1.0
+    );
 }

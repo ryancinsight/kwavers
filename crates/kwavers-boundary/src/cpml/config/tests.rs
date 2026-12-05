@@ -76,33 +76,20 @@ fn test_cpml_config_dimension_methods_preserve_axis_values() {
     assert_eq!(cfg.sigma_factor.to_bits(), 5.0_f64.to_bits());
 }
 
-/// The per-dimension estimate uses the R₀-derived `σ_max` for that axis,
-/// so the axis depth cancels: every axis reports `R(θ) = R₀^cosθ`,
-/// independent of its thickness. (The previous version of this test
-/// recomputed its expectation with the same dimensionally inconsistent
-/// formula it was testing and asserted bit-equality at 0.0.)
 #[test]
-fn test_theoretical_reflection_for_dimension_uses_axis_thickness() {
-    let cfg = CPMLConfig::default().with_pml_size(2, 3, 5).with_alpha(2.0);
-    let dx = 1.0e-3;
-    let sound_speed = SOUND_SPEED_WATER_SIM;
-    let r0 = cfg.target_reflection;
+fn test_theoretical_reflection_for_dimension_uses_axis_thickness_and_damping() {
+    let config = CPMLConfig::default()
+        .with_pml_size(2, 3, 5)
+        .with_alpha_xyz(3.0, 4.0, 2.0);
 
-    for dim in 0..3 {
-        let at_normal = cfg
-            .theoretical_reflection_for_dimension(dim, 1.0, dx, sound_speed)
+    for (dim, exponent) in [(0, -1.2_f64), (1, -2.4), (2, -2.0)] {
+        let actual = config
+            .theoretical_reflection_for_dimension(dim, 0.5, 1e-3, SOUND_SPEED_WATER_SIM)
             .unwrap();
+        let expected = exponent.exp();
         assert!(
-            (at_normal - r0).abs() / r0 < 1e-9,
-            "dim {dim}: R(0) = {at_normal:e} should equal R0 = {r0:e}"
-        );
-        let at_sixty = cfg
-            .theoretical_reflection_for_dimension(dim, 0.5, dx, sound_speed)
-            .unwrap();
-        let expected = r0.sqrt();
-        assert!(
-            (at_sixty - expected).abs() / expected < 1e-9,
-            "dim {dim}: R(60°) = {at_sixty:e} should equal sqrt(R0) = {expected:e}"
+            (actual - expected).abs() / expected < 1e-12,
+            "axis {dim}: expected {expected:e}, got {actual:e}"
         );
     }
 }
