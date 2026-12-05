@@ -1,7 +1,7 @@
 //! Skull and transcranial ultrasound physics for book chapters ch16, ch25.
 //!
 //! Covers: two-way skull insertion loss, random Gaussian phase screens,
-//! Hounsfield unit conversions (Schneider 1996), Strehl ratio, semi-infinite
+//! Hounsfield unit conversions (bounded reference calibration), Strehl ratio, semi-infinite
 //! solid surface temperature rise, and transfer-matrix skull transmission.
 
 use eunomia::Complex64;
@@ -63,34 +63,21 @@ pub fn skull_phase_screen(n: usize, sigma_phi_rad: f64, seed: u64) -> Vec<f64> {
 
 // ─── CT conversions ───────────────────────────────────────────────────────────
 
-/// Convert Hounsfield Units to acoustic sound speed (Schneider 1996), batched.
+/// Convert standard HU to reference-profile acoustic sound speed, batched.
 ///
-/// ```text
-/// c(HU) = 1500 + 0.50·HU   for HU < 0
-/// c(HU) = 1500 + 0.76·HU   for HU ≥ 0   [m/s]
-/// ```
-///
-/// Thin batch wrapper over the canonical `HuAcousticModel` (the SSOT for the
-/// HU→property fit); the default model *is* the Schneider calibration.
-///
-/// # Reference
-/// Schneider et al. (1996), *Phys. Med. Biol.* 41, 111.
+/// Historical function name retained for existing callers. Schneider (1996)
+/// did not establish an acoustic velocity fit. The canonical bounded cranial
+/// model is `HuAcousticModel`; scanner-specific work should use that typed API.
 #[must_use]
 pub fn hu_to_sound_speed_schneider(hu: &[f64]) -> Vec<f64> {
     let model = HuAcousticModel::default();
     hu.iter().map(|&h| model.sound_speed(h)).collect()
 }
 
-/// Convert Hounsfield Units to density (Schneider 1996), batched.
+/// Convert standard HU to reference-profile mass density, batched.
 ///
-/// ```text
-/// ρ(HU) = 1000 + 0.96·HU   [kg/m³]
-/// ```
-///
-/// Thin batch wrapper over the canonical `HuAcousticModel`.
-///
-/// # Reference
-/// Schneider et al. (1996), *Phys. Med. Biol.* 41, 111.
+/// Historical function name retained for compatibility. This delegates to
+/// the bounded cranial `HuAcousticModel`, not a universal scanner fit.
 #[must_use]
 pub fn hu_to_density_schneider(hu: &[f64]) -> Vec<f64> {
     let model = HuAcousticModel::default();
@@ -297,6 +284,49 @@ mod tests {
             t.im,
             expected_pressure
         );
+    }
+
+    #[test]
+    fn calibrated_ct_slabs_match_independent_finite_volume_oracle() {
+        // Independent conservative pressure-equation finite-volume solve,
+        // 2048 cells per slab; lossless water on both sides.
+        let model = HuAcousticModel::default();
+        let water = model.properties_from_hu(0.0).expect("water");
+        let z_water = water.impedance().into_base();
+        for (hu, thickness, numerical) in [
+            (-1000.0, 0.002, [
+                3.164_421_020_201_676e-7,
+                1.181_619_780_433_509e-6,
+                3.232_835_194_132_682e-7,
+                3.975_025_099_253_020e-7,
+            ]),
+            (1500.0, 0.006, [
+                0.780_694_986_644_270_5,
+                0.856_137_675_134_901_2,
+                0.286_453_391_749_100_3,
+                0.609_331_081_721_595_4,
+            ]),
+        ] {
+            let material = model.properties_from_hu(hu).expect("material");
+            for (frequency, expected) in
+                [220e3, 500e3, 650e3, 1e6].into_iter().zip(numerical)
+            {
+                let pressure = skull_transfer_matrix_transmission(
+                    frequency,
+                    z_water,
+                    material.impedance().into_base(),
+                    z_water,
+                    material.sound_speed.into_base(),
+                    thickness,
+                );
+                let intensity = pressure.norm_sqr();
+                let relative_error = (intensity - expected).abs() / expected;
+                assert!(
+                    relative_error < 5e-4,
+                    "HU={hu}, f={frequency}: intensity={intensity}, independent={expected}, error={relative_error}"
+                );
+            }
+        }
     }
 
     #[test]
