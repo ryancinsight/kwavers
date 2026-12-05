@@ -1,7 +1,7 @@
 //! Inherent impl methods for [`ReverseTimeMigration`]: top-level entry points.
 //!
 //! Delegates to focused submodules:
-//! - [`propagation`]   – forward / backward / wavefield reconstruction
+//! - [`propagation`]   – exact source and receiver wavefield time histories
 //! - [`wavefield`]     – single finite-difference time step (4th-order FD Laplacian)
 //! - [`imaging`]       – apply_imaging_condition (all six k-Wave variants)
 //! - [`laplacian`]     – 2nd-order spatial Laplacian and Laplacian filter
@@ -28,7 +28,7 @@ impl ReverseTimeMigration {
     /// Perform RTM for a single shot gather.
     ///
     /// # Algorithm
-    /// 1. Forward propagation of source wavefield (stored, decimated).
+    /// 1. Forward propagation, retaining the source pressure at every sample time.
     /// 2. Time-reversed backward propagation of receiver data.
     /// 3. Apply the configured imaging condition.
     /// 4. Accumulate source illumination.

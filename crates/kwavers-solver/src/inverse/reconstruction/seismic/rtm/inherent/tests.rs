@@ -213,4 +213,72 @@ mod cases {
              MHz-scale dt would do this)"
         );
     }
+
+    fn rtm_sampling_fixture() -> (ReverseTimeMigration, Grid) {
+        const DX: f64 = 1.0;
+        const CELLS_PER_WAVELENGTH: f64 = 10.0;
+        let c = SOUND_SPEED_WATER_SIM;
+        let [nx, ny, nz] = [9, 7, 7];
+        let config = SeismicImagingConfig {
+            nx,
+            ny,
+            nz,
+            dt: 0.3 * DX / (c * 3.0_f64.sqrt()),
+            source_frequency_hz: c / (CELLS_PER_WAVELENGTH * DX),
+            ..SeismicImagingConfig::default()
+        };
+        let grid = Grid::new(nx, ny, nz, DX, DX, DX).unwrap();
+        let rtm = ReverseTimeMigration::new(config, Array3::from_elem([nx, ny, nz], c));
+        (rtm, grid)
+    }
+
+    #[test]
+    fn source_frames_match_independently_terminated_runs() {
+        let (rtm, grid) = rtm_sampling_fixture();
+        let pos = (4, 3, 3);
+        let frames = rtm.forward_propagation(pos, &grid, 64).unwrap();
+
+        assert_eq!(frames.shape(), [64, grid.nx, grid.ny, grid.nz]);
+        // At about 58 steps per source period, the old 10-step interpolation
+        // changes intermediate frames and leaves steps 61 through 63 empty.
+        for n_steps in [22, 26, 61, 62, 63, 64] {
+            let t = n_steps - 1;
+            let prefix = rtm.forward_propagation(pos, &grid, n_steps).unwrap();
+            let reference = prefix.slice_with::<3>(&s![t, .., .., ..]).unwrap();
+            let actual = frames.slice_with::<3>(&s![t, .., .., ..]).unwrap();
+
+            assert!(reference.iter().any(|p| p.abs() > 1e-12), "empty frame {t}");
+            assert!(
+                actual.iter().eq(reference.iter()),
+                "source frame {t} did not match the same propagation ending at that step"
+            );
+        }
+    }
+
+    #[test]
+    fn source_and_receiver_frames_match_the_injection_sample_time() {
+        use aequitas::systems::si::quantities::{Frequency, Pressure, Time};
+        use kwavers_signal::DomainRickerWavelet;
+
+        let (rtm, grid) = rtm_sampling_fixture();
+        let pos = (4, 3, 3);
+        let source = DomainRickerWavelet::causal(
+            Frequency::from_base(rtm.config.source_frequency_hz),
+            Pressure::from_base(1.0),
+        )
+        .unwrap()
+        .samples(Time::from_base(rtm.config.dt), 1)
+        .unwrap()
+        .next()
+        .unwrap();
+        let forward = rtm.forward_propagation(pos, &grid, 1).unwrap();
+        let receiver_data = Array2::from_elem([1, 1], 3.0);
+        let backward = rtm
+            .backward_propagation(&receiver_data, &[pos], &grid, 1)
+            .unwrap();
+
+        let idx = [0, pos.0, pos.1, pos.2];
+        assert_eq!(forward[idx], source);
+        assert_eq!(backward[idx], receiver_data[[0, 0]]);
+    }
 }

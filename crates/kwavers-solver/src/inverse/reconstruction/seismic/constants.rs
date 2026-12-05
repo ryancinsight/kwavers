@@ -69,7 +69,10 @@ pub const SEDIMENT_VELOCITY: f64 = 2000.0;
 pub const BASEMENT_VELOCITY: f64 = 5000.0;
 
 // RTM (Reverse Time Migration) Constants
-/// Storage decimation factor for wavefield checkpointing
+/// Legacy RTM checkpoint spacing in time steps.
+///
+/// The built-in RTM propagator now records every frame. This value is
+/// retained for callers that use it for their own checkpointing.
 pub const RTM_STORAGE_DECIMATION: usize = 10;
 
 /// Amplitude threshold for RTM imaging condition
