@@ -45,6 +45,8 @@ pub struct AqueousIntegrationStats {
     pub rejected: usize,
     /// Accepted steps using Richardson extrapolation.
     pub extrapolated: usize,
+    /// Exact isolated-channel advances (no implicit step required).
+    pub exact: usize,
 }
 
 /// Reusable implicit workspace for the aqueous reaction system.
@@ -111,11 +113,17 @@ impl AqueousReactionIntegrator {
             }
             self.coefficients.push(coefficient);
         }
-        let system = CellSystem { kinetics, coefficients: &self.coefficients };
         let mut stats = AqueousIntegrationStats::default();
         if duration == 0.0 || current.iter().all(|value| *value == 0.0) {
             return Ok(stats);
         }
+        if let Some(next) = exact_isolated_channel(kinetics, &self.coefficients, &current, duration) {
+            *state = next.map(MolarConcentration::from_base);
+            stats.accepted = 1;
+            stats.exact = 1;
+            return Ok(stats);
+        }
+        let system = CellSystem { kinetics, coefficients: &self.coefficients };
         let mut remaining = duration;
         let mut proposed = duration;
         let mut coarse = [0.0; N];
@@ -160,6 +168,70 @@ impl AqueousReactionIntegrator {
         }
         Err(AqueousIntegrationError::StepLimit)
     }
+}
+
+// A positive-concentration support closure proves that the only reachable
+// reaction is isolated (including any species it produces). This is a
+// sufficient condition, not a test of instantaneous rate magnitude.
+fn exact_isolated_channel(
+    kinetics: &RadicalKinetics,
+    coefficients: &[f64],
+    state: &[f64; N],
+    duration: f64,
+) -> Option<[f64; N]> {
+    let mut reachable = state.map(|c| c > 0.0);
+    let mut active = None;
+    loop {
+        let mut changed = false;
+        for (i, (reaction, &k)) in kinetics.reactions.iter().zip(coefficients).enumerate() {
+            if k == 0.0 || !reaction.reactants.iter().all(|(s, _)| reachable[s.index()]) {
+                continue;
+            }
+            if active.is_some_and(|previous| previous != i) {
+                return None;
+            }
+            active = Some(i);
+            for &(species, amount) in &reaction.products {
+                if amount > 0.0 && !reachable[species.index()] {
+                    reachable[species.index()] = true;
+                    changed = true;
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    let Some(index) = active else { return Some(*state); };
+    let reaction = &kinetics.reactions[index];
+    let [(species, order)] = reaction.reactants.as_slice() else { return None; };
+    if reaction.products.iter().any(|(s, amount)| s == species && *amount > 0.0) {
+        return None;
+    }
+    let c0 = state[species.index()];
+    let k = coefficients[index];
+    let kt = k * duration;
+    if !kt.is_finite() {
+        return None;
+    }
+    let (remaining, consumed) = if *order == 1.0 {
+        (c0 * (-kt).exp(), -c0 * (-kt).exp_m1())
+    } else if *order == 2.0 {
+        let x = (kt * c0) * 2.0;
+        if !x.is_finite() {
+            return None;
+        }
+        (c0 / (1.0 + x), c0 * (x / (1.0 + x)))
+    } else {
+        return None;
+    };
+    let extent = consumed / *order;
+    let mut result = *state;
+    result[species.index()] = remaining;
+    for &(product, amount) in &reaction.products {
+        result[product.index()] = amount.mul_add(extent, result[product.index()]);
+    }
+    result.iter().copied().all(valid_nonnegative).then_some(result)
 }
 
 fn implicit_step(
@@ -254,7 +326,8 @@ mod tests {
         // Independent analytic solution: c(t)=c0/(1+4*k*[O2]*c0*t),
         // with the concentrations in M, not mol/m³.
         let t_half = 1.0 / (4.0 * 2.1e6 * 260e-6 * 1e-6);
-        solver.advance(&kinetics, &mut state, Time::from_base(t_half)).unwrap();
+        let stats = solver.advance(&kinetics, &mut state, Time::from_base(t_half)).unwrap();
+        assert_eq!(stats.exact, 1);
         assert!((state[ROSSpecies::NitricOxide.index()].into_base() / 1e-3 - 0.5).abs() < 1e-6);
     }
 
@@ -264,7 +337,8 @@ mod tests {
         let mut state = initial(ROSSpecies::SingletOxygen);
         let mut solver = AqueousReactionIntegrator::new().unwrap();
         let t = 5e-6;
-        solver.advance(&kinetics, &mut state, Time::from_base(t)).unwrap();
+        let stats = solver.advance(&kinetics, &mut state, Time::from_base(t)).unwrap();
+        assert_eq!(stats.exact, 1);
         let expected = (-2.9e5_f64 * t).exp();
         assert!((state[ROSSpecies::SingletOxygen.index()].into_base() / 1e-3 - expected).abs() < 1e-6);
     }
@@ -294,4 +368,56 @@ mod tests {
         assert!(solver.advance(&kinetics, &mut state, Time::from_base(1.0)).is_err());
         assert_eq!(before.map(|v| v.into_base()), state.map(|v| v.into_base()));
     }
+
+    #[test]
+    fn reachable_products_prevent_incorrect_isolated_shortcut() {
+        let kinetics = RadicalKinetics::new(7.0, 298.15);
+        let mut state = initial(ROSSpecies::AtomicHydrogen);
+        let mut solver = AqueousReactionIntegrator::new().unwrap();
+        let stats = solver.advance(&kinetics, &mut state, Time::from_base(1e-6)).unwrap();
+        assert_eq!(stats.exact, 0);
+        assert!(state[ROSSpecies::Superoxide.index()].into_base() > 0.0);
+    }
+
+    #[test]
+    fn first_order_exact_path_preserves_product_and_tiny_loss() {
+        let mut kinetics = isolated("Hydrogen oxygen reaction");
+        kinetics.reactions[0].rate_constant = 1.0;
+        let mut state = initial(ROSSpecies::AtomicHydrogen);
+        let mut solver = AqueousReactionIntegrator::new().unwrap();
+        let dt = 1e-12;
+        let stats = solver.advance(&kinetics, &mut state, Time::from_base(dt)).unwrap();
+        assert_eq!(stats.exact, 1);
+        // k_eff = 260e-6 / s, so product is 2.6e-19 mol/m³.
+        assert!((state[ROSSpecies::HydroperoxylRadical.index()].into_base() / 2.6e-19 - 1.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn zero_state_analytic_jacobian_matches_centered_difference() {
+        let kinetics = RadicalKinetics::new(7.4, 298.15);
+        let coefficients: Vec<_> = kinetics.reactions.iter().map(|r| kinetics.si_rate_constant(r)).collect();
+        let system = CellSystem { kinetics: &kinetics, coefficients: &coefficients };
+        let time = Instant::new(Time::from_base(0.0)).unwrap();
+        let mut state = [0.0; N];
+        state[ROSSpecies::NitricOxide.index()] = 1e-3;
+        let mut jacobian = [0.0; N * N];
+        system.jacobian(time, &state, &mut jacobian).unwrap();
+        let delta = 1e-9;
+        for column in 0..N {
+            let mut plus = state;
+            let mut minus = state;
+            plus[column] += delta;
+            minus[column] -= delta;
+            let mut f_plus = [0.0; N];
+            let mut f_minus = [0.0; N];
+            system.evaluate(time, &plus, &mut f_plus).unwrap();
+            system.evaluate(time, &minus, &mut f_minus).unwrap();
+            for row in 0..N {
+                let numerical = (f_plus[row] - f_minus[row]) / (2.0 * delta);
+                let analytical = jacobian[row * N + column];
+                assert!((numerical - analytical).abs() < 1e-7 * analytical.abs().max(1.0));
+            }
+        }
+    }
+
 }
