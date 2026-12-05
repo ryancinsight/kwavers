@@ -37,6 +37,8 @@ pub struct PhotoacousticParameters {
     pub absorption_coefficients: Vec<f64>,
     pub scattering_coefficients: Vec<f64>,
     pub anisotropy_factors: Vec<f64>,
+    /// One medium coefficient or identical repeats; empty selects water at 20 °C.
+    /// Values are not indexed by optical wavelength.
     pub gruneisen_parameters: Vec<f64>,
     pub pulse_duration: f64,
     /// Incident laser pulse fluence in J/m² (1 mJ/cm² = 10 J/m²).
@@ -54,7 +56,7 @@ impl Default for PhotoacousticParameters {
             absorption_coefficients: vec![10.0, 5.0, 2.0, 1.0],
             scattering_coefficients: vec![100.0, 80.0, 60.0, 40.0],
             anisotropy_factors: vec![0.9, 0.85, 0.8, 0.75],
-            gruneisen_parameters: vec![GRUNEISEN_WATER_20C; 4],
+            gruneisen_parameters: vec![GRUNEISEN_WATER_20C],
             pulse_duration: 10e-9,
             laser_fluence: 10.0,
             speed_of_sound: SOUND_SPEED_WATER_SIM,
