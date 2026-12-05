@@ -36,7 +36,7 @@ enum Backend<B: coeus_ops::BackendOps<f32> + coeus_ops::CpuBackend + Default> {
 pub struct PINNOptimizer<B: coeus_ops::BackendOps<f32> + coeus_ops::CpuBackend + Default> {
     /// Optimization algorithm.
     pub algorithm: OptimizerAlgorithm,
-    /// Learning rate.
+    /// Learning rate last configured with the backend.
     pub learning_rate: f64,
     /// Weight decay (L2 for `SGD`/`SGDMomentum`/`Adam`, decoupled for `AdamW`).
     pub weight_decay: f64,
@@ -213,6 +213,17 @@ where
                 weight_decay as f32,
             ))?),
         })
+    }
+
+    /// Set the rate for subsequent steps without resetting optimizer state.
+    pub fn set_learning_rate(&mut self, learning_rate: f64) {
+        let rate = <f32 as coeus_core::FloatElement>::from_f64(learning_rate);
+        match &mut self.backend {
+            Backend::Sgd(opt) => opt.set_lr(rate),
+            Backend::Adam(opt) => opt.set_lr(rate),
+            Backend::AdamW(opt) => opt.set_lr(rate),
+        }
+        self.learning_rate = learning_rate;
     }
 
     /// Perform one optimization step, writing the updated parameters back
