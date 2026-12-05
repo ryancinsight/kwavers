@@ -1,6 +1,7 @@
 use super::super::{
     apply_residual_gas_dispersion, apply_residual_gas_loss, multiply_spectral_shape,
 };
+use eunomia::FloatElement;
 use kwavers_math::fft::Complex64;
 use leto::Array3;
 
@@ -9,7 +10,7 @@ const KERNEL_SHAPES: [[usize; 3]; 2] = [[5, 3, 7], [37, 29, 31]];
 
 fn kernel_field(shape: [usize; 3], seed: f64) -> Array3<f64> {
     let values = (0..shape.iter().product::<usize>())
-        .map(|index| (index as f64).mul_add(0.754_8, seed).sin())
+        .map(|index| f64::from_count(index).mul_add(0.754_8, seed).sin())
         .collect();
     Array3::from_shape_vec(shape, values).expect("values match the shape")
 }
