@@ -2,85 +2,63 @@
 use kwavers_core::time::Time;
 use kwavers_field::indices::LIGHT_IDX;
 use kwavers_field::mapping::UnifiedFieldType;
-use kwavers_receiver::recorder::Recorder;
+use kwavers_receiver::{recorder::Recorder, SensorTraces};
 use leto::Array3;
 use log::info;
 use std::fs::File;
 use std::io::{self, Write};
 
-/// Save pressure data.
+/// Save pressure samples in sensor order with their recorded times in seconds.
+///
+/// The time plan argument is retained for compatibility. Previously recorded
+/// timestamps remain authoritative even for delayed or sparse recording.
+///
 /// # Errors
-/// - Propagates errors returned by called functions.
-///
-///
-/// # Panics
-///
-/// Panics if a recorded pressure field violates the storage invariant required
-/// by serialization.
-pub fn save_pressure_data(recorder: &Recorder, time: &Time, filename: &str) -> io::Result<()> {
+/// Returns an I/O error if the file cannot be created or written.
+pub fn save_pressure_data(recorder: &Recorder, _time: &Time, filename: &str) -> io::Result<()> {
     info!("Saving pressure data to {}", filename);
-    let mut file = File::create(filename)?;
-
-    write!(file, "Time")?;
-    for i in 0..recorder.sensor().num_sensors() {
-        write!(file, ",Sensor{}", i + 1)?;
-    }
-    writeln!(file)?;
-
-    match recorder.pressure_data() {
-        Some(data) => {
-            let data = data.clone();
-            let max_steps = recorder.recorded_steps.len().min(data.shape()[1]);
-            for (t, &time_val) in recorder.recorded_steps.iter().take(max_steps).enumerate() {
-                write!(file, "{}", time.time_vector()[t].min(time_val))?;
-                data.index_axis::<1>(1, t)
-                    .expect("invariant: valid column index")
-                    .iter()
-                    .try_for_each(|&val: &f64| write!(file, ",{val}"))?;
-                writeln!(file)?;
-            }
-        }
-        _ => {
-            writeln!(file, "No pressure data recorded")?;
-        }
-    }
-    Ok(())
+    save_sensor_csv(
+        recorder,
+        &recorder.pressure_sensor_data,
+        filename,
+        "pressure",
+    )
 }
 
-/// Save light data.
+/// Save light samples in sensor order with their recorded times in seconds.
+///
+/// The time plan argument is retained for compatibility. Previously recorded
+/// timestamps remain authoritative even for delayed or sparse recording.
+///
 /// # Errors
-/// - Propagates errors returned by called functions.
-///
-///
-/// # Panics
-///
-/// Panics if a recorded light field violates the storage invariant required by
-/// serialization.
-pub fn save_light_data(recorder: &Recorder, time: &Time, filename: &str) -> io::Result<()> {
+/// Returns an I/O error if the file cannot be created or written.
+pub fn save_light_data(recorder: &Recorder, _time: &Time, filename: &str) -> io::Result<()> {
     info!("Saving light data to {}", filename);
-    let mut file = File::create(filename)?;
+    save_sensor_csv(recorder, &recorder.light_sensor_data, filename, "light")
+}
 
+fn save_sensor_csv(
+    recorder: &Recorder,
+    traces: &SensorTraces,
+    filename: &str,
+    channel: &str,
+) -> io::Result<()> {
+    let mut file = File::create(filename)?;
     write!(file, "Time")?;
     for i in 0..recorder.sensor().num_sensors() {
         write!(file, ",Sensor{}", i + 1)?;
     }
     writeln!(file)?;
 
-    match recorder.light_data() {
-        Some(data) => {
-            let data = data.clone();
-            let max_steps = recorder.recorded_steps.len().min(data.shape()[1]);
-            for (t, &time_val) in recorder.recorded_steps.iter().take(max_steps).enumerate() {
-                write!(file, "{}", time.time_vector()[t].min(time_val))?;
-                data.index_axis::<1>(1, t)
-                    .expect("invariant: valid column index")
-                    .iter()
-                    .try_for_each(|&val: &f64| write!(file, ",{val}"))?;
-                writeln!(file)?;
+    if traces.is_empty() {
+        writeln!(file, "No {channel} data recorded")?;
+    } else {
+        for (time, samples) in recorder.recorded_steps.iter().zip(traces.steps()) {
+            write!(file, "{time}")?;
+            for sample in samples {
+                write!(file, ",{sample}")?;
             }
-        }
-        _ => {
-            writeln!(file, "No light data recorded")?;
+            writeln!(file)?;
         }
     }
     Ok(())

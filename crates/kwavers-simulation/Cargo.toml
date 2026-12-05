@@ -9,6 +9,7 @@ license = "MIT"
 repository = "https://github.com/ryancinsight/kwavers"
 
 [dependencies]
+eunomia = { workspace = true }
 aequitas = { workspace = true }
 kwavers-core = { path = "../kwavers-core", version = "5.0.0" }
 kwavers-math = { path = "../kwavers-math", version = "5.0.0" }
@@ -39,7 +40,6 @@ gpu = ["dep:kwavers-gpu", "kwavers-gpu/gpu", "kwavers-solver/gpu"]
 
 
 [dev-dependencies]
-eunomia = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 
