@@ -211,14 +211,38 @@ fn thermal_uniform_field_order_matches_host_offsets() {
         ("dy", core::mem::offset_of!(GpuThermalAcousticConfig, dy)),
         ("dz", core::mem::offset_of!(GpuThermalAcousticConfig, dz)),
         ("dt", core::mem::offset_of!(GpuThermalAcousticConfig, dt)),
-        ("c_ref", core::mem::offset_of!(GpuThermalAcousticConfig, c_ref)),
-        ("dc_dT", core::mem::offset_of!(GpuThermalAcousticConfig, dc_dT)),
-        ("rho_ref", core::mem::offset_of!(GpuThermalAcousticConfig, rho_ref)),
-        ("drho_dT", core::mem::offset_of!(GpuThermalAcousticConfig, drho_dT)),
-        ("T_ref", core::mem::offset_of!(GpuThermalAcousticConfig, T_ref)),
-        ("alpha_thermal", core::mem::offset_of!(GpuThermalAcousticConfig, alpha_thermal)),
-        ("alpha_ac", core::mem::offset_of!(GpuThermalAcousticConfig, alpha_ac)),
-        ("T_arterial", core::mem::offset_of!(GpuThermalAcousticConfig, T_arterial)),
+        (
+            "c_ref",
+            core::mem::offset_of!(GpuThermalAcousticConfig, c_ref),
+        ),
+        (
+            "dc_dT",
+            core::mem::offset_of!(GpuThermalAcousticConfig, dc_dT),
+        ),
+        (
+            "rho_ref",
+            core::mem::offset_of!(GpuThermalAcousticConfig, rho_ref),
+        ),
+        (
+            "drho_dT",
+            core::mem::offset_of!(GpuThermalAcousticConfig, drho_dT),
+        ),
+        (
+            "T_ref",
+            core::mem::offset_of!(GpuThermalAcousticConfig, T_ref),
+        ),
+        (
+            "alpha_thermal",
+            core::mem::offset_of!(GpuThermalAcousticConfig, alpha_thermal),
+        ),
+        (
+            "alpha_ac",
+            core::mem::offset_of!(GpuThermalAcousticConfig, alpha_ac),
+        ),
+        (
+            "T_arterial",
+            core::mem::offset_of!(GpuThermalAcousticConfig, T_arterial),
+        ),
         ("w_b", core::mem::offset_of!(GpuThermalAcousticConfig, w_b)),
         ("Q_met", core::mem::offset_of!(GpuThermalAcousticConfig, Q_met)),
         ("c_p", core::mem::offset_of!(GpuThermalAcousticConfig, c_p)),
