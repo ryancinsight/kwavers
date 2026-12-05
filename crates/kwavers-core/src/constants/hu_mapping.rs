@@ -20,28 +20,16 @@ use aequitas::systems::{
 };
 
 use crate::error::{KwaversError, KwaversResult};
-use super::acoustic_parameters::DB_TO_NP;
 use super::fundamental::{DENSITY_WATER_NOMINAL, SOUND_SPEED_AIR, SOUND_SPEED_WATER_SIM};
-use super::numerical::CM_TO_M;
 use super::tissue_acoustics::{
     ACOUSTIC_ABSORPTION_BRAIN, ACOUSTIC_ABSORPTION_SKULL_MIN, B_OVER_A_BONE,
     B_OVER_A_SOFT_TISSUE, DENSITY_AIR, SOFT_TISSUE_ABSORPTION_POWER_Y,
 };
 
-/// Reference pressure-amplitude propagation loss at 1 MHz.
-#[must_use]
-pub fn reference_loss_from_decibels_per_centimetre(decibels: f64) -> ReciprocalLength {
-    ReciprocalLength::from_base(decibels * DB_TO_NP * CM_TO_M.recip())
-}
-
-/// Inverse conversion for the reference-loss wire format.
-#[must_use]
-pub fn reference_loss_to_decibels_per_centimetre(loss: ReciprocalLength) -> f64 {
-    loss.into_base() * (CM_TO_M / DB_TO_NP)
-}
+use crate::units::{reference_loss_from_decibels_per_centimetre, reference_loss_to_decibels_per_centimetre};
 
 /// Common frequency for the CT reference loss; not an operating frequency.
-pub const CT_LOSS_REFERENCE_FREQUENCY: Frequency = Frequency::from_base(1.0e6);
+pub const CT_LOSS_REFERENCE_FREQUENCY: Frequency = Frequency::from_base(super::REFERENCE_FREQUENCY_HZ);
 
 /// Calibrated voxel properties in canonical units.
 #[derive(Debug, Clone, Copy, PartialEq)]
