@@ -63,8 +63,12 @@ impl StokesAbsorption {
 
         let t = temp_celsius;
 
-        // Dynamic viscosity (Vogel equation), reference value VISCOSITY_WATER at 20°C
-        let viscosity = VISCOSITY_WATER * (20.0 / (t + 1.0)).exp();
+        // Dynamic viscosity of water — Vogel equation, with T in kelvin:
+        // μ = A·10^(B/(T − C)), A = 2.414e-5 Pa·s, B = 247.8 K, C = 140 K.
+        // Reproduces the reference value VISCOSITY_WATER (1.002e-3 Pa·s)
+        // at 20 °C.
+        let temp_kelvin = t + 273.15;
+        let viscosity = 2.414e-5 * 10f64.powf(247.8 / (temp_kelvin - 140.0));
 
         // Sound speed (Bilaniuk & Wong 1993)
         let sound_speed = 2.787860e-9f64.mul_add(
@@ -200,5 +204,40 @@ impl StokesAbsorption {
         }
 
         classical + relaxation_total
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Anchor check for the Vogel viscosity law (#1307): at 20 °C the Vogel
+    /// equation must reproduce the reference value `VISCOSITY_WATER`. The
+    /// pre-fix expression returned ≈2.59× this value at 20 °C.
+    #[test]
+    fn water_viscosity_matches_reference_at_20c() {
+        let model = StokesAbsorption::water_at_temperature(20.0);
+        let mu = model.params.viscosity;
+        let rel_err = (mu / VISCOSITY_WATER - 1.0).abs();
+        assert!(
+            rel_err < 0.001,
+            "μ(20 °C) = {mu} Pa·s, expected {VISCOSITY_WATER} Pa·s within 0.1% (rel err {rel_err})"
+        );
+    }
+
+    /// The Vogel constants sit ≈2% below the tabulated 0 °C value, so the
+    /// endpoints are pinned to a 3% band around the tabulated values
+    /// (1.787 mPa·s at 0 °C, 0.282 mPa·s at 100 °C) rather than exactly.
+    #[test]
+    fn water_viscosity_matches_tabulated_endpoints() {
+        for (temp_c, tabulated) in [(0.0, 1.787e-3), (100.0, 0.282e-3)] {
+            let model = StokesAbsorption::water_at_temperature(temp_c);
+            let mu = model.params.viscosity;
+            let rel_err = (mu / tabulated - 1.0).abs();
+            assert!(
+                rel_err < 0.03,
+                "μ({temp_c} °C) = {mu} Pa·s, expected {tabulated} Pa·s within 3% (rel err {rel_err})"
+            );
+        }
     }
 }
