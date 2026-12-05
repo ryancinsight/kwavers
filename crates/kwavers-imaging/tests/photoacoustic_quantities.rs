@@ -62,7 +62,11 @@ fn acquisition_retains_quantities_and_sensor_geometry() {
     assert_eq!(execution.wavelength, scenario.wavelength);
     assert!((execution.wavelength.into_base() - 750e-9).abs() <= 1e-18);
     assert_eq!(
-        execution.solver.incident_fluence.into_quantity().into_base(),
+        execution
+            .solver
+            .incident_fluence
+            .into_quantity()
+            .into_base(),
         200.0
     );
     assert_eq!(execution.solver.pulse_duration.into_base(), 5e-9);
