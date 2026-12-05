@@ -117,10 +117,12 @@ jobs:
     # 2026-11-13 schedule (run 43368710771).
     runs-on: ubuntu-24.04
     # Same debug-on-pull-request split as `base-wheel` above: the release
-    # wheel build measured 11.9m here as well (run 37653455660), while the
-    # parity suites themselves run in under half a minute. The per-test
-    # `--timeout=60` (thread method) still bounds a debug-slowed case.
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 15 || 30 }}
+    # wheel build measured 11.9m here as well (run 37653455660). The fresh
+    # example suite then runs the original 128² and 1-D k-Wave grids against
+    # k-wave-python, which does not fit the previous 15 minute budget. The
+    # synthetic comparison tests keep a 60s per-test bound; the example suite
+    # raises its own.
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 45 || 60 }}
     steps:
       - name: Checkout candidate source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -226,7 +228,10 @@ jobs:
           python -m pytest --import-mode=importlib --disable-warnings --maxfail=1 -q \
             source/crates/kwavers-python/tests/test_kwave_comparison.py \
             source/crates/kwavers-python/tests/test_angular_spectrum_parity.py \
-            source/crates/kwavers-python/tests/test_thermal_acoustic_coupling.py
+            source/crates/kwavers-python/tests/test_thermal_acoustic_coupling.py \
+            source/crates/kwavers-python/tests/test_kwave_example_catalog.py \
+            source/crates/kwavers-python/tests/test_kwave_example_metrics.py \
+            source/crates/kwavers-python/tests/test_kwave_example_suite.py
 
       - name: Run runtime export-inventory oracle against the installed wheel
         # The generated _generated_surface.json ships in the wheel; this proves
