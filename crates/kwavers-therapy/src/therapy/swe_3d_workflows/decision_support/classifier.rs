@@ -6,8 +6,7 @@ use kwavers_analysis::signal_processing::tissue_staging::classify_liver_fibrosis
 
 use super::super::statistics::VolumetricStatistics;
 use super::types::{
-    BreastLesionClassification, ClassificationConfidence, LiverFibrosisStage,
-    TissueReference,
+    BreastLesionClassification, ClassificationConfidence, LiverFibrosisStage, TissueReference,
 };
 
 /// Clinical decision support for 3D SWE classification.
