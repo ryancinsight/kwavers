@@ -6,15 +6,30 @@
 //! - Acoustic wave propagation
 //! - Image reconstruction and validation
 
-use kwavers_core::error::KwaversResult;
+use aequitas::{
+    systems::si::{
+        quantities::{
+            Dimensionless, EnergyPerArea, Frequency, Length, Time, Velocity,
+        },
+        units::{Joule, Nanometer, PerCentimeter, Second, SquareCentimeter},
+    },
+    unit::{
+        prefixes::{Milli, Nano},
+        Prefixed, Quotient,
+    },
+};
+use hyperion::quantity::EnergyFluence;
+use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_diagnostics::photoacoustic::PhotoacousticOpticalProperties as OpticalProperties;
 use kwavers_grid::Grid;
 use kwavers_medium::homogeneous::HomogeneousMedium;
 use kwavers_simulation::modalities::photoacoustic::{
-    PhotoacousticParameters, PhotoacousticSimulator,
+    PhotoacousticSimulator, TypedPhotoacousticParameters,
 };
 use std::io::Write;
 use std::time::Instant;
+
+type PulseFluenceUnit = Quotient<Prefixed<Milli, Joule>, SquareCentimeter>;
 
 fn main() -> KwaversResult<()> {
     let _ = writeln!(
@@ -58,22 +73,22 @@ fn main() -> KwaversResult<()> {
     let _ = writeln!(std::io::stdout().lock(), "\n🔬 Optical Parameters:");
     let _ = writeln!(
         std::io::stdout().lock(),
-        "   Wavelengths: {} nm",
+        "   Configured wavelengths: {}",
         parameters.wavelengths.len()
     );
     let _ = writeln!(
         std::io::stdout().lock(),
         "   Pulse duration: {:.0} ns",
-        parameters.pulse_duration * 1e9
+        parameters.pulse_duration.in_unit::<Prefixed<Nano, Second>>()
     );
     let _ = writeln!(
         std::io::stdout().lock(),
         "   Laser fluence: {:.0} mJ/cm²",
-        parameters.laser_fluence / 10.0
+        parameters.laser_fluence.into_quantity().in_unit::<PulseFluenceUnit>()
     );
 
     // 4. Create photoacoustic simulator
-    let mut simulator = PhotoacousticSimulator::new(grid, parameters, &medium)?;
+    let mut simulator = PhotoacousticSimulator::new_typed(grid, parameters, &medium)?;
     let _ = writeln!(
         std::io::stdout().lock(),
         "   Simulator initialized with optical property maps"
@@ -84,14 +99,14 @@ fn main() -> KwaversResult<()> {
         std::io::stdout().lock(),
         "\n💡 Computing Optical Fluence..."
     );
-    let fluence = simulator.compute_fluence()?;
-    let max_fluence = fluence.iter().cloned().fold(f64::NEG_INFINITY, f64::max);
-    let min_fluence = fluence.iter().cloned().fold(f64::INFINITY, f64::min);
+    let fluence = simulator.compute_fluence_typed()?;
+    let max_fluence = fluence.as_base().iter().cloned().fold(f64::NEG_INFINITY, f64::max);
+    let min_fluence = fluence.as_base().iter().cloned().fold(f64::INFINITY, f64::min);
     let _ = writeln!(
         std::io::stdout().lock(),
         "   Fluence range: {:.1} - {:.1} mJ/cm²",
-        min_fluence * 100.0,
-        max_fluence * 100.0
+        EnergyPerArea::from_base(min_fluence).in_unit::<PulseFluenceUnit>(),
+        EnergyPerArea::from_base(max_fluence).in_unit::<PulseFluenceUnit>()
     );
 
     // 6. Compute initial pressure distribution
@@ -99,16 +114,16 @@ fn main() -> KwaversResult<()> {
         std::io::stdout().lock(),
         "\n🗣️  Computing Photoacoustic Initial Pressure..."
     );
-    let initial_pressure = simulator.compute_initial_pressure(&fluence)?;
+    let initial_pressure = simulator.compute_initial_pressure_typed(fluence)?;
     let _ = writeln!(
         std::io::stdout().lock(),
         "   Maximum pressure: {:.1} Pa",
-        initial_pressure.max_pressure
+        initial_pressure.max_pressure.into_base()
     );
     let _ = writeln!(
         std::io::stdout().lock(),
         "   Dynamic range: {:.1} dB",
-        20.0 * (initial_pressure.max_pressure / 1e-6).log10()
+        20.0 * (initial_pressure.max_pressure.into_base() / 1e-6).log10()
     );
 
     // 7. Run photoacoustic simulation
@@ -116,7 +131,7 @@ fn main() -> KwaversResult<()> {
         std::io::stdout().lock(),
         "\n🌊 Running Photoacoustic Wave Propagation..."
     );
-    let result = simulator.simulate(&initial_pressure)?;
+    let result = simulator.simulate_typed(&initial_pressure)?;
     let _ = writeln!(
         std::io::stdout().lock(),
         "   Simulation completed successfully"
@@ -198,16 +213,20 @@ fn create_tissue_medium(grid: &Grid) -> KwaversResult<HomogeneousMedium> {
 }
 
 /// Configure photoacoustic simulation parameters
-fn create_photoacoustic_parameters() -> KwaversResult<PhotoacousticParameters> {
-    Ok(PhotoacousticParameters {
-        wavelengths: vec![532.0, 650.0, 750.0, 850.0, 950.0],
-        absorption_coefficients: vec![50.0, 25.0, 15.0, 10.0, 8.0],
-        scattering_coefficients: vec![120.0, 100.0, 80.0, 60.0, 50.0],
-        anisotropy_factors: vec![0.92, 0.88, 0.85, 0.82, 0.80],
-        gruneisen_parameters: vec![0.15],
-        pulse_duration: 5e-9,
-        laser_fluence: 20.0, // J/m² (2 mJ/cm²)
-        ..Default::default()
+fn create_photoacoustic_parameters() -> KwaversResult<TypedPhotoacousticParameters> {
+    Ok(TypedPhotoacousticParameters {
+        wavelengths: [532.0, 650.0, 750.0, 850.0, 950.0]
+            .into_iter()
+            .map(Length::from_unit::<Nanometer>)
+            .collect(),
+        gruneisen: Dimensionless::from_base(0.15),
+        pulse_duration: Time::from_unit::<Prefixed<Nano, Second>>(5.0),
+        laser_fluence: EnergyFluence::new(EnergyPerArea::from_unit::<PulseFluenceUnit>(2.0))
+            .map_err(|error| KwaversError::InvalidInput(error.to_string()))?,
+        speed_of_sound: Velocity::from_base(1500.0),
+        center_frequency: Frequency::from_base(5e6),
+        dt: Time::from_base(1e-9),
+        sensors: None,
     })
 }
 
@@ -289,20 +308,20 @@ fn demonstrate_tissue_contrast(_simulator: &PhotoacousticSimulator) -> KwaversRe
     let _ = writeln!(
         std::io::stdout().lock(),
         "     Blood:     μ_a = {:.1} cm⁻¹, μ_s = {:.1} cm⁻¹",
-        blood_props.absorption_coefficient() * 100.0,
-        blood_props.scattering_coefficient() * 100.0
+        blood_props.optical_coefficients().absorption().in_unit::<PerCentimeter>(),
+        blood_props.optical_coefficients().scattering().in_unit::<PerCentimeter>()
     );
     let _ = writeln!(
         std::io::stdout().lock(),
         "     Soft tissue: μ_a = {:.1} cm⁻¹, μ_s = {:.1} cm⁻¹",
-        tissue_props.absorption_coefficient() * 100.0,
-        tissue_props.scattering_coefficient() * 100.0
+        tissue_props.optical_coefficients().absorption().in_unit::<PerCentimeter>(),
+        tissue_props.optical_coefficients().scattering().in_unit::<PerCentimeter>()
     );
     let _ = writeln!(
         std::io::stdout().lock(),
         "     Tumor:    μ_a = {:.1} cm⁻¹, μ_s = {:.1} cm⁻¹",
-        tumor_props.absorption_coefficient() * 100.0,
-        tumor_props.scattering_coefficient() * 100.0
+        tumor_props.optical_coefficients().absorption().in_unit::<PerCentimeter>(),
+        tumor_props.optical_coefficients().scattering().in_unit::<PerCentimeter>()
     );
 
     // Calculate expected contrast ratios
