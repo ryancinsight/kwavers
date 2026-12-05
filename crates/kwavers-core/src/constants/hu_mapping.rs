@@ -48,6 +48,7 @@ use super::tissue_acoustics::{
 use aequitas::systems::si::quantities::{
     AcousticImpedance, Dimensionless, Frequency, MassDensity, ReciprocalLength, Velocity,
 };
+use crate::acoustic_loss::{EffectivePropagationLoss, ReferenceLossLaw};
 use crate::error::{KwaversError, KwaversResult};
 use crate::units::{
     reference_loss_from_decibels_per_centimetre, reference_loss_to_decibels_per_centimetre,
@@ -439,6 +440,19 @@ impl CtAcousticProperties {
     #[must_use]
     pub fn impedance(self) -> AcousticImpedance {
         self.density * self.sound_speed
+    }
+
+    /// Validated effective propagation law at the CT reference frequency.
+    ///
+    /// # Errors
+    /// Rejects invalid reference loss or exponent.
+    pub fn propagation_loss(self) -> KwaversResult<EffectivePropagationLoss> {
+        ReferenceLossLaw::new(
+            self.reference_loss,
+            CT_LOSS_REFERENCE_FREQUENCY,
+            self.loss_exponent,
+        )
+        .map(EffectivePropagationLoss::new)
     }
 
     fn is_valid(self) -> bool {
