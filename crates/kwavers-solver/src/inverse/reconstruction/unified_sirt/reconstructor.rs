@@ -8,7 +8,7 @@
 //! - Kaczmarz, S. (1937). "Angenäherte Auflösung von Systemen linearer Gleichungen"
 //! - Hudson, H. M., & Larkin, R. S. (1994). "Accelerated image reconstruction using ordered subsets"
 
-use kwavers_core::error::KwaversResult;
+use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_math::inverse_problems::ModelRegularizer3D;
 use leto::{Array1, Array2, Array3};
 use log::debug;
@@ -52,11 +52,41 @@ impl SirtReconstructor {
         assert_eq!(n, grid_size.0 * grid_size.1 * grid_size.2);
         assert_eq!(m, (sensor_data.len()));
 
+        if self.config.algorithm == SirtAlgorithm::Sirt
+            && (!self.config.relaxation_factor.is_finite()
+                || self.config.relaxation_factor <= 0.0
+                || self.config.relaxation_factor > 1.0
+                || sensor_data.iter().any(|value| !value.is_finite()))
+        {
+            return Err(KwaversError::InvalidInput(
+                "SIRT requires finite data and relaxation in (0, 1]".to_owned(),
+            ));
+        }
+
         let mut x = Array1::zeros(n);
         let mut residual_history = Vec::new();
 
-        let row_norms = Self::compute_row_norms(system_matrix);
-        let col_norms = Self::compute_col_norms(system_matrix);
+        let is_sirt = self.config.algorithm == SirtAlgorithm::Sirt;
+        let row_norms = if is_sirt {
+            Self::compute_sirt_weights(system_matrix, 0)?
+        } else {
+            Self::compute_row_norms(system_matrix)
+        };
+        let col_norms = if is_sirt {
+            Self::compute_sirt_weights(system_matrix, 1)?
+        } else {
+            Array1::zeros(0)
+        };
+        let observed_data_norm = if is_sirt {
+            sensor_data
+                .iter()
+                .zip(row_norms.iter())
+                .filter(|&(_, &weight)| weight > 0.0)
+                .fold(0.0_f64, |norm, (&value, _)| norm.hypot(value))
+        } else {
+            0.0
+        };
+        let mut previous_observed_norm: Option<f64> = None;
         let regularizer = ModelRegularizer3D::new(self.config.regularization);
 
         for iteration in 0..self.config.max_iterations {
@@ -95,7 +125,7 @@ impl SirtReconstructor {
             leto_ops::matvec(&system_matrix.view(), &x.view(), &mut ax.view_mut())
                 .expect("invariant: system matrix columns match model length");
             let residual = &ax - sensor_data;
-            let residual_norm = residual.iter().map(|r| r * r).sum::<f64>().sqrt();
+            let residual_norm = residual.iter().fold(0.0_f64, |norm, &r| norm.hypot(r));
             residual_history.push(residual_norm);
 
             if self.config.verbose {
@@ -106,7 +136,37 @@ impl SirtReconstructor {
                 );
             }
 
-            if iteration > 0 {
+            if is_sirt {
+                let observed_norm = residual
+                    .iter()
+                    .zip(row_norms.iter())
+                    .filter(|&(_, &weight)| weight > 0.0)
+                    .fold(0.0_f64, |norm, (&value, _)| norm.hypot(value));
+                if !observed_norm.is_finite() || !residual_norm.is_finite() {
+                    return Err(KwaversError::InvalidInput(
+                        "SIRT residual is not representable".to_owned(),
+                    ));
+                }
+                let converged = observed_norm == 0.0
+                    || (observed_data_norm > 0.0
+                        && observed_norm / observed_data_norm <= self.config.tolerance);
+                let stagnated = previous_observed_norm.is_some_and(|previous| {
+                    previous > 0.0
+                        && (observed_norm / previous - 1.0).abs()
+                            < self.config.min_relative_change
+                });
+                if converged || stagnated {
+                    return Ok(SirtResult {
+                        image: Self::reshape_to_3d(&x, grid_size),
+                        iterations: iteration + 1,
+                        final_residual: residual_norm,
+                        residual_history,
+                        converged,
+                        computation_time: start_time.elapsed().as_secs_f64(),
+                    });
+                }
+                previous_observed_norm = Some(observed_norm);
+            } else if iteration > 0 {
                 let rel_change = (residual_history[iteration] - residual_history[iteration - 1])
                     .abs()
                     / (residual_history[iteration - 1] + 1e-12);
@@ -142,7 +202,8 @@ impl SirtReconstructor {
 
     // ==================== Algorithm Implementations ====================
 
-    /// SIRT iteration: `x^(k+1) = x^(k) + λ·(D_R · A^T · (b − A·x^(k)))`.
+    /// SIRT iteration: `x^(k+1) = x^(k) + λ·C·A^T·R·(b − A·x^(k))`.
+    /// The diagonal R and C are reciprocal absolute row and column sums.
     /// # Errors
     /// - Returns [`Err`] if an internal constraint is violated.
     ///
@@ -151,22 +212,30 @@ impl SirtReconstructor {
         a: &Array2<f64>,
         x: &Array1<f64>,
         b: &Array1<f64>,
-        _row_norms: &Array1<f64>,
+        row_norms: &Array1<f64>,
         col_norms: &Array1<f64>,
     ) -> KwaversResult<Array1<f64>> {
         let mut x_new = x.clone();
         let mut ax = Array1::<f64>::zeros(a.shape()[0]);
         leto_ops::matvec(&a.view(), &x.view(), &mut ax.view_mut())
             .expect("invariant: system matrix columns match model length");
-        let residual = b - &ax;
+        let mut residual = b - &ax;
+        for (value, &row_sum) in residual.iter_mut().zip(row_norms.iter()) {
+            *value = if row_sum > 0.0 { *value / row_sum } else { 0.0 };
+        }
         let at = a.transpose([1, 0]).unwrap();
         let mut backproj = Array1::<f64>::zeros(a.shape()[1]);
         leto_ops::matvec(&at, &residual.view(), &mut backproj.view_mut())
             .expect("invariant: transposed matrix columns match residual length");
 
         for (j, &col_norm) in col_norms.iter().enumerate() {
-            if col_norm > 1e-12 {
-                x_new[j] += self.config.relaxation_factor * backproj[j] / col_norm;
+            if col_norm > 0.0 {
+                x_new[j] += self.config.relaxation_factor * (backproj[j] / col_norm);
+            }
+            if !x_new[j].is_finite() {
+                return Err(KwaversError::InvalidInput(
+                    "SIRT update is not representable".to_owned(),
+                ));
             }
         }
 
@@ -261,19 +330,22 @@ impl SirtReconstructor {
         norms
     }
 
-    fn compute_col_norms(a: &Array2<f64>) -> Array1<f64> {
-        let [_m, n] = a.shape();
-        let mut norms = Array1::zeros(n);
-        for j in 0..n {
-            norms[j] = a
-                .index_axis::<1>(1, j)
-                .unwrap()
-                .iter()
-                .map(|x| x * x)
-                .sum::<f64>()
-                .sqrt();
+    fn compute_sirt_weights(a: &Array2<f64>, axis: usize) -> KwaversResult<Array1<f64>> {
+        let [m, n] = a.shape();
+        let count = if axis == 0 { m } else { n };
+        let mut sums = Array1::zeros(count);
+        for i in 0..m {
+            for j in 0..n {
+                let index = if axis == 0 { i } else { j };
+                sums[index] += a[[i, j]].abs();
+            }
         }
-        norms
+        if sums.iter().any(|value: &f64| !value.is_finite()) {
+            return Err(KwaversError::InvalidInput(
+                "SIRT absolute row/column sums must be finite".to_owned(),
+            ));
+        }
+        Ok(sums)
     }
 
     fn reshape_to_3d(x: &Array1<f64>, grid_size: (usize, usize, usize)) -> Array3<f64> {
