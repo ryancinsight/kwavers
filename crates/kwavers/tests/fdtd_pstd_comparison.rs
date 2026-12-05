@@ -1451,16 +1451,16 @@ fn pstd_gaussian_propagation_matches_analytical() -> KwaversResult<()> {
     Ok(())
 }
 
-/// The FullKSpace method (exact second-order dispersion-free propagator
+/// The KSpaceSecondOrder method (exact second-order dispersion-free propagator
 /// `pⁿ⁺¹ = 2cos(c·|k|·Δt)·pⁿ − pⁿ⁻¹`) must reproduce the analytical 3-D Gaussian
 /// zero-velocity IVP. Regression guard for the diffusion-equation → wave-equation
 /// fix in propagate_kspace (the old forward-Euler kernel diverged to Inf).
 ///
 /// For a homogeneous medium the scheme is analytically exact per mode, so the error
 /// is bounded only by the σ=3Δx Gaussian's truncation on the discrete grid — the
-/// same band-limit that lets StandardPSTD reach ≈0.03. Tolerance 0.05.
+/// same band-limit that lets KSpaceFirstOrder reach ≈0.03. Tolerance 0.05.
 #[test]
-fn pstd_fullkspace_gaussian_ivp_matches_analytical() -> KwaversResult<()> {
+fn pstd_kspace_second_order_gaussian_ivp_matches_analytical() -> KwaversResult<()> {
     use kwavers_solver::pstd::config::{BoundaryConfig, KSpaceMethod};
 
     let n = 32usize;
@@ -1487,7 +1487,7 @@ fn pstd_fullkspace_gaussian_ivp_matches_analytical() -> KwaversResult<()> {
 
     let cfl_dt = 0.15 * dx / c;
     let config = PSTDConfig {
-        kspace_method: KSpaceMethod::FullKSpace,
+        kspace_method: KSpaceMethod::KSpaceSecondOrder,
         absorption_mode: AbsorptionMode::Lossless,
         boundary: BoundaryConfig::None,
         dt: cfl_dt,
@@ -1523,7 +1523,7 @@ fn pstd_fullkspace_gaussian_ivp_matches_analytical() -> KwaversResult<()> {
 
     assert!(
         out.iter().all(|v| v.is_finite()),
-        "FullKSpace produced non-finite values (the old forward-Euler kernel went to Inf)"
+        "KSpaceSecondOrder produced non-finite values (the old forward-Euler kernel went to Inf)"
     );
 
     let (lo, hi) = (9usize, n - 9);
@@ -1541,7 +1541,7 @@ fn pstd_fullkspace_gaussian_ivp_matches_analytical() -> KwaversResult<()> {
     let rel = (num / den.max(1e-30)).sqrt();
     assert!(
         rel < 0.05,
-        "FullKSpace interior rel-L2 vs analytical = {rel:.4} must be < 0.05"
+        "KSpaceSecondOrder interior rel-L2 vs analytical = {rel:.4} must be < 0.05"
     );
 
     Ok(())

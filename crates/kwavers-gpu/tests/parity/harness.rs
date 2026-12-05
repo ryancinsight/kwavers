@@ -64,7 +64,7 @@ pub fn run_cpu_pstd<M: Medium>(
             AbsorptionMode::Lossless
         },
         power_law_dispersion: absorption.dispersion,
-        kspace_method: KSpaceMethod::StandardPSTD,
+        kspace_method: KSpaceMethod::KSpaceFirstOrder,
         boundary: BoundaryConfig::None,
         nonlinearity: medium
             .nonlinearity_array()

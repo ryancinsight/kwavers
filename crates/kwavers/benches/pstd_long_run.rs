@@ -63,17 +63,17 @@ const CFL: f64 = 0.3;
 enum Arm {
     Lossless,
     PowerLaw,
-    FullKSpace,
+    KSpaceSecondOrder,
 }
 
 impl Arm {
-    const ALL: [Self; 3] = [Self::Lossless, Self::PowerLaw, Self::FullKSpace];
+    const ALL: [Self; 3] = [Self::Lossless, Self::PowerLaw, Self::KSpaceSecondOrder];
 
     fn name(self) -> &'static str {
         match self {
             Self::Lossless => "lossless",
             Self::PowerLaw => "power_law",
-            Self::FullKSpace => "full_kspace",
+            Self::KSpaceSecondOrder => "full_kspace",
         }
     }
 }
@@ -105,15 +105,15 @@ fn solver(n: usize, arm: Arm) -> PSTDSolver {
         ..GridSource::new_empty()
     };
     let (absorption_mode, kspace_method) = match arm {
-        Arm::Lossless => (AbsorptionMode::Lossless, KSpaceMethod::StandardPSTD),
+        Arm::Lossless => (AbsorptionMode::Lossless, KSpaceMethod::KSpaceFirstOrder),
         Arm::PowerLaw => (
             AbsorptionMode::PowerLaw {
                 alpha_coeff: Some(0.75),
                 alpha_power: 1.5,
             },
-            KSpaceMethod::StandardPSTD,
+            KSpaceMethod::KSpaceFirstOrder,
         ),
-        Arm::FullKSpace => (AbsorptionMode::Lossless, KSpaceMethod::FullKSpace),
+        Arm::KSpaceSecondOrder => (AbsorptionMode::Lossless, KSpaceMethod::KSpaceSecondOrder),
     };
     let config = PSTDConfig {
         dt: CFL * SPACING / SOUND_SPEED,
