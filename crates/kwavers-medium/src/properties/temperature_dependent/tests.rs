@@ -48,18 +48,24 @@ fn test_impedance_temperature_dependence() {
 }
 
 #[test]
-fn test_absorption_temperature_and_frequency_dependence() {
-    let tissue = TemperatureDependentAcoustic::soft_tissue();
-    let t_ref = BODY_TEMPERATURE_K;
-    let t_hot = 320.15;
-    let freq = MHZ_TO_HZ;
-
-    let alpha_ref = tissue.absorption(t_ref, freq);
-    let alpha_hot = tissue.absorption(t_hot, freq);
-
-    assert!(alpha_hot > alpha_ref);
-    let alpha_2mhz = tissue.absorption(t_ref, 2.0 * MHZ_TO_HZ);
-    assert!(alpha_2mhz > alpha_ref);
+fn temperature_dependent_absorption_uses_hertz_and_returns_decibels_per_centimeter() {
+    let base = crate::properties::AcousticPropertyData::new(1000.0, 1500.0, 0.25, 1.5, 5.0)
+        .expect("physical acoustic parameters");
+    let tissue = TemperatureDependentAcoustic::new(base, 300.0, 0.001, 2.0e-4, 0.02)
+        .expect("physical temperature coefficients");
+    // The lower-level AcousticPropertyData interface takes MHz.
+    assert_eq!(base.absorption_at_frequency(4.0), 2.0);
+    for (temperature_k, frequency_hz, expected) in [
+        (300.0, MHZ_TO_HZ, 0.25),
+        (300.0, 4.0 * MHZ_TO_HZ, 2.0),
+        (310.0, 4.0 * MHZ_TO_HZ, 2.4),
+    ] {
+        let actual = tissue.absorption(temperature_k, frequency_hz);
+        assert!(
+            (actual - expected).abs() < 1e-12,
+            "{temperature_k} K at {frequency_hz} Hz gave {actual} dB/cm"
+        );
+    }
 }
 
 #[test]

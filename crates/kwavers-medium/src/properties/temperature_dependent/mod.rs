@@ -4,7 +4,7 @@
 //!
 //! Sound speed: `c(T) = c₀[1 + β(T − T₀)]` (Duck 1990)
 //! Density: `ρ(T) = ρ₀[1 − α_T(T − T₀)]`
-//! Absorption: `α(T,f) = α₀ f^y [1 + γ(T − T₀)]`
+//! Absorption: `α(T,f) = α₀ (f / 1 MHz)^y [1 + γ(T − T₀)]`
 //! Conductivity: `k(T) = k₀[1 + κ₁(T − T₀) + κ₂(T − T₀)²]`
 //!
 //! ## References
