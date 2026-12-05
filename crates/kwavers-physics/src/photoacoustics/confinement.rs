@@ -103,9 +103,18 @@ impl ConfinementAssessment {
         let thermal_confinement_time: Time =
             (optical_penetration_depth * optical_penetration_depth) / (thermal_diffusivity * 4.0);
         for (name, value) in [
-            ("optical_penetration_depth_m", optical_penetration_depth.into_base()),
-            ("stress_confinement_time_s", stress_confinement_time.into_base()),
-            ("thermal_confinement_time_s", thermal_confinement_time.into_base()),
+            (
+                "optical_penetration_depth_m",
+                optical_penetration_depth.into_base(),
+            ),
+            (
+                "stress_confinement_time_s",
+                stress_confinement_time.into_base(),
+            ),
+            (
+                "thermal_confinement_time_s",
+                thermal_confinement_time.into_base(),
+            ),
         ] {
             validate_positive_finite(name, value, "must be finite and positive")?;
         }
@@ -158,9 +167,18 @@ mod tests {
             Time::from_base(5e-9),
             water(),
         )?;
-        assert_eq!(typed.optical_penetration_depth, assessment.optical_penetration_depth);
-        assert_eq!(typed.stress_confinement_time, assessment.stress_confinement_time);
-        assert_eq!(typed.thermal_confinement_time, assessment.thermal_confinement_time);
+        assert_eq!(
+            typed.optical_penetration_depth,
+            assessment.optical_penetration_depth
+        );
+        assert_eq!(
+            typed.stress_confinement_time,
+            assessment.stress_confinement_time
+        );
+        assert_eq!(
+            typed.thermal_confinement_time,
+            assessment.thermal_confinement_time
+        );
         assert!(assessment.stress_confined);
         assert!(assessment.thermal_confined);
         Ok(())
