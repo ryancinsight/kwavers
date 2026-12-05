@@ -41,6 +41,7 @@ pub struct PINNOptimizer<B: coeus_ops::BackendOps<f32> + coeus_ops::CpuBackend +
     /// Weight decay (L2 for `SGD`/`SGDMomentum`/`Adam`, decoupled for `AdamW`).
     pub weight_decay: f64,
     backend: Backend<B>,
+    cosine_horizon: Option<usize>,
 }
 
 impl<B: coeus_ops::BackendOps<f32> + coeus_ops::CpuBackend + Default> std::fmt::Debug
@@ -120,6 +121,7 @@ where
             algorithm: OptimizerAlgorithm::SGD,
             learning_rate,
             weight_decay,
+            cosine_horizon: None,
             backend: Backend::Sgd(be(SGD::new(
                 to_named_parameters(model.parameters()),
                 learning_rate as f32,
@@ -145,6 +147,7 @@ where
             algorithm: OptimizerAlgorithm::SGDMomentum,
             learning_rate,
             weight_decay,
+            cosine_horizon: None,
             backend: Backend::Sgd(be(SGD::new(
                 to_named_parameters(model.parameters()),
                 learning_rate as f32,
@@ -175,6 +178,7 @@ where
             algorithm: OptimizerAlgorithm::Adam,
             learning_rate,
             weight_decay,
+            cosine_horizon: None,
             backend: Backend::Adam(be(Adam::new(
                 to_named_parameters(model.parameters()),
                 learning_rate as f32,
@@ -204,6 +208,7 @@ where
             algorithm: OptimizerAlgorithm::AdamW,
             learning_rate,
             weight_decay,
+            cosine_horizon: None,
             backend: Backend::AdamW(be(AdamW::new(
                 to_named_parameters(model.parameters()),
                 learning_rate as f32,
@@ -213,6 +218,24 @@ where
                 weight_decay as f32,
             ))?),
         })
+    }
+
+    pub(in crate::inverse::pinn::elastic_2d::training) fn training_cosine_horizon(
+        &self,
+        epoch: usize,
+        requested: usize,
+    ) -> Option<usize> {
+        if epoch == 0 {
+            return Some(requested);
+        }
+        self.cosine_horizon
+    }
+
+    pub(in crate::inverse::pinn::elastic_2d::training) fn bind_cosine_horizon(
+        &mut self,
+        horizon: usize,
+    ) {
+        self.cosine_horizon = Some(horizon);
     }
 
     /// Set the rate for subsequent steps without resetting optimizer state.
