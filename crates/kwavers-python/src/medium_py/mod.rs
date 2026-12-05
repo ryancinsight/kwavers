@@ -5,6 +5,7 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
 use kwavers_grid::Grid as KwaversGrid;
+use kwavers_medium::absorption::power_law::reference_loss_from_decibels_per_centimetre;
 use kwavers_medium::heterogeneous::{HeterogeneousFactory, HeterogeneousMedium};
 use kwavers_medium::traits::Medium as MediumTrait;
 use kwavers_medium::HomogeneousMedium;
@@ -36,6 +37,9 @@ pub struct Medium {
 #[pymethods]
 impl Medium {
     /// Create a heterogeneous medium from 3D arrays.
+    ///
+    /// `absorption` is the k-Wave power-law prefactor in dB/(cm·MHz^y),
+    /// converted once to Np/m at 1 MHz for internal storage.
     #[new]
     #[pyo3(signature = (sound_speed, density, absorption=None, alpha_power=None, nonlinearity=None))]
     fn new(
@@ -78,8 +82,17 @@ impl Medium {
                     "absorption shape must match sound_speed shape",
                 ));
             }
+            if abs_arr.iter().any(|&v| !v.is_finite() || v < 0.0) {
+                return Err(PyValueError::new_err(
+                    "All absorption values must be finite and non-negative",
+                ));
+            }
+            let mut absorption_np_m = into_leto(abs_arr);
+            absorption_np_m.iter_mut().for_each(|value| {
+                *value = reference_loss_from_decibels_per_centimetre(*value).into_base();
+            });
             het.absorption =
-                kwavers_medium::heterogeneous::AbsorptionField::from_base(into_leto(abs_arr));
+                kwavers_medium::heterogeneous::AbsorptionField::from_base(absorption_np_m);
         }
 
         if let Some(py_ap) = alpha_power {
@@ -119,6 +132,8 @@ impl Medium {
     }
 
     /// Create a homogeneous medium with uniform properties.
+    ///
+    /// `absorption` is the k-Wave power-law prefactor in dB/(cm·MHz^y).
     #[staticmethod]
     #[pyo3(signature = (sound_speed, density, absorption=0.0, nonlinearity=0.0, alpha_power=1.0, grid=None))]
     fn homogeneous(
@@ -208,5 +223,56 @@ impl Medium {
         Ok(Medium {
             inner: MediumInner::Heterogeneous(Box::new(medium)),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use numpy::{ndarray::Array3, PyArray3, PyArrayMethods};
+
+    #[test]
+    fn heterogeneous_constructor_converts_each_absorption_coefficient_once() {
+        Python::attach(|py| {
+            let shape = (4, 4, 4);
+            let sound_speed = PyArray3::from_owned_array(py, Array3::from_elem(shape, 1500.0));
+            let density = PyArray3::from_owned_array(py, Array3::from_elem(shape, 1000.0));
+            let coefficients = Array3::from_shape_fn(shape, |(i, _, _)| [0.0, 0.75, 1.5, 3.0][i]);
+            let absorption = PyArray3::from_owned_array(py, coefficients);
+            let medium = Medium::new(
+                sound_speed.readonly(),
+                density.readonly(),
+                Some(absorption.readonly()),
+                None,
+                None,
+            )
+            .expect("heterogeneous medium");
+            assert!(matches!(&medium.inner, MediumInner::Heterogeneous(_)));
+            let heterogeneous = medium.inner.as_medium();
+            let grid = KwaversGrid::new(4, 4, 4, 1e-3, 1e-3, 1e-3).expect("grid");
+            // Independent conversion: 20 log10(amplitude), with 100 cm/m.
+            let conversion = 100.0 * 10.0_f64.ln() / 20.0;
+            for (i, db) in [0.0, 0.75, 1.5, 3.0].into_iter().enumerate() {
+                let (x, y, z) = grid.indices_to_coordinates(i, 0, 0);
+                let actual = heterogeneous.alpha_coefficient(x, y, z, &grid).into_base();
+                assert!((actual - db * conversion).abs() < 1e-12);
+            }
+            let homogeneous = Medium::homogeneous(1500.0, 1000.0, 0.75, 0.0, 1.0, None)
+                .expect("homogeneous medium");
+            let expected = homogeneous
+                .inner
+                .as_medium()
+                .alpha_coefficient(grid.origin[0], grid.origin[1], grid.origin[2], &grid)
+                .into_base();
+            let actual = heterogeneous
+                .alpha_coefficient(
+                    grid.origin[0] + grid.dx,
+                    grid.origin[1],
+                    grid.origin[2],
+                    &grid,
+                )
+                .into_base();
+            assert!((actual - expected).abs() < 1e-12);
+        });
     }
 }

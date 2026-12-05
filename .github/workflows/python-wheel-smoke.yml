@@ -205,6 +205,16 @@ jobs:
           source wheel-smoke/bin/activate
           python -m pytest --import-mode=importlib --disable-warnings -q             source/crates/kwavers-python/tests/test_quantity_boundary.py
 
+      - name: Verify heterogeneous medium absorption without an override
+        shell: bash
+        env:
+          KWAVERS_PYTHON_PACKAGE: installed
+        run: |
+          set -euo pipefail
+          source wheel-smoke/bin/activate
+          python -m pytest --import-mode=importlib --disable-warnings --maxfail=1 -q \
+            source/crates/kwavers-python/tests/test_gpu_pstd_unit_exponent.py::test_heterogeneous_medium_absorption_matches_homogeneous_without_override
+
       - name: Run value-semantic k-Wave parity suite
         shell: bash
         env:

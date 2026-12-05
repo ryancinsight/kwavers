@@ -243,5 +243,40 @@ def test_run_keeps_the_dispersion_when_the_medium_supplies_the_absorption():
     assert np.max(np.abs(from_medium_causal - from_medium)) > 0.0
 
 
+@pytest.mark.timeout(120)
+def test_heterogeneous_medium_absorption_matches_homogeneous_without_override():
+    """Exercise the Python constructor through the CPU PSTD propagation path."""
+    import pykwavers as pkw
+
+    grid = pkw.Grid(N, N, N, DX, DX, DX)
+    shape = (N, N, N)
+    medium = pkw.Medium(
+        np.full(shape, C0),
+        np.full(shape, RHO0),
+        absorption=np.full(shape, ALPHA_COEFF_DB),
+        alpha_power=1.0,
+    )
+    source = pkw.Source.from_velocity_mask(
+        _voxel_mask(SOURCE_IX), ux=_velocity_pulse(), mode="additive_no_correction"
+    )
+    sensor = pkw.Sensor.from_mask(_voxel_mask(SENSOR_IX).astype(bool))
+    sim = pkw.Simulation(grid, medium, source, sensor, solver=pkw.SolverType.PSTD)
+    sim.set_pml_size(PML)
+    sim.set_pml_inside(True)
+    sim.set_power_law_dispersion(pkw.PowerLawDispersion.Omitted)
+    assert sim.alpha_coeff == 0.0  # no coefficient override may hide the defect
+    heterogeneous = np.asarray(sim.run(time_steps=NT, dt=DT).sensor_data).ravel()
+    homogeneous = _run_with_medium_exponent(pkw, pkw.PowerLawDispersion.Omitted)
+    lossless = _cpu_trace(pkw, absorbing=False)
+    explicit = _cpu_trace(pkw, absorbing=True)
+    assert heterogeneous.shape == homogeneous.shape == (NT,)
+    assert np.all(np.isfinite(heterogeneous))
+    scale = np.max(np.abs(lossless))
+    assert scale > 0.0
+    assert np.max(np.abs(lossless - homogeneous)) / scale > ABSORPTION_VISIBILITY
+    np.testing.assert_allclose(heterogeneous, homogeneous, rtol=1e-8, atol=1e-10 * scale)
+    np.testing.assert_allclose(heterogeneous, explicit, rtol=1e-8, atol=1e-10 * scale)
+
+
 if __name__ == "__main__":
     pytest.main(["-v", __file__])
