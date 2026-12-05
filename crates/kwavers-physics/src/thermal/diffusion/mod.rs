@@ -38,10 +38,14 @@ use kwavers_core::constants::tissue_acoustics::DENSITY_BLOOD;
 
 pub mod bioheat;
 pub mod dose;
+pub mod heterogeneous;
 pub mod hyperbolic;
 
 pub use bioheat::{BioheatParameters, PennesBioheat};
 pub use dose::{thresholds, ThermalDoseCalculator};
+pub use heterogeneous::{
+    harmonic_face_conductivity, HeterogeneousPennes, HeterogeneousPennesError,
+};
 pub use hyperbolic::{CattaneoVernotte, HyperbolicParameters};
 
 /// Configuration for thermal diffusion solver
