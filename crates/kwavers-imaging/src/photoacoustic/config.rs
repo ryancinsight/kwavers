@@ -18,7 +18,7 @@ pub enum IlluminationGeometry {
         direction: [Dimensionless; 3],
     },
     IsotropicPoint {
-        origin_m: [f64; 3],
+        origin: [Length; 3],
     },
 }
 
