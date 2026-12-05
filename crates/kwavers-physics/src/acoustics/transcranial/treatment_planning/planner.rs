@@ -1,8 +1,8 @@
 //! Treatment planner core orchestration
 
 use super::types::{
-    TranscranialSafetyConstraints, TranscranialTargetVolume, TranscranialTransducerSpecification,
-    TranscranialTreatmentPlan, PreparedCtAcousticPlan,
+    PreparedCtAcousticPlan, TranscranialSafetyConstraints, TranscranialTargetVolume,
+    TranscranialTransducerSpecification, TranscranialTreatmentPlan,
 };
 use kwavers_core::constants::hu_mapping::HuAcousticModel;
 use kwavers_core::error::{KwaversError, KwaversResult};
@@ -42,7 +42,9 @@ impl TreatmentPlanner {
     ) -> KwaversResult<Self> {
         let (nx, ny, nz) = brain_grid.dimensions();
         if skull_ct_data.shape() != [nx, ny, nz] || skull_ct_data.iter().any(|hu| !hu.is_finite()) {
-            return Err(KwaversError::InvalidInput("Invalid grid-aligned CT volume".into()));
+            return Err(KwaversError::InvalidInput(
+                "Invalid grid-aligned CT volume".into(),
+            ));
         }
         Ok(Self {
             brain_grid: brain_grid.clone(),
@@ -64,7 +66,11 @@ impl TreatmentPlanner {
         let medium = CtMediumBuilder::new(&self.skull_ct, &self.brain_grid)
             .with_model(self.calibration)
             .build()?;
-        Ok(PreparedCtAcousticPlan::new(self.brain_grid.clone(), medium, setup))
+        Ok(PreparedCtAcousticPlan::new(
+            self.brain_grid.clone(),
+            medium,
+            setup,
+        ))
     }
 
     /// Clinical/quantitative treatment planning is not qualified by the legacy
