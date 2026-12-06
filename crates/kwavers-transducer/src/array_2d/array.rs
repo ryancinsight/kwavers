@@ -149,7 +149,11 @@ impl TransducerArray2D {
         self.invalidate_cache();
     }
 
-    /// Set the azimuthal focus distance.
+    /// Set the azimuthal focus distance from the configured array center
+    /// along the steered ray in the x–z plane.
+    ///
+    /// Focused transmission uses nonnegative delays referenced to the longest
+    /// element path. The steering angle determines the target, not a second delay.
     ///
     /// # Errors
     ///
@@ -372,58 +376,42 @@ impl TransducerArray2D {
 
     pub(super) fn update_time_delays(&mut self) {
         let c = self.sound_speed.in_unit::<MeterPerSecond>();
-        let num_elements = self.config.number_elements;
+        let (sin, cos) = self.steering_angle.in_unit::<Radian>().sin_cos();
+        let Some(focus_distance) = self.focus_distance else {
+            // Retain the reference-element phase for unfocused steering.
+            let reference = self.elements[self.config.number_elements / 2].position[0];
+            for element in &mut self.elements {
+                let x_offset = (element.position[0] - reference).in_unit::<Meter>();
+                element.time_delay = Time::from_unit::<Second>(x_offset * sin / c);
+            }
+            return;
+        };
 
-        let center_idx = num_elements / 2;
-        let center_pos = self.elements[center_idx]
-            .position
-            .map(|coordinate| coordinate.in_unit::<Meter>());
-        let steering_angle = self.steering_angle.in_unit::<Radian>();
-
-        let focus_point = self.focus_distance.map(|focus_distance| {
-            (
-                focus_distance
-                    .in_unit::<Meter>()
-                    .mul_add(steering_angle.sin(), center_pos[0]),
-                center_pos[1],
-                focus_distance
-                    .in_unit::<Meter>()
-                    .mul_add(steering_angle.cos(), center_pos[2]),
-            )
-        });
-
+        let distance = focus_distance.in_unit::<Meter>();
+        let focus_x = distance * sin;
+        let focus_z = distance * cos;
+        let center = self.config.center_position;
+        let mut latest = f64::NEG_INFINITY;
         for element in &mut self.elements {
-            let position = element
-                .position
-                .map(|coordinate| coordinate.in_unit::<Meter>());
-            let mut delay = 0.0;
-
-            if steering_angle != 0.0 {
-                let x_offset = position[0] - center_pos[0];
-                delay += x_offset * steering_angle.sin() / c;
-            }
-
-            if let Some(focus) = focus_point {
-                let dist_to_focus = (position[2] - focus.2)
-                    .mul_add(
-                        position[2] - focus.2,
-                        (position[1] - focus.1)
-                            .mul_add(position[1] - focus.1, (position[0] - focus.0).powi(2)),
-                    )
-                    .sqrt();
-
-                let dist_center_to_focus = (center_pos[2] - focus.2)
-                    .mul_add(
-                        center_pos[2] - focus.2,
-                        (center_pos[1] - focus.1)
-                            .mul_add(center_pos[1] - focus.1, (center_pos[0] - focus.0).powi(2)),
-                    )
-                    .sqrt();
-
-                delay += (dist_to_focus - dist_center_to_focus) / c;
-            }
-
-            element.time_delay = Time::from_unit::<Second>(delay);
+            let [x, y, z] = std::array::from_fn(|axis| {
+                (element.position[axis] - center[axis]).in_unit::<Meter>()
+            });
+            let path = (x - focus_x).hypot(y).hypot(z - focus_z);
+            // Rationalize |offset - focus| - |focus|. Direct subtraction
+            // erases the steering slope when the focus is far from the aperture.
+            let scale = path.max(distance);
+            let denom = path / scale + distance / scale;
+            let projected_x = ((-2.0_f64).mul_add(focus_x / scale, x / scale)) / denom;
+            let projected_y = (y / scale) / denom;
+            let projected_z = ((-2.0_f64).mul_add(focus_z / scale, z / scale)) / denom;
+            let excess = x.mul_add(projected_x, y.mul_add(projected_y, z * projected_z)) / c;
+            element.time_delay = Time::from_unit::<Second>(excess);
+            latest = latest.max(excess);
+        }
+        // Reuse the per-element slots rather than allocate temporary path storage.
+        let latest = Time::from_unit::<Second>(latest);
+        for element in &mut self.elements {
+            element.time_delay = latest - element.time_delay;
         }
     }
 
