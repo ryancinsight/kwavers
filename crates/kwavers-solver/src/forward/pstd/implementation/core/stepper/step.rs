@@ -24,6 +24,11 @@ impl PSTDSolver {
         // and Hybrid both fall through to the split-field first-order kernel below
         // (Hybrid is not yet a true band-split; see KSpaceMethod::Hybrid docs).
         if self.config.kspace_method == KSpaceMethod::FullKSpace {
+            if self.temporal_sources.iter().any(Option::is_some) {
+                return Err(KwaversError::FeatureNotAvailable(
+                    "Second-order pressure propagation cannot represent delayed channels".to_owned(),
+                ));
+            }
             return self.step_forward_kspace(dt, time_index);
         }
 

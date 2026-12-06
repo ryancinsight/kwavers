@@ -196,7 +196,7 @@ mod temporal_tests {
                 number_elements: 1,
                 element_width: m(2.0 * d),
                 element_length: m(6.0 * d),
-                element_spacing: m(d),
+                element_spacing: m(2.0 * d),
                 curvature: ArrayCurvature::Flat,
                 center_position: [m(6.0 * d); 3],
             },
