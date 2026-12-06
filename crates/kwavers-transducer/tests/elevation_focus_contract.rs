@@ -31,9 +31,8 @@ fn elevation_focus_refusal_preserves_the_unfocused_wavefront() {
     let mask = array.create_mask(&grid);
     assert!(mask.iter().any(|&value| value > 0.0));
     let sample = |a: &TransducerArray2D| {
-        [0.0, 0.5e-3, 1.5e-3].map(|offset| {
-            a.get_source_term(0.25e-6, 4e-3, 4e-3, 4e-3 + offset, &grid)
-        })
+        [0.0, 0.5e-3, 1.5e-3]
+            .map(|offset| a.get_source_term(0.25e-6, 4e-3, 4e-3, 4e-3 + offset, &grid))
     };
     let unfocused = sample(&array);
     assert!(unfocused.iter().all(|value| (value - 1.0).abs() < 1e-12));
