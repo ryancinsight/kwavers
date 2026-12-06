@@ -1,4 +1,5 @@
 use super::calculator::MechanicalIndexCalculator;
+use aequitas::systems::si::quantities::Length;
 use super::types::{MechanicalIndexResult, MechanicalIndexSafetyStatus, MechanicalIndexTissueType};
 use kwavers_core::constants::numerical::MPA_TO_PA;
 use leto::Array3;
@@ -42,18 +43,29 @@ fn test_mi_safety_status() {
 }
 
 #[test]
-fn test_mi_depth_profile() {
-    let mi_calc = MechanicalIndexCalculator::new(3.0, 0.5, MechanicalIndexTissueType::Brain);
-
-    let mut pressure = Array3::zeros((10, 10, 10));
-    pressure[[5, 5, 5]] = -0.8 * MPA_TO_PA; // -0.8 MPa
-
-    let depths = vec![1.0, 3.0, 5.0, 7.0];
-    let results = mi_calc.calculate_depth_profile(&pressure, &depths).unwrap();
-
-    assert_eq!(results.len(), 4);
-    // MI should decrease with depth due to attenuation
-    assert!(results[3].mi < results[0].mi);
+fn depth_profile_uses_actual_signed_pressure_on_each_plane() {
+    let mi_calc = MechanicalIndexCalculator::new(1.0, 0.3, MechanicalIndexTissueType::Brain);
+    let depths = [0.0, 0.01, 0.05].map(Length::from_base);
+    for axis in 0..3 {
+        let mut shape = [2, 2, 2];
+        shape[axis] = 3;
+        let mut pressure = Array3::zeros(shape);
+        let mut index = [0, 0, 0];
+        index[axis] = 1;
+        pressure[index] = -0.2 * MPA_TO_PA;
+        index[axis] = 2;
+        pressure[index] = -MPA_TO_PA;
+        let results = mi_calc
+            .calculate_depth_profile(&pressure, axis, &depths)
+            .unwrap();
+        assert_eq!(results.len(), 3);
+        assert_eq!(results[0].mi, 0.0);
+        assert!((results[1].mi - 0.2 * 10.0_f64.powf(-0.015)).abs() < 1e-12);
+        assert!((results[2].mi - 10.0_f64.powf(-0.075)).abs() < 1e-12);
+        let maximum = mi_calc.calculate_max_mi(&pressure, axis, &depths).unwrap();
+        assert_eq!(maximum.focal_distance_cm, 5.0);
+        assert_eq!(maximum.mi, results[2].mi);
+    }
 }
 
 #[test]
@@ -79,108 +91,42 @@ fn test_mi_report_format() {
 }
 
 #[test]
-fn test_calculate_max_mi_selects_shallowest_depth_under_attenuation() {
-    // Correction note (kwavers #1312): this test originally codified the
-    // defect as if it were the specification. `calculate_max_mi`
-    // evaluates the derating curve of the single whole-field global
-    // peak, so its maximum is trivially the un-derated z = 0 value no
-    // matter where the peak actually sits in the field — for a deep
-    // focus it reports the surface MI, not the in-situ MI. The
-    // assertions below now document that legacy curve semantics
-    // explicitly; the spatially correct worst-case assessment is
-    // `calculate_max_mi_depth_resolved`, covered by
-    // `test_depth_resolved_max_mi_derates_deep_focus_at_its_own_depth`.
-    let mi_calc = MechanicalIndexCalculator::new(4.0, 0.5, MechanicalIndexTissueType::SoftTissue);
-    let mut pressure = Array3::zeros((10, 10, 10));
-    pressure[[5, 5, 5]] = -MPA_TO_PA;
-
-    let result = mi_calc.calculate_max_mi(&pressure, 6.0, 4).unwrap();
-
-    assert_eq!(result.focal_distance_cm, 0.0);
-    assert_eq!(result.safety_status, MechanicalIndexSafetyStatus::Safe);
-    assert!((result.peak_rarefactional_pressure_mpa - 1.0).abs() < 1e-12);
-    assert!((result.mi - 0.5).abs() < 1e-12);
-}
-
-/// Regression for kwavers #1312: a deep focus must be assessed at its
-/// derated in-situ pressure. The only rarefactional peak in this field
-/// is −1 MPa in the plane at 5 cm depth; at 1 MHz with the standard
-/// 0.3 dB/cm/MHz derating its MI is 10^(−0.3·1·5/20) / √1 ≈ 0.8414.
-/// The pre-fix API (`calculate_max_mi` over the global peak) returns
-/// the un-derated surface value 1.0 for this same field.
-#[test]
-fn test_depth_resolved_max_mi_derates_deep_focus_at_its_own_depth() {
-    let mi_calc = MechanicalIndexCalculator::new(1.0, 0.3, MechanicalIndexTissueType::SoftTissue);
-
-    // Depth axis 0 with 0.5 cm plane spacing: plane 10 lies at 5.0 cm.
-    let mut pressure = Array3::zeros((11, 3, 3));
-    pressure[[10, 1, 1]] = -MPA_TO_PA; // −1 MPa at 5 cm depth
-
-    let result = mi_calc
-        .calculate_max_mi_depth_resolved(&pressure, 0, 0.5)
-        .unwrap();
-
-    let expected_mi = 10.0_f64.powf(-(0.3 * 1.0 * 5.0) / 20.0);
-    assert_eq!(result.focal_distance_cm, 5.0);
-    assert!((result.mi - expected_mi).abs() < 1e-12);
-    assert!((result.peak_rarefactional_pressure_mpa - expected_mi).abs() < 1e-12);
-    // The derated deep-focus MI is strictly below the un-derated
-    // surface value 1.0 that the global-peak calculation reports.
-    assert!(result.mi < 1.0);
-}
-
-/// The depth-resolved maximum is taken over derated per-plane peaks:
-/// a shallower, larger peak whose derated MI exceeds the deep focus's
-/// must win, at its own depth.
-#[test]
-fn test_depth_resolved_max_mi_selects_largest_derated_plane() {
-    let mi_calc = MechanicalIndexCalculator::new(1.0, 0.3, MechanicalIndexTissueType::SoftTissue);
-
-    let mut pressure = Array3::zeros((11, 3, 3));
-    pressure[[10, 1, 1]] = -MPA_TO_PA; // −1 MPa at 5.0 cm → MI ≈ 0.8414
-    pressure[[2, 1, 1]] = -1.5 * MPA_TO_PA; // −1.5 MPa at 1.0 cm → MI ≈ 1.5·10^(−0.015) ≈ 1.449
-
-    let result = mi_calc
-        .calculate_max_mi_depth_resolved(&pressure, 0, 0.5)
-        .unwrap();
-
-    let expected_mi = 1.5 * 10.0_f64.powf(-(0.3 * 1.0 * 1.0) / 20.0);
+fn maximum_can_be_shallower_than_the_largest_underated_peak() {
+    let calc = MechanicalIndexCalculator::new(1.0, 0.3, MechanicalIndexTissueType::SoftTissue);
+    let depths = [0.01, 0.10].map(Length::from_base);
+    let pressure = Array3::from_shape_vec([2, 1, 1], vec![-0.9e6, -1.0e6]).unwrap();
+    let result = calc.calculate_max_mi(&pressure, 0, &depths).unwrap();
     assert_eq!(result.focal_distance_cm, 1.0);
-    assert!((result.mi - expected_mi).abs() < 1e-12);
+    assert!((result.mi - 0.9 * 10.0_f64.powf(-0.015)).abs() < 1e-12);
 }
 
 #[test]
-fn test_depth_resolved_max_mi_rejects_invalid_geometry() {
-    let mi_calc = MechanicalIndexCalculator::new(1.0, 0.3, MechanicalIndexTissueType::SoftTissue);
-    let mut pressure = Array3::zeros((4, 4, 4));
-    pressure[[1, 1, 1]] = -MPA_TO_PA;
-
-    let axis_error = mi_calc
-        .calculate_max_mi_depth_resolved(&pressure, 3, 0.5)
-        .unwrap_err();
-    assert!(axis_error.to_string().contains("depth_axis"));
-
-    let spacing_error = mi_calc
-        .calculate_max_mi_depth_resolved(&pressure, 0, 0.0)
-        .unwrap_err();
-    assert!(spacing_error.to_string().contains("plane_spacing_cm"));
-
-    let empty = Array3::zeros((4, 4, 4));
-    let empty_error = mi_calc
-        .calculate_max_mi_depth_resolved(&empty, 0, 0.5)
-        .unwrap_err();
-    assert!(empty_error.to_string().contains("pressure_field"));
-}
-
-#[test]
-fn test_calculate_max_mi_rejects_single_depth_sample() {
-    let mi_calc = MechanicalIndexCalculator::new(3.0, 0.5, MechanicalIndexTissueType::SoftTissue);
-    let mut pressure = Array3::zeros((10, 10, 10));
-    pressure[[5, 5, 5]] = -MPA_TO_PA;
-
-    let error = mi_calc.calculate_max_mi(&pressure, 5.0, 1).unwrap_err();
-
-    assert!(error.to_string().contains("num_points"));
+fn depth_profile_rejects_invalid_geometry_and_nonfinite_pressure() {
+    let calc = MechanicalIndexCalculator::new(1.0, 0.3, MechanicalIndexTissueType::SoftTissue);
+    let mut pressure = Array3::from_elem([2, 1, 1], -MPA_TO_PA);
+    let depths = [0.0, 0.01].map(Length::from_base);
+    assert!(calc
+        .calculate_max_mi(&pressure, 3, &depths)
+        .unwrap_err()
+        .to_string()
+        .contains("depth_axis"));
+    assert!(calc
+        .calculate_max_mi(&pressure, 0, &depths[..1])
+        .unwrap_err()
+        .to_string()
+        .contains("one physical depth"));
+    let invalid = [0.01, 0.0].map(Length::from_base);
+    assert!(calc
+        .calculate_max_mi(&pressure, 0, &invalid)
+        .unwrap_err()
+        .to_string()
+        .contains("strictly increasing"));
+    pressure[[1, 0, 0]] = f64::NAN;
+    assert!(calc
+        .calculate_max_mi(&pressure, 0, &depths)
+        .unwrap_err()
+        .to_string()
+        .contains("must be finite"));
 }
 
 #[test]
