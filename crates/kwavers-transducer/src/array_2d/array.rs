@@ -16,7 +16,6 @@ pub struct TransducerArray2D {
     pub(super) frequency: Frequency<f64>,
     pub(super) elements: Vec<Array2dElement>,
     pub(super) focus_distance: Option<Length<f64>>,
-    pub(super) elevation_focus_distance: Option<Length<f64>>,
     pub(super) steering_angle: Angle<f64>,
     pub(super) transmit_apodization: ApodizationType,
     pub(super) receive_apodization: ApodizationType,
@@ -34,7 +33,6 @@ impl Clone for TransducerArray2D {
             frequency: self.frequency,
             elements: self.elements.clone(),
             focus_distance: self.focus_distance,
-            elevation_focus_distance: self.elevation_focus_distance,
             steering_angle: self.steering_angle,
             transmit_apodization: self.transmit_apodization,
             receive_apodization: self.receive_apodization,
@@ -81,7 +79,6 @@ impl TransducerArray2D {
             frequency,
             elements,
             focus_distance: None,
-            elevation_focus_distance: None,
             steering_angle: Angle::from_unit::<Radian>(0.0),
             transmit_apodization: ApodizationType::Uniform,
             receive_apodization: ApodizationType::Uniform,
@@ -178,11 +175,13 @@ impl TransducerArray2D {
         self.invalidate_cache();
     }
 
-    /// Set the elevation focus distance.
+    /// Reject elevation focus requests until a finite-element elevation phase
+    /// profile is implemented. This array currently emits an unfocused elevation
+    /// wavefront.
     ///
     /// # Errors
-    ///
-    /// Returns an error when `distance` is non-finite or not strictly positive.
+    /// Returns an error for every requested finite focus distance, as well as
+    /// invalid distances. No state or waveform is changed.
     pub fn set_elevation_focus_distance(&mut self, distance: Length<f64>) -> Result<(), String> {
         let distance_m = distance.in_unit::<Meter>();
         if !distance_m.is_finite() || distance_m <= 0.0 {
@@ -190,14 +189,11 @@ impl TransducerArray2D {
                 "Elevation focus distance must be finite and positive, got {distance_m}"
             ));
         }
-        self.elevation_focus_distance = Some(distance);
-        self.invalidate_cache();
-        Ok(())
+        Err("Elevation focusing is not implemented for TransducerArray2D".to_owned())
     }
 
-    /// Clear the elevation focus and use an unfocused elevation wavefront.
+    /// Select the supported unfocused elevation wavefront.
     pub fn clear_elevation_focus_distance(&mut self) {
-        self.elevation_focus_distance = None;
         self.invalidate_cache();
     }
 
@@ -275,10 +271,10 @@ impl TransducerArray2D {
         self.focus_distance
     }
 
-    /// Get the current elevation focus distance, if focusing is enabled.
+    /// Returns None: elevation focusing is not implemented.
     #[must_use]
     pub fn elevation_focus_distance(&self) -> Option<Length<f64>> {
-        self.elevation_focus_distance
+        None
     }
 
     /// Get the current steering angle in radians.
