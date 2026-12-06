@@ -129,6 +129,17 @@ pub trait Source: ComponentBase {
     /// This is called once per time step, not per grid point
     fn amplitude(&self, t: f64) -> f64;
 
+    /// Optional per-channel delays on the exact logical mask geometry.
+    /// None retains the scalar waveform contract. Unsupported consumers must reject Some.
+    /// # Errors
+    /// Rejects invalid channel geometry or timing.
+    fn temporal_channels(
+        &self,
+        _grid: &Grid,
+    ) -> kwavers_core::error::KwaversResult<Option<Vec<crate::TemporalChannel>>> {
+        Ok(None)
+    }
+
     /// Get source positions for visualization/analysis.
     ///
     /// This allocating compatibility method is retained for callers that need

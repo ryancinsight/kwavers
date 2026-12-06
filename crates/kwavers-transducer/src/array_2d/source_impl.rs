@@ -2,10 +2,49 @@
 
 use super::array::TransducerArray2D;
 use aequitas::systems::si::units::{Meter, Second};
+use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_grid::Grid;
 use kwavers_signal::Signal;
-use kwavers_source::Source;
+use kwavers_source::{Source, TemporalChannel};
 use leto::Array3;
+
+impl TransducerArray2D {
+    fn for_each_rasterized_cell(&self, grid: &Grid, visit: &mut dyn FnMut(usize, [usize; 3])) {
+        for (i, element) in self.elements.iter().enumerate() {
+            if !element.is_active || !self.active_elements[i] {
+                continue;
+            }
+
+            let [x, y, z] = element
+                .position
+                .map(|coordinate| coordinate.in_unit::<Meter>());
+            let half_width = self.config.element_width.in_unit::<Meter>() / 2.0;
+            let half_length = self.config.element_length.in_unit::<Meter>() / 2.0;
+
+            let ix_start = (((x - half_width) - grid.origin[0]) / grid.dx).ceil() as isize;
+            let ix_end = (((x + half_width) - grid.origin[0]) / grid.dx).floor() as isize;
+
+            let iy = ((y - grid.origin[1]) / grid.dy).round() as isize;
+
+            let iz_start = (((z - half_length) - grid.origin[2]) / grid.dz).ceil() as isize;
+            let iz_end = (((z + half_length) - grid.origin[2]) / grid.dz).floor() as isize;
+
+            for ix in ix_start.max(0)..=ix_end.min(grid.nx as isize - 1) {
+                for iz in iz_start.max(0)..=iz_end.min(grid.nz as isize - 1) {
+                    if ix >= 0
+                        && ix < grid.nx as isize
+                        && iy >= 0
+                        && iy < grid.ny as isize
+                        && iz >= 0
+                        && iz < grid.nz as isize
+                    {
+                        visit(i, [ix as usize, iy as usize, iz as usize]);
+                    }
+                }
+            }
+        }
+    }
+}
 
 impl Source for TransducerArray2D {
     fn create_mask(&self, grid: &Grid) -> Array3<f64> {
@@ -42,38 +81,30 @@ impl Source for TransducerArray2D {
             }
         }
 
-        for (i, element) in self.elements.iter().enumerate() {
-            if !element.is_active || !self.active_elements[i] {
-                continue;
+        self.for_each_rasterized_cell(grid, &mut |element, cell| {
+            mask[cell] += self.elements[element].transmit_weight;
+        });
+    }
+
+    fn temporal_channels(&self, grid: &Grid) -> KwaversResult<Option<Vec<TemporalChannel>>> {
+        let mut channels: Vec<_> = self.elements.iter().map(|element| TemporalChannel {
+            delay: element.time_delay,
+            weight: element.transmit_weight,
+            cells: Vec::new(),
+        }).collect();
+        self.for_each_rasterized_cell(grid, &mut |element, cell| {
+            channels[element].cells.push(cell);
+        });
+        channels.retain(|channel| !channel.cells.is_empty() && channel.weight != 0.0);
+        for channel in &channels {
+            if !channel.delay.in_unit::<Second>().is_finite() || !channel.weight.is_finite() {
+                return Err(KwaversError::InvalidInput("invalid transmit channel".to_owned()));
             }
-
-            let [x, y, z] = element
-                .position
-                .map(|coordinate| coordinate.in_unit::<Meter>());
-            let half_width = self.config.element_width.in_unit::<Meter>() / 2.0;
-            let half_length = self.config.element_length.in_unit::<Meter>() / 2.0;
-
-            let ix_start = (((x - half_width) - grid.origin[0]) / grid.dx).ceil() as isize;
-            let ix_end = (((x + half_width) - grid.origin[0]) / grid.dx).floor() as isize;
-
-            let iy = ((y - grid.origin[1]) / grid.dy).round() as isize;
-
-            let iz_start = (((z - half_length) - grid.origin[2]) / grid.dz).ceil() as isize;
-            let iz_end = (((z + half_length) - grid.origin[2]) / grid.dz).floor() as isize;
-
-            for ix in ix_start..=ix_end {
-                for iz in iz_start..=iz_end {
-                    if ix >= 0
-                        && ix < grid.nx as isize
-                        && iy >= 0
-                        && iy < grid.ny as isize
-                        && iz >= 0
-                        && iz < grid.nz as isize
-                    {
-                        mask[[ix as usize, iy as usize, iz as usize]] += element.transmit_weight;
-                    }
-                }
-            }
+        }
+        if channels.iter().all(|channel| channel.delay.in_unit::<Second>() == 0.0) {
+            Ok(None)
+        } else {
+            Ok(Some(channels))
         }
     }
 
