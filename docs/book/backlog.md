@@ -565,7 +565,7 @@ needs an ADR first.
    localized +60 m/s anomaly: misfit < ½ initial, anomaly-cell + illuminated-region error fall;
    stationary at the zero-misfit truth, max |Δc| < 1e-6). `LbfgsMemory` is the SSOT used by both
    `minimize` and the FWI driver. Inverse §9.1.
-4. ✅ **Bent-ray traveltime tomography** `[major]` (ADR 020) — DONE (2026-06-09). Found SIRT/ART/OSEM
+4. ✅ **Bent-ray traveltime tomography** `[major]` (ADR 020) — DONE (2026-06-09). Found SIRT/ART
    already implemented (`kwavers_solver::…::unified_sirt::{SirtAlgorithm, SirtReconstructor}`,
    Kaczmarz) + the `real_time_sirt` streaming pipeline; the genuine gap was the **bent-ray forward
    operator** (all projections were straight-line). Implemented

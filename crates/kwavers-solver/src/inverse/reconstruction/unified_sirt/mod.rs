@@ -1,4 +1,4 @@
-//! Unified SIRT/ART/OSEM reconstruction interface.
+//! Unified SIRT/ART reconstruction interface.
 
 pub mod config;
 pub mod reconstructor;

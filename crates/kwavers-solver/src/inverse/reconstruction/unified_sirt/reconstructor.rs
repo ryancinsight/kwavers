@@ -1,4 +1,4 @@
-//! `SirtReconstructor` — unified SIRT/ART/OSEM iterative reconstruction.
+//! `SirtReconstructor` — unified SIRT/ART iterative reconstruction.
 //!
 //! All algorithms solve the linear inverse problem: minimise `‖Ax − b‖²`
 //! where A is the system matrix, x is the image, and b is the sensor data.
@@ -102,15 +102,6 @@ impl SirtReconstructor {
                 }
                 SirtAlgorithm::Art => {
                     self.art_iteration(system_matrix, &mut x, sensor_data, &row_norms)?;
-                }
-                SirtAlgorithm::Osem { num_subsets } => {
-                    self.osem_iteration(
-                        system_matrix,
-                        &mut x,
-                        sensor_data,
-                        num_subsets,
-                        &row_norms,
-                    )?;
                 }
             }
 
@@ -266,45 +257,6 @@ impl SirtReconstructor {
 
                 for (j, &a_ij) in row.iter().enumerate() {
                     x[j] += update * a_ij;
-                }
-            }
-        }
-
-        Ok(())
-    }
-
-    /// OSEM iteration: ordered subsets EM.
-    /// # Errors
-    /// - Returns [`Err`] if an internal constraint is violated.
-    ///
-    fn osem_iteration(
-        &self,
-        a: &Array2<f64>,
-        x: &mut Array1<f64>,
-        b: &Array1<f64>,
-        num_subsets: usize,
-        row_norms: &Array1<f64>,
-    ) -> KwaversResult<()> {
-        let [m, _n] = a.shape();
-        let subset_size = m.div_ceil(num_subsets);
-
-        for subset_idx in 0..num_subsets {
-            let start_row = subset_idx * subset_size;
-            let end_row = ((subset_idx + 1) * subset_size).min(m);
-
-            for i in start_row..end_row {
-                let row = a.index_axis(0, i).unwrap();
-                let row_norm_sq = row_norms[i] * row_norms[i];
-
-                if row_norm_sq > 1e-12 {
-                    let residual = b[i]
-                        - leto_ops::dot(&row, &x.view())
-                            .expect("invariant: matrix row and model share length n");
-                    let update = self.config.relaxation_factor * residual / row_norm_sq;
-
-                    for (j, &a_ij) in row.iter().enumerate() {
-                        x[j] += update * a_ij;
-                    }
                 }
             }
         }

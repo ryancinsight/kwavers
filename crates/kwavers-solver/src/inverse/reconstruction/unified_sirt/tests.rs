@@ -24,12 +24,6 @@ fn test_sirt_config_builder() {
 }
 
 #[test]
-fn test_osem_config() {
-    let cfg = SirtConfig::default().with_osem(4);
-    assert_eq!(cfg.algorithm, SirtAlgorithm::Osem { num_subsets: 4 });
-}
-
-#[test]
 fn test_art_config() {
     let cfg = SirtConfig::default().with_art();
     assert_eq!(cfg.algorithm, SirtAlgorithm::Art);
@@ -39,10 +33,6 @@ fn test_art_config() {
 fn test_algorithm_display() {
     assert_eq!(format!("{}", SirtAlgorithm::Sirt), "SIRT");
     assert_eq!(format!("{}", SirtAlgorithm::Art), "ART");
-    assert_eq!(
-        format!("{}", SirtAlgorithm::Osem { num_subsets: 4 }),
-        "OSEM (subsets=4)"
-    );
 }
 
 #[test]
@@ -156,4 +146,20 @@ fn sirt_stagnation_is_not_convergence() {
     assert!(!result.converged);
     assert_eq!(result.iterations, 2);
     assert!((result.final_residual - core::f64::consts::SQRT_2).abs() < 1e-12);
+}
+
+#[test]
+fn art_replaces_the_old_cyclic_row_sweep_with_its_actual_name() {
+    // A = [[1, 0], [1, 1]], b = [2, 5], relaxation = 0.5.
+    // First row gives [1, 0], second row adds [1, 1].
+    let a = Array2::from_shape_vec([2, 2], vec![1.0, 0.0, 1.0, 1.0]).unwrap();
+    let b = Array1::from_vec([2], vec![2.0, 5.0]).unwrap();
+    let config = unregularized_sirt(1).with_art();
+    let result = SirtReconstructor::new(config)
+        .reconstruct(&a, &b, (2, 1, 1))
+        .unwrap();
+    assert!((result.image[[0, 0, 0]] - 2.0).abs() < 1e-14);
+    assert!((result.image[[1, 0, 0]] - 1.0).abs() < 1e-14);
+    assert_eq!(result.iterations, 1);
+    assert!(!result.converged);
 }
