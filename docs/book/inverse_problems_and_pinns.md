@@ -346,9 +346,12 @@ efficient backprojection reconstruction at the cost of sidelobe artifacts.
 > ADR 013). Other quantitative sound-speed paths: frequency-domain FWI / convergent-Born-series
 > and linear Born inversion (§18.8), and the straight-/curved-ray speed-of-sound *shift* tomography
 > in the Diagnostic Imaging chapter. **Bent-ray correction** (Fermat shortest-path ray tracing
-> through the slowness field, feeding the iterative SIRT/ART/OSEM reconstructor) is now implemented
-> in `reconstruction::bent_ray` (ADR 020); SIRT/ART/OSEM live in
+> through the slowness field, feeding the iterative SIRT/ART reconstructor) is now implemented
+> in `reconstruction::bent_ray` (ADR 020); SIRT/ART live in
 > `kwavers_solver::…::unified_sirt`, with `reconstruction::real_time_sirt` the streaming pipeline.
+> The former unified `Osem` selector was removed (#1615): its update was ART, not
+> expectation maximization. Use `SirtAlgorithm::Art` / `with_art()` for cyclic row sweeps.
+> The separate photoacoustic EM path needs its own acquisition and likelihood qualification.
 > Reflection-CT reflectivity reconstruction (distinct acquisition geometry) remains a follow-on.
 
 ---

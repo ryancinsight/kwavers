@@ -213,7 +213,7 @@ impl<'a, M: Medium> CoreSimulation<'a, M> {
     /// Add a source to the simulation
     ///
     /// If the solver has already been initialized, the source is forwarded
-    /// to it immediately (via [`ArcSourceAdapter`]); otherwise it is
+    /// to it immediately (via `ArcSourceAdapter`); otherwise it is
     /// forwarded by [`CoreSimulation::initialize`]. The source is never
     /// silently held only in the controller's list.
     /// # Errors

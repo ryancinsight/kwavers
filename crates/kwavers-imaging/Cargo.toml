@@ -9,6 +9,8 @@ license = "MIT"
 repository = "https://github.com/ryancinsight/kwavers"
 
 [dependencies]
+aequitas = { workspace = true }
+hyperion = { workspace = true }
 kwavers-core = { path = "../kwavers-core", features = ["registration"], version = "5.0.0" }
 kwavers-grid = { path = "../kwavers-grid", version = "5.0.0" }
 kwavers-medium = { path = "../kwavers-medium", version = "6.0.0" }
