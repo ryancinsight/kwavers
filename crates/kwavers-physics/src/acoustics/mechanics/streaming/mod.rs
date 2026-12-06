@@ -130,6 +130,11 @@ impl StreamingModel {
     /// Invalid shapes, nonfinite or negative mean-square pressures, time
     /// steps or material coefficients, and unrepresentable updates are
     /// rejected without committing a partially updated field.
+    ///
+    /// # Panics
+    /// Panics if the scratch field's indexed iterator cannot be
+    /// constructed; the shape checks above make that unreachable for
+    /// validated fields.
     pub fn update_velocity(
         &mut self,
         mean_square_pressure: &Array3<f64>,
@@ -151,7 +156,11 @@ impl StreamingModel {
             ));
         }
         let length_scale_sq = self.flow_length.into_base().powi(2);
-        for ([i, j, k], next) in self.scratch.indexed_iter_mut().expect("valid scratch layout") {
+        for ([i, j, k], next) in self
+            .scratch
+            .indexed_iter_mut()
+            .expect("valid scratch layout")
+        {
             let mean_square_p = mean_square_pressure[[i, j, k]];
             let (x, y, z) = grid.coords(i, j, k);
             let rho = kwavers_medium::density_at(medium, x, y, z, grid).into_base();
@@ -161,7 +170,9 @@ impl StreamingModel {
                 .into_base();
             let mu = medium.viscosity(x, y, z, grid).into_base();
             if [rho, c, mu].iter().any(|v| !v.is_finite() || *v <= 0.0)
-                || [alpha, mean_square_p].iter().any(|v| !v.is_finite() || *v < 0.0)
+                || [alpha, mean_square_p]
+                    .iter()
+                    .any(|v| !v.is_finite() || *v < 0.0)
             {
                 return Err(KwaversError::InvalidInput(format!(
                     "Invalid streaming pressure or material at [{i}, {j}, {k}]"
@@ -218,6 +229,7 @@ impl StreamingModelTrait for StreamingModel {
 mod tests {
     use super::StreamingModel;
     use aequitas::systems::si::quantities::{Frequency, Length, Time};
+    use eunomia::F64;
     use kwavers_core::constants::acoustic_parameters::REFERENCE_FREQUENCY_HZ;
     use kwavers_core::constants::fundamental::{DENSITY_WATER_NOMINAL, SOUND_SPEED_WATER_SIM};
     use kwavers_grid::Grid;
@@ -346,11 +358,11 @@ mod tests {
         let samples = 64;
         let mean_square_p: f64 = (0..samples)
             .map(|n| {
-                let p = peak * (2.0 * PI * n as f64 / samples as f64).sin();
+                let p = peak * (2.0 * PI * F64::from_count(n).0 / F64::from_count(samples).0).sin();
                 p * p
             })
             .sum::<f64>()
-            / samples as f64;
+            / F64::from_count(samples).0;
         // The discrete cycle average of sin² is exactly P²/2.
         assert!((mean_square_p - peak * peak / 2.0).abs() <= 1e-12 * peak * peak);
 
@@ -372,7 +384,7 @@ mod tests {
     #[test]
     fn fixed_physical_length_is_mesh_independent_and_frequency_is_explicit() {
         let fx = fixture();
-        let length = Length::from_base(2e-3);
+        let length: Length<f64> = Length::from_base(2e-3);
         let frequency = Frequency::from_base(2.0 * REFERENCE_FREQUENCY_HZ);
         let alpha = fx
             .medium
@@ -380,8 +392,8 @@ mod tests {
             .into_base();
         let mean_square = 5e9;
         let tau = fx.rho * length.into_base().powi(2) / fx.mu;
-        let expected = 2.0 * alpha * mean_square * length.into_base().powi(2)
-            / (fx.rho * fx.c * fx.c * fx.mu);
+        let expected =
+            2.0 * alpha * mean_square * length.into_base().powi(2) / (fx.rho * fx.c * fx.c * fx.mu);
         for (n, dx) in [(4, 1e-3), (8, 0.5e-3)] {
             let grid = Grid::new(n, n, n, dx, dx, dx).unwrap();
             let mut model = StreamingModel::new(&grid, length, frequency).unwrap();
