@@ -312,6 +312,18 @@ impl Simulation {
             .sensor_recorder
             .recorded_uz_view()
             .map(|d| Self::trim_initial_recorder_view(d, total_steps, 1));
+        let ux_non_staggered_data = solver
+            .sensor_recorder
+            .recorded_ux_non_staggered_view()
+            .map(|d| Self::trim_initial_recorder_view(d, total_steps, 1));
+        let uy_non_staggered_data = solver
+            .sensor_recorder
+            .recorded_uy_non_staggered_view()
+            .map(|d| Self::trim_initial_recorder_view(d, total_steps, 1));
+        let uz_non_staggered_data = solver
+            .sensor_recorder
+            .recorded_uz_non_staggered_view()
+            .map(|d| Self::trim_initial_recorder_view(d, total_steps, 1));
         let ix_data = solver
             .sensor_recorder
             .recorded_ix_view()
@@ -336,6 +348,9 @@ impl Simulation {
             ux_data,
             uy_data,
             uz_data,
+            ux_non_staggered_data,
+            uy_non_staggered_data,
+            uz_non_staggered_data,
             ix_data,
             iy_data,
             iz_data,
