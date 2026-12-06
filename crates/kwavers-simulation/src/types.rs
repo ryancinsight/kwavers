@@ -57,10 +57,16 @@ pub struct SimulationRunResult {
     pub stats: Option<SampledStatistics>,
     /// Staggered ux time series at sensor positions: `(n_sensors, time_steps)`.
     pub ux_data: Option<leto::Array2<f64>>,
+    /// Spatially collocated ux time series (independent of raw velocity).
+    pub ux_non_staggered_data: Option<leto::Array2<f64>>,
     /// Staggered uy time series at sensor positions.
     pub uy_data: Option<leto::Array2<f64>>,
+    /// Spatially collocated uy time series (independent of raw velocity).
+    pub uy_non_staggered_data: Option<leto::Array2<f64>>,
     /// Staggered uz time series at sensor positions.
     pub uz_data: Option<leto::Array2<f64>>,
+    /// Spatially collocated uz time series (independent of raw velocity).
+    pub uz_non_staggered_data: Option<leto::Array2<f64>>,
     /// Acoustic x-intensity time series at sensor positions.
     pub ix_data: Option<leto::Array2<f64>>,
     /// Acoustic y-intensity time series at sensor positions.

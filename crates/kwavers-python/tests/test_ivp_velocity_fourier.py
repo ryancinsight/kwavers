@@ -25,7 +25,7 @@ def test_ivp_pressure_and_raw_velocity_use_matching_leapfrog_levels():
     sim.set_pml_alpha(0.0)
     sim.set_pml_inside(True)
     sim.set_compatibility_mode("reference")
-    result = sim.run(time_steps=nt, dt=dt, record_modes=["p", "ux", "uy"])
+    result = sim.run(time_steps=nt, dt=dt, record_modes=["p", "ux", "uy", "ux_non_staggered"])
 
     t = np.arange(nt) * dt
     xs = np.array([i for i, _, _ in coords])[:, None] * dx
@@ -35,3 +35,6 @@ def test_ivp_pressure_and_raw_velocity_use_matching_leapfrog_levels():
     np.testing.assert_allclose(result.ux, ux_expected, rtol=0, atol=1e-12 / (rho * c))
     np.testing.assert_allclose(result.uy, 0, rtol=0, atol=1e-12 / (rho * c))
     assert np.max(np.abs(ux_expected[:, 0])) > 1e-8
+    ux_collocated = np.sin(k * xs) * np.sin(c * k * (t - dt / 2)) / (rho * c)
+    np.testing.assert_allclose(result.ux_non_staggered, ux_collocated, rtol=0, atol=1e-12 / (rho * c))
+    assert np.linalg.norm(result.ux - result.ux_non_staggered) / np.linalg.norm(result.ux) > 0.05
