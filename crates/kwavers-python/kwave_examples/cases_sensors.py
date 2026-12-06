@@ -94,7 +94,9 @@ def ivp_recording_particle_velocity() -> ExampleComparison:
     mask[cx, cy + 40] = True
     mask[cx, cy - 40] = True
     sensor = kSensor(mask=mask)
-    sensor.record = ["p", "ux", "uy"]
+    # k-wave-python 0.6.2 calls spatially collocated velocity "ux"/"uy".
+    # The MATLAB example and Kwavers use raw half-cell staggered velocity.
+    sensor.record = ["p", "ux_staggered", "uy_staggered", "ux", "uy"]
     kwave = _run_kwave(kgrid, medium, source, sensor)
     py = _run_pykwavers(
         grid_shape=(nx, ny, 1),
@@ -122,8 +124,8 @@ def ivp_recording_particle_velocity() -> ExampleComparison:
     parts = [pressure.report.summary()]
     worst = pressure
     for name, reference, candidate in (
-        ("ux", kwave["ux"], py.ux),
-        ("uy", kwave["uy"], py.uy),
+        ("ux", kwave["ux_staggered"], py.ux),
+        ("uy", kwave["uy_staggered"], py.uy),
     ):
         component = _finish(
             "ivp_recording_particle_velocity",
@@ -135,6 +137,18 @@ def ivp_recording_particle_velocity() -> ExampleComparison:
             (name,),
         )
         parts.append(f"{name}: {component.report.summary()}")
+        # Report the mismatched spatial convention as a diagnostic only.
+        # Never use a fitted shift or the better of two references as the gate.
+        spatial_mismatch = _finish(
+            "ivp_recording_particle_velocity",
+            mask,
+            kwave[name],
+            candidate,
+            int(kgrid.Nt),
+            float(kgrid.dt),
+            (f"{name}: collocated negative control",),
+        )
+        parts.append(f"{name} collocated negative control: {spatial_mismatch.report.summary()}")
         if not component.report.passed and (
             worst.report.passed or component.report.l2 > worst.report.l2
         ):
