@@ -1,4 +1,6 @@
 use crate::acoustics::traits::PhysicsModel;
+use aequitas::systems::si::quantities::Time;
+use kwavers_core::error::KwaversResult;
 use kwavers_grid::Grid;
 use kwavers_medium::Medium;
 use leto::Array3;
@@ -19,13 +21,16 @@ pub trait StreamingModelTrait: PhysicsModel {
     /// * `grid` - Simulation grid.
     /// * `medium` - Medium properties.
     /// * `dt` - Time step.
+    ///
+    /// # Errors
+    /// Returns an error when the requested update is invalid.
     fn update_velocity(
         &mut self,
         mean_square_pressure: &Array3<f64>,
         grid: &Grid,
         medium: &dyn Medium,
-        dt: f64,
-    );
+        dt: Time<f64>,
+    ) -> KwaversResult<()>;
 
     /// Returns a reference to the 3D array of the streaming velocity field (m/s).
     fn velocity(&self) -> &Array3<f64>;
