@@ -1,5 +1,7 @@
 //! Therapy calculator orchestration
 
+use eunomia::convert::IntegerTarget;
+use eunomia::F64;
 use kwavers_core::constants::fundamental::DENSITY_TISSUE;
 use kwavers_core::constants::medical::{BLOOD_SPECIFIC_HEAT, TISSUE_PERFUSION_RATE};
 use kwavers_core::constants::numerical::{MHZ_TO_HZ, MPA_TO_PA};
@@ -180,7 +182,7 @@ impl TherapyCalculator {
         if !internal_dt.is_finite()
             || internal_dt <= 0.0
             || !quotient.is_finite()
-            || quotient.ceil() > MAX_THERMAL_SUBSTEPS as f64
+            || quotient.ceil() > F64::from_count(MAX_THERMAL_SUBSTEPS).0
             || (dt >= internal_dt && dt - internal_dt == dt)
         {
             return Err(KwaversError::InvalidInput(format!(
@@ -190,10 +192,10 @@ impl TherapyCalculator {
         // Avoid a roundoff-sized spurious tail for exact multiples.
         let nearest = quotient.round();
         if nearest >= 1.0 && (quotient - nearest).abs() <= 2.0 * f64::EPSILON * nearest {
-            return Ok((nearest as usize, 0.0));
+            return Ok((usize::from_truncated(nearest), 0.0));
         }
-        let full = quotient.floor() as usize;
-        let tail = (-(full as f64)).mul_add(internal_dt, dt);
+        let full = usize::from_truncated(quotient.floor());
+        let tail = (-F64::from_count(full).0).mul_add(internal_dt, dt);
         if !tail.is_finite() || tail < 0.0 || tail > internal_dt {
             return Err(KwaversError::InvalidInput(
                 "Therapy shortened thermal step is not representable".to_owned(),
