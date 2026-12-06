@@ -84,7 +84,8 @@ struct Config {
 @group(0) @binding(11) var<uniform>             cfg:     Config;
 
 fn index_3d(x: u32, y: u32, z: u32) -> u32 {
-    return x + y * cfg.nx + z * cfg.nx * cfg.ny;
+    // Match contiguous Leto Array3<[nx, ny, nz]> upload/readback.
+    return z + cfg.nz * (y + cfg.ny * x);
 }
 
 fn compute_sound_speed(T: f32) -> f32 {
@@ -104,9 +105,10 @@ fn compute_density(T: f32) -> f32 {
 // 2·Q_ac (intensity decays as exp(−2αx)), applied in the thermal pass.
 // Reads exclusively from _prev buffers → race-free within this pass.
 // T_prev used for temperature-dependent material properties.
-@compute @workgroup_size(8, 8, 4)
+@compute @workgroup_size(4, 8, 8)
 fn update_pressure(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let x = gid.x; let y = gid.y; let z = gid.z;
+    let cell = gid.zyx;  // Dispatch fastest along contiguous logical z.
+    let x = cell.x; let y = cell.y; let z = cell.z;
     if x >= cfg.nx || y >= cfg.ny || z >= cfg.nz { return; }
     let idx = index_3d(x, y, z);
 
@@ -135,9 +137,10 @@ fn update_pressure(@builtin(global_invocation_id) gid: vec3<u32>) {
 //
 // Reads p_curr (committed by Pass 1 barrier) and _prev velocity buffers.
 // Writes ux_curr, uy_curr, uz_curr.  Each idx is written by exactly one thread.
-@compute @workgroup_size(8, 8, 4)
+@compute @workgroup_size(4, 8, 8)
 fn update_velocity_xy(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let x = gid.x; let y = gid.y; let z = gid.z;
+    let cell = gid.zyx;  // Dispatch fastest along contiguous logical z.
+    let x = cell.x; let y = cell.y; let z = cell.z;
     if x >= cfg.nx || y >= cfg.ny || z >= cfg.nz { return; }
     let idx = index_3d(x, y, z);
 
@@ -158,9 +161,10 @@ fn update_velocity_xy(@builtin(global_invocation_id) gid: vec3<u32>) {
     uy_curr[idx] = uy_prev[idx] - coeff * dp_dy;
 }
 
-@compute @workgroup_size(8, 8, 4)
+@compute @workgroup_size(4, 8, 8)
 fn update_velocity_z(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let x = gid.x; let y = gid.y; let z = gid.z;
+    let cell = gid.zyx;  // Dispatch fastest along contiguous logical z.
+    let x = cell.x; let y = cell.y; let z = cell.z;
     if x >= cfg.nx || y >= cfg.ny || z >= cfg.nz { return; }
     let idx = index_3d(x, y, z);
 
@@ -188,9 +192,10 @@ fn update_velocity_z(@builtin(global_invocation_id) gid: vec3<u32>) {
 //
 // Laplacian uses T_PREV (immutable in this pass) → no read-write race.
 // Q_ac is committed by the Pass 1 barrier.
-@compute @workgroup_size(8, 8, 4)
+@compute @workgroup_size(4, 8, 8)
 fn update_thermal(@builtin(global_invocation_id) gid: vec3<u32>) {
-    let x = gid.x; let y = gid.y; let z = gid.z;
+    let cell = gid.zyx;  // Dispatch fastest along contiguous logical z.
+    let x = cell.x; let y = cell.y; let z = cell.z;
     if x >= cfg.nx || y >= cfg.ny || z >= cfg.nz { return; }
     let idx = index_3d(x, y, z);
 

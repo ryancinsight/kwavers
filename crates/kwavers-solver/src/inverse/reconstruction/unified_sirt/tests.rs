@@ -1,6 +1,7 @@
 use super::config::{SirtAlgorithm, SirtConfig, SirtResult};
 use super::reconstructor::SirtReconstructor;
-use leto::Array3;
+use kwavers_math::inverse_problems::RegularizationConfig;
+use leto::{Array1, Array2, Array3};
 
 #[test]
 fn test_sirt_config_default() {
@@ -73,4 +74,86 @@ fn test_sirt_result_structure() {
     assert_eq!(result.iterations, 42);
     assert!(result.converged);
     assert!(result.computation_time > 0.0);
+}
+
+fn unregularized_sirt(iterations: usize) -> SirtConfig {
+    SirtConfig::default()
+        .with_regularization(RegularizationConfig::none())
+        .with_iterations(iterations)
+}
+
+#[test]
+fn sirt_first_update_is_row_and_column_normalized() {
+    // Rows [1,2,0] and [3,1,0], data [3,4], relaxation 0.5.
+    // Row-normalized residual [1,1]; A^T r = [4,3,0].
+    // Column sums [4,3,0] give x=[0.5,0.5,0].
+    let a = Array2::from_shape_vec([2, 3], vec![1.0, 2.0, 0.0, 3.0, 1.0, 0.0]).unwrap();
+    let b = Array1::from_vec([2], vec![3.0, 4.0]).unwrap();
+    let result = SirtReconstructor::new(unregularized_sirt(1))
+        .reconstruct(&a, &b, (3, 1, 1))
+        .unwrap();
+    assert_eq!(result.image[[0, 0, 0]], 0.5);
+    assert_eq!(result.image[[1, 0, 0]], 0.5);
+    assert_eq!(result.image[[2, 0, 0]], 0.0);
+}
+
+#[test]
+fn sirt_solution_and_iteration_count_are_scale_invariant() {
+    let a = Array2::from_shape_vec([3, 2], vec![1.0, 2.0, 3.0, 1.0, 0.0, 1.0]).unwrap();
+    let b = Array1::from_vec([3], vec![5.0, 5.0, 2.0]).unwrap();
+    let mut config = unregularized_sirt(500);
+    config.tolerance = 1e-9;
+    config.min_relative_change = 0.0;
+    let solver = SirtReconstructor::new(config);
+    let reference = solver.reconstruct(&a, &b, (2, 1, 1)).unwrap();
+    assert!(reference.converged);
+    assert!((reference.image[[0, 0, 0]] - 1.0).abs() < 1e-8);
+    assert!((reference.image[[1, 0, 0]] - 2.0).abs() < 1e-8);
+    for scale in [1e-15, 1e-9, 1e-6, 1e-3, 1e3] {
+        let scaled_a = a.mapv(|value| value * scale);
+        let scaled_b = b.mapv(|value| value * scale);
+        let result = solver.reconstruct(&scaled_a, &scaled_b, (2, 1, 1)).unwrap();
+        assert!(result.converged, "scale {scale}");
+        assert_eq!(result.iterations, reference.iterations);
+        for (actual, expected) in result.image.iter().zip(reference.image.iter()) {
+            assert!((actual - expected).abs() < 1e-12, "scale {scale}");
+        }
+    }
+}
+
+#[test]
+fn sirt_signed_matrix_keeps_signed_forward_and_transpose() {
+    let a = Array2::from_shape_vec([2, 2], vec![1.0, -1.0, 1.0, 1.0]).unwrap();
+    let b = Array1::from_vec([2], vec![-1.0, 3.0]).unwrap();
+    let result = SirtReconstructor::new(unregularized_sirt(500))
+        .reconstruct(&a, &b, (2, 1, 1))
+        .unwrap();
+    assert!(result.converged);
+    assert!((result.image[[0, 0, 0]] - 1.0).abs() < 1e-5);
+    assert!((result.image[[1, 0, 0]] - 2.0).abs() < 1e-5);
+}
+
+#[test]
+fn sirt_unobservable_data_does_not_mask_observable_residual() {
+    let a = Array2::from_shape_vec([2, 1], vec![1.0, 0.0]).unwrap();
+    let b = Array1::from_vec([2], vec![2.0, 1e12]).unwrap();
+    let result = SirtReconstructor::new(unregularized_sirt(100))
+        .reconstruct(&a, &b, (1, 1, 1))
+        .unwrap();
+    assert!(result.iterations > 2);
+    assert!(result.converged);
+    assert!((result.image[[0, 0, 0]] - 2.0).abs() < 1e-5);
+    assert_eq!(result.final_residual, 1e12);
+}
+
+#[test]
+fn sirt_stagnation_is_not_convergence() {
+    let a = Array2::from_shape_vec([2, 1], vec![1.0, 1.0]).unwrap();
+    let b = Array1::from_vec([2], vec![1.0, -1.0]).unwrap();
+    let result = SirtReconstructor::new(unregularized_sirt(100))
+        .reconstruct(&a, &b, (1, 1, 1))
+        .unwrap();
+    assert!(!result.converged);
+    assert_eq!(result.iterations, 2);
+    assert!((result.final_residual - core::f64::consts::SQRT_2).abs() < 1e-12);
 }
