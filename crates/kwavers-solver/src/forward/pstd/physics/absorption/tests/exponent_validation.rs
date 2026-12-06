@@ -160,9 +160,9 @@ fn active_medium_unit_exponent_rejects_under_causal_dispersion() {
 /// A configured exponent cannot silently replace an active medium exponent.
 #[test]
 fn configured_exponent_does_not_replace_active_medium_unit_exponent() {
-    use aequitas::systems::si::quantities::{Dimensionless, Frequency, ReciprocalLength};
     use crate::forward::pstd::config::BoundaryConfig;
     use crate::PSTDSolver;
+    use aequitas::systems::si::quantities::{Dimensionless, Frequency, ReciprocalLength};
     use kwavers_medium::heterogeneous::HeterogeneousMedium;
     use kwavers_source::GridSource;
 
@@ -171,7 +171,9 @@ fn configured_exponent_does_not_replace_active_medium_unit_exponent() {
     medium.sound_speed.fill(SOUND_SPEED_WATER_SIM);
     medium.density.fill(DENSITY_WATER_NOMINAL);
     medium.reference_frequency = Frequency::from_base(2.0e6);
-    medium.absorption.fill(ReciprocalLength::from_base(8.634694));
+    medium
+        .absorption
+        .fill(ReciprocalLength::from_base(8.634694));
     medium.alpha_power.fill(Dimensionless::from_base(1.0));
     let causal = PSTDConfig {
         absorption_mode: AbsorptionMode::PowerLaw {
@@ -190,8 +192,13 @@ fn configured_exponent_does_not_replace_active_medium_unit_exponent() {
         power_law_dispersion: PowerLawDispersion::Omitted,
         ..causal.clone()
     };
-    PSTDSolver::new(omitted.clone(), grid.clone(), &medium, GridSource::default())
-        .expect("omitted dispersion keeps the active medium exponent");
+    PSTDSolver::new(
+        omitted.clone(),
+        grid.clone(),
+        &medium,
+        GridSource::default(),
+    )
+    .expect("omitted dispersion keeps the active medium exponent");
     let k_mag = test_k_mag(8, 8, 8, 1e-3);
     let kernel = initialize_absorption_operators(
         &omitted,
