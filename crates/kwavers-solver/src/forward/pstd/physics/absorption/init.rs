@@ -220,7 +220,9 @@ pub(crate) fn initialize_absorption_operators(
                                 // exponent, mirroring the GPU resolver, which
                                 // skips zero-coefficient voxels the same way.
                                 if alpha_np_m != 0.0 {
-                                    validate_active_power_law_exponent(y, dispersive)?;
+                                    if !y.is_finite() {
+                                        validate_active_power_law_exponent(y, dispersive)?;
+                                    }
                                     if !alpha_np_m.is_finite() {
                                         return Err(KwaversError::Validation(
                                             ValidationError::ConstraintViolation {
@@ -230,6 +232,7 @@ pub(crate) fn initialize_absorption_operators(
                                             },
                                         ));
                                     }
+                                    validate_active_power_law_exponent(y, dispersive)?;
                                 }
                                 // A malformed but unused exponent must not reach the
                                 // spectral sort or multiply zero loss by NaN.
