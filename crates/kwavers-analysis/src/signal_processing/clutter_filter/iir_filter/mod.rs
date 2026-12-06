@@ -6,7 +6,7 @@
 //!
 //! Each first-order section has unity gain at Nyquist and a zero at DC:
 //!
-//! ```
+//! ```text
 //! H(z) = g (1 − z⁻¹) / (1 − α z⁻¹),  g = (1 + α)/2.
 //! ```
 //!
@@ -20,6 +20,7 @@
 //! - Brands, P. J., Hoeks, A. P., Reneman, R. S., et al. (1995). "A noninvasive method to estimate wall shear rate"
 //!   *Ultrasound in Medicine & Biology*, 21(2), 171-185.
 
+use eunomia::FloatElement;
 use kwavers_core::error::{KwaversError, KwaversResult};
 use leto::Array2;
 use std::f64::consts::{LN_2, PI};
@@ -136,7 +137,7 @@ impl IirFilter {
         // power response is x²/(x²+t²). The backward pass doubles the
         // number of sections in the final magnitude response.
         let passes = if config.zero_phase { 2 } else { 1 };
-        let effective_order = (passes * config.order) as f64;
+        let effective_order = f64::from_count(passes * config.order);
         let t = (PI * config.cutoff_frequency).tan() * (LN_2 / effective_order).exp_m1().sqrt();
         let gain = 1.0 / (1.0 + t);
         let pole = (1.0 - t) * gain;

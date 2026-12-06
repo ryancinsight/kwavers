@@ -36,9 +36,10 @@ pub struct SirtConfig {
     pub relaxation_factor: f64,
     /// Regularization configuration.
     pub regularization: RegularizationConfig,
-    /// Convergence tolerance (relative residual).
+    /// Convergence tolerance (relative residual on observable rows for SIRT).
     pub tolerance: f64,
-    /// Minimum relative change to continue iterations.
+    /// Minimum relative residual change to continue iterations.
+    /// SIRT reports stagnation above tolerance as nonconvergence.
     pub min_relative_change: f64,
     /// Enable convergence monitoring/logging.
     pub verbose: bool,
@@ -120,7 +121,8 @@ pub struct SirtResult {
     pub final_residual: f64,
     /// Residual norm at each iteration (for convergence analysis).
     pub residual_history: Vec<f64>,
-    /// Whether convergence criteria were satisfied.
+    /// Whether convergence criteria were satisfied. For SIRT, the observable
+    /// relative residual must meet tolerance; the full residual is still reported.
     pub converged: bool,
     /// Wall-clock computation time in seconds.
     pub computation_time: f64,

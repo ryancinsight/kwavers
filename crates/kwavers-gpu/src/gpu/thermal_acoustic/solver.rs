@@ -98,6 +98,18 @@ pub(super) const PASS_BINDINGS: [(&str, &[u32]); 4] = [
     ("update_thermal", &[8, 9, 10, 11]),
 ];
 
+// Physical dispatch axes z/y/x; mirrors the WGSL tile and retains a
+// logical tile of (8, 8, 4), including the original per-axis dispatch bounds.
+const DISPATCH_TILE: [u32; 3] = [4, 8, 8];
+
+pub(super) fn dispatch_groups([nx, ny, nz]: [u32; 3]) -> [u32; 3] {
+    [
+        nz.div_ceil(DISPATCH_TILE[0]),
+        ny.div_ceil(DISPATCH_TILE[1]),
+        nx.div_ceil(DISPATCH_TILE[2]),
+    ]
+}
+
 #[derive(Debug)]
 struct ThermalPass {
     entry: &'static str,
@@ -113,7 +125,6 @@ pub struct WgpuThermalAcousticSolverProvider {
     pub(super) config: GpuThermalAcousticConfig,
     pub(super) buffers: WgpuThermalAcousticBuffers,
     passes: [ThermalPass; 4],
-    pub(super) workgroup_size: [u32; 3],
 }
 
 impl WgpuThermalAcousticSolverProvider {
@@ -173,7 +184,6 @@ impl WgpuThermalAcousticSolverProvider {
             config,
             buffers,
             passes,
-            workgroup_size: [8, 8, 4],
         })
     }
 }
@@ -240,9 +250,9 @@ impl ThermalAcousticSolverProvider for WgpuThermalAcousticSolverProvider {
             label: Some("Thermal-Acoustic Step Encoder"),
         });
 
-        let wg_x = self.config.nx.div_ceil(self.workgroup_size[0]);
-        let wg_y = self.config.ny.div_ceil(self.workgroup_size[1]);
-        let wg_z = self.config.nz.div_ceil(self.workgroup_size[2]);
+        // WGSL maps dispatch (x, y, z) to logical (z, y, x), keeping
+        // adjacent dispatch lanes on contiguous Leto coordinates.
+        let groups = dispatch_groups([self.config.nx, self.config.ny, self.config.nz]);
 
         // Snapshot the uploaded/current state exactly once before stepping.
         // All kernels then read the previous state or committed pressure.
@@ -265,7 +275,7 @@ impl ThermalAcousticSolverProvider for WgpuThermalAcousticSolverProvider {
             });
             pass.set_pipeline(&kernel.pipeline);
             pass.set_bind_group(0, &kernel.bind_group, &[]);
-            pass.dispatch_workgroups(wg_x, wg_y, wg_z);
+            pass.dispatch_workgroups(groups[0], groups[1], groups[2]);
         }
 
         queue.submit(std::iter::once(encoder.finish()));
