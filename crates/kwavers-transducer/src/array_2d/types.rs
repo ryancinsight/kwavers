@@ -1,7 +1,7 @@
 //! Types for 2D transducer array: `ApodizationType`, `TransducerArray2DConfig`, `Array2dElement`.
 
-use aequitas::systems::si::quantities::{Frequency, Length, Time, Velocity};
-use aequitas::systems::si::units::{Hertz, Meter, MeterPerSecond};
+use aequitas::systems::si::quantities::{Angle, Dimensionless, Frequency, Length, Time, Velocity};
+use aequitas::systems::si::units::{Hertz, Meter, MeterPerSecond, One, Radian};
 pub use kwavers_math::ApodizationType;
 use kwavers_source::{
     Apodization, BlackmanApodization, GaussianApodization, HammingApodization, HanningApodization,
@@ -67,7 +67,7 @@ pub struct TransducerArray2DConfig {
     pub element_width: Length<f64>,
     /// Length of each element in the elevation direction.
     pub element_length: Length<f64>,
-    /// Center-to-center spacing between adjacent elements.
+    /// Center-to-center spacing: linear pitch for flat, arc pitch for cylindrical.
     pub element_spacing: Length<f64>,
     /// Surface geometry across the azimuthal element axis.
     pub curvature: ArrayCurvature,
@@ -125,7 +125,7 @@ impl TransducerArray2DConfig {
         self.curvature.validate()
     }
 
-    /// Calculate total array aperture width
+    /// Nominal aperture span: linear for flat, arc-pitch span plus width for cylindrical.
     #[must_use]
     pub fn aperture_width(&self) -> Length<f64> {
         let width_m = self.element_width.in_unit::<Meter>();
@@ -148,6 +148,8 @@ impl TransducerArray2DConfig {
 pub struct Array2dElement {
     /// Element position `(x, y, z)`.
     pub position: [Length<f64>; 3],
+    /// Signed tangent angle from +x toward +y.
+    pub tangent_angle: Angle<f64>,
     /// Element width.
     pub width: Length<f64>,
     /// Element length.
@@ -160,4 +162,24 @@ pub struct Array2dElement {
     pub receive_weight: f64,
     /// Whether element is active
     pub is_active: bool,
+}
+
+impl Array2dElement {
+    pub(super) fn tangent_xy(&self) -> [f64; 2] {
+        let (sin, cos) = self.tangent_angle.in_unit::<Radian>().sin_cos();
+        [cos, sin]
+    }
+
+    /// Unit inward normal in Cartesian coordinates.
+    #[must_use]
+    pub fn normal(&self) -> [Dimensionless<f64>; 3] {
+        let [tx, ty] = self.tangent_xy();
+        [-ty, tx, 0.0].map(Dimensionless::from_unit::<One>)
+    }
+
+    /// Inward normal azimuth from +y toward +x.
+    #[must_use]
+    pub fn normal_angle(&self) -> Angle<f64> {
+        Angle::from_unit::<Radian>(-self.tangent_angle.in_unit::<Radian>())
+    }
 }
