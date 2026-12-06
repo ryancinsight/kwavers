@@ -70,6 +70,8 @@
 //! - Commander & Prosperetti (1989). J. Acoust. Soc. Am. 85(2), 732–746.
 //! - Treeby & Cox (2010). J. Biomed. Opt. 15(2), 021314, Eqs. 9–10, 19–21.
 
+mod spectral_shape;
+use self::spectral_shape::multiply_spectral_shape;
 use crate::forward::lanes::for_each_z_lane;
 use crate::multiphysics::residual_gas_coupling::BubblyMediumProps;
 use crate::pstd::PSTDSolver;
@@ -84,43 +86,6 @@ use std::f64::consts::TAU;
 /// Reference void fraction used to evaluate the (β-independent) spectral *shape*
 /// ratio. It cancels in `α_cp(ω)/α_cp(ω_drive)`, so any dilute value works.
 const SHAPE_REFERENCE_VOID_FRACTION: f64 = 1.0e-4;
-
-fn multiply_spectral_shape(
-    spectrum: &mut Array3<kwavers_math::fft::Complex64>,
-    shape: &Array3<f64>,
-) {
-    assert_eq!(
-        spectrum.shape(),
-        shape.shape(),
-        "invariant: residual-gas spectral field shape matches spectral shape"
-    );
-
-    if let (Some(spectrum_values), Some(shape_values)) = (spectrum.as_slice_mut(), shape.as_slice())
-    {
-        let [_nx, ny, nz] = shape.shape();
-        let element_bytes = size_of::<kwavers_math::fft::Complex64>() + size_of::<f64>();
-        for_each_z_lane(
-            spectrum_values,
-            [ny, nz],
-            element_bytes,
-            |start, _, _, lane| {
-                for (spectrum, &factor) in lane.iter_mut().zip(&shape_values[start..start + nz]) {
-                    *spectrum *= factor;
-                }
-            },
-        );
-        return;
-    }
-
-    let [nx, ny, nz] = spectrum.shape();
-    for k in 0..nz {
-        for j in 0..ny {
-            for i in 0..nx {
-                spectrum[[i, j, k]] *= shape[[i, j, k]];
-            }
-        }
-    }
-}
 
 /// Per-element residual-gas loss update `field -= dt · c₀ · m(x) · loss`,
 /// applied to a state variable (split density or velocity) whose spectrally

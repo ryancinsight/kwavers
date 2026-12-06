@@ -65,7 +65,9 @@ pub fn propagate_acoustic_wave_typed(
     let (nx, ny, nz) = grid.dimensions();
     let pressure = initial_pressure.into_base();
     if pressure.shape() != [nx, ny, nz] {
-        return Err(KwaversError::InvalidInput("initial pressure shape must match grid".into()));
+        return Err(KwaversError::InvalidInput(
+            "initial pressure shape must match grid".into(),
+        ));
     }
     let speed_of_sound = speed_of_sound.into_base();
     let cfl_factor = cfl_factor.into_base();
@@ -75,7 +77,9 @@ pub fn propagate_acoustic_wave_typed(
         || cfl_factor <= 0.0
         || snapshot_interval == 0
     {
-        return Err(KwaversError::InvalidInput("invalid acoustic time discretization".into()));
+        return Err(KwaversError::InvalidInput(
+            "invalid acoustic time discretization".into(),
+        ));
     }
 
     let min_h = grid.dx.min(grid.dy).min(grid.dz);

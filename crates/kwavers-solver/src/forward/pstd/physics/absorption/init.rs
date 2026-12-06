@@ -204,11 +204,15 @@ pub(crate) fn initialize_absorption_operators(
                             Some(requested) => (*requested, 0.0, y_config),
                             None => {
                                 let y_medium = medium.alpha_power(x, y_coord, z, grid);
-                                // y = 1 is degenerate only for the causal form.
-                                let degenerate = y_medium.abs() <= DEGENERATE_EXPONENT_TOL
-                                    || (dispersive
-                                        && (y_medium - 1.0).abs() <= DEGENERATE_EXPONENT_TOL);
-                                let y = if !degenerate { y_medium } else { y_config };
+                                // Preserve the medium's active y=1 law. The causal
+                                // operator cannot represent it and must reject it.
+                                // The separately documented zero/unset sentinel
+                                // retains its existing configuration convention.
+                                let y = if y_medium.abs() <= DEGENERATE_EXPONENT_TOL {
+                                    y_config
+                                } else {
+                                    y_medium
+                                };
                                 let alpha_np_m =
                                     medium.alpha_coefficient(x, y_coord, z, grid).into_base();
                                 // The effective exponent is validated where it
@@ -216,7 +220,9 @@ pub(crate) fn initialize_absorption_operators(
                                 // exponent, mirroring the GPU resolver, which
                                 // skips zero-coefficient voxels the same way.
                                 if alpha_np_m != 0.0 {
-                                    validate_active_power_law_exponent(y, dispersive)?;
+                                    if !y.is_finite() {
+                                        validate_active_power_law_exponent(y, dispersive)?;
+                                    }
                                     if !alpha_np_m.is_finite() {
                                         return Err(KwaversError::Validation(
                                             ValidationError::ConstraintViolation {
@@ -226,6 +232,7 @@ pub(crate) fn initialize_absorption_operators(
                                             },
                                         ));
                                     }
+                                    validate_active_power_law_exponent(y, dispersive)?;
                                 }
                                 // A malformed but unused exponent must not reach the
                                 // spectral sort or multiply zero loss by NaN.

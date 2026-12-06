@@ -198,13 +198,13 @@ fn owning_typed_spectral_output_matches_legacy_and_moves_fluence_buffer() {
     .unwrap();
     let simulator = PhotoacousticSimulator::new_typed(grid, parameters, &medium).unwrap();
 
-    assert!(
-        (simulator.parameters().wavelengths[0].in_unit::<Nanometer>() - 650.0).abs() <= 1e-12
-    );
+    assert!((simulator.parameters().wavelengths[0].in_unit::<Nanometer>() - 650.0).abs() <= 1e-12);
     assert_eq!(simulator.parameters().gruneisen.into_base(), 0.22);
     let typed_fluence = EnergyPerArea::from_base(Array3::from_elem([8, 8, 4], 4.0));
     let original = std::ptr::from_ref(&typed_fluence.as_base()[[0, 0, 0]]);
-    let result = simulator.compute_initial_pressure_typed(typed_fluence).unwrap();
+    let result = simulator
+        .compute_initial_pressure_typed(typed_fluence)
+        .unwrap();
     assert_eq!(
         original,
         std::ptr::from_ref(&result.fluence.as_base()[[0, 0, 0]])
@@ -215,13 +215,17 @@ fn owning_typed_spectral_output_matches_legacy_and_moves_fluence_buffer() {
     let legacy = simulator.simulate_multi_wavelength().unwrap();
     let supplied = simulator.compute_multi_wavelength_fluence_typed().unwrap();
     let original = std::ptr::from_ref(&supplied[1].as_base()[[0, 0, 0]]);
-    let direct = simulator.compute_multi_wavelength_pressure_typed(supplied).unwrap();
+    let direct = simulator
+        .compute_multi_wavelength_pressure_typed(supplied)
+        .unwrap();
     assert_eq!(
         original,
         std::ptr::from_ref(&direct[1].fluence.as_base()[[0, 0, 0]])
     );
     assert_eq!(typed[1].pressure, direct[1].pressure);
-    let error = simulator.compute_multi_wavelength_pressure_typed(Vec::new()).unwrap_err();
+    let error = simulator
+        .compute_multi_wavelength_pressure_typed(Vec::new())
+        .unwrap_err();
     assert!(matches!(
         error,
         KwaversError::InvalidInput(message) if message.contains("wavelength count")
@@ -255,8 +259,7 @@ fn typed_propagation_matches_legacy_pressure_snapshots() {
         max_pressure: 15_000.0,
         fluence: Array3::zeros([8, 8, 4]),
     };
-    let legacy = acoustics::propagate_acoustic_wave(&grid, &initial, 1500.0, 0.3, 10, 2)
-        .unwrap();
+    let legacy = acoustics::propagate_acoustic_wave(&grid, &initial, 1500.0, 0.3, 10, 2).unwrap();
     let typed = acoustics::propagate_acoustic_wave_typed(
         &grid,
         initial.pressure_quantity(),

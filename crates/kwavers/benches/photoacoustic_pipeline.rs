@@ -66,7 +66,11 @@ fn bench_photoacoustic_pipeline(c: &mut Criterion) {
     });
 
     group.bench_function("spectral_legacy", |b| {
-        b.iter(|| black_box(&simulator).simulate_multi_wavelength().expect("spectral"));
+        b.iter(|| {
+            black_box(&simulator)
+                .simulate_multi_wavelength()
+                .expect("spectral")
+        });
     });
     group.bench_function("spectral_typed_owned", |b| {
         b.iter(|| {

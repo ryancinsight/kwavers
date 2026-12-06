@@ -15,8 +15,8 @@ use leto::Array2;
 use leto::Array3;
 use moirai_parallel::{map_collect_with, Adaptive};
 
-use super::super::acoustics::propagation::propagate_acoustic_wave_typed;
 use super::super::acoustics::pressure::{compute_owned_pressure, compute_pressure_with_gamma};
+use super::super::acoustics::propagation::propagate_acoustic_wave_typed;
 use super::super::optics;
 use super::super::reconstruction;
 use super::simulator::PhotoacousticSimulator;

@@ -29,7 +29,9 @@
 use aequitas::systems::si::quantities::{Dimensionless, EnergyPerArea, Pressure};
 use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_grid::Grid;
-use kwavers_imaging::photoacoustic::{resolve_medium_gruneisen, InitialPressure, TypedInitialPressure};
+use kwavers_imaging::photoacoustic::{
+    resolve_medium_gruneisen, InitialPressure, TypedInitialPressure,
+};
 use kwavers_medium::properties::OpticalPropertyData;
 use kwavers_physics::photoacoustics::pressure_from_fluence;
 use leto::Array3;
@@ -132,7 +134,10 @@ fn compute_pressure_fields(
             }
         }
     }
-    Ok((Pressure::from_base(pressure), Pressure::from_base(max_pressure)))
+    Ok((
+        Pressure::from_base(pressure),
+        Pressure::from_base(max_pressure),
+    ))
 }
 
 /// Compute initial pressures for supplied fluence fields using one fixed optical map.

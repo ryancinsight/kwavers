@@ -91,6 +91,38 @@ impl PennesSolver {
         })
     }
 
+    /// Get the solver's time step (s)
+    #[must_use]
+    pub fn dt(&self) -> f64 {
+        self.dt
+    }
+
+    /// Set the time step (s), re-validating the explicit-scheme stability
+    /// bound enforced by [`PennesSolver::new`].
+    /// # Errors
+    /// - Returns [`Err`] if `dt` is not positive and finite, or if it
+    ///   violates the stability bound for this solver's grid and properties.
+    ///
+    pub fn set_dt(&mut self, dt: f64) -> Result<(), String> {
+        if !dt.is_finite() || dt <= 0.0 {
+            return Err(format!("Time step must be positive and finite, got {dt}"));
+        }
+
+        let alpha = self.properties.thermal_diffusivity();
+        let stability = alpha
+            * dt
+            * (1.0 / (self.dx * self.dx) + 1.0 / (self.dy * self.dy) + 1.0 / (self.dz * self.dz));
+
+        if stability > 0.5 {
+            return Err(format!(
+                "Unstable time step: stability number {stability:.3} > 0.5"
+            ));
+        }
+
+        self.dt = dt;
+        Ok(())
+    }
+
     /// Update temperature for one time step
     /// `heat_source`: volumetric heat deposition rate (W/m³)
     /// # Panics

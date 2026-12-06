@@ -126,7 +126,8 @@ impl TransducerArray2DBuilder {
         self
     }
 
-    /// Set elevation focus distance
+    /// Request elevation focus. Both build methods reject this unsupported
+    /// capability instead of silently constructing an unfocused element.
     #[must_use]
     pub fn with_elevation_focus(mut self, distance: Length<f64>) -> Self {
         self.elevation_focus = Some(distance);

@@ -1294,23 +1294,27 @@ $\Delta T$ map versus ground truth. Mirrors the verified
 
 ### 11.13.1 Cramér–Rao Lower Bound for Time-Delay Estimation
 
-The variance of any unbiased time-delay estimator from cross-correlation of
-bandlimited signals satisfies the Cramér–Rao lower bound (Walker and Trahey, 1995):
+For a known narrowband waveform in additive white noise, the Fisher-information
+bound on the delay variance is
 
 $$
-\text{Var}[\hat{\tau}] \geq \frac{1}{8\pi^2 f_0^2 T_w \text{SNR}},
+\text{Var}[\hat{\tau}] \geq \frac{1}{8\pi^2 f_0^2 B T_w \text{SNR}},
 $$
 
-where $f_0$ is the signal centre frequency, $T_w$ is the window duration, and
-$\text{SNR}$ is the signal-to-noise ratio of the echo. Propagating through
-$\hat{\delta} = c_P\hat{\tau}/2$ and $\hat{\varepsilon} = \hat{\delta}/\Delta z$:
+where $B$ is the one-sided equivalent noise bandwidth in Hz, $T_w$ is the
+effective window duration in seconds, and SNR is a linear power ratio.
+For two independent, nonoverlapping, equal-information measurement windows,
+pulse-echo axial strain is
+$\hat{\varepsilon}=c_P(\hat{\tau}_2-\hat{\tau}_1)/(2\Delta z)$.
+The independent delay variances add, yielding
 
 $$
-\sigma_{\varepsilon} \geq \frac{c_P}{4\pi f_0 \sqrt{T_w \,\text{SNR}} \,\Delta z}.
+\sigma_{\varepsilon} \geq \frac{c_P}{4\pi f_0 \sqrt{B T_w \,\text{SNR}} \,\Delta z}.
 $$
 
-This sets a fundamental limit on strain sensitivity for a given transducer
-centre frequency, window length, and SNR.
+This dimensionless strain bound applies to the stated two-window model, not
+overlapping windows or correlated speckle estimates. A different covariance or
+gradient estimator requires a different Fisher-information model.
 
 ### 11.13.2 Shear-Wave Speed Uncertainty
 
@@ -1342,7 +1346,7 @@ from the push source) reduces this bias at the cost of SNR.
 
 Directional (f-k-style) filtering is provided by the
 `directional_phase_gradient_inversion()` method of `ShearWaveInversion`. The
-The Cramér–Rao expressions in §11.12.1–§11.12.2 are implemented in
+The Cramér–Rao expressions in §11.13.1–§11.13.2 are implemented in
 `kwavers_analysis::signal_processing::estimation_bounds` (`time_delay_crlb_variance`,
 `strain_crlb_std`, `shear_wave_speed_crlb_std`). **Bootstrap confidence intervals** (the σ₀-map CI
 over the cardiac cycle, Algorithm 11.4 step 3) are implemented as `bootstrap_ci_mean(samples, level,

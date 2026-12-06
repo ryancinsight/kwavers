@@ -277,3 +277,45 @@ fn test_spectral_accuracy_exponential() {
         max_error
     );
 }
+
+#[test]
+fn highest_resolvable_modes_differentiate_correctly_on_all_axes() {
+    let spacing = [0.1, 0.2, 0.3];
+    for shape in [[5, 9, 15], [6, 10, 16]] {
+        let [nx, ny, nz] = shape;
+        let op =
+            PseudospectralDerivative::new(nx, ny, nz, spacing[0], spacing[1], spacing[2]).unwrap();
+        let k = core::array::from_fn::<_, 3, _>(|axis| {
+            TWO_PI * ((shape[axis] - 1) / 2) as f64 / (shape[axis] as f64 * spacing[axis])
+        });
+        let phase = |axis: usize, index: usize| k[axis] * index as f64 * spacing[axis];
+        let mut field = Array3::zeros(shape);
+        for i in 0..nx {
+            for j in 0..ny {
+                for l in 0..nz {
+                    field[[i, j, l]] = phase(0, i).sin() + phase(1, j).sin() + phase(2, l).sin();
+                }
+            }
+        }
+        let derivatives = [
+            op.derivative_x(field.view()).unwrap(),
+            op.derivative_y(field.view()).unwrap(),
+            op.derivative_z(field.view()).unwrap(),
+        ];
+        for i in 0..nx {
+            for j in 0..ny {
+                for l in 0..nz {
+                    let indices = [i, j, l];
+                    for axis in 0..3 {
+                        let expected = k[axis] * phase(axis, indices[axis]).cos();
+                        let actual = derivatives[axis][indices];
+                        assert!(
+                            (actual - expected).abs() <= 1e-10 * k[axis].abs(),
+                            "shape {shape:?}, axis {axis}, index {indices:?}: {actual} vs {expected}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}

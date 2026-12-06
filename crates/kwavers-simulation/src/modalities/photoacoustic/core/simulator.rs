@@ -59,11 +59,9 @@ impl PhotoacousticSimulator {
         medium: &dyn Medium,
     ) -> KwaversResult<Self> {
         parameters.validate()?;
-        let primary_wavelength = parameters
-            .wavelengths
-            .first()
-            .copied()
-            .unwrap_or_else(|| Length::from_unit::<Nanometer>(optics::DEFAULT_OPTICAL_WAVELENGTH_NM));
+        let primary_wavelength = parameters.wavelengths.first().copied().unwrap_or_else(|| {
+            Length::from_unit::<Nanometer>(optics::DEFAULT_OPTICAL_WAVELENGTH_NM)
+        });
         let optical_properties = optics::initialize_optical_properties_at_wavelength(
             &grid,
             primary_wavelength.in_unit::<Nanometer>(),

@@ -8,9 +8,7 @@
 
 use aequitas::{
     systems::si::{
-        quantities::{
-            Dimensionless, EnergyPerArea, Frequency, Length, Time, Velocity,
-        },
+        quantities::{Dimensionless, EnergyPerArea, Frequency, Length, Time, Velocity},
         units::{Joule, Nanometer, PerCentimeter, Second, SquareCentimeter},
     },
     unit::{
@@ -79,12 +77,17 @@ fn main() -> KwaversResult<()> {
     let _ = writeln!(
         std::io::stdout().lock(),
         "   Pulse duration: {:.0} ns",
-        parameters.pulse_duration.in_unit::<Prefixed<Nano, Second>>()
+        parameters
+            .pulse_duration
+            .in_unit::<Prefixed<Nano, Second>>()
     );
     let _ = writeln!(
         std::io::stdout().lock(),
         "   Laser fluence: {:.0} mJ/cm²",
-        parameters.laser_fluence.into_quantity().in_unit::<PulseFluenceUnit>()
+        parameters
+            .laser_fluence
+            .into_quantity()
+            .in_unit::<PulseFluenceUnit>()
     );
 
     // 4. Create photoacoustic simulator
@@ -100,8 +103,16 @@ fn main() -> KwaversResult<()> {
         "\n💡 Computing Optical Fluence..."
     );
     let fluence = simulator.compute_fluence_typed()?;
-    let max_fluence = fluence.as_base().iter().cloned().fold(f64::NEG_INFINITY, f64::max);
-    let min_fluence = fluence.as_base().iter().cloned().fold(f64::INFINITY, f64::min);
+    let max_fluence = fluence
+        .as_base()
+        .iter()
+        .cloned()
+        .fold(f64::NEG_INFINITY, f64::max);
+    let min_fluence = fluence
+        .as_base()
+        .iter()
+        .cloned()
+        .fold(f64::INFINITY, f64::min);
     let _ = writeln!(
         std::io::stdout().lock(),
         "   Fluence range: {:.1} - {:.1} mJ/cm²",
@@ -308,20 +319,38 @@ fn demonstrate_tissue_contrast(_simulator: &PhotoacousticSimulator) -> KwaversRe
     let _ = writeln!(
         std::io::stdout().lock(),
         "     Blood:     μ_a = {:.1} cm⁻¹, μ_s = {:.1} cm⁻¹",
-        blood_props.optical_coefficients().absorption().in_unit::<PerCentimeter>(),
-        blood_props.optical_coefficients().scattering().in_unit::<PerCentimeter>()
+        blood_props
+            .optical_coefficients()
+            .absorption()
+            .in_unit::<PerCentimeter>(),
+        blood_props
+            .optical_coefficients()
+            .scattering()
+            .in_unit::<PerCentimeter>()
     );
     let _ = writeln!(
         std::io::stdout().lock(),
         "     Soft tissue: μ_a = {:.1} cm⁻¹, μ_s = {:.1} cm⁻¹",
-        tissue_props.optical_coefficients().absorption().in_unit::<PerCentimeter>(),
-        tissue_props.optical_coefficients().scattering().in_unit::<PerCentimeter>()
+        tissue_props
+            .optical_coefficients()
+            .absorption()
+            .in_unit::<PerCentimeter>(),
+        tissue_props
+            .optical_coefficients()
+            .scattering()
+            .in_unit::<PerCentimeter>()
     );
     let _ = writeln!(
         std::io::stdout().lock(),
         "     Tumor:    μ_a = {:.1} cm⁻¹, μ_s = {:.1} cm⁻¹",
-        tumor_props.optical_coefficients().absorption().in_unit::<PerCentimeter>(),
-        tumor_props.optical_coefficients().scattering().in_unit::<PerCentimeter>()
+        tumor_props
+            .optical_coefficients()
+            .absorption()
+            .in_unit::<PerCentimeter>(),
+        tumor_props
+            .optical_coefficients()
+            .scattering()
+            .in_unit::<PerCentimeter>()
     );
 
     // Calculate expected contrast ratios

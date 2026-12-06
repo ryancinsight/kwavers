@@ -249,6 +249,58 @@ impl SensorRecorder {
         Ok(Self::pressure_only(indices, expected_steps, None))
     }
 
+    /// Append ordered pressure sensors before the first recorded sample.
+    ///
+    /// Existing pressure-statistics accumulators and recording capacity are
+    /// retained. Reject changes after recording starts and configurations
+    /// with additional velocity/intensity buffers rather than inventing
+    /// historical samples or dropping an existing recording specification.
+    ///
+    /// # Errors
+    /// Returns an error for an out-of-grid point, an active recording,
+    /// or a recorder whose specification is not pressure-only.
+    pub fn append_pressure_sensors_before_recording(
+        &mut self,
+        indices: &[(usize, usize, usize)],
+        shape: (usize, usize, usize),
+    ) -> KwaversResult<()> {
+        if indices.is_empty() {
+            return Ok(());
+        }
+        if self.next_step != 0 {
+            return Err(KwaversError::InvalidInput(
+                "Cannot add pressure sensors after recording starts".to_owned(),
+            ));
+        }
+        if !self.record_spec.records_pressure() || self.record_spec.needs_any_velocity() {
+            return Err(KwaversError::FeatureNotAvailable(
+                "Adding sensors requires a pressure-only recorder".to_owned(),
+            ));
+        }
+        if let Some(index) = indices
+            .iter()
+            .find(|&&(x, y, z)| x >= shape.0 || y >= shape.1 || z >= shape.2)
+        {
+            return Err(KwaversError::Validation(
+                ValidationError::ConstraintViolation {
+                    message: format!("Sensor index {index:?} is outside grid shape {shape:?}"),
+                },
+            ));
+        }
+        let rows = self
+            .sensor_indices
+            .len()
+            .checked_add(indices.len())
+            .ok_or_else(|| KwaversError::InvalidInput("Sensor count overflow".to_owned()))?;
+        rows.checked_mul(self.expected_steps).ok_or_else(|| {
+            KwaversError::InvalidInput("Sensor recording size overflow".to_owned())
+        })?;
+        let pressure = Array2::zeros([rows, self.expected_steps]);
+        self.sensor_indices.extend_from_slice(indices);
+        self.pressure = Some(pressure);
+        Ok(())
+    }
+
     // ── Internal helper ──────────────────────────────────────────────────────
 
     /// Build a Fortran-order (x-fastest) index list from a boolean sensor mask.
