@@ -185,6 +185,11 @@ impl TransducerArray2D {
     }
 
     /// Clear the azimuthal focus and use an unfocused wavefront.
+    ///
+    /// # Panics
+    /// Panics if the unfocused steering delays cannot be calculated. The
+    /// geometry and steering setters validate that calculation before
+    /// committing, so this is unreachable through the public setters.
     pub fn clear_focus_distance(&mut self) {
         let delays = calculate_delays(
             &self.elements,

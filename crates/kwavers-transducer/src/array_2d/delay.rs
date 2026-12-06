@@ -42,9 +42,8 @@ pub(super) fn calculate_delays(
     let focus_z = distance * cos;
     let mut latest = f64::NEG_INFINITY;
     for (element, delay) in elements.iter().zip(&mut delays) {
-        let [x, y, z] = std::array::from_fn(|axis| {
-            (element.position[axis] - center[axis]).in_unit::<Meter>()
-        });
+        let [x, y, z] =
+            std::array::from_fn(|axis| (element.position[axis] - center[axis]).in_unit::<Meter>());
         let path = (x - focus_x).hypot(y).hypot(z - focus_z);
         // Preserve the rationalized far-focus law. Nonrepresentable absolute
         // paths must fail rather than enter inf/inf arithmetic.
