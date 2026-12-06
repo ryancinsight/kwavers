@@ -64,7 +64,9 @@ impl SensitivityAnalyzer {
                     "Sensitivity model returned non-finite response at sample {sample}: {response}"
                 )));
             }
-            screening.update(&parameters, response);
+            screening.update(&parameters, response).map_err(|error| {
+                KwaversError::InvalidInput(format!("Tyche screening update at sample {sample}: {error}"))
+            })?;
         }
 
         screening.report().map_err(|error| {

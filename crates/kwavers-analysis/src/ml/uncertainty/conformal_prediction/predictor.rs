@@ -12,7 +12,7 @@ use leto::Array2;
 use log::info;
 use std::borrow::Cow;
 use std::collections::HashMap;
-use tyche_core::{ConformalCalibrator, ConformalError, Moments};
+use tyche_core::{CheckedMean, ConformalCalibrator, ConformalError};
 
 const INTERVAL_CONFIDENCE_LEVELS: [f64; 3] = [0.8, 0.9, 0.95];
 
@@ -281,9 +281,11 @@ impl MlConformalPredictor {
             .calibration_scores
             .iter()
             .fold(0.0_f64, |a, &b| a.max(b));
-        let mut moments = Moments::new();
+        let mut moments = CheckedMean::new();
         for &score in &self.calibration_scores {
-            moments.update(score);
+            // A calibrated score is finite, nonnegative and widened from f32;
+            // all translated differences fit in f64.
+            moments.update(score).expect("invariant: calibrated finite f32 score");
         }
         let mean_score = moments
             .mean()

@@ -1,7 +1,7 @@
 //! Stable ensemble summaries for PINN uncertainty.
 
 use kwavers_core::error::{KwaversError, KwaversResult, SystemError};
-use tyche_core::{Moments, PopulationVariance};
+use tyche_core::{CheckedMean, CheckedMoments, PopulationVariance};
 
 #[derive(Debug)]
 pub(super) struct EnsembleSummary {
@@ -34,9 +34,9 @@ pub(super) fn summarize_predictions(predictions: &[Vec<f32>]) -> KwaversResult<E
 
     let mut means = Vec::with_capacity(point_count);
     let mut variances = Vec::with_capacity(point_count);
-    let mut variance_moments = Moments::new();
+    let mut variance_moments = CheckedMean::new();
     for point in 0..point_count {
-        let mut moments = Moments::new();
+        let mut moments = CheckedMoments::new();
         for (sample, prediction) in predictions.iter().enumerate() {
             let value = prediction[point];
             if !value.is_finite() {
@@ -44,7 +44,11 @@ pub(super) fn summarize_predictions(predictions: &[Vec<f32>]) -> KwaversResult<E
                     "Ensemble sample {sample}, point {point} is non-finite: {value}"
                 )));
             }
-            moments.update(value);
+            moments.update(value).map_err(|error| {
+                KwaversError::InvalidInput(format!(
+                    "Ensemble sample {sample}, point {point}: {error}"
+                ))
+            })?;
         }
         let mean = moments.mean().map_err(|error| {
             KwaversError::InvalidInput(format!("Ensemble mean is undefined: {error}"))
@@ -54,7 +58,9 @@ pub(super) fn summarize_predictions(predictions: &[Vec<f32>]) -> KwaversResult<E
         })?;
         means.push(mean);
         variances.push(variance);
-        variance_moments.update(variance);
+        variance_moments.update(variance).map_err(|error| {
+            KwaversError::InvalidInput(format!("Mean ensemble variance at point {point}: {error}"))
+        })?;
     }
     let mean_variance = variance_moments.mean().map_err(|error| {
         KwaversError::InvalidInput(format!("Mean ensemble variance is undefined: {error}"))
@@ -70,6 +76,8 @@ pub(super) fn summarize_predictions(predictions: &[Vec<f32>]) -> KwaversResult<E
 #[cfg(test)]
 mod tests {
     use super::summarize_predictions;
+
+    include!("statistics_migration_tests.rs");
 
     #[test]
     fn welford_preserves_variance_under_large_offset() {

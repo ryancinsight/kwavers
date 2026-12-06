@@ -179,3 +179,9 @@ PR #304 merged the collocation boundary as `9ad18523d`. Exact candidate head
 `29875283982`. The benchmark workflow failure on that head came from the
 superseded complete statistical universe and is closed by ADR 045's bounded
 replacement, whose exact head is green.
+
+## 2026-12-06 — Tyche 0.6.0 source rehearsal (not a release)
+
+Tyche retired the unchecked `Moments` API. Use `CheckedMoments` for per-point population variance and `CheckedMean` for calibration score mean, mean of variances, and history; the latter three require no second moment. Map checked screening errors at the exact sample and do not change conformal scoring precision, correlation semantics or seed choice. The temporary dependency is pinned to candidate `16c406e8e262262181ccf6b5359c6190fdbbfe97` (Tyche #204), whose manifest still says 0.5.0; **do not merge or publish this branch with that source pin**. After Tyche 0.6.0 is published, replace the dependency and lock with the registry artifact and repeat the full release/consumer qualification. Native evidence pending.
+
+Tests: a three-sample NumAcc1-derived population variance (2/3, not the sample variance of 1), a two-point ensemble with exact power-of-two variances and representable mean but overflowing variance-of-variances, and an overflowing finite sensitivity response. The seeded geometry and conformal paths also need full replay qualification before release.

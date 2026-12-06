@@ -9,7 +9,7 @@ use super::{
 };
 use kwavers_core::error::{KwaversError, KwaversResult};
 use leto::Array1;
-use tyche_core::Moments;
+use tyche_core::CheckedMean;
 
 // Standard-normal 97.5th percentile, rounded once to the model scalar.
 const NORMAL_95_PERCENT_TWO_SIDED: f32 = 1.959_964;
@@ -26,7 +26,7 @@ pub struct PinnBayesianPINN<B: coeus_ops::BackendOps<f32> + coeus_ops::CpuBacken
     pub conformal_predictor: Option<PinnConformalPredictor<B>>,
     /// Performance statistics.
     pub stats: UncertaintyStats,
-    uncertainty_history: Moments<f32>,
+    uncertainty_history: CheckedMean<f32>,
 }
 
 impl<B: coeus_ops::BackendOps<f32> + coeus_ops::CpuBackend + Default> std::fmt::Debug
@@ -82,7 +82,7 @@ where
             calibration_data: None,
             conformal_predictor: None,
             stats: UncertaintyStats::default(),
-            uncertainty_history: Moments::new(),
+            uncertainty_history: CheckedMean::new(),
         })
     }
 
@@ -203,11 +203,19 @@ where
         let entropy = Self::compute_predictive_entropy(mean_variance);
         let reliability = self.compute_reliability_score(mean_variance);
 
-        self.uncertainty_history.update(mean_variance);
-        self.stats.total_predictions += 1;
-        self.stats.average_uncertainty = self.uncertainty_history.mean().map_err(|error| {
+        let total_predictions = self.stats.total_predictions.checked_add(1).ok_or_else(|| {
+            KwaversError::InvalidInput("Uncertainty prediction count overflow".to_owned())
+        })?;
+        let mut history = self.uncertainty_history;
+        history.update(mean_variance).map_err(|error| {
+            KwaversError::InvalidInput(format!("Uncertainty history update failed: {error}"))
+        })?;
+        let average_uncertainty = history.mean().map_err(|error| {
             KwaversError::InvalidInput(format!("Uncertainty history is undefined: {error}"))
         })?;
+        self.uncertainty_history = history;
+        self.stats.total_predictions = total_predictions;
+        self.stats.average_uncertainty = average_uncertainty;
 
         Ok(PinnPredictionWithUncertainty {
             mean: means,
