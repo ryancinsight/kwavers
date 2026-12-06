@@ -17,6 +17,19 @@ use super::PhotoacousticParameters;
 /// acquisition configuration. Pulse duration, frequency and time step are
 /// retained acquisition metadata; the current phantom propagation path uses
 /// its own stable time discretization.
+/// Canonical acquisition quantities for the spectral photoacoustic simulator.
+///
+/// # Examples
+///
+/// ```compile_fail
+/// use kwavers_imaging::photoacoustic::{
+///     PhotoacousticParameters, TypedPhotoacousticParameters, WavelengthBand,
+/// };
+///
+/// let mut parameters =
+///     TypedPhotoacousticParameters::try_from(PhotoacousticParameters::default()).unwrap();
+/// parameters.center_frequency = WavelengthBand::new(650.0).wavelength;
+/// ```
 #[derive(Debug, Clone)]
 pub struct TypedPhotoacousticParameters {
     pub wavelengths: Vec<Length>,
