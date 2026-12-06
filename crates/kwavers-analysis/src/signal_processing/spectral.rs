@@ -47,6 +47,7 @@
 //!   Signal Processing* (2nd ed.). Wiley.
 
 use apollo::{fft_1d_array, Complex64};
+use eunomia::FloatElement;
 use kwavers_core::constants::numerical::TWO_PI;
 use kwavers_core::error::{KwaversError, KwaversResult};
 use leto::{Array1, ArrayView1};
@@ -133,16 +134,16 @@ impl SpectralAnalysis {
                 // A two-point symmetric Hann is all zeros.
                 1.0
             } else {
-                0.5 * (1.0 - (TWO_PI * n as f64 / (m - 1) as f64).cos())
+                0.5 * (1.0 - (TWO_PI * f64::from_count(n) / f64::from_count(m - 1)).cos())
             }
         });
 
         // Window power normalisation factor: U = (1/M) Σ w[n]²
         // For Hann window U = 3/8 analytically; compute numerically for generality.
-        let u_norm: f64 = window.iter().map(|&w| w * w).sum::<f64>() / m as f64;
+        let u_norm: f64 = window.iter().map(|&w| w * w).sum::<f64>() / f64::from_count(m);
 
         // Normalisation divisor: f_s · M · U
-        let psd_scale = sample_rate * m as f64 * u_norm;
+        let psd_scale = sample_rate * f64::from_count(m) * u_norm;
 
         // ── Segment and average ────────────────────────────────────────────────
         let hop =
@@ -170,7 +171,7 @@ impl SpectralAnalysis {
         }
 
         // Average over all segments
-        Ok(psd_sum.mapv(|x| x / n_segments as f64))
+        Ok(psd_sum.mapv(|x| x / f64::from_count(n_segments)))
     }
 
     /// Frequency axis for the PSD output (Hz).
@@ -181,7 +182,7 @@ impl SpectralAnalysis {
         let out_len = self.config.fft_size / 2 + 1;
         Array1::from_shape_fn([out_len], |idx| {
             let k = idx[0];
-            k as f64 * sample_rate / self.config.fft_size as f64
+            f64::from_count(k) * sample_rate / f64::from_count(self.config.fft_size)
         })
     }
 }
@@ -212,7 +213,7 @@ mod tests {
 
         let signal: Array1<f64> = Array1::from_shape_fn([n_samples], |idx_n| {
             let n = idx_n[0];
-            (2.0 * PI * f0 * n as f64 / sample_rate).sin()
+            (2.0 * PI * f0 * f64::from_count(n) / sample_rate).sin()
         });
 
         let psd = spectral.compute_psd(signal.view(), sample_rate).unwrap();
@@ -260,8 +261,8 @@ mod tests {
         // White-noise-like signal: sum of two incommensurate frequencies
         let signal: Array1<f64> = Array1::from_shape_fn([2048], |idx_n| {
             let n = idx_n[0];
-            (2.0 * PI * 1234.5 * n as f64 / sample_rate).sin()
-                + 0.5 * (2.0 * PI * 5678.9 * n as f64 / sample_rate).sin()
+            (2.0 * PI * 1234.5 * f64::from_count(n) / sample_rate).sin()
+                + 0.5 * (2.0 * PI * 5678.9 * f64::from_count(n) / sample_rate).sin()
         });
         let psd = spectral.compute_psd(signal.view(), sample_rate).unwrap();
         for (k, &v) in psd.iter().enumerate() {
@@ -312,14 +313,14 @@ mod tests {
 
         let signal: Array1<f64> = Array1::from_shape_fn([m], |idx| {
             let n = idx[0];
-            (2.0 * PI * f0 * n as f64 / fs).sin()
+            (2.0 * PI * f0 * f64::from_count(n) / fs).sin()
         });
 
-        let signal_power = signal.iter().map(|&x| x * x).sum::<f64>() / m as f64;
+        let signal_power = signal.iter().map(|&x| x * x).sum::<f64>() / f64::from_count(m);
         let psd = spectral.compute_psd(signal.view(), fs).unwrap();
 
         // Numerical integral: Σ PSD[k] × Δf   (Δf = fs/m)
-        let df = fs / m as f64;
+        let df = fs / f64::from_count(m);
         let integrated_power: f64 = psd.iter().sum::<f64>() * df;
 
         // The integrated power should be within a factor of 2 of the signal power
@@ -331,8 +332,8 @@ mod tests {
     }
     #[test]
     fn overlap_does_not_add_partial_windows_to_a_single_full_record() {
-        let one_window = Array1::from_shape_fn([8], |idx| idx[0] as f64 + 1.0);
-        let with_tail = Array1::from_shape_fn([9], |idx| idx[0] as f64 + 1.0);
+        let one_window = Array1::from_shape_fn([8], |idx| f64::from_count(idx[0]) + 1.0);
+        let with_tail = Array1::from_shape_fn([9], |idx| f64::from_count(idx[0]) + 1.0);
         let reference = SpectralAnalysis::new(SpectralConfig {
             fft_size: 8,
             overlap: 0.0,
