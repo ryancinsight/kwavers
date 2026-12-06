@@ -22,6 +22,7 @@ use std::sync::Arc;
 mod checkpoint;
 mod construction;
 mod interface;
+mod recording;
 mod source;
 mod stepping;
 pub mod thermal;
@@ -131,6 +132,8 @@ pub struct PSTDSolver {
     /// a single buffer is sufficient — eliminating the former `uy_k` and `uz_k` fields
     /// (Opt-8: saves 2 × N_complex × 16 B of solver memory).
     pub(crate) ux_k: LetoArray3<Complex64>,
+    /// Lazily prepared one-dimensional Fourier phase factors for recording only.
+    pub(crate) recording_half_cell_phases: Option<[Vec<Complex64>; 3]>,
     /// Single k-space gradient scratch, reused for all three spatial axes sequentially.
     pub(crate) grad_k: LetoArray3<Complex64>,
     pub(crate) materials: MaterialFields,
@@ -271,13 +274,7 @@ impl PSTDSolver {
             && self.sensor_recorder.recorded_sample_count() == 0
         {
             self.sensor_recorder.record_step(&self.fields.p)?;
-            if self.sensor_recorder.needs_velocity() {
-                self.sensor_recorder.record_velocity_step(
-                    &self.fields.ux,
-                    &self.fields.uy,
-                    &self.fields.uz,
-                )?;
-            }
+            self.record_current_velocity()?;
         }
         Ok(())
     }
