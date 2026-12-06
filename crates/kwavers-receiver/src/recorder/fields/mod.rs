@@ -37,8 +37,8 @@
 //! ```text
 //!   ux_ns`i` = IFFT( exp(−i·kx·Δx/2) · FFT(ux) )`i`
 //! ```
-//! which is equivalent to `(ux[i−1] + ux`i`) / 2` for constant-spacing grids
-//! under band-limited interpolation (Boyd 2001, §3.2).
+//! Arithmetic neighbor averaging is only an approximation: it multiplies a
+//! Fourier mode by cos(kx·Δx/2) in addition to the desired phase shift.
 //!
 //! - **`VelocityNonStaggeredX/Y/Z`**: `ux_ns[sensor, t]` m/s
 //!

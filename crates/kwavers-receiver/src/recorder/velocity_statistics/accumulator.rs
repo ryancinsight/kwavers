@@ -69,7 +69,7 @@ pub struct VelocityComponentStats {
     /// Element-wise minimum u_α over all recorded time steps.
     pub u_min: LetoArray3<f64>,
     /// Running sum of u_α² for RMS computation.
-    u_squared_sum: LetoArray3<f64>,
+    pub(crate) u_squared_sum: LetoArray3<f64>,
     /// Number of time steps accumulated.
     pub time_step_count: usize,
     shape: (usize, usize, usize),

@@ -157,6 +157,7 @@ fn test_checkpoint_roundtrip_serialisation() {
         sensor_data: Some(sensor_data.clone()),
         sensor_next_step: 5,
         sensor_expected_steps: 21,
+        recorder_history: None,
     };
 
     ckpt.save(&ckpt_path).unwrap();
@@ -217,6 +218,7 @@ fn test_checkpoint_validate_restore_contract_rejects_mismatch() {
         sensor_data: None,
         sensor_next_step: 0,
         sensor_expected_steps: 0,
+        recorder_history: None,
     };
 
     ckpt.validate_restore_contract(2, 2, 2, 4, 1.0e-8)

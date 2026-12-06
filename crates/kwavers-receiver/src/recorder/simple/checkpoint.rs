@@ -66,6 +66,7 @@ impl SensorRecorder {
         data: Array2<f64>,
         next_step: usize,
     ) -> KwaversResult<()> {
+        self.validate_legacy_checkpoint()?;
         let [n_sensors, n_recorded] = data.shape();
         if n_sensors != self.sensor_indices.len() {
             return Err(KwaversError::DimensionMismatch(format!(

@@ -20,6 +20,7 @@ use crate::recorder::velocity_statistics::VelocityComponentStats;
 use leto::{Array1, Array2};
 
 mod checkpoint;
+mod history;
 mod construction;
 mod extraction;
 mod recording;
