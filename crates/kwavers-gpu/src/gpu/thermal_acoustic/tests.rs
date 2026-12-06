@@ -301,6 +301,20 @@ fn thermal_pass_layouts_fit_the_baseline_device_limits() {
     }
 }
 
+#[test]
+fn permuted_dispatch_keeps_logical_axis_extents() {
+    use super::solver::dispatch_groups;
+
+    assert_eq!(dispatch_groups([11, 5, 10]), [3, 1, 2]);
+    assert_eq!(dispatch_groups([8, 8, 4]), [1, 1, 1]);
+    assert_eq!(dispatch_groups([9, 9, 5]), [2, 2, 2]);
+    let device_max = 65_535;
+    // The corresponding largest one-dimensional extents are unchanged.
+    assert_eq!(dispatch_groups([8 * device_max, 1, 1]), [1, 1, device_max]);
+    assert_eq!(dispatch_groups([1, 8 * device_max, 1]), [1, device_max, 1]);
+    assert_eq!(dispatch_groups([1, 1, 4 * device_max]), [device_max, 1, 1]);
+}
+
 /// Physical-device qualification: no adapter skip is counted as success.
 /// A uniform field removes spatial derivative effects, isolating the heating
 /// and perfusion equations and checking that consecutive steps accumulate.

@@ -201,7 +201,7 @@ impl WgpuThermalAcousticBuffers {
         })
     }
 
-    /// Upload initial conditions to GPU
+    /// Upload initial conditions in contiguous Leto `[nx, ny, nz]` order (z fastest).
     /// # Errors
     /// - Returns `KwaversError::InvalidInput` if the precondition for invalid or out-of-range input parameters is violated.
     /// - Propagates any `KwaversError` returned by called functions.
@@ -252,7 +252,7 @@ impl WgpuThermalAcousticBuffers {
         Ok(())
     }
 
-    /// Download the current pressure, velocity_x, and temperature fields from GPU.
+    /// Download pressure, x velocity, and temperature in contiguous Leto axis order.
     /// # Errors
     /// - Propagates any `KwaversError` returned by called functions.
     ///
