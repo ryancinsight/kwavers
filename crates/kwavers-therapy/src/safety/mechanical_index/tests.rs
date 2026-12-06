@@ -80,6 +80,16 @@ fn test_mi_report_format() {
 
 #[test]
 fn test_calculate_max_mi_selects_shallowest_depth_under_attenuation() {
+    // Correction note (kwavers #1312): this test originally codified the
+    // defect as if it were the specification. `calculate_max_mi`
+    // evaluates the derating curve of the single whole-field global
+    // peak, so its maximum is trivially the un-derated z = 0 value no
+    // matter where the peak actually sits in the field — for a deep
+    // focus it reports the surface MI, not the in-situ MI. The
+    // assertions below now document that legacy curve semantics
+    // explicitly; the spatially correct worst-case assessment is
+    // `calculate_max_mi_depth_resolved`, covered by
+    // `test_depth_resolved_max_mi_derates_deep_focus_at_its_own_depth`.
     let mi_calc = MechanicalIndexCalculator::new(4.0, 0.5, MechanicalIndexTissueType::SoftTissue);
     let mut pressure = Array3::zeros((10, 10, 10));
     pressure[[5, 5, 5]] = -MPA_TO_PA;
@@ -90,6 +100,76 @@ fn test_calculate_max_mi_selects_shallowest_depth_under_attenuation() {
     assert_eq!(result.safety_status, MechanicalIndexSafetyStatus::Safe);
     assert!((result.peak_rarefactional_pressure_mpa - 1.0).abs() < 1e-12);
     assert!((result.mi - 0.5).abs() < 1e-12);
+}
+
+/// Regression for kwavers #1312: a deep focus must be assessed at its
+/// derated in-situ pressure. The only rarefactional peak in this field
+/// is −1 MPa in the plane at 5 cm depth; at 1 MHz with the standard
+/// 0.3 dB/cm/MHz derating its MI is 10^(−0.3·1·5/20) / √1 ≈ 0.8414.
+/// The pre-fix API (`calculate_max_mi` over the global peak) returns
+/// the un-derated surface value 1.0 for this same field.
+#[test]
+fn test_depth_resolved_max_mi_derates_deep_focus_at_its_own_depth() {
+    let mi_calc = MechanicalIndexCalculator::new(1.0, 0.3, MechanicalIndexTissueType::SoftTissue);
+
+    // Depth axis 0 with 0.5 cm plane spacing: plane 10 lies at 5.0 cm.
+    let mut pressure = Array3::zeros((11, 3, 3));
+    pressure[[10, 1, 1]] = -MPA_TO_PA; // −1 MPa at 5 cm depth
+
+    let result = mi_calc
+        .calculate_max_mi_depth_resolved(&pressure, 0, 0.5)
+        .unwrap();
+
+    let expected_mi = 10.0_f64.powf(-(0.3 * 1.0 * 5.0) / 20.0);
+    assert_eq!(result.focal_distance_cm, 5.0);
+    assert!((result.mi - expected_mi).abs() < 1e-12);
+    assert!((result.peak_rarefactional_pressure_mpa - expected_mi).abs() < 1e-12);
+    // The derated deep-focus MI is strictly below the un-derated
+    // surface value 1.0 that the global-peak calculation reports.
+    assert!(result.mi < 1.0);
+}
+
+/// The depth-resolved maximum is taken over derated per-plane peaks:
+/// a shallower, larger peak whose derated MI exceeds the deep focus's
+/// must win, at its own depth.
+#[test]
+fn test_depth_resolved_max_mi_selects_largest_derated_plane() {
+    let mi_calc = MechanicalIndexCalculator::new(1.0, 0.3, MechanicalIndexTissueType::SoftTissue);
+
+    let mut pressure = Array3::zeros((11, 3, 3));
+    pressure[[10, 1, 1]] = -MPA_TO_PA; // −1 MPa at 5.0 cm → MI ≈ 0.8414
+    pressure[[2, 1, 1]] = -1.5 * MPA_TO_PA; // −1.5 MPa at 1.0 cm → MI ≈ 1.5·10^(−0.015) ≈ 1.449
+
+    let result = mi_calc
+        .calculate_max_mi_depth_resolved(&pressure, 0, 0.5)
+        .unwrap();
+
+    let expected_mi = 1.5 * 10.0_f64.powf(-(0.3 * 1.0 * 1.0) / 20.0);
+    assert_eq!(result.focal_distance_cm, 1.0);
+    assert!((result.mi - expected_mi).abs() < 1e-12);
+}
+
+#[test]
+fn test_depth_resolved_max_mi_rejects_invalid_geometry() {
+    let mi_calc = MechanicalIndexCalculator::new(1.0, 0.3, MechanicalIndexTissueType::SoftTissue);
+    let mut pressure = Array3::zeros((4, 4, 4));
+    pressure[[1, 1, 1]] = -MPA_TO_PA;
+
+    let axis_error = mi_calc
+        .calculate_max_mi_depth_resolved(&pressure, 3, 0.5)
+        .unwrap_err();
+    assert!(axis_error.to_string().contains("depth_axis"));
+
+    let spacing_error = mi_calc
+        .calculate_max_mi_depth_resolved(&pressure, 0, 0.0)
+        .unwrap_err();
+    assert!(spacing_error.to_string().contains("plane_spacing_cm"));
+
+    let empty = Array3::zeros((4, 4, 4));
+    let empty_error = mi_calc
+        .calculate_max_mi_depth_resolved(&empty, 0, 0.5)
+        .unwrap_err();
+    assert!(empty_error.to_string().contains("pressure_field"));
 }
 
 #[test]
