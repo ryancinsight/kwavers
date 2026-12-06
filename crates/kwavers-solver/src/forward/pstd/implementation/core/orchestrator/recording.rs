@@ -31,6 +31,7 @@ impl PSTDSolver {
         if !self.sensor_recorder.needs_velocity() {
             return Ok(());
         }
+        self.sensor_recorder.enable_spectral_intensity()?;
         let ux = &self.fields.ux;
         let uy = &self.fields.uy;
         let uz = &self.fields.uz;

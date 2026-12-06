@@ -78,12 +78,18 @@ impl SensorRecorder {
     /// Clone spatially collocated ux without altering the staggered output.
     #[must_use]
     pub fn extract_ux_non_staggered_data(&self) -> Option<Array2<f64>> {
+        if !self.record_spec.contains(crate::recorder::fields::SensorRecordField::VelocityNonStaggeredX) {
+            return None;
+        }
         self.ux_non_staggered_data.clone()
     }
 
     /// Borrow the populated collocated ux trace without cloning.
     #[must_use]
     pub fn recorded_ux_non_staggered_view(&self) -> Option<ArrayView2<'_, f64>> {
+        if !self.record_spec.contains(crate::recorder::fields::SensorRecordField::VelocityNonStaggeredX) {
+            return None;
+        }
         let data = self.ux_non_staggered_data.as_ref()?;
         data.slice(&[(0, data.shape()[0], 1), (0, self.next_step, 1)])
             .ok()
@@ -92,12 +98,18 @@ impl SensorRecorder {
     /// Clone spatially collocated uy without altering the staggered output.
     #[must_use]
     pub fn extract_uy_non_staggered_data(&self) -> Option<Array2<f64>> {
+        if !self.record_spec.contains(crate::recorder::fields::SensorRecordField::VelocityNonStaggeredY) {
+            return None;
+        }
         self.uy_non_staggered_data.clone()
     }
 
     /// Borrow the populated collocated uy trace without cloning.
     #[must_use]
     pub fn recorded_uy_non_staggered_view(&self) -> Option<ArrayView2<'_, f64>> {
+        if !self.record_spec.contains(crate::recorder::fields::SensorRecordField::VelocityNonStaggeredY) {
+            return None;
+        }
         let data = self.uy_non_staggered_data.as_ref()?;
         data.slice(&[(0, data.shape()[0], 1), (0, self.next_step, 1)])
             .ok()
@@ -106,12 +118,18 @@ impl SensorRecorder {
     /// Clone spatially collocated uz without altering the staggered output.
     #[must_use]
     pub fn extract_uz_non_staggered_data(&self) -> Option<Array2<f64>> {
+        if !self.record_spec.contains(crate::recorder::fields::SensorRecordField::VelocityNonStaggeredZ) {
+            return None;
+        }
         self.uz_non_staggered_data.clone()
     }
 
     /// Borrow the populated collocated uz trace without cloning.
     #[must_use]
     pub fn recorded_uz_non_staggered_view(&self) -> Option<ArrayView2<'_, f64>> {
+        if !self.record_spec.contains(crate::recorder::fields::SensorRecordField::VelocityNonStaggeredZ) {
+            return None;
+        }
         let data = self.uz_non_staggered_data.as_ref()?;
         data.slice(&[(0, data.shape()[0], 1), (0, self.next_step, 1)])
             .ok()

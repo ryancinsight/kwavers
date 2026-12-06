@@ -134,7 +134,7 @@ impl SensorRecorder {
         }
 
         // Acoustic intensity accumulation.
-        if self.record_spec.records_intensity_x() {
+        if !self.spectral_intensity && self.record_spec.records_intensity_x() {
             record_intensity_component(
                 self.pressure.as_ref(),
                 &mut self.ix_data,
@@ -144,7 +144,7 @@ impl SensorRecorder {
                 col,
             );
         }
-        if self.record_spec.records_intensity_y() {
+        if !self.spectral_intensity && self.record_spec.records_intensity_y() {
             record_intensity_component(
                 self.pressure.as_ref(),
                 &mut self.iy_data,
@@ -154,7 +154,7 @@ impl SensorRecorder {
                 col,
             );
         }
-        if self.record_spec.records_intensity_z() {
+        if !self.spectral_intensity && self.record_spec.records_intensity_z() {
             record_intensity_component(
                 self.pressure.as_ref(),
                 &mut self.iz_data,
