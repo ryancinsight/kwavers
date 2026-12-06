@@ -163,9 +163,7 @@ impl PistonSource {
             PistonApodization::Gaussian { sigma } => {
                 (-radial_distance.powi(2) / (2.0 * sigma.powi(2))).exp()
             }
-            PistonApodization::Cosine => {
-                0.5 * (1.0 + (PI * (radial_distance / self.radius)).cos())
-            }
+            PistonApodization::Cosine => 0.5 * (1.0 + (PI * (radial_distance / self.radius)).cos()),
             PistonApodization::Custom { function } => function(
                 x,
                 y,
