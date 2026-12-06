@@ -290,6 +290,8 @@ impl GenericFdtdSolver<Array3<f64>> {
             source_handler,
             dynamic_sources: Vec::new(),
             source_injection_modes: Vec::new(),
+            temporal_sources: Vec::new(),
+            boundary_samples: Vec::new(),
             sensor_recorder,
             time_step_index: 0,
             fields,

@@ -79,6 +79,7 @@ pub struct PSTDSolver {
     pub(crate) source_handler: SourceHandler,
     pub(crate) dynamic_sources: Vec<(Arc<dyn Source>, Array3<f64>)>,
     pub(crate) source_injection_modes: Vec<SourceInjectionMode>,
+    pub(crate) temporal_sources: Vec<Option<kwavers_source::PreparedChannels>>,
     /// Spectral gradient masks for velocity sources, indexed parallel to `dynamic_sources`.
     ///
     /// Entry `i` is `Some(∂mask/∂α)` when `dynamic_sources[i]` is a `VelocityX/Y/Z` source

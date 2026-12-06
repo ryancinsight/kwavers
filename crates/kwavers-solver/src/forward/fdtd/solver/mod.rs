@@ -135,6 +135,8 @@ pub struct GenericFdtdSolver<T> {
     pub(crate) source_handler: SourceHandler,
     pub(crate) dynamic_sources: Vec<(Arc<dyn Source>, Array3<f64>)>,
     pub(crate) source_injection_modes: Vec<SourceInjectionMode>,
+    pub(crate) temporal_sources: Vec<Option<kwavers_source::PreparedChannels>>,
+    pub(crate) boundary_samples: Vec<f64>,
     pub sensor_recorder: SensorRecorder,
 
     // State
