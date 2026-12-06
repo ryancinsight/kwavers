@@ -573,7 +573,10 @@ fn pstd_solver_with_initial_pressure(n: usize, kspace_method: KSpaceMethod) -> P
 /// workers are outside it.
 #[test]
 fn pstd_steps_after_setup_do_not_allocate() {
-    for kspace_method in [KSpaceMethod::KSpaceFirstOrder, KSpaceMethod::KSpaceSecondOrder] {
+    for kspace_method in [
+        KSpaceMethod::KSpaceFirstOrder,
+        KSpaceMethod::KSpaceSecondOrder,
+    ] {
         let mut solver = pstd_solver_with_initial_pressure(16, kspace_method);
         for _ in 0..4 {
             solver.step_forward().expect("setup step");

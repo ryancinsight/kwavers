@@ -1,6 +1,6 @@
 use super::{
-    add_density_source_components, add_masked_source_term,
-    multiply_complex_by_real_field, scale_real_field,
+    add_density_source_components, add_masked_source_term, multiply_complex_by_real_field,
+    scale_real_field,
 };
 use kwavers_math::fft::Complex64;
 use leto::Array3;

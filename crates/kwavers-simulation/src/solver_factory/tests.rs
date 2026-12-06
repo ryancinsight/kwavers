@@ -47,8 +47,13 @@ fn assembles_kspace_solver_through_full_kspace_pstd() {
         ..SolverConfiguration::default()
     };
 
-    let mut solver =
-        SimulationSolverFactory::create_solver(SolverType::KSpaceSecondOrder, config, &grid, &medium).unwrap();
+    let mut solver = SimulationSolverFactory::create_solver(
+        SolverType::KSpaceSecondOrder,
+        config,
+        &grid,
+        &medium,
+    )
+    .unwrap();
 
     assert_eq!(solver.name(), "KSpaceSecondOrder");
     solver.run(0).unwrap();
@@ -65,8 +70,13 @@ fn rejects_hephaestus_for_factory_kspace_before_cpu_assembly() {
         ..SolverConfiguration::default()
     };
 
-    let error = SimulationSolverFactory::create_solver(SolverType::KSpaceSecondOrder, config, &grid, &medium)
-        .unwrap_err();
+    let error = SimulationSolverFactory::create_solver(
+        SolverType::KSpaceSecondOrder,
+        config,
+        &grid,
+        &medium,
+    )
+    .unwrap_err();
 
     assert_eq!(
         error.to_string(),

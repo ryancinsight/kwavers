@@ -258,7 +258,8 @@ impl PSTDSolver {
     #[must_use]
     pub fn velocity_fields(&self) -> (&leto::Array3<f64>, &leto::Array3<f64>, &leto::Array3<f64>) {
         assert!(
-            self.config.kspace_method == crate::forward::pstd::config::KSpaceMethod::KSpaceFirstOrder,
+            self.config.kspace_method
+                == crate::forward::pstd::config::KSpaceMethod::KSpaceFirstOrder,
             "KSpaceSecondOrder does not evolve particle velocity"
         );
         (&self.fields.ux, &self.fields.uy, &self.fields.uz)
@@ -308,10 +309,6 @@ impl std::fmt::Debug for PSTDSolver {
             .field("source_handler", &self.source_handler)
             .field("dynamic_sources", &self.dynamic_sources.len())
             .field("source_injection_modes", &self.source_injection_modes)
-            .field(
-                "velocity_source_grad_masks",
-                &self.velocity_source_grad_masks.len(),
-            )
             .field("time_step_index", &self.time_step_index)
             .field("fft", &"<fft-plan>")
             .field("kappa", &self.kappa.shape())
