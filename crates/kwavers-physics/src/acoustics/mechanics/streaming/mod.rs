@@ -12,12 +12,12 @@
 //! where `α` is the amplitude absorption coefficient (Np/m), `c` is the
 //! local sound speed, and `I = ⟨p²⟩ / (ρ c)` is the time-averaged
 //! acoustic intensity for a progressive plane wave (Hamilton & Blackstock
-//! 1998, eq. 2.27).
-//!
-//! Substituting:
+//! 1998, eq. 2.27). The driving force therefore consumes the
+//! **cycle-averaged mean-square pressure** `⟨p²⟩`, never an instantaneous
+//! pressure sample:
 //!
 //! ```text
-//! F_streaming = (2 α / c) · p² / (2 ρ c) = α · p² / (ρ c²)   [N/m³]
+//! F_streaming = 2 α · ⟨p²⟩ / (ρ c²)   [N/m³]
 //! ```
 //!
 //! In the strongly-damped, low-Reynolds-number Eckart regime the steady
@@ -34,12 +34,39 @@
 //! ```
 //!
 //! for a characteristic flow length `L` (e.g. the focal-beam radius or
-//! the smallest available grid spacing). For a time-stepping update we
-//! therefore advance
+//! the smallest available grid spacing). The transient approach to that
+//! steady state follows the unsteady Stokes balance
+//! `ρ ∂v/∂t = μ ∇²v + F`; under the same scaling (`∇² ~ 1/L²`) each voxel
+//! obeys the relaxation equation
 //!
 //! ```text
-//! v_s(t+Δt) = v_s(t) + Δt · F_streaming · L² / μ
+//! dv/dt = (v_steady − v) / τ,   τ = ρ L² / μ,
 //! ```
+//!
+//! where `τ` is the viscous diffusion time across `L`.
+//! [`StreamingModel::update_velocity`] advances this relaxation with the
+//! exact exponential integrator
+//!
+//! ```text
+//! v(t+Δt) = v_steady + (v(t) − v_steady) · exp(−Δt/τ),
+//! ```
+//!
+//! which is unconditionally stable and converges to the steady Stokes
+//! value independently of step size and step count, given enough total
+//! time. (The previous update accumulated `Δt · F · L²/μ` per step — it
+//! treated the steady-state scaling as an acceleration, so the velocity
+//! grew linearly with step count, crossed the steady value at `t = 1 s`
+//! regardless of `Δt` or viscosity, and never converged.)
+//!
+//! ## Input contract
+//!
+//! `update_velocity` takes the cycle-averaged mean-square pressure field
+//! `⟨p²⟩` in Pa². Callers holding an instantaneous pressure field must
+//! average `p²` over an acoustic cycle first (for a sinusoid of peak
+//! amplitude `P`, `⟨p²⟩ = P²/2`); feeding instantaneous samples would
+//! make the force follow the carrier phase — vanishing at every zero
+//! crossing and peaking at twice the cycle mean at every crest — instead
+//! of the mean momentum transfer of Hamilton & Blackstock eq. 2.27.
 //!
 //! ## References
 //!
@@ -71,11 +98,25 @@ impl StreamingModel {
 
     /// Advance the streaming velocity field by `dt`.
     ///
-    /// At each voxel the time-averaged Eckart body force
-    /// `F = α · ⟨p²⟩ / (ρ c²)` is balanced against viscous drag through
-    /// the Stokes-flow scaling `v_s ~ F · L² / μ`, where `L` is the
-    /// finest local grid spacing — the smallest physically meaningful
-    /// length scale represented on the mesh.
+    /// The streaming velocity relaxes toward the steady Stokes value
+    /// `v_steady = F · L² / μ` with the viscous time constant
+    /// `τ = ρ L² / μ`, where the cycle-averaged Eckart body force is
+    /// `F = 2 α · ⟨p²⟩ / (ρ c²)` and `L` is the finest local grid
+    /// spacing — the smallest physically meaningful length scale
+    /// represented on the mesh. The step is the exact exponential
+    /// integrator of that relaxation, so after a fixed total time the
+    /// field is independent of how the interval was subdivided, and as
+    /// `t / τ → ∞` it equals the steady Stokes value. A non-positive or
+    /// non-finite `dt` advances nothing.
+    ///
+    /// # Input contract
+    ///
+    /// `mean_square_pressure` is the cycle-averaged mean-square pressure
+    /// `⟨p²⟩` in Pa² (Hamilton & Blackstock 1998, eq. 2.27), **not** an
+    /// instantaneous pressure field: for a sinusoid of peak amplitude
+    /// `P` the caller passes `P²/2`. Negative entries violate the
+    /// contract (a mean square cannot be negative) and leave the local
+    /// velocity unchanged.
     ///
     /// Absorption is evaluated at the SSOT
     /// [`REFERENCE_FREQUENCY_HZ`] (1 MHz). Callers that drive the
@@ -83,16 +124,19 @@ impl StreamingModel {
     /// a wrapping integrator that re-evaluates `α(f)`.
     pub fn update_velocity(
         &mut self,
-        pressure: &Array3<f64>,
+        mean_square_pressure: &Array3<f64>,
         grid: &Grid,
         medium: &dyn Medium,
         dt: f64,
     ) {
+        if !(dt > 0.0) || !dt.is_finite() {
+            return;
+        }
         let length_scale_sq = grid.dx.min(grid.dy).min(grid.dz).powi(2);
         zip_mut_indexed(
             self.velocity.view_mut(),
-            pressure.view(),
-            |[i, j, k], v, &p| {
+            mean_square_pressure.view(),
+            |[i, j, k], v, &mean_square_p| {
                 let (x, y, z) = grid.coords(i, j, k);
                 let rho = kwavers_medium::density_at(medium, x, y, z, grid).into_base();
                 let c = kwavers_medium::sound_speed_at(medium, x, y, z, grid).into_base();
@@ -100,17 +144,19 @@ impl StreamingModel {
                     .absorption_coefficient(x, y, z, grid, REFERENCE_FREQUENCY_HZ)
                     .into_base();
                 let mu = medium.viscosity(x, y, z, grid).into_base();
-                if rho <= 0.0 || c <= 0.0 || mu <= 0.0 {
+                if rho <= 0.0 || c <= 0.0 || mu <= 0.0 || mean_square_p < 0.0 {
                     return;
                 }
-                // Time-averaged Eckart body force density (N/m^3) for a
-                // progressive plane wave: F = α · ⟨p²⟩ / (ρ c²). The factor
-                // of 1/2 turning |p|² into ⟨p²⟩ for sinusoidal forcing is
-                // already embedded in the simplification 2α·I/c → α·p²/(ρc²).
-                let force_density = alpha * p * p / (rho * c * c);
-                // Stokes-flow scaling: μ ∇²v ≈ −F  ⇒  v ~ F · L² / μ.
-                let dvdt = force_density * length_scale_sq / mu;
-                let next = *v + dt * dvdt;
+                // Cycle-averaged Eckart body force density (N/m^3) for a
+                // progressive plane wave: F = 2α⟨p²⟩/(ρc²)
+                // (Hamilton & Blackstock 1998, eq. 2.27).
+                let force_density = 2.0 * alpha * mean_square_p / (rho * c * c);
+                // Steady Stokes scaling: μ ∇²v ≈ −F  ⇒  v_steady = F · L² / μ.
+                let v_steady = force_density * length_scale_sq / mu;
+                // Viscous relaxation time τ = ρL²/μ across the same length
+                // scale; exact exponential step of dv/dt = (v_steady − v)/τ.
+                let tau = rho * length_scale_sq / mu;
+                let next = v_steady + (*v - v_steady) * (-dt / tau).exp();
                 if next.is_finite() {
                     *v = next;
                 } else {
@@ -131,15 +177,163 @@ use crate::traits::StreamingModelTrait;
 impl StreamingModelTrait for StreamingModel {
     fn update_velocity(
         &mut self,
-        pressure: &Array3<f64>,
+        mean_square_pressure: &Array3<f64>,
         grid: &Grid,
         medium: &dyn Medium,
         dt: f64,
     ) {
-        self.update_velocity(pressure, grid, medium, dt);
+        self.update_velocity(mean_square_pressure, grid, medium, dt);
     }
 
     fn velocity(&self) -> &Array3<f64> {
         self.velocity()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::StreamingModel;
+    use kwavers_core::constants::acoustic_parameters::REFERENCE_FREQUENCY_HZ;
+    use kwavers_core::constants::fundamental::{DENSITY_WATER_NOMINAL, SOUND_SPEED_WATER_SIM};
+    use kwavers_grid::Grid;
+    use kwavers_medium::{HomogeneousMedium, Medium};
+    use leto::Array3;
+    use std::f64::consts::PI;
+
+    /// Water-like test fixture: homogeneous medium on a 1 mm grid, with
+    /// the medium properties read back through the same accessors the
+    /// model uses, so the analytic expectations pin the model's
+    /// equations rather than the medium's constants.
+    struct Fixture {
+        grid: Grid,
+        medium: HomogeneousMedium,
+        rho: f64,
+        c: f64,
+        alpha: f64,
+        mu: f64,
+        length_scale_sq: f64,
+    }
+
+    fn fixture() -> Fixture {
+        let grid = Grid::new(4, 4, 4, 0.001, 0.001, 0.001).unwrap();
+        let medium = HomogeneousMedium::new(
+            DENSITY_WATER_NOMINAL,
+            SOUND_SPEED_WATER_SIM,
+            0.5,
+            1.0,
+            &grid,
+        );
+        let dyn_medium: &dyn Medium = &medium;
+        let rho = kwavers_medium::density_at(dyn_medium, 0.0, 0.0, 0.0, &grid).into_base();
+        let c = kwavers_medium::sound_speed_at(dyn_medium, 0.0, 0.0, 0.0, &grid).into_base();
+        let alpha = dyn_medium
+            .absorption_coefficient(0.0, 0.0, 0.0, &grid, REFERENCE_FREQUENCY_HZ)
+            .into_base();
+        let mu = dyn_medium.viscosity(0.0, 0.0, 0.0, &grid).into_base();
+        let length_scale_sq = grid.dx.min(grid.dy).min(grid.dz).powi(2);
+        Fixture {
+            grid,
+            medium,
+            rho,
+            c,
+            alpha,
+            mu,
+            length_scale_sq,
+        }
+    }
+
+    impl Fixture {
+        /// Analytic steady Stokes velocity for a uniform mean-square
+        /// pressure: v = F·L²/μ with F = 2α⟨p²⟩/(ρc²).
+        fn steady_velocity(&self, mean_square_p: f64) -> f64 {
+            let force = 2.0 * self.alpha * mean_square_p / (self.rho * self.c * self.c);
+            force * self.length_scale_sq / self.mu
+        }
+
+        /// Viscous relaxation time τ = ρL²/μ.
+        fn tau(&self) -> f64 {
+            self.rho * self.length_scale_sq / self.mu
+        }
+
+        fn run_to_steady(&self, mean_square_p: f64, dt: f64, steps: usize) -> f64 {
+            let mut model = StreamingModel::new(&self.grid);
+            let field = Array3::from_elem([4, 4, 4], mean_square_p);
+            for _ in 0..steps {
+                model.update_velocity(&field, &self.grid, &self.medium, dt);
+            }
+            model.velocity()[[1, 1, 1]]
+        }
+    }
+
+    /// Regression for kwavers #1310: the old update accumulated
+    /// `dt · F · L²/μ` per step (the steady scaling treated as an
+    /// acceleration), so the velocity grew linearly with step count and
+    /// crossed the steady value at t = 1 s for any dt. The relaxation
+    /// update must converge to the analytic steady Stokes value after a
+    /// fixed total time, independently of step size and step count.
+    #[test]
+    fn uniform_force_converges_to_steady_stokes_value_independent_of_stepping() {
+        let fx = fixture();
+        let peak = 1.0e5; // Pa
+        let mean_square_p = peak * peak / 2.0;
+        let v_steady = fx.steady_velocity(mean_square_p);
+        assert!(v_steady > 0.0);
+        let tau = fx.tau();
+
+        // Three subdivisions of the same total time t = 20τ.
+        let v_fine = fx.run_to_steady(mean_square_p, tau / 10.0, 200);
+        let v_mid = fx.run_to_steady(mean_square_p, tau / 2.0, 40);
+        let v_coarse = fx.run_to_steady(mean_square_p, 2.0 * tau, 10);
+
+        for v in [v_fine, v_mid, v_coarse] {
+            assert!(
+                (v - v_steady).abs() <= 1e-6 * v_steady,
+                "velocity {v} must converge to the steady Stokes value {v_steady}"
+            );
+        }
+        assert!((v_fine - v_coarse).abs() <= 1e-6 * v_steady);
+
+        // The approach is a relaxation, not an instantaneous assignment:
+        // after a tenth of a time constant the field is still far below
+        // the steady value (1 − e^{−0.1} ≈ 0.095 of it).
+        let v_early = fx.run_to_steady(mean_square_p, tau / 10.0, 1);
+        let expected_early = v_steady * (1.0 - (-0.1_f64).exp());
+        assert!((v_early - expected_early).abs() <= 1e-9 * v_steady);
+    }
+
+    /// Contract test for kwavers #1310: the force consumes the
+    /// cycle-averaged mean-square pressure ⟨p²⟩ (Hamilton & Blackstock
+    /// eq. 2.27). An oscillating pressure averaged over a cycle must
+    /// produce the steady velocity of its mean square — not zero (the
+    /// instantaneous value at a zero crossing) and not twice that value
+    /// (the instantaneous value at a crest, p² = P² = 2⟨p²⟩).
+    #[test]
+    fn force_uses_cycle_averaged_mean_square_pressure() {
+        let fx = fixture();
+        let peak = 2.0e5; // Pa
+        let samples = 64;
+        let mean_square_p: f64 = (0..samples)
+            .map(|n| {
+                let p = peak * (2.0 * PI * n as f64 / samples as f64).sin();
+                p * p
+            })
+            .sum::<f64>()
+            / samples as f64;
+        // The discrete cycle average of sin² is exactly P²/2.
+        assert!((mean_square_p - peak * peak / 2.0).abs() <= 1e-12 * peak * peak);
+
+        let v_steady = fx.steady_velocity(mean_square_p);
+        let tau = fx.tau();
+        let v = fx.run_to_steady(mean_square_p, tau / 2.0, 40);
+
+        assert!(
+            (v - v_steady).abs() <= 1e-6 * v_steady,
+            "velocity {v} must equal the steady value {v_steady} of the cycle-averaged force"
+        );
+        // Not the zero-crossing instantaneous force (which is zero)...
+        assert!(v > 0.5 * v_steady);
+        // ...and not the crest instantaneous force (p² = P² = 2⟨p²⟩
+        // would double the force and the steady velocity).
+        assert!(v < 1.5 * v_steady);
     }
 }
