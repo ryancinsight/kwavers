@@ -26,11 +26,12 @@
 //! - Wang & Hu (2012): "Photoacoustic tomography: in vivo imaging from organelles to organs"
 //! - Xu & Wang (2006): "Photoacoustic imaging in biomedicine"
 
-use aequitas::systems::si::quantities::{Dimensionless, EnergyPerArea};
-use kwavers_core::constants::thermodynamic::GRUNEISEN_WATER_20C;
-use kwavers_core::error::{KwaversError, KwaversResult, ValidationError};
+use aequitas::systems::si::quantities::{Dimensionless, EnergyPerArea, Pressure};
+use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_grid::Grid;
-use kwavers_imaging::photoacoustic::InitialPressure;
+use kwavers_imaging::photoacoustic::{
+    resolve_medium_gruneisen, InitialPressure, TypedInitialPressure,
+};
 use kwavers_medium::properties::OpticalPropertyData;
 use kwavers_physics::photoacoustics::pressure_from_fluence;
 use leto::Array3;
@@ -53,29 +54,13 @@ pub fn compute_initial_pressure(
     gruneisen_parameters: &[f64],
     _wavelengths: &[f64],
 ) -> KwaversResult<InitialPressure> {
-    let gamma = resolve_gruneisen(gruneisen_parameters)?;
+    let gamma = resolve_medium_gruneisen(gruneisen_parameters)?;
     compute_pressure_with_gamma(
         grid,
         optical_properties,
         EnergyPerArea::from_base(fluence),
         gamma,
     )
-}
-
-/// Resolve the legacy vector to one medium coefficient, independent of wavelength.
-pub(in crate::modalities::photoacoustic) fn resolve_gruneisen(
-    values: &[f64],
-) -> KwaversResult<Dimensionless> {
-    let gamma = values.first().copied().unwrap_or(GRUNEISEN_WATER_20C);
-    if !gamma.is_finite() || gamma < 0.0 || values.iter().any(|&value| value != gamma) {
-        return Err(ValidationError::InvalidParameter {
-            parameter: "gruneisen_parameters".into(),
-            reason: "expected one finite nonnegative medium coefficient or identical repeats"
-                .into(),
-        }
-        .into());
-    }
-    Ok(Dimensionless::from_base(gamma))
 }
 
 /// Compute initial pressure using typed fluence and one validated medium coefficient.
@@ -85,8 +70,39 @@ pub(in crate::modalities::photoacoustic) fn compute_pressure_with_gamma(
     fluence: EnergyPerArea<&Array3<f64>>,
     gamma: Dimensionless,
 ) -> KwaversResult<InitialPressure> {
-    let (nx, ny, nz) = grid.dimensions();
     let fluence = fluence.into_base();
+    let (pressure, max_pressure) =
+        compute_pressure_fields(grid, optical_properties, fluence, gamma)?;
+    Ok(InitialPressure {
+        pressure: pressure.into_base(),
+        max_pressure: max_pressure.into_base(),
+        fluence: fluence.clone(),
+    })
+}
+
+/// Compute pressure while transferring ownership of the input fluence buffer.
+pub(in crate::modalities::photoacoustic) fn compute_owned_pressure(
+    grid: &Grid,
+    optical_properties: &NdArray3<OpticalPropertyData>,
+    fluence: EnergyPerArea<Array3<f64>>,
+    gamma: Dimensionless,
+) -> KwaversResult<TypedInitialPressure> {
+    let (pressure, max_pressure) =
+        compute_pressure_fields(grid, optical_properties, fluence.as_base(), gamma)?;
+    Ok(TypedInitialPressure {
+        pressure,
+        max_pressure,
+        fluence,
+    })
+}
+
+fn compute_pressure_fields(
+    grid: &Grid,
+    optical_properties: &NdArray3<OpticalPropertyData>,
+    fluence: &Array3<f64>,
+    gamma: Dimensionless,
+) -> KwaversResult<(Pressure<Array3<f64>>, Pressure)> {
+    let (nx, ny, nz) = grid.dimensions();
     if optical_properties.shape() != [nx, ny, nz] || fluence.shape() != [nx, ny, nz] {
         return Err(KwaversError::InvalidInput(
             "optical and fluence fields must match the grid shape".into(),
@@ -118,11 +134,10 @@ pub(in crate::modalities::photoacoustic) fn compute_pressure_with_gamma(
             }
         }
     }
-    Ok(InitialPressure {
-        pressure,
-        max_pressure,
-        fluence: fluence.clone(),
-    })
+    Ok((
+        Pressure::from_base(pressure),
+        Pressure::from_base(max_pressure),
+    ))
 }
 
 /// Compute initial pressures for supplied fluence fields using one fixed optical map.
@@ -137,7 +152,7 @@ pub fn compute_multi_wavelength_pressure(
     gruneisen_parameters: &[f64],
     _wavelengths: &[f64],
 ) -> KwaversResult<Vec<InitialPressure>> {
-    let gamma = resolve_gruneisen(gruneisen_parameters)?;
+    let gamma = resolve_medium_gruneisen(gruneisen_parameters)?;
     fluence_fields
         .iter()
         .map(|fluence| {
