@@ -21,6 +21,12 @@ impl PSTDSolver {
 
         // Select the scalar second-order recurrence or coupled first-order path.
         if self.config.kspace_method == KSpaceMethod::KSpaceSecondOrder {
+            if self.temporal_sources.iter().any(Option::is_some) {
+                return Err(KwaversError::FeatureNotAvailable(
+                    "Second-order pressure propagation cannot represent delayed channels"
+                        .to_owned(),
+                ));
+            }
             return self.step_forward_second_order(dt);
         }
 
