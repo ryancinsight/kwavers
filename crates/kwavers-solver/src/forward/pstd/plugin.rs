@@ -143,7 +143,8 @@ impl crate::plugin::Plugin for PSTDPlugin {
                     let velocity = fields.index_axis::<3>(0, component.index()).unwrap();
                     if velocity.iter().any(|&value| value != 0.0) {
                         return Err(KwaversError::FeatureNotAvailable(
-                            "KSpaceSecondOrder does not support nonzero initial velocity".to_owned(),
+                            "KSpaceSecondOrder does not support nonzero initial velocity"
+                                .to_owned(),
                         ));
                     }
                 }

@@ -105,7 +105,9 @@ impl PSTDSolver {
             ));
         }
         let mut ops = self.kspace_operators.take().ok_or_else(|| {
-            KwaversError::InternalError("Second-order spectral operators not initialized".to_owned())
+            KwaversError::InternalError(
+                "Second-order spectral operators not initialized".to_owned(),
+            )
         })?;
         let result = self.propagate_second_order(dt, &mut ops);
         self.kspace_operators = Some(ops);
