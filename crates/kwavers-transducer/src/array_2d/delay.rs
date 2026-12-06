@@ -1,4 +1,4 @@
-//! Transactional calculation of typed element delays in the existing array frame.
+//! Transactional calculation of typed element delays in the azimuthal x–y frame (+y broadside).
 
 use super::types::Array2dElement;
 use aequitas::systems::si::quantities::{Angle, Length, Time, Velocity};
@@ -13,7 +13,7 @@ pub(super) fn calculate_delays(
 ) -> Result<Vec<Time<f64>>, String> {
     let c = speed.in_unit::<MeterPerSecond>();
     let (sin, cos) = steering.in_unit::<Radian>().sin_cos();
-    let reference = elements[elements.len() / 2].position[0];
+    let reference = elements[elements.len() / 2].position;
     let invalid = || "Array geometry produces unrepresentable focal or steering delays".to_owned();
     // Always validate the plane-wave law, including while focused, so clearing
     // the focus cannot introduce an invalid state.
@@ -26,8 +26,9 @@ pub(super) fn calculate_delays(
         {
             return Err(invalid());
         }
-        let offset = (element.position[0] - reference).in_unit::<Meter>();
-        let time = offset * sin / c;
+        let x = (element.position[0] - reference[0]).in_unit::<Meter>();
+        let y = (element.position[1] - reference[1]).in_unit::<Meter>();
+        let time = x.mul_add(sin, y * cos) / c;
         if !time.is_finite() {
             return Err(invalid());
         }
@@ -39,12 +40,12 @@ pub(super) fn calculate_delays(
 
     let distance = focus.in_unit::<Meter>();
     let focus_x = distance * sin;
-    let focus_z = distance * cos;
+    let focus_y = distance * cos;
     let mut latest = f64::NEG_INFINITY;
     for (element, delay) in elements.iter().zip(&mut delays) {
         let [x, y, z] =
             std::array::from_fn(|axis| (element.position[axis] - center[axis]).in_unit::<Meter>());
-        let path = (x - focus_x).hypot(y).hypot(z - focus_z);
+        let path = (x - focus_x).hypot(y - focus_y).hypot(z);
         // Preserve the rationalized far-focus law. Nonrepresentable absolute
         // paths must fail rather than enter inf/inf arithmetic.
         if !path.is_finite() {
@@ -53,8 +54,8 @@ pub(super) fn calculate_delays(
         let scale = path.max(distance);
         let denom = path / scale + distance / scale;
         let projected_x = ((-2.0_f64).mul_add(focus_x / scale, x / scale)) / denom;
-        let projected_y = (y / scale) / denom;
-        let projected_z = ((-2.0_f64).mul_add(focus_z / scale, z / scale)) / denom;
+        let projected_y = ((-2.0_f64).mul_add(focus_y / scale, y / scale)) / denom;
+        let projected_z = (z / scale) / denom;
         let excess = x.mul_add(projected_x, y.mul_add(projected_y, z * projected_z)) / c;
         if !excess.is_finite() {
             return Err(invalid());
