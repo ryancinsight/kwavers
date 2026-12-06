@@ -150,3 +150,57 @@ fn single_element_has_no_delay_at_smallest_positive_focus() {
         .unwrap();
     check_waveforms(&array, &[0.0], &[true]);
 }
+
+#[test]
+fn unrepresentable_focus_is_rejected_without_changing_waveforms() {
+    let meters = Length::from_unit::<Meter>;
+    let mut array = TransducerArray2D::new(
+        TransducerArray2DConfig {
+            number_elements: 2,
+            element_width: meters(0.5e-3),
+            element_length: meters(0.5e-3),
+            element_spacing: meters(f64::MAX),
+            curvature: ArrayCurvature::Flat,
+            center_position: [meters(0.0); 3],
+        },
+        Velocity::from_unit::<MeterPerSecond>(SPEED),
+        Frequency::from_unit::<Hertz>(FREQUENCY),
+    )
+    .unwrap();
+    array.set_signal(Arc::new(SineWave::new(FREQUENCY, 1.0, 0.0)));
+    array.set_focus_distance(meters(1.0)).unwrap();
+    check_waveforms(&array, &[0.0, 0.0], &[true, true]);
+    let error = array.set_focus_distance(meters(f64::MAX)).unwrap_err();
+    assert!(error.contains("unrepresentable"));
+    assert_eq!(array.focus_distance(), Some(meters(1.0)));
+    check_waveforms(&array, &[0.0, 0.0], &[true, true]);
+
+    let positions = array.element_positions();
+    let error = array
+        .set_center_position([meters(f64::MAX), meters(0.0), meters(0.0)])
+        .unwrap_err();
+    assert!(error.contains("unrepresentable"));
+    assert_eq!(array.element_positions(), positions);
+    check_waveforms(&array, &[0.0, 0.0], &[true, true]);
+}
+
+#[test]
+fn representable_symmetric_large_geometry_retains_equal_delays() {
+    let meters = Length::from_unit::<Meter>;
+    let mut array = TransducerArray2D::new(
+        TransducerArray2DConfig {
+            number_elements: 2,
+            element_width: meters(0.5e-3),
+            element_length: meters(0.5e-3),
+            element_spacing: meters(1e150),
+            curvature: ArrayCurvature::Flat,
+            center_position: [meters(0.0); 3],
+        },
+        Velocity::from_unit::<MeterPerSecond>(SPEED),
+        Frequency::from_unit::<Hertz>(FREQUENCY),
+    )
+    .unwrap();
+    array.set_signal(Arc::new(SineWave::new(FREQUENCY, 1.0, 0.0)));
+    array.set_focus_distance(meters(1e150)).unwrap();
+    check_waveforms(&array, &[0.0, 0.0], &[true, true]);
+}
