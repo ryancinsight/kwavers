@@ -33,7 +33,7 @@ use kwavers_analysis::signal_processing::tissue_staging::{
 use kwavers_core::error::KwaversError;
 use kwavers_core::error::KwaversResult;
 use kwavers_grid::Grid;
-use kwavers_imaging::ultrasound::elastography::{ElasticityMap, InversionMethod};
+use kwavers_imaging::ultrasound::elastography::InversionMethod;
 use kwavers_medium::homogeneous::HomogeneousMedium;
 use kwavers_physics::acoustics::imaging::modalities::elastography::displacement::DisplacementEstimator;
 use kwavers_physics::acoustics::imaging::modalities::elastography::radiation_force::PushPulseParameters;
