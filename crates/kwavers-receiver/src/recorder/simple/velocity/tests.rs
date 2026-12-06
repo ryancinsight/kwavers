@@ -287,9 +287,13 @@ fn velocity_recording_cannot_overwrite_a_committed_column() {
     let other = Array3::from_elem([1, 1, 1], 99.0);
     recorder.record_step(&p).unwrap();
     recorder.record_velocity_step(&u, &u, &u).unwrap();
-    recorder.record_velocity_step(&other, &other, &other).unwrap();
+    recorder
+        .record_velocity_step(&other, &other, &other)
+        .unwrap();
     recorder.record_step(&other).unwrap();
-    recorder.record_velocity_step(&other, &other, &other).unwrap();
+    recorder
+        .record_velocity_step(&other, &other, &other)
+        .unwrap();
     assert_eq!(recorder.extract_ux_data().unwrap()[[0, 0]], 2.0);
     assert_eq!(recorder.extract_pressure_data().unwrap()[[0, 0]], 3.0);
     assert_eq!(recorder.extract_ix_data().unwrap()[[0, 0]], 6.0);

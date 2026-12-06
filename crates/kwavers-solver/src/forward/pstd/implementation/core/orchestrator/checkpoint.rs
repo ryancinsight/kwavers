@@ -36,12 +36,8 @@ impl PSTDSolver {
             self.step_forward()?;
         }
 
-        let (sensor_data, sensor_next_step, sensor_expected_steps) = self
-            .sensor_recorder
-            .checkpoint_state_view()
-            .map_or((None, 0, 0), |(view, ns, es)| {
-                (Some(view.to_contiguous()), ns, es)
-            });
+        let mut history = Vec::new();
+        self.sensor_recorder.write_history(&mut history)?;
 
         // Zero-clone: serialize directly from borrowed solver field references.
         // Avoids 6 × Array3<f64>::clone() — for a 256³ grid this saves ~768 MiB
@@ -49,8 +45,7 @@ impl PSTDSolver {
         let rhox = clone_field(&self.rhox);
         let rhoy = clone_field(&self.rhoy);
         let rhoz = clone_field(&self.rhoz);
-        let sensor_data_nd = sensor_data.clone();
-        PSTDCheckpoint::save_borrowed(
+        PSTDCheckpoint::save_with_history(
             path,
             self.grid.nx,
             self.grid.ny,
@@ -65,9 +60,10 @@ impl PSTDSolver {
             &rhox,
             &rhoy,
             &rhoz,
-            sensor_data_nd.as_ref(),
-            sensor_next_step,
-            sensor_expected_steps,
+            None,
+            0,
+            0,
+            Some(&history),
         )
     }
 
@@ -122,6 +118,16 @@ impl PSTDSolver {
             )));
         }
 
+        if let Some(history) = ckpt.recorder_history.as_ref() {
+            self.sensor_recorder.restore_history(history)?;
+        } else {
+            self.sensor_recorder.validate_legacy_checkpoint()?;
+            if let Some(sensor_data) = ckpt.sensor_data {
+                self.sensor_recorder
+                    .restore_from_checkpoint(sensor_data, ckpt.sensor_next_step)?;
+            }
+        }
+
         self.fields.p.assign(&ckpt.p);
         self.fields.ux.assign(&ckpt.ux);
         self.fields.uy.assign(&ckpt.uy);
@@ -130,11 +136,6 @@ impl PSTDSolver {
         assign_field(&mut self.rhoy, &ckpt.rhoy);
         assign_field(&mut self.rhoz, &ckpt.rhoz);
         self.time_step_index = ckpt.time_step_index;
-
-        if let Some(sensor_data) = ckpt.sensor_data {
-            self.sensor_recorder
-                .restore_from_checkpoint(sensor_data, ckpt.sensor_next_step)?;
-        }
 
         let _ = std::fs::remove_file(path);
 
