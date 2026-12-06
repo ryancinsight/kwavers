@@ -157,12 +157,10 @@ fn test_run_forwards_configured_source_to_solver() {
     let recorded = solver
         .recorded_sensor_pressure()
         .expect("registered sensors");
-    // FDTD reserves nt+1 slots; a driven source records nt advanced states.
-    assert_eq!(recorded.shape(), [2, 11]);
+    // The public trait exposes recorded samples, not the reserved IVP slot.
+    assert_eq!(recorded.shape(), [2, 10]);
     assert_eq!(recorded[[0, 9]], solver.pressure_field()[[8, 8, 8]]);
     assert_eq!(recorded[[1, 9]], solver.pressure_field()[[11, 8, 8]]);
-    assert_eq!(recorded[[0, 10]], 0.0);
-    assert_eq!(recorded[[1, 10]], 0.0);
     assert!(recorded.iter().any(|value| value.abs() > 0.0));
     let samples = sensor.sample_pressure(solver.pressure_field());
     assert!(
@@ -236,6 +234,11 @@ fn cpu_backends_register_ordered_sensors_before_first_step_or_reject_late_regist
             ..Default::default()
         });
         simulation.initialize().unwrap();
+        assert!(simulation
+            .solver()
+            .unwrap()
+            .recorded_sensor_pressure()
+            .is_none());
         simulation
             .add_source(Arc::new(PointSource::new(
                 (0.008, 0.008, 0.008),
@@ -251,12 +254,26 @@ fn cpu_backends_register_ordered_sensors_before_first_step_or_reject_late_regist
         ]));
         assert!(matches!(invalid, Err(KwaversError::Validation(_))));
         assert_eq!(simulation.statistics().num_sensors, 2);
-        simulation.run(10, 1e-7).unwrap();
+        simulation.run(4, 1e-7).unwrap();
+        let prefix = simulation
+            .solver()
+            .unwrap()
+            .recorded_sensor_pressure()
+            .expect("four advanced samples");
+        assert_eq!(prefix.shape(), [2, 4]);
+        simulation.run(6, 1e-7).unwrap();
         let solver = simulation.solver().unwrap();
         let samples = solver
             .recorded_sensor_pressure()
             .expect("registered sensors");
-        assert_eq!(samples.shape()[0], 2);
+        assert_eq!(samples.shape(), [2, 10]);
+        for row in 0..2 {
+            for step in 0..4 {
+                assert_eq!(samples[[row, step]], prefix[[row, step]]);
+            }
+        }
+        assert_eq!(samples[[0, 9]], solver.pressure_field()[[8, 8, 8]]);
+        assert_eq!(samples[[1, 9]], solver.pressure_field()[[10, 8, 8]]);
         assert!(samples.iter().any(|value| value.abs() > 0.0));
         let error = simulation
             .add_sensor(GridSensorSet::from_points(vec![GridPoint::new(3, 3, 3)]))

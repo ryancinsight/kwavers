@@ -66,7 +66,10 @@ impl Solver for GenericFdtdSolver<NdArray3<f64>> {
     }
 
     fn recorded_sensor_pressure(&self) -> Option<leto::Array2<f64>> {
-        self.sensor_recorder.extract_pressure_data()
+        self.sensor_recorder
+            .recorded_pressure_view()
+            .filter(|recorded| recorded.shape()[1] > 0)
+            .map(|recorded| recorded.to_contiguous())
     }
 
     fn velocity_fields(&self) -> (&LetoArray3<f64>, &LetoArray3<f64>, &LetoArray3<f64>) {
