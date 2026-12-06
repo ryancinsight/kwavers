@@ -42,7 +42,8 @@ impl VelocitySamples3 for leto::Array3<f64> {
 }
 
 impl SensorRecorder {
-    /// Record one time step of velocity data.
+    /// Record one time step of velocity data with the legacy local arithmetic
+    /// collocation kernel for non-spectral callers.
     ///
     /// Samples staggered velocity at sensor positions for time-series recording
     /// and updates per-component statistics accumulators. Must be called
@@ -55,6 +56,28 @@ impl SensorRecorder {
     pub fn record_velocity_step<U>(&mut self, ux: &U, uy: &U, uz: &U) -> KwaversResult<()>
     where
         U: VelocitySamples3 + VelocityArray3Access,
+    {
+        self.record_velocity_step_with_collocation(ux, uy, uz, |axis, field, indices, buf, col| {
+            for (row, &(i, j, k)) in indices.iter().enumerate() {
+                buf[[row, col]] = sample_collocated_velocity(field, axis, i, j, k);
+            }
+        })
+    }
+
+    /// Record raw and independently collocated velocity using a solver-owned
+    /// spatial sampling kernel. The kernel runs only for requested components.
+    /// # Errors
+    /// Propagates recorder errors.
+    pub fn record_velocity_step_with_collocation<U, F>(
+        &mut self,
+        ux: &U,
+        uy: &U,
+        uz: &U,
+        mut collocate: F,
+    ) -> KwaversResult<()>
+    where
+        U: VelocitySamples3 + VelocityArray3Access,
+        F: FnMut(usize, &U, &[(usize, usize, usize)], &mut Array2<f64>, usize),
     {
         let Some(col) = self.pending_velocity_step.take() else {
             return Ok(());
@@ -74,8 +97,8 @@ impl SensorRecorder {
             return Ok(());
         }
 
-        // Each requested representation owns a distinct trace. Skip absent
-        // channels without materializing a full collocated velocity grid.
+        // Each requested representation owns a distinct trace. Only invoke
+        // the collocation kernel for requested collocated components.
         for (axis, (field, raw)) in [
             (ux, &mut self.ux_data),
             (uy, &mut self.uy_data),
@@ -90,9 +113,7 @@ impl SensorRecorder {
                 }
             }
             if let Some(buf) = &mut self.collocated[axis] {
-                for (row, &(i, j, k)) in self.sensor_indices.iter().enumerate() {
-                    buf[[row, col]] = sample_collocated_velocity(field, axis, i, j, k);
-                }
+                collocate(axis, field, &self.sensor_indices, buf, col);
             }
         }
 
