@@ -1,10 +1,11 @@
 use super::*;
+use eunomia::FloatElement;
 use kwavers_core::constants::numerical::TWO_PI;
 use leto::Array2;
 
 /// Population standard deviation (ddof = 0) over all elements.
 fn population_std(a: &Array2<f64>) -> f64 {
-    let n = a.size() as f64;
+    let n = f64::from_count(a.size());
     let mean = a.iter().sum::<f64>() / n;
     (a.iter().map(|&x| (x - mean).powi(2)).sum::<f64>() / n).sqrt()
 }
@@ -54,7 +55,7 @@ fn test_filter_removes_dc_component() {
     for i in 0..n_pixels {
         for t in 0..n_frames {
             let dc = 10.0; // DC component (clutter)
-            let ac = 2.0 * (TWO_PI * (t as f64) / 20.0).sin();
+            let ac = 2.0 * (TWO_PI * f64::from_count(t) / 20.0).sin();
             data[[i, t]] = dc + ac;
         }
     }
@@ -82,7 +83,7 @@ fn test_filter_preserves_high_frequency() {
     for i in 0..n_pixels {
         for t in 0..n_frames {
             // High-frequency signal (blood flow)
-            data[[i, t]] = 3.0 * (TWO_PI * (t as f64) / 5.0).sin();
+            data[[i, t]] = 3.0 * (TWO_PI * f64::from_count(t) / 5.0).sin();
         }
     }
 
@@ -101,8 +102,9 @@ fn test_zero_phase_filtering() {
     let filter = IirFilter::new(config).unwrap();
 
     let n_frames = 50;
-    let signal =
-        Array2::from_shape_fn((1, n_frames), |[_, t]| 5.0 + 2.0 * ((t as f64) * 0.4).sin());
+    let signal = Array2::from_shape_fn((1, n_frames), |[_, t]| {
+        5.0 + 2.0 * (f64::from_count(t) * 0.4).sin()
+    });
 
     // Zero-phase filtering should preserve signal shape better
     // (this is a weak test - full test would compare phase spectrum)
@@ -115,7 +117,7 @@ fn test_higher_order_filter() {
     let config = IirFilterConfig::with_cutoff(0.05).with_order(2);
     let filter = IirFilter::new(config).unwrap();
 
-    let data = Array2::from_shape_fn((5, 100), |[_, t]| 10.0 + (t as f64) * 0.1);
+    let data = Array2::from_shape_fn((5, 100), |[_, t]| 10.0 + f64::from_count(t) * 0.1);
 
     let filtered = filter.filter(&data).unwrap();
     assert_eq!(filtered.shape(), data.shape());
@@ -136,7 +138,7 @@ fn cutoff_and_nyquist_gain_hold_for_every_order_and_both_filter_modes() {
                 let filter = IirFilter::new(config).unwrap();
                 let data = Array2::from_shape_fn([2, frames], |[row, t]| {
                     if row == 0 {
-                        (TWO_PI * cutoff * t as f64).sin()
+                        (TWO_PI * cutoff * f64::from_count(t)).sin()
                     } else if t.is_multiple_of(2) {
                         1.0
                     } else {
