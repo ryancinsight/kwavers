@@ -15,11 +15,8 @@ fn heat_source_matches_absorbed_intensity_formula() {
     let parameters = DomainTherapyParameters::new(1.0e6, 1.0e6, 1.0);
     let calculator =
         TherapyCalculator::new(DomainTherapyModality::HIFU, parameters, &grid).unwrap();
-    let pressure = Array3::from_shape_vec(
-        [3, 3, 3],
-        (0..27).map(|i| f64::from(i) * 10.0).collect(),
-    )
-    .unwrap();
+    let pressure =
+        Array3::from_shape_vec([3, 3, 3], (0..27).map(|i| f64::from(i) * 10.0).collect()).unwrap();
 
     let heat_source = calculator
         .calculate_heat_source(&pressure, &medium, &grid)
