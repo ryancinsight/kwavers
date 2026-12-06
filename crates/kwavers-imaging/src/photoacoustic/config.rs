@@ -1,6 +1,8 @@
 use aequitas::systems::si::quantities::{
-    MassDensity, SpecificHeatCapacity, ThermalConductivity, ThermalDiffusivity, Velocity,
+    Dimensionless, Length, MassDensity, SpecificHeatCapacity, ThermalConductivity,
+    ThermalDiffusivity, Time, Velocity,
 };
+use hyperion::quantity::EnergyFluence;
 use kwavers_medium::optical_map::OpticalPropertyMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -12,11 +14,11 @@ pub enum OpticalModel {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum IlluminationGeometry {
     PencilBeam {
-        origin_m: [f64; 3],
-        direction: [f64; 3],
+        origin: [Length; 3],
+        direction: [Dimensionless; 3],
     },
     IsotropicPoint {
-        origin_m: [f64; 3],
+        origin: [Length; 3],
     },
 }
 
@@ -64,8 +66,8 @@ impl ThermoelasticProperties {
 
 #[derive(Debug, Clone, Copy)]
 pub struct PhotoacousticAcousticConfig {
-    pub speed_of_sound_m_s: f64,
-    pub cfl_factor: f64,
+    pub speed_of_sound: Velocity,
+    pub cfl_factor: Dimensionless,
     pub num_time_steps: usize,
     pub snapshot_interval: usize,
 }
@@ -73,16 +75,16 @@ pub struct PhotoacousticAcousticConfig {
 #[derive(Debug, Clone)]
 pub struct PhotoacousticReconstructionConfig {
     pub grid_size: [usize; 3],
-    pub sound_speed_m_s: f64,
-    pub sensor_positions_m: Vec<[f64; 3]>,
+    pub sound_speed: Velocity,
+    pub sensor_positions: Vec<[Length; 3]>,
 }
 
 #[derive(Debug, Clone)]
 pub struct PhotoacousticSolverConfig {
     pub optical_model: OpticalModel,
     pub illumination: IlluminationGeometry,
-    pub pulse_duration_s: f64,
-    pub incident_fluence_j_m2: f64,
+    pub pulse_duration: Time,
+    pub incident_fluence: EnergyFluence<f64>,
     pub acoustic: PhotoacousticAcousticConfig,
     pub thermoelastic: ThermoelasticProperties,
     pub monte_carlo: MonteCarloModelConfig,
@@ -93,5 +95,5 @@ pub struct PhotoacousticExecutionConfig {
     pub solver: PhotoacousticSolverConfig,
     pub optical_map: OpticalPropertyMap,
     pub reconstruction: PhotoacousticReconstructionConfig,
-    pub wavelength_nm: f64,
+    pub wavelength: Length,
 }

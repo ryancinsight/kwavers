@@ -2,7 +2,9 @@
 
 use std::borrow::Cow;
 
-use kwavers_core::error::KwaversResult;
+use aequitas::systems::si::quantities::{Dimensionless, EnergyPerArea};
+use hyperion::quantity::EnergyFluence;
+use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_grid::Grid;
 use kwavers_imaging::photoacoustic::PhotoacousticParameters;
 use kwavers_medium::properties::OpticalPropertyData;
@@ -13,6 +15,7 @@ use leto::Array3 as LetoArray3;
 use leto::Array3;
 use moirai_parallel::{map_collect_with, Adaptive};
 
+use super::super::acoustics::pressure::resolve_gruneisen;
 use super::super::optics;
 
 /// Photoacoustic Imaging Simulator
@@ -25,6 +28,8 @@ pub struct PhotoacousticSimulator {
     pub(super) grid: Grid,
     /// Simulation parameters
     pub(super) parameters: PhotoacousticParameters,
+    pub(super) gruneisen: Dimensionless,
+    pub(super) incident_fluence: EnergyFluence<f64>,
     /// Optical properties field at the primary wavelength
     pub(super) optical_properties: Array3<OpticalPropertyData>,
     primary_wavelength_nm: f64,
@@ -42,6 +47,10 @@ impl PhotoacousticSimulator {
         parameters: PhotoacousticParameters,
         medium: &dyn Medium,
     ) -> KwaversResult<Self> {
+        let gruneisen = resolve_gruneisen(&parameters.gruneisen_parameters)?;
+        let incident_fluence =
+            EnergyFluence::new(EnergyPerArea::from_base(parameters.laser_fluence))
+                .map_err(|error| KwaversError::InvalidInput(error.to_string()))?;
         let primary_wavelength_nm = parameters
             .wavelengths
             .first()
@@ -78,6 +87,8 @@ impl PhotoacousticSimulator {
         Ok(Self {
             grid,
             parameters,
+            gruneisen,
+            incident_fluence,
             optical_properties,
             primary_wavelength_nm,
             fdtd_solver,
@@ -103,11 +114,9 @@ impl PhotoacousticSimulator {
         wavelength_nm: f64,
     ) -> KwaversResult<LetoArray3<f64>> {
         let optical_properties = self.optical_properties_at_wavelength(wavelength_nm)?;
-        optics::compute_fluence_at_wavelength(
-            &self.grid,
-            &optical_properties,
-            self.parameters.laser_fluence,
-            wavelength_nm,
+        Ok(
+            optics::compute_fluence_typed(&self.grid, &optical_properties, self.incident_fluence)?
+                .into_base(),
         )
     }
 
@@ -170,14 +179,16 @@ impl PhotoacousticSimulator {
         let props_at_center = &self.optical_properties[[center_i, center_j, center_k]];
 
         // Analytical pressure: p = Γ μ_a Φ
-        let analytical_pressure = props_at_center.anisotropy()
+        let analytical_pressure = self.gruneisen.into_base()
             * props_at_center.absorption_coefficient()
             * fluence_at_center;
 
         let error = if analytical_pressure > 0.0 {
             ((computed_pressure - analytical_pressure) / analytical_pressure).abs()
-        } else {
+        } else if computed_pressure == 0.0 {
             0.0
+        } else {
+            f64::INFINITY
         };
 
         Ok(error)
