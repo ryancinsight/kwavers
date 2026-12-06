@@ -316,3 +316,39 @@ fn simultaneous_staggered_and_collocated_velocity_are_independent() {
     assert_eq!(recorder.extract_ux_data().unwrap()[[0, 0]], 0.0);
     assert_eq!(recorder.extract_ux_non_staggered_data().unwrap()[[0, 0]], 0.0);
 }
+
+#[test]
+fn spectral_intensity_uses_collocated_half_step_and_exact_returned_window() {
+    use std::f64::consts::PI;
+    let mask = Array3::from_elem([1, 1, 1], true);
+    let spec = SensorRecordSpec::from_fields(&[
+        SensorRecordField::IntensityX,
+        SensorRecordField::IntensityAvgX,
+    ]);
+    let mut recorder = SensorRecorder::with_spec(Some(&mask), (1, 1, 1), 40, spec).unwrap();
+    recorder.enable_spectral_intensity().unwrap();
+    // The desired returned interval is a periodic 32-sample mode; the first
+    // eight samples deliberately differ so computing on the full buffer fails.
+    let theta = 2.0 * PI * 3.0 / 32.0;
+    for n in 0..40 {
+        let t = n as f64 - 8.0;
+        let p = Array3::from_elem([1, 1, 1], if n < 8 { 7.0 } else { (theta * t).cos() });
+        let u = Array3::from_elem(
+            [1, 1, 1],
+            if n < 8 { 9.0 } else { (theta * (t - 0.5)).cos() / 2.0 },
+        );
+        recorder.record_step(&p).unwrap();
+        recorder.record_velocity_step_with_collocation(&u, &u, &u, |_, field, _, buf, col| {
+            buf[[0, col]] = field[[0, 0, 0]];
+        }).unwrap();
+    }
+    assert!(recorder.extract_ux_data().is_none());
+    assert!(recorder.extract_ux_non_staggered_data().is_none());
+    let (series, avg) = recorder.spectral_intensity_window(0, 8, 40).unwrap();
+    let series = series.unwrap();
+    for n in 0..32 {
+        let expected = (theta * n as f64).cos().powi(2) / 2.0;
+        assert!((series[[0, n]] - expected).abs() < 1e-12);
+    }
+    assert!((avg.unwrap()[0] - 0.25).abs() < 1e-12);
+}

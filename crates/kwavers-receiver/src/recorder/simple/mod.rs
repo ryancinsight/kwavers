@@ -46,6 +46,8 @@ pub struct SensorRecorder {
     pub(super) next_step: usize,
     // One velocity transaction per pressure update, including stats-only updates.
     pub(super) pending_velocity_step: Option<usize>,
+    // PSTD intensity is derived from the complete collocated half-step trace.
+    pub(super) spectral_intensity: bool,
     pub(super) stats: Option<PressureFieldStatistics>,
     /// k-Wave record specification — determines what quantities are accumulated.
     pub(super) record_spec: SensorRecordSpec,
