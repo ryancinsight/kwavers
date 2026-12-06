@@ -21,10 +21,7 @@ impl PhaseFractionAveraging {
     /// # Errors
     /// Returns an error for unequal shapes, nonfinite properties, invalid
     /// volume fractions or an unrepresentable blend.
-    pub fn apply(
-        property: &Array3<f64>,
-        geometry: &Array3<f64>,
-    ) -> KwaversResult<Array3<f64>> {
+    pub fn apply(property: &Array3<f64>, geometry: &Array3<f64>) -> KwaversResult<Array3<f64>> {
         if property.shape() != geometry.shape() {
             return Err(KwaversError::DimensionMismatch(
                 "Phase-fraction property and geometry shapes must match".to_owned(),
@@ -71,8 +68,8 @@ impl PhaseFractionAveraging {
                         };
                         counts[phase] += 1;
                         let weight = 1.0 / f64::from(counts[phase]);
-                        means[phase] = (1.0 - weight)
-                            .mul_add(means[phase], property[index] * weight);
+                        means[phase] =
+                            (1.0 - weight).mul_add(means[phase], property[index] * weight);
                     }
                     if counts[0] != 0 && counts[1] != 0 {
                         let mixed = fraction.mul_add(means[1], (1.0 - fraction) * means[0]);
@@ -105,11 +102,9 @@ mod tests {
 
     #[test]
     fn public_smoothing_blends_values_not_jumps() {
-        let property = Array3::from_shape_vec([3, 1, 1], vec![3000.0, 1500.0, 1500.0])
-            .unwrap();
+        let property = Array3::from_shape_vec([3, 1, 1], vec![3000.0, 1500.0, 1500.0]).unwrap();
         for (fraction, expected) in [(0.25, 1875.0), (0.5, 2250.0), (0.75, 2625.0)] {
-            let geometry =
-                Array3::from_shape_vec([3, 1, 1], vec![1.0, fraction, 0.0]).unwrap();
+            let geometry = Array3::from_shape_vec([3, 1, 1], vec![1.0, fraction, 0.0]).unwrap();
             let output = smoother().smooth(&property, &geometry).unwrap();
             assert_eq!(output[[1, 0, 0]], expected);
             assert_eq!(output[[0, 0, 0]], 3000.0);
@@ -121,8 +116,7 @@ mod tests {
 
     #[test]
     fn missing_phase_preserves_seed_and_uniform_values_stay_uniform() {
-        let property = Array3::from_shape_vec([3, 1, 1], vec![1500.0, 1800.0, 1500.0])
-            .unwrap();
+        let property = Array3::from_shape_vec([3, 1, 1], vec![1500.0, 1800.0, 1500.0]).unwrap();
         let one_phase = Array3::from_shape_vec([3, 1, 1], vec![0.0, 0.5, 0.0]).unwrap();
         assert_eq!(smoother().smooth(&property, &one_phase).unwrap(), property);
         let uniform = Array3::from_elem([3, 1, 1], 1540.0);
@@ -139,8 +133,7 @@ mod tests {
             Err(KwaversError::DimensionMismatch(_))
         ));
         for fraction in [-0.1, 1.1, f64::NAN] {
-            let invalid =
-                Array3::from_shape_vec([3, 1, 1], vec![1.0, fraction, 0.0]).unwrap();
+            let invalid = Array3::from_shape_vec([3, 1, 1], vec![1.0, fraction, 0.0]).unwrap();
             assert!(matches!(
                 smoother().smooth(&property, &invalid),
                 Err(KwaversError::InvalidInput(_))
