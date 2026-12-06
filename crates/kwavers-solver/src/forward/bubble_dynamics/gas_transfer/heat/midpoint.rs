@@ -86,8 +86,8 @@ impl<T: RealField> GasHeat<T> {
         if let Some(((_, &mut mut_base), &mut mut_response)) = rows.next() {
             let (mut next_base, mut next_response) = (mut_base, mut_response);
             for ((&upper, base), response) in rows {
-                *base = *base - upper * next_base;
-                *response = *response - upper * next_response;
+                *base -= upper * next_base;
+                *response -= upper * next_response;
                 next_base = *base;
                 next_response = *response;
             }
