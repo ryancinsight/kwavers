@@ -157,7 +157,12 @@ fn test_run_forwards_configured_source_to_solver() {
     let recorded = solver
         .recorded_sensor_pressure()
         .expect("registered sensors");
-    assert_eq!(recorded.shape(), [2, 10]);
+    // FDTD reserves nt+1 slots; a driven source records nt advanced states.
+    assert_eq!(recorded.shape(), [2, 11]);
+    assert_eq!(recorded[[0, 9]], solver.pressure_field()[[8, 8, 8]]);
+    assert_eq!(recorded[[1, 9]], solver.pressure_field()[[11, 8, 8]]);
+    assert_eq!(recorded[[0, 10]], 0.0);
+    assert_eq!(recorded[[1, 10]], 0.0);
     assert!(recorded.iter().any(|value| value.abs() > 0.0));
     let samples = sensor.sample_pressure(solver.pressure_field());
     assert!(
