@@ -11,7 +11,7 @@
 //! minimum-cost path is the bent ray; its per-voxel accumulated path length is
 //! exactly the system-matrix row of the discretized line integral
 //! `t = ∫ s dℓ = Σ_v s_v · row_v`, so it plugs straight into the existing
-//! SIRT/ART/OSEM reconstructor as the bent-ray forward operator.
+//! SIRT/ART reconstructor as the bent-ray forward operator.
 //!
 //! See ADR 020. Straight-ray remains the fast default (`radon`).
 //!

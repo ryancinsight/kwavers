@@ -1,18 +1,24 @@
-//! Configuration types for SIRT/ART/OSEM reconstruction.
+//! Configuration types for SIRT/ART reconstruction.
 
 use kwavers_math::inverse_problems::RegularizationConfig;
 use leto::Array3;
 use std::fmt;
 
 /// Algorithm selection for iterative reconstruction.
+///
+/// The former `Osem` variant was a cyclic ART sweep, not an EM algorithm.
+/// Select `Art` for that behavior; no OSEM alias is provided.
+///
+/// ```compile_fail,E0599
+/// use kwavers_solver::inverse::reconstruction::unified_sirt::SirtAlgorithm;
+/// let _ = SirtAlgorithm::Osem { num_subsets: 4 };
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SirtAlgorithm {
     /// Simultaneous Iterative Reconstruction Technique (stable, slow).
     Sirt,
     /// Algebraic Reconstruction Technique (faster, cyclic).
     Art,
-    /// Ordered Subset Expectation Maximization (practical fast convergence).
-    Osem { num_subsets: usize },
 }
 
 impl fmt::Display for SirtAlgorithm {
@@ -20,7 +26,6 @@ impl fmt::Display for SirtAlgorithm {
         match self {
             Self::Sirt => write!(f, "SIRT"),
             Self::Art => write!(f, "ART"),
-            Self::Osem { num_subsets } => write!(f, "OSEM (subsets={})", num_subsets),
         }
     }
 }
@@ -28,7 +33,7 @@ impl fmt::Display for SirtAlgorithm {
 /// Configuration for SIRT-based reconstruction.
 #[derive(Debug, Clone)]
 pub struct SirtConfig {
-    /// Algorithm to use (SIRT, ART, OSEM).
+    /// Algorithm to use (SIRT or ART).
     pub algorithm: SirtAlgorithm,
     /// Maximum number of iterations.
     pub max_iterations: usize,
@@ -74,13 +79,6 @@ impl SirtConfig {
         self
     }
 
-    /// Select OSEM algorithm with `num_subsets` subsets.
-    #[must_use]
-    pub fn with_osem(mut self, num_subsets: usize) -> Self {
-        self.algorithm = SirtAlgorithm::Osem { num_subsets };
-        self
-    }
-
     /// Set maximum number of iterations.
     #[must_use]
     pub fn with_iterations(mut self, iterations: usize) -> Self {
@@ -110,7 +108,7 @@ impl SirtConfig {
     }
 }
 
-/// Result returned from a SIRT/ART/OSEM reconstruction.
+/// Result returned from a SIRT/ART reconstruction.
 #[derive(Debug, Clone)]
 pub struct SirtResult {
     /// Reconstructed image.
