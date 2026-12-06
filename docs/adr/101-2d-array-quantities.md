@@ -68,3 +68,23 @@ SI unit.
   simulation callers.
 - Hosted repository-owned feature, wheel, coverage, safety, and architecture
   gates run at the final source head.
+
+## Frame correction (#1609)
+
+The existing flat aperture is x–z with +y broadside and +x positive
+azimuthal steering; elevation is +z and finite elevation focus remains
+unsupported. Cylindrical pitch is measured along the arc, with element centers
+at (R sin θ, R (1 − cos θ), 0) relative to the origin and inward normals
+(-sin θ, cos θ, 0). Elements are finite tangent rectangles, not curved patches.
+The aperture-width accessor reports nominal arc span plus element width, not
+projected chord. The forward-facing center span must be less than 180 degrees.
+
+Unfocused delays are referenced to the middle element and projected along the
+steered direction; curved broadside is generally not simultaneous transmission.
+Focused delays retain the longest-path reference and rationalized arithmetic.
+Flat zero-delay masks must remain identical to the legacy x–z raster. Grid-node
+queries share the raster contract; off-grid queries evaluate the finite face.
+
+Do not release this migration before #1621 temporal transport is reconciled,
+native field convergence and orientation-dependent amplitude are qualified,
+and the Python examples/documentation reflect the corrected focus axis.
