@@ -14,8 +14,8 @@
 //! record fields.
 
 use super::super::SensorRecorder;
-use kwavers_core::error::{KwaversError, KwaversResult};
 use crate::recorder::fields::SensorRecordField as F;
+use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_math::fft::{fft_1d_complex_slice_inplace, ifft_1d_complex_slice_inplace, Complex64};
 use leto::{Array1, Array2, ArrayView2};
 use std::f64::consts::PI;
@@ -109,13 +109,19 @@ impl SensorRecorder {
                 self.record_spec.contains(F::IntensityZ),
                 self.uz_non_staggered_data.as_ref(),
             ),
-            _ => return Err(KwaversError::InvalidInput("invalid intensity axis".to_owned())),
+            _ => {
+                return Err(KwaversError::InvalidInput(
+                    "invalid intensity axis".to_owned(),
+                ))
+            }
         };
         if !requested {
             return Ok((None, None));
         }
         if start > end || end > self.next_step {
-            return Err(KwaversError::InvalidInput("invalid intensity recording window".to_owned()));
+            return Err(KwaversError::InvalidInput(
+                "invalid intensity recording window".to_owned(),
+            ));
         }
         let rows = self.sensor_indices.len();
         let n = end - start;
@@ -125,20 +131,28 @@ impl SensorRecorder {
             return Ok((data, Some(avg)));
         }
         if !self.spectral_intensity {
-            return Err(KwaversError::InvalidInput("spectral intensity not configured".to_owned()));
+            return Err(KwaversError::InvalidInput(
+                "spectral intensity not configured".to_owned(),
+            ));
         }
-        let velocity = velocity.ok_or_else(|| KwaversError::InvalidInput(
-            "collocated intensity velocity history is missing".to_owned(),
-        ))?;
-        let pressure = self.pressure.as_ref().ok_or_else(|| KwaversError::InvalidInput(
-            "intensity pressure history is missing".to_owned(),
-        ))?;
+        let velocity = velocity.ok_or_else(|| {
+            KwaversError::InvalidInput(
+                "collocated intensity velocity history is missing".to_owned(),
+            )
+        })?;
+        let pressure = self.pressure.as_ref().ok_or_else(|| {
+            KwaversError::InvalidInput("intensity pressure history is missing".to_owned())
+        })?;
         let phases: Vec<_> = (0..n)
             .map(|i| {
                 if n % 2 == 0 && i == n / 2 {
                     return Complex64::new(0.0, 0.0);
                 }
-                let m = if i <= n / 2 { i as f64 } else { i as f64 - n as f64 };
+                let m = if i <= n / 2 {
+                    i as f64
+                } else {
+                    i as f64 - n as f64
+                };
                 let phase = PI * m / n as f64;
                 Complex64::new(phase.cos(), phase.sin())
             })
@@ -248,9 +262,13 @@ impl SensorRecorder {
     pub fn fill_i_avg_x(&self, out: &mut Array1<f64>) -> KwaversResult<()> {
         if self.spectral_intensity {
             let (_, avg) = self.spectral_intensity_window(0, 0, self.next_step)?;
-            let avg = avg.ok_or_else(|| KwaversError::InvalidInput("I_avg_x was not requested".to_owned()))?;
+            let avg = avg.ok_or_else(|| {
+                KwaversError::InvalidInput("I_avg_x was not requested".to_owned())
+            })?;
             if out.len() != avg.len() {
-                return Err(KwaversError::DimensionMismatch("intensity average output length mismatch".to_owned()));
+                return Err(KwaversError::DimensionMismatch(
+                    "intensity average output length mismatch".to_owned(),
+                ));
             }
             for (dst, src) in out.iter_mut().zip(avg.iter()) {
                 *dst = *src;
@@ -279,9 +297,13 @@ impl SensorRecorder {
     pub fn fill_i_avg_y(&self, out: &mut Array1<f64>) -> KwaversResult<()> {
         if self.spectral_intensity {
             let (_, avg) = self.spectral_intensity_window(1, 0, self.next_step)?;
-            let avg = avg.ok_or_else(|| KwaversError::InvalidInput("I_avg_y was not requested".to_owned()))?;
+            let avg = avg.ok_or_else(|| {
+                KwaversError::InvalidInput("I_avg_y was not requested".to_owned())
+            })?;
             if out.len() != avg.len() {
-                return Err(KwaversError::DimensionMismatch("intensity average output length mismatch".to_owned()));
+                return Err(KwaversError::DimensionMismatch(
+                    "intensity average output length mismatch".to_owned(),
+                ));
             }
             for (dst, src) in out.iter_mut().zip(avg.iter()) {
                 *dst = *src;
@@ -310,9 +332,13 @@ impl SensorRecorder {
     pub fn fill_i_avg_z(&self, out: &mut Array1<f64>) -> KwaversResult<()> {
         if self.spectral_intensity {
             let (_, avg) = self.spectral_intensity_window(2, 0, self.next_step)?;
-            let avg = avg.ok_or_else(|| KwaversError::InvalidInput("I_avg_z was not requested".to_owned()))?;
+            let avg = avg.ok_or_else(|| {
+                KwaversError::InvalidInput("I_avg_z was not requested".to_owned())
+            })?;
             if out.len() != avg.len() {
-                return Err(KwaversError::DimensionMismatch("intensity average output length mismatch".to_owned()));
+                return Err(KwaversError::DimensionMismatch(
+                    "intensity average output length mismatch".to_owned(),
+                ));
             }
             for (dst, src) in out.iter_mut().zip(avg.iter()) {
                 *dst = *src;

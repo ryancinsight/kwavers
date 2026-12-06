@@ -139,8 +139,14 @@ fn test_checkpoint_velocity_recording_survives_resume() {
     assert!((0..SPLIT).any(|i| ref_ux[[0, i]] != 0.0));
     let mut reference = Vec::new();
     let mut resumed = Vec::new();
-    solver_ref.sensor_recorder.write_history(&mut reference).unwrap();
-    solver_resume.sensor_recorder.write_history(&mut resumed).unwrap();
+    solver_ref
+        .sensor_recorder
+        .write_history(&mut reference)
+        .unwrap();
+    solver_resume
+        .sensor_recorder
+        .write_history(&mut resumed)
+        .unwrap();
     assert_eq!(reference, resumed);
     let r = solver_ref.sensor_recorder.extract_ix_data().unwrap();
     let c = solver_resume.sensor_recorder.extract_ix_data().unwrap();

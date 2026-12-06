@@ -315,10 +315,16 @@ fn simultaneous_staggered_and_collocated_velocity_are_independent() {
     recorder.record_step(&p).unwrap();
     recorder.record_velocity_step(&ux, &p, &p).unwrap();
     assert_eq!(recorder.extract_ux_data().unwrap()[[0, 0]], 8.0);
-    assert_eq!(recorder.extract_ux_non_staggered_data().unwrap()[[0, 0]], 5.0);
+    assert_eq!(
+        recorder.extract_ux_non_staggered_data().unwrap()[[0, 0]],
+        5.0
+    );
     recorder.reset();
     assert_eq!(recorder.extract_ux_data().unwrap()[[0, 0]], 0.0);
-    assert_eq!(recorder.extract_ux_non_staggered_data().unwrap()[[0, 0]], 0.0);
+    assert_eq!(
+        recorder.extract_ux_non_staggered_data().unwrap()[[0, 0]],
+        0.0
+    );
 }
 
 #[test]
@@ -339,12 +345,18 @@ fn spectral_intensity_uses_collocated_half_step_and_exact_returned_window() {
         let p = Array3::from_elem([1, 1, 1], if n < 8 { 7.0 } else { (theta * t).cos() });
         let u = Array3::from_elem(
             [1, 1, 1],
-            if n < 8 { 9.0 } else { (theta * (t - 0.5)).cos() / 2.0 },
+            if n < 8 {
+                9.0
+            } else {
+                (theta * (t - 0.5)).cos() / 2.0
+            },
         );
         recorder.record_step(&p).unwrap();
-        recorder.record_velocity_step_with_collocation(&u, &u, &u, |_, field, _, buf, col| {
-            buf[[0, col]] = field[[0, 0, 0]];
-        }).unwrap();
+        recorder
+            .record_velocity_step_with_collocation(&u, &u, &u, |_, field, _, buf, col| {
+                buf[[0, col]] = field[[0, 0, 0]];
+            })
+            .unwrap();
     }
     assert!(recorder.extract_ux_data().is_none());
     assert!(recorder.extract_ux_non_staggered_data().is_none());

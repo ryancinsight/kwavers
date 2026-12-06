@@ -346,6 +346,10 @@ impl std::fmt::Debug for PSTDSolver {
             .field("rhoz", &self.rhoz.shape())
             .field("p_k", &self.p_k.shape())
             .field("ux_k", &self.ux_k.shape())
+            .field(
+                "recording_half_cell_phases",
+                &self.recording_half_cell_phases.is_some(),
+            )
             .field("grad_k", &self.grad_k.shape())
             .field("materials", &self.materials)
             .field("absorption", &self.absorption.is_some())

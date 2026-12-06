@@ -154,9 +154,24 @@ impl PSTDCheckpoint {
         sensor_expected_steps: usize,
     ) -> KwaversResult<()> {
         Self::save_with_history(
-            path, nx, ny, nz, time_step_index, total_steps, dt,
-            p, ux, uy, uz, rhox, rhoy, rhoz, sensor_data,
-            _sensor_next_step, sensor_expected_steps, None,
+            path,
+            nx,
+            ny,
+            nz,
+            time_step_index,
+            total_steps,
+            dt,
+            p,
+            ux,
+            uy,
+            uz,
+            rhox,
+            rhoy,
+            rhoz,
+            sensor_data,
+            _sensor_next_step,
+            sensor_expected_steps,
+            None,
         )
     }
 
@@ -189,7 +204,11 @@ impl PSTDCheckpoint {
         let mut w = BufWriter::new(file);
 
         w.write_all(&MAGIC)?;
-        let version = if recorder_history.is_some() { FORMAT_VERSION } else { 1 };
+        let version = if recorder_history.is_some() {
+            FORMAT_VERSION
+        } else {
+            1
+        };
         w.write_all(&version.to_le_bytes())?;
         w.write_all(&(nx as u64).to_le_bytes())?;
         w.write_all(&(ny as u64).to_le_bytes())?;
@@ -280,8 +299,12 @@ impl PSTDCheckpoint {
             (None, 0, 0)
         };
 
-        let n = nx.checked_mul(ny).and_then(|n| n.checked_mul(nz))
-            .ok_or_else(|| KwaversError::InvalidInput("checkpoint grid size overflow".to_owned()))?;
+        let n = nx
+            .checked_mul(ny)
+            .and_then(|n| n.checked_mul(nz))
+            .ok_or_else(|| {
+                KwaversError::InvalidInput("checkpoint grid size overflow".to_owned())
+            })?;
         let p = read_leto_array3(&mut r, n, nx, ny, nz)?;
         let ux = read_leto_array3(&mut r, n, nx, ny, nz)?;
         let uy = read_leto_array3(&mut r, n, nx, ny, nz)?;

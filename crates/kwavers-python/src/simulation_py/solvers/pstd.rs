@@ -326,10 +326,19 @@ impl Simulation {
             .map(|d| Self::trim_initial_recorder_view(d, total_steps, 1));
         // Match the exact returned pressure/velocity window before the time shift.
         let start = 1usize.max(1).min(total_steps).saturating_sub(1);
-        let end = solver.sensor_recorder.recorded_sample_count().min(total_steps);
-        let (ix_data, i_avg_x) = solver.sensor_recorder.spectral_intensity_window(0, start, end)?;
-        let (iy_data, i_avg_y) = solver.sensor_recorder.spectral_intensity_window(1, start, end)?;
-        let (iz_data, i_avg_z) = solver.sensor_recorder.spectral_intensity_window(2, start, end)?;
+        let end = solver
+            .sensor_recorder
+            .recorded_sample_count()
+            .min(total_steps);
+        let (ix_data, i_avg_x) = solver
+            .sensor_recorder
+            .spectral_intensity_window(0, start, end)?;
+        let (iy_data, i_avg_y) = solver
+            .sensor_recorder
+            .spectral_intensity_window(1, start, end)?;
+        let (iz_data, i_avg_z) = solver
+            .sensor_recorder
+            .spectral_intensity_window(2, start, end)?;
         let velocity_stats = solver.sensor_recorder.extract_sampled_velocity_stats();
         let full_grid_stats = extract_full_grid_stats(&solver.sensor_recorder);
 

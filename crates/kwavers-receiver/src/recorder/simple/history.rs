@@ -54,7 +54,9 @@ impl SensorRecorder {
     /// Returns an error when a legacy snapshot cannot reproduce this recorder.
     pub fn validate_legacy_checkpoint(&self) -> KwaversResult<()> {
         if self.needs_velocity() || self.stats.is_some() {
-            return Err(invalid("legacy checkpoint lacks velocity or statistics history"));
+            return Err(invalid(
+                "legacy checkpoint lacks velocity or statistics history",
+            ));
         }
         Ok(())
     }
@@ -65,7 +67,9 @@ impl SensorRecorder {
     /// Rejects a partially committed recording transaction or an IO failure.
     pub fn write_history(&self, w: &mut impl Write) -> KwaversResult<()> {
         if self.pending_velocity_step.is_some() {
-            return Err(invalid("checkpoint during an incomplete velocity transaction"));
+            return Err(invalid(
+                "checkpoint during an incomplete velocity transaction",
+            ));
         }
         w.write_all(b"KWR1")?;
         put(w, self.expected_steps)?;
@@ -114,7 +118,12 @@ impl SensorRecorder {
         put(w, usize::from(self.stats.is_some()))?;
         if let Some(stats) = &self.stats {
             put(w, stats.time_step_count)?;
-            for field in [&stats.p_max, &stats.p_min, &stats.p_squared_sum, &stats.p_final] {
+            for field in [
+                &stats.p_max,
+                &stats.p_min,
+                &stats.p_squared_sum,
+                &stats.p_final,
+            ] {
                 for n in field.shape() {
                     put(w, n)?;
                 }
@@ -223,7 +232,11 @@ impl SensorRecorder {
                 read_values(&mut r, field.iter_mut())?;
             }
         }
-        for stats in [&mut staged.ux_stats, &mut staged.uy_stats, &mut staged.uz_stats] {
+        for stats in [
+            &mut staged.ux_stats,
+            &mut staged.uy_stats,
+            &mut staged.uz_stats,
+        ] {
             expect(&mut r, usize::from(stats.is_some()))?;
             if let Some(stats) = stats {
                 stats.time_step_count = get(&mut r)?;

@@ -218,11 +218,17 @@ impl SensorRecorder {
             spectral_intensity: false,
             stats,
             ux_data: alloc_ts(spec.records_ux()),
-            ux_non_staggered_data: alloc_ts(spec.contains(SensorRecordField::VelocityNonStaggeredX)),
+            ux_non_staggered_data: alloc_ts(
+                spec.contains(SensorRecordField::VelocityNonStaggeredX),
+            ),
             uy_data: alloc_ts(spec.records_uy()),
-            uy_non_staggered_data: alloc_ts(spec.contains(SensorRecordField::VelocityNonStaggeredY)),
+            uy_non_staggered_data: alloc_ts(
+                spec.contains(SensorRecordField::VelocityNonStaggeredY),
+            ),
             uz_data: alloc_ts(spec.records_uz()),
-            uz_non_staggered_data: alloc_ts(spec.contains(SensorRecordField::VelocityNonStaggeredZ)),
+            uz_non_staggered_data: alloc_ts(
+                spec.contains(SensorRecordField::VelocityNonStaggeredZ),
+            ),
             ix_data: alloc_ts(spec.contains(SensorRecordField::IntensityX)),
             iy_data: alloc_ts(spec.contains(SensorRecordField::IntensityY)),
             iz_data: alloc_ts(spec.contains(SensorRecordField::IntensityZ)),

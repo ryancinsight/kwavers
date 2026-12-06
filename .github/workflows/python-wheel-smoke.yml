@@ -237,7 +237,7 @@ jobs:
           set -euo pipefail
           source wheel-smoke/bin/activate
           python -m pip install --disable-pip-version-check "k-wave-python==0.6.2"
-          python -m pytest --import-mode=importlib --disable-warnings --maxfail=1 -q -s \
+          python -m pytest --import-mode=importlib --disable-warnings -q -s \
             source/crates/kwavers-python/tests/test_ivp_velocity_fourier.py \
             source/crates/kwavers-python/tests/test_ivp_velocity_kwave_reference.py
 
