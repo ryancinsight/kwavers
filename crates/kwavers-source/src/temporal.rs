@@ -135,3 +135,134 @@ impl PreparedChannels {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kwavers_grid::Grid;
+    use kwavers_signal::{NullSignal, Signal};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[derive(Debug)]
+    struct Pulse {
+        calls: AtomicUsize,
+        signal: NullSignal,
+    }
+
+    impl Source for Pulse {
+        fn create_mask(&self, grid: &Grid) -> Array3<f64> {
+            grid.array_zeros()
+        }
+
+        fn amplitude(&self, time: f64) -> f64 {
+            self.calls.fetch_add(1, Ordering::Relaxed);
+            if (1.0..4.0).contains(&time) { 1.0 } else { 0.0 }
+        }
+
+        fn positions(&self) -> Vec<(f64, f64, f64)> {
+            Vec::new()
+        }
+
+        fn signal(&self) -> &dyn Signal {
+            &self.signal
+        }
+    }
+
+    fn channels() -> Vec<TemporalChannel> {
+        vec![
+            TemporalChannel {
+                delay: Time::from_unit::<Second>(0.0),
+                weight: 1.0,
+                cells: vec![[1, 0, 1], [2, 0, 1]],
+            },
+            TemporalChannel {
+                delay: Time::from_unit::<Second>(2.0),
+                weight: 2.0,
+                cells: vec![[2, 0, 1], [3, 0, 1]],
+            },
+        ]
+    }
+
+    fn mask() -> Array3<f64> {
+        let mut mask = Array3::zeros([5, 4, 4]);
+        mask[[1, 0, 1]] = 1.0;
+        mask[[2, 0, 1]] = 3.0;
+        mask[[3, 0, 1]] = 2.0;
+        mask
+    }
+
+    #[test]
+    fn overlap_preserves_additive_and_hard_boundary_contracts() {
+        let pulse = Pulse { calls: AtomicUsize::new(0), signal: NullSignal::new() };
+        let mut plan = PreparedChannels::new(channels(), &mask(), true).unwrap();
+        for (step, expected) in [0.0, 1.0, 1.0, 3.0, 2.0, 2.0, 0.0, 0.0].into_iter().enumerate() {
+            plan.sample(&pulse, Time::from_unit::<Second>(step as f64)).unwrap();
+            let mut additive = Array3::from_elem([5, 4, 4], 5.0);
+            let mut hard = additive.clone();
+            plan.add_into(&mut additive, 1.0);
+            plan.assign_boundary(&mut hard);
+            plan.assign_boundary(&mut hard);
+            assert_eq!(additive[[2, 0, 1]], 5.0 + expected);
+            assert_eq!(hard[[2, 0, 1]], if expected == 0.0 { 5.0 } else { expected / 3.0 });
+            assert_eq!(hard[[0, 0, 0]], 5.0);
+            assert_eq!(pulse.calls.load(Ordering::Relaxed), (step + 1) * 2);
+        }
+    }
+
+    #[test]
+    fn rejects_missing_geometry_and_invalid_delays() {
+        let mut wrong = mask();
+        wrong[[0, 0, 0]] = 1.0;
+        assert!(PreparedChannels::new(channels(), &wrong, false).is_err());
+        let mut invalid_channels = channels();
+        invalid_channels[1].delay = Time::from_unit::<Second>(f64::NAN);
+        assert!(PreparedChannels::new(invalid_channels, &mask(), false).is_err());
+    }
+
+    #[test]
+    fn silent_channels_do_not_change_unexcited_boundary_cells() {
+        let pulse = Pulse { calls: AtomicUsize::new(0), signal: NullSignal::new() };
+        // The delayed channel samples before pulse start; denominator stays static.
+        let mut plan = PreparedChannels::new(channels(), &mask(), true).unwrap();
+        plan.sample(&pulse, Time::from_unit::<Second>(1.0)).unwrap();
+        let mut hard = Array3::from_elem([5, 4, 4], 5.0);
+        plan.assign_boundary(&mut hard);
+        assert_eq!(hard[[2, 0, 1]], 1.0 / 3.0);
+        assert_eq!(hard[[3, 0, 1]], 5.0);
+    }
+
+    #[test]
+    #[ignore = "host injection microbenchmark; run in release mode with --ignored --nocapture"]
+    fn sparse_temporal_injection_benchmark() {
+        use std::{hint::black_box, time::Instant};
+        let shape = [128, 128, 128];
+        let mut mask = Array3::zeros(shape);
+        let cells: Vec<_> = (0..96).flat_map(|x| (0..96).map(move |z| [x, 64, z])).collect();
+        for &cell in &cells {
+            mask[cell] = 1.0;
+        }
+        let mut plan = PreparedChannels::new(vec![TemporalChannel {
+            delay: Time::from_unit::<Second>(0.25),
+            weight: 1.0,
+            cells,
+        }], &mask, false).unwrap();
+        let pulse = Pulse { calls: AtomicUsize::new(0), signal: NullSignal::new() };
+        let mut sparse = Array3::zeros(shape);
+        let mut dense = sparse.clone();
+        let start = Instant::now();
+        for _ in 0..500 {
+            plan.sample(&pulse, Time::from_unit::<Second>(2.0)).unwrap();
+            plan.add_into(black_box(&mut sparse), 1.0);
+        }
+        let sparse_time = start.elapsed();
+        let start = Instant::now();
+        for _ in 0..500 {
+            for (dst, &weight) in black_box(&mut dense).iter_mut().zip(mask.iter()) {
+                *dst += weight;
+            }
+        }
+        let dense_time = start.elapsed();
+        assert_eq!(sparse, dense);
+        println!("sparse {sparse_time:?}; dense {dense_time:?}; 500 steps");
+    }
+}

@@ -176,3 +176,39 @@ impl Source for TransducerArray2D {
             .as_ref()
     }
 }
+
+#[cfg(test)]
+mod temporal_tests {
+    use super::*;
+    use super::super::types::{ArrayCurvature, TransducerArray2DConfig};
+    use aequitas::systems::si::{
+        quantities::{Frequency, Length, Velocity},
+        units::{Hertz, MeterPerSecond},
+    };
+
+    #[test]
+    fn rectangular_aperture_is_not_the_spherical_sampler() {
+        let d = 2.0_f64.powi(-10);
+        let m = Length::from_unit::<Meter>;
+        let grid = Grid::new(16, 16, 16, d, d, d).unwrap();
+        let array = TransducerArray2D::new(
+            TransducerArray2DConfig {
+                number_elements: 1,
+                element_width: m(2.0 * d),
+                element_length: m(6.0 * d),
+                element_spacing: m(d),
+                curvature: ArrayCurvature::Flat,
+                center_position: [m(6.0 * d); 3],
+            },
+            Velocity::from_unit::<MeterPerSecond>(1500.0),
+            Frequency::from_unit::<Hertz>(1e6),
+        ).unwrap();
+        let mask = array.create_mask(&grid);
+        assert_eq!(mask.iter().filter(|&&x| x != 0.0).count(), 21);
+        assert_eq!(mask[[8, 6, 6]], 0.0);
+        assert_eq!(mask[[6, 7, 6]], 0.0);
+        assert_eq!(mask[[7, 6, 9]], 1.0);
+        assert_eq!(mask[[6, 6, 6]], 1.0);
+        assert!(array.temporal_channels(&grid).unwrap().is_none());
+    }
+}

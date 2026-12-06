@@ -290,7 +290,22 @@ impl GenericFdtdSolver<Array3<f64>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{apply_additive_pressure_mask, apply_boundary_pressure_mask};
+    use super::{apply_additive_pressure_mask, apply_boundary_pressure_mask, GenericFdtdSolver};
+    use kwavers_grid::Grid;
+    use kwavers_source::SourceInjectionMode;
+
+    #[test]
+    fn mixed_boundary_and_interior_is_one_additive_source() {
+        let grid = Grid::new(8, 8, 8, 1.0, 1.0, 1.0).unwrap();
+        let mut mask = grid.array_zeros();
+        mask[[0, 3, 3]] = 2.0;
+        assert_eq!(GenericFdtdSolver::<leto::Array3<f64>>::determine_injection_mode(&mask, &grid), SourceInjectionMode::Boundary);
+        mask[[4, 3, 3]] = 1.0;
+        assert!(matches!(GenericFdtdSolver::<leto::Array3<f64>>::determine_injection_mode(&mask, &grid), SourceInjectionMode::Additive { .. }));
+        let mut p = grid.array_fill(5.0);
+        apply_additive_pressure_mask(&mut p, &mask, 1.0);
+        assert_eq!(p[[0, 3, 3]], 7.0);
+    }
 
     /// One volume below the lane walker's parallel floor and one above it.
     const KERNEL_SHAPES: [[usize; 3]; 2] = [[5, 3, 7], [37, 29, 31]];
