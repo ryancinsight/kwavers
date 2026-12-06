@@ -6,9 +6,9 @@
 //! The source's spatial support is the piston disc: points within the
 //! radius of the center, confined axially to the one-grid-cell-thick slab
 //! `|(p − c) · n̂| ≤ Δ/2` in the plane through the center perpendicular to
-//! the normal (Δ = grid spacing along the normal's dominant axis). This is
-//! the same bounded-plane support the `TransducerArray2D` source uses; the
-//! mask does not extend along the axis beyond that single slab.
+//! the normal. Δ is the cell's projected width along that normal:
+//! `|nx| dx + |ny| dy + |nz| dz`. This reduces to one grid cell for
+//! axis-aligned pistons and is invariant under normal reversal.
 
 use kwavers_grid::Grid;
 use kwavers_signal::Signal;
@@ -58,10 +58,8 @@ pub enum PistonApodization {
     /// Custom apodization function
     ///
     /// The function receives `(x, y, z, cx, cy, cz)` (evaluation point and
-    /// piston center, in meters) and its return value is used unmodified:
-    /// unlike the built-in apodizations it is *not* windowed by the piston
-    /// disc or by the one-cell axial slab. The function alone defines the
-    /// source's spatial support, including its extent along the piston axis.
+    /// piston center, in meters). Its return value is used only inside
+    /// the piston disc and axial slab, like the built-in apodizations.
     Custom {
         function: fn(f64, f64, f64, f64, f64, f64) -> f64,
     },
@@ -73,16 +71,40 @@ pub struct PistonSource {
     config: PistonConfig,
     signal: Arc<dyn Signal>,
     radius: f64,
+    unit_normal: (f64, f64, f64),
 }
 
 impl PistonSource {
-    /// Create a new piston source
+    /// Create a new piston source.
+    ///
+    /// # Panics
+    /// Panics if the normal is zero or nonfinite, the diameter is nonpositive
+    /// or nonfinite, or the center is nonfinite.
     pub fn new(config: PistonConfig, signal: Arc<dyn Signal>) -> Self {
+        assert!(
+            config.diameter.is_finite() && config.diameter > 0.0,
+            "invalid piston diameter"
+        );
+        let (cx, cy, cz) = config.center;
+        assert!(
+            cx.is_finite() && cy.is_finite() && cz.is_finite(),
+            "invalid piston center"
+        );
+        let (nx, ny, nz) = config.normal;
+        let scale = nx.abs().max(ny.abs()).max(nz.abs());
+        assert!(
+            nx.is_finite() && ny.is_finite() && nz.is_finite() && scale > 0.0,
+            "invalid piston normal"
+        );
+        let (nx, ny, nz) = (nx / scale, ny / scale, nz / scale);
+        let norm = nx.hypot(ny).hypot(nz);
+        let unit_normal = (nx / norm, ny / norm, nz / norm);
         let radius = config.diameter / 2.0;
         Self {
             config,
             signal,
             radius,
+            unit_normal,
         }
     }
 
@@ -116,61 +138,32 @@ impl PistonSource {
         let dy = y - self.config.center.1;
         let dz = z - self.config.center.2;
 
-        // Project onto the piston plane (perpendicular to normal), and take
-        // the grid spacing along the normal's dominant axis as the axial
-        // slab thickness Δ.
-        let (radial_distance, axial_thickness) = match self.config.normal {
-            (nx, _ny, _nz) if nx.abs() > 0.5 => {
-                // Piston is mainly in y-z plane
-                (dy.hypot(dz), grid.dx)
-            }
-            (_nx, ny, _nz) if ny.abs() > 0.5 => {
-                // Piston is mainly in x-z plane
-                (dx.hypot(dz), grid.dy)
-            }
-            _ => {
-                // Piston is mainly in x-y plane (default)
-                (dx.hypot(dy), grid.dz)
-            }
-        };
+        let (nx, ny, nz) = self.unit_normal;
+        let axial_offset = nx.mul_add(dx, ny.mul_add(dy, nz * dz));
+        let axial_thickness = nx
+            .abs()
+            .mul_add(grid.dx, ny.abs().mul_add(grid.dy, nz.abs() * grid.dz));
+        if axial_offset.abs() > axial_thickness / 2.0 {
+            return 0.0;
+        }
 
-        // Axial offset from the piston plane, (p − c) · n̂. The built-in
-        // apodizations are confined to |(p − c) · n̂| ≤ Δ/2; without this
-        // confinement the mask is an infinite cylinder along the axis.
-        let (nx, ny, nz) = self.config.normal;
-        let normal_len = (nx * nx + ny * ny + nz * nz).sqrt();
-        let axial_offset = if normal_len > 0.0 {
-            (dx * nx + dy * ny + dz * nz) / normal_len
-        } else {
-            dz
-        };
-        let in_axial_slab = axial_offset.abs() <= axial_thickness / 2.0;
+        // Subtract the actual normal projection, not a coordinate-axis
+        // surrogate. The projected vector also avoids cancellation in
+        // |d|² - (n·d)² near the normal axis.
+        let radial_distance = (-nx)
+            .mul_add(axial_offset, dx)
+            .hypot((-ny).mul_add(axial_offset, dy))
+            .hypot((-nz).mul_add(axial_offset, dz));
+        if radial_distance > self.radius {
+            return 0.0;
+        }
 
         match self.config.apodization {
-            PistonApodization::Uniform => {
-                if in_axial_slab && radial_distance <= self.radius {
-                    1.0
-                } else {
-                    0.0
-                }
-            }
+            PistonApodization::Uniform => 1.0,
             PistonApodization::Gaussian { sigma } => {
-                if in_axial_slab && radial_distance <= self.radius {
-                    (-radial_distance.powi(2) / (2.0 * sigma.powi(2))).exp()
-                } else {
-                    0.0
-                }
+                (-radial_distance.powi(2) / (2.0 * sigma.powi(2))).exp()
             }
-            PistonApodization::Cosine => {
-                if in_axial_slab && radial_distance < self.radius {
-                    0.5 * (1.0 + (PI * (radial_distance / self.radius)).cos())
-                } else {
-                    0.0
-                }
-            }
-            // Custom functions define their own spatial support, including
-            // the axial extent (see the variant documentation); the built-in
-            // disc/slab windowing is not applied on top of them.
+            PistonApodization::Cosine => 0.5 * (1.0 + (PI * (radial_distance / self.radius)).cos()),
             PistonApodization::Custom { function } => function(
                 x,
                 y,
@@ -279,6 +272,10 @@ impl PistonBuilder {
         self
     }
 
+    /// Build the piston source.
+    ///
+    /// # Panics
+    /// Panics if its geometry is invalid (see [`PistonSource::new`]).
     pub fn build(self, signal: Arc<dyn Signal>) -> PistonSource {
         PistonSource::new(self.config, signal)
     }
@@ -403,5 +400,62 @@ mod tests {
         source.for_each_position(&mut |position| visited.push(position));
         assert_eq!(visited, source.positions());
         assert_eq!(visited, vec![(0.0, 0.0, 0.0)]);
+    }
+
+    #[test]
+    fn oblique_piston_uses_true_disc_radius_and_projected_cell_width() {
+        let grid = Grid::new(11, 9, 11, 0.8e-3, 1.0e-3, 0.8e-3).unwrap();
+        let center = (4.0e-3, 4.0e-3, 4.0e-3);
+        for normal in [(1.0, 0.0, 1.0), (-1.0, 0.0, -1.0), (2.0, 0.0, 2.0)] {
+            let piston = PistonBuilder::new()
+                .center(center)
+                .diameter(4.0e-3)
+                .normal(normal)
+                .build(Arc::new(NullSignal));
+            let mask = piston.create_mask(&grid);
+            assert_eq!(mask[[5, 4, 5]], 1.0);
+            // Both points are on the oblique plane. Their physical radii
+            // are sqrt(2)*0.8 mm and sqrt(2)*1.6 mm, respectively.
+            assert_eq!(mask[[6, 4, 4]], 1.0);
+            assert_eq!(mask[[7, 4, 3]], 0.0);
+            // Two steps in the normal direction lie outside the slab.
+            assert_eq!(mask[[7, 4, 7]], 0.0);
+        }
+
+        let grid = Grid::new(9, 9, 9, 1e-3, 1e-3, 2e-3).unwrap();
+        let piston = PistonBuilder::new()
+            .center((4e-3, 4e-3, 8e-3))
+            .diameter(4e-3)
+            .normal((1.0, 0.0, 1.0))
+            .build(Arc::new(NullSignal));
+        let mask = piston.create_mask(&grid);
+        // x displacement of 1 mm lies within the projected half-width
+        // (1+2)/(2 sqrt(2)) mm, unlike the old x-only slab.
+        assert_eq!(mask[[5, 4, 4]], 1.0);
+        assert_eq!(mask[[6, 4, 4]], 0.0);
+    }
+
+    #[test]
+    fn custom_apodization_cannot_extend_piston_support() {
+        let grid = Grid::new(9, 9, 9, 1e-3, 1e-3, 1e-3).unwrap();
+        let piston = PistonBuilder::new()
+            .center((4e-3, 4e-3, 4e-3))
+            .diameter(4e-3)
+            .apodization(PistonApodization::Custom {
+                function: |_, _, _, _, _, _| 0.75,
+            })
+            .build(Arc::new(NullSignal));
+        let mask = piston.create_mask(&grid);
+        assert_eq!(mask[[4, 4, 4]], 0.75);
+        assert_eq!(mask[[7, 4, 4]], 0.0);
+        assert_eq!(mask[[4, 4, 7]], 0.0);
+    }
+
+    #[test]
+    #[should_panic(expected = "invalid piston normal")]
+    fn zero_normal_is_not_silently_replaced() {
+        PistonBuilder::new()
+            .normal((0.0, 0.0, 0.0))
+            .build(Arc::new(NullSignal));
     }
 }
