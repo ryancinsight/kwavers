@@ -26,8 +26,11 @@ impl SensorRecorder {
         for buffer in [
             &mut self.pressure,
             &mut self.ux_data,
+            &mut self.ux_non_staggered_data,
             &mut self.uy_data,
+            &mut self.uy_non_staggered_data,
             &mut self.uz_data,
+            &mut self.uz_non_staggered_data,
             &mut self.ix_data,
             &mut self.iy_data,
             &mut self.iz_data,

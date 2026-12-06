@@ -30,6 +30,20 @@ impl SensorRecorder {
         self.next_step
     }
 
+    /// Whether at least one spatially collocated velocity trace is requested.
+    #[must_use]
+    pub fn needs_spatial_collocation(&self) -> bool {
+        use crate::recorder::fields::SensorRecordField as F;
+        !self.sensor_indices.is_empty()
+            && [
+                F::VelocityNonStaggeredX,
+                F::VelocityNonStaggeredY,
+                F::VelocityNonStaggeredZ,
+            ]
+            .iter()
+            .any(|&field| self.record_spec.contains(field))
+    }
+
     // ── Pressure extraction ──────────────────────────────────────────────────
 
     /// Clone the full recorded pressure buffer `(n_sensors, expected_steps)`.

@@ -396,6 +396,18 @@ pub(crate) fn extract_result(
         .sensor_recorder
         .recorded_uz_view()
         .map(|d| trim_initial_recorder_view(d, time_steps, record_start_index));
+    let ux_non_staggered_data = solver
+        .sensor_recorder
+        .recorded_ux_non_staggered_view()
+        .map(|d| trim_initial_recorder_view(d, time_steps, record_start_index));
+    let uy_non_staggered_data = solver
+        .sensor_recorder
+        .recorded_uy_non_staggered_view()
+        .map(|d| trim_initial_recorder_view(d, time_steps, record_start_index));
+    let uz_non_staggered_data = solver
+        .sensor_recorder
+        .recorded_uz_non_staggered_view()
+        .map(|d| trim_initial_recorder_view(d, time_steps, record_start_index));
     let ix_data = solver
         .sensor_recorder
         .recorded_ix_view()
@@ -420,6 +432,9 @@ pub(crate) fn extract_result(
         ux_data,
         uy_data,
         uz_data,
+        ux_non_staggered_data,
+        uy_non_staggered_data,
+        uz_non_staggered_data,
         ix_data,
         iy_data,
         iz_data,

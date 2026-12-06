@@ -51,10 +51,16 @@ pub struct SensorRecorder {
     pub(super) record_spec: SensorRecordSpec,
     /// Staggered ux time series at sensor positions: `(n_sensors, expected_steps)`.
     pub(super) ux_data: Option<Array2<f64>>,
+    /// Spatially collocated ux; distinct from the raw staggered trace.
+    pub(super) ux_non_staggered_data: Option<Array2<f64>>,
     /// Staggered uy time series at sensor positions.
     pub(super) uy_data: Option<Array2<f64>>,
+    /// Spatially collocated uy; distinct from the raw staggered trace.
+    pub(super) uy_non_staggered_data: Option<Array2<f64>>,
     /// Staggered uz time series at sensor positions.
     pub(super) uz_data: Option<Array2<f64>>,
+    /// Spatially collocated uz; distinct from the raw staggered trace.
+    pub(super) uz_non_staggered_data: Option<Array2<f64>>,
     /// Acoustic x-intensity time series at sensor positions.
     pub(super) ix_data: Option<Array2<f64>>,
     /// Acoustic y-intensity time series at sensor positions.

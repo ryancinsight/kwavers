@@ -31,7 +31,6 @@
 //! `record_step` call, and `u(s, n)` is the staggered velocity component.
 
 use super::super::SensorRecorder;
-use crate::recorder::fields::SensorRecordField;
 use crate::recorder::velocity_statistics::VelocityArray3Access;
 use kwavers_core::error::KwaversResult;
 use leto::{Array1, Array2};
@@ -48,7 +47,8 @@ impl VelocitySamples3 for leto::Array3<f64> {
 }
 
 impl SensorRecorder {
-    /// Record one time step of velocity data.
+    /// Record one time step of velocity data with the legacy local arithmetic
+    /// collocation kernel for non-spectral callers.
     ///
     /// Samples staggered velocity at sensor positions for time-series recording
     /// and updates per-component statistics accumulators. Must be called
@@ -61,6 +61,28 @@ impl SensorRecorder {
     pub fn record_velocity_step<U>(&mut self, ux: &U, uy: &U, uz: &U) -> KwaversResult<()>
     where
         U: VelocitySamples3 + VelocityArray3Access,
+    {
+        self.record_velocity_step_with_collocation(ux, uy, uz, |axis, field, indices, buf, col| {
+            for (row, &(i, j, k)) in indices.iter().enumerate() {
+                buf[[row, col]] = sample_collocated_velocity(field, axis, i, j, k);
+            }
+        })
+    }
+
+    /// Record raw and independently collocated velocity using a solver-owned
+    /// spatial sampling kernel. The kernel runs only for requested components.
+    /// # Errors
+    /// Propagates recorder errors.
+    pub fn record_velocity_step_with_collocation<U, F>(
+        &mut self,
+        ux: &U,
+        uy: &U,
+        uz: &U,
+        mut collocate: F,
+    ) -> KwaversResult<()>
+    where
+        U: VelocitySamples3 + VelocityArray3Access,
+        F: FnMut(usize, &U, &[(usize, usize, usize)], &mut Array2<f64>, usize),
     {
         let Some(col) = self.pending_velocity_step.take() else {
             return Ok(());
@@ -97,36 +119,17 @@ impl SensorRecorder {
             }
         }
 
-        // Non-staggered velocity overrides the staggered sample in the same
-        // buffer using the half-cell backward interpolation kernel.
-        if self
-            .record_spec
-            .contains(SensorRecordField::VelocityNonStaggeredX)
+        // The selected collocation kernel writes only the distinct output.
+        for (axis, (field, data)) in [
+            (ux, &mut self.ux_non_staggered_data),
+            (uy, &mut self.uy_non_staggered_data),
+            (uz, &mut self.uz_non_staggered_data),
+        ]
+        .into_iter()
+        .enumerate()
         {
-            if let Some(ref mut buf) = self.ux_data {
-                for (row, &(i, j, k)) in self.sensor_indices.iter().enumerate() {
-                    buf[[row, col]] = sample_collocated_velocity(ux, 0, i, j, k);
-                }
-            }
-        }
-        if self
-            .record_spec
-            .contains(SensorRecordField::VelocityNonStaggeredY)
-        {
-            if let Some(ref mut buf) = self.uy_data {
-                for (row, &(i, j, k)) in self.sensor_indices.iter().enumerate() {
-                    buf[[row, col]] = sample_collocated_velocity(uy, 1, i, j, k);
-                }
-            }
-        }
-        if self
-            .record_spec
-            .contains(SensorRecordField::VelocityNonStaggeredZ)
-        {
-            if let Some(ref mut buf) = self.uz_data {
-                for (row, &(i, j, k)) in self.sensor_indices.iter().enumerate() {
-                    buf[[row, col]] = sample_collocated_velocity(uz, 2, i, j, k);
-                }
+            if let Some(buf) = data {
+                collocate(axis, field, &self.sensor_indices, buf, col);
             }
         }
 

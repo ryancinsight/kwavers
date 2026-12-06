@@ -32,9 +32,12 @@ fn non_staggered_velocity_sampling_matches_half_cell_shift() {
     let uz = Array3::from_shape_fn([4, 3, 2], |[_, _, k]| 20.0 + k as f64);
     recorder.record_velocity_step(&ux, &uy, &uz).unwrap();
 
-    let ux_data = recorder.extract_ux_data().unwrap();
-    let uy_data = recorder.extract_uy_data().unwrap();
-    let uz_data = recorder.extract_uz_data().unwrap();
+    let ux_data = recorder.extract_ux_non_staggered_data().unwrap();
+    assert!(recorder.extract_ux_data().is_none());
+    let uy_data = recorder.extract_uy_non_staggered_data().unwrap();
+    assert!(recorder.extract_uy_data().is_none());
+    let uz_data = recorder.extract_uz_non_staggered_data().unwrap();
+    assert!(recorder.extract_uz_data().is_none());
 
     // Sensor 0: (i=0, j=0, k=0)
     assert_eq!(ux_data[[0, 0]], 0.0);
@@ -292,4 +295,24 @@ fn velocity_recording_cannot_overwrite_a_committed_column() {
     assert_eq!(recorder.extract_ix_data().unwrap()[[0, 0]], 6.0);
     assert_eq!(recorder.extract_i_avg_x().unwrap()[0], 6.0);
     assert_eq!(recorder.recorded_sample_count(), 1);
+}
+
+#[test]
+fn simultaneous_staggered_and_collocated_velocity_are_independent() {
+    let mut mask = Array3::from_elem([3, 1, 1], false);
+    mask[[1, 0, 0]] = true;
+    let spec = SensorRecordSpec::from_fields(&[
+        SensorRecordField::VelocityX,
+        SensorRecordField::VelocityNonStaggeredX,
+    ]);
+    let mut recorder = SensorRecorder::with_spec(Some(&mask), (3, 1, 1), 1, spec).unwrap();
+    let p = Array3::zeros([3, 1, 1]);
+    let ux = Array3::from_vec([3, 1, 1], vec![2.0, 8.0, 12.0]).unwrap();
+    recorder.record_step(&p).unwrap();
+    recorder.record_velocity_step(&ux, &p, &p).unwrap();
+    assert_eq!(recorder.extract_ux_data().unwrap()[[0, 0]], 8.0);
+    assert_eq!(recorder.extract_ux_non_staggered_data().unwrap()[[0, 0]], 5.0);
+    recorder.reset();
+    assert_eq!(recorder.extract_ux_data().unwrap()[[0, 0]], 0.0);
+    assert_eq!(recorder.extract_ux_non_staggered_data().unwrap()[[0, 0]], 0.0);
 }

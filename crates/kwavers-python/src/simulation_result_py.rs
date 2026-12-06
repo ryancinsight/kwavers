@@ -89,6 +89,15 @@ pub struct SimulationResult {
     /// Staggered uz time series: `(n_sensors, time_steps)` [m/s] (None if not requested)
     #[pyo3(get)]
     pub uz: Option<Py<PyArray2<f64>>>,
+    /// Spatially collocated ux time series [m/s] (None if not requested).
+    #[pyo3(get)]
+    pub ux_non_staggered: Option<Py<PyArray2<f64>>>,
+    /// Spatially collocated uy time series [m/s] (None if not requested).
+    #[pyo3(get)]
+    pub uy_non_staggered: Option<Py<PyArray2<f64>>>,
+    /// Spatially collocated uz time series [m/s] (None if not requested).
+    #[pyo3(get)]
+    pub uz_non_staggered: Option<Py<PyArray2<f64>>>,
     /// Acoustic x-intensity time series: `p * ux` [W/m^2] (None if not requested)
     #[pyo3(get)]
     pub ix: Option<Py<PyArray2<f64>>>,
@@ -251,6 +260,21 @@ pub(crate) fn build_simulation_result(
         .as_ref()
         .map(|d| leto2_to_pyarray2(py, d.clone()))
         .transpose()?;
+    let ux_non_staggered = result
+        .ux_non_staggered_data
+        .as_ref()
+        .map(|d| leto2_to_pyarray2(py, d.clone()))
+        .transpose()?;
+    let uy_non_staggered = result
+        .uy_non_staggered_data
+        .as_ref()
+        .map(|d| leto2_to_pyarray2(py, d.clone()))
+        .transpose()?;
+    let uz_non_staggered = result
+        .uz_non_staggered_data
+        .as_ref()
+        .map(|d| leto2_to_pyarray2(py, d.clone()))
+        .transpose()?;
     let ix = result
         .ix_data
         .as_ref()
@@ -333,6 +357,9 @@ pub(crate) fn build_simulation_result(
         ux,
         uy,
         uz,
+        ux_non_staggered,
+        uy_non_staggered,
+        uz_non_staggered,
         ix,
         iy,
         iz,
