@@ -152,8 +152,7 @@ impl SirtReconstructor {
                         && observed_norm / observed_data_norm <= self.config.tolerance);
                 let stagnated = previous_observed_norm.is_some_and(|previous| {
                     previous > 0.0
-                        && (observed_norm / previous - 1.0).abs()
-                            < self.config.min_relative_change
+                        && (observed_norm / previous - 1.0).abs() < self.config.min_relative_change
                 });
                 if converged || stagnated {
                     return Ok(SirtResult {
