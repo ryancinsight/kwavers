@@ -238,8 +238,8 @@ impl PSTDSolver {
         );
         self.populate_alpha_np_m_at_frequency(input.omega_c);
 
-        if self.time_step_index == 0 && self.source_handler.has_initial_pressure() {
-            self.sensor_recorder.record_step(&self.fields.p)?;
+        if input.acoustic_steps > 0 {
+            self.record_initial_ivp()?;
         }
 
         // Clone Arc so we can hold &Grid independently of &mut self during the loop.
