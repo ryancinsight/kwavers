@@ -24,6 +24,12 @@ impl SensorRecorder {
         self.record_spec.needs_any_velocity()
     }
 
+    /// Number of pressure recording updates committed so far.
+    #[must_use]
+    pub fn recorded_sample_count(&self) -> usize {
+        self.next_step
+    }
+
     // ── Pressure extraction ──────────────────────────────────────────────────
 
     /// Clone the full recorded pressure buffer `(n_sensors, expected_steps)`.

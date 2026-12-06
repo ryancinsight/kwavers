@@ -31,9 +31,7 @@ impl PSTDSolver {
         use crate::forward::pstd::checkpoint::PSTDCheckpoint;
 
         // Mirror run_orchestrated convention: only record initial state for IVP (p0) sources.
-        if self.time_step_index == 0 && self.source_handler.has_initial_pressure() {
-            self.sensor_recorder.record_step(&self.fields.p)?;
-        }
+        self.record_initial_ivp()?;
         for _ in 0..checkpoint_steps {
             self.step_forward()?;
         }
