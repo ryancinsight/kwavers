@@ -4,9 +4,10 @@ use super::array::TransducerArray2D;
 use super::types::Array2dElement;
 use aequitas::systems::si::units::{Meter, Second};
 use eunomia::convert::IntegerTarget;
+use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_grid::Grid;
 use kwavers_signal::Signal;
-use kwavers_source::Source;
+use kwavers_source::{Source, TemporalChannel};
 use leto::Array3;
 
 // Sample a finite tangent rectangle once per dominant projected lattice column.
@@ -186,6 +187,28 @@ impl Source for TransducerArray2D {
         self.for_each_rasterized_cell(grid, &mut |element, cell| {
             mask[cell] += self.elements[element].transmit_weight;
         });
+    }
+
+    fn temporal_channels(&self, grid: &Grid) -> KwaversResult<Option<Vec<TemporalChannel>>> {
+        let mut channels: Vec<_> = self.elements.iter().map(|element| TemporalChannel {
+            delay: element.time_delay,
+            weight: element.transmit_weight,
+            cells: Vec::new(),
+        }).collect();
+        self.for_each_rasterized_cell(grid, &mut |element, cell| {
+            channels[element].cells.push(cell);
+        });
+        channels.retain(|channel| !channel.cells.is_empty() && channel.weight != 0.0);
+        for channel in &channels {
+            if !channel.delay.in_unit::<Second>().is_finite() || !channel.weight.is_finite() {
+                return Err(KwaversError::InvalidInput("invalid transmit channel".to_owned()));
+            }
+        }
+        if channels.iter().all(|channel| channel.delay.in_unit::<Second>() == 0.0) {
+            Ok(None)
+        } else {
+            Ok(Some(channels))
+        }
     }
 
     fn amplitude(&self, t: f64) -> f64 {
