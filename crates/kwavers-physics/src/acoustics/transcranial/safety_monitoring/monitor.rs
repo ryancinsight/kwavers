@@ -43,6 +43,7 @@ impl TranscranialSafetyMonitor {
         let mechanical_index = MechanicalIndex {
             current_mi: 0.0,
             peak_pressure: 0.0,
+            rarefaction_observed: false,
             limit: MI_LIMIT_SOFT_TISSUE,
             safety_margin: 1.0,
         };
