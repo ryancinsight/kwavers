@@ -42,10 +42,11 @@ impl Solver for GenericFdtdSolver<NdArray3<f64>> {
             .iter()
             .map(|point| (point.i, point.j, point.k))
             .collect();
-        self.sensor_recorder.append_pressure_sensors_before_recording(
-            &indices,
-            (self.grid.nx, self.grid.ny, self.grid.nz),
-        )
+        self.sensor_recorder
+            .append_pressure_sensors_before_recording(
+                &indices,
+                (self.grid.nx, self.grid.ny, self.grid.nz),
+            )
     }
 
     fn run(&mut self, num_steps: usize) -> KwaversResult<()> {

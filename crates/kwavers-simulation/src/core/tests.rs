@@ -1,11 +1,11 @@
 use super::*;
 use kwavers_core::constants::fundamental::{DENSITY_WATER_NOMINAL, SOUND_SPEED_WATER_SIM};
 use kwavers_core::constants::numerical::MHZ_TO_HZ;
+use kwavers_core::error::KwaversError;
 use kwavers_grid::Grid;
 use kwavers_medium::HomogeneousMedium;
 use kwavers_receiver::{GridPoint, GridSensorSet};
 use kwavers_signal::{Signal, SineWave};
-use kwavers_core::error::KwaversError;
 use kwavers_solver::config::{SolverConfiguration, SolverType};
 use kwavers_solver::feature::SolverFeature;
 use kwavers_source::{PointSource, Source};
@@ -154,7 +154,9 @@ fn test_run_forwards_configured_source_to_solver() {
     // fix the configured source never reached the solver, so the field —
     // and therefore every sensor sample — was identically zero.
     let solver = simulation.solver().expect("run must initialize the solver");
-    let recorded = solver.recorded_sensor_pressure().expect("registered sensors");
+    let recorded = solver
+        .recorded_sensor_pressure()
+        .expect("registered sensors");
     assert_eq!(recorded.shape(), [2, 10]);
     assert!(recorded.iter().any(|value| value.abs() > 0.0));
     let samples = sensor.sample_pressure(solver.pressure_field());
@@ -193,11 +195,12 @@ fn test_run_rejects_dt_that_differs_from_initialized_step() {
     // that actually advanced 100 × 1e-7 = 1 µs. It must now fail loudly.
     let before = simulation.solver().unwrap().statistics().current_step;
     let error = simulation.run(100, 2e-7).unwrap_err();
-    assert!(
-        matches!(error, KwaversError::InvalidInput(ref message)
-            if message.contains("does not match the initialized solver time step"))
+    assert!(matches!(error, KwaversError::InvalidInput(ref message)
+            if message.contains("does not match the initialized solver time step")));
+    assert_eq!(
+        simulation.solver().unwrap().statistics().current_step,
+        before
     );
-    assert_eq!(simulation.solver().unwrap().statistics().current_step, before);
 
     // A matching dt reports exactly the simulated time.
     let result = simulation.run(100, 1e-7).unwrap();
@@ -245,16 +248,16 @@ fn cpu_backends_register_ordered_sensors_before_first_step_or_reject_late_regist
         assert_eq!(simulation.statistics().num_sensors, 2);
         simulation.run(10, 1e-7).unwrap();
         let solver = simulation.solver().unwrap();
-        let samples = solver.recorded_sensor_pressure().expect("registered sensors");
+        let samples = solver
+            .recorded_sensor_pressure()
+            .expect("registered sensors");
         assert_eq!(samples.shape()[0], 2);
         assert!(samples.iter().any(|value| value.abs() > 0.0));
         let error = simulation
             .add_sensor(GridSensorSet::from_points(vec![GridPoint::new(3, 3, 3)]))
             .unwrap_err();
-        assert!(
-            matches!(error, KwaversError::InvalidInput(ref message)
-                if message == "Cannot add pressure sensors after recording starts")
-        );
+        assert!(matches!(error, KwaversError::InvalidInput(ref message)
+                if message == "Cannot add pressure sensors after recording starts"));
         assert_eq!(simulation.statistics().num_sensors, 2);
     }
 }
