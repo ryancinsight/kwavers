@@ -229,6 +229,18 @@ jobs:
             source/crates/kwavers-python/tests/test_angular_spectrum_parity.py \
             source/crates/kwavers-python/tests/test_thermal_acoustic_coupling.py
 
+      - name: Verify original IVP velocity example against pinned k-Wave Python
+        shell: bash
+        env:
+          KWAVERS_PYTHON_PACKAGE: installed
+        run: |
+          set -euo pipefail
+          source wheel-smoke/bin/activate
+          python -m pip install --disable-pip-version-check "k-wave-python==0.6.2"
+          python -m pytest --import-mode=importlib --disable-warnings --maxfail=1 -q -s \
+            source/crates/kwavers-python/tests/test_ivp_velocity_fourier.py \
+            source/crates/kwavers-python/tests/test_ivp_velocity_kwave_reference.py
+
       - name: Run runtime export-inventory oracle against the installed wheel
         # The generated _generated_surface.json ships in the wheel; this proves
         # every declared public name resolves at runtime with no extras.
