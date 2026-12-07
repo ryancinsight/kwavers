@@ -1,5 +1,5 @@
 use super::make_solver;
-use crate::forward::fdtd::config::FdtdConfig;
+use crate::forward::fdtd::config::{FdtdConfig, TemporalScheme};
 use crate::forward::fdtd::solver::FdtdSolver;
 use kwavers_core::constants::fundamental::DENSITY_WATER_NOMINAL;
 use kwavers_core::constants::fundamental::SOUND_SPEED_WATER_SIM;
@@ -315,4 +315,115 @@ fn leapfrog_field_remains_bounded_in_lossless_medium() {
         "FDTD leapfrog energy ratio E_final/E_0 = {ratio:.3e} is out of bounds [0.01, 100]; \
          CFL violation or physical error (Taflove & Hagness 2005 §3.4)"
     );
+}
+
+/// Helper for the construction-gate tests (#1358): build a solver on an
+/// 8³ water grid with the given `dt` and config overrides.
+fn try_build_solver(
+    dt: f64,
+    overrides: impl FnOnce(&mut FdtdConfig),
+) -> Result<FdtdSolver, kwavers_core::error::KwaversError> {
+    let n = 8;
+    let dx = 1.0e-3_f64;
+    let grid = Grid::new(n, n, n, dx, dx, dx).unwrap();
+    let medium = HomogeneousMedium::new(
+        DENSITY_WATER_NOMINAL,
+        SOUND_SPEED_WATER_SIM,
+        0.0,
+        0.0,
+        &grid,
+    );
+    let mut config = FdtdConfig {
+        spatial_order: 2,
+        dt,
+        nt: 10,
+        ..Default::default()
+    };
+    overrides(&mut config);
+    FdtdSolver::new(config, &grid, &medium, GridSource::new_empty())
+}
+
+/// **Regression (#1358): construction rejects a supercritical `dt`.**
+///
+/// Before the fix, `FdtdSolver::new` / `new_with_recording` accepted any
+/// `dt`; a step past the von Neumann limit ran and blew up in the field
+/// instead of failing at construction. The 2nd-order staggered limit on
+/// this grid is `(1/√3)·dx/c₀`; 1 % past it must be refused, with the
+/// error naming `dt`.
+#[test]
+fn construction_rejects_dt_above_cfl_limit() {
+    let dx = 1.0e-3_f64;
+    let c0 = SOUND_SPEED_WATER_SIM;
+    let dt_max = dx / (3.0_f64.sqrt() * c0);
+
+    let err = try_build_solver(1.01 * dt_max, |_| {})
+        .expect_err("dt 1% above the CFL limit must be rejected at construction");
+    assert!(
+        err.to_string().contains("dt"),
+        "rejection must name the dt parameter, got: {err}"
+    );
+
+    // Just below the limit still constructs.
+    try_build_solver(0.99 * dt_max, |_| {}).expect("dt 1% below the CFL limit must be accepted");
+}
+
+/// **Regression (#1358): the Yoshida-4 divisor tightens the gate.**
+///
+/// The Yoshida composition's central sub-step is `|w0|·dt` with
+/// `|w0| = 2^(1/3)/(2 − 2^(1/3)) ≈ 1.7025`, so a step that is stable for
+/// leapfrog (0.9 × the plain limit) is unstable under Yoshida-4 and must
+/// be rejected when — and only when — Yoshida-4 is selected.
+#[test]
+fn construction_applies_yoshida4_cfl_divisor() {
+    let dx = 1.0e-3_f64;
+    let c0 = SOUND_SPEED_WATER_SIM;
+    let dt_max_plain = dx / (3.0_f64.sqrt() * c0);
+    let dt = 0.9 * dt_max_plain; // stable for leapfrog, past limit/1.7025
+
+    try_build_solver(dt, |c| c.temporal_scheme = TemporalScheme::Leapfrog)
+        .expect("leapfrog must accept 0.9 x the plain CFL limit");
+    let err = try_build_solver(dt, |c| c.temporal_scheme = TemporalScheme::Yoshida4)
+        .expect_err("Yoshida-4 must reject a step past limit / 1.7025");
+    assert!(
+        err.to_string().contains("dt"),
+        "rejection must name the dt parameter, got: {err}"
+    );
+
+    // And a step inside the divided bound constructs under Yoshida-4.
+    let dt_yoshida = dt_max_plain / 1.7025 * 0.99;
+    try_build_solver(dt_yoshida, |c| c.temporal_scheme = TemporalScheme::Yoshida4)
+        .expect("Yoshida-4 must accept a step inside limit / 1.7025");
+}
+
+/// **Regression (#1358): the collocated table gates the collocated path.**
+///
+/// Collocated order 4 has limit `1/√15`, far below the staggered order-2
+/// limit; a step between the two must be refused on the collocated path.
+#[test]
+fn construction_rejects_dt_above_collocated_cfl_limit() {
+    let dx = 1.0e-3_f64;
+    let c0 = SOUND_SPEED_WATER_SIM;
+    let dt_max_collocated = dx / (15.0_f64.sqrt() * c0);
+    let dt = 1.01 * dt_max_collocated;
+
+    let err = try_build_solver(dt, |c| {
+        c.spatial_order = 4;
+        c.staggered_grid = false;
+    })
+    .expect_err("dt above the collocated order-4 limit must be rejected");
+    assert!(
+        err.to_string().contains("dt"),
+        "rejection must name the dt parameter, got: {err}"
+    );
+}
+
+/// **Regression (#1358): non-positive and non-finite steps are refused.**
+#[test]
+fn construction_rejects_non_positive_or_non_finite_dt() {
+    for dt in [0.0, -1.0e-7, f64::NAN, f64::INFINITY] {
+        assert!(
+            try_build_solver(dt, |_| {}).is_err(),
+            "dt = {dt} must be rejected at construction"
+        );
+    }
 }

@@ -86,9 +86,12 @@ fn make_solver(
         staggered_grid: true,
         cfl_factor,
         enable_nonlinear: false,
-        // Replaced below by the limit this solver reports for its own stencil;
-        // construction needs some positive step to validate.
-        dt: cfl_factor / (3.0_f64).sqrt() * dx / c0,
+        // Replaced below by the limit this solver reports for its own stencil.
+        // The provisional step must itself pass the construction-time CFL
+        // gate (#1358): `cfl_factor / √3` is the *collocated second-order*
+        // number and exceeds the staggered limit from order 4 up, so use a
+        // step below every staggered limit (order 8's is ≈ 0.449).
+        dt: 0.1 * dx / c0,
         nt: 10,
         ..Default::default()
     };
