@@ -205,6 +205,15 @@ jobs:
           source wheel-smoke/bin/activate
           python -m pytest --import-mode=importlib --disable-warnings -q             source/crates/kwavers-python/tests/test_quantity_boundary.py
 
+      - name: Verify shared subspot mask membership
+        shell: bash
+        env:
+          KWAVERS_PYTHON_PACKAGE: installed
+        run: |
+          set -euo pipefail
+          source wheel-smoke/bin/activate
+          python -m pytest --import-mode=importlib --disable-warnings -q source/crates/kwavers-python/tests/test_subspot_mask_membership.py
+
       - name: Verify heterogeneous medium absorption without an override
         shell: bash
         env:
