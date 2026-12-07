@@ -16,7 +16,75 @@ fn mi_rejects_nonpositive_frequency() {
 #[test]
 fn thermal_indices_are_nonnegative_ratios() {
     assert!((thermal_index_soft_tissue(210.0, 1.0) - 1.0).abs() < 1e-12);
-    assert!((thermal_index_bone(40.0, 1.0) - 1.0).abs() < 1e-12);
+}
+
+#[test]
+fn thermal_index_soft_tissue_scales_with_frequency() {
+    // IEC 62359 / AIUM-NEMA ODS: TIS = W · f_awf / 210 mW·MHz. At f ≠ 1 MHz
+    // this distinguishes ×f from the inverted ÷f form: 70 mW at 3 MHz must
+    // give exactly 1.0 (the ÷f form gives 1/9). Regression for issue #1248.
+    assert!((thermal_index_soft_tissue(70.0, 3.0) - 1.0).abs() < 1e-12);
+    assert!((thermal_index_soft_tissue(210.0, 2.0) - 2.0).abs() < 1e-12);
+    // TIS increases with frequency at fixed power.
+    assert!(thermal_index_soft_tissue(70.0, 3.0) > thermal_index_soft_tissue(70.0, 1.0));
+    assert!(thermal_index_soft_tissue(70.0, 5.0) > thermal_index_soft_tissue(70.0, 3.0));
+}
+
+#[test]
+fn scanning_tib_uses_bounded_square_power_and_working_frequency() {
+    assert!((thermal_index_bone_scanning(70.0, 3.0).unwrap() - 1.0).abs() < 1e-12);
+    assert!(thermal_index_bone_scanning(-1.0, 3.0).is_err());
+    assert!(thermal_index_bone_scanning(70.0, 0.0).is_err());
+}
+
+fn tib_sample(
+    depth_cm: f64,
+    derated_power_mw: f64,
+    derated_ispta_mw_cm2: f64,
+) -> BoneThermalDepthSample {
+    BoneThermalDepthSample {
+        depth_cm,
+        derated_power_mw,
+        derated_ispta_mw_cm2,
+    }
+}
+
+#[test]
+fn non_scanning_tib_selects_depth_by_product_before_applying_the_cap() {
+    let samples = [
+        tib_sample(1.49, 1000.0, 2000.0), // excluded before the break-point
+        tib_sample(1.5, 4.0, 1600.0),     // largest eligible product = 6400
+        tib_sample(2.0, 2.0, 2500.0),     // largest eligible intensity
+        tib_sample(3.0, 44.0, 100.0),     // largest final value if ranked by index
+    ];
+    let result = thermal_index_bone_non_scanning(&samples, 1.0).unwrap();
+    assert_eq!(result.depth_cm, 1.5);
+    assert!((result.index - 4.0 / 4.4).abs() < 1e-12);
+}
+
+#[test]
+fn non_scanning_tib_can_be_limited_by_the_power_intensity_branch() {
+    let samples = [tib_sample(2.0, 100.0, 25.0)];
+    let result = thermal_index_bone_non_scanning(&samples, 1.0).unwrap();
+    assert_eq!(result.depth_cm, 2.0);
+    assert!((result.index - 1.0).abs() < 1e-12);
+    assert!(thermal_index_bone_non_scanning(&samples, 2.0).is_err());
+    assert!(thermal_index_bone_non_scanning(&[tib_sample(2.0, 100.0, f64::NAN)], 1.0).is_err());
+}
+
+#[test]
+fn combined_tib_sums_pattern_indices_before_the_surface_comparison() {
+    let scanning = [
+        thermal_index_bone_scanning(70.0, 3.0).unwrap(),
+        thermal_index_bone_scanning(35.0, 3.0).unwrap(),
+    ];
+    // The first non-scanning pattern has the larger contribution below the
+    // surface. The second contributes more at the surface and changes the winner.
+    let surface_wins = thermal_index_bone_combined(&scanning, &[(0.5, 2.0), (3.0, 1.0)]).unwrap();
+    let below_wins = thermal_index_bone_combined(&scanning, &[(0.5, 2.0), (1.0, 1.0)]).unwrap();
+    assert!((surface_wins - 5.0).abs() < 1e-12);
+    assert!((below_wins - 4.5).abs() < 1e-12);
+    assert!(thermal_index_bone_combined(&scanning, &[(f64::NAN, 0.0)]).is_err());
 }
 
 #[test]
@@ -24,9 +92,6 @@ fn thermal_indices_reject_invalid_domains() {
     assert_eq!(thermal_index_soft_tissue(1.0, 0.0), 0.0);
     assert_eq!(thermal_index_soft_tissue(-1.0, 1.0), 0.0);
     assert_eq!(thermal_index_soft_tissue(f64::NAN, 1.0), 0.0);
-    assert_eq!(thermal_index_bone(-1.0, 1.0), 0.0);
-    assert_eq!(thermal_index_bone(1.0, -1.0), 0.0);
-    assert_eq!(thermal_index_bone(1.0, f64::INFINITY), 0.0);
 }
 
 #[test]

@@ -3,7 +3,8 @@
 //! Real-time detection and reporting of conservation law violations during simulation.
 
 use super::checkers::{AnalysisConservationLaw, ConservationResult};
-use kwavers_core::error::KwaversResult;
+use aequitas::systems::si::quantities::Dimensionless;
+use kwavers_core::error::{KwaversError, KwaversResult};
 use std::collections::HashMap;
 
 /// A detected conservation violation
@@ -38,7 +39,7 @@ pub struct ConservationViolationDetector {
     violations: Vec<ConservationViolation>,
 
     /// Error threshold for violation reporting
-    error_threshold: f64,
+    error_threshold: Dimensionless,
 
     /// Violations per conservation law
     law_violations: HashMap<AnalysisConservationLaw, usize>,
@@ -52,12 +53,12 @@ impl ConservationViolationDetector {
     ///
     /// # Arguments
     ///
-    /// * `error_threshold` - Relative error threshold for violation (e.g., 1e-3)
+    /// * `error_threshold` - Finite nonnegative relative error threshold (e.g., 1e-3).
     #[must_use]
     pub fn new(error_threshold: f64) -> Self {
         Self {
             violations: Vec::new(),
-            error_threshold,
+            error_threshold: Dimensionless::from_base(error_threshold),
             law_violations: HashMap::new(),
             timestep: 0,
         }
@@ -70,28 +71,48 @@ impl ConservationViolationDetector {
     /// * `results` - Conservation check results from ConservationChecker
     /// * `time` - Current simulation time
     /// # Errors
-    /// - Returns [`Err`] if an internal constraint is violated.
+    /// Returns an error for a nonfinite or negative detector threshold, or
+    /// for a NaN or negative relative error. Unscaled drift and overflowing ratios
+    /// are reported as critical with the largest finite error.
     ///
     pub fn detect(
         &mut self,
         results: &HashMap<String, ConservationResult>,
         time: f64,
     ) -> KwaversResult<Vec<ConservationViolation>> {
-        let mut detected = Vec::new();
+        let threshold = self.error_threshold.into_base();
+        if !threshold.is_finite() || threshold < 0.0 {
+            return Err(KwaversError::InvalidInput(
+                "conservation detection requires a finite nonnegative threshold".to_string(),
+            ));
+        }
+        if let Some((name, _)) = results
+            .iter()
+            .find(|(_, r)| r.relative_error.is_nan() || r.relative_error < 0.0)
+        {
+            return Err(KwaversError::InvalidInput(format!(
+                "invalid relative conservation error for {name}"
+            )));
+        }
 
+        let mut detected = Vec::new();
         for (name, result) in results {
-            if !result.passed && result.relative_error > self.error_threshold {
-                // Calculate severity as normalized log of error ratio
-                let error_ratio = result.relative_error / self.error_threshold;
-                let severity = (error_ratio.ln() + 1.0).clamp(0.0, 1.0);
+            let error = result.relative_error;
+            if !result.passed && (error > threshold) {
+                // Fraction of the measured error in excess of the threshold.
+                let severity = if error.is_infinite() {
+                    1.0
+                } else {
+                    (error - threshold) / error
+                };
 
                 let violation = ConservationViolation {
                     timestep: self.timestep,
                     time,
                     quantity: name.clone(),
                     law: result.law,
-                    relative_error: result.relative_error,
-                    threshold: self.error_threshold,
+                    relative_error: error.min(f64::MAX),
+                    threshold,
                     severity,
                 };
 
@@ -127,23 +148,14 @@ impl ConservationViolationDetector {
     /// Check if violations are becoming worse (trending upward)
     #[must_use]
     pub fn is_trend_worsening(&self, window_size: usize) -> bool {
-        if self.violations.len() < window_size * 2 {
+        if window_size == 0 || window_size > self.violations.len() / 2 {
             return false;
         }
 
         let recent = self.violations.len() - window_size;
-        let recent_avg = self.violations[recent..]
-            .iter()
-            .map(|v| v.relative_error)
-            .sum::<f64>()
-            / window_size as f64;
-
-        let previous_avg = self.violations[recent - window_size..recent]
-            .iter()
-            .map(|v| v.relative_error)
-            .sum::<f64>()
-            / window_size as f64;
-
+        let recent_avg = mean_relative_error(self.violations[recent..].iter());
+        let previous_avg =
+            mean_relative_error(self.violations[recent - window_size..recent].iter());
         recent_avg > previous_avg * 1.1 // 10% increase threshold
     }
 
@@ -157,15 +169,7 @@ impl ConservationViolationDetector {
             .map(|v| v.relative_error)
             .fold(0.0, f64::max);
 
-        let avg_error = if total_violations > 0 {
-            self.violations
-                .iter()
-                .map(|v| v.relative_error)
-                .sum::<f64>()
-                / total_violations as f64
-        } else {
-            0.0
-        };
+        let avg_error = mean_relative_error(self.violations.iter());
 
         let critical_violations = self.violations.iter().filter(|v| v.severity > 0.8).count();
 
@@ -184,6 +188,17 @@ impl ConservationViolationDetector {
         self.law_violations.clear();
         self.timestep = 0;
     }
+}
+
+// The mean of finite nonnegative values lies within their range. Add
+// incremental corrections rather than summing before division (which can
+// overflow when the history contains more than one saturated result).
+pub(super) fn mean_relative_error<'a>(
+    violations: impl Iterator<Item = &'a ConservationViolation>,
+) -> f64 {
+    violations.enumerate().fold(0.0, |mean, (i, v)| {
+        mean + (v.relative_error - mean) / (i + 1) as f64
+    })
 }
 
 /// Statistics about conservation violations
@@ -243,7 +258,7 @@ mod tests {
 
     #[test]
     fn test_severity_calculation() -> KwaversResult<()> {
-        let mut detector = ConservationViolationDetector::new(1e-2);
+        let mut detector = ConservationViolationDetector::new(0.125);
 
         let mut results = HashMap::new();
         results.insert(
@@ -253,18 +268,32 @@ mod tests {
                 initial_value: 100.0,
                 current_value: 101.0,
                 absolute_change: 1.0,
-                relative_error: 0.1, // 10x threshold
+                relative_error: 0.0,
                 tolerance: 1e-10,
                 passed: false,
                 error_message: None,
             },
         );
 
-        let violations = detector.detect(&results, 0.0)?;
-        assert!(!violations.is_empty());
-        assert!(violations[0].severity > 0.0);
-        assert!(violations[0].severity <= 1.0);
-
+        for (ratio, expected) in [
+            (1.0, None),
+            (1.25, Some(0.2)),
+            (2.0, Some(0.5)),
+            (4.0, Some(0.75)),
+            (8.0, Some(0.875)),
+        ] {
+            results.get_mut("energy").unwrap().relative_error = ratio * 0.125;
+            let violations = detector.detect(&results, 0.0)?;
+            if let Some(expected) = expected {
+                assert_eq!(violations.len(), 1);
+                assert!((violations[0].severity - expected).abs() <= f64::EPSILON);
+            } else {
+                assert!(violations.is_empty());
+            }
+        }
+        let stats = detector.statistics();
+        assert_eq!(stats.total_violations, 4);
+        assert_eq!(stats.critical_violations, 1);
         Ok(())
     }
 

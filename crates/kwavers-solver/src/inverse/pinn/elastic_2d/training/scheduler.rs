@@ -12,7 +12,7 @@ pub enum ElasticPinnLrScheduler {
     Exponential { decay_rate: f64 },
     /// Step decay: multiply by factor every step_size epochs
     Step { factor: f64, step_size: usize },
-    /// Cosine annealing: cyclical learning rate decay
+    /// Cosine annealing: decay to the minimum rate over the training horizon
     CosineAnnealing { lr_min: f64 },
     /// Reduce on plateau: reduce LR when loss stops improving
     ReduceOnPlateau {
@@ -42,6 +42,8 @@ pub struct LRScheduler {
 }
 
 impl LRScheduler {
+    const STANDALONE_COSINE_HORIZON: usize = 1_000;
+
     /// Create new scheduler
     #[must_use]
     pub fn new(initial_lr: f64, scheduler: ElasticPinnLrScheduler) -> Self {
@@ -98,14 +100,39 @@ impl LRScheduler {
         self.current_lr
     }
 
-    /// Step the scheduler
+    /// Step the scheduler using the standalone cosine horizon of 1,000 epochs.
     ///
     /// Updates learning rate based on epoch and optionally loss value.
+    /// In a managed run, a manual step advances the epoch but its standalone
+    /// rate is replaced by the managed horizon's rate when training resumes.
     ///
     /// # Arguments
     ///
     /// * `loss` - Current loss value (for ReduceOnPlateau)
     pub fn step(&mut self, loss: Option<f64>) {
+        self.step_with_horizon(loss, Self::STANDALONE_COSINE_HORIZON);
+    }
+
+    pub(super) fn rate_for_horizon(&self, horizon: usize) -> f64 {
+        let ElasticPinnLrScheduler::CosineAnnealing { lr_min } = self.scheduler else {
+            return self.current_lr;
+        };
+        if self.epoch >= horizon {
+            return lr_min;
+        }
+        if self.epoch == 0 {
+            return self.current_lr;
+        }
+        let phase = std::f64::consts::PI * (self.epoch as f64 / horizon as f64);
+        lr_min + (self.initial_lr - lr_min) * 0.5 * (1.0 + phase.cos())
+    }
+
+    /// Advance to the next epoch and update its learning rate.
+    ///
+    /// For cosine annealing, `max_epochs` is the total epoch count at which
+    /// the rate reaches its minimum. Each call computes its rate from the
+    /// supplied horizon and clamps it to the minimum at and beyond that epoch.
+    pub fn step_with_horizon(&mut self, loss: Option<f64>, max_epochs: usize) {
         self.epoch += 1;
 
         match &self.scheduler {
@@ -120,12 +147,8 @@ impl LRScheduler {
                     self.current_lr *= factor;
                 }
             }
-            ElasticPinnLrScheduler::CosineAnnealing { lr_min } => {
-                let progress = self.epoch as f64 / 1000.0; // Assume max 1000 epochs
-                self.current_lr = lr_min
-                    + (self.initial_lr - lr_min)
-                        * 0.5
-                        * (1.0 + (std::f64::consts::PI * progress).cos());
+            ElasticPinnLrScheduler::CosineAnnealing { .. } => {
+                self.current_lr = self.rate_for_horizon(max_epochs);
             }
             ElasticPinnLrScheduler::ReduceOnPlateau {
                 factor,
@@ -199,5 +222,26 @@ mod tests {
         scheduler.step(Some(1.0));
         scheduler.step(Some(1.0)); // Plateau reached
         assert_eq!(scheduler.get_lr(), 0.005); // Should reduce LR
+    }
+
+    #[test]
+    fn standalone_cosine_steps_use_the_supplied_horizon() {
+        let mut schedule = LRScheduler::cosine_annealing(0.01, 0.002);
+        for _ in 0..4 {
+            schedule.step_with_horizon(None, 4);
+        }
+        assert_eq!(schedule.get_lr(), 0.002);
+
+        schedule.step_with_horizon(None, 10);
+        assert_eq!(schedule.epoch, 5);
+        assert!((schedule.get_lr() - 0.006).abs() < 1e-12);
+        for _ in 5..11 {
+            schedule.step_with_horizon(None, 10);
+        }
+        assert_eq!(schedule.get_lr(), 0.002);
+
+        schedule.step(None);
+        let expected = 0.006 + 0.004 * (std::f64::consts::PI * 12.0 / 1_000.0).cos();
+        assert!((schedule.get_lr() - expected).abs() < 1e-12);
     }
 }

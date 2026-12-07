@@ -37,6 +37,32 @@ fn test_point_sensor_validation() {
 }
 
 #[test]
+fn samples_shifted_grid_edges_and_rejects_one_past_the_last_node() {
+    let mut grid = Grid::new(4, 1, 3, 0.003, 0.004, 0.005).unwrap();
+    grid.origin = [-0.02, 0.03, -0.04];
+    let [ox, oy, oz] = grid.origin;
+    let (x_max, y_max, z_max) = grid.indices_to_coordinates(3, 0, 2);
+    let locations = vec![
+        [ox, oy, oz],
+        [ox + 1.5 * grid.dx, oy, oz + 0.5 * grid.dz],
+        [x_max, y_max, z_max],
+    ];
+    let field = Array3::from_shape_fn([4, 1, 3], |[i, _, k]| 3.0 + i as f64 + 10.0 * k as f64);
+    let mut sensor = PointSensor::new(PointSensorConfig::new(locations), &grid).unwrap();
+    sensor.record(field.view(), &grid, 0);
+    for (i, expected) in [3.0, 9.5, 26.0].into_iter().enumerate() {
+        assert_abs_diff_eq!(
+            sensor.time_history(i).unwrap()[0],
+            expected,
+            epsilon = 1e-12
+        );
+    }
+
+    let past_x = PointSensorConfig::new(vec![[x_max + grid.dx, oy, oz]]);
+    assert!(PointSensor::new(past_x, &grid).is_err());
+}
+
+#[test]
 fn test_trilinear_interpolation_at_grid_point() {
     let grid = create_test_grid();
     let field = Array3::<f64>::from_shape_fn((32, 32, 32), |[i, j, k]| (i + j + k) as f64);

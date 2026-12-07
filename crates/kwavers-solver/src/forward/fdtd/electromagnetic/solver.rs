@@ -1,6 +1,7 @@
 //! ElectromagneticFdtdSolver constructor and field update methods.
 
 use super::types::ElectromagneticFdtdSolver;
+use kwavers_core::constants::fundamental::{VACUUM_PERMEABILITY, VACUUM_PERMITTIVITY};
 use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_field::{ArrayD, EMFields, VecStorage};
 use kwavers_grid::Grid;
@@ -135,12 +136,15 @@ impl ElectromagneticFdtdSolver {
         );
     }
 
+    /// Absolute permittivity in SI (eps0 * eps_r).
     pub(super) fn permittivity_at(&self, i: usize, j: usize, k: usize) -> f64 {
-        self.materials
+        let eps_r = self
+            .materials
             .permittivity
             .get(&[i, j, k])
             .copied()
-            .unwrap_or(1.0)
+            .unwrap_or(1.0);
+        eps_r * VACUUM_PERMITTIVITY
     }
 
     pub(super) fn conductivity_at(&self, i: usize, j: usize, k: usize) -> f64 {
@@ -151,12 +155,15 @@ impl ElectromagneticFdtdSolver {
             .unwrap_or(0.0)
     }
 
+    /// Absolute permeability in SI (mu0 * mu_r).
     pub(super) fn permeability_at(&self, i: usize, j: usize, k: usize) -> f64 {
-        self.materials
+        let mu_r = self
+            .materials
             .permeability
             .get(&[i, j, k])
             .copied()
-            .unwrap_or(1.0)
+            .unwrap_or(1.0);
+        mu_r * VACUUM_PERMEABILITY
     }
 
     /// Update electric fields using Ampère's law (Maxwell-Ampère):
@@ -171,7 +178,7 @@ impl ElectromagneticFdtdSolver {
         // Crank-Nicolson loss update (Taflove & Hagness §3.7, Eq. 3.54):
         //   ca = (2ε − σ·dt) / (2ε + σ·dt)
         //   cb = 2·dt / (2ε + σ·dt)
-        //   E^{n+1} = ca·E^n + cb·curl_H^{n+1/2} / ε
+        //   E^{n+1} = ca·E^n + cb·curl_H^{n+1/2}
         //
         // This is unconditionally stable for the loss term (unlike forward-Euler
         // which requires σ·dt/ε < 2 separately from the CFL condition).  For σ=0

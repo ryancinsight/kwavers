@@ -72,8 +72,13 @@ impl PointSensorConfig {
         }
 
         let (nx, ny, nz) = grid.dimensions();
-        let (dx, dy, dz) = grid.spacing();
-        let domain_size = [nx as f64 * dx, ny as f64 * dy, nz as f64 * dz];
+        let lo = grid.origin;
+        let (x_max, y_max, z_max) = grid.indices_to_coordinates(
+            nx.saturating_sub(1),
+            ny.saturating_sub(1),
+            nz.saturating_sub(1),
+        );
+        let hi = [x_max, y_max, z_max];
 
         for (idx, &[x, y, z]) in self.locations.iter().enumerate() {
             if !x.is_finite() || !y.is_finite() || !z.is_finite() {
@@ -87,18 +92,12 @@ impl PointSensorConfig {
                 ));
             }
 
-            if x < 0.0
-                || x > domain_size[0]
-                || y < 0.0
-                || y > domain_size[1]
-                || z < 0.0
-                || z > domain_size[2]
-            {
+            if x < lo[0] || x > hi[0] || y < lo[1] || y > hi[1] || z < lo[2] || z > hi[2] {
                 return Err(KwaversError::Validation(
                     kwavers_core::error::validation::ValidationError::ConstraintViolation {
                         message: format!(
-                            "Sensor {} location [{}, {}, {}] outside domain [0, 0, 0] to [{}, {}, {}]",
-                            idx, x, y, z, domain_size[0], domain_size[1], domain_size[2]
+                            "Sensor {} location [{}, {}, {}] outside domain [{}, {}, {}] to [{}, {}, {}]",
+                            idx, x, y, z, lo[0], lo[1], lo[2], hi[0], hi[1], hi[2]
                         ),
                     },
                 ));
@@ -196,22 +195,27 @@ impl PointSensor {
 
         let n_sensors = config.locations.len();
         let (dx, dy, dz) = grid.spacing();
+        let (nx, ny, nz) = grid.dimensions();
+        let origin = grid.origin;
 
         let interp_data: Vec<InterpolationData> = config
             .locations
             .iter()
             .map(|&[x, y, z]| {
-                let fi = x / dx;
-                let fj = y / dy;
-                let fk = z / dz;
+                // Origin-relative indices, consistent with indices_to_coordinates.
+                let fi = (x - origin[0]) / dx;
+                let fj = (y - origin[1]) / dy;
+                let fk = (z - origin[2]) / dz;
 
-                let i = fi.floor() as usize;
-                let j = fj.floor() as usize;
-                let k = fk.floor() as usize;
+                // Clamp lower-corner indices to [0, n-2] so the upper face
+                // interpolates to the last node instead of indexing n.
+                let i = (fi as usize).min(nx.saturating_sub(2));
+                let j = (fj as usize).min(ny.saturating_sub(2));
+                let k = (fk as usize).min(nz.saturating_sub(2));
 
-                let xi = fi - (i as f64);
-                let eta = fj - (j as f64);
-                let zeta = fk - (k as f64);
+                let xi = (fi - (i as f64)).clamp(0.0, 1.0);
+                let eta = (fj - (j as f64)).clamp(0.0, 1.0);
+                let zeta = (fk - (k as f64)).clamp(0.0, 1.0);
 
                 InterpolationData {
                     indices: [i, j, k],

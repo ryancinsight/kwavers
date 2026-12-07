@@ -24,13 +24,20 @@ impl Modulation for FrequencyModulation {
         let omega_c = TWO_PI * self.params.carrier_freq;
         let beta = self.params.modulation_index;
 
+        let default_dt = 1.0 / self.params.sample_rate;
         let mut phase = 0.0;
-        let dt = 1.0 / self.params.sample_rate;
+        let mut prev_t: Option<f64> = None;
 
         Ok(t.iter()
             .zip(carrier.iter())
             .map(|(&ti, &msg)| {
-                phase += msg * dt;
+                let step = match prev_t {
+                    Some(prev) => ti - prev,
+                    None => default_dt,
+                };
+                prev_t = Some(ti);
+                let step = if step > 0.0 { step } else { default_dt };
+                phase += msg * step;
                 (omega_c * ti + beta * phase).cos()
             })
             .collect())
@@ -68,11 +75,13 @@ impl Modulation for FrequencyModulation {
         // Compute instantaneous frequency using Hilbert transform
         let inst_freq = instantaneous_frequency(&signal_array, dt);
 
-        // Remove carrier frequency to get baseband signal
-        let omega_c = self.params.carrier_freq;
+        // Remove carrier frequency to get baseband signal.
+        // modulate() applies beta as an angular deviation (rad/s per unit m),
+        // so f_inst = f_c + beta*m/(2*pi) and m = (f - f_c)*2*pi/beta.
+        let carrier_freq = self.params.carrier_freq;
         let demodulated: Vec<f64> = inst_freq
             .iter()
-            .map(|&f| (f - omega_c) / self.params.modulation_index)
+            .map(|&f| (f - carrier_freq) * TWO_PI / self.params.modulation_index)
             .collect();
 
         Ok(demodulated)
@@ -151,5 +160,58 @@ mod tests {
             "Demodulated signal should have non-zero content: max = {}",
             max_abs
         );
+    }
+
+    #[test]
+    fn test_fm_round_trip_constant_message_regression_1273() {
+        // Issue #1273's reproduction parameters: f_c = 1 MHz, fs = 10 MHz,
+        // beta = 2*pi*5e4, constant message m = 1.
+        // Pre-fix round trip returned 1/(2*pi) = 0.159155.
+        let params = ModulationParams {
+            carrier_freq: 1_000_000.0,
+            sample_rate: 10_000_000.0,
+            modulation_index: TWO_PI * 50_000.0,
+        };
+        let fm = FrequencyModulation::new(params);
+
+        let n = 2000;
+        let t: Vec<f64> = (0..n).map(|i| (i as f64) / 10_000_000.0).collect();
+        let message = vec![1.0_f64; n];
+
+        let modulated = fm.modulate(&message, &t).unwrap();
+        let demodulated = fm.demodulate(&modulated, &t).unwrap();
+
+        assert_eq!(demodulated.len(), n);
+        // Interior only: keep clear of any Hilbert edge behaviour.
+        for (i, &m) in demodulated.iter().enumerate().take(n - 10).skip(10) {
+            assert!((m - 1.0).abs() < 0.01, "sample {i}: expected ~1.0, got {m}");
+        }
+    }
+
+    #[test]
+    fn test_fm_round_trip_supplied_time_spacing_regression_1273() {
+        // Secondary claim of #1273: the supplied t array has spacing 2e-7 s
+        // while 1/sample_rate = 1e-7 s. If modulate integrates with the fixed
+        // 1/sample_rate step instead of the t spacing, the recovered message
+        // is wrong (pre-fix round trip here returned 1/(4*pi) = 0.079577,
+        // compounding the beta error with the half-rate phase integral).
+        let params = ModulationParams {
+            carrier_freq: 1_000_000.0,
+            sample_rate: 10_000_000.0,
+            modulation_index: TWO_PI * 50_000.0,
+        };
+        let fm = FrequencyModulation::new(params);
+
+        let n = 2000;
+        let t: Vec<f64> = (0..n).map(|i| (i as f64) * 2.0e-7).collect();
+        let message = vec![1.0_f64; n];
+
+        let modulated = fm.modulate(&message, &t).unwrap();
+        let demodulated = fm.demodulate(&modulated, &t).unwrap();
+
+        assert_eq!(demodulated.len(), n);
+        for (i, &m) in demodulated.iter().enumerate().take(n - 10).skip(10) {
+            assert!((m - 1.0).abs() < 0.01, "sample {i}: expected ~1.0, got {m}");
+        }
     }
 }

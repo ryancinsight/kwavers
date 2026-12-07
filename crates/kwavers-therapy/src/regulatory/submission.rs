@@ -3,9 +3,9 @@ use std::collections::HashMap;
 
 use super::device::{DeviceDescription, PredicateDevice};
 use super::evidence::ClinicalEvidence;
-use super::iso8601_now;
 use super::performance::PerformanceTest;
 use super::risk::RiskRecord;
+use crate::civil_time::iso8601_now;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// FDA 510(k) submission document

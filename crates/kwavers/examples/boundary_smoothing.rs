@@ -5,7 +5,7 @@
 //!
 //! This example shows:
 //! - Creating curved boundary geometry on Cartesian grid
-//! - Applying three smoothing methods: Subgrid, Ghost Cell, Immersed Interface
+//! - Applying three smoothing methods: Subgrid, Ghost Cell, Phase Fraction
 //! - Comparing smoothing effectiveness
 //! - Measuring reduction in boundary artifacts
 //!
@@ -16,8 +16,7 @@
 //! ```
 
 use kwavers_boundary::smoothing::{
-    BoundarySmoothing, BoundarySmoothingConfig, GhostCellConfig, IIMConfig, JumpConditionType,
-    SmoothingMethod, SubgridConfig,
+    BoundarySmoothing, BoundarySmoothingConfig, GhostCellConfig, SmoothingMethod, SubgridConfig,
 };
 use leto::Array3;
 use std::io::Write;
@@ -159,7 +158,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             min_volume_fraction: 1e-6,
         }),
         ghost_cell: None,
-        iim: None,
     };
 
     let subgrid_smoother = BoundarySmoothing::new(subgrid_config);
@@ -201,7 +199,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             n_layers: 2,
             extrapolation_order: 2,
         }),
-        iim: None,
     };
 
     let ghost_smoother = BoundarySmoothing::new(ghost_cell_config);
@@ -222,44 +219,39 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
 
     // ========================================================================
-    // 5. Apply Immersed Interface Method
+    // 5. Apply Phase-Fraction Averaging
     // ========================================================================
 
     let _ = writeln!(
         std::io::stdout().lock(),
-        "🔬 Method 3: Immersed Interface Method"
+        "🔬 Method 3: Phase-Fraction Averaging"
     );
     let _ = writeln!(
         std::io::stdout().lock(),
-        "  └─ Algorithm: Modified finite-difference stencils"
+        "  └─ Algorithm: Blend neighboring pure material values"
     );
-    let _ = writeln!(std::io::stdout().lock(), "  └─ Jump condition: Continuous");
 
-    let iim_config = BoundarySmoothingConfig {
-        method: SmoothingMethod::ImmersedInterface,
+    let phase_config = BoundarySmoothingConfig {
+        method: SmoothingMethod::PhaseFraction,
         subgrid: None,
         ghost_cell: None,
-        iim: Some(IIMConfig {
-            interface_thickness: 1.5,
-            jump_type: JumpConditionType::Continuous,
-        }),
     };
 
-    let iim_smoother = BoundarySmoothing::new(iim_config);
-    let property_iim = iim_smoother.smooth(&property_original, &geometry)?;
+    let phase_smoother = BoundarySmoothing::new(phase_config);
+    let property_phase = phase_smoother.smooth(&property_original, &geometry)?;
 
-    let iim_artifacts = measure_boundary_roughness(&property_iim, &geometry);
-    let iim_improvement = ((original_artifacts - iim_artifacts) / original_artifacts) * 100.0;
+    let phase_artifacts = measure_boundary_roughness(&property_phase, &geometry);
+    let phase_improvement = ((original_artifacts - phase_artifacts) / original_artifacts) * 100.0;
 
     let _ = writeln!(
         std::io::stdout().lock(),
         "  └─ Smoothed roughness: {:.4}",
-        iim_artifacts
+        phase_artifacts
     );
     let _ = writeln!(
         std::io::stdout().lock(),
         "  └─ Improvement: {:.1}%\n",
-        iim_improvement
+        phase_improvement
     );
 
     // ========================================================================
@@ -298,9 +290,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     let _ = writeln!(
         std::io::stdout().lock(),
-        "│ Immersed Interface Method   │  {:.4}   │   {:>5.1}%      │",
-        iim_artifacts,
-        iim_improvement
+        "│ Phase-Fraction Averaging   │  {:.4}   │   {:>5.1}%      │",
+        phase_artifacts,
+        phase_improvement
     );
     let _ = writeln!(
         std::io::stdout().lock(),
@@ -330,10 +322,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
 
     let _ = writeln!(std::io::stdout().lock(), "\n📚 References:");
-    let _ = writeln!(
-        std::io::stdout().lock(),
-        "  • LeVeque & Li (1994) - Immersed Interface Method"
-    );
     let _ = writeln!(
         std::io::stdout().lock(),
         "  • Mittal & Iaccarino (2005) - Immersed Boundary Methods"

@@ -44,25 +44,30 @@ impl PSTDSolver {
         let mass_source_scale = self.mass_source_scale;
 
         for (idx, (source, mask)) in self.dynamic_sources.iter().enumerate() {
+            // Skip non-pressure sources before sampling: `amplitude` may be
+            // stateful, and velocity sources are sampled in
+            // `apply_dynamic_velocity_sources` — evaluating it here as well
+            // called it twice per step for velocity sources (#1243).
+            if source.source_type() != SourceField::Pressure {
+                continue;
+            }
             let amp = source.amplitude(t);
             if amp.abs() < 1e-12 {
                 continue;
             }
 
-            if source.source_type() == SourceField::Pressure {
-                let mode = self.source_injection_modes[idx];
-                let scale = match mode {
-                    SourceInjectionMode::Additive { scale } => scale,
-                    SourceInjectionMode::Boundary => 1.0,
-                };
+            let mode = self.source_injection_modes[idx];
+            let scale = match mode {
+                SourceInjectionMode::Additive { scale } => scale,
+                SourceInjectionMode::Boundary => 1.0,
+            };
 
-                add_masked_source_term(
-                    &mut self.dpx,
-                    mask,
-                    amp * scale * mass_source_scale * source_gain,
-                );
-                has_sources = true;
-            }
+            add_masked_source_term(
+                &mut self.dpx,
+                mask,
+                amp * scale * mass_source_scale * source_gain,
+            );
+            has_sources = true;
         }
 
         if !has_sources {
@@ -214,23 +219,21 @@ impl PSTDSolver {
     pub(crate) fn apply_dynamic_velocity_sources(&mut self, dt: f64) {
         let t = self.time_step_index as f64 * dt;
         for (source, mask) in &self.dynamic_sources {
+            // Dispatch on the source type before sampling: `amplitude` may
+            // be stateful, and pressure sources are sampled (at the shifted
+            // time) in `apply_pressure_sources` — evaluating it here as well
+            // called it twice per step for pressure sources (#1243).
+            let field = match source.source_type() {
+                SourceField::VelocityX => &mut self.fields.ux,
+                SourceField::VelocityY => &mut self.fields.uy,
+                SourceField::VelocityZ => &mut self.fields.uz,
+                SourceField::Pressure => continue,
+            };
             let amp = source.amplitude(t);
             if amp.abs() < 1e-12 {
                 continue;
             }
-
-            match source.source_type() {
-                SourceField::VelocityX => {
-                    add_masked_source_term(&mut self.fields.ux, mask, amp);
-                }
-                SourceField::VelocityY => {
-                    add_masked_source_term(&mut self.fields.uy, mask, amp);
-                }
-                SourceField::VelocityZ => {
-                    add_masked_source_term(&mut self.fields.uz, mask, amp);
-                }
-                SourceField::Pressure => {}
-            }
+            add_masked_source_term(field, mask, amp);
         }
     }
 

@@ -86,3 +86,19 @@ fn singleton_and_non_finite_responses_are_rejected() {
         "non-finite response rejection must identify the sample and value"
     );
 }
+
+#[test]
+fn screening_rejects_unrepresentable_centered_product() {
+    let analyzer = SensitivityAnalyzer::new(SensitivityConfig {
+        sample_count: NonZeroU32::new(2).expect("nonzero"),
+        seed: Seed::new(91),
+    })
+    .unwrap();
+    let space = ParameterSpace::new([Parameter::borrowed("x", 0.0, 1.0).expect("valid")])
+        .expect("valid space");
+    // Two LHS strata produce opposite finite responses whose second moment overflows.
+    let error = analyzer
+        .analyze(|x| if x[0] < 0.5 { -1e300 } else { 1e300 }, &space)
+        .unwrap_err();
+    assert!(format!("{error:?}").contains("screening update at sample 1"));
+}

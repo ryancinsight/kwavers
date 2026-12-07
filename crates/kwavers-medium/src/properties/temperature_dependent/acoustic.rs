@@ -1,3 +1,4 @@
+use kwavers_core::constants::numerical::MHZ_TO_HZ;
 use kwavers_core::constants::thermodynamic::{BODY_TEMPERATURE_K, ROOM_TEMPERATURE_K};
 
 use super::super::AcousticPropertyData;
@@ -9,7 +10,7 @@ use super::super::AcousticPropertyData;
 /// ## Models
 /// - Sound speed: `c(T) = c₀[1 + β(T − T₀)]` (linear, valid |ΔT| < 20 K)
 /// - Density: `ρ(T) = ρ₀[1 − α_T(T − T₀)]` (thermal expansion)
-/// - Absorption: `α(T,f) = α₀ f^y [1 + γ(T − T₀)]`
+/// - Absorption: `α(T,f) = α₀ (f / 1 MHz)^y [1 + γ(T − T₀)]`
 ///
 /// ## References
 /// - Duck, F.A. (1990) "Physical Properties of Tissues", Academic Press.
@@ -95,12 +96,13 @@ impl TemperatureDependentAcoustic {
         self.density(temperature) * self.sound_speed(temperature)
     }
 
-    /// `α(T,f) = α₀(T₀) f^y [1 + γ(T − T₀)]`
+    /// Absorption in dB/cm at `temperature_k` in kelvin and `frequency_hz` in hertz.
     #[inline]
     #[must_use]
-    pub fn absorption(&self, temperature: f64, frequency: f64) -> f64 {
-        let delta_t = temperature - self.reference_temperature;
-        self.base_properties.absorption_at_frequency(frequency)
+    pub fn absorption(&self, temperature_k: f64, frequency_hz: f64) -> f64 {
+        let delta_t = temperature_k - self.reference_temperature;
+        let frequency_mhz = frequency_hz / MHZ_TO_HZ;
+        self.base_properties.absorption_at_frequency(frequency_mhz)
             * self.absorption_coefficient.mul_add(delta_t, 1.0)
     }
 

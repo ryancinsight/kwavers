@@ -37,8 +37,8 @@ type AbdominalMaps = (
 
 // ── Abdominal CT acoustic property model calibration constants ────────────────
 //
-// Calibrated against Duck (1990) Table 4.6 (organ sound speeds) and
-// Marsac et al. (2017) soft-tissue HU model (slope parameters).
+// Duck (1990) Table 4.6 supplies the reference organ sound speeds.
+// The slopes below are calibration parameters for this abdominal CT model.
 
 /// Background soft-tissue HU-to-speed slope [m/s/HU].
 ///

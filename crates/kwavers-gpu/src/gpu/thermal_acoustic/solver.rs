@@ -11,7 +11,7 @@ use crate::backend::{
     provider::{GpuKernelProvider, GpuProviderBackend},
 };
 use hephaestus_wgpu::WgpuDevice;
-use kwavers_core::error::KwaversResult;
+use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_solver::backend::traits::BackendCapabilities;
 
 /// Provider contract for thermal-acoustic solver execution.
@@ -88,29 +88,43 @@ where
     }
 }
 
+/// Each pipeline declares only the buffers its entry point actually uses.
+/// The velocity update is split in two to stay within the baseline total
+/// buffer limit (8), including the uniform.
+pub(super) const PASS_BINDINGS: [(&str, &[u32]); 4] = [
+    ("update_pressure", &[0, 1, 3, 5, 7, 9, 10, 11]),
+    ("update_velocity_xy", &[0, 2, 3, 4, 5, 9, 11]),
+    ("update_velocity_z", &[0, 6, 7, 9, 11]),
+    ("update_thermal", &[8, 9, 10, 11]),
+];
+
+// Physical dispatch axes z/y/x; mirrors the WGSL tile and retains a
+// logical tile of (8, 8, 4), including the original per-axis dispatch bounds.
+const DISPATCH_TILE: [u32; 3] = [4, 8, 8];
+
+pub(super) fn dispatch_groups([nx, ny, nz]: [u32; 3]) -> [u32; 3] {
+    [
+        nz.div_ceil(DISPATCH_TILE[0]),
+        ny.div_ceil(DISPATCH_TILE[1]),
+        nx.div_ceil(DISPATCH_TILE[2]),
+    ]
+}
+
+#[derive(Debug)]
+struct ThermalPass {
+    entry: &'static str,
+    pipeline: wgpu::ComputePipeline,
+    bind_group: wgpu::BindGroup,
+}
+
 /// WGPU implementation of the thermal-acoustic solver provider.
-///
-/// Three compute pipelines are held — one per pass — so that wgpu can insert
-/// correct pipeline barriers between them via separate `ComputePass` objects.
-///
-/// | Field                    | Entry point        | Pass |
-/// |--------------------------|--------------------|------|
-/// | `pressure_pipeline`      | `update_pressure`  | 1    |
-/// | `velocity_pipeline`      | `update_velocity`  | 2    |
-/// | `thermal_pipeline`       | `update_thermal`   | 3    |
+/// Separate compute passes retain the pressure/velocity/thermal dependencies.
 #[derive(Debug)]
 pub struct WgpuThermalAcousticSolverProvider {
     pub(super) context: GpuProviderContext<WgpuDevice>,
     pub(super) config: GpuThermalAcousticConfig,
     pub(super) buffers: WgpuThermalAcousticBuffers,
-    /// Pass 1: p_curr and Q_ac from p_prev + ux/uy/uz_prev.
-    pub(super) pressure_pipeline: wgpu::ComputePipeline,
-    /// Pass 2: ux/uy/uz_curr from p_curr (committed by Pass 1) + _prev.
-    pub(super) velocity_pipeline: wgpu::ComputePipeline,
-    /// Pass 3: T_curr from T_prev Laplacian + Q_ac (committed by Pass 1).
-    pub(super) thermal_pipeline: wgpu::ComputePipeline,
-    pub(super) bind_group: wgpu::BindGroup,
-    pub(super) workgroup_size: [u32; 3],
+    passes: [ThermalPass; 4],
 }
 
 impl WgpuThermalAcousticSolverProvider {
@@ -129,38 +143,47 @@ impl WgpuThermalAcousticSolverProvider {
             source: wgpu::ShaderSource::Wgsl(thermal_acoustic_wgsl().into()),
         });
 
-        let bgl = build_bgl(device);
-        let bind_group = build_bind_group(device, &bgl, &buffers);
-
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("Thermal-Acoustic Pipeline Layout"),
-            bind_group_layouts: &[Some(&bgl)],
-            immediate_size: 0,
-        });
-
-        let make_pipe = |entry: &'static str| {
-            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        let limits = device.limits();
+        for (entry, bindings) in PASS_BINDINGS {
+            let storage = bindings.iter().filter(|&&binding| binding != 11).count() as u32;
+            if storage > limits.max_storage_buffers_per_shader_stage
+                || bindings.len() as u32
+                    > limits.max_buffers_and_acceleration_structures_per_shader_stage
+            {
+                return Err(KwaversError::GpuError(format!(
+                    "Thermal-acoustic pass {entry} needs {storage} storage and {} total buffers",
+                    bindings.len()
+                )));
+            }
+        }
+        let passes = PASS_BINDINGS.map(|(entry, bindings)| {
+            let bgl = build_bgl(device, bindings);
+            let bind_group = build_bind_group(device, &bgl, &buffers, bindings);
+            let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some(entry),
+                bind_group_layouts: &[Some(&bgl)],
+                immediate_size: 0,
+            });
+            let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
                 label: Some(entry),
                 layout: Some(&pipeline_layout),
                 module: &shader,
                 entry_point: Some(entry),
                 compilation_options: Default::default(),
                 cache: None,
-            })
-        };
-        let pressure_pipeline = make_pipe("update_pressure");
-        let velocity_pipeline = make_pipe("update_velocity");
-        let thermal_pipeline = make_pipe("update_thermal");
+            });
+            ThermalPass {
+                entry,
+                pipeline,
+                bind_group,
+            }
+        });
 
         Ok(Self {
             context,
             config,
             buffers,
-            pressure_pipeline,
-            velocity_pipeline,
-            thermal_pipeline,
-            bind_group,
-            workgroup_size: [8, 8, 4],
+            passes,
         })
     }
 }
@@ -227,41 +250,32 @@ impl ThermalAcousticSolverProvider for WgpuThermalAcousticSolverProvider {
             label: Some("Thermal-Acoustic Step Encoder"),
         });
 
-        let wg_x = self.config.nx.div_ceil(self.workgroup_size[0]);
-        let wg_y = self.config.ny.div_ceil(self.workgroup_size[1]);
-        let wg_z = self.config.nz.div_ceil(self.workgroup_size[2]);
+        // WGSL maps dispatch (x, y, z) to logical (z, y, x), keeping
+        // adjacent dispatch lanes on contiguous Leto coordinates.
+        let groups = dispatch_groups([self.config.nx, self.config.ny, self.config.nz]);
 
-        // Pass 1: pressure + Q_ac (reads _prev only)
-        {
-            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("update_pressure"),
-                timestamp_writes: None,
-            });
-            pass.set_pipeline(&self.pressure_pipeline);
-            pass.set_bind_group(0, &self.bind_group, &[]);
-            pass.dispatch_workgroups(wg_x, wg_y, wg_z);
+        // Snapshot the uploaded/current state exactly once before stepping.
+        // All kernels then read the previous state or committed pressure.
+        let buf = &self.buffers;
+        let size = buf.grid_size * core::mem::size_of::<f32>() as u64;
+        for (current, previous) in [
+            (&buf.pressure_curr, &buf.pressure_prev),
+            (&buf.velocity_x_curr, &buf.velocity_x_prev),
+            (&buf.velocity_y_curr, &buf.velocity_y_prev),
+            (&buf.velocity_z_curr, &buf.velocity_z_prev),
+            (&buf.temperature_curr, &buf.temperature_prev),
+        ] {
+            encoder.copy_buffer_to_buffer(current, 0, previous, 0, size);
         }
 
-        // Pass 2: velocity (reads p_curr committed by Pass 1 barrier)
-        {
+        for kernel in &self.passes {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("update_velocity"),
+                label: Some(kernel.entry),
                 timestamp_writes: None,
             });
-            pass.set_pipeline(&self.velocity_pipeline);
-            pass.set_bind_group(0, &self.bind_group, &[]);
-            pass.dispatch_workgroups(wg_x, wg_y, wg_z);
-        }
-
-        // Pass 3: thermal (reads T_prev Laplacian + Q_ac committed by Pass 1 barrier)
-        {
-            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("update_thermal"),
-                timestamp_writes: None,
-            });
-            pass.set_pipeline(&self.thermal_pipeline);
-            pass.set_bind_group(0, &self.bind_group, &[]);
-            pass.dispatch_workgroups(wg_x, wg_y, wg_z);
+            pass.set_pipeline(&kernel.pipeline);
+            pass.set_bind_group(0, &kernel.bind_group, &[]);
+            pass.dispatch_workgroups(groups[0], groups[1], groups[2]);
         }
 
         queue.submit(std::iter::once(encoder.finish()));
@@ -277,53 +291,27 @@ impl ThermalAcousticSolverProvider for WgpuThermalAcousticSolverProvider {
     }
 }
 
-fn build_bgl(device: &wgpu::Device) -> wgpu::BindGroupLayout {
-    let rw = |b: u32| wgpu::BindGroupLayoutEntry {
-        binding: b,
-        visibility: wgpu::ShaderStages::COMPUTE,
-        ty: wgpu::BindingType::Buffer {
-            ty: wgpu::BufferBindingType::Storage { read_only: false },
-            has_dynamic_offset: false,
-            min_binding_size: None,
-        },
-        count: None,
-    };
-    let ro = |b: u32| wgpu::BindGroupLayoutEntry {
-        binding: b,
-        visibility: wgpu::ShaderStages::COMPUTE,
-        ty: wgpu::BindingType::Buffer {
-            ty: wgpu::BufferBindingType::Storage { read_only: true },
-            has_dynamic_offset: false,
-            min_binding_size: None,
-        },
-        count: None,
-    };
-    let uniform = |b: u32| wgpu::BindGroupLayoutEntry {
-        binding: b,
-        visibility: wgpu::ShaderStages::COMPUTE,
-        ty: wgpu::BindingType::Buffer {
-            ty: wgpu::BufferBindingType::Uniform,
-            has_dynamic_offset: false,
-            min_binding_size: None,
-        },
-        count: None,
-    };
+fn build_bgl(device: &wgpu::Device, bindings: &[u32]) -> wgpu::BindGroupLayout {
+    let entries: Vec<_> = bindings
+        .iter()
+        .map(|&binding| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::Buffer {
+                ty: match binding {
+                    11 => wgpu::BufferBindingType::Uniform,
+                    1 | 3 | 5 | 7 | 9 => wgpu::BufferBindingType::Storage { read_only: true },
+                    _ => wgpu::BufferBindingType::Storage { read_only: false },
+                },
+                has_dynamic_offset: false,
+                min_binding_size: None,
+            },
+            count: None,
+        })
+        .collect();
     device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-        label: Some("Thermal-Acoustic Bind Group Layout"),
-        entries: &[
-            rw(0),
-            ro(1), // pressure curr/prev
-            rw(2),
-            ro(3), // velocity_x curr/prev
-            rw(4),
-            ro(5), // velocity_y curr/prev
-            rw(6),
-            ro(7), // velocity_z curr/prev
-            rw(8),
-            ro(9),       // temperature curr/prev
-            rw(10),      // q_ac
-            uniform(11), // config
-        ],
+        label: Some("Thermal-Acoustic Pass Layout"),
+        entries: &entries,
     })
 }
 
@@ -331,59 +319,32 @@ fn build_bind_group(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
     buf: &WgpuThermalAcousticBuffers,
+    bindings: &[u32],
 ) -> wgpu::BindGroup {
+    let fields = [
+        &buf.pressure_curr,
+        &buf.pressure_prev,
+        &buf.velocity_x_curr,
+        &buf.velocity_x_prev,
+        &buf.velocity_y_curr,
+        &buf.velocity_y_prev,
+        &buf.velocity_z_curr,
+        &buf.velocity_z_prev,
+        &buf.temperature_curr,
+        &buf.temperature_prev,
+        &buf.q_ac,
+        &buf.config_buffer,
+    ];
+    let entries: Vec<_> = bindings
+        .iter()
+        .map(|&binding| wgpu::BindGroupEntry {
+            binding,
+            resource: fields[binding as usize].as_entire_binding(),
+        })
+        .collect();
     device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("Thermal-Acoustic Bind Group"),
+        label: Some("Thermal-Acoustic Pass Bind Group"),
         layout,
-        entries: &[
-            wgpu::BindGroupEntry {
-                binding: 0,
-                resource: buf.pressure_curr.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: 1,
-                resource: buf.pressure_prev.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: 2,
-                resource: buf.velocity_x_curr.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: 3,
-                resource: buf.velocity_x_prev.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: 4,
-                resource: buf.velocity_y_curr.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: 5,
-                resource: buf.velocity_y_prev.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: 6,
-                resource: buf.velocity_z_curr.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: 7,
-                resource: buf.velocity_z_prev.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: 8,
-                resource: buf.temperature_curr.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: 9,
-                resource: buf.temperature_prev.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: 10,
-                resource: buf.q_ac.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: 11,
-                resource: buf.config_buffer.as_entire_binding(),
-            },
-        ],
+        entries: &entries,
     })
 }

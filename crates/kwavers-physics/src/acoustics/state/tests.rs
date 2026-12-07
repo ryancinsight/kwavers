@@ -16,6 +16,7 @@ fn test_physics_state_creation() {
     state
         .initialize_field(field_indices::TEMPERATURE_IDX, ROOM_TEMPERATURE_K)
         .unwrap();
+    assert_eq!(state.get_field_unit(field_indices::TEMPERATURE_IDX), "K");
     let temp = state.get_field(field_indices::TEMPERATURE_IDX).unwrap();
 
     assert!(

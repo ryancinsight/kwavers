@@ -87,8 +87,8 @@ def test_helmholtz_steady_state_output(helmholtz_grid, helmholtz_medium,
     assert result.p_max[1] == p_far
 
 
-def test_helmholtz_wavenumber_setter_rejects_nonpositive():
-    """set_helmholtz_wavenumber rejects ≤ 0 with ValueError."""
+def test_helmholtz_frequency_setter_rejects_invalid_values():
+    """The frequency must be finite and positive."""
     grid = kw.Grid(nx=4, ny=4, nz=4, dx=1.0e-3, dy=1.0e-3, dz=1.0e-3)
     medium = kw.Medium.homogeneous(sound_speed=1500.0, density=1000.0)
     p0 = np.zeros((4, 4, 4), dtype=np.float64)
@@ -97,11 +97,9 @@ def test_helmholtz_wavenumber_setter_rejects_nonpositive():
     sensor = kw.Sensor.grid()
     sim = kw.Simulation(grid, medium, source, sensor, solver=kw.SolverType.Helmholtz)
 
-    with pytest.raises(ValueError, match="must be positive"):
-        sim.set_helmholtz_wavenumber(0.0)
-
-    with pytest.raises(ValueError, match="must be positive"):
-        sim.set_helmholtz_wavenumber(-1e6)
+    for frequency in (0.0, -1e6, float("nan"), float("inf")):
+        with pytest.raises(ValueError, match="must be finite and positive"):
+            sim.set_helmholtz_wavenumber(frequency)
 
 
 def test_helmholtz_wavenumber_getter_roundtrips():
@@ -120,21 +118,23 @@ def test_helmholtz_wavenumber_getter_roundtrips():
     assert sim.helmholtz_frequency == 1e6
 
 
-def test_helmholtz_without_explicit_frequency_uses_dt_fallback(helmholtz_grid,
-                                                                helmholtz_medium,
-                                                                helmholtz_source,
-                                                                helmholtz_sensor):
-    """Without set_helmholtz_wavenumber, the solver falls back to dt-derived k."""
+def test_helmholtz_requires_frequency_and_resolves_the_wavelength(
+    helmholtz_grid, helmholtz_medium, helmholtz_source, helmholtz_sensor,
+):
     sim = kw.Simulation(
         helmholtz_grid, helmholtz_medium, helmholtz_source, helmholtz_sensor,
         solver=kw.SolverType.Helmholtz,
     )
-    # Provide an explicit dt; k = 2π / (c·dt)
-    dt = 2.0e-6  # → f ≈ 500 kHz, λ ≈ 3 mm, kh ≈ 2.1 at 1 mm spacing
-    result = sim.run(time_steps=1, dt=dt)
+    with pytest.raises(RuntimeError, match="requires an explicit drive frequency"):
+        sim.run(time_steps=1, dt=2e-6)
 
-    assert result.num_sensors == 2
-    assert result.sensor_data.shape == (2, 1)
+    sim.set_helmholtz_wavenumber(500e3)
+    with pytest.raises(RuntimeError, match="at least 6 points per wavelength"):
+        sim.run(time_steps=1)
+
+    sim.set_helmholtz_wavenumber(50e3)
+    result = sim.run(time_steps=1, dt=2e-6)
+    assert result.sensor_data_shape == (2, 1)
     assert np.all(np.isfinite(result.sensor_data))
     assert np.all(result.sensor_data > 0.0)
 
@@ -194,7 +194,7 @@ def test_helmholtz_time_varying_source_produces_zero_field():
     sensor = kw.Sensor.from_mask(mask)
 
     sim = kw.Simulation(grid, medium, source, sensor, solver=kw.SolverType.Helmholtz)
-    # Should still run (returns zero field), but doesn't crash
+    sim.set_helmholtz_wavenumber(50e3)
     result = sim.run(time_steps=1)
     assert result.num_sensors == 1
     # Single-sensor result is flattened to 1D by simulation_run_result_to_py

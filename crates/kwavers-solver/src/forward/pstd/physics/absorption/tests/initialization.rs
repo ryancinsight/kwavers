@@ -1,6 +1,7 @@
 use super::{test_k_mag, uniform_symbols, zeros_k_mag};
 use crate::forward::pstd::config::{PSTDConfig, PowerLawDispersion};
 use crate::forward::pstd::physics::absorption::init::initialize_absorption_operators;
+use crate::forward::pstd::PSTDSolver;
 use kwavers_core::constants::cavitation::VISCOSITY_WATER;
 use kwavers_core::constants::fundamental::{DENSITY_WATER_NOMINAL, SOUND_SPEED_WATER_SIM};
 use kwavers_core::constants::numerical::MHZ_TO_HZ;
@@ -10,9 +11,12 @@ use kwavers_grid::Grid;
 use kwavers_medium::absorption::power_law::power_law_db_cm_to_np_omega_m;
 use kwavers_medium::HomogeneousMedium;
 use kwavers_physics::acoustics::mechanics::absorption::AbsorptionMode;
+use kwavers_source::GridSource;
 
 #[test]
 fn test_power_law_initialization() {
+    use kwavers_medium::AcousticProperties;
+
     let grid = Grid::new(32, 32, 32, 1e-3, 1e-3, 1e-3).unwrap();
     let mut medium = HomogeneousMedium::new(
         DENSITY_WATER_NOMINAL,
@@ -42,6 +46,16 @@ fn test_power_law_initialization() {
     )
     .unwrap()
     .expect("PowerLaw mode must return Some(AbsorptionKernel)");
+
+    // The existing homogeneous provider keeps its 1 MHz anchor without a config override.
+    let reference_loss = 0.75 * 100.0 * 10.0_f64.ln() / 20.0;
+    for frequency in [MHZ_TO_HZ, 2.0 * MHZ_TO_HZ] {
+        let expected = reference_loss * (frequency / MHZ_TO_HZ).powf(1.5);
+        let from_medium = medium.absorption_coefficient(0.0, 0.0, 0.0, &grid, frequency);
+        let from_kernel = kernel.alpha_si[[0, 0, 0]] * (TWO_PI * frequency).powf(1.5);
+        assert!((from_medium.into_base() - expected).abs() < 1e-12);
+        assert!((from_kernel - expected).abs() < 1e-12);
+    }
 
     let expected_tau = -4.246_711_703_873_091e-8;
     let expected_eta = -6.370_067_555_809_639e-5;
@@ -354,4 +368,74 @@ fn near_uniform_medium_exponent_resolves_to_its_midpoint_everywhere() {
         * (std::f64::consts::PI * midpoint / 2.0).tan();
     assert!(kernel.tau.iter().all(|&value| value == tau));
     assert!(kernel.eta.iter().all(|&value| value == eta));
+}
+
+#[test]
+fn medium_power_law_honors_typed_reference_frequency() {
+    use aequitas::systems::si::quantities::{Dimensionless, Frequency, ReciprocalLength};
+    use kwavers_medium::heterogeneous::HeterogeneousMedium;
+    use kwavers_medium::AcousticProperties;
+
+    let grid = Grid::new(8, 8, 8, 1e-3, 1e-3, 1e-3).unwrap();
+    let mut medium = HeterogeneousMedium::new(8, 8, 8, false);
+    medium.density.fill(DENSITY_WATER_NOMINAL);
+    medium.sound_speed.fill(SOUND_SPEED_WATER_SIM);
+    medium.alpha_power.fill(Dimensionless::from_base(1.5));
+    medium.reference_frequency = Frequency::from_base(2.0e6);
+    let loss = ReciprocalLength::from_base(8.634_694);
+    medium.absorption.fill(loss);
+    let config = PSTDConfig {
+        absorption_mode: AbsorptionMode::PowerLaw {
+            alpha_coeff: None,
+            alpha_power: 1.5,
+        },
+        ..PSTDConfig::default()
+    };
+    let mut solver =
+        PSTDSolver::new(config, grid.clone(), &medium, GridSource::new_empty()).unwrap();
+
+    for (frequency, expected) in [(1.0e6, 8.634_694 / 2.0_f64.powf(1.5)), (2.0e6, 8.634_694)] {
+        let from_medium = medium.absorption_coefficient(0.0, 0.0, 0.0, &grid, frequency);
+        assert!((from_medium.into_base() - expected).abs() < 1e-12);
+        solver.populate_alpha_np_m_at_frequency(TWO_PI * frequency);
+        let from_kernel = solver.alpha_np_m().unwrap()[[0, 0, 0]];
+        assert!(
+            (from_kernel - expected).abs() < 1e-12,
+            "{frequency} Hz: kernel {from_kernel} vs reference {expected} Np/m"
+        );
+    }
+}
+
+#[test]
+fn explicit_db_power_law_keeps_its_one_mhz_wire_reference() {
+    use aequitas::systems::si::quantities::{Dimensionless, Frequency, ReciprocalLength};
+    use kwavers_medium::heterogeneous::HeterogeneousMedium;
+
+    let grid = Grid::new(8, 8, 8, 1e-3, 1e-3, 1e-3).unwrap();
+    let mut medium = HeterogeneousMedium::new(8, 8, 8, false);
+    medium.density.fill(DENSITY_WATER_NOMINAL);
+    medium.sound_speed.fill(SOUND_SPEED_WATER_SIM);
+    medium.alpha_power.fill(Dimensionless::from_base(1.5));
+    medium.reference_frequency = Frequency::from_base(2.0e6);
+    medium
+        .absorption
+        .fill(ReciprocalLength::from_base(8.634_694));
+    let config = PSTDConfig {
+        absorption_mode: AbsorptionMode::PowerLaw {
+            alpha_coeff: Some(0.5),
+            alpha_power: 2.0,
+        },
+        ..PSTDConfig::default()
+    };
+    let mut solver =
+        PSTDSolver::new(config, grid.clone(), &medium, GridSource::new_empty()).unwrap();
+    for (frequency, scale) in [(1.0e6, 1.0), (2.0e6, 4.0)] {
+        let expected = 0.5 * 100.0 * 10.0_f64.ln() / 20.0 * scale;
+        solver.populate_alpha_np_m_at_frequency(TWO_PI * frequency);
+        let got = solver.alpha_np_m().unwrap()[[0, 0, 0]];
+        assert!(
+            (got - expected).abs() < 1e-12,
+            "{frequency} Hz: {got} vs {expected} Np/m"
+        );
+    }
 }

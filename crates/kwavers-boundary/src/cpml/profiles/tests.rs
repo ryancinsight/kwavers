@@ -227,6 +227,58 @@ fn test_fused_pml_matches_sequential_pml() {
     }
 }
 
+#[test]
+fn polynomial_order_grades_sigma_and_kappa() {
+    let c0 = SOUND_SPEED_WATER_SIM;
+    let dx = 1e-3;
+    let dt = 1e-7;
+    let grid = Grid::new(32, 32, 32, dx, dx, dx).expect("grid");
+    let config = CPMLConfig::with_thickness(10)
+        .with_alpha(2.0)
+        .with_cfs_pml(3.0, 0.0);
+    let quartic = CPMLProfiles::new(&config, &grid, c0, dt).expect("quartic profile");
+    let quadratic = CPMLProfiles::new(
+        &CPMLConfig {
+            polynomial_order: 2.0,
+            ..config
+        },
+        &grid,
+        c0,
+        dt,
+    )
+    .expect("quadratic profile");
+
+    // The innermost left PML cell is at q = 0.1, so q² / q⁴ = 100.
+    let sigma_ratio = quadratic.sigma_x[9] / quartic.sigma_x[9];
+    let kappa_ratio = (quadratic.kappa_x[9] - 1.0) / (quartic.kappa_x[9] - 1.0);
+    assert!((sigma_ratio - 100.0).abs() < 1e-9);
+    assert!((kappa_ratio - 100.0).abs() < 1e-9);
+}
+
+#[test]
+fn default_order_preserves_legacy_quartic_grading() {
+    let c0 = SOUND_SPEED_WATER_SIM;
+    let dx = 1e-3;
+    let grid = Grid::new(48, 48, 48, dx, dx, dx).expect("grid");
+    let config = CPMLConfig::default();
+    assert_eq!(config.polynomial_order, 4.0);
+    let profiles = CPMLProfiles::new(&config, &grid, c0, 1e-7).expect("profiles");
+    let wall_sigma = config.per_dimension_alpha.x * (c0 / dx);
+
+    for i in 0..config.per_dimension.x {
+        let q = (20.0 - i as f64) / 20.0;
+        let q_staggered = (20.0 - i as f64 - 0.5) / 20.0;
+        assert_eq!(
+            profiles.sigma_x[i].to_bits(),
+            (wall_sigma * q.powi(4)).to_bits()
+        );
+        assert_eq!(
+            profiles.sigma_x_sgx[i].to_bits(),
+            (wall_sigma * q_staggered.powi(4)).to_bits()
+        );
+    }
+}
+
 /// Roden-Gedney coefficients reduce to `b = exp(-sigma dt)` and `a = b - 1`.
 /// # Panics
 /// - Panics if `grid`.
@@ -371,46 +423,4 @@ fn test_cfs_pml_grading_and_coefficients() {
     );
 }
 
-/// ## Theorem
-/// `target_reflection` does not enter the absorbing profile: the σ grading is
-/// the k-Wave `pml_alpha·(c/dx)·q⁴` form, which carries no R₀ term. Tightening
-/// it changes nothing about how much energy the layer absorbs.
-///
-/// ## Why this is pinned
-/// The field reads as the PML's design reflection, so it invites being tuned
-/// for a quieter boundary. It feeds only [`CPMLConfig::theoretical_reflection`].
-/// Whether to wire the Roden–Gedney `σ_max = −(m+1)c₀ln(R₀)/(2d)` form in its
-/// place is a live question (KW-BND-099); until then the silence is asserted
-/// rather than left for a user to discover by not observing an effect.
-#[test]
-fn target_reflection_does_not_enter_the_profile() {
-    let grid = Grid::new(32, 32, 32, 1e-4, 1e-4, 1e-4).expect("grid");
-    let dt = 1e-8;
-
-    let build = |r0: f64| {
-        let config = CPMLConfig {
-            target_reflection: r0,
-            ..CPMLConfig::default()
-        };
-        CPMLProfiles::new(&config, &grid, SOUND_SPEED_WATER_SIM, dt).expect("profiles")
-    };
-
-    let loose = build(1e-3);
-    let tight = build(1e-12);
-
-    for (axis, (a, b)) in [
-        (0, (&loose.sigma_x, &tight.sigma_x)),
-        (1, (&loose.sigma_y, &tight.sigma_y)),
-        (2, (&loose.sigma_z, &tight.sigma_z)),
-    ] {
-        assert_eq!(
-            a.as_slice(),
-            b.as_slice(),
-            "sigma on axis {axis} must be independent of target_reflection"
-        );
-    }
-    assert_eq!(loose.b_x.as_slice(), tight.b_x.as_slice());
-    assert_eq!(loose.a_x.as_slice(), tight.a_x.as_slice());
-    assert_eq!(loose.b_x_sgx.as_slice(), tight.b_x_sgx.as_slice());
-    assert_eq!(loose.a_x_sgx.as_slice(), tight.a_x_sgx.as_slice());
-}
+mod reflection;

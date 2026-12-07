@@ -2,9 +2,9 @@
 //!
 //! Maps a measured shear modulus (or a region-of-interest of moduli) to a
 //! clinical stage using published shear-wave-elastography cut-offs. The leading
-//! application is **liver fibrosis** scored on the METAVIR `F0…F4` scale.
+//! application is **liver fibrosis**, grouped as F0/F1, F2, F3 and F4.
 //!
-//! These are *threshold lookups on validated reference tables*, not a trained
+//! These are *reference threshold lookups*, not a trained
 //! classifier — the cut-offs carry a documented `±15 %` protocol/manufacturer
 //! sensitivity (§11.11.1), so a borderline value near a boundary should be read
 //! together with the heterogeneity flag from [`classify_liver_roi`].
@@ -14,14 +14,11 @@
 //!   using supersonic shear imaging." *Ultrasound Med. Biol.* 37(9), 1361–1373.
 //! - EFSUMB Guidelines (2013/2017) on clinical elastography.
 
-/// METAVIR liver-fibrosis stage. Ordered by increasing severity
-/// (`F0 < F1 < F2 < F3 < F4`).
+/// Liver-fibrosis groups supported by the preliminary Bavu SSI thresholds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum FibrosisStage {
-    /// No fibrosis.
-    F0,
-    /// Portal fibrosis.
-    F1,
+    /// No or mild fibrosis (the study does not distinguish F0 from F1).
+    F0F1,
     /// Periportal fibrosis.
     F2,
     /// Bridging fibrosis.
@@ -30,51 +27,52 @@ pub enum FibrosisStage {
     F4,
 }
 
-/// METAVIR shear-modulus cut-offs `[μ kPa]` separating consecutive stages
-/// (`F0|F1 = 1.7`, `F1|F2 = 2.9`, `F2|F3 = 4.8`, `F3|F4 = 9.0`); 2D-SWE,
-/// fasting (Chapter 11 Table 10.4, the `μ` column).
-pub const METAVIR_SHEAR_MODULUS_CUTOFFS_KPA: [f64; 4] = [1.7, 2.9, 4.8, 9.0];
+/// Preliminary SSI Young's-modulus cut-offs (kPa) for F2, F3 and F4.
+/// Bavu et al. (2011), Table 2, p. 1368, DOI 10.1016/j.ultrasmedbio.2011.05.016.
+/// These are study-specific, not universal diagnostic thresholds.
+pub const BAVU_LIVER_YOUNGS_MODULUS_CUTOFFS_KPA: [f64; 3] = [9.12, 10.08, 13.30];
 
-/// Classify liver fibrosis from a shear modulus `μ` \`kPa` using the METAVIR
-/// cut-offs. A value on a boundary is assigned to the **higher** stage
-/// (intervals are `[lower, upper)`).
-///
-/// `μ ≤ 0` or non-finite returns `F0` (no measurable stiffening).
+/// Corresponding shear-modulus cut-offs (kPa), using E = 3μ.
+pub const METAVIR_SHEAR_MODULUS_CUTOFFS_KPA: [f64; 3] = [
+    BAVU_LIVER_YOUNGS_MODULUS_CUTOFFS_KPA[0] / 3.0,
+    BAVU_LIVER_YOUNGS_MODULUS_CUTOFFS_KPA[1] / 3.0,
+    BAVU_LIVER_YOUNGS_MODULUS_CUTOFFS_KPA[2] / 3.0,
+];
+
+/// Classify a finite positive shear-modulus measurement in kPa.
+/// Boundaries are assigned to the higher group. Invalid input returns None.
 #[must_use]
-pub fn classify_liver_fibrosis(shear_modulus_kpa: f64) -> FibrosisStage {
-    if !(shear_modulus_kpa.is_finite() && shear_modulus_kpa > 0.0) {
-        return FibrosisStage::F0;
+pub fn classify_liver_fibrosis(shear_modulus_kpa: f64) -> Option<FibrosisStage> {
+    if !shear_modulus_kpa.is_finite() || shear_modulus_kpa <= 0.0 {
+        return None;
     }
-    let c = &METAVIR_SHEAR_MODULUS_CUTOFFS_KPA;
-    if shear_modulus_kpa < c[0] {
-        FibrosisStage::F0
+    let c = METAVIR_SHEAR_MODULUS_CUTOFFS_KPA;
+    Some(if shear_modulus_kpa < c[0] {
+        FibrosisStage::F0F1
     } else if shear_modulus_kpa < c[1] {
-        FibrosisStage::F1
-    } else if shear_modulus_kpa < c[2] {
         FibrosisStage::F2
-    } else if shear_modulus_kpa < c[3] {
+    } else if shear_modulus_kpa < c[2] {
         FibrosisStage::F3
     } else {
         FibrosisStage::F4
-    }
+    })
 }
 
-/// Classify liver fibrosis from a shear-wave **speed** `c_S` \[m·s⁻¹] and tissue
-/// density `ρ` \[kg·m⁻³], via `μ = ρ c_S²` (then [`classify_liver_fibrosis`] in
-/// kPa). Non-positive `c_S`/`ρ` returns `F0`.
+/// Classify from shear-wave speed (m/s) and density (kg/m³).
+/// Invalid or unrepresentable measurements return None.
 #[must_use]
 pub fn classify_liver_fibrosis_from_speed(
     shear_speed_m_s: f64,
     density_kg_m3: f64,
-) -> FibrosisStage {
+) -> Option<FibrosisStage> {
     if !(shear_speed_m_s.is_finite()
         && density_kg_m3.is_finite()
         && shear_speed_m_s > 0.0
         && density_kg_m3 > 0.0)
     {
-        return FibrosisStage::F0;
+        return None;
     }
-    let mu_kpa = density_kg_m3 * shear_speed_m_s * shear_speed_m_s / 1.0e3; // Pa → kPa
+    let mu_kpa = density_kg_m3 * shear_speed_m_s * shear_speed_m_s / 1.0e3;
     classify_liver_fibrosis(mu_kpa)
 }
 
@@ -129,7 +127,13 @@ pub fn classify_roi<C>(samples_kpa: &[f64], classify: impl Fn(f64) -> C) -> Opti
 /// shear modulus `μ` \`kPa` plus the heterogeneity flag.
 #[must_use]
 pub fn classify_liver_roi(shear_modulus_kpa: &[f64]) -> Option<RoiStaging<FibrosisStage>> {
-    classify_roi(shear_modulus_kpa, classify_liver_fibrosis)
+    let roi = classify_roi(shear_modulus_kpa, classify_liver_fibrosis)?;
+    Some(RoiStaging {
+        category: roi.category?,
+        median_kpa: roi.median_kpa,
+        iqr_kpa: roi.iqr_kpa,
+        heterogeneous: roi.heterogeneous,
+    })
 }
 
 /// Prostate ROI staging (§11.11.2) from shear-modulus `μ` \`kPa` samples.
@@ -295,64 +299,47 @@ fn quantile_sorted(sorted: &[f64], q: f64) -> f64 {
 mod tests {
     use super::*;
 
-    /// Each METAVIR stage is selected by a representative modulus, and stages
-    /// increase monotonically with stiffness.
     #[test]
-    fn classifies_each_metavir_stage() {
-        assert_eq!(classify_liver_fibrosis(1.0), FibrosisStage::F0);
-        assert_eq!(classify_liver_fibrosis(2.0), FibrosisStage::F1);
-        assert_eq!(classify_liver_fibrosis(3.5), FibrosisStage::F2);
-        assert_eq!(classify_liver_fibrosis(6.0), FibrosisStage::F3);
-        assert_eq!(classify_liver_fibrosis(15.0), FibrosisStage::F4);
-
-        // Monotone: stiffer tissue never maps to a lower stage.
-        let mu = [1.0, 2.0, 3.5, 6.0, 15.0];
-        for w in mu.windows(2) {
-            assert!(classify_liver_fibrosis(w[0]) < classify_liver_fibrosis(w[1]));
+    fn bavu_boundaries_and_invalid_measurements() {
+        let stages = [
+            FibrosisStage::F0F1,
+            FibrosisStage::F2,
+            FibrosisStage::F3,
+            FibrosisStage::F4,
+        ];
+        for (i, &e) in BAVU_LIVER_YOUNGS_MODULUS_CUTOFFS_KPA.iter().enumerate() {
+            let mu = e / 3.0;
+            assert_eq!(classify_liver_fibrosis(mu), Some(stages[i + 1]));
+            assert_eq!(classify_liver_fibrosis(mu - 1e-9), Some(stages[i]));
         }
-    }
-
-    /// Boundaries are half-open `[lower, upper)`: a value exactly on a cut-off
-    /// goes to the higher stage; just below stays in the lower stage.
-    #[test]
-    fn boundary_values_round_to_higher_stage() {
-        assert_eq!(classify_liver_fibrosis(1.7), FibrosisStage::F1);
-        assert_eq!(classify_liver_fibrosis(1.7 - 1e-9), FibrosisStage::F0);
-        assert_eq!(classify_liver_fibrosis(9.0), FibrosisStage::F4);
-        assert_eq!(classify_liver_fibrosis(9.0 - 1e-9), FibrosisStage::F3);
-        // Non-physical input → F0.
-        assert_eq!(classify_liver_fibrosis(-1.0), FibrosisStage::F0);
-        assert_eq!(classify_liver_fibrosis(f64::NAN), FibrosisStage::F0);
-    }
-
-    /// Speed-based classification: μ = ρ c_S². c_S = 2.0 m/s at ρ=1000 ⇒
-    /// μ = 4.0 kPa ⇒ F2.
-    #[test]
-    fn classifies_from_shear_wave_speed() {
+        assert_eq!(classify_liver_fibrosis(1.0), Some(FibrosisStage::F0F1));
+        assert_eq!(classify_liver_fibrosis(2.0), Some(FibrosisStage::F0F1));
+        assert_eq!(classify_liver_fibrosis(14.0 / 3.0), Some(FibrosisStage::F4));
+        for invalid in [-1.0, 0.0, f64::NAN, f64::INFINITY] {
+            assert_eq!(classify_liver_fibrosis(invalid), None);
+            assert_eq!(classify_liver_fibrosis_from_speed(invalid, 1000.0), None);
+        }
         assert_eq!(
             classify_liver_fibrosis_from_speed(2.0, 1000.0),
-            FibrosisStage::F2
-        );
-        // c_S = 3.2 m/s ⇒ μ = 10.24 kPa ⇒ F4 (cirrhosis).
-        assert_eq!(
-            classify_liver_fibrosis_from_speed(3.2, 1000.0),
-            FibrosisStage::F4
+            Some(FibrosisStage::F3)
         );
         assert_eq!(
-            classify_liver_fibrosis_from_speed(0.0, 1000.0),
-            FibrosisStage::F0
+            classify_liver_fibrosis_from_speed(2.11, 1000.0),
+            Some(FibrosisStage::F4)
         );
+        assert_eq!(classify_liver_fibrosis_from_speed(f64::MAX, 1000.0), None);
     }
 
     /// ROI staging classifies the median and flags heterogeneity when
     /// `IQR > 0.3·median`.
     #[test]
     fn roi_classifies_median_and_flags_heterogeneity() {
-        // Homogeneous F2 ROI (tight spread around ~3.5 kPa).
-        let homo = [3.3, 3.4, 3.5, 3.6, 3.7];
+        // Homogeneous F2 ROI (tight spread around ~3.2 kPa, inside the
+        // Bavu-derived F2 band [3.04, 3.36)).
+        let homo = [3.1, 3.15, 3.2, 3.25, 3.3];
         let r = classify_liver_roi(&homo).expect("roi");
         assert_eq!(r.category, FibrosisStage::F2);
-        assert!((r.median_kpa - 3.5).abs() < 1e-9);
+        assert!((r.median_kpa - 3.2).abs() < 1e-9);
         assert!(!r.heterogeneous, "tight ROI must not be flagged");
 
         // Heterogeneous ROI: wide spread (IQR/median > 0.3).
@@ -365,8 +352,9 @@ mod tests {
         );
 
         // Drops invalid samples; empty after filtering → None.
+        // μ = 4.0 kPa sits in the Bavu-derived F3 band [3.36, 4.43).
         let cleaned = classify_liver_roi(&[f64::NAN, -1.0, 4.0]).expect("roi");
-        assert_eq!(cleaned.category, FibrosisStage::F2);
+        assert_eq!(cleaned.category, FibrosisStage::F3);
         assert!(classify_liver_roi(&[f64::NAN, -1.0]).is_none());
         assert!(classify_liver_roi(&[]).is_none());
     }

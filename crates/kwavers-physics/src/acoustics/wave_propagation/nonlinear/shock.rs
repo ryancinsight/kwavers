@@ -26,8 +26,9 @@ pub fn shock_formation_distance(
     // Shock formation distance (Hamilton & Blackstock 1998, §4.4, lossless plane wave):
     //   l_s = ρ₀ c₀³ / (β ω P₀)
     // Returns +∞ for P₀ = 0 (correct limit: no shock at zero amplitude).
-    // For absorbing media, use the Goldberg-number-corrected form; this lossless
-    // formula overestimates l_s when Γ = β ω P₀ / (ρ₀ c₀² α l_s) ≲ 1.
+    // Absorption reduces steepening and can delay or prevent shock formation.
+    // Its importance is measured by Γ = β ω P₀ / (ρ₀ c₀³ α) = 1/(α l_s),
+    // where α is the amplitude attenuation at the source frequency.
     if initial_pressure == 0.0 {
         return f64::INFINITY;
     }

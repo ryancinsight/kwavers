@@ -135,3 +135,42 @@ fn test_pinn_predict_mismatched_lengths() {
     let result = pinn.predict(&x, &t);
     assert_invalid_input(result, "x and t must have same length");
 }
+
+#[test]
+fn pinn_activation_1d_applies_tanh_with_a_single_hidden_width() -> KwaversResult<()> {
+    let mut pinn = PinnWave1D::<TestBackend>::new(PinnConfig {
+        hidden_layers: vec![1],
+        ..Default::default()
+    })?;
+
+    // Input weight and output weight both pass through x. All biases are zero.
+    let backend = TestBackend::default();
+    let fixed = [&[1.0_f32, 0.0][..], &[0.0], &[1.0], &[0.0]];
+    let parameters = pinn
+        .parameters()
+        .iter()
+        .zip(fixed)
+        .map(|(parameter, values)| {
+            be(Var::new(
+                be(coeus_tensor::Tensor::from_slice_on(
+                    parameter.tensor.shape().to_vec(),
+                    values,
+                    &backend,
+                ))?,
+                false,
+            ))
+        })
+        .collect::<KwaversResult<Vec<_>>>()?;
+    pinn.load_parameters(&parameters);
+
+    let x = array1(vec![0.5, 1.25]);
+    let t = array1(vec![0.0, 0.0]);
+    let prediction = pinn.predict(&x, &t)?;
+    for (&actual, &coordinate) in prediction.iter().zip(x.iter()) {
+        assert!(
+            (actual - coordinate.tanh()).abs() < 1e-6,
+            "x={coordinate}: expected tanh(x), got {actual}"
+        );
+    }
+    Ok(())
+}

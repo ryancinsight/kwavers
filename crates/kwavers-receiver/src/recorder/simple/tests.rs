@@ -84,3 +84,92 @@ fn pressure_stat_fill_errors_when_stats_not_requested() {
     assert!(recorder.fill_p_max(&mut out).is_err());
     assert_eq!(recorder.extract_p_max(), None);
 }
+
+#[test]
+fn reset_starts_a_new_record_without_reallocating_or_retaining_samples() {
+    use crate::recorder::fields::{SensorRecordField as F, SensorRecordSpec};
+
+    let mask = Array3::from_elem([1, 1, 1], true);
+    let spec = SensorRecordSpec::from_fields(&[
+        F::Pressure,
+        F::PressureMax,
+        F::PressureRms,
+        F::VelocityX,
+        F::VelocityY,
+        F::VelocityZ,
+        F::VelocityRmsX,
+        F::VelocityRmsY,
+        F::VelocityRmsZ,
+        F::IntensityX,
+        F::IntensityY,
+        F::IntensityZ,
+        F::IntensityAvgX,
+        F::IntensityAvgY,
+        F::IntensityAvgZ,
+    ]);
+    let mut recorder = SensorRecorder::with_spec(Some(&mask), (1, 1, 1), 2, spec).unwrap();
+    let mut record = |p, u, v, w| {
+        recorder
+            .record_step(&Array3::from_elem([1, 1, 1], p))
+            .unwrap();
+        recorder
+            .record_velocity_step(
+                &Array3::from_elem([1, 1, 1], u),
+                &Array3::from_elem([1, 1, 1], v),
+                &Array3::from_elem([1, 1, 1], w),
+            )
+            .unwrap();
+    };
+    record(23.0, 7.0, 8.0, 9.0);
+    record(19.0, 5.0, 6.0, 7.0);
+    let pointer = recorder
+        .pressure
+        .as_ref()
+        .unwrap()
+        .as_slice()
+        .unwrap()
+        .as_ptr();
+
+    recorder.reset();
+
+    assert_eq!(recorder.recorded_pressure_view().unwrap().shape(), [1, 0]);
+    assert_eq!(recorder.sensor_indices(), &[(0, 0, 0)]);
+    assert_eq!(
+        recorder
+            .pressure
+            .as_ref()
+            .unwrap()
+            .as_slice()
+            .unwrap()
+            .as_ptr(),
+        pointer
+    );
+    for buffer in [
+        &recorder.pressure,
+        &recorder.ux_data,
+        &recorder.uy_data,
+        &recorder.uz_data,
+        &recorder.ix_data,
+        &recorder.iy_data,
+        &recorder.iz_data,
+    ] {
+        assert_eq!(buffer.as_ref().unwrap().as_slice().unwrap(), &[0.0, 0.0]);
+    }
+    recorder
+        .record_step(&Array3::from_elem([1, 1, 1], 2.0))
+        .unwrap();
+    let velocity = Array3::from_elem([1, 1, 1], 3.0);
+    recorder
+        .record_velocity_step(&velocity, &velocity, &velocity)
+        .unwrap();
+
+    assert_eq!(recorder.recorded_pressure_view().unwrap().shape(), [1, 1]);
+    assert_eq!(recorder.extract_p_max().unwrap()[0], 2.0);
+    assert_eq!(recorder.extract_p_rms().unwrap()[0], 2.0);
+    assert_eq!(recorder.ux_stats.as_ref().unwrap().global_max(), 3.0);
+    assert_eq!(recorder.uy_stats.as_ref().unwrap().global_max(), 3.0);
+    assert_eq!(recorder.uz_stats.as_ref().unwrap().global_max(), 3.0);
+    assert_eq!(recorder.extract_i_avg_x().unwrap()[0], 6.0);
+    assert_eq!(recorder.extract_i_avg_y().unwrap()[0], 6.0);
+    assert_eq!(recorder.extract_i_avg_z().unwrap()[0], 6.0);
+}

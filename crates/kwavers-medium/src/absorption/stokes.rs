@@ -3,6 +3,7 @@
 use kwavers_core::constants::cavitation::VISCOSITY_WATER;
 use kwavers_core::constants::fundamental::{DENSITY_WATER, SOUND_SPEED_WATER};
 use kwavers_core::constants::numerical::TWO_PI;
+use kwavers_core::constants::state_dependent::StateDependentConstants;
 use kwavers_core::constants::thermodynamic::{
     ROOM_TEMPERATURE_C, SPECIFIC_HEAT_WATER, THERMAL_CONDUCTIVITY_WATER,
 };
@@ -55,7 +56,7 @@ impl StokesAbsorption {
         Self { params }
     }
 
-    /// Create model for water at given temperature
+    /// Create a liquid-water model for 0–100 °C near atmospheric pressure.
     #[must_use]
     pub fn water_at_temperature(temp_celsius: f64) -> Self {
         // Temperature-dependent properties for water
@@ -63,8 +64,7 @@ impl StokesAbsorption {
 
         let t = temp_celsius;
 
-        // Dynamic viscosity (Vogel equation), reference value VISCOSITY_WATER at 20°C
-        let viscosity = VISCOSITY_WATER * (20.0 / (t + 1.0)).exp();
+        let viscosity = StateDependentConstants::default().dynamic_viscosity_water(t);
 
         // Sound speed (Bilaniuk & Wong 1993)
         let sound_speed = 2.787860e-9f64.mul_add(
@@ -112,7 +112,7 @@ impl StokesAbsorption {
         Self::new(params)
     }
 
-    /// Calculate classical (Stokes-Kirchhoff) absorption coefficient.
+    /// Calculate classical (Stokes-Kirchhoff) absorption in Np/m for frequency in Hz.
     ///
     /// ## Formula (Pierce 1989, *Acoustics*, Eq. 10-7-5)
     ///
@@ -200,5 +200,54 @@ impl StokesAbsorption {
         }
 
         classical + relaxation_total
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Anchor check for the Vogel viscosity law (#1307): at 20 °C the Vogel
+    /// equation must reproduce the reference value `VISCOSITY_WATER`. The
+    /// pre-fix expression returned ≈2.59× this value at 20 °C.
+    #[test]
+    fn water_viscosity_matches_reference_at_20c() {
+        let model = StokesAbsorption::water_at_temperature(20.0);
+        let mu = model.params.viscosity;
+        let rel_err = (mu / VISCOSITY_WATER - 1.0).abs();
+        assert!(
+            rel_err < 0.001,
+            "μ(20 °C) = {mu} Pa·s, expected {VISCOSITY_WATER} Pa·s within 0.1% (rel err {rel_err})"
+        );
+    }
+
+    /// The Vogel constants sit ≈2% below the tabulated 0 °C value, so the
+    /// endpoints are pinned to a 3% band around the tabulated values
+    /// (1.787 mPa·s at 0 °C, 0.282 mPa·s at 100 °C) rather than exactly.
+    #[test]
+    fn water_viscosity_matches_tabulated_endpoints() {
+        for (temp_c, tabulated) in [(0.0, 1.787e-3), (100.0, 0.282e-3)] {
+            let model = StokesAbsorption::water_at_temperature(temp_c);
+            let mu = model.params.viscosity;
+            let rel_err = (mu / tabulated - 1.0).abs();
+            assert!(
+                rel_err < 0.03,
+                "μ({temp_c} °C) = {mu} Pa·s, expected {tabulated} Pa·s within 3% (rel err {rel_err})"
+            );
+        }
+    }
+
+    #[test]
+    fn water_absorption_at_one_mhz_matches_reference_bracket() {
+        // Stokes–Kirchhoff estimates from tabulated water properties and
+        // the model's bulk/shear viscosity ratio of 2.8.
+        for (temp_c, expected_np_m) in [(0.0, 0.052_799), (20.0, 0.025_212), (100.0, 0.006_530)] {
+            let actual =
+                StokesAbsorption::water_at_temperature(temp_c).absorption_at_frequency(1.0e6);
+            assert!(
+                (actual / expected_np_m - 1.0).abs() < 0.03,
+                "1 MHz absorption at {temp_c} °C: {actual} Np/m, expected {expected_np_m} within 3%"
+            );
+        }
     }
 }

@@ -5,6 +5,7 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
 use kwavers_grid::Grid as KwaversGrid;
+use kwavers_medium::absorption::power_law::reference_loss_from_decibels_per_centimetre;
 use kwavers_medium::heterogeneous::{HeterogeneousFactory, HeterogeneousMedium};
 use kwavers_medium::traits::Medium as MediumTrait;
 use kwavers_medium::HomogeneousMedium;
@@ -36,6 +37,9 @@ pub struct Medium {
 #[pymethods]
 impl Medium {
     /// Create a heterogeneous medium from 3D arrays.
+    ///
+    /// `absorption` is the k-Wave power-law prefactor in dB/(cm·MHz^y),
+    /// converted once to Np/m at 1 MHz for internal storage.
     #[new]
     #[pyo3(signature = (sound_speed, density, absorption=None, alpha_power=None, nonlinearity=None))]
     fn new(
@@ -78,8 +82,23 @@ impl Medium {
                     "absorption shape must match sound_speed shape",
                 ));
             }
+            let mut absorption_np_m = into_leto(abs_arr);
+            for value in absorption_np_m.iter_mut() {
+                if !value.is_finite() || *value < 0.0 {
+                    return Err(PyValueError::new_err(
+                        "All absorption values must be finite and non-negative",
+                    ));
+                }
+                let converted = reference_loss_from_decibels_per_centimetre(*value).into_base();
+                if !converted.is_finite() {
+                    return Err(PyValueError::new_err(
+                        "Absorption conversion to Np/m must be finite",
+                    ));
+                }
+                *value = converted;
+            }
             het.absorption =
-                kwavers_medium::heterogeneous::AbsorptionField::from_base(into_leto(abs_arr));
+                kwavers_medium::heterogeneous::AbsorptionField::from_base(absorption_np_m);
         }
 
         if let Some(py_ap) = alpha_power {
@@ -119,6 +138,8 @@ impl Medium {
     }
 
     /// Create a homogeneous medium with uniform properties.
+    ///
+    /// `absorption` is the k-Wave power-law prefactor in dB/(cm·MHz^y).
     #[staticmethod]
     #[pyo3(signature = (sound_speed, density, absorption=0.0, nonlinearity=0.0, alpha_power=1.0, grid=None))]
     fn homogeneous(
@@ -208,5 +229,87 @@ impl Medium {
         Ok(Medium {
             inner: MediumInner::Heterogeneous(Box::new(medium)),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn heterogeneous_constructor_rejects_converted_overflow() {
+        Python::attach(|py| {
+            let np = py.import("numpy").unwrap();
+            let shape = (4, 4, 4);
+            let sound_speed = np.call_method1("full", (shape, 1500.0)).unwrap();
+            let density = np.call_method1("full", (shape, 1000.0)).unwrap();
+            for index in [(0, 0, 0), (3, 3, 3)] {
+                let absorption = np.call_method1("full", (shape, 0.75)).unwrap();
+                absorption.set_item(index, f64::MAX).unwrap();
+                let error = Medium::new(
+                    sound_speed.extract().unwrap(),
+                    density.extract().unwrap(),
+                    Some(absorption.extract().unwrap()),
+                    None,
+                    None,
+                )
+                .err()
+                .expect("overflow must be rejected");
+                assert!(error.is_instance_of::<PyValueError>(py));
+                assert!(error.to_string().contains("Absorption conversion to Np/m"));
+            }
+        });
+    }
+
+    #[test]
+    fn heterogeneous_constructor_converts_each_absorption_coefficient_once() {
+        Python::attach(|py| {
+            let shape = (4, 4, 4);
+            let np = py.import("numpy").unwrap();
+            let sound_speed = np.call_method1("full", (shape, 1500.0)).unwrap();
+            let density = np.call_method1("full", (shape, 1000.0)).unwrap();
+            let absorption = np.call_method1("zeros", (shape,)).unwrap();
+            for (i, db) in [0.0, 0.75, 1.5, 3.0].into_iter().enumerate() {
+                for j in 0..4 {
+                    for k in 0..4 {
+                        absorption.set_item((i, j, k), db).unwrap();
+                    }
+                }
+            }
+            let medium = Medium::new(
+                sound_speed.extract().unwrap(),
+                density.extract().unwrap(),
+                Some(absorption.extract().unwrap()),
+                None,
+                None,
+            )
+            .expect("heterogeneous medium");
+            assert!(matches!(&medium.inner, MediumInner::Heterogeneous(_)));
+            let heterogeneous = medium.inner.as_medium();
+            let grid = KwaversGrid::new(4, 4, 4, 1e-3, 1e-3, 1e-3).expect("grid");
+            // Independent conversion: 20 log10(amplitude), with 100 cm/m.
+            let conversion = 100.0 * 10.0_f64.ln() / 20.0;
+            for (i, db) in [0.0, 0.75, 1.5, 3.0].into_iter().enumerate() {
+                let (x, y, z) = grid.indices_to_coordinates(i, 0, 0);
+                let actual = heterogeneous.alpha_coefficient(x, y, z, &grid).into_base();
+                assert!((actual - db * conversion).abs() < 1e-12);
+            }
+            let homogeneous = Medium::homogeneous(1500.0, 1000.0, 0.75, 0.0, 1.0, None)
+                .expect("homogeneous medium");
+            let expected = homogeneous
+                .inner
+                .as_medium()
+                .alpha_coefficient(grid.origin[0], grid.origin[1], grid.origin[2], &grid)
+                .into_base();
+            let actual = heterogeneous
+                .alpha_coefficient(
+                    grid.origin[0] + grid.dx,
+                    grid.origin[1],
+                    grid.origin[2],
+                    &grid,
+                )
+                .into_base();
+            assert!((actual - expected).abs() < 1e-12);
+        });
     }
 }

@@ -136,13 +136,11 @@ impl SourceHandler {
                     (rho_scale, 1.0)
                 }
                 SourceMode::Additive | SourceMode::AdditiveNoCorrection => {
-                    // K-Wave Python pre-scales source.p (Pa) → density (kg/m³) via:
-                    //   source_p *= 2*dt / (N * c0 * dx)
-                    // rho_scale = 2*dt / (n_dim * c0 * dx)
-                    // p_scale   = 2·dt·c₀ / (N_prop · dx)
+                    // When the pressure field is split across N densities,
+                    // each density receives the per-component mass source.
+                    // Conversion to total pressure cancels the factor 1/N.
                     let rho_scale = pressure_density_source_scale(c0_val, dt, dx, n_dim);
-                    let n_prop = self.source_propagation_dim.max(1.0);
-                    let p_scale = (2.0 * dt * c0_val) / (n_prop * dx);
+                    let p_scale = 2.0 * dt * c0_val / dx;
                     (rho_scale, p_scale)
                 }
             };

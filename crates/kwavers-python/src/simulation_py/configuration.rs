@@ -33,7 +33,6 @@ impl Simulation {
     ///     Helmholtz configuration built with
     ///     ``HelmholtzConfig().with_frequency(1e6)``.
     fn set_helmholtz_config(&mut self, config: PyHelmholtzConfig) {
-        self.helmholtz_frequency = config.inner.frequency;
         self.helmholtz_config = Some(config.inner);
     }
 

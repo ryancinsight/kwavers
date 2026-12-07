@@ -329,8 +329,9 @@ fn bubble_spectrum_length() {
 /// Blake threshold guard: a non-positive nucleus radius or a negative
 /// surface tension has no finite threshold — INFINITY, not this module's
 /// 0.0 invalid-input sentinel (0.0 Pa would claim cavitation at zero
-/// acoustic amplitude). σ = 0 stays on the formula path, where the closed
-/// form reduces to √2·P₀. NaN inputs take the same INFINITY path
+/// acoustic amplitude). σ = 0 stays on the formula path, where the Blake
+/// amplitude reduces to P₀ (no surface tension, no stabilisation above
+/// ambient). NaN inputs take the same INFINITY path
 /// (physics review 2026-11-27): their comparisons are all false, so the
 /// pre-review guard waved them through to the 0.0 finiteness fallback.
 #[test]
@@ -343,7 +344,27 @@ fn blake_threshold_pa_infinite_for_nonphysical_inputs() {
     assert!(blake_threshold_pa(5e-6, f64::NAN, 0.0728).is_infinite());
     let sigma_zero = blake_threshold_pa(5e-6, ATMOSPHERIC_PRESSURE, 0.0);
     assert!(
-        (sigma_zero - ATMOSPHERIC_PRESSURE * std::f64::consts::SQRT_2).abs() < 1.0,
-        "σ = 0 must stay on the formula path: got {sigma_zero:.1}"
+        (sigma_zero - ATMOSPHERIC_PRESSURE).abs() < 1.0,
+        "σ = 0 must stay on the formula path and return P₀: got {sigma_zero:.1}"
     );
+}
+
+/// Blake threshold values against the canonical Leighton table (issue
+/// #1246): water σ = 0.0725 N/m, P₀ = 101325 Pa, P_v = 0, with
+/// P_Blake = P₀ + (4σ/(3R₀))·√(2σ/(3·P_g0·R₀)), P_g0 = P₀ + 2σ/R₀.
+#[test]
+fn blake_threshold_pa_matches_canonical_leighton_values() {
+    let cases = [
+        (0.5e-6, 197_415.0),
+        (1.0e-6, 144_145.0),
+        (5.0e-6, 106_590.0),
+        (50.0e-6, 101_511.0),
+    ];
+    for (r0, expected) in cases {
+        let got = blake_threshold_pa(r0, ATMOSPHERIC_PRESSURE, 0.0725);
+        assert!(
+            (got - expected).abs() < 1.0,
+            "R₀ = {r0} m: got {got:.1} Pa, expected {expected:.1} Pa"
+        );
+    }
 }

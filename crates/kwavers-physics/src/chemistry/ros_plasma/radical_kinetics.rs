@@ -132,7 +132,11 @@ impl RadicalKinetics {
         k_t * ph_correction
     }
 
-    /// Calculate reaction rates for given concentrations
+    /// Calculate species production and consumption rates in mol/(m³·s).
+    ///
+    /// Input concentrations are in mol/m³. Reaction constants retain their
+    /// molar convention (mol/L), so mass action is evaluated in mol/(L·s)
+    /// and the reaction extent rate is converted back to mol/(m³·s).
     #[must_use]
     pub fn calculate_rates(
         &self,
@@ -143,16 +147,19 @@ impl RadicalKinetics {
         for reaction in &self.reactions {
             let k = self.rate_constant(reaction);
 
-            // Calculate reaction rate
+            // Evaluate mass action using molar concentrations.
             let mut rate = k;
             for (species, stoich) in &reaction.reactants {
                 if let Some(&conc) = concentrations.get(species) {
-                    rate *= conc.powf(*stoich);
+                    rate *= (conc * L_TO_M3).powf(*stoich);
                 } else {
                     rate = 0.0;
                     break;
                 }
             }
+
+            // Convert the reaction extent rate to mol/(m³·s).
+            rate /= L_TO_M3;
 
             // Apply stoichiometry
             for (species, stoich) in &reaction.reactants {
@@ -167,7 +174,8 @@ impl RadicalKinetics {
         rate_changes
     }
 
-    /// Add scavenger reactions (e.g., for dosimetry)
+    /// Add pseudo-first-order scavenger reactions (e.g., for dosimetry).
+    /// The effective rate constants include scavenger concentration and are in s⁻¹.
     pub fn add_scavenger(
         &mut self,
         scavenger_name: &str,
@@ -256,6 +264,50 @@ mod tests {
         let oh_recomb = &kinetics.reactions[0];
         let k = kinetics.rate_constant(oh_recomb);
         assert!((k - 5.5e9).abs() < 1e7); // Should be close to literature value
+    }
+
+    #[test]
+    fn hydroxyl_self_recombination_uses_si_concentrations() {
+        let kinetics = RadicalKinetics::new(7.0, 298.15);
+        let concentrations = HashMap::from([(ROSSpecies::HydroxylRadical, 1.0e-3)]);
+        let rates = kinetics.calculate_rates(&concentrations);
+
+        // 1 µM = 1e-3 mol/m³; k = 5.5e9 L/(mol·s).
+        // Reaction extent = 5.5 mol/(m³·s), with two OH consumed per event.
+        assert!((rates[&ROSSpecies::HydroxylRadical] + 11.0).abs() < 1e-10);
+        assert!((rates[&ROSSpecies::HydrogenPeroxide] - 5.5).abs() < 1e-10);
+    }
+
+    #[test]
+    fn mixed_reactants_and_first_order_scavenging_preserve_units() {
+        let mut kinetics = RadicalKinetics::new(7.0, 298.15);
+        kinetics.reactions = vec![RadicalReaction {
+            name: "Mixed second-order fixture".to_owned(),
+            reactants: vec![
+                (ROSSpecies::HydroxylRadical, 1.0),
+                (ROSSpecies::HydrogenPeroxide, 1.0),
+            ],
+            products: vec![(ROSSpecies::HydroperoxylRadical, 1.0)],
+            rate_constant: 2.0e6,
+            activation_energy: 0.0,
+            ph_factor: 0.0,
+        }];
+        kinetics.add_scavenger("fixture", 4.0, HashMap::new());
+        let concentrations = HashMap::from([
+            (ROSSpecies::HydroxylRadical, 2.0e-3),
+            (ROSSpecies::HydrogenPeroxide, 3.0e-3),
+        ]);
+        let rates = kinetics.calculate_rates(&concentrations);
+
+        // Second-order extent: 0.012 mol/(m³·s); first-order OH loss: 0.008.
+        assert!((rates[&ROSSpecies::HydroxylRadical] + 0.020).abs() < 1e-12);
+        assert!((rates[&ROSSpecies::HydrogenPeroxide] + 0.012).abs() < 1e-12);
+        assert!((rates[&ROSSpecies::HydroperoxylRadical] - 0.012).abs() < 1e-12);
+
+        let missing_reactant = HashMap::from([(ROSSpecies::HydroxylRadical, 2.0e-3)]);
+        let rates = kinetics.calculate_rates(&missing_reactant);
+        assert!((rates[&ROSSpecies::HydroxylRadical] + 0.008).abs() < 1e-12);
+        assert_eq!(rates[&ROSSpecies::HydroperoxylRadical], 0.0);
     }
 
     #[test]

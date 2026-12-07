@@ -41,16 +41,9 @@ pub enum SolverType {
     /// source masks and multi-component recording land in Phases A.3 and
     /// A.2.5 respectively.
     Elastic,
-    /// Pseudospectral elastic solver — drives the canonical PSTD step loop
-    /// with the `pstd::extensions::PstdElasticPlugin` for full elastic
-    /// (μ ≥ 0) propagation. With μ = 0 reduces exactly to baseline acoustic
-    /// PSTD per the plugin's acoustic-fluid-limit theorem.
-    ///
-    /// Currently velocity-source + sensor-mask only; no PML yet (short-
-    /// propagation diagnostics + cross-engine parity validation against
-    /// KWave.jl's `pstd_elastic_2d`). Adds boundary absorption in a follow-
-    /// up step. See `kwavers_solver::forward::pstd::extensions` and the
-    /// canonical solver matrix in `solver::forward` module docs.
+    /// Pseudospectral elastic solver backed by the Rust
+    /// ElasticPstdOrchestrator. It applies Lamé coefficients and density in
+    /// real space for both homogeneous and heterogeneous media.
     ElasticPSTD,
     /// Frequency-domain Helmholtz FEM solver for steady-state monochromatic fields.
     /// Supports FEM preconditioner types (Jacobi, ILU, AMG) and mesh-based domains.

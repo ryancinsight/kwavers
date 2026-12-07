@@ -4,11 +4,21 @@
 //!
 //! Let M receive elements be located at positions {**r**_i}_{i=1}^{M}, and let a
 //! voxel be located at **r**_v. For a plane-wave transmit event, element i
-//! receives the echo from **r**_v with one-way time-of-flight
+//! receives the echo from **r**_v with the round-trip time-of-flight
 //!
 //! ```text
-//!   τ_i(r_v) = |r_v − r_i| / c
+//!   τ_i(r_v) = τ_tx(r_v) + |r_v − r_i| / c,
+//!   τ_tx(r_v) = (r_v · u) / c,
+//!   u = (sin θ_xz · cos θ_yz, sin θ_yz, cos θ_xz · cos θ_yz)
 //! ```
+//!
+//! where `u` is the transmit steering direction for the frame (see
+//! [`BeamformingConfig3D::transmit_steering_angles`]) and time zero is the
+//! plane wave crossing the array reference plane through the array centre.
+//! For steering in the x–z plane only (θ_yz = 0) this reduces to
+//! `τ_tx = (z_v · cos θ + x_v · sin θ) / c`; broadside gives `τ_tx = z_v / c`.
+//! Omitting `τ_tx` ranges every reflector at twice its depth (and mirrors
+//! it about the array plane), so the transmit leg is not optional.
 //!
 //! The DAS estimate of the back-scattered pressure at **r**_v from N_f compounded
 //! frames is
@@ -69,6 +79,7 @@ pub fn delay_and_sum_cpu(
     apodization: &Beamforming3dApodizationWindow,
 ) -> KwaversResult<Array3<f32>> {
     let [frames, channels, samples, _] = rf_data.shape();
+    config.validate_transmit_frames(frames)?;
     let (vol_x, vol_y, vol_z) = config.volume_dims;
     let (nel_x, nel_y, nel_z) = config.num_elements_3d;
     let expected_channels = nel_x * nel_y * nel_z;
@@ -153,6 +164,12 @@ pub fn delay_and_sum_cpu(
         let mut coherent_sum = 0.0_f32;
 
         for frame in 0..frames {
+            // Plane-wave transmit leg for this frame's steering direction:
+            // τ_tx = (r_v · u) / c, shared by all receive elements.
+            let u = config.transmit_direction_for_frame(frame);
+            let tau_tx_s =
+                (pv[0] * u[0] as f32 + pv[1] * u[1] as f32 + pv[2] * u[2] as f32) / c * fs;
+
             for (ch, ep) in elem_pos.iter().enumerate() {
                 // Euclidean distance from element to voxel.
                 let dx_ = pv[0] - ep[0];
@@ -160,8 +177,8 @@ pub fn delay_and_sum_cpu(
                 let dz_ = pv[2] - ep[2];
                 let dist = (dx_ * dx_ + dy_ * dy_ + dz_ * dz_).sqrt();
 
-                // One-way receive delay (plane-wave transmit assumed).
-                let tau_s = dist / c * fs;
+                // Round-trip delay: transmit leg + one-way receive leg.
+                let tau_s = tau_tx_s + dist / c * fs;
                 coherent_sum += apod_flat[ch] * rf_get(frame, ch, tau_s);
             }
         }
@@ -186,7 +203,7 @@ mod tests {
     use kwavers_core::constants::numerical::MHZ_TO_HZ;
     use leto::Array4;
 
-    fn make_config(
+    pub(super) fn make_config(
         nel: (usize, usize, usize),
         elem_spacing: (f64, f64, f64),
         vol: (usize, usize, usize),
@@ -355,4 +372,111 @@ mod tests {
             vol[[0, 0, 0]]
         );
     }
+
+    /// Synthesize receive RF for one point reflector INDEPENDENTLY of the
+    /// beamformer: explicit time zero at the transmit event, the plane wave
+    /// crossing the array reference plane (z = 0 through the array centre) at
+    /// t = 0, and the true two-way travel time
+    /// `t_i = (r · u)/c + |r − e_i|/c` computed here from first principles.
+    ///
+    /// The pulse is a Gaussian in the sample domain (σ = 1 sample) deposited
+    /// around the exact fractional arrival sample. Element positions follow
+    /// the documented centring convention (array centre at the origin,
+    /// channel order ex-major, then ey, then ez).
+    pub(super) fn synthesize_point_reflector_rf(
+        config: &BeamformingConfig3D,
+        reflector: [f64; 3],
+        direction: [f64; 3],
+        n_samples: usize,
+    ) -> Array4<f32> {
+        let (nel_x, nel_y, nel_z) = config.num_elements_3d;
+        let (sx, sy, sz) = config.element_spacing_3d;
+        let c = config.sound_speed;
+        let fs = config.sampling_frequency;
+        let channels = nel_x * nel_y * nel_z;
+        let mut rf = Array4::<f32>::zeros((1, channels, n_samples, 1));
+        let tau_tx = (reflector[0] * direction[0]
+            + reflector[1] * direction[1]
+            + reflector[2] * direction[2])
+            / c;
+        let mut ch = 0_usize;
+        for ex in 0..nel_x {
+            for ey in 0..nel_y {
+                for ez in 0..nel_z {
+                    let ep = [
+                        (ex as f64 - (nel_x as f64 - 1.0) / 2.0) * sx,
+                        (ey as f64 - (nel_y as f64 - 1.0) / 2.0) * sy,
+                        (ez as f64 - (nel_z as f64 - 1.0) / 2.0) * sz,
+                    ];
+                    let dist = ((reflector[0] - ep[0]).powi(2)
+                        + (reflector[1] - ep[1]).powi(2)
+                        + (reflector[2] - ep[2]).powi(2))
+                    .sqrt();
+                    let s = (tau_tx + dist / c) * fs;
+                    let centre = s.round() as isize;
+                    for n in (centre - 3)..=(centre + 3) {
+                        if n >= 0 && (n as usize) < n_samples {
+                            let g = (-((n as f64 - s).powi(2)) / 2.0).exp();
+                            rf[[0, ch, n as usize, 0]] += g as f32;
+                        }
+                    }
+                    ch += 1;
+                }
+            }
+        }
+        rf
+    }
+
+    pub(super) fn argmax_voxel(vol: &Array3<f32>) -> (usize, usize, usize) {
+        let [nx, ny, nz] = vol.shape();
+        let mut best = (0_usize, 0_usize, 0_usize);
+        let mut best_val = f32::NEG_INFINITY;
+        for x in 0..nx {
+            for y in 0..ny {
+                for z in 0..nz {
+                    if vol[[x, y, z]] > best_val {
+                        best_val = vol[[x, y, z]];
+                        best = (x, y, z);
+                    }
+                }
+            }
+        }
+        best
+    }
+
+    /// ## Acceptance: two-way time-of-flight places the reflector at its true depth
+    ///
+    /// A point reflector at (0, 0, +10 mm) insonified by a broadside plane
+    /// wave (default configuration) must reconstruct at voxel (15, 15, 35)
+    /// of a 31×31×51 volume with 1 mm voxels centred on the array (z from
+    /// −25 mm to +25 mm). A receive-only delay law places the coherent peak
+    /// at twice the depth (z ≈ +20 mm, voxel index ≈ 45), so this test
+    /// fails on the pre-fix code by the 2× depth displacement.
+    /// # Panics
+    /// - Panics if the reconstructed peak is more than one voxel from the
+    ///   true reflector position.
+    ///
+    #[test]
+    fn das_point_reflector_images_at_true_depth_broadside() {
+        let config = make_config(
+            (5, 5, 1),
+            (1e-3, 1e-3, 1e-3),
+            (31, 31, 51),
+            1500.0,
+            10.0 * MHZ_TO_HZ,
+        );
+        // Reflector at (0, 0, +10 mm); broadside transmit direction +z.
+        let rf = synthesize_point_reflector_rf(&config, [0.0, 0.0, 10e-3], [0.0, 0.0, 1.0], 256);
+        let vol =
+            delay_and_sum_cpu(&rf, &config, &Beamforming3dApodizationWindow::Rectangular).unwrap();
+        let peak = argmax_voxel(&vol);
+        assert!(
+            peak.0.abs_diff(15) <= 1 && peak.1.abs_diff(15) <= 1 && peak.2.abs_diff(35) <= 1,
+            "broadside reflector must image at voxel (15, 15, 35) ± 1, got {peak:?} \
+             (z = {} mm)",
+            peak.2 as f64 - 25.0
+        );
+    }
 }
+#[cfg(test)]
+mod steered;

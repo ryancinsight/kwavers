@@ -1,6 +1,13 @@
 # Triplet-pulse Stage 2 RF fixture v1
 
-The integration test in [triplet_pulse_parity.rs](../../crates/kwavers-analysis/tests/triplet_pulse_parity.rs) compares the Rust reconstruction with the original Python prototype. As of the review of [#1178](https://github.com/ryancinsight/kwavers/pull/1178), the original RF archive, its approved digest and the Python source snapshot are outstanding. [#1119](https://github.com/ryancinsight/kwavers/pull/1119) records historical results.
+The integration target [triplet_pulse_parity](../../crates/kwavers-analysis/tests/triplet_pulse_parity/main.rs) holds two tests.
+
+| Test | Default run | Needs the archive | What it establishes |
+|---|---|---|---|
+| `point_sources::contrast_pipeline_on_point_sources` | Runs | No | `combine_methods` → `envelope_das` → `triplet_pulse_contrast` on synthesized point-source RF against values derived from the delay-and-sum definition. Phases 0 / 120 / 240 / 180° carry amplitudes 4 / 2 / 0 / 12, so the peaks are 1P = 4, PI = (4 + 12) / 2 = 8 and 3P = (4 + 2 + 0) / 3 = 2; ROI means and the dB values are recomputed independently. It does not compare with the Python prototype. |
+| `stage2_image_parity_vs_prototype` | `#[ignore]`d: not executed, listed as skipped | Yes | The 36 bubble-tag, six tissue-only and three ordering oracles below against the prototype's RF. No default run, local or hosted, reports this comparison as run or passed. |
+
+The ignored test compares the Rust reconstruction with the original Python prototype. Recovery of the archive is tracked as [KW-IMG-058](../../backlog/kw-img-058.md). As of the review of [#1178](https://github.com/ryancinsight/kwavers/pull/1178), the original RF archive, its approved digest and the Python source snapshot are outstanding. [#1119](https://github.com/ryancinsight/kwavers/pull/1119) records historical results.
 
 ## Acquisition and acceptance
 
@@ -34,9 +41,11 @@ run_dir="$(mktemp -d)"
 curl --fail --silent --show-error --location "$FIXTURE_URL" -o "$run_dir/rf.zip"
 python scripts/triplet_fixture.py unpack "$run_dir/rf.zip" "$FIXTURE_SHA256" "$run_dir/rf"
 export KWAVERS_TRIPLET_STAGE1_OUT="$run_dir/rf" KWAVERS_TRIPLET_PRINT_PARITY=1
-cargo test --locked -p kwavers-analysis --test triplet_pulse_parity -- stage2_image_parity_vs_prototype --exact --nocapture
+cargo nextest run --locked -p kwavers-analysis --run-ignored only --no-capture -E 'binary(triplet_pulse_parity) & test(=stage2_image_parity_vs_prototype)'
 ```
 
-For CI activation, cache the immutable archive by digest, verify it on every use, and require one named test to execute and pass. Record the candidate SHA, Cargo.lock digest, archive digest and test log. The existing workspace library-test shards use `--lib`, which omits this integration target.
+`stage2_image_parity_vs_prototype` is `#[ignore]`d because it needs this archive: a default run reports it skipped, and only `--run-ignored only` executes it (without the archive it fails at its first assertion). `cargo test ... -- <name> --exact` without `--ignored` also reports it ignored and exits 0, so it does not run the comparison.
+
+With the variable pointing at a directory that lacks `rf_a2_ph0.npy` (or unset with no archive at the default location), the ignored test fails with a message naming the directory. For CI activation, cache the immutable archive by digest, verify it on every use, and require the ignored test to execute and pass (a skipped run does not count). Record the candidate SHA, Cargo.lock digest, archive digest and test log. The existing workspace library-test shards use `--lib`, which omits this integration target.
 
 For visual comparison, export filtered/combined RF (32 × 1,800) and linear envelope DAS (49 × 57) from both implementations on the same verified inputs. Retain all 24 tag/band/method pairs at float64 precision. Display matched axes and scales, signed Rust-minus-Python residuals and whole-array RMS/max errors. Use the original Python code for the reference side. These comparison panels diagnose differences and leave the scalar acceptance criteria above intact.

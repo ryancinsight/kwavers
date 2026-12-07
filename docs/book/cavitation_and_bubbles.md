@@ -240,9 +240,9 @@ p_\infty = p_g - \frac{2\sigma}{R}
 \tag{5.3}
 $$
 
-For $\gamma = 1$ and small surface tension relative to ambient pressure,
-$p_\infty(R)$ has a maximum at a critical radius $R^*$, beyond which no
-equilibrium exists—the bubble becomes unstable and grows without bound.
+For $\gamma = 1$, $p_\infty(R)$ has a minimum at the critical radius $R^*$.
+When the external pressure falls below that minimum, there is no static
+equilibrium and the bubble can grow without bound.
 
 ### 5.4.2 Blake Threshold Derivation
 
@@ -288,9 +288,11 @@ amplitude threshold is $p_0 - P_B = p_0 + 4\sigma/(3R^*)$ — the quantity
 `blake_threshold` returns, which additionally carries the vapour pressure
 ($p_0 \to p_0 - p_v$ inside $p_{g0}$, and $+p_v$ in $P_B$). $\blacksquare$
 
-![Static equilibrium curve $p_\infty(R)$ for an air bubble in water at 1 atm.  The Blake threshold $P_B$ marks the turning point; no static equilibrium exists below this pressure.](figures/ch09/fig03_blake_threshold.png)
+![Static Blake rarefaction threshold versus equilibrium bubble radius at 1 atm.](figures/ch09/fig03_blake_threshold.png)
 
-*Figure 5.2: Computed from `kwavers_physics::acoustics::therapy::cavitation::constants`.*
+*Figure 5.2. The curve gives the acoustic amplitude $p_0 - P_B$ from
+`pykwavers.blake_threshold_pa` with zero vapor pressure. As the equilibrium
+bubble radius increases, the threshold approaches the ambient pressure.*
 
 **Implementation.**  Both saddle-point quantities of Theorem 5.3 are in
 `kwavers_physics::acoustics::mechanics::cavitation`: `blake_threshold` returns the

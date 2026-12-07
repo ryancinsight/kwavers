@@ -31,16 +31,27 @@ pub fn minnaert_resonance_radius(freq_hz: f64, gamma: f64, p0: f64, rho_l: f64) 
 
 /// Compute the Blake threshold pressure for inertial cavitation nucleation.
 ///
-/// ## Algorithm (Apfel 1981)
+/// ## Algorithm (Blake 1949; Leighton 1994)
 ///
-/// A stable bubble at equilibrium radius R₀ nucleates inertial cavitation
-/// when the acoustic pressure exceeds the Blake threshold:
+/// A gas-filled bubble at equilibrium radius R₀ becomes statically unstable
+/// when the liquid pressure falls to the Blake critical pressure
 /// ```text
-/// p_B = p_v − (4σ / 3R₀) · √(3 p₀ R₀ / (2σ))
+/// p_B = p_v − 4σ / (3 R_c),   R_c = R₀ · √(3 P_g0 R₀ / (2σ)),
+/// P_g0 = p₀ − p_v + 2σ/R₀,
+/// ```
+/// where P_g0 is the equilibrium gas pressure (Young–Laplace) and R_c the
+/// critical radius. Equivalently,
+/// ```text
+/// p_B = p_v − (4σ / 3R₀) · √(2σ / (3 P_g0 R₀)).
 /// ```
 ///
-/// The threshold is negative (tensile) and represents the critical
-/// underpressure at which a stable bubble begins inertial growth.
+/// This kernel returns the **absolute critical liquid pressure** p_B and
+/// delegates the saddle-point evaluation to the canonical
+/// `thresholds::blake_threshold`, which returns the acoustic amplitude
+/// P₀ − p_B for the same equilibrium; the conversion is p_B = p₀ − amplitude.
+///
+/// The threshold is negative (tensile) for small nuclei and tends to p_v
+/// as R₀ → ∞ (surface tension negligible).
 ///
 /// ## Arguments
 /// * `p0`    — ambient pressure (Pa)
@@ -53,19 +64,13 @@ pub fn minnaert_resonance_radius(freq_hz: f64, gamma: f64, p0: f64, rho_l: f64) 
 /// R₀ → 0 limit is −∞).
 #[must_use]
 pub fn blake_threshold(p0: f64, p_v: f64, r0: f64, sigma: f64) -> f64 {
-    // Guard (core cavitation-thresholds convention, adapted to this
-    // function's sign): a non-positive radius or a negative surface tension
-    // has no finite Blake pressure, so return NEG_INFINITY rather than the
-    // small-value fallback below, which would silently report a plausible
-    // finite tension for a non-existent nucleus.
-    if r0 <= 0.0 || sigma < 0.0 {
-        return f64::NEG_INFINITY;
-    }
-    if r0 < 1e-15 || sigma < 1e-15 {
-        return p_v - p0;
-    }
-    let factor = (3.0 * p0 * r0 / (2.0 * sigma)).sqrt();
-    (4.0 * sigma / (3.0 * r0)).mul_add(-factor, p_v)
+    // Use the typed canonical model for all radii and surface tensions.
+    // In particular, zero surface tension is not an invalid input.
+    let amplitude =
+        kwavers_physics::acoustics::mechanics::cavitation::core::thresholds::blake_threshold(
+            sigma, r0, p0, p_v,
+        );
+    p0 - amplitude
 }
 
 /// Estimate the Rayleigh collapse time fraction of the acoustic period.

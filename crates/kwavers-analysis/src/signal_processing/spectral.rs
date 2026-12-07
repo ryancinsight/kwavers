@@ -47,6 +47,7 @@
 //!   Signal Processing* (2nd ed.). Wiley.
 
 use apollo::{fft_1d_array, Complex64};
+use eunomia::FloatElement;
 use kwavers_core::constants::numerical::TWO_PI;
 use kwavers_core::error::{KwaversError, KwaversResult};
 use leto::{Array1, ArrayView1};
@@ -85,8 +86,8 @@ impl SpectralAnalysis {
     ///
     /// # Algorithm
     ///
-    /// 1. Build Hann window of length `config.fft_size`
-    /// 2. Divide `signal` into overlapping segments; zero-pad the last partial segment
+    /// 1. Build a Hann window (rectangular for two samples) of length `config.fft_size`
+    /// 2. Use overlapping full-length segments, ignoring any partial tail
     /// 3. Window each segment; compute periodogram via FFT
     /// 4. Average periodograms and apply frequency normalisation
     ///
@@ -95,7 +96,7 @@ impl SpectralAnalysis {
     /// * `sample_rate` – Sampling frequency (Hz); used for PSD normalisation to [unit²/Hz]
     ///
     /// # Returns
-    /// One-sided PSD of length `fft_size/2 + 1`, frequencies 0 … `sample_rate/2`.
+    /// One-sided PSD of length `fft_size/2 + 1`, from DC to the highest nonnegative FFT bin.
     /// If `signal.len() < fft_size`, the signal is zero-padded to one segment.
     ///
     /// # Errors
@@ -120,80 +121,68 @@ impl SpectralAnalysis {
 
         let n_signal = signal.size();
         let out_len = m / 2 + 1; // one-sided spectrum length
+        let mut psd_sum = Array1::<f64>::zeros([out_len]);
+        if n_signal == 0 {
+            return Ok(psd_sum);
+        }
 
         // ── Hann window ────────────────────────────────────────────────────────
         // w[n] = ½·(1 − cos(2πn/(M−1)))   for n = 0,…,M−1
         let window: Array1<f64> = Array1::from_shape_fn([m], |idx| {
             let n = idx[0];
-            0.5 * (1.0 - (TWO_PI * n as f64 / (m - 1) as f64).cos())
+            if m == 2 {
+                // A two-point symmetric Hann is all zeros.
+                1.0
+            } else {
+                0.5 * (1.0 - (TWO_PI * f64::from_count(n) / f64::from_count(m - 1)).cos())
+            }
         });
 
         // Window power normalisation factor: U = (1/M) Σ w[n]²
         // For Hann window U = 3/8 analytically; compute numerically for generality.
-        let u_norm: f64 = window.iter().map(|&w| w * w).sum::<f64>() / m as f64;
+        let u_norm: f64 = window.iter().map(|&w| w * w).sum::<f64>() / f64::from_count(m);
 
         // Normalisation divisor: f_s · M · U
-        let psd_scale = sample_rate * m as f64 * u_norm;
+        let psd_scale = sample_rate * f64::from_count(m) * u_norm;
 
         // ── Segment and average ────────────────────────────────────────────────
         let hop =
             ((m as f64 * (1.0 - self.config.overlap.clamp(0.0, 0.99))).round() as usize).max(1);
 
-        let mut psd_sum = Array1::<f64>::zeros([out_len]);
+        let mut windowed = Array1::<f64>::zeros([m]);
         let mut n_segments = 0usize;
-
-        let mut start = 0usize;
-        loop {
-            // Zero-pad the last segment if it doesn't fill the window
-            let mut segment = Array1::<f64>::zeros([m]);
-            let copy_len = (n_signal.saturating_sub(start)).min(m);
-            if copy_len == 0 {
-                break;
-            }
-            for i in 0..copy_len {
-                segment[i] = signal[start + i];
+        let last_start = n_signal.saturating_sub(m);
+        for start in (0..=last_start).step_by(hop) {
+            // For a short record there is exactly one start, so the unwritten
+            // part of the zero-initialised buffer remains padding.
+            let segment_len = (n_signal - start).min(m);
+            for i in 0..segment_len {
+                windowed[i] = signal[start + i] * window[i];
             }
 
-            // Apply Hann window
-            let windowed: Array1<f64> = Array1::from_shape_fn([m], |idx| {
-                let i = idx[0];
-                segment[i] * window[i]
-            });
-
-            // FFT and compute one-sided periodogram P[k] = |X[k]|² / (f_s · M · U)
             let spectrum: Array1<Complex64> = fft_1d_array(&windowed);
             for k in 0..out_len {
-                let power = spectrum[k].norm_sqr(); // |X[k]|²
-                                                    // Double-count non-DC, non-Nyquist bins for one-sided spectrum
-                let scale = if k == 0 || k == m / 2 { 1.0 } else { 2.0 };
+                let power = spectrum[k].norm_sqr();
+                let is_nyquist = m.is_multiple_of(2) && k == m / 2;
+                let scale = if k == 0 || is_nyquist { 1.0 } else { 2.0 };
                 psd_sum[k] += scale * power / psd_scale;
             }
-
             n_segments += 1;
-            start += hop;
-
-            if start >= n_signal {
-                break;
-            }
-        }
-
-        if n_segments == 0 {
-            return Ok(Array1::<f64>::zeros([out_len]));
         }
 
         // Average over all segments
-        Ok(psd_sum.mapv(|x| x / n_segments as f64))
+        Ok(psd_sum.mapv(|x| x / f64::from_count(n_segments)))
     }
 
     /// Frequency axis for the PSD output (Hz).
     ///
-    /// Returns `fft_size/2 + 1` frequencies from 0 to `sample_rate/2`.
+    /// Returns `fft_size/2 + 1` frequencies from DC to the highest nonnegative FFT bin.
     #[must_use]
     pub fn frequency_axis(&self, sample_rate: f64) -> Array1<f64> {
         let out_len = self.config.fft_size / 2 + 1;
         Array1::from_shape_fn([out_len], |idx| {
             let k = idx[0];
-            k as f64 * sample_rate / self.config.fft_size as f64
+            f64::from_count(k) * sample_rate / f64::from_count(self.config.fft_size)
         })
     }
 }
@@ -224,7 +213,7 @@ mod tests {
 
         let signal: Array1<f64> = Array1::from_shape_fn([n_samples], |idx_n| {
             let n = idx_n[0];
-            (2.0 * PI * f0 * n as f64 / sample_rate).sin()
+            (2.0 * PI * f0 * f64::from_count(n) / sample_rate).sin()
         });
 
         let psd = spectral.compute_psd(signal.view(), sample_rate).unwrap();
@@ -272,8 +261,8 @@ mod tests {
         // White-noise-like signal: sum of two incommensurate frequencies
         let signal: Array1<f64> = Array1::from_shape_fn([2048], |idx_n| {
             let n = idx_n[0];
-            (2.0 * PI * 1234.5 * n as f64 / sample_rate).sin()
-                + 0.5 * (2.0 * PI * 5678.9 * n as f64 / sample_rate).sin()
+            (2.0 * PI * 1234.5 * f64::from_count(n) / sample_rate).sin()
+                + 0.5 * (2.0 * PI * 5678.9 * f64::from_count(n) / sample_rate).sin()
         });
         let psd = spectral.compute_psd(signal.view(), sample_rate).unwrap();
         for (k, &v) in psd.iter().enumerate() {
@@ -324,14 +313,14 @@ mod tests {
 
         let signal: Array1<f64> = Array1::from_shape_fn([m], |idx| {
             let n = idx[0];
-            (2.0 * PI * f0 * n as f64 / fs).sin()
+            (2.0 * PI * f0 * f64::from_count(n) / fs).sin()
         });
 
-        let signal_power = signal.iter().map(|&x| x * x).sum::<f64>() / m as f64;
+        let signal_power = signal.iter().map(|&x| x * x).sum::<f64>() / f64::from_count(m);
         let psd = spectral.compute_psd(signal.view(), fs).unwrap();
 
         // Numerical integral: Σ PSD[k] × Δf   (Δf = fs/m)
-        let df = fs / m as f64;
+        let df = fs / f64::from_count(m);
         let integrated_power: f64 = psd.iter().sum::<f64>() * df;
 
         // The integrated power should be within a factor of 2 of the signal power
@@ -340,5 +329,39 @@ mod tests {
             integrated_power > signal_power * 0.3 && integrated_power < signal_power * 2.0,
             "Integrated PSD power {integrated_power:.4} vs signal power {signal_power:.4} — should be comparable"
         );
+    }
+    #[test]
+    fn overlap_does_not_add_partial_windows_to_a_single_full_record() {
+        let one_window = Array1::from_shape_fn([8], |idx| f64::from_count(idx[0]) + 1.0);
+        let with_tail = Array1::from_shape_fn([9], |idx| f64::from_count(idx[0]) + 1.0);
+        let reference = SpectralAnalysis::new(SpectralConfig {
+            fft_size: 8,
+            overlap: 0.0,
+        });
+        let overlapping = SpectralAnalysis::new(SpectralConfig {
+            fft_size: 8,
+            overlap: 0.75,
+        });
+
+        let expected = reference.compute_psd(one_window.view(), 8.0).unwrap();
+        for signal in [&one_window, &with_tail] {
+            let actual = overlapping.compute_psd(signal.view(), 8.0).unwrap();
+            assert!(actual
+                .iter()
+                .zip(expected.iter())
+                .all(|(a, b)| (a - b).abs() < 1.0e-12));
+        }
+    }
+
+    #[test]
+    fn odd_fft_includes_the_negative_frequency_partner_of_the_top_bin() {
+        let spectral = SpectralAnalysis::new(SpectralConfig {
+            fft_size: 5,
+            overlap: 0.0,
+        });
+        let impulse = Array1::from_shape_fn([5], |idx| if idx[0] == 2 { 1.0 } else { 0.0 });
+        let psd = spectral.compute_psd(impulse.view(), 5.0).unwrap();
+        // The centre Hann weight is 1; the squared weights sum to 1.5.
+        assert!((psd.iter().sum::<f64>() - 2.0 / 3.0).abs() < 1.0e-12);
     }
 }

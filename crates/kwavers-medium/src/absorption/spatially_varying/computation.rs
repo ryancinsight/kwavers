@@ -4,8 +4,8 @@ use leto::Array3;
 
 use kwavers_core::traversal::zip_mut;
 
+use super::super::dispersion::power_law_phase_velocity;
 use super::SpatiallyVaryingAbsorption;
-use kwavers_core::constants::numerical::TWO_PI;
 
 impl SpatiallyVaryingAbsorption {
     #[must_use]
@@ -103,43 +103,84 @@ impl SpatiallyVaryingAbsorption {
 
         Ok(())
     }
-    /// Phase velocity field.
-    /// # Errors
-    /// - Returns `KwaversError::InvalidInput` if the precondition for invalid or out-of-range input parameters is violated.
+    /// Phase velocity at `frequency` in Hz.
     ///
+    /// The supplied sound-speed field is the low-frequency limit, matching
+    /// the PSTD power-law dispersion convention. Lossy exponents at or below
+    /// one require an explicit positive speed anchor; use
+    /// [Self::phase_velocity_field_with_speed_reference] for those models or
+    /// for sound speeds measured at a nonzero frequency.
+    ///
+    /// # Errors
+    /// Returns an error if a field shape or the dispersion inputs are invalid.
     pub fn phase_velocity_field(
         &self,
         frequency: f64,
-        c0_field: &Array3<f64>,
+        reference_speed_field: &Array3<f64>,
+    ) -> KwaversResult<Array3<f64>> {
+        self.phase_velocity_field_with_speed_reference(frequency, 0.0, reference_speed_field)
+    }
+
+    /// Phase velocity with separate attenuation and sound-speed anchors.
+    ///
+    /// The sound-speed anchor and evaluation frequency are in Hz. A zero
+    /// sound-speed anchor uses the low-frequency speed convention for lossy
+    /// exponents above one. For the logarithmic exponent-one case, supply
+    /// a positive sound-speed anchor. The attenuation includes any configured
+    /// temperature correction. See [super::super::dispersion::power_law_phase_velocity].
+    ///
+    /// # Errors
+    /// Returns an error for mismatched fields, invalid frequencies or
+    /// coefficients, or a nonpositive/nonfinite phase velocity.
+    pub fn phase_velocity_field_with_speed_reference(
+        &self,
+        frequency: f64,
+        speed_reference_hz: f64,
+        reference_speed_field: &Array3<f64>,
     ) -> KwaversResult<Array3<f64>> {
         if !self.dispersion_correction {
-            return Ok(c0_field.clone());
+            return Ok(reference_speed_field.clone());
         }
 
-        if c0_field.shape() != self.alpha_0_field.shape() {
+        if reference_speed_field.shape() != self.alpha_0_field.shape() {
             return Err(KwaversError::InvalidInput(
                 "Sound speed field dimension mismatch".to_owned(),
             ));
         }
 
-        let [nx, ny, nz] = c0_field.shape();
-        let mut c_field = Array3::zeros([nx, ny, nz]);
-
-        let omega = TWO_PI * frequency;
+        let attenuation = if self.temperature_field.is_some() {
+            std::borrow::Cow::Owned(self.compute_absorption_field(self.f_ref))
+        } else {
+            std::borrow::Cow::Borrowed(&self.alpha_0_field)
+        };
+        let mut c_field = Array3::zeros(self.alpha_0_field.shape());
 
         zip_mut(
             c_field.view_mut(),
             (
-                c0_field.view(),
-                self.alpha_0_field.view(),
+                reference_speed_field.view(),
+                attenuation.view(),
                 self.gamma_field.view(),
             ),
-            |c, (&c0, &alpha_0, &gamma)| {
-                let tan_term = (std::f64::consts::PI * gamma / 2.0).tan();
-                let dispersion_factor = (alpha_0 * tan_term).mul_add(omega.powf(gamma - 1.0), 1.0);
-                *c = c0 / dispersion_factor;
+            |c, (&reference_speed, &alpha, &gamma)| {
+                *c = power_law_phase_velocity(
+                    frequency,
+                    speed_reference_hz,
+                    reference_speed,
+                    self.f_ref,
+                    alpha,
+                    gamma,
+                )
+                .unwrap_or(f64::NAN);
             },
         );
+
+        if c_field.iter().any(|speed| speed.is_nan()) {
+            return Err(KwaversError::InvalidInput(
+                "Power-law dispersion inputs must yield a finite, positive phase velocity"
+                    .to_owned(),
+            ));
+        }
 
         Ok(c_field)
     }

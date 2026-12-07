@@ -1,31 +1,34 @@
+use aequitas::systems::si::{
+    quantities::{Pressure, ThermodynamicTemperature, Velocity},
+    units::DegreeCelsius,
+};
+
 use super::StateDependentConstants;
 use crate::constants::fundamental::ACOUSTIC_ABSORPTION_TISSUE;
 use crate::constants::numerical::MHZ_TO_HZ;
 use crate::constants::thermodynamic::BODY_TEMPERATURE_C;
-use crate::constants::water::WaterProperties;
+use crate::constants::water::{if97_liquid_sound_speed, WaterProperties};
 
 impl StateDependentConstants {
-    /// Calculate speed of sound in water with temperature and pressure dependence
-    ///
-    /// Uses Del Grosso (1972) temperature model combined with Holton (1951) pressure model.
-    /// Valid range: 0-100°C, 0-10 MPa
-    ///
-    /// # Arguments
-    /// * `temperature` - Temperature [°C]
-    /// * `pressure` - Absolute pressure (Pa)
-    ///
-    /// # Returns
-    /// Speed of sound (m/s)
+    /// Speed of sound (m/s) in pure liquid water at °C and absolute Pa.
+    /// IAPWS IF97 Region 1; returns NaN outside the liquid model's domain.
     #[must_use]
     pub fn sound_speed_water(&self, temperature: f64, pressure: f64) -> f64 {
-        let c0 = WaterProperties::sound_speed(temperature);
+        self.sound_speed_water_typed(
+            ThermodynamicTemperature::from_affine_unit::<DegreeCelsius>(temperature),
+            Pressure::from_base(pressure),
+        )
+        .map_or(f64::NAN, Velocity::into_base)
+    }
 
-        // Add pressure dependence: c(p) = c₀(1 + β·Δp)
-        // Pressure coefficient β ≈ 1.0e-10 Pa⁻¹ (Holton 1951)
-        let beta = 1.0e-10; // Pa⁻¹
-        let delta_p = pressure - self.reference_pressure;
-
-        c0 * (1.0 + beta * delta_p)
+    /// Typed speed of sound in the supported pure-liquid IF97 domain.
+    #[must_use]
+    pub fn sound_speed_water_typed(
+        &self,
+        temperature: ThermodynamicTemperature,
+        pressure: Pressure,
+    ) -> Option<Velocity> {
+        if97_liquid_sound_speed(temperature, pressure)
     }
 
     /// Calculate nonlinear parameter B/A for water with temperature dependence

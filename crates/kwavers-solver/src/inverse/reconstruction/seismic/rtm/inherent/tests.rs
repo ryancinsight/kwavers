@@ -1,7 +1,4 @@
-//! Unit tests for RTM imaging conditions and Laplacian operator.
-//!
-//! All expected values are derived from the closed-form definitions of each
-//! imaging condition; no empirical tolerances or magic numbers.
+//! Analytic and scalar-reference tests for RTM imaging and propagation.
 
 #[cfg(test)]
 mod cases {
@@ -10,6 +7,7 @@ mod cases {
     use crate::inverse::reconstruction::seismic::config::{
         RtmImagingCondition, SeismicImagingConfig,
     };
+    use crate::inverse::reconstruction::seismic::constants::RTM_AMPLITUDE_THRESHOLD;
     use crate::inverse::reconstruction::seismic::rtm::ReverseTimeMigration;
     use kwavers_core::constants::fundamental::SOUND_SPEED_WATER_SIM;
     use kwavers_grid::Grid;
@@ -212,5 +210,254 @@ mod cases {
              energy in the medium (regression to hardcoded 15 Hz wavelet at \
              MHz-scale dt would do this)"
         );
+    }
+
+    fn rtm_sampling_fixture() -> (ReverseTimeMigration, Grid) {
+        const DX: f64 = 1.0;
+        const CELLS_PER_WAVELENGTH: f64 = 10.0;
+        let c = SOUND_SPEED_WATER_SIM;
+        let [nx, ny, nz] = [9, 7, 7];
+        let config = SeismicImagingConfig {
+            nx,
+            ny,
+            nz,
+            dt: 0.3 * DX / (c * 3.0_f64.sqrt()),
+            source_frequency_hz: c / (CELLS_PER_WAVELENGTH * DX),
+            ..SeismicImagingConfig::default()
+        };
+        let grid = Grid::new(nx, ny, nz, DX, DX, DX).unwrap();
+        let rtm = ReverseTimeMigration::new(config, Array3::from_elem([nx, ny, nz], c));
+        (rtm, grid)
+    }
+
+    #[test]
+    fn source_frames_match_independently_terminated_runs() {
+        let (rtm, grid) = rtm_sampling_fixture();
+        let pos = (4, 3, 3);
+        let frames = rtm.forward_propagation(pos, &grid, 64).unwrap();
+
+        assert_eq!(frames.shape(), [64, grid.nx, grid.ny, grid.nz]);
+        // At about 58 steps per source period, the old 10-step interpolation
+        // changes intermediate frames and leaves steps 61 through 63 empty.
+        for n_steps in [22, 26, 61, 62, 63, 64] {
+            let t = n_steps - 1;
+            let prefix = rtm.forward_propagation(pos, &grid, n_steps).unwrap();
+            let reference = prefix.slice_with::<3>(&s![t, .., .., ..]).unwrap();
+            let actual = frames.slice_with::<3>(&s![t, .., .., ..]).unwrap();
+
+            assert!(reference.iter().any(|p| p.abs() > 1e-12), "empty frame {t}");
+            assert!(
+                actual.iter().eq(reference.iter()),
+                "source frame {t} did not match the same propagation ending at that step"
+            );
+        }
+    }
+
+    #[test]
+    fn source_and_receiver_frames_match_the_injection_sample_time() {
+        use aequitas::systems::si::quantities::{Frequency, Pressure, Time};
+        use kwavers_signal::DomainRickerWavelet;
+
+        let (rtm, grid) = rtm_sampling_fixture();
+        let pos = (4, 3, 3);
+        let source = DomainRickerWavelet::causal(
+            Frequency::from_base(rtm.config.source_frequency_hz),
+            Pressure::from_base(1.0),
+        )
+        .unwrap()
+        .samples(Time::from_base(rtm.config.dt), 1)
+        .unwrap()
+        .next()
+        .unwrap();
+        let forward = rtm.forward_propagation(pos, &grid, 1).unwrap();
+        let receiver_data = Array2::from_elem([1, 1], 3.0);
+        let backward = rtm
+            .backward_propagation(&receiver_data, &[pos], &grid, 1)
+            .unwrap();
+
+        let idx = [0, pos.0, pos.1, pos.2];
+        assert_eq!(forward[idx], source);
+        assert_eq!(backward[idx], receiver_data[[0, 0]]);
+    }
+
+    fn reference_wavefield(
+        grid: &Grid,
+        courant: [f64; 3],
+        position: (usize, usize, usize),
+        n_steps: usize,
+        samples: impl Iterator<Item = (usize, f64)>,
+    ) -> Array4<f64> {
+        let shape = [grid.nx, grid.ny, grid.nz];
+        let mut history = Array4::zeros([n_steps, grid.nx, grid.ny, grid.nz]);
+        let mut previous = Array3::<f64>::zeros(shape);
+        let mut current = Array3::<f64>::zeros(shape);
+        let mut next = Array3::<f64>::zeros(shape);
+        for (time, sample) in samples {
+            current[[position.0, position.1, position.2]] += sample;
+            history
+                .slice_with_mut(&s![time, .., .., ..])
+                .unwrap()
+                .assign(&current);
+            for i in 0..grid.nx {
+                for j in 0..grid.ny {
+                    for k in 0..grid.nz {
+                        let index = [i, j, k];
+                        let p = current[index];
+                        let mut value = 2.0 * p - previous[index];
+                        if (0..3).all(|axis| (2..shape[axis] - 2).contains(&index[axis])) {
+                            for axis in 0..3 {
+                                let mut neighbor = index;
+                                neighbor[axis] -= 2;
+                                let far_left = current[neighbor];
+                                neighbor[axis] += 1;
+                                let near_left = current[neighbor];
+                                neighbor[axis] += 2;
+                                let near_right = current[neighbor];
+                                neighbor[axis] += 1;
+                                let far_right = current[neighbor];
+                                value += courant[axis].powi(2)
+                                    * (-far_left + 16.0 * near_left - 30.0 * p + 16.0 * near_right
+                                        - far_right)
+                                    / 12.0;
+                            }
+                        }
+                        next[index] = value;
+                    }
+                }
+            }
+            std::mem::swap(&mut previous, &mut current);
+            std::mem::swap(&mut current, &mut next);
+        }
+        history
+    }
+
+    #[test]
+    fn migrate_shot_matches_scalar_leapfrog_in_both_directions() {
+        use aequitas::systems::si::quantities::{Frequency, Pressure, Time};
+        use kwavers_signal::DomainRickerWavelet;
+
+        let [nx, ny, nz] = [17, 11, 9];
+        let n_steps = 128;
+        let c = SOUND_SPEED_WATER_SIM;
+        let dx = 1.0;
+        let dt = 0.3 * dx / (c * 3.0_f64.sqrt());
+        let frequency = c / (10.0 * dx);
+        let grid = Grid::new(nx, ny, nz, dx, 1.2 * dx, 0.9 * dx).unwrap();
+        let courant = [grid.dx, grid.dy, grid.dz].map(|spacing| c * dt / spacing);
+        let config = SeismicImagingConfig {
+            nx,
+            ny,
+            nz,
+            dt,
+            source_frequency_hz: frequency,
+            rtm_imaging_condition: RtmImagingCondition::ZeroLag,
+            ..SeismicImagingConfig::default()
+        };
+        let source = (5, 5, 4);
+        let receiver = (11, 5, 4);
+        let shots = Array2::from_shape_fn([1, n_steps], |[_, time]| {
+            let cycles = (f64::from(u32::try_from(time).unwrap()) - 105.0) / 8.0;
+            (1.0 - 2.0 * cycles * cycles) * (-cycles * cycles).exp()
+        });
+        let source_signal =
+            DomainRickerWavelet::causal(Frequency::from_base(frequency), Pressure::from_base(1.0))
+                .unwrap()
+                .samples(Time::from_base(dt), n_steps)
+                .unwrap();
+        let forward =
+            reference_wavefield(&grid, courant, source, n_steps, source_signal.enumerate());
+        let backward = reference_wavefield(
+            &grid,
+            courant,
+            receiver,
+            n_steps,
+            (0..n_steps).rev().map(|time| (time, shots[[0, time]])),
+        );
+
+        let mut rtm = ReverseTimeMigration::new(config, Array3::from_elem([nx, ny, nz], c));
+        rtm.migrate_shot(&shots, source, &[receiver], &grid)
+            .unwrap();
+        let mut peak_reference = 0.0_f64;
+        let mut max_error = 0.0_f64;
+        for i in 0..nx {
+            for j in 0..ny {
+                for k in 0..nz {
+                    let expected: f64 = (0..n_steps)
+                        .map(|t| (forward[[t, i, j, k]], backward[[t, i, j, k]]))
+                        .filter(|(source, _)| source.abs() > RTM_AMPLITUDE_THRESHOLD)
+                        .map(|(source, receiver)| source * receiver)
+                        .sum();
+                    let actual = rtm.get_image()[[i, j, k]];
+                    assert!(actual.is_finite(), "nonfinite image at ({i},{j},{k})");
+                    peak_reference = peak_reference.max(expected.abs());
+                    max_error = max_error.max((actual - expected).abs());
+                }
+            }
+        }
+        assert!(
+            peak_reference > 1e-3,
+            "reference shot must produce a signal"
+        );
+        assert!(
+            max_error / peak_reference < 1e-10,
+            "RTM image differs from independent leapfrog: max error {max_error:e}, reference peak {peak_reference:e}",
+        );
+    }
+
+    #[test]
+    fn reverse_propagation_keeps_gaussian_pulse_amplitude_and_speed() {
+        const NX: usize = 101;
+        const CENTER: usize = NX / 2;
+        const STEPS: usize = 64;
+        const DX: f64 = 1.0;
+        const TRANSVERSE_SPACING: f64 = 1000.0;
+        const COURANT: f64 = 0.3;
+        let c = SOUND_SPEED_WATER_SIM;
+        let grid = Grid::new(NX, 5, 5, DX, TRANSVERSE_SPACING, TRANSVERSE_SPACING).unwrap();
+        let config = SeismicImagingConfig {
+            nx: NX,
+            ny: 5,
+            nz: 5,
+            dt: COURANT * DX / c,
+            ..SeismicImagingConfig::default()
+        };
+        let rtm = ReverseTimeMigration::new(config, Array3::from_elem([NX, 5, 5], c));
+        let positions: Vec<_> = (2..NX - 2).map(|i| (i, 2, 2)).collect();
+        let mut shots = Array2::zeros([positions.len(), STEPS + 1]);
+        let gaussian = |i: usize| {
+            (-0.5 * (f64::from(u32::try_from(i.abs_diff(CENTER)).unwrap()) / 4.0).powi(2)).exp()
+        };
+        for (channel, &(i, _, _)) in positions.iter().enumerate() {
+            let p = gaussian(i);
+            let dxx = (-gaussian(i - 2) + 16.0 * gaussian(i - 1) - 30.0 * p
+                + 16.0 * gaussian(i + 1)
+                - gaussian(i + 2))
+                / (12.0 * DX * DX);
+            let laplacian = dxx - 5.0 * p / TRANSVERSE_SPACING.powi(2);
+            shots[[channel, STEPS]] = p;
+            // After the first step from an empty previous field, impose the
+            // half-acceleration starting level for a Gaussian at rest.
+            shots[[channel, STEPS - 1]] = -p - 0.5 * (COURANT * DX).powi(2) * laplacian;
+        }
+
+        let history = rtm
+            .backward_propagation(&shots, &positions, &grid, STEPS + 1)
+            .unwrap();
+        let expected_travel = f64::from(u32::try_from(STEPS).unwrap()) * COURANT;
+        for half in [2..CENTER, CENTER + 1..NX - 2] {
+            let peak = half
+                .max_by(|&i, &j| history[[0, i, 2, 2]].total_cmp(&history[[0, j, 2, 2]]))
+                .unwrap();
+            let travel = f64::from(u32::try_from(peak.abs_diff(CENTER)).unwrap());
+            let amplitude = history[[0, peak, 2, 2]];
+            assert!(
+                (travel - expected_travel).abs() <= 1.0,
+                "wave peak at {peak} traveled {travel} grid cells; expected {expected_travel}",
+            );
+            assert!(
+                (amplitude - 0.5).abs() < 0.015,
+                "wave peak amplitude {amplitude}"
+            );
+        }
     }
 }

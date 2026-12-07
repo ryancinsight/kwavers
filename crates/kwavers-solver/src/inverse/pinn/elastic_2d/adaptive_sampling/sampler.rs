@@ -1,5 +1,6 @@
 use super::BatchIterator;
 use kwavers_core::error::{KwaversError, KwaversResult};
+use rand::distributions::Open01;
 use rand::prelude::*;
 
 /// Adaptive sampling strategy: how collocation points are selected.
@@ -64,14 +65,14 @@ impl AdaptiveSampler {
         }
     }
 
-    /// Resample collocation points based on PDE residuals.
+    /// Select exactly `n_points` distinct candidate indices and update the batch pool.
+    ///
+    /// Where there are too few eligible weighted or threshold candidates,
+    /// fill the remaining slots uniformly from the unused candidates.
+    ///
     /// # Errors
-    /// - Returns [`crate::KwaversError::InvalidInput`] if the precondition for invalid or out-of-range input parameters is violated.
-    /// - Propagates any [`crate::KwaversError`] returned by called functions.
-    ///
-    /// # Panics
-    /// - Panics if an internal invariant assumed to hold at this call site is violated.
-    ///
+    /// Returns `InvalidInput` for an empty candidate pool or when the requested
+    /// sample is larger than the pool.
     pub fn resample(&mut self, residuals: &[f64]) -> KwaversResult<Vec<usize>> {
         let n_candidates = residuals.len();
         if n_candidates == 0 {
@@ -86,110 +87,96 @@ impl AdaptiveSampler {
             )));
         }
 
-        match &self.strategy.clone() {
-            ElasticAdaptiveSamplingStrategy::Uniform => {
-                let mut indices: Vec<usize> = (0..n_candidates).collect();
-                indices.shuffle(&mut self.rng);
-                indices.truncate(self.n_points);
-                Ok(indices)
-            }
+        let mut selected = Vec::with_capacity(self.n_points);
+        match self.strategy {
+            ElasticAdaptiveSamplingStrategy::Uniform => {}
             ElasticAdaptiveSamplingStrategy::ResidualWeighted { alpha, keep_ratio } => {
-                let (alpha, keep_ratio) = (*alpha, *keep_ratio);
-                let weights: Vec<f64> = residuals.iter().map(|&r| r.abs().powf(alpha)).collect();
-                let total_weight: f64 = weights.iter().sum();
-                if total_weight == 0.0 {
-                    return self.resample(&vec![1.0; n_candidates]);
-                }
-                let probs: Vec<f64> = weights.iter().map(|w| w / total_weight).collect();
                 let n_new = ((1.0 - keep_ratio) * self.n_points as f64) as usize;
-                let n_keep = self.n_points - n_new;
-                let mut selected = Vec::with_capacity(self.n_points);
-                if n_keep > 0 && !self.current_indices.is_empty() {
-                    let mut old = self.current_indices.clone();
-                    old.shuffle(&mut self.rng);
-                    selected.extend_from_slice(&old[..n_keep.min(old.len())]);
+                let n_keep = self.n_points.saturating_sub(n_new);
+                if n_keep > 0 {
+                    selected.extend(
+                        self.current_indices
+                            .iter()
+                            .copied()
+                            .filter(|&index| index < n_candidates)
+                            .choose_multiple(&mut self.rng, n_keep),
+                    );
                 }
-                selected.extend(self.weighted_sample(&probs, n_new)?);
-                self.current_indices = selected.clone();
-                Ok(selected)
+                self.extend_weighted_sample(residuals, alpha, &mut selected);
             }
             ElasticAdaptiveSamplingStrategy::ImportanceThreshold {
                 threshold,
                 top_k_ratio,
             } => {
-                let (threshold, top_k_ratio) = (*threshold, *top_k_ratio);
-                let mut candidates: Vec<(usize, f64)> = residuals
+                let mut candidates: Vec<_> = residuals
                     .iter()
+                    .map(|residual| residual.abs())
                     .enumerate()
-                    .filter(|(_, &r)| r.abs() >= threshold)
-                    .map(|(i, &r)| (i, r.abs()))
+                    .filter(|&(_, magnitude)| magnitude >= threshold)
                     .collect();
-                if candidates.is_empty() {
-                    return self.resample(&vec![1.0; n_candidates]);
-                }
                 candidates.sort_by(|a, b| b.1.total_cmp(&a.1));
-                let k = ((top_k_ratio * (candidates.len()) as f64) as usize)
+                let k = ((top_k_ratio * candidates.len() as f64) as usize)
                     .max(self.n_points)
                     .min(candidates.len());
-                candidates.truncate(k);
-                let mut indices: Vec<usize> = candidates.into_iter().map(|(i, _)| i).collect();
-                indices.shuffle(&mut self.rng);
-                indices.truncate(self.n_points);
-                self.current_indices = indices.clone();
-                Ok(indices)
+                candidates[..k].shuffle(&mut self.rng);
+                selected.extend(
+                    candidates
+                        .into_iter()
+                        .take(k.min(self.n_points))
+                        .map(|(i, _)| i),
+                );
             }
             ElasticAdaptiveSamplingStrategy::Hybrid {
                 uniform_ratio,
                 alpha,
             } => {
-                let (uniform_ratio, alpha) = (*uniform_ratio, *alpha);
-                let n_uniform = (uniform_ratio * self.n_points as f64) as usize;
-                let n_weighted = self.n_points - n_uniform;
-                let mut selected = Vec::with_capacity(self.n_points);
+                let n_uniform =
+                    ((uniform_ratio * self.n_points as f64) as usize).min(self.n_points);
                 if n_uniform > 0 {
-                    let mut all: Vec<usize> = (0..n_candidates).collect();
-                    all.shuffle(&mut self.rng);
-                    selected.extend_from_slice(&all[..n_uniform.min(n_candidates)]);
+                    selected.extend((0..n_candidates).choose_multiple(&mut self.rng, n_uniform));
                 }
-                if n_weighted > 0 {
-                    let weights: Vec<f64> =
-                        residuals.iter().map(|&r| r.abs().powf(alpha)).collect();
-                    let total_weight: f64 = weights.iter().sum();
-                    if total_weight > 0.0 {
-                        let probs: Vec<f64> = weights.iter().map(|w| w / total_weight).collect();
-                        selected.extend(self.weighted_sample(&probs, n_weighted)?);
-                    }
-                }
-                self.current_indices = selected.clone();
-                Ok(selected)
+                self.extend_weighted_sample(residuals, alpha, &mut selected);
             }
         }
+
+        let missing = self.n_points - selected.len();
+        if missing > 0 {
+            let fill = Self::unselected_indices(n_candidates, &selected)
+                .choose_multiple(&mut self.rng, missing);
+            selected.extend(fill);
+        }
+        self.current_indices = selected.clone();
+        Ok(selected)
     }
 
-    fn weighted_sample(&mut self, probs: &[f64], n_samples: usize) -> KwaversResult<Vec<usize>> {
-        if n_samples == 0 {
-            return Ok(Vec::new());
+    fn unselected_indices(n_candidates: usize, selected: &[usize]) -> impl Iterator<Item = usize> {
+        let mut available = vec![true; n_candidates];
+        for &index in selected {
+            available[index] = false;
         }
-        let n = probs.len();
-        if n_samples > n {
-            return Err(KwaversError::InvalidInput(format!(
-                "Cannot sample {} points from {} candidates",
-                n_samples, n
-            )));
-        }
-        let mut keys: Vec<(usize, f64)> = probs
-            .iter()
+        available
+            .into_iter()
             .enumerate()
-            .filter(|(_, &p)| p > 0.0)
-            .map(|(i, &p)| {
-                let u: f64 = self.rng.gen();
-                let key = if u > 0.0 { u.powf(1.0 / p) } else { 0.0 };
-                (i, key)
+            .filter_map(|(index, unused)| unused.then_some(index))
+    }
+
+    fn extend_weighted_sample(&mut self, residuals: &[f64], alpha: f64, selected: &mut Vec<usize>) {
+        let n_weighted = self.n_points - selected.len();
+        if n_weighted == 0 {
+            return;
+        }
+        // Compare weighted random keys in log space. Normalizing the weights
+        // would multiply every log key by the same factor and cannot change ranks.
+        let mut keys: Vec<_> = Self::unselected_indices(residuals.len(), selected)
+            .map(|index| (index, residuals[index].abs().powf(alpha)))
+            .filter(|&(_, weight)| weight > 0.0)
+            .map(|(index, weight)| {
+                let u: f64 = self.rng.sample(Open01);
+                (index, u.ln() / weight)
             })
             .collect();
         keys.sort_by(|a, b| b.1.total_cmp(&a.1));
-        keys.truncate(n_samples);
-        Ok(keys.into_iter().map(|(i, _)| i).collect())
+        selected.extend(keys.into_iter().take(n_weighted).map(|(index, _)| index));
     }
 
     pub fn iter_batches(&mut self) -> BatchIterator {
@@ -208,10 +195,11 @@ impl AdaptiveSampler {
     }
 
     pub fn n_batches(&self) -> usize {
+        let n = self.current_indices.len();
         if self.batch_size == 0 {
-            1
+            usize::from(n != 0)
         } else {
-            self.n_points.div_ceil(self.batch_size)
+            n.div_ceil(self.batch_size)
         }
     }
 }

@@ -142,14 +142,7 @@ impl<T: leto_ops::Scalar + Clone> CompressedSparseRowMatrix<T> {
                 return;
             }
         }
-        // Diagonal not found, add it
-        self.values.push(value);
-        self.col_indices.push(row);
-        // Update row pointers for all subsequent rows
-        for rp in &mut self.row_pointers[row + 1..] {
-            *rp += 1;
-        }
-        self.nnz += 1;
+        self.insert_at_row_end(row, row, value);
     }
 
     /// Get a diagonal entry. Returns None if the diagonal is not stored.
@@ -205,12 +198,15 @@ impl<T: leto_ops::Scalar + Clone> CompressedSparseRowMatrix<T> {
                 return;
             }
         }
-        // Entry not found, add it
-        self.values.push(value);
-        self.col_indices.push(col);
-        // Update row pointers for all subsequent rows
-        for rp in &mut self.row_pointers[row + 1..] {
-            *rp += 1;
+        self.insert_at_row_end(row, col, value);
+    }
+
+    fn insert_at_row_end(&mut self, row: usize, col: usize, value: T) {
+        let position = self.row_pointers[row + 1];
+        self.values.insert(position, value);
+        self.col_indices.insert(position, col);
+        for pointer in &mut self.row_pointers[row + 1..] {
+            *pointer += 1;
         }
         self.nnz += 1;
     }
@@ -334,3 +330,25 @@ impl CompressedSparseRowMatrix<Complex64> {
 
 /// Type alias for Complex64 CSR matrices used in BEM solvers.
 pub type CsrMatrixComplex = CompressedSparseRowMatrix<Complex64>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn insertions_into_earlier_rows_preserve_later_rows() {
+        let mut matrix = CompressedSparseRowMatrix::create(4, 4);
+        matrix.add_value(3, 1, 9.0);
+        matrix.add_value(1, 3, 5.0);
+        matrix.set_diagonal(0, 2.0);
+        matrix.add_value(1, 3, 1.0);
+        matrix.set_diagonal(3, 4.0);
+        matrix.add_value(2, 0, 7.0);
+
+        assert_eq!(matrix.row_pointers, [0, 1, 2, 3, 5]);
+        assert_eq!(matrix.get_row(0), (&[2.0][..], &[0][..]));
+        assert_eq!(matrix.get_row(1), (&[6.0][..], &[3][..]));
+        assert_eq!(matrix.get_row(2), (&[7.0][..], &[0][..]));
+        assert_eq!(matrix.get_row(3), (&[9.0, 4.0][..], &[1, 3][..]));
+    }
+}

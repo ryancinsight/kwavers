@@ -47,7 +47,7 @@ fn test_initial_pressure_computation() {
 }
 
 #[test]
-fn test_wavelength_dependent_gruneisen() {
+fn test_gruneisen_is_wavelength_independent() {
     let grid = Grid::new(8, 8, 4, 0.001, 0.001, 0.001).unwrap();
     let medium = HomogeneousMedium::new(
         DENSITY_WATER_NOMINAL,
@@ -81,10 +81,10 @@ fn test_wavelength_dependent_gruneisen() {
     )
     .unwrap();
 
-    assert!(
-        pressure_visible.max_pressure > pressure_nir.max_pressure,
-        "Visible wavelengths should have higher thermoelastic efficiency"
-    );
+    // Γ is a medium property: with identical μₐ and Φ inputs the initial
+    // pressure must be identical at both wavelengths (#1369).
+    assert_eq!(pressure_visible.pressure, pressure_nir.pressure);
+    assert_eq!(pressure_visible.max_pressure, pressure_nir.max_pressure);
 }
 
 #[test]

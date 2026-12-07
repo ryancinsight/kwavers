@@ -490,3 +490,5 @@ fn full_kspace_advances_a_fourier_mode_exactly() {
         }
     }
 }
+
+mod dynamic_source_amplitude_call_count;

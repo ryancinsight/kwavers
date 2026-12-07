@@ -89,10 +89,10 @@ pub fn run(
         SolverTrait::add_source(&mut solver, source)?;
     }
 
-    solver.run_orchestrated(req.time_steps)?;
+    let recorded = solver.run_orchestrated(req.time_steps)?;
 
     let stats = solver.sensor_recorder.extract_all_stats();
-    let sensor_data = match solver.extract_recorded_sensor_data() {
+    let sensor_data = match recorded {
         Some(full_data) => {
             trim_initial_recorder_sample(full_data, req.time_steps, req.record_start_index)
         }

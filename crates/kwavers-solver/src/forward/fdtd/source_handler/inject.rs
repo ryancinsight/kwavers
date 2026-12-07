@@ -93,10 +93,8 @@ impl SourceHandler {
 
     /// Inject pressure source directly into pressure field (for FDTD).
     ///
-    /// Uses the explicitly-set source mode (`p_mode`). k-Wave's additive mode
-    /// applies mass-source scaling `2·dt/(N·c₀·dx)` to the source values before
-    /// adding them to the density field. This scaling is pre-computed in
-    /// `prepare_pressure_source_scaling()` and stored in `p_scale_p`.
+    /// Additive injection uses the unsplit pressure scale `2·dt·c₀/dx`.
+    /// Dirichlet injection replaces the pressure with the weighted signal.
     pub fn inject_pressure_source(&self, time_index: usize, p: &mut LetoArray3<f64>) {
         if let Some(signal) = &self.source.p_signal {
             if time_index < signal.shape()[1] {

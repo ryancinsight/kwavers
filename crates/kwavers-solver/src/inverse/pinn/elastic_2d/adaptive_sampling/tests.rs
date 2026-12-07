@@ -106,3 +106,114 @@ fn test_n_batches() {
     let sampler3 = AdaptiveSampler::new(SamplingStrategy::Uniform, 100, 25);
     assert_eq!(sampler3.n_batches(), 4);
 }
+
+fn assert_sampling_state(sampler: &mut AdaptiveSampler, indices: &[usize], n_candidates: usize) {
+    use std::collections::HashSet;
+
+    let selected: HashSet<_> = indices.iter().copied().collect();
+    assert_eq!(indices.len(), sampler.n_points);
+    assert_eq!(selected.len(), sampler.n_points);
+    assert!(indices.iter().all(|&i| i < n_candidates));
+    assert_eq!(sampler.current_indices(), indices);
+
+    let n_batches = sampler.n_batches();
+    let batches: Vec<_> = sampler.iter_batches().collect();
+    assert_eq!(batches.len(), n_batches);
+    let batched: Vec<_> = batches.into_iter().flatten().collect();
+    assert_eq!(batched.len(), indices.len());
+    assert_eq!(batched.into_iter().collect::<HashSet<_>>(), selected);
+}
+
+#[test]
+fn sparse_residuals_and_thresholds_fill_the_full_sample() {
+    let mut residuals = vec![0.0; 1000];
+    residuals[..30].fill(-2.0);
+    for strategy in [
+        SamplingStrategy::ResidualWeighted {
+            alpha: 1.0,
+            keep_ratio: 0.0,
+        },
+        SamplingStrategy::ImportanceThreshold {
+            threshold: 1.5,
+            top_k_ratio: 0.5,
+        },
+    ] {
+        let mut sampler = AdaptiveSampler::new(strategy, 200, 32);
+        let indices = sampler.resample(&residuals).unwrap();
+        assert!((0..30).all(|i| indices.contains(&i)));
+        assert_sampling_state(&mut sampler, &indices, residuals.len());
+    }
+}
+
+#[test]
+fn retained_indices_are_excluded_from_new_draws_and_stay_in_range() {
+    let mut sampler = AdaptiveSampler::new(
+        SamplingStrategy::ResidualWeighted {
+            alpha: 1.0,
+            keep_ratio: 0.5,
+        },
+        10,
+        4,
+    );
+
+    let mut residuals = vec![0.0; 60];
+    residuals[..10].fill(1.0);
+    let first = sampler.resample(&residuals).unwrap();
+    assert!(first.iter().all(|&i| i < 10));
+    assert_sampling_state(&mut sampler, &first, residuals.len());
+
+    residuals[..10].fill(0.0);
+    residuals[50..].fill(1.0);
+    let second = sampler.resample(&residuals).unwrap();
+    assert_eq!(second.iter().filter(|&&i| i >= 50).count(), 5);
+    assert_sampling_state(&mut sampler, &second, residuals.len());
+
+    let third = sampler.resample(&[1.0; 10]).unwrap();
+    assert_sampling_state(&mut sampler, &third, 10);
+}
+
+#[test]
+fn hybrid_samples_without_replacement_and_fills_zero_weight_budget() {
+    let mut sampler = AdaptiveSampler::new(
+        SamplingStrategy::Hybrid {
+            uniform_ratio: 0.5,
+            alpha: 1.0,
+        },
+        500,
+        64,
+    );
+    for residual in [1.0, 0.0] {
+        let indices = sampler.resample(&vec![residual; 1000]).unwrap();
+        assert_sampling_state(&mut sampler, &indices, 1000);
+    }
+}
+
+#[test]
+fn all_zero_weights_and_empty_threshold_use_uniform_fallback() {
+    for strategy in [
+        SamplingStrategy::ResidualWeighted {
+            alpha: 1.0,
+            keep_ratio: 0.0,
+        },
+        SamplingStrategy::ImportanceThreshold {
+            threshold: 2.0,
+            top_k_ratio: 0.5,
+        },
+    ] {
+        let mut sampler = AdaptiveSampler::new(strategy, 20, 0);
+        let indices = sampler.resample(&[0.0; 30]).unwrap();
+        assert_sampling_state(&mut sampler, &indices, 30);
+    }
+}
+
+#[test]
+fn uniform_resampling_updates_batches_including_an_empty_sample() {
+    let mut sampler = AdaptiveSampler::new(SamplingStrategy::Uniform, 30, 8);
+    let indices = sampler.resample(&[1.0; 60]).unwrap();
+    assert_sampling_state(&mut sampler, &indices, 60);
+
+    sampler.n_points = 0;
+    sampler.batch_size = 0;
+    let empty = sampler.resample(&[1.0; 60]).unwrap();
+    assert_sampling_state(&mut sampler, &empty, 60);
+}

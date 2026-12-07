@@ -1,23 +1,18 @@
 //! Unified spectral correction module for spectral methods
 //!
-//! This module provides a theoretically correct spectral correction that accounts
-//! for both spatial and temporal discretization errors in pseudospectral methods.
+//! This module provides the canonical temporal correction for spectral derivatives.
 //!
 //! # Theory
 //!
-//! The spectral pseudospectral method introduces numerical dispersion due to:
-//! 1. Spatial discretization: The finite difference approximation of spatial derivatives
-//! 2. Temporal discretization: The finite difference approximation of time derivatives
+//! Spatial derivatives in the pseudospectral method are spectral (FFT-based)
+//! and carry **no** finite-difference modified-wavenumber error. The only
+//! dispersion to correct is the leapfrog *time* integration: multiplying the
+//! spectral derivative `i·k` by the Treeby & Cox (2010) factor
+//! `κ = sinc(c_ref·dt·|k|/2)` makes the leapfrog update reproduce the exact
+//! plane-wave propagator `exp(±i·c·|k|·dt)` at `c = c_ref`.
 //!
-//! The correct approach is to modify the wavenumber k such that the numerical
-//! dispersion relation matches the true physical relation ω = ck.
-//!
-//! For the PSTD method with leapfrog time stepping:
-//! - Numerical dispersion: sin(ωΔt/2) = (cΔt/2) * |`k_mod`|
-//! - Physical dispersion: ω = c|k|
-//!
-//! The correction factor κ is derived to ensure the numerical scheme propagates
-//! waves at the correct phase velocity.
+//! Incorrect finite-difference and reciprocal correction variants were removed
+//! (issue #1257). Use `Treeby2010` for the temporal correction.
 //!
 //! # References
 //!
@@ -46,25 +41,13 @@ pub struct SpectralCorrectionConfig {
     pub enabled: bool,
     /// Correction method
     pub method: SpectralCorrectionMethod,
-    /// CFL number for stability
-    pub cfl_number: f64,
-    /// Maximum correction factor (for stability)
-    pub max_correction: f64,
 }
 
-/// Correction method selection
+/// Correction method selection.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub enum SpectralCorrectionMethod {
-    /// Exact dispersion correction (most accurate)
-    ExactDispersion,
-    /// Treeby & Cox (2010) methodology
+    /// Treeby & Cox (2010) exact temporal sinc correction.
     Treeby2010,
-    /// Liu's PSTD correction (Liu 1997)
-    LiuPSTD,
-    /// Low-dispersion correction (for PSTD)
-    LowDispersionPSTD,
-    /// Sinc correction (spatial only)
-    SincSpatial,
 }
 
 impl Default for SpectralCorrectionConfig {
@@ -74,16 +57,13 @@ impl Default for SpectralCorrectionConfig {
             // Treeby & Cox 2010 canonical kappa = sinc(c_ref·dt·|k|/2),
             // matching k-wave-python's `kspace_solver.py` default.
             method: SpectralCorrectionMethod::Treeby2010,
-            cfl_number: 0.3,
-            max_correction: 2.0,
         }
     }
 }
 
 /// Compute spectral correction factors with proper dispersion correction
 ///
-/// This implements the theoretically correct spectral correction that accounts
-/// for both spatial and temporal discretization errors.
+/// The temporal sinc correction is evaluated without clipping.
 ///
 /// # Arguments
 /// * `grid` - Computational grid
@@ -103,12 +83,9 @@ pub fn compute_spectral_correction(
         return grid.array_fill(1.0);
     }
 
-    corrections::compute_spectral_correction_dispatch(
-        grid,
-        config.method,
-        dt,
-        c_ref,
-        config.cfl_number,
-        config.max_correction,
-    )
+    match config.method {
+        SpectralCorrectionMethod::Treeby2010 => {
+            corrections::compute_treeby2010_correction(grid, dt, c_ref)
+        }
+    }
 }

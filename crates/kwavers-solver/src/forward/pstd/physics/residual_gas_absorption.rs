@@ -23,15 +23,30 @@
 //! A wave component at wavenumber `k` has angular frequency `ω = c·|k|` and
 //! travels `c·dt` per step, so its amplitude decays by `α_cp(ω,x)·c·dt`:
 //! ```text
-//!   p(x) ← p(x) − dt · c₀(x) · m(x) · IFFT( ĝ(c·|k|) · FFT(p) )(x)
+//!   v(x) ← v(x) − dt · c₀(x) · m(x) · IFFT( ĝ(c·|k|) · FFT(v) )(x)
 //! ```
-//! The spectral factor `ĝ(c·|k|)` is applied in k-space (exact per frequency);
-//! the spatial magnitude `m(x)` is applied after the inverse transform — the
-//! same structure as Treeby & Cox's `τ·IFFT(|k|^p·FFT(·))`. The power-law
-//! operator is the special case `ĝ(ω)=α₀ω^y ⇒ ĝ(c|k|)∝|k|^y`; here `ĝ` is the
-//! *true* CP spectrum, so the response is correct at **every** frequency, not
-//! just the drive. For a uniform host this reproduces `exp(−α_cp(ω)·L)` over a
-//! path `L` exactly (first order in `dt`, matching the leapfrog scheme order).
+//! for **every state variable** `v ∈ {ρx, ρy, ρz, ux, uy, uz}`. The spectral
+//! factor `ĝ(c·|k|)` is applied in k-space (exact per frequency); the spatial
+//! magnitude `m(x)` is applied after the inverse transform — the same
+//! structure as Treeby & Cox's `τ·IFFT(|k|^p·FFT(·))`. The power-law operator
+//! is the special case `ĝ(ω)=α₀ω^y ⇒ ĝ(c|k|)∝|k|^y`; here `ĝ` is the *true*
+//! CP spectrum, so the response is correct at **every** frequency, not just
+//! the drive.
+//!
+//! ## Why the loss acts on the state variables, not on `p`
+//! Pressure is a *derived* field: `update_pressure` rebuilds it from the
+//! split densities (`p = c₀²·ρ_total`) at the start of every step, so a loss
+//! subtracted from `p` is overwritten before it can accumulate — the wave
+//! keeps (almost) all its energy no matter how long it propagates (issue
+//! #1258). Damping the state variables instead makes the loss persist in the
+//! quantities that actually carry the wave. The damping is applied
+//! *symmetrically* to the density and velocity families: for a single mode,
+//! damping both at rate `γ = α_cp(ω)·c₀` shifts the leapfrog eigenvalues to
+//! `−γ ± iω`, i.e. the amplitude decays at the full rate `γ`; damping the
+//! densities alone would shift them by only `γ/2` (the wave's energy is
+//! shared equally between the two families), halving the attenuation. With
+//! the symmetric form, a uniform host reproduces `exp(−α_cp(ω)·L)` over a
+//! path `L` to first order in `dt`, matching the leapfrog scheme order.
 //!
 //! ## Dispersion (frequency-dependent phase velocity)
 //! The real part of the CP complex wavenumber gives a frequency-dependent phase
@@ -55,6 +70,8 @@
 //! - Commander & Prosperetti (1989). J. Acoust. Soc. Am. 85(2), 732–746.
 //! - Treeby & Cox (2010). J. Biomed. Opt. 15(2), 021314, Eqs. 9–10, 19–21.
 
+mod spectral_shape;
+use self::spectral_shape::multiply_spectral_shape;
 use crate::forward::lanes::for_each_z_lane;
 use crate::multiphysics::residual_gas_coupling::BubblyMediumProps;
 use crate::pstd::PSTDSolver;
@@ -70,75 +87,41 @@ use std::f64::consts::TAU;
 /// ratio. It cancels in `α_cp(ω)/α_cp(ω_drive)`, so any dilute value works.
 const SHAPE_REFERENCE_VOID_FRACTION: f64 = 1.0e-4;
 
-fn multiply_spectral_shape(
-    spectrum: &mut Array3<kwavers_math::fft::Complex64>,
-    shape: &Array3<f64>,
-) {
-    assert_eq!(
-        spectrum.shape(),
-        shape.shape(),
-        "invariant: residual-gas spectral field shape matches spectral shape"
-    );
-
-    if let (Some(spectrum_values), Some(shape_values)) = (spectrum.as_slice_mut(), shape.as_slice())
-    {
-        let [_nx, ny, nz] = shape.shape();
-        let element_bytes = size_of::<kwavers_math::fft::Complex64>() + size_of::<f64>();
-        for_each_z_lane(
-            spectrum_values,
-            [ny, nz],
-            element_bytes,
-            |start, _, _, lane| {
-                for (spectrum, &factor) in lane.iter_mut().zip(&shape_values[start..start + nz]) {
-                    *spectrum *= factor;
-                }
-            },
-        );
-        return;
-    }
-
-    let [nx, ny, nz] = spectrum.shape();
-    for k in 0..nz {
-        for j in 0..ny {
-            for i in 0..nx {
-                spectrum[[i, j, k]] *= shape[[i, j, k]];
-            }
-        }
-    }
-}
-
+/// Per-element residual-gas loss update `field -= dt · c₀ · m(x) · loss`,
+/// applied to a state variable (split density or velocity) whose spectrally
+/// shaped copy is `loss = IFFT(ĝ(|k|)·FFT(field))`.
 fn apply_residual_gas_loss(
-    pressure: &mut Array3<f64>,
+    field: &mut Array3<f64>,
     c0: &Array3<f64>,
     magnitude: &Array3<f64>,
     loss: &Array3<f64>,
     dt: f64,
 ) {
     assert_eq!(
-        pressure.shape(),
+        field.shape(),
         c0.shape(),
-        "invariant: residual-gas pressure shape matches sound speed"
+        "invariant: residual-gas field shape matches sound speed"
     );
     assert_eq!(
-        pressure.shape(),
+        field.shape(),
         magnitude.shape(),
-        "invariant: residual-gas pressure shape matches loss magnitude"
+        "invariant: residual-gas field shape matches loss magnitude"
     );
     assert_eq!(
-        pressure.shape(),
+        field.shape(),
         loss.shape(),
-        "invariant: residual-gas pressure shape matches loss field"
+        "invariant: residual-gas field shape matches loss field"
     );
 
-    if let (Some(pressure_values), Some(c0_values), Some(magnitude_values), Some(loss_values)) = (
-        pressure.as_slice_mut(),
+    if let (Some(field_values), Some(c0_values), Some(magnitude_values), Some(loss_values)) = (
+        field.as_slice_mut(),
         c0.as_slice(),
         magnitude.as_slice(),
         loss.as_slice(),
     ) {
         let [_nx, ny, nz] = c0.shape();
         for_each_z_lane(
-            pressure_values,
+            field_values,
             [ny, nz],
             4 * size_of::<f64>(),
             |start, _, _, lane| {
@@ -147,20 +130,20 @@ fn apply_residual_gas_loss(
                     .iter()
                     .zip(&magnitude_values[start..end])
                     .zip(&loss_values[start..end]);
-                for (pressure, ((&c0, &magnitude), &loss)) in lane.iter_mut().zip(inputs) {
-                    *pressure -= dt * c0 * magnitude * loss;
+                for (field, ((&c0, &magnitude), &loss)) in lane.iter_mut().zip(inputs) {
+                    *field -= dt * c0 * magnitude * loss;
                 }
             },
         );
         return;
     }
 
-    let shape = pressure.shape();
+    let shape = field.shape();
     let (nx, ny, nz) = (shape[0], shape[1], shape[2]);
     for k in 0..nz {
         for j in 0..ny {
             for i in 0..nx {
-                pressure[[i, j, k]] -= dt * c0[[i, j, k]] * magnitude[[i, j, k]] * loss[[i, j, k]];
+                field[[i, j, k]] -= dt * c0[[i, j, k]] * magnitude[[i, j, k]] * loss[[i, j, k]];
             }
         }
     }
@@ -422,12 +405,20 @@ impl PSTDSolver {
         self.residual_gas_absorption = None;
     }
 
-    /// Apply the broadband residual-gas correction to the pressure field:
-    /// the frequency-dependent attenuation
-    /// `p ← p − dt·c₀·m(x)·IFFT(ĝ(|k|)·FFT(p))` followed by the dispersive EOS
+    /// Apply the broadband residual-gas correction: the frequency-dependent
+    /// attenuation applied to the **state variables** (split densities and
+    /// velocities),
+    /// `v ← v − dt·c₀·m(x)·IFFT(ĝ(|k|)·FFT(v))` for each
+    /// `v ∈ {ρx, ρy, ρz, ux, uy, uz}`, followed by the dispersive EOS
     /// stiffness term `p ← p + c₀²·s(x)·IFFT(ĥ(|k|)·FFT(ρ_total))`. No-op when no
     /// operator is installed. Independent of `absorption_mode`, so it shields even
     /// an otherwise-lossless simulation.
+    ///
+    /// The loss must act on the state variables, not on `p`: `update_pressure`
+    /// rebuilds `p` from the densities every step, so a pressure-side loss
+    /// cannot accumulate (issue #1258). Symmetric application to both state
+    /// families yields the full `α_cp` in the amplitude decay; damping the
+    /// densities alone would yield `α_cp/2`.
     ///
     /// Reads `div_u` as `ρ_total` (the EOS step leaves it there, as the power-law
     /// absorption pass relies on). Clobbers the `grad_k`, `dpx`, and `ux_k` scratch
@@ -440,18 +431,29 @@ impl PSTDSolver {
         };
         let dt = self.config.dt;
 
-        // ── Attenuation: grad_k ← FFT(p); grad_k *= ĝ(|k|); dpx ← IFFT(grad_k).
-        self.fft.forward_r2c_into(&self.fields.p, &mut self.grad_k);
-        multiply_spectral_shape(&mut self.grad_k, &op.shape_k);
-        self.fft.inverse_c2r_into(&mut self.grad_k, &mut self.dpx);
-        // p -= dt · c₀ · m(x) · IFFT(ĝ·FFT(p)).
-        apply_residual_gas_loss(
-            &mut self.fields.p,
-            &self.materials.c0,
-            &op.magnitude,
-            &self.dpx,
-            dt,
-        );
+        // ── Attenuation on the state variables: for each v,
+        // grad_k ← FFT(v); grad_k *= ĝ(|k|); dpx ← IFFT(grad_k);
+        // v -= dt · c₀ · m(x) · dpx.
+        macro_rules! damp_state_variable {
+            ($place:expr) => {{
+                self.fft.forward_r2c_into(&$place, &mut self.grad_k);
+                multiply_spectral_shape(&mut self.grad_k, &op.shape_k);
+                self.fft.inverse_c2r_into(&mut self.grad_k, &mut self.dpx);
+                apply_residual_gas_loss(
+                    &mut $place,
+                    &self.materials.c0,
+                    &op.magnitude,
+                    &self.dpx,
+                    dt,
+                );
+            }};
+        }
+        damp_state_variable!(self.rhox);
+        damp_state_variable!(self.rhoy);
+        damp_state_variable!(self.rhoz);
+        damp_state_variable!(self.fields.ux);
+        damp_state_variable!(self.fields.uy);
+        damp_state_variable!(self.fields.uz);
 
         // ── Dispersion: grad_k ← FFT(ρ_total); grad_k *= ĥ(|k|); dpx ← IFFT.
         // ρ_total is held in div_u by the EOS step (same source the power-law

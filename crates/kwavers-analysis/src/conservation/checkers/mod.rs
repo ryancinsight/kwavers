@@ -7,6 +7,7 @@
 //! - `checker` — `ConservationChecker` struct and full impl.
 
 mod checker;
+mod reduction;
 #[cfg(test)]
 mod tests;
 mod types;

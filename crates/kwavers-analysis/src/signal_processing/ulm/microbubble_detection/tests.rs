@@ -144,3 +144,13 @@ fn test_localizer_detects_isolated_peak() {
         (d.x - tx).abs()
     );
 }
+
+#[test]
+fn svht_detects_a_mode_above_the_single_median_normalized_cutoff() {
+    // Median = 1. The leading values exceed the correct thresholds
+    // (2.86 and 2.1725) but fall below the thresholds with an extra MP division.
+    for (cols, leading_value) in [(5, 3.0), (10, 2.3)] {
+        let sigma = Array1::from_vec([5], vec![leading_value, 1.0, 1.0, 1.0, 0.9]).unwrap();
+        assert_eq!(svht_threshold(&sigma, 5, cols), 1);
+    }
+}

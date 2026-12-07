@@ -151,22 +151,20 @@ where
             let input_size = self.quantized_network.layer_sizes[layer_idx];
             let output_size = self.quantized_network.layer_sizes[layer_idx + 1];
 
-            let (prev_buffers, rest) = self.memory_pool.buffers.split_at_mut(layer_idx);
+            let (prev_buffers, rest) = self.memory_pool.buffers.split_at_mut(layer_idx + 1);
             let current_buffer = &mut rest[0];
+            let layer_input = if layer_idx == 0 {
+                input
+            } else {
+                &prev_buffers[layer_idx]
+            };
 
             for out_idx in 0..output_size {
                 let mut sum = biases[out_idx] as f32 * bias_scale;
 
-                for in_idx in 0..input_size {
+                for (in_idx, &input_val) in layer_input.iter().enumerate() {
                     let weight_idx = out_idx * input_size + in_idx;
                     let weight_val = weights[weight_idx] as f32 * weight_scale;
-
-                    let input_val = if layer_idx == 0 {
-                        input[in_idx]
-                    } else {
-                        prev_buffers[layer_idx - 1][in_idx]
-                    };
-
                     sum += input_val * weight_val;
                 }
 
@@ -178,7 +176,7 @@ where
             }
         }
 
-        Ok(self.memory_pool.buffers[num_layers - 1][0])
+        Ok(self.memory_pool.buffers[num_layers][0])
     }
     /// Validate performance.
     /// # Errors

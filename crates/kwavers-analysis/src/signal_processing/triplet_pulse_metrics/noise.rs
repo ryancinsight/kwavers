@@ -1,4 +1,5 @@
 use super::filter::{kuji_filter_trace, KujiFilterShape};
+use eunomia::{FloatElement, F64};
 use kwavers_core::error::{KwaversError, KwaversResult};
 use leto::{Array2, ArrayView2};
 
@@ -69,6 +70,9 @@ pub fn inband_noise_sigma(tissue_echo_rms_inband: f64, inband_snr_db: f64) -> f6
     tissue_echo_rms_inband * 10f64.powf(-inband_snr_db / 20.0)
 }
 
+/// `2^53`: the 53-bit uniform draw divides by it, exact in binary64.
+const UNIT_DENOMINATOR: f64 = F64::from_integer(1 << 53).0;
+
 /// Deterministic Gaussian stream (SplitMix64 + Box–Muller).
 struct NoiseStream {
     state: u64,
@@ -86,7 +90,8 @@ impl NoiseStream {
 
     fn next_unit(&mut self) -> f64 {
         // 53-bit uniform on (0, 1].
-        let v = (self.next_word() >> 11) as f64 / (1u64 << 53) as f64;
+        let bits = (self.next_word() >> 11).cast_signed();
+        let v = f64::from_integer(bits) / UNIT_DENOMINATOR;
         1.0 - v
     }
 
@@ -135,14 +140,14 @@ pub fn add_declared_noise_to_rf(
     }
     let sigma = inband_noise_sigma(tissue_echo_rms_inband, floor.inband_snr_db);
     let mut out = Array2::zeros([n_rows, n_samples]);
-    for e in 0..n_rows {
+    for (e, channel) in (0..n_rows).zip(0_u64..) {
         let mut stream = NoiseStream {
-            state: floor.seed ^ (e as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15),
+            state: floor.seed ^ channel.wrapping_mul(0x9E37_79B9_7F4A_7C15),
             spare: None,
         };
         let white: Vec<f64> = (0..n_samples).map(|_| stream.next_gaussian()).collect();
         let banded = kuji_filter_trace(&white, dt_s, fc_hz, shape, probe_band)?;
-        let rms = (banded.iter().map(|v| v * v).sum::<f64>() / n_samples as f64).sqrt();
+        let rms = (banded.iter().map(|v| v * v).sum::<f64>() / f64::from_count(n_samples)).sqrt();
         if rms <= 0.0 {
             return Err(KwaversError::InvalidInput(
                 "kuji_metric: band-limited noise stream has zero RMS".to_owned(),
@@ -154,4 +159,35 @@ pub fn add_declared_noise_to_rf(
         }
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// First three SplitMix64 words from state 0 (Vigna's `splitmix64.c`)
+    /// and their units `1 - (word >> 11) / 2^53`, rounded to binary64 from
+    /// the exact rational independently of this module.
+    #[test]
+    fn noise_stream_matches_the_splitmix64_reference_words_and_units() {
+        let words = [
+            0xE220_A839_7B1D_CDAF_u64,
+            0x6E78_9E6A_A1B9_65F4,
+            0x06C4_5D18_8009_454F,
+        ];
+        let units = [
+            0.116_689_191_786_357_4,
+            0.568_472_002_951_49,
+            0.973_566_228_407_402_3,
+        ];
+        let fresh = || NoiseStream {
+            state: 0,
+            spare: None,
+        };
+        let (mut words_stream, mut units_stream) = (fresh(), fresh());
+        for (word, unit) in words.into_iter().zip(units) {
+            assert_eq!(words_stream.next_word(), word);
+            assert_eq!(units_stream.next_unit(), unit);
+        }
+    }
 }

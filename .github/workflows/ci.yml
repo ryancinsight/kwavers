@@ -577,6 +577,15 @@ jobs:
         # profile so the shared cache can reuse the feature matrix.
         cargo nextest run --locked --workspace --exclude kwavers-python --exclude kwavers-gpu --lib --test-threads=2 --partition "count:${{ matrix.shard }}/3"
 
+    # These public API regressions are integration targets, not library tests.
+    # Exercise them in a required gate rather than relying on the lib-only shards.
+    - name: Run photoacoustic public API regressions (shard 1 only)
+      if: ${{ matrix.shard == 1 }}
+      run: |
+        cargo nextest run --locked -p kwavers-simulation --test photoacoustic_gruneisen
+        cargo nextest run --locked -p kwavers-imaging --test photoacoustic_quantities
+        cargo check --locked -p kwavers --example photoacoustic_imaging
+
     # Default-feature doctests ride shard 1 only, beside the full-feature
     # variant in `architecture-checks`, so both doctest configurations stay
     # proved on every pull request without a second full compile.
@@ -1101,18 +1110,26 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p coverage/core coverage/source-injection
-          mapfile -t integration_targets < <(
+          # Capture the list before using it: `mapfile < <(...)` reports only
+          # mapfile's own status, so a failing cargo or jq left the list empty
+          # and only the library and source-injection binaries were measured.
+          integration_list=$(
             cargo metadata --locked --no-deps --format-version 1 \
               | jq --raw-output '
                 .packages[]
                 | select(.name == "kwavers")
                 | .targets[]
                 | select((.kind | index("test")) != null)
-                | select((((.required-features // []) - ["plotting"]) | length) == 0)
+                | select((((.["required-features"] // []) - ["plotting"]) | length) == 0)
+                | select(.name != "session2_source_injection_test")
                 | .name
-              ' \
-              | grep --fixed-strings --invert-match --line-regexp session2_source_injection_test
+              '
           )
+          if [ -z "$integration_list" ]; then
+            echo "::error::no kwavers integration test targets were selected"
+            exit 1
+          fi
+          mapfile -t integration_targets <<< "$integration_list"
 
           cargo tarpaulin --locked -p kwavers --profile coverage \
             --engine llvm --skip-clean --lib --test "${integration_targets[@]}" \
@@ -1177,8 +1194,11 @@ jobs:
           # This narrower consumer restores only.
           save-if: false
 
-      - name: k-Wave analytical comparison tests
+      - name: Analytical wave and error-metric helper tests
         run: cargo nextest run --locked -p kwavers-solver --lib validation::kwave_comparison
+
+      - name: Solver comparison against pinned k-Wave fields and receiver traces
+        run: cargo nextest run --locked -p kwavers --test kwave_reference_parity
 
       - name: Literature validation tests
         run: cargo nextest run --locked -p kwavers-solver --lib validation::literature

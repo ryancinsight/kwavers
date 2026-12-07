@@ -34,8 +34,6 @@ pub struct SourceHandler {
     pub(super) u_indices: Vec<(usize, usize, usize, f64)>,
     pub(super) p_scale_rho: Vec<f64>,
     pub(super) p_scale_p: Vec<f64>,
-    /// Effective propagation dimensionality for the FDTD pressure source.
-    pub(super) source_propagation_dim: f64,
     /// Per-voxel k-space source correction for velocity sources in additive mode.
     ///
     /// ## Theorem (K-Wave Source Kappa, Treeby & Cox 2010)
@@ -90,7 +88,6 @@ impl SourceHandler {
         }
 
         let mut p_indices = Vec::new();
-        let mut source_propagation_dim = 0.0;
         if let Some(mask) = &source.p_mask {
             if mask.shape() != shape {
                 return Err(KwaversError::Validation(
@@ -104,43 +101,6 @@ impl SourceHandler {
                 ));
             }
             p_indices = collect_pressure_indices_fortran(mask);
-
-            if !p_indices.is_empty() {
-                let [nx, ny, nz] = shape;
-
-                let mut x_set = std::collections::HashSet::new();
-                let mut y_set = std::collections::HashSet::new();
-                let mut z_set = std::collections::HashSet::new();
-                for &(i, j, k, _) in &p_indices {
-                    x_set.insert(i);
-                    y_set.insert(j);
-                    z_set.insert(k);
-                }
-
-                let mut dim_count = 0usize;
-                if nx > 1 {
-                    dim_count += 1;
-                }
-                if ny > 1 {
-                    dim_count += 1;
-                }
-                if nz > 1 {
-                    dim_count += 1;
-                }
-
-                let mut source_fill_dims = 0;
-                if nx > 1 && (x_set.len()) > nx / 2 {
-                    source_fill_dims += 1;
-                }
-                if ny > 1 && (y_set.len()) > ny / 2 {
-                    source_fill_dims += 1;
-                }
-                if nz > 1 && (z_set.len()) > nz / 2 {
-                    source_fill_dims += 1;
-                }
-
-                source_propagation_dim = (dim_count - source_fill_dims).max(1) as f64;
-            }
         }
 
         let mut u_indices = Vec::new();
@@ -156,11 +116,10 @@ impl SourceHandler {
                     },
                 ));
             }
-            for ([i, j, k], &val) in mask.indexed_iter() {
-                if val != 0.0 {
-                    u_indices.push((i, j, k, val));
-                }
-            }
+            // Use the same Fortran (k-Wave) active-point order as pressure.
+            // leto indexed_iter is row-major (k fastest); multi-row u_signal
+            // rows follow the Fortran order, so enumerate explicitly here.
+            u_indices = collect_pressure_indices_fortran(mask);
         }
 
         if source.p_mask.is_some() {
@@ -240,7 +199,6 @@ impl SourceHandler {
             u_indices,
             p_scale_rho: Vec::new(),
             p_scale_p: Vec::new(),
-            source_propagation_dim,
             u_kappa: Vec::new(),
             u_scale_x: Vec::new(),
             u_scale_y: Vec::new(),
@@ -276,5 +234,53 @@ impl SourceHandler {
     #[must_use]
     pub fn velocity_mode(&self) -> SourceMode {
         self.source.u_mode
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn velocity_source_rows_follow_fortran_mask_order() {
+        let grid = Grid::new(3, 2, 2, 1e-3, 1e-3, 1e-3).unwrap();
+        let shape = [grid.nx, grid.ny, grid.nz];
+        // Active points in x-fastest order, with gaps and unequal mask weights.
+        let sources = [([2, 0, 0], 2.0), ([0, 1, 0], 3.0), ([0, 0, 1], 4.0)];
+        let mut mask = Array3::zeros(shape);
+        for (point, weight) in sources {
+            mask[point] = weight;
+        }
+
+        // Each axis, source row, and time sample has a distinct signal.
+        let sample = |axis, row, time| (100 * axis + 10 * row + time + 1) as f64;
+        let signal = Array3::from_shape_fn([3, sources.len(), 2], |[axis, row, time]| {
+            sample(axis, row, time)
+        });
+        let handler = SourceHandler::new(
+            GridSource {
+                u_mask: Some(mask),
+                u_signal: Some(signal),
+                u_mode: SourceMode::Dirichlet,
+                ..GridSource::default()
+            },
+            &grid,
+        )
+        .unwrap();
+
+        for time in 0..2 {
+            let mut ux = Array3::zeros(shape);
+            let mut uy = Array3::zeros(shape);
+            let mut uz = Array3::zeros(shape);
+            handler.inject_force_source(time, &mut ux, &mut uy, &mut uz);
+
+            for (axis, field) in [ux, uy, uz].into_iter().enumerate() {
+                let mut expected = Array3::zeros(shape);
+                for (row, (point, weight)) in sources.into_iter().enumerate() {
+                    expected[point] = weight * sample(axis, row, time);
+                }
+                assert_eq!(field, expected, "axis {axis}, time {time}");
+            }
+        }
     }
 }

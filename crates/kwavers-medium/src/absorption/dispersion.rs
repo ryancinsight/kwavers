@@ -6,6 +6,91 @@ use leto::Array3;
 
 use kwavers_core::traversal::zip_mut;
 
+/// Phase velocity for a power-law attenuation model with a specified speed anchor.
+///
+/// Evaluation and reference frequencies are in Hz. The attenuation
+/// is in Np/m at the positive attenuation reference frequency, and the
+/// anchor speed is in m/s. For a positive speed anchor frequency, the
+/// Kramers–Kronig correction is the difference between the slownesses at
+/// the evaluated frequency and at that anchor. A zero speed anchor
+/// frequency selects the low-frequency limit for exponents above one.
+///
+/// Returns `None` for invalid inputs, a pole at exponent three, or a
+/// nonpositive result. Lossless, constant-attenuation, and quadratic
+/// attenuation models preserve their anchor speed. For other lossy
+/// exponents at or below one, the evaluated and anchor frequencies must
+/// be positive.
+///
+/// Reference: Waters, Mobley & Miller (2005), doi:10.1109/TUFFC.2005.1503968, Table II.
+#[must_use]
+pub fn power_law_phase_velocity(
+    frequency_hz: f64,
+    speed_reference_hz: f64,
+    reference_speed_m_s: f64,
+    attenuation_reference_hz: f64,
+    reference_attenuation_np_m: f64,
+    exponent: f64,
+) -> Option<f64> {
+    if ![
+        frequency_hz,
+        speed_reference_hz,
+        reference_speed_m_s,
+        attenuation_reference_hz,
+        reference_attenuation_np_m,
+        exponent,
+    ]
+    .into_iter()
+    .all(f64::is_finite)
+        || frequency_hz < 0.0
+        || speed_reference_hz < 0.0
+        || reference_speed_m_s <= 0.0
+        || attenuation_reference_hz <= 0.0
+        || reference_attenuation_np_m < 0.0
+        || !(0.0..=3.0).contains(&exponent)
+    {
+        return None;
+    }
+    if reference_attenuation_np_m == 0.0 || exponent == 0.0 || exponent == 2.0 {
+        return Some(reference_speed_m_s);
+    }
+    if exponent == 3.0 || (exponent <= 1.0 && (frequency_hz == 0.0 || speed_reference_hz == 0.0)) {
+        return None;
+    }
+    if frequency_hz == speed_reference_hz {
+        return Some(reference_speed_m_s);
+    }
+
+    let delta = exponent - 1.0;
+    let scale = (reference_attenuation_np_m / attenuation_reference_hz) / TWO_PI;
+    let angle = std::f64::consts::FRAC_PI_2 * delta;
+    let shift = if speed_reference_hz == 0.0 {
+        let frequency_scale = (delta * log_ratio(frequency_hz, attenuation_reference_hz)).exp();
+        -scale * frequency_scale / angle.tan()
+    } else {
+        let span = log_ratio(frequency_hz, speed_reference_hz);
+        if delta == 0.0 {
+            -scale * std::f64::consts::FRAC_2_PI * span
+        } else {
+            let anchor_scale =
+                (delta * log_ratio(speed_reference_hz, attenuation_reference_hz)).exp();
+            // tan(πy/2) = −cot(π(y−1)/2). Keep the small power difference
+            // with exp_m1 so its product with cot stays finite near y=1.
+            -scale * anchor_scale * (delta * span).exp_m1() / angle.tan()
+        }
+    };
+    let velocity = reference_speed_m_s / reference_speed_m_s.mul_add(shift, 1.0);
+    (velocity.is_finite() && velocity > 0.0).then_some(velocity)
+}
+
+fn log_ratio(numerator: f64, denominator: f64) -> f64 {
+    let offset = (numerator - denominator) / denominator;
+    if offset.abs() < 0.5 {
+        offset.ln_1p()
+    } else {
+        numerator.ln() - denominator.ln()
+    }
+}
+
 /// Dispersion model for frequency-dependent phase velocity
 #[derive(Debug, Clone)]
 pub struct DispersionModel {
@@ -64,9 +149,7 @@ impl DispersionModel {
         let omega = TWO_PI * frequency;
         let tan_factor = (std::f64::consts::PI * self.y / 2.0).tan();
 
-        // y → 2 makes tan(πy/2) → ±∞ (vertical asymptote); no finite dispersion
-        // correction is defined exactly at y = 2.  Caller-side reasoning: for
-        // pure-quadratic (water-like) absorption, dispersion is exactly zero.
+        // Pure-quadratic absorption has tan(πy/2) = 0, so dispersion is zero.
         if (self.y - 2.0).abs() < 1e-10 {
             return self.c0;
         }
