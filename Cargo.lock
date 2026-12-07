@@ -1391,7 +1391,7 @@ dependencies = [
 [[package]]
 name = "gaia-cartesian"
 version = "0.1.1"
-source = "git+https://github.com/ryancinsight/gaia?rev=e716120e39ee08e56dd865361c2ef5cd8f8b8aff#e716120e39ee08e56dd865361c2ef5cd8f8b8aff"
+source = "git+https://github.com/ryancinsight/gaia?rev=b8bc5d3f6e7e04df70032bb0599cd1b0870cac07#b8bc5d3f6e7e04df70032bb0599cd1b0870cac07"
 dependencies = [
  "eunomia",
 ]

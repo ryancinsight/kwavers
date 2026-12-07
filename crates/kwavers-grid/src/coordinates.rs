@@ -15,9 +15,7 @@ impl CoordinateSystem {
     /// Generate coordinate vector for a given dimension
     #[must_use]
     pub fn generate_coordinate_vector(grid: &Grid, dim: GridDimension) -> Array1<f64> {
-        let coordinates: Vec<_> = grid.coordinates(dim).collect();
-        Array1::from_vec([coordinates.len()], coordinates)
-            .expect("coordinate vector matches its length")
+        grid.coordinates(dim).collect()
     }
 
     /// Generate x-coordinate vector
@@ -38,7 +36,11 @@ impl CoordinateSystem {
         Self::generate_coordinate_vector(grid, GridDimension::Z)
     }
 
-    /// Generate 3D coordinate arrays
+    /// Generate 3D coordinate arrays with one allocation per component.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the grid shape exceeds addressable array storage.
     #[must_use]
     pub fn generate_coordinate_arrays(grid: &Grid) -> (Array3<f64>, Array3<f64>, Array3<f64>) {
         let mut x_coords = grid.array_zeros();
