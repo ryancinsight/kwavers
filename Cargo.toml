@@ -254,4 +254,4 @@ strip = true  # Strip symbols for smaller Python wheels
 
 # Candidate provider for this draft. Drop this override on the registry cutover.
 [patch.crates-io]
-gaia-cartesian = { git = "https://github.com/ryancinsight/gaia", rev = "b8bc5d3f6e7e04df70032bb0599cd1b0870cac07" }
+gaia-cartesian = { git = "https://github.com/ryancinsight/gaia", rev = "6e0fb93b584840db91d663a3329cdcb83fbb04b9" }
