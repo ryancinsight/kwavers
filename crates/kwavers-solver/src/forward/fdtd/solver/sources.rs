@@ -92,7 +92,9 @@ impl GenericFdtdSolver<Array3<f64>> {
                 temporal.sample(source.as_ref(), time)?;
                 match mode {
                     SourceInjectionMode::Boundary => temporal.assign_boundary(&mut self.fields.p),
-                    SourceInjectionMode::Additive { .. } => temporal.add_into(&mut self.fields.p, 1.0),
+                    SourceInjectionMode::Additive { .. } => {
+                        temporal.add_into(&mut self.fields.p, 1.0)
+                    }
                 }
                 continue;
             }
@@ -187,7 +189,9 @@ impl GenericFdtdSolver<Array3<f64>> {
             ));
         }
         let prepared = temporal
-            .map(|channels| PreparedChannels::new(channels, &mask, mode == SourceInjectionMode::Boundary))
+            .map(|channels| {
+                PreparedChannels::new(channels, &mask, mode == SourceInjectionMode::Boundary)
+            })
             .transpose()?;
         self.dynamic_sources.push((source, mask));
         self.source_injection_modes.push(mode);
@@ -299,9 +303,15 @@ mod tests {
         let grid = Grid::new(8, 8, 8, 1.0, 1.0, 1.0).unwrap();
         let mut mask = grid.array_zeros();
         mask[[0, 3, 3]] = 2.0;
-        assert_eq!(GenericFdtdSolver::<leto::Array3<f64>>::determine_injection_mode(&mask, &grid), SourceInjectionMode::Boundary);
+        assert_eq!(
+            GenericFdtdSolver::<leto::Array3<f64>>::determine_injection_mode(&mask, &grid),
+            SourceInjectionMode::Boundary
+        );
         mask[[4, 3, 3]] = 1.0;
-        assert!(matches!(GenericFdtdSolver::<leto::Array3<f64>>::determine_injection_mode(&mask, &grid), SourceInjectionMode::Additive { .. }));
+        assert!(matches!(
+            GenericFdtdSolver::<leto::Array3<f64>>::determine_injection_mode(&mask, &grid),
+            SourceInjectionMode::Additive { .. }
+        ));
         let mut p = grid.array_fill(5.0);
         apply_additive_pressure_mask(&mut p, &mask, 1.0);
         assert_eq!(p[[0, 3, 3]], 7.0);

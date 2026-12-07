@@ -1,7 +1,7 @@
 use super::super::source_injection;
 use super::PSTDSolver;
-use kwavers_core::error::{KwaversError, KwaversResult};
 use crate::forward::pstd::config::KSpaceMethod;
+use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_source::{PreparedChannels, Source, SourceField, SourceMode};
 use std::sync::Arc;
 

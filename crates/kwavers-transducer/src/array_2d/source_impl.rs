@@ -87,21 +87,30 @@ impl Source for TransducerArray2D {
     }
 
     fn temporal_channels(&self, grid: &Grid) -> KwaversResult<Option<Vec<TemporalChannel>>> {
-        let mut channels: Vec<_> = self.elements.iter().map(|element| TemporalChannel {
-            delay: element.time_delay,
-            weight: element.transmit_weight,
-            cells: Vec::new(),
-        }).collect();
+        let mut channels: Vec<_> = self
+            .elements
+            .iter()
+            .map(|element| TemporalChannel {
+                delay: element.time_delay,
+                weight: element.transmit_weight,
+                cells: Vec::new(),
+            })
+            .collect();
         self.for_each_rasterized_cell(grid, &mut |element, cell| {
             channels[element].cells.push(cell);
         });
         channels.retain(|channel| !channel.cells.is_empty() && channel.weight != 0.0);
         for channel in &channels {
             if !channel.delay.in_unit::<Second>().is_finite() || !channel.weight.is_finite() {
-                return Err(KwaversError::InvalidInput("invalid transmit channel".to_owned()));
+                return Err(KwaversError::InvalidInput(
+                    "invalid transmit channel".to_owned(),
+                ));
             }
         }
-        if channels.iter().all(|channel| channel.delay.in_unit::<Second>() == 0.0) {
+        if channels
+            .iter()
+            .all(|channel| channel.delay.in_unit::<Second>() == 0.0)
+        {
             Ok(None)
         } else {
             Ok(Some(channels))
@@ -179,8 +188,8 @@ impl Source for TransducerArray2D {
 
 #[cfg(test)]
 mod temporal_tests {
-    use super::*;
     use super::super::types::{ArrayCurvature, TransducerArray2DConfig};
+    use super::*;
     use aequitas::systems::si::{
         quantities::{Frequency, Length, Velocity},
         units::{Hertz, MeterPerSecond},
@@ -202,7 +211,8 @@ mod temporal_tests {
             },
             Velocity::from_unit::<MeterPerSecond>(1500.0),
             Frequency::from_unit::<Hertz>(1e6),
-        ).unwrap();
+        )
+        .unwrap();
         let mask = array.create_mask(&grid);
         assert_eq!(mask.iter().filter(|&&x| x != 0.0).count(), 21);
         assert_eq!(mask[[8, 6, 6]], 0.0);

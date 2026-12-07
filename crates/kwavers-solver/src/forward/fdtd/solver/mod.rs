@@ -195,6 +195,8 @@ impl<T: std::fmt::Debug> std::fmt::Debug for GenericFdtdSolver<T> {
             .field("source_handler", &self.source_handler)
             .field("dynamic_sources", &(self.dynamic_sources.len()))
             .field("source_injection_modes", &self.source_injection_modes)
+            .field("temporal_sources", &self.temporal_sources.len())
+            .field("boundary_samples", &self.boundary_samples.len())
             .field("sensor_recorder", &self.sensor_recorder)
             .field("time_step_index", &self.time_step_index)
             .field("fields", &self.fields)

@@ -309,6 +309,7 @@ impl std::fmt::Debug for PSTDSolver {
             .field("source_handler", &self.source_handler)
             .field("dynamic_sources", &self.dynamic_sources.len())
             .field("source_injection_modes", &self.source_injection_modes)
+            .field("temporal_sources", &self.temporal_sources.len())
             .field(
                 "velocity_source_grad_masks",
                 &self.velocity_source_grad_masks.len(),

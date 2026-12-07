@@ -26,7 +26,8 @@ impl PSTDSolver {
         if self.config.kspace_method == KSpaceMethod::FullKSpace {
             if self.temporal_sources.iter().any(Option::is_some) {
                 return Err(KwaversError::FeatureNotAvailable(
-                    "Second-order pressure propagation cannot represent delayed channels".to_owned(),
+                    "Second-order pressure propagation cannot represent delayed channels"
+                        .to_owned(),
                 ));
             }
             return self.step_forward_kspace(dt, time_index);

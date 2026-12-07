@@ -300,7 +300,9 @@ impl Source for ExplicitTransmitChannel {
 fn transmit_field(solver_type: SolverType, sources: Vec<Arc<dyn Source>>, d: f64) -> Vec<f64> {
     let grid = Grid::new(16, 16, 16, d, d, d).unwrap();
     let medium = HomogeneousMedium::new(1000.0, 1500.0, 0.0, 0.0, &grid);
-    let mut builder = SimulationBuilder::new().with_grid(grid).with_medium(&medium);
+    let mut builder = SimulationBuilder::new()
+        .with_grid(grid)
+        .with_medium(&medium);
     for source in sources {
         builder = builder.with_source(source);
     }
@@ -311,7 +313,13 @@ fn transmit_field(solver_type: SolverType, sources: Vec<Arc<dyn Source>>, d: f64
         ..Default::default()
     });
     simulation.run(6, 1e-7).unwrap();
-    simulation.solver().unwrap().pressure_field().iter().copied().collect()
+    simulation
+        .solver()
+        .unwrap()
+        .pressure_field()
+        .iter()
+        .copied()
+        .collect()
 }
 
 #[test]
@@ -320,7 +328,9 @@ fn delayed_array_matches_explicit_rectangular_channels_in_public_cpu_solvers() {
         quantities::{Frequency, Length, Velocity},
         units::{Hertz, Meter, MeterPerSecond},
     };
-    use kwavers_transducer::array_2d::{ArrayCurvature, TransducerArray2D, TransducerArray2DConfig};
+    use kwavers_transducer::array_2d::{
+        ArrayCurvature, TransducerArray2D, TransducerArray2DConfig,
+    };
 
     let d = 2.0_f64.powi(-10);
     let m = Length::from_unit::<Meter>;
@@ -336,37 +346,77 @@ fn delayed_array_matches_explicit_rectangular_channels_in_public_cpu_solvers() {
         },
         Velocity::from_unit::<MeterPerSecond>(1500.0),
         Frequency::from_unit::<Hertz>(1e6),
-    ).unwrap();
+    )
+    .unwrap();
     array.set_signal(Arc::new(SineWave::new(1e6, 1.0, 0.0)));
     let old_mask = array.create_mask(&grid);
     assert_eq!(old_mask.iter().filter(|&&x| x != 0.0).count(), 21);
     let simultaneous = array.clone();
     array.set_focus_distance(m(10.0 * d)).unwrap();
     assert_eq!(old_mask, array.create_mask(&grid));
-    let paths = [(2.0*d).hypot(10.0*d), 10.0*d, (2.0*d).hypot(10.0*d)];
+    let paths = [
+        (2.0 * d).hypot(10.0 * d),
+        10.0 * d,
+        (2.0 * d).hypot(10.0 * d),
+    ];
     let delays = paths.map(|path| (paths[0] - path) / 1500.0);
 
     for solver_type in [SolverType::FDTD, SolverType::PSTD] {
         // Each channel occupies nine cells. PSTD independently normalizes each
         // channel by nine; compensate to preserve the logical union of twenty-one.
-        let scale = if solver_type == SolverType::PSTD { 9.0 / 21.0 } else { 1.0 };
-        let explicit: Vec<Arc<dyn Source>> = (0..3).map(|e| {
-            let cells = (4+2*e..=6+2*e).flat_map(|x| (7..=9).map(move |z| [x, 8, z])).collect();
-            Arc::new(ExplicitTransmitChannel {
-                cells, delay: delays[e], scale, signal: SineWave::new(1e6, 1.0, 0.0),
-            }) as Arc<dyn Source>
-        }).collect();
+        let scale = if solver_type == SolverType::PSTD {
+            9.0 / 21.0
+        } else {
+            1.0
+        };
+        let explicit: Vec<Arc<dyn Source>> = (0..3)
+            .map(|e| {
+                let cells = (4 + 2 * e..=6 + 2 * e)
+                    .flat_map(|x| (7..=9).map(move |z| [x, 8, z]))
+                    .collect();
+                Arc::new(ExplicitTransmitChannel {
+                    cells,
+                    delay: delays[e],
+                    scale,
+                    signal: SineWave::new(1e6, 1.0, 0.0),
+                }) as Arc<dyn Source>
+            })
+            .collect();
         let delayed = transmit_field(solver_type, vec![Arc::new(array.clone())], d);
         let expected = transmit_field(solver_type, explicit, d);
         let old = transmit_field(solver_type, vec![Arc::new(simultaneous.clone())], d);
-        let legacy = transmit_field(solver_type, vec![Arc::new(LegacyScalarArray(simultaneous.clone()))], d);
-        assert!(old.iter().zip(&legacy).all(|(a,b)| a.to_bits() == b.to_bits()));
-        let norm = expected.iter().map(|x| x*x).sum::<f64>().sqrt();
-        let error = delayed.iter().zip(&expected).map(|(a,b)| (a-b).powi(2)).sum::<f64>().sqrt();
-        let changed = delayed.iter().zip(&old).map(|(a,b)| (a-b).powi(2)).sum::<f64>().sqrt();
+        let legacy = transmit_field(
+            solver_type,
+            vec![Arc::new(LegacyScalarArray(simultaneous.clone()))],
+            d,
+        );
+        assert!(old
+            .iter()
+            .zip(&legacy)
+            .all(|(a, b)| a.to_bits() == b.to_bits()));
+        let norm = expected.iter().map(|x| x * x).sum::<f64>().sqrt();
+        let error = delayed
+            .iter()
+            .zip(&expected)
+            .map(|(a, b)| (a - b).powi(2))
+            .sum::<f64>()
+            .sqrt();
+        let changed = delayed
+            .iter()
+            .zip(&old)
+            .map(|(a, b)| (a - b).powi(2))
+            .sum::<f64>()
+            .sqrt();
         assert!(norm > 0.0);
-        assert!(error / norm < 1e-12, "{solver_type:?}: relative error {}", error/norm);
-        assert!(changed / norm > 1e-6, "{solver_type:?}: delay did not alter field");
+        assert!(
+            error / norm < 1e-12,
+            "{solver_type:?}: relative error {}",
+            error / norm
+        );
+        assert!(
+            changed / norm > 1e-6,
+            "{solver_type:?}: delay did not alter field"
+        );
     }
 }
 
@@ -375,8 +425,16 @@ fn delayed_array_matches_explicit_rectangular_channels_in_public_cpu_solvers() {
 struct LegacyScalarArray(kwavers_transducer::array_2d::TransducerArray2D);
 
 impl Source for LegacyScalarArray {
-    fn create_mask(&self, grid: &Grid) -> leto::Array3<f64> { self.0.create_mask(grid) }
-    fn amplitude(&self, time: f64) -> f64 { self.0.amplitude(time) }
-    fn positions(&self) -> Vec<(f64, f64, f64)> { self.0.positions() }
-    fn signal(&self) -> &dyn Signal { self.0.signal() }
+    fn create_mask(&self, grid: &Grid) -> leto::Array3<f64> {
+        self.0.create_mask(grid)
+    }
+    fn amplitude(&self, time: f64) -> f64 {
+        self.0.amplitude(time)
+    }
+    fn positions(&self) -> Vec<(f64, f64, f64)> {
+        self.0.positions()
+    }
+    fn signal(&self) -> &dyn Signal {
+        self.0.signal()
+    }
 }

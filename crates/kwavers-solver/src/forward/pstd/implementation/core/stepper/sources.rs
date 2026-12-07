@@ -60,7 +60,8 @@ impl PSTDSolver {
             if let Some(temporal) = self.temporal_sources[idx].as_mut() {
                 if p_mode == kwavers_source::SourceMode::Dirichlet {
                     return Err(KwaversError::FeatureNotAvailable(
-                        "PSTD temporal channels cannot mix with grid pressure Dirichlet mode".to_owned(),
+                        "PSTD temporal channels cannot mix with grid pressure Dirichlet mode"
+                            .to_owned(),
                     ));
                 }
                 let scale = match mode {
