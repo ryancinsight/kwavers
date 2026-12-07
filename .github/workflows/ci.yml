@@ -586,6 +586,10 @@ jobs:
         cargo nextest run --locked -p kwavers-imaging --test photoacoustic_quantities
         cargo check --locked -p kwavers --example photoacoustic_imaging
 
+    - name: Run SWE liver staging example regressions (shard 1 only)
+      if: ${{ matrix.shard == 1 }}
+      run: cargo test --locked -p kwavers --example swe_liver_fibrosis
+
     # Default-feature doctests ride shard 1 only, beside the full-feature
     # variant in `architecture-checks`, so both doctest configurations stay
     # proved on every pull request without a second full compile.
