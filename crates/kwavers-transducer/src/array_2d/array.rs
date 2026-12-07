@@ -111,7 +111,8 @@ impl TransducerArray2D {
         let [cx, cy, cz] = config.center_position.map(|p| p.in_unit::<Meter>());
         let pitch = config.element_spacing.in_unit::<Meter>();
         let total_width = (n - 1) as f64 * pitch;
-        let invalid = || "Array geometry produces unrepresentable centers or orientation".to_owned();
+        let invalid =
+            || "Array geometry produces unrepresentable centers or orientation".to_owned();
         if !total_width.is_finite() {
             return Err(invalid());
         }
