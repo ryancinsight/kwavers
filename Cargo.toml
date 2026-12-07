@@ -10,7 +10,7 @@ asclepius = { version = "0.5.0", default-features = false, features = ["std"] }
 hyperion-photon-mc = { version = "0.4.6", git = "https://github.com/ryancinsight/hyperion" }
 hyperion = { package = "hyperion-transport", version = "0.3.0" }
 proteus = { package = "proteus-mat", version = "0.3.0" }
-tyche-core = { version = "0.5.0", git = "https://github.com/ryancinsight/tyche", rev = "16c406e8e262262181ccf6b5359c6190fdbbfe97" }
+tyche-core = "0.6.0"
 ritk-core = "0.12.0"
 ritk-io = "0.7.0"
 ritk-image = "0.6.0"
