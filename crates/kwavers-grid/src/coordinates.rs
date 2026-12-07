@@ -13,9 +13,7 @@ impl CoordinateSystem {
     /// Generate coordinate vector for a given dimension
     #[must_use]
     pub fn generate_coordinate_vector(grid: &Grid, dim: GridDimension) -> Array1<f64> {
-        let coordinates: Vec<_> = grid.coordinates(dim).collect();
-        Array1::from_vec([coordinates.len()], coordinates)
-            .expect("coordinate vector matches its length")
+        grid.coordinates(dim).collect()
     }
 
     /// Generate x-coordinate vector
