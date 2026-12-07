@@ -1,0 +1,49 @@
+name: Tyche consumer source rehearsal
+
+on:
+  pull_request:
+    paths:
+      - crates/kwavers-analysis/src/ml/uncertainty/**
+      - crates/kwavers-solver/src/inverse/pinn/ml/uncertainty_quantification/**
+      - Cargo.toml
+      - Cargo.lock
+      - .github/workflows/tyche-consumer-rehearsal.yml
+
+permissions:
+  contents: read
+
+jobs:
+  exact-consumer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@a5f673d0ba8626c3977bb416a1612774bc82181b
+      - name: Candidate native product contracts
+        shell: bash
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD
+          rustc -Vv
+          cargo tree --locked -i tyche-core
+          cargo test --locked -p kwavers-analysis --lib sensitivity_analysis
+          cargo test --locked -p kwavers-analysis --lib conformal_prediction
+          cargo test --locked -p kwavers-solver --features pinn --lib uncertainty_quantification
+      - name: Numerical predecessor red
+        shell: bash
+        run: |
+          set -euo pipefail
+          git worktree add --detach "$RUNNER_TEMP/tyche-base" 06dcbb2a446904d1b1341561b078f60de65f145f
+          path=crates/kwavers-solver/src/inverse/pinn/ml/uncertainty_quantification
+          cp "$path/statistics_migration_tests.rs" "$RUNNER_TEMP/tyche-base/$path/"
+          cd "$RUNNER_TEMP/tyche-base"
+          printf '\n#[cfg(test)]\nmod handoff_red {\n    use super::summarize_predictions;\n    include!("statistics_migration_tests.rs");\n}\n' >> "$path/statistics.rs"
+          if cargo test --locked -p kwavers-solver --features pinn --lib tyche_migration_preserves_certified_population_variance > "$RUNNER_TEMP/tyche-red.log" 2>&1; then
+            cat "$RUNNER_TEMP/tyche-red.log"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/tyche-red.log"
+          grep -F 'tyche_migration_preserves_certified_population_variance' "$RUNNER_TEMP/tyche-red.log"
+          grep -F 'assertion failed: (summary.variances[0] - expected).abs()' "$RUNNER_TEMP/tyche-red.log"

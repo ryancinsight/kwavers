@@ -1,6 +1,7 @@
 //! MechanicalIndexCalculator implementation.
 
-use kwavers_core::constants::numerical::MPA_TO_PA;
+use aequitas::systems::si::quantities::Length;
+use kwavers_core::constants::numerical::{CM_TO_M, MPA_TO_PA};
 use kwavers_core::error::{KwaversError, KwaversResult};
 use leto::Array3;
 
@@ -84,6 +85,17 @@ impl MechanicalIndexCalculator {
 
     /// Calculate mechanical index from pressure field
     ///
+    /// This entry point folds the **entire** field to a single global
+    /// rarefactional peak and derates that one peak at
+    /// `focal_distance_cm`. It is therefore correct only under a caller
+    /// guarantee: **the field's global rarefactional peak lies at
+    /// `focal_distance_cm`**. Without that guarantee the result derates
+    /// the peak at the wrong depth — for a deep focus it overstates the
+    /// in-situ MI by the attenuation between the surface and the focus.
+    /// When the peak location is not known a priori, use
+    /// [`Self::calculate_max_mi`], which derates each
+    /// depth plane's own peak at that plane's own depth.
+    ///
     /// # Arguments
     ///
     /// * `pressure_field` - 3D pressure field in Pascals
@@ -115,6 +127,12 @@ impl MechanicalIndexCalculator {
     ) -> KwaversResult<MechanicalIndexResult> {
         self.validate_calculation_domain(focal_distance_cm)?;
 
+        if pressure_field.iter().any(|p| !p.is_finite()) {
+            return Err(KwaversError::InvalidInput(
+                "Mechanical index pressure field must be finite".to_owned(),
+            ));
+        }
+
         // Find peak negative (rarefactional) pressure
         let peak_rarefactional_pa = pressure_field
             .iter()
@@ -132,6 +150,17 @@ impl MechanicalIndexCalculator {
             ));
         }
 
+        Ok(self.result_from_peak(peak_rarefactional_pa, focal_distance_cm))
+    }
+
+    /// Build the MI result for one rarefactional peak (Pa) derated at
+    /// one depth (cm): `MI = P_r · 10^(−α f z / 20) / √f_c`, with the
+    /// tissue safety classification applied.
+    fn result_from_peak(
+        &self,
+        peak_rarefactional_pa: f64,
+        focal_distance_cm: f64,
+    ) -> MechanicalIndexResult {
         // Convert to MPa (1 MPa = MPA_TO_PA Pa)
         let peak_rarefactional_mpa = peak_rarefactional_pa / MPA_TO_PA;
 
@@ -158,85 +187,112 @@ impl MechanicalIndexCalculator {
             MechanicalIndexSafetyStatus::Safe
         };
 
-        Ok(MechanicalIndexResult {
+        MechanicalIndexResult {
             mi,
             peak_rarefactional_pressure_mpa: peak_rarefactional_in_situ,
             center_frequency_mhz: self.center_frequency_mhz,
             safety_status,
             focal_distance_cm,
             safety_limit,
-        })
+        }
     }
 
-    /// Calculate MI at multiple focal depths
+    /// Calculate mechanical index on each actual depth plane.
     ///
-    /// Useful for assessing safety along the entire beam path
+    /// Input pressure is the signed rarefactional envelope in Pa (or a
+    /// field whose negative extrema represent the desired observation).
+    /// It must be un-derated for the selected attenuation law. Depths
+    /// correspond one-to-one with planes along the specified field axis;
+    /// they can be nonuniform and need not start at the transducer.
+    /// The result for a plane without rarefaction is zero.
     ///
-    /// # Arguments
-    ///
-    /// * `pressure_field` - 3D pressure field in Pascals
-    /// * `focal_distances_cm` - Array of distances from transducer in cm
-    ///
-    /// # Returns
-    ///
-    /// Vector of MI results at each focal distance
     /// # Errors
-    /// - Returns [`Err`] if an internal constraint is violated.
-    ///
+    /// Rejects invalid axes, depth geometry, nonfinite pressure, or
+    /// unrepresentable results.
     pub fn calculate_depth_profile(
         &self,
         pressure_field: &Array3<f64>,
-        focal_distances_cm: &[f64],
+        depth_axis: usize,
+        plane_depths: &[Length<f64>],
     ) -> KwaversResult<Vec<MechanicalIndexResult>> {
-        focal_distances_cm
+        self.validate_calculation_domain(0.0)?;
+        if depth_axis > 2 {
+            return Err(Self::invalid_value(
+                "depth_axis",
+                depth_axis as f64,
+                "Depth axis must be 0, 1, or 2 for a 3D pressure field",
+            ));
+        }
+        let [nx, ny, nz] = pressure_field.shape();
+        let num_planes = [nx, ny, nz][depth_axis];
+        if pressure_field.is_empty() || plane_depths.len() != num_planes {
+            return Err(KwaversError::InvalidInput(
+                "Mechanical index requires one physical depth per nonempty field plane".to_owned(),
+            ));
+        }
+        let depths_cm: Vec<_> = plane_depths
             .iter()
-            .map(|&distance| self.calculate(pressure_field, distance))
-            .collect()
+            .map(|depth| depth.into_base() / CM_TO_M)
+            .collect();
+        if depths_cm
+            .iter()
+            .any(|depth| !depth.is_finite() || *depth < 0.0)
+            || depths_cm.windows(2).any(|pair| pair[1] <= pair[0])
+        {
+            return Err(KwaversError::InvalidInput(
+                "Mechanical index plane depths must be finite, nonnegative and strictly increasing"
+                    .to_owned(),
+            ));
+        }
+        let mut peaks = vec![0.0_f64; num_planes];
+        for i in 0..nx {
+            for j in 0..ny {
+                for k in 0..nz {
+                    let p = pressure_field[[i, j, k]];
+                    if !p.is_finite() {
+                        return Err(KwaversError::InvalidInput(
+                            "Mechanical index pressure field must be finite".to_owned(),
+                        ));
+                    }
+                    let plane = [i, j, k][depth_axis];
+                    peaks[plane] = peaks[plane].max(-p);
+                }
+            }
+        }
+        let results: Vec<_> = peaks
+            .into_iter()
+            .zip(depths_cm)
+            .map(|(peak, depth)| self.result_from_peak(peak, depth))
+            .collect();
+        if results.iter().any(|result| !result.mi.is_finite()) {
+            return Err(KwaversError::InvalidInput(
+                "Mechanical index is not representable".to_owned(),
+            ));
+        }
+        Ok(results)
     }
 
-    /// Calculate maximum MI along beam axis
+    /// Return the maximum derated MI of the actual depth-resolved profile.
+    /// Equal values select the first (shallowest) plane.
     ///
-    /// Returns the worst-case MI value for safety assessment
     /// # Errors
-    /// - Propagates any `KwaversError` returned by called functions.
-    ///
+    /// Propagates invalid input from the depth-resolved calculation.
     pub fn calculate_max_mi(
         &self,
         pressure_field: &Array3<f64>,
-        max_depth_cm: f64,
-        num_points: usize,
+        depth_axis: usize,
+        plane_depths: &[Length<f64>],
     ) -> KwaversResult<MechanicalIndexResult> {
-        if num_points < 2 {
-            return Err(Self::invalid_value(
-                "num_points",
-                num_points as f64,
-                "At least two depth samples are required to define a closed [0, max_depth] profile",
-            ));
-        }
-
-        if !max_depth_cm.is_finite() || max_depth_cm < 0.0 {
-            return Err(Self::invalid_value(
-                "max_depth_cm",
-                max_depth_cm,
-                "Maximum depth must be finite and nonnegative in centimeters",
-            ));
-        }
-
-        let depths: Vec<f64> = (0..num_points)
-            .map(|i| (i as f64) * max_depth_cm / (num_points as f64 - 1.0))
-            .collect();
-
-        let results = self.calculate_depth_profile(pressure_field, &depths)?;
-
-        results
-            .into_iter()
-            // NaN-safe: treat NaN as equal so the comparison never panics.
-            .max_by(|a, b| a.mi.total_cmp(&b.mi))
-            .ok_or_else(|| {
-                KwaversError::System(kwavers_core::error::SystemError::InvalidOperation {
-                    operation: "calculate_max_mi".to_owned(),
-                    reason: "No valid MI values computed".to_owned(),
-                })
-            })
+        let mut results = self
+            .calculate_depth_profile(pressure_field, depth_axis, plane_depths)?
+            .into_iter();
+        let first = results.next().expect("nonempty profile validated");
+        Ok(results.fold(first, |best, candidate| {
+            if candidate.mi > best.mi {
+                candidate
+            } else {
+                best
+            }
+        }))
     }
 }

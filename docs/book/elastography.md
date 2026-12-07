@@ -1089,21 +1089,24 @@ Implementation: the shear wavelength $\lambda_S = c_S/f$ follows directly from `
 ### 11.11.1 Liver Fibrosis (METAVIR Staging)
 
 Liver fibrosis is the leading clinical application of shear-wave elastography.
-The METAVIR scoring system classifies fibrosis in five stages $F0$–$F4$:
+The Bavu et al. 2011 SSI study (DOI 10.1016/j.ultrasmedbio.2011.05.016,
+Table 2) reported preliminary thresholds for F≥2, F≥3 and F4 in its HCV
+cohort. It did not distinguish F0 from F1. For nearly incompressible tissue,
+the shear-modulus equivalents follow from E = 3μ.
 
-**Table 11.4 — SWE-based liver fibrosis staging (METAVIR, 2D-SWE, fasting)**
+**Table 11.4 — Preliminary Bavu SSI liver fibrosis stage groups**
 
-| Stage | Pathology | $c_S$ (m s$^{-1}$) | $\mu$ (kPa) | $E$ (kPa) |
-|-------|-----------|---------------------|--------------|------------|
-| F0 | No fibrosis | < 1.3 | < 1.7 | < 5.0 |
-| F1 | Portal fibrosis | 1.3 – 1.7 | 1.7 – 2.9 | 5 – 8 |
-| F2 | Periportal fibrosis | 1.7 – 2.2 | 2.9 – 4.8 | 8 – 14 |
-| F3 | Bridging fibrosis | 2.2 – 3.0 | 4.8 – 9.0 | 14 – 27 |
-| F4 | Cirrhosis | > 3.0 | > 9.0 | > 27 |
+| Stage group | Young's modulus E (kPa) | Shear modulus μ (kPa) |
+|-------------|------------------------|----------------------|
+| F0/F1 | below 9.12 | below 3.04 |
+| F2 | 9.12 to below 10.08 | 3.04 to below 3.36 |
+| F3 | 10.08 to below 13.30 | 3.36 to below 13.30/3 |
+| F4 | 13.30 or greater | 13.30/3 or greater |
 
-Thresholds above are approximate; individual manufacturer calibration and clinical
-protocol (fasting state, respiration hold) affect the cut-off values
-systematically by up to $\pm 15\,\%$.
+These are study-specific preliminary reference values, not validated universal
+diagnostic thresholds. The implementation uses median ROI stiffness, and
+returns no stage for invalid or absent measurements. Clinical interpretation
+requires protocol-specific validation.
 
 ### 11.11.2 Prostate
 
@@ -1167,8 +1170,8 @@ OUTPUT: Per-ROI classification with confidence
 Implementation: all four organ classifiers live in
 `kwavers_analysis::signal_processing::tissue_staging`. The **METAVIR liver** classifier is
 `classify_liver_fibrosis(μ_kPa)` / `classify_liver_fibrosis_from_speed(c_S, ρ)`, mapping a shear
-modulus / shear-wave speed to a `FibrosisStage ∈ {F0…F4}` via the validated cut-offs
-(`METAVIR_SHEAR_MODULUS_CUTOFFS_KPA = [1.7, 2.9, 4.8, 9.0]`, half-open intervals). The other organs
+modulus / shear-wave speed to an optional stage group `{F0F1, F2, F3, F4}` via
+study-specific cut-offs (`METAVIR_SHEAR_MODULUS_CUTOFFS_KPA = [3.04, 3.36, 13.30/3]`). The other organs
 (§11.11.2–4) are `classify_prostate(μ_kPa) → ProstateCategory`,
 `classify_thyroid(E_kPa) → ThyroidMalignancyRisk`, and `classify_breast(E_max_kPa) →
 BiradsUpgradeLikelihood`, with `youngs_from_shear(μ) = 3μ` bridging the `μ`-reported and `E`-reported
@@ -1291,23 +1294,27 @@ $\Delta T$ map versus ground truth. Mirrors the verified
 
 ### 11.13.1 Cramér–Rao Lower Bound for Time-Delay Estimation
 
-The variance of any unbiased time-delay estimator from cross-correlation of
-bandlimited signals satisfies the Cramér–Rao lower bound (Walker and Trahey, 1995):
+For a known narrowband waveform in additive white noise, the Fisher-information
+bound on the delay variance is
 
 $$
-\text{Var}[\hat{\tau}] \geq \frac{1}{8\pi^2 f_0^2 T_w \text{SNR}},
+\text{Var}[\hat{\tau}] \geq \frac{1}{8\pi^2 f_0^2 B T_w \text{SNR}},
 $$
 
-where $f_0$ is the signal centre frequency, $T_w$ is the window duration, and
-$\text{SNR}$ is the signal-to-noise ratio of the echo. Propagating through
-$\hat{\delta} = c_P\hat{\tau}/2$ and $\hat{\varepsilon} = \hat{\delta}/\Delta z$:
+where $B$ is the one-sided equivalent noise bandwidth in Hz, $T_w$ is the
+effective window duration in seconds, and SNR is a linear power ratio.
+For two independent, nonoverlapping, equal-information measurement windows,
+pulse-echo axial strain is
+$\hat{\varepsilon}=c_P(\hat{\tau}_2-\hat{\tau}_1)/(2\Delta z)$.
+The independent delay variances add, yielding
 
 $$
-\sigma_{\varepsilon} \geq \frac{c_P}{4\pi f_0 \sqrt{T_w \,\text{SNR}} \,\Delta z}.
+\sigma_{\varepsilon} \geq \frac{c_P}{4\pi f_0 \sqrt{B T_w \,\text{SNR}} \,\Delta z}.
 $$
 
-This sets a fundamental limit on strain sensitivity for a given transducer
-centre frequency, window length, and SNR.
+This dimensionless strain bound applies to the stated two-window model, not
+overlapping windows or correlated speckle estimates. A different covariance or
+gradient estimator requires a different Fisher-information model.
 
 ### 11.13.2 Shear-Wave Speed Uncertainty
 
@@ -1339,7 +1346,7 @@ from the push source) reduces this bias at the cost of SNR.
 
 Directional (f-k-style) filtering is provided by the
 `directional_phase_gradient_inversion()` method of `ShearWaveInversion`. The
-The Cramér–Rao expressions in §11.12.1–§11.12.2 are implemented in
+The Cramér–Rao expressions in §11.13.1–§11.13.2 are implemented in
 `kwavers_analysis::signal_processing::estimation_bounds` (`time_delay_crlb_variance`,
 `strain_crlb_std`, `shear_wave_speed_crlb_std`). **Bootstrap confidence intervals** (the σ₀-map CI
 over the cardiac cycle, Algorithm 11.4 step 3) are implemented as `bootstrap_ci_mean(samples, level,

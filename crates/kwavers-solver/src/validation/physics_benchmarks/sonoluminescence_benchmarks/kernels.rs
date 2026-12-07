@@ -64,22 +64,8 @@ pub fn minnaert_resonance_radius(freq_hz: f64, gamma: f64, p0: f64, rho_l: f64) 
 /// R₀ → 0 limit is −∞).
 #[must_use]
 pub fn blake_threshold(p0: f64, p_v: f64, r0: f64, sigma: f64) -> f64 {
-    // Guard (core cavitation-thresholds convention, adapted to this
-    // function's sign): a non-positive radius or a negative surface tension
-    // has no finite Blake pressure, so return NEG_INFINITY rather than the
-    // small-value fallback below, which would silently report a plausible
-    // finite tension for a non-existent nucleus.
-    if r0 <= 0.0 || sigma < 0.0 {
-        return f64::NEG_INFINITY;
-    }
-    // Small-value fallback, retained verbatim: for a sub-femtometre nucleus
-    // or a vanishing surface tension the saddle-point formula is not the
-    // operative limit, and the established sentinel for this kernel is the
-    // full ambient tension p_v − p₀ (the σ = 0 case is pinned by the guard
-    // test in `tests.rs`).
-    if r0 < 1e-15 || sigma < 1e-15 {
-        return p_v - p0;
-    }
+    // Use the typed canonical model for all radii and surface tensions.
+    // In particular, zero surface tension is not an invalid input.
     let amplitude =
         kwavers_physics::acoustics::mechanics::cavitation::core::thresholds::blake_threshold(
             sigma, r0, p0, p_v,

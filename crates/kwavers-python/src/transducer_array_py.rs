@@ -156,12 +156,13 @@ impl TransducerArray2D {
         Ok(())
     }
 
-    /// Set elevation focus distance `m`.
+    /// Elevation focusing is unsupported. Positive infinity selects the
+    /// unfocused elevation wavefront; a finite focus request raises ValueError.
     #[pyo3(signature = (distance))]
     fn set_elevation_focus_distance(&mut self, distance: PyFocusDistance) -> PyResult<()> {
-        if distance.base().is_infinite() {
+        if distance.base() == f64::INFINITY {
             self.inner.clear_elevation_focus_distance();
-        } else if distance.base() <= 0.0 {
+        } else if !distance.base().is_finite() || distance.base() <= 0.0 {
             return Err(PyValueError::new_err(
                 "Elevation focus distance must be positive, or infinity to clear",
             ));

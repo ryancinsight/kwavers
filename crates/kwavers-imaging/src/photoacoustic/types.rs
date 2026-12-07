@@ -1,4 +1,8 @@
 use super::pressure_series::PressureFieldSeries;
+use aequitas::systems::si::{
+    quantities::{EnergyPerArea, Frequency, Length, Pressure, Time},
+    units::Nanometer,
+};
 use kwavers_core::constants::numerical::MHZ_TO_HZ;
 use kwavers_core::constants::optical::REFRACTIVE_INDEX_SOFT_TISSUE;
 use kwavers_core::constants::{GRUNEISEN_WATER_20C, SOUND_SPEED_WATER_SIM};
@@ -7,13 +11,15 @@ use leto::{Array2, Array3};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct WavelengthBand {
-    pub wavelength_nm: f64,
+    pub wavelength: Length,
 }
 
 impl WavelengthBand {
     #[must_use]
     pub fn new(wavelength_nm: f64) -> Self {
-        Self { wavelength_nm }
+        Self {
+            wavelength: Length::from_unit::<Nanometer>(wavelength_nm),
+        }
     }
 }
 
@@ -25,12 +31,18 @@ pub struct PhotoacousticResult {
     pub snr: f64,
 }
 
+/// Legacy scalar input adapter. New callers should use `TypedPhotoacousticParameters`.
 #[derive(Debug, Clone)]
 pub struct PhotoacousticParameters {
     pub wavelengths: Vec<f64>,
+    /// Legacy metadata; the spectral phantom owns the actual optical coefficients.
     pub absorption_coefficients: Vec<f64>,
+    /// Legacy metadata; not consumed by the spectral phantom.
     pub scattering_coefficients: Vec<f64>,
+    /// Legacy metadata; not consumed by the spectral phantom.
     pub anisotropy_factors: Vec<f64>,
+    /// One medium coefficient or identical repeats; empty selects water at 20 °C.
+    /// Values are not indexed by optical wavelength.
     pub gruneisen_parameters: Vec<f64>,
     pub pulse_duration: f64,
     /// Incident laser pulse fluence in J/m² (1 mJ/cm² = 10 J/m²).
@@ -48,7 +60,7 @@ impl Default for PhotoacousticParameters {
             absorption_coefficients: vec![10.0, 5.0, 2.0, 1.0],
             scattering_coefficients: vec![100.0, 80.0, 60.0, 40.0],
             anisotropy_factors: vec![0.9, 0.85, 0.8, 0.75],
-            gruneisen_parameters: vec![GRUNEISEN_WATER_20C; 4],
+            gruneisen_parameters: vec![GRUNEISEN_WATER_20C],
             pulse_duration: 10e-9,
             laser_fluence: 10.0,
             speed_of_sound: SOUND_SPEED_WATER_SIM,
@@ -138,19 +150,72 @@ pub struct InitialPressure {
     pub fluence: Array3<f64>,
 }
 
+/// Owning, dimensional initial-pressure result. The fluence buffer is moved
+/// into this result, so the spectral path does not retain a second copy.
+#[derive(Debug, Clone)]
+pub struct TypedInitialPressure {
+    pub pressure: Pressure<Array3<f64>>,
+    pub max_pressure: Pressure,
+    pub fluence: EnergyPerArea<Array3<f64>>,
+}
+
+impl From<TypedInitialPressure> for InitialPressure {
+    fn from(value: TypedInitialPressure) -> Self {
+        Self {
+            pressure: value.pressure.into_base(),
+            max_pressure: value.max_pressure.into_base(),
+            fluence: value.fluence.into_base(),
+        }
+    }
+}
+
+impl InitialPressure {
+    /// Borrow the initial pressure field without allocating or copying.
+    ///
+    /// # Examples
+    ///
+    /// ```compile_fail
+    /// use kwavers_imaging::photoacoustic::InitialPressure;
+    /// use leto::Array3;
+    ///
+    /// let initial = InitialPressure {
+    ///     pressure: Array3::zeros([1, 1, 1]),
+    ///     max_pressure: 0.0,
+    ///     fluence: Array3::zeros([1, 1, 1]),
+    /// };
+    /// let mut pressure = initial.pressure_quantity();
+    /// pressure = initial.fluence_quantity();
+    /// ```
+    #[must_use]
+    pub fn pressure_quantity(&self) -> Pressure<&Array3<f64>> {
+        Pressure::from_base(&self.pressure)
+    }
+
+    /// Borrow the optical pulse fluence without allocating or copying.
+    #[must_use]
+    pub fn fluence_quantity(&self) -> EnergyPerArea<&Array3<f64>> {
+        EnergyPerArea::from_base(&self.fluence)
+    }
+
+    /// Maximum initial pressure as a dimensional scalar.
+    #[must_use]
+    pub fn max_pressure_quantity(&self) -> Pressure {
+        Pressure::from_base(self.max_pressure)
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct PhotoacousticSignalSet {
-    pub sensor_positions: Vec<[f64; 3]>,
-    pub sensor_data: Array2<f64>,
-    pub sampling_frequency_hz: f64,
+    pub sensor_positions: Vec<[Length; 3]>,
+    pub sensor_data: Pressure<Array2<f64>>,
+    pub sampling_frequency: Frequency,
 }
 
 #[derive(Debug, Clone)]
 pub struct PhotoacousticSimulation {
-    pub optical_fluence: Array3<f64>,
-    pub initial_pressure: InitialPressure,
+    pub initial_pressure: TypedInitialPressure,
     pub pressure_fields: PressureFieldSeries,
-    pub time_points: Vec<f64>,
+    pub time_points: Vec<Time>,
     pub signals: PhotoacousticSignalSet,
     pub reconstruction: Array3<f64>,
 }
@@ -158,11 +223,11 @@ pub struct PhotoacousticSimulation {
 #[derive(Debug, Clone)]
 pub struct PhotoacousticValidationReport {
     pub optical_model: String,
-    pub wavelength_nm: f64,
+    pub wavelength: Length,
     pub stress_confined: bool,
     pub thermal_confined: bool,
     pub total_optical_energy: f64,
-    pub max_initial_pressure: f64,
+    pub max_initial_pressure: Pressure,
     pub relative_pressure_balance_error: f64,
 }
 

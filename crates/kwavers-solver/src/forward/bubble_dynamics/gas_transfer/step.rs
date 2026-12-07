@@ -186,16 +186,23 @@ impl<T: FloatElement> TransientGasDiffusion<T> {
         let [wall_first, wall_second] = self.grid.inner_weights.map(|w| w * wall_metric);
         let mut left = T::ZERO;
         let mut rhs_previous = T::ZERO;
+        let mut upper_previous = T::ZERO;
+        let size = implicit * time;
         // Factor and solve for concentration at the time quadrature point.
         // Each row is h_j q_j − θ∆τ(F_right(q) − F_left(q)) = h_j c_j.
         // The row sum before imposing the boundary is h_j > 0. The wall
         // weight on the second cell is negative, so the coupled off-diagonal
         // entries are nonpositive and the wall adds a positive row sum.
-        for j in 0..cells {
-            let metric = spherical_diffusion_metric(radius_cubed, self.grid.faces[j + 1]);
-            let right = metric * self.grid.inverse_distances[j];
-            let width = self.grid.widths[j];
-            let size = implicit * time;
+        let geometry = self.grid.faces[1..]
+            .iter()
+            .zip(&self.grid.inverse_distances)
+            .zip(&self.grid.widths);
+        let scratch = self.upper.iter_mut().zip(&mut self.trial);
+        for (j, ((((&face, &inverse_distance), &width), &liquid), (upper, trial))) in
+            geometry.zip(&self.liquid).zip(scratch).enumerate()
+        {
+            let metric = spherical_diffusion_metric(radius_cubed, face);
+            let right = metric * inverse_distance;
             let (diagonal, right_neighbor, boundary_term) = if j == 0 {
                 (
                     right + wall_first,
@@ -210,20 +217,25 @@ impl<T: FloatElement> TransientGasDiffusion<T> {
                 + if j == 0 {
                     T::ZERO
                 } else {
-                    size * left * self.upper[j - 1]
+                    size * left * upper_previous
                 };
             if pivot <= T::ZERO || !pivot.is_finite() {
                 return Err(GasTransferError::Unrepresentable);
             }
-            let rhs = width * self.liquid[j] + size * (boundary_term + left * rhs_previous);
-            self.upper[j] = (T::ZERO - size * right_neighbor) / pivot;
-            self.trial[j] = rhs / pivot;
-            rhs_previous = self.trial[j];
+            let rhs = width * liquid + size * (boundary_term + left * rhs_previous);
+            *upper = (T::ZERO - size * right_neighbor) / pivot;
+            *trial = rhs / pivot;
+            upper_previous = *upper;
+            rhs_previous = *trial;
             left = right;
         }
-        for j in (0..cells - 1).rev() {
-            let neighbor = self.trial[j + 1];
-            self.trial[j] -= self.upper[j] * neighbor;
+        let mut rows = self.upper.iter().zip(&mut self.trial).rev();
+        if let Some((_, last)) = rows.next() {
+            let mut neighbor = *last;
+            for (&upper, trial) in rows {
+                *trial -= upper * neighbor;
+                neighbor = *trial;
+            }
         }
 
         let wall_flux =

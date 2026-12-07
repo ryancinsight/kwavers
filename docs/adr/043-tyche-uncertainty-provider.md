@@ -179,3 +179,9 @@ PR #304 merged the collocation boundary as `9ad18523d`. Exact candidate head
 `29875283982`. The benchmark workflow failure on that head came from the
 superseded complete statistical universe and is closed by ADR 045's bounded
 replacement, whose exact head is green.
+
+## 2026-12-07 — Tyche 0.6.0 registry adoption
+
+Tyche retired the unchecked `Moments` API. Use `CheckedMoments` for per-point population variance and `CheckedMean` for calibration score mean, mean of variances, and history; the latter three require no second moment. Map checked screening errors at the exact sample and do not change conformal scoring precision, correlation semantics or seed choice. The dependency and lock now use the actual registry 0.6.0 artifact (source `976c85affbff0d66e8ade3184ca3d08e4eb31afa`, SHA-256 `481e5499c71b60c8255eda9de74309fbb247066e4534d7b89067bec25c011d8e`), independently verified by [Tyche release CI](https://github.com/ryancinsight/tyche/actions/runs/47751499471/job/146406492767).
+
+At candidate `6040d85df7f5afc8bbbda0950865e81dc90a1ee6`, [locked native product qualification](https://github.com/ryancinsight/kwavers/actions/runs/47752232774/job/146407487920) passed 5 sensitivity, 11 conformal and 15 PINN uncertainty cases. The predecessor with Tyche 0.5.0 failed the expected certified population variance assertion. Fixtures include a three-sample NumAcc1-derived population variance (2/3, not sample variance 1), an ensemble with representable mean but overflowing variance-of-variances, and an overflowing finite sensitivity response. Stream 2 is not interchangeable with stream 1; retain the historical provider for old replay or explicitly regenerate. Full ready-only CI, seeded geometry and remaining acceptance must pass before merge; no product release is implied.

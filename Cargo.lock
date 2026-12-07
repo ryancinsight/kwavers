@@ -2568,8 +2568,10 @@ dependencies = [
 name = "kwavers-imaging"
 version = "5.0.0"
 dependencies = [
+ "aequitas",
  "coeus-core",
  "eunomia",
+ "hyperion-transport",
  "kwavers-core",
  "kwavers-grid",
  "kwavers-medium",
@@ -2767,6 +2769,7 @@ version = "6.0.0"
 dependencies = [
  "aequitas",
  "eunomia",
+ "hyperion-transport",
  "kwavers-boundary",
  "kwavers-core",
  "kwavers-field",
@@ -5660,9 +5663,9 @@ checksum = "d2df906b07856748fa3f6e0ad0cbaa047052d4a7dd609e231c4f72cee8c36f31"
 
 [[package]]
 name = "tyche-core"
-version = "0.5.0"
+version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a12033b30ac563da142ff2f0536e7736c59f691e3adcdebb245aa040a36c626c"
+checksum = "481e5499c71b60c8255eda9de74309fbb247066e4534d7b89067bec25c011d8e"
 dependencies = [
  "eunomia",
 ]

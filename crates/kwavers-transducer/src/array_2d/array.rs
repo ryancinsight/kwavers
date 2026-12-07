@@ -1,5 +1,6 @@
 //! `TransducerArray2D` struct and impl.
 
+use super::delay::calculate_delays;
 use super::types::{ApodizationType, Array2dElement, TransducerArray2DConfig};
 use aequitas::systems::si::quantities::{Angle, Frequency, Length, Time, Velocity};
 use aequitas::systems::si::units::{Hertz, Meter, MeterPerSecond, Radian, Second};
@@ -16,7 +17,6 @@ pub struct TransducerArray2D {
     pub(super) frequency: Frequency<f64>,
     pub(super) elements: Vec<Array2dElement>,
     pub(super) focus_distance: Option<Length<f64>>,
-    pub(super) elevation_focus_distance: Option<Length<f64>>,
     pub(super) steering_angle: Angle<f64>,
     pub(super) transmit_apodization: ApodizationType,
     pub(super) receive_apodization: ApodizationType,
@@ -34,7 +34,6 @@ impl Clone for TransducerArray2D {
             frequency: self.frequency,
             elements: self.elements.clone(),
             focus_distance: self.focus_distance,
-            elevation_focus_distance: self.elevation_focus_distance,
             steering_angle: self.steering_angle,
             transmit_apodization: self.transmit_apodization,
             receive_apodization: self.receive_apodization,
@@ -73,6 +72,13 @@ impl TransducerArray2D {
 
         let num_elements = config.number_elements;
         let elements = Self::compute_element_positions(&config);
+        calculate_delays(
+            &elements,
+            config.center_position,
+            sound_speed,
+            None,
+            Angle::from_unit::<Radian>(0.0),
+        )?;
         let active_elements = vec![true; num_elements];
 
         let mut array = Self {
@@ -81,7 +87,6 @@ impl TransducerArray2D {
             frequency,
             elements,
             focus_distance: None,
-            elevation_focus_distance: None,
             steering_angle: Angle::from_unit::<Radian>(0.0),
             transmit_apodization: ApodizationType::Uniform,
             receive_apodization: ApodizationType::Uniform,
@@ -149,11 +154,16 @@ impl TransducerArray2D {
         self.invalidate_cache();
     }
 
-    /// Set the azimuthal focus distance.
+    /// Set the azimuthal focus distance from the configured array center
+    /// along the steered ray in the x–z plane.
+    ///
+    /// Focused transmission uses nonnegative delays referenced to the longest
+    /// element path. The steering angle determines the target, not a second delay.
     ///
     /// # Errors
     ///
-    /// Returns an error when `distance` is non-finite or not strictly positive.
+    /// Returns an error when `distance` is invalid or its relative delays
+    /// are not representable. The previous focus and delays remain unchanged.
     pub fn set_focus_distance(&mut self, distance: Length<f64>) -> Result<(), String> {
         let distance_m = distance.in_unit::<Meter>();
         if !distance_m.is_finite() || distance_m <= 0.0 {
@@ -161,24 +171,46 @@ impl TransducerArray2D {
                 "Focus distance must be finite and positive, got {distance_m}"
             ));
         }
+        let delays = calculate_delays(
+            &self.elements,
+            self.config.center_position,
+            self.sound_speed,
+            Some(distance),
+            self.steering_angle,
+        )?;
         self.focus_distance = Some(distance);
-        self.update_time_delays();
+        self.apply_delays(delays);
         self.invalidate_cache();
         Ok(())
     }
 
     /// Clear the azimuthal focus and use an unfocused wavefront.
+    ///
+    /// # Panics
+    /// Panics if the unfocused steering delays cannot be calculated. The
+    /// geometry and steering setters validate that calculation before
+    /// committing, so this is unreachable through the public setters.
     pub fn clear_focus_distance(&mut self) {
+        let delays = calculate_delays(
+            &self.elements,
+            self.config.center_position,
+            self.sound_speed,
+            None,
+            self.steering_angle,
+        )
+        .expect("unfocused delays validated before geometry and steering changes");
         self.focus_distance = None;
-        self.update_time_delays();
+        self.apply_delays(delays);
         self.invalidate_cache();
     }
 
-    /// Set the elevation focus distance.
+    /// Reject elevation focus requests until a finite-element elevation phase
+    /// profile is implemented. This array currently emits an unfocused elevation
+    /// wavefront.
     ///
     /// # Errors
-    ///
-    /// Returns an error when `distance` is non-finite or not strictly positive.
+    /// Returns an error for every requested finite focus distance, as well as
+    /// invalid distances. No state or waveform is changed.
     pub fn set_elevation_focus_distance(&mut self, distance: Length<f64>) -> Result<(), String> {
         let distance_m = distance.in_unit::<Meter>();
         if !distance_m.is_finite() || distance_m <= 0.0 {
@@ -186,14 +218,11 @@ impl TransducerArray2D {
                 "Elevation focus distance must be finite and positive, got {distance_m}"
             ));
         }
-        self.elevation_focus_distance = Some(distance);
-        self.invalidate_cache();
-        Ok(())
+        Err("Elevation focusing is not implemented for TransducerArray2D".to_owned())
     }
 
-    /// Clear the elevation focus and use an unfocused elevation wavefront.
+    /// Select the supported unfocused elevation wavefront.
     pub fn clear_elevation_focus_distance(&mut self) {
-        self.elevation_focus_distance = None;
         self.invalidate_cache();
     }
 
@@ -201,14 +230,22 @@ impl TransducerArray2D {
     ///
     /// # Errors
     ///
-    /// Returns an error when `angle` is non-finite.
+    /// Returns an error when the angle or resulting delays are not finite.
+    /// The previous steering and delays remain unchanged.
     pub fn set_steering_angle(&mut self, angle: Angle<f64>) -> Result<(), String> {
         let angle_rad = angle.in_unit::<Radian>();
         if !angle_rad.is_finite() {
             return Err(format!("Steering angle must be finite, got {angle_rad}"));
         }
+        let delays = calculate_delays(
+            &self.elements,
+            self.config.center_position,
+            self.sound_speed,
+            self.focus_distance,
+            angle,
+        )?;
         self.steering_angle = angle;
-        self.update_time_delays();
+        self.apply_delays(delays);
         self.invalidate_cache();
         Ok(())
     }
@@ -271,10 +308,10 @@ impl TransducerArray2D {
         self.focus_distance
     }
 
-    /// Get the current elevation focus distance, if focusing is enabled.
+    /// Returns None: elevation focusing is not implemented.
     #[must_use]
     pub fn elevation_focus_distance(&self) -> Option<Length<f64>> {
-        self.elevation_focus_distance
+        None
     }
 
     /// Get the current steering angle in radians.
@@ -341,7 +378,8 @@ impl TransducerArray2D {
     ///
     /// # Errors
     ///
-    /// Returns an error when any center-position coordinate is non-finite.
+    /// Returns an error when the coordinates or resulting geometry/delays
+    /// are not representable, without altering existing state.
     pub fn set_center_position(&mut self, position: [Length<f64>; 3]) -> Result<(), String> {
         if position
             .iter()
@@ -349,9 +387,24 @@ impl TransducerArray2D {
         {
             return Err("Center position coordinates must be finite".to_owned());
         }
-        self.config.center_position = position;
-        self.elements = Self::compute_element_positions(&self.config);
-        self.update_time_delays();
+        let mut config = self.config.clone();
+        config.center_position = position;
+        let mut elements = Self::compute_element_positions(&config);
+        let delays = calculate_delays(
+            &elements,
+            position,
+            self.sound_speed,
+            self.focus_distance,
+            self.steering_angle,
+        )?;
+        for ((element, previous), delay) in elements.iter_mut().zip(&self.elements).zip(delays) {
+            element.transmit_weight = previous.transmit_weight;
+            element.receive_weight = previous.receive_weight;
+            element.is_active = previous.is_active;
+            element.time_delay = delay;
+        }
+        self.config = config;
+        self.elements = elements;
         self.invalidate_cache();
         Ok(())
     }
@@ -370,60 +423,9 @@ impl TransducerArray2D {
         }
     }
 
-    pub(super) fn update_time_delays(&mut self) {
-        let c = self.sound_speed.in_unit::<MeterPerSecond>();
-        let num_elements = self.config.number_elements;
-
-        let center_idx = num_elements / 2;
-        let center_pos = self.elements[center_idx]
-            .position
-            .map(|coordinate| coordinate.in_unit::<Meter>());
-        let steering_angle = self.steering_angle.in_unit::<Radian>();
-
-        let focus_point = self.focus_distance.map(|focus_distance| {
-            (
-                focus_distance
-                    .in_unit::<Meter>()
-                    .mul_add(steering_angle.sin(), center_pos[0]),
-                center_pos[1],
-                focus_distance
-                    .in_unit::<Meter>()
-                    .mul_add(steering_angle.cos(), center_pos[2]),
-            )
-        });
-
-        for element in &mut self.elements {
-            let position = element
-                .position
-                .map(|coordinate| coordinate.in_unit::<Meter>());
-            let mut delay = 0.0;
-
-            if steering_angle != 0.0 {
-                let x_offset = position[0] - center_pos[0];
-                delay += x_offset * steering_angle.sin() / c;
-            }
-
-            if let Some(focus) = focus_point {
-                let dist_to_focus = (position[2] - focus.2)
-                    .mul_add(
-                        position[2] - focus.2,
-                        (position[1] - focus.1)
-                            .mul_add(position[1] - focus.1, (position[0] - focus.0).powi(2)),
-                    )
-                    .sqrt();
-
-                let dist_center_to_focus = (center_pos[2] - focus.2)
-                    .mul_add(
-                        center_pos[2] - focus.2,
-                        (center_pos[1] - focus.1)
-                            .mul_add(center_pos[1] - focus.1, (center_pos[0] - focus.0).powi(2)),
-                    )
-                    .sqrt();
-
-                delay += (dist_to_focus - dist_center_to_focus) / c;
-            }
-
-            element.time_delay = Time::from_unit::<Second>(delay);
+    fn apply_delays(&mut self, delays: Vec<Time<f64>>) {
+        for (element, delay) in self.elements.iter_mut().zip(delays) {
+            element.time_delay = delay;
         }
     }
 
