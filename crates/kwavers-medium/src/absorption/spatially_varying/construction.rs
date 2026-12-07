@@ -39,7 +39,7 @@ impl SpatiallyVaryingAbsorption {
             ));
         }
 
-        if f_ref <= 0.0 {
+        if !(f_ref.is_finite() && f_ref > 0.0) {
             return Err(KwaversError::InvalidInput(format!(
                 "Reference frequency must be positive, got {}",
                 f_ref
@@ -71,7 +71,10 @@ impl SpatiallyVaryingAbsorption {
         let gamma_field = Array3::from_elem([nx, ny, nz], gamma);
         Self::new(alpha_0_field, gamma_field, REFERENCE_FREQUENCY_HZ)
     }
-    /// With temperature dependence.
+    /// Apply a linear temperature dependence to attenuation.
+    ///
+    /// `temperature_field` is in kelvin and `coefficient` in inverse kelvin.
+    /// The reference temperature is `BODY_TEMPERATURE_K` (310.15 K).
     /// # Errors
     /// - Returns `KwaversError::InvalidInput` if the precondition for invalid or out-of-range input parameters is violated.
     ///

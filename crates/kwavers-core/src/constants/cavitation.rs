@@ -1,4 +1,40 @@
-//! Cavitation-related constants
+//! Cavitation-related constants and static threshold model.
+
+use aequitas::systems::si::quantities::{Dimensionless, Length, Pressure, SurfaceTension};
+
+/// Blake rarefaction amplitude for a spherical isothermal gas nucleus.
+///
+/// The equilibrium gas pressure is `P_g = P_0 - P_v + 2σ/R`. With Laplace
+/// pressure `L = 2σ/R`, the amplitude is
+/// `P_0 - P_v + (2L/3) * sqrt(L/(3P_g))`. The radicand is dimensionless.
+/// Negative amplitude is not physical and clamps to zero. An invalid radius
+/// or surface tension yields positive infinity (no finite threshold).
+#[must_use]
+pub fn blake_rarefaction_amplitude(
+    surface_tension: SurfaceTension,
+    radius: Length,
+    ambient: Pressure,
+    vapor: Pressure,
+) -> Pressure {
+    if radius.into_base() <= 0.0
+        || radius.into_base().is_nan()
+        || surface_tension.into_base() < 0.0
+        || surface_tension.into_base().is_nan()
+        || !ambient.into_base().is_finite()
+        || !vapor.into_base().is_finite()
+    {
+        return Pressure::from_base(f64::INFINITY);
+    }
+    let laplace: Pressure = surface_tension * 2.0 / radius;
+    if !laplace.into_base().is_finite() {
+        return Pressure::from_base(f64::INFINITY);
+    }
+    let static_head = ambient - vapor;
+    let gas = Pressure::from_base((static_head + laplace).into_base().max(f64::EPSILON));
+    let ratio: Dimensionless = (laplace / gas) / 3.0;
+    let critical_head = laplace * (2.0 / 3.0) * ratio.sqrt().into_base();
+    Pressure::from_base((static_head + critical_head).into_base().max(0.0))
+}
 
 /// Blake threshold pressure ratio for inertial cavitation
 pub const BLAKE_THRESHOLD: f64 = 0.541;

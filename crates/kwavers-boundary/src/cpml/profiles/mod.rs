@@ -8,24 +8,21 @@
 //! operators in absorbing regions by a frequency-dependent complex stretching
 //! function in the Laplace domain.
 //!
-//! ## Theorem (CPML Profile Grading, Roden & Gedney 2000)
-//! For PML thickness `d`, polynomial order `m`, target reflection `R0`, and
-//! depth `xi in [0,d]` measured from the physical-domain interface:
+//! ## Conductivity profile
+//! For layer thickness `d` and depth `xi` from the physical-domain interface,
+//! set `q = xi / d`. The kernel uses k-Wave's wall conductivity:
 //!
 //! ```text
-//! sigma_max = -(m + 1) c0 ln(R0) / (2 d)
-//! sigma(xi) = sigma_max (xi / d)^m
-//! kappa(xi) = 1 + (kappa_max - 1) (xi / d)^m
-//! alpha(xi) = alpha_max (1 - xi / d)
+//! sigma_max = pml_alpha * c0 / dx
+//! sigma(q) = sigma_max * q^m
+//! kappa(q) = 1 + (kappa_max - 1) * q^m
+//! alpha(q) = alpha_max * (1 - q)
 //! ```
 //!
-//! k-Wave's default acoustic profile fixes `m = 4`, `kappa = 1`, and
-//! `alpha = 0`, with `sigma = pml_alpha * (c / dx) * q^4`.
-//!
-//! **This module implements the k-Wave sigma form, not the R0-derived one
-//! above.** The Roden & Gedney `sigma_max` is stated here as the governing
-//! theory; `CPMLConfig::target_reflection` therefore does not reach the
-//! profile (see its docs, and KW-BND-099).
+//! The default order `m = 4` preserves k-Wave's quartic grading. The wall
+//! conductivity and layer depth also drive the continuous reflection model in
+//! [`CPMLConfig::theoretical_reflection`]. The target-based wall conductivity
+//! calibration of Roden & Gedney (2000) is tracked in KW-BND-099.
 //!
 //! Every profile is produced at a caller-chosen intra-cell position: the
 //! collocated set for quantities living at cell centers, and a half-cell
@@ -301,6 +298,7 @@ impl CPMLProfiles {
             dt,
             kappa_max: config.kappa_max,
             alpha_max: config.alpha_max,
+            polynomial_order: config.polynomial_order,
             shift,
         };
 

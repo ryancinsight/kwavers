@@ -42,6 +42,7 @@
 
 use kwavers_core::constants::cavitation::VISCOSITY_WATER;
 use kwavers_core::constants::fundamental::ATMOSPHERIC_PRESSURE;
+use kwavers_core::constants::numerical::MHZ_TO_HZ;
 use kwavers_core::constants::thermodynamic::{BODY_TEMPERATURE_C, ROOM_TEMPERATURE_C};
 use kwavers_core::error::{KwaversError, KwaversResult};
 use serde::{Deserialize, Serialize};
@@ -65,9 +66,10 @@ pub struct AcousticMaterialProperties {
     /// Acoustic impedance Z = ρc [kg/(m²·s)]
     pub impedance: f64,
 
-    /// Absorption coefficient α₀ [dB/(cm·MHz^y)] (frequency-dependent: α = α₀·f^y)
+    /// Absorption prefactor α₀ in dB/(cm·MHz^y).
     ///
-    /// Evaluated at frequency f (MHz) gives α(f) = α₀·f^y in dB/cm.
+    /// The power law uses the frequency divided by 1 MHz. The public
+    /// [`Self::attenuation_db_cm`] accessor accepts hertz and returns dB/cm.
     /// Canonical tissue values from Duck (1990) Table 4.1.
     pub absorption_coefficient: f64,
 
@@ -343,18 +345,20 @@ impl AcousticMaterialProperties {
         transmission_coefficient(self.impedance, other.impedance)
     }
 
-    /// Absorption coefficient at given frequency
+    /// Absorption in dB/cm at `frequency_hz` in hertz.
     #[must_use]
-    pub fn absorption_at_frequency(&self, frequency: f64) -> f64 {
-        self.absorption_coefficient * frequency.powf(self.absorption_exponent)
+    pub fn absorption_at_frequency(&self, frequency_hz: f64) -> f64 {
+        self.attenuation_db_cm(frequency_hz)
     }
 
-    /// Attenuation in dB/cm at given frequency
+    /// Evaluate the material's power-law attenuation in dB/cm at `frequency_hz` in hertz.
+    ///
+    /// The stored coefficient is in dB/(cm·MHz^y), so the law uses the frequency
+    /// divided by 1 MHz before raising it to the material's exponent.
     #[must_use]
-    pub fn attenuation_db_cm(&self, frequency: f64) -> f64 {
-        let alpha = self.absorption_at_frequency(frequency);
-        // Convert Np/m to dB/cm: dB = 20·log₁₀(e) · Np · 0.01
-        alpha * 20.0 * std::f64::consts::LOG10_E * 0.01
+    pub fn attenuation_db_cm(&self, frequency_hz: f64) -> f64 {
+        let frequency_mhz = frequency_hz / MHZ_TO_HZ;
+        self.absorption_coefficient * frequency_mhz.powf(self.absorption_exponent)
     }
 }
 
@@ -362,7 +366,6 @@ impl AcousticMaterialProperties {
 mod tests {
     use super::*;
     use kwavers_core::constants::fundamental::{DENSITY_WATER_NOMINAL, SOUND_SPEED_WATER_SIM};
-    use kwavers_core::constants::numerical::MHZ_TO_HZ;
     use kwavers_core::constants::thermodynamic::SPECIFIC_HEAT_WATER;
 
     #[test]
@@ -497,17 +500,35 @@ mod tests {
     }
 
     #[test]
-    fn test_attenuation_frequency_dependence() {
-        let mat = AcousticMaterialProperties::new(
-            SOUND_SPEED_WATER_SIM,
-            DENSITY_WATER_NOMINAL,
-            0.002,
-            SPECIFIC_HEAT_WATER,
-            0.6,
-        );
-        let att_1mhz = mat.absorption_at_frequency(MHZ_TO_HZ);
-        let att_2mhz = mat.absorption_at_frequency(2.0 * MHZ_TO_HZ);
-        // With exponent 1.0, doubling frequency doubles absorption
-        assert!(att_2mhz > att_1mhz);
+    fn material_absorption_uses_hertz_and_the_stored_power() {
+        let material = AcousticMaterialProperties {
+            absorption_coefficient: 0.25,
+            absorption_exponent: 1.5,
+            ..crate::properties::tissue::LIVER
+        };
+        for (frequency_hz, expected) in [
+            (250_000.0, 0.03125),
+            (1_000_000.0, 0.25),
+            (4_000_000.0, 2.0),
+        ] {
+            let actual = material.absorption_at_frequency(frequency_hz);
+            assert!(
+                (actual - expected).abs() < 1e-12,
+                "{frequency_hz} Hz gave {actual} dB/cm"
+            );
+        }
+    }
+
+    #[test]
+    fn material_attenuation_returns_decibels_per_centimeter() {
+        let liver = crate::properties::tissue::LIVER;
+        for (frequency_hz, expected) in [(1_000_000.0, 0.5), (3_000_000.0, 1.5), (5_000_000.0, 2.5)]
+        {
+            let actual = liver.attenuation_db_cm(frequency_hz);
+            assert!(
+                (actual - expected).abs() < 1e-12,
+                "{frequency_hz} Hz gave {actual} dB/cm"
+            );
+        }
     }
 }

@@ -67,6 +67,7 @@ impl ClinicalWorkflowOrchestrator {
                 center_frequency: config.frequency,
                 sampling_frequency: config.sampling_frequency,
                 sound_speed: SOUND_SPEED_TISSUE,
+                transmit_steering_angles: Vec::new(),
                 gpu_device: None,
                 enable_streaming: false,
                 streaming_buffer_size: 1024,

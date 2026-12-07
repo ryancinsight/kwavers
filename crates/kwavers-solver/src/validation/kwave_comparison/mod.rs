@@ -10,11 +10,11 @@
 //! k-space pseudospectral time domain (k-space PSTD) methods with exact spatial
 //! derivatives computed in Fourier space.
 //!
-//! This module enables:
-//! 1. **Analytical Validation**: Compare against exact solutions (plane waves, Gaussian beams, etc.)
-//! 2. **Numerical Comparison**: Compare kwavers vs k-Wave on identical test cases
-//! 3. **Gap Analysis**: Identify missing features and correctness issues
-//! 4. **Performance Benchmarking**: Runtime and accuracy comparisons
+//! This module implements analytical pressure fields and error-metric helpers.
+//! Its unit tests verify those helpers without advancing a solver.
+//! The workspace differential target (`cargo nextest run --locked -p kwavers
+//! --test kwave_reference_parity`) runs Kwavers solvers against committed k-Wave
+//! data, including signed final pressure fields and driven receiver time traces.
 //!
 //! # Mathematical Foundation
 //!

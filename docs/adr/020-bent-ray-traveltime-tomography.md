@@ -8,7 +8,7 @@
 
 ADR 013 delivered straight-ray Radon/FBP and noted that *"bent-ray correction (SIRT/ART with
 ray tracing) is an explicit follow-on."* The iterative algebraic reconstructors already exist
-(`kwavers_solver::inverse::reconstruction::unified_sirt::{SirtAlgorithm::{Sirt,Art,Osem},
+(`kwavers_solver::inverse::reconstruction::unified_sirt::{SirtAlgorithm::{Sirt,Art},
 SirtReconstructor}`) and a streaming pipeline (`reconstruction::real_time_sirt`). What is
 **missing** is the *bent-ray forward operator*: every projection path in the codebase is
 straight-line — `acoustic_projection::project_acoustic` uses the Euclidean source→voxel
@@ -30,7 +30,7 @@ Implement a **shortest-path (Dijkstra) bent-ray tracer** over a 2-D slowness fie
   **per-voxel accumulated path length** `row` (sparse `(voxel_index, length)`).
 - The `row` is exactly the system-matrix row of the discretized line integral
   `t = ∫ s\,d\ell = Σ_v s_v · row_v`, so it plugs directly into the existing
-  `SirtReconstructor` (SIRT/ART/OSEM) as the bent-ray forward operator — closing the
+  `SirtReconstructor` (SIRT/ART) as the bent-ray forward operator — closing the
   straight-ray-only gap without re-implementing the iterative solver.
 - `bent_ray_traveltime(...) -> f64` convenience wrapper.
 

@@ -60,6 +60,126 @@ fn test_compute_absorption_field() -> KwaversResult<()> {
 }
 
 #[test]
+fn test_phase_velocity_field_kramers_kronig() -> KwaversResult<()> {
+    let absorption = SpatiallyVaryingAbsorption::uniform(4, 4, 4, 0.75, 1.1)?;
+    let c0_field = Array3::from_elem([4, 4, 4], 1540.0);
+
+    let c = absorption.phase_velocity_field(MHZ_TO_HZ, &c0_field)?;
+    assert_eq!(
+        c,
+        absorption.phase_velocity_field_with_speed_reference(MHZ_TO_HZ, 0.0, &c0_field)?
+    );
+    assert_eq!(
+        absorption.phase_velocity_field_with_speed_reference(MHZ_TO_HZ, MHZ_TO_HZ, &c0_field)?,
+        c0_field
+    );
+    for &val in c.iter() {
+        assert!(
+            (val - 1_541.789_429_8).abs() < 1e-8,
+            "phase velocity should be ≈ 1541.79 m/s, got {val}"
+        );
+    }
+
+    Ok(())
+}
+
+#[test]
+fn voxel_phase_velocity_is_continuous_at_exponent_one() -> KwaversResult<()> {
+    let alpha = Array3::from_shape_vec([2, 3, 1], vec![0.75, 0.75, 0.75, 1.2, 2.0, 0.4]).unwrap();
+    let gamma =
+        Array3::from_shape_vec([2, 3, 1], vec![0.999_998, 1.0, 1.000_002, 2.0, 1.5, 0.8]).unwrap();
+    let c_ref = Array3::from_shape_vec(
+        [2, 3, 1],
+        vec![1540.0, 1540.0, 1540.0, 1560.0, 1480.0, 1500.0],
+    )
+    .unwrap();
+    let absorption = SpatiallyVaryingAbsorption::new(alpha, gamma, MHZ_TO_HZ)?;
+
+    let center =
+        absorption.phase_velocity_field_with_speed_reference(MHZ_TO_HZ, MHZ_TO_HZ, &c_ref)?;
+    assert_eq!(center, c_ref);
+
+    // Reference values from the referenced slowness equation, including the
+    // separate logarithmic expression at γ=1.
+    for (frequency, expected) in [
+        (
+            0.5 * MHZ_TO_HZ,
+            [
+                1_539.875_091_068,
+                1_539.875_091_155,
+                1_539.875_091_241,
+                1560.0,
+                1_479.795_815_414,
+                1_499.934_449_835,
+            ],
+        ),
+        (
+            2.0 * MHZ_TO_HZ,
+            [
+                1_540.124_929_025,
+                1_540.124_929_111,
+                1_540.124_929_198,
+                1560.0,
+                1_480.288_856_821,
+                1_500.057_069_398,
+            ],
+        ),
+    ] {
+        let speeds =
+            absorption.phase_velocity_field_with_speed_reference(frequency, MHZ_TO_HZ, &c_ref)?;
+        for (&value, expected) in speeds.iter().zip(expected) {
+            assert!(
+                (value - expected).abs() < 1e-8,
+                "got {value}, expected {expected}"
+            );
+        }
+    }
+
+    Ok(())
+}
+
+#[test]
+fn voxel_phase_velocity_uses_configured_temperature_and_speed_reference() -> KwaversResult<()> {
+    let temperature = Array3::from_shape_vec(
+        [2, 1, 1],
+        vec![BODY_TEMPERATURE_K, BODY_TEMPERATURE_K + 10.0],
+    )
+    .unwrap();
+    let absorption = SpatiallyVaryingAbsorption::uniform(2, 1, 1, 0.75, 1.0)?
+        .with_temperature_dependence(temperature, 0.01)?;
+    let c_ref = Array3::from_elem([2, 1, 1], 1540.0);
+    let speeds = absorption.phase_velocity_field_with_speed_reference(
+        4.0 * MHZ_TO_HZ,
+        2.0 * MHZ_TO_HZ,
+        &c_ref,
+    )?;
+    let slowness_drop = |speed: f64| c_ref[[0, 0, 0]].recip() - speed.recip();
+    let cold_drop = slowness_drop(speeds[[0, 0, 0]]);
+    let hot_drop = slowness_drop(speeds[[1, 0, 0]]);
+    assert!((speeds[[0, 0, 0]] - 1_540.124_929_111).abs() < 1e-8);
+    assert!((hot_drop / cold_drop - 1.1).abs() < 1e-10);
+
+    Ok(())
+}
+
+#[test]
+fn voxel_phase_velocity_rejects_undefined_or_nonpositive_slowness() -> KwaversResult<()> {
+    let c_ref = Array3::from_elem([1, 1, 1], 1540.0);
+    let linear = SpatiallyVaryingAbsorption::uniform(1, 1, 1, 0.75, 1.0)?;
+    let strong_loss = SpatiallyVaryingAbsorption::uniform(1, 1, 1, 1.0e6, 1.5)?;
+    for result in [
+        linear.phase_velocity_field(f64::NAN, &c_ref),
+        linear.phase_velocity_field(MHZ_TO_HZ, &c_ref),
+        linear.phase_velocity_field_with_speed_reference(MHZ_TO_HZ, 0.0, &c_ref),
+        strong_loss.phase_velocity_field(2.0 * MHZ_TO_HZ, &c_ref),
+    ] {
+        assert_rejects(result, "must yield a finite, positive phase velocity");
+    }
+
+    Ok(())
+}
+
+#[test]
 fn test_temperature_dependence() -> KwaversResult<()> {
     let absorption = SpatiallyVaryingAbsorption::uniform(5, 5, 5, 1.0, 1.0)?;
 

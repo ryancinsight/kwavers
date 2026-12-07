@@ -26,10 +26,12 @@ mod reconstruction_ops;
 mod time_reversal;
 
 pub use algorithms::{PhotoacousticAlgorithm, PhotoacousticReconstructor};
+pub use athena_core::Termination;
 pub use config::ReconstructionPhotoacousticConfig;
 pub use filters::Filters;
 pub use iterative::IterativeAlgorithm;
 pub use line_reconstruction::{kspace_line_recon, LineReconDataOrder, LineReconInterpolation};
+pub use linear_algebra::PhotoacousticTvReport;
 
 use crate::reconstruction::Reconstructor;
 use kwavers_core::error::KwaversResult;
@@ -153,5 +155,74 @@ mod tests {
             [10, 10, 10],
         );
         result.unwrap();
+    }
+
+    #[test]
+    fn model_based_api_preserves_capped_images_and_exposes_termination() {
+        for (distance, termination) in [
+            (0.001_f64, Termination::MaxIterations),
+            (0.25, Termination::Converged),
+        ] {
+            let positions = [[-distance, 0.0, 0.0]];
+            let config = ReconstructionPhotoacousticConfig {
+                algorithm: PhotoacousticAlgorithm::ModelBased,
+                sensor_positions: positions.to_vec(),
+                grid_size: [2, 1, 1],
+                grid_spacing: [0.5, 1.0, 1.0],
+                sound_speed: 1000.0,
+                sampling_frequency: 10_000.0,
+                envelope_detection: false,
+                bandpass_filter: None,
+                regularization_parameter: 1e-5,
+            };
+            let mut solver = PhotoacousticReconstructor::new(config);
+            let mut data = Array2::zeros([1, 10]);
+            let (initial, report) = solver
+                .model_based_reconstruction_with_report(data.view(), &positions)
+                .unwrap();
+            assert_eq!(initial, Array3::zeros([2, 1, 1]));
+            let report = report.unwrap();
+            assert_eq!(report.termination, Termination::InitialResidual);
+            assert_eq!(report.iterations, 0);
+            assert_eq!(report.gradient_mapping_norm_bound, 0.0);
+
+            let [first, second] = if distance == 0.25 { [2, 7] } else { [0, 5] };
+            data[[0, first]] = 1.0;
+            data[[0, second]] = 1.0;
+
+            let (volume, report) = solver
+                .model_based_reconstruction_with_report(data.view(), &positions)
+                .unwrap();
+            let report = report.unwrap();
+            assert_eq!(report.termination, termination, "{report:?}; {volume:?}");
+            let approximate = solver
+                .model_based_reconstruction(data.view(), &positions)
+                .unwrap();
+            assert_eq!(volume, approximate);
+            if termination == Termination::MaxIterations {
+                assert_eq!(report.iterations, 1000);
+                assert!(report.gradient_mapping_norm_bound > 1e-8);
+            } else {
+                let d0 = 1.0 / (std::f64::consts::TAU * 2.0 * distance);
+                let d1 = 1.0 / (std::f64::consts::TAU * 2.0 * (distance + 0.5));
+                let expected = [(d0 + 1e-5) / d0.powi(2), (d1 - 1e-5) / d1.powi(2)];
+                assert!(report.gradient_mapping_norm_bound <= 1e-8);
+                for (actual, expected) in volume.iter().zip(expected) {
+                    assert!((actual - expected).abs() < 1e-6);
+                }
+
+                solver.config.regularization_parameter = 0.0;
+                let (direct, report) = solver
+                    .model_based_reconstruction_with_report(data.view(), &positions)
+                    .unwrap();
+                assert!(report.is_none());
+                assert_eq!(
+                    direct,
+                    solver
+                        .model_based_reconstruction(data.view(), &positions)
+                        .unwrap()
+                );
+            }
+        }
     }
 }

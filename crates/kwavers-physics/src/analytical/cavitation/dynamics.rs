@@ -135,13 +135,22 @@ pub fn minnaert_resonance_corrected_hz(
     1.0 / (TWO_PI * r0_m) * (stiffness / rho).sqrt()
 }
 
-/// Blake threshold pressure (inertial cavitation onset).
+/// Blake threshold acoustic pressure amplitude (inertial cavitation onset).
 ///
-/// Approximate closed-form expression derived from the static equilibrium of a
-/// bubble under surface tension σ and ambient pressure P₀:
+/// Closed-form threshold from the static equilibrium of a bubble under
+/// surface tension σ and ambient pressure P₀ (Leighton 1994, after
+/// Blake 1949):
 /// ```text
-/// P_B = P₀ + (2σ)/(3R₀) · √(3/(P₀·R₀/(2σ) + 1))   (Blake 1949)
+/// P_g0 = P₀ + 2σ/R₀
+/// P_Blake = P₀ + (4σ/(3R₀)) · √(2σ/(3·P_g0·R₀))
 /// ```
+/// The equilibrium vapour pressure is taken as zero, so the returned value
+/// is the acoustic amplitude whose rarefaction brings the bubble to the
+/// Blake critical pressure. The evaluation delegates to the canonical
+/// [`crate::acoustics::mechanics::cavitation::core::thresholds::blake_threshold`]
+/// (SSOT); the guards below preserve this wrapper's documented
+/// invalid-input behaviour, which the canonical function's own guards do
+/// not cover (NaN or infinite ambient pressure, non-positive P₀).
 ///
 /// # Arguments
 /// * `r0_m` – equilibrium bubble radius `m`
@@ -156,6 +165,7 @@ pub fn minnaert_resonance_corrected_hz(
 ///
 /// # Reference
 /// Blake (1949) *Appendix to: Cavitation*, HMSO Report.
+/// Leighton (1994) *The Acoustic Bubble*, Academic Press.
 #[must_use]
 #[inline]
 pub fn blake_threshold_pa(r0_m: f64, p0_pa: f64, sigma_n_m: f64) -> f64 {
@@ -173,9 +183,9 @@ pub fn blake_threshold_pa(r0_m: f64, p0_pa: f64, sigma_n_m: f64) -> f64 {
     if !(r0_m.is_finite() && p0_pa.is_finite() && sigma_n_m.is_finite() && p0_pa > 0.0) {
         return 0.0;
     }
-    let ratio = sigma_n_m / (r0_m * p0_pa);
-    let inner = (1.0 + 2.0 * ratio / 3.0) * (1.0 + 1.0 / (1.5 * ratio + 1.0)).sqrt();
-    p0_pa * inner
+    crate::acoustics::mechanics::cavitation::core::thresholds::blake_threshold(
+        sigma_n_m, r0_m, p0_pa, 0.0,
+    )
 }
 
 /// Rayleigh collapse time for a spherical cavity.

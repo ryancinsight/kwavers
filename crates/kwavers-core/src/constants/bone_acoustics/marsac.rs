@@ -1,4 +1,7 @@
-//! Linear soft-tissue and skull mixtures for the Marsac CT model.
+//! Kwavers’ linear CT mixtures for soft tissue and skull.
+//!
+//! The public identifiers retain the historical Marsac name. The mixture
+//! and attenuation endpoints are implementation parameters.
 
 use aequitas::systems::si::quantities::{Frequency, Velocity};
 
@@ -8,9 +11,9 @@ use crate::constants::numerical::{CM_TO_M, MHZ_TO_HZ};
 
 use super::reference::{AttenuationSlope, SOUND_SPEED_SKULL};
 
-/// Skull-bone attenuation upper bound in the Marsac et al. 2017 linear porosity model [Np/(m·MHz)].
+/// Kwavers’ skull-bone attenuation endpoint for the linear CT mixture [Np/(m·MHz)].
 ///
-/// The Marsac porosity-blend formula interpolates between soft tissue and this value:
+/// The implementation interpolates between soft tissue and this value:
 /// ```text
 /// α(φ) = α_soft·(1 − φ) + 70·φ   [Np/(m·MHz)]
 /// ```
@@ -18,16 +21,26 @@ use super::reference::{AttenuationSlope, SOUND_SPEED_SKULL};
 ///
 /// Conversion: α[dB/(cm·MHz)] = 70 × `NP_TO_DB` / 100 ≈ 6.08.
 ///
-/// Reference: Marsac L et al. (2017). "MR-guided adaptive focusing of therapeutic
-/// ultrasound beams in the human head." *Med. Phys.* 39(2), 1141–1149.
-/// DOI: 10.1002/mp.12168.
+/// Background on transcranial adaptive focusing: Marsac L et al. (2012),
+/// [*Medical Physics* 39(2), 1141–1149](https://doi.org/10.1118/1.3678988).
+/// The 70 Np/(m·MHz) endpoint is the current implementation parameter;
+/// this reference does not establish that numerical value.
+///
+/// Provenance of the 70 Np/(m·MHz) endpoint: the slope is a modelling
+/// choice. [White et al. (2006), Table 3](https://pmc.ncbi.nlm.nih.gov/articles/PMC1560344/#T3)
+/// reports 70 ± 28 Np/m for longitudinal propagation at 0.840 MHz.
+/// The model gives 58.8 Np/m at that frequency. A single attenuation
+/// measurement does not establish a frequency slope. The slope is the total
+/// amplitude attenuation coefficient: it is the only loss term applied to
+/// the propagating wave (e.g. `exp(−α·L·f)` in the inversion kernels) and
+/// is not decomposed into absorption and scattering parts.
 pub const SKULL_MARSAC_ATTENUATION_SLOPE: AttenuationSlope =
     AttenuationSlope::from_base(70.0 / MHZ_TO_HZ);
 
 /// Reference frequency used by the linear skull/soft-tissue CT model.
 pub const MARSAC_REFERENCE_FREQUENCY: Frequency = Frequency::from_base(MHZ_TO_HZ);
 
-/// Linear soft-tissue amplitude loss slope in the Marsac model.
+/// Linear soft-tissue amplitude loss slope for this CT mixture.
 pub const MARSAC_SOFT_TISSUE_ATTENUATION_SLOPE: AttenuationSlope =
     AttenuationSlope::from_base(ACOUSTIC_ABSORPTION_TISSUE * DB_TO_NP / CM_TO_M / MHZ_TO_HZ);
 

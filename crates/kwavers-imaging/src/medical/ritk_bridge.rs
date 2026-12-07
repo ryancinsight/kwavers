@@ -22,8 +22,8 @@ pub(crate) struct RitkVolume {
     pub dimensions: (usize, usize, usize),
     /// Voxel spacing in millimetres `(dx, dy, dz)`.
     pub voxel_spacing_mm: (f64, f64, f64),
-    /// 4×4 affine: `direction · diag(spacing_mm)` linear part, `origin_mm`
-    /// translation column.
+    /// 4×4 affine from kwavers XYZ voxel indices to world millimetres,
+    /// with the RITK world origin as the translation column.
     pub affine: [[f64; 4]; 4],
     /// `(min, max)` intensity over the volume.
     pub intensity_range: (f64, f64),
@@ -62,7 +62,7 @@ fn image_components_to_volume(
     values: &[f32],
     source_label: &str,
 ) -> KwaversResult<RitkVolume> {
-    let spacing_mm = spacing.to_array();
+    let tensor_spacing_mm = spacing.to_array();
     let origin_mm = origin.to_array();
 
     let expected_len = depth * rows * cols;
@@ -97,12 +97,14 @@ fn image_components_to_volume(
         max_val = 0.0;
     }
 
-    // Affine: direction × diag(spacing_mm) for the linear part, origin_mm for
-    // the translation column (millimetres, per NIfTI/DICOM convention).
+    // The voxel transpose permutes the input axes (direction columns and
+    // spacing), not the world axes (direction rows and origin components).
+    let xyz_to_tensor = [2, 1, 0];
+    let [dx, dy, dz] = xyz_to_tensor.map(|axis| tensor_spacing_mm[axis]);
     let mut affine = [[0.0_f64; 4]; 4];
     for i in 0..3 {
-        for j in 0..3 {
-            affine[i][j] = direction.0[(i, j)] * spacing_mm[j];
+        for (xyz_axis, tensor_axis) in xyz_to_tensor.into_iter().enumerate() {
+            affine[i][xyz_axis] = direction.0[(i, tensor_axis)] * tensor_spacing_mm[tensor_axis];
         }
         affine[i][3] = origin_mm[i];
     }
@@ -111,8 +113,107 @@ fn image_components_to_volume(
     Ok(RitkVolume {
         voxels,
         dimensions: (cols, rows, depth),
-        voxel_spacing_mm: (spacing_mm[0], spacing_mm[1], spacing_mm[2]),
+        voxel_spacing_mm: (dx, dy, dz),
         affine,
         intensity_range: (min_val, max_val),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn native_anisotropic_volume_preserves_world_geometry() {
+        let image = NativeImage::<f32, SequentialBackend, 3>::from_flat(
+            (0_u8..24).map(f32::from).collect(),
+            [2, 3, 4],
+            Point::new([10.0, -20.0, 30.0]),
+            Spacing::new([2.5, 1.5, 0.5]),
+            Direction::from_row_major([0.0, 1.0, 0.0, 0.0, 0.0, -1.0, -1.0, 0.0, 0.0]),
+        )
+        .unwrap();
+        let volume = native_image_to_volume(&image).unwrap();
+        assert_eq!(volume.dimensions, (4, 3, 2));
+        assert_eq!(volume.voxels[[3, 2, 1]], 23.0);
+        assert_eq!(volume.voxel_spacing_mm, (0.5, 1.5, 2.5));
+
+        for (index_xyz, expected_world) in [
+            ([0.0, 0.0, 0.0], [10.0, -20.0, 30.0]),
+            ([1.0, 0.0, 0.0], [10.0, -20.5, 30.0]),
+            ([0.0, 1.0, 0.0], [11.5, -20.0, 30.0]),
+            ([0.0, 0.0, 1.0], [10.0, -20.0, 27.5]),
+            ([3.0, 2.0, 1.0], [13.0, -21.5, 27.5]),
+        ] {
+            let [x, y, z] = index_xyz;
+            let ritk_world = image.continuous_index_to_physical_point(&Point::new([z, y, x]));
+            let kwavers_world = std::array::from_fn(|i| {
+                volume.affine[i][0] * x
+                    + volume.affine[i][1] * y
+                    + volume.affine[i][2] * z
+                    + volume.affine[i][3]
+            });
+            assert_eq!(kwavers_world, expected_world);
+            assert_eq!(kwavers_world, ritk_world.to_array());
+        }
+    }
+
+    #[test]
+    fn dicom_and_nifti_loaders_export_matching_anisotropic_geometry() {
+        use crate::medical::{CTImageLoader, DicomImageLoader, MedicalImageLoader};
+        use coeus_core::MoiraiBackend;
+        use ritk_io::format::nifti::native::NiftiWriter;
+        use ritk_io::{write_dicom_series_native, ImageWriter};
+
+        let samples: Vec<f32> = (0_u8..24).map(f32::from).collect();
+        let origin = Point::new([10.0, -20.0, 30.0]);
+        let spacing = Spacing::new([2.5, 1.5, 0.5]);
+        // Column axis = -Y, row axis = +X, slice axis = column × row = +Z.
+        let direction = Direction::from_row_major([0.0, 1.0, 0.0, 0.0, 0.0, -1.0, 1.0, 0.0, 0.0]);
+        let ct = NativeImage::<f32, SequentialBackend, 3>::from_flat(
+            samples.clone(),
+            [2, 3, 4],
+            origin,
+            spacing,
+            direction,
+        )
+        .unwrap();
+        let dicom = NativeImage::<f32, MoiraiBackend, 3>::from_flat(
+            samples,
+            [2, 3, 4],
+            origin,
+            spacing,
+            direction,
+        )
+        .unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let ct_path = temp.path().join("ct.nii");
+        let dicom_path = temp.path().join("dicom");
+        std::fs::create_dir(&dicom_path).unwrap();
+        ImageWriter::write(&NiftiWriter::new(SequentialBackend), &ct_path, &ct).unwrap();
+        write_dicom_series_native(&dicom_path, &dicom).unwrap();
+
+        let mut ct_loader = CTImageLoader::new();
+        let mut dicom_loader = DicomImageLoader::new();
+        let loaders: [(&mut dyn MedicalImageLoader, &std::path::Path); 2] =
+            [(&mut ct_loader, &ct_path), (&mut dicom_loader, &dicom_path)];
+        for (loader, path) in loaders {
+            let voxels = loader.load(path.to_str().unwrap()).unwrap();
+            let metadata = loader.metadata();
+            assert_eq!(voxels.shape(), [4, 3, 2]);
+            assert!((voxels[[3, 2, 1]] - 23.0).abs() < 1e-3);
+            assert_eq!(metadata.dimensions, (4, 3, 2));
+            assert_eq!(metadata.voxel_spacing_mm, (0.5, 1.5, 2.5));
+            assert_eq!(metadata.voxel_spacing_m, (0.0005, 0.0015, 0.0025));
+            assert_eq!(
+                metadata.affine,
+                [
+                    [0.0, 1.5, 0.0, 10.0],
+                    [-0.5, 0.0, 0.0, -20.0],
+                    [0.0, 0.0, 2.5, 30.0],
+                    [0.0, 0.0, 0.0, 1.0],
+                ]
+            );
+        }
+    }
 }

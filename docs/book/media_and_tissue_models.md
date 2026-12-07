@@ -420,9 +420,11 @@ delegate to it.
 bone spans ~0.37–1.8 m s⁻¹ HU⁻¹ across photon energy and reconstruction kernel (best R² ≈ 0.53),
 so **no single mapping is universal**. Every coefficient on `HuAcousticModel` is therefore a public
 field: the default is Schneider/Aubry, and a caller substitutes a scanner-specific calibration by
-overriding fields. The alternative **Marsac (2017)** transcranial path
-($c = 1500(1-\phi) + 2900\,\phi$, $\phi = \text{clamp}(\text{HU}/1000,0,1)$) lives in
-`kwavers_therapy::theranostic_guidance::medium`; the density-linear skull relation
+overriding fields. The alternative linear CT mixture in
+`kwavers_therapy::theranostic_guidance::medium` uses
+($c = 1500(1-\phi) + 2900\,\phi$, $\phi = \text{clamp}(\text{HU}/1000,0,1)$).
+[Marsac et al. (2017)](https://doi.org/10.1080/02656736.2017.1295322) use a different
+CT-to-density step and sound-speed endpoint. The density-linear skull relation
 $c = 1.33\rho + 167$ (BabelBrain, Pichardo) is realized by the bone-fraction mixing of §4.5.4.
 
 ### 4.5.4 Bone-volume-fraction mixing (Aubry / Hill)

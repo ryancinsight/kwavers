@@ -33,8 +33,11 @@
 //! - Wang & Wu (2007): "Biomedical Optics: Principles and Imaging"
 //!   Wiley-Interscience. ISBN: 978-0-471-74304-0
 
-use kwavers_core::error::KwaversResult;
+use aequitas::systems::si::quantities::{EnergyPerArea, EnergyPerVolume, Length};
+use hyperion::quantity::EnergyFluence;
+use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_grid::Grid;
+use kwavers_imaging::photoacoustic::PhotoacousticOpticalProperties;
 use kwavers_medium::properties::OpticalPropertyData;
 use kwavers_medium::Medium;
 use kwavers_solver::forward::optical::diffusion::{
@@ -44,7 +47,9 @@ use leto::Array3 as LetoArray3;
 use leto::Array3;
 use moirai_parallel::{map_collect_with, Adaptive};
 
-/// Initialize optical properties based on tissue type and geometry
+pub(super) const DEFAULT_OPTICAL_WAVELENGTH_NM: f64 = 750.0;
+
+/// Initialize the optical phantom at the 750 nm reference wavelength
 ///
 /// Creates a heterogeneous optical property map with anatomically-inspired structures:
 /// - Background: Soft tissue properties
@@ -72,11 +77,18 @@ pub fn initialize_optical_properties(
     grid: &Grid,
     _medium: &dyn Medium,
 ) -> KwaversResult<Array3<OpticalPropertyData>> {
+    initialize_optical_properties_at_wavelength(grid, DEFAULT_OPTICAL_WAVELENGTH_NM)
+}
+
+pub(super) fn initialize_optical_properties_at_wavelength(
+    grid: &Grid,
+    wavelength_nm: f64,
+) -> KwaversResult<Array3<OpticalPropertyData>> {
     let (nx, ny, nz) = grid.dimensions();
-    let mut properties = Array3::from_elem(
-        (nx, ny, nz),
-        kwavers_imaging::photoacoustic::PhotoacousticOpticalProperties::soft_tissue(750.0)?,
-    );
+    let background = PhotoacousticOpticalProperties::soft_tissue(wavelength_nm)?;
+    let blood = PhotoacousticOpticalProperties::blood(wavelength_nm)?;
+    let tumor = PhotoacousticOpticalProperties::tumor(wavelength_nm)?;
+    let mut properties = Array3::from_elem((nx, ny, nz), background);
 
     // Add blood vessels and tumor regions
     for i in 0..nx {
@@ -88,10 +100,7 @@ pub fn initialize_optical_properties(
                 let vessel_dist = (x - 0.025).hypot(y - 0.025);
                 if vessel_dist < 0.002 {
                     // 2mm diameter vessel
-                    properties[[i, j, k]] =
-                        kwavers_imaging::photoacoustic::PhotoacousticOpticalProperties::blood(
-                            750.0,
-                        )?;
+                    properties[[i, j, k]] = blood;
                 }
 
                 // Add spherical tumor
@@ -100,10 +109,7 @@ pub fn initialize_optical_properties(
                     .sqrt();
                 if tumor_dist < 0.005 {
                     // 5mm diameter tumor
-                    properties[[i, j, k]] =
-                        kwavers_imaging::photoacoustic::PhotoacousticOpticalProperties::tumor(
-                            750.0,
-                        )?;
+                    properties[[i, j, k]] = tumor;
                 }
             }
         }
@@ -120,12 +126,13 @@ pub fn initialize_optical_properties(
 /// # Arguments
 ///
 /// - `grid`: Computational grid
-/// - `optical_properties`: Spatial distribution of optical properties
-/// - `laser_fluence`: Incident laser fluence at surface [W/m² or J/m²]
+/// - `optical_properties`: Spatial distribution of optical properties evaluated at the requested wavelength
+/// - `laser_fluence`: Incident laser fluence at surface [J/m²]
+/// - `_wavelength_nm`: Wavelength label in nanometers. The supplied coefficients determine the spectrum.
 ///
 /// # Returns
 ///
-/// Optical fluence field Φ(r) in W/m² (steady-state) or J/m² (pulsed)
+/// Optical pulse fluence field Φ(r) in J/m².
 ///
 /// # Implementation Details
 ///
@@ -150,7 +157,27 @@ pub fn compute_fluence_at_wavelength(
     laser_fluence: f64,
     _wavelength_nm: f64,
 ) -> KwaversResult<LetoArray3<f64>> {
+    let incident = EnergyFluence::new(EnergyPerArea::from_base(laser_fluence))
+        .map_err(|error| KwaversError::InvalidInput(error.to_string()))?;
+    Ok(compute_fluence_typed(grid, optical_properties, incident)?.into_base())
+}
+
+/// Compute pulse fluence for an already spectrally evaluated optical map.
+///
+/// # Errors
+/// Propagates diffusion-solver failures and rejects mismatched map shapes.
+pub fn compute_fluence_typed(
+    grid: &Grid,
+    optical_properties: &Array3<OpticalPropertyData>,
+    incident: EnergyFluence<f64>,
+) -> KwaversResult<EnergyPerArea<LetoArray3<f64>>> {
     let (nx, ny, nz) = grid.dimensions();
+    if optical_properties.shape() != [nx, ny, nz] {
+        return Err(KwaversError::InvalidInput(format!(
+            "Optical map shape {:?} does not match grid [{nx}, {ny}, {nz}]",
+            optical_properties.shape()
+        )));
+    }
 
     // Configure diffusion solver with tissue-air boundary conditions
     let config = DiffusionSolverConfig {
@@ -172,37 +199,36 @@ pub fn compute_fluence_at_wavelength(
     let solver = DiffusionSolver::new(grid.clone(), optical_properties.clone(), config)?;
 
     // Create source term: uniform illumination from top surface (z=0)
-    // Source units: W/m³ for steady-state (or J/m³ for pulsed)
+    // Pulse-integrated source units: J/m³.
     let mut source = LetoArray3::zeros([nx, ny, nz]);
 
     // Top surface illumination (first layer in z)
-    let source_strength = laser_fluence / grid.dz; // Convert surface fluence to volumetric source
+    let source_strength: EnergyPerVolume = incident.into_quantity() / Length::from_base(grid.dz);
     for i in 0..nx {
         for j in 0..ny {
-            source[[i, j, 0]] = source_strength;
+            source[[i, j, 0]] = source_strength.into_base();
         }
     }
 
     // Solve diffusion equation
-    Ok(solver.solve_leto(&source)?)
+    Ok(EnergyPerArea::from_base(solver.solve_leto(&source)?))
 }
 
 /// Compute fluence for all wavelengths in parallel
 ///
-/// Leverages the Atlas execution provider for parallel computation across
-/// wavelengths, enabling efficient multi-spectral photoacoustic imaging
-/// simulations.
+/// Uses the supplied optical property field for every wavelength. For a
+/// wavelength-dependent phantom, use the simulator's spectral fluence method.
 ///
 /// # Arguments
 ///
 /// - `grid`: Computational grid
 /// - `optical_properties`: Spatial distribution of optical properties
-/// - `laser_fluence`: Incident laser fluence [W/m² or J/m²]
+/// - `laser_fluence`: Incident laser fluence [J/m²]
 /// - `wavelengths`: Vector of wavelengths in nanometers
 ///
 /// # Returns
 ///
-/// Vector of fluence fields, one per wavelength
+/// Vector of pulse fluence fields in J/m², one per wavelength.
 ///
 /// # Performance
 ///
@@ -223,7 +249,7 @@ pub fn compute_fluence_at_wavelength(
 /// let fluence_fields = compute_multi_wavelength_fluence(
 ///     &grid,
 ///     &optical_properties,
-///     1e6, // 1 MJ/m² laser fluence
+///     200.0, // J/m² (20 mJ/cm²)
 ///     &wavelengths,
 /// )?;
 /// assert_eq!(fluence_fields.len(), 4);
@@ -312,6 +338,28 @@ mod tests {
             assert!(val >= 0.0, "Fluence must be non-negative");
             assert!(val.is_finite(), "Fluence must be finite");
         }
+    }
+
+    #[test]
+    fn typed_fluence_matches_legacy_solver_and_rejects_invalid_input() {
+        let grid = Grid::new(8, 8, 4, 0.001, 0.001, 0.001).unwrap();
+        let properties = initialize_optical_properties_at_wavelength(&grid, 750.0).unwrap();
+        let incident = EnergyFluence::new(EnergyPerArea::from_base(10.0)).unwrap();
+        let typed = compute_fluence_typed(&grid, &properties, incident).unwrap();
+        let legacy = compute_fluence_at_wavelength(&grid, &properties, 10.0, 750.0).unwrap();
+        assert_eq!(typed.into_base(), legacy);
+
+        for invalid in [-1.0, f64::NAN, f64::INFINITY] {
+            let err =
+                compute_fluence_at_wavelength(&grid, &properties, invalid, 750.0).unwrap_err();
+            assert!(matches!(err, KwaversError::InvalidInput(_)));
+        }
+        let wrong_shape = Array3::from_elem([4, 4, 4], OpticalPropertyData::soft_tissue());
+        let err = compute_fluence_typed(&grid, &wrong_shape, incident).unwrap_err();
+        assert!(matches!(
+            err,
+            KwaversError::InvalidInput(message) if message.contains("does not match grid")
+        ));
     }
 
     #[test]

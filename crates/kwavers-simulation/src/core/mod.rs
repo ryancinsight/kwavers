@@ -11,6 +11,7 @@
 
 mod builder;
 mod controller;
+mod source_adapter;
 mod types;
 
 #[cfg(test)]

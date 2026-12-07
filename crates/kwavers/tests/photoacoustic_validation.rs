@@ -5,6 +5,7 @@
 //! - reference compatibility benchmarks
 //! - Physical accuracy tests
 
+use aequitas::systems::si::units::Nanometer;
 use kwavers_core::error::KwaversResult;
 use kwavers_diagnostics::photoacoustic::PhotoacousticOpticalProperties as OpticalProperties;
 use kwavers_grid::Grid;
@@ -361,7 +362,7 @@ fn test_photoacoustic_pipeline_follows_generation_theorem() -> KwaversResult<()>
 
     let mut simulator = PhotoacousticSimulator::new(grid, params, &medium)?;
     assert!(
-        simulator.parameters().wavelengths[0] < 600.0,
+        simulator.parameters().wavelengths[0].in_unit::<Nanometer>() < 600.0,
         "the scaling s(λ) = 1 below holds for the visible band only"
     );
 

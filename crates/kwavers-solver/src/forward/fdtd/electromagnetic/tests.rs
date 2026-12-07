@@ -118,3 +118,82 @@ fn boundary_conditions_repair_mismatched_output_shape() {
     assert_eq!(*fields.magnetic.get(&[1, 1, 1, 2]).unwrap(), 7.0);
     fields.validate_shapes().unwrap();
 }
+
+#[test]
+fn em_pulse_travels_at_si_wave_speed() {
+    use kwavers_core::constants::fundamental::SPEED_OF_LIGHT;
+
+    let shape = [100, 52, 2];
+    let center = shape[0] / 2;
+    let dt = 1e-12;
+    let dx = 1e-3;
+    let steps = 64;
+    for (eps_r, mu_r) in [(1.0_f64, 1.0), (4.0, 2.0)] {
+        let grid = Grid::new(shape[0], shape[1], shape[2], dx, dx, dx).unwrap();
+        let mut materials = EMMaterialDistribution::vacuum(&shape);
+        materials.permittivity.fill(eps_r);
+        materials.permeability.fill(mu_r);
+        let mut solver = ElectromagneticFdtdSolver::new(grid, materials, dt, 2).unwrap();
+
+        // A broadside Gaussian electric pulse splits into two traveling pulses.
+        let [nx, ny, nz] = solver.ez.shape();
+        for i in 0..nx {
+            let offset = (i as f64 - center as f64) / 2.0;
+            let value = (-0.5 * offset * offset).exp();
+            for j in 0..ny {
+                for k in 0..nz {
+                    solver.ez[[i, j, k]] = value;
+                }
+            }
+        }
+        for _ in 0..steps {
+            solver.step_maxwell(dt).unwrap();
+        }
+
+        let expected_cells = SPEED_OF_LIGHT * f64::from(steps) * dt / ((eps_r * mu_r).sqrt() * dx);
+        for half in [0..center, center..shape[0]] {
+            let peak = half
+                .max_by(|&a, &b| {
+                    let value = |i| solver.ez[[i, shape[1] / 2, 0]].abs();
+                    value(a).total_cmp(&value(b))
+                })
+                .unwrap();
+            let measured_cells = peak.abs_diff(center) as f64;
+            assert!(
+                (measured_cells - expected_cells).abs() <= 1.0,
+                "eps_r={eps_r}, mu_r={mu_r}: peak moved {measured_cells} cells, expected {expected_cells}"
+            );
+        }
+    }
+}
+
+#[test]
+fn em_conduction_attenuates_using_si_permittivity() {
+    use kwavers_core::constants::fundamental::VACUUM_PERMITTIVITY;
+
+    let shape = [4, 4, 4];
+    let dt = 1e-12;
+    let eps_r = 4.0;
+    let conductivity = 1.0;
+    let grid = Grid::new(shape[0], shape[1], shape[2], 1e-3, 1e-3, 1e-3).unwrap();
+    let mut materials = EMMaterialDistribution::vacuum(&shape);
+    materials.permittivity.fill(eps_r);
+    materials.conductivity.fill(conductivity);
+    let mut solver = ElectromagneticFdtdSolver::new(grid, materials, dt, 2).unwrap();
+    solver.ex.fill(1.0);
+    solver.ey.fill(1.0);
+    solver.ez.fill(1.0);
+
+    solver.step_maxwell(dt).unwrap();
+
+    // With zero initial magnetic curl, the first update is pure conduction.
+    let loss = conductivity * dt / (2.0 * eps_r * VACUUM_PERMITTIVITY);
+    let expected = (1.0 - loss) / (1.0 + loss);
+    for value in [
+        solver.ex[[2, 2, 2]],
+        solver.ey[[2, 2, 2]],
+        solver.ez[[2, 2, 2]],
+    ] {
+        assert!((value - expected).abs() < 1e-14, "{value} != {expected}");
+    }
+}

@@ -86,25 +86,15 @@ pub fn blake_threshold(
     ambient_pressure: f64, // [Pa]
     vapor_pressure: f64,   // [Pa]
 ) -> f64 {
-    if initial_radius <= 0.0
-        || initial_radius.is_nan()
-        || surface_tension < 0.0
-        || surface_tension.is_nan()
-    {
-        return f64::INFINITY;
-    }
+    use aequitas::systems::si::quantities::{Length, Pressure, SurfaceTension};
 
-    // Equilibrium gas pressure (Young-Laplace)
-    let p_g0 = (ambient_pressure - vapor_pressure + 2.0 * surface_tension / initial_radius)
-        .max(f64::EPSILON);
-
-    // Blake critical static pressure:  P_B = P_v − (4σ/(3R_0)) · √(2σ/(3 P_g0 R_0))
-    let p_blake = vapor_pressure
-        - (4.0 * surface_tension / (3.0 * initial_radius))
-            * (2.0 * surface_tension / (3.0 * p_g0 * initial_radius)).sqrt();
-
-    // Return acoustic amplitude threshold (always non-negative)
-    (ambient_pressure - p_blake).max(0.0)
+    kwavers_core::constants::cavitation::blake_rarefaction_amplitude(
+        SurfaceTension::from_base(surface_tension),
+        Length::from_base(initial_radius),
+        Pressure::from_base(ambient_pressure),
+        Pressure::from_base(vapor_pressure),
+    )
+    .into_base()
 }
 
 /// Blake critical radius `R_c` \`m`: the radius at which a gas nucleus of

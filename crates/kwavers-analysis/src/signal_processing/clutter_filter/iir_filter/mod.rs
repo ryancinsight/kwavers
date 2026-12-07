@@ -4,31 +4,14 @@
 //! ultrasound Doppler clutter rejection. IIR filters are computationally efficient
 //! and provide sharp cutoff characteristics with fewer coefficients than FIR filters.
 //!
-//! # Algorithm Overview
+//! Each first-order section has unity gain at Nyquist and a zero at DC:
 //!
-//! The filter implements a recursive difference equation:
 //! ```text
-//! y`N` = Σᵢ bᵢx[n-i] - Σⱼ aⱼy[n-j]
+//! H(z) = g (1 − z⁻¹) / (1 − α z⁻¹),  g = (1 + α)/2.
 //! ```
-//! where:
-//! - bᵢ are feedforward (numerator) coefficients
-//! - aⱼ are feedback (denominator) coefficients
-//! - `x`N`` is the input signal
-//! - `y`N`` is the output signal
 //!
-//! # High-Pass Filter Design
-//!
-//! A simple first-order IIR high-pass filter has transfer function:
-//! ```text
-//! H(z) = (1 - z⁻¹) / (1 - α·z⁻¹)
-//! ```
-//! where α controls the cutoff frequency.
-//!
-//! The cutoff frequency fc relates to α via:
-//! ```text
-//! α = exp(-2π·fc/fs)
-//! ```
-//! where fs is the sampling frequency.
+//! The pole is prewarped so that the full digital filter, including the
+//! optional backward pass, has half power at the configured cutoff.
 //!
 //! # References
 //!
@@ -37,9 +20,10 @@
 //! - Brands, P. J., Hoeks, A. P., Reneman, R. S., et al. (1995). "A noninvasive method to estimate wall shear rate"
 //!   *Ultrasound in Medicine & Biology*, 21(2), 171-185.
 
-use kwavers_core::constants::numerical::TWO_PI;
+use eunomia::FloatElement;
 use kwavers_core::error::{KwaversError, KwaversResult};
 use leto::Array2;
+use std::f64::consts::{LN_2, PI};
 
 #[cfg(test)]
 mod tests;
@@ -47,7 +31,7 @@ mod tests;
 /// Configuration for IIR high-pass clutter filter
 #[derive(Debug, Clone)]
 pub struct IirFilterConfig {
-    /// Cutoff frequency as fraction of sampling frequency (0 < fc < 0.5)
+    /// Half-power cutoff of the complete filter as a fraction of the sampling frequency.
     ///
     /// Typical values:
     /// - 0.01-0.05: Very low cutoff (removes only DC and slow drift)
@@ -114,7 +98,7 @@ impl IirFilterConfig {
     /// - Returns `KwaversError::InvalidInput` if the precondition for invalid or out-of-range input parameters is violated.
     ///
     pub fn validate(&self) -> KwaversResult<()> {
-        if self.cutoff_frequency <= 0.0 || self.cutoff_frequency >= 0.5 {
+        if !(0.0 < self.cutoff_frequency && self.cutoff_frequency < 0.5) {
             return Err(KwaversError::InvalidInput(format!(
                 "Cutoff frequency {} must be in range (0, 0.5)",
                 self.cutoff_frequency
@@ -136,84 +120,29 @@ impl IirFilterConfig {
 #[derive(Debug)]
 pub struct IirFilter {
     config: IirFilterConfig,
-    /// Feedforward coefficients (numerator)
-    b_coeffs: Vec<f64>,
-    /// Feedback coefficients (denominator)
-    a_coeffs: Vec<f64>,
+    gain: f64,
+    pole: f64,
 }
 
 impl IirFilter {
-    /// Create a new IIR filter with given configuration
+    /// Create a new IIR filter with given configuration.
     ///
     /// # Errors
     ///
-    /// Returns error if configuration is invalid
+    /// Returns an error if the cutoff or order is outside the supported range.
     pub fn new(config: IirFilterConfig) -> KwaversResult<Self> {
         config.validate()?;
 
-        // Design filter coefficients based on order
-        let (b_coeffs, a_coeffs) =
-            Self::design_highpass_filter(config.cutoff_frequency, config.order)?;
+        // With t = (1 - pole)/(1 + pole) and x = tan(πf), each section's
+        // power response is x²/(x²+t²). The backward pass doubles the
+        // number of sections in the final magnitude response.
+        let passes = if config.zero_phase { 2 } else { 1 };
+        let effective_order = f64::from_count(passes * config.order);
+        let t = (PI * config.cutoff_frequency).tan() * (LN_2 / effective_order).exp_m1().sqrt();
+        let gain = 1.0 / (1.0 + t);
+        let pole = (1.0 - t) * gain;
 
-        Ok(Self {
-            config,
-            b_coeffs,
-            a_coeffs,
-        })
-    }
-
-    /// Design high-pass IIR filter coefficients
-    ///
-    /// Uses bilinear transform from analog prototype
-    /// # Errors
-    /// - Returns [`Err`] if an internal constraint is violated.
-    ///
-    fn design_highpass_filter(cutoff: f64, order: usize) -> KwaversResult<(Vec<f64>, Vec<f64>)> {
-        // For first-order high-pass filter:
-        // H(z) = (1 - z^-1) / (1 - α·z^-1)
-        // where α = exp(-2π·fc)
-
-        let alpha = (-TWO_PI * cutoff).exp();
-
-        let mut b = vec![1.0, -1.0]; // Numerator: [1, -1]
-        let mut a = vec![1.0, -alpha]; // Denominator: [1, -α]
-
-        // For higher orders, cascade multiple first-order sections
-        if order > 1 {
-            // Simplified: just scale cutoff for each stage
-            // Production version would use proper Butterworth/Chebyshev design
-            for _ in 1..order {
-                b = Self::convolve(&b, &[1.0, -1.0]);
-                a = Self::convolve(&a, &[1.0, -alpha]);
-            }
-        }
-
-        // Normalize so a[0] = 1
-        if !a.is_empty() && a[0] != 1.0 {
-            let a0 = a[0];
-            for x in &mut b {
-                *x /= a0;
-            }
-            for x in &mut a {
-                *x /= a0;
-            }
-        }
-
-        Ok((b, a))
-    }
-
-    /// Convolve two sequences (for cascading filters)
-    fn convolve(a: &[f64], b: &[f64]) -> Vec<f64> {
-        let n = a.len() + b.len() - 1;
-        let mut result = vec![0.0; n];
-
-        for i in 0..a.len() {
-            for j in 0..b.len() {
-                result[i + j] += a[i] * b[j];
-            }
-        }
-
-        result
+        Ok(Self { config, gain, pole })
     }
 
     /// Apply IIR high-pass filter to slow-time data
@@ -226,12 +155,9 @@ impl IirFilter {
     ///
     /// Filtered data with same shape, with low-frequency components removed
     ///
-    /// # Algorithm
+    /// Apply the first-order sections in sequence. With zero phase enabled,
+    /// apply the same sections to the reversed forward result.
     ///
-    /// For each pixel:
-    /// 1. Apply forward IIR filter: `y`N` = Σbᵢx[n-i] - Σaⱼy[n-j]`
-    /// 2. If zero_phase enabled, reverse and filter again
-    /// 3. Return filtered signal
     /// # Errors
     /// - Returns `KwaversError::InvalidInput` if the precondition for invalid or out-of-range input parameters is violated.
     ///
@@ -243,72 +169,51 @@ impl IirFilter {
     pub fn filter(&self, slow_time_data: &Array2<f64>) -> KwaversResult<Array2<f64>> {
         let [n_pixels, n_frames] = slow_time_data.shape();
 
-        if n_frames < self.b_coeffs.len() {
+        let min_frames = self.config.order + 1;
+        if n_frames < min_frames {
             return Err(KwaversError::InvalidInput(format!(
-                "Number of frames ({}) must be >= filter length ({})",
-                n_frames,
-                self.b_coeffs.len()
+                "Number of frames ({n_frames}) must be >= filter length ({min_frames})"
             )));
         }
 
         let mut filtered_data = Array2::<f64>::zeros((n_pixels, n_frames));
+        let mut trace = vec![0.0; n_frames];
 
         for pixel_idx in 0..n_pixels {
-            // Extract temporal signal
             let signal = slow_time_data
                 .index_axis::<1>(0, pixel_idx)
                 .expect("row index within pixel bounds");
-
-            // Apply forward filter
-            let mut filtered = self.apply_iir_filter(&signal.iter().copied().collect::<Vec<f64>>());
-
-            // Apply backward filter if zero-phase requested
-            if self.config.zero_phase {
-                filtered.reverse();
-                filtered = self.apply_iir_filter(&filtered);
-                filtered.reverse();
+            for (sample, &input) in trace.iter_mut().zip(signal.iter()) {
+                *sample = input;
             }
 
-            // Store result
-            for (t, &val) in filtered.iter().enumerate() {
-                filtered_data[[pixel_idx, t]] = val;
+            self.apply_cascade(&mut trace);
+            if self.config.zero_phase {
+                trace.reverse();
+                self.apply_cascade(&mut trace);
+                trace.reverse();
+            }
+
+            for (t, &value) in trace.iter().enumerate() {
+                filtered_data[[pixel_idx, t]] = value;
             }
         }
 
         Ok(filtered_data)
     }
 
-    /// Apply IIR filter to a single signal
-    ///
-    /// Implements the difference equation:
-    /// y`N` = Σᵢ bᵢx[n-i] - Σⱼ₌₁ aⱼy[n-j]
-    fn apply_iir_filter(&self, signal: &[f64]) -> Vec<f64> {
-        let n = signal.len();
-        let mut output = vec![0.0; n];
-
-        let b = &self.b_coeffs;
-        let a = &self.a_coeffs;
-
-        for n_idx in 0..n {
-            let mut y = 0.0;
-
-            // Feedforward (FIR part): Σ bᵢx[n-i]
-            for (i, &bi) in b.iter().enumerate() {
-                if n_idx >= i {
-                    y += bi * signal[n_idx - i];
-                }
+    fn apply_cascade(&self, trace: &mut [f64]) {
+        for _ in 0..self.config.order {
+            let mut previous_input = 0.0;
+            let mut previous_output = 0.0;
+            for sample in trace.iter_mut() {
+                let input = *sample;
+                let difference = input - previous_input;
+                let output = self.pole.mul_add(previous_output, self.gain * difference);
+                *sample = output;
+                previous_input = input;
+                previous_output = output;
             }
-
-            // Feedback (IIR part): -Σ aⱼy[n-j] (skip a[0] which is always 1)
-            for (j, &aj) in a.iter().enumerate().skip(1) {
-                if n_idx >= j {
-                    y -= aj * output[n_idx - j];
-                }
-            }
-
-            output[n_idx] = y;
         }
-
-        output
     }
 }

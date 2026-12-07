@@ -1,5 +1,5 @@
 use super::PSTDSolver;
-use kwavers_core::error::KwaversResult;
+use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_grid::Grid;
 use kwavers_medium::Medium;
 use leto::Array3;
@@ -18,8 +18,22 @@ impl crate::interface::Solver for PSTDSolver {
         self.add_source_arc(Arc::from(source))
     }
 
-    fn add_sensor(&mut self, _sensor: &kwavers_receiver::GridSensorSet) -> KwaversResult<()> {
-        Ok(())
+    fn add_sensor(&mut self, sensor: &kwavers_receiver::GridSensorSet) -> KwaversResult<()> {
+        if self.time_step_index != 0 {
+            return Err(KwaversError::InvalidInput(
+                "Cannot add pressure sensors after recording starts".to_owned(),
+            ));
+        }
+        let indices: Vec<_> = sensor
+            .points()
+            .iter()
+            .map(|point| (point.i, point.j, point.k))
+            .collect();
+        self.sensor_recorder
+            .append_pressure_sensors_before_recording(
+                &indices,
+                (self.grid.nx, self.grid.ny, self.grid.nz),
+            )
     }
 
     fn run(&mut self, num_steps: usize) -> KwaversResult<()> {
@@ -36,7 +50,10 @@ impl crate::interface::Solver for PSTDSolver {
     }
 
     fn recorded_sensor_pressure(&self) -> Option<leto::Array2<f64>> {
-        self.sensor_recorder.extract_pressure_data()
+        self.sensor_recorder
+            .recorded_pressure_view()
+            .filter(|recorded| recorded.shape()[1] > 0)
+            .map(|recorded| recorded.to_contiguous())
     }
 
     fn velocity_fields(&self) -> (&Array3<f64>, &Array3<f64>, &Array3<f64>) {

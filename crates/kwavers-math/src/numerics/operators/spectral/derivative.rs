@@ -2,10 +2,8 @@
 //!
 //! # Wavenumber Convention
 //!
-//! For an N-point grid, wavenumbers are arranged as:
-//! ```text
-//! k = [0, 1, 2, ..., N/2-1, -N/2, -N/2+1, ..., -1] * (2π / L)
-//! ```
+//! Use Apollo's FFT ordering: positive modes through floor((N-1)/2),
+//! followed by the negative modes. Even grids use negative Nyquist.
 //! where L = N * Δx is the domain length.
 //!
 //! # Reference
@@ -14,8 +12,7 @@
 
 use super::trait_def::SpectralOperatorTrait;
 use super::{SpectralFilter, SpectralFilterType};
-use crate::fft::{fft_1d_complex_inplace, ifft_1d_complex_inplace, Complex64};
-use kwavers_core::constants::numerical::TWO_PI;
+use crate::fft::{fft_1d_complex_inplace, ifft_1d_complex_inplace, Complex64, KSpaceCalculator};
 use kwavers_core::error::{KwaversError, KwaversResult, NumericalError};
 use leto::{Array1, Array3, ArrayView3};
 use std::f64::consts::PI;
@@ -66,22 +63,9 @@ impl PseudospectralDerivative {
         })
     }
 
-    /// Generate wavenumber vector for FFT.
-    ///
-    /// k`i` = 2π·i / (N·d)        for i = 0..N/2
-    /// k`i` = 2π·(i−N) / (N·d)   for i = N/2..N
+    /// Generate angular wavenumbers using the canonical FFT ordering.
     pub(super) fn wavenumber_vector(n: usize, d: f64) -> Array1<f64> {
-        let mut k = Array1::zeros([n]);
-        let dk = TWO_PI / ((n as f64) * d);
-
-        for i in 0..n / 2 {
-            k[i] = (i as f64) * dk;
-        }
-        for i in n / 2..n {
-            k[i] = ((i as i64) - (n as i64)) as f64 * dk;
-        }
-
-        k
+        KSpaceCalculator::generate_k_vector(n, d)
     }
 
     /// Compute spectral derivative in X direction: ∂u/∂x = F⁻¹{ik_x F{u}}

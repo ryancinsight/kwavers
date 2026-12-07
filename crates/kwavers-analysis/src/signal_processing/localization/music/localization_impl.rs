@@ -13,7 +13,7 @@ impl LocalizationProcessor for MUSICProcessor {
     /// defined operation is the hyperbolic TDOA least-squares solve:
     ///
     /// ```text
-    /// r_i(x) = ||x - s_i||/c - t_i,     minimize Σ_i r_i(x)^2.
+    /// r_i(x) = (||x - s_i|| - ||x - s_0||)/c - (t_i - t_0).
     /// ```
     ///
     /// This preserves the trait API without fabricating covariance snapshots or

@@ -112,13 +112,13 @@ def fig02_minnaert_resonance() -> None:
 
 def fig03_blake_threshold() -> None:
     R0_arr = np.logspace(np.log10(0.1e-6), np.log10(100e-6), 500)
-    P_B = np.vectorize(lambda r: kw.blake_threshold_pa(r, P0_ATM, SIGMA))(R0_arr)
+    threshold_pa = np.vectorize(lambda r: kw.blake_threshold_pa(r, P0_ATM, SIGMA))(R0_arr)
 
     fig, ax = plt.subplots(figsize=(7, 4.5))
-    ax.loglog(R0_arr * 1e6, P_B * 1e-6, color="#d62728")
+    ax.loglog(R0_arr * 1e6, threshold_pa * 1e-6, color="#d62728")
     ax.set_xlabel(r"Equilibrium radius $R_0$ (um)")
-    ax.set_ylabel(r"Blake threshold $|P_B|$ (MPa)")
-    ax.set_title("Blake inertial cavitation threshold vs bubble radius")
+    ax.set_ylabel(r"Rarefaction amplitude $p_0 - P_B$ (MPa)")
+    ax.set_title("Static Blake threshold vs bubble radius")
     ax.axhline(0.1, color="gray", linestyle="--", linewidth=1, label="0.1 MPa reference")
     ax.axhline(1.0, color="gray", linestyle=":", linewidth=1, label="1 MPa reference")
     ax.legend()

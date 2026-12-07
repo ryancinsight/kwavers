@@ -1,3 +1,5 @@
+mod grid_projection;
+
 use super::*;
 use crate::forward::pstd::dg::{DGConfig, DgBoundaryCondition};
 use kwavers_grid::Grid;

@@ -283,7 +283,7 @@ impl KzkNonlinearOperator {
     /// where ω = 2πf is the angular frequency and p₀ is the source pressure
     /// amplitude.  This is the distance at which the initially sinusoidal
     /// waveform first develops an infinite gradient (Fubini solution,
-    /// Γ = z/z_shock = 1).
+    /// σ = z/z_shock = 1).
     ///
     /// ## Reference
     ///
@@ -294,192 +294,80 @@ impl KzkNonlinearOperator {
         self.config.rho0 * self.config.c0.powi(3) / (self.beta * omega * amplitude)
     }
 
-    /// Gol'dberg number (dimensionless nonlinearity strength) at axial distance z.
+    /// Shock parameter σ at axial distance z (dimensionless).
     ///
     /// ## Formula
     ///
     /// ```text
-    /// Γ = z / z_shock = β · ω · p₀ · z / (ρ₀c₀³)
+    /// σ = z / z_shock = β · ω · p₀ · z / (ρ₀c₀³)
     /// ```
     ///
-    /// Γ < 1: weakly nonlinear (Fubini regime, harmonic amplitudes ~ Γⁿ).
-    /// Γ ≈ 1: shock formation.
-    /// Γ > 1: sawtooth wave regime (Blackstock solution).
+    /// For a lossless sinusoidal plane wave, shock formation occurs at σ = 1.
+    /// The Fubini solution describes the waveform before shock formation.
+    ///
+    /// This is the local shock coordinate swept by
+    /// `goldberg_shock_parameter_sweep` in the analytical wave module.
+    /// Calls to the former `goldberg_number(z, frequency, amplitude)`
+    /// can use `shock_parameter(z, frequency, amplitude)` for the same value.
     ///
     /// ## Reference
     ///
-    /// Aanonsen SI et al. (1984). J. Acoust. Soc. Am. 75(3), 749–768,
-    ///   eq. (1) and surrounding discussion.
+    /// Hamilton MF, Blackstock DT (1998). Nonlinear Acoustics §4.3;
+    /// Aanonsen SI et al. (1984). J. Acoust. Soc. Am. 75(3), 749–768.
     #[must_use]
-    pub fn goldberg_number(&self, z: f64, frequency: f64, amplitude: f64) -> f64 {
+    pub fn shock_parameter(&self, z: f64, frequency: f64, amplitude: f64) -> f64 {
         z / self.shock_distance(frequency, amplitude)
+    }
+
+    /// Gol'dberg number Γ (dimensionless): the ratio of the absorption
+    /// length to the shock formation distance.
+    ///
+    /// ## Formula
+    ///
+    /// ```text
+    /// Γ = 1 / (α(f₀) · z_shock) = β · ω · p₀ / (ρ₀c₀³ · α(f₀))
+    /// ```
+    ///
+    /// where α(f₀) is the small-signal attenuation at the source
+    /// fundamental f₀ in Np/m, evaluated from this operator's power-law
+    /// absorption configuration. The prefactor `config.alpha0` is in
+    /// dB/(cm·MHz^y), where y is `config.alpha_power`.
+    ///
+    /// At Γ ≫ 1, nonlinear steepening dominates. At Γ ≲ 1, absorption
+    /// can suppress shock formation. Γ is independent of observation
+    /// distance z.
+    ///
+    /// Returns `f64::INFINITY` when absorption is disabled or the evaluated
+    /// attenuation is zero. A nonpositive or nonfinite frequency, a negative
+    /// or nonfinite amplitude, or an invalid absorption coefficient yields
+    /// `f64::NAN`.
+    ///
+    /// ## Reference
+    ///
+    /// Gol'dberg ZA (1957). Akust. Zh. 3, 307; Hamilton MF, Blackstock DT
+    /// (1998). Nonlinear Acoustics §§3.3, 4.3.
+    #[must_use]
+    pub fn goldberg_number(&self, frequency: f64, amplitude: f64) -> f64 {
+        if !frequency.is_finite() || frequency <= 0.0 || !amplitude.is_finite() || amplitude < 0.0 {
+            return f64::NAN;
+        }
+        if !self.config.include_absorption || self.config.alpha0 == 0.0 {
+            return f64::INFINITY;
+        }
+        let alpha = kwavers_medium::absorption::power_law::power_law_db_cm_to_np_m(
+            self.config.alpha0,
+            self.config.alpha_power,
+            frequency,
+        );
+        if !alpha.is_finite() || alpha < 0.0 {
+            return f64::NAN;
+        }
+        if alpha == 0.0 {
+            return f64::INFINITY;
+        }
+        1.0 / (alpha * self.shock_distance(frequency, amplitude))
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::forward::nonlinear::kzk::{DiffractionScheme, KZKConfig, PropagationDirection};
-    use kwavers_core::constants::fundamental::{
-        DENSITY_TISSUE, DENSITY_WATER_NOMINAL, SOUND_SPEED_TISSUE, SOUND_SPEED_WATER_SIM,
-    };
-    use kwavers_core::constants::numerical::MHZ_TO_HZ;
-    use kwavers_core::constants::tissue_acoustics::B_OVER_A_WATER;
-
-    /// Helper: minimal `KZKConfig` for unit tests of `KzkNonlinearOperator`.
-    /// Grid dimensions are kept small (1×1×1, nt=4) because `KzkNonlinearOperator::new`
-    /// allocates a `(nx, ny, nt)` scratch buffer; the nonlinear sub-step math is
-    /// independent of the grid size for the pure formula tests below.
-    fn minimal_config(c0: f64, rho0: f64, b_over_a: f64, frequency: f64) -> KZKConfig {
-        KZKConfig {
-            nx: 1,
-            ny: 1,
-            nz: 1,
-            dx: 1e-3,
-            dz: 1e-3,
-            propagation_direction: PropagationDirection::Forward,
-            dt: 1e-8,
-            nt: 4,
-            c0,
-            rho0,
-            b_over_a,
-            alpha0: 0.0,
-            alpha_power: 1.0,
-            include_diffraction: false,
-            diffraction_scheme: DiffractionScheme::Parabolic,
-            sponge_fraction: None,
-            include_absorption: false,
-            include_nonlinearity: true,
-            frequency,
-            speed_map: None,
-        }
-    }
-
-    /// **Theorem (shock distance, Fubini solution):**
-    ///
-    /// For a monochromatic plane wave of amplitude p₀ and angular frequency ω
-    /// propagating through a lossless medium with nonlinearity coefficient β,
-    /// the shock formation distance is:
-    ///
-    /// ```text
-    /// z_shock = ρ₀c₀³ / (β · ω · p₀)
-    /// ```
-    ///
-    /// Reference: Hamilton MF, Blackstock DT (1998). Nonlinear Acoustics §4.3, eq. (4.3.5).
-    ///
-    /// **Verification:** with ρ₀ = 1000 kg/m³, c₀ = 1500 m/s, B/A = 5 (β = 3.5),
-    /// f = 1 MHz (ω = 2π×10⁶ rad/s), p₀ = 10⁵ Pa:
-    ///
-    /// ```text
-    /// z_shock = 1000 × 1500³ / (3.5 × 2π×10⁶ × 10⁵)
-    ///         = 3.375×10¹² / (2.199×10¹²)
-    ///         ≈ 1.535 m
-    /// ```
-    #[test]
-    fn shock_distance_matches_analytical_formula() {
-        let c0 = SOUND_SPEED_WATER_SIM;
-        let rho0 = DENSITY_WATER_NOMINAL;
-        let b_over_a = 5.0_f64; // water at 25°C (Beyer 1960)
-        let frequency = MHZ_TO_HZ; // 1 MHz
-        let p0 = 1.0e5_f64; // 100 kPa source amplitude
-
-        let config = minimal_config(c0, rho0, b_over_a, frequency);
-        let op = KzkNonlinearOperator::new(&config);
-
-        let z_shock_computed = op.shock_distance(frequency, p0);
-
-        // Analytical: z_shock = ρ₀c₀³ / (β·ω·p₀)
-        let beta = 1.0 + b_over_a / 2.0; // = 3.5
-        let omega = 2.0 * std::f64::consts::PI * frequency;
-        let z_shock_analytic = rho0 * c0.powi(3) / (beta * omega * p0);
-
-        let rel_err = (z_shock_computed - z_shock_analytic).abs() / z_shock_analytic;
-        assert!(
-            rel_err < 1e-12,
-            "shock_distance: computed={z_shock_computed:.6e} analytic={z_shock_analytic:.6e} \
-             rel_err={rel_err:.2e} (must be < 1e-12)"
-        );
-        // Dimensional sanity: should be ~1.535 m for these parameters
-        assert!(
-            (0.5..5.0).contains(&z_shock_computed),
-            "z_shock = {z_shock_computed:.4} m should be in [0.5, 5.0] m for water at 1 MHz"
-        );
-    }
-
-    /// **Theorem (Goldberg number scaling):**
-    ///
-    /// The Goldberg (Gol'dberg) number Γ = z / z_shock satisfies:
-    ///
-    /// - Γ(z = z_shock) = 1.0  exactly (shock formation onset).
-    /// - Γ(z = 0) = 0.0  exactly (no nonlinear distortion at source).
-    /// - Γ is linear in z: Γ(2·z_shock) = 2.0.
-    /// - Γ is monotone: Γ(z₁) < Γ(z₂) for 0 < z₁ < z₂.
-    ///
-    /// These are direct consequences of the linear formula Γ = β·ω·p₀·z/(ρ₀c₀³).
-    #[test]
-    fn goldberg_number_at_shock_distance_equals_one() {
-        let c0 = SOUND_SPEED_TISSUE;
-        let rho0 = DENSITY_TISSUE;
-        let b_over_a = 6.5_f64; // soft tissue mid-range (Duck 1990)
-        let frequency = 500.0e3_f64; // 500 kHz
-        let p0 = 5.0e4_f64; // 50 kPa
-
-        let config = minimal_config(c0, rho0, b_over_a, frequency);
-        let op = KzkNonlinearOperator::new(&config);
-
-        let z_shock = op.shock_distance(frequency, p0);
-
-        // Γ(z = 0) = 0
-        let gamma_at_zero = op.goldberg_number(0.0, frequency, p0);
-        assert_eq!(gamma_at_zero, 0.0, "Γ(z=0) must be exactly 0");
-
-        // Γ(z = z_shock) = 1 to floating-point precision
-        let gamma_at_shock = op.goldberg_number(z_shock, frequency, p0);
-        assert!(
-            (gamma_at_shock - 1.0).abs() < 1e-12,
-            "Γ(z=z_shock) must equal 1.0; got {gamma_at_shock:.15}"
-        );
-
-        // Γ(z = 2·z_shock) = 2 (linearity in z)
-        let gamma_at_double = op.goldberg_number(2.0 * z_shock, frequency, p0);
-        assert!(
-            (gamma_at_double - 2.0).abs() < 1e-12,
-            "Γ(2·z_shock) must equal 2.0; got {gamma_at_double:.15}"
-        );
-
-        // Γ > 1 past shock formation (post-shock regime)
-        let gamma_past_shock = op.goldberg_number(1.1 * z_shock, frequency, p0);
-        assert!(
-            gamma_past_shock > 1.0,
-            "Γ must exceed 1 at z = 1.1·z_shock; got {gamma_past_shock:.6}"
-        );
-    }
-
-    /// **Theorem (Goldberg number increases with amplitude):**
-    ///
-    /// For fixed z, f, and medium: Γ ∝ p₀ (linear in source amplitude).
-    /// Doubling p₀ halves z_shock and thus doubles Γ at any fixed z.
-    #[test]
-    fn goldberg_number_scales_linearly_with_amplitude() {
-        let c0 = SOUND_SPEED_WATER_SIM;
-        let rho0 = DENSITY_WATER_NOMINAL;
-        let b_over_a = B_OVER_A_WATER;
-        let frequency = MHZ_TO_HZ;
-
-        let config = minimal_config(c0, rho0, b_over_a, frequency);
-        let op = KzkNonlinearOperator::new(&config);
-
-        let z = 0.5; // fixed observation distance (m)
-        let p0_low = 1.0e4_f64;
-        let p0_high = 2.0 * p0_low;
-
-        let gamma_low = op.goldberg_number(z, frequency, p0_low);
-        let gamma_high = op.goldberg_number(z, frequency, p0_high);
-
-        let ratio = gamma_high / gamma_low;
-        assert!(
-            (ratio - 2.0).abs() < 1e-12,
-            "Γ must scale linearly with p₀: ratio={ratio:.15} (expected 2.0)"
-        );
-    }
-}
+mod tests;

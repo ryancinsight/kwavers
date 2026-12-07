@@ -1,5 +1,7 @@
 //! Clinical classification result types for 3D SWE decision support.
 
+pub use kwavers_analysis::signal_processing::tissue_staging::FibrosisStage;
+
 /// Tissue reference ranges for clinical comparison.
 #[derive(Debug, Clone)]
 pub struct TissueReference {
@@ -16,27 +18,16 @@ pub struct TissueReference {
 /// Liver fibrosis classification result.
 #[derive(Debug, Clone)]
 pub struct LiverFibrosisStage {
-    /// METAVIR fibrosis stage.
-    pub stage: FibrosisStage,
+    /// Stage group, or None when no valid measurement is available.
+    pub stage: Option<FibrosisStage>,
     /// Mean stiffness in kPa.
     pub mean_stiffness_kpa: f64,
+    /// Median stiffness in kPa, used for stage estimation.
+    pub median_stiffness_kpa: f64,
     /// Classification confidence.
     pub confidence: ClassificationConfidence,
     /// Quality score (0–1).
     pub quality_score: f64,
-}
-
-/// METAVIR fibrosis stages.
-#[derive(Debug, Clone, Copy)]
-pub enum FibrosisStage {
-    /// No fibrosis (F0) or mild fibrosis (F1).
-    F0F1,
-    /// Moderate fibrosis (F2).
-    F2,
-    /// Severe fibrosis (F3).
-    F3,
-    /// Cirrhosis (F4).
-    F4,
 }
 
 /// Breast lesion classification result.

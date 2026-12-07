@@ -14,7 +14,14 @@
 /// $$
 /// $$ \text{local}_x = i \bmod T_x, \text{local}_y = j \bmod T_y, \text{local}_z = k \bmod T_z $$
 ///
-/// Linearized tile-major order for sequential access within tile.
+/// Tiles and their contents both use x-fastest, z-slowest order. Each tile
+/// reserves its full volume; cells in edge padding are not indexed by valid
+/// grid coordinates. Allocate `nx.div_ceil(tile_x) * ny.div_ceil(tile_y)
+/// * nz.div_ceil(tile_z) * tile_x * tile_y * tile_z` elements for a grid with
+/// depth `nz`.
+///
+/// The tile dimensions must be nonzero, the coordinates must lie inside
+/// the grid, and the padded volume must fit in `usize`.
 #[allow(clippy::too_many_arguments)]
 #[inline]
 #[must_use]
@@ -26,23 +33,13 @@ pub fn tiled_index(
     ny: usize,
     tile_x: usize,
     tile_y: usize,
-    _tile_z: usize,
+    tile_z: usize,
 ) -> usize {
-    let tile_idx_x = i / tile_x;
-    let tile_idx_y = j / tile_y;
-    let tile_idx_z = k / tile_x; // Using tile_x for z consistency
-
-    let local_x = i % tile_x;
-    let local_y = j % tile_y;
-
-    // Tile-major order: z varies slowest, x varies fastest
-    let tile_column = tile_idx_z * (nx / tile_x + 1) * (ny / tile_y + 1)
-        + tile_idx_y * (nx / tile_x + 1)
-        + tile_idx_x;
-
-    let local_offset = local_y * tile_x + local_x;
-
-    tile_column * tile_x * tile_y + local_offset
+    let tiles_x = nx.div_ceil(tile_x);
+    let tiles_y = ny.div_ceil(tile_y);
+    let tile_offset = ((k / tile_z) * tiles_y + j / tile_y) * tiles_x + i / tile_x;
+    let local_offset = ((k % tile_z) * tile_y + j % tile_y) * tile_x + i % tile_x;
+    tile_offset * tile_x * tile_y * tile_z + local_offset
 }
 
 /// Cache blocking parameters optimized for L1/L2 cache sizes
@@ -207,6 +204,42 @@ impl Iterator for TiledIterator3D {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tiled_index_matches_padded_tile_order() {
+        // Distinct z depth and width, partial edge tiles, and tiles wider than the grid.
+        for ((nx, ny, nz), (tx, ty, tz)) in [
+            ((8, 8, 8), (4, 4, 2)),
+            ((7, 5, 9), (4, 3, 2)),
+            ((2, 3, 1), (4, 5, 3)),
+            ((3, 4, 5), (1, 1, 1)),
+        ] {
+            let mut slot = 0;
+            let mut points = 0;
+            for z0 in (0..nz).step_by(tz) {
+                for y0 in (0..ny).step_by(ty) {
+                    for x0 in (0..nx).step_by(tx) {
+                        for k in z0..z0 + tz {
+                            for j in y0..y0 + ty {
+                                for i in x0..x0 + tx {
+                                    if i < nx && j < ny && k < nz {
+                                        assert_eq!(
+                                            tiled_index(i, j, k, nx, ny, tx, ty, tz),
+                                            slot,
+                                            "wrong slot for ({i}, {j}, {k}) on ({nx}, {ny}, {nz})"
+                                        );
+                                        points += 1;
+                                    }
+                                    slot += 1;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            assert_eq!(points, nx * ny * nz);
+        }
+    }
 
     #[test]
     fn test_tiled_iterator() {

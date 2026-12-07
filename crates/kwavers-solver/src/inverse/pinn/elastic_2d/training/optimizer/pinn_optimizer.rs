@@ -36,11 +36,12 @@ enum Backend<B: coeus_ops::BackendOps<f32> + coeus_ops::CpuBackend + Default> {
 pub struct PINNOptimizer<B: coeus_ops::BackendOps<f32> + coeus_ops::CpuBackend + Default> {
     /// Optimization algorithm.
     pub algorithm: OptimizerAlgorithm,
-    /// Learning rate.
+    /// Learning rate last configured with the backend.
     pub learning_rate: f64,
     /// Weight decay (L2 for `SGD`/`SGDMomentum`/`Adam`, decoupled for `AdamW`).
     pub weight_decay: f64,
     backend: Backend<B>,
+    cosine_horizon: Option<usize>,
 }
 
 impl<B: coeus_ops::BackendOps<f32> + coeus_ops::CpuBackend + Default> std::fmt::Debug
@@ -120,6 +121,7 @@ where
             algorithm: OptimizerAlgorithm::SGD,
             learning_rate,
             weight_decay,
+            cosine_horizon: None,
             backend: Backend::Sgd(be(SGD::new(
                 to_named_parameters(model.parameters()),
                 learning_rate as f32,
@@ -145,6 +147,7 @@ where
             algorithm: OptimizerAlgorithm::SGDMomentum,
             learning_rate,
             weight_decay,
+            cosine_horizon: None,
             backend: Backend::Sgd(be(SGD::new(
                 to_named_parameters(model.parameters()),
                 learning_rate as f32,
@@ -175,6 +178,7 @@ where
             algorithm: OptimizerAlgorithm::Adam,
             learning_rate,
             weight_decay,
+            cosine_horizon: None,
             backend: Backend::Adam(be(Adam::new(
                 to_named_parameters(model.parameters()),
                 learning_rate as f32,
@@ -204,6 +208,7 @@ where
             algorithm: OptimizerAlgorithm::AdamW,
             learning_rate,
             weight_decay,
+            cosine_horizon: None,
             backend: Backend::AdamW(be(AdamW::new(
                 to_named_parameters(model.parameters()),
                 learning_rate as f32,
@@ -213,6 +218,35 @@ where
                 weight_decay as f32,
             ))?),
         })
+    }
+
+    pub(in crate::inverse::pinn::elastic_2d::training) fn training_cosine_horizon(
+        &self,
+        epoch: usize,
+        requested: usize,
+    ) -> Option<usize> {
+        if epoch == 0 {
+            return Some(requested);
+        }
+        self.cosine_horizon
+    }
+
+    pub(in crate::inverse::pinn::elastic_2d::training) fn bind_cosine_horizon(
+        &mut self,
+        horizon: usize,
+    ) {
+        self.cosine_horizon = Some(horizon);
+    }
+
+    /// Set the rate for subsequent steps without resetting optimizer state.
+    pub fn set_learning_rate(&mut self, learning_rate: f64) {
+        let rate = <f32 as coeus_core::FloatElement>::from_f64(learning_rate);
+        match &mut self.backend {
+            Backend::Sgd(opt) => opt.set_lr(rate),
+            Backend::Adam(opt) => opt.set_lr(rate),
+            Backend::AdamW(opt) => opt.set_lr(rate),
+        }
+        self.learning_rate = learning_rate;
     }
 
     /// Perform one optimization step, writing the updated parameters back

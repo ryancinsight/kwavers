@@ -116,11 +116,9 @@ fn unused_configured_unit_exponent_is_accepted_under_causal_dispersion() {
     );
 }
 
-/// A degenerate medium exponent falls back to the configured one, which is
-/// validated at that use: falling back to `y = 1` under causal dispersion
-/// still rejects, with the same constraint message.
+/// A medium's active unit exponent must reject causal dispersion.
 #[test]
-fn fallback_to_a_configured_unit_exponent_rejects_under_causal_dispersion() {
+fn active_medium_unit_exponent_rejects_under_causal_dispersion() {
     let grid = Grid::new(8, 8, 8, 1e-3, 1e-3, 1e-3).unwrap();
     let mut medium = HomogeneousMedium::new(
         DENSITY_WATER_NOMINAL,
@@ -148,7 +146,7 @@ fn fallback_to_a_configured_unit_exponent_rejects_under_causal_dispersion() {
         SOUND_SPEED_WATER_SIM,
     )
     .err()
-    .expect("the fallback to y = 1 rejects under causal dispersion");
+    .expect("the active medium y = 1 rejects under causal dispersion");
     let KwaversError::Validation(ValidationError::ConstraintViolation { message }) = rejection
     else {
         panic!("expected a constraint violation, got {rejection:?}");
@@ -159,42 +157,74 @@ fn fallback_to_a_configured_unit_exponent_rejects_under_causal_dispersion() {
     );
 }
 
-/// Falling back to a usable configured exponent resolves the medium
-/// degeneracy: the operators carry the configured y = 1.5.
+/// A configured exponent cannot silently replace an active medium exponent.
 #[test]
-fn fallback_to_a_usable_configured_exponent_resolves_the_medium_degeneracy() {
+fn configured_exponent_does_not_replace_active_medium_unit_exponent() {
+    use crate::forward::pstd::config::BoundaryConfig;
+    use crate::PSTDSolver;
+    use aequitas::systems::si::quantities::{Dimensionless, Frequency, ReciprocalLength};
+    use kwavers_medium::heterogeneous::HeterogeneousMedium;
+    use kwavers_source::GridSource;
+
     let grid = Grid::new(8, 8, 8, 1e-3, 1e-3, 1e-3).unwrap();
-    let mut medium = HomogeneousMedium::new(
-        DENSITY_WATER_NOMINAL,
-        SOUND_SPEED_WATER_SIM,
-        0.0,
-        0.0,
-        &grid,
-    );
-    medium.set_acoustic_properties(0.7, 1.0, 5.0).unwrap();
-    let config = PSTDConfig {
+    let mut medium = HeterogeneousMedium::new_acoustic_only(8, 8, 8, true);
+    medium.sound_speed.fill(SOUND_SPEED_WATER_SIM);
+    medium.density.fill(DENSITY_WATER_NOMINAL);
+    medium.reference_frequency = Frequency::from_base(2.0e6);
+    medium
+        .absorption
+        .fill(ReciprocalLength::from_base(8.634694));
+    medium.alpha_power.fill(Dimensionless::from_base(1.0));
+    let causal = PSTDConfig {
         absorption_mode: AbsorptionMode::PowerLaw {
             alpha_coeff: None,
             alpha_power: 1.5,
         },
-        power_law_dispersion: PowerLawDispersion::Causal,
+        boundary: BoundaryConfig::None,
         ..PSTDConfig::default()
     };
+    assert!(matches!(
+        PSTDSolver::new(causal.clone(), grid.clone(), &medium, GridSource::default()),
+        Err(KwaversError::Validation(ValidationError::ConstraintViolation { message }))
+            if message.contains("PowerLawDispersion::Omitted")
+    ));
+    let omitted = PSTDConfig {
+        power_law_dispersion: PowerLawDispersion::Omitted,
+        ..causal.clone()
+    };
+    PSTDSolver::new(
+        omitted.clone(),
+        grid.clone(),
+        &medium,
+        GridSource::default(),
+    )
+    .expect("omitted dispersion keeps the active medium exponent");
     let k_mag = test_k_mag(8, 8, 8, 1e-3);
     let kernel = initialize_absorption_operators(
-        &config,
+        &omitted,
         &grid,
         &medium,
         &k_mag,
         MHZ_TO_HZ,
         SOUND_SPEED_WATER_SIM,
     )
-    .expect("the fallback to a usable y = 1.5 is accepted")
-    .expect("PowerLaw mode must return Some(AbsorptionKernel)");
-    assert_eq!(
-        uniform_symbols(&kernel).1[[1, 0, 0]],
-        k_mag[[1, 0, 0]].powf(0.5)
-    );
+    .unwrap()
+    .unwrap();
+    let coefficient = kernel.alpha_si[[0, 0, 0]];
+    for (frequency, expected) in [(1e6, 4.317347), (2e6, 8.634694)] {
+        let actual = coefficient * std::f64::consts::TAU * frequency;
+        assert!((actual - expected).abs() < 1e-10);
+    }
+    assert!(kernel.eta.iter().all(|value| *value == 0.0));
+    let explicit = PSTDConfig {
+        absorption_mode: AbsorptionMode::PowerLaw {
+            alpha_coeff: Some(0.75),
+            alpha_power: 1.5,
+        },
+        ..causal
+    };
+    PSTDSolver::new(explicit, grid, &medium, GridSource::default())
+        .expect("explicit supported pair overrides the medium");
 }
 
 /// An explicit zero coefficient absorbs nothing, so the configured exponent
@@ -233,8 +263,7 @@ fn zero_explicit_coefficient_leaves_the_configured_exponent_unvalidated() {
 }
 
 /// A medium-supplied `y = 1` is a valid exponent once dispersion is omitted;
-/// only the causal form treats it as degenerate and falls back to the
-/// configured exponent.
+/// the causal form rejects it instead of substituting a different exponent.
 #[test]
 fn omitted_dispersion_takes_unit_exponent_from_the_medium() {
     let grid = Grid::new(8, 8, 8, 1e-3, 1e-3, 1e-3).unwrap();
@@ -277,4 +306,56 @@ fn omitted_dispersion_takes_unit_exponent_from_the_medium() {
     let alpha_0_si = power_law_db_cm_to_np_omega_m(0.7, 1.0);
     assert!(kernel.tau.iter().all(|&value| value == -2.0 * alpha_0_si));
     assert!(kernel.eta.iter().all(|&value| value == 0.0));
+}
+
+#[test]
+fn invalid_typed_medium_loss_is_not_silently_treated_as_lossless() {
+    use aequitas::systems::si::quantities::{Dimensionless, Frequency, ReciprocalLength};
+    use kwavers_medium::heterogeneous::HeterogeneousMedium;
+
+    let grid = Grid::new(8, 8, 8, 1e-3, 1e-3, 1e-3).unwrap();
+    let mut medium = HeterogeneousMedium::new(8, 8, 8, false);
+    let k_mag = test_k_mag(8, 8, 8, 1e-3);
+    let config = PSTDConfig {
+        absorption_mode: AbsorptionMode::PowerLaw {
+            alpha_coeff: None,
+            alpha_power: 1.5,
+        },
+        ..PSTDConfig::default()
+    };
+    for (reference, exponent, expected_error) in [
+        (
+            f64::INFINITY,
+            1.5,
+            "medium alpha coefficient must be finite",
+        ),
+        (0.0, 1.5, "medium alpha coefficient must be finite"),
+        (2.0e6, f64::INFINITY, "alpha_power must be finite"),
+        (2.0e6, f64::NEG_INFINITY, "alpha_power must be finite"),
+        (2.0e6, f64::NAN, "alpha_power must be finite"),
+    ] {
+        medium.reference_frequency = Frequency::from_base(reference);
+        medium.alpha_power.fill(Dimensionless::from_base(exponent));
+        medium.absorption.fill(ReciprocalLength::from_base(6.0));
+        let initialize = |medium: &HeterogeneousMedium| {
+            initialize_absorption_operators(
+                &config,
+                &grid,
+                medium,
+                &k_mag,
+                0.0,
+                SOUND_SPEED_WATER_SIM,
+            )
+        };
+        assert!(matches!(
+            initialize(&medium),
+            Err(KwaversError::Validation(ValidationError::ConstraintViolation { message }))
+                if message.contains(expected_error)
+        ));
+        medium.absorption.fill(ReciprocalLength::from_base(0.0));
+        let lossless = initialize(&medium).unwrap().unwrap();
+        assert!(lossless.alpha_si.iter().all(|&alpha| alpha == 0.0));
+        assert!(lossless.tau.iter().all(|&tau| tau == 0.0));
+        assert!(lossless.eta.iter().all(|&eta| eta == 0.0));
+    }
 }

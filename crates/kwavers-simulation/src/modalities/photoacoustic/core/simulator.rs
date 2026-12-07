@@ -1,14 +1,21 @@
 //! Core Photoacoustic Simulator — struct definition, construction, and optical methods.
 
+use std::borrow::Cow;
+
+use aequitas::systems::si::{
+    quantities::{EnergyPerArea, Length},
+    units::Nanometer,
+};
 use kwavers_core::error::KwaversResult;
 use kwavers_grid::Grid;
-use kwavers_imaging::photoacoustic::PhotoacousticParameters;
+use kwavers_imaging::photoacoustic::{PhotoacousticParameters, TypedPhotoacousticParameters};
 use kwavers_medium::properties::OpticalPropertyData;
 use kwavers_medium::Medium;
 use kwavers_solver::forward::fdtd::{FdtdConfig, FdtdSolver, KSpaceCorrectionMode};
 use kwavers_source::GridSource;
 use leto::Array3 as LetoArray3;
 use leto::Array3;
+use moirai_parallel::{map_collect_with, Adaptive};
 
 use super::super::optics;
 
@@ -21,9 +28,10 @@ pub struct PhotoacousticSimulator {
     /// Computational grid
     pub(super) grid: Grid,
     /// Simulation parameters
-    pub(super) parameters: PhotoacousticParameters,
-    /// Optical properties field
+    pub(super) parameters: TypedPhotoacousticParameters,
+    /// Optical properties field at the primary wavelength
     pub(super) optical_properties: Array3<OpticalPropertyData>,
+    primary_wavelength: Length,
     /// FDTD acoustic wave solver
     pub(super) fdtd_solver: FdtdSolver,
 }
@@ -38,7 +46,26 @@ impl PhotoacousticSimulator {
         parameters: PhotoacousticParameters,
         medium: &dyn Medium,
     ) -> KwaversResult<Self> {
-        let optical_properties = optics::initialize_optical_properties(&grid, medium)?;
+        Self::new_typed(grid, parameters.try_into()?, medium)
+    }
+
+    /// Construct from canonical acquisition quantities.
+    ///
+    /// # Errors
+    /// Rejects invalid configuration and propagates solver construction errors.
+    pub fn new_typed(
+        grid: Grid,
+        parameters: TypedPhotoacousticParameters,
+        medium: &dyn Medium,
+    ) -> KwaversResult<Self> {
+        parameters.validate()?;
+        let primary_wavelength = parameters.wavelengths.first().copied().unwrap_or_else(|| {
+            Length::from_unit::<Nanometer>(optics::DEFAULT_OPTICAL_WAVELENGTH_NM)
+        });
+        let optical_properties = optics::initialize_optical_properties_at_wavelength(
+            &grid,
+            primary_wavelength.in_unit::<Nanometer>(),
+        )?;
 
         // Configure FDTD solver for photoacoustic wave propagation
         let dt = 1e-8;
@@ -69,6 +96,7 @@ impl PhotoacousticSimulator {
             grid,
             parameters,
             optical_properties,
+            primary_wavelength,
             fdtd_solver,
         })
     }
@@ -80,13 +108,15 @@ impl PhotoacousticSimulator {
     /// - Returns [`Err`] if an internal constraint is violated.
     ///
     pub fn compute_fluence(&self) -> KwaversResult<LetoArray3<f64>> {
-        self.compute_fluence_at_wavelength(
-            self.parameters
-                .wavelengths
-                .first()
-                .copied()
-                .unwrap_or(750.0),
-        )
+        Ok(self.compute_fluence_typed()?.into_base())
+    }
+
+    /// Compute the primary-wavelength fluence with dimensional storage.
+    ///
+    /// # Errors
+    /// Propagates optical-property and solver errors.
+    pub fn compute_fluence_typed(&self) -> KwaversResult<EnergyPerArea<Array3<f64>>> {
+        self.compute_fluence_at_typed_wavelength(self.primary_wavelength)
     }
 
     /// Compute optical fluence for a specific wavelength
@@ -97,11 +127,24 @@ impl PhotoacousticSimulator {
         &self,
         wavelength_nm: f64,
     ) -> KwaversResult<LetoArray3<f64>> {
-        optics::compute_fluence_at_wavelength(
+        Ok(self
+            .compute_fluence_at_typed_wavelength(Length::from_unit::<Nanometer>(wavelength_nm))?
+            .into_base())
+    }
+
+    /// Compute optical fluence at a typed wavelength.
+    ///
+    /// # Errors
+    /// Propagates optical-property and solver errors.
+    pub fn compute_fluence_at_typed_wavelength(
+        &self,
+        wavelength: Length,
+    ) -> KwaversResult<EnergyPerArea<Array3<f64>>> {
+        let optical_properties = self.optical_properties_at_wavelength(wavelength)?;
+        optics::compute_fluence_typed(
             &self.grid,
-            &self.optical_properties,
+            &optical_properties,
             self.parameters.laser_fluence,
-            wavelength_nm,
         )
     }
 
@@ -110,12 +153,40 @@ impl PhotoacousticSimulator {
     /// - Returns [`Err`] if an internal constraint is violated.
     ///
     pub fn compute_multi_wavelength_fluence(&self) -> KwaversResult<Vec<LetoArray3<f64>>> {
-        optics::compute_multi_wavelength_fluence(
-            &self.grid,
-            &self.optical_properties,
-            self.parameters.laser_fluence,
-            &self.parameters.wavelengths,
-        )
+        Ok(self
+            .compute_multi_wavelength_fluence_typed()?
+            .into_iter()
+            .map(EnergyPerArea::into_base)
+            .collect())
+    }
+
+    /// Compute dimensional fluence fields in configured spectral order.
+    ///
+    /// # Errors
+    /// Propagates the spectral optical-property and diffusion solver errors.
+    pub fn compute_multi_wavelength_fluence_typed(
+        &self,
+    ) -> KwaversResult<Vec<EnergyPerArea<Array3<f64>>>> {
+        map_collect_with::<Adaptive, _, _, _>(&self.parameters.wavelengths, |&wavelength| {
+            self.compute_fluence_at_typed_wavelength(wavelength)
+        })
+        .into_iter()
+        .collect()
+    }
+
+    pub(super) fn optical_properties_at_wavelength(
+        &self,
+        wavelength: Length,
+    ) -> KwaversResult<Cow<'_, Array3<OpticalPropertyData>>> {
+        if wavelength == self.primary_wavelength {
+            Ok(Cow::Borrowed(&self.optical_properties))
+        } else {
+            optics::initialize_optical_properties_at_wavelength(
+                &self.grid,
+                wavelength.in_unit::<Nanometer>(),
+            )
+            .map(Cow::Owned)
+        }
     }
 
     /// Get grid reference
@@ -123,13 +194,13 @@ impl PhotoacousticSimulator {
         &self.grid
     }
 
-    /// Get optical properties reference
+    /// Get optical properties at the first configured wavelength, or at 750 nm by default.
     pub fn optical_properties(&self) -> &Array3<OpticalPropertyData> {
         &self.optical_properties
     }
 
     /// Get parameters reference
-    pub fn parameters(&self) -> &PhotoacousticParameters {
+    pub fn parameters(&self) -> &TypedPhotoacousticParameters {
         &self.parameters
     }
 
@@ -153,14 +224,16 @@ impl PhotoacousticSimulator {
         let props_at_center = &self.optical_properties[[center_i, center_j, center_k]];
 
         // Analytical pressure: p = Γ μ_a Φ
-        let analytical_pressure = props_at_center.anisotropy()
+        let analytical_pressure = self.parameters.gruneisen.into_base()
             * props_at_center.absorption_coefficient()
             * fluence_at_center;
 
         let error = if analytical_pressure > 0.0 {
             ((computed_pressure - analytical_pressure) / analytical_pressure).abs()
-        } else {
+        } else if computed_pressure == 0.0 {
             0.0
+        } else {
+            f64::INFINITY
         };
 
         Ok(error)

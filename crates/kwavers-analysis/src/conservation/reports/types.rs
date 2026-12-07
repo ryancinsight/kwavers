@@ -1,6 +1,6 @@
 //! Conservation report data types and analysis builder.
 
-use super::super::detectors::{ConservationViolation, ViolationStatistics};
+use super::super::detectors::{mean_relative_error, ConservationViolation, ViolationStatistics};
 use serde::{Deserialize, Serialize};
 
 /// Detailed conservation verification report
@@ -167,12 +167,7 @@ impl ConservationViolationAnalysis {
                 .map(|v| v.relative_error)
                 .fold(0.0, f64::max);
 
-            let avg_error = if !law_violations.is_empty() {
-                law_violations.iter().map(|v| v.relative_error).sum::<f64>()
-                    / law_violations.len() as f64
-            } else {
-                0.0
-            };
+            let avg_error = mean_relative_error(law_violations.iter().copied());
 
             let violation_timesteps = law_violations.iter().map(|v| v.timestep).collect();
 

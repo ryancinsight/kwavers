@@ -21,9 +21,12 @@ pub use bader_influx::{
     MOLECULES_PER_MOLE,
 };
 pub use growth::{
-    oscillation_amplitude_fraction, rectified_diffusion_rate, rectified_diffusion_rate_checked,
+    church_decay_time, eller_flynn_decay_factor, oscillation_amplitude_fraction,
+    rectified_diffusion_rate, rectified_diffusion_rate_checked,
+    rectified_diffusion_rate_microstreaming, rectified_diffusion_rate_microstreaming_checked,
     rectified_diffusion_rate_with_concentrations, rectified_diffusion_terms,
-    RectifiedDiffusionTerms, RECTIFIED_DIFFUSION_MAX_PRESSURE_RATIO,
+    rectified_diffusion_terms_microstreaming, RectifiedDiffusionTerms, SmithWangHistory,
+    RECTIFIED_DIFFUSION_MAX_PRESSURE_RATIO,
 };
 pub use kreider_convolution::{
     latent_heat_molar, saturation_vapour_pressure, vapour_rate_hertz_knudsen, wall_temperature_scl,

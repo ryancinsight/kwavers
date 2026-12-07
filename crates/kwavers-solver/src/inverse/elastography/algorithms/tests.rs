@@ -94,6 +94,49 @@ fn test_find_push_locations_single_peak() {
 }
 
 #[test]
+fn test_find_push_locations_rejects_noise_for_either_sign() {
+    let grid = Grid::new(9, 9, 9, 0.001, 0.002, 0.003).unwrap();
+    let (x, y, z) = grid.coords(4, 4, 4);
+
+    for sign in [1.0, -1.0] {
+        let mut displacement = DisplacementField::zeros(9, 9, 9);
+        displacement.uz[[4, 4, 4]] = sign * 1e-6;
+        displacement.uz[[2, 2, 2]] = sign * 1e-9;
+
+        assert_eq!(find_push_locations(&displacement, &grid), vec![[x, y, z]]);
+    }
+}
+
+#[test]
+fn test_find_push_locations_checks_in_plane_neighbours() {
+    for (shape, peak, neighbour) in [
+        ([7, 7, 1], [3, 3, 0], [3, 4, 0]),
+        ([7, 1, 7], [3, 0, 3], [3, 0, 4]),
+        ([1, 7, 7], [0, 3, 3], [0, 3, 4]),
+    ] {
+        let [nx, ny, nz] = shape;
+        let [i, j, k] = peak;
+        let grid = Grid::new(nx, ny, nz, 0.001, 0.002, 0.003).unwrap();
+        let mut displacement = DisplacementField::zeros(nx, ny, nz);
+        displacement.uz[peak] = -1e-6;
+        displacement.uz[neighbour] = 0.5e-6;
+
+        let (x, y, z) = grid.coords(i, j, k);
+        assert_eq!(find_push_locations(&displacement, &grid), vec![[x, y, z]]);
+    }
+}
+
+#[test]
+fn test_find_push_locations_handles_empty_axes() {
+    let grid = Grid::new(5, 5, 5, 0.001, 0.001, 0.001).unwrap();
+
+    for [nx, ny, nz] in [[0, 5, 5], [5, 0, 5], [5, 5, 0]] {
+        let displacement = DisplacementField::zeros(nx, ny, nz);
+        assert!(find_push_locations(&displacement, &grid).is_empty());
+    }
+}
+
+#[test]
 fn test_smoothing_preserves_positivity() {
     let mut field = Array3::from_elem([10, 10, 10], 2.0);
     field[[5, 5, 5]] = 5.0;

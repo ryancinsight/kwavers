@@ -10,7 +10,7 @@ Output directory: docs/book/figures/ch15/
 Figures produced
 ----------------
 fig01  Mechanical index MI = p_neg / sqrt(f) vs frequency and pressure
-fig02  Thermal index TI vs intensity and tissue depth
+fig02  Surface TIS and below-surface TIB in scanning and non-scanning modes
 fig03  CEM43 thermal dose accumulation vs temperature
 fig04  Arrhenius damage integral vs exposure time at 3 temperatures
 fig05  FDA safety parameter space: ISPTA, ISPPA, MI limits
@@ -19,7 +19,7 @@ References
 ----------
 FDA (2019) Guidance for Ultrasonic Diagnostic Systems
 WFUMB (2019) Safety Statements for Diagnostic Ultrasound
-IEC 62359:2010 Ultrasonics — Field characterization
+IEC 62359:2010+A1:2017 Ultrasonics — Field characterization
 Sapareto & Dewey (1984) Int. J. Radiat. Oncol. 10:787
 """
 
@@ -88,43 +88,50 @@ def fig01_mechanical_index() -> None:
 
 # ── Figure 02: Thermal index ──────────────────────────────────────────────────
 def fig02_thermal_index() -> None:
+    """Compare the IEC surface and below-surface thermal index calculations.
+
+    The scanning TIB curves coincide with the at-surface TIS curves for the
+    same bounded-square output power and working frequency. The non-scanning
+    example selects the sample with the largest derated power–intensity
+    product at or beyond the break-point before calculating the index there.
     """
-    TIS (soft tissue) = W_STP [mW] * f [MHz] / (40 * A_aprt [cm²])   — FDA 510(k).
-    TIB (bone at focus) = W [mW] * f^(1/4) [MHz] / 40.
-    Computed via kw.thermal_index_soft_tissue(wstp_mw, f_mhz) and
-    kw.thermal_index_bone(w_mw, f_mhz) (Rust kernels).
-    X-axis: beam power at surface [mW] = ISPTA.3 [mW/cm²] × aperture area [cm²],
-    assuming A_aprt = 1 cm² for equivalence with ISPTA.3 plot.
-    """
 
-    # Beam power in mW (= ISPTA.3 [mW/cm²] × 1 cm² aperture)
-    W_mW = np.linspace(0.0, 1000.0, 400)
-    f_vals = [(2.0, "#1f77b4", "TIS 2 MHz"), (3.5, "#ff7f0e", "TIS 3.5 MHz")]
-    f_bone = [(2.0, "#2ca02c", "TIB 2 MHz"), (3.5, "#d62728", "TIB 3.5 MHz")]
+    bounded_power_mw = np.linspace(0.0, 300.0, 301)
+    fig, (ax_surface, ax_depth) = plt.subplots(1, 2, figsize=(10, 4))
+    for f_mhz in (2.0, 3.5):
+        tis = [kw.thermal_index_soft_tissue(power, f_mhz) for power in bounded_power_mw]
+        tib = [kw.thermal_index_bone_scanning(power, f_mhz) for power in bounded_power_mw]
+        (line,) = ax_surface.plot(bounded_power_mw, tis, label=f"{f_mhz:g} MHz")
+        ax_surface.plot(bounded_power_mw[::24], tib[::24], "o",
+                        color=line.get_color(), fillstyle="none", markersize=4)
 
-    fig, ax = plt.subplots(figsize=(7, 4.5))
-    for f_mhz, col, lbl in f_vals:
-        TIS = np.array([kw.thermal_index_soft_tissue(w, f_mhz) for w in W_mW])
-        ax.plot(W_mW, TIS, color=col, label=lbl)
-    for f_mhz, col, lbl in f_bone:
-        TIB = np.array([kw.thermal_index_bone(w, f_mhz) for w in W_mW])
-        ax.plot(W_mW, TIB, "--", color=col, label=lbl)
+    ax_surface.set(
+        xlabel="Bounded-square output power (mW)",
+        ylabel="Thermal index",
+        title="At-surface TIS (lines) and scanning TIB (points)",
+    )
+    ax_surface.legend()
 
-    # FDA ISPTA.3 ≤ 720 mW/cm² → power limit at 1 cm² aperture = 720 mW
-    FDA_ISPTA = kw.fda_ispta_limit_mw_cm2()
-    ax.axvline(FDA_ISPTA, color="gray", linestyle=":", linewidth=1,
-               label=f"ISPTA.3={FDA_ISPTA:.0f} mW/cm² (FDA, 1 cm² aperture)")
-    ax.axhline(1.0, color="r", linestyle="--", linewidth=1.5, label="TI = 1.0 (guidance level)")
-    ax.axhline(3.0, color="darkred", linestyle=":", linewidth=1.5, label="TI = 3.0 (neonatal cranium)")
-    ax.fill_between(W_mW, 0, np.minimum(
-        np.array([kw.thermal_index_soft_tissue(w, 2.0) for w in W_mW]), 1.0
-    ), alpha=0.1, color="green")
-    ax.set_xlabel("Beam power at surface $W$ (mW)  [≡ $I_{\\mathrm{SPTA.3}}$ mW/cm² at 1 cm² aperture]")
-    ax.set_ylabel("Thermal Index (TI)")
-    ax.set_title("Thermal Index vs beam power (kw.thermal_index_soft_tissue / thermal_index_bone)")
-    ax.legend(fontsize=8)
-    ax.set_xlim(0, 1000)
-    ax.set_ylim(0, 5)
+    aperture_diameter_cm = 1.0
+    samples = [(1.5, 4.0, 1600.0), (2.0, 2.0, 2500.0), (3.0, 44.0, 100.0)]
+    candidate_tib = [
+        kw.thermal_index_bone_non_scanning([sample], aperture_diameter_cm)[0]
+        for sample in samples
+    ]
+    selected_tib, selected_depth = kw.thermal_index_bone_non_scanning(
+        samples, aperture_diameter_cm
+    )
+    ax_depth.plot([sample[0] for sample in samples], candidate_tib, "o--",
+                  color="0.45", label="Index at each candidate depth")
+    ax_depth.plot(selected_depth, selected_tib, "o", color="#d55e00",
+                  label="Selected by maximum derated power × intensity")
+    ax_depth.axvline(1.5 * aperture_diameter_cm, color="0.65", linestyle=":",
+                     label="Break-point")
+    ax_depth.set(xlabel="Beam-axis depth (cm)", ylabel="Below-surface TIB",
+                 xticks=[sample[0] for sample in samples],
+                 title="Non-scanning TIB for an example field")
+    ax_depth.legend(fontsize=7)
+
     fig.tight_layout()
     savefig("fig02_thermal_index")
     plt.close(fig)

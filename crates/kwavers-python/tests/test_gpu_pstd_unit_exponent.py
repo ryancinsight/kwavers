@@ -233,14 +233,51 @@ def test_run_keeps_the_dispersion_when_the_medium_supplies_the_absorption():
     explicit_unit = _run_with_explicit_coefficient(pkw, omitted, 1.0)
     np.testing.assert_array_equal(from_medium, explicit_unit)
 
-    # Under Causal the medium's degenerate y = 1 is replaced by the configured
-    # alpha_power (1.5), so the result is the y = 1.5 solve, not the y = 1 one.
-    from_medium_causal = _run_with_medium_exponent(pkw, causal)
-    explicit_replaced = _run_with_explicit_coefficient(pkw, causal, 1.5)
-    np.testing.assert_array_equal(from_medium_causal, explicit_replaced)
-    # The two pinned solves differ, so a zero separation would prove the
-    # fallback silently stopped taking effect.
+    # Causal dispersion cannot represent y=1; never substitute y=1.5.
+    with pytest.raises(RuntimeError, match="PowerLawDispersion::Omitted"):
+        _run_with_medium_exponent(pkw, causal)
+    from_medium_causal = _run_with_medium_exponent(pkw, causal, medium_exponent=1.5)
+    explicit_supported = _run_with_explicit_coefficient(pkw, causal, 1.5)
+    np.testing.assert_array_equal(from_medium_causal, explicit_supported)
     assert np.max(np.abs(from_medium_causal - from_medium)) > 0.0
+
+
+@pytest.mark.timeout(120)
+def test_heterogeneous_medium_absorption_matches_homogeneous_without_override():
+    """Exercise the Python constructor through the CPU PSTD propagation path."""
+    import pykwavers as pkw
+
+    grid = pkw.Grid(N, N, N, DX, DX, DX)
+    shape = (N, N, N)
+    medium = pkw.Medium(
+        np.full(shape, C0),
+        np.full(shape, RHO0),
+        absorption=np.full(shape, ALPHA_COEFF_DB),
+        alpha_power=1.0,
+    )
+    source = pkw.Source.from_velocity_mask(
+        _voxel_mask(SOURCE_IX), ux=_velocity_pulse(), mode="additive_no_correction"
+    )
+    sensor = pkw.Sensor.from_mask(_voxel_mask(SENSOR_IX).astype(bool))
+    sim = pkw.Simulation(grid, medium, source, sensor, solver=pkw.SolverType.PSTD)
+    sim.set_pml_size(PML)
+    sim.set_pml_inside(True)
+    assert sim.alpha_coeff == 0.0  # no coefficient override may hide the defect
+    assert sim.power_law_dispersion == pkw.PowerLawDispersion.Causal
+    with pytest.raises(RuntimeError, match="PowerLawDispersion::Omitted"):
+        sim.run(time_steps=NT, dt=DT)
+    sim.set_power_law_dispersion(pkw.PowerLawDispersion.Omitted)
+    heterogeneous = np.asarray(sim.run(time_steps=NT, dt=DT).sensor_data).ravel()
+    homogeneous = _run_with_medium_exponent(pkw, pkw.PowerLawDispersion.Omitted)
+    lossless = _cpu_trace(pkw, absorbing=False)
+    explicit = _cpu_trace(pkw, absorbing=True)
+    assert heterogeneous.shape == homogeneous.shape == (NT,)
+    assert np.all(np.isfinite(heterogeneous))
+    scale = np.max(np.abs(lossless))
+    assert scale > 0.0
+    assert np.max(np.abs(lossless - homogeneous)) / scale > ABSORPTION_VISIBILITY
+    np.testing.assert_allclose(heterogeneous, homogeneous, rtol=1e-8, atol=1e-10 * scale)
+    np.testing.assert_allclose(heterogeneous, explicit, rtol=1e-8, atol=1e-10 * scale)
 
 
 if __name__ == "__main__":

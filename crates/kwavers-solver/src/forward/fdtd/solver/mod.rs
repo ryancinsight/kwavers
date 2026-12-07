@@ -107,10 +107,8 @@ use kwavers_receiver::recorder::simple::SensorRecorder;
 /// boundaries, staggered-grid spatial operators (2nd / 4th / 6th order), and optional
 /// AVX-512 SIMD pressure update kernels.
 ///
-/// Westervelt nonlinear term `(β/ρ₀c₀⁴) ∂²p²/∂t²` is enabled via
-/// [`FdtdConfig::enable_nonlinear`]. When enabled the solver allocates
-/// `p_prev`, `p_prev2`, `nl_scratch`, and `nl_coeff` arrays and
-/// calls `apply_westervelt_nonlinear_correction` each step.
+/// `FdtdConfig::enable_nonlinear` enables the first-order Westervelt pressure
+/// correction from the change in squared pressure over each sub-step.
 ///
 /// Reference: Westervelt (1963), Hamilton & Blackstock (1998) Ch. 4.
 pub struct GenericFdtdSolver<T> {
@@ -159,7 +157,6 @@ pub struct GenericFdtdSolver<T> {
 
     // Nonlinear Westervelt fields
     pub(crate) p_prev: Option<T>,
-    pub(crate) p_prev2: Option<T>,
     pub(crate) nl_scratch: Option<T>,
     pub(crate) nl_coeff: Option<T>,
 
@@ -203,7 +200,6 @@ impl<T: std::fmt::Debug> std::fmt::Debug for GenericFdtdSolver<T> {
             .field("rho_c_squared", &self.rho_c_squared)
             .field("absorption", &self.absorption)
             .field("p_prev", &self.p_prev)
-            .field("p_prev2", &self.p_prev2)
             .field("nl_scratch", &self.nl_scratch)
             .field("nl_coeff", &self.nl_coeff)
             .field("kspace_ops", &self.kspace_ops)

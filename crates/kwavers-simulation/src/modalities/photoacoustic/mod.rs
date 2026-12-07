@@ -189,6 +189,7 @@ pub use core::PhotoacousticSimulator;
 
 pub use kwavers_imaging::photoacoustic::{
     InitialPressure, PhotoacousticOpticalProperties, PhotoacousticParameters, PhotoacousticResult,
+    TypedInitialPressure, TypedPhotoacousticParameters,
 };
 
 // Re-export optical property data from domain

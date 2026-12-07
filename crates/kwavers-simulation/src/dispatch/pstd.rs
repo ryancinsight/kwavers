@@ -37,6 +37,7 @@ fn embed_leto3(
 ///
 /// A medium absorbs when any voxel carries a positive coefficient, so a
 /// heterogeneous medium that is zero at the origin is not read as lossless.
+/// A nonfinite coefficient also selects this path so setup can reject it.
 /// Only a coefficient the caller supplied (`alpha_coeff_db > 0`) is passed
 /// on; otherwise the solver reads the medium's coefficient and exponent per
 /// voxel (ADR 120), and `alpha_power` serves only an explicit coefficient or
@@ -54,7 +55,8 @@ pub fn power_law_absorption_mode(
             (0..grid.ny).any(|j| {
                 (0..grid.nz).any(|k| {
                     let (x, y, z) = grid.indices_to_coordinates(i, j, k);
-                    medium.alpha_coefficient(x, y, z, grid).into_base() > 0.0
+                    let coefficient = medium.alpha_coefficient(x, y, z, grid).into_base();
+                    coefficient > 0.0 || !coefficient.is_finite()
                 })
             })
         });

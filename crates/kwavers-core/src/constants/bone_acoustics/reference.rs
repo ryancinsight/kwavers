@@ -28,11 +28,12 @@ pub const BONE_SOUND_SPEED: Velocity = Velocity::from_base(3500.0);
 /// primary acoustic barrier. Distinct from `BONE_SOUND_SPEED` (3500 m/s for
 /// dense cortical), which applies to long bones with minimal cancellous content.
 ///
-/// References:
+/// Background references for skull acoustics and transcranial focusing:
 /// - Fry & Barger (1978). "Acoustical properties of the human skull."
 ///   J. Acoust. Soc. Am. 63(5), 1576–1590. DOI: 10.1121/1.381852.
-/// - Marsac et al. (2017). "MR-guided adaptive focusing of therapeutic
+/// - Marsac et al. (2012). "MR-guided adaptive focusing of therapeutic
 ///   ultrasound beams in the human head." Med. Phys. 39(2), 1141–1149.
+///   DOI: 10.1118/1.3678988.
 pub const SOUND_SPEED_SKULL: Velocity = Velocity::from_base(2900.0);
 
 /// Bone density (kg/m³)
@@ -54,7 +55,7 @@ pub const DENSITY_SKULL: MassDensity = MassDensity::from_base(1920.0);
 /// at body temperature. Used in the 3-layer skull model (cortical/trabecular/cortical)
 /// for transcranial focused ultrasound.
 ///
-/// Distinct from `SOUND_SPEED_SKULL = 2900 m/s` (Marsac 2017 mean across porosity range).
+/// Distinct from `SOUND_SPEED_SKULL = 2900 m/s` (mean across porosity range).
 ///
 /// Reference: Pinton G et al. (2012). "Attenuation, scattering, and absorption of
 /// ultrasound in the skull bone." *Med. Phys.* 39(1):299–307. DOI: 10.1118/1.3668316.

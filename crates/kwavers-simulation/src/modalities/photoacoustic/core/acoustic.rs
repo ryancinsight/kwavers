@@ -1,21 +1,30 @@
 //! Acoustic propagation and reconstruction methods for PhotoacousticSimulator.
 
-use kwavers_core::error::KwaversResult;
-use kwavers_imaging::photoacoustic::{InitialPressure, PhotoacousticResult, PressureFieldSeries};
+use aequitas::systems::si::{
+    quantities::{Dimensionless, EnergyPerArea, Length, Pressure},
+    units::Nanometer,
+};
+use kwavers_core::error::{KwaversError, KwaversResult};
+use kwavers_imaging::photoacoustic::{
+    InitialPressure, PhotoacousticResult, PressureFieldSeries, TypedInitialPressure,
+};
 use kwavers_solver::inverse::reconstruction::photoacoustic::{
     PhotoacousticAlgorithm, PhotoacousticReconstructor, ReconstructionPhotoacousticConfig,
 };
 use leto::Array2;
 use leto::Array3;
+use moirai_parallel::{map_collect_with, Adaptive};
 
-use super::super::acoustics;
+use super::super::acoustics::pressure::{compute_owned_pressure, compute_pressure_with_gamma};
+use super::super::acoustics::propagation::propagate_acoustic_wave_typed;
+use super::super::optics;
 use super::super::reconstruction;
 use super::simulator::PhotoacousticSimulator;
 
 impl PhotoacousticSimulator {
     /// Compute initial pressure distribution from optical absorption
     ///
-    /// Uses photoacoustic equation: p₀(r) = Γ · μₐ(r) · Φ(r)
+    /// Uses p₀(r) = Γ · μₐ(r) · Φ(r) at the primary wavelength.
     /// # Errors
     /// - Returns [`Err`] if an internal constraint is violated.
     ///
@@ -23,16 +32,35 @@ impl PhotoacousticSimulator {
         &self,
         fluence: &Array3<f64>,
     ) -> KwaversResult<InitialPressure> {
-        acoustics::compute_initial_pressure(
+        compute_pressure_with_gamma(
             &self.grid,
             &self.optical_properties,
-            fluence,
-            &self.parameters.gruneisen_parameters,
-            &self.parameters.wavelengths,
+            EnergyPerArea::from_base(fluence),
+            self.parameters.gruneisen,
         )
     }
 
-    /// Compute multi-wavelength initial pressure distributions
+    /// Generate owning typed pressure from an owned fluence field without cloning it.
+    ///
+    /// # Errors
+    /// Rejects invalid fields and propagates pressure computation errors.
+    pub fn compute_initial_pressure_typed(
+        &self,
+        fluence: EnergyPerArea<Array3<f64>>,
+    ) -> KwaversResult<TypedInitialPressure> {
+        compute_owned_pressure(
+            &self.grid,
+            &self.optical_properties,
+            fluence,
+            self.parameters.gruneisen,
+        )
+    }
+
+    /// Compute initial pressure from supplied fluence fields.
+    ///
+    /// Each field uses its spectral optical map and the same medium coefficient.
+    /// Missing wavelength entries use the reference wavelength.
+    ///
     /// # Errors
     /// - Returns [`Err`] if an internal constraint is violated.
     ///
@@ -40,31 +68,99 @@ impl PhotoacousticSimulator {
         &self,
         fluence_fields: &[Array3<f64>],
     ) -> KwaversResult<Vec<InitialPressure>> {
-        acoustics::compute_multi_wavelength_pressure(
-            &self.grid,
-            &self.optical_properties,
-            fluence_fields,
-            &self.parameters.gruneisen_parameters,
-            &self.parameters.wavelengths,
-        )
+        fluence_fields
+            .iter()
+            .enumerate()
+            .map(|(index, fluence)| {
+                let wavelength = self
+                    .parameters
+                    .wavelengths
+                    .get(index)
+                    .copied()
+                    .unwrap_or_else(|| {
+                        Length::from_unit::<Nanometer>(optics::DEFAULT_OPTICAL_WAVELENGTH_NM)
+                    });
+                let optical_properties = self.optical_properties_at_wavelength(wavelength)?;
+                compute_pressure_with_gamma(
+                    &self.grid,
+                    &optical_properties,
+                    EnergyPerArea::from_base(fluence),
+                    self.parameters.gruneisen,
+                )
+            })
+            .collect()
     }
 
-    /// Run multi-wavelength photoacoustic simulation
+    /// Transfer ownership of one fluence field per configured wavelength.
+    ///
+    /// # Errors
+    /// Rejects a field-count mismatch or invalid optical/fluence fields.
+    pub fn compute_multi_wavelength_pressure_typed(
+        &self,
+        fluence_fields: Vec<EnergyPerArea<Array3<f64>>>,
+    ) -> KwaversResult<Vec<TypedInitialPressure>> {
+        if fluence_fields.len() != self.parameters.wavelengths.len() {
+            return Err(KwaversError::InvalidInput(
+                "fluence field count must match configured wavelength count".into(),
+            ));
+        }
+        self.parameters
+            .wavelengths
+            .iter()
+            .copied()
+            .zip(fluence_fields)
+            .map(|(wavelength, fluence)| {
+                let optical_properties = self.optical_properties_at_wavelength(wavelength)?;
+                compute_owned_pressure(
+                    &self.grid,
+                    &optical_properties,
+                    fluence,
+                    self.parameters.gruneisen,
+                )
+            })
+            .collect()
+    }
+
+    /// Run multi-wavelength photoacoustic simulation in the same thermoelastic medium.
+    ///
+    /// The validated medium Grüneisen parameter applies across the sweep. Each
+    /// wavelength uses its own phantom optical coefficients in diffusion and pressure.
+    ///
     /// # Errors
     /// - Propagates errors returned by called functions.
     ///
     pub fn simulate_multi_wavelength(&self) -> KwaversResult<Vec<(Array3<f64>, InitialPressure)>> {
-        let fluence_fields = self.compute_multi_wavelength_fluence()?;
-
-        let results: Result<Vec<_>, _> = fluence_fields
-            .iter()
-            .map(|fluence| {
-                self.compute_initial_pressure(fluence)
-                    .map(|pressure| (fluence.clone(), pressure))
+        Ok(self
+            .simulate_multi_wavelength_typed()?
+            .into_iter()
+            .map(|result| {
+                let legacy: InitialPressure = result.into();
+                (legacy.fluence.clone(), legacy)
             })
-            .collect();
+            .collect())
+    }
 
-        results
+    /// Run the spectral simulation with a single owned fluence buffer per result.
+    ///
+    /// # Errors
+    /// Propagates optical and pressure computation errors.
+    pub fn simulate_multi_wavelength_typed(&self) -> KwaversResult<Vec<TypedInitialPressure>> {
+        map_collect_with::<Adaptive, _, _, _>(&self.parameters.wavelengths, |&wavelength| {
+            let optical_properties = self.optical_properties_at_wavelength(wavelength)?;
+            let fluence = optics::compute_fluence_typed(
+                &self.grid,
+                &optical_properties,
+                self.parameters.laser_fluence,
+            )?;
+            compute_owned_pressure(
+                &self.grid,
+                &optical_properties,
+                fluence,
+                self.parameters.gruneisen,
+            )
+        })
+        .into_iter()
+        .collect()
     }
 
     /// Run photoacoustic simulation with numerically stable acoustic propagation
@@ -82,14 +178,32 @@ impl PhotoacousticSimulator {
         &mut self,
         initial_pressure: &InitialPressure,
     ) -> KwaversResult<PhotoacousticResult> {
+        self.simulate_pressure_field(initial_pressure.pressure_quantity())
+    }
+
+    /// Propagate an owning typed initial-pressure result without cloning fluence.
+    ///
+    /// # Errors
+    /// Propagates acoustic and reconstruction errors.
+    pub fn simulate_typed(
+        &mut self,
+        initial_pressure: &TypedInitialPressure,
+    ) -> KwaversResult<PhotoacousticResult> {
+        self.simulate_pressure_field(Pressure::from_base(initial_pressure.pressure.as_base()))
+    }
+
+    fn simulate_pressure_field(
+        &self,
+        initial_pressure: Pressure<&Array3<f64>>,
+    ) -> KwaversResult<PhotoacousticResult> {
         let num_time_steps = 400;
         let snapshot_interval = 10;
 
-        let (pressure_fields, time_points) = acoustics::propagate_acoustic_wave(
+        let (pressure_fields, time_points) = propagate_acoustic_wave_typed(
             &self.grid,
             initial_pressure,
             self.parameters.speed_of_sound,
-            self.fdtd_solver.config.cfl_factor,
+            Dimensionless::from_base(self.fdtd_solver.config.cfl_factor),
             num_time_steps,
             snapshot_interval,
         )?;
@@ -139,7 +253,7 @@ impl PhotoacousticSimulator {
             sensor_positions: detector_positions.clone(),
             grid_size: [self.grid.nx, self.grid.ny, self.grid.nz],
             grid_spacing: [self.grid.dx, self.grid.dy, self.grid.dz],
-            sound_speed: self.parameters.speed_of_sound,
+            sound_speed: self.parameters.speed_of_sound.into_base(),
             sampling_frequency: 1.0 / (time_points[1] - time_points[0]),
             envelope_detection: false,
             bandpass_filter: None,
@@ -150,7 +264,7 @@ impl PhotoacousticSimulator {
             sensor_data.view(),
             &detector_positions,
             [self.grid.nx, self.grid.ny, self.grid.nz],
-            self.parameters.speed_of_sound,
+            self.parameters.speed_of_sound.into_base(),
             1.0 / (time_points[1] - time_points[0]),
         )
     }
@@ -168,7 +282,7 @@ impl PhotoacousticSimulator {
             &self.grid,
             pressure_fields,
             time_points,
-            self.parameters.speed_of_sound,
+            self.parameters.speed_of_sound.into_base(),
             72,
         )
     }

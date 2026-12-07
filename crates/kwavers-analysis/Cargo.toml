@@ -30,6 +30,7 @@ moirai-parallel = { workspace = true }
 tyche-core = { workspace = true }
 rand = "0.8"
 log = "0.4"
+num-bigint = "0.5"
 anyhow = "1.0"
 tracing = { version = "0.1", features = ["attributes"] }
 horae-civil-time = { workspace = true }
@@ -68,9 +69,10 @@ tracing-subscriber = { workspace = true }
 # Rejection assertions shared across the workspace's test modules.
 kwavers-core = { path = "../kwavers-core", features = ["test-util"] }
 pollster = { version = "0.4" }
-# Triplet-pulse Stage 2 parity test (tests/triplet_pulse_parity.rs): reads the
-# Python prototype's saved .npy RF, filters with kwavers-signal, and checks
-# the Rust DAS + contrast against the prototype's numbers.
+# Triplet-pulse Stage 2 tests (tests/triplet_pulse_parity/): the archive test
+# reads the Python prototype's saved .npy RF, filters with kwavers-signal, and
+# checks the Rust DAS + contrast against the prototype's numbers; the
+# point-source test needs no external data.
 consus-npy = { workspace = true }
 kwavers-signal = { path = "../kwavers-signal", version = "5.0.0" }
 leto = { workspace = true }

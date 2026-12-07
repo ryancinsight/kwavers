@@ -294,40 +294,43 @@ $\square$
 
 ### 16.4.2 Soft-Tissue Thermal Index (TIS)
 
-TIS applies when the ultrasound beam propagates through soft tissue with no bone
-in the beam path.  The reference power for a $1\;\text{°C}$ rise is (IEC 62359):
+The at-surface soft-tissue index for one transmit pattern is
 
-$$W_{\mathrm{deg, TIS}} = \frac{k_t \cdot 1\;\text{°C} \cdot \ell_{\mathrm{ref}}}{\alpha_t},$$
+$$\mathrm{TIS}_{\mathrm{as}} = \frac{P_{1\times1}\,f_{\mathrm{awf}}}{210\;\text{mW·MHz}},$$
 
-which, for standard tissue parameters ($k_t = 0.5\;\text{W m}^{-1}\text{K}^{-1}$,
-$\alpha_t = 0.3\;\text{dB cm}^{-1}\text{MHz}^{-1}$, reference length
-$\ell_{\mathrm{ref}} = 1\;\text{cm}$) reduces to the practical formula:
-
-$$\mathrm{TIS} = \frac{I_{\mathrm{SPTA.3}} \cdot A_{\mathrm{beam}}}{\text{(model constant)}},$$
-
-where $A_{\mathrm{beam}}$ is the $-6\;\text{dB}$ beam area in cm². kwavers
-implements this via:
-
-```rust,ignore
-// ThermalIndexCalculator::calculate
-let derated_power = acoustic_power_w
-    * 10.0_f64.powf(-(α_db_cm_mhz * f_mhz * depth_cm) / 10.0);
-let ti = derated_power / reference_power_w;
-```
+where $P_{1\times1}$ is the bounded-square output power at the transducer
+surface in mW and $f_{\mathrm{awf}}$ is the acoustic working frequency in MHz.
+This also gives the below-surface value for a scanning pattern. The
+`thermal_index_soft_tissue` kernel implements these components (IEC
+62359:2010+A1:2017 Eqs. 12, 22, and 23). Below-surface non-scanning TIS uses a
+separate depth-dependent calculation in §5.4.1.2.
 
 ### 16.4.3 Bone Thermal Index (TIB)
 
-TIB applies when the ultrasound beam passes through soft tissue and is partially
-absorbed at bone at or near the focus.  Bone has a much higher absorption
-coefficient ($\alpha_{\mathrm{bone}} \approx 5\text{–}10\;\text{dB/cm/MHz}$)
-and lower thermal conductivity ($k_{\mathrm{bone}} \approx
-0.3\;\text{W m}^{-1}\text{K}^{-1}$) than soft tissue.  The reference power for
-TIB accounts for periosteal heating:
+Below-surface TIB depends on the operating mode. For a scanning pattern it
+equals the at-surface TIS above (IEC 62359:2010+A1:2017 Eq. 25). For a
+non-scanning pattern, select the depth $z_b$ that maximizes the product of
+derated output power $P_\alpha$ (mW) and derated spatial-peak temporal-average
+intensity $I_{\mathrm{SPTA},\alpha}$ (mW/cm²) among depths at or beyond
+$1.5 D_{\mathrm{eq}}$. Then use Eqs. 18–21:
 
-$$\mathrm{TIB} = \frac{W_{\mathrm{TA}} \cdot f}{(2.5\;\text{W/MHz})},$$
+$$\mathrm{TIB}_{\mathrm{bs,ns}} =
+ \min\!\left[
+ \frac{\sqrt{P_\alpha(z_b) I_{\mathrm{SPTA},\alpha}(z_b)}}{50\;\text{mW/cm}},
+ \frac{P_\alpha(z_b)}{4.4\;\text{mW}}
+ \right].$$
 
-where $W_{\mathrm{TA}}$ is the total time-averaged acoustic power.  This
-formulation is more conservative than TIS for scenarios with bone near the focus.
+The Rust and Python `thermal_index_bone_scanning` and
+`thermal_index_bone_non_scanning` functions compute the respective components.
+For combined operation, `thermal_index_bone_combined` adds the scanning
+contributions to the larger of two sums: the at-surface TIS and below-surface
+TIB contributions of the non-scanning patterns (IEC Table 1).
+
+The former scalar `thermal_index_bone(w_mw, f_mhz)` and the pressure-only
+`calculate_thermal_index` / `legacy_thermal_ratio` APIs have been removed.
+They did not implement a valid thermal-index model. Select the appropriate
+mode-specific API and supply its required field measurements; do not reuse
+previous values calculated by the removed functions.
 
 ### 16.4.4 Cranial Bone Thermal Index (TIC)
 
@@ -341,8 +344,8 @@ C_{\mathrm{TIC}} = 40\;\text{mW/cm},$$
 
 where $W_0$ is the total acoustic power at the transducer face (mW) and
 $D_{\mathrm{eq}} = \sqrt{4 A_{\mathrm{aprt}}/\pi}$ is the equivalent aperture
-diameter (cm).  Unlike TIS and TIB, **TIC carries no frequency weighting** (IEC
-62359 §8.5): the worst-case heating is at the skin–skull interface near the
+diameter (cm). Use the output beam area for non-scanning modes or the scanned
+aperture area for scanning modes (IEC 62359:2010+A1:2017 Eqs. 17 and 24): the worst-case heating is at the skin–skull interface near the
 transducer, where the full source power is deposited over the aperture rather
 than concentrated by focal absorption.  TIC is typically the dominant thermal
 constraint for transcranial ultrasound and HIFU.  kwavers implements this as
@@ -373,7 +376,9 @@ to a safety factor of approximately 1.7 on temperature rise. $\square$
 ### 16.4.6 kwavers ThermalIndexCalculator
 
 `kwavers_therapy::safety::thermal_index::ThermalIndexCalculator` provides a
-unified implementation for TIS, TIB, and TIC via `ThermalIndexModel`:
+user-calibrated power ratio with an explicit reference power via
+`ThermalIndexModel`. Use the analytical kernels above for the corresponding
+IEC components.
 
 ```rust,ignore
 use kwavers_therapy::safety::thermal_index::{
@@ -397,11 +402,11 @@ attenuation model is undefined), non-positive reference power (TI would be
 negative or infinite), and negative depth (unphysical). `ThermalIndexStatus`
 transitions from `Safe` → `Caution` (≥ 80% of limit) → `Unsafe`.
 
-![TI versus depth for TIS, TIB, TIC at 5 MHz, 50 mW output](figures/ch15/fig02_thermal_index.png)
+![Surface and scanning thermal indices versus bounded-square power, and a non-scanning depth example](figures/ch15/fig02_thermal_index.png)
 
-*Figure 16.3. Thermal Index depth profiles for soft tissue (TIS), bone-at-focus
-(TIB), and cranial bone (TIC) at $f = 5\;\text{MHz}$, $W_0 = 50\;\text{mW}$.
-Dashed line: FDA limit TI = 6.*
+*Figure 16.3. At-surface TIS and scanning TIB share the same bounded-square
+power formula (left). In the non-scanning example (right), the selected sample
+maximizes the derated power–intensity product at or beyond the break-point.*
 
 ---
 

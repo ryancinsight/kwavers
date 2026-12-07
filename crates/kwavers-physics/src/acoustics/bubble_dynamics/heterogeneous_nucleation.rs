@@ -79,7 +79,8 @@ pub struct ClassicalHeterogeneousNucleation<T: std::fmt::Debug + Clone> {
     pub vapor_pressure: T,
     /// Pre-exponential factor $J_0$ ($m^{-3} s^{-1}$).
     pub pre_exponential_factor: T,
-    /// Reference stiffness $E_{ref}$ where factor reaches 1.0.
+    /// Reference stiffness $E_{ref}$ at (and above) which the stiffness
+    /// factor reaches 1.0, the homogeneous-barrier limit.
     pub reference_stiffness: T,
 }
 
@@ -92,14 +93,20 @@ impl<T: eunomia::FloatElement + std::fmt::Debug + Clone + std::ops::Neg<Output =
     fn calculate_stiffness_factor(&self, youngs_modulus: T) -> T {
         let one = T::ONE;
         let zero = T::ZERO;
-        if youngs_modulus <= zero {
+        if youngs_modulus < zero {
+            // A negative (invalid) modulus retains the homogeneous barrier.
             return one;
         }
+        if youngs_modulus == zero {
+            // Continuous zero-stiffness limit of the law for positive E.
+            return zero;
+        }
 
-        // As local cell stiffness increases, the reduction factor scales quadratically
-        // bounded to 1.0 (approaching homogeneous limit). Tumor cells (lower stiffness)
-        // yield lower factors, reducing the threshold and increasing nucleation.
-        let ratio = self.reference_stiffness / youngs_modulus;
+        // f(E) = min(1, (E/E_ref)²): as local cell stiffness increases, the
+        // factor scales quadratically up to 1.0 (the homogeneous limit,
+        // reached at E = E_ref). Tumor cells (lower stiffness) yield lower
+        // factors, reducing the barrier ΔG_c·f(E) and increasing nucleation.
+        let ratio = youngs_modulus / self.reference_stiffness;
         let factor = ratio * ratio;
 
         // Clamp to [0, 1] without trait missing issues
@@ -200,17 +207,52 @@ mod tests {
     }
 
     #[test]
+    fn test_negative_modulus_retains_homogeneous_barrier() {
+        let model = test_model();
+        let negative_factor = model.calculate_stiffness_factor(-1e4);
+        assert_eq!(negative_factor, 1.0);
+        assert_eq!(
+            model.calculate_nucleation_rate(-1e8, ROOM_TEMPERATURE_K, negative_factor),
+            model.calculate_nucleation_rate(-1e8, ROOM_TEMPERATURE_K, 1.0),
+        );
+    }
+
+    #[test]
     fn test_stiffness_factor_logic() {
         let model = test_model();
+        let temp = ROOM_TEMPERATURE_K;
 
-        // Higher stiffness than reference => small reduction factor -> harder to cavitate
-        let hard = model.calculate_stiffness_factor(1e6);
-        assert!(hard < 1.0 && hard > 0.0);
+        // f(E) = min(1, (E/E_ref)²) with E_ref = 1e5: soft tissue sits
+        // below the reference and gets a quadratically small factor;
+        // at and above E_ref the factor is the homogeneous limit 1.0.
+        let soft_factor = model.calculate_stiffness_factor(1e4);
+        assert!(
+            (soft_factor - 0.01).abs() < 1e-12,
+            "f(1e4) should be (1e4/1e5)^2 = 0.01, got {soft_factor}"
+        );
+        assert_eq!(model.calculate_stiffness_factor(1e5), 1.0);
+        assert_eq!(model.calculate_stiffness_factor(1e6), 1.0);
+        // Zero stiffness takes the E → 0⁺ limit of the law, f = 0.
+        assert_eq!(model.calculate_stiffness_factor(0.0), 0.0);
 
-        // Soft tissue (CTCs) => high reduction factor -> easier to cavitate
-        let soft = model.calculate_stiffness_factor(1e4);
-        assert_eq!(soft, 1.0); // Clamped at 1.0 maximum
-
-        assert!(soft > hard);
+        // The mechanism, end to end: under tension the barrier is
+        // ΔG_c·f(E), so softer tissue nucleates faster than stiff tissue,
+        // J(E_soft) > J(E_stiff). At −100 MPa both rates are
+        // f64-representable (see test_nucleation_tension_invariant).
+        let j_zero =
+            model.calculate_nucleation_rate(-1e8, temp, model.calculate_stiffness_factor(0.0));
+        assert_eq!(j_zero, model.pre_exponential_factor);
+        let j_soft = model.calculate_nucleation_rate(-1e8, temp, soft_factor);
+        assert!(j_soft < j_zero);
+        let j_stiff =
+            model.calculate_nucleation_rate(-1e8, temp, model.calculate_stiffness_factor(1e6));
+        assert!(
+            j_stiff > 0.0,
+            "stiff rate must be positive, got {j_stiff:.3e}"
+        );
+        assert!(
+            j_soft > j_stiff,
+            "soft tissue must nucleate faster: J_soft = {j_soft:.3e}, J_stiff = {j_stiff:.3e}"
+        );
     }
 }

@@ -11,6 +11,22 @@ mod svd;
 mod tikhonov;
 mod tv_l1;
 
+use athena_core::Termination;
+
+/// Convergence information for a model-based TV reconstruction.
+#[must_use]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PhotoacousticTvReport {
+    /// Initial stationarity, convergence, budget exhaustion, or stalled descent.
+    pub termination: Termination,
+    /// Number of accepted outer ISTA updates.
+    pub iterations: usize,
+    /// Upper bound on the Euclidean norm of the proximal-gradient mapping
+    /// at the returned image, including the error from the bounded proximal
+    /// solve. Convergence uses this bound with the solver's absolute tolerance.
+    pub gradient_mapping_norm_bound: f64,
+}
+
 /// Linear algebra solver with various regularization methods.
 #[derive(Debug)]
 pub struct PhotoacousticLinearSolver {

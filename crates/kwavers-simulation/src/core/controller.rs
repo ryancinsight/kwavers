@@ -11,6 +11,7 @@ use kwavers_solver::interface::{FieldsSummary, ProgressReporter, ProgressUpdate,
 use kwavers_source::Source;
 use std::sync::Arc;
 
+use super::source_adapter::ArcSourceAdapter;
 use super::types::{CoreSimulationStatistics, SimulationResult};
 
 /// Core simulation controller
@@ -26,6 +27,11 @@ pub struct CoreSimulation<'a, M: Medium> {
     pub(super) solver_config: SolverConfiguration,
     /// The instantiated solver (created on first run or explicit initialize)
     pub(super) solver: Option<Box<dyn Solver>>,
+    /// Time step the live solver was initialized with, recorded by
+    /// [`CoreSimulation::initialize`]. Once a solver exists, this — not a
+    /// later `run` argument — is the step the solver actually advances by,
+    /// and reported times are computed from it.
+    pub(super) solver_dt: Option<f64>,
 }
 
 // Debug implementation for CoreSimulation
@@ -66,6 +72,7 @@ impl<'a, M: Medium> CoreSimulation<'a, M> {
             progress_reporter,
             solver_config: SolverConfiguration::default(),
             solver: None,
+            solver_dt: None,
         })
     }
 
@@ -92,10 +99,23 @@ impl<'a, M: Medium> CoreSimulation<'a, M> {
         // Initialize the solver with grid and medium
         solver.initialize(&self.grid, self.medium)?;
 
+        // Forward the configured sources to the solver. The factory builds
+        // every solver with an empty GridSource, so without this step the
+        // configured sources are silently dropped and the run propagates an
+        // identically zero field. The controller holds sources as
+        // `Arc<dyn Source>` while the solver consumes `Box<dyn Source>`;
+        // ArcSourceAdapter bridges the two without giving up the shared
+        // handle.
+        for source in &self.sources {
+            solver.add_source(Box::new(ArcSourceAdapter::new(source.clone())))?;
+        }
+
         // Add sensors to the solver
         for sensor in &self.sensors {
             solver.add_sensor(sensor)?;
         }
+
+        self.solver_dt = Some(self.solver_config.dt);
 
         // Enable configured features
         if self
@@ -116,7 +136,16 @@ impl<'a, M: Medium> CoreSimulation<'a, M> {
     }
 
     /// Run the simulation using the configured solver
+    ///
+    /// If the solver has not been initialized yet, it is created with `dt`
+    /// as its time step. If a solver already exists (explicit
+    /// [`CoreSimulation::initialize`]), its time step is fixed at
+    /// construction: `dt` must equal the initialized step, otherwise the
+    /// call fails rather than silently advancing by one step while
+    /// reporting times for another. Reported times are always computed from
+    /// the step the solver actually uses.
     /// # Errors
+    /// - Returns [`Err`] if `dt` differs from the initialized solver's step.
     /// - Propagates errors returned by called functions.
     ///
     pub fn run(&mut self, num_steps: usize, dt: f64) -> KwaversResult<SimulationResult> {
@@ -128,11 +157,25 @@ impl<'a, M: Medium> CoreSimulation<'a, M> {
             self.initialize()?;
         }
 
+        // The step the live solver actually advances by.
+        let effective_dt = self.solver_dt.ok_or_else(|| {
+            kwavers_core::error::KwaversError::InternalError(
+                "Solver initialized without a recorded time step".to_owned(),
+            )
+        })?;
+        if dt != effective_dt {
+            return Err(kwavers_core::error::KwaversError::InvalidInput(format!(
+                "run(dt = {dt}) does not match the initialized solver time step \
+                 {effective_dt}; the solver was already initialized with a fixed \
+                 step — re-initialize with a new solver configuration to change it"
+            )));
+        }
+
         let solver = self.solver.as_mut().ok_or_else(|| {
             kwavers_core::error::KwaversError::InternalError("Solver not initialized".to_owned())
         })?;
 
-        self.progress_reporter.on_start(num_steps, dt);
+        self.progress_reporter.on_start(num_steps, effective_dt);
         let start_time = std::time::Instant::now();
 
         // Run the solver for the requested number of steps
@@ -145,8 +188,8 @@ impl<'a, M: Medium> CoreSimulation<'a, M> {
         let progress = ProgressUpdate {
             current_step: num_steps,
             total_steps: num_steps,
-            current_time: num_steps as f64 * dt,
-            total_time: num_steps as f64 * dt,
+            current_time: num_steps as f64 * effective_dt,
+            total_time: num_steps as f64 * effective_dt,
             step_duration: elapsed / num_steps.max(1) as u32,
             estimated_remaining: std::time::Duration::ZERO,
             fields_summary: FieldsSummary::new(),
@@ -158,7 +201,7 @@ impl<'a, M: Medium> CoreSimulation<'a, M> {
         Ok(SimulationResult {
             success: true,
             final_step: stats.current_step,
-            total_time: num_steps as f64 * dt,
+            total_time: num_steps as f64 * effective_dt,
         })
     }
 
@@ -168,19 +211,34 @@ impl<'a, M: Medium> CoreSimulation<'a, M> {
     }
 
     /// Add a source to the simulation
+    ///
+    /// If the solver has already been initialized, the source is forwarded
+    /// to it immediately (via `ArcSourceAdapter`); otherwise it is
+    /// forwarded by [`CoreSimulation::initialize`]. The source is never
+    /// silently held only in the controller's list.
     /// # Errors
-    /// - Returns [`Err`] if an internal constraint is violated.
+    /// - Propagates errors returned by the live solver, if one exists.
     ///
     pub fn add_source(&mut self, source: Arc<dyn Source>) -> KwaversResult<()> {
+        if let Some(solver) = self.solver.as_mut() {
+            solver.add_source(Box::new(ArcSourceAdapter::new(source.clone())))?;
+        }
         self.sources.push(source);
         Ok(())
     }
 
     /// Add a sensor to the simulation
+    ///
+    /// If the solver has already been initialized, the sensor is forwarded
+    /// to it immediately; otherwise it is forwarded by
+    /// [`CoreSimulation::initialize`].
     /// # Errors
-    /// - Returns [`Err`] if an internal constraint is violated.
+    /// - Propagates errors returned by the live solver, if one exists.
     ///
     pub fn add_sensor(&mut self, sensor: GridSensorSet) -> KwaversResult<()> {
+        if let Some(solver) = self.solver.as_mut() {
+            solver.add_sensor(&sensor)?;
+        }
         self.sensors.push(sensor);
         Ok(())
     }

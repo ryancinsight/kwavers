@@ -79,7 +79,7 @@ pub fn minnaert_resonance_corrected_hz(
     ))
 }
 
-/// Compute the Blake cavitation threshold pressure.
+/// Compute the static Blake rarefaction amplitude for a gas nucleus.
 ///
 /// Args:
 ///     r0_m: Initial bubble radius `m`.
@@ -87,7 +87,8 @@ pub fn minnaert_resonance_corrected_hz(
 ///     sigma_n_m: Surface tension [N/m].
 ///
 /// Returns:
-///     Blake threshold negative pressure `Pa`.
+///     Nonnegative acoustic pressure amplitude `p0 - P_B` in Pa, with vapor
+///     pressure set to zero.
 #[pyfunction]
 #[pyo3(signature = (r0_m, p0_pa, sigma_n_m))]
 pub fn blake_threshold_pa(r0_m: f64, p0_pa: f64, sigma_n_m: f64) -> PyResult<f64> {

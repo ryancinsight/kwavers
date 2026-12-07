@@ -25,6 +25,7 @@
 //!   photoacoustic computed tomography."
 //!   Phys. Rev. E 71, 016706. DOI:10.1103/PhysRevE.71.016706
 
+use eunomia::F64;
 use kwavers_core::constants::numerical::TWO_PI;
 use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_grid::Grid;
@@ -125,13 +126,13 @@ pub fn time_reversal_reconstruction(
                             // Zero delay → last recorded sample (fully reversed).
                             let tr_idx = n_time - 1;
                             signals[d_idx * n_time + tr_idx]
-                        } else if fwd_pos >= (n_time - 1) as f64 {
+                        } else if fwd_pos >= F64::from_count(n_time - 1).0 {
                             // Delay beyond recording window → first recorded sample (reversed).
                             signals[d_idx * n_time]
                         } else {
                             // Linear interpolation at the time-reversed position.
                             let i0 = fwd_pos.floor() as usize;
-                            let frac = fwd_pos - i0 as f64;
+                            let frac = fwd_pos - F64::from_count(i0).0;
                             // Reversed indices: forward i0 → reversed (n_time-1-i0).
                             let tr_i0 = n_time - 1 - i0;
                             // Guard against underflow when i0 == n_time-1.
@@ -167,18 +168,18 @@ pub fn interpolate_detector_signal(
     z_det: f64,
 ) -> f64 {
     let [nx, ny, nz] = field.shape();
-    let x_clamp = x_det.clamp(0.0, (nx - 1) as f64);
-    let y_clamp = y_det.clamp(0.0, (ny - 1) as f64);
-    let z_clamp = z_det.clamp(0.0, (nz - 1) as f64);
+    let x_clamp = x_det.clamp(0.0, F64::from_count(nx - 1).0);
+    let y_clamp = y_det.clamp(0.0, F64::from_count(ny - 1).0);
+    let z_clamp = z_det.clamp(0.0, F64::from_count(nz - 1).0);
     let x_floor = x_clamp.floor() as usize;
     let y_floor = y_clamp.floor() as usize;
     let z_floor = z_clamp.floor() as usize;
     let x_ceil = (x_floor + 1).min(nx - 1);
     let y_ceil = (y_floor + 1).min(ny - 1);
     let z_ceil = (z_floor + 1).min(nz - 1);
-    let x_weight = x_clamp - x_floor as f64;
-    let y_weight = y_clamp - y_floor as f64;
-    let z_weight = z_clamp - z_floor as f64;
+    let x_weight = x_clamp - F64::from_count(x_floor).0;
+    let y_weight = y_clamp - F64::from_count(y_floor).0;
+    let z_weight = z_clamp - F64::from_count(z_floor).0;
     let c000 = field[[x_floor, y_floor, z_floor]];
     let c001 = field[[x_floor, y_floor, z_ceil]];
     let c010 = field[[x_floor, y_ceil, z_floor]];
@@ -213,13 +214,13 @@ pub fn interpolate_detector_signal(
 
 pub fn compute_detector_positions(grid: &Grid, n_detectors: usize) -> Vec<(f64, f64, f64)> {
     let (nx, ny, nz) = grid.dimensions();
-    let center_x = nx as f64 / 2.0;
-    let center_y = ny as f64 / 2.0;
-    let center_z = nz as f64 / 2.0;
-    let radius = ((nx.min(ny)) as f64 / 2.0) * 0.4;
+    let center_x = F64::from_count(nx).0 / 2.0;
+    let center_y = F64::from_count(ny).0 / 2.0;
+    let center_z = F64::from_count(nz).0 / 2.0;
+    let radius = (F64::from_count(nx.min(ny)).0 / 2.0) * 0.4;
     let mut positions = Vec::with_capacity(n_detectors);
     for i in 0..n_detectors {
-        let angle = TWO_PI * i as f64 / n_detectors as f64;
+        let angle = TWO_PI * F64::from_count(i).0 / F64::from_count(n_detectors).0;
         let x = center_x + radius * angle.cos();
         let y = center_y + radius * angle.sin();
         positions.push((x, y, center_z));
