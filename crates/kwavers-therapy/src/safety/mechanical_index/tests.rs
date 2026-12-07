@@ -1,6 +1,6 @@
 use super::calculator::MechanicalIndexCalculator;
-use aequitas::systems::si::quantities::Length;
 use super::types::{MechanicalIndexResult, MechanicalIndexSafetyStatus, MechanicalIndexTissueType};
+use aequitas::systems::si::quantities::Length;
 use kwavers_core::constants::numerical::MPA_TO_PA;
 use leto::Array3;
 
