@@ -332,6 +332,7 @@ impl std::fmt::Debug for PSTDSolver {
             .field("source_handler", &self.source_handler)
             .field("dynamic_sources", &self.dynamic_sources.len())
             .field("source_injection_modes", &self.source_injection_modes)
+            .field("temporal_sources", &self.temporal_sources.len())
             .field("time_step_index", &self.time_step_index)
             .field("fft", &"<fft-plan>")
             .field("kappa", &self.kappa.shape())

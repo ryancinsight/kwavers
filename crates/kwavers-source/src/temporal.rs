@@ -42,7 +42,11 @@ impl PreparedChannels {
     /// Prepare and validate against the original logical mask.
     /// # Errors
     /// Invalid timing, weights, indices or mask disagreement.
-    pub fn new(channels: Vec<TemporalChannel>, mask: &Array3<f64>, hard: bool) -> KwaversResult<Self> {
+    pub fn new(
+        channels: Vec<TemporalChannel>,
+        mask: &Array3<f64>,
+        hard: bool,
+    ) -> KwaversResult<Self> {
         let mut delays = Vec::new();
         let mut map = BTreeMap::<[usize; 3], Vec<(usize, f64)>>::new();
         let shape = mask.shape();
@@ -54,7 +58,9 @@ impl PreparedChannels {
                 continue;
             }
             if hard && channel.weight < 0.0 {
-                return Err(invalid("signed weights on delayed hard boundaries are unsupported"));
+                return Err(invalid(
+                    "signed weights on delayed hard boundaries are unsupported",
+                ));
             }
             let index = delays.len();
             delays.push(channel.delay);
@@ -74,15 +80,29 @@ impl PreparedChannels {
             }
             let start = terms.len();
             terms.extend(entries);
-            rows.push(Row { cell, mask: combined, start, end: terms.len(), value: 0.0, active: false });
+            rows.push(Row {
+                cell,
+                mask: combined,
+                start,
+                end: terms.len(),
+                value: 0.0,
+                active: false,
+            });
         }
         for (cell, &weight) in mask.indexed_iter() {
-            if !weight.is_finite() || (weight != 0.0 && rows.binary_search_by_key(&cell, |r| r.cell).is_err()) {
+            if !weight.is_finite()
+                || (weight != 0.0 && rows.binary_search_by_key(&cell, |r| r.cell).is_err())
+            {
                 return Err(invalid("missing or invalid temporal channel"));
             }
         }
         let samples = vec![0.0; delays.len()];
-        Ok(Self { delays, samples, rows, terms })
+        Ok(Self {
+            delays,
+            samples,
+            rows,
+            terms,
+        })
     }
 
     /// Evaluate once per live channel; negative time is owned by the Signal.
@@ -99,7 +119,11 @@ impl PreparedChannels {
             if !amplitude.is_finite() {
                 return Err(invalid("non-finite temporal amplitude"));
             }
-            *slot = if amplitude.abs() < EPS { 0.0 } else { amplitude };
+            *slot = if amplitude.abs() < EPS {
+                0.0
+            } else {
+                amplitude
+            };
             any |= *slot != 0.0;
         }
         for row in &mut self.rows {
@@ -156,7 +180,11 @@ mod tests {
 
         fn amplitude(&self, time: f64) -> f64 {
             self.calls.fetch_add(1, Ordering::Relaxed);
-            if (1.0..4.0).contains(&time) { 1.0 } else { 0.0 }
+            if (1.0..4.0).contains(&time) {
+                1.0
+            } else {
+                0.0
+            }
         }
 
         fn positions(&self) -> Vec<(f64, f64, f64)> {
@@ -193,17 +221,27 @@ mod tests {
 
     #[test]
     fn overlap_preserves_additive_and_hard_boundary_contracts() {
-        let pulse = Pulse { calls: AtomicUsize::new(0), signal: NullSignal::new() };
+        let pulse = Pulse {
+            calls: AtomicUsize::new(0),
+            signal: NullSignal::new(),
+        };
         let mut plan = PreparedChannels::new(channels(), &mask(), true).unwrap();
-        for (step, expected) in [0.0, 1.0, 1.0, 3.0, 2.0, 2.0, 0.0, 0.0].into_iter().enumerate() {
-            plan.sample(&pulse, Time::from_unit::<Second>(step as f64)).unwrap();
+        for (step, expected) in [0.0, 1.0, 1.0, 3.0, 2.0, 2.0, 0.0, 0.0]
+            .into_iter()
+            .enumerate()
+        {
+            plan.sample(&pulse, Time::from_unit::<Second>(step as f64))
+                .unwrap();
             let mut additive = Array3::from_elem([5, 4, 4], 5.0);
             let mut hard = additive.clone();
             plan.add_into(&mut additive, 1.0);
             plan.assign_boundary(&mut hard);
             plan.assign_boundary(&mut hard);
             assert_eq!(additive[[2, 0, 1]], 5.0 + expected);
-            assert_eq!(hard[[2, 0, 1]], if expected == 0.0 { 5.0 } else { expected / 3.0 });
+            assert_eq!(
+                hard[[2, 0, 1]],
+                if expected == 0.0 { 5.0 } else { expected / 3.0 }
+            );
             assert_eq!(hard[[0, 0, 0]], 5.0);
             assert_eq!(pulse.calls.load(Ordering::Relaxed), (step + 1) * 2);
         }
@@ -221,7 +259,10 @@ mod tests {
 
     #[test]
     fn silent_channels_do_not_change_unexcited_boundary_cells() {
-        let pulse = Pulse { calls: AtomicUsize::new(0), signal: NullSignal::new() };
+        let pulse = Pulse {
+            calls: AtomicUsize::new(0),
+            signal: NullSignal::new(),
+        };
         // The delayed channel samples before pulse start; denominator stays static.
         let mut plan = PreparedChannels::new(channels(), &mask(), true).unwrap();
         plan.sample(&pulse, Time::from_unit::<Second>(1.0)).unwrap();
@@ -237,16 +278,26 @@ mod tests {
         use std::{hint::black_box, time::Instant};
         let shape = [128, 128, 128];
         let mut mask = Array3::zeros(shape);
-        let cells: Vec<_> = (0..96).flat_map(|x| (0..96).map(move |z| [x, 64, z])).collect();
+        let cells: Vec<_> = (0..96)
+            .flat_map(|x| (0..96).map(move |z| [x, 64, z]))
+            .collect();
         for &cell in &cells {
             mask[cell] = 1.0;
         }
-        let mut plan = PreparedChannels::new(vec![TemporalChannel {
-            delay: Time::from_unit::<Second>(0.25),
-            weight: 1.0,
-            cells,
-        }], &mask, false).unwrap();
-        let pulse = Pulse { calls: AtomicUsize::new(0), signal: NullSignal::new() };
+        let mut plan = PreparedChannels::new(
+            vec![TemporalChannel {
+                delay: Time::from_unit::<Second>(0.25),
+                weight: 1.0,
+                cells,
+            }],
+            &mask,
+            false,
+        )
+        .unwrap();
+        let pulse = Pulse {
+            calls: AtomicUsize::new(0),
+            signal: NullSignal::new(),
+        };
         let mut sparse = Array3::zeros(shape);
         let mut dense = sparse.clone();
         let start = Instant::now();
