@@ -65,7 +65,9 @@ impl SensitivityAnalyzer {
                 )));
             }
             screening.update(&parameters, response).map_err(|error| {
-                KwaversError::InvalidInput(format!("Tyche screening update at sample {sample}: {error}"))
+                KwaversError::InvalidInput(format!(
+                    "Tyche screening update at sample {sample}: {error}"
+                ))
             })?;
         }
 

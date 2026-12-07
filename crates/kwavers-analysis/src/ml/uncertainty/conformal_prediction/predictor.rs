@@ -285,7 +285,9 @@ impl MlConformalPredictor {
         for &score in &self.calibration_scores {
             // A calibrated score is finite, nonnegative and widened from f32;
             // all translated differences fit in f64.
-            moments.update(score).expect("invariant: calibrated finite f32 score");
+            moments
+                .update(score)
+                .expect("invariant: calibrated finite f32 score");
         }
         let mean_score = moments
             .mean()
