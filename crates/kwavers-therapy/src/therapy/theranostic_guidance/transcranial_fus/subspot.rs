@@ -74,8 +74,7 @@ pub fn gbm_subspot_raster(
     let mut candidates: Vec<[usize; 3]> = Vec::new();
     // Clamp strides to the bounding-box extent. Huge finite pitch-to-spacing
     // ratios cannot overflow an index increment.
-    let stride =
-        std::array::from_fn::<_, 3, _>(|axis| stride[axis].min(hi[axis] - lo[axis] + 1));
+    let stride = std::array::from_fn::<_, 3, _>(|axis| stride[axis].min(hi[axis] - lo[axis] + 1));
     for ix in (lo[0]..=hi[0]).step_by(stride[0]) {
         for iy in (lo[1]..=hi[1]).step_by(stride[1]) {
             for iz in (lo[2]..=hi[2]).step_by(stride[2]) {
