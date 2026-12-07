@@ -1390,9 +1390,11 @@ dependencies = [
 
 [[package]]
 name = "gaia-cartesian"
-version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4d725e0a051eae7c07cc3e2afed510464bc0944eeb5b2b3533173e1350cb69a4"
+version = "0.1.1"
+source = "git+https://github.com/ryancinsight/gaia?rev=e716120e39ee08e56dd865361c2ef5cd8f8b8aff#e716120e39ee08e56dd865361c2ef5cd8f8b8aff"
+dependencies = [
+ "eunomia",
+]
 
 [[package]]
 name = "gaia-mesh"
@@ -2552,6 +2554,7 @@ version = "5.1.0"
 dependencies = [
  "criterion",
  "eunomia",
+ "gaia-cartesian",
  "kwavers-core",
  "kwavers-math",
  "leto",

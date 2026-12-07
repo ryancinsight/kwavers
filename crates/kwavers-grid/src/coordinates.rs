@@ -3,6 +3,8 @@
 //! This module handles physical coordinate generation and position-to-index conversions.
 
 use crate::structure::{Grid, GridDimension};
+use eunomia::FloatElement;
+use gaia_cartesian::sample_coordinate;
 use leto::{Array1, Array3};
 
 /// Coordinate system operations
@@ -13,29 +15,27 @@ impl CoordinateSystem {
     /// Generate coordinate vector for a given dimension
     #[must_use]
     pub fn generate_coordinate_vector(grid: &Grid, dim: GridDimension) -> Array1<f64> {
-        match dim {
-            GridDimension::X => Self::generate_x_vector(grid),
-            GridDimension::Y => Self::generate_y_vector(grid),
-            GridDimension::Z => Self::generate_z_vector(grid),
-        }
+        let coordinates: Vec<_> = grid.coordinates(dim).collect();
+        Array1::from_vec([coordinates.len()], coordinates)
+            .expect("coordinate vector matches its length")
     }
 
     /// Generate x-coordinate vector
     #[must_use]
     pub fn generate_x_vector(grid: &Grid) -> Array1<f64> {
-        Array1::from_shape_fn([grid.nx], |[i]| (i as f64).mul_add(grid.dx, grid.origin[0]))
+        Self::generate_coordinate_vector(grid, GridDimension::X)
     }
 
     /// Generate y-coordinate vector
     #[must_use]
     pub fn generate_y_vector(grid: &Grid) -> Array1<f64> {
-        Array1::from_shape_fn([grid.ny], |[j]| (j as f64).mul_add(grid.dy, grid.origin[1]))
+        Self::generate_coordinate_vector(grid, GridDimension::Y)
     }
 
     /// Generate z-coordinate vector
     #[must_use]
     pub fn generate_z_vector(grid: &Grid) -> Array1<f64> {
-        Array1::from_shape_fn([grid.nz], |[k]| (k as f64).mul_add(grid.dz, grid.origin[2]))
+        Self::generate_coordinate_vector(grid, GridDimension::Z)
     }
 
     /// Generate 3D coordinate arrays
@@ -45,31 +45,55 @@ impl CoordinateSystem {
         let mut y_coords = grid.array_zeros();
         let mut z_coords = grid.array_zeros();
 
-        // Pre-compute 1-D coordinate vectors to avoid recomputing per-cell.
-        let xs: Vec<f64> = (0..grid.nx)
-            .map(|i| (i as f64).mul_add(grid.dx, grid.origin[0]))
-            .collect();
-        let ys: Vec<f64> = (0..grid.ny)
-            .map(|j| (j as f64).mul_add(grid.dy, grid.origin[1]))
-            .collect();
-        let zs: Vec<f64> = (0..grid.nz)
-            .map(|k| (k as f64).mul_add(grid.dz, grid.origin[2]))
-            .collect();
+        if grid.nx == 0 || grid.ny == 0 || grid.nz == 0 {
+            return (x_coords, y_coords, z_coords);
+        }
 
-        for i in 0..grid.nx {
-            for j in 0..grid.ny {
-                for k in 0..grid.nz {
-                    x_coords[[i, j, k]] = xs[i];
-                    y_coords[[i, j, k]] = ys[j];
-                    z_coords[[i, j, k]] = zs[k];
-                }
-            }
+        let plane_len = grid.ny * grid.nz;
+        let xs = x_coords
+            .as_slice_mut()
+            .expect("new grid has contiguous storage");
+        for (plane, x) in xs
+            .chunks_exact_mut(plane_len)
+            .zip(grid.coordinates(GridDimension::X))
+        {
+            plane.fill(x);
+        }
+
+        // Use the first plane and row as templates inside the output buffers.
+        let ys = y_coords
+            .as_slice_mut()
+            .expect("new grid has contiguous storage");
+        let (first_plane, other_planes) = ys.split_at_mut(plane_len);
+        for (row, y) in first_plane
+            .chunks_exact_mut(grid.nz)
+            .zip(grid.coordinates(GridDimension::Y))
+        {
+            row.fill(y);
+        }
+        for plane in other_planes.chunks_exact_mut(plane_len) {
+            plane.copy_from_slice(first_plane);
+        }
+
+        let zs = z_coords
+            .as_slice_mut()
+            .expect("new grid has contiguous storage");
+        let (first_row, other_rows) = zs.split_at_mut(grid.nz);
+        for (output, z) in first_row.iter_mut().zip(grid.coordinates(GridDimension::Z)) {
+            *output = z;
+        }
+        for row in other_rows.chunks_exact_mut(grid.nz) {
+            row.copy_from_slice(first_row);
         }
 
         (x_coords, y_coords, z_coords)
     }
 
-    /// Convert physical position to grid indices
+    /// Locate the cell containing a physical position on a half-open grid.
+    ///
+    /// Each lower face belongs to the grid and each upper face is excluded.
+    /// A nonfinite position or a grid with an unrepresentable axis has no cell.
+    /// The exact rounded interior face belongs to the higher-index cell.
     #[must_use]
     pub fn position_to_indices(
         grid: &Grid,
@@ -77,20 +101,7 @@ impl CoordinateSystem {
         y: f64,
         z: f64,
     ) -> Option<(usize, usize, usize)> {
-        // Check bounds
-        if x < grid.origin[0] || y < grid.origin[1] || z < grid.origin[2] {
-            return None;
-        }
-
-        let i = ((x - grid.origin[0]) / grid.dx).floor() as usize;
-        let j = ((y - grid.origin[1]) / grid.dy).floor() as usize;
-        let k = ((z - grid.origin[2]) / grid.dz).floor() as usize;
-
-        if i >= grid.nx || j >= grid.ny || k >= grid.nz {
-            None
-        } else {
-            Some((i, j, k))
-        }
+        grid.locate_cell::<false>([x, y, z])
     }
 
     /// Convert physical position to nearest grid indices
@@ -128,22 +139,17 @@ impl CoordinateSystem {
             None
         } else {
             Some((
-                (i as f64 + 0.5).mul_add(grid.dx, grid.origin[0]),
-                (j as f64 + 0.5).mul_add(grid.dy, grid.origin[1]),
-                (k as f64 + 0.5).mul_add(grid.dz, grid.origin[2]),
+                sample_coordinate(f64::from_count(i) + 0.5, grid.dx, grid.origin[0]),
+                sample_coordinate(f64::from_count(j) + 0.5, grid.dy, grid.origin[1]),
+                sample_coordinate(f64::from_count(k) + 0.5, grid.dz, grid.origin[2]),
             ))
         }
     }
 
-    /// Check if position is within grid bounds
+    /// Check whether the position lies inside the half-open grid.
     #[must_use]
     pub fn is_position_in_bounds(grid: &Grid, x: f64, y: f64, z: f64) -> bool {
-        x >= grid.origin[0]
-            && y >= grid.origin[1]
-            && z >= grid.origin[2]
-            && x < (grid.nx as f64).mul_add(grid.dx, grid.origin[0])
-            && y < (grid.ny as f64).mul_add(grid.dy, grid.origin[1])
-            && z < (grid.nz as f64).mul_add(grid.dz, grid.origin[2])
+        grid.contains_position([x, y, z])
     }
 
     /// Generate centered coordinate vector for a given dimension
@@ -195,5 +201,90 @@ impl CoordinateSystem {
         }
 
         (x_coords, y_coords, z_coords)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lookup_preserves_both_upper_face_policies() {
+        let mut grid = Grid::new(3, 2, 1, 0.25, 0.5, 2.0).unwrap();
+        grid.origin = [-1.0, 2.0, 3.0];
+
+        for (point, expected) in [
+            ([-1.0, 2.0, 3.0], Some((0, 0, 0))),
+            ([-0.75, 2.5, 4.0], Some((1, 1, 0))),
+            ([(-0.25_f64).next_down(), 2.5, 4.0], Some((2, 1, 0))),
+            ([(-0.25_f64).next_up(), 2.5, 4.0], None),
+            ([f64::NAN, 2.5, 4.0], None),
+            ([-0.75, f64::INFINITY, 4.0], None),
+        ] {
+            let [x, y, z] = point;
+            assert_eq!(grid.position_to_indices(x, y, z), expected, "{point:?}");
+            assert_eq!(
+                CoordinateSystem::position_to_indices(&grid, x, y, z),
+                expected,
+                "{point:?}"
+            );
+            assert_eq!(
+                CoordinateSystem::is_position_in_bounds(&grid, x, y, z),
+                expected.is_some(),
+                "{point:?}"
+            );
+        }
+
+        for [x, y, z] in [[-0.25, 2.5, 4.0], [-0.5, 3.0, 4.0], [-0.5, 2.5, 5.0]] {
+            assert_eq!(grid.position_to_indices(x, y, z), Some((2, 1, 0)));
+            assert_eq!(CoordinateSystem::position_to_indices(&grid, x, y, z), None);
+            assert!(!CoordinateSystem::is_position_in_bounds(&grid, x, y, z));
+        }
+    }
+
+    #[test]
+    fn gaia_lookup_matches_rounded_faces_after_origin_changes() {
+        let mut grid = Grid::new(44, 2, 1, 0.1, 0.5, 1.0).unwrap();
+        for origin in [-0.3, 10.25] {
+            grid.origin[0] = origin;
+            let (face, _, _) = grid.indices_to_coordinates(43, 0, 0);
+            assert_eq!(
+                grid.position_to_indices(face.next_down(), 0.0, 0.0),
+                Some((42, 0, 0))
+            );
+            assert_eq!(grid.position_to_indices(face, 0.0, 0.0), Some((43, 0, 0)));
+            assert_eq!(
+                CoordinateSystem::position_to_indices(&grid, face, 0.0, 0.0),
+                Some((43, 0, 0))
+            );
+        }
+        grid.origin[0] = f64::MAX;
+        assert_eq!(grid.position_to_indices(f64::MAX, 0.0, 0.0), None);
+        assert!(!CoordinateSystem::is_position_in_bounds(
+            &grid,
+            f64::MAX,
+            0.0,
+            0.0
+        ));
+    }
+
+    #[test]
+    fn generated_coordinates_use_the_grid_axis_iterator() {
+        let mut grid = Grid::new(3, 2, 1, 0.2, 0.3, 0.4).unwrap();
+        grid.origin = [0.15, -0.3, 1.25];
+
+        let xs = CoordinateSystem::generate_x_vector(&grid);
+        let ys = CoordinateSystem::generate_y_vector(&grid);
+        let zs = CoordinateSystem::generate_z_vector(&grid);
+        let (x, y, z) = CoordinateSystem::generate_coordinate_arrays(&grid);
+        for i in 0..grid.nx {
+            for j in 0..grid.ny {
+                for k in 0..grid.nz {
+                    let (px, py, pz) = grid.indices_to_coordinates(i, j, k);
+                    assert_eq!([x[[i, j, k]], y[[i, j, k]], z[[i, j, k]]], [px, py, pz]);
+                    assert_eq!([xs[[i]], ys[[j]], zs[[k]]], [px, py, pz]);
+                }
+            }
+        }
     }
 }
