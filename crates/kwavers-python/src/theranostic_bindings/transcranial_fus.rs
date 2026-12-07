@@ -29,13 +29,15 @@ use super::py_convert::kwavers_to_py;
 use crate::array_utils::{
     leto1_to_pyarray1, leto2_to_pyarray2, leto3_to_pyarray3, pyarray2_to_leto2, pyarray3_to_leto3,
 };
-use crate::ritk_image::load_ritk_nifti;
+use crate::ritk_image::{load_canonical_nifti, require_same_grid};
 
 // ── NIfTI-file entry point ────────────────────────────────────────────────────
 
 /// Run the complete transcranial FUS therapy planning pipeline from a CT NIfTI file.
 ///
-/// Returns a dict with all planning fields as numpy arrays.
+/// Inputs are losslessly reoriented to RPI; oblique acquisitions require
+/// explicit resampling, and segmentation geometry must match CT.
+/// Returns planning arrays and their voxel-to-LPS affine in millimetres.
 #[pyfunction]
 #[pyo3(signature = (
     ct_nifti_path,
@@ -78,7 +80,18 @@ pub fn run_transcranial_fus_planning_from_ritk_ct<'py>(
     duty_cycle: f64,
 ) -> PyResult<Bound<'py, PyDict>> {
     // Load CT volume.
-    let (mut ct, spacing_mm) = load_ritk_nifti(Path::new(ct_nifti_path))?;
+    let ct_volume = load_canonical_nifti(Path::new(ct_nifti_path))?;
+    let tumor_mask = if let Some(seg_path) = segmentation_nifti_path {
+        let seg = load_canonical_nifti(Path::new(seg_path))?;
+        require_same_grid(&ct_volume, &seg)?;
+        seg.voxels.mapv(|v| v > 0.5)
+    } else {
+        leto::Array3::from_elem(ct_volume.voxels.shape(), false)
+    };
+    let affine = ct_volume.affine;
+    let (dx, dy, dz) = ct_volume.voxel_spacing_mm;
+    let spacing_mm = [dx, dy, dz];
+    let mut ct = ct_volume.voxels;
     for hu in ct.iter_mut() {
         *hu = hu.clamp(-1024.0, 3071.0);
     }
@@ -92,14 +105,6 @@ pub fn run_transcranial_fus_planning_from_ritk_ct<'py>(
     // Derive tissue masks.
     let skull_mask = ct.mapv(|hu| hu >= skull_hu_threshold);
     let brain_mask = ct.mapv(|hu| hu >= body_hu_threshold && hu < skull_hu_threshold);
-
-    // Load segmentation (tumour mask) if provided.
-    let tumor_mask = if let Some(seg_path) = segmentation_nifti_path {
-        let (seg, _) = load_ritk_nifti(Path::new(seg_path))?;
-        seg.mapv(|v| v > 0.5)
-    } else {
-        leto::Array3::from_elem(ct.shape(), false)
-    };
 
     // Derive target index from brain centroid.
     let target_index = if let Some((x, y, z)) = target_fraction_xyz {
@@ -139,7 +144,10 @@ pub fn run_transcranial_fus_planning_from_ritk_ct<'py>(
         })
         .map_err(kwavers_to_py)?;
 
-    plan_to_pydict(py, plan, target_fraction_xyz)
+    let out = plan_to_pydict(py, plan, target_fraction_xyz)?;
+    out.set_item("voxel_to_lps_mm", affine)?;
+    out.set_item("voxel_orientation", "RPI")?;
+    Ok(out)
 }
 
 // ── Array entry point ─────────────────────────────────────────────────────────
