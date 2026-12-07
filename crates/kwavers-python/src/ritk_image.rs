@@ -53,8 +53,8 @@ pub(super) fn load_canonical_nifti(path: &Path) -> PyResult<RitkVolume> {
             path.display()
         ))
     })?;
-    let volume = native_image_to_volume(&image)
-        .map_err(|err| PyRuntimeError::new_err(err.to_string()))?;
+    let volume =
+        native_image_to_volume(&image).map_err(|err| PyRuntimeError::new_err(err.to_string()))?;
     canonical_rpi(volume)
 }
 
@@ -63,9 +63,11 @@ fn canonical_rpi(mut volume: RitkVolume) -> PyResult<RitkVolume> {
     let (dx, dy, dz) = volume.voxel_spacing_mm;
     let old_spacing = [dx, dy, dz];
     let old_affine = volume.affine;
-    let invalid = || PyValueError::new_err(
+    let invalid = || {
+        PyValueError::new_err(
         "NIfTI geometry must be finite, nonempty and axis-aligned; resample oblique/sheared images before simulation",
-    );
+    )
+    };
     if old_shape.contains(&0)
         || old_spacing.iter().any(|h| !h.is_finite() || *h <= 0.0)
         || old_affine.iter().flatten().any(|value| !value.is_finite())
@@ -81,14 +83,12 @@ fn canonical_rpi(mut volume: RitkVolume) -> PyResult<RitkVolume> {
     for (world, &sign) in signs.iter().enumerate() {
         let axis = (0..3)
             .find(|&axis| {
-                (old_affine[world][axis].abs() / old_spacing[axis] - 1.0).abs()
-                    <= AXIS_TOLERANCE
+                (old_affine[world][axis].abs() / old_spacing[axis] - 1.0).abs() <= AXIS_TOLERANCE
             })
             .ok_or_else(&invalid)?;
         if used[axis]
             || (0..3).any(|row| {
-                row != world
-                    && old_affine[row][axis].abs() / old_spacing[axis] > AXIS_TOLERANCE
+                row != world && old_affine[row][axis].abs() / old_spacing[axis] > AXIS_TOLERANCE
             })
         {
             return Err(invalid());

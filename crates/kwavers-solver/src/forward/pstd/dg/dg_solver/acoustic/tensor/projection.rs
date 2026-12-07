@@ -1,4 +1,4 @@
-//! Projection of tensor DG state onto the uniform solver grid.
+//! Projection between the tensor DG state and the uniform solver grid.
 //!
 //! A uniform grid index lands on element `index / n_nodes` at local position
 //! `index % n_nodes`, so the GLL basis at that index depends on the local
@@ -11,6 +11,13 @@
 //! computation serves every variable projected there. Computing them per
 //! variable repeated the same `nodes_per_element` products once per output
 //! field.
+//!
+//! The reverse direction uses the mirrored basis: the Lagrange basis of the
+//! element's uniform samples evaluated at each GLL node. Both directions are
+//! therefore polynomial interpolation of degree `p` between the same two
+//! point sets, and each converges at order `p + 1`; copying the sample at the
+//! same ordinal position instead would evaluate the field at the wrong
+//! physical point, an `O(h)` error at every order.
 
 use super::{validate_tensor_state, ACOUSTIC_PRESSURE_VAR};
 use crate::forward::pstd::dg::dg_solver::core::DGSolver;
@@ -43,6 +50,42 @@ impl AxisBasis {
     #[inline]
     pub(super) fn at(&self, index: usize, axis_node: usize) -> f64 {
         self.values[(index % self.n_nodes) * self.n_nodes + axis_node]
+    }
+}
+
+/// The local uniform-sample basis evaluated at every GLL node.
+///
+/// `values[node * n_nodes + local]` is the Lagrange basis value of uniform
+/// sample `local` at GLL node `node`. One buffer serves all three axes and
+/// every element, mirroring [`AxisBasis`].
+pub(super) struct UniformAxisBasis {
+    values: Vec<f64>,
+    n_nodes: usize,
+}
+
+impl UniformAxisBasis {
+    /// Evaluate the uniform-sample basis at each GLL node.
+    pub(super) fn new(solver: &DGSolver) -> Self {
+        let n_nodes = solver.n_nodes;
+        let uniform_nodes: Vec<f64> = (0..n_nodes)
+            .map(|local| local_coordinate(n_nodes, local))
+            .collect();
+        let mut values = vec![0.0; n_nodes * n_nodes];
+        for (node, row) in values.chunks_exact_mut(n_nodes).enumerate() {
+            lagrange_basis_values(
+                n_nodes,
+                |local| uniform_nodes[local],
+                solver.xi_nodes[node],
+                row,
+            );
+        }
+        Self { values, n_nodes }
+    }
+
+    /// The basis value of uniform sample `local` at GLL node `node`.
+    #[inline]
+    pub(super) fn at(&self, node: usize, local: usize) -> f64 {
+        self.values[node * self.n_nodes + local]
     }
 }
 
@@ -113,6 +156,47 @@ impl DGSolver {
         }
         Ok(())
     }
+
+    /// Assign grid pressure samples to the tensor acoustic pressure component
+    /// by evaluating each element's uniform-sample interpolant at its GLL
+    /// nodes.
+    ///
+    /// Velocity components are preserved so repeated `run` calls on the
+    /// simulation adapter continue the acoustic state instead of resetting it.
+    ///
+    /// # Errors
+    /// Returns an error for state or pressure shape mismatches.
+    pub fn assign_acoustic_tensor_pressure_from_grid(
+        &self,
+        pressure: &Array3<f64>,
+        state: &mut Array3<f64>,
+    ) -> KwaversResult<()> {
+        let topology = validate_tensor_state(self, state, 1.0)?;
+        validate_grid_shape(self, "pressure", pressure.shape())?;
+        let basis = UniformAxisBasis::new(self);
+        for elem in 0..topology.n_elements {
+            let elem_coords = topology.element_coords(elem);
+            for node in 0..topology.nodes_per_element {
+                let node_coords = topology.node_coords(node);
+                let mut value = 0.0;
+                for sample in 0..topology.nodes_per_element {
+                    let sample_coords = topology.node_coords(sample);
+                    let mut weight = 1.0;
+                    let mut index = [0_usize; 3];
+                    for axis in 0..3 {
+                        if topology.active_axes[axis] {
+                            weight *= basis.at(node_coords[axis], sample_coords[axis]);
+                            index[axis] =
+                                elem_coords[axis] * topology.n_nodes + sample_coords[axis];
+                        }
+                    }
+                    value += weight * pressure[[index[0], index[1], index[2]]];
+                }
+                state[[elem, node, ACOUSTIC_PRESSURE_VAR]] = value;
+            }
+        }
+        Ok(())
+    }
 }
 
 /// The element a uniform grid point lands in.
@@ -165,12 +249,18 @@ fn local_coordinate(n_nodes: usize, local: usize) -> f64 {
 
 /// Evaluate the Lagrange basis at `xi` into `out`.
 fn lagrange_values_into(solver: &DGSolver, xi: f64, out: &mut [f64]) {
+    lagrange_basis_values(out.len(), |node| solver.xi_nodes[node], xi, out);
+}
+
+/// Evaluate the Lagrange basis of a point set at `x` into `out`, where
+/// `node_at` returns the coordinate of point `node`.
+fn lagrange_basis_values(n_points: usize, node_at: impl Fn(usize) -> f64, x: f64, out: &mut [f64]) {
     for (node, slot) in out.iter_mut().enumerate() {
-        let xi_node = solver.xi_nodes[node];
+        let x_node = node_at(node);
         let mut basis = 1.0;
-        for (other, xi_other) in solver.xi_nodes.iter().enumerate() {
+        for other in 0..n_points {
             if other != node {
-                basis *= (xi - xi_other) / (xi_node - xi_other);
+                basis *= (x - node_at(other)) / (x_node - node_at(other));
             }
         }
         *slot = basis;

@@ -194,7 +194,8 @@ impl DGSolver {
         Ok(())
     }
 
-    /// Project acoustic pressure from tensor DG state to a grid array.
+    /// Project acoustic pressure from tensor DG state to a grid array by
+    /// evaluating the local GLL polynomial at the grid coordinates.
     ///
     /// # Errors
     /// Returns an error for shape mismatches.
@@ -203,26 +204,11 @@ impl DGSolver {
         state: &Array3<f64>,
         pressure: &mut Array3<f64>,
     ) -> KwaversResult<()> {
-        let topology = validate_tensor_state(self, state, 1.0)?;
-        if pressure.shape() != [self.grid.nx, self.grid.ny, self.grid.nz] {
-            return Err(KwaversError::InvalidInput(format!(
-                "DG acoustic pressure grid shape {:?} does not match ({}, {}, {})",
-                pressure.shape(),
-                self.grid.nx,
-                self.grid.ny,
-                self.grid.nz
-            )));
-        }
-        for elem in 0..topology.n_elements {
-            for node in 0..topology.nodes_per_element {
-                let [i, j, k] = topology.grid_index(elem, node);
-                pressure[[i, j, k]] = state[[elem, node, ACOUSTIC_PRESSURE_VAR]];
-            }
-        }
-        Ok(())
+        self.project_acoustic_tensor_pressure_to_uniform_grid(state, pressure)
     }
 
-    /// Project pressure and particle velocity components to grid arrays.
+    /// Project pressure and particle velocity components to grid arrays by
+    /// evaluating the local GLL polynomials at the grid coordinates.
     ///
     /// # Errors
     /// Returns an error for state or output shape mismatches.
@@ -234,60 +220,7 @@ impl DGSolver {
         uy: &mut Array3<f64>,
         uz: &mut Array3<f64>,
     ) -> KwaversResult<()> {
-        let topology = validate_tensor_state(self, state, 1.0)?;
-        let expected = [self.grid.nx, self.grid.ny, self.grid.nz];
-        for (name, dim) in [
-            ("pressure", pressure.shape()),
-            ("ux", ux.shape()),
-            ("uy", uy.shape()),
-            ("uz", uz.shape()),
-        ] {
-            if dim != expected {
-                return Err(KwaversError::InvalidInput(format!(
-                    "DG acoustic {name} grid shape {dim:?} does not match {expected:?}"
-                )));
-            }
-        }
-        for elem in 0..topology.n_elements {
-            for node in 0..topology.nodes_per_element {
-                let index = topology.grid_index(elem, node);
-                let [i, j, k] = index;
-                pressure[[i, j, k]] = state[[elem, node, ACOUSTIC_PRESSURE_VAR]];
-                ux[[i, j, k]] = state[[elem, node, ACOUSTIC_VELOCITY_X_VAR]];
-                uy[[i, j, k]] = state[[elem, node, ACOUSTIC_VELOCITY_Y_VAR]];
-                uz[[i, j, k]] = state[[elem, node, ACOUSTIC_VELOCITY_Z_VAR]];
-            }
-        }
-        Ok(())
-    }
-
-    /// Copy grid pressure samples into the tensor acoustic pressure component.
-    ///
-    /// Velocity components are preserved so repeated `run` calls on the
-    /// simulation adapter continue the acoustic state instead of resetting it.
-    ///
-    /// # Errors
-    /// Returns an error for state or pressure shape mismatches.
-    pub fn assign_acoustic_tensor_pressure_from_grid(
-        &self,
-        pressure: &Array3<f64>,
-        state: &mut Array3<f64>,
-    ) -> KwaversResult<()> {
-        let topology = validate_tensor_state(self, state, 1.0)?;
-        let expected = [self.grid.nx, self.grid.ny, self.grid.nz];
-        if pressure.shape() != expected {
-            return Err(KwaversError::InvalidInput(format!(
-                "DG acoustic pressure grid shape {:?} does not match {expected:?}",
-                pressure.shape()
-            )));
-        }
-        for elem in 0..topology.n_elements {
-            for node in 0..topology.nodes_per_element {
-                let [i, j, k] = topology.grid_index(elem, node);
-                state[[elem, node, ACOUSTIC_PRESSURE_VAR]] = pressure[[i, j, k]];
-            }
-        }
-        Ok(())
+        self.project_acoustic_tensor_fields_to_uniform_grid(state, pressure, ux, uy, uz)
     }
 
     pub(super) fn acoustic_axis_scales(&self) -> [f64; 3] {

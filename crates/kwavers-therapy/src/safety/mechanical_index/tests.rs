@@ -1,5 +1,6 @@
 use super::calculator::MechanicalIndexCalculator;
 use super::types::{MechanicalIndexResult, MechanicalIndexSafetyStatus, MechanicalIndexTissueType};
+use aequitas::systems::si::quantities::Length;
 use kwavers_core::constants::numerical::MPA_TO_PA;
 use leto::Array3;
 
@@ -42,18 +43,29 @@ fn test_mi_safety_status() {
 }
 
 #[test]
-fn test_mi_depth_profile() {
-    let mi_calc = MechanicalIndexCalculator::new(3.0, 0.5, MechanicalIndexTissueType::Brain);
-
-    let mut pressure = Array3::zeros((10, 10, 10));
-    pressure[[5, 5, 5]] = -0.8 * MPA_TO_PA; // -0.8 MPa
-
-    let depths = vec![1.0, 3.0, 5.0, 7.0];
-    let results = mi_calc.calculate_depth_profile(&pressure, &depths).unwrap();
-
-    assert_eq!(results.len(), 4);
-    // MI should decrease with depth due to attenuation
-    assert!(results[3].mi < results[0].mi);
+fn depth_profile_uses_actual_signed_pressure_on_each_plane() {
+    let mi_calc = MechanicalIndexCalculator::new(1.0, 0.3, MechanicalIndexTissueType::Brain);
+    let depths = [0.0, 0.01, 0.05].map(Length::from_base);
+    for axis in 0..3 {
+        let mut shape = [2, 2, 2];
+        shape[axis] = 3;
+        let mut pressure = Array3::zeros(shape);
+        let mut index = [0, 0, 0];
+        index[axis] = 1;
+        pressure[index] = -0.2 * MPA_TO_PA;
+        index[axis] = 2;
+        pressure[index] = -MPA_TO_PA;
+        let results = mi_calc
+            .calculate_depth_profile(&pressure, axis, &depths)
+            .unwrap();
+        assert_eq!(results.len(), 3);
+        assert_eq!(results[0].mi, 0.0);
+        assert!((results[1].mi - 0.2 * 10.0_f64.powf(-0.015)).abs() < 1e-12);
+        assert!((results[2].mi - 10.0_f64.powf(-0.075)).abs() < 1e-12);
+        let maximum = mi_calc.calculate_max_mi(&pressure, axis, &depths).unwrap();
+        assert_eq!(maximum.focal_distance_cm, 5.0);
+        assert_eq!(maximum.mi, results[2].mi);
+    }
 }
 
 #[test]
@@ -79,28 +91,42 @@ fn test_mi_report_format() {
 }
 
 #[test]
-fn test_calculate_max_mi_selects_shallowest_depth_under_attenuation() {
-    let mi_calc = MechanicalIndexCalculator::new(4.0, 0.5, MechanicalIndexTissueType::SoftTissue);
-    let mut pressure = Array3::zeros((10, 10, 10));
-    pressure[[5, 5, 5]] = -MPA_TO_PA;
-
-    let result = mi_calc.calculate_max_mi(&pressure, 6.0, 4).unwrap();
-
-    assert_eq!(result.focal_distance_cm, 0.0);
-    assert_eq!(result.safety_status, MechanicalIndexSafetyStatus::Safe);
-    assert!((result.peak_rarefactional_pressure_mpa - 1.0).abs() < 1e-12);
-    assert!((result.mi - 0.5).abs() < 1e-12);
+fn maximum_can_be_shallower_than_the_largest_underated_peak() {
+    let calc = MechanicalIndexCalculator::new(1.0, 0.3, MechanicalIndexTissueType::SoftTissue);
+    let depths = [0.01, 0.10].map(Length::from_base);
+    let pressure = Array3::from_shape_vec([2, 1, 1], vec![-0.9e6, -1.0e6]).unwrap();
+    let result = calc.calculate_max_mi(&pressure, 0, &depths).unwrap();
+    assert_eq!(result.focal_distance_cm, 1.0);
+    assert!((result.mi - 0.9 * 10.0_f64.powf(-0.015)).abs() < 1e-12);
 }
 
 #[test]
-fn test_calculate_max_mi_rejects_single_depth_sample() {
-    let mi_calc = MechanicalIndexCalculator::new(3.0, 0.5, MechanicalIndexTissueType::SoftTissue);
-    let mut pressure = Array3::zeros((10, 10, 10));
-    pressure[[5, 5, 5]] = -MPA_TO_PA;
-
-    let error = mi_calc.calculate_max_mi(&pressure, 5.0, 1).unwrap_err();
-
-    assert!(error.to_string().contains("num_points"));
+fn depth_profile_rejects_invalid_geometry_and_nonfinite_pressure() {
+    let calc = MechanicalIndexCalculator::new(1.0, 0.3, MechanicalIndexTissueType::SoftTissue);
+    let mut pressure = Array3::from_elem([2, 1, 1], -MPA_TO_PA);
+    let depths = [0.0, 0.01].map(Length::from_base);
+    assert!(calc
+        .calculate_max_mi(&pressure, 3, &depths)
+        .unwrap_err()
+        .to_string()
+        .contains("depth_axis"));
+    assert!(calc
+        .calculate_max_mi(&pressure, 0, &depths[..1])
+        .unwrap_err()
+        .to_string()
+        .contains("one physical depth"));
+    let invalid = [0.01, 0.0].map(Length::from_base);
+    assert!(calc
+        .calculate_max_mi(&pressure, 0, &invalid)
+        .unwrap_err()
+        .to_string()
+        .contains("strictly increasing"));
+    pressure[[1, 0, 0]] = f64::NAN;
+    assert!(calc
+        .calculate_max_mi(&pressure, 0, &depths)
+        .unwrap_err()
+        .to_string()
+        .contains("must be finite"));
 }
 
 #[test]
