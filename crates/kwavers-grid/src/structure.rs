@@ -261,38 +261,67 @@ impl Grid {
         (0..count).map(move |i| (i as f64).mul_add(spacing, origin))
     }
 
-    /// Convert physical position to grid indices.
+    /// Locate the cell containing a physical position relative to the grid origin.
     ///
-    /// # Theorem
-    ///
-    /// For Cartesian grid coordinates `x_i = origin_x + i dx`, the inverse
-    /// cell lookup is `i = floor((x - origin_x) / dx)`. This preserves
-    /// consistency with [`Self::indices_to_coordinates`] for nonzero-origin
-    /// source and sensor grids.
+    /// The upper face of the domain belongs to the last cell. For an
+    /// upper-exclusive lookup, use [`crate::CoordinateSystem::position_to_indices`].
+    /// A nonfinite position has no cell.
     #[must_use]
     #[inline]
     pub fn position_to_indices(&self, x: f64, y: f64, z: f64) -> Option<(usize, usize, usize)> {
-        let max_x = (self.nx as f64).mul_add(self.dx, self.origin[0]);
-        let max_y = (self.ny as f64).mul_add(self.dy, self.origin[1]);
-        let max_z = (self.nz as f64).mul_add(self.dz, self.origin[2]);
+        self.locate_cell::<true>([x, y, z])
+    }
 
-        if x < self.origin[0]
-            || y < self.origin[1]
-            || z < self.origin[2]
-            || x > max_x
-            || y > max_y
-            || z > max_z
-        {
+    #[inline]
+    pub(crate) fn locate_cell<const INCLUDE_UPPER_FACE: bool>(
+        &self,
+        position: [f64; 3],
+    ) -> Option<(usize, usize, usize)> {
+        if !self.contains_position::<INCLUDE_UPPER_FACE>(position) {
             return None;
         }
 
-        // Using floor is safer and more predictable than rounding
-        let i = ((x - self.origin[0]) / self.dx).floor() as usize;
-        let j = ((y - self.origin[1]) / self.dy).floor() as usize;
-        let k = ((z - self.origin[2]) / self.dz).floor() as usize;
+        // Subtraction and division can round to the cell count near the upper
+        // face. The bounds test has already determined domain membership.
+        let [x, y, z] = self.axis_parameters();
+        let index = |point: f64, (count, spacing, origin): (usize, f64, f64)| {
+            (((point - origin) / spacing).floor() as usize).min(count - 1)
+        };
+        Some((
+            index(position[0], x),
+            index(position[1], y),
+            index(position[2], z),
+        ))
+    }
 
-        // Clamp to ensure the index is within bounds, preventing off-by-one due to floating point issues
-        Some((i.min(self.nx - 1), j.min(self.ny - 1), k.min(self.nz - 1)))
+    #[inline]
+    pub(crate) fn contains_position<const INCLUDE_UPPER_FACE: bool>(
+        &self,
+        position: [f64; 3],
+    ) -> bool {
+        self.axis_parameters()
+            .into_iter()
+            .zip(position)
+            .all(|((count, spacing, origin), point)| {
+                let upper = (count as f64).mul_add(spacing, origin);
+                count != 0
+                    && point.is_finite()
+                    && point >= origin
+                    && if INCLUDE_UPPER_FACE {
+                        point <= upper
+                    } else {
+                        point < upper
+                    }
+            })
+    }
+
+    #[inline]
+    fn axis_parameters(&self) -> [(usize, f64, f64); 3] {
+        [
+            (self.nx, self.dx, self.origin[0]),
+            (self.ny, self.dy, self.origin[1]),
+            (self.nz, self.dz, self.origin[2]),
+        ]
     }
 
     /// Create a zero-initialized field with grid dimensions
