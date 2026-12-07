@@ -50,7 +50,10 @@ impl crate::interface::Solver for PSTDSolver {
     }
 
     fn recorded_sensor_pressure(&self) -> Option<leto::Array2<f64>> {
-        self.sensor_recorder.extract_pressure_data()
+        self.sensor_recorder
+            .recorded_pressure_view()
+            .filter(|recorded| recorded.shape()[1] > 0)
+            .map(|recorded| recorded.to_contiguous())
     }
 
     fn velocity_fields(&self) -> (&Array3<f64>, &Array3<f64>, &Array3<f64>) {
