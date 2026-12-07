@@ -21,8 +21,18 @@ pub struct TranscranialSafetyDose {
 pub struct MechanicalIndex {
     /// Current MI value
     pub current_mi: f64,
-    /// Peak pressure (MPa)
+    /// Peak rarefactional (negative) pressure magnitude (MPa) — the
+    /// `−min(p)` of the monitored field, which is the pressure MI is
+    /// defined on. `INFINITY` when the field contained a non-finite
+    /// sample (fail-closed).
     pub peak_pressure: f64,
+    /// Whether the monitored field contained at least one negative
+    /// (rarefactional) sample. When `false`, `current_mi == 0.0` and
+    /// `safety_margin == INFINITY` mean "no rarefaction observed",
+    /// **not** a measured zero-risk field: consumers of a safety
+    /// report must check this flag before treating an infinite margin
+    /// as evidence of safety.
+    pub rarefaction_observed: bool,
     /// MI limit for tissue type
     pub limit: f64,
     /// Safety margin (`limit / current_mi`; 1.0 = at limit, >1.0 = safe)

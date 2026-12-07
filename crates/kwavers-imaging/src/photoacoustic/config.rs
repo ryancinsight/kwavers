@@ -1,3 +1,8 @@
+use aequitas::systems::si::quantities::{
+    Dimensionless, Length, MassDensity, SpecificHeatCapacity, ThermalConductivity,
+    ThermalDiffusivity, Time, Velocity,
+};
+use hyperion::quantity::EnergyFluence;
 use kwavers_medium::optical_map::OpticalPropertyMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -9,11 +14,11 @@ pub enum OpticalModel {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum IlluminationGeometry {
     PencilBeam {
-        origin_m: [f64; 3],
-        direction: [f64; 3],
+        origin: [Length; 3],
+        direction: [Dimensionless; 3],
     },
     IsotropicPoint {
-        origin_m: [f64; 3],
+        origin: [Length; 3],
     },
 }
 
@@ -40,23 +45,29 @@ impl Default for MonteCarloModelConfig {
 
 #[derive(Debug, Clone, Copy)]
 pub struct ThermoelasticProperties {
-    pub density_kg_m3: f64,
-    pub sound_speed_m_s: f64,
-    pub specific_heat_j_kgk: f64,
-    pub thermal_conductivity_w_mk: f64,
+    pub density: MassDensity,
+    pub sound_speed: Velocity,
+    pub specific_heat: SpecificHeatCapacity,
+    pub thermal_conductivity: ThermalConductivity,
 }
 
 impl ThermoelasticProperties {
     #[must_use]
+    pub fn thermal_diffusivity(&self) -> ThermalDiffusivity {
+        self.thermal_conductivity / (self.density * self.specific_heat)
+    }
+
+    /// Compatibility adapter for callers expecting coherent SI scalars.
+    #[must_use]
     pub fn thermal_diffusivity_m2_s(&self) -> f64 {
-        self.thermal_conductivity_w_mk / (self.density_kg_m3 * self.specific_heat_j_kgk)
+        self.thermal_diffusivity().into_base()
     }
 }
 
 #[derive(Debug, Clone, Copy)]
 pub struct PhotoacousticAcousticConfig {
-    pub speed_of_sound_m_s: f64,
-    pub cfl_factor: f64,
+    pub speed_of_sound: Velocity,
+    pub cfl_factor: Dimensionless,
     pub num_time_steps: usize,
     pub snapshot_interval: usize,
 }
@@ -64,16 +75,16 @@ pub struct PhotoacousticAcousticConfig {
 #[derive(Debug, Clone)]
 pub struct PhotoacousticReconstructionConfig {
     pub grid_size: [usize; 3],
-    pub sound_speed_m_s: f64,
-    pub sensor_positions_m: Vec<[f64; 3]>,
+    pub sound_speed: Velocity,
+    pub sensor_positions: Vec<[Length; 3]>,
 }
 
 #[derive(Debug, Clone)]
 pub struct PhotoacousticSolverConfig {
     pub optical_model: OpticalModel,
     pub illumination: IlluminationGeometry,
-    pub pulse_duration_s: f64,
-    pub incident_fluence_j_m2: f64,
+    pub pulse_duration: Time,
+    pub incident_fluence: EnergyFluence<f64>,
     pub acoustic: PhotoacousticAcousticConfig,
     pub thermoelastic: ThermoelasticProperties,
     pub monte_carlo: MonteCarloModelConfig,
@@ -84,5 +95,5 @@ pub struct PhotoacousticExecutionConfig {
     pub solver: PhotoacousticSolverConfig,
     pub optical_map: OpticalPropertyMap,
     pub reconstruction: PhotoacousticReconstructionConfig,
-    pub wavelength_nm: f64,
+    pub wavelength: Length,
 }

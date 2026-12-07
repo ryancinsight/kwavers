@@ -31,10 +31,22 @@ impl Solver for GenericFdtdSolver<NdArray3<f64>> {
         self.add_source_arc(Arc::from(source))
     }
 
-    fn add_sensor(&mut self, _sensor: &GridSensorSet) -> KwaversResult<()> {
-        // Map GridSensorSet to SensorRecorder logic
-        // self.sensor_recorder.add_sensor(sensor);
-        Ok(())
+    fn add_sensor(&mut self, sensor: &GridSensorSet) -> KwaversResult<()> {
+        if self.time_step_index != 0 {
+            return Err(KwaversError::InvalidInput(
+                "Cannot add pressure sensors after recording starts".to_owned(),
+            ));
+        }
+        let indices: Vec<_> = sensor
+            .points()
+            .iter()
+            .map(|point| (point.i, point.j, point.k))
+            .collect();
+        self.sensor_recorder
+            .append_pressure_sensors_before_recording(
+                &indices,
+                (self.grid.nx, self.grid.ny, self.grid.nz),
+            )
     }
 
     fn run(&mut self, num_steps: usize) -> KwaversResult<()> {

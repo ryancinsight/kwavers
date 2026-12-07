@@ -264,3 +264,14 @@ def test_a_nan_focus_distance_is_still_rejected() -> None:
     array = kw.TransducerArray2D(16, 0.3e-3, 10.0e-3, 0.5e-3, 1540.0, 1.0e6)
     with pytest.raises(ValueError):
         array.set_focus_distance(float("nan"))
+
+def test_finite_elevation_focus_is_explicitly_unsupported() -> None:
+    array = kw.TransducerArray2D(1, 0.3e-3, 4.0e-3, 0.5e-3, 1540.0, 1.0e6)
+    for distance in (5e-3, 50e-3):
+        with pytest.raises(ValueError, match="Elevation focusing is not implemented"):
+            array.set_elevation_focus_distance(distance)
+    array.set_elevation_focus_distance(float("inf"))
+    with pytest.raises(ValueError):
+        array.set_elevation_focus_distance(float("-inf"))
+    with pytest.raises(ValueError):
+        array.set_elevation_focus_distance(float("nan"))

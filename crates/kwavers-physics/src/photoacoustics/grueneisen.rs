@@ -1,5 +1,11 @@
 //! Temperature-dependent Gruneisen conversion model.
 
+use aequitas::systems::si::{
+    quantities::{
+        Dimensionless, ReciprocalTemperature, TemperatureDifference, ThermodynamicTemperature,
+    },
+    units::DegreeCelsius,
+};
 use kwavers_core::constants::thermodynamic::{
     BODY_TEMPERATURE_C, GRUNEISEN_SOFT_TISSUE, GRUNEISEN_SOFT_TISSUE_TEMP_COEFF,
     GRUNEISEN_WATER_20C, GRUNEISEN_WATER_TEMP_COEFF, GRUNEISEN_WATER_T_REF_C,
@@ -20,31 +26,51 @@ use kwavers_core::constants::thermodynamic::{
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GrueneisenModel {
     /// Baseline Gruneisen parameter Gamma_0 (dimensionless, > 0).
-    pub gamma_0: f64,
+    pub gamma_0: Dimensionless,
     /// Temperature coefficient c_T = dGamma/dT [K^-1]; `None` is temperature-independent.
-    pub d_gamma_d_t: Option<f64>,
-    /// Reference temperature T_ref [degrees C] at which Gamma_0 applies.
-    pub t_ref_celsius: f64,
+    pub d_gamma_d_t: Option<ReciprocalTemperature>,
+    /// Absolute reference temperature T_ref at which Gamma_0 applies.
+    pub t_ref: ThermodynamicTemperature,
 }
 
 impl GrueneisenModel {
     /// Constant Gruneisen parameter (temperature-independent).
     #[must_use]
     pub fn constant(gamma_0: f64) -> Self {
+        Self::constant_typed(Dimensionless::from_base(gamma_0))
+    }
+
+    /// Constant medium coefficient without a raw scalar boundary.
+    #[must_use]
+    pub fn constant_typed(gamma_0: Dimensionless) -> Self {
         Self {
             gamma_0,
             d_gamma_d_t: None,
-            t_ref_celsius: 0.0,
+            t_ref: ThermodynamicTemperature::from_affine_unit::<DegreeCelsius>(0.0),
         }
     }
 
     /// Gruneisen model with linear temperature dependence Gamma(T) = Gamma_0 + c_T * (T - T_ref).
     #[must_use]
     pub fn with_temperature_coefficient(gamma_0: f64, c_t: f64, t_ref: f64) -> Self {
+        Self::with_typed_temperature_coefficient(
+            Dimensionless::from_base(gamma_0),
+            ReciprocalTemperature::from_base(c_t),
+            ThermodynamicTemperature::from_affine_unit::<DegreeCelsius>(t_ref),
+        )
+    }
+
+    /// Construct the linear model using typed absolute temperature and slope.
+    #[must_use]
+    pub fn with_typed_temperature_coefficient(
+        gamma_0: Dimensionless,
+        c_t: ReciprocalTemperature,
+        t_ref: ThermodynamicTemperature,
+    ) -> Self {
         Self {
             gamma_0,
             d_gamma_d_t: Some(c_t),
-            t_ref_celsius: t_ref,
+            t_ref,
         }
     }
 
@@ -71,9 +97,21 @@ impl GrueneisenModel {
     /// Evaluate Gamma at the given temperature in degrees C.
     #[must_use]
     pub fn evaluate(&self, t_celsius: f64) -> f64 {
+        self.evaluate_typed(ThermodynamicTemperature::from_affine_unit::<DegreeCelsius>(
+            t_celsius,
+        ))
+        .into_base()
+    }
+
+    /// Evaluate the dimensionless coefficient at an absolute temperature.
+    #[must_use]
+    pub fn evaluate_typed(&self, temperature: ThermodynamicTemperature) -> Dimensionless {
         match self.d_gamma_d_t {
             None => self.gamma_0,
-            Some(c_t) => c_t.mul_add(t_celsius - self.t_ref_celsius, self.gamma_0),
+            Some(slope) => {
+                let delta: TemperatureDifference = temperature - self.t_ref;
+                self.gamma_0 + slope * delta
+            }
         }
     }
 }
@@ -82,6 +120,18 @@ impl GrueneisenModel {
 mod tests {
     use super::*;
     use kwavers_core::constants::thermodynamic::KELVIN_OFFSET_C;
+
+    #[test]
+    fn typed_temperature_and_legacy_celsius_evaluation_agree() {
+        use aequitas::systems::si::units::Kelvin;
+
+        let model = GrueneisenModel::water();
+        let room = ThermodynamicTemperature::from_unit::<Kelvin>(293.15);
+        let body = ThermodynamicTemperature::from_unit::<Kelvin>(310.15);
+        assert!((model.evaluate_typed(room).into_base() - 0.12).abs() <= 1e-12);
+        assert!((model.evaluate_typed(body).into_base() - 0.188).abs() <= 1e-12);
+        assert!((model.evaluate_typed(body).into_base() - model.evaluate(37.0)).abs() <= 1e-12);
+    }
 
     #[test]
     fn water_at_body_temperature_matches_the_published_linear_model() {

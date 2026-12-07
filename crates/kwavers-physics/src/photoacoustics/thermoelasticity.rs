@@ -1,11 +1,15 @@
-use super::{ConfinementAssessment, GrueneisenModel};
+use super::{pressure_from_absorbed_energy, ConfinementAssessment, GrueneisenModel};
+use aequitas::systems::si::{
+    quantities::{EnergyPerVolume, Pressure, ReciprocalLength, ThermodynamicTemperature, Time},
+    units::DegreeCelsius,
+};
 use kwavers_core::error::KwaversResult;
 use kwavers_imaging::photoacoustic::ThermoelasticProperties;
 
 #[derive(Debug, Clone, Copy)]
 pub struct ThermoelasticReport {
-    pub absorbed_energy_density_j_m3: f64,
-    pub initial_pressure_pa: f64,
+    pub absorbed_energy_density: EnergyPerVolume,
+    pub initial_pressure: Pressure,
     pub confinement: ConfinementAssessment,
 }
 
@@ -47,13 +51,37 @@ impl ThermoelasticReport {
         model: &GrueneisenModel,
         temperature_celsius: f64,
     ) -> KwaversResult<Self> {
+        Self::from_typed_absorbed_energy(
+            EnergyPerVolume::from_base(absorbed_energy_density_j_m3),
+            ReciprocalLength::from_base(mu_a_m_inv),
+            Time::from_base(pulse_duration_s),
+            thermoelastic,
+            model,
+            ThermodynamicTemperature::from_affine_unit::<DegreeCelsius>(temperature_celsius),
+        )
+    }
+
+    /// Compute the report without erasing dimensions at the physics boundary.
+    ///
+    /// # Errors
+    /// Propagates invalid confinement-domain parameters.
+    pub fn from_typed_absorbed_energy(
+        absorbed_energy_density: EnergyPerVolume,
+        absorption: ReciprocalLength,
+        pulse_duration: Time,
+        thermoelastic: ThermoelasticProperties,
+        model: &GrueneisenModel,
+        temperature: ThermodynamicTemperature,
+    ) -> KwaversResult<Self> {
         let confinement =
-            ConfinementAssessment::evaluate(mu_a_m_inv, pulse_duration_s, thermoelastic)?;
-        let gamma = model.evaluate(temperature_celsius);
-        let initial_pressure_pa = gamma * absorbed_energy_density_j_m3;
+            ConfinementAssessment::evaluate_typed(absorption, pulse_duration, thermoelastic)?;
+        let initial_pressure = pressure_from_absorbed_energy(
+            model.evaluate_typed(temperature),
+            absorbed_energy_density,
+        );
         Ok(Self {
-            absorbed_energy_density_j_m3,
-            initial_pressure_pa,
+            absorbed_energy_density,
+            initial_pressure,
             confinement,
         })
     }
@@ -62,6 +90,9 @@ impl ThermoelasticReport {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use aequitas::systems::si::quantities::{
+        MassDensity, SpecificHeatCapacity, ThermalConductivity, Velocity,
+    };
     use kwavers_core::constants::fundamental::{DENSITY_WATER_NOMINAL, SOUND_SPEED_WATER_SIM};
     use kwavers_core::constants::thermodynamic::{
         BODY_TEMPERATURE_C, SPECIFIC_HEAT_WATER, THERMAL_CONDUCTIVITY_WATER,
@@ -78,10 +109,10 @@ mod tests {
     fn test_thermoelastic_report_temperature_sensitivity() -> KwaversResult<()> {
         use kwavers_imaging::photoacoustic::ThermoelasticProperties;
         let thermoelastic = ThermoelasticProperties {
-            density_kg_m3: DENSITY_WATER_NOMINAL,
-            sound_speed_m_s: SOUND_SPEED_WATER_SIM,
-            specific_heat_j_kgk: SPECIFIC_HEAT_WATER,
-            thermal_conductivity_w_mk: THERMAL_CONDUCTIVITY_WATER,
+            density: MassDensity::from_base(DENSITY_WATER_NOMINAL),
+            sound_speed: Velocity::from_base(SOUND_SPEED_WATER_SIM),
+            specific_heat: SpecificHeatCapacity::from_base(SPECIFIC_HEAT_WATER),
+            thermal_conductivity: ThermalConductivity::from_base(THERMAL_CONDUCTIVITY_WATER),
         };
         let model = GrueneisenModel::water();
         let energy = 1000.0_f64; // J/m³
@@ -108,12 +139,14 @@ mod tests {
         let gamma_37 = model.evaluate(BODY_TEMPERATURE_C);
         let gamma_20 = model.evaluate(20.0);
         let expected_ratio = gamma_37 / gamma_20;
-        let actual_ratio = report_37.initial_pressure_pa / report_20.initial_pressure_pa;
+        let actual_ratio = (report_37.initial_pressure / report_20.initial_pressure).into_base();
 
         assert!(
             (actual_ratio - expected_ratio).abs() < 1e-10,
             "p₀ ratio = {actual_ratio:.10}, expected {expected_ratio:.10}"
         );
+        assert!((report_37.initial_pressure.into_base() - 188.0).abs() <= 1e-10);
+        assert!((report_20.initial_pressure.into_base() - 120.0).abs() <= 1e-10);
         // Canonical water ratio: Γ(37)/Γ(20) = 0.188/0.12 ≈ 1.567
         assert!(
             (expected_ratio - 1.567).abs() < 0.001,

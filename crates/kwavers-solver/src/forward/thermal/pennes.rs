@@ -9,7 +9,7 @@ use kwavers_medium::properties::ThermalPropertyData;
 use leto::Array3;
 
 /// Pennes bioheat equation solver
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct PennesSolver {
     /// Temperature field (°C)
     temperature: Array3<f64>,

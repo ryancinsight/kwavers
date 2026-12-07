@@ -1,5 +1,6 @@
 // Canonical photoacoustic domain types.
 
+mod acquisition;
 mod config;
 mod materials;
 mod pressure_series;
@@ -9,6 +10,7 @@ mod state;
 mod types;
 mod validation;
 
+pub use acquisition::{resolve_medium_gruneisen, TypedPhotoacousticParameters};
 pub use config::{
     IlluminationGeometry, MonteCarloModelConfig, OpticalModel, PhotoacousticAcousticConfig,
     PhotoacousticExecutionConfig, PhotoacousticReconstructionConfig, PhotoacousticSolverConfig,
@@ -21,6 +23,7 @@ pub use scenario::PhotoacousticScenario;
 pub use state::PhotoacousticState;
 pub use types::{
     InitialPressure, PhotoacousticOpticalProperties, PhotoacousticParameters, PhotoacousticResult,
-    PhotoacousticSignalSet, PhotoacousticSimulation, PhotoacousticValidationReport, WavelengthBand,
+    PhotoacousticSignalSet, PhotoacousticSimulation, PhotoacousticValidationReport,
+    TypedInitialPressure, WavelengthBand,
 };
 pub use validation::{AcceptanceCheck, AcceptanceStatus};

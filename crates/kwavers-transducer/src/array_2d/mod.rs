@@ -12,6 +12,7 @@
 pub mod builder;
 
 mod array;
+mod delay;
 mod source_impl;
 #[cfg(test)]
 mod tests;

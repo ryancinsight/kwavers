@@ -1,12 +1,13 @@
+use aequitas::systems::si::quantities::{Length, ReciprocalLength, Time};
 use kwavers_core::error::KwaversResult;
 use kwavers_core::validation::validate_positive_finite;
 use kwavers_imaging::photoacoustic::ThermoelasticProperties;
 
 #[derive(Debug, Clone, Copy)]
 pub struct ConfinementAssessment {
-    pub optical_penetration_depth_m: f64,
-    pub stress_confinement_time_s: f64,
-    pub thermal_confinement_time_s: f64,
+    pub optical_penetration_depth: Length,
+    pub stress_confinement_time: Time,
+    pub thermal_confinement_time: Time,
     pub stress_confined: bool,
     pub thermal_confined: bool,
 }
@@ -44,50 +45,86 @@ impl ConfinementAssessment {
         pulse_duration_s: f64,
         thermoelastic: ThermoelasticProperties,
     ) -> KwaversResult<Self> {
-        validate_positive_finite("mu_a_m_inv", mu_a_m_inv, "must be finite and positive")?;
+        Self::evaluate_typed(
+            ReciprocalLength::from_base(mu_a_m_inv),
+            Time::from_base(pulse_duration_s),
+            thermoelastic,
+        )
+    }
+
+    /// Evaluate confinement using dimensional inputs.
+    ///
+    /// # Errors
+    /// Rejects nonpositive or nonfinite inputs and derived time scales.
+    pub fn evaluate_typed(
+        absorption: ReciprocalLength,
+        pulse_duration: Time,
+        thermoelastic: ThermoelasticProperties,
+    ) -> KwaversResult<Self> {
+        validate_positive_finite(
+            "mu_a_m_inv",
+            absorption.into_base(),
+            "must be finite and positive",
+        )?;
         validate_positive_finite(
             "pulse_duration_s",
-            pulse_duration_s,
+            pulse_duration.into_base(),
             "must be finite and positive",
         )?;
         validate_positive_finite(
             "density_kg_m3",
-            thermoelastic.density_kg_m3,
+            thermoelastic.density.into_base(),
             "must be finite and positive",
         )?;
         validate_positive_finite(
             "sound_speed_m_s",
-            thermoelastic.sound_speed_m_s,
+            thermoelastic.sound_speed.into_base(),
             "must be finite and positive",
         )?;
         validate_positive_finite(
             "specific_heat_j_kgk",
-            thermoelastic.specific_heat_j_kgk,
+            thermoelastic.specific_heat.into_base(),
             "must be finite and positive",
         )?;
         validate_positive_finite(
             "thermal_conductivity_w_mk",
-            thermoelastic.thermal_conductivity_w_mk,
+            thermoelastic.thermal_conductivity.into_base(),
             "must be finite and positive",
         )?;
 
-        let optical_penetration_depth_m = 1.0 / mu_a_m_inv;
-        let stress_confinement_time_s = optical_penetration_depth_m / thermoelastic.sound_speed_m_s;
-        let thermal_diffusivity = thermoelastic.thermal_diffusivity_m2_s();
+        let optical_penetration_depth: Length = absorption.reciprocal();
+        let stress_confinement_time: Time = optical_penetration_depth / thermoelastic.sound_speed;
+        let thermal_diffusivity = thermoelastic.thermal_diffusivity();
         validate_positive_finite(
             "thermal_diffusivity_m2_s",
-            thermal_diffusivity,
+            thermal_diffusivity.into_base(),
             "must be finite and positive",
         )?;
-        let thermal_confinement_time_s =
-            optical_penetration_depth_m.powi(2) / (4.0 * thermal_diffusivity);
+        let thermal_confinement_time: Time =
+            (optical_penetration_depth * optical_penetration_depth) / (thermal_diffusivity * 4.0);
+        for (name, value) in [
+            (
+                "optical_penetration_depth_m",
+                optical_penetration_depth.into_base(),
+            ),
+            (
+                "stress_confinement_time_s",
+                stress_confinement_time.into_base(),
+            ),
+            (
+                "thermal_confinement_time_s",
+                thermal_confinement_time.into_base(),
+            ),
+        ] {
+            validate_positive_finite(name, value, "must be finite and positive")?;
+        }
 
         Ok(Self {
-            optical_penetration_depth_m,
-            stress_confinement_time_s,
-            thermal_confinement_time_s,
-            stress_confined: pulse_duration_s <= stress_confinement_time_s,
-            thermal_confined: pulse_duration_s <= thermal_confinement_time_s,
+            optical_penetration_depth,
+            stress_confinement_time,
+            thermal_confinement_time,
+            stress_confined: pulse_duration <= stress_confinement_time,
+            thermal_confined: pulse_duration <= thermal_confinement_time,
         })
     }
 }
@@ -95,6 +132,9 @@ impl ConfinementAssessment {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use aequitas::systems::si::quantities::{
+        MassDensity, SpecificHeatCapacity, ThermalConductivity, Velocity,
+    };
     use kwavers_core::constants::fundamental::{DENSITY_WATER_NOMINAL, SOUND_SPEED_WATER_SIM};
     use kwavers_core::constants::thermodynamic::{
         SPECIFIC_HEAT_WATER_37C, THERMAL_CONDUCTIVITY_WATER_37C,
@@ -103,10 +143,10 @@ mod tests {
 
     fn water() -> ThermoelasticProperties {
         ThermoelasticProperties {
-            density_kg_m3: DENSITY_WATER_NOMINAL,
-            sound_speed_m_s: SOUND_SPEED_WATER_SIM,
-            specific_heat_j_kgk: SPECIFIC_HEAT_WATER_37C,
-            thermal_conductivity_w_mk: THERMAL_CONDUCTIVITY_WATER_37C,
+            density: MassDensity::from_base(DENSITY_WATER_NOMINAL),
+            sound_speed: Velocity::from_base(SOUND_SPEED_WATER_SIM),
+            specific_heat: SpecificHeatCapacity::from_base(SPECIFIC_HEAT_WATER_37C),
+            thermal_conductivity: ThermalConductivity::from_base(THERMAL_CONDUCTIVITY_WATER_37C),
         }
     }
 
@@ -119,9 +159,26 @@ mod tests {
         let expected_tau_s = expected_delta / SOUND_SPEED_WATER_SIM;
         let expected_tau_th = expected_delta.powi(2) / (4.0 * expected_alpha);
 
-        assert!((assessment.optical_penetration_depth_m - expected_delta).abs() < 1e-15);
-        assert!((assessment.stress_confinement_time_s - expected_tau_s).abs() < 1e-15);
-        assert!((assessment.thermal_confinement_time_s - expected_tau_th).abs() < 1e-12);
+        assert!((assessment.optical_penetration_depth.into_base() - expected_delta).abs() < 1e-15);
+        assert!((assessment.stress_confinement_time.into_base() - expected_tau_s).abs() < 1e-15);
+        assert!((assessment.thermal_confinement_time.into_base() - expected_tau_th).abs() < 1e-12);
+        let typed = ConfinementAssessment::evaluate_typed(
+            ReciprocalLength::from_base(100.0),
+            Time::from_base(5e-9),
+            water(),
+        )?;
+        assert_eq!(
+            typed.optical_penetration_depth,
+            assessment.optical_penetration_depth
+        );
+        assert_eq!(
+            typed.stress_confinement_time,
+            assessment.stress_confinement_time
+        );
+        assert_eq!(
+            typed.thermal_confinement_time,
+            assessment.thermal_confinement_time
+        );
         assert!(assessment.stress_confined);
         assert!(assessment.thermal_confined);
         Ok(())
@@ -140,7 +197,7 @@ mod tests {
     #[test]
     fn rejects_invalid_thermal_transport_instead_of_denominator_floor() {
         let thermoelastic = ThermoelasticProperties {
-            thermal_conductivity_w_mk: 0.0,
+            thermal_conductivity: ThermalConductivity::from_base(0.0),
             ..water()
         };
         let err = ConfinementAssessment::evaluate(100.0, 5e-9, thermoelastic).unwrap_err();
