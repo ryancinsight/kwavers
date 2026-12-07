@@ -324,11 +324,15 @@ mod tests {
         ] {
             let medium =
                 Medium::homogeneous(1500.0, 1000.0, alpha, nonlinearity, exponent, None).unwrap();
+            let reference = medium
+                .inner
+                .as_medium()
+                .alpha_coefficient(x, y, z, &grid)
+                .into_base();
             let MediumInner::Homogeneous(h) = medium.inner else {
                 panic!("expected homogeneous medium");
             };
             assert_eq!(h.nonlinearity_coefficient(), nonlinearity);
-            let reference = h.alpha_coefficient(x, y, z, &grid).into_base();
             assert!((reference - alpha * 100.0 * 10.0_f64.ln() / 20.0).abs() < 1e-12);
         }
     }
