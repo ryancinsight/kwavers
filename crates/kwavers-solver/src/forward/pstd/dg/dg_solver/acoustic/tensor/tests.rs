@@ -436,9 +436,6 @@ fn tensor_ssp_rk3_source_callback_uses_stage_times() {
     }
 }
 
-/// Build a solver on the fixed unit interval with `n_elements` elements, so
-/// refining the element count halves the element size on the same domain.
-
 fn dg_physical_coordinate(
     solver: &DGSolver,
     element_index: usize,

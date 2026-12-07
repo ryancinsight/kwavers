@@ -1,5 +1,7 @@
 use super::*;
 
+/// Build a solver on the fixed unit interval with `n_elements` elements, so
+/// refining the element count halves the element size on the same domain.
 fn make_interval_solver(n_elements: usize, polynomial_order: usize) -> DGSolver {
     let n_nodes = polynomial_order + 1;
     let nx = n_elements * n_nodes;
