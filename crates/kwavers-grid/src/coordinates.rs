@@ -3,6 +3,8 @@
 //! This module handles physical coordinate generation and position-to-index conversions.
 
 use crate::structure::{Grid, GridDimension};
+use eunomia::FloatElement;
+use gaia_cartesian::sample_coordinate;
 use leto::{Array1, Array3};
 
 /// Coordinate system operations
@@ -34,26 +36,56 @@ impl CoordinateSystem {
         Self::generate_coordinate_vector(grid, GridDimension::Z)
     }
 
-    /// Generate 3D coordinate arrays
+    /// Generate 3D coordinate arrays with one allocation per component.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the grid shape exceeds addressable array storage.
     #[must_use]
     pub fn generate_coordinate_arrays(grid: &Grid) -> (Array3<f64>, Array3<f64>, Array3<f64>) {
         let mut x_coords = grid.array_zeros();
         let mut y_coords = grid.array_zeros();
         let mut z_coords = grid.array_zeros();
 
-        // Pre-compute 1-D coordinate vectors to avoid recomputing per-cell.
-        let xs: Vec<_> = grid.coordinates(GridDimension::X).collect();
-        let ys: Vec<_> = grid.coordinates(GridDimension::Y).collect();
-        let zs: Vec<_> = grid.coordinates(GridDimension::Z).collect();
+        if grid.nx == 0 || grid.ny == 0 || grid.nz == 0 {
+            return (x_coords, y_coords, z_coords);
+        }
 
-        for i in 0..grid.nx {
-            for j in 0..grid.ny {
-                for k in 0..grid.nz {
-                    x_coords[[i, j, k]] = xs[i];
-                    y_coords[[i, j, k]] = ys[j];
-                    z_coords[[i, j, k]] = zs[k];
-                }
-            }
+        let plane_len = grid.ny * grid.nz;
+        let xs = x_coords
+            .as_slice_mut()
+            .expect("new grid has contiguous storage");
+        for (plane, x) in xs
+            .chunks_exact_mut(plane_len)
+            .zip(grid.coordinates(GridDimension::X))
+        {
+            plane.fill(x);
+        }
+
+        // Use the first plane and row as templates inside the output buffers.
+        let ys = y_coords
+            .as_slice_mut()
+            .expect("new grid has contiguous storage");
+        let (first_plane, other_planes) = ys.split_at_mut(plane_len);
+        for (row, y) in first_plane
+            .chunks_exact_mut(grid.nz)
+            .zip(grid.coordinates(GridDimension::Y))
+        {
+            row.fill(y);
+        }
+        for plane in other_planes.chunks_exact_mut(plane_len) {
+            plane.copy_from_slice(first_plane);
+        }
+
+        let zs = z_coords
+            .as_slice_mut()
+            .expect("new grid has contiguous storage");
+        let (first_row, other_rows) = zs.split_at_mut(grid.nz);
+        for (output, z) in first_row.iter_mut().zip(grid.coordinates(GridDimension::Z)) {
+            *output = z;
+        }
+        for row in other_rows.chunks_exact_mut(grid.nz) {
+            row.copy_from_slice(first_row);
         }
 
         (x_coords, y_coords, z_coords)
@@ -62,7 +94,8 @@ impl CoordinateSystem {
     /// Locate the cell containing a physical position on a half-open grid.
     ///
     /// Each lower face belongs to the grid and each upper face is excluded.
-    /// A nonfinite position has no cell.
+    /// A nonfinite position or a grid with an unrepresentable axis has no cell.
+    /// The exact rounded interior face belongs to the higher-index cell.
     #[must_use]
     pub fn position_to_indices(
         grid: &Grid,
@@ -108,9 +141,9 @@ impl CoordinateSystem {
             None
         } else {
             Some((
-                (i as f64 + 0.5).mul_add(grid.dx, grid.origin[0]),
-                (j as f64 + 0.5).mul_add(grid.dy, grid.origin[1]),
-                (k as f64 + 0.5).mul_add(grid.dz, grid.origin[2]),
+                sample_coordinate(f64::from_count(i) + 0.5, grid.dx, grid.origin[0]),
+                sample_coordinate(f64::from_count(j) + 0.5, grid.dy, grid.origin[1]),
+                sample_coordinate(f64::from_count(k) + 0.5, grid.dz, grid.origin[2]),
             ))
         }
     }
@@ -118,7 +151,7 @@ impl CoordinateSystem {
     /// Check whether the position lies inside the half-open grid.
     #[must_use]
     pub fn is_position_in_bounds(grid: &Grid, x: f64, y: f64, z: f64) -> bool {
-        grid.contains_position::<false>([x, y, z])
+        grid.contains_position([x, y, z])
     }
 
     /// Generate centered coordinate vector for a given dimension
@@ -209,6 +242,32 @@ mod tests {
             assert_eq!(CoordinateSystem::position_to_indices(&grid, x, y, z), None);
             assert!(!CoordinateSystem::is_position_in_bounds(&grid, x, y, z));
         }
+    }
+
+    #[test]
+    fn gaia_lookup_matches_rounded_faces_after_origin_changes() {
+        let mut grid = Grid::new(44, 2, 1, 0.1, 0.5, 1.0).unwrap();
+        for origin in [-0.3, 10.25] {
+            grid.origin[0] = origin;
+            let (face, _, _) = grid.indices_to_coordinates(43, 0, 0);
+            assert_eq!(
+                grid.position_to_indices(face.next_down(), 0.0, 0.0),
+                Some((42, 0, 0))
+            );
+            assert_eq!(grid.position_to_indices(face, 0.0, 0.0), Some((43, 0, 0)));
+            assert_eq!(
+                CoordinateSystem::position_to_indices(&grid, face, 0.0, 0.0),
+                Some((43, 0, 0))
+            );
+        }
+        grid.origin[0] = f64::MAX;
+        assert_eq!(grid.position_to_indices(f64::MAX, 0.0, 0.0), None);
+        assert!(!CoordinateSystem::is_position_in_bounds(
+            &grid,
+            f64::MAX,
+            0.0,
+            0.0
+        ));
     }
 
     #[test]
