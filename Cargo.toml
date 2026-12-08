@@ -254,5 +254,4 @@ strip = true  # Strip symbols for smaller Python wheels
 
 # Temporary coordinated qualification override: remove after Eunomia release approval.
 [patch.crates-io]
-eunomia = { git = "https://github.com/ryancinsight/eunomia", rev = "8e4ca15bbbbf8ab9a95f3d9c581dc98fa40253a8" }
-eunomia-derive = { git = "https://github.com/ryancinsight/eunomia", rev = "8e4ca15bbbbf8ab9a95f3d9c581dc98fa40253a8" }
+eunomia = { git = "https://github.com/ryancinsight/eunomia", rev = "4afa0c250e9c71fe1bf1952c46c4857b12bc94a1" }
