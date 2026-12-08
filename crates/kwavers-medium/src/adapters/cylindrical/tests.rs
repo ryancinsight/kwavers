@@ -332,6 +332,24 @@ fn test_projection_index_consistency() {
 }
 
 #[test]
+fn projection_samples_the_last_cell_on_an_upper_face() {
+    let grid = Grid::new(2, 1, 2, 0.125, 0.125, 0.25).expect("valid grid");
+    let mut medium = HeterogeneousMedium::new(2, 1, 2, false);
+    medium.density.fill(DENSITY_WATER_NOMINAL);
+
+    medium.sound_speed[[0, 0, 0]] = 1500.0;
+    medium.sound_speed[[0, 0, 1]] = 1510.0;
+    medium.sound_speed[[1, 0, 0]] = 1520.0;
+    medium.sound_speed[[1, 0, 1]] = 1530.0;
+
+    let topology = CylindricalTopology::new(3, 3, 0.25, 0.125).expect("valid topology");
+    let projection = CylindricalMediumProjection::new(&medium, &grid, &topology)
+        .expect("outer face resolves to the final cell");
+    assert_eq!(projection.sound_speed_at(0, 0), 1500.0);
+    assert_eq!(projection.sound_speed_at(2, 2), 1530.0);
+}
+
+#[test]
 fn test_projection_validates_bounds() {
     // Test that out-of-bounds topology fails gracefully
     let grid = Grid::new(64, 64, 64, 0.0001, 0.0001, 0.0001).unwrap();

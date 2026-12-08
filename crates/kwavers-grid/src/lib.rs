@@ -6,6 +6,8 @@ pub mod coordinates;
 pub mod error;
 pub mod geometry;
 // field_ops moved to domain/field/operations.rs
+use aequitas::systems::si::quantities::Length;
+use gaia_cartesian::{uniform_displacement, GridAxisError, UniformGrid};
 use kwavers_math::fft::kspace;
 pub mod operators;
 pub mod simple_config;
@@ -101,11 +103,17 @@ impl GridDimensions {
     #[inline]
     #[must_use]
     pub fn physical_size(&self) -> (f64, f64, f64) {
-        (
-            self.nx as f64 * self.dx,
-            self.ny as f64 * self.dy,
-            self.nz as f64 * self.dz,
-        )
+        let [x, y, z] = self.physical_size_typed();
+        (*x.as_base(), *y.as_base(), *z.as_base())
+    }
+
+    /// Physical extents with one grid interval per sample, in x, y, z order.
+    #[inline]
+    #[must_use]
+    pub fn physical_size_typed(&self) -> [Length<f64>; 3] {
+        let counts = [self.nx, self.ny, self.nz];
+        let spacings = [self.dx, self.dy, self.dz].map(Length::from_base);
+        core::array::from_fn(|axis| uniform_displacement(counts[axis] as f64, spacings[axis]))
     }
 
     /// Physical centre of the grid `(lx/2, ly/2, lz/2)` in metres.
@@ -136,11 +144,21 @@ impl Grid {
     /// Get physical dimensions of the domain
     #[inline]
     pub fn physical_size(&self) -> (f64, f64, f64) {
-        (
-            self.nx as f64 * self.dx,
-            self.ny as f64 * self.dy,
-            self.nz as f64 * self.dz,
-        )
+        GridDimensions::from_grid(self).physical_size()
+    }
+
+    /// Physical extents with one grid interval per sample, in x, y, z order.
+    #[inline]
+    #[must_use]
+    pub fn physical_size_typed(&self) -> [Length<f64>; 3] {
+        GridDimensions::from_grid(self).physical_size_typed()
+    }
+
+    /// Physical spacing in x, y, z order.
+    #[inline]
+    #[must_use]
+    pub fn spacing_typed(&self) -> [Length<f64>; 3] {
+        [self.dx, self.dy, self.dz].map(Length::from_base)
     }
 
     /// Get grid volume
@@ -172,17 +190,33 @@ impl Grid {
         Bounds::new([0.0, 0.0, 0.0], [lx, ly, lz])
     }
 
-    /// Convert coordinates to indices (nearest neighbor)
+    /// Locate a cell in the zero-based local domain, including its upper face.
+    ///
+    /// Local coordinates are measured in metres relative to the grid origin.
+    /// The upper face maps to the last cell, so every returned index can
+    /// address a grid field.
     #[inline]
     pub fn coordinates_to_indices(&self, x: f64, y: f64, z: f64) -> Option<(usize, usize, usize)> {
-        if !self.contains_point(x, y, z) {
-            return None;
-        }
-        Some((
-            (x / self.dx) as usize,
-            (y / self.dy) as usize,
-            (z / self.dz) as usize,
-        ))
+        let geometry = self.prepare_local_cell_lookup().ok()?;
+        let [i, j, k] = geometry.locate_including_upper([x, y, z])?;
+        Some((i, j, k))
+    }
+
+    /// Prepare zero-based Cartesian geometry for repeated local cell queries.
+    ///
+    /// Rebuild the geometry after changing dimensions or spacing. Use
+    /// [`UniformGrid::locate_including_upper`] to include the outer face.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first invalid or unrepresentable axis in x, y, z order.
+    #[inline]
+    pub fn prepare_local_cell_lookup(&self) -> Result<UniformGrid<3>, GridAxisError> {
+        UniformGrid::try_new(
+            [self.nx, self.ny, self.nz],
+            [self.dx, self.dy, self.dz],
+            [0.0; 3],
+        )
     }
 
     /// Compute the x-axis wave-number vector.
