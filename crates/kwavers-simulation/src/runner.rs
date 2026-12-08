@@ -29,6 +29,15 @@ impl SimulationRunner {
         req: &SimulationRunRequest<'_>,
         sources: Vec<Box<dyn KwaversSource>>,
     ) -> KwaversResult<SimulationRunResult> {
+        if !matches!(req.solver_type, SolverType::FDTD | SolverType::PSTD) {
+            for source in &sources {
+                if source.temporal_channels(req.grid)?.is_some() {
+                    return Err(KwaversError::FeatureNotAvailable(
+                        "Selected solver cannot represent per-element transmit delays".to_owned(),
+                    ));
+                }
+            }
+        }
         match req.solver_type {
             // ── Time-domain acoustic ──────────────────────────────────────────
             SolverType::FDTD => dispatch::fdtd::run(req, sources),

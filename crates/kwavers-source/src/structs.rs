@@ -154,6 +154,20 @@ impl CompositeSource {
 }
 
 impl Source for CompositeSource {
+    fn temporal_channels(
+        &self,
+        grid: &Grid,
+    ) -> kwavers_core::error::KwaversResult<Option<Vec<crate::TemporalChannel>>> {
+        for source in &self.sources {
+            if source.temporal_channels(grid)?.is_some() {
+                return Err(kwavers_core::error::KwaversError::FeatureNotAvailable(
+                    "CompositeSource cannot yet represent delayed child channels".to_owned(),
+                ));
+            }
+        }
+        Ok(None)
+    }
+
     fn create_mask(&self, grid: &Grid) -> Array3<f64> {
         let mut mask = grid.array_zeros();
         self.create_mask_into(grid, &mut mask);

@@ -7,9 +7,10 @@ use std::sync::Arc;
 
 use super::GenericFdtdSolver;
 use crate::forward::lanes::for_each_z_lane;
-use kwavers_core::error::KwaversResult;
+use aequitas::systems::si::{quantities::Time, units::Second};
+use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_grid::Grid;
-use kwavers_source::{Source, SourceField, SourceInjectionMode};
+use kwavers_source::{PreparedChannels, Source, SourceField, SourceInjectionMode};
 
 fn clone_mask(mask: &Array3<f64>) -> Array3<f64> {
     let [nx, ny, nz] = mask.shape();
@@ -78,69 +79,59 @@ fn apply_additive_pressure_mask(pressure: &mut Array3<f64>, mask: &Array3<f64>, 
 }
 
 impl GenericFdtdSolver<Array3<f64>> {
-    pub(super) fn apply_dynamic_pressure_sources(&mut self, dt: f64) {
+    pub(super) fn apply_dynamic_pressure_sources(&mut self, dt: f64) -> KwaversResult<()> {
         let t = self.time_step_index as f64 * dt;
-        let Self {
-            ref dynamic_sources,
-            ref mut fields,
-            ref grid,
-            ref materials,
-            ..
-        } = self;
+        let time = Time::from_unit::<Second>(t);
 
-        let nx = grid.nx;
-        let ny = grid.ny;
-        let nz = grid.nz;
-        let _c0_ref = materials.c0[[nx / 2, ny / 2, nz / 2]];
-        let _dx = grid.dx;
-
-        for (idx, (source, mask)) in dynamic_sources.iter().enumerate() {
-            let amp = source.amplitude(t);
-            if amp.abs() < 1e-12 {
-                continue;
-            }
-
-            match source.source_type() {
-                SourceField::Pressure => {
-                    let mode = self.source_injection_modes[idx];
-                    match mode {
-                        SourceInjectionMode::Boundary => {
-                            // Dirichlet: enforce p = amplitude at boundary
-                            apply_boundary_pressure_mask(&mut fields.p, mask, amp);
-                        }
-                        SourceInjectionMode::Additive { .. } => {
-                            // Additive: p += mask * amplitude
-                            // For parity with k-Wave's additive mass sources, we do not normalize by mask sum
-                            // and we expect the physical scaling to be handled by the caller or precomputed.
-                            apply_additive_pressure_mask(&mut fields.p, mask, amp);
-                        }
-                    }
-                }
-                SourceField::VelocityX | SourceField::VelocityY | SourceField::VelocityZ => {}
-            }
-        }
-    }
-
-    pub(super) fn apply_dynamic_pressure_dirichlet(&mut self, dt: f64) {
-        let t = self.time_step_index as f64 * dt;
-        let Self {
-            ref dynamic_sources,
-            ref mut fields,
-            ..
-        } = self;
-
-        for (idx, (source, mask)) in dynamic_sources.iter().enumerate() {
+        for (idx, (source, mask)) in self.dynamic_sources.iter().enumerate() {
             if source.source_type() != SourceField::Pressure {
                 continue;
             }
-            if self.source_injection_modes[idx] != SourceInjectionMode::Boundary {
+            let mode = self.source_injection_modes[idx];
+            if let Some(temporal) = self.temporal_sources[idx].as_mut() {
+                temporal.sample(source.as_ref(), time)?;
+                match mode {
+                    SourceInjectionMode::Boundary => temporal.assign_boundary(&mut self.fields.p),
+                    SourceInjectionMode::Additive { .. } => {
+                        temporal.add_into(&mut self.fields.p, 1.0)
+                    }
+                }
                 continue;
             }
+
             let amp = source.amplitude(t);
+            self.boundary_samples[idx] = amp;
             if amp.abs() < 1e-12 {
                 continue;
             }
-            apply_boundary_pressure_mask(&mut fields.p, mask, amp);
+            match mode {
+                SourceInjectionMode::Boundary => {
+                    apply_boundary_pressure_mask(&mut self.fields.p, mask, amp);
+                }
+                SourceInjectionMode::Additive { .. } => {
+                    apply_additive_pressure_mask(&mut self.fields.p, mask, amp);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn apply_dynamic_pressure_dirichlet(&mut self, _dt: f64) {
+        for (idx, (source, mask)) in self.dynamic_sources.iter().enumerate() {
+            if source.source_type() != SourceField::Pressure
+                || self.source_injection_modes[idx] != SourceInjectionMode::Boundary
+            {
+                continue;
+            }
+            if let Some(temporal) = self.temporal_sources[idx].as_ref() {
+                temporal.assign_boundary(&mut self.fields.p);
+                continue;
+            }
+            let amp = self.boundary_samples[idx];
+            if amp.abs() < 1e-12 {
+                continue;
+            }
+            apply_boundary_pressure_mask(&mut self.fields.p, mask, amp);
         }
     }
 
@@ -153,6 +144,9 @@ impl GenericFdtdSolver<Array3<f64>> {
         } = self;
 
         for (source, mask) in dynamic_sources {
+            if source.source_type() == SourceField::Pressure {
+                continue;
+            }
             let amp = source.amplitude(t);
             if amp.abs() < 1e-12 {
                 continue;
@@ -188,8 +182,21 @@ impl GenericFdtdSolver<Array3<f64>> {
         // Determine injection mode once and cache it
         let mode = Self::determine_injection_mode(&mask, &self.grid);
 
+        let temporal = source.temporal_channels(&self.grid)?;
+        if temporal.is_some() && source.source_type() != SourceField::Pressure {
+            return Err(KwaversError::FeatureNotAvailable(
+                "FDTD temporal channels currently support pressure only".to_owned(),
+            ));
+        }
+        let prepared = temporal
+            .map(|channels| {
+                PreparedChannels::new(channels, &mask, mode == SourceInjectionMode::Boundary)
+            })
+            .transpose()?;
         self.dynamic_sources.push((source, mask));
         self.source_injection_modes.push(mode);
+        self.temporal_sources.push(prepared);
+        self.boundary_samples.push(0.0);
         Ok(())
     }
 
@@ -287,7 +294,28 @@ impl GenericFdtdSolver<Array3<f64>> {
 
 #[cfg(test)]
 mod tests {
-    use super::{apply_additive_pressure_mask, apply_boundary_pressure_mask};
+    use super::{apply_additive_pressure_mask, apply_boundary_pressure_mask, GenericFdtdSolver};
+    use kwavers_grid::Grid;
+    use kwavers_source::SourceInjectionMode;
+
+    #[test]
+    fn mixed_boundary_and_interior_is_one_additive_source() {
+        let grid = Grid::new(8, 8, 8, 1.0, 1.0, 1.0).unwrap();
+        let mut mask = grid.array_zeros();
+        mask[[0, 3, 3]] = 2.0;
+        assert_eq!(
+            GenericFdtdSolver::<leto::Array3<f64>>::determine_injection_mode(&mask, &grid),
+            SourceInjectionMode::Boundary
+        );
+        mask[[4, 3, 3]] = 1.0;
+        assert!(matches!(
+            GenericFdtdSolver::<leto::Array3<f64>>::determine_injection_mode(&mask, &grid),
+            SourceInjectionMode::Additive { .. }
+        ));
+        let mut p = grid.array_fill(5.0);
+        apply_additive_pressure_mask(&mut p, &mask, 1.0);
+        assert_eq!(p[[0, 3, 3]], 7.0);
+    }
 
     /// One volume below the lane walker's parallel floor and one above it.
     const KERNEL_SHAPES: [[usize; 3]; 2] = [[5, 3, 7], [37, 29, 31]];

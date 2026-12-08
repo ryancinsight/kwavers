@@ -178,6 +178,11 @@ fn sample_gpu_pressure_sources(
 
     let mut dynamic_waveforms = Vec::with_capacity(sources.len());
     for (source_index, source) in sources.iter().enumerate() {
+        if source.temporal_channels(req.grid)?.is_some() {
+            return Err(KwaversError::FeatureNotAvailable(
+                "GPU PSTD cannot yet lower per-element transmit delays".to_owned(),
+            ));
+        }
         if source.source_type() != SourceField::Pressure {
             return Err(KwaversError::FeatureNotAvailable(format!(
                 "Hephaestus SimulationRunner cannot sample dynamic {:?} sources",

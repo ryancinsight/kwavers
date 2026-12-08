@@ -6,7 +6,8 @@ use super::ops::{
     scale_real_field,
 };
 use crate::geometry::SolverGeometry;
-use kwavers_core::error::KwaversResult;
+use aequitas::systems::si::{quantities::Time, units::Second};
+use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_math::fft::Fft3dInOutExt;
 use kwavers_source::{SourceField, SourceInjectionMode};
 
@@ -55,12 +56,29 @@ impl PSTDSolver {
             if source.source_type() != SourceField::Pressure {
                 continue;
             }
+            let mode = self.source_injection_modes[idx];
+            if let Some(temporal) = self.temporal_sources[idx].as_mut() {
+                if p_mode == kwavers_source::SourceMode::Dirichlet {
+                    return Err(KwaversError::FeatureNotAvailable(
+                        "PSTD temporal channels cannot mix with grid pressure Dirichlet mode"
+                            .to_owned(),
+                    ));
+                }
+                let scale = match mode {
+                    SourceInjectionMode::Additive { scale } => scale,
+                    SourceInjectionMode::Boundary => 1.0,
+                };
+                if temporal.sample(source.as_ref(), Time::from_unit::<Second>(t))? {
+                    temporal.add_into(&mut self.dpx, scale * mass_source_scale * source_gain);
+                    has_sources = true;
+                }
+                continue;
+            }
             let amp = source.amplitude(t);
             if amp.abs() < 1e-12 {
                 continue;
             }
 
-            let mode = self.source_injection_modes[idx];
             let scale = match mode {
                 SourceInjectionMode::Additive { scale } => scale,
                 SourceInjectionMode::Boundary => 1.0,

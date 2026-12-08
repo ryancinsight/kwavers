@@ -2859,6 +2859,7 @@ dependencies = [
 name = "kwavers-source"
 version = "5.0.0"
 dependencies = [
+ "aequitas",
  "eunomia",
  "kwavers-core",
  "kwavers-grid",

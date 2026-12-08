@@ -122,7 +122,7 @@ impl GenericFdtdSolver<Array3<f64>> {
             self.source_handler
                 .inject_pressure_source(time_index, &mut self.fields.p);
         }
-        self.apply_dynamic_pressure_sources(dt);
+        self.apply_dynamic_pressure_sources(dt)?;
         self.source_handler
             .enforce_pressure_dirichlet(time_index, &mut self.fields.p);
         self.apply_dynamic_pressure_dirichlet(dt);
