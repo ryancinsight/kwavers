@@ -7,7 +7,7 @@ pub mod error;
 pub mod geometry;
 // field_ops moved to domain/field/operations.rs
 use aequitas::systems::si::quantities::Length;
-use gaia_cartesian::uniform_displacement;
+use gaia_cartesian::{uniform_displacement, UniformGrid};
 use kwavers_math::fft::kspace;
 pub mod operators;
 pub mod simple_config;
@@ -190,17 +190,21 @@ impl Grid {
         Bounds::new([0.0, 0.0, 0.0], [lx, ly, lz])
     }
 
-    /// Convert coordinates to indices (nearest neighbor)
+    /// Locate a cell in the zero-based local domain, including its upper face.
+    ///
+    /// Local coordinates are measured in metres relative to the grid origin.
+    /// The upper face maps to the last cell, so every returned index can
+    /// address a grid field.
     #[inline]
     pub fn coordinates_to_indices(&self, x: f64, y: f64, z: f64) -> Option<(usize, usize, usize)> {
-        if !self.contains_point(x, y, z) {
-            return None;
-        }
-        Some((
-            (x / self.dx) as usize,
-            (y / self.dy) as usize,
-            (z / self.dz) as usize,
-        ))
+        let geometry = UniformGrid::try_new(
+            [self.nx, self.ny, self.nz],
+            [self.dx, self.dy, self.dz],
+            [0.0; 3],
+        )
+        .ok()?;
+        let [i, j, k] = geometry.locate_including_upper([x, y, z])?;
+        Some((i, j, k))
     }
 
     /// Compute the x-axis wave-number vector.
