@@ -3,6 +3,7 @@
 use aequitas::systems::si::quantities::{
     Dimensionless, Frequency, Length, ReciprocalLength, Velocity,
 };
+use eunomia::scaled_power::{scaled_power_ratio, scaled_power_ratio_unit};
 use kwavers_core::constants::acoustic_parameters::{ABSORPTION_TISSUE, WATER_ABSORPTION_ALPHA_0};
 use kwavers_core::constants::numerical::{CM_TO_M, TWO_PI};
 use kwavers_core::constants::{DB_TO_NP, REFERENCE_FREQUENCY_HZ};
@@ -95,7 +96,8 @@ impl PowerLawAbsorption {
         }
         let loss = evaluate(
             self.reference_loss,
-            frequency / self.reference_frequency,
+            frequency,
+            self.reference_frequency,
             self.exponent,
         );
         if !loss.as_base().is_finite() {
@@ -144,19 +146,31 @@ impl PowerLawAbsorption {
 #[must_use]
 #[inline]
 pub fn reference_loss_from_decibels_per_centimetre(decibels: f64) -> ReciprocalLength {
-    ReciprocalLength::from_base(decibels * DB_TO_NP * CM_TO_M.recip())
+    let value = if decibels.is_finite() {
+        scaled_power_ratio(decibels, [DB_TO_NP, CM_TO_M.recip()], [1.0; 2], [1.0; 2], 0.0)
+    } else {
+        decibels * DB_TO_NP * CM_TO_M.recip()
+    };
+    ReciprocalLength::from_base(value)
 }
 
 #[inline]
 fn evaluate(
     reference_loss: ReciprocalLength,
-    ratio: Dimensionless,
+    frequency: Frequency,
+    reference_frequency: Frequency,
     exponent: Dimensionless,
 ) -> ReciprocalLength {
     if reference_loss.into_base() == 0.0 {
         return reference_loss;
     }
-    reference_loss * ratio.into_base().powf(exponent.into_base())
+    let f = frequency.into_base();
+    let f_ref = reference_frequency.into_base();
+    let y = exponent.into_base();
+    if f == 0.0 {
+        return reference_loss * (f / f_ref).powf(y);
+    }
+    ReciprocalLength::from_base(scaled_power_ratio_unit(reference_loss.into_base(), f, f_ref, y))
 }
 
 /// Convert the k-Wave power-law absorption coefficient from
@@ -181,12 +195,18 @@ fn evaluate(
 #[must_use]
 #[inline]
 pub fn power_law_db_cm_to_np_omega_m(alpha_db_cm: f64, alpha_power: f64) -> f64 {
-    // The `/ CM_TO_M` factor converts dB/cm → dB/m (1/0.01 = 100).
-    angular_frequency_prefactor(
-        reference_loss_from_decibels_per_centimetre(alpha_db_cm),
-        Frequency::from_base(REFERENCE_FREQUENCY_HZ),
-        Dimensionless::from_base(alpha_power),
-    )
+    if alpha_db_cm.is_finite() && alpha_power.is_finite() {
+        return scaled_power_ratio(
+            alpha_db_cm,
+            [DB_TO_NP, CM_TO_M.recip()],
+            [1.0; 2],
+            [REFERENCE_FREQUENCY_HZ, TWO_PI],
+            alpha_power,
+        );
+    }
+    // Retain the legacy IEEE behavior outside the finite-input contract.
+    (alpha_db_cm * DB_TO_NP * CM_TO_M.recip())
+        * (REFERENCE_FREQUENCY_HZ * TWO_PI).recip().powf(alpha_power)
 }
 
 /// Convert a reference loss to the scalar coefficient of the angular-frequency
@@ -200,8 +220,14 @@ pub fn angular_frequency_prefactor(
     reference_frequency: Frequency,
     exponent: Dimensionless,
 ) -> f64 {
+    let a = reference_loss.into_base();
+    let f_ref = reference_frequency.into_base();
+    let y = exponent.into_base();
+    if a.is_finite() && f_ref.is_finite() && f_ref > 0.0 && y.is_finite() {
+        return scaled_power_ratio(a, [1.0; 2], [1.0; 2], [f_ref, TWO_PI], y);
+    }
     let omega_ref = reference_frequency * TWO_PI;
-    reference_loss.into_base() * omega_ref.into_base().recip().powf(exponent.into_base())
+    a * omega_ref.into_base().recip().powf(y)
 }
 
 /// Amplitude attenuation `α(f)` [Np·m⁻¹] at frequency `f` for the k-Wave
@@ -226,12 +252,21 @@ pub fn power_law_db_cm_to_np_m(alpha_db_cm: f64, alpha_power: f64, freq_hz: f64)
     if !freq_hz.is_finite() || freq_hz <= 0.0 {
         return 0.0;
     }
-    evaluate(
-        reference_loss_from_decibels_per_centimetre(alpha_db_cm),
-        Frequency::from_base(freq_hz) / Frequency::from_base(REFERENCE_FREQUENCY_HZ),
-        Dimensionless::from_base(alpha_power),
-    )
-    .into_base()
+    if alpha_db_cm.is_finite() && alpha_power.is_finite() {
+        return scaled_power_ratio(
+            alpha_db_cm,
+            [DB_TO_NP, CM_TO_M.recip()],
+            [freq_hz, 1.0],
+            [REFERENCE_FREQUENCY_HZ, 1.0],
+            alpha_power,
+        );
+    }
+    // Preserve legacy nonfinite behavior, including the zero-loss shortcut.
+    let a = alpha_db_cm * DB_TO_NP * CM_TO_M.recip();
+    if a == 0.0 {
+        return a;
+    }
+    a * (freq_hz / REFERENCE_FREQUENCY_HZ).powf(alpha_power)
 }
 
 /// k-Wave `dB/(MHz^y·cm)` power-law prefactor that reproduces a given
@@ -255,6 +290,15 @@ pub fn np_m_to_power_law_db_cm(alpha_np_m: f64, freq_hz: f64, alpha_power: f64) 
     if !freq_hz.is_finite() || freq_hz <= 0.0 {
         return 0.0;
     }
+    if alpha_np_m.is_finite() && alpha_power.is_finite() {
+        return scaled_power_ratio(
+            alpha_np_m,
+            [CM_TO_M / DB_TO_NP, 1.0],
+            [REFERENCE_FREQUENCY_HZ, 1.0],
+            [freq_hz, 1.0],
+            alpha_power,
+        );
+    }
     alpha_np_m * (CM_TO_M / DB_TO_NP) * (REFERENCE_FREQUENCY_HZ / freq_hz).powf(alpha_power)
 }
 
@@ -267,6 +311,15 @@ pub fn np_m_to_power_law_db_cm(alpha_np_m: f64, freq_hz: f64, alpha_power: f64) 
 #[must_use]
 #[inline]
 pub fn np_omega_m_to_power_law_db_cm(alpha_si: f64, alpha_power: f64) -> f64 {
+    if alpha_si.is_finite() && alpha_power.is_finite() {
+        return scaled_power_ratio(
+            alpha_si,
+            [CM_TO_M / DB_TO_NP, 1.0],
+            [TWO_PI, REFERENCE_FREQUENCY_HZ],
+            [1.0; 2],
+            alpha_power,
+        );
+    }
     alpha_si * (TWO_PI * REFERENCE_FREQUENCY_HZ).powf(alpha_power) * CM_TO_M / DB_TO_NP
 }
 
@@ -281,7 +334,12 @@ pub fn np_omega_m_to_power_law_db_cm(alpha_si: f64, alpha_power: f64) -> f64 {
 #[must_use]
 #[inline]
 pub const fn db_per_cm_mhz_to_np_per_m_mhz(alpha_db_cm_mhz: f64) -> f64 {
-    alpha_db_cm_mhz * DB_TO_NP * 100.0
+    let first = alpha_db_cm_mhz * DB_TO_NP;
+    if first.abs() < f64::MIN_POSITIVE {
+        alpha_db_cm_mhz * (DB_TO_NP * 100.0)
+    } else {
+        first * 100.0
+    }
 }
 
 /// k-Wave `dB/(MHz^y·cm)` prefactor as an `Np/(m·Hz^y)` prefactor for solvers
