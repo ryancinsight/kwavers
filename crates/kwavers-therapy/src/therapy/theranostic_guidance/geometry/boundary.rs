@@ -1,3 +1,5 @@
+use aequitas::systems::si::quantities::Length;
+use gaia_cartesian::centered_sample_index;
 use leto::{Array2, Array3};
 
 use kwavers_core::error::{KwaversError, KwaversResult};
@@ -6,7 +8,12 @@ use super::types::IndexBounds3;
 
 /// Grid center in fractional index coordinates: `((n-1)/2, (m-1)/2)`.
 pub fn centered_origin_2d(nx: usize, ny: usize) -> (f64, f64) {
-    ((nx - 1) as f64 * 0.5, (ny - 1) as f64 * 0.5)
+    let unit_spacing = Length::from_base(1.0);
+    let origin = Length::from_base(0.0);
+    (
+        centered_sample_index(nx, origin, unit_spacing),
+        centered_sample_index(ny, origin, unit_spacing),
+    )
 }
 
 /// 4-connected boundary test for a voxel in a 2-D bool array.

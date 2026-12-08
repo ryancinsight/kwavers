@@ -1,9 +1,8 @@
 //! Signal generation, frequency-bin extraction, and grid-mapping helpers
 //! for the breast UST PSTD acquisition pipeline.
 
+use super::super::sampling::{centered_grid_point, nearest_centered_grid_point};
 use super::BreastUstPstdDatasetConfig;
-use aequitas::systems::si::quantities::Length;
-use aequitas::systems::si::units::Meter;
 use kwavers_boundary::CPMLConfig;
 use kwavers_core::constants::numerical::TWO_PI;
 use kwavers_core::error::{KwaversError, KwaversResult};
@@ -70,34 +69,7 @@ pub(super) fn map_ring_point_to_grid(
     spacing_m: f64,
     point: ElementPosition,
 ) -> KwaversResult<(usize, usize, usize)> {
-    let center = [
-        0.5 * (nx - 1) as f64 * spacing_m,
-        0.5 * (ny - 1) as f64 * spacing_m,
-        0.5 * (nz - 1) as f64 * spacing_m,
-    ];
-    let coord = [
-        center[0] + point.x.in_unit::<Meter>(),
-        center[1] + point.y.in_unit::<Meter>(),
-        center[2] + point.z.in_unit::<Meter>(),
-    ];
-    let max = [
-        (nx - 1) as f64 * spacing_m,
-        (ny - 1) as f64 * spacing_m,
-        (nz - 1) as f64 * spacing_m,
-    ];
-    for axis in 0..3 {
-        if coord[axis] < 0.0 || coord[axis] > max[axis] {
-            return Err(KwaversError::InvalidInput(format!(
-                "ring point {:?} maps outside centered PSTD grid bounds {:?}",
-                point, max
-            )));
-        }
-    }
-    Ok((
-        (coord[0] / spacing_m).round() as usize,
-        (coord[1] / spacing_m).round() as usize,
-        (coord[2] / spacing_m).round() as usize,
-    ))
+    nearest_centered_grid_point((nx, ny, nz), spacing_m, point)
 }
 
 pub(super) fn grid_index_to_ring_point(
@@ -105,16 +77,7 @@ pub(super) fn grid_index_to_ring_point(
     spacing_m: f64,
     (ix, iy, iz): (usize, usize, usize),
 ) -> ElementPosition {
-    let center = [
-        0.5 * (nx - 1) as f64,
-        0.5 * (ny - 1) as f64,
-        0.5 * (nz - 1) as f64,
-    ];
-    ElementPosition {
-        x: Length::from_unit::<Meter>((ix as f64 - center[0]) * spacing_m),
-        y: Length::from_unit::<Meter>((iy as f64 - center[1]) * spacing_m),
-        z: Length::from_unit::<Meter>((iz as f64 - center[2]) * spacing_m),
-    }
+    centered_grid_point((nx, ny, nz), spacing_m, (ix, iy, iz))
 }
 
 pub(super) fn time_steps_for_frequency(

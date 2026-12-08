@@ -3,6 +3,8 @@
 //! This module defines the core grid structure for spatial discretization.
 
 use super::error::GridError;
+use eunomia::FloatElement;
+use gaia_cartesian::{sample_coordinate, GridAxisError, UniformGrid};
 use leto::Array3;
 use log::debug;
 
@@ -244,9 +246,9 @@ impl Grid {
     #[inline]
     pub fn indices_to_coordinates(&self, i: usize, j: usize, k: usize) -> (f64, f64, f64) {
         (
-            (i as f64).mul_add(self.dx, self.origin[0]),
-            (j as f64).mul_add(self.dy, self.origin[1]),
-            (k as f64).mul_add(self.dz, self.origin[2]),
+            sample_coordinate(f64::from_count(i), self.dx, self.origin[0]),
+            sample_coordinate(f64::from_count(j), self.dy, self.origin[1]),
+            sample_coordinate(f64::from_count(k), self.dz, self.origin[2]),
         )
     }
 
@@ -258,41 +260,56 @@ impl Grid {
             GridDimension::Y => (self.ny, self.dy, self.origin[1]),
             GridDimension::Z => (self.nz, self.dz, self.origin[2]),
         };
-        (0..count).map(move |i| (i as f64).mul_add(spacing, origin))
+        (0..count).map(move |i| sample_coordinate(f64::from_count(i), spacing, origin))
     }
 
-    /// Convert physical position to grid indices.
+    /// Locate the cell containing a physical position relative to the grid origin.
     ///
-    /// # Theorem
-    ///
-    /// For Cartesian grid coordinates `x_i = origin_x + i dx`, the inverse
-    /// cell lookup is `i = floor((x - origin_x) / dx)`. This preserves
-    /// consistency with [`Self::indices_to_coordinates`] for nonzero-origin
-    /// source and sensor grids.
+    /// The upper face of the domain belongs to the last cell. For an
+    /// upper-exclusive lookup, use [`crate::CoordinateSystem::position_to_indices`].
+    /// A nonfinite position or a grid with an unrepresentable axis has no cell.
+    /// The exact rounded interior face belongs to the higher-index cell.
     #[must_use]
     #[inline]
     pub fn position_to_indices(&self, x: f64, y: f64, z: f64) -> Option<(usize, usize, usize)> {
-        let max_x = (self.nx as f64).mul_add(self.dx, self.origin[0]);
-        let max_y = (self.ny as f64).mul_add(self.dy, self.origin[1]);
-        let max_z = (self.nz as f64).mul_add(self.dz, self.origin[2]);
+        self.locate_cell::<true>([x, y, z])
+    }
 
-        if x < self.origin[0]
-            || y < self.origin[1]
-            || z < self.origin[2]
-            || x > max_x
-            || y > max_y
-            || z > max_z
-        {
-            return None;
-        }
+    /// Prepare a snapshot of the grid geometry for repeated cell lookups.
+    ///
+    /// Coordinates are in meters in x, y, z order. Prepare a new snapshot if
+    /// the grid origin, dimensions or spacing change.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first invalid or unrepresentable axis in x, y, z order.
+    #[inline]
+    pub fn prepare_cell_lookup(&self) -> Result<UniformGrid<3>, GridAxisError> {
+        UniformGrid::try_new(
+            [self.nx, self.ny, self.nz],
+            [self.dx, self.dy, self.dz],
+            self.origin,
+        )
+    }
 
-        // Using floor is safer and more predictable than rounding
-        let i = ((x - self.origin[0]) / self.dx).floor() as usize;
-        let j = ((y - self.origin[1]) / self.dy).floor() as usize;
-        let k = ((z - self.origin[2]) / self.dz).floor() as usize;
+    #[inline]
+    pub(crate) fn locate_cell<const INCLUDE_UPPER_FACE: bool>(
+        &self,
+        position: [f64; 3],
+    ) -> Option<(usize, usize, usize)> {
+        let geometry = self.prepare_cell_lookup().ok()?;
+        let [i, j, k] = if INCLUDE_UPPER_FACE {
+            geometry.locate_including_upper(position)?
+        } else {
+            geometry.locate(position)?
+        };
+        Some((i, j, k))
+    }
 
-        // Clamp to ensure the index is within bounds, preventing off-by-one due to floating point issues
-        Some((i.min(self.nx - 1), j.min(self.ny - 1), k.min(self.nz - 1)))
+    #[inline]
+    pub(crate) fn contains_position(&self, position: [f64; 3]) -> bool {
+        self.prepare_cell_lookup()
+            .is_ok_and(|geometry| geometry.contains(position))
     }
 
     /// Create a zero-initialized field with grid dimensions

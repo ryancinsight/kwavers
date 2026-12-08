@@ -6,6 +6,9 @@ use leto::Array3;
 
 use kwavers_core::error::{KwaversError, KwaversResult};
 
+use aequitas::systems::si::quantities::Length;
+use gaia_cartesian::centered_sample_index;
+
 use super::super::abdominal3d::bowl::{bowl_elements, BOWL_THETA_MAX_RAD};
 use super::super::abdominal3d::coord_convert::{exterior_air_mask, nearest_exterior_skin_point};
 use super::super::Point3;
@@ -31,7 +34,11 @@ pub(super) fn abdominal_bowl_candidates(
     let n = volume.body_mask.shape()[0];
     let exterior = exterior_air_mask(&volume.body_mask);
     let focus_m = grid_point_m(volume.focus, n, volume.spacing_m);
-    let center = [0.5 * (n - 1) as f64; 3];
+    let center = [centered_sample_index(
+        n,
+        Length::from_base(0.0),
+        Length::from_base(volume.spacing_m),
+    ); 3];
     let skin_m = if let Some(skin) = volume.aperture_skin {
         grid_point_m(skin, n, volume.spacing_m)
     } else {

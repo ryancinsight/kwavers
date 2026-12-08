@@ -2,6 +2,10 @@
 
 use aequitas::systems::si::quantities::Length;
 use aequitas::systems::si::units::Meter;
+use gaia_cartesian::{
+    centered_sample_index, centered_sample_position, nearest_sample_index_clamped,
+    uniform_displacement,
+};
 use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_math::sinc;
 use kwavers_transducer::transducers::ElementPosition;
@@ -65,13 +69,11 @@ impl GridSpec {
     #[must_use]
     pub fn center_at(self, ix: usize, iy: usize, iz: usize) -> ElementPosition {
         let (nx, ny, nz) = self.dimensions;
-        let cx = 0.5 * nx as f64;
-        let cy = 0.5 * ny as f64;
-        let cz = 0.5 * nz as f64;
+        let spacing = Length::from_base(self.spacing_m);
         ElementPosition {
-            x: Length::from_unit::<Meter>((ix as f64 + 0.5 - cx) * self.spacing_m),
-            y: Length::from_unit::<Meter>((iy as f64 + 0.5 - cy) * self.spacing_m),
-            z: Length::from_unit::<Meter>((iz as f64 + 0.5 - cz) * self.spacing_m),
+            x: centered_sample_position(nx, ix as f64, spacing),
+            y: centered_sample_position(ny, iy as f64, spacing),
+            z: centered_sample_position(nz, iz as f64, spacing),
         }
     }
 
@@ -239,16 +241,16 @@ fn within_stencil_support(grid: GridSpec, point: ElementPosition, half_width: is
 }
 
 fn axis_within_support(n: usize, spacing_m: f64, value_m: f64, half_width: isize) -> bool {
-    let min_center = (0.5 - 0.5 * n as f64) * spacing_m;
-    let max_center = (n as f64 - 0.5 - 0.5 * n as f64) * spacing_m;
-    let support = half_width as f64 * spacing_m;
+    let spacing = Length::from_base(spacing_m);
+    let min_center = *centered_sample_position(n, 0.0, spacing).as_base();
+    let max_center = *centered_sample_position(n, (n - 1) as f64, spacing).as_base();
+    let support = *uniform_displacement(half_width as f64, spacing).as_base();
     value_m >= min_center - support && value_m <= max_center + support
 }
 
 fn nearest_axis(n: usize, spacing_m: f64, value_m: f64) -> usize {
-    let center = 0.5 * n as f64;
-    let raw = value_m / spacing_m + center - 0.5;
-    raw.round().clamp(0.0, (n - 1) as f64) as usize
+    let index = centered_sample_index(n, Length::from_base(value_m), Length::from_base(spacing_m));
+    nearest_sample_index_clamped(n, index).unwrap_or(0)
 }
 
 fn on_grid_axes(grid: GridSpec, point: ElementPosition, nearest: [usize; 3]) -> [bool; 3] {

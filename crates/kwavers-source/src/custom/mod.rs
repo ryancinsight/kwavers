@@ -69,8 +69,11 @@ impl Source for SimpleCustomSource {
         debug_assert_eq!(mask.shape(), [grid.nx, grid.ny, grid.nz]);
         mask.fill(0.0);
 
-        for (pos_idx, (x, y, z)) in self.positions.iter().enumerate() {
-            if let Some((i, j, k)) = grid.position_to_indices(*x, *y, *z) {
+        let Ok(geometry) = grid.prepare_cell_lookup() else {
+            return;
+        };
+        for (pos_idx, &(x, y, z)) in self.positions.iter().enumerate() {
+            if let Some([i, j, k]) = geometry.locate_including_upper([x, y, z]) {
                 mask[[i, j, k]] = self.weights[pos_idx];
             }
         }
@@ -99,13 +102,16 @@ impl Source for SimpleCustomSource {
     }
 
     fn get_source_term(&self, t: f64, x: f64, y: f64, z: f64, grid: &Grid) -> f64 {
-        let Some(query_index) = grid.position_to_indices(x, y, z) else {
+        let Ok(geometry) = grid.prepare_cell_lookup() else {
+            return 0.0;
+        };
+        let Some(query_index) = geometry.locate_including_upper([x, y, z]) else {
             return 0.0;
         };
 
         let mut weight_at_cell = None;
-        for (pos_idx, (px, py, pz)) in self.positions.iter().enumerate() {
-            if grid.position_to_indices(*px, *py, *pz) == Some(query_index) {
+        for (pos_idx, &(px, py, pz)) in self.positions.iter().enumerate() {
+            if geometry.locate_including_upper([px, py, pz]) == Some(query_index) {
                 weight_at_cell = Some(self.weights[pos_idx]);
             }
         }
@@ -293,6 +299,23 @@ mod tests {
             source.get_source_term(0.0, empty_cell.0, empty_cell.1, empty_cell.2, &grid),
             0.0
         );
+    }
+
+    #[test]
+    fn mask_and_source_term_agree_on_a_translated_upper_face() {
+        let mut grid = Grid::new(4, 3, 2, 0.25, 0.5, 1.0).unwrap();
+        grid.origin = [-1.0, 2.0, 3.0];
+        let source = SimpleCustomSource::new(
+            vec![(0.0, 2.0, 3.0), (f64::NAN, 2.0, 3.0)],
+            vec![2.0, 7.0],
+            Arc::new(ConstantSignal(3.0)),
+            SourceField::Pressure,
+        );
+        let mask = source.create_mask(&grid);
+
+        assert_eq!(mask[[3, 0, 0]], 2.0);
+        assert_eq!(source.get_source_term(0.0, 0.0, 2.0, 3.0, &grid), 6.0);
+        assert_eq!(source.get_source_term(0.0, f64::NAN, 2.0, 3.0, &grid), 0.0);
     }
 
     #[test]
