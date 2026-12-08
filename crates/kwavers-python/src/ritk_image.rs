@@ -1,6 +1,6 @@
 //! Shared RITK NIfTI boundary for axis-aligned planning and inversion.
 //!
-//! RITK world coordinates are LPS millimetres. Canonical simulation indices
+//! NIfTI world coordinates are converted to LPS millimetres. Canonical simulation indices
 //! increase toward right, posterior, inferior (RPI), so the existing
 //! negative-z transcranial cap lies on the superior side of the focus.
 //! Signed permutations/flips are lossless. Oblique/sheared acquisitions
@@ -12,19 +12,22 @@ use leto::Array3;
 use numpy::{PyArray3, ToPyArray};
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
-use ritk_io::ImageReader;
+use ritk_nifti::{NiftiDocument, NiftiDocumentHeader};
 use std::path::Path;
 
 // Tolerance for floating-point direction cosines, not a resampling rule.
 const AXIS_TOLERANCE: f64 = 1e-6;
 // Maximum accepted difference in corresponding voxel world coordinates (mm).
 const GRID_TOLERANCE_MM: f64 = 1e-3;
+// The low three bits encode space independently of the temporal unit.
+const SPATIAL_UNIT_MASK: i32 = 0x07;
 
 /// Load a NIfTI volume through RITK, in canonical RPI anatomical axis order.
 ///
 /// Returns (volume, spacing_mm), with array axes increasing toward right,
 /// posterior and inferior. Axis-aligned permutations/flips are lossless;
 /// oblique/sheared images raise ValueError and must be resampled first.
+/// Requires an active sform or qform and declared spatial units (m, mm, or µm).
 /// The tuple is a local-grid interface, not an absolute patient transform.
 /// The file-based FUS planner also returns its voxel-to-LPS affine.
 #[pyfunction]
@@ -46,16 +49,50 @@ pub fn load_ritk_nifti(path: &Path) -> PyResult<(Array3<f64>, [f64; 3])> {
 }
 
 pub(super) fn load_canonical_nifti(path: &Path) -> PyResult<RitkVolume> {
-    let reader = ritk_io::format::nifti::native::NiftiReader::new(SequentialBackend);
-    let image = reader.read(path).map_err(|err| {
+    let load_error = |err: &dyn std::fmt::Display| {
         PyRuntimeError::new_err(format!(
             "RITK NIfTI load failed for '{}': {err}",
             path.display()
         ))
-    })?;
-    let volume =
+    };
+    let document = NiftiDocument::read(path).map_err(|err| load_error(&err))?;
+    let mm_per_unit = spatial_scale_to_mm(document.header(), path)?;
+    // Decode the same bytes whose header was checked, inflating gzip only once.
+    let image =
+        ritk_io::read_nifti_from_bytes_native(document.uncompressed_bytes(), &SequentialBackend)
+            .map_err(|err| load_error(&err))?;
+    drop(document);
+    let mut volume =
         native_image_to_volume(&image).map_err(|err| PyRuntimeError::new_err(err.to_string()))?;
+
+    // The native reader converts RAS to LPS but leaves the file's length unit.
+    // Convert the linear part and translation together, leaving the homogeneous row intact.
+    for row in &mut volume.affine[..3] {
+        for value in row {
+            *value *= mm_per_unit;
+        }
+    }
+    let (dx, dy, dz) = volume.voxel_spacing_mm;
+    volume.voxel_spacing_mm = (dx * mm_per_unit, dy * mm_per_unit, dz * mm_per_unit);
     canonical_rpi(volume)
+}
+
+fn spatial_scale_to_mm(header: &NiftiDocumentHeader, path: &Path) -> PyResult<f64> {
+    if header.sform_code <= 0 && header.qform_code <= 0 {
+        return Err(PyValueError::new_err(format!(
+            "NIfTI '{}' has no anatomical transform: an active sform or qform is required",
+            path.display()
+        )));
+    }
+    match header.xyzt_units & SPATIAL_UNIT_MASK {
+        1 => Ok(1_000.0), // metres
+        2 => Ok(1.0),     // millimetres
+        3 => Ok(0.001),   // micrometres
+        code => Err(PyValueError::new_err(format!(
+            "NIfTI '{}' has unspecified or unsupported spatial units (xyzt_units spatial code {code}); declare metres, millimetres, or micrometres",
+            path.display()
+        ))),
+    }
 }
 
 fn canonical_rpi(mut volume: RitkVolume) -> PyResult<RitkVolume> {

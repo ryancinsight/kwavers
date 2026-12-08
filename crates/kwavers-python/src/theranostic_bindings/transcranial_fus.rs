@@ -40,6 +40,7 @@ use helpers::{brain_centroid, plan_to_pydict};
 ///
 /// Inputs are losslessly reoriented to RPI; oblique acquisitions require
 /// explicit resampling, and segmentation geometry must match CT.
+/// Both files require an active sform or qform and declared spatial units.
 /// Returns planning arrays and their voxel-to-LPS affine in millimetres.
 #[pyfunction]
 #[pyo3(signature = (

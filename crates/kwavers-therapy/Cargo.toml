@@ -9,6 +9,7 @@ license = "MIT"
 repository = "https://github.com/ryancinsight/kwavers"
 
 [dependencies]
+gaia-cartesian.workspace = true
 horae-civil-time = { workspace = true }
 aequitas = { workspace = true }
 asclepius = { workspace = true }

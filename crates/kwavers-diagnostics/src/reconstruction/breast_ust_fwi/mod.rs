@@ -12,6 +12,7 @@ mod phantom_hdf5;
 mod phantom_mat5;
 mod phantom_types;
 mod reduction;
+mod sampling;
 
 pub use dataset::{
     generate_breast_ust_pstd_frequency_dataset, snap_multi_row_ring_array_to_grid,

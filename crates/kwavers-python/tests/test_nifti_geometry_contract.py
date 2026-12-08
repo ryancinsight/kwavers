@@ -1,5 +1,6 @@
-"""Independent NIfTI sform fixtures; no additional imaging dependency."""
+"""Independent NIfTI header fixtures with no imaging dependency."""
 
+import gzip
 import struct
 
 import numpy as np
@@ -7,7 +8,7 @@ import pykwavers as kw
 import pytest
 
 
-def write_nifti(path, data, ras_affine):
+def write_nifti(path, data, ras_affine, *, spatial_unit=2, sform_code=1, qform=False):
     data = np.asarray(data, dtype="<f4")
     header = bytearray(352)
     struct.pack_into("<i", header, 0, 348)
@@ -17,11 +18,15 @@ def write_nifti(path, data, ras_affine):
     struct.pack_into("<8f", header, 76, 1.0, *spacing, 1.0, 1.0, 1.0, 1.0)
     struct.pack_into("<f", header, 108, 352.0)
     struct.pack_into("<f", header, 112, 1.0)
-    header[123] = 2  # mm
-    struct.pack_into("<2h", header, 252, 0, 1)
+    header[123] = spatial_unit
+    struct.pack_into("<2h", header, 252, int(qform), sform_code)
+    if qform:
+        # A 180-degree rotation around X gives RPI from RAS with qfac=+1.
+        struct.pack_into("<6f", header, 256, 1.0, 0.0, 0.0, *ras_affine[:3, 3])
     struct.pack_into("<12f", header, 280, *ras_affine[:3].ravel())
     header[344:348] = b"n+1\0"
-    path.write_bytes(header + data.tobytes(order="F"))
+    payload = header + data.tobytes(order="F")
+    path.write_bytes(gzip.compress(payload) if path.suffix == ".gz" else payload)
 
 
 def test_axis_permutation_and_flip_preserve_anatomical_volume(tmp_path):
@@ -51,9 +56,12 @@ def test_planner_rejects_shifted_segmentation_and_oblique_images(tmp_path):
     write_nifti(ct, data, affine)
     seg = tmp_path / "seg.nii"
     shifted = affine.copy()
-    shifted[0, 3] = 1.0
+    shifted[0, 3] = 6.0
     write_nifti(seg, np.ones_like(data), shifted)
     with pytest.raises(ValueError, match="geometry differs"):
+        kw.run_transcranial_fus_planning_from_ritk_ct(str(ct), str(seg), element_count=1)
+    write_nifti(seg, np.ones((4, 2, 2)), affine)
+    with pytest.raises(ValueError, match="shapes differ"):
         kw.run_transcranial_fus_planning_from_ritk_ct(str(ct), str(seg), element_count=1)
     oblique = tmp_path / "oblique.nii"
     angle = 0.2
@@ -64,3 +72,86 @@ def test_planner_rejects_shifted_segmentation_and_oblique_images(tmp_path):
     write_nifti(oblique, data, rotated)
     with pytest.raises(ValueError, match="axis-aligned"):
         kw.load_ct_nifti(str(oblique))
+
+
+@pytest.fixture
+def planning_volume():
+    marker = (1, 2, 1)
+    ct = np.full((4, 3, 3), -1000.0)
+    ct[marker] = 40.0
+    mask = np.zeros_like(ct)
+    mask[marker] = 1.0
+    affine = np.diag([1.0, -2.0, -3.0, 1.0])
+    affine[:3, 3] = [11.0, 12.0, 13.0]
+    return ct, mask, affine, marker
+
+
+@pytest.mark.parametrize("role", ["ct", "segmentation"])
+def test_planner_rejects_missing_anatomical_transform(tmp_path, planning_volume, role):
+    ct, mask, affine, _ = planning_volume
+    ct_path = tmp_path / "ct.nii"
+    seg_path = tmp_path / "seg.nii.gz"
+    write_nifti(ct_path, ct, affine, sform_code=int(role != "ct"))
+    write_nifti(seg_path, mask, affine, sform_code=int(role != "segmentation"))
+    with pytest.raises(ValueError, match="no anatomical transform"):
+        kw.run_transcranial_fus_planning_from_ritk_ct(
+            str(ct_path), str(seg_path), element_count=1
+        )
+
+
+@pytest.mark.parametrize("unit, message", [(1, "geometry differs"), (0, "spatial units")])
+def test_planner_rejects_identical_affines_with_mismatched_units(
+    tmp_path, planning_volume, unit, message
+):
+    ct, mask, affine, _ = planning_volume
+    ct_path = tmp_path / "ct.nii"
+    seg_path = tmp_path / "seg.nii"
+    write_nifti(ct_path, ct, affine)
+    write_nifti(seg_path, mask, affine, spatial_unit=unit)
+    with pytest.raises(ValueError, match=message):
+        kw.run_transcranial_fus_planning_from_ritk_ct(
+            str(ct_path), str(seg_path), element_count=1
+        )
+
+
+@pytest.mark.parametrize("unit, units_per_mm", [(2, 1.0), (1, 0.001), (3, 1000.0)])
+def test_planner_accepts_equivalent_grids_and_places_superior_cap(
+    tmp_path, planning_volume, unit, units_per_mm
+):
+    ct, mask, affine, marker = planning_volume
+    ct_path = tmp_path / "ct.nii"
+    seg_path = tmp_path / "seg.nii.gz"
+    write_nifti(ct_path, ct, affine)
+    equivalent = affine.copy()
+    equivalent[:3] *= units_per_mm
+    # The temporal-unit bits (seconds) must not affect spatial interpretation.
+    write_nifti(seg_path, mask, equivalent, spatial_unit=unit | 8)
+
+    radius_m = 0.02
+    plan = kw.run_transcranial_fus_planning_from_ritk_ct(
+        str(ct_path), str(seg_path), element_count=1, radius_m=radius_m, samples_per_ray=8
+    )
+    assert plan["voxel_orientation"] == "RPI"
+    assert tuple(plan["focus_index"]) == marker
+    np.testing.assert_array_equal(plan["subspot_indices"], [marker])
+    voxel_to_lps = np.asarray(plan["voxel_to_lps_mm"])
+    focus_lps = (voxel_to_lps @ np.array([*marker, 1]))[:3]
+    np.testing.assert_allclose(focus_lps, [-12.0, -8.0, 10.0], rtol=0, atol=1e-6)
+
+    element_offset_m = plan["element_positions_m"][0]
+    assert element_offset_m[2] < 0.0
+    assert np.linalg.norm(element_offset_m) == pytest.approx(radius_m)
+    # Map an RPI offset in metres into LPS using the returned grid directions.
+    directions_lps = voxel_to_lps[:3, :3] / [1.0, 2.0, 3.0]
+    element_lps = focus_lps + directions_lps @ element_offset_m * 1000.0
+    assert element_lps[2] > focus_lps[2]
+
+
+def test_qform_only_metres_are_loaded_as_millimetres(tmp_path, planning_volume):
+    ct, _, affine, _ = planning_volume
+    path = tmp_path / "qform.nii.gz"
+    affine[:3] *= 0.001
+    write_nifti(path, ct, affine, spatial_unit=1, sform_code=0, qform=True)
+    voxels, spacing = kw.load_ct_nifti(str(path))
+    np.testing.assert_array_equal(voxels, ct)
+    np.testing.assert_allclose(spacing, [1.0, 2.0, 3.0], rtol=0, atol=1e-6)
