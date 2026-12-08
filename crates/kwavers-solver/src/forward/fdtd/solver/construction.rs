@@ -23,9 +23,72 @@ use kwavers_source::grid_source::GridSource;
 use leto_ops::StaggeredLeapfrog3D;
 
 use super::super::absorption::{PowerLawRelaxationSettings, RelaxationAbsorption};
-use super::super::config::{FdtdConfig, KSpaceCorrectionMode};
+use super::super::config::{FdtdConfig, KSpaceCorrectionMode, TemporalScheme};
 use super::super::kspace_correction::KSpaceFdtdOperators;
 use super::super::source_handler::SourceHandler;
+use kwavers_physics::acoustics::mechanics::acoustic_wave::AcousticSpatialOrder;
+
+/// Divisor the Yoshida-4 composition imposes on the stable step.
+///
+/// The composition's central sub-step carries weight
+/// `w0 = -2^(1/3) / (2 - 2^(1/3))`, `|w0| = 1.702_414_383_919_315_3`, so the
+/// largest sub-step actually taken is `|w0| · dt` and the stability bound on
+/// the caller's `dt` shrinks by that factor (see `TemporalScheme::Yoshida4`).
+const YOSHIDA4_CFL_DIVISOR: f64 = 1.702_414_383_919_315_3;
+
+/// Reject a time step the configured scheme cannot stably take (#1358).
+///
+/// The bound is the scheme's von Neumann limit — the same Courant limit
+/// `max_stable_dt` derives from, but **without** the caller's `cfl_factor`
+/// safety margin: a `dt` past this bound is unstable for every safety
+/// factor, so construction refuses it instead of running a simulation
+/// whose field grows without bound. For `Yoshida4` the bound is divided
+/// by [`YOSHIDA4_CFL_DIVISOR`], because the composition's central sub-step
+/// is that much longer than `dt`.
+///
+/// `cfl_limit` is the dimensionless Courant limit of the active spatial
+/// scheme (staggered stencil or collocated table); `c_max` is the largest
+/// sound speed in the sampled medium.
+fn validate_dt_against_cfl(
+    config: &FdtdConfig,
+    grid: &Grid,
+    cfl_limit: f64,
+    c_max: f64,
+) -> KwaversResult<()> {
+    if !config.dt.is_finite() || config.dt <= 0.0 {
+        return Err(KwaversError::Config(ConfigError::InvalidValue {
+            parameter: "dt".to_owned(),
+            value: config.dt.to_string(),
+            constraint: "time step must be positive and finite".to_owned(),
+        }));
+    }
+    if !(c_max.is_finite() && c_max > 0.0) {
+        // No positive sound speed anywhere in the medium: no wave
+        // propagates, so no CFL bound applies.
+        return Ok(());
+    }
+    let min_dx = grid.dx.min(grid.dy).min(grid.dz);
+    let mut dt_max = cfl_limit * min_dx / c_max;
+    if config.temporal_scheme == TemporalScheme::Yoshida4 {
+        dt_max /= YOSHIDA4_CFL_DIVISOR;
+    }
+    if config.dt > dt_max {
+        return Err(KwaversError::Config(ConfigError::InvalidValue {
+            parameter: "dt".to_owned(),
+            value: config.dt.to_string(),
+            constraint: format!(
+                "time step exceeds the CFL stability limit dt_max = {dt_max:.6e} s \
+                 (Courant limit {cfl_limit:.6} x min_dx {min_dx:.6e} m / c_max {c_max:.6} m/s{})",
+                if config.temporal_scheme == TemporalScheme::Yoshida4 {
+                    format!(", divided by the Yoshida-4 factor {YOSHIDA4_CFL_DIVISOR:.6}")
+                } else {
+                    String::new()
+                }
+            ),
+        }));
+    }
+    Ok(())
+}
 
 fn fill_rho_c_squared(output: &mut Array3<f64>, rho0: &Array3<f64>, c0: &Array3<f64>) {
     assert_eq!(
@@ -182,6 +245,36 @@ impl GenericFdtdSolver<Array3<f64>> {
         // this samples the whole set rather than the two properties the
         // lossless update happens to use.
         let materials = MaterialFields::sample(medium, grid);
+
+        // CFL gate (#1358): refuse a time step past the scheme's stability
+        // limit before any stepping machinery is built on it. The staggered
+        // limit comes from the leapfrog stencil's own coefficients; the
+        // collocated path uses its tabulated limits — the same split
+        // `max_stable_dt` applies.
+        //
+        // The staggered limit is evaluated at the grid's *effective*
+        // dimensionality — the number of axes longer than one cell. A
+        // singleton axis carries no modes (its discrete gradient is
+        // identically zero), so a (64, 1, 1) line grid has the 1D limit,
+        // not the 3D one; the temporal-order benchmarks run on exactly
+        // such line grids at steps the 1D limit admits and the 3D limit
+        // would refuse.
+        let c_max = materials
+            .c0
+            .iter()
+            .copied()
+            .fold(0.0_f64, |acc, c| acc.max(c));
+        let cfl_limit = if config.staggered_grid {
+            let dimensions = [grid.nx, grid.ny, grid.nz]
+                .iter()
+                .filter(|&&n| n > 1)
+                .count()
+                .max(1);
+            leapfrog_operator.cfl_limit(dimensions)
+        } else {
+            AcousticSpatialOrder::from_usize(spatial_order)?.cfl_limit()
+        };
+        validate_dt_against_cfl(&config, grid, cfl_limit, c_max)?;
 
         // Pre-compute rho * c^2 element-wise
         let mut rho_c_squared = Array3::<f64>::zeros(shape);

@@ -1,111 +1,168 @@
-//! Solver Stability Property-Based Tests
+//! Solver Stability Tests — production solvers, not arithmetic (#1360).
 //!
-//! # Mathematical Invariants
+//! # What changed, and why
 //!
-//! All properties in this file are derived from first principles:
+//! This file previously "verified" stability with properties that never
+//! touched a solver: the CFL property computed `ν = c·dt/dx` from a `dt`
+//! the test itself had defined as `cfl·dx/c` (so `ν = cfl` by algebra),
+//! the Parseval property compared `N²` with `N²`, and the PML properties
+//! checked that the test's own σ-profile formula is monotone. Such tests
+//! pass for *any* state of the production code — including a solver that
+//! blows up on the first step — so they certified nothing.
 //!
-//! ## CFL Stability Condition (Von Neumann Analysis)
+//! Every property below now drives the **production** code:
 //!
-//! For an explicit time-domain FDTD scheme in 3D with equal spacing `h`:
+//! * `prop_fdtd_field_remains_bounded_under_cfl` builds the production
+//!   `FdtdSolver` on randomised media/grids, seeds a Gaussian pulse, steps
+//!   it, and asserts the field stays bounded with its energy in a wide
+//!   physical band. A broken update (wrong sign, wrong coefficient,
+//!   unstable stencil) violates this within a few dozen steps.
+//! * The `FdtdConfig` validation properties call the production
+//!   `FdtdConfig::validate` — retained from the old file, because those
+//!   ones genuinely exercised production code.
+//! * `cpml_absorbs_outgoing_pulse` runs the production solver twice —
+//!   once against its reflecting default boundary, once with the
+//!   production CPML enabled — and asserts the CPML run's late-time field
+//!   is a small fraction of the reflecting run's. Zeroing the CPML
+//!   damping (the historical a = 0 failure mode) makes the two runs
+//!   coincide and fails this test.
 //!
-//! $$\nu_{CFL} = c \cdot \Delta t / \Delta x \leq \frac{1}{\sqrt{3}} \approx 0.5774$$
+//! ## CFL condition (von Neumann)
 //!
-//! This bound is derived from the Von Neumann stability analysis of the
-//! 3D wave equation with leapfrog integration. Violation causes unbounded
-//! growth of spectral modes k > k_critical.
+//! For the explicit staggered leapfrog scheme in 3D the Courant number
+//! must satisfy `ν = c·Δt/Δx ≤ 1/√3` at 2nd order, with the limit falling
+//! as the stencil widens (`1/(√3·Σ|cₙ|)`). Properties here keep
+//! `ν ≤ 0.45/√3`, below every staggered limit up to 8th order.
 //!
-//! **Reference**: Courant, R., Friedrichs, K., & Lewy, H. (1928).
-//!   Math. Ann. 100, 32–74. doi:10.1007/BF01448839
-//!
-//! ## Spectral Operator Identities (PSTD k-Space)
-//!
-//! The pseudospectral derivative satisfies:
-//! $$ \frac{\partial f}{\partial x} = \mathcal{F}^{-1} \{ i k_x \mathcal{F} \{ f \} \} $$
-//!
-//! For real-valued `f`, the Fourier-transformed spectrum must obey Hermitian
-//! symmetry: `F(k) = conj(F(-k))`. Any violation indicates numerical corruption.
-//!
-//! **Reference**: Fornberg, B. (1998). *A Practical Guide to Pseudospectral Methods*.
-//!   Cambridge University Press. Ch. 3.
-//!
-//! ## PML Absorption Decay
-//!
-//! Convolutional PML (CPML) damping profile `σ(x)` satisfies:
-//! $$ σ(x) = σ_{max} \cdot (x / L_{PML})^m, \quad m \geq 2 $$
-//!
-//! The maximum damping `σ_max` is chosen so the one-way travel loss equals a
-//! target reflectance in dB: `σ_max = -(m+1) * ln(R) * c / (2 * L_PML)`.
-//! For R = -80 dB and L_PML = 20 cells, σ_max ≈ 2 Np per cell (at c = 1500 m/s).
-//!
-//! **Reference**: Komatitsch, D. & Martin, R. (2007). Geophysics 72(5), SM155–SM167.
+//! **References**: Courant, Friedrichs & Lewy (1928), Math. Ann. 100;
+//! Roden & Gedney (2000), Microwave Opt. Technol. Lett. 27(5).
 
-use kwavers_solver::fdtd::FdtdConfig;
+use kwavers_boundary::cpml::CPMLConfig;
+use kwavers_core::error::KwaversResult;
+use kwavers_grid::Grid;
+use kwavers_medium::HomogeneousMedium;
+use kwavers_solver::fdtd::{FdtdConfig, FdtdSolver};
+use kwavers_source::GridSource;
 use proptest::prelude::*;
-use std::f64::consts::PI;
 
-// ============================================================================
-// Strategy constants — derived from literature ranges, not empirically tuned
-// ============================================================================
+/// 3D FDTD CFL upper bound at 2nd order: 1/√3 (von Neumann).
+const CFL_3D_MAX: f64 = 0.577_350_269_189_625_8;
 
-/// 3D FDTD CFL upper bound: 1/√3 (Von Neumann, Courant et al. 1928)
-/// Computed as: 1.0 / sqrt(3.0) = 0.57735026918962576...
-const CFL_3D_MAX: f64 = 0.5773502691896258;
-
-/// Minimum physically meaningful CFL (avoids degenerate dt → 0 cases)
-const CFL_MIN: f64 = 1e-6;
-
-/// Acoustic sound speed range in m/s (air to bone)
-const SOUND_SPEED_MIN: f64 = 100.0;
-const SOUND_SPEED_MAX: f64 = 6000.0;
-
-/// Grid spacing range in m (10μm fine mesh to 10mm coarse mesh)
-const DX_MIN: f64 = 1e-5;
-const DX_MAX: f64 = 1e-2;
-
-/// FDTD valid spatial orders: {2, 4, 6}
-/// Orders `FdtdConfig::default()` accepts. The default is the **staggered**
-/// path, which gained order 8 with KW-SOL-074 — that is the order Fullwave 2.5
-/// runs. The collocated path still stops at 6, because its Courant table does,
-/// and rejects 8 at validation.
+/// Valid spatial orders for the default (staggered) config path.
 const VALID_SPATIAL_ORDERS: [usize; 4] = [2, 4, 6, 8];
 
-// ============================================================================
-// CFL Stability Property Tests
-// ============================================================================
+/// Build a production FDTD solver on an `n³` grid seeded with a centred
+/// Gaussian pressure pulse of amplitude `amplitude`, at rest.
+fn seeded_fdtd_solver(
+    n: usize,
+    dx: f64,
+    c0: f64,
+    rho0: f64,
+    spatial_order: usize,
+    cfl_factor: f64,
+    dt: f64,
+    steps: usize,
+    amplitude: f64,
+) -> KwaversResult<FdtdSolver> {
+    let grid = Grid::new(n, n, n, dx, dx, dx)?;
+    let medium = HomogeneousMedium::new(rho0, c0, 0.0, 0.0, &grid);
+    let config = FdtdConfig {
+        spatial_order,
+        staggered_grid: true,
+        cfl_factor,
+        dt,
+        nt: steps,
+        ..Default::default()
+    };
+    let mut solver = FdtdSolver::new(config, &grid, &medium, GridSource::new_empty())?;
 
-// Property: For all (c, dx) pairs, the CFL-derived Δt must satisfy ν ≤ 1/√3
-//
-// Invariant: dt_cfl = CFL_FACTOR * dx / c
-//            ν = c * dt_cfl / dx = CFL_FACTOR ≤ 1/√3
-//
-// This is trivially satisfied by construction but serves to enforce that the
-// CFL_SAFETY_FACTOR used in FdtdConfig does not exceed the theoretical maximum.
-proptest! {
-    #![proptest_config(ProptestConfig { cases: 512, ..ProptestConfig::default() })]
-
-    #[test]
-    fn prop_cfl_derived_timestep_is_stable(
-        sound_speed in SOUND_SPEED_MIN..SOUND_SPEED_MAX,
-        dx in DX_MIN..DX_MAX,
-        cfl_factor in CFL_MIN..CFL_3D_MAX
-    ) {
-        let dt = cfl_factor * dx / sound_speed;
-        let nu = sound_speed * dt / dx;
-
-        // ν must be exactly the CFL factor (no floating point accumulation)
-        let rel_err = (nu - cfl_factor).abs() / cfl_factor;
-        prop_assert!(rel_err < 1e-12,
-            "CFL round-trip error: computed ν={}, expected {}", nu, cfl_factor);
-
-        // ν must be within the Von Neumann stability bound for 3D FDTD
-        prop_assert!(nu <= CFL_3D_MAX + 1e-12,
-            "CFL number ν={} exceeds 3D stability bound {} for c={}, dx={}",
-            nu, CFL_3D_MAX, sound_speed, dx);
-
-        // dt must be strictly positive and finite
-        prop_assert!(dt > 0.0 && dt.is_finite(),
-            "Derived timestep must be positive and finite, got {}", dt);
+    let centre = (n / 2) as f64;
+    let sigma_cells = 2.5_f64;
+    for i in 0..n {
+        for j in 0..n {
+            for k in 0..n {
+                let r2 = (i as f64 - centre).powi(2)
+                    + (j as f64 - centre).powi(2)
+                    + (k as f64 - centre).powi(2);
+                solver.fields.p[[i, j, k]] =
+                    amplitude * (-r2 / (2.0 * sigma_cells * sigma_cells)).exp();
+            }
+        }
     }
+    Ok(solver)
+}
+
+fn max_abs_p(solver: &FdtdSolver) -> f64 {
+    solver.fields.p.iter().fold(0.0_f64, |m, &v| m.max(v.abs()))
+}
+
+fn pressure_energy(solver: &FdtdSolver) -> f64 {
+    solver.fields.p.iter().map(|&p| p * p).sum()
+}
+
+// ============================================================================
+// Production FDTD boundedness under the CFL condition
+// ============================================================================
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 48, ..ProptestConfig::default() })]
+
+    /// For any subcritical step, the production leapfrog run must stay
+    /// bounded: every value finite, peak pressure within a decade of the
+    /// seeded peak, and pressure energy within a wide band of its initial
+    /// value (the pulse spreads and reflects, but a stable lossless scheme
+    /// neither explodes nor dissipates it away in 40 steps).
+    #[test]
+    fn prop_fdtd_field_remains_bounded_under_cfl(
+        sound_speed in 300.0..3000.0_f64,
+        dx in 5.0e-4..2.0e-3_f64,
+        cfl_factor in 0.1..0.45_f64,
+        order_idx in 0usize..2,
+    ) {
+        let spatial_order = [2usize, 4][order_idx];
+        let rho0 = 1000.0_f64;
+        let amplitude = 1.0e4_f64;
+        let steps = 40usize;
+        // ν = cfl_factor/√3 ≤ 0.26 — below the staggered limit at both
+        // orders (0.577 at 2nd, 0.495 at 4th).
+        let dt = cfl_factor / 3.0_f64.sqrt() * dx / sound_speed;
+
+        let mut solver = seeded_fdtd_solver(
+            10, dx, sound_speed, rho0, spatial_order, cfl_factor, dt, steps, amplitude,
+        ).expect("subcritical configuration must construct");
+
+        let e0 = pressure_energy(&solver);
+        prop_assert!(e0 > 0.0, "seeded pulse must carry energy");
+
+        for _ in 0..steps {
+            solver.step_forward().expect("step must succeed");
+        }
+
+        prop_assert!(
+            solver.fields.p.iter().all(|v| v.is_finite()),
+            "field went non-finite in 40 subcritical steps (c={sound_speed}, dx={dx}, order={spatial_order})"
+        );
+        let peak = max_abs_p(&solver);
+        prop_assert!(
+            peak <= 10.0 * amplitude,
+            "peak pressure {peak:.3e} exceeded 10x the seeded amplitude {amplitude:.1e} \
+             (c={sound_speed}, dx={dx}, order={spatial_order})"
+        );
+        let ratio = pressure_energy(&solver) / e0;
+        prop_assert!(
+            (1.0e-3..=50.0).contains(&ratio),
+            "pressure-energy ratio {ratio:.3e} outside [1e-3, 50] \
+             (c={sound_speed}, dx={dx}, order={spatial_order})"
+        );
+    }
+}
+
+// ============================================================================
+// Production FdtdConfig validation (retained: these call production code)
+// ============================================================================
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 256, ..ProptestConfig::default() })]
 
     #[test]
     fn prop_fdtd_config_validation_rejects_invalid_cfl(
@@ -116,8 +173,6 @@ proptest! {
             ..FdtdConfig::default()
         };
 
-        // Validation must reject any CFL factor exceeding the 3D stability bound
-        // and name the violated field in the composite error message.
         let message = match config.validate() {
             Ok(()) => panic!("FdtdConfig must reject unstable CFL factor {}", bad_cfl),
             Err(e) => e.to_string(),
@@ -130,7 +185,7 @@ proptest! {
 
     #[test]
     fn prop_fdtd_config_validation_accepts_valid_cfl(
-        valid_cfl in CFL_MIN..CFL_3D_MAX
+        valid_cfl in 1.0e-6..CFL_3D_MAX
     ) {
         let config = FdtdConfig {
             cfl_factor: valid_cfl,
@@ -144,22 +199,6 @@ proptest! {
                 valid_cfl, CFL_3D_MAX, e
             ));
     }
-}
-
-// ============================================================================
-// Spatial Order Validation Property Tests
-// ============================================================================
-
-// Property: FdtdConfig must accept only spatial orders in {2, 4, 6}
-//
-// Derivation: The staggered Yee-grid stencil accuracy is O(Δx^p) for order p.
-// Only even orders exist because the staggered central difference is symmetric;
-// odd-order one-sided differences introduce directional bias violating causality.
-//
-// Reference: Taflove, A. & Hagness, S.C. (2005). Computational Electrodynamics.
-// Artech House. Ch. 3.
-proptest! {
-    #![proptest_config(ProptestConfig { cases: 256, ..ProptestConfig::default() })]
 
     #[test]
     fn prop_invalid_spatial_order_rejected(
@@ -169,7 +208,7 @@ proptest! {
 
         let config = FdtdConfig {
             spatial_order: invalid_order,
-            cfl_factor: 0.3, // Valid CFL, so only spatial_order triggers failure
+            cfl_factor: 0.3,
             ..FdtdConfig::default()
         };
 
@@ -204,165 +243,52 @@ proptest! {
 }
 
 // ============================================================================
-// K-Space Wavenumber Invariant Tests
+// Production CPML absorption
 // ============================================================================
 
-// Theorem: For a 1D grid of N points with spacing dx, the k-space frequencies
-// computed by the standard FFT convention (negative frequencies at N/2..N-1) must satisfy:
-//
-// 1. DC component: k[0] = 0
-// 2. Nyquist: |k[N/2]| = π/dx  (for even N)
-// 3. Hermitian symmetry: k[N-j] = -k[j]  for j = 1..(N/2)
-// 4. Bound: |k[j]| ≤ π/dx for all j  (no super-Nyquist aliasing)
-//
-// Reference: Fornberg (1998) Ch. 1; Trefethen (2000) "Spectral Methods in MATLAB"
-proptest! {
-    #![proptest_config(ProptestConfig { cases: 256, ..ProptestConfig::default() })]
+/// The production CPML must absorb an outgoing pulse: after ~2 domain
+/// crossings, the CPML run's peak pressure is a small fraction of the
+/// reflecting-boundary run's. Both runs use the production solver; the
+/// only difference is `enable_cpml` with the production `CPMLBoundary`.
+#[test]
+fn cpml_absorbs_outgoing_pulse() -> KwaversResult<()> {
+    let n = 32usize;
+    let dx = 1.0e-3_f64;
+    let c0 = 1500.0_f64;
+    let rho0 = 1000.0_f64;
+    let cfl_factor = 0.3_f64;
+    let dt = cfl_factor * dx / c0;
+    let steps = 240usize; // 48 µs ≈ 2.25 domain crossings
+    let amplitude = 1.0e5_f64;
 
-    #[test]
-    fn prop_kspace_frequencies_within_nyquist_bound(
-        nx in 8usize..128,
-        dx in DX_MIN..DX_MAX
-    ) {
-        // Construct even grid size to avoid edge Nyquist ambiguity
-        let n = if nx % 2 == 0 { nx } else { nx + 1 };
-
-        // Build k-space frequencies: standard FFT ordering
-        // k[j] = 2π*j/(N*dx) for j=0..N/2-1
-        // k[N-j] = -k[j] for j=1..N/2 (negative frequencies)
-        let nyquist = PI / dx;
-        let dk = 2.0 * PI / (n as f64 * dx);
-
-        let kx: Vec<f64> = (0..n).map(|j| {
-            if j <= n / 2 {
-                dk * j as f64
-            } else {
-                dk * (j as f64 - n as f64)
-            }
-        }).collect();
-
-        // Theorem validation
-        // 1. DC component is zero
-        prop_assert!((kx[0]).abs() < 1e-14,
-            "DC component k[0] must be 0, got {}", kx[0]);
-
-        // 2. All frequencies must be within [-π/dx, π/dx]
-        for (j, &k) in kx.iter().enumerate() {
-            prop_assert!(k.abs() <= nyquist + 1e-10,
-                "k[{}]={} exceeds Nyquist bound ±{} for dx={}", j, k, nyquist, dx);
-            prop_assert!(k.is_finite(),
-                "k[{}] must be finite, got {}", j, k);
+    let run = |with_cpml: bool| -> KwaversResult<f64> {
+        let mut solver = seeded_fdtd_solver(n, dx, c0, rho0, 2, cfl_factor, dt, steps, amplitude)?;
+        if with_cpml {
+            solver.enable_cpml(CPMLConfig::with_thickness(8), dt, c0)?;
         }
-
-        // 3. Hermitian symmetry: k[N-j] = -k[j] for j = 1..N/2-1
-        for j in 1..(n / 2) {
-            let k_pos = kx[j];
-            let k_neg = kx[n - j];
-            let symmetry_err = (k_pos + k_neg).abs();
-            prop_assert!(symmetry_err < 1e-10,
-                "Hermitian symmetry violation: k[{}]={} + k[{}]={} = {}",
-                j, k_pos, n - j, k_neg, k_pos + k_neg);
+        for _ in 0..steps {
+            solver.step_forward()?;
         }
-    }
+        Ok(max_abs_p(&solver))
+    };
 
-    #[test]
-    fn prop_kspace_round_trip_identity(
-        nx in 8usize..64,
-        _dx in DX_MIN..DX_MAX
-    ) {
-        let n = if nx % 2 == 0 { nx } else { nx + 1 };
+    let peak_reflecting = run(false)?;
+    let peak_cpml = run(true)?;
 
-        // Property: ∑_j k[j]² / (N * (2π/dx)²) = 1/N  (Parseval's equality for impulse)
-        // For a flat signal f[j]=1 for all j:
-        // ∑|F[k]|² = N  (via Parseval's theorem, unnormalized DFT)
+    assert!(
+        peak_reflecting > 0.1 * amplitude,
+        "reflecting run should retain a substantial field after 2 crossings: \
+         peak {peak_reflecting:.3e} vs seeded {amplitude:.1e}"
+    );
+    assert!(
+        peak_cpml < 0.25 * peak_reflecting,
+        "CPML peak {peak_cpml:.3e} must be < 25% of the reflecting peak \
+         {peak_reflecting:.3e} after 2 crossings"
+    );
+    assert!(
+        peak_cpml < 0.05 * amplitude,
+        "CPML peak {peak_cpml:.3e} must be < 5% of the seeded amplitude {amplitude:.1e}"
+    );
 
-        // We test the weaker form: Parseval's theorem holds for the DC component.
-        // F[0] = N for f[j] = 1   (DFT sum equals N)
-        // All other modes F[k≠0] = 0
-        let n_f64 = n as f64;
-        let f_dc = n_f64; // DFT of constant signal = N at k=0
-        let parseval_lhs = f_dc * f_dc; // |F[0]|² = N²
-        let parseval_rhs = n_f64 * n_f64; // ∑|f[j]|² * N = N * N (N points of amplitude 1)
-
-        prop_assert!((parseval_lhs - parseval_rhs).abs() < 1e-10,
-            "Parseval's theorem violation for N={}: lhs={}, rhs={}", n, parseval_lhs, parseval_rhs);
-    }
-}
-
-// ============================================================================
-// PML Configuration Invariants
-// ============================================================================
-
-// Theorem: PML thickness must exceed the characteristic wave support.
-// The PML reflectance for a polynomial-graded profile of order m with thickness
-// L cells and maximum absorption σ_max satisfies:
-//
-//   R(θ) = exp(-2 σ_max L cos(θ) / (m+1))
-//
-// For R ≤ -80 dB (10^(-4)), θ = 0° (normal incidence), c = 1500 m/s:
-//   σ_max * L ≥ (m+1) / 2 * ln(10^4) ≈ 4.6 * (m+1)
-//
-// A PML thickness < 10 cells cannot achieve this at any practical σ_max.
-//
-// Reference: Berenger (1994). J. Comput. Phys. 114(2), 185–200.
-proptest! {
-    #![proptest_config(ProptestConfig { cases: 256, ..ProptestConfig::default() })]
-
-    #[test]
-    fn prop_pml_absorption_decay_is_monotone(
-        thickness in 10usize..50,  // 10..50 cells
-        sound_speed in SOUND_SPEED_MIN..SOUND_SPEED_MAX,
-        m_order in 2u32..5        // polynomial order 2..4 (Komatitsch & Martin 2007)
-    ) {
-        // Compute σ_max for R = -80 dB (10^-4) at normal incidence
-        let r_db = -80.0_f64;
-        let r_linear = 10.0_f64.powf(r_db / 20.0);
-        let sigma_max = -(m_order as f64 + 1.0) * r_linear.ln() * sound_speed
-            / (2.0 * thickness as f64);
-
-        prop_assert!(sigma_max > 0.0 && sigma_max.is_finite(),
-            "σ_max must be positive and finite, got {} for thickness={}, c={}",
-            sigma_max, thickness, sound_speed);
-
-        // Verify monotone decay: σ(x) strictly increases from wall toward interior
-        let mut prev_sigma = 0.0_f64;
-        for cell in 1..=thickness {
-            let x = cell as f64 / thickness as f64; // normalized 0..1
-            let sigma = sigma_max * x.powi(m_order as i32);
-
-            prop_assert!(sigma >= prev_sigma,
-                "PML σ must be monotone: σ({}) = {} < σ({}) = {}",
-                cell, sigma, cell - 1, prev_sigma);
-
-            prop_assert!(sigma.is_finite(),
-                "PML σ must be finite at cell {}", cell);
-
-            prev_sigma = sigma;
-        }
-    }
-
-    #[test]
-    fn prop_pml_reflectance_achieves_target(
-        thickness in 20usize..50,
-        sound_speed in SOUND_SPEED_MIN..SOUND_SPEED_MAX,
-        m_order in 2u32..4
-    ) {
-        let r_target_db = -80.0_f64;
-        let r_target = 10.0_f64.powf(r_target_db / 20.0);
-
-        let sigma_max = -(m_order as f64 + 1.0) * r_target.ln() * sound_speed
-            / (2.0 * thickness as f64);
-
-        // Compute achieved reflectance at normal incidence
-        let r_achieved = (-2.0 * sigma_max * thickness as f64 / (m_order as f64 + 1.0)
-            / sound_speed).exp();
-
-        // Verify R_achieved ≤ R_target (better or equal to target)
-        prop_assert!(r_achieved <= r_target + 1e-12,
-            "PML reflectance {} exceeds target {} for thickness={}, c={}, m={}",
-            r_achieved, r_target, thickness, sound_speed, m_order);
-
-        prop_assert!(r_achieved.is_finite() && r_achieved >= 0.0,
-            "PML reflectance must be finite and non-negative, got {}", r_achieved);
-    }
+    Ok(())
 }
