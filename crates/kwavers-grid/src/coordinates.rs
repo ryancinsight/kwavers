@@ -3,8 +3,9 @@
 //! This module handles physical coordinate generation and position-to-index conversions.
 
 use crate::structure::{Grid, GridDimension};
+use aequitas::systems::si::quantities::Length;
 use eunomia::FloatElement;
-use gaia_cartesian::sample_coordinate;
+use gaia_cartesian::{nearest_sample_index, sample_coordinate, uniform_position};
 use leto::{Array1, Array3};
 
 /// Coordinate system operations
@@ -114,19 +115,32 @@ impl CoordinateSystem {
         y: f64,
         z: f64,
     ) -> Option<(usize, usize, usize)> {
-        if x < grid.origin[0] || y < grid.origin[1] || z < grid.origin[2] {
-            return None;
-        }
+        Self::position_to_nearest_indices_typed(grid, [x, y, z].map(Length::from_base))
+    }
 
-        let i = ((x - grid.origin[0]) / grid.dx).round() as usize;
-        let j = ((y - grid.origin[1]) / grid.dy).round() as usize;
-        let k = ((z - grid.origin[2]) / grid.dz).round() as usize;
-
-        if i >= grid.nx || j >= grid.ny || k >= grid.nz {
-            None
-        } else {
-            Some((i, j, k))
-        }
+    /// Locate the nearest sample in a grid anchored at its first sample.
+    ///
+    /// Positions below the origin are outside the grid. Upper half-sample
+    /// ties select the higher index, which is outside at the last sample.
+    #[must_use]
+    pub fn position_to_nearest_indices_typed(
+        grid: &Grid,
+        position: [Length<f64>; 3],
+    ) -> Option<(usize, usize, usize)> {
+        let sizes = [grid.nx, grid.ny, grid.nz];
+        let origins = grid.origin.map(Length::from_base);
+        let spacings = grid.spacing_typed();
+        let nearest = |axis: usize| {
+            let coordinate = position[axis];
+            let origin = origins[axis];
+            let spacing = spacings[axis];
+            if coordinate < origin || *spacing.as_base() <= 0.0 || !spacing.as_base().is_finite() {
+                return None;
+            }
+            let index = (coordinate - origin) / spacing;
+            nearest_sample_index(sizes[axis], *index.as_base())
+        };
+        Some((nearest(0)?, nearest(1)?, nearest(2)?))
     }
 
     /// Convert grid indices to physical position (center of cell)
@@ -162,8 +176,11 @@ impl CoordinateSystem {
             GridDimension::Y => (grid.ny, grid.dy, grid.origin[1]),
             GridDimension::Z => (grid.nz, grid.dz, grid.origin[2]),
         };
-        let length = n as f64 * d;
-        Array1::from_shape_fn([n], |[i]| (i as f64).mul_add(d, o) - length / 2.0 + d / 2.0)
+        let length =
+            *gaia_cartesian::uniform_displacement(n as f64, Length::from_base(d)).as_base();
+        Array1::from_shape_fn([n], |[i]| {
+            sample_coordinate(i as f64, d, o) - length / 2.0 + d / 2.0
+        })
     }
 
     /// Generate 3D centered coordinate arrays
@@ -175,9 +192,7 @@ impl CoordinateSystem {
         let (dx, dy, dz) = grid.spacing();
         let origin = grid.origin;
 
-        let lx = nx as f64 * dx;
-        let ly = ny as f64 * dy;
-        let lz = nz as f64 * dz;
+        let (lx, ly, lz) = grid.physical_size();
 
         let mut x_coords = Array3::zeros([nx, ny, nz]);
         let mut y_coords = Array3::zeros([nx, ny, nz]);
@@ -188,7 +203,12 @@ impl CoordinateSystem {
         let x_off = -lx / 2.0 + dx / 2.0 + origin[0];
         let y_off = -ly / 2.0 + dy / 2.0 + origin[1];
         let z_off = -lz / 2.0 + dz / 2.0 + origin[2];
-        let xs: Vec<f64> = (0..nx).map(|i| i as f64 * dx + x_off).collect();
+        let xs: Vec<f64> = (0..nx)
+            .map(|i| {
+                *uniform_position(Length::from_base(x_off), i as f64, Length::from_base(dx))
+                    .as_base()
+            })
+            .collect();
         let ys: Vec<f64> = (0..ny).map(|j| j as f64 * dy + y_off).collect();
         let zs: Vec<f64> = (0..nz).map(|k| k as f64 * dz + z_off).collect();
 
@@ -268,6 +288,25 @@ mod tests {
             0.0,
             0.0
         ));
+    }
+
+    #[test]
+    fn typed_nearest_lookup_preserves_its_sample_boundaries() {
+        use aequitas::systems::si::units::Millimeter;
+
+        let mut grid = Grid::new(3, 2, 1, 0.25, 0.5, 0.125).unwrap();
+        grid.origin = [-1.0, 0.5, 2.0];
+        let centre = [-875.0, 500.0, 2000.0].map(Length::from_unit::<Millimeter>);
+        assert_eq!(
+            CoordinateSystem::position_to_nearest_indices_typed(&grid, centre),
+            Some((1, 0, 0))
+        );
+        for x in [(-1.0_f64).next_down(), -0.375, f64::NAN] {
+            assert_eq!(
+                CoordinateSystem::position_to_nearest_indices(&grid, x, 0.5, 2.0),
+                None
+            );
+        }
     }
 
     #[test]

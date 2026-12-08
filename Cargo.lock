@@ -2556,6 +2556,7 @@ dependencies = [
 name = "kwavers-grid"
 version = "5.1.0"
 dependencies = [
+ "aequitas",
  "criterion",
  "eunomia",
  "gaia-cartesian",
