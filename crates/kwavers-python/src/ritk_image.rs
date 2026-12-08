@@ -1,8 +1,8 @@
 //! Shared RITK NIfTI boundary for axis-aligned planning and inversion.
 //!
-//! NIfTI world coordinates are converted to LPS millimetres. Canonical simulation indices
-//! increase toward right, posterior, inferior (RPI), so the existing
-//! negative-z transcranial cap lies on the superior side of the focus.
+//! NIfTI world coordinates are converted to LPS millimetres. Canonical
+//! simulation indices increase toward right, posterior, inferior (RPI).
+//! The transcranial cap lies on the superior (negative-z) side of the focus.
 //! Signed permutations/flips are lossless. Oblique/sheared acquisitions
 //! require explicit registration/resampling; this boundary refuses them.
 
@@ -28,6 +28,7 @@ const SPATIAL_UNIT_MASK: i32 = 0x07;
 /// posterior and inferior. Axis-aligned permutations/flips are lossless;
 /// oblique/sheared images raise ValueError and must be resampled first.
 /// Requires an active sform or qform and declared spatial units (m, mm, or µm).
+/// The RITK document reader limits decoded NIfTI input to 1 GiB.
 /// The tuple is a local-grid interface, not an absolute patient transform.
 /// The file-based FUS planner also returns its voxel-to-LPS affine.
 #[pyfunction]

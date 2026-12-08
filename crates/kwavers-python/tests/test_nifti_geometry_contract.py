@@ -29,19 +29,23 @@ def write_nifti(path, data, ras_affine, *, spatial_unit=2, sform_code=1, qform=F
     path.write_bytes(gzip.compress(payload) if path.suffix == ".gz" else payload)
 
 
+def sagittal_storage(data, affine):
+    permuted = data.transpose(2, 0, 1)[::-1]
+    other = affine.copy()
+    other[:3, :3] = affine[:3, [2, 0, 1]]
+    other[:3, 0] *= -1
+    other[:3, 3] += affine[:3, 2] * (data.shape[2] - 1)
+    return permuted, other
+
+
 def test_axis_permutation_and_flip_preserve_anatomical_volume(tmp_path):
     data = np.arange(24).reshape(4, 3, 2)
     affine = np.diag([1.0, -2.0, -3.0, 1.0])
     affine[:3, 3] = [11.0, 12.0, 13.0]
     axial = tmp_path / "axial.nii"
     write_nifti(axial, data, affine)
-    permuted = data.transpose(2, 0, 1)[::-1]
-    other = affine.copy()
-    other[:3, :3] = affine[:3, [2, 0, 1]]
-    other[:3, 0] *= -1
-    other[:3, 3] += affine[:3, 2] * (data.shape[2] - 1)
     sagittal = tmp_path / "sagittal.nii"
-    write_nifti(sagittal, permuted, other)
+    write_nifti(sagittal, *sagittal_storage(data, affine))
     a, spacing_a = kw.load_ct_nifti(str(axial))
     b, spacing_b = kw.load_ct_nifti(str(sagittal))
     np.testing.assert_array_equal(a, data)
@@ -88,14 +92,18 @@ def planning_volume():
 
 @pytest.mark.parametrize("role", ["ct", "segmentation"])
 def test_planner_rejects_missing_anatomical_transform(tmp_path, planning_volume, role):
-    ct, mask, affine, _ = planning_volume
+    ct, mask, _, _ = planning_volume
+    # The active CT sform agrees numerically with the fallback that an old
+    # reader would invent from the segmentation's pixdim and zero origin.
+    affine = np.diag([1.0, 2.0, 3.0, 1.0])
     ct_path = tmp_path / "ct.nii"
     seg_path = tmp_path / "seg.nii.gz"
     write_nifti(ct_path, ct, affine, sform_code=int(role != "ct"))
-    write_nifti(seg_path, mask, affine, sform_code=int(role != "segmentation"))
+    write_nifti(seg_path, mask, affine, sform_code=0)
+    seg_argument = None if role == "ct" else str(seg_path)
     with pytest.raises(ValueError, match="no anatomical transform"):
         kw.run_transcranial_fus_planning_from_ritk_ct(
-            str(ct_path), str(seg_path), element_count=1
+            str(ct_path), seg_argument, element_count=1
         )
 
 
@@ -121,7 +129,7 @@ def test_planner_accepts_equivalent_grids_and_places_superior_cap(
     ct, mask, affine, marker = planning_volume
     ct_path = tmp_path / "ct.nii"
     seg_path = tmp_path / "seg.nii.gz"
-    write_nifti(ct_path, ct, affine)
+    write_nifti(ct_path, *sagittal_storage(ct, affine))
     equivalent = affine.copy()
     equivalent[:3] *= units_per_mm
     # The temporal-unit bits (seconds) must not affect spatial interpretation.
