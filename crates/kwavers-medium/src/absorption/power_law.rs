@@ -147,7 +147,13 @@ impl PowerLawAbsorption {
 #[inline]
 pub fn reference_loss_from_decibels_per_centimetre(decibels: f64) -> ReciprocalLength {
     let value = if decibels.is_finite() {
-        scaled_power_ratio(decibels, [DB_TO_NP, CM_TO_M.recip()], [1.0; 2], [1.0; 2], 0.0)
+        scaled_power_ratio(
+            decibels,
+            [DB_TO_NP, CM_TO_M.recip()],
+            [1.0; 2],
+            [1.0; 2],
+            0.0,
+        )
     } else {
         decibels * DB_TO_NP * CM_TO_M.recip()
     };
@@ -170,7 +176,12 @@ fn evaluate(
     if f == 0.0 {
         return reference_loss * (f / f_ref).powf(y);
     }
-    ReciprocalLength::from_base(scaled_power_ratio_unit(reference_loss.into_base(), f, f_ref, y))
+    ReciprocalLength::from_base(scaled_power_ratio_unit(
+        reference_loss.into_base(),
+        f,
+        f_ref,
+        y,
+    ))
 }
 
 /// Convert the k-Wave power-law absorption coefficient from
