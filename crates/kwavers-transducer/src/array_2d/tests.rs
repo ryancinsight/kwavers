@@ -213,6 +213,149 @@ fn position_visitor_matches_owned_positions() {
     assert_eq!(visited.len(), 16);
 }
 
+fn grid_with_origin(nx: usize, ny: usize, nz: usize, d: f64, origin: [f64; 3]) -> Grid {
+    let mut grid = Grid::new(nx, ny, nz, d, d, d).unwrap();
+    grid.origin = origin;
+    grid
+}
+
+/// Mask value at the voxel nearest to a physical point, or `None` when the
+/// point lies outside the grid.
+fn nearest_mask_value(mask: &Array3<f64>, grid: &Grid, x: f64, y: f64, z: f64) -> Option<f64> {
+    let i = ((x - grid.origin[0]) / grid.dx).round() as isize;
+    let j = ((y - grid.origin[1]) / grid.dy).round() as isize;
+    let k = ((z - grid.origin[2]) / grid.dz).round() as isize;
+    if i >= 0
+        && i < grid.nx as isize
+        && j >= 0
+        && j < grid.ny as isize
+        && k >= 0
+        && k < grid.nz as isize
+    {
+        Some(mask[[i as usize, j as usize, k as usize]])
+    } else {
+        None
+    }
+}
+
+/// Value-semantic raster contract (#1644/#1646): every active element center
+/// maps to a nonzero mask voxel, an all-active array never rasterizes to
+/// zero, and `positions()` reports the full active aperture.
+fn assert_active_centers_covered(array: &TransducerArray2D, grid: &Grid) {
+    let mask = array.create_mask(grid);
+    let active = array.positions();
+    assert!(
+        !active.is_empty(),
+        "coverage setups need at least one active element"
+    );
+    assert_eq!(
+        active.len(),
+        array
+            .get_active_elements()
+            .iter()
+            .filter(|&&is_active| is_active)
+            .count(),
+        "positions() must report the full active aperture"
+    );
+    for (x, y, z) in &active {
+        let value = nearest_mask_value(&mask, grid, *x, *y, *z)
+            .expect("active element center must lie inside the test grid");
+        assert!(
+            value > 0.0,
+            "active center ({x:.6e},{y:.6e},{z:.6e}) has zero mask"
+        );
+    }
+    assert!(
+        mask.iter().any(|&value| value > 0.0),
+        "all-active array must not rasterize to an all-zero mask"
+    );
+}
+
+fn flat_config(
+    number_elements: usize,
+    element_width: f64,
+    element_length: f64,
+    element_spacing: f64,
+) -> TransducerArray2DConfig {
+    TransducerArray2DConfig {
+        number_elements,
+        element_width: Length::from_unit::<Meter>(element_width),
+        element_length: Length::from_unit::<Meter>(element_length),
+        element_spacing: Length::from_unit::<Meter>(element_spacing),
+        curvature: ArrayCurvature::Flat,
+        center_position: [Length::from_unit::<Meter>(0.0); 3],
+    }
+}
+
+fn build_array(config: TransducerArray2DConfig) -> TransducerArray2D {
+    TransducerArray2D::new(
+        config,
+        Velocity::from_unit::<MeterPerSecond>(SOUND_SPEED_TISSUE),
+        Frequency::from_unit::<Hertz>(MHZ_TO_HZ),
+    )
+    .unwrap()
+}
+
+#[test]
+fn flat_subdx_elements_cover_centers_issue_1646() {
+    // Exact #1646 reproduction: 2 flat sub-dx elements on a shifted grid.
+    let array = build_array(flat_config(2, 0.5e-3, 0.5e-3, 1.0e-3));
+    let grid = grid_with_origin(5, 5, 5, 1.0e-3, [-1.0e-3, -0.24e-3, -0.24e-3]);
+    assert_active_centers_covered(&array, &grid);
+}
+
+#[test]
+fn curved_array_covers_centers_issue_1644() {
+    // Exact #1644 reproduction: 3 elements, cylindrical radius 2 mm.
+    let array = build_array(TransducerArray2DConfig {
+        number_elements: 3,
+        element_width: Length::from_unit::<Meter>(0.5e-3),
+        element_length: Length::from_unit::<Meter>(2.0e-3),
+        element_spacing: Length::from_unit::<Meter>(0.5e-3),
+        curvature: ArrayCurvature::Cylindrical {
+            radius: Length::from_unit::<Meter>(2.0e-3),
+        },
+        center_position: [Length::from_unit::<Meter>(0.0); 3],
+    });
+    let grid = grid_with_origin(21, 21, 21, 1.0e-3, [-1.0e-3, -0.2e-3, -0.2e-3]);
+    assert_active_centers_covered(&array, &grid);
+}
+
+#[test]
+fn center_coverage_sweep_flat_curved_origins_widths_counts() {
+    // #1644/#1646 acceptance sweep: flat and curved arrays, element widths
+    // below and above the grid spacing, even and odd element counts, and
+    // aligned plus shifted origins.
+    let curvatures = [
+        ArrayCurvature::Flat,
+        ArrayCurvature::Cylindrical {
+            radius: Length::from_unit::<Meter>(2.0e-3),
+        },
+        ArrayCurvature::Cylindrical {
+            radius: Length::from_unit::<Meter>(10.0e-3),
+        },
+    ];
+    let origins = [[0.0, 0.0, 0.0], [0.33e-3, -0.17e-3, 0.11e-3]];
+    let grid = grid_with_origin(12, 6, 6, 1.0e-3, [-6.0e-3, -0.5e-3, -1.5e-3]);
+    for &number_elements in &[1usize, 2, 3, 4, 5] {
+        for &width in &[0.3e-3, 0.5e-3, 1.5e-3] {
+            for curvature in &curvatures {
+                for origin in &origins {
+                    let array = build_array(TransducerArray2DConfig {
+                        number_elements,
+                        element_width: Length::from_unit::<Meter>(width),
+                        element_length: Length::from_unit::<Meter>(1.5e-3),
+                        element_spacing: Length::from_unit::<Meter>(1.5e-3),
+                        curvature: *curvature,
+                        center_position: origin.map(Length::from_unit::<Meter>),
+                    });
+                    assert_active_centers_covered(&array, &grid);
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn position_visitor_tracks_active_element_mask() {
     let config = create_test_config();

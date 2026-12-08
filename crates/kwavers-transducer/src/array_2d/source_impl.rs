@@ -53,13 +53,27 @@ impl Source for TransducerArray2D {
             let half_width = self.config.element_width.in_unit::<Meter>() / 2.0;
             let half_length = self.config.element_length.in_unit::<Meter>() / 2.0;
 
-            let ix_start = (((x - half_width) - grid.origin[0]) / grid.dx).ceil() as isize;
-            let ix_end = (((x + half_width) - grid.origin[0]) / grid.dx).floor() as isize;
+            // Nearest-voxel indices of the element center. The strict
+            // ceil/floor face bounds below can be empty for sub-dx elements
+            // (#1646) or miss the center row after y rounding on curved arrays
+            // (#1644), so the face intervals are widened to always include the
+            // center voxel. Every in-bounds active element center is therefore
+            // covered by a nonzero mask voxel.
+            let icx = ((x - grid.origin[0]) / grid.dx).round() as isize;
+            let icy = ((y - grid.origin[1]) / grid.dy).round() as isize;
+            let icz = ((z - grid.origin[2]) / grid.dz).round() as isize;
 
-            let iy = ((y - grid.origin[1]) / grid.dy).round() as isize;
+            let ix_start =
+                ((((x - half_width) - grid.origin[0]) / grid.dx).ceil() as isize).min(icx);
+            let ix_end =
+                ((((x + half_width) - grid.origin[0]) / grid.dx).floor() as isize).max(icx);
 
-            let iz_start = (((z - half_length) - grid.origin[2]) / grid.dz).ceil() as isize;
-            let iz_end = (((z + half_length) - grid.origin[2]) / grid.dz).floor() as isize;
+            let iy = icy;
+
+            let iz_start =
+                ((((z - half_length) - grid.origin[2]) / grid.dz).ceil() as isize).min(icz);
+            let iz_end =
+                ((((z + half_length) - grid.origin[2]) / grid.dz).floor() as isize).max(icz);
 
             for ix in ix_start..=ix_end {
                 for iz in iz_start..=iz_end {
