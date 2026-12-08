@@ -53,8 +53,7 @@ pub(super) fn segment_grid_lengths(
         return Vec::new();
     }
 
-    let (xmin, _, ymin, _) = grid_bounds(shape, spacing_m);
-    let Ok(geometry) = UniformGrid::try_new([nx, ny], [spacing_m; 2], [xmin, ymin]) else {
+    let Some(geometry) = prepare_pixel_grid(shape, spacing_m) else {
         return Vec::new();
     };
     let [x_axis, y_axis] = geometry.axes();
@@ -207,7 +206,7 @@ pub(super) fn cell_center(
     }
 }
 
-pub(super) fn grid_bounds(shape: (usize, usize), spacing_m: f64) -> (f64, f64, f64, f64) {
+fn grid_bounds(shape: (usize, usize), spacing_m: f64) -> (f64, f64, f64, f64) {
     let (nx, ny) = shape;
     let spacing = Length::from_base(spacing_m);
     let x_extent = uniform_displacement(nx as f64, spacing).into_base();
@@ -218,6 +217,12 @@ pub(super) fn grid_bounds(shape: (usize, usize), spacing_m: f64) -> (f64, f64, f
         -0.5 * y_extent,
         0.5 * y_extent,
     )
+}
+
+pub(super) fn prepare_pixel_grid(shape: (usize, usize), spacing_m: f64) -> Option<UniformGrid<2>> {
+    let (nx, ny) = shape;
+    let (xmin, _, ymin, _) = grid_bounds(shape, spacing_m);
+    UniformGrid::try_new([nx, ny], [spacing_m; 2], [xmin, ymin]).ok()
 }
 
 #[cfg(test)]

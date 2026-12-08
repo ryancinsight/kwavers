@@ -84,7 +84,7 @@ fn test_steering_vector() {
 
 #[test]
 fn reported_peak_uses_the_same_fused_position_as_the_search() {
-    let bounds = [-0.3, 4.1, 0.25, 0.76, -1.5, 0.93];
+    let bounds = [-0.3, 4.1, -0.3, 0.4, -1.5, 0.93];
     let config = MUSICConfig {
         grid_resolution: 7,
         search_bounds: bounds,
@@ -100,6 +100,8 @@ fn reported_peak_uses_the_same_fused_position_as_the_search() {
         (iy as f64).mul_add((bounds[3] - bounds[2]) / 6.0, bounds[2]),
         (iz as f64).mul_add((bounds[5] - bounds[4]) / 6.0, bounds[4]),
     ];
+    let legacy_y = bounds[2] + iy as f64 * (bounds[3] - bounds[2]) / 6.0;
+    assert_ne!(legacy_y.to_bits(), expected[1].to_bits());
     assert_eq!(
         peaks[0].position.map(f64::to_bits),
         expected.map(f64::to_bits)
