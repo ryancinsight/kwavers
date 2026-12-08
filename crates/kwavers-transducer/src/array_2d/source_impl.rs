@@ -68,25 +68,21 @@ impl Source for TransducerArray2D {
             let icy = isize::from_truncated(((y - grid.origin[1]) / grid.dy).round());
             let icz = isize::from_truncated(((z - grid.origin[2]) / grid.dz).round());
 
-            let ix_start = isize::from_truncated(
-                (((x - half_width) - grid.origin[0]) / grid.dx).ceil(),
-            )
-            .min(icx);
-            let ix_end = isize::from_truncated(
-                (((x + half_width) - grid.origin[0]) / grid.dx).floor(),
-            )
-            .max(icx);
+            let ix_start =
+                isize::from_truncated((((x - half_width) - grid.origin[0]) / grid.dx).ceil())
+                    .min(icx);
+            let ix_end =
+                isize::from_truncated((((x + half_width) - grid.origin[0]) / grid.dx).floor())
+                    .max(icx);
 
             let iy = icy;
 
-            let iz_start = isize::from_truncated(
-                (((z - half_length) - grid.origin[2]) / grid.dz).ceil(),
-            )
-            .min(icz);
-            let iz_end = isize::from_truncated(
-                (((z + half_length) - grid.origin[2]) / grid.dz).floor(),
-            )
-            .max(icz);
+            let iz_start =
+                isize::from_truncated((((z - half_length) - grid.origin[2]) / grid.dz).ceil())
+                    .min(icz);
+            let iz_end =
+                isize::from_truncated((((z + half_length) - grid.origin[2]) / grid.dz).floor())
+                    .max(icz);
 
             for ix in ix_start..=ix_end {
                 for iz in iz_start..=iz_end {
