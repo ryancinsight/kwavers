@@ -3,7 +3,7 @@
 use aequitas::systems::si::quantities::{
     Dimensionless, Frequency, Length, ReciprocalLength, Velocity,
 };
-use eunomia::scaled_power::{scaled_power_ratio, scaled_power_ratio_unit};
+use eunomia::scaled_power::{checked_scaled_power_ratio_unit, scaled_power_ratio};
 use kwavers_core::constants::acoustic_parameters::{ABSORPTION_TISSUE, WATER_ABSORPTION_ALPHA_0};
 use kwavers_core::constants::numerical::{CM_TO_M, TWO_PI};
 use kwavers_core::constants::{DB_TO_NP, REFERENCE_FREQUENCY_HZ};
@@ -88,24 +88,28 @@ impl PowerLawAbsorption {
     ///
     /// # Errors
     /// Rejects negative or nonfinite frequencies and nonrepresentable losses.
+    #[inline]
     pub fn absorption_at_frequency(&self, frequency: Frequency) -> KwaversResult<ReciprocalLength> {
-        if !frequency.as_base().is_finite() || frequency.into_base() < 0.0 {
+        let a = self.reference_loss.into_base();
+        let f = frequency.into_base();
+        let f_ref = self.reference_frequency.into_base();
+        let y = self.exponent.into_base();
+        if let Some(loss) = checked_scaled_power_ratio_unit(a, f, f_ref, y) {
+            return Ok(ReciprocalLength::from_base(loss));
+        }
+        if f == 0.0 {
+            // Zero frequency follows the typed power law, including 0^0.
+            let loss = if a == 0.0 { a } else { a * (f / f_ref).powf(y) };
+            return Ok(ReciprocalLength::from_base(loss));
+        }
+        if !f.is_finite() || f < 0.0 {
             return Err(KwaversError::InvalidInput(
                 "Frequency must be finite and nonnegative".into(),
             ));
         }
-        let loss = evaluate(
-            self.reference_loss,
-            frequency,
-            self.reference_frequency,
-            self.exponent,
-        );
-        if !loss.as_base().is_finite() {
-            return Err(KwaversError::InvalidInput(
-                "Power-law attenuation exceeds the scalar range".into(),
-            ));
-        }
-        Ok(loss)
+        Err(KwaversError::InvalidInput(
+            "Power-law attenuation exceeds the scalar range".into(),
+        ))
     }
 
     /// Phase velocity from `c_p = c₀/(1 + c₀ α tan(πy/2)/(2πf))`.
@@ -158,30 +162,6 @@ pub fn reference_loss_from_decibels_per_centimetre(decibels: f64) -> ReciprocalL
         decibels * DB_TO_NP * CM_TO_M.recip()
     };
     ReciprocalLength::from_base(value)
-}
-
-#[inline]
-fn evaluate(
-    reference_loss: ReciprocalLength,
-    frequency: Frequency,
-    reference_frequency: Frequency,
-    exponent: Dimensionless,
-) -> ReciprocalLength {
-    if reference_loss.into_base() == 0.0 {
-        return reference_loss;
-    }
-    let f = frequency.into_base();
-    let f_ref = reference_frequency.into_base();
-    let y = exponent.into_base();
-    if f == 0.0 {
-        return reference_loss * (f / f_ref).powf(y);
-    }
-    ReciprocalLength::from_base(scaled_power_ratio_unit(
-        reference_loss.into_base(),
-        f,
-        f_ref,
-        y,
-    ))
 }
 
 /// Convert the k-Wave power-law absorption coefficient from

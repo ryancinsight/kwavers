@@ -242,6 +242,25 @@ fn range_safe_typed_power_law() {
 }
 
 #[test]
+fn typed_power_law_preserves_the_invalid_frequency_policy() {
+    let law = PowerLawAbsorption::new(
+        ReciprocalLength::from_base(0.0),
+        Frequency::from_base(1.0),
+        Dimensionless::from_base(0.0),
+        false,
+    )
+    .expect("valid law");
+    for f in [-1.0, f64::NEG_INFINITY, f64::INFINITY, f64::NAN] {
+        let result = law.absorption_at_frequency(Frequency::from_base(f));
+        assert!(matches!(
+            result,
+            Err(KwaversError::InvalidInput(message))
+                if message == "Frequency must be finite and nonnegative"
+        ));
+    }
+}
+
+#[test]
 fn range_safe_scalar_power_law() {
     let min = f64::from_bits(1);
     let huge = f64::from_bits(2046_u64 << 52);
@@ -325,6 +344,44 @@ fn range_safe_scalar_power_law() {
 #[ignore = "manual release-mode timing on a quiet host; not a CI wall-clock assertion"]
 fn benchmark_range_safe_typed_power_law() {
     use std::{hint::black_box, time::Instant};
+
+    fn legacy(law: &PowerLawAbsorption, frequency: Frequency) -> KwaversResult<ReciprocalLength> {
+        if !frequency.as_base().is_finite() || frequency.into_base() < 0.0 {
+            return Err(KwaversError::InvalidInput(
+                "Frequency must be finite and nonnegative".into(),
+            ));
+        }
+        let ratio = frequency / law.reference_frequency;
+        let loss = if law.reference_loss.into_base() == 0.0 {
+            law.reference_loss
+        } else {
+            law.reference_loss * ratio.into_base().powf(law.exponent.into_base())
+        };
+        if !loss.as_base().is_finite() {
+            return Err(KwaversError::InvalidInput(
+                "Power-law attenuation exceeds the scalar range".into(),
+            ));
+        }
+        Ok(loss)
+    }
+
+    fn sample(
+        law: &PowerLawAbsorption,
+        frequencies: &[Frequency],
+        evaluate: impl Fn(&PowerLawAbsorption, Frequency) -> KwaversResult<ReciprocalLength>,
+    ) -> f64 {
+        let start = Instant::now();
+        let mut sum = 0.0;
+        for _ in 0..512 {
+            let law = black_box(law);
+            for &frequency in black_box(frequencies) {
+                sum += evaluate(law, frequency).expect("finite").into_base();
+            }
+        }
+        black_box(sum);
+        start.elapsed().as_secs_f64() * 1e9 / (frequencies.len() as f64 * 512.0)
+    }
+
     let law = PowerLawAbsorption::new(
         ReciprocalLength::from_base(0.75),
         Frequency::from_base(1e6),
@@ -335,34 +392,23 @@ fn benchmark_range_safe_typed_power_law() {
     let inputs: Vec<_> = (0..4096)
         .map(|i| Frequency::from_base(1e5 + f64::from(i % 997) * 23_000.0))
         .collect();
-    for trial in 0..9 {
+    let mut timings = [Vec::new(), Vec::new()];
+    for trial in 0..19 {
         for path in [trial % 2, 1 - trial % 2] {
-            let start = Instant::now();
-            let mut sum = 0.0;
-            for _ in 0..256 {
-                for &f in black_box(&inputs) {
-                    let got = if path == 0 {
-                        let f = f.into_base();
-                        if !f.is_finite() || f < 0.0 {
-                            panic!("invalid fixture");
-                        }
-                        let loss = 0.75 * (f / 1e6).powf(1.5);
-                        assert!(loss.is_finite());
-                        loss
-                    } else {
-                        black_box(&law)
-                            .absorption_at_frequency(f)
-                            .expect("finite")
-                            .into_base()
-                    };
-                    sum += got;
-                }
+            let ns = if path == 0 {
+                sample(&law, &inputs, legacy)
+            } else {
+                sample(&law, &inputs, PowerLawAbsorption::absorption_at_frequency)
+            };
+            if trial >= 4 {
+                timings[path].push(ns);
             }
-            black_box(sum);
-            eprintln!(
-                "trial={trial} path={path} ns/eval={}",
-                start.elapsed().as_secs_f64() * 1e9 / (4096.0 * 256.0)
-            );
         }
     }
+    let [legacy, range_safe] = timings.map(|mut ns| {
+        ns.sort_by(f64::total_cmp);
+        ns[ns.len() / 2]
+    });
+    let percent = 100.0 * (range_safe / legacy - 1.0);
+    eprintln!("median ns/eval: legacy={legacy:.3} range_safe={range_safe:.3} ({percent:+.2}%)");
 }
