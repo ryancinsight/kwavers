@@ -6,6 +6,7 @@
 
 use aequitas::systems::si::quantities::Length;
 use aequitas::systems::si::units::Meter;
+use gaia_cartesian::centered_sample_position;
 use kwavers_core::error::KwaversResult;
 use kwavers_solver::inverse::linear_born_inversion::{
     high_pass_enhance_volume, pcg_invert, VolumeOperator, VolumeVoxel,
@@ -167,9 +168,7 @@ pub fn reconstruct_brain_volume(
 
 fn active_voxels(medium: &AcousticVolume) -> Vec<VolumeVoxel> {
     let [nx, ny, nz] = medium.sound_speed_m_s.shape();
-    let cx = (nx - 1) as f64 / 2.0;
-    let cy = (ny - 1) as f64 / 2.0;
-    let cz = (nz - 1) as f64 / 2.0;
+    let spacing = Length::from_base(medium.spacing_m);
     let mut active = Vec::new();
     for ix in 0..nx {
         for iy in 0..ny {
@@ -180,9 +179,9 @@ fn active_voxels(medium: &AcousticVolume) -> Vec<VolumeVoxel> {
                         ix,
                         iy,
                         iz,
-                        x_m: (ix as f64 - cx) * medium.spacing_m,
-                        y_m: (iy as f64 - cy) * medium.spacing_m,
-                        z_m: (iz as f64 - cz) * medium.spacing_m,
+                        x_m: *centered_sample_position(nx, ix as f64, spacing).as_base(),
+                        y_m: *centered_sample_position(ny, iy as f64, spacing).as_base(),
+                        z_m: *centered_sample_position(nz, iz as f64, spacing).as_base(),
                         target_contrast: speed / SOUND_SPEED_TISSUE - 1.0,
                         attenuation_np_per_m_mhz: medium.attenuation_np_per_m_mhz[[ix, iy, iz]],
                     });

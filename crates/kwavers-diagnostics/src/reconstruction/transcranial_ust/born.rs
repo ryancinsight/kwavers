@@ -2,6 +2,7 @@
 
 use aequitas::systems::si::quantities::Length;
 use aequitas::systems::si::units::Meter;
+use gaia_cartesian::centered_sample_position;
 use kwavers_core::error::KwaversResult;
 use kwavers_solver::inverse::linear_born_inversion::{
     dense::{
@@ -186,8 +187,7 @@ struct InversionState {
 
 fn active_voxels(medium: &AcousticSlice) -> Vec<ActiveVoxel> {
     let [nx, ny] = medium.sound_speed_m_s.shape();
-    let cx = (nx - 1) as f64 / 2.0;
-    let cy = (ny - 1) as f64 / 2.0;
+    let spacing = Length::from_base(medium.spacing_m);
     let mut active = Vec::new();
     for ix in 0..nx {
         for iy in 0..ny {
@@ -196,8 +196,8 @@ fn active_voxels(medium: &AcousticSlice) -> Vec<ActiveVoxel> {
                 active.push(ActiveVoxel {
                     ix,
                     iy,
-                    x_m: (ix as f64 - cx) * medium.spacing_m,
-                    y_m: (iy as f64 - cy) * medium.spacing_m,
+                    x_m: *centered_sample_position(nx, ix as f64, spacing).as_base(),
+                    y_m: *centered_sample_position(ny, iy as f64, spacing).as_base(),
                     z_m: medium.slice_offset_m,
                     target_contrast: speed / SOUND_SPEED_TISSUE - 1.0,
                 });

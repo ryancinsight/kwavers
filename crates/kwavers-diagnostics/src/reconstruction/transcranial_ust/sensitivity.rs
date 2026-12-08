@@ -6,7 +6,8 @@ use super::{
     born::ActiveVoxel, config::SOUND_SPEED_TISSUE, medium::AcousticSlice,
     transducer::TranscranialBowlGeometry,
 };
-use aequitas::systems::si::units::Meter;
+use aequitas::systems::si::{quantities::Length, units::Meter};
+use gaia_cartesian::centered_sample_index;
 use kwavers_core::constants::numerical::MPA_TO_PA;
 use kwavers_core::constants::tissue_acoustics::DENSITY_BRAIN;
 use kwavers_solver::inverse::linear_born_inversion::LinearBornInversionConfig;
@@ -237,8 +238,9 @@ pub(super) fn slowness_line_integral(
 
 fn attenuation_at(medium: &AcousticSlice, x_m: f64, y_m: f64) -> f64 {
     let [nx, ny] = medium.attenuation_np_per_m_mhz.shape();
-    let ix = x_m / medium.spacing_m + (nx - 1) as f64 / 2.0;
-    let iy = y_m / medium.spacing_m + (ny - 1) as f64 / 2.0;
+    let spacing = Length::from_base(medium.spacing_m);
+    let ix = centered_sample_index(nx, Length::from_base(x_m), spacing);
+    let iy = centered_sample_index(ny, Length::from_base(y_m), spacing);
     if ix < 0.0 || iy < 0.0 || ix > (nx - 1) as f64 || iy > (ny - 1) as f64 {
         return 0.0;
     }
@@ -261,8 +263,9 @@ fn attenuation_at(medium: &AcousticSlice, x_m: f64, y_m: f64) -> f64 {
 /// which would make τ singular).
 fn sound_speed_at(medium: &AcousticSlice, x_m: f64, y_m: f64) -> f64 {
     let [nx, ny] = medium.sound_speed_m_s.shape();
-    let ix = (x_m / medium.spacing_m + (nx - 1) as f64 / 2.0).clamp(0.0, (nx - 1) as f64);
-    let iy = (y_m / medium.spacing_m + (ny - 1) as f64 / 2.0).clamp(0.0, (ny - 1) as f64);
+    let spacing = Length::from_base(medium.spacing_m);
+    let ix = centered_sample_index(nx, Length::from_base(x_m), spacing).clamp(0.0, (nx - 1) as f64);
+    let iy = centered_sample_index(ny, Length::from_base(y_m), spacing).clamp(0.0, (ny - 1) as f64);
     let x0 = ix.floor() as usize;
     let y0 = iy.floor() as usize;
     let x1 = (x0 + 1).min(nx - 1);
