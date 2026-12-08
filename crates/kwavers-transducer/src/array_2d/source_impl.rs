@@ -2,6 +2,7 @@
 
 use super::array::TransducerArray2D;
 use aequitas::systems::si::units::{Meter, Second};
+use eunomia::convert::IntegerTarget;
 use kwavers_grid::Grid;
 use kwavers_signal::Signal;
 use kwavers_source::Source;
@@ -59,32 +60,44 @@ impl Source for TransducerArray2D {
             // (#1644), so the face intervals are widened to always include the
             // center voxel. Every in-bounds active element center is therefore
             // covered by a nonzero mask voxel.
-            let icx = ((x - grid.origin[0]) / grid.dx).round() as isize;
-            let icy = ((y - grid.origin[1]) / grid.dy).round() as isize;
-            let icz = ((z - grid.origin[2]) / grid.dz).round() as isize;
+            //
+            // Conversions run through `IntegerTarget` (round half away from
+            // zero, then exact truncation with `as`-identical saturation), so
+            // this rasterizer adds no bare `as` casts.
+            let icx = isize::from_truncated(((x - grid.origin[0]) / grid.dx).round());
+            let icy = isize::from_truncated(((y - grid.origin[1]) / grid.dy).round());
+            let icz = isize::from_truncated(((z - grid.origin[2]) / grid.dz).round());
 
-            let ix_start =
-                ((((x - half_width) - grid.origin[0]) / grid.dx).ceil() as isize).min(icx);
-            let ix_end =
-                ((((x + half_width) - grid.origin[0]) / grid.dx).floor() as isize).max(icx);
+            let ix_start = isize::from_truncated(
+                (((x - half_width) - grid.origin[0]) / grid.dx).ceil(),
+            )
+            .min(icx);
+            let ix_end = isize::from_truncated(
+                (((x + half_width) - grid.origin[0]) / grid.dx).floor(),
+            )
+            .max(icx);
 
             let iy = icy;
 
-            let iz_start =
-                ((((z - half_length) - grid.origin[2]) / grid.dz).ceil() as isize).min(icz);
-            let iz_end =
-                ((((z + half_length) - grid.origin[2]) / grid.dz).floor() as isize).max(icz);
+            let iz_start = isize::from_truncated(
+                (((z - half_length) - grid.origin[2]) / grid.dz).ceil(),
+            )
+            .min(icz);
+            let iz_end = isize::from_truncated(
+                (((z + half_length) - grid.origin[2]) / grid.dz).floor(),
+            )
+            .max(icz);
 
             for ix in ix_start..=ix_end {
                 for iz in iz_start..=iz_end {
-                    if ix >= 0
-                        && ix < grid.nx as isize
-                        && iy >= 0
-                        && iy < grid.ny as isize
-                        && iz >= 0
-                        && iz < grid.nz as isize
-                    {
-                        mask[[ix as usize, iy as usize, iz as usize]] += element.transmit_weight;
+                    if let (Ok(i), Ok(j), Ok(k)) = (
+                        usize::try_from(ix),
+                        usize::try_from(iy),
+                        usize::try_from(iz),
+                    ) {
+                        if i < grid.nx && j < grid.ny && k < grid.nz {
+                            mask[[i, j, k]] += element.transmit_weight;
+                        }
                     }
                 }
             }

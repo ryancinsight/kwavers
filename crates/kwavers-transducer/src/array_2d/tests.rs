@@ -2,6 +2,7 @@ use super::array::TransducerArray2D;
 use super::types::{ApodizationType, ArrayCurvature, TransducerArray2DConfig};
 use aequitas::systems::si::quantities::{Angle, Frequency, Length, Velocity};
 use aequitas::systems::si::units::{Degree, Hertz, Meter, MeterPerSecond};
+use eunomia::convert::IntegerTarget;
 use kwavers_core::constants::fundamental::SOUND_SPEED_TISSUE;
 use kwavers_core::constants::numerical::MHZ_TO_HZ;
 use kwavers_grid::Grid;
@@ -219,23 +220,22 @@ fn grid_with_origin(nx: usize, ny: usize, nz: usize, d: f64, origin: [f64; 3]) -
     grid
 }
 
+/// Voxel index nearest to a physical coordinate, or `None` when it lies
+/// outside `[0, len)`. Rounds half away from zero exactly like the
+/// rasterizer, converting through `IntegerTarget`/`TryFrom` (no bare `as`).
+fn nearest_index(value: f64, origin: f64, spacing: f64, len: usize) -> Option<usize> {
+    let rounded = ((value - origin) / spacing).round();
+    let index = isize::from_truncated(rounded);
+    usize::try_from(index).ok().filter(|&i| i < len)
+}
+
 /// Mask value at the voxel nearest to a physical point, or `None` when the
 /// point lies outside the grid.
 fn nearest_mask_value(mask: &Array3<f64>, grid: &Grid, x: f64, y: f64, z: f64) -> Option<f64> {
-    let i = ((x - grid.origin[0]) / grid.dx).round() as isize;
-    let j = ((y - grid.origin[1]) / grid.dy).round() as isize;
-    let k = ((z - grid.origin[2]) / grid.dz).round() as isize;
-    if i >= 0
-        && i < grid.nx as isize
-        && j >= 0
-        && j < grid.ny as isize
-        && k >= 0
-        && k < grid.nz as isize
-    {
-        Some(mask[[i as usize, j as usize, k as usize]])
-    } else {
-        None
-    }
+    let i = nearest_index(x, grid.origin[0], grid.dx, grid.nx)?;
+    let j = nearest_index(y, grid.origin[1], grid.dy, grid.ny)?;
+    let k = nearest_index(z, grid.origin[2], grid.dz, grid.nz)?;
+    Some(mask[[i, j, k]])
 }
 
 /// Value-semantic raster contract (#1644/#1646): every active element center
