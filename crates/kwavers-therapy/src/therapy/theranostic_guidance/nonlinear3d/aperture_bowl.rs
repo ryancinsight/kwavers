@@ -9,10 +9,10 @@ use kwavers_core::error::{KwaversError, KwaversResult};
 use aequitas::systems::si::quantities::Length;
 use gaia_cartesian::centered_sample_index;
 
-use super::super::Point3;
-use super::super::abdominal3d::bowl::{BOWL_THETA_MAX_RAD, bowl_elements};
+use super::super::abdominal3d::bowl::{bowl_elements, BOWL_THETA_MAX_RAD};
 use super::super::abdominal3d::coord_convert::{exterior_air_mask, nearest_exterior_skin_point};
-use super::types::{GridIndex, Nonlinear3dVolume, grid_point_m};
+use super::super::Point3;
+use super::types::{grid_point_m, GridIndex, Nonlinear3dVolume};
 
 const MIN_BOWL_RADIUS_M: f64 = 0.060;
 const BOWL_OVERSAMPLE: usize = 8;

@@ -11,12 +11,12 @@ use kwavers_core::constants::ct_acoustics::{
 };
 use kwavers_core::error::{KwaversError, KwaversResult};
 
-use super::super::super::AnatomyKind;
 use super::super::super::abdominal3d::coord_convert::exterior_air_mask;
 use super::super::super::medium::{largest_connected_target_component, largest_target_slice};
 use super::super::super::scene::target_index_from_mask_fraction_3d;
-use super::INTERNAL_GAS_HU_THRESHOLD;
+use super::super::super::AnatomyKind;
 use super::centroid::centroid_float;
+use super::INTERNAL_GAS_HU_THRESHOLD;
 
 pub(super) fn body_mask_full(
     anatomy: AnatomyKind,

@@ -24,7 +24,7 @@ use leto::Array2;
 use super::super::config::TheranosticInverseConfig;
 use super::super::medium::PreparedTheranosticSlice;
 use super::cavitation::{
-    CAV_MAX_LINE_MULTIPLE, cavitation_burst_duration_s, cavitation_emission_waveform,
+    cavitation_burst_duration_s, cavitation_emission_waveform, CAV_MAX_LINE_MULTIPLE,
 };
 use super::indexing::linear;
 use super::medium::{reference_speed, speed_bounds};

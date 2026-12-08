@@ -1,6 +1,6 @@
 //! Ray-tracing travel time and source-cell iteration.
 
-use crate::therapy::theranostic_guidance::nonlinear3d::types::{GridIndex, flat_index};
+use crate::therapy::theranostic_guidance::nonlinear3d::types::{flat_index, GridIndex};
 use gaia_cartesian::nearest_sample_index_clamped;
 use kwavers_core::constants::fundamental::SOUND_SPEED_AIR;
 

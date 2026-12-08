@@ -7,8 +7,8 @@ use kwavers_core::constants::ct_acoustics::HU_BONE_THRESHOLD;
 use kwavers_core::constants::fundamental::SOUND_SPEED_AIR;
 use kwavers_core::error::{KwaversError, KwaversResult};
 
-use super::super::AnatomyKind;
 use super::super::scene::target_index_from_mask_fraction_3d;
+use super::super::AnatomyKind;
 use super::types::{Nonlinear3dConfig, Nonlinear3dVolume};
 
 mod attenuation;

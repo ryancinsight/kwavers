@@ -10,8 +10,8 @@ use kwavers_core::error::{KwaversError, KwaversResult};
 use aequitas::systems::si::{quantities::Length, units::Millimeter};
 use gaia_cartesian::{centered_sample_index, centered_sample_position};
 
-use super::super::super::AnatomyKind;
 use super::super::super::skin::nearest_external_skin_point;
+use super::super::super::AnatomyKind;
 use super::super::aperture_bowl::abdominal_bowl_radius_m;
 use super::centroid::centroid_float;
 

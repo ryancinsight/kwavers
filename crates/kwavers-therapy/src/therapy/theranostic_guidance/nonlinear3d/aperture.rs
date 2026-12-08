@@ -7,9 +7,9 @@ use kwavers_core::error::{KwaversError, KwaversResult};
 use aequitas::systems::si::quantities::Length;
 use gaia_cartesian::centered_sample_position;
 
+use super::super::abdominal3d::coord_convert::exterior_air_mask;
 use super::super::AnatomyKind;
 use super::super::Point3;
-use super::super::abdominal3d::coord_convert::exterior_air_mask;
 use super::aperture_bowl::abdominal_bowl_candidates;
 use super::types::{
     GridIndex, Nonlinear3dAperture, Nonlinear3dConfig, Nonlinear3dVolume, SourceDomain,
@@ -316,7 +316,7 @@ fn select_evenly_preserving_order(mut candidates: Vec<GridIndex>, count: usize) 
 
 #[cfg(test)]
 mod tests {
-    use super::{GridIndex, select_evenly_preserving_order};
+    use super::{select_evenly_preserving_order, GridIndex};
 
     #[test]
     fn abdominal_selection_preserves_target_facing_angular_order() {
