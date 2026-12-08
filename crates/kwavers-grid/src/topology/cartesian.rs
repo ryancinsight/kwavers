@@ -7,6 +7,10 @@ use std::f64::consts::PI;
 /// Cartesian grid topology (standard rectilinear grid)
 ///
 /// Maps indices directly to (x, y, z) coordinates with uniform spacing.
+///
+/// Inverse lookup selects the lower sample between two coordinates. The
+/// final sample belongs to the grid, and a singleton axis accepts only its
+/// origin.
 #[derive(Debug, Clone)]
 pub struct CartesianTopology {
     /// Dimensions [nx, ny, nz]
@@ -168,8 +172,9 @@ mod tests {
             [100.0, 125.0, 300.0].map(Length::from_unit::<Millimeter>),
             [-300.0, 500.0, 2000.0].map(Length::from_unit::<Millimeter>),
         )
-        .unwrap();
+        .expect("valid translated topology");
 
+        assert_eq!(topology.extents()[2], 0.0);
         let [end, y, z] = topology.indices_to_coordinates([43, 1, 0]);
         assert_eq!(
             topology.coordinates_to_indices([end, y, z]),
