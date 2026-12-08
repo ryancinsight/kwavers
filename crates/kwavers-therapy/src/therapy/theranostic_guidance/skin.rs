@@ -5,7 +5,8 @@ use std::collections::VecDeque;
 use kwavers_core::error::{KwaversError, KwaversResult};
 use leto::Array2;
 
-use super::geometry::centered_origin_2d;
+use aequitas::systems::si::quantities::Length;
+use gaia_cartesian::centered_sample_position;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct SkinPoint2 {
@@ -38,7 +39,8 @@ pub(crate) fn nearest_external_skin_point(
 ) -> KwaversResult<SkinPoint2> {
     let exterior = exterior_air(body);
     let [nx, ny] = body.shape();
-    let center = centered_origin_2d(nx, ny);
+    let dx = Length::from_base(spacing_x_m);
+    let dy = Length::from_base(spacing_y_m);
     let mut best = None;
     let mut best_distance = f64::INFINITY;
     for ix in 0..nx {
@@ -47,8 +49,8 @@ pub(crate) fn nearest_external_skin_point(
                 continue;
             }
             let point = SkinPoint2 {
-                x_m: (ix as f64 - center.0) * spacing_x_m,
-                y_m: (iy as f64 - center.1) * spacing_y_m,
+                x_m: *centered_sample_position(nx, ix as f64, dx).as_base(),
+                y_m: *centered_sample_position(ny, iy as f64, dy).as_base(),
             };
             let distance = (point.x_m - focus_x_m).hypot(point.y_m - focus_y_m);
             if distance < best_distance {

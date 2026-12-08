@@ -4,6 +4,9 @@ use std::f64::consts::PI;
 
 use kwavers_core::error::{KwaversError, KwaversResult};
 
+use aequitas::systems::si::quantities::Length;
+use gaia_cartesian::centered_sample_position;
+
 use super::super::abdominal3d::coord_convert::exterior_air_mask;
 use super::super::AnatomyKind;
 use super::super::Point3;
@@ -74,13 +77,15 @@ pub(crate) fn build_aperture(
 
 fn source_frame_grid_point_m(idx: GridIndex, volume: &Nonlinear3dVolume, n: usize) -> Point3 {
     let bounds = volume.crop_bounds_index;
+    let [nx, ny, nz] = volume.source_dimensions;
+    let [dx, dy, dz] = volume.source_spacing_m.map(Length::from_base);
     let x = source_axis_index(idx.x, bounds[0], bounds[1], n);
     let y = source_axis_index(idx.y, bounds[2], bounds[3], n);
     let z = source_axis_index(idx.z, bounds[4], bounds[5], n);
     Point3 {
-        x_m: (x - 0.5 * (volume.source_dimensions[0] - 1) as f64) * volume.source_spacing_m[0],
-        y_m: (y - 0.5 * (volume.source_dimensions[1] - 1) as f64) * volume.source_spacing_m[1],
-        z_m: (z - 0.5 * (volume.source_dimensions[2] - 1) as f64) * volume.source_spacing_m[2],
+        x_m: *centered_sample_position(nx, x, dx).as_base(),
+        y_m: *centered_sample_position(ny, y, dy).as_base(),
+        z_m: *centered_sample_position(nz, z, dz).as_base(),
     }
 }
 

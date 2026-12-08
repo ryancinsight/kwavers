@@ -1,3 +1,4 @@
+use super::super::sampling::{centered_grid_point, nearest_centered_grid_point};
 use aequitas::systems::si::units::Meter;
 use kwavers_core::constants::numerical::FOUR_PI;
 use kwavers_core::error::{KwaversError, KwaversResult};
@@ -58,34 +59,7 @@ pub(super) fn point_to_grid_index(
     spacing_m: f64,
     point: ElementPosition,
 ) -> KwaversResult<(usize, usize, usize)> {
-    let center = [
-        0.5 * (shape.nx - 1) as f64 * spacing_m,
-        0.5 * (shape.ny - 1) as f64 * spacing_m,
-        0.5 * (shape.nz - 1) as f64 * spacing_m,
-    ];
-    let coordinate = [
-        center[0] + point.x.in_unit::<Meter>(),
-        center[1] + point.y.in_unit::<Meter>(),
-        center[2] + point.z.in_unit::<Meter>(),
-    ];
-    let maximum = [
-        (shape.nx - 1) as f64 * spacing_m,
-        (shape.ny - 1) as f64 * spacing_m,
-        (shape.nz - 1) as f64 * spacing_m,
-    ];
-    for axis in 0..3 {
-        if coordinate[axis] < 0.0 || coordinate[axis] > maximum[axis] {
-            return Err(KwaversError::InvalidInput(format!(
-                "ring point {:?} maps outside centered PSTD grid bounds {:?}",
-                point, maximum
-            )));
-        }
-    }
-    Ok((
-        (coordinate[0] / spacing_m).round() as usize,
-        (coordinate[1] / spacing_m).round() as usize,
-        (coordinate[2] / spacing_m).round() as usize,
-    ))
+    nearest_centered_grid_point((shape.nx, shape.ny, shape.nz), spacing_m, point)
 }
 
 pub(super) fn grid_index_to_point(
@@ -93,22 +67,7 @@ pub(super) fn grid_index_to_point(
     spacing_m: f64,
     (ix, iy, iz): (usize, usize, usize),
 ) -> ElementPosition {
-    let center = [
-        0.5 * (shape.nx - 1) as f64,
-        0.5 * (shape.ny - 1) as f64,
-        0.5 * (shape.nz - 1) as f64,
-    ];
-    ElementPosition {
-        x: aequitas::systems::si::quantities::Length::from_unit::<Meter>(
-            (ix as f64 - center[0]) * spacing_m,
-        ),
-        y: aequitas::systems::si::quantities::Length::from_unit::<Meter>(
-            (iy as f64 - center[1]) * spacing_m,
-        ),
-        z: aequitas::systems::si::quantities::Length::from_unit::<Meter>(
-            (iz as f64 - center[2]) * spacing_m,
-        ),
-    }
+    centered_grid_point((shape.nx, shape.ny, shape.nz), spacing_m, (ix, iy, iz))
 }
 
 pub(super) fn source_mask(
