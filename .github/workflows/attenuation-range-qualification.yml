@@ -34,13 +34,6 @@ jobs:
         with:
           shared-key: kwavers-attenuation-range
           save-if: false
-      # Temporary draft-only lockfile reconciliation. The resulting exact diff
-      # is committed and this step removed before review.
-      - name: Resolve pinned provider and expose Cargo-generated lock diff
-        shell: bash
-        run: |
-          cargo update --workspace
-          git diff -- Cargo.lock
       - name: Check pinned dependency resolution and run public-path tests
         run: cargo test --locked -p kwavers-medium --lib absorption::power_law
       - name: Optimized public-path tests
