@@ -7,7 +7,7 @@ pub mod error;
 pub mod geometry;
 // field_ops moved to domain/field/operations.rs
 use aequitas::systems::si::quantities::Length;
-use gaia_cartesian::{uniform_displacement, UniformGrid};
+use gaia_cartesian::{uniform_displacement, GridAxisError, UniformGrid};
 use kwavers_math::fft::kspace;
 pub mod operators;
 pub mod simple_config;
@@ -197,14 +197,26 @@ impl Grid {
     /// address a grid field.
     #[inline]
     pub fn coordinates_to_indices(&self, x: f64, y: f64, z: f64) -> Option<(usize, usize, usize)> {
-        let geometry = UniformGrid::try_new(
+        let geometry = self.prepare_local_cell_lookup().ok()?;
+        let [i, j, k] = geometry.locate_including_upper([x, y, z])?;
+        Some((i, j, k))
+    }
+
+    /// Prepare zero-based Cartesian geometry for repeated local cell queries.
+    ///
+    /// Rebuild the geometry after changing dimensions or spacing. Use
+    /// [`UniformGrid::locate_including_upper`] to include the outer face.
+    ///
+    /// # Errors
+    ///
+    /// Returns the first invalid or unrepresentable axis in x, y, z order.
+    #[inline]
+    pub fn prepare_local_cell_lookup(&self) -> Result<UniformGrid<3>, GridAxisError> {
+        UniformGrid::try_new(
             [self.nx, self.ny, self.nz],
             [self.dx, self.dy, self.dz],
             [0.0; 3],
         )
-        .ok()?;
-        let [i, j, k] = geometry.locate_including_upper([x, y, z])?;
-        Some((i, j, k))
     }
 
     /// Compute the x-axis wave-number vector.
