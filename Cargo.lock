@@ -1191,7 +1191,7 @@ dependencies = [
 [[package]]
 name = "eunomia"
 version = "0.12.1"
-source = "git+https://github.com/ryancinsight/eunomia?rev=e4067fbfcf4b73ba32d91080e9a6aa85ca1f61ea#e4067fbfcf4b73ba32d91080e9a6aa85ca1f61ea"
+source = "git+https://github.com/ryancinsight/eunomia?rev=8e4ca15bbbbf8ab9a95f3d9c581dc98fa40253a8#8e4ca15bbbbf8ab9a95f3d9c581dc98fa40253a8"
 dependencies = [
  "bytemuck",
  "eunomia-derive",
@@ -1204,7 +1204,7 @@ dependencies = [
 [[package]]
 name = "eunomia-derive"
 version = "0.12.1"
-source = "git+https://github.com/ryancinsight/eunomia?rev=e4067fbfcf4b73ba32d91080e9a6aa85ca1f61ea#e4067fbfcf4b73ba32d91080e9a6aa85ca1f61ea"
+source = "git+https://github.com/ryancinsight/eunomia?rev=8e4ca15bbbbf8ab9a95f3d9c581dc98fa40253a8#8e4ca15bbbbf8ab9a95f3d9c581dc98fa40253a8"
 dependencies = [
  "proc-macro2",
  "quote",
