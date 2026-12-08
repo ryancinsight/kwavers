@@ -22,7 +22,8 @@
 //! is the stack's single source of truth for curvilinear acquisition geometry
 //! (atlas ADR 0042); this module converts the Aequitas-typed [`ScanGeometry`]
 //! into it once at construction and then asks it for the beam index of each
-//! Cartesian pixel. Storage stays Leto and the public surface stays typed.
+//! Cartesian pixel. Gaia provides the Aequitas-typed Cartesian sampling,
+//! and Leto provides storage.
 //!
 //! # Reference
 //! - Szabo, T. L. (2014). *Diagnostic Ultrasound Imaging: Inside Out* (2nd ed.),
@@ -30,6 +31,8 @@
 
 use aequitas::systems::si::quantities::{Angle, Length};
 use aequitas::systems::si::units::{Meter, Radian};
+use eunomia::FloatElement;
+use gaia_cartesian::{uniform_interval_spacing, uniform_position};
 use kwavers_core::error::{KwaversError, KwaversResult};
 use leto::{Array2, ArrayView2};
 use ritk_spatial::CurvilinearArray;
@@ -148,15 +151,13 @@ impl ScanConverter {
             ));
         }
         let g = self.grid;
-        let x_min = g.x_range.0.in_unit::<Meter>();
-        let z_min = g.z_range.0.in_unit::<Meter>();
-        let dx = (g.x_range.1.in_unit::<Meter>() - x_min) / (g.width - 1) as f64;
-        let dz = (g.z_range.1.in_unit::<Meter>() - z_min) / (g.height - 1) as f64;
+        let dx = uniform_interval_spacing(g.x_range.1 - g.x_range.0, f64::from_count(g.width - 1));
+        let dz = uniform_interval_spacing(g.z_range.1 - g.z_range.0, f64::from_count(g.height - 1));
         let mut image = Array2::zeros((g.height, g.width));
         for row in 0..g.height {
-            let z = z_min + row as f64 * dz;
+            let z = uniform_position(g.z_range.0, f64::from_count(row), dz).in_unit::<Meter>();
             for col in 0..g.width {
-                let x = x_min + col as f64 * dx;
+                let x = uniform_position(g.x_range.0, f64::from_count(col), dx).in_unit::<Meter>();
                 // Lateral = x, axial = z. Points behind the apex plane have no
                 // beam and stay background.
                 let Some((sample, line)) = self.fan.index_from_cartesian(x, z) else {
