@@ -3,7 +3,9 @@ use super::types::{
     SearchGrid,
 };
 use crate::signal_processing::localization::LocalizationResult;
-use aequitas::systems::si::units::Hertz;
+use aequitas::systems::si::{quantities::Length, units::Hertz};
+use eunomia::FloatElement;
+use gaia_cartesian::{uniform_displacement, uniform_interval_spacing};
 use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_receiver::array::{Position, SensorArray};
 use kwavers_transducer::beamforming::processor::BeamformingProcessor;
@@ -156,13 +158,22 @@ impl BeamformSearch {
                 let approx = (span / h).ceil() as usize + 1;
                 let n = approx.max(*min_points_per_axis);
 
+                let start = centroid.map(|center| Length::from_base(center - r));
+                let span = Length::from_base(span);
+                let intervals = f64::from_count(n - 1);
+                let offset = |index| {
+                    uniform_interval_spacing(
+                        uniform_displacement(f64::from_count(index), span),
+                        intervals,
+                    )
+                };
                 let mut pts = Vec::with_capacity(n * n * n);
                 for ix in 0..n {
-                    let x = centroid[0] - r + (ix as f64) * span / ((n - 1) as f64);
+                    let x = *(start[0] + offset(ix)).as_base();
                     for iy in 0..n {
-                        let y = centroid[1] - r + (iy as f64) * span / ((n - 1) as f64);
+                        let y = *(start[1] + offset(iy)).as_base();
                         for iz in 0..n {
-                            let z = centroid[2] - r + (iz as f64) * span / ((n - 1) as f64);
+                            let z = *(start[2] + offset(iz)).as_base();
                             pts.push([x, y, z]);
                         }
                     }
