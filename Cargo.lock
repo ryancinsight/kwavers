@@ -2389,6 +2389,7 @@ dependencies = [
  "egui",
  "eunomia",
  "flume",
+ "gaia-cartesian",
  "horae-civil-time",
  "iris-plot-html",
  "iris-viz",
