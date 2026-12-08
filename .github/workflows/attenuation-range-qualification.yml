@@ -1,0 +1,45 @@
+name: Attenuation range qualification
+
+on:
+  pull_request:
+    paths:
+      - 'crates/kwavers-medium/src/absorption/power_law.rs'
+      - 'crates/kwavers-medium/src/absorption/power_law/**'
+      - '.github/workflows/attenuation-range-qualification.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: attenuation-range-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
+        with:
+          toolchain: 1.97.0
+          components: rustfmt
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+        with:
+          shared-key: kwavers-attenuation-range
+          save-if: false
+      - name: Check pinned dependency resolution and run public-path tests
+        run: cargo test --locked -p kwavers-medium --lib absorption::power_law
+      - name: Optimized public-path tests
+        run: cargo test --locked --release -p kwavers-medium --lib absorption::power_law
+      - name: Record native timings (informational)
+        run: cargo test --locked --release -p kwavers-medium --lib benchmark_range_safe_typed_power_law -- --ignored --nocapture
+      - name: Check workspace formatting
+        if: always()
+        run: cargo fmt --all -- --check
