@@ -3,7 +3,8 @@ use super::types::{
     SearchGrid,
 };
 use crate::signal_processing::localization::LocalizationResult;
-use aequitas::systems::si::units::Hertz;
+use aequitas::systems::si::{quantities::Length, units::Hertz};
+use gaia_cartesian::{uniform_displacement, uniform_interval_spacing};
 use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_receiver::array::{Position, SensorArray};
 use kwavers_transducer::beamforming::processor::BeamformingProcessor;
@@ -149,20 +150,42 @@ impl BeamformSearch {
                 grid_resolution_m,
                 min_points_per_axis,
             } => {
-                let r = *search_radius_m;
-                let h = *grid_resolution_m;
+                let radius = Length::from_base(*search_radius_m);
+                let span = radius + radius;
+                let intervals = (*span.as_base() / grid_resolution_m).ceil();
+                if intervals >= usize::MAX as f64 {
+                    return Err(KwaversError::InvalidInput(
+                        "BeamformSearch: too many intervals per axis".to_owned(),
+                    ));
+                }
+                let n = (intervals as usize + 1).max(*min_points_per_axis);
+                let capacity = n.checked_pow(3).ok_or_else(|| {
+                    KwaversError::InvalidInput(
+                        "BeamformSearch: candidate count overflows".to_owned(),
+                    )
+                })?;
+                let mut pts = Vec::new();
+                pts.try_reserve_exact(capacity).map_err(|error| {
+                    KwaversError::InvalidInput(format!(
+                        "BeamformSearch: cannot reserve candidates: {error}"
+                    ))
+                })?;
 
-                let span = 2.0 * r;
-                let approx = (span / h).ceil() as usize + 1;
-                let n = approx.max(*min_points_per_axis);
-
-                let mut pts = Vec::with_capacity(n * n * n);
+                let origins = centroid.map(|coordinate| Length::from_base(coordinate) - radius);
+                let position = |axis: usize, index: usize| {
+                    // Scale before dividing to retain the legacy lattice's rounding.
+                    let displacement = uniform_interval_spacing(
+                        uniform_displacement(index as f64, span),
+                        (n - 1) as f64,
+                    );
+                    *(origins[axis] + displacement).as_base()
+                };
                 for ix in 0..n {
-                    let x = centroid[0] - r + (ix as f64) * span / ((n - 1) as f64);
+                    let x = position(0, ix);
                     for iy in 0..n {
-                        let y = centroid[1] - r + (iy as f64) * span / ((n - 1) as f64);
+                        let y = position(1, iy);
                         for iz in 0..n {
-                            let z = centroid[2] - r + (iz as f64) * span / ((n - 1) as f64);
+                            let z = position(2, iz);
                             pts.push([x, y, z]);
                         }
                     }
