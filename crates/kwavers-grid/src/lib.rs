@@ -270,28 +270,25 @@ impl Grid {
         self.k_max
     }
 
-    /// Physical x-coordinate of grid index `i` (metres).
-    ///
-    /// Equivalent to `i as f64 * self.dx`.  Prefer this over the inline cast
-    /// so the coordinate convention is a single source of truth.
+    /// Local x-coordinate of grid index `i` in metres, measured from grid origin.
     #[inline(always)]
     pub fn x(&self, i: usize) -> f64 {
-        i as f64 * self.dx
+        uniform_displacement(i as f64, Length::from_base(self.dx)).into_base()
     }
 
-    /// Physical y-coordinate of grid index `j` (metres).
+    /// Local y-coordinate of grid index `j` in metres, measured from grid origin.
     #[inline(always)]
     pub fn y(&self, j: usize) -> f64 {
-        j as f64 * self.dy
+        uniform_displacement(j as f64, Length::from_base(self.dy)).into_base()
     }
 
-    /// Physical z-coordinate of grid index `k` (metres).
+    /// Local z-coordinate of grid index `k` in metres, measured from grid origin.
     #[inline(always)]
     pub fn z(&self, k: usize) -> f64 {
-        k as f64 * self.dz
+        uniform_displacement(k as f64, Length::from_base(self.dz)).into_base()
     }
 
-    /// Physical (x, y, z) coordinates of grid point `(i, j, k)` (metres).
+    /// Local (x, y, z) coordinates of grid point `(i, j, k)` in metres.
     #[inline(always)]
     pub fn coords(&self, i: usize, j: usize, k: usize) -> (f64, f64, f64) {
         (self.x(i), self.y(j), self.z(k))

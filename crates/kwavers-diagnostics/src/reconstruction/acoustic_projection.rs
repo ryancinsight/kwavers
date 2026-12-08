@@ -34,6 +34,8 @@
 //! - Dines KA, Kak AC (1979). "Ultrasonic attenuation tomography of soft
 //!   tissues." *Ultrasonic Imaging* 1(1):16–33.
 
+use aequitas::systems::si::quantities::Length;
+use gaia_cartesian::uniform_displacement;
 use kwavers_core::constants::fundamental::ACOUSTIC_ABSORPTION_TISSUE;
 use kwavers_core::constants::numerical::MHZ_TO_HZ;
 use leto::{Array1, Array3};
@@ -73,6 +75,13 @@ impl Default for AcousticProjectionGeometry {
 }
 
 impl AcousticProjectionGeometry {
+    /// Physical voxel spacing in x, y, z order.
+    #[must_use]
+    pub fn voxel_spacing_typed(&self) -> [Length<f64>; 3] {
+        let (dx, dy, dz) = self.voxel_spacing;
+        [dx, dy, dz].map(Length::from_base)
+    }
+
     /// Attenuation coefficient in Nepers per metre per Hz.
     ///
     /// Conversion from the conventional clinical unit dB/(cm·MHz):
@@ -120,7 +129,7 @@ pub(crate) fn project_acoustic_into(
     proj: &mut Array1<f64>,
 ) {
     let [nx, ny, nz] = image.shape();
-    let (dx, dy, dz) = geom.voxel_spacing;
+    let [dx, dy, dz] = geom.voxel_spacing_typed();
     let alpha = geom.alpha_nepers_per_m_per_hz();
     let f_c = geom.center_frequency_hz;
     let zs = geom.element_z;
@@ -139,13 +148,13 @@ pub(crate) fn project_acoustic_into(
             let xs = geom.element_x[s];
             let mut sum = 0.0_f64;
             for i in 0..nx {
-                let xv = i as f64 * dx;
+                let xv = uniform_displacement(i as f64, dx).into_base();
                 let dx2 = (xv - xs) * (xv - xs);
                 for j in 0..ny {
-                    let yv = j as f64 * dy;
+                    let yv = uniform_displacement(j as f64, dy).into_base();
                     let dxy2 = yv.mul_add(yv, dx2);
                     for k in 0..nz {
-                        let zv = k as f64 * dz;
+                        let zv = uniform_displacement(k as f64, dz).into_base();
                         let r = (zv - zs).mul_add(zv - zs, dxy2).sqrt().max(1e-6);
                         let weight = (-2.0 * alpha * f_c * r).exp() / r;
                         sum += weight * image[[i, j, k]];
@@ -183,7 +192,7 @@ pub(crate) fn backproject_acoustic_into(
     out: &mut Array3<f64>,
 ) {
     let [nx, ny, nz] = out.shape();
-    let (dx, dy, dz) = geom.voxel_spacing;
+    let [dx, dy, dz] = geom.voxel_spacing_typed();
     let alpha = geom.alpha_nepers_per_m_per_hz();
     let f_c = geom.center_frequency_hz;
     let zs = geom.element_z;
@@ -198,15 +207,15 @@ pub(crate) fn backproject_acoustic_into(
         "backprojection scratch shape mismatch"
     );
     for_each_chunk_mut_enumerated_with::<Adaptive, _, _>(out_slice, plane_len, |i, plane| {
-        let xv = i as f64 * dx;
+        let xv = uniform_displacement(i as f64, dx).into_base();
         for (s, &xs) in geom.element_x.iter().enumerate() {
             let r_s = residual[s];
             let dx2 = (xv - xs) * (xv - xs);
             for j in 0..ny {
-                let yv = j as f64 * dy;
+                let yv = uniform_displacement(j as f64, dy).into_base();
                 let dxy2 = yv.mul_add(yv, dx2);
                 for k in 0..nz {
-                    let zv = k as f64 * dz;
+                    let zv = uniform_displacement(k as f64, dz).into_base();
                     let r = (zv - zs).mul_add(zv - zs, dxy2).sqrt().max(1e-6);
                     let weight = (-2.0 * alpha * f_c * r).exp() / r;
                     plane[j * nz + k] += weight * r_s;

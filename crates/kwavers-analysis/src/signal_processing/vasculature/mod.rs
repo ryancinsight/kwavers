@@ -14,6 +14,7 @@
 //! - Jensen (1996). *Estimation of Blood Velocities Using Ultrasound*.
 
 use aequitas::systems::si::quantities::{Frequency, Length, Velocity};
+use gaia_cartesian::uniform_displacement;
 use kwavers_core::error::{KwaversError, KwaversResult};
 use leto::Array3;
 
@@ -61,12 +62,7 @@ impl VoxelSpacing {
     }
 
     fn scale_index(self, index: [usize; 3]) -> [Length<f64>; 3] {
-        let spacing = self.base_values();
-        [
-            Length::from_base(index[0] as f64 * spacing[0]),
-            Length::from_base(index[1] as f64 * spacing[1]),
-            Length::from_base(index[2] as f64 * spacing[2]),
-        ]
+        core::array::from_fn(|axis| uniform_displacement(index[axis] as f64, self.components[axis]))
     }
 
     fn step_along(self, direction: [f64; 3]) -> f64 {

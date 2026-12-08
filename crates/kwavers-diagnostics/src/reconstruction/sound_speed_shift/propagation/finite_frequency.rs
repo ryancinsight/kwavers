@@ -1,8 +1,9 @@
 //! Finite-frequency Fresnel-tube voxel sensitivity.
 
+use gaia_cartesian::{UniformAxis, UniformGrid};
 use kwavers_solver::inverse::same_aperture::PlanarPoint;
 
-use super::super::ray::{cell_center, grid_bounds};
+use super::super::ray::{cell_center, prepare_pixel_grid};
 use super::{active_column, path::distance, path::PathSegment};
 
 pub(super) fn entries(
@@ -18,6 +19,10 @@ pub(super) fn entries(
         return Vec::new();
     }
 
+    let Some(grid) = prepare_pixel_grid(shape, spacing_m) else {
+        return Vec::new();
+    };
+
     let mut out = Vec::new();
     for segment in path {
         let sigma_m = fresnel_sigma(
@@ -27,8 +32,15 @@ pub(super) fn entries(
             spacing_m,
         );
         let radius_m = support_radius_m.min(3.0 * sigma_m).max(0.5 * spacing_m);
-        let mut local =
-            finite_segment_candidates(segment, active_lookup, shape, spacing_m, sigma_m, radius_m);
+        let mut local = finite_segment_candidates(
+            segment,
+            active_lookup,
+            shape,
+            spacing_m,
+            sigma_m,
+            radius_m,
+            &grid,
+        );
         let raw_sum = local.iter().map(|(_, value)| *value).sum::<f64>();
         if raw_sum <= f64::EPSILON {
             continue;
@@ -48,23 +60,24 @@ fn finite_segment_candidates(
     spacing_m: f64,
     sigma_m: f64,
     radius_m: f64,
+    grid: &UniformGrid<2>,
 ) -> Vec<(usize, f64)> {
-    let (nx, ny) = shape;
-    let (xmin, _, ymin, _) = grid_bounds(shape, spacing_m);
-    let ix_range = cell_range(
+    let [x_axis, y_axis] = grid.axes();
+    let Some(ix_range) = cell_range(
         segment.start.x_m.min(segment.end.x_m) - radius_m,
         segment.start.x_m.max(segment.end.x_m) + radius_m,
-        xmin,
-        nx,
-        spacing_m,
-    );
-    let iy_range = cell_range(
+        x_axis,
+    ) else {
+        return Vec::new();
+    };
+    let Some(iy_range) = cell_range(
         segment.start.y_m.min(segment.end.y_m) - radius_m,
         segment.start.y_m.max(segment.end.y_m) + radius_m,
-        ymin,
-        ny,
-        spacing_m,
-    );
+        y_axis,
+    ) else {
+        return Vec::new();
+    };
+    let (_, ny) = shape;
     let mut out = Vec::new();
     for ix in ix_range.0..=ix_range.1 {
         for iy in iy_range.0..=iy_range.1 {
@@ -91,16 +104,11 @@ fn fresnel_sigma(
     (wavelength_m * axial_m).sqrt().max(0.5 * spacing_m)
 }
 
-fn cell_range(
-    lower_m: f64,
-    upper_m: f64,
-    grid_lower_m: f64,
-    cells: usize,
-    spacing_m: f64,
-) -> (usize, usize) {
-    let first = (((lower_m - grid_lower_m) / spacing_m).floor().max(0.0) as usize).min(cells - 1);
-    let last = (((upper_m - grid_lower_m) / spacing_m).floor().max(0.0) as usize).min(cells - 1);
-    (first.min(last), first.max(last))
+fn cell_range(lower_m: f64, upper_m: f64, axis: &UniformAxis) -> Option<(usize, usize)> {
+    let [lower, upper] = axis.bounds();
+    let first = axis.locate_including_upper(lower_m.clamp(lower, upper))?;
+    let last = axis.locate_including_upper(upper_m.clamp(lower, upper))?;
+    Some((first.min(last), first.max(last)))
 }
 
 fn point_segment_distance(point: PlanarPoint, start: PlanarPoint, end: PlanarPoint) -> f64 {

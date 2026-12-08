@@ -1,5 +1,7 @@
 //! Reduced-domain preparation for Ali 2025 breast-FWI probes.
 
+use aequitas::systems::si::quantities::Length;
+use gaia_cartesian::uniform_displacement;
 use kwavers_core::error::{KwaversError, KwaversResult};
 use leto::Array3;
 
@@ -133,7 +135,11 @@ pub fn derive_reduced_breast_ust_array_geometry(
             "spacing_m must be positive and finite, got {spacing_m}"
         )));
     }
-    let lateral_extent = (usize::min(shape.0, shape.1) - 1) as f64 * spacing_m;
+    let lateral_extent = uniform_displacement(
+        (usize::min(shape.0, shape.1) - 1) as f64,
+        Length::from_base(spacing_m),
+    )
+    .into_base();
     if lateral_extent <= 0.0 {
         return Err(KwaversError::InvalidInput(format!(
             "lateral grid extent is degenerate for shape {shape:?}"
@@ -150,7 +156,9 @@ pub fn derive_reduced_breast_ust_array_geometry(
         Some(value) => value,
         None if rows == 1 => 0.0,
         None => {
-            let axial_extent = (shape.2 - 1) as f64 * spacing_m;
+            let axial_extent =
+                uniform_displacement((shape.2 - 1) as f64, Length::from_base(spacing_m))
+                    .into_base();
             f64::min(
                 ALI_2025_ROW_SPACING_M,
                 REDUCED_ARRAY_AXIAL_EXTENT_FRACTION * axial_extent / (rows - 1) as f64,
@@ -301,7 +309,8 @@ fn validate_reduced_array_row_span(
             "multi-row reduced array requires positive row_spacing_m".into(),
         ));
     }
-    let axial_extent = (shape.2 - 1) as f64 * spacing_m;
+    let axial_extent =
+        uniform_displacement((shape.2 - 1) as f64, Length::from_base(spacing_m)).into_base();
     let row_span = (rows - 1) as f64 * row_spacing_m;
     if row_span > axial_extent {
         return Err(KwaversError::InvalidInput(format!(
