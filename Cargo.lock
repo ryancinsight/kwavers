@@ -2726,6 +2726,7 @@ dependencies = [
  "pyo3",
  "ritk-image",
  "ritk-io",
+ "ritk-nifti",
  "serde",
  "serde_json",
  "thiserror 1.0.69",
