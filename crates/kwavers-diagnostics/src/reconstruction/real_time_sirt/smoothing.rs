@@ -6,6 +6,7 @@
 //! documentation inside it. The struct's own documentation stayed behind.
 
 use crate::reconstruction::acoustic_projection::AcousticProjectionGeometry;
+use gaia_cartesian::uniform_displacement;
 use kwavers_core::error::KwaversResult;
 use leto::Array3;
 use moirai_parallel::{for_each_chunk_mut_enumerated_with, map_collect_index_with, Adaptive};
@@ -96,7 +97,7 @@ pub(crate) fn compute_row_norm_sq(
     ny: usize,
     nz: usize,
 ) -> Vec<f64> {
-    let (dx, dy, dz) = geom.voxel_spacing;
+    let [dx, dy, dz] = geom.voxel_spacing_typed();
     let alpha = geom.alpha_nepers_per_m_per_hz();
     let f_c = geom.center_frequency_hz;
     let zs = geom.element_z;
@@ -105,13 +106,13 @@ pub(crate) fn compute_row_norm_sq(
         let xs = geom.element_x[sensor_idx];
         let mut norm_sq = 0.0_f64;
         for i in 0..nx {
-            let xv = i as f64 * dx;
+            let xv = uniform_displacement(i as f64, dx).into_base();
             let dx2 = (xv - xs) * (xv - xs);
             for j in 0..ny {
-                let yv = j as f64 * dy;
+                let yv = uniform_displacement(j as f64, dy).into_base();
                 let dxy2 = yv.mul_add(yv, dx2);
                 for k in 0..nz {
-                    let zv = k as f64 * dz;
+                    let zv = uniform_displacement(k as f64, dz).into_base();
                     let r = (zv - zs).mul_add(zv - zs, dxy2).sqrt().max(1e-6);
                     let weight = (-2.0 * alpha * f_c * r).exp() / r;
                     norm_sq += weight * weight;

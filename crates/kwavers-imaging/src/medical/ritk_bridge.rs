@@ -15,7 +15,7 @@ use ritk_spatial::{Direction, Point, Spacing};
 
 /// A ritk-decoded volume in kwavers' canonical conventions.
 #[derive(Debug, Clone)]
-pub(crate) struct RitkVolume {
+pub struct RitkVolume {
     /// Voxels in kwavers `(x, y, z)` ordering as `f64`.
     pub voxels: Array3<f64>,
     /// `(nx, ny, nz)`.
@@ -35,7 +35,7 @@ pub(crate) struct RitkVolume {
 ///
 /// Returns [`KwaversError::InternalError`] if the native RITK image is not
 /// contiguous host-addressable data or if its length does not match the shape.
-pub(crate) fn native_image_to_volume(
+pub fn native_image_to_volume(
     image: &NativeImage<f32, SequentialBackend, 3>,
 ) -> KwaversResult<RitkVolume> {
     let [depth, rows, cols] = image.shape();

@@ -2389,6 +2389,7 @@ dependencies = [
  "egui",
  "eunomia",
  "flume",
+ "gaia-cartesian",
  "horae-civil-time",
  "iris-plot-html",
  "iris-viz",
@@ -2555,6 +2556,7 @@ dependencies = [
 name = "kwavers-grid"
 version = "5.1.0"
 dependencies = [
+ "aequitas",
  "criterion",
  "eunomia",
  "gaia-cartesian",
@@ -2724,6 +2726,7 @@ dependencies = [
  "pyo3",
  "ritk-image",
  "ritk-io",
+ "ritk-nifti",
  "serde",
  "serde_json",
  "thiserror 1.0.69",

@@ -1,4 +1,6 @@
 use super::{GridTopology, TopologyDimension};
+use aequitas::systems::si::quantities::Length;
+use gaia_cartesian::{nearest_sample_index_clamped, sample_coordinate, uniform_displacement};
 use kwavers_core::constants::numerical::TWO_PI;
 use kwavers_core::error::{ConfigError, KwaversError, KwaversResult};
 use kwavers_math::fft::wavenumber_vec_positive_nyquist;
@@ -49,6 +51,22 @@ impl CylindricalTopology {
         Self::with_origin(nz, nr, dz, dr, 0.0, 0.0)
     }
 
+    /// Create an axisymmetric grid with axial and radial Aequitas lengths.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same dimension and spacing errors as [Self::with_origin].
+    pub fn with_origin_typed(
+        dimensions: [usize; 2],
+        spacing: [Length<f64>; 2],
+        origin: [Length<f64>; 2],
+    ) -> KwaversResult<Self> {
+        let [nz, nr] = dimensions;
+        let [dz, dr] = spacing.map(|length| *length.as_base());
+        let [z0, r0] = origin.map(|length| *length.as_base());
+        Self::with_origin(nz, nr, dz, dr, z0, r0)
+    }
+
     /// Create a cylindrical topology with custom origin
     /// # Errors
     /// - Returns `KwaversError::Config` if the precondition for a Config-class constraint is violated.
@@ -88,8 +106,8 @@ impl CylindricalTopology {
             }));
         }
 
-        let z_coords = Array1::from_shape_fn([nz], |[i]| (i as f64).mul_add(dz, z0));
-        let r_coords = Array1::from_shape_fn([nr], |[j]| (j as f64).mul_add(dr, r0));
+        let z_coords = Array1::from_shape_fn([nz], |[i]| sample_coordinate(i as f64, dz, z0));
+        let r_coords = Array1::from_shape_fn([nr], |[j]| sample_coordinate(j as f64, dr, r0));
         let kz_vec = wavenumber_vec_positive_nyquist(nz, dz);
         let kz = Array1::from_vec([kz_vec.len()], kz_vec).expect("kz length matches nz");
         let kr = Self::compute_hankel_wavenumbers(nr, dr, r0);
@@ -113,7 +131,7 @@ impl CylindricalTopology {
     /// Uses zeros of J₀ Bessel function: j₀ₘ ≈ (m - 0.25) * π for large m.
     /// Wavenumbers are k_m = j₀ₘ / r_max.
     fn compute_hankel_wavenumbers(nr: usize, dr: f64, r0: f64) -> Array1<f64> {
-        let r_max = (nr as f64).mul_add(dr, r0);
+        let r_max = sample_coordinate(nr as f64, dr, r0);
         Array1::from_shape_fn([nr], |[m]| {
             if m == 0 {
                 0.0
@@ -151,39 +169,37 @@ impl CylindricalTopology {
     #[inline]
     #[must_use]
     pub fn z_at(&self, i: usize) -> f64 {
-        (i as f64).mul_add(self.dz, self.z0)
+        sample_coordinate(i as f64, self.dz, self.z0)
     }
 
     #[inline]
     #[must_use]
     pub fn r_at(&self, j: usize) -> f64 {
-        (j as f64).mul_add(self.dr, self.r0)
+        sample_coordinate(j as f64, self.dr, self.r0)
     }
 
     #[inline]
     #[must_use]
     pub fn iz_for(&self, z: f64) -> usize {
-        let rel = z - self.z0;
-        ((rel / self.dz).round() as usize).min(self.nz - 1)
+        nearest_sample_index_clamped(self.nz, (z - self.z0) / self.dz).unwrap_or(0)
     }
 
     #[inline]
     #[must_use]
     pub fn ir_for(&self, r: f64) -> usize {
-        let rel = r - self.r0;
-        ((rel / self.dr).round() as usize).min(self.nr - 1)
+        nearest_sample_index_clamped(self.nr, (r - self.r0) / self.dr).unwrap_or(0)
     }
 
     #[inline]
     #[must_use]
     pub fn z_max(&self) -> f64 {
-        ((self.nz - 1) as f64).mul_add(self.dz, self.z0)
+        self.z_at(self.nz - 1)
     }
 
     #[inline]
     #[must_use]
     pub fn r_max(&self) -> f64 {
-        ((self.nr - 1) as f64).mul_add(self.dr, self.r0)
+        self.r_at(self.nr - 1)
     }
 
     /// Create 2D meshgrid of z coordinates
@@ -250,42 +266,23 @@ impl GridTopology for CylindricalTopology {
 
     fn extents(&self) -> [f64; 3] {
         [
-            (self.nz - 1) as f64 * self.dz,
-            (self.nr - 1) as f64 * self.dr,
+            *uniform_displacement((self.nz - 1) as f64, Length::from_base(self.dz)).as_base(),
+            *uniform_displacement((self.nr - 1) as f64, Length::from_base(self.dr)).as_base(),
             0.0,
         ]
     }
 
     fn indices_to_coordinates(&self, indices: [usize; 3]) -> [f64; 3] {
-        let z = (indices[0] as f64).mul_add(self.dz, self.z0);
-        let r = (indices[1] as f64).mul_add(self.dr, self.r0);
-        [z, r, 0.0]
+        [self.z_at(indices[0]), self.r_at(indices[1]), 0.0]
     }
 
     fn coordinates_to_indices(&self, coords: [f64; 3]) -> Option<[usize; 3]> {
-        let z = coords[0];
-        let r = coords[1];
-
-        if z < self.z0 || r < self.r0 {
-            return None;
+        let [z, r, _] = coords;
+        if (self.z0..=self.z_max()).contains(&z) && (self.r0..=self.r_max()).contains(&r) {
+            Some([self.iz_for(z), self.ir_for(r), 0])
+        } else {
+            None
         }
-
-        let z_rel = z - self.z0;
-        let r_rel = r - self.r0;
-
-        let nz_last_f = (self.nz - 1) as f64;
-        let nr_last_f = (self.nr - 1) as f64;
-        let z_max = nz_last_f * self.dz;
-        let r_max = nr_last_f * self.dr;
-
-        if z_rel > z_max || r_rel > r_max {
-            return None;
-        }
-
-        let i = (z_rel / self.dz).round().min(nz_last_f) as usize;
-        let j = (r_rel / self.dr).round().min(nr_last_f) as usize;
-
-        Some([i, j, 0])
     }
 
     fn metric_coefficient(&self, indices: [usize; 3]) -> f64 {
@@ -304,5 +301,30 @@ impl GridTopology for CylindricalTopology {
 
     fn create_field(&self) -> leto::Array3<f64> {
         leto::Array3::zeros([self.nz, self.nr, 1])
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aequitas::systems::si::units::Millimeter;
+
+    #[test]
+    fn translated_axisymmetric_grid_preserves_physical_endpoints_and_clamps() {
+        let grid = CylindricalTopology::with_origin_typed(
+            [44, 2],
+            [100.0, 125.0].map(Length::from_unit::<Millimeter>),
+            [-300.0, 500.0].map(Length::from_unit::<Millimeter>),
+        )
+        .unwrap();
+        let [end, rim, _] = grid.indices_to_coordinates([43, 1, 0]);
+        assert_eq!(
+            grid.coordinates_to_indices([end, rim, 0.0]),
+            Some([43, 1, 0])
+        );
+        assert_eq!(grid.coordinates_to_indices([end.next_up(), rim, 0.0]), None);
+        assert_eq!(grid.coordinates_to_indices([f64::NAN, rim, 0.0]), None);
+        assert_eq!(grid.iz_for(end.next_up()), 43);
+        assert_eq!(grid.ir_for(0.0), 0);
     }
 }

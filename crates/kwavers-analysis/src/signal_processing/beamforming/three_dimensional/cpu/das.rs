@@ -45,6 +45,8 @@
 //! - Jeong M.K., Kwon S. (2013): "A comparison study of beamforming techniques
 //!   for 3D ultrasound." *J. Med. Ultrason.* 40, 395–408.
 
+use aequitas::systems::si::quantities::Length;
+use gaia_cartesian::uniform_displacement;
 use leto::{Array3, Array4};
 use moirai_parallel::{map_collect_index_with, Adaptive};
 
@@ -99,15 +101,20 @@ pub fn delay_and_sum_cpu(
     let fs = config.sampling_frequency as f32;
     let c = config.sound_speed as f32;
     let (dx, dy, dz) = (
-        config.voxel_spacing.0 as f32,
-        config.voxel_spacing.1 as f32,
-        config.voxel_spacing.2 as f32,
+        Length::from_base(config.voxel_spacing.0 as f32),
+        Length::from_base(config.voxel_spacing.1 as f32),
+        Length::from_base(config.voxel_spacing.2 as f32),
     );
     let (sx, sy, sz) = (
-        config.element_spacing_3d.0 as f32,
-        config.element_spacing_3d.1 as f32,
-        config.element_spacing_3d.2 as f32,
+        Length::from_base(config.element_spacing_3d.0 as f32),
+        Length::from_base(config.element_spacing_3d.1 as f32),
+        Length::from_base(config.element_spacing_3d.2 as f32),
     );
+
+    let centered_position = |index: usize, count: usize, spacing: Length<f32>| {
+        let offset = (count as f32 - 1.0).mul_add(-0.5, index as f32);
+        uniform_displacement(offset, spacing).into_base()
+    };
 
     // Element positions, centred at the array origin.
     // Element (ex, ey, ez) → physical (x, y, z).
@@ -116,9 +123,9 @@ pub fn delay_and_sum_cpu(
             (0..nel_y).flat_map(move |ey| {
                 (0..nel_z).map(move |ez| {
                     [
-                        (nel_x as f32 - 1.0).mul_add(-0.5, ex as f32) * sx,
-                        (nel_y as f32 - 1.0).mul_add(-0.5, ey as f32) * sy,
-                        (nel_z as f32 - 1.0).mul_add(-0.5, ez as f32) * sz,
+                        centered_position(ex, nel_x, sx),
+                        centered_position(ey, nel_y, sy),
+                        centered_position(ez, nel_z, sz),
                     ]
                 })
             })
@@ -156,9 +163,9 @@ pub fn delay_and_sum_cpu(
 
         // Voxel centre in physical coordinates (origin at array centre).
         let pv = [
-            (vol_x as f32 - 1.0).mul_add(-0.5, vx as f32) * dx,
-            (vol_y as f32 - 1.0).mul_add(-0.5, vy as f32) * dy,
-            (vol_z as f32 - 1.0).mul_add(-0.5, vz as f32) * dz,
+            centered_position(vx, vol_x, dx),
+            centered_position(vy, vol_y, dy),
+            centered_position(vz, vol_z, dz),
         ];
 
         let mut coherent_sum = 0.0_f32;

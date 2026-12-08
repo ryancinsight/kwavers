@@ -27,6 +27,9 @@ impl<'a, M: Medium> CylindricalMediumProjection<'a, M> {
     ) -> KwaversResult<Self> {
         // Validate medium against grid
         medium.validate(grid)?;
+        let sampling = grid.prepare_local_cell_lookup().map_err(|error| {
+            KwaversError::InvalidInput(format!("invalid cylindrical sampling grid: {error}"))
+        })?;
 
         // Check if medium is homogeneous (fast path)
         let is_homogeneous = medium.is_homogeneous();
@@ -57,7 +60,7 @@ impl<'a, M: Medium> CylindricalMediumProjection<'a, M> {
                 let x = r;
                 let y = 0.0;
 
-                let (i, j, k) = grid.coordinates_to_indices(x, y, z).ok_or_else(|| {
+                let [i, j, k] = sampling.locate_including_upper([x, y, z]).ok_or_else(|| {
                     KwaversError::Config(ConfigError::InvalidValue {
                         parameter: "cylindrical topology".to_owned(),
                         value: format!(
@@ -131,7 +134,7 @@ impl<'a, M: Medium> CylindricalMediumProjection<'a, M> {
                     let x = r;
                     let y = 0.0;
 
-                    if let Some((i, j, k)) = grid.coordinates_to_indices(x, y, z) {
+                    if let Some([i, j, k]) = sampling.locate_including_upper([x, y, z]) {
                         let b_over_a = medium.nonlinearity(i, j, k).into_base();
                         nonlin_2d[[iz, ir]] = b_over_a;
 

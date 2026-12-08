@@ -356,6 +356,24 @@ mod tests {
     }
 
     #[test]
+    fn local_cell_lookup_returns_addressable_indices_on_outer_faces() {
+        let mut grid = Grid::new(4, 2, 1, 0.25, 0.5, 0.125).expect("valid grid");
+        grid.origin = [20.0, -7.5, 1.25];
+
+        assert_eq!(
+            grid.coordinates_to_indices(1.0, 1.0, 0.125),
+            Some((3, 1, 0))
+        );
+        assert_eq!(grid.coordinates_to_indices(0.25, 0.5, 0.0), Some((1, 1, 0)));
+        assert_eq!(
+            grid.coordinates_to_indices(1.0_f64.next_up(), 1.0, 0.125),
+            None
+        );
+        assert_eq!(grid.coordinates_to_indices(20.25, -7.0, 1.25), None);
+        assert_eq!(grid.position_to_indices(20.25, -7.0, 1.25), Some((1, 1, 0)));
+    }
+
+    #[test]
     fn checked_size_rejects_unaddressable_dimensions() {
         let grid =
             Grid::new(usize::MAX, 2, 1, 1.0, 1.0, 1.0).expect("individual dimensions remain valid");

@@ -118,11 +118,12 @@ impl GridTopology for GridAdapter {
     }
 
     fn extents(&self) -> [f64; 3] {
-        [
-            (self.grid.nx - 1) as f64 * self.grid.dx,
-            (self.grid.ny - 1) as f64 * self.grid.dy,
-            (self.grid.nz - 1) as f64 * self.grid.dz,
-        ]
+        CartesianTopology {
+            dimensions: self.dimensions(),
+            spacing: self.spacing(),
+            origin: self.grid.origin,
+        }
+        .extents()
     }
 
     fn indices_to_coordinates(&self, indices: [usize; 3]) -> [f64; 3] {

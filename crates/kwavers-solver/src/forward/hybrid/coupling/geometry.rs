@@ -51,32 +51,15 @@ impl InterfaceGeometry {
         // Detect interface by finding the dimension with maximum overlap
         // Returns (dimension_index, position) where dimension is 0=x, 1=y, 2=z
 
-        // Calculate grid boundaries
-        let source_bounds = (
-            (0.0, source.nx as f64 * source.dx),
-            (0.0, source.ny as f64 * source.dy),
-            (0.0, source.nz as f64 * source.dz),
-        );
-
-        let target_bounds = (
-            (0.0, target.nx as f64 * target.dx),
-            (0.0, target.ny as f64 * target.dy),
-            (0.0, target.nz as f64 * target.dz),
-        );
-
-        // Find dimension with smallest overlap (likely the interface)
-        let overlaps = [
-            (source_bounds.0 .1.min(target_bounds.0 .1)
-                - f64::max(source_bounds.0 .0, target_bounds.0 .0))
-            .abs(),
-            (source_bounds.1 .1.min(target_bounds.1 .1)
-                - f64::max(source_bounds.1 .0, target_bounds.1 .0))
-            .abs(),
-            (source_bounds.2 .1.min(target_bounds.2 .1)
-                - f64::max(source_bounds.2 .0, target_bounds.2 .0))
-            .abs(),
-        ];
-
+        // Grid overlap here is measured from the local zero of each solver.
+        let source_size = source.physical_size_typed();
+        let target_size = target.physical_size_typed();
+        let overlaps: [f64; 3] = core::array::from_fn(|axis| {
+            source_size[axis]
+                .as_base()
+                .min(*target_size[axis].as_base())
+                .abs()
+        });
         let interface_dim = overlaps
             .iter()
             .enumerate()
@@ -84,12 +67,9 @@ impl InterfaceGeometry {
             .map_or(0, |(i, _)| i);
 
         // Interface position is at the boundary between grids
-        let interface_pos = match interface_dim {
-            0 => source_bounds.0 .1.min(target_bounds.0 .1),
-            1 => source_bounds.1 .1.min(target_bounds.1 .1),
-            2 => source_bounds.2 .1.min(target_bounds.2 .1),
-            _ => 0.0,
-        };
+        let interface_pos = source_size[interface_dim]
+            .as_base()
+            .min(*target_size[interface_dim].as_base());
 
         Ok((interface_dim, interface_pos))
     }

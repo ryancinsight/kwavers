@@ -1,5 +1,7 @@
 use crate::signal_processing::localization::SourceLocation;
+use aequitas::systems::si::quantities::Length;
 use eunomia::Complex64;
+use gaia_cartesian::{sample_coordinate, uniform_interval_spacing};
 use kwavers_core::error::KwaversResult;
 use leto::Array2;
 use leto_ops::application::linalg::{hermitian_eigen_jacobi, HermitianEigenConfig};
@@ -24,27 +26,8 @@ impl MUSICProcessor {
         let speed_of_sound = self.config.config.sound_speed;
         let res = self.config.grid_resolution;
 
-        let [xmin, xmax, ymin, ymax, zmin, zmax] = self.config.search_bounds;
-
-        let nx = res;
-        let ny = res;
-        let nz = res;
-
-        let dx = if nx > 1 {
-            (xmax - xmin) / (nx - 1) as f64
-        } else {
-            0.0
-        };
-        let dy = if ny > 1 {
-            (ymax - ymin) / (ny - 1) as f64
-        } else {
-            0.0
-        };
-        let dz = if nz > 1 {
-            (zmax - zmin) / (nz - 1) as f64
-        } else {
-            0.0
-        };
+        let [nx, ny, nz] = [res; 3];
+        let position = search_grid_positions(self.config.search_bounds, [nx, ny, nz]);
 
         let mut pseudospectrum = vec![0.0; nx * ny * nz];
 
@@ -66,12 +49,8 @@ impl MUSICProcessor {
         for ix in 0..nx {
             for iy in 0..ny {
                 for iz in 0..nz {
-                    let x = (ix as f64).mul_add(dx, xmin);
-                    let y = (iy as f64).mul_add(dy, ymin);
-                    let z = (iz as f64).mul_add(dz, zmin);
-
                     let steering = Self::steering_vector(
-                        [x, y, z],
+                        position([ix, iy, iz]),
                         sensor_positions,
                         frequency,
                         speed_of_sound,
@@ -107,13 +86,13 @@ impl MUSICProcessor {
         num_peaks: usize,
     ) -> Vec<SourceLocation> {
         let [nx, ny, nz] = grid_dims;
-        let [xmin, xmax, ymin, ymax, zmin, zmax] = self.config.search_bounds;
+        let position = search_grid_positions(self.config.search_bounds, grid_dims);
 
         let mut candidates = Vec::new();
 
-        for ix in 1..nx - 1 {
-            for iy in 1..ny - 1 {
-                for iz in 1..nz - 1 {
+        for ix in 1..nx.saturating_sub(1) {
+            for iy in 1..ny.saturating_sub(1) {
+                for iz in 1..nz.saturating_sub(1) {
                     let idx = ix * ny * nz + iy * nz + iz;
                     let value = pseudospectrum[idx];
 
@@ -136,10 +115,7 @@ impl MUSICProcessor {
                     }
 
                     if is_local_max {
-                        let x = xmin + ix as f64 * (xmax - xmin) / (nx - 1) as f64;
-                        let y = ymin + iy as f64 * (ymax - ymin) / (ny - 1) as f64;
-                        let z = zmin + iz as f64 * (zmax - zmin) / (nz - 1) as f64;
-                        candidates.push((value, [x, y, z]));
+                        candidates.push((value, position([ix, iy, iz])));
                     }
                 }
             }
@@ -236,6 +212,31 @@ impl MUSICProcessor {
             search_bounds: self.config.search_bounds,
             num_sources,
             noise_subspace_dim,
+        })
+    }
+}
+
+fn search_grid_positions(
+    bounds: [f64; 6],
+    dimensions: [usize; 3],
+) -> impl Fn([usize; 3]) -> [f64; 3] {
+    let [xmin, xmax, ymin, ymax, zmin, zmax] = bounds.map(Length::from_base);
+    let origins = [xmin, ymin, zmin];
+    let spans = [xmax - xmin, ymax - ymin, zmax - zmin];
+    let spacing = core::array::from_fn::<_, 3, _>(|axis| {
+        let intervals = dimensions[axis].checked_sub(1).filter(|&count| count > 0);
+        intervals.map_or(Length::from_base(0.0), |count| {
+            uniform_interval_spacing(spans[axis], count as f64)
+        })
+    });
+
+    move |indices| {
+        core::array::from_fn(|axis| {
+            sample_coordinate(
+                indices[axis] as f64,
+                spacing[axis].into_base(),
+                origins[axis].into_base(),
+            )
         })
     }
 }

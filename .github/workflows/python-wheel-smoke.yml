@@ -205,6 +205,15 @@ jobs:
           source wheel-smoke/bin/activate
           python -m pytest --import-mode=importlib --disable-warnings -q             source/crates/kwavers-python/tests/test_quantity_boundary.py
 
+      - name: Verify NIfTI geometry and segmentation alignment
+        shell: bash
+        env:
+          KWAVERS_PYTHON_PACKAGE: installed
+        run: |
+          set -euo pipefail
+          source wheel-smoke/bin/activate
+          python -m pytest --import-mode=importlib --disable-warnings -q source/crates/kwavers-python/tests/test_nifti_geometry_contract.py
+
       - name: Verify shared subspot mask membership
         shell: bash
         env:

@@ -23,12 +23,24 @@ use super::types::{TranscranialFusPlan, TranscranialFusPlanConfig};
 pub fn run_transcranial_fus_planning(
     ct_hu: &Array3<f64>,
     skull_mask: &Array3<bool>,
-    _brain_mask: &Array3<bool>,
+    brain_mask: &Array3<bool>,
     tumor_mask: &Array3<bool>,
     spacing_m: [f64; 3],
     target_index: [usize; 3],
     config: &TranscranialFusPlanConfig,
 ) -> KwaversResult<TranscranialFusPlan> {
+    let shape = ct_hu.shape();
+    if shape.contains(&0)
+        || skull_mask.shape() != shape
+        || brain_mask.shape() != shape
+        || tumor_mask.shape() != shape
+        || (0..3).any(|axis| target_index[axis] >= shape[axis])
+    {
+        return Err(KwaversError::InvalidInput(
+            "Transcranial CT and masks must share a nonempty grid and target must be in bounds"
+                .to_owned(),
+        ));
+    }
     if config.element_count < 1 {
         return Err(KwaversError::InvalidInput(
             "element_count must be at least 1".to_owned(),
