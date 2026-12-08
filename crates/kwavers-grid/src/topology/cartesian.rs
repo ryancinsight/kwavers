@@ -1,4 +1,6 @@
 use super::{GridTopology, TopologyDimension};
+use aequitas::systems::si::quantities::Length;
+use gaia_cartesian::{sample_coordinate, uniform_displacement, UniformAxis};
 use kwavers_core::error::{ConfigError, KwaversError, KwaversResult};
 use std::f64::consts::PI;
 
@@ -53,6 +55,23 @@ impl CartesianTopology {
         })
     }
 
+    /// Create Cartesian topology with typed origin and spacing, in x, y, z order.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same dimension and spacing errors as [Self::new].
+    pub fn new_typed(
+        dimensions: [usize; 3],
+        spacing: [Length<f64>; 3],
+        origin: [Length<f64>; 3],
+    ) -> KwaversResult<Self> {
+        Self::new(
+            dimensions,
+            spacing.map(|value| *value.as_base()),
+            origin.map(|value| *value.as_base()),
+        )
+    }
+
     /// Create a uniform Cartesian grid (same spacing in all directions)
     /// # Errors
     /// - Returns [`Err`] if an internal constraint is violated.
@@ -88,42 +107,37 @@ impl GridTopology for CartesianTopology {
     }
 
     fn extents(&self) -> [f64; 3] {
-        [
-            (self.dimensions[0] - 1) as f64 * self.spacing[0],
-            (self.dimensions[1] - 1) as f64 * self.spacing[1],
-            (self.dimensions[2] - 1) as f64 * self.spacing[2],
-        ]
+        core::array::from_fn(|axis| {
+            let intervals = self.dimensions[axis].saturating_sub(1);
+            *uniform_displacement(intervals as f64, Length::from_base(self.spacing[axis])).as_base()
+        })
     }
 
     fn indices_to_coordinates(&self, indices: [usize; 3]) -> [f64; 3] {
-        [
-            (indices[0] as f64).mul_add(self.spacing[0], self.origin[0]),
-            (indices[1] as f64).mul_add(self.spacing[1], self.origin[1]),
-            (indices[2] as f64).mul_add(self.spacing[2], self.origin[2]),
-        ]
+        core::array::from_fn(|axis| {
+            sample_coordinate(indices[axis] as f64, self.spacing[axis], self.origin[axis])
+        })
     }
 
     fn coordinates_to_indices(&self, coords: [f64; 3]) -> Option<[usize; 3]> {
-        let extents = self.extents();
-
-        for i in 0..3 {
-            let rel = coords[i] - self.origin[i];
-            if rel < 0.0 || rel > extents[i] {
-                return None;
+        let mut indices = [0; 3];
+        for (axis, (output, position)) in indices.iter_mut().zip(coords).enumerate() {
+            let intervals = self.dimensions[axis].checked_sub(1)?;
+            let origin = self.origin[axis];
+            if intervals == 0 {
+                if !position.is_finite() || position != origin {
+                    return None;
+                }
+                continue;
             }
+            let geometry = UniformAxis::new(intervals, self.spacing[axis], origin)?;
+            *output = if position == geometry.bounds()[1] {
+                intervals
+            } else {
+                geometry.locate(position)?
+            };
         }
-
-        let i = ((coords[0] - self.origin[0]) / self.spacing[0])
-            .floor()
-            .min((self.dimensions[0] - 1) as f64) as usize;
-        let j = ((coords[1] - self.origin[1]) / self.spacing[1])
-            .floor()
-            .min((self.dimensions[1] - 1) as f64) as usize;
-        let k = ((coords[2] - self.origin[2]) / self.spacing[2])
-            .floor()
-            .min((self.dimensions[2] - 1) as f64) as usize;
-
-        Some([i, j, k])
+        Some(indices)
     }
 
     fn metric_coefficient(&self, _indices: [usize; 3]) -> f64 {
@@ -139,5 +153,43 @@ impl GridTopology for CartesianTopology {
     fn k_max(&self) -> f64 {
         let min_spacing = self.spacing[0].min(self.spacing[1]).min(self.spacing[2]);
         PI / min_spacing
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aequitas::systems::si::units::Millimeter;
+
+    #[test]
+    fn typed_topology_round_trips_endpoints_and_owns_interior_faces() {
+        let topology = CartesianTopology::new_typed(
+            [44, 2, 1],
+            [100.0, 125.0, 300.0].map(Length::from_unit::<Millimeter>),
+            [-300.0, 500.0, 2000.0].map(Length::from_unit::<Millimeter>),
+        )
+        .unwrap();
+
+        let [end, y, z] = topology.indices_to_coordinates([43, 1, 0]);
+        assert_eq!(
+            topology.coordinates_to_indices([end, y, z]),
+            Some([43, 1, 0])
+        );
+        assert_eq!(
+            topology.coordinates_to_indices([end.next_down(), y, z]),
+            Some([42, 1, 0])
+        );
+        assert_eq!(topology.coordinates_to_indices([end.next_up(), y, z]), None);
+        let [interior, _, _] = topology.indices_to_coordinates([20, 0, 0]);
+        assert_eq!(
+            topology.coordinates_to_indices([interior, y, z]),
+            Some([20, 1, 0])
+        );
+        assert_eq!(
+            topology.coordinates_to_indices([interior.next_down(), y, z]),
+            Some([19, 1, 0])
+        );
+        assert_eq!(topology.coordinates_to_indices([end, y, z.next_up()]), None);
+        assert_eq!(topology.coordinates_to_indices([f64::NAN, y, z]), None);
     }
 }
