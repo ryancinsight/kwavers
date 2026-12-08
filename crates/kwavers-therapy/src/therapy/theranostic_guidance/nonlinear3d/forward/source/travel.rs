@@ -1,6 +1,7 @@
 //! Ray-tracing travel time and source-cell iteration.
 
-use crate::therapy::theranostic_guidance::nonlinear3d::types::{flat_index, GridIndex};
+use crate::therapy::theranostic_guidance::nonlinear3d::types::{GridIndex, flat_index};
+use gaia_cartesian::nearest_sample_index_clamped;
 use kwavers_core::constants::fundamental::SOUND_SPEED_AIR;
 
 use super::plan::SourcePlan;
@@ -22,15 +23,9 @@ pub(super) fn source_focus_travel_time_s(
     for step in 0..steps {
         let t = (step as f64 + 0.5) / steps as f64;
         let idx = GridIndex {
-            x: (source.x as f64 + t * dx)
-                .round()
-                .clamp(0.0, (n - 1) as f64) as usize,
-            y: (source.y as f64 + t * dy)
-                .round()
-                .clamp(0.0, (n - 1) as f64) as usize,
-            z: (source.z as f64 + t * dz)
-                .round()
-                .clamp(0.0, (n - 1) as f64) as usize,
+            x: nearest_sample_index_clamped(n, source.x as f64 + t * dx).unwrap_or(0),
+            y: nearest_sample_index_clamped(n, source.y as f64 + t * dy).unwrap_or(0),
+            z: nearest_sample_index_clamped(n, source.z as f64 + t * dz).unwrap_or(0),
         };
         let c = speed[flat_index(idx, n)].max(SOUND_SPEED_AIR);
         travel_time_s += segment_length_m / c;

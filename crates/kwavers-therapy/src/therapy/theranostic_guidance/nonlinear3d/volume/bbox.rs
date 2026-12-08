@@ -7,8 +7,11 @@ use leto::{Array2, Array3};
 use crate::therapy::theranostic_guidance::geometry::IndexBounds3;
 use kwavers_core::error::{KwaversError, KwaversResult};
 
-use super::super::super::skin::nearest_external_skin_point;
+use aequitas::systems::si::{quantities::Length, units::Millimeter};
+use gaia_cartesian::{centered_sample_index, centered_sample_position};
+
 use super::super::super::AnatomyKind;
+use super::super::super::skin::nearest_external_skin_point;
 use super::super::aperture_bowl::abdominal_bowl_radius_m;
 use super::centroid::centroid_float;
 
@@ -139,13 +142,17 @@ pub(super) fn planned_abdominal_skin_index(
     let target_slice = Array2::from_shape_fn((nx, ny), |[ix, iy]| target[[ix, iy, z]]);
     let body_component = connected_body_component(&body_slice, &target_slice)?;
     let focus = centroid_2d(&target_slice, spacing_mm)?;
-    let sx = spacing_mm[0] * 1.0e-3;
-    let sy = spacing_mm[1] * 1.0e-3;
-    let skin_m = nearest_external_skin_point(&body_component, sx, sy, focus.0, focus.1)?;
-    let center = (0.5 * (nx - 1) as f64, 0.5 * (ny - 1) as f64);
+    let [dx, dy, _] = spacing_mm.map(Length::from_unit::<Millimeter>);
+    let skin_m = nearest_external_skin_point(
+        &body_component,
+        *dx.as_base(),
+        *dy.as_base(),
+        focus.0,
+        focus.1,
+    )?;
     Ok([
-        skin_m.x_m / sx + center.0,
-        skin_m.y_m / sy + center.1,
+        centered_sample_index(nx, Length::from_base(skin_m.x_m), dx),
+        centered_sample_index(ny, Length::from_base(skin_m.y_m), dy),
         z as f64,
     ])
 }
@@ -171,16 +178,14 @@ fn largest_target_slice(target: &Array3<bool>) -> KwaversResult<usize> {
 
 fn centroid_2d(target: &Array2<bool>, spacing_mm: [f64; 3]) -> KwaversResult<(f64, f64)> {
     let [nx, ny] = target.shape();
-    let center = (0.5 * (nx - 1) as f64, 0.5 * (ny - 1) as f64);
-    let sx = spacing_mm[0] * 1.0e-3;
-    let sy = spacing_mm[1] * 1.0e-3;
+    let [dx, dy, _] = spacing_mm.map(Length::from_unit::<Millimeter>);
     let mut sum_x = 0.0;
     let mut sum_y = 0.0;
     let mut count = 0.0;
     for ([ix, iy], active) in target.indexed_iter() {
         if *active {
-            sum_x += (ix as f64 - center.0) * sx;
-            sum_y += (iy as f64 - center.1) * sy;
+            sum_x += *centered_sample_position(nx, ix as f64, dx).as_base();
+            sum_y += *centered_sample_position(ny, iy as f64, dy).as_base();
             count += 1.0;
         }
     }

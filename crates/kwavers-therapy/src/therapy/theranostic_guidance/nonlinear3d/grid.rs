@@ -5,6 +5,9 @@
 //! consumers that previously imported these items via `super::types`
 //! continue to do so — `types` re-exports them unchanged.
 
+use aequitas::systems::si::quantities::Length;
+use gaia_cartesian::centered_sample_position;
+
 use super::super::Point3;
 
 /// Integer 3-D grid-cell address on a uniform cubic lattice.
@@ -32,10 +35,10 @@ pub(crate) fn flat_index(idx: GridIndex, n: usize) -> usize {
 /// and waveform modules.
 #[must_use]
 pub(crate) fn grid_point_m(idx: GridIndex, n: usize, spacing_m: f64) -> Point3 {
-    let center = 0.5 * (n - 1) as f64;
+    let spacing = Length::from_base(spacing_m);
     Point3 {
-        x_m: (idx.x as f64 - center) * spacing_m,
-        y_m: (idx.y as f64 - center) * spacing_m,
-        z_m: (idx.z as f64 - center) * spacing_m,
+        x_m: *centered_sample_position(n, idx.x as f64, spacing).as_base(),
+        y_m: *centered_sample_position(n, idx.y as f64, spacing).as_base(),
+        z_m: *centered_sample_position(n, idx.z as f64, spacing).as_base(),
     }
 }

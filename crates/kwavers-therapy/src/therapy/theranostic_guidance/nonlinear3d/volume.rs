@@ -1,13 +1,14 @@
 //! CT/NIfTI volume preparation for nonlinear 3-D propagation.
 
+use gaia_cartesian::nearest_sample_index_clamped;
 use leto::Array3;
 
 use kwavers_core::constants::ct_acoustics::HU_BONE_THRESHOLD;
 use kwavers_core::constants::fundamental::SOUND_SPEED_AIR;
 use kwavers_core::error::{KwaversError, KwaversResult};
 
-use super::super::scene::target_index_from_mask_fraction_3d;
 use super::super::AnatomyKind;
+use super::super::scene::target_index_from_mask_fraction_3d;
 use super::types::{Nonlinear3dConfig, Nonlinear3dVolume};
 
 mod attenuation;
@@ -202,7 +203,7 @@ fn map_index_to_grid_index(
     n: usize,
 ) -> super::types::GridIndex {
     let mapped = map_index_to_resampled_grid(index, bbox, n);
-    let to_index = |value: f64| value.round().clamp(0.0, (n - 1) as f64) as usize;
+    let to_index = |value: f64| nearest_sample_index_clamped(n, value).unwrap_or(0);
     super::types::GridIndex {
         x: to_index(mapped[0]),
         y: to_index(mapped[1]),

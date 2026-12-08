@@ -5,6 +5,9 @@ use leto::Array2;
 use kwavers_core::error::KwaversResult;
 use kwavers_transducer::transducers::focused::BowlTransducer;
 
+use aequitas::systems::si::quantities::Length;
+use gaia_cartesian::centered_sample_position;
+
 use super::super::aperture::{
     abdominal_aperture_frame, abdominal_arc_point_2d, abdominal_arc_spec,
     abdominal_imaging_point_2d,
@@ -78,12 +81,13 @@ fn transcranial_focused_bowl_projection_layout(
 }
 
 fn body_radius_from_focus(mask: &Array2<bool>, spacing_m: f64, focus: Point2) -> f64 {
-    let center = centered_origin(mask);
+    let [nx, ny] = mask.shape();
+    let spacing = Length::from_base(spacing_m);
     mask.indexed_iter()
         .filter(|(_, active)| **active)
         .map(|([ix, iy], _)| {
-            let x = (ix as f64 - center.0) * spacing_m;
-            let y = (iy as f64 - center.1) * spacing_m;
+            let x = *centered_sample_position(nx, ix as f64, spacing).as_base();
+            let y = *centered_sample_position(ny, iy as f64, spacing).as_base();
             (x - focus.x_m).hypot(y - focus.y_m)
         })
         .fold(0.0, f64::max)
@@ -179,11 +183,12 @@ fn centroid_or_center(mask: &Array2<bool>, fallback: &Array2<bool>, spacing_m: f
     let mut sx = 0.0;
     let mut sy = 0.0;
     let mut n = 0.0;
-    let center = centered_origin(selected);
+    let [nx, ny] = selected.shape();
+    let spacing = Length::from_base(spacing_m);
     for ([ix, iy], active) in selected.indexed_iter() {
         if *active {
-            sx += (ix as f64 - center.0) * spacing_m;
-            sy += (iy as f64 - center.1) * spacing_m;
+            sx += *centered_sample_position(nx, ix as f64, spacing).as_base();
+            sy += *centered_sample_position(ny, iy as f64, spacing).as_base();
             n += 1.0;
         }
     }
@@ -198,14 +203,15 @@ fn centroid_or_center(mask: &Array2<bool>, fallback: &Array2<bool>, spacing_m: f
 }
 
 fn nearest_body_point(mask: &Array2<bool>, spacing_m: f64, focus: Point2) -> Point2 {
-    let center = centered_origin(mask);
+    let [nx, ny] = mask.shape();
+    let spacing = Length::from_base(spacing_m);
     let mut best = Point2 { x_m: 0.0, y_m: 0.0 };
     let mut best_distance = f64::INFINITY;
     for ([ix, iy], active) in mask.indexed_iter() {
         if *active {
             let point = Point2 {
-                x_m: (ix as f64 - center.0) * spacing_m,
-                y_m: (iy as f64 - center.1) * spacing_m,
+                x_m: *centered_sample_position(nx, ix as f64, spacing).as_base(),
+                y_m: *centered_sample_position(ny, iy as f64, spacing).as_base(),
             };
             let d = (point.x_m - focus.x_m).hypot(point.y_m - focus.y_m);
             if d < best_distance {
@@ -218,14 +224,15 @@ fn nearest_body_point(mask: &Array2<bool>, spacing_m: f64, focus: Point2) -> Poi
 }
 
 fn nearest_body_boundary_point(mask: &Array2<bool>, spacing_m: f64, focus: Point2) -> Point2 {
-    let center = centered_origin(mask);
+    let [nx, ny] = mask.shape();
+    let spacing = Length::from_base(spacing_m);
     let mut best = Point2 { x_m: 0.0, y_m: 0.0 };
     let mut best_distance = f64::INFINITY;
     for ([ix, iy], active) in mask.indexed_iter() {
         if *active && is_boundary_2d(mask, ix, iy) {
             let point = Point2 {
-                x_m: (ix as f64 - center.0) * spacing_m,
-                y_m: (iy as f64 - center.1) * spacing_m,
+                x_m: *centered_sample_position(nx, ix as f64, spacing).as_base(),
+                y_m: *centered_sample_position(ny, iy as f64, spacing).as_base(),
             };
             let d = (point.x_m - focus.x_m).hypot(point.y_m - focus.y_m);
             if d < best_distance {
@@ -241,24 +248,20 @@ fn nearest_body_boundary_point(mask: &Array2<bool>, spacing_m: f64, focus: Point
     }
 }
 
-fn centered_origin(mask: &Array2<bool>) -> (f64, f64) {
-    let [nx, ny] = mask.shape();
-    ((nx - 1) as f64 * 0.5, (ny - 1) as f64 * 0.5)
-}
-
 #[must_use]
 pub fn placement_metrics(
     layout: &DeviceLayout,
     body_mask: &Array2<bool>,
     spacing_m: f64,
 ) -> DevicePlacementMetrics {
-    let center = centered_origin(body_mask);
+    let [nx, ny] = body_mask.shape();
+    let spacing = Length::from_base(spacing_m);
     let body_points = body_mask
         .indexed_iter()
         .filter_map(|([ix, iy], active)| {
             active.then_some(Point2 {
-                x_m: (ix as f64 - center.0) * spacing_m,
-                y_m: (iy as f64 - center.1) * spacing_m,
+                x_m: *centered_sample_position(nx, ix as f64, spacing).as_base(),
+                y_m: *centered_sample_position(ny, iy as f64, spacing).as_base(),
             })
         })
         .collect::<Vec<_>>();

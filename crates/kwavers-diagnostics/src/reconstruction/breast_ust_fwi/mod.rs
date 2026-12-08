@@ -12,18 +12,13 @@ mod phantom_hdf5;
 mod phantom_mat5;
 mod phantom_types;
 mod reduction;
+mod sampling;
 
 pub use dataset::{
+    BREAST_UST_PSTD_DATASET_MODEL, BreastUstPstdDataset, BreastUstPstdDatasetConfig,
     generate_breast_ust_pstd_frequency_dataset, snap_multi_row_ring_array_to_grid,
-    BreastUstPstdDataset, BreastUstPstdDatasetConfig, BREAST_UST_PSTD_DATASET_MODEL,
 };
 pub use diagnostics::{
-    acquisition_identifiability, diagnose_breast_ust_observation_pair,
-    forward_operator_equivalence_diagnostics,
-    forward_operator_equivalence_diagnostics_with_receiver_policy, passive_receiver_mask,
-    reconstruction_metrics, scaled_observation_residual_metrics, scattering_increment_diagnostics,
-    sine_frequency_bin_coefficient, source_channel_residual_diagnostics,
-    source_excitation_diagnostics, source_receiver_mask, table1_parity,
     BreastUstAcquisitionIdentifiability, BreastUstForwardOperatorEquivalenceDiagnostics,
     BreastUstForwardOperatorModelDiagnostics, BreastUstForwardOperatorPrediction,
     BreastUstObservationPairDiagnostics, BreastUstReceiverChannelPolicy,
@@ -31,28 +26,32 @@ pub use diagnostics::{
     BreastUstScatteringIncrementDiagnostics, BreastUstScatteringIncrementModelDiagnostics,
     BreastUstSourceChannelResidualDiagnostics, BreastUstSourceExcitationDiagnostics,
     BreastUstSourceExcitationFrequencyDiagnostics, BreastUstSourceScalingPolicy,
-    BreastUstTable1Parity,
+    BreastUstTable1Parity, acquisition_identifiability, diagnose_breast_ust_observation_pair,
+    forward_operator_equivalence_diagnostics,
+    forward_operator_equivalence_diagnostics_with_receiver_policy, passive_receiver_mask,
+    reconstruction_metrics, scaled_observation_residual_metrics, scattering_increment_diagnostics,
+    sine_frequency_bin_coefficient, source_channel_residual_diagnostics,
+    source_excitation_diagnostics, source_receiver_mask, table1_parity,
 };
 pub use direct_field::{
-    diagnose_breast_ust_homogeneous_direct_field, BreastUstDirectFieldDiagnostics,
-    BreastUstHomogeneousDirectFieldDiagnostics,
-    BREAST_UST_HOMOGENEOUS_DIRECT_FIELD_DIAGNOSTIC_MODEL,
+    BREAST_UST_HOMOGENEOUS_DIRECT_FIELD_DIAGNOSTIC_MODEL, BreastUstDirectFieldDiagnostics,
+    BreastUstHomogeneousDirectFieldDiagnostics, diagnose_breast_ust_homogeneous_direct_field,
 };
 pub use phantom_hdf5::{
+    BREAST_UST_ALI_2025_PHANTOM_MODEL, BreastUstAliPhantomHdf5Config,
     load_ali_2025_breast_phantom_from_hdf5, load_ali_2025_breast_phantom_from_hdf5_with_config,
-    BreastUstAliPhantomHdf5Config, BREAST_UST_ALI_2025_PHANTOM_MODEL,
 };
 pub use phantom_mat5::{
+    BREAST_UST_ALI_2025_MAT5_PHANTOM_MODEL, BreastUstAliPhantomMat5Config, BreastUstMriBreastSide,
     load_ali_2025_breast_phantom_from_mat5, load_ali_2025_breast_phantom_from_mat5_with_config,
-    BreastUstAliPhantomMat5Config, BreastUstMriBreastSide, BREAST_UST_ALI_2025_MAT5_PHANTOM_MODEL,
 };
 pub use phantom_types::{
     BreastUstAliPhantom, BreastUstPhantomStorageOrder, BreastUstSoundSpeedUnit,
 };
 pub use reduction::{
-    derive_reduced_breast_ust_array_geometry, derive_reduced_breast_ust_array_plan,
-    prepare_reduced_breast_ust_phantom, BreastUstReducedArrayGeometry, BreastUstReducedArrayPlan,
-    BreastUstReducedArrayRowPolicy, BreastUstReducedPhantom,
+    BreastUstReducedArrayGeometry, BreastUstReducedArrayPlan, BreastUstReducedArrayRowPolicy,
+    BreastUstReducedPhantom, derive_reduced_breast_ust_array_geometry,
+    derive_reduced_breast_ust_array_plan, prepare_reduced_breast_ust_phantom,
 };
 
 use kwavers_core::error::KwaversError;
@@ -212,7 +211,7 @@ mod tests {
     use aequitas::systems::si::units::Meter;
     use kwavers_core::constants::fundamental::SOUND_SPEED_WATER_SIM;
     use kwavers_solver::inverse::fwi::frequency_domain::{
-        simulate_frequency_observation, SingleScatterBornOperator,
+        SingleScatterBornOperator, simulate_frequency_observation,
     };
     use std::sync::Arc;
 
