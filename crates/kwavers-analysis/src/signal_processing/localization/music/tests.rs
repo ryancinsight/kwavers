@@ -83,6 +83,30 @@ fn test_steering_vector() {
 }
 
 #[test]
+fn reported_peak_uses_the_same_fused_position_as_the_search() {
+    let bounds = [-0.3, 4.1, 0.25, 0.76, -1.5, 0.93];
+    let config = MUSICConfig {
+        grid_resolution: 7,
+        search_bounds: bounds,
+        ..Default::default()
+    };
+    let processor = MUSICProcessor::new(&config).expect("valid MUSIC configuration");
+    let [ix, iy, iz] = [4, 3, 2];
+    let mut spectrum = vec![1.0; 7_usize.pow(3)];
+    spectrum[ix * 49 + iy * 7 + iz] = 10.0;
+    let peaks = processor.find_peaks(&spectrum, [7; 3], 1);
+    let expected = [
+        (ix as f64).mul_add((bounds[1] - bounds[0]) / 6.0, bounds[0]),
+        (iy as f64).mul_add((bounds[3] - bounds[2]) / 6.0, bounds[2]),
+        (iz as f64).mul_add((bounds[5] - bounds[4]) / 6.0, bounds[4]),
+    ];
+    assert_eq!(
+        peaks[0].position.map(f64::to_bits),
+        expected.map(f64::to_bits)
+    );
+}
+
+#[test]
 fn test_music_run_single_source() {
     let config = MUSICConfig {
         num_sources: Some(1),

@@ -107,7 +107,7 @@ impl CoordinateSystem {
         grid.locate_cell::<false>([x, y, z])
     }
 
-    /// Convert physical position to nearest grid indices
+    /// Locate the nearest sample node, given a position in metres.
     #[must_use]
     pub fn position_to_nearest_indices(
         grid: &Grid,
@@ -143,9 +143,37 @@ impl CoordinateSystem {
         Some((nearest(0)?, nearest(1)?, nearest(2)?))
     }
 
-    /// Convert grid indices to physical position (center of cell)
+    /// Return the physical position of a sample node, in metres.
+    ///
+    /// Index zero is the grid origin. Use [Self::position_to_nearest_indices]
+    /// to map these sample positions back to indices.
     #[must_use]
     pub fn indices_to_position(
+        grid: &Grid,
+        i: usize,
+        j: usize,
+        k: usize,
+    ) -> Option<(f64, f64, f64)> {
+        let [x, y, z] = Self::indices_to_position_typed(grid, [i, j, k])?;
+        Some((x.into_base(), y.into_base(), z.into_base()))
+    }
+
+    /// Return the Aequitas-typed sample position for indices in x, y, z order.
+    #[must_use]
+    pub fn indices_to_position_typed(grid: &Grid, indices: [usize; 3]) -> Option<[Length<f64>; 3]> {
+        let [i, j, k] = indices;
+        if i >= grid.nx || j >= grid.ny || k >= grid.nz {
+            return None;
+        }
+        let (x, y, z) = grid.indices_to_coordinates(i, j, k);
+        Some([x, y, z].map(Length::from_base))
+    }
+
+    /// Return the physical center of a cell, in metres.
+    ///
+    /// Use [Self::position_to_indices] to locate the cell containing this point.
+    #[must_use]
+    pub fn indices_to_cell_center(
         grid: &Grid,
         i: usize,
         j: usize,
@@ -203,14 +231,16 @@ impl CoordinateSystem {
         let x_off = -lx / 2.0 + dx / 2.0 + origin[0];
         let y_off = -ly / 2.0 + dy / 2.0 + origin[1];
         let z_off = -lz / 2.0 + dz / 2.0 + origin[2];
-        let xs: Vec<f64> = (0..nx)
-            .map(|i| {
-                *uniform_position(Length::from_base(x_off), i as f64, Length::from_base(dx))
-                    .as_base()
-            })
-            .collect();
-        let ys: Vec<f64> = (0..ny).map(|j| j as f64 * dy + y_off).collect();
-        let zs: Vec<f64> = (0..nz).map(|k| k as f64 * dz + z_off).collect();
+        let positions = |count, offset, spacing| {
+            let origin = Length::from_base(offset);
+            let spacing = Length::from_base(spacing);
+            (0..count)
+                .map(|index| uniform_position(origin, index as f64, spacing).into_base())
+                .collect::<Vec<_>>()
+        };
+        let xs = positions(nx, x_off, dx);
+        let ys = positions(ny, y_off, dy);
+        let zs = positions(nz, z_off, dz);
 
         for i in 0..nx {
             for j in 0..ny {
@@ -305,6 +335,65 @@ mod tests {
             assert_eq!(
                 CoordinateSystem::position_to_nearest_indices(&grid, x, 0.5, 2.0),
                 None
+            );
+        }
+    }
+
+    #[test]
+    fn node_and_cell_positions_round_trip_through_their_matching_lookups() {
+        let mut grid = Grid::new(3, 2, 1, 0.25, 0.5, 0.125).expect("valid grid");
+        grid.origin = [-1.0, 0.5, 2.0];
+
+        for i in 0..grid.nx {
+            for j in 0..grid.ny {
+                for k in 0..grid.nz {
+                    let indices = (i, j, k);
+                    let (x, y, z) = CoordinateSystem::indices_to_position(&grid, i, j, k).unwrap();
+                    assert_eq!((x, y, z), grid.indices_to_coordinates(i, j, k));
+                    assert_eq!(
+                        CoordinateSystem::position_to_nearest_indices(&grid, x, y, z),
+                        Some(indices)
+                    );
+                    let point = CoordinateSystem::indices_to_position_typed(&grid, [i, j, k])
+                        .expect("valid node");
+                    assert_eq!(
+                        CoordinateSystem::position_to_nearest_indices_typed(&grid, point),
+                        Some(indices)
+                    );
+
+                    let (x, y, z) =
+                        CoordinateSystem::indices_to_cell_center(&grid, i, j, k).unwrap();
+                    assert_eq!(
+                        CoordinateSystem::position_to_indices(&grid, x, y, z),
+                        Some(indices)
+                    );
+                }
+            }
+        }
+
+        assert_eq!(CoordinateSystem::indices_to_position(&grid, 0, 0, 1), None);
+        assert_eq!(
+            CoordinateSystem::indices_to_cell_center(&grid, 0, 0, 1),
+            None
+        );
+    }
+
+    #[test]
+    fn centered_arrays_preserve_separate_rounding_on_each_axis() {
+        let mut grid = Grid::new(4, 3, 2, 0.13, 0.21, 0.37).expect("valid grid");
+        grid.origin = [2.4, -1.1, 0.4];
+        let (x, y, z) = CoordinateSystem::generate_centered_coordinate_arrays(&grid);
+        let shape = [4, 3, 2];
+        let spacing = [0.13, 0.21, 0.37];
+        for index in [[0, 0, 0], [3, 2, 1], [1, 2, 0]] {
+            let expected: [f64; 3] = core::array::from_fn(|axis| {
+                let dx = spacing[axis];
+                let offset = -(shape[axis] as f64 * dx) / 2.0 + dx / 2.0 + grid.origin[axis];
+                offset + index[axis] as f64 * dx
+            });
+            assert_eq!(
+                [x[index], y[index], z[index]].map(f64::to_bits),
+                expected.map(f64::to_bits)
             );
         }
     }

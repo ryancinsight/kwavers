@@ -1,5 +1,7 @@
 //! Exact straight-segment intersection lengths for square imaging pixels.
 
+use aequitas::systems::si::quantities::Length;
+use gaia_cartesian::{sample_coordinate, uniform_displacement, uniform_position, UniformGrid};
 use kwavers_solver::inverse::same_aperture::PlanarPoint;
 
 const PARAM_EPS: f64 = 1.0e-12;
@@ -47,11 +49,17 @@ pub(super) fn segment_grid_lengths(
     let dx = receiver.x_m - transmitter.x_m;
     let dy = receiver.y_m - transmitter.y_m;
     let length = dx.hypot(dy);
-    if nx == 0 || ny == 0 || length <= f64::EPSILON {
+    if !length.is_finite() || length <= f64::EPSILON {
         return Vec::new();
     }
 
-    let (xmin, xmax, ymin, ymax) = grid_bounds(shape, spacing_m);
+    let (xmin, _, ymin, _) = grid_bounds(shape, spacing_m);
+    let Ok(geometry) = UniformGrid::try_new([nx, ny], [spacing_m; 2], [xmin, ymin]) else {
+        return Vec::new();
+    };
+    let [x_axis, y_axis] = geometry.axes();
+    let [xmin, xmax] = x_axis.bounds();
+    let [ymin, ymax] = y_axis.bounds();
     let mut t_min = 0.0;
     let mut t_max = 1.0;
     if !clip_axis(transmitter.x_m, dx, xmin, xmax, &mut t_min, &mut t_max) {
@@ -102,7 +110,15 @@ pub(super) fn segment_grid_lengths(
         let midpoint = 0.5 * (enter + exit);
         let x = transmitter.x_m + dx * midpoint;
         let y = transmitter.y_m + dy * midpoint;
-        if let Some((ix, iy)) = cell_index(x, y, shape, spacing_m) {
+        if x < xmin - PARAM_EPS
+            || x > xmax + PARAM_EPS
+            || y < ymin - PARAM_EPS
+            || y > ymax + PARAM_EPS
+        {
+            continue;
+        }
+        let point = [x.clamp(xmin, xmax), y.clamp(ymin, ymax)];
+        if let Some([ix, iy]) = geometry.locate_including_upper(point) {
             let segment = (exit - enter) * length;
             if let Some((last_idx, last_length)) = out.last_mut() {
                 if *last_idx == (ix, iy) {
@@ -153,28 +169,12 @@ fn append_axis_cuts(cuts: &mut Vec<f64>, start: f64, delta: f64, spec: AxisCutSp
         return;
     }
     for boundary in 1..spec.cells {
-        let coordinate = spec.lower + boundary as f64 * spec.spacing_m;
+        let coordinate = sample_coordinate(boundary as f64, spec.spacing_m, spec.lower);
         let t = (coordinate - start) / delta;
         if t > spec.t_min + PARAM_EPS && t < spec.t_max - PARAM_EPS {
             cuts.push(t);
         }
     }
-}
-
-fn cell_index(x_m: f64, y_m: f64, shape: (usize, usize), spacing_m: f64) -> Option<(usize, usize)> {
-    let (nx, ny) = shape;
-    let (xmin, xmax, ymin, ymax) = grid_bounds(shape, spacing_m);
-    if x_m < xmin - PARAM_EPS
-        || x_m > xmax + PARAM_EPS
-        || y_m < ymin - PARAM_EPS
-        || y_m > ymax + PARAM_EPS
-    {
-        return None;
-    }
-
-    let ix = (((x_m - xmin) / spacing_m).floor() as usize).min(nx - 1);
-    let iy = (((y_m - ymin) / spacing_m).floor() as usize).min(ny - 1);
-    Some((ix, iy))
 }
 
 #[cfg(test)]
@@ -200,16 +200,18 @@ pub(super) fn cell_center(
     spacing_m: f64,
 ) -> PlanarPoint {
     let (xmin, _, ymin, _) = grid_bounds(shape, spacing_m);
+    let spacing = Length::from_base(spacing_m);
     PlanarPoint {
-        x_m: xmin + (ix as f64 + 0.5) * spacing_m,
-        y_m: ymin + (iy as f64 + 0.5) * spacing_m,
+        x_m: uniform_position(Length::from_base(xmin), ix as f64 + 0.5, spacing).into_base(),
+        y_m: uniform_position(Length::from_base(ymin), iy as f64 + 0.5, spacing).into_base(),
     }
 }
 
 pub(super) fn grid_bounds(shape: (usize, usize), spacing_m: f64) -> (f64, f64, f64, f64) {
     let (nx, ny) = shape;
-    let x_extent = nx as f64 * spacing_m;
-    let y_extent = ny as f64 * spacing_m;
+    let spacing = Length::from_base(spacing_m);
+    let x_extent = uniform_displacement(nx as f64, spacing).into_base();
+    let y_extent = uniform_displacement(ny as f64, spacing).into_base();
     (
         -0.5 * x_extent,
         0.5 * x_extent,
@@ -221,6 +223,26 @@ pub(super) fn grid_bounds(shape: (usize, usize), spacing_m: f64) -> (f64, f64, f
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rays_parallel_to_a_face_follow_rounded_cell_ownership() {
+        let shape = (87, 3);
+        let spacing = 0.1_f64;
+        let face = 43.0_f64.mul_add(spacing, -0.5 * (87.0 * spacing));
+        for (x_m, expected_ix) in [(face.next_down(), 42), (face, 43), (face.next_up(), 43)] {
+            let cells = segment_grid_lengths(
+                PlanarPoint { x_m, y_m: -0.25 },
+                PlanarPoint { x_m, y_m: 0.25 },
+                shape,
+                spacing,
+            );
+            assert_eq!(
+                cells.iter().map(|&(index, _)| index).collect::<Vec<_>>(),
+                [(expected_ix, 0), (expected_ix, 1), (expected_ix, 2)]
+            );
+            assert!((cells.iter().map(|&(_, width)| width).sum::<f64>() - 0.3).abs() < 1.0e-14);
+        }
+    }
 
     #[test]
     fn centered_horizontal_segment_intersects_one_pixel_width() {

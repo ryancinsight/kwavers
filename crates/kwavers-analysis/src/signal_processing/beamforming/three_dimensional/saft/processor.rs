@@ -1,5 +1,7 @@
 //! SaftProcessor struct and reconstruction logic.
 
+use aequitas::systems::si::quantities::Length;
+use gaia_cartesian::uniform_displacement;
 use kwavers_core::error::{KwaversError, KwaversResult};
 use leto::{Array3, Array4};
 use log::info;
@@ -113,11 +115,8 @@ impl SaftProcessor {
             self.beamforming_config.volume_dims.1,
             self.beamforming_config.volume_dims.2,
         );
-        let (dx, dy, dz) = (
-            self.beamforming_config.voxel_spacing.0,
-            self.beamforming_config.voxel_spacing.1,
-            self.beamforming_config.voxel_spacing.2,
-        );
+        let (dx, dy, dz) = self.beamforming_config.voxel_spacing;
+        let [dx, dy, dz] = [dx, dy, dz].map(Length::from_base);
         let sound_speed = self.beamforming_config.sound_speed;
         let sampling_frequency = self.beamforming_config.sampling_frequency;
         let center_frequency = self.beamforming_config.center_frequency;
@@ -128,27 +127,37 @@ impl SaftProcessor {
             self.beamforming_config.num_elements_3d.0,
             self.beamforming_config.num_elements_3d.1,
         );
-        let (tx_spacing, rx_spacing) = (
-            self.beamforming_config.element_spacing_3d.0,
-            self.beamforming_config.element_spacing_3d.1,
-        );
+        let (tx_spacing, rx_spacing, _) = self.beamforming_config.element_spacing_3d;
+        let [tx_spacing, rx_spacing] = [tx_spacing, rx_spacing].map(Length::from_base);
         let n_rf_samples = rf_data_f64.shape()[2];
 
         // Precompute element positions once outside the O(nx·ny·nz) voxel loop,
         // avoiding repeated `tx_idx as f64 * tx_spacing` casts per voxel.
         let tx_positions: Vec<[f64; 3]> = (0..num_tx)
-            .map(|i| [i as f64 * tx_spacing, 0.0, 0.0])
+            .map(|i| {
+                [
+                    uniform_displacement(i as f64, tx_spacing).into_base(),
+                    0.0,
+                    0.0,
+                ]
+            })
             .collect();
         let rx_positions: Vec<[f64; 3]> = (0..num_rx)
-            .map(|i| [i as f64 * rx_spacing, 0.0, 0.0])
+            .map(|i| {
+                [
+                    uniform_displacement(i as f64, rx_spacing).into_base(),
+                    0.0,
+                    0.0,
+                ]
+            })
             .collect();
 
         for i in 0..nx {
-            let x = i as f64 * dx;
+            let x = uniform_displacement(i as f64, dx).into_base();
             for j in 0..ny {
-                let y = j as f64 * dy;
+                let y = uniform_displacement(j as f64, dy).into_base();
                 for k in 0..nz {
-                    let z = k as f64 * dz;
+                    let z = uniform_displacement(k as f64, dz).into_base();
                     let voxel_position = [x, y, z];
 
                     let mut sum_i = 0.0_f64;
