@@ -56,6 +56,7 @@ use kwavers_source::GridSource;
 mod absorption;
 mod energy;
 mod phase_split;
+mod pinton;
 mod stability;
 mod stepping;
 mod time_integration;

@@ -88,6 +88,7 @@
 // Public modules
 pub mod absorption;
 pub mod config;
+pub mod drp_derivative;
 pub mod electromagnetic;
 pub mod kspace_correction;
 pub mod plugin;

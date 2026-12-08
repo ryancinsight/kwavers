@@ -236,6 +236,25 @@ impl FdtdSolver {
         if self.cpml_boundary.is_none() {
             return self.update_velocity_staggered_fused(dt);
         }
+        if let Some(drp) = &self.drp_operator {
+            drp.gradient_into(Axis::X, self.fields.p.view(), self.dvx_scratch.view_mut());
+            drp.gradient_into(Axis::Y, self.fields.p.view(), self.dvy_scratch.view_mut());
+            drp.gradient_into(
+                Axis::Z,
+                self.fields.p.view(),
+                self.divergence_scratch.view_mut(),
+            );
+            if let Some(ref mut cpml) = self.cpml_boundary {
+                cpml.update_and_apply_p_gradient_correction(&mut self.dvx_scratch, 0);
+                cpml.update_and_apply_p_gradient_correction(&mut self.dvy_scratch, 1);
+                cpml.update_and_apply_p_gradient_correction(&mut self.divergence_scratch, 2);
+            }
+            let [rho_x, rho_y, rho_z] = &self.staggered_density;
+            update_velocity_from_gradient(&mut self.fields.ux, &self.dvx_scratch, rho_x, dt);
+            update_velocity_from_gradient(&mut self.fields.uy, &self.dvy_scratch, rho_y, dt);
+            update_velocity_from_gradient(&mut self.fields.uz, &self.divergence_scratch, rho_z, dt);
+            return Ok(());
+        }
         self.leapfrog_operator.gradient_into(
             Axis::X,
             self.fields.p.view(),
@@ -276,6 +295,22 @@ impl FdtdSolver {
     /// the swept gradients in place first, and keeps the separate passes.
     fn update_velocity_staggered_fused(&mut self, dt: f64) -> KwaversResult<()> {
         let [rho_x, rho_y, rho_z] = &self.staggered_density;
+        if let Some(drp) = &self.drp_operator {
+            for (axis, velocity, density) in [
+                (Axis::X, &mut self.fields.ux, rho_x),
+                (Axis::Y, &mut self.fields.uy, rho_y),
+                (Axis::Z, &mut self.fields.uz, rho_z),
+            ] {
+                drp.update_velocity_component(
+                    axis,
+                    self.fields.p.view(),
+                    density.view(),
+                    velocity.view_mut(),
+                    dt,
+                );
+            }
+            return Ok(());
+        }
         for (axis, velocity, density) in [
             (Axis::X, &mut self.fields.ux, rho_x),
             (Axis::Y, &mut self.fields.uy, rho_y),

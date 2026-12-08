@@ -49,6 +49,10 @@
 //! - Blanch, J.O., Robertsson, J.O.A. & Symes, W.W. (1995). "Modeling of a
 //!   constant Q." *Geophysics* 60(1), 176–184.
 
+pub mod splat_absorption;
+
+pub use splat_absorption::SplatAbsorption;
+
 use kwavers_core::constants::MHZ_TO_HZ;
 use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_medium::absorption::{fit_power_law_fields, FitBand, RelaxationTimePlacement};
@@ -324,6 +328,7 @@ impl PowerLawRelaxationSettings {
     pub fn from_config(absorption: &FdtdAbsorption, dt: f64) -> Option<Self> {
         match *absorption {
             FdtdAbsorption::Lossless => None,
+            FdtdAbsorption::Splat { .. } => None,
             FdtdAbsorption::PowerLawRelaxation {
                 reference_frequency_hz,
                 band_min_hz,

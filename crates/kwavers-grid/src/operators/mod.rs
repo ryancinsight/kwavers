@@ -7,7 +7,9 @@
 
 pub mod coefficients;
 pub mod curl;
+pub mod dispersion_symbol;
 pub mod divergence;
+pub mod drp;
 pub mod gradient;
 pub mod gradient_optimized;
 pub mod laplacian;
@@ -17,7 +19,9 @@ mod stencil;
 // Re-export main types
 pub use coefficients::{FDCoefficients, FdAccuracyOrder};
 pub use curl::{curl, curl_into};
+pub use dispersion_symbol::StencilSet;
 pub use divergence::{divergence, divergence_into};
+pub use drp::{DrpCoefficientSet, DrpCoefficients, DrpStencilClass};
 pub use gradient::gradient;
 pub use gradient_optimized::{GradientCache, GradientOperator, GradientOperatorBuilder};
 pub use laplacian::laplacian;

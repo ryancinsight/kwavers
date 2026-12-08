@@ -155,6 +155,19 @@ pub struct GenericFdtdSolver<T> {
     /// pressure update and its memory fields are advanced each step.
     pub(crate) absorption: Option<super::absorption::RelaxationAbsorption>,
 
+    /// DRP derivative operator (Pinton 2026), `None` for the classical
+    /// Taylor path. When present it replaces `leapfrog_operator` in the
+    /// staggered gradient/divergence calls; the pair is an exact
+    /// negative-adjoint pair, so the leapfrog's energy property is
+    /// preserved.
+    pub(crate) drp_operator: Option<super::drp_derivative::DrpDerivative>,
+
+    /// SPLAT absorption state, `None` unless
+    /// `FdtdAbsorption::Splat` is configured on a lossy medium. Carries
+    /// no persistent full-grid fields; its filter is applied to the
+    /// pressure after each staggered pressure update.
+    pub(crate) splat_absorption: Option<super::absorption::SplatAbsorption>,
+
     // Nonlinear Westervelt fields
     pub(crate) p_prev: Option<T>,
     pub(crate) nl_scratch: Option<T>,
@@ -199,6 +212,8 @@ impl<T: std::fmt::Debug> std::fmt::Debug for GenericFdtdSolver<T> {
             .field("materials", &self.materials)
             .field("rho_c_squared", &self.rho_c_squared)
             .field("absorption", &self.absorption)
+            .field("drp_operator", &self.drp_operator)
+            .field("splat_absorption", &self.splat_absorption)
             .field("p_prev", &self.p_prev)
             .field("nl_scratch", &self.nl_scratch)
             .field("nl_coeff", &self.nl_coeff)

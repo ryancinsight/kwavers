@@ -22,10 +22,14 @@ use kwavers_receiver::recorder::simple::SensorRecorder;
 use kwavers_source::grid_source::GridSource;
 use leto_ops::StaggeredLeapfrog3D;
 
-use super::super::absorption::{PowerLawRelaxationSettings, RelaxationAbsorption};
-use super::super::config::{FdtdConfig, KSpaceCorrectionMode};
+use super::super::absorption::{PowerLawRelaxationSettings, RelaxationAbsorption, SplatAbsorption};
+use super::super::config::{FdtdAbsorption, FdtdConfig, FdtdDerivative, KSpaceCorrectionMode};
+use super::super::drp_derivative::DrpDerivative;
 use super::super::kspace_correction::KSpaceFdtdOperators;
 use super::super::source_handler::SourceHandler;
+use crate::geometry::SolverGeometry;
+use kwavers_grid::operators::DrpCoefficientSet;
+use kwavers_medium::absorption::SplatCalibrationContext;
 
 fn fill_rho_c_squared(output: &mut Array3<f64>, rho0: &Array3<f64>, c0: &Array3<f64>) {
     assert_eq!(
@@ -199,6 +203,173 @@ impl GenericFdtdSolver<Array3<f64>> {
                 _ => None,
             };
 
+        // Effective dimension: the count of axes that carry a wave.
+        // Degenerate axes must be trailing (a 2D run is nz == 1) —
+        // the SPLAT symbols and the DRP transverse sums are both
+        // built on the first `dimension` axes.
+        let shape_axes = [grid.nx, grid.ny, grid.nz];
+        let dimension = shape_axes.iter().filter(|&&n| n > 1).count();
+        let degenerate_trailing = shape_axes[..dimension.min(3)].iter().all(|&n| n > 1)
+            && shape_axes[dimension.min(3)..].iter().all(|&n| n == 1);
+        let uniform_spacing = (grid.dx - grid.dy).abs() <= 1e-9 * grid.dx
+            && (grid.dx - grid.dz).abs() <= 1e-9 * grid.dx;
+
+        // DRP derivative (Pinton 2026): the coefficient set is
+        // selected from the shipped tables by dimension and Courant
+        // zone — automated selection, no call-site choice — and its
+        // Eq. (12) constraint is re-verified against this run's own
+        // r inside `DrpCoefficientSet::from_table`. Under Yoshida4
+        // the binding sub-step is |w0|·dt with |w0| ≈ 1.7025, so the
+        // zone and the check use r_eff = 1.7025·r.
+        let drp_operator = match config.derivative {
+            FdtdDerivative::Drp => {
+                let refuse = |parameter: &str, value: String, constraint: &str| {
+                    KwaversError::Config(ConfigError::InvalidValue {
+                        parameter: parameter.to_owned(),
+                        value,
+                        constraint: constraint.to_owned(),
+                    })
+                };
+                if !config.staggered_grid {
+                    return Err(refuse(
+                        "derivative",
+                        "drp".to_owned(),
+                        "DRP derivative requires the staggered grid",
+                    ));
+                }
+                if config.geometry != SolverGeometry::Cartesian3D {
+                    return Err(refuse(
+                        "derivative",
+                        "drp".to_owned(),
+                        "DRP derivative requires Cartesian geometry",
+                    ));
+                }
+                if config.kspace_correction == KSpaceCorrectionMode::Spectral {
+                    return Err(refuse(
+                        "derivative",
+                        "drp".to_owned(),
+                        "DRP derivative is bypassed by the spectral k-space \
+                         correction; the two cannot be combined",
+                    ));
+                }
+                if !uniform_spacing {
+                    return Err(refuse(
+                        "derivative",
+                        "drp".to_owned(),
+                        "DRP coefficient tables assume uniform spacing \
+                         (dx = dy = dz)",
+                    ));
+                }
+                if !degenerate_trailing {
+                    return Err(refuse(
+                        "derivative",
+                        "drp".to_owned(),
+                        "DRP requires degenerate axes to be trailing \
+                         (a 2D run has nz = 1)",
+                    ));
+                }
+                let c_max = materials.c0.iter().copied().fold(0.0_f64, f64::max);
+                let mut r = c_max * config.dt / grid.dx;
+                if config.temporal_scheme == super::super::config::TemporalScheme::Yoshida4 {
+                    r *= 1.7025;
+                }
+                // Automated class selection: the one-class set is
+                // the default; where its Courant zone has no
+                // feasible shipped set (d=3, r in (0.25, 0.35] —
+                // see the table's coverage note), the two-class
+                // set for the zone is selected instead. Both are
+                // certified under the same procedure; the choice
+                // is a regime fact, not a call-site preference.
+                let set = DrpCoefficientSet::from_table(
+                    dimension,
+                    kwavers_grid::operators::DrpStencilClass::OneRhombus,
+                    r,
+                )
+                .or_else(|_| {
+                    DrpCoefficientSet::from_table(
+                        dimension,
+                        kwavers_grid::operators::DrpStencilClass::TwoRhombus,
+                        r,
+                    )
+                })?;
+                Some(DrpDerivative::new(set, grid.dx, shape_axes)?)
+            }
+            FdtdDerivative::Taylor => None,
+        };
+
+        // SPLAT absorption (Pinton 2026): calibrated per material
+        // under an explicit grid-dependent context. Like the
+        // relaxation state, a lossless medium skips the state
+        // entirely (its filter would be the identity).
+        let splat_absorption = match config.absorption {
+            FdtdAbsorption::Splat {
+                band_min_hz,
+                band_max_hz,
+            } => {
+                let refuse = |parameter: &str, constraint: &str| {
+                    KwaversError::Config(ConfigError::InvalidValue {
+                        parameter: parameter.to_owned(),
+                        value: "splat".to_owned(),
+                        constraint: constraint.to_owned(),
+                    })
+                };
+                if !config.staggered_grid {
+                    return Err(refuse(
+                        "absorption",
+                        "SPLAT absorption requires the staggered grid",
+                    ));
+                }
+                if config.enable_gpu_acceleration {
+                    return Err(refuse(
+                        "absorption",
+                        "SPLAT absorption is not implemented on the GPU path",
+                    ));
+                }
+                if config.kspace_correction == KSpaceCorrectionMode::Spectral {
+                    return Err(refuse(
+                        "absorption",
+                        "SPLAT absorption is not combined with the spectral \
+                         k-space correction",
+                    ));
+                }
+                if config.enable_nonlinear {
+                    return Err(refuse(
+                        "absorption",
+                        "SPLAT absorption is not combined with the nonlinear \
+                         (Westervelt) update",
+                    ));
+                }
+                if config.temporal_scheme == super::super::config::TemporalScheme::Yoshida4 {
+                    return Err(refuse(
+                        "absorption",
+                        "SPLAT calibration is per-step-h; Yoshida4 sub-steps \
+                         have different h and would need their own \
+                         calibrations",
+                    ));
+                }
+                if !uniform_spacing || !degenerate_trailing {
+                    return Err(refuse(
+                        "absorption",
+                        "SPLAT symbols assume uniform spacing and trailing \
+                         degenerate axes (a 2D run has nz = 1)",
+                    ));
+                }
+                if materials.is_lossless() {
+                    None
+                } else {
+                    let context = SplatCalibrationContext {
+                        band_min_hz,
+                        band_max_hz,
+                        dx_m: grid.dx,
+                        dt_s: config.dt,
+                        dimension,
+                    };
+                    Some(SplatAbsorption::new(&materials, context)?)
+                }
+            }
+            _ => None,
+        };
+
         // Precompute k-Wave compatible pressure and velocity source scaling
         let mut source_handler = source_handler;
         source_handler.prepare_pressure_source_scaling(grid, &materials.c0, config.dt);
@@ -296,6 +467,8 @@ impl GenericFdtdSolver<Array3<f64>> {
             materials,
             rho_c_squared,
             absorption,
+            drp_operator,
+            splat_absorption,
             p_prev,
             nl_scratch,
             nl_coeff,

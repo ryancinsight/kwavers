@@ -70,6 +70,47 @@ pub enum FdtdAbsorption {
         /// Relaxation arms, i.e. memory fields per voxel.
         relaxation_arms: usize,
     },
+    /// Power-law absorption realized by SPLAT (Pinton 2026): a
+    /// stateless spatial filter applied to the pressure once per
+    /// step, calibrated per material over the band by
+    /// `kwavers_medium::absorption::splat` with automated variant
+    /// selection (`SplatVariant::Auto`).
+    ///
+    /// Costs **zero** persistent full-grid fields — against one per
+    /// relaxation arm — and in exchange gives up causal
+    /// (Kramers–Krönig) dispersion: the filter is zero-phase. The
+    /// band must span at most one octave. SPLAT's modulus stays the
+    /// lossless `rho_0*c_0^2`; the loss lives entirely in the filter.
+    /// CPU staggered path only: GPU acceleration, the k-space
+    /// correction, the nonlinear update, and Yoshida4 time stepping
+    /// are refused at construction while this variant is selected.
+    Splat {
+        /// Lower edge of the calibration band \[Hz].
+        band_min_hz: f64,
+        /// Upper edge of the calibration band \[Hz]
+        /// (`band_max_hz / band_min_hz ≤ 2`).
+        band_max_hz: f64,
+    },
+}
+
+/// Spatial derivative operator for the staggered FDTD path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum FdtdDerivative {
+    /// Classical staggered Taylor stencils (2nd/4th/6th/8th order by
+    /// `spatial_order`), via `leto_ops::StaggeredLeapfrog3D`. The
+    /// default, and the only choice on non-Cartesian geometry.
+    #[default]
+    Taylor,
+    /// Dispersion-relation-preserving stencils (Pinton 2026): the
+    /// coefficient set is selected at construction from the shipped
+    /// tables by grid dimension and Courant-ratio zone, and its
+    /// Eq. (12) stability constraint is checked against the run's
+    /// own `r` before the first step. Requires the staggered grid,
+    /// Cartesian geometry, and uniform spacing; the set's dimension
+    /// is checked against the grid's effective dimension at
+    /// construction — a mismatched set is a sound-speed bias, not a
+    /// rounding difference (see `kwavers_grid::operators::drp`).
+    Drp,
 }
 
 /// FDTD solver configuration
@@ -113,6 +154,10 @@ pub struct FdtdConfig {
     /// Absorption model applied in the pressure update.
     #[serde(default)]
     pub absorption: FdtdAbsorption,
+
+    /// Spatial derivative operator for the staggered path.
+    #[serde(default)]
+    pub derivative: FdtdDerivative,
 
     /// Time-integration scheme.
     #[serde(default)]
@@ -167,6 +212,7 @@ impl Default for FdtdConfig {
             sensor_mask: None,
             geometry: SolverGeometry::Cartesian3D,
             absorption: FdtdAbsorption::Lossless,
+            derivative: FdtdDerivative::Taylor,
             temporal_scheme: TemporalScheme::Leapfrog,
         }
     }
