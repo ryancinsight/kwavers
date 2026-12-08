@@ -22,8 +22,7 @@
 //! is the stack's single source of truth for curvilinear acquisition geometry
 //! (atlas ADR 0042); this module converts the Aequitas-typed [`ScanGeometry`]
 //! into it once at construction and then asks it for the beam index of each
-//! Cartesian pixel. Gaia provides the Aequitas-typed Cartesian sampling,
-//! and Leto provides storage.
+//! Cartesian pixel. Storage stays Leto and the public surface stays typed.
 //!
 //! # Reference
 //! - Szabo, T. L. (2014). *Diagnostic Ultrasound Imaging: Inside Out* (2nd ed.),
@@ -31,7 +30,6 @@
 
 use aequitas::systems::si::quantities::{Angle, Length};
 use aequitas::systems::si::units::{Meter, Radian};
-use eunomia::FloatElement;
 use gaia_cartesian::{uniform_interval_spacing, uniform_position};
 use kwavers_core::error::{KwaversError, KwaversResult};
 use leto::{Array2, ArrayView2};
@@ -50,7 +48,7 @@ pub struct ScanGeometry {
     pub range_step: Length<f64>,
 }
 
-/// Output Cartesian raster specification.
+/// Output Cartesian raster specification with each axis sampled across its endpoints.
 #[derive(Debug, Clone, Copy)]
 pub struct CartesianGrid {
     /// Image width `pixels` (lateral, `x`).
@@ -68,7 +66,9 @@ pub struct CartesianGrid {
 pub struct ScanConverter {
     /// Geometry SSOT, built from `ScanGeometry` at construction.
     fan: CurvilinearArray,
-    grid: CartesianGrid,
+    shape: [usize; 2],
+    origin: [Length<f64>; 2],
+    spacing: [Length<f64>; 2],
 }
 
 impl ScanConverter {
@@ -82,23 +82,20 @@ impl ScanConverter {
         let angle_step = geometry.angle_step.in_unit::<Radian>();
         let radius_offset = geometry.radius_offset.in_unit::<Meter>();
         let range_step = geometry.range_step.in_unit::<Meter>();
-        let x_min = grid.x_range.0.in_unit::<Meter>();
-        let x_max = grid.x_range.1.in_unit::<Meter>();
-        let z_min = grid.z_range.0.in_unit::<Meter>();
-        let z_max = grid.z_range.1.in_unit::<Meter>();
+        let [x_origin, z_origin] = [grid.x_range.0, grid.z_range.0];
+        let x_span = grid.x_range.1 - x_origin;
+        let z_span = grid.z_range.1 - z_origin;
         if !angle_min.is_finite()
             || !angle_step.is_finite()
             || !radius_offset.is_finite()
             || !range_step.is_finite()
-            || !x_min.is_finite()
-            || !x_max.is_finite()
-            || !z_min.is_finite()
-            || !z_max.is_finite()
+            || !x_span.as_base().is_finite()
+            || !z_span.as_base().is_finite()
             || angle_step <= 0.0
             || radius_offset < 0.0
             || range_step <= 0.0
-            || x_min >= x_max
-            || z_min >= z_max
+            || *x_span.as_base() <= 0.0
+            || *z_span.as_base() <= 0.0
         {
             return Err(KwaversError::InvalidInput(
                 "scan geometry and Cartesian extents must be finite and ordered; range and angle steps must be positive".to_owned(),
@@ -109,11 +106,25 @@ impl ScanConverter {
                 "Cartesian grid must be at least 2×2".to_owned(),
             ));
         }
+        let spacing = [
+            uniform_interval_spacing(x_span, (grid.width - 1) as f64),
+            uniform_interval_spacing(z_span, (grid.height - 1) as f64),
+        ];
+        if spacing.iter().any(|step| *step.as_base() <= 0.0) {
+            return Err(KwaversError::InvalidInput(
+                "Cartesian pixel spacing must be positive".to_owned(),
+            ));
+        }
         // `angle_min` is the fan's angular origin, which the geometry carries
         // explicitly — a centred fan is not assumed.
         let fan = CurvilinearArray::try_new(range_step, radius_offset, angle_step, angle_min)
             .map_err(|error| KwaversError::InvalidInput(error.to_string()))?;
-        Ok(Self { fan, grid })
+        Ok(Self {
+            fan,
+            shape: [grid.height, grid.width],
+            origin: [x_origin, z_origin],
+            spacing,
+        })
     }
 
     /// Bilinear sample of the beam grid at fractional `(line, sample)`; returns
@@ -150,17 +161,20 @@ impl ScanConverter {
                 "scan conversion needs at least 2 beams and 2 samples".to_owned(),
             ));
         }
-        let g = self.grid;
-        let dx = uniform_interval_spacing(g.x_range.1 - g.x_range.0, f64::from_count(g.width - 1));
-        let dz = uniform_interval_spacing(g.z_range.1 - g.z_range.0, f64::from_count(g.height - 1));
-        let mut image = Array2::zeros((g.height, g.width));
-        for row in 0..g.height {
-            let z = uniform_position(g.z_range.0, f64::from_count(row), dz).in_unit::<Meter>();
-            for col in 0..g.width {
-                let x = uniform_position(g.x_range.0, f64::from_count(col), dx).in_unit::<Meter>();
+        let [height, width] = self.shape;
+        let [x_origin, z_origin] = self.origin;
+        let [dx, dz] = self.spacing;
+        let mut image = Array2::zeros((height, width));
+        for row in 0..height {
+            let z = uniform_position(z_origin, row as f64, dz);
+            for col in 0..width {
+                let x = uniform_position(x_origin, col as f64, dx);
                 // Lateral = x, axial = z. Points behind the apex plane have no
                 // beam and stay background.
-                let Some((sample, line)) = self.fan.index_from_cartesian(x, z) else {
+                let Some((sample, line)) = self
+                    .fan
+                    .index_from_cartesian(x.in_unit::<Meter>(), z.in_unit::<Meter>())
+                else {
                     continue;
                 };
                 if let Some(v) = Self::sample(beam_data, line, sample) {

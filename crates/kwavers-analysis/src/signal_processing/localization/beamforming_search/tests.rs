@@ -1,6 +1,5 @@
 use super::search::BeamformSearch;
-use super::types::SearchGrid;
-use super::types::{LocalizationBeamformSearchConfig, LocalizationBeamformingMethod};
+use super::types::{LocalizationBeamformSearchConfig, LocalizationBeamformingMethod, SearchGrid};
 use crate::signal_processing::beamforming::time_domain::DelayReference;
 use kwavers_transducer::beamforming::processor::BeamformingProcessor;
 use kwavers_transducer::beamforming::BeamformingCoreConfig;
@@ -24,23 +23,33 @@ fn centered_cube_generates_points() {
 
     let search = BeamformSearch::new(processor, cfg).expect("construct search");
 
-    let centroid = [0.125, -0.0625, 0.25];
-    let pts = search.generate_points(centroid).expect("generate points");
-    let SearchGrid::CenteredCube {
-        search_radius_m: radius,
-        grid_resolution_m: step,
-        min_points_per_axis,
-    } = LocalizationBeamformSearchConfig::default().grid
-    else {
-        panic!("default search must be a centered cube")
+    let pts = search
+        .generate_points([0.0, 0.0, 0.0])
+        .expect("generate points");
+    assert!(!pts.is_empty());
+}
+
+#[test]
+fn centered_cube_preserves_native_rounding_and_candidate_order() {
+    let centroid = [0.11, -0.37, 0.29];
+    let radius = 0.31;
+    let n = 8;
+    let cfg = LocalizationBeamformSearchConfig {
+        grid: SearchGrid::CenteredCube {
+            search_radius_m: radius,
+            grid_resolution_m: 0.2,
+            min_points_per_axis: n,
+        },
+        ..Default::default()
     };
-    let span = radius * 2.0;
-    let n = ((span / step).ceil() as usize + 1).max(min_points_per_axis);
-    assert_eq!(pts.len(), n * n * n);
-    for (index, point) in pts.iter().enumerate() {
-        let axes = [index / (n * n), (index / n) % n, index % n];
-        for axis in 0..3 {
-            let expected = centroid[axis] - radius + axes[axis] as f64 * span / (n - 1) as f64;
+    let search = BeamformSearch::new(make_processor(4), cfg).expect("construct search");
+    let points = search.generate_points(centroid).expect("generate points");
+    assert_eq!(points.len(), n.pow(3));
+
+    for (linear, point) in points.iter().enumerate() {
+        let indices = [linear / (n * n), (linear / n) % n, linear % n];
+        for (axis, index) in indices.into_iter().enumerate() {
+            let expected = centroid[axis] - radius + index as f64 * (2.0 * radius) / (n - 1) as f64;
             assert_eq!(point[axis].to_bits(), expected.to_bits());
         }
     }

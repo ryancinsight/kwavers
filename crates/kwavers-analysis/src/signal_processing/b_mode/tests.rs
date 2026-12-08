@@ -4,7 +4,7 @@ use super::detection::{envelope, log_compress};
 use super::scan_conversion::{CartesianGrid, ScanConverter, ScanGeometry};
 use super::tgc::TgcConfig;
 use aequitas::systems::si::quantities::{Angle, Length};
-use aequitas::systems::si::units::{Meter, Radian};
+use aequitas::systems::si::units::{Meter, Millimeter, Radian};
 use leto::{Array1, Array2};
 use std::f64::consts::PI;
 
@@ -146,6 +146,43 @@ fn scan_conversion_places_beam_sample_at_correct_cartesian_pixel() {
     );
     // A pixel well outside the sector (top corner, |θ| ≫ 30°) is background.
     assert!(img[[1, 0]].abs() < 1e-12, "outside-sector pixel must be 0");
+}
+
+#[test]
+fn scan_conversion_uses_translated_anisotropic_pixel_geometry() {
+    let geometry = ScanGeometry {
+        angle_min: Angle::from_unit::<Radian>(-0.5),
+        angle_step: Angle::from_unit::<Radian>(0.25),
+        radius_offset: Length::from_unit::<Meter>(0.0),
+        range_step: Length::from_unit::<Meter>(1.0 / 1024.0),
+    };
+    let grid = CartesianGrid {
+        width: 4,
+        height: 3,
+        x_range: (
+            Length::from_unit::<Millimeter>(-1000.0 / 1024.0),
+            Length::from_unit::<Meter>(2.0 / 1024.0),
+        ),
+        z_range: (
+            Length::from_unit::<Meter>(2.0 / 1024.0),
+            Length::from_unit::<Millimeter>(6000.0 / 1024.0),
+        ),
+    };
+    let mut beam = Array2::zeros((5, 10));
+    for line in 0..5 {
+        for sample in 0..10 {
+            beam[[line, sample]] = (100 * line + sample) as f64;
+        }
+    }
+
+    let converter = ScanConverter::new(geometry, grid).unwrap();
+    let image = converter.convert(beam.view()).unwrap();
+    assert_eq!(image.shape(), [3, 4]);
+    // Column 1 is x = 0, where rows are at range samples 2, 4, and 6 on beam 2.
+    assert_eq!(
+        [image[[0, 1]], image[[1, 1]], image[[2, 1]]],
+        [202.0, 204.0, 206.0]
+    );
 }
 
 #[test]
