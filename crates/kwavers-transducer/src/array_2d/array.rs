@@ -71,14 +71,17 @@ impl TransducerArray2D {
         }
 
         let num_elements = config.number_elements;
-        let elements = Self::compute_element_positions(&config);
-        calculate_delays(
+        let mut elements = Self::compute_element_positions(&config)?;
+        let delays = calculate_delays(
             &elements,
             config.center_position,
             sound_speed,
             None,
             Angle::from_unit::<Radian>(0.0),
         )?;
+        for (element, delay) in elements.iter_mut().zip(delays) {
+            element.time_delay = delay;
+        }
         let active_elements = vec![true; num_elements];
 
         let mut array = Self {
@@ -103,49 +106,65 @@ impl TransducerArray2D {
 
     pub(super) fn compute_element_positions(
         config: &TransducerArray2DConfig,
-    ) -> Vec<Array2dElement> {
-        let num_elements = config.number_elements;
-        let [cx, cy, cz] = config
-            .center_position
-            .map(|coordinate| coordinate.in_unit::<Meter>());
-
+    ) -> Result<Vec<Array2dElement>, String> {
+        let n = config.number_elements;
+        let [cx, cy, cz] = config.center_position.map(|p| p.in_unit::<Meter>());
         let pitch = config.element_spacing.in_unit::<Meter>();
-        let total_width = (num_elements - 1) as f64 * pitch;
-
-        (0..num_elements)
+        let total_width = (n - 1) as f64 * pitch;
+        let invalid =
+            || "Array geometry produces unrepresentable centers or orientation".to_owned();
+        if !total_width.is_finite() {
+            return Err(invalid());
+        }
+        let radius = config.curvature.radius().map(|r| r.in_unit::<Meter>());
+        if let Some(r) = radius {
+            if total_width / 2.0 / r >= std::f64::consts::FRAC_PI_2 {
+                return Err("Cylindrical aperture must subtend less than 180 degrees".to_owned());
+            }
+        }
+        (0..n)
             .map(|i| {
-                let frac = if num_elements > 1 {
-                    i as f64 / (num_elements - 1) as f64 - 0.5
+                // Retain the flat coordinate arithmetic and historical raster ties.
+                let frac = if n > 1 {
+                    i as f64 / (n - 1) as f64 - 0.5
                 } else {
                     0.0
                 };
-
-                let x = cx + frac * total_width;
-                let mut y = cy;
-                let z = cz;
-
-                if let Some(radius) = config.curvature.radius() {
-                    let radius_m = radius.in_unit::<Meter>();
-                    let arc_length = frac * total_width;
-                    let angle = arc_length / radius_m;
-                    y = radius_m.mul_add(1.0 - angle.cos(), cy);
+                let s = frac * total_width;
+                let (x, y, theta) = match radius {
+                    None => (s, 0.0, 0.0),
+                    Some(r) => {
+                        let theta = s / r;
+                        let sinc = |a: f64| if a == 0.0 { 1.0 } else { a.sin() / a };
+                        (
+                            s * sinc(theta),
+                            s * (theta / 2.0).sin() * sinc(theta / 2.0),
+                            theta,
+                        )
+                    }
+                };
+                let position = [cx + x, if radius.is_none() { cy } else { cy + y }, cz];
+                if position.iter().any(|p| !p.is_finite()) || !theta.is_finite() {
+                    return Err(invalid());
                 }
-
-                Array2dElement {
-                    position: [
-                        Length::from_unit::<Meter>(x),
-                        Length::from_unit::<Meter>(y),
-                        Length::from_unit::<Meter>(z),
-                    ],
+                Ok(Array2dElement {
+                    position: position.map(Length::from_unit::<Meter>),
+                    tangent_angle: Angle::from_unit::<Radian>(theta),
                     width: config.element_width,
                     length: config.element_length,
                     time_delay: Time::from_unit::<Second>(0.0),
                     transmit_weight: 1.0,
                     receive_weight: 1.0,
                     is_active: true,
-                }
+                })
             })
             .collect()
+    }
+
+    /// Read-only typed geometry and channel delay metadata, in element order.
+    #[must_use]
+    pub fn elements(&self) -> &[Array2dElement] {
+        &self.elements
     }
 
     /// Set the input signal for the array
@@ -155,7 +174,7 @@ impl TransducerArray2D {
     }
 
     /// Set the azimuthal focus distance from the configured array center
-    /// along the steered ray in the x–z plane.
+    /// along the steered ray in the x–y plane (+y broadside).
     ///
     /// Focused transmission uses nonnegative delays referenced to the longest
     /// element path. The steering angle determines the target, not a second delay.
@@ -389,7 +408,7 @@ impl TransducerArray2D {
         }
         let mut config = self.config.clone();
         config.center_position = position;
-        let mut elements = Self::compute_element_positions(&config);
+        let mut elements = Self::compute_element_positions(&config)?;
         let delays = calculate_delays(
             &elements,
             position,

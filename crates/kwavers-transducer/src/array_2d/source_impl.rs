@@ -1,11 +1,140 @@
 //! `impl Source for TransducerArray2D`.
 
 use super::array::TransducerArray2D;
+use super::types::Array2dElement;
 use aequitas::systems::si::units::{Meter, Second};
 use kwavers_grid::Grid;
 use kwavers_signal::Signal;
 use kwavers_source::Source;
 use leto::Array3;
+
+// Sample a finite tangent rectangle once per dominant projected lattice column.
+struct RasterFace {
+    center: [f64; 3],
+    tangent: [f64; 2],
+    a: usize,
+    b: usize,
+    lo: isize,
+    hi: isize,
+    zlo: isize,
+    zhi: isize,
+}
+
+impl RasterFace {
+    fn new(element: &Array2dElement, grid: &Grid) -> Self {
+        let center = element.position.map(|p| p.in_unit::<Meter>());
+        let tangent = element.tangent_xy();
+        let step = [grid.dx, grid.dy, grid.dz];
+        let size = [grid.nx, grid.ny, grid.nz];
+        let a = usize::from(tangent[0].abs() / step[0] < tangent[1].abs() / step[1]);
+        let b = 1 - a;
+        let bounds = |axis: usize, extent: f64| {
+            let lo = (((center[axis] - extent) - grid.origin[axis]) / step[axis]).ceil() as isize;
+            let hi = (((center[axis] + extent) - grid.origin[axis]) / step[axis]).floor() as isize;
+            (lo.max(0), hi.min(size[axis] as isize - 1))
+        };
+        let (lo, hi) = bounds(a, element.width.in_unit::<Meter>() / 2.0 * tangent[a].abs());
+        let (zlo, zhi) = bounds(2, element.length.in_unit::<Meter>() / 2.0);
+        Self {
+            center,
+            tangent,
+            a,
+            b,
+            lo,
+            hi,
+            zlo,
+            zhi,
+        }
+    }
+
+    fn dependent_index(&self, i: isize, grid: &Grid) -> isize {
+        let step = [grid.dx, grid.dy];
+        let [a, b] = [self.a, self.b];
+        let coordinate = if self.tangent[b] == 0.0 {
+            self.center[b]
+        } else {
+            let x = grid.origin[a] + i as f64 * step[a];
+            self.center[b] + (x - self.center[a]) * self.tangent[b] / self.tangent[a]
+        };
+        ((coordinate - grid.origin[b]) / step[b]).round() as isize
+    }
+
+    fn contains(&self, cell: [usize; 3], grid: &Grid) -> bool {
+        let i = cell[self.a] as isize;
+        let z = cell[2] as isize;
+        i >= self.lo
+            && i <= self.hi
+            && z >= self.zlo
+            && z <= self.zhi
+            && self.dependent_index(i, grid) == cell[self.b] as isize
+    }
+
+    fn visit(&self, grid: &Grid, mut visitor: impl FnMut([usize; 3])) {
+        let size = [grid.nx, grid.ny];
+        for i in self.lo..=self.hi {
+            let j = self.dependent_index(i, grid);
+            if j < 0 || j >= size[self.b] as isize {
+                continue;
+            }
+            for z in self.zlo..=self.zhi {
+                let mut cell = [0, 0, z as usize];
+                cell[self.a] = i as usize;
+                cell[self.b] = j as usize;
+                visitor(cell);
+            }
+        }
+    }
+}
+
+fn grid_node(point: [f64; 3], grid: &Grid) -> Option<[usize; 3]> {
+    let spacing = [grid.dx, grid.dy, grid.dz];
+    let size = [grid.nx, grid.ny, grid.nz];
+    let mut cell = [0; 3];
+    for axis in 0..3 {
+        let u = (point[axis] - grid.origin[axis]) / spacing[axis];
+        let nearest = u.round();
+        if !u.is_finite()
+            || nearest < 0.0
+            || nearest >= size[axis] as f64
+            || (u - nearest).abs() > 8.0 * f64::EPSILON * u.abs().max(1.0)
+        {
+            return None;
+        }
+        cell[axis] = nearest as usize;
+    }
+    Some(cell)
+}
+
+// Off-grid queries use the actual finite face, including the element center.
+fn point_on_face(element: &Array2dElement, point: [f64; 3]) -> bool {
+    let center = element.position.map(|p| p.in_unit::<Meter>());
+    if point == center {
+        return true;
+    }
+    let [x, y, z]: [f64; 3] = std::array::from_fn(|i| point[i] - center[i]);
+    if !x.is_finite() || !y.is_finite() || !z.is_finite() {
+        return false;
+    }
+    let [tx, ty] = element.tangent_xy();
+    let normal = (-ty).mul_add(x, tx * y);
+    let along = tx.mul_add(x, ty * y);
+    let tolerance = 8.0 * f64::EPSILON * x.abs().max(y.abs());
+    normal.abs() <= tolerance
+        && along.abs() <= element.width.in_unit::<Meter>() / 2.0
+        && z.abs() <= element.length.in_unit::<Meter>() / 2.0
+}
+
+impl TransducerArray2D {
+    // Also consumed by #1621 temporal-channel preparation after reconciliation.
+    fn for_each_rasterized_cell(&self, grid: &Grid, visit: &mut dyn FnMut(usize, [usize; 3])) {
+        for (i, element) in self.elements.iter().enumerate() {
+            if !element.is_active || !self.active_elements[i] {
+                continue;
+            }
+            RasterFace::new(element, grid).visit(grid, |cell| visit(i, cell));
+        }
+    }
+}
 
 impl Source for TransducerArray2D {
     fn create_mask(&self, grid: &Grid) -> Array3<f64> {
@@ -42,39 +171,9 @@ impl Source for TransducerArray2D {
             }
         }
 
-        for (i, element) in self.elements.iter().enumerate() {
-            if !element.is_active || !self.active_elements[i] {
-                continue;
-            }
-
-            let [x, y, z] = element
-                .position
-                .map(|coordinate| coordinate.in_unit::<Meter>());
-            let half_width = self.config.element_width.in_unit::<Meter>() / 2.0;
-            let half_length = self.config.element_length.in_unit::<Meter>() / 2.0;
-
-            let ix_start = (((x - half_width) - grid.origin[0]) / grid.dx).ceil() as isize;
-            let ix_end = (((x + half_width) - grid.origin[0]) / grid.dx).floor() as isize;
-
-            let iy = ((y - grid.origin[1]) / grid.dy).round() as isize;
-
-            let iz_start = (((z - half_length) - grid.origin[2]) / grid.dz).ceil() as isize;
-            let iz_end = (((z + half_length) - grid.origin[2]) / grid.dz).floor() as isize;
-
-            for ix in ix_start..=ix_end {
-                for iz in iz_start..=iz_end {
-                    if ix >= 0
-                        && ix < grid.nx as isize
-                        && iy >= 0
-                        && iy < grid.ny as isize
-                        && iz >= 0
-                        && iz < grid.nz as isize
-                    {
-                        mask[[ix as usize, iy as usize, iz as usize]] += element.transmit_weight;
-                    }
-                }
-            }
-        }
+        self.for_each_rasterized_cell(grid, &mut |element, cell| {
+            mask[cell] += self.elements[element].transmit_weight;
+        });
     }
 
     fn amplitude(&self, t: f64) -> f64 {
@@ -85,33 +184,25 @@ impl Source for TransducerArray2D {
     }
 
     fn get_source_term(&self, t: f64, x: f64, y: f64, z: f64, grid: &Grid) -> f64 {
+        let point = [x, y, z];
+        if point.iter().any(|p| !p.is_finite()) {
+            return 0.0;
+        }
+        let node = grid_node(point, grid);
         let mut total = 0.0;
-
         for (i, element) in self.elements.iter().enumerate() {
             if !element.is_active || !self.active_elements[i] {
                 continue;
             }
-
-            let [ex, ey, ez] = element
-                .position
-                .map(|coordinate| coordinate.in_unit::<Meter>());
-
-            let dx = x - ex;
-            let dy = y - ey;
-            let dz = z - ez;
-            let dist_sq = dz.mul_add(dz, dx.mul_add(dx, dy * dy));
-
-            let width_m = element.width.in_unit::<Meter>();
-            let length_m = element.length.in_unit::<Meter>();
-            let tol = (width_m.max(length_m) / 2.0).max(grid.dx);
-
-            if dist_sq < tol * tol {
-                let delayed_time = t - element.time_delay.in_unit::<Second>();
-                let amp = self.amplitude(delayed_time);
-                total += amp * element.transmit_weight;
+            let occupied = match node {
+                Some(cell) => RasterFace::new(element, grid).contains(cell, grid),
+                None => point_on_face(element, point),
+            };
+            if occupied {
+                total += element.transmit_weight
+                    * self.amplitude(t - element.time_delay.in_unit::<Second>());
             }
         }
-
         total
     }
 
