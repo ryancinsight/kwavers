@@ -15,7 +15,7 @@
 //! where:
 //! - ω = 2πf is the angular frequency
 //! - k = ω/c = 2π/λ is the wavenumber
-//! - c is the sound speed (1500 m/s in water)
+//! - c is the sound speed (1482 m/s for the water preset)
 //!
 //! ### Energy Conservation
 //! For an acoustic wave in non-absorbing medium:
@@ -38,11 +38,14 @@
 //! - Taflove & Hagness (2005). Computational Electrodynamics, 3rd ed. Artech House.
 
 use criterion::{black_box, criterion_group, Criterion, Throughput};
+use kwavers_core::constants::fundamental::SOUND_SPEED_WATER;
 use kwavers_grid::Grid;
 use kwavers_medium::HomogeneousMedium;
+use kwavers_solver::forward::fdtd::config::TemporalScheme;
 use kwavers_solver::forward::fdtd::{FdtdConfig, FdtdSolver};
 use kwavers_source::GridSource;
 use leto::{Array2, Array3};
+use leto_ops::StaggeredLeapfrog3D;
 use std::time::Duration;
 
 /// Benchmark configuration
@@ -59,35 +62,36 @@ impl Default for FdtdBenchmarkConfig {
             // Grid sizes: Small (32³), Medium (64³) for rapid benchmarking
             // Large grids deferred to Phase 3 validation suite
             grid_sizes: vec![(32, 32, 32), (64, 64, 64)],
-            // Two frequencies: 1 MHz (well-resolved), 5 MHz (PPW ~ 30)
+            // Both frequencies use 10 points per wavelength.
             frequencies_hz: vec![1e6, 5e6],
             time_steps: 100, // Fixed timestep count for consistent benchmarking
         }
     }
 }
 
-/// Setup plane wave problem with analytical solution
-///
-/// Returns grid, medium, source, and expected analytical solution parameters
-///
-/// THEOREM: Plane Wave Setup
-/// For sound speed c = 1500 m/s and grid spacing dx = dy = dz,
-/// the wavelength λ = c/f. The points per wavelength requirement is:
-/// PPW = λ/dx ≥ 10 (criterion convergence).
-///
-/// For PPW = 10 grid: dx = c/(10f) = 150/(f in MHz) mm
+/// Select a step inside the production staggered Leapfrog limit on a cubic 3D water grid.
+fn water_config(dx: f64, nt: usize, spatial_order: usize) -> FdtdConfig {
+    const CFL_MARGIN: f64 = 0.95;
+    let stencil = StaggeredLeapfrog3D::<f64>::new(spatial_order, dx, dx, dx)
+        .expect("the benchmark order is supported");
+    FdtdConfig {
+        nt,
+        dt: CFL_MARGIN * stencil.cfl_limit(3) * dx / SOUND_SPEED_WATER,
+        spatial_order,
+        staggered_grid: true,
+        temporal_scheme: TemporalScheme::Leapfrog,
+        ..Default::default()
+    }
+}
+
+/// Build the water grid and sample the source at the solver time step.
 fn setup_plane_wave_problem(
     grid_size: (usize, usize, usize),
     frequency_hz: f64,
-    sound_speed: f64,
-) -> Result<(Grid, HomogeneousMedium, GridSource, f64), kwavers_core::error::KwaversError> {
+    dx: f64,
+    dt: f64,
+) -> Result<(Grid, HomogeneousMedium, GridSource), kwavers_core::error::KwaversError> {
     let (nx, ny, nz) = grid_size;
-
-    // Ensure adequate points per wavelength: PPW ≥ 10
-    let wavelength = sound_speed / frequency_hz;
-    let dx = wavelength / 10.0; // 10 points per wavelength minimum
-    let dt = 0.5 * dx / sound_speed; // CFL factor 0.5 for stability margin
-
     let grid = Grid::new(nx, ny, nz, dx, dx, dx)?;
     let medium = HomogeneousMedium::water(&grid);
 
@@ -96,7 +100,7 @@ fn setup_plane_wave_problem(
     let source_idx = (nx / 2, ny / 2, nz / 2);
     p_mask[[source_idx.0, source_idx.1, source_idx.2]] = 1.0;
 
-    // Temporal signal: single period of sine wave
+    // Sample the source at the final solver time step.
     let period = 1.0 / frequency_hz;
     let omega = 2.0 * std::f64::consts::PI * frequency_hz;
 
@@ -118,7 +122,7 @@ fn setup_plane_wave_problem(
         ..Default::default()
     };
 
-    Ok((grid, medium, source, dt))
+    Ok((grid, medium, source))
 }
 
 /// Benchmark FDTD propagation at given parameters
@@ -128,17 +132,8 @@ fn bench_fdtd_propagation(
     frequency_hz: f64,
     time_steps: usize,
 ) {
-    let sound_speed = 1500.0; // m/s
-
-    let (_grid, _medium, _source, dt) =
-        setup_plane_wave_problem(grid_size, frequency_hz, sound_speed)
-            .expect("Failed to setup plane wave problem");
-
-    let _config = FdtdConfig {
-        nt: time_steps,
-        dt,
-        ..Default::default()
-    };
+    let dx = SOUND_SPEED_WATER / (10.0 * frequency_hz);
+    let config = water_config(dx, time_steps, 4);
 
     // Compute throughput metrics
     let grid_points = (grid_size.0 * grid_size.1 * grid_size.2) as u64;
@@ -159,14 +154,10 @@ fn bench_fdtd_propagation(
     group.bench_function(&grid_size_label, |b| {
         b.iter(|| {
             // Reset solver state by creating fresh instance
-            let (g, m, s, _dt) = setup_plane_wave_problem(grid_size, frequency_hz, sound_speed)
+            let (g, m, s) = setup_plane_wave_problem(grid_size, frequency_hz, dx, config.dt)
                 .expect("Setup failed");
-            let cfg = FdtdConfig {
-                nt: time_steps,
-                dt,
-                ..Default::default()
-            };
-            let mut solv = FdtdSolver::new(cfg, &g, &m, s).expect("Solver creation failed");
+            let mut solv =
+                FdtdSolver::new(config.clone(), &g, &m, s).expect("Solver creation failed");
 
             // Run simulation
             for _ in 0..time_steps {
@@ -203,7 +194,6 @@ fn energy_conservation_benchmark(c: &mut Criterion) {
     let ny = 32;
     let nz = 32;
     let dx = 1e-4;
-    let dt = dx / (1500.0 * 3.0_f64.sqrt()) * 0.95; // CFL-safe timestep
 
     let grid = Grid::new(nx, ny, nz, dx, dx, dx).expect("Grid creation failed");
     let medium = HomogeneousMedium::water(&grid);
@@ -233,11 +223,7 @@ fn energy_conservation_benchmark(c: &mut Criterion) {
         ..Default::default()
     };
 
-    let config = FdtdConfig {
-        nt: 50,
-        dt,
-        ..Default::default()
-    };
+    let config = water_config(dx, 50, 4);
 
     let mut solver =
         FdtdSolver::new(config, &grid, &medium, source).expect("Solver creation failed");
@@ -262,7 +248,6 @@ fn energy_conservation_benchmark(c: &mut Criterion) {
 fn step_kernel_benchmark(c: &mut Criterion) {
     let (nx, ny, nz) = (64, 64, 64);
     let dx = 1e-4;
-    let dt = dx / (1500.0 * 3.0_f64.sqrt()) * 0.95;
     let steps_per_iteration = 10u64;
     let grid = Grid::new(nx, ny, nz, dx, dx, dx).expect("Grid creation failed");
     let medium = HomogeneousMedium::water(&grid);
@@ -282,12 +267,7 @@ fn step_kernel_benchmark(c: &mut Criterion) {
             p_signal: Some(p_signal),
             ..Default::default()
         };
-        let config = FdtdConfig {
-            nt: 1000,
-            dt,
-            spatial_order,
-            ..Default::default()
-        };
+        let config = water_config(dx, 1000, spatial_order);
         let mut solver =
             FdtdSolver::new(config, &grid, &medium, source).expect("Solver creation failed");
         group.bench_function(format!("order{spatial_order}"), |b| {
