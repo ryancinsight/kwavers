@@ -31,8 +31,11 @@ use crate::array_utils::{
 };
 use crate::ritk_image::{load_canonical_nifti, require_same_grid};
 
-mod helpers;
-use helpers::{brain_centroid, plan_to_pydict};
+mod brain_mask;
+mod plan_output;
+
+use brain_mask::brain_centroid;
+use plan_output::plan_to_pydict;
 
 // ── NIfTI-file entry point ────────────────────────────────────────────────────
 
