@@ -186,17 +186,17 @@ fn rational(c: f64, loss: f64, f: f64, factor: f64, reciprocal: bool, tiny: bool
     } else {
         denominator.add(&b);
     }
-    rounded_ratio(numerator, denominator, ea + ec - common)
+    rounded_ratio(&mut numerator, &mut denominator, ea + ec - common)
 }
 
 // Round the exact positive rational once, ties to even, at its final
 // binary64 quantum. Eunomia owns the final binary scaling operation.
-fn rounded_ratio(mut n: UInt, mut d: UInt, e: i32) -> f64 {
+fn rounded_ratio(n: &mut UInt, d: &mut UInt, e: i32) -> f64 {
     let mut k = n.bits() - d.bits();
     let cmp = if k >= 0 {
         n.cmp(&d.shifted(k))
     } else {
-        n.shifted(-k).cmp(&d)
+        n.shifted(-k).cmp(d)
     };
     if cmp == Ordering::Less {
         k -= 1;
@@ -211,9 +211,9 @@ fn rounded_ratio(mut n: UInt, mut d: UInt, e: i32) -> f64 {
     let quantum = (top - 52).max(-1074);
     let shift = e - quantum;
     if shift >= 0 {
-        n = n.shifted(shift);
+        *n = n.shifted(shift);
     } else {
-        d = d.shifted(-shift);
+        *d = d.shifted(-shift);
     }
     let mut q = 0_u64;
     for bit in (0..=(n.bits() - d.bits())).rev() {
@@ -223,7 +223,7 @@ fn rounded_ratio(mut n: UInt, mut d: UInt, e: i32) -> f64 {
             q |= 1_u64 << bit;
         }
     }
-    let cmp = n.shifted(1).cmp(&d);
+    let cmp = n.shifted(1).cmp(d);
     if cmp == Ordering::Greater || (cmp == Ordering::Equal && q & 1 != 0) {
         q += 1;
     }
