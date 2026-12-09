@@ -412,3 +412,56 @@ fn benchmark_range_safe_typed_power_law() {
     let percent = 100.0 * (range_safe / legacy - 1.0);
     eprintln!("median ns/eval: legacy={legacy:.3} range_safe={range_safe:.3} ({percent:+.2}%)");
 }
+
+
+#[test]
+fn dispersion_preserves_range_and_exact_tangent_cases() {
+    let eval = |a: f64, f: f64, y: f64, speed: f64| {
+        PowerLawAbsorption::new(
+            ReciprocalLength::from_base(a),
+            Frequency::from_base(f),
+            Dimensionless::from_base(y),
+            true,
+        )
+        .expect("valid law")
+        .phase_velocity(Frequency::from_base(f), Velocity::from_base(speed))
+        .map(|v| v.into_base())
+    };
+    let large = f64::from_bits(2045_u64 << 52);
+    let huge = f64::from_bits(2046_u64 << 52);
+    // Exact rational references over the canonical binary64 TWO_PI.
+    let cases: [(f64, f64, f64, f64, f64); 5] = [
+        (large, large, 0.5, 4.0, 2.444_061_881_406_629),
+        (large, 1.0, 0.5, huge, 1.398_055_137_516_183_7e-307),
+        (1e18, 1.0, 2.0, 1.0, 1.0),
+        (1e18, 1.0, 9_007_199_254_740_992.0, 1.0, 1.0),
+        (
+            11.078_217_365_901_455,
+            1.573_872_931_380_995_2,
+            1.5,
+            0.892_646_799_679_043_1,
+            1.926_085_308_266_501_2e16,
+        ),
+    ];
+    for (a, f, y, speed, expected) in cases {
+        let got = eval(a, f, y, speed).expect("finite positive phase velocity");
+        assert_eq!(got.to_bits(), expected.to_bits(), "{a} {f} {y} {speed}");
+    }
+    assert!(eval(1.0, 1.0, 1.0, 1.0).is_err());
+    assert!(eval(10.0, 1.0, 1.5, 1.0).is_err());
+}
+
+#[test]
+fn dispersion_tangent_reduces_periods_and_respects_poles() {
+    assert_eq!(dispersion_tangent(0.0), Some(0.0));
+    assert_eq!(dispersion_tangent(0.5), Some(1.0));
+    assert_eq!(dispersion_tangent(1.0), None);
+    assert_eq!(dispersion_tangent(1.5), Some(-1.0));
+    assert_eq!(dispersion_tangent(2.0), Some(0.0));
+    assert_eq!(dispersion_tangent(1e12 + 0.5), Some(1.0));
+    let one = 1.0_f64.to_bits();
+    let below = dispersion_tangent(f64::from_bits(one - 1)).expect("below pole");
+    let above = dispersion_tangent(f64::from_bits(one + 1)).expect("above pole");
+    assert!(below > 0.0 && above < 0.0);
+    assert!((below / -above - 2.0).abs() < 1e-14);
+}
