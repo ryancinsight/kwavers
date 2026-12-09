@@ -4,7 +4,8 @@ use aequitas::systems::si::quantities::{Dimensionless, Frequency, Length, Time, 
 use aequitas::systems::si::units::{Hertz, Meter, MeterPerSecond, Second};
 use eunomia::assert_relative_eq;
 use kwavers_core::constants::fundamental::SOUND_SPEED_WATER_SIM;
-use kwavers_core::constants::numerical::MHZ_TO_HZ;
+use aequitas::systems::si::quantities::Frequency as SiFrequency;
+use aequitas::systems::si::units::Megahertz;
 use kwavers_core::constants::numerical::TWO_PI;
 use leto::Array1;
 use leto::Array2;
@@ -98,7 +99,7 @@ fn test_beamform_basic() {
 #[test]
 fn beamform_view_localizes_analytic_impulse_source() {
     let sound_speed = SOUND_SPEED_WATER_SIM;
-    let sampling_frequency = MHZ_TO_HZ;
+    let sampling_frequency = SiFrequency::<f64>::from_unit::<Megahertz>(1.0).into_base();
     let sensors = vec![
         [-0.006, 0.0, 0.0],
         [-0.002, 0.0, 0.0],
@@ -160,7 +161,7 @@ fn dmas_sharpens_localization_relative_to_das() {
     // its source-to-sidelobe contrast must exceed delay-and-sum's
     // (Matrone et al. 2015).
     let sound_speed = SOUND_SPEED_WATER_SIM;
-    let sampling_frequency = 2.0 * MHZ_TO_HZ;
+    let sampling_frequency = SiFrequency::<f64>::from_unit::<Megahertz>(2.0).into_base();
     let sensors: Vec<[f64; 3]> = (0..8)
         .map(|i| [(i as f64 - 3.5) * 0.004, 0.0, 0.0])
         .collect();
@@ -395,14 +396,14 @@ fn event_detection_rejects_invalid_grid_and_handles_empty_map() {
 fn test_event_detection_with_peak_frequency() {
     let sensors = vec![[0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]];
     let config = DelayAndSumConfig {
-        sampling_frequency: Frequency::from_unit::<Hertz>(10.0 * MHZ_TO_HZ),
+        sampling_frequency: Frequency::from_unit::<Megahertz>(10.0),
         window_size: 256,
         detection_threshold: Dimensionless::from_base(0.5),
         ..Default::default()
     };
     let pam = DelayAndSumPAM::new(length_positions(&sensors), config).unwrap();
 
-    let freq = MHZ_TO_HZ;
+    let freq = SiFrequency::<f64>::from_unit::<Megahertz>(1.0).into_base();
     let num_samples = 256;
     let mut passive_data = Array2::zeros((3, num_samples));
     for t in 0..num_samples {

@@ -3,7 +3,8 @@
 use super::super::snapshots::{extract_narrowband_snapshots, SnapshotScenario, SnapshotSelection};
 use super::fixtures::{compute_sample_covariance, generate_plane_wave_data, PlaneWaveDataSpec};
 use kwavers_core::constants::fundamental::SOUND_SPEED_WATER_SIM;
-use kwavers_core::constants::numerical::MHZ_TO_HZ;
+use aequitas::systems::si::quantities::Frequency as SiFrequency;
+use aequitas::systems::si::units::Megahertz;
 
 #[test]
 fn snapshot_methods_produce_consistent_covariance_rank() {
@@ -13,7 +14,7 @@ fn snapshot_methods_produce_consistent_covariance_rank() {
     let n_sensors = 4;
     let spacing_m = 0.0075;
     let n_samples = 256;
-    let fs = MHZ_TO_HZ;
+    let fs = SiFrequency::<f64>::from_unit::<Megahertz>(1.0).into_base();
     let f0 = 100_000.0;
     let c = SOUND_SPEED_WATER_SIM;
     let snr_db = 20.0;

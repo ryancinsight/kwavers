@@ -1,4 +1,5 @@
-use kwavers_core::constants::numerical::MHZ_TO_HZ;
+use aequitas::systems::si::quantities::Frequency as SiFrequency;
+use aequitas::systems::si::units::Megahertz;
 use kwavers_core::constants::numerical::TWO_PI;
 use kwavers_core::error::{KwaversError, KwaversResult};
 
@@ -155,7 +156,7 @@ impl StftBinConfig {
 impl Default for StftBinConfig {
     fn default() -> Self {
         Self {
-            sampling_frequency_hz: MHZ_TO_HZ,
+            sampling_frequency_hz: SiFrequency::<f64>::from_unit::<Megahertz>(1.0).into_base(),
             frequency_hz: 200_000.0,
             frame_len_samples: 512,
             hop_len_samples: 128,
