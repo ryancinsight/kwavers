@@ -558,3 +558,100 @@ fn dispersion_matches_independent_physical_oracle() {
     }
     assert_eq!(count, 48);
 }
+
+#[test]
+#[ignore = "manual release-mode timing on a quiet host"]
+fn benchmark_range_safe_phase_velocity() {
+    use std::{hint::black_box, time::Instant};
+
+    fn legacy(
+        law: &PowerLawAbsorption,
+        frequency: Frequency,
+        c0: Velocity,
+    ) -> KwaversResult<Velocity> {
+        let speed = c0.into_base();
+        let f = frequency.into_base();
+        if !speed.is_finite() || speed <= 0.0 || !f.is_finite() || f < 0.0 {
+            return Err(KwaversError::InvalidInput("invalid fixture".into()));
+        }
+        let a = law.reference_loss.into_base();
+        let y = law.exponent.into_base();
+        let loss = if a == 0.0 {
+            a
+        } else {
+            a * (f / law.reference_frequency.into_base()).powf(y)
+        };
+        if !loss.is_finite() {
+            return Err(KwaversError::InvalidInput("invalid loss".into()));
+        }
+        if !law.dispersion_correction || f == 0.0 || loss == 0.0 {
+            return Ok(c0);
+        }
+        if y % 2.0 == 1.0 {
+            return Err(KwaversError::InvalidInput("singular exponent".into()));
+        }
+        let tangent = (std::f64::consts::FRAC_PI_2 * y).tan();
+        let correction = speed * loss / (f * TWO_PI);
+        let result = speed / (1.0 + correction * tangent);
+        if result.is_finite() && result > 0.0 {
+            Ok(Velocity::from_base(result))
+        } else {
+            Err(KwaversError::InvalidInput("invalid phase velocity".into()))
+        }
+    }
+
+    fn sample(
+        law: &PowerLawAbsorption,
+        frequencies: &[Frequency],
+        speed: Velocity,
+        evaluate: impl Fn(&PowerLawAbsorption, Frequency, Velocity) -> KwaversResult<Velocity>,
+    ) -> f64 {
+        let start = Instant::now();
+        let mut sum = 0.0;
+        for _ in 0..128 {
+            let law = black_box(law);
+            let speed = black_box(speed);
+            for &f in black_box(frequencies) {
+                sum += evaluate(law, f, speed).expect("finite phase").into_base();
+            }
+        }
+        black_box(sum);
+        start.elapsed().as_secs_f64() * 1e9 / (frequencies.len() as f64 * 128.0)
+    }
+
+    let law = PowerLawAbsorption::new(
+        ReciprocalLength::from_base(0.75),
+        Frequency::from_base(1e6),
+        Dimensionless::from_base(1.1),
+        true,
+    )
+    .expect("valid law");
+    let speed = Velocity::from_base(1500.0);
+    let inputs: Vec<_> = (0..4096)
+        .map(|i| Frequency::from_base(1e5 + f64::from(i % 997) * 23_000.0))
+        .collect();
+    for &f in &inputs {
+        let old = legacy(&law, f, speed).expect("legacy").into_base();
+        let new = law.phase_velocity(f, speed).expect("candidate").into_base();
+        assert!((new / old - 1.0).abs() <= 16.0 * f64::EPSILON);
+    }
+    let mut times = [[0.0; 15]; 2];
+    for trial in 0..19 {
+        for path in [trial % 2, 1 - trial % 2] {
+            let ns = if path == 0 {
+                sample(&law, &inputs, speed, legacy)
+            } else {
+                sample(&law, &inputs, speed, PowerLawAbsorption::phase_velocity)
+            };
+            if trial >= 4 {
+                times[path][trial - 4] = ns;
+            }
+        }
+    }
+    let [legacy, range_safe] = times.map(|mut ns| {
+        ns.sort_by(f64::total_cmp);
+        ns[7]
+    });
+    let percent = 100.0 * (range_safe / legacy - 1.0);
+    eprintln!("phase median ns/eval: legacy={legacy:.3} range_safe={range_safe:.3} ({percent:+.2}%)");
+}
