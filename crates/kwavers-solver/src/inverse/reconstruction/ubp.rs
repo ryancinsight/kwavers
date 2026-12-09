@@ -303,4 +303,59 @@ mod tests {
             &[[4.0,0.0,0.0]],Acquisition::from_si(1.0,1.0,0.0),ApproximateWeight::Uniform).unwrap();
         assert_eq!(output[[0,0,0]],0.0);
     }
+
+    #[test]
+    fn off_center_gaussian_initial_pressure() {
+        // Independent analytical 3D radial wave solution for a Gaussian p0.
+        // 512 equal-area Fibonacci sphere detectors, 40 MHz.
+        let ns = 512;
+        let nt = 512;
+        let radius = 0.010;
+        let sigma = 0.0004;
+        let c = 1500.0;
+        let fs = 40e6;
+        let center = [0.0013,-0.0007,0.0003];
+        let mut grid = Grid::new(81,81,1,0.0001,0.0001,0.0001).unwrap();
+        grid.origin = [-0.004,-0.004,center[2]];
+        let mut data = Array2::zeros([ns,nt]);
+        let mut detectors = Vec::with_capacity(ns);
+        for s in 0..ns {
+            let z = 1.0-2.0*(s as f64+0.5)/ns as f64;
+            let phi = std::f64::consts::PI*(3.0-5.0_f64.sqrt())*s as f64;
+            let radial = (1.0-z*z).sqrt();
+            let n = [radial*phi.cos(),radial*phi.sin(),z];
+            let pos = n.map(|x| x*radius);
+            let d = pos.iter().zip(center).map(|(x,y)| (x-y).powi(2)).sum::<f64>().sqrt();
+            detectors.push(SurfaceDetector {
+                position: pos.map(Length::from_unit::<Meter>),
+                inward_normal: n.map(|x| -x),
+                area: Area::from_unit::<SquareMeter>(4.0*std::f64::consts::PI*radius*radius/ns as f64),
+            });
+            for t in 0..nt {
+                let ct = c*t as f64/fs;
+                let g = |r: f64| r*(-r*r/(2.0*sigma*sigma)).exp();
+                data[[s,t]] = (g(d-ct)+g(d+ct))/(2.0*d);
+            }
+        }
+        // 512 samples at 40 MHz cover 19.2 mm, beyond all detector arrivals.
+        let out = reconstruct_surface(&grid,data.view(),TraceLayout::SensorTime,&detectors,
+            Acquisition::from_si(c,fs,0.0),MissingArrival::Reject).unwrap();
+        let mut error = 0.0;
+        let mut norm = 0.0;
+        let mut peak = (0,0,f64::NEG_INFINITY);
+        for i in 0..81 {
+            for j in 0..81 {
+                let (x,y,z) = grid.indices_to_coordinates(i,j,0);
+                let d2 = (x-center[0]).powi(2)+(y-center[1]).powi(2)+(z-center[2]).powi(2);
+                let expected = (-d2/(2.0*sigma*sigma)).exp();
+                let actual = out[[i,j,0]];
+                error += (actual-expected).powi(2);
+                norm += expected*expected;
+                if actual > peak.2 { peak = (i,j,actual); }
+            }
+        }
+        assert_eq!((peak.0,peak.1),(53,33));
+        assert!((peak.2-1.0).abs()<0.01, "peak {}",peak.2);
+        assert!((error/norm).sqrt()<0.03, "relative L2 {}",(error/norm).sqrt());
+    }
 }
