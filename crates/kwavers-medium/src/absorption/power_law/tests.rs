@@ -413,7 +413,6 @@ fn benchmark_range_safe_typed_power_law() {
     eprintln!("median ns/eval: legacy={legacy:.3} range_safe={range_safe:.3} ({percent:+.2}%)");
 }
 
-
 #[test]
 fn dispersion_preserves_range_and_exact_tangent_cases() {
     let eval = |a: f64, f: f64, y: f64, speed: f64| {
