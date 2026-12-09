@@ -254,4 +254,6 @@ strip = true  # Strip symbols for smaller Python wheels
 
 # Temporary coordinated qualification override: remove after Eunomia release approval.
 [patch.crates-io]
-eunomia = { git = "https://github.com/ryancinsight/eunomia", rev = "6291011eb22498b4978af2fc4fbde505aef04409" }
+eunomia = { git = "https://github.com/ryancinsight/eunomia", rev = "8666e2d49fe3676f68fe1d696329f863e137c9ea" }
+leto = { git = "https://github.com/ryancinsight/leto", rev = "90151445b5be93f4c721c5f00b204e627f0bc72b" }
+leto-ops = { git = "https://github.com/ryancinsight/leto", rev = "90151445b5be93f4c721c5f00b204e627f0bc72b" }
