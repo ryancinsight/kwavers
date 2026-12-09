@@ -7,6 +7,7 @@ use super::StateDependentConstants;
 use crate::constants::fundamental::ACOUSTIC_ABSORPTION_TISSUE;
 use crate::constants::numerical::MHZ_TO_HZ;
 use crate::constants::thermodynamic::BODY_TEMPERATURE_C;
+use crate::constants::tissue_acoustics::SOFT_TISSUE_ABSORPTION_POWER_Y;
 use crate::constants::water::{if97_liquid_sound_speed, WaterProperties};
 
 impl StateDependentConstants {
@@ -69,11 +70,14 @@ impl StateDependentConstants {
 
     /// Calculate frequency-dependent attenuation coefficient for soft tissue
     ///
-    /// Power law model: α(f) = α₀·f^b
+    /// Power law model: α(f) = α₀·f^y
     ///
-    /// For soft tissue (Duck 1990):
-    /// - α₀ = 0.5 dB/(cm·MHz^b)
-    /// - b = 1.5 (frequency exponent, tissue-specific)
+    /// For generic soft tissue (Duck 1990):
+    /// - α₀ = 0.5 dB/(cm·MHz^y) — the power-law prefactor, numerically the
+    ///   attenuation at 1 MHz; its units carry the exponent, so with
+    ///   y = 1.1 they are dB/(cm·MHz^1.1), not dB/(cm·MHz)
+    /// - y = 1.1 ([`SOFT_TISSUE_ABSORPTION_POWER_Y`], the crate-wide
+    ///   soft-tissue absorption power)
     ///
     /// Temperature dependence (Q10 = 1.3):
     /// α(T) = α(T₀)·Q10^((T - T₀)/10)
@@ -86,13 +90,12 @@ impl StateDependentConstants {
     /// Attenuation coefficient [Np/m]
     #[must_use]
     pub fn attenuation_coefficient_tissue(&self, frequency: f64, temperature: f64) -> f64 {
-        let alpha_0 = ACOUSTIC_ABSORPTION_TISSUE; // dB/(cm·MHz^b)
-        const B: f64 = 1.5; // Frequency exponent
+        let alpha_0 = ACOUSTIC_ABSORPTION_TISSUE; // dB/(cm·MHz^y)
         let t_ref = BODY_TEMPERATURE_C; // Body temperature reference [°C]
         const Q10: f64 = 1.3; // Temperature sensitivity
 
         let f_mhz = frequency / MHZ_TO_HZ;
-        let alpha_db_cm = alpha_0 * f_mhz.powf(B);
+        let alpha_db_cm = alpha_0 * f_mhz.powf(SOFT_TISSUE_ABSORPTION_POWER_Y);
         let temp_factor = Q10.powf((temperature - t_ref) / 10.0);
         let alpha_db_cm_corrected = alpha_db_cm * temp_factor;
 

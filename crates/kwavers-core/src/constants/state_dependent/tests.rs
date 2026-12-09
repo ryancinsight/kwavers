@@ -25,6 +25,45 @@ fn test_sound_speed_water_temperature_dependence() {
 }
 
 #[test]
+fn test_attenuation_coefficient_tissue_uses_soft_tissue_power() {
+    use crate::constants::fundamental::ACOUSTIC_ABSORPTION_TISSUE;
+    use crate::constants::thermodynamic::BODY_TEMPERATURE_C;
+    use crate::constants::tissue_acoustics::SOFT_TISSUE_ABSORPTION_POWER_Y;
+    use crate::constants::DB_TO_NP;
+
+    let constants = StateDependentConstants::default();
+
+    // At the 37 °C reference temperature the Q10 factor is exactly one, so
+    // the returned values are the bare power law α₀·f^y converted to Np/m.
+    let a_1mhz = constants.attenuation_coefficient_tissue(1.0e6, BODY_TEMPERATURE_C);
+    let expected_1mhz = ACOUSTIC_ABSORPTION_TISSUE * DB_TO_NP * 100.0;
+    assert!(
+        (a_1mhz - expected_1mhz).abs() < 1e-9,
+        "α(1 MHz) should be {expected_1mhz} Np/m, got {a_1mhz}"
+    );
+
+    // The frequency ratio pins the exponent: with the crate's soft-tissue
+    // power y = 1.1 the ratio over one octave is 2^1.1 ≈ 2.1435; the
+    // previously hard-coded y = 1.5 gives 2^1.5 ≈ 2.8284 and fails here.
+    let a_2mhz = constants.attenuation_coefficient_tissue(2.0e6, BODY_TEMPERATURE_C);
+    let ratio_2 = a_2mhz / a_1mhz;
+    let expected_ratio_2 = 2.0_f64.powf(SOFT_TISSUE_ABSORPTION_POWER_Y);
+    assert!(
+        (ratio_2 - expected_ratio_2).abs() < 1e-9,
+        "α(2 MHz)/α(1 MHz) should be 2^{SOFT_TISSUE_ABSORPTION_POWER_Y} = {expected_ratio_2}, got {ratio_2}"
+    );
+
+    // A second, wider frequency pair pins the same exponent independently.
+    let a_5mhz = constants.attenuation_coefficient_tissue(5.0e6, BODY_TEMPERATURE_C);
+    let ratio_5 = a_5mhz / a_1mhz;
+    let expected_ratio_5 = 5.0_f64.powf(SOFT_TISSUE_ABSORPTION_POWER_Y);
+    assert!(
+        (ratio_5 - expected_ratio_5).abs() < 1e-9,
+        "α(5 MHz)/α(1 MHz) should be 5^{SOFT_TISSUE_ABSORPTION_POWER_Y} = {expected_ratio_5}, got {ratio_5}"
+    );
+}
+
+#[test]
 fn test_dynamic_viscosity_water() {
     let constants = StateDependentConstants::default();
 
