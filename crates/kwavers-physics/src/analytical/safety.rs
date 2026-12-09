@@ -12,8 +12,8 @@ use asclepius::{
     EquivalentExposure,
 };
 use kwavers_core::constants::medical::{
-    IEC_TIB_POWER_DIVISOR, IEC_TIB_POWER_LENGTH_DIVISOR, IEC_TIC_COEFFICIENT, IEC_TIS_DIVISOR,
-    PowerFrequency, PowerPerLength,
+    PowerFrequency, PowerPerLength, IEC_TIB_POWER_DIVISOR, IEC_TIB_POWER_LENGTH_DIVISOR,
+    IEC_TIC_COEFFICIENT, IEC_TIS_DIVISOR,
 };
 use kwavers_core::constants::numerical::SECONDS_PER_MINUTE;
 use kwavers_core::constants::thermodynamic::KELVIN_OFFSET_C;

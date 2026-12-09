@@ -6,7 +6,7 @@ use aequitas::{
         quantities::Power,
         units::{Hertz, Meter, SquareCentimeter, Watt},
     },
-    unit::{Prefixed, Product, Quotient, UnitDimension, prefixes::Milli},
+    unit::{prefixes::Milli, Prefixed, Product, Quotient, UnitDimension},
 };
 
 /// FDA derating factor for in situ intensity

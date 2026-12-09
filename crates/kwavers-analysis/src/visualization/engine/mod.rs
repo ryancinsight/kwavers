@@ -68,7 +68,10 @@ impl VisualizationEngine<UnconfiguredVisualizationProvider> {
         );
 
         let mut parameters = HashMap::new();
-        parameters.insert("frequency".to_string(), SiFrequency::from_unit::<Megahertz>(1.0).into_base());
+        parameters.insert(
+            "frequency".to_string(),
+            SiFrequency::from_unit::<Megahertz>(1.0).into_base(),
+        );
         parameters.insert("amplitude".to_string(), 1.0);
         parameters.insert("opacity".to_string(), 0.8);
 

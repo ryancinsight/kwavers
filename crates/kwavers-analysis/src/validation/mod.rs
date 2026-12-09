@@ -194,10 +194,20 @@ pub fn validate_all(
     reports.push(validate_cfl_condition(grid, dt, c_max));
 
     // Dispersion validation
-    reports.push(validate_fdtd_dispersion(grid, dt, SiFrequency::from_unit::<Megahertz>(1.0).into_base(), c_max));
+    reports.push(validate_fdtd_dispersion(
+        grid,
+        dt,
+        SiFrequency::from_unit::<Megahertz>(1.0).into_base(),
+        c_max,
+    ));
 
     // Absorption validation
-    reports.push(validate_absorption_model(SiFrequency::from_unit::<Megahertz>(1.0).into_base(), 0.0, medium, grid));
+    reports.push(validate_absorption_model(
+        SiFrequency::from_unit::<Megahertz>(1.0).into_base(),
+        0.0,
+        medium,
+        grid,
+    ));
 
     // Print summary
     info!("=== VALIDATION REPORT ===");

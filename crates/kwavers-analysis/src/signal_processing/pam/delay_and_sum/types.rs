@@ -1,7 +1,7 @@
 use aequitas::systems::si::quantities::{Dimensionless, Frequency, Length, Time, Velocity};
-use aequitas::systems::si::units::{MeterPerSecond};
-use kwavers_core::constants::fundamental::SOUND_SPEED_TISSUE;
 use aequitas::systems::si::units::Megahertz;
+use aequitas::systems::si::units::MeterPerSecond;
+use kwavers_core::constants::fundamental::SOUND_SPEED_TISSUE;
 use serde::{Deserialize, Serialize};
 
 pub use kwavers_math::ApodizationType;
