@@ -428,23 +428,27 @@ fn dispersion_preserves_range_and_exact_tangent_cases() {
     };
     let large = f64::from_bits(2045_u64 << 52);
     let huge = f64::from_bits(2046_u64 << 52);
-    // Exact rational references over the canonical binary64 TWO_PI.
-    let cases: [(f64, f64, f64, f64, f64); 5] = [
+    // Independent high-precision references using mathematical pi.
+    let cases: [(f64, f64, f64, f64, f64); 6] = [
         (large, large, 0.5, 4.0, 2.444_061_881_406_629),
         (large, 1.0, 0.5, huge, 1.398_055_137_516_183_7e-307),
         (1e18, 1.0, 2.0, 1.0, 1.0),
+        (1.0, f64::from_bits(1), f64::from_bits(1), 1.0, 0.8),
         (1e18, 1.0, 9_007_199_254_740_992.0, 1.0, 1.0),
         (
             11.078_217_365_901_455,
             1.573_872_931_380_995_2,
             1.5,
             0.892_646_799_679_043_1,
-            1.926_085_308_266_501_2e16,
+            1.046_149_933_813_481_2e16,
         ),
     ];
     for (a, f, y, speed, expected) in cases {
         let got = eval(a, f, y, speed).expect("finite positive phase velocity");
-        assert_eq!(got.to_bits(), expected.to_bits(), "{a} {f} {y} {speed}");
+        assert!(
+            (got / expected - 1.0).abs() < 2e-14,
+            "{a} {f} {y} {speed}: {got} != {expected}"
+        );
     }
     assert!(eval(1.0, 1.0, 1.0, 1.0).is_err());
     assert!(eval(10.0, 1.0, 1.5, 1.0).is_err());
@@ -452,6 +456,7 @@ fn dispersion_preserves_range_and_exact_tangent_cases() {
 
 #[test]
 fn dispersion_tangent_reduces_periods_and_respects_poles() {
+    use eunomia::scaled_power::tan_pi_half as dispersion_tangent;
     assert_eq!(dispersion_tangent(0.0), Some(0.0));
     assert_eq!(dispersion_tangent(0.5), Some(1.0));
     assert_eq!(dispersion_tangent(1.0), None);
