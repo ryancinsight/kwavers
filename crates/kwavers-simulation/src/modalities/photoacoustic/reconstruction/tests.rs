@@ -148,9 +148,12 @@ fn test_time_reversal_reconstruction_basic() {
 
 #[test]
 fn constant_trace_has_constant_pressure_when_record_covers_grid() {
-    let grid = Grid::new(16,16,8,0.001,0.001,0.001).unwrap();
-    let fields = vec![Array3::<f64>::from_elem([16,16,8],1.0); 3];
+    let grid = Grid::new(16, 16, 8, 0.001, 0.001, 0.001).unwrap();
+    let fields = vec![Array3::<f64>::from_elem([16, 16, 8], 1.0); 3];
     let times = [0.0, 1e-5, 2e-5];
-    let out = time_reversal_reconstruction(&grid,&fields,&times,SOUND_SPEED_WATER_SIM,36).unwrap();
-    for &value in out.iter() { assert!((value-2.0).abs()<1e-12); }
+    let out =
+        time_reversal_reconstruction(&grid, &fields, &times, SOUND_SPEED_WATER_SIM, 36).unwrap();
+    for &value in out.iter() {
+        assert!((value - 2.0).abs() < 1e-12);
+    }
 }

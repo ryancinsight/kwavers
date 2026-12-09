@@ -47,5 +47,7 @@ fn test_single_snapshot_rejected() {
     pressure_fields[0].fill(1.0);
     let time_points = vec![0.0];
 
-    assert!(simulator.time_reversal_reconstruction(&pressure_fields, &time_points).is_err());
+    assert!(simulator
+        .time_reversal_reconstruction(&pressure_fields, &time_points)
+        .is_err());
 }

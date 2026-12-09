@@ -8,8 +8,10 @@ use eunomia::F64;
 use kwavers_core::constants::numerical::TWO_PI;
 use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_grid::Grid;
+use kwavers_solver::reconstruction::ubp::{
+    reconstruct_points, Acquisition, ApproximateWeight, TraceLayout,
+};
 use leto::{Array2, Array3};
-use kwavers_solver::reconstruction::ubp::{reconstruct_points, Acquisition, ApproximateWeight, TraceLayout};
 
 /// Compatibility entry point for the virtual ring back-projector.
 /// Despite its historical name this is approximate UBP, not wave-equation TR.
@@ -23,30 +25,56 @@ pub fn time_reversal_reconstruction(
     speed_of_sound: f64,
     n_detectors: usize,
 ) -> KwaversResult<Array3<f64>> {
-    let (nx,ny,nz) = grid.dimensions();
+    let (nx, ny, nz) = grid.dimensions();
     let n_time = time_points.len();
-    if n_time < 3 || pressure_fields.len() != n_time || n_detectors == 0 ||
-        nx == 0 || ny == 0 || nz == 0 ||
-        pressure_fields.iter().any(|f| f.shape() != [nx,ny,nz]) {
-        return Err(KwaversError::InvalidInput("invalid UBP snapshots or detector count".to_owned()));
+    if n_time < 3
+        || pressure_fields.len() != n_time
+        || n_detectors == 0
+        || nx == 0
+        || ny == 0
+        || nz == 0
+        || pressure_fields.iter().any(|f| f.shape() != [nx, ny, nz])
+    {
+        return Err(KwaversError::InvalidInput(
+            "invalid UBP snapshots or detector count".to_owned(),
+        ));
     }
-    let dt = time_points[1]-time_points[0];
-    if !dt.is_finite() || dt <= 0.0 ||
-        time_points.windows(2).any(|t| !t[1].is_finite() || ((t[1]-t[0])-dt).abs() > 1e-8*dt) {
-        return Err(KwaversError::InvalidInput("UBP requires uniformly increasing times".to_owned()));
+    let dt = time_points[1] - time_points[0];
+    if !dt.is_finite()
+        || dt <= 0.0
+        || time_points
+            .windows(2)
+            .any(|t| !t[1].is_finite() || ((t[1] - t[0]) - dt).abs() > 1e-8 * dt)
+    {
+        return Err(KwaversError::InvalidInput(
+            "UBP requires uniformly increasing times".to_owned(),
+        ));
     }
-    let detectors = compute_detector_positions(grid,n_detectors);
-    let positions = detectors.iter().map(|&(x,y,z)| [
-        grid.origin[0]+x*grid.dx, grid.origin[1]+y*grid.dy, grid.origin[2]+z*grid.dz
-    ]).collect::<Vec<_>>();
-    let mut signals = Array2::zeros([n_detectors,n_time]);
-    for (d,&(x,y,z)) in detectors.iter().enumerate() {
-        for (t,field) in pressure_fields.iter().enumerate() {
-            signals[[d,t]] = interpolate_detector_signal(grid,field,x,y,z);
+    let detectors = compute_detector_positions(grid, n_detectors);
+    let positions = detectors
+        .iter()
+        .map(|&(x, y, z)| {
+            [
+                grid.origin[0] + x * grid.dx,
+                grid.origin[1] + y * grid.dy,
+                grid.origin[2] + z * grid.dz,
+            ]
+        })
+        .collect::<Vec<_>>();
+    let mut signals = Array2::zeros([n_detectors, n_time]);
+    for (d, &(x, y, z)) in detectors.iter().enumerate() {
+        for (t, field) in pressure_fields.iter().enumerate() {
+            signals[[d, t]] = interpolate_detector_signal(grid, field, x, y, z);
         }
     }
-    reconstruct_points(grid, signals.view(), TraceLayout::SensorTime, &positions,
-        Acquisition::from_si(speed_of_sound,1.0/dt,time_points[0]), ApproximateWeight::Uniform)
+    reconstruct_points(
+        grid,
+        signals.view(),
+        TraceLayout::SensorTime,
+        &positions,
+        Acquisition::from_si(speed_of_sound, 1.0 / dt, time_points[0]),
+        ApproximateWeight::Uniform,
+    )
 }
 
 #[must_use]
