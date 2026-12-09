@@ -5,7 +5,8 @@ use eunomia::Complex64;
 use kwavers_core::constants::fundamental::{
     DENSITY_WATER_NOMINAL, SOUND_SPEED_AIR, SOUND_SPEED_TISSUE, SOUND_SPEED_WATER_SIM,
 };
-use kwavers_core::constants::numerical::MHZ_TO_HZ;
+use aequitas::systems::si::quantities::Frequency as SiFrequency;
+use aequitas::systems::si::units::Megahertz;
 use kwavers_core::constants::numerical::TWO_PI;
 use kwavers_core::constants::thermodynamic::{HEAT_CAPACITY_RATIO_DIATOMIC, ROOM_TEMPERATURE_K};
 use leto::Array1;
@@ -73,10 +74,10 @@ impl TheoremValidator {
 
         // Kramers-Kronig with power-law absorption
         let freqs = vec![
-            MHZ_TO_HZ,
-            2.0 * MHZ_TO_HZ,
-            5.0 * MHZ_TO_HZ,
-            10.0 * MHZ_TO_HZ,
+            SiFrequency::from_unit::<Megahertz>(1.0).into_base(),
+            SiFrequency::from_unit::<Megahertz>(2.0).into_base(),
+            SiFrequency::from_unit::<Megahertz>(5.0).into_base(),
+            SiFrequency::from_unit::<Megahertz>(10.0).into_base(),
         ];
         let alpha_0 = 0.1;
         let alpha_power = 1.5;
@@ -102,7 +103,7 @@ impl TheoremValidator {
         ));
 
         results.push(Self::validate_sa_resolution(
-            5.0 * MHZ_TO_HZ,
+            SiFrequency::from_unit::<Megahertz>(5.0).into_base(),
             SOUND_SPEED_TISSUE,
             30.0,
             0.0003,

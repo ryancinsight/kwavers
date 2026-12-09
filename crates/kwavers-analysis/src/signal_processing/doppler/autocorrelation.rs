@@ -21,7 +21,8 @@
 use eunomia::Complex64;
 use kwavers_core::constants::fundamental::SOUND_SPEED_TISSUE;
 use kwavers_core::constants::numerical::FOUR_PI;
-use kwavers_core::constants::numerical::MHZ_TO_HZ;
+use aequitas::systems::si::quantities::Frequency as SiFrequency;
+use aequitas::systems::si::units::Megahertz;
 use kwavers_core::error::{KwaversError, KwaversResult};
 use leto::{Array2, ArrayView3};
 
@@ -52,7 +53,7 @@ pub struct AutocorrelationConfig {
 impl Default for AutocorrelationConfig {
     fn default() -> Self {
         Self {
-            center_frequency: 5.0 * MHZ_TO_HZ,  // 5 MHz
+            center_frequency: SiFrequency::from_unit::<Megahertz>(5.0).into_base(),  // 5 MHz
             prf: 4e3,                           // 4 kHz
             speed_of_sound: SOUND_SPEED_TISSUE, // m/s
             beam_angle: 0.0,                    // Parallel to beam
@@ -67,7 +68,7 @@ impl AutocorrelationConfig {
     #[must_use]
     pub fn cardiac() -> Self {
         Self {
-            center_frequency: 2.5 * MHZ_TO_HZ,
+            center_frequency: SiFrequency::from_unit::<Megahertz>(2.5).into_base(),
             prf: 3e3,
             ensemble_size: 12,
             ..Default::default()
@@ -78,7 +79,7 @@ impl AutocorrelationConfig {
     #[must_use]
     pub fn vascular() -> Self {
         Self {
-            center_frequency: 7.5 * MHZ_TO_HZ,
+            center_frequency: SiFrequency::from_unit::<Megahertz>(7.5).into_base(),
             prf: 5e3,
             ensemble_size: 8,
             ..Default::default()
@@ -355,7 +356,7 @@ mod tests {
     #[test]
     fn test_phase_to_velocity_conversion() {
         let config = AutocorrelationConfig {
-            center_frequency: 5.0 * MHZ_TO_HZ,
+            center_frequency: SiFrequency::from_unit::<Megahertz>(5.0).into_base(),
             prf: 4e3,
             speed_of_sound: SOUND_SPEED_TISSUE,
             beam_angle: 0.0, // cos(0) = 1
@@ -412,7 +413,7 @@ mod tests {
         const ENSEMBLE_SIZE: usize = 8;
         let phase_step = PI / 3.0;
         let config = AutocorrelationConfig {
-            center_frequency: 5.0 * MHZ_TO_HZ,
+            center_frequency: SiFrequency::from_unit::<Megahertz>(5.0).into_base(),
             prf: 4e3,
             speed_of_sound: SOUND_SPEED_TISSUE,
             beam_angle: 0.0,

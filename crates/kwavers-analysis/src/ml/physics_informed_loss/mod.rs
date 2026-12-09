@@ -16,7 +16,8 @@
 //! - Jin et al. (2021): "NSFNet"
 
 use kwavers_core::constants::fundamental::SOUND_SPEED_AIR;
-use kwavers_core::constants::numerical::MHZ_TO_HZ;
+use aequitas::systems::si::quantities::Frequency as SiFrequency;
+use aequitas::systems::si::units::Megahertz;
 use kwavers_core::error::{KwaversError, KwaversResult};
 use std::collections::VecDeque;
 
@@ -81,7 +82,7 @@ impl Default for PhysicsLossConfig {
             lambda_data_init: 0.8,
             lambda_physics_init: 0.2,
             sound_speed: SOUND_SPEED_AIR,
-            frequency: MHZ_TO_HZ,
+            frequency: SiFrequency::from_unit::<Megahertz>(1.0).into_base(),
             grid_spacing: 1e-4, // 0.1 mm default
             gradient_method: GradientMethod::FiniteDifference { delta: 0.001 },
             weight_schedule: WeightSchedule::Exponential { decay_rate: 0.01 },

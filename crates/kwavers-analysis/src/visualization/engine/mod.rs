@@ -2,7 +2,8 @@
 //!
 //! Core engine for managing visualization pipeline.
 
-use kwavers_core::constants::numerical::MHZ_TO_HZ;
+use aequitas::systems::si::quantities::Frequency as SiFrequency;
+use aequitas::systems::si::units::Megahertz;
 use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_field::UnifiedFieldType;
 use kwavers_grid::Grid;
@@ -67,7 +68,7 @@ impl VisualizationEngine<UnconfiguredVisualizationProvider> {
         );
 
         let mut parameters = HashMap::new();
-        parameters.insert("frequency".to_string(), MHZ_TO_HZ);
+        parameters.insert("frequency".to_string(), SiFrequency::from_unit::<Megahertz>(1.0).into_base());
         parameters.insert("amplitude".to_string(), 1.0);
         parameters.insert("opacity".to_string(), 0.8);
 

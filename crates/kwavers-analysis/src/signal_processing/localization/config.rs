@@ -149,7 +149,8 @@ impl Default for AcousticLocalizationConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kwavers_core::constants::numerical::MHZ_TO_HZ;
+    use aequitas::systems::si::quantities::Frequency as SiFrequency;
+    use aequitas::systems::si::units::Megahertz;
 
     #[test]
     fn test_config_creation() {
@@ -180,7 +181,7 @@ mod tests {
     #[test]
     fn test_wavelength_calculation() {
         let config = AcousticLocalizationConfig::default();
-        let wavelength = config.wavelength(MHZ_TO_HZ);
+        let wavelength = config.wavelength(SiFrequency::from_unit::<Megahertz>(1.0).into_base());
         assert!((wavelength - 1.54e-3).abs() < 1e-6);
     }
 }
