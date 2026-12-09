@@ -51,7 +51,15 @@ fn drp_construction_guards() {
     };
     // The valid combination constructs and installs the operator.
     let solver = FdtdSolver::new(base.clone(), &grid, &medium, GridSource::new_empty()).unwrap();
-    assert!(solver.drp_operator.is_some());
+    let set = solver
+        .drp_operator
+        .as_ref()
+        .expect("valid DRP configuration installs the DRP operator")
+        .coefficients();
+    assert_eq!(set.dimension(), 3);
+    assert!(set.cfl_limit() > 0.0);
+    assert!(set.design_ppw().is_finite() && set.design_ppw() > 0.0);
+    assert!(set.sbar_max().is_finite() && set.sbar_max() > 0.0);
 
     // Collocated grid.
     let mut cfg = base.clone();
@@ -96,7 +104,17 @@ fn drp_lossless_leapfrog_conserves_energy() {
         ..Default::default()
     };
     let mut solver = FdtdSolver::new(config, &grid, &medium, GridSource::new_empty()).unwrap();
-    assert!(solver.drp_operator.is_some());
+    {
+        let set = solver
+            .drp_operator
+            .as_ref()
+            .expect("valid DRP configuration installs the DRP operator")
+            .coefficients();
+        assert_eq!(set.dimension(), 3);
+        assert!(set.cfl_limit() > 0.0);
+        assert!(set.design_ppw().is_finite() && set.design_ppw() > 0.0);
+        assert!(set.sbar_max().is_finite() && set.sbar_max() > 0.0);
+    }
 
     let k0 = TAU * 8.0 / (N as f64 * DX);
     for i in 0..N {

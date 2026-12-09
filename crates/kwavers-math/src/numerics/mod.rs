@@ -51,7 +51,7 @@
 //!   Springer.
 
 pub mod convolution;
-mod dense_solve;
+pub mod dense_solve;
 pub mod operators;
 pub mod symplectic;
 
