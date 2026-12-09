@@ -278,11 +278,11 @@ pub const PETROV_2026_MAX_FREQUENCY_HZ: f64 = 1.0e6;
 /// are inputs here — they are not refitted.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct IncubationTimeParams {
-    /// Lower end of the identified incubation-time interval τ [s].
+    /// Lower end of the identified incubation-time interval τ [\s].
     pub tau_min: f64,
-    /// Upper end of the identified incubation-time interval τ [s].
+    /// Upper end of the identified incubation-time interval τ [\s].
     pub tau_max: f64,
-    /// Static cavitation threshold $P_s$ [Pa] (amplitude convention).
+    /// Static cavitation threshold $P_s$ [\Pa] (amplitude convention).
     pub static_threshold: f64,
     /// Dimensionless criterion exponent α.
     pub alpha: f64,
@@ -330,7 +330,7 @@ impl IncubationTimeParams {
 }
 
 /// Incubation-time threshold for a triangular pulse of duration
-/// `duration_s` [s] at a single incubation time `tau_s` [s]:
+/// `duration_s` [\s] at a single incubation time `tau_s` [\s]:
 /// Petrov et al. (2026), Eqs. (5)–(6).
 ///
 /// The pulse $P(t) = A(1 - t/T)$ acts at a free surface; the threshold
@@ -346,7 +346,7 @@ impl IncubationTimeParams {
 /// φ is continuous at ξ = 1 (both branches give α+1) and φ → 1 as ξ → 0:
 /// the criterion returns its static threshold $P_s$ for quasi-static pulses.
 ///
-/// Returns the threshold **amplitude** [Pa]. Returns `f64::INFINITY` for
+/// Returns the threshold **amplitude** [\Pa]. Returns `f64::INFINITY` for
 /// non-positive duration or τ, or invalid parameters, following this module's
 /// guard convention (no finite threshold).
 #[must_use]
@@ -474,7 +474,7 @@ fn incubation_window_integral_segment(a: f64, b: f64, alpha: f64) -> f64 {
 /// $\omega\tau \to 0$ the threshold tends to $P_s$.
 ///
 /// The minimum is located by a uniform scan over the τ interval followed by
-/// golden-section refinement. Returns the threshold **amplitude** [Pa];
+/// golden-section refinement. Returns the threshold **amplitude** [\Pa];
 /// `f64::INFINITY` for non-positive frequency or invalid parameters,
 /// following this module's guard convention.
 #[must_use]
@@ -538,7 +538,7 @@ pub fn incubation_time_ultrasonic_threshold(
     best.min(fc).min(fd)
 }
 
-/// Resonant nucleus radius $R_r$ for frequency `frequency_hz` [Hz], from the
+/// Resonant nucleus radius $R_r$ for frequency `frequency_hz` [\Hz], from the
 /// article's resonance relation (Petrov et al. 2026, Eq. (2)):
 ///
 /// ```text
@@ -618,16 +618,16 @@ pub fn resonant_radius_for_frequency(
 pub struct BlakeParams {
     /// Surface tension σ [N/m].
     pub surface_tension: f64,
-    /// Nucleus (undeformed) radius $R_0$ [m].
+    /// Nucleus (undeformed) radius $R_0$ [\m].
     pub initial_radius: f64,
-    /// Ambient pressure $P_0$ [Pa].
+    /// Ambient pressure $P_0$ [\Pa].
     pub ambient_pressure: f64,
-    /// Vapour pressure $P_v$ [Pa].
+    /// Vapour pressure $P_v$ [\Pa].
     pub vapor_pressure: f64,
 }
 
 impl BlakeParams {
-    /// Blake threshold amplitude [Pa] via [`blake_threshold`].
+    /// Blake threshold amplitude [\Pa] via [`blake_threshold`].
     #[must_use]
     pub fn threshold_amplitude(&self) -> f64 {
         blake_threshold(
@@ -645,16 +645,16 @@ pub enum Excitation {
     /// Static or quasi-static loading: no finite tension-phase timescale.
     /// The static (Blake) criterion governs.
     QuasiStatic,
-    /// A single triangular pulse of the given duration [s] (the article's
+    /// A single triangular pulse of the given duration [\s] (the article's
     /// pulse loading, Eqs. (4)–(6)).
     Pulse {
-        /// Pulse duration $T$ [s].
+        /// Pulse duration $T$ [\s].
         duration_s: f64,
     },
-    /// Continuous harmonic loading at the given frequency [Hz] (the
+    /// Continuous harmonic loading at the given frequency [\Hz] (the
     /// article's ultrasonic loading, Eq. (7)).
     Harmonic {
-        /// Frequency $f$ [Hz].
+        /// Frequency $f$ [\Hz].
         frequency_hz: f64,
     },
 }
@@ -672,7 +672,7 @@ pub enum SelectedThreshold {
     /// conservative bound); [`incubation_time_pulse_threshold_band`] exposes
     /// the full interval band.
     IncubationTimePulse {
-        /// Pulse duration $T$ [s].
+        /// Pulse duration $T$ [\s].
         duration_s: f64,
         /// Criterion parameters.
         params: IncubationTimeParams,
@@ -680,7 +680,7 @@ pub enum SelectedThreshold {
     /// Dynamic criterion under harmonic loading (Eq. (7), minimum over the
     /// τ interval as the formula prescribes).
     IncubationTimeUltrasonic {
-        /// Frequency $f$ [Hz].
+        /// Frequency $f$ [\Hz].
         frequency_hz: f64,
         /// Criterion parameters.
         params: IncubationTimeParams,
@@ -688,7 +688,7 @@ pub enum SelectedThreshold {
 }
 
 impl SelectedThreshold {
-    /// Threshold amplitude [Pa] of the selected criterion (statically
+    /// Threshold amplitude [\Pa] of the selected criterion (statically
     /// dispatched `match`; each arm calls its concrete criterion function).
     #[must_use]
     pub fn threshold_amplitude(&self) -> f64 {
