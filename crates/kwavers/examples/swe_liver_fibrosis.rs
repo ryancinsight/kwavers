@@ -167,9 +167,10 @@ fn main() -> KwaversResult<()> {
     let inversion = ShearWaveInversion::new(config);
     // The time-of-flight inversion consumes a single snapshot: use the final
     // tracked frame, when the shear wave has traversed the region of interest.
-    let final_frame = tracked_displacement.frames.last().ok_or_else(|| {
-        KwaversError::InvalidInput("tracked history holds no frames".to_string())
-    })?;
+    let final_frame = tracked_displacement
+        .frames
+        .last()
+        .ok_or_else(|| KwaversError::InvalidInput("tracked history holds no frames".to_string()))?;
     let elasticity_map = inversion.reconstruct(final_frame, &grid)?;
 
     // Analyze results
