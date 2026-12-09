@@ -296,7 +296,12 @@ mod tests {
     /// **Test: PSD integral approximates signal power (Parseval's theorem)**
     ///
     /// For a single full segment (N = fft_size) with no overlap:
-    /// `∫ PSD df ≈ mean(x²)` within 20% (Hann window reduces power by 3/8).
+    /// `∫ PSD df ≈ mean(x²)`. The equality holds because `compute_psd`
+    /// normalises each periodogram by the window power `U = (1/M) Σ w²`
+    /// (3/8 for Hann), so the window's power loss is divided back out
+    /// rather than appearing in the integral; the residual discrepancy
+    /// is spectral leakage of the finite segment, which the wide
+    /// acceptance band below covers.
     /// # Panics
     /// - Panics if an internal invariant assumed to hold at this call site is violated.
     ///
@@ -323,8 +328,10 @@ mod tests {
         let df = fs / f64::from_count(m);
         let integrated_power: f64 = psd.iter().sum::<f64>() * df;
 
-        // The integrated power should be within a factor of 2 of the signal power
-        // (Hann window reduces power; exact factor depends on spectral leakage)
+        // The integrated power should be within a factor of 2 of the signal power.
+        // The Hann window's 3/8 power factor is already divided out by the
+        // `U` normalisation in `compute_psd`, so the band only has to cover
+        // spectral leakage of the finite segment.
         assert!(
             integrated_power > signal_power * 0.3 && integrated_power < signal_power * 2.0,
             "Integrated PSD power {integrated_power:.4} vs signal power {signal_power:.4} — should be comparable"
