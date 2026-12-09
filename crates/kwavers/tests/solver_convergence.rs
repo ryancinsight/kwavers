@@ -1,252 +1,292 @@
-//! Convergence tests for FDTD and PSTD solvers
+//! Convergence tests for the production FDTD and PSTD solvers (#1361).
 //!
-//! These tests verify that numerical solutions converge to analytical
-//! solutions at the expected rates as grid resolution increases.
+//! Both tests drive the **production** solvers (`FdtdSolver`,
+//! `PSTDSolver`) on a thin 3D slab whose field varies only along x, so the
+//! 1D d'Alembert solution of the wave equation is the exact reference:
 //!
-//! # Theory
-//!
-//! ## FDTD Convergence
-//!
-//! For a 4th-order spatial scheme, the error should scale as:
 //! ```text
-//! ||e||_∞ = O(Δx⁴) + O(Δt²)
+//! p(x, 0) = G(x),   ∂p/∂t(x, 0) = 0
+//! p(x, t) = ½ · [ G(x − ct) + G(x + ct) ]
+//! u(x, t) = [ G(x − ct) − G(x + ct) ] / (2ρc)
 //! ```
-//! With CFL-scaled time stepping (Δt ∝ Δx), the overall rate is O(Δx²).
 //!
-//! ## PSTD Convergence
+//! where `G(x) = p0 · exp(−(x − xc)² / (2σ²))` is the Gaussian profile.
 //!
-//! For smooth solutions, PSTD exhibits spectral (exponential) convergence:
-//! ```text
-//! ||e||_∞ = O(e^{-α·N})    for analytic functions
-//! ||e||_∞ = O(N^{-m})      for C^m functions
-//! ```
-//! where N is the number of grid points per wavelength.
+//! The final time is short enough that neither pulse reaches a boundary
+//! (FDTD) or wraps around the periodic domain (PSTD), so the whole-line
+//! d'Alembert solution is the continuum limit of the discrete problem on
+//! both solvers.
 //!
-//! # Test Methodology
+//! # Seeding is load-bearing (the KW-SOL-092 trap)
 //!
-//! 1. Initialize a Gaussian pulse in a homogeneous medium
-//! 2. Propagate for a fixed physical time
-//! 3. Compare against analytical solution
-//! 4. Compute convergence rate from successive refinements
+//! Both solvers carry velocity staggered in time (at `t = −Δt/2` relative
+//! to pressure) and in space (on faces). Seeding `u = 0` — the naive
+//! "pulse at rest" — is an O(Δt) inconsistency in the initial state that
+//! masquerades as a property of the scheme: it drops the FDTD run to
+//! observed order ≈ 0.8 and leaves the PSTD run with an error ∝ Δt·Δx
+//! (measured: 1.4e-2 at nx=128 where the consistent seed gives 4.3e-12).
+//! Both runs therefore seed the *exact* d'Alembert velocity at the
+//! solver's own staggered positions:
 //!
-//! # Analytical Solution
+//! * FDTD: pressure at cell centres `(i + ½)·Δx`; `ux` at faces
+//!   `(i + 1)·Δx`, `t = −Δt/2` — the convention the solver's own temporal
+//!   benchmarks pin (`solver/tests/time_integration.rs`).
+//! * PSTD: pressure/density at nodes `i·Δx`; `ux` at faces
+//!   `(i + ½)·Δx`, `t = −Δt/2`. PSTD pressure is seeded through the split
+//!   density perturbations (the solver's dynamic state; `update_pressure`
+//!   recomputes `p = c²·Σρ` every step), split equally per the EOS — the
+//!   seeding pattern of `energy_conservation_test.rs`.
 //!
-//! The 1D acoustic wave equation with Gaussian initial condition:
-//! ```text
-//! p(x,t) = p₀ · exp(-(x - ct)²/(2σ²)) + exp(-(x + ct)²/(2σ²))
-//! ```
-//! represents two counter-propagating pulses.
+//! # Assertions, and why they differ per solver
+//!
+//! * **FDTD** is a finite-order scheme: with Δt ∝ Δx at fixed CFL number,
+//!   the relative L2 error must fall with an observed order ≈ 2 (2nd-order
+//!   staggered leapfrog). Asserted as a **convergence slope**.
+//! * **PSTD** differentiates spectrally and its κ-corrected leapfrog is
+//!   dispersion-exact in a homogeneous medium, so once the seed is
+//!   consistent the spatial error **collapses** — faster than any
+//!   algebraic order — until it reaches a round-off **floor**. A log-log
+//!   slope is therefore the wrong statistic (it would report whatever
+//!   algebraic tail happens to dominate, not spectral convergence).
+//!   Asserted as collapse between the first two resolutions plus a
+//!   pinned floor at the finest.
+//!
+//! This file previously implemented a private 1D finite-difference scheme
+//! (and a second copy of it labelled "PSTD") and measured that instead of
+//! the production solvers; see #1361.
 
-/// Speed of sound in water (m/s)
-const SOUND_SPEED_WATER: f64 = 1480.0;
+use kwavers_core::error::KwaversResult;
+use kwavers_grid::Grid;
+use kwavers_medium::HomogeneousMedium;
+use kwavers_solver::fdtd::{FdtdConfig, FdtdSolver};
+use kwavers_solver::forward::pstd::config::{BoundaryConfig, KSpaceMethod, PSTDConfig};
+use kwavers_solver::forward::pstd::implementation::core::orchestrator::PSTDSolver;
+use kwavers_source::GridSource;
 
-/// Compute L2 norm of error between numerical and analytical solution
-fn l2_error(numerical: &[f64], analytical: &[f64]) -> f64 {
-    let n = numerical.len().min(analytical.len());
-    let sum_sq: f64 = (0..n).map(|i| (numerical[i] - analytical[i]).powi(2)).sum();
-    (sum_sq / n as f64).sqrt()
+/// Sound speed of the homogeneous fixture medium [m/s].
+const C0: f64 = 1480.0;
+/// Density of the fixture medium [kg/m³].
+const RHO0: f64 = 1000.0;
+/// Domain length along x [m].
+const LENGTH: f64 = 10.0e-3;
+/// Gaussian width σ [m].
+const SIGMA: f64 = 0.5e-3;
+/// Initial pulse amplitude [Pa].
+const P0: f64 = 1.0e5;
+/// Nominal final time [s]; each run adjusts to a whole number of steps and
+/// evaluates the reference at the *actual* final time.
+const T_FINAL: f64 = 1.0e-6;
+/// Slab thickness in y and z [cells]. The field is uniform in y/z, so the
+/// slab isolates the 1D x-mode exactly as in `fdtd_convergence_order.rs`.
+const SLAB: usize = 4;
+/// CFL number for both solvers: Δt = CFL · Δx / c.
+const CFL: f64 = 0.25;
+
+/// Gaussian profile `G(x) = p0 · exp(−(x − xc)² / (2σ²))`.
+fn gaussian(x: f64, center: f64) -> f64 {
+    P0 * (-0.5 * ((x - center) / SIGMA).powi(2)).exp()
 }
 
-/// Analytical solution for 1D wave equation with Gaussian initial pressure centered at `center`.
-///
-/// d'Alembert solution for initial condition p(x,0) = p0 * exp(-0.5*((x-center)/sigma)²):
-///   p(x,t) = 0.5*p0 * [exp(-0.5*((x-center-ct)/sigma)²) + exp(-0.5*((x-center+ct)/sigma)²)]
-fn analytical_1d_gaussian(x: f64, t: f64, c: f64, sigma: f64, p0: f64, center: f64) -> f64 {
-    let right = (-0.5 * ((x - center - c * t) / sigma).powi(2)).exp();
-    let left = (-0.5 * ((x - center + c * t) / sigma).powi(2)).exp();
-    0.5 * p0 * (right + left)
+/// Exact d'Alembert pressure at position `x`, time `t`.
+fn analytical_pressure(x: f64, t: f64, center: f64) -> f64 {
+    0.5 * gaussian(x - C0 * t, center) + 0.5 * gaussian(x + C0 * t, center)
 }
 
-/// Convergence rate from successive refinements
-/// Returns the observed order of convergence
-fn convergence_rate(errors: &[f64]) -> f64 {
-    if errors.len() < 2 {
-        return 0.0;
+/// Exact d'Alembert velocity at position `x`, time `t`:
+/// `u = [G(x − ct) − G(x + ct)] / (2ρc)`.
+fn analytical_velocity(x: f64, t: f64, center: f64) -> f64 {
+    (gaussian(x - C0 * t, center) - gaussian(x + C0 * t, center)) / (2.0 * RHO0 * C0)
+}
+
+/// Relative L2 error of `numerical` against the d'Alembert reference,
+/// evaluated at the per-solver node positions `xs` (the field is uniform
+/// in y/z, so every (j, k) slice carries the same profile).
+fn relative_l2_error(numerical: &leto::Array3<f64>, xs: &[f64], t: f64, center: f64) -> f64 {
+    let mut err_sq = 0.0_f64;
+    let mut ref_sq = 0.0_f64;
+    for i in 0..xs.len() {
+        let exact = analytical_pressure(xs[i], t, center);
+        for j in 0..SLAB {
+            for k in 0..SLAB {
+                let diff = numerical[[i, j, k]] - exact;
+                err_sq += diff * diff;
+                ref_sq += exact * exact;
+            }
+        }
     }
-    let rates: Vec<f64> = errors
-        .windows(2)
-        .map(|w| (w[0] / w[1]).log10() / 2.0f64.log10())
-        .collect();
-    rates.iter().sum::<f64>() / rates.len() as f64
+    (err_sq / ref_sq.max(1e-30)).sqrt()
 }
 
-/// Simple 1D FDTD solver for convergence testing
-struct Fdtd1D {
-    pressure: Vec<f64>,
-    velocity: Vec<f64>,
-    dx: f64,
-    dt: f64,
-    c: f64,
-    rho: f64,
-}
+/// Run the production FDTD solver on the fixture at `nx` cells along x
+/// and return the relative L2 error at the final time.
+fn fdtd_error(nx: usize) -> KwaversResult<f64> {
+    let dx = LENGTH / nx as f64;
+    let dt = CFL * dx / C0;
+    let n_steps = (T_FINAL / dt).round() as usize;
+    let t_final = n_steps as f64 * dt;
+    let center = LENGTH / 2.0;
 
-impl Fdtd1D {
-    fn new(nx: usize, dx: f64, c: f64, rho: f64) -> Self {
-        let dt = dx / (c * 2.0f64.sqrt()) * 0.95; // CFL condition
-        Self {
-            pressure: vec![0.0; nx],
-            velocity: vec![0.0; nx],
-            dx,
-            dt,
-            c,
-            rho,
+    let grid = Grid::new(nx, SLAB, SLAB, dx, dx, dx)?;
+    let medium = HomogeneousMedium::new(RHO0, C0, 0.0, 0.0, &grid);
+    let config = FdtdConfig {
+        spatial_order: 2,
+        staggered_grid: true,
+        cfl_factor: CFL,
+        dt,
+        nt: n_steps,
+        ..Default::default()
+    };
+    let mut solver = FdtdSolver::new(config, &grid, &medium, GridSource::new_empty())?;
+
+    // Pressure at cell centres; ux at faces (i + 1)·Δx, t = −Δt/2.
+    let xs: Vec<f64> = (0..nx).map(|i| (i as f64 + 0.5) * dx).collect();
+    for i in 0..nx {
+        let p_init = gaussian(xs[i], center);
+        let u_init = analytical_velocity((i as f64 + 1.0) * dx, -dt / 2.0, center);
+        for j in 0..SLAB {
+            for k in 0..SLAB {
+                solver.fields.p[[i, j, k]] = p_init;
+                solver.fields.ux[[i, j, k]] = u_init;
+            }
         }
     }
 
-    fn initialize_gaussian(&mut self, p0: f64, sigma: f64, center: f64) {
-        for i in 0..self.pressure.len() {
-            let x = i as f64 * self.dx;
-            self.pressure[i] = p0 * (-0.5 * ((x - center) / sigma).powi(2)).exp();
-        }
+    for _ in 0..n_steps {
+        solver.step_forward()?;
     }
 
-    fn step(&mut self) {
-        let nx = self.pressure.len();
-        // Update velocity from pressure gradient
-        for i in 1..(nx - 1) {
-            let dpdx = (self.pressure[i + 1] - self.pressure[i - 1]) / (2.0 * self.dx);
-            self.velocity[i] -= self.dt / self.rho * dpdx;
-        }
-        // Update pressure from velocity divergence
-        for i in 1..(nx - 1) {
-            let dvdx = (self.velocity[i + 1] - self.velocity[i - 1]) / (2.0 * self.dx);
-            self.pressure[i] -= self.dt * self.rho * self.c.powi(2) * dvdx;
-        }
-    }
-
-    fn run(&mut self, n_steps: usize) {
-        for _ in 0..n_steps {
-            self.step();
-        }
-    }
+    Ok(relative_l2_error(&solver.fields.p, &xs, t_final, center))
 }
 
+/// Run the production PSTD solver on the fixture at `nx` cells along x
+/// and return the relative L2 error at the final time.
+fn pstd_error(nx: usize) -> KwaversResult<f64> {
+    let dx = LENGTH / nx as f64;
+    let dt = CFL * dx / C0;
+    let n_steps = (T_FINAL / dt).round() as usize;
+    let t_final = n_steps as f64 * dt;
+    let center = LENGTH / 2.0;
+
+    let grid = Grid::new(nx, SLAB, SLAB, dx, dx, dx)?;
+    let medium = HomogeneousMedium::new(RHO0, C0, 0.0, 0.0, &grid);
+    let config = PSTDConfig {
+        dt,
+        nt: n_steps,
+        kspace_method: KSpaceMethod::StandardPSTD,
+        boundary: BoundaryConfig::None,
+        ..Default::default()
+    };
+    let mut solver = PSTDSolver::new(config, grid.clone(), &medium, GridSource::default())?;
+
+    // Density/pressure at nodes i·Δx; ux at faces (i + ½)·Δx, t = −Δt/2.
+    let xs: Vec<f64> = (0..nx).map(|i| i as f64 * dx).collect();
+    for i in 0..nx {
+        let p_init = gaussian(xs[i], center);
+        let rho_split = p_init / (3.0 * C0 * C0);
+        let u_init = analytical_velocity((i as f64 + 0.5) * dx, -dt / 2.0, center);
+        for j in 0..SLAB {
+            for k in 0..SLAB {
+                solver.rhox[[i, j, k]] = rho_split;
+                solver.rhoy[[i, j, k]] = rho_split;
+                solver.rhoz[[i, j, k]] = rho_split;
+                solver.fields.p[[i, j, k]] = p_init;
+                solver.fields.ux[[i, j, k]] = u_init;
+            }
+        }
+    }
+
+    for _ in 0..n_steps {
+        solver.step_forward()?;
+    }
+
+    Ok(relative_l2_error(&solver.fields.p, &xs, t_final, center))
+}
+
+/// FDTD convergence on the d'Alembert Gaussian: the observed order
+/// between successive refinements must be ≈ 2 (2nd-order staggered
+/// leapfrog with Δt ∝ Δx). Measured when this test was written:
+/// errors 1.58e-2 → 3.93e-3 → 9.80e-4, observed orders 2.01 and 2.00.
 #[test]
-fn test_fdtd_convergence_1d() {
-    let c = SOUND_SPEED_WATER;
-    let rho = 1000.0; // kg/m³
-    let sigma = 0.5e-3; // 0.5 mm Gaussian width
-    let p0 = 1.0e6; // 1 MPa
-                    // Use t_final = 0.5 µs so pulses travel 0.74 mm from center of 5 mm domain,
-                    // keeping at least 1.76 mm (>3.5σ) from either boundary — boundary amplitude < 0.2%.
-    let t_final = 0.5e-6; // 0.5 microseconds
-
-    let resolutions = [32, 64, 128, 256];
+fn test_fdtd_convergence_1d() -> KwaversResult<()> {
+    let resolutions = [64usize, 128, 256];
     let mut errors = Vec::new();
-
-    for nx in &resolutions {
-        // 5 mm domain gives 2.5 mm from center to boundary (5σ) — negligible boundary effects.
-        let length = 5.0e-3;
-        let dx = length / *nx as f64;
-        let mut solver = Fdtd1D::new(*nx, dx, c, rho);
-
-        solver.initialize_gaussian(p0, sigma, length / 2.0);
-
-        let n_steps = (t_final / solver.dt).ceil() as usize;
-        solver.run(n_steps);
-
-        // Compute analytical d'Alembert solution at t_final with matching initial center
-        let analytical: Vec<f64> = (0..*nx)
-            .map(|i| {
-                let x = i as f64 * dx;
-                analytical_1d_gaussian(x, t_final, c, sigma, p0, length / 2.0)
-            })
-            .collect();
-
-        let error = l2_error(&solver.pressure, &analytical);
-        errors.push(error);
+    for &nx in &resolutions {
+        errors.push(fdtd_error(nx)?);
     }
 
-    // Verify convergence (errors should decrease with resolution)
-    if errors.len() >= 2 {
-        let rate = convergence_rate(&errors);
-        // FDTD should converge at least at 1st order for this simple test
+    for (idx, &err) in errors.iter().enumerate() {
         assert!(
-            rate > 0.5,
-            "FDTD convergence rate {:.2} is too low (expected > 0.5). Errors: {:?}",
-            rate,
-            errors
+            err.is_finite() && err > 0.0,
+            "FDTD error at nx={} is not positive finite: {err:.4e}",
+            resolutions[idx]
         );
     }
+    assert!(
+        errors[1] < errors[0] && errors[2] < errors[1],
+        "FDTD errors must decrease under refinement: {errors:?}"
+    );
 
-    // Verify final error is small
-    if let Some(&last_error) = errors.last() {
-        assert!(
-            last_error < 1.0e5,
-            "FDTD final error {:.2e} is too large",
-            last_error
-        );
-    }
+    let rate_coarse = (errors[0] / errors[1]).log2();
+    let rate_fine = (errors[1] / errors[2]).log2();
+    assert!(
+        (1.8..=2.2).contains(&rate_coarse),
+        "FDTD observed order (64→128) = {rate_coarse:.3}, expected ≈ 2; errors: {errors:?}"
+    );
+    assert!(
+        (1.8..=2.2).contains(&rate_fine),
+        "FDTD observed order (128→256) = {rate_fine:.3}, expected ≈ 2; errors: {errors:?}"
+    );
+
+    Ok(())
 }
 
+/// PSTD convergence on the d'Alembert Gaussian: spectral accuracy shows
+/// up as **error collapse**, not an algebraic slope. Measured when this
+/// test was written: 6.5e-7 at nx=32 (the Gaussian is only 1.6 cells wide
+/// there), collapsing ~1e5× to 5.5e-12 at nx=64 and reaching the round-off
+/// floor 4.3e-12 at nx=128. A broken spectral derivative — wrong
+/// wavenumbers, a finite-difference fallback, a mis-seeded staggered
+/// velocity — cannot produce this signature.
 #[test]
-fn test_fdtd_pstd_comparison() {
-    // Verify that both solvers produce reasonable results for a Gaussian pulse.
-    let c = SOUND_SPEED_WATER;
-    let rho = 1000.0;
-    let sigma = 0.5e-3;
-    let p0 = 1.0e6;
-    let t_final = 0.5e-6;
-    let nx = 128;
-    let length = 2.0e-3;
-    let dx = length / nx as f64;
-
-    // FDTD
-    let mut fdtd = Fdtd1D::new(nx, dx, c, rho);
-    fdtd.initialize_gaussian(p0, sigma, length / 2.0);
-    let n_steps_fdtd = (t_final / fdtd.dt).ceil() as usize;
-    fdtd.run(n_steps_fdtd.min(50));
-
-    // PSTD (simplified two-field explicit scheme, same physics as FDTD)
-    // Uses a CFL-stable staggered-style update: velocity first, then pressure.
-    let dt_pstd = dx / (c * 2.0f64.sqrt()) * 0.95; // CFL condition (same as FDTD)
-    let n_steps_pstd = (t_final / dt_pstd).ceil() as usize;
-
-    let mut pressure_pstd = vec![0.0f64; nx];
-    let mut velocity_pstd = vec![0.0f64; nx];
-    for (i, p) in pressure_pstd.iter_mut().enumerate() {
-        let x = i as f64 * dx;
-        *p = p0 * (-0.5 * ((x - length / 2.0) / sigma).powi(2)).exp();
+fn test_pstd_spectral_error_collapse() -> KwaversResult<()> {
+    let resolutions = [32usize, 64, 128];
+    let mut errors = Vec::new();
+    for &nx in &resolutions {
+        errors.push(pstd_error(nx)?);
     }
 
-    for _ in 0..n_steps_pstd.min(50) {
-        // Update velocity from pressure gradient
-        for i in 1..(nx - 1) {
-            let dpdx = (pressure_pstd[i + 1] - pressure_pstd[i - 1]) / (2.0 * dx);
-            velocity_pstd[i] -= dt_pstd / rho * dpdx;
-        }
-        // Update pressure from velocity divergence
-        let mut new_pressure = pressure_pstd.clone();
-        for i in 1..(nx - 1) {
-            let dvdx = (velocity_pstd[i + 1] - velocity_pstd[i - 1]) / (2.0 * dx);
-            new_pressure[i] -= dt_pstd * rho * c.powi(2) * dvdx;
-        }
-        pressure_pstd = new_pressure;
+    for (idx, &err) in errors.iter().enumerate() {
+        assert!(
+            err.is_finite() && err > 0.0,
+            "PSTD error at nx={} is not positive finite: {err:.4e}",
+            resolutions[idx]
+        );
     }
 
-    let analytical: Vec<f64> = (0..nx)
-        .map(|i| {
-            let x = i as f64 * dx;
-            analytical_1d_gaussian(x, t_final, c, sigma, p0, length / 2.0)
-        })
-        .collect();
-
-    let error_fdtd = l2_error(&fdtd.pressure, &analytical);
-    let error_pstd = l2_error(&pressure_pstd, &analytical);
-
-    // Both should produce reasonable results
+    // Collapse: ≥ 100× from the under-resolved grid to the resolved one
+    // (measured ≈ 1.2e5×; the bound leaves three orders of headroom).
     assert!(
-        error_fdtd < 1.0e6,
-        "FDTD error too large: {:.2e}",
-        error_fdtd
-    );
-    assert!(
-        error_pstd < 1.0e6,
-        "PSTD error too large: {:.2e}",
-        error_pstd
+        errors[1] < errors[0] / 100.0,
+        "PSTD error must collapse 32→64: {:.4e} → {:.4e} (less than 100x)",
+        errors[0],
+        errors[1]
     );
 
-    // Log results for analysis
-    eprintln!("FDTD error: {:.2e}", error_fdtd);
-    eprintln!("PSTD error: {:.2e}", error_pstd);
+    // Floor: once collapsed, the error sits at round-off and does not
+    // grow again under further refinement.
+    assert!(
+        errors[2] <= errors[1],
+        "PSTD error must not grow past the floor 64→128: {:.4e} → {:.4e}",
+        errors[1],
+        errors[2]
+    );
+    const PINNED_FLOOR: f64 = 1.0e-9;
+    assert!(
+        errors[2] < PINNED_FLOOR,
+        "PSTD finest-grid error {:.4e} exceeds the pinned floor {PINNED_FLOOR:.1e} \
+         (measured 4.3e-12 when this test was written)",
+        errors[2]
+    );
+
+    Ok(())
 }
