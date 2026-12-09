@@ -37,6 +37,7 @@
 //!   coefficient measurements using a reference phantom to extract depth-dependent
 //!   instrumentation effects." *Ultrason. Imaging* 12(1), 58–70.
 
+use aequitas::systems::si::{quantities::Frequency, units::Megahertz};
 use kwavers_core::error::{KwaversError, KwaversResult};
 use leto::Array1;
 
@@ -135,7 +136,7 @@ pub fn attenuation_from_spectra(
         }
         let delta_s_db = s_deep - s_shallow; // dB, negative when depth attenuates
         let alpha = -delta_s_db / (2.0 * delta_d_cm); // dB/cm, positive for absorbing tissue
-        freqs_mhz.push(f_hz * 1e-6);
+        freqs_mhz.push(Frequency::from_base(f_hz).in_unit::<Megahertz>());
         alphas.push(alpha);
     }
 
