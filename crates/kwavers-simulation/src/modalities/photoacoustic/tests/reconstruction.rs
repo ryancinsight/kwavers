@@ -142,9 +142,9 @@ fn test_detector_positions() {
         assert!(z >= 0.0 && z < nz as f64);
     }
 
-    let center_x = nx as f64 / 2.0;
-    let center_y = ny as f64 / 2.0;
-    let expected_radius = ((nx.min(ny)) as f64 / 2.0) * 0.4;
+    let center_x = (nx - 1) as f64 / 2.0;
+    let center_y = (ny - 1) as f64 / 2.0;
+    let expected_radius = ((nx.min(ny) - 1) as f64 / 2.0) * 0.4;
 
     for &(x, y, _z) in &positions {
         let radius = ((x - center_x).powi(2) + (y - center_y).powi(2)).sqrt();

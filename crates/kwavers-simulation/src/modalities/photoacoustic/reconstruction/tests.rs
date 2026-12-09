@@ -22,9 +22,9 @@ fn test_detector_position_computation() {
         assert!(z >= 0.0 && z < nz as f64);
     }
 
-    let center_x = nx as f64 / 2.0;
-    let center_y = ny as f64 / 2.0;
-    let expected_radius = ((nx.min(ny)) as f64 / 2.0) * 0.4;
+    let center_x = (nx - 1) as f64 / 2.0;
+    let center_y = (ny - 1) as f64 / 2.0;
+    let expected_radius = ((nx.min(ny) - 1) as f64 / 2.0) * 0.4;
 
     for &(x, y, _z) in &positions {
         let radius = ((x - center_x).powi(2) + (y - center_y).powi(2)).sqrt();
@@ -147,27 +147,10 @@ fn test_time_reversal_reconstruction_basic() {
 }
 
 #[test]
-fn test_spherical_spreading_correction() {
-    let grid = Grid::new(16, 16, 8, 0.001, 0.001, 0.001).unwrap();
-
-    let pressure_fields = vec![Array3::<f64>::from_elem([16, 16, 8], 1.0)];
-    let time_points = vec![0.0];
-
-    let reconstructed = time_reversal_reconstruction(
-        &grid,
-        &pressure_fields,
-        &time_points,
-        SOUND_SPEED_WATER_SIM,
-        36,
-    )
-    .unwrap();
-
-    let center_value = reconstructed[[8, 8, 4]];
-    let edge_value = reconstructed[[0, 0, 0]];
-    assert_ne!(center_value, edge_value);
-
-    for &val in reconstructed.iter() {
-        assert!(val.is_finite());
-        assert!(val >= 0.0);
-    }
+fn constant_trace_has_constant_pressure_when_record_covers_grid() {
+    let grid = Grid::new(16,16,8,0.001,0.001,0.001).unwrap();
+    let fields = vec![Array3::<f64>::from_elem([16,16,8],1.0); 3];
+    let times = [0.0, 1e-5, 2e-5];
+    let out = time_reversal_reconstruction(&grid,&fields,&times,SOUND_SPEED_WATER_SIM,36).unwrap();
+    for &value in out.iter() { assert!((value-2.0).abs()<1e-12); }
 }

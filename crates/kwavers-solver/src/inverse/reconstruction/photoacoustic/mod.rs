@@ -47,13 +47,13 @@ impl Reconstructor for PhotoacousticReconstructor {
     ) -> KwaversResult<Array3<f64>> {
         // Dispatch to appropriate algorithm
         match &self.config.algorithm {
-            PhotoacousticAlgorithm::UniversalBackProjection => self.universal_back_projection(
-                sensor_data.view(),
-                sensor_positions,
-                self.config.grid_size,
-                self.config.sound_speed,
-                self.config.sampling_frequency,
-            ),
+            PhotoacousticAlgorithm::UniversalBackProjection => {
+                let acquisition = super::ubp::Acquisition::from_si(
+                    self.config.sound_speed, self.config.sampling_frequency, 0.0);
+                let volume = self.universal_on_grid(sensor_data.view(), sensor_positions,
+                    _grid, acquisition, super::ubp::TraceLayout::SensorTime)?;
+                self.regularize_ubp(volume)
+            },
             PhotoacousticAlgorithm::FilteredBackProjection => {
                 self.filtered_back_projection(sensor_data.view(), sensor_positions)
             }

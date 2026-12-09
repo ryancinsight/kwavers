@@ -31,7 +31,7 @@ fn test_initial_pressure_computation() {
 }
 
 #[test]
-fn test_spherical_spreading_correction() {
+fn test_single_snapshot_rejected() {
     let grid = Grid::new(16, 16, 8, 0.001, 0.001, 0.001).unwrap();
     let medium = HomogeneousMedium::new(
         DENSITY_WATER_NOMINAL,
@@ -47,25 +47,5 @@ fn test_spherical_spreading_correction() {
     pressure_fields[0].fill(1.0);
     let time_points = vec![0.0];
 
-    let reconstructed = simulator
-        .time_reversal_reconstruction(&pressure_fields, &time_points)
-        .unwrap();
-
-    assert_eq!(reconstructed.shape(), [16, 16, 8]);
-
-    let center_value = reconstructed[[8, 8, 4]];
-    let edge_value = reconstructed[[0, 0, 0]];
-
-    assert_ne!(
-        center_value, edge_value,
-        "Reconstruction should have spatial variation due to 1/r weighting"
-    );
-
-    for &val in reconstructed.iter() {
-        assert!(val.is_finite(), "Reconstructed values must be finite");
-        assert!(
-            val >= 0.0,
-            "Reconstructed values should be non-negative due to 1/r weighting"
-        );
-    }
+    assert!(simulator.time_reversal_reconstruction(&pressure_fields, &time_points).is_err());
 }
