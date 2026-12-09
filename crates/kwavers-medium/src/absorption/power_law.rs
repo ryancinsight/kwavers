@@ -4,7 +4,7 @@ use aequitas::systems::si::quantities::{
     Dimensionless, Frequency, Length, ReciprocalLength, Velocity,
 };
 use eunomia::scaled_power::{
-    checked_scaled_power_ratio_unit, positive_power_sum_ratio, scaled_power_ratio,
+    checked_scaled_power_ratio_unit, positive_power_sum_ratio_tanpi, scaled_power_ratio,
 };
 use kwavers_core::constants::acoustic_parameters::{ABSORPTION_TISSUE, WATER_ABSORPTION_ALPHA_0};
 use kwavers_core::constants::numerical::{CM_TO_M, TWO_PI};
@@ -117,9 +117,9 @@ impl PowerLawAbsorption {
     /// Phase velocity from `c_p = c₀/(1 + c₀ α tan(πy/2)/(2πf))`.
     ///
     /// Retains the original attenuation-law factors through the final
-    /// phase-velocity evaluation. Uses canonical binary64 `TWO_PI` and a
-    /// reduced tangent; near a physical singularity the result remains
-    /// sensitive to the precision of those factors.
+    /// phase-velocity evaluation. The exceptional path compensates pi
+    /// and the reduced tangent; extremely ill-conditioned denominators
+    /// are rejected rather than assigning a spurious positive velocity.
     ///
     /// # Errors
     /// Rejects invalid speed or frequency, a singular odd exponent when
@@ -141,22 +141,18 @@ impl PowerLawAbsorption {
             return Ok(c0);
         }
         let exponent = self.exponent.into_base();
-        let tan_term = dispersion_tangent(exponent).ok_or_else(|| {
-            KwaversError::InvalidInput(
+        if exponent % 2.0 == 1.0 {
+            return Err(KwaversError::InvalidInput(
                 "Odd exponents are singular in the phase-velocity law".into(),
-            )
-        })?;
-        if tan_term == 0.0 {
-            return Ok(c0);
+            ));
         }
-        // Both denominator terms have frequency units. Preserve the
-        // attenuation power as well as its scale and the correction
-        // factors; the standalone loss need not be representable.
+        // Preserve the original power-law factors and let Eunomia own
+        // the reduced tangent, compensated constants and final ratio.
         let speed = c0.into_base();
-        let value = positive_power_sum_ratio(
+        let value = positive_power_sum_ratio_tanpi(
             speed,
-            [TWO_PI, f],
-            [speed, reference_loss, tan_term],
+            f,
+            [speed, reference_loss],
             [f, self.reference_frequency.into_base()],
             exponent,
         )
@@ -167,29 +163,6 @@ impl PowerLawAbsorption {
             )
         })?;
         Ok(Velocity::from_base(value))
-    }
-}
-
-// tan(pi*y/2) is periodic in y with period 2. Reduce before multiplying
-// by pi, and use cotangent next to an odd pole. Exact integer and
-// half-integer values avoid residuals from the rounded pi constant.
-fn dispersion_tangent(exponent: f64) -> Option<f64> {
-    let reduced = exponent % 2.0;
-    let half_pi = std::f64::consts::FRAC_PI_2;
-    if reduced == 0.0 {
-        Some(0.0)
-    } else if reduced == 1.0 {
-        None
-    } else if reduced == 0.5 {
-        Some(1.0)
-    } else if reduced == 1.5 {
-        Some(-1.0)
-    } else if reduced < 0.5 {
-        Some((half_pi * reduced).tan())
-    } else if reduced < 1.5 {
-        Some((half_pi * (1.0 - reduced)).tan().recip())
-    } else {
-        Some((half_pi * (reduced - 2.0)).tan())
     }
 }
 
