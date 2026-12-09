@@ -3,8 +3,8 @@ use super::classify::{classify_vessels, principal_axis, vessel_neighbor_count};
 use super::frangi::{compute_frangi_response, symmetric_3x3_eigenvalues};
 use super::*;
 use aequitas::systems::si::quantities::{Frequency, Length, Velocity};
-use kwavers_core::constants::fundamental::SOUND_SPEED_TISSUE;
 use aequitas::systems::si::units::Megahertz;
+use kwavers_core::constants::fundamental::SOUND_SPEED_TISSUE;
 
 fn spacing(x: f64, y: f64, z: f64) -> VoxelSpacing {
     VoxelSpacing::from_lengths([

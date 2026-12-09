@@ -1,7 +1,7 @@
 use super::*;
 use aequitas::systems::si::quantities::{Frequency, Length};
-use aequitas::systems::si::units::{Hertz, Meter, MeterPerSecond};
 use aequitas::systems::si::units::Megahertz;
+use aequitas::systems::si::units::{Hertz, Meter, MeterPerSecond};
 use kwavers_core::constants::{SAMPLING_FREQUENCY_DEFAULT, SOUND_SPEED_TISSUE};
 
 #[test]
