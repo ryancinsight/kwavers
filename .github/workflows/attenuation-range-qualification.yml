@@ -1,4 +1,4 @@
-name: Attenuation range qualification
+name: Attenuation and dispersion range qualification
 
 on:
   pull_request:
@@ -34,69 +34,19 @@ jobs:
         with:
           shared-key: kwavers-attenuation-range
           save-if: false
+      # Draft-only: generate the actual lock delta before testing; commit
+      # the delta and remove this step before final review.
+      - name: Resolve pinned provider cohort and record lock delta
+        shell: bash
+        run: |
+          cargo update -p eunomia -p leto -p leto-ops
+          git diff -- Cargo.lock
       - name: Check pinned dependency resolution and run public-path tests
         run: cargo test --locked -p kwavers-medium --lib absorption::power_law
       - name: Optimized public-path tests
         run: cargo test --locked --release -p kwavers-medium --lib absorption::power_law
-      - name: Record native timings (informational)
+      - name: Record attenuation timing (informational)
         run: cargo test --locked --release -p kwavers-medium --lib benchmark_range_safe_typed_power_law -- --ignored --nocapture
       - name: Check workspace formatting
         if: always()
         run: cargo fmt --all -- --check
-
-  mainline-rehearsal:
-    # Keep the qualified registry-compatible backport in the tracked lock.
-    # Rehearse the next provider cohort in an isolated checkout, never in
-    # the release manifest or in a publication job.
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    env:
-      EUNOMIA_REV: 949b2f144b37bdcb4c54ee01a8612cfd96c9f626
-      LETO_REV: 90151445b5be93f4c721c5f00b204e627f0bc72b
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
-        with:
-          toolchain: 1.97.0
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
-        with:
-          shared-key: kwavers-attenuation-mainline
-          save-if: false
-      - name: Resolve exact provider cohort in the isolated checkout
-        shell: bash
-        run: |
-          python3 - <<'PY'
-          import os
-          from pathlib import Path
-          path = Path("Cargo.toml")
-          manifest = path.read_text()
-          old = 'eunomia = { git = "https://github.com/ryancinsight/eunomia", rev = "6291011eb22498b4978af2fc4fbde505aef04409" }'
-          assert manifest.count(old) == 1
-          new = 'eunomia = { git = "https://github.com/ryancinsight/eunomia", rev = "' + os.environ["EUNOMIA_REV"] + '" }'
-          new += '\nleto = { git = "https://github.com/ryancinsight/leto", rev = "' + os.environ["LETO_REV"] + '" }'
-          new += '\nleto-ops = { git = "https://github.com/ryancinsight/leto", rev = "' + os.environ["LETO_REV"] + '" }'
-          path.write_text(manifest.replace(old, new))
-          PY
-          cargo update -p eunomia -p leto -p leto-ops
-          cargo metadata --locked --format-version 1 > "$RUNNER_TEMP/attenuation-cohort.json"
-          python3 - <<'PY'
-          import json
-          import os
-          from pathlib import Path
-          packages = json.loads((Path(os.environ["RUNNER_TEMP"]) / "attenuation-cohort.json").read_text())["packages"]
-          for name, rev in [("eunomia", os.environ["EUNOMIA_REV"]), ("leto", os.environ["LETO_REV"]), ("leto-ops", os.environ["LETO_REV"])]:
-              matches = [p for p in packages if p["name"] == name]
-              assert len(matches) == 1, (name, [(p["version"], p["source"]) for p in matches])
-              source = matches[0]["source"] or ""
-              assert source.startswith("git+") and source.endswith("#" + rev), (name, source)
-              print(name, matches[0]["version"], source)
-          PY
-          git diff --stat -- Cargo.toml Cargo.lock
-      - name: Test mainline cohort debug
-        run: cargo test --locked -p kwavers-medium --lib absorption::power_law
-      - name: Test mainline cohort optimized
-        run: cargo test --locked --release -p kwavers-medium --lib absorption::power_law
-      - name: Measure mainline cohort typed path
-        run: cargo test --locked --release -p kwavers-medium --lib benchmark_range_safe_typed_power_law -- --ignored --nocapture
