@@ -141,7 +141,7 @@ impl PowerLawAbsorption {
             return Ok(c0);
         }
         let exponent = self.exponent.into_base();
-        if exponent % 2.0 == 1.0 {
+        if exponent == 1.0 || (exponent >= 2.0 && exponent % 2.0 == 1.0) {
             return Err(KwaversError::InvalidInput(
                 "Odd exponents are singular in the phase-velocity law".into(),
             ));
