@@ -465,3 +465,45 @@ fn dispersion_tangent_reduces_periods_and_respects_poles() {
     assert!(below > 0.0 && above < 0.0);
     assert!((below / -above - 2.0).abs() < 1e-14);
 }
+
+#[test]
+fn dispersion_preserves_unrepresentable_attenuation() {
+    let min = f64::from_bits(1);
+    let normal = f64::MIN_POSITIVE;
+    let large = f64::from_bits(2045_u64 << 52);
+    let huge = f64::from_bits(2046_u64 << 52);
+    let cases: [(f64, f64, f64, f64, f64); 2] = [
+        (huge, normal, large, 1.0, 6.990_275_687_580_919e-308),
+        (normal, 1.0, min, huge, 6.276_647_879_697_477e146),
+    ];
+    for (a, reference, f, speed, expected) in cases {
+        let law = PowerLawAbsorption::new(
+            ReciprocalLength::from_base(a),
+            Frequency::from_base(reference),
+            Dimensionless::from_base(0.5),
+            true,
+        )
+        .expect("valid law");
+        let got = law
+            .phase_velocity(Frequency::from_base(f), Velocity::from_base(speed))
+            .expect("representable phase velocity")
+            .into_base();
+        assert!(got.to_bits().abs_diff(expected.to_bits()) <= 4);
+    }
+    // Dispersion disabled is independent of standalone attenuation range.
+    let law = PowerLawAbsorption::new(
+        ReciprocalLength::from_base(huge),
+        Frequency::from_base(normal),
+        Dimensionless::from_base(0.5),
+        false,
+    )
+    .expect("valid law");
+    assert_eq!(
+        law.phase_velocity(Frequency::from_base(large), Velocity::from_base(1.0))
+            .expect("dispersion disabled"),
+        Velocity::from_base(1.0)
+    );
+    assert!(law
+        .phase_velocity(Frequency::from_base(f64::NAN), Velocity::from_base(1.0))
+        .is_err());
+}
