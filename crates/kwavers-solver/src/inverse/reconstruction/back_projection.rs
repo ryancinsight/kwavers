@@ -31,7 +31,6 @@ impl UniversalBackProjection {
     pub fn new(weight_function: WeightFunction) -> Self {
         Self { weight_function }
     }
-
 }
 
 impl Reconstructor for UniversalBackProjection {
@@ -49,8 +48,14 @@ impl Reconstructor for UniversalBackProjection {
             WeightFunction::SolidAngle => ApproximateWeight::InverseDistance { power: 2.0 },
             WeightFunction::Distance { power } => ApproximateWeight::InverseDistance { power },
         };
-        reconstruct_points(grid, filtered_data.view(), TraceLayout::SensorTime, sensor_positions,
-            Acquisition::from_si(config.sound_speed, config.sampling_frequency, 0.0), weight)
+        reconstruct_points(
+            grid,
+            filtered_data.view(),
+            TraceLayout::SensorTime,
+            sensor_positions,
+            Acquisition::from_si(config.sound_speed, config.sampling_frequency, 0.0),
+            weight,
+        )
     }
 
     fn name(&self) -> &'static str {

@@ -8,6 +8,9 @@ use kwavers_grid::Grid;
 use leto::Array3 as LetoArray3;
 use leto::{Array3, ArrayView2};
 
+use super::super::ubp::{
+    project_points, Acquisition, ApproximateWeight, ProjectionTerm, TraceLayout,
+};
 use super::config::ReconstructionPhotoacousticConfig;
 use super::filters::Filters;
 use super::fourier::FourierReconstructor;
@@ -15,7 +18,6 @@ use super::iterative::{IterativeAlgorithm, IterativeMethods};
 use super::linear_algebra::{PhotoacousticLinearSolver, PhotoacousticTvReport};
 use super::reconstruction_ops::Utils;
 use super::time_reversal::PhotoacousticTimeReversal;
-use super::super::ubp::{project_points, Acquisition, ApproximateWeight, ProjectionTerm, TraceLayout};
 
 /// Photoacoustic reconstruction algorithms
 #[derive(Debug, Clone)]
@@ -122,7 +124,11 @@ impl PhotoacousticReconstructor {
         }
 
         self.universal_back_projection_volume(
-            sensor_data, sensor_positions, grid_size, sound_speed, sampling_frequency,
+            sensor_data,
+            sensor_positions,
+            grid_size,
+            sound_speed,
+            sampling_frequency,
         )
     }
 
@@ -138,14 +144,21 @@ impl PhotoacousticReconstructor {
         let [nx, ny, nz] = grid_size;
         let grid = Grid::new(nx, ny, nz, dx, dy, dz)
             .map_err(|_| KwaversError::InvalidInput("invalid PA reconstruction grid".to_owned()))?;
-        self.universal_on_grid(sensor_data, sensor_positions, &grid,
-            Acquisition::from_si(sound_speed, sampling_frequency, 0.0), TraceLayout::TimeSensor)
+        self.universal_on_grid(
+            sensor_data,
+            sensor_positions,
+            &grid,
+            Acquisition::from_si(sound_speed, sampling_frequency, 0.0),
+            TraceLayout::TimeSensor,
+        )
     }
 
     pub(super) fn regularize_ubp(&self, volume: Array3<f64>) -> KwaversResult<Array3<f64>> {
         if self.config.regularization_parameter > 0.0 {
             self.filters.apply_reconstruction_filter(&volume)
-        } else { Ok(volume) }
+        } else {
+            Ok(volume)
+        }
     }
 
     pub(super) fn universal_on_grid(
@@ -157,7 +170,9 @@ impl PhotoacousticReconstructor {
         layout: TraceLayout,
     ) -> KwaversResult<Array3<f64>> {
         if self.config.envelope_detection {
-            return Err(KwaversError::InvalidInput("UBP requires signed pressure, not its envelope".to_owned()));
+            return Err(KwaversError::InvalidInput(
+                "UBP requires signed pressure, not its envelope".to_owned(),
+            ));
         }
         if let Some(bandpass) = self.config.bandpass_filter {
             // The existing PA filter consumes time-major input.
@@ -167,18 +182,39 @@ impl PhotoacousticReconstructor {
                     let [ns, nt] = sensor_data.shape();
                     let mut transposed = leto::Array2::zeros([nt, ns]);
                     for s in 0..ns {
-                        for t in 0..nt { transposed[[t,s]] = sensor_data[[s,t]]; }
+                        for t in 0..nt {
+                            transposed[[t, s]] = sensor_data[[s, t]];
+                        }
                     }
                     transposed
                 }
             };
-            let processed = self.filters.apply_bandpass_filter(&processed, bandpass,
-                acquisition.sampling_frequency.in_unit::<aequitas::systems::si::units::Hertz>())?;
-            project_points(grid, processed.view(), TraceLayout::TimeSensor, sensor_positions,
-                acquisition, ApproximateWeight::Uniform, ProjectionTerm::Universal)
+            let processed = self.filters.apply_bandpass_filter(
+                &processed,
+                bandpass,
+                acquisition
+                    .sampling_frequency
+                    .in_unit::<aequitas::systems::si::units::Hertz>(),
+            )?;
+            project_points(
+                grid,
+                processed.view(),
+                TraceLayout::TimeSensor,
+                sensor_positions,
+                acquisition,
+                ApproximateWeight::Uniform,
+                ProjectionTerm::Universal,
+            )
         } else {
-            project_points(grid, sensor_data, layout, sensor_positions,
-                acquisition, ApproximateWeight::Uniform, ProjectionTerm::Universal)
+            project_points(
+                grid,
+                sensor_data,
+                layout,
+                sensor_positions,
+                acquisition,
+                ApproximateWeight::Uniform,
+                ProjectionTerm::Universal,
+            )
         }
     }
 
@@ -202,9 +238,15 @@ impl PhotoacousticReconstructor {
         let [dx, dy, dz] = self.config.grid_spacing;
         let grid = Grid::new(nx, ny, nz, dx, dy, dz)
             .map_err(|_| KwaversError::InvalidInput("invalid PA reconstruction grid".to_owned()))?;
-        let mut volume = project_points(&grid, filtered_data.view(), TraceLayout::TimeSensor,
-            sensor_positions, Acquisition::from_si(self.config.sound_speed, self.config.sampling_frequency, 0.0),
-            ApproximateWeight::Uniform, ProjectionTerm::Pressure)?;
+        let mut volume = project_points(
+            &grid,
+            filtered_data.view(),
+            TraceLayout::TimeSensor,
+            sensor_positions,
+            Acquisition::from_si(self.config.sound_speed, self.config.sampling_frequency, 0.0),
+            ApproximateWeight::Uniform,
+            ProjectionTerm::Pressure,
+        )?;
         if self.config.regularization_parameter > 0.0 {
             volume = self.filters.apply_reconstruction_filter(&volume)?;
         }
