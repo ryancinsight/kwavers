@@ -7,6 +7,7 @@
 
 pub mod coefficients;
 pub mod curl;
+pub mod dense_table;
 pub mod dispersion_symbol;
 pub mod divergence;
 pub mod drp;
@@ -19,6 +20,7 @@ mod stencil;
 // Re-export main types
 pub use coefficients::{FDCoefficients, FdAccuracyOrder};
 pub use curl::{curl, curl_into};
+pub use dense_table::DenseTable;
 pub use dispersion_symbol::StencilSet;
 pub use divergence::{divergence, divergence_into};
 pub use drp::{DrpCoefficientSet, DrpCoefficients, DrpStencilClass};

@@ -8,7 +8,6 @@
 
 use leto::Array3;
 use log::info;
-use moirai_parallel::{enumerate_mut_with, Adaptive};
 
 use super::{
     time_contract::{SpatialLimit, TimeStepContract},
@@ -26,9 +25,7 @@ use kwavers_source::grid_source::GridSource;
 use leto_ops::StaggeredLeapfrog3D;
 
 use super::super::absorption::{PowerLawRelaxationSettings, RelaxationAbsorption, SplatAbsorption};
-use super::super::config::{
-    FdtdAbsorption, FdtdConfig, FdtdDerivative, KSpaceCorrectionMode, TemporalScheme,
-};
+use super::super::config::{FdtdAbsorption, FdtdConfig, FdtdDerivative, KSpaceCorrectionMode};
 use super::super::drp_derivative::DrpDerivative;
 use super::super::kspace_correction::KSpaceFdtdOperators;
 use super::super::source_handler::SourceHandler;
@@ -37,80 +34,7 @@ use kwavers_grid::operators::DrpCoefficientSet;
 use kwavers_medium::absorption::SplatCalibrationContext;
 use kwavers_physics::acoustics::mechanics::acoustic_wave::AcousticSpatialOrder;
 
-fn fill_rho_c_squared(output: &mut Array3<f64>, rho0: &Array3<f64>, c0: &Array3<f64>) {
-    assert_eq!(
-        output.shape(),
-        rho0.shape(),
-        "invariant: FDTD rho*c^2 output shape matches density field"
-    );
-    assert_eq!(
-        output.shape(),
-        c0.shape(),
-        "invariant: FDTD rho*c^2 output shape matches sound-speed field"
-    );
-
-    if let (Some(output_values), Some(rho_values), Some(c_values)) =
-        (output.as_slice_mut(), rho0.as_slice(), c0.as_slice())
-    {
-        enumerate_mut_with::<Adaptive, _, _>(output_values, |index, value| {
-            let c = c_values[index];
-            *value = rho_values[index] * c * c;
-        });
-    } else {
-        let [nx, ny, nz] = output.shape();
-        for k in 0..nz {
-            for j in 0..ny {
-                for i in 0..nx {
-                    let c = c0[[i, j, k]];
-                    output[[i, j, k]] = rho0[[i, j, k]] * c * c;
-                }
-            }
-        }
-    }
-}
-
-fn fill_nonlinear_coeff(
-    output: &mut Array3<f64>,
-    beta: &Array3<f64>,
-    rho0: &Array3<f64>,
-    c2: &Array3<f64>,
-) {
-    assert_eq!(
-        output.shape(),
-        beta.shape(),
-        "invariant: FDTD nonlinear coefficient shape matches beta field"
-    );
-    assert_eq!(
-        output.shape(),
-        rho0.shape(),
-        "invariant: FDTD nonlinear coefficient shape matches density field"
-    );
-    assert_eq!(
-        output.shape(),
-        c2.shape(),
-        "invariant: FDTD nonlinear coefficient shape matches squared sound-speed field"
-    );
-
-    if let (Some(output_values), Some(beta_values), Some(rho_values), Some(c2_values)) = (
-        output.as_slice_mut(),
-        beta.as_slice(),
-        rho0.as_slice(),
-        c2.as_slice(),
-    ) {
-        enumerate_mut_with::<Adaptive, _, _>(output_values, |index, value| {
-            *value = beta_values[index] / (rho_values[index] * c2_values[index]);
-        });
-    } else {
-        let [nx, ny, nz] = output.shape();
-        for k in 0..nz {
-            for j in 0..ny {
-                for i in 0..nx {
-                    output[[i, j, k]] = beta[[i, j, k]] / (rho0[[i, j, k]] * c2[[i, j, k]]);
-                }
-            }
-        }
-    }
-}
+mod support;
 
 impl GenericFdtdSolver<Array3<f64>> {
     /// Create a new FDTD solver
@@ -262,7 +186,7 @@ impl GenericFdtdSolver<Array3<f64>> {
 
         // Pre-compute rho * c^2 element-wise
         let mut rho_c_squared = Array3::<f64>::zeros(shape);
-        fill_rho_c_squared(&mut rho_c_squared, &materials.rho0, &materials.c0);
+        support::fill_rho_c_squared(&mut rho_c_squared, &materials.rho0, &materials.c0);
 
         // Fit the relaxation spectrum when an absorbing model is configured.
         // A lossless medium under an absorbing configuration is not an error --
@@ -505,7 +429,7 @@ impl GenericFdtdSolver<Array3<f64>> {
             let c2 = materials.c0.mapv(|c| c * c);
             // Precompute β/(ρ₀·c₀²) for the first-order pressure-rate correction.
             let mut nl = Array3::<f64>::zeros(shape);
-            fill_nonlinear_coeff(&mut nl, &beta, &materials.rho0, &c2);
+            support::fill_nonlinear_coeff(&mut nl, &beta, &materials.rho0, &c2);
             (
                 Some(Array3::<f64>::zeros(shape)),
                 Some(Array3::<f64>::zeros(shape)),

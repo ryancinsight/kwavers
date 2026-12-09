@@ -32,6 +32,8 @@
 //! Python instrument (stencil application to lattice plane waves and
 //! leapfrog eigenphases agree to < 1e-12; see the replica report).
 
+use super::dense_table::DenseTable;
+
 /// A staggered derivative coefficient set.
 #[derive(Debug, Clone)]
 pub struct StencilSet {
@@ -221,7 +223,7 @@ impl StencilSet {
         let dirs = octant_directions(d, n_ang);
         for bi in 0..=n_band {
             let s = 0.5 + (bi as f64) / (n_band as f64);
-            for n in &dirs {
+            for n in dirs.iter_rows() {
                 let v = self.dphi_deg(ppw, s, n, r).abs();
                 if v > worst {
                     worst = v;
@@ -232,19 +234,21 @@ impl StencilSet {
     }
 }
 
-fn octant_directions(d: usize, n_ang: usize) -> Vec<Vec<f64>> {
-    let mut out = Vec::new();
+fn octant_directions(d: usize, n_ang: usize) -> DenseTable {
+    let mut out = DenseTable::zeros(0, d);
     if d == 2 {
         for i in 0..=n_ang {
             let ang = (i as f64) / (n_ang as f64) * std::f64::consts::FRAC_PI_4;
-            out.push(vec![ang.cos(), ang.sin()]);
+            out.push_row(&[ang.cos(), ang.sin()])
+                .expect("invariant: 2D octant rows match the table width");
         }
     } else {
         for i in 0..=n_ang {
             for j in 0..=n_ang {
                 let th = (i as f64) / (n_ang as f64) * std::f64::consts::FRAC_PI_2;
                 let ph = (j as f64) / (n_ang as f64) * std::f64::consts::FRAC_PI_2;
-                out.push(vec![th.sin() * ph.cos(), th.sin() * ph.sin(), th.cos()]);
+                out.push_row(&[th.sin() * ph.cos(), th.sin() * ph.sin(), th.cos()])
+                    .expect("invariant: 3D octant rows match the table width");
             }
         }
     }
