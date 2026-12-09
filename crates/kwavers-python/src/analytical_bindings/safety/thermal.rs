@@ -1,5 +1,10 @@
 //! Thermal-index and CEM43 safety bindings.
 
+use aequitas::systems::si::{
+    quantities::{Frequency, Intensity, Length, Power},
+    units::{Centimeter, Megahertz},
+};
+use kwavers_core::constants::medical::{Milliwatt, MilliwattPerSquareCentimeter};
 use kwavers_physics::analytical::safety;
 use numpy::{PyArray1, PyReadonlyArray1, ToPyArray};
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
@@ -17,7 +22,11 @@ use pyo3::types::PyDict;
 #[pyfunction]
 #[pyo3(signature = (wstp_mw, f_mhz))]
 pub fn thermal_index_soft_tissue(wstp_mw: f64, f_mhz: f64) -> PyResult<f64> {
-    Ok(safety::thermal_index_soft_tissue(wstp_mw, f_mhz))
+    safety::thermal_index_soft_tissue(
+        Power::from_unit::<Milliwatt>(wstp_mw),
+        Frequency::from_unit::<Megahertz>(f_mhz),
+    )
+    .map_err(|err| PyValueError::new_err(err.to_string()))
 }
 
 /// Below-surface bone thermal index for one scanning transmit pattern.
@@ -28,8 +37,11 @@ pub fn thermal_index_soft_tissue(wstp_mw: f64, f_mhz: f64) -> PyResult<f64> {
 ///     f_mhz: Acoustic working frequency in MHz.
 #[pyfunction]
 pub fn thermal_index_bone_scanning(bounded_square_power_mw: f64, f_mhz: f64) -> PyResult<f64> {
-    safety::thermal_index_bone_scanning(bounded_square_power_mw, f_mhz)
-        .map_err(|err| PyValueError::new_err(err.to_string()))
+    safety::thermal_index_bone_scanning(
+        Power::from_unit::<Milliwatt>(bounded_square_power_mw),
+        Frequency::from_unit::<Megahertz>(f_mhz),
+    )
+    .map_err(|err| PyValueError::new_err(err.to_string()))
 }
 
 /// Below-surface bone thermal index for one non-scanning transmit pattern.
@@ -53,15 +65,20 @@ pub fn thermal_index_bone_non_scanning(
         .into_iter()
         .map(
             |(depth_cm, derated_power_mw, derated_ispta_mw_cm2)| safety::BoneThermalDepthSample {
-                depth_cm,
-                derated_power_mw,
-                derated_ispta_mw_cm2,
+                depth: Length::from_unit::<Centimeter>(depth_cm),
+                derated_power: Power::from_unit::<Milliwatt>(derated_power_mw),
+                derated_ispta: Intensity::from_unit::<MilliwattPerSquareCentimeter>(
+                    derated_ispta_mw_cm2,
+                ),
             },
         )
         .collect();
-    let result = safety::thermal_index_bone_non_scanning(&samples, equivalent_aperture_diameter_cm)
-        .map_err(|err| PyValueError::new_err(err.to_string()))?;
-    Ok((result.index, result.depth_cm))
+    let result = safety::thermal_index_bone_non_scanning(
+        &samples,
+        Length::from_unit::<Centimeter>(equivalent_aperture_diameter_cm),
+    )
+    .map_err(|err| PyValueError::new_err(err.to_string()))?;
+    Ok((result.index, result.depth.in_unit::<Centimeter>()))
 }
 
 /// Displayed bone thermal index from the individual transmit patterns.
@@ -95,7 +112,11 @@ pub fn thermal_index_bone_combined(
 #[pyfunction]
 #[pyo3(signature = (w0_mw, aperture_diameter_cm))]
 pub fn thermal_index_cranial(w0_mw: f64, aperture_diameter_cm: f64) -> PyResult<f64> {
-    Ok(safety::thermal_index_cranial(w0_mw, aperture_diameter_cm))
+    safety::thermal_index_cranial(
+        Power::from_unit::<Milliwatt>(w0_mw),
+        Length::from_unit::<Centimeter>(aperture_diameter_cm),
+    )
+    .map_err(|err| PyValueError::new_err(err.to_string()))
 }
 
 /// Compute the cumulative CEM43 thermal dose over a temperature time series.

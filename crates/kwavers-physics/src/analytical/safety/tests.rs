@@ -1,4 +1,6 @@
 use super::*;
+use aequitas::systems::si::units::{Centimeter, Hertz, Megahertz, Meter, Watt, WattPerSquareMeter};
+use kwavers_core::constants::medical::{Milliwatt, MilliwattPerSquareCentimeter};
 use kwavers_core::constants::numerical::{MHZ_TO_HZ, MPA_TO_PA};
 
 #[test]
@@ -13,96 +15,185 @@ fn mi_rejects_nonpositive_frequency() {
     assert_eq!(mechanical_index(-MPA_TO_PA, -MHZ_TO_HZ), 0.0);
 }
 
+fn mw(value: f64) -> Power {
+    Power::from_unit::<Milliwatt>(value)
+}
+
+fn mhz(value: f64) -> Frequency {
+    Frequency::from_unit::<Megahertz>(value)
+}
+
+fn cm(value: f64) -> Length {
+    Length::from_unit::<Centimeter>(value)
+}
+
+fn assert_index(actual: f64, expected: f64) {
+    assert!((actual - expected).abs() <= 1e-12, "{actual} != {expected}");
+}
+
 #[test]
 fn thermal_indices_are_nonnegative_ratios() {
-    assert!((thermal_index_soft_tissue(210.0, 1.0) - 1.0).abs() < 1e-12);
+    assert_index(thermal_index_soft_tissue(mw(210.0), mhz(1.0)).unwrap(), 1.0);
+    assert_index(
+        thermal_index_soft_tissue(
+            Power::from_unit::<Watt>(0.21),
+            Frequency::from_unit::<Hertz>(1_000_000.0),
+        ).unwrap(),
+        1.0,
+    );
+    assert_eq!(thermal_index_soft_tissue(mw(0.0), mhz(1.0)).unwrap(), 0.0);
 }
 
 #[test]
 fn thermal_index_soft_tissue_scales_with_frequency() {
-    // IEC 62359 / AIUM-NEMA ODS: TIS = W · f_awf / 210 mW·MHz. At f ≠ 1 MHz
-    // this distinguishes ×f from the inverted ÷f form: 70 mW at 3 MHz must
-    // give exactly 1.0 (the ÷f form gives 1/9). Regression for issue #1248.
-    assert!((thermal_index_soft_tissue(70.0, 3.0) - 1.0).abs() < 1e-12);
-    assert!((thermal_index_soft_tissue(210.0, 2.0) - 2.0).abs() < 1e-12);
-    // TIS increases with frequency at fixed power.
-    assert!(thermal_index_soft_tissue(70.0, 3.0) > thermal_index_soft_tissue(70.0, 1.0));
-    assert!(thermal_index_soft_tissue(70.0, 5.0) > thermal_index_soft_tissue(70.0, 3.0));
+    // Independent reference (issue #1248): 70 mW * 3 MHz / 210 = 1.
+    assert_index(thermal_index_soft_tissue(mw(70.0), mhz(3.0)).unwrap(), 1.0);
+    assert_index(thermal_index_soft_tissue(mw(210.0), mhz(2.0)).unwrap(), 2.0);
+    assert!(
+        thermal_index_soft_tissue(mw(70.0), mhz(3.0)).unwrap()
+            > thermal_index_soft_tissue(mw(70.0), mhz(1.0)).unwrap()
+    );
+    assert!(
+        thermal_index_soft_tissue(mw(70.0), mhz(5.0)).unwrap()
+            > thermal_index_soft_tissue(mw(70.0), mhz(3.0)).unwrap()
+    );
 }
 
 #[test]
 fn scanning_tib_uses_bounded_square_power_and_working_frequency() {
-    assert!((thermal_index_bone_scanning(70.0, 3.0).unwrap() - 1.0).abs() < 1e-12);
-    assert!(thermal_index_bone_scanning(-1.0, 3.0).is_err());
-    assert!(thermal_index_bone_scanning(70.0, 0.0).is_err());
+    assert_index(thermal_index_bone_scanning(mw(70.0), mhz(3.0)).unwrap(), 1.0);
+    assert!(thermal_index_bone_scanning(mw(-1.0), mhz(3.0)).is_err());
+    assert!(thermal_index_bone_scanning(mw(70.0), mhz(0.0)).is_err());
 }
 
-fn tib_sample(
-    depth_cm: f64,
-    derated_power_mw: f64,
-    derated_ispta_mw_cm2: f64,
-) -> BoneThermalDepthSample {
+fn tib_sample(depth_cm: f64, power_mw: f64, intensity_mw_cm2: f64) -> BoneThermalDepthSample {
     BoneThermalDepthSample {
-        depth_cm,
-        derated_power_mw,
-        derated_ispta_mw_cm2,
+        depth: cm(depth_cm),
+        derated_power: mw(power_mw),
+        derated_ispta: Intensity::from_unit::<MilliwattPerSquareCentimeter>(intensity_mw_cm2),
     }
 }
 
 #[test]
 fn non_scanning_tib_selects_depth_by_product_before_applying_the_cap() {
     let samples = [
-        tib_sample(1.49, 1000.0, 2000.0), // excluded before the break-point
-        tib_sample(1.5, 4.0, 1600.0),     // largest eligible product = 6400
-        tib_sample(2.0, 2.0, 2500.0),     // largest eligible intensity
-        tib_sample(3.0, 44.0, 100.0),     // largest final value if ranked by index
+        tib_sample(1.49, 1000.0, 2000.0),
+        tib_sample(1.5, 4.0, 1600.0),
+        tib_sample(2.0, 2.0, 2500.0),
+        tib_sample(3.0, 44.0, 100.0),
     ];
-    let result = thermal_index_bone_non_scanning(&samples, 1.0).unwrap();
-    assert_eq!(result.depth_cm, 1.5);
-    assert!((result.index - 4.0 / 4.4).abs() < 1e-12);
+    let result = thermal_index_bone_non_scanning(&samples, cm(1.0)).unwrap();
+    assert_index(result.depth.in_unit::<Centimeter>(), 1.5);
+    assert_index(result.index, 4.0 / 4.4);
 }
 
 #[test]
 fn non_scanning_tib_can_be_limited_by_the_power_intensity_branch() {
     let samples = [tib_sample(2.0, 100.0, 25.0)];
-    let result = thermal_index_bone_non_scanning(&samples, 1.0).unwrap();
-    assert_eq!(result.depth_cm, 2.0);
-    assert!((result.index - 1.0).abs() < 1e-12);
-    assert!(thermal_index_bone_non_scanning(&samples, 2.0).is_err());
-    assert!(thermal_index_bone_non_scanning(&[tib_sample(2.0, 100.0, f64::NAN)], 1.0).is_err());
+    let result = thermal_index_bone_non_scanning(&samples, cm(1.0)).unwrap();
+    assert_index(result.depth.in_unit::<Centimeter>(), 2.0);
+    assert_index(result.index, 1.0);
+    assert!(thermal_index_bone_non_scanning(&samples, cm(2.0)).is_err());
+    assert!(
+        thermal_index_bone_non_scanning(&[tib_sample(2.0, 100.0, f64::NAN)], cm(1.0)).is_err()
+    );
+}
+
+#[test]
+fn tib_both_branches_are_invariant_to_unit_choice() {
+    for (mw_value, intensity_value, watts, watts_per_m2, expected) in [
+        (40.0, 250.0, 0.04, 2500.0, 2.0),
+        (4.4, 2500.0, 0.0044, 25000.0, 1.0),
+    ] {
+        let conventional = thermal_index_bone_non_scanning(
+            &[tib_sample(2.0, mw_value, intensity_value)],
+            cm(1.0),
+        ).unwrap();
+        let coherent = thermal_index_bone_non_scanning(
+            &[BoneThermalDepthSample {
+                depth: Length::from_unit::<Meter>(0.02),
+                derated_power: Power::from_unit::<Watt>(watts),
+                derated_ispta: Intensity::from_unit::<WattPerSquareMeter>(watts_per_m2),
+            }],
+            Length::from_unit::<Meter>(0.01),
+        ).unwrap();
+        assert_index(conventional.index, expected);
+        assert_index(coherent.index, expected);
+        assert_index(conventional.depth.into_base(), 0.02);
+    }
+}
+
+#[test]
+fn tib_depth_cutoff_and_tie_are_deterministic() {
+    let aperture = Length::from_base(0.01);
+    let cutoff = aperture.into_base() * 1.5;
+    let before = f64::from_bits(cutoff.to_bits() - 1);
+    let sample = |depth, power, intensity| BoneThermalDepthSample {
+        depth: Length::from_base(depth),
+        derated_power: Power::from_base(power),
+        derated_ispta: Intensity::from_base(intensity),
+    };
+    let samples = [
+        sample(0.03, 0.04, 2500.0),
+        sample(before, 100.0, 10000.0),
+        sample(cutoff, 0.04, 2500.0),
+    ];
+    for ordered in [samples, [samples[2], samples[1], samples[0]]] {
+        let result = thermal_index_bone_non_scanning(&ordered, aperture).unwrap();
+        assert_eq!(result.depth.into_base(), cutoff);
+        assert_index(result.index, 2.0);
+    }
+    assert!(thermal_index_bone_non_scanning(&samples[1..2], aperture).is_err());
+    assert!(thermal_index_bone_non_scanning(&[], aperture).is_err());
 }
 
 #[test]
 fn combined_tib_sums_pattern_indices_before_the_surface_comparison() {
     let scanning = [
-        thermal_index_bone_scanning(70.0, 3.0).unwrap(),
-        thermal_index_bone_scanning(35.0, 3.0).unwrap(),
+        thermal_index_bone_scanning(mw(70.0), mhz(3.0)).unwrap(),
+        thermal_index_bone_scanning(mw(35.0), mhz(3.0)).unwrap(),
     ];
-    // The first non-scanning pattern has the larger contribution below the
-    // surface. The second contributes more at the surface and changes the winner.
     let surface_wins = thermal_index_bone_combined(&scanning, &[(0.5, 2.0), (3.0, 1.0)]).unwrap();
     let below_wins = thermal_index_bone_combined(&scanning, &[(0.5, 2.0), (1.0, 1.0)]).unwrap();
-    assert!((surface_wins - 5.0).abs() < 1e-12);
-    assert!((below_wins - 4.5).abs() < 1e-12);
+    assert_index(surface_wins, 5.0);
+    assert_index(below_wins, 4.5);
     assert!(thermal_index_bone_combined(&scanning, &[(f64::NAN, 0.0)]).is_err());
 }
 
 #[test]
 fn thermal_indices_reject_invalid_domains() {
-    assert_eq!(thermal_index_soft_tissue(1.0, 0.0), 0.0);
-    assert_eq!(thermal_index_soft_tissue(-1.0, 1.0), 0.0);
-    assert_eq!(thermal_index_soft_tissue(f64::NAN, 1.0), 0.0);
+    assert!(thermal_index_soft_tissue(mw(1.0), mhz(0.0)).is_err());
+    assert!(thermal_index_soft_tissue(mw(-1.0), mhz(1.0)).is_err());
+    assert!(thermal_index_soft_tissue(mw(f64::NAN), mhz(1.0)).is_err());
+    assert!(thermal_index_soft_tissue(mw(1.0), mhz(f64::INFINITY)).is_err());
 }
 
 #[test]
 fn thermal_index_cranial_matches_iec_definition() {
-    assert!((thermal_index_cranial(80.0, 2.0) - 1.0).abs() < 1e-12);
-    assert!((thermal_index_cranial(160.0, 2.0) - 2.0).abs() < 1e-12);
-    assert!(thermal_index_cranial(80.0, 4.0) < thermal_index_cranial(80.0, 2.0));
-    assert_eq!(thermal_index_cranial(-1.0, 2.0), 0.0);
-    assert_eq!(thermal_index_cranial(80.0, 0.0), 0.0);
-    assert_eq!(thermal_index_cranial(f64::NAN, 2.0), 0.0);
-    assert_eq!(thermal_index_cranial(80.0, f64::INFINITY), 0.0);
+    assert_index(thermal_index_cranial(mw(80.0), cm(2.0)).unwrap(), 1.0);
+    assert_index(thermal_index_cranial(mw(160.0), cm(2.0)).unwrap(), 2.0);
+    assert_index(
+        thermal_index_cranial(Power::from_base(0.08), Length::from_base(0.02)).unwrap(),
+        1.0,
+    );
+    assert!(
+        thermal_index_cranial(mw(80.0), cm(4.0)).unwrap()
+            < thermal_index_cranial(mw(80.0), cm(2.0)).unwrap()
+    );
+    assert!(thermal_index_cranial(mw(-1.0), cm(2.0)).is_err());
+    assert!(thermal_index_cranial(mw(80.0), cm(0.0)).is_err());
+    assert!(thermal_index_cranial(mw(f64::NAN), cm(2.0)).is_err());
+    assert!(thermal_index_cranial(mw(80.0), cm(f64::INFINITY)).is_err());
+    assert_eq!(thermal_index_cranial(mw(0.0), cm(2.0)).unwrap(), 0.0);
+}
+
+#[test]
+fn representable_indices_survive_overflow_of_intermediate_product() {
+    let tis = thermal_index_soft_tissue(Power::from_base(1e308), Frequency::from_base(2.0)).unwrap();
+    let expected = 1e308 * (2.0 / 210_000.0);
+    assert!((tis / expected - 1.0).abs() <= 4.0 * f64::EPSILON);
+    let tic = thermal_index_cranial(Power::from_base(1e308), Length::from_base(1e308)).unwrap();
+    assert_index(tic, 0.25);
 }
 
 #[test]
