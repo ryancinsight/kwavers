@@ -457,10 +457,10 @@ mod transmit_delay_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use eunomia::Complex64;
-    use kwavers_core::constants::fundamental::SOUND_SPEED_WATER_SIM;
     use aequitas::systems::si::quantities::Frequency as SiFrequency;
     use aequitas::systems::si::units::Megahertz;
+    use eunomia::Complex64;
+    use kwavers_core::constants::fundamental::SOUND_SPEED_WATER_SIM;
     use leto::{Array1, Array2};
 
     /// Analytical sanity check: a single Gaussian pulse emitted from a point
@@ -706,13 +706,24 @@ mod tests {
 
     #[test]
     fn rejects_non_positive_sound_speed() {
-        assert!(ImagingDasConfig::new(0.0, SiFrequency::<f64>::from_unit::<Megahertz>(1.0).into_base(), ImagingDasApodization::Rectangular).is_err());
-        assert!(
-            ImagingDasConfig::new(-1.0, SiFrequency::<f64>::from_unit::<Megahertz>(1.0).into_base(), ImagingDasApodization::Rectangular).is_err()
-        );
-        assert!(
-            ImagingDasConfig::new(f64::NAN, SiFrequency::<f64>::from_unit::<Megahertz>(1.0).into_base(), ImagingDasApodization::Rectangular).is_err()
-        );
+        assert!(ImagingDasConfig::new(
+            0.0,
+            SiFrequency::<f64>::from_unit::<Megahertz>(1.0).into_base(),
+            ImagingDasApodization::Rectangular
+        )
+        .is_err());
+        assert!(ImagingDasConfig::new(
+            -1.0,
+            SiFrequency::<f64>::from_unit::<Megahertz>(1.0).into_base(),
+            ImagingDasApodization::Rectangular
+        )
+        .is_err());
+        assert!(ImagingDasConfig::new(
+            f64::NAN,
+            SiFrequency::<f64>::from_unit::<Megahertz>(1.0).into_base(),
+            ImagingDasApodization::Rectangular
+        )
+        .is_err());
     }
 
     #[test]

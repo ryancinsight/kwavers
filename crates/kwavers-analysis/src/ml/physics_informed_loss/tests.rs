@@ -1,6 +1,6 @@
-use kwavers_core::constants::fundamental::SOUND_SPEED_AIR;
 use aequitas::systems::si::quantities::Frequency as SiFrequency;
 use aequitas::systems::si::units::Megahertz;
+use kwavers_core::constants::fundamental::SOUND_SPEED_AIR;
 
 use super::*;
 use kwavers_core::constants::numerical::TWO_PI;
@@ -99,7 +99,10 @@ fn test_wave_equation_residual_3d() {
 
 #[test]
 fn test_wave_number_computation() {
-    let config = PhysicsLossConfig::default().with_wave_params(SOUND_SPEED_AIR, SiFrequency::<f64>::from_unit::<Megahertz>(1.0).into_base());
+    let config = PhysicsLossConfig::default().with_wave_params(
+        SOUND_SPEED_AIR,
+        SiFrequency::<f64>::from_unit::<Megahertz>(1.0).into_base(),
+    );
     let loss = PhysicsInformedLoss::new(config).unwrap();
 
     // k = 2πf/c = 2π·1e6/343 ≈ 18313
@@ -232,7 +235,10 @@ fn test_reset() {
 fn test_builder_pattern() {
     let config = PhysicsLossConfig::default()
         .with_loss_weights(0.7, 0.3)
-        .with_wave_params(400.0, SiFrequency::<f64>::from_unit::<Megahertz>(2.0).into_base())
+        .with_wave_params(
+            400.0,
+            SiFrequency::<f64>::from_unit::<Megahertz>(2.0).into_base(),
+        )
         .with_schedule(WeightSchedule::Linear { total_epochs: 50 })
         .without_history();
 
@@ -254,7 +260,10 @@ fn test_builder_pattern() {
 ///   interior count = (5-2)² = 9 → mean = 9·k⁴/9 = k⁴
 #[test]
 fn wave_residual_2d_constant_field_equals_k_fourth() {
-    let config = PhysicsLossConfig::default().with_wave_params(SOUND_SPEED_AIR, SiFrequency::<f64>::from_unit::<Megahertz>(1.0).into_base());
+    let config = PhysicsLossConfig::default().with_wave_params(
+        SOUND_SPEED_AIR,
+        SiFrequency::<f64>::from_unit::<Megahertz>(1.0).into_base(),
+    );
     let loss_fn = PhysicsInformedLoss::new(config).unwrap();
     let k = loss_fn.wave_number();
     let expected = k.powi(4);
@@ -275,7 +284,10 @@ fn wave_residual_2d_constant_field_equals_k_fourth() {
 ///   interior count = (5-2)³ = 27 → mean = 27·k⁴/27 = k⁴
 #[test]
 fn wave_residual_3d_constant_field_equals_k_fourth() {
-    let config = PhysicsLossConfig::default().with_wave_params(SOUND_SPEED_AIR, SiFrequency::<f64>::from_unit::<Megahertz>(1.0).into_base());
+    let config = PhysicsLossConfig::default().with_wave_params(
+        SOUND_SPEED_AIR,
+        SiFrequency::<f64>::from_unit::<Megahertz>(1.0).into_base(),
+    );
     let loss_fn = PhysicsInformedLoss::new(config).unwrap();
     let k = loss_fn.wave_number();
     let expected = k.powi(4);
@@ -372,7 +384,10 @@ fn coherence_loss_mismatched_dims_is_infinity() {
 /// same floating-point operations.
 #[test]
 fn wave_number_exact_formula_verification() {
-    let config = PhysicsLossConfig::default().with_wave_params(SOUND_SPEED_AIR, SiFrequency::<f64>::from_unit::<Megahertz>(1.0).into_base());
+    let config = PhysicsLossConfig::default().with_wave_params(
+        SOUND_SPEED_AIR,
+        SiFrequency::<f64>::from_unit::<Megahertz>(1.0).into_base(),
+    );
     let loss_fn = PhysicsInformedLoss::new(config).unwrap();
     let expected_k = TWO_PI * 1000000.0 / SOUND_SPEED_AIR;
     assert!(

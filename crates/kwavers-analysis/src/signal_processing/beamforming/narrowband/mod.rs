@@ -243,9 +243,9 @@ pub use subspace_spectrum::{
 mod tests {
     use super::*;
     use crate::signal_processing::beamforming::covariance::CovariancePostProcess;
-    use kwavers_core::constants::fundamental::SOUND_SPEED_WATER_SIM;
     use aequitas::systems::si::quantities::Frequency as SiFrequency;
     use aequitas::systems::si::units::Megahertz;
+    use kwavers_core::constants::fundamental::SOUND_SPEED_WATER_SIM;
 
     #[test]
     fn steering_module_exports_accessible() {

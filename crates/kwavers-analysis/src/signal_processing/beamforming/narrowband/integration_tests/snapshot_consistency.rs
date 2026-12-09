@@ -2,9 +2,9 @@
 
 use super::super::snapshots::{extract_narrowband_snapshots, SnapshotScenario, SnapshotSelection};
 use super::fixtures::{compute_sample_covariance, generate_plane_wave_data, PlaneWaveDataSpec};
-use kwavers_core::constants::fundamental::SOUND_SPEED_WATER_SIM;
 use aequitas::systems::si::quantities::Frequency as SiFrequency;
 use aequitas::systems::si::units::Megahertz;
+use kwavers_core::constants::fundamental::SOUND_SPEED_WATER_SIM;
 
 #[test]
 fn snapshot_methods_produce_consistent_covariance_rank() {

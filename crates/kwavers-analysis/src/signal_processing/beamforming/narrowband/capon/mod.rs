@@ -26,9 +26,9 @@
 use crate::signal_processing::beamforming::covariance::CovarianceEstimator;
 use crate::signal_processing::beamforming::narrowband::snapshots::SnapshotSelection;
 use crate::signal_processing::beamforming::utils::steering::SteeringVectorMethod;
-use kwavers_core::constants::fundamental::SOUND_SPEED_WATER_SIM;
 use aequitas::systems::si::quantities::Frequency as SiFrequency;
 use aequitas::systems::si::units::Megahertz;
+use kwavers_core::constants::fundamental::SOUND_SPEED_WATER_SIM;
 use kwavers_core::constants::numerical::DEFAULT_DIAGONAL_LOADING;
 use kwavers_core::error::{KwaversError, KwaversResult};
 

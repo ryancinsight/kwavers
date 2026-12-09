@@ -180,9 +180,9 @@ fn validate_frequency_hz(frequency_hz: f64) -> KwaversResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kwavers_core::constants::fundamental::SOUND_SPEED_WATER_SIM;
     use aequitas::systems::si::quantities::Frequency as SiFrequency;
     use aequitas::systems::si::units::Megahertz;
+    use kwavers_core::constants::fundamental::SOUND_SPEED_WATER_SIM;
 
     #[test]
     fn steering_from_delays_has_unit_magnitude() {
@@ -243,7 +243,10 @@ mod tests {
             NarrowbandSteering::new(positions, SOUND_SPEED_WATER_SIM).expect("steering init");
 
         let err = steering
-            .steering_vector_point([f64::NAN, 0.0, 0.0], SiFrequency::from_unit::<Megahertz>(1.0).into_base())
+            .steering_vector_point(
+                [f64::NAN, 0.0, 0.0],
+                SiFrequency::from_unit::<Megahertz>(1.0).into_base(),
+            )
             .expect_err("should error");
         assert!(err.to_string().contains("candidate"));
     }

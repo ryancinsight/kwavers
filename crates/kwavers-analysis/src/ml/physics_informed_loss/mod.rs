@@ -15,9 +15,9 @@
 //! - Raissi et al. (2019): "Physics-informed neural networks"
 //! - Jin et al. (2021): "NSFNet"
 
-use kwavers_core::constants::fundamental::SOUND_SPEED_AIR;
 use aequitas::systems::si::quantities::Frequency as SiFrequency;
 use aequitas::systems::si::units::Megahertz;
+use kwavers_core::constants::fundamental::SOUND_SPEED_AIR;
 use kwavers_core::error::{KwaversError, KwaversResult};
 use std::collections::VecDeque;
 
