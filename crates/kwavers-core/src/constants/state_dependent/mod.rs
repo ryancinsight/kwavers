@@ -24,7 +24,7 @@
 //!    - Viscosity: Barus equation η(p) = η₀·exp(αp)
 //!
 //! 3. **Frequency Dependence**
-//!    - Attenuation: α(f) = α₀·f^b (power law, b ≈ 1.5-2.0 for tissue)
+//!    - Attenuation: α(f) = α₀·f^y (power law; y = 1.1 for generic soft tissue, 2.0 for water)
 //!    - Dispersion: Kramers-Kronig relations link attenuation to phase velocity
 
 mod acoustic;
