@@ -55,7 +55,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env:
-      EUNOMIA_REV: a4172f454993e9a04b243b45da0a96e6d712c957
+      EUNOMIA_REV: 111826d9a66ce0a137680a34803e0c20f26d706b
       LETO_REV: 90151445b5be93f4c721c5f00b204e627f0bc72b
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
