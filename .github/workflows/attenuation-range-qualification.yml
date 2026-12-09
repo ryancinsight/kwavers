@@ -51,7 +51,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env:
-      EUNOMIA_REV: 3e83e752e7d8290e37b04126aa24c2e5d647f70c
+      EUNOMIA_REV: ab856f751347c210a498462311dde7438e547cc3
       LETO_REV: 90151445b5be93f4c721c5f00b204e627f0bc72b
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -72,7 +72,7 @@ jobs:
           from pathlib import Path
           path = Path("Cargo.toml")
           manifest = path.read_text()
-          old = 'eunomia = { git = "https://github.com/ryancinsight/eunomia", rev = "cdfc0c2d00c9c0112ba45f65d6b723f37ddea971" }'
+          old = 'eunomia = { git = "https://github.com/ryancinsight/eunomia", rev = "49eacddfd223c5b949b8f992e75b1001b39d8b91" }'
           assert manifest.count(old) == 1
           new = 'eunomia = { git = "https://github.com/ryancinsight/eunomia", rev = "' + os.environ["EUNOMIA_REV"] + '" }'
           new += '\nleto = { git = "https://github.com/ryancinsight/leto", rev = "' + os.environ["LETO_REV"] + '" }'
