@@ -178,17 +178,32 @@ impl RtmProcessor {
         Ok(())
     }
 
-    /// Apply Laplacian filter for artifact suppression
-    /// Removes low-wavenumber artifacts using discrete Laplacian operator
+    /// Apply Laplacian filter for low-wavenumber artifact suppression.
+    ///
+    /// Replaces the image with its negated discrete Laplacian, `I_f = -Δ_h I`
+    /// (Youn & Zhou 2001, via Guitton et al., *Geophysics* **72**(1):S19-S23):
+    /// the Laplacian is a high-pass operator (gain ≈ +|k|², DC gain exactly
+    /// 0), so smooth backscatter artifacts are suppressed while reflectors
+    /// survive. Unlike the previous `I + 0.1·Δ_h I` form there is no
+    /// dimensional weight: `-Δ_h I` converges to the physical Laplacian
+    /// `-ΔI` under refinement, so the same physical field sampled at `dx` and
+    /// `dx/2` filters to the same values up to the `O(h²)` stencil truncation.
+    ///
+    /// Boundary samples use the same central stencil with Neumann-mirrored
+    /// neighbours (out-of-range indices clamp to the edge), and singleton
+    /// axes (`n == 1`) contribute zero along that axis while the remaining
+    /// axes still filter — so every sample is filtered, including faces and
+    /// 2-D (`ny == 1`) grids. A constant image filters to exactly zero.
+    ///
+    /// Output units are image/m²; the DC component is removed by construction.
     fn apply_laplacian_filter(image: &mut Array3<f64>, grid: &Grid) {
-        let laplacian_weight = 0.1;
-        let mut filtered = image.clone();
+        let [nx, ny, nz] = image.shape();
+        let mut filtered = Array3::zeros((nx, ny, nz));
 
-        for k in 1..grid.nz - 1 {
-            for j in 1..grid.ny - 1 {
-                for i in 1..grid.nx - 1 {
-                    let laplacian = Self::compute_laplacian_3d(image, i, j, k, grid);
-                    filtered[[i, j, k]] += laplacian_weight * laplacian;
+        for k in 0..nz {
+            for j in 0..ny {
+                for i in 0..nx {
+                    filtered[[i, j, k]] = -Self::compute_laplacian_3d(image, i, j, k, grid);
                 }
             }
         }
@@ -196,21 +211,27 @@ impl RtmProcessor {
         *image = filtered;
     }
 
-    /// Compute 3D Laplacian at grid point (i,j,k)
+    /// Compute 3D Laplacian at grid point (i,j,k).
+    ///
+    /// Second-order central differences with Neumann-mirrored boundaries:
+    /// neighbour indices clamp to `[0, n-1]`, so faces use a one-sided
+    /// stencil, singleton axes contribute exactly zero, and a constant field
+    /// yields exactly zero everywhere. Interior points are unaffected.
     #[must_use]
     fn compute_laplacian_3d(field: &Array3<f64>, i: usize, j: usize, k: usize, grid: &Grid) -> f64 {
-        let d2_dx2 = 2.0f64.mul_add(
-            -field[[i, j, k]],
-            field[[i + 1, j, k]] + field[[i - 1, j, k]],
-        ) / (grid.dx * grid.dx);
-        let d2_dy2 = 2.0f64.mul_add(
-            -field[[i, j, k]],
-            field[[i, j + 1, k]] + field[[i, j - 1, k]],
-        ) / (grid.dy * grid.dy);
-        let d2_dz2 = 2.0f64.mul_add(
-            -field[[i, j, k]],
-            field[[i, j, k + 1]] + field[[i, j, k - 1]],
-        ) / (grid.dz * grid.dz);
+        let [nx, ny, nz] = field.shape();
+        let xm = i.saturating_sub(1);
+        let xp = (i + 1).min(nx - 1);
+        let ym = j.saturating_sub(1);
+        let yp = (j + 1).min(ny - 1);
+        let zm = k.saturating_sub(1);
+        let zp = (k + 1).min(nz - 1);
+        let d2_dx2 = 2.0f64.mul_add(-field[[i, j, k]], field[[xp, j, k]] + field[[xm, j, k]])
+            / (grid.dx * grid.dx);
+        let d2_dy2 = 2.0f64.mul_add(-field[[i, j, k]], field[[i, yp, k]] + field[[i, ym, k]])
+            / (grid.dy * grid.dy);
+        let d2_dz2 = 2.0f64.mul_add(-field[[i, j, k]], field[[i, j, zp]] + field[[i, j, zm]])
+            / (grid.dz * grid.dz);
 
         d2_dx2 + d2_dy2 + d2_dz2
     }
@@ -234,7 +255,14 @@ mod tests {
     #[test]
     fn zero_lag_unit_fields_produces_unit_image() {
         let grid = Grid::new(10, 10, 10, 1e-3, 1e-3, 1e-3).unwrap();
-        let processor = RtmProcessor::default(); // default: ImagingCondition::ZeroLag
+        // Imaging-condition scope only: the Laplacian filter is covered by
+        // its own tests below (a correct high-pass maps this uniform image
+        // to zero, which would mask the condition under test).
+        let processor = RtmProcessor::new(RtmSettings {
+            imaging_condition: ImagingCondition::ZeroLag,
+            apply_laplacian: false,
+            ..RtmSettings::default()
+        });
 
         let source_field = Array3::ones((10, 10, 10));
         let receiver_field = Array3::ones((10, 10, 10));
@@ -266,6 +294,7 @@ mod tests {
     fn normalized_condition_gives_illumination_compensated_reflectivity() {
         let settings = RtmSettings {
             imaging_condition: ImagingCondition::Normalized,
+            apply_laplacian: false,
             ..RtmSettings::default()
         };
         let processor = RtmProcessor::new(settings);
@@ -307,5 +336,131 @@ mod tests {
         let lap = RtmProcessor::compute_laplacian_3d(&field, 2, 2, 2, &grid);
         // (1+1−12) + (1+1−12) + (1+1−12) = −10 − 10 − 10 = −30
         assert!((lap + 30.0).abs() < f64::EPSILON);
+    }
+
+    /// Constant image filters to exactly zero everywhere (DC gain 0).
+    ///
+    /// Pallas oracle criterion 1. The old `I + 0.1·ΔI` form passed DC with
+    /// gain 1; the corrected `-ΔI` high-pass removes it. Faces included:
+    /// every sample must be zero, not just the interior.
+    #[test]
+    fn laplacian_filter_constant_image_gives_zero_everywhere() {
+        let grid = Grid::new(8, 8, 8, 1e-3, 1e-3, 1e-3).unwrap();
+        let processor = RtmProcessor::default(); // apply_laplacian: true
+
+        let source_field = Array3::ones((8, 8, 8));
+        let receiver_field = Array3::ones((8, 8, 8));
+
+        let image = processor
+            .migrate(&source_field, &receiver_field, &grid)
+            .unwrap();
+
+        assert!(
+            image.iter().all(|&v| v == 0.0),
+            "DC must vanish everywhere, max |v| = {}",
+            image.iter().fold(0.0_f64, |m, &v| m.max(v.abs()))
+        );
+    }
+
+    /// Same physical quadratic field at two spacings filters identically.
+    ///
+    /// Pallas oracle criterion 3 (grid independence). For `f = x²` the
+    /// central second difference is exact, so the interior filtered value
+    /// must be `-2` at both `dx = 1` and `dx = 0.5` over the same `[0, 8]` m
+    /// extent. The old dimensional `0.1` weight scaled as `1/dx²`.
+    #[test]
+    fn laplacian_filter_quadratic_matches_at_two_spacings() {
+        for (n, dx) in [(9_usize, 1.0_f64), (17_usize, 0.5_f64)] {
+            let grid = Grid::new(n, 3, 3, dx, dx, dx).unwrap();
+            let mut field = Array3::zeros((n, 3, 3));
+            for ([i, j, k], v) in field.indexed_iter_mut().expect("contiguous test field") {
+                let x = i as f64 * dx;
+                *v = x * x;
+                let _ = (j, k);
+            }
+
+            let mut image = field;
+            RtmProcessor::apply_laplacian_filter(&mut image, &grid);
+
+            // Interior: -d²x²/dx² = -2 exactly (FD exact on quadratics).
+            assert!(
+                (image[[n / 2, 1, 1]] + 2.0).abs() < 1e-12,
+                "dx = {dx}: interior = {}, want -2",
+                image[[n / 2, 1, 1]]
+            );
+        }
+    }
+
+    /// High-pass response: smooth content suppressed, Nyquist amplified.
+    ///
+    /// Pallas oracle criterion 2. A wide Gaussian (peak 1) must shrink well
+    /// below its input amplitude, while a ±1 checkerboard (Nyquist mode)
+    /// must grow far above it. The old form did the reverse at mm spacing
+    /// (gain −1.2e6, sign-flipped) and ~nothing at 10 m (gain 0.988).
+    #[test]
+    fn laplacian_filter_suppresses_smooth_amplifies_nyquist() {
+        let grid = Grid::new(16, 16, 16, 1.0, 1.0, 1.0).unwrap();
+
+        let mut smooth = Array3::zeros((16, 16, 16));
+        for ([i, j, k], v) in smooth.indexed_iter_mut().expect("contiguous test field") {
+            let r2 = (i as f64 - 7.5).powi(2) + (j as f64 - 7.5).powi(2) + (k as f64 - 7.5).powi(2);
+            *v = (-r2 / (2.0 * 3.0_f64.powi(2))).exp();
+        }
+        RtmProcessor::apply_laplacian_filter(&mut smooth, &grid);
+        let smooth_centre = smooth[[7, 7, 7]].abs();
+        assert!(
+            smooth_centre < 0.5,
+            "smooth Gaussian peak 1 must be suppressed, got {smooth_centre}"
+        );
+
+        let mut checker = Array3::zeros((16, 16, 16));
+        for ([i, j, k], v) in checker.indexed_iter_mut().expect("contiguous test field") {
+            *v = if (i + j + k) % 2 == 0 { 1.0 } else { -1.0 };
+        }
+        RtmProcessor::apply_laplacian_filter(&mut checker, &grid);
+        let checker_max = checker.iter().fold(0.0_f64, |m, &v| m.max(v.abs()));
+        assert!(
+            checker_max > 10.0,
+            "Nyquist checkerboard must be amplified, got {checker_max}"
+        );
+    }
+
+    /// Faces are filtered and singleton axes still propagate the filter.
+    ///
+    /// Pallas oracle criterion 4. On an `(8, 1, 8)` grid with an
+    /// x-quadratic field the output must differ from the input (the old
+    /// empty `1..ny-1` loop was a bit-identical no-op): interior `-2`,
+    /// Neumann-mirrored face `-1`, and zero contribution from the singleton
+    /// y axis (no panic, no NaN).
+    #[test]
+    fn laplacian_filter_covers_faces_and_singleton_axis() {
+        let grid = Grid::new(8, 1, 8, 1.0, 1.0, 1.0).unwrap();
+        let mut field = Array3::zeros((8, 1, 8));
+        for ([i, j, k], v) in field.indexed_iter_mut().expect("contiguous test field") {
+            *v = (i as f64).powi(2);
+            let _ = (j, k);
+        }
+        let input = field.clone();
+
+        RtmProcessor::apply_laplacian_filter(&mut field, &grid);
+
+        assert!(
+            field.iter().zip(input.iter()).any(|(&a, &b)| a != b),
+            "ny = 1 grid must be filtered, not a no-op"
+        );
+        assert!(
+            (field[[4, 0, 4]] + 2.0).abs() < 1e-12,
+            "interior = {}, want -2",
+            field[[4, 0, 4]]
+        );
+        assert!(
+            (field[[0, 0, 4]] + 1.0).abs() < 1e-12,
+            "mirrored face = {}, want -1",
+            field[[0, 0, 4]]
+        );
+        assert!(
+            field.iter().all(|v| v.is_finite()),
+            "no NaN or infinite samples"
+        );
     }
 }
