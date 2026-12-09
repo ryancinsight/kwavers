@@ -1,7 +1,7 @@
 //! Tests for photoacoustic image reconstruction.
 
 use super::core::{
-    compute_detector_positions, interpolate_detector_signal, time_reversal_reconstruction,
+    compute_detector_positions, interpolate_detector_signal, universal_back_projection,
 };
 use eunomia::assert_relative_eq;
 use kwavers_core::constants::fundamental::SOUND_SPEED_WATER_SIM;
@@ -81,10 +81,14 @@ fn test_boundary_clamping() {
 }
 
 #[test]
-fn test_time_reversal_reconstruction_basic() {
+fn test_ubp_reconstruction_basic() {
     let grid = Grid::new(16, 16, 8, 0.001, 0.001, 0.001).unwrap();
 
-    let n_time = 20;
+    // The window must cover the source-to-detector arrival time
+    // (3.2 mm / c ≈ 2.13 µs): with 20 samples it never did, and the old
+    // reversed-time implementation only produced an image by clamping
+    // out-of-window samples onto the pulse tail (issue #1370).
+    let n_time = 40;
     let dt = 1e-7;
     let mut pressure_fields = Vec::with_capacity(n_time);
     let time_points: Vec<f64> = (0..n_time).map(|i| i as f64 * dt).collect();
@@ -119,7 +123,7 @@ fn test_time_reversal_reconstruction_basic() {
     }
 
     let reconstructed =
-        time_reversal_reconstruction(&grid, &pressure_fields, &time_points, speed_of_sound, 36)
+        universal_back_projection(&grid, &pressure_fields, &time_points, speed_of_sound, 36)
             .unwrap();
 
     assert_eq!(reconstructed.shape(), [16, 16, 8]);
@@ -146,14 +150,133 @@ fn test_time_reversal_reconstruction_basic() {
     assert!(max_intensity > 0.0, "Maximum intensity should be positive");
 }
 
+/// Regression test for issue #1370: an off-centre point source must
+/// reconstruct at its true position with the universal back-projection
+/// amplitude, not at the mirror locus produced by sampling the detector
+/// signals at the reversed time `T − τ`.
+///
+/// The synthetic source emits the exact far-field signal of a point
+/// initial pressure: a spherical wave whose time profile is the
+/// derivative of a Gaussian,
+/// `p(r, t) = (1/R) · h(t − R/c)`, `h(τ) = d/dτ exp(−(τ/w)²)`
+/// (the Kirchhoff solution for a δ-like initial pressure is proportional
+/// to δ′(t − R/c); a Gaussian initial ball of width `wc` gives this
+/// smoothed form). At the true source position every detector's
+/// arrival-time sample then has `p_d(τ_d) = h(0)/R_d = 0` and
+/// `∂p_d/∂t (τ_d) = h'(0)/R_d = −2/(w²R_d)`, so each UBP term is
+/// `2p − 2τ·∂p/∂t = 4τ_d/(w²R_d) = 4/(c·w²)` — independent of the
+/// detector — and the solid-angle-weighted mean is exactly `4/(c·w²)`.
+/// (A plain Gaussian pulse does not have this property: applied to
+/// Gaussian data the UBP derivative term amplifies late-side samples and
+/// the focus degrades, which is why this test uses the physical signal.)
 #[test]
-fn test_spherical_spreading_correction() {
+fn test_ubp_off_center_point_source() {
+    let grid = Grid::new(32, 32, 16, 0.001, 0.001, 0.001).unwrap();
+    let speed_of_sound = SOUND_SPEED_WATER_SIM;
+
+    // Off-centre source, in the detector plane (centre is (16, 16, 8)).
+    let (src_i, src_j, src_k) = (12usize, 18usize, 8usize);
+    let source = (
+        src_i as f64 * grid.dx,
+        src_j as f64 * grid.dy,
+        src_k as f64 * grid.dz,
+    );
+
+    let n_time = 240;
+    let dt = 5e-8;
+    let time_points: Vec<f64> = (0..n_time).map(|i| i as f64 * dt).collect();
+    // Shell thickness c·w ≈ 2.4 cells: wide enough that the trilinear
+    // sampling of the shell at the detectors keeps the peak slope (the
+    // amplitude anchor below) within a few percent, narrow enough to
+    // localise within a cell.
+    let width = 1.6e-6;
+
+    let mut pressure_fields = Vec::with_capacity(n_time);
+    for &time in &time_points {
+        let mut field = Array3::<f64>::zeros([32, 32, 16]);
+        for i in 0..32 {
+            for j in 0..32 {
+                for k in 0..16 {
+                    let dx = i as f64 * grid.dx - source.0;
+                    let dy = j as f64 * grid.dy - source.1;
+                    let dz = k as f64 * grid.dz - source.2;
+                    let distance = (dx * dx + dy * dy + dz * dz).sqrt();
+                    let arg = (time - distance / speed_of_sound) / width;
+                    // h(arg·w) = d/dτ exp(−(τ/w)²) at τ = arg·w.
+                    let h = -2.0 * arg / width * (-arg * arg).exp();
+                    field[[i, j, k]] = h / distance.max(1e-6);
+                }
+            }
+        }
+        pressure_fields.push(field);
+    }
+
+    let n_detectors = 64;
+    let reconstructed = universal_back_projection(
+        &grid,
+        &pressure_fields,
+        &time_points,
+        speed_of_sound,
+        n_detectors,
+    )
+    .unwrap();
+
+    // (1) Position: the peak must sit at the true source, within one cell.
+    let mut peak = f64::NEG_INFINITY;
+    let mut peak_idx = (0usize, 0usize, 0usize);
+    for i in 0..32 {
+        for j in 0..32 {
+            for k in 0..16 {
+                let v = reconstructed[[i, j, k]];
+                if v > peak {
+                    peak = v;
+                    peak_idx = (i, j, k);
+                }
+            }
+        }
+    }
+    assert!(
+        peak_idx.0.abs_diff(src_i) <= 1
+            && peak_idx.1.abs_diff(src_j) <= 1
+            && peak_idx.2.abs_diff(src_k) <= 1,
+        "peak at {peak_idx:?}, expected within one cell of ({src_i}, {src_j}, {src_k})"
+    );
+
+    // (2) Amplitude at the source voxel vs the closed-form UBP value
+    // 4/(c·w²) derived in the test doc above. The tolerance covers the
+    // trilinear sampling of the 2.4-cell shell at the detectors and the
+    // central-difference derivative at dt/w = 1/32.
+    let expected = 4.0 / (speed_of_sound * width * width);
+    let at_source = reconstructed[[src_i, src_j, src_k]];
+    let rel_err = (at_source - expected).abs() / expected;
+    assert!(
+        rel_err <= 0.20,
+        "amplitude at source {at_source}, analytic UBP expectation {expected} (rel err {rel_err:.3})"
+    );
+
+    // (3) The mirror point through the ring centre must be suppressed:
+    // back-projection at the arrival time focuses at the source, not at
+    // the locus cT − R_d the reversed-time sampling images.
+    let mirror = reconstructed[[2 * 16 - src_i, 2 * 16 - src_j, src_k]];
+    assert!(
+        at_source >= 3.0 * mirror.abs(),
+        "source value {at_source} should dominate mirror value {mirror}"
+    );
+}
+
+#[test]
+fn test_ubp_constant_field_is_uniform() {
+    // A constant detector signal (p ≡ 1, ∂p/∂t = 0) back-projects under
+    // UBP to the uniform value 2p = 2: the solid-angle weights normalise
+    // out. (The pre-#1370 implementation returned a position-dependent
+    // value here because its 1/R weights were never normalised; that
+    // spatial variation was an artefact of the defect, not physics.)
     let grid = Grid::new(16, 16, 8, 0.001, 0.001, 0.001).unwrap();
 
     let pressure_fields = vec![Array3::<f64>::from_elem([16, 16, 8], 1.0)];
     let time_points = vec![0.0];
 
-    let reconstructed = time_reversal_reconstruction(
+    let reconstructed = universal_back_projection(
         &grid,
         &pressure_fields,
         &time_points,
@@ -162,12 +285,8 @@ fn test_spherical_spreading_correction() {
     )
     .unwrap();
 
-    let center_value = reconstructed[[8, 8, 4]];
-    let edge_value = reconstructed[[0, 0, 0]];
-    assert_ne!(center_value, edge_value);
-
     for &val in reconstructed.iter() {
         assert!(val.is_finite());
-        assert!(val >= 0.0);
+        assert_relative_eq!(val, 2.0, epsilon = 1e-9);
     }
 }

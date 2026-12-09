@@ -7,9 +7,19 @@
 //!
 //! ### Universal Back-Projection (UBP)
 //!
+//! The initial pressure is recovered by back-projecting each detector's
+//! signal at the forward arrival time `τ = |r − r_d|/c`, with the
+//! derivative term and solid-angle weighting of Xu & Wang (2005):
+//!
 //! ```text
-//! p₀(r) = Σᵢ (1/|r - rᵢ|) · pᵢ(t = |r - rᵢ|/c)
+//! p₀(r) = (1/Ω(r)) · Σ_d ΔΩ_d(r) · [ 2·p_d(τ) − 2τ · ∂p_d/∂t (τ) ]
 //! ```
+//!
+//! where `ΔΩ_d(r) = cos θ_d · ΔS_d / |r − r_d|²` is the solid angle
+//! subtended by detector `d`'s surface patch at `r` and `Ω(r)` is the
+//! total subtended solid angle. See [`core`] for the conventions used.
+//! This is a back-projection, not wave-equation time reversal: no field
+//! is re-propagated.
 //!
 //! ## References
 //!
@@ -23,5 +33,5 @@ pub mod core;
 mod tests;
 
 pub use core::{
-    compute_detector_positions, interpolate_detector_signal, time_reversal_reconstruction,
+    compute_detector_positions, interpolate_detector_signal, universal_back_projection,
 };
