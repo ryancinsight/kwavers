@@ -459,7 +459,8 @@ mod tests {
     use super::*;
     use eunomia::Complex64;
     use kwavers_core::constants::fundamental::SOUND_SPEED_WATER_SIM;
-    use kwavers_core::constants::numerical::MHZ_TO_HZ;
+    use aequitas::systems::si::quantities::Frequency as SiFrequency;
+    use aequitas::systems::si::units::Megahertz;
     use leto::{Array1, Array2};
 
     /// Analytical sanity check: a single Gaussian pulse emitted from a point
@@ -471,7 +472,7 @@ mod tests {
     #[test]
     fn point_source_localizes_at_true_position() {
         let c = SOUND_SPEED_WATER_SIM;
-        let fs = 5.0 * MHZ_TO_HZ;
+        let fs = SiFrequency::<f64>::from_unit::<Megahertz>(5.0).into_base();
         let dt = 1.0 / fs;
 
         // Single point source at (depth=10mm, lateral=0).
@@ -656,7 +657,7 @@ mod tests {
         let delays = Array1::from_vec([1], vec![f64::NAN]).unwrap();
         let config = ImagingDasConfig::new(
             SOUND_SPEED_WATER_SIM,
-            MHZ_TO_HZ,
+            SiFrequency::<f64>::from_unit::<Megahertz>(1.0).into_base(),
             ImagingDasApodization::Rectangular,
         )
         .unwrap();
@@ -686,7 +687,7 @@ mod tests {
         let grid_points = Array2::from_shape_vec((1, 3), vec![0.0, 0.0, 0.0]).unwrap();
         let cfg = ImagingDasConfig::new(
             SOUND_SPEED_WATER_SIM,
-            MHZ_TO_HZ,
+            SiFrequency::<f64>::from_unit::<Megahertz>(1.0).into_base(),
             ImagingDasApodization::Rectangular,
         )
         .unwrap();
@@ -705,12 +706,12 @@ mod tests {
 
     #[test]
     fn rejects_non_positive_sound_speed() {
-        assert!(ImagingDasConfig::new(0.0, MHZ_TO_HZ, ImagingDasApodization::Rectangular).is_err());
+        assert!(ImagingDasConfig::new(0.0, SiFrequency::<f64>::from_unit::<Megahertz>(1.0).into_base(), ImagingDasApodization::Rectangular).is_err());
         assert!(
-            ImagingDasConfig::new(-1.0, MHZ_TO_HZ, ImagingDasApodization::Rectangular).is_err()
+            ImagingDasConfig::new(-1.0, SiFrequency::<f64>::from_unit::<Megahertz>(1.0).into_base(), ImagingDasApodization::Rectangular).is_err()
         );
         assert!(
-            ImagingDasConfig::new(f64::NAN, MHZ_TO_HZ, ImagingDasApodization::Rectangular).is_err()
+            ImagingDasConfig::new(f64::NAN, SiFrequency::<f64>::from_unit::<Megahertz>(1.0).into_base(), ImagingDasApodization::Rectangular).is_err()
         );
     }
 

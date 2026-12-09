@@ -4,7 +4,8 @@
 //! including algorithm selection, apodization windows, and performance metrics.
 
 use kwavers_core::constants::fundamental::SOUND_SPEED_TISSUE;
-use kwavers_core::constants::numerical::MHZ_TO_HZ;
+use aequitas::systems::si::quantities::Frequency as SiFrequency;
+use aequitas::systems::si::units::Megahertz;
 use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_transducer::beamforming::BeamformingCoreConfig;
 
@@ -110,7 +111,7 @@ impl Default for BeamformingConfig3D {
             voxel_spacing: (0.5e-3, 0.5e-3, 0.5e-3), // 0.5mm isotropic voxels
             num_elements_3d: (32, 32, 16),           // 32x32x16 = 16,384 elements
             element_spacing_3d: (0.3e-3, 0.3e-3, 0.5e-3), // λ/2 spacing at ~2.5MHz
-            center_frequency: 2.5 * MHZ_TO_HZ,
+            center_frequency: SiFrequency::<f64>::from_unit::<Megahertz>(2.5).into_base(),
             sampling_frequency: 50e6,
             sound_speed: SOUND_SPEED_TISSUE,
             transmit_steering_angles: Vec::new(),
@@ -206,7 +207,7 @@ mod tests {
         let config = BeamformingConfig3D::default();
         assert_eq!(config.volume_dims, (128, 128, 128));
         assert_eq!(config.num_elements_3d, (32, 32, 16));
-        assert_eq!(config.center_frequency, 2.5 * MHZ_TO_HZ);
+        assert_eq!(config.center_frequency, 2500000.0);
     }
 
     #[test]

@@ -1,5 +1,6 @@
 use kwavers_core::constants::fundamental::SOUND_SPEED_AIR;
-use kwavers_core::constants::numerical::MHZ_TO_HZ;
+use aequitas::systems::si::quantities::Frequency as SiFrequency;
+use aequitas::systems::si::units::Megahertz;
 
 use super::*;
 use kwavers_core::constants::numerical::TWO_PI;
@@ -51,7 +52,7 @@ fn test_physics_loss_config_validation() {
     );
 
     let config = PhysicsLossConfig {
-        frequency: MHZ_TO_HZ,
+        frequency: SiFrequency::<f64>::from_unit::<Megahertz>(1.0).into_base(),
         history_window: 0,
         ..Default::default()
     };
@@ -67,7 +68,7 @@ fn test_physics_loss_creation() {
     // k = 2πf/c = 2π·1e6/343 ≈ 18313 rad/m
     let config = PhysicsLossConfig::default();
     let loss = PhysicsInformedLoss::new(config).unwrap();
-    let k_expected = TWO_PI * MHZ_TO_HZ / SOUND_SPEED_AIR;
+    let k_expected = TWO_PI * 1000000.0 / SOUND_SPEED_AIR;
     assert!(
         (loss.wave_number() - k_expected).abs() < 1.0,
         "wave_number = {} (expected ≈ {k_expected})",
@@ -98,11 +99,11 @@ fn test_wave_equation_residual_3d() {
 
 #[test]
 fn test_wave_number_computation() {
-    let config = PhysicsLossConfig::default().with_wave_params(SOUND_SPEED_AIR, MHZ_TO_HZ);
+    let config = PhysicsLossConfig::default().with_wave_params(SOUND_SPEED_AIR, SiFrequency::<f64>::from_unit::<Megahertz>(1.0).into_base());
     let loss = PhysicsInformedLoss::new(config).unwrap();
 
     // k = 2πf/c = 2π·1e6/343 ≈ 18313
-    let k_expected = TWO_PI * MHZ_TO_HZ / SOUND_SPEED_AIR;
+    let k_expected = TWO_PI * 1000000.0 / SOUND_SPEED_AIR;
     assert!((loss.wave_number() - k_expected).abs() < 1.0);
 }
 
@@ -231,14 +232,14 @@ fn test_reset() {
 fn test_builder_pattern() {
     let config = PhysicsLossConfig::default()
         .with_loss_weights(0.7, 0.3)
-        .with_wave_params(400.0, 2.0 * MHZ_TO_HZ)
+        .with_wave_params(400.0, SiFrequency::<f64>::from_unit::<Megahertz>(2.0).into_base())
         .with_schedule(WeightSchedule::Linear { total_epochs: 50 })
         .without_history();
 
     assert!((config.lambda_data_init - 0.7).abs() < 1e-10);
     assert!((config.lambda_physics_init - 0.3).abs() < 1e-10);
     assert!((config.sound_speed - 400.0).abs() < 1e-10);
-    assert!((config.frequency - 2.0 * MHZ_TO_HZ).abs() < 1e-10);
+    assert!((config.frequency - 2000000.0).abs() < 1e-10);
     assert!(!config.track_history);
 }
 
@@ -253,7 +254,7 @@ fn test_builder_pattern() {
 ///   interior count = (5-2)² = 9 → mean = 9·k⁴/9 = k⁴
 #[test]
 fn wave_residual_2d_constant_field_equals_k_fourth() {
-    let config = PhysicsLossConfig::default().with_wave_params(SOUND_SPEED_AIR, MHZ_TO_HZ);
+    let config = PhysicsLossConfig::default().with_wave_params(SOUND_SPEED_AIR, SiFrequency::<f64>::from_unit::<Megahertz>(1.0).into_base());
     let loss_fn = PhysicsInformedLoss::new(config).unwrap();
     let k = loss_fn.wave_number();
     let expected = k.powi(4);
@@ -274,7 +275,7 @@ fn wave_residual_2d_constant_field_equals_k_fourth() {
 ///   interior count = (5-2)³ = 27 → mean = 27·k⁴/27 = k⁴
 #[test]
 fn wave_residual_3d_constant_field_equals_k_fourth() {
-    let config = PhysicsLossConfig::default().with_wave_params(SOUND_SPEED_AIR, MHZ_TO_HZ);
+    let config = PhysicsLossConfig::default().with_wave_params(SOUND_SPEED_AIR, SiFrequency::<f64>::from_unit::<Megahertz>(1.0).into_base());
     let loss_fn = PhysicsInformedLoss::new(config).unwrap();
     let k = loss_fn.wave_number();
     let expected = k.powi(4);
@@ -366,14 +367,14 @@ fn coherence_loss_mismatched_dims_is_infinity() {
 
 /// `wave_number` formula: k = 2πf/c.  Exact IEEE 754 check.
 ///
-/// c=343.0, f=MHZ_TO_HZ: k = 2π·1e6/343.
+/// c=343.0, f=1 MHz: k = 2π·1e6/343.
 /// Computed in test independently; both must be bitwise equal after the
 /// same floating-point operations.
 #[test]
 fn wave_number_exact_formula_verification() {
-    let config = PhysicsLossConfig::default().with_wave_params(SOUND_SPEED_AIR, MHZ_TO_HZ);
+    let config = PhysicsLossConfig::default().with_wave_params(SOUND_SPEED_AIR, SiFrequency::<f64>::from_unit::<Megahertz>(1.0).into_base());
     let loss_fn = PhysicsInformedLoss::new(config).unwrap();
-    let expected_k = TWO_PI * MHZ_TO_HZ / SOUND_SPEED_AIR;
+    let expected_k = TWO_PI * 1000000.0 / SOUND_SPEED_AIR;
     assert!(
         (loss_fn.wave_number() - expected_k).abs() < 1e-10,
         "wave_number = {} (expected {expected_k})",
