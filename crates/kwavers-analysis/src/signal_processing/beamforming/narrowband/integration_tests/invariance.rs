@@ -9,9 +9,9 @@ use crate::signal_processing::beamforming::{
     covariance::{CovarianceEstimator, CovariancePostProcess},
     utils::steering::SteeringVectorMethod,
 };
-use kwavers_core::constants::fundamental::SOUND_SPEED_WATER_SIM;
 use aequitas::systems::si::quantities::Frequency as SiFrequency;
 use aequitas::systems::si::units::Megahertz;
+use kwavers_core::constants::fundamental::SOUND_SPEED_WATER_SIM;
 use leto::Array3;
 
 #[test]

@@ -1,9 +1,9 @@
 use super::*;
 use crate::signal_processing::beamforming::covariance::CovariancePostProcess;
-use eunomia::assert_abs_diff_eq;
-use kwavers_core::constants::fundamental::SOUND_SPEED_WATER_SIM;
 use aequitas::systems::si::quantities::Frequency as SiFrequency;
 use aequitas::systems::si::units::Megahertz;
+use eunomia::assert_abs_diff_eq;
+use kwavers_core::constants::fundamental::SOUND_SPEED_WATER_SIM;
 use kwavers_core::constants::numerical::TWO_PI;
 use leto::Array3;
 
