@@ -11,6 +11,7 @@ pub mod photoacoustic;
 pub mod plane_recon;
 pub mod seismic;
 pub mod unified_sirt;
+pub mod ubp;
 
 mod back_projection;
 mod config;

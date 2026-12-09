@@ -15,6 +15,7 @@ use super::iterative::{IterativeAlgorithm, IterativeMethods};
 use super::linear_algebra::{PhotoacousticLinearSolver, PhotoacousticTvReport};
 use super::reconstruction_ops::Utils;
 use super::time_reversal::PhotoacousticTimeReversal;
+use super::super::ubp::{project_points, Acquisition, ApproximateWeight, ProjectionTerm, TraceLayout};
 
 /// Photoacoustic reconstruction algorithms
 #[derive(Debug, Clone)]
@@ -143,65 +144,23 @@ impl PhotoacousticReconstructor {
         sound_speed: f64,
         sampling_frequency: f64,
     ) -> KwaversResult<Vec<f64>> {
-        let [n_samples, n_sensors] = sensor_data.shape();
-        let dt = 1.0 / sampling_frequency;
-
-        // Apply preprocessing if configured
-        let processed_data = if let Some(bandpass) = self.config.bandpass_filter {
-            self.filters.apply_bandpass_filter(
-                &sensor_data.to_contiguous(),
-                bandpass,
-                sampling_frequency,
-            )?
-        } else {
-            sensor_data.to_contiguous()
-        };
-
-        // Apply envelope detection if configured
-        let processed_data = if self.config.envelope_detection {
-            self.filters.apply_envelope_detection(&processed_data)?
-        } else {
-            processed_data
-        };
-
-        // Grid spacing from config (physical units, metres)
-        let [dx, dy, dz] = self.config.grid_spacing;
-
-        // Perform back-projection
-        let mut values = Vec::with_capacity(grid_size[0] * grid_size[1] * grid_size[2]);
-        for i in 0..grid_size[0] {
-            for j in 0..grid_size[1] {
-                for k in 0..grid_size[2] {
-                    // Grid point position
-                    let grid_pos = [i as f64 * dx, j as f64 * dy, k as f64 * dz];
-
-                    // Sum contributions from all sensors
-                    let mut value = 0.0;
-                    for (sensor_idx, sensor_pos) in sensor_positions.iter().enumerate() {
-                        // Calculate distance from grid point to sensor
-                        let distance = Utils::euclidean_distance(&grid_pos, sensor_pos);
-
-                        // Calculate time of flight
-                        let time_idx = (distance / sound_speed / dt) as usize;
-
-                        if time_idx < n_samples {
-                            // Get sensor data at this time
-                            let sensor_value = processed_data[[time_idx, sensor_idx]];
-
-                            // Apply spherical spreading compensation
-                            let weight =
-                                Utils::calculate_back_projection_weight(distance, sound_speed, dt);
-
-                            value += sensor_value * weight;
-                        }
-                    }
-
-                    values.push(value / n_sensors as f64);
-                }
-            }
+        if self.config.envelope_detection {
+            return Err(KwaversError::InvalidInput("UBP requires signed pressure, not its envelope".to_owned()));
         }
-
-        Ok(values)
+        let [dx, dy, dz] = self.config.grid_spacing;
+        let [nx, ny, nz] = grid_size;
+        let grid = Grid::new(nx, ny, nz, dx, dy, dz)
+            .map_err(|_| KwaversError::InvalidInput("invalid PA reconstruction grid".to_owned()))?;
+        let acquisition = Acquisition::from_si(sound_speed, sampling_frequency, 0.0);
+        let volume = if let Some(bandpass) = self.config.bandpass_filter {
+            let processed = self.filters.apply_bandpass_filter(&sensor_data.to_contiguous(), bandpass, sampling_frequency)?;
+            project_points(&grid, processed.view(), TraceLayout::TimeSensor, sensor_positions,
+                acquisition, ApproximateWeight::Uniform, ProjectionTerm::Universal)?
+        } else {
+            project_points(&grid, sensor_data, TraceLayout::TimeSensor, sensor_positions,
+                acquisition, ApproximateWeight::Uniform, ProjectionTerm::Universal)?
+        };
+        Ok(volume.iter().copied().collect())
     }
 
     /// Filtered back-projection algorithm
@@ -218,14 +177,19 @@ impl PhotoacousticReconstructor {
             .filters
             .apply_fbp_filter(&sensor_data.to_contiguous())?;
 
-        // Perform back-projection with filtered data
-        self.universal_back_projection(
-            filtered_data.view(),
-            sensor_positions,
-            self.config.grid_size,
-            self.config.sound_speed,
-            self.config.sampling_frequency,
-        )
+        // The FBP filter already supplies its own spectral weighting. Do not
+        // silently compose it with the universal pressure-derivative operator.
+        let [nx, ny, nz] = self.config.grid_size;
+        let [dx, dy, dz] = self.config.grid_spacing;
+        let grid = Grid::new(nx, ny, nz, dx, dy, dz)
+            .map_err(|_| KwaversError::InvalidInput("invalid PA reconstruction grid".to_owned()))?;
+        let mut volume = project_points(&grid, filtered_data.view(), TraceLayout::TimeSensor,
+            sensor_positions, Acquisition::from_si(self.config.sound_speed, self.config.sampling_frequency, 0.0),
+            ApproximateWeight::Uniform, ProjectionTerm::Pressure)?;
+        if self.config.regularization_parameter > 0.0 {
+            volume = self.filters.apply_reconstruction_filter(&volume)?;
+        }
+        Ok(volume)
     }
 
     /// Time reversal reconstruction
