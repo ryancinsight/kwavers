@@ -3,7 +3,9 @@
 use aequitas::systems::si::quantities::{
     Dimensionless, Frequency, Length, ReciprocalLength, Velocity,
 };
-use eunomia::scaled_power::{checked_scaled_power_ratio_unit, scaled_power_ratio};
+use eunomia::scaled_power::{
+    checked_scaled_power_ratio_unit, positive_product_ratio, scaled_power_ratio,
+};
 use kwavers_core::constants::acoustic_parameters::{ABSORPTION_TISSUE, WATER_ABSORPTION_ALPHA_0};
 use kwavers_core::constants::numerical::{CM_TO_M, TWO_PI};
 use kwavers_core::constants::{DB_TO_NP, REFERENCE_FREQUENCY_HZ};
@@ -114,6 +116,11 @@ impl PowerLawAbsorption {
 
     /// Phase velocity from `c_p = c₀/(1 + c₀ α tan(πy/2)/(2πf))`.
     ///
+    /// Uses the evaluated binary64 attenuation, canonical `TWO_PI` and
+    /// reduced tangent. The exceptional rational path retains the products
+    /// without premature rounding; accuracy near a physical singularity
+    /// remains sensitive to the precision of those input factors.
+    ///
     /// # Errors
     /// Rejects invalid speed or frequency, a singular odd exponent when
     /// dispersion is enabled, and nonpositive phase velocity.
@@ -128,21 +135,51 @@ impl PowerLawAbsorption {
             return Ok(c0);
         }
         let exponent = self.exponent.into_base();
-        if exponent % 2.0 == 1.0 {
-            return Err(KwaversError::InvalidInput(
+        let tan_term = dispersion_tangent(exponent).ok_or_else(|| {
+            KwaversError::InvalidInput(
                 "Odd exponents are singular in the phase-velocity law".into(),
-            ));
+            )
+        })?;
+        if tan_term == 0.0 {
+            return Ok(c0);
         }
-        let tan_term = (std::f64::consts::FRAC_PI_2 * exponent).tan();
-        let correction = c0 * loss / (frequency * TWO_PI);
-        let denominator = 1.0 + correction.into_base() * tan_term;
-        let velocity = c0 / denominator;
-        if !velocity.as_base().is_finite() || velocity.into_base() <= 0.0 {
-            return Err(KwaversError::InvalidInput(
-                "Power-law phase velocity must be finite and positive".into(),
-            ));
-        }
-        Ok(velocity)
+        // Both denominator terms have frequency units after reducing the
+        // dimensionless tangent. Preserve their factors until the final
+        // rational evaluation; either product may exceed binary64 range.
+        let speed = c0.into_base();
+        let value = positive_product_ratio(
+            speed,
+            [TWO_PI, frequency.into_base()],
+            [speed, loss.into_base(), tan_term],
+        )
+        .filter(|v| *v > 0.0)
+        .ok_or_else(|| {
+            KwaversError::InvalidInput("Power-law phase velocity must be finite and positive".into())
+        })?;
+        Ok(Velocity::from_base(value))
+    }
+}
+
+// tan(pi*y/2) is periodic in y with period 2. Reduce before multiplying
+// by pi, and use cotangent next to an odd pole. Exact integer and
+// half-integer values avoid residuals from the rounded pi constant.
+fn dispersion_tangent(exponent: f64) -> Option<f64> {
+    let reduced = exponent % 2.0;
+    let half_pi = std::f64::consts::FRAC_PI_2;
+    if reduced == 0.0 {
+        Some(0.0)
+    } else if reduced == 1.0 {
+        None
+    } else if reduced == 0.5 {
+        Some(1.0)
+    } else if reduced == 1.5 {
+        Some(-1.0)
+    } else if reduced < 0.5 {
+        Some((half_pi * reduced).tan())
+    } else if reduced < 1.5 {
+        Some((half_pi * (1.0 - reduced)).tan().recip())
+    } else {
+        Some((half_pi * (reduced - 2.0)).tan())
     }
 }
 
