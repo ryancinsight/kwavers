@@ -162,7 +162,9 @@ impl PowerLawAbsorption {
         )
         .filter(|v| *v > 0.0)
         .ok_or_else(|| {
-            KwaversError::InvalidInput("Power-law phase velocity must be finite and positive".into())
+            KwaversError::InvalidInput(
+                "Power-law phase velocity must be finite and positive".into(),
+            )
         })?;
         Ok(Velocity::from_base(value))
     }
