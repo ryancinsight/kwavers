@@ -124,23 +124,22 @@ fn main() -> KwaversResult<()> {
         swe_config.frame_rate,
     )?;
 
-    let _ = writeln!(
-        std::io::stdout().lock(),
-        "   ✓ Tracked {} frames at {:.0} fps",
+    assert_eq!(
+        tracked_displacement.len(),
         swe_config.tracking_frames,
-        swe_config.frame_rate
+        "the tracked history must hold every configured frame"
     );
-    let min_disp = tracked_displacement
-        .magnitude()
-        .iter()
-        .fold(f64::INFINITY, |a: f64, &b| a.min(b));
-    let max_disp = tracked_displacement
-        .magnitude()
-        .iter()
-        .fold(f64::NEG_INFINITY, |a: f64, &b| a.max(b));
     let _ = writeln!(
         std::io::stdout().lock(),
-        "   ✓ Displacement range: {:.3} - {:.3} μm",
+        "   ✓ Tracked {} frames at {:.0} fps (dt = {:.1} μs)",
+        tracked_displacement.len(),
+        swe_config.frame_rate,
+        tracked_displacement.dt * 1e6
+    );
+    let (min_disp, max_disp) = tracked_displacement.magnitude_range();
+    let _ = writeln!(
+        std::io::stdout().lock(),
+        "   ✓ Displacement range over history: {:.3} - {:.3} μm",
         min_disp * 1e6,
         max_disp * 1e6
     );
@@ -166,7 +165,12 @@ fn main() -> KwaversResult<()> {
     );
     let config = ShearWaveInversionConfig::new(InversionMethod::TimeOfFlight);
     let inversion = ShearWaveInversion::new(config);
-    let elasticity_map = inversion.reconstruct(&tracked_displacement, &grid)?;
+    // The time-of-flight inversion consumes a single snapshot: use the final
+    // tracked frame, when the shear wave has traversed the region of interest.
+    let final_frame = tracked_displacement.frames.last().ok_or_else(|| {
+        KwaversError::InvalidInput("tracked history holds no frames".to_string())
+    })?;
+    let elasticity_map = inversion.reconstruct(final_frame, &grid)?;
 
     // Analyze results
     let _ = writeln!(std::io::stdout().lock(), "\n📈 Clinical Analysis:");
@@ -264,16 +268,19 @@ fn create_swe_parameters() -> KwaversResult<SWESimulationConfig> {
 }
 
 /// Simulate ultrafast displacement tracking
+///
+/// Returns the full tracked frame history: one field per frame at the
+/// configured frame rate, starting from the push displacement.
 fn track_shear_wave_propagation(
     displacement_field: &Array3<f64>,
-    _grid: &Grid,
+    grid: &Grid,
     _medium: &HomogeneousMedium,
-    _n_frames: usize,
-    _frame_rate: f64,
-) -> KwaversResult<kwavers_physics::acoustics::imaging::modalities::elastography::DisplacementField>
+    n_frames: usize,
+    frame_rate: f64,
+) -> KwaversResult<kwavers_physics::acoustics::imaging::modalities::elastography::displacement::TrackedDisplacement>
 {
-    let estimator = DisplacementEstimator::new(_grid);
-    let tracked = estimator.estimate(displacement_field)?;
+    let estimator = DisplacementEstimator::new(grid);
+    let tracked = estimator.track_history(displacement_field, n_frames, frame_rate)?;
     Ok(tracked)
 }
 
