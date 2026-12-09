@@ -77,7 +77,7 @@ fn thermal_index_benchmark(c: &mut Criterion) {
         let conventional: Vec<_> = (0..size)
             .map(|i| {
                 [
-                    1.0 + 0.001 * i as f64,
+                    1.0 + 2.0 * i as f64 / (size - 1) as f64,
                     4.4 + (i % 97) as f64,
                     25.0 + (i % 251) as f64,
                 ]
