@@ -14,10 +14,10 @@
 use super::*;
 use crate::signal_processing::beamforming::adaptive::subspace::{EigenspaceMV, MUSIC};
 use crate::signal_processing::beamforming::narrowband::steering::NarrowbandSteering;
-use eunomia::Complex64;
-use kwavers_core::constants::fundamental::SOUND_SPEED_WATER_SIM;
 use aequitas::systems::si::quantities::Frequency as SiFrequency;
 use aequitas::systems::si::units::Megahertz;
+use eunomia::Complex64;
+use kwavers_core::constants::fundamental::SOUND_SPEED_WATER_SIM;
 use kwavers_core::constants::numerical::TWO_PI;
 use leto::{Array1, Array2, Array3};
 use leto_ops::application::linalg::{hermitian_eigen_jacobi, HermitianEigenConfig};

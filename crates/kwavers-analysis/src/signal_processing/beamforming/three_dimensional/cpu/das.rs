@@ -206,9 +206,9 @@ mod tests {
     use crate::signal_processing::beamforming::three_dimensional::config::{
         Beamforming3dApodizationWindow, BeamformingConfig3D,
     };
-    use kwavers_core::constants::fundamental::SOUND_SPEED_WATER_SIM;
     use aequitas::systems::si::quantities::Frequency as SiFrequency;
     use aequitas::systems::si::units::Megahertz;
+    use kwavers_core::constants::fundamental::SOUND_SPEED_WATER_SIM;
     use leto::Array4;
 
     pub(super) fn make_config(

@@ -3,9 +3,9 @@
 use leto::Array2;
 
 use super::{Beamformer, TimeDomainBeamformer};
-use kwavers_core::constants::fundamental::SOUND_SPEED_TISSUE;
 use aequitas::systems::si::quantities::Frequency as SiFrequency;
 use aequitas::systems::si::units::Megahertz;
+use kwavers_core::constants::fundamental::SOUND_SPEED_TISSUE;
 use kwavers_core::error::KwaversResult;
 
 // Mock beamformer for trait validation

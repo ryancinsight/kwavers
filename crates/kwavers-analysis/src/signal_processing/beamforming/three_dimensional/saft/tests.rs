@@ -3,9 +3,9 @@ use leto::Array4;
 use super::super::{Beamforming3dApodizationWindow, BeamformingAlgorithm3D};
 use super::config::SaftConfig;
 use super::processor::{distance3, SaftProcessor};
-use kwavers_core::constants::fundamental::SOUND_SPEED_TISSUE;
 use aequitas::systems::si::quantities::Frequency as SiFrequency;
 use aequitas::systems::si::units::Megahertz;
+use kwavers_core::constants::fundamental::SOUND_SPEED_TISSUE;
 
 fn make_processor(nx: usize, ny: usize, nz: usize, ntx: usize, nrx: usize) -> SaftProcessor {
     use super::super::config::BeamformingConfig3D;

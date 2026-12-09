@@ -1,7 +1,7 @@
 use super::{ApodizationType, PamBeamformingMethod};
 use aequitas::systems::si::quantities::{Frequency, Length, Time};
-use aequitas::systems::si::units::{Hertz, Meter, Second};
 use aequitas::systems::si::units::Megahertz;
+use aequitas::systems::si::units::{Hertz, Meter, Second};
 use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_transducer::beamforming::BeamformingCoreConfig;
 

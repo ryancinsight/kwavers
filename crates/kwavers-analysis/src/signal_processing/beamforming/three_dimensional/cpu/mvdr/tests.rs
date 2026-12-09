@@ -1,8 +1,8 @@
 use super::*;
 use crate::signal_processing::beamforming::three_dimensional::config::BeamformingConfig3D;
-use kwavers_core::constants::fundamental::SOUND_SPEED_WATER_SIM;
 use aequitas::systems::si::quantities::Frequency as SiFrequency;
 use aequitas::systems::si::units::Megahertz;
+use kwavers_core::constants::fundamental::SOUND_SPEED_WATER_SIM;
 use kwavers_core::test_support::assert_invalid_input;
 use leto::Array4;
 
