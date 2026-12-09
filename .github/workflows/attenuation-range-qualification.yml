@@ -1,4 +1,4 @@
-name: Attenuation range qualification
+name: Attenuation and dispersion range qualification
 
 on:
   pull_request:
@@ -6,6 +6,8 @@ on:
       - 'crates/kwavers-medium/src/absorption/power_law.rs'
       - 'crates/kwavers-medium/src/absorption/power_law/**'
       - '.github/workflows/attenuation-range-qualification.yml'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
 
 permissions:
   contents: read
@@ -40,6 +42,8 @@ jobs:
         run: cargo test --locked --release -p kwavers-medium --lib absorption::power_law
       - name: Record native timings (informational)
         run: cargo test --locked --release -p kwavers-medium --lib benchmark_range_safe_typed_power_law -- --ignored --nocapture
+      - name: Record dispersion timing (informational)
+        run: cargo test --locked --release -p kwavers-medium --lib benchmark_range_safe_phase_velocity -- --ignored --nocapture
       - name: Check workspace formatting
         if: always()
         run: cargo fmt --all -- --check
@@ -51,7 +55,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env:
-      EUNOMIA_REV: 949b2f144b37bdcb4c54ee01a8612cfd96c9f626
+      EUNOMIA_REV: 111826d9a66ce0a137680a34803e0c20f26d706b
       LETO_REV: 90151445b5be93f4c721c5f00b204e627f0bc72b
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -72,8 +76,13 @@ jobs:
           from pathlib import Path
           path = Path("Cargo.toml")
           manifest = path.read_text()
-          old = 'eunomia = { git = "https://github.com/ryancinsight/eunomia", rev = "6291011eb22498b4978af2fc4fbde505aef04409" }'
-          assert manifest.count(old) == 1
+          import tomllib
+          pin = tomllib.loads(manifest)["patch"]["crates-io"]["eunomia"]
+          assert pin["git"] == "https://github.com/ryancinsight/eunomia"
+          rev = pin["rev"]
+          assert len(rev) == 40 and all(c in "0123456789abcdef" for c in rev)
+          old = 'eunomia = { git = "https://github.com/ryancinsight/eunomia", rev = "' + rev + '" }'
+          assert manifest.count(old) == 1, "expected one tracked Eunomia override"
           new = 'eunomia = { git = "https://github.com/ryancinsight/eunomia", rev = "' + os.environ["EUNOMIA_REV"] + '" }'
           new += '\nleto = { git = "https://github.com/ryancinsight/leto", rev = "' + os.environ["LETO_REV"] + '" }'
           new += '\nleto-ops = { git = "https://github.com/ryancinsight/leto", rev = "' + os.environ["LETO_REV"] + '" }'
@@ -100,3 +109,5 @@ jobs:
         run: cargo test --locked --release -p kwavers-medium --lib absorption::power_law
       - name: Measure mainline cohort typed path
         run: cargo test --locked --release -p kwavers-medium --lib benchmark_range_safe_typed_power_law -- --ignored --nocapture
+      - name: Measure mainline cohort dispersion path
+        run: cargo test --locked --release -p kwavers-medium --lib benchmark_range_safe_phase_velocity -- --ignored --nocapture
