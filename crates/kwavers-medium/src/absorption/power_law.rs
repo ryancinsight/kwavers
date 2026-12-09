@@ -4,7 +4,7 @@ use aequitas::systems::si::quantities::{
     Dimensionless, Frequency, Length, ReciprocalLength, Velocity,
 };
 use eunomia::scaled_power::{
-    checked_scaled_power_ratio_unit, positive_product_ratio, scaled_power_ratio,
+    checked_scaled_power_ratio_unit, positive_power_sum_ratio, scaled_power_ratio,
 };
 use kwavers_core::constants::acoustic_parameters::{ABSORPTION_TISSUE, WATER_ABSORPTION_ALPHA_0};
 use kwavers_core::constants::numerical::{CM_TO_M, TWO_PI};
@@ -116,10 +116,10 @@ impl PowerLawAbsorption {
 
     /// Phase velocity from `c_p = c₀/(1 + c₀ α tan(πy/2)/(2πf))`.
     ///
-    /// Uses the evaluated binary64 attenuation, canonical `TWO_PI` and
-    /// reduced tangent. The exceptional rational path retains the products
-    /// without premature rounding; accuracy near a physical singularity
-    /// remains sensitive to the precision of those input factors.
+    /// Retains the original attenuation-law factors through the final
+    /// phase-velocity evaluation. Uses canonical binary64 `TWO_PI` and a
+    /// reduced tangent; near a physical singularity the result remains
+    /// sensitive to the precision of those factors.
     ///
     /// # Errors
     /// Rejects invalid speed or frequency, a singular odd exponent when
@@ -130,8 +130,14 @@ impl PowerLawAbsorption {
                 "Sound speed must be finite and positive".into(),
             ));
         }
-        let loss = self.absorption_at_frequency(frequency)?;
-        if !self.dispersion_correction || frequency.into_base() == 0.0 || loss.into_base() == 0.0 {
+        let f = frequency.into_base();
+        if !f.is_finite() || f < 0.0 {
+            return Err(KwaversError::InvalidInput(
+                "Frequency must be finite and nonnegative".into(),
+            ));
+        }
+        let reference_loss = self.reference_loss.into_base();
+        if !self.dispersion_correction || f == 0.0 || reference_loss == 0.0 {
             return Ok(c0);
         }
         let exponent = self.exponent.into_base();
@@ -143,14 +149,16 @@ impl PowerLawAbsorption {
         if tan_term == 0.0 {
             return Ok(c0);
         }
-        // Both denominator terms have frequency units after reducing the
-        // dimensionless tangent. Preserve their factors until the final
-        // rational evaluation; either product may exceed binary64 range.
+        // Both denominator terms have frequency units. Preserve the
+        // attenuation power as well as its scale and the correction
+        // factors; the standalone loss need not be representable.
         let speed = c0.into_base();
-        let value = positive_product_ratio(
+        let value = positive_power_sum_ratio(
             speed,
-            [TWO_PI, frequency.into_base()],
-            [speed, loss.into_base(), tan_term],
+            [TWO_PI, f],
+            [speed, reference_loss, tan_term],
+            [f, self.reference_frequency.into_base()],
+            exponent,
         )
         .filter(|v| *v > 0.0)
         .ok_or_else(|| {
