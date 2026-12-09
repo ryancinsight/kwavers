@@ -189,9 +189,12 @@ impl RtmProcessor {
     /// `-ΔI` under refinement, so the same physical field sampled at `dx` and
     /// `dx/2` filters to the same values up to the `O(h²)` stencil truncation.
     ///
-    /// Boundary samples use the same central stencil with Neumann-mirrored
-    /// neighbours (out-of-range indices clamp to the edge), and singleton
-    /// axes (`n == 1`) contribute zero along that axis while the remaining
+    /// Faces use a second-order one-sided second-derivative stencil
+    /// (2*f0 - 5*f1 + 4*f2 - f3) / h^2 (needs n >= 4 on that axis,
+    /// zero face contribution when n < 4), and singleton axes
+    /// (`n == 1`) contribute zero along that axis while the remaining
+    /// axes still filter, so every sample is filtered, including faces and
+    /// 2-D (`ny == 1`) grids. A constant image filters to exactly zero.
     /// axes still filter — so every sample is filtered, including faces and
     /// 2-D (`ny == 1`) grids. A constant image filters to exactly zero.
     ///
@@ -213,25 +216,82 @@ impl RtmProcessor {
 
     /// Compute 3D Laplacian at grid point (i,j,k).
     ///
-    /// Second-order central differences with Neumann-mirrored boundaries:
-    /// neighbour indices clamp to `[0, n-1]`, so faces use a one-sided
-    /// stencil, singleton axes contribute exactly zero, and a constant field
-    /// yields exactly zero everywhere. Interior points are unaffected.
+    /// Interior: second-order central differences. Faces: second-order
+    /// one-sided second-derivative stencil (2*f0 - 5*f1 + 4*f2 - f3) / h^2,
+    /// exact on linear and quadratic fields so faces stay grid-independent.
+    /// Axes with n == 1 contribute exactly zero; face stencils need n >= 4
+    /// and contribute zero when n < 4. A constant field yields exactly zero
+    /// everywhere.
     #[must_use]
     fn compute_laplacian_3d(field: &Array3<f64>, i: usize, j: usize, k: usize, grid: &Grid) -> f64 {
         let [nx, ny, nz] = field.shape();
-        let xm = i.saturating_sub(1);
-        let xp = (i + 1).min(nx - 1);
-        let ym = j.saturating_sub(1);
-        let yp = (j + 1).min(ny - 1);
-        let zm = k.saturating_sub(1);
-        let zp = (k + 1).min(nz - 1);
-        let d2_dx2 = 2.0f64.mul_add(-field[[i, j, k]], field[[xp, j, k]] + field[[xm, j, k]])
-            / (grid.dx * grid.dx);
-        let d2_dy2 = 2.0f64.mul_add(-field[[i, j, k]], field[[i, yp, k]] + field[[i, ym, k]])
-            / (grid.dy * grid.dy);
-        let d2_dz2 = 2.0f64.mul_add(-field[[i, j, k]], field[[i, j, zp]] + field[[i, j, zm]])
-            / (grid.dz * grid.dz);
+        let centre = field[[i, j, k]];
+        let d2_dx2 = if nx <= 1 {
+            0.0
+        } else if i == 0 {
+            if nx < 4 {
+                0.0
+            } else {
+                (2.0 * field[[0, j, k]] - 5.0 * field[[1, j, k]] + 4.0 * field[[2, j, k]]
+                    - field[[3, j, k]])
+                    / (grid.dx * grid.dx)
+            }
+        } else if i + 1 >= nx {
+            if nx < 4 {
+                0.0
+            } else {
+                (2.0 * field[[nx - 1, j, k]] - 5.0 * field[[nx - 2, j, k]]
+                    + 4.0 * field[[nx - 3, j, k]]
+                    - field[[nx - 4, j, k]])
+                    / (grid.dx * grid.dx)
+            }
+        } else {
+            (field[[i + 1, j, k]] + field[[i - 1, j, k]] - 2.0 * centre) / (grid.dx * grid.dx)
+        };
+        let d2_dy2 = if ny <= 1 {
+            0.0
+        } else if j == 0 {
+            if ny < 4 {
+                0.0
+            } else {
+                (2.0 * field[[i, 0, k]] - 5.0 * field[[i, 1, k]] + 4.0 * field[[i, 2, k]]
+                    - field[[i, 3, k]])
+                    / (grid.dy * grid.dy)
+            }
+        } else if j + 1 >= ny {
+            if ny < 4 {
+                0.0
+            } else {
+                (2.0 * field[[i, ny - 1, k]] - 5.0 * field[[i, ny - 2, k]]
+                    + 4.0 * field[[i, ny - 3, k]]
+                    - field[[i, ny - 4, k]])
+                    / (grid.dy * grid.dy)
+            }
+        } else {
+            (field[[i, j + 1, k]] + field[[i, j - 1, k]] - 2.0 * centre) / (grid.dy * grid.dy)
+        };
+        let d2_dz2 = if nz <= 1 {
+            0.0
+        } else if k == 0 {
+            if nz < 4 {
+                0.0
+            } else {
+                (2.0 * field[[i, j, 0]] - 5.0 * field[[i, j, 1]] + 4.0 * field[[i, j, 2]]
+                    - field[[i, j, 3]])
+                    / (grid.dz * grid.dz)
+            }
+        } else if k + 1 >= nz {
+            if nz < 4 {
+                0.0
+            } else {
+                (2.0 * field[[i, j, nz - 1]] - 5.0 * field[[i, j, nz - 2]]
+                    + 4.0 * field[[i, j, nz - 3]]
+                    - field[[i, j, nz - 4]])
+                    / (grid.dz * grid.dz)
+            }
+        } else {
+            (field[[i, j, k + 1]] + field[[i, j, k - 1]] - 2.0 * centre) / (grid.dz * grid.dz)
+        };
 
         d2_dx2 + d2_dy2 + d2_dz2
     }
@@ -430,7 +490,7 @@ mod tests {
     /// Pallas oracle criterion 4. On an `(8, 1, 8)` grid with an
     /// x-quadratic field the output must differ from the input (the old
     /// empty `1..ny-1` loop was a bit-identical no-op): interior `-2`,
-    /// Neumann-mirrored face `-1`, and zero contribution from the singleton
+    /// one-sided face `-2`, and zero contribution from the singleton
     /// y axis (no panic, no NaN).
     #[test]
     fn laplacian_filter_covers_faces_and_singleton_axis() {
@@ -454,13 +514,99 @@ mod tests {
             field[[4, 0, 4]]
         );
         assert!(
-            (field[[0, 0, 4]] + 1.0).abs() < 1e-12,
-            "mirrored face = {}, want -1",
+            (field[[0, 0, 4]] + 2.0).abs() < 1e-12,
+            "one-sided face = {}, want -2",
             field[[0, 0, 4]]
         );
         assert!(
             field.iter().all(|v| v.is_finite()),
             "no NaN or infinite samples"
         );
+    }
+
+    /// Linear fields filter to zero on faces at every spacing.
+    ///
+    /// Owner review on #1690: the clamped face reduced to (f1-f0)/h^2, so
+    /// f=x gave 1/h on faces and diverged under refinement. The one-sided
+    /// second-derivative face is exact on linears: face and interior are 0
+    /// at both dx = 1 and dx = 0.5 over the same extent.
+    #[test]
+    fn laplacian_filter_linear_field_zero_on_faces_at_two_spacings() {
+        for (n, dx) in [(9_usize, 1.0_f64), (17_usize, 0.5_f64)] {
+            let grid = Grid::new(n, 3, 3, dx, dx, dx).unwrap();
+            let mut field = Array3::zeros((n, 3, 3));
+            for ([i, j, k], v) in field.indexed_iter_mut().expect("contiguous test field") {
+                *v = i as f64 * dx;
+                let _ = (j, k);
+            }
+            RtmProcessor::apply_laplacian_filter(&mut field, &grid);
+            assert!(
+                field[[0, 1, 1]].abs() < 1e-12,
+                "dx = {dx}: face = {}, want 0",
+                field[[0, 1, 1]]
+            );
+            assert!(
+                field[[n - 1, 1, 1]].abs() < 1e-12,
+                "dx = {dx}: far face = {}, want 0",
+                field[[n - 1, 1, 1]]
+            );
+            assert!(
+                field[[n / 2, 1, 1]].abs() < 1e-12,
+                "dx = {dx}: interior = {}, want 0",
+                field[[n / 2, 1, 1]]
+            );
+        }
+    }
+
+    /// Quadratic faces are spacing-independent.
+    ///
+    /// For f = x^2 the true -Laplacian is -2 everywhere along x (y/z flat).
+    /// Both faces must give -2 at dx = 1 and dx = 0.5, matching the interior.
+    #[test]
+    fn laplacian_filter_quadratic_faces_match_interior_at_two_spacings() {
+        for (n, dx) in [(9_usize, 1.0_f64), (17_usize, 0.5_f64)] {
+            let grid = Grid::new(n, 3, 3, dx, dx, dx).unwrap();
+            let mut field = Array3::zeros((n, 3, 3));
+            for ([i, j, k], v) in field.indexed_iter_mut().expect("contiguous test field") {
+                let x = i as f64 * dx;
+                *v = x * x;
+                let _ = (j, k);
+            }
+            RtmProcessor::apply_laplacian_filter(&mut field, &grid);
+            assert!(
+                (field[[0, 1, 1]] + 2.0).abs() < 1e-12,
+                "dx = {dx}: face = {}, want -2",
+                field[[0, 1, 1]]
+            );
+            assert!(
+                (field[[n - 1, 1, 1]] + 2.0).abs() < 1e-12,
+                "dx = {dx}: far face = {}, want -2",
+                field[[n - 1, 1, 1]]
+            );
+            assert!(
+                (field[[n / 2, 1, 1]] + 2.0).abs() < 1e-12,
+                "dx = {dx}: interior = {}, want -2",
+                field[[n / 2, 1, 1]]
+            );
+        }
+    }
+
+    /// Narrow axes below the 4-point face width contribute zero on faces.
+    ///
+    /// Explicit policy for n = 2 and n = 3: no invented values, so a
+    /// constant field still filters to exactly zero and nothing diverges.
+    #[test]
+    fn laplacian_filter_narrow_axes_faces_contribute_zero() {
+        for n in [2_usize, 3_usize] {
+            let grid = Grid::new(n, n, n, 1.0, 1.0, 1.0).unwrap();
+            let field = Array3::ones((n, n, n));
+            let mut image = field;
+            RtmProcessor::apply_laplacian_filter(&mut image, &grid);
+            assert!(
+                image.iter().all(|&v| v == 0.0),
+                "n = {n}: constant must stay zero, max = {}",
+                image.iter().fold(0.0_f64, |m, &v| m.max(v.abs()))
+            );
+        }
     }
 }
