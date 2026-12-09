@@ -55,7 +55,8 @@ pub trait Validatable {
 // - Szabo (1994) for fractional absorption
 // - published benchmarks for accuracy
 
-use kwavers_core::constants::numerical::MHZ_TO_HZ;
+use aequitas::systems::si::quantities::Frequency as SiFrequency;
+use aequitas::systems::si::units::Megahertz;
 use kwavers_grid::Grid;
 use log::info;
 
@@ -125,7 +126,7 @@ pub fn validate_absorption_model(
     // For water: y = 2, α₀ = 0.0022 dB/(cm·MHz²)
 
     let alpha_theory = kwavers_core::constants::acoustic_parameters::WATER_ABSORPTION_ALPHA_0
-        * (frequency / kwavers_core::constants::MHZ_TO_HZ).powi(2);
+        * (SiFrequency::from_base(frequency).in_unit::<Megahertz>()).powi(2);
     let alpha_np_m = alpha_theory * kwavers_core::constants::DB_TO_NP * 100.0; // dB/cm -> Np/m: x DB_TO_NP [Np/dB] x 100 [cm/m]
 
     // Get implementation's absorption
@@ -193,10 +194,20 @@ pub fn validate_all(
     reports.push(validate_cfl_condition(grid, dt, c_max));
 
     // Dispersion validation
-    reports.push(validate_fdtd_dispersion(grid, dt, MHZ_TO_HZ, c_max));
+    reports.push(validate_fdtd_dispersion(
+        grid,
+        dt,
+        SiFrequency::from_unit::<Megahertz>(1.0).into_base(),
+        c_max,
+    ));
 
     // Absorption validation
-    reports.push(validate_absorption_model(MHZ_TO_HZ, 0.0, medium, grid));
+    reports.push(validate_absorption_model(
+        SiFrequency::from_unit::<Megahertz>(1.0).into_base(),
+        0.0,
+        medium,
+        grid,
+    ));
 
     // Print summary
     info!("=== VALIDATION REPORT ===");

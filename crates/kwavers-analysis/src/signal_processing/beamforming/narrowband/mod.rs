@@ -243,8 +243,9 @@ pub use subspace_spectrum::{
 mod tests {
     use super::*;
     use crate::signal_processing::beamforming::covariance::CovariancePostProcess;
+    use aequitas::systems::si::quantities::Frequency as SiFrequency;
+    use aequitas::systems::si::units::Megahertz;
     use kwavers_core::constants::fundamental::SOUND_SPEED_WATER_SIM;
-    use kwavers_core::constants::numerical::MHZ_TO_HZ;
 
     #[test]
     fn steering_module_exports_accessible() {
@@ -272,7 +273,7 @@ mod tests {
 
         let scenario = SnapshotScenario {
             frequency_hz: 100_000.0,
-            sampling_frequency_hz: MHZ_TO_HZ,
+            sampling_frequency_hz: SiFrequency::<f64>::from_unit::<Megahertz>(1.0).into_base(),
             fractional_bandwidth: Some(0.05),
             prefer_robustness: true,
             prefer_time_resolution: false,
@@ -299,7 +300,7 @@ mod tests {
 
         let positions = vec![[0.0, 0.0, 0.0], [0.01, 0.0, 0.0]];
         let cfg = CaponSpectrumConfig {
-            frequency_hz: MHZ_TO_HZ,
+            frequency_hz: SiFrequency::<f64>::from_unit::<Megahertz>(1.0).into_base(),
             sound_speed: SOUND_SPEED_WATER_SIM,
             diagonal_loading: 1e-3,
             covariance:

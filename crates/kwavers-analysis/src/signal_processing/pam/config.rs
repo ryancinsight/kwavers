@@ -1,7 +1,7 @@
 use super::{ApodizationType, PamBeamformingMethod};
 use aequitas::systems::si::quantities::{Frequency, Length, Time};
+use aequitas::systems::si::units::Megahertz;
 use aequitas::systems::si::units::{Hertz, Meter, Second};
-use kwavers_core::constants::numerical::MHZ_TO_HZ;
 use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_transducer::beamforming::BeamformingCoreConfig;
 
@@ -104,7 +104,7 @@ impl Default for PamBeamformingConfig {
             method: PamBeamformingMethod::DelayAndSum,
             frequency_range: (
                 Frequency::from_unit::<Hertz>(20e3),
-                Frequency::from_unit::<Hertz>(10.0 * MHZ_TO_HZ),
+                Frequency::from_unit::<Megahertz>(10.0),
             ),
             spatial_resolution: Length::from_unit::<Meter>(1e-3),
             apodization: ApodizationType::Hamming,
@@ -176,11 +176,11 @@ impl Default for PAMConfig {
                 ),
                 (
                     Frequency::from_unit::<Hertz>(500e3),
-                    Frequency::from_unit::<Hertz>(2.0 * MHZ_TO_HZ),
+                    Frequency::from_unit::<Megahertz>(2.0),
                 ),
                 (
-                    Frequency::from_unit::<Hertz>(2.0 * MHZ_TO_HZ),
-                    Frequency::from_unit::<Hertz>(10.0 * MHZ_TO_HZ),
+                    Frequency::from_unit::<Megahertz>(2.0),
+                    Frequency::from_unit::<Megahertz>(10.0),
                 ),
             ],
             integration_time: Time::from_unit::<Second>(0.1),

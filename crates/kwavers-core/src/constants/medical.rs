@@ -1,5 +1,14 @@
 //! Medical and bioeffects constants
 
+use aequitas::{
+    quantity::Quantity,
+    systems::si::{
+        quantities::Power,
+        units::{Hertz, Meter, SquareCentimeter, Watt},
+    },
+    unit::{prefixes::Milli, Prefixed, Product, Quotient, UnitDimension},
+};
+
 /// FDA derating factor for in situ intensity
 pub const FDA_DERATING_FACTOR: f64 = 0.3;
 
@@ -83,26 +92,43 @@ pub const BLOOD_SPECIFIC_HEAT: f64 = 3617.0;
 /// Typical HIFU focal intensity (W/cm²)
 pub const HIFU_FOCAL_INTENSITY: f64 = 1000.0;
 
+/// Aequitas-composed milliwatt (available on the shared 0.5 provider).
+pub type Milliwatt = Prefixed<Milli, Watt>;
+
+/// Aequitas-composed milliwatt per square centimetre.
+pub type MilliwattPerSquareCentimeter = Quotient<Milliwatt, SquareCentimeter>;
+
+/// Power per length; the dimension is derived by Aequitas, not redefined here.
+///
+/// ```compile_fail
+/// use kwavers_core::constants::medical::{PowerPerLength, MilliwattPerSquareCentimeter};
+/// let _ = PowerPerLength::from_unit::<MilliwattPerSquareCentimeter>(50.0);
+/// ```
+pub type PowerPerLength = Quantity<f64, <Quotient<Watt, Meter> as UnitDimension>::Dimension>;
+
+/// Power times frequency, derived by Aequitas's unit algebra.
+pub type PowerFrequency = Quantity<f64, <Product<Watt, Hertz> as UnitDimension>::Dimension>;
+
 /// IEC 62359:2010+A1:2017 Eqs. (12), (22), and (25) denominator in mW·MHz.
 ///
 /// Used with bounded-square output power and acoustic working frequency
 /// for at-surface TIS and below-surface scanning TIB.
-pub const IEC_TIS_DIVISOR: f64 = 210.0;
+pub const IEC_TIS_DIVISOR: PowerFrequency = PowerFrequency::from_base(210_000.0);
 
 /// IEC 62359:2010+A1:2017 Eq. (19) denominator for the power–intensity
 /// branch of below-surface non-scanning TIB, in mW/cm.
-pub const IEC_TIB_POWER_INTENSITY_DIVISOR_MW_PER_CM: f64 = 50.0;
+pub const IEC_TIB_POWER_LENGTH_DIVISOR: PowerPerLength = PowerPerLength::from_base(5.0);
 
 /// IEC 62359:2010+A1:2017 Eq. (20) denominator for the power-only
 /// branch of below-surface non-scanning TIB, in mW.
-pub const IEC_TIB_POWER_DIVISOR_MW: f64 = 4.4;
+pub const IEC_TIB_POWER_DIVISOR: Power = Power::from_base(0.0044);
 
 /// IEC 62359:2010+A1:2017 Eqs. (17) and (24) denominator for TIC in mW/cm.
 ///
 /// Divide the output power by the equivalent aperture diameter in cm and
 /// then by this coefficient. Use the output beam area for non-scanning
 /// modes and the scanned aperture area for scanning modes.
-pub const IEC_TIC_COEFFICIENT_MW_PER_CM: f64 = 40.0;
+pub const IEC_TIC_COEFFICIENT: PowerPerLength = PowerPerLength::from_base(4.0);
 
 /// Default ultrasound frequency (Hz)
 pub const DEFAULT_ULTRASOUND_FREQUENCY: f64 = 1e6;

@@ -14,9 +14,11 @@
 use super::*;
 use crate::signal_processing::beamforming::adaptive::subspace::{EigenspaceMV, MUSIC};
 use crate::signal_processing::beamforming::narrowband::steering::NarrowbandSteering;
+use aequitas::systems::si::quantities::Frequency as SiFrequency;
+use aequitas::systems::si::units::Megahertz;
 use eunomia::Complex64;
 use kwavers_core::constants::fundamental::SOUND_SPEED_WATER_SIM;
-use kwavers_core::constants::numerical::{MHZ_TO_HZ, TWO_PI};
+use kwavers_core::constants::numerical::TWO_PI;
 use leto::{Array1, Array2, Array3};
 use leto_ops::application::linalg::{hermitian_eigen_jacobi, HermitianEigenConfig};
 
@@ -127,7 +129,7 @@ fn build_source_covariance(
 fn subspace_beats_das_peak_to_sidelobe() {
     // 12-element λ/2 array, two sources at known lateral positions, depth 40 mm.
     let c = SOUND_SPEED_WATER_SIM;
-    let f = MHZ_TO_HZ; // 1 MHz
+    let f = SiFrequency::<f64>::from_unit::<Megahertz>(1.0).into_base(); // 1 MHz
     let lambda = c / f;
     let positions = linear_array(12, lambda / 2.0);
     let depth = 0.040;
@@ -207,8 +209,8 @@ fn end_to_end_localizes_single_tone_source() {
     // One narrowband tone-burst source; the public sensor_data → spectrum path must
     // score the true location above an off-target location for both methods.
     let c = SOUND_SPEED_WATER_SIM;
-    let f = MHZ_TO_HZ; // 1 MHz
-    let fs = 20.0 * MHZ_TO_HZ; // 20 MHz
+    let f = SiFrequency::<f64>::from_unit::<Megahertz>(1.0).into_base(); // 1 MHz
+    let fs = SiFrequency::<f64>::from_unit::<Megahertz>(20.0).into_base(); // 20 MHz
     let lambda = c / f;
     let positions = linear_array(10, lambda / 2.0);
     let n_samples = 1024usize;
@@ -258,8 +260,8 @@ fn rejects_too_many_sources() {
     let positions = linear_array(4, 1e-3);
     let data = Array3::<f64>::zeros((4, 1, 64));
     let cfg = SubspaceSpectrumConfig {
-        frequency_hz: MHZ_TO_HZ,
-        sampling_frequency_hz: 20.0 * MHZ_TO_HZ,
+        frequency_hz: SiFrequency::<f64>::from_unit::<Megahertz>(1.0).into_base(),
+        sampling_frequency_hz: SiFrequency::<f64>::from_unit::<Megahertz>(20.0).into_base(),
         sound_speed: SOUND_SPEED_WATER_SIM,
         num_sources: 4, // K must be < N = 4
         diagonal_loading: 1e-3,

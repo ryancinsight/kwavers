@@ -1,7 +1,7 @@
 use aequitas::systems::si::quantities::{Dimensionless, Frequency, Length, Time, Velocity};
-use aequitas::systems::si::units::{Hertz, MeterPerSecond};
+use aequitas::systems::si::units::Megahertz;
+use aequitas::systems::si::units::MeterPerSecond;
 use kwavers_core::constants::fundamental::SOUND_SPEED_TISSUE;
-use kwavers_core::constants::numerical::MHZ_TO_HZ;
 use serde::{Deserialize, Serialize};
 
 pub use kwavers_math::ApodizationType;
@@ -50,7 +50,7 @@ impl Default for DelayAndSumConfig {
     fn default() -> Self {
         Self {
             sound_speed: Velocity::from_unit::<MeterPerSecond>(SOUND_SPEED_TISSUE),
-            sampling_frequency: Frequency::from_unit::<Hertz>(5.0 * MHZ_TO_HZ),
+            sampling_frequency: Frequency::from_unit::<Megahertz>(5.0),
             detection_threshold: Dimensionless::from_base(3.0),
             window_size: 512,
             apodization: ApodizationType::Hamming,

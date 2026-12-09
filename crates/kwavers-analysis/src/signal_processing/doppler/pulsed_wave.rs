@@ -48,9 +48,10 @@
 //! - Kasai C et al. (1985). "Real-time two-dimensional blood flow imaging using
 //!   an autocorrelation technique." *IEEE Trans Sonics Ultrason* 32(3):458–464.
 
+use aequitas::systems::si::quantities::Frequency as SiFrequency;
+use aequitas::systems::si::units::Megahertz;
 use apollo::{fft_1d_complex, Complex64};
 use kwavers_core::constants::fundamental::SOUND_SPEED_TISSUE;
-use kwavers_core::constants::numerical::MHZ_TO_HZ;
 use kwavers_core::constants::numerical::TWO_PI;
 use kwavers_core::error::{KwaversError, KwaversResult};
 use leto::{Array1, ArrayView1};
@@ -77,10 +78,10 @@ pub struct PWDConfig {
 impl Default for PWDConfig {
     fn default() -> Self {
         Self {
-            center_frequency: 5.0 * MHZ_TO_HZ, // 5 MHz
-            prf: 4e3,                          // 4 kHz PRF
-            sample_volume_depth: 0.05,         // 5 cm
-            sample_volume_length: 0.005,       // 5 mm gate
+            center_frequency: SiFrequency::<f64>::from_unit::<Megahertz>(5.0).into_base(), // 5 MHz
+            prf: 4e3,                    // 4 kHz PRF
+            sample_volume_depth: 0.05,   // 5 cm
+            sample_volume_length: 0.005, // 5 mm gate
             fft_size: 128,
             c_sound: SOUND_SPEED_TISSUE, // m/s
             beam_angle: 0.0,             // 0° (parallel to flow)
@@ -433,7 +434,7 @@ mod tests {
         let config = PWDConfig {
             fft_size: 64,
             prf: 4_096.0,
-            center_frequency: 5.0 * MHZ_TO_HZ,
+            center_frequency: SiFrequency::<f64>::from_unit::<Megahertz>(5.0).into_base(),
             c_sound: SOUND_SPEED_TISSUE,
             beam_angle: 0.0,
             ..Default::default()
@@ -505,7 +506,7 @@ mod tests {
     #[test]
     fn test_velocity_axis_nyquist_limit() {
         let config = PWDConfig {
-            center_frequency: 5.0 * MHZ_TO_HZ,
+            center_frequency: SiFrequency::<f64>::from_unit::<Megahertz>(5.0).into_base(),
             prf: 4e3,
             c_sound: SOUND_SPEED_TISSUE,
             beam_angle: 0.0,
@@ -518,7 +519,7 @@ mod tests {
         assert_eq!(v_axis.len(), config.fft_size / 2 + 1);
 
         let v_max = pwd.max_velocity();
-        let expected_v_max = 4000.0 * SOUND_SPEED_TISSUE / (4.0 * 5.0 * MHZ_TO_HZ);
+        let expected_v_max = 4000.0 * SOUND_SPEED_TISSUE / (4.0 * 5000000.0);
         let rel_err = (v_max - expected_v_max).abs() / expected_v_max;
         assert!(
             rel_err < 1e-10,
