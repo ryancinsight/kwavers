@@ -3,9 +3,9 @@
 //! This module defines the configuration structures and enums for 3D beamforming,
 //! including algorithm selection, apodization windows, and performance metrics.
 
-use kwavers_core::constants::fundamental::SOUND_SPEED_TISSUE;
 use aequitas::systems::si::quantities::Frequency as SiFrequency;
 use aequitas::systems::si::units::Megahertz;
+use kwavers_core::constants::fundamental::SOUND_SPEED_TISSUE;
 use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_transducer::beamforming::BeamformingCoreConfig;
 
