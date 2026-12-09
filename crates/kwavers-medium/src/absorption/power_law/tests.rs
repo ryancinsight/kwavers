@@ -539,7 +539,10 @@ fn dispersion_matches_independent_physical_oracle() {
             Velocity::from_base(f64::from_bits(speed)),
         );
         if expected == u64::MAX || expected == 0 {
-            assert!(got.is_err(), "nonpositive or unrepresentable result: {line}");
+            assert!(
+                got.is_err(),
+                "nonpositive or unrepresentable result: {line}"
+            );
         } else {
             let got = got.expect("positive finite phase").into_base();
             if cancellation {
@@ -653,5 +656,7 @@ fn benchmark_range_safe_phase_velocity() {
         ns[7]
     });
     let percent = 100.0 * (range_safe / legacy - 1.0);
-    eprintln!("phase median ns/eval: legacy={legacy:.3} range_safe={range_safe:.3} ({percent:+.2}%)");
+    eprintln!(
+        "phase median ns/eval: legacy={legacy:.3} range_safe={range_safe:.3} ({percent:+.2}%)"
+    );
 }
