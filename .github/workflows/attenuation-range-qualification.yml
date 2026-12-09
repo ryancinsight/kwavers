@@ -40,6 +40,8 @@ jobs:
         run: cargo test --locked --release -p kwavers-medium --lib absorption::power_law
       - name: Record native timings (informational)
         run: cargo test --locked --release -p kwavers-medium --lib benchmark_range_safe_typed_power_law -- --ignored --nocapture
+      - name: Record dispersion timing (informational)
+        run: cargo test --locked --release -p kwavers-medium --lib benchmark_range_safe_phase_velocity -- --ignored --nocapture
       - name: Check workspace formatting
         if: always()
         run: cargo fmt --all -- --check
@@ -100,3 +102,5 @@ jobs:
         run: cargo test --locked --release -p kwavers-medium --lib absorption::power_law
       - name: Measure mainline cohort typed path
         run: cargo test --locked --release -p kwavers-medium --lib benchmark_range_safe_typed_power_law -- --ignored --nocapture
+      - name: Measure mainline cohort dispersion path
+        run: cargo test --locked --release -p kwavers-medium --lib benchmark_range_safe_phase_velocity -- --ignored --nocapture
