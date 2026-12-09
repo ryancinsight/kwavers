@@ -624,4 +624,88 @@ mod tests {
         assert_eq!(a.to_string(), b.to_string());
     }
 
+
+    // Deliberately not a timing assertion: the same numerical operation is
+    // measured in alternating order on one host and the full outputs compared.
+    #[test]
+    #[ignore = "manual paired throughput benchmark; run with --ignored --nocapture"]
+    fn paired_serial_moirai_throughput() {
+        use std::time::Instant;
+
+        let grid = Grid::new(64, 64, 4, 0.0001, 0.0001, 0.0002).unwrap();
+        let ns = 128;
+        let nt = 512;
+        let mut data = Array2::zeros([ns, nt]);
+        let geometry = (0..ns)
+            .map(|s| {
+                let phi = std::f64::consts::TAU * s as f64 / ns as f64;
+                Geometry::Point {
+                    position: [0.003 + 0.01 * phi.cos(), 0.003 + 0.01 * phi.sin(), 0.0],
+                    weight: ApproximateWeight::Uniform,
+                }
+            })
+            .collect::<Vec<_>>();
+        for s in 0..ns {
+            for t in 0..nt {
+                data[[s, t]] = (t as f64 * 0.1 + s as f64 * 0.03).sin();
+            }
+        }
+        let acquisition = Acquisition::from_si(1500.0, 20e6, 0.0);
+        let run_serial = || {
+            reconstruct::<false>(
+                &grid,
+                data.view(),
+                TraceLayout::SensorTime,
+                &geometry,
+                acquisition,
+                MissingArrival::ZeroExtend,
+                ProjectionTerm::Universal,
+            )
+            .unwrap()
+        };
+        let run_parallel = || {
+            reconstruct::<true>(
+                &grid,
+                data.view(),
+                TraceLayout::SensorTime,
+                &geometry,
+                acquisition,
+                MissingArrival::ZeroExtend,
+                ProjectionTerm::Universal,
+            )
+            .unwrap()
+        };
+        assert_eq!(run_serial(), run_parallel());
+        let mut serial = Vec::with_capacity(5);
+        let mut parallel = Vec::with_capacity(5);
+        for i in 0..5 {
+            let (a, b) = if i % 2 == 0 {
+                let start = Instant::now();
+                let a = run_serial();
+                serial.push(start.elapsed());
+                let start = Instant::now();
+                let b = run_parallel();
+                parallel.push(start.elapsed());
+                (a, b)
+            } else {
+                let start = Instant::now();
+                let b = run_parallel();
+                parallel.push(start.elapsed());
+                let start = Instant::now();
+                let a = run_serial();
+                serial.push(start.elapsed());
+                (a, b)
+            };
+            assert_eq!(a, b);
+        }
+        serial.sort_unstable();
+        parallel.sort_unstable();
+        eprintln!(
+            "UBP end-to-end serial={:?}, Moirai={:?}, speedup={:.3}x",
+            serial,
+            parallel,
+            serial[2].as_secs_f64() / parallel[2].as_secs_f64()
+        );
+    }
+
 }

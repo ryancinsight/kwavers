@@ -233,4 +233,60 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn public_ubp_adapters_preserve_layout_and_physical_grid() {
+        use crate::reconstruction::{
+            ReconstructionConfig, ReconstructionFilterType, UniversalBackProjection, WeightFunction,
+        };
+
+        let positions = [[-1.25, 0.0, 0.0], [1.25, 0.0, 0.0]];
+        let mut grid = kwavers_grid::Grid::new(2, 1, 1, 0.25, 1.0, 1.0).unwrap();
+        let config = ReconstructionPhotoacousticConfig {
+            algorithm: PhotoacousticAlgorithm::UniversalBackProjection,
+            sensor_positions: positions.to_vec(),
+            grid_size: [2, 1, 1],
+            grid_spacing: [0.25, 1.0, 1.0],
+            sound_speed: 1.0,
+            sampling_frequency: 1.0,
+            envelope_detection: false,
+            bandpass_filter: None,
+            regularization_parameter: 0.0,
+        };
+        let pa = PhotoacousticReconstructor::new(config);
+        let generic = UniversalBackProjection::new(WeightFunction::Uniform);
+        let general = ReconstructionConfig {
+            sound_speed: 1.0,
+            sampling_frequency: 1.0,
+            filter: ReconstructionFilterType::None,
+            ..ReconstructionConfig::default()
+        };
+        let mut st = Array2::zeros([2, 5]);
+        let mut ts = Array2::zeros([5, 2]);
+        for s in 0..2 {
+            for t in 0..5 {
+                let p = (s + 1) as f64 * (t * t) as f64;
+                st[[s, t]] = p;
+                ts[[t, s]] = p;
+            }
+        }
+        let generic_result = generic.reconstruct(&st, &positions, &grid, &general).unwrap();
+        let trait_result = pa.reconstruct(&st, &positions, &grid, &general).unwrap();
+        let direct = pa
+            .universal_back_projection(ts.view(), &positions, [2, 1, 1], 1.0, 1.0)
+            .unwrap();
+        let leto = pa
+            .universal_back_projection_leto(ts.view(), &positions, [2, 1, 1], 1.0, 1.0)
+            .unwrap();
+        assert_eq!(generic_result, trait_result);
+        assert_eq!(generic_result, direct);
+        assert_eq!(generic_result, leto);
+        assert!((generic_result[[0, 0, 0]] + 5.25).abs() < 1e-12);
+
+        grid.origin = [0.25, 0.0, 0.0];
+        let moved = pa.reconstruct(&st, &positions, &grid, &general).unwrap();
+        assert_eq!(moved[[0, 0, 0]], generic_result[[1, 0, 0]]);
+        assert_ne!(moved[[0, 0, 0]], generic_result[[0, 0, 0]]);
+    }
+
 }
