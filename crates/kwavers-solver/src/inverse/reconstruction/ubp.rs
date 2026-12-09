@@ -7,6 +7,8 @@ use aequitas::systems::si::units::{Hertz, Meter, MeterPerSecond, Second, SquareM
 use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_grid::Grid;
 use leto::{Array3, ArrayView2};
+use moirai_parallel::{for_each_chunk_mut_enumerated_with, Adaptive};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Logical axes of the recorded pressure array.
 #[derive(Debug, Clone, Copy)]
@@ -112,7 +114,11 @@ impl Geometry {
                 if distance == 0.0 {
                     0.0
                 } else {
-                    distance.powf(-power)
+                    match power {
+                        1.0 => 1.0 / distance,
+                        2.0 => (1.0 / distance) / distance,
+                        _ => distance.powf(-power),
+                    }
                 }
             }
         };
@@ -154,7 +160,7 @@ pub fn reconstruct_surface(
             })
         })
         .collect::<KwaversResult<Vec<_>>>()?;
-    reconstruct(
+    reconstruct::<true>(
         grid,
         data,
         layout,
@@ -218,7 +224,7 @@ pub(crate) fn project_points(
     )
 }
 
-fn reconstruct(
+fn reconstruct<const PARALLEL: bool>(
     grid: &Grid,
     data: ArrayView2<f64>,
     layout: TraceLayout,
@@ -234,6 +240,9 @@ fn reconstruct(
     if !c.is_finite() || c <= 0.0 || !fs.is_finite() || fs <= 0.0 || !start_sample.is_finite() {
         return Err(invalid("invalid UBP acquisition timing"));
     }
+    data.layout()
+        .validate_storage_len(data.data().len())
+        .map_err(|_| invalid("UBP trace layout exceeds backing storage"))?;
     let [a, b] = data.shape();
     let (ns, nt) = match layout {
         TraceLayout::SensorTime => (a, b),
@@ -292,48 +301,81 @@ fn reconstruct(
     output
         .try_reserve_exact(count)
         .map_err(|_| invalid("UBP volume allocation failed"))?;
-    for i in 0..nx {
-        for j in 0..ny {
-            for k in 0..nz {
-                let (x, y, z) = grid.indices_to_coordinates(i, j, k);
-                let mut sum = 0.0;
-                let mut weights = 0.0;
-                for (s, det) in geometry.iter().enumerate() {
-                    let pos = det.position();
-                    let r = [x - pos[0], y - pos[1], z - pos[2]];
-                    let d = r[0].mul_add(r[0], r[1].mul_add(r[1], r[2] * r[2])).sqrt();
-                    if !d.is_finite() {
-                        return Err(invalid("nonfinite UBP distance"));
+    output.resize(count, 0.0);
+    let yz = ny * nz;
+    let voxel = |idx: usize| -> KwaversResult<f64> {
+        let i = idx / yz;
+        let j = (idx / nz) % ny;
+        let k = idx % nz;
+        let (x, y, z) = grid.indices_to_coordinates(i, j, k);
+        let mut sum = 0.0;
+        let mut weights = 0.0;
+        for (s, det) in geometry.iter().enumerate() {
+            let pos = det.position();
+            let r = [x - pos[0], y - pos[1], z - pos[2]];
+            let d = r[0].mul_add(r[0], r[1].mul_add(r[1], r[2] * r[2])).sqrt();
+            if !d.is_finite() {
+                return Err(invalid("nonfinite UBP distance"));
+            }
+            let w = det.weight(r, d)?;
+            if w == 0.0 {
+                continue;
+            }
+            weights += w;
+            let u = (d / c - t0) * fs;
+            if !u.is_finite() {
+                return Err(invalid("nonfinite UBP arrival"));
+            }
+            if u < 0.0 || u > (nt - 1) as f64 {
+                match missing {
+                    MissingArrival::Reject => {
+                        return Err(invalid("UBP arrival outside recording"))
                     }
-                    let w = det.weight(r, d)?;
-                    if w == 0.0 {
-                        continue;
-                    }
-                    weights += w;
-                    let u = (d / c - t0) * fs;
-                    if !u.is_finite() {
-                        return Err(invalid("nonfinite UBP arrival"));
-                    }
-                    if u < 0.0 || u > (nt - 1) as f64 {
-                        match missing {
-                            MissingArrival::Reject => {
-                                return Err(invalid("UBP arrival outside recording"))
-                            }
-                            MissingArrival::ZeroExtend => continue,
+                    MissingArrival::ZeroExtend => continue,
+                }
+            }
+            let lo = (u.floor() as usize).min(nt - 2);
+            let f = u - lo as f64;
+            let trace = &projected[s * nt..(s + 1) * nt];
+            let b = trace[lo].mul_add(1.0 - f, trace[lo + 1] * f);
+            sum = b.mul_add(w, sum);
+        }
+        let value = sum / weights;
+        if !value.is_finite() {
+            return Err(invalid("UBP voxel has no coverage or nonfinite result"));
+        }
+        Ok(value)
+    };
+    if PARALLEL {
+        // Only the exceptional path touches the atomic. Recompute the first
+        // failing voxel serially to report the same error as the serial route.
+        let failed = AtomicBool::new(false);
+        const CHUNK: usize = 512;
+        for_each_chunk_mut_enumerated_with::<Adaptive, _, _>(
+            &mut output,
+            CHUNK,
+            |chunk_idx, chunk| {
+                let base = chunk_idx * CHUNK;
+                for (offset, dst) in chunk.iter_mut().enumerate() {
+                    match voxel(base + offset) {
+                        Ok(value) => *dst = value,
+                        Err(_) => {
+                            *dst = f64::NAN;
+                            failed.store(true, Ordering::Relaxed);
                         }
                     }
-                    let lo = (u.floor() as usize).min(nt - 2);
-                    let f = u - lo as f64;
-                    let trace = &projected[s * nt..(s + 1) * nt];
-                    let b = trace[lo].mul_add(1.0 - f, trace[lo + 1] * f);
-                    sum = b.mul_add(w, sum);
                 }
-                let value = sum / weights;
-                if !value.is_finite() {
-                    return Err(invalid("UBP voxel has no coverage or nonfinite result"));
-                }
-                output.push(value);
+            },
+        );
+        if failed.load(Ordering::Relaxed) {
+            if let Some(idx) = output.iter().position(|x| x.is_nan()) {
+                voxel(idx)?;
             }
+            return Err(invalid("UBP parallel reconstruction failed"));
+        }
+    } else {
+        for (idx, dst) in output.iter_mut().enumerate() {
+            *dst = voxel(idx)?;
         }
     }
     Array3::from_shape_vec([nx, ny, nz], output).map_err(|_| invalid("UBP output shape mismatch"))
@@ -495,4 +537,91 @@ mod tests {
             (error / norm).sqrt()
         );
     }
+
+    #[test]
+    fn strided_square_layout_and_parallel_serial_equivalence() {
+        let grid = Grid::new(33, 17, 2, 0.01, 0.02, 0.03).unwrap();
+        let mut storage = [f64::NAN; 27];
+        let mut dense = Array2::zeros([3, 3]);
+        for sensor in 0..3 {
+            for t in 0..3 {
+                let value = (sensor + 1) as f64 + (t * t) as f64;
+                dense[[sensor, t]] = value;
+                storage[1 + 8 * sensor + 2 * t] = value;
+            }
+        }
+        let layout = leto::Layout::try_new([3, 3], [8, 2], 1).unwrap();
+        let view = ArrayView2::try_new(layout, &storage).unwrap();
+        let positions = [[-0.2, 0.0, 0.0], [0.0, -0.3, 0.0], [0.0, 0.0, -0.4]];
+        let acquisition = Acquisition::from_si(1.0, 2.0, 0.0);
+        let geometry = positions.map(|position| Geometry::Point {
+            position,
+            weight: ApproximateWeight::Uniform,
+        });
+        let serial = reconstruct::<false>(
+            &grid,
+            dense.view(),
+            TraceLayout::SensorTime,
+            &geometry,
+            acquisition,
+            MissingArrival::ZeroExtend,
+            ProjectionTerm::Universal,
+        )
+        .unwrap();
+        let parallel = reconstruct_points(
+            &grid,
+            view,
+            TraceLayout::SensorTime,
+            &positions,
+            acquisition,
+            ApproximateWeight::Uniform,
+        )
+        .unwrap();
+        assert_eq!(parallel, serial);
+        let transposed = leto::Layout::try_new([3, 3], [2, 8], 1).unwrap();
+        let time_major = ArrayView2::try_new(transposed, &storage).unwrap();
+        let result = reconstruct_points(
+            &grid,
+            time_major,
+            TraceLayout::TimeSensor,
+            &positions,
+            acquisition,
+            ApproximateWeight::Uniform,
+        )
+        .unwrap();
+        assert_eq!(result, serial);
+    }
+
+    #[test]
+    fn parallel_and_serial_report_identical_missing_arrival_error() {
+        let grid = Grid::new(32, 32, 2, 1.0, 1.0, 1.0).unwrap();
+        let data = Array2::from_elem([1, 3], 1.0);
+        let geometry = [Geometry::Point {
+            position: [-1.0, 0.0, 0.0],
+            weight: ApproximateWeight::Uniform,
+        }];
+        let acquisition = Acquisition::from_si(1.0, 1.0, 0.0);
+        let a = reconstruct::<false>(
+            &grid,
+            data.view(),
+            TraceLayout::SensorTime,
+            &geometry,
+            acquisition,
+            MissingArrival::Reject,
+            ProjectionTerm::Universal,
+        )
+        .unwrap_err();
+        let b = reconstruct::<true>(
+            &grid,
+            data.view(),
+            TraceLayout::SensorTime,
+            &geometry,
+            acquisition,
+            MissingArrival::Reject,
+            ProjectionTerm::Universal,
+        )
+        .unwrap_err();
+        assert_eq!(a.to_string(), b.to_string());
+    }
+
 }
