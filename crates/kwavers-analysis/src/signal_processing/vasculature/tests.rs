@@ -4,7 +4,7 @@ use super::frangi::{compute_frangi_response, symmetric_3x3_eigenvalues};
 use super::*;
 use aequitas::systems::si::quantities::{Frequency, Length, Velocity};
 use kwavers_core::constants::fundamental::SOUND_SPEED_TISSUE;
-use kwavers_core::constants::numerical::MHZ_TO_HZ;
+use aequitas::systems::si::units::Megahertz;
 
 fn spacing(x: f64, y: f64, z: f64) -> VoxelSpacing {
     VoxelSpacing::from_lengths([
@@ -174,10 +174,10 @@ fn test_nonempty_mask_without_centerline_is_rejected() {
 fn test_doppler_velocity_formula() {
     // v = f_d · c / (2 f₀ · cos θ) = 2000 * SOUND_SPEED_TISSUE / (2 * 5e6 * 1.0)
     //   = 3_080_000 / 10_000_000 = 0.308 m/s
-    let expected_v = 2_000.0 * SOUND_SPEED_TISSUE / (2.0 * 5.0 * MHZ_TO_HZ);
+    let expected_v = 2_000.0 * SOUND_SPEED_TISSUE / (2.0 * 5000000.0);
     let v = VesselSegmentation::estimate_flow_velocity_from_doppler(
         Frequency::from_base(2_000.0),
-        Frequency::from_base(5.0 * MHZ_TO_HZ),
+        Frequency::from_unit::<Megahertz>(5.0),
         Velocity::from_base(SOUND_SPEED_TISSUE),
         0.0,
     )
@@ -194,7 +194,7 @@ fn test_doppler_velocity_invalid_inputs() {
     // Perpendicular beam
     let result = VesselSegmentation::estimate_flow_velocity_from_doppler(
         Frequency::from_base(2000.0),
-        Frequency::from_base(5.0 * MHZ_TO_HZ),
+        Frequency::from_unit::<Megahertz>(5.0),
         Velocity::from_base(SOUND_SPEED_TISSUE),
         std::f64::consts::FRAC_PI_2,
     );
@@ -206,7 +206,7 @@ fn test_doppler_velocity_invalid_inputs() {
     // Negative frequency
     let result = VesselSegmentation::estimate_flow_velocity_from_doppler(
         Frequency::from_base(2000.0),
-        Frequency::from_base(-5.0 * MHZ_TO_HZ),
+        Frequency::from_unit::<Megahertz>(-5.0),
         Velocity::from_base(SOUND_SPEED_TISSUE),
         0.0,
     );
