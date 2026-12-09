@@ -181,12 +181,13 @@ fn validate_frequency_hz(frequency_hz: f64) -> KwaversResult<()> {
 mod tests {
     use super::*;
     use kwavers_core::constants::fundamental::SOUND_SPEED_WATER_SIM;
-    use kwavers_core::constants::numerical::MHZ_TO_HZ;
+    use aequitas::systems::si::quantities::Frequency as SiFrequency;
+    use aequitas::systems::si::units::Megahertz;
 
     #[test]
     fn steering_from_delays_has_unit_magnitude() {
         let delays = vec![0.0, 1e-6, 2e-6];
-        let f = MHZ_TO_HZ; // 1 MHz
+        let f = SiFrequency::from_unit::<Megahertz>(1.0).into_base(); // 1 MHz
         let a = steering_from_delays_s(&delays, f).into_array();
 
         for v in a.iter() {
@@ -204,7 +205,7 @@ mod tests {
         let steering =
             NarrowbandSteering::new(positions, SOUND_SPEED_WATER_SIM).expect("steering init");
         let p = [0.0, 0.0, 0.02];
-        let f = MHZ_TO_HZ; // 1 MHz
+        let f = SiFrequency::from_unit::<Megahertz>(1.0).into_base(); // 1 MHz
 
         let a1 = steering
             .steering_vector_point(p, f)
@@ -242,7 +243,7 @@ mod tests {
             NarrowbandSteering::new(positions, SOUND_SPEED_WATER_SIM).expect("steering init");
 
         let err = steering
-            .steering_vector_point([f64::NAN, 0.0, 0.0], MHZ_TO_HZ)
+            .steering_vector_point([f64::NAN, 0.0, 0.0], SiFrequency::from_unit::<Megahertz>(1.0).into_base())
             .expect_err("should error");
         assert!(err.to_string().contains("candidate"));
     }

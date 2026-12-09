@@ -1,7 +1,8 @@
 //! Imaging resolution and signal quality theorem validators.
 
 use super::super::{TheoremValidation, TheoremValidator};
-use kwavers_core::constants::numerical::MHZ_TO_HZ;
+use aequitas::systems::si::quantities::Frequency as SiFrequency;
+use aequitas::systems::si::units::Megahertz;
 
 impl TheoremValidator {
     /// Validate MUSIC algorithm resolution theorem (Rayleigh criterion + Cramér-Rao bound)
@@ -50,7 +51,7 @@ impl TheoremValidator {
             confidence: if passed { 0.9 } else { 0.5 },
             details: format!(
                 "Bandwidth: {:.1} MHz, c: {:.0} m/s, Theoretical: {:.2e} m, Measured: {:.2e} m, Ratio: {:.1}x",
-                bandwidth / MHZ_TO_HZ, sound_speed, theoretical_resolution, measured_resolution,
+                SiFrequency::from_base(bandwidth).in_unit::<Megahertz>(), sound_speed, theoretical_resolution, measured_resolution,
                 measured_resolution / theoretical_resolution
             ),
         }
