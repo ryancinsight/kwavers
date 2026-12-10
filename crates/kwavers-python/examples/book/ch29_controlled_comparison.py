@@ -409,6 +409,8 @@ def _case_comparison(linear: dict[str, object], nonlinear: dict[str, object]) ->
         "technical_explanation": _technical_explanation(metrics, cross, geometry, objective_history),
     }
 def _linear_extent(result: dict[str, object]) -> list[float]:
+    if "solver_node_extent_m" in result:
+        return list(result["solver_node_extent_m"])
     if all(key in result for key in ("crop_bounds_index", "source_dimensions", "source_spacing_m")):
         bounds = np.asarray(result["crop_bounds_index"], dtype=float)
         dims = np.asarray(result["source_dimensions"], dtype=float)

@@ -29,22 +29,6 @@ pub(super) fn brain_target_index(
     }
 }
 
-pub(super) fn resampled_crop_index_xy(
-    source_index: [usize; 3],
-    crop_bounds_index: [usize; 4],
-    grid_size: usize,
-) -> [f64; 2] {
-    let scale = (grid_size - 1) as f64;
-    let x0 = crop_bounds_index[0] as f64;
-    let x1 = crop_bounds_index[1] as f64;
-    let y0 = crop_bounds_index[2] as f64;
-    let y1 = crop_bounds_index[3] as f64;
-    [
-        (source_index[0] as f64 - x0) * scale / (x1 - x0).max(1.0),
-        (source_index[1] as f64 - y0) * scale / (y1 - y0).max(1.0),
-    ]
-}
-
 pub(super) fn result_to_dict<'py>(
     py: Python<'py>,
     result: TheranosticInverseResult,
@@ -346,7 +330,7 @@ pub(super) fn result_to_dict<'py>(
 
 #[cfg(test)]
 mod tests {
-    use super::{brain_target_index, resampled_crop_index_xy};
+    use super::brain_target_index;
 
     #[test]
     fn brain_target_index_resolves_inside_brain_support() {
@@ -381,28 +365,5 @@ mod tests {
         let ct = leto::Array3::from_elem((4, 4, 4), -1000.0);
 
         assert!(brain_target_index(&ct, [0.5, 0.5, 0.5]).is_err());
-    }
-
-    #[test]
-    fn resampled_crop_index_xy_maps_source_into_unit_grid() {
-        // grid 9x9 → scale 8; crop [1,5] x [2,6] maps source (2,3) to (2.0, 2.0).
-        let index = resampled_crop_index_xy([2, 3, 0], [1, 5, 2, 6], 9);
-        assert_eq!(index, [2.0, 2.0]);
-    }
-
-    #[test]
-    fn resampled_crop_index_xy_maps_crop_edges_to_grid_ends() {
-        // Source on the crop edge maps to 0.0; source on the opposite edge
-        // maps to the full scale (grid_size - 1).
-        let index = resampled_crop_index_xy([1, 6, 0], [1, 5, 2, 6], 9);
-        assert_eq!(index, [0.0, 8.0]);
-    }
-
-    #[test]
-    fn resampled_crop_index_xy_guards_degenerate_crop_span() {
-        // x1 == x0 would divide by zero; the .max(1.0) guard resolves the
-        // degenerate axis through a unit span instead.
-        let index = resampled_crop_index_xy([3, 3, 0], [3, 3, 0, 4], 9);
-        assert_eq!(index, [0.0, 6.0]);
     }
 }

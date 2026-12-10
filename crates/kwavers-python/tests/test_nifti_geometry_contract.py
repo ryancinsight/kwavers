@@ -163,3 +163,37 @@ def test_qform_only_metres_are_loaded_as_millimetres(tmp_path, planning_volume):
     voxels, spacing = kw.load_ct_nifti(str(path))
     np.testing.assert_array_equal(voxels, ct)
     np.testing.assert_allclose(spacing, [1.0, 2.0, 3.0], rtol=0, atol=1e-6)
+
+
+@pytest.mark.parametrize("external_geometry", [False, True])
+def test_transcranial_volume_reslices_sheared_sform_in_patient_space(tmp_path, external_geometry):
+    # Stored XYZ axes are RPI with 0.5 mm of posterior drift per slice.
+    affine = np.diag([1.0, -1.0, -2.0, 1.0])
+    affine[1, 2] = -0.5
+    i, j, k = np.indices((21, 17, 11))
+    ct = 40.0 + i + 0.25 * (j + 0.5 * k) + 0.5 * (2 * k)
+    path = tmp_path / "sheared.nii"
+    if external_geometry:
+        write_nifti(path, ct, np.eye(4), sform_code=0, spatial_unit=0)
+        measured = (np.diag([-1., -1., 1., 1.]) @ affine).tolist()
+    else:
+        write_nifti(path, ct, affine)
+        measured = None
+    result = kw.run_transcranial_ust_volume_inversion_from_ritk_ct(
+        str(path), grid_size=16, element_count=8, iterations=1,
+        receiver_offsets=[2], frequencies_hz=[250_000.0], measured_voxel_to_lps_mm=measured,
+    )
+    assert result["used_measured_nifti_affine"] == external_geometry
+    pitch_mm = 1000.0 * result["spacing_m"]
+    rpi_to_lps = np.asarray(result["source_rpi_affine_lps_mm"])
+    first = (rpi_to_lps @ [*result["source_origin_index"], 1])[:3]
+    x, y, z = np.indices((16, 16, 16)) * pitch_mm
+    x, y, z = x - first[0], y + first[1], z - first[2]
+    # Test the acquired interior, away from air padding at either interpolation.
+    interior = ((x > 2) & (x < 18) & (y - z / 4 > 2) & (y - z / 4 < 14)
+                & (z > 2) & (z < 18))
+    assert interior.sum() > 100
+    np.testing.assert_allclose(
+        np.asarray(result["ct_hu"])[interior],
+        (40 + x + 0.25 * y + 0.5 * z)[interior], atol=1e-7, rtol=0,
+    )
