@@ -185,6 +185,59 @@ pub struct LocalTrap<T = f64> {
     pub stiffness: [[SpringStiffness<T>; 3]; 3],
 }
 
+#[inline]
+fn centered_gradient<T: RealField>(p: T, m: T, h: T) -> T {
+    -(p - m) / T::from_f64(2.0) / h
+}
+
+/// Evaluate F=-grad U throughout the interior sample domain. Outputs are
+/// three caller-owned arrays of shape (nx-2, ny-2, nz-2); index [0,0,0]
+/// corresponds to input index [1,1,1]. Boundary derivatives are deliberately
+/// not fabricated. No Hessian grids or intermediate allocations are needed.
+///
+/// # Errors
+/// Invalid grid, incorrect shape or nonfinite result.
+pub fn force_field_into<T: RealField>(
+    grid: &Grid,
+    potential: &Energy<Array3<T>>,
+    output: &mut [Force<Array3<T>>; 3],
+) -> Result<()> {
+    grid.prepare_local_cell_lookup()
+        .map_err(|_| RayleighError::InvalidInput)?;
+    let potential = potential.as_base();
+    let shape = [grid.nx, grid.ny, grid.nz];
+    if shape.iter().any(|&n| n < 3) {
+        return Err(RayleighError::Boundary);
+    }
+    let interior = shape.map(|n| n - 2);
+    if potential.shape() != shape || output.iter().any(|v| v.as_base().shape() != interior) {
+        return Err(RayleighError::Shape);
+    }
+    let h = grid.spacing_typed().map(|v| T::from_f64(v.into_base()));
+    if !h.into_iter().all(positive) {
+        return Err(RayleighError::InvalidInput);
+    }
+    for i in 0..interior[0] {
+        for j in 0..interior[1] {
+            for k in 0..interior[2] {
+                let center = [i + 1, j + 1, k + 1];
+                for axis in 0..3 {
+                    let mut plus = center;
+                    let mut minus = center;
+                    plus[axis] += 1;
+                    minus[axis] -= 1;
+                    let f = centered_gradient(potential[plus], potential[minus], h[axis]);
+                    if !f.is_finite() {
+                        return Err(RayleighError::NonFinite);
+                    }
+                    output[axis].as_base_mut()[[i, j, k]] = f;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Centered 19-point stencil on an anisotropic Cartesian grid.
 /// No extrapolation, clamping, or periodic wrapping at boundaries.
 /// Evaluate stiffness only at requested positions instead of allocating nine
@@ -214,7 +267,6 @@ pub fn local_trap_at<T: RealField>(
         return Err(RayleighError::InvalidInput);
     }
     let u = potential[center];
-    let two = T::from_f64(2.0);
     let four = T::from_f64(4.0);
     let mut force = [T::ZERO; 3];
     let mut stiffness = [[T::ZERO; 3]; 3];
@@ -225,7 +277,7 @@ pub fn local_trap_at<T: RealField>(
         minus[i] -= 1;
         let p = potential[plus];
         let m = potential[minus];
-        force[i] = -(p - m) / two / h[i];
+        force[i] = centered_gradient(p, m, h[i]);
         stiffness[i][i] = ((p - u) + (m - u)) / h[i] / h[i];
         for j in i + 1..3 {
             plus[j] += 1;
@@ -277,7 +329,7 @@ mod tests {
         let p = 1e5;
         let rms = s
             .potential(
-                Pressure::from_base(p / f64::SQRT_2),
+                Pressure::from_base(p / core::f64::consts::SQRT_2),
                 [Velocity::from_base(0.0); 3],
             )?
             .into_base();
@@ -294,7 +346,7 @@ mod tests {
         let s32 = sphere::<f32>(1e-5)?;
         let actual = s32
             .potential(
-                Pressure::from_base(1e5 / f32::SQRT_2),
+                Pressure::from_base(1e5 / core::f32::consts::SQRT_2),
                 [Velocity::from_base(0.0); 3],
             )?
             .into_base();
@@ -309,4 +361,58 @@ mod tests {
             Err(RayleighError::OutsideRayleighRegime)
         ));
     }
+
+    #[test]
+    fn anisotropic_quadratic_field_and_mixed_stiffness() -> Result<()> {
+        let grid = Grid::new(5, 5, 5, 0.001, 0.002, 0.003)
+            .map_err(|_| RayleighError::InvalidInput)?;
+        let mut u = Array3::from_elem([5, 5, 5], 0.0_f64);
+        for i in 0..5 {
+            for j in 0..5 {
+                for k in 0..5 {
+                    let x = (i as f64 - 2.0) * grid.dx;
+                    let y = (j as f64 - 2.0) * grid.dy;
+                    let z = (k as f64 - 2.0) * grid.dz;
+                    u[[i, j, k]] = x * x + 1.5 * y * y + 2.0 * z * z + 0.5 * x * y;
+                }
+            }
+        }
+        let u = Energy::from_base(u);
+        let t = local_trap_at(&grid, &u, [2, 2, 2])?;
+        let expected = [[2.0, 0.5, 0.0], [0.5, 3.0, 0.0], [0.0, 0.0, 4.0]];
+        for (row, want) in t.stiffness.into_iter().zip(expected) {
+            for (got, want) in row.into_iter().zip(want) {
+                assert!((got.into_base() - want).abs() < 1e-12);
+            }
+        }
+        assert_eq!(t.force.map(Force::into_base), [0.0; 3]);
+        let mut force = core::array::from_fn(|_| Force::from_base(Array3::from_elem([3; 3], 0.0)));
+        force_field_into(&grid, &u, &mut force)?;
+        assert!((force[0].as_base()[[2, 1, 1]] + 0.002).abs() < 1e-14);
+        assert!((force[1].as_base()[[2, 1, 1]] + 0.0005).abs() < 1e-14);
+        assert!(matches!(
+            local_trap_at(&grid, &u, [0, 2, 2]),
+            Err(RayleighError::Boundary)
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn field_consumes_all_velocity_components() -> Result<()> {
+        let grid = Grid::uniform(3, 0.001).map_err(|_| RayleighError::InvalidInput)?;
+        let s = sphere::<f64>(1e-5)?;
+        let p = Array3::from_elem([3; 3], 1e5);
+        let v = [1.0, 2.0, 3.0].map(|x| Array3::from_elem([3; 3], x));
+        let mut u = Energy::from_base(Array3::from_elem([3; 3], 0.0));
+        s.potential_field_into(
+            &grid,
+            Pressure::from_base(&p),
+            Velocity::from_base([&v[0], &v[1], &v[2]]),
+            &mut u,
+        )?;
+        let expected = 4.654_211_338_651_547e-15 - 1.256_637_061_435_917_4e-12 * 14.0;
+        assert!((u.as_base()[[1, 1, 1]] - expected).abs() < 1e-25);
+        Ok(())
+    }
+
 }
