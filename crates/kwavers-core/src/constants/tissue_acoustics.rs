@@ -132,6 +132,19 @@ pub const SOUND_SPEED_BRAIN: f64 = 1546.0;
 /// Reference: Duck (1990) Table 4.6.
 pub const SOUND_SPEED_BRAIN_GRAY_MATTER: f64 = 1545.0;
 
+/// Audited default sound speed for a homogeneous skull representation (m/s).
+///
+/// Audit (kwavers #1727): this is the default of the skull property set
+/// compiled by Kosciessa et al. (2026), "Impact of acoustic property
+/// uncertainty on transcranial ultrasound simulation"
+/// (bioRxiv 10.64898/2026.10.30.763065), whose compiled literature range is
+/// 2257–2822 m/s. It supersedes the 4080 m/s value previously carried by
+/// the homogeneous `SKULL` tissue preset, which sat more than 1200 m/s
+/// above the compiled range and resembled a dense long-bone value.
+/// Layer-specific values (cortical 3100, trabecular 2400 m/s) live in
+/// `bone_acoustics::reference` and are audited in `skull_audit`.
+pub const SOUND_SPEED_SKULL_DEFAULT: f64 = 2800.0;
+
 /// Small-signal sound speed in cerebrospinal fluid at body temperature (m/s).
 ///
 /// Reference: Duck (1990) Table 4.6.
@@ -319,6 +332,11 @@ pub const ACOUSTIC_ABSORPTION_BRAIN: f64 = 0.5; // dB/(cm·MHz)
 
 /// Minimum skull bone acoustic absorption coefficient [dB/(cm·MHz)].
 ///
+/// Audit (kwavers #1727): minimum endpoint of the Aubry HU-mapping model;
+/// the mapped range (this value to this value + `ACOUSTIC_ABSORPTION_SKULL_RANGE`
+/// = 20 dB/(cm·MHz)) lies inside the 6.9–24.4 dB/(cm·MHz) range compiled by
+/// Kosciessa et al. (2026).
+///
 /// Reference: Aubry et al. (2003). J. Acoust. Soc. Am. 113(1):84–93, Table I.
 pub const ACOUSTIC_ABSORPTION_SKULL_MIN: f64 = 8.0; // dB/(cm·MHz)
 
@@ -331,8 +349,23 @@ pub const ACOUSTIC_ABSORPTION_SKULL_RANGE: f64 = 12.0; // dB/(cm·MHz)
 
 /// Minimum cortical-bone acoustic absorption for CT-based HIFU planning [dB/(cm·MHz)].
 ///
+/// Audit (kwavers #1727): inside the 6.9–24.4 dB/(cm·MHz) range compiled by
+/// Kosciessa et al. (2026), and within 0.3 of its default (13.3).
+///
 /// Reference: Connor CW & Hynynen K (2002). *Phys. Med. Biol.* 47(12):2213–2231.
 pub const ACOUSTIC_ABSORPTION_SKULL_CORTICAL_MIN: f64 = 13.0; // dB/(cm·MHz)
+
+/// Audited default acoustic absorption coefficient for a homogeneous skull
+/// representation [dB/(cm·MHz)], power-law exponent y = 1.
+///
+/// Audit (kwavers #1727): the default of the skull property set compiled by
+/// Kosciessa et al. (2026) (bioRxiv 10.64898/2026.10.30.763065), whose
+/// compiled literature range is 6.9–24.4 dB/(cm·MHz). It supersedes
+/// `ACOUSTIC_ABSORPTION_SKULL_BULK` (3.0 dB/(cm·MHz), Duck 1990) as the
+/// homogeneous `SKULL` preset value: 3.0 is less than half the compiled
+/// minimum, so a homogeneous-skull simulation using it overtransmits by
+/// construction.
+pub const ACOUSTIC_ABSORPTION_SKULL_DEFAULT: f64 = 13.3; // dB/(cm·MHz)
 
 /// Acoustic absorption coefficient of brain white matter [dB/(cm·MHz)].
 ///
@@ -346,10 +379,20 @@ pub const ACOUSTIC_ABSORPTION_BRAIN_GRAY: f64 = 0.7; // dB/(cm·MHz)
 
 /// Bulk acoustic absorption coefficient of skull bone [dB/(cm·MHz)].
 ///
+/// Audit (kwavers #1727): JUSTIFIED EXCEPTION — retained as the Duck (1990)
+/// Table 4.1 literature datum for provenance. It lies below the 6.9–24.4
+/// dB/(cm·MHz) skull range compiled by Kosciessa et al. (2026) and must not
+/// be used as a homogeneous-skull planning default; the audited default is
+/// `ACOUSTIC_ABSORPTION_SKULL_DEFAULT` (13.3 dB/(cm·MHz)).
+///
 /// Reference: Duck, F.A. (1990). *Physical Properties of Tissue*, Table 4.1.
 pub const ACOUSTIC_ABSORPTION_SKULL_BULK: f64 = 3.0; // dB/(cm·MHz)
 
 /// Acoustic absorption coefficient of long-bone cortical bone [dB/(cm·MHz)].
+///
+/// Audit (kwavers #1727): JUSTIFIED EXCEPTION — a generic long-bone value,
+/// not a skull default; the Kosciessa et al. (2026) compiled skull range
+/// (6.9–24.4 dB/(cm·MHz)) does not apply to it.
 ///
 /// Reference: Duck, F.A. (1990) Table 4.1; Hosokawa A & Otani T (1997) J. Acoust. Soc. Am. 101(1):558–562.
 pub const ACOUSTIC_ABSORPTION_CORTICAL_BONE: f64 = 4.0; // dB/(cm·MHz)

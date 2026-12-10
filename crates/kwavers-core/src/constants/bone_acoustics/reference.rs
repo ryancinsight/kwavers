@@ -14,6 +14,11 @@ pub type AttenuationSlope = <ReciprocalLength as Div<Frequency>>::Output;
 ///
 /// Value: 3500 m/s — compressional wave speed in bovine cortical bone.
 ///
+/// Audit (kwavers #1727): JUSTIFIED EXCEPTION — a generic cortical/long-bone
+/// value, not a skull default; the Kosciessa et al. (2026) compiled skull
+/// range (2257–2822 m/s) does not apply to it, and transcranial paths do not
+/// read this constant.
+///
 /// Reference: Hosokawa & Otani (1997). "Ultrasonic wave propagation in bovine cancellous bone."
 /// J. Acoust. Soc. Am. 101(1), 558–562. DOI: 10.1121/1.418118.
 pub const BONE_SOUND_SPEED: Velocity = Velocity::from_base(3500.0);
@@ -27,6 +32,13 @@ pub const BONE_SOUND_SPEED: Velocity = Velocity::from_base(3500.0);
 /// Used in transcranial ultrasound propagation models where skull bone is the
 /// primary acoustic barrier. Distinct from `BONE_SOUND_SPEED` (3500 m/s for
 /// dense cortical), which applies to long bones with minimal cancellous content.
+///
+/// Audit (kwavers #1727): at the top of the [2200, 2900] m/s acceptance band
+/// for skull sound speeds on transcranial paths, and 78 m/s above the
+/// 2257–2822 m/s range compiled by Kosciessa et al. (2026), whose compiled
+/// default is 2800 m/s (`SOUND_SPEED_SKULL_DEFAULT` in `tissue_acoustics`,
+/// used by the homogeneous `SKULL` preset). This constant is the
+/// Fry & Barger / Marsac effective value used by the CT mixture model.
 ///
 /// Background references for skull acoustics and transcranial focusing:
 /// - Fry & Barger (1978). "Acoustical properties of the human skull."
@@ -56,6 +68,11 @@ pub const DENSITY_SKULL: MassDensity = MassDensity::from_base(1920.0);
 /// for transcranial focused ultrasound.
 ///
 /// Distinct from `SOUND_SPEED_SKULL = 2900 m/s` (mean across porosity range).
+///
+/// Audit (kwavers #1727): JUSTIFIED EXCEPTION — a dense-cortical *layer*
+/// property in the 3-layer model, established by the Pinton et al. (2012)
+/// reference below; the compiled skull range (2257–2822 m/s) applies to the
+/// homogeneous effective speed, not to layer values.
 ///
 /// Reference: Pinton G et al. (2012). "Attenuation, scattering, and absorption of
 /// ultrasound in the skull bone." *Med. Phys.* 39(1):299–307. DOI: 10.1118/1.3668316.
@@ -98,6 +115,9 @@ pub const SHEAR_SPEED_SKULL_TRABECULAR: Velocity = Velocity::from_base(1200.0);
 /// Cranial sutures are connective tissue joints between skull bones; their acoustic
 /// speed is intermediate between soft tissue (~1540 m/s) and trabecular bone (~2400 m/s).
 ///
+/// Audit (kwavers #1727): JUSTIFIED EXCEPTION — suture is fibrous connective
+/// tissue, not bone, so the skull-bone acceptance band does not apply to it.
+///
 /// Reference: Pinton G et al. (2012). *Med. Phys.* 39(1):299–307;
 /// Marquet F et al. (2009). *Phys. Med. Biol.* 54(9):2895–2916.
 pub const SOUND_SPEED_SKULL_SUTURE: Velocity = Velocity::from_base(1800.0);
@@ -117,6 +137,12 @@ pub const BONE_NONLINEARITY: f64 = 8.0;
 
 /// Bone attenuation coefficient [dB/(MHz·cm)]
 /// Value: 20.0
+///
+/// Audit (kwavers #1727): inside the 6.9–24.4 dB/(cm·MHz) skull range
+/// compiled by Kosciessa et al. (2026), near its conservative end; a generic
+/// bone slope (Wear 2000), also the full-bone endpoint of the Aubry
+/// HU-mapping range (8 + 12).
+///
 /// Reference: Wear, K. A. (2000). "Measurements of phase velocity and group velocity in bone"
 pub const BONE_ATTENUATION_SLOPE: AttenuationSlope =
     AttenuationSlope::from_base(20.0 * DB_TO_NP / CM_TO_M / MHZ_TO_HZ);
