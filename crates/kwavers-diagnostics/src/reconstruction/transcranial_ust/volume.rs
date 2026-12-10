@@ -1,5 +1,6 @@
 //! CT volume preparation and CT-to-acoustic property mapping for 3-D inversion.
 
+use super::sampling::{source_spacing, SamplingGrid, AIR_HU};
 use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_math::numerics::operators::interpolation::trilinear_index_space;
 use leto::Array3;
@@ -16,6 +17,8 @@ use kwavers_core::constants::ct_acoustics::{HU_BONE_THRESHOLD, HU_BRAIN_BODY_THR
 /// CT volume resampled to the isotropic cubic transcranial UST inversion domain.
 #[derive(Clone, Debug)]
 pub struct CtResampledVolume {
+    /// Source voxel coordinates of output node [0, 0, 0].
+    pub source_origin_index: [f64; 3],
     pub hu: Array3<f64>,
     pub spacing_m: f64,
     pub source_slice_index: usize,
@@ -138,11 +141,7 @@ pub fn resample_head_volume(
             "3-D grid_size must be at least 8".to_owned(),
         ));
     }
-    if spacing_mm.iter().any(|spacing| *spacing <= 0.0) {
-        return Err(KwaversError::InvalidInput(
-            "CT spacing must be positive in x, y, and z".to_owned(),
-        ));
-    }
+    let spacing = source_spacing(spacing_mm)?;
     let [nx, ny, nz] = volume_hu.shape();
     if nz == 0 || source_slice_index >= nz {
         return Err(KwaversError::InvalidInput(format!(
@@ -161,35 +160,19 @@ pub fn resample_head_volume(
     let z0 = z0.saturating_sub(margin_z);
     let z1 = (z1 + margin_z).min(nz - 1);
 
-    let mut out = Array3::<f64>::zeros((grid_size, grid_size, grid_size));
-    let sx = (x1 - x0) as f64 / (grid_size - 1) as f64;
-    let sy = (y1 - y0) as f64 / (grid_size - 1) as f64;
-    let sz = (z1 - z0) as f64 / (grid_size - 1) as f64;
-    for ix in 0..grid_size {
-        for iy in 0..grid_size {
-            for iz in 0..grid_size {
-                let x = x0 as f64 + ix as f64 * sx;
-                let y = y0 as f64 + iy as f64 * sy;
-                let z = z0 as f64 + iz as f64 * sz;
-                out[[ix, iy, iz]] = trilinear_index_space(volume_hu, x, y, z);
-            }
-        }
-    }
-
-    let extent_x_m = (x1 - x0 + 1) as f64 * spacing_mm[0] * 1.0e-3;
-    let extent_y_m = (y1 - y0 + 1) as f64 * spacing_mm[1] * 1.0e-3;
-    let extent_z_m = (z1 - z0 + 1) as f64 * spacing_mm[2] * 1.0e-3;
-    let source_volume_index = if sz > 0.0 {
-        ((source_slice_index.saturating_sub(z0)) as f64 / sz)
-            .round()
-            .clamp(0.0, (grid_size - 1) as f64) as usize
-    } else {
-        grid_size / 2
-    };
-
+    let grid = SamplingGrid::covering([[x0, x1], [y0, y1], [z0, z1]], spacing, grid_size)?;
+    let [x, y, z] = grid.coordinates([nx, ny, nz], grid_size);
+    let out = Array3::from_shape_fn([grid_size; 3], |[ix, iy, iz]| match (x[ix], y[iy], z[iz]) {
+        (Some(x), Some(y), Some(z)) => trilinear_index_space(volume_hu, x, y, z),
+        _ => AIR_HU,
+    });
+    let source_volume_index = ((source_slice_index as f64 - grid.origin[2]) / grid.step[2])
+        .round()
+        .clamp(0.0, (grid_size - 1) as f64) as usize;
     Ok(CtResampledVolume {
+        source_origin_index: grid.origin,
         hu: out,
-        spacing_m: extent_x_m.max(extent_y_m).max(extent_z_m) / grid_size as f64,
+        spacing_m: *grid.pitch.as_base(),
         source_slice_index,
         source_volume_index,
     })

@@ -1,5 +1,6 @@
 //! CT slice preparation and CT-to-acoustic property mapping.
 
+use super::sampling::{source_spacing, SamplingGrid, AIR_HU};
 use kwavers_core::constants::bone_acoustics::{
     marsac_skull_attenuation_slope, marsac_skull_sound_speed, MARSAC_REFERENCE_FREQUENCY,
     MARSAC_SOFT_TISSUE_ATTENUATION_SLOPE,
@@ -27,7 +28,28 @@ pub struct CtResampledSlice {
     pub source_slice_index: usize,
     pub source_dimensions: [usize; 2],
     pub source_spacing_m: [f64; 2],
+    /// Source voxel coordinates of output node [0, 0], including padding.
+    pub source_origin_index: [f64; 2],
+    /// Inclusive bounds before padding to a square.
     pub crop_bounds_index: [usize; 4],
+}
+
+impl CtResampledSlice {
+    /// Map a fractional source voxel centre onto the inversion grid.
+    #[must_use]
+    pub fn output_index(&self, source: [f64; 2]) -> [f64; 2] {
+        std::array::from_fn(|i| {
+            (source[i] - self.source_origin_index[i]) * self.source_spacing_m[i] / self.spacing_m
+        })
+    }
+
+    /// Map an inversion grid node back into the source CT.
+    #[must_use]
+    pub fn source_index(&self, output: [f64; 2]) -> [f64; 2] {
+        std::array::from_fn(|i| {
+            self.source_origin_index[i] + output[i] * (self.spacing_m / self.source_spacing_m[i])
+        })
+    }
 }
 
 /// Acoustic fields derived from one CT slice.
@@ -104,12 +126,7 @@ pub fn resample_head_slice(
             "grid_size must be at least 16".to_owned(),
         ));
     }
-    if spacing_mm.iter().any(|spacing| *spacing <= 0.0) {
-        return Err(KwaversError::InvalidInput(
-            "CT spacing must be positive in x, y, and z".to_owned(),
-        ));
-    }
-
+    let spacing = source_spacing(spacing_mm)?;
     let [nx, ny, nz] = volume_hu.shape();
     if slice_index >= nz {
         return Err(KwaversError::InvalidInput(format!(
@@ -129,35 +146,20 @@ pub fn resample_head_slice(
     let y0 = bbox.2.saturating_sub(margin_y);
     let y1 = (bbox.3 + margin_y).min(ny - 1);
 
-    let mut out = Array2::<f64>::zeros((grid_size, grid_size));
-    let sx = if grid_size > 1 {
-        (x1 - x0) as f64 / (grid_size - 1) as f64
-    } else {
-        0.0
-    };
-    let sy = if grid_size > 1 {
-        (y1 - y0) as f64 / (grid_size - 1) as f64
-    } else {
-        0.0
-    };
-
-    for ix in 0..grid_size {
-        let x = x0 as f64 + ix as f64 * sx;
-        for iy in 0..grid_size {
-            let y = y0 as f64 + iy as f64 * sy;
-            out[[ix, iy]] = bilinear_index_space(&slice, x, y);
-        }
-    }
-
-    let extent_x_m = (x1 - x0 + 1) as f64 * spacing_mm[0] * 1.0e-3;
-    let extent_y_m = (y1 - y0 + 1) as f64 * spacing_mm[1] * 1.0e-3;
+    let grid = SamplingGrid::covering([[x0, x1], [y0, y1]], [spacing[0], spacing[1]], grid_size)?;
+    let [x, y] = grid.coordinates([nx, ny], grid_size);
+    let out = Array2::from_shape_fn([grid_size; 2], |[ix, iy]| match (x[ix], y[iy]) {
+        (Some(x), Some(y)) => bilinear_index_space(&slice, x, y),
+        _ => AIR_HU,
+    });
     Ok(CtResampledSlice {
         hu: out,
-        spacing_m: extent_x_m.max(extent_y_m) / grid_size as f64,
-        slice_offset_m: (slice_index as f64 - (nz - 1) as f64 * 0.5) * spacing_mm[2] * 1.0e-3,
+        spacing_m: *grid.pitch.as_base(),
+        slice_offset_m: (slice_index as f64 - (nz - 1) as f64 * 0.5) * spacing[2].as_base(),
         source_slice_index: slice_index,
         source_dimensions: [nx, ny],
-        source_spacing_m: [spacing_mm[0] * 1.0e-3, spacing_mm[1] * 1.0e-3],
+        source_spacing_m: [*spacing[0].as_base(), *spacing[1].as_base()],
+        source_origin_index: grid.origin,
         crop_bounds_index: [x0, x1, y0, y1],
     })
 }

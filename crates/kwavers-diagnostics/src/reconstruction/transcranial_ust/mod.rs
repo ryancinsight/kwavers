@@ -9,6 +9,7 @@ mod born;
 mod conditioning;
 mod config;
 mod medium;
+mod sampling;
 mod sensitivity;
 mod transducer;
 mod volume;

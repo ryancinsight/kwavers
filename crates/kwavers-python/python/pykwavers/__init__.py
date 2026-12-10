@@ -268,6 +268,7 @@ from ._pykwavers import (
     run_transcranial_ust_slice_inversion_from_ritk_ct,
     run_transcranial_ust_volume_inversion_from_ritk_ct,
     load_ct_nifti,
+    load_transcranial_ct,
     run_theranostic_inverse_from_ritk,
     run_theranostic_nonlinear_3d_from_ritk,
     resample_to_target_grid,
@@ -695,6 +696,7 @@ __all__ = [
     "run_transcranial_ust_slice_inversion_from_ritk_ct",
     "run_transcranial_ust_volume_inversion_from_ritk_ct",
     "load_ct_nifti",
+    "load_transcranial_ct",
     "run_theranostic_inverse_from_ritk",
     "run_theranostic_nonlinear_3d_from_ritk",
     # ── Inverse problems & regularisation (Ch18) ─────────────────────────────

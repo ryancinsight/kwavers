@@ -239,6 +239,8 @@ class TypeMapper:
         # dimension the extractor checks.
         if ty in self.quantity_aliases or re.match(r'^Dimensioned<.+>$', ty):
             return QUANTITY_TYPE
+        if ty == "CtPlaneLandmarks":
+            return "Dict[str, List[List[float]]]"
         # resolve local type aliases (Trace4 etc.)
         if ty in self.type_aliases:
             return self.map(self.type_aliases[ty])
@@ -351,7 +353,7 @@ class TypeMapper:
         if m:
             return f"Dict[{self.map(m.group(1))}, {self.map(m.group(2))}]"
         # fixed-size arrays [T; N]
-        m = re.match(r"^\[([^;]+);\s*\d+\]$", ty)
+        m = re.match(r"^\[(.+);\s*\d+\]$", ty)
         if m:
             return f"List[{self.map(m.group(1))}]"
         # tuples (may span lines)

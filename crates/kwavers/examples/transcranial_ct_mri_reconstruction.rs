@@ -100,7 +100,7 @@ mod fwi_demo {
                 .to_string()
         });
 
-        let Some(ct) = load_nifti(&ct_path) else {
+        let Some(ct) = load_nifti(&ct_path, true) else {
             let _ = writeln!(
                 std::io::stdout().lock(),
                 "Could not read CT NIfTI at {ct_path}.\n\
@@ -301,7 +301,7 @@ mod fwi_demo {
         );
 
         // ── Independent validation against the registered MRI ────────────────
-        let mri_grid = match load_nifti(&mri_path) {
+        let mri_grid = match load_nifti(&mri_path, false) {
             Some(mri) => {
                 let (mri_slice, coverage) =
                     resample_mri_to_ct_grid(&ct, &mri, &ct_slice, slice_index);
@@ -431,40 +431,16 @@ mod fwi_demo {
         affine: [[f64; 4]; 4],
     }
 
-    fn load_nifti(path: &str) -> Option<NiftiVolume> {
-        use ritk_io::domain::ImageReader;
-        use ritk_io::format::nifti::native::NiftiReader;
-
-        let reader = NiftiReader::new(coeus_core::SequentialBackend);
-        let obj = reader.read(path).ok()?;
-        let shape = obj.shape();
-        let spacing = obj.spacing();
-        let origin = obj.origin();
-        let direction = obj.direction();
-        let spacing_mm = [spacing[0], spacing[1], spacing[2]];
-        let affine = std::array::from_fn(|row| {
-            std::array::from_fn(|column| {
-                if column < 3 {
-                    direction[(row, column)] * spacing[column]
-                } else {
-                    origin[row]
-                }
-            })
-        });
-
-        let flat_f64 = obj
-            .data_slice()
-            .ok()?
-            .iter()
-            .copied()
-            .map(f64::from)
-            .collect();
-        let leto_array = leto::Array3::from_shape_vec(shape, flat_f64).ok()?;
-
+    fn load_nifti(path: &str, rectify_ct: bool) -> Option<NiftiVolume> {
+        let mut vol =
+            kwavers_imaging::medical::read_spatial_nifti(std::path::Path::new(path)).ok()?;
+        if rectify_ct {
+            vol = vol.into_rpi_ct().ok()?;
+        }
         Some(NiftiVolume {
-            data: leto_array,
-            spacing_mm,
-            affine,
+            data: vol.voxels,
+            spacing_mm: vol.voxel_spacing_mm.into(),
+            affine: vol.affine,
         })
     }
 
@@ -476,25 +452,13 @@ mod fwi_demo {
     ) -> (Array2<f64>, f64) {
         use kwavers_math::numerics::operators::interpolation::trilinear_index_space;
         let [grid, _] = ct_slice.hu.shape();
-        let [x0, x1, y0, y1] = ct_slice.crop_bounds_index;
-        let scale_x = if grid > 1 {
-            (x1 - x0) as f64 / (grid - 1) as f64
-        } else {
-            0.0
-        };
-        let scale_y = if grid > 1 {
-            (y1 - y0) as f64 / (grid - 1) as f64
-        } else {
-            0.0
-        };
         let mri_inv = invert_affine(&mri.affine);
         let [mnx, mny, mnz] = mri.data.shape();
         let mut out = Array2::<f64>::zeros((grid, grid));
         let mut in_bounds = 0usize;
         for ix in 0..grid {
-            let src_x = x0 as f64 + ix as f64 * scale_x;
             for iy in 0..grid {
-                let src_y = y0 as f64 + iy as f64 * scale_y;
+                let [src_x, src_y] = ct_slice.source_index([ix as f64, iy as f64]);
                 let (wx, wy, wz) = apply_affine(&ct.affine, src_x, src_y, slice_index as f64);
                 let (mx, my, mz) = apply_affine(&mri_inv, wx, wy, wz);
                 if mx >= 0.0

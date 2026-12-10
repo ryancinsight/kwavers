@@ -15,7 +15,7 @@ use pyo3::types::PyDict;
 use std::path::Path;
 
 use super::py_convert::kwavers_to_py;
-use crate::ritk_image::load_ritk_nifti;
+use crate::ritk_image::{load_head_ct, write_stack_tilt};
 
 #[pyfunction]
 #[pyo3(signature = (
@@ -60,7 +60,9 @@ pub fn run_transcranial_skull_adaptive_benchmark_from_ritk_ct<'py>(
     brain_sound_speed: f64,
     skull_sound_speed: f64,
 ) -> PyResult<Bound<'py, PyDict>> {
-    let (mut ct, spacing_mm) = load_ritk_nifti(Path::new(ct_nifti_path))?;
+    let (volume, tilt) = load_head_ct(Path::new(ct_nifti_path), None, None)?;
+    let spacing_mm = volume.voxel_spacing_mm.into();
+    let mut ct = volume.voxels;
     for hu in ct.iter_mut() {
         *hu = hu.clamp(-1024.0, 3071.0);
     }
@@ -113,6 +115,7 @@ pub fn run_transcranial_skull_adaptive_benchmark_from_ritk_ct<'py>(
     let placement_result = result.placement;
 
     let out = PyDict::new(py);
+    write_stack_tilt(&out, tilt)?;
     out.set_item(
         "reference_pressure_pa",
         into_ndarray(result.reference_pressure_pa).to_pyarray(py),
