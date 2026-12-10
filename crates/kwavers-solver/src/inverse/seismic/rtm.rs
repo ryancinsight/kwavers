@@ -178,17 +178,35 @@ impl RtmProcessor {
         Ok(())
     }
 
-    /// Apply Laplacian filter for artifact suppression
-    /// Removes low-wavenumber artifacts using discrete Laplacian operator
+    /// Apply Laplacian filter for low-wavenumber artifact suppression.
+    ///
+    /// Replaces the image with its negated discrete Laplacian, `I_f = -Δ_h I`
+    /// (Youn & Zhou 2001, via Guitton et al., *Geophysics* **72**(1):S19-S23):
+    /// the Laplacian is a high-pass operator (gain ≈ +|k|², DC gain exactly
+    /// 0), so smooth backscatter artifacts are suppressed while reflectors
+    /// survive. Unlike the previous `I + 0.1·Δ_h I` form there is no
+    /// dimensional weight: `-Δ_h I` converges to the physical Laplacian
+    /// `-ΔI` under refinement, so the same physical field sampled at `dx` and
+    /// `dx/2` filters to the same values up to the `O(h²)` stencil truncation.
+    ///
+    /// Faces use a second-order one-sided second-derivative stencil
+    /// (2*f0 - 5*f1 + 4*f2 - f3) / h^2 (needs n >= 4 on that axis,
+    /// zero face contribution when n < 4), and singleton axes
+    /// (`n == 1`) contribute zero along that axis while the remaining
+    /// axes still filter, so every sample is filtered, including faces and
+    /// 2-D (`ny == 1`) grids. A constant image filters to exactly zero.
+    /// axes still filter — so every sample is filtered, including faces and
+    /// 2-D (`ny == 1`) grids. A constant image filters to exactly zero.
+    ///
+    /// Output units are image/m²; the DC component is removed by construction.
     fn apply_laplacian_filter(image: &mut Array3<f64>, grid: &Grid) {
-        let laplacian_weight = 0.1;
-        let mut filtered = image.clone();
+        let [nx, ny, nz] = image.shape();
+        let mut filtered = Array3::zeros((nx, ny, nz));
 
-        for k in 1..grid.nz - 1 {
-            for j in 1..grid.ny - 1 {
-                for i in 1..grid.nx - 1 {
-                    let laplacian = Self::compute_laplacian_3d(image, i, j, k, grid);
-                    filtered[[i, j, k]] += laplacian_weight * laplacian;
+        for k in 0..nz {
+            for j in 0..ny {
+                for i in 0..nx {
+                    filtered[[i, j, k]] = -Self::compute_laplacian_3d(image, i, j, k, grid);
                 }
             }
         }
@@ -196,21 +214,84 @@ impl RtmProcessor {
         *image = filtered;
     }
 
-    /// Compute 3D Laplacian at grid point (i,j,k)
+    /// Compute 3D Laplacian at grid point (i,j,k).
+    ///
+    /// Interior: second-order central differences. Faces: second-order
+    /// one-sided second-derivative stencil (2*f0 - 5*f1 + 4*f2 - f3) / h^2,
+    /// exact on linear and quadratic fields so faces stay grid-independent.
+    /// Axes with n == 1 contribute exactly zero; face stencils need n >= 4
+    /// and contribute zero when n < 4. A constant field yields exactly zero
+    /// everywhere.
     #[must_use]
     fn compute_laplacian_3d(field: &Array3<f64>, i: usize, j: usize, k: usize, grid: &Grid) -> f64 {
-        let d2_dx2 = 2.0f64.mul_add(
-            -field[[i, j, k]],
-            field[[i + 1, j, k]] + field[[i - 1, j, k]],
-        ) / (grid.dx * grid.dx);
-        let d2_dy2 = 2.0f64.mul_add(
-            -field[[i, j, k]],
-            field[[i, j + 1, k]] + field[[i, j - 1, k]],
-        ) / (grid.dy * grid.dy);
-        let d2_dz2 = 2.0f64.mul_add(
-            -field[[i, j, k]],
-            field[[i, j, k + 1]] + field[[i, j, k - 1]],
-        ) / (grid.dz * grid.dz);
+        let [nx, ny, nz] = field.shape();
+        let centre = field[[i, j, k]];
+        let d2_dx2 = if nx <= 1 {
+            0.0
+        } else if i == 0 {
+            if nx < 4 {
+                0.0
+            } else {
+                (2.0 * field[[0, j, k]] - 5.0 * field[[1, j, k]] + 4.0 * field[[2, j, k]]
+                    - field[[3, j, k]])
+                    / (grid.dx * grid.dx)
+            }
+        } else if i + 1 >= nx {
+            if nx < 4 {
+                0.0
+            } else {
+                (2.0 * field[[nx - 1, j, k]] - 5.0 * field[[nx - 2, j, k]]
+                    + 4.0 * field[[nx - 3, j, k]]
+                    - field[[nx - 4, j, k]])
+                    / (grid.dx * grid.dx)
+            }
+        } else {
+            (field[[i + 1, j, k]] + field[[i - 1, j, k]] - 2.0 * centre) / (grid.dx * grid.dx)
+        };
+        let d2_dy2 = if ny <= 1 {
+            0.0
+        } else if j == 0 {
+            if ny < 4 {
+                0.0
+            } else {
+                (2.0 * field[[i, 0, k]] - 5.0 * field[[i, 1, k]] + 4.0 * field[[i, 2, k]]
+                    - field[[i, 3, k]])
+                    / (grid.dy * grid.dy)
+            }
+        } else if j + 1 >= ny {
+            if ny < 4 {
+                0.0
+            } else {
+                (2.0 * field[[i, ny - 1, k]] - 5.0 * field[[i, ny - 2, k]]
+                    + 4.0 * field[[i, ny - 3, k]]
+                    - field[[i, ny - 4, k]])
+                    / (grid.dy * grid.dy)
+            }
+        } else {
+            (field[[i, j + 1, k]] + field[[i, j - 1, k]] - 2.0 * centre) / (grid.dy * grid.dy)
+        };
+        let d2_dz2 = if nz <= 1 {
+            0.0
+        } else if k == 0 {
+            if nz < 4 {
+                0.0
+            } else {
+                (2.0 * field[[i, j, 0]] - 5.0 * field[[i, j, 1]] + 4.0 * field[[i, j, 2]]
+                    - field[[i, j, 3]])
+                    / (grid.dz * grid.dz)
+            }
+        } else if k + 1 >= nz {
+            if nz < 4 {
+                0.0
+            } else {
+                (2.0 * field[[i, j, nz - 1]] - 5.0 * field[[i, j, nz - 2]]
+                    + 4.0 * field[[i, j, nz - 3]]
+                    - field[[i, j, nz - 4]])
+                    / (grid.dz * grid.dz)
+            }
+        } else {
+            (field[[i, j, k + 1]] + field[[i, j, k - 1]] - 2.0 * centre) / (grid.dz * grid.dz)
+        };
 
         d2_dx2 + d2_dy2 + d2_dz2
     }
@@ -223,89 +304,4 @@ impl Default for RtmProcessor {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use kwavers_grid::Grid;
-    use leto::Array3;
-
-    /// Zero-lag imaging condition: I(x) = S(x)·R(x).
-    ///
-    /// For S=1, R=1: I = 1.  Image shape must match grid dimensions.
-    #[test]
-    fn zero_lag_unit_fields_produces_unit_image() {
-        let grid = Grid::new(10, 10, 10, 1e-3, 1e-3, 1e-3).unwrap();
-        let processor = RtmProcessor::default(); // default: ImagingCondition::ZeroLag
-
-        let source_field = Array3::ones((10, 10, 10));
-        let receiver_field = Array3::ones((10, 10, 10));
-
-        let image = processor
-            .migrate(&source_field, &receiver_field, &grid)
-            .unwrap();
-
-        assert_eq!(image.shape(), [10, 10, 10]);
-        // I(x) = 1·1 = 1 everywhere.
-        assert!(
-            image.iter().all(|&v| (v - 1.0).abs() < f64::EPSILON),
-            "centre = {}",
-            image[[5, 5, 5]]
-        );
-    }
-
-    /// Normalized (source-illumination-compensated) imaging condition.
-    ///
-    /// Formula: I_norm(x) = S(x)·R(x) / (S²(x) + ε)
-    ///
-    /// Test case:
-    ///   S = 3.0, R = 6.0  →  I_norm = 3·6 / 9 = 18/9 = 2.0
-    ///
-    /// Verifies amplitude is preserved (not collapsed to ±1 as incorrect NCC
-    /// would produce) and that the illumination compensation correctly removes
-    /// the source amplitude envelope.
-    #[test]
-    fn normalized_condition_gives_illumination_compensated_reflectivity() {
-        let settings = RtmSettings {
-            imaging_condition: ImagingCondition::Normalized,
-            ..RtmSettings::default()
-        };
-        let processor = RtmProcessor::new(settings);
-        let grid = Grid::new(5, 5, 5, 1e-3, 1e-3, 1e-3).unwrap();
-
-        let source_field = Array3::from_elem([5, 5, 5], 3.0_f64);
-        let receiver_field = Array3::from_elem([5, 5, 5], 6.0_f64);
-
-        let image = processor
-            .migrate(&source_field, &receiver_field, &grid)
-            .unwrap();
-
-        // I_norm = 3*6 / (3*3) = 18/9 = 2.0 exactly (phi = 9 >> f64::EPSILON)
-        assert!(
-            image.iter().all(|&v| (v - 2.0).abs() < 1e-12),
-            "expected 2.0 everywhere, centre = {}",
-            image[[2, 2, 2]]
-        );
-    }
-
-    /// 2nd-order Laplacian at interior point with unit spacing.
-    ///
-    /// Field: centre = 6, each of 6 face-neighbours = 1.
-    /// Expected per axis: (1 + 1 − 2·6) / 1² = −10.
-    /// Total: −30.
-    #[test]
-    fn laplacian_3d_stencil_matches_analytical_value() {
-        let grid = Grid::new(5, 5, 5, 1.0, 1.0, 1.0).unwrap();
-
-        let mut field = Array3::zeros((5, 5, 5));
-        field[[2, 2, 2]] = 6.0;
-        field[[1, 2, 2]] = 1.0;
-        field[[3, 2, 2]] = 1.0;
-        field[[2, 1, 2]] = 1.0;
-        field[[2, 3, 2]] = 1.0;
-        field[[2, 2, 1]] = 1.0;
-        field[[2, 2, 3]] = 1.0;
-
-        let lap = RtmProcessor::compute_laplacian_3d(&field, 2, 2, 2, &grid);
-        // (1+1−12) + (1+1−12) + (1+1−12) = −10 − 10 − 10 = −30
-        assert!((lap + 30.0).abs() < f64::EPSILON);
-    }
-}
+mod tests;

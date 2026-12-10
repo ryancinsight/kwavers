@@ -356,20 +356,61 @@ mod tests {
     }
 
     #[test]
+    fn point_accessors_bounds_and_center_honor_grid_origin() {
+        // Regression test for #1649: every physical accessor must measure
+        // from the grid origin, not from zero.
+        let mut grid = Grid::new(4, 5, 6, 0.2, 0.3, 0.4).unwrap();
+        grid.origin = [1.0, -2.0, 0.5];
+
+        assert_close(grid.x(0), 1.0);
+        assert_close(grid.x(3), 1.6);
+        assert_close(grid.y(0), -2.0);
+        assert_close(grid.y(4), -0.8);
+        assert_close(grid.z(0), 0.5);
+        assert_close(grid.z(5), 2.5);
+        assert_eq!(grid.coords(2, 3, 4), grid.indices_to_coordinates(2, 3, 4));
+
+        let bounds = grid.bounds();
+        assert_eq!(bounds.min, [1.0, -2.0, 0.5]);
+        assert_close(bounds.max[0], 1.8);
+        assert_close(bounds.max[1], -0.5);
+        assert_close(bounds.max[2], 2.9);
+
+        assert!(grid.contains_point(1.0, -2.0, 0.5));
+        assert!(grid.contains_point(1.8, -0.5, 2.9));
+        // Zero-based coordinates from before the fix lie outside the grid.
+        assert!(!grid.contains_point(0.2, 0.3, 0.4));
+
+        let center = grid.center();
+        assert_close(center.0, 1.4);
+        assert_close(center.1, -1.25);
+        assert_close(center.2, 1.7);
+    }
+
+    #[test]
     fn local_cell_lookup_returns_addressable_indices_on_outer_faces() {
         let mut grid = Grid::new(4, 2, 1, 0.25, 0.5, 0.125).expect("valid grid");
         grid.origin = [20.0, -7.5, 1.25];
 
+        // Anchored domain: x in [20, 21], y in [-7.5, -6.5], z in [1.25, 1.375].
+        // The including-upper lookup agrees with the origin-relative lookup on
+        // every interior point now; both used to disagree (see #1649).
         assert_eq!(
-            grid.coordinates_to_indices(1.0, 1.0, 0.125),
+            grid.coordinates_to_indices(21.0, -6.5, 1.375),
             Some((3, 1, 0))
         );
-        assert_eq!(grid.coordinates_to_indices(0.25, 0.5, 0.0), Some((1, 1, 0)));
         assert_eq!(
-            grid.coordinates_to_indices(1.0_f64.next_up(), 1.0, 0.125),
+            grid.coordinates_to_indices(20.25, -7.0, 1.25),
+            Some((1, 1, 0))
+        );
+        assert_eq!(
+            grid.coordinates_to_indices(21.0_f64.next_up(), -6.5, 1.375),
             None
         );
-        assert_eq!(grid.coordinates_to_indices(20.25, -7.0, 1.25), None);
+        assert_eq!(
+            grid.coordinates_to_indices(20.25, -7.0, 1.25),
+            grid.position_to_indices(20.25, -7.0, 1.25)
+        );
         assert_eq!(grid.position_to_indices(20.25, -7.0, 1.25), Some((1, 1, 0)));
     }
 

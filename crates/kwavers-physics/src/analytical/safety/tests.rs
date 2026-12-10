@@ -37,6 +37,27 @@ fn scanning_tib_uses_bounded_square_power_and_working_frequency() {
     assert!(thermal_index_bone_scanning(70.0, 0.0).is_err());
 }
 
+#[test]
+fn scanning_tib_is_identical_to_scanning_tis() {
+    // IEC 62359:2010+A1:2017 Eq. (25): below-surface scanning TIB is the
+    // at-surface TIS value for the same bounded-square power and working
+    // frequency. Pin the identity itself, not just one shared value, so a
+    // future copy of the formula cannot drift from TIS unnoticed.
+    // Regression for issue #1248.
+    for (power_mw, f_mhz) in [(70.0, 3.0), (210.0, 1.0), (35.0, 5.0), (120.0, 2.5)] {
+        assert_eq!(
+            thermal_index_bone_scanning(power_mw, f_mhz).unwrap(),
+            thermal_index_soft_tissue(power_mw, f_mhz)
+        );
+    }
+    // At (70 mW, 3 MHz) the IEC value is exactly 1.0. The retired
+    // pressure-only `calculate_thermal_index` (P · α · f / 40 mW) returned
+    // 5.25 at the corresponding inputs (0.07 W, 3 MHz, α = 1), so this
+    // point also pins the surviving API where the removed third definition
+    // disagreed with IEC.
+    assert!((thermal_index_bone_scanning(70.0, 3.0).unwrap() - 1.0).abs() < 1e-12);
+}
+
 fn tib_sample(
     depth_cm: f64,
     derated_power_mw: f64,

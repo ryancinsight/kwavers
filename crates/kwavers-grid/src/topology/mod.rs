@@ -61,6 +61,14 @@ pub trait GridTopology: ComponentBase {
     /// Get grid spacing as a slice — returns [d0, d1, d2] in meters
     fn spacing(&self) -> [f64; 3];
 
+    /// Get the grid origin [x0, y0, z0] in meters.
+    ///
+    /// Defaults to the zero origin for topologies that do not track one;
+    /// Cartesian topologies override this with their stored origin.
+    fn origin(&self) -> [f64; 3] {
+        [0.0; 3]
+    }
+
     /// Get maximum extents in each direction (meters)
     fn extents(&self) -> [f64; 3];
 

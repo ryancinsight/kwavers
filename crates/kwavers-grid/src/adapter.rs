@@ -84,12 +84,12 @@ impl GridAdapter {
     pub fn from_topology(topology: &dyn GridTopology) -> KwaversResult<Self> {
         let dims = topology.dimensions();
         let spacing = topology.spacing();
+        let origin = topology.origin();
 
-        // Origin is not exposed by GridTopology trait, so we assume [0, 0, 0]
-        // This is safe for most use cases as origin is rarely used
-        let grid = Grid::new(
+        let mut grid = Grid::new(
             dims[0], dims[1], dims[2], spacing[0], spacing[1], spacing[2],
         )?;
+        grid.origin = origin;
 
         Ok(Self { grid })
     }

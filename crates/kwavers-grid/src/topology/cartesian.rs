@@ -110,6 +110,10 @@ impl GridTopology for CartesianTopology {
         self.spacing
     }
 
+    fn origin(&self) -> [f64; 3] {
+        self.origin
+    }
+
     fn extents(&self) -> [f64; 3] {
         core::array::from_fn(|axis| {
             let intervals = self.dimensions[axis].saturating_sub(1);

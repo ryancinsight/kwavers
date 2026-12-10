@@ -91,11 +91,14 @@ pub const ACOUSTIC_IMPEDANCE_WATER_NOMINAL: f64 = DENSITY_WATER_NOMINAL * SOUND_
 /// IEC 62127-1:2013 uses ρ=1060, c=1540 giving 1.632 MRayl; the difference is <1%.
 pub const ACOUSTIC_IMPEDANCE_TISSUE_NOMINAL: f64 = DENSITY_TISSUE * SOUND_SPEED_TISSUE;
 
-/// Default acoustic absorption coefficient of soft tissue [dB/(cm·MHz)].
+/// Default acoustic absorption prefactor of soft tissue [dB/(cm·MHz^y)].
 ///
-/// Value: 0.5 dB/(cm·MHz) — mid-range for generic soft tissue.
+/// Value: 0.5 — the prefactor α₀ of the power law α(f) = α₀·f^y, numerically
+/// the attenuation at 1 MHz; the units carry the exponent of the pairing
+/// power law (y = 1.1 for generic soft tissue, see
+/// `SOFT_TISSUE_ABSORPTION_POWER_Y`). Mid-range for generic soft tissue.
 /// Reference: Duck, F.A. (1990) Table 4.1.
-pub const ACOUSTIC_ABSORPTION_TISSUE: f64 = 0.5; // dB/(cm·MHz)
+pub const ACOUSTIC_ABSORPTION_TISSUE: f64 = 0.5; // dB/(cm·MHz^y)
 
 // ── Universal physical constants ──────────────────────────────────────────────
 

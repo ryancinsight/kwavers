@@ -7,7 +7,8 @@ pub mod error;
 pub mod geometry;
 // field_ops moved to domain/field/operations.rs
 use aequitas::systems::si::quantities::Length;
-use gaia_cartesian::{uniform_displacement, GridAxisError, UniformGrid};
+use eunomia::FloatElement;
+use gaia_cartesian::{sample_coordinate, uniform_displacement, GridAxisError, UniformGrid};
 use kwavers_math::fft::kspace;
 pub mod operators;
 pub mod simple_config;
@@ -116,7 +117,10 @@ impl GridDimensions {
         core::array::from_fn(|axis| uniform_displacement(counts[axis] as f64, spacings[axis]))
     }
 
-    /// Physical centre of the grid `(lx/2, ly/2, lz/2)` in metres.
+    /// Physical centre of the grid extents `(lx/2, ly/2, lz/2)` in metres.
+    ///
+    /// This is intentionally origin-free: [`GridDimensions`] carries extents
+    /// only. Use [`Grid::center`] for the origin-anchored grid centre.
     #[inline]
     #[must_use]
     pub fn center(&self) -> (f64, f64, f64) {
@@ -180,17 +184,19 @@ impl Grid {
     #[inline]
     pub fn contains_point(&self, x: f64, y: f64, z: f64) -> bool {
         let (lx, ly, lz) = self.physical_size();
-        x >= 0.0 && x <= lx && y >= 0.0 && y <= ly && z >= 0.0 && z <= lz
+        let [ox, oy, oz] = self.origin;
+        x >= ox && x <= ox + lx && y >= oy && y <= oy + ly && z >= oz && z <= oz + lz
     }
 
     /// Get the bounds of the grid
     #[inline]
     pub fn bounds(&self) -> Bounds {
         let (lx, ly, lz) = self.physical_size();
-        Bounds::new([0.0, 0.0, 0.0], [lx, ly, lz])
+        let [ox, oy, oz] = self.origin;
+        Bounds::new([ox, oy, oz], [ox + lx, oy + ly, oz + lz])
     }
 
-    /// Locate a cell in the zero-based local domain, including its upper face.
+    /// Locate a cell in the origin-anchored local domain, including its upper face.
     ///
     /// Local coordinates are measured in metres relative to the grid origin.
     /// The upper face maps to the last cell, so every returned index can
@@ -202,9 +208,9 @@ impl Grid {
         Some((i, j, k))
     }
 
-    /// Prepare zero-based Cartesian geometry for repeated local cell queries.
+    /// Prepare origin-anchored Cartesian geometry for repeated local cell queries.
     ///
-    /// Rebuild the geometry after changing dimensions or spacing. Use
+    /// Rebuild the geometry after changing dimensions, spacing, or origin. Use
     /// [`UniformGrid::locate_including_upper`] to include the outer face.
     ///
     /// # Errors
@@ -215,7 +221,7 @@ impl Grid {
         UniformGrid::try_new(
             [self.nx, self.ny, self.nz],
             [self.dx, self.dy, self.dz],
-            [0.0; 3],
+            self.origin,
         )
     }
 
@@ -273,19 +279,19 @@ impl Grid {
     /// Local x-coordinate of grid index `i` in metres, measured from grid origin.
     #[inline(always)]
     pub fn x(&self, i: usize) -> f64 {
-        uniform_displacement(i as f64, Length::from_base(self.dx)).into_base()
+        sample_coordinate(f64::from_count(i), self.dx, self.origin[0])
     }
 
     /// Local y-coordinate of grid index `j` in metres, measured from grid origin.
     #[inline(always)]
     pub fn y(&self, j: usize) -> f64 {
-        uniform_displacement(j as f64, Length::from_base(self.dy)).into_base()
+        sample_coordinate(f64::from_count(j), self.dy, self.origin[1])
     }
 
     /// Local z-coordinate of grid index `k` in metres, measured from grid origin.
     #[inline(always)]
     pub fn z(&self, k: usize) -> f64 {
-        uniform_displacement(k as f64, Length::from_base(self.dz)).into_base()
+        sample_coordinate(f64::from_count(k), self.dz, self.origin[2])
     }
 
     /// Local (x, y, z) coordinates of grid point `(i, j, k)` in metres.
@@ -316,13 +322,14 @@ impl Grid {
 
     /// Physical centre of the grid `(x, y, z)` in metres.
     ///
-    /// Returns `physical_size() / 2`, i.e., `(nx·dx/2, ny·dy/2, nz·dz/2)`.
-    /// Use this instead of the repeated `grid.dx * (grid.nx as f64) / 2.0` idiom
-    /// when sampling medium properties or sources at the grid centre.
+    /// Returns `origin + physical_size() / 2`. Use this instead of scaling
+    /// the spacing by the dimension count by hand when sampling medium
+    /// properties or sources at the grid centre.
     #[inline]
     #[must_use]
     pub fn center(&self) -> (f64, f64, f64) {
         let (lx, ly, lz) = self.physical_size();
-        (lx / 2.0, ly / 2.0, lz / 2.0)
+        let [ox, oy, oz] = self.origin;
+        (ox + lx / 2.0, oy + ly / 2.0, oz + lz / 2.0)
     }
 }
