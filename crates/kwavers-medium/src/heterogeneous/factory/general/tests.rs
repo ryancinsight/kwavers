@@ -1,4 +1,5 @@
 use super::*;
+use crate::heterogeneous::rasterizer::RasterLayer;
 use kwavers_core::constants::acoustic_parameters::DB_TO_NP;
 use kwavers_core::constants::fundamental::{
     DENSITY_WATER_NOMINAL, SOUND_SPEED_TISSUE, SOUND_SPEED_WATER_SIM,
@@ -7,7 +8,7 @@ use kwavers_core::constants::numerical::MHZ_TO_HZ;
 use kwavers_core::constants::tissue_acoustics::DENSITY_BLOOD;
 use kwavers_core::test_support::assert_rejects;
 use kwavers_grid::Grid;
-use leto::Array3;
+use leto::{Array2, Array3};
 
 #[test]
 fn test_from_arrays_basic() {
@@ -152,4 +153,88 @@ fn test_from_elastic_arrays_stability_violation() {
     // names the voxel and both speeds, so a shape or density rejection cannot
     // satisfy this test.
     assert_rejects(result, "Stability violated at voxel");
+}
+
+fn plate_material() -> RasterMaterial {
+    RasterMaterial {
+        layer: RasterLayer {
+            sound_speed: 1500.0,
+            density: 1000.0,
+            alpha0: 0.5,
+            alpha_power: 1.5,
+            nonlinearity: 3.0,
+        },
+        background: RasterLayer {
+            sound_speed: 1000.0,
+            density: 500.0,
+            alpha0: 0.0,
+            alpha_power: 1.0,
+            nonlinearity: 0.0,
+        },
+        frequency_hz: 1.0e6,
+    }
+}
+
+#[test]
+fn test_from_height_map_matches_rasterized_plate() {
+    // dx = 50 um: column 0 (h = 0) is all background, column 1
+    // (h = 0.1 mm) fills k < 2 with layer material.
+    let dx = 0.00005;
+    let h = Array2::from_shape_vec([2, 1], vec![0.0, 0.0001]).expect("two-column map");
+    let (medium, report) =
+        HeterogeneousFactory::from_height_map(&h, dx, 4, 0.0, &plate_material()).unwrap();
+
+    assert_eq!(medium.sound_speed[[0, 0, 0]], 1000.0);
+    assert_eq!(medium.sound_speed[[1, 0, 0]], 1500.0);
+    assert_eq!(medium.sound_speed[[1, 0, 1]], 1500.0);
+    assert_eq!(medium.sound_speed[[1, 0, 2]], 1000.0);
+    assert_eq!(medium.density[[1, 0, 0]], 1000.0);
+    assert_eq!(medium.density[[0, 0, 3]], 500.0);
+    assert_eq!(medium.alpha_power.get([1, 0, 0]).into_base(), 1.5);
+    assert_eq!(medium.nonlinearity[[1, 0, 0]], 3.0);
+    // Absorption round-trips Np/m -> dB -> Np/m through the single-owner
+    // conversion pair, so recomputing through the same pair is bit-identical.
+    let expected_np =
+        reference_loss_from_decibels_per_centimetre(np_m_to_power_law_db_cm(0.5, MHZ_TO_HZ, 1.5))
+            .into_base();
+    assert_eq!(medium.absorption.get([1, 0, 0]).into_base(), expected_np);
+    assert_eq!(medium.absorption.get([0, 0, 0]).into_base(), 0.0);
+    // Column 1 lands exactly on the grid: 0.1 mm is 2 cells, no error.
+    assert_eq!(report.max_length, 0.0);
+}
+
+#[test]
+fn test_from_height_map_all_background_is_exact() {
+    let h = Array2::from_elem((2, 2), 0.0);
+    let (medium, report) =
+        HeterogeneousFactory::from_height_map(&h, 0.00005, 4, 0.0, &plate_material()).unwrap();
+
+    assert_eq!(medium.sound_speed[[1, 1, 3]], 1000.0);
+    assert_eq!(medium.density[[0, 0, 0]], 500.0);
+    assert_eq!(report.max_length, 0.0);
+    assert_eq!(report.max_phase, 0.0);
+}
+
+#[test]
+fn test_from_height_map_clamps_tall_columns_to_the_grid() {
+    // Nominal 1 m on a 4-cell, 50 um grid: the whole column is layer and
+    // the error is the clamped remainder.
+    let dx = 0.00005;
+    let h = Array2::from_elem((1, 1), 1.0);
+    let (medium, report) =
+        HeterogeneousFactory::from_height_map(&h, dx, 4, 0.0, &plate_material()).unwrap();
+
+    assert_eq!(medium.sound_speed[[0, 0, 3]], 1500.0);
+    assert_eq!(report.max_length, ((4.0 * dx) - 1.0).abs());
+}
+
+#[test]
+fn test_from_height_map_rejects_empty_map() {
+    let h = Array2::from_shape_vec([0, 2], vec![]).expect("empty map storage");
+    let error =
+        HeterogeneousFactory::from_height_map(&h, 0.00005, 4, 0.0, &plate_material()).unwrap_err();
+    assert_eq!(
+        error,
+        "Invalid input: rasterize_height_map: height map must contain at least one column, got 0x2"
+    );
 }
