@@ -46,11 +46,12 @@ pub use state::{CavitationDose, CavitationMechanicsState};
 pub use thresholds::{
     blake_critical_radius, blake_threshold, flynn_criterion, flynn_threshold,
     incubation_time_pulse_threshold, incubation_time_pulse_threshold_band,
-    incubation_time_ultrasonic_threshold, neppiras_threshold, resonant_radius_for_frequency,
-    select_threshold, BlakeParams, Excitation, IncubationTimeParams, SelectedThreshold,
-    ThresholdModel, PETROV_2026_MAX_FREQUENCY_HZ, PETROV_2026_MIN_FREQUENCY_HZ,
-    PETROV_2026_PULSE_STATIC_THRESHOLD_PA, PETROV_2026_ULTRASONIC_STATIC_THRESHOLD_PA,
-    PETROV_2026_WATER_ALPHA, PETROV_2026_WATER_TAU_MAX_S, PETROV_2026_WATER_TAU_MIN_S,
+    incubation_time_ultrasonic_threshold, incubation_time_ultrasonic_threshold_article_eq7,
+    neppiras_threshold, resonant_radius_for_frequency, select_threshold, BlakeParams, Excitation,
+    IncubationTimeParams, SelectedThreshold, ThresholdModel, PETROV_2026_MAX_FREQUENCY_HZ,
+    PETROV_2026_MIN_FREQUENCY_HZ, PETROV_2026_PULSE_STATIC_THRESHOLD_PA,
+    PETROV_2026_ULTRASONIC_STATIC_THRESHOLD_PA, PETROV_2026_WATER_ALPHA,
+    PETROV_2026_WATER_TAU_MAX_S, PETROV_2026_WATER_TAU_MIN_S,
 };
 
 #[cfg(test)]

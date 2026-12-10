@@ -37,7 +37,9 @@
 //! (the incubation time) reaches the static threshold $P_s$:
 //! $$ \frac{1}{\tau}\int_{t-\tau}^{t} \operatorname{sign}(P(t'))\,
 //! \left|P(t')/P_s\right|^{\alpha} dt' \ge 1 $$
-//! Compression and tension enter with opposite signs. With $\tau$ identified
+//! The inequality is a supremum over window placement: it must hold for
+//! *some* trailing window. Compression and tension enter with opposite
+//! signs. With $\tau$ identified
 //! from pulse tests on water ($\tau \in [15.5, 16.8]\,\mu$s at 95 % confidence,
 //! $\alpha = 1/2$), the criterion predicts a cavitation threshold that *grows
 //! with frequency*, where the Blake threshold (Theorem 1, evaluated at the
@@ -455,42 +457,31 @@ fn incubation_window_integral_segment(a: f64, b: f64, alpha: f64) -> f64 {
     sum * H_STEP * half
 }
 
-/// Incubation-time threshold for harmonic (ultrasonic) loading
-/// $P(t) = A\sin\omega t$: Petrov et al. (2026), Eq. (7).
+/// Minimum over the identified τ interval of the single-τ ultrasonic
+/// threshold, in the two evaluations distinguished by issue #1685:
 ///
-/// ```text
-/// (A*/P_s)^α = min over τ ∈ [τ_min, τ_max] of  (ωτ/2) / ∫₀^{ωτ/2} ψ(z) dz,
-/// ψ(z) = sign(cos z)·|cos z|^α
-/// ```
+/// - `absolute = true` — the criterion as stated (Theorem 4): the window
+///   placement is optimised, giving $(\omega\tau/2)/|H(\omega\tau/2)|$
+///   (see [`incubation_time_ultrasonic_threshold`]).
+/// - `absolute = false` — the article's printed Eq. (7): the
+///   tension-centred window only, $(\omega\tau/2)/H(\omega\tau/2)$,
+///   infinite wherever $H \le 0$ (see
+///   [`incubation_time_ultrasonic_threshold_article_eq7`]).
 ///
-/// The minimisation over the identified τ interval is part of the article's
-/// formula, not a fit: for a single τ the threshold diverges whenever τ is a
-/// multiple of the acoustic period (the window integral cancels), and the
-/// minimum over the interval regularises this. Where **no** τ in the interval
-/// gives a positive window integral the criterion cannot be met at any
-/// amplitude and this returns `f64::INFINITY` — the article's own curve shows
-/// the corresponding near-singular spike band (digitized polyline maximum
-/// ≈ 1.7×10⁵ kPa around 120–190 kHz, above its Fig. 2 frame). As
-/// $\omega\tau \to 0$ the threshold tends to $P_s$.
-///
-/// The minimum is located by a uniform scan over the τ interval followed by
-/// golden-section refinement. Returns the threshold **amplitude** [Pa];
-/// `f64::INFINITY` for non-positive frequency or invalid parameters,
-/// following this module's guard convention.
-#[must_use]
-pub fn incubation_time_ultrasonic_threshold(
+/// The minimum is located by a uniform scan over the τ interval followed
+/// by golden-section refinement within the bracketing scan step.
+fn incubation_ultrasonic_min_over_tau(
     frequency_hz: f64,
     params: &IncubationTimeParams,
+    absolute: bool,
 ) -> f64 {
     use std::f64::consts::PI;
-    if frequency_hz <= 0.0 || frequency_hz.is_nan() || !params.is_valid() {
-        return f64::INFINITY;
-    }
     let omega = 2.0 * PI * frequency_hz;
     let threshold_at = |tau: f64| -> f64 {
         let h = incubation_window_integral(0.5 * omega * tau, params.alpha);
-        if h > 0.0 {
-            params.static_threshold * ((0.5 * omega * tau) / h).powf(1.0 / params.alpha)
+        let denom = if absolute { h.abs() } else { h };
+        if denom > 0.0 {
+            params.static_threshold * ((0.5 * omega * tau) / denom).powf(1.0 / params.alpha)
         } else {
             f64::INFINITY
         }
@@ -536,6 +527,98 @@ pub fn incubation_time_ultrasonic_threshold(
         }
     }
     best.min(fc).min(fd)
+}
+
+/// Incubation-time threshold for harmonic (ultrasonic) loading
+/// $P(t) = A\sin\omega t$: the incubation-time criterion (Theorem 4)
+/// evaluated as stated — supremum over window placement, minimum over the
+/// identified τ interval.
+///
+/// The criterion declares cavitation when the signed windowed integral
+/// reaches 1 for *some* trailing window of length τ. For harmonic loading
+/// the window integral $F(t)$ is antiperiodic with the half-period —
+/// $F(t + T/2) = -F(t)$, because $\psi(z + \pi) = -\psi(z)$ — so the
+/// supremum over placements is attained at a centred window and equals
+/// the centred window's magnitude:
+///
+/// ```text
+/// (A*/P_s)^α = min over τ ∈ [τ_min, τ_max] of  (ωτ/2) / |∫₀^{ωτ/2} ψ(z) dz|,
+/// ψ(z) = sign(cos z)·|cos z|^α
+/// ```
+///
+/// The minimisation over the τ interval is the article's, not a fit: for
+/// a single τ the threshold diverges whenever τ is an exact multiple of
+/// the period (the window integral cancels). With the placement supremum
+/// taken, the result is **finite for every positive frequency** whenever
+/// $\tau_{min} < \tau_{max}$: $H$ vanishes only at isolated points, so
+/// the interval always contains windows with $H \ne 0$. As
+/// $\omega\tau \to 0$ the threshold tends to $P_s$.
+///
+/// # Departure from the article's printed curve (issue #1685)
+///
+/// The article's Eq. (7) as printed omits the placement supremum: it
+/// evaluates only the window centred on a tension peak. Its Fig. 2 curve
+/// therefore diverges on whole frequency bands (65–119 kHz, and five
+/// narrower bands above it up to 1 MHz) and sits ≈ 13 % above the
+/// criterion at 1 MHz (28.0 MPa against 24.8 MPa). The bands are an
+/// artefact of the single-window evaluation, not a prediction that water
+/// never cavitates there — under the criterion as stated the threshold
+/// at 100 kHz is ≈ 266 kPa. The printed evaluation is preserved verbatim
+/// as [`incubation_time_ultrasonic_threshold_article_eq7`] for figure
+/// parity; this function — the one [`select_threshold`] routes to —
+/// implements the criterion. Where the printed curve's minimising τ has
+/// $H > 0$ the two evaluations coincide.
+///
+/// Returns the threshold **amplitude** [Pa]. Returns `f64::INFINITY`
+/// for non-positive frequency or invalid parameters, following this
+/// module's guard convention, and in the degenerate single-τ case
+/// ($\tau_{min} = \tau_{max}$) when that τ is an exact multiple of the
+/// period — the article's own divergence statement, a property of a
+/// point τ rather than of a band.
+#[must_use]
+pub fn incubation_time_ultrasonic_threshold(
+    frequency_hz: f64,
+    params: &IncubationTimeParams,
+) -> f64 {
+    if frequency_hz <= 0.0 || frequency_hz.is_nan() || !params.is_valid() {
+        return f64::INFINITY;
+    }
+    incubation_ultrasonic_min_over_tau(frequency_hz, params, true)
+}
+
+/// The article's printed Eq. (7) evaluation of the incubation-time
+/// threshold for harmonic loading, retained for figure parity:
+/// Petrov et al. (2026), Eq. (7) and Fig. 2 curve 1.
+///
+/// ```text
+/// (A*/P_s)^α = min over τ ∈ [τ_min, τ_max] of  (ωτ/2) / ∫₀^{ωτ/2} ψ(z) dz,
+/// ψ(z) = sign(cos z)·|cos z|^α
+/// ```
+///
+/// As printed, the formula evaluates only the window centred on a tension
+/// peak — it does **not** take the supremum over window placement that
+/// the criterion (Theorem 4) states. Where no τ in the interval gives a
+/// positive window integral it returns `f64::INFINITY`, and the article's
+/// plotted curve shows the corresponding spike band (digitized polyline
+/// maximum ≈ 1.7×10⁵ kPa around 120–190 kHz, above its Fig. 2 frame).
+/// The infinite bands are an artefact of the single-window evaluation:
+/// the criterion as stated is met at finite amplitude at every frequency
+/// (see [`incubation_time_ultrasonic_threshold`], the value
+/// [`select_threshold`] returns). Use this function only to reproduce the
+/// article's figure; do not hand it to safety consumers (issue #1685).
+///
+/// Returns the threshold **amplitude** [Pa]; `f64::INFINITY` for
+/// non-positive frequency or invalid parameters, following this module's
+/// guard convention.
+#[must_use]
+pub fn incubation_time_ultrasonic_threshold_article_eq7(
+    frequency_hz: f64,
+    params: &IncubationTimeParams,
+) -> f64 {
+    if frequency_hz <= 0.0 || frequency_hz.is_nan() || !params.is_valid() {
+        return f64::INFINITY;
+    }
+    incubation_ultrasonic_min_over_tau(frequency_hz, params, false)
 }
 
 /// Resonant nucleus radius $R_r$ for frequency `frequency_hz` [Hz], from the
@@ -668,17 +751,21 @@ pub enum SelectedThreshold {
     Blake(BlakeParams),
     /// Dynamic criterion under pulse loading (Eqs. (5)–(6)). The single
     /// value is evaluated at `params.tau_max`, the upper end of the
-    /// identified interval (the threshold increases with τ, so this is the
-    /// conservative bound); [`incubation_time_pulse_threshold_band`] exposes
-    /// the full interval band.
+    /// identified interval. Because the pulse threshold increases with τ,
+    /// this is the **highest** value in the identified band — the least
+    /// conservative end for a cavitation-safety check, which is governed
+    /// by the band's lower end. [`incubation_time_pulse_threshold_band`]
+    /// exposes the full interval; safety consumers should use its lower
+    /// end (issue #1685).
     IncubationTimePulse {
         /// Pulse duration $T$ [s].
         duration_s: f64,
         /// Criterion parameters.
         params: IncubationTimeParams,
     },
-    /// Dynamic criterion under harmonic loading (Eq. (7), minimum over the
-    /// τ interval as the formula prescribes).
+    /// Dynamic criterion under harmonic loading (Theorem 4: supremum over
+    /// window placement, minimum over the τ interval; see
+    /// [`incubation_time_ultrasonic_threshold`]).
     IncubationTimeUltrasonic {
         /// Frequency $f$ [Hz].
         frequency_hz: f64,
@@ -1012,11 +1099,15 @@ mod tests {
         assert!((below - above).abs() / at < 0.01, "branch jump at ξ=1");
     }
 
-    /// Eq. (7) against the article's Fig. 2 curve 1 (digitized; model
-    /// values from the validated prototype agree with the digitized curve
-    /// to ≤ 6 % at every non-singular sample — see the validation report).
+    /// The article's printed Eq. (7) against its Fig. 2 curve 1
+    /// (digitized; the printed evaluation agrees with the digitized curve
+    /// to ≤ 6 % at every non-singular sample — see the validation
+    /// report). Figure parity lives on the article evaluation since
+    /// issue #1685; the production criterion function departs from the
+    /// printed curve at 1 MHz and inside the spike bands (see
+    /// `incubation_ultrasonic_at_1mhz_criterion_vs_article_curve`).
     #[test]
-    fn incubation_ultrasonic_matches_fig2_curve1() {
+    fn incubation_ultrasonic_article_eq7_matches_fig2_curve1() {
         let params = IncubationTimeParams::petrov_2026_water_ultrasonic();
         // (f [kHz], digitized A* [kPa])
         let digitized = [
@@ -1028,7 +1119,7 @@ mod tests {
             (1000.0, 28036.0),
         ];
         for (f_khz, dig_kpa) in digitized {
-            let got = incubation_time_ultrasonic_threshold(f_khz * 1e3, &params) / 1e3;
+            let got = incubation_time_ultrasonic_threshold_article_eq7(f_khz * 1e3, &params) / 1e3;
             let rel = (got - dig_kpa).abs() / dig_kpa;
             assert!(
                 rel < 0.06,
@@ -1037,15 +1128,171 @@ mod tests {
         }
     }
 
-    /// Singular band of Eq. (7): at 100 and 200 kHz no τ in the identified
-    /// interval gives a positive window integral, so the criterion cannot
-    /// be met — the threshold is infinite. (The article's plotted curve
-    /// spikes above its frame in this region.)
+    /// Singular band of the article's printed Eq. (7): at 100 and 200 kHz
+    /// no τ in the identified interval gives a positive window integral
+    /// for the tension-centred window, so the *printed formula* diverges
+    /// — the article's plotted curve spikes above its frame in this
+    /// region. This is a property of the printed single-window
+    /// evaluation, not of the criterion: the production function (the
+    /// placement supremum) is finite there, as
+    /// `incubation_ultrasonic_finite_inside_former_singular_bands` pins.
     #[test]
-    fn incubation_ultrasonic_singular_band_is_infinite() {
+    fn incubation_ultrasonic_article_eq7_singular_band_is_infinite() {
         let params = IncubationTimeParams::petrov_2026_water_ultrasonic();
-        assert!(incubation_time_ultrasonic_threshold(100.0e3, &params).is_infinite());
-        assert!(incubation_time_ultrasonic_threshold(200.0e3, &params).is_infinite());
+        assert!(incubation_time_ultrasonic_threshold_article_eq7(100.0e3, &params).is_infinite());
+        assert!(incubation_time_ultrasonic_threshold_article_eq7(200.0e3, &params).is_infinite());
+    }
+
+    /// Issue #1685: the criterion as stated (supremum over window
+    /// placement) is finite inside the printed formula's singular bands,
+    /// and its values there match the |H| evaluation cross-checked
+    /// against an independent brute-force oracle (the filer's NumPy
+    /// sliding-window computation, reproduced in the test below).
+    #[test]
+    fn incubation_ultrasonic_finite_inside_former_singular_bands() {
+        let params = IncubationTimeParams::petrov_2026_water_ultrasonic();
+        // Finite at the centres of all six former bands.
+        for f_khz in [90.0, 215.0, 340.0, 464.0, 588.0, 712.0] {
+            assert!(
+                incubation_time_ultrasonic_threshold(f_khz * 1e3, &params).is_finite(),
+                "f={f_khz} kHz (former singular band) must be finite"
+            );
+        }
+        // (f [kHz], A* [kPa]) reference values from the |H| evaluation.
+        let reference = [
+            (70.0, 705.5),
+            (100.0, 265.8),
+            (119.0, 2198.0),
+            (120.0, 2736.0),
+            (200.0, 1655.0),
+            (340.0, 3119.0),
+        ];
+        for (f_khz, ref_kpa) in reference {
+            let got = incubation_time_ultrasonic_threshold(f_khz * 1e3, &params) / 1e3;
+            let rel = (got - ref_kpa).abs() / ref_kpa;
+            assert!(
+                rel < 0.01,
+                "f={f_khz} kHz: got {got:.1} kPa, reference {ref_kpa:.1} kPa (rel {rel:.4})"
+            );
+        }
+    }
+
+    /// Brute-force oracle for the ultrasonic criterion, independent of
+    /// the closed-form window integral: sample
+    /// $g(t) = \operatorname{sign}(\sin\omega t)|\sin\omega t|^\alpha$ on
+    /// a fine grid, build its cumulative trapezoid integral, slide a
+    /// τ-window over a full period of end times, and take the supremum of
+    /// the windowed mean — Theorem 4 evaluated literally. The threshold
+    /// is the minimum over a τ grid spanning the identified interval.
+    /// (Rust port of the independent NumPy oracle in issue #1685.)
+    fn brute_force_ultrasonic_threshold(frequency_hz: f64, params: &IncubationTimeParams) -> f64 {
+        use std::f64::consts::PI;
+        let omega = 2.0 * PI * frequency_hz;
+        let period = 1.0 / frequency_hz;
+        let mut best = f64::INFINITY;
+        let n_tau = 27;
+        for i in 0..n_tau {
+            let tau = params.tau_min
+                + (params.tau_max - params.tau_min) * (f64::from(i) / f64::from(n_tau - 1));
+            let span = period + tau;
+            let n = 80_001_usize;
+            let dt = span / (n - 1) as f64;
+            let mut cum = vec![0.0_f64; n];
+            let mut g_prev = 0.0_f64;
+            for k in 1..n {
+                let s = (omega * (k as f64 * dt)).sin();
+                let g = s.signum() * s.abs().powf(params.alpha);
+                cum[k] = cum[k - 1] + 0.5 * (g_prev + g) * dt;
+                g_prev = g;
+            }
+            let interp = |x: f64| -> f64 {
+                let pos = (x / dt).clamp(0.0, (n - 1) as f64);
+                let idx = pos.floor() as usize;
+                if idx + 1 >= n {
+                    cum[n - 1]
+                } else {
+                    let fr = pos - idx as f64;
+                    cum[idx] * (1.0 - fr) + cum[idx + 1] * fr
+                }
+            };
+            let m = 20_001_usize;
+            let mut max_mean = 0.0_f64;
+            for j in 0..m {
+                let te = tau + period * (j as f64 / (m - 1) as f64);
+                let mean = (interp(te) - interp(te - tau)) / tau;
+                if mean > max_mean {
+                    max_mean = mean;
+                }
+            }
+            let a_star = params.static_threshold * (1.0 / max_mean).powf(1.0 / params.alpha);
+            if a_star < best {
+                best = a_star;
+            }
+        }
+        best
+    }
+
+    /// Issue #1685's requested regression test: the production function
+    /// agrees with the brute-force sliding-window oracle at three
+    /// frequencies inside the printed formula's former singular bands.
+    #[test]
+    fn incubation_ultrasonic_matches_brute_force_oracle_inside_bands() {
+        let params = IncubationTimeParams::petrov_2026_water_ultrasonic();
+        for f_khz in [100.0, 200.0, 340.0] {
+            let got = incubation_time_ultrasonic_threshold(f_khz * 1e3, &params);
+            let oracle = brute_force_ultrasonic_threshold(f_khz * 1e3, &params);
+            assert!(got.is_finite(), "f={f_khz} kHz must be finite");
+            let rel = (got - oracle).abs() / oracle;
+            assert!(
+                rel < 0.02,
+                "f={f_khz} kHz: closed form {got:.0} Pa vs brute-force oracle {oracle:.0} Pa \
+                 (rel {rel:.4})"
+            );
+        }
+    }
+
+    /// At 1 MHz the criterion (placement supremum) sits ≈ 13 % below the
+    /// article's printed curve: 24 777 kPa against the digitized
+    /// 28 036 kPa the printed evaluation reproduces. The departure is
+    /// deliberate (issue #1685): the printed Eq. (7) evaluates a single
+    /// window placement, the criterion takes the supremum.
+    #[test]
+    fn incubation_ultrasonic_at_1mhz_criterion_vs_article_curve() {
+        let params = IncubationTimeParams::petrov_2026_water_ultrasonic();
+        let criterion = incubation_time_ultrasonic_threshold(1.0e6, &params) / 1e3;
+        let article = incubation_time_ultrasonic_threshold_article_eq7(1.0e6, &params) / 1e3;
+        assert!(
+            (criterion - 24777.0).abs() / 24777.0 < 0.01,
+            "criterion at 1 MHz: got {criterion:.0} kPa, expected ≈ 24 777 kPa"
+        );
+        assert!(
+            (article - 28036.0).abs() / 28036.0 < 0.06,
+            "article curve at 1 MHz: got {article:.0} kPa, digitized 28 036 kPa"
+        );
+        assert!(
+            criterion < article,
+            "the criterion must sit below the single-window article evaluation at 1 MHz"
+        );
+    }
+
+    /// Where the printed curve's minimising τ has H > 0, the placement
+    /// supremum changes nothing: the criterion and the article evaluation
+    /// coincide. Verified at every figure-pinned frequency outside the
+    /// bands except 1 MHz (the only pinned point that moves, pinned by
+    /// the test above).
+    #[test]
+    fn incubation_ultrasonic_evaluations_agree_where_h_positive() {
+        let params = IncubationTimeParams::petrov_2026_water_ultrasonic();
+        for f_khz in [1.0, 10.0, 25.0, 50.0, 150.0, 250.0, 300.0, 500.0] {
+            let criterion = incubation_time_ultrasonic_threshold(f_khz * 1e3, &params);
+            let article = incubation_time_ultrasonic_threshold_article_eq7(f_khz * 1e3, &params);
+            let rel = (criterion - article).abs() / article;
+            assert!(
+                rel < 0.005,
+                "f={f_khz} kHz: criterion {criterion:.0} Pa vs article {article:.0} Pa \
+                 (rel {rel:.5})"
+            );
+        }
     }
 
     /// Low-frequency limit of Eq. (7): A* → P_s as ωτ → 0.
