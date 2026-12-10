@@ -67,6 +67,11 @@ pub struct HomogeneousMedium {
     pub(super) bulk_viscosity: f64,
     pub(super) absorption_alpha: f64,
     pub(super) absorption_power: f64,
+    /// Absorbed share of total attenuation, in [0, 1] (kwavers #1726).
+    /// Propagation uses total attenuation; heat-source and absorbed-power
+    /// paths use `absorption_fraction * alpha`. Defaults to 1.00 (soft
+    /// tissue / water: scattering negligible, stated explicitly).
+    pub(super) absorption_fraction: f64,
     pub(super) thermal_expansion: f64,
     pub(super) gas_diffusion: f64,
     pub(crate) nonlinearity: f64,
@@ -103,6 +108,7 @@ impl HomogeneousMedium {
             bulk_viscosity: 2.5 * viscosity,
             absorption_alpha: WATER_ABSORPTION_ALPHA_0,
             absorption_power: WATER_ABSORPTION_POWER,
+            absorption_fraction: 1.0,
             thermal_expansion: THERMAL_EXPANSION_WATER_20C,
             gas_diffusion: 2.0e-9,
             nonlinearity: B_OVER_A_WATER, // 5.2 at 20°C (Duck 1990 Table 4.16)
@@ -172,6 +178,34 @@ impl HomogeneousMedium {
     #[must_use]
     pub fn nonlinearity_coefficient(&self) -> f64 {
         self.nonlinearity
+    }
+
+    /// Absorbed share of total attenuation (dimensionless, in [0, 1]).
+    ///
+    /// Propagation uses total attenuation; heat-source and absorbed-power
+    /// paths use α_abs = fraction · α (kwavers #1726). Skull bone: 0.28
+    /// (Pinton et al. 2012, as compiled by Kosciessa et al. 2026); soft
+    /// tissue: 1.00, stated explicitly.
+    #[must_use]
+    pub fn absorption_fraction(&self) -> f64 {
+        self.absorption_fraction
+    }
+
+    /// Set the absorbed share of total attenuation.
+    ///
+    /// # Errors
+    /// - Returns [`KwaversError::Validation`] if the fraction is not finite
+    ///   or lies outside [0, 1].
+    pub fn set_absorption_fraction(&mut self, fraction: f64) -> KwaversResult<()> {
+        if !fraction.is_finite() || !(0.0..=1.0).contains(&fraction) {
+            return Err(KwaversError::Validation(ValidationError::InvalidValue {
+                parameter: "absorption_fraction".to_owned(),
+                value: fraction,
+                reason: "Absorption fraction must be finite and within [0, 1]".to_owned(),
+            }));
+        }
+        self.absorption_fraction = fraction;
+        Ok(())
     }
 
     /// Set the scalar acoustic nonlinearity coefficient `B/A`, refreshing the

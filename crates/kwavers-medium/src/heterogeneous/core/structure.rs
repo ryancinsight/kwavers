@@ -61,9 +61,17 @@ pub struct HeterogeneousMedium {
     pub delta: Array3<f64>,
     pub b_a: Array3<f64>,
     /// Reference attenuation in Np/m, evaluated at the medium reference frequency.
+    /// This is the TOTAL attenuation (absorption + scattering) and is what
+    /// propagation uses.
     pub absorption: AbsorptionField<dimensions::ReciprocalLength>,
     /// Dimensionless power-law exponent y per voxel.
     pub alpha_power: AbsorptionField<dimensions::Dimensionless>,
+    /// Absorbed share of total attenuation per voxel, dimensionless in
+    /// [0, 1] (kwavers #1726). Heat-source and absorbed-power paths use
+    /// α_abs = fraction · α_total; propagation keeps total α. Skull: 0.28
+    /// (Pinton et al. 2012 via Kosciessa et al. 2026); soft tissue: 1.00,
+    /// stated explicitly.
+    pub absorption_fraction: AbsorptionField<dimensions::Dimensionless>,
     pub nonlinearity: Array3<f64>,
 
     // Viscoelastic properties
@@ -110,6 +118,7 @@ impl HeterogeneousMedium {
             b_a: Array3::zeros([nx, ny, nz]),
             absorption: AbsorptionField::from_base(Array3::zeros([nx, ny, nz])),
             alpha_power: AbsorptionField::from_base(Array3::from_elem([nx, ny, nz], 1.0)),
+            absorption_fraction: AbsorptionField::from_base(Array3::from_elem([nx, ny, nz], 1.0)),
             nonlinearity: Array3::zeros([nx, ny, nz]),
             shear_sound_speed: Array3::zeros([nx, ny, nz]),
             shear_viscosity_coeff: Array3::zeros([nx, ny, nz]),
@@ -136,6 +145,22 @@ impl HeterogeneousMedium {
         use_trilinear_interpolation: bool,
     ) -> Self {
         Self::new(nx, ny, nz, use_trilinear_interpolation)
+    }
+
+    /// Absorption fraction (absorbed share of total attenuation, dimensionless
+    /// in [0, 1]) at a grid index (kwavers #1726).
+    #[must_use]
+    pub fn absorption_fraction_at(&self, index: [usize; 3]) -> f64 {
+        self.absorption_fraction.get(index).into_base()
+    }
+
+    /// Absorbed attenuation α_abs = fraction · α_total at a grid index, in
+    /// Np/m at the medium reference frequency (kwavers #1726). This is the
+    /// coefficient heat-source and absorbed-power paths must use;
+    /// propagation uses the total `absorption` field.
+    #[must_use]
+    pub fn absorbed_absorption_at(&self, index: [usize; 3]) -> f64 {
+        self.absorption_fraction_at(index) * self.absorption.get(index).into_base()
     }
 
     /// Sample a spatially-varying field at continuous coordinates `(x, y, z)`.
@@ -259,6 +284,8 @@ impl HeterogeneousMedium {
             absorption: AbsorptionField::from_base(absorption),
             // Propagate alpha_power from homogeneous medium (uniform broadcast).
             alpha_power: AbsorptionField::from_base(fill(h.alpha_power(0.0, 0.0, 0.0, grid))),
+            // Broadcast the homogeneous absorption fraction (kwavers #1726).
+            absorption_fraction: AbsorptionField::from_base(fill(h.absorption_fraction())),
             nonlinearity,
 
             shear_sound_speed: shear_speed_arr,

@@ -31,8 +31,9 @@
 
 use super::fundamental::{DENSITY_WATER_NOMINAL, SOUND_SPEED_AIR, SOUND_SPEED_WATER_SIM};
 use super::tissue_acoustics::{
-    ACOUSTIC_ABSORPTION_BRAIN, ACOUSTIC_ABSORPTION_SKULL_MIN, B_OVER_A_BONE, B_OVER_A_SOFT_TISSUE,
-    DENSITY_AIR, SOFT_TISSUE_ABSORPTION_POWER_Y,
+    ABSORPTION_FRACTION_SKULL, ABSORPTION_FRACTION_SOFT_TISSUE, ACOUSTIC_ABSORPTION_BRAIN,
+    ACOUSTIC_ABSORPTION_SKULL_MIN, B_OVER_A_BONE, B_OVER_A_SOFT_TISSUE, DENSITY_AIR,
+    SOFT_TISSUE_ABSORPTION_POWER_Y,
 };
 
 /// Continuous, calibration-parameterized HU → {ρ, c, α₀} map (standard HU).
@@ -69,6 +70,10 @@ pub struct HuAcousticModel {
     pub bovera_soft: f64,
     /// Cortical-bone acoustic nonlinearity parameter B/A.
     pub bovera_bone: f64,
+    /// Soft-tissue absorption fraction (absorbed share of total attenuation).
+    pub absorption_fraction_soft: f64,
+    /// Cortical-bone absorption fraction (absorbed share of total attenuation).
+    pub absorption_fraction_bone: f64,
 }
 
 impl Default for HuAcousticModel {
@@ -90,6 +95,8 @@ impl Default for HuAcousticModel {
             exponent_bone: 1.0,            // skull α ∝ f¹ (Connor & Hynynen 2002)
             bovera_soft: B_OVER_A_SOFT_TISSUE, // 6.5 (Duck 1990)
             bovera_bone: B_OVER_A_BONE,    // 8.0
+            absorption_fraction_soft: ABSORPTION_FRACTION_SOFT_TISSUE, // 1.00, explicit
+            absorption_fraction_bone: ABSORPTION_FRACTION_SKULL, // 0.28 (Pinton 2012 via Kosciessa 2026)
         }
     }
 }
@@ -154,6 +161,23 @@ impl HuAcousticModel {
     pub fn nonlinearity(&self, hu: f64) -> f64 {
         let phi = self.bone_fraction(hu);
         (1.0 - phi).mul_add(self.bovera_soft, phi * self.bovera_bone)
+    }
+
+    /// Absorption fraction (absorbed share of total attenuation, dimensionless),
+    /// blended soft → cortical bone by [`Self::bone_fraction`].
+    ///
+    /// Propagation uses total attenuation; heat-source and absorbed-power
+    /// paths use α_abs = fraction · α (kwavers #1726). Soft tissue is 1.00
+    /// (scattering negligible, stated explicitly); cortical bone is 0.28
+    /// (Pinton et al. 2012, as compiled by Kosciessa et al. 2026; compiled
+    /// range 0.16–1.00).
+    #[must_use]
+    pub fn absorption_fraction(&self, hu: f64) -> f64 {
+        let phi = self.bone_fraction(hu);
+        (1.0 - phi).mul_add(
+            self.absorption_fraction_soft,
+            phi * self.absorption_fraction_bone,
+        )
     }
 }
 
@@ -253,5 +277,22 @@ mod tests {
         assert!(m.power_law_exponent(500.0) > m.exponent_bone);
         // B/A rises soft → bone.
         assert!(m.nonlinearity(500.0) > m.bovera_soft && m.nonlinearity(500.0) < m.bovera_bone);
+    }
+
+    // Absorption fraction blends soft (1.00, explicit) → cortical bone (0.28,
+    // Pinton 2012 via Kosciessa 2026), hitting the endpoints exactly
+    // (kwavers #1726).
+    #[test]
+    fn absorption_fraction_blends_soft_to_bone() {
+        let m = HuAcousticModel::default();
+        assert!((m.absorption_fraction(0.0) - 1.0).abs() < 1e-12);
+        assert!((m.absorption_fraction(1000.0) - 0.28).abs() < 1e-12);
+        let mid = m.absorption_fraction(500.0);
+        assert!(
+            (mid - 0.5 * (1.0 + 0.28)).abs() < 1e-9,
+            "midpoint fraction {mid} not the soft/bone average"
+        );
+        // Fraction falls monotonically as bone fraction rises.
+        assert!(m.absorption_fraction(250.0) > mid && mid > m.absorption_fraction(750.0));
     }
 }
