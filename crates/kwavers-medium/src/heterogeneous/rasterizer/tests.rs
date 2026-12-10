@@ -1,4 +1,5 @@
 use super::*;
+use eunomia::FloatElement;
 
 fn spp_material() -> RasterMaterial {
     RasterMaterial {
@@ -35,9 +36,9 @@ fn spp_columns_staircase_to_nearest_cell() {
     let col1 = (0..20).filter(|&k| plate.mask[[1, 0, k]]).count();
     assert_eq!(col0, 2);
     assert_eq!(col1, 15);
-    assert!((col0 as f64 * dx - 0.100e-3).abs() < 1e-12);
-    assert!((col1 as f64 * dx - 0.750e-3).abs() < 1e-12);
-    let rel = (col0 as f64 * dx - 0.110e-3) / 0.110e-3;
+    assert!((f64::from_count(col0) * dx - 0.100e-3).abs() < 1e-12);
+    assert!((f64::from_count(col1) * dx - 0.750e-3).abs() < 1e-12);
+    let rel = (f64::from_count(col0) * dx - 0.110e-3) / 0.110e-3;
     assert!((rel + 0.0909).abs() < 1e-3, "pedestal rel err {rel}");
     assert_eq!(plate.fields.c0[[0, 0, 0]], 2500.0);
     assert_eq!(plate.fields.c0[[0, 0, 5]], 1500.0);
