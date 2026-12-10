@@ -4,6 +4,7 @@
 //! to achieve optimal cohesion per senior engineering standards.
 
 use super::AbsorptionField;
+use crate::absorption::power_law::reference_loss_from_decibels_per_centimetre;
 use crate::homogeneous::HomogeneousMedium;
 use crate::{
     acoustic::AcousticProperties,
@@ -60,7 +61,12 @@ pub struct HeterogeneousMedium {
     // Acoustic parameters
     pub delta: Array3<f64>,
     pub b_a: Array3<f64>,
-    /// Reference attenuation in Np/m, evaluated at the medium reference frequency.
+    /// Reference attenuation in Np/m, evaluated at the medium reference
+    /// frequency (1 MHz by default; see `reference_frequency`). Published
+    /// absorption data arrives as dB/cm/MHz^y and must enter through
+    /// `HeterogeneousMedium::fill_absorption_db` or the
+    /// `HeterogeneousFactory` array/function constructors, which convert dB
+    /// to Np/m on store; never hand-convert into this field.
     pub absorption: AbsorptionField<dimensions::ReciprocalLength>,
     /// Dimensionless power-law exponent y per voxel.
     pub alpha_power: AbsorptionField<dimensions::Dimensionless>,
@@ -270,5 +276,65 @@ impl HeterogeneousMedium {
 
             reference_frequency: ref_freq,
         })
+    }
+
+    /// Fill the absorption field from published dB data, per voxel.
+    ///
+    /// Takes amplitude loss in dB/cm/MHz^y per voxel (voxels without
+    /// absorption stay zero) and stores the Np/m prefactor at the 1 MHz
+    /// reference through `reference_loss_from_decibels_per_centimetre` —
+    /// the same conversion the `HeterogeneousFactory` constructors apply on
+    /// store. This is the dB entry point for layered media: pass one region,
+    /// one layer, or the whole grid.
+    ///
+    /// # Errors
+    /// Returns an error when `db` shape differs from the absorption field.
+    pub fn fill_absorption_db(&mut self, db: &Array3<f64>) -> Result<(), String> {
+        if db.shape() != self.absorption.base().shape() {
+            return Err(format!(
+                "absorption dB fill shape {:?} doesn't match field shape {:?}",
+                db.shape(),
+                self.absorption.base().shape()
+            ));
+        }
+        for (stored, loss_db) in self.absorption.base_mut().iter_mut().zip(db.iter()) {
+            *stored = reference_loss_from_decibels_per_centimetre(*loss_db).into_base();
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod structure_db_fill_tests {
+    use super::*;
+
+    #[test]
+    fn fill_absorption_db_converts_spp_layer_through_real_conversion() {
+        let mut medium = HeterogeneousMedium::new(2, 2, 1, true);
+        let mut db = Array3::zeros([2, 2, 1]);
+        db[[0, 0, 0]] = 5.3;
+        medium
+            .fill_absorption_db(&db)
+            .expect("matching shape fills");
+        let expected = reference_loss_from_decibels_per_centimetre(5.3).into_base();
+        assert_eq!(medium.absorption.base()[[0, 0, 0]], expected);
+        assert_eq!(medium.absorption.base()[[1, 0, 0]], 0.0);
+        let anchor = 5.3 * std::f64::consts::LN_10 / 20.0 * 100.0;
+        assert!(
+            (expected - anchor).abs() <= 1e-9 * anchor.abs(),
+            "real conversion {expected} disagrees with dB/cm to Np/m anchor {anchor}"
+        );
+    }
+
+    #[test]
+    fn fill_absorption_db_rejects_shape_mismatch() {
+        let mut medium = HeterogeneousMedium::new(2, 2, 1, true);
+        let err = medium
+            .fill_absorption_db(&Array3::zeros([3, 3, 3]))
+            .expect_err("mismatched shape must not fill");
+        assert!(
+            err.contains("shape"),
+            "rejection must name the shape contract, got {err:?}"
+        );
     }
 }
