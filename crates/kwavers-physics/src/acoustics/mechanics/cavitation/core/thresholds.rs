@@ -569,7 +569,7 @@ fn incubation_ultrasonic_min_over_tau(
 /// implements the criterion. Where the printed curve's minimising τ has
 /// $H > 0$ the two evaluations coincide.
 ///
-/// Returns the threshold **amplitude** [Pa]. Returns `f64::INFINITY`
+/// Returns the threshold **amplitude** [\Pa]. Returns `f64::INFINITY`
 /// for non-positive frequency or invalid parameters, following this
 /// module's guard convention, and in the degenerate single-τ case
 /// ($\tau_{min} = \tau_{max}$) when that τ is an exact multiple of the
@@ -607,7 +607,7 @@ pub fn incubation_time_ultrasonic_threshold(
 /// [`select_threshold`] returns). Use this function only to reproduce the
 /// article's figure; do not hand it to safety consumers (issue #1685).
 ///
-/// Returns the threshold **amplitude** [Pa]; `f64::INFINITY` for
+/// Returns the threshold **amplitude** [\Pa]; `f64::INFINITY` for
 /// non-positive frequency or invalid parameters, following this module's
 /// guard convention.
 #[must_use]
@@ -621,7 +621,7 @@ pub fn incubation_time_ultrasonic_threshold_article_eq7(
     incubation_ultrasonic_min_over_tau(frequency_hz, params, false)
 }
 
-/// Resonant nucleus radius $R_r$ for frequency `frequency_hz` [Hz], from the
+/// Resonant nucleus radius $R_r$ for frequency `frequency_hz` [\Hz], from the
 /// article's resonance relation (Petrov et al. 2026, Eq. (2)):
 ///
 /// ```text
