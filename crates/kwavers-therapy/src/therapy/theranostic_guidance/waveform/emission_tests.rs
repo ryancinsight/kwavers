@@ -191,7 +191,8 @@ fn eikonal_delays_account_for_aberration_and_localize() {
     }
 
     // Replicate the acquisition, then beamform with eikonal delays.
-    let sim = passive_emission_grid(&prepared, &layout, &config, &[source], fundamental_hz);
+    let sim = passive_emission_grid(&prepared, &layout, &config, &[source], fundamental_hz)
+        .expect("padded emission grid");
     let run = propagate(&sim.grid, &sim.speed_baseline, false);
     let n_recv = sim.grid.receiver_cells.len();
     let n_samp = sim.grid.time_steps;
@@ -219,7 +220,7 @@ fn eikonal_delays_account_for_aberration_and_localize() {
     let pam = DelayAndSumPAM::new(sensors, das_config).expect("pam");
     let grid_cells: Vec<(usize, usize)> = grid_points
         .iter()
-        .map(|p| point_to_padded_cell_2d(*p, sim.grid.nx, sim.grid.ny, sim.grid.dx_m))
+        .map(|p| point_to_padded_cell_2d(*p, &sim.grid.geometry))
         .collect();
     let delays = eikonal_delay_matrix(&sim, &grid_cells);
     let beamformed = pam
@@ -320,10 +321,11 @@ fn eikonal_delay_matrix_dedups_coincident_receivers() {
         })
         .collect();
 
-    let sim = passive_emission_grid(&prepared, &layout, &config, &[source], 500_000.0);
+    let sim = passive_emission_grid(&prepared, &layout, &config, &[source], 500_000.0)
+        .expect("padded emission grid");
     let grid_cells: Vec<(usize, usize)> = grid_points
         .iter()
-        .map(|p| point_to_padded_cell_2d(*p, sim.grid.nx, sim.grid.ny, sim.grid.dx_m))
+        .map(|p| point_to_padded_cell_2d(*p, &sim.grid.geometry))
         .collect();
     let delays = eikonal_delay_matrix(&sim, &grid_cells);
 

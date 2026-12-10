@@ -232,7 +232,7 @@ pub(super) fn adjoint_image(
     checkpoints: &[f32],
     checkpoint_interval: usize,
 ) -> Array2<f64> {
-    let n = grid.nx * grid.ny;
+    let n = grid.nx() * grid.ny();
     let schedule = CheckpointSchedule {
         interval: checkpoint_interval,
         time_steps: grid.time_steps,
@@ -246,7 +246,7 @@ pub(super) fn adjoint_image(
     let mut image = vec![0.0_f64; n];
     let receiver_count = grid.receiver_cells.len();
     let inv_dt = 1.0_f64 / grid.dt_s;
-    let inv_two_dx = 0.5_f64 / grid.dx_m;
+    let inv_two_dx = 0.5_f64 / grid.dx_m();
 
     // Loop-invariant stencil coefficient, shared by the forward replay and the
     // backward adjoint advance (both use the same `c²·dt²` field).
@@ -346,11 +346,11 @@ pub(super) fn adjoint_image(
         // showing this condition annihilates co-propagating contributions
         // (the cone smile) while doubling counter-propagating contributions
         // (the true scattering response).
-        for ix in 1..grid.nx - 1 {
-            let row = ix * grid.ny;
-            let row_xm = (ix - 1) * grid.ny;
-            let row_xp = (ix + 1) * grid.ny;
-            for iy in 1..grid.ny - 1 {
+        for ix in 1..grid.nx() - 1 {
+            let row = ix * grid.ny();
+            let row_xm = (ix - 1) * grid.ny();
+            let row_xp = (ix + 1) * grid.ny();
+            for iy in 1..grid.ny() - 1 {
                 let idx = row + iy;
                 let fwd = fwd_curr[idx] as f64;
                 let adj = next_adj[idx] as f64;
@@ -419,11 +419,11 @@ pub(super) fn adjoint_image(
     // σ = 0 and therefore a = 0 exactly.  This also mutes all source and
     // receiver cells (aperture mute) which are in the CPML zone for the
     // geometries exercised by the clinical test suite.
-    for ix in 0..grid.nx {
+    for ix in 0..grid.nx() {
         let in_x_pml = grid.cpml.a_x[ix] < 0.0;
-        for iy in 0..grid.ny {
+        for iy in 0..grid.ny() {
             if in_x_pml || grid.cpml.a_y[iy] < 0.0 {
-                image[linear(ix, iy, grid.ny)] = 0.0;
+                image[linear(ix, iy, grid.ny())] = 0.0;
             }
         }
     }
@@ -454,8 +454,8 @@ pub(super) fn adjoint_image(
     //     Geophys. Prospect. 56:765–790 — smooth background requirement.
     const INTERFACE_CONTRAST_THRESHOLD: f64 = 0.01;
     let mut interface_mask = vec![false; n];
-    for ix in 1..grid.nx - 1 {
-        for iy in 1..grid.ny - 1 {
+    for ix in 1..grid.nx() - 1 {
+        for iy in 1..grid.ny() - 1 {
             let c0 = speed_m_s[[ix, iy]];
             let mut max_rel_diff = 0.0_f64;
             for dx in [-1isize, 0, 1] {
@@ -473,7 +473,7 @@ pub(super) fn adjoint_image(
                 }
             }
             if max_rel_diff > INTERFACE_CONTRAST_THRESHOLD {
-                interface_mask[linear(ix, iy, grid.ny)] = true;
+                interface_mask[linear(ix, iy, grid.ny())] = true;
             }
         }
     }
@@ -490,7 +490,7 @@ pub(super) fn adjoint_image(
     // (e.g. slower-than-background lesion: reflection coefficient R < 0
     // inverts the scattered pulse, so q < 0 at the focus while p_fwd > 0),
     // consistent with the Born reflectivity interpretation.
-    Array2::from_shape_fn((grid.nx, grid.ny), |[ix, iy]| {
-        image[linear(ix, iy, grid.ny)]
+    Array2::from_shape_fn((grid.nx(), grid.ny()), |[ix, iy]| {
+        image[linear(ix, iy, grid.ny())]
     })
 }

@@ -135,7 +135,7 @@ pub fn passive_acoustic_maps(
         ));
     }
 
-    let sim = passive_emission_grid(prepared, layout, config, emission_points, fundamental_hz);
+    let sim = passive_emission_grid(prepared, layout, config, emission_points, fundamental_hz)?;
     let run = propagate(&sim.grid, &sim.speed_baseline, false);
 
     let n_receivers = sim.grid.receiver_cells.len();
@@ -175,7 +175,7 @@ pub fn passive_acoustic_maps(
     // the limiting factor for the higher-frequency cavitation bands.
     let grid_cells: Vec<(usize, usize)> = grid_points
         .iter()
-        .map(|p| point_to_padded_cell_2d(*p, sim.grid.nx, sim.grid.ny, sim.grid.dx_m))
+        .map(|p| point_to_padded_cell_2d(*p, &sim.grid.geometry))
         .collect();
     let delays = eikonal_delay_matrix(&sim, &grid_cells);
 
@@ -228,8 +228,8 @@ pub fn passive_acoustic_maps(
 ///
 /// Reference: Zhao (2005), fast sweeping method — see [`super::eikonal`].
 fn eikonal_delay_matrix(sim: &PaddedSimulation, grid_cells: &[(usize, usize)]) -> Array2<f64> {
-    let ny = sim.grid.ny;
-    let dx = sim.grid.dx_m;
+    let ny = sim.grid.ny();
+    let dx = sim.grid.dx_m();
     let dt = sim.grid.dt_s;
     let n_receivers = sim.grid.receiver_cells.len();
 

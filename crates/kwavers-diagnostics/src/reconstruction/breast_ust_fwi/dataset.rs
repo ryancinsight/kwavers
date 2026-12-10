@@ -4,6 +4,8 @@
 //! PSTD propagation and frequency-domain inversion, while this module maps the
 //! breast ring-array protocol onto those solver contracts.
 
+use super::sampling::{centered_grid, centered_grid_point, nearest_centered_grid_point};
+use aequitas::systems::si::quantities::Length;
 use kwavers_core::constants::fundamental::DENSITY_WATER_NOMINAL;
 use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_grid::Grid;
@@ -21,8 +23,8 @@ mod signal;
 mod validation;
 use signal::pstd_boundary;
 use signal::{
-    frequency_bin, frequency_bin_start_step, grid_index_to_ring_point, map_ring_point_to_grid,
-    map_ring_points_to_grid, time_steps_for_frequency, tone_signal,
+    frequency_bin, frequency_bin_start_step, map_ring_points_to_grid, time_steps_for_frequency,
+    tone_signal,
 };
 use validation::{validate_cfl, validate_config, validate_frequencies, validate_sound_speed};
 
@@ -140,9 +142,8 @@ pub fn generate_breast_ust_pstd_frequency_dataset(
     validate_frequencies(frequencies_hz, config.time_step_s)?;
     validate_cfl(sound_speed_m_s, config)?;
 
-    let [ss_nx, ss_ny, ss_nz] = sound_speed_m_s.shape();
-    let receiver_indices =
-        map_ring_points_to_grid((ss_nx, ss_ny, ss_nz), config, array.elements())?;
+    let grid = centered_grid(sound_speed_m_s.shape(), Length::from_base(config.spacing_m))?;
+    let receiver_indices = map_ring_points_to_grid(&grid, array.elements())?;
     let transmissions = array.circumferential_elements();
     let receivers = receiver_indices.len();
     let mut observed = Array3::<Complex64>::zeros((frequencies_hz.len(), transmissions, receivers));
@@ -157,9 +158,7 @@ pub fn generate_breast_ust_pstd_frequency_dataset(
 
         for transmit_index in 0..transmissions {
             let source_points = array.cylindrical_source(transmit_index);
-            let [src_nx, src_ny, src_nz] = sound_speed_m_s.shape();
-            let source_indices =
-                map_ring_points_to_grid((src_nx, src_ny, src_nz), config, &source_points)?;
+            let source_indices = map_ring_points_to_grid(&grid, &source_points)?;
             let traces = run_pstd_transmit(
                 sound_speed_m_s,
                 &receiver_indices,
@@ -203,15 +202,12 @@ pub fn snap_multi_row_ring_array_to_grid(
     dimensions: (usize, usize, usize),
     spacing_m: f64,
 ) -> KwaversResult<MultiRowRingArray> {
-    if !spacing_m.is_finite() || spacing_m <= 0.0 {
-        return Err(KwaversError::InvalidInput(format!(
-            "spacing_m must be positive and finite, got {spacing_m}"
-        )));
-    }
+    let (nx, ny, nz) = dimensions;
+    let grid = centered_grid([nx, ny, nz], Length::from_base(spacing_m))?;
     let mut snapped = Vec::with_capacity(array.element_count());
     for &point in array.elements() {
-        let index = map_ring_point_to_grid(dimensions, spacing_m, point)?;
-        snapped.push(grid_index_to_ring_point(dimensions, spacing_m, index));
+        let (ix, iy, iz) = nearest_centered_grid_point(&grid, point)?;
+        snapped.push(centered_grid_point(&grid, [ix, iy, iz]));
     }
     MultiRowRingArray::from_ordered_elements(
         array.circumferential_elements(),

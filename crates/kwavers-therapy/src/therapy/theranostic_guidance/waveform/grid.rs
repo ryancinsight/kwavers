@@ -18,7 +18,9 @@
 //! - Komatitsch & Martin (2007), Geophysics 72:SM155, §2 — CPML on outer strip.
 
 use aequitas::systems::si::quantities::Length;
-use gaia_cartesian::{centered_sample_index, nearest_sample_index, nearest_sample_index_clamped};
+use gaia_cartesian::{
+    centered_sample_position, nearest_sample_index, nearest_sample_index_clamped,
+};
 use leto::Array2;
 
 use super::super::config::TheranosticInverseConfig;
@@ -28,9 +30,10 @@ use super::cavitation::{
 };
 use super::indexing::linear;
 use super::medium::{reference_speed, speed_bounds};
-use super::types::{AcousticGrid, CpmlCoeffs, PaddedSimulation};
+use super::types::{AcousticGrid, CpmlCoeffs, PaddedSimulation, WaveformGeometry};
 use crate::therapy::theranostic_guidance::geometry::Point2;
 use kwavers_core::constants::fundamental::SOUND_SPEED_WATER_SIM;
+use kwavers_core::error::{KwaversError, KwaversResult};
 
 const PML_CELLS: usize = 12;
 
@@ -76,8 +79,10 @@ pub(super) fn acoustic_grid(
 
     // Body half-extent: origin is at cell ((n-1)/2, (n-1)/2).  Computed on
     // the REFINED grid so the body sub-region is sized in refined cells.
-    let body_half_x = (nx_b.saturating_sub(1) as f64) * 0.5 * dx;
-    let body_half_y = (ny_b.saturating_sub(1) as f64) * 0.5 * dx;
+    let [body_half_x, body_half_y] = [nx_b, ny_b].map(|count| {
+        *centered_sample_position(count, count.saturating_sub(1) as f64, Length::from_base(dx))
+            .as_base()
+    });
 
     // Padded half-extent: cover the larger of body / aperture, plus one
     // wavelength of water and the PML strip on each side.
@@ -88,6 +93,8 @@ pub(super) fn acoustic_grid(
 
     let nx = padded_dim(nx_b, half_x_needed, dx);
     let ny = padded_dim(ny_b, half_y_needed, dx);
+    let geometry = WaveformGeometry::try_centered([nx, ny], [Length::from_base(dx); 2])
+        .expect("padded waveform dimensions and spacing must form a valid grid");
     let body_offset = ((nx - nx_b) / 2, (ny - ny_b) / 2);
 
     // Embed refined body fields, fill margin with water (lossless).
@@ -120,7 +127,7 @@ pub(super) fn acoustic_grid(
     let source_cells: Vec<usize> = layout
         .therapy_elements
         .iter()
-        .map(|point| point_to_padded_cell(*point, nx, ny, dx))
+        .map(|point| point_to_padded_cell(*point, &geometry))
         .collect();
 
     // ── Eikonal-based focal-law (full aberration correction) ───────────
@@ -143,7 +150,7 @@ pub(super) fn acoustic_grid(
     // map the FDTD propagator sees (bone speeds intact); refraction is
     // implicit in the Godunov upwind update.  We do NOT clamp bone here:
     // Eikonal handles refraction correctly.
-    let focus_cell = focus_padded_cell(focus, nx, ny, dx);
+    let focus_cell = focus_padded_cell(focus, &geometry);
     let travel_time_field =
         crate::therapy::theranostic_guidance::waveform::eikonal::eikonal_travel_time(
             &speed_baseline,
@@ -153,7 +160,7 @@ pub(super) fn acoustic_grid(
     let travel_times_s: Vec<f64> = layout
         .therapy_elements
         .iter()
-        .map(|p| sample_travel_time(*p, &travel_time_field, nx, ny, dx))
+        .map(|p| sample_travel_time(*p, &travel_time_field, &geometry))
         .collect();
     let max_travel_time_s = travel_times_s
         .iter()
@@ -191,7 +198,7 @@ pub(super) fn acoustic_grid(
         .therapy_elements
         .iter()
         .chain(layout.imaging_receivers.iter())
-        .map(|point| point_to_padded_cell(*point, nx, ny, dx))
+        .map(|point| point_to_padded_cell(*point, &geometry))
         .collect();
 
     let travel_time_s =
@@ -207,9 +214,7 @@ pub(super) fn acoustic_grid(
     let cpml = build_cpml_coeffs(nx, ny, dx, dt_s, cmax);
 
     let grid = AcousticGrid {
-        nx,
-        ny,
-        dx_m: dx,
+        geometry,
         dt_s,
         time_steps,
         source_cells,
@@ -310,7 +315,7 @@ pub(super) fn passive_emission_grid(
     config: &TheranosticInverseConfig,
     emission_points: &[Point2],
     fundamental_hz: f64,
-) -> PaddedSimulation {
+) -> KwaversResult<PaddedSimulation> {
     // Size the FDTD for the highest spectral line so every cavitation band is
     // numerically resolved.
     let max_line_hz = CAV_MAX_LINE_MULTIPLE * fundamental_hz;
@@ -341,14 +346,20 @@ pub(super) fn passive_emission_grid(
         .fold((0.0_f64, 0.0_f64), |(hx, hy), p| {
             (hx.max(p.x_m.abs()), hy.max(p.y_m.abs()))
         });
-    let body_half_x = (nx_b.saturating_sub(1) as f64) * 0.5 * dx;
-    let body_half_y = (ny_b.saturating_sub(1) as f64) * 0.5 * dx;
+    let [body_half_x, body_half_y] = [nx_b, ny_b].map(|count| {
+        *centered_sample_position(count, count.saturating_sub(1) as f64, Length::from_base(dx))
+            .as_base()
+    });
     let lambda_water = SOUND_SPEED_WATER_SIM / max_line_hz;
     let margin = lambda_water + PML_CELLS as f64 * dx;
     let half_x_needed = body_half_x.max(aperture_half_x) + margin;
     let half_y_needed = body_half_y.max(aperture_half_y) + margin;
     let nx = padded_dim(nx_b, half_x_needed, dx);
     let ny = padded_dim(ny_b, half_y_needed, dx);
+    let geometry =
+        WaveformGeometry::try_centered([nx, ny], [Length::from_base(dx); 2]).map_err(|error| {
+            KwaversError::InvalidInput(format!("invalid padded emission grid: {error}"))
+        })?;
     let body_offset = ((nx - nx_b) / 2, (ny - ny_b) / 2);
     let speed = embed_with_water(&speed_refined, nx, ny, body_offset);
     // Attenuation scales with the fundamental drive frequency (the dominant
@@ -358,8 +369,7 @@ pub(super) fn passive_emission_grid(
 
     let cmax = cmax_body;
     let dt_s = 0.35 * dx / (std::f64::consts::SQRT_2 * cmax);
-    let domain_half_x = (nx.saturating_sub(1) as f64) * 0.5 * dx;
-    let domain_half_y = (ny.saturating_sub(1) as f64) * 0.5 * dx;
+    let [domain_half_x, domain_half_y] = geometry.origin().map(|extent| -*extent.as_base());
     let domain_extent = domain_half_x.hypot(domain_half_y);
     // One-way emission → receiver path plus the full cavitation burst duration;
     // the round-trip bound is a conservative upper bound that guarantees the
@@ -374,7 +384,7 @@ pub(super) fn passive_emission_grid(
         let mut seen = std::collections::HashSet::new();
         emission_points
             .iter()
-            .map(|p| point_to_padded_cell(*p, nx, ny, dx))
+            .map(|p| point_to_padded_cell(*p, &geometry))
             .filter(|cell| seen.insert(*cell))
             .collect()
     };
@@ -390,14 +400,12 @@ pub(super) fn passive_emission_grid(
     let receiver_cells = layout
         .imaging_receivers
         .iter()
-        .map(|point| point_to_padded_cell(*point, nx, ny, dx))
+        .map(|point| point_to_padded_cell(*point, &geometry))
         .collect();
 
     let cpml = build_cpml_coeffs(nx, ny, dx, dt_s, cmax);
     let grid = AcousticGrid {
-        nx,
-        ny,
-        dx_m: dx,
+        geometry,
         dt_s,
         time_steps,
         source_cells,
@@ -410,7 +418,7 @@ pub(super) fn passive_emission_grid(
         source_waveform,
     };
 
-    PaddedSimulation {
+    Ok(PaddedSimulation {
         grid,
         speed_baseline: speed.clone(),
         speed_true: speed,
@@ -418,7 +426,7 @@ pub(super) fn passive_emission_grid(
         body_dims: (nx_b, ny_b),
         body_dims_coarse: (nx_b_coarse, ny_b_coarse),
         refinement,
-    }
+    })
 }
 
 /// Refinement factor chosen so the FDTD sees ≥ 4 points per wavelength at the
@@ -490,10 +498,9 @@ fn build_padded_alpha_field_refined(
 /// Convert a physical point `p` (metres, padded-grid coordinates) into the
 /// nearest padded-grid cell index, clamped to the interior so the Eikonal
 /// solver can place its source there without index-out-of-bounds.
-fn focus_padded_cell(p: Point2, nx: usize, ny: usize, dx: f64) -> (usize, usize) {
-    let spacing = Length::from_base(dx);
-    let ix = centered_sample_index(nx, Length::from_base(p.x_m), spacing);
-    let iy = centered_sample_index(ny, Length::from_base(p.y_m), spacing);
+fn focus_padded_cell(p: Point2, geometry: &WaveformGeometry) -> (usize, usize) {
+    let [nx, ny] = geometry.shape();
+    let [ix, iy] = geometry.index_from_position([p.x_m, p.y_m].map(Length::from_base));
     (
         nearest_sample_index_clamped(nx, ix).unwrap_or(0),
         nearest_sample_index_clamped(ny, iy).unwrap_or(0),
@@ -504,10 +511,9 @@ fn focus_padded_cell(p: Point2, nx: usize, ny: usize, dx: f64) -> (usize, usize)
 /// to physical point `p`.  Returns `+∞` for points outside the padded
 /// grid (the aperture margin is sized to contain every clinical element,
 /// so this fallback is conservative rather than expected).
-fn sample_travel_time(p: Point2, t_field: &Array2<f64>, nx: usize, ny: usize, dx: f64) -> f64 {
-    let spacing = Length::from_base(dx);
-    let ix = centered_sample_index(nx, Length::from_base(p.x_m), spacing);
-    let iy = centered_sample_index(ny, Length::from_base(p.y_m), spacing);
+fn sample_travel_time(p: Point2, t_field: &Array2<f64>, geometry: &WaveformGeometry) -> f64 {
+    let [nx, ny] = geometry.shape();
+    let [ix, iy] = geometry.index_from_position([p.x_m, p.y_m].map(Length::from_base));
     match (nearest_sample_index(nx, ix), nearest_sample_index(ny, iy)) {
         (Some(ix), Some(iy)) => t_field[[ix, iy]],
         _ => f64::INFINITY,
@@ -535,19 +541,18 @@ fn padded_dim(body_n: usize, half_extent_m: f64, dx_m: f64) -> usize {
 /// hits the clamp.
 pub(super) fn point_to_padded_cell_2d(
     point: Point2,
-    nx: usize,
-    ny: usize,
-    spacing_m: f64,
+    geometry: &WaveformGeometry,
 ) -> (usize, usize) {
-    let (ix, iy) = focus_padded_cell(point, nx, ny, spacing_m);
+    let [nx, ny] = geometry.shape();
+    let (ix, iy) = focus_padded_cell(point, geometry);
     (ix.clamp(2, nx - 3), iy.clamp(2, ny - 3))
 }
 
 /// Linear padded-grid cell index for a physical point (see
 /// [`point_to_padded_cell_2d`]).
-fn point_to_padded_cell(point: Point2, nx: usize, ny: usize, spacing_m: f64) -> usize {
-    let (ix, iy) = point_to_padded_cell_2d(point, nx, ny, spacing_m);
-    linear(ix, iy, ny)
+fn point_to_padded_cell(point: Point2, geometry: &WaveformGeometry) -> usize {
+    let (ix, iy) = point_to_padded_cell_2d(point, geometry);
+    linear(ix, iy, geometry.shape()[1])
 }
 
 /// Embed a body-shaped array into a padded `(nx, ny)` array, filling cells

@@ -1,7 +1,7 @@
 //! Signal generation, frequency-bin extraction, and grid-mapping helpers
 //! for the breast UST PSTD acquisition pipeline.
 
-use super::super::sampling::{centered_grid_point, nearest_centered_grid_point};
+use super::super::sampling::{nearest_centered_grid_point, BreastUstGrid};
 use super::BreastUstPstdDatasetConfig;
 use kwavers_boundary::CPMLConfig;
 use kwavers_core::constants::numerical::TWO_PI;
@@ -54,30 +54,13 @@ pub(super) fn frequency_bin(
 }
 
 pub(super) fn map_ring_points_to_grid(
-    dims: (usize, usize, usize),
-    config: BreastUstPstdDatasetConfig,
+    grid: &BreastUstGrid,
     points: &[ElementPosition],
 ) -> KwaversResult<Vec<(usize, usize, usize)>> {
     points
         .iter()
-        .map(|point| map_ring_point_to_grid(dims, config.spacing_m, *point))
+        .map(|&point| nearest_centered_grid_point(grid, point))
         .collect()
-}
-
-pub(super) fn map_ring_point_to_grid(
-    (nx, ny, nz): (usize, usize, usize),
-    spacing_m: f64,
-    point: ElementPosition,
-) -> KwaversResult<(usize, usize, usize)> {
-    nearest_centered_grid_point((nx, ny, nz), spacing_m, point)
-}
-
-pub(super) fn grid_index_to_ring_point(
-    (nx, ny, nz): (usize, usize, usize),
-    spacing_m: f64,
-    (ix, iy, iz): (usize, usize, usize),
-) -> ElementPosition {
-    centered_grid_point((nx, ny, nz), spacing_m, (ix, iy, iz))
 }
 
 pub(super) fn time_steps_for_frequency(

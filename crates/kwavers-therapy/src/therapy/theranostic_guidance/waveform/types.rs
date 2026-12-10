@@ -1,6 +1,10 @@
 //! Internal and public types for the 2-D acoustic waveform simulation.
 
+use aequitas::systems::si::units::Meter;
+use gaia_cartesian::{Centered, Grid};
 use leto::Array2;
+
+pub(super) type WaveformGeometry = Grid<f64, 2, Centered>;
 
 /// Padded 2-D simulation domain that encompasses both the body slice and the
 /// transducer aperture, surrounded by coupling water and CPML on the outer ring.
@@ -8,7 +12,7 @@ use leto::Array2;
 /// The body slice is embedded centred in a larger grid; `body_offset` and
 /// `body_dims` describe the rectangular sub-region that corresponds to the
 /// caller-visible body grid. Both `speed_baseline` and `speed_true` have
-/// shape `(grid.nx, grid.ny)` (padded). Cells outside the body region carry
+/// shape `grid.geometry.shape()` (padded). Cells outside the body region carry
 /// `SOUND_SPEED_WATER_SIM` (coupling water).
 ///
 /// References:
@@ -86,9 +90,7 @@ pub(super) struct CpmlCoeffs {
 /// Full simulation grid with precomputed medium, CPML, and attenuation fields.
 #[derive(Clone, Debug)]
 pub(super) struct AcousticGrid {
-    pub(super) nx: usize,
-    pub(super) ny: usize,
-    pub(super) dx_m: f64,
+    pub(super) geometry: WaveformGeometry,
     pub(super) dt_s: f64,
     pub(super) time_steps: usize,
     pub(super) source_cells: Vec<usize>,
@@ -112,6 +114,23 @@ pub(super) struct AcousticGrid {
     /// passive cavitation emission. When `None`, the per-cell Ricker wavelet
     /// with `source_delays_s` focal-law delays is injected instead.
     pub(super) source_waveform: Option<Vec<f32>>,
+}
+
+impl AcousticGrid {
+    #[inline]
+    pub(super) fn nx(&self) -> usize {
+        self.geometry.shape()[0]
+    }
+
+    #[inline]
+    pub(super) fn ny(&self) -> usize {
+        self.geometry.shape()[1]
+    }
+
+    #[inline]
+    pub(super) fn dx_m(&self) -> f64 {
+        self.geometry.spacing()[0].in_unit::<Meter>()
+    }
 }
 
 /// Checkpoint schedule for memory-efficient adjoint (Griewank 1992).
