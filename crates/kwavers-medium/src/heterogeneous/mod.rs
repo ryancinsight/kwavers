@@ -23,3 +23,10 @@ pub mod tissue;
 pub use core::{AbsorptionField, HeterogeneousMedium};
 pub use ct::CtMediumBuilder;
 pub use factory::{HeterogeneousFactory, TissueFactory};
+
+// Height-map rasterizer (kwavers#1701)
+pub mod rasterizer;
+
+pub use rasterizer::{
+    rasterize_height_map, RasterErrorReport, RasterLayer, RasterMaterial, RasterizedPlate,
+};
