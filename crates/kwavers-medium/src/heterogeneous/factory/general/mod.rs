@@ -8,14 +8,18 @@ mod layered;
 #[cfg(test)]
 mod tests;
 
-use crate::absorption::power_law::reference_loss_from_decibels_per_centimetre;
+use crate::absorption::power_law::{
+    np_m_to_power_law_db_cm, reference_loss_from_decibels_per_centimetre,
+};
 use crate::heterogeneous::core::HeterogeneousMedium;
+use crate::heterogeneous::rasterizer::{rasterize_height_map, RasterErrorReport, RasterMaterial};
 use crate::heterogeneous::AbsorptionField;
 use kwavers_core::constants::fundamental::ATMOSPHERIC_PRESSURE;
 use kwavers_core::constants::thermodynamic::ROOM_TEMPERATURE_K;
+use kwavers_core::constants::REFERENCE_FREQUENCY_HZ;
 use kwavers_core::traversal::zip_mut_indexed;
 use kwavers_grid::Grid;
-use leto::Array3;
+use leto::{Array2, Array3};
 
 /// Factory for creating heterogeneous media from arrays or functions
 ///
@@ -228,5 +232,86 @@ impl HeterogeneousFactory {
                 reference_frequency,
             ),
         }
+    }
+
+    /// Create a heterogeneous medium from a rasterized height map.
+    ///
+    /// The height map `h` (plate height above `base`, metres) is staircased
+    /// into medium fields by [`rasterize_height_map`] and assembled here, so
+    /// a phase plate or acoustic lens specified as a surface goes straight
+    /// to a solver-ready medium. Absorption converts units on the way in:
+    /// the rasterizer stores Np/m at 1 MHz while [`from_arrays`](Self::from_arrays)
+    /// takes dB/(MHz^y·cm), so each cell converts through
+    /// [`np_m_to_power_law_db_cm`] at [`REFERENCE_FREQUENCY_HZ`].
+    ///
+    /// Returns the medium together with the rasterizer's realized-vs-nominal
+    /// surface error report.
+    ///
+    /// # Arguments
+    /// * `h`                   - 2D array of plate heights above `base` (m)
+    /// * `dx`                  - Isotropic cell size (m)
+    /// * `nz`                  - Vertical cell count
+    /// * `base`                - Pedestal height below the map (m)
+    /// * `material`            - Plate/background materials and phase frequency
+    ///
+    /// # Errors
+    /// Returns an error if the height map is invalid (see
+    /// [`rasterize_height_map`]).
+    ///
+    /// ```rust
+    /// use kwavers_medium::heterogeneous::{
+    ///     HeterogeneousFactory, RasterLayer, RasterMaterial,
+    /// };
+    /// use leto::Array2;
+    ///
+    /// let layer = RasterLayer {
+    ///     sound_speed: 1500.0,
+    ///     density: 1000.0,
+    ///     alpha0: 0.0,
+    ///     alpha_power: 1.0,
+    ///     nonlinearity: 0.0,
+    /// };
+    /// let material = RasterMaterial {
+    ///     layer,
+    ///     background: layer,
+    ///     frequency_hz: 1.0e6,
+    /// };
+    /// let h = Array2::from_elem((1, 1), 0.0);
+    /// let (medium, report) =
+    ///     HeterogeneousFactory::from_height_map(&h, 0.001, 2, 0.0, &material)
+    ///         .expect("uniform zero map is valid");
+    /// assert_eq!(medium.sound_speed[[0, 0, 0]], 1500.0);
+    /// assert_eq!(report.max_length, 0.0);
+    /// ```
+    pub fn from_height_map(
+        h: &Array2<f64>,
+        dx: f64,
+        nz: usize,
+        base: f64,
+        material: &RasterMaterial,
+    ) -> Result<(HeterogeneousMedium, RasterErrorReport), String> {
+        let plate = rasterize_height_map(h, dx, nz, base, material).map_err(|e| e.to_string())?;
+        let shape = plate.fields.c0.shape();
+        let mut absorption_db = Array3::zeros([shape[0], shape[1], shape[2]]);
+        for k in 0..shape[2] {
+            for j in 0..shape[1] {
+                for i in 0..shape[0] {
+                    absorption_db[[i, j, k]] = np_m_to_power_law_db_cm(
+                        plate.fields.alpha0[[i, j, k]],
+                        REFERENCE_FREQUENCY_HZ,
+                        plate.fields.alpha_power[[i, j, k]],
+                    );
+                }
+            }
+        }
+        let medium = Self::from_arrays(
+            plate.fields.c0,
+            plate.fields.rho0,
+            Some(absorption_db),
+            Some(plate.fields.alpha_power),
+            Some(plate.fields.nonlinearity),
+            REFERENCE_FREQUENCY_HZ,
+        )?;
+        Ok((medium, plate.error))
     }
 }

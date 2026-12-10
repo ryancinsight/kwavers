@@ -122,7 +122,7 @@ fn check_layer(name: &str, layer: &RasterLayer) -> KwaversResult<()> {
 /// Returns [`KwaversError::InvalidInput`] for a non-positive or
 /// non-finite `dx`, zero `nz`, a negative or non-finite height, a
 /// non-positive or non-finite layer/background sound speed or density, or
-/// a non-positive or non-finite `frequency_hz`.
+/// a non-positive or non-finite `frequency_hz`, or an empty height map.
 pub fn rasterize_height_map(
     h: &Array2<f64>,
     dx: f64,
@@ -156,6 +156,11 @@ pub fn rasterize_height_map(
 
     let shape2 = h.shape();
     let (nx, ny) = (shape2[0], shape2[1]);
+    if nx == 0 || ny == 0 {
+        return Err(KwaversError::InvalidInput(format!(
+            "rasterize_height_map: height map must contain at least one column, got {nx}x{ny}"
+        )));
+    }
     let mut fields = MaterialFields::new((nx, ny, nz));
     let mut mask = Array3::from_elem((nx, ny, nz), false);
 
