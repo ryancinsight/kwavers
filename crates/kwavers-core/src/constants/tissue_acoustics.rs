@@ -339,6 +339,31 @@ pub const ACOUSTIC_ABSORPTION_SKULL_CORTICAL_MIN: f64 = 13.0; // dB/(cm·MHz)
 /// Reference: Duck, F.A. (1990). *Physical Properties of Tissue*, Table 4.1.
 pub const ACOUSTIC_ABSORPTION_BRAIN_WHITE: f64 = 0.6; // dB/(cm·MHz)
 
+// ── Absorption fractions (absorbed share of total attenuation) ───────────────
+//
+// Total attenuation α splits into absorption (which deposits heat and
+// momentum) and scattering (which redistributes energy). Heat-source and
+// absorbed-power paths must use α_abs = fraction · α, never α itself
+// (kwavers #1726).
+
+/// Absorption fraction of total attenuation for skull bone (dimensionless).
+///
+/// The compiled skull range is 0.16–1.00; 0.28 is the default, following
+/// Pinton et al. (2012) as compiled by Kosciessa et al. (2026), "Impact of
+/// acoustic property uncertainty on transcranial ultrasound simulation"
+/// (bioRxiv 10.64898/2026.10.30.763065) and shipped as the PRESTUS default.
+///
+/// Reference: Pinton G et al. (2012). *Med. Phys.* 39(1):299–307.
+pub const ABSORPTION_FRACTION_SKULL: f64 = 0.28;
+
+/// Absorption fraction of total attenuation for soft tissue (dimensionless).
+///
+/// Explicitly 1.00: in soft tissues at diagnostic/therapeutic frequencies
+/// scattering is a negligible share of attenuation, so essentially all
+/// attenuation is absorption. The value is stated, not assumed silently
+/// (kwavers #1726).
+pub const ABSORPTION_FRACTION_SOFT_TISSUE: f64 = 1.0;
+
 /// Acoustic absorption coefficient of brain gray matter [dB/(cm·MHz)].
 ///
 /// Reference: Duck, F.A. (1990). *Physical Properties of Tissue*, Table 4.1.
