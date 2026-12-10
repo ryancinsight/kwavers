@@ -1,39 +1,35 @@
 //! Shared centered geometry for synthetic and measured-aperture PSTD grids.
 
 use aequitas::systems::si::quantities::Length;
-use gaia_cartesian::{centered_sample_position, nearest_centered_sample_within_endpoints};
+use gaia_cartesian::{Centered, Grid};
 use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_transducer::transducers::ElementPosition;
 
+pub(super) type BreastUstGrid = Grid<f64, 3, Centered>;
+
+pub(super) fn centered_grid(shape: [usize; 3], spacing: Length) -> KwaversResult<BreastUstGrid> {
+    Grid::try_centered(shape, [spacing; 3])
+        .map_err(|error| KwaversError::InvalidInput(format!("invalid centered PSTD grid: {error}")))
+}
+
 pub(super) fn nearest_centered_grid_point(
-    (nx, ny, nz): (usize, usize, usize),
-    spacing_m: f64,
+    grid: &BreastUstGrid,
     point: ElementPosition,
 ) -> KwaversResult<(usize, usize, usize)> {
-    let spacing = Length::from_base(spacing_m);
-    let [Some(ix), Some(iy), Some(iz)] =
-        [(nx, point.x), (ny, point.y), (nz, point.z)].map(|(count, position)| {
-            nearest_centered_sample_within_endpoints(count, position, spacing)
-        })
-    else {
-        return Err(KwaversError::InvalidInput(format!(
-            "ring point {point:?} maps outside centered PSTD grid bounds"
-        )));
-    };
+    let [ix, iy, iz] = grid
+        .nearest_within_endpoints([point.x, point.y, point.z])
+        .ok_or_else(|| {
+            KwaversError::InvalidInput(format!(
+                "ring point {point:?} maps outside centered PSTD grid bounds"
+            ))
+        })?;
     Ok((ix, iy, iz))
 }
 
-pub(super) fn centered_grid_point(
-    (nx, ny, nz): (usize, usize, usize),
-    spacing_m: f64,
-    (ix, iy, iz): (usize, usize, usize),
-) -> ElementPosition {
-    let spacing = Length::from_base(spacing_m);
-    ElementPosition {
-        x: centered_sample_position(nx, ix as f64, spacing),
-        y: centered_sample_position(ny, iy as f64, spacing),
-        z: centered_sample_position(nz, iz as f64, spacing),
-    }
+/// Callers supply a validated index from grid lookup or a bounded iteration.
+pub(super) fn centered_grid_point(grid: &BreastUstGrid, index: [usize; 3]) -> ElementPosition {
+    let [x, y, z] = grid.position_from_index(index.map(|index| index as f64));
+    ElementPosition { x, y, z }
 }
 
 #[cfg(test)]
@@ -42,17 +38,21 @@ mod tests {
 
     #[test]
     fn noncubic_grid_round_trips_endpoints_and_rejects_outside_points() {
-        let shape = (4, 7, 1);
-        let spacing = 0.125;
-        let point = centered_grid_point(shape, spacing, (3, 0, 0));
+        let grid = centered_grid([4, 7, 1], Length::from_base(0.125)).expect("grid");
+        let point = centered_grid_point(&grid, [3, 0, 0]);
         assert_eq!(
-            nearest_centered_grid_point(shape, spacing, point).expect("endpoint is included"),
+            nearest_centered_grid_point(&grid, point).expect("endpoint is included"),
             (3, 0, 0)
         );
         let outside = ElementPosition {
+            x: Length::from_base(0.1875_f64.next_up()),
+            ..point
+        };
+        assert!(nearest_centered_grid_point(&grid, outside).is_err());
+        let outside_singleton = ElementPosition {
             z: Length::from_base(0.001),
             ..point
         };
-        assert!(nearest_centered_grid_point(shape, spacing, outside).is_err());
+        assert!(nearest_centered_grid_point(&grid, outside_singleton).is_err());
     }
 }

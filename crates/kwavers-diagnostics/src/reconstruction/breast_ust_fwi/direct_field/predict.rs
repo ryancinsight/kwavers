@@ -1,7 +1,9 @@
-use super::grid::{
-    grid_index_to_point, outgoing_green, point_to_grid_index, source_mask, validate_sampling,
-    wavenumber_magnitude, GridShape,
+use super::super::sampling::{
+    centered_grid, centered_grid_point, nearest_centered_grid_point, BreastUstGrid,
 };
+use super::grid::{outgoing_green, source_mask, validate_sampling, wavenumber_magnitude};
+use aequitas::systems::si::quantities::Length;
+use aequitas::systems::si::units::Meter;
 use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_math::fft::Complex64;
 use kwavers_math::fft::{fft_3d_complex_into, ifft_3d_complex_inplace};
@@ -55,17 +57,17 @@ pub(super) fn source_kappa_filtered_observation_cube(
     validate_sampling(sound_speed_m_s, spacing_m, time_step_s)?;
     validate_array(array)?;
     validate_frequencies(frequencies_hz)?;
-    let shape = GridShape::new(grid_dimensions)?;
+    let (nx, ny, nz) = grid_dimensions;
+    let grid = centered_grid([nx, ny, nz], Length::from_base(spacing_m))?;
     let transmissions = array.circumferential_elements();
     let receivers = array.element_count();
     let min_distance = 0.5 * spacing_m;
     let mut output = Array3::<Complex64>::zeros((frequencies_hz.len(), transmissions, receivers));
 
     for transmit_index in 0..transmissions {
-        let source_indices = source_indices_for_transmit(array, transmit_index, shape, spacing_m)?;
+        let source_indices = source_indices_for_transmit(array, transmit_index, &grid)?;
         let weights = source_kappa_filtered_source_weights(
-            shape,
-            spacing_m,
+            &grid,
             sound_speed_m_s,
             time_step_s,
             &source_indices,
@@ -75,12 +77,12 @@ pub(super) fn source_kappa_filtered_observation_cube(
             for receiver_index in 0..receivers {
                 let receiver = array.elements()[receiver_index];
                 let mut value = Complex64::new(0.0, 0.0);
-                for ix in 0..shape.nx {
-                    for iy in 0..shape.ny {
-                        for iz in 0..shape.nz {
+                for ix in 0..nx {
+                    for iy in 0..ny {
+                        for iz in 0..nz {
                             let weight = weights[[ix, iy, iz]].re;
                             if weight != 0.0 {
-                                let source = grid_index_to_point(shape, spacing_m, (ix, iy, iz));
+                                let source = centered_grid_point(&grid, [ix, iy, iz]);
                                 value += weight
                                     * outgoing_green(source, receiver, wavenumber, min_distance);
                             }
@@ -121,12 +123,13 @@ pub(super) fn pstd_periodic_observation_cube(
             "frequency metadata length must match frequencies_hz".into(),
         ));
     }
-    let shape = GridShape::new(grid_dimensions)?;
+    let (nx, ny, nz) = grid_dimensions;
+    let grid = centered_grid([nx, ny, nz], Length::from_base(spacing_m))?;
     let receiver_indices = array
         .elements()
         .iter()
         .copied()
-        .map(|point| point_to_grid_index(shape, spacing_m, point))
+        .map(|point| nearest_centered_grid_point(&grid, point))
         .collect::<KwaversResult<Vec<_>>>()?;
     let transmissions = array.circumferential_elements();
     let receivers = array.element_count();
@@ -141,11 +144,9 @@ pub(super) fn pstd_periodic_observation_cube(
             )));
         }
         for transmit_index in 0..transmissions {
-            let source_indices =
-                source_indices_for_transmit(array, transmit_index, shape, spacing_m)?;
+            let source_indices = source_indices_for_transmit(array, transmit_index, &grid)?;
             let bin = pstd_periodic_frequency_bin(
-                shape,
-                spacing_m,
+                &grid,
                 sound_speed_m_s,
                 time_step_s,
                 frequency_hz,
@@ -164,20 +165,19 @@ pub(super) fn pstd_periodic_observation_cube(
 }
 
 pub(super) fn source_kappa_filtered_source_weights(
-    shape: GridShape,
-    spacing_m: f64,
+    grid: &BreastUstGrid,
     sound_speed_m_s: f64,
     time_step_s: f64,
     source_indices: &[(usize, usize, usize)],
 ) -> KwaversResult<Array3<Complex64>> {
-    validate_sampling(sound_speed_m_s, spacing_m, time_step_s)?;
-    let mask = source_mask(shape, source_indices)?;
-    let mut spectrum = Array3::<Complex64>::zeros(shape.dimensions());
+    let mask = source_mask(grid, source_indices)?;
+    let [nx, ny, nz] = grid.shape();
+    let mut spectrum = Array3::<Complex64>::zeros([nx, ny, nz]);
     fft_3d_complex_into(&mask, &mut spectrum);
-    for ix in 0..shape.nx {
-        for iy in 0..shape.ny {
-            for iz in 0..shape.nz {
-                let k = wavenumber_magnitude(shape, spacing_m, ix, iy, iz);
+    for ix in 0..nx {
+        for iy in 0..ny {
+            for iz in 0..nz {
+                let k = wavenumber_magnitude(grid, ix, iy, iz);
                 let symbol = pstd_source_kappa_symbol(k, time_step_s, sound_speed_m_s);
                 spectrum[[ix, iy, iz]] *= Complex64::new(symbol, 0.0);
             }
@@ -197,8 +197,7 @@ pub(super) fn source_kappa_filtered_source_weights(
 
 #[allow(clippy::too_many_arguments)]
 fn pstd_periodic_frequency_bin(
-    shape: GridShape,
-    spacing_m: f64,
+    grid: &BreastUstGrid,
     sound_speed_m_s: f64,
     time_step_s: f64,
     frequency_hz: f64,
@@ -208,19 +207,21 @@ fn pstd_periodic_frequency_bin(
     receiver_indices: &[(usize, usize, usize)],
     source_amplitude_pa: f64,
 ) -> KwaversResult<Vec<Complex64>> {
-    let mask = source_mask(shape, source_indices)?;
-    let mut source_hat = Array3::<Complex64>::zeros(shape.dimensions());
+    let mask = source_mask(grid, source_indices)?;
+    let [nx, ny, nz] = grid.shape();
+    let mut source_hat = Array3::<Complex64>::zeros([nx, ny, nz]);
     fft_3d_complex_into(&mask, &mut source_hat);
-    for ix in 0..shape.nx {
-        for iy in 0..shape.ny {
-            for iz in 0..shape.nz {
-                let k = wavenumber_magnitude(shape, spacing_m, ix, iy, iz);
+    for ix in 0..nx {
+        for iy in 0..ny {
+            for iz in 0..nz {
+                let k = wavenumber_magnitude(grid, ix, iy, iz);
                 let symbol = pstd_source_kappa_symbol(k, time_step_s, sound_speed_m_s);
                 source_hat[[ix, iy, iz]] *= Complex64::new(symbol, 0.0);
             }
         }
     }
 
+    let spacing_m = grid.spacing()[0].in_unit::<Meter>();
     let gain = 2.0 * sound_speed_m_s * time_step_s * source_amplitude_pa / spacing_m;
     let temporal_config = PstdTemporalBinConfig {
         frequency_hz,
@@ -229,10 +230,10 @@ fn pstd_periodic_frequency_bin(
         bin_start_step: bin_start,
         source_gain: gain,
     };
-    for ix in 0..shape.nx {
-        for iy in 0..shape.ny {
-            for iz in 0..shape.nz {
-                let k = wavenumber_magnitude(shape, spacing_m, ix, iy, iz);
+    for ix in 0..nx {
+        for iy in 0..ny {
+            for iz in 0..nz {
+                let k = wavenumber_magnitude(grid, ix, iy, iz);
                 let theta_squared = pstd_modal_theta_squared(k, time_step_s, sound_speed_m_s);
                 source_hat[[ix, iy, iz]] *=
                     pstd_modal_frequency_bin_response(theta_squared, temporal_config)?;
@@ -251,13 +252,12 @@ fn pstd_periodic_frequency_bin(
 fn source_indices_for_transmit(
     array: &MultiRowRingArray,
     transmit_index: usize,
-    shape: GridShape,
-    spacing_m: f64,
+    grid: &BreastUstGrid,
 ) -> KwaversResult<Vec<(usize, usize, usize)>> {
     array
         .cylindrical_source(transmit_index)
         .into_iter()
-        .map(|point| point_to_grid_index(shape, spacing_m, point))
+        .map(|point| nearest_centered_grid_point(grid, point))
         .collect()
 }
 
