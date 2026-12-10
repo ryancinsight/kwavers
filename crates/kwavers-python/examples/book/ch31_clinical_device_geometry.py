@@ -1133,6 +1133,10 @@ def _solver_extent_in_placement_frame(result: dict[str, object]) -> list[float] 
 
     Returns None if the metadata is missing (back-compat with old result dicts).
     """
+    if "solver_node_extent_m" in result:
+        x0, x1, y0, y1 = result["solver_node_extent_m"]
+        half = 0.5 * result["spacing_m"]
+        return [x0 - half, x1 + half, y0 - half, y1 + half]
     bounds = result.get("crop_bounds_index")
     src_dims = result.get("source_dimensions")
     src_spacing = result.get("source_spacing_m")

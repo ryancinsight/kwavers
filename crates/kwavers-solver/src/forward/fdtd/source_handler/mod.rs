@@ -1,31 +1,10 @@
 use kwavers_core::error::{KwaversError, KwaversResult, ValidationError};
 use kwavers_grid::Grid;
-use kwavers_source::{GridSource, SourceMode};
-use leto::Array3;
+use kwavers_source::{collect_grid_source_points, GridSource, SourceMode};
 
 mod inject;
 mod registration;
 mod scaling;
-
-/// Collect active pressure-source voxels in MATLAB / Fortran order.
-#[inline]
-pub(super) fn collect_pressure_indices_fortran(
-    mask: &Array3<f64>,
-) -> Vec<(usize, usize, usize, f64)> {
-    let [nx, ny, nz] = mask.shape();
-    let mut indices = Vec::new();
-    for k in 0..nz {
-        for j in 0..ny {
-            for i in 0..nx {
-                let val = mask[[i, j, k]];
-                if val != 0.0 {
-                    indices.push((i, j, k, val));
-                }
-            }
-        }
-    }
-    indices
-}
 
 #[derive(Debug)]
 pub struct SourceHandler {
@@ -58,6 +37,7 @@ pub struct SourceHandler {
     pub(super) u_scale_x: Vec<f64>,
     pub(super) u_scale_y: Vec<f64>,
     pub(super) u_scale_z: Vec<f64>,
+    pub(super) velocity_scale_dt: Option<f64>,
 }
 
 impl SourceHandler {
@@ -76,6 +56,15 @@ impl SourceHandler {
                         .to_owned(),
                 },
             ));
+        }
+
+        if let Some(tone) = &source.u_tone {
+            if tone.shape() != shape || source.u_mask.is_some() || source.u_signal.is_some() {
+                return Err(KwaversError::InvalidInput(
+                    "velocity tone must match the grid and cannot be combined with a dense velocity source"
+                        .to_owned(),
+                ));
+            }
         }
 
         if source.u_signal.is_some() && source.u_mask.is_none() {
@@ -100,7 +89,7 @@ impl SourceHandler {
                     },
                 ));
             }
-            p_indices = collect_pressure_indices_fortran(mask);
+            p_indices = collect_grid_source_points(mask);
         }
 
         let mut u_indices = Vec::new();
@@ -119,7 +108,7 @@ impl SourceHandler {
             // Use the same Fortran (k-Wave) active-point order as pressure.
             // leto indexed_iter is row-major (k fastest); multi-row u_signal
             // rows follow the Fortran order, so enumerate explicitly here.
-            u_indices = collect_pressure_indices_fortran(mask);
+            u_indices = collect_grid_source_points(mask);
         }
 
         if source.p_mask.is_some() {
@@ -193,6 +182,10 @@ impl SourceHandler {
             }
         }
 
+        if let Some(tone) = &source.u_tone {
+            u_indices = tone.points().collect();
+        }
+
         Ok(Self {
             source,
             p_indices,
@@ -203,6 +196,7 @@ impl SourceHandler {
             u_scale_x: Vec::new(),
             u_scale_y: Vec::new(),
             u_scale_z: Vec::new(),
+            velocity_scale_dt: None,
         })
     }
 
@@ -223,7 +217,23 @@ impl SourceHandler {
 
     #[must_use]
     pub fn has_velocity_source(&self) -> bool {
-        self.source.u_signal.is_some() && !self.u_indices.is_empty()
+        (self.source.u_signal.is_some() || self.source.u_tone.is_some())
+            && !self.u_indices.is_empty()
+    }
+
+    pub(crate) fn validate_tone_step(&self, dt: f64, step: usize) -> KwaversResult<()> {
+        if let Some(tone) = &self.source.u_tone {
+            if self.velocity_scale_dt != Some(dt) {
+                return Err(KwaversError::InvalidInput(
+                    "velocity tone cannot change timestep after source preparation".to_owned(),
+                ));
+            }
+            tone.validate_clock(
+                aequitas::systems::si::quantities::Time::from_base(dt),
+                step.saturating_add(1),
+            )?;
+        }
+        Ok(())
     }
 
     #[must_use]
@@ -240,6 +250,7 @@ impl SourceHandler {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use leto::Array3;
 
     #[test]
     fn velocity_source_rows_follow_fortran_mask_order() {
@@ -272,7 +283,9 @@ mod tests {
             let mut ux = Array3::zeros(shape);
             let mut uy = Array3::zeros(shape);
             let mut uz = Array3::zeros(shape);
-            handler.inject_force_source(time, &mut ux, &mut uy, &mut uz);
+            handler
+                .inject_force_source(time, 0.0, &mut ux, &mut uy, &mut uz)
+                .unwrap();
 
             for (axis, field) in [ux, uy, uz].into_iter().enumerate() {
                 let mut expected = Array3::zeros(shape);

@@ -26,7 +26,13 @@ pub fn run_gpu(
     sources: Vec<Box<dyn KwaversSource>>,
 ) -> KwaversResult<SimulationRunResult> {
     validate_gpu_request(req)?;
-    let source = sample_gpu_pressure_sources(req, sources)?;
+    let combined;
+    let source = if sources.is_empty() {
+        &req.grid_source
+    } else {
+        combined = sample_gpu_pressure_sources(req, sources)?;
+        &combined
+    };
     let sensor_mask = req
         .sensor_mask
         .clone()
@@ -47,7 +53,7 @@ pub fn run_gpu(
     let sensor_data = run_gpu_pstd(
         req.grid,
         req.medium,
-        &source,
+        source,
         &sensor_mask,
         GpuPstdRunConfig {
             time_steps: req.time_steps,
@@ -127,11 +133,6 @@ fn validate_gpu_request(req: &SimulationRunRequest<'_>) -> KwaversResult<()> {
                 .to_owned(),
         ));
     }
-    if req.grid_source.u_mask.is_some() || req.grid_source.u_signal.is_some() {
-        return Err(KwaversError::FeatureNotAvailable(
-            "Hephaestus SimulationRunner does not yet map grid velocity sources".to_owned(),
-        ));
-    }
     if req.compatibility_mode != kwavers_solver::forward::pstd::config::CompatibilityMode::Optimal {
         return Err(KwaversError::FeatureNotAvailable(
             "Hephaestus PSTD does not implement reference compatibility mode".to_owned(),
@@ -157,13 +158,8 @@ fn sample_gpu_pressure_sources(
     req: &SimulationRunRequest<'_>,
     sources: Vec<Box<dyn KwaversSource>>,
 ) -> KwaversResult<GridSource> {
-    if sources.is_empty() {
-        return Ok(req.grid_source.clone());
-    }
-
     let shape = [req.grid.nx, req.grid.ny, req.grid.nz];
-    let total = req
-        .grid
+    req.grid
         .nx
         .checked_mul(req.grid.ny)
         .and_then(|xy| xy.checked_mul(req.grid.nz))
@@ -195,15 +191,15 @@ fn sample_gpu_pressure_sources(
             SourceInjectionMode::Additive { scale } => scale,
             SourceInjectionMode::Boundary => 1.0,
         };
-        for (flat, weight) in mask.iter().copied().enumerate() {
+        for (position, &weight) in mask.indexed_iter() {
             if !weight.is_finite() {
                 return Err(KwaversError::InvalidInput(format!(
-                    "dynamic source {source_index} mask has non-finite value at flat index {flat}"
+                    "dynamic source {source_index} mask has non-finite value at {position:?}"
                 )));
             }
             if weight.abs() > 1e-12 {
                 contributions.push((
-                    flat,
+                    position,
                     PressureContribution::Dynamic {
                         source_index,
                         weight: weight * scale,
@@ -230,12 +226,15 @@ fn sample_gpu_pressure_sources(
         dynamic_waveforms.push(waveform);
     }
 
-    contributions.sort_unstable_by_key(|(flat, _)| *flat);
+    contributions.sort_by_key(|&([i, j, k], _)| [k, j, i]);
     let source_count = contributions
         .iter()
-        .map(|(flat, _)| *flat)
-        .fold((None, 0usize), |(previous, count), flat| {
-            (Some(flat), count + usize::from(previous != Some(flat)))
+        .map(|(position, _)| *position)
+        .fold((None, 0usize), |(previous, count), position| {
+            (
+                Some(position),
+                count + usize::from(previous != Some(position)),
+            )
         })
         .1;
     let signal_len = source_count.checked_mul(req.time_steps).ok_or_else(|| {
@@ -252,15 +251,15 @@ fn sample_gpu_pressure_sources(
         ))
     })?;
     signals.resize(signal_len, 0.0);
-    let mut mask_values = vec![0.0; total];
+    let mut p_mask = Array3::zeros(shape);
     let grid_signal = req.grid_source.p_signal.as_ref();
     let mut output_row = usize::MAX;
-    let mut previous_flat = None;
-    for (flat, contribution) in contributions {
-        if previous_flat != Some(flat) {
+    let mut previous_position = None;
+    for (position, contribution) in contributions {
+        if previous_position != Some(position) {
             output_row = output_row.wrapping_add(1);
-            previous_flat = Some(flat);
-            mask_values[flat] = 1.0;
+            previous_position = Some(position);
+            p_mask[position] = 1.0;
         }
         let output = &mut signals[output_row * req.time_steps..(output_row + 1) * req.time_steps];
         match contribution {
@@ -281,9 +280,6 @@ fn sample_gpu_pressure_sources(
         }
     }
 
-    let p_mask = Array3::from_shape_vec(shape, mask_values).map_err(|error| {
-        KwaversError::InvalidInput(format!("GPU PSTD sampled mask shape mismatch: {error}"))
-    })?;
     let p_signal =
         leto::Array2::from_shape_vec([source_count, req.time_steps], signals).map_err(|error| {
             KwaversError::InvalidInput(format!("GPU PSTD sampled signal shape mismatch: {error}"))
@@ -291,7 +287,12 @@ fn sample_gpu_pressure_sources(
     Ok(GridSource {
         p_mask: Some(p_mask),
         p_signal: Some(p_signal),
-        ..req.grid_source.clone()
+        p_mode: req.grid_source.p_mode,
+        u_mask: req.grid_source.u_mask.clone(),
+        u_signal: req.grid_source.u_signal.clone(),
+        u_mode: req.grid_source.u_mode,
+        u_tone: req.grid_source.u_tone.clone(),
+        ..GridSource::default()
     })
 }
 
@@ -299,7 +300,7 @@ fn sample_gpu_pressure_sources(
 fn append_grid_pressure_contributions(
     source: &GridSource,
     shape: [usize; 3],
-    contributions: &mut Vec<(usize, PressureContribution)>,
+    contributions: &mut Vec<([usize; 3], PressureContribution)>,
 ) -> KwaversResult<()> {
     let (mask, signal) = match (&source.p_mask, &source.p_signal) {
         (None, None) => return Ok(()),
@@ -321,34 +322,27 @@ fn append_grid_pressure_contributions(
             mask.shape()
         )));
     }
-    let active_count = mask.iter().filter(|&&weight| weight != 0.0).count();
+    let points = kwavers_source::collect_grid_source_points(mask);
+    let active_count = points.len();
     if active_count > 0 && signal.shape()[0] != 1 && signal.shape()[0] != active_count {
         return Err(KwaversError::DimensionMismatch(format!(
             "pressure signal has {} rows for {active_count} active mask cells; expected 1 or {active_count}",
             signal.shape()[0]
         )));
     }
-    let mut active_row = 0usize;
-    for (flat, weight) in mask.iter().copied().enumerate() {
+    for (row, (i, j, k, weight)) in points.into_iter().enumerate() {
         if !weight.is_finite() {
             return Err(KwaversError::InvalidInput(format!(
-                "pressure source mask has non-finite value at flat index {flat}"
+                "pressure source mask has non-finite value at [{i}, {j}, {k}]"
             )));
         }
-        if weight != 0.0 {
-            contributions.push((
-                flat,
-                PressureContribution::Grid {
-                    signal_row: if signal.shape()[0] == 1 {
-                        0
-                    } else {
-                        active_row
-                    },
-                    weight,
-                },
-            ));
-            active_row += 1;
-        }
+        contributions.push((
+            [i, j, k],
+            PressureContribution::Grid {
+                signal_row: if signal.shape()[0] == 1 { 0 } else { row },
+                weight,
+            },
+        ));
     }
     Ok(())
 }
@@ -370,7 +364,8 @@ mod gpu_source_tests {
         let grid = Grid::new(3, 3, 3, 1.0, 1.0, 1.0).expect("valid test grid");
         let medium = HomogeneousMedium::from_minimal(1_000.0, 1_500.0, &grid);
         let mut mask = Array3::zeros([3, 3, 3]);
-        mask[[0, 0, 0]] = 2.0;
+        mask[[1, 0, 0]] = 2.0;
+        mask[[0, 0, 1]] = -1.0;
         let request = SimulationRunRequest {
             grid: &grid,
             medium: &medium,
@@ -389,7 +384,7 @@ mod gpu_source_tests {
             grid_source: GridSource {
                 p_mask: Some(mask),
                 p_signal: Some(
-                    Array2::from_shape_vec([1, 3], vec![3.0, 5.0, 7.0])
+                    Array2::from_shape_vec([2, 3], vec![3.0, 5.0, 7.0, 2.0, 4.0, 8.0])
                         .expect("signal shape matches samples"),
                 ),
                 ..GridSource::new_empty()
@@ -420,18 +415,22 @@ mod gpu_source_tests {
         let sampled_mask = sampled.p_mask.expect("sampled source has a mask");
         let sampled_signal = sampled.p_signal.expect("sampled source has a signal");
 
-        assert_eq!(sampled_mask[[0, 0, 0]], 1.0);
+        assert_eq!(sampled_mask[[1, 0, 0]], 1.0);
         assert_eq!(sampled_mask[[1, 1, 1]], 1.0);
+        assert_eq!(sampled_mask[[0, 0, 1]], 1.0);
         assert_eq!(
             sampled_mask.iter().filter(|&&value| value != 0.0).count(),
-            2
+            3
         );
-        assert_eq!(sampled_signal.shape(), [2, 3]);
+        assert_eq!(sampled_signal.shape(), [3, 3]);
         assert_eq!(sampled_signal[[0, 0]], 6.0);
         assert_eq!(sampled_signal[[0, 1]], 10.0);
         assert_eq!(sampled_signal[[0, 2]], 14.0);
-        assert_eq!(sampled_signal[[1, 0]], 30.0);
-        assert_eq!(sampled_signal[[1, 1]], 36.0);
-        assert_eq!(sampled_signal[[1, 2]], 46.0);
+        assert_eq!(sampled_signal[[1, 0]], -2.0);
+        assert_eq!(sampled_signal[[1, 1]], -4.0);
+        assert_eq!(sampled_signal[[1, 2]], -8.0);
+        assert_eq!(sampled_signal[[2, 0]], 30.0);
+        assert_eq!(sampled_signal[[2, 1]], 36.0);
+        assert_eq!(sampled_signal[[2, 2]], 46.0);
     }
 }

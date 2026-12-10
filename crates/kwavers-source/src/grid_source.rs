@@ -13,7 +13,38 @@ pub enum SourceMode {
     Dirichlet, // Enforce value (hard source)
 }
 
-/// Container for grid-distributed source definitions
+/// Container for grid-distributed source definitions.
+///
+/// Dense pressure and velocity signal rows follow the nonzero mask coordinates in k-Wave (Fortran)
+/// order: x varies fastest, then y, then z, irrespective of storage strides.
+/// One row broadcasts to every active point. Each nonzero mask value is a
+/// signed weight, not a source-row label. Velocity components are x, y and z.
+/// See [`collect_grid_source_points`] to construct data in this order.
+/// For a continuous-wave velocity aperture, set `u_tone` to a coordinate-keyed
+/// [`crate::GridVelocityTone`]. Its storage is independent of the number of time steps.
+///
+/// ```
+/// use aequitas::systems::si::quantities::{Angle, Dimensionless, Frequency, Velocity};
+/// use kwavers_grid::Grid;
+/// use kwavers_source::{GridSource, GridVelocityTone, SourceMode, VelocityTonePoint};
+///
+/// # fn main() -> kwavers_core::error::KwaversResult<()> {
+/// let grid = Grid::new(8, 8, 8, 0.001, 0.001, 0.001)?;
+/// let point = VelocityTonePoint {
+///     position: [2, 4, 4],
+///     weight: Dimensionless::from_base(1.0),
+///     amplitude: [0.001, 0.0, 0.0].map(Velocity::from_base),
+///     phase: [Angle::from_base(0.0); 3],
+/// };
+/// let source = GridSource {
+///     u_tone: Some(GridVelocityTone::new(&grid, Frequency::from_base(100_000.0),
+///         0..1_000_000, [point])?),
+///     u_mode: SourceMode::AdditiveNoCorrection,
+///     ..GridSource::default()
+/// };
+/// # Ok(())
+/// # }
+/// ```
 #[derive(Default, Clone, Debug)]
 pub struct GridSource {
     // Initial conditions
@@ -30,6 +61,8 @@ pub struct GridSource {
     pub u_mask: Option<Array3<f64>>,
     pub u_signal: Option<Array3<f64>>, // [3, num_sources, time_steps]
     pub u_mode: SourceMode,
+    /// Coordinate-keyed procedural alternative to the paired dense mask and signal.
+    pub u_tone: Option<crate::GridVelocityTone>,
 }
 
 impl GridSource {
@@ -37,6 +70,25 @@ impl GridSource {
     pub fn new_empty() -> Self {
         Self::default()
     }
+}
+
+/// Collect active mask voxels with weights in k-Wave order (first axis fastest).
+#[inline]
+#[must_use]
+pub fn collect_grid_source_points(mask: &Array3<f64>) -> Vec<(usize, usize, usize, f64)> {
+    let [nx, ny, nz] = mask.shape();
+    let mut indices = Vec::new();
+    for k in 0..nz {
+        for j in 0..ny {
+            for i in 0..nx {
+                let val = mask[[i, j, k]];
+                if val != 0.0 {
+                    indices.push((i, j, k, val));
+                }
+            }
+        }
+    }
+    indices
 }
 
 /// Per-source-point velocity-source scale `2·c₀·Δt/Δα` along one axis.

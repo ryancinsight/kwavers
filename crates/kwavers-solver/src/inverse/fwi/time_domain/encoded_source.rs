@@ -124,6 +124,14 @@ pub fn encode_shots(
         ));
     }
 
+    if shots
+        .iter()
+        .any(|(geometry, _)| geometry.source.u_tone.is_some())
+    {
+        return Err(KwaversError::FeatureNotAvailable(
+            "encoded FWI shots do not yet support velocity tones".to_owned(),
+        ));
+    }
     let (reference_geometry, reference_data) = &shots[0];
     let reference_signal = require_signal(&reference_geometry.source)?;
     let reference_mask = require_mask(&reference_geometry.source)?;
@@ -170,6 +178,7 @@ pub fn encode_shots(
         u_mask: reference_geometry.source.u_mask.clone(),
         u_signal: reference_geometry.source.u_signal.clone(),
         u_mode: reference_geometry.source.u_mode,
+        u_tone: None,
     };
 
     Ok((
@@ -331,6 +340,7 @@ mod tests {
             u_mask: None,
             u_signal: None,
             u_mode: SourceMode::default(),
+            u_tone: None,
         };
         let mut sensor_mask = Array3::from_elem(dims, false);
         for iy in 2..6 {

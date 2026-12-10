@@ -27,6 +27,7 @@ impl GenericFdtdSolver<Array3<f64>> {
     pub fn step_forward(&mut self) -> KwaversResult<()> {
         let time_index = self.time_step_index;
         let dt = self.config.dt;
+        self.source_handler.validate_tone_step(dt, time_index)?;
 
         // Fourth-order composition replaces only the *propagation*: sources are
         // injected once per step below, not once per sub-step, because they
@@ -75,10 +76,11 @@ impl GenericFdtdSolver<Array3<f64>> {
         if has_grid_source {
             self.source_handler.inject_force_source(
                 time_index,
+                dt,
                 &mut self.fields.ux,
                 &mut self.fields.uy,
                 &mut self.fields.uz,
-            );
+            )?;
         }
         self.apply_dynamic_velocity_sources(dt);
 

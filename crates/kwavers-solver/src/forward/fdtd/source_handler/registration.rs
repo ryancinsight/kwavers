@@ -1,6 +1,7 @@
-use super::{collect_pressure_indices_fortran, SourceHandler};
+use super::SourceHandler;
 use kwavers_core::error::{KwaversError, KwaversResult, ValidationError};
 use kwavers_grid::Grid;
+use kwavers_source::collect_grid_source_points;
 use kwavers_source::{Source, SourceField};
 use leto::{Array2, Array3};
 
@@ -42,7 +43,7 @@ impl SourceHandler {
                     ));
                 }
 
-                let indices = collect_pressure_indices_fortran(&mask);
+                let indices = collect_grid_source_points(&mask);
                 if indices.is_empty() {
                     return Err(KwaversError::Validation(
                         ValidationError::ConstraintViolation {
@@ -64,7 +65,10 @@ impl SourceHandler {
                 Ok(())
             }
             SourceField::VelocityX | SourceField::VelocityY | SourceField::VelocityZ => {
-                if self.source.u_mask.is_some() || self.source.u_signal.is_some() {
+                if self.source.u_mask.is_some()
+                    || self.source.u_signal.is_some()
+                    || self.source.u_tone.is_some()
+                {
                     return Err(KwaversError::Validation(
                         ValidationError::ConstraintViolation {
                             message: "Multiple velocity sources are not supported in SourceHandler"

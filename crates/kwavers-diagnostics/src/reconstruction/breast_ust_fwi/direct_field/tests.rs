@@ -1,4 +1,4 @@
-use super::grid::GridShape;
+use super::super::sampling::centered_grid;
 use super::metrics::diagnostics_for_prediction;
 use super::predict::{
     point_source_observation_cube, pstd_periodic_observation_cube,
@@ -55,8 +55,7 @@ fn source_kappa_weights_match_two_cell_symbol() {
     let time_step_s = 1.0e-7;
 
     let weights = source_kappa_filtered_source_weights(
-        GridShape::new((2, 1, 1)).expect("shape"),
-        spacing_m,
+        &centered_grid([2, 1, 1], Length::from_base(spacing_m)).expect("grid"),
         sound_speed_m_s,
         time_step_s,
         &[(0, 0, 0)],

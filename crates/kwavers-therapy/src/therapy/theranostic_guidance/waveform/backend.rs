@@ -52,7 +52,7 @@ impl PeakPressureBackend for ReferenceFdtdCpmlBackend {
         let peak = propagate_peak_pressure(&sim.grid, &sim.speed_true);
         let (nx_b, ny_b) = sim.body_dims;
         let (ox, oy) = sim.body_offset;
-        let padded_ny = sim.grid.ny;
+        let padded_ny = sim.grid.ny();
         // Crop the padded refined peak field to the body sub-region, then
         // max-pool down to the caller-visible coarse body grid.  Max-pool
         // preserves focal-spot localization across the refinement; mean-pool
@@ -71,7 +71,7 @@ impl PeakPressureBackend for ReferenceFdtdCpmlBackend {
             source_count: sim.grid.source_cells.len(),
             time_steps: sim.grid.time_steps,
             dt_s: sim.grid.dt_s,
-            workspace_values: peak_pressure_workspace_values(sim.grid.nx, sim.grid.ny),
+            workspace_values: peak_pressure_workspace_values(sim.grid.nx(), sim.grid.ny()),
             model_name: THERANOSTIC_WAVE_EXPOSURE_MODEL,
             backend_name: Self::BACKEND_NAME,
             uses_hybrid_pstd_fdtd: Self::USES_HYBRID_PSTD_FDTD,

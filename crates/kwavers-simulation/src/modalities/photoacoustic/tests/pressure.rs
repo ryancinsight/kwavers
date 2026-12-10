@@ -31,7 +31,7 @@ fn test_initial_pressure_computation() {
 }
 
 #[test]
-fn test_spherical_spreading_correction() {
+fn test_ubp_constant_field_is_uniform() {
     let grid = Grid::new(16, 16, 8, 0.001, 0.001, 0.001).unwrap();
     let medium = HomogeneousMedium::new(
         DENSITY_WATER_NOMINAL,
@@ -48,24 +48,21 @@ fn test_spherical_spreading_correction() {
     let time_points = vec![0.0];
 
     let reconstructed = simulator
-        .time_reversal_reconstruction(&pressure_fields, &time_points)
+        .universal_back_projection(&pressure_fields, &time_points)
         .unwrap();
 
     assert_eq!(reconstructed.shape(), [16, 16, 8]);
 
-    let center_value = reconstructed[[8, 8, 4]];
-    let edge_value = reconstructed[[0, 0, 0]];
-
-    assert_ne!(
-        center_value, edge_value,
-        "Reconstruction should have spatial variation due to 1/r weighting"
-    );
-
+    // A constant detector signal (p ≡ 1, ∂p/∂t = 0) back-projects under
+    // UBP to the uniform value 2p = 2: the solid-angle weights normalise
+    // out. (The pre-#1370 implementation returned a position-dependent
+    // value here because its 1/r weights were never normalised; that
+    // spatial variation was an artefact of the defect, not physics.)
     for &val in reconstructed.iter() {
         assert!(val.is_finite(), "Reconstructed values must be finite");
         assert!(
-            val >= 0.0,
-            "Reconstructed values should be non-negative due to 1/r weighting"
+            (val - 2.0).abs() <= 1e-9,
+            "Constant field must back-project to uniform 2p, got {val}"
         );
     }
 }

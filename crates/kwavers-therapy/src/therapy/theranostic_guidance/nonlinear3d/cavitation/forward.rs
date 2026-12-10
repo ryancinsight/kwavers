@@ -428,7 +428,11 @@ mod tests {
             true_sound_speed_m_s: Array3::<f64>::from_elem(shape, SOUND_SPEED_WATER_SIM),
             attenuation_np_per_m_mhz: Array3::<f64>::zeros(shape),
             attenuation_power_law_y: Array3::<f64>::from_elem(shape, 1.05),
-            spacing_m: 1.0e-3,
+            geometry: gaia_cartesian::Grid::try_centered(
+                [n; 3],
+                [aequitas::systems::si::quantities::Length::from_base(1.0e-3); 3],
+            )
+            .expect("volume geometry"),
             source_dimensions: [n, n, n],
             source_spacing_m: [1.0e-3; 3],
             crop_bounds_index: [0, n, 0, n, 0, n],

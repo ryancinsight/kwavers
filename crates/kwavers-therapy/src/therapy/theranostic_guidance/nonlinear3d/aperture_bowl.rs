@@ -7,12 +7,11 @@ use leto::Array3;
 use kwavers_core::error::{KwaversError, KwaversResult};
 
 use aequitas::systems::si::quantities::Length;
-use gaia_cartesian::centered_sample_index;
 
 use super::super::abdominal3d::bowl::{bowl_elements, BOWL_THETA_MAX_RAD};
 use super::super::abdominal3d::coord_convert::{exterior_air_mask, nearest_exterior_skin_point};
 use super::super::Point3;
-use super::types::{grid_point_m, GridIndex, Nonlinear3dVolume};
+use super::types::{GridIndex, Nonlinear3dVolume};
 
 const MIN_BOWL_RADIUS_M: f64 = 0.060;
 const BOWL_OVERSAMPLE: usize = 8;
@@ -31,27 +30,25 @@ pub(super) fn abdominal_bowl_candidates(
     volume: &Nonlinear3dVolume,
     requested_count: usize,
 ) -> KwaversResult<Vec<GridIndex>> {
-    let n = volume.body_mask.shape()[0];
     let exterior = exterior_air_mask(&volume.body_mask);
-    let focus_m = grid_point_m(volume.focus, n, volume.spacing_m);
-    let center = [centered_sample_index(
-        n,
-        Length::from_base(0.0),
-        Length::from_base(volume.spacing_m),
-    ); 3];
+    let focus_m = volume.grid_point(volume.focus);
+    let center = volume
+        .geometry
+        .index_from_position([Length::from_base(0.0); 3]);
+    let spacing_m = volume.spacing_m();
     let skin_m = if let Some(skin) = volume.aperture_skin {
-        grid_point_m(skin, n, volume.spacing_m)
+        volume.grid_point(skin)
     } else {
         nearest_exterior_skin_point(
             &volume.body_mask,
             &exterior,
-            [volume.spacing_m; 3],
+            [spacing_m; 3],
             center,
             focus_m,
         )?
     };
     let focal_depth_m = distance(focus_m, skin_m);
-    if focal_depth_m <= volume.spacing_m || !focal_depth_m.is_finite() {
+    if focal_depth_m <= spacing_m || !focal_depth_m.is_finite() {
         return Err(KwaversError::InvalidInput(
             "nonlinear abdominal aperture has degenerate skin-to-target depth".to_owned(),
         ));
@@ -115,7 +112,7 @@ fn source_eligible_exterior_cells(
     focus_m: Point3,
     outward: [f64; 3],
 ) -> Vec<ExteriorCell> {
-    let n = volume.body_mask.shape()[0];
+    let [nx, ny, nz] = volume.geometry.shape();
     let cos_limit = (BOWL_THETA_MAX_RAD.cos() - 0.15).max(0.0);
     let mut cells = Vec::new();
     for ([x, y, z], is_exterior) in exterior.indexed_iter() {
@@ -124,14 +121,14 @@ fn source_eligible_exterior_cells(
             || x == 0
             || y == 0
             || z == 0
-            || x + 1 >= n
-            || y + 1 >= n
-            || z + 1 >= n
+            || x + 1 >= nx
+            || y + 1 >= ny
+            || z + 1 >= nz
         {
             continue;
         }
         let index = GridIndex { x, y, z };
-        let point_m = grid_point_m(index, n, volume.spacing_m);
+        let point_m = volume.grid_point(index);
         let direction = normalize([
             point_m.x_m - focus_m.x_m,
             point_m.y_m - focus_m.y_m,
@@ -259,7 +256,8 @@ mod tests {
             true_sound_speed_m_s: speed,
             attenuation_np_per_m_mhz: f64_zeros.clone(),
             attenuation_power_law_y: Array3::from_elem((n, n, n), 1.0),
-            spacing_m: 1.0e-3,
+            geometry: gaia_cartesian::Grid::try_centered([n; 3], [Length::from_base(1.0e-3); 3])
+                .expect("volume geometry"),
             source_dimensions: [n, n, n],
             source_spacing_m: [1.0e-3; 3],
             crop_bounds_index: [0, n - 1, 0, n - 1, 0, n - 1],

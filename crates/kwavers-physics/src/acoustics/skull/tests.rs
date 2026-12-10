@@ -152,10 +152,12 @@ fn test_insertion_loss_estimation() {
 #[test]
 fn marsac_skull_mix_preserves_speed_and_frequency_scale() {
     use aequitas::systems::si::quantities::{Frequency, ReciprocalLength, Velocity};
+    use kwavers_core::constants::acoustic_parameters::DB_TO_NP;
     use kwavers_core::constants::bone_acoustics::{
         marsac_skull_attenuation_slope, marsac_skull_sound_speed, BONE_ATTENUATION_SLOPE,
         MARSAC_REFERENCE_FREQUENCY,
     };
+    use kwavers_core::constants::numerical::CM_TO_M;
 
     let subscriber = tracing_subscriber::fmt()
         .with_span_events(tracing_subscriber::fmt::format::FmtSpan::FULL)
@@ -164,12 +166,18 @@ fn marsac_skull_mix_preserves_speed_and_frequency_scale() {
     tracing::subscriber::with_default(subscriber, || {
         let (base_hz, mixtures) = tracing::info_span!("arrange").in_scope(|| {
             let soft = 2.5 * 10.0_f64.ln();
+            // Audited bone endpoint (kwavers #1727): 13.3 dB/(cm·MHz), the
+            // Kosciessa et al. (2026) compiled default, in Np/(m·MHz). The
+            // previous endpoint (70 Np/(m·MHz) ≈ 6.08 dB/(cm·MHz)) sat below
+            // the compiled minimum of 6.9 and was not established as a slope
+            // by any source.
+            let endpoint = 13.3 * DB_TO_NP / CM_TO_M;
             (
                 Frequency::from_base(1e6),
                 [
                     (0.0, 1500.0, soft),
-                    (0.5, 2200.0, 35.0 + soft / 2.0),
-                    (1.0, 2900.0, 70.0),
+                    (0.5, 2200.0, endpoint / 2.0 + soft / 2.0),
+                    (1.0, 2900.0, endpoint),
                 ],
             )
         });

@@ -11,31 +11,36 @@ use crate::constants::numerical::{CM_TO_M, MHZ_TO_HZ};
 
 use super::reference::{AttenuationSlope, SOUND_SPEED_SKULL};
 
-/// Kwavers’ skull-bone attenuation endpoint for the linear CT mixture [Np/(m·MHz)].
+/// Kwavers’ skull-bone attenuation endpoint for the linear CT mixture.
 ///
 /// The implementation interpolates between soft tissue and this value:
 /// ```text
-/// α(φ) = α_soft·(1 − φ) + 70·φ   [Np/(m·MHz)]
+/// α(φ) = α_soft·(1 − φ) + α_bone·φ
 /// ```
-/// At φ = 1 (fully cortical bone), α = 70 Np/(m·MHz) ≈ 6.1 dB/(cm·MHz).
+/// At φ = 1 (fully bone), α = 13.3 dB/(cm·MHz) ≈ 153.1 Np/(m·MHz).
 ///
-/// Conversion: α[dB/(cm·MHz)] = 70 × `NP_TO_DB` / 100 ≈ 6.08.
+/// Audit (kwavers #1727): the endpoint is the default skull attenuation of
+/// the property set compiled by Kosciessa et al. (2026), "Impact of acoustic
+/// property uncertainty on transcranial ultrasound simulation"
+/// (bioRxiv 10.64898/2026.10.30.763065), whose compiled literature range is
+/// 6.9–24.4 dB/(cm·MHz) (`ACOUSTIC_ABSORPTION_SKULL_DEFAULT`).
 ///
-/// Background on transcranial adaptive focusing: Marsac L et al. (2012),
-/// [*Medical Physics* 39(2), 1141–1149](https://doi.org/10.1118/1.3678988).
-/// The 70 Np/(m·MHz) endpoint is the current implementation parameter;
-/// this reference does not establish that numerical value.
+/// The previous endpoint, 70 Np/(m·MHz) ≈ 6.08 dB/(cm·MHz), sat *below* the
+/// compiled minimum and was not established by any source as a frequency
+/// slope: [White et al. (2006), Table 3](https://pmc.ncbi.nlm.nih.gov/articles/PMC1560344/#T3)
+/// reports 70 ± 28 Np/m for longitudinal propagation at a single frequency
+/// (0.840 MHz), and a single attenuation measurement does not establish a
+/// frequency slope. Background on transcranial adaptive focusing:
+/// Marsac L et al. (2012),
+/// [*Medical Physics* 39(2), 1141–1149](https://doi.org/10.1118/1.3678988)
+/// does not establish the endpoint value either.
 ///
-/// Provenance of the 70 Np/(m·MHz) endpoint: the slope is a modelling
-/// choice. [White et al. (2006), Table 3](https://pmc.ncbi.nlm.nih.gov/articles/PMC1560344/#T3)
-/// reports 70 ± 28 Np/m for longitudinal propagation at 0.840 MHz.
-/// The model gives 58.8 Np/m at that frequency. A single attenuation
-/// measurement does not establish a frequency slope. The slope is the total
-/// amplitude attenuation coefficient: it is the only loss term applied to
-/// the propagating wave (e.g. `exp(−α·L·f)` in the inversion kernels) and
-/// is not decomposed into absorption and scattering parts.
+/// The slope is the total amplitude attenuation coefficient: it is the only
+/// loss term applied to the propagating wave (e.g. `exp(−α·L·f)` in the
+/// inversion kernels) and is not decomposed into absorption and scattering
+/// parts (that split is kwavers #1726).
 pub const SKULL_MARSAC_ATTENUATION_SLOPE: AttenuationSlope =
-    AttenuationSlope::from_base(70.0 / MHZ_TO_HZ);
+    AttenuationSlope::from_base(13.3 * DB_TO_NP / CM_TO_M / MHZ_TO_HZ);
 
 /// Reference frequency used by the linear skull/soft-tissue CT model.
 pub const MARSAC_REFERENCE_FREQUENCY: Frequency = Frequency::from_base(MHZ_TO_HZ);

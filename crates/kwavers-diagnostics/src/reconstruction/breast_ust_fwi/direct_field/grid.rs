@@ -1,4 +1,4 @@
-use super::super::sampling::{centered_grid_point, nearest_centered_grid_point};
+use super::super::sampling::BreastUstGrid;
 use aequitas::systems::si::units::Meter;
 use kwavers_core::constants::numerical::FOUR_PI;
 use kwavers_core::error::{KwaversError, KwaversResult};
@@ -6,30 +6,6 @@ use kwavers_math::fft::Complex64;
 use kwavers_transducer::transducers::ElementPosition;
 use leto::Array3;
 use std::f64::consts::TAU;
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) struct GridShape {
-    pub nx: usize,
-    pub ny: usize,
-    pub nz: usize,
-}
-
-impl GridShape {
-    pub(super) fn new(dimensions: (usize, usize, usize)) -> KwaversResult<Self> {
-        let (nx, ny, nz) = dimensions;
-        if nx == 0 || ny == 0 || nz == 0 {
-            return Err(KwaversError::InvalidInput(format!(
-                "grid dimensions must be positive, got {dimensions:?}"
-            )));
-        }
-        Ok(Self { nx, ny, nz })
-    }
-
-    #[inline]
-    pub(super) fn dimensions(self) -> (usize, usize, usize) {
-        (self.nx, self.ny, self.nz)
-    }
-}
 
 pub(super) fn validate_sampling(
     sound_speed_m_s: f64,
@@ -54,24 +30,8 @@ pub(super) fn validate_sampling(
     Ok(())
 }
 
-pub(super) fn point_to_grid_index(
-    shape: GridShape,
-    spacing_m: f64,
-    point: ElementPosition,
-) -> KwaversResult<(usize, usize, usize)> {
-    nearest_centered_grid_point((shape.nx, shape.ny, shape.nz), spacing_m, point)
-}
-
-pub(super) fn grid_index_to_point(
-    shape: GridShape,
-    spacing_m: f64,
-    (ix, iy, iz): (usize, usize, usize),
-) -> ElementPosition {
-    centered_grid_point((shape.nx, shape.ny, shape.nz), spacing_m, (ix, iy, iz))
-}
-
 pub(super) fn source_mask(
-    shape: GridShape,
+    grid: &BreastUstGrid,
     source_indices: &[(usize, usize, usize)],
 ) -> KwaversResult<Array3<Complex64>> {
     if source_indices.is_empty() {
@@ -79,13 +39,14 @@ pub(super) fn source_mask(
             "at least one source index is required".into(),
         ));
     }
-    let mut mask = Array3::<Complex64>::zeros(shape.dimensions());
+    let [nx, ny, nz] = grid.shape();
+    let mut mask = Array3::<Complex64>::zeros([nx, ny, nz]);
     for &(ix, iy, iz) in source_indices {
-        if ix >= shape.nx || iy >= shape.ny || iz >= shape.nz {
+        if ix >= nx || iy >= ny || iz >= nz {
             return Err(KwaversError::InvalidInput(format!(
                 "source index {:?} lies outside grid {:?}",
                 (ix, iy, iz),
-                shape.dimensions()
+                grid.shape()
             )));
         }
         mask[[ix, iy, iz]] += Complex64::new(1.0, 0.0);
@@ -104,16 +65,12 @@ pub(super) fn angular_mode(index: usize, count: usize, spacing_m: f64) -> f64 {
 }
 
 #[inline]
-pub(super) fn wavenumber_magnitude(
-    shape: GridShape,
-    spacing_m: f64,
-    ix: usize,
-    iy: usize,
-    iz: usize,
-) -> f64 {
-    let kx = angular_mode(ix, shape.nx, spacing_m);
-    let ky = angular_mode(iy, shape.ny, spacing_m);
-    let kz = angular_mode(iz, shape.nz, spacing_m);
+pub(super) fn wavenumber_magnitude(grid: &BreastUstGrid, ix: usize, iy: usize, iz: usize) -> f64 {
+    let [nx, ny, nz] = grid.shape();
+    let [dx, dy, dz] = grid.spacing().map(|spacing| spacing.in_unit::<Meter>());
+    let kx = angular_mode(ix, nx, dx);
+    let ky = angular_mode(iy, ny, dy);
+    let kz = angular_mode(iz, nz, dz);
     (kx * kx + ky * ky + kz * kz).sqrt()
 }
 

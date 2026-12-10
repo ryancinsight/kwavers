@@ -103,6 +103,7 @@ fn transcranial_ust_volume_inversion_reconstructs_coupled_three_dimensional_arra
     }
 
     let volume = AcousticVolume::from_ct_hu(CtResampledVolume {
+        source_origin_index: [0.0; 3],
         hu,
         spacing_m: 4.0e-3,
         source_slice_index: 6,
@@ -397,4 +398,59 @@ fn transcranial_ust_inversion_reduces_data_objective_and_recovers_contrast() {
         harmonic_energy > 0.0,
         "nonlinear harmonic rows must carry finite encoded data"
     );
+}
+
+#[test]
+fn elliptical_head_keeps_physical_diameters_and_target_coordinates() {
+    // A 60 × 32 × 24 mm ellipsoid sampled with unequal source pitches.
+    let volume = Array3::from_shape_fn([81, 31, 13], |[i, j, k]| {
+        let r2 = ((i as f64 - 40.0) / 30.0).powi(2)
+            + ((j as f64 - 15.0) / 8.0).powi(2)
+            + ((k as f64 - 6.0) / 4.0).powi(2);
+        if r2 <= 1.0 {
+            40.0
+        } else {
+            -1000.0
+        }
+    });
+    let slice = super::resample_head_slice(&volume, [1., 2., 3.], 6, 73).unwrap();
+    let cube = super::resample_head_volume(&volume, [1., 2., 3.], 8, 73).unwrap();
+    // Inclusive x crop 5..75 has 70 intervals; both products use precisely 72 output intervals.
+    let h = 70.0 / 72.0;
+    assert!((slice.spacing_m * 1000.0 - h).abs() < 1e-12);
+    assert_eq!(slice.spacing_m, cube.spacing_m);
+    for axis in 0..3 {
+        let mut run = Vec::new();
+        for i in 0..73 {
+            let mut at = [36; 3];
+            at[axis] = i;
+            if cube.hu[at] >= -480.0 {
+                run.push(i);
+            }
+            if axis < 2 {
+                assert!((slice.hu[[at[0], at[1]]] - cube.hu[at]).abs() < 1e-8);
+            }
+        }
+        let diameter = (run.last().unwrap() - run[0]) as f64 * h;
+        assert!((diameter - [60., 32., 24.][axis]).abs() <= [1., 2., 3.][axis] + h);
+    }
+    assert_eq!(slice.output_index([40., 15.]), [36., 36.]);
+    let target = slice.source_index(slice.output_index([28., 11.]));
+    assert!((target[0] - 28.0).abs() < 1e-12 && (target[1] - 11.0).abs() < 1e-12);
+    assert_eq!(cube.source_volume_index, 42);
+}
+
+#[test]
+fn anisotropic_grid_pads_acquired_edges_with_air_and_rejects_invalid_pitch() {
+    let data = Array3::from_elem([17, 3, 3], 40.0);
+    let slice = super::resample_head_slice(&data, [1.; 3], 1, 17).unwrap();
+    assert_eq!(slice.hu[[8, 0]], -1000.0);
+    assert_eq!(slice.hu[[8, 7]], 40.0);
+    let cube = super::resample_head_volume(&data, [1.; 3], 0, 17).unwrap();
+    assert_eq!(cube.hu[[8, 8, 0]], -1000.0);
+    assert_eq!(cube.hu[[8, 8, 7]], 40.0);
+    for bad in [0.0, f64::NAN, f64::INFINITY] {
+        assert!(super::resample_head_slice(&data, [1., bad, 1.], 1, 17).is_err());
+        assert!(super::resample_head_volume(&data, [bad, 1., 1.], 1, 17).is_err());
+    }
 }

@@ -1,5 +1,6 @@
 //! CT/NIfTI volume preparation for nonlinear 3-D propagation.
 
+use aequitas::systems::si::quantities::Length;
 use gaia_cartesian::nearest_sample_index_clamped;
 use leto::Array3;
 
@@ -9,6 +10,7 @@ use kwavers_core::error::{KwaversError, KwaversResult};
 
 use super::super::scene::target_index_from_mask_fraction_3d;
 use super::super::AnatomyKind;
+use super::grid::VolumeGeometry;
 use super::types::{Nonlinear3dConfig, Nonlinear3dVolume};
 
 mod attenuation;
@@ -83,6 +85,11 @@ pub(crate) fn prepare_volume(
     )?;
     let crop_bounds_index = [bbox.x0, bbox.x1, bbox.y0, bbox.y1, bbox.z0, bbox.z1];
     let n = config.grid_size;
+    let spacing_m = resample::isotropic_spacing_m(bbox, spacing_mm, n);
+    let geometry = VolumeGeometry::try_centered([n; 3], [Length::from_base(spacing_m); 3])
+        .map_err(|error| {
+            KwaversError::InvalidInput(format!("invalid nonlinear volume grid: {error}"))
+        })?;
     let ct = resample::resample_scalar(ct_hu, bbox, n);
     let single_target_labels = match (anatomy, label_volume, target.as_ref()) {
         (AnatomyKind::Liver | AnatomyKind::Kidney, Some(labels), Some(target)) => {
@@ -97,7 +104,6 @@ pub(crate) fn prepare_volume(
     } else {
         Array3::<i16>::zeros((n, n, n))
     };
-    let spacing_m = resample::isotropic_spacing_m(bbox, spacing_mm, n);
     let resampled_brain_target_center = match (anatomy, brain_target_center_index) {
         (AnatomyKind::Brain, Some(center)) => Some(map_index_to_resampled_grid(center, bbox, n)),
         _ => None,
@@ -145,7 +151,7 @@ pub(crate) fn prepare_volume(
         true_sound_speed_m_s,
         attenuation_np_per_m_mhz,
         attenuation_power_law_y,
-        spacing_m,
+        geometry,
         source_dimensions,
         source_spacing_m,
         crop_bounds_index,

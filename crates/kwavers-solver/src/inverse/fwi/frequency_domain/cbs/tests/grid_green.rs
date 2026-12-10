@@ -1,6 +1,39 @@
 use super::*;
 
 #[test]
+fn bli_support_extends_past_the_endpoint_samples() {
+    use aequitas::systems::si::quantities::Length;
+    use kwavers_transducer::transducers::ElementPosition;
+
+    let spec = GridSpec::new((3, 1, 1), 0.125).unwrap();
+    let point = ElementPosition {
+        x: Length::from_base(0.1875),
+        y: Length::from_base(0.0),
+        z: Length::from_base(0.0),
+    };
+    let weights = bli_weights(spec, point, BliConfig::default()).unwrap();
+    let pi = std::f64::consts::PI;
+    let expected = [0.4 / pi, -2.0 / (3.0 * pi), 2.0 / pi];
+    assert_eq!(weights.len(), 3);
+    for (i, (entry, expected)) in weights.iter().zip(expected).enumerate() {
+        assert_eq!(entry.linear_index, i);
+        assert!((entry.weight - expected).abs() < 1.0e-15);
+    }
+}
+
+#[test]
+fn bli_weights_reject_invalid_public_grid_specs() {
+    let point = GridSpec::new((1, 1, 1), 0.001).unwrap().center_at(0, 0, 0);
+    for dimensions in [(0, 2, 3), (usize::MAX, 2, 1)] {
+        let spec = GridSpec {
+            dimensions,
+            spacing_m: 0.001,
+        };
+        assert!(bli_weights(spec, point, BliConfig::default()).is_err());
+    }
+}
+
+#[test]
 fn bli_weights_collapse_to_single_on_grid_voxel() {
     let grid = GridSpec::new((3, 3, 3), 0.01).unwrap();
     let point = grid.center_at(1, 1, 1);

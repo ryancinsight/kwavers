@@ -18,6 +18,7 @@
 use aequitas::systems::si::quantities::{
     Dimensionless, Frequency, MassDensity, ReciprocalLength, Velocity,
 };
+use eunomia::convert::IntegerTarget;
 use kwavers_core::constants::REFERENCE_FREQUENCY_HZ;
 use kwavers_core::error::KwaversResult;
 use kwavers_core::ComponentBase;
@@ -157,9 +158,17 @@ where
 /// Tuple of (i, j, k) discrete indices
 #[inline]
 pub fn continuous_to_discrete(x: f64, y: f64, z: f64, grid: &Grid) -> (usize, usize, usize) {
-    let i = ((x / grid.dx).round() as usize).min(grid.nx - 1);
-    let j = ((y / grid.dy).round() as usize).min(grid.ny - 1);
-    let k = ((z / grid.dz).round() as usize).min(grid.nz - 1);
+    // Nearest-sample lookup with clamping: half ties round away from zero,
+    // below-origin positions saturate to the first cell, past-the-end to the
+    // last, and non-finite positions map to zero. `from_truncated` saturates
+    // instead of wrapping, so no manual conversions are needed.
+    let axis = |position: f64, origin: f64, spacing: f64, count: usize| {
+        usize::from_truncated(((position - origin) / spacing).round().max(0.0))
+            .min(count.saturating_sub(1))
+    };
+    let i = axis(x, grid.origin[0], grid.dx, grid.nx);
+    let j = axis(y, grid.origin[1], grid.dy, grid.ny);
+    let k = axis(z, grid.origin[2], grid.dz, grid.nz);
     (i, j, k)
 }
 
@@ -188,5 +197,18 @@ mod tests {
         };
 
         assert_eq!(max_sound_speed_pointwise(2, 2, 2, accessor), 1600.0);
+    }
+
+    #[test]
+    fn test_continuous_to_discrete_is_origin_relative() {
+        // Regression test for ryancinsight/kwavers#1649: positions measure
+        // from the grid origin, not from zero.
+        let mut grid = Grid::new(4, 5, 6, 0.2, 0.3, 0.4).unwrap();
+        grid.origin = [1.0, -2.0, 0.5];
+
+        assert_eq!(continuous_to_discrete(1.0, -2.0, 0.5, &grid), (0, 0, 0));
+        assert_eq!(continuous_to_discrete(1.4, -1.1, 2.1, &grid), (2, 3, 4));
+        // Below the origin clamps to the first cell rather than wrapping.
+        assert_eq!(continuous_to_discrete(0.99, -2.0, 0.5, &grid), (0, 0, 0));
     }
 }

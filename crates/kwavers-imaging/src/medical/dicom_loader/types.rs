@@ -44,6 +44,8 @@ impl DicomModality {
 /// Metadata extracted from a DICOM file header.
 #[derive(Debug, Clone)]
 pub struct DicomMetadata {
+    /// Measured shear of a classic multi-plane CT acquisition.
+    pub stack_tilt: Option<super::CtStackTilt>,
     /// Image dimensions (nx, ny, nz).
     pub dimensions: (usize, usize, usize),
     /// Voxel spacing in mm (dx, dy, dz).

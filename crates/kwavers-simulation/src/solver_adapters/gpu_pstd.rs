@@ -275,12 +275,6 @@ impl GpuPstdSimulationAdapter {
         nt: usize,
         output_request: PstdOutputRequest,
     ) -> KwaversResult<PstdRunResult> {
-        if self.source.u_mask.is_some() || self.source.u_signal.is_some() {
-            return Err(KwaversError::FeatureNotAvailable(
-                "GpuPstdSimulationAdapter does not expose velocity-source assembly; use run_gpu_pstd_with_outputs for velocity sources"
-                    .to_owned(),
-            ));
-        }
         let sensor_count = self.sensor_mask.iter().filter(|&&enabled| enabled).count();
         let started = Instant::now();
         let result = run_gpu_pstd_with_snapshot_outputs(

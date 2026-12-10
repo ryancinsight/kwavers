@@ -62,6 +62,55 @@ No SciPy, nibabel, or pydicom dependency is required for this chapter path.
 
 ---
 
+### CT geometry
+
+Use `pykwavers.load_transcranial_ct` to inspect rectified HU, the voxel-to-LPS
+affine and the DICOM measurements before running inversion.
+The slice and volume inversion functions accept an anatomically referenced NIfTI
+file or a directory containing one classic single-frame CT series. The inversion
+grid uses one voxel-centre pitch on every axis. The longest physical crop span
+covers exactly `grid_size - 1` intervals. Shorter axes are centred, with air
+(-1000 HU) outside the acquired image. `spacing_m` is the pitch used by the Born
+model. `source_origin_index` locates the first output node on the rectified CT;
+`source_rpi_affine_lps_mm` maps that CT's indices to patient LPS millimetres.
+For a 2-D result, append `source_slice_index` to the two origin coordinates.
+
+For DICOM, Kwavers sorts the planes along the normal to their acquired row and
+column directions. It measures the in-plane drift and perpendicular advance from
+the slice origins and checks every plane against the measured trajectory.
+Rectification sizes the output from projected voxel edges and updates its
+patient-space origin. The first and last edges extend half of their respective
+adjacent slice intervals. Interpolation brackets each output point between the
+actual acquired planes, carries boundary samples to their voxel edges, and
+fills points outside the acquisition with air. The result reports the minimum
+and maximum slice interval, signed `stack_shear_deg_xy`, shear magnitude,
+plane obliquity, plane count and the largest origin residual in mm. A nominal
+gantry angle differing in magnitude by more than one degree sets
+`nominal_tilt_disagrees`; a missing angle yields `None`. An already orthogonal
+reconstruction can legitimately have been acquired with a tilted gantry.
+Two origins determine a step. Three or more allow an internal check of linearity.
+
+If the image-plane headers are missing or known to be wrong, both inversion
+functions accept `plane_landmarks_lps_mm`. Supply a dictionary keyed by SOP
+Instance UID. Each value contains independently determined LPS coordinates in
+millimetres for three pixel **centres** on that slice, in this order: first pixel,
+last column of the first row, and last row of the first column. All slices must
+be covered. The same plane and stack consistency checks apply. For a NIfTI
+volume, an independent `measured_voxel_to_lps_mm` calibration may be supplied
+as a homogeneous 4×4 matrix mapping original XYZ voxel centres to LPS millimetres.
+Its last row, finite values and invertibility are checked. The caller must establish
+the correspondence to this volume using the scanner calibration or fiducials.
+A single CT
+without reliable geometry or an independent spatial reference cannot distinguish
+a consistent positioning error from the anatomy itself.
+
+The opt-in external regression reads the [dcm_qa_ct fixtures](https://github.com/neurolabusc/dcm_qa_ct/tree/8209e86f0374cd651cedba1bfc179ccf3451eba9)
+from a separate checkout. Set `KWAVERS_DCM_QA_CT` to that directory and run
+`pytest crates/kwavers-python/tests/test_external_ct_geometry.py` with
+pykwavers, NumPy and pydicom installed. These tests verify that the rectified
+grid encloses the acquired voxel edges and compare HU at known LPS coordinates,
+the GE distance sidecar and the classic synthetic NIfTI references.
+
 ## 26.2 Formal contract
 
 Inputs:

@@ -269,16 +269,23 @@ impl PhotoacousticSimulator {
         )
     }
 
-    /// Time Reversal Reconstruction (Universal Back-Projection)
+    /// Universal back-projection reconstruction (Xu & Wang 2005).
+    ///
+    /// Back-projects the detector signals sampled from `pressure_fields`
+    /// at the forward arrival times, with the UBP derivative term and
+    /// solid-angle weighting. This is a delay-and-sum back-projection,
+    /// not wave-equation time reversal (no field is re-propagated); the
+    /// method carried the time-reversal name until issue #1370.
+    ///
     /// # Errors
     /// - Returns [`Err`] if an internal constraint is violated.
     ///
-    pub fn time_reversal_reconstruction(
+    pub fn universal_back_projection(
         &self,
         pressure_fields: &[Array3<f64>],
         time_points: &[f64],
     ) -> KwaversResult<Array3<f64>> {
-        reconstruction::time_reversal_reconstruction(
+        reconstruction::universal_back_projection(
             &self.grid,
             pressure_fields,
             time_points,

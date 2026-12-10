@@ -99,7 +99,9 @@ fn gpu_selection_reports_the_provider_medium_rejection() {
         .iter_mut()
         .for_each(|value| *value = 1_500.0);
     medium.density.iter_mut().for_each(|value| *value = 1_000.0);
-    medium.absorption.iter_mut().for_each(|value| *value = 0.2);
+    medium
+        .absorption
+        .fill(aequitas::systems::si::quantities::ReciprocalLength::from_base(0.2));
     medium
         .alpha_power
         .fill(aequitas::systems::si::quantities::Dimensionless::from_base(
@@ -256,4 +258,43 @@ fn gpu_selection_executes_a_hephaestus_request_on_a_device() {
     assert_eq!(result.sensor_data.shape(), [1, 3]);
     assert!(result.sensor_data.iter().all(|value| value.is_finite()));
     assert!(result.sensor_data.iter().any(|&value| value != 0.0));
+}
+
+#[cfg(feature = "gpu")]
+#[test]
+#[ignore = "requires a GPU device"]
+fn gpu_runner_records_a_gated_grid_velocity_tone() {
+    use aequitas::systems::si::quantities::{Angle, Dimensionless, Frequency, Velocity};
+    use kwavers_source::{GridVelocityTone, SourceMode, VelocityTonePoint};
+
+    let grid = Grid::new(8, 8, 8, 1e-3, 1e-3, 1e-3).unwrap();
+    let medium = HomogeneousMedium::from_minimal(1000.0, 1500.0, &grid);
+    let mut request = gpu_request(&grid, &medium);
+    request.time_steps = 35;
+    let point = [4, 4, 4];
+    let mut sensors = leto::Array3::from_elem([8, 8, 8], false);
+    sensors[point] = true;
+    request.sensor_mask = Some(sensors);
+    request.grid_source.u_mode = SourceMode::AdditiveNoCorrection;
+    request.grid_source.u_tone = Some(
+        GridVelocityTone::new(
+            &grid,
+            Frequency::from_base(100_000.0),
+            31..34,
+            [VelocityTonePoint {
+                position: point,
+                weight: Dimensionless::from_base(1.0),
+                amplitude: [0.001, 0.0, 0.0].map(Velocity::from_base),
+                phase: [Angle::from_base(0.0); 3],
+            }],
+        )
+        .unwrap(),
+    );
+    let trace = SimulationRunner::run(&request, Vec::new())
+        .unwrap()
+        .sensor_data;
+    assert_eq!(trace.shape(), [1, 35]);
+    assert!(trace.iter().take(31).all(|&p| p == 0.0));
+    assert!(trace.iter().all(|p| p.is_finite()));
+    assert!(trace.iter().skip(31).any(|p| p.abs() > 0.01));
 }

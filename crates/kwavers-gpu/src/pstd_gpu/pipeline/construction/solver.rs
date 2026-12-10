@@ -382,7 +382,6 @@ impl PstdStateBuilder for WgpuPstdStateProvider {
             scratch_source_data: Vec::new(),
             scratch_vel_x_data: Vec::new(),
             pressure_source_activity: vec![false; nt].into_boxed_slice(),
-            velocity_source_activity: vec![false; nt].into_boxed_slice(),
         };
 
         Ok(state)

@@ -3,8 +3,7 @@
 use aequitas::systems::si::quantities::Length;
 use aequitas::systems::si::units::Meter;
 use gaia_cartesian::{
-    centered_sample_index, centered_sample_position, nearest_sample_index_clamped,
-    uniform_displacement,
+    centered_sample_position, nearest_sample_index_clamped, uniform_displacement, Centered, Grid,
 };
 use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_math::sinc;
@@ -13,6 +12,8 @@ use std::f64::consts::PI;
 
 /// Default BLI tolerance used by the canonical k-Wave-compatible source path.
 pub const DEFAULT_BLI_TOLERANCE: f64 = 0.05;
+
+type CbsGeometry = Grid<f64, 3, Centered>;
 
 /// Uniform Cartesian volume grid for CBS kernels.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -27,21 +28,18 @@ impl GridSpec {
     /// # Errors
     /// Returns an error if dimensions or spacing are invalid.
     pub fn new(dimensions: (usize, usize, usize), spacing_m: f64) -> KwaversResult<Self> {
-        let (nx, ny, nz) = dimensions;
-        if nx == 0 || ny == 0 || nz == 0 {
-            return Err(KwaversError::InvalidInput(format!(
-                "CBS grid dimensions must be nonzero, got {dimensions:?}"
-            )));
-        }
-        if !spacing_m.is_finite() || spacing_m <= 0.0 {
-            return Err(KwaversError::InvalidInput(format!(
-                "CBS grid spacing must be positive and finite, got {spacing_m}"
-            )));
-        }
-        Ok(Self {
+        let spec = Self {
             dimensions,
             spacing_m,
-        })
+        };
+        spec.geometry()?;
+        Ok(spec)
+    }
+
+    fn geometry(self) -> KwaversResult<CbsGeometry> {
+        let (nx, ny, nz) = self.dimensions;
+        Grid::try_centered([nx, ny, nz], [Length::from_base(self.spacing_m); 3])
+            .map_err(|error| KwaversError::InvalidInput(format!("invalid CBS grid: {error}")))
     }
 
     #[must_use]
@@ -166,12 +164,22 @@ pub fn bli_weights(
     config: BliConfig,
 ) -> KwaversResult<Vec<GridWeight>> {
     let half_width = config.half_width()?;
-    if !within_stencil_support(grid, point, half_width) {
+    let geometry = grid.geometry()?;
+    let [nx, ny, nz] = geometry.shape();
+    let point = [point.x, point.y, point.z];
+    let spacing = geometry.spacing()[0];
+    if !within_stencil_support(&geometry, point, spacing, half_width) {
         return Ok(Vec::new());
     }
-    let (nx, ny, nz) = grid.dimensions;
-    let nearest = nearest_indices(grid, point);
-    let on_grid = on_grid_axes(grid, point, nearest);
+    let indices = geometry.index_from_position(point);
+    let nearest = core::array::from_fn(|axis| {
+        nearest_sample_index_clamped(geometry.shape()[axis], indices[axis]).unwrap_or(0)
+    });
+    let center = geometry.position_from_index(nearest.map(|index| index as f64));
+    let threshold = spacing.in_unit::<Meter>() * 1.0e-3;
+    let on_grid: [bool; 3] = core::array::from_fn(|axis| {
+        (center[axis].in_unit::<Meter>() - point[axis].in_unit::<Meter>()).abs() < threshold
+    });
     let mut weights = Vec::new();
 
     for di in -half_width..=half_width {
@@ -201,17 +209,12 @@ pub fn bli_weights(
                 let ix = ix as usize;
                 let iy = iy as usize;
                 let iz = iz as usize;
-                let center = grid.center_at(ix, iy, iz);
-                let weight = sinc(
-                    PI * (center.x.in_unit::<Meter>() - point.x.in_unit::<Meter>())
-                        / grid.spacing_m,
-                ) * sinc(
-                    PI * (center.y.in_unit::<Meter>() - point.y.in_unit::<Meter>())
-                        / grid.spacing_m,
-                ) * sinc(
-                    PI * (center.z.in_unit::<Meter>() - point.z.in_unit::<Meter>())
-                        / grid.spacing_m,
-                );
+                let center = geometry.position_from_index([ix as f64, iy as f64, iz as f64]);
+                let [wx, wy, wz] = core::array::from_fn(|axis| {
+                    let distance = center[axis].in_unit::<Meter>() - point[axis].in_unit::<Meter>();
+                    sinc(PI * distance / spacing.in_unit::<Meter>())
+                });
+                let weight = wx * wy * wz;
                 if weight != 0.0 {
                     weights.push(GridWeight {
                         linear_index: grid.linear_index(ix, iy, iz),
@@ -224,41 +227,14 @@ pub fn bli_weights(
     Ok(weights)
 }
 
-fn nearest_indices(grid: GridSpec, point: ElementPosition) -> [usize; 3] {
-    let (nx, ny, nz) = grid.dimensions;
-    [
-        nearest_axis(nx, grid.spacing_m, point.x.in_unit::<Meter>()),
-        nearest_axis(ny, grid.spacing_m, point.y.in_unit::<Meter>()),
-        nearest_axis(nz, grid.spacing_m, point.z.in_unit::<Meter>()),
-    ]
-}
-
-fn within_stencil_support(grid: GridSpec, point: ElementPosition, half_width: isize) -> bool {
-    let (nx, ny, nz) = grid.dimensions;
-    axis_within_support(nx, grid.spacing_m, point.x.in_unit::<Meter>(), half_width)
-        && axis_within_support(ny, grid.spacing_m, point.y.in_unit::<Meter>(), half_width)
-        && axis_within_support(nz, grid.spacing_m, point.z.in_unit::<Meter>(), half_width)
-}
-
-fn axis_within_support(n: usize, spacing_m: f64, value_m: f64, half_width: isize) -> bool {
-    let spacing = Length::from_base(spacing_m);
-    let min_center = *centered_sample_position(n, 0.0, spacing).as_base();
-    let max_center = *centered_sample_position(n, (n - 1) as f64, spacing).as_base();
-    let support = *uniform_displacement(half_width as f64, spacing).as_base();
-    value_m >= min_center - support && value_m <= max_center + support
-}
-
-fn nearest_axis(n: usize, spacing_m: f64, value_m: f64) -> usize {
-    let index = centered_sample_index(n, Length::from_base(value_m), Length::from_base(spacing_m));
-    nearest_sample_index_clamped(n, index).unwrap_or(0)
-}
-
-fn on_grid_axes(grid: GridSpec, point: ElementPosition, nearest: [usize; 3]) -> [bool; 3] {
-    let center = grid.center_at(nearest[0], nearest[1], nearest[2]);
-    let threshold = grid.spacing_m * 1.0e-3;
-    [
-        (center.x.in_unit::<Meter>() - point.x.in_unit::<Meter>()).abs() < threshold,
-        (center.y.in_unit::<Meter>() - point.y.in_unit::<Meter>()).abs() < threshold,
-        (center.z.in_unit::<Meter>() - point.z.in_unit::<Meter>()).abs() < threshold,
-    ]
+fn within_stencil_support(
+    grid: &CbsGeometry,
+    point: [Length; 3],
+    spacing: Length,
+    half_width: isize,
+) -> bool {
+    let first = grid.origin();
+    let last = grid.position_from_index(grid.shape().map(|count| (count - 1) as f64));
+    let support = uniform_displacement(half_width as f64, spacing);
+    (0..3).all(|axis| point[axis] >= first[axis] - support && point[axis] <= last[axis] + support)
 }

@@ -1,9 +1,10 @@
 //! Configuration, volume, aperture, and result types for the nonlinear 3-D solver.
 //!
 //! Grid-index arithmetic lives in [`super::grid`]; it is re-exported here so
-//! that all existing `use super::types::{GridIndex, flat_index, grid_point_m}`
+//! that all existing `use super::types::{GridIndex, flat_index}`
 //! imports in sibling modules continue to compile unchanged.
 
+use aequitas::systems::si::units::Meter;
 use leto::Array3;
 
 use kwavers_core::error::{KwaversError, KwaversResult};
@@ -11,7 +12,8 @@ use kwavers_core::error::{KwaversError, KwaversResult};
 use super::super::{AnatomyKind, Point3};
 
 // Re-export geometry primitives — SSOT is `grid.rs`.
-pub(crate) use super::grid::{flat_index, grid_point_m, GridIndex};
+use super::grid::VolumeGeometry;
+pub(crate) use super::grid::{flat_index, GridIndex};
 
 pub const THERANOSTIC_NONLINEAR_3D_MODEL: &str =
     "westervelt_3d_discrete_adjoint_fwi_plus_rayleigh_plesset_passive_inverse";
@@ -214,13 +216,27 @@ pub(crate) struct Nonlinear3dVolume {
     /// at high frequencies and overestimates it at low frequencies by up to
     /// 4× — critical for transcranial subharmonic cavitation receive paths.
     pub attenuation_power_law_y: Array3<f64>,
-    pub spacing_m: f64,
+    pub geometry: VolumeGeometry,
     pub source_dimensions: [usize; 3],
     pub source_spacing_m: [f64; 3],
     pub crop_bounds_index: [usize; 6],
     pub aperture_direction: Option<[f64; 3]>,
     pub aperture_skin: Option<GridIndex>,
     pub focus: GridIndex,
+}
+
+impl Nonlinear3dVolume {
+    pub(crate) fn spacing_m(&self) -> f64 {
+        self.geometry.spacing()[0].in_unit::<Meter>()
+    }
+
+    pub(crate) fn grid_point(&self, index: GridIndex) -> Point3 {
+        let [x_m, y_m, z_m] = self
+            .geometry
+            .position_from_index([index.x as f64, index.y as f64, index.z as f64])
+            .map(|coordinate| coordinate.in_unit::<Meter>());
+        Point3 { x_m, y_m, z_m }
+    }
 }
 
 #[derive(Clone, Debug)]

@@ -4,23 +4,21 @@
 //! simulation indices increase toward right, posterior, inferior (RPI).
 //! The transcranial cap lies on the superior (negative-z) side of the focus.
 //! Signed permutations/flips are lossless. Oblique/sheared acquisitions
-//! require explicit registration/resampling; this boundary refuses them.
+//! use affine reslicing for head CT. Paired segmentation paths require axis alignment.
 
-use coeus_core::SequentialBackend;
-use kwavers_imaging::medical::{native_image_to_volume, RitkVolume};
+use kwavers_imaging::medical::dicom_loader::{load_head_ct_dicom, CtPlaneLandmarks, CtStackTilt};
+use kwavers_imaging::medical::RitkVolume;
 use leto::Array3;
-use numpy::{PyArray3, ToPyArray};
+use numpy::{IntoPyArray, PyArray3, ToPyArray};
 use pyo3::exceptions::{PyRuntimeError, PyValueError};
 use pyo3::prelude::*;
-use ritk_nifti::{NiftiDocument, NiftiDocumentHeader};
+use pyo3::types::PyDict;
 use std::path::Path;
 
 // Tolerance for floating-point direction cosines, not a resampling rule.
 const AXIS_TOLERANCE: f64 = 1e-6;
 // Maximum accepted difference in corresponding voxel world coordinates (mm).
 const GRID_TOLERANCE_MM: f64 = 1e-3;
-// The low three bits encode space independently of the temporal unit.
-const SPATIAL_UNIT_MASK: i32 = 0x07;
 
 /// Load a NIfTI volume through RITK, in canonical RPI anatomical axis order.
 ///
@@ -43,6 +41,34 @@ pub fn load_ct_nifti(py: Python<'_>, path: &str) -> PyResult<(Py<PyArray3<f64>>,
     ))
 }
 
+/// Inspect corrected CT HU, the RPI voxel-to-LPS affine, and measured DICOM geometry before inversion.
+#[pyfunction]
+#[pyo3(signature = (path, plane_landmarks_lps_mm=None, measured_voxel_to_lps_mm=None))]
+pub fn load_transcranial_ct<'py>(
+    py: Python<'py>,
+    path: &str,
+    plane_landmarks_lps_mm: Option<CtPlaneLandmarks>,
+    measured_voxel_to_lps_mm: Option<[[f64; 4]; 4]>,
+) -> PyResult<Bound<'py, PyDict>> {
+    let (volume, tilt) = load_head_ct(
+        Path::new(path),
+        plane_landmarks_lps_mm.as_ref(),
+        measured_voxel_to_lps_mm,
+    )?;
+    let out = pyo3::types::PyDict::new(py);
+    write_stack_tilt(&out, tilt)?;
+    out.set_item(
+        "used_measured_nifti_affine",
+        measured_voxel_to_lps_mm.is_some(),
+    )?;
+    out.set_item("voxel_to_lps_mm", volume.affine)?;
+    out.set_item(
+        "ct_hu",
+        crate::array_utils::owned::into_ndarray(volume.voxels).into_pyarray(py),
+    )?;
+    Ok(out)
+}
+
 pub fn load_ritk_nifti(path: &Path) -> PyResult<(Array3<f64>, [f64; 3])> {
     let volume = load_canonical_nifti(path)?;
     let (dx, dy, dz) = volume.voxel_spacing_mm;
@@ -50,53 +76,60 @@ pub fn load_ritk_nifti(path: &Path) -> PyResult<(Array3<f64>, [f64; 3])> {
 }
 
 pub(super) fn load_canonical_nifti(path: &Path) -> PyResult<RitkVolume> {
-    let load_error = |err: &dyn std::fmt::Display| {
-        PyRuntimeError::new_err(format!(
-            "RITK NIfTI load failed for '{}': {err}",
-            path.display()
-        ))
-    };
-    let document = NiftiDocument::read(path).map_err(|err| load_error(&err))?;
-    let mm_per_unit = spatial_scale_to_mm(document.header(), path)?;
-    // Decode the same bytes whose header was checked, inflating gzip only once.
-    let image =
-        ritk_io::read_nifti_from_bytes_native(document.uncompressed_bytes(), &SequentialBackend)
-            .map_err(|err| load_error(&err))?;
-    drop(document);
-    let mut volume =
-        native_image_to_volume(&image).map_err(|err| PyRuntimeError::new_err(err.to_string()))?;
+    canonical_rpi(read_spatial_nifti(path, None)?, false)
+}
 
-    // The native reader converts RAS to LPS but leaves the file's length unit.
-    // Convert the linear part and translation together, leaving the homogeneous row intact.
-    for row in &mut volume.affine[..3] {
-        for value in row {
-            *value *= mm_per_unit;
+pub(crate) fn load_head_ct(
+    path: &Path,
+    landmarks: Option<&CtPlaneLandmarks>,
+    measured: Option<[[f64; 4]; 4]>,
+) -> PyResult<(RitkVolume, Option<CtStackTilt>)> {
+    if path.is_dir() {
+        if measured.is_some() {
+            return Err(PyValueError::new_err(
+                "DICOM geometry calibration requires per-instance landmarks",
+            ));
         }
+        let (volume, tilt) = load_head_ct_dicom(path, landmarks)
+            .map_err(|e| PyValueError::new_err(e.to_string()))?;
+        return Ok((volume, Some(tilt)));
     }
-    let (dx, dy, dz) = volume.voxel_spacing_mm;
-    volume.voxel_spacing_mm = (dx * mm_per_unit, dy * mm_per_unit, dz * mm_per_unit);
-    canonical_rpi(volume)
+    if landmarks.is_some() {
+        return Err(PyValueError::new_err(
+            "SOP instance landmarks require a DICOM series directory",
+        ));
+    }
+    Ok((
+        canonical_rpi(read_spatial_nifti(path, measured)?, true)?,
+        None,
+    ))
 }
 
-fn spatial_scale_to_mm(header: &NiftiDocumentHeader, path: &Path) -> PyResult<f64> {
-    if header.sform_code <= 0 && header.qform_code <= 0 {
-        return Err(PyValueError::new_err(format!(
-            "NIfTI '{}' has no anatomical transform: an active sform or qform is required",
-            path.display()
-        )));
+pub(crate) fn write_stack_tilt(
+    out: &Bound<'_, pyo3::types::PyDict>,
+    tilt: Option<CtStackTilt>,
+) -> PyResult<()> {
+    if let Some(tilt) = tilt {
+        out.set_item("acquired_plane_count", tilt.plane_count)?;
+        out.set_item("slice_spacing_range_mm", tilt.spacing_range_mm)?;
+        out.set_item("plane_obliquity_deg", tilt.plane_obliquity_deg)?;
+        out.set_item("stack_shear_deg_xy", tilt.shear_deg_xy)?;
+        out.set_item("stack_shear_magnitude_deg", tilt.magnitude_deg)?;
+        out.set_item("nominal_tilt_disagrees", tilt.nominal_disagrees)?;
+        out.set_item("used_plane_landmarks", tilt.used_landmarks)?;
+        out.set_item("max_slice_origin_residual_mm", tilt.max_origin_residual_mm)?;
     }
-    match header.xyzt_units & SPATIAL_UNIT_MASK {
-        1 => Ok(1_000.0), // metres
-        2 => Ok(1.0),     // millimetres
-        3 => Ok(0.001),   // micrometres
-        code => Err(PyValueError::new_err(format!(
-            "NIfTI '{}' has unspecified or unsupported spatial units (xyzt_units spatial code {code}); declare metres, millimetres, or micrometres",
-            path.display()
-        ))),
-    }
+    Ok(())
 }
 
-fn canonical_rpi(mut volume: RitkVolume) -> PyResult<RitkVolume> {
+fn read_spatial_nifti(path: &Path, measured: Option<[[f64; 4]; 4]>) -> PyResult<RitkVolume> {
+    kwavers_imaging::medical::read_calibrated_nifti(path, measured).map_err(|err| match err {
+        kwavers_core::error::KwaversError::InvalidInput(message) => PyValueError::new_err(message),
+        other => PyRuntimeError::new_err(other.to_string()),
+    })
+}
+
+fn canonical_rpi(mut volume: RitkVolume, reslice_ct: bool) -> PyResult<RitkVolume> {
     let old_shape = volume.voxels.shape();
     let (dx, dy, dz) = volume.voxel_spacing_mm;
     let old_spacing = [dx, dy, dz];
@@ -119,18 +152,24 @@ fn canonical_rpi(mut volume: RitkVolume) -> PyResult<RitkVolume> {
     let mut reverse = [false; 3];
     let mut used = [false; 3];
     for (world, &sign) in signs.iter().enumerate() {
-        let axis = (0..3)
-            .find(|&axis| {
-                (old_affine[world][axis].abs() / old_spacing[axis] - 1.0).abs() <= AXIS_TOLERANCE
-            })
-            .ok_or_else(&invalid)?;
-        if used[axis]
-            || (0..3).any(|row| {
-                row != world && old_affine[row][axis].abs() / old_spacing[axis] > AXIS_TOLERANCE
-            })
-        {
-            return Err(invalid());
-        }
+        let axis = (0..3).find(|&axis| {
+            (old_affine[world][axis].abs() / old_spacing[axis] - 1.0).abs() <= AXIS_TOLERANCE
+        });
+        let Some(axis) = axis.filter(|&axis| {
+            !used[axis]
+                && (0..3).all(|row| {
+                    row == world
+                        || old_affine[row][axis].abs() / old_spacing[axis] <= AXIS_TOLERANCE
+                })
+        }) else {
+            return if reslice_ct {
+                volume
+                    .into_rpi_ct()
+                    .map_err(|e| PyValueError::new_err(e.to_string()))
+            } else {
+                Err(invalid())
+            };
+        };
         used[axis] = true;
         source_axis[world] = axis;
         reverse[world] = old_affine[world][axis] * sign < 0.0;
@@ -240,7 +279,7 @@ mod tests {
             ],
             intensity_range: (0.0, 123.0),
         };
-        let canonical = canonical_rpi(original).unwrap();
+        let canonical = canonical_rpi(original, false).unwrap();
         assert_eq!(canonical.voxels.shape(), [3, 4, 2]);
         assert_eq!(canonical.voxel_spacing_mm, (1.0, 2.0, 3.0));
         assert_eq!(canonical.voxels[[0, 3, 0]], 123.0);
@@ -259,6 +298,6 @@ mod tests {
         require_same_grid(&canonical, &canonical).unwrap();
         let mut oblique = canonical;
         oblique.affine[0][1] = 0.1;
-        assert!(canonical_rpi(oblique).is_err());
+        assert!(canonical_rpi(oblique, false).is_err());
     }
 }

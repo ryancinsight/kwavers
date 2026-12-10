@@ -67,8 +67,8 @@ pub use runner::{
     run_gpu_pstd_with_snapshot_outputs, GpuPstdRunConfig, PowerLawOperators,
 };
 pub use source::{
-    prepare_pstd_pressure_source, prepare_pstd_velocity_source, PstdPressureSourceSchedule,
-    PstdVelocitySourceSchedule,
+    prepare_pstd_pressure_source, prepare_pstd_velocity_source, GpuVelocityDrive,
+    PstdPressureSourceSchedule, PstdVelocitySourceSchedule,
 };
 pub use state::{
     PstdAutoDeviceProvider, PstdFinalFields, PstdMediumUpdateState, PstdOutputRequest,

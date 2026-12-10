@@ -16,7 +16,7 @@ pub(super) fn propagate(
     speed_m_s: &Array2<f64>,
     keep_history: bool,
 ) -> WavefieldRun {
-    let n = grid.nx * grid.ny;
+    let n = grid.nx() * grid.ny();
     let mut previous = vec![0.0_f32; n];
     let mut current = vec![0.0_f32; n];
     let mut next = vec![0.0_f32; n];
@@ -55,7 +55,7 @@ pub(super) fn propagate(
         }
         std::mem::swap(&mut previous, &mut current);
         std::mem::swap(&mut current, &mut next);
-        clear_fd_halo(&mut next, grid.nx, grid.ny);
+        clear_fd_halo(&mut next, grid.nx(), grid.ny());
     }
 
     WavefieldRun {
@@ -66,7 +66,7 @@ pub(super) fn propagate(
 }
 
 pub(super) fn propagate_peak_pressure(grid: &AcousticGrid, speed_m_s: &Array2<f64>) -> Vec<f32> {
-    let n = grid.nx * grid.ny;
+    let n = grid.nx() * grid.ny();
     let mut previous = vec![0.0_f32; n];
     let mut current = vec![0.0_f32; n];
     let mut next = vec![0.0_f32; n];
@@ -84,7 +84,7 @@ pub(super) fn propagate_peak_pressure(grid: &AcousticGrid, speed_m_s: &Array2<f6
         apply_attenuation_and_update_peak(grid, &mut next, &mut peak);
         std::mem::swap(&mut previous, &mut current);
         std::mem::swap(&mut current, &mut next);
-        clear_fd_halo(&mut next, grid.nx, grid.ny);
+        clear_fd_halo(&mut next, grid.nx(), grid.ny());
     }
 
     peak
@@ -107,8 +107,8 @@ pub(super) const fn peak_pressure_workspace_values(nx: usize, ny: usize) -> usiz
 /// inline form (`(dt as f32)² * (c.powi(2) as f32)`), so the stencil
 /// result is bit-for-bit unchanged.
 pub(super) fn c2dt2_field(grid: &AcousticGrid, speed_m_s: &Array2<f64>) -> Vec<f32> {
-    let nx = grid.nx;
-    let ny = grid.ny;
+    let nx = grid.nx();
+    let ny = grid.ny();
     let dt = grid.dt_s as f32;
     let dt2 = dt * dt;
     let mut field = vec![0.0_f32; nx * ny];
@@ -142,9 +142,9 @@ pub(super) fn step_wavefield_cpml(
     psi_x: &mut [f32],
     psi_y: &mut [f32],
 ) {
-    let nx = grid.nx;
-    let ny = grid.ny;
-    let dx = grid.dx_m as f32;
+    let nx = grid.nx();
+    let ny = grid.ny();
+    let dx = grid.dx_m() as f32;
     let inv12dx2 = 1.0_f32 / (12.0 * dx * dx);
 
     // CPML auxiliary memory-variable updates. Each cell's `psi` update reads

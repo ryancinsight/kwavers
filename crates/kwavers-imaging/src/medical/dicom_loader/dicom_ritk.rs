@@ -38,6 +38,7 @@ use kwavers_core::error::{KwaversError, KwaversResult};
 #[derive(Debug, Clone)]
 pub struct DicomSeriesVolume {
     /// 3-D voxel volume in kwavers `(x, y, z)` ordering, metres-spaced.
+    pub stack_tilt: Option<super::CtStackTilt>,
     pub voxels: Array3<f64>,
     /// Metadata in kwavers' canonical units (metres for spacing).
     pub metadata: MedicalImageMetadata,
@@ -140,15 +141,15 @@ pub fn load_series_with_uid<P: AsRef<Path>>(
 /// Returns an error if ritk-io fails to decode the series or if the
 /// returned tensor is not contiguous `f32`.
 pub fn load_series(info: &DicomSeriesInfo) -> KwaversResult<DicomSeriesVolume> {
-    let image = load_native_dicom_series(info, &SequentialBackend).map_err(|e| {
-        KwaversError::InternalError(format!(
-            "ritk-io failed to decode DICOM series '{}': {e}",
-            info.series_instance_uid()
-        ))
-    })?;
-
-    let vol = native_image_to_volume(&image)?;
-
+    let (vol, stack_tilt) = if info.modality() == "CT" && info.file_paths.len() > 1 {
+        let (vol, tilt) = super::ct_geometry::load_acquisition_ct(&info.file_paths)?;
+        (vol, Some(tilt))
+    } else {
+        let image = load_native_dicom_series(info, &SequentialBackend).map_err(|e| {
+            KwaversError::InternalError(format!("ritk-io failed to decode DICOM series: {e}"))
+        })?;
+        (native_image_to_volume(&image)?, None)
+    };
     let metadata = MedicalImageMetadata {
         dimensions: vol.dimensions,
         voxel_spacing_m: (
@@ -164,6 +165,7 @@ pub fn load_series(info: &DicomSeriesInfo) -> KwaversResult<DicomSeriesVolume> {
     };
 
     Ok(DicomSeriesVolume {
+        stack_tilt,
         voxels: vol.voxels,
         metadata,
         series_info: info.clone(),

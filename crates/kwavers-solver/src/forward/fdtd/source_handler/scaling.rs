@@ -74,14 +74,15 @@ impl SourceHandler {
         grid: &Grid,
         c0: &impl Array3ValueAccess,
         dt: f64,
-    ) {
+    ) -> kwavers_core::error::KwaversResult<()> {
         if self.u_indices.is_empty() {
             self.u_scale_x.clear();
             self.u_scale_y.clear();
             self.u_scale_z.clear();
-            return;
+            return Ok(());
         }
 
+        self.velocity_scale_dt = Some(dt);
         let dx = grid.dx;
         let dy = grid.dy;
         let dz = grid.dz;
@@ -90,7 +91,7 @@ impl SourceHandler {
         self.u_scale_y = Vec::with_capacity(n);
         self.u_scale_z = Vec::with_capacity(n);
 
-        for &(i, j, k, _weight) in &self.u_indices {
+        for (row, &(i, j, k, weight)) in self.u_indices.iter().enumerate() {
             let c0_val = c0.at(i, j, k);
             let mode = self.source.u_mode;
             let (sx, sy, sz) = (
@@ -98,10 +99,25 @@ impl SourceHandler {
                 velocity_source_scale(c0_val, dt, dy, mode),
                 velocity_source_scale(c0_val, dt, dz, mode),
             );
+            if let Some(tone) = &self.source.u_tone {
+                let safe = [sx, sy, sz]
+                    .into_iter()
+                    .zip(tone.row_amplitude_bounds(row))
+                    .all(|(scale, bound)| {
+                        let scaled_weight = scale * weight;
+                        scaled_weight.is_finite() && (scaled_weight * bound).is_finite()
+                    });
+                if !safe {
+                    return Err(kwavers_core::error::KwaversError::InvalidInput(format!(
+                        "scaled velocity tone cannot be represented at [{i}, {j}, {k}]"
+                    )));
+                }
+            }
             self.u_scale_x.push(sx);
             self.u_scale_y.push(sy);
             self.u_scale_z.push(sz);
         }
+        Ok(())
     }
 
     /// Precompute k-Wave compatible pressure source scaling for mass (rho) and pressure updates.

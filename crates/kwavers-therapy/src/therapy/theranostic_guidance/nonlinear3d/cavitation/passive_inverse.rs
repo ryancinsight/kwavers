@@ -12,9 +12,7 @@ use moirai_parallel::{enumerate_mut_with, fold_reduce_with, Adaptive};
 use kwavers_core::constants::SOUND_SPEED_TISSUE;
 use kwavers_math::numerics::operators::interpolation::trilinear_index_space;
 
-use super::super::types::{
-    grid_point_m, Nonlinear3dAperture, Nonlinear3dConfig, Nonlinear3dVolume,
-};
+use super::super::types::{Nonlinear3dAperture, Nonlinear3dConfig, Nonlinear3dVolume};
 use super::grid_ops::grid_index;
 use kwavers_core::constants::numerical::{FOUR_PI, TWO_PI};
 
@@ -31,7 +29,7 @@ impl PassiveOperator {
         active: &[usize],
         config: &Nonlinear3dConfig,
     ) -> Self {
-        let n = volume.body_mask.shape()[0];
+        let n = volume.geometry.shape()[0];
         let rows = aperture.receivers.len();
         let cols = active.len();
         // The passive subharmonic receiver path observes cavitation activity at
@@ -42,7 +40,7 @@ impl PassiveOperator {
         let subharmonic_mhz = subharmonic_hz * 1.0e-6;
         let c_ref_m_s = SOUND_SPEED_TISSUE;
         let k_subharmonic = TWO_PI * subharmonic_hz / c_ref_m_s;
-        let spacing_m = volume.spacing_m;
+        let spacing_m = volume.spacing_m();
         let min_distance_m = 0.5 * spacing_m;
         // Path-integrated tissue power-law attenuation. The cavitation source
         // sits inside the body and the receiver sits on the body surface;
@@ -74,10 +72,10 @@ impl PassiveOperator {
             let row = entry / cols;
             let col = entry % cols;
             let receiver = receivers[row];
-            let rp = grid_point_m(receiver, n, spacing_m);
+            let rp = volume.grid_point(receiver);
             let receiver_idx_f = [receiver.x as f64, receiver.y as f64, receiver.z as f64];
             let idx = grid_index(active[col], n);
-            let vp = grid_point_m(idx, n, spacing_m);
+            let vp = volume.grid_point(idx);
             let r = (rp.x_m - vp.x_m)
                 .hypot(rp.y_m - vp.y_m)
                 .hypot(rp.z_m - vp.z_m)

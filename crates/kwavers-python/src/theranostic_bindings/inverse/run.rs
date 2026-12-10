@@ -19,7 +19,7 @@ use pyo3::types::PyDict;
 use std::path::Path;
 
 use super::super::py_convert::{kwavers_to_py, labels_from_volume};
-use super::result_serializer::{brain_target_index, resampled_crop_index_xy, result_to_dict};
+use super::result_serializer::{brain_target_index, result_to_dict};
 use crate::ritk_image::load_ritk_nifti;
 
 #[pyfunction]
@@ -68,7 +68,12 @@ pub fn run_theranostic_inverse_from_ritk<'py>(
     let anatomy = AnatomyKind::from_name(anatomy).map_err(kwavers_to_py)?;
     let ct_path = Path::new(ct_nifti_path);
     let (ct, spacing_mm) = if ct_path.exists() {
-        let (mut ct, spacing_mm) = load_ritk_nifti(ct_path)?;
+        let (mut ct, spacing_mm) = if matches!(anatomy, AnatomyKind::Brain) {
+            let (volume, _) = crate::ritk_image::load_head_ct(ct_path, None, None)?;
+            (volume.voxels, volume.voxel_spacing_mm.into())
+        } else {
+            load_ritk_nifti(ct_path)?
+        };
         for hu in ct.iter_mut() {
             *hu = hu.clamp(-1024.0, 3071.0);
         }
@@ -115,7 +120,7 @@ pub fn run_theranostic_inverse_from_ritk<'py>(
         config.source_pressure_pa = pressure;
     }
 
-    let (prepared, placement_context) = match anatomy {
+    let (prepared, placement_context, node_extent_m) = match anatomy {
         AnatomyKind::Brain => {
             let target_fraction = target_fraction_xyz.map(|(x, y, z)| [x, y, z]);
             let target_index = if let Some(fraction) = target_fraction {
@@ -130,16 +135,21 @@ pub fn run_theranostic_inverse_from_ritk<'py>(
             };
             let resampled =
                 resample_head_slice(&ct, spacing_mm, selected, grid_size).map_err(kwavers_to_py)?;
+            let extent = std::array::from_fn::<_, 4, _>(|edge| {
+                let axis = edge / 2;
+                let start = (resampled.source_origin_index[axis]
+                    - (resampled.source_dimensions[axis] - 1) as f64 / 2.0)
+                    * resampled.source_spacing_m[axis];
+                start + (edge % 2 * (grid_size - 1)) as f64 * resampled.spacing_m
+            });
             let crop_bounds_index = resampled.crop_bounds_index;
             let source_dimensions = resampled.source_dimensions;
             let source_spacing_m = resampled.source_spacing_m;
             let target_selection =
                 target_index.map_or(BrainTargetSelection::OrganCentroid, |index| {
-                    BrainTargetSelection::ResampledIndex(resampled_crop_index_xy(
-                        index,
-                        crop_bounds_index,
-                        grid_size,
-                    ))
+                    BrainTargetSelection::ResampledIndex(
+                        resampled.output_index([index[0] as f64, index[1] as f64]),
+                    )
                 });
             let placement_context =
                 build_brain_placement_context(&ct, spacing_mm, selected, &config, target_fraction)
@@ -154,7 +164,7 @@ pub fn run_theranostic_inverse_from_ritk<'py>(
             prepared.source_dimensions = source_dimensions;
             prepared.source_spacing_m = source_spacing_m;
             prepared.crop_bounds_index = crop_bounds_index;
-            (prepared, placement_context)
+            (prepared, placement_context, Some(extent))
         }
         AnatomyKind::Liver | AnatomyKind::Kidney => {
             // Load segmentation labels: from NIfTI when available, else synthetic.
@@ -190,11 +200,16 @@ pub fn run_theranostic_inverse_from_ritk<'py>(
                 prepare_abdominal_slice(anatomy, &ct, &labels, spacing_mm, grid_size)
                     .map_err(kwavers_to_py)?,
                 placement_context,
+                None,
             )
         }
     };
     let result = py
         .detach(|| run_theranostic_inverse(prepared, &config))
         .map_err(kwavers_to_py)?;
-    result_to_dict(py, result, &config, placement_context, target_fraction_xyz)
+    let out = result_to_dict(py, result, &config, placement_context, target_fraction_xyz)?;
+    if let Some(extent) = node_extent_m {
+        out.set_item("solver_node_extent_m", extent)?;
+    }
+    Ok(out)
 }

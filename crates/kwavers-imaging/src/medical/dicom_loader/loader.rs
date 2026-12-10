@@ -97,6 +97,7 @@ impl DicomImageLoader {
         let intensity_range = volume.metadata.intensity_range;
 
         self.metadata = Some(DicomMetadata {
+            stack_tilt: volume.stack_tilt,
             dimensions: dims,
             voxel_spacing_mm: spacing_mm,
             voxel_spacing_m: spacing_m,

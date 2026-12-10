@@ -8,6 +8,7 @@ pub mod grid_source;
 pub mod injection;
 pub mod optical;
 mod parallel;
+pub mod phased_array;
 pub mod structs;
 pub mod types;
 pub mod wavefront;
@@ -17,7 +18,7 @@ pub use config::{
     DomainSourceParameters, EnvelopeType, FocusedBowlAperture, PulseParameters, PulseType,
     SourceModel,
 };
-pub use grid_source::{velocity_source_scale, GridSource, SourceMode};
+pub use grid_source::{collect_grid_source_points, velocity_source_scale, GridSource, SourceMode};
 pub use injection::SourceInjectionMode;
 pub use structs::{CompositeSource, NullSource, PointSource, TimeVaryingSource};
 pub use types::{Source, SourceEMWaveType, SourceField, SourcePolarization, SourceType};
@@ -33,6 +34,11 @@ pub use custom::{
     CustomSourceBuilder, FunctionSource, SimpleCustomSource, SimpleCustomSourceBuilder,
 };
 
+// Phased-array sources (elements + phase law + waveform, lowered to GridSource)
+pub use phased_array::{
+    ArrayElement, ArraySlot, Directivity, DriveWaveform, PhaseLaw, PhaseTerm, PhasedArray, RingSpec,
+};
+
 // Electromagnetic and optical primitives
 pub use electromagnetic::{DomainEMSource, PlaneWaveEMSource, PointEMSource};
 pub use optical::laser::{GaussianLaser, LaserConfig, LaserSource};
@@ -44,3 +50,6 @@ pub use wavefront::{
     plane_wave::{InjectionMode, PlaneWaveBuilder, PlaneWaveSource, PlaneWaveSourceConfig},
     spherical::{SphericalBuilder, SphericalConfig, SphericalSource, SphericalWaveType},
 };
+
+mod velocity_tone;
+pub use velocity_tone::{GridVelocityTone, VelocityToneFrame, VelocityTonePoint};

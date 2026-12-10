@@ -69,7 +69,7 @@ fn test_universal_back_projection_algorithm() {
 
     let simulator = PhotoacousticSimulator::new(grid, parameters, &medium).unwrap();
     let reconstructed = simulator
-        .time_reversal_reconstruction(&pressure_fields, &time_points)
+        .universal_back_projection(&pressure_fields, &time_points)
         .unwrap();
 
     assert_eq!(reconstructed.shape(), [16, 16, 8]);

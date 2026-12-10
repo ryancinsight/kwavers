@@ -117,6 +117,11 @@ impl Simulation {
                     u_mask: grid_source.u_mask.map(embed),
                     u_signal: grid_source.u_signal,
                     u_mode: grid_source.u_mode,
+                    u_tone: grid_source
+                        .u_tone
+                        .as_ref()
+                        .map(|tone| tone.translated([pnx, pny, pnz], [p, py, pz_embed]))
+                        .transpose()?,
                 };
 
                 (padded_grid, padded_source, padded_mask, true)

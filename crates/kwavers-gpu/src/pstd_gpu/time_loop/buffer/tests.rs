@@ -78,6 +78,7 @@ fn test_inputs<'a>(
         pressure_source_correction: false,
         vel_x_indices,
         vel_x_signals,
+        velocity_drive: None,
         velocity_source_correction: false,
         output_request,
     }
@@ -124,6 +125,31 @@ fn run_buffer_inventory_lists_every_run_sized_buffer() {
         ]
     );
     assert_eq!(subject, "of a run with 3 sensors and 11 steps");
+}
+
+#[test]
+fn velocity_upload_size_is_independent_of_run_length_after_the_first_window() {
+    let aperture: Vec<_> = (0..1681).collect();
+    let inputs = test_inputs(
+        &[],
+        &[],
+        &[],
+        &aperture,
+        &[],
+        PstdOutputRequest::sensor_traces(),
+    );
+    for (steps, expected_bytes) in [
+        (1, 13_448),
+        (32, 221_892),
+        (2053, 221_892),
+        (1_000_000, 221_892),
+    ] {
+        let (needs, _) = run_buffer_needs(test_scalars(41, 41, 1, steps), &inputs);
+        assert_eq!(
+            needs.iter().find(|b| b.name == "vel_x_data").unwrap().bytes,
+            Some(expected_bytes)
+        );
+    }
 }
 
 #[test]

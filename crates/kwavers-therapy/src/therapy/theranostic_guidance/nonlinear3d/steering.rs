@@ -34,7 +34,7 @@ pub(crate) fn calibrate_electronic_steering(
     let body = volume.body_mask.iter().copied().collect::<Vec<_>>();
     let inversion = volume.inversion_mask.iter().copied().collect::<Vec<_>>();
     let zero_beta = vec![0.0; cells];
-    let schedule = time_schedule(&background_speed, n, volume.spacing_m, config);
+    let schedule = time_schedule(&background_speed, n, volume.spacing_m(), config);
     let target = volume.target_mask.iter().copied().collect::<Vec<_>>();
     let nominal = calibration_measurement(CalibrationInput {
         speed: &background_speed,
@@ -45,7 +45,7 @@ pub(crate) fn calibrate_electronic_steering(
         target: &target,
         inversion: &inversion,
         n,
-        spacing_m: volume.spacing_m,
+        spacing_m: volume.spacing_m(),
         aperture,
         config,
         schedule,
@@ -80,7 +80,7 @@ pub(crate) fn calibrate_electronic_steering(
             target: &target,
             inversion: &inversion,
             n,
-            spacing_m: volume.spacing_m,
+            spacing_m: volume.spacing_m(),
             aperture: &candidate_aperture,
             config,
             schedule,

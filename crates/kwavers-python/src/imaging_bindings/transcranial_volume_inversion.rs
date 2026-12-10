@@ -10,7 +10,8 @@ use pyo3::prelude::*;
 use pyo3::types::PyDict;
 use std::path::Path;
 
-use crate::ritk_image::load_ritk_nifti;
+use crate::ritk_image::{load_head_ct, write_stack_tilt};
+use kwavers_imaging::medical::dicom_loader::CtPlaneLandmarks;
 
 use super::kwavers_to_py;
 
@@ -36,7 +37,9 @@ use super::kwavers_to_py;
     attenuation_model = true,
     nonlinear_harmonic_model = true,
     source_pressure_mpa = 0.15,
-    nonlinear_beta = 4.5
+    nonlinear_beta = 4.5,
+    plane_landmarks_lps_mm = None,
+    measured_voxel_to_lps_mm = None
 ))]
 #[allow(clippy::too_many_arguments)]
 pub fn run_transcranial_ust_volume_inversion_from_ritk_ct<'py>(
@@ -61,9 +64,17 @@ pub fn run_transcranial_ust_volume_inversion_from_ritk_ct<'py>(
     nonlinear_harmonic_model: bool,
     source_pressure_mpa: f64,
     nonlinear_beta: f64,
+    plane_landmarks_lps_mm: Option<CtPlaneLandmarks>,
+    measured_voxel_to_lps_mm: Option<[[f64; 4]; 4]>,
 ) -> PyResult<Bound<'py, PyDict>> {
     let path = Path::new(ct_nifti_path);
-    let (mut volume_hu, spacing_mm) = load_ritk_nifti(path)?;
+    let (volume, tilt) = load_head_ct(
+        path,
+        plane_landmarks_lps_mm.as_ref(),
+        measured_voxel_to_lps_mm,
+    )?;
+    let spacing_mm = volume.voxel_spacing_mm.into();
+    let mut volume_hu = volume.voxels;
     for hu in volume_hu.iter_mut() {
         *hu = hu.clamp(-1024.0, 3071.0);
     }
@@ -74,6 +85,7 @@ pub fn run_transcranial_ust_volume_inversion_from_ritk_ct<'py>(
     let resampled = resample_head_volume(&volume_hu, spacing_mm, selected_slice, grid_size)
         .map_err(kwavers_to_py)?;
     let source_volume_index = resampled.source_volume_index;
+    let source_origin_index = resampled.source_origin_index;
     let acoustic = AcousticVolume::from_ct_hu(resampled).map_err(kwavers_to_py)?;
 
     let mut config = TranscranialUstBornInversionConfig {
@@ -112,6 +124,13 @@ pub fn run_transcranial_ust_volume_inversion_from_ritk_ct<'py>(
     let harmonic_count = config.harmonic_count();
 
     let out = PyDict::new(py);
+    write_stack_tilt(&out, tilt)?;
+    out.set_item(
+        "used_measured_nifti_affine",
+        measured_voxel_to_lps_mm.is_some(),
+    )?;
+    out.set_item("source_rpi_affine_lps_mm", volume.affine)?;
+    out.set_item("source_origin_index", source_origin_index)?;
     let metrics = PyDict::new(py);
     metrics.set_item("initial_objective", result.metrics.initial_objective)?;
     metrics.set_item("final_objective", result.metrics.final_objective)?;
