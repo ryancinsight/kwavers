@@ -37,7 +37,7 @@ Absorption coefficients are published in dB/(MHz^y · cm) but integrated in SI.
 The conversions are owned by `kwavers_medium::absorption::power_law` beside
 `PowerLawAbsorption` (KW-POWER-LAW-INVERSE-FORMS):
 
-```rust
+```rust,ignore
 use kwavers_medium::absorption::power_law::power_law_db_cm_to_np_omega_m;
 
 // Water: alpha_0 = 0.0022 dB/(MHz^2 cm), power law exponent y = 2.
