@@ -19,6 +19,7 @@ crate and on [`kwavers-receiver`](https://docs.rs/kwavers-receiver).
 | `types` | The `Source` trait, `SourceField`, `SourceType`, polarization and EM wave types |
 | `structs` | `PointSource`, `CompositeSource`, `TimeVaryingSource`, `NullSource` |
 | `grid_source` | `GridSource`, `SourceMode` — mask-driven excitation over grid regions |
+| `phased_array` | `PhasedArray` — elements, composable phase law and shared waveform, lowered to `GridSource` |
 | `wavefront` | Analytic plane, spherical, Bessel, and Gaussian wavefronts |
 | `custom` | Arbitrary user-supplied spatial/temporal profiles |
 | `apodization` | Aperture window math shared with the device layer |

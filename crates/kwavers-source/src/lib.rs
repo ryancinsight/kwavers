@@ -8,6 +8,7 @@ pub mod grid_source;
 pub mod injection;
 pub mod optical;
 mod parallel;
+pub mod phased_array;
 pub mod structs;
 pub mod types;
 pub mod wavefront;
@@ -31,6 +32,11 @@ pub use apodization::{
 // Custom / arbitrary-signal sources
 pub use custom::{
     CustomSourceBuilder, FunctionSource, SimpleCustomSource, SimpleCustomSourceBuilder,
+};
+
+// Phased-array sources (elements + phase law + waveform, lowered to GridSource)
+pub use phased_array::{
+    ArrayElement, ArraySlot, Directivity, DriveWaveform, PhaseLaw, PhaseTerm, PhasedArray, RingSpec,
 };
 
 // Electromagnetic and optical primitives
