@@ -13,6 +13,7 @@ use super::{
 };
 use crate::acoustics::bubble_dynamics::acoustic_pressure::PressureAmplitude;
 use crate::analytical::cavitation::keller_miksis_shelled_rk4;
+use eunomia::FloatElement;
 
 const MAX_EXACT_F64_INTEGER: usize = 1usize << 53;
 
@@ -126,8 +127,8 @@ pub fn volume_emission_spectrum(
     if n_steps == 0 || n_steps > MAX_EXACT_F64_INTEGER {
         return None;
     }
-    let dt_s = t_end_s / n_steps as f64;
-    let time_s: Vec<f64> = (0..=n_steps).map(|i| i as f64 * dt_s).collect();
+    let dt_s = t_end_s / f64::from_count(n_steps);
+    let time_s: Vec<f64> = (0..=n_steps).map(|i| f64::from_count(i) * dt_s).collect();
     let mut channel_psds = Vec::new();
     let mut freq_axis = Vec::new();
     let mut n_bins = usize::MAX;
@@ -173,7 +174,7 @@ pub fn volume_emission_spectrum(
             continue;
         }
         let (freqs, psd) =
-            hann_windowed_power_spectrum(&decimated, dt_s * stride as f64, decimated.len());
+            hann_windowed_power_spectrum(&decimated, dt_s * f64::from_count(stride), decimated.len());
         if freqs.is_empty() || psd.is_empty() || freqs.len() != psd.len() || !all_finite(&psd) {
             continue;
         }
@@ -323,7 +324,7 @@ fn validate_volume_spectrum_input(input: VolumeEmissionSpectrumInput<'_>) -> Opt
     let n_steps = input.n_cycles * input.steps_per_cycle as f64;
     if !(n_steps.is_finite()
         && n_steps.round() >= 1.0
-        && n_steps.round() <= MAX_EXACT_F64_INTEGER as f64)
+        && n_steps.round() <= f64::from_count(MAX_EXACT_F64_INTEGER))
     {
         return None;
     }

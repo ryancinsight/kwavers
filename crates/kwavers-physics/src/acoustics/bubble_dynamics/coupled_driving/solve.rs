@@ -1,5 +1,6 @@
 use super::coupling::{coupling_field, grid_gradient, history_row, pair_geometry};
 use super::pass::{integrate_pass, PassHistories};
+use eunomia::FloatElement;
 use super::{CoupledBubble, CoupledCloudConfig, BAND_1P5_HZ, COUPLED_VALIDATED_FREQUENCY_HZ};
 use crate::acoustics::bubble_dynamics::adaptive_integration::AdaptiveBubbleModel;
 use kwavers_core::error::{KwaversError, KwaversResult};
@@ -23,17 +24,17 @@ pub fn segment_band_power(
     let seg = &vddot_row[segment_start..];
     let n = seg.len();
     let scale = density_kg_m3 / (4.0 * PI * 1e-3);
-    let duration = n as f64 * dt;
+    let duration = f64::from_count(n) * dt;
     let mut power = 0.0;
     let mut bin = (BAND_1P5_HZ.0 * duration).floor() as usize;
-    while (bin as f64) / duration <= BAND_1P5_HZ.1 {
-        let f = bin as f64 / duration;
+    while (f64::from_count(bin)) / duration <= BAND_1P5_HZ.1 {
+        let f = f64::from_count(bin) / duration;
         if f >= BAND_1P5_HZ.0 {
             let (mut re, mut im) = (0.0, 0.0);
             for (k, &v) in seg.iter().enumerate() {
-                let hann = 0.5 * (1.0 - (2.0 * PI * k as f64 / (n - 1) as f64).cos());
-                let phase = -2.0 * PI * bin as f64 * k as f64 / n as f64;
-                let s = scale * v * hann / n as f64;
+                let hann = 0.5 * (1.0 - (2.0 * PI * f64::from_count(k) / (n - 1) as f64).cos());
+                let phase = -2.0 * PI * f64::from_count(bin) * f64::from_count(k) / f64::from_count(n);
+                let s = scale * v * hann / f64::from_count(n);
                 re += s * phase.cos();
                 im += s * phase.sin();
             }

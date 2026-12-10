@@ -4,6 +4,8 @@
 //! apodization windows, delay laws, 2-D beam patterns, on-axis pressure
 //! profiles, and bandlimited interpolation stencils.
 
+use eunomia::FloatElement;
+
 pub mod array_factor;
 pub mod beam;
 pub mod interpolation;
@@ -110,7 +112,7 @@ mod tests {
             let mut re = 0.0;
             let mut im = 0.0;
             for (idx, &weight) in response.weights.iter().enumerate() {
-                let phase = -2.0 * PI * bin as f64 * idx as f64 / nfft as f64;
+                let phase = -2.0 * PI * f64::from_count(bin) * f64::from_count(idx) / f64::from_count(nfft);
                 re += weight * phase.cos();
                 im += weight * phase.sin();
             }
@@ -173,7 +175,7 @@ mod tests {
     #[test]
     fn bli_error_curves_improve_over_nearest_neighbour_at_high_ppw() {
         let ppw = [8.0, 12.0, 16.0, 20.0];
-        let delta: Vec<f64> = (0..128).map(|i| i as f64 / 128.0).collect();
+        let delta: Vec<f64> = (0..128).map(|i| f64::from_count(i) / 128.0).collect();
         let (nearest, bli) = bli_interpolation_error_curves(&ppw, &delta, 8);
         for i in 0..ppw.len() {
             assert!(
@@ -267,7 +269,7 @@ mod tests {
     #[test]
     fn beam_pattern_magnitude_peaks_at_unity() {
         let k = 2.0 * PI * 2.0 * MHZ_TO_HZ / SOUND_SPEED_WATER_SIM;
-        let theta: Vec<f64> = (0..361).map(|i| (i as f64 - 180.0) * PI / 360.0).collect();
+        let theta: Vec<f64> = (0..361).map(|i| (f64::from_count(i) - 180.0) * PI / 360.0).collect();
         let mag = beam_pattern_magnitude(&theta, k, 0.385e-3, 64, 0.0, 0.5);
         let peak = mag.iter().cloned().fold(0.0_f64, f64::max);
         assert!((peak - 1.0).abs() < 1e-9);
@@ -280,7 +282,7 @@ mod tests {
         let (ex, ez) = linear_array_positions(8, 0.5e-3);
         let c = SOUND_SPEED_WATER_SIM;
         let n_spots = 6;
-        let spot_x: Vec<f64> = (0..n_spots).map(|j| (j as f64 - 2.5) * 4.0e-3).collect();
+        let spot_x: Vec<f64> = (0..n_spots).map(|j| (f64::from_count(j) - 2.5) * 4.0e-3).collect();
         let spot_z = vec![40.0e-3; n_spots];
         let d = multi_focus_delay_laws_2d(&ex, &ez, &spot_x, &spot_z, c);
         assert_eq!(d.len(), n_spots * ex.len());
@@ -396,7 +398,7 @@ mod tests {
         // uniform.
         let n = 24;
         let aperture = 120.0e-3;
-        let (xu, _) = linear_array_positions(n, aperture / (n as f64 - 1.0));
+        let (xu, _) = linear_array_positions(n, aperture / (f64::from_count(n) - 1.0));
         let xa = linear_array_aperiodic_positions(n, aperture, 0.7);
         assert_eq!(xa.len(), n);
         // Endpoints anchored → identical aperture.
@@ -419,14 +421,14 @@ mod tests {
         // factor D(0) = 1.
         let n = 24;
         let aperture = 120.0e-3;
-        let (x, _) = linear_array_positions(n, aperture / (n as f64 - 1.0));
+        let (x, _) = linear_array_positions(n, aperture / (f64::from_count(n) - 1.0));
         let c = SOUND_SPEED_WATER_SIM;
         let f = 0.22 * MHZ_TO_HZ;
         let k = 2.0 * PI * f / c;
         let ka = k * 3.0e-3;
         let nobs = 361usize;
         let obs: Vec<f64> = (0..nobs)
-            .map(|i| -PI / 2.0 + PI * (i as f64) / ((nobs - 1) as f64))
+            .map(|i| -PI / 2.0 + PI * (f64::from_count(i)) / ((nobs - 1) as f64))
             .collect();
         let pat = steered_beam_pattern_1d(&x, &obs, k, 0.0, ka);
         let peak = pat.iter().cloned().fold(0.0_f64, f64::max);
@@ -456,13 +458,13 @@ mod tests {
         let f = 0.22 * MHZ_TO_HZ;
         let k = 2.0 * PI * f / c;
         let ka = k * 0.8e-3;
-        let (xu, _) = linear_array_positions(n, aperture / (n as f64 - 1.0));
+        let (xu, _) = linear_array_positions(n, aperture / (f64::from_count(n) - 1.0));
         let xa = linear_array_aperiodic_positions(n, aperture, 1.0);
 
         // Observation grid and a single off-axis steer in the grating regime.
         let nobs = 1441usize;
         let obs: Vec<f64> = (0..nobs)
-            .map(|i| -PI / 2.0 + PI * (i as f64) / ((nobs - 1) as f64))
+            .map(|i| -PI / 2.0 + PI * (f64::from_count(i)) / ((nobs - 1) as f64))
             .collect();
         let steer = vec![30.0_f64.to_radians()];
         let halfwidth = 5.0_f64.to_radians();
@@ -487,17 +489,17 @@ mod tests {
         let f = 0.22 * MHZ_TO_HZ;
         let k = 2.0 * PI * f / c;
         let ka = k * 0.8e-3;
-        let (xu, _) = linear_array_positions(n, aperture / (n as f64 - 1.0));
+        let (xu, _) = linear_array_positions(n, aperture / (f64::from_count(n) - 1.0));
         let xa = linear_array_aperiodic_positions(n, aperture, 1.0);
 
         let nobs = 1441usize;
         let obs: Vec<f64> = (0..nobs)
-            .map(|i| -PI / 2.0 + PI * (i as f64) / ((nobs - 1) as f64))
+            .map(|i| -PI / 2.0 + PI * (f64::from_count(i)) / ((nobs - 1) as f64))
             .collect();
         let nsteer = 121usize;
         let smax = 60.0_f64.to_radians();
         let steer: Vec<f64> = (0..nsteer)
-            .map(|i| -smax + 2.0 * smax * (i as f64) / ((nsteer - 1) as f64))
+            .map(|i| -smax + 2.0 * smax * (f64::from_count(i)) / ((nsteer - 1) as f64))
             .collect();
         let halfwidth = 5.0_f64.to_radians();
 

@@ -27,6 +27,7 @@ use kwavers_core::constants::thermodynamic::{
 };
 use kwavers_core::constants::tissue_acoustics::DENSITY_BLOOD;
 use kwavers_core::constants::tissue_thermal::THERMAL_CONDUCTIVITY_BLOOD;
+use eunomia::FloatElement;
 use leto::Array3;
 
 /// Temperature-dependent perfusion model
@@ -145,12 +146,12 @@ impl VesselCooling {
         let delta_t = temperature - self.blood_temp;
 
         for &(vi, vj, vk, radius) in &self.vessels {
-            let distance = ((k as f64 - vk as f64) * dx)
+            let distance = ((f64::from_count(k) - f64::from_count(vk)) * dx)
                 .mul_add(
-                    (k as f64 - vk as f64) * dx,
-                    ((j as f64 - vj as f64) * dx).mul_add(
-                        (j as f64 - vj as f64) * dx,
-                        ((i as f64 - vi as f64) * dx).powi(2),
+                    (f64::from_count(k) - f64::from_count(vk)) * dx,
+                    ((f64::from_count(j) - f64::from_count(vj)) * dx).mul_add(
+                        (f64::from_count(j) - f64::from_count(vj)) * dx,
+                        ((f64::from_count(i) - f64::from_count(vi)) * dx).powi(2),
                     ),
                 )
                 .sqrt();

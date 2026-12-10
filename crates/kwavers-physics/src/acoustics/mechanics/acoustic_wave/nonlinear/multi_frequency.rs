@@ -2,6 +2,7 @@
 //!
 //! This module provides configuration and utilities for multi-frequency acoustic simulations.
 
+use eunomia::FloatElement;
 use kwavers_core::constants::numerical::MHZ_TO_HZ;
 
 /// Configuration for multi-frequency acoustic simulations.
@@ -72,12 +73,12 @@ impl MultiFrequencyConfig {
     #[must_use]
     pub fn for_harmonics(fundamental: f64, num_harmonics: usize) -> Self {
         let frequencies: Vec<f64> = (1..=num_harmonics)
-            .map(|n| fundamental * n as f64)
+            .map(|n| fundamental * f64::from_count(n))
             .collect();
 
         Self {
             frequencies,
-            weights: vec![1.0 / num_harmonics as f64; num_harmonics],
+            weights: vec![1.0 / f64::from_count(num_harmonics); num_harmonics],
             track_harmonics: true,
             max_harmonic_order: num_harmonics,
             frequency_resolution: fundamental / 10.0,
@@ -103,12 +104,12 @@ impl MultiFrequencyConfig {
             0.0
         };
         let frequencies: Vec<f64> = (0..num_points)
-            .map(|i| min_freq + i as f64 * step)
+            .map(|i| min_freq + f64::from_count(i) * step)
             .collect();
 
         Self {
             frequencies,
-            weights: vec![1.0 / num_points as f64; num_points],
+            weights: vec![1.0 / f64::from_count(num_points); num_points],
             track_harmonics: false,
             max_harmonic_order: 0,
             frequency_resolution: (max_freq - min_freq) / (num_points - 1) as f64,

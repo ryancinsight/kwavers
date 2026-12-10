@@ -3,6 +3,7 @@
 //! Provides comprehensive phased array functionality combining
 //! beam steering, dynamic focusing, and array management.
 
+use eunomia::FloatElement;
 use kwavers_core::error::KwaversResult;
 use leto::{Array1, Array2};
 
@@ -46,7 +47,7 @@ impl PhaseArray {
         let mut positions = Array2::zeros([num_elements, 3]);
         for i in 0..num_elements {
             positions[[i, 0]] =
-                (i as f64).mul_add(spacing, -((num_elements - 1) as f64 * spacing / 2.0));
+                (f64::from_count(i)).mul_add(spacing, -((num_elements - 1) as f64 * spacing / 2.0));
         }
         Self::new(positions, frequency)
     }
@@ -60,8 +61,8 @@ impl PhaseArray {
         let mut idx = 0;
         for j in 0..ny {
             for i in 0..nx {
-                positions[[idx, 0]] = (i as f64).mul_add(dx, -((nx - 1) as f64 * dx / 2.0));
-                positions[[idx, 1]] = (j as f64).mul_add(dy, -((ny - 1) as f64 * dy / 2.0));
+                positions[[idx, 0]] = (f64::from_count(i)).mul_add(dx, -((nx - 1) as f64 * dx / 2.0));
+                positions[[idx, 1]] = (f64::from_count(j)).mul_add(dy, -((ny - 1) as f64 * dy / 2.0));
                 idx += 1;
             }
         }
@@ -84,7 +85,7 @@ impl PhaseArray {
         for ring in 0..num_rings {
             let radius = (ring + 1) as f64 * ring_spacing;
             for elem in 0..elements_per_ring {
-                let angle = TWO_PI * elem as f64 / elements_per_ring as f64;
+                let angle = TWO_PI * f64::from_count(elem) / f64::from_count(elements_per_ring);
                 positions[[idx, 0]] = radius * angle.cos();
                 positions[[idx, 1]] = radius * angle.sin();
                 idx += 1;
