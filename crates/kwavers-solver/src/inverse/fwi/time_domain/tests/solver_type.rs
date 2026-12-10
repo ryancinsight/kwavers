@@ -121,7 +121,7 @@ fn test_fwi_unsupported_solver_type_returns_error() {
         nt,
         dt,
         frequency: 5e5,
-        solver_type: SolverType::KSpace, // not yet supported
+        solver_type: SolverType::KSpaceSecondOrder, // not yet supported
         ..FwiParameters::default()
     };
 
@@ -130,7 +130,7 @@ fn test_fwi_unsupported_solver_type_returns_error() {
 
     let msg = processor
         .generate_synthetic_data(&model, &geometry, &grid)
-        .expect_err("unsupported SolverType::KSpace must return Err, not Ok")
+        .expect_err("unsupported SolverType::KSpaceSecondOrder must return Err, not Ok")
         .to_string();
     assert!(
         msg.contains("KSpace"),

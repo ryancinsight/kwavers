@@ -346,7 +346,7 @@ fn run_pstd_gaussian() -> KwaversResult<Array1<f64>> {
         dt: DT,
         nt: STEPS,
         boundary: BoundaryConfig::None,
-        kspace_method: KSpaceMethod::StandardPSTD,
+        kspace_method: KSpaceMethod::KSpaceFirstOrder,
         ..PSTDConfig::default()
     };
     let mut solver = PSTDSolver::new(

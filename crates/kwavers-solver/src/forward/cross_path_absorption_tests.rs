@@ -241,7 +241,7 @@ fn run_pstd(alpha0_db: f64, gamma: f64, dt: f64) -> Traces {
         dt,
         nt: STEPS + 1,
         boundary: BoundaryConfig::None,
-        kspace_method: KSpaceMethod::StandardPSTD,
+        kspace_method: KSpaceMethod::KSpaceFirstOrder,
         absorption_mode: if alpha0_db > 0.0 {
             AbsorptionMode::PowerLaw {
                 alpha_coeff: Some(alpha0_db),

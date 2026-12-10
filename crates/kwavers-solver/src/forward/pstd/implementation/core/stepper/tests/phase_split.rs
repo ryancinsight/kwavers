@@ -59,7 +59,7 @@ fn probe_solver() -> PSTDSolver {
         nt: 1_000,
         boundary: BoundaryConfig::CPML(CPMLConfig::with_thickness(N / 4)),
         smooth_sources: false,
-        kspace_method: KSpaceMethod::StandardPSTD,
+        kspace_method: KSpaceMethod::KSpaceFirstOrder,
         ..PSTDConfig::default()
     };
     PSTDSolver::new(config, grid, &medium, source).expect("valid solver")

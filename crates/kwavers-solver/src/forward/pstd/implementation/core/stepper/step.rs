@@ -1,14 +1,12 @@
 //! PSTD time-stepping kernel: `step_forward` and k-space variant.
 
 use super::super::orchestrator::PSTDSolver;
-use super::ops::{add_gradient_source_term, add_masked_source_term};
 use crate::forward::pstd::config::KSpaceMethod;
 use crate::forward::pstd::implementation::k_space::PSTDKSOperators;
 use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_math::fft::Fft3dInOutExt;
-use kwavers_source::{SourceField, SourceInjectionMode};
 use leto::Array3;
-use tracing::{enabled, trace, warn, Level};
+use tracing::{enabled, trace, Level};
 
 impl PSTDSolver {
     /// Perform a single time step using k-space pseudospectral method
@@ -20,11 +18,9 @@ impl PSTDSolver {
         let dt = self.config.dt;
         let time_index = self.time_step_index;
 
-        // FullKSpace → exact second-order k-space pressure propagator. StandardPSTD
-        // and Hybrid both fall through to the split-field first-order kernel below
-        // (Hybrid is not yet a true band-split; see KSpaceMethod::Hybrid docs).
-        if self.config.kspace_method == KSpaceMethod::FullKSpace {
-            return self.step_forward_kspace(dt, time_index);
+        // Select the scalar second-order recurrence or coupled first-order path.
+        if self.config.kspace_method == KSpaceMethod::KSpaceSecondOrder {
+            return self.step_forward_second_order(dt);
         }
 
         // Time loop order matching C++ k-wave binary (KSpaceFirstOrderSolver.cpp):
@@ -97,89 +93,27 @@ impl PSTDSolver {
         Ok(())
     }
 
-    /// Time step using full k-space pseudospectral method (dispersion-free)
+    /// Advance the second-order scalar pressure recurrence.
     /// # Errors
     /// - Propagates any [`crate::KwaversError`] returned by called functions.
     ///
-    fn step_forward_kspace(&mut self, dt: f64, time_index: usize) -> KwaversResult<()> {
-        self.dpx.fill(0.0);
-
-        if self.source_handler.has_pressure_source() {
-            self.source_handler
-                .add_pressure_source_into_density(time_index, &mut self.dpx);
-        }
-
-        let t = time_index as f64 * dt;
-        for (idx, (source, mask)) in self.dynamic_sources.iter().enumerate() {
-            let amp = source.amplitude(t);
-            if amp.abs() < 1e-12 {
-                continue;
-            }
-
-            match source.source_type() {
-                SourceField::Pressure => {
-                    let mode = self.source_injection_modes[idx];
-
-                    match mode {
-                        SourceInjectionMode::Boundary => {
-                            add_masked_source_term(&mut self.dpx, mask, amp);
-                        }
-                        SourceInjectionMode::Additive { scale } => {
-                            add_masked_source_term(&mut self.dpx, mask, amp * scale);
-                        }
-                    }
-                }
-                SourceField::VelocityX | SourceField::VelocityY | SourceField::VelocityZ => {
-                    // Pressure-equivalent injection for velocity sources in the FullKSpace
-                    // pressure-only scheme.
-                    //
-                    // From the linearised acoustic equations (eliminating velocity):
-                    //   ∂²p/∂t² = c²∇²p − c²∇·f_u
-                    // For a velocity source f_u = amp(t)·mask(x)·ê_α:
-                    //   S_p = −c²·amp·∂mask/∂α
-                    let c_sq = self.c_ref * self.c_ref;
-                    match self.velocity_source_grad_masks.get(idx) {
-                        Some(Some(grad_mask)) => {
-                            add_gradient_source_term(&mut self.dpx, grad_mask, -c_sq * amp);
-                        }
-                        Some(None) => {}
-                        None => {
-                            warn!(
-                                "velocity_source_grad_masks[{}] missing — source index \
-                                 out of sync with dynamic_sources; source dropped",
-                                idx
-                            );
-                        }
-                    }
-                }
-            }
-        }
-
-        let mut ops = self.kspace_operators.take().ok_or_else(|| {
-            KwaversError::Config(kwavers_core::error::ConfigError::InvalidValue {
-                parameter: "kspace_operators".to_owned(),
-                value: "None".to_owned(),
-                constraint: "k-space operators must be initialized for FullKSpace method"
+    fn step_forward_second_order(&mut self, dt: f64) -> KwaversResult<()> {
+        if self.residual_gas_absorption.is_some() || self.sensor_recorder.needs_velocity() {
+            return Err(KwaversError::FeatureNotAvailable(
+                "KSpaceSecondOrder supports pressure recording only and no residual-gas absorption"
                     .to_owned(),
-            })
-        })?;
-
-        let source_term = std::mem::replace(&mut self.dpx, Array3::zeros([0, 0, 0]));
-        self.propagate_kspace(dt, &source_term, &mut ops)?;
-        self.dpx = source_term;
-        self.kspace_operators = Some(ops);
-
-        self.apply_boundary(time_index)?;
-        self.sensor_recorder.record_step(&self.fields.p)?;
-        if self.sensor_recorder.needs_velocity() {
-            self.sensor_recorder.record_velocity_step(
-                &self.fields.ux,
-                &self.fields.uy,
-                &self.fields.uz,
-            )?;
+            ));
         }
+        let mut ops = self.kspace_operators.take().ok_or_else(|| {
+            KwaversError::InternalError(
+                "Second-order spectral operators not initialized".to_owned(),
+            )
+        })?;
+        let result = self.propagate_second_order(dt, &mut ops);
+        self.kspace_operators = Some(ops);
+        result?;
+        self.sensor_recorder.record_step(&self.fields.p)?;
         self.time_step_index += 1;
-
         Ok(())
     }
 
@@ -204,26 +138,22 @@ impl PSTDSolver {
     /// (half the leapfrog coefficient). `kspace_ops.p_prev == None` selects this
     /// branch; thereafter the full `2cos` coefficient with explicit `pⁿ⁻¹`.
     ///
-    /// **Sources.** `source_term` (assembled in `step_forward_kspace`) is added as an
-    /// additive per-step pressure increment. Only the source-FREE propagation is
-    /// reference-validated (vs. the analytical 3-D Gaussian IVP in
-    /// `pstd_fullkspace_gaussian_ivp_matches_analytical`); the additive source
-    /// scaling for FullKSpace has not been validated against an external oracle.
+    /// Only the source-free pressure IVP is supported. Time-varying forcing
+    /// is rejected at construction or registration rather than mis-scaled.
     ///
     /// **Homogeneity.** `c_ref = medium.max_sound_speed()` is used for every mode,
     /// so this propagator is exact only for homogeneous media. Heterogeneous media
-    /// must use `StandardPSTD`, whose first-order split-field system carries `c(x)`
+    /// must use `KSpaceFirstOrder`, whose first-order split-field system carries `c(x)`
     /// in the equation of state.
     /// # Errors
     /// - Propagates any [`crate::KwaversError`] returned by called functions.
     ///
-    fn propagate_kspace(
+    fn propagate_second_order(
         &mut self,
         dt: f64,
-        source_term: &Array3<f64>,
         kspace_ops: &mut PSTDKSOperators,
     ) -> KwaversResult<()> {
-        let (fft, leapfrog) = kspace_ops.leapfrog(self.c_ref, dt);
+        let (fft, leapfrog) = kspace_ops.leapfrog(self.c_ref, dt)?;
         fft.forward_r2c_into(&self.fields.p, &mut leapfrog.spectrum);
         let factor = if leapfrog.previous.is_none() {
             0.5
@@ -247,24 +177,18 @@ impl PSTDSolver {
             .next
             .as_slice_mut()
             .expect("invariant: the leapfrog next pressure is an owned contiguous array");
-        let source = source_term.as_slice().expect(
-            "invariant: the FullKSpace source term is the solver's owned contiguous buffer",
-        );
         if let Some(previous) = leapfrog.previous.as_mut() {
             let old = previous
                 .as_slice()
                 .expect("invariant: the leapfrog previous pressure is an owned contiguous array");
-            for ((next, &old), &source) in next.iter_mut().zip(old).zip(source) {
-                *next += source - old;
+            for (next, &old) in next.iter_mut().zip(old) {
+                *next -= old;
             }
             // pⁿ becomes pⁿ⁻¹, pⁿ⁺¹ becomes the pressure, and the retired pⁿ⁻¹
             // buffer is the next step's pⁿ⁺¹.
             std::mem::swap(previous, &mut self.fields.p);
             std::mem::swap(&mut self.fields.p, &mut leapfrog.next);
         } else {
-            for (next, &source) in next.iter_mut().zip(source) {
-                *next += source;
-            }
             // The first step has no pⁿ⁻¹ buffer to retire, so it builds one.
             let shape = leapfrog.next.shape();
             let advanced = std::mem::replace(&mut leapfrog.next, Array3::zeros(shape));

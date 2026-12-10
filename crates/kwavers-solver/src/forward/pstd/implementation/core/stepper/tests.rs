@@ -462,7 +462,7 @@ fn full_kspace_advances_a_fourier_mode_exactly() {
             dt,
             nt: FOURIER_MODE_STEPS,
             boundary: BoundaryConfig::None,
-            kspace_method: KSpaceMethod::FullKSpace,
+            kspace_method: KSpaceMethod::KSpaceSecondOrder,
             smooth_sources: false,
             ..Default::default()
         };

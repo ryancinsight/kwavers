@@ -7,7 +7,10 @@ use std::sync::Arc;
 
 impl crate::interface::Solver for PSTDSolver {
     fn name(&self) -> &'static str {
-        "PSTD"
+        match self.config.kspace_method {
+            crate::forward::pstd::config::KSpaceMethod::KSpaceFirstOrder => "PSTD",
+            crate::forward::pstd::config::KSpaceMethod::KSpaceSecondOrder => "KSpaceSecondOrder",
+        }
     }
 
     fn initialize(&mut self, _grid: &Grid, _medium: &dyn Medium) -> KwaversResult<()> {
@@ -57,7 +60,7 @@ impl crate::interface::Solver for PSTDSolver {
     }
 
     fn velocity_fields(&self) -> (&Array3<f64>, &Array3<f64>, &Array3<f64>) {
-        (&self.fields.ux, &self.fields.uy, &self.fields.uz)
+        PSTDSolver::velocity_fields(self)
     }
 
     fn statistics(&self) -> crate::interface::SolverStatistics {
