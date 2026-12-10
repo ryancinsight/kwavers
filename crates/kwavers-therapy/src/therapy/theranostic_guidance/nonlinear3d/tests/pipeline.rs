@@ -5,6 +5,24 @@ use super::fixtures::{abdominal_fixture, brain_fixture};
 use crate::therapy::theranostic_guidance::AnatomyKind;
 
 #[test]
+fn nonlinear_3d_rejects_grid_count_overflow_before_resampling() {
+    let (ct, labels) = abdominal_fixture();
+    let mut config = Nonlinear3dConfig::new(AnatomyKind::Liver);
+    config.grid_size = usize::MAX;
+
+    let error = run_theranostic_nonlinear_3d(
+        AnatomyKind::Liver,
+        ct,
+        Some(labels),
+        [2.0; 3],
+        &config,
+        None,
+    )
+    .expect_err("unrepresentable sample count must return an error");
+    assert!(error.to_string().contains("SampleCountOverflow"));
+}
+
+#[test]
 fn nonlinear_3d_westervelt_fwi_and_cavitation_inverse_are_input_sensitive() {
     let (ct, labels) = abdominal_fixture();
     let mut config = Nonlinear3dConfig::new(AnatomyKind::Liver);

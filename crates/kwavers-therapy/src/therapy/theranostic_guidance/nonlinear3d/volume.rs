@@ -85,6 +85,11 @@ pub(crate) fn prepare_volume(
     )?;
     let crop_bounds_index = [bbox.x0, bbox.x1, bbox.y0, bbox.y1, bbox.z0, bbox.z1];
     let n = config.grid_size;
+    let spacing_m = resample::isotropic_spacing_m(bbox, spacing_mm, n);
+    let geometry = VolumeGeometry::try_centered([n; 3], [Length::from_base(spacing_m); 3])
+        .map_err(|error| {
+            KwaversError::InvalidInput(format!("invalid nonlinear volume grid: {error}"))
+        })?;
     let ct = resample::resample_scalar(ct_hu, bbox, n);
     let single_target_labels = match (anatomy, label_volume, target.as_ref()) {
         (AnatomyKind::Liver | AnatomyKind::Kidney, Some(labels), Some(target)) => {
@@ -99,11 +104,6 @@ pub(crate) fn prepare_volume(
     } else {
         Array3::<i16>::zeros((n, n, n))
     };
-    let spacing_m = resample::isotropic_spacing_m(bbox, spacing_mm, n);
-    let geometry = VolumeGeometry::try_centered(ct.shape(), [Length::from_base(spacing_m); 3])
-        .map_err(|error| {
-            KwaversError::InvalidInput(format!("invalid nonlinear volume grid: {error}"))
-        })?;
     let resampled_brain_target_center = match (anatomy, brain_target_center_index) {
         (AnatomyKind::Brain, Some(center)) => Some(map_index_to_resampled_grid(center, bbox, n)),
         _ => None,
