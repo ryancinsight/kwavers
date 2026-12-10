@@ -521,7 +521,8 @@ mod hann_windowed_harmonic_tests {
     ) -> f64 {
         let n = signal.len();
         let df_hz = 1.0 / (f64::from_count(n) * dt_s);
-        let bin = usize::from_truncated((f64::from_count(harmonic) * fundamental_hz / df_hz).round());
+        let bin =
+            usize::from_truncated((f64::from_count(harmonic) * fundamental_hz / df_hz).round());
         let mut real = 0.0;
         let mut imag = 0.0;
         let mut window_sum = 0.0;

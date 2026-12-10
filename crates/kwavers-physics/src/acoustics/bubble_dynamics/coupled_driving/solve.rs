@@ -1,8 +1,8 @@
 use super::coupling::{coupling_field, grid_gradient, history_row, pair_geometry};
 use super::pass::{integrate_pass, PassHistories};
-use eunomia::FloatElement;
 use super::{CoupledBubble, CoupledCloudConfig, BAND_1P5_HZ, COUPLED_VALIDATED_FREQUENCY_HZ};
 use crate::acoustics::bubble_dynamics::adaptive_integration::AdaptiveBubbleModel;
+use eunomia::FloatElement;
 use kwavers_core::error::{KwaversError, KwaversResult};
 use leto::Array2;
 use std::f64::consts::PI;
@@ -33,7 +33,8 @@ pub fn segment_band_power(
             let (mut re, mut im) = (0.0, 0.0);
             for (k, &v) in seg.iter().enumerate() {
                 let hann = 0.5 * (1.0 - (2.0 * PI * f64::from_count(k) / (n - 1) as f64).cos());
-                let phase = -2.0 * PI * f64::from_count(bin) * f64::from_count(k) / f64::from_count(n);
+                let phase =
+                    -2.0 * PI * f64::from_count(bin) * f64::from_count(k) / f64::from_count(n);
                 let s = scale * v * hann / f64::from_count(n);
                 re += s * phase.cos();
                 im += s * phase.sin();

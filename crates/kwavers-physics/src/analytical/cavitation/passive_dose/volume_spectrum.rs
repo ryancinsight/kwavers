@@ -173,8 +173,11 @@ pub fn volume_emission_spectrum(
         if decimated.len() < 2 {
             continue;
         }
-        let (freqs, psd) =
-            hann_windowed_power_spectrum(&decimated, dt_s * f64::from_count(stride), decimated.len());
+        let (freqs, psd) = hann_windowed_power_spectrum(
+            &decimated,
+            dt_s * f64::from_count(stride),
+            decimated.len(),
+        );
         if freqs.is_empty() || psd.is_empty() || freqs.len() != psd.len() || !all_finite(&psd) {
             continue;
         }

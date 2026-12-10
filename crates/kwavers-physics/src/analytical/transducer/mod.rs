@@ -112,7 +112,8 @@ mod tests {
             let mut re = 0.0;
             let mut im = 0.0;
             for (idx, &weight) in response.weights.iter().enumerate() {
-                let phase = -2.0 * PI * f64::from_count(bin) * f64::from_count(idx) / f64::from_count(nfft);
+                let phase =
+                    -2.0 * PI * f64::from_count(bin) * f64::from_count(idx) / f64::from_count(nfft);
                 re += weight * phase.cos();
                 im += weight * phase.sin();
             }
@@ -269,7 +270,9 @@ mod tests {
     #[test]
     fn beam_pattern_magnitude_peaks_at_unity() {
         let k = 2.0 * PI * 2.0 * MHZ_TO_HZ / SOUND_SPEED_WATER_SIM;
-        let theta: Vec<f64> = (0..361).map(|i| (f64::from_count(i) - 180.0) * PI / 360.0).collect();
+        let theta: Vec<f64> = (0..361)
+            .map(|i| (f64::from_count(i) - 180.0) * PI / 360.0)
+            .collect();
         let mag = beam_pattern_magnitude(&theta, k, 0.385e-3, 64, 0.0, 0.5);
         let peak = mag.iter().cloned().fold(0.0_f64, f64::max);
         assert!((peak - 1.0).abs() < 1e-9);
@@ -282,7 +285,9 @@ mod tests {
         let (ex, ez) = linear_array_positions(8, 0.5e-3);
         let c = SOUND_SPEED_WATER_SIM;
         let n_spots = 6;
-        let spot_x: Vec<f64> = (0..n_spots).map(|j| (f64::from_count(j) - 2.5) * 4.0e-3).collect();
+        let spot_x: Vec<f64> = (0..n_spots)
+            .map(|j| (f64::from_count(j) - 2.5) * 4.0e-3)
+            .collect();
         let spot_z = vec![40.0e-3; n_spots];
         let d = multi_focus_delay_laws_2d(&ex, &ez, &spot_x, &spot_z, c);
         assert_eq!(d.len(), n_spots * ex.len());

@@ -18,6 +18,7 @@ const PERFUSION_SHUTDOWN_TEMP_C: f64 = 50.0;
 /// tissue temperature in ultrasonic hyperthermia", *IEEE TUFFC* 47(4):1014–1029.
 const PERFUSION_MAX_TEMP_C: f64 = 42.0;
 
+use eunomia::FloatElement;
 use kwavers_core::constants::acoustic_parameters::BLOOD_VISCOSITY_37C;
 use kwavers_core::constants::medical::BLOOD_SPECIFIC_HEAT;
 use kwavers_core::constants::thermodynamic::{
@@ -27,7 +28,6 @@ use kwavers_core::constants::thermodynamic::{
 };
 use kwavers_core::constants::tissue_acoustics::DENSITY_BLOOD;
 use kwavers_core::constants::tissue_thermal::THERMAL_CONDUCTIVITY_BLOOD;
-use eunomia::FloatElement;
 use leto::Array3;
 
 /// Temperature-dependent perfusion model

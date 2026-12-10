@@ -61,8 +61,10 @@ impl PhaseArray {
         let mut idx = 0;
         for j in 0..ny {
             for i in 0..nx {
-                positions[[idx, 0]] = (f64::from_count(i)).mul_add(dx, -((nx - 1) as f64 * dx / 2.0));
-                positions[[idx, 1]] = (f64::from_count(j)).mul_add(dy, -((ny - 1) as f64 * dy / 2.0));
+                positions[[idx, 0]] =
+                    (f64::from_count(i)).mul_add(dx, -((nx - 1) as f64 * dx / 2.0));
+                positions[[idx, 1]] =
+                    (f64::from_count(j)).mul_add(dy, -((ny - 1) as f64 * dy / 2.0));
                 idx += 1;
             }
         }
