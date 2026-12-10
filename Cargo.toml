@@ -31,7 +31,7 @@ athena-core = "0.4.0"
 athena-leto = "0.5.0"
 hephaestus-core = { version = "0.32.0", default-features = false }
 hephaestus-wgpu = { version = "0.32.0", default-features = false, features = ["decomposition"] }
-hephaestus-cuda = { version = "0.32.0", default-features = false }
+hephaestus-cuda = { version = "0.33.0", default-features = false }
 hermes-simd = { version = "0.10.0", default-features = false, features = ["std"] }
 themis = { package = "themis-topology", version = "0.11.5", default-features = false, features = ["std"] }
 moirai-parallel = { version = "0.12.0", default-features = false, features = ["parallel"] }
@@ -251,3 +251,11 @@ opt-level = 3
 lto = true
 codegen-units = 1
 strip = true  # Strip symbols for smaller Python wheels
+
+# Cross-repository FFT qualification pins. Switch to the compatible registry
+# versions after the provider releases are available.
+[patch.crates-io]
+apollo-fft = { git = "https://github.com/ryancinsight/apollo", rev = "4ebcd39adb982eddfe6ddaf473b39e6f4fa9292a" }
+hephaestus-core = { git = "https://github.com/ryancinsight/hephaestus", rev = "3d5cefbd78a138fd8d40b18d756b8d6fdebb0bda" }
+hephaestus-wgpu = { git = "https://github.com/ryancinsight/hephaestus", rev = "3d5cefbd78a138fd8d40b18d756b8d6fdebb0bda" }
+hephaestus-cuda = { git = "https://github.com/ryancinsight/hephaestus", rev = "3d5cefbd78a138fd8d40b18d756b8d6fdebb0bda" }

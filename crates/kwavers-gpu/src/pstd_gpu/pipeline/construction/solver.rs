@@ -16,10 +16,9 @@ use crate::pstd_gpu::state::{
     WgpuPstdPipelines, WgpuPstdPmlShiftBuffers, WgpuPstdRunCache, WgpuPstdState,
     WgpuPstdStateProvider, ABSORPTION_PIPELINE_BUFFERS_PER_SHADER_STAGE,
 };
-use hephaestus_core::{
-    ComputeDevice, FftDirection, FftOperands, FftOps, HephaestusError, StridedView,
-};
-use hephaestus_wgpu::{WgpuDevice, WgpuFftOps};
+use apollo::{FftDirection, FftOperands, FftOps, WgpuError, WgpuFftOps};
+use hephaestus_core::{ComputeDevice, StridedView};
+use hephaestus_wgpu::WgpuDevice;
 use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_grid::Grid;
 use leto::Layout;
@@ -33,11 +32,9 @@ impl PstdStateBuilder for WgpuPstdStateProvider {
         WgpuFftOps
             .requirements::<f32, 3>(context.hephaestus_device(), shape, &[0, 1, 2])
             .map_err(|error| match error {
-                HephaestusError::FftCapacityExceeded { .. } => {
-                    KwaversError::ResourceLimitExceeded {
-                        message: error.to_string(),
-                    }
-                }
+                WgpuError::FftCapacityExceeded { .. } => KwaversError::ResourceLimitExceeded {
+                    message: error.to_string(),
+                },
                 other => KwaversError::InvalidInput(format!("GPU PSTD FFT plan: {other}")),
             })?;
         Ok(())

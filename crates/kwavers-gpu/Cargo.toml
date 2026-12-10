@@ -37,6 +37,7 @@ log = "0.4"
 # same Hephaestus provider traits when real CUDA kernels are added.
 wgpu = { version = "30.0.0", default-features = false, features = ["wgsl", "vulkan", "metal"], optional = true }
 pollster = { version = "0.4", optional = true }
+apollo = { workspace = true, optional = true, features = ["wgpu"] }
 hephaestus-core = { workspace = true, optional = true }
 hephaestus-wgpu = { workspace = true, optional = true }
 # eunomia is required when hephaestus-core is active: MultiStorageKernel::dispatch
@@ -65,6 +66,7 @@ gpu = [
     "dep:wgpu",
     "dep:bytemuck",
     "dep:pollster",
+    "dep:apollo",
     "dep:hephaestus-core",
     "dep:hephaestus-wgpu",
     "dep:eunomia",
