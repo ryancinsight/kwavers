@@ -47,8 +47,29 @@ pub const SPECIFIC_HEAT_KIDNEY: f64 = 3763.0;
 
 /// Specific heat capacity of cortical bone at body temperature (J/(kg·K)).
 ///
+/// Audit (kwavers #1727): this Duck/IT'IS cortical-bone value is numerically
+/// the *conservative endpoint* (the ΔT-maximising value) of the skull
+/// specific-heat range 1313–2626 J/(kg·K) compiled by Kosciessa et al.
+/// (2026). It is retained as the generic cortical-bone value; the audited
+/// homogeneous-skull default is `SPECIFIC_HEAT_SKULL` (1793 J/(kg·K), the
+/// compiled default). Using 1313 as an unqualified skull default silently
+/// selects the conservative corner of the bracket.
+///
 /// Reference: Duck (1990) Table 9.1; Hasgall et al. (2022) IT'IS Foundation.
 pub const SPECIFIC_HEAT_BONE: f64 = 1313.0;
+
+/// Audited default specific heat capacity for a homogeneous skull
+/// representation (J/(kg·K)).
+///
+/// Audit (kwavers #1727): the default of the skull property set compiled by
+/// Kosciessa et al. (2026), "Impact of acoustic property uncertainty on
+/// transcranial ultrasound simulation" (bioRxiv
+/// 10.64898/2026.10.30.763065); compiled range 1313–2626 J/(kg·K), with
+/// 1313 the conservative (ΔT-maximising) endpoint and 2626 the liberal
+/// endpoint.
+///
+/// Reference: Kosciessa et al. (2026), as implemented in PRESTUS.
+pub const SPECIFIC_HEAT_SKULL: f64 = 1793.0;
 
 /// Specific heat capacity of human skin at body temperature (J/(kg·K)).
 ///
