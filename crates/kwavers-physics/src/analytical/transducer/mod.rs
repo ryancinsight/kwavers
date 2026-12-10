@@ -4,8 +4,6 @@
 //! apodization windows, delay laws, 2-D beam patterns, on-axis pressure
 //! profiles, and bandlimited interpolation stencils.
 
-use eunomia::FloatElement;
-
 pub mod array_factor;
 pub mod beam;
 pub mod interpolation;
@@ -38,6 +36,7 @@ pub use steering::electronic_steering_efficiency;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eunomia::FloatElement;
     use kwavers_core::constants::fundamental::SOUND_SPEED_WATER_SIM;
     use kwavers_core::constants::numerical::MHZ_TO_HZ;
     use std::f64::consts::PI;

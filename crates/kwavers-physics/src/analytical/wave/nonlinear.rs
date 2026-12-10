@@ -587,7 +587,6 @@ mod sawtooth_tests {
     use super::{
         fubini_harmonic_amplitude, sawtooth_harmonic_amplitude, sawtooth_harmonic_spectrum,
     };
-    use eunomia::FloatElement;
 
     /// The sawtooth harmonics decay as 1/n (the defining sawtooth signature):
     /// Bₙ/B₁ = 1/n exactly, at any σ.
