@@ -21,6 +21,11 @@ use kwavers_core::traversal::zip_mut;
 /// exponents at or below one, the evaluated and anchor frequencies must
 /// be positive.
 ///
+/// This is the first-class y = 1 causal route: with a positive speed anchor
+/// frequency, the `delta == 0` branch evaluates the logarithmic
+/// Kramers-Kronig limit (`-(2*alpha0/pi)*ln|w/w_ref|`) instead of the
+/// singular `tan(pi*y/2)` term the solver/GPU eta kernels reject.
+///
 /// Reference: Waters, Mobley & Miller (2005), doi:10.1109/TUFFC.2005.1503968, Table II.
 #[must_use]
 pub fn power_law_phase_velocity(
@@ -103,7 +108,14 @@ pub struct DispersionModel {
 }
 
 impl DispersionModel {
-    /// Create a new dispersion model
+    /// Create a new dispersion model.
+    ///
+    /// A unit exponent (`y = 1`) has no constant-eta representation in this
+    /// low-reference-limit form (the Kramers-Kronig limit is logarithmic and
+    /// needs an explicit speed reference frequency); see
+    /// [`power_law_phase_velocity`] for the anchored y = 1 log-limit, or mate
+    /// this model with an omitted-dispersion absorption path. `phase_velocity`
+    /// returns `NaN` at `y = 1` rather than a silent unphysical speed.
     #[must_use]
     pub fn new(c0: f64, alpha_0: f64, y: f64) -> Self {
         Self { c0, alpha_0, y }
@@ -144,6 +156,14 @@ impl DispersionModel {
     pub fn phase_velocity(&self, frequency: f64) -> f64 {
         if frequency == 0.0 {
             return self.c0;
+        }
+
+        // y = 1 has no constant-eta form here (log-limit needs a speed anchor
+        // this type does not carry); fail loudly instead of returning the
+        // silent ~1e-11 m/s the raw tan form produced. Use
+        // `power_law_phase_velocity` (delta == 0 branch) or omitted dispersion.
+        if (self.y - 1.0).abs() < 1e-12 {
+            return f64::NAN;
         }
 
         let omega = TWO_PI * frequency;
