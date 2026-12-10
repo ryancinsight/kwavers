@@ -23,6 +23,7 @@
 //! thickness: `dphi = 2*pi*f*dz*(1/c_layer - 1/c_bg)`. Max is the largest
 //! absolute column error; RMS is over all columns.
 
+use eunomia::FloatElement;
 use kwavers_core::error::{KwaversError, KwaversResult};
 use leto::{Array2, Array3};
 
@@ -167,7 +168,7 @@ pub fn rasterize_height_map(
     let mut sum_sq_length = 0.0f64;
     let mut max_phase = 0.0f64;
     let mut sum_sq_phase = 0.0f64;
-    let mut columns = 0u64;
+    let mut columns = 0usize;
 
     for j in 0..ny {
         for i in 0..nx {
@@ -178,11 +179,10 @@ pub fn rasterize_height_map(
                 )));
             }
             let nominal = base + hij;
-            let n = (nominal / dx).round() as usize;
-            let n = n.min(nz);
-            let realized = n as f64 * dx;
+            let surface = (nominal / dx).round().min(f64::from_count(nz));
+            let realized = surface * dx;
             for k in 0..nz {
-                let cell = if k < n {
+                let cell = if f64::from_count(k) < surface {
                     mask[[i, j, k]] = true;
                     &material.layer
                 } else {
@@ -204,7 +204,7 @@ pub fn rasterize_height_map(
         }
     }
 
-    let count = columns as f64;
+    let count = f64::from_count(columns);
     Ok(RasterizedPlate {
         fields,
         mask,
