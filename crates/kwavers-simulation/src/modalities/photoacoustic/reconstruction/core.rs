@@ -1,23 +1,47 @@
 //! Image reconstruction algorithm implementations.
 //!
-//! ## Time-reversal delay-and-sum (TR-DAS)
+//! ## Universal back-projection (UBP)
 //!
-//! This module provides `time_reversal_reconstruction`, a delay-and-sum
-//! back-projector operating on pressure snapshots from a forward simulation.
-//! It reconstructs `p₀(r)` by summing over detectors the **time-reversed**
-//! signal value at the propagation delay from each grid point to each detector.
+//! This module provides [`universal_back_projection`], an implementation of
+//! the universal back-projection algorithm of Xu & Wang (2005) operating on
+//! pressure snapshots from a forward simulation. It reconstructs the initial
+//! pressure `p₀(r)` by summing, over detectors, the detector signal and its
+//! time derivative evaluated at the **forward arrival time**
+//! `τ = |r − r_d|/c`:
 //!
-//! ### Algorithm (Xu & Wang 2005, Eq. 7)
-//!
-//! For grid point `r` and detector `d` at position `r_d`:
 //! ```text
-//! p₀(r) ≈ Σ_d  w(d, r) · p(r_d, T − |r − r_d|/c)
+//! p₀(r) = (1/Ω(r)) · Σ_d  ΔΩ_d(r) · [ 2·p_d(τ) − 2τ · ∂p_d/∂t (τ) ],
+//! τ = |r − r_d|/c
 //! ```
-//! where `T` is the total recording time and `w(d, r) = 1/|r − r_d|` is the
-//! spherical-spreading weight.
 //!
-//! The **time-reversed** index is `n_time − 1 − floor(delay / dt)`, which
-//! maps the forward-recorded signal to the TR convention.
+//! where `ΔΩ_d(r) = cos θ_d · ΔS_d / |r − r_d|²` is the solid angle
+//! subtended at `r` by detector `d`'s surface patch `ΔS_d`, `θ_d` is the
+//! angle between the detector's inward surface normal and `r − r_d`, and
+//! `Ω(r) = Σ_d ΔΩ_d(r)` is the total solid angle the detection surface
+//! subtends at `r`. The detectors placed by [`compute_detector_positions`]
+//! are uniformly spaced on a ring, so every `ΔS_d` is equal and cancels
+//! between numerator and denominator; the implementation accumulates
+//! `ΔΩ̂_d = cos θ_d / |r − r_d|²` (with the distance clamped below by the
+//! grid spacing, as a voxel can sit arbitrarily close to a detector).
+//! Detectors whose surface faces away from the voxel (`cos θ_d ≤ 0`) do
+//! not contribute.
+//!
+//! Both `p_d` and `∂p_d/∂t` are evaluated at the fractional sample position
+//! `τ/dt` by linear interpolation of the recorded series; the derivative
+//! series is the central difference of the recorded samples (one-sided at
+//! the series ends), i.e. the derivative is computed at the sensors'
+//! native sampling, consistently with the interpolation. Arrivals later
+//! than the recording window contribute nothing.
+//!
+//! ### This is back-projection, not time reversal
+//!
+//! Despite the name this function previously carried, no wave field is
+//! re-propagated here: it is a delay-and-sum back-projection. The previous
+//! implementation additionally sampled each detector at the **reversed**
+//! time `T − τ`, which images every source at the mirror distance
+//! `cT − |r − r_d|` from each detector (issue #1370). Genuine wave-equation
+//! time reversal — re-emitting the recorded field — is a different
+//! algorithm, implemented by the solver's time-reversal reconstructor.
 //!
 //! ### References
 //!
@@ -32,20 +56,28 @@ use kwavers_grid::Grid;
 use leto::Array3;
 use moirai_parallel::{for_each_chunk_mut_enumerated_with, Adaptive};
 
-/// Reconstruct initial pressure `p₀(r)` from pressure snapshots via
-/// time-reversed delay-and-sum back-projection.
+/// Reconstruct the initial pressure `p₀(r)` from pressure snapshots by
+/// universal back-projection (Xu & Wang 2005).
+///
+/// Detector signals are sampled from the snapshots at the ring-detector
+/// positions given by [`compute_detector_positions`], and each voxel sums
+/// the solid-angle-weighted `2p − 2τ·∂p/∂t` contribution of every detector
+/// at the forward arrival time `τ = |r − r_d|/c` (see the module docs for
+/// the formula and conventions).
 ///
 /// # Arguments
 /// * `grid`           – spatial grid
 /// * `pressure_fields`– sequence of 3-D pressure snapshots (forward simulation)
-/// * `time_points`    – physical times corresponding to each snapshot (s)
+/// * `time_points`    – physical times corresponding to each snapshot (s);
+///   `time_points[0]` is the recording start and the initial pressure is
+///   assumed released at `t = 0`
 /// * `speed_of_sound` – homogeneous sound speed `c₀` (m/s)
 /// * `n_detectors`    – number of virtual ring detectors
 ///
 /// # Errors
 /// Returns `Err` if the output buffer is not contiguous (should never occur
 /// for freshly allocated `Array3`).
-pub fn time_reversal_reconstruction(
+pub fn universal_back_projection(
     grid: &Grid,
     pressure_fields: &[Array3<f64>],
     time_points: &[f64],
@@ -60,17 +92,39 @@ pub fn time_reversal_reconstruction(
         return Ok(reconstructed);
     }
 
+    let t0 = time_points[0];
     let dt_time = if n_time >= 2 {
         (time_points[1] - time_points[0]).abs()
     } else {
         0.0
     };
-    let inv_dt_time = if dt_time > 0.0 { 1.0 / dt_time } else { 0.0 };
 
     // Convert detector grid-index positions to physical coordinates (m).
     let detector_positions_m: Vec<(f64, f64, f64)> = detectors
         .iter()
         .map(|&(dx_idx, dy_idx, dz_idx)| (dx_idx * grid.dx, dy_idx * grid.dy, dz_idx * grid.dz))
+        .collect();
+
+    // Ring centre in physical coordinates, matching the placement in
+    // `compute_detector_positions` (index centre at n/2 per axis). Each
+    // detector's inward surface normal points from the detector toward
+    // the ring centre, in the detector plane.
+    let ring_center_m = (
+        F64::from_count(nx).0 / 2.0 * grid.dx,
+        F64::from_count(ny).0 / 2.0 * grid.dy,
+    );
+    let detector_normals: Vec<(f64, f64)> = detector_positions_m
+        .iter()
+        .map(|&(dx, dy, _)| {
+            let nx_ = ring_center_m.0 - dx;
+            let ny_ = ring_center_m.1 - dy;
+            let len = (nx_ * nx_ + ny_ * ny_).sqrt();
+            if len > 0.0 {
+                (nx_ / len, ny_ / len)
+            } else {
+                (0.0, 0.0)
+            }
+        })
         .collect();
 
     // Sample detector signals from pressure snapshots.
@@ -79,6 +133,23 @@ pub fn time_reversal_reconstruction(
         let base = d_idx * n_time;
         for (t_idx, field) in pressure_fields.iter().take(n_time).enumerate() {
             signals[base + t_idx] = interpolate_detector_signal(grid, field, dx, dy, dz);
+        }
+    }
+
+    // Time-derivative series per detector: central differences of the
+    // recorded samples (one-sided at the ends), so ∂p/∂t is evaluated at
+    // the sensors' native sampling.
+    let mut derivs = vec![0.0f64; detectors.len() * n_time];
+    if n_time >= 2 && dt_time > 0.0 {
+        for d_idx in 0..detectors.len() {
+            let base = d_idx * n_time;
+            derivs[base] = (signals[base + 1] - signals[base]) / dt_time;
+            for t_idx in 1..n_time - 1 {
+                derivs[base + t_idx] =
+                    (signals[base + t_idx + 1] - signals[base + t_idx - 1]) / (2.0 * dt_time);
+            }
+            derivs[base + n_time - 1] =
+                (signals[base + n_time - 1] - signals[base + n_time - 2]) / dt_time;
         }
     }
 
@@ -105,58 +176,73 @@ pub fn time_reversal_reconstruction(
                 let j = (idx / nz) % ny;
                 let i = idx / nxy;
                 let (px, py, pz) = grid.coords(i, j, k);
-                let mut sum = 0.0;
+                let mut weighted_sum = 0.0;
+                let mut solid_angle_sum = 0.0;
 
                 for (d_idx, &(dx, dy, dz)) in detector_positions_m.iter().enumerate() {
                     let rx = px - dx;
                     let ry = py - dy;
                     let rz = pz - dz;
                     let dist = rz.mul_add(rz, rx.mul_add(rx, ry * ry)).sqrt();
-                    let weight = 1.0 / dist.max(grid.dx);
+                    if dist <= 0.0 {
+                        continue;
+                    }
 
-                    // Propagation delay in samples.
-                    let delay_samples = dist / (speed_of_sound * dt_time.max(f64::MIN_POSITIVE));
+                    // Solid angle of the detector patch at this voxel,
+                    // ΔΩ̂ = cos θ / R² (uniform patch area ΔS cancels in
+                    // the normalisation). Voxels behind the detector
+                    // surface (cos θ ≤ 0) receive no contribution.
+                    let (nx_, ny_) = detector_normals[d_idx];
+                    let cos_theta = (nx_ * rx + ny_ * ry) / dist;
+                    if cos_theta <= 0.0 {
+                        continue;
+                    }
+                    let dist_w = dist.max(grid.dx);
+                    let weight = cos_theta / (dist_w * dist_w);
 
-                    // Time-reversed sample index: TR convention maps forward delay τ
-                    // to reversed index `n_time − 1 − round(τ/dt)`.
-                    // (Xu & Wang 2005, Eq. 7.)
-                    let val = if n_time >= 2 && inv_dt_time > 0.0 {
-                        let fwd_pos = delay_samples;
-                        if fwd_pos <= 0.0 {
-                            // Zero delay → last recorded sample (fully reversed).
-                            let tr_idx = n_time - 1;
-                            signals[d_idx * n_time + tr_idx]
-                        } else if fwd_pos >= F64::from_count(n_time - 1).0 {
-                            // Delay beyond recording window → first recorded sample (reversed).
-                            signals[d_idx * n_time]
-                        } else {
-                            // Linear interpolation at the time-reversed position.
-                            let i0 = fwd_pos.floor() as usize;
-                            let frac = fwd_pos - F64::from_count(i0).0;
-                            // Reversed indices: forward i0 → reversed (n_time-1-i0).
-                            let tr_i0 = n_time - 1 - i0;
-                            // Guard against underflow when i0 == n_time-1.
-                            let tr_i1 = if i0 + 1 < n_time {
-                                n_time - 1 - (i0 + 1)
-                            } else {
-                                0
-                            };
-                            let v0 = signals[d_idx * n_time + tr_i0];
-                            let v1 = signals[d_idx * n_time + tr_i1];
-                            // Interpolate in reversed-time direction.
-                            v0.mul_add(1.0 - frac, v1 * frac)
+                    // Forward arrival time τ = R/c and its fractional
+                    // sample position in the recorded series.
+                    let tau = dist / speed_of_sound;
+                    let base = d_idx * n_time;
+                    let (p_tau, dp_tau) = if n_time >= 2 && dt_time > 0.0 {
+                        let fwd_pos = (tau - t0) / dt_time;
+                        if fwd_pos < 0.0 || fwd_pos > F64::from_count(n_time - 1).0 {
+                            // Arrival outside the recording window.
+                            continue;
                         }
+                        (
+                            sample_series(&signals[base..base + n_time], fwd_pos),
+                            sample_series(&derivs[base..base + n_time], fwd_pos),
+                        )
                     } else {
-                        signals[d_idx * n_time]
+                        // Degenerate single-snapshot input: only p at the
+                        // first sample is available and ∂p/∂t = 0.
+                        (signals[base], 0.0)
                     };
 
-                    sum += val * weight;
+                    weighted_sum += weight * (2.0 * p_tau - 2.0 * tau * dp_tau);
+                    solid_angle_sum += weight;
                 }
-                *out_cell = sum;
+                *out_cell = if solid_angle_sum > 0.0 {
+                    weighted_sum / solid_angle_sum
+                } else {
+                    0.0
+                };
             }
         },
     );
     Ok(reconstructed)
+}
+
+/// Linear interpolation of a recorded series at fractional position `pos`
+/// (caller guarantees `0 ≤ pos ≤ len − 1`).
+fn sample_series(series: &[f64], pos: f64) -> f64 {
+    let i0 = pos.floor() as usize;
+    if i0 + 1 >= series.len() {
+        return series[series.len() - 1];
+    }
+    let frac = pos - F64::from_count(i0).0;
+    series[i0].mul_add(1.0 - frac, series[i0 + 1] * frac)
 }
 
 #[must_use]
