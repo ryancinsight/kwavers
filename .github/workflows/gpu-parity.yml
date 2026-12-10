@@ -1,11 +1,8 @@
-name: GPU Parity (scheduled)
+name: GPU Parity
 
-# Runs the GPU-gated parity oracles that can never execute on headless
-# runners: CPU/GPU FFT parity, arbitrary-size Chirp-Z roundtrips, the CPU/GPU
-# PSTD source/leapfrog contracts, and Kwavers-to-Hephaestus visualization
-# transfer. Each test carries `#[ignore]` as
-# the headless-suite gate; this job selects exactly them with
-# `--run-ignored ignored-only` (see KW-GAP-2026-08-20-IGNOREDORACLE).
+# Scheduled runs exercise device parity, source and leapfrog contracts, and
+# visualization transfer on GPU hardware. Pull requests affecting the GPU
+# stack exercise small PSTD contracts through Mesa's software Vulkan adapter.
 #
 # The runner label mirrors the Atlas CUDA convention used by Coeus
 # (backend-parity.yml) and Hephaestus (cuda.yml): [self-hosted, linux, x64, cuda].
@@ -13,14 +10,54 @@ name: GPU Parity (scheduled)
 # stays queued — a visible, tracked state rather than permanently dark tests.
 
 on:
+  pull_request:
+    paths:
+      - .github/workflows/gpu-parity.yml
+      - Cargo.lock
+      - Cargo.toml
+      - crates/kwavers-gpu/**
   schedule:
     # Nightly at 02:17 UTC; staggered from other Atlas GPU jobs.
     - cron: "17 2 * * *"
   workflow_dispatch:
 
 jobs:
+  pstd-vulkan:
+    name: PSTD on software Vulkan
+    if: ${{ github.event_name != 'schedule' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    env:
+      WGPU_BACKEND: vulkan
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Install Vulkan software adapter
+        uses: ./.github/actions/install-system-dependencies
+        with:
+          packages: libvulkan1 mesa-vulkan-drivers
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: 1.97.0
+
+      # These ignored tests require device acquisition to succeed. They compare
+      # pressure and velocity traces against the independent f64 CPU solver and
+      # exercise inclusive FFT workspace limits before device allocation.
+      - name: Run PSTD parity and capacity contracts
+        run: |
+          cargo test --locked -p kwavers-gpu --features gpu --lib pstd_gpu::tests::capacity -- --ignored
+          cargo test --locked -p kwavers-gpu --features gpu --test pstd_parity pstd_cpu_gpu_parity_bluestein_shape -- --ignored
+          cargo test --locked -p kwavers-gpu --features gpu --test pstd_velocity_parity pstd_cpu_gpu_parity_velocity_source -- --ignored
+
   gpu-parity:
     name: GPU/CPU parity oracles
+    if: ${{ github.event_name != 'pull_request' }}
     runs-on: [self-hosted, linux, x64, cuda]
     timeout-minutes: 60
     permissions:
