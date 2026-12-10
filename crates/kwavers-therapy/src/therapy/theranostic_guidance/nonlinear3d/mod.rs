@@ -80,7 +80,8 @@ pub fn run_theranostic_nonlinear_3d(
     let cavitation =
         run_cavitation_inverse(&volume, &steering.aperture, &fwi.peak_pressure_pa, config);
     let wavelength_min_m = minimum_wavelength_m(&volume.true_sound_speed_m_s, config.frequency_hz);
-    let points_per_wavelength_min = wavelength_min_m / volume.spacing_m;
+    let spacing_m = volume.spacing_m();
+    let points_per_wavelength_min = wavelength_min_m / spacing_m;
     let resolution_meets_min_ppw = points_per_wavelength_min >= config.min_points_per_wavelength;
     let fusion_score = fused_score(
         &fwi.multiparameter_fwi_score,
@@ -116,7 +117,7 @@ pub fn run_theranostic_nonlinear_3d(
         cavitation_objective_history: cavitation.objective_history,
         therapy_points_m: steering.aperture.therapy_points_m,
         receiver_points_m: steering.aperture.receiver_points_m,
-        spacing_m: volume.spacing_m,
+        spacing_m,
         source_dimensions: volume.source_dimensions,
         source_spacing_m: volume.source_spacing_m,
         crop_bounds_index: volume.crop_bounds_index,
