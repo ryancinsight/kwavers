@@ -372,6 +372,16 @@ mod tests {
     fn projection_rejects_coarse_quadrature() {
         let sampler = |_pos: [f64; 3]| Complex64::new(1.0, 0.0);
         let err = BeamShapeCoefficients::from_field_sampler(&sampler, 1e-3, 1000.0, 1.0, 8, 10, 40);
-        assert!(err.is_err());
+        assert!(
+            matches!(
+                err,
+                Err(RadiationForceError::QuadratureTooCoarse {
+                    n_max: 8,
+                    n_theta: 10,
+                    n_phi: 40
+                })
+            ),
+            "coarse quadrature must reject with its counts, got {err:?}"
+        );
     }
 }

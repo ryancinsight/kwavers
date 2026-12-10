@@ -247,7 +247,6 @@ fn fluid_coefficient(
 /// tangential stress ($\sigma_{r\theta} = 0$). Lengths are scaled by $a$
 /// (so $r = 1$) and the incident partial-wave pressure amplitude is 1 Pa;
 /// only $S_n$ is returned.
-#[allow(clippy::too_many_arguments)]
 fn elastic_coefficient(
     n: usize,
     x: f64,
