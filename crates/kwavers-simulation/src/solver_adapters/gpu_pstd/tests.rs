@@ -34,7 +34,9 @@ fn rejects_heterogeneous_absorption_exponents_during_factory_preparation() {
         .iter_mut()
         .for_each(|value| *value = 1_500.0);
     medium.density.iter_mut().for_each(|value| *value = 1_000.0);
-    medium.absorption.iter_mut().for_each(|value| *value = 0.2);
+    medium
+        .absorption
+        .fill(aequitas::systems::si::quantities::ReciprocalLength::from_base(0.2));
     medium
         .alpha_power
         .fill(aequitas::systems::si::quantities::Dimensionless::from_base(

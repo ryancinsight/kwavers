@@ -140,6 +140,7 @@ fn pstd_copy_fft_inverse_roundtrip_preserves_pressure_field() {
             pressure_source_correction: false,
             vel_x_indices: &[],
             vel_x_signals: &[],
+            velocity_drive: None,
             velocity_source_correction: false,
             output_request: PstdOutputRequest::sensor_traces(),
         },

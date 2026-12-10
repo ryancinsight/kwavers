@@ -13,4 +13,5 @@ pub mod velocity;
 
 pub(crate) use correction::source_mode_uses_kspace_correction;
 pub use pressure::{prepare_pstd_pressure_source, PstdPressureSourceSchedule};
-pub use velocity::{prepare_pstd_velocity_source, PstdVelocitySourceSchedule};
+pub(super) use velocity::prepare_gpu_velocity_drive;
+pub use velocity::{prepare_pstd_velocity_source, GpuVelocityDrive, PstdVelocitySourceSchedule};

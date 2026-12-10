@@ -144,6 +144,8 @@ pub struct PstdRunInputs<'a> {
     pub pressure_source_correction: bool,
     pub vel_x_indices: &'a [u32],
     pub vel_x_signals: &'a [f32],
+    /// Prepared X drive, mutually exclusive with a dense signal matrix.
+    pub velocity_drive: Option<&'a super::GpuVelocityDrive<'a>>,
     /// Whether the x-velocity source requires k-space correction.
     pub velocity_source_correction: bool,
     pub output_request: PstdOutputRequest,
@@ -385,8 +387,6 @@ pub struct WgpuPstdState {
     pub(super) scratch_vel_x_data: Vec<f32>,
     /// Per-step pressure-source activity, fixed to the solver time extent.
     pub(super) pressure_source_activity: Box<[bool]>,
-    /// Per-step x-velocity-source activity, fixed to the solver time extent.
-    pub(super) velocity_source_activity: Box<[bool]>,
 }
 
 impl PstdStateProvider for WgpuPstdStateProvider {

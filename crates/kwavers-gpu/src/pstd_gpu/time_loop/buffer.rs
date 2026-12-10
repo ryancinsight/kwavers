@@ -10,6 +10,9 @@ use super::super::state::{PstdRunInputs, PstdRunScalars, WgpuPstdState};
 use super::commands::{PstdCommandProvider, WgpuPstdCommandProvider};
 use kwavers_core::error::KwaversResult;
 
+/// Shared with the command-batch and the shader source-index contract.
+pub(in crate::pstd_gpu) const VELOCITY_WINDOW: usize = 32;
+
 const EMPTY_STORAGE_BUFFER_U32: [u32; 1] = [0];
 
 pub(super) fn packed_signal_len(n_points: usize, signal_len: usize) -> usize {
@@ -87,10 +90,13 @@ impl WgpuPstdState {
             inputs.source_indices,
             inputs.source_signals,
         );
-        rewrite_packed_source_buffer(
-            &mut self.scratch_vel_x_data,
-            inputs.vel_x_indices,
-            inputs.vel_x_signals,
+        rewrite_packed_source_buffer(&mut self.scratch_vel_x_data, inputs.vel_x_indices, &[]);
+        self.scratch_vel_x_data.resize(
+            packed_signal_len(
+                inputs.vel_x_indices.len(),
+                inputs.vel_x_indices.len() * scalars.nt.min(VELOCITY_WINDOW),
+            ),
+            0.0,
         );
 
         let si_data: &[u32] = if inputs.sensor_indices.is_empty() {
@@ -168,25 +174,17 @@ impl WgpuPstdState {
         self.run_cache.records_peak_pressure = records_peak_pressure;
     }
 
-    pub(super) fn refresh_signal_tails(
+    pub(super) fn refresh_pressure_signal_tail(
         &mut self,
         source_signals: &[f32],
-        vel_x_signals: &[f32],
         n_src_safe: usize,
-        n_vel_safe: usize,
     ) {
         overwrite_packed_signal_tail(&mut self.scratch_source_data, n_src_safe, source_signals);
-        overwrite_packed_signal_tail(&mut self.scratch_vel_x_data, n_vel_safe, vel_x_signals);
         let commands = WgpuPstdCommandProvider::new(self.device(), self.queue());
         commands.write_buffer(
             self.run_cache.source_data_buf.as_ref().expect("cache hit"),
             (n_src_safe * std::mem::size_of::<f32>()) as u64,
             &self.scratch_source_data[n_src_safe..],
-        );
-        commands.write_buffer(
-            self.run_cache.vel_x_data_buf.as_ref().expect("cache hit"),
-            (n_vel_safe * std::mem::size_of::<f32>()) as u64,
-            &self.scratch_vel_x_data[n_vel_safe..],
         );
     }
 }
@@ -250,10 +248,13 @@ pub(in crate::pstd_gpu) fn run_buffer_needs(
         },
         BufferNeed {
             name: "vel_x_data",
-            bytes: element_bytes(packed(
-                inputs.vel_x_indices.len(),
-                inputs.vel_x_signals.len(),
-            )),
+            bytes: element_bytes(
+                inputs
+                    .vel_x_indices
+                    .len()
+                    .checked_mul(scalars.nt.min(VELOCITY_WINDOW))
+                    .and_then(|window| packed(inputs.vel_x_indices.len(), window)),
+            ),
             storage_bound: true,
         },
         BufferNeed {

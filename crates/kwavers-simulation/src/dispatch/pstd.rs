@@ -293,6 +293,12 @@ pub(crate) fn prepare_solver(
                 .map(|a| embed_leto3(a, padded_shape, offset)),
             u_signal: req.grid_source.u_signal.clone(),
             u_mode: req.grid_source.u_mode,
+            u_tone: req
+                .grid_source
+                .u_tone
+                .as_ref()
+                .map(|tone| tone.translated(padded_shape, offset))
+                .transpose()?,
         };
 
         (padded_grid, padded_source, padded_mask, true)

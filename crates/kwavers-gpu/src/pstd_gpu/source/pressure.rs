@@ -7,8 +7,7 @@
 use super::source_mode_uses_kspace_correction;
 use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_grid::Grid;
-use kwavers_source::GridSource;
-use std::borrow::Cow;
+use kwavers_source::{collect_grid_source_points, GridSource};
 
 /// Pressure-source payload ready for one GPU PSTD batch.
 ///
@@ -93,37 +92,15 @@ pub fn prepare_pstd_pressure_source(
         (Some(mask), Some(signal)) => (mask, signal),
     };
 
-    // Row-major order: borrowed when `p_mask` is C-dense, otherwise
-    // collected from its logical iterator.
-    let mask: Cow<'_, [_]> = p_mask.as_slice().map_or_else(
-        || Cow::Owned(p_mask.iter().copied().collect()),
-        Cow::Borrowed,
-    );
-    if mask.len() != total {
-        return Err(KwaversError::InvalidInput(format!(
-            "p_mask has {} cells but grid has {total}",
-            mask.len()
+    let shape = [grid.nx, grid.ny, grid.nz];
+    if p_mask.shape() != shape {
+        return Err(KwaversError::DimensionMismatch(format!(
+            "pressure source mask shape {:?} does not match grid {shape:?}",
+            p_mask.shape()
         )));
     }
-
-    let mut weighted_indices = Vec::new();
-    for (index, &weight) in mask.iter().enumerate() {
-        if !weight.is_finite() {
-            return Err(KwaversError::InvalidInput(format!(
-                "p_mask has non-finite BLI weight {weight} at flat index {index}"
-            )));
-        }
-        if weight != 0.0 {
-            let index = u32::try_from(index).map_err(|_| {
-                KwaversError::InvalidInput(format!(
-                    "GPU PSTD pressure-source index {index} exceeds u32 storage"
-                ))
-            })?;
-            weighted_indices.push((index, weight));
-        }
-    }
-
-    let source_count = weighted_indices.len();
+    let points = collect_grid_source_points(p_mask);
+    let source_count = points.len();
     let signal_rows = p_signal.shape()[0];
     if source_count > 0 && signal_rows != 1 && signal_rows != source_count {
         return Err(KwaversError::InvalidInput(format!(
@@ -150,12 +127,19 @@ pub fn prepare_pstd_pressure_source(
         .count()
         .max(1);
     let signal_steps = p_signal.shape()[1].min(time_steps);
-    for (source_index, &(flat_index, weight)) in weighted_indices.iter().enumerate() {
-        let flat_index = usize::try_from(flat_index).map_err(|_| {
-            KwaversError::InvalidInput(
-                "GPU PSTD source index cannot address host memory".to_owned(),
-            )
-        })?;
+    let mut indices = Vec::with_capacity(source_count);
+    for (source_index, (i, j, k, weight)) in points.into_iter().enumerate() {
+        let flat_index = (i * grid.ny + j) * grid.nz + k;
+        if !weight.is_finite() {
+            return Err(KwaversError::InvalidInput(format!(
+                "p_mask has non-finite BLI weight {weight} at flat index {flat_index}"
+            )));
+        }
+        indices.push(u32::try_from(flat_index).map_err(|_| {
+            KwaversError::InvalidInput(format!(
+                "GPU PSTD pressure-source index {flat_index} exceeds u32 storage"
+            ))
+        })?);
         let local_sound_speed = sound_speed[flat_index];
         if !(local_sound_speed.is_finite() && local_sound_speed > 0.0) {
             return Err(KwaversError::InvalidInput(format!(
@@ -177,10 +161,7 @@ pub fn prepare_pstd_pressure_source(
     }
 
     Ok(PstdPressureSourceSchedule {
-        indices: weighted_indices
-            .into_iter()
-            .map(|(index, _)| index)
-            .collect(),
+        indices,
         signals,
         uses_kspace_correction: source_mode_uses_kspace_correction(source.p_mode, "pressure")?,
     })
@@ -192,6 +173,25 @@ mod tests {
     use kwavers_grid::Grid;
     use kwavers_source::{GridSource, SourceMode};
     use leto::{Array2, Array3};
+
+    #[test]
+    fn distinct_pressure_rows_keep_x_fastest_identity_at_gpu_addresses() {
+        let grid = Grid::new(2, 1, 2, 1.0, 1.0, 1.0).unwrap();
+        let mut mask = Array3::zeros([2, 1, 2]);
+        mask[[1, 0, 0]] = 2.0;
+        mask[[0, 0, 1]] = -3.0;
+        let mut source = GridSource {
+            p_mask: Some(mask),
+            p_signal: Some(Array2::from_shape_vec([2, 1], vec![10.0, 20.0]).unwrap()),
+            ..GridSource::new_empty()
+        };
+        let speeds = [1.0, 2.0, 4.0, 1.0];
+        let schedule = prepare_pstd_pressure_source(&grid, &source, &speeds, 1.0, 1).unwrap();
+        assert_eq!(schedule.indices, [2, 1]);
+        assert_eq!(schedule.signals, [5.0, -30.0]);
+        source.p_mask = Some(Array3::from_shape_vec([1, 2, 2], vec![0.0, 1.0, 2.0, 0.0]).unwrap());
+        assert!(prepare_pstd_pressure_source(&grid, &source, &speeds, 1.0, 1).is_err());
+    }
 
     #[test]
     fn schedule_preserves_weighted_local_medium_scaling() {

@@ -271,6 +271,7 @@ impl FwiProcessor {
             u_mask: None,
             u_signal: None,
             u_mode: SourceMode::default(),
+            u_tone: None,
         })
     }
 

@@ -287,11 +287,12 @@ where
     // The one velocity schedule both GPU entry points share: source cells are
     // scaled once by the shared 2·c₀·Δt/Δx helper, the same quotient the CPU
     // solver applies, so the providers agree without normalisation.
-    let velocity_schedule =
-        super::prepare_pstd_velocity_source(grid, source, &medium.c0_flat, dt, time_steps)?;
-    let vel_x_indices = velocity_schedule.indices;
-    let vel_x_signals = velocity_schedule.signals;
-    let velocity_source_correction = velocity_schedule.uses_kspace_correction;
+    let velocity_drive =
+        super::source::prepare_gpu_velocity_drive(grid, source, &medium.c0_flat, dt, time_steps)?;
+    let (vel_x_indices, velocity_source_correction) =
+        velocity_drive.as_ref().map_or((&[][..], false), |drive| {
+            (drive.indices.as_slice(), drive.uses_correction)
+        });
 
     let has_absorption = medium.absorption.is_some();
     let has_nonlinear = nonlinear && has_nonlinear_coefficient(&medium.bon_a_flat);
@@ -329,8 +330,9 @@ where
         source_indices: &pressure_source.indices,
         source_signals: &pressure_source.signals,
         pressure_source_correction: pressure_source.uses_kspace_correction,
-        vel_x_indices: &vel_x_indices,
-        vel_x_signals: &vel_x_signals,
+        vel_x_indices,
+        vel_x_signals: &[],
+        velocity_drive: velocity_drive.as_ref(),
         velocity_source_correction,
         output_request,
     };
