@@ -27,10 +27,10 @@ pub fn run_fwi(
     let body = volume.body_mask.iter().copied().collect::<Vec<_>>();
     let inversion = volume.inversion_mask.iter().copied().collect::<Vec<_>>();
     let target = volume.target_mask.iter().copied().collect::<Vec<_>>();
-    let schedule = time_schedule(&true_speed, n, volume.spacing_m, config);
+    let schedule = time_schedule(&true_speed, n, volume.spacing_m(), config);
     let encodings = SourceEncoding::all(config.source_encoding_count);
     let source_plan_metrics =
-        source_plan_metrics(&true_speed, n, volume.spacing_m, aperture, encodings[0]);
+        source_plan_metrics(&true_speed, n, volume.spacing_m(), aperture, encodings[0]);
     let source_scale = calibrated_source_scale(SourceCalibrationInput {
         background_speed: &background,
         density: &density,
@@ -38,7 +38,7 @@ pub fn run_fwi(
         attenuation_y: &attenuation_y,
         target: &target,
         n,
-        spacing_m: volume.spacing_m,
+        spacing_m: volume.spacing_m(),
         aperture,
         config,
         schedule,
@@ -55,7 +55,7 @@ pub fn run_fwi(
                 attenuation_np_per_m_mhz: Some(&attenuation_alpha0),
                 attenuation_power_law_y: Some(&attenuation_y),
                 n,
-                spacing_m: volume.spacing_m,
+                spacing_m: volume.spacing_m(),
                 aperture,
                 config,
                 schedule,
@@ -99,7 +99,7 @@ pub fn run_fwi(
                 attenuation_np_per_m_mhz: Some(&attenuation_alpha0),
                 attenuation_power_law_y: Some(&attenuation_y),
                 n,
-                spacing_m: volume.spacing_m,
+                spacing_m: volume.spacing_m(),
                 aperture,
                 config,
                 schedule,
@@ -129,7 +129,7 @@ pub fn run_fwi(
                 attenuation_power_law_y: Some(&attenuation_y),
                 body: &inversion,
                 n,
-                spacing_m: volume.spacing_m,
+                spacing_m: volume.spacing_m(),
                 aperture,
                 config,
                 schedule,
@@ -208,7 +208,7 @@ pub fn run_fwi(
             attenuation_np_per_m_mhz: &attenuation_alpha0,
             attenuation_power_law_y: &attenuation_y,
             n,
-            spacing_m: volume.spacing_m,
+            spacing_m: volume.spacing_m(),
             aperture,
             config,
             schedule,
@@ -252,7 +252,7 @@ pub fn run_fwi(
             background_beta: &background_beta,
             body: &inversion,
             n,
-            spacing_m: volume.spacing_m,
+            spacing_m: volume.spacing_m(),
             aperture,
             config,
             schedule,
