@@ -26,6 +26,7 @@ pub mod viscoelastic;
 pub mod viscous;
 pub mod wrapper;
 
+pub mod bracketing;
 pub mod builder;
 pub mod validation_simulation;
 
