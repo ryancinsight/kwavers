@@ -433,7 +433,7 @@ mod tests {
         let ka = k * 3.0e-3;
         let nobs = 361usize;
         let obs: Vec<f64> = (0..nobs)
-            .map(|i| -PI / 2.0 + PI * (f64::from_count(i)) / ((nobs - 1) as f64))
+            .map(|i| -PI / 2.0 + PI * (f64::from_count(i)) / f64::from_count(nobs - 1))
             .collect();
         let pat = steered_beam_pattern_1d(&x, &obs, k, 0.0, ka);
         let peak = pat.iter().cloned().fold(0.0_f64, f64::max);
@@ -469,7 +469,7 @@ mod tests {
         // Observation grid and a single off-axis steer in the grating regime.
         let nobs = 1441usize;
         let obs: Vec<f64> = (0..nobs)
-            .map(|i| -PI / 2.0 + PI * (f64::from_count(i)) / ((nobs - 1) as f64))
+            .map(|i| -PI / 2.0 + PI * (f64::from_count(i)) / f64::from_count(nobs - 1))
             .collect();
         let steer = vec![30.0_f64.to_radians()];
         let halfwidth = 5.0_f64.to_radians();
@@ -499,12 +499,12 @@ mod tests {
 
         let nobs = 1441usize;
         let obs: Vec<f64> = (0..nobs)
-            .map(|i| -PI / 2.0 + PI * (f64::from_count(i)) / ((nobs - 1) as f64))
+            .map(|i| -PI / 2.0 + PI * (f64::from_count(i)) / f64::from_count(nobs - 1))
             .collect();
         let nsteer = 121usize;
         let smax = 60.0_f64.to_radians();
         let steer: Vec<f64> = (0..nsteer)
-            .map(|i| -smax + 2.0 * smax * (f64::from_count(i)) / ((nsteer - 1) as f64))
+            .map(|i| -smax + 2.0 * smax * (f64::from_count(i)) / f64::from_count(nsteer - 1))
             .collect();
         let halfwidth = 5.0_f64.to_radians();
 

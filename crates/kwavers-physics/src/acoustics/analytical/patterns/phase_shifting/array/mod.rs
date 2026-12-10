@@ -47,7 +47,7 @@ impl PhaseArray {
         let mut positions = Array2::zeros([num_elements, 3]);
         for i in 0..num_elements {
             positions[[i, 0]] =
-                (f64::from_count(i)).mul_add(spacing, -((num_elements - 1) as f64 * spacing / 2.0));
+                (f64::from_count(i)).mul_add(spacing, -(f64::from_count(num_elements - 1) * spacing / 2.0));
         }
         Self::new(positions, frequency)
     }
@@ -62,9 +62,9 @@ impl PhaseArray {
         for j in 0..ny {
             for i in 0..nx {
                 positions[[idx, 0]] =
-                    (f64::from_count(i)).mul_add(dx, -((nx - 1) as f64 * dx / 2.0));
+                    (f64::from_count(i)).mul_add(dx, -(f64::from_count(nx - 1) * dx / 2.0));
                 positions[[idx, 1]] =
-                    (f64::from_count(j)).mul_add(dy, -((ny - 1) as f64 * dy / 2.0));
+                    (f64::from_count(j)).mul_add(dy, -(f64::from_count(ny - 1) * dy / 2.0));
                 idx += 1;
             }
         }
