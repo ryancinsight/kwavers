@@ -254,3 +254,124 @@ fn additive_pressure_injection_matches_split_density_for_point_line_and_plane_ma
         }
     }
 }
+
+#[test]
+fn coordinate_keyed_tone_matches_two_step_staggered_pressure_oracle() {
+    use aequitas::systems::si::quantities::{Angle, Dimensionless, Frequency, Velocity};
+    use kwavers_source::{GridVelocityTone, VelocityTonePoint};
+    use std::f64::consts::FRAC_PI_2;
+
+    let grid = Grid::new(8, 7, 7, 0.001, 0.002, 0.0005).unwrap();
+    let mut medium = HomogeneousMedium::new(1000.0, 1500.0, 0.0, 0.0, &grid);
+    medium.set_acoustic_properties(0.0, 1.0, 0.0).unwrap();
+    let dt = 2e-8;
+    let a = [4, 2, 1];
+    let b = [1, 2, 4];
+    let point = |position, weight, amplitude: [f64; 3], phase| VelocityTonePoint {
+        position,
+        weight: Dimensionless::from_base(weight),
+        amplitude: amplitude.map(Velocity::from_base),
+        phase: [Angle::from_base(phase); 3],
+    };
+    let excitation = GridVelocityTone::new(
+        &grid,
+        Frequency::from_base(5e6),
+        0..2,
+        [
+            point(b, 0.25, [0.0, 2.0, 0.0], -FRAC_PI_2),
+            point(a, -0.5, [0.75, 0.0, 0.25], FRAC_PI_2),
+        ],
+    )
+    .unwrap();
+    assert_eq!(
+        excitation.points().collect::<Vec<_>>(),
+        [(4, 2, 1, -0.5), (1, 2, 4, 0.25)]
+    );
+    let config = FdtdConfig {
+        temporal_scheme: TemporalScheme::Leapfrog,
+        staggered_grid: true,
+        spatial_order: 2,
+        cfl_factor: 0.1,
+        dt,
+        nt: 2,
+        ..FdtdConfig::default()
+    };
+    let source = GridSource {
+        u_tone: Some(excitation),
+        u_mode: SourceMode::AdditiveNoCorrection,
+        ..GridSource::new_empty()
+    };
+    let mut solver = FdtdSolver::new(config, &grid, &medium, source).unwrap();
+    let indices = [a, [5, 2, 1], [4, 2, 2], b, [1, 3, 4], [4, 3, 1], [4, 2, 3]];
+    // Independent scalar stencil: forward gradient for u, backward
+    // divergence for p, with 2*c*dt/dx_axis times signed raw drive.
+    let reference = [
+        [2362.5, -1012.5, -1350.0, 337.5, -337.5, 0.0, 0.0],
+        [
+            6_608.205_774_210_813,
+            -2_832.435_331_804_634,
+            -3_770.910_442_406_179,
+            944.777_923_101_544_7,
+            -944.777_923_101_544_7,
+            0.5315625,
+            -4.86,
+        ],
+    ];
+    for (step, expected) in reference.into_iter().enumerate() {
+        solver.step_forward().unwrap();
+        for (pos, truth) in indices.into_iter().zip(expected) {
+            let actual = solver.fields.p[pos];
+            assert!(
+                (actual - truth).abs() <= 1e-8,
+                "step {step} {pos:?}: {actual} != {truth}"
+            );
+        }
+    }
+    // An already prepared scale must never be applied with a different
+    // phase clock, and rejection must leave the wavefield untouched.
+    let before = solver.fields.p.clone();
+    solver.config.dt *= 0.5;
+    let error = solver
+        .step_forward()
+        .expect_err("mutating the prepared tone clock is unsupported");
+    assert!(error.to_string().contains("cannot change timestep"));
+    assert_eq!(solver.fields.p, before);
+}
+
+#[test]
+fn velocity_tone_refuses_overflowing_finite_coefficients_before_propagation() {
+    use aequitas::systems::si::quantities::{Angle, Dimensionless, Frequency, Velocity};
+    use kwavers_source::{GridVelocityTone, VelocityTonePoint};
+    let grid = Grid::new(8, 8, 8, 1e-3, 1e-3, 1e-3).unwrap();
+    let medium = HomogeneousMedium::new(1000.0, 1500.0, 0.0, 0.0, &grid);
+    let dt = 1e-7;
+    let tone = GridVelocityTone::new(
+        &grid,
+        Frequency::from_base(2.5e6),
+        0..2,
+        [VelocityTonePoint {
+            position: [4, 4, 4],
+            weight: Dimensionless::from_base(10.0),
+            amplitude: [f64::MAX, 0.0, 0.0].map(Velocity::from_base),
+            phase: [Angle::from_base(0.0); 3],
+        }],
+    )
+    .unwrap();
+    let source = GridSource {
+        u_tone: Some(tone),
+        u_mode: SourceMode::AdditiveNoCorrection,
+        ..GridSource::new_empty()
+    };
+    let config = FdtdConfig {
+        dt,
+        nt: 2,
+        cfl_factor: 0.2,
+        ..FdtdConfig::default()
+    };
+    let Err(error) = FdtdSolver::new(config, &grid, &medium, source) else {
+        panic!("3 × f64::MAX cannot be injected");
+    };
+    assert!(error
+        .to_string()
+        .contains("scaled velocity tone cannot be represented"));
+}

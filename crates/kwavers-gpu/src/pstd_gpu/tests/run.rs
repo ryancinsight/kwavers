@@ -75,6 +75,7 @@ fn test_gpu_pstd_run_produces_output() {
             pressure_source_correction: true,
             vel_x_indices: &[],
             vel_x_signals: &[],
+            velocity_drive: None,
             velocity_source_correction: false,
             output_request: PstdOutputRequest::with_final_fields_and_peak_pressure(),
         })
@@ -144,6 +145,7 @@ fn large_axis_gpu_pstd_produces_final_pressure() {
             pressure_source_correction: true,
             vel_x_indices: &[],
             vel_x_signals: &[],
+            velocity_drive: None,
             velocity_source_correction: false,
             output_request: PstdOutputRequest::with_final_fields(),
         })
@@ -185,6 +187,7 @@ fn test_gpu_pstd_velocity_source_produces_output() {
             pressure_source_correction: false,
             vel_x_indices: &[src_flat as u32],
             vel_x_signals: &vel_signals,
+            velocity_drive: None,
             velocity_source_correction: true,
             output_request: PstdOutputRequest::sensor_traces(),
         })
@@ -279,6 +282,7 @@ fn test_gpu_pstd_multi_velocity_source_plane_produces_output() {
             pressure_source_correction: false,
             vel_x_indices: &indices,
             vel_x_signals: &vel_signals,
+            velocity_drive: None,
             velocity_source_correction: true,
             output_request: PstdOutputRequest::sensor_traces(),
         })
@@ -359,6 +363,7 @@ fn bench_gpu_pstd_bmode_grid() {
             pressure_source_correction: true,
             vel_x_indices: &[],
             vel_x_signals: &[],
+            velocity_drive: None,
             velocity_source_correction: false,
             output_request: PstdOutputRequest::sensor_traces(),
         })
@@ -406,6 +411,7 @@ fn gpu_pstd_returns_only_the_outputs_each_request_names() {
                 pressure_source_correction: true,
                 vel_x_indices: &[],
                 vel_x_signals: &[],
+                velocity_drive: None,
                 velocity_source_correction: false,
                 output_request,
             })
@@ -429,4 +435,71 @@ fn gpu_pstd_returns_only_the_outputs_each_request_names() {
         (Some(points), None)
     );
     assert_eq!(returned(PstdOutputRequest::sensor_traces()), (None, None));
+}
+
+#[test]
+#[ignore = "requires a native GPU device"]
+fn velocity_window_cache_reuse_does_not_replay_old_batches() {
+    use super::super::source::prepare_gpu_velocity_drive;
+    use aequitas::systems::si::quantities::{Angle, Dimensionless, Frequency, Velocity};
+    use kwavers_source::{GridSource, GridVelocityTone, SourceMode, VelocityTonePoint};
+
+    let shape = [8, 7, 8];
+    let nt = 65;
+    let dt = 0.3e-3 / SOUND_SPEED_WATER_SIM;
+    let grid = kwavers_grid::Grid::new(8, 7, 8, 1e-3, 1e-3, 1e-3).unwrap();
+    let c0 = [SOUND_SPEED_WATER_SIM as f32; 8 * 7 * 8];
+    let source = GridSource {
+        u_tone: Some(
+            GridVelocityTone::new(
+                &grid,
+                Frequency::from_base(1.0),
+                64..65,
+                [VelocityTonePoint {
+                    position: [4, 3, 4],
+                    weight: Dimensionless::from_base(1.0),
+                    amplitude: [1.0, 0.0, 0.0].map(Velocity::from_base),
+                    phase: [Angle::from_base(std::f64::consts::FRAC_PI_2); 3],
+                }],
+            )
+            .unwrap(),
+        ),
+        u_mode: SourceMode::AdditiveNoCorrection,
+        ..GridSource::new_empty()
+    };
+    let prepared = prepare_gpu_velocity_drive(&grid, &source, &c0, dt, nt)
+        .unwrap()
+        .unwrap();
+    let sensor = prepared.indices.clone();
+    let input = |drive, dense| PstdRunInputs {
+        sensor_indices: &sensor,
+        source_indices: &[],
+        source_signals: &[],
+        pressure_source_correction: false,
+        vel_x_indices: &sensor,
+        vel_x_signals: dense,
+        velocity_drive: drive,
+        velocity_source_correction: false,
+        output_request: PstdOutputRequest::sensor_traces(),
+    };
+
+    let mut solver = make_solver(shape, nt).expect("native GPU adapter");
+    let tone = solver.run(input(Some(&prepared), &[])).unwrap().sensor_data;
+    assert_eq!(tone.len(), nt);
+    assert!(tone[..64].iter().all(|v| *v == 0.0));
+    assert!(tone[64].is_finite() && tone[64].abs() > 1.0);
+    assert_eq!(solver.state.scratch_vel_x_data.len(), 33);
+
+    let mut dense = [0.0; 65];
+    dense[31] = 0.25;
+    let warm = solver.run(input(None, &dense)).unwrap().sensor_data;
+    let cold = make_solver(shape, nt)
+        .expect("native GPU adapter")
+        .run(input(None, &dense))
+        .unwrap()
+        .sensor_data;
+    assert_eq!(warm, cold);
+    assert!(warm[31].is_finite() && warm[31].abs() > 1.0);
+    let silent = solver.run(input(None, &[0.0; 65])).unwrap().sensor_data;
+    assert_eq!(silent, [0.0; 65]);
 }

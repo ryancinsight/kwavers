@@ -1,6 +1,7 @@
 //! `encode_source_injection`: pressure-source and velocity-source injection.
 
 use super::super::super::{state::WgpuPstdState, PstdParams};
+use super::super::buffer::VELOCITY_WINDOW;
 use super::StepCtx;
 use hephaestus_core::Result;
 use hephaestus_wgpu::WgpuGroupedSequence;
@@ -8,6 +9,8 @@ use hephaestus_wgpu::WgpuGroupedSequence;
 struct SourceInjection<'a> {
     bind_group: &'a wgpu::BindGroup,
     count: usize,
+    signal_step: u32,
+    signal_stride: u32,
     apply_correction: bool,
     inject_pipeline: &'a wgpu::ComputePipeline,
     add_pipeline: &'a wgpu::ComputePipeline,
@@ -34,6 +37,8 @@ impl WgpuPstdState {
         );
         let source_params = PstdParams {
             axis: injection.count as u32,
+            step: injection.signal_step,
+            nt: injection.signal_stride,
             ..ctx.params(step, 0)
         };
         self.dispatch(
@@ -86,6 +91,8 @@ impl WgpuPstdState {
                 SourceInjection {
                     bind_group: bg_vel,
                     count: ctx.n_vel_x,
+                    signal_step: step % VELOCITY_WINDOW as u32,
+                    signal_stride: ctx.nt.min(VELOCITY_WINDOW as u32),
                     apply_correction: ctx.velocity_source_correction,
                     inject_pipeline: &self.pipelines.inject_vel_x,
                     add_pipeline: &self.pipelines.add_kspace_to_field_ux,
@@ -113,6 +120,8 @@ impl WgpuPstdState {
                 SourceInjection {
                     bind_group: bg,
                     count: ctx.n_src,
+                    signal_step: step,
+                    signal_stride: ctx.nt,
                     apply_correction: ctx.pressure_source_correction,
                     inject_pipeline: &self.pipelines.inject_src,
                     add_pipeline: &self.pipelines.add_kspace_to_density,

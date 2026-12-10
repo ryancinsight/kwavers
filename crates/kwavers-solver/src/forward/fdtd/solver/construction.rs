@@ -212,6 +212,12 @@ impl GenericFdtdSolver<Array3<f64>> {
             [grid.dx, grid.dy, grid.dz],
         )?;
 
+        if let Some(tone) = &source.u_tone {
+            tone.validate_clock(
+                aequitas::systems::si::quantities::Time::from_base(config.dt),
+                config.nt,
+            )?;
+        }
         let source_handler = SourceHandler::new(source, grid)?;
         let shape = (grid.nx, grid.ny, grid.nz);
         let expected_samples = config.nt.checked_add(1).ok_or_else(|| {
@@ -295,7 +301,7 @@ impl GenericFdtdSolver<Array3<f64>> {
         // Precompute k-Wave compatible pressure and velocity source scaling
         let mut source_handler = source_handler;
         source_handler.prepare_pressure_source_scaling(grid, &materials.c0, config.dt);
-        source_handler.prepare_velocity_source_scaling(grid, &materials.c0, config.dt);
+        source_handler.prepare_velocity_source_scaling(grid, &materials.c0, config.dt)?;
 
         // Initialize k-space correction operators when requested.
         // c_ref = mean sound speed over all grid cells (same convention as PSTD).

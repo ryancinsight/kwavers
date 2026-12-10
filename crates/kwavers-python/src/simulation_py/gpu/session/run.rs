@@ -91,6 +91,7 @@ impl GpuPstdSession {
                     pressure_source_correction: false,
                     vel_x_indices: &self.vel_x_indices,
                     vel_x_signals: &self.vel_x_signals,
+                    velocity_drive: None,
                     velocity_source_correction: false,
                     output_request: PstdOutputRequest::sensor_traces(),
                 })

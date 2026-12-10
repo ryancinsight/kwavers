@@ -1,4 +1,5 @@
 use super::SourceHandler;
+use kwavers_core::error::KwaversResult;
 use kwavers_source::SourceMode;
 use leto::Array3 as LetoArray3;
 
@@ -208,58 +209,81 @@ impl SourceHandler {
     /// `set_velocity_source_kappa()`. This matches k-Wave's additive velocity
     /// source injection (Treeby & Cox 2010). `AdditiveNoCorrection` bypasses the
     /// k-space filter for direct injection.
+    ///
+    /// # Errors
+    /// Returns an error if an active procedural tone has a nonfinite phase.
     pub fn inject_force_source(
         &self,
         time_index: usize,
+        dt: f64,
+        ux: &mut LetoArray3<f64>,
+        uy: &mut LetoArray3<f64>,
+        uz: &mut LetoArray3<f64>,
+    ) -> KwaversResult<()> {
+        if let Some(tone) = &self.source.u_tone {
+            let time = aequitas::systems::si::quantities::Time::from_base(time_index as f64 * dt);
+            if let Some(frame) = tone.frame(time_index, time)? {
+                self.inject_velocity_rows(|row| frame.row(row), ux, uy, uz);
+            }
+        } else if let Some(signal) = &self.source.u_signal {
+            if time_index < signal.shape()[2] {
+                let broadcast = signal.shape()[1] == 1;
+                self.inject_velocity_rows(
+                    |row| {
+                        let row = if broadcast { 0 } else { row };
+                        [
+                            signal[[0, row, time_index]],
+                            signal[[1, row, time_index]],
+                            signal[[2, row, time_index]],
+                        ]
+                    },
+                    ux,
+                    uy,
+                    uz,
+                );
+            }
+        }
+        Ok(())
+    }
+
+    fn inject_velocity_rows(
+        &self,
+        row: impl Fn(usize) -> [f64; 3],
         ux: &mut LetoArray3<f64>,
         uy: &mut LetoArray3<f64>,
         uz: &mut LetoArray3<f64>,
     ) {
-        if let Some(signal) = &self.source.u_signal {
-            if time_index < signal.shape()[2] {
-                let mode = self.source.u_mode;
-                let is_scalar_signal = signal.shape()[1] == 1 && (self.u_indices.len()) > 1;
-                let has_kappa = !self.u_kappa.is_empty();
-                // Per-source-point per-axis k-Wave additive scale `2·c₀·Δt/Δα`.
-                // Vectors are populated by `prepare_velocity_source_scaling`;
-                // when empty (e.g. unit tests that bypass solver setup) we
-                // fall back to scale = 1 so existing test fixtures continue
-                // to behave as before. Dirichlet always uses scale = 1
-                // because the signal IS the velocity value.
-                let has_scale = !self.u_scale_x.is_empty();
-
-                for (idx, &(i, j, k, weight)) in self.u_indices.iter().enumerate() {
-                    let sig_idx = if is_scalar_signal { 0 } else { idx };
-                    let kappa = if has_kappa && mode == SourceMode::Additive {
-                        self.u_kappa[idx]
-                    } else {
-                        1.0
-                    };
-                    let (sx, sy, sz) = if has_scale {
-                        (
-                            self.u_scale_x[idx],
-                            self.u_scale_y[idx],
-                            self.u_scale_z[idx],
-                        )
-                    } else {
-                        (1.0, 1.0, 1.0)
-                    };
-                    let val_x = sx * kappa * weight * signal[[0, sig_idx, time_index]];
-                    let val_y = sy * kappa * weight * signal[[1, sig_idx, time_index]];
-                    let val_z = sz * kappa * weight * signal[[2, sig_idx, time_index]];
-
-                    match mode {
-                        SourceMode::Additive | SourceMode::AdditiveNoCorrection => {
-                            ux[[i, j, k]] += val_x;
-                            uy[[i, j, k]] += val_y;
-                            uz[[i, j, k]] += val_z;
-                        }
-                        SourceMode::Dirichlet => {
-                            ux[[i, j, k]] = val_x;
-                            uy[[i, j, k]] = val_y;
-                            uz[[i, j, k]] = val_z;
-                        }
-                    }
+        let mode = self.source.u_mode;
+        let has_kappa = mode == SourceMode::Additive && !self.u_kappa.is_empty();
+        let has_scale = !self.u_scale_x.is_empty();
+        for (idx, &(i, j, k, weight)) in self.u_indices.iter().enumerate() {
+            let kappa = if has_kappa { self.u_kappa[idx] } else { 1.0 };
+            let [sx, sy, sz] = if has_scale {
+                [
+                    self.u_scale_x[idx],
+                    self.u_scale_y[idx],
+                    self.u_scale_z[idx],
+                ]
+            } else {
+                [1.0; 3]
+            };
+            let [x, y, z] = row(idx);
+            let pos = [i, j, k];
+            let [x, y, z] = [
+                sx * kappa * weight * x,
+                sy * kappa * weight * y,
+                sz * kappa * weight * z,
+            ];
+            match mode {
+                SourceMode::Additive | SourceMode::AdditiveNoCorrection => {
+                    ux[pos] += x;
+                    uy[pos] += y;
+                    uz[pos] += z;
+                }
+                SourceMode::Dirichlet => {
+                    ux[pos] = x;
+                    uy[pos] = y;
+                    uz[pos] = z;
                 }
             }
         }

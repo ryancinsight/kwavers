@@ -194,6 +194,7 @@ fn test_fwi_adjoint_gradient_is_valid_descent_direction() {
         u_mask: None,
         u_signal: None,
         u_mode: SourceMode::default(),
+        u_tone: None,
     };
     let mut sensor_mask = Array3::from_elem(dims, false);
     for iy in 3..9 {
@@ -436,6 +437,7 @@ fn test_fwi_pstd_adjoint_gradient_is_valid_descent_direction() {
         u_mask: None,
         u_signal: None,
         u_mode: SourceMode::default(),
+        u_tone: None,
     };
     let mut sensor_mask = Array3::from_elem(dims, false);
     for iy in 12..20 {
@@ -625,6 +627,7 @@ fn test_fwi_heterogeneous_density_gradient_differs_from_baseline() {
         u_mask: None,
         u_signal: None,
         u_mode: SourceMode::default(),
+        u_tone: None,
     };
     let geometry = FwiGeometry::new(source, sensor_mask);
 

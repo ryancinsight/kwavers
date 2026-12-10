@@ -74,3 +74,55 @@ impl Signal for SineWave {
     }
     crate::signal_clone_box!(Signal);
 }
+
+/// Shared phase clock for a constant-frequency signal with per-output phase offsets.
+///
+/// Evaluate once per system timestep, then reuse the two quadratures for
+/// every output. The clock is stateless, so replay and random access do not
+/// accumulate recurrence drift across block boundaries.
+#[derive(Clone, Copy, Debug)]
+pub struct HarmonicCarrier {
+    angular_frequency: f64,
+}
+
+impl HarmonicCarrier {
+    /// Construct a harmonic carrier with a finite, positive angular frequency.
+    ///
+    /// # Errors
+    /// Rejects frequencies that are nonpositive or cannot be converted to a
+    /// finite angular frequency.
+    pub fn new(
+        frequency: aequitas::systems::si::quantities::Frequency<f64>,
+    ) -> kwavers_core::error::KwaversResult<Self> {
+        let angular_frequency = TWO_PI * frequency.as_base();
+        if !angular_frequency.is_finite() || angular_frequency <= 0.0 {
+            return Err(kwavers_core::error::KwaversError::InvalidInput(
+                "harmonic frequency must give a finite positive angular frequency".to_owned(),
+            ));
+        }
+        Ok(Self { angular_frequency })
+    }
+
+    /// Whether this physical time has a representable phase.
+    #[must_use]
+    pub fn phase_is_finite(self, time: aequitas::systems::si::quantities::Time<f64>) -> bool {
+        (self.angular_frequency * time.as_base()).is_finite()
+    }
+
+    /// Return `(sin(ωt), cos(ωt))` at a time validated by [`Self::phase_is_finite`].
+    ///
+    /// # Errors
+    /// Returns an error for nonfinite phase.
+    pub fn quadratures(
+        self,
+        time: aequitas::systems::si::quantities::Time<f64>,
+    ) -> kwavers_core::error::KwaversResult<(f64, f64)> {
+        let phase = self.angular_frequency * time.as_base();
+        if !phase.is_finite() {
+            return Err(kwavers_core::error::KwaversError::InvalidInput(
+                "harmonic phase does not fit in finite f64".to_owned(),
+            ));
+        }
+        Ok(phase.sin_cos())
+    }
+}

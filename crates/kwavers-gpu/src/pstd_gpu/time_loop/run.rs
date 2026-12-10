@@ -9,7 +9,7 @@ use super::super::{
     },
     GpuPstdSolver, PstdParams,
 };
-use super::buffer::check_run_buffer_capacity;
+use super::buffer::{check_run_buffer_capacity, VELOCITY_WINDOW};
 use super::commands::{PstdCommandProvider, WgpuPstdCommandProvider};
 use super::encode::StepCtx;
 use super::passes::{PstdPassProvider, SourceActivity, StepBindGroups, WgpuPstdPassProvider};
@@ -76,18 +76,13 @@ fn mark_active_source_steps(active: &mut [bool], signals: &[f32], source_count: 
     }
 }
 
-fn validate_activity_time_extent(
-    requested_time_steps: usize,
-    pressure_time_steps: usize,
-    velocity_time_steps: usize,
-) -> Result<(), String> {
-    if requested_time_steps == pressure_time_steps && requested_time_steps == velocity_time_steps {
-        return Ok(());
+fn validate_activity_time_extent(requested: usize, pressure: usize) -> Result<(), String> {
+    if requested != pressure {
+        return Err(format!(
+            "GPU PSTD run time-step count {requested} does not match retained pressure activity extent {pressure}"
+        ));
     }
-
-    Err(format!(
-        "GPU PSTD run time-step count {requested_time_steps} does not match retained source-activity extents: pressure {pressure_time_steps}, velocity {velocity_time_steps}"
-    ))
+    Ok(())
 }
 
 fn validate_indices(name: &str, indices: &[u32], total_points: usize) -> Result<(), String> {
@@ -153,18 +148,36 @@ fn validate_run_inputs(
     validate_indices("sensor", inputs.sensor_indices, total_points)?;
     validate_indices("pressure-source", inputs.source_indices, total_points)?;
     validate_indices("x-velocity-source", inputs.vel_x_indices, total_points)?;
+    let rows = inputs.vel_x_indices.len().max(1);
+    let stride = time_steps.clamp(1, VELOCITY_WINDOW);
+    rows.checked_mul(stride)
+        .and_then(|tail| tail.checked_add(rows))
+        .and_then(|total| u32::try_from(total).ok())
+        .ok_or_else(|| "GPU PSTD velocity window exceeds shader addressing".to_owned())?;
     validate_signal_matrix(
         "pressure-source signals",
         inputs.source_signals,
         inputs.source_indices.len(),
         time_steps,
     )?;
-    validate_signal_matrix(
-        "x-velocity-source signals",
-        inputs.vel_x_signals,
-        inputs.vel_x_indices.len(),
-        time_steps,
-    )?;
+    if let Some(drive) = inputs.velocity_drive {
+        if !inputs.vel_x_signals.is_empty()
+            || drive.indices != inputs.vel_x_indices
+            || drive.uses_correction != inputs.velocity_source_correction
+        {
+            return Err(
+                "GPU PSTD velocity drive must own the exact indices and cannot mix with dense rows"
+                    .to_owned(),
+            );
+        }
+    } else {
+        validate_signal_matrix(
+            "x-velocity-source signals",
+            inputs.vel_x_signals,
+            inputs.vel_x_indices.len(),
+            time_steps,
+        )?;
+    }
 
     let sensor_values = inputs
         .sensor_indices
@@ -201,11 +214,13 @@ impl PstdRunState for WgpuPstdState {
         inputs: PstdRunInputs<'_>,
     ) -> Result<PstdRunResult, String> {
         // Retained activity geometry must agree before cache mutation or device work.
-        validate_activity_time_extent(
-            scalars.nt,
-            self.pressure_source_activity.len(),
-            self.velocity_source_activity.len(),
-        )?;
+        validate_activity_time_extent(scalars.nt, self.pressure_source_activity.len())?;
+        if inputs
+            .velocity_drive
+            .is_some_and(|drive| drive.dt.to_bits() != scalars.dt.to_bits())
+        {
+            return Err("GPU PSTD velocity drive and solver timesteps differ".to_owned());
+        }
 
         let n_sensors = inputs.sensor_indices.len();
         let n_src = inputs.source_indices.len();
@@ -222,12 +237,7 @@ impl PstdRunState for WgpuPstdState {
         if !cache_valid {
             self.build_run_cache(scalars, &inputs);
         } else {
-            self.refresh_signal_tails(
-                inputs.source_signals,
-                inputs.vel_x_signals,
-                n_src_safe,
-                n_vel_safe,
-            );
+            self.refresh_pressure_signal_tail(inputs.source_signals, n_src_safe);
         }
 
         if inputs.output_request.includes_final_fields() || records_peak_pressure {
@@ -238,11 +248,6 @@ impl PstdRunState for WgpuPstdState {
             &mut self.pressure_source_activity,
             inputs.source_signals,
             n_src,
-        );
-        mark_active_source_steps(
-            &mut self.velocity_source_activity,
-            inputs.vel_x_signals,
-            n_vel_x,
         );
 
         let buf_sensor_data = self
@@ -260,8 +265,7 @@ impl PstdRunState for WgpuPstdState {
             .bg_sensor_vel
             .as_ref()
             .expect("cache populated above");
-        let commands = WgpuPstdCommandProvider::new(self.device(), self.queue());
-        let passes = WgpuPstdPassProvider::new(self);
+        let commands = WgpuPstdCommandProvider::new(self.context.device(), self.context.queue());
 
         let output_bytes = (self.run_cache.output_storage_len * std::mem::size_of::<f32>()) as u64;
         commands.clear_buffer(buf_sensor_data, output_bytes, "clear_sensor_data");
@@ -274,7 +278,12 @@ impl PstdRunState for WgpuPstdState {
             .map_err(|error| format!("PSTD zero-field stream creation failed: {error}"))?;
         zero_stream
             .encode_grouped_sequence("zero_fields", |sequence| {
-                passes.encode_zero_fields(sequence, &zero_params, bg_sensor, elem_wg);
+                WgpuPstdPassProvider::new(self).encode_zero_fields(
+                    sequence,
+                    &zero_params,
+                    bg_sensor,
+                    elem_wg,
+                );
                 Ok(())
             })
             .map_err(|error| format!("PSTD zero-field encoding failed: {error}"))?;
@@ -284,12 +293,38 @@ impl PstdRunState for WgpuPstdState {
 
         let ctx = scalars.step_context(&inputs, self.run_cache.peak_offset);
 
-        // Batching reduces wgpu API overhead from O(nt) submits to O(nt/STEP_BATCH).
+        // Batching reduces wgpu API overhead from O(nt) submits to O(nt/VELOCITY_WINDOW).
         // Kept at 32 to avoid Windows TDR on long runs.
-        const STEP_BATCH: usize = 32;
         let mut batch_start = 0usize;
         while batch_start < scalars.nt {
-            let batch_end = (batch_start + STEP_BATCH).min(scalars.nt);
+            let batch_end = (batch_start + VELOCITY_WINDOW).min(scalars.nt);
+            let width = scalars.nt.min(VELOCITY_WINDOW);
+            let mut velocity_active = [false; VELOCITY_WINDOW];
+            if n_vel_x != 0 {
+                let tail = &mut self.scratch_vel_x_data[n_vel_safe..];
+                if let Some(source) = inputs.velocity_drive {
+                    source
+                        .fill(tail, width, batch_start..batch_end)
+                        .map_err(|err| err.to_string())?;
+                } else {
+                    let used = batch_end - batch_start;
+                    for (row, samples) in tail.chunks_exact_mut(width).enumerate() {
+                        let start = row * scalars.nt + batch_start;
+                        samples[..used].copy_from_slice(&inputs.vel_x_signals[start..start + used]);
+                        samples[used..].fill(0.0);
+                    }
+                }
+                mark_active_source_steps(&mut velocity_active[..width], tail, n_vel_x);
+                commands.write_buffer(
+                    self.run_cache
+                        .vel_x_data_buf
+                        .as_ref()
+                        .expect("velocity cache populated above"),
+                    (n_vel_safe * std::mem::size_of::<f32>()) as u64,
+                    tail,
+                );
+            }
+            let passes = WgpuPstdPassProvider::new(self);
             let mut stream = hephaestus_device
                 .stream()
                 .map_err(|error| format!("PSTD batch stream creation failed: {error}"))?;
@@ -306,7 +341,7 @@ impl PstdRunState for WgpuPstdState {
                             step as u32,
                             SourceActivity {
                                 pressure: self.pressure_source_activity[step],
-                                velocity: self.velocity_source_activity[step],
+                                velocity: velocity_active[step - batch_start],
                             },
                         )
                     })
@@ -319,7 +354,7 @@ impl PstdRunState for WgpuPstdState {
 
             // Bound queued GPU work so the D3D12 driver does not collapse long
             // simulations into one TDR-sized workload.
-            if (batch_start / STEP_BATCH).is_multiple_of(16) {
+            if (batch_start / VELOCITY_WINDOW).is_multiple_of(16) {
                 commands.poll_wait();
             }
         }
@@ -463,6 +498,7 @@ mod tests {
             pressure_source_correction: false,
             vel_x_indices,
             vel_x_signals: &[],
+            velocity_drive: None,
             velocity_source_correction: false,
             output_request: PstdOutputRequest::sensor_traces(),
         }
@@ -513,21 +549,13 @@ mod tests {
 
     #[test]
     fn activity_time_extent_rejects_smaller_and_larger_runs() {
-        assert_eq!(validate_activity_time_extent(2, 2, 2), Ok(()));
-
-        for requested_time_steps in [1, 3] {
+        assert_eq!(validate_activity_time_extent(2, 2), Ok(()));
+        for requested in [1, 3] {
             assert_eq!(
-                validate_activity_time_extent(requested_time_steps, 2, 2),
-                Err(format!(
-                    "GPU PSTD run time-step count {requested_time_steps} does not match retained source-activity extents: pressure 2, velocity 2"
-                ))
+                validate_activity_time_extent(requested, 2),
+                Err(format!("GPU PSTD run time-step count {requested} does not match retained pressure activity extent 2")),
             );
         }
-
-        assert_eq!(
-            validate_activity_time_extent(2, 2, 3),
-            Err("GPU PSTD run time-step count 2 does not match retained source-activity extents: pressure 2, velocity 3".to_owned())
-        );
     }
 
     #[test]
@@ -539,6 +567,7 @@ mod tests {
             pressure_source_correction: true,
             vel_x_indices: &[3],
             vel_x_signals: &[0.0, 1.0],
+            velocity_drive: None,
             velocity_source_correction: false,
             output_request: PstdOutputRequest::with_peak_pressure(),
         };
@@ -555,6 +584,7 @@ mod tests {
             pressure_source_correction: false,
             vel_x_indices: &[],
             vel_x_signals: &[],
+            velocity_drive: None,
             velocity_source_correction: false,
             output_request: PstdOutputRequest::sensor_traces(),
         };
@@ -574,6 +604,7 @@ mod tests {
             pressure_source_correction: false,
             vel_x_indices: &[],
             vel_x_signals: &[],
+            velocity_drive: None,
             velocity_source_correction: false,
             output_request: PstdOutputRequest::sensor_traces(),
         };
@@ -593,6 +624,7 @@ mod tests {
             pressure_source_correction: false,
             vel_x_indices: &[],
             vel_x_signals: &[],
+            velocity_drive: None,
             velocity_source_correction: false,
             output_request: PstdOutputRequest::sensor_traces(),
         };

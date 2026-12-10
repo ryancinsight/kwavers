@@ -134,6 +134,11 @@ impl PSTDSolver {
         source: GridSource,
     ) -> KwaversResult<Self> {
         config.validate_time_step()?;
+        if config.kspace_method == KSpaceMethod::FullKSpace && source.u_tone.is_some() {
+            return Err(kwavers_core::error::KwaversError::FeatureNotAvailable(
+                "FullKSpace does not inject grid velocity tones".to_owned(),
+            ));
+        }
         let grid = Arc::new(grid);
         let nz_c = grid.nz / 2 + 1; // half-spectrum length for r2c z-axis
         if config.compatibility_mode == CompatibilityMode::Reference {
@@ -222,6 +227,12 @@ impl PSTDSolver {
         })?;
         let sensor_recorder =
             SensorRecorder::new(config.sensor_mask.as_ref(), shape, recorded_states)?;
+        if let Some(tone) = &source.u_tone {
+            tone.validate_clock(
+                aequitas::systems::si::quantities::Time::from_base(config.dt),
+                config.nt,
+            )?;
+        }
         let mut source_handler = SourceHandler::new(source, &grid)?;
         if source_handler.has_velocity_source() {
             // set_velocity_source_kappa uses ifftshift indexing (kk = (k+nz/2)%nz),
@@ -339,7 +350,7 @@ impl PSTDSolver {
             &grid,
             &solver.materials.c0,
             solver.config.dt,
-        );
+        )?;
 
         solver.source_handler.apply_initial_conditions(
             &mut solver.fields.p,

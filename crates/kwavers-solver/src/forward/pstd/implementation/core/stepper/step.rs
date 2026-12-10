@@ -19,6 +19,7 @@ impl PSTDSolver {
     pub fn step_forward(&mut self) -> KwaversResult<()> {
         let dt = self.config.dt;
         let time_index = self.time_step_index;
+        self.source_handler.validate_tone_step(dt, time_index)?;
 
         // FullKSpace → exact second-order k-space pressure propagator. StandardPSTD
         // and Hybrid both fall through to the split-field first-order kernel below
@@ -40,10 +41,11 @@ impl PSTDSolver {
         if self.source_handler.has_velocity_source() {
             self.source_handler.inject_force_source(
                 time_index,
+                dt,
                 &mut self.fields.ux,
                 &mut self.fields.uy,
                 &mut self.fields.uz,
-            );
+            )?;
         }
 
         self.update_density(dt)?;
