@@ -37,11 +37,116 @@
 use super::super::intramembrane_cavitation::{CapacitanceSource, PhaseCycle};
 use super::capacitance::bls_capacitance;
 use super::pressures::{
-    curvature_radius, elastic_pressure, electrical_pressure, gas_pressure, initial_gas_mol,
-    molecular_pressure, rest_gap, A_RADIUS_M, C0_MOL_M3, DELTA0_M, DGL_M2_S, KH_PA_M3_MOL,
-    MU_L_PA_S, MU_S_PA_S, P0_PA, RHO_L_KG_M3, XI_M,
+    curvature_radius, elastic_pressure, elastic_tension, electrical_pressure, gas_pressure,
+    initial_gas_mol, molecular_pressure, rest_gap, A_RADIUS_M, C0_MOL_M3, DELTA0_M, DGL_M2_S,
+    KH_PA_M3_MOL, MU_L_PA_S, MU_S_PA_S, P0_PA, RHO_L_KG_M3, XI_M,
 };
 use std::f64::consts::PI;
+
+/// Flow (transport / dissipation) parameters of the transient leaflet ODE —
+/// the subset of the BLS parameter set that enters the *rate* terms
+/// (inertia, viscous loss, gas exchange), as opposed to the equilibrium
+/// pressure terms of [`super::pressures`], whose constants are shared.
+///
+/// Three named parameter sets are provided:
+///
+/// - [`FlowParameters::reference`] — the PySONIC reference-implementation
+///   values compiled into [`super::pressures`] (`μ_L = 7×10⁻⁴ Pa·s`,
+///   `ρ_L = 1075 kg/m³`, `D_gl = 3.68×10⁻⁹ m²/s`,
+///   `k_H = 1.613×10⁵ Pa·m³/mol`). This is the default and preserves the
+///   behaviour validated against Plaksin Fig. 1.
+/// - [`FlowParameters::table_si`] — the values printed in Plaksin et al.
+///   (2014) Supplemental Table SI (`μ_L = 0.7×10⁻³ Pa·s`,
+///   `ρ_L = 1028 kg/m³`, `D_a = 3×10⁻⁹ m²/s`,
+///   `k_a = 1.63×10⁵ Pa·m³/mol`).
+/// - [`FlowParameters::viscosity_augmented`] — Table SI with the
+///   surrounding-medium viscosity slot `μ_L` set to **0.27 Pa·s**, the
+///   value fitted once to the Ye et al. thresholds and then independently
+///   corroborated by bilayer-core microviscosity measurements (Plaksin,
+///   Kimmel & Shoham, npj Acoustics 2, 45 (2026)). The leaflet viscosity
+///   `μ_S = 0.035 Pa·s` is a *different* slot and is never rescaled.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FlowParameters {
+    /// Surrounding-medium density `ρ_L` [kg/m³] (inertial term).
+    pub rho_l_kg_m3: f64,
+    /// Leaflet dynamic viscosity `μ_S` [Pa·s] (leaflet viscous loss).
+    pub mu_s_pa_s: f64,
+    /// Surrounding-medium dynamic viscosity `μ_L` [Pa·s] (fluid viscous
+    /// loss). This is the slot the npj viscosity augmentation occupies.
+    pub mu_l_pa_s: f64,
+    /// Dissolved-gas diffusivity `D_gl` [m²/s] (gas exchange).
+    pub d_gl_m2_s: f64,
+    /// Henry constant `k_H` [Pa·m³/mol] (gas exchange equilibrium).
+    pub k_h_pa_m3_mol: f64,
+    /// Dissolved-gas molar concentration `C₀` [mol/m³].
+    pub c0_mol_m3: f64,
+    /// Gas boundary-layer thickness `ξ` `m`.
+    pub xi_m: f64,
+}
+
+impl FlowParameters {
+    /// PySONIC reference-implementation values (the historical defaults).
+    #[must_use]
+    pub fn reference() -> Self {
+        Self {
+            rho_l_kg_m3: RHO_L_KG_M3,
+            mu_s_pa_s: MU_S_PA_S,
+            mu_l_pa_s: MU_L_PA_S,
+            d_gl_m2_s: DGL_M2_S,
+            k_h_pa_m3_mol: KH_PA_M3_MOL,
+            c0_mol_m3: C0_MOL_M3,
+            xi_m: XI_M,
+        }
+    }
+
+    /// Plaksin et al. (2014) Supplemental Table SI values, as printed
+    /// (`μ_L = 0.7×10⁻³ Pa·s` in the surrounding-medium slot).
+    #[must_use]
+    pub fn table_si() -> Self {
+        Self {
+            rho_l_kg_m3: 1028.0,
+            mu_s_pa_s: 0.035,
+            mu_l_pa_s: 0.7e-3,
+            d_gl_m2_s: 3.0e-9,
+            k_h_pa_m3_mol: 1.63e5,
+            c0_mol_m3: 0.62,
+            xi_m: 0.5e-9,
+        }
+    }
+
+    /// Table SI with the viscosity augmentation of the npj Acoustics
+    /// regime paper: `μ_L = 0.27 Pa·s` in the surrounding-medium slot
+    /// (fitted once to the Ye et al. thresholds, then corroborated by
+    /// Kubankova et al. 2019 microviscosity measurements); `μ_S` and all
+    /// transport values remain at their Table SI values.
+    #[must_use]
+    pub fn viscosity_augmented() -> Self {
+        Self {
+            mu_l_pa_s: 0.27,
+            ..Self::table_si()
+        }
+    }
+
+    /// Copy with the surrounding-medium viscosity `μ_L` replaced (the
+    /// sensitivity-band constructor: the npj Supplementary Note 3 band is
+    /// `μ_L ∈ [0.20, 0.35] Pa·s`).
+    #[must_use]
+    pub fn with_mu_l(self, mu_l_pa_s: f64) -> Self {
+        Self { mu_l_pa_s, ..self }
+    }
+
+    /// Physical-consistency predicate.
+    #[must_use]
+    pub fn is_valid(&self) -> bool {
+        self.rho_l_kg_m3 > 0.0
+            && self.mu_s_pa_s > 0.0
+            && self.mu_l_pa_s > 0.0
+            && self.d_gl_m2_s > 0.0
+            && self.k_h_pa_m3_mol > 0.0
+            && self.c0_mol_m3 > 0.0
+            && self.xi_m > 0.0
+    }
+}
 
 /// Relative lower bound on deflection (critical compression), `Z_min = −0.49·Δ`
 /// (PySONIC `rel_Zmin`).
@@ -82,16 +187,17 @@ fn balanced_deflection(ng: f64, qm: f64, pac: f64, delta: f64) -> f64 {
 }
 
 /// Leaflet viscous pressure `−12·U·δ₀·μ_S/R² − 4·U·μ_L/|R|` (PySONIC
-/// `PVleaflet + PVfluid`).
+/// `PVleaflet + PVfluid`), with the viscosities taken from `flow`.
 #[inline]
-fn viscous_pressure(u: f64, r: f64) -> f64 {
-    -12.0 * u * DELTA0_M * MU_S_PA_S / (r * r) - 4.0 * u * MU_L_PA_S / r.abs()
+fn viscous_pressure(u: f64, r: f64, flow: &FlowParameters) -> f64 {
+    -12.0 * u * DELTA0_M * flow.mu_s_pa_s / (r * r) - 4.0 * u * flow.mu_l_pa_s / r.abs()
 }
 
-/// Gas molar flux `2·S(Z)·D_gl·(C₀ − P_g/k_H)/ξ` [mol/s] (PySONIC `gasFlux`).
+/// Gas molar flux `2·S(Z)·D_gl·(C₀ − P_g/k_H)/ξ` [mol/s] (PySONIC `gasFlux`),
+/// with the transport coefficients taken from `flow`.
 #[inline]
-fn gas_flux(z: f64, pg: f64) -> f64 {
-    2.0 * surface(z) * DGL_M2_S * (C0_MOL_M3 - pg / KH_PA_M3_MOL) / XI_M
+fn gas_flux(z: f64, pg: f64, flow: &FlowParameters) -> f64 {
+    2.0 * surface(z) * flow.d_gl_m2_s * (flow.c0_mol_m3 - pg / flow.k_h_pa_m3_mol) / flow.xi_m
 }
 
 /// Mechanical state derivative `[dU, dZ, dn_g]` (SI units: m/s², m/s, mol/s).
@@ -100,20 +206,96 @@ fn gas_flux(z: f64, pg: f64) -> f64 {
 /// caller (an O(1) table lookup during integration; see [`PmTable`]), keeping the
 /// hot path free of the per-step quadrature.
 #[inline]
-fn derivatives(u: f64, z: f64, ng: f64, qm: f64, pac: f64, delta: f64, pm: f64) -> (f64, f64, f64) {
+fn derivatives(
+    u: f64,
+    z: f64,
+    ng: f64,
+    qm: f64,
+    pac: f64,
+    delta: f64,
+    pm: f64,
+    flow: &FlowParameters,
+) -> (f64, f64, f64) {
     let r = curvature_radius(z);
     let ptot = pm + gas_pressure(ng, z, delta) - P0_PA - pac
         + elastic_pressure(z)
-        + viscous_pressure(u, r)
+        + viscous_pressure(u, r, flow)
         + electrical_pressure(z, qm);
     // accP + accNL: P_tot/(ρ_L·|R|) − 3U²/(2R).
     let du = if r.is_finite() {
-        ptot / (RHO_L_KG_M3 * r.abs()) - 1.5 * u * u / r
+        ptot / (flow.rho_l_kg_m3 * r.abs()) - 1.5 * u * u / r
     } else {
         0.0
     };
     let pg = gas_pressure(ng, z, delta);
-    (du, u, gas_flux(z, pg))
+    (du, u, gas_flux(z, pg, flow))
+}
+
+/// Quasi-steady leaflet velocity: the root `U` of the acceleration balance
+/// with `dU/dt = 0`,
+///
+/// ```text
+/// (3·ρ_L·|R|/(2R))·U² + c_v·U − P_other = 0,
+/// c_v = 12·δ₀·μ_S/R² + 4·μ_L/|R|   (viscous coefficient),
+/// P_other = P_M + P_g − P₀ − P_ac + P_E + P_elec   (non-viscous pressures).
+/// ```
+///
+/// This is the singular-perturbation (overdamped) reduction of the leaflet
+/// ODE: the velocity relaxes on `τ_U = ρ_L·|R|/c_v`, which is orders of
+/// magnitude shorter than the carrier period across the whole NICE regime
+/// (`τ_U ≈ 1 ns` at `μ_L = 7×10⁻⁴ Pa·s`, `≈ 3 ps` at `μ_L = 0.27 Pa·s`,
+/// versus `T ≥ 0.34 µs`), so `U` is slaved to the instantaneous pressures.
+/// The root is evaluated in the rationalised form
+/// `U = 2·P_other/(c_v + √(c_v² + 4α·P_other))`, continuous with the linear
+/// limit `U = P_other/c_v`; if the discriminant is negative (a regime the
+/// quadratic cannot balance) the nonlinear term is dropped.
+#[inline]
+fn quasi_steady_velocity(
+    z: f64,
+    ng: f64,
+    qm: f64,
+    pac: f64,
+    delta: f64,
+    pm: f64,
+    flow: &FlowParameters,
+) -> f64 {
+    let r = curvature_radius(z);
+    if !r.is_finite() {
+        return 0.0;
+    }
+    let p_other = pm + gas_pressure(ng, z, delta) - P0_PA - pac
+        + elastic_pressure(z)
+        + electrical_pressure(z, qm);
+    let c_v = 12.0 * DELTA0_M * flow.mu_s_pa_s / (r * r) + 4.0 * flow.mu_l_pa_s / r.abs();
+    let alpha = 1.5 * flow.rho_l_kg_m3 * r.abs() / r;
+    let disc = c_v * c_v + 4.0 * alpha * p_other;
+    if disc < 0.0 {
+        return p_other / c_v;
+    }
+    let denom = c_v + disc.sqrt();
+    if denom.abs() < f64::MIN_POSITIVE {
+        0.0
+    } else {
+        2.0 * p_other / denom
+    }
+}
+
+/// Overdamped derivative: `dZ/dt = U_qs(Z, n_g, t)` with `U` eliminated by
+/// [`quasi_steady_velocity`]; the gas equation is unchanged. The returned
+/// first component carries `U_qs` so the shared RK4 state stays consistent.
+#[inline]
+fn derivatives_overdamped(
+    z: f64,
+    ng: f64,
+    qm: f64,
+    pac: f64,
+    delta: f64,
+    pm: f64,
+    flow: &FlowParameters,
+) -> (f64, f64, f64) {
+    let u = quasi_steady_velocity(z, ng, qm, pac, delta, pm, flow);
+    let pg = gas_pressure(ng, z, delta);
+    (u, u, gas_flux(z, pg, flow))
 }
 
 /// Precomputed lookup table of the exact area-averaged intermolecular pressure
@@ -184,6 +366,18 @@ pub struct BilayerSonophoreDynamic {
     /// Peak leaflet deflection over the steady cycle `m` (the only `Z` datum
     /// retained; the full `Z(t)` array is not stored).
     peak_deflection_m: f64,
+    /// Leaflet elastic tension `T(Z) = k_A·(Z/a)²` [N/m] sampled over the
+    /// steady cycle on the same phase grid as the capacitance cycle. This is
+    /// the mechanical output that gates tension-sensitive (mechanosensitive)
+    /// channels in the coupled slice.
+    tension_cycle_n_m: Vec<f64>,
+    /// Peak leaflet tension over the steady cycle [N/m].
+    peak_tension_n_m: f64,
+    /// Angular carrier frequency [rad/ms] (phase interpolation of the
+    /// tension cycle).
+    omega_rad_ms: f64,
+    /// Flow parameters the steady cycle was integrated with.
+    flow: FlowParameters,
 }
 
 /// One classic RK4 step of the mechanical state over `dt` (SI), using the
@@ -197,16 +391,25 @@ fn rk4_step(
     delta: f64,
     pac: &impl Fn(f64) -> f64,
     pm: &PmTable,
+    flow: &FlowParameters,
+    overdamped: bool,
 ) -> (f64, f64, f64) {
     let (u, z, ng) = s;
     let add = |w: f64, k: &(f64, f64, f64)| (u + w * k.0, z + w * k.1, ng + w * k.2);
-    let k1 = derivatives(u, z, ng, qm0, pac(t), delta, pm.at(z));
+    let deriv = |su: f64, sz: f64, sng: f64, p: f64, pmz: f64| -> (f64, f64, f64) {
+        if overdamped {
+            derivatives_overdamped(sz, sng, qm0, p, delta, pmz, flow)
+        } else {
+            derivatives(su, sz, sng, qm0, p, delta, pmz, flow)
+        }
+    };
+    let k1 = deriv(u, z, ng, pac(t), pm.at(z));
     let s2 = add(0.5 * dt, &k1);
-    let k2 = derivatives(s2.0, s2.1, s2.2, qm0, pac(t + 0.5 * dt), delta, pm.at(s2.1));
+    let k2 = deriv(s2.0, s2.1, s2.2, pac(t + 0.5 * dt), pm.at(s2.1));
     let s3 = add(0.5 * dt, &k2);
-    let k3 = derivatives(s3.0, s3.1, s3.2, qm0, pac(t + 0.5 * dt), delta, pm.at(s3.1));
+    let k3 = deriv(s3.0, s3.1, s3.2, pac(t + 0.5 * dt), pm.at(s3.1));
     let s4 = add(dt, &k3);
-    let k4 = derivatives(s4.0, s4.1, s4.2, qm0, pac(t + dt), delta, pm.at(s4.1));
+    let k4 = deriv(s4.0, s4.1, s4.2, pac(t + dt), pm.at(s4.1));
     (
         u + dt / 6.0 * (k1.0 + 2.0 * k2.0 + 2.0 * k3.0 + k4.0),
         z + dt / 6.0 * (k1.1 + 2.0 * k2.1 + 2.0 * k3.1 + k4.1),
@@ -233,12 +436,98 @@ impl BilayerSonophoreDynamic {
     /// Construct by integrating the leaflet ODE to its steady cycle under an
     /// acoustic carrier of peak pressure `pressure_amp_pa` `Pa` and frequency
     /// `freq_mhz` `MHz`, with resting charge set by `v_rest_mv` and rest
-    /// capacitance `cm0_uf_cm2` [µF/cm²].
+    /// capacitance `cm0_uf_cm2` [µF/cm²], using the reference
+    /// [`FlowParameters`] (PySONIC values).
     ///
     /// Uses adaptive step-doubling RK4 (the leaflet ODE is stiff near the steric
     /// wall, so a fixed step is not stable at therapeutic amplitudes).
     #[must_use]
     pub fn new(cm0_uf_cm2: f64, freq_mhz: f64, pressure_amp_pa: f64, v_rest_mv: f64) -> Self {
+        Self::with_flow_parameters(
+            cm0_uf_cm2,
+            freq_mhz,
+            pressure_amp_pa,
+            v_rest_mv,
+            FlowParameters::reference(),
+        )
+    }
+
+    /// Construct with explicit [`FlowParameters`] — the entry point for the
+    /// Table SI parameter set and for the viscosity-augmented NICE model
+    /// (`μ_L = 0.27 Pa·s` in the surrounding-medium slot; see
+    /// [`FlowParameters::viscosity_augmented`]).
+    ///
+    /// **Stiffness warning:** the full explicit integrator is practical
+    /// only while the leaflet-velocity timescale `τ_U = ρ_L·|R|/c_v` stays
+    /// resolvable; at `μ_L = 0.27 Pa·s` (`τ_U ≈ 3 ps`) the adaptive
+    /// stepper collapses toward its step floor and the construction can
+    /// exhaust its step budget before the cycle settles, silently
+    /// recording a degenerate (constant) cycle. For the
+    /// viscosity-augmented parameter set use
+    /// [`Self::with_flow_parameters_overdamped`].
+    #[must_use]
+    pub fn with_flow_parameters(
+        cm0_uf_cm2: f64,
+        freq_mhz: f64,
+        pressure_amp_pa: f64,
+        v_rest_mv: f64,
+        flow: FlowParameters,
+    ) -> Self {
+        Self::build(
+            cm0_uf_cm2,
+            freq_mhz,
+            pressure_amp_pa,
+            v_rest_mv,
+            flow,
+            false,
+        )
+    }
+
+    /// Construct with explicit [`FlowParameters`], integrating the
+    /// **overdamped reduction** of the leaflet ODE: the leaflet velocity
+    /// is eliminated algebraically ([`quasi_steady_velocity`]) and only
+    /// `(Z, n_g)` are integrated. The reduction is the singular
+    /// perturbation of the full ODE for `τ_U ≪ T`, which holds across the
+    /// NICE regime (worst case `τ_U/T ≈ 3×10⁻³` at `μ_L = 7×10⁻⁴ Pa·s`,
+    /// `≈ 10⁻⁵` at `μ_L = 0.27 Pa·s`), and it removes the stiffness that
+    /// makes the explicit full-ODE stepper unusable at the augmented
+    /// viscosity.
+    ///
+    /// **Regime note (measured, not assumed):** each integrator has a
+    /// domain in which it is the usable one. The full ODE is validated at
+    /// the reference viscosity (Plaksin Fig. 1) and degenerates at
+    /// `μ_L = 0.27 Pa·s` (step-budget truncation, constant recorded
+    /// cycle). The reduction is validated in the augmented regime — at
+    /// 0.5 MHz / 500 kPa it produces the full asymmetric capacitance
+    /// cycle (`C_m ∈ [0.173, 1.325] µF/cm²`, peak deflection 9.8 nm,
+    /// against the full ODE's `[0.165, 1.354]` and 10.5 nm at reference
+    /// parameters) and, through the membrane, the Plaksin Fig. 2
+    /// post-stimulus AP at 0.35 MHz / 100 kPa — but at the reference
+    /// viscosity its own stepper is wall-pinned by stage overshoot (the
+    /// reduced `Z` dynamics are stiff there in the opposite direction).
+    /// Use the full ODE at reference/Table SI viscosities and this
+    /// reduction for the viscosity-augmented set.
+    #[must_use]
+    pub fn with_flow_parameters_overdamped(
+        cm0_uf_cm2: f64,
+        freq_mhz: f64,
+        pressure_amp_pa: f64,
+        v_rest_mv: f64,
+        flow: FlowParameters,
+    ) -> Self {
+        Self::build(cm0_uf_cm2, freq_mhz, pressure_amp_pa, v_rest_mv, flow, true)
+    }
+
+    /// Shared construction: integrate to the steady cycle (full ODE or
+    /// overdamped reduction) and record one period.
+    fn build(
+        cm0_uf_cm2: f64,
+        freq_mhz: f64,
+        pressure_amp_pa: f64,
+        v_rest_mv: f64,
+        flow: FlowParameters,
+        overdamped: bool,
+    ) -> Self {
         let f_hz = freq_mhz * 1.0e6;
         let omega_si = 2.0 * PI * f_hz;
         let omega_rad_ms = 2.0 * PI * 1.0e3 * freq_mhz;
@@ -269,9 +558,19 @@ impl BilayerSonophoreDynamic {
         // it meets tolerance or hits `dt_min`; `*dt` then holds the accepted step.
         let advance = |s: (f64, f64, f64), t: f64, dt: &mut f64| -> (f64, f64, f64) {
             loop {
-                let full = rk4_step(s, t, *dt, qm0, delta, &pac, &pm);
-                let half = rk4_step(s, t, 0.5 * *dt, qm0, delta, &pac, &pm);
-                let two = rk4_step(half, t + 0.5 * *dt, 0.5 * *dt, qm0, delta, &pac, &pm);
+                let full = rk4_step(s, t, *dt, qm0, delta, &pac, &pm, &flow, overdamped);
+                let half = rk4_step(s, t, 0.5 * *dt, qm0, delta, &pac, &pm, &flow, overdamped);
+                let two = rk4_step(
+                    half,
+                    t + 0.5 * *dt,
+                    0.5 * *dt,
+                    qm0,
+                    delta,
+                    &pac,
+                    &pm,
+                    &flow,
+                    overdamped,
+                );
                 let err = (two.1 - full.1).abs();
                 // Accept once tolerance is met OR the step floor is reached. The
                 // `dt_min` branch must accept unconditionally (even on a non-finite
@@ -356,10 +655,16 @@ impl BilayerSonophoreDynamic {
             .iter()
             .map(|&zz| bls_capacitance(zz, cm0_uf_cm2, A_RADIUS_M, delta))
             .collect();
+        let tension_cycle_n_m: Vec<f64> = z_cycle.iter().map(|&zz| elastic_tension(zz)).collect();
+        let peak_tension_n_m = tension_cycle_n_m.iter().cloned().fold(f64::MIN, f64::max);
 
         Self {
             cycle: PhaseCycle::new(cm0_uf_cm2, omega_rad_ms, cm_cycle),
             peak_deflection_m,
+            tension_cycle_n_m,
+            peak_tension_n_m,
+            omega_rad_ms,
+            flow,
         }
     }
 
@@ -368,6 +673,37 @@ impl BilayerSonophoreDynamic {
     #[must_use]
     pub fn peak_deflection_m(&self) -> f64 {
         self.peak_deflection_m
+    }
+
+    /// Peak leaflet elastic tension over the steady cycle [N/m].
+    #[inline]
+    #[must_use]
+    pub fn peak_tension_n_m(&self) -> f64 {
+        self.peak_tension_n_m
+    }
+
+    /// Flow parameters this source's steady cycle was integrated with.
+    #[inline]
+    #[must_use]
+    pub fn flow_parameters(&self) -> FlowParameters {
+        self.flow
+    }
+
+    /// Leaflet elastic tension `T(Z(t)) = k_A·(Z/a)²` [N/m] at absolute time
+    /// `t_ms`, interpolated on the steady cycle by carrier phase (the same
+    /// phase convention as the capacitance cycle). This is the mechanical
+    /// drive seen by tension-gated (mechanosensitive) channels coupled to
+    /// the sonophore.
+    #[inline]
+    #[must_use]
+    pub fn leaflet_tension_n_m(&self, t_ms: f64) -> f64 {
+        let arr = &self.tension_cycle_n_m;
+        let n = arr.len();
+        let phase = (self.omega_rad_ms * t_ms).rem_euclid(2.0 * PI);
+        let x = phase / (2.0 * PI) * n as f64;
+        let i = (x.floor() as usize) % n;
+        let frac = x - x.floor();
+        arr[i] * (1.0 - frac) + arr[(i + 1) % n] * frac
     }
 }
 

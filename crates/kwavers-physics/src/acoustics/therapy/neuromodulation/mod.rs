@@ -99,6 +99,7 @@ pub mod membrane;
 pub mod nice;
 pub mod protocol;
 pub mod sonic;
+pub mod sonophore_slice;
 
 #[cfg(test)]
 mod tests;
@@ -106,7 +107,7 @@ mod tests;
 pub use analysis::ThresholdQuery;
 pub use bls::{
     bls_capacitance, quasistatic_deflection, rest_gap, BilayerSonophore, BilayerSonophoreDynamic,
-    BilayerSonophoreQuasistatic, LEAFLET_GAP_M, SONOPHORE_RADIUS_M,
+    BilayerSonophoreQuasistatic, FlowParameters, LEAFLET_GAP_M, SONOPHORE_RADIUS_M,
 };
 pub use cortical::CorticalNeuron;
 pub use hodgkin_huxley::{simulate_hh, HhParams, HhState, HhTrace, SPIKE_THRESHOLD_MV};
@@ -120,3 +121,9 @@ pub use protocol::{
     itrusst_assess, tissue_dosimetry, ItrusstAssessment, PulseTrainDosimetry, PulseTrainProtocol,
 };
 pub use sonic::{simulate_sonic, SonicConfig};
+pub use sonophore_slice::{
+    intensity_w_cm2, simulate_sonophore_slice, simulate_sonophore_sonic, spikes_for_success_rate,
+    success_rate_percent, ye_spike_count, ye_spike_count_carrier_resolved,
+    ye_threshold_pressure_pa, NiceParameters, SliceConfig, SonicSliceConfig, TensionGatedChannel,
+    MU_L_FITTED_PA_S, MU_L_SENSITIVITY_BAND_PA_S, OVERDAMPED_MU_L_MIN_PA_S, YE_PULSE_MS,
+};

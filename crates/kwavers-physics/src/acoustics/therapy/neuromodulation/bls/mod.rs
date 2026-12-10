@@ -15,5 +15,5 @@ pub mod dynamics;
 pub mod pressures;
 
 pub use capacitance::{bls_capacitance, BilayerSonophore, LEAFLET_GAP_M, SONOPHORE_RADIUS_M};
-pub use dynamics::BilayerSonophoreDynamic;
+pub use dynamics::{BilayerSonophoreDynamic, FlowParameters};
 pub use pressures::{quasistatic_deflection, rest_gap, BilayerSonophoreQuasistatic};
