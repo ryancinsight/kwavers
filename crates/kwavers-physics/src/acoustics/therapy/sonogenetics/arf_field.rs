@@ -12,10 +12,16 @@
 //!
 //! Acoustic radiation force body force density (Nyborg 1965; Nightingale 2002):
 //!
-//!   F(x) = 2 · α(x) · I(x) / c(x)        [N/m³]
+//!   F(x) = 2 · α_abs(x) · I(x) / c(x)        [N/m³]
 //!
 //! The factor 2 applies to a progressive wave in an absorbing medium where all
 //! absorbed momentum is transferred to the medium (Sarvazyan 2010 Eq. 4).
+//! The coefficient is the **absorbed** attenuation α_abs = φ·α_total: only
+//! absorbed momentum is transferred; scattered momentum is redistributed,
+//! not deposited. [`VolumetricArfField::finalize`] takes α_abs directly;
+//! [`VolumetricArfField::finalize_with_absorption_fraction`] takes the
+//! total attenuation and the per-voxel absorption fraction φ (kwavers
+//! #1726).
 //!
 //! # Usage
 //!
@@ -114,7 +120,11 @@ impl VolumetricArfField {
     ///
     /// # Arguments
     ///
-    /// - `absorption`   — per-voxel absorption coefficient α(x) [Np/m]
+    /// - `absorption`   — per-voxel **absorbed** attenuation coefficient
+    ///   α_abs(x) [Np/m]. Callers holding the medium's *total* attenuation
+    ///   must use [`finalize_with_absorption_fraction`][Self::finalize_with_absorption_fraction]
+    ///   instead — passing total α here silently assumes an absorption
+    ///   fraction of 1.00 (kwavers #1726).
     /// - `sound_speed`  — per-voxel sound speed c(x) [m/s]; must be > 0
     /// - `density`      — per-voxel density ρ(x) [kg/m³]; must be > 0
     ///
@@ -126,11 +136,47 @@ impl VolumetricArfField {
     ///
     /// ```text
     /// I(x) = ⟨p²⟩ / (ρ·c)       [Poynting vector; Temkin 2001 §2.5]
-    /// F(x) = 2·α·I / c           [Nyborg 1965; Sarvazyan 2010 Eq. 4]
+    /// F(x) = 2·α_abs·I / c       [Nyborg 1965; Sarvazyan 2010 Eq. 4]
     /// ```
     pub fn finalize(
         &mut self,
         absorption: &Array3<f64>,
+        sound_speed: &Array3<f64>,
+        density: &Array3<f64>,
+    ) -> KwaversResult<()> {
+        self.finalize_impl(absorption, None, sound_speed, density)
+    }
+
+    /// Finalize from the **total** attenuation field and the per-voxel
+    /// absorption fraction (kwavers #1726).
+    ///
+    /// The body force uses α_abs = fraction · α_total per voxel; the
+    /// intensity is unaffected by the fraction. At fraction 1.00 everywhere
+    /// the result is bit-identical to [`finalize`][Self::finalize] with the
+    /// same total field (multiplication by 1.0 is exact in IEEE-754).
+    ///
+    /// # Errors
+    ///
+    /// Returns `Err(KwaversError::Validation(...))` if no samples have been accumulated.
+    pub fn finalize_with_absorption_fraction(
+        &mut self,
+        absorption_total: &Array3<f64>,
+        absorption_fraction: &Array3<f64>,
+        sound_speed: &Array3<f64>,
+        density: &Array3<f64>,
+    ) -> KwaversResult<()> {
+        self.finalize_impl(
+            absorption_total,
+            Some(absorption_fraction),
+            sound_speed,
+            density,
+        )
+    }
+
+    fn finalize_impl(
+        &mut self,
+        absorption: &Array3<f64>,
+        absorption_fraction: Option<&Array3<f64>>,
         sound_speed: &Array3<f64>,
         density: &Array3<f64>,
     ) -> KwaversResult<()> {
@@ -143,28 +189,53 @@ impl VolumetricArfField {
             }));
         }
         let scale = 1.0 / self.n_samples as f64;
-        zip_mut_pair(
-            self.intensity.view_mut(),
-            self.arf_density.view_mut(),
-            (
-                self.p_sq_sum.view(),
-                absorption.view(),
-                sound_speed.view(),
-                density.view(),
+        match absorption_fraction {
+            None => zip_mut_pair(
+                self.intensity.view_mut(),
+                self.arf_density.view_mut(),
+                (
+                    self.p_sq_sum.view(),
+                    absorption.view(),
+                    sound_speed.view(),
+                    density.view(),
+                ),
+                |intensity, arf, (&p_sq, &alpha, &c, &rho)| {
+                    let p_sq_mean = p_sq * scale;
+                    if c > 0.0 && rho > 0.0 {
+                        // I(x) = ⟨p²⟩ / (ρ·c)  [W/m²]
+                        *intensity = p_sq_mean / (rho * c);
+                        // F(x) = 2·α_abs·I / c  [N/m³]
+                        *arf = 2.0 * alpha * *intensity / c;
+                    } else {
+                        *intensity = 0.0;
+                        *arf = 0.0;
+                    }
+                },
             ),
-            |intensity, arf, (&p_sq, &alpha, &c, &rho)| {
-                let p_sq_mean = p_sq * scale;
-                if c > 0.0 && rho > 0.0 {
-                    // I(x) = ⟨p²⟩ / (ρ·c)  [W/m²]
-                    *intensity = p_sq_mean / (rho * c);
-                    // F(x) = 2·α·I / c  [N/m³]
-                    *arf = 2.0 * alpha * *intensity / c;
-                } else {
-                    *intensity = 0.0;
-                    *arf = 0.0;
-                }
-            },
-        );
+            Some(fraction) => zip_mut_pair(
+                self.intensity.view_mut(),
+                self.arf_density.view_mut(),
+                (
+                    self.p_sq_sum.view(),
+                    absorption.view(),
+                    fraction.view(),
+                    sound_speed.view(),
+                    density.view(),
+                ),
+                |intensity, arf, (&p_sq, &alpha_total, &phi, &c, &rho)| {
+                    let p_sq_mean = p_sq * scale;
+                    if c > 0.0 && rho > 0.0 {
+                        // I(x) = ⟨p²⟩ / (ρ·c)  [W/m²]
+                        *intensity = p_sq_mean / (rho * c);
+                        // F(x) = 2·α_abs·I / c with α_abs = φ·α_total  [N/m³]
+                        *arf = 2.0 * (alpha_total * phi) * *intensity / c;
+                    } else {
+                        *intensity = 0.0;
+                        *arf = 0.0;
+                    }
+                },
+            ),
+        }
         Ok(())
     }
 
@@ -292,6 +363,70 @@ mod tests {
         let density = Array3::from_elem([2, 2, 2], DENSITY_WATER_NOMINAL);
         arf.finalize(&absorption, &sound_speed, &density)
             .expect_err("finalize before accumulate must return Err");
+    }
+
+    /// kwavers #1726: with fraction 1.00 everywhere,
+    /// `finalize_with_absorption_fraction` is bit-identical to `finalize`
+    /// on the same total-attenuation field; with φ = 0.28 (skull default)
+    /// the body force scales by φ while the intensity is unchanged.
+    /// # Panics
+    /// - Panics if an internal invariant assumed to hold at this call site is violated.
+    ///
+    #[test]
+    fn test_absorption_fraction_bit_identical_at_one_and_scales_force() {
+        let (nx, ny, nz) = (4, 4, 4);
+        let pressure = Array3::from_elem([nx, ny, nz], 1000.0_f64);
+        let absorption = Array3::from_elem([nx, ny, nz], 5.0);
+        let sound_speed = Array3::from_elem([nx, ny, nz], SOUND_SPEED_WATER_SIM);
+        let density = Array3::from_elem([nx, ny, nz], DENSITY_WATER_NOMINAL);
+
+        let mut reference = VolumetricArfField::new(nx, ny, nz);
+        reference.accumulate(&pressure);
+        reference
+            .finalize(&absorption, &sound_speed, &density)
+            .unwrap();
+
+        let mut at_one = VolumetricArfField::new(nx, ny, nz);
+        at_one.accumulate(&pressure);
+        at_one
+            .finalize_with_absorption_fraction(
+                &absorption,
+                &Array3::from_elem([nx, ny, nz], 1.0),
+                &sound_speed,
+                &density,
+            )
+            .unwrap();
+        for (a, b) in reference
+            .arf_density()
+            .iter()
+            .zip(at_one.arf_density().iter())
+        {
+            assert_eq!(a.to_bits(), b.to_bits(), "φ = 1 must be bit-identical");
+        }
+
+        let mut skull = VolumetricArfField::new(nx, ny, nz);
+        skull.accumulate(&pressure);
+        skull
+            .finalize_with_absorption_fraction(
+                &absorption,
+                &Array3::from_elem([nx, ny, nz], 0.28),
+                &sound_speed,
+                &density,
+            )
+            .unwrap();
+        for ((f_ref, i_ref), (f_skull, i_skull)) in reference
+            .arf_density()
+            .iter()
+            .zip(reference.intensity().iter())
+            .zip(skull.arf_density().iter().zip(skull.intensity().iter()))
+        {
+            assert_eq!(i_ref.to_bits(), i_skull.to_bits(), "intensity ignores φ");
+            let expected = 0.28 * f_ref;
+            assert!(
+                (f_skull - expected).abs() / expected < 1e-12,
+                "F must scale by φ: got {f_skull}, expected {expected}"
+            );
+        }
     }
 
     /// Reset clears the accumulator but preserves the last finalized fields.

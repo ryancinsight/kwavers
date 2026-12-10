@@ -158,6 +158,7 @@ impl TissueFactory {
             absorption: AbsorptionField::from_base(absorption),
             // Tissue default: y = 1.5 per Szabo (1994) Table I.
             alpha_power: AbsorptionField::from_base(grid.array_fill(1.5_f64)),
+            absorption_fraction: AbsorptionField::from_base(grid.array_fill(1.0)),
             nonlinearity,
             shear_sound_speed,
             shear_viscosity_coeff,

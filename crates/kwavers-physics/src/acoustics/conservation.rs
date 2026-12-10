@@ -64,7 +64,7 @@ pub(crate) fn acoustic_potential_energy_density(
 
 pub use energy::validate_energy_conservation;
 pub use entropy::entropy_production_rate;
-pub use heat::acoustic_heat_source;
+pub use heat::{acoustic_heat_source, acoustic_heat_source_with_absorption_fraction};
 pub use intensity::{acoustic_intensity, acoustic_power_through_z_plane};
 pub use mass::validate_mass_conservation;
 pub use metrics::AcousticConservationMetrics;
