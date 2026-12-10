@@ -32,7 +32,8 @@ pub fn segment_band_power(
         if f >= BAND_1P5_HZ.0 {
             let (mut re, mut im) = (0.0, 0.0);
             for (k, &v) in seg.iter().enumerate() {
-                let hann = 0.5 * (1.0 - (2.0 * PI * f64::from_count(k) / f64::from_count(n - 1)).cos());
+                let hann =
+                    0.5 * (1.0 - (2.0 * PI * f64::from_count(k) / f64::from_count(n - 1)).cos());
                 let phase =
                     -2.0 * PI * f64::from_count(bin) * f64::from_count(k) / f64::from_count(n);
                 let s = scale * v * hann / f64::from_count(n);

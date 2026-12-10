@@ -46,8 +46,10 @@ impl PhaseArray {
     pub fn configure_linear(num_elements: usize, spacing: f64, frequency: f64) -> Self {
         let mut positions = Array2::zeros([num_elements, 3]);
         for i in 0..num_elements {
-            positions[[i, 0]] =
-                (f64::from_count(i)).mul_add(spacing, -(f64::from_count(num_elements - 1) * spacing / 2.0));
+            positions[[i, 0]] = (f64::from_count(i)).mul_add(
+                spacing,
+                -(f64::from_count(num_elements - 1) * spacing / 2.0),
+            );
         }
         Self::new(positions, frequency)
     }
