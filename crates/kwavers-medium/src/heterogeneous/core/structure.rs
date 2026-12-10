@@ -63,6 +63,14 @@ pub struct HeterogeneousMedium {
     /// Reference attenuation in Np/m, evaluated at the medium reference frequency.
     pub absorption: AbsorptionField<dimensions::ReciprocalLength>,
     /// Dimensionless power-law exponent y per voxel.
+    ///
+    /// Fill contract: on direct struct construction this field must be
+    /// populated for every voxel. `new` fills it with 1.0 everywhere;
+    /// `from_homogeneous` broadcasts the homogeneous medium's uniform
+    /// exponent; `HeterogeneousFactory::from_arrays` and `from_functions`
+    /// fill 1.0 wherever the caller passes no exponent. A field that stays
+    /// uniform selects the solver's single-exponent path; a field that varies
+    /// per voxel selects the per-voxel spectrum path.
     pub alpha_power: AbsorptionField<dimensions::Dimensionless>,
     pub nonlinearity: Array3<f64>,
 
@@ -165,6 +173,12 @@ impl HeterogeneousMedium {
     /// Construct a heterogeneous medium by expanding a homogeneous medium
     /// across the provided grid. Scalar properties are broadcast; cached
     /// arrays are copied directly when available.
+    ///
+    /// The power-law exponent is broadcast uniformly: every voxel of
+    /// `alpha_power` is filled with the homogeneous medium's exponent.
+    /// A uniform exponent field selects the solver's single-exponent path;
+    /// per-voxel variation (from direct edits or the array/function
+    /// factories) selects the per-voxel spectrum path.
     /// # Errors
     ///
     /// Returns a Hyperion transport error when the homogeneous medium contains

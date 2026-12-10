@@ -41,6 +41,10 @@ impl HeterogeneousFactory {
     /// * `nonlinearity`         - Optional 3D array of B/A parameters
     /// * `reference_frequency`  - Reference frequency for absorption (Hz)
     ///
+    /// A missing `alpha_power` array is filled with 1.0 in every voxel. A
+    /// uniform exponent field selects the solver's single-exponent path;
+    /// a varying one selects the per-voxel spectrum path.
+    ///
     /// # Errors
     /// Returns an error if any array shape does not match `sound_speed`.
     pub fn from_arrays(
@@ -134,6 +138,10 @@ impl HeterogeneousFactory {
     /// * `nonlinearity_fn` - Optional function f(x, y, z) -> B/A parameter
     /// * `reference_frequency` - Reference frequency for absorption (Hz)
     /// * `alpha_power_fn` - Optional function y(x,y,z) → power-law exponent (default 1.0)
+    ///
+    /// A missing `alpha_power_fn` leaves 1.0 in every voxel. A uniform
+    /// exponent field selects the solver's single-exponent path; a varying
+    /// one selects the per-voxel spectrum path.
     ///
     /// # Returns
     /// * `HeterogeneousMedium` with properties evaluated at grid points.
