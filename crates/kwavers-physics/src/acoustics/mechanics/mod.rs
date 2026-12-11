@@ -4,6 +4,7 @@ pub mod absorption;
 pub mod acoustic_wave;
 pub mod cavitation;
 pub mod elastic_wave;
+pub mod particle_force;
 pub mod poroelastic; // Sprint 139: Poroelastic tissue with Biot theory
 pub mod radiation_force;
 pub mod relaxation;
