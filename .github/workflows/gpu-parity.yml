@@ -47,7 +47,7 @@ jobs:
           toolchain: 1.97.0
       - name: Build the identical benchmark at both revisions
         run: |
-          cp candidate/crates/kwavers-gpu/src/pstd_gpu/tests/run.rs baseline/crates/kwavers-gpu/src/pstd_gpu/tests/run.rs
+          cp candidate/crates/kwavers-gpu/src/pstd_gpu/tests/run_bench.rs baseline/crates/kwavers-gpu/src/pstd_gpu/tests/run_bench.rs
           for revision in baseline candidate; do
             git -C "$revision" rev-parse HEAD
             (cd "$revision" && cargo test --release --locked -p kwavers-gpu --features gpu --lib --no-run)
@@ -56,7 +56,7 @@ jobs:
         run: |
           for revision in baseline candidate candidate baseline; do
             echo "::group::$revision"
-            (cd "$revision" && cargo test --release --locked -p kwavers-gpu --features gpu --lib pstd_gpu::tests::run::bench_gpu_pstd_bmode_grid -- --ignored --exact --nocapture)
+            (cd "$revision" && cargo test --release --locked -p kwavers-gpu --features gpu --lib pstd_gpu::tests::run_bench::bench_gpu_pstd_bmode_grid -- --ignored --exact --nocapture)
             echo "::endgroup::"
           done
 

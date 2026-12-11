@@ -10,6 +10,7 @@
 use crate::acoustics::bubble_dynamics::acoustic_pressure::PressureAmplitude;
 use crate::analytical::cavitation::keller_miksis_rk4;
 use apollo::fft_1d_leto;
+use eunomia::FloatElement;
 use kwavers_core::constants::numerical::TWO_PI;
 
 pub(super) const MAX_EXACT_F64_INTEGER: usize = 1usize << 53;
@@ -47,17 +48,17 @@ pub fn hann_windowed_power_spectrum(
         return (Vec::new(), Vec::new());
     }
     let n = n_fft;
-    let n_f = n as f64;
+    let n_f = f64::from_count(n);
 
     // Windowed, mean-removed, zero-padded record.
     let mut x = vec![0.0_f64; n];
     let count = signal.len().min(n);
-    let mean: f64 = signal.iter().take(count).sum::<f64>() / count.max(1) as f64;
+    let mean: f64 = signal.iter().take(count).sum::<f64>() / f64::from_count(count.max(1));
     let mut w_power = 0.0_f64; // Σ w² over the *populated* samples
     for j in 0..count {
         // Hann window across the populated record length `count`.
         let w = if count > 1 {
-            0.5 * (1.0 - (TWO_PI * j as f64 / (count as f64 - 1.0)).cos())
+            0.5 * (1.0 - (TWO_PI * f64::from_count(j) / (f64::from_count(count) - 1.0)).cos())
         } else {
             1.0
         };
@@ -74,16 +75,16 @@ pub fn hann_windowed_power_spectrum(
     for k in 0..n_pos {
         let mut re = 0.0_f64;
         let mut im = 0.0_f64;
-        let phase_step = TWO_PI * k as f64 / n_f;
+        let phase_step = TWO_PI * f64::from_count(k) / n_f;
         for (j, &xj) in x.iter().enumerate() {
-            let phi = phase_step * j as f64;
+            let phi = phase_step * f64::from_count(j);
             re += xj * phi.cos();
             im -= xj * phi.sin();
         }
         let mag_sq = re * re + im * im;
         let scale = if k == 0 || k == n / 2 { 1.0 } else { 2.0 };
         psd[k] = scale * mag_sq * dt_s / w_power;
-        f_arr[k] = k as f64 / (n_f * dt_s);
+        f_arr[k] = f64::from_count(k) / (n_f * dt_s);
     }
     (f_arr, psd)
 }
@@ -345,7 +346,7 @@ pub fn keller_miksis_pcd_controller_trace(
             },
         )?;
 
-        pulse_index.push((pulse + 1) as f64);
+        pulse_index.push(f64::from_count(pulse + 1));
         pressure_kpa.push(pressure_pa.as_pascals() / 1.0e3);
         stable_signal.push(spectrum.stable_signal);
         inertial_signal.push(spectrum.inertial_signal);
@@ -382,11 +383,11 @@ pub(super) fn hann_power_spectrum_fft(signal: &[f64], dt_s: f64) -> Option<(Vec<
     if !((2..=MAX_EXACT_F64_INTEGER).contains(&n) && dt_s.is_finite() && dt_s > 0.0) {
         return None;
     }
-    let n_f = n as f64;
+    let n_f = f64::from_count(n);
     let mean = signal.iter().sum::<f64>() / n_f;
     let mut windowed = Vec::with_capacity(n);
     for (j, &sample) in signal.iter().enumerate() {
-        let j_f = j as f64;
+        let j_f = f64::from_count(j);
         let w = 0.5 * (1.0 - (TWO_PI * j_f / (n_f - 1.0)).cos());
         windowed.push((sample - mean) * w);
     }
@@ -397,7 +398,7 @@ pub(super) fn hann_power_spectrum_fft(signal: &[f64], dt_s: f64) -> Option<(Vec<
     let mut freqs = Vec::with_capacity(n_pos);
     let mut psd = Vec::with_capacity(n_pos);
     for k in 0..n_pos {
-        freqs.push(k as f64 / (n_f * dt_s));
+        freqs.push(f64::from_count(k) / (n_f * dt_s));
         psd.push(spectrum[k].norm_sqr());
     }
     Some((freqs, psd))
@@ -495,9 +496,11 @@ fn keller_miksis_wall_velocity(
     let n_steps = n_cycles
         .checked_mul(n_per_cycle)
         .ok_or_else(|| "n_cycles * n_per_cycle overflows".to_owned())?;
-    let t_end_s = n_cycles as f64 / drive_frequency_hz;
-    let dt_s = t_end_s / n_steps as f64;
-    let time: Vec<f64> = (0..=n_steps).map(|idx| idx as f64 * dt_s).collect();
+    let t_end_s = f64::from_count(n_cycles) / drive_frequency_hz;
+    let dt_s = t_end_s / f64::from_count(n_steps);
+    let time: Vec<f64> = (0..=n_steps)
+        .map(|idx| f64::from_count(idx) * dt_s)
+        .collect();
     let (_radius, rdot) = keller_miksis_rk4(
         r0_m,
         0.0,

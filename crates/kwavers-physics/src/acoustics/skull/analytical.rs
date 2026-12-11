@@ -1,3 +1,4 @@
+use eunomia::FloatElement;
 use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_grid::Grid;
 use leto::Array3;
@@ -12,9 +13,9 @@ pub fn generate_spherical_skull(
 ) -> KwaversResult<Array3<f64>> {
     let mut mask = grid.array_zeros();
 
-    let cx = grid.nx as f64 / 2.0;
-    let cy = grid.ny as f64 / 2.0;
-    let cz = grid.nz as f64 / 2.0;
+    let cx = f64::from_count(grid.nx) / 2.0;
+    let cy = f64::from_count(grid.ny) / 2.0;
+    let cz = f64::from_count(grid.nz) / 2.0;
 
     let inner_radius = radius - thickness / grid.dx;
     let outer_radius = radius;
@@ -22,10 +23,11 @@ pub fn generate_spherical_skull(
     for i in 0..grid.nx {
         for j in 0..grid.ny {
             for k in 0..grid.nz {
-                let r = (k as f64 - cz)
+                let r = (f64::from_count(k) - cz)
                     .mul_add(
-                        k as f64 - cz,
-                        (j as f64 - cy).mul_add(j as f64 - cy, (i as f64 - cx).powi(2)),
+                        f64::from_count(k) - cz,
+                        (f64::from_count(j) - cy)
+                            .mul_add(f64::from_count(j) - cy, (f64::from_count(i) - cx).powi(2)),
                     )
                     .sqrt();
 
@@ -55,9 +57,9 @@ pub fn generate_ellipsoidal_skull(
 
     let mut mask = grid.array_zeros();
 
-    let cx = grid.nx as f64 / 2.0;
-    let cy = grid.ny as f64 / 2.0;
-    let cz = grid.nz as f64 / 2.0;
+    let cx = f64::from_count(grid.nx) / 2.0;
+    let cy = f64::from_count(grid.ny) / 2.0;
+    let cz = f64::from_count(grid.nz) / 2.0;
 
     let (rx, ry, rz) = (params[0], params[1], params[2]);
     let thickness_x = thickness / grid.dx;
@@ -65,9 +67,9 @@ pub fn generate_ellipsoidal_skull(
     for i in 0..grid.nx {
         for j in 0..grid.ny {
             for k in 0..grid.nz {
-                let dx = (i as f64 - cx) / rx;
-                let dy = (j as f64 - cy) / ry;
-                let dz = (k as f64 - cz) / rz;
+                let dx = (f64::from_count(i) - cx) / rx;
+                let dy = (f64::from_count(j) - cy) / ry;
+                let dz = (f64::from_count(k) - cz) / rz;
 
                 let r = (dx * dx + dy * dy + dz * dz).sqrt();
 

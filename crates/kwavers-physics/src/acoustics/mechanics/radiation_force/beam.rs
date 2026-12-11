@@ -41,7 +41,7 @@ impl BeamShapeCoefficients {
         self.n_max
     }
 
-    /// Reference pressure $p_{\mathrm{ref}}$ [Pa] the coefficients are
+    /// Reference pressure $p_{\mathrm{ref}}$ [\Pa] the coefficients are
     /// normalised by.
     #[must_use]
     pub fn reference_pressure(&self) -> f64 {
@@ -69,7 +69,7 @@ impl BeamShapeCoefficients {
         self.coeffs[n * n + (n as i32 + m) as usize] = value;
     }
 
-    /// Plane progressive wave of amplitude `pressure` [Pa] travelling
+    /// Plane progressive wave of amplitude `pressure` [\Pa] travelling
     /// along $+z$: $a_{n0} = \sqrt{4\pi(2n+1)}\, i^n$, all other
     /// coefficients zero.
     #[must_use]
@@ -86,7 +86,7 @@ impl BeamShapeCoefficients {
     }
 
     /// Standing wave $p = p_0 \cos(kz + \phi_0)$ of peak amplitude
-    /// `pressure` [Pa] about the sphere centre (the centre sits at phase
+    /// `pressure` [\Pa] about the sphere centre (the centre sits at phase
     /// $\phi_0$ of the standing wave).
     #[must_use]
     pub fn standing_wave(n_max: usize, pressure: f64, phase: f64) -> Self {
@@ -104,12 +104,12 @@ impl BeamShapeCoefficients {
     /// Project an arbitrary incident phasor field onto beam-shape
     /// coefficients.
     ///
-    /// `sampler` returns the incident pressure phasor [Pa] at a Cartesian
-    /// position $[x, y, z]$ [m] relative to the sphere centre. Samples are
-    /// taken on a sphere of `sample_radius` [m]; the projection is exact
+    /// `sampler` returns the incident pressure phasor [\Pa] at a Cartesian
+    /// position $[x, y, z]$ [\m] relative to the sphere centre. Samples are
+    /// taken on a sphere of `sample_radius` [\m]; the projection is exact
     /// for fields whose expansion about the centre converges at that
     /// radius (any source-free field, sampled outside any sources).
-    /// `reference_pressure` [Pa] is the $p_{\mathrm{ref}}$ the returned
+    /// `reference_pressure` [\Pa] is the $p_{\mathrm{ref}}$ the returned
     /// coefficients are normalised by — choose the beam's characteristic
     /// amplitude.
     ///
@@ -211,8 +211,8 @@ impl BeamShapeCoefficients {
     /// First-order (or general order `m`) Bessel vortex beam on the $z$
     /// axis, $p = p_0 J_m(k \sin\beta\, \rho) e^{i m \varphi} e^{i k \cos\beta\, z}$,
     /// projected about the sphere centre at `sample_radius`. `order` is
-    /// the topological charge (signed), `half_cone_angle` is $\beta$ [rad],
-    /// `pressure` is $p_0$ [Pa].
+    /// the topological charge (signed), `half_cone_angle` is $\beta$ [\rad],
+    /// `pressure` is $p_0$ [\Pa].
     ///
     /// # Errors
     /// Propagates the projection errors of [`Self::from_field_sampler`].
@@ -246,7 +246,7 @@ impl BeamShapeCoefficients {
         )
     }
 
-    /// Incident phasor [Pa] reconstructed from the coefficients at a
+    /// Incident phasor [\Pa] reconstructed from the coefficients at a
     /// Cartesian position relative to the centre. Used by the tests to
     /// verify projections; also useful for diagnostics.
     #[must_use]
@@ -372,6 +372,16 @@ mod tests {
     fn projection_rejects_coarse_quadrature() {
         let sampler = |_pos: [f64; 3]| Complex64::new(1.0, 0.0);
         let err = BeamShapeCoefficients::from_field_sampler(&sampler, 1e-3, 1000.0, 1.0, 8, 10, 40);
-        assert!(err.is_err());
+        assert!(
+            matches!(
+                err,
+                Err(RadiationForceError::QuadratureTooCoarse {
+                    n_max: 8,
+                    n_theta: 10,
+                    n_phi: 40
+                })
+            ),
+            "coarse quadrature must reject with its counts, got {err:?}"
+        );
     }
 }

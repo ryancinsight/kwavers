@@ -1,4 +1,6 @@
 use apollo::fft_1d_leto;
+use eunomia::convert::IntegerTarget;
+use eunomia::FloatElement;
 use kwavers_core::constants::numerical::TWO_PI;
 use kwavers_math::hann;
 use kwavers_math::jn;
@@ -20,7 +22,7 @@ use kwavers_math::jn;
 /// Hamilton & Blackstock (1998) *Nonlinear Acoustics*, §3.3.
 #[must_use]
 pub fn fubini_harmonic_amplitude(n: u32, sigma: f64) -> f64 {
-    let n_f = n as f64;
+    let n_f = f64::from(n);
     let x = n_f * sigma;
     if x.abs() < 1e-15 {
         return if n == 1 { 1.0 } else { 0.0 };
@@ -85,17 +87,17 @@ pub fn hann_windowed_harmonic_amplitudes(
         return Err("traces must contain only finite samples".to_owned());
     }
 
-    let window_denominator = n_samples as f64 - 1.0;
+    let window_denominator = f64::from_count(n_samples) - 1.0;
     let mut window = Vec::with_capacity(n_samples);
     for idx in 0..n_samples {
-        window.push(hann(idx as f64 / window_denominator));
+        window.push(hann(f64::from_count(idx) / window_denominator));
     }
     let window_sum = window.iter().sum::<f64>();
     if !(window_sum.is_finite() && window_sum > 0.0) {
         return Err("Hann window sum must be positive and finite".to_owned());
     }
 
-    let df_hz = 1.0 / (n_samples as f64 * dt_s);
+    let df_hz = 1.0 / (f64::from_count(n_samples) * dt_s);
     let n_positive = n_samples / 2 + 1;
     let mut amplitudes = Vec::with_capacity(n_traces * n_harmonics);
     for row in traces.chunks_exact(n_samples) {
@@ -108,9 +110,9 @@ pub fn hann_windowed_harmonic_amplitudes(
             .expect("windowed trace length must match Leto FFT shape");
         let spectrum = fft_1d_leto(fft_input.view());
         for harmonic in 1..=n_harmonics {
-            let bin = (harmonic as f64 * fundamental_hz / df_hz).round();
+            let bin = (f64::from_count(harmonic) * fundamental_hz / df_hz).round();
             let amp = if bin.is_finite() && bin >= 0.0 {
-                let idx = bin as usize;
+                let idx = usize::from_truncated(bin);
                 if idx < n_positive {
                     2.0 * spectrum[idx].norm() / window_sum
                 } else {
@@ -147,7 +149,7 @@ pub fn hann_windowed_harmonic_amplitudes(
 /// Hamilton & Blackstock (1998) *Nonlinear Acoustics*, §4.4 (sawtooth region).
 #[must_use]
 pub fn sawtooth_harmonic_amplitude(n: u32, sigma: f64) -> f64 {
-    let denom = (1.0 + sigma) * n as f64;
+    let denom = (1.0 + sigma) * f64::from(n);
     let valid = denom.is_finite() && denom > 0.0;
     if n == 0 || !valid {
         return 0.0;
@@ -233,7 +235,7 @@ pub fn fubini_waveform(
         .iter()
         .map(|&t| {
             b_n.iter().enumerate().fold(0.0_f64, |acc, (i, &b)| {
-                let n = (i + 1) as f64;
+                let n = f64::from_count(i + 1);
                 acc + b * (n * omega * t).sin()
             }) * p0_pa
         })
@@ -439,7 +441,7 @@ pub fn shock_vapor_pulse_waveform(
                 return 0.0;
             }
             b_n.iter().enumerate().fold(0.0_f64, |acc, (i, &b)| {
-                let n = (i + 1) as f64;
+                let n = f64::from_count(i + 1);
                 acc + b * (n * omega * t_rel).sin()
             }) * p0_pa
         })
@@ -495,7 +497,7 @@ pub fn westervelt_harmonic_evolution(
                     let b_n = fubini_harmonic_amplitude(n as u32, sigma);
                     // n-th harmonic is at n·f₀; for power-law α∝f², α_n = n²·α₁
                     // (Hamilton & Blackstock 1998 §4.3 eq. 4.3.9; Aanonsen et al. 1984 eq. 6)
-                    let absorption = (-(n as f64).powi(2) * alpha_np_m * z).exp();
+                    let absorption = (-(f64::from_count(n)).powi(2) * alpha_np_m * z).exp();
                     p0 * b_n * absorption
                 })
                 .collect()
@@ -506,6 +508,8 @@ pub fn westervelt_harmonic_evolution(
 #[cfg(test)]
 mod hann_windowed_harmonic_tests {
     use super::hann_windowed_harmonic_amplitudes;
+    use eunomia::convert::IntegerTarget;
+    use eunomia::FloatElement;
     use kwavers_core::constants::numerical::TWO_PI;
     use kwavers_math::hann;
 
@@ -516,15 +520,16 @@ mod hann_windowed_harmonic_tests {
         harmonic: usize,
     ) -> f64 {
         let n = signal.len();
-        let df_hz = 1.0 / (n as f64 * dt_s);
-        let bin = (harmonic as f64 * fundamental_hz / df_hz).round() as usize;
+        let df_hz = 1.0 / (f64::from_count(n) * dt_s);
+        let bin =
+            usize::from_truncated((f64::from_count(harmonic) * fundamental_hz / df_hz).round());
         let mut real = 0.0;
         let mut imag = 0.0;
         let mut window_sum = 0.0;
         for (idx, &sample) in signal.iter().enumerate() {
-            let weight = hann(idx as f64 / (n as f64 - 1.0));
+            let weight = hann(f64::from_count(idx) / (f64::from_count(n) - 1.0));
             window_sum += weight;
-            let phase = -TWO_PI * bin as f64 * idx as f64 / n as f64;
+            let phase = -TWO_PI * f64::from_count(bin) * f64::from_count(idx) / f64::from_count(n);
             real += sample * weight * phase.cos();
             imag += sample * weight * phase.sin();
         }
@@ -539,7 +544,7 @@ mod hann_windowed_harmonic_tests {
         let mut traces = Vec::with_capacity(2 * n_samples);
         for row in 0..2 {
             for idx in 0..n_samples {
-                let t = idx as f64 * dt_s;
+                let t = f64::from_count(idx) * dt_s;
                 let signal = if row == 0 {
                     3.0 * (TWO_PI * fundamental_hz * t).sin()
                         + 0.5 * (TWO_PI * 2.0 * fundamental_hz * t).sin()
@@ -592,7 +597,7 @@ mod sawtooth_tests {
             for n in 1..=8 {
                 let bn = sawtooth_harmonic_amplitude(n, sigma);
                 assert!(
-                    (bn / b1 - 1.0 / n as f64).abs() < 1e-12,
+                    (bn / b1 - 1.0 / f64::from(n)).abs() < 1e-12,
                     "B{n}/B1 must be 1/{n} at σ={sigma}"
                 );
             }
@@ -610,7 +615,7 @@ mod sawtooth_tests {
 
         // Closed-form check over a few (n, σ).
         for (n, sigma) in [(2u32, 1.0), (3, 4.0), (5, 2.5)] {
-            let expected = 2.0 / (n as f64 * (1.0 + sigma));
+            let expected = 2.0 / (f64::from(n) * (1.0 + sigma));
             assert!((sawtooth_harmonic_amplitude(n, sigma) - expected).abs() < 1e-12);
         }
     }
