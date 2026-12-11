@@ -9,6 +9,7 @@ use kwavers_core::constants::{DB_TO_NP, REFERENCE_FREQUENCY_HZ};
 use kwavers_core::error::{KwaversError, KwaversResult};
 use serde::{Deserialize, Serialize};
 
+mod phase;
 mod wire;
 
 /// A pressure-amplitude absorption law with a runtime exponent.
@@ -110,7 +111,11 @@ impl PowerLawAbsorption {
     ///
     /// # Errors
     /// Rejects invalid speed or frequency, a singular odd exponent when
-    /// dispersion is enabled, and nonpositive phase velocity.
+    /// dispersion is enabled, and nonpositive or nonfinite phase velocity.
+    /// The existing attenuation validation precedes dispersion evaluation.
+    /// Even exponents have exactly zero dispersion; near odd poles the
+    /// evaluator uses a reduced cotangent. The exceptional rational path
+    /// retains the canonical binary64 factors through the final rounding.
     pub fn phase_velocity(&self, frequency: Frequency, c0: Velocity) -> KwaversResult<Velocity> {
         if !c0.as_base().is_finite() || c0.into_base() <= 0.0 {
             return Err(KwaversError::InvalidInput(
@@ -122,15 +127,21 @@ impl PowerLawAbsorption {
             return Ok(c0);
         }
         let exponent = self.exponent.into_base();
-        if exponent % 2.0 == 1.0 {
+        let reduced = if exponent < 2.0 { exponent } else { exponent % 2.0 };
+        if reduced == 0.0 {
+            return Ok(c0);
+        }
+        if reduced == 1.0 {
             return Err(KwaversError::InvalidInput(
                 "Odd exponents are singular in the phase-velocity law".into(),
             ));
         }
-        let tan_term = (std::f64::consts::FRAC_PI_2 * exponent).tan();
-        let correction = c0 * loss / (frequency * TWO_PI);
-        let denominator = 1.0 + correction.into_base() * tan_term;
-        let velocity = c0 / denominator;
+        let velocity = Velocity::from_base(phase::phase_speed(
+            c0.into_base(),
+            loss.into_base(),
+            frequency.into_base(),
+            reduced,
+        ));
         if !velocity.as_base().is_finite() || velocity.into_base() <= 0.0 {
             return Err(KwaversError::InvalidInput(
                 "Power-law phase velocity must be finite and positive".into(),
