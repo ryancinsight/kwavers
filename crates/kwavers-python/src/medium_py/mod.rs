@@ -140,6 +140,7 @@ impl Medium {
     /// Create a homogeneous medium with uniform properties.
     ///
     /// `absorption` is the k-Wave power-law prefactor in dB/(cm·MHz^y).
+    /// Zero absorption and nonlinearity are explicit values, not water defaults.
     #[staticmethod]
     #[pyo3(signature = (sound_speed, density, absorption=0.0, nonlinearity=0.0, alpha_power=1.0, grid=None))]
     fn homogeneous(
@@ -150,11 +151,13 @@ impl Medium {
         alpha_power: f64,
         grid: Option<&Grid>,
     ) -> PyResult<Self> {
-        if sound_speed <= 0.0 {
-            return Err(PyValueError::new_err("Sound speed must be positive"));
+        if !sound_speed.is_finite() || sound_speed <= 0.0 {
+            return Err(PyValueError::new_err(
+                "Sound speed must be finite and positive",
+            ));
         }
-        if density <= 0.0 {
-            return Err(PyValueError::new_err("Density must be positive"));
+        if !density.is_finite() || density <= 0.0 {
+            return Err(PyValueError::new_err("Density must be finite and positive"));
         }
         if absorption < 0.0 {
             return Err(PyValueError::new_err("Absorption must be non-negative"));
@@ -165,13 +168,9 @@ impl Medium {
 
         let mut medium = HomogeneousMedium::new(density, sound_speed, 0.0, 0.0, grid_ref);
 
-        if absorption > 0.0 || nonlinearity > 0.0 {
-            medium
-                .set_acoustic_properties(absorption, alpha_power, nonlinearity)
-                .map_err(|e| {
-                    PyValueError::new_err(format!("Invalid acoustic properties: {}", e))
-                })?;
-        }
+        medium
+            .set_acoustic_properties(absorption, alpha_power, nonlinearity)
+            .map_err(|e| PyValueError::new_err(format!("Invalid acoustic properties: {e}")))?;
 
         Ok(Medium {
             inner: MediumInner::Homogeneous(Box::new(medium)),
@@ -311,5 +310,30 @@ mod tests {
                 .into_base();
             assert!((actual - expected).abs() < 1e-12);
         });
+    }
+
+    #[test]
+    fn homogeneous_explicit_zero_overrides_water_defaults() {
+        let grid = KwaversGrid::new(4, 4, 4, 1e-3, 1e-3, 1e-3).unwrap();
+        let (x, y, z) = grid.indices_to_coordinates(0, 0, 0);
+        for (alpha, exponent, nonlinearity) in [
+            (0.0, 1.0, 0.0),
+            (0.0, 1.5, 0.0),
+            (0.75, 1.5, 0.0),
+            (0.0, 1.5, 5.0),
+        ] {
+            let medium =
+                Medium::homogeneous(1500.0, 1000.0, alpha, nonlinearity, exponent, None).unwrap();
+            let reference = medium
+                .inner
+                .as_medium()
+                .alpha_coefficient(x, y, z, &grid)
+                .into_base();
+            let MediumInner::Homogeneous(h) = medium.inner else {
+                panic!("expected homogeneous medium");
+            };
+            assert_eq!(h.nonlinearity_coefficient(), nonlinearity);
+            assert!((reference - alpha * 100.0 * 10.0_f64.ln() / 20.0).abs() < 1e-12);
+        }
     }
 }
