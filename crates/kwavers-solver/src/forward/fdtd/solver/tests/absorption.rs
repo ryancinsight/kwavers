@@ -65,7 +65,10 @@ fn signed_composition_refuses_active_relaxation() {
         GridSource::new_empty(),
     )
     .unwrap();
-    assert!(forward.absorption.is_some());
+    assert_eq!(
+        forward.absorption.as_ref().map(|memory| memory.arm_count()),
+        Some(4)
+    );
     forward.config.temporal_scheme = TemporalScheme::Yoshida4;
     assert!(forward.step_forward().is_err());
     assert_eq!(forward.time_step_index, 0);
