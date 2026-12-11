@@ -6,7 +6,7 @@
 //! Offset | Size | Type     | Field
 //! -------|------|----------|----------------------------------------------
 //! 0      |    4 | [u8; 4]  | Magic: b"KWCP"
-//! 4      |    4 | u32      | Format version: 1
+//! 4      |    4 | u32      | Format version: 1 or 2
 //! 8      |    8 | u64      | nx
 //! 16     |    8 | u64      | ny
 //! 24     |    8 | u64      | nz
@@ -29,6 +29,7 @@
 //! ...    |    8*nx*ny*nz | f64[] | rhox
 //! ...    |    8*nx*ny*nz | f64[] | rhoy
 //! ...    |    8*nx*ny*nz | f64[] | rhoz
+//! [version 2 only: complete KWR1 recorder history to EOF]
 //! ```
 //!
 //! # Invariants
@@ -46,7 +47,7 @@ use std::path::Path;
 /// Magic bytes identifying a PSTD checkpoint file.
 pub(crate) const MAGIC: [u8; 4] = *b"KWCP";
 /// Binary format version — increment on incompatible layout changes.
-pub(crate) const FORMAT_VERSION: u32 = 1;
+pub(crate) const FORMAT_VERSION: u32 = 2;
 
 /// Complete mutable state required to resume a PSTD simulation bit-exactly.
 ///
@@ -84,6 +85,8 @@ pub struct PSTDCheckpoint {
     pub sensor_next_step: usize,
     /// Total recorder capacity (`config.nt + 1`, one slot per step plus initial).
     pub sensor_expected_steps: usize,
+    /// Complete version-2 recorder state; absent in legacy pressure-only checkpoints.
+    pub recorder_history: Option<Vec<u8>>,
 }
 
 impl PSTDCheckpoint {
@@ -95,7 +98,7 @@ impl PSTDCheckpoint {
     /// - Propagates any [`crate::KwaversError`] returned by called functions.
     ///
     pub fn save(&self, path: &Path) -> KwaversResult<()> {
-        Self::save_borrowed(
+        Self::save_with_history(
             path,
             self.nx,
             self.ny,
@@ -113,6 +116,7 @@ impl PSTDCheckpoint {
             self.sensor_data.as_ref(),
             self.sensor_next_step,
             self.sensor_expected_steps,
+            self.recorder_history.as_deref(),
         )
     }
 
@@ -149,11 +153,63 @@ impl PSTDCheckpoint {
         _sensor_next_step: usize,
         sensor_expected_steps: usize,
     ) -> KwaversResult<()> {
+        Self::save_with_history(
+            path,
+            nx,
+            ny,
+            nz,
+            time_step_index,
+            total_steps,
+            dt,
+            p,
+            ux,
+            uy,
+            uz,
+            rhox,
+            rhoy,
+            rhoz,
+            sensor_data,
+            _sensor_next_step,
+            sensor_expected_steps,
+            None,
+        )
+    }
+
+    /// Serialize fields and a complete version-2 recorder state.
+    ///
+    /// # Errors
+    /// Returns an error if the checkpoint cannot be written.
+    #[allow(clippy::too_many_arguments)]
+    pub fn save_with_history(
+        path: &Path,
+        nx: usize,
+        ny: usize,
+        nz: usize,
+        time_step_index: usize,
+        total_steps: usize,
+        dt: f64,
+        p: &LetoArray3<f64>,
+        ux: &LetoArray3<f64>,
+        uy: &LetoArray3<f64>,
+        uz: &LetoArray3<f64>,
+        rhox: &Array3<f64>,
+        rhoy: &Array3<f64>,
+        rhoz: &Array3<f64>,
+        sensor_data: Option<&Array2<f64>>,
+        _sensor_next_step: usize,
+        sensor_expected_steps: usize,
+        recorder_history: Option<&[u8]>,
+    ) -> KwaversResult<()> {
         let file = std::fs::File::create(path)?;
         let mut w = BufWriter::new(file);
 
         w.write_all(&MAGIC)?;
-        w.write_all(&FORMAT_VERSION.to_le_bytes())?;
+        let version = if recorder_history.is_some() {
+            FORMAT_VERSION
+        } else {
+            1
+        };
+        w.write_all(&version.to_le_bytes())?;
         w.write_all(&(nx as u64).to_le_bytes())?;
         w.write_all(&(ny as u64).to_le_bytes())?;
         w.write_all(&(nz as u64).to_le_bytes())?;
@@ -185,6 +241,9 @@ impl PSTDCheckpoint {
         write_f64_iter(&mut w, rhoy.iter())?;
         write_f64_iter(&mut w, rhoz.iter())?;
 
+        if let Some(history) = recorder_history {
+            w.write_all(history)?;
+        }
         w.flush()?;
         Ok(())
     }
@@ -208,7 +267,7 @@ impl PSTDCheckpoint {
         }
 
         let version: u32 = read_le(&mut r)?;
-        if version != FORMAT_VERSION {
+        if version != 1 && version != FORMAT_VERSION {
             return Err(KwaversError::InvalidInput(format!(
                 "Unsupported checkpoint version {version}; expected {FORMAT_VERSION}"
             )));
@@ -226,7 +285,10 @@ impl PSTDCheckpoint {
             let n_sensors = read_le::<u64>(&mut r)? as usize;
             let n_recorded = read_le::<u64>(&mut r)? as usize;
             let expected_steps = read_le::<u64>(&mut r)? as usize;
-            let mut flat = vec![0.0f64; n_sensors * n_recorded];
+            let count = n_sensors.checked_mul(n_recorded).ok_or_else(|| {
+                KwaversError::InvalidInput("checkpoint sensor size overflow".to_owned())
+            })?;
+            let mut flat = vec![0.0f64; count];
             for v in &mut flat {
                 *v = read_le(&mut r)?;
             }
@@ -237,7 +299,12 @@ impl PSTDCheckpoint {
             (None, 0, 0)
         };
 
-        let n = nx * ny * nz;
+        let n = nx
+            .checked_mul(ny)
+            .and_then(|n| n.checked_mul(nz))
+            .ok_or_else(|| {
+                KwaversError::InvalidInput("checkpoint grid size overflow".to_owned())
+            })?;
         let p = read_leto_array3(&mut r, n, nx, ny, nz)?;
         let ux = read_leto_array3(&mut r, n, nx, ny, nz)?;
         let uy = read_leto_array3(&mut r, n, nx, ny, nz)?;
@@ -245,6 +312,14 @@ impl PSTDCheckpoint {
         let rhox = read_array3(&mut r, n, nx, ny, nz)?;
         let rhoy = read_array3(&mut r, n, nx, ny, nz)?;
         let rhoz = read_array3(&mut r, n, nx, ny, nz)?;
+
+        let recorder_history = if version == FORMAT_VERSION {
+            let mut history = Vec::new();
+            r.read_to_end(&mut history)?;
+            Some(history)
+        } else {
+            None
+        };
 
         Ok(Self {
             nx,
@@ -263,6 +338,7 @@ impl PSTDCheckpoint {
             sensor_data,
             sensor_next_step,
             sensor_expected_steps,
+            recorder_history,
         })
     }
 

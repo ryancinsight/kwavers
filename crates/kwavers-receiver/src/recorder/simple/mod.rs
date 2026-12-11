@@ -22,6 +22,7 @@ use leto::{Array1, Array2};
 mod checkpoint;
 mod construction;
 mod extraction;
+mod history;
 mod recording;
 mod velocity;
 
@@ -44,15 +45,25 @@ pub struct SensorRecorder {
     pub(super) pressure: Option<Array2<f64>>,
     pub(super) expected_steps: usize,
     pub(super) next_step: usize,
+    // One velocity transaction per pressure update, including stats-only updates.
+    pub(super) pending_velocity_step: Option<usize>,
+    // PSTD intensity is derived from the complete collocated half-step trace.
+    pub(super) spectral_intensity: bool,
     pub(super) stats: Option<PressureFieldStatistics>,
     /// k-Wave record specification — determines what quantities are accumulated.
     pub(super) record_spec: SensorRecordSpec,
     /// Staggered ux time series at sensor positions: `(n_sensors, expected_steps)`.
     pub(super) ux_data: Option<Array2<f64>>,
+    /// Spatially collocated ux; distinct from the raw staggered trace.
+    pub(super) ux_non_staggered_data: Option<Array2<f64>>,
     /// Staggered uy time series at sensor positions.
     pub(super) uy_data: Option<Array2<f64>>,
+    /// Spatially collocated uy; distinct from the raw staggered trace.
+    pub(super) uy_non_staggered_data: Option<Array2<f64>>,
     /// Staggered uz time series at sensor positions.
     pub(super) uz_data: Option<Array2<f64>>,
+    /// Spatially collocated uz; distinct from the raw staggered trace.
+    pub(super) uz_non_staggered_data: Option<Array2<f64>>,
     /// Acoustic x-intensity time series at sensor positions.
     pub(super) ix_data: Option<Array2<f64>>,
     /// Acoustic y-intensity time series at sensor positions.

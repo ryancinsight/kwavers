@@ -66,6 +66,7 @@ impl SensorRecorder {
         data: Array2<f64>,
         next_step: usize,
     ) -> KwaversResult<()> {
+        self.validate_legacy_checkpoint()?;
         let [n_sensors, n_recorded] = data.shape();
         if n_sensors != self.sensor_indices.len() {
             return Err(KwaversError::DimensionMismatch(format!(
@@ -92,6 +93,7 @@ impl SensorRecorder {
             .map_err(|e| KwaversError::InternalError(format!("checkpoint slice failed: {e}")))?
             .assign(&data.view());
         self.next_step = next_step;
+        self.pending_velocity_step = None;
         Ok(())
     }
 }

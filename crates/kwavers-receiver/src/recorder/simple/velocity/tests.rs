@@ -32,9 +32,12 @@ fn non_staggered_velocity_sampling_matches_half_cell_shift() {
     let uz = Array3::from_shape_fn([4, 3, 2], |[_, _, k]| 20.0 + k as f64);
     recorder.record_velocity_step(&ux, &uy, &uz).unwrap();
 
-    let ux_data = recorder.extract_ux_data().unwrap();
-    let uy_data = recorder.extract_uy_data().unwrap();
-    let uz_data = recorder.extract_uz_data().unwrap();
+    let ux_data = recorder.extract_ux_non_staggered_data().unwrap();
+    assert!(recorder.extract_ux_data().is_none());
+    let uy_data = recorder.extract_uy_non_staggered_data().unwrap();
+    assert!(recorder.extract_uy_data().is_none());
+    let uz_data = recorder.extract_uz_non_staggered_data().unwrap();
+    assert!(recorder.extract_uz_data().is_none());
 
     // Sensor 0: (i=0, j=0, k=0)
     assert_eq!(ux_data[[0, 0]], 0.0);
@@ -267,4 +270,101 @@ fn intensity_average_does_not_allocate_velocity_or_intensity_time_series() {
     // Confirm no transient buffers were populated.
     assert_eq!(recorder.extract_ux_data(), None);
     assert_eq!(recorder.extract_ix_data(), None);
+}
+
+#[test]
+fn velocity_recording_cannot_overwrite_a_committed_column() {
+    let mask = Array3::from_elem([1, 1, 1], true);
+    let spec = SensorRecordSpec::from_fields(&[
+        SensorRecordField::Pressure,
+        SensorRecordField::VelocityX,
+        SensorRecordField::IntensityX,
+        SensorRecordField::IntensityAvgX,
+    ]);
+    let mut recorder = SensorRecorder::with_spec(Some(&mask), (1, 1, 1), 1, spec).unwrap();
+    let p = Array3::from_elem([1, 1, 1], 3.0);
+    let u = Array3::from_elem([1, 1, 1], 2.0);
+    let other = Array3::from_elem([1, 1, 1], 99.0);
+    recorder.record_step(&p).unwrap();
+    recorder.record_velocity_step(&u, &u, &u).unwrap();
+    recorder
+        .record_velocity_step(&other, &other, &other)
+        .unwrap();
+    recorder.record_step(&other).unwrap();
+    recorder
+        .record_velocity_step(&other, &other, &other)
+        .unwrap();
+    assert_eq!(recorder.extract_ux_data().unwrap()[[0, 0]], 2.0);
+    assert_eq!(recorder.extract_pressure_data().unwrap()[[0, 0]], 3.0);
+    assert_eq!(recorder.extract_ix_data().unwrap()[[0, 0]], 6.0);
+    assert_eq!(recorder.extract_i_avg_x().unwrap()[0], 6.0);
+    assert_eq!(recorder.recorded_sample_count(), 1);
+}
+
+#[test]
+fn simultaneous_staggered_and_collocated_velocity_are_independent() {
+    let mut mask = Array3::from_elem([3, 1, 1], false);
+    mask[[1, 0, 0]] = true;
+    let spec = SensorRecordSpec::from_fields(&[
+        SensorRecordField::VelocityX,
+        SensorRecordField::VelocityNonStaggeredX,
+    ]);
+    let mut recorder = SensorRecorder::with_spec(Some(&mask), (3, 1, 1), 1, spec).unwrap();
+    let p = Array3::zeros([3, 1, 1]);
+    let ux = Array3::from_vec([3, 1, 1], vec![2.0, 8.0, 12.0]).unwrap();
+    recorder.record_step(&p).unwrap();
+    recorder.record_velocity_step(&ux, &p, &p).unwrap();
+    assert_eq!(recorder.extract_ux_data().unwrap()[[0, 0]], 8.0);
+    assert_eq!(
+        recorder.extract_ux_non_staggered_data().unwrap()[[0, 0]],
+        5.0
+    );
+    recorder.reset();
+    assert_eq!(recorder.extract_ux_data().unwrap()[[0, 0]], 0.0);
+    assert_eq!(
+        recorder.extract_ux_non_staggered_data().unwrap()[[0, 0]],
+        0.0
+    );
+}
+
+#[test]
+fn spectral_intensity_uses_collocated_half_step_and_exact_returned_window() {
+    use std::f64::consts::PI;
+    let mask = Array3::from_elem([1, 1, 1], true);
+    let spec = SensorRecordSpec::from_fields(&[
+        SensorRecordField::IntensityX,
+        SensorRecordField::IntensityAvgX,
+    ]);
+    let mut recorder = SensorRecorder::with_spec(Some(&mask), (1, 1, 1), 40, spec).unwrap();
+    recorder.enable_spectral_intensity().unwrap();
+    // The desired returned interval is a periodic 32-sample mode; the first
+    // eight samples deliberately differ so computing on the full buffer fails.
+    let theta = 2.0 * PI * 3.0 / 32.0;
+    for n in 0..40 {
+        let t = n as f64 - 8.0;
+        let p = Array3::from_elem([1, 1, 1], if n < 8 { 7.0 } else { (theta * t).cos() });
+        let u = Array3::from_elem(
+            [1, 1, 1],
+            if n < 8 {
+                9.0
+            } else {
+                (theta * (t - 0.5)).cos() / 2.0
+            },
+        );
+        recorder.record_step(&p).unwrap();
+        recorder
+            .record_velocity_step_with_collocation(&u, &u, &u, |_, field, _, buf, col| {
+                buf[[0, col]] = field[[0, 0, 0]];
+            })
+            .unwrap();
+    }
+    assert!(recorder.extract_ux_data().is_none());
+    assert!(recorder.extract_ux_non_staggered_data().is_none());
+    let (series, avg) = recorder.spectral_intensity_window(0, 8, 40).unwrap();
+    let series = series.unwrap();
+    for n in 0..32 {
+        let expected = (theta * n as f64).cos().powi(2) / 2.0;
+        assert!((series[[0, n]] - expected).abs() < 1e-12);
+    }
+    assert!((avg.unwrap()[0] - 0.25).abs() < 1e-12);
 }

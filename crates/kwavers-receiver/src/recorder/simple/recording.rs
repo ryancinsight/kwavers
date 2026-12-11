@@ -22,11 +22,15 @@ impl SensorRecorder {
     /// including storage visible through full-capacity and checkpoint views.
     pub fn reset(&mut self) {
         self.next_step = 0;
+        self.pending_velocity_step = None;
         for buffer in [
             &mut self.pressure,
             &mut self.ux_data,
+            &mut self.ux_non_staggered_data,
             &mut self.uy_data,
+            &mut self.uy_non_staggered_data,
             &mut self.uz_data,
+            &mut self.uz_non_staggered_data,
             &mut self.ix_data,
             &mut self.iy_data,
             &mut self.iz_data,
@@ -68,6 +72,9 @@ impl SensorRecorder {
     where
         P: PressureSamples3 + crate::recorder::pressure_statistics::PressureArray3Access,
     {
+        // Capture the column before pressure advances the cursor. A saturated
+        // sample may still contribute to full-grid statistics, but not traces.
+        self.pending_velocity_step = self.needs_velocity().then_some(self.next_step);
         if let Some(ref mut stats) = self.stats {
             stats.update(pressure_field);
         }

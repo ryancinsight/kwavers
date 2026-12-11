@@ -95,36 +95,23 @@ impl SensorRecordSpec {
         self.fields.contains(&SensorRecordField::Pressure) || self.needs_intensity()
     }
 
-    /// Returns `true` if ux time-series storage is requested.
-    ///
-    /// Acoustic intensity uses instantaneous ux samples during
-    /// `record_velocity_step`; it does not require storing a separate ux
-    /// time-series buffer unless `VelocityX` or `VelocityNonStaggeredX` is also
-    /// requested.
+    /// Returns `true` if raw staggered ux time-series storage is requested.
+    /// Collocated traces have independent storage.
     #[must_use]
     pub fn records_ux(&self) -> bool {
         self.fields.contains(&SensorRecordField::VelocityX)
-            || self
-                .fields
-                .contains(&SensorRecordField::VelocityNonStaggeredX)
     }
 
-    /// Returns `true` if uy time-series storage is requested.
+    /// Returns `true` if raw staggered uy time-series storage is requested.
     #[must_use]
     pub fn records_uy(&self) -> bool {
         self.fields.contains(&SensorRecordField::VelocityY)
-            || self
-                .fields
-                .contains(&SensorRecordField::VelocityNonStaggeredY)
     }
 
-    /// Returns `true` if uz time-series storage is requested.
+    /// Returns `true` if raw staggered uz time-series storage is requested.
     #[must_use]
     pub fn records_uz(&self) -> bool {
         self.fields.contains(&SensorRecordField::VelocityZ)
-            || self
-                .fields
-                .contains(&SensorRecordField::VelocityNonStaggeredZ)
     }
 
     /// Returns `true` if x-intensity time-series or average is requested.

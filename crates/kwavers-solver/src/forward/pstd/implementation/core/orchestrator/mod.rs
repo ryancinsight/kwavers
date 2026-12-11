@@ -22,6 +22,7 @@ use std::sync::Arc;
 mod checkpoint;
 mod construction;
 mod interface;
+mod recording;
 mod source;
 mod stepping;
 pub mod thermal;
@@ -131,6 +132,8 @@ pub struct PSTDSolver {
     /// a single buffer is sufficient — eliminating the former `uy_k` and `uz_k` fields
     /// (Opt-8: saves 2 × N_complex × 16 B of solver memory).
     pub(crate) ux_k: LetoArray3<Complex64>,
+    /// Lazily prepared one-dimensional Fourier phase factors for recording only.
+    pub(crate) recording_half_cell_phases: Option<[Vec<Complex64>; 3]>,
     /// Single k-space gradient scratch, reused for all three spatial axes sequentially.
     pub(crate) grad_k: LetoArray3<Complex64>,
     pub(crate) materials: MaterialFields,
@@ -263,6 +266,19 @@ impl PSTDSolver {
     pub fn velocity_fields(&self) -> (&leto::Array3<f64>, &leto::Array3<f64>, &leto::Array3<f64>) {
         (&self.fields.ux, &self.fields.uy, &self.fields.uz)
     }
+    /// Record the constructed IVP state once, including u at -dt/2.
+    /// No propagation or alteration of the initialized fields occurs here.
+    pub(super) fn record_initial_ivp(&mut self) -> KwaversResult<()> {
+        if self.time_step_index == 0
+            && self.source_handler.has_initial_pressure()
+            && self.sensor_recorder.recorded_sample_count() == 0
+        {
+            self.sensor_recorder.record_step(&self.fields.p)?;
+            self.record_current_velocity()?;
+        }
+        Ok(())
+    }
+
     /// Run orchestrated.
     /// # Errors
     /// - Propagates any [`crate::KwaversError`] returned by called functions.
@@ -273,8 +289,8 @@ impl PSTDSolver {
         // sensor column 0 = p0.  For time-varying sources k-Wave records p(dt) at column 0
         // (state after the first update), so we must NOT emit the zero initial state here —
         // doing so would shift every time-varying source output by +1 step vs k-Wave.
-        if self.time_step_index == 0 && self.source_handler.has_initial_pressure() {
-            self.sensor_recorder.record_step(&self.fields.p)?;
+        if steps > 0 {
+            self.record_initial_ivp()?;
         }
         for _ in 0..steps {
             self.step_forward()?;
@@ -330,6 +346,10 @@ impl std::fmt::Debug for PSTDSolver {
             .field("rhoz", &self.rhoz.shape())
             .field("p_k", &self.p_k.shape())
             .field("ux_k", &self.ux_k.shape())
+            .field(
+                "recording_half_cell_phases",
+                &self.recording_half_cell_phases.is_some(),
+            )
             .field("grad_k", &self.grad_k.shape())
             .field("materials", &self.materials)
             .field("absorption", &self.absorption.is_some())

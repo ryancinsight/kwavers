@@ -24,6 +24,20 @@ impl SensorRecorder {
         self.record_spec.needs_any_velocity()
     }
 
+    /// Number of pressure recording updates committed so far.
+    #[must_use]
+    pub fn recorded_sample_count(&self) -> usize {
+        self.next_step
+    }
+
+    /// Whether at least one spatially collocated velocity trace is requested.
+    #[must_use]
+    pub fn needs_spatial_collocation(&self) -> bool {
+        self.ux_non_staggered_data.is_some()
+            || self.uy_non_staggered_data.is_some()
+            || self.uz_non_staggered_data.is_some()
+    }
+
     // ── Pressure extraction ──────────────────────────────────────────────────
 
     /// Clone the full recorded pressure buffer `(n_sensors, expected_steps)`.

@@ -292,6 +292,7 @@ impl PSTDSolver {
             // ux_k is the shared velocity k-space scratch; uy_k and uz_k are eliminated
             // (Opt-8) — all three axes are processed sequentially, one buffer suffices.
             ux_k: leto::Array3::zeros([grid.nx, grid.ny, nz_c]),
+            recording_half_cell_phases: None,
             grad_k: leto::Array3::zeros([grid.nx, grid.ny, nz_c]),
             materials,
             absorption,

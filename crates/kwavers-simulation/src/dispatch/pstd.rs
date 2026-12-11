@@ -402,21 +402,33 @@ pub(crate) fn extract_result(
         .sensor_recorder
         .recorded_uz_view()
         .map(|d| trim_initial_recorder_view(d, time_steps, record_start_index));
-    let ix_data = solver
+    let ux_non_staggered_data = solver
         .sensor_recorder
-        .recorded_ix_view()
+        .recorded_ux_non_staggered_view()
         .map(|d| trim_initial_recorder_view(d, time_steps, record_start_index));
-    let iy_data = solver
+    let uy_non_staggered_data = solver
         .sensor_recorder
-        .recorded_iy_view()
+        .recorded_uy_non_staggered_view()
         .map(|d| trim_initial_recorder_view(d, time_steps, record_start_index));
-    let iz_data = solver
+    let uz_non_staggered_data = solver
         .sensor_recorder
-        .recorded_iz_view()
+        .recorded_uz_non_staggered_view()
         .map(|d| trim_initial_recorder_view(d, time_steps, record_start_index));
-    let i_avg_x = solver.sensor_recorder.extract_i_avg_x();
-    let i_avg_y = solver.sensor_recorder.extract_i_avg_y();
-    let i_avg_z = solver.sensor_recorder.extract_i_avg_z();
+    // Match the exact returned pressure/velocity window before the time shift.
+    let start = record_start_index.max(1).min(time_steps).saturating_sub(1);
+    let end = solver
+        .sensor_recorder
+        .recorded_sample_count()
+        .min(time_steps);
+    let (ix_data, i_avg_x) = solver
+        .sensor_recorder
+        .spectral_intensity_window(0, start, end)?;
+    let (iy_data, i_avg_y) = solver
+        .sensor_recorder
+        .spectral_intensity_window(1, start, end)?;
+    let (iz_data, i_avg_z) = solver
+        .sensor_recorder
+        .spectral_intensity_window(2, start, end)?;
     let velocity_stats = solver.sensor_recorder.extract_sampled_velocity_stats();
     let full_grid_stats = extract_full_grid_stats(&solver.sensor_recorder);
 
@@ -426,6 +438,9 @@ pub(crate) fn extract_result(
         ux_data,
         uy_data,
         uz_data,
+        ux_non_staggered_data,
+        uy_non_staggered_data,
+        uz_non_staggered_data,
         ix_data,
         iy_data,
         iz_data,
