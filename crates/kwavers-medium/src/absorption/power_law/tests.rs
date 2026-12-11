@@ -186,3 +186,229 @@ fn fractional_absorption_uses_declared_reference_and_rejects_invalid_axis_atomic
         });
     });
 }
+
+#[test]
+fn range_safe_typed_power_law() {
+    let p = |e: i32| {
+        if e >= -1022 {
+            f64::from_bits(((e + 1023) as u64) << 52)
+        } else {
+            f64::from_bits(1_u64 << (e + 1074))
+        }
+    };
+    let cases: [(f64, f64, f64, f64, f64); 17] = [
+        (p(-1022), 1e6, 2e6, 1024.0, 4.0),
+        (p(1023), 1e6, 5e5, 1075.0, p(-52)),
+        (1.0, p(-1022), p(1022), 0.5, p(1022)),
+        (1.0, p(1022), p(-1022), 0.5, p(-1022)),
+        (p(1023), p(1023), 3.0 * p(-52), 1.0, 3.0 * p(-52)),
+        (p(-1022), 1.0, 0.5, 52.0, p(-1074)),
+        (p(-1022), 1.0, 0.5, 53.0, 0.0),
+        (3.0 * p(-1022), 1.0, 0.5, 53.0, 2.0 * p(-1074)),
+        (p(-1022), 1.0, 0.5, 54.0, 0.0),
+        (f64::MAX, 1.0, 1.0, 1.0, f64::MAX),
+        (0.125, 1e6, 2e6, 2.0, 0.5),
+        (1.0, 1.0, 0.0, 0.0, 1.0),
+        (1.0, 1.0, 0.0, 1.0, 0.0),
+        (0.0, p(-1022), p(1022), 2.0, 0.0),
+        (p(-1074), 1.0, 0.5, 1.0, 0.0),
+        (3.0 * p(-1074), 1.0, 0.5, 1.0, 2.0 * p(-1074)),
+        (f64::MAX, p(-1074), p(-1074), 0.0, f64::MAX),
+    ];
+    for (a, f_ref, f, y, expected) in cases {
+        let law = PowerLawAbsorption::new(
+            ReciprocalLength::from_base(a),
+            Frequency::from_base(f_ref),
+            Dimensionless::from_base(y),
+            false,
+        )
+        .expect("valid law");
+        let got = law
+            .absorption_at_frequency(Frequency::from_base(f))
+            .expect("representable loss")
+            .into_base();
+        assert_eq!(got.to_bits(), expected.to_bits(), "{a} {f_ref} {f} {y}");
+    }
+    let law = PowerLawAbsorption::new(
+        ReciprocalLength::from_base(p(1023)),
+        Frequency::from_base(1.0),
+        Dimensionless::from_base(1.0),
+        false,
+    )
+    .expect("valid law");
+    assert!(law
+        .absorption_at_frequency(Frequency::from_base(2.0))
+        .is_err());
+}
+
+#[test]
+fn typed_power_law_preserves_the_invalid_frequency_policy() {
+    let law = PowerLawAbsorption::new(
+        ReciprocalLength::from_base(0.0),
+        Frequency::from_base(1.0),
+        Dimensionless::from_base(0.0),
+        false,
+    )
+    .expect("valid law");
+    for f in [-1.0, f64::NEG_INFINITY, f64::INFINITY, f64::NAN] {
+        let result = law.absorption_at_frequency(Frequency::from_base(f));
+        assert!(matches!(
+            result,
+            Err(KwaversError::InvalidInput(message))
+                if message == "Frequency must be finite and nonnegative"
+        ));
+    }
+}
+
+#[test]
+fn range_safe_scalar_power_law() {
+    let min = f64::from_bits(1);
+    let huge = f64::from_bits(2046_u64 << 52);
+    let near_one = f64::from_bits(1.0_f64.to_bits() - 1);
+    let cases: [(f64, f64); 8] = [
+        (
+            power_law_db_cm_to_np_m(0.0625, 1024.0, 2e6),
+            1.293_544_191_909_907_3e308,
+        ),
+        (
+            power_law_db_cm_to_np_m(huge, 4.0, 5e5),
+            6.467_720_959_549_536e307,
+        ),
+        (
+            np_m_to_power_law_db_cm(f64::MIN_POSITIVE, 5e5, 1024.0),
+            0.347_435_585_522_601_5,
+        ),
+        (
+            power_law_db_cm_to_np_omega_m(huge, 48.0),
+            5.037_761_187_002_514e-18,
+        ),
+        (
+            np_omega_m_to_power_law_db_cm(f64::MIN_POSITIVE, 48.0),
+            3.970_017_485_465_616_6e17,
+        ),
+        (
+            angular_frequency_prefactor(
+                ReciprocalLength::from_base(huge),
+                Frequency::from_base(huge),
+                Dimensionless::from_base(1.0),
+            ),
+            0.159_154_943_091_895_35,
+        ),
+        (
+            angular_frequency_prefactor(
+                ReciprocalLength::from_base(min),
+                Frequency::from_base(min),
+                Dimensionless::from_base(1.0),
+            ),
+            0.159_154_943_091_895_35,
+        ),
+        (
+            PowerLawAbsorption::new(
+                ReciprocalLength::from_base(1.0),
+                Frequency::from_base(near_one),
+                Dimensionless::from_base(4_503_599_627_370_496.0),
+                false,
+            )
+            .expect("valid law")
+            .absorption_at_frequency(Frequency::from_base(1.0))
+            .expect("finite")
+            .into_base(),
+            1.648_721_270_700_128_2,
+        ),
+    ];
+    for (got, expected) in cases {
+        assert!(got.is_finite());
+        assert!(
+            got.to_bits().abs_diff(expected.to_bits()) <= 8,
+            "got {got}, expected {expected}"
+        );
+    }
+    assert_eq!(
+        reference_loss_from_decibels_per_centimetre(min)
+            .into_base()
+            .to_bits(),
+        12
+    );
+    assert_eq!(db_per_cm_mhz_to_np_per_m_mhz(min).to_bits(), 12);
+    assert_eq!(power_law_db_cm_to_np_m(min, 1.0, 1e6).to_bits(), 12);
+    assert_eq!(power_law_db_cm_to_np_m(1.0, 0.0, 0.0), 0.0);
+    assert_eq!(np_m_to_power_law_db_cm(0.0, 5e5, 1024.0), 0.0);
+    assert_eq!(np_omega_m_to_power_law_db_cm(0.0, 48.0), 0.0);
+    assert_eq!(
+        power_law_db_cm_to_np_m_hz(1.0, 1.5),
+        power_law_db_cm_to_np_m(1.0, 1.5, 1.0)
+    );
+}
+
+#[test]
+#[ignore = "manual release-mode timing on a quiet host; not a CI wall-clock assertion"]
+fn benchmark_range_safe_typed_power_law() {
+    use std::{hint::black_box, time::Instant};
+
+    fn legacy(law: &PowerLawAbsorption, frequency: Frequency) -> KwaversResult<ReciprocalLength> {
+        if !frequency.as_base().is_finite() || frequency.into_base() < 0.0 {
+            return Err(KwaversError::InvalidInput(
+                "Frequency must be finite and nonnegative".into(),
+            ));
+        }
+        let ratio = frequency / law.reference_frequency;
+        let loss = if law.reference_loss.into_base() == 0.0 {
+            law.reference_loss
+        } else {
+            law.reference_loss * ratio.into_base().powf(law.exponent.into_base())
+        };
+        if !loss.as_base().is_finite() {
+            return Err(KwaversError::InvalidInput(
+                "Power-law attenuation exceeds the scalar range".into(),
+            ));
+        }
+        Ok(loss)
+    }
+
+    fn sample(
+        law: &PowerLawAbsorption,
+        frequencies: &[Frequency],
+        evaluate: impl Fn(&PowerLawAbsorption, Frequency) -> KwaversResult<ReciprocalLength>,
+    ) -> f64 {
+        let start = Instant::now();
+        let mut sum = 0.0;
+        for _ in 0..512 {
+            let law = black_box(law);
+            for &frequency in black_box(frequencies) {
+                sum += evaluate(law, frequency).expect("finite").into_base();
+            }
+        }
+        black_box(sum);
+        start.elapsed().as_secs_f64() * 1e9 / (frequencies.len() as f64 * 512.0)
+    }
+
+    let law = PowerLawAbsorption::new(
+        ReciprocalLength::from_base(0.75),
+        Frequency::from_base(1e6),
+        Dimensionless::from_base(1.5),
+        false,
+    )
+    .expect("valid law");
+    let inputs: Vec<_> = (0..4096)
+        .map(|i| Frequency::from_base(1e5 + f64::from(i % 997) * 23_000.0))
+        .collect();
+    let mut timings = [Vec::new(), Vec::new()];
+    for trial in 0..19 {
+        for path in [trial % 2, 1 - trial % 2] {
+            let ns = if path == 0 {
+                sample(&law, &inputs, legacy)
+            } else {
+                sample(&law, &inputs, PowerLawAbsorption::absorption_at_frequency)
+            };
+            if trial >= 4 {
+                timings[path].push(ns);
+            }
+        }
+    }
+    let [legacy, range_safe] = timings.map(|mut ns| {
+        ns.sort_by(f64::total_cmp);
+        ns[ns.len() / 2]
+    });
+    let percent = 100.0 * (range_safe / legacy - 1.0);
+    eprintln!("median ns/eval: legacy={legacy:.3} range_safe={range_safe:.3} ({percent:+.2}%)");
+}
