@@ -10,15 +10,17 @@
 //! `background` medium. See book Ch4 §4.5.
 //!
 //! ## References
-//! - Schneider U et al. (1996). *Phys. Med. Biol.* 41(1), 111–124. (ρ, c)
+//! - Aubry J-F et al. (2003). *J. Acoust. Soc. Am.* 113, 84–93 (bounded mixture).
+//! - Webb TD et al. (2018). *IEEE TUFFC* 65, 1111–1124 (scanner dependence).
+//!
+//! Effective propagation loss is not qualified intrinsic absorption; this
+//! acoustic builder must not be taken as a validated thermal-material map.
 //! - Duck FA (1990). *Physical Properties of Tissue.* (y, B/A)
 //! - Connor CW, Hynynen K (2002). *Phys. Med. Biol.* 47(12), 2213–2231. (skull y)
 
-use crate::absorption::power_law::reference_loss_from_decibels_per_centimetre;
-use crate::heterogeneous::AbsorptionField;
 use crate::heterogeneous::HeterogeneousMedium;
 use crate::HomogeneousMedium;
-use kwavers_core::constants::hu_mapping::HuAcousticModel;
+use kwavers_core::constants::hu_mapping::{HuAcousticModel, CT_LOSS_REFERENCE_FREQUENCY};
 use kwavers_core::error::{KwaversError, KwaversResult, MediumError};
 use kwavers_grid::Grid;
 use leto::Array3;
@@ -27,7 +29,7 @@ use leto::Array3;
 /// tissue-varying [`HeterogeneousMedium`].
 ///
 /// The HU→property calibration (`HuAcousticModel`) and the background medium
-/// are both overridable; defaults are the Schneider (1996) calibration and a
+/// are both overridable; defaults are the cranial reference calibration and a
 /// water background.
 #[derive(Debug)]
 pub struct CtMediumBuilder<'a> {
@@ -39,7 +41,7 @@ pub struct CtMediumBuilder<'a> {
 
 impl<'a> CtMediumBuilder<'a> {
     /// Start a builder over a CT volume (standard Hounsfield units) and the
-    /// simulation grid. Defaults: Schneider calibration, water background.
+    /// simulation grid. Defaults: cranial reference calibration, water background.
     #[must_use]
     pub fn new(ct: &'a Array3<f64>, grid: &'a Grid) -> Self {
         Self {
@@ -90,19 +92,25 @@ impl<'a> CtMediumBuilder<'a> {
 
         // Overwrite every acoustic field with the per-voxel HU mapping. These are
         // exactly the fields the solver's acoustic traits read: `absorption`
-        // stores Np/m at the reference frequency (the HU model's dB α₀
-        // prefactor converted here; see the storage convention in
-        // `crate::core`), `alpha_power` the exponent y, and
+        // stores the typed reference loss in Np/m (see `crate::core`), `alpha_power` the exponent y, and
         // `nonlinearity`/`b_a` the B/A parameter.
-        medium.density = self.ct.mapv(|hu| model.density(hu));
-        medium.sound_speed = self.ct.mapv(|hu| model.sound_speed(hu));
-        medium.absorption = AbsorptionField::from_base(self.ct.mapv(|hu| {
-            reference_loss_from_decibels_per_centimetre(model.absorption(hu)).into_base()
-        }));
-        medium.alpha_power =
-            AbsorptionField::from_base(self.ct.mapv(|hu| model.power_law_exponent(hu)));
-        medium.nonlinearity = self.ct.mapv(|hu| model.nonlinearity(hu));
-        medium.b_a = medium.nonlinearity.clone();
+        medium.reference_frequency = CT_LOSS_REFERENCE_FREQUENCY;
+        // One validated material evaluation per voxel, with scalar extraction
+        // only at the existing solver's contiguous storage boundary.
+        for i in 0..dims.0 {
+            for j in 0..dims.1 {
+                for k in 0..dims.2 {
+                    let index = [i, j, k];
+                    let p = model.properties_from_hu(self.ct[index])?;
+                    medium.density[index] = p.density.into_base();
+                    medium.sound_speed[index] = p.sound_speed.into_base();
+                    medium.absorption.set(index, p.reference_loss);
+                    medium.alpha_power.set(index, p.loss_exponent);
+                    medium.nonlinearity[index] = p.nonlinearity.into_base();
+                    medium.b_a[index] = p.nonlinearity.into_base();
+                }
+            }
+        }
 
         medium.validate(self.grid)?;
         Ok(medium)
@@ -151,11 +159,25 @@ mod tests {
         // soft tissue ≈ 1.1, bone ≈ 1.0. The bone half maps to the bone exponent.
         let y_soft = medium.alpha_power(0.0, 0.0, 0.0, &grid);
         let y_bone = medium.alpha_power(3.0e-3, 0.0, 0.0, &grid);
-        assert_eq!(y_soft, m.exponent_soft);
-        assert_eq!(y_bone, m.exponent_bone);
+        assert_eq!(y_soft, m.power_law_exponent(0.0));
+        assert_eq!(y_bone, m.power_law_exponent(1000.0));
     }
 
     // Mismatched CT/grid shapes are rejected, not silently truncated.
+    #[test]
+    fn clinical_air_and_invalid_hu_reach_the_medium_boundary() {
+        let grid = grid_4x4x4();
+        let mut ct = Array3::<f64>::zeros((4, 4, 4));
+        ct[[0, 0, 0]] = -1000.0;
+        let medium = CtMediumBuilder::new(&ct, &grid)
+            .build()
+            .expect("air medium");
+        assert!((medium.density(0, 0, 0).into_base() - 1.204).abs() < 1e-12);
+        assert!((medium.sound_speed(0, 0, 0).into_base() - 343.0).abs() < 1e-12);
+        ct[[0, 0, 0]] = f64::NAN;
+        assert!(CtMediumBuilder::new(&ct, &grid).build().is_err());
+    }
+
     #[test]
     fn ct_grid_shape_mismatch_is_rejected() {
         let grid = grid_4x4x4();
