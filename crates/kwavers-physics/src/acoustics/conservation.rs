@@ -36,12 +36,14 @@
 //! Dewey (1984).
 
 mod energy;
+mod energy_arithmetic;
 mod entropy;
 mod heat;
 mod intensity;
 mod mass;
 mod metrics;
 mod momentum;
+mod potential_energy;
 mod state_refs;
 mod validation;
 
@@ -59,7 +61,7 @@ pub(crate) fn acoustic_potential_energy_density(
     density: f64,
     sound_speed: f64,
 ) -> f64 {
-    pressure * pressure / (2.0 * density * sound_speed * sound_speed)
+    energy_arithmetic::potential_energy(pressure, density, sound_speed, 1.0)
 }
 
 pub use energy::validate_energy_conservation;
@@ -69,5 +71,6 @@ pub use intensity::{acoustic_intensity, acoustic_power_through_z_plane};
 pub use mass::validate_mass_conservation;
 pub use metrics::AcousticConservationMetrics;
 pub use momentum::validate_momentum_conservation;
+pub use potential_energy::integrate_acoustic_potential_energy;
 pub use state_refs::{AcousticStateRefs, ConservationParams, PreviousFields, VelocityFieldRefs};
 pub use validation::validate_conservation;
