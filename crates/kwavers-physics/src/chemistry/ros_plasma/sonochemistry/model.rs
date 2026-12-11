@@ -2,10 +2,11 @@
 
 use super::super::{
     plasma_reactions::PlasmaChemistry,
-    radical_kinetics::RadicalKinetics,
+    radical_kinetics::{AqueousIntegrationError, AqueousReactionIntegrator, RadicalKinetics, ROS_SPECIES_COUNT},
     ros_species::{calculate_ros_generation, ROSConcentrations, ROSSpecies},
 };
 use super::transfer::estimate_collapse_energy;
+use aequitas::systems::si::quantities::{Length, MolarConcentration, Time};
 use kwavers_core::constants::fundamental::AVOGADRO;
 use leto::Array3;
 use std::collections::HashMap;
@@ -67,14 +68,31 @@ impl SonochemistryModel {
         }
     }
 
-    /// Update ROS generation from bubble collapse
+    /// Update ROS generation from bubble collapse, then advance liquid chemistry.
+    ///
+    /// # Errors
+    /// Returns an integration error for invalid inputs or an unsuccessful aqueous solve.
     pub fn update_ros_generation(
         &mut self,
         bubble_states: &Array3<SonochemBubbleState>,
-        dt: f64,
-        grid_spacing: (f64, f64, f64),
-    ) {
-        self.yields.clear();
+        dt: Time,
+        grid_spacing: [Length; 3],
+    ) -> Result<(), AqueousIntegrationError> {
+        let dt_s = dt.into_base();
+        if !dt_s.is_finite() || dt_s < 0.0 || grid_spacing.iter().any(|h| !h.as_base().is_finite() || *h.as_base() <= 0.0) {
+            return Err(AqueousIntegrationError::InvalidInput);
+        }
+        let shape = [self.shape.0, self.shape.1, self.shape.2];
+        if bubble_states.shape() != shape || !self.valid_liquid_grid() {
+            return Err(AqueousIntegrationError::InvalidInput);
+        }
+        if dt_s == 0.0 {
+            return Ok(());
+        }
+        // Source deposition and aqueous advancement form one transaction.
+        // Preserve the previous fields and yield records on a rejected step.
+        let original_fields = self.ros_concentrations.fields.clone();
+        let original_yields = std::mem::take(&mut self.yields);
 
         for ([i, j, k], state) in bubble_states.indexed_iter() {
             if state.is_collapsing && state.temperature > 2000.0 {
@@ -125,14 +143,30 @@ impl SonochemistryModel {
                 } else {
                     for (species, rate) in generation_rates {
                         if let Some(conc) = self.ros_concentrations.get_mut(species) {
-                            conc[[i, j, k]] += rate * dt;
+                            conc[[i, j, k]] += rate * dt_s;
                         }
                     }
                 }
             }
         }
 
-        self.update_liquid_phase_chemistry(dt, grid_spacing);
+        let result = self.advance_liquid_phase(dt, grid_spacing);
+        if result.is_err() {
+            self.ros_concentrations.fields = original_fields;
+            self.yields = original_yields;
+        }
+        result
+    }
+
+    fn valid_liquid_grid(&self) -> bool {
+        let shape = [self.shape.0, self.shape.1, self.shape.2];
+        self.ph_field.shape() == shape
+            && self.ros_concentrations.total_ros.shape() == shape
+            && self.ros_concentrations.shape == self.shape
+            && ROSSpecies::ALL.iter().all(|species| {
+                self.ros_concentrations.fields.get(species)
+                    .is_some_and(|field| field.shape() == shape)
+            })
     }
 
     /// Transfer ROS from bubble to surrounding liquid
@@ -168,33 +202,52 @@ impl SonochemistryModel {
         }
     }
 
-    /// Update liquid phase radical chemistry
-    fn update_liquid_phase_chemistry(&mut self, dt: f64, grid_spacing: (f64, f64, f64)) {
+    /// Advance aqueous reactions and diffusion without generating new ROS.
+    /// Reaction fields are committed only if every voxel integrates successfully.
+    /// The reaction workspace is reused across all voxels.
+    ///
+    /// # Errors
+    /// Rejects invalid time, spacing, concentrations or failed implicit solves.
+    pub fn advance_liquid_phase(
+        &mut self,
+        dt: Time,
+        grid_spacing: [Length; 3],
+    ) -> Result<(), AqueousIntegrationError> {
+        let dt_s = dt.into_base();
+        let [dx, dy, dz] = grid_spacing.map(|h| h.into_base());
+        if !dt_s.is_finite() || dt_s < 0.0 ||
+            [dx, dy, dz].iter().any(|h| !h.is_finite() || *h <= 0.0) {
+            return Err(AqueousIntegrationError::InvalidInput);
+        }
+        if dt_s == 0.0 {
+            return Ok(());
+        }
+        if !self.valid_liquid_grid() {
+            return Err(AqueousIntegrationError::InvalidInput);
+        }
+        let mut integrator = AqueousReactionIntegrator::new()?;
+        let mut next = self.ros_concentrations.fields.clone();
+        let mut kinetics = self.radical_kinetics.clone();
         for i in 0..self.shape.0 {
             for j in 0..self.shape.1 {
                 for k in 0..self.shape.2 {
-                    let mut local_conc = HashMap::new();
+                    let index = [i, j, k];
+                    let mut state = [MolarConcentration::from_base(0.0); ROS_SPECIES_COUNT];
                     for (species, field) in &self.ros_concentrations.fields {
-                        local_conc.insert(*species, field[[i, j, k]]);
+                        state[species.index()] = MolarConcentration::from_base(field[index]);
                     }
-
-                    self.radical_kinetics.ph = self.ph_field[[i, j, k]];
-
-                    let rate_changes = self.radical_kinetics.calculate_rates(&local_conc);
-
-                    for (species, rate) in rate_changes {
-                        if let Some(field) = self.ros_concentrations.get_mut(species) {
-                            field[[i, j, k]] = (rate * dt + field[[i, j, k]]).max(0.0);
-                        }
+                    kinetics.ph = self.ph_field[index];
+                    integrator.advance(&kinetics, &mut state, dt)?;
+                    for (species, field) in &mut next {
+                        field[index] = state[species.index()].into_base();
                     }
                 }
             }
         }
-
-        let (dx, dy, dz) = grid_spacing;
-        self.ros_concentrations.apply_diffusion(dx, dy, dz, dt);
-        self.ros_concentrations.apply_decay(dt);
+        self.ros_concentrations.fields = next;
+        self.ros_concentrations.apply_diffusion(dx, dy, dz, dt_s);
         self.ros_concentrations.update_total();
+        Ok(())
     }
 
     /// Calculate total sonochemical yield
@@ -254,4 +307,76 @@ impl SonochemistryModel {
             }
         }
     }
+}
+
+#[cfg(test)]
+mod liquid_phase_tests {
+    use super::*;
+
+    #[test]
+    fn integrated_liquid_phase_applies_singlet_quenching_only_once() {
+        let mut model = SonochemistryModel::new(3, 3, 3, 7.0);
+        let initial = 1e-3;
+        let species = ROSSpecies::SingletOxygen;
+        let field = model.ros_concentrations.get_mut(species).unwrap();
+        field.fill(initial);
+        let dt = 5e-6;
+        let spacing = [Length::from_base(1e-3); 3];
+        model.advance_liquid_phase(Time::from_base(dt), spacing).unwrap();
+        let expected = initial * (-2.9e5_f64 * dt).exp();
+        for &cell in model.ros_concentrations.get(species).unwrap().iter() {
+            assert!((cell - expected).abs() < 1e-9);
+        }
+    }
+
+    #[test]
+    fn coupled_liquid_phase_matches_separable_reaction_diffusion_mode() {
+        // NO with an isolated first-order scavenger. Linear loss commutes
+        // with diffusion, so the discrete mode gain is independent of
+        // reaction/transport splitting order.
+        let species = ROSSpecies::NitricOxide;
+        let n = 7;
+        let h = 1e-6;
+        let dt = 1e-3;
+        let lambda: f64 = 100.0;
+        let theta = std::f64::consts::PI / n as f64;
+        let alpha = 2.21e-9 * dt / (h * h);
+        let gain = 1.0 / (1.0 + 2.0 * alpha * (1.0 - theta.cos()));
+        let attenuation = (-lambda * dt).exp();
+        for axis in 0..3 {
+            let mut shape = [1; 3];
+            shape[axis] = n;
+            let mut model = SonochemistryModel::new(shape[0], shape[1], shape[2], 7.0);
+            model.radical_kinetics.reactions.clear();
+            model.radical_kinetics.add_scavenger("fixture", 0.0, HashMap::from([(species, lambda)]));
+            let initial = 1e-3;
+            for i in 0..n {
+                let mut index = [0; 3];
+                index[axis] = i;
+                model.ros_concentrations.get_mut(species).unwrap()[index] =
+                    initial * (1.0 + 0.5 * (theta * (i as f64 + 0.5)).cos());
+            }
+            model.advance_liquid_phase(Time::from_base(dt), [Length::from_base(h); 3]).unwrap();
+            let field = model.ros_concentrations.get(species).unwrap();
+            for i in 0..n {
+                let mut index = [0; 3];
+                index[axis] = i;
+                let expected = initial * attenuation * (1.0 + 0.5 * gain * (theta * (i as f64 + 0.5)).cos());
+                assert!((field[index] - expected).abs() < initial * 2e-6);
+            }
+            let expected_mass = initial * n as f64 * attenuation;
+            assert!((field.iter().copied().sum::<f64>() / expected_mass - 1.0).abs() < 2e-6);
+        }
+    }
+
+    #[test]
+    fn invalid_liquid_field_shape_is_rejected_before_mutation() {
+        let mut model = SonochemistryModel::new(3, 3, 3, 7.0);
+        let species = ROSSpecies::NitricOxide;
+        model.ros_concentrations.get_mut(species).unwrap().fill(1e-3);
+        model.ros_concentrations.fields.insert(ROSSpecies::HydrogenPeroxide, Array3::zeros([1, 1, 1]));
+        assert!(model.advance_liquid_phase(Time::from_base(1e-3), [Length::from_base(1e-6); 3]).is_err());
+        assert!(model.ros_concentrations.get(species).unwrap().iter().all(|v| (*v - 1e-3).abs() < 1e-15));
+    }
+
 }

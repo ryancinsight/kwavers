@@ -1695,6 +1695,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4860e0274b39fce9896476b79101da6bb29619052d7902b2a0671864a1b987de"
 
 [[package]]
+name = "horae-time"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fbe6cf53dba3b6524581c792ef625e83960986af6a532cee2242da2764e8e32f"
+dependencies = [
+ "aequitas",
+ "eunomia",
+]
+
+[[package]]
 name = "http"
 version = "1.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2668,6 +2678,7 @@ dependencies = [
  "asclepius",
  "consus-npy",
  "eunomia",
+ "horae-time",
  "hyperion-photon-mc",
  "hyperion-transport",
  "kwavers-core",

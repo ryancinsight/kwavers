@@ -34,30 +34,15 @@ impl ROSSpecies {
             Self::AtomicOxygen => 2.5e-9,
             Self::AtomicHydrogen => 7.0e-9,
             Self::Peroxynitrite => 1.0e-9,   // Approximate
-            Self::NitricOxide => 1.0e-9,     // Approximate
+            Self::NitricOxide => 2.21e-9,    // Zacharia & Deen (2005), 25°C
             Self::NitrogenDioxide => 1.2e-9, // Approximate
         }
     }
 
-    /// Get the lifetime in pure water (seconds)
-    #[must_use]
-    pub fn lifetime_water(&self) -> f64 {
-        match self {
-            Self::HydroxylRadical => 1e-9,     // 1 ns
-            Self::HydrogenPeroxide => 1e3,     // Stable
-            Self::Superoxide => 1e-6,          // 1 μs
-            Self::SingletOxygen => 3.5e-6,     // 3.5 μs
-            Self::Ozone => 1e2,                // 100 s
-            Self::HydroperoxylRadical => 1e-6, // 1 μs
-            Self::AtomicOxygen => 1e-12,       // 1 ps
-            Self::AtomicHydrogen => 1e-12,     // 1 ps
-            Self::Peroxynitrite => 1e-6,       // 1 μs
-            Self::NitricOxide => 1e-6,         // 1 μs
-            Self::NitrogenDioxide => 1e-6,     // 1 μs
-        }
-    }
-
-    /// Get the standard reduction potential (V vs SHE)
+    /// Representative reduction potentials (V vs SHE); values refer to
+    /// different couples and must not be used as a species-only redox ranking.
+    /// NO: Bartberger et al. (2002); ONOO-: Koppenol et al. (1992).
+    /// A fully typed redox-couple catalog is a separate qualification step.
     #[must_use]
     pub fn reduction_potential(&self) -> f64 {
         match self {
@@ -69,8 +54,8 @@ impl ROSSpecies {
             Self::HydroperoxylRadical => 1.50,
             Self::AtomicOxygen => 2.42,
             Self::AtomicHydrogen => -2.30, // Strong reductant
-            Self::Peroxynitrite => 0.80,   // Reductant
-            Self::NitricOxide => 0.90,     // Reductant
+            Self::Peroxynitrite => 1.40,   // ONOO- + 2H+ + e- -> NO2 radical + H2O (formal, pH 7)
+            Self::NitricOxide => -0.80,    // NO + e- -> triplet NO-
             Self::NitrogenDioxide => 1.05, // Oxidant
         }
     }
