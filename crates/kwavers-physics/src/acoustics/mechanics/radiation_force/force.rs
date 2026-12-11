@@ -103,9 +103,7 @@ fn gamma_minus(n: usize, m: i32) -> f64 {
 /// per-$(n,m)$ far-field amplitudes with the shell sums truncated at
 /// degree `n_cap` (couplings to `n_cap + 1` excluded).
 struct FarFieldSums {
-    qx: Complex64,
-    qy: Complex64,
-    qz: Complex64,
+    q: [f64; 3],
     /// $\sum m (|B|^2 - |A|^2)$ (real).
     torque_sum: f64,
     /// $\sum (|B|^2 - |A|^2)$ (real).
@@ -127,9 +125,8 @@ fn far_field_sums(
         let big_b = a * i_unit.powi(n as i32 + 1) * 0.5;
         (big_a, big_b)
     };
-    let mut qz = Complex64::new(0.0, 0.0);
-    let mut qplus = Complex64::new(0.0, 0.0); // ∮ C sinθ e^{-iφ} = Qx - i Qy
-    let mut qminus = Complex64::new(0.0, 0.0); // ∮ C sinθ e^{+iφ} = Qx + i Qy
+    let mut qz = 0.0;
+    let mut transverse = Complex64::default(); // Qx - i Qy
     let mut torque_sum = 0.0;
     let mut absorption_sum = 0.0;
     let mut scattering_sum = 0.0;
@@ -144,20 +141,19 @@ fn far_field_sums(
                 // cosθ coupling to (n+1, m): the pair contributes
                 // 2 Re[(A* A' + B* B')] alpha_{n,m} to ∮ C cosθ.
                 let (an1, bn1) = amp(n + 1, m);
-                qz += 2.0 * (anm.conj() * an1 + bnm.conj() * bn1) * alpha_nm(n, m);
-                // sinθ e^{-iφ} couples (n,m) to (n+1, m-1) with -gamma^-
+                qz += 2.0 * (anm.conj() * an1 + bnm.conj() * bn1).re * alpha_nm(n, m);
+                // In the sin(theta) exp(-i phi) moment, the m-1 term
+                // conjugates the upper shell, the m+1 term the lower.
+                // Both orderings are already present, unlike the axial pair.
                 let (am1, bm1) = amp(n + 1, m - 1);
-                qplus += -2.0 * gamma_minus(n, m) * (anm.conj() * am1 + bnm.conj() * bm1);
-                // sinθ e^{+iφ} couples (n,m) to (n+1, m+1) with -gamma^+
                 let (ap1, bp1) = amp(n + 1, m + 1);
-                qminus += -2.0 * gamma_plus(n, m) * (anm.conj() * ap1 + bnm.conj() * bp1);
+                transverse += gamma_minus(n, m) * (anm * am1.conj() + bnm * bm1.conj())
+                    - gamma_plus(n, m) * (anm.conj() * ap1 + bnm.conj() * bp1);
             }
         }
     }
     FarFieldSums {
-        qx: (qplus + qminus) * 0.5,
-        qy: (qminus - qplus) * Complex64::new(0.0, 0.5),
-        qz,
+        q: [transverse.re, -transverse.im, qz],
         torque_sum,
         absorption_sum,
         scattering_sum,
@@ -168,9 +164,8 @@ fn far_field_sums(
 /// `radius` [\m] in the incident field `bsc`, at angular frequency
 /// `omega` [rad/s] in `host`.
 ///
-/// The partial-wave degree is `max(bsc.n_max, recommended_n_max(ka))`
-/// capped by the degrees present in `bsc`; the result reports the degree
-/// used and a truncation estimate.
+/// Uses all degrees supplied by `bsc`. The result reports that degree
+/// and a truncation estimate.
 ///
 /// # Errors
 /// Propagates the scattering-coefficient guards (sphere/host parameters)
@@ -207,23 +202,15 @@ pub fn radiation_force(
     let prefactor_power = p_ref * p_ref / (2.0 * host.density * host.sound_speed * k * k);
 
     let sums = far_field_sums(bsc, &s_coeffs, n_full);
-    let force = [
-        -prefactor_force * sums.qx.re,
-        -prefactor_force * sums.qy.re,
-        -prefactor_force * sums.qz.re,
-    ];
+    let force = sums.q.map(|component| -prefactor_force * component);
     let torque = prefactor_power / omega * sums.torque_sum;
 
     // Truncation estimate: drop the top two shells.
     let trunc = if n_full >= 2 {
         let reduced = far_field_sums(bsc, &s_coeffs, n_full - 2);
-        let f_red = [
-            -prefactor_force * reduced.qx.re,
-            -prefactor_force * reduced.qy.re,
-            -prefactor_force * reduced.qz.re,
-        ];
-        let mag = |v: [f64; 3]| (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
-        let (m_full, m_red) = (mag(force), mag(f_red));
+        // The common dimensional prefactor cancels in the ratio.
+        let mag = |v: [f64; 3]| v[0].hypot(v[1]).hypot(v[2]);
+        let (m_full, m_red) = (mag(sums.q), mag(reduced.q));
         if m_full > 0.0 {
             (m_full - m_red).abs() / m_full
         } else {

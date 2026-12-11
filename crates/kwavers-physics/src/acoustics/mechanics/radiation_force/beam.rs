@@ -385,3 +385,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod angular_tests;
