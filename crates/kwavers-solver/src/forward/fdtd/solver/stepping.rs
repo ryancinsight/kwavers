@@ -27,12 +27,32 @@ impl GenericFdtdSolver<Array3<f64>> {
     pub fn step_forward(&mut self) -> KwaversResult<()> {
         let time_index = self.time_step_index;
         let dt = self.config.dt;
-        self.source_handler.validate_tone_step(dt, time_index)?;
+        self.validate_next_step()?;
 
         // Fourth-order composition replaces only the *propagation*: sources are
         // injected once per step below, not once per sub-step, because they
         // model an external drive at this instant rather than part of the
         // Hamiltonian flow being composed.
+        if self.config.temporal_scheme == TemporalScheme::Yoshida4 {
+            self.advance_yoshida4(dt)?;
+            self.finish_velocity_phase(time_index, dt, "yoshida4")?;
+            return self.finish_step(time_index, dt, "yoshida4");
+        }
+
+        // 1. Update Velocity (from current pressure field)
+        self.update_velocity(dt)?;
+        self.finish_velocity_phase(time_index, dt, "update_velocity")?;
+
+        // 3. Update Pressure
+        self.update_pressure(dt)?;
+
+        self.finish_step(time_index, dt, "update_pressure")
+    }
+
+    /// Read-only checks shared with orchestration before recording p0.
+    pub(super) fn validate_next_step(&self) -> KwaversResult<()> {
+        self.source_handler
+            .validate_tone_step(self.config.dt, self.time_step_index)?;
         if self.config.temporal_scheme == TemporalScheme::Yoshida4 {
             // config is public, and CPML can be installed after construction.
             // Refuse before touching fields, histories, sources or sensors.
@@ -50,19 +70,8 @@ impl GenericFdtdSolver<Array3<f64>> {
                     "active relaxation absorption",
                 ));
             }
-            self.advance_yoshida4(dt)?;
-            self.finish_velocity_phase(time_index, dt, "yoshida4")?;
-            return self.finish_step(time_index, dt, "yoshida4");
         }
-
-        // 1. Update Velocity (from current pressure field)
-        self.update_velocity(dt)?;
-        self.finish_velocity_phase(time_index, dt, "update_velocity")?;
-
-        // 3. Update Pressure
-        self.update_pressure(dt)?;
-
-        self.finish_step(time_index, dt, "update_pressure")
+        Ok(())
     }
 
     /// Inject velocity sources once after the selected propagation phase.

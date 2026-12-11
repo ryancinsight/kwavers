@@ -130,6 +130,7 @@ impl GenericFdtdSolver<Array3<f64>> {
     /// - Propagates any [`crate::KwaversError`] returned by called functions.
     pub fn run_orchestrated(&mut self, steps: usize) -> KwaversResult<Option<leto::Array2<f64>>> {
         if steps > 0 && self.time_step_index == 0 && self.source_handler.has_initial_pressure() {
+            self.validate_next_step()?;
             self.sensor_recorder.record_step(&self.fields.p)?;
         }
         for _ in 0..steps {
@@ -207,6 +208,32 @@ mod tests {
 
         let completed = solver.run_orchestrated(2).unwrap().unwrap();
         assert_eq!(completed.as_slice().unwrap(), &[13.0, 2.0, -3.0, 4.0, 7.0]);
+    }
+
+    #[test]
+    fn fdtd_rejected_yoshida_run_does_not_record_initial_pressure() {
+        use crate::forward::fdtd::config::TemporalScheme;
+
+        let with_cpml = || {
+            let mut solver = recording_solver(Some(13.0));
+            solver
+                .enable_cpml(CPMLConfig::with_thickness(2), 1e-7, 1500.0)
+                .unwrap();
+            solver
+        };
+
+        let mut retry = with_cpml();
+        retry.config.temporal_scheme = TemporalScheme::Yoshida4;
+        let error = retry.run_orchestrated(DRIVE.len()).unwrap_err();
+        assert!(error.to_string().contains("C-PML memory"));
+        assert_eq!(retry.run_orchestrated(0).unwrap().unwrap().shape(), [1, 0]);
+
+        retry.config.temporal_scheme = TemporalScheme::Leapfrog;
+        let mut direct = with_cpml();
+        let fresh = direct.run_orchestrated(DRIVE.len()).unwrap().unwrap();
+        let replay = retry.run_orchestrated(DRIVE.len()).unwrap().unwrap();
+        assert_eq!(replay.as_slice().unwrap(), fresh.as_slice().unwrap());
+        assert_eq!(replay.as_slice().unwrap(), &[13.0, 2.0, -3.0, 4.0, 7.0]);
     }
 
     /// Construct a minimal FdtdSolver for accessor tests.

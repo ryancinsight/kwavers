@@ -130,7 +130,7 @@ pub enum TemporalScheme {
     #[default]
     Leapfrog,
 
-    /// Yoshida's symmetric triple composition, fourth-order accurate in time.
+    /// Yoshida's symmetric triple composition for conservative propagation.
     ///
     /// # What it composes, and why not the plain step
     ///
@@ -144,7 +144,9 @@ pub enum TemporalScheme {
     /// The propagation must be reversible: this requires a linear,
     /// lossless, staggered finite-difference CPU solver with no C-PML memory. Use
     /// [`Self::Leapfrog`] for absorption, C-PML or Westervelt correction.
-    /// Prescribed sources still run once outside the signed stages.
+    /// Fourth-order convergence is for smooth, unforced evolution. Prescribed
+    /// sources still run once outside the signed stages and do not inherit
+    /// the unforced method's temporal order.
     ///
     /// # What it costs
     ///
