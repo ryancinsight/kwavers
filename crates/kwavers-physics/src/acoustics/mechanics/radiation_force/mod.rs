@@ -109,3 +109,6 @@ pub enum RadiationForceError {
         kr: f64,
     },
 }
+
+#[cfg(test)]
+mod regressions;
