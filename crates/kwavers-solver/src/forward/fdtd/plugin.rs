@@ -5,7 +5,7 @@ use std::fmt::Debug;
 
 use super::{FdtdConfig, FdtdSolver};
 use crate::plugin::{PluginContext, PluginMetadata, PluginState};
-use kwavers_core::error::{KwaversError, KwaversResult, PhysicsError};
+use kwavers_core::error::KwaversResult;
 use kwavers_field::mapping::UnifiedFieldType;
 use kwavers_grid::Grid;
 use kwavers_medium::Medium;
@@ -126,6 +126,8 @@ impl crate::plugin::Plugin for FdtdPlugin {
             )
         })?;
 
+        solver.validate_plugin_timestep(dt)?;
+
         // Hand the caller's sources to the solver, once. Without this the
         // solver keeps the empty `GridSource` it was constructed with and a
         // caller who supplied sources gets a simulation that runs, reports
@@ -135,19 +137,6 @@ impl crate::plugin::Plugin for FdtdPlugin {
             for source in context.sources {
                 solver.add_source_arc(std::sync::Arc::clone(source))?;
             }
-        }
-
-        let max_sound_speed = solver
-            .materials
-            .c0
-            .iter()
-            .fold(0.0_f64, |acc, &x| acc.max(x));
-        let max_dt = solver.max_stable_dt(max_sound_speed);
-        if dt > max_dt {
-            return Err(KwaversError::Physics(PhysicsError::NumericalInstability {
-                timestep: dt,
-                cfl_limit: max_dt,
-            }));
         }
 
         solver.config.dt = dt;
@@ -248,5 +237,61 @@ impl crate::plugin::Plugin for FdtdPlugin {
     fn reset(&mut self) -> KwaversResult<()> {
         self.state = PluginState::Initialized;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::forward::fdtd::config::TemporalScheme;
+    use crate::plugin::test_support::{make_context, null_plugin_fields, NullBoundary};
+    use crate::plugin::Plugin;
+    use kwavers_medium::HomogeneousMedium;
+
+    #[test]
+    fn plugin_rejects_bad_timesteps_before_copying_or_registering_sources() {
+        let grid = Grid::new(8, 8, 8, 1e-3, 1e-3, 1e-3).unwrap();
+        let medium = HomogeneousMedium::from_minimal(1000.0, 1500.0, &grid);
+        let extra = null_plugin_fields(&grid);
+        let mut boundary = NullBoundary;
+        let mut context = make_context(&extra, &mut boundary);
+        let configured = 1e-8;
+
+        for (scheme, invalid, valid) in [
+            (TemporalScheme::Leapfrog, 1e-6, 2e-8),
+            (TemporalScheme::Yoshida4, 2e-8, configured),
+        ] {
+            let config = FdtdConfig {
+                dt: configured,
+                temporal_scheme: scheme,
+                ..Default::default()
+            };
+            let mut plugin = FdtdPlugin::new(config, &grid).unwrap();
+            plugin.initialize(&grid, &medium).unwrap();
+            let mut fields = Array4::zeros([UnifiedFieldType::VelocityZ.index() + 1, 8, 8, 8]);
+            fields[[UnifiedFieldType::Pressure.index(), 3, 3, 3]] = 1.0;
+            let initial = fields.clone();
+
+            assert!(plugin
+                .update(&mut fields, &grid, &medium, invalid, 0.0, &mut context)
+                .is_err());
+            assert!(!plugin.sources_registered);
+            assert!(fields.iter().eq(initial.iter()));
+            assert_eq!(plugin.solver.as_ref().unwrap().time_step_index, 0);
+            assert!(plugin
+                .solver
+                .as_ref()
+                .unwrap()
+                .fields
+                .p
+                .iter()
+                .all(|&p| p == 0.0));
+
+            plugin
+                .update(&mut fields, &grid, &medium, valid, 0.0, &mut context)
+                .unwrap();
+            assert!(!fields.iter().eq(initial.iter()));
+            assert_eq!(plugin.solver.as_ref().unwrap().time_step_index, 1);
+        }
     }
 }
