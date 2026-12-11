@@ -532,13 +532,13 @@ jobs:
   lib-tests:
     needs: changes
     if: ${{ (github.event_name == 'push' || github.event_name == 'pull_request') && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && needs.changes.outputs.code == 'true' }}
-    name: Library tests (shard ${{ matrix.shard }} of 3)
+    name: ${{ matrix.shard == 'photoacoustic' && 'Photoacoustic public API regressions' || format('Library tests (shard {0} of 3)', matrix.shard) }}
     runs-on: ubuntu-latest
     timeout-minutes: ${{ github.event_name == 'pull_request' && 15 || 30 }}
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, photoacoustic]
     env:
       RUSTC_WRAPPER: sccache
       SCCACHE_GHA_ENABLED: "true"
@@ -564,7 +564,7 @@ jobs:
     - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
       with:
         shared-key: kwavers-test
-        save-if: ${{ github.ref == 'refs/heads/main' }}
+        save-if: ${{ github.ref == 'refs/heads/main' && matrix.shard != 'photoacoustic' }}
 
     - name: Install nextest
       uses: taiki-e/install-action@ea4c0b50b0d394ee91c5bb68a6a295b0556feb8e
@@ -572,15 +572,16 @@ jobs:
         tool: nextest
 
     - name: Run sharded workspace library tests
+      if: ${{ matrix.shard != 'photoacoustic' }}
       run: |
         # Full-wave solver tests share compute-heavy kernels. Keep the dev
         # profile so the shared cache can reuse the feature matrix.
         cargo nextest run --locked --workspace --exclude kwavers-python --exclude kwavers-gpu --lib --test-threads=2 --partition "count:${{ matrix.shard }}/3"
 
-    # These public API regressions are integration targets, not library tests.
-    # Exercise them in a required gate rather than relying on the lib-only shards.
-    - name: Run photoacoustic public API regressions (shard 1 only)
-      if: ${{ matrix.shard == 1 }}
+    # Integration targets add a separate feature graph and compile. A parallel
+    # matrix leg runs all three within the existing required library gate.
+    - name: Run photoacoustic public API regressions
+      if: ${{ matrix.shard == 'photoacoustic' }}
       run: |
         cargo nextest run --locked -p kwavers-simulation --test photoacoustic_gruneisen
         cargo nextest run --locked -p kwavers-imaging --test photoacoustic_quantities

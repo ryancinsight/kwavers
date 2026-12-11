@@ -2,7 +2,8 @@
 
 use super::pipeline::{AbsorptionArrays, MediumArrays, PmlArrays, SolverParams};
 use crate::backend::init::GpuProviderContext;
-use hephaestus_wgpu::{WgpuBuffer, WgpuDevice, WgpuPreparedFft};
+use apollo::WgpuPreparedFft;
+use hephaestus_wgpu::{WgpuBuffer, WgpuDevice};
 use kwavers_core::error::KwaversResult;
 use kwavers_grid::Grid;
 
