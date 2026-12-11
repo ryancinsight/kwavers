@@ -111,13 +111,16 @@ pub enum Directivity {
     /// No angular falloff (point-source elements). The campaigns' model.
     #[default]
     Omnidirectional,
-    /// `cos(theta)^n` falloff. `n = 1` is the classical piston-in-baffle
-    /// low-`ka` limit's angular shape without its radial factor.
+    /// Empirical `cos(theta)^n` falloff on the forward hemisphere.
     CosinePower(f64),
-    /// Arbitrary model as a function of `cos(theta)`: the hook for
-    /// measured element patterns and for the circular-piston factor
-    /// `2 * J1(k a sin(theta)) / (k a sin(theta))`, whose Bessel evaluation
-    /// the caller supplies (kwavers-math carries no `J1`).
+    /// Baffled circular piston. The dimensionless size parameter `ka` is
+    /// wavenumber times element radius. Preserve the sign of the pressure
+    /// sidelobes for coherent summation. The baffle blocks the rear hemisphere.
+    Piston {
+        /// Nonnegative, finite element size parameter at the drive frequency.
+        ka: f64,
+    },
+    /// Arbitrary measured pattern as a function of the direction cosine.
     Custom(Arc<dyn Fn(f64) -> f64 + Send + Sync>),
 }
 
@@ -129,6 +132,16 @@ impl Directivity {
         match self {
             Self::Omnidirectional => 1.0,
             Self::CosinePower(n) => cos_theta.max(0.0).powf(*n),
+            Self::Piston { ka } => {
+                if !ka.is_finite() || *ka < 0.0 || !cos_theta.is_finite() {
+                    return f64::NAN;
+                }
+                if cos_theta < 0.0 {
+                    return 0.0;
+                }
+                let sine = (-cos_theta).mul_add(cos_theta, 1.0).max(0.0).sqrt();
+                kwavers_math::jinc(ka * sine)
+            }
             Self::Custom(f) => f(cos_theta),
         }
     }
@@ -139,6 +152,7 @@ impl std::fmt::Debug for Directivity {
         match self {
             Self::Omnidirectional => write!(f, "Omnidirectional"),
             Self::CosinePower(n) => write!(f, "CosinePower({n})"),
+            Self::Piston { ka } => f.debug_struct("Piston").field("ka", ka).finish(),
             Self::Custom(_) => write!(f, "Custom(..)"),
         }
     }
