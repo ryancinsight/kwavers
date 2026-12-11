@@ -48,6 +48,23 @@
 //!   R = 0.5 if T ≥ 43 °C,  R = 0.25 if T < 43 °C.
 //! Thermal lesion threshold: CEM43 ≥ 240 min (Dewhirst et al. 2003).
 //!
+//! # Discretization follow-up
+//!
+//! This planner still integrates its own diffusivity form `κ ∇²T`
+//! (`laplacian_neumann_3d`, ghost cells copied so the normal gradient is
+//! zero). That stencil is not flux-conservative across a conductivity jump,
+//! and the three tissue classes are hard-coded here rather than in the shared
+//! operator. The single source of truth for the conservative heterogeneous
+//! Pennes step is
+//! [`kwavers_physics::thermal::diffusion::HeterogeneousPennes`], reached by
+//! [`kwavers_solver::forward::thermal_diffusion::ThermalDiffusionSolver`].
+//! Routing this planner through that operator (build `ρ c_p`, `k`, and
+//! `W = w_b c_b` from the skull / brain / water masks, with `W = 0` in skull
+//! and water, and delete the local Laplacian) is a follow-up. The masks, the
+//! absorption model, and the CEM43 accumulation stay here; only the
+//! temperature update would move. Keeping that split out of this change leaves
+//! the solver-path diff reviewable. There is still no advection by blood or CSF.
+//!
 //! # Numerical stability
 //!
 //! Explicit Euler is stable when dt ≤ h²/(6·κ_max).

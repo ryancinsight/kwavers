@@ -1,8 +1,23 @@
 //! Unified thermal diffusion solver.
 //!
-//! The parabolic thermal diffusion and Pennes bioheat branches share the same
-//! centered finite-difference Laplacian. The Cattaneo-Vernotte branch is
-//! hyperbolic, but still belongs to this thermal-wave solver family.
+//! The non-bioheat parabolic branch keeps the centered finite-difference
+//! Laplacian (`spatial_order` 2 or 4). The Cattaneo-Vernotte branch is
+//! hyperbolic and still belongs to this thermal-wave solver family. The Pennes
+//! branch does not use that Laplacian: it steps
+//! [`HeterogeneousPennes`](kwavers_physics::thermal::diffusion::HeterogeneousPennes),
+//! a flux-conservative `∇·(k ∇T)` with harmonic-mean face conductivity and
+//! per-voxel heat capacity and perfusion. Bioheat accepts `spatial_order == 2`
+//! only and rejects any other value before the temperature changes. The
+//! default config still
+//! carries `spatial_order: 4` for the non-bioheat Laplacian, so a bioheat
+//! step with that default fails until the caller selects order 2. On a
+//! uniform conductivity the flux form matches the second-order Laplacian.
+//!
+//! Backward Euler ([`ThermalDiffusionSolver::step_implicit`]) and the steady
+//! solve ([`ThermalDiffusionSolver::solve_steady`]) hand Athena CG the
+//! symmetric mass-matrix operator `(C/Δt) I + K`. Rows are not divided by the
+//! voxel heat capacity `C`; that scaling is nonsymmetric when heat capacities
+//! differ.
 //!
 //! ## Finite-difference theorem
 //!
@@ -21,16 +36,22 @@ use leto::{Array3, ArrayView3};
 use moirai_parallel::{for_each_chunk_mut_enumerated_with, Adaptive};
 
 use kwavers_physics::thermal::diffusion::{
-    BioheatParameters, CattaneoVernotte, HyperbolicParameters, PennesBioheat,
-    ThermalDiffusionConfig, ThermalDoseCalculator,
+    CattaneoVernotte, HyperbolicParameters, ThermalDiffusionConfig, ThermalDoseCalculator,
 };
+
+mod bioheat;
 
 #[derive(Debug)]
 pub struct ThermalDiffusionSolver {
     config: ThermalDiffusionConfig,
     temperature: Array3<f64>,
     temperature_prev: Option<Array3<f64>>,
-    bioheat_solver: Option<PennesBioheat>,
+    /// Per-voxel perfusion `W` [W/(m³·K)]. `None` broadcasts the scalar config.
+    perfusion_coefficient: Option<Array3<f64>>,
+    /// Conservative Pennes operator, resampled from the medium on each step.
+    bioheat: Option<kwavers_physics::thermal::diffusion::HeterogeneousPennes>,
+    /// Explicit-step workspace. Swapped with `temperature` by the flux update.
+    bioheat_scratch: Option<Array3<f64>>,
     hyperbolic_solver: Option<CattaneoVernotte>,
     dose_calculator: Option<ThermalDoseCalculator>,
     pub(super) laplacian_workspace: Array3<f64>,
@@ -41,17 +62,6 @@ impl ThermalDiffusionSolver {
     pub fn new(config: ThermalDiffusionConfig, grid: &Grid) -> Self {
         let shape = (grid.nx, grid.ny, grid.nz);
         let temperature = Array3::from_elem(shape, config.arterial_temperature.into_base());
-
-        let bioheat_solver = if config.enable_bioheat {
-            Some(PennesBioheat::new(BioheatParameters {
-                perfusion_rate: config.perfusion_rate,
-                blood_density: config.blood_density,
-                blood_specific_heat: config.blood_specific_heat,
-                arterial_temperature: config.arterial_temperature,
-            }))
-        } else {
-            None
-        };
 
         let hyperbolic_solver = if config.enable_hyperbolic {
             Some(CattaneoVernotte::new(
@@ -74,7 +84,9 @@ impl ThermalDiffusionSolver {
             config,
             temperature,
             temperature_prev: None,
-            bioheat_solver,
+            perfusion_coefficient: None,
+            bioheat: None,
+            bioheat_scratch: None,
             hyperbolic_solver,
             dose_calculator,
             laplacian_workspace: Array3::zeros(shape),
@@ -273,31 +285,14 @@ impl ThermalDiffusionSolver {
             if let Some(ref mut solver) = self.hyperbolic_solver {
                 solver.update_temperature(&mut self.temperature, medium, grid, dt)?;
             }
+        } else if self.config.enable_bioheat {
+            self.advance_bioheat_explicit(medium, grid, dt, external_source)?;
         } else {
             self.calculate_laplacian(grid)?;
-
-            if self.config.enable_bioheat {
-                if let Some(ref solver) = self.bioheat_solver {
-                    solver.update(
-                        &mut self.temperature,
-                        &self.laplacian_workspace,
-                        external_source,
-                        medium,
-                        grid,
-                        dt,
-                    )?;
-                }
-            } else {
-                self.update_standard_diffusion(external_source, medium, grid, dt)?;
-            }
+            self.update_standard_diffusion(external_source, medium, grid, dt)?;
         }
 
-        if let Some(ref mut calc) = self.dose_calculator {
-            self.current_time += dt;
-            calc.update_dose(&self.temperature, dt, self.current_time)?;
-        }
-
-        Ok(())
+        self.record_thermal_dose(dt)
     }
 
     fn update_standard_diffusion(
@@ -308,16 +303,8 @@ impl ThermalDiffusionSolver {
         dt: Time<f64>,
     ) -> KwaversResult<()> {
         let dt_s = dt.into_base();
+        self.check_source_shape(external_source)?;
         let shape = self.temperature.shape();
-        if let Some(source) = external_source.as_ref() {
-            if source.shape() != shape {
-                return Err(KwaversError::DimensionMismatch(format!(
-                    "thermal diffusion source shape {:?} does not match temperature shape {:?}",
-                    source.shape(),
-                    shape
-                )));
-            }
-        }
 
         let [_, ny, nz] = shape;
         let slab_len = ny * nz;
@@ -402,6 +389,8 @@ impl ThermalDiffusionSolver {
         let shape = (grid.nx, grid.ny, grid.nz);
         self.temperature = Array3::from_elem(shape, self.config.arterial_temperature.into_base());
         self.temperature_prev = None;
+        self.bioheat = None;
+        self.bioheat_scratch = None;
         self.laplacian_workspace.fill(0.0);
         self.current_time = Time::from_base(0.0);
 
@@ -411,5 +400,7 @@ impl ThermalDiffusionSolver {
     }
 }
 
+#[cfg(test)]
+mod bioheat_tests;
 #[cfg(test)]
 mod tests;
