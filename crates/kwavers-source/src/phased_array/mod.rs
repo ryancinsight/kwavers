@@ -3,7 +3,7 @@
 //! A [`PhasedArray`] is what the array campaigns always meant to build:
 //! a set of elements with positions, radiation directions and amplitude
 //! weights, a composable [`PhaseLaw`], and a shared [`DriveWaveform`],
-//! lowered on demand to the solver's [`GridSource`].
+//! lowered on demand to the solver's [`crate::GridSource`].
 //!
 //! Before this type existed, every campaign (SSS array validation, SPP
 //! audit, steered-vortex audit) hand-built the same lowering: enumerate
@@ -15,7 +15,7 @@
 //! (the array-validation anti-focusing revision). The type owns the
 //! convention now:
 //!
-//! - the phase law and its sign convention live in [`phase_law`];
+//! - the phase law and its sign convention live in [`PhaseLaw`];
 //! - the point ordering and signal materialisation live in `lowering`;
 //! - solver paths are untouched — lowering produces exactly the
 //!   `GridSource` the harnesses built by hand.
@@ -84,7 +84,7 @@ impl PhasedArray {
         }
     }
 
-    /// An array of point elements at the given positions [m], radiating
+    /// An array of point elements at the given positions \[m\], radiating
     /// along `+z`, with the given phase law and waveform.
     #[must_use]
     pub fn from_positions(
@@ -96,8 +96,8 @@ impl PhasedArray {
         Self::new(elements, phase_law, waveform)
     }
 
-    /// A disc aperture: a square lattice of pitch `pitch` [m] clipped to
-    /// the disc of `radius` [m] about `centre`, in the plane through
+    /// A disc aperture: a square lattice of pitch `pitch` \[m\] clipped to
+    /// the disc of `radius` \[m\] about `centre`, in the plane through
     /// `centre` perpendicular to `normal`. Element normals are `normal`.
     ///
     /// The lattice includes every integer offset `(a, b)` with
@@ -124,7 +124,7 @@ impl PhasedArray {
     }
 
     /// A rectangular aperture: `count_x` by `count_y` elements at pitches
-    /// `pitch_x` / `pitch_y` [m], centred on `centre` in the plane
+    /// `pitch_x` / `pitch_y` \[m\], centred on `centre` in the plane
     /// perpendicular to `normal` (the `u` direction is the projection of
     /// `+x` onto that plane). Element normals are `normal`.
     #[must_use]
@@ -285,7 +285,7 @@ impl PhasedArray {
         self.elements.len()
     }
 
-    /// Element positions [m], in element order.
+    /// Element positions \[m\], in element order.
     #[must_use]
     pub fn positions(&self) -> Vec<[f64; 3]> {
         self.elements.iter().map(|e| e.position).collect()
@@ -303,7 +303,7 @@ impl PhasedArray {
         &self.waveform
     }
 
-    /// Total phase [rad] of element `index`: its static offset plus the
+    /// Total phase \[rad\] of element `index`: its static offset plus the
     /// phase law evaluated at its position.
     #[must_use]
     pub fn element_phase(&self, index: usize) -> f64 {
@@ -311,7 +311,7 @@ impl PhasedArray {
         element.phase_offset + self.phase_law.phase(element.position)
     }
 
-    /// Total phases [rad] of all elements, in element order.
+    /// Total phases \[rad\] of all elements, in element order.
     #[must_use]
     pub fn phases(&self) -> Vec<f64> {
         (0..self.elements.len())

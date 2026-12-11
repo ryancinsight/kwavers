@@ -4,13 +4,13 @@ use std::sync::Arc;
 
 /// One element of a phased array.
 ///
-/// Positions are absolute physical coordinates [m] in the same frame the
+/// Positions are absolute physical coordinates \[m\] in the same frame the
 /// solver's [`kwavers_grid::Grid`] uses (cell centres at
 /// `origin + index * spacing`); the array type snaps each element to its
 /// nearest grid cell when lowering to a [`crate::GridSource`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ArrayElement {
-    /// Element centre position [m].
+    /// Element centre position \[m\].
     pub position: [f64; 3],
     /// Radiation direction (unit vector). A velocity source lowered from
     /// this element injects along this direction: the signal is split into
@@ -23,7 +23,7 @@ pub struct ArrayElement {
     /// [`super::PhasedArray::set_amplitudes`] /
     /// [`super::PhasedArray::apply_radial_apodisation`].
     pub amplitude: f64,
-    /// Static per-element phase offset [rad], added to the phase law's
+    /// Static per-element phase offset \[rad\], added to the phase law's
     /// value for this element. For calibration errors and fixed per-element
     /// corrections; the steering law itself belongs in the
     /// [`super::PhaseLaw`].
@@ -31,7 +31,7 @@ pub struct ArrayElement {
 }
 
 impl ArrayElement {
-    /// An element at `position` [m], radiating along `+z`, unit amplitude,
+    /// An element at `position` \[m\], radiating along `+z`, unit amplitude,
     /// no phase offset.
     #[must_use]
     pub fn new(position: [f64; 3]) -> Self {
@@ -59,7 +59,7 @@ impl ArrayElement {
         self
     }
 
-    /// Set the static phase offset [rad].
+    /// Set the static phase offset \[rad\].
     #[must_use]
     pub fn with_phase_offset(mut self, phase_offset: f64) -> Self {
         self.phase_offset = phase_offset;
@@ -71,16 +71,16 @@ impl ArrayElement {
 /// [`super::PhasedArray::rings`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RingSpec {
-    /// Ring radius [m].
+    /// Ring radius \[m\].
     pub radius: f64,
     /// Number of elements on the ring.
     pub count: usize,
-    /// Azimuth of the first element [rad]; the rest follow at `2 * pi / count`.
+    /// Azimuth of the first element \[rad\]; the rest follow at `2 * pi / count`.
     pub angle_offset: f64,
 }
 
 impl RingSpec {
-    /// A ring of `count` elements at `radius` [m], first element at azimuth 0.
+    /// A ring of `count` elements at `radius` \[m\], first element at azimuth 0.
     #[must_use]
     pub fn new(radius: f64, count: usize) -> Self {
         Self {
@@ -90,7 +90,7 @@ impl RingSpec {
         }
     }
 
-    /// Set the azimuth [rad] of the first element.
+    /// Set the azimuth \[rad\] of the first element.
     #[must_use]
     pub fn with_angle_offset(mut self, angle_offset: f64) -> Self {
         self.angle_offset = angle_offset;

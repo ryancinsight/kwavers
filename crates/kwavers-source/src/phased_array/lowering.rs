@@ -45,7 +45,7 @@ impl PhasedArray {
     /// element cell and `u_signal[c, slot, n]` the per-element drive
     /// split along element normals, in the solver's point order.
     ///
-    /// `dt` is the solver timestep [s] and `nt` the number of signal
+    /// `dt` is the solver timestep \[s\] and `nt` the number of signal
     /// samples to materialise; sample `n` is taken at `t = n * dt`,
     /// matching the campaigns' convention.
     ///
@@ -184,7 +184,7 @@ impl PhasedArray {
     }
 }
 
-/// Snap a physical position [m] to its nearest grid cell.
+/// Snap a physical position \[m\] to its nearest grid cell.
 ///
 /// Uses rounding (nearest node), not the floor of
 /// [`Grid::position_to_indices`]: a source placed at a physical point
