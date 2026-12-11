@@ -174,7 +174,7 @@ impl TransducerDesign {
             Thickness: {:.3} mm\n\
             Material: {:?}\n\
             Coupling: {:.2}\n\
-            Beamwidth: {:.1}°\n\
+            Azimuth beamwidth: {:.1}°\n\
             Sensitivity: {:.1} Pa/V at 1m\n\
             Efficiency: {:.1}%",
             self.frequency_response.center_frequency / MHZ_TO_HZ,

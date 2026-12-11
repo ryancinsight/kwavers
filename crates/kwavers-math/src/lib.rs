@@ -30,6 +30,20 @@ pub use leto_ops::application::statistics::{
 // Special functions (from leto-ops::application::special)
 pub use leto_ops::application::special::{erf, j0, j1, jn, sinc};
 
+/// Normalized jinc function, `2 J₁(x)/x`, with unit value at zero.
+///
+/// Uses the shared cylindrical Bessel provider and the even Taylor
+/// expansion near zero. The signed result retains the phase of each lobe.
+#[must_use]
+pub fn jinc(x: f64) -> f64 {
+    if x.abs() <= 0.01 {
+        let y = x * x;
+        1.0 + y * (-1.0 / 8.0 + y * (1.0 / 192.0 - y / 9216.0))
+    } else {
+        2.0 * j1(x) / x
+    }
+}
+
 // Special Legendre polynomials (from leto-ops::application::special_legendre)
 pub use leto_ops::application::special_legendre::{legendre_poly, legendre_poly_and_deriv};
 
@@ -76,3 +90,25 @@ pub use geometry::{
 
 // Safe SIMD operations with runtime feature detection
 pub use simd_safe::SimdOps;
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn normalized_jinc_includes_axis_null_and_signed_lobes() {
+        // Independent 80-digit J1 power series. The large-argument
+        // allowance accounts for leto-ops 0.52's asymptotic approximation.
+        for (x, expected, tolerance) in [
+            (0.0, 1.0, 0.0),
+            (1e-4, 0.999_999_998_75, 1e-15),
+            (1.0, 0.880_101_171_489_867, 1e-9),
+            (3.831_705_970_207_512_5, 0.0, 1e-9),
+            (5.135_622_301_840_683, -0.132_279_487_396_1, 1e-9),
+            (8.5, 0.064_263_991_452_718_52, 1e-6),
+            (40.0, 0.006_301_915_901_879_25, 1e-9),
+        ] {
+            let actual = super::jinc(x);
+            assert!((actual - expected).abs() <= tolerance, "x={x} got {actual}");
+            assert_eq!(actual, super::jinc(-x));
+        }
+    }
+}

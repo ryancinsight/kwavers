@@ -35,153 +35,117 @@ pub struct TransducerDirectivityPattern {
     pub beamwidth_3db: f64,
     /// -6 dB beamwidth (degrees)
     pub beamwidth_6db: f64,
-    /// First sidelobe level (dB)
+    /// First sidelobe peak (dB) in the visible half-space, clipped to
+    /// grazing incidence for a partial lobe. Negative infinity if absent.
     pub sidelobe_level: f64,
 }
 
+/// Principal cut through a rectangular element's surface normal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PrincipalPlane {
+    /// Width direction (x–z).
+    Azimuth,
+    /// Height direction (y–z).
+    Elevation,
+}
+
 impl TransducerDirectivityPattern {
-    /// Calculate directivity for rectangular element
-    ///
-    /// Uses sinc function model for rectangular aperture
+    /// Azimuth cut of a rectangular element. The elevation direction
+    /// cosine vanishes in this plane, so the height factor is unity.
     #[must_use]
     pub fn rectangular_element(width: f64, height: f64, frequency: f64, num_points: usize) -> Self {
-        let wavelength = SOUND_SPEED_TISSUE / frequency; // Assume tissue
-        let k = TWO_PI / wavelength;
-
-        let angles = linspace(-90.0, 90.0, num_points);
-        let mut amplitude = Array1::zeros([num_points]);
-
-        for (i, &angle_deg) in angles.iter().enumerate() {
-            let angle_rad = angle_deg.to_radians();
-            let sin_theta = angle_rad.sin();
-
-            // Directivity function for rectangular aperture
-            let arg_x = k * width * sin_theta / 2.0;
-            let arg_y = k * height * sin_theta / 2.0;
-
-            let dir_x = if arg_x.abs() < 1e-10 {
-                1.0
-            } else {
-                arg_x.sin() / arg_x
-            };
-
-            let dir_y = if arg_y.abs() < 1e-10 {
-                1.0
-            } else {
-                arg_y.sin() / arg_y
-            };
-
-            amplitude[i] = (dir_x * dir_y).abs();
-        }
-
-        // Find beamwidth
-        let (beamwidth_3db, beamwidth_6db) = Self::find_beamwidth(&angles, &amplitude);
-
-        // Find sidelobe level
-        let sidelobe_level = Self::find_sidelobe_level(&amplitude);
-
-        Self {
-            angles,
-            amplitude,
-            beamwidth_3db,
-            beamwidth_6db,
-            sidelobe_level,
-        }
+        Self::rectangular_element_in_plane(
+            width,
+            height,
+            frequency,
+            num_points,
+            PrincipalPlane::Azimuth,
+        )
     }
 
-    /// Calculate directivity for circular element
+    /// Principal cut of a uniform rectangular aperture in tissue.
+    /// Dimensions are in metres and frequency in hertz.
+    #[must_use]
+    pub fn rectangular_element_in_plane(
+        width: f64,
+        height: f64,
+        frequency: f64,
+        num_points: usize,
+        plane: PrincipalPlane,
+    ) -> Self {
+        let dimension = match plane {
+            PrincipalPlane::Azimuth => width,
+            PrincipalPlane::Elevation => height,
+        };
+        // The first zero is π. The first extremum beyond it solves tan x = x.
+        Self::pattern(
+            dimension,
+            frequency,
+            num_points,
+            kwavers_math::sinc,
+            std::f64::consts::PI,
+            4.493_409_457_909_064,
+        )
+    }
+
+    /// Magnitude cut of a uniform circular piston in tissue.
     #[must_use]
     pub fn circular_element(diameter: f64, frequency: f64, num_points: usize) -> Self {
-        let wavelength = SOUND_SPEED_TISSUE / frequency;
-        let k = TWO_PI / wavelength;
-        let radius = diameter / 2.0;
+        // J₁ vanishes at the first null. Since jinc′ = −2 J₂(x)/x,
+        // the first sidelobe peaks at the first positive zero of J₂.
+        Self::pattern(
+            diameter,
+            frequency,
+            num_points,
+            kwavers_math::jinc,
+            3.831_705_970_207_512_5,
+            5.135_622_301_840_683,
+        )
+    }
 
+    fn pattern(
+        size: f64,
+        frequency: f64,
+        num_points: usize,
+        response: impl Fn(f64) -> f64,
+        first_null: f64,
+        first_peak: f64,
+    ) -> Self {
+        let limit = std::f64::consts::PI * size * frequency / SOUND_SPEED_TISSUE;
         let angles = linspace(-90.0, 90.0, num_points);
         let mut amplitude = Array1::zeros([num_points]);
-
-        for (i, &angle_deg) in angles.iter().enumerate() {
-            let angle_rad = angle_deg.to_radians();
-            let sin_theta = angle_rad.sin();
-
-            let arg = k * radius * sin_theta;
-
-            // Directivity function for circular aperture (Bessel function)
-            let dir = if arg.abs() < 1e-10 {
-                1.0
-            } else {
-                2.0 * Self::bessel_j1(arg) / arg
-            };
-
-            amplitude[i] = dir.abs();
+        for (i, &angle) in angles.iter().enumerate() {
+            amplitude[i] = response(limit * angle.to_radians().sin()).abs();
         }
-
-        let (beamwidth_3db, beamwidth_6db) = Self::find_beamwidth(&angles, &amplitude);
-        let sidelobe_level = Self::find_sidelobe_level(&amplitude);
-
+        // The plot may undersample the entire main lobe. Solve for the
+        // half-power and half-amplitude crossings on the monotone lobe.
+        let width = |threshold| {
+            let (mut lo, mut hi) = (0.0, limit.min(first_null));
+            if response(hi) >= threshold {
+                return 180.0;
+            }
+            for _ in 0..52 {
+                let mid = (lo + hi) * 0.5;
+                if response(mid) > threshold {
+                    lo = mid;
+                } else {
+                    hi = mid;
+                }
+            }
+            2.0 * (hi / limit).asin().to_degrees()
+        };
+        let sidelobe_level = if limit <= first_null {
+            f64::NEG_INFINITY
+        } else {
+            20.0 * response(limit.min(first_peak)).abs().log10()
+        };
         Self {
             angles,
             amplitude,
-            beamwidth_3db,
-            beamwidth_6db,
+            beamwidth_3db: width(std::f64::consts::FRAC_1_SQRT_2),
+            beamwidth_6db: width(0.5),
             sidelobe_level,
         }
-    }
-
-    /// Find beamwidth at -3dB and -6dB levels
-    fn find_beamwidth(angles: &Array1<f64>, amplitude: &Array1<f64>) -> (f64, f64) {
-        let threshold_3db = 1.0 / 2.0_f64.sqrt();
-        let threshold_6db = 0.5;
-
-        let center_idx = angles.len() / 2;
-        let mut width_3db = 180.0;
-        let mut width_6db = 180.0;
-
-        // Search from center outward
-        for i in center_idx..angles.len() {
-            if amplitude[i] < threshold_3db && width_3db == 180.0 {
-                width_3db = 2.0 * angles[i].abs();
-            }
-            if amplitude[i] < threshold_6db && width_6db == 180.0 {
-                width_6db = 2.0 * angles[i].abs();
-                break;
-            }
-        }
-
-        (width_3db, width_6db)
-    }
-
-    /// Find first sidelobe level in dB
-    fn find_sidelobe_level(amplitude: &Array1<f64>) -> f64 {
-        let center_idx = amplitude.len() / 2;
-        let mut in_null = false;
-        let mut max_sidelobe = 0.0;
-
-        for i in center_idx..amplitude.len() {
-            if !in_null && amplitude[i] < amplitude[i.saturating_sub(1)] {
-                in_null = true;
-            }
-            if in_null && amplitude[i] > amplitude[i.saturating_sub(1)] {
-                max_sidelobe = amplitude[i];
-                break;
-            }
-        }
-
-        if max_sidelobe > 0.0 {
-            20.0 * max_sidelobe.log10()
-        } else {
-            -60.0 // No sidelobe found
-        }
-    }
-
-    /// Bessel function of first kind, order 1.
-    ///
-    /// Delegates to the typed `kwavers_math::j1` core (the A&S Hankel pair);
-    /// the former local 3-term Maclaurin / 2-term asymptotic carried no stated
-    /// bound or reference test, and no caller needed a separate accuracy
-    /// class — the piston-pattern directivity `2·J₁(x)/x` is strictly better
-    /// served by the core every other stack site shares.
-    fn bessel_j1(x: f64) -> f64 {
-        kwavers_math::j1(x)
     }
 
     /// Calculate beam divergence angle
@@ -190,12 +154,81 @@ impl TransducerDirectivityPattern {
         self.beamwidth_3db
     }
 
-    /// Calculate directivity index (DI)
+    /// Estimate directivity index (dB) by a uniform circular cone using
+    /// this cut's half-power angle. This approximation cannot recover
+    /// the full solid angle of an asymmetric aperture from one cut.
     #[must_use]
     pub fn directivity_index(&self) -> f64 {
         // DI = 10 * log10(4π / Ω)
         // where Ω is the beam solid angle
         let beam_solid_angle = TWO_PI * (1.0 - (self.beamwidth_3db.to_radians() / 2.0).cos());
         10.0 * (FOUR_PI / beam_solid_angle).log10()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rectangular_azimuth_uses_width_only() {
+        for count in [180, 1801] {
+            let pattern =
+                TransducerDirectivityPattern::rectangular_element(0.0003, 0.005, 5e6, count);
+            assert!(
+                (pattern.beamwidth_3db - 54.10).abs() < 0.02,
+                "{:?}",
+                (pattern.beamwidth_3db, pattern.beamwidth_6db)
+            );
+            assert!((pattern.beamwidth_6db - 76.55).abs() < 0.02);
+        }
+    }
+
+    #[test]
+    fn first_sidelobe_is_the_peak_after_the_null() {
+        for count in [1801, 180, 11] {
+            let pattern = TransducerDirectivityPattern::circular_element(0.003, 1e6, count);
+            assert!(
+                (pattern.sidelobe_level + 17.57015).abs() < 1e-4,
+                "n={count}, dB={}",
+                pattern.sidelobe_level
+            );
+        }
+    }
+
+    #[test]
+    fn elevation_and_azimuth_exchange_when_dimensions_swap() {
+        let elevation = TransducerDirectivityPattern::rectangular_element_in_plane(
+            0.0003,
+            0.005,
+            5e6,
+            181,
+            PrincipalPlane::Elevation,
+        );
+        let swapped = TransducerDirectivityPattern::rectangular_element(0.005, 0.0003, 5e6, 181);
+        assert!((elevation.beamwidth_3db - 3.127_076_38).abs() < 1e-7);
+        assert!((elevation.beamwidth_6db - 4.259_964_50).abs() < 1e-7);
+        assert!((elevation.sidelobe_level + 13.261_459).abs() < 1e-5);
+        assert_eq!(elevation.amplitude, swapped.amplitude);
+        let az = TransducerDirectivityPattern::rectangular_element(0.0003, 0.005, 5e6, 181);
+        assert_eq!(az.sidelobe_level, f64::NEG_INFINITY);
+        assert_eq!(az.amplitude[90], 1.0);
+        let x = std::f64::consts::PI * 0.0003 * 5e6 * 0.5 / 1540.0;
+        assert!((az.amplitude[120] - x.sin() / x).abs() < 1e-12);
+    }
+
+    #[test]
+    fn partial_lobe_ends_at_grazing_and_report_labels_azimuth() {
+        // ka = 4 lies between the first null and first sidelobe peak.
+        let pattern = TransducerDirectivityPattern::circular_element(
+            4.0 * 1540.0 / (std::f64::consts::PI * 1e6),
+            1e6,
+            90,
+        );
+        assert!((pattern.sidelobe_level - 20.0 * pattern.amplitude[89].log10()).abs() < 1e-10);
+        // Width = 0.9 times pitch = 0.3 mm, height = aperture/2 = 5 mm.
+        let design =
+            super::super::TransducerDesign::design_for_application(5e6, 30, 0.01, None).unwrap();
+        assert!(design.design_report().contains("Azimuth beamwidth: 54.1°"));
     }
 }

@@ -20,7 +20,7 @@
 //! (physical superposition) and the mask value stays 1.0. An element
 //! outside the grid is an error, never a silent drop.
 
-use super::PhasedArray;
+use super::{Directivity, PhasedArray};
 use crate::GridSource;
 use kwavers_core::error::{KwaversError, KwaversResult, ValidationError};
 use kwavers_grid::Grid;
@@ -45,7 +45,7 @@ impl PhasedArray {
     /// element cell and `u_signal[c, slot, n]` the per-element drive
     /// split along element normals, in the solver's point order.
     ///
-    /// `dt` is the solver timestep [s] and `nt` the number of signal
+    /// `dt` is the solver timestep \[s\] and `nt` the number of signal
     /// samples to materialise; sample `n` is taken at `t = n * dt`,
     /// matching the campaigns' convention.
     ///
@@ -127,6 +127,13 @@ impl PhasedArray {
     /// Validate the lowering inputs and compute the slots in the solver's
     /// Fortran point order (`k` outer, `j`, then `i`).
     fn slots_validated(&self, grid: &Grid, dt: f64, nt: usize) -> KwaversResult<Vec<ArraySlot>> {
+        if let Directivity::Piston { ka } = self.directivity {
+            if !ka.is_finite() || ka < 0.0 {
+                return Err(validation(format!(
+                    "piston ka must be finite and nonnegative, got {ka}"
+                )));
+            }
+        }
         if !(dt.is_finite() && dt > 0.0) {
             return Err(validation(format!(
                 "timestep dt must be positive and finite, got {dt}"
@@ -177,7 +184,7 @@ impl PhasedArray {
     }
 }
 
-/// Snap a physical position [m] to its nearest grid cell.
+/// Snap a physical position \[m\] to its nearest grid cell.
 ///
 /// Uses rounding (nearest node), not the floor of
 /// [`Grid::position_to_indices`]: a source placed at a physical point

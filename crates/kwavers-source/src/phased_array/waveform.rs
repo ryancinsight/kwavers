@@ -16,14 +16,14 @@ use std::f64::consts::TAU;
 /// The waveform every element of a [`super::PhasedArray`] is driven with.
 ///
 /// The sampled value is a particle velocity [m/s] when the array is lowered
-/// to a velocity [`crate::GridSource`], or a pressure [Pa] when lowered to
+/// to a velocity [`crate::GridSource`], or a pressure \[Pa\] when lowered to
 /// a pressure source; the waveform itself is unit-agnostic and the
 /// amplitude carries the unit.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DriveWaveform {
-    /// Carrier frequency [Hz].
+    /// Carrier frequency \[Hz\].
     frequency: f64,
-    /// Peak amplitude (velocity [m/s] or pressure [Pa], per lowering).
+    /// Peak amplitude (velocity [m/s] or pressure \[Pa\], per lowering).
     amplitude: f64,
     /// Raised-cosine onset ramp length, in carrier periods. Zero (the
     /// default after [`DriveWaveform::new`]) disables the ramp; the
@@ -32,7 +32,7 @@ pub struct DriveWaveform {
 }
 
 impl DriveWaveform {
-    /// A pure sinusoid of the given frequency [Hz] and peak amplitude,
+    /// A pure sinusoid of the given frequency \[Hz\] and peak amplitude,
     /// with no onset ramp.
     #[must_use]
     pub fn new(frequency: f64, amplitude: f64) -> Self {
@@ -54,7 +54,7 @@ impl DriveWaveform {
         self
     }
 
-    /// Carrier frequency [Hz].
+    /// Carrier frequency \[Hz\].
     #[must_use]
     pub fn frequency(&self) -> f64 {
         self.frequency
@@ -66,13 +66,13 @@ impl DriveWaveform {
         self.amplitude
     }
 
-    /// Onset ramp length [periods].
+    /// Onset ramp length \[periods\].
     #[must_use]
     pub fn ramp_periods(&self) -> f64 {
         self.ramp_periods
     }
 
-    /// Onset ramp envelope at time `t` [s], in `[0, 1]`.
+    /// Onset ramp envelope at time `t` \[s\], in `[0, 1]`.
     #[must_use]
     pub fn ramp(&self, t: f64) -> f64 {
         if self.ramp_periods <= 0.0 || self.frequency <= 0.0 {
@@ -88,8 +88,8 @@ impl DriveWaveform {
         }
     }
 
-    /// Sample the waveform at time `t` [s] for an element whose total
-    /// phase is `phase` [rad]: `A * ramp(t) * sin(2 * pi * f * t + phase)`.
+    /// Sample the waveform at time `t` \[s\] for an element whose total
+    /// phase is `phase` \[rad\]: `A * ramp(t) * sin(2 * pi * f * t + phase)`.
     #[must_use]
     pub fn sample(&self, t: f64, phase: f64) -> f64 {
         self.amplitude * self.ramp(t) * (TAU * self.frequency * t + phase).sin()

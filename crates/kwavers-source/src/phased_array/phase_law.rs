@@ -41,11 +41,11 @@ pub enum PhaseTerm {
     /// of absolute (`k * R`, the steered-vortex audit's form). The two
     /// differ by a global phase `k * F` common to all elements.
     Focusing {
-        /// Target point the array focuses or steers to [m].
+        /// Target point the array focuses or steers to \[m\].
         target: [f64; 3],
         /// Wavenumber `k = 2 * pi * f / c` [rad/m].
         wavenumber: f64,
-        /// Optional reference distance subtracted from `R` [m].
+        /// Optional reference distance subtracted from `R` \[m\].
         reference: Option<f64>,
     },
     /// Helical (vortex) term: `+m * theta`, with `theta` the azimuth of the
@@ -58,7 +58,7 @@ pub enum PhaseTerm {
     Helical {
         /// Topological charge `m` (signed; the sign sets the handedness).
         charge: i32,
-        /// Centre the azimuth is measured about [m].
+        /// Centre the azimuth is measured about \[m\].
         centre: [f64; 3],
         /// Vortex axis (need not be unit; normalised internally).
         axis: [f64; 3],
@@ -66,7 +66,7 @@ pub enum PhaseTerm {
         /// to `axis` internally).
         reference: [f64; 3],
     },
-    /// Linear phase gradient: `+g . r` [rad], with `g` in rad/m.
+    /// Linear phase gradient: `+g . r` \[rad\], with `g` in rad/m.
     ///
     /// The classical beam-steering term: a phase ramp across the aperture
     /// tilts the radiated wavefront. Provided for laws expressed as a
@@ -76,12 +76,12 @@ pub enum PhaseTerm {
         /// Phase gradient [rad/m].
         gradient: [f64; 3],
     },
-    /// Constant phase offset [rad], common to all elements.
+    /// Constant phase offset \[rad\], common to all elements.
     Constant(f64),
 }
 
 impl PhaseTerm {
-    /// Evaluate this term at `position` [m], returning phase [rad].
+    /// Evaluate this term at `position` \[m\], returning phase \[rad\].
     #[must_use]
     pub fn phase(&self, position: [f64; 3]) -> f64 {
         match *self {
@@ -202,14 +202,14 @@ impl PhaseLaw {
         &self.terms
     }
 
-    /// Total phase [rad] at `position` [m]: the sum of all terms.
+    /// Total phase \[rad\] at `position` \[m\]: the sum of all terms.
     #[must_use]
     pub fn phase(&self, position: [f64; 3]) -> f64 {
         self.terms.iter().map(|term| term.phase(position)).sum()
     }
 }
 
-/// Euclidean distance between two points [m].
+/// Euclidean distance between two points \[m\].
 fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
     let dx = a[0] - b[0];
     let dy = a[1] - b[1];
@@ -274,7 +274,7 @@ fn normalize(a: [f64; 3]) -> [f64; 3] {
     [a[0] / n, a[1] / n, a[2] / n]
 }
 
-/// Wavenumber `k = 2 * pi * f / c` [rad/m] for frequency `f` [Hz] in a
+/// Wavenumber `k = 2 * pi * f / c` [rad/m] for frequency `f` \[Hz\] in a
 /// medium of sound speed `c` [m/s].
 #[must_use]
 pub fn wavenumber(frequency: f64, sound_speed: f64) -> f64 {

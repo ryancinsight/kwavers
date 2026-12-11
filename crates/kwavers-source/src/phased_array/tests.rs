@@ -442,3 +442,63 @@ fn lowering_rejects_empty_out_of_grid_and_bad_timing() {
 fn wavenumber_helper_matches_the_campaign_constant() {
     assert_close(wavenumber(1.0e6, 1500.0), K, 1e-9, "k at 1 MHz in water");
 }
+
+#[test]
+fn piston_preserves_signed_sidelobes_through_both_grid_paths() {
+    let piston = Directivity::Piston {
+        ka: 5.135_622_301_840_683,
+    };
+    let peak = -0.132_279_487_396_100_04;
+    assert_eq!(piston.weight(1.0), 1.0);
+    assert_eq!(piston.weight(-0.1), 0.0);
+    assert_close(piston.weight(0.0), peak, 1e-8, "first sidelobe");
+    let array =
+        PhasedArray::from_positions([[0.0; 3]], PhaseLaw::new(), DriveWaveform::new(1.0e6, 2.0))
+            .with_directivity_target([0.01, 0.0, 0.0])
+            .with_directivity(piston);
+    let pressure = array
+        .to_pressure_grid_source(&small_grid(), 0.25e-6, 2)
+        .unwrap();
+    let velocity = array.to_grid_source(&small_grid(), 0.25e-6, 2).unwrap();
+    assert_close(
+        pressure.p_signal.unwrap()[[0, 1]],
+        2.0 * peak,
+        1e-8,
+        "signed pressure",
+    );
+    assert_close(
+        velocity.u_signal.unwrap()[[2, 0, 1]],
+        2.0 * peak,
+        1e-8,
+        "signed normal velocity",
+    );
+}
+
+#[test]
+fn piston_uses_the_focusing_target_and_element_radius() {
+    let array = PhasedArray::from_positions(
+        [[0.0; 3]],
+        PhaseLaw::new().focusing([3.0, 0.0, 4.0], K),
+        DriveWaveform::new(1e6, 1.0),
+    )
+    .with_directivity(Directivity::Piston { ka: 5.0 / 3.0 });
+    assert_close(
+        array.effective_amplitude(0),
+        0.880_101_171_489_867,
+        1e-9,
+        "2 J1(1)",
+    );
+}
+
+#[test]
+fn invalid_piston_is_rejected_before_grid_lowering() {
+    for ka in [-1.0, f64::NAN, f64::INFINITY] {
+        let array =
+            PhasedArray::from_positions([[0.0; 3]], PhaseLaw::new(), DriveWaveform::new(1e6, 1.0))
+                .with_directivity(Directivity::Piston { ka });
+        assert!(array.to_grid_source(&small_grid(), 0.25e-6, 2).is_err());
+        assert!(array
+            .to_pressure_grid_source(&small_grid(), 0.25e-6, 2)
+            .is_err());
+    }
+}
