@@ -1,7 +1,6 @@
 //! Public solver accessors: GPU accelerator hookup, CPML enable, CFL helpers,
 //! sensor data extraction, orchestrated run loop.
 
-use kwavers_physics::acoustics::mechanics::acoustic_wave::AcousticSpatialOrder;
 use leto::{Array3, ArrayView2};
 use log::info;
 use std::sync::Arc;
@@ -70,32 +69,29 @@ impl GenericFdtdSolver<Array3<f64>> {
         Ok(())
     }
 
-    /// Calculate maximum stable time step based on CFL condition
-    ///
-    /// # Panics
-    ///
-    /// Panics if a caller-supplied shape or an internal solver state violates
-    /// the precondition required by this operation.
+    /// Stable step estimate with the configured safety margin, stencil,
+    /// effective dimension and temporal scheme fixed at construction.
     pub fn max_stable_dt(&self, max_sound_speed: f64) -> f64 {
-        let min_dx = self.grid.dx.min(self.grid.dy).min(self.grid.dz);
-        // The staggered and collocated schemes have different Courant limits;
-        // they coincide only at order 2. Using the collocated table for a
-        // staggered run costs roughly half the achievable step at order 4 and
-        // above (KW-SOL-074).
-        let cfl_limit = if self.config.staggered_grid {
-            self.leapfrog_operator.cfl_limit(3)
-        } else {
-            AcousticSpatialOrder::from_usize(self.spatial_order)
-                .expect("invariant: collocated order validated at construction")
-                .cfl_limit()
-        };
-        self.config.cfl_factor * cfl_limit * min_dx / max_sound_speed
+        self.time_contract.limit(max_sound_speed) * self.config.cfl_factor
     }
 
-    /// Check if given timestep satisfies CFL condition
+    /// Check a positive finite timestep against the safety-scaled CFL bound.
     pub fn check_cfl_stability(&self, dt: f64, max_sound_speed: f64) -> bool {
-        let max_dt = self.max_stable_dt(max_sound_speed);
-        dt <= max_dt
+        dt.is_finite() && dt > 0.0 && dt <= self.max_stable_dt(max_sound_speed)
+    }
+
+    pub(in crate::forward::fdtd) fn validate_plugin_timestep(&self, dt: f64) -> KwaversResult<()> {
+        self.time_contract.validate(&self.config, dt)?;
+        let max_dt = self.max_stable_dt(self.time_contract.sampled_max_speed());
+        if dt > max_dt {
+            return Err(KwaversError::Physics(
+                kwavers_core::error::PhysicsError::NumericalInstability {
+                    timestep: dt,
+                    cfl_limit: max_dt,
+                },
+            ));
+        }
+        Ok(())
     }
 
     /// Extract recorded sensor data as `Array2<f64>`

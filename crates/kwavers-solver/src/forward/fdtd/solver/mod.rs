@@ -85,6 +85,7 @@ mod sources;
 mod stepping;
 #[cfg(test)]
 mod tests;
+mod time_contract;
 
 pub use gpu_accelerator::FdtdGpuAccelerator;
 pub(crate) use kwavers_math::numerics::operators::differential::summation_by_parts::SummationByPartsOperator;
@@ -112,8 +113,10 @@ use kwavers_receiver::recorder::simple::SensorRecorder;
 ///
 /// Reference: Westervelt (1963), Hamilton & Blackstock (1998) Ch. 4.
 pub struct GenericFdtdSolver<T> {
-    /// Configuration
+    /// Configuration. Staggering and integration scheme are fixed by
+    /// construction; Yoshida also requires its original timestep.
     pub config: FdtdConfig,
+    time_contract: time_contract::TimeStepContract,
     /// Grid reference
     pub(crate) grid: Grid,
     /// Skew-symmetric collocated operator used by the leapfrog when the
@@ -181,6 +184,7 @@ impl<T: std::fmt::Debug> std::fmt::Debug for GenericFdtdSolver<T> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("GenericFdtdSolver")
             .field("config", &self.config)
+            .field("time_contract", &self.time_contract)
             .field("grid", &self.grid)
             .field("conservative_operator", &self.conservative_operator)
             .field("leapfrog_operator", &self.leapfrog_operator)

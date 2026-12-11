@@ -71,7 +71,7 @@ impl GenericFdtdSolver<Array3<f64>> {
                 ));
             }
         }
-        Ok(())
+        self.time_contract.validate(&self.config, self.config.dt)
     }
 
     /// Inject velocity sources once after the selected propagation phase.

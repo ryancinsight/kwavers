@@ -427,3 +427,53 @@ fn construction_rejects_non_positive_or_non_finite_dt() {
         );
     }
 }
+
+#[test]
+fn configured_yoshida_accessor_and_runtime_share_the_cfl_contract() {
+    let c = SOUND_SPEED_WATER_SIM;
+    let expected = 1.0e-3 / (c * 3.0_f64.sqrt() * (2.0_f64.cbrt() / (2.0 - 2.0_f64.cbrt())));
+    let dt = 0.7 * expected;
+    let mut solver = try_build_solver(dt, |config| {
+        config.temporal_scheme = TemporalScheme::Yoshida4;
+        config.cfl_factor = 0.8;
+    })
+    .unwrap();
+    let estimated = solver.max_stable_dt(c);
+    assert!((estimated / (0.8 * expected) - 1.0).abs() < 2e-15);
+    assert!(!solver.check_cfl_stability(1.01 * estimated, c));
+    assert!(!solver.check_cfl_stability(-estimated, c));
+
+    // Changing the public config cannot turn initialized synchronized data
+    // into leapfrog half-time data, or alter the fixed Yoshida timestep.
+    solver.fields.p[[1, 1, 1]] = 1.0;
+    let p0 = solver.fields.p.clone();
+    solver.config.dt = 1.01 * expected;
+    assert!(solver.step_forward().is_err());
+    solver.config.dt = 0.9 * dt;
+    assert!(solver.step_forward().is_err());
+    solver.config.dt = dt;
+    solver.config.temporal_scheme = TemporalScheme::Leapfrog;
+    assert!(solver.step_forward().is_err());
+    assert_eq!(solver.time_step_index, 0);
+    assert!(solver.fields.p.iter().eq(p0.iter()));
+    solver.config.temporal_scheme = TemporalScheme::Yoshida4;
+    solver.step_forward().unwrap();
+}
+
+#[test]
+fn runtime_leapfrog_rechecks_cached_cfl_without_a_medium_rescan() {
+    let mut solver = try_build_solver(1.0e-8, |_| {}).unwrap();
+    let configured = solver.config.dt;
+    let high = 1.01e-3 / (SOUND_SPEED_WATER_SIM * 3.0_f64.sqrt());
+    solver.fields.p[[2, 2, 2]] = 1.0;
+    let p0 = solver.fields.p.clone();
+    for dt in [f64::NAN, -configured, high] {
+        solver.config.dt = dt;
+        assert!(solver.step_forward().is_err());
+        assert_eq!(solver.time_step_index, 0);
+        assert!(solver.fields.p.iter().eq(p0.iter()));
+    }
+    solver.config.dt = 2.0 * configured;
+    solver.step_forward().unwrap();
+    assert_eq!(solver.time_step_index, 1);
+}
