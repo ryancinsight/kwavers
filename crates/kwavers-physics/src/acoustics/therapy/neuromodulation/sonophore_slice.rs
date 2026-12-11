@@ -99,14 +99,14 @@ pub const YE_PULSE_MS: f64 = 80.0;
 /// [`FlowParameters`] into the transient ODE.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct NiceParameters {
-    /// Leaflet thickness `δ₀` [m] (Table SI: 2 nm).
+    /// Leaflet thickness `δ₀` \[m\] (Table SI: 2 nm).
     pub leaflet_thickness_m: f64,
-    /// No-charge inter-leaflet gap `Δ*` [m] (Table SI: 1.4 nm).
+    /// No-charge inter-leaflet gap `Δ*` \[m\] (Table SI: 1.4 nm).
     pub gap_no_charge_m: f64,
-    /// Charged-equilibrium inter-leaflet gap `Δ` [m] (Table SI: 1.26 nm;
+    /// Charged-equilibrium inter-leaflet gap `Δ` \[m\] (Table SI: 1.26 nm;
     /// informational — the rest gap is solved from the charge balance).
     pub gap_charged_m: f64,
-    /// Attraction/repulsion pressure coefficient `A_r` [Pa] (Table SI: 10⁵).
+    /// Attraction/repulsion pressure coefficient `A_r` \[Pa\] (Table SI: 10⁵).
     pub attraction_repulsion_pa: f64,
     /// Repulsion exponent `x` (Table SI: 5).
     pub repulsion_exponent: f64,
@@ -128,21 +128,21 @@ pub struct NiceParameters {
     pub air_concentration_mol_m3: f64,
     /// Henry constant `k_a` [Pa·m³/mol] (Table SI: 1.63×10⁵).
     pub henry_pa_m3_mol: f64,
-    /// Static pressure `P₀` [Pa] (Table SI: 10⁵).
+    /// Static pressure `P₀` \[Pa\] (Table SI: 10⁵).
     pub static_pressure_pa: f64,
-    /// Sonophore (leaflet-patch) radius `a` [m] (Table SI: 32 nm).
+    /// Sonophore (leaflet-patch) radius `a` \[m\] (Table SI: 32 nm).
     pub radius_m: f64,
-    /// Boundary-layer length `ξ` [m] (Table SI: 0.5 nm).
+    /// Boundary-layer length `ξ` \[m\] (Table SI: 0.5 nm).
     pub boundary_layer_m: f64,
     /// Bilayer areal modulus `k_s` [N/m] (Table SI: 0.24).
     pub area_modulus_n_m: f64,
-    /// Temperature `T_em` [K] (Table SI: 309.15).
+    /// Temperature `T_em` \[K\] (Table SI: 309.15).
     pub temperature_k: f64,
     /// Intramembrane-cavity relative permittivity `ε_r` (Table SI: 1).
     pub epsilon_r: f64,
     /// Resting specific membrane capacitance `C_m0` [µF/cm²] (Table SI: 1).
     pub cm0_uf_cm2: f64,
-    /// Resting membrane potential `V_m0` [mV] (Table SI: −71.9).
+    /// Resting membrane potential `V_m0` \[mV\] (Table SI: −71.9).
     pub v_rest_mv: f64,
     /// Success-rate logistic intercept `β₀` (Table SI: 4.08).
     pub beta0: f64,
@@ -298,7 +298,7 @@ pub struct TensionGatedChannel {
     pub half_tension_n_m: f64,
     /// Boltzmann slope `s` [N/m] (tension change per e-fold of the odds).
     pub slope_n_m: f64,
-    /// Reversal potential `E_rev` [mV] (0 for a non-selective cation channel).
+    /// Reversal potential `E_rev` \[mV\] (0 for a non-selective cation channel).
     pub reversal_mv: f64,
 }
 
@@ -329,7 +329,7 @@ impl TensionGatedChannel {
         }
     }
 
-    /// Current density [µA/cm²] at tension [N/m] and potential [mV]
+    /// Current density [µA/cm²] at tension [N/m] and potential \[mV\]
     /// (outward positive, the membrane-equation sign convention).
     #[inline]
     #[must_use]
@@ -353,19 +353,19 @@ impl TensionGatedChannel {
 pub struct SliceConfig<M: Membrane> {
     /// Membrane model (baseline capacitance must equal the source's).
     pub membrane: M,
-    /// Resting potential / initial condition [mV].
+    /// Resting potential / initial condition \[mV\].
     pub v_rest_mv: f64,
     /// Tension-gated channel, or `None` for the capacitance route alone.
     pub channel: Option<TensionGatedChannel>,
     /// Constant bias current density [µA/cm²].
     pub i_bias_ua_cm2: f64,
-    /// Integration step [ms] (must resolve the carrier).
+    /// Integration step \[ms\] (must resolve the carrier).
     pub dt_ms: f64,
-    /// Sonication onset [ms].
+    /// Sonication onset \[ms\].
     pub onset_ms: f64,
-    /// Sonication offset [ms].
+    /// Sonication offset \[ms\].
     pub offset_ms: f64,
-    /// Total simulated duration [ms].
+    /// Total simulated duration \[ms\].
     pub t_end_ms: f64,
 }
 
@@ -483,16 +483,16 @@ pub struct SonicSliceConfig {
     pub channel: Option<TensionGatedChannel>,
     /// Constant bias current density [µA/cm²].
     pub i_bias_ua_cm2: f64,
-    /// Slow integration step [ms] (millisecond-scale dynamics; the carrier
+    /// Slow integration step \[ms\] (millisecond-scale dynamics; the carrier
     /// is averaged out, so this need not resolve it).
     pub dt_ms: f64,
     /// Samples per carrier cycle for the cycle averages.
     pub cycle_samples: usize,
-    /// Sonication onset [ms].
+    /// Sonication onset \[ms\].
     pub onset_ms: f64,
-    /// Sonication offset [ms].
+    /// Sonication offset \[ms\].
     pub offset_ms: f64,
-    /// Total simulated duration [ms].
+    /// Total simulated duration \[ms\].
     pub t_end_ms: f64,
 }
 
@@ -633,11 +633,11 @@ pub fn simulate_sonophore_sonic<M: Membrane>(
     }
 }
 
-/// Sonication onset used for the Ye protocol runs [ms] (a short rest
+/// Sonication onset used for the Ye protocol runs \[ms\] (a short rest
 /// window precedes the pulse so the neuron starts from its resting state).
 pub const YE_ONSET_MS: f64 = 5.0;
 
-/// Total simulated duration for the Ye protocol runs [ms]: the 80 ms pulse
+/// Total simulated duration for the Ye protocol runs \[ms\]: the 80 ms pulse
 /// plus a post-stimulus window in which the characteristic post-stimulus
 /// AP and the during-pulse spike train complete.
 pub const YE_T_END_MS: f64 = 150.0;
@@ -743,7 +743,7 @@ pub fn ye_spike_count_carrier_resolved(
 }
 
 /// Excitation threshold under the Ye protocol: the smallest peak pressure
-/// [Pa] at which the model AP count reaches `n_target`, found by
+/// \[Pa\] at which the model AP count reaches `n_target`, found by
 /// bisection (the dose–response is assumed monotone, as in
 /// [`super::analysis::ThresholdQuery`]). The bracket is expanded
 /// geometrically from 100 kPa up to a 6 MPa ceiling. Returns the

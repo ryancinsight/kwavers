@@ -2,11 +2,10 @@
 //! spherical Bessel and Hankel functions (real and complex argument),
 //! fully normalised spherical harmonics, and Gauss–Legendre quadrature.
 //!
-//! The spherical Bessel function $j_n$ is computed by downward recurrence
-//! (Miller's algorithm), which is stable for $j_n$ at all orders, normalised
-//! against the closed form $j_0(x) = \sin x / x$. The spherical Neumann
+//! Regular solutions use a series near zero, forward recurrence for real
+//! arguments above the order, and scaled Miller descent elsewhere. The spherical Neumann
 //! function $y_n$ uses upward recurrence, which is stable for $y_n$.
-//! Derivatives use $f_n'(x) = f_{n-1}(x) - (n+1) f_n(x) / x$.
+//! Regular derivatives use adjacent orders without dividing by the argument.
 //!
 //! Spherical harmonics use the fully normalised recurrence in $n$ and $m$
 //! (the geodesy form), which is stable to the orders used here
@@ -24,40 +23,74 @@ pub fn spherical_bessel_j(n: usize, x: f64) -> f64 {
 
 /// Spherical Bessel function of the first kind $j_n(z)$, complex argument.
 ///
-/// Downward recurrence from a starting order comfortably above both $n$
-/// and $|z|$, normalised by $j_0(z) = \sin z / z$.
+/// Miller descent is normalized by the larger of the two lowest orders.
+/// Their zeros interlace, so a radial node of one cannot erase the other.
 #[must_use]
 pub fn spherical_bessel_j_complex(n: usize, z: Complex64) -> Complex64 {
-    if z.norm() == 0.0 {
-        return if n == 0 {
-            Complex64::new(1.0, 0.0)
-        } else {
-            Complex64::new(0.0, 0.0)
-        };
+    if z == Complex64::default() {
+        return Complex64::new(if n == 0 { 1.0 } else { 0.0 }, 0.0);
     }
-    // Starting order: above n and |z| with margin (Miller).
-    let start = n + 25 + (z.norm().ceil() as usize);
-    let mut j_next = Complex64::new(0.0, 0.0); // j_{start+1}
-    let mut j_cur = Complex64::new(1.0, 0.0); // j_{start}
-    let mut j_n_val = Complex64::new(0.0, 0.0);
-    let mut j_0_val = Complex64::new(0.0, 0.0);
-    for m in (0..=start).rev() {
+    let radius = z.norm();
+    if radius <= 0.5 {
+        // j_n = z^n/(2n+1)!! times a rapidly convergent even series.
+        let mut term = Complex64::new(1.0, 0.0);
+        for m in 1..=n {
+            term *= z / (2.0 * m as f64 + 1.0);
+        }
+        let mut sum = term;
+        for q in 1..=12 {
+            let k = 2.0 * q as f64;
+            term *= -z * z / (k * (2.0 * n as f64 + k + 1.0));
+            sum += term;
+            if term.norm() <= f64::EPSILON * sum.norm() {
+                break;
+            }
+        }
+        return sum;
+    }
+    let j0 = z.sin() / z;
+    if n == 0 {
+        return j0;
+    }
+    let j1 = (j0 - z.cos()) / z;
+    if n == 1 {
+        return j1;
+    }
+    // Use forward recurrence in the oscillatory real regime or far
+    // beyond the turning point where n²/|z| < 1 and error growth is bounded.
+    // This also avoids a descent proportional to a very large argument.
+    if radius > n as f64 && (z.im == 0.0 || radius > (n as f64).powi(2)) {
+        let (mut prev, mut cur) = (j0, j1);
+        for m in 1..n {
+            (prev, cur) = (cur, ((2.0 * m as f64 + 1.0) / z) * cur - prev);
+        }
+        return cur;
+    }
+    if !radius.is_finite() || !j0.is_finite() || !j1.is_finite() {
+        return Complex64::new(f64::NAN, f64::NAN);
+    }
+    let start = n + 25 + radius.ceil() as usize;
+    let mut next = Complex64::default();
+    let mut cur = Complex64::new(1.0, 0.0);
+    let mut target = Complex64::default();
+    for m in (1..=start).rev() {
         if m == n {
-            j_n_val = j_cur;
+            target = cur;
         }
-        if m == 0 {
-            j_0_val = j_cur;
+        // Keep the requested order on the same scale as both anchors.
+        // Leave headroom for complex division, which squares its divisor.
+        if cur.re.abs().max(cur.im.abs()) > 1e100 {
+            next *= 1e-100;
+            cur *= 1e-100;
+            target *= 1e-100;
         }
-        if m == 0 {
-            break;
-        }
-        // j_{m-1} = (2m+1)/z * j_m - j_{m+1}
-        let j_prev = (2.0 * m as f64 + 1.0) / z * j_cur - j_next;
-        j_next = j_cur;
-        j_cur = j_prev;
+        (next, cur) = (cur, (2.0 * m as f64 + 1.0) / z * cur - next);
     }
-    let j0_exact = z.sin() / z;
-    j_n_val * (j0_exact / j_0_val)
+    if j0.norm() >= j1.norm() {
+        (target / cur) * j0
+    } else {
+        (target / next) * j1
+    }
 }
 
 /// Spherical Neumann function $y_n(x)$, real argument, upward recurrence.
@@ -96,10 +129,7 @@ pub fn spherical_hankel1(n: usize, x: f64) -> Complex64 {
 /// Derivative $j_n'(x)$ with respect to the argument (real).
 #[must_use]
 pub fn spherical_bessel_j_deriv(n: usize, x: f64) -> f64 {
-    if n == 0 {
-        return -spherical_bessel_j(1, x);
-    }
-    spherical_bessel_j(n - 1, x) - (n as f64 + 1.0) / x * spherical_bessel_j(n, x)
+    spherical_bessel_j_deriv_complex(n, Complex64::new(x, 0.0)).re
 }
 
 /// Derivative $y_n'(x)$ with respect to the argument (real).
@@ -126,7 +156,11 @@ pub fn spherical_bessel_j_deriv_complex(n: usize, z: Complex64) -> Complex64 {
     if n == 0 {
         return -spherical_bessel_j_complex(1, z);
     }
-    spherical_bessel_j_complex(n - 1, z) - (n as f64 + 1.0) / z * spherical_bessel_j_complex(n, z)
+    // The adjacent-order form also evaluates the analytic limit at z=0.
+    let degree = n as f64;
+    (degree * spherical_bessel_j_complex(n - 1, z)
+        - (degree + 1.0) * spherical_bessel_j_complex(n + 1, z))
+        / (2.0 * degree + 1.0)
 }
 
 /// Fully normalised spherical harmonic $Y_n^m(\theta, \varphi)$,

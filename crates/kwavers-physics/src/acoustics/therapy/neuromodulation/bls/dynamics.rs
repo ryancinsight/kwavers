@@ -485,7 +485,7 @@ impl BilayerSonophoreDynamic {
 
     /// Construct with explicit [`FlowParameters`], integrating the
     /// **overdamped reduction** of the leaflet ODE: the leaflet velocity
-    /// is eliminated algebraically ([`quasi_steady_velocity`]) and only
+    /// is eliminated algebraically (`quasi_steady_velocity`) and only
     /// `(Z, n_g)` are integrated. The reduction is the singular
     /// perturbation of the full ODE for `τ_U ≪ T`, which holds across the
     /// NICE regime (worst case `τ_U/T ≈ 3×10⁻³` at `μ_L = 7×10⁻⁴ Pa·s`,
