@@ -1,5 +1,5 @@
 use super::*;
-use std::f64::consts::{PI, TAU};
+use std::f64::consts::{FRAC_PI_4, PI, TAU};
 
 #[test]
 fn regular_derivative_has_a_removable_singularity_at_zero() {
@@ -185,4 +185,92 @@ fn steered_vortex_on_three_mm_glass_sphere_is_finite() {
     assert!(result.axial_torque.is_finite() && result.absorbed_power.is_finite());
     assert!(result.scattered_power.is_finite() && result.scattered_power > 0.0);
     assert!(result.truncation_relative_change < 1e-6, "{result:?}");
+}
+#[test]
+fn vortex_pressure_scales_field_linearly_and_observables_quadratically() {
+    let model = SphereModel::Fluid {
+        density: 1200.0,
+        sound_speed: Complex64::new(1350.0, -50.0),
+    };
+    let run = |order, pressure| {
+        let beam =
+            BeamShapeCoefficients::bessel_vortex(order, FRAC_PI_4, 2000.0, pressure, 0.001, 8)
+                .unwrap();
+        let field = beam.evaluate([0.0005, 0.0, 0.0], 2000.0);
+        let result = radiation_force(&beam, &model, &HostMedium::water(), 0.001, 3e6).unwrap();
+        (
+            field,
+            [
+                result.force[2],
+                result.axial_torque,
+                result.absorbed_power,
+                result.scattered_power,
+            ],
+        )
+    };
+    for order in [-1, 1] {
+        let (p, a) = run(order, 1.0);
+        let (q, b) = run(order, 10.0);
+        assert!((p.re - f64::from(order) * 0.331_911_893_175_029).abs() < 1e-12);
+        assert!((q - 10.0 * p).norm() < 1e-12);
+        for (low, high) in a.into_iter().zip(b) {
+            assert!((high / low - 100.0).abs() < 1e-10);
+        }
+    }
+}
+
+#[test]
+fn projection_rejects_unresolvable_radial_nodes() {
+    for (n, kr) in [(0, PI), (0, TAU), (1, 4.493_409_457_909_064)] {
+        let result = BeamShapeCoefficients::from_field_sampler(
+            &|p| Complex64::from_polar(1.0, p[2]),
+            kr,
+            1.0,
+            1.0,
+            2,
+            20,
+            20,
+        );
+        assert!(
+            matches!(result, Err(RadiationForceError::ProjectionSingular {n: degree, ..}) if degree == n),
+            "{result:?}"
+        );
+    }
+}
+
+#[test]
+fn projection_distinguishes_small_tails_from_nodes() {
+    let beam = BeamShapeCoefficients::from_field_sampler(
+        &|p| Complex64::from_polar(1.0, p[2]),
+        0.5,
+        1.0,
+        1.0,
+        12,
+        28,
+        28,
+    )
+    .unwrap();
+    assert!(special::spherical_bessel_j(12, 0.5).abs() < f64::EPSILON);
+    assert!((beam.get(0, 0).re - (4.0 * PI).sqrt()).abs() < 1e-12);
+    let near = BeamShapeCoefficients::from_field_sampler(
+        &|p| Complex64::from_polar(1.0, p[2]),
+        PI + 1e-4,
+        1.0,
+        1.0,
+        2,
+        20,
+        20,
+    )
+    .unwrap();
+    assert!((near.get(0, 0) - (4.0 * PI).sqrt()).norm() < 1e-9);
+}
+
+#[test]
+fn analytic_vortex_is_independent_of_sampling_radius() {
+    for order in [-2, 0, 1, 3] {
+        let make = |r| BeamShapeCoefficients::bessel_vortex(order, FRAC_PI_4, 1.0, 5.0, r, 10);
+        assert_eq!(make(PI).unwrap(), make(1.0).unwrap());
+        assert!(make(0.0).is_err());
+    }
+    assert!(BeamShapeCoefficients::bessel_vortex(1, f64::NAN, 1.0, 5.0, 1.0, 10).is_err());
 }

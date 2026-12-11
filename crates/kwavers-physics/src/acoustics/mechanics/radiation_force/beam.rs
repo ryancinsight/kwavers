@@ -16,12 +16,14 @@
 //! \oint p_i(R, \theta, \varphi)\, Y_n^{m*} \, d\Omega. $$
 //! The sampler is a closure over position, so a simulated phasor field is
 //! used by closing over its interpolator — no grid type is imposed here.
-//! A first-order Bessel vortex beam constructor is provided on top of the
-//! projection path (it is also the torque benchmark configuration).
+//! For a centred Bessel vortex, the cone of plane waves gives the
+//! coefficients analytically, without any radial projection.
 
 use kwavers_math::fft::Complex64;
 
-use super::special::{gauss_legendre, spherical_bessel_j, spherical_harmonic};
+use super::special::{
+    gauss_legendre, spherical_bessel_j, spherical_bessel_j_deriv, spherical_harmonic,
+};
 use super::RadiationForceError;
 
 /// Beam-shape coefficients up to degree `n_max`, with their reference
@@ -32,6 +34,23 @@ pub struct BeamShapeCoefficients {
     n_max: usize,
     reference_pressure: f64,
     coeffs: Vec<Complex64>,
+}
+
+fn validate_beam(
+    sample_radius: f64,
+    wavenumber: f64,
+    pressure: f64,
+) -> Result<(), RadiationForceError> {
+    for (name, value) in [
+        ("sample radius", sample_radius),
+        ("wavenumber", wavenumber),
+        ("reference pressure", pressure),
+    ] {
+        if !(value.is_finite() && value > 0.0) {
+            return Err(RadiationForceError::NonPositiveParameter { name, value });
+        }
+    }
+    Ok(())
 }
 
 impl BeamShapeCoefficients {
@@ -139,24 +158,7 @@ impl BeamShapeCoefficients {
         n_theta: usize,
         n_phi: usize,
     ) -> Result<Self, RadiationForceError> {
-        if !(sample_radius > 0.0 && sample_radius.is_finite()) {
-            return Err(RadiationForceError::NonPositiveParameter {
-                name: "sample radius",
-                value: sample_radius,
-            });
-        }
-        if !(wavenumber > 0.0 && wavenumber.is_finite()) {
-            return Err(RadiationForceError::NonPositiveParameter {
-                name: "wavenumber",
-                value: wavenumber,
-            });
-        }
-        if !(reference_pressure > 0.0 && reference_pressure.is_finite()) {
-            return Err(RadiationForceError::NonPositiveParameter {
-                name: "reference pressure",
-                value: reference_pressure,
-            });
-        }
+        validate_beam(sample_radius, wavenumber, reference_pressure)?;
         if n_theta < 2 * n_max + 2 || n_phi < 2 * n_max + 2 {
             return Err(RadiationForceError::QuadratureTooCoarse {
                 n_max,
@@ -164,8 +166,25 @@ impl BeamShapeCoefficients {
                 n_phi,
             });
         }
-        let (xs, ws) = gauss_legendre(n_theta);
         let kr = wavenumber * sample_radius;
+        if !(kr.is_finite() && kr > 0.0) {
+            return Err(RadiationForceError::NonPositiveParameter {
+                name: "dimensionless sampling radius",
+                value: kr,
+            });
+        }
+        // A few ulps in kR must not span a radial root. Use the local
+        // slope so a small but well-resolved high-order tail is admissible.
+        let mut radial = Vec::with_capacity(n_max + 1);
+        for n in 0..=n_max {
+            let jn = spherical_bessel_j(n, kr);
+            let uncertainty = 8.0 * f64::EPSILON * kr * spherical_bessel_j_deriv(n, kr).abs();
+            if !jn.is_finite() || !uncertainty.is_finite() || jn.abs() <= uncertainty {
+                return Err(RadiationForceError::ProjectionSingular { n, kr });
+            }
+            radial.push(jn);
+        }
+        let (xs, ws) = gauss_legendre(n_theta);
         // Sample the field on the quadrature sphere once.
         let mut samples = vec![Complex64::new(0.0, 0.0); n_theta * n_phi];
         let mut thetas = vec![0.0; n_theta];
@@ -185,11 +204,7 @@ impl BeamShapeCoefficients {
         }
         let dphi = 2.0 * std::f64::consts::PI / n_phi as f64;
         let mut out = Self::blank(n_max, reference_pressure);
-        for n in 0..=n_max {
-            let jn = spherical_bessel_j(n, kr);
-            if jn == 0.0 {
-                return Err(RadiationForceError::ProjectionSingular { n, kr });
-            }
+        for (n, jn) in radial.into_iter().enumerate() {
             for m in -(n as i32)..=(n as i32) {
                 let mut acc = Complex64::new(0.0, 0.0);
                 for i in 0..n_theta {
@@ -202,7 +217,7 @@ impl BeamShapeCoefficients {
                     }
                     acc += Complex64::new(ws[i] * dphi, 0.0) * row;
                 }
-                out.set(n, m, acc / (reference_pressure * jn));
+                out.set(n, m, acc / jn / reference_pressure);
             }
         }
         Ok(out)
@@ -210,12 +225,14 @@ impl BeamShapeCoefficients {
 
     /// First-order (or general order `m`) Bessel vortex beam on the $z$
     /// axis, $p = p_0 J_m(k \sin\beta\, \rho) e^{i m \varphi} e^{i k \cos\beta\, z}$,
-    /// projected about the sphere centre at `sample_radius`. `order` is
+    /// expanded about the sphere centre. `order` is
     /// the topological charge (signed), `half_cone_angle` is $\beta$ [\rad],
     /// `pressure` is $p_0$ [\Pa].
     ///
     /// # Errors
-    /// Propagates the projection errors of [`Self::from_field_sampler`].
+    /// Rejects non-positive or nonfinite pressure, wavenumber and
+    /// sampling radius, or a nonfinite cone angle. The analytic expansion
+    /// is independent of the sampling radius, retained for API compatibility.
     pub fn bessel_vortex(
         order: i32,
         half_cone_angle: f64,
@@ -224,26 +241,21 @@ impl BeamShapeCoefficients {
         sample_radius: f64,
         n_max: usize,
     ) -> Result<Self, RadiationForceError> {
-        let kr_beam = wavenumber * half_cone_angle.sin();
-        let kz_beam = wavenumber * half_cone_angle.cos();
-        let sampler = move |pos: [f64; 3]| -> Complex64 {
-            let rho = (pos[0] * pos[0] + pos[1] * pos[1]).sqrt();
-            let phi = pos[1].atan2(pos[0]);
-            let bessel = bessel_j_int(order, kr_beam * rho);
-            Complex64::from_polar(bessel, order as f64 * phi)
-                * Complex64::from_polar(1.0, kz_beam * pos[2])
-        };
-        let n_theta = 4 * n_max + 16;
-        let n_phi = 4 * n_max + 16;
-        Self::from_field_sampler(
-            &sampler,
-            sample_radius,
-            wavenumber,
-            pressure,
-            n_max,
-            n_theta,
-            n_phi,
-        )
+        validate_beam(sample_radius, wavenumber, pressure)?;
+        if !half_cone_angle.is_finite() {
+            return Err(RadiationForceError::NonFiniteConeAngle);
+        }
+        // Integrate plane-wave BSCs 4π i^n Y_n^m*(β,φ) around the cone
+        // with weight i^(-order) exp(i order φ). Only m = order survives.
+        // The reference pressure is applied exactly once, on evaluation.
+        let mut out = Self::blank(n_max, pressure);
+        let i = Complex64::new(0.0, 1.0);
+        for n in order.unsigned_abs() as usize..=n_max {
+            let phase = i.powi((n as i32 - order).rem_euclid(4));
+            let y = spherical_harmonic(n, order, half_cone_angle, 0.0);
+            out.set(n, order, 4.0 * std::f64::consts::PI * phase * y.conj());
+        }
+        Ok(out)
     }
 
     /// Incident phasor [\Pa] reconstructed from the coefficients at a
@@ -273,35 +285,20 @@ impl BeamShapeCoefficients {
     }
 }
 
-/// Integer-order Bessel function $J_m(x)$ for the vortex-beam sampler,
-/// by its ascending series (accurate for the arguments used here,
-/// $|x| \le kR$ with $R$ of order the sphere radius times a few).
-fn bessel_j_int(m: i32, x: f64) -> f64 {
-    if m < 0 {
-        let v = bessel_j_int(-m, x);
-        return if (-m) % 2 == 0 { v } else { -v };
-    }
-    let m = m as usize;
-    // J_m(x) = sum_q (-1)^q (x/2)^{2q+m} / (q! (q+m)!)
-    let mut term = (x / 2.0).powi(m as i32) / factorial(m);
-    let mut sum = term;
-    for q in 1..200 {
-        term *= -(x * x / 4.0) / (q as f64 * (q + m) as f64);
-        sum += term;
-        if term.abs() < 1e-16 * sum.abs().max(1.0) {
-            break;
-        }
-    }
-    sum
-}
-
-fn factorial(n: usize) -> f64 {
-    (1..=n).map(|k| k as f64).product()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Independent J1 series for the small arguments in the field test.
+    fn j1(x: f64) -> f64 {
+        let mut term = x / 2.0;
+        let mut sum = term;
+        for q in 1..=12 {
+            term *= -x * x / (4.0 * f64::from(q * (q + 1)));
+            sum += term;
+        }
+        sum
+    }
 
     const C0: f64 = 1500.0;
 
@@ -333,21 +330,18 @@ mod tests {
     }
 
     #[test]
-    fn bessel_projection_reconstructs_field() {
+    fn analytic_vortex_reconstructs_field() {
         let a = 1.0e-3;
         let ka = 2.0;
         let k = ka / a;
         let bsc =
             BeamShapeCoefficients::bessel_vortex(1, std::f64::consts::FRAC_PI_4, k, 1.0, a, 12)
                 .unwrap();
-        // Only m = +1 coefficients are populated. The bound is the
-        // projection noise floor eps / j_n(kR) at kR = 2 (see the
-        // conditioning note on from_field_sampler), far below the
-        // O(1) m = +1 coefficients.
+        // The angular spectrum contains only m = +1.
         for n in 0..=12 {
             for m in -(n as i32)..=(n as i32) {
                 if m != 1 {
-                    assert!(bsc.get(n, m).norm() < 1e-6, "n={n} m={m}");
+                    assert_eq!(bsc.get(n, m), Complex64::default());
                 }
             }
         }
@@ -361,7 +355,7 @@ mod tests {
         ] {
             let rho = (x * x + y * y).sqrt();
             let phi = y.atan2(x);
-            let expect = Complex64::from_polar(bessel_j_int(1, kr_beam * rho), phi)
+            let expect = Complex64::from_polar(j1(kr_beam * rho), phi)
                 * Complex64::from_polar(1.0, kz_beam * z);
             let got = bsc.evaluate([x, y, z], k);
             assert!((got - expect).norm() < 1e-8, "{got} vs {expect}");

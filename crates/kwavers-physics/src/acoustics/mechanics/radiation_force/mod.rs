@@ -89,6 +89,9 @@ pub enum RadiationForceError {
         /// Shear speed [m/s].
         shear_speed: f64,
     },
+    /// A Bessel beam needs a finite half-cone angle.
+    #[error("the half-cone angle must be finite")]
+    NonFiniteConeAngle,
     /// The projection quadrature cannot resolve the requested degrees.
     #[error("quadrature too coarse for n_max = {n_max}: n_theta = {n_theta}, n_phi = {n_phi} (both must exceed 2 n_max + 1)")]
     QuadratureTooCoarse {
