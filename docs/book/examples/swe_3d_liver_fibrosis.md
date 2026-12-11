@@ -6,7 +6,7 @@
 
 ## Overview
 
-Complete clinical workflow for 3D SWE assessment of liver fibrosis using multi-directional shear waves and volumetric analysis.
+Synthetic 3D SWE workflow illustrating stiffness estimation and study-specific reference staging, not clinical validation.
 
 ## Clinical Workflow
 
@@ -14,7 +14,7 @@ Complete clinical workflow for 3D SWE assessment of liver fibrosis using multi-d
 2. Simulate multi-directional shear wave propagation (lateral + axial)
 3. Extract displacement fields via cross-correlation tracking
 4. Estimate 3D shear modulus map via local frequency estimation
-5. Classify fibrosis grade using METAVIR-calibrated thresholds
+5. Classify the median ROI modulus using preliminary Bavu SSI reference thresholds
 6. Output volumetric stiffness map and per-ROI statistics
 
 The example uses
@@ -26,11 +26,16 @@ of all six displacement and velocity fields.
 
 ## Fibrosis Grades
 
-| Grade | Stiffness | Clinical significance |
-|---|---|---|
-| F0-F1 | 2–4 kPa | Normal to mild |
-| F2 | 5–7 kPa | Moderate |
-| F3-F4 | 8–12 kPa | Severe / cirrhosis |
+| Stage group | Young's modulus E (kPa) | Shear modulus μ (kPa, E ≈ 3μ) |
+|---|---:|---:|
+| F0/F1 | below 9.12 | below 3.04 |
+| F2 | 9.12 to below 10.08 | 3.04 to below 3.36 |
+| F3 | 10.08 to below 13.30 | 3.36 to below 13.30/3 |
+| F4 | 13.30 or above | 13.30/3 or above |
+
+Bavu et al. (2011), Table 2, DOI 10.1016/j.ultrasmedbio.2011.05.016. These are
+preliminary study-specific thresholds; the synthetic phantom presets are not
+diagnostic boundaries. The library returns no stage for invalid measurements.
 
 ## Part Reference
 
