@@ -34,7 +34,8 @@ jobs:
               assert package["source"] == "registry+https://github.com/rust-lang/crates.io-index", package
               assert len(package["checksum"]) == 64, package
           [fft] = [p for p in packages if p["name"] == "apollo-fft" and p["version"] == "0.32.0"]
-          assert fft["source"].endswith("#6cce9a5d4f56e3f75d0577e2a0b401b605d4452b"), fft
+          assert fft["source"] == "registry+https://github.com/rust-lang/crates.io-index", fft
+          assert len(fft["checksum"]) == 64, fft
           PY
           echo 'BEGIN KWAVERS REGISTRY LOCK DIFF'
           git diff --no-color -- Cargo.lock
