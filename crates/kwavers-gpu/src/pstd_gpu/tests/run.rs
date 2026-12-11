@@ -296,12 +296,13 @@ fn test_gpu_pstd_multi_velocity_source_plane_produces_output() {
     );
 }
 
-/// Benchmark: measure GPU PSTD steps/second for a 256×128×128 grid.
+/// Measure warmed GPU PSTD time, including sensor readback, on a 256×128×128 grid.
 /// # Panics
-/// - Panics if an internal invariant assumed to hold at this call site is violated.
-///
+/// - Panics if a hardware adapter is unavailable or any run returns an invalid trace.
 #[test]
+#[ignore = "requires a hardware GPU and a dedicated timing run"]
 fn bench_gpu_pstd_bmode_grid() {
+    const SAMPLES: usize = 5;
     let nx = 256usize;
     let ny = 128usize;
     let nz = 128usize;
@@ -315,7 +316,7 @@ fn bench_gpu_pstd_bmode_grid() {
     let rho0v = vec![1000.0f32; total];
     let ones = vec![1.0f32; total];
     let zeros = vec![0.0f32; total];
-    let solver = GpuPstdSolver::<WgpuPstdStateProvider>::with_auto_device(
+    let mut solver = GpuPstdSolver::<WgpuPstdStateProvider>::with_auto_device(
         &kwavers_grid::Grid::new(nx, ny, nz, dx, dx, dx).unwrap(),
         MediumArrays {
             c0_flat: &c0v,
@@ -343,50 +344,71 @@ fn bench_gpu_pstd_bmode_grid() {
             tau: &zeros,
             eta: &zeros,
         },
+    )
+    .expect("PSTD timing requires an adapter that can run the 256×128×128 grid");
+    let adapter = solver
+        .state
+        .context
+        .hephaestus_device()
+        .adapter_info()
+        .expect("PSTD timing requires adapter metadata");
+    assert!(
+        matches!(
+            adapter.device_type,
+            wgpu::DeviceType::DiscreteGpu | wgpu::DeviceType::IntegratedGpu
+        ),
+        "PSTD timing requires a hardware GPU, acquired {adapter:?}"
     );
-
-    let Some(mut solver) = solver.ok() else {
-        eprintln!("No GPU adapter — skipping benchmark");
-        return;
-    };
+    eprintln!(
+        "PSTD timing adapter {:?}, {:?}, PCI {:#06x}:{:#06x}, driver {:?} {:?}",
+        adapter.name,
+        adapter.backend,
+        adapter.vendor,
+        adapter.device,
+        adapter.driver,
+        adapter.driver_info
+    );
 
     let sns = (nx / 2) * ny * nz + (ny / 2) * nz + (nz / 2);
     let src = (nx / 4) * ny * nz + (ny / 2) * nz + (nz / 2);
     let sigs: Vec<f32> = (0..nt).map(|i| (i as f32 / nt as f32).sin()).collect();
 
-    let t0 = std::time::Instant::now();
-    let data = solver
-        .run(PstdRunInputs {
-            sensor_indices: &[sns as u32],
-            source_indices: &[src as u32],
-            source_signals: &sigs,
-            pressure_source_correction: true,
-            vel_x_indices: &[],
-            vel_x_signals: &[],
-            velocity_drive: None,
-            velocity_source_correction: false,
-            output_request: PstdOutputRequest::sensor_traces(),
-        })
-        .expect("B-mode grid GPU PSTD run")
-        .sensor_data;
-    let elapsed = t0.elapsed();
+    let mut run = || {
+        let start = std::time::Instant::now();
+        let data = solver
+            .run(PstdRunInputs {
+                sensor_indices: &[sns as u32],
+                source_indices: &[src as u32],
+                source_signals: &sigs,
+                pressure_source_correction: true,
+                vel_x_indices: &[],
+                vel_x_signals: &[],
+                velocity_drive: None,
+                velocity_source_correction: false,
+                output_request: PstdOutputRequest::sensor_traces(),
+            })
+            .expect("B-mode grid GPU PSTD run")
+            .sensor_data;
+        let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
+        assert_eq!(data.len(), nt);
+        assert!(data.iter().all(|value| value.is_finite()));
+        let peak = data.iter().map(|value| value.abs()).fold(0.0, f32::max);
+        assert!(peak > 0.0, "PSTD timing requires a nonzero sensor trace");
+        (elapsed_ms, peak)
+    };
 
-    let ms_per_step = elapsed.as_secs_f64() * 1000.0 / nt as f64;
-    let steps_per_sec = nt as f64 / elapsed.as_secs_f64();
+    let (warm_up_ms, warm_up_peak) = run();
+    eprintln!("PSTD warm-up {warm_up_ms:.3} ms, sensor peak {warm_up_peak:.6e}");
+    let samples: [(f64, f32); SAMPLES] = std::array::from_fn(|_| run());
+    let samples_ms = samples.map(|(elapsed_ms, _)| elapsed_ms);
+    let peaks = samples.map(|(_, peak)| peak);
+    let mut sorted_ms = samples_ms;
+    sorted_ms.sort_by(f64::total_cmp);
+    let median_ms = sorted_ms[SAMPLES / 2];
     eprintln!(
-        "GPU PSTD 256×128×128: {nt} steps in {:.1}ms total = {:.2}ms/step = {:.1} steps/sec",
-        elapsed.as_millis(),
-        ms_per_step,
-        steps_per_sec
+        "GPU PSTD {nx}×{ny}×{nz}×{nt}, sensor readback included. Samples (ms) {samples_ms:.3?}, sensor peaks {peaks:?}, median {median_ms:.3} ms ({:.3} ms/step)",
+        median_ms / nt as f64,
     );
-    let sensor_dl_ms = 45.0_f64;
-    let compute_ms_per_step = (elapsed.as_secs_f64() * 1000.0 - sensor_dl_ms) / nt as f64;
-    let scan_line_ms = 1586.0 * compute_ms_per_step + sensor_dl_ms;
-    eprintln!(
-        "Estimated B-mode scan line (1586 steps): {:.1}s",
-        scan_line_ms / 1000.0
-    );
-    assert!(!data.is_empty());
 }
 
 /// One solver serves four requests in an order that leaves the full-field
