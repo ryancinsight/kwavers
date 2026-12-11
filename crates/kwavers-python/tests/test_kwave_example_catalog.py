@@ -15,8 +15,11 @@ from kwave_examples.inventory import (  # noqa: E402
     BY_ID,
     CATALOG,
     EXCLUDED_HELPERS,
+    FROZEN_JULIA,
     FROZEN_KWAVE_PYTHON,
     FROZEN_MATLAB,
+    FROZEN_PYTHON_ALIASES,
+    FROZEN_PYTHON_CANONICAL,
 )
 from kwave_examples.matrix import render_matrix  # noqa: E402
 
@@ -30,9 +33,35 @@ def test_matlab_inventory_is_the_official_75() -> None:
 
 def test_kwave_python_inventory_is_the_examples_tree() -> None:
     assert len(FROZEN_KWAVE_PYTHON) == 51
+    assert len(FROZEN_PYTHON_CANONICAL) + len(FROZEN_PYTHON_ALIASES) == 51
+    assert set(FROZEN_PYTHON_CANONICAL).isdisjoint(FROZEN_PYTHON_ALIASES)
     listed = [path for record in CATALOG for path in record.kwave_python]
-    assert listed == list(FROZEN_KWAVE_PYTHON)
+    aliases = [path for record in CATALOG for path in record.python_aliases]
+    assert listed == list(FROZEN_PYTHON_CANONICAL)
+    assert aliases == list(FROZEN_PYTHON_ALIASES)
     assert set(EXCLUDED_HELPERS).isdisjoint(FROZEN_KWAVE_PYTHON)
+
+
+def test_julia_inventory_is_the_pinned_examples_tree() -> None:
+    assert len(FROZEN_JULIA) == 17
+    assert all(path.startswith("KWave.jl/examples/") for path in FROZEN_JULIA)
+    assert all(not record.julia_same_problem for record in CATALOG)
+
+
+def test_ports_are_not_counted_twice() -> None:
+    matlab = [record for record in CATALOG if record.matlab_file]
+    python_only = [record for record in CATALOG if record.matlab_file is None and record.kwave_python]
+    julia_only = [
+        record
+        for record in CATALOG
+        if record.matlab_file is None and record.kwave_jl and not record.kwave_python
+    ]
+    assert len(matlab) == 75
+    assert len(python_only) == 1
+    assert len(julia_only) == 5
+    assert len(CATALOG) == 75 + 1 + 5
+    assert sum(1 for record in matlab if record.kwave_python) == len(FROZEN_PYTHON_CANONICAL) - 1
+    assert sum(1 for record in matlab if record.kwave_jl) == 12
 
 
 def test_ids_are_unique_and_addressable() -> None:
