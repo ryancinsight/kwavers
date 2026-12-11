@@ -53,7 +53,8 @@ impl SensorRecorder {
     /// Samples staggered velocity at sensor positions for time-series recording
     /// and updates per-component statistics accumulators. Must be called
     /// immediately after [`record_step`](SensorRecorder::record_step) so that
-    /// the shared `next_step` counter is already incremented.
+    /// a single pending velocity transaction exists. Duplicate calls and
+    /// calls after the trace capacity is exhausted cannot overwrite samples.
     /// # Errors
     /// - Returns [`Err`] if an internal constraint is violated.
     ///
@@ -61,6 +62,9 @@ impl SensorRecorder {
     where
         U: VelocitySamples3 + VelocityArray3Access,
     {
+        let Some(col) = self.pending_velocity_step.take() else {
+            return Ok(());
+        };
         // Full-grid statistics (O(N^3), provider-parallelized inside accumulator).
         if let Some(ref mut s) = self.ux_stats {
             s.update(ux);
@@ -72,12 +76,7 @@ impl SensorRecorder {
             s.update(uz);
         }
 
-        if self.sensor_indices.is_empty() || self.next_step == 0 {
-            return Ok(());
-        }
-        // `next_step` was already incremented by `record_step`.
-        let col = self.next_step - 1;
-        if col >= self.expected_steps {
+        if self.sensor_indices.is_empty() || col >= self.expected_steps {
             return Ok(());
         }
 

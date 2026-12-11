@@ -92,6 +92,7 @@ impl SensorRecorder {
             .map_err(|e| KwaversError::InternalError(format!("checkpoint slice failed: {e}")))?
             .assign(&data.view());
         self.next_step = next_step;
+        self.pending_velocity_step = None;
         Ok(())
     }
 }

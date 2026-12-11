@@ -263,6 +263,25 @@ impl PSTDSolver {
     pub fn velocity_fields(&self) -> (&leto::Array3<f64>, &leto::Array3<f64>, &leto::Array3<f64>) {
         (&self.fields.ux, &self.fields.uy, &self.fields.uz)
     }
+    /// Record the constructed IVP state once, including u at -dt/2.
+    /// No propagation or alteration of the initialized fields occurs here.
+    pub(super) fn record_initial_ivp(&mut self) -> KwaversResult<()> {
+        if self.time_step_index == 0
+            && self.source_handler.has_initial_pressure()
+            && self.sensor_recorder.recorded_sample_count() == 0
+        {
+            self.sensor_recorder.record_step(&self.fields.p)?;
+            if self.sensor_recorder.needs_velocity() {
+                self.sensor_recorder.record_velocity_step(
+                    &self.fields.ux,
+                    &self.fields.uy,
+                    &self.fields.uz,
+                )?;
+            }
+        }
+        Ok(())
+    }
+
     /// Run orchestrated.
     /// # Errors
     /// - Propagates any [`crate::KwaversError`] returned by called functions.
@@ -273,8 +292,8 @@ impl PSTDSolver {
         // sensor column 0 = p0.  For time-varying sources k-Wave records p(dt) at column 0
         // (state after the first update), so we must NOT emit the zero initial state here —
         // doing so would shift every time-varying source output by +1 step vs k-Wave.
-        if self.time_step_index == 0 && self.source_handler.has_initial_pressure() {
-            self.sensor_recorder.record_step(&self.fields.p)?;
+        if steps > 0 {
+            self.record_initial_ivp()?;
         }
         for _ in 0..steps {
             self.step_forward()?;
