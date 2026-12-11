@@ -51,7 +51,7 @@ fn regular_orders_survive_radial_nodes() {
             PI,
             [
                 3.8981718325193755e-17,
-                0.3183098861837907,
+                std::f64::consts::FRAC_1_PI,
                 0.3039635509270133,
                 0.16546313031420165,
                 0.06471630031847747,
@@ -273,4 +273,44 @@ fn analytic_vortex_is_independent_of_sampling_radius() {
         assert!(make(0.0).is_err());
     }
     assert!(BeamShapeCoefficients::bessel_vortex(1, f64::NAN, 1.0, 5.0, 1.0, 10).is_err());
+}
+
+#[test]
+fn nonfinite_inputs_cannot_produce_successful_observables() {
+    let model = SphereModel::Fluid {
+        density: 1200.0,
+        sound_speed: Complex64::new(1350.0, f64::NEG_INFINITY),
+    };
+    let host = HostMedium::water();
+    let scatter = scattering_coefficients(&model, &host, 1.0, 2);
+    let proj = BeamShapeCoefficients::from_field_sampler(
+        &|_| Complex64::new(f64::NAN, 0.0),
+        1.0,
+        1.0,
+        1.0,
+        1,
+        4,
+        4,
+    );
+    let plane = BeamShapeCoefficients::plane_wave(4, f64::NAN);
+    let result = radiation_force(&plane, &SphereModel::Rigid, &host, 1.0, 1500.0);
+    assert!(matches!(
+        scatter,
+        Err(RadiationForceError::InvalidComplexSpeed { .. })
+    ));
+    assert!(matches!(proj, Err(RadiationForceError::NonFinite { .. })));
+    assert!(matches!(result, Err(RadiationForceError::NonFinite { .. })));
+    for beam in [
+        BeamShapeCoefficients::standing_wave(4, 1.0, f64::NAN),
+        BeamShapeCoefficients::plane_wave(4, f64::MAX),
+    ] {
+        assert!(matches!(
+            radiation_force(&beam, &SphereModel::Rigid, &host, 1.0, 1500.0),
+            Err(RadiationForceError::NonFinite { .. })
+        ));
+    }
+    let zero = BeamShapeCoefficients::plane_wave(4, 0.0);
+    let result = radiation_force(&zero, &SphereModel::Rigid, &host, 1.0, 1500.0).unwrap();
+    assert_eq!(result.force, [0.0; 3]);
+    assert_eq!(result.scattered_power, 0.0);
 }

@@ -148,7 +148,7 @@ impl BeamShapeCoefficients {
     /// # Errors
     /// Rejects non-positive radii/pressures/wavenumber, quadrature orders
     /// too small for `n_max`, and a sampling radius where some retained
-    /// $j_n(kR)$ vanishes (projection singular there).
+    /// $j_n(kR)$ is unresolved. Also rejects nonfinite samples and coefficients.
     pub fn from_field_sampler(
         sampler: &dyn Fn([f64; 3]) -> Complex64,
         sample_radius: f64,
@@ -199,7 +199,13 @@ impl BeamShapeCoefficients {
                     sample_radius * st * phi.sin(),
                     sample_radius * ct,
                 ];
-                samples[i * n_phi + j] = sampler(pos);
+                let sample = sampler(pos);
+                if !sample.is_finite() {
+                    return Err(RadiationForceError::NonFinite {
+                        quantity: "incident pressure sample",
+                    });
+                }
+                samples[i * n_phi + j] = sample;
             }
         }
         let dphi = 2.0 * std::f64::consts::PI / n_phi as f64;
@@ -217,7 +223,13 @@ impl BeamShapeCoefficients {
                     }
                     acc += Complex64::new(ws[i] * dphi, 0.0) * row;
                 }
-                out.set(n, m, acc / jn / reference_pressure);
+                let coefficient = acc / jn / reference_pressure;
+                if !coefficient.is_finite() {
+                    return Err(RadiationForceError::NonFinite {
+                        quantity: "beam coefficient",
+                    });
+                }
+                out.set(n, m, coefficient);
             }
         }
         Ok(out)
@@ -243,7 +255,9 @@ impl BeamShapeCoefficients {
     ) -> Result<Self, RadiationForceError> {
         validate_beam(sample_radius, wavenumber, pressure)?;
         if !half_cone_angle.is_finite() {
-            return Err(RadiationForceError::NonFiniteConeAngle);
+            return Err(RadiationForceError::NonFinite {
+                quantity: "half-cone angle",
+            });
         }
         // Integrate plane-wave BSCs 4π i^n Y_n^m*(β,φ) around the cone
         // with weight i^(-order) exp(i order φ). Only m = order survives.

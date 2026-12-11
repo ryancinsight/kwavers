@@ -115,7 +115,7 @@ impl SphereModel {
                         value: density,
                     });
                 }
-                if !(sound_speed.re > 0.0 && sound_speed.re.is_finite() && sound_speed.im <= 0.0) {
+                if !(sound_speed.re > 0.0 && sound_speed.is_finite() && sound_speed.im <= 0.0) {
                     return Err(RadiationForceError::InvalidComplexSpeed { value: sound_speed });
                 }
                 Ok(())
@@ -164,7 +164,8 @@ impl SphereModel {
 /// # Errors
 /// Returns [`RadiationForceError`] for non-positive or non-finite
 /// parameters, a gain (wrong-sign imaginary part) fluid sound speed, or
-/// an elastic pair $(c_L, c_T)$ with non-positive bulk modulus.
+/// an elastic pair $(c_L, c_T)$ with non-positive bulk modulus, or a
+/// nonfinite scattering coefficient.
 pub fn scattering_coefficients(
     model: &SphereModel,
     host: &HostMedium,
@@ -181,7 +182,13 @@ pub fn scattering_coefficients(
     }
     let mut out = Vec::with_capacity(n_max + 1);
     for n in 0..=n_max {
-        out.push(scattering_coefficient_n(model, host, ka, n));
+        let coefficient = scattering_coefficient_n(model, host, ka, n);
+        if !coefficient.is_finite() {
+            return Err(RadiationForceError::NonFinite {
+                quantity: "scattering coefficient",
+            });
+        }
+        out.push(coefficient);
     }
     Ok(out)
 }

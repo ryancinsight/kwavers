@@ -169,7 +169,8 @@ fn far_field_sums(
 ///
 /// # Errors
 /// Propagates the scattering-coefficient guards (sphere/host parameters)
-/// and rejects non-positive radius or frequency.
+/// and rejects non-positive radius or frequency, nonfinite beam data
+/// and nonfinite results.
 pub fn radiation_force(
     bsc: &BeamShapeCoefficients,
     model: &SphereModel,
@@ -189,6 +190,12 @@ pub fn radiation_force(
             value: omega,
         });
     }
+    let p_ref = bsc.reference_pressure();
+    if !p_ref.is_finite() {
+        return Err(RadiationForceError::NonFinite {
+            quantity: "reference pressure",
+        });
+    }
     let k = omega / host.sound_speed;
     let ka = k * radius;
     // The force sum runs over the degrees present in the BSCs. Callers
@@ -197,10 +204,9 @@ pub fn radiation_force(
     // estimate in the result exposes an under-truncated sum.
     let n_full = bsc.n_max();
     let s_coeffs = scattering_coefficients(model, host, ka, n_full)?;
-    let p_ref = bsc.reference_pressure();
-    let prefactor_force = p_ref * p_ref / (2.0 * host.density * host.sound_speed.powi(2) * k * k);
-    let prefactor_power = p_ref * p_ref / (2.0 * host.density * host.sound_speed * k * k);
-
+    // Use c*k = omega before squaring so large p_ref and omega can cancel.
+    let prefactor_force = (p_ref / omega).powi(2) / (2.0 * host.density);
+    let prefactor_power = prefactor_force * host.sound_speed;
     let sums = far_field_sums(bsc, &s_coeffs, n_full);
     let force = sums.q.map(|component| -prefactor_force * component);
     let torque = prefactor_power / omega * sums.torque_sum;
@@ -220,11 +226,22 @@ pub fn radiation_force(
         0.0
     };
 
+    let absorbed_power = prefactor_power * sums.absorption_sum;
+    let scattered_power = prefactor_power * sums.scattering_sum;
+    if !force
+        .into_iter()
+        .chain([torque, absorbed_power, scattered_power, trunc])
+        .all(f64::is_finite)
+    {
+        return Err(RadiationForceError::NonFinite {
+            quantity: "radiation-force result",
+        });
+    }
     Ok(RadiationForceResult {
         force,
         axial_torque: torque,
-        absorbed_power: prefactor_power * sums.absorption_sum,
-        scattered_power: prefactor_power * sums.scattering_sum,
+        absorbed_power,
+        scattered_power,
         n_max: n_full,
         truncation_relative_change: trunc,
     })

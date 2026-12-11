@@ -2,8 +2,8 @@
 //! spherical Bessel and Hankel functions (real and complex argument),
 //! fully normalised spherical harmonics, and Gauss–Legendre quadrature.
 //!
-//! Regular solutions use a series near zero and a scaled Miller descent
-//! with two independent anchors otherwise. The spherical Neumann
+//! Regular solutions use a series near zero, forward recurrence for real
+//! arguments above the order, and scaled Miller descent elsewhere. The spherical Neumann
 //! function $y_n$ uses upward recurrence, which is stable for $y_n$.
 //! Regular derivatives use adjacent orders without dividing by the argument.
 //!
@@ -27,6 +27,9 @@ pub fn spherical_bessel_j(n: usize, x: f64) -> f64 {
 /// Their zeros interlace, so a radial node of one cannot erase the other.
 #[must_use]
 pub fn spherical_bessel_j_complex(n: usize, z: Complex64) -> Complex64 {
+    if z == Complex64::default() {
+        return Complex64::new(if n == 0 { 1.0 } else { 0.0 }, 0.0);
+    }
     let radius = z.norm();
     if radius <= 0.5 {
         // j_n = z^n/(2n+1)!! times a rapidly convergent even series.
@@ -53,12 +56,13 @@ pub fn spherical_bessel_j_complex(n: usize, z: Complex64) -> Complex64 {
     if n == 1 {
         return j1;
     }
-    // For real arguments above the turning point, forward recurrence
-    // avoids a descent proportional to the argument instead of the order.
-    if z.im == 0.0 && radius > n as f64 {
+    // Use forward recurrence in the oscillatory real regime or far
+    // beyond the turning point where n²/|z| < 1 and error growth is bounded.
+    // This also avoids a descent proportional to a very large argument.
+    if radius > n as f64 && (z.im == 0.0 || radius > (n as f64).powi(2)) {
         let (mut prev, mut cur) = (j0, j1);
         for m in 1..n {
-            (prev, cur) = (cur, ((2.0 * m as f64 + 1.0) / z.re) * cur - prev);
+            (prev, cur) = (cur, ((2.0 * m as f64 + 1.0) / z) * cur - prev);
         }
         return cur;
     }

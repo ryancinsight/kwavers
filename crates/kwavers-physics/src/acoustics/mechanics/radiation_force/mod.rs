@@ -75,7 +75,7 @@ pub enum RadiationForceError {
     },
     /// A fluid-sphere sound speed with non-positive real part or a
     /// positive imaginary part (gain under $e^{-i\omega t}$).
-    #[error("fluid sound speed must have positive real part and non-positive imaginary part (absorption), got {value}")]
+    #[error("fluid sound speed must be finite with positive real part and non-positive imaginary part (absorption), got {value}")]
     InvalidComplexSpeed {
         /// The rejected value.
         value: Complex64,
@@ -89,9 +89,12 @@ pub enum RadiationForceError {
         /// Shear speed [m/s].
         shear_speed: f64,
     },
-    /// A Bessel beam needs a finite half-cone angle.
-    #[error("the half-cone angle must be finite")]
-    NonFiniteConeAngle,
+    /// An input or intermediate quantity is outside the finite range.
+    #[error("nonfinite {quantity} in radiation-force calculation")]
+    NonFinite {
+        /// Quantity that could not be represented.
+        quantity: &'static str,
+    },
     /// The projection quadrature cannot resolve the requested degrees.
     #[error("quadrature too coarse for n_max = {n_max}: n_theta = {n_theta}, n_phi = {n_phi} (both must exceed 2 n_max + 1)")]
     QuadratureTooCoarse {
