@@ -1,6 +1,7 @@
 //! Volume rendering implementation
 
 use crate::visualization::{ColorScheme, VisualizationConfig};
+use iris::color::{ColorMap, NamedColorMap, Normalized, Rgba};
 use kwavers_core::error::KwaversResult;
 use kwavers_field::UnifiedFieldType;
 use kwavers_grid::Grid;
@@ -96,11 +97,11 @@ impl VolumeRenderer {
                 } else {
                     0.0
                 };
-                let color = self.transfer_function.map_value(normalized);
+                let [red, green, blue, _] = self.transfer_function.map_value(normalized).to_rgba8();
                 let idx = (j * nx + i) * 4;
-                image[idx] = (color[0] * 255.0) as u8;
-                image[idx + 1] = (color[1] * 255.0) as u8;
-                image[idx + 2] = (color[2] * 255.0) as u8;
+                image[idx] = red;
+                image[idx + 1] = green;
+                image[idx + 2] = blue;
                 image[idx + 3] = if self.config.enable_transparency {
                     (normalized.clamp(0.0, 1.0) * 255.0) as u8
                 } else {
@@ -118,134 +119,137 @@ impl VolumeRenderer {
     }
 }
 
-/// Transfer function for mapping values to colors
+/// Transfer function for mapping values to colors.
 #[derive(Debug)]
 struct TransferFunction {
-    color_map: Vec<[f32; 4]>, // RGBA
+    color_map: NamedColorMap,
 }
 
 impl TransferFunction {
-    /// Create a new transfer function
     fn new(scheme: ColorScheme) -> Self {
         let color_map = match scheme {
-            ColorScheme::Viridis => Self::viridis_colormap(),
-            ColorScheme::Plasma => Self::plasma_colormap(),
-            ColorScheme::Inferno => Self::inferno_colormap(),
-            ColorScheme::Magma => Self::magma_colormap(),
-            ColorScheme::Turbo => Self::turbo_colormap(),
-            ColorScheme::Grayscale => Self::grayscale_colormap(),
-            ColorScheme::Custom => Self::viridis_colormap(), // Fallback to viridis for custom
+            ColorScheme::Viridis | ColorScheme::Custom => NamedColorMap::Viridis,
+            ColorScheme::Plasma => NamedColorMap::Plasma,
+            ColorScheme::Inferno => NamedColorMap::Inferno,
+            ColorScheme::Magma => NamedColorMap::Magma,
+            ColorScheme::Turbo => NamedColorMap::Turbo,
+            ColorScheme::Grayscale => NamedColorMap::Grayscale,
         };
-
         Self { color_map }
     }
 
-    /// Map a value to a color
-    fn map_value(&self, value: f32) -> [f32; 4] {
-        let idx = ((value.clamp(0.0, 1.0) * (self.color_map.len() - 1) as f32) as usize)
-            .min(self.color_map.len() - 1);
-        self.color_map[idx]
+    fn map_value(&self, value: f32) -> Rgba {
+        let normalized = Normalized::new(value.clamp(0.0, 1.0))
+            .unwrap_or(Normalized::from_u8(0));
+        self.color_map.sample(normalized)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Independent Matplotlib 3.11.2 fixture colors at j/32, quantized to RGB8.
+    #[test]
+    fn scientific_palette_transfer_matches_reference() {
+        let cases = [
+            (
+                ColorScheme::Plasma,
+                [
+                    [13, 8, 135],
+                    [126, 3, 168],
+                    [204, 71, 120],
+                    [248, 149, 64],
+                    [240, 249, 33],
+                ],
+            ),
+            (
+                ColorScheme::Viridis,
+                [
+                    [68, 1, 84],
+                    [59, 82, 139],
+                    [33, 145, 140],
+                    [94, 201, 98],
+                    [253, 231, 37],
+                ],
+            ),
+            (
+                ColorScheme::Inferno,
+                [
+                    [0, 0, 4],
+                    [87, 16, 110],
+                    [188, 55, 84],
+                    [249, 142, 9],
+                    [252, 255, 164],
+                ],
+            ),
+            (
+                ColorScheme::Magma,
+                [
+                    [0, 0, 4],
+                    [81, 18, 124],
+                    [183, 55, 121],
+                    [252, 137, 97],
+                    [252, 253, 191],
+                ],
+            ),
+            (
+                ColorScheme::Turbo,
+                [
+                    [48, 18, 59],
+                    [40, 188, 235],
+                    [164, 252, 60],
+                    [251, 126, 33],
+                    [122, 4, 3],
+                ],
+            ),
+        ];
+        for (scheme, colors) in cases {
+            let transfer = TransferFunction::new(scheme);
+            for (value, [red, green, blue]) in [0.0, 0.25, 0.5, 0.75, 1.0]
+                .into_iter()
+                .zip(colors)
+            {
+                assert_eq!(transfer.map_value(value).to_rgba8(), [red, green, blue, 255]);
+            }
+        }
     }
 
-    /// Viridis colormap
-    fn viridis_colormap() -> Vec<[f32; 4]> {
-        vec![
-            [0.267, 0.004, 0.329, 1.0],
-            [0.283, 0.141, 0.458, 1.0],
-            [0.253, 0.265, 0.530, 1.0],
-            [0.206, 0.372, 0.553, 1.0],
-            [0.164, 0.471, 0.558, 1.0],
-            [0.128, 0.567, 0.551, 1.0],
-            [0.135, 0.659, 0.518, 1.0],
-            [0.267, 0.749, 0.441, 1.0],
-            [0.478, 0.821, 0.31832, 1.0], // Avoid exact FRAC_1_PI approximation
-            [0.741, 0.873, 0.150, 1.0],
-            [0.993, 0.906, 0.144, 1.0],
-        ]
+    #[test]
+    fn transfer_retains_custom_fallback_and_clamping() {
+        let transfer = TransferFunction::new(ColorScheme::Custom);
+        for value in [f32::NAN, f32::NEG_INFINITY, -1.0, 0.0] {
+            assert_eq!(transfer.map_value(value).to_rgba8(), [68, 1, 84, 255]);
+        }
+        for value in [1.0, 2.0, f32::INFINITY] {
+            assert_eq!(transfer.map_value(value).to_rgba8(), [253, 231, 37, 255]);
+        }
     }
 
-    /// Plasma colormap (perceptually uniform, matplotlib-inspired)
-    /// Reference: Smith & van der Walt (2015) "Colormaps" matplotlib documentation
-    fn plasma_colormap() -> Vec<[f32; 4]> {
-        // Plasma colormap: purple → pink → orange → yellow
-        // Perceptually uniform for scientific visualization
-        vec![
-            [0.050, 0.030, 0.529, 1.0],
-            [0.283, 0.024, 0.627, 1.0],
-            [0.478, 0.007, 0.659, 1.0],
-            [0.648, 0.060, 0.620, 1.0],
-            [0.786, 0.184, 0.520, 1.0],
-            [0.893, 0.335, 0.384, 1.0],
-            [0.966, 0.505, 0.243, 1.0],
-            [0.989, 0.690, 0.138, 1.0],
-            [0.940, 0.876, 0.132, 1.0],
-        ]
-    }
-
-    /// Inferno colormap (perceptually uniform, matplotlib-inspired)
-    /// Reference: Smith & van der Walt (2015) "Colormaps" matplotlib documentation
-    fn inferno_colormap() -> Vec<[f32; 4]> {
-        // Inferno colormap: black → purple → red → orange → yellow
-        // Excellent for thermal/heat visualization
-        vec![
-            [0.001, 0.000, 0.014, 1.0],
-            [0.100, 0.031, 0.184, 1.0],
-            [0.276, 0.044, 0.397, 1.0],
-            [0.478, 0.066, 0.467, 1.0],
-            [0.659, 0.137, 0.432, 1.0],
-            [0.821, 0.268, 0.326, 1.0],
-            [0.937, 0.449, 0.208, 1.0],
-            [0.988, 0.653, 0.118, 1.0],
-            [0.988, 0.880, 0.381, 1.0],
-        ]
-    }
-
-    /// Magma colormap (perceptually uniform, matplotlib-inspired)
-    /// Reference: Smith & van der Walt (2015) "Colormaps" matplotlib documentation
-    fn magma_colormap() -> Vec<[f32; 4]> {
-        // Magma colormap: black → purple → red → orange → white
-        // Ideal for density/intensity visualization
-        vec![
-            [0.001, 0.000, 0.014, 1.0],
-            [0.118, 0.051, 0.260, 1.0],
-            [0.304, 0.080, 0.437, 1.0],
-            [0.504, 0.119, 0.500, 1.0],
-            [0.689, 0.196, 0.483, 1.0],
-            [0.857, 0.328, 0.422, 1.0],
-            [0.974, 0.524, 0.384, 1.0],
-            [0.998, 0.730, 0.524, 1.0],
-            [0.987, 0.914, 0.764, 1.0],
-        ]
-    }
-
-    /// Turbo colormap (Google's improved rainbow, high dynamic range)
-    /// Reference: Anton Mikhailov (2019) "Turbo, An Improved Rainbow Colormap"
-    #[allow(clippy::approx_constant)] // False positive: RGB values, not math constants
-    fn turbo_colormap() -> Vec<[f32; 4]> {
-        // Turbo: improved rainbow with better perceptual uniformity
-        // High dynamic range, reduces rainbow artifacts
-        vec![
-            [0.190, 0.073, 0.022, 1.0],
-            [0.230, 0.318, 0.545, 1.0],
-            [0.160, 0.519, 0.698, 1.0],
-            [0.214, 0.682, 0.634, 1.0],
-            [0.464, 0.801, 0.455, 1.0],
-            [0.739, 0.872, 0.260, 1.0],
-            [0.945, 0.869, 0.168, 1.0],
-            [0.990, 0.683, 0.085, 1.0],
-            [0.879, 0.314, 0.065, 1.0],
-        ]
-    }
-
-    /// Grayscale colormap
-    fn grayscale_colormap() -> Vec<[f32; 4]> {
-        vec![
-            [0.0, 0.0, 0.0, 1.0],
-            [0.2, 0.2, 0.2, 1.0],
-            [0.4, 0.4, 0.4, 1.0],
-            [0.6, 0.6, 0.6, 1.0],
-            [0.8, 0.8, 0.8, 1.0],
-            [1.0, 1.0, 1.0, 1.0],
-        ]
+    #[test]
+    fn volume_projection_preserves_xy_order_and_opacity() {
+        let mut field = Array3::zeros((3, 2, 2));
+        field[[1, 0, 1]] = -0.25;
+        field[[2, 0, 0]] = 0.5;
+        field[[0, 1, 1]] = -0.75;
+        field[[1, 1, 0]] = 1.0;
+        field[[2, 1, 1]] = -0.5;
+        let grid = Grid::new(3, 2, 2, 1e-3, 1e-3, 1e-3).expect("grid");
+        let config = VisualizationConfig {
+            color_scheme: ColorScheme::Viridis,
+            enable_transparency: true,
+            ..VisualizationConfig::default()
+        };
+        let renderer = VolumeRenderer::new(&config).expect("renderer");
+        let rgba = renderer
+            .render_draft(&field, UnifiedFieldType::Pressure, &grid)
+            .expect("projection");
+        assert_eq!(
+            rgba,
+            [
+                68, 1, 84, 0, 59, 82, 139, 63, 33, 145, 140, 127,
+                94, 201, 98, 191, 253, 231, 37, 255, 33, 145, 140, 127,
+            ]
+        );
     }
 }
