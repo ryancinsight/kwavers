@@ -56,15 +56,15 @@ use super::RadiationForceError;
 /// Result of a radiation-force evaluation.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RadiationForceResult {
-    /// Time-averaged radiation force $[F_x, F_y, F_z]$ [N].
+    /// Time-averaged radiation force $[F_x, F_y, F_z]$ [\N].
     pub force: [f64; 3],
     /// Axial torque about the $z$ axis [N·m]. Only the axial component
     /// is supported (the vortex-beam benchmark quantity); transverse
     /// torque components are not evaluated.
     pub axial_torque: f64,
-    /// Absorbed acoustic power [W].
+    /// Absorbed acoustic power [\W].
     pub absorbed_power: f64,
-    /// Scattered acoustic power [W].
+    /// Scattered acoustic power [\W].
     pub scattered_power: f64,
     /// Partial-wave degree used.
     pub n_max: usize,
@@ -165,7 +165,7 @@ fn far_field_sums(
 }
 
 /// Radiation force, axial torque and powers on a sphere of radius
-/// `radius` [m] in the incident field `bsc`, at angular frequency
+/// `radius` [\m] in the incident field `bsc`, at angular frequency
 /// `omega` [rad/s] in `host`.
 ///
 /// The partial-wave degree is `max(bsc.n_max, recommended_n_max(ka))`

@@ -4,6 +4,7 @@ use crate::acoustics::bubble_dynamics::acoustic_pressure::InstantaneousPressure;
 use crate::acoustics::bubble_dynamics::adaptive_integration::AdaptiveBubbleModel;
 use crate::acoustics::bubble_dynamics::bubble_state::{BubbleParameters, BubbleState};
 use aequitas::systems::si::quantities::PressureRate;
+use eunomia::FloatElement;
 use kwavers_core::error::KwaversResult;
 use leto::Array2;
 use std::f64::consts::PI;
@@ -17,7 +18,7 @@ fn interp_grid(row: &[f64], x: f64) -> f64 {
     if i0 >= row.len() - 1 {
         return row[row.len() - 1];
     }
-    let frac = x - i0 as f64;
+    let frac = x - f64::from_count(i0);
     row[i0] * (1.0 - frac) + row[i0 + 1] * frac
 }
 
@@ -78,9 +79,9 @@ pub(super) fn integrate_pass<M: AdaptiveBubbleModel>(
             let rk = radius[[i, k]];
             let vk = velocity[[i, k]];
             let drive = |x: f64| (interp_grid(p_row, x), interp_grid(dp_row, x));
-            let (p, dp) = drive(k as f64);
-            let a1 = accel(model, params, rk, vk, p, dp, k as f64 * dt)?;
-            let (p, dp) = drive(k as f64 + 0.5);
+            let (p, dp) = drive(f64::from_count(k));
+            let a1 = accel(model, params, rk, vk, p, dp, f64::from_count(k) * dt)?;
+            let (p, dp) = drive(f64::from_count(k) + 0.5);
             let a2 = accel(
                 model,
                 params,
@@ -88,7 +89,7 @@ pub(super) fn integrate_pass<M: AdaptiveBubbleModel>(
                 vk + 0.5 * dt * a1,
                 p,
                 dp,
-                (k as f64 + 0.5) * dt,
+                (f64::from_count(k) + 0.5) * dt,
             )?;
             let a3 = accel(
                 model,
@@ -97,7 +98,7 @@ pub(super) fn integrate_pass<M: AdaptiveBubbleModel>(
                 vk + 0.5 * dt * a2,
                 p,
                 dp,
-                (k as f64 + 0.5) * dt,
+                (f64::from_count(k) + 0.5) * dt,
             )?;
             let (p, dp) = drive((k + 1) as f64);
             let a4 = accel(
@@ -127,7 +128,7 @@ pub(super) fn integrate_pass<M: AdaptiveBubbleModel>(
                 velocity[[i, k]],
                 drive_p[[i, k]],
                 drive_dp[[i, k]],
-                k as f64 * dt,
+                f64::from_count(k) * dt,
             )?;
             let r = radius[[i, k]];
             let v = velocity[[i, k]];

@@ -23,6 +23,8 @@
 //! Cubic can be added behind a separate function if a future use case
 //! requires it.
 
+use eunomia::convert::IntegerTarget;
+use eunomia::FloatElement;
 use leto::Array3;
 
 use super::kernel::FocalKernel;
@@ -48,9 +50,9 @@ pub fn resample_trilinear(kernel: &FocalKernel, target_dx_m: f64) -> FocalKernel
     }
     let zoom = kernel.dx_m / target_dx_m;
     let [nxi, nyi, nzi] = kernel.field.shape();
-    let nxo = ((nxi as f64) * zoom).round().max(1.0) as usize;
-    let nyo = ((nyi as f64) * zoom).round().max(1.0) as usize;
-    let nzo = ((nzi as f64) * zoom).round().max(1.0) as usize;
+    let nxo = usize::from_truncated((f64::from_count(nxi) * zoom).round().max(1.0));
+    let nyo = usize::from_truncated((f64::from_count(nyi) * zoom).round().max(1.0));
+    let nzo = usize::from_truncated((f64::from_count(nzi) * zoom).round().max(1.0));
 
     let mut out = Array3::<f64>::zeros([nxo, nyo, nzo]);
     let inv_zoom = 1.0 / zoom;
@@ -59,23 +61,23 @@ pub fn resample_trilinear(kernel: &FocalKernel, target_dx_m: f64) -> FocalKernel
     // Each output voxel reads eight immutable input voxels and writes one
     // disjoint output voxel, so the traversal is race-free under Moirai.
     kwavers_core::traversal::zip_mut_indexed(out.view_mut(), (), |[io, jo, ko], out_val, ()| {
-        let xi = (io as f64) * inv_zoom;
-        let x0 = xi.floor() as isize;
-        let fx = xi - (x0 as f64);
-        let x0u = x0.clamp(0, (nxi - 1) as isize) as usize;
-        let x1u = (x0 + 1).clamp(0, (nxi - 1) as isize) as usize;
+        let xi = f64::from_count(io) * inv_zoom;
+        let xf = xi.floor();
+        let fx = xi - xf;
+        let x0u = usize::from_truncated(xf.clamp(0.0, f64::from_count(nxi - 1)));
+        let x1u = usize::from_truncated((xf + 1.0).clamp(0.0, f64::from_count(nxi - 1)));
 
-        let yj = (jo as f64) * inv_zoom;
-        let y0 = yj.floor() as isize;
-        let fy = yj - (y0 as f64);
-        let y0u = y0.clamp(0, (nyi - 1) as isize) as usize;
-        let y1u = (y0 + 1).clamp(0, (nyi - 1) as isize) as usize;
+        let yj = f64::from_count(jo) * inv_zoom;
+        let yf = yj.floor();
+        let fy = yj - yf;
+        let y0u = usize::from_truncated(yf.clamp(0.0, f64::from_count(nyi - 1)));
+        let y1u = usize::from_truncated((yf + 1.0).clamp(0.0, f64::from_count(nyi - 1)));
 
-        let zk = (ko as f64) * inv_zoom;
-        let z0 = zk.floor() as isize;
-        let fz = zk - (z0 as f64);
-        let z0u = z0.clamp(0, (nzi - 1) as isize) as usize;
-        let z1u = (z0 + 1).clamp(0, (nzi - 1) as isize) as usize;
+        let zk = f64::from_count(ko) * inv_zoom;
+        let zf = zk.floor();
+        let fz = zk - zf;
+        let z0u = usize::from_truncated(zf.clamp(0.0, f64::from_count(nzi - 1)));
+        let z1u = usize::from_truncated((zf + 1.0).clamp(0.0, f64::from_count(nzi - 1)));
 
         // 8-corner trilinear interpolation
         let c000 = inp[[x0u, y0u, z0u]];
@@ -97,15 +99,21 @@ pub fn resample_trilinear(kernel: &FocalKernel, target_dx_m: f64) -> FocalKernel
     });
 
     let new_focus = (
-        ((kernel.focus_idx.0 as f64) * zoom)
-            .round()
-            .clamp(0.0, (nxo - 1) as f64) as usize,
-        ((kernel.focus_idx.1 as f64) * zoom)
-            .round()
-            .clamp(0.0, (nyo - 1) as f64) as usize,
-        ((kernel.focus_idx.2 as f64) * zoom)
-            .round()
-            .clamp(0.0, (nzo - 1) as f64) as usize,
+        usize::from_truncated(
+            ((f64::from_count(kernel.focus_idx.0)) * zoom)
+                .round()
+                .clamp(0.0, f64::from_count(nxo - 1)),
+        ),
+        usize::from_truncated(
+            ((f64::from_count(kernel.focus_idx.1)) * zoom)
+                .round()
+                .clamp(0.0, f64::from_count(nyo - 1)),
+        ),
+        usize::from_truncated(
+            ((f64::from_count(kernel.focus_idx.2)) * zoom)
+                .round()
+                .clamp(0.0, f64::from_count(nzo - 1)),
+        ),
     );
 
     FocalKernel::new(
