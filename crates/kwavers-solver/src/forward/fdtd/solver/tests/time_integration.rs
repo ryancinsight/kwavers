@@ -1,6 +1,6 @@
 use crate::forward::fdtd::config::FdtdAbsorption;
-use crate::forward::fdtd::config::FdtdConfig;
 use crate::forward::fdtd::config::TemporalScheme;
+use crate::forward::fdtd::config::{FdtdConfig, KSpaceCorrectionMode};
 use crate::forward::fdtd::solver::FdtdSolver;
 use kwavers_core::constants::fundamental::DENSITY_WATER_NOMINAL;
 use kwavers_core::constants::fundamental::SOUND_SPEED_WATER_SIM;
@@ -186,11 +186,10 @@ fn the_yoshida_composition_conserves_energy() {
 
 /// What the composition supports, and what it still refuses.
 ///
-/// Absorption was refused when KW-SOL-092 landed and is supported now that the
-/// coefficients are derived per sub-step (KW-SOL-093); the collocated path is
-/// still refused, because the composition is built on the staggered updates.
+/// Config validation rejects unsupported kernels. Actual relaxation state
+/// requires the medium and is checked separately at solver construction.
 #[test]
-fn fourth_order_time_accepts_absorption_and_refuses_the_collocated_path() {
+fn fourth_order_time_validates_reversible_configuration() {
     let base = FdtdConfig {
         staggered_grid: true,
         temporal_scheme: TemporalScheme::Yoshida4,
@@ -212,15 +211,80 @@ fn fourth_order_time_accepts_absorption_and_refuses_the_collocated_path() {
     };
     assert!(
         absorbing.validate().is_ok(),
-        "absorption under composition is supported since KW-SOL-093: coefficients are          derived per sub-step rather than precomputed for one step"
+        "config alone does not know whether the sampled medium will need relaxation"
     );
 
     let collocated = FdtdConfig {
         staggered_grid: false,
-        ..base
+        ..base.clone()
     };
     assert!(
         collocated.validate().is_err(),
         "fourth-order time is staggered-only"
     );
+    for unsupported in [
+        FdtdConfig {
+            enable_nonlinear: true,
+            ..base.clone()
+        },
+        FdtdConfig {
+            enable_gpu_acceleration: true,
+            ..base.clone()
+        },
+        FdtdConfig {
+            kspace_correction: KSpaceCorrectionMode::Spectral,
+            ..base
+        },
+    ] {
+        assert!(unsupported.validate().is_err());
+    }
+}
+
+// C-PML convolution coefficients are fixed for the full forward time step.
+// They neither invert on a negative stage nor track the shortened stages.
+#[test]
+fn signed_composition_refuses_cpml_before_any_step() {
+    use kwavers_boundary::cpml::CPMLConfig;
+
+    let grid = Grid::new(12, 12, 12, 1e-3, 1e-3, 1e-3).unwrap();
+    let medium = HomogeneousMedium::new(1000.0, 1500.0, 0.0, 0.0, &grid);
+    let build = |temporal_scheme| {
+        let config = FdtdConfig {
+            spatial_order: 2,
+            temporal_scheme,
+            dt: 1e-8,
+            ..Default::default()
+        };
+        FdtdSolver::new(config, &grid, &medium, GridSource::new_empty()).unwrap()
+    };
+    let mut conservative = build(TemporalScheme::Yoshida4);
+    conservative.fields.p[[1, 4, 4]] = 1.0;
+    let err = conservative
+        .enable_cpml(CPMLConfig::with_thickness(3), 1e-8, 1500.0)
+        .expect_err("the fixed-step CPML recurrence cannot run inside signed substeps");
+    assert!(err.to_string().contains("Yoshida"));
+    assert!(conservative.cpml_boundary.is_none());
+    conservative
+        .step_forward()
+        .expect("conservative composition still works");
+
+    let mut forward = build(TemporalScheme::Leapfrog);
+    forward.fields.p[[1, 4, 4]] = 1.0;
+    forward
+        .enable_cpml(CPMLConfig::with_thickness(3), 1e-8, 1500.0)
+        .unwrap();
+    let pressure_before = forward.fields.p.clone();
+    let velocity_before = forward.fields.ux.clone();
+    forward.config.temporal_scheme = TemporalScheme::Yoshida4;
+    let err = forward
+        .step_forward()
+        .expect_err("legacy public config mutation must not bypass admission");
+    assert!(err.to_string().contains("Yoshida"));
+    assert_eq!(forward.time_step_index, 0);
+    assert!(forward.fields.p.iter().eq(pressure_before.iter()));
+    assert!(forward.fields.ux.iter().eq(velocity_before.iter()));
+    forward.config.temporal_scheme = TemporalScheme::Leapfrog;
+    forward.step_forward().expect("positive step still works");
+    assert_eq!(forward.time_step_index, 1);
+    assert!(!forward.fields.p.iter().eq(pressure_before.iter()));
 }

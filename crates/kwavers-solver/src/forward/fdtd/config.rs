@@ -130,7 +130,7 @@ pub enum TemporalScheme {
     #[default]
     Leapfrog,
 
-    /// Yoshida's symmetric triple composition, fourth-order accurate in time.
+    /// Yoshida's symmetric triple composition for conservative propagation.
     ///
     /// # What it composes, and why not the plain step
     ///
@@ -140,6 +140,13 @@ pub enum TemporalScheme {
     /// Each sub-step is therefore the symmetric `K(h/2) D(h) K(h/2)` -
     /// half-velocity, full-pressure, half-velocity - which is Stormer-Verlet
     /// and self-adjoint.
+    ///
+    /// The propagation must be reversible: this requires a linear,
+    /// lossless, staggered finite-difference CPU solver with no C-PML memory. Use
+    /// [`Self::Leapfrog`] for absorption, C-PML or Westervelt correction.
+    /// Fourth-order convergence is for smooth, unforced evolution. Prescribed
+    /// sources still run once outside the signed stages and do not inherit
+    /// the unforced method's temporal order.
     ///
     /// # What it costs
     ///
@@ -173,6 +180,39 @@ impl Default for FdtdConfig {
 }
 
 impl FdtdConfig {
+    // Public configurations remain mutable; construction and stepping both
+    // enforce the non-stateful part of the signed-stage contract.
+    pub(crate) fn validate_yoshida_propagation(&self) -> KwaversResult<()> {
+        if self.temporal_scheme != TemporalScheme::Yoshida4 {
+            return Ok(());
+        }
+        for (incompatible, feature) in [
+            (!self.staggered_grid, "collocated rigid-wall projection"),
+            (self.enable_nonlinear, "Westervelt nonlinear correction"),
+            (self.enable_gpu_acceleration, "GPU accelerator callbacks"),
+            (
+                self.kspace_correction == KSpaceCorrectionMode::Spectral,
+                "spectral rigid-wall projection",
+            ),
+        ] {
+            if incompatible {
+                return Err(Self::yoshida_incompatible(feature));
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn yoshida_incompatible(feature: &str) -> kwavers_core::error::KwaversError {
+        ValidationError::FieldValidation {
+            field: "temporal_scheme".to_owned(),
+            value: "Yoshida4".to_owned(),
+            constraint: format!(
+                "Yoshida4 requires reversible propagation; {feature} requires TemporalScheme::Leapfrog"
+            ),
+        }
+        .into()
+    }
+
     /// Validate.
     /// # Errors
     /// - Returns [`Err`] if an internal constraint is violated.
@@ -180,21 +220,8 @@ impl FdtdConfig {
     pub fn validate(&self) -> KwaversResult<()> {
         let mut multi_error = MultiError::new();
 
-        // Absorption *is* supported under composition (KW-SOL-093). The
-        // exponential-integrator coefficients are derived per sub-step from a
-        // scalar tau rather than precomputed for one step, so each sub-step gets
-        // its own `e^{-h/tau}`; the negative central sub-step is growth that the
-        // two positive ones undo exactly, since the weights sum to one.
-        if self.temporal_scheme == TemporalScheme::Yoshida4 && !self.staggered_grid {
-            multi_error.add(
-                    ValidationError::FieldValidation {
-                        field: "temporal_scheme".to_owned(),
-                        value: format!("{:?} with staggered_grid = false", self.temporal_scheme),
-                        constraint: "fourth-order time integration is available on the                                      staggered path only"
-                            .to_owned(),
-                    }
-                    .into(),
-            );
+        if let Err(error) = self.validate_yoshida_propagation() {
+            multi_error.add(error);
         }
 
         if let FdtdAbsorption::PowerLawRelaxation {

@@ -8,7 +8,7 @@
 use leto::Array3;
 
 use super::GenericFdtdSolver;
-use crate::forward::fdtd::config::TemporalScheme;
+use crate::forward::fdtd::config::{FdtdConfig, TemporalScheme};
 use kwavers_core::error::KwaversResult;
 #[cfg(debug_assertions)]
 use kwavers_source::SourceField;
@@ -27,7 +27,7 @@ impl GenericFdtdSolver<Array3<f64>> {
     pub fn step_forward(&mut self) -> KwaversResult<()> {
         let time_index = self.time_step_index;
         let dt = self.config.dt;
-        self.source_handler.validate_tone_step(dt, time_index)?;
+        self.validate_next_step()?;
 
         // Fourth-order composition replaces only the *propagation*: sources are
         // injected once per step below, not once per sub-step, because they
@@ -47,6 +47,31 @@ impl GenericFdtdSolver<Array3<f64>> {
         self.update_pressure(dt)?;
 
         self.finish_step(time_index, dt, "update_pressure")
+    }
+
+    /// Read-only checks shared with orchestration before recording p0.
+    pub(super) fn validate_next_step(&self) -> KwaversResult<()> {
+        self.source_handler
+            .validate_tone_step(self.config.dt, self.time_step_index)?;
+        if self.config.temporal_scheme == TemporalScheme::Yoshida4 {
+            // config is public, and CPML can be installed after construction.
+            // Refuse before touching fields, histories, sources or sensors.
+            self.config.validate_yoshida_propagation()?;
+            if self.kspace_ops.is_some() {
+                return Err(FdtdConfig::yoshida_incompatible(
+                    "spectral rigid-wall projection",
+                ));
+            }
+            if self.cpml_boundary.is_some() {
+                return Err(FdtdConfig::yoshida_incompatible("C-PML memory"));
+            }
+            if self.absorption.is_some() {
+                return Err(FdtdConfig::yoshida_incompatible(
+                    "active relaxation absorption",
+                ));
+            }
+        }
+        Ok(())
     }
 
     /// Inject velocity sources once after the selected propagation phase.

@@ -23,7 +23,7 @@ use kwavers_source::grid_source::GridSource;
 use leto_ops::StaggeredLeapfrog3D;
 
 use super::super::absorption::{PowerLawRelaxationSettings, RelaxationAbsorption};
-use super::super::config::{FdtdConfig, KSpaceCorrectionMode, TemporalScheme};
+use super::super::config::{FdtdAbsorption, FdtdConfig, KSpaceCorrectionMode, TemporalScheme};
 use super::super::kspace_correction::KSpaceFdtdOperators;
 use super::super::source_handler::SourceHandler;
 use kwavers_physics::acoustics::mechanics::acoustic_wave::AcousticSpatialOrder;
@@ -198,6 +198,7 @@ impl GenericFdtdSolver<Array3<f64>> {
         ordered_indices: Option<&[(usize, usize, usize)]>,
         recording_modes: &[RecordingMode],
     ) -> KwaversResult<Self> {
+        config.validate_yoshida_propagation()?;
         info!("Initializing FDTD solver with config: {:?}", config);
 
         let spatial_order = config.spatial_order;
@@ -251,6 +252,15 @@ impl GenericFdtdSolver<Array3<f64>> {
         // this samples the whole set rather than the two properties the
         // lossless update happens to use.
         let materials = MaterialFields::sample(medium, grid);
+
+        if config.temporal_scheme == TemporalScheme::Yoshida4
+            && matches!(config.absorption, FdtdAbsorption::PowerLawRelaxation { .. })
+            && !materials.is_lossless()
+        {
+            return Err(FdtdConfig::yoshida_incompatible(
+                "active relaxation absorption",
+            ));
+        }
 
         // CFL gate (#1358): refuse a time step past the scheme's stability
         // limit before any stepping machinery is built on it. The staggered
