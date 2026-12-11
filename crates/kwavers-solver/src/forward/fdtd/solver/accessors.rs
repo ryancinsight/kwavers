@@ -7,7 +7,7 @@ use log::info;
 use std::sync::Arc;
 
 use super::{FdtdGpuAccelerator, GenericFdtdSolver};
-use crate::forward::fdtd::config::KSpaceCorrectionMode;
+use crate::forward::fdtd::config::{FdtdConfig, KSpaceCorrectionMode, TemporalScheme};
 use kwavers_boundary::cpml::{CPMLBoundary, CPMLConfig};
 use kwavers_core::error::{KwaversError, KwaversResult};
 
@@ -25,6 +25,9 @@ impl GenericFdtdSolver<Array3<f64>> {
     /// finite-difference gradients; spectral mode computes gradients entirely
     /// in k-space and never calls the CPML update, so enabling CPML with
     /// spectral mode is a silent no-op that hides a configuration mistake.
+    ///
+    /// Yoshida4 also rejects C-PML: its fixed forward-time history cannot
+    /// be used inside signed composition stages.
     ///
     /// **Resolution**: either set `kspace_correction = KSpaceCorrectionMode::None`
     /// (classical FD + CPML), or use a non-CPML absorbing layer (e.g. the
@@ -53,6 +56,9 @@ impl GenericFdtdSolver<Array3<f64>> {
                  non-CPML absorbing layer."
                     .to_owned(),
             ));
+        }
+        if self.config.temporal_scheme == TemporalScheme::Yoshida4 {
+            return Err(FdtdConfig::yoshida_incompatible("C-PML memory"));
         }
         info!("Enabling C-PML boundary conditions");
         self.cpml_boundary = Some(CPMLBoundary::new_with_time_step(

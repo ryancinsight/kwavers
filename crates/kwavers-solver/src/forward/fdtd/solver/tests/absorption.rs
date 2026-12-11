@@ -30,16 +30,52 @@ fn absorption_reproduces_prescribed_power_law_in_propagation() {
     check_absorption_power_law(TemporalScheme::Leapfrog);
 }
 
-/// **The same law, under the fourth-order composition.**
-///
-/// This is the acceptance for KW-SOL-093: the exponential-integrator
-/// coefficients are now derived per sub-step, so each of `w1·dt`, `w0·dt`,
-/// `w1·dt` decays by its own `e^{-h/tau}` instead of all three reusing the
-/// full-step value. Held to the same bound as the leapfrog path, because a
-/// weaker one would not demonstrate anything.
+/// Yoshida cannot use the dissipative recurrence. Its config-level
+/// acceptance does not prove that the sampled medium is lossless.
 #[test]
-fn absorption_reproduces_prescribed_power_law_under_composition() {
-    check_absorption_power_law(TemporalScheme::Yoshida4);
+fn signed_composition_refuses_active_relaxation() {
+    use crate::forward::fdtd::config::FdtdAbsorption;
+
+    let grid = Grid::new(8, 4, 4, 1e-4, 1e-4, 1e-4).unwrap();
+    let mut medium = HomogeneousMedium::new(1000.0, 1500.0, 0.0, 0.0, &grid);
+    medium.set_acoustic_properties(0.5, 1.0, 0.0).unwrap();
+    let config = FdtdConfig {
+        spatial_order: 2,
+        temporal_scheme: TemporalScheme::Yoshida4,
+        dt: 1e-8,
+        absorption: FdtdAbsorption::PowerLawRelaxation {
+            reference_frequency_hz: 1e6,
+            band_min_hz: 0.2e6,
+            band_max_hz: 4e6,
+            relaxation_arms: 4,
+        },
+        ..Default::default()
+    };
+    let error = FdtdSolver::new(config.clone(), &grid, &medium, GridSource::new_empty())
+        .expect_err("signed propagation must not compose relaxation");
+    assert!(error.to_string().contains("active relaxation absorption"));
+
+    let mut forward = FdtdSolver::new(
+        FdtdConfig {
+            temporal_scheme: TemporalScheme::Leapfrog,
+            ..config.clone()
+        },
+        &grid,
+        &medium,
+        GridSource::new_empty(),
+    )
+    .unwrap();
+    assert!(forward.absorption.is_some());
+    forward.config.temporal_scheme = TemporalScheme::Yoshida4;
+    assert!(forward.step_forward().is_err());
+    assert_eq!(forward.time_step_index, 0);
+    forward.config.temporal_scheme = TemporalScheme::Leapfrog;
+    forward.step_forward().unwrap();
+
+    medium.set_acoustic_properties(0.0, 1.0, 0.0).unwrap();
+    let mut lossless = FdtdSolver::new(config, &grid, &medium, GridSource::new_empty()).unwrap();
+    assert!(lossless.absorption.is_none());
+    lossless.step_forward().unwrap();
 }
 
 fn check_absorption_power_law(scheme: TemporalScheme) {

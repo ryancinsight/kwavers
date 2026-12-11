@@ -8,7 +8,7 @@
 use leto::Array3;
 
 use super::GenericFdtdSolver;
-use crate::forward::fdtd::config::TemporalScheme;
+use crate::forward::fdtd::config::{FdtdConfig, TemporalScheme};
 use kwavers_core::error::KwaversResult;
 #[cfg(debug_assertions)]
 use kwavers_source::SourceField;
@@ -34,6 +34,22 @@ impl GenericFdtdSolver<Array3<f64>> {
         // model an external drive at this instant rather than part of the
         // Hamiltonian flow being composed.
         if self.config.temporal_scheme == TemporalScheme::Yoshida4 {
+            // config is public, and CPML can be installed after construction.
+            // Refuse before touching fields, histories, sources or sensors.
+            self.config.validate_yoshida_propagation()?;
+            if self.kspace_ops.is_some() {
+                return Err(FdtdConfig::yoshida_incompatible(
+                    "spectral rigid-wall projection",
+                ));
+            }
+            if self.cpml_boundary.is_some() {
+                return Err(FdtdConfig::yoshida_incompatible("C-PML memory"));
+            }
+            if self.absorption.is_some() {
+                return Err(FdtdConfig::yoshida_incompatible(
+                    "active relaxation absorption",
+                ));
+            }
             self.advance_yoshida4(dt)?;
             self.finish_velocity_phase(time_index, dt, "yoshida4")?;
             return self.finish_step(time_index, dt, "yoshida4");

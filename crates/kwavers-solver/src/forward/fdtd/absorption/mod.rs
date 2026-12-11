@@ -77,17 +77,9 @@ struct Arm {
 impl Arm {
     /// Exponential-integrator coefficients for a step of length `h`.
     ///
-    /// Derived per call rather than stored, which is what lets the step length
-    /// be a parameter: the composition in `TemporalScheme::Yoshida4` takes
-    /// sub-steps of `w₁·dt` and `w₀·dt`, and a precomputed `e^{-Δt/τ}` would be
-    /// silently wrong for both (KW-SOL-093). Three scalars per arm per call
-    /// against a whole-grid traversal is not a measurable cost, and dropping the
-    /// stored `decay`/`gain`/`inv_tau` grids *reduces* memory by three arrays
-    /// per arm.
-    ///
-    /// `h` may be negative — the composition's central sub-step is — and the
-    /// coefficients stay consistent: `e^{-h/τ} > 1` is growth, exactly undone by
-    /// the two positive sub-steps, since the Yoshida weights sum to one.
+    /// Deriving scalar coefficients per call supports the caller's step
+    /// length without storing three more arrays per relaxation arm. The
+    /// production solver only uses these histories on its forward path.
     fn coefficients(&self, h: f64) -> (f64, f64, f64) {
         let decay = (-h / self.tau).exp();
         let gain_scale = -self.tau * (1.0 - decay);
