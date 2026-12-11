@@ -252,6 +252,3 @@ lto = true
 codegen-units = 1
 strip = true  # Strip symbols for smaller Python wheels
 
-# Use the reviewed Apollo candidate until its compatible crate is published.
-[patch.crates-io]
-apollo-fft = { git = "https://github.com/ryancinsight/apollo", rev = "6cce9a5d4f56e3f75d0577e2a0b401b605d4452b" }
