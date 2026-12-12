@@ -53,6 +53,8 @@ pub struct SensorRecorder {
     pub(super) uy_data: Option<Array2<f64>>,
     /// Staggered uz time series at sensor positions.
     pub(super) uz_data: Option<Array2<f64>>,
+    /// Independent two-point velocity series, allocated per requested axis.
+    pub(super) collocated: [Option<Array2<f64>>; 3],
     /// Acoustic x-intensity time series at sensor positions.
     pub(super) ix_data: Option<Array2<f64>>,
     /// Acoustic y-intensity time series at sensor positions.

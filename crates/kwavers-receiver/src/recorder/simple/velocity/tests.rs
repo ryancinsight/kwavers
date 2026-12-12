@@ -268,3 +268,99 @@ fn intensity_average_does_not_allocate_velocity_or_intensity_time_series() {
     assert_eq!(recorder.extract_ux_data(), None);
     assert_eq!(recorder.extract_ix_data(), None);
 }
+
+#[test]
+fn sampled_and_full_field_averages_agree_at_extreme_scale() {
+    let mask = Array3::from_elem([2, 1, 1], true);
+    let spec = SensorRecordSpec::from_fields(&[
+        SensorRecordField::Pressure,
+        SensorRecordField::VelocityNonStaggeredX,
+    ]);
+    for value in [f64::MAX, -f64::MAX, f64::from_bits(1)] {
+        let mut recorder =
+            SensorRecorder::with_spec(Some(&mask), (2, 1, 1), 1, spec.clone()).unwrap();
+        let zero = Array3::zeros([2, 1, 1]);
+        recorder.record_step(&zero).unwrap();
+        let ux = Array3::from_elem([2, 1, 1], value);
+        recorder.record_velocity_step(&ux, &zero, &zero).unwrap();
+        let data = recorder.extract_ux_data().unwrap();
+        let full = crate::recorder::interpolate_staggered_to_collocated(&ux, 0);
+        assert_eq!(data[[1, 0]], full[[1, 0, 0]]);
+        assert_eq!(data[[1, 0]], value);
+    }
+}
+
+#[test]
+fn requesting_both_velocity_grids_preserves_staggered_samples() {
+    use SensorRecordField as F;
+    let mut mask = Array3::from_elem([2, 2, 2], false);
+    mask[[1, 1, 1]] = true;
+    let spec = SensorRecordSpec::from_fields(&[
+        F::VelocityX,
+        F::VelocityY,
+        F::VelocityZ,
+        F::VelocityNonStaggeredX,
+        F::VelocityNonStaggeredY,
+        F::VelocityNonStaggeredZ,
+    ]);
+    let mut recorder = SensorRecorder::with_spec(Some(&mask), (2, 2, 2), 2, spec).unwrap();
+    let u = Array3::from_shape_fn([2, 2, 2], |[i, j, k]| (2 * i + 4 * j + 8 * k) as f64);
+    recorder.record_step(&u).unwrap();
+    recorder.record_velocity_step(&u, &u, &u).unwrap();
+    for raw in [
+        recorder.recorded_ux_view(),
+        recorder.recorded_uy_view(),
+        recorder.recorded_uz_view(),
+    ] {
+        assert_eq!(raw.unwrap()[[0, 0]], 14.0);
+    }
+
+    for (field, expected) in [
+        (F::VelocityX, 14.0),
+        (F::VelocityY, 14.0),
+        (F::VelocityZ, 14.0),
+        (F::VelocityNonStaggeredX, 13.0),
+        (F::VelocityNonStaggeredY, 12.0),
+        (F::VelocityNonStaggeredZ, 10.0),
+    ] {
+        let trace = recorder.recorded_velocity_view(field).unwrap();
+        assert_eq!(trace.shape(), [1, 1]);
+        assert_eq!(trace[[0, 0]], expected);
+    }
+    assert!(recorder.recorded_velocity_view(F::Pressure).is_none());
+    recorder.reset();
+    assert!(recorder
+        .collocated
+        .iter()
+        .flatten()
+        .all(|buf| buf.iter().all(|&v| v == 0.0)));
+    assert_eq!(recorder.ux_data_view().unwrap()[[0, 0]], 0.0);
+}
+
+#[test]
+fn collocated_only_uses_a_single_buffer_with_legacy_access() {
+    use SensorRecordField as F;
+    let mask = Array3::from_elem([1, 1, 1], true);
+    let mut recorder = SensorRecorder::with_spec(
+        Some(&mask),
+        (1, 1, 1),
+        1,
+        SensorRecordSpec::from_fields(&[F::VelocityNonStaggeredY]),
+    )
+    .unwrap();
+    let u = Array3::from_elem([1, 1, 1], 8.0);
+    recorder.record_step(&u).unwrap();
+    recorder.record_velocity_step(&u, &u, &u).unwrap();
+    assert!(recorder.uy_data.is_none());
+    assert_eq!(recorder.collocated.iter().flatten().count(), 1);
+    assert!(recorder.recorded_velocity_view(F::VelocityY).is_none());
+    assert_eq!(
+        recorder
+            .recorded_velocity_view(F::VelocityNonStaggeredY)
+            .unwrap()[[0, 0]],
+        4.0
+    );
+    assert_eq!(recorder.recorded_uy_view().unwrap()[[0, 0]], 4.0);
+    assert_eq!(recorder.uy_data_view().unwrap()[[0, 0]], 4.0);
+    assert_eq!(recorder.extract_uy_data().unwrap()[[0, 0]], 4.0);
+}

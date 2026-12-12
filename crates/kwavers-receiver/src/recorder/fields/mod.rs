@@ -31,14 +31,10 @@
 //!
 //! ### Non-staggered Velocity (interpolated to pressure-grid positions)
 //!
-//! ## Theorem: Spectral interpolation to pressure grid
-//! For ux on the staggered grid (position i+½), the value at the collocated
-//! pressure position i is obtained by a half-cell backward shift in k-space:
-//! ```text
-//!   ux_ns`i` = IFFT( exp(−i·kx·Δx/2) · FFT(ux) )`i`
-//! ```
-//! which is equivalent to `(ux[i−1] + ux`i`) / 2` for constant-spacing grids
-//! under band-limited interpolation (Boyd 2001, §3.2).
+//! The recorder averages adjacent samples with a zero ghost on the first
+//! plane. This gives interior gain cos(k·Δx/2). For a periodic spectral
+//! shift of a complete field, see
+//! [`crate::recorder::interpolate_staggered_to_collocated_spectral`].
 //!
 //! - **`VelocityNonStaggeredX/Y/Z`**: `ux_ns[sensor, t]` m/s
 //!
