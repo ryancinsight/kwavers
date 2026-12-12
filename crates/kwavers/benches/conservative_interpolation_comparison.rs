@@ -1,9 +1,9 @@
-//! Criterion comparison: CSR-shaped transfer matrix vs the historical jagged
+//! Criterion comparison: factorized axis CSR vs the historical jagged
 //! `Vec<Vec<(usize, f64)>>` layout in `UtilConservativeInterpolator::transfer`.
 //!
 //! The jagged baseline is kept inline as a faithful replica of the
 //! pre-conversion traversal so the comparison cannot rot when the production
-//! code evolves. Byte-parity between the two layouts is asserted before any
+//! code evolves. Numerical parity between the two layouts is asserted before any
 //! timing is recorded.
 //!
 //! Run with
