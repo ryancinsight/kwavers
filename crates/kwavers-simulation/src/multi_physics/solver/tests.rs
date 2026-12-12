@@ -8,12 +8,16 @@ use kwavers_core::error::KwaversResult;
 use kwavers_grid::Grid;
 use leto::{Array3, ArrayView3};
 
+#[derive(Clone)]
 struct MockSolver {
     domain: SimulationPhysicsDomain,
     grid: Grid,
     field: Array3<f64>,
     passive: bool,
+    clock: Array3<f64>,
+    evolve: bool,
     reject_write: bool,
+    fail_after_tick: bool,
 }
 
 impl MockSolver {
@@ -24,7 +28,10 @@ impl MockSolver {
             grid,
             field,
             passive: false,
+            clock: Array3::zeros((1, 1, 1)),
+            evolve: false,
             reject_write: false,
+            fail_after_tick: false,
         }
     }
 }
@@ -38,7 +45,10 @@ impl CoupledPhysicsSolver for MockSolver {
         &self.grid
     }
 
-    fn get_field(&self, _field_name: &str) -> KwaversResult<ArrayView3<'_, f64>> {
+    fn get_field(&self, field_name: &str) -> KwaversResult<ArrayView3<'_, f64>> {
+        if field_name == "clock" {
+            return Ok(self.clock.view());
+        }
         Ok(self.field.view())
     }
 
@@ -52,7 +62,23 @@ impl CoupledPhysicsSolver for MockSolver {
         Ok(())
     }
 
-    fn step(&mut self, _dt: f64) -> KwaversResult<()> {
+    fn fork_for_trial(&self) -> KwaversResult<Box<dyn CoupledPhysicsSolver>> {
+        Ok(Box::new(self.clone()))
+    }
+
+    fn step(&mut self, dt: f64) -> KwaversResult<()> {
+        self.clock[[0, 0, 0]] += dt;
+        if self.fail_after_tick {
+            return Err(kwavers_core::error::KwaversError::InvalidInput(
+                "failure after clock advance".into(),
+            ));
+        }
+        if self.evolve {
+            for v in self.field.iter_mut() {
+                *v += dt;
+            }
+            return Ok(());
+        }
         if !self.passive {
             self.field.fill(1.0);
         }
@@ -118,7 +144,7 @@ fn test_explicit_coupling() {
 }
 
 /// Monolithic coupling with a single physics domain is equivalent to uncoupled:
-/// no inter-domain transfers occur, and the solver simply steps once per iteration.
+/// no inter-domain transfers occur, and the solver steps exactly once.
 /// # Panics
 /// - Panics if an internal invariant assumed to hold at this call site is violated.
 ///
@@ -137,7 +163,13 @@ fn test_monolithic_coupling_single_domain() {
 
     let residual = solver.step_coupled(1e-6).unwrap();
     assert_eq!(residual, 0.0);
-    assert_eq!(solver.convergence_history(), &[1.0, 0.0]);
+    assert_eq!(solver.convergence_history(), &[0.0]);
+    assert_eq!(
+        solver.solvers[&SimulationPhysicsDomain::Acoustic]
+            .get_field("pressure")
+            .unwrap()[[0, 0, 0]],
+        1.0
+    );
 }
 
 /// Monolithic coupling with two identical domains reaches the exact fixed point
@@ -194,7 +226,7 @@ fn directed(strategy: SimulationCouplingStrategy, reject: bool) -> SimulationMul
     let mut solver = SimulationMultiPhysicsSolver::new(MultiPhysicsConfig {
         coupling_strategy: strategy,
         relaxation_factor: 0.5,
-        max_iterations: 1,
+        max_iterations: 2,
         ..Default::default()
     });
     let grid = Grid::new(2, 2, 2, 1.0, 1.0, 1.0).unwrap();
@@ -215,7 +247,16 @@ fn directed(strategy: SimulationCouplingStrategy, reject: bool) -> SimulationMul
 fn only_registered_direction_is_applied() {
     for strategy in [Explicit, Implicit, Monolithic, Partitioned] {
         let mut solver = directed(strategy, false);
-        assert_eq!(solver.step_coupled(1e-6).unwrap(), 2.0);
+        let residual = solver.step_coupled(1e-6).unwrap();
+        assert_eq!(solver.convergence_history()[0], 2.0);
+        assert_eq!(
+            residual,
+            if matches!(strategy, Implicit | Monolithic) {
+                0.0
+            } else {
+                2.0
+            }
+        );
         assert_eq!(
             solver.solvers[&Acoustic].get_field("pressure").unwrap()[[0, 0, 0]],
             4.0
@@ -347,3 +388,5 @@ fn schwarz_updates_only_the_registered_target() {
         2.0
     );
 }
+
+mod time_level;

@@ -4,37 +4,33 @@
 //! enabling conservative field transfer between different physics domains (acoustic, thermal,
 //! optical, chemical) with proper coupling strategies.
 //!
-//! ## Mathematical Foundation
+//! ## Time integration
 //!
-//! Multi-physics coupling requires:
-//! - **Conservative interpolation**: Preserves physical invariants across domain interfaces
-//! - **Stability analysis**: Ensures coupled system remains numerically stable
-//! - **Convergence acceleration**: Improves coupling iteration convergence
-//! - **Load balancing**: Distributes computational work efficiently
+//! Register each direction of exchange separately. Explicit and partitioned
+//! steps update live solvers. For an implicit or monolithic pressure exchange,
+//! every solver must implement [`CoupledPhysicsSolver::fork_for_trial`].
+//! A single call advances one physical interval. Iterations use independent
+//! trial states initialized at the beginning of that interval. A system with
+//! no registered edges steps directly and needs no trial state.
 //!
-//! ## Architecture
-//!
-//! The multi-physics framework consists of:
-//! - **MultiPhysicsFieldCoupler**: Manages conservative field transfer between physics domains
-//! - **SimulationCouplingStrategy**: Defines coupling algorithms (explicit, implicit, partitioned)
-//! - **SimulationMultiPhysicsSolver**: Orchestrates coupled physics simulations
-//! - **DomainManager**: Handles domain decomposition and load balancing
-//!
-//! ## Usage Example
-//!
-//! ```rust,ignore
-//! use kwavers_simulation::multi_physics::{SimulationMultiPhysicsSolver, SimulationCouplingStrategy};
-//!
-//! // Create coupled acoustic-thermal simulation
-//! let config = MultiPhysicsConfig {
-//!     coupling_strategy: SimulationCouplingStrategy::Implicit,
-//!     max_iterations: 50,
-//!     tolerance: 1e-6,
-//!     relaxation_factor: 0.8,
+//! ```
+//! use kwavers_simulation::{
+//!     CoupledPhysicsSolver, MultiPhysicsConfig, SimulationCouplingStrategy,
+//!     SimulationMultiPhysicsSolver, SimulationPhysicsDomain,
 //! };
+//! use kwavers_core::error::KwaversResult;
 //!
-//! let solver = SimulationMultiPhysicsSolver::new(config, acoustic_solver, thermal_solver)?;
-//! let result = solver.solve_coupled(&initial_conditions, time_span)?;
+//! fn advance(acoustic: Box<dyn CoupledPhysicsSolver>,
+//!            thermal: Box<dyn CoupledPhysicsSolver>) -> KwaversResult<f64> {
+//!     let mut solver = SimulationMultiPhysicsSolver::new(MultiPhysicsConfig {
+//!         coupling_strategy: SimulationCouplingStrategy::Implicit,
+//!         ..Default::default()
+//!     });
+//!     solver.add_solver(acoustic)?;
+//!     solver.add_solver(thermal)?;
+//!     solver.add_coupling(SimulationPhysicsDomain::Acoustic, SimulationPhysicsDomain::Thermal)?;
+//!     solver.step_coupled(1e-6)
+//! }
 //! ```
 
 pub mod conservation;
@@ -52,7 +48,7 @@ pub use residual_gas::ResidualGasField;
 pub use schwarz::SchwarzCoupling;
 pub use solver::SimulationMultiPhysicsSolver;
 
-use kwavers_core::error::KwaversResult;
+use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_grid::Grid;
 use leto::{Array3, ArrayView3};
 
@@ -82,7 +78,7 @@ pub enum SimulationCouplingStrategy {
     Implicit,
     /// Partitioned coupling (solve each physics sequentially with updates)
     Partitioned,
-    /// Monolithic coupling (solve all physics simultaneously)
+    /// Simultaneous exchange by fixed-point iteration of isolated trials
     Monolithic,
 }
 
@@ -91,11 +87,11 @@ pub enum SimulationCouplingStrategy {
 pub struct MultiPhysicsConfig {
     /// Coupling strategy to use
     pub coupling_strategy: SimulationCouplingStrategy,
-    /// Maximum coupling iterations
+    /// Maximum trials per implicit or monolithic step
     pub max_iterations: usize,
     /// Convergence tolerance
     pub tolerance: f64,
-    /// Relaxation factor for iterative coupling (0 < omega <= 1)
+    /// Fraction of incoming pressure applied per exchange (0 < omega <= 1)
     pub relaxation_factor: f64,
     /// Enable adaptive time stepping
     pub adaptive_timestep: bool,
@@ -138,6 +134,24 @@ pub trait CoupledPhysicsSolver: Send + Sync {
     /// - Returns [`Err`] if an internal constraint is violated.
     ///
     fn set_field(&mut self, field_name: &str, field: ArrayView3<f64>) -> KwaversResult<()>;
+
+    /// Create an isolated trial from the current accepted time level.
+    ///
+    /// Required for implicit and monolithic exchange between domains. A
+    /// trial must retain all integration history, clocks and geometry.
+    /// Immutable resources may be shared. Mutating a trial must leave the
+    /// original and other trials unaffected, including on error. The solver
+    /// adopts the converged trial and drops rejected trials.
+    ///
+    /// # Errors
+    /// The default rejects strong coupling for solvers without trial support.
+    /// Explicit, partitioned and independent steps do not require a fork.
+    fn fork_for_trial(&self) -> KwaversResult<Box<dyn CoupledPhysicsSolver>> {
+        Err(KwaversError::FeatureNotAvailable(format!(
+            "Strong coupling requires isolated trial states for {:?}",
+            self.domain_type()
+        )))
+    }
 
     /// Perform a single time step
     /// # Errors
