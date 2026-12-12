@@ -278,6 +278,11 @@ the midpoint at each sensor during recording. For a complete field,
 performs the same operation. The original `interpolate_staggered_to_collocated`
 name remains an alias. Use axis 0, 1 or 2 for x, y or z.
 
+When you request both grids, use `recorded_velocity_view` with the exact
+`SensorRecordField` to read either trace. Component accessors such as
+`recorded_ux_view` return the staggered trace when requested and otherwise
+return the collocated trace. Only requested traces use storage.
+
 For interior samples, `u_ns[i] = (u[i−1] + u[i])/2`. The zero ghost at
 the lower face gives `u_ns[0] = u[0]/2`, including on a singleton axis.
 For a sinusoid with P grid points per wavelength along that axis, averaging

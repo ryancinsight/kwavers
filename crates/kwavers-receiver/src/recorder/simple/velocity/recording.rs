@@ -26,7 +26,6 @@
 //! `record_step` call, and `u(s, n)` is the staggered velocity component.
 
 use super::super::SensorRecorder;
-use crate::recorder::fields::SensorRecordField;
 use crate::recorder::velocity_statistics::{linear_sample, VelocityArray3Access};
 use kwavers_core::error::KwaversResult;
 use leto::{Array1, Array2};
@@ -76,52 +75,24 @@ impl SensorRecorder {
             return Ok(());
         }
 
-        // Staggered velocity time series.
-        if let Some(ref mut buf) = self.ux_data {
-            for (row, &(i, j, k)) in self.sensor_indices.iter().enumerate() {
-                buf[[row, col]] = ux.value_at(i, j, k);
-            }
-        }
-        if let Some(ref mut buf) = self.uy_data {
-            for (row, &(i, j, k)) in self.sensor_indices.iter().enumerate() {
-                buf[[row, col]] = uy.value_at(i, j, k);
-            }
-        }
-        if let Some(ref mut buf) = self.uz_data {
-            for (row, &(i, j, k)) in self.sensor_indices.iter().enumerate() {
-                buf[[row, col]] = uz.value_at(i, j, k);
-            }
-        }
-
-        // Non-staggered velocity overrides the staggered sample in the same
-        // buffer using the half-cell backward interpolation kernel.
-        if self
-            .record_spec
-            .contains(SensorRecordField::VelocityNonStaggeredX)
+        // Each requested representation owns a distinct trace. Skip absent
+        // channels without materializing a full collocated velocity grid.
+        for (axis, (field, raw)) in [
+            (ux, &mut self.ux_data),
+            (uy, &mut self.uy_data),
+            (uz, &mut self.uz_data),
+        ]
+        .into_iter()
+        .enumerate()
         {
-            if let Some(ref mut buf) = self.ux_data {
+            if let Some(buf) = raw {
                 for (row, &(i, j, k)) in self.sensor_indices.iter().enumerate() {
-                    buf[[row, col]] = sample_collocated_velocity(ux, 0, i, j, k);
+                    buf[[row, col]] = field.value_at(i, j, k);
                 }
             }
-        }
-        if self
-            .record_spec
-            .contains(SensorRecordField::VelocityNonStaggeredY)
-        {
-            if let Some(ref mut buf) = self.uy_data {
+            if let Some(buf) = &mut self.collocated[axis] {
                 for (row, &(i, j, k)) in self.sensor_indices.iter().enumerate() {
-                    buf[[row, col]] = sample_collocated_velocity(uy, 1, i, j, k);
-                }
-            }
-        }
-        if self
-            .record_spec
-            .contains(SensorRecordField::VelocityNonStaggeredZ)
-        {
-            if let Some(ref mut buf) = self.uz_data {
-                for (row, &(i, j, k)) in self.sensor_indices.iter().enumerate() {
-                    buf[[row, col]] = sample_collocated_velocity(uz, 2, i, j, k);
+                    buf[[row, col]] = sample_collocated_velocity(field, axis, i, j, k);
                 }
             }
         }

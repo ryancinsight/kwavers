@@ -32,6 +32,7 @@ impl SensorRecorder {
             &mut self.iz_data,
         ]
         .into_iter()
+        .chain(&mut self.collocated)
         .flatten()
         {
             buffer.fill(0.0);
