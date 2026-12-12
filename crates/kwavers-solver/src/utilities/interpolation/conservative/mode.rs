@@ -2,8 +2,8 @@
 
 /// Physical quantity to conserve during grid-to-grid field transfer.
 ///
-/// Constrains the transfer operator to satisfy discrete conservation
-/// laws up to machine precision.
+/// All modes use the same scalar cell-average operator. Pass the density
+/// of the requested quantity, one component at a time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ConservationMode {
     /// Conserve mass: ∫ρ dV = const.
@@ -14,6 +14,6 @@ pub enum ConservationMode {
     Momentum,
     /// Conserve all quantities (mass, energy, momentum).
     All,
-    /// No conservation enforcement — standard interpolation.
+    /// Unspecified quantity. The overlap rule still applies.
     None,
 }

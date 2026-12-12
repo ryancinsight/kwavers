@@ -1,7 +1,6 @@
 //! `SimulationMultiPhysicsSolver` — multi-physics simulation orchestrator.
 
 use kwavers_core::error::{KwaversError, KwaversResult};
-use leto::Array3;
 use std::collections::HashMap;
 
 use super::super::residual::max_abs_difference;
@@ -107,56 +106,36 @@ impl SimulationMultiPhysicsSolver {
         }
     }
 
-    /// One Jacobi coupling sweep: snapshot every domain's pressure, transfer each
-    /// snapshot to all other domains as (relaxed) coupling forcing, advance every
-    /// solver one step, and return the L∞ field change (the coupling residual),
-    /// recording it in `convergence_history`.
-    ///
-    /// This is the shared per-sweep physics for all multi-domain strategies — they
-    /// differ only in how many sweeps they run, not in the sweep itself. Jacobi:
-    /// every source uses the pre-sweep field, so the result is order-independent.
-    /// (Previously the explicit/implicit paths stepped solvers WITHOUT any
-    /// `transfer_field`, so the domains never actually coupled.)
+    /// Every edge reads the pre-sweep source. Multiple incoming updates are
+    /// relaxed in domain order. Any failed exchange aborts before stepping.
     fn coupled_jacobi_sweep(&mut self, dt: f64) -> KwaversResult<f64> {
-        let domains: Vec<SimulationPhysicsDomain> = self.solvers.keys().copied().collect();
-        let mut snapshots: HashMap<SimulationPhysicsDomain, Array3<f64>> = HashMap::new();
+        let mut snapshots = HashMap::with_capacity(self.solvers.len());
         for (&domain, solver) in &self.solvers {
-            if let Ok(field) = solver.get_field("pressure") {
-                snapshots.insert(domain, field.to_contiguous());
-            }
+            snapshots.insert(domain, solver.get_field("pressure")?.to_contiguous());
         }
-        for &src in &domains {
-            for &tgt in &domains {
-                if src == tgt {
-                    continue;
-                }
-                let Some(src_snapshot) = snapshots.get(&src) else {
-                    continue;
-                };
-                let Some(mut tgt_solver) = self.solvers.remove(&tgt) else {
-                    continue;
-                };
-                let _ = self.coupler.transfer_field_array(
-                    src,
-                    tgt,
-                    "pressure",
-                    src_snapshot.view(),
-                    tgt_solver.as_mut(),
-                    self.config.relaxation_factor,
-                );
-                self.solvers.insert(tgt, tgt_solver);
-            }
-        }
-        for solver in self.solvers.values_mut() {
-            solver.step(dt)?;
+        for (src, tgt) in self.coupler.edges() {
+            self.coupler
+                .check_source(src, tgt, self.solvers[&src].grid())?;
+            let target = self
+                .solvers
+                .get_mut(&tgt)
+                .ok_or_else(|| KwaversError::InvalidInput(format!("Missing target {tgt:?}")))?;
+            self.coupler.transfer_field_array(
+                src,
+                tgt,
+                "pressure",
+                snapshots[&src].view(),
+                target.as_mut(),
+                self.config.relaxation_factor,
+            )?;
         }
         let mut residual = 0.0_f64;
-        for (&domain, solver) in &self.solvers {
-            if let Some(old_field) = snapshots.get(&domain) {
-                if let Ok(new_field) = solver.get_field("pressure") {
-                    residual = residual.max(max_abs_difference(new_field, old_field.view())?);
-                }
-            }
+        for (&domain, solver) in &mut self.solvers {
+            solver.step(dt)?;
+            residual = residual.max(max_abs_difference(
+                solver.get_field("pressure")?,
+                snapshots[&domain].view(),
+            )?);
         }
         self.convergence_history.push(residual);
         Ok(residual)
@@ -186,31 +165,23 @@ impl SimulationMultiPhysicsSolver {
     }
 
     fn solve_partitioned_coupling(&mut self, dt: f64) -> KwaversResult<f64> {
-        let domains: Vec<SimulationPhysicsDomain> = self.solvers.keys().copied().collect();
+        let mut domains: Vec<_> = self.solvers.keys().copied().collect();
+        domains.sort_unstable();
         let mut max_residual = 0.0_f64;
-        for &domain in &domains {
-            let Some(mut source_solver) = self.solvers.remove(&domain) else {
-                continue;
-            };
-            source_solver.step(dt)?;
-            for &target_domain in &domains {
-                if target_domain != domain {
-                    let Some(mut target_solver) = self.solvers.remove(&target_domain) else {
-                        continue;
-                    };
-                    let residual = self.coupler.transfer_field(
-                        domain,
-                        target_domain,
-                        "pressure",
-                        source_solver.as_ref(),
-                        target_solver.as_mut(),
-                        self.config.relaxation_factor,
-                    )?;
-                    max_residual = max_residual.max(residual);
-                    self.solvers.insert(target_domain, target_solver);
-                }
+        for domain in domains {
+            self.solvers
+                .get_mut(&domain)
+                .ok_or_else(|| KwaversError::InvalidInput(format!("Missing solver {domain:?}")))?
+                .step(dt)?;
+            for (src, tgt) in self.coupler.edges().filter(|&(src, _)| src == domain) {
+                let residual = self.coupler.exchange(
+                    &mut self.solvers,
+                    src,
+                    tgt,
+                    self.config.relaxation_factor,
+                )?;
+                max_residual = max_residual.max(residual);
             }
-            self.solvers.insert(domain, source_solver);
         }
         self.convergence_history.push(max_residual);
         Ok(max_residual)

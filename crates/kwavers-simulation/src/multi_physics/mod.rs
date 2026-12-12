@@ -57,7 +57,7 @@ use kwavers_grid::Grid;
 use leto::{Array3, ArrayView3};
 
 /// Physics domain types for coupling
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum SimulationPhysicsDomain {
     /// Acoustic wave propagation
     Acoustic,

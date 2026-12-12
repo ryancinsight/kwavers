@@ -1,18 +1,8 @@
-//! Conservative Interpolation for Energy-Preserving Multi-Grid Coupling
+//! Conservative interpolation of cell averages on Cartesian grids.
 //!
-//! Sparse volume-overlap transfer operators that satisfy:
-//! ```text
-//! ∫_T u_target dV = ∫_S u_source dV   (conservation)
-//! Σᵢ T_{ij} = 1                        (partition of unity)
-//! ```
-//!
-//! | Submodule      | Contents                                              |
-//! |----------------|-------------------------------------------------------|
-//! | `mode`         | `ConservationMode` — mass / energy / momentum / all  |
-//! | `interpolator` | `UtilConservativeInterpolator` — build, transfer, verify  |
-//!
-//! # References
-//! - Grandy, J. (1999). "Conservative Remapping." *J. Comput. Phys.*, 148(2), 433–466.
+//! When the target covers the source, summing each column of the transfer
+//! matrix times target cell volume yields the source cell volume. Outside
+//! the common box the source is extended by zero.
 
 mod interpolator;
 mod mode;
