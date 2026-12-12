@@ -1,4 +1,4 @@
-use kwavers_core::error::{KwaversError, KwaversResult};
+use kwavers_core::error::KwaversResult;
 use leto::Array3;
 use std::collections::HashMap;
 
@@ -51,99 +51,25 @@ impl SchwarzCoupling {
         }
     }
 
-    /// Encode a `SimulationPhysicsDomain` as a u8 key for `BTreeMap`.
-    fn domain_key(d: SimulationPhysicsDomain) -> u8 {
-        match d {
-            SimulationPhysicsDomain::Acoustic => 0,
-            SimulationPhysicsDomain::Thermal => 1,
-            SimulationPhysicsDomain::Optical => 2,
-            SimulationPhysicsDomain::Chemical => 3,
-            SimulationPhysicsDomain::Elastic => 4,
-            SimulationPhysicsDomain::Electromagnetic => 5,
-        }
-    }
-
-    /// Perform one Schwarz alternating iteration over all registered domain pairs.
+    /// Perform one multiplicative sweep, visiting each registered direction
+    /// of a pair in order before moving to the next pair. Return the maximum
+    /// update residual and retain all solver registrations on failure.
     ///
-    /// ## Algorithm (multiplicative Schwarz, Gauss-Seidel ordering)
-    ///
-    /// For each ordered pair (d_a, d_b) in BTreeMap order:
-    /// 1. Transfer field from d_a to d_b with relaxation θ.
-    /// 2. Transfer field from d_b to d_a with relaxation θ.
-    /// 3. Record L∞ interface residual.
-    ///
-    /// Returns the maximum residual across all pairs.
     /// # Errors
-    /// - Propagates any `KwaversError` returned by called functions.
-    ///
+    /// Propagates missing solvers, field exchange and step failures.
     pub fn schwarz_step(
         &mut self,
         coupler: &mut MultiPhysicsFieldCoupler,
         solvers: &mut HashMap<SimulationPhysicsDomain, Box<dyn CoupledPhysicsSolver>>,
         dt: f64,
     ) -> KwaversResult<f64> {
-        let domains: Vec<SimulationPhysicsDomain> = {
-            let mut v: Vec<SimulationPhysicsDomain> = solvers.keys().copied().collect();
-            v.sort_by_key(|d| Self::domain_key(*d));
-            v
-        };
-
+        let mut edges: Vec<_> = coupler.edges().collect();
+        edges.sort_unstable_by_key(|&(a, b)| (a.min(b), a.max(b), a));
         let mut max_residual = 0.0_f64;
-
-        for i in 0..domains.len() {
-            for j in (i + 1)..domains.len() {
-                let da = domains[i];
-                let db = domains[j];
-
-                // Transfer da → db
-                let residual_ab = {
-                    let Some(mut solver_b) = solvers.remove(&db) else {
-                        continue;
-                    };
-                    let res = {
-                        let solver_a = solvers.get(&da).ok_or_else(|| {
-                            KwaversError::InvalidInput(format!("Schwarz: domain {da:?} not found"))
-                        })?;
-                        coupler.transfer_field(
-                            da,
-                            db,
-                            "pressure",
-                            solver_a.as_ref(),
-                            solver_b.as_mut(),
-                            self.theta,
-                        )?
-                    };
-                    solvers.insert(db, solver_b);
-                    res
-                };
-
-                // Transfer db → da
-                let residual_ba = {
-                    let Some(mut solver_a) = solvers.remove(&da) else {
-                        continue;
-                    };
-                    let res = {
-                        let solver_b = solvers.get(&db).ok_or_else(|| {
-                            KwaversError::InvalidInput(format!("Schwarz: domain {db:?} not found"))
-                        })?;
-                        coupler.transfer_field(
-                            db,
-                            da,
-                            "pressure",
-                            solver_b.as_ref(),
-                            solver_a.as_mut(),
-                            self.theta,
-                        )?
-                    };
-                    solvers.insert(da, solver_a);
-                    res
-                };
-
-                max_residual = max_residual.max(residual_ab).max(residual_ba);
-            }
+        for (src, tgt) in edges {
+            max_residual = max_residual.max(coupler.exchange(solvers, src, tgt, self.theta)?);
         }
 
-        // Step all solvers with the updated interface values
         for solver in solvers.values_mut() {
             solver.step(dt)?;
         }

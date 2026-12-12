@@ -1,155 +1,170 @@
 use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_grid::Grid;
-use kwavers_math::numerics::operators::NumericsTrilinearInterpolator;
+use kwavers_solver::utilities::interpolation::{ConservationMode, UtilConservativeInterpolator};
 use leto::ArrayView3;
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 use super::residual::max_abs_difference;
-use super::{
-    CoupledPhysicsSolver, MultiPhysicsConservationEnforcer, SimulationMultiPhysicsInterface,
-    SimulationPhysicsDomain,
-};
+use super::{CoupledPhysicsSolver, SimulationPhysicsDomain as Domain};
 
-/// Field coupling manager for conservative interpolation between domains
-#[derive(Debug)]
+/// Directed, reusable transfer plans. Each plan retains both grid origins.
+/// Incoming edges are applied in domain order for deterministic relaxation.
+#[derive(Debug, Default)]
 pub struct MultiPhysicsFieldCoupler {
-    /// Interpolation operators for each domain pair
-    interpolators:
-        HashMap<(SimulationPhysicsDomain, SimulationPhysicsDomain), NumericsTrilinearInterpolator>,
-    /// Coupling interface definitions
-    interfaces: HashMap<
-        (SimulationPhysicsDomain, SimulationPhysicsDomain),
-        SimulationMultiPhysicsInterface,
-    >,
-    /// Conservation enforcement
-    conservation: MultiPhysicsConservationEnforcer,
+    plans: BTreeMap<(Domain, Domain), UtilConservativeInterpolator>,
+}
+
+fn check_geometry(actual: &Grid, registered: &Grid) -> KwaversResult<()> {
+    if actual.dimensions() != registered.dimensions()
+        || actual.spacing() != registered.spacing()
+        || actual.origin != registered.origin
+    {
+        return Err(KwaversError::InvalidInput(
+            "Coupling grid changed. Register the coupling again.".into(),
+        ));
+    }
+    Ok(())
 }
 
 impl MultiPhysicsFieldCoupler {
-    /// Create a new field coupler
+    /// Create a field coupler with no directed edges.
     #[must_use]
     pub fn new() -> Self {
-        Self {
-            interpolators: HashMap::new(),
-            interfaces: HashMap::new(),
-            conservation: MultiPhysicsConservationEnforcer::new(),
-        }
+        Self::default()
     }
 
-    /// Add coupling between two physics domains
-    /// # Errors
-    /// - Propagates any `KwaversError` returned by called functions.
+    /// Register or replace a directed transfer. Overlapping subdomains exchange
+    /// cell averages on their intersection with zero extension outside it.
+    /// Check [`Self::source_coverage`] for the fraction represented.
     ///
+    /// # Errors
+    /// Rejects self-coupling and invalid grid geometry.
     pub fn add_coupling(
         &mut self,
-        source_domain: SimulationPhysicsDomain,
-        target_domain: SimulationPhysicsDomain,
+        source_domain: Domain,
+        target_domain: Domain,
         source_grid: &Grid,
         target_grid: &Grid,
     ) -> KwaversResult<()> {
-        let key = (source_domain, target_domain);
-
-        // Create interpolator for this domain pair
-        let interpolator =
-            NumericsTrilinearInterpolator::new(target_grid.dx, target_grid.dy, target_grid.dz);
-
-        // Conservative interpolation via AABB overlap quadrature (Farhat et al. 1998)
-        // and Schwarz alternating coupling are implemented in MultiPhysicsConservationEnforcer below.
-        let interface = SimulationMultiPhysicsInterface::new(source_grid, target_grid)?;
-
-        self.interpolators.insert(key, interpolator);
-        self.interfaces.insert(key, interface);
-
+        if source_domain == target_domain {
+            return Err(KwaversError::InvalidInput(
+                "Coupling requires distinct domains".into(),
+            ));
+        }
+        let plan =
+            UtilConservativeInterpolator::new(source_grid, target_grid, ConservationMode::All)?;
+        self.plans.insert((source_domain, target_domain), plan);
         Ok(())
     }
 
-    /// Transfer field conservatively between domains
-    /// # Errors
-    /// - Propagates any `KwaversError` returned by called functions.
+    /// Source volume fraction in a registered target, or None for no edge.
+    #[must_use]
+    pub fn source_coverage(&self, source: Domain, target: Domain) -> Option<f64> {
+        self.plans
+            .get(&(source, target))
+            .map(UtilConservativeInterpolator::source_coverage)
+    }
+
+    pub(super) fn edges(&self) -> impl Iterator<Item = (Domain, Domain)> + '_ {
+        self.plans.keys().copied()
+    }
+
+    pub(super) fn check_source(
+        &self,
+        source: Domain,
+        target: Domain,
+        grid: &Grid,
+    ) -> KwaversResult<()> {
+        check_geometry(grid, self.plan(source, target)?.source_grid())
+    }
+
+    fn plan(&self, source: Domain, target: Domain) -> KwaversResult<&UtilConservativeInterpolator> {
+        self.plans.get(&(source, target)).ok_or_else(|| {
+            KwaversError::InvalidInput(format!("Unregistered coupling {source:?} to {target:?}"))
+        })
+    }
+
+    /// Borrow both solvers in place so every error path retains ownership.
+    pub(super) fn exchange(
+        &self,
+        solvers: &mut std::collections::HashMap<Domain, Box<dyn CoupledPhysicsSolver>>,
+        src: Domain,
+        tgt: Domain,
+        relaxation: f64,
+    ) -> KwaversResult<f64> {
+        let [Some(source), Some(target)] = solvers.get_disjoint_mut([&src, &tgt]) else {
+            return Err(KwaversError::InvalidInput(format!(
+                "Missing solver for {src:?} to {tgt:?}"
+            )));
+        };
+        self.transfer_field(
+            src,
+            tgt,
+            "pressure",
+            source.as_ref(),
+            target.as_mut(),
+            relaxation,
+        )
+    }
+
+    /// Transfer a live field along a registered edge.
     ///
+    /// # Errors
+    /// Rejects missing or stale geometry and propagates field update failures.
     pub fn transfer_field(
-        &mut self,
-        source_domain: SimulationPhysicsDomain,
-        target_domain: SimulationPhysicsDomain,
+        &self,
+        source_domain: Domain,
+        target_domain: Domain,
         field_name: &str,
         source_solver: &dyn CoupledPhysicsSolver,
         target_solver: &mut dyn CoupledPhysicsSolver,
         relaxation: f64,
     ) -> KwaversResult<f64> {
-        let _key = (source_domain, target_domain);
-
-        // Get source field
-        let source_field = source_solver.get_field(field_name)?;
-
-        // Apply conservative interpolation
-        let interpolated = self.conservation.conservative_interpolate(
-            &source_field,
-            source_solver.grid(),
-            target_solver.grid(),
-        )?;
-
-        // Apply relaxation for stability
-        let current_target = target_solver.get_field(field_name)?.to_contiguous();
-        let relaxed_field = &(&interpolated * relaxation) + &(&current_target * (1.0 - relaxation));
-
-        // Update target field
-        target_solver.set_field(field_name, relaxed_field.view())?;
-
-        let residual = max_abs_difference(relaxed_field.view(), current_target.view())?;
-        Ok(residual)
+        self.check_source(source_domain, target_domain, source_solver.grid())?;
+        self.transfer_field_array(
+            source_domain,
+            target_domain,
+            field_name,
+            source_solver.get_field(field_name)?,
+            target_solver,
+            relaxation,
+        )
     }
 
-    /// Transfer a pre-snapshotted field array between domains.
+    /// Transfer a Jacobi snapshot using the registered source geometry.
+    /// The source snapshot must correspond to the grid at registration.
     ///
-    /// Identical to `transfer_field` but accepts a raw `ArrayView3<f64>` for the
-    /// source field rather than extracting it from a solver. Used by monolithic
-    /// coupling to implement Jacobi-style simultaneous updates (all source fields
-    /// are taken from the same snapshot u^k rather than the evolving state).
     /// # Errors
-    /// - Propagates any `KwaversError` returned by called functions.
-    ///
+    /// Rejects missing plans, changed targets, mismatched shapes, invalid
+    /// relaxation or nonfinite updates. Solver errors are propagated.
     pub fn transfer_field_array(
-        &mut self,
-        source_domain: SimulationPhysicsDomain,
-        target_domain: SimulationPhysicsDomain,
+        &self,
+        source_domain: Domain,
+        target_domain: Domain,
         field_name: &str,
         source_snapshot: ArrayView3<f64>,
         target_solver: &mut dyn CoupledPhysicsSolver,
         relaxation: f64,
     ) -> KwaversResult<f64> {
-        // Apply conservative interpolation from snapshot to target grid.
-        // Reconstruct a temporary Grid from the stored source dims if the interface
-        // exists; otherwise fall back to using the snapshot dimensions directly via
-        // the target grid (valid when source and target grids are the same size).
-        let interpolated = if let Some(iface) = self.interfaces.get(&(source_domain, target_domain))
-        {
-            let (nx, ny, nz) = iface.source_dims;
-            let (dx, dy, dz) = iface.source_spacing;
-            // Build ephemeral source grid to satisfy conservative_interpolate's validation
-            let src_grid = Grid::new(nx, ny, nz, dx, dy, dz).map_err(|e| {
-                KwaversError::InvalidInput(format!("Monolithic coupling: invalid source grid: {e}"))
-            })?;
-            self.conservation.conservative_interpolate(
-                &source_snapshot,
-                &src_grid,
-                target_solver.grid(),
-            )?
-        } else {
-            // No registered coupling: assume same grid (identity transfer)
-            source_snapshot.to_contiguous()
-        };
-
-        let current_target = target_solver.get_field(field_name)?.to_contiguous();
-        let relaxed_field = &(&interpolated * relaxation) + &(&current_target * (1.0 - relaxation));
-        target_solver.set_field(field_name, relaxed_field.view())?;
-
-        let residual = max_abs_difference(relaxed_field.view(), current_target.view())?;
+        if !(relaxation > 0.0 && relaxation <= 1.0) {
+            return Err(KwaversError::InvalidInput(
+                "Relaxation must be in (0, 1]".into(),
+            ));
+        }
+        let plan = self.plan(source_domain, target_domain)?;
+        check_geometry(target_solver.grid(), plan.target_grid())?;
+        let mut update = plan.remap(&source_snapshot)?;
+        let current = target_solver.get_field(field_name)?;
+        if current.shape() != update.shape() {
+            return Err(KwaversError::DimensionMismatch(
+                "Target field differs from its grid".into(),
+            ));
+        }
+        for (next, &old) in update.iter_mut().zip(current.iter()) {
+            *next = relaxation.mul_add(*next, (1.0 - relaxation) * old);
+        }
+        let residual = max_abs_difference(update.view(), current)?;
+        target_solver.set_field(field_name, update.view())?;
         Ok(residual)
-    }
-}
-
-impl Default for MultiPhysicsFieldCoupler {
-    fn default() -> Self {
-        Self::new()
     }
 }
