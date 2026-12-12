@@ -181,3 +181,15 @@ fn invalid_field_observation_preserves_damage() {
     assert!(field.update(&invalid, 0.1).is_err());
     assert_eq!(field.damage(), &before);
 }
+
+#[test]
+fn ablation_preserves_recoverable_binary64_rate() {
+    // Synthetic range stress. Decimal(90) reference at R = 8.314462618.
+    let law = AblationKinetics::new(1e308, 2_215_970.576_949_36, 1.0, 50.0).unwrap();
+    let t = ThermodynamicTemperature::from_base(333.15);
+    let rate = law.damage_rate(t).unwrap().into_base();
+    let reference = 3.667_874_584_177_794e-40;
+    assert!((rate / reference - 1.0).abs() < 2e-13);
+    let damage = law.damage_increment(t, Time::from_base(0.25)).unwrap();
+    assert!((damage.get() / (0.25 * reference) - 1.0).abs() < 2e-13);
+}

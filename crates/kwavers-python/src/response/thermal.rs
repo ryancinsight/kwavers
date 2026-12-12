@@ -232,6 +232,20 @@ mod tests {
     }
 
     #[test]
+    fn tiny_damage_survives_celsius_conversion_and_probability_mapping() {
+        let energy = 2_215_970.576_949_36;
+        let reference = 3.667_874_584_177_794e-40;
+        let history =
+            arrhenius_kill_probability(&[60.0, 60.0], 0.5, 1e308, energy).expect("finite history");
+        let steady = arrhenius_steady_kill_probability(&[60.0], 1.0, 1e308, energy)
+            .expect("finite exposure");
+        // The quadratic term in 1-exp(-damage) is negligible here.
+        assert!((history[0] / (0.5 * reference) - 1.0).abs() < 2e-13);
+        assert!((history[1] / reference - 1.0).abs() < 2e-13);
+        assert!((steady[0] / reference - 1.0).abs() < 2e-13);
+    }
+
+    #[test]
     fn response_adapters_reject_empty_or_invalid_observations() {
         assert!(cem43_cumulative(&[], 60.0).is_err());
         assert!(cem43_cumulative(&[43.0], 0.0).is_err());
