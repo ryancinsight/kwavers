@@ -1,106 +1,45 @@
-//! Staggered-to-collocated velocity interpolation.
-//!
-//! # Theorem: Half-cell backward shift for staggered velocity
-//!
-//! On a staggered (Yee) grid, the velocity component `u_α`i`` is located at
-//! position `(i + ½)·Δα`.  To obtain the value at the pressure-grid position
-//! `i·Δα` a half-cell backward shift by `−Δα/2` is required.  Under the
-//! band-limited interpolation assumption (field sampled at or below Nyquist)
-//! this is equivalent to the spectral half-shift `IFFT(exp(−ikα·Δα/2)·FFT(u_α))`.
-//!
-//! For smooth, well-sampled fields the finite-difference approximation
-//!
-//! ```text
-//!   u_ns`i` = (u[i−1] + u`i`) / 2     for i ≥ 1
-//!   u_ns[0] = u[0] / 2                 (ghost cell = 0 at boundary)
-//! ```
-//!
-//! matches the spectral shift to machine precision (Liu 1997, §2).
-//!
-//! # Implementation
-//!
-//! The triple-loop form is replaced by slice operations so the compiler can
-//! autovectorize over the transverse dimensions.
-//! The cost is still O(N³) but the constant factor is much smaller.
-//!
-//! ## Algorithm (axis=0 case; axes 1 and 2 are analogous)
-//!
-//! 1. `u_ns = u * 0.5`                          — every element gets u`i`/2.
-//! 2. `u_ns[1.., .., ..] += u[0..n-1, .., ..] * 0.5`
-//!    — add u[i-1]/2 for i ≥ 1.
-//!
-//! Step 2 reads the slice `u[0..n-1]` (offset by −1 in axis 0) and adds it
-//! into `u_ns[1..]`.  The read and write slices are non-overlapping in memory,
-//! so the operation is safe without auxiliary storage.
-//!
-//! # References
-//!
-//! - Liu, Q. H. (1997). Geophysics 63(6), 2082–2089.
-//! - k-Wave MATLAB Toolbox, `kspaceFirstOrder3D.m`, `u_non_staggered` computation.
-//! - Treeby & Cox (2010). J. Biomed. Opt. 15(2), 021314.
+//! Staggered velocity samples at half-integer positions, reconstructed
+//! at pressure nodes by local averaging or periodic Fourier interpolation.
 
 use leto::Array3;
 
-/// Interpolate a staggered velocity component to pressure-grid positions.
-///
-/// ## Arguments
-///
-/// * `u`    – Staggered velocity field of shape `(nx, ny, nz)`.
-/// * `axis` – Axis along which to shift backward by a half cell:
-///   0 = x, 1 = y, 2 = z.
-///
-/// ## Returns
-///
-/// Non-staggered velocity at pressure-grid positions, same shape as `u`.
-///
-/// ## Panics
-///
-/// Panics if `axis ≥ 3` (debug-assert only; release builds silently
-/// apply the z-axis path for any axis ≥ 2).
-#[must_use]
-pub fn interpolate_staggered_to_collocated(u: &Array3<f64>, axis: usize) -> Array3<f64> {
-    debug_assert!(axis < 3, "axis must be 0, 1, or 2; got {axis}");
-
-    let [nx, ny, nz] = u.shape();
-
-    // Step 1: u_ns = u / 2.  This initialises every element including the
-    // boundary row (i=0 / j=0 / k=0), which is u[0]/2 — matching the ghost-
-    // cell-zero boundary condition.
-    let mut u_ns = u.mapv(|v| v * 0.5);
-
-    match axis {
-        0 if nx > 1 => {
-            for i in 1..nx {
-                for j in 0..ny {
-                    for k in 0..nz {
-                        u_ns[[i, j, k]] += u[[i - 1, j, k]] * 0.5;
-                    }
-                }
-            }
-        }
-        1 if ny > 1 => {
-            for i in 0..nx {
-                for j in 1..ny {
-                    for k in 0..nz {
-                        u_ns[[i, j, k]] += u[[i, j - 1, k]] * 0.5;
-                    }
-                }
-            }
-        }
-        _ if nz > 1 => {
-            for i in 0..nx {
-                for j in 0..ny {
-                    for k in 1..nz {
-                        u_ns[[i, j, k]] += u[[i, j, k - 1]] * 0.5;
-                    }
-                }
-            }
-        }
-        _ => {}
-    }
-
-    u_ns
+/// Shared by the sparse recorder and full-field linear interpolation.
+#[inline]
+pub(crate) fn linear_sample(
+    index: [usize; 3],
+    axis: usize,
+    sample: impl Fn([usize; 3]) -> f64,
+) -> f64 {
+    let mut previous = index;
+    let left = if previous[axis] == 0 {
+        0.0
+    } else {
+        previous[axis] -= 1;
+        sample(previous)
+    };
+    left.midpoint(sample(index))
 }
+
+/// Reconstruct velocity at pressure nodes by a two-point average.
+///
+/// For data at positions (i + ½)h, interior samples average i−1 and i.
+/// The first plane uses a zero ghost and returns half the input, even for
+/// a singleton axis. A mode at P points per wavelength has interior gain
+/// cos(π/P), so a 4-point wave loses about 29.3% of its amplitude. This
+/// second-order estimate costs linear time and one output array.
+///
+/// For periodic data see [`super::interpolate_staggered_to_collocated_spectral`].
+///
+/// # Panics
+/// Panics unless axis is 0 (x), 1 (y) or 2 (z).
+#[must_use]
+pub fn interpolate_staggered_to_collocated_linear(u: &Array3<f64>, axis: usize) -> Array3<f64> {
+    assert!(axis < 3, "axis must be 0, 1, or 2, got {axis}");
+    Array3::from_shape_fn(u.shape(), |index| linear_sample(index, axis, |at| u[at]))
+}
+
+/// Original name for the zero-ghost, two-point linear interpolator.
+pub use interpolate_staggered_to_collocated_linear as interpolate_staggered_to_collocated;
 
 #[cfg(test)]
 mod tests {
@@ -214,5 +153,26 @@ mod tests {
                 v * 0.5
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod axis_regressions {
+    use super::*;
+
+    #[test]
+    fn singleton_component_never_mixes_adjacent_z_planes() {
+        for (axis, shape) in [(0, [1, 2, 3]), (1, [2, 1, 3])] {
+            let field = Array3::from_shape_fn(shape, |[_, _, k]| 2.0 * (k + 1) as f64);
+            let out = interpolate_staggered_to_collocated(&field, axis);
+            assert_eq!(out[[0, 0, 1]], 2.0);
+            assert_eq!(out[[0, 0, 2]], 3.0);
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "axis must be")]
+    fn invalid_axis_is_rejected() {
+        let _ = interpolate_staggered_to_collocated(&Array3::ones((2, 2, 3)), 3);
     }
 }

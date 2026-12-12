@@ -268,3 +268,24 @@ fn intensity_average_does_not_allocate_velocity_or_intensity_time_series() {
     assert_eq!(recorder.extract_ux_data(), None);
     assert_eq!(recorder.extract_ix_data(), None);
 }
+
+#[test]
+fn sampled_and_full_field_averages_agree_at_extreme_scale() {
+    let mask = Array3::from_elem([2, 1, 1], true);
+    let spec = SensorRecordSpec::from_fields(&[
+        SensorRecordField::Pressure,
+        SensorRecordField::VelocityNonStaggeredX,
+    ]);
+    for value in [f64::MAX, -f64::MAX, f64::from_bits(1)] {
+        let mut recorder =
+            SensorRecorder::with_spec(Some(&mask), (2, 1, 1), 1, spec.clone()).unwrap();
+        let zero = Array3::zeros([2, 1, 1]);
+        recorder.record_step(&zero).unwrap();
+        let ux = Array3::from_elem([2, 1, 1], value);
+        recorder.record_velocity_step(&ux, &zero, &zero).unwrap();
+        let data = recorder.extract_ux_data().unwrap();
+        let full = crate::recorder::interpolate_staggered_to_collocated(&ux, 0);
+        assert_eq!(data[[1, 0]], full[[1, 0, 0]]);
+        assert_eq!(data[[1, 0]], value);
+    }
+}

@@ -267,18 +267,36 @@ which is a second-order accurate centered-difference approximation to `ρ ∂u_x
 
 ### Sensor Velocity Acquisition
 
-For simulation steps where velocity sensors are active, kwavers records the staggered
-velocity components at the nearest grid node to each sensor position. The staggered-to-collocated
-interpolation shifts each component back a half cell along its own axis by averaging the two
-adjacent nodes — `u_ns[i] = ½(u[i] + u[i−1])` (k-Wave `u_non_staggered`, with a ghost-cell-zero
-boundary at `i = 0`). It is performed post-hoc, once per component, in
-`kwavers_receiver::recorder::velocity_statistics::interpolate_staggered_to_collocated`:
-```rust,ignore
-pub fn interpolate_staggered_to_collocated(
-    u: &Array3<f64>,   // one staggered velocity component
-    axis: usize,       // half-cell-shift axis: 0 = x, 1 = y, 2 = z
-) -> Array3<f64>       // collocated component at pressure-grid nodes
-```
+A staggered velocity component is sampled half a cell ahead of pressure
+along its own axis. Choose the reconstruction according to the boundary
+condition and the required amplitude accuracy.
+
+**Two-point averaging.** When you request `VelocityNonStaggeredX`,
+`VelocityNonStaggeredY` or `VelocityNonStaggeredZ`, the recorder evaluates
+the midpoint at each sensor during recording. For a complete field,
+`kwavers_receiver::recorder::interpolate_staggered_to_collocated_linear`
+performs the same operation. The original `interpolate_staggered_to_collocated`
+name remains an alias. Use axis 0, 1 or 2 for x, y or z.
+
+For interior samples, `u_ns[i] = (u[i−1] + u[i])/2`. The zero ghost at
+the lower face gives `u_ns[0] = u[0]/2`, including on a singleton axis.
+For a sinusoid with P grid points per wavelength along that axis, averaging
+the two samples at phases ±π/P about a pressure node gives gain `cos(π/P)`.
+The interior amplitude loss is 29.29% at 4 points per wavelength and 4.89%
+at 10. Keeping it below 0.5% requires at least 32 points per wavelength.
+That bound excludes the first plane.
+
+**Periodic spectral shift.** For a complete periodic component, use
+`kwavers_receiver::recorder::interpolate_staggered_to_collocated_spectral`
+with `kwavers_grid::GridDimension::X`, `Y` or `Z`. This applies the Fourier
+half-cell shift used for k-Wave `u_non_staggered` along each line of the field,
+taking the real part of `IFFT(exp(−i k Δx/2) FFT(u))`. It preserves constant
+fields and modes below Nyquist. The real contribution of an even-length
+Nyquist bin vanishes. Discontinuities across the periodic boundary can ring.
+
+For N grid values and axis length n, the FFT path costs O(N log n) and
+reuses a complex line buffer and phase table. Linear interpolation costs
+O(N) for the full field or O(number of sensors) for sparse recording.
 
 ![Pressure and particle-velocity waveforms](figures/ch14/fig03_pressure_velocity.png)
 
@@ -764,7 +782,7 @@ Sources of calibration error in a real kwavers–hardware comparison:
 | Hydrophone frequency response | ±1 dB, 0–15 MHz | Apply measured transfer function in post |
 | Grid dispersion (PSTD, 6 PPW) | < 1% phase error | Use ≥ 10 PPW for quantitative measurements |
 | CPML absorption boundary | < 0.1% within domain | Verify sensor positions > 10λ from boundary |
-| Staggered-grid interpolation error | < 0.5% for velocity | Use collocated interpolation from recorder |
+| Linear velocity interpolation | Interior loss 1 − cos(π/P), first plane halved | Use ≥32 points per wavelength for <0.5% interior loss or use a periodic spectral shift |
 | Finite-difference time step error | < 0.1% at CFL = 0.3 | CFL ≤ 0.3 is enforced by time step selection |
 
 ### RMS Parity Targets vs k-Wave
@@ -796,8 +814,9 @@ contributions to signal contamination are:
    `O(N log N · ε_machine)` per step, accumulating to `O(nt · N log N · ε_machine)` over
    the simulation. For typical parameters this is below `10^{-10}` relative to peak signal.
 
-4. **Staggered interpolation**: co-location of staggered velocity via nearest-neighbor or
-   linear interpolation introduces errors of order `O(Δx)` or `O(Δx²)` respectively.
+4. **Staggered interpolation** introduces second-order interior error for
+   the two-point average. The lower boundary follows the zero-ghost rule
+   described under Sensor Velocity Acquisition.
 
 ---
 
