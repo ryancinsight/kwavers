@@ -13,7 +13,7 @@ use std::path::Path;
 use crate::ritk_image::{load_head_ct, write_stack_tilt};
 use kwavers_imaging::medical::dicom_loader::CtPlaneLandmarks;
 
-use super::kwavers_to_py;
+use super::transcranial_error::kwavers_to_py;
 
 /// Run one coupled 3-D encoded transcranial UST Born inversion and return sliceable volumes.
 #[pyfunction]
