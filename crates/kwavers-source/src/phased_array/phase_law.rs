@@ -24,6 +24,7 @@
 //! faithfully — the convention is stated here, once, and pinned by tests,
 //! instead of being re-derived (and once re-mistaken) per harness.
 
+use super::vector3::{cross, distance, dot, norm, normalize};
 use std::f64::consts::TAU;
 
 /// One additive term of a [`PhaseLaw`].
@@ -209,14 +210,6 @@ impl PhaseLaw {
     }
 }
 
-/// Euclidean distance between two points \[m\].
-fn distance(a: [f64; 3], b: [f64; 3]) -> f64 {
-    let dx = a[0] - b[0];
-    let dy = a[1] - b[1];
-    let dz = a[2] - b[2];
-    dz.mul_add(dz, dx.mul_add(dx, dy * dy)).sqrt()
-}
-
 /// Azimuth of `position` about `centre` in the plane perpendicular to
 /// `axis`, measured from `reference` toward `axis x reference`.
 ///
@@ -248,30 +241,6 @@ fn azimuth(position: [f64; 3], centre: [f64; 3], axis: [f64; 3], reference: [f64
         return 0.0;
     }
     y.atan2(x)
-}
-
-fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
-    a[2].mul_add(b[2], a[0].mul_add(b[0], a[1] * b[1]))
-}
-
-fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
-}
-
-fn norm(a: [f64; 3]) -> f64 {
-    dot(a, a).sqrt()
-}
-
-fn normalize(a: [f64; 3]) -> [f64; 3] {
-    let n = norm(a);
-    if n == 0.0 {
-        return a;
-    }
-    [a[0] / n, a[1] / n, a[2] / n]
 }
 
 /// Wavenumber `k = 2 * pi * f / c` [rad/m] for frequency `f` \[Hz\] in a
