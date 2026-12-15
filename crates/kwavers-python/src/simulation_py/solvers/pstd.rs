@@ -1,8 +1,8 @@
-use kwavers_boundary::cpml::CPMLConfig;
 use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_grid::Grid as KwaversGrid;
 use kwavers_receiver::recorder::simple::SensorRecorder;
 use kwavers_simulation::dispatch::pstd::power_law_absorption_mode;
+use kwavers_simulation::PmlConfig;
 use kwavers_solver::forward::pstd::config::{
     BoundaryConfig, CompatibilityMode, PSTDConfig, PowerLawDispersion,
 };
@@ -48,106 +48,74 @@ impl Simulation {
         let transducer_ordered_indices = transducer_sensor
             .map(|trans| Self::create_transducer_ordered_indices(grid, &trans.inner));
 
-        let (default_thickness, max_allowed) =
-            Self::cpml_thickness_limits(grid.nx, grid.ny, grid.nz);
-        let thickness = pml_size.unwrap_or(default_thickness).min(max_allowed);
+        let shape = [grid.nx, grid.ny, grid.nz];
+        let (cpml, padded, offset) = PmlConfig {
+            size: pml_size,
+            size_xyz: pml_size_xyz,
+            inside: pml_inside,
+            alpha_xyz: pml_alpha_xyz,
+        }
+        .pstd_layout(shape, axisymmetric)?;
 
-        let (sim_grid, grid_source, sensor_mask, effective_pml_inside) =
-            if !pml_inside && thickness > 0 {
-                if transducer_sensor.is_some() {
-                    return Err(KwaversError::Validation(ValidationError::FieldValidation {
-                        field: "pml_inside".to_string(),
-                        value: "false".to_string(),
-                        constraint: "pml_inside=false is not supported with transducer sensors"
-                            .to_string(),
-                    }));
-                }
-                let (nx, ny, nz) = (grid.nx, grid.ny, grid.nz);
-                let p = thickness;
-                let pad_x = nx > 1;
-                let pad_y = !axisymmetric && ny > 1;
-                let pad_z_two_sided = !axisymmetric && nz > 1;
-                let pad_z_one_sided = axisymmetric && nz > 1;
+        let (sim_grid, grid_source, sensor_mask, effective_pml_inside) = if padded != shape {
+            if transducer_sensor.is_some() {
+                return Err(KwaversError::Validation(ValidationError::FieldValidation {
+                    field: "pml_inside".to_string(),
+                    value: "false".to_string(),
+                    constraint: "pml_inside=false is not supported with transducer sensors"
+                        .to_string(),
+                }));
+            }
+            let (nx, ny, nz) = (grid.nx, grid.ny, grid.nz);
+            let [pnx, pny, pnz] = padded;
+            let [p, py, pz_embed] = offset;
+            let padded_grid = KwaversGrid::new(pnx, pny, pnz, grid.dx, grid.dy, grid.dz)?;
 
-                let pnx = if pad_x { nx + 2 * p } else { nx };
-                let pny = if pad_y { ny + 2 * p } else { ny };
-                let pnz = if pad_z_two_sided {
-                    nz + 2 * p
-                } else if pad_z_one_sided {
-                    nz + p
-                } else {
-                    nz
-                };
-                let padded_grid = KwaversGrid::new(pnx, pny, pnz, grid.dx, grid.dy, grid.dz)?;
-
-                let px_embed = if pad_x { p } else { 0 };
-                let py = if pad_y { p } else { 0 };
-                let pz_embed = if pad_z_two_sided { p } else { 0 };
-                let p = px_embed;
-
-                let embed = |arr: leto::Array3<f64>| -> leto::Array3<f64> {
-                    let mut out = leto::Array3::<f64>::zeros([pnx, pny, pnz]);
-                    for i in 0..nx {
-                        for j in 0..ny {
-                            for k in 0..nz {
-                                out[[i + p, j + py, k + pz_embed]] = arr[[i, j, k]];
-                            }
-                        }
-                    }
-                    out
-                };
-
-                let mut padded_mask = leto::Array3::<bool>::from_elem((pnx, pny, pnz), false);
+            let embed = |arr: leto::Array3<f64>| -> leto::Array3<f64> {
+                let mut out = leto::Array3::<f64>::zeros([pnx, pny, pnz]);
                 for i in 0..nx {
                     for j in 0..ny {
                         for k in 0..nz {
-                            padded_mask[[i + p, j + py, k + pz_embed]] = sensor_mask[[i, j, k]];
+                            out[[i + p, j + py, k + pz_embed]] = arr[[i, j, k]];
                         }
                     }
                 }
-
-                let padded_source = GridSource {
-                    p0: grid_source.p0.map(&embed),
-                    u0: grid_source
-                        .u0
-                        .map(|(ux, uy, uz)| (embed(ux), embed(uy), embed(uz))),
-                    p_mask: grid_source.p_mask.map(&embed),
-                    p_signal: grid_source.p_signal,
-                    p_mode: grid_source.p_mode,
-                    u_mask: grid_source.u_mask.map(embed),
-                    u_signal: grid_source.u_signal,
-                    u_mode: grid_source.u_mode,
-                    u_tone: grid_source
-                        .u_tone
-                        .as_ref()
-                        .map(|tone| tone.translated([pnx, pny, pnz], [p, py, pz_embed]))
-                        .transpose()?,
-                };
-
-                (padded_grid, padded_source, padded_mask, true)
-            } else {
-                (grid.clone(), grid_source, sensor_mask, pml_inside)
+                out
             };
 
-        let alpha_is_zero = pml_alpha_xyz
-            .map(|(ax, ay, az)| ax == 0.0 && ay == 0.0 && az == 0.0)
-            .unwrap_or(false);
-        let boundary = if thickness > 0 && max_allowed > 0 && !alpha_is_zero {
-            let mut cpml_config = if let Some((px, py, pz)) = pml_size_xyz {
-                CPMLConfig::with_per_dimension_thickness(px, py, pz)
-            } else {
-                CPMLConfig::with_thickness(thickness)
+            let mut padded_mask = leto::Array3::<bool>::from_elem((pnx, pny, pnz), false);
+            for i in 0..nx {
+                for j in 0..ny {
+                    for k in 0..nz {
+                        padded_mask[[i + p, j + py, k + pz_embed]] = sensor_mask[[i, j, k]];
+                    }
+                }
+            }
+
+            let padded_source = GridSource {
+                p0: grid_source.p0.map(&embed),
+                u0: grid_source
+                    .u0
+                    .map(|(ux, uy, uz)| (embed(ux), embed(uy), embed(uz))),
+                p_mask: grid_source.p_mask.map(&embed),
+                p_signal: grid_source.p_signal,
+                p_mode: grid_source.p_mode,
+                u_mask: grid_source.u_mask.map(embed),
+                u_signal: grid_source.u_signal,
+                u_mode: grid_source.u_mode,
+                u_tone: grid_source
+                    .u_tone
+                    .as_ref()
+                    .map(|tone| tone.translated([pnx, pny, pnz], [p, py, pz_embed]))
+                    .transpose()?,
             };
-            if let Some((ax, ay, az)) = pml_alpha_xyz {
-                cpml_config = cpml_config.with_alpha_xyz(ax, ay, az);
-            }
-            if axisymmetric && !pml_inside {
-                cpml_config = cpml_config.with_radial_inner_z_transparent();
-            }
-            BoundaryConfig::CPML(cpml_config)
+
+            (padded_grid, padded_source, padded_mask, true)
         } else {
-            BoundaryConfig::None
+            (grid.clone(), grid_source, sensor_mask, pml_inside)
         };
+
+        let boundary = cpml.map_or(BoundaryConfig::None, BoundaryConfig::CPML);
 
         let absorption_mode =
             power_law_absorption_mode(medium.as_medium(), grid, alpha_coeff_db, alpha_power);

@@ -126,7 +126,9 @@ impl PmlConfig {
 
     /// Size the computational grid before limiting exterior strips.
     /// Returns the boundary, padded shape and source/sensor offset together.
-    pub(crate) fn pstd_layout(
+    /// # Errors
+    /// Returns a configuration error for invalid damping or unrepresentable geometry.
+    pub fn pstd_layout(
         &self,
         shape: [usize; 3],
         radial: bool,
