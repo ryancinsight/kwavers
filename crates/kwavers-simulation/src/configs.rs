@@ -117,11 +117,7 @@ impl PmlConfig {
         let Some(cfg) = self.requested_cpml() else {
             return Ok(None);
         };
-        cfg.validate()?;
-        if shape.iter().all(|&n| n < 4) && !shape.contains(&0) {
-            return Ok(None);
-        }
-        cfg.resolved(shape).map(Some)
+        cfg.resolved_if_supported(shape)
     }
 
     /// Size the computational grid before limiting exterior strips.

@@ -128,6 +128,30 @@ impl CPMLConfig {
         (Self::DEFAULT_THICKNESS.min(limit), limit)
     }
 
+    /// For automatic solver setup, omit the layer when no requested strip
+    /// fits. Explicit boundary construction still requires a usable face.
+    ///
+    /// # Errors
+    /// Invalid grids and invalid damping remain errors even on tiny grids.
+    pub fn resolved_if_supported(&self, shape: [usize; 3]) -> KwaversResult<Option<Self>> {
+        let requested = [
+            self.per_dimension.x,
+            self.per_dimension.y,
+            self.per_dimension.z,
+        ];
+        if !shape.contains(&0)
+            && shape
+                .into_iter()
+                .zip(requested)
+                .all(|(n, t)| t == 0 || Self::axis_limit(n) == 0)
+        {
+            self.validate()?;
+            log::warn!("No requested CPML strip fits {shape:?}, omitting automatic absorption");
+            return Ok(None);
+        }
+        self.resolved(shape).map(Some)
+    }
+
     /// Preserve two interior planes per active axis. Resolve before allocating
     /// either convolution memory or split-field profiles.
     /// # Errors
@@ -548,4 +572,19 @@ fn legacy_profiles_preserve_axis_values() {
     assert_eq!(kw.kappa_max.to_bits(), 1.0_f64.to_bits());
     assert_eq!(kw.alpha_max.to_bits(), 0.0_f64.to_bits());
     assert_eq!(kw.per_dimension_alpha.x.to_bits(), 2.0_f64.to_bits());
+}
+
+#[test]
+fn optional_absorption_preserves_valid_axes_and_rejects_invalid_parameters() {
+    let cfg = CPMLConfig::with_per_dimension_thickness(10, 0, 10);
+    assert!(cfg.resolved_if_supported([3, 3, 3]).unwrap().is_none());
+    assert!(cfg.resolved_if_supported([3, 12, 3]).unwrap().is_none());
+    let active = cfg.resolved_if_supported([3, 3, 32]).unwrap().unwrap();
+    assert_eq!(active.per_dimension.z, 10);
+    assert!(cfg.resolved([3, 3, 3]).is_err());
+    assert!(cfg.resolved_if_supported([0, 3, 3]).is_err());
+    assert!(cfg
+        .with_alpha_xyz(-1.0, 2.0, 2.0)
+        .resolved_if_supported([3, 3, 3])
+        .is_err());
 }
