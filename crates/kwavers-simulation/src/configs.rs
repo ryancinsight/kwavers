@@ -51,6 +51,7 @@ impl PmlConfig {
     #[must_use]
     pub fn with_size(mut self, size: usize) -> Self {
         self.size = Some(size);
+        self.size_xyz = None;
         self
     }
 
@@ -86,17 +87,99 @@ impl PmlConfig {
     /// Compute the effective PML thickness in cells, clamping to domain limits.
     #[must_use]
     pub fn effective_thickness(&self, nx: usize, ny: usize, nz: usize) -> (usize, usize) {
-        let mut min_dim = usize::MAX;
-        for dim in [nx, ny, nz] {
-            if dim > 1 {
-                min_dim = min_dim.min(dim);
-            }
-        }
-        let min_dim = if min_dim == usize::MAX { 1 } else { min_dim };
-        let max_allowed = (min_dim.saturating_sub(2)) / 2;
-        let default_thickness = 20_usize.min(max_allowed).max(2);
-        let thickness = self.size.unwrap_or(default_thickness).min(max_allowed);
+        let (default, max_allowed) =
+            kwavers_boundary::cpml::CPMLConfig::thickness_limits([nx, ny, nz]);
+        let thickness = self.size.unwrap_or(default).min(max_allowed);
         (thickness, max_allowed)
+    }
+
+    fn requested_cpml(&self) -> Option<kwavers_boundary::cpml::CPMLConfig> {
+        use kwavers_boundary::cpml::CPMLConfig;
+        let t = self.size.unwrap_or(CPMLConfig::DEFAULT_THICKNESS);
+        let (x, y, z) = self.size_xyz.unwrap_or((t, t, t));
+        if (x, y, z) == (0, 0, 0) {
+            return None;
+        }
+        let mut cfg = CPMLConfig::with_per_dimension_thickness(x, y, z);
+        if let Some((ax, ay, az)) = self.alpha_xyz {
+            cfg = cfg.with_alpha_xyz(ax, ay, az);
+        }
+        Some(cfg)
+    }
+
+    pub(crate) fn acoustic_cpml(
+        &self,
+        shape: [usize; 3],
+    ) -> kwavers_core::error::KwaversResult<Option<kwavers_boundary::cpml::CPMLConfig>> {
+        if self.alpha_is_zero() {
+            return Ok(None);
+        }
+        let Some(cfg) = self.requested_cpml() else {
+            return Ok(None);
+        };
+        cfg.validate()?;
+        if shape.iter().all(|&n| n < 4) && !shape.contains(&0) {
+            return Ok(None);
+        }
+        cfg.resolved(shape).map(Some)
+    }
+
+    /// Size the computational grid before limiting exterior strips.
+    /// Returns the boundary, padded shape and source/sensor offset together.
+    pub(crate) fn pstd_layout(
+        &self,
+        shape: [usize; 3],
+        radial: bool,
+    ) -> kwavers_core::error::KwaversResult<(
+        Option<kwavers_boundary::cpml::CPMLConfig>,
+        [usize; 3],
+        [usize; 3],
+    )> {
+        use kwavers_core::error::KwaversError;
+        if self.inside {
+            return Ok((self.acoustic_cpml(shape)?, shape, [0; 3]));
+        }
+        let Some(mut cfg) = self.requested_cpml() else {
+            return Ok((None, shape, [0; 3]));
+        };
+        if !self.alpha_is_zero() {
+            cfg.validate()?;
+        }
+        let mut padded = shape;
+        let mut offset = [0; 3];
+        let overflow = || {
+            KwaversError::InvalidInput("CPML padded grid exceeds addressable storage".to_owned())
+        };
+        for axis in 0..3 {
+            if shape[axis] <= 1 || (radial && axis == 1) {
+                continue;
+            }
+            let mut width = cfg.thickness_for_dimension(axis)?;
+            if radial && axis == 2 {
+                // The strip memory still reserves two disjoint halves.
+                width = width.min(shape[axis].saturating_sub(2));
+            } else {
+                offset[axis] = width;
+            }
+            padded[axis] = shape[axis]
+                .checked_add(width)
+                .and_then(|n| n.checked_add(offset[axis]))
+                .ok_or_else(overflow)?;
+        }
+        padded
+            .iter()
+            .try_fold(8_usize, |bytes, &n| bytes.checked_mul(n))
+            .filter(|&bytes| bytes <= isize::MAX as usize)
+            .ok_or_else(overflow)?;
+        // A transparent padded domain is useful as a reference run.
+        if self.alpha_is_zero() {
+            return Ok((None, padded, offset));
+        }
+        if radial {
+            cfg = cfg.with_radial_inner_z_transparent();
+            cfg.per_dimension.y = 0;
+        }
+        Ok((Some(cfg.resolved(padded)?), padded, offset))
     }
 
     /// True if the alpha factors are all zero (effectively no PML absorption).
@@ -477,4 +560,60 @@ mod tests {
         let expected = 1.0 / 0.15_f64.sqrt();
         assert!((cfg.effective_tortuosity() - expected).abs() < 1e-15);
     }
+}
+
+#[test]
+fn acoustic_dispatch_resolves_axes_and_disable_controls() {
+    let p = PmlConfig::default().with_size_xyz(20, 20, 20);
+    let shape = [32, 64, 1];
+    let c = p.acoustic_cpml(shape).unwrap().unwrap();
+    assert_eq!(
+        (c.per_dimension.x, c.per_dimension.y, c.per_dimension.z),
+        (15, 20, 0)
+    );
+    assert!(p
+        .clone()
+        .with_alpha(0.0)
+        .acoustic_cpml(shape)
+        .unwrap()
+        .is_none());
+    assert!(p
+        .with_alpha_xyz(2.0, -1.0, 2.0)
+        .acoustic_cpml(shape)
+        .is_err());
+}
+
+#[test]
+fn exterior_preserves_requested_widths_and_offsets() {
+    let p = PmlConfig::default()
+        .with_inside(false)
+        .with_size_xyz(20, 7, 3);
+    let (cfg, shape, offset) = p.pstd_layout([32, 12, 1], false).unwrap();
+    assert_eq!(shape, [72, 26, 1]);
+    assert_eq!(offset, [20, 7, 0]);
+    assert_eq!(cfg.unwrap().per_dimension.x, 20);
+    let (cfg, shape, offset) = p.pstd_layout([32, 1, 12], true).unwrap();
+    assert_eq!(shape, [72, 1, 15]);
+    assert_eq!(offset, [20, 0, 0]);
+    assert!(cfg.unwrap().radial_inner_z_transparent);
+    let (transparent, shape, offset) = p
+        .clone()
+        .with_alpha(0.0)
+        .pstd_layout([32, 12, 1], false)
+        .unwrap();
+    assert!(transparent.is_none());
+    assert_eq!((shape, offset), ([72, 26, 1], [20, 7, 0]));
+    assert!(PmlConfig::default()
+        .acoustic_cpml([2, 3, 1])
+        .unwrap()
+        .is_none());
+    assert!(p
+        .with_size(usize::MAX)
+        .pstd_layout([32, 12, 1], false)
+        .is_err());
+    let c = PmlConfig::default()
+        .acoustic_cpml([2, 64, 1])
+        .unwrap()
+        .unwrap();
+    assert_eq!((c.per_dimension.x, c.per_dimension.y), (0, 20));
 }
