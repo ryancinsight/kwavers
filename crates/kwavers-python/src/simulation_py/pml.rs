@@ -17,8 +17,10 @@ impl Simulation {
     /// >>> sim.set_pml_size(20)
     fn set_pml_size(&mut self, size: usize) {
         self.pml_size = Some(size);
+        self.pml_size_xyz = None;
         if let Some(ref mut cfg) = self.pml_config {
             cfg.size = Some(size);
+            cfg.size_xyz = None;
         }
     }
 
@@ -89,7 +91,7 @@ impl Simulation {
         }
     }
 
-    /// Set uniform PML absorption factor (equivalent to k-Wave scalar `pml_alpha`, default 2.0).
+    /// Set uniform PML absorption factor (equivalent to k-Wave scalar `pml_alpha`, native default 3.0, k-Wave 2.0).
     fn set_pml_alpha(&mut self, alpha: f64) {
         self.pml_alpha_xyz = Some((alpha, alpha, alpha));
         if let Some(ref mut cfg) = self.pml_config {
