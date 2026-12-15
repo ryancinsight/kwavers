@@ -121,7 +121,7 @@ pub(super) fn compute_profile(profile: ProfileMut<'_>, n: usize, spec: &ProfileS
         };
         let sigma_val = sigma_max * grade;
         let kappa_val = (kappa_max - 1.0).mul_add(grade, 1.0); // 1 + (κ_max−1)·q^m
-        let alpha_val = alpha_max * (1.0 - q); // α_max·(1−q)
+        let alpha_val = alpha_max * (1.0 - q).max(0.0); // Staggered outer face extends past q=1. // α_max·(1−q)
         profile.sigma[idx] = sigma_val;
         profile.kappa[idx] = kappa_val;
         profile.alpha[idx] = alpha_val;

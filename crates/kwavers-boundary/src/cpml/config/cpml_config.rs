@@ -21,7 +21,7 @@ pub struct CPMLConfig {
     /// (not the historical field value) so that wiring the field through
     /// preserves current behavior exactly at default settings.
     pub polynomial_order: f64,
-    /// Maximum conductivity scaling factor (uniform; overridden by
+    /// Legacy summary (resolved from the maximum of
     /// `per_dimension_alpha`). This is k-Wave's `pml_alpha`; k-Wave's own
     /// default is `2.0`, **this crate's is `3.0`**.
     ///
@@ -87,13 +87,13 @@ pub struct CPMLConfig {
 
 impl Default for CPMLConfig {
     fn default() -> Self {
-        let thickness = 20;
+        let thickness = Self::DEFAULT_THICKNESS;
         Self {
             thickness,
             per_dimension: PerDimensionPML::uniform(thickness),
             polynomial_order: 4.0,
-            sigma_factor: 3.0,
-            per_dimension_alpha: PerDimensionAlpha::default(),
+            sigma_factor: Self::DEFAULT_ALPHA,
+            per_dimension_alpha: PerDimensionAlpha::uniform(Self::DEFAULT_ALPHA),
             // σ-only CPML by default (κ=1, α=0). These match the behavior that
             // was always effective: the prior 15.0/0.24 defaults were never read
             // by the profile kernel (dead config), and 0.24 is negligible vs the
@@ -108,6 +108,85 @@ impl Default for CPMLConfig {
 }
 
 impl CPMLConfig {
+    const DEFAULT_ALPHA: f64 = 3.0;
+    /// Native layer width before geometry resolution.
+    pub const DEFAULT_THICKNESS: usize = 20;
+
+    pub(crate) fn axis_limit(n: usize) -> usize {
+        n.saturating_sub(2) / 2
+    }
+
+    /// Uniform default and upper limit, ignoring inactive axes.
+    #[must_use]
+    pub fn thickness_limits(shape: [usize; 3]) -> (usize, usize) {
+        let limit = shape
+            .into_iter()
+            .filter(|&n| n > 1)
+            .map(Self::axis_limit)
+            .min()
+            .unwrap_or(0);
+        (Self::DEFAULT_THICKNESS.min(limit), limit)
+    }
+
+    /// Preserve two interior planes per active axis. Resolve before allocating
+    /// either convolution memory or split-field profiles.
+    /// # Errors
+    /// Rejects invalid parameters and domains without a usable absorbing face.
+    pub fn resolved(&self, shape: [usize; 3]) -> KwaversResult<Self> {
+        self.validate()?;
+        let mut widths = [0; 3];
+        let mut active = false;
+        for (axis, n) in shape.into_iter().enumerate() {
+            let requested = self.thickness_for_dimension(axis)?;
+            let width = requested.min(Self::axis_limit(n));
+            if n > 1 && width != requested {
+                log::warn!("CPML axis {axis}, length {n}: reducing width {requested} to {width}");
+            }
+            widths[axis] = width;
+            active |= width > 0 && self.sigma_factor_for_dimension(axis)? > 0.0;
+        }
+        if !active || shape.contains(&0) {
+            return Err(ConfigError::InvalidValue {
+                parameter: "CPML geometry".to_owned(),
+                value: format!("{shape:?}, widths {widths:?}"),
+                constraint: "Require a nonempty grid and at least one damped face".to_owned(),
+            }
+            .into());
+        }
+        let mut config = self.clone().with_pml_size(widths[0], widths[1], widths[2]);
+        // Old serialized defaults held scalar 3 and effective axes [2; 3].
+        // Preserve the actual coefficients used by saved simulations.
+        let a = &self.per_dimension_alpha;
+        config.sigma_factor = a.x.max(a.y).max(a.z);
+        if config.sigma_factor.to_bits() != self.sigma_factor.to_bits() {
+            log::warn!(
+                "CPML retaining saved axis damping and updating legacy sigma_factor to {}",
+                config.sigma_factor
+            );
+        }
+        Ok(config)
+    }
+
+    /// Restore the k-Wave quartic sigma-only profile, preserving geometry.
+    #[must_use]
+    pub fn with_kwave_profile(self) -> Self {
+        Self {
+            polynomial_order: 4.0,
+            ..self.with_alpha(2.0).with_cfs_pml(1.0, 0.0)
+        }
+    }
+
+    /// Select the grading exponent without changing the peak damping.
+    /// The default is quartic. Higher orders reduce damping near the interface
+    /// but also reduce integrated attenuation at fixed thickness.
+    #[must_use]
+    pub fn with_polynomial_order(self, order: f64) -> Self {
+        Self {
+            polynomial_order: order,
+            ..self
+        }
+    }
+
     /// Create CPML configuration with uniform thickness.
     #[must_use]
     pub fn with_thickness(thickness: usize) -> Self {
@@ -286,16 +365,31 @@ impl CPMLConfig {
             .into());
         }
 
-        if self.sigma_factor <= 0.0 {
+        let mut peak = 0.0_f64;
+        for axis in 0..3 {
+            let alpha = self.sigma_factor_for_dimension(axis)?;
+            if !alpha.is_finite() || alpha < 0.0 {
+                return Err(ConfigError::InvalidValue {
+                    parameter: format!("per_dimension_alpha[{axis}]"),
+                    value: alpha.to_string(),
+                    constraint: "Require finite nonnegative damping".to_owned(),
+                }
+                .into());
+            }
+            peak = peak.max(alpha);
+        }
+        if peak <= 0.0 || !self.sigma_factor.is_finite() || self.sigma_factor <= 0.0 {
             return Err(ConfigError::InvalidValue {
                 parameter: "sigma_factor".to_owned(),
                 value: self.sigma_factor.to_string(),
-                constraint: "Sigma factor must be positive".to_owned(),
+                constraint:
+                    "Require a finite positive legacy scalar and at least one positive axis"
+                        .to_owned(),
             }
             .into());
         }
 
-        if self.kappa_max < 1.0 {
+        if !self.kappa_max.is_finite() || self.kappa_max < 1.0 {
             return Err(ConfigError::InvalidValue {
                 parameter: "kappa_max".to_owned(),
                 value: self.kappa_max.to_string(),
@@ -304,7 +398,7 @@ impl CPMLConfig {
             .into());
         }
 
-        if self.alpha_max < 0.0 {
+        if !self.alpha_max.is_finite() || self.alpha_max < 0.0 {
             return Err(ConfigError::InvalidValue {
                 parameter: "alpha_max".to_owned(),
                 value: self.alpha_max.to_string(),
@@ -313,7 +407,10 @@ impl CPMLConfig {
             .into());
         }
 
-        if self.target_reflection <= 0.0 || self.target_reflection >= 1.0 {
+        if !self.target_reflection.is_finite()
+            || self.target_reflection <= 0.0
+            || self.target_reflection >= 1.0
+        {
             return Err(ConfigError::InvalidValue {
                 parameter: "target_reflection".to_owned(),
                 value: self.target_reflection.to_string(),
@@ -400,7 +497,7 @@ mod tests {
     #[test]
     fn theoretical_reflection_at_default_normal_incidence() {
         let config = CPMLConfig::default();
-        let expected = (-16.0_f64).exp();
+        let expected = (-24.0_f64).exp();
         let actual = config.theoretical_reflection(1.0, 1e-3, 1500.0);
         assert!((actual - expected).abs() / expected < 1e-12);
     }
@@ -433,4 +530,22 @@ mod tests {
         assert_eq!(cfg.alpha_max, 0.0);
         assert_eq!(cfg.kappa_max, 1.0);
     }
+}
+
+#[test]
+fn legacy_profiles_preserve_axis_values() {
+    let saved = CPMLConfig {
+        sigma_factor: 3.0,
+        ..CPMLConfig::default().with_alpha(2.0)
+    };
+    let cfg = saved.resolved([64, 64, 1]).unwrap();
+    assert_eq!(cfg.sigma_factor.to_bits(), 2.0_f64.to_bits());
+    let kw = cfg
+        .with_polynomial_order(5.0)
+        .with_cfs_pml(2.0, 100.0)
+        .with_kwave_profile();
+    assert_eq!(kw.polynomial_order.to_bits(), 4.0_f64.to_bits());
+    assert_eq!(kw.kappa_max.to_bits(), 1.0_f64.to_bits());
+    assert_eq!(kw.alpha_max.to_bits(), 0.0_f64.to_bits());
+    assert_eq!(kw.per_dimension_alpha.x.to_bits(), 2.0_f64.to_bits());
 }

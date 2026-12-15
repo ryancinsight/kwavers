@@ -67,9 +67,9 @@ pub struct CPMLMemory {
 impl CPMLMemory {
     /// Create new memory variables with per-dimension PML thickness
     pub fn new(config: &CPMLConfig, grid: &Grid) -> Self {
-        let tx = config.per_dimension.x;
-        let ty = config.per_dimension.y;
-        let tz = config.per_dimension.z;
+        let tx = config.per_dimension.x.min(CPMLConfig::axis_limit(grid.nx));
+        let ty = config.per_dimension.y.min(CPMLConfig::axis_limit(grid.ny));
+        let tz = config.per_dimension.z.min(CPMLConfig::axis_limit(grid.nz));
 
         Self {
             psi_p_x: Array3::zeros([2 * tx, grid.ny, grid.nz]),
