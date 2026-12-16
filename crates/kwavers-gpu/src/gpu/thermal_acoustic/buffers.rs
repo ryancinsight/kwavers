@@ -40,10 +40,9 @@ impl GpuThermalAcousticBuffers<WgpuThermalAcousticBuffers> {
         WgpuThermalAcousticBuffers::new(device, queue, config).map(Self::from_provider)
     }
 
-    /// Upload initial conditions to WGPU buffers.
+    /// Stage absolute temperatures for the Celsius shader.
     /// # Errors
-    /// - Returns `KwaversError::InvalidInput` if field dimensions or layout are invalid.
-    /// - Propagates any `KwaversError` returned by called functions.
+    /// Rejects invalid temperatures or field layouts.
     pub fn upload_fields(
         &self,
         queue: &wgpu::Queue,
@@ -51,7 +50,7 @@ impl GpuThermalAcousticBuffers<WgpuThermalAcousticBuffers> {
         velocity_x: &LetoArray3<f32>,
         velocity_y: &LetoArray3<f32>,
         velocity_z: &LetoArray3<f32>,
-        temperature: &LetoArray3<f32>,
+        temperature: &LetoArray3<aequitas::systems::si::quantities::ThermodynamicTemperature>,
     ) -> KwaversResult<()> {
         self.provider.upload_fields(
             queue,
@@ -62,16 +61,52 @@ impl GpuThermalAcousticBuffers<WgpuThermalAcousticBuffers> {
             temperature,
         )
     }
-
-    /// Download the current pressure, velocity_x, and temperature fields from WGPU buffers.
+    /// Upload initial conditions to WGPU buffers.
     /// # Errors
+    /// - Returns `KwaversError::InvalidInput` if field dimensions or layout are invalid.
     /// - Propagates any `KwaversError` returned by called functions.
+    pub fn upload_fields_celsius(
+        &self,
+        queue: &wgpu::Queue,
+        pressure: &LetoArray3<f32>,
+        velocity_x: &LetoArray3<f32>,
+        velocity_y: &LetoArray3<f32>,
+        velocity_z: &LetoArray3<f32>,
+        temperature: &LetoArray3<f32>,
+    ) -> KwaversResult<()> {
+        self.provider.upload_fields_celsius(
+            queue,
+            pressure,
+            velocity_x,
+            velocity_y,
+            velocity_z,
+            temperature,
+        )
+    }
+
+    /// Read absolute temperature with pressure and velocity.
+    /// # Errors
+    /// Propagates field download and layout errors.
     pub async fn download_fields(
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-    ) -> KwaversResult<(LetoArray3<f32>, LetoArray3<f32>, LetoArray3<f32>)> {
+    ) -> KwaversResult<(
+        LetoArray3<f32>,
+        LetoArray3<f32>,
+        LetoArray3<aequitas::systems::si::quantities::ThermodynamicTemperature>,
+    )> {
         self.provider.download_fields(device, queue).await
+    }
+    /// Download the current pressure, velocity_x, and temperature fields from WGPU buffers.
+    /// # Errors
+    /// - Propagates any `KwaversError` returned by called functions.
+    pub async fn download_fields_celsius(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+    ) -> KwaversResult<(LetoArray3<f32>, LetoArray3<f32>, LetoArray3<f32>)> {
+        self.provider.download_fields_celsius(device, queue).await
     }
 }
 
@@ -201,12 +236,44 @@ impl WgpuThermalAcousticBuffers {
         })
     }
 
+    /// Upload absolute temperatures, with one contiguous Celsius staging allocation.
+    /// # Errors
+    /// Rejects invalid temperatures or mismatched field layouts.
+    pub fn upload_fields(
+        &self,
+        queue: &wgpu::Queue,
+        pressure: &LetoArray3<f32>,
+        velocity_x: &LetoArray3<f32>,
+        velocity_y: &LetoArray3<f32>,
+        velocity_z: &LetoArray3<f32>,
+        temperature: &LetoArray3<aequitas::systems::si::quantities::ThermodynamicTemperature>,
+    ) -> KwaversResult<()> {
+        let values = temperature
+            .as_slice()
+            .ok_or_else(|| KwaversError::InvalidInput("Noncontiguous temperature".into()))?;
+        if temperature.shape() != [self.dims.0, self.dims.1, self.dims.2] {
+            return Err(KwaversError::InvalidInput(
+                "Temperature shape mismatch".into(),
+            ));
+        }
+        let mut data = Vec::with_capacity(values.len());
+        for &t in values {
+            let c = t.in_affine_unit::<aequitas::systems::si::units::DegreeCelsius>() as f32;
+            if t.into_base() < 0. || !c.is_finite() {
+                return Err(KwaversError::InvalidInput("Invalid temperature".into()));
+            }
+            data.push(c);
+        }
+        let packed = LetoArray3::from_shape_vec(self.dims, data)
+            .map_err(|_| KwaversError::InvalidInput("Temperature layout".into()))?;
+        self.upload_fields_celsius(queue, pressure, velocity_x, velocity_y, velocity_z, &packed)
+    }
     /// Upload initial conditions in contiguous Leto `[nx, ny, nz]` order (z fastest).
     /// # Errors
     /// - Returns `KwaversError::InvalidInput` if the precondition for invalid or out-of-range input parameters is violated.
     /// - Propagates any `KwaversError` returned by called functions.
     ///
-    pub fn upload_fields(
+    pub fn upload_fields_celsius(
         &self,
         queue: &wgpu::Queue,
         pressure: &LetoArray3<f32>,
@@ -252,11 +319,35 @@ impl WgpuThermalAcousticBuffers {
         Ok(())
     }
 
+    /// Convert Celsius readback to absolute temperatures.
+    /// # Errors
+    /// Propagates download and layout errors.
+    pub async fn download_fields(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+    ) -> KwaversResult<(
+        LetoArray3<f32>,
+        LetoArray3<f32>,
+        LetoArray3<aequitas::systems::si::quantities::ThermodynamicTemperature>,
+    )> {
+        use aequitas::systems::si::{quantities::ThermodynamicTemperature, units::DegreeCelsius};
+        let (p, v, t) = self.download_fields_celsius(device, queue).await?;
+        let values = t
+            .as_slice()
+            .ok_or_else(|| KwaversError::InvalidInput("Noncontiguous temperature".into()))?
+            .iter()
+            .map(|&c| ThermodynamicTemperature::from_affine_unit::<DegreeCelsius>(f64::from(c)))
+            .collect::<Vec<_>>();
+        let absolute = LetoArray3::from_shape_vec(self.dims, values)
+            .map_err(|_| KwaversError::InvalidInput("Temperature layout".into()))?;
+        Ok((p, v, absolute))
+    }
     /// Download pressure, x velocity, and temperature in contiguous Leto axis order.
     /// # Errors
     /// - Propagates any `KwaversError` returned by called functions.
     ///
-    pub async fn download_fields(
+    pub async fn download_fields_celsius(
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,

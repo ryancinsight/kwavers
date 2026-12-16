@@ -16,7 +16,7 @@ mod tests;
 pub use buffers::{
     GpuThermalAcousticBuffers, ThermalAcousticBufferProvider, WgpuThermalAcousticBuffers,
 };
-pub use config::GpuThermalAcousticConfig;
+pub use config::{GpuThermalAcousticConfig, ThermalAcousticInput};
 pub use solver::{
     GpuThermalAcousticSolver, ThermalAcousticSolverProvider, WgpuThermalAcousticSolverProvider,
 };

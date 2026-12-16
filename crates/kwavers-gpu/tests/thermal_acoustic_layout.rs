@@ -56,22 +56,44 @@ fn localized_temperature_diffuses_along_public_axes() {
         alpha_thermal: 0.01,
         ..fixture()
     };
-    let solver = GpuThermalAcousticSolver::new(config).expect("GPU required");
+    let solver = GpuThermalAcousticSolver::new(config.into()).expect("GPU required");
     let gpu = solver.provider().hephaestus_device();
     let zero = Array3::zeros(SHAPE);
     let mut initial = zero.clone();
     initial[CENTER] = 1.0;
+    use aequitas::systems::si::quantities::ThermodynamicTemperature;
+    let absolute = Array3::from_shape_vec(
+        SHAPE,
+        initial
+            .as_slice()
+            .unwrap()
+            .iter()
+            .map(|&c| ThermodynamicTemperature::from_base(273.15 + f64::from(c)))
+            .collect::<Vec<_>>(),
+    )
+    .unwrap();
     solver
         .buffers()
-        .upload_fields(gpu.queue(), &zero, &zero, &zero, &zero, &initial)
+        .upload_fields(gpu.queue(), &zero, &zero, &zero, &zero, &absolute)
         .unwrap();
-    let (_, _, uploaded) =
-        pollster::block_on(solver.buffers().download_fields(gpu.device(), gpu.queue())).unwrap();
+    let (_, _, uploaded) = pollster::block_on(
+        solver
+            .buffers()
+            .download_fields_celsius(gpu.device(), gpu.queue()),
+    )
+    .unwrap();
     assert_eq!(uploaded.as_slice(), initial.as_slice());
+    let (_, _, back) =
+        pollster::block_on(solver.buffers().download_fields(gpu.device(), gpu.queue())).unwrap();
+    assert_eq!(back.as_slice(), absolute.as_slice());
 
     solver.step().unwrap();
-    let (p, ux, t) =
-        pollster::block_on(solver.buffers().download_fields(gpu.device(), gpu.queue())).unwrap();
+    let (p, ux, t) = pollster::block_on(
+        solver
+            .buffers()
+            .download_fields_celsius(gpu.device(), gpu.queue()),
+    )
+    .unwrap();
     assert!(p.iter().chain(ux.iter()).all(|&value| value == 0.0));
 
     // Euler's single interior impulse diffuses only to its six face neighbors.
@@ -93,7 +115,7 @@ fn localized_temperature_diffuses_along_public_axes() {
 #[ignore = "requires a GPU device"]
 fn pressure_and_velocity_share_public_axes() {
     let config = fixture();
-    let solver = GpuThermalAcousticSolver::new(config).expect("GPU required");
+    let solver = GpuThermalAcousticSolver::new(config.into()).expect("GPU required");
     let gpu = solver.provider().hephaestus_device();
     let zero = Array3::zeros(SHAPE);
     let peak = 1e6_f32;
@@ -101,14 +123,18 @@ fn pressure_and_velocity_share_public_axes() {
     initial[CENTER] = peak;
     solver
         .buffers()
-        .upload_fields(gpu.queue(), &initial, &zero, &zero, &zero, &zero)
+        .upload_fields_celsius(gpu.queue(), &initial, &zero, &zero, &zero, &zero)
         .unwrap();
 
     // Pressure initially has zero divergence; backward gradients produce
     // velocity impulses at the center and the positive neighbor on each axis.
     solver.step().unwrap();
-    let (p1, ux, t1) =
-        pollster::block_on(solver.buffers().download_fields(gpu.device(), gpu.queue())).unwrap();
+    let (p1, ux, t1) = pollster::block_on(
+        solver
+            .buffers()
+            .download_fields_celsius(gpu.device(), gpu.queue()),
+    )
+    .unwrap();
     assert_eq!(p1.as_slice(), initial.as_slice());
     assert!(t1.iter().all(|&value| value == 0.0));
     let mut ux_expected = Array3::zeros(SHAPE);
@@ -121,8 +147,12 @@ fn pressure_and_velocity_share_public_axes() {
     // The next pressure step observes divergence from all three velocity
     // components, including Y and Z, which the public readback does not expose.
     solver.step().unwrap();
-    let (p2, _, t2) =
-        pollster::block_on(solver.buffers().download_fields(gpu.device(), gpu.queue())).unwrap();
+    let (p2, _, t2) = pollster::block_on(
+        solver
+            .buffers()
+            .download_fields_celsius(gpu.device(), gpu.queue()),
+    )
+    .unwrap();
     assert!(t2.iter().all(|&value| value == 0.0));
     let mut p_expected = Array3::zeros(SHAPE);
     p_expected[CENTER] = f64::from(peak);

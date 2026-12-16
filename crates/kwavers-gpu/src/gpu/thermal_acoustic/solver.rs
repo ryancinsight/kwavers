@@ -46,7 +46,7 @@ impl GpuThermalAcousticSolver<WgpuThermalAcousticSolverProvider> {
     /// Create a WGPU-backed thermal-acoustic solver.
     /// # Errors
     /// - Propagates errors returned by called functions.
-    pub fn new(config: GpuThermalAcousticConfig) -> KwaversResult<Self> {
+    pub fn new(config: super::ThermalAcousticInput) -> KwaversResult<Self> {
         WgpuThermalAcousticSolverProvider::new(config).map(Self::from_provider)
     }
 }
@@ -131,8 +131,8 @@ impl WgpuThermalAcousticSolverProvider {
     /// Create a WGPU thermal-acoustic solver provider.
     /// # Errors
     /// - Propagates errors returned by called functions.
-    pub fn new(config: GpuThermalAcousticConfig) -> KwaversResult<Self> {
-        config.validate()?;
+    pub fn new(config: super::ThermalAcousticInput) -> KwaversResult<Self> {
+        let config = config.pack()?;
         let context = GpuProviderContext::<WgpuDevice>::new()?;
         let device = context.device();
         let queue = context.queue();

@@ -197,3 +197,139 @@ impl GpuThermalAcousticConfig {
             + (self.Q_met + 2.0 * q_ac) / rho_cp
     }
 }
+
+use aequitas::systems::si::{quantities as si, units::DegreeCelsius};
+/// Physical host input. Only the packed uniform uses absolute degrees Celsius.
+#[derive(Debug, Clone, Copy)]
+#[allow(non_snake_case)]
+pub struct ThermalAcousticInput {
+    /// Cells along x, y and z.
+    pub cells: [u32; 3],
+    /// Length corresponding to [`GpuThermalAcousticConfig::dx`].
+    pub dx: si::Length,
+    /// Length corresponding to [`GpuThermalAcousticConfig::dy`].
+    pub dy: si::Length,
+    /// Length corresponding to [`GpuThermalAcousticConfig::dz`].
+    pub dz: si::Length,
+    /// Time corresponding to [`GpuThermalAcousticConfig::dt`].
+    pub dt: si::Time,
+    /// Velocity corresponding to [`GpuThermalAcousticConfig::c_ref`].
+    pub c_ref: si::Velocity,
+    /// VelocityPerTemperature corresponding to [`GpuThermalAcousticConfig::dc_dT`].
+    pub dc_dT: si::VelocityPerTemperature,
+    /// MassDensity corresponding to [`GpuThermalAcousticConfig::rho_ref`].
+    pub rho_ref: si::MassDensity,
+    /// MassDensityPerTemperature corresponding to [`GpuThermalAcousticConfig::drho_dT`].
+    pub drho_dT: si::MassDensityPerTemperature,
+    /// ThermodynamicTemperature corresponding to [`GpuThermalAcousticConfig::T_ref`].
+    pub T_ref: si::ThermodynamicTemperature,
+    /// ThermalDiffusivity corresponding to [`GpuThermalAcousticConfig::alpha_thermal`].
+    pub alpha_thermal: si::ThermalDiffusivity,
+    /// ReciprocalLength corresponding to [`GpuThermalAcousticConfig::alpha_ac`].
+    pub alpha_ac: si::ReciprocalLength,
+    /// ThermodynamicTemperature corresponding to [`GpuThermalAcousticConfig::T_arterial`].
+    pub T_arterial: si::ThermodynamicTemperature,
+    /// MassDensityRate corresponding to [`GpuThermalAcousticConfig::w_b`].
+    pub w_b: si::MassDensityRate,
+    /// VolumetricPowerDensity corresponding to [`GpuThermalAcousticConfig::Q_met`].
+    pub Q_met: si::VolumetricPowerDensity,
+    /// SpecificHeatCapacity corresponding to [`GpuThermalAcousticConfig::c_p`].
+    pub c_p: si::SpecificHeatCapacity,
+    /// SpecificHeatCapacity corresponding to [`GpuThermalAcousticConfig::c_b`].
+    pub c_b: si::SpecificHeatCapacity,
+}
+impl From<GpuThermalAcousticConfig> for ThermalAcousticInput {
+    fn from(p: GpuThermalAcousticConfig) -> Self {
+        Self {
+            cells: [p.nx, p.ny, p.nz],
+            dx: si::Length::from_base(f64::from(p.dx)),
+            dy: si::Length::from_base(f64::from(p.dy)),
+            dz: si::Length::from_base(f64::from(p.dz)),
+            dt: si::Time::from_base(f64::from(p.dt)),
+            c_ref: si::Velocity::from_base(f64::from(p.c_ref)),
+            dc_dT: si::VelocityPerTemperature::from_base(f64::from(p.dc_dT)),
+            rho_ref: si::MassDensity::from_base(f64::from(p.rho_ref)),
+            drho_dT: si::MassDensityPerTemperature::from_base(f64::from(p.drho_dT)),
+            T_ref: si::ThermodynamicTemperature::from_affine_unit::<DegreeCelsius>(f64::from(
+                p.T_ref,
+            )),
+            alpha_thermal: si::ThermalDiffusivity::from_base(f64::from(p.alpha_thermal)),
+            alpha_ac: si::ReciprocalLength::from_base(f64::from(p.alpha_ac)),
+            T_arterial: si::ThermodynamicTemperature::from_affine_unit::<DegreeCelsius>(f64::from(
+                p.T_arterial,
+            )),
+            w_b: si::MassDensityRate::from_base(f64::from(p.w_b)),
+            Q_met: si::VolumetricPowerDensity::from_base(f64::from(p.Q_met)),
+            c_p: si::SpecificHeatCapacity::from_base(f64::from(p.c_p)),
+            c_b: si::SpecificHeatCapacity::from_base(f64::from(p.c_b)),
+        }
+    }
+}
+impl ThermalAcousticInput {
+    /// Pack SI quantities once at the shader boundary.
+    /// # Errors
+    /// Rejects unphysical temperatures, nonfinite or overflowing fields and unstable settings.
+    pub fn pack(self) -> KwaversResult<GpuThermalAcousticConfig> {
+        let [nx, ny, nz] = self.cells;
+        let p = GpuThermalAcousticConfig {
+            nx,
+            ny,
+            nz,
+            dx: self.dx.into_base() as f32,
+            dy: self.dy.into_base() as f32,
+            dz: self.dz.into_base() as f32,
+            dt: self.dt.into_base() as f32,
+            c_ref: self.c_ref.into_base() as f32,
+            dc_dT: self.dc_dT.into_base() as f32,
+            rho_ref: self.rho_ref.into_base() as f32,
+            drho_dT: self.drho_dT.into_base() as f32,
+            T_ref: self.T_ref.in_affine_unit::<DegreeCelsius>() as f32,
+            alpha_thermal: self.alpha_thermal.into_base() as f32,
+            alpha_ac: self.alpha_ac.into_base() as f32,
+            T_arterial: self.T_arterial.in_affine_unit::<DegreeCelsius>() as f32,
+            w_b: self.w_b.into_base() as f32,
+            Q_met: self.Q_met.into_base() as f32,
+            c_p: self.c_p.into_base() as f32,
+            c_b: self.c_b.into_base() as f32,
+        };
+        if self.T_ref.into_base() < 0.
+            || self.T_arterial.into_base() < 0.
+            || ![
+                p.dx,
+                p.dy,
+                p.dz,
+                p.dt,
+                p.c_ref,
+                p.dc_dT,
+                p.rho_ref,
+                p.drho_dT,
+                p.T_ref,
+                p.alpha_thermal,
+                p.alpha_ac,
+                p.T_arterial,
+                p.w_b,
+                p.Q_met,
+                p.c_p,
+                p.c_b,
+            ]
+            .into_iter()
+            .all(f32::is_finite)
+        {
+            return Err(KwaversError::InvalidInput("invalid thermal uniform".into()));
+        }
+        p.validate()?;
+        Ok(p)
+    }
+}
+#[test]
+fn host_kelvin_to_shader_celsius() {
+    let pod = GpuThermalAcousticConfig::default();
+    let mut host = ThermalAcousticInput::from(pod);
+    host.T_ref = si::ThermodynamicTemperature::from_base(310.15);
+    host.T_arterial = si::ThermodynamicTemperature::from_base(273.15);
+    let packed = host.pack().unwrap();
+    assert_eq!((packed.T_ref, packed.T_arterial), (37., 0.));
+    assert_eq!(core::mem::size_of_val(&packed), 76);
+    host.T_ref = si::ThermodynamicTemperature::from_base(-1.);
+    assert!(host.pack().is_err());
+}

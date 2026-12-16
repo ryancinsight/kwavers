@@ -354,7 +354,7 @@ fn thermal_upload_step_readback_accumulates_pennes_sources() {
             0.0,
         ),
     ] {
-        let solver = GpuThermalAcousticSolver::new(config).expect("physical GPU required");
+        let solver = GpuThermalAcousticSolver::new(config.into()).expect("physical GPU required");
         let provider = solver.provider();
         let device = provider.context.device();
         let queue = provider.context.queue();
@@ -362,7 +362,7 @@ fn thermal_upload_step_readback_accumulates_pennes_sources() {
         let zero = Array3::zeros([3, 2, 2]);
         solver
             .buffers()
-            .upload_fields(queue, &pressure, &zero, &zero, &zero, &zero)
+            .upload_fields_celsius(queue, &pressure, &zero, &zero, &zero, &zero)
             .unwrap();
 
         let rho_cp = f64::from(config.rho_ref) * f64::from(config.c_p);
@@ -379,7 +379,8 @@ fn thermal_upload_step_readback_accumulates_pennes_sources() {
                 / rho_cp;
             solver.step().unwrap();
             let (p, u, t) =
-                pollster::block_on(solver.buffers().download_fields(device, queue)).unwrap();
+                pollster::block_on(solver.buffers().download_fields_celsius(device, queue))
+                    .unwrap();
             assert!(p.iter().all(|&value| value == pressure_pa));
             assert!(u.iter().all(|&value| value == 0.0));
             for &value in t.iter() {

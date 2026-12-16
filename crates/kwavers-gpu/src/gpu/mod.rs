@@ -37,8 +37,8 @@ pub use multi_gpu::{GpuAffinity, MultiGpuContext};
 pub use shaders::neural_network::NeuralNetworkShader;
 pub use thermal_acoustic::{
     GpuThermalAcousticBuffers, GpuThermalAcousticConfig, GpuThermalAcousticSolver,
-    ThermalAcousticBufferProvider, ThermalAcousticSolverProvider, WgpuThermalAcousticBuffers,
-    WgpuThermalAcousticSolverProvider,
+    ThermalAcousticBufferProvider, ThermalAcousticInput, ThermalAcousticSolverProvider,
+    WgpuThermalAcousticBuffers, WgpuThermalAcousticSolverProvider,
 };
 
 use crate::backend::provider::map_hephaestus_error;
