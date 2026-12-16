@@ -15,3 +15,18 @@ pub use aequitas::systems::si::quantities::{
     Frequency, Inductance, Power, TemperatureDifference, ThermodynamicTemperature,
 };
 pub use length::Nm;
+
+use aequitas::systems::si::{
+    quantities::Length,
+    units::{Millimeter, Nanometer},
+};
+/// Convert exact coordinates only as they enter physical calculations.
+pub fn board_length(nm: Nm) -> Length {
+    distance(nm.0 as f64)
+}
+pub(crate) fn distance(nm: f64) -> Length {
+    Length::from_unit::<Nanometer>(nm)
+}
+pub(crate) fn distance_mm(nm: f64) -> f64 {
+    distance(nm).in_unit::<Millimeter>()
+}

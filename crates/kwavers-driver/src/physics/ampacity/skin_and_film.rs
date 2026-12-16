@@ -5,7 +5,7 @@ pub fn skin_depth_m(freq_hz: f64) -> f64 {
     if freq_hz <= 0.0 {
         return f64::INFINITY;
     }
-    let rho = 1.68e-8;
+    let rho = crate::ssot::COPPER_RESISTIVITY;
     let mu0 = 1.256_637_062e-6;
     (rho / (std::f64::consts::PI * freq_hz * mu0)).sqrt()
 }

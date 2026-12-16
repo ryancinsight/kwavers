@@ -319,7 +319,7 @@ pub(crate) fn detect_parallel_bus_length_mismatch_violations(
             let mut length_mm = 0.0;
             let mut midpoint = None;
             for track in board.tracks.iter().filter(|track| track.net == net) {
-                length_mm += track.start.euclid(track.end) * 1.0e-6;
+                length_mm += crate::units::distance_mm(track.start.euclid(track.end));
                 midpoint = Some(Point::new(
                     Nm((track.start.x.0 + track.end.x.0) / 2),
                     Nm((track.start.y.0 + track.end.y.0) / 2),

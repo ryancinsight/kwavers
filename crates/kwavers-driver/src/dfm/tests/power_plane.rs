@@ -20,7 +20,13 @@ fn ampacity_widening_respects_clearance_and_planes() {
         Nm::from_mm(0.5),
     );
     assert_eq!(removed, 1, "the open power track widens");
-    let need = crate::physics::ampacity::ipc2221_min_width(1.0, 10.0, 1.0, true).to_mm();
+    let need = crate::physics::ampacity::ipc2221_min_width(
+        crate::ElectricCurrent::from_base(1.0),
+        crate::TemperatureDifference::from_base(10.0),
+        1.0,
+        true,
+    )
+    .to_mm();
     assert!(
         (b.tracks[0].width.to_mm() - need).abs() < 0.02,
         "widened to the ampacity requirement ({:.3} vs {:.3})",

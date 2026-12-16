@@ -87,6 +87,8 @@ pub const PHYSICS_WATER_Z0_RAYL: f64 = 1.48e6;
 // SI-prefix unit-conversion scalars (formerly `const` block in src/validate.rs)
 // ============================================================================
 
+/// Bulk copper resistivity in ohm metres at room temperature.
+pub const COPPER_RESISTIVITY: f64 = 1.68e-8;
 
 // ============================================================================
 // Kwavers-side `Check` names (extracted from inline string literals in src/validate.rs)

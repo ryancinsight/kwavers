@@ -76,7 +76,7 @@ pub(crate) fn dangling_ends(board: &Board) -> (usize, Vec<Point>) {
 pub fn copper_area_per_layer(board: &Board) -> Vec<f64> {
     let mut a = vec![0.0f64; board.spec.nlayers];
     for t in &board.tracks {
-        let len_mm = t.start.euclid(t.end) * 1.0e-6;
+        let len_mm = crate::units::distance_mm(t.start.euclid(t.end));
         let l = t.layer.0 as usize;
         if l < a.len() {
             a[l] += len_mm * t.width.to_mm();

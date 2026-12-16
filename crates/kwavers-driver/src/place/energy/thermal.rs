@@ -36,7 +36,7 @@ pub(super) fn accumulate_thermal(
     let ts = cfg.thermal_spacing.to_mm();
     for i in 0..active.len() {
         for j in (i + 1)..active.len() {
-            let d = active[i].euclid(active[j]) * 1.0e-6; // nm -> mm
+            let d = crate::units::distance_mm(active[i].euclid(active[j])); // nm -> mm
             t.thermal += (ts - d).max(0.0);
         }
     }
@@ -62,7 +62,7 @@ pub(super) fn accumulate_thermal(
             for i in 0..positions.len() {
                 for j in (i + 1)..positions.len() {
                     // euclid returns nm-scale distance as f64; multiply by 1e-6 → mm.
-                    let d = positions[i].euclid(positions[j]) * 1.0e-6;
+                    let d = crate::units::distance_mm(positions[i].euclid(positions[j]));
                     min_d = min_d.min(d);
                 }
             }

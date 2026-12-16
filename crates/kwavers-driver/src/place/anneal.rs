@@ -156,7 +156,7 @@ fn compute_force(
             for (k, pad) in lib[ic_c.fp].pads.iter().enumerate() {
                 if pad.power_pin {
                     let pin_pos = ic_c.pad_pos(lib, k);
-                    let d = c.placement.pos.euclid(pin_pos) * 1.0e-6;
+                    let d = crate::units::distance_mm(c.placement.pos.euclid(pin_pos));
                     if d < nearest_dist {
                         nearest_dist = d;
                         nearest_pin = Some(pin_pos);
@@ -177,7 +177,7 @@ fn compute_force(
                 for (k, pad) in lib[c.fp].pads.iter().enumerate() {
                     if pad.power_pin {
                         let pin_pos = c.pad_pos(lib, k);
-                        let d = cap_pos.euclid(pin_pos) * 1.0e-6;
+                        let d = crate::units::distance_mm(cap_pos.euclid(pin_pos));
                         if d < nearest_dist {
                             nearest_dist = d;
                             nearest_pin = Some(pin_pos);
@@ -209,7 +209,7 @@ fn compute_force(
                 }
                 for (active_pos, _active_layers, active_net) in active.placed_pads(lib) {
                     if active_net == Some(net) {
-                        let d = term_pos.euclid(active_pos) * 1.0e-6;
+                        let d = crate::units::distance_mm(term_pos.euclid(active_pos));
                         if d < nearest_dist {
                             nearest_dist = d;
                             nearest_pad = Some(active_pos);

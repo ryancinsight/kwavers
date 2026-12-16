@@ -110,7 +110,7 @@ pub(super) fn accumulate_connectivity(
                 && has_non_power_pad_on_net(&comps[a], a_fp, *net)
                 && has_non_power_pad_on_net(&comps[b], b_fp, *net)
             {
-                t.regional += centers[0].1.euclid(centers[1].1) * 1.0e-6;
+                t.regional += crate::units::distance_mm(centers[0].1.euclid(centers[1].1));
             }
             let ax = comps[a].placement.pos.x.to_mm();
             let ay = comps[a].placement.pos.y.to_mm();

@@ -25,7 +25,7 @@ pub fn joule_source(
         if i <= 0.0 {
             continue;
         }
-        let len_m = t.start.euclid(t.end) * 1.0e-9; // nm → m
+        let len_m = crate::units::distance(t.start.euclid(t.end)).into_base(); // nm → m
         if len_m <= 0.0 {
             continue;
         }

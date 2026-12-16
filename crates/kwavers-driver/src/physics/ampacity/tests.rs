@@ -3,10 +3,40 @@ use crate::geom::Nm;
 
 #[test]
 fn ipc2221_canonical_point() {
-    let w = ipc2221_min_width(1.0, 10.0, 1.0, false).to_mm();
+    let w = ipc2221_min_width(
+        crate::ElectricCurrent::from_base(1.0),
+        crate::TemperatureDifference::from_base(10.0),
+        1.0,
+        false,
+    )
+    .to_mm();
     assert!((w - 0.30).abs() < 0.05, "expected ~0.30 mm, got {w:.3}");
-    assert!(ipc2221_min_width(2.0, 10.0, 1.0, false) > ipc2221_min_width(1.0, 10.0, 1.0, false));
-    assert!(ipc2221_min_width(1.0, 10.0, 1.0, true) > ipc2221_min_width(1.0, 10.0, 1.0, false));
+    assert!(
+        ipc2221_min_width(
+            crate::ElectricCurrent::from_base(2.0),
+            crate::TemperatureDifference::from_base(10.0),
+            1.0,
+            false
+        ) > ipc2221_min_width(
+            crate::ElectricCurrent::from_base(1.0),
+            crate::TemperatureDifference::from_base(10.0),
+            1.0,
+            false
+        )
+    );
+    assert!(
+        ipc2221_min_width(
+            crate::ElectricCurrent::from_base(1.0),
+            crate::TemperatureDifference::from_base(10.0),
+            1.0,
+            true
+        ) > ipc2221_min_width(
+            crate::ElectricCurrent::from_base(1.0),
+            crate::TemperatureDifference::from_base(10.0),
+            1.0,
+            false
+        )
+    );
 }
 
 #[test]
@@ -85,4 +115,17 @@ fn detects_undersized_hv_track() {
     assert!(d[0].required_mm > d[0].actual_mm);
     // At 0.5 A the 0.25 mm track is adequate.
     assert!(ampacity_check(&b, |_| 0.5, 10.0, 1.0).is_empty());
+}
+
+#[test]
+fn copper_section_recovers_rated_current() {
+    let width = ipc2221_min_width(
+        crate::ElectricCurrent::from_base(1.),
+        crate::TemperatureDifference::from_base(10.),
+        1.,
+        false,
+    );
+    let metres = crate::units::board_length(width).into_base();
+    let area = metres * 34.8e-6 / (25.4e-6_f64).powi(2);
+    assert!((0.048 * 10_f64.powf(0.44) * area.powf(0.725) - 1.).abs() < 3e-6);
 }

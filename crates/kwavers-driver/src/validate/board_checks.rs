@@ -29,10 +29,10 @@ pub fn min_hv_spacing_mm(board: &Board) -> f64 {
             if ni == nj || !(is_hv(ni) || is_hv(nj)) {
                 continue;
             }
-            let d = pi.euclid(pj) * 1.0e-6; // nm → mm
-                                            // Pads on the same component are at fixed distance (e.g. QFN pads at 0.5 mm pitch).
-                                            // Since courtyard clearance is 2.0 mm, pads on different components are at least 2.0 mm apart.
-                                            // Any pad-to-pad distance < 1.0 mm is therefore on the same component and exempt from creepage.
+            let d = crate::units::distance_mm(pi.euclid(pj)); // nm → mm
+                                                              // Pads on the same component are at fixed distance (e.g. QFN pads at 0.5 mm pitch).
+                                                              // Since courtyard clearance is 2.0 mm, pads on different components are at least 2.0 mm apart.
+                                                              // Any pad-to-pad distance < 1.0 mm is therefore on the same component and exempt from creepage.
             if !is_via_i && !is_via_j && d < 1.0 {
                 continue;
             }
@@ -77,8 +77,13 @@ pub fn worst_ampacity_margin_mm(
         if !actual.is_finite() {
             continue; // net not routed with tracks (e.g. single pad)
         }
-        let required =
-            crate::physics::ampacity::ipc2221_min_width(i, dt_c, copper_oz, true).to_mm();
+        let required = crate::physics::ampacity::ipc2221_min_width(
+            crate::ElectricCurrent::from_base(i),
+            crate::TemperatureDifference::from_base(dt_c),
+            copper_oz,
+            true,
+        )
+        .to_mm();
         worst = worst.min(actual - required);
     }
     worst
@@ -181,7 +186,7 @@ pub fn net_length_mm(board: &Board, net: NetId) -> f64 {
         .tracks
         .iter()
         .filter(|t| t.net == net)
-        .map(|t| t.start.euclid(t.end) * 1.0e-6)
+        .map(|t| crate::units::distance_mm(t.start.euclid(t.end)))
         .sum()
 }
 

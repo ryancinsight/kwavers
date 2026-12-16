@@ -56,7 +56,7 @@ pub fn ir_drop(
         if t.net != net {
             continue;
         }
-        let len_m = t.start.euclid(t.end) * 1.0e-9;
+        let len_m = crate::units::distance(t.start.euclid(t.end)).into_base();
         if len_m <= 0.0 {
             continue;
         }

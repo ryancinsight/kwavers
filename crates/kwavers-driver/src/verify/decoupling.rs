@@ -42,7 +42,7 @@ pub fn decoupling_proximity(
         if !d_nm.is_finite() {
             d_nm = c.placement.pos.euclid(ic_comp.placement.pos);
         }
-        let d = d_nm * 1.0e-6; // nm → mm
+        let d = crate::units::distance_mm(d_nm); // nm → mm
         if d > max_dist_mm {
             far_caps.push((c.refdes.clone(), d, max_dist_mm));
         }

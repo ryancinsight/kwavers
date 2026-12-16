@@ -34,7 +34,13 @@ pub fn widen_for_ampacity(
         if i_rms <= 0.0 {
             continue;
         }
-        let target = crate::physics::ampacity::ipc2221_min_width(i_rms, dt_c, oz, true).0 as f64;
+        let target = crate::physics::ampacity::ipc2221_min_width(
+            crate::ElectricCurrent::from_base(i_rms),
+            crate::TemperatureDifference::from_base(dt_c),
+            oz,
+            true,
+        )
+        .0 as f64;
         let cur = t.width.0 as f64;
         if target <= cur {
             continue; // already adequate
@@ -53,7 +59,13 @@ pub fn widen_for_ampacity(
                 o.width.0 as f64
             } else {
                 let oi = current_of(o.net);
-                (crate::physics::ampacity::ipc2221_min_width(oi.max(0.0), dt_c, oz, true).0 as f64)
+                (crate::physics::ampacity::ipc2221_min_width(
+                    crate::ElectricCurrent::from_base(oi.max(0.0)),
+                    crate::TemperatureDifference::from_base(dt_c),
+                    oz,
+                    true,
+                )
+                .0 as f64)
                     .max(o.width.0 as f64)
             };
             let d = dist_seg_seg(t.start, t.end, o.start, o.end);

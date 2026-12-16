@@ -10,13 +10,19 @@ pub fn copper_thickness_m(copper_oz: f64) -> f64 {
 
 /// Minimum IPC-2221 track width for `current_a` at a `dt_c` °C rise.
 #[must_use]
-pub fn ipc2221_min_width(current_a: f64, dt_c: f64, copper_oz: f64, internal: bool) -> Nm {
+pub fn ipc2221_min_width(
+    current: crate::ElectricCurrent,
+    rise: crate::TemperatureDifference,
+    copper_oz: f64,
+    internal: bool,
+) -> Nm {
+    let (current_a, dt_c) = (current.into_base(), rise.into_base());
     if current_a <= 0.0 || dt_c <= 0.0 {
         return Nm(0);
     }
     let k = if internal { 0.024 } else { 0.048 };
     let area_mil2 = (current_a / (k * dt_c.powf(0.44))).powf(1.0 / 0.725);
-    let thickness_mil = 1.378 * copper_oz; // 1 oz ≈ 1.378 mil
+    let thickness_mil = copper_thickness_m(copper_oz) / 25.4e-6;
     let width_mil = area_mil2 / thickness_mil;
     Nm::from_mm(width_mil * 0.0254) // mil → mm
 }
@@ -60,7 +66,12 @@ pub fn ampacity_check(
     let mut out = Vec::new();
     for (net_id, w) in narrowest {
         let net = NetId(net_id);
-        let need = ipc2221_min_width(current_a(net), dt_c, copper_oz, false);
+        let need = ipc2221_min_width(
+            crate::ElectricCurrent::from_base(current_a(net)),
+            crate::TemperatureDifference::from_base(dt_c),
+            copper_oz,
+            false,
+        );
         if w < need.0 {
             out.push(AmpacityDeficit {
                 net,
