@@ -56,11 +56,12 @@ pub fn pressure_derating(attenuation_db: f64) -> f64 {
 /// **SSOT distinction**: this function returns the **continuous-RMS** intensity. For pulsed
 /// operation use [`isppa_w_per_m2`], which takes peak-negative pressure + duty factor.
 #[must_use]
-pub fn acoustic_intensity_w_per_m2(p_rms_pa: f64, z0_rayl: f64) -> f64 {
-    if z0_rayl <= 0.0 {
+pub fn acoustic_intensity_w_per_m2(pressure: Pressure, impedance: AcousticImpedance) -> f64 {
+    if impedance.into_base() <= 0.0 {
         return 0.0;
     }
-    p_rms_pa * p_rms_pa / z0_rayl
+    let intensity: Intensity = pressure * pressure / impedance;
+    intensity.into_base()
 }
 
 /// Duty-weighted sinusoidal intensity (W/m²) from peak rarefactional pressure.

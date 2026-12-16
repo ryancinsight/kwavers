@@ -9,7 +9,8 @@ use super::reactive::driver_efficiency;
 /// temperature rise is ~linear in dissipation, and pulser dissipation is ~linear in duty, so from a
 /// solved operating point (`current_duty`, `current_rise_k`) the headroom scales: `D_max = D ·
 /// (ΔT_limit / ΔT)`, capped at 1.0 (CW). The binding driver-design constraint linking the loss model
-/// to the thermal envelope.
+/// to the thermal envelope. Invalid inputs and exhausted headroom yield zero.
+/// A zero rise at a positive measured duty leaves the full range available.
 #[must_use]
 pub fn max_safe_duty(
     current_duty: f64,
@@ -17,7 +18,16 @@ pub fn max_safe_duty(
     limit: crate::TemperatureDifference,
 ) -> f64 {
     let (current_rise_k, limit_rise_k) = (current.into_base(), limit.into_base());
-    if current_rise_k <= 0.0 || current_duty <= 0.0 {
+    if !(0.0..=1.0).contains(&current_duty)
+        || current_duty == 0.0
+        || !current_rise_k.is_finite()
+        || current_rise_k < 0.0
+        || !limit_rise_k.is_finite()
+        || limit_rise_k <= 0.0
+    {
+        return 0.0;
+    }
+    if current_rise_k == 0.0 {
         return 1.0;
     }
     (current_duty * limit_rise_k / current_rise_k).min(1.0)

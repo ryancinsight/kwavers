@@ -309,7 +309,7 @@ pub(crate) fn detect_parallel_bus_length_mismatch_violations(
 
     let mut count = 0;
     let mut pts = Vec::new();
-    let tolerance_mm = rules.parallel_bus_length_tolerance.0 as f64 * 1.0e-6;
+    let tolerance_mm = rules.parallel_bus_length_tolerance.to_mm();
     for nets in groups.values() {
         if nets.len() < 2 {
             continue;

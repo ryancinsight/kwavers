@@ -47,7 +47,7 @@ pub fn parasitic_ac_coupling_check(board: &Board) -> AcCouplingReport {
 
     for i in 0..tr.len() {
         let ti = &tr[i];
-        let w_i = ti.width.0 as f64 * 1.0e-6;
+        let w_i = ti.width.to_mm();
         let is_i_sw = is_switching(ti.net);
         let is_i_gnd = is_ground(ti.net);
 
@@ -108,9 +108,9 @@ pub fn parasitic_ac_coupling_check(board: &Board) -> AcCouplingReport {
             }
 
             if overlap_nm > 0.0 && spacing_nm > 0.0 {
-                let spacing = spacing_nm * 1.0e-6;
+                let spacing = crate::units::distance_mm(spacing_nm);
                 if spacing > 0.0 && spacing <= 2.0 {
-                    let len = overlap_nm * 1.0e-6;
+                    let len = crate::units::distance_mm(overlap_nm);
                     let c_seg = len * 0.008 * (1.0 + 2.0 * w_i / spacing).ln();
                     *net_caps.entry(sw_net).or_default() += c_seg;
                     net_hotspots.entry(sw_net).or_default().push(midpoint);

@@ -23,15 +23,19 @@ pub fn max_safe_duty_thermal(op: &PulserOp, thermal: &ThermalContext) -> f64 {
     // Dissipation at D = 1.0 (worst case, cold Rds_on — conservative).
     let op_d1 = PulserOp { duty: 1.0, ..*op };
     let p_at_d1 = pulser_dissipation(&op_d1).device_total;
-    if p_at_d1 <= 0.0 || thermal.theta_jc_k_per_w <= 0.0 {
-        return 1.0;
-    }
-    let headroom = thermal.t_j_max_k - thermal.t_ambient_k - thermal.board_rise_k;
-    let headroom = headroom.into_base();
-    if headroom <= 0.0 {
+    if !thermal.theta_jc_k_per_w.is_finite()
+        || thermal.theta_jc_k_per_w < 0.0
+        || !p_at_d1.is_finite()
+        || p_at_d1 < 0.0
+    {
         return 0.0;
     }
-    (headroom / (thermal.theta_jc_k_per_w * p_at_d1)).min(1.0)
+    let headroom = thermal.t_j_max_k - thermal.t_ambient_k - thermal.board_rise_k;
+    crate::driver::max_safe_duty(
+        1.0,
+        crate::TemperatureDifference::from_base(thermal.theta_jc_k_per_w * p_at_d1),
+        headroom,
+    )
 }
 
 /// Check whether the switching-node ringing would push the drain voltage above a device breakdown margin.

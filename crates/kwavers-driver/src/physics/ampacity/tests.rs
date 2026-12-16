@@ -110,11 +110,22 @@ fn detects_undersized_hv_track() {
         net: vpp,
     });
     // 3 A needs ~0.7 mm; a 0.25 mm track is a deficit.
-    let d = ampacity_check(&b, |_| 3.0, 10.0, 1.0);
+    let d = ampacity_check(
+        &b,
+        |_| crate::ElectricCurrent::from_base(3.0),
+        crate::TemperatureDifference::from_base(10.0),
+        1.0,
+    );
     assert_eq!(d.len(), 1);
     assert!(d[0].required_mm > d[0].actual_mm);
     // At 0.5 A the 0.25 mm track is adequate.
-    assert!(ampacity_check(&b, |_| 0.5, 10.0, 1.0).is_empty());
+    assert!(ampacity_check(
+        &b,
+        |_| crate::ElectricCurrent::from_base(0.5),
+        crate::TemperatureDifference::from_base(10.0),
+        1.0
+    )
+    .is_empty());
 }
 
 #[test]

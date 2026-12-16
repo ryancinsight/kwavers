@@ -82,7 +82,10 @@ pub fn evaluate_design_point(
     // ── Acoustic ────────────────────────────────────────────────────────────────────────────
     let fp_gain = focal_pressure_gain(array.n_elements);
     // Intensity model: 1 Pa source at a single element; coherent gain N^2 for intensity.
-    let acoustic_intensity_w_m2_per_pa2 = acoustic_intensity_w_per_m2(1.0, z0_rayl);
+    let acoustic_intensity_w_m2_per_pa2 = acoustic_intensity_w_per_m2(
+        aequitas::systems::si::quantities::Pressure::from_base(1.0),
+        aequitas::systems::si::quantities::AcousticImpedance::from_base(z0_rayl),
+    );
     let sigma = nonlinear_shock_parameter(
         // Representative peak pressure estimate from acoustic output power and aperture.
         // p_acoustic ≈ sqrt(2 · I · Z0); I ≈ p_acoustic_w / (π/4 · aperture²).

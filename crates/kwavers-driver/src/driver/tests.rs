@@ -316,3 +316,16 @@ fn charge_energy_and_rise_oracle() {
         assert!((got - want).abs() < 1e-12, "{got} vs {want}");
     }
 }
+
+#[test]
+fn invalid_limits_never_enable_continuous_drive() {
+    let rise = TemperatureDifference::from_base;
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -1.0] {
+        assert_eq!(max_safe_duty(0.1, rise(20.), rise(bad)), 0.);
+        assert_eq!(max_safe_duty(0.1, rise(bad), rise(40.)), 0.);
+        assert_eq!(max_safe_duty(bad, rise(20.), rise(40.)), 0.);
+    }
+    assert_eq!(max_safe_duty(0.1, rise(0.), rise(0.)), 0.);
+    assert_eq!(max_safe_duty(0., rise(0.), rise(40.)), 0.);
+    assert_eq!(max_safe_duty(0.1, rise(0.), rise(40.)), 1.);
+}

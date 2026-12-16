@@ -145,15 +145,31 @@ fn focal_gain_equals_channel_count() {
 #[test]
 fn acoustic_intensity_from_pressure() {
     // Water Z₀ = 1.48e6 Rayl. For p_rms = 1 MPa: I = (1e6)²/1.48e6 ≈ 675 kW/m².
-    let i = acoustic_intensity_w_per_m2(1.0e6, 1.48e6);
+    let i = acoustic_intensity_w_per_m2(
+        Pressure::from_base(1.0e6),
+        AcousticImpedance::from_base(1.48e6),
+    );
     assert!(
         (i - 675_676.0).abs() < 1000.0,
         "expected ~675 kW/m², got {i:.0}"
     );
     // Double the pressure ⇒ 4× intensity (quadratic).
-    assert!((acoustic_intensity_w_per_m2(2.0e6, 1.48e6) - 4.0 * i).abs() < 100.0);
+    assert!(
+        (acoustic_intensity_w_per_m2(
+            Pressure::from_base(2.0e6),
+            AcousticImpedance::from_base(1.48e6)
+        ) - 4.0 * i)
+            .abs()
+            < 100.0
+    );
     // Zero impedance ⇒ 0.
-    assert_eq!(acoustic_intensity_w_per_m2(1.0e6, 0.0), 0.0);
+    assert_eq!(
+        acoustic_intensity_w_per_m2(
+            Pressure::from_base(1.0e6),
+            AcousticImpedance::from_base(0.0)
+        ),
+        0.0
+    );
 }
 
 #[test]
@@ -359,7 +375,8 @@ fn ssot_distinction_isppa_vs_intensity() {
 
     // Sinusoidal equivalence: p_rms = p_peak / √2 ⇒ cts intensity == ISPPA (duty = 1).
     let p_rms = p_peak / 2.0_f64.sqrt();
-    let i_cts_full = acoustic_intensity_w_per_m2(p_rms, z0);
+    let i_cts_full =
+        acoustic_intensity_w_per_m2(Pressure::from_base(p_rms), AcousticImpedance::from_base(z0));
     let i_sppa_full = isppa_w_per_m2(
         Pressure::from_base(p_peak),
         AcousticImpedance::from_base(z0),

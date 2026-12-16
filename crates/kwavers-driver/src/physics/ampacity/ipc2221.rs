@@ -8,7 +8,7 @@ pub fn copper_thickness_m(copper_oz: f64) -> f64 {
     copper_oz * 34.8e-6
 }
 
-/// Minimum IPC-2221 track width for `current_a` at a `dt_c` °C rise.
+/// Minimum IPC-2221 track width for `current_a` at a `rise` °C rise.
 #[must_use]
 pub fn ipc2221_min_width(
     current: crate::ElectricCurrent,
@@ -50,11 +50,11 @@ pub struct AmpacityDeficit {
 
 /// Check every routed net against its ampacity requirement; return the deficits.
 ///
-/// `current_a(net)` supplies the net's design (RMS) current; `dt_c` the allowed rise.
+/// `current_a(net)` supplies the net's design (RMS) current; `rise` the allowed rise.
 pub fn ampacity_check(
     board: &Board,
-    current_a: impl Fn(NetId) -> f64,
-    dt_c: f64,
+    current_a: impl Fn(NetId) -> crate::ElectricCurrent,
+    rise: crate::TemperatureDifference,
     copper_oz: f64,
 ) -> Vec<AmpacityDeficit> {
     // Narrowest routed width per net.
@@ -66,12 +66,7 @@ pub fn ampacity_check(
     let mut out = Vec::new();
     for (net_id, w) in narrowest {
         let net = NetId(net_id);
-        let need = ipc2221_min_width(
-            crate::ElectricCurrent::from_base(current_a(net)),
-            crate::TemperatureDifference::from_base(dt_c),
-            copper_oz,
-            false,
-        );
+        let need = ipc2221_min_width(current_a(net), rise, copper_oz, false);
         if w < need.0 {
             out.push(AmpacityDeficit {
                 net,

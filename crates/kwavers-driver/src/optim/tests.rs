@@ -156,3 +156,16 @@ fn hot_track_resistance_exceeds_cold() {
         (r_hot / r_cold - 1.0) * 100.0
     );
 }
+
+#[test]
+fn thermal_optimizer_checks_limit_even_without_heating() {
+    let mut context = ThermalContext {
+        theta_jc_k_per_w: 0.,
+        ..Default::default()
+    };
+    assert_eq!(max_safe_duty_thermal(&hv7355_op(), &context), 1.);
+    context.t_j_max_k = context.t_ambient_k;
+    assert_eq!(max_safe_duty_thermal(&hv7355_op(), &context), 0.);
+    context.t_j_max_k = crate::ThermodynamicTemperature::from_base(f64::NAN);
+    assert_eq!(max_safe_duty_thermal(&hv7355_op(), &context), 0.);
+}
