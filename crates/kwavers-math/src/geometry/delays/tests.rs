@@ -56,3 +56,50 @@ fn focus_firing_delays_equalise_arrival_at_focus() {
         assert_relative_eq!(phases[i], TWO_PI * MHZ_TO_HZ * delays[i], epsilon = 1e-12);
     }
 }
+
+#[test]
+fn plane_wave_firing_delays_follow_the_wavefront_and_oppose_steering_phases() {
+    let theta = 0.2_f64;
+    let direction = [theta.sin(), 0.0, theta.cos()];
+    let positions: Vec<[f64; 3]> = (0..5)
+        .map(|i| [(i as f64 - 2.0) * 1e-3, 0.0, 0.0])
+        .collect();
+    let delays = plane_wave_firing_delays(&positions, direction, SOUND_SPEED_TISSUE).unwrap();
+    let phases =
+        plane_wave_phase_delays(&positions, direction, MHZ_TO_HZ, SOUND_SPEED_TISSUE).unwrap();
+    let omega = TWO_PI * MHZ_TO_HZ;
+    for i in 0..positions.len() {
+        // An element farther along n̂ fires later by x_i sin θ / c (min = 0).
+        let expected = (positions[i][0] - positions[0][0]) * theta.sin() / SOUND_SPEED_TISSUE;
+        assert_relative_eq!(delays[i], expected, epsilon = 1e-18);
+        // Steering phases are −ω × arrival time: opposite sign, same slope.
+        assert_relative_eq!(
+            delays[i] - delays[0],
+            -(phases[i] - phases[0]) / omega,
+            epsilon = 1e-18
+        );
+    }
+    let steered =
+        spherical_steering_firing_delays(&positions, theta, 0.0, SOUND_SPEED_TISSUE).unwrap();
+    for i in 0..positions.len() {
+        assert_relative_eq!(steered[i], delays[i], epsilon = 1e-18);
+    }
+}
+
+#[test]
+fn plane_wave_compounding_delay_matches_montaldo_round_trip() {
+    // Montaldo et al. (2009) §II: τ = (x sinθ + z cosθ + √((x − x_e)² + z²))/c.
+    // Pixel (0, 20 mm), θ = 10°, elements at 0 and 9.6 mm, c = 1540 m/s.
+    let theta = 10.0_f64.to_radians();
+    let c = 1540.0;
+    let centre = plane_wave_compounding_delay(0.0, 0.02, 0.0, theta, c);
+    let edge = plane_wave_compounding_delay(0.0, 0.02, 9.6e-3, theta, c);
+    assert_relative_eq!(centre, 25.78e-6, epsilon = 0.01e-6);
+    assert_relative_eq!(edge, 27.20e-6, epsilon = 0.01e-6);
+    // Broadside, element under the pixel: the round trip is 2z/c.
+    assert_relative_eq!(
+        plane_wave_compounding_delay(3e-3, 0.02, 3e-3, 0.0, c),
+        0.04 / c,
+        epsilon = 1e-18
+    );
+}

@@ -11,7 +11,7 @@
 //!   (radians) are narrowband steering-vector phases `φ_i = −k n̂·r_i`, the
 //!   phase of `exp(−j k n̂·r_i)`. That is `−ω` times the plane-wave arrival
 //!   time, so these are *not* transmit delays. To launch a plane wave along
-//!   `n̂`, use plane-wave firing delays.
+//!   `n̂`, fire with [`plane_wave_firing_delays`].
 //!
 //! # References
 //!
@@ -77,6 +77,30 @@ pub fn focus_phase_delays(
     Ok(delays)
 }
 
+/// Transmit firing delays \[s\] that launch a plane wave along unit `direction`.
+///
+/// `τ_i = (n̂·r_i − min_j n̂·r_j)/c`: an element farther along `n̂` fires later,
+/// by the time the wavefront takes to reach it (Szabo 2014, §7.3).
+///
+/// # Errors
+/// - Returns `KwaversError::InvalidInput` if `element_positions` is empty or
+///   non-finite, `direction` is not a unit vector, or `sound_speed` is not
+///   positive and finite.
+pub fn plane_wave_firing_delays(
+    element_positions: &[[f64; 3]],
+    direction: [f64; 3],
+    sound_speed: f64,
+) -> KwaversResult<Array1<f64>> {
+    validate_positive("Sound speed", sound_speed)?;
+    let projections = projections(element_positions, direction)?;
+    let min_projection = projections.iter().copied().fold(f64::INFINITY, f64::min);
+    let mut delays = Array1::<f64>::zeros([projections.len()]);
+    for (delay, &projection) in delays.iter_mut().zip(&projections) {
+        *delay = (projection - min_projection) / sound_speed;
+    }
+    Ok(delays)
+}
+
 /// Narrowband plane-wave steering-vector phases \[rad\]: `φ_i = −k n̂·r_i`.
 ///
 /// This is the phase of `exp(−j k n̂·r_i)` (see the module sign conventions);
@@ -120,6 +144,22 @@ pub fn spherical_steering_phase_delays(
     plane_wave_phase_delays(element_positions, direction, frequency, sound_speed)
 }
 
+/// Transmit firing delays \[s\] that steer toward polar angle `theta` and
+/// azimuth `phi`; [`plane_wave_firing_delays`] along [`spherical_direction`].
+///
+/// # Errors
+/// - Returns `KwaversError::InvalidInput` if the angles are non-finite, or for
+///   any input [`plane_wave_firing_delays`] rejects.
+pub fn spherical_steering_firing_delays(
+    element_positions: &[[f64; 3]],
+    theta: f64,
+    phi: f64,
+    sound_speed: f64,
+) -> KwaversResult<Array1<f64>> {
+    let direction = spherical_direction(theta, phi)?;
+    plane_wave_firing_delays(element_positions, direction, sound_speed)
+}
+
 /// Unit direction `(sin θ cos φ, sin θ sin φ, cos θ)` for polar angle `theta`
 /// from +z and azimuth `phi` in the xy-plane.
 ///
@@ -136,6 +176,43 @@ pub fn spherical_direction(theta: f64, phi: f64) -> KwaversResult<[f64; 3]> {
         theta.sin() * phi.sin(),
         theta.cos(),
     ])
+}
+
+/// Transmit leg \[s\] of coherent plane-wave compounding: the time at which a
+/// plane wave tilted by `tilt_angle` from +z, launched through the origin at
+/// `t = 0`, reaches pixel `(x, z)`: `(x sin θ + z cos θ)/c` (Montaldo et al.
+/// 2009, §II).
+#[must_use]
+pub fn plane_wave_transmit_delay(
+    pixel_x: f64,
+    pixel_z: f64,
+    tilt_angle: f64,
+    sound_speed: f64,
+) -> f64 {
+    pixel_x.mul_add(tilt_angle.sin(), pixel_z * tilt_angle.cos()) / sound_speed
+}
+
+/// Receive leg \[s\] from pixel `(x, z)` back to an element at `(x_e, 0)`:
+/// `√((x − x_e)² + z²)/c` (Montaldo et al. 2009, §II).
+#[must_use]
+pub fn receive_delay(pixel_x: f64, pixel_z: f64, element_x: f64, sound_speed: f64) -> f64 {
+    (pixel_x - element_x).hypot(pixel_z) / sound_speed
+}
+
+/// Round-trip delay \[s\] of coherent plane-wave compounding for an element at
+/// `(x_e, 0)` and pixel `(x, z)`:
+/// `τ = (x sin θ + z cos θ + √((x − x_e)² + z²))/c` (Montaldo et al. 2009, §II),
+/// the sum of [`plane_wave_transmit_delay`] and [`receive_delay`].
+#[must_use]
+pub fn plane_wave_compounding_delay(
+    pixel_x: f64,
+    pixel_z: f64,
+    element_x: f64,
+    tilt_angle: f64,
+    sound_speed: f64,
+) -> f64 {
+    plane_wave_transmit_delay(pixel_x, pixel_z, tilt_angle, sound_speed)
+        + receive_delay(pixel_x, pixel_z, element_x, sound_speed)
 }
 
 fn validate_positive(name: &str, value: f64) -> KwaversResult<()> {
