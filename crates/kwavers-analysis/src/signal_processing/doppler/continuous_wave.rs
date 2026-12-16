@@ -1,18 +1,16 @@
 //! Continuous-Wave (CW) Doppler.
 //!
 //! Continuous-wave Doppler insonifies with an unmodulated tone and listens on a
-//! separate element. Because there is no pulsing, there is **no pulse-repetition
-//! frequency and hence no Nyquist velocity limit**: the full Doppler spectrum is
-//! recovered without aliasing, at the cost of range resolution (all scatterers
-//! along the beam contribute). It is the method of choice for high-velocity jets
-//! (aortic stenosis, regurgitation) that alias under pulsed-wave Doppler.
+//! separate element. The receiver's actual sampling and decimation rates
+//! limit the unambiguous spectrum. CW has no pulse repetition constraint
+//! and combines scatterers along the beam without range resolution.
 //!
 //! # Method
 //!
 //! The received tone at frequency `f₀ + f_d` is quadrature-demodulated against
 //! the transmit carrier `f₀`, producing a complex baseband whose instantaneous
-//! frequency is the signed Doppler shift `f_d`. A short moving-average removes
-//! the `2f₀` image. The baseband spectrum (two-sided, via FFT + `fftshift`) maps
+//! frequency is the signed Doppler shift `f_d`. A short moving average attenuates
+//! the `2f₀` image. The baseband spectrum (two-sided, in centred FFT order) maps
 //! bin frequency to signed velocity through the Doppler equation
 //!
 //! ```text
@@ -28,7 +26,8 @@
 //! - Jensen, J. A. (1996). *Estimation of Blood Velocities Using Ultrasound*.
 //!   Cambridge University Press.
 
-use apollo::{fft_1d_complex, fftshift, Complex64};
+use aequitas::systems::si::quantities::{Angle, Frequency, Velocity};
+use apollo::{fft_1d_complex, Complex64};
 use kwavers_core::constants::fundamental::SOUND_SPEED_TISSUE;
 use kwavers_core::constants::numerical::TWO_PI;
 use kwavers_core::error::{KwaversError, KwaversResult};
@@ -38,33 +37,33 @@ use leto::Array1;
 #[derive(Debug, Clone, Copy)]
 pub struct CwDopplerConfig {
     /// Transmit (carrier) frequency `f₀` `Hz`.
-    pub center_frequency: f64,
+    pub center_frequency: Frequency,
     /// Receiver sampling rate `f_s` `Hz`.
-    pub sampling_rate: f64,
+    pub sampling_rate: Frequency,
     /// Baseband (post-demodulation) analysis rate `f_bb` `Hz`.
     ///
-    /// The mixed-down signal is decimated to this rate before spectral analysis.
+    /// Target rate. For integer decimation use the actual rate fs / decimation below.
     /// It sets the velocity resolution (`Δv = c·f_bb/(2 f₀ N_bb)`) and the
     /// unambiguous velocity range (`±c·f_bb/(4 f₀)`). Because `f_bb` is chosen by
     /// the receiver — not tied to a pulse-repetition frequency or depth — CW
     /// Doppler avoids the pulsed-wave Nyquist limit.
-    pub baseband_rate: f64,
+    pub baseband_rate: Frequency,
     /// Speed of sound `c` [m/s].
-    pub sound_speed: f64,
+    pub sound_speed: Velocity,
     /// Beam-to-flow angle `θ` `rad`.
-    pub angle: f64,
+    pub angle: Angle,
 }
 
 impl CwDopplerConfig {
     /// Construct with explicit parameters; `sound_speed` defaults to soft tissue
     /// and the baseband rate to 100 kHz (covers physiological velocities).
     #[must_use]
-    pub fn new(center_frequency: f64, sampling_rate: f64, angle: f64) -> Self {
+    pub fn new(center_frequency: Frequency, sampling_rate: Frequency, angle: Angle) -> Self {
         Self {
             center_frequency,
             sampling_rate,
-            baseband_rate: 100e3,
-            sound_speed: SOUND_SPEED_TISSUE,
+            baseband_rate: Frequency::from_base(100e3),
+            sound_speed: Velocity::from_base(SOUND_SPEED_TISSUE),
             angle,
         }
     }
@@ -72,20 +71,35 @@ impl CwDopplerConfig {
     /// Decimation factor `f_s / f_bb` (≥ 1).
     #[must_use]
     pub fn decimation(&self) -> usize {
-        ((self.sampling_rate / self.baseband_rate).round() as usize).max(1)
+        ((self.sampling_rate.into_base() / self.baseband_rate.into_base()).round() as usize).max(1)
     }
 
     /// Convert a signed Doppler frequency `Hz` to a signed velocity [m/s].
     #[must_use]
-    pub fn velocity_from_frequency(&self, f_d: f64) -> f64 {
-        f_d * self.sound_speed / (2.0 * self.center_frequency * self.angle.cos())
+    pub fn velocity_from_frequency(&self, shift: Frequency) -> KwaversResult<Velocity> {
+        Ok(self.scale()?.velocity(shift))
+    }
+    fn scale(&self) -> KwaversResult<super::Convention> {
+        if !self.sampling_rate.into_base().is_finite()
+            || self.sampling_rate.into_base() <= 2. * self.center_frequency.into_base()
+        {
+            return Err(KwaversError::InvalidInput(
+                "CW carrier must be below RF Nyquist".into(),
+            ));
+        }
+        super::Convention::new(
+            self.center_frequency,
+            self.sound_speed,
+            self.angle,
+            self.baseband_rate,
+        )
     }
 }
 
 /// Two-sided Doppler spectrum: signed velocities and matching spectral power.
 #[derive(Debug, Clone)]
 pub struct CwSpectrum {
-    /// Signed velocity axis [m/s], ascending (negative = away from transducer).
+    /// Angle-corrected velocity [m/s] in ascending signed frequency order.
     pub velocity: Array1<f64>,
     /// Power at each velocity bin (|FFT|²).
     pub power: Array1<f64>,
@@ -149,8 +163,8 @@ impl ContinuousWaveDoppler {
     /// Panics if a caller-supplied shape or an internal analysis state violates
     /// the precondition required by this operation.
     pub fn demodulate(&self, rf: &[f64]) -> Array1<Complex64> {
-        let fs = self.config.sampling_rate;
-        let f0 = self.config.center_frequency;
+        let fs = self.config.sampling_rate.into_base();
+        let f0 = self.config.center_frequency.into_base();
         let d = self.config.decimation();
         let n = rf.len();
         let n_bb = n / d;
@@ -176,7 +190,7 @@ impl ContinuousWaveDoppler {
     /// Compute the two-sided Doppler velocity spectrum from a received signal.
     ///
     /// # Errors
-    /// Returns `KwaversError::InvalidInput` when `rf` is empty.
+    /// Returns `KwaversError::InvalidInput` for empty RF or invalid geometry or sampling.
     ///
     /// # Panics
     ///
@@ -188,23 +202,21 @@ impl ContinuousWaveDoppler {
                 "CW Doppler received signal is empty".to_owned(),
             ));
         }
+        let scale = self.config.scale()?;
         let baseband = self.demodulate(rf);
         let n = baseband.len();
         let spectrum = fft_1d_complex(&baseband);
         // Center zero frequency for a symmetric signed-velocity axis.
-        let shifted = fftshift(
-            spectrum
-                .as_slice()
-                .expect("invariant: FFT output is contiguous"),
-        );
-        let f_bb = self.config.baseband_rate;
+        let f_bb = self.config.sampling_rate.into_base() / self.config.decimation() as f64;
         // Bin k (after shift) → baseband frequency (k − n/2)·f_bb/n.
         let half = (n / 2) as f64;
         let velocity = Array1::from_shape_fn([n], |idx| {
             let f_d = (idx[0] as f64 - half) * f_bb / n as f64;
-            self.config.velocity_from_frequency(f_d)
+            scale.velocity(Frequency::from_base(f_d)).into_base()
         });
-        let power = Array1::from_shape_fn([n], |idx| shifted[idx[0]].norm_sqr());
+        let power = Array1::from_shape_fn([n], |idx| {
+            spectrum[super::Convention::fft_index(idx[0], n)].norm_sqr()
+        });
         Ok(CwSpectrum { velocity, power })
     }
 }

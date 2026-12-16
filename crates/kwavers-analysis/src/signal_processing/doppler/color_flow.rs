@@ -28,7 +28,24 @@ impl Default for ColorFlowConfig {
 }
 
 /// 2D velocity map result
-pub type VelocityMap = Array2<f64>;
+#[derive(Debug, Clone)]
+pub struct VelocityMap(Array2<f64>);
+impl VelocityMap {
+    /// Borrow the underlying SI buffer without allocating a second image.
+    pub fn metres_per_second(&self) -> &Array2<f64> {
+        &self.0
+    }
+    /// Return a typed sample inside the image.
+    pub fn at(
+        &self,
+        depth: usize,
+        beam: usize,
+    ) -> Option<aequitas::systems::si::quantities::Velocity> {
+        let [h, w] = self.0.shape();
+        (depth < h && beam < w)
+            .then(|| aequitas::systems::si::quantities::Velocity::from_base(self.0[[depth, beam]]))
+    }
+}
 
 /// Color flow imaging processor
 #[derive(Debug)]
@@ -43,7 +60,7 @@ impl ColorFlowImaging {
     #[must_use]
     pub fn new(config: ColorFlowConfig) -> Self {
         let estimator = AutocorrelationEstimator::new(config.autocorrelation.clone());
-        let wall_filter = WallFilter::new(config.wall_filter.clone());
+        let wall_filter = WallFilter::new(config.wall_filter.clone(), config.autocorrelation.prf);
 
         Self {
             config,
@@ -69,11 +86,12 @@ impl ColorFlowImaging {
         }
 
         Ok(DopplerResult {
-            velocity,
+            velocity: VelocityMap(velocity),
             variance,
             power: None,
             center_frequency: self.config.autocorrelation.center_frequency,
             prf: self.config.autocorrelation.prf,
+            beam_angle: self.config.autocorrelation.beam_angle,
         })
     }
 
@@ -90,6 +108,9 @@ impl ColorFlowImaging {
     fn spatial_average(data: &Array2<f64>, axial: usize, lateral: usize) -> Array2<f64> {
         let [n_depths, n_beams] = data.shape();
         let mut averaged = data.clone();
+        if axial == 0 || lateral == 0 || axial > n_depths || lateral > n_beams {
+            return averaged;
+        }
 
         let axial_half = axial / 2;
         let lateral_half = lateral / 2;
@@ -132,7 +153,6 @@ mod tests {
             autocorrelation: AutocorrelationConfig::default(),
             wall_filter: WallFilterConfig {
                 filter_type: WallFilterType::HighPass,
-                prf: 4e3,
             },
             spatial_averaging: None,
         }
@@ -151,8 +171,8 @@ mod tests {
         let cfi = ColorFlowImaging::new(cfg_no_avg());
         let iq = Array3::<Complex64>::zeros((10, 8, 4));
         let result = cfi.process(&iq.view()).unwrap();
-        assert_eq!(result.velocity.shape(), [8, 4]);
-        for &val in result.velocity.iter() {
+        assert_eq!(result.velocity.metres_per_second().shape(), [8, 4]);
+        for &val in result.velocity.metres_per_second().iter() {
             assert_eq!(val, 0.0, "zero IQ must yield zero velocity, got {val}");
         }
     }
@@ -171,12 +191,12 @@ mod tests {
         let result = cfi.process(&iq.view()).unwrap();
         assert_eq!(
             result.center_frequency, f0,
-            "center_frequency mismatch: expected {f0}, got {}",
+            "center_frequency mismatch: expected {f0:?}, got {:?}",
             result.center_frequency
         );
         assert_eq!(
             result.prf, prf,
-            "prf mismatch: expected {prf}, got {}",
+            "prf mismatch: expected {prf:?}, got {:?}",
             result.prf
         );
         assert_eq!(result.power, None, "power should be None");
@@ -190,7 +210,11 @@ mod tests {
         let cfi = ColorFlowImaging::new(cfg_no_avg());
         let iq = Array3::<Complex64>::zeros((10, 16, 8));
         let result = cfi.process(&iq.view()).unwrap();
-        assert_eq!(result.velocity.shape(), [16, 8], "velocity shape wrong");
+        assert_eq!(
+            result.velocity.metres_per_second().shape(),
+            [16, 8],
+            "velocity shape wrong"
+        );
         assert_eq!(result.variance.shape(), [16, 8], "variance shape wrong");
     }
 
@@ -207,14 +231,13 @@ mod tests {
             autocorrelation: AutocorrelationConfig::default(),
             wall_filter: WallFilterConfig {
                 filter_type: WallFilterType::HighPass,
-                prf: 4e3,
             },
             spatial_averaging: Some((3, 3)),
         };
         let cfi = ColorFlowImaging::new(cfg);
         let iq = Array3::<Complex64>::zeros((10, 8, 8));
         let result = cfi.process(&iq.view()).unwrap();
-        for &val in result.velocity.iter() {
+        for &val in result.velocity.metres_per_second().iter() {
             assert_eq!(
                 val, 0.0,
                 "uniform zero map must remain zero after averaging, got {val}"

@@ -3,6 +3,7 @@
 use super::continuous_wave::{ContinuousWaveDoppler, CwDopplerConfig, CwSpectrum};
 use super::continuous_wave_vector_flow_fixture;
 use super::vector_flow::{VectorFlowEstimator, VectorVelocity};
+use aequitas::systems::si::quantities::{Angle, Frequency};
 use std::f64::consts::PI;
 
 // ── Continuous-wave Doppler ───────────────────────────────────────────────────
@@ -26,11 +27,20 @@ fn dv_of(spec: &CwSpectrum) -> f64 {
 
 #[test]
 fn cw_recovers_velocity_from_doppler_shift() {
-    let cfg = CwDopplerConfig::new(2.5e6, CW_FS, 0.0);
+    let cfg = CwDopplerConfig::new(
+        Frequency::from_base(2.5e6),
+        Frequency::from_base(CW_FS),
+        Angle::from_base(0.0),
+    );
     let cw = ContinuousWaveDoppler::new(cfg);
     let v_true = 1.2;
-    let f_d = 2.0 * v_true * cfg.center_frequency / cfg.sound_speed;
-    let rf = tone(cfg.center_frequency, f_d, cfg.sampling_rate, CW_N);
+    let f_d = 2.0 * v_true * cfg.center_frequency.into_base() / cfg.sound_speed.into_base();
+    let rf = tone(
+        cfg.center_frequency.into_base(),
+        f_d,
+        cfg.sampling_rate.into_base(),
+        CW_N,
+    );
 
     let spec = cw.spectrum(&rf).unwrap();
     let v_peak = spec.peak_velocity();
@@ -45,15 +55,25 @@ fn cw_recovers_velocity_from_doppler_shift() {
 fn cw_resolves_velocity_beyond_pulsed_wave_nyquist() {
     // PW at PRF 5 kHz, 2.5 MHz has Nyquist velocity ≈ 0.77 m/s; CW resolves
     // 2.0 m/s without aliasing (baseband Nyquist ≈ 15 m/s here).
-    let cfg = CwDopplerConfig::new(2.5e6, CW_FS, 0.0);
+    let cfg = CwDopplerConfig::new(
+        Frequency::from_base(2.5e6),
+        Frequency::from_base(CW_FS),
+        Angle::from_base(0.0),
+    );
     let cw = ContinuousWaveDoppler::new(cfg);
     let pw_prf = 5e3;
-    let v_nyquist_pw = pw_prf * cfg.sound_speed / (4.0 * cfg.center_frequency);
+    let v_nyquist_pw =
+        pw_prf * cfg.sound_speed.into_base() / (4.0 * cfg.center_frequency.into_base());
     let v_true = 2.0;
     assert!(v_true > v_nyquist_pw, "test premise: above PW Nyquist");
 
-    let f_d = 2.0 * v_true * cfg.center_frequency / cfg.sound_speed;
-    let rf = tone(cfg.center_frequency, f_d, cfg.sampling_rate, CW_N);
+    let f_d = 2.0 * v_true * cfg.center_frequency.into_base() / cfg.sound_speed.into_base();
+    let rf = tone(
+        cfg.center_frequency.into_base(),
+        f_d,
+        cfg.sampling_rate.into_base(),
+        CW_N,
+    );
     let spec = cw.spectrum(&rf).unwrap();
     let v_peak = spec.peak_velocity();
     assert!(
@@ -64,11 +84,20 @@ fn cw_resolves_velocity_beyond_pulsed_wave_nyquist() {
 
 #[test]
 fn cw_sign_encodes_flow_direction() {
-    let cfg = CwDopplerConfig::new(2.5e6, CW_FS, 0.0);
+    let cfg = CwDopplerConfig::new(
+        Frequency::from_base(2.5e6),
+        Frequency::from_base(CW_FS),
+        Angle::from_base(0.0),
+    );
     let cw = ContinuousWaveDoppler::new(cfg);
     let v_true = -0.8; // away from transducer ⇒ negative f_d
-    let f_d = 2.0 * v_true * cfg.center_frequency / cfg.sound_speed;
-    let rf = tone(cfg.center_frequency, f_d, cfg.sampling_rate, CW_N);
+    let f_d = 2.0 * v_true * cfg.center_frequency.into_base() / cfg.sound_speed.into_base();
+    let rf = tone(
+        cfg.center_frequency.into_base(),
+        f_d,
+        cfg.sampling_rate.into_base(),
+        CW_N,
+    );
     let spec = cw.spectrum(&rf).unwrap();
     let v_peak = spec.peak_velocity();
     assert!(
@@ -83,7 +112,11 @@ fn cw_sign_encodes_flow_direction() {
 
 #[test]
 fn cw_empty_signal_is_rejected() {
-    let cw = ContinuousWaveDoppler::new(CwDopplerConfig::new(2.5e6, CW_FS, 0.0));
+    let cw = ContinuousWaveDoppler::new(CwDopplerConfig::new(
+        Frequency::from_base(2.5e6),
+        Frequency::from_base(CW_FS),
+        Angle::from_base(0.0),
+    ));
     assert!(cw.spectrum(&[]).is_err());
 }
 

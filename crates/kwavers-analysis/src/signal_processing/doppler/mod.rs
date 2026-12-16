@@ -39,7 +39,8 @@
 //! For color flow imaging, velocity is estimated from the phase shift between successive pulses:
 //!
 //! ```text
-//! φ = arctan[Im(R₁) / Re(R₁)]
+//! R₁ = Σ conj(IQ[n]) · IQ[n+1]
+//! φ = atan2(Im(R₁), Re(R₁))
 //! v = (φ * c) / (4π * f₀ * T_prf * cos(θ))
 //! ```
 //!
@@ -66,6 +67,8 @@
 //! - Jensen, J.A. (1996). "Estimation of Blood Velocities Using Ultrasound". Cambridge University Press.
 //! - Kasai, C. et al. (1985). "Real-time two-dimensional blood flow imaging using an autocorrelation technique". *IEEE Trans. Sonics Ultrason.*, 32(3), 458-464.
 
+mod convention;
+use convention::Convention;
 pub mod autocorrelation;
 pub mod book_fixture;
 pub mod color_flow;
@@ -118,7 +121,7 @@ impl DopplerDefaults {
     pub const SPEED_OF_SOUND: f64 = kwavers_core::constants::fundamental::SOUND_SPEED_TISSUE;
 
     /// Maximum velocity before aliasing (m/s)
-    /// For cardiac: ±1.5 m/s, vascular: ±0.5 m/s
+    /// For cardiac: ±0.616 m/s, vascular: ±0.257 m/s
     #[must_use]
     pub fn max_velocity_cardiac() -> f64 {
         (Self::CARDIAC_PRF * Self::SPEED_OF_SOUND) / (4.0 * Self::CARDIAC_FREQUENCY)
@@ -153,3 +156,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod direction_tests;

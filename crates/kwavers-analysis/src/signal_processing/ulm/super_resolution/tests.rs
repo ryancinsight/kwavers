@@ -4,8 +4,9 @@ use super::reconstructor::SuperResReconstructor;
 use super::types::{RenderMode, SuperResConfig};
 use crate::signal_processing::ulm::microbubble_detection::BubbleDetection;
 use crate::signal_processing::ulm::tracking::BubbleTrack;
+use aequitas::systems::si::quantities::{Length, Time};
 
-fn make_track(positions: &[(f64, f64)]) -> BubbleTrack {
+fn make_track(positions: &[(f64, f64)]) -> crate::signal_processing::ulm::PhysicalTrack {
     let dets: Vec<BubbleDetection> = positions
         .iter()
         .enumerate()
@@ -25,14 +26,16 @@ fn make_track(positions: &[(f64, f64)]) -> BubbleTrack {
         gap: 0,
         active: false,
     }
+    .to_physical([Length::from_base(1.0); 2])
+    .unwrap()
 }
 
 #[test]
 fn test_histogram_single_localization() {
     let config = SuperResConfig {
-        x_extent: 1e-3,
-        z_extent: 1e-3,
-        pixel_size: 5e-6,
+        x_extent: Length::from_base(1e-3),
+        z_extent: Length::from_base(1e-3),
+        pixel_size: Length::from_base(5e-6),
         mode: RenderMode::Histogram,
         smooth_halfwidth: 0,
         ..Default::default()
@@ -56,9 +59,9 @@ fn test_histogram_single_localization() {
 #[test]
 fn test_histogram_multiple_localizations() {
     let config = SuperResConfig {
-        x_extent: 1e-3,
-        z_extent: 1e-3,
-        pixel_size: 5e-6,
+        x_extent: Length::from_base(1e-3),
+        z_extent: Length::from_base(1e-3),
+        pixel_size: Length::from_base(5e-6),
         mode: RenderMode::Histogram,
         smooth_halfwidth: 0,
         ..Default::default()
@@ -73,10 +76,10 @@ fn test_histogram_multiple_localizations() {
 #[test]
 fn test_gaussian_splat_peak_below_one() {
     let config = SuperResConfig {
-        x_extent: 500e-6,
-        z_extent: 500e-6,
-        pixel_size: 5e-6,
-        gauss_sigma: 20e-6,
+        x_extent: Length::from_base(500e-6),
+        z_extent: Length::from_base(500e-6),
+        pixel_size: Length::from_base(5e-6),
+        gauss_sigma: Length::from_base(20e-6),
         mode: RenderMode::GaussianSplat,
         smooth_halfwidth: 0,
         ..Default::default()
@@ -97,12 +100,12 @@ fn test_gaussian_splat_peak_below_one() {
 #[test]
 fn test_density_normalization() {
     let config = SuperResConfig {
-        x_extent: 1e-3,
-        z_extent: 1e-3,
-        pixel_size: 5e-6,
+        x_extent: Length::from_base(1e-3),
+        z_extent: Length::from_base(1e-3),
+        pixel_size: Length::from_base(5e-6),
         mode: RenderMode::Histogram,
         smooth_halfwidth: 0,
-        total_time_s: Some(2.0),
+        total_time_s: Some(Time::from_base(2.0)),
         ..Default::default()
     };
     let mut recon = SuperResReconstructor::new(config).unwrap();
@@ -132,9 +135,9 @@ fn test_density_image_error_without_time() {
 #[test]
 fn test_sliding_average_smoothing_constant_track() {
     let config = SuperResConfig {
-        x_extent: 1e-3,
-        z_extent: 1e-3,
-        pixel_size: 5e-6,
+        x_extent: Length::from_base(1e-3),
+        z_extent: Length::from_base(1e-3),
+        pixel_size: Length::from_base(5e-6),
         smooth_halfwidth: 2,
         ..Default::default()
     };
@@ -150,9 +153,9 @@ fn test_sliding_average_smoothing_constant_track() {
 #[test]
 fn test_sliding_average_reduces_noise() {
     let config = SuperResConfig {
-        x_extent: 2e-3,
-        z_extent: 2e-3,
-        pixel_size: 5e-6,
+        x_extent: Length::from_base(2e-3),
+        z_extent: Length::from_base(2e-3),
+        pixel_size: Length::from_base(5e-6),
         smooth_halfwidth: 2,
         ..Default::default()
     };
@@ -181,9 +184,9 @@ fn test_sliding_average_reduces_noise() {
 #[test]
 fn test_grid_size_matches_config() {
     let config = SuperResConfig {
-        x_extent: 0.01,
-        z_extent: 0.012,
-        pixel_size: 5e-6,
+        x_extent: Length::from_base(0.01),
+        z_extent: Length::from_base(0.012),
+        pixel_size: Length::from_base(5e-6),
         ..Default::default()
     };
     let recon = SuperResReconstructor::new(config).unwrap();
@@ -195,9 +198,9 @@ fn test_grid_size_matches_config() {
 #[test]
 fn test_out_of_bounds_localizations_ignored() {
     let config = SuperResConfig {
-        x_extent: 1e-3,
-        z_extent: 1e-3,
-        pixel_size: 5e-6,
+        x_extent: Length::from_base(1e-3),
+        z_extent: Length::from_base(1e-3),
+        pixel_size: Length::from_base(5e-6),
         mode: RenderMode::Histogram,
         smooth_halfwidth: 0,
         ..Default::default()

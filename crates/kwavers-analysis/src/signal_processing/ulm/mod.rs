@@ -219,7 +219,9 @@
 //! - `velocity_mapping`: velocity field reconstruction, wall shear stress estimation
 
 pub mod microbubble_detection;
+mod physical;
 pub mod super_resolution;
+pub use physical::PhysicalTrack;
 pub mod tracking;
 pub mod velocity_mapping;
 
