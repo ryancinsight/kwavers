@@ -27,6 +27,7 @@
 - [patch] Evaluate the signed uniform array factor at and near spatial
   replicas without dividing nearly canceled sine terms.
 - [major] `PhasedArrayTransducer` applies its beamforming phase law as element firing delays and retards each element by its distance to the field point, so Focus, Steer and PlaneWave modes focus and steer. Steering phases now use the same delay sign as focusing. `TransducerElement::apply_modulation` is replaced by `drive` and `firing_delay` (#1347).
+- [major] `LinearArray::adjust_focus` and `MatrixArray::adjust_focus` fire the farthest element first, `(d_max − d_i)/c`, through the shared `kwavers_math::geometry::delays::focus_firing_delays`. Both now return `KwaversResult`, as does `MatrixArray::with_focus` (#1351).
 
 ## 5.2.0 Physics and Solver (2026-11-22)
 
