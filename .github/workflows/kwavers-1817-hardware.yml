@@ -1,0 +1,50 @@
+name: Kwavers 1817 physical GPU qualification
+on:
+  push:
+    branches: [qualification/kwavers-1817-1ca38874]
+permissions:
+  contents: read
+jobs:
+  physical:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [Windows, macOS]
+    runs-on: [self-hosted, "${{ matrix.os }}"]
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_BUILD_JOBS: "4"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Verify source and platform
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 1ca38874671acf7d5f3a106151cd8e88075940c2
+          if [[ "$RUNNER_OS" == Windows ]]; then nvidia-smi -L; else uname -m; fi
+          rustc -Vv
+      - name: Physical adapter and absolute temperature round trip
+        run: |
+          set -euo pipefail
+          cargo test --locked -p kwavers-gpu --features gpu --test physical_1817 -- --nocapture --test-threads=1 | tee adapter.log
+          grep -F '1 passed' adapter.log
+      - name: Thermal field axes and perfusion
+        run: |
+          set -euo pipefail
+          cargo test --locked -p kwavers-gpu --features gpu --test thermal_acoustic_layout -- --ignored --test-threads=1 | tee axes.log
+          grep -F '2 passed' axes.log
+          cargo test --locked -p kwavers-gpu --features gpu --lib thermal_upload_step_readback_accumulates_pennes_sources -- --ignored --test-threads=1 | tee heat.log
+          grep -F '1 passed' heat.log
+      - name: PSTD device parity
+        run: |
+          set -euo pipefail
+          cargo test --locked -p kwavers-gpu --features gpu --test pstd_parity -- --include-ignored --test-threads=1 | tee parity.log
+          grep -F 'pstd_cpu_gpu_parity_bluestein_shape ... ok' parity.log
+          grep -F 'pstd_cpu_gpu_parity_unit_exponent_without_dispersion ... ok' parity.log
