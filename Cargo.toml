@@ -7,6 +7,8 @@ aequitas = { version = "0.5.0", default-features = false, features = ["std", "se
 # The published quantity protocol reader and `Dimensioned<D>` adapter.
 aequitas_python = { package = "aequitas-python", version = "0.1.0" }
 asclepius = { version = "0.5.0", default-features = false, features = ["std"] }
+# Hyperion 0.5 exposes Aequitas 0.11 in its packet and observer API.
+aequitas-photon = { package = "aequitas", version = "0.11.0", default-features = false }
 hyperion-photon-mc = { version = "0.5.0", git = "https://github.com/ryancinsight/hyperion" }
 hyperion = { package = "hyperion-transport", version = "0.3.0" }
 proteus = { package = "proteus-mat", version = "0.3.0" }

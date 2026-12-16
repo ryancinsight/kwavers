@@ -4,7 +4,7 @@ use super::{
     MonteCarloSolver,
 };
 use crate::optics::monte_carlo::SimulationConfig;
-use aequitas::systems::si::quantities::{Dimensionless, Length};
+use aequitas_photon::systems::si::quantities::{Dimensionless, Length};
 
 use hyperion_photon_mc::{
     photon::Photon,
@@ -12,6 +12,14 @@ use hyperion_photon_mc::{
 };
 use rand::Rng;
 use std::sync::atomic::AtomicU64;
+
+// Both versions store reciprocal length in inverse metres. Keep both sides
+// dimensioned so that an unrelated material quantity cannot cross this seam.
+fn attenuation(
+    value: aequitas::systems::si::quantities::ReciprocalLength,
+) -> aequitas_photon::systems::si::quantities::ReciprocalLength {
+    aequitas_photon::systems::si::quantities::ReciprocalLength::from_base(value.into_base())
+}
 
 struct Tissue<'a> {
     solver: &'a MonteCarloSolver,
@@ -21,12 +29,13 @@ impl Medium for Tissue<'_> {
     fn material(&self, [i, j, k]: Cell) -> Option<Material> {
         let p = self.solver.optical_map.get_properties(i, j, k)?;
         Some(Material {
-            absorption: *p.optical_coefficients().absorption().quantity(),
-            extinction: p
-                .optical_coefficients()
-                .total_attenuation()
-                .expect("validated material")
-                .into_quantity(),
+            absorption: attenuation(*p.optical_coefficients().absorption().quantity()),
+            extinction: attenuation(
+                p.optical_coefficients()
+                    .total_attenuation()
+                    .expect("validated material")
+                    .into_quantity(),
+            ),
             anisotropy: Dimensionless::from_base(p.anisotropy()),
             index: Dimensionless::from_base(p.refractive_index()),
         })
@@ -87,5 +96,14 @@ impl MonteCarloSolver {
         {
             atomic_add(reflected, weight.into_base());
         }
+    }
+}
+
+#[test]
+fn attenuation_preserves_inverse_metres_exactly() {
+    use aequitas::systems::si::quantities::ReciprocalLength;
+    for value in [0.0_f64, 0.03125, 12_345.678_9] {
+        let converted = attenuation(ReciprocalLength::from_base(value));
+        assert_eq!(converted.into_base().to_bits(), value.to_bits());
     }
 }

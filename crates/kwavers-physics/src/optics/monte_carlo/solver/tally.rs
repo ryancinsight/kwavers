@@ -1,4 +1,4 @@
-use aequitas::systems::si::quantities::{Dimensionless, Length};
+use aequitas_photon::systems::si::quantities::{Dimensionless, Length};
 use hyperion_photon_mc::transport::{Cell, Material, Observer};
 use std::sync::atomic::{AtomicU64, Ordering};
 pub(super) struct Fields<'a> {

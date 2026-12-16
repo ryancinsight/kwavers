@@ -1,4 +1,4 @@
-use aequitas::systems::si::quantities::{Dimensionless, Length};
+use aequitas_photon::systems::si::quantities::{Dimensionless, Length};
 use hyperion_photon_mc::photon::Photon;
 use hyperion_photon_mc::scatter::{get_perpendicular, normalize, sample_isotropic_direction};
 use kwavers_core::constants::numerical::TWO_PI;
