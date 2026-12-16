@@ -1,6 +1,6 @@
 use super::*;
 use crate::optics::monte_carlo::config::SimulationConfig;
-use aequitas::systems::si::quantities::{Dimensionless, Length};
+use aequitas_photon::systems::si::quantities::{Dimensionless, Length};
 use hyperion_photon_mc::photon::Photon;
 use hyperion_photon_mc::{grid::next_face, scatter::*};
 use kwavers_core::constants::optical::REFRACTIVE_INDEX_SOFT_TISSUE;
