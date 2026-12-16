@@ -28,6 +28,7 @@
   replicas without dividing nearly canceled sine terms.
 - [major] `PhasedArrayTransducer` applies its beamforming phase law as element firing delays and retards each element by its distance to the field point, so Focus, Steer and PlaneWave modes focus and steer. Steering phases now use the same delay sign as focusing. `TransducerElement::apply_modulation` is replaced by `drive` and `firing_delay` (#1347).
 - [patch] `BowlTransducer::oneil_solution` follows O'Neil (1949): the rim is at the cap height `h`, the amplitude is divided by `|1 − z/R|`, and the focus reaches the gain `p0·k·h` (#1348).
+- [patch] Focused bowl, multi-bowl and arc sources retard each element by its distance to the field point, so their fields focus instead of peaking at the face. `FocusedSource` fires off-centre foci farthest element first, using the new `BowlTransducer::firing_delays` (#1349).
 - [major] `LinearArray::adjust_focus` and `MatrixArray::adjust_focus` fire the farthest element first, `(d_max − d_i)/c`, through the shared `kwavers_math::geometry::delays::focus_firing_delays`. Both now return `KwaversResult`, as does `MatrixArray::with_focus` (#1351).
 
 ## 5.2.0 Physics and Solver (2026-11-22)

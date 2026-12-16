@@ -10,6 +10,7 @@ use kwavers_core::{
     error::{KwaversError, KwaversResult, ValidationError},
 };
 use kwavers_grid::Grid;
+use kwavers_math::geometry::delays::focus_firing_delays;
 use leto::Array3;
 use moirai_parallel::{enumerate_mut_with, Adaptive};
 
@@ -101,6 +102,8 @@ pub struct BowlTransducer {
     pub(crate) element_normals: Vec<[f64; 3]>,
     /// Element areas for weighting
     pub(crate) element_areas: Vec<Area<f64>>,
+    /// Per-element firing delays focusing at `config.focus`.
+    pub(crate) firing_delays: Vec<Time<f64>>,
 }
 
 impl BowlTransducer {
@@ -155,12 +158,14 @@ impl BowlTransducer {
 
         // Discretize bowl surface
         let (positions, normals, areas) = Self::discretize_bowl(&config, discretization)?;
+        let firing_delays = firing_delays(&positions, config.focus)?;
 
         Ok(Self {
             config,
             element_positions: positions,
             element_normals: normals,
             element_areas: areas,
+            firing_delays,
         })
     }
 
@@ -214,6 +219,7 @@ impl BowlTransducer {
             normals.push(normal);
         }
 
+        self.firing_delays = firing_delays(&self.element_positions, focus)?;
         self.config.focus = focus;
         self.element_normals = normals;
         Ok(())
@@ -311,8 +317,10 @@ impl BowlTransducer {
     /// ```
     ///
     /// where `S_i` is the element area weight, `D_i` is optional cosine
-    /// directivity, and `tau_i = |x_focus - x_i| / c_water`. Grid coordinates
-    /// are evaluated as `origin + index * spacing` independently per axis.
+    /// directivity, and `tau_i(x) = tau_fire,i + |x - x_i| / c_water` is the
+    /// retarded time to the field point plus the element's firing delay
+    /// ([`Self::firing_delays`]). Grid coordinates are evaluated as
+    /// `origin + index * spacing` independently per axis.
     ///
     /// # Errors
     /// - Returns [`Err`] if an internal constraint is violated.
@@ -326,8 +334,6 @@ impl BowlTransducer {
         let mut source = grid.array_zeros();
         let omega = TWO_PI * self.config.frequency.in_unit::<Hertz>();
         let time_s = time.in_unit::<Second>();
-        let focus_delays = self.calculate_focus_delays();
-
         let source_data = source
             .as_slice_mut()
             .expect("invariant: freshly allocated Array3 is contiguous");
@@ -340,19 +346,13 @@ impl BowlTransducer {
                 (iy as f64).mul_add(grid.dy, grid.origin[1]),
                 (iz as f64).mul_add(grid.dz, grid.origin[2]),
             ];
-            *cell = self.pressure_at(point, time_s, omega, &focus_delays);
+            *cell = self.pressure_at(point, time_s, omega);
         });
 
         Ok(source)
     }
 
-    fn pressure_at(
-        &self,
-        point: [f64; 3],
-        time: f64,
-        omega: f64,
-        focus_delays: &[Time<f64>],
-    ) -> f64 {
+    fn pressure_at(&self, point: [f64; 3], time: f64, omega: f64) -> f64 {
         let mut pressure = 0.0;
 
         for (i, &pos) in self.element_positions.iter().enumerate() {
@@ -370,8 +370,9 @@ impl BowlTransducer {
                 } else {
                     1.0
                 };
-                let phase = omega * (time - focus_delays[i].in_unit::<Second>())
-                    + self.config.phase.in_unit::<Radian>();
+                let retarded_time =
+                    time - self.firing_delays[i].in_unit::<Second>() - r / SOUND_SPEED_WATER;
+                let phase = omega.mul_add(retarded_time, self.config.phase.in_unit::<Radian>());
                 pressure += self.config.amplitude.in_unit::<Pascal>()
                     * self.element_areas[i].in_unit::<SquareMeter>()
                     * directivity
@@ -383,24 +384,14 @@ impl BowlTransducer {
         pressure
     }
 
-    /// Calculate time delays for focusing
-    pub(crate) fn calculate_focus_delays(&self) -> Vec<Time<f64>> {
-        let speed_of_sound = SOUND_SPEED_WATER;
-
-        self.element_positions
-            .iter()
-            .map(|&pos| {
-                let focus = self.config.focus.map(|value| value.in_unit::<Meter>());
-                let pos = pos.map(|value| value.in_unit::<Meter>());
-                let distance = (focus[2] - pos[2])
-                    .mul_add(
-                        focus[2] - pos[2],
-                        (focus[1] - pos[1]).mul_add(focus[1] - pos[1], (focus[0] - pos[0]).powi(2)),
-                    )
-                    .sqrt();
-                Time::from_unit::<Second>(distance / speed_of_sound)
-            })
-            .collect()
+    /// Per-element firing delays focusing at `config.focus`:
+    /// `tau_i = (max_j d_j - d_i) / c_water` with `d_i = |x_focus - x_i|`
+    /// ([`kwavers_math::geometry::delays::focus_firing_delays`]). The element
+    /// farthest from the focus fires first; for a bowl focused at its centre of
+    /// curvature every delay is zero.
+    #[must_use]
+    pub fn firing_delays(&self) -> &[Time<f64>] {
+        &self.firing_delays
     }
 
     /// Calculate directivity for an element
@@ -431,6 +422,20 @@ impl BowlTransducer {
     }
 }
 
+fn firing_delays(
+    positions: &[[Length<f64>; 3]],
+    focus: [Length<f64>; 3],
+) -> KwaversResult<Vec<Time<f64>>> {
+    let positions: Vec<[f64; 3]> = positions
+        .iter()
+        .map(|position| position.map(|value| value.in_unit::<Meter>()))
+        .collect();
+    let focus = focus.map(|value| value.in_unit::<Meter>());
+    Ok(focus_firing_delays(&positions, focus, SOUND_SPEED_WATER)?
+        .iter()
+        .map(|&delay| Time::from_unit::<Second>(delay))
+        .collect())
+}
 
 fn element_count_from_area(area_m2: f64, element_size: Length<f64>) -> KwaversResult<usize> {
     let element_size_m = element_size.in_unit::<Meter>();

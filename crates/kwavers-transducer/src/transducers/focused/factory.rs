@@ -242,7 +242,7 @@ mod tests {
         };
 
         let bowl = BowlTransducer::new(config).unwrap();
-        let delays = bowl.calculate_focus_delays();
+        let delays = bowl.firing_delays();
 
         // All delays should be positive
         for delay in delays {

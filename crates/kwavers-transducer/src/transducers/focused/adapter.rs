@@ -1,5 +1,4 @@
 use crate::transducers::focused::bowl::{BowlConfig, BowlTransducer};
-use aequitas::systems::si::quantities::Time;
 use aequitas::systems::si::units::{Meter, Second, SquareMeter};
 use kwavers_grid::Grid;
 use kwavers_signal::Signal;
@@ -17,7 +16,6 @@ pub struct FocusedSource {
     pub(crate) transducer: BowlTransducer,
     /// dyn Signal is the runtime waveform boundary; bowl geometry remains concrete.
     signal: Arc<dyn Signal>,
-    focus_delays: Vec<Time<f64>>,
     element_map: ElementMap,
 }
 
@@ -58,13 +56,11 @@ impl FocusedSource {
         signal: Arc<dyn Signal>,
         grid: &Grid,
     ) -> Self {
-        let focus_delays = transducer.calculate_focus_delays();
         let element_map = build_element_map(&transducer, grid);
 
         Self {
             transducer,
             signal,
-            focus_delays,
             element_map,
         }
     }
@@ -144,7 +140,8 @@ impl Source for FocusedSource {
             if let Some(indices) = self.element_map.get(&(ix, iy, iz)) {
                 let mut sum_val = 0.0;
                 for &i in indices {
-                    let delay = self.focus_delays[i].in_unit::<Second>();
+                    // Firing delay: the solver propagates the wave itself.
+                    let delay = self.transducer.firing_delays()[i].in_unit::<Second>();
                     let weight = self.transducer.element_areas[i].in_unit::<SquareMeter>();
                     sum_val += weight * self.signal.amplitude(t - delay);
                 }
@@ -298,7 +295,7 @@ mod tests {
         let bowl = BowlTransducer::with_element_count(config, 1).unwrap();
         let element_position = bowl.element_positions()[0];
         let element_area = bowl.element_areas()[0];
-        let focus_delay = bowl.calculate_focus_delays()[0];
+        let focus_delay = bowl.firing_delays()[0];
 
         let mut grid = Grid::new(11, 11, 11, 0.01, 0.01, 0.01).unwrap();
         grid.origin = [-0.05, -0.05, -0.10];
