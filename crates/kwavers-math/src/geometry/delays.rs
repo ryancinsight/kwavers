@@ -1,169 +1,114 @@
+//! Array delay laws.
+//!
+//! # Sign conventions (load-bearing)
+//!
+//! - **Firing delays** (`*_firing_delays`, seconds) are transmit time delays:
+//!   element `i` is driven by `s(t − τ_i)`. They are non-negative with
+//!   `min_i τ_i = 0`, so a causal drive starts at `t = 0`.
+//! - [`focus_phase_delays`] (radians) is the same law at one frequency,
+//!   `φ_i = ω τ_i`; it is a delay, applied as `s(t − φ_i/ω)`.
+//! - [`plane_wave_phase_delays`] and [`spherical_steering_phase_delays`]
+//!   (radians) are narrowband steering-vector phases `φ_i = −k n̂·r_i`, the
+//!   phase of `exp(−j k n̂·r_i)`. That is `−ω` times the plane-wave arrival
+//!   time, so these are *not* transmit delays. To launch a plane wave along
+//!   `n̂`, use plane-wave firing delays.
+//!
+//! # References
+//!
+//! - Szabo, T. L. (2014). *Diagnostic Ultrasound Imaging: Inside Out*, 2nd ed.,
+//!   §7.3 (electronic focusing and steering delays).
+//! - Montaldo, G., Tanter, M., Bercoff, J., Benech, N. & Fink, M. (2009).
+//!   "Coherent plane-wave compounding for very high frame rate
+//!   ultrasonography and transient elastography." IEEE TUFFC 56(3), 489–506,
+//!   §II (transmit and receive delays of the compounding beamformer).
+
 use kwavers_core::constants::numerical::TWO_PI;
 use kwavers_core::error::{KwaversError, KwaversResult};
 use leto::Array1;
-/// Focus phase delays.
+
+/// Transmit firing delays \[s\] that focus an array at `focal_point`.
+///
+/// `τ_i = (max_j d_j − d_i)/c` with `d_i = |focal_point − r_i|`. The farthest
+/// element fires first (`τ = 0`) and every wavefront reaches the focus at
+/// `max_j d_j / c` (Szabo 2014, §7.3).
+///
 /// # Errors
-/// - Returns `KwaversError::InvalidInput` if the precondition for invalid or out-of-range input parameters is violated.
+/// - Returns `KwaversError::InvalidInput` if `element_positions` is empty, a
+///   position or `focal_point` is non-finite, `sound_speed` is not positive and
+///   finite, or every element sits on the focus.
+pub fn focus_firing_delays(
+    element_positions: &[[f64; 3]],
+    focal_point: [f64; 3],
+    sound_speed: f64,
+) -> KwaversResult<Array1<f64>> {
+    validate_positive("Sound speed", sound_speed)?;
+    let distances = focal_distances(element_positions, focal_point)?;
+    let max_distance = distances.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    if !max_distance.is_finite() || max_distance <= 0.0 {
+        return Err(KwaversError::InvalidInput(
+            "Maximum distance is non-positive or non-finite".into(),
+        ));
+    }
+    let mut delays = Array1::<f64>::zeros([distances.len()]);
+    for (delay, &distance) in delays.iter_mut().zip(&distances) {
+        *delay = (max_distance - distance) / sound_speed;
+    }
+    Ok(delays)
+}
+
+/// Transmit phase delays \[rad\] that focus at `focal_point`: `φ_i = ω τ_i`
+/// with `τ_i` from [`focus_firing_delays`], applied as `s(t − φ_i/ω)`.
 ///
-/// # Panics
-/// - Panics if an internal precondition is violated.
-///
+/// # Errors
+/// - Returns `KwaversError::InvalidInput` if `frequency` is not positive and
+///   finite, or for any input [`focus_firing_delays`] rejects.
 pub fn focus_phase_delays(
     element_positions: &[[f64; 3]],
     focal_point: [f64; 3],
     frequency: f64,
     sound_speed: f64,
 ) -> KwaversResult<Array1<f64>> {
-    if element_positions.is_empty() {
-        return Err(KwaversError::InvalidInput(
-            "Element positions array is empty".into(),
-        ));
+    validate_positive("Frequency", frequency)?;
+    let mut delays = focus_firing_delays(element_positions, focal_point, sound_speed)?;
+    let omega = TWO_PI * frequency;
+    for delay in delays.iter_mut() {
+        *delay *= omega;
     }
-
-    if !focal_point.iter().all(|&x| x.is_finite()) {
-        return Err(KwaversError::InvalidInput(
-            "Focal point contains non-finite values".into(),
-        ));
-    }
-
-    if !frequency.is_finite() || frequency <= 0.0 {
-        return Err(KwaversError::InvalidInput(format!(
-            "Frequency must be positive and finite, got {}",
-            frequency
-        )));
-    }
-
-    if !sound_speed.is_finite() || sound_speed <= 0.0 {
-        return Err(KwaversError::InvalidInput(format!(
-            "Sound speed must be positive and finite, got {}",
-            sound_speed
-        )));
-    }
-
-    let wavenumber = TWO_PI * frequency / sound_speed;
-
-    let mut distances = Vec::with_capacity(element_positions.len());
-    for (i, pos) in element_positions.iter().enumerate() {
-        if !pos.iter().all(|&x| x.is_finite()) {
-            return Err(KwaversError::InvalidInput(format!(
-                "Element position {} contains non-finite values",
-                i
-            )));
-        }
-
-        let dx = focal_point[0] - pos[0];
-        let dy = focal_point[1] - pos[1];
-        let dz = focal_point[2] - pos[2];
-        let distance = dz.mul_add(dz, dx.mul_add(dx, dy * dy)).sqrt();
-
-        if !distance.is_finite() {
-            return Err(KwaversError::InvalidInput(format!(
-                "Computed distance for element {} is non-finite",
-                i
-            )));
-        }
-
-        distances.push(distance);
-    }
-
-    let max_distance = distances.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-
-    if !max_distance.is_finite() || max_distance <= 0.0 {
-        return Err(KwaversError::InvalidInput(
-            "Maximum distance is non-positive or non-finite".into(),
-        ));
-    }
-
-    let mut phase_delays = Array1::<f64>::zeros([element_positions.len()]);
-    for (i, &distance) in distances.iter().enumerate() {
-        phase_delays[i] = wavenumber * (max_distance - distance);
-        debug_assert!(phase_delays[i] >= 0.0, "Phase delay must be non-negative");
-    }
-
-    Ok(phase_delays)
+    Ok(delays)
 }
-/// Plane wave phase delays.
-/// # Errors
-/// - Returns `KwaversError::InvalidInput` if the precondition for invalid or out-of-range input parameters is violated.
+
+/// Narrowband plane-wave steering-vector phases \[rad\]: `φ_i = −k n̂·r_i`.
 ///
+/// This is the phase of `exp(−j k n̂·r_i)` (see the module sign conventions);
+/// it is not a transmit delay.
+///
+/// # Errors
+/// - Returns `KwaversError::InvalidInput` if `element_positions` is empty or
+///   non-finite, `direction` is not a unit vector, or `frequency` or
+///   `sound_speed` is not positive and finite.
 pub fn plane_wave_phase_delays(
     element_positions: &[[f64; 3]],
     direction: [f64; 3],
     frequency: f64,
     sound_speed: f64,
 ) -> KwaversResult<Array1<f64>> {
-    if element_positions.is_empty() {
-        return Err(KwaversError::InvalidInput(
-            "Element positions array is empty".into(),
-        ));
-    }
-
-    if !frequency.is_finite() || frequency <= 0.0 {
-        return Err(KwaversError::InvalidInput(format!(
-            "Frequency must be positive and finite, got {}",
-            frequency
-        )));
-    }
-
-    if !sound_speed.is_finite() || sound_speed <= 0.0 {
-        return Err(KwaversError::InvalidInput(format!(
-            "Sound speed must be positive and finite, got {}",
-            sound_speed
-        )));
-    }
-
-    let dir_norm_sq = direction[2].mul_add(
-        direction[2],
-        direction[1].mul_add(direction[1], direction[0].powi(2)),
-    );
-
-    if !dir_norm_sq.is_finite() {
-        return Err(KwaversError::InvalidInput(
-            "Direction vector contains non-finite values".into(),
-        ));
-    }
-
-    if (dir_norm_sq - 1.0).abs() > 1e-6 {
-        return Err(KwaversError::InvalidInput(format!(
-            "Direction must be unit vector, got norm² = {} (norm = {})",
-            dir_norm_sq,
-            dir_norm_sq.sqrt()
-        )));
-    }
-
+    validate_positive("Frequency", frequency)?;
+    validate_positive("Sound speed", sound_speed)?;
     let wavenumber = TWO_PI * frequency / sound_speed;
-
-    let mut phase_delays = Array1::<f64>::zeros([element_positions.len()]);
-
-    for (i, pos) in element_positions.iter().enumerate() {
-        if !pos.iter().all(|&x| x.is_finite()) {
-            return Err(KwaversError::InvalidInput(format!(
-                "Element position {} contains non-finite values",
-                i
-            )));
-        }
-
-        let dot_product = pos[2].mul_add(
-            direction[2],
-            pos[0].mul_add(direction[0], pos[1] * direction[1]),
-        );
-
-        if !dot_product.is_finite() {
-            return Err(KwaversError::InvalidInput(format!(
-                "Dot product for element {} is non-finite",
-                i
-            )));
-        }
-
-        phase_delays[i] = -wavenumber * dot_product;
+    let projections = projections(element_positions, direction)?;
+    let mut phases = Array1::<f64>::zeros([projections.len()]);
+    for (phase, &projection) in phases.iter_mut().zip(&projections) {
+        *phase = -wavenumber * projection;
     }
-
-    Ok(phase_delays)
+    Ok(phases)
 }
-/// Spherical steering phase delays.
-/// # Errors
-/// - Returns `KwaversError::InvalidInput` if the precondition for invalid or out-of-range input parameters is violated.
+
+/// Narrowband steering-vector phases \[rad\] toward polar angle `theta` and
+/// azimuth `phi`; [`plane_wave_phase_delays`] along [`spherical_direction`].
 ///
+/// # Errors
+/// - Returns `KwaversError::InvalidInput` if the angles are non-finite, or for
+///   any input [`plane_wave_phase_delays`] rejects.
 pub fn spherical_steering_phase_delays(
     element_positions: &[[f64; 3]],
     theta: f64,
@@ -171,20 +116,100 @@ pub fn spherical_steering_phase_delays(
     frequency: f64,
     sound_speed: f64,
 ) -> KwaversResult<Array1<f64>> {
+    let direction = spherical_direction(theta, phi)?;
+    plane_wave_phase_delays(element_positions, direction, frequency, sound_speed)
+}
+
+/// Unit direction `(sin θ cos φ, sin θ sin φ, cos θ)` for polar angle `theta`
+/// from +z and azimuth `phi` in the xy-plane.
+///
+/// # Errors
+/// - Returns `KwaversError::InvalidInput` if either angle is non-finite.
+pub fn spherical_direction(theta: f64, phi: f64) -> KwaversResult<[f64; 3]> {
     if !theta.is_finite() || !phi.is_finite() {
         return Err(KwaversError::InvalidInput(
             "Steering angles must be finite".into(),
         ));
     }
-
-    let direction = [
+    Ok([
         theta.sin() * phi.cos(),
         theta.sin() * phi.sin(),
         theta.cos(),
-    ];
-
-    plane_wave_phase_delays(element_positions, direction, frequency, sound_speed)
+    ])
 }
+
+fn validate_positive(name: &str, value: f64) -> KwaversResult<()> {
+    if value.is_finite() && value > 0.0 {
+        Ok(())
+    } else {
+        Err(KwaversError::InvalidInput(format!(
+            "{name} must be positive and finite, got {value}"
+        )))
+    }
+}
+
+fn validate_positions(element_positions: &[[f64; 3]]) -> KwaversResult<()> {
+    if element_positions.is_empty() {
+        return Err(KwaversError::InvalidInput(
+            "Element positions array is empty".into(),
+        ));
+    }
+    match element_positions
+        .iter()
+        .position(|pos| !pos.iter().all(|x| x.is_finite()))
+    {
+        Some(i) => Err(KwaversError::InvalidInput(format!(
+            "Element position {i} contains non-finite values"
+        ))),
+        None => Ok(()),
+    }
+}
+
+fn focal_distances(
+    element_positions: &[[f64; 3]],
+    focal_point: [f64; 3],
+) -> KwaversResult<Vec<f64>> {
+    validate_positions(element_positions)?;
+    if !focal_point.iter().all(|x| x.is_finite()) {
+        return Err(KwaversError::InvalidInput(
+            "Focal point contains non-finite values".into(),
+        ));
+    }
+    Ok(element_positions
+        .iter()
+        .map(|&pos| super::distance3(focal_point, pos))
+        .collect())
+}
+
+fn projections(element_positions: &[[f64; 3]], direction: [f64; 3]) -> KwaversResult<Vec<f64>> {
+    validate_positions(element_positions)?;
+    let dir_norm_sq = direction[2].mul_add(
+        direction[2],
+        direction[1].mul_add(direction[1], direction[0].powi(2)),
+    );
+    if !dir_norm_sq.is_finite() {
+        return Err(KwaversError::InvalidInput(
+            "Direction vector contains non-finite values".into(),
+        ));
+    }
+    if (dir_norm_sq - 1.0).abs() > 1e-6 {
+        return Err(KwaversError::InvalidInput(format!(
+            "Direction must be unit vector, got norm² = {} (norm = {})",
+            dir_norm_sq,
+            dir_norm_sq.sqrt()
+        )));
+    }
+    Ok(element_positions
+        .iter()
+        .map(|pos| {
+            pos[2].mul_add(
+                direction[2],
+                pos[0].mul_add(direction[0], pos[1] * direction[1]),
+            )
+        })
+        .collect())
+}
+
 /// Calculate beam width.
 /// # Errors
 /// - Returns `KwaversError::InvalidInput` if the precondition for invalid or out-of-range input parameters is violated.
