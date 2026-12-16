@@ -29,6 +29,8 @@ mod span;
 pub use span::BowlAngularBounds;
 
 #[cfg(test)]
+mod focus_tests;
+#[cfg(test)]
 mod tests;
 
 /// Discretized bowl surface: per-element centre positions, outward normals, and
