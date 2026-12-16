@@ -214,8 +214,10 @@ impl BeamformingCalculator {
     ///
     /// # Returns
     ///
-    /// Vector of phase delays (rad), one per element. Values can be positive
-    /// or negative depending on geometry.
+    /// Vector of transmit phase delays (rad), one per element, in the same
+    /// delay convention as [`Self::calculate_focus_delays`]: `φ_i = ω τ_i` with
+    /// `τ_i = (n̂·r_i − min_j n̂·r_j)/c`, so elements farther along the steering
+    /// direction fire later and all values are non-negative.
     ///
     /// # Spherical Coordinate Convention
     ///
@@ -227,7 +229,7 @@ impl BeamformingCalculator {
     ///
     /// # Delegation
     ///
-    /// Delegates to `math::geometry::delays::spherical_steering_phase_delays`.
+    /// Delegates to `math::geometry::delays::spherical_steering_firing_delays`.
     /// # Panics
     /// - Panics if `Steering delay calculation failed`.
     ///
@@ -243,15 +245,14 @@ impl BeamformingCalculator {
             .map(|&(x, y, z)| [x, y, z])
             .collect();
 
-        delays::spherical_steering_phase_delays(
+        let firing = delays::spherical_steering_firing_delays(
             &positions_array,
             theta,
             phi,
-            self.frequency,
             self.sound_speed,
         )
-        .expect("Steering delay calculation failed")
-        .into_vec()
+        .expect("Steering delay calculation failed");
+        self.transmit_phases(firing.into_vec())
     }
 
     /// Calculate phase delays for plane wave transmission.
@@ -263,7 +264,8 @@ impl BeamformingCalculator {
     ///
     /// # Returns
     ///
-    /// Vector of phase delays (rad), one per element.
+    /// Vector of transmit phase delays (rad), one per element, `φ_i = ω τ_i`
+    /// with `τ_i` from `plane_wave_firing_delays` (non-negative).
     ///
     ///
     /// If direction is not normalized, the canonical utility will return an error.
@@ -271,7 +273,7 @@ impl BeamformingCalculator {
     ///
     /// # Delegation
     ///
-    /// Delegates to `math::geometry::delays::plane_wave_phase_delays`.
+    /// Delegates to `math::geometry::delays::plane_wave_firing_delays`.
     /// # Panics
     /// - Panics if `Plane wave delay calculation failed`.
     ///
@@ -288,14 +290,18 @@ impl BeamformingCalculator {
 
         let direction_array = [direction.0, direction.1, direction.2];
 
-        delays::plane_wave_phase_delays(
-            &positions_array,
-            direction_array,
-            self.frequency,
-            self.sound_speed,
-        )
-        .expect("Plane wave delay calculation failed")
-        .into_vec()
+        let firing =
+            delays::plane_wave_firing_delays(&positions_array, direction_array, self.sound_speed)
+                .expect("Plane wave delay calculation failed");
+        self.transmit_phases(firing.into_vec())
+    }
+
+    /// Transmit phase delays `φ_i = ω τ_i` from firing delays `τ_i` \[s\], the
+    /// same delay convention as `focus_phase_delays` (see the sign conventions
+    /// of `kwavers_math::geometry::delays`).
+    fn transmit_phases(&self, firing_delays: Vec<f64>) -> Vec<f64> {
+        let omega = kwavers_core::constants::numerical::TWO_PI * self.frequency;
+        firing_delays.into_iter().map(|tau| omega * tau).collect()
     }
 
     /// Calculate beam width for given aperture configuration.

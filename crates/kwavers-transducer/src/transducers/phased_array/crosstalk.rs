@@ -61,13 +61,19 @@ impl CrosstalkModel {
     pub fn apply(&self, signals: &Array1<f64>) -> Array1<f64> {
         let mut output = Array1::zeros([self.num_elements]);
         for i in 0..self.num_elements {
-            let mut acc = 0.0;
-            for j in 0..self.num_elements {
-                acc += self.coupling_matrix[[i, j]] * signals[j];
-            }
-            output[i] = acc;
+            output[i] = self.coupled(i, |j| signals[j]);
         }
         output
+    }
+
+    /// Coupled drive of element `i`, `Σ_j C_ij e_j`, evaluating `drive(j)` only
+    /// for the elements actually coupled to `i`.
+    pub fn coupled(&self, i: usize, mut drive: impl FnMut(usize) -> f64) -> f64 {
+        (0..self.num_elements)
+            .map(|j| (self.coupling_matrix[[i, j]], j))
+            .filter(|&(coupling, _)| coupling != 0.0)
+            .map(|(coupling, j)| coupling * drive(j))
+            .sum()
     }
 
     /// Calculate isolation between elements in dB

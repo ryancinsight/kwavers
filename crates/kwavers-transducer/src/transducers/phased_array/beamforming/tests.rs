@@ -84,3 +84,36 @@ fn test_focal_zone_positive() {
     assert!(focal_zone > 0.0);
     assert!(focal_zone.is_finite());
 }
+
+/// Steering toward n̂ and focusing at a distant point along n̂ are the same
+/// transmit law in the far field (Szabo 2014, §7.3). Before #1347 the steering
+/// phases had the opposite sign to the focusing phases, so a phase law applied
+/// as a delay would steer to the mirror angle.
+#[test]
+fn steering_delays_match_far_focus_along_the_same_direction() {
+    let calculator = BeamformingCalculator::with_medium(SOUND_SPEED_TISSUE, MHZ_TO_HZ);
+    let positions: Vec<_> = (0..8)
+        .map(|i| ((i as f64 - 3.5) * 0.4e-3, 0.0, 0.0))
+        .collect();
+    let theta = 0.3_f64;
+    let range = 1.0e3;
+    let target = (range * theta.sin(), 0.0, range * theta.cos());
+
+    let steering = calculator.calculate_steering_delays(&positions, theta, 0.0);
+    let plane_wave =
+        calculator.calculate_plane_wave_delays(&positions, (theta.sin(), 0.0, theta.cos()));
+    let far_focus = calculator.calculate_focus_delays(&positions, target);
+
+    for i in 0..positions.len() {
+        assert!(steering[i] >= 0.0);
+        assert!((steering[i] - plane_wave[i]).abs() < 1e-12);
+        assert!(
+            (steering[i] - far_focus[i]).abs() < 1e-3,
+            "element {i}: steering {} vs far focus {}",
+            steering[i],
+            far_focus[i]
+        );
+    }
+    // The element farthest along +x (toward the steering side) fires last.
+    assert!(steering[7] > steering[0]);
+}

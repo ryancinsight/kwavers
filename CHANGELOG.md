@@ -26,6 +26,7 @@
   and secondary-lobe ratios, including negative-phase lobes.
 - [patch] Evaluate the signed uniform array factor at and near spatial
   replicas without dividing nearly canceled sine terms.
+- [major] `PhasedArrayTransducer` applies its beamforming phase law as element firing delays and retards each element by its distance to the field point, so Focus, Steer and PlaneWave modes focus and steer. Steering phases now use the same delay sign as focusing. `TransducerElement::apply_modulation` is replaced by `drive` and `firing_delay` (#1347).
 
 ## 5.2.0 Physics and Solver (2026-11-22)
 
