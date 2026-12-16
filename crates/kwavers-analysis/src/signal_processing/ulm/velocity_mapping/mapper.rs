@@ -2,7 +2,7 @@
 
 use super::config::VelocityMapConfig;
 use super::output::VelocityMap;
-use crate::signal_processing::ulm::tracking::BubbleTrack;
+use crate::signal_processing::ulm::PhysicalTrack;
 use kwavers_core::error::{KwaversError, KwaversResult};
 use leto::Array2;
 
@@ -28,23 +28,22 @@ impl VelocityMapper {
     /// Returns `KwaversError::InvalidInput` if `pixel_size ≤ 0`, extents ≤ 0,
     /// or `frame_dt ≤ 0`.
     pub fn new(config: VelocityMapConfig) -> KwaversResult<Self> {
-        if config.pixel_size <= 0.0 {
+        if ![
+            config.x_extent.into_base(),
+            config.z_extent.into_base(),
+            config.pixel_size.into_base(),
+            config.frame_dt.into_base(),
+            config.viscosity.into_base(),
+        ]
+        .iter()
+        .all(|&x| x.is_finite() && x > 0.)
+        {
             return Err(KwaversError::InvalidInput(
-                "pixel_size must be > 0".to_owned(),
+                "grid and physical parameters must be finite and positive".into(),
             ));
         }
-        if config.x_extent <= 0.0 || config.z_extent <= 0.0 {
-            return Err(KwaversError::InvalidInput(
-                "image extents must be > 0".to_owned(),
-            ));
-        }
-        if config.frame_dt <= 0.0 {
-            return Err(KwaversError::InvalidInput(
-                "frame_dt must be > 0".to_owned(),
-            ));
-        }
-        let nx = (config.x_extent / config.pixel_size).ceil() as usize;
-        let nz = (config.z_extent / config.pixel_size).ceil() as usize;
+        let nx = (config.x_extent.into_base() / config.pixel_size.into_base()).ceil() as usize;
+        let nz = (config.z_extent.into_base() / config.pixel_size.into_base()).ceil() as usize;
         Ok(Self {
             config,
             nx,
@@ -59,7 +58,7 @@ impl VelocityMapper {
     ///
     /// For each consecutive detection pair (k, k+1) in each track, compute the
     /// instantaneous velocity and assign it to the segment midpoint cell.
-    pub fn accumulate(&mut self, tracks: &[BubbleTrack]) {
+    pub fn accumulate(&mut self, tracks: &[PhysicalTrack]) {
         for track in tracks {
             let dets = &track.detections;
             let n = dets.len();
@@ -70,12 +69,12 @@ impl VelocityMapper {
                 let d0 = &dets[k];
                 let d1 = &dets[k + 1];
                 // Time elapsed between frames (in seconds).
-                let dt = (d1.frame as f64 - d0.frame as f64).max(1.0) * self.config.frame_dt;
-                let vx = (d1.x - d0.x) / dt;
-                let vz = (d1.z - d0.z) / dt;
+                let dt = (d1.frame - d0.frame) as f64 * self.config.frame_dt.into_base();
+                let vx = (d1.x.into_base() - d0.x.into_base()) / dt;
+                let vz = (d1.z.into_base() - d0.z.into_base()) / dt;
                 // Assign to midpoint cell.
-                let mx = (d0.x + d1.x) * 0.5;
-                let mz = (d0.z + d1.z) * 0.5;
+                let mx = (d0.x.into_base() + d1.x.into_base()) * 0.5;
+                let mz = (d0.z.into_base() + d1.z.into_base()) * 0.5;
                 if let Some((ix, iz)) = self.to_grid_index(mx, mz) {
                     self.sum_vx[[ix, iz]] += vx;
                     self.sum_vz[[ix, iz]] += vz;
@@ -135,8 +134,8 @@ impl VelocityMapper {
     /// τ[ix,iz] = μ · √((∂speed/∂x)² + (∂speed/∂z)²)
     /// ```
     fn estimate_wall_shear_stress(&self, speed: &Array2<f64>) -> Array2<f64> {
-        let mu = self.config.viscosity;
-        let d = self.config.pixel_size;
+        let mu = self.config.viscosity.into_base();
+        let d = self.config.pixel_size.into_base();
         let mut wss = Array2::<f64>::from_elem((self.nx, self.nz), f64::NAN);
 
         for ix in 1..self.nx.saturating_sub(1) {
@@ -162,8 +161,8 @@ impl VelocityMapper {
         if x < 0.0 || z < 0.0 {
             return None;
         }
-        let ix = (x / self.config.pixel_size) as usize;
-        let iz = (z / self.config.pixel_size) as usize;
+        let ix = (x / self.config.pixel_size.into_base()) as usize;
+        let iz = (z / self.config.pixel_size.into_base()) as usize;
         if ix < self.nx && iz < self.nz {
             Some((ix, iz))
         } else {

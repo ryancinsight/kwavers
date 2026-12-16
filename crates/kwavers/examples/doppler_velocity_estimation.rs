@@ -53,12 +53,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let _ = writeln!(
         std::io::stdout().lock(),
         "  └─ Center frequency: {} MHz",
-        doppler_config.center_frequency / 1e6
+        doppler_config.center_frequency.into_base() / 1e6
     );
     let _ = writeln!(
         std::io::stdout().lock(),
         "  └─ PRF: {} kHz",
-        doppler_config.prf / 1e3
+        doppler_config.prf.into_base() / 1e3
     );
     let _ = writeln!(
         std::io::stdout().lock(),
@@ -68,7 +68,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let _ = writeln!(
         std::io::stdout().lock(),
         "  └─ Nyquist velocity: ±{:.2} m/s\n",
-        doppler_config.nyquist_velocity()
+        doppler_config.nyquist_velocity()?.into_base()
     );
 
     // ========================================================================
@@ -93,9 +93,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
 
     // Generate synthetic blood flow signal with known velocity
-    let target_velocity = 0.3; // m/s (typical arterial flow)
-    let doppler_frequency =
-        2.0 * doppler_config.center_frequency * target_velocity / doppler_config.speed_of_sound;
+    let target_velocity = 0.1925; // m/s (typical arterial flow)
+    let doppler_frequency = 2.0 * doppler_config.center_frequency.into_base() * target_velocity
+        / doppler_config.sound_speed.into_base();
 
     let _ = writeln!(
         std::io::stdout().lock(),
@@ -119,7 +119,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
                 if is_vessel {
                     // Blood flow signal with Doppler shift
-                    let t = n as f64 / doppler_config.prf;
+                    let t = n as f64 / doppler_config.prf.into_base();
                     let phase = 2.0 * PI * doppler_frequency * t;
                     let amplitude = 0.8; // Strong scatterer signal
 
@@ -194,7 +194,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut high_confidence_pixels = 0;
     for var in variance.iter() {
-        if *var <= doppler_config.variance_threshold {
+        if *var <= doppler_config.variance_threshold.into_base() {
             high_confidence_pixels += 1;
         }
     }
@@ -205,7 +205,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let _ = writeln!(
         std::io::stdout().lock(),
         "  └─ Variance threshold: {}",
-        doppler_config.variance_threshold
+        doppler_config.variance_threshold.into_base()
     );
     let _ = writeln!(
         std::io::stdout().lock(),
@@ -238,12 +238,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let _ = writeln!(
         std::io::stdout().lock(),
         "  └─ Center frequency: {:.1} MHz",
-        flow_result.center_frequency / 1e6
+        flow_result.center_frequency.into_base() / 1e6
     );
     let _ = writeln!(
         std::io::stdout().lock(),
         "  └─ PRF: {:.1} kHz\n",
-        flow_result.prf / 1e3
+        flow_result.prf.into_base() / 1e3
     );
 
     // ========================================================================

@@ -28,6 +28,26 @@ use std::f64::consts::{LN_2, PI};
 #[cfg(test)]
 mod tests;
 
+/// Cycles per sample, strictly below Nyquist.
+#[derive(Clone, Copy, Debug)]
+pub struct NormalizedFrequency(f64);
+impl NormalizedFrequency {
+    /// Reject DC, nonfinite values and frequencies at or above Nyquist.
+    pub fn new(value: f64) -> KwaversResult<Self> {
+        if value > 0. && value < 0.5 {
+            Ok(Self(value))
+        } else {
+            Err(KwaversError::InvalidInput(
+                "expected cutoff in (0, 0.5) cycles/sample".into(),
+            ))
+        }
+    }
+    /// Return cycles per sample.
+    pub fn cycles_per_sample(self) -> f64 {
+        self.0
+    }
+}
+
 /// Configuration for IIR high-pass clutter filter
 #[derive(Debug, Clone)]
 pub struct IirFilterConfig {
@@ -40,7 +60,7 @@ pub struct IirFilterConfig {
     ///
     /// The cutoff frequency should be set based on the maximum tissue
     /// velocity to avoid removing blood flow signal.
-    pub cutoff_frequency: f64,
+    pub cutoff_frequency: NormalizedFrequency,
 
     /// Filter order (1-4)
     ///
@@ -62,21 +82,20 @@ pub struct IirFilterConfig {
 impl Default for IirFilterConfig {
     fn default() -> Self {
         Self {
-            cutoff_frequency: 0.05, // 5% of sampling frequency
-            order: 1,               // First-order for efficiency
-            zero_phase: false,      // Real-time compatible
+            cutoff_frequency: NormalizedFrequency(0.05), // 5% of sampling frequency
+            order: 1,                                    // First-order for efficiency
+            zero_phase: false,                           // Real-time compatible
         }
     }
 }
 
 impl IirFilterConfig {
-    /// Create configuration with specific cutoff frequency
-    #[must_use]
-    pub fn with_cutoff(cutoff_frequency: f64) -> Self {
-        Self {
-            cutoff_frequency,
+    /// Construct from cycles per sample, rejecting values outside (0, 0.5).
+    pub fn with_cutoff(cycles_per_sample: f64) -> KwaversResult<Self> {
+        Ok(Self {
+            cutoff_frequency: NormalizedFrequency::new(cycles_per_sample)?,
             ..Default::default()
-        }
+        })
     }
 
     /// Enable zero-phase filtering
@@ -98,12 +117,6 @@ impl IirFilterConfig {
     /// - Returns `KwaversError::InvalidInput` if the precondition for invalid or out-of-range input parameters is violated.
     ///
     pub fn validate(&self) -> KwaversResult<()> {
-        if !(0.0 < self.cutoff_frequency && self.cutoff_frequency < 0.5) {
-            return Err(KwaversError::InvalidInput(format!(
-                "Cutoff frequency {} must be in range (0, 0.5)",
-                self.cutoff_frequency
-            )));
-        }
         if self.order == 0 || self.order > 4 {
             return Err(KwaversError::InvalidInput(format!(
                 "Filter order {} must be in range [1, 4]",
@@ -138,7 +151,8 @@ impl IirFilter {
         // number of sections in the final magnitude response.
         let passes = if config.zero_phase { 2 } else { 1 };
         let effective_order = f64::from_count(passes * config.order);
-        let t = (PI * config.cutoff_frequency).tan() * (LN_2 / effective_order).exp_m1().sqrt();
+        let t = (PI * config.cutoff_frequency.cycles_per_sample()).tan()
+            * (LN_2 / effective_order).exp_m1().sqrt();
         let gain = 1.0 / (1.0 + t);
         let pole = (1.0 - t) * gain;
 

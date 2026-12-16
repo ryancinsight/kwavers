@@ -12,23 +12,15 @@ fn population_std(a: &Array2<f64>) -> f64 {
 
 #[test]
 fn test_config_validation() {
-    let config = IirFilterConfig::with_cutoff(0.1);
+    let config = IirFilterConfig::with_cutoff(0.1).unwrap();
     config.validate().unwrap();
 
-    let bad_cutoff_low = IirFilterConfig {
-        cutoff_frequency: 0.0,
-        ..Default::default()
-    };
-    assert!(bad_cutoff_low.validate().is_err());
-
-    let bad_cutoff_high = IirFilterConfig {
-        cutoff_frequency: 0.6,
-        ..Default::default()
-    };
-    assert!(bad_cutoff_high.validate().is_err());
+    for bad in [0., 0.5, 0.6, f64::NAN] {
+        assert!(IirFilterConfig::with_cutoff(bad).is_err());
+    }
 
     let bad_order = IirFilterConfig {
-        cutoff_frequency: 0.1,
+        cutoff_frequency: NormalizedFrequency::new(0.1).unwrap(),
         order: 0,
         zero_phase: false,
     };
@@ -37,14 +29,16 @@ fn test_config_validation() {
 
 #[test]
 fn test_iir_filter_creation() {
-    let config = IirFilterConfig::with_cutoff(0.05);
+    let config = IirFilterConfig::with_cutoff(0.05).unwrap();
     let _filter = IirFilter::new(config).unwrap();
 }
 
 #[test]
 fn test_filter_removes_dc_component() {
     // Use higher cutoff for more aggressive DC removal
-    let config = IirFilterConfig::with_cutoff(0.05).with_zero_phase();
+    let config = IirFilterConfig::with_cutoff(0.05)
+        .unwrap()
+        .with_zero_phase();
     let filter = IirFilter::new(config).unwrap();
 
     // Create signal with DC offset + oscillation
@@ -72,7 +66,7 @@ fn test_filter_removes_dc_component() {
 
 #[test]
 fn test_filter_preserves_high_frequency() {
-    let config = IirFilterConfig::with_cutoff(0.05);
+    let config = IirFilterConfig::with_cutoff(0.05).unwrap();
     let filter = IirFilter::new(config).unwrap();
 
     // Create high-frequency oscillation
@@ -98,7 +92,7 @@ fn test_filter_preserves_high_frequency() {
 
 #[test]
 fn test_zero_phase_filtering() {
-    let config = IirFilterConfig::with_cutoff(0.1).with_zero_phase();
+    let config = IirFilterConfig::with_cutoff(0.1).unwrap().with_zero_phase();
     let filter = IirFilter::new(config).unwrap();
 
     let n_frames = 50;
@@ -114,7 +108,7 @@ fn test_zero_phase_filtering() {
 
 #[test]
 fn test_higher_order_filter() {
-    let config = IirFilterConfig::with_cutoff(0.05).with_order(2);
+    let config = IirFilterConfig::with_cutoff(0.05).unwrap().with_order(2);
     let filter = IirFilter::new(config).unwrap();
 
     let data = Array2::from_shape_fn((5, 100), |[_, t]| 10.0 + f64::from_count(t) * 0.1);
@@ -131,7 +125,7 @@ fn cutoff_and_nyquist_gain_hold_for_every_order_and_both_filter_modes() {
         for cutoff in [0.01, 0.05, 0.2, 0.45] {
             for zero_phase in [false, true] {
                 let config = IirFilterConfig {
-                    cutoff_frequency: cutoff,
+                    cutoff_frequency: NormalizedFrequency::new(cutoff).unwrap(),
                     order,
                     zero_phase,
                 };

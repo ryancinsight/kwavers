@@ -3,13 +3,13 @@
 /// One detected and localized microbubble in a single frame.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BubbleDetection {
-    /// Sub-pixel lateral position [pixels or m, same units as input grid]
+    /// Sub-pixel lateral position [pixels]
     pub x: f64,
-    /// Sub-pixel axial position [pixels or m]
+    /// Sub-pixel axial position [pixels]
     pub z: f64,
     /// Fitted Gaussian amplitude [a.u.]
     pub amplitude: f64,
-    /// Fitted Gaussian width σ [same units as x/z]
+    /// Fitted Gaussian width σ [pixels]
     pub sigma: f64,
     /// Background level [a.u.]
     pub background: f64,

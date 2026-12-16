@@ -75,7 +75,7 @@ fn test_all_filters_reduce_power() -> KwaversResult<()> {
     );
 
     // Test IIR filter
-    let iir_config = IirFilterConfig::with_cutoff(0.05);
+    let iir_config = IirFilterConfig::with_cutoff(0.05)?;
     let iir_filter = IirFilter::new(iir_config)?;
     let iir_result = iir_filter.filter(&data)?;
     let iir_power: f64 = iir_result.iter().map(|x| x * x).sum();
@@ -121,7 +121,7 @@ fn test_filter_cascading() -> KwaversResult<()> {
     let (data, _, _) = generate_fus_data(30, 120, 5.0, 0.5, 0.03, 0.2);
 
     // Stage 1: IIR high-pass
-    let iir_config = IirFilterConfig::with_cutoff(0.02);
+    let iir_config = IirFilterConfig::with_cutoff(0.02)?;
     let iir_filter = IirFilter::new(iir_config)?;
     let stage1 = iir_filter.filter(&data)?;
 

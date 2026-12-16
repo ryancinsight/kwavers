@@ -1,7 +1,7 @@
 //! `SuperResReconstructor` — accumulates bubble localizations into SR images.
 
 use super::types::{RenderMode, SuperResConfig};
-use crate::signal_processing::ulm::tracking::BubbleTrack;
+use crate::signal_processing::ulm::PhysicalTrack;
 use kwavers_core::error::{KwaversError, KwaversResult};
 use leto::Array2;
 
@@ -28,18 +28,21 @@ impl SuperResReconstructor {
     /// Returns `KwaversError::InvalidInput` if `pixel_size ≤ 0`, extents ≤ 0,
     /// or if the resulting grid would have zero size.
     pub fn new(config: SuperResConfig) -> KwaversResult<Self> {
-        if config.pixel_size <= 0.0 {
+        if ![
+            config.x_extent.into_base(),
+            config.z_extent.into_base(),
+            config.pixel_size.into_base(),
+            config.gauss_sigma.into_base(),
+        ]
+        .iter()
+        .all(|&x| x.is_finite() && x > 0.)
+        {
             return Err(KwaversError::InvalidInput(
-                "pixel_size must be > 0".to_owned(),
+                "grid and physical parameters must be finite and positive".into(),
             ));
         }
-        if config.x_extent <= 0.0 || config.z_extent <= 0.0 {
-            return Err(KwaversError::InvalidInput(
-                "image extents must be > 0".to_owned(),
-            ));
-        }
-        let nx = (config.x_extent / config.pixel_size).ceil() as usize;
-        let nz = (config.z_extent / config.pixel_size).ceil() as usize;
+        let nx = (config.x_extent.into_base() / config.pixel_size.into_base()).ceil() as usize;
+        let nz = (config.z_extent.into_base() / config.pixel_size.into_base()).ceil() as usize;
         if nx == 0 || nz == 0 {
             return Err(KwaversError::InvalidInput(
                 "resulting grid has zero size".to_owned(),
@@ -58,7 +61,7 @@ impl SuperResReconstructor {
     /// For each track:
     /// 1. Apply sliding-average smoothing over the trajectory.
     /// 2. Render each smoothed position into the grid using the configured mode.
-    pub fn accumulate(&mut self, tracks: &[BubbleTrack]) {
+    pub fn accumulate(&mut self, tracks: &[PhysicalTrack]) {
         for track in tracks {
             let positions = self.smooth_track(track);
             for (x, z) in positions {
@@ -87,7 +90,8 @@ impl SuperResReconstructor {
                 "total_time_s must be set in SuperResConfig for density normalization".to_owned(),
             )
         })?;
-        if t <= 0.0 {
+        let t = t.into_base();
+        if !t.is_finite() || t <= 0.0 {
             return Err(KwaversError::InvalidInput(
                 "total_time_s must be > 0".to_owned(),
             ));
@@ -110,7 +114,7 @@ impl SuperResReconstructor {
     /// For position k: x̄_k = mean(x[max(0,k−w) .. min(n, k+w+1)]).
     /// If `smooth_halfwidth == 0`, returns positions unchanged.
     #[must_use]
-    pub(crate) fn smooth_track(&self, track: &BubbleTrack) -> Vec<(f64, f64)> {
+    pub(crate) fn smooth_track(&self, track: &PhysicalTrack) -> Vec<(f64, f64)> {
         let dets = &track.detections;
         let n = dets.len();
         if n == 0 {
@@ -118,15 +122,18 @@ impl SuperResReconstructor {
         }
         let w = self.config.smooth_halfwidth;
         if w == 0 {
-            return dets.iter().map(|d| (d.x, d.z)).collect();
+            return dets
+                .iter()
+                .map(|d| (d.x.into_base(), d.z.into_base()))
+                .collect();
         }
         (0..n)
             .map(|k| {
                 let lo = k.saturating_sub(w);
                 let hi = (k + w + 1).min(n);
                 let count = (hi - lo) as f64;
-                let xm = dets[lo..hi].iter().map(|d| d.x).sum::<f64>() / count;
-                let zm = dets[lo..hi].iter().map(|d| d.z).sum::<f64>() / count;
+                let xm = dets[lo..hi].iter().map(|d| d.x.into_base()).sum::<f64>() / count;
+                let zm = dets[lo..hi].iter().map(|d| d.z.into_base()).sum::<f64>() / count;
                 (xm, zm)
             })
             .collect()
@@ -150,8 +157,8 @@ impl SuperResReconstructor {
     /// Support: ±3σ (99.7% of Gaussian mass). Not pre-normalized so relative
     /// intensities are preserved across the image.
     fn accumulate_gaussian(&mut self, x: f64, z: f64) {
-        let sigma = self.config.gauss_sigma;
-        let d = self.config.pixel_size;
+        let sigma = self.config.gauss_sigma.into_base();
+        let d = self.config.pixel_size.into_base();
         let radius = ((3.0 * sigma / d).ceil() as usize).max(1);
 
         if x < 0.0 || z < 0.0 {
@@ -185,8 +192,8 @@ impl SuperResReconstructor {
         if x < 0.0 || z < 0.0 {
             return None;
         }
-        let ix = (x / self.config.pixel_size) as usize;
-        let iz = (z / self.config.pixel_size) as usize;
+        let ix = (x / self.config.pixel_size.into_base()) as usize;
+        let iz = (z / self.config.pixel_size.into_base()) as usize;
         if ix < self.nx && iz < self.nz {
             Some((ix, iz))
         } else {

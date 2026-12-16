@@ -13,9 +13,8 @@ use leto::Array3;
 fn wall_filter_highpass_constant_ensemble_outputs_zero() {
     let cfg = WallFilterConfig {
         filter_type: WallFilterType::HighPass,
-        prf: 4e3,
     };
-    let wf = WallFilter::new(cfg);
+    let wf = WallFilter::new(cfg, Frequency::from_base(4e3));
     let c = Complex64::new(3.5, -2.1);
     // shape: (ensemble=4, depths=3, beams=2)
     let iq = Array3::from_elem((4, 3, 2), c);
@@ -36,9 +35,8 @@ fn wall_filter_highpass_constant_ensemble_outputs_zero() {
 fn wall_filter_highpass_zero_mean_ensemble_is_unchanged() {
     let cfg = WallFilterConfig {
         filter_type: WallFilterType::HighPass,
-        prf: 4e3,
     };
-    let wf = WallFilter::new(cfg);
+    let wf = WallFilter::new(cfg, Frequency::from_base(4e3));
     let a = Complex64::new(1.0, 0.5);
     // (ensemble=4, depths=2, beams=2): alternating +a / −a
     let mut iq = Array3::zeros((4, 2, 2));
@@ -67,9 +65,8 @@ fn wall_filter_highpass_zero_mean_ensemble_is_unchanged() {
 fn wall_filter_highpass_ensemble_sum_is_zero_for_arbitrary_input() {
     let cfg = WallFilterConfig {
         filter_type: WallFilterType::HighPass,
-        prf: 4e3,
     };
-    let wf = WallFilter::new(cfg);
+    let wf = WallFilter::new(cfg, Frequency::from_base(4e3));
     let ensemble_size = 6;
     let n_depths = 3;
     let n_beams = 2;
@@ -103,9 +100,8 @@ fn wall_filter_highpass_ensemble_sum_is_zero_for_arbitrary_input() {
 fn wall_filter_polynomial_constant_ensemble_outputs_zero() {
     let cfg = WallFilterConfig {
         filter_type: WallFilterType::Polynomial { order: 2 },
-        prf: 4e3,
     };
-    let wf = WallFilter::new(cfg);
+    let wf = WallFilter::new(cfg, Frequency::from_base(4e3));
     let c = Complex64::new(-7.0, 4.2);
     let iq = Array3::from_elem((5, 2, 3), c);
     let out = wf.apply(&iq.view()).unwrap();
@@ -126,9 +122,8 @@ fn wall_filter_polynomial_constant_ensemble_outputs_zero() {
 fn wall_filter_polynomial_linear_ramp_outputs_zero() {
     let cfg = WallFilterConfig {
         filter_type: WallFilterType::Polynomial { order: 1 },
-        prf: 4e3,
     };
-    let wf = WallFilter::new(cfg);
+    let wf = WallFilter::new(cfg, Frequency::from_base(4e3));
     let ensemble = 6;
     let mut iq = Array3::<Complex64>::zeros((ensemble, 1, 1));
     for n in 0..ensemble {
@@ -153,9 +148,8 @@ fn wall_filter_polynomial_linear_ramp_outputs_zero() {
 fn wall_filter_polynomial_quadratic_outputs_zero() {
     let cfg = WallFilterConfig {
         filter_type: WallFilterType::Polynomial { order: 2 },
-        prf: 4e3,
     };
-    let wf = WallFilter::new(cfg);
+    let wf = WallFilter::new(cfg, Frequency::from_base(4e3));
     let ensemble = 8;
     let mut iq = Array3::<Complex64>::zeros((ensemble, 1, 1));
     for n in 0..ensemble {
@@ -180,9 +174,8 @@ fn wall_filter_polynomial_quadratic_outputs_zero() {
 fn wall_filter_polynomial_order1_leaves_quadratic_residual() {
     let cfg = WallFilterConfig {
         filter_type: WallFilterType::Polynomial { order: 1 },
-        prf: 4e3,
     };
-    let wf = WallFilter::new(cfg);
+    let wf = WallFilter::new(cfg, Frequency::from_base(4e3));
     let ensemble = 8;
     let mut iq = Array3::<Complex64>::zeros((ensemble, 1, 1));
     for n in 0..ensemble {
@@ -212,11 +205,10 @@ fn wall_filter_iir_dc_input_decays_geometrically() {
     let cutoff = 100.0_f64;
     let cfg = WallFilterConfig {
         filter_type: WallFilterType::IIR {
-            cutoff_frequency: cutoff,
+            cutoff_frequency: Frequency::from_base(cutoff),
         },
-        prf,
     };
-    let wf = WallFilter::new(cfg);
+    let wf = WallFilter::new(cfg, Frequency::from_base(prf));
     let c = Complex64::new(2.0, -1.0);
     let ensemble = 8;
     let iq = Array3::from_elem((ensemble, 1, 1), c);
@@ -242,11 +234,10 @@ fn wall_filter_iir_alternating_input_is_passed() {
     let prf = 4.0e3_f64;
     let cfg = WallFilterConfig {
         filter_type: WallFilterType::IIR {
-            cutoff_frequency: 100.0,
+            cutoff_frequency: Frequency::from_base(100.0),
         },
-        prf,
     };
-    let wf = WallFilter::new(cfg);
+    let wf = WallFilter::new(cfg, Frequency::from_base(prf));
     let a = Complex64::new(1.0, 0.0);
     let ensemble = 16;
     let mut iq = Array3::<Complex64>::zeros((ensemble, 1, 1));

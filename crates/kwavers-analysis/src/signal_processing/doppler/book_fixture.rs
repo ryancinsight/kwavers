@@ -2,6 +2,7 @@
 
 use super::continuous_wave::{ContinuousWaveDoppler, CwDopplerConfig};
 use super::vector_flow::{VectorFlowEstimator, VectorVelocity};
+use aequitas::systems::si::quantities::{Angle, Frequency, Velocity};
 use kwavers_core::constants::numerical::TWO_PI;
 use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_core::validation::validate_positive_finite;
@@ -96,9 +97,13 @@ pub fn continuous_wave_vector_flow_fixture(
         ));
     }
 
-    let mut config = CwDopplerConfig::new(center_frequency_hz, sampling_rate_hz, 0.0);
-    config.baseband_rate = baseband_rate_hz;
-    config.sound_speed = sound_speed_m_s;
+    let mut config = CwDopplerConfig::new(
+        Frequency::from_base(center_frequency_hz),
+        Frequency::from_base(sampling_rate_hz),
+        Angle::from_base(0.0),
+    );
+    config.baseband_rate = Frequency::from_base(baseband_rate_hz);
+    config.sound_speed = Velocity::from_base(sound_speed_m_s);
     let decimation = config.decimation();
     let n_samples = decimation
         .checked_mul(n_baseband_bins)

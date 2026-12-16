@@ -7,8 +7,8 @@
 //!
 //! Given an ensemble of `N` complex I/Q signals at a spatial location:
 //!
-//! 1. Compute lag-1 autocorrelation: `R₁ = Σ(I_n * conj(I_{n+1}))`
-//! 2. Extract phase: `φ = arctan(Im(R₁) / Re(R₁))`
+//! 1. Compute lag-1 autocorrelation: `R₁ = Σ(conj(I_n) * I_{n+1})`
+//! 2. Extract phase: `φ = atan2(Im(R₁), Re(R₁))`
 //! 3. Convert to velocity: `v = (φ * c) / (4π * f₀ * T_prf * cos(θ))`
 //!
 //! # References
@@ -18,8 +18,10 @@
 //! - Loupas, T. et al. (1995). "An axial velocity estimator for ultrasound blood flow imaging".
 //!   *IEEE Transactions on Ultrasonics, Ferroelectrics and Frequency Control*, 42(4), 672-688.
 
+use aequitas::systems::si::quantities::{Angle, Dimensionless, Frequency, Velocity};
 use eunomia::Complex64;
 use kwavers_core::constants::fundamental::SOUND_SPEED_TISSUE;
+#[cfg(test)]
 use kwavers_core::constants::numerical::FOUR_PI;
 use kwavers_core::constants::numerical::MHZ_TO_HZ;
 use kwavers_core::error::{KwaversError, KwaversResult};
@@ -29,35 +31,35 @@ use leto::{Array2, ArrayView3};
 #[derive(Debug, Clone)]
 pub struct AutocorrelationConfig {
     /// Transmitted center frequency (Hz)
-    pub center_frequency: f64,
+    pub center_frequency: Frequency,
 
     /// Pulse repetition frequency (Hz)
-    pub prf: f64,
+    pub prf: Frequency,
 
     /// Speed of sound in tissue (m/s)
-    pub speed_of_sound: f64,
+    pub sound_speed: Velocity,
 
     /// Beam-to-flow angle (radians)
     /// 0 = flow parallel to beam, π/2 = perpendicular
-    pub beam_angle: f64,
+    pub beam_angle: Angle,
 
     /// Ensemble size (number of pulses to average)
     pub ensemble_size: usize,
 
     /// Variance threshold for flow detection
     /// Velocities with variance above this are rejected
-    pub variance_threshold: f64,
+    pub variance_threshold: Dimensionless,
 }
 
 impl Default for AutocorrelationConfig {
     fn default() -> Self {
         Self {
-            center_frequency: 5.0 * MHZ_TO_HZ,  // 5 MHz
-            prf: 4e3,                           // 4 kHz
-            speed_of_sound: SOUND_SPEED_TISSUE, // m/s
-            beam_angle: 0.0,                    // Parallel to beam
+            center_frequency: Frequency::from_base(5.0 * MHZ_TO_HZ), // 5 MHz
+            prf: Frequency::from_base(4e3),                          // 4 kHz
+            sound_speed: Velocity::from_base(SOUND_SPEED_TISSUE),    // m/s
+            beam_angle: Angle::from_base(0.0),                       // Parallel to beam
             ensemble_size: 10,
-            variance_threshold: 0.5, // Reject high-variance estimates
+            variance_threshold: Dimensionless::from_base(0.5), // Reject high-variance estimates
         }
     }
 }
@@ -67,9 +69,9 @@ impl AutocorrelationConfig {
     #[must_use]
     pub fn cardiac() -> Self {
         Self {
-            center_frequency: 2.5 * MHZ_TO_HZ,
-            prf: 3e3,
-            ensemble_size: 12,
+            center_frequency: Frequency::from_base(super::DopplerDefaults::CARDIAC_FREQUENCY),
+            prf: Frequency::from_base(super::DopplerDefaults::CARDIAC_PRF),
+            ensemble_size: super::DopplerDefaults::CARDIAC_ENSEMBLE_SIZE,
             ..Default::default()
         }
     }
@@ -78,17 +80,36 @@ impl AutocorrelationConfig {
     #[must_use]
     pub fn vascular() -> Self {
         Self {
-            center_frequency: 7.5 * MHZ_TO_HZ,
-            prf: 5e3,
-            ensemble_size: 8,
+            center_frequency: Frequency::from_base(super::DopplerDefaults::VASCULAR_FREQUENCY),
+            prf: Frequency::from_base(super::DopplerDefaults::VASCULAR_PRF),
+            ensemble_size: super::DopplerDefaults::VASCULAR_ENSEMBLE_SIZE,
             ..Default::default()
         }
     }
 
     /// Calculate Nyquist velocity limit (maximum unambiguous velocity)
     #[must_use]
-    pub fn nyquist_velocity(&self) -> f64 {
-        (self.prf * self.speed_of_sound) / (4.0 * self.center_frequency * self.beam_angle.cos())
+    pub fn nyquist_velocity(&self) -> KwaversResult<Velocity> {
+        Ok(Velocity::from_base(
+            self.scale()?
+                .velocity(Frequency::from_base(self.prf.into_base() / 2.))
+                .into_base()
+                .abs(),
+        ))
+    }
+
+    fn scale(&self) -> KwaversResult<super::Convention> {
+        if !(0.0..=1.0).contains(&self.variance_threshold.into_base()) || self.ensemble_size < 2 {
+            return Err(KwaversError::InvalidInput(
+                "invalid variance threshold or ensemble size".into(),
+            ));
+        }
+        super::Convention::new(
+            self.center_frequency,
+            self.sound_speed,
+            self.beam_angle,
+            self.prf,
+        )
     }
 
     /// Calculate velocity resolution (minimum detectable velocity difference).
@@ -99,8 +120,10 @@ impl AutocorrelationConfig {
     /// *improves* — gets smaller — with a larger ensemble, not with PRF in the
     /// denominator.)
     #[must_use]
-    pub fn velocity_resolution(&self) -> f64 {
-        2.0 * self.nyquist_velocity() / (self.ensemble_size as f64)
+    pub fn velocity_resolution(&self) -> KwaversResult<Velocity> {
+        Ok(Velocity::from_base(
+            2.0 * self.nyquist_velocity()?.into_base() / (self.ensemble_size as f64),
+        ))
     }
 }
 
@@ -117,7 +140,7 @@ pub struct AutocorrelationEstimator {
 ///
 /// All arrays have shape `(n_depths, n_beams)`. `power` is the lag-zero power
 /// `mean(|I_n|²)` over the same `N - 1` samples used by
-/// `R₁ = mean(I_n * conj(I_{n+1}))`; this shared window keeps the normalized
+/// `R₁ = mean(conj(I_n) * I_{n+1})`; this shared window keeps the normalized
 /// variance denominator physically consistent with the returned power map.
 #[derive(Debug, Clone)]
 pub struct AutocorrelationEstimate {
@@ -156,8 +179,8 @@ impl AutocorrelationEstimator {
     /// let config = AutocorrelationConfig::vascular();
     /// let estimator = AutocorrelationEstimator::new(config);
     ///
-    /// // I/Q data: 10 pulses × 256 depths × 64 beams
-    /// let iq_data = Array3::<Complex64>::zeros((10, 256, 64));
+    /// // I/Q data: 8 pulses × 256 depths × 64 beams
+    /// let iq_data = Array3::<Complex64>::zeros((8, 256, 64));
     ///
     /// let (velocity, variance) = estimator.estimate(&iq_data.view())?;
     /// ```
@@ -175,8 +198,8 @@ impl AutocorrelationEstimator {
     /// Estimate velocity, normalized variance, and lag-zero signal power.
     ///
     /// The returned phase convention follows
-    /// `R₁ = mean(I_n * conj(I_{n+1}))`. A positive slow-time phase progression
-    /// consequently produces a negative estimated velocity.
+    /// `R₁ = mean(conj(I_n) * I_{n+1})`. A positive slow-time phase progression
+    /// consequently produces a positive axial velocity.
     ///
     /// # Errors
     ///
@@ -209,6 +232,7 @@ impl AutocorrelationEstimator {
             ));
         }
 
+        let scale = self.config.scale()?;
         let mut velocity = Array2::<f64>::zeros((n_depths, n_beams));
         let mut variance = Array2::<f64>::zeros((n_depths, n_beams));
         let mut power = Array2::<f64>::zeros((n_depths, n_beams));
@@ -216,7 +240,7 @@ impl AutocorrelationEstimator {
         // Process each spatial location
         for depth in 0..n_depths {
             for beam in 0..n_beams {
-                let (v, var, pwr) = self.estimate_at_point(iq_data, depth, beam);
+                let (v, var, pwr) = self.estimate_at_point(iq_data, depth, beam, scale);
                 velocity[[depth, beam]] = v;
                 variance[[depth, beam]] = var;
                 power[[depth, beam]] = pwr;
@@ -236,19 +260,21 @@ impl AutocorrelationEstimator {
         iq_data: &ArrayView3<Complex64>,
         depth: usize,
         beam: usize,
+        scale: super::Convention,
     ) -> (f64, f64, f64) {
         let ensemble_size = iq_data.shape()[0];
 
-        // Compute lag-1 autocorrelation: R₁ = Σ(I_n * conj(I_{n+1}))
+        // Compute lag-1 autocorrelation: R₁ = Σ(conj(I_n) * I_{n+1})
         let mut r1 = Complex64::new(0.0, 0.0);
         let mut power = 0.0;
 
+        let mut sample_n = iq_data[[0, depth, beam]];
         for n in 0..(ensemble_size - 1) {
-            let sample_n = iq_data[[n, depth, beam]];
             let sample_n1 = iq_data[[n + 1, depth, beam]];
 
-            r1 += sample_n * sample_n1.conj();
+            r1 += sample_n.conj() * sample_n1;
             power += sample_n.norm_sqr();
+            sample_n = sample_n1;
         }
 
         // Average autocorrelation
@@ -256,11 +282,11 @@ impl AutocorrelationEstimator {
         r1 /= n_samples;
         power /= n_samples;
 
-        // Extract phase: φ = arctan(Im(R₁) / Re(R₁))
+        // Extract phase: φ = atan2(Im(R₁), Re(R₁))
         let phase = r1.im.atan2(r1.re);
 
         // Convert phase to velocity
-        let velocity = self.phase_to_velocity(phase);
+        let velocity = scale.phase_velocity(phase).into_base();
 
         // Estimate variance from autocorrelation magnitude
         // Normalized variance: (1 - |R₁|/R₀)
@@ -275,21 +301,6 @@ impl AutocorrelationEstimator {
         (velocity, normalized_variance, power)
     }
 
-    /// Convert Doppler phase shift to velocity
-    fn phase_to_velocity(&self, phase: f64) -> f64 {
-        // v = (φ * c) / (4π * f₀ * T_prf * cos(θ))
-        let t_prf = 1.0 / self.config.prf;
-        let cos_theta = self.config.beam_angle.cos();
-
-        if cos_theta.abs() < 1e-6 {
-            // Flow perpendicular to beam - no measurable velocity
-            return 0.0;
-        }
-
-        (phase * self.config.speed_of_sound)
-            / (FOUR_PI * self.config.center_frequency * t_prf * cos_theta)
-    }
-
     /// Apply variance-based quality filtering
     ///
     /// Rejects velocity estimates with variance above threshold
@@ -302,7 +313,7 @@ impl AutocorrelationEstimator {
         let mut filtered = velocity.clone();
 
         for ([i, j], var) in variance.indexed_iter() {
-            if *var > self.config.variance_threshold {
+            if *var > self.config.variance_threshold.into_base() {
                 filtered[[i, j]] = 0.0; // Reject high-variance estimate
             }
         }
@@ -323,18 +334,18 @@ mod tests {
         let config = AutocorrelationConfig::default();
 
         // Check Nyquist velocity is reasonable
-        let v_nyquist = config.nyquist_velocity();
+        let v_nyquist = config.nyquist_velocity().unwrap().into_base();
         assert!(v_nyquist > 0.0, "Nyquist velocity should be positive");
 
         // Velocity resolution = full Nyquist span / ensemble bins = 2·v_nyq/N,
         // equivalently c·PRF/(2·f₀·N·cosθ). Value-semantic check against the
         // closed form (catches the inverted-PRF formula that gave ~5e-9 m/s).
-        let v_res = config.velocity_resolution();
-        let expected = config.speed_of_sound * config.prf
+        let v_res = config.velocity_resolution().unwrap().into_base();
+        let expected = config.sound_speed.into_base() * config.prf.into_base()
             / (2.0
-                * config.center_frequency
+                * config.center_frequency.into_base()
                 * config.ensemble_size as f64
-                * config.beam_angle.cos());
+                * config.beam_angle.into_base().cos());
         assert_relative_eq!(v_res, expected, max_relative = 1e-12);
         assert_relative_eq!(
             v_res,
@@ -355,25 +366,40 @@ mod tests {
     #[test]
     fn test_phase_to_velocity_conversion() {
         let config = AutocorrelationConfig {
-            center_frequency: 5.0 * MHZ_TO_HZ,
-            prf: 4e3,
-            speed_of_sound: SOUND_SPEED_TISSUE,
-            beam_angle: 0.0, // cos(0) = 1
+            center_frequency: Frequency::from_base(5.0 * MHZ_TO_HZ),
+            prf: Frequency::from_base(4e3),
+            sound_speed: Velocity::from_base(SOUND_SPEED_TISSUE),
+            beam_angle: Angle::from_base(0.0), // cos(0) = 1
             ..Default::default()
         };
 
         let estimator = AutocorrelationEstimator::new(config);
 
         // Test zero phase → zero velocity
-        let v = estimator.phase_to_velocity(0.0);
+        let v = estimator
+            .config
+            .scale()
+            .unwrap()
+            .phase_velocity(0.0)
+            .into_base();
         assert_relative_eq!(v, 0.0, epsilon = 1e-9);
 
         // Test π/2 phase (should give specific velocity)
-        let v_pi2 = estimator.phase_to_velocity(PI / 2.0);
+        let v_pi2 = estimator
+            .config
+            .scale()
+            .unwrap()
+            .phase_velocity(PI / 2.0)
+            .into_base();
         assert!(v_pi2 > 0.0, "Positive phase should give positive velocity");
 
         // Test -π/2 phase (should give negative velocity)
-        let v_neg = estimator.phase_to_velocity(-PI / 2.0);
+        let v_neg = estimator
+            .config
+            .scale()
+            .unwrap()
+            .phase_velocity(-PI / 2.0)
+            .into_base();
         assert!(v_neg < 0.0, "Negative phase should give negative velocity");
         assert_relative_eq!(v_neg, -v_pi2, epsilon = 1e-9);
     }
@@ -412,10 +438,10 @@ mod tests {
         const ENSEMBLE_SIZE: usize = 8;
         let phase_step = PI / 3.0;
         let config = AutocorrelationConfig {
-            center_frequency: 5.0 * MHZ_TO_HZ,
-            prf: 4e3,
-            speed_of_sound: SOUND_SPEED_TISSUE,
-            beam_angle: 0.0,
+            center_frequency: Frequency::from_base(5.0 * MHZ_TO_HZ),
+            prf: Frequency::from_base(4e3),
+            sound_speed: Velocity::from_base(SOUND_SPEED_TISSUE),
+            beam_angle: Angle::from_base(0.0),
             ensemble_size: ENSEMBLE_SIZE,
             ..Default::default()
         };
@@ -428,7 +454,8 @@ mod tests {
             .estimate_with_power(&iq_data.view())
             .expect("coherent I/Q satisfies the estimator contract");
         let expected_velocity =
-            -phase_step * config.speed_of_sound * config.prf / (FOUR_PI * config.center_frequency);
+            phase_step * config.sound_speed.into_base() * config.prf.into_base()
+                / (FOUR_PI * config.center_frequency.into_base());
         // Each cell performs seven complex products/additions plus
         // normalization; γ_128 = 128ε / (1 - 128ε) conservatively includes
         // the phase conversion and scalar rescaling roundoff.
@@ -445,7 +472,7 @@ mod tests {
     #[test]
     fn test_variance_filtering() {
         let config = AutocorrelationConfig {
-            variance_threshold: 0.3,
+            variance_threshold: Dimensionless::from_base(0.3),
             ..Default::default()
         };
         let estimator = AutocorrelationEstimator::new(config);

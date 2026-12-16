@@ -6,6 +6,7 @@
 //! `(channel, sample)` layout and is suitable for coherent complex DAS or
 //! slow-time I/Q processing.
 
+use aequitas::systems::si::quantities::Frequency;
 use apollo::{fft_1d_array, ifft_1d_complex};
 use eunomia::Complex64;
 use kwavers_core::constants::numerical::TWO_PI;
@@ -20,6 +21,11 @@ pub struct IqDemodulationConfig {
 }
 
 impl IqDemodulationConfig {
+    /// Resolve typed sampling and carrier frequencies through the same Nyquist checks.
+    pub fn from_frequencies(sampling: Frequency, carrier: Frequency) -> KwaversResult<Self> {
+        Self::new(sampling.into_base(), carrier.into_base())
+    }
+
     /// Construct a demodulation configuration from SI frequencies.
     ///
     /// # Errors
@@ -50,6 +56,8 @@ impl IqDemodulationConfig {
 }
 
 /// Convert real RF channels to complex analytic baseband.
+/// Negative-exponent mixing preserves positive offsets as increasing I+jQ phase.
+/// For slow time, use the same phase reference at each pulse.
 ///
 /// `rf` has shape `(channels, samples)` and the result has exactly that shape.
 /// The Hilbert/FFT method assumes each input line is one finite uniformly
