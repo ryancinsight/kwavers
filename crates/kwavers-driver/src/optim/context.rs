@@ -50,25 +50,25 @@ impl ArrayGeometry {
 #[derive(Debug, Clone, Copy)]
 pub struct ThermalContext {
     /// Ambient temperature (K).
-    pub t_ambient_k: f64,
+    pub t_ambient_k: crate::ThermodynamicTemperature,
     /// Board temperature rise at the device footprint (K), from [`crate::physics::thermal::solve_board`].
-    pub board_rise_k: f64,
+    pub board_rise_k: crate::TemperatureDifference,
     /// Junction-to-case thermal resistance (K/W).
     pub theta_jc_k_per_w: f64,
     /// Temperature coefficient of Rds_on (K⁻¹); typical Si LDMOS ≈ 6.0e-3.
     pub alpha_rds_per_k: f64,
     /// Maximum allowed junction temperature (K).
-    pub t_j_max_k: f64,
+    pub t_j_max_k: crate::ThermodynamicTemperature,
 }
 
 impl Default for ThermalContext {
     fn default() -> Self {
         Self {
-            t_ambient_k: 298.0, // 25 °C
-            board_rise_k: 0.0,
+            t_ambient_k: crate::ThermodynamicTemperature::from_base(298.0), // 25 °C
+            board_rise_k: crate::TemperatureDifference::from_base(0.0),
             theta_jc_k_per_w: 40.0, // typical HV-class pulser SOIC/QFN
             alpha_rds_per_k: 6.0e-3,
-            t_j_max_k: 423.0, // 150 °C
+            t_j_max_k: crate::ThermodynamicTemperature::from_base(423.0), // 150 °C
         }
     }
 }

@@ -154,15 +154,15 @@ impl DriverManifest {
             peak_i_a = peak_i_a.max(i_tile);
             max_duty = max_duty.max(profile.frame_duty());
             let op = crate::driver::PulserOp {
-                drive_hz: self.frequency_hz,
+                drive_hz: crate::Frequency::from_base(self.frequency_hz),
                 duty: profile.frame_duty(),
-                c_load_f: inputs.c_load_f,
-                v_pp: profile.vpp_v,
-                r_on_ohm: inputs.r_on_ohm,
-                r_series_ohm: inputs.r_series_ohm,
-                q_g_c: 20e-9, // HV7355 class
-                v_gate: 5.0,
-                q_rr_c: 5e-9,
+                c_load_f: crate::Capacitance::from_base(inputs.c_load_f),
+                v_pp: crate::ElectricPotential::from_base(profile.vpp_v),
+                r_on_ohm: crate::ElectricalImpedance::from_base(inputs.r_on_ohm),
+                r_series_ohm: crate::ElectricalImpedance::from_base(inputs.r_series_ohm),
+                q_g_c: crate::ElectricCharge::from_base(20e-9), // HV7355 class
+                v_gate: crate::ElectricPotential::from_base(5.0),
+                q_rr_c: crate::ElectricCharge::from_base(5e-9),
             };
             let d = crate::driver::pulser_dissipation(&op);
             per_tile_device_w.push(d.device_total);

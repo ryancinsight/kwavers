@@ -42,6 +42,55 @@
 //!   [`compare_driver_ics_at`]).
 
 mod compare;
+use crate::units::{
+    Capacitance, ElectricCharge, ElectricPotential, ElectricalImpedance, Power,
+    TemperatureDifference,
+};
+/// Shared operating conditions for sweep and comparison.
+#[derive(Clone, Copy, Debug)]
+pub struct LossStudy {
+    /// Load capacitance.
+    pub load: Capacitance,
+    /// Output swing.
+    pub peak_to_peak: ElectricPotential,
+    /// Series resistance.
+    pub series: ElectricalImpedance,
+    /// Gate drive voltage.
+    pub gate_voltage: ElectricPotential,
+    /// Reverse recovery charge.
+    pub recovery_charge: ElectricCharge,
+    /// Acoustic output power.
+    pub acoustic: Power,
+    /// Maximum junction rise above ambient.
+    pub allowed_rise: TemperatureDifference,
+    /// Active fraction of each period.
+    pub duty: f64,
+}
+/// Device-specific inputs from the part data sheet.
+#[derive(Clone, Copy, Debug)]
+pub struct DriverIc<'a> {
+    /// Part number.
+    pub name: &'a str,
+    /// Switch on resistance.
+    pub on: ElectricalImpedance,
+    /// Charge per gate transition.
+    pub gate_charge: ElectricCharge,
+}
+impl LossStudy {
+    fn operating_point(self, frequency: crate::Frequency, ic: DriverIc<'_>) -> PulserOp {
+        PulserOp {
+            drive_hz: frequency,
+            duty: self.duty,
+            c_load_f: self.load,
+            v_pp: self.peak_to_peak,
+            r_on_ohm: ic.on,
+            r_series_ohm: self.series,
+            q_g_c: ic.gate_charge,
+            v_gate: self.gate_voltage,
+            q_rr_c: self.recovery_charge,
+        }
+    }
+}
 mod pulser;
 mod rating;
 mod reactive;

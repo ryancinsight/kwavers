@@ -27,6 +27,7 @@ pub fn max_safe_duty_thermal(op: &PulserOp, thermal: &ThermalContext) -> f64 {
         return 1.0;
     }
     let headroom = thermal.t_j_max_k - thermal.t_ambient_k - thermal.board_rise_k;
+    let headroom = headroom.into_base();
     if headroom <= 0.0 {
         return 0.0;
     }

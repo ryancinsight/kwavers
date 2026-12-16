@@ -2,10 +2,11 @@
 //! pulser ICs through the loss model and report each one's device heat, efficiency, thermal duty
 //! headroom and matching-tank parameters so the design can pick a part.
 
-use super::pulser::{pulser_dissipation, PulserOp};
 use super::rating::max_safe_duty;
 use super::reactive::{driver_efficiency, load_quality_factor, tuning_inductor_h};
 use super::DEFAULT_THETA_JC_K_PER_W;
+use super::{pulser_dissipation, DriverIc, LossStudy};
+use crate::{Frequency, TemperatureDifference};
 
 /// Cross-component comparison at a single operating point.
 #[derive(Debug, Clone)]
@@ -31,53 +32,40 @@ pub struct ComponentComparison {
 }
 
 /// Compare multiple driver ICs at one operating point.
-/// Accepts a list of `(name, r_on, q_g)` tuples.
+/// The operating conditions are shared across named ICs.
 #[must_use]
-#[allow(clippy::too_many_arguments)] // physics kernel: each argument is an irreducible input.
 pub fn compare_driver_ics_at(
-    freq_hz: f64,
-    c_load_f: f64,
-    v_pp: f64,
-    r_series_ohm: f64,
-    v_gate: f64,
-    q_rr_c: f64,
-    p_acoustic_w: f64,
-    thermal_limit_k: f64,
-    duty: f64,
-    ics: &[(&str, f64, f64)],
+    frequency: Frequency,
+    study: LossStudy,
+    ics: &[DriverIc<'_>],
 ) -> Vec<ComponentComparison> {
     ics.iter()
-        .map(|&(name, r_on, q_g)| {
-            let op = PulserOp {
-                drive_hz: freq_hz,
-                duty,
-                c_load_f,
-                v_pp,
-                r_on_ohm: r_on,
-                r_series_ohm,
-                q_g_c: q_g,
-                v_gate,
-                q_rr_c,
-            };
+        .map(|&ic| {
+            let op = study.operating_point(frequency, ic);
+            let freq_hz = op.drive_hz.into_base();
             let d = pulser_dissipation(&op);
             // Efficiency for IC comparison uses device-only losses; the external series
             // damping resistor dissipates the same energy regardless of which IC is fitted
             // (it is not part of the IC under evaluation).
-            let eta = driver_efficiency(p_acoustic_w, d.device_total);
+            let eta = driver_efficiency(study.acoustic.into_base(), d.device_total);
             let md = max_safe_duty(
-                duty,
-                d.device_total * DEFAULT_THETA_JC_K_PER_W,
-                thermal_limit_k,
+                study.duty,
+                TemperatureDifference::from_base(d.device_total * DEFAULT_THETA_JC_K_PER_W),
+                study.allowed_rise,
             );
-            let l_h = tuning_inductor_h(c_load_f, freq_hz) * 1e6;
-            let q = load_quality_factor(c_load_f, freq_hz, r_series_ohm);
+            let l_uh = tuning_inductor_h(op.c_load_f.into_base(), freq_hz) * 1e6;
+            let q = load_quality_factor(
+                op.c_load_f.into_base(),
+                freq_hz,
+                op.r_series_ohm.into_base(),
+            );
             ComponentComparison {
-                part_number: name.to_string(),
+                part_number: ic.name.to_string(),
                 total_w: d.device_total,
                 device_w: d.dynamic_device,
                 efficiency: eta,
                 max_duty: md,
-                tuning_uh: l_h,
+                tuning_uh: l_uh,
                 load_q: q,
             }
         })

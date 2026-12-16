@@ -5,7 +5,7 @@
 //! docstrings say "any consistent length unit". Typing the `w, h, er, t, b` parameters as
 //! lengths and the return values as [`Ohm`] is tracked in `docs/MIGRATION.md`.
 //!
-//! [`Ohm`]: crate::units::Ohm
+//! [`Ohm`]: crate::units::ElectricalImpedance
 
 use eunomia::FloatElement;
 

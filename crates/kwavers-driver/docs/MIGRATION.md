@@ -1,3 +1,8 @@
+> Current contract (#1817). Historical Float aliases below have been retired. Use
+> Aequitas quantities with from_unit, from_affine_unit or explicit SI from_base.
+> Use ThermodynamicTemperature for points and TemperatureDifference for rises.
+> Electra owns Nm. Loss sweeps now take LossStudy and DriverIc from driver.
+
 # Migration: `kicad-routing` → `kwavers-driver`
 
 **Status**: Phase 0 complete (scaffolding landed). Phases 1+ sequenced below.

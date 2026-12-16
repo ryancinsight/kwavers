@@ -11,7 +11,12 @@ use super::reactive::driver_efficiency;
 /// (ΔT_limit / ΔT)`, capped at 1.0 (CW). The binding driver-design constraint linking the loss model
 /// to the thermal envelope.
 #[must_use]
-pub fn max_safe_duty(current_duty: f64, current_rise_k: f64, limit_rise_k: f64) -> f64 {
+pub fn max_safe_duty(
+    current_duty: f64,
+    current: crate::TemperatureDifference,
+    limit: crate::TemperatureDifference,
+) -> f64 {
+    let (current_rise_k, limit_rise_k) = (current.into_base(), limit.into_base());
     if current_rise_k <= 0.0 || current_duty <= 0.0 {
         return 1.0;
     }
@@ -101,16 +106,16 @@ pub fn power_rating_check(
 #[must_use]
 pub fn thermally_derated_efficiency(
     op: &PulserOp,
-    t_j_k: f64,
+    t_j_k: crate::ThermodynamicTemperature,
     alpha_per_k: f64,
-    p_acoustic_w: f64,
+    p_acoustic_w: crate::Power,
 ) -> f64 {
-    let t_ref_k = 298.0; // 25 °C
-    let r_on_hot = op.r_on_ohm * (1.0 + alpha_per_k * (t_j_k - t_ref_k).max(0.0));
+    let t_ref_k = crate::ThermodynamicTemperature::from_base(298.0); // 25 °C
+    let r_on_hot = op.r_on_ohm * (1.0 + alpha_per_k * (t_j_k - t_ref_k).into_base().max(0.0));
     let op_hot = PulserOp {
         r_on_ohm: r_on_hot,
         ..*op
     };
     let d = pulser_dissipation(&op_hot);
-    driver_efficiency(p_acoustic_w, d.device_total)
+    driver_efficiency(p_acoustic_w.into_base(), d.device_total)
 }

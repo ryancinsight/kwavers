@@ -6,11 +6,7 @@
 //!
 //! # What lands in scope
 //!
-//! * **Unit newtypes** — every type-level-unit wrapper from [`crate::units`]:
-//!   `Nm` (length), `Hz` (frequency), `Ohm` (impedance), `Watt` (power),
-//!   `Kelvin` / `Celsius` (temperature), `Volt`, `Amp`, `Henry`, `Farad`,
-//!   `Coulomb`. Together these are the "compile-time units" surface the rest
-//!   of the crate rests on.
+//! * Aequitas quantities and Electra board coordinates from [`crate::units`].
 //! * **Geometry types** — [`Point`], [`GridSpec`] from [`crate::geom`].
 //! * **Board model** — [`Board`], [`LayerId`], [`NetId`], [`NetClassKind`],
 //!   [`Pad`], [`Track`], [`Via`], [`ViaKind`] from [`crate::board`].
@@ -35,7 +31,7 @@
 //! above.
 
 // ── Unit newtypes (the compile-time-units surface) ────────────────────────
-pub use crate::units::{Amp, Celsius, Coulomb, Farad, Henry, Hz, Kelvin, Nm, Ohm, Volt, Watt};
+pub use crate::units::*;
 
 // ── Geometry (length-aware board coordinate types) ────────────────────────
 pub use crate::geom::{GridSpec, Point};

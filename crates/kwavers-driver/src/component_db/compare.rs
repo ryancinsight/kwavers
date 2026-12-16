@@ -53,15 +53,15 @@ pub fn compare_pulsers(
         .map(|ic| {
             let ics_required = n_channels.div_ceil(ic.channels);
             let op = PulserOp {
-                drive_hz: f_drive_mhz * 1.0e6,
+                drive_hz: crate::Frequency::from_base(f_drive_mhz * 1.0e6),
                 duty,
-                c_load_f: c_load_pf * 1.0e-12,
-                v_pp: v_drive_v,
-                r_on_ohm: ic.r_on_ohm,
-                r_series_ohm: 56.0,
-                q_g_c: ic.q_g_nc * 1.0e-9,
-                v_gate: ic.v_gate_v,
-                q_rr_c: 5.0e-9,
+                c_load_f: crate::Capacitance::from_base(c_load_pf * 1.0e-12),
+                v_pp: crate::ElectricPotential::from_base(v_drive_v),
+                r_on_ohm: crate::ElectricalImpedance::from_base(ic.r_on_ohm),
+                r_series_ohm: crate::ElectricalImpedance::from_base(56.0),
+                q_g_c: crate::ElectricCharge::from_base(ic.q_g_nc * 1.0e-9),
+                v_gate: crate::ElectricPotential::from_base(ic.v_gate_v),
+                q_rr_c: crate::ElectricCharge::from_base(5.0e-9),
             };
             let diss = pulser_dissipation(&op);
 

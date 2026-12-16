@@ -1,11 +1,6 @@
 //! Current-carrying capacity (ampacity) and conductor resistance — IPC-2221.
 //!
-//! # Units
-//!
-//! `ipc2221_min_width` returns an [`crate::units::Nm`]. The current, temperature-rise,
-//! copper-weight, length, and width parameters are still plain `f64` in their documented
-//! SI units, as are the DFM helpers; adopting the `Amp` / `Celsius` newtypes here is
-//! tracked in `docs/MIGRATION.md`.
+//! Board geometry uses Electra Nm. Thermal limits are Aequitas temperature differences.
 //!
 //! A track must be wide enough to carry its current without overheating, and its `I²R` loss is a
 //! distributed heat source that couples into the [`crate::physics::thermal`] field (electro-thermal

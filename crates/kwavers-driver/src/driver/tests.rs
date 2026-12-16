@@ -4,18 +4,38 @@
 //! resolves the slice facade.
 
 use super::*;
+use crate::{Frequency, TemperatureDifference};
+fn study() -> LossStudy {
+    LossStudy {
+        load: Capacitance::from_base(50e-12),
+        peak_to_peak: ElectricPotential::from_base(150.),
+        series: ElectricalImpedance::from_base(56.),
+        gate_voltage: ElectricPotential::from_base(5.),
+        recovery_charge: ElectricCharge::from_base(5e-9),
+        acoustic: Power::from_base(0.05),
+        allowed_rise: TemperatureDifference::from_base(40.),
+        duty: 1.,
+    }
+}
+fn part(name: &str, r: f64, q: f64) -> DriverIc<'_> {
+    DriverIc {
+        name,
+        on: ElectricalImpedance::from_base(r),
+        gate_charge: ElectricCharge::from_base(q),
+    }
+}
 
 fn op() -> PulserOp {
     PulserOp {
-        drive_hz: 2.0e6,
+        drive_hz: crate::Frequency::from_base(2.0e6),
         duty: 1.0,
-        c_load_f: 50e-12,
-        v_pp: 150.0,
-        r_on_ohm: 8.0,      // HV7355 P-channel on-resistance
-        r_series_ohm: 56.0, // series damping resistor
-        q_g_c: 20e-9,
-        v_gate: 5.0,
-        q_rr_c: 5e-9,
+        c_load_f: crate::Capacitance::from_base(50e-12),
+        v_pp: crate::ElectricPotential::from_base(150.0),
+        r_on_ohm: crate::ElectricalImpedance::from_base(8.0), // HV7355 P-channel on-resistance
+        r_series_ohm: crate::ElectricalImpedance::from_base(56.0), // series damping resistor
+        q_g_c: crate::ElectricCharge::from_base(20e-9),
+        v_gate: crate::ElectricPotential::from_base(5.0),
+        q_rr_c: crate::ElectricCharge::from_base(5e-9),
     }
 }
 
@@ -76,9 +96,24 @@ fn damping_q_and_ringdown() {
 #[test]
 fn max_safe_duty_scales_with_thermal_headroom() {
     // At 10 % duty the board rises 20 K; the 40 K limit allows 2× ⇒ 20 % max duty.
-    assert!((max_safe_duty(0.10, 20.0, 40.0) - 0.20).abs() < 1e-9);
+    assert!(
+        (max_safe_duty(
+            0.10,
+            TemperatureDifference::from_base(20.0),
+            TemperatureDifference::from_base(40.)
+        ) - 0.20)
+            .abs()
+            < 1e-9
+    );
     // Headroom beyond CW saturates at 1.0.
-    assert_eq!(max_safe_duty(0.10, 1.0, 40.0), 1.0);
+    assert_eq!(
+        max_safe_duty(
+            0.10,
+            TemperatureDifference::from_base(1.0),
+            TemperatureDifference::from_base(40.)
+        ),
+        1.0
+    );
 }
 
 #[test]
@@ -146,7 +181,11 @@ fn matching_lifts_efficiency() {
 #[test]
 fn sweep_produces_n_points() {
     let sweep = sweep_driver_loss(
-        1.0e6, 3.0e6, 5, 50e-12, 150.0, 8.0, 56.0, 20e-9, 5.0, 5e-9, 0.05, 40.0, 1.0,
+        Frequency::from_base(1e6),
+        Frequency::from_base(3e6),
+        5,
+        study(),
+        part("HV7355", 8., 20e-9),
     );
     assert_eq!(sweep.len(), 5);
     // Points should be in ascending frequency order.
@@ -162,7 +201,11 @@ fn sweep_produces_n_points() {
 #[test]
 fn find_best_freq_returns_min_loss() {
     let sweep = sweep_driver_loss(
-        1.0e6, 3.0e6, 5, 50e-12, 150.0, 8.0, 56.0, 20e-9, 5.0, 5e-9, 0.05, 40.0, 1.0,
+        Frequency::from_base(1e6),
+        Frequency::from_base(3e6),
+        5,
+        study(),
+        part("HV7355", 8., 20e-9),
     );
     let best = find_best_freq(&sweep).expect("sweep has points");
     // All others should have >= total_device_w.
@@ -175,16 +218,9 @@ fn find_best_freq_returns_min_loss() {
 fn compare_driver_ics_ranks_by_efficiency() {
     // HV7355 (R_on=8, Q_g=20nC) vs STHV748S (R_on=3.5, Q_g=30nC)
     let comps = compare_driver_ics_at(
-        2.0e6,
-        50e-12,
-        150.0,
-        56.0,
-        5.0,
-        5e-9,
-        0.05,
-        40.0,
-        1.0,
-        &[("HV7355", 8.0, 20e-9), ("STHV748S", 3.5, 30e-9)],
+        Frequency::from_base(2e6),
+        study(),
+        &[part("HV7355", 8., 20e-9), part("STHV748S", 3.5, 30e-9)],
     );
     assert_eq!(comps.len(), 2);
     // At this operating point STHV748S's larger Q_g (30 nC) adds 0.1 W
@@ -222,19 +258,61 @@ fn switching_node_ringing_matches_characteristic_impedance() {
 #[test]
 fn thermally_derated_efficiency_decreases_with_temperature() {
     let op = op(); // from the existing helper: 2 MHz, 50 pF, 150 V, etc.
-    let eta_cold = thermally_derated_efficiency(&op, 298.0, 6.0e-3, 0.05);
+    let eta_cold = thermally_derated_efficiency(
+        &op,
+        crate::ThermodynamicTemperature::from_base(298.0),
+        6.0e-3,
+        Power::from_base(0.05),
+    );
     // At T_j = 378 K (80 K above reference): R_on × (1 + 0.006×80) = 1.48×
     // ⇒ more device dissipation ⇒ lower efficiency.
-    let eta_hot = thermally_derated_efficiency(&op, 378.0, 6.0e-3, 0.05);
+    let eta_hot = thermally_derated_efficiency(
+        &op,
+        crate::ThermodynamicTemperature::from_base(378.0),
+        6.0e-3,
+        Power::from_base(0.05),
+    );
     assert!(
         eta_cold >= eta_hot,
         "hot Rds_on must lower or equal efficiency: cold={eta_cold:.4}, hot={eta_hot:.4}"
     );
     // At reference temperature, derated efficiency equals the cold model.
-    let eta_ref = thermally_derated_efficiency(&op, 298.0, 6.0e-3, 0.05);
+    let eta_ref = thermally_derated_efficiency(
+        &op,
+        crate::ThermodynamicTemperature::from_base(298.0),
+        6.0e-3,
+        Power::from_base(0.05),
+    );
     let eta_baseline = driver_efficiency(0.05, pulser_dissipation(&op).device_total);
     assert!(
         (eta_ref - eta_baseline).abs() < 1e-9,
         "at T_ref derated efficiency must match cold model"
     );
+}
+
+#[test]
+fn charge_energy_and_rise_oracle() {
+    let rc: aequitas::systems::si::quantities::Time = study().series * study().load;
+    assert!((rc.into_base() - 2.8e-9).abs() < 1e-22);
+    let ic = part("test", 8., 20e-9);
+    let rows = sweep_driver_loss(
+        Frequency::from_base(1e6),
+        Frequency::from_base(3e6),
+        5,
+        study(),
+        ic,
+    );
+    // At 2 MHz, 2.25 W of load switching divides 1:7.
+    // Gate transitions dissipate 0.2 W and reverse recovery 1.5 W.
+    let row = rows[2];
+    for (got, want) in [
+        (row.dynamic_loss_w, 2.25),
+        (row.gate_loss_w, 0.2),
+        (row.recovery_loss_w, 1.5),
+        (row.total_device_w, 1.98125),
+        (row.max_safe_duty, 160. / 317.),
+        (row.tuning_l_uh, 126.65147955292223),
+    ] {
+        assert!((got - want).abs() < 1e-12, "{got} vs {want}");
+    }
 }

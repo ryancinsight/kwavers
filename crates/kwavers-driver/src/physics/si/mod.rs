@@ -24,7 +24,7 @@
 //! plain `f64` in their documented SI units. Typing them as lengths and [`Ohm`] is tracked
 //! in `docs/MIGRATION.md`.
 //!
-//! [`Ohm`]: crate::units::Ohm
+//! [`Ohm`]: crate::units::ElectricalImpedance
 //!
 //! # SSOT distinction with PDN
 //!

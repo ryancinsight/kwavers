@@ -2,10 +2,11 @@
 //! duty headroom and matching-tank parameters across an operating-frequency range and pick the
 //! lowest-loss point.
 
-use super::pulser::{pulser_dissipation, PulserOp};
 use super::rating::max_safe_duty;
 use super::reactive::{driver_efficiency, load_quality_factor, tuning_inductor_h};
 use super::DEFAULT_THETA_JC_K_PER_W;
+use super::{pulser_dissipation, DriverIc, LossStudy};
+use crate::{Frequency, TemperatureDifference};
 
 /// A single frequency point in the driver-loss sweep.
 #[derive(Debug, Clone, Copy)]
@@ -33,49 +34,33 @@ pub struct FreqSweepPoint {
 /// Sweep driver loss over a frequency range, returning a point per frequency step.
 /// Useful for comparing transducer-driver matching across operating frequencies.
 #[must_use]
-#[allow(clippy::too_many_arguments)] // physics kernel: each argument is an irreducible input.
 pub fn sweep_driver_loss(
-    f_start_hz: f64,
-    f_end_hz: f64,
+    start: Frequency,
+    end: Frequency,
     n_points: usize,
-    c_load_f: f64,
-    v_pp: f64,
-    r_on_ohm: f64,
-    r_series_ohm: f64,
-    q_g_c: f64,
-    v_gate: f64,
-    q_rr_c: f64,
-    p_acoustic_w: f64,
-    thermal_limit_k: f64,
-    duty: f64,
+    study: LossStudy,
+    ic: DriverIc<'_>,
 ) -> Vec<FreqSweepPoint> {
     if n_points < 2 {
         return Vec::new();
     }
-    let step = (f_end_hz - f_start_hz) / (n_points - 1) as f64;
+    let step = (end - start) / (n_points - 1) as f64;
     (0..n_points)
         .map(|i| {
-            let freq = f_start_hz + i as f64 * step;
-            let op = PulserOp {
-                drive_hz: freq,
-                duty,
-                c_load_f,
-                v_pp,
-                r_on_ohm,
-                r_series_ohm,
-                q_g_c,
-                v_gate,
-                q_rr_c,
-            };
+            let op = study.operating_point(start + step * i as f64, ic);
+            let freq = op.drive_hz.into_base();
             let d = pulser_dissipation(&op);
-            let eta = driver_efficiency(p_acoustic_w, d.device_total + d.dynamic_series_r);
-            let max_d = max_safe_duty(
-                duty,
-                d.device_total * DEFAULT_THETA_JC_K_PER_W,
-                thermal_limit_k,
+            let eta = driver_efficiency(
+                study.acoustic.into_base(),
+                d.device_total + d.dynamic_series_r,
             );
-            let l_h = tuning_inductor_h(c_load_f, freq) * 1e6;
-            let q = load_quality_factor(c_load_f, freq, r_series_ohm);
+            let max_d = max_safe_duty(
+                study.duty,
+                TemperatureDifference::from_base(d.device_total * DEFAULT_THETA_JC_K_PER_W),
+                study.allowed_rise,
+            );
+            let l_uh = tuning_inductor_h(op.c_load_f.into_base(), freq) * 1e6;
+            let q = load_quality_factor(op.c_load_f.into_base(), freq, op.r_series_ohm.into_base());
             FreqSweepPoint {
                 freq_hz: freq,
                 dynamic_loss_w: d.dynamic_total,
@@ -84,7 +69,7 @@ pub fn sweep_driver_loss(
                 total_device_w: d.device_total,
                 efficiency: eta,
                 max_safe_duty: max_d,
-                tuning_l_uh: l_h,
+                tuning_l_uh: l_uh,
                 load_q: q,
             }
         })

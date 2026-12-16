@@ -49,20 +49,29 @@ pub fn evaluate_design_point(
     let efficiency_cold = driver_efficiency(p_acoustic_w, p_device_cold_w);
 
     // Switching node ringing: use capacitive drive current as peak current estimate.
-    let i_peak = capacitive_drive_current_a(op.c_load_f, op.v_pp, 1.0 / (2.0 * op.drive_hz));
+    let i_peak = capacitive_drive_current_a(
+        op.c_load_f.into_base(),
+        op.v_pp.into_base(),
+        1.0 / (2.0 * op.drive_hz.into_base()),
+    );
     let loop_nh = loop_inductance_nh(pdn.loop_area_mm2);
-    let switching_ring_v = switching_node_ringing_v(i_peak, loop_nh, op.c_load_f);
+    let switching_ring_v = switching_node_ringing_v(i_peak, loop_nh, op.c_load_f.into_base());
 
     // ── Thermal ─────────────────────────────────────────────────────────────────────────────
     let t_j_k = junction_temperature_k(
-        thermal.t_ambient_k,
-        thermal.board_rise_k,
+        thermal.t_ambient_k.into_base(),
+        thermal.board_rise_k.into_base(),
         thermal.theta_jc_k_per_w,
         p_device_cold_w,
     );
-    let thermal_pass = t_j_k <= thermal.t_j_max_k;
-    let efficiency_derated =
-        thermally_derated_efficiency(op, t_j_k, thermal.alpha_rds_per_k, p_acoustic_w);
+    let junction = crate::ThermodynamicTemperature::from_base(t_j_k);
+    let thermal_pass = junction <= thermal.t_j_max_k;
+    let efficiency_derated = thermally_derated_efficiency(
+        op,
+        junction,
+        thermal.alpha_rds_per_k,
+        crate::Power::from_base(p_acoustic_w),
+    );
     // Compute derated dissipation from derated efficiency.
     let p_device_derated_w = if efficiency_derated > 0.0 && efficiency_derated < 1.0 {
         p_acoustic_w * (1.0 - efficiency_derated) / efficiency_derated
@@ -105,7 +114,7 @@ pub fn evaluate_design_point(
     );
 
     // ── PDN ─────────────────────────────────────────────────────────────────────────────────
-    let pdn_z = pdn_impedance_at_freq(&pdn.caps, op.drive_hz);
+    let pdn_z = pdn_impedance_at_freq(&pdn.caps, op.drive_hz.into_base());
     let pdn_z_target = target_impedance_ohm(pdn.v_ripple, pdn.i_transient_a);
     let pdn_pass = pdn_z <= pdn_z_target;
 
@@ -125,8 +134,12 @@ pub fn evaluate_design_point(
     };
 
     // ── EMI ─────────────────────────────────────────────────────────────────────────────────
-    let emi_dbuvpm =
-        radiated_emi_dbuv_m(op.drive_hz, pdn.loop_area_mm2, i_peak, emi.test_distance_m);
+    let emi_dbuvpm = radiated_emi_dbuv_m(
+        op.drive_hz.into_base(),
+        pdn.loop_area_mm2,
+        i_peak,
+        emi.test_distance_m,
+    );
     let emi_pass = emi_dbuvpm <= emi.limit_dbuv_m;
 
     DesignReport {

@@ -7,15 +7,15 @@ use crate::driver::PulserOp;
 
 fn hv7355_op() -> PulserOp {
     PulserOp {
-        drive_hz: 2.0e6,
+        drive_hz: crate::Frequency::from_base(2.0e6),
         duty: 0.5,
-        c_load_f: 50e-12,
-        v_pp: 150.0,
-        r_on_ohm: 8.0,
-        r_series_ohm: 56.0,
-        q_g_c: 20e-9,
-        v_gate: 5.0,
-        q_rr_c: 5e-9,
+        c_load_f: crate::Capacitance::from_base(50e-12),
+        v_pp: crate::ElectricPotential::from_base(150.0),
+        r_on_ohm: crate::ElectricalImpedance::from_base(8.0),
+        r_series_ohm: crate::ElectricalImpedance::from_base(56.0),
+        q_g_c: crate::ElectricCharge::from_base(20e-9),
+        v_gate: crate::ElectricPotential::from_base(5.0),
+        q_rr_c: crate::ElectricCharge::from_base(5e-9),
     }
 }
 
@@ -73,7 +73,7 @@ fn thermal_derating_lowers_efficiency() {
     let array = standard_array();
     let cold = ThermalContext::default();
     let hot = ThermalContext {
-        board_rise_k: 50.0, // severe board heat
+        board_rise_k: crate::TemperatureDifference::from_base(50.0), // severe board heat
         ..cold
     };
     let r_cold = evaluate_design_point(
@@ -112,11 +112,11 @@ fn thermal_derating_lowers_efficiency() {
 fn max_safe_duty_is_below_one_at_nominal() {
     let op = hv7355_op();
     let thermal = ThermalContext {
-        t_ambient_k: 298.0,
-        board_rise_k: 0.0,
+        t_ambient_k: crate::ThermodynamicTemperature::from_base(298.0),
+        board_rise_k: crate::TemperatureDifference::from_base(0.0),
         theta_jc_k_per_w: 40.0,
         alpha_rds_per_k: 6.0e-3,
-        t_j_max_k: 423.0,
+        t_j_max_k: crate::ThermodynamicTemperature::from_base(423.0),
     };
     let d_max = max_safe_duty_thermal(&op, &thermal);
     assert!(

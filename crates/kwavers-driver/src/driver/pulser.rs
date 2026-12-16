@@ -23,41 +23,43 @@ pub struct PulserDissipation {
 #[derive(Debug, Clone, Copy)]
 pub struct PulserOp {
     /// Drive (carrier) frequency, Hz.
-    pub drive_hz: f64,
+    pub drive_hz: crate::Frequency,
     /// Duty cycle `0..=1` — burst-on fraction (1.0 for CW).
     pub duty: f64,
     /// Load capacitance charged each cycle (transducer clamped C₀ + output cap), F.
-    pub c_load_f: f64,
+    pub c_load_f: crate::Capacitance,
     /// Pulse voltage swing, V.
-    pub v_pp: f64,
+    pub v_pp: crate::ElectricPotential,
     /// Device output on-resistance (charge path), Ω.
-    pub r_on_ohm: f64,
+    pub r_on_ohm: crate::ElectricalImpedance,
     /// Series damping resistor, Ω.
-    pub r_series_ohm: f64,
+    pub r_series_ohm: crate::ElectricalImpedance,
     /// Gate charge, C.
-    pub q_g_c: f64,
+    pub q_g_c: crate::ElectricCharge,
     /// Gate-drive voltage, V.
-    pub v_gate: f64,
+    pub v_gate: crate::ElectricPotential,
     /// Clamp/body-diode reverse-recovery charge, C.
-    pub q_rr_c: f64,
+    pub q_rr_c: crate::ElectricCharge,
 }
 
 /// Derive the per-channel pulser dissipation from the operating point.
 #[must_use]
 pub fn pulser_dissipation(op: &PulserOp) -> PulserDissipation {
-    let dynamic_total = op.duty * op.drive_hz * op.c_load_f * op.v_pp * op.v_pp;
+    let dynamic: crate::Power = op.drive_hz * op.duty * op.c_load_f * op.v_pp * op.v_pp;
+    let dynamic_total = dynamic.into_base();
     let r_sum = op.r_on_ohm + op.r_series_ohm;
     // The charge current flows through both resistances in series, so the ½CV² per-edge dissipation
     // splits by resistance ratio. If neither is specified, charge all dynamic loss to the device.
-    let device_frac = if r_sum > 0.0 {
-        op.r_on_ohm / r_sum
+    let device_frac = if r_sum.into_base() > 0.0 {
+        op.r_on_ohm.into_base() / r_sum.into_base()
     } else {
         1.0
     };
     let dynamic_device = dynamic_total * device_frac;
     let dynamic_series_r = dynamic_total - dynamic_device;
-    let gate = op.duty * op.q_g_c * op.v_gate * op.drive_hz;
-    let recovery = op.duty * op.q_rr_c * op.v_pp * op.drive_hz;
+    let gate: crate::Power = op.q_g_c * op.duty * op.v_gate * op.drive_hz;
+    let recovery: crate::Power = op.q_rr_c * op.duty * op.v_pp * op.drive_hz;
+    let (gate, recovery) = (gate.into_base(), recovery.into_base());
     PulserDissipation {
         dynamic_total,
         dynamic_device,
