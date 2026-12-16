@@ -16,7 +16,6 @@
 //! * `KWVERS_*` — kwavers-side physics / safety bounds for the beam-propagation pre-step.
 //! * `CHECK_*` — kwavers-side Check names (extracted from inline string literals at every call site).
 //! * `PHYSICS_*` — physics constants (water acoustic impedance and friends).
-//! * `UNIT_*` — SI-prefix unit-conversion scalars. Constants, not factors, so the compiler folds them.
 //! * `MANIFEST_*` — driver-manifest schema keys + article-class transducer preset constants.
 //! * `KICAD_*` — KiCad format-emission constants (generator name, format versions).
 //!
@@ -88,18 +87,6 @@ pub const PHYSICS_WATER_Z0_RAYL: f64 = 1.48e6;
 // SI-prefix unit-conversion scalars (formerly `const` block in src/validate.rs)
 // ============================================================================
 
-/// Pa → MPa conversion (i.e. 1 MPa = how many Pa). Constants, not factors, so the compiler folds
-/// them. Use `p_pa / UNIT_PA_PER_MPA` to get p in MPa.
-pub const UNIT_PA_PER_MPA: f64 = 1.0e6;
-
-/// Hz → MHz conversion.
-pub const UNIT_MHZ_PER_HZ: f64 = 1.0e6;
-
-/// W/m² → W/cm² conversion: 1 cm² = 1e-4 m², so the intensity in W/cm² = intensity in W/m² × 1e4.
-pub const UNIT_W_CM2_PER_W_M2: f64 = 1.0e4;
-
-/// m → mm conversion.
-pub const UNIT_MM_PER_M: f64 = 1.0e3;
 
 // ============================================================================
 // Kwavers-side `Check` names (extracted from inline string literals in src/validate.rs)
@@ -191,12 +178,6 @@ mod tests {
         assert_eq!(KWVERS_MIN_RESISTOR_MARGIN_W, 0.05);
         assert_eq!(PHYSICS_WATER_Z0_RAYL, 1.48e6);
 
-        // Unit-prefix scalars
-        assert_eq!(UNIT_PA_PER_MPA, 1.0e6);
-        assert_eq!(UNIT_MHZ_PER_HZ, 1.0e6);
-        assert_eq!(UNIT_W_CM2_PER_W_M2, 1.0e4);
-        assert_eq!(UNIT_MM_PER_M, 1.0e3);
-
         // Check names (byte-stable strings for grep + log scraping)
         assert_eq!(
             CHECK_FOCAL_PRESSURE_NAME,
@@ -232,9 +213,8 @@ mod tests {
     /// comparison would be a clippy `assertions_on_constants` lint.)
     #[test]
     fn min_focal_pressure_1mpa_in_pa_equals_one_megapascal() {
-        // 1 MPa = 1e6 Pa = UNIT_PA_PER_MPA × 1.0
         assert_eq!(
-            KWVERS_MIN_FOCAL_PRESSURE_1MPA_IN_PA, UNIT_PA_PER_MPA,
+            KWVERS_MIN_FOCAL_PRESSURE_1MPA_IN_PA, 1e6,
             "rename documents exactly 1 MPa; tests lock the relationship"
         );
     }

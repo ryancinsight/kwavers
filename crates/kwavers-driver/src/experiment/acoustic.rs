@@ -81,19 +81,32 @@ impl AcousticSimulator for InCrateAcousticSim {
             return Err(ExperimentError::NonFiniteTransient { step: 0, t_s: 0.0 }.into());
         }
         // Average over the sinusoidal pulse itself. Its on-window duty is one.
-        let isppa_w_cm2 =
-            isppa_w_per_m2(focal_pressure_pa, PHYSICS_WATER_Z0_RAYL, 1.0) / UNIT_W_CM2_PER_W_M2;
+        let isppa_w_cm2 = crate::physics::acoustic::safety::watts_cm2(
+            aequitas::systems::si::quantities::Intensity::from_base(isppa_w_per_m2(
+                aequitas::systems::si::quantities::Pressure::from_base(focal_pressure_pa),
+                aequitas::systems::si::quantities::AcousticImpedance::from_base(
+                    PHYSICS_WATER_Z0_RAYL,
+                ),
+                1.0,
+            )),
+        );
         let mi = mechanical_index(
-            focal_pressure_pa / UNIT_PA_PER_MPA,
-            step.frequency_hz / UNIT_MHZ_PER_HZ,
+            aequitas::systems::si::quantities::Pressure::from_base(focal_pressure_pa),
+            crate::Frequency::from_base(step.frequency_hz),
         );
         let grating_lobe_free = max_grating_free_steer_deg(step.pitch_m, step.wavelength_m)
             >= KWVERS_MIN_GRATING_FREE_STEER_DEG;
         let n_far = near_field_distance_m(step.aperture_m, step.wavelength_m);
         let in_far_field = step.focal_m >= n_far;
         // 6 dB half-widths from uniform-illumination analytical model; kwavers refines these.
-        let axial_extent_mm = 2.0 * step.f_number * step.wavelength_m * UNIT_MM_PER_M;
-        let lateral_extent_mm = step.wavelength_m * step.f_number * UNIT_MM_PER_M;
+        let axial_extent_mm = 2.0
+            * step.f_number
+            * aequitas::systems::si::quantities::Length::from_base(step.wavelength_m)
+                .in_unit::<aequitas::systems::si::units::Millimeter>();
+        let lateral_extent_mm =
+            aequitas::systems::si::quantities::Length::from_base(step.wavelength_m)
+                .in_unit::<aequitas::systems::si::units::Millimeter>()
+                * step.f_number;
         Ok(PressureMap {
             focal_pressure_pa,
             mechanical_index: mi,
@@ -180,9 +193,7 @@ pub(crate) fn kwavers_pressure_map_from_step(
     use aequitas::systems::si::quantities::{
         AcousticImpedance, ElectricCurrent, Frequency, Length, PressurePerElectricCurrent, Velocity,
     };
-    use aequitas::systems::si::units::{
-        Ampere, Hertz, Meter, MeterPerSecond, Rayl, WattPerSquareMeter,
-    };
+    use aequitas::systems::si::units::{Ampere, Hertz, MeterPerSecond, Rayl};
     use kwavers_transducer::{propagate_focused_linear_array, FocusedLinearArrayPropagationSpec};
 
     let design = array_design_from_step(step)?;
@@ -212,9 +223,13 @@ pub(crate) fn kwavers_pressure_map_from_step(
             .focal_pressure
             .in_unit::<aequitas::systems::si::units::Pascal>(),
         mechanical_index: map.mechanical_index.into_base(),
-        isppa_w_cm2: map.isppa.in_unit::<WattPerSquareMeter>() / UNIT_W_CM2_PER_W_M2,
-        axial_extent_mm: map.axial_extent.in_unit::<Meter>() * UNIT_MM_PER_M,
-        lateral_extent_mm: map.lateral_extent.in_unit::<Meter>() * UNIT_MM_PER_M,
+        isppa_w_cm2: crate::physics::acoustic::safety::watts_cm2(map.isppa),
+        axial_extent_mm: map
+            .axial_extent
+            .in_unit::<aequitas::systems::si::units::Millimeter>(),
+        lateral_extent_mm: map
+            .lateral_extent
+            .in_unit::<aequitas::systems::si::units::Millimeter>(),
         grating_lobe_free: map.grating_lobe_free,
         in_far_field: map.in_far_field,
     })

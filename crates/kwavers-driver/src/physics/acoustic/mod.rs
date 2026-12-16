@@ -26,17 +26,8 @@
 //! * [`nonlinear`] — [`nonlinear::nonlinear_shock_parameter`] (Earnshaw normalised shock
 //!   parameter, harmonic-distortion regime indicator).
 //!
-//! Every function here is pure math — `f64` in, `f64` out, no state and no cross-slice
-//! dependency — and is re-exported at the crate root by
-//! `src/lib.rs::pub use physics::acoustic::{…}`.
-//!
-//! # Units
-//!
-//! Signatures pass plain `f64` in their documented units (metres, MHz, henries, farads,
-//! dB/cm/MHz). Typing them with the [`crate::units`] newtypes — which needs a `Rayl` for
-//! acoustic impedance — is tracked in `docs/MIGRATION.md`.
-//!
-//! [`crate::units`]: crate::units
+//! Mechanical index and pulse intensity take Aequitas pressure, frequency and impedance.
+//! Report conversion to W/cm² is centralized in safety.
 
 pub mod element;
 pub mod focus;

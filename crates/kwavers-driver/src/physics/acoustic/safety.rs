@@ -17,16 +17,13 @@
 //! * [`round_trip_attenuation_db`] — **NEW**: pulse-echo two-way (`2 · α · f · z`) loss;
 //!   the relevant quantity for time-gain-compensation (TGC) curves and pulse-echo imaging.
 //!
-//! The five existing + two new kernels are pure-math (`f64`-in/`f64`-out, no state, no
-//! cross-slice dep) so they feed straight into the slice facade's named `pub use`
-//! re-export chain. The two new APIs are SSOT-distinct from the existing four (see the
-//! SSOT-distinction test in `crate::physics::acoustic::tests`).
-
 /// Mechanical Index — the FDA cavitation-safety metric: `MI = P_neg / √f_c`, peak rarefactional
 /// pressure in MPa over √(centre frequency in MHz). Diagnostic limit is 1.9; neuromodulation/therapy
 /// runs above it deliberately, so reporting it is a safety gate for the device.
 #[must_use]
-pub fn mechanical_index(p_neg_mpa: f64, freq_mhz: f64) -> f64 {
+pub fn mechanical_index(pressure: Pressure, frequency: Frequency) -> f64 {
+    let p_neg_mpa = pressure.in_unit::<Megapascal>();
+    let freq_mhz = frequency.in_unit::<Megahertz>();
     if freq_mhz <= 0.0 {
         return f64::INFINITY;
     }
@@ -79,7 +76,8 @@ pub fn acoustic_intensity_w_per_m2(p_rms_pa: f64, z0_rayl: f64) -> f64 {
 ///   extrapolate).
 ///
 #[must_use]
-pub fn isppa_w_per_m2(peak_negative_pa: f64, z0_rayl: f64, duty_factor: f64) -> f64 {
+pub fn isppa_w_per_m2(peak: Pressure, impedance: AcousticImpedance, duty_factor: f64) -> f64 {
+    let (peak_negative_pa, z0_rayl) = (peak.into_base(), impedance.into_base());
     if z0_rayl <= 0.0 {
         return 0.0;
     }
@@ -89,7 +87,8 @@ pub fn isppa_w_per_m2(peak_negative_pa: f64, z0_rayl: f64, duty_factor: f64) -> 
     if duty_factor > 1.0 {
         return f64::INFINITY;
     }
-    peak_negative_pa * peak_negative_pa * duty_factor / (2.0 * z0_rayl)
+    let intensity: Intensity = peak * peak * duty_factor / (impedance * 2.0);
+    intensity.into_base()
 }
 
 /// **NEW**: Pulse-echo round-trip attenuation (dB): `2 · α · f · z`. The relevant quantity
@@ -110,4 +109,13 @@ pub fn round_trip_attenuation_db(alpha_db_cm_mhz: f64, freq_mhz: f64, depth_cm: 
         return f64::INFINITY;
     }
     2.0 * alpha_db_cm_mhz * freq_mhz * depth_cm
+}
+
+use aequitas::systems::si::{
+    quantities::{AcousticImpedance, Frequency, Intensity, Pressure},
+    units::{Megahertz, Megapascal},
+};
+/// One square metre contains ten thousand square centimetres.
+pub(crate) fn watts_cm2(i: Intensity) -> f64 {
+    i.into_base() / 10_000.
 }

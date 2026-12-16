@@ -36,7 +36,10 @@ fn array_factor_peaks_at_steer_and_grating() {
 fn mechanical_index_of_the_paper_regime() {
     // The paper reaches ~6 MPa at 2 MHz ⇒ MI = 6/√2 ≈ 4.24 — a therapy regime above the 1.9
     // diagnostic limit (expected for neuromodulation).
-    let mi = mechanical_index(6.0, 2.0);
+    let mi = mechanical_index(
+        Pressure::from_unit::<Megapascal>(6.0),
+        crate::Frequency::from_unit::<Megahertz>(2.0),
+    );
     assert!((mi - 4.243).abs() < 0.01, "expected MI ~4.24, got {mi:.2}");
     assert!(
         mi > 1.9,
@@ -249,22 +252,60 @@ fn bvd_anti_resonance_sits_above_series_branch_with_coupled_c0() {
 #[test]
 fn isppa_zero_at_zero_duty_and_scales_linearly_above() {
     // duty_factor = 0 ⇒ no power delivered regardless of pressure, I_sppa = 0.
-    assert_eq!(isppa_w_per_m2(1.0e6, 1.48e6, 0.0), 0.0);
+    assert_eq!(
+        isppa_w_per_m2(
+            Pressure::from_base(1.0e6),
+            AcousticImpedance::from_base(1.48e6),
+            0.0
+        ),
+        0.0
+    );
     // duty_factor > 1.0 ⇒ caller error, refuses to compute.
-    assert!(isppa_w_per_m2(1.0e6, 1.48e6, 1.5).is_infinite());
+    assert!(isppa_w_per_m2(
+        Pressure::from_base(1.0e6),
+        AcousticImpedance::from_base(1.48e6),
+        1.5
+    )
+    .is_infinite());
     // p_neg ≤ 0 ⇒ 0 (no negative-going pressure = no transmission).
-    assert_eq!(isppa_w_per_m2(0.0, 1.48e6, 0.5), 0.0);
-    assert_eq!(isppa_w_per_m2(-1.0e6, 1.48e6, 0.5), 0.0);
+    assert_eq!(
+        isppa_w_per_m2(
+            Pressure::from_base(0.0),
+            AcousticImpedance::from_base(1.48e6),
+            0.5
+        ),
+        0.0
+    );
+    assert_eq!(
+        isppa_w_per_m2(
+            Pressure::from_base(-1.0e6),
+            AcousticImpedance::from_base(1.48e6),
+            0.5
+        ),
+        0.0
+    );
     // duty_factor = 0.5 ⇒ intensity is half the duty_factor = 1.0 figure at the same pressure.
-    let duty_full = isppa_w_per_m2(1.0e6, 1.48e6, 1.0);
-    let duty_half = isppa_w_per_m2(1.0e6, 1.48e6, 0.5);
+    let duty_full = isppa_w_per_m2(
+        Pressure::from_base(1.0e6),
+        AcousticImpedance::from_base(1.48e6),
+        1.0,
+    );
+    let duty_half = isppa_w_per_m2(
+        Pressure::from_base(1.0e6),
+        AcousticImpedance::from_base(1.48e6),
+        0.5,
+    );
     assert!(
         (duty_full - 2.0 * duty_half).abs() < 1e-9,
         "duty_factor scaling must be linear: {duty_full} vs 2·{duty_half}"
     );
     // Sanity figure: peak 1 MPa, water Z0=1.48e6 Rayl, duty_factor=0.25:
     // I_sppa = (1e6)² · 0.25 / (2 · 1.48e6) ≈ 84_459 ≈ 0.84 W/cm².
-    let i = isppa_w_per_m2(1.0e6, 1.48e6, 0.25);
+    let i = isppa_w_per_m2(
+        Pressure::from_base(1.0e6),
+        AcousticImpedance::from_base(1.48e6),
+        0.25,
+    );
     assert!(
         (i - 84_459.46).abs() < 1.0,
         "expected ~84_459 W/m², got {i:.2}"
@@ -293,7 +334,7 @@ fn round_trip_attenuation_db_is_twice_one_way_at_same_inputs() {
 
 #[test]
 fn ssot_distinction_isppa_vs_intensity() {
-    // `isppa_w_per_m2(p_neg, Z0, duty)` — audioer takes peak-negative pressure (FDA Track-3
+    // `isppa_w_per_m2(Pressure::from_base(p_neg), AcousticImpedance::from_base(Z0), duty)` — audioer takes peak-negative pressure (FDA Track-3
     // pulsed-safety metric, multiplied by duty factor because the cycle is mostly quiescent).
     //
     // `acoustic_intensity_w_per_m2(p_rms, Z0)` — continuous-RMS intensity. NO duty factor.
@@ -319,14 +360,22 @@ fn ssot_distinction_isppa_vs_intensity() {
     // Sinusoidal equivalence: p_rms = p_peak / √2 ⇒ cts intensity == ISPPA (duty = 1).
     let p_rms = p_peak / 2.0_f64.sqrt();
     let i_cts_full = acoustic_intensity_w_per_m2(p_rms, z0);
-    let i_sppa_full = isppa_w_per_m2(p_peak, z0, 1.0);
+    let i_sppa_full = isppa_w_per_m2(
+        Pressure::from_base(p_peak),
+        AcousticImpedance::from_base(z0),
+        1.0,
+    );
     assert!(
         (i_cts_full - i_sppa_full).abs() < 1e-3,
         "sinusoidal p_rms = p_neg/√2 ⇒ cts intensity = ISPPA·duty=1; got cts={i_cts_full:.1} \
          vs sppa_full={i_sppa_full:.1}"
     );
     // Linear duty scaling.
-    let i_sppa_half = isppa_w_per_m2(p_peak, z0, 0.5);
+    let i_sppa_half = isppa_w_per_m2(
+        Pressure::from_base(p_peak),
+        AcousticImpedance::from_base(z0),
+        0.5,
+    );
     assert!(
         (i_sppa_half - 0.5 * i_sppa_full).abs() < 1e-3,
         "ISPPA at duty=0.5 must be linear: {i_sppa_half} = 0.5·{i_sppa_full}"
@@ -334,7 +383,11 @@ fn ssot_distinction_isppa_vs_intensity() {
     // The two functions MUST NOT be silently equivalent at non-sinusoidal regimes: a
     // duty_factor = 0.25 pulse delivers a quarter-cycle of intensity, while the continuous
     // intensity figure (no duty factor) overstates the cycle-averaged delivery by 4×.
-    let i_sppa_quarter = isppa_w_per_m2(p_peak, z0, 0.25);
+    let i_sppa_quarter = isppa_w_per_m2(
+        Pressure::from_base(p_peak),
+        AcousticImpedance::from_base(z0),
+        0.25,
+    );
     assert!(
         i_sppa_quarter < i_cts_full,
         "ISPPA at duty=0.25 ({i_sppa_quarter}) MUST understate the \
@@ -348,33 +401,78 @@ fn ssot_distinction_isppa_vs_intensity() {
 fn mechanical_index_boundary_conditions() {
     // freq_mhz = 0 ⇒ ∞ (implementation: returns INFINITY when freq_mhz ≤ 0).
     assert!(
-        mechanical_index(1.0, 0.0).is_infinite(),
+        mechanical_index(
+            Pressure::from_unit::<Megapascal>(1.0),
+            crate::Frequency::from_unit::<Megahertz>(0.0)
+        )
+        .is_infinite(),
         "MI at zero frequency must be +∞"
     );
     // freq_mhz < 0 ⇒ ∞ (same guard).
     assert!(
-        mechanical_index(1.0, -1.0).is_infinite(),
+        mechanical_index(
+            Pressure::from_unit::<Megapascal>(1.0),
+            crate::Frequency::from_unit::<Megahertz>(-1.0)
+        )
+        .is_infinite(),
         "MI at negative frequency must be +∞"
     );
     // NaN frequency propagates: NaN ≤ 0 is false in IEEE 754 so we reach p / sqrt(NaN) = NaN.
     assert!(
-        mechanical_index(1.0, f64::NAN).is_nan(),
+        mechanical_index(
+            Pressure::from_unit::<Megapascal>(1.0),
+            crate::Frequency::from_unit::<Megahertz>(f64::NAN)
+        )
+        .is_nan(),
         "NaN frequency must produce NaN MI"
     );
     // NaN pressure propagates: NaN / sqrt(2.0) = NaN.
     assert!(
-        mechanical_index(f64::NAN, 2.0).is_nan(),
+        mechanical_index(
+            Pressure::from_unit::<Megapascal>(f64::NAN),
+            crate::Frequency::from_unit::<Megahertz>(2.0)
+        )
+        .is_nan(),
         "NaN pressure must produce NaN MI"
     );
     // Infinite pressure ⇒ infinite MI (physically: any finite frequency, infinite rarefaction).
     assert!(
-        mechanical_index(f64::INFINITY, 2.0).is_infinite(),
+        mechanical_index(
+            Pressure::from_unit::<Megapascal>(f64::INFINITY),
+            crate::Frequency::from_unit::<Megahertz>(2.0)
+        )
+        .is_infinite(),
         "infinite pressure must produce +∞ MI"
     );
     // Infinite frequency ⇒ zero MI (p / sqrt(∞) = 0 — infinitely high freq, no cavitation risk).
     assert_eq!(
-        mechanical_index(1.0, f64::INFINITY),
+        mechanical_index(
+            Pressure::from_unit::<Megapascal>(1.0),
+            crate::Frequency::from_unit::<Megahertz>(f64::INFINITY)
+        ),
         0.0,
         "infinite frequency must produce zero MI"
     );
+}
+
+use aequitas::systems::si::{
+    quantities::{AcousticImpedance, Pressure},
+    units::{Megahertz, Megapascal},
+};
+
+#[test]
+fn report_area_and_frequency_scales() {
+    use super::safety::watts_cm2;
+    use aequitas::systems::si::quantities::Intensity;
+    assert_eq!(watts_cm2(Intensity::from_base(10_000.)), 1.);
+    assert_eq!(
+        mechanical_index(Pressure::from_base(2e6), crate::Frequency::from_base(4e6)),
+        1.
+    );
+    let i = isppa_w_per_m2(
+        Pressure::from_base(2e6),
+        AcousticImpedance::from_base(2e6),
+        0.25,
+    );
+    assert_eq!(watts_cm2(Intensity::from_base(i)), 25.);
 }
