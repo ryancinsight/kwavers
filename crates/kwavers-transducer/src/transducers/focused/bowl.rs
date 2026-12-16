@@ -20,6 +20,7 @@ use super::validation::{
 };
 use kwavers_core::constants::numerical::{FOUR_PI, TWO_PI};
 
+mod oneil;
 mod presets;
 mod projection;
 mod span;
@@ -428,57 +429,8 @@ impl BowlTransducer {
             1.0
         }
     }
-
-    /// Get analytical solution using O'Neil's formula
-    ///
-    /// O'Neil's solution provides the on-axis pressure field for a spherically
-    /// focused transducer. The formula involves complex exponentials representing
-    /// the phase accumulation from different parts of the curved surface.
-    ///
-    /// Reference: O'Neil, H. T. (1949). "Theory of focusing radiators."
-    /// The Journal of the Acoustical Society of America, 21(5), 516-526.
-    #[must_use]
-    pub fn oneil_solution(&self, z: Length<f64>, time: Time<f64>) -> f64 {
-        // O'Neil's solution for on-axis pressure of a focused bowl transducer
-        let r = self.config.radius_of_curvature.in_unit::<Meter>();
-        let a = self.config.diameter.in_unit::<Meter>() / 2.0;
-        let frequency_hz = self.config.frequency.in_unit::<Hertz>();
-        let k = TWO_PI * frequency_hz / SOUND_SPEED_WATER; // Wave number
-        let omega = TWO_PI * frequency_hz; // Angular frequency
-        let z_m = z.in_unit::<Meter>();
-        let _c = SOUND_SPEED_WATER; // Speed of sound in water
-
-        // Geometric parameters
-        // h is the height of the spherical cap
-        let h = r - r.mul_add(r, -(a * a)).sqrt();
-
-        // Distance from transducer center to field point
-        let d1 = z_m.abs();
-        // Distance from edge of spherical cap to field point
-        let d2 = (z_m - (r - h)).mul_add(z_m - (r - h), a * a).sqrt();
-
-        // O'Neil's formula for on-axis pressure
-        // The pressure is the result of interference between waves from the center
-        // and edge of the bowl, accounting for their phase difference
-        let phase_diff = k * (d2 - d1);
-
-        // Complex pressure amplitude using proper formulation
-        // P(z,t) = P0 * |exp(ikd1) - exp(ikd2)| * exp(i*omega*t) / (2*d1)
-        // For magnitude: |exp(ikd1) - exp(ikd2)| = 2*|sin(phase_diff/2)|
-        let p_amplitude = if d1 > 0.0 {
-            self.config.amplitude.in_unit::<Pascal>() * 2.0 * (phase_diff / 2.0).sin().abs() / d1
-        } else {
-            // At z=0, use limiting value
-            self.config.amplitude.in_unit::<Pascal>() * k * h
-        };
-
-        // Add time-varying component
-
-        p_amplitude
-            * (omega * time.in_unit::<Second>() - k * d1 + self.config.phase.in_unit::<Radian>())
-                .sin()
-    }
 }
+
 
 fn element_count_from_area(area_m2: f64, element_size: Length<f64>) -> KwaversResult<usize> {
     let element_size_m = element_size.in_unit::<Meter>();
