@@ -94,7 +94,8 @@ impl GpuThermalAcousticConfig {
     /// Validate CFL conditions for acoustic and thermal stability.
     ///
     /// Acoustic CFL: c_max · Δt / Δx < 0.3.
-    /// Thermal stability: α · Δt / Δx² < 0.25.
+    /// Thermal diffusion must satisfy both the original x-axis bound
+    /// and the three-axis explicit stencil bound.
     /// # Errors
     /// - Returns `KwaversError::InvalidInput` if the precondition for invalid or out-of-range input parameters is violated.
     ///
@@ -104,12 +105,13 @@ impl GpuThermalAcousticConfig {
                 "Grid dimensions must be positive".to_string(),
             ));
         }
-        if self.dx <= 0.0 || self.dy <= 0.0 || self.dz <= 0.0 {
+        let spacing = [self.dx, self.dy, self.dz];
+        if spacing.iter().any(|&h| h <= 0.0 || !(h * h).is_normal()) {
             return Err(KwaversError::InvalidInput(
                 "Grid spacing must be positive".to_string(),
             ));
         }
-        if self.dt <= 0.0 {
+        if !self.dt.is_finite() || self.dt <= 0.0 {
             return Err(KwaversError::InvalidInput(
                 "Time step must be positive".to_string(),
             ));
@@ -126,9 +128,21 @@ impl GpuThermalAcousticConfig {
             ));
         }
 
-        let max_c = self.c_ref + self.dc_dT * 10.0;
+        if !self.c_ref.is_finite()
+            || self.c_ref <= 0.0
+            || !self.rho_ref.is_finite()
+            || self.rho_ref <= 0.0
+            || [self.w_b, self.alpha_thermal, self.alpha_ac]
+                .iter()
+                .any(|&x| !x.is_finite() || x < 0.0)
+        {
+            return Err(KwaversError::InvalidInput(
+                "Invalid thermal material coefficients".into(),
+            ));
+        }
+        let max_c = self.c_ref + self.dc_dT.abs() * 10.0;
         let cfl_acoustic = max_c * self.dt / self.dx.min(self.dy).min(self.dz);
-        if cfl_acoustic >= 0.3 {
+        if !cfl_acoustic.is_finite() || cfl_acoustic >= 0.3 {
             return Err(KwaversError::InvalidInput(format!(
                 "CFL condition violated (acoustic): {:.4} >= 0.3",
                 cfl_acoustic
@@ -143,6 +157,20 @@ impl GpuThermalAcousticConfig {
             )));
         }
 
+        // For the highest spatial mode the explicit Laplacian multiplies
+        // amplitude by 1 - 4 * sum(alpha * dt / h_i²). Its magnitude must
+        // not exceed one. A singleton axis has a zero clamped difference.
+        let sum = spacing
+            .into_iter()
+            .zip([self.nx, self.ny, self.nz])
+            .filter(|&(_, n)| n > 1)
+            .map(|(h, _)| f64::from(self.alpha_thermal) * f64::from(self.dt) / f64::from(h * h))
+            .sum::<f64>();
+        if sum > 0.5 {
+            return Err(KwaversError::InvalidInput(format!(
+                "CFL condition violated (thermal): three-axis sum {sum} > 0.5"
+            )));
+        }
         Ok(())
     }
 
@@ -332,4 +360,50 @@ fn host_kelvin_to_shader_celsius() {
     assert_eq!(core::mem::size_of_val(&packed), 76);
     host.T_ref = si::ThermodynamicTemperature::from_base(-1.);
     assert!(host.pack().is_err());
+}
+
+#[test]
+fn thermal_packing_checks_all_stencil_axes_and_materials() {
+    let base = GpuThermalAcousticConfig::default();
+    for bad in [
+        GpuThermalAcousticConfig {
+            rho_ref: 0.,
+            ..base
+        },
+        GpuThermalAcousticConfig { c_ref: 0., ..base },
+        GpuThermalAcousticConfig {
+            alpha_thermal: -1.,
+            ..base
+        },
+        GpuThermalAcousticConfig {
+            alpha_ac: -1.,
+            ..base
+        },
+        GpuThermalAcousticConfig { w_b: -1., ..base },
+    ] {
+        assert!(ThermalAcousticInput::from(bad).pack().is_err());
+    }
+    // Along z alone the Fourier number is 1 and the x-only guard sees 0.01.
+    let fine = GpuThermalAcousticConfig {
+        dz: 1e-4,
+        alpha_thermal: 1.,
+        ..base
+    };
+    let err = ThermalAcousticInput::from(fine).pack().unwrap_err();
+    assert!(format!("{err:?}").contains("three-axis"));
+    assert!(GpuThermalAcousticConfig { nz: 1, ..fine }
+        .validate()
+        .is_ok());
+    assert!(GpuThermalAcousticConfig {
+        alpha_thermal: 0.4,
+        ..fine
+    }
+    .validate()
+    .is_ok());
+    assert!(GpuThermalAcousticConfig {
+        alpha_thermal: 20.,
+        ..base
+    }
+    .validate()
+    .is_err());
 }
