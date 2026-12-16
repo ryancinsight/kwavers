@@ -57,9 +57,12 @@ pub fn run_gpu(
         &sensor_mask,
         GpuPstdRunConfig {
             time_steps: req.time_steps,
-            dt: req.dt,
+            dt: aequitas::systems::si::quantities::Time::from_base(req.dt),
             nonlinear: nonlinear.enabled,
-            alpha_coeff_db: nonlinear.alpha_coeff,
+            reference_loss:
+                kwavers_medium::absorption::power_law::reference_loss_from_decibels_per_centimetre(
+                    nonlinear.alpha_coeff,
+                ),
             alpha_power: nonlinear.alpha_power,
             power_law_dispersion: nonlinear.power_law_dispersion,
             cpml: Some(cpml),

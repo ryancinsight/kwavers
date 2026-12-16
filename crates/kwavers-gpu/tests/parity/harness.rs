@@ -133,9 +133,12 @@ fn run_gpu_pstd_trace<M: Medium>(
         &sensor_mask,
         GpuPstdRunConfig {
             time_steps: nt,
-            dt,
+            dt: aequitas::systems::si::quantities::Time::from_base(dt),
             nonlinear: false,
-            alpha_coeff_db: absorption.coefficient,
+            reference_loss:
+                kwavers_medium::absorption::power_law::reference_loss_from_decibels_per_centimetre(
+                    absorption.coefficient,
+                ),
             alpha_power: absorption.exponent,
             power_law_dispersion: absorption.dispersion,
             cpml: None,

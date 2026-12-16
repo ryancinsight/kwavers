@@ -73,9 +73,12 @@ fn pstd_cpu_gpu_parity_bluestein_shape() {
         &sensor_mask,
         GpuPstdRunConfig {
             time_steps: nt,
-            dt,
+            dt: aequitas::systems::si::quantities::Time::from_base(dt),
             nonlinear: false,
-            alpha_coeff_db: 0.0,
+            reference_loss:
+                kwavers_medium::absorption::power_law::reference_loss_from_decibels_per_centimetre(
+                    0.0,
+                ),
             alpha_power: 1.0,
             power_law_dispersion: PowerLawDispersion::Causal,
             cpml: None,
@@ -134,9 +137,12 @@ fn delegated_absorption_accepts_an_unused_configured_unit_exponent() {
         &sensor_mask,
         GpuPstdRunConfig {
             time_steps: nt,
-            dt,
+            dt: aequitas::systems::si::quantities::Time::from_base(dt),
             nonlinear: false,
-            alpha_coeff_db: 0.0,
+            reference_loss:
+                kwavers_medium::absorption::power_law::reference_loss_from_decibels_per_centimetre(
+                    0.0,
+                ),
             alpha_power: 1.0,
             power_law_dispersion: PowerLawDispersion::Causal,
             cpml: None,
@@ -178,9 +184,12 @@ fn delegated_absorption_rejects_a_fallback_unit_exponent() {
         &sensor_mask,
         GpuPstdRunConfig {
             time_steps: nt,
-            dt,
+            dt: aequitas::systems::si::quantities::Time::from_base(dt),
             nonlinear: false,
-            alpha_coeff_db: 0.0,
+            reference_loss:
+                kwavers_medium::absorption::power_law::reference_loss_from_decibels_per_centimetre(
+                    0.0,
+                ),
             alpha_power: 1.0,
             power_law_dispersion: PowerLawDispersion::Causal,
             cpml: None,
@@ -219,9 +228,12 @@ fn pstd_cpu_gpu_additive_source_filter_contract() {
         &sensor_mask,
         GpuPstdRunConfig {
             time_steps: nt,
-            dt,
+            dt: aequitas::systems::si::quantities::Time::from_base(dt),
             nonlinear: false,
-            alpha_coeff_db: 0.0,
+            reference_loss:
+                kwavers_medium::absorption::power_law::reference_loss_from_decibels_per_centimetre(
+                    0.0,
+                ),
             alpha_power: 1.0,
             power_law_dispersion: PowerLawDispersion::Causal,
             cpml: None,
@@ -275,9 +287,12 @@ fn pstd_cpu_gpu_source_and_early_leapfrog_contract() {
         &sensor_mask,
         GpuPstdRunConfig {
             time_steps: nt,
-            dt,
+            dt: aequitas::systems::si::quantities::Time::from_base(dt),
             nonlinear: false,
-            alpha_coeff_db: 0.0,
+            reference_loss:
+                kwavers_medium::absorption::power_law::reference_loss_from_decibels_per_centimetre(
+                    0.0,
+                ),
             alpha_power: 1.0,
             power_law_dispersion: PowerLawDispersion::Causal,
             cpml: None,

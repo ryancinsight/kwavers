@@ -167,9 +167,14 @@ mod tests {
     fn operators(alpha_power: f64, dispersion: PowerLawDispersion) -> PowerLawOperators {
         let grid = grid();
         let medium = HomogeneousMedium::new(1000.0, 1500.0, 0.0, 0.0, &grid);
-        let snapshot =
-            PstdMediumSnapshot::from_medium(&grid, &medium, 0.5, alpha_power, dispersion)
-                .expect("absorbing snapshot");
+        let snapshot = PstdMediumSnapshot::from_medium(
+            &grid,
+            &medium,
+            kwavers_medium::absorption::power_law::reference_loss_from_decibels_per_centimetre(0.5),
+            alpha_power,
+            dispersion,
+        )
+        .expect("absorbing snapshot");
         absorption_operators(&grid, &snapshot).expect("operators")
     }
 

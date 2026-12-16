@@ -2,6 +2,7 @@
 
 use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_grid::Grid;
+#[cfg(test)]
 use kwavers_medium::absorption::power_law::reference_loss_from_decibels_per_centimetre;
 use kwavers_medium::{core::MIN_PHYSICAL_SOUND_SPEED, Medium};
 use kwavers_solver::forward::pstd::config::PowerLawDispersion;
@@ -12,7 +13,7 @@ use kwavers_solver::forward::pstd::config::PowerLawDispersion;
 const POWER_LAW_SENTINEL_TOLERANCE: f64 = 1e-12;
 
 /// Prepared power-law prefactors in SI Np/m at the 1 MHz reference, either
-/// one uniform value (caller's k-Wave dB converted at the resolver boundary)
+/// one uniform value (typed host input)
 /// or one per voxel (medium's typed prefactor, pushed already converted).
 #[derive(Clone, Debug)]
 pub(super) enum PreparedAbsorptionCoefficients {
@@ -55,24 +56,22 @@ struct PowerLawResolver {
 
 impl PowerLawResolver {
     fn new(
-        alpha_coeff_db: f64,
+        reference_loss: aequitas::systems::si::quantities::ReciprocalLength,
         alpha_power: f64,
         dispersion: PowerLawDispersion,
         total: usize,
     ) -> KwaversResult<Self> {
-        validate_absorption_coefficient(alpha_coeff_db, "alpha_coeff_db")?;
-        if alpha_coeff_db > 0.0 {
+        validate_absorption_coefficient(reference_loss.into_base(), "reference_loss")?;
+        if reference_loss.into_base() > 0.0 {
             validate_active_power_law_exponent(alpha_power, dispersion)?;
-            // User boundary is k-Wave dB; the prepared coefficients are SI
+            // Both explicit and medium coefficients are SI
             // Np/m at 1 MHz, matching what the medium path pushes.
             return Ok(Self {
                 dispersion,
                 fallback_exponent: alpha_power,
                 exponent: Some(alpha_power),
                 coefficients: None,
-                uniform_coefficient: Some(
-                    reference_loss_from_decibels_per_centimetre(alpha_coeff_db).into_base(),
-                ),
+                uniform_coefficient: Some(reference_loss.into_base()),
             });
         }
         Ok(Self {
@@ -157,7 +156,7 @@ pub struct PstdMediumSnapshot {
     pub(super) bon_a_flat: Vec<f32>,
     pub(super) c_ref: f64,
     pub(super) absorption: Option<PreparedAbsorption>,
-    alpha_coeff_db: f64,
+    reference_loss: aequitas::systems::si::quantities::ReciprocalLength,
     alpha_power: f64,
     power_law_dispersion: PowerLawDispersion,
 }
@@ -165,7 +164,7 @@ pub struct PstdMediumSnapshot {
 impl PstdMediumSnapshot {
     /// Capture and validate the medium fields required by GPU PSTD.
     ///
-    /// A positive `alpha_coeff_db` and `alpha_power` form one uniform
+    /// A positive `reference_loss` and `alpha_power` form one uniform
     /// absorption pair that overrides the medium. Zero coefficient delegates
     /// both values to the medium; all active voxels must then resolve to one
     /// exponent because the GPU solver owns one fractional-Laplacian symbol.
@@ -180,7 +179,7 @@ impl PstdMediumSnapshot {
     pub fn from_medium<M: Medium + ?Sized>(
         grid: &Grid,
         medium: &M,
-        alpha_coeff_db: f64,
+        reference_loss: aequitas::systems::si::quantities::ReciprocalLength,
         alpha_power: f64,
         power_law_dispersion: PowerLawDispersion,
     ) -> KwaversResult<Self> {
@@ -189,7 +188,7 @@ impl PstdMediumSnapshot {
         let mut rho0_flat = Vec::with_capacity(total);
         let mut bon_a_flat = Vec::with_capacity(total);
         let mut absorption =
-            PowerLawResolver::new(alpha_coeff_db, alpha_power, power_law_dispersion, total)?;
+            PowerLawResolver::new(reference_loss, alpha_power, power_law_dispersion, total)?;
         let mut c_ref = MIN_PHYSICAL_SOUND_SPEED;
 
         for ix in 0..grid.nx {
@@ -219,7 +218,7 @@ impl PstdMediumSnapshot {
             bon_a_flat,
             c_ref,
             absorption: absorption.finish(),
-            alpha_coeff_db,
+            reference_loss,
             alpha_power,
             power_law_dispersion,
         })
@@ -242,17 +241,17 @@ impl PstdMediumSnapshot {
 
     pub(super) fn validate_absorption_config(
         &self,
-        alpha_coeff_db: f64,
+        reference_loss: aequitas::systems::si::quantities::ReciprocalLength,
         alpha_power: f64,
         power_law_dispersion: PowerLawDispersion,
     ) -> KwaversResult<()> {
-        if self.alpha_coeff_db != alpha_coeff_db
+        if self.reference_loss != reference_loss
             || self.alpha_power != alpha_power
             || self.power_law_dispersion != power_law_dispersion
         {
             return Err(KwaversError::InvalidInput(format!(
-                "GPU PSTD medium snapshot was prepared for absorption ({}, {}, {:?}) but the run requested ({alpha_coeff_db}, {alpha_power}, {power_law_dispersion:?})",
-                self.alpha_coeff_db, self.alpha_power, self.power_law_dispersion
+                "GPU PSTD medium snapshot was prepared for absorption ({:?}, {}, {:?}) but the run requested ({reference_loss:?}, {alpha_power}, {power_law_dispersion:?})",
+                self.reference_loss, self.alpha_power, self.power_law_dispersion
             )));
         }
         Ok(())
@@ -260,7 +259,7 @@ impl PstdMediumSnapshot {
 }
 
 /// Rejects a power-law coefficient that is not a finite, non-negative
-/// dB/(MHz^y cm) value; `what` names it in the error.
+/// coefficient in the caller’s units; `what` names it in the error.
 pub(super) fn validate_absorption_coefficient(
     coefficient: f64,
     what: impl std::fmt::Display,
@@ -307,8 +306,12 @@ fn resolve_power_law_absorption(
     medium_pairs: impl IntoIterator<Item = (f64, f64)>,
 ) -> KwaversResult<Option<PowerLawAbsorption>> {
     let pairs = medium_pairs.into_iter();
-    let mut resolver =
-        PowerLawResolver::new(alpha_coeff_db, alpha_power, dispersion, pairs.size_hint().0)?;
+    let mut resolver = PowerLawResolver::new(
+        reference_loss_from_decibels_per_centimetre(alpha_coeff_db),
+        alpha_power,
+        dispersion,
+        pairs.size_hint().0,
+    )?;
     if resolver.uses_medium() {
         for (index, (coefficient, medium_power)) in pairs.enumerate() {
             resolver.push_medium_pair(index, coefficient, medium_power)?;

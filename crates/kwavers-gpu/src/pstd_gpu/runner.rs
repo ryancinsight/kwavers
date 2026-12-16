@@ -35,14 +35,14 @@ pub struct GpuPstdRunConfig {
     /// Number of time steps to integrate.
     pub time_steps: usize,
     /// Time step in seconds.
-    pub dt: f64,
+    pub dt: aequitas::systems::si::quantities::Time,
     /// Enable the nonlinear equation of state when the medium supplies a
     /// nonzero B/A coefficient.
     pub nonlinear: bool,
-    /// Power-law absorption coefficient [dB/(MHz·cm)]. A positive value and
+    /// Power-law absorption coefficient [Np/m at 1 MHz]. A positive value and
     /// [`Self::alpha_power`] form one uniform pair that overrides the medium.
     /// Zero delegates both parameters to the medium at each voxel.
-    pub alpha_coeff_db: f64,
+    pub reference_loss: aequitas::systems::si::quantities::ReciprocalLength,
     /// Power-law absorption exponent `y`; the causal form cannot use the
     /// singular value `1.0`. When coefficient ownership is delegated, this
     /// value is the fallback for the medium exponent sentinel `0.0`, and for
@@ -63,9 +63,9 @@ impl Default for GpuPstdRunConfig {
     fn default() -> Self {
         Self {
             time_steps: 0,
-            dt: 0.0,
+            dt: aequitas::systems::si::quantities::Time::from_base(0.),
             nonlinear: false,
-            alpha_coeff_db: 0.0,
+            reference_loss: aequitas::systems::si::quantities::ReciprocalLength::from_base(0.),
             alpha_power: 1.5,
             power_law_dispersion: PowerLawDispersion::Causal,
             cpml: None,
@@ -78,7 +78,7 @@ impl Default for GpuPstdRunConfig {
 /// traces.
 ///
 /// A nonzero medium `B/A` coefficient enables the nonlinear equation of state.
-/// A positive [`GpuPstdRunConfig::alpha_coeff_db`] overrides the medium with a
+/// A positive [`GpuPstdRunConfig::reference_loss`] overrides the medium with a
 /// uniform coefficient/exponent pair. Zero delegates both values to the medium;
 /// the current GPU kernel rejects heterogeneous active exponents because it
 /// owns one global fractional-Laplacian symbol.
@@ -223,7 +223,7 @@ where
     let medium = PstdMediumSnapshot::from_medium(
         grid,
         medium,
-        config.alpha_coeff_db,
+        config.reference_loss,
         config.alpha_power,
         config.power_law_dispersion,
     )?;
@@ -256,12 +256,13 @@ where
         time_steps,
         dt,
         nonlinear,
-        alpha_coeff_db,
+        reference_loss,
         alpha_power,
         power_law_dispersion,
         cpml,
         pml_inside,
     } = config;
+    let dt = dt.into_base();
 
     let total = super::validate_pstd_grid_shape(grid).map_err(KwaversError::InvalidInput)?;
     if time_steps == 0 || !dt.is_finite() || dt <= 0.0 {
@@ -271,7 +272,7 @@ where
     }
     validate_sensor_mask_shape(grid, sensor_mask)?;
     let sensor_indices = collect_sensor_indices(sensor_mask)?;
-    medium.validate_absorption_config(alpha_coeff_db, alpha_power, power_law_dispersion)?;
+    medium.validate_absorption_config(reference_loss, alpha_power, power_law_dispersion)?;
     let cpml_config = cpml.unwrap_or_else(|| {
         let (default_thickness, _) = cpml_thickness_limits(nx, ny, nz);
         CPMLConfig::with_thickness(default_thickness)

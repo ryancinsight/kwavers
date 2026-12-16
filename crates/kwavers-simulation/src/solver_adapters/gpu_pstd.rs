@@ -107,8 +107,13 @@ impl GpuPstdSimulationAdapter {
             .unwrap_or_else(|| CPMLConfig::with_thickness(20));
         let pml_inside = true; // canonical default; matches run_gpu_pstd
 
-        let medium_snap =
-            PstdMediumSnapshot::from_medium(grid, medium, 0.0, 1.5, PowerLawDispersion::Causal)?;
+        let medium_snap = PstdMediumSnapshot::from_medium(
+            grid,
+            medium,
+            aequitas::systems::si::quantities::ReciprocalLength::from_base(0.),
+            1.5,
+            PowerLawDispersion::Causal,
+        )?;
         let shape = (nx, ny, nz);
 
         Ok(Self {
@@ -284,9 +289,9 @@ impl GpuPstdSimulationAdapter {
             &self.sensor_mask,
             GpuPstdRunConfig {
                 time_steps: nt,
-                dt: self.dt,
+                dt: aequitas::systems::si::quantities::Time::from_base(self.dt),
                 nonlinear: true,
-                alpha_coeff_db: 0.0,
+                reference_loss:kwavers_medium::absorption::power_law::reference_loss_from_decibels_per_centimetre(0.0),
                 alpha_power: 1.5,
                 power_law_dispersion: PowerLawDispersion::Causal,
                 cpml: Some(self.cpml_config.clone()),
