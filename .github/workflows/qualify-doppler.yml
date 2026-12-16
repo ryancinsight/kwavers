@@ -1,4 +1,4 @@
-name: Doppler platform qualification
+name: Locked Linux and CFDrs qualification
 on:
   push:
     branches: [qualify/kwavers-1815]
@@ -9,13 +9,9 @@ env:
   CARGO_PROFILE_TEST_DEBUG: "0"
   CARGO_PROFILE_TEST_OPT_LEVEL: "0"
 jobs:
-  doppler:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -23,6 +19,24 @@ jobs:
       - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
         with:
           toolchain: 1.97.0
-      - name: Qualify flow modules
+      - name: Flow imaging
         run: |
           cargo test --locked -p kwavers-analysis --lib -- signal_processing::baseband:: signal_processing::doppler:: signal_processing::ulm:: signal_processing::clutter_filter::
+      - name: CFDrs cell fields and independent reference
+        run: |
+          mkdir -p crates/kwavers-analysis/examples
+          cp qual/compare.rs crates/kwavers-analysis/examples/qual1815.rs
+          sed 's/const RATE: f64 = 5000./const RATE: f64 = 6000./' qual/compare.rs >crates/kwavers-analysis/examples/higher1815.rs
+          cargo build --locked --profile test -p kwavers-analysis --example qual1815 --example higher1815
+          python3 -m venv "$RUNNER_TEMP/num"
+          "$RUNNER_TEMP/num/bin/python" -m pip install numpy==2.3.5
+          cd qual
+          ../target/debug/examples/qual1815 >estimates.csv
+          ../target/debug/examples/higher1815 >higher.csv
+          "$RUNNER_TEMP/num/bin/python" audit.py
+      - name: Downstream integration and example
+        run: |
+          cargo test --locked -p kwavers --test clutter_filter_integration
+          cargo run --locked -p kwavers --profile test --example doppler_velocity_estimation
+      - name: Full analysis library
+        run: cargo test --locked -p kwavers-analysis --lib -- --test-threads=2
