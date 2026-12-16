@@ -24,4 +24,5 @@ jobs:
         with:
           toolchain: 1.97.0
       - name: Qualify flow modules
-        run: cargo test --locked -p kwavers-analysis --lib -- signal_processing::baseband:: signal_processing::doppler:: signal_processing::ulm:: signal_processing::clutter_filter::
+        run: |
+          cargo test --locked -p kwavers-analysis --lib -- signal_processing::baseband:: signal_processing::doppler:: signal_processing::ulm:: signal_processing::clutter_filter::
