@@ -34,14 +34,14 @@ fn test_orchestrator_creation() -> KwaversResult<()> {
 #[test]
 fn test_step_result_creation() {
     let result = StepResult {
-        dt: 1e-6,
-        time: 1e-5,
+        dt: aequitas::systems::si::quantities::Time::from_base(1e-6),
+        elapsed: aequitas::systems::si::quantities::Time::from_base(1e-5),
         wall_time_ms: 5.0,
         within_budget: true,
         kernels_executed: 3,
     };
 
-    assert_eq!(result.dt, 1e-6);
+    assert_eq!(result.dt.into_base(), 1e-6);
     assert!(result.within_budget);
 }
 
@@ -60,7 +60,7 @@ fn test_budget_enforcement() -> KwaversResult<()> {
     let result = orchestrator.step(&mut fields, 1e-6, 0.0, &grid)?;
 
     assert_eq!(result.kernels_executed, 0);
-    assert_eq!(result.time, 0.0);
+    assert_eq!(result.elapsed.into_base(), 0.0);
     assert_eq!(orchestrator.step_count(), 1);
 
     Ok(())
@@ -101,8 +101,8 @@ fn test_registered_kernel_step_records_execution_metadata() -> KwaversResult<()>
     let metrics = orchestrator.get_metrics();
 
     assert_eq!(result.kernels_executed, 1);
-    assert_eq!(result.dt, 1e-6);
-    assert_eq!(result.time, 1e-5);
+    assert_eq!(result.dt.into_base(), 1e-6);
+    assert_eq!(result.elapsed.into_base(), 1e-5);
     assert!(metrics.avg_step_time_ms >= 0.0);
     assert_eq!(orchestrator.step_count(), 1);
     Ok(())

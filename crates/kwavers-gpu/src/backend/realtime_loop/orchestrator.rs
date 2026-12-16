@@ -98,8 +98,8 @@ impl RealtimeSimulationOrchestrator {
         self.step_count += 1;
 
         Ok(StepResult {
-            dt,
-            time,
+            dt: aequitas::systems::si::quantities::Time::from_base(dt),
+            elapsed: aequitas::systems::si::quantities::Time::from_base(time),
             wall_time_ms,
             within_budget: wall_time_ms <= self.config.budget_ms,
             kernels_executed: kernels.len(),
@@ -139,7 +139,7 @@ impl RealtimeSimulationOrchestrator {
 
             let result = self.step(fields, dt, t, grid)?;
 
-            t += result.dt;
+            t += result.dt.into_base();
             step += 1;
 
             if step.is_multiple_of(self.config.checkpoint_interval as u64)

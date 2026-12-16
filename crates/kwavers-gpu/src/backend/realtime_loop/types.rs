@@ -41,10 +41,10 @@ impl Default for RealtimeConfig {
 #[derive(Debug, Clone)]
 pub struct StepResult {
     /// Timestep size used.
-    pub dt: f64,
+    pub dt: aequitas::systems::si::quantities::Time,
 
-    /// Total time after this step.
-    pub time: f64,
+    /// Elapsed simulation duration at the start of this step.
+    pub elapsed: aequitas::systems::si::quantities::Time,
 
     /// Wall time for execution (milliseconds).
     pub wall_time_ms: f64,
