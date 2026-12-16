@@ -18,19 +18,17 @@ pub fn max_safe_duty(
     limit: crate::TemperatureDifference,
 ) -> f64 {
     let (current_rise_k, limit_rise_k) = (current.into_base(), limit.into_base());
-    if !(0.0..=1.0).contains(&current_duty)
-        || current_duty == 0.0
-        || !current_rise_k.is_finite()
-        || current_rise_k < 0.0
-        || !limit_rise_k.is_finite()
-        || limit_rise_k <= 0.0
-    {
+    let budget = current_duty * limit_rise_k;
+    if !(current_duty > 0.0 && current_duty <= 1.0 && budget > 0.0 && budget.is_finite()) {
         return 0.0;
     }
-    if current_rise_k == 0.0 {
-        return 1.0;
+    // Cap the duty at one by bounding the denominator. Even a measured
+    // zero rise now divides by a strictly positive value.
+    if (0.0..=f64::MAX).contains(&current_rise_k) {
+        budget / current_rise_k.max(budget)
+    } else {
+        0.0
     }
-    (current_duty * limit_rise_k / current_rise_k).min(1.0)
 }
 
 /// Nominal continuous power rating (W) of a chip passive, inferred from the imperial size code in its

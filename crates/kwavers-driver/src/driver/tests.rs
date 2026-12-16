@@ -320,6 +320,9 @@ fn charge_energy_and_rise_oracle() {
 #[test]
 fn invalid_limits_never_enable_continuous_drive() {
     let rise = TemperatureDifference::from_base;
+    assert_eq!(max_safe_duty(0.1, rise(-0.), rise(40.)), 1.);
+    assert_eq!(max_safe_duty(0.1, rise(0.), rise(f64::from_bits(1))), 0.);
+    assert_eq!(max_safe_duty(1.1, rise(20.), rise(40.)), 0.);
     for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -1.0] {
         assert_eq!(max_safe_duty(0.1, rise(20.), rise(bad)), 0.);
         assert_eq!(max_safe_duty(0.1, rise(bad), rise(40.)), 0.);
