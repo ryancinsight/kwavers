@@ -48,6 +48,7 @@
 //! - Kasai C et al. (1985). "Real-time two-dimensional blood flow imaging using
 //!   an autocorrelation technique." *IEEE Trans Sonics Ultrason* 32(3):458–464.
 
+use aequitas::systems::si::quantities::{Angle, Frequency, Length, Velocity};
 use apollo::{fft_1d_complex, Complex64};
 use kwavers_core::constants::fundamental::SOUND_SPEED_TISSUE;
 use kwavers_core::constants::numerical::MHZ_TO_HZ;
@@ -59,31 +60,31 @@ use leto::{Array1, ArrayView1};
 #[derive(Debug, Clone)]
 pub struct PWDConfig {
     /// Transducer centre frequency (Hz)
-    pub center_frequency: f64,
+    pub center_frequency: Frequency,
     /// Pulse repetition frequency (Hz)
-    pub prf: f64,
+    pub prf: Frequency,
     /// Sample volume depth (m)
-    pub sample_volume_depth: f64,
+    pub sample_volume_depth: Length,
     /// Sample volume gate length (m)
-    pub sample_volume_length: f64,
+    pub sample_volume_length: Length,
     /// FFT length for spectral estimation (power of 2 recommended)
     pub fft_size: usize,
     /// Speed of sound (m/s)
-    pub c_sound: f64,
+    pub sound_speed: Velocity,
     /// Beam-to-flow angle (radians) (used for velocity axis scaling)
-    pub beam_angle: f64,
+    pub beam_angle: Angle,
 }
 
 impl Default for PWDConfig {
     fn default() -> Self {
         Self {
-            center_frequency: 5.0 * MHZ_TO_HZ, // 5 MHz
-            prf: 4e3,                          // 4 kHz PRF
-            sample_volume_depth: 0.05,         // 5 cm
-            sample_volume_length: 0.005,       // 5 mm gate
+            center_frequency: Frequency::from_base(5.0 * MHZ_TO_HZ), // 5 MHz
+            prf: Frequency::from_base(4e3),                          // 4 kHz PRF
+            sample_volume_depth: Length::from_base(0.05),            // 5 cm
+            sample_volume_length: Length::from_base(0.005),          // 5 mm gate
             fft_size: 128,
-            c_sound: SOUND_SPEED_TISSUE, // m/s
-            beam_angle: 0.0,             // 0° (parallel to flow)
+            sound_speed: Velocity::from_base(SOUND_SPEED_TISSUE), // m/s
+            beam_angle: Angle::from_base(0.0),                    // 0° (parallel to flow)
         }
     }
 }
@@ -174,14 +175,14 @@ impl PulsedWaveDoppler {
         &self,
         iq_ensemble: ArrayView1<Complex64>,
     ) -> KwaversResult<SignedSpectralWaveform> {
-        let velocity_per_hz = self.signed_velocity_per_hz()?;
+        let scale = self.scale()?;
         let fft_size = self.config.fft_size;
         let fft_size_i32 = i32::try_from(fft_size).map_err(|_| {
             KwaversError::InvalidInput("fft_size exceeds signed spectral indexing range".to_owned())
         })?;
         let spectrum = fft_1d_complex(&self.windowed_iq(iq_ensemble)?);
         let midpoint = fft_size_i32 / 2;
-        let bin_width_hz = self.config.prf / f64::from(fft_size_i32);
+        let bin_width_hz = self.config.prf.into_base() / f64::from(fft_size_i32);
         let frequency_hz = Array1::from_shape_vec(
             [fft_size],
             (-midpoint..(fft_size_i32 - midpoint))
@@ -191,9 +192,13 @@ impl PulsedWaveDoppler {
         .map_err(|error| {
             KwaversError::InvalidInput(format!("invalid signed spectrum shape: {error}"))
         })?;
-        let velocity_m_s = frequency_hz.mapv(|frequency_hz| frequency_hz * velocity_per_hz);
+        let velocity_m_s = frequency_hz.mapv(|frequency_hz| {
+            scale
+                .velocity(Frequency::from_base(frequency_hz))
+                .into_base()
+        });
         let power = Array1::from_shape_fn([fft_size], |index| {
-            let source_index = (index[0] + fft_size - fft_size / 2) % fft_size;
+            let source_index = super::Convention::fft_index(index[0], fft_size);
             spectrum[source_index].norm_sqr()
         });
 
@@ -209,14 +214,18 @@ impl PulsedWaveDoppler {
     /// Uses the Doppler equation: `v`K` = k·f_prf/fft_size · c / (2·f₀·cos θ)`.
     /// Maximum alias-free velocity: `v_max = f_prf·c/(4·f₀·cos θ)`.
     #[must_use]
-    pub fn velocity_axis(&self) -> Array1<f64> {
-        let fft_size = self.config.fft_size;
-        let out_len = fft_size / 2 + 1;
-        let cos_theta = self.config.beam_angle.cos().abs().max(f64::EPSILON);
-        let df_to_v = self.config.c_sound / (2.0 * self.config.center_frequency * cos_theta);
-        let df = self.config.prf / fft_size as f64;
-
-        Array1::from_shape_fn([out_len], |idx| idx[0] as f64 * df * df_to_v)
+    pub fn velocity_axis(&self) -> KwaversResult<Array1<f64>> {
+        let scale = self.scale()?;
+        let df = self.config.prf.into_base() / self.config.fft_size as f64;
+        Ok(Array1::from_shape_fn(
+            [self.config.fft_size / 2 + 1],
+            |[i]| {
+                scale
+                    .velocity(Frequency::from_base(i as f64 * df))
+                    .into_base()
+                    .abs()
+            },
+        ))
     }
 
     /// Maximum alias-free velocity (m/s) (Nyquist limit for PW Doppler).
@@ -227,9 +236,13 @@ impl PulsedWaveDoppler {
     ///
     /// Above this velocity, Doppler aliasing occurs (Evans & McDicken 2000, §3.5).
     #[must_use]
-    pub fn max_velocity(&self) -> f64 {
-        let cos_theta = self.config.beam_angle.cos().abs().max(f64::EPSILON);
-        self.config.prf * self.config.c_sound / (4.0 * self.config.center_frequency * cos_theta)
+    pub fn max_velocity(&self) -> KwaversResult<Velocity> {
+        Ok(Velocity::from_base(
+            self.scale()?
+                .velocity(Frequency::from_base(self.config.prf.into_base() / 2.))
+                .into_base()
+                .abs(),
+        ))
     }
 
     fn windowed_iq(&self, iq_ensemble: ArrayView1<Complex64>) -> KwaversResult<Array1<Complex64>> {
@@ -281,32 +294,18 @@ impl PulsedWaveDoppler {
             .map_err(|error| KwaversError::InvalidInput(format!("invalid window shape: {error}")))
     }
 
-    fn signed_velocity_per_hz(&self) -> KwaversResult<f64> {
-        for (name, value) in [
-            ("center_frequency", self.config.center_frequency),
-            ("prf", self.config.prf),
-            ("c_sound", self.config.c_sound),
-            ("sample_volume_depth", self.config.sample_volume_depth),
-            ("sample_volume_length", self.config.sample_volume_length),
-        ] {
-            if !(value.is_finite() && value > 0.0) {
-                return Err(KwaversError::InvalidInput(format!(
-                    "{name} must be finite and positive"
-                )));
-            }
-        }
-        if !self.config.beam_angle.is_finite() {
+    fn scale(&self) -> KwaversResult<super::Convention> {
+        let c = &self.config;
+        if c.fft_size < 2
+            || ![c.sample_volume_depth, c.sample_volume_length]
+                .iter()
+                .all(|x| x.into_base().is_finite() && x.into_base() > 0.)
+        {
             return Err(KwaversError::InvalidInput(
-                "beam_angle must be finite".to_owned(),
+                "invalid gate geometry or FFT size".into(),
             ));
         }
-        let beam_alignment = self.config.beam_angle.cos();
-        if beam_alignment.abs() <= f64::EPSILON {
-            return Err(KwaversError::InvalidInput(
-                "beam_angle must not be perpendicular to flow".to_owned(),
-            ));
-        }
-        Ok(self.config.c_sound / (2.0 * self.config.center_frequency * beam_alignment))
+        super::Convention::new(c.center_frequency, c.sound_speed, c.beam_angle, c.prf)
     }
 }
 
@@ -343,7 +342,7 @@ mod tests {
     fn test_extract_waveform_single_tone_peak() {
         let config = PWDConfig {
             fft_size: 128,
-            prf: 4_000.0,
+            prf: Frequency::from_base(4_000.0),
             ..Default::default()
         };
         let pwd = PulsedWaveDoppler::new(config.clone());
@@ -351,12 +350,12 @@ mod tests {
         // Tone at bin k=10 of the 128-point FFT with PRF=4kHz
         // f_d = 10 * 4000 / 128 = 312.5 Hz
         let k0 = 10usize;
-        let f_d = k0 as f64 * config.prf / config.fft_size as f64;
+        let f_d = k0 as f64 * config.prf.into_base() / config.fft_size as f64;
         let n_samples = 128usize;
 
         let ensemble: Array1<Complex64> = Array1::from_shape_fn([n_samples], |idx| {
             let n = idx[0];
-            let phase = 2.0 * PI * f_d * n as f64 / config.prf;
+            let phase = 2.0 * PI * f_d * n as f64 / config.prf.into_base();
             Complex64::new(phase.cos(), phase.sin())
         });
 
@@ -432,20 +431,21 @@ mod tests {
     fn signed_spectrum_retains_reverse_flow_energy_and_velocity_axis() {
         let config = PWDConfig {
             fft_size: 64,
-            prf: 4_096.0,
-            center_frequency: 5.0 * MHZ_TO_HZ,
-            c_sound: SOUND_SPEED_TISSUE,
-            beam_angle: 0.0,
+            prf: Frequency::from_base(4_096.0),
+            center_frequency: Frequency::from_base(5.0 * MHZ_TO_HZ),
+            sound_speed: Velocity::from_base(SOUND_SPEED_TISSUE),
+            beam_angle: Angle::from_base(0.0),
             ..Default::default()
         };
         let signed_bin = -7_i32;
         let fft_size = u32::try_from(config.fft_size)
             .expect("invariant: test FFT size fits the documented provider range");
-        let doppler_frequency_hz = f64::from(signed_bin) * config.prf / f64::from(fft_size);
+        let doppler_frequency_hz =
+            f64::from(signed_bin) * config.prf.into_base() / f64::from(fft_size);
         let ensemble = Array1::<Complex64>::from_shape_fn([config.fft_size], |index| {
             let sample =
                 f64::from(u32::try_from(index[0]).expect("invariant: test FFT index fits u32"));
-            let phase = TWO_PI * doppler_frequency_hz * sample / config.prf;
+            let phase = TWO_PI * doppler_frequency_hz * sample / config.prf.into_base();
             Complex64::new(phase.cos(), phase.sin())
         });
         let spectrum = PulsedWaveDoppler::new(config.clone())
@@ -458,8 +458,8 @@ mod tests {
             .enumerate()
             .max_by(|(_, left), (_, right)| left.total_cmp(right))
             .unwrap();
-        let expected_velocity_m_s =
-            doppler_frequency_hz * config.c_sound / (2.0 * config.center_frequency);
+        let expected_velocity_m_s = doppler_frequency_hz * config.sound_speed.into_base()
+            / (2.0 * config.center_frequency.into_base());
         // A radix-2 FFT applies O(N log₂N) floating-point operations per bin.
         // γ₁₀₂₄ bounds this 64-sample spectral-axis comparison conservatively.
         let roundoff = 1024.0 * f64::EPSILON;
@@ -467,10 +467,10 @@ mod tests {
 
         assert_eq!(peak_index, 25);
         assert!(peak_power > 0.0);
-        assert_eq!(spectrum.frequency_hz[0], -config.prf / 2.0);
+        assert_eq!(spectrum.frequency_hz[0], -config.prf.into_base() / 2.0);
         assert_eq!(
             spectrum.frequency_hz[spectrum.frequency_hz.len() - 1],
-            config.prf / 2.0 - config.prf / f64::from(fft_size)
+            config.prf.into_base() / 2.0 - config.prf.into_base() / f64::from(fft_size)
         );
         assert!(spectrum.velocity_m_s[peak_index] < 0.0);
         assert!(
@@ -481,7 +481,7 @@ mod tests {
     #[test]
     fn signed_spectrum_rejects_perpendicular_beam_geometry() {
         let config = PWDConfig {
-            beam_angle: std::f64::consts::FRAC_PI_2,
+            beam_angle: Angle::from_base(std::f64::consts::FRAC_PI_2),
             ..Default::default()
         };
         let ensemble = Array1::<Complex64>::zeros([2]);
@@ -505,19 +505,19 @@ mod tests {
     #[test]
     fn test_velocity_axis_nyquist_limit() {
         let config = PWDConfig {
-            center_frequency: 5.0 * MHZ_TO_HZ,
-            prf: 4e3,
-            c_sound: SOUND_SPEED_TISSUE,
-            beam_angle: 0.0,
+            center_frequency: Frequency::from_base(5.0 * MHZ_TO_HZ),
+            prf: Frequency::from_base(4e3),
+            sound_speed: Velocity::from_base(SOUND_SPEED_TISSUE),
+            beam_angle: Angle::from_base(0.0),
             fft_size: 128,
             ..Default::default()
         };
         let pwd = PulsedWaveDoppler::new(config.clone());
 
-        let v_axis = pwd.velocity_axis();
+        let v_axis = pwd.velocity_axis().unwrap();
         assert_eq!(v_axis.len(), config.fft_size / 2 + 1);
 
-        let v_max = pwd.max_velocity();
+        let v_max = pwd.max_velocity().unwrap().into_base();
         let expected_v_max = 4000.0 * SOUND_SPEED_TISSUE / (4.0 * 5.0 * MHZ_TO_HZ);
         let rel_err = (v_max - expected_v_max).abs() / expected_v_max;
         assert!(

@@ -4,8 +4,9 @@ use super::config::VelocityMapConfig;
 use super::mapper::VelocityMapper;
 use crate::signal_processing::ulm::microbubble_detection::BubbleDetection;
 use crate::signal_processing::ulm::tracking::BubbleTrack;
+use aequitas::systems::si::quantities::{Length, Time};
 
-fn make_track_at(positions: &[(f64, f64)]) -> BubbleTrack {
+fn make_track_at(positions: &[(f64, f64)]) -> crate::signal_processing::ulm::PhysicalTrack {
     let dets: Vec<BubbleDetection> = positions
         .iter()
         .enumerate()
@@ -25,16 +26,18 @@ fn make_track_at(positions: &[(f64, f64)]) -> BubbleTrack {
         gap: 0,
         active: false,
     }
+    .to_physical([Length::from_base(1.0); 2])
+    .unwrap()
 }
 
 #[test]
 fn test_velocity_known_lateral_motion() {
     // Bubble moving at Δx = 1 mm per frame, frame_dt = 1e-3 s → vx = 1 m/s.
     let config = VelocityMapConfig {
-        x_extent: 5e-3,
-        z_extent: 5e-3,
-        pixel_size: 50e-6,
-        frame_dt: 1e-3,
+        x_extent: Length::from_base(5e-3),
+        z_extent: Length::from_base(5e-3),
+        pixel_size: Length::from_base(50e-6),
+        frame_dt: Time::from_base(1e-3),
         min_count: 1,
         ..Default::default()
     };
@@ -57,10 +60,10 @@ fn test_velocity_known_lateral_motion() {
 fn test_velocity_known_axial_motion() {
     // Bubble moving at Δz = 1 mm per frame → vz = 1 m/s.
     let config = VelocityMapConfig {
-        x_extent: 5e-3,
-        z_extent: 5e-3,
-        pixel_size: 50e-6,
-        frame_dt: 1e-3,
+        x_extent: Length::from_base(5e-3),
+        z_extent: Length::from_base(5e-3),
+        pixel_size: Length::from_base(50e-6),
+        frame_dt: Time::from_base(1e-3),
         min_count: 1,
         ..Default::default()
     };
@@ -80,10 +83,10 @@ fn test_velocity_known_axial_motion() {
 fn test_velocity_direction_diagonal() {
     // Bubble moving equal parts x and z → direction = atan2(1, 1) = π/4.
     let config = VelocityMapConfig {
-        x_extent: 5e-3,
-        z_extent: 5e-3,
-        pixel_size: 50e-6,
-        frame_dt: 1e-3,
+        x_extent: Length::from_base(5e-3),
+        z_extent: Length::from_base(5e-3),
+        pixel_size: Length::from_base(50e-6),
+        frame_dt: Time::from_base(1e-3),
         min_count: 1,
         ..Default::default()
     };
@@ -105,10 +108,10 @@ fn test_velocity_direction_diagonal() {
 fn test_min_count_mask() {
     // Cell with only 1 vote and min_count=3 must be NaN.
     let config = VelocityMapConfig {
-        x_extent: 1e-3,
-        z_extent: 1e-3,
-        pixel_size: 50e-6,
-        frame_dt: 1e-3,
+        x_extent: Length::from_base(1e-3),
+        z_extent: Length::from_base(1e-3),
+        pixel_size: Length::from_base(50e-6),
+        frame_dt: Time::from_base(1e-3),
         min_count: 3,
         ..Default::default()
     };
@@ -130,10 +133,10 @@ fn test_count_accumulation() {
     // 5 tracks all passing through the same cell — count should be 5.
     // Δx = 100 μm, frame_dt = 100 μs → vx = 100e-6 / 100e-6 = 1 m/s.
     let config = VelocityMapConfig {
-        x_extent: 1e-3,
-        z_extent: 1e-3,
-        pixel_size: 100e-6,
-        frame_dt: 100e-6,
+        x_extent: Length::from_base(1e-3),
+        z_extent: Length::from_base(1e-3),
+        pixel_size: Length::from_base(100e-6),
+        frame_dt: Time::from_base(100e-6),
         min_count: 1,
         ..Default::default()
     };
@@ -155,10 +158,10 @@ fn test_count_accumulation() {
 fn test_wall_shear_stress_uniform_field_is_zero() {
     // Uniform velocity everywhere → ∇speed = 0 → WSS = 0 in interior cells.
     let config = VelocityMapConfig {
-        x_extent: 1e-3,
-        z_extent: 1e-3,
-        pixel_size: 50e-6,
-        frame_dt: 1e-3,
+        x_extent: Length::from_base(1e-3),
+        z_extent: Length::from_base(1e-3),
+        pixel_size: Length::from_base(50e-6),
+        frame_dt: Time::from_base(1e-3),
         min_count: 1,
         ..Default::default()
     };
@@ -197,10 +200,10 @@ fn test_wall_shear_stress_uniform_field_is_zero() {
 fn test_zero_length_track_skipped() {
     // A track with only one detection has no velocity segments — must not panic.
     let config = VelocityMapConfig {
-        x_extent: 1e-3,
-        z_extent: 1e-3,
-        pixel_size: 50e-6,
-        frame_dt: 1e-3,
+        x_extent: Length::from_base(1e-3),
+        z_extent: Length::from_base(1e-3),
+        pixel_size: Length::from_base(50e-6),
+        frame_dt: Time::from_base(1e-3),
         min_count: 1,
         ..Default::default()
     };

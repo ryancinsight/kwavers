@@ -3,6 +3,7 @@
 //! Removes slow-moving clutter from vessel walls and tissue while preserving
 //! blood flow signals. Essential for clean Doppler velocity estimation.
 
+use aequitas::systems::si::quantities::Frequency;
 use eunomia::Complex64;
 use kwavers_core::error::KwaversResult;
 use leto::{Array2, Array3, ArrayView3};
@@ -15,21 +16,19 @@ pub enum WallFilterType {
     /// Polynomial regression filter (Hoeks et al.)
     Polynomial { order: usize },
     /// IIR filter (infinite impulse response)
-    IIR { cutoff_frequency: f64 },
+    IIR { cutoff_frequency: Frequency },
 }
 
 /// Wall filter configuration
 #[derive(Debug, Clone)]
 pub struct WallFilterConfig {
     pub filter_type: WallFilterType,
-    pub prf: f64,
 }
 
 impl Default for WallFilterConfig {
     fn default() -> Self {
         Self {
             filter_type: WallFilterType::Polynomial { order: 2 },
-            prf: 4e3,
         }
     }
 }
@@ -38,13 +37,14 @@ impl Default for WallFilterConfig {
 #[derive(Debug, Clone)]
 pub struct WallFilter {
     config: WallFilterConfig,
+    prf: Frequency,
 }
 
 impl WallFilter {
     /// New.
     #[must_use]
-    pub fn new(config: WallFilterConfig) -> Self {
-        Self { config }
+    pub fn new(config: WallFilterConfig, prf: Frequency) -> Self {
+        Self { config, prf }
     }
 
     /// Apply wall filter to I/Q data
@@ -104,7 +104,13 @@ impl WallFilter {
                 // The recursion preserves the linearity required to operate
                 // independently on the real and imaginary parts of the IQ
                 // signal. Initial conditions y[-1] = x[-1] = 0 (zero-state).
-                let prf = self.config.prf.max(f64::EPSILON);
+                let prf = self.prf.into_base();
+                let cutoff_frequency = cutoff_frequency.into_base();
+                if !(prf.is_finite() && cutoff_frequency > 0. && cutoff_frequency < 0.5 * prf) {
+                    return Err(kwavers_core::error::KwaversError::InvalidInput(
+                        "wall cutoff must lie between zero and PRF/2".into(),
+                    ));
+                }
                 let omega_c = 2.0 * std::f64::consts::PI * cutoff_frequency / prf;
                 let alpha = (-omega_c).exp();
                 for depth in 0..n_depths {

@@ -1,14 +1,15 @@
 //! Common types for Doppler velocity estimation
 
+use aequitas::systems::si::quantities::{Angle, Frequency, Velocity};
 use leto::Array2;
 use serde::{Deserialize, Serialize};
 
 /// Flow direction classification
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FlowDirection {
-    /// Flow toward the transducer (positive velocity)
+    /// Flow toward the transducer (positive axial velocity)
     Toward,
-    /// Flow away from the transducer (negative velocity)
+    /// Flow away from the transducer (negative axial velocity)
     Away,
     /// No significant flow detected
     None,
@@ -32,7 +33,7 @@ impl FlowDirection {
 #[derive(Debug, Clone)]
 pub struct VelocityEstimate {
     /// Estimated velocity (m/s)
-    pub velocity: f64,
+    pub velocity: Velocity,
 
     /// Variance of the estimate (0-1, lower is better)
     pub variance: f64,
@@ -47,8 +48,8 @@ pub struct VelocityEstimate {
 impl VelocityEstimate {
     /// Create a new velocity estimate
     #[must_use]
-    pub fn new(velocity: f64, variance: f64) -> Self {
-        let direction = FlowDirection::from_velocity(velocity, 0.01);
+    pub fn new(velocity: Velocity, variance: f64) -> Self {
+        let direction = FlowDirection::from_velocity(velocity.into_base(), 0.01);
         Self {
             velocity,
             variance,
@@ -68,7 +69,7 @@ impl VelocityEstimate {
 #[derive(Debug, Clone)]
 pub struct DopplerResult {
     /// 2D velocity map (m/s)
-    pub velocity: Array2<f64>,
+    pub velocity: super::VelocityMap,
 
     /// Variance map (quality metric)
     pub variance: Array2<f64>,
@@ -77,28 +78,32 @@ pub struct DopplerResult {
     pub power: Option<Array2<f64>>,
 
     /// Configuration parameters used
-    pub center_frequency: f64,
-    pub prf: f64,
+    pub center_frequency: Frequency,
+    pub prf: Frequency,
+    /// Angle between the beam and the oriented flow axis.
+    pub beam_angle: Angle,
 }
 
 impl DopplerResult {
     /// Get velocity at a specific location
     #[must_use]
     pub fn velocity_at(&self, depth: usize, beam: usize) -> Option<VelocityEstimate> {
-        if depth < self.velocity.shape()[0] && beam < self.velocity.shape()[1] {
-            Some(VelocityEstimate::new(
-                self.velocity[[depth, beam]],
-                self.variance[[depth, beam]],
-            ))
-        } else {
-            None
-        }
+        let velocity = self.velocity.at(depth, beam)?;
+        // Physical direction follows the axial projection even if the
+        // chosen flow axis points away from the transducer.
+        let mut sample = VelocityEstimate::new(velocity, self.variance[[depth, beam]]);
+        sample.direction = FlowDirection::from_velocity(
+            velocity.into_base() * self.beam_angle.into_base().cos(),
+            0.01,
+        );
+        Some(sample)
     }
 
     /// Calculate maximum velocity in the map
     #[must_use]
     pub fn max_velocity(&self) -> f64 {
         self.velocity
+            .metres_per_second()
             .iter()
             .fold(f64::NEG_INFINITY, |a, &b| a.max(b))
     }
@@ -106,7 +111,10 @@ impl DopplerResult {
     /// Calculate minimum velocity in the map
     #[must_use]
     pub fn min_velocity(&self) -> f64 {
-        self.velocity.iter().fold(f64::INFINITY, |a, &b| a.min(b))
+        self.velocity
+            .metres_per_second()
+            .iter()
+            .fold(f64::INFINITY, |a, &b| a.min(b))
     }
 
     /// Get velocity range (min, max)
@@ -132,7 +140,7 @@ mod tests {
 
     #[test]
     fn test_velocity_estimate_reliability() {
-        let estimate = VelocityEstimate::new(0.5, 0.2);
+        let estimate = VelocityEstimate::new(Velocity::from_base(0.5), 0.2);
         assert!(estimate.is_reliable(0.3));
         assert!(!estimate.is_reliable(0.1));
     }
