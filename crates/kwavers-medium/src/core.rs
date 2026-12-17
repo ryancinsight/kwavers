@@ -53,6 +53,14 @@ pub trait CoreMedium: ComponentBase {
     /// Get absorption coefficient at a specific grid point, in nepers per metre.
     fn absorption(&self, i: usize, j: usize, k: usize) -> ReciprocalLength<f64>;
 
+    /// Absorbed share of total attenuation at a grid point, in `[0, 1]`.
+    ///
+    /// Propagation uses [`Self::absorption`]. Heat deposition uses this fraction
+    /// times that attenuation. The default is `1`, the soft-tissue share.
+    fn absorption_fraction(&self, _i: usize, _j: usize, _k: usize) -> f64 {
+        1.0
+    }
+
     /// Get nonlinearity parameter B/A at a specific grid point (dimensionless).
     fn nonlinearity(&self, i: usize, j: usize, k: usize) -> Dimensionless<f64>;
 

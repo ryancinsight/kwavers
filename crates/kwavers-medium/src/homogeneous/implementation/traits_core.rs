@@ -23,6 +23,10 @@ impl CoreMedium for HomogeneousMedium {
         Frequency::from_base(self.reference_frequency)
     }
 
+    fn absorption_fraction(&self, _i: usize, _j: usize, _k: usize) -> f64 {
+        self.absorption_fraction
+    }
+
     fn absorption(&self, _i: usize, _j: usize, _k: usize) -> ReciprocalLength<f64> {
         // Storage is the Szabo prefactor α₀ [dB/(cm·MHz^y)] at the 1 MHz
         // reference; report Np/m at the reference frequency like

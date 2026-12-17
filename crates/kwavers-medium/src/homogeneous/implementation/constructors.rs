@@ -75,6 +75,7 @@ impl HomogeneousMedium {
             bulk_viscosity: 0.0,
             absorption_alpha: AIR_ABSORPTION_ALPHA_0,
             absorption_power: AIR_ABSORPTION_POWER,
+            absorption_fraction: 1.0,
             thermal_expansion: THERMAL_EXPANSION_AIR_20C,
             gas_diffusion: GAS_DIFFUSION_COEFFICIENT_AIR,
             nonlinearity: B_OVER_A_AIR,

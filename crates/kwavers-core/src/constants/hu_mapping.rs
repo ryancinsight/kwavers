@@ -31,8 +31,9 @@
 
 use super::fundamental::{DENSITY_WATER_NOMINAL, SOUND_SPEED_AIR, SOUND_SPEED_WATER_SIM};
 use super::tissue_acoustics::{
-    ACOUSTIC_ABSORPTION_BRAIN, ACOUSTIC_ABSORPTION_SKULL_MIN, B_OVER_A_BONE, B_OVER_A_SOFT_TISSUE,
-    DENSITY_AIR, SOFT_TISSUE_ABSORPTION_POWER_Y,
+    ABSORPTION_FRACTION_SKULL, ABSORPTION_FRACTION_SOFT_TISSUE, ACOUSTIC_ABSORPTION_BRAIN,
+    ACOUSTIC_ABSORPTION_SKULL_MIN, B_OVER_A_BONE, B_OVER_A_SOFT_TISSUE, DENSITY_AIR,
+    SOFT_TISSUE_ABSORPTION_POWER_Y,
 };
 
 /// Continuous, calibration-parameterized HU → {ρ, c, α₀} map (standard HU).
@@ -69,6 +70,10 @@ pub struct HuAcousticModel {
     pub bovera_soft: f64,
     /// Cortical-bone acoustic nonlinearity parameter B/A.
     pub bovera_bone: f64,
+    /// Soft-tissue absorption fraction (absorbed share of total attenuation).
+    pub absorption_fraction_soft: f64,
+    /// Cortical-bone absorption fraction (absorbed share of total attenuation).
+    pub absorption_fraction_bone: f64,
 }
 
 impl Default for HuAcousticModel {
@@ -90,6 +95,8 @@ impl Default for HuAcousticModel {
             exponent_bone: 1.0,            // skull α ∝ f¹ (Connor & Hynynen 2002)
             bovera_soft: B_OVER_A_SOFT_TISSUE, // 6.5 (Duck 1990)
             bovera_bone: B_OVER_A_BONE,    // 8.0
+            absorption_fraction_soft: ABSORPTION_FRACTION_SOFT_TISSUE, // 1.00, explicit
+            absorption_fraction_bone: ABSORPTION_FRACTION_SKULL, // 0.28 (Pinton 2012 via Kosciessa 2026)
         }
     }
 }
@@ -154,6 +161,27 @@ impl HuAcousticModel {
     pub fn nonlinearity(&self, hu: f64) -> f64 {
         let phi = self.bone_fraction(hu);
         (1.0 - phi).mul_add(self.bovera_soft, phi * self.bovera_bone)
+    }
+
+    /// Absorption fraction (absorbed share of total attenuation, dimensionless).
+    ///
+    /// Total attenuation blends linearly in bone fraction `φ`, and so does the
+    /// absorbed attenuation `α_abs(φ) = (1−φ) α_s f_s + φ α_b f_b`. The fraction
+    /// stored per voxel is the attenuation-weighted ratio `α_abs / α_total`,
+    /// which equals the linear blend of `f_s` and `f_b` only at `φ = 0` and
+    /// `φ = 1`. Heat-source paths then use `α_abs = fraction · α_total`
+    /// (kwavers #1726). Soft tissue is 1.00; cortical bone is 0.28
+    /// (Pinton et al. 2012, as compiled by Kosciessa et al. 2026).
+    #[must_use]
+    pub fn absorption_fraction(&self, hu: f64) -> f64 {
+        let phi = self.bone_fraction(hu);
+        let soft = (1.0 - phi) * self.absorption_soft;
+        let bone = phi * self.absorption_bone;
+        let total = soft + bone;
+        if total == 0.0 {
+            return 0.0;
+        }
+        (soft * self.absorption_fraction_soft + bone * self.absorption_fraction_bone) / total
     }
 }
 
@@ -253,5 +281,41 @@ mod tests {
         assert!(m.power_law_exponent(500.0) > m.exponent_bone);
         // B/A rises soft → bone.
         assert!(m.nonlinearity(500.0) > m.bovera_soft && m.nonlinearity(500.0) < m.bovera_bone);
+    }
+
+    // The fraction is attenuation-weighted, so α_abs(φ) = (1−φ)α_s f_s + φ α_b f_b.
+    // A linear blend of the fractions over-states mixed-voxel heating.
+    #[test]
+    fn absorption_fraction_is_attenuation_weighted() {
+        let m = HuAcousticModel::default();
+        assert!((m.absorption_fraction(0.0) - 1.0).abs() < 1e-12);
+        assert!((m.absorption_fraction(1000.0) - 0.28).abs() < 1e-12);
+        for hu in [250.0, 500.0, 750.0] {
+            let phi = m.bone_fraction(hu);
+            let absorbed = (1.0 - phi) * m.absorption_soft * m.absorption_fraction_soft
+                + phi * m.absorption_bone * m.absorption_fraction_bone;
+            let total = m.absorption(hu);
+            assert!(
+                (m.absorption_fraction(hu) * total - absorbed).abs() < 1e-12,
+                "HU {hu}: fraction·α = {}, mixture α_abs = {absorbed}",
+                m.absorption_fraction(hu) * total
+            );
+        }
+        // HU 250 is about twice the linear-fraction product and exactly the mixture.
+        let linear = {
+            let phi = m.bone_fraction(250.0);
+            let fraction =
+                (1.0 - phi) * m.absorption_fraction_soft + phi * m.absorption_fraction_bone;
+            fraction * m.absorption(250.0)
+        };
+        let mixture = m.absorption_fraction(250.0) * m.absorption(250.0);
+        assert!(
+            (mixture - 0.935).abs() < 1e-12 && linear > 1.9 * mixture,
+            "HU 250 mixture {mixture}, linear product {linear}"
+        );
+        assert!(
+            m.absorption_fraction(250.0) > m.absorption_fraction(500.0)
+                && m.absorption_fraction(500.0) > m.absorption_fraction(750.0)
+        );
     }
 }
