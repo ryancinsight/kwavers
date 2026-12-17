@@ -2,12 +2,11 @@
 
 use super::super::orchestrator::PSTDSolver;
 use super::ops::{
-    add_density_source_components, add_masked_source_term, multiply_complex_by_real_field,
+    add_density_source_components, add_masked_source_term, filter_real_field_in_place,
     scale_real_field,
 };
 use crate::geometry::SolverGeometry;
 use kwavers_core::error::KwaversResult;
-use kwavers_math::fft::Fft3dInOutExt;
 use kwavers_source::{SourceField, SourceInjectionMode};
 
 impl PSTDSolver {
@@ -113,9 +112,12 @@ impl PSTDSolver {
             }
             kwavers_source::SourceMode::Additive => {
                 // R2C: dpx (nx,ny,nz) → p_k (nx,ny,nz_c); source_kappa pre-truncated to nz_c.
-                self.fft.forward_r2c_into(&self.dpx, &mut self.p_k);
-                multiply_complex_by_real_field(&mut self.p_k, &self.source_kappa);
-                self.fft.inverse_c2r_into(&mut self.p_k, &mut self.dpx);
+                filter_real_field_in_place(
+                    &self.fft,
+                    &mut self.p_k,
+                    &self.source_kappa,
+                    &mut self.dpx,
+                );
 
                 if is_axisymmetric {
                     add_density_source_components(
@@ -263,9 +265,7 @@ impl PSTDSolver {
             if source.iter().all(|&value| value == 0.0) {
                 continue;
             }
-            self.fft.forward_r2c_into(source, &mut self.p_k);
-            multiply_complex_by_real_field(&mut self.p_k, &self.source_kappa);
-            self.fft.inverse_c2r_into(&mut self.p_k, source);
+            filter_real_field_in_place(&self.fft, &mut self.p_k, &self.source_kappa, source);
             // With no second or third target this is the plain field add.
             add_density_source_components(velocity, None, None, source);
         }
