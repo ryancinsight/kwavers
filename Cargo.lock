@@ -2990,9 +2990,9 @@ checksum = "7a79a3332a6609480d7d0c9eab957bca6b455b91bb84e66d19f5ff66294b85b8"
 
 [[package]]
 name = "leto"
-version = "0.52.0"
+version = "0.52.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ebc2dcc1b2fb90e6f8f3c53de0ca975914b26219cacb10dea87a59c3fa8e0d1a"
+checksum = "b09b4863c95be8c34227a25eb9d96d471127ac30a22f7ac261bca7a99781356f"
 dependencies = [
  "aequitas 0.5.0",
  "eunomia 0.12.1",
