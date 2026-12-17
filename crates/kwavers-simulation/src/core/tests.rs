@@ -213,11 +213,9 @@ fn test_run_rejects_dt_that_differs_from_initialized_step() {
 
 #[test]
 fn cpu_backends_register_ordered_sensors_before_first_step_or_reject_late_registration() {
-    for solver_type in [
-        SolverType::FDTD,
-        SolverType::PSTD,
-        SolverType::KSpaceSecondOrder,
-    ] {
+    // Second-order k-space refuses the time-varying point source this
+    // registration uses. First-order spectral propagation is `PSTD`.
+    for solver_type in [SolverType::FDTD, SolverType::PSTD] {
         let grid = Grid::new(16, 16, 16, 1e-3, 1e-3, 1e-3).unwrap();
         let medium = HomogeneousMedium::new(
             DENSITY_WATER_NOMINAL,
@@ -286,4 +284,43 @@ fn cpu_backends_register_ordered_sensors_before_first_step_or_reject_late_regist
                 if message == "Cannot add pressure sensors after recording starts"));
         assert_eq!(simulation.statistics().num_sensors, 2);
     }
+}
+
+#[test]
+fn second_order_refuses_the_time_varying_source_before_any_sample_is_recorded() {
+    let grid = Grid::new(16, 16, 16, 1e-3, 1e-3, 1e-3).unwrap();
+    let medium = HomogeneousMedium::new(
+        DENSITY_WATER_NOMINAL,
+        SOUND_SPEED_WATER_SIM,
+        0.0,
+        0.0,
+        &grid,
+    );
+    let mut simulation = SimulationBuilder::new()
+        .with_grid(grid)
+        .with_medium(&medium)
+        .with_sensor(GridSensorSet::from_points(vec![GridPoint::new(8, 8, 8)]))
+        .build()
+        .unwrap();
+    simulation.set_solver_config(SolverConfiguration {
+        solver_type: SolverType::KSpaceSecondOrder,
+        max_steps: 10,
+        ..Default::default()
+    });
+    simulation.initialize().unwrap();
+    let error = simulation
+        .add_source(Arc::new(PointSource::new(
+            (0.008, 0.008, 0.008),
+            Arc::new(ConstantSignal),
+        )))
+        .unwrap_err();
+    assert!(
+        matches!(error, KwaversError::FeatureNotAvailable(ref message)
+            if message.contains("does not support time-varying sources"))
+    );
+    assert!(simulation
+        .solver()
+        .unwrap()
+        .recorded_sensor_pressure()
+        .is_none());
 }
