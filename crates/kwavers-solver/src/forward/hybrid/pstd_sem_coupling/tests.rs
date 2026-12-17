@@ -212,3 +212,67 @@ fn continuous_linear_interface_is_a_fixed_point_of_coupling() {
         );
     }
 }
+
+/// Coplanar SEM nodes on `z = 0`, an `n × n` lattice of spacing `spacing`.
+fn planar_nodes(n: usize, spacing: f64) -> Vec<[f64; 3]> {
+    (0..n)
+        .flat_map(|i| (0..n).map(move |j| [i as f64 * spacing, j as f64 * spacing, 0.0]))
+        .collect()
+}
+
+fn row_sums(weights: &leto::Array2<f64>) -> Vec<f64> {
+    (0..weights.shape()[0])
+        .map(|r| (0..weights.shape()[1]).map(|c| weights[[r, c]]).sum())
+        .collect()
+}
+
+#[test]
+fn coplanar_nodes_keep_partition_of_unity_off_the_plane() {
+    // #1845: with the basis centred on the target, the pseudo-inverse's
+    // minimum-norm fit gave row sums 1/(1 + (δ/h)²) = 0.8, 0.5, 0.2 for a
+    // target δ = 0.5h, h, 2h off a plane of nodes.
+    let h = 1.0e-3;
+    let sources = planar_nodes(6, h);
+    let linear = |p: [f64; 3]| 1.0 + 2.0e3 * p[0] - 3.0e3 * p[1];
+    for delta in [0.5 * h, h, 2.0 * h] {
+        let targets = [[2.3 * h, 2.6 * h, delta], [1.0 * h, 3.0 * h, -delta]];
+        let w = super::interface::resampling_matrix(&targets, &sources, h).unwrap();
+        for (row, sum) in row_sums(&w).into_iter().enumerate() {
+            assert!(
+                (sum - 1.0).abs() < 1e-12,
+                "δ = {delta:e}: row {row} sums to {sum}"
+            );
+            // A field linear in the plane is reproduced at the target's
+            // in-plane position and extended as a constant along z.
+            let got: f64 = (0..sources.len())
+                .map(|c| w[[row, c]] * linear(sources[c]))
+                .sum();
+            let want = linear(targets[row]);
+            assert!((got - want).abs() < 1e-9, "δ = {delta:e}: {got} vs {want}");
+        }
+    }
+}
+
+#[test]
+fn coarse_nodes_keep_partition_of_unity() {
+    // #1845: SEM node spacing 12h left a row sum of 0.116 under a kernel one
+    // grid spacing wide.
+    let h = 1.0e-3;
+    let spacing = 12.0 * h;
+    let sources = planar_nodes(4, spacing);
+    let linear = |p: [f64; 3]| 4.0 - 1.0e3 * p[0] + 7.0e2 * p[1];
+    let targets = [
+        [0.5 * spacing, 0.5 * spacing, 0.0],
+        [1.3 * spacing, 2.2 * spacing, 0.0],
+        [0.1 * spacing, 1.7 * spacing, 0.5 * h],
+    ];
+    let w = super::interface::resampling_matrix(&targets, &sources, h).unwrap();
+    for (row, sum) in row_sums(&w).into_iter().enumerate() {
+        assert!((sum - 1.0).abs() < 1e-12, "row {row} sums to {sum}");
+        let got: f64 = (0..sources.len())
+            .map(|c| w[[row, c]] * linear(sources[c]))
+            .sum();
+        let want = linear(targets[row]);
+        assert!((got - want).abs() < 1e-9, "row {row}: {got} vs {want}");
+    }
+}

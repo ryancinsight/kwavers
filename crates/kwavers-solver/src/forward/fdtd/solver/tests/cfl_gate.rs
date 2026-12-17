@@ -365,3 +365,25 @@ fn yoshida4_cap_lies_inside_the_composition_edge() {
         );
     }
 }
+
+/// GPU pressure callbacks mixed with the κ-corrected velocity update have no
+/// stability analysis, so the combination is refused at validation,
+/// construction, and before a step when the public flag is set later (#1853).
+#[test]
+fn gpu_acceleration_is_refused_on_the_spectral_path() {
+    let gpu = FdtdConfig {
+        enable_gpu_acceleration: true,
+        ..spectral_config(0.5 * kspace_limit())
+    };
+    assert!(gpu.validate().is_err());
+    let grid = Grid::new(N, N, N, DX, DX, DX).unwrap();
+    let medium = two_speed_medium(&grid);
+    let Err(err) = FdtdSolver::new(gpu, &grid, &medium, GridSource::new_empty()) else {
+        panic!("GPU + spectral must be refused at construction");
+    };
+    assert!(err.to_string().contains("enable_gpu_acceleration"), "{err}");
+
+    let mut solver = build_two_speed(0.5 * kspace_limit()).unwrap();
+    solver.config.enable_gpu_acceleration = true;
+    assert!(solver.step_forward().is_err());
+}

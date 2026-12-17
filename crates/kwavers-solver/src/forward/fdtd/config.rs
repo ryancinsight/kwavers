@@ -249,6 +249,26 @@ impl FdtdConfig {
         Ok(())
     }
 
+    /// The GPU accelerator replaces the pressure update with an external
+    /// callback while the spectral path keeps its κ-corrected velocity
+    /// update. The k-space bound `2/(c_ref·k_max)·asin(c_ref/c_max)` (Treeby &
+    /// Cox 2010; k-Wave `checkStability.m`) describes only the pure spectral
+    /// pair, so the mixed scheme has no stability analysis; refuse it (#1853).
+    pub(crate) fn validate_gpu_propagation(&self) -> KwaversResult<()> {
+        if self.enable_gpu_acceleration && self.kspace_correction == KSpaceCorrectionMode::Spectral
+        {
+            return Err(ValidationError::FieldValidation {
+                field: "enable_gpu_acceleration".to_owned(),
+                value: "true".to_owned(),
+                constraint: "GPU pressure callbacks are not covered by the k-space stability \
+                             bound; use KSpaceCorrectionMode::None or the CPU path"
+                    .to_owned(),
+            }
+            .into());
+        }
+        Ok(())
+    }
+
     pub(crate) fn yoshida_incompatible(feature: &str) -> kwavers_core::error::KwaversError {
         ValidationError::FieldValidation {
             field: "temporal_scheme".to_owned(),
@@ -268,6 +288,9 @@ impl FdtdConfig {
         let mut multi_error = MultiError::new();
 
         if let Err(error) = self.validate_yoshida_propagation() {
+            multi_error.add(error);
+        }
+        if let Err(error) = self.validate_gpu_propagation() {
             multi_error.add(error);
         }
 

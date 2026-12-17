@@ -112,8 +112,12 @@ impl Solver for GenericFdtdSolver<NdArray3<f64>> {
                         constraint: "GPU accelerator must be configured".to_owned(),
                     }));
                 }
-                self.config.enable_gpu_acceleration = enable;
-                Ok(())
+                let previous = std::mem::replace(&mut self.config.enable_gpu_acceleration, enable);
+                let admitted = self.config.validate_gpu_propagation();
+                if admitted.is_err() {
+                    self.config.enable_gpu_acceleration = previous;
+                }
+                admitted
             }
             _ => Ok(()), // Ignore unsupported for now or error
         }
