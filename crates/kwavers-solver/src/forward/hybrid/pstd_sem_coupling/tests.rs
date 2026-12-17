@@ -1,6 +1,7 @@
 use super::*;
 use kwavers_grid::Grid;
 use kwavers_mesh::TetrahedralMesh;
+use leto::Array3;
 
 #[test]
 fn test_pstd_sem_coupling_creation() {
@@ -93,5 +94,79 @@ fn test_interface_detection() {
     assert!(
         !interface.sem_interface_nodes.is_empty(),
         "Should find interface nodes"
+    );
+}
+
+fn overlapping_setup(n: usize) -> (Grid, TetrahedralMesh) {
+    let pstd_grid = Grid::new(n, n, n, 0.001, 0.001, 0.001).unwrap();
+    let mut sem_mesh = TetrahedralMesh::new();
+    for i in n / 2..n {
+        for j in n / 2..n {
+            for k in n / 2..n {
+                let (x, y, z) = pstd_grid.indices_to_coordinates(i, j, k);
+                sem_mesh.add_node(
+                    [x, y, z],
+                    kwavers_mesh::tetrahedral::MeshBoundaryType::Interior,
+                );
+            }
+        }
+    }
+    (pstd_grid, sem_mesh)
+}
+
+#[test]
+fn continuous_interface_is_a_fixed_point_of_coupling() {
+    // #1419: the SEM pressure used to be added (+=) to the PSTD interface on
+    // every call, so already-continuous fields grew 1 → 2 → 3 → …
+    let (grid, mesh) = overlapping_setup(10);
+    let mut coupler = PstdSemCoupler::new(PstdSemCouplingConfig::default(), &grid, &mesh).unwrap();
+    let mut pstd = Array3::from_elem((10, 10, 10), 1.0);
+    let mut sem = vec![1.0; mesh.nodes.len()];
+
+    for _ in 0..5 {
+        let residual = coupler
+            .couple_fields(&mut pstd, &mut sem, &grid, &mesh)
+            .unwrap();
+        assert!(
+            residual < 1e-12,
+            "continuous traces must have zero residual"
+        );
+    }
+    assert!(pstd.iter().all(|&p| (p - 1.0).abs() < 1e-12));
+    assert!(sem.iter().all(|&s| (s - 1.0).abs() < 1e-12));
+}
+
+#[test]
+fn coupling_exchanges_data_in_both_directions() {
+    // #1419: `sem_field` was never written, so the coupling was one-way.
+    let (grid, mesh) = overlapping_setup(10);
+    let config = PstdSemCouplingConfig {
+        stabilization_alpha: 0.0,
+        ..Default::default()
+    };
+    let mut coupler = PstdSemCoupler::new(config, &grid, &mesh).unwrap();
+    let mut pstd = Array3::from_elem((10, 10, 10), 1.0);
+    let mut sem = vec![0.0; mesh.nodes.len()];
+
+    let first = coupler
+        .couple_fields(&mut pstd, &mut sem, &grid, &mesh)
+        .unwrap();
+    assert!((first - 1.0).abs() < 1e-12);
+    for &node in &coupler.interface.sem_interface_nodes {
+        assert!(
+            (sem[node] - 0.5).abs() < 1e-12,
+            "SEM node must receive PSTD data"
+        );
+    }
+    for &(i, j, k) in &coupler.interface.pstd_interface_points {
+        assert!((pstd[[i, j, k]] - 0.5).abs() < 1e-12);
+    }
+
+    let second = coupler
+        .couple_fields(&mut pstd, &mut sem, &grid, &mesh)
+        .unwrap();
+    assert!(
+        second < 1e-12,
+        "one symmetric exchange makes the traces continuous"
     );
 }

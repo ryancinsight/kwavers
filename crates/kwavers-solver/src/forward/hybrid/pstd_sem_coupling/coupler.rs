@@ -2,7 +2,19 @@ use super::{PstdSemCouplingConfig, SpectralCouplingInterface};
 use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_grid::Grid;
 use kwavers_mesh::tetrahedral::TetrahedralMesh;
-use leto::Array3;
+use leto::{Array2, Array3};
+
+/// Interface relaxation weight `θ` of the symmetric exchange: each side moves
+/// half-way towards the other side's resampled trace.
+const INTERFACE_RELAXATION: f64 = 0.5;
+
+/// `y = W · x` for a dense weight matrix (columns beyond `x` contribute 0).
+fn apply_rows(weights: &Array2<f64>, x: &[f64]) -> Vec<f64> {
+    let [rows, cols] = weights.shape();
+    (0..rows)
+        .map(|r| (0..cols.min(x.len())).map(|c| weights[[r, c]] * x[c]).sum())
+        .collect()
+}
 
 /// PSTD-SEM Spectral Coupler
 #[derive(Debug)]
@@ -33,29 +45,62 @@ impl PstdSemCoupler {
         })
     }
 
-    /// Perform spectral coupling between PSTD and SEM fields
+    /// Perform spectral coupling between PSTD and SEM fields.
+    ///
+    /// Both interface traces are resampled onto the other side with the
+    /// interface's row-normalised (partition-of-unity) weights: the modal
+    /// transform maps SEM nodes to PSTD points and the projection maps PSTD
+    /// points to SEM nodes. Each side is then relaxed towards the other,
+    /// `p ← p + θ (T·s − p)` and `s ← s + θ (P·p − s)` with `θ = ½`, a
+    /// symmetric (Jacobi) interface average in the sense of the overlapping
+    /// Schwarz exchange (Quarteroni & Valli 1999, *Domain Decomposition
+    /// Methods for PDEs*, Sec. 1.2). Traces that already agree are a fixed
+    /// point, so repeated calls no longer accumulate the SEM pressure into
+    /// the PSTD interface, and the SEM side now receives PSTD data (#1419).
+    ///
+    /// Returns the continuity residual `max |P·p − s|` before relaxation.
     /// # Errors
-    /// - Propagates any [`crate::KwaversError`] returned by called functions.
+    /// - Returns [`KwaversError::InvalidInput`] if an interface node lies
+    ///   outside `sem_field`.
     ///
     pub fn couple_fields(
         &mut self,
         pstd_field: &mut Array3<f64>,
         sem_field: &mut Vec<f64>,
         pstd_grid: &Grid,
-        sem_mesh: &TetrahedralMesh,
+        _sem_mesh: &TetrahedralMesh,
     ) -> KwaversResult<f64> {
         let pstd_interface = self.extract_pstd_interface(pstd_field)?;
         let sem_interface = self.extract_sem_interface(sem_field.as_slice())?;
 
-        let transformed_field = self.apply_modal_transform(&pstd_interface)?;
-        let residual = Self::enforce_continuity(&transformed_field, &sem_interface)?;
+        let sem_on_pstd = apply_rows(&self.interface.modal_transform, &sem_interface);
+        let pstd_on_sem = apply_rows(&self.interface.projection_matrix, &pstd_interface);
 
-        self.apply_conservative_projection(
-            pstd_field,
-            sem_field.as_mut_slice(),
-            pstd_grid,
-            sem_mesh,
-        )?;
+        let residual = pstd_on_sem
+            .iter()
+            .zip(&sem_interface)
+            .fold(0.0f64, |m, (&p, &s)| m.max((p - s).abs()));
+
+        for ((&(i, j, k), &p), &target) in self
+            .interface
+            .pstd_interface_points
+            .iter()
+            .zip(&pstd_interface)
+            .zip(&sem_on_pstd)
+        {
+            pstd_field[[i, j, k]] = INTERFACE_RELAXATION.mul_add(target - p, p);
+        }
+        // Assigned from the pre-coupling snapshot, so a node listed twice
+        // receives the same value once.
+        for ((&node, &s), &target) in self
+            .interface
+            .sem_interface_nodes
+            .iter()
+            .zip(&sem_interface)
+            .zip(&pstd_on_sem)
+        {
+            sem_field[node] = INTERFACE_RELAXATION.mul_add(target - s, s);
+        }
 
         if self.config.stabilization_alpha > 0.0 {
             self.apply_stabilization(pstd_field, pstd_grid)?;
@@ -88,59 +133,6 @@ impl PstdSemCoupler {
             interface_values.push(*value);
         }
         Ok(interface_values)
-    }
-
-    fn apply_modal_transform(&self, pstd_values: &[f64]) -> KwaversResult<Vec<f64>> {
-        let mut transformed = vec![0.0; self.interface.modal_transform.shape()[1]];
-        for i in 0..self.interface.modal_transform.shape()[0] {
-            let pstd_value = match pstd_values.get(i) {
-                Some(v) => *v,
-                None => continue,
-            };
-            for (j, transformed_j) in transformed.iter_mut().enumerate() {
-                *transformed_j += self.interface.modal_transform[[i, j]] * pstd_value;
-            }
-        }
-        Ok(transformed)
-    }
-
-    fn enforce_continuity(transformed: &[f64], sem_interface: &[f64]) -> KwaversResult<f64> {
-        let mut max_residual = 0.0;
-        for (&trans, &sem) in transformed.iter().zip(sem_interface.iter()) {
-            let residual = (trans - sem).abs();
-            if residual > max_residual {
-                max_residual = residual;
-            }
-        }
-        Ok(max_residual)
-    }
-
-    fn apply_conservative_projection(
-        &mut self,
-        pstd_field: &mut Array3<f64>,
-        sem_field: &mut [f64],
-        _pstd_grid: &Grid,
-        _sem_mesh: &TetrahedralMesh,
-    ) -> KwaversResult<()> {
-        for (i, &sem_node) in self.interface.sem_interface_nodes.iter().enumerate() {
-            let sem_value = *sem_field.get(sem_node).ok_or_else(|| {
-                KwaversError::InvalidInput(format!(
-                    "SEM interface node index {} is out of bounds (sem_field len {})",
-                    sem_node,
-                    (sem_field.len())
-                ))
-            })?;
-
-            for (j, &(pi, pj, pk)) in self.interface.pstd_interface_points.iter().enumerate() {
-                if i < self.interface.projection_matrix.shape()[0]
-                    && j < self.interface.projection_matrix.shape()[1]
-                {
-                    let weight = self.interface.projection_matrix[[i, j]];
-                    pstd_field[[pi, pj, pk]] += weight * sem_value;
-                }
-            }
-        }
-        Ok(())
     }
 
     fn apply_stabilization(&self, field: &mut Array3<f64>, grid: &Grid) -> KwaversResult<()> {
