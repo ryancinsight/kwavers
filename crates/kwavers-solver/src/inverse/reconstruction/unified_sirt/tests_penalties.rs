@@ -4,7 +4,8 @@
 //! run stops on the fixed-point residual.
 
 use super::tests::{identity_system, regularized_sirt};
-use super::{SirtConfig, SirtReconstructor};
+use super::{SirtConfig, SirtReconstructor, SirtResult};
+use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_math::inverse_problems::RegularizationConfig;
 use leto::{Array1, Array3};
 
@@ -25,6 +26,13 @@ fn max_abs_difference<'a>(
     b: impl Iterator<Item = &'a f64>,
 ) -> f64 {
     a.zip(b).fold(0.0_f64, |m, (x, y)| m.max((x - y).abs()))
+}
+
+fn invalid_input(result: KwaversResult<SirtResult>) -> String {
+    match result {
+        Err(KwaversError::InvalidInput(message)) => message,
+        other => panic!("expected InvalidInput, got {other:?}"),
+    }
 }
 
 fn run(config: SirtConfig, b: &Array1<f64>, shape: (usize, usize, usize)) -> Array3<f64> {
@@ -91,14 +99,16 @@ fn sirt_smoothness_rejects_weights_past_the_step_bound() {
         &b,
         SHAPE,
     );
-    assert!(refused.is_err());
+    assert!(invalid_input(refused).contains("smoothness weight 0.25"));
     let plane = Array1::from_shape_fn(36, |[idx]| b[idx]);
     let accepted = SirtReconstructor::new(regularized_sirt(regularization, 10)).reconstruct(
         &identity_system(36),
         &plane,
         (6, 6, 1),
     );
-    assert!(accepted.is_ok());
+    let accepted = accepted.unwrap();
+    assert_eq!(accepted.image.shape(), [6, 6, 1]);
+    assert!(accepted.image.iter().all(|value| value.is_finite()));
 }
 
 /// The Tikhonov proximal step `x/(1 + λw)` converges for any weight. The
@@ -147,7 +157,7 @@ fn sirt_refuses_tv_with_l1() {
         &b,
         (4, 1, 1),
     );
-    assert!(result.is_err());
+    assert!(invalid_input(result).contains("cannot combine TV and L1"));
 }
 
 /// With a penalty the data residual vanishes at the unregularized x = b, so
