@@ -15,35 +15,44 @@
 use super::super::{FwiGeometry, FwiProcessor};
 use crate::inverse::reconstruction::seismic::DataWeighting;
 use crate::inverse::seismic::parameters::{FwiParameters, RegularizationParameters};
+use kwavers_boundary::cpml::CPMLConfig;
 use kwavers_core::constants::fundamental::SOUND_SPEED_WATER_SIM;
 use kwavers_grid::Grid;
 use kwavers_source::{GridSource, SourceMode};
 use leto::{Array2, Array3};
 
-/// Single-shot problem with a long quiet pre-arrival window (source at `ix=1`,
-/// receivers at `ix=6`) so the per-trace noise variance is estimable.
+/// Single-shot transmission problem on a grid that holds the forward model's
+/// 10-cell x/z CPML (`ny <= 20` leaves y open). Source, anomaly and receivers
+/// sit in the undamped interior, with a quiet window longer than the PWLS
+/// noise estimate.
 fn build_problem() -> (Grid, FwiGeometry, FwiParameters, Array3<f64>, Array3<f64>) {
-    let (nx, ny, nz) = (8usize, 8, 8);
+    // `axis_limit(n) = (n-2)/2` is 19 and 23, so a requested width of 10 is
+    // kept. Interior x is 10..=29 and interior z is 10..=37, leaving the
+    // source, anomaly and receiver face several cells clear of the layer.
+    let (nx, ny, nz) = (40usize, 8, 48);
     let dx = 1e-3;
     let grid = Grid::new(nx, ny, nz, dx, dx, dx).expect("grid");
     let dims = (nx, ny, nz);
     let c0 = SOUND_SPEED_WATER_SIM;
     let initial = Array3::from_elem(dims, c0);
     let mut truth = initial.clone();
+    let (anomaly_x, anomaly_y, anomaly_z) = (20.0, 3.5, 24.0);
     for ([ix, iy, iz], value) in truth
         .indexed_iter_mut()
         .expect("invariant: owned array yields indexed iterator")
     {
-        let r2 = (ix as f64 - 3.5).powi(2) + (iy as f64 - 3.5).powi(2) + (iz as f64 - 3.5).powi(2);
+        let r2 = (ix as f64 - anomaly_x).powi(2)
+            + (iy as f64 - anomaly_y).powi(2)
+            + (iz as f64 - anomaly_z).powi(2);
         *value += 60.0 * (-r2 / 3.0).exp();
     }
-    // Wide transmission aperture (full ix=6 face) so down-weighting a *minority*
-    // of bad channels still leaves redundant coverage — the regime in which the
-    // CT/MBIR statistical-weighting lesson applies.
+    // Wide transmission aperture on the interior face ix=26. Down-weighting a
+    // minority of bad channels still leaves redundant coverage — the regime in
+    // which the CT/MBIR statistical-weighting lesson applies.
     let mut sensor_mask = Array3::from_elem(dims, false);
     for iy in 1..7 {
-        for iz in 1..7 {
-            sensor_mask[[6, iy, iz]] = true;
+        for iz in 20..29 {
+            sensor_mask[[26, iy, iz]] = true;
         }
     }
     // Time step sized from the model space the inversion explores, not from the
@@ -53,11 +62,15 @@ fn build_problem() -> (Grid, FwiGeometry, FwiParameters, Array3<f64>, Array3<f64
     // background leaves the stable region as soon as L-BFGS overshoots. Half the
     // truth model's own bound leaves headroom for excursions to twice the true
     // velocity while keeping the pulse's transit inside `nt` steps (KW-FWI-082).
-    let nt = 96usize;
+    // Twelve cells of travel at the CFL used below is about 144 samples, and
+    // the 24-sample source wavelet must finish inside the record. The first 20
+    // samples stay pre-arrival so the noise window is not signal.
+    let nt = 180usize;
     let c_max_truth = truth.iter().copied().fold(0.0_f64, f64::max);
     let dt = 0.5 * 0.3 * dx / (c_max_truth * 3.0_f64.sqrt());
     let mut p_mask = Array3::from_elem(dims, 0.0_f64);
-    p_mask[[1, 4, 4]] = 1.0;
+    // Interior source. Mute radius 3 does not cover the anomaly core at ix=20.
+    p_mask[[14, 4, 24]] = 1.0;
     let mut p_signal = Array2::zeros((1, nt));
     for t in 0..24 {
         let phase = (t as f64) * 0.35;
@@ -103,6 +116,19 @@ fn build_problem() -> (Grid, FwiGeometry, FwiParameters, Array3<f64>, Array3<f64
 #[test]
 fn pwls_is_robust_to_bad_channels_vs_unweighted_l2() {
     let (grid, geometry, parameters, truth, initial) = build_problem();
+    let (nx, ny, nz) = grid.dimensions();
+    let cpml = CPMLConfig::with_per_dimension_thickness(10, 0, 10)
+        .resolved([nx, ny, nz])
+        .expect("FWI CPML request must fit this grid");
+    assert_eq!(
+        (
+            cpml.per_dimension.x,
+            cpml.per_dimension.y,
+            cpml.per_dimension.z
+        ),
+        (10, 0, 10),
+        "the forward model must keep the requested 10-cell x/z layer"
+    );
 
     // Clean observed data, then contaminate with heteroscedastic noise.
     let base = FwiProcessor::new(parameters.clone());
@@ -166,10 +192,11 @@ fn pwls_is_robust_to_bad_channels_vs_unweighted_l2() {
     };
     let mae_plain = core_mae(&rec_plain);
     let mae_pwls = core_mae(&rec_pwls);
+    let mae_initial = core_mae(&initial);
     assert!(
         mae_pwls < mae_plain,
         "PWLS must recover the anomaly core more accurately under bad-channel noise: \
-         plain MAE = {mae_plain:.3}, PWLS MAE = {mae_pwls:.3}"
+         plain MAE = {mae_plain:.3}, PWLS MAE = {mae_pwls:.3}, initial MAE = {mae_initial:.3}"
     );
 
     // Honesty note: PWLS protects the recovered contrast by down-weighting the
