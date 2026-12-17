@@ -55,6 +55,7 @@ use kwavers_math::fft::Complex64;
 
 use super::geometry::{add, barycentric_coords, cross, norm_sq, scale, sub, triangle_area_normal};
 use super::green::green_helmholtz;
+use super::quadrature::{integrate_shape_weighted, QuadPoint, TRIANGLE_3PT, TRIANGLE_7PT};
 use kwavers_core::constants::numerical::FOUR_PI;
 
 /// Compute boundary integrals for a near-field element using adaptive subdivision.
@@ -101,34 +102,6 @@ pub(crate) fn compute_nearfield_integrals(
         1
     };
 
-    let quad_points = [
-        ([1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0], 0.225),
-        (
-            [0.059715871789770, 0.470142064105115, 0.470142064105115],
-            0.132394152788506,
-        ),
-        (
-            [0.470142064105115, 0.059715871789770, 0.470142064105115],
-            0.132394152788506,
-        ),
-        (
-            [0.470142064105115, 0.470142064105115, 0.059715871789770],
-            0.132394152788506,
-        ),
-        (
-            [0.101286507323456, 0.101286507323456, 0.797426985353087],
-            0.125939180544827,
-        ),
-        (
-            [0.101286507323456, 0.797426985353087, 0.101286507323456],
-            0.125939180544827,
-        ),
-        (
-            [0.797426985353087, 0.101286507323456, 0.101286507323456],
-            0.125939180544827,
-        ),
-    ];
-
     let mut h_res = [Complex64::new(0.0, 0.0); 3];
     let mut g_res = [Complex64::new(0.0, 0.0); 3];
 
@@ -150,7 +123,7 @@ pub(crate) fn compute_nearfield_integrals(
         let c = cross(sub(t2, t1), sub(t3, t1));
         let area = 0.5 * norm_sq(c).sqrt();
 
-        for (bary, weight) in quad_points {
+        for &QuadPoint { bary, weight } in &TRIANGLE_7PT {
             let r = add(
                 add(scale(t1, bary[0]), scale(t2, bary[1])),
                 scale(t3, bary[2]),
@@ -204,42 +177,33 @@ pub(crate) fn compute_nonsingular_integrals(
     r_i: [f64; 3],
     element_nodes: [[f64; 3]; 3],
 ) -> ([Complex64; 3], [Complex64; 3]) {
-    let p1 = element_nodes[0];
-    let p2 = element_nodes[1];
-    let p3 = element_nodes[2];
-
-    let (area, normal) = triangle_area_normal(p1, p2, p3);
-
-    let q_points: [([f64; 2], f64); 3] = [
-        ([1.0 / 6.0, 1.0 / 6.0], 1.0 / 3.0),
-        ([2.0 / 3.0, 1.0 / 6.0], 1.0 / 3.0),
-        ([1.0 / 6.0, 2.0 / 3.0], 1.0 / 3.0),
-    ];
-
-    let mut h_res = [Complex64::new(0.0, 0.0); 3];
-    let mut g_res = [Complex64::new(0.0, 0.0); 3];
-
-    for (uv, w) in &q_points {
-        let u = uv[0];
-        let v = uv[1];
-        let shape_fn = [1.0 - u - v, u, v];
-
-        let rx = shape_fn[2].mul_add(p3[0], shape_fn[0].mul_add(p1[0], shape_fn[1] * p2[0]));
-        let ry = shape_fn[2].mul_add(p3[1], shape_fn[0].mul_add(p1[1], shape_fn[1] * p2[1]));
-        let rz = shape_fn[2].mul_add(p3[2], shape_fn[0].mul_add(p1[2], shape_fn[1] * p2[2]));
-        let r = [rx, ry, rz];
-
-        let (g_val, grad_g) = green_helmholtz(k, r_i, r);
-        let d_g_dn = grad_g[0] * normal[0] + grad_g[1] * normal[1] + grad_g[2] * normal[2];
-
-        let weight = w * area;
-        for m in 0..3 {
-            h_res[m] += d_g_dn * shape_fn[m] * weight;
-            g_res[m] += g_val * shape_fn[m] * weight;
-        }
-    }
-
+    let (_, normal) = triangle_area_normal(element_nodes[0], element_nodes[1], element_nodes[2]);
+    let [h_res, g_res] = integrate_shape_weighted(
+        |r| {
+            let (g_val, grad_g) = green_helmholtz(k, r_i, r);
+            let d_g_dn = grad_g[0] * normal[0] + grad_g[1] * normal[1] + grad_g[2] * normal[2];
+            [d_g_dn, g_val]
+        },
+        element_nodes,
+        &TRIANGLE_3PT,
+    );
     (h_res, g_res)
+}
+
+/// CBIE element integrals `(∫ N_m ∂G/∂n_y dS, ∫ N_m G dS)` for collocation
+/// node `i`: Duffy rule when `i` is a vertex of `element`, symmetric 3-point
+/// rule otherwise.
+pub(crate) fn cbie_element_integrals(
+    k: f64,
+    r_i: [f64; 3],
+    i: usize,
+    element: [usize; 3],
+    element_nodes: [[f64; 3]; 3],
+) -> ([Complex64; 3], [Complex64; 3]) {
+    match element.iter().position(|&v| v == i) {
+        Some(vertex_idx) => compute_singular_integrals(k, r_i, element_nodes, vertex_idx),
+        None => compute_nonsingular_integrals(k, r_i, element_nodes),
+    }
 }
 
 /// Compute boundary integrals for a singular element (collocation point on element).

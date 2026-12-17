@@ -45,6 +45,8 @@
 //! - `test_3pt_constant`: integrates constant = area of unit triangle.
 //! - `test_7pt_degree5_polynomial`: integrates degree-5 monomial exactly.
 
+use kwavers_math::fft::Complex64;
+
 /// A single quadrature point in barycentric coordinates with weight.
 #[derive(Debug, Clone, Copy)]
 pub struct QuadPoint {
@@ -188,6 +190,36 @@ where
     area * sum
 }
 
+/// Shape-function-weighted integrals of `K` complex kernels over a linear triangle.
+///
+/// Returns `out[c][m] = ∫_T N_m(y) · f(y)[c] dA`, where N_m is the linear shape
+/// function of vertex m (its barycentric coordinate), approximated with `rule`:
+/// ```text
+///   ∫_T N_m f dA ≈ A_T · Σᵢ wᵢ · λᵢₘ · f(rᵢ)
+/// ```
+/// Because Σ_m N_m = 1, the three node values sum to the whole element integral.
+#[must_use]
+pub fn integrate_shape_weighted<const K: usize, F>(
+    mut f: F,
+    nodes: [[f64; 3]; 3],
+    rule: &[QuadPoint],
+) -> [[Complex64; 3]; K]
+where
+    F: FnMut([f64; 3]) -> [Complex64; K],
+{
+    let (area, _) = triangle_area_normal(nodes[0], nodes[1], nodes[2]);
+    let mut out = [[Complex64::ZERO; 3]; K];
+    for qp in rule {
+        let values = f(map_to_triangle(qp.bary, nodes[0], nodes[1], nodes[2]));
+        for (acc, value) in out.iter_mut().zip(values) {
+            for (node_acc, &lambda) in acc.iter_mut().zip(&qp.bary) {
+                *node_acc += value * (qp.weight * lambda * area);
+            }
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -315,5 +347,35 @@ mod tests {
             "normal z component: {:.6e}",
             normal[2]
         );
+    }
+
+    /// Shape-weighted integration is exact for N_m·f with f linear when the
+    /// rule is degree ≥ 2: ∫_T N_m dA = A/3 and ∫_T N_m N_n dA = A(1+δ_mn)/12
+    /// (Zienkiewicz & Taylor, *The Finite Element Method*, area-coordinate
+    /// integral a!b!c!·2A/(a+b+c+2)!). The rule kwavers #1408 replaced,
+    /// (⅓,⅓), (0.6,0.2), (0.2,0.6) with weights ⅓, gave 0.3778·A instead of A/3 for one node.
+    /// # Panics
+    /// - Panics if the node values are not exact.
+    #[test]
+    fn test_shape_weighted_exact_for_linear_kernels() {
+        let nodes = [[0.3, -0.2, 0.1], [1.4, 0.2, -0.3], [0.1, 1.1, 0.6]];
+        let (area, _) = triangle_area_normal(nodes[0], nodes[1], nodes[2]);
+        for rule in [&TRIANGLE_3PT[..], &TRIANGLE_7PT[..]] {
+            let [one, n0] = integrate_shape_weighted(
+                |y| {
+                    let bary = crate::forward::bem::geometry::barycentric_coords(
+                        y, nodes[0], nodes[1], nodes[2],
+                    );
+                    [Complex64::new(1.0, 0.0), Complex64::new(bary[0], 0.0)]
+                },
+                nodes,
+                rule,
+            );
+            for m in 0..3 {
+                assert!((one[m].re - area / 3.0).abs() < 1e-13, "∫N_{m}");
+                let expected = area * if m == 0 { 2.0 } else { 1.0 } / 12.0;
+                assert!((n0[m].re - expected).abs() < 1e-13, "∫N_0 N_{m}");
+            }
+        }
     }
 }
