@@ -92,8 +92,8 @@ fn uncorrected_pstd_refuses_a_step_past_the_bound_and_is_bounded_inside() {
 
 #[test]
 fn kappa_built_on_the_maximum_speed_admits_any_step() {
-    // PSTD builds κ with c_ref = c_max, for which the k-space bound is
-    // infinite: the gate must use that same c_ref, not FDTD's mean.
+    // PSTD (and FDTD, #1865) build κ with c_ref = c_max, for which the
+    // k-space bound is infinite: the gate must use that same c_ref.
     let mut solver = build(1.5 * fourier_limit(), true).unwrap();
     let peak = peak_after(&mut solver, 300);
     assert!(
@@ -118,7 +118,8 @@ fn non_finite_sound_speed_is_refused() {
         assert!(super::validate(&config, &grid, C_HIGH, &c0).is_ok());
         let err = super::validate(&config, &grid, f64::NAN, &c0).unwrap_err();
         assert!(err.to_string().contains("finite"), "{err}");
-        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        // c ≤ 0 too (#1865): the shared c_max fold refuses it.
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 0.0, -C_HIGH] {
             c0[[7, 7, 7]] = bad;
             let err = super::validate(&config, &grid, C_HIGH, &c0).unwrap_err();
             assert!(err.to_string().contains("finite"), "c = {bad}: {err}");

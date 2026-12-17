@@ -67,8 +67,9 @@ pub fn run(
     let pml = req.pml.cloned().unwrap_or_default();
     let cpml = pml.acoustic_cpml([req.grid.nx, req.grid.ny, req.grid.nz])?;
     if let Some(cpml_config) = cpml {
-        let max_c = req.medium.max_sound_speed().into_base();
-        solver.enable_cpml(cpml_config, req.dt, max_c)?;
+        // The solver's c_ref = max(c0), the speed PSTD's C-PML uses (#1865).
+        let c_ref = solver.reference_sound_speed();
+        solver.enable_cpml(cpml_config, req.dt, c_ref)?;
     }
 
     for source in sources {

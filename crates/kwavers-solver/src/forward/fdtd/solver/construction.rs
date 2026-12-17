@@ -11,7 +11,7 @@ use log::info;
 use moirai_parallel::{enumerate_mut_with, Adaptive};
 
 use super::{
-    time_contract::{kspace_reference_speed, SpatialLimit, TimeStepContract},
+    time_contract::{SpatialLimit, TimeStepContract},
     GenericFdtdSolver,
 };
 use kwavers_core::constants::fundamental::DENSITY_WATER_NOMINAL;
@@ -227,16 +227,14 @@ impl GenericFdtdSolver<Array3<f64>> {
         // singleton axis carries no modes (its discrete gradient is
         // identically zero), so a (64, 1, 1) line grid has the 1D limit on
         // `dx`, whatever `dy` and `dz` are.
-        let c_max = materials
-            .c0
-            .iter()
-            .copied()
-            .fold(0.0_f64, |acc, c| acc.max(c));
-        // c_ref = mean sound speed over all grid cells (PSTD and k-Wave use
-        // c_max instead), with rounding clamped into [c_min, c_max]; the
-        // k-space operators below and the k-space limit share this one value.
-        let kspace_reference_speed = (config.kspace_correction == KSpaceCorrectionMode::Spectral)
-            .then(|| kspace_reference_speed(materials.c0.iter()));
+        //
+        // One fold gives both the stability gate's `c_max` and the κ
+        // operators' `c_ref`: the maximum of the sampled `c0`, the same value
+        // PSTD (CPU, GPU, axisymmetric) uses (#1865). It refuses a NaN,
+        // infinite or non-positive cell, which `f64::max` would drop.
+        let c_max = kwavers_math::fft::kspace_reference_speed(materials.c0.iter().copied())?;
+        let kspace_reference_speed =
+            (config.kspace_correction == KSpaceCorrectionMode::Spectral).then_some(c_max);
         let spatial_limit = if let Some(c_ref) = kspace_reference_speed {
             SpatialLimit::kspace(c_ref, grid)
         } else if config.staggered_grid {
