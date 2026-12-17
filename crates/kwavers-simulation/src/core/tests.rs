@@ -213,7 +213,7 @@ fn test_run_rejects_dt_that_differs_from_initialized_step() {
 
 #[test]
 fn cpu_backends_register_ordered_sensors_before_first_step_or_reject_late_registration() {
-    for solver_type in [SolverType::FDTD, SolverType::PSTD, SolverType::KSpace] {
+    for solver_type in [SolverType::FDTD, SolverType::PSTD, SolverType::KSpaceSecondOrder] {
         let grid = Grid::new(16, 16, 16, 1e-3, 1e-3, 1e-3).unwrap();
         let medium = HomogeneousMedium::new(
             DENSITY_WATER_NOMINAL,

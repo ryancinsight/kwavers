@@ -258,7 +258,7 @@ fn run(cs: &Case, bench_only: bool, out_dir: &str) {
             per_dimension: PerDimensionPML::uniform(PML),
             ..CPMLConfig::default()
         }),
-        kspace_method: KSpaceMethod::StandardPSTD,
+        kspace_method: KSpaceMethod::KSpaceFirstOrder,
         absorption_mode: AbsorptionMode::Lossless,
         ..PSTDConfig::default()
     };

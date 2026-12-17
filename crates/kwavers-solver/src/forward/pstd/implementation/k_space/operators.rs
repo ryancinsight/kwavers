@@ -200,6 +200,36 @@ impl PSTDKSOperators {
         Ok((fft_processor, state))
     }
 
+    /// `pⁿ⁻¹` of the second-order recurrence, if a step has already stored it.
+    pub(crate) fn previous_pressure(&self) -> Option<&Array3<f64>> {
+        self.leapfrog
+            .as_ref()
+            .and_then(|state| state.previous.as_ref())
+    }
+
+    /// Install a restored `pⁿ⁻¹` so the next step uses the full `2 cos` coefficient.
+    ///
+    /// # Errors
+    /// The pressure shape does not match the grid, or `c_ref` and `dt` disagree
+    /// with a leapfrog state that was already built.
+    pub(crate) fn install_previous_pressure(
+        &mut self,
+        c_ref: f64,
+        dt: f64,
+        previous: Array3<f64>,
+    ) -> KwaversResult<()> {
+        let (nx, ny, nz) = self.k_grid.dimensions();
+        if previous.shape() != [nx, ny, nz] {
+            return Err(KwaversError::DimensionMismatch(format!(
+                "leapfrog previous pressure shape {:?} != grid ({nx}, {ny}, {nz})",
+                previous.shape()
+            )));
+        }
+        let (_fft, state) = self.leapfrog(c_ref, dt)?;
+        state.previous = Some(previous);
+        Ok(())
+    }
+
     /// Apply Helmholtz operator: (∇² + k₀²)p in wavenumber domain
     /// # Errors
     /// - Propagates any [`crate::KwaversError`] returned by called functions.
