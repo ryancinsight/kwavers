@@ -1,5 +1,7 @@
 //! `RegularizationConfig` — weights and parameters for all regularization strategies.
 
+use kwavers_core::error::{KwaversError, KwaversResult};
+
 /// Configuration for regularization
 #[derive(Debug, Clone, Copy)]
 pub struct RegularizationConfig {
@@ -7,7 +9,9 @@ pub struct RegularizationConfig {
     pub tikhonov_weight: f64,
     /// Total variation regularization weight
     pub tv_weight: f64,
-    /// Smoothness (Laplacian) regularization weight
+    /// Smoothness weight `w` of the first-order (H¹ seminorm) penalty
+    /// `(w/2)·Σ|D⁺m|²` over unit-spaced forward differences, whose gradient
+    /// is `w·L·m` with `L` the grid's graph Laplacian (Neumann edges)
     pub smoothness_weight: f64,
     /// L1 regularization weight (sparsity)
     pub l1_weight: f64,
@@ -85,6 +89,30 @@ impl RegularizationConfig {
     pub fn with_depth_weighting(mut self, exponent: f64) -> Self {
         self.depth_weighting_exponent = exponent;
         self
+    }
+
+    /// Check that every penalty weight is finite.
+    ///
+    /// The penalties read a weight through `max(0.0)` or `> 0.0`, and both
+    /// treat NaN as zero, so a NaN weight would otherwise drop its penalty
+    /// without a word.
+    ///
+    /// # Errors
+    /// Returns `KwaversError::InvalidInput` naming the first Tikhonov, TV,
+    /// smoothness or L1 weight that is NaN or infinite.
+    pub fn validate(&self) -> KwaversResult<()> {
+        let weights = [
+            ("Tikhonov", self.tikhonov_weight),
+            ("TV", self.tv_weight),
+            ("smoothness", self.smoothness_weight),
+            ("L1", self.l1_weight),
+        ];
+        match weights.iter().find(|(_, weight)| !weight.is_finite()) {
+            Some((name, weight)) => Err(KwaversError::InvalidInput(format!(
+                "{name} regularization weight must be finite, got {weight}"
+            ))),
+            None => Ok(()),
+        }
     }
 
     /// Check if any regularization is active

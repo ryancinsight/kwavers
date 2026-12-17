@@ -177,3 +177,35 @@ fn sirt_regularized_run_stops_on_the_fixed_point() {
         assert!((actual - data / 1.5).abs() < 1e-12, "{actual} vs {data}");
     }
 }
+
+/// A NaN Tikhonov or L1 weight read as zero (`max(0.0)`) and a NaN TV weight
+/// as inactive (`> 0.0`), so the run returned the unregularized solution;
+/// every non-finite weight is now refused (#1863 review, note 7).
+#[test]
+fn sirt_refuses_non_finite_weights() {
+    let b = Array1::from_vec([3], vec![1.0, -2.0, 0.5]).unwrap();
+    let cases = [
+        (
+            RegularizationConfig::none().with_tikhonov(f64::NAN),
+            "Tikhonov",
+        ),
+        (RegularizationConfig::none().with_l1(f64::NAN), "L1"),
+        (RegularizationConfig::none().with_tv(f64::NAN), "TV"),
+        (
+            RegularizationConfig::none().with_smoothness(f64::INFINITY),
+            "smoothness",
+        ),
+    ];
+    for (regularization, name) in cases {
+        let result = SirtReconstructor::new(regularized_sirt(regularization, 10)).reconstruct(
+            &identity_system(3),
+            &b,
+            (3, 1, 1),
+        );
+        let message = invalid_input(result);
+        assert!(
+            message.contains(&format!("{name} regularization weight must be finite")),
+            "{message}"
+        );
+    }
+}

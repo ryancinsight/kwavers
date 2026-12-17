@@ -11,8 +11,18 @@
 //! (Combettes & Wajs 2005, Multiscale Model. Simul. 4(4):1168, eq. 3.6):
 //! the smoothness penalty `(w_s/2)·Σ|D⁺x|²` is the only smooth penalty and is
 //! descended at the iterate; Tikhonov, L1 and TV form `g` and act through
-//! their proximal operators, so they converge for any weight. The forward
-//! step is stable for `λ·(1 + 4d·w_s) < 2` (`ρ(C·Aᵀ·R·A) ≤ 1`, `ρ(L) < 4d`).
+//! their proximal operators, so they converge for any weight.
+//!
+//! The forward step is checked against `λ·(1 + 4d·w_s) < 2` (`ρ(C·Aᵀ·R·A)
+//! ≤ 1`, `ρ(L) < 4d`). With uniform column sums `C = c·I` both operators are
+//! symmetric, so `ρ(C·Aᵀ·R·A + w_s·L) ≤ 1 + 4d·w_s` and the bound is a proof
+//! of stability. With non-uniform `C`, `C·Aᵀ·R·A` is self-adjoint only in the
+//! `C⁻¹` inner product and `L` only in the Euclidean one, so spectral radii
+//! need not add: the check is then a per-term guard, not a proof. The #1863
+//! review found realistic CT, limited-view and attenuated systems stable at
+//! 0.99 of the bound, but adversarial matrices with a column-sum spread of
+//! 10² or more can exceed `ρ(I − λ·M) = 1` inside it; such a run fails with
+//! `Err` once its iterate stops being finite.
 
 use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_math::inverse_problems::{ModelRegularizer3D, RegularizationConfig};
@@ -27,8 +37,10 @@ impl SirtReconstructor {
     /// # Errors
     /// Returns `Err` when TV and L1 are combined (the proximal operator of
     /// their sum has no closed form for isotropic TV, and applying the two
-    /// in turn is not that operator), or when the smoothness weight breaks
-    /// the forward-step bound `λ·(1 + 4d·w_s) < 2`, `d` the active axes.
+    /// in turn is not that operator), when a penalty weight is not finite,
+    /// or when the smoothness weight breaks the forward-step guard
+    /// `λ·(1 + 4d·w_s) < 2`, `d` the active axes (exact for uniform column
+    /// sums, a per-term guard otherwise; see the module docs).
     pub(super) fn validate_regularization(
         regularization: &RegularizationConfig,
         step: f64,

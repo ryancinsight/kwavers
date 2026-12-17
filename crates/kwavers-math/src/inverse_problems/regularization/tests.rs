@@ -148,3 +148,36 @@ fn test_no_regularization() {
 
     assert_eq!(gradient, original);
 }
+
+/// `f64::max(NaN, 0.0)` is 0 and `NaN > 0.0` is false, so before
+/// `validate` a NaN Tikhonov, L1 or TV weight silently disabled its penalty
+/// (#1863 review, note 7).
+#[test]
+fn test_validate_rejects_non_finite_weights() {
+    use kwavers_core::error::KwaversError;
+    assert!(RegularizationConfig::default().validate().is_ok());
+    assert!(RegularizationConfig::none()
+        .with_tv(-1.0)
+        .validate()
+        .is_ok());
+    let cases = [
+        (
+            RegularizationConfig::none().with_tikhonov(f64::NAN),
+            "Tikhonov",
+        ),
+        (RegularizationConfig::none().with_tv(f64::INFINITY), "TV"),
+        (
+            RegularizationConfig::none().with_smoothness(f64::NEG_INFINITY),
+            "smoothness",
+        ),
+        (RegularizationConfig::none().with_l1(f64::NAN), "L1"),
+    ];
+    for (config, name) in cases {
+        match config.validate() {
+            Err(KwaversError::InvalidInput(message)) => {
+                assert!(message.starts_with(name), "{message}");
+            }
+            other => panic!("{name}: expected InvalidInput, got {other:?}"),
+        }
+    }
+}

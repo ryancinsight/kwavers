@@ -87,6 +87,8 @@ impl SirtReconstructor {
             0.0
         };
         let mut previous_observed_norm: Option<f64> = None;
+        // Before `is_active`: a NaN weight reads as inactive.
+        self.config.regularization.validate()?;
         let regularized = self.config.regularization.is_active();
         if regularized {
             Self::validate_regularization(
