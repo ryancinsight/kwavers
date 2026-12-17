@@ -140,6 +140,7 @@ impl GenericFdtdSolver<Array3<f64>> {
         recording_modes: &[RecordingMode],
     ) -> KwaversResult<Self> {
         config.validate_yoshida_propagation()?;
+        config.validate_gpu_propagation()?;
         info!("Initializing FDTD solver with config: {:?}", config);
 
         let spatial_order = config.spatial_order;
@@ -231,9 +232,9 @@ impl GenericFdtdSolver<Array3<f64>> {
             .iter()
             .copied()
             .fold(0.0_f64, |acc, c| acc.max(c));
-        // c_ref = mean sound speed over all grid cells (same convention as
-        // PSTD), with rounding clamped into [c_min, c_max]; the k-space
-        // operators below and the k-space limit share this one value.
+        // c_ref = mean sound speed over all grid cells (PSTD and k-Wave use
+        // c_max instead), with rounding clamped into [c_min, c_max]; the
+        // k-space operators below and the k-space limit share this one value.
         let kspace_reference_speed = (config.kspace_correction == KSpaceCorrectionMode::Spectral)
             .then(|| kspace_reference_speed(materials.c0.iter()));
         let spatial_limit = if let Some(c_ref) = kspace_reference_speed {
