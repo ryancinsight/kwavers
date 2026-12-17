@@ -164,11 +164,14 @@ fn art_replaces_the_old_cyclic_row_sweep_with_its_actual_name() {
     assert!(!result.converged);
 }
 
-fn identity_system(n: usize) -> Array2<f64> {
+pub(super) fn identity_system(n: usize) -> Array2<f64> {
     Array2::from_shape_fn([n, n], |[i, j]| if i == j { 1.0 } else { 0.0 })
 }
 
-fn regularized_sirt(regularization: RegularizationConfig, iterations: usize) -> SirtConfig {
+pub(super) fn regularized_sirt(
+    regularization: RegularizationConfig,
+    iterations: usize,
+) -> SirtConfig {
     let mut config = SirtConfig::default()
         .with_regularization(regularization)
         .with_iterations(iterations);
