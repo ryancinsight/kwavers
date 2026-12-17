@@ -6,7 +6,7 @@ use super::{pstd_source_gain, pstd_source_time_shift_samples, PSTDSolver};
 use crate::fdtd::SourceHandler;
 use crate::forward::pstd::config::{BoundaryConfig, CompatibilityMode, KSpaceMethod, PSTDConfig};
 use crate::forward::pstd::implementation::k_space::{PSTDKSGrid, PSTDKSOperators};
-use crate::forward::pstd::numerics::operators::initialize_spectral_operators;
+use crate::forward::pstd::numerics::operators::build_spectral_operators;
 use crate::forward::pstd::numerics::spectral_correction::SpectralCorrectionMethod;
 use crate::forward::pstd::physics::absorption::initialize_absorption_operators;
 use crate::forward::pstd::propagator::axisymmetric::AsContext;
@@ -143,8 +143,14 @@ impl PSTDSolver {
             config.spectral_correction.method = SpectralCorrectionMethod::Treeby2010;
         }
 
-        let (mut k_ops, kappa, k_max, c_ref) =
-            initialize_spectral_operators(&config, &grid, medium)?;
+        // Density and sound speed come from the shared sampler, which
+        // carries the homogeneous fast path. `c_ref = max(c0)` of these
+        // samples is the reference speed of every acoustic solver (FDTD,
+        // PSTD, GPU, axisymmetric; #1865), and it refuses a non-finite or
+        // non-positive cell.
+        let materials = MaterialFields::sample(medium, &grid);
+        let c_ref = kwavers_math::fft::kspace_reference_speed(materials.c0.iter().copied())?;
+        let (mut k_ops, kappa, k_max, _) = build_spectral_operators(&config, &grid, c_ref);
         let mut k_mag = compute_k_magnitude(&k_ops.kx, &k_ops.ky, &k_ops.kz);
 
         let _x_max: f64 = 0.0;
@@ -204,9 +210,6 @@ impl PSTDSolver {
 
         let shape = (grid.nx, grid.ny, grid.nz);
         let shape3 = [grid.nx, grid.ny, grid.nz];
-        // Density and sound speed come from the shared sampler below, which
-        // carries the same homogeneous fast path this block used to duplicate.
-        let materials = MaterialFields::sample(medium, &grid);
         stability::validate(&config, &grid, c_ref, &materials.c0)?;
 
         // The recorder holds the initial state plus one record per step, so

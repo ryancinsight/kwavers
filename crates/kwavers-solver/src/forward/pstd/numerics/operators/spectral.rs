@@ -30,13 +30,14 @@ pub struct SpectralOperators {
 
 use crate::pstd::utils::{compute_anti_aliasing_filter, compute_wavenumbers};
 
-/// Initialize spectral operators and correction factors.
+/// Initialize spectral operators and correction factors for `medium`.
 ///
-/// Kappa is computed via [`compute_spectral_correction`] — the single canonical
-/// path in `numerics::spectral_correction`, without interpolation compensation.
+/// `c_ref` is [`kwavers_medium::reference_sound_speed`] of `medium` on `grid`,
+/// the policy every acoustic solver shares (#1865); see
+/// [`build_spectral_operators`].
 ///
 /// # Errors
-/// - Returns [`Err`] if an internal constraint is violated.
+/// - Returns [`Err`] if a sampled sound speed is non-finite or not positive.
 ///
 ///
 /// # Panics
@@ -48,8 +49,27 @@ pub fn initialize_spectral_operators(
     grid: &Grid,
     medium: &dyn Medium,
 ) -> KwaversResult<(SpectralOperators, Array3<f64>, f64, f64)> {
+    let c_ref = kwavers_medium::reference_sound_speed(medium, grid)?;
+    Ok(build_spectral_operators(config, grid, c_ref))
+}
+
+/// Spectral operators and correction factors for reference speed `c_ref`.
+///
+/// Kappa is computed via [`compute_spectral_correction`] — the single canonical
+/// path in `numerics::spectral_correction`, without interpolation compensation.
+/// Returns `(operators, κ, k_max, c_ref)`.
+///
+/// # Panics
+///
+/// Panics if a caller-supplied shape or an internal solver state violates
+/// the precondition required by this operation.
+#[must_use]
+pub fn build_spectral_operators(
+    config: &PSTDConfig,
+    grid: &Grid,
+    c_ref: f64,
+) -> (SpectralOperators, Array3<f64>, f64, f64) {
     let (mut k_ops, k_max) = compute_k_operators(grid);
-    let c_ref = medium.max_sound_speed().into_base();
 
     // Initialize anti-aliasing filter if enabled
     if config.anti_aliasing.enabled {
@@ -72,7 +92,7 @@ pub fn initialize_spectral_operators(
     )
     .expect("spectral correction length must match grid shape");
 
-    Ok((k_ops, kappa, k_max, c_ref))
+    (k_ops, kappa, k_max, c_ref)
 }
 
 /// Compute k-space operators for spectral differentiation

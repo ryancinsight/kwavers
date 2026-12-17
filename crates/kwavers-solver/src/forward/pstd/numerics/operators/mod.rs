@@ -5,5 +5,7 @@
 pub mod spectral;
 pub mod stencils;
 
-pub use spectral::{compute_k_operators, initialize_spectral_operators, SpectralOperators};
+pub use spectral::{
+    build_spectral_operators, compute_k_operators, initialize_spectral_operators, SpectralOperators,
+};
 pub use stencils::{compute_derivative_stencils, StencilWeights};

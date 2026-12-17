@@ -58,6 +58,7 @@ mod cfl_gate;
 mod energy;
 mod material_identity;
 mod phase_split;
+mod reference_speed;
 mod retime;
 mod stability;
 mod stepping;
