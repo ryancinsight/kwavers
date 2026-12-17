@@ -60,7 +60,7 @@ impl ModelRegularizer2D {
     /// Add the gradient `w·L·m` of the smoothness penalty `(w/2)·Σ|D⁺m|²`
     /// (Neumann boundary); see the shared, dimension-generic `smoothness` module.
     fn apply_smoothness(&self, gradient: &mut Array2<f64>, model: &Array2<f64>) {
-        smoothness::add_gradient(
+        smoothness::add_smoothness_gradient(
             gradient.view_mut(),
             model.view(),
             self.config.smoothness_weight,

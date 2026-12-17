@@ -181,3 +181,25 @@ fn test_validate_rejects_non_finite_weights() {
         }
     }
 }
+
+/// The public smoothness kernel adds `w·L·m` (Chambolle 2004, eq. 2.1, Neumann
+/// edges): on `m = [0, 1, 3]`, `L·m = [−1, −1, 2]`, and a length-one axis adds
+/// nothing, so a `1×3` grid gives the same rows as the 1-D line.
+#[test]
+fn add_smoothness_gradient_is_graph_laplacian() {
+    let model = leto::Array2::from_shape_vec((1, 3), vec![0.0, 1.0, 3.0]).unwrap();
+    let mut gradient = leto::Array2::<f64>::zeros((1, 3));
+    add_smoothness_gradient(gradient.view_mut(), model.view(), 2.0);
+    let expected = [-2.0, -2.0, 4.0];
+    for (got, want) in gradient.iter().zip(expected) {
+        assert!((got - want).abs() < 1e-12, "{got} != {want}");
+    }
+}
+
+#[test]
+#[should_panic(expected = "shapes differ")]
+fn add_smoothness_gradient_rejects_shape_mismatch() {
+    let model = leto::Array2::<f64>::zeros((2, 3));
+    let mut gradient = leto::Array2::<f64>::zeros((3, 2));
+    add_smoothness_gradient(gradient.view_mut(), model.view(), 1.0);
+}
