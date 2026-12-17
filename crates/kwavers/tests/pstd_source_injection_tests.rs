@@ -58,7 +58,7 @@ fn run_pstd_and_measure_peak(
     let pstd_config = PSTDConfig {
         dt,
         nt,
-        kspace_method: KSpaceMethod::StandardPSTD,
+        kspace_method: KSpaceMethod::KSpaceFirstOrder,
         boundary: kwavers_solver::forward::pstd::config::BoundaryConfig::None,
         ..Default::default()
     };
@@ -251,7 +251,7 @@ fn test_pstd_2d_ivp_no_rhoz_dc_bias() -> KwaversResult<()> {
     let pstd_config = PSTDConfig {
         dt,
         nt,
-        kspace_method: KSpaceMethod::StandardPSTD,
+        kspace_method: KSpaceMethod::KSpaceFirstOrder,
         boundary: BoundaryConfig::CPML(CPMLConfig::with_thickness(pml_thickness).with_alpha(2.0)),
         pml_inside: true,
         ..Default::default()

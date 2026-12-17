@@ -45,9 +45,13 @@ impl HarmonicTracker {
             analysis = self.analyze_spectrum(pressure, analysis)?;
         }
 
-        if analysis.rms_fundamental > 0.0 {
-            analysis.predicted_shock_distance =
-                self.predict_shock_distance(analysis.rms_fundamental);
+        // The Fubini shock distance takes the peak source amplitude p₀, not
+        // the RMS (Hamilton & Blackstock 1998 §4.3, eq. 4.3.5).
+        if let Some(&fundamental_amplitude) = analysis.amplitudes.first() {
+            if fundamental_amplitude > 0.0 {
+                analysis.predicted_shock_distance =
+                    self.predict_shock_distance(fundamental_amplitude);
+            }
         }
 
         Ok(analysis)
@@ -154,7 +158,8 @@ impl HarmonicTracker {
             let fundamental_power = power[0];
             let harmonic_power: f64 = power.iter().skip(1).sum();
 
-            analysis.rms_fundamental = amplitudes[0];
+            // A sinusoid of peak amplitude A has RMS A/√2.
+            analysis.rms_fundamental = amplitudes[0] * std::f64::consts::FRAC_1_SQRT_2;
             analysis.thd = (harmonic_power / fundamental_power).sqrt() * 100.0;
 
             if fundamental_power > 0.0 {
@@ -169,7 +174,14 @@ impl HarmonicTracker {
         Ok(analysis)
     }
 
-    fn extract_harmonic_amplitude(
+    /// Peak amplitude (Pa) of the component at `frequency` in `pressure`.
+    ///
+    /// For `p[n] = A·sin(2πf·n·dt + φ)` over whole periods the single-bin DFT
+    /// gives `|Σ p[n] e^{−i2πf n dt}| = A·N/2`, so the one-sided amplitude is
+    /// `2·|Σ|/N` (Oppenheim & Schafer, *Discrete-Time Signal Processing*,
+    /// 3rd ed., §8.1). At the Nyquist frequency the bin is its own mirror
+    /// and the factor is 1.
+    pub(super) fn extract_harmonic_amplitude(
         pressure: &Array1<f64>,
         frequency: f64,
         dt: f64,
@@ -187,7 +199,13 @@ impl HarmonicTracker {
             sin_acc += p * phase.sin();
         }
 
-        let amplitude = cos_acc.hypot(sin_acc) / (pressure.len()) as f64;
+        let nyquist = 0.5 / dt;
+        let one_sided = if (frequency - nyquist).abs() <= 1e-12 * nyquist {
+            1.0
+        } else {
+            2.0
+        };
+        let amplitude = one_sided * cos_acc.hypot(sin_acc) / (pressure.len()) as f64;
         Ok(amplitude)
     }
 

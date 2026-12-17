@@ -1,6 +1,7 @@
 //! Types for harmonic tracking: config, model, and analysis result.
 
 use kwavers_core::constants::numerical::MHZ_TO_HZ;
+use kwavers_core::constants::tissue_acoustics::B_OVER_A_WATER_37C;
 
 /// Harmonic analysis configuration.
 #[derive(Debug, Clone, Copy)]
@@ -44,7 +45,9 @@ impl Default for HarmonicConfig {
             enable_spectral: true,
             enable_waveform: true,
             prediction_model: PredictionModel::Pierson,
-            b_a: 3.5, // Water/tissue
+            // B/A of water near body temperature (Duck 1990); β = 1 + B/2A
+            // = 3.5 is derived from it in `predict_shock_distance`.
+            b_a: B_OVER_A_WATER_37C,
         }
     }
 }
@@ -54,13 +57,13 @@ impl Default for HarmonicConfig {
 pub struct HarmonicAnalysis {
     /// Harmonic frequencies analyzed (Hz)
     pub frequencies: Vec<f64>,
-    /// Harmonic amplitudes (Pa)
+    /// One-sided peak harmonic amplitudes (Pa): `A` for `A·sin(nωt)`
     pub amplitudes: Vec<f64>,
     /// Harmonic power (Pa²)
     pub power: Vec<f64>,
     /// Total Harmonic Distortion (%)
     pub thd: f64,
-    /// Fundamental RMS (Pa)
+    /// Fundamental RMS (Pa): `amplitudes[0] / √2`
     pub rms_fundamental: f64,
     /// Total RMS (Pa)
     pub rms_total: f64,

@@ -28,11 +28,15 @@
 
 pub mod aberration_correction;
 pub mod bbb_opening;
+pub mod property_bracket;
 pub mod safety_monitoring;
 pub mod treatment_planning;
 
 pub use aberration_correction::{PhaseCorrection, TranscranialAberrationCorrection};
 pub use bbb_opening::{BBBOpening, PermeabilityEnhancement};
+pub use property_bracket::{
+    run_property_bracket, BracketedMetric, ExposureBracketReport, ExposureMetrics,
+};
 pub use safety_monitoring::{MechanicalIndex, TranscranialSafetyDose, TranscranialSafetyMonitor};
 pub use treatment_planning::{
     TranscranialTargetVolume, TranscranialTreatmentPlan, TreatmentPlanner,

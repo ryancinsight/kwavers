@@ -419,8 +419,13 @@ fn pulse_skip_passes_within_tolerance() {
         board.add_net(format!("TX_{i}"), NetClassKind::Hv);
     }
     let mut rules = DesignRules::holohv();
-    rules.max_skip_fraction = 0.2;
+    // Skipping lowers the mean focal pressure by the skip fraction (#1321), so
+    // a 5% tolerance admits about 4% skipping: ε = √(0.04² + 0.04·0.96/96) ≈ 0.045.
+    rules.max_skip_fraction = 0.04;
     rules.pressure_error_tol = 0.05;
     let (count, _) = detect_pulse_skip_violations(&board, &rules);
-    assert_eq!(count, 0, "20% skip on 96 channels is within 5% error tol");
+    assert_eq!(count, 0, "4% skip on 96 channels is within 5% error tol");
+    rules.max_skip_fraction = 0.2;
+    let (count, _) = detect_pulse_skip_violations(&board, &rules);
+    assert_eq!(count, 1, "20% skip lowers the focal pressure by ~20%");
 }

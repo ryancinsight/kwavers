@@ -12,7 +12,7 @@ use kwavers_solver::config::{FftBackend, SolverConfiguration, SolverType};
 use kwavers_solver::factory::SolverFactoryRegistry;
 use kwavers_solver::forward::fdtd::FdtdConfig;
 use kwavers_solver::forward::hybrid::config::HybridConfig;
-use kwavers_solver::forward::pstd::config::KSpaceMethod;
+use kwavers_solver::forward::pstd::config::{BoundaryConfig, KSpaceMethod};
 use kwavers_solver::forward::pstd::{PSTDConfig, PSTDSolver};
 use kwavers_solver::interface::factory::{
     FactoryConfiguration, FactoryGridParameters, FactoryMediumParameters,
@@ -131,7 +131,7 @@ impl SimulationSolverFactory {
                 match config.fft_backend {
                     FftBackend::Leto => {
                         let solver = PSTDSolver::new(
-                            pstd_config_from(&config, KSpaceMethod::StandardPSTD),
+                            pstd_config_from(&config, KSpaceMethod::KSpaceFirstOrder),
                             grid.clone(),
                             medium,
                             GridSource::default(),
@@ -151,15 +151,21 @@ impl SimulationSolverFactory {
                     )),
                 }
             }
-            SolverType::KSpace if config.fft_backend == FftBackend::Hephaestus => {
+            SolverType::KSpaceSecondOrder if config.fft_backend == FftBackend::Hephaestus => {
                 Err(KwaversError::FeatureNotAvailable(
-                    "KSpace does not yet support FftBackend::Hephaestus; select SolverType::PSTD and configure k-space correction"
+                    "KSpaceSecondOrder does not support FftBackend::Hephaestus; select SolverType::PSTD for the coupled first-order method"
                         .to_owned(),
                 ))
             }
-            SolverType::KSpace => {
+            SolverType::KSpaceSecondOrder => {
+                if config.absorbing_boundary.is_some() {
+                    return Err(KwaversError::FeatureNotAvailable(
+                        "KSpaceSecondOrder requires a periodic domain (no absorbing boundary)"
+                            .to_owned(),
+                    ));
+                }
                 let solver = PSTDSolver::new(
-                    pstd_config_from(&config, KSpaceMethod::FullKSpace),
+                    pstd_config_from(&config, KSpaceMethod::KSpaceSecondOrder),
                     grid.clone(),
                     medium,
                     GridSource::default(),
@@ -205,13 +211,18 @@ fn pstd_config_from(config: &SolverConfiguration, kspace_method: KSpaceMethod) -
         nt: config.max_steps,
         dt: config.dt,
         kspace_method,
+        boundary: if kspace_method == KSpaceMethod::KSpaceSecondOrder {
+            BoundaryConfig::None
+        } else {
+            BoundaryConfig::default()
+        },
         ..PSTDConfig::default()
     }
 }
 
 fn hybrid_config_from(config: &SolverConfiguration) -> HybridConfig {
     HybridConfig {
-        pstd_config: pstd_config_from(config, KSpaceMethod::StandardPSTD),
+        pstd_config: pstd_config_from(config, KSpaceMethod::KSpaceFirstOrder),
         fdtd_config: fdtd_config_from(config),
         validation: kwavers_solver::forward::hybrid::config::HybridValidationConfig {
             enable_validation: config.validation_mode,

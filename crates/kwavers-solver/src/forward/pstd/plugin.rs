@@ -3,9 +3,10 @@
 use leto::Array4;
 use std::fmt::Debug;
 
+use super::config::KSpaceMethod;
 use super::{PSTDConfig, PSTDSolver};
 use crate::plugin::{PluginContext, PluginMetadata, PluginState};
-use kwavers_core::error::KwaversResult;
+use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_field::mapping::UnifiedFieldType;
 use kwavers_grid::Grid;
 use kwavers_medium::Medium;
@@ -86,6 +87,9 @@ impl crate::plugin::Plugin for PSTDPlugin {
     }
 
     fn provided_fields(&self) -> Vec<UnifiedFieldType> {
+        if self.config.kspace_method == KSpaceMethod::KSpaceSecondOrder {
+            return vec![UnifiedFieldType::Pressure];
+        }
         vec![
             UnifiedFieldType::Pressure,
             UnifiedFieldType::VelocityX,
@@ -108,7 +112,7 @@ impl crate::plugin::Plugin for PSTDPlugin {
         fields: &mut Array4<f64>,
         _grid: &Grid,
         _medium: &dyn Medium,
-        _dt: f64,
+        dt: f64,
         _t: f64,
         context: &mut PluginContext<'_>,
     ) -> KwaversResult<()> {
@@ -117,6 +121,46 @@ impl crate::plugin::Plugin for PSTDPlugin {
                 "PSTD solver not initialized".to_owned(),
             )
         })?;
+
+        if self.config.kspace_method == KSpaceMethod::KSpaceSecondOrder {
+            if dt != solver.get_timestep() {
+                return Err(KwaversError::InvalidInput(
+                    "KSpaceSecondOrder requires a fixed time step".to_owned(),
+                ));
+            }
+            if !context.sources.is_empty() {
+                return Err(KwaversError::FeatureNotAvailable(
+                    "KSpaceSecondOrder does not support time-varying sources".to_owned(),
+                ));
+            }
+            let pressure_idx = UnifiedFieldType::Pressure.index();
+            if !self.ivp_seeded {
+                for component in [
+                    UnifiedFieldType::VelocityX,
+                    UnifiedFieldType::VelocityY,
+                    UnifiedFieldType::VelocityZ,
+                ] {
+                    let velocity = fields.index_axis::<3>(0, component.index()).unwrap();
+                    if velocity.iter().any(|&value| value != 0.0) {
+                        return Err(KwaversError::FeatureNotAvailable(
+                            "KSpaceSecondOrder does not support nonzero initial velocity"
+                                .to_owned(),
+                        ));
+                    }
+                }
+                copy_view_into_owned(
+                    &mut solver.fields.p,
+                    fields.index_axis::<3>(0, pressure_idx).unwrap(),
+                );
+                self.ivp_seeded = true;
+            }
+            solver.step_forward()?;
+            copy_owned_into_view(
+                &mut fields.index_axis_mut::<3>(0, pressure_idx).unwrap(),
+                &solver.fields.p,
+            );
+            return Ok(());
+        }
 
         // Hand the caller's sources to the solver, once. Without this the
         // solver keeps the empty `GridSource` it was constructed with and a

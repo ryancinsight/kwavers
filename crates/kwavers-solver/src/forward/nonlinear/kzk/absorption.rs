@@ -53,7 +53,7 @@
 //! - Aanonsen SI et al. (1984). J. Acoust. Soc. Am. 75(3), 749–768.
 
 use super::KZKConfig;
-use apollo::{fft_1d_complex_inplace, ifft_1d_complex_inplace, Complex64 as ApolloComplex64};
+use apollo::{fft_1d_complex_inplace, ifft_1d_complex_inplace};
 use kwavers_math::fft::Complex64;
 use leto::Array1 as LetoArray1;
 use leto::Array3;
@@ -188,10 +188,15 @@ impl KzkAbsorptionOperator {
     /// 4. Inverse 1D DFT in-place with 1/N normalisation: `w ← IFFT(w)`.
     /// 5. Write complex waveform back: `p[i, j, t] = w[t]`.
     ///
-    /// The pre-computed mask is selected by comparing `step_size` against
-    /// `config.dz / 2` and `config.dz` with a relative tolerance of 1e-10.
-    /// Callers outside the standard Strang-split order will fall through to
-    /// the full-step mask, which is physically safe (conservative attenuation).
+    /// The pre-computed mask is selected by comparing the step **length**
+    /// `|step_size|` against `config.dz / 2` and `config.dz` with a relative
+    /// tolerance of 1e-10; any other length gets an exact mask
+    /// `exp(−α(f_k)·|step_size|)` built for that call. The sign of
+    /// `step_size` (the backward time-reversal march passes `−dz/2`) does
+    /// not change the attenuation: each sub-step of length `|Δz|` is
+    /// attenuated by `exp(−α|Δz|)` in either direction, so a backward step
+    /// attenuates exactly as much as a forward one. Absorption is not
+    /// compensated (no `exp(+α|Δz|)` gain) in the backward march.
     ///
     /// ## Complex-field convention
     ///
@@ -229,12 +234,23 @@ impl KzkAbsorptionOperator {
         // Tolerance: dz is O(10⁻⁴)–O(10⁻³); 1e-10 * dz is ~1e-13 to 1e-14,
         // well within IEEE 754 double representability for the exact dz/2.0
         // literal that the solver passes.
-        let h_mask: &Vec<f64> =
-            if self.config.dz.mul_add(-0.5, step_size).abs() <= self.config.dz * 1e-10 {
-                &self.h_mask_half
-            } else {
-                &self.h_mask_full
-            };
+        let step_length = step_size.abs();
+        let tolerance = self.config.dz * 1e-10;
+        let exact_mask;
+        let h_mask: &[f64] = if self.config.dz.mul_add(-0.5, step_length).abs() <= tolerance {
+            &self.h_mask_half
+        } else if (step_length - self.config.dz).abs() <= tolerance {
+            &self.h_mask_full
+        } else {
+            exact_mask = Self::build_mask(
+                self.alpha0_np_per_m_per_hz_y,
+                self.power,
+                self.config.nt,
+                self.config.dt,
+                step_length,
+            );
+            &exact_mask
+        };
 
         // Parallelise over i-slabs: each slab [i, :, :] is disjoint, so Moirai
         // can schedule slab chunks without shared mutable aliases. A slab-local
@@ -249,10 +265,10 @@ impl KzkAbsorptionOperator {
             pressure_values,
             slab_len,
             |_i, slab| {
-                let mut waveform = LetoArray1::<ApolloComplex64>::zeros([nt]);
+                let mut waveform = LetoArray1::<Complex64>::zeros([nt]);
                 for row in slab.chunks_exact_mut(nt) {
                     for (w, &p) in waveform.iter_mut().zip(row.iter()) {
-                        *w = ApolloComplex64::new(p.re, p.im);
+                        *w = p;
                     }
 
                     fft_1d_complex_inplace(&mut waveform);
@@ -264,7 +280,7 @@ impl KzkAbsorptionOperator {
                     ifft_1d_complex_inplace(&mut waveform);
 
                     for (p, &w) in row.iter_mut().zip(waveform.iter()) {
-                        *p = Complex64::new(w.re, w.im);
+                        *p = w;
                     }
                 }
             },
