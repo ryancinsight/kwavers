@@ -6,15 +6,17 @@ use super::ros_species::ROSSpecies;
 use aequitas::systems::si::quantities::{Length, MolarConcentration, ReciprocalTime, Time};
 use kwavers_core::constants::cavitation::L_TO_M3;
 use kwavers_core::constants::chemistry::{
-    EA_H2O2_OH, G_OH_NEUTRAL_PH, K_H2O2_OH, K_H_ATOM_RECOMBINATION, K_OH_SELF_RECOMBINATION,
-    K_OZONE_OH, K_SINGLET_OXYGEN_DECAY, K_HO2_SELF_DISMUTATION, K_HO2_SUPEROXIDE,
+    EA_H2O2_OH, G_OH_NEUTRAL_PH, K_H2O2_OH, K_HO2_SELF_DISMUTATION, K_HO2_SUPEROXIDE,
+    K_H_ATOM_RECOMBINATION, K_OH_SELF_RECOMBINATION, K_OZONE_OH, K_SINGLET_OXYGEN_DECAY,
 };
 use kwavers_core::constants::fundamental::{AVOGADRO, GAS_CONSTANT};
 use kwavers_core::constants::numerical::EV_PER_JOULE;
 use std::collections::HashMap;
 
 mod implicit;
-pub use implicit::{AqueousIntegrationError, AqueousIntegrationStats, AqueousReactionIntegrator, ROS_SPECIES_COUNT};
+pub use implicit::{
+    AqueousIntegrationError, AqueousIntegrationStats, AqueousReactionIntegrator, ROS_SPECIES_COUNT,
+};
 
 /// Environmental dependence of a reaction coefficient.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -152,7 +154,10 @@ impl RadicalKinetics {
         });
         self.reactions.push(RadicalReaction {
             name: "HO2-superoxide dismutation".to_owned(),
-            reactants: vec![(ROSSpecies::HydroperoxylRadical, 1.0), (ROSSpecies::Superoxide, 1.0)],
+            reactants: vec![
+                (ROSSpecies::HydroperoxylRadical, 1.0),
+                (ROSSpecies::Superoxide, 1.0),
+            ],
             products: vec![(ROSSpecies::HydrogenPeroxide, 1.0)],
             rate_constant: K_HO2_SUPEROXIDE,
             activation_energy: 0.0,
@@ -182,7 +187,10 @@ impl RadicalKinetics {
         });
         self.reactions.push(RadicalReaction {
             name: "NO-superoxide coupling".to_owned(),
-            reactants: vec![(ROSSpecies::NitricOxide, 1.0), (ROSSpecies::Superoxide, 1.0)],
+            reactants: vec![
+                (ROSSpecies::NitricOxide, 1.0),
+                (ROSSpecies::Superoxide, 1.0),
+            ],
             products: vec![(ROSSpecies::Peroxynitrite, 1.0)],
             rate_constant: 6.7e9,
             activation_energy: 0.0,
@@ -301,9 +309,7 @@ impl RadicalKinetics {
             RateCondition::CarbonDioxide => {
                 (1.0 - acid_fraction) * self.reservoirs.carbon_dioxide.into_base() * L_TO_M3
             }
-            RateCondition::SuperoxideDismutase => {
-                self.reservoirs.active_sod.into_base() * L_TO_M3
-            }
+            RateCondition::SuperoxideDismutase => self.reservoirs.active_sod.into_base() * L_TO_M3,
             RateCondition::PeroxynitrousAcid => acid_fraction,
             RateCondition::PeroxynitritePair => acid_fraction * (1.0 - acid_fraction),
         };
@@ -315,7 +321,11 @@ impl RadicalKinetics {
     /// dynamic reactant orders determine the conversion exponent.
     #[must_use]
     pub fn si_rate_constant(&self, reaction: &RadicalReaction) -> f64 {
-        let order = reaction.reactants.iter().map(|(_, order)| order).sum::<f64>();
+        let order = reaction
+            .reactants
+            .iter()
+            .map(|(_, order)| order)
+            .sum::<f64>();
         self.rate_constant(reaction) * L_TO_M3.powf(order - 1.0)
     }
 
@@ -332,9 +342,12 @@ impl RadicalKinetics {
 
         for reaction in &self.reactions {
             let coefficient = self.si_rate_constant(reaction);
-            let rate = mass_action_si(reaction, coefficient, |species| {
-                concentrations.get(&species).copied().unwrap_or(0.0)
-            }, None);
+            let rate = mass_action_si(
+                reaction,
+                coefficient,
+                |species| concentrations.get(&species).copied().unwrap_or(0.0),
+                None,
+            );
 
             // Apply stoichiometry
             for (species, stoich) in &reaction.reactants {
@@ -448,7 +461,9 @@ pub fn radical_rms_displacement(species: ROSSpecies, time: Time, dimensions: u8)
     if !t.is_finite() || t < 0.0 || !(1..=3).contains(&dimensions) {
         return None;
     }
-    Some(Length::from_base((2.0 * f64::from(dimensions) * species.diffusion_coefficient() * t).sqrt()))
+    Some(Length::from_base(
+        (2.0 * f64::from(dimensions) * species.diffusion_coefficient() * t).sqrt(),
+    ))
 }
 
 /// Steady first-order reaction-diffusion attenuation length for a specified loss.
@@ -458,7 +473,9 @@ pub fn radical_attenuation_length(species: ROSSpecies, loss: ReciprocalTime) -> 
     if !lambda.is_finite() || lambda <= 0.0 {
         return None;
     }
-    Some(Length::from_base((species.diffusion_coefficient() / lambda).sqrt()))
+    Some(Length::from_base(
+        (species.diffusion_coefficient() / lambda).sqrt(),
+    ))
 }
 
 #[cfg(test)]
@@ -547,14 +564,18 @@ mod tests {
         assert!((rates[&ROSSpecies::HydroperoxylRadical] - 3120.0).abs() < 1e-9);
         kinetics.reservoirs.oxygen = MolarConcentration::from_base(0.0);
         assert_eq!(kinetics.calculate_rates(&no)[&ROSSpecies::NitricOxide], 0.0);
-        assert_eq!(kinetics.calculate_rates(&h)[&ROSSpecies::HydroperoxylRadical], 0.0);
+        assert_eq!(
+            kinetics.calculate_rates(&h)[&ROSSpecies::HydroperoxylRadical],
+            0.0
+        );
     }
 
     #[test]
     fn no_superoxide_produces_peroxynitrite_with_si_extent() {
         let kinetics = RadicalKinetics::new(7.0, 298.15);
         let rates = kinetics.calculate_rates(&HashMap::from([
-            (ROSSpecies::NitricOxide, 1e-3), (ROSSpecies::Superoxide, 1e-3),
+            (ROSSpecies::NitricOxide, 1e-3),
+            (ROSSpecies::Superoxide, 1e-3),
         ]));
         assert!((rates[&ROSSpecies::Peroxynitrite] - 6.7).abs() < 1e-12);
     }
@@ -582,7 +603,8 @@ mod tests {
 
     #[test]
     fn test_diffusion_length() {
-        let length = radical_rms_displacement(ROSSpecies::NitricOxide, Time::from_base(1e-6), 3).unwrap();
+        let length =
+            radical_rms_displacement(ROSSpecies::NitricOxide, Time::from_base(1e-6), 3).unwrap();
         assert!((length.into_base() - 1.151520733e-7).abs() < 1e-15);
     }
 }

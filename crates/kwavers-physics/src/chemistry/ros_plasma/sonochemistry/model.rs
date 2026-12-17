@@ -2,7 +2,9 @@
 
 use super::super::{
     plasma_reactions::PlasmaChemistry,
-    radical_kinetics::{AqueousIntegrationError, AqueousReactionIntegrator, RadicalKinetics, ROS_SPECIES_COUNT},
+    radical_kinetics::{
+        AqueousIntegrationError, AqueousReactionIntegrator, RadicalKinetics, ROS_SPECIES_COUNT,
+    },
     ros_species::{calculate_ros_generation, ROSConcentrations, ROSSpecies},
 };
 use super::transfer::estimate_collapse_energy;
@@ -79,7 +81,12 @@ impl SonochemistryModel {
         grid_spacing: [Length; 3],
     ) -> Result<(), AqueousIntegrationError> {
         let dt_s = dt.into_base();
-        if !dt_s.is_finite() || dt_s < 0.0 || grid_spacing.iter().any(|h| !h.as_base().is_finite() || *h.as_base() <= 0.0) {
+        if !dt_s.is_finite()
+            || dt_s < 0.0
+            || grid_spacing
+                .iter()
+                .any(|h| !h.as_base().is_finite() || *h.as_base() <= 0.0)
+        {
             return Err(AqueousIntegrationError::InvalidInput);
         }
         let shape = [self.shape.0, self.shape.1, self.shape.2];
@@ -164,7 +171,9 @@ impl SonochemistryModel {
             && self.ros_concentrations.total_ros.shape() == shape
             && self.ros_concentrations.shape == self.shape
             && ROSSpecies::ALL.iter().all(|species| {
-                self.ros_concentrations.fields.get(species)
+                self.ros_concentrations
+                    .fields
+                    .get(species)
                     .is_some_and(|field| field.shape() == shape)
             })
     }
@@ -215,8 +224,10 @@ impl SonochemistryModel {
     ) -> Result<(), AqueousIntegrationError> {
         let dt_s = dt.into_base();
         let [dx, dy, dz] = grid_spacing.map(|h| h.into_base());
-        if !dt_s.is_finite() || dt_s < 0.0 ||
-            [dx, dy, dz].iter().any(|h| !h.is_finite() || *h <= 0.0) {
+        if !dt_s.is_finite()
+            || dt_s < 0.0
+            || [dx, dy, dz].iter().any(|h| !h.is_finite() || *h <= 0.0)
+        {
             return Err(AqueousIntegrationError::InvalidInput);
         }
         if dt_s == 0.0 {
@@ -322,7 +333,9 @@ mod liquid_phase_tests {
         field.fill(initial);
         let dt = 5e-6;
         let spacing = [Length::from_base(1e-3); 3];
-        model.advance_liquid_phase(Time::from_base(dt), spacing).unwrap();
+        model
+            .advance_liquid_phase(Time::from_base(dt), spacing)
+            .unwrap();
         let expected = initial * (-2.9e5_f64 * dt).exp();
         for &cell in model.ros_concentrations.get(species).unwrap().iter() {
             assert!((cell - expected).abs() < 1e-9);
@@ -348,7 +361,11 @@ mod liquid_phase_tests {
             shape[axis] = n;
             let mut model = SonochemistryModel::new(shape[0], shape[1], shape[2], 7.0);
             model.radical_kinetics.reactions.clear();
-            model.radical_kinetics.add_scavenger("fixture", 0.0, HashMap::from([(species, lambda)]));
+            model.radical_kinetics.add_scavenger(
+                "fixture",
+                0.0,
+                HashMap::from([(species, lambda)]),
+            );
             let initial = 1e-3;
             for i in 0..n {
                 let mut index = [0; 3];
@@ -356,12 +373,15 @@ mod liquid_phase_tests {
                 model.ros_concentrations.get_mut(species).unwrap()[index] =
                     initial * (1.0 + 0.5 * (theta * (i as f64 + 0.5)).cos());
             }
-            model.advance_liquid_phase(Time::from_base(dt), [Length::from_base(h); 3]).unwrap();
+            model
+                .advance_liquid_phase(Time::from_base(dt), [Length::from_base(h); 3])
+                .unwrap();
             let field = model.ros_concentrations.get(species).unwrap();
             for i in 0..n {
                 let mut index = [0; 3];
                 index[axis] = i;
-                let expected = initial * attenuation * (1.0 + 0.5 * gain * (theta * (i as f64 + 0.5)).cos());
+                let expected =
+                    initial * attenuation * (1.0 + 0.5 * gain * (theta * (i as f64 + 0.5)).cos());
                 assert!((field[index] - expected).abs() < initial * 2e-6);
             }
             let expected_mass = initial * n as f64 * attenuation;
@@ -373,10 +393,23 @@ mod liquid_phase_tests {
     fn invalid_liquid_field_shape_is_rejected_before_mutation() {
         let mut model = SonochemistryModel::new(3, 3, 3, 7.0);
         let species = ROSSpecies::NitricOxide;
-        model.ros_concentrations.get_mut(species).unwrap().fill(1e-3);
-        model.ros_concentrations.fields.insert(ROSSpecies::HydrogenPeroxide, Array3::zeros([1, 1, 1]));
-        assert!(model.advance_liquid_phase(Time::from_base(1e-3), [Length::from_base(1e-6); 3]).is_err());
-        assert!(model.ros_concentrations.get(species).unwrap().iter().all(|v| (*v - 1e-3).abs() < 1e-15));
+        model
+            .ros_concentrations
+            .get_mut(species)
+            .unwrap()
+            .fill(1e-3);
+        model
+            .ros_concentrations
+            .fields
+            .insert(ROSSpecies::HydrogenPeroxide, Array3::zeros([1, 1, 1]));
+        assert!(model
+            .advance_liquid_phase(Time::from_base(1e-3), [Length::from_base(1e-6); 3])
+            .is_err());
+        assert!(model
+            .ros_concentrations
+            .get(species)
+            .unwrap()
+            .iter()
+            .all(|v| (*v - 1e-3).abs() < 1e-15));
     }
-
 }

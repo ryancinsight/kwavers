@@ -150,7 +150,11 @@ mod tests {
             let species = ROSSpecies::AtomicHydrogen;
             ros.get_mut(species).unwrap().fill(1.0);
             ros.apply_diffusion(1e-6, 2e-6, 3e-6, dt);
-            assert!(ros.get(species).unwrap().iter().all(|c| (*c - 1.0).abs() < 1e-12));
+            assert!(ros
+                .get(species)
+                .unwrap()
+                .iter()
+                .all(|c| (*c - 1.0).abs() < 1e-12));
         }
     }
 
@@ -198,8 +202,7 @@ mod tests {
             for i in 0..n {
                 let mut index = [0; 3];
                 index[axis] = i;
-                ros.get_mut(species).unwrap()[index] =
-                    1.0 + 0.5 * (theta * (i as f64 + 0.5)).cos();
+                ros.get_mut(species).unwrap()[index] = 1.0 + 0.5 * (theta * (i as f64 + 0.5)).cos();
             }
             ros.apply_diffusion(h, h, h, dt);
             for i in 0..n {

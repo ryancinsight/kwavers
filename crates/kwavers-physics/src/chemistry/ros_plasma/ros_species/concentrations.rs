@@ -95,5 +95,4 @@ impl ROSConcentrations {
 
         total_stress / self.fields.values().next().map_or(1.0, |f| f.len() as f64)
     }
-
 }

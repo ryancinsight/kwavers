@@ -20,7 +20,6 @@ fn test_ros_concentrations() {
     // Update total
     ros.update_total();
     assert!(ros.total_ros[[5, 5, 5]] > 0.0);
-
 }
 
 #[test]

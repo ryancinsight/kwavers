@@ -30,10 +30,17 @@ pub enum ROSSpecies {
 impl ROSSpecies {
     /// All tracked species, in dense state-vector order.
     pub const ALL: [Self; 11] = [
-        Self::HydroxylRadical, Self::HydrogenPeroxide, Self::Superoxide,
-        Self::SingletOxygen, Self::Ozone, Self::HydroperoxylRadical,
-        Self::AtomicOxygen, Self::AtomicHydrogen, Self::Peroxynitrite,
-        Self::NitricOxide, Self::NitrogenDioxide,
+        Self::HydroxylRadical,
+        Self::HydrogenPeroxide,
+        Self::Superoxide,
+        Self::SingletOxygen,
+        Self::Ozone,
+        Self::HydroperoxylRadical,
+        Self::AtomicOxygen,
+        Self::AtomicHydrogen,
+        Self::Peroxynitrite,
+        Self::NitricOxide,
+        Self::NitrogenDioxide,
     ];
 
     /// Index into the dense state vector.
