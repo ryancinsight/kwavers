@@ -387,33 +387,37 @@ pub(in crate::inverse::fwi::time_domain) fn directional_tv_gradient(
     grad
 }
 
-/// Compute smoothness gradient (Laplacian) for regularization.
+/// Gradient of the first-order smoothness penalty `S(m) = ½ Σ_c |D⁺m|²_c`.
 ///
-/// # Loop ordering
+/// `D⁺` takes unit-spaced forward differences along each axis and none across
+/// the last plane of an axis (the discrete Neumann boundary of Chambolle 2004,
+/// *J. Math. Imaging Vis.* 20, eq. 2.1), so axes of length one contribute
+/// nothing and quasi-2-D (`ny = 1`) grids keep the prior. The result is
+/// `D⁺ᵀD⁺ m = −Δ_N m`, the graph Laplacian `L m`; adding `w·L m` to the
+/// objective gradient makes a descent step smooth the model. Its spectral
+/// radius is below `4d` for `d` active axes (Strang 1999, *SIAM Rev.* 41(1),
+/// 135, DCT-II eigenvalues `2 − 2cos(πk/n)` per axis).
 ///
-/// `i`-outer, `k`-inner: inner-loop accesses `model[[i,j,k±1]]` at stride 1.
+/// The earlier interior-only `+Δm` stencil had the opposite sign and dropped
+/// the boundary rows (kwavers#1870). kwavers#1863 adds the same operator,
+/// generic over rank, to `kwavers-math` regularization (kwavers#1869); FWI is
+/// meant to call that one shared kernel once it is public.
 #[must_use]
 pub(in crate::inverse::fwi::time_domain) fn compute_smoothness_gradient(
     model: &Array3<f64>,
 ) -> Array3<f64> {
-    let [nx, ny, nz] = model.shape();
-    let mut laplacian = Array3::zeros((nx, ny, nz));
-
-    for i in 1..nx - 1 {
-        for j in 1..ny - 1 {
-            for k in 1..nz - 1 {
-                laplacian[[i, j, k]] = 6.0f64.mul_add(
-                    -model[[i, j, k]],
-                    model[[i + 1, j, k]]
-                        + model[[i - 1, j, k]]
-                        + model[[i, j + 1, k]]
-                        + model[[i, j - 1, k]]
-                        + model[[i, j, k + 1]]
-                        + model[[i, j, k - 1]],
-                );
+    let dims = model.shape();
+    let mut gradient = Array3::zeros((dims[0], dims[1], dims[2]));
+    for (cell, &value) in model.indexed_iter() {
+        for axis in 0..3 {
+            if cell[axis] + 1 < dims[axis] {
+                let mut next = cell;
+                next[axis] += 1;
+                let flux = model[next] - value;
+                gradient[cell] -= flux;
+                gradient[next] += flux;
             }
         }
     }
-
-    laplacian
+    gradient
 }

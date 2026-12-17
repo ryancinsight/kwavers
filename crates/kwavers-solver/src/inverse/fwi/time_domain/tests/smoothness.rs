@@ -1,0 +1,134 @@
+//! Sign and boundary contract of the FWI first-order smoothness regularizer
+//! (kwavers#1870).
+//!
+//! The penalty is `R(m) = (w/2) Σ_c |D⁺m|²_c` with unit-spaced forward
+//! differences and no difference across the last plane of each axis (the
+//! discrete Neumann boundary, Chambolle 2004, J. Math. Imaging Vis. 20,
+//! eq. 2.1). Its gradient is `w·D⁺ᵀD⁺m = −w·Δ_N m`, so a small descent step
+//! `m ← m − τ·∇R` must lower `R` and flatten an isolated spike.
+
+use super::super::gradient::compute_smoothness_gradient;
+use super::super::FwiProcessor;
+use crate::inverse::seismic::parameters::{FwiParameters, RegularizationParameters};
+use leto::Array3;
+
+const WEIGHT: f64 = 0.1;
+
+/// `(w/2) Σ |D⁺m|²` with Neumann edges, evaluated independently of the
+/// gradient kernel under test.
+fn penalty(model: &Array3<f64>, weight: f64) -> f64 {
+    let dims = model.shape();
+    let mut sum = 0.0;
+    for (p, &value) in model.indexed_iter() {
+        for axis in 0..3 {
+            if p[axis] + 1 < dims[axis] {
+                let mut q = p;
+                q[axis] += 1;
+                let d = model[q] - value;
+                sum += d * d;
+            }
+        }
+    }
+    0.5 * weight * sum
+}
+
+/// A processor whose only active prior is the smoothness term.
+fn smoothness_only_processor() -> FwiProcessor {
+    FwiProcessor::new(FwiParameters {
+        regularization: RegularizationParameters {
+            tikhonov_weight: 0.0,
+            tv_weight: 0.0,
+            directional_tv_weight: 0.0,
+            directional_tv_adaptive: false,
+            smoothness_weight: WEIGHT,
+        },
+        ..FwiParameters::default()
+    })
+}
+
+/// Spike at an interior cell and a ramp touching the faces, so both the
+/// interior stencil and the Neumann edge rows are exercised.
+fn spiky_model(shape: (usize, usize, usize)) -> Array3<f64> {
+    let mut model = Array3::<f64>::zeros(shape);
+    let cells = match model.indexed_iter_mut() {
+        Ok(cells) => cells,
+        Err(e) => panic!("indexed iteration failed: {e}"),
+    };
+    for ([i, _j, k], value) in cells {
+        *value = 0.05 * (i + k) as f64;
+    }
+    model[[shape.0 / 2, shape.1 / 2, shape.2 / 2]] += 1.0;
+    model
+}
+
+/// Run one smoothness-only descent step through `apply_regularization` with a
+/// zero data gradient and check that the penalty drops and the spike shrinks.
+fn assert_step_smooths(shape: (usize, usize, usize)) {
+    let processor = smoothness_only_processor();
+    let model = spiky_model(shape);
+    let centre = [shape.0 / 2, shape.1 / 2, shape.2 / 2];
+    let zero = Array3::<f64>::zeros(shape);
+    let grad = match processor.apply_regularization(&zero, &model, 1.0) {
+        Ok(g) => g,
+        Err(e) => panic!("regularization failed: {e}"),
+    };
+    // Stable step: spectral radius of w·L is below 4·d·w (d active axes ≤ 3).
+    let tau = 1.0 / (12.0 * WEIGHT);
+    let mut stepped = model.clone();
+    for (s, &g) in stepped.iter_mut().zip(grad.iter()) {
+        *s -= tau * g;
+    }
+    let before = penalty(&model, WEIGHT);
+    let after = penalty(&stepped, WEIGHT);
+    assert!(
+        after < before,
+        "shape {shape:?}: smoothness step raised the penalty {before} -> {after}"
+    );
+    assert!(
+        stepped[centre] < model[centre],
+        "shape {shape:?}: spike grew {} -> {}",
+        model[centre],
+        stepped[centre]
+    );
+}
+
+#[test]
+fn smoothness_step_reduces_penalty_and_flattens_spike_3d() {
+    assert_step_smooths((7, 6, 5));
+}
+
+/// Quasi-2-D grids (`ny = 1`) are the common FWI configuration; the y axis
+/// carries no difference and must not switch the prior off.
+#[test]
+fn smoothness_step_reduces_penalty_and_flattens_spike_quasi_2d() {
+    assert_step_smooths((9, 1, 8));
+}
+
+/// The kernel is the exact gradient of [`penalty`]: compare with central
+/// finite differences at every cell, faces included.
+#[test]
+fn smoothness_gradient_matches_finite_difference_of_penalty() {
+    let model = spiky_model((5, 4, 3));
+    let analytic = compute_smoothness_gradient(&model);
+    let h = 1e-6;
+    for (p, &g) in analytic.indexed_iter() {
+        let mut plus = model.clone();
+        plus[p] += h;
+        let mut minus = model.clone();
+        minus[p] -= h;
+        let fd = (penalty(&plus, 1.0) - penalty(&minus, 1.0)) / (2.0 * h);
+        assert!(
+            (fd - g).abs() < 1e-6,
+            "cell {p:?}: analytic {g}, finite difference {fd}"
+        );
+    }
+}
+
+/// A constant model is in the null space of `D⁺`, so the gradient vanishes
+/// everywhere, boundary cells included.
+#[test]
+fn smoothness_gradient_vanishes_on_constant_model() {
+    let model = Array3::<f64>::from_elem((4, 3, 5), 1500.0);
+    let grad = compute_smoothness_gradient(&model);
+    assert!(grad.iter().all(|g| g.abs() < 1e-9));
+}
