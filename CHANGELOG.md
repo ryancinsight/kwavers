@@ -10,6 +10,7 @@
 
 - Move the facade, Physics, Solver, Simulation and Therapy to 6.0.0, Analysis and Diagnostics to 7.0.0, and GPU to 8.0.0. Update all direct requirements together. The unpublished Python binding uses the new graph.
 - Import oscillation-stability analysis from `bubble_dynamics::epstein_plesset_stability`. Use `bjerknes_forces::BjerknesInteractionType` for interaction classification and `bubbly_medium::wood_sound_speed` for the mixture sound speed. For bubble states use `BubbleState::new` to initialize the Keller–Miksis history. Emission and population record literals must supply the new history or regime field from the corresponding simulation.
+- [major] `FdtdAbsorption::PowerLawRelaxation` gains a `uniform: Option<UniformPowerLaw>` field for a run-level power law (#1293). Code that builds the variant as a struct literal must supply it (`uniform: None` keeps the medium's law). `kwavers_core::time::steps_covering` is new public API (#1291).
 - The optical packet and Fresnel types now originate in Hyperion. The Kwavers solver and source entry points accept the existing SI inputs. Code that constructs the shared packet directly supplies Aequitas position, direction and weight. [Ownership and version decision](docs/adr/147-dimensioned-photon-transport.md).
 
 ### Added
