@@ -230,6 +230,9 @@ fn unsupported(idx: usize, variant: &str, hint: &str) -> KwaversError {
 }
 
 #[cfg(test)]
+mod fdtd_timestep_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use kwavers_core::constants::{DENSITY_WATER, SOUND_SPEED_WATER};
