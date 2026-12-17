@@ -1,6 +1,7 @@
 //! Phase correction extraction for planar array elements.
 
 use kwavers_core::error::{KwaversError, KwaversResult};
+use kwavers_medium::continuous_to_discrete;
 use leto::{Array1, Array3};
 
 use super::model::AberrationCorrection;
@@ -11,7 +12,8 @@ impl AberrationCorrection<'_> {
     ///
     /// For element `l` at aperture position `(x_m, y_m)`,
     /// `phi_corr,l = -sum_z [k_skull(i,j,z) - k_water] dz`, where `(i,j)` is
-    /// the nearest grid cell to the element position.
+    /// the nearest grid cell to the element's world position, measured from
+    /// the grid origin.
     /// # Errors
     /// - Returns [`KwaversError::DimensionMismatch`] if the precondition for mismatched array or grid dimensions is violated.
     ///
@@ -29,16 +31,13 @@ impl AberrationCorrection<'_> {
             )));
         }
 
-        let nx = self.grid.nx;
-        let ny = self.grid.ny;
         let nz = self.grid.nz;
         let k_water = TWO_PI * frequency / self.c_water;
         let dz = self.grid.dz;
         let mut corrections = Array1::zeros([element_x_m.len()]);
 
         for (elem_idx, (&xm, &ym)) in element_x_m.iter().zip(element_y_m.iter()).enumerate() {
-            let i = ((xm / self.grid.dx).round() as isize).clamp(0, nx as isize - 1) as usize;
-            let j = ((ym / self.grid.dy).round() as isize).clamp(0, ny as isize - 1) as usize;
+            let (i, j) = self.element_column(xm, ym);
 
             let mut total_phase = 0.0_f64;
             for k in 0..nz {
@@ -69,15 +68,22 @@ impl AberrationCorrection<'_> {
         element_y_m: &[f64],
     ) -> Array1<f64> {
         debug_assert_eq!(element_x_m.len(), element_y_m.len());
-        let nx = self.grid.nx;
-        let ny = self.grid.ny;
         let nz = self.grid.nz;
         let mut corr = Array1::zeros([element_x_m.len().min(element_y_m.len())]);
         for (idx, (&xm, &ym)) in element_x_m.iter().zip(element_y_m.iter()).enumerate() {
-            let i = ((xm / self.grid.dx).round() as isize).clamp(0, nx as isize - 1) as usize;
-            let j = ((ym / self.grid.dy).round() as isize).clamp(0, ny as isize - 1) as usize;
+            let (i, j) = self.element_column(xm, ym);
             corr[idx] = -phases[[i, j, nz - 1]];
         }
         corr
+    }
+
+    /// Nearest grid column `(i, j)` to the element at world position
+    /// `(x_m, y_m)`, clamped to the grid.
+    ///
+    /// Positions are measured from the grid origin through the shared
+    /// origin-aware nearest-sample lookup, not as `x / dx` (kwavers#1729).
+    fn element_column(&self, x_m: f64, y_m: f64) -> (usize, usize) {
+        let (i, j, _) = continuous_to_discrete(x_m, y_m, self.grid.origin[2], self.grid);
+        (i, j)
     }
 }

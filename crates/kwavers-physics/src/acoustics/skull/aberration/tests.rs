@@ -125,6 +125,47 @@ fn test_element_corrections_match_aperture_map() {
     }
 }
 
+/// Element positions are world coordinates, measured from the grid origin
+/// (kwavers#1729): on a grid whose origin is shifted to (−4, −3) mm, the
+/// element at world `grid.x(i)` must read column `i`, not `x/dx`. The bone
+/// speed varies with `i`, so a wrong column gives a different phase.
+#[test]
+fn element_corrections_honour_shifted_grid_origin() {
+    let mut grid = Grid::new(8, 8, 12, 1e-3, 1e-3, 1e-3).unwrap();
+    grid.origin = [-4e-3, -3e-3, 2e-3];
+    let mut skull = make_test_skull(8, 8, 12, 2, 6, 3100.0);
+    for i in 0..8 {
+        for j in 0..8 {
+            for k in 2..6 {
+                skull.sound_speed[[i, j, k]] = 2800.0 + 60.0 * i as f64;
+            }
+        }
+    }
+    let ac = AberrationCorrection::new(&grid, &skull);
+    let f = 700e3_f64;
+    let phases = ac.compute_time_reversal_phases(f).unwrap();
+    let aperture = ac.aperture_phase_map(f).unwrap();
+    let x_pos: Vec<f64> = (0..8).map(|i| grid.x(i)).collect();
+    let y_pos = vec![grid.y(2); 8];
+
+    let corr = ac.compute_element_corrections(f, &x_pos, &y_pos).unwrap();
+    let corr_from_map = ac.element_corrections_from_map(&phases, &x_pos, &y_pos);
+    for i in 0..8 {
+        let expected = -aperture[[i, 2]];
+        let tolerance = 1e-10 * expected.abs().max(1e-10);
+        assert!(
+            (corr[i] - expected).abs() < tolerance,
+            "element {i}: {} vs column {i} {expected}",
+            corr[i]
+        );
+        assert!(
+            (corr_from_map[i] - expected).abs() < tolerance,
+            "map element {i}: {} vs column {i} {expected}",
+            corr_from_map[i]
+        );
+    }
+}
+
 /// Mismatched element coordinate arrays must return a dimension error.
 /// # Panics
 /// - Panics if an internal invariant assumed to hold at this call site is violated.
