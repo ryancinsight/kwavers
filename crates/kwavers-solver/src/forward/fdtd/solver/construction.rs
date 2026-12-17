@@ -10,7 +10,10 @@ use leto::Array3;
 use log::info;
 use moirai_parallel::{enumerate_mut_with, Adaptive};
 
-use super::{time_contract::TimeStepContract, GenericFdtdSolver};
+use super::{
+    time_contract::{SpatialLimit, TimeStepContract},
+    GenericFdtdSolver,
+};
 use kwavers_core::constants::fundamental::DENSITY_WATER_NOMINAL;
 use kwavers_core::error::{ConfigError, KwaversError, KwaversResult};
 use kwavers_field::wave::WaveFields;
@@ -208,38 +211,46 @@ impl GenericFdtdSolver<Array3<f64>> {
         }
 
         // CFL gate (#1358): refuse a time step past the scheme's stability
-        // limit before any stepping machinery is built on it. The staggered
-        // limit comes from the leapfrog stencil's own coefficients; the
-        // collocated path uses its tabulated limits — the same split
-        // `max_stable_dt` applies.
+        // limit before any stepping machinery is built on it. The limit is
+        // the one of the spatial operator that actually runs:
         //
-        // The staggered limit is evaluated at the grid's *effective*
-        // dimensionality — the number of axes longer than one cell. A
+        // - the κ-corrected spectral operator (k-space mode) is bounded by
+        //   `2/(c_ref·k_max)·asin(c_ref/c_max)` (k-Wave `checkStability`), not
+        //   by any finite-difference stencil;
+        // - the staggered stencil limit comes from the leapfrog coefficients,
+        //   the collocated one from its tabulated limits, the same split
+        //   `max_stable_dt` applies.
+        //
+        // The stencil limit is evaluated at the grid's *effective*
+        // dimensionality and spacing, over the axes longer than one cell. A
         // singleton axis carries no modes (its discrete gradient is
-        // identically zero), so a (64, 1, 1) line grid has the 1D limit,
-        // not the 3D one; the temporal-order benchmarks run on exactly
-        // such line grids at steps the 1D limit admits and the 3D limit
-        // would refuse.
+        // identically zero), so a (64, 1, 1) line grid has the 1D limit on
+        // `dx`, whatever `dy` and `dz` are.
         let c_max = materials
             .c0
             .iter()
             .copied()
             .fold(0.0_f64, |acc, c| acc.max(c));
-        let cfl_limit = if config.staggered_grid {
+        // c_ref = mean sound speed over all grid cells (same convention as
+        // PSTD); the k-space operators below and the k-space limit share it.
+        let kspace_reference_speed = (config.kspace_correction == KSpaceCorrectionMode::Spectral)
+            .then(|| materials.c0.iter().sum::<f64>() / (materials.c0.len()) as f64);
+        let spatial_limit = if let Some(c_ref) = kspace_reference_speed {
+            SpatialLimit::kspace(c_ref, grid)
+        } else if config.staggered_grid {
             let dimensions = [grid.nx, grid.ny, grid.nz]
                 .iter()
                 .filter(|&&n| n > 1)
                 .count()
                 .max(1);
-            leapfrog_operator.cfl_limit(dimensions)
+            SpatialLimit::stencil(leapfrog_operator.cfl_limit(dimensions), grid)
         } else {
-            AcousticSpatialOrder::from_usize(spatial_order)?.cfl_limit()
+            SpatialLimit::stencil(
+                AcousticSpatialOrder::from_usize(spatial_order)?.cfl_limit(),
+                grid,
+            )
         };
-        let time_contract = TimeStepContract::new(
-            &config,
-            cfl_limit * grid.dx.min(grid.dy).min(grid.dz),
-            c_max,
-        );
+        let time_contract = TimeStepContract::new(&config, spatial_limit, c_max);
         time_contract.validate(&config, config.dt)?;
 
         // Pre-compute rho * c^2 element-wise
@@ -264,16 +275,11 @@ impl GenericFdtdSolver<Array3<f64>> {
         source_handler.prepare_velocity_source_scaling(grid, &materials.c0, config.dt)?;
 
         // Initialize k-space correction operators when requested.
-        // c_ref = mean sound speed over all grid cells (same convention as PSTD).
-        let mut kspace_ops = if config.kspace_correction == KSpaceCorrectionMode::Spectral {
-            let c_sum: f64 = materials.c0.iter().sum();
-            let c_ref = c_sum / (materials.c0.len()) as f64;
-            Some(KSpaceFdtdOperators::new(
+        let mut kspace_ops = kspace_reference_speed.map(|c_ref| {
+            KSpaceFdtdOperators::new(
                 grid.nx, grid.ny, grid.nz, grid.dx, grid.dy, grid.dz, c_ref, config.dt,
-            ))
-        } else {
-            None
-        };
+            )
+        });
 
         // Apply initial conditions (p0, u0) — mirrors PSTD solver behaviour
         let mut rho_init = Array3::zeros(shape);
