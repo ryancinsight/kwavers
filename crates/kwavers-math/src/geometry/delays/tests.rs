@@ -103,3 +103,42 @@ fn plane_wave_compounding_delay_matches_montaldo_round_trip() {
         epsilon = 1e-18
     );
 }
+
+/// The laws are generic over the point type: `(f64, f64, f64)` tuples give
+/// exactly the delays of the equivalent `[f64; 3]` arrays.
+#[test]
+fn tuple_and_array_positions_give_identical_delays() {
+    let arrays: Vec<[f64; 3]> = (0..6)
+        .map(|i| [(f64::from(i) - 2.5) * 0.4e-3, 0.1e-3, 0.0])
+        .collect();
+    let tuples: Vec<(f64, f64, f64)> = arrays.iter().map(|&[x, y, z]| (x, y, z)).collect();
+    let focus = [2.0e-3, 0.0, 0.03];
+    let direction = spherical_direction(0.2, 0.1).unwrap();
+
+    assert_eq!(
+        focus_firing_delays(&tuples, focus, SOUND_SPEED_TISSUE).unwrap(),
+        focus_firing_delays(&arrays, focus, SOUND_SPEED_TISSUE).unwrap()
+    );
+    assert_eq!(
+        plane_wave_firing_delays(&tuples, direction, SOUND_SPEED_TISSUE).unwrap(),
+        plane_wave_firing_delays(&arrays, direction, SOUND_SPEED_TISSUE).unwrap()
+    );
+}
+
+/// `φ_i = ω τ_i`: converting the focusing firing delays reproduces
+/// `focus_phase_delays` (Szabo 2014, §7.3).
+#[test]
+fn firing_to_phase_delays_scales_by_angular_frequency() {
+    let positions = [[-1.0e-3, 0.0, 0.0], [0.0, 0.0, 0.0], [1.0e-3, 0.0, 0.0]];
+    let focus = [0.0, 0.0, 0.02];
+    let firing = focus_firing_delays(&positions, focus, SOUND_SPEED_TISSUE).unwrap();
+    let phases = firing_to_phase_delays(firing.clone(), MHZ_TO_HZ).unwrap();
+    for (phase, tau) in phases.iter().zip(firing.iter()) {
+        assert_relative_eq!(*phase, TWO_PI * MHZ_TO_HZ * tau, epsilon = 1e-12);
+    }
+    assert_eq!(
+        phases,
+        focus_phase_delays(&positions, focus, MHZ_TO_HZ, SOUND_SPEED_TISSUE).unwrap()
+    );
+    assert!(firing_to_phase_delays(firing, 0.0).is_err());
+}

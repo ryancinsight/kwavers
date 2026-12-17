@@ -13,6 +13,10 @@
 //!   time, so these are *not* transmit delays. To launch a plane wave along
 //!   `n̂`, fire with [`plane_wave_firing_delays`].
 //!
+//! The laws take element positions as any `P: Copy + Into<[f64; 3]>`, so
+//! `[f64; 3]` arrays and `(f64, f64, f64)` tuples are read in place without a
+//! converted copy.
+//!
 //! # References
 //!
 //! - Szabo, T. L. (2014). *Diagnostic Ultrasound Imaging: Inside Out*, 2nd ed.,
@@ -36,8 +40,8 @@ use leto::Array1;
 /// - Returns `KwaversError::InvalidInput` if `element_positions` is empty, a
 ///   position or `focal_point` is non-finite, `sound_speed` is not positive and
 ///   finite, or every element sits on the focus.
-pub fn focus_firing_delays(
-    element_positions: &[[f64; 3]],
+pub fn focus_firing_delays<P: Copy + Into<[f64; 3]>>(
+    element_positions: &[P],
     focal_point: [f64; 3],
     sound_speed: f64,
 ) -> KwaversResult<Array1<f64>> {
@@ -62,19 +66,35 @@ pub fn focus_firing_delays(
 /// # Errors
 /// - Returns `KwaversError::InvalidInput` if `frequency` is not positive and
 ///   finite, or for any input [`focus_firing_delays`] rejects.
-pub fn focus_phase_delays(
-    element_positions: &[[f64; 3]],
+pub fn focus_phase_delays<P: Copy + Into<[f64; 3]>>(
+    element_positions: &[P],
     focal_point: [f64; 3],
     frequency: f64,
     sound_speed: f64,
 ) -> KwaversResult<Array1<f64>> {
     validate_positive("Frequency", frequency)?;
-    let mut delays = focus_firing_delays(element_positions, focal_point, sound_speed)?;
+    firing_to_phase_delays(
+        focus_firing_delays(element_positions, focal_point, sound_speed)?,
+        frequency,
+    )
+}
+
+/// Transmit phase delays \[rad\] `φ_i = ω τ_i` at `frequency` from firing
+/// delays `τ_i` \[s\]: the same delay, applied as `s(t − φ_i/ω)`.
+///
+/// # Errors
+/// - Returns `KwaversError::InvalidInput` if `frequency` is not positive and
+///   finite.
+pub fn firing_to_phase_delays(
+    mut firing_delays: Array1<f64>,
+    frequency: f64,
+) -> KwaversResult<Array1<f64>> {
+    validate_positive("Frequency", frequency)?;
     let omega = TWO_PI * frequency;
-    for delay in delays.iter_mut() {
+    for delay in firing_delays.iter_mut() {
         *delay *= omega;
     }
-    Ok(delays)
+    Ok(firing_delays)
 }
 
 /// Transmit firing delays \[s\] that launch a plane wave along unit `direction`.
@@ -86,8 +106,8 @@ pub fn focus_phase_delays(
 /// - Returns `KwaversError::InvalidInput` if `element_positions` is empty or
 ///   non-finite, `direction` is not a unit vector, or `sound_speed` is not
 ///   positive and finite.
-pub fn plane_wave_firing_delays(
-    element_positions: &[[f64; 3]],
+pub fn plane_wave_firing_delays<P: Copy + Into<[f64; 3]>>(
+    element_positions: &[P],
     direction: [f64; 3],
     sound_speed: f64,
 ) -> KwaversResult<Array1<f64>> {
@@ -110,8 +130,8 @@ pub fn plane_wave_firing_delays(
 /// - Returns `KwaversError::InvalidInput` if `element_positions` is empty or
 ///   non-finite, `direction` is not a unit vector, or `frequency` or
 ///   `sound_speed` is not positive and finite.
-pub fn plane_wave_phase_delays(
-    element_positions: &[[f64; 3]],
+pub fn plane_wave_phase_delays<P: Copy + Into<[f64; 3]>>(
+    element_positions: &[P],
     direction: [f64; 3],
     frequency: f64,
     sound_speed: f64,
@@ -133,8 +153,8 @@ pub fn plane_wave_phase_delays(
 /// # Errors
 /// - Returns `KwaversError::InvalidInput` if the angles are non-finite, or for
 ///   any input [`plane_wave_phase_delays`] rejects.
-pub fn spherical_steering_phase_delays(
-    element_positions: &[[f64; 3]],
+pub fn spherical_steering_phase_delays<P: Copy + Into<[f64; 3]>>(
+    element_positions: &[P],
     theta: f64,
     phi: f64,
     frequency: f64,
@@ -150,8 +170,8 @@ pub fn spherical_steering_phase_delays(
 /// # Errors
 /// - Returns `KwaversError::InvalidInput` if the angles are non-finite, or for
 ///   any input [`plane_wave_firing_delays`] rejects.
-pub fn spherical_steering_firing_delays(
-    element_positions: &[[f64; 3]],
+pub fn spherical_steering_firing_delays<P: Copy + Into<[f64; 3]>>(
+    element_positions: &[P],
     theta: f64,
     phi: f64,
     sound_speed: f64,
@@ -225,7 +245,7 @@ fn validate_positive(name: &str, value: f64) -> KwaversResult<()> {
     }
 }
 
-fn validate_positions(element_positions: &[[f64; 3]]) -> KwaversResult<()> {
+fn validate_positions<P: Copy + Into<[f64; 3]>>(element_positions: &[P]) -> KwaversResult<()> {
     if element_positions.is_empty() {
         return Err(KwaversError::InvalidInput(
             "Element positions array is empty".into(),
@@ -233,7 +253,7 @@ fn validate_positions(element_positions: &[[f64; 3]]) -> KwaversResult<()> {
     }
     match element_positions
         .iter()
-        .position(|pos| !pos.iter().all(|x| x.is_finite()))
+        .position(|&pos| !pos.into().iter().all(|x| x.is_finite()))
     {
         Some(i) => Err(KwaversError::InvalidInput(format!(
             "Element position {i} contains non-finite values"
@@ -242,8 +262,8 @@ fn validate_positions(element_positions: &[[f64; 3]]) -> KwaversResult<()> {
     }
 }
 
-fn focal_distances(
-    element_positions: &[[f64; 3]],
+fn focal_distances<P: Copy + Into<[f64; 3]>>(
+    element_positions: &[P],
     focal_point: [f64; 3],
 ) -> KwaversResult<Vec<f64>> {
     validate_positions(element_positions)?;
@@ -254,11 +274,14 @@ fn focal_distances(
     }
     Ok(element_positions
         .iter()
-        .map(|&pos| super::distance3(focal_point, pos))
+        .map(|&pos| super::distance3(focal_point, pos.into()))
         .collect())
 }
 
-fn projections(element_positions: &[[f64; 3]], direction: [f64; 3]) -> KwaversResult<Vec<f64>> {
+fn projections<P: Copy + Into<[f64; 3]>>(
+    element_positions: &[P],
+    direction: [f64; 3],
+) -> KwaversResult<Vec<f64>> {
     validate_positions(element_positions)?;
     let dir_norm_sq = direction[2].mul_add(
         direction[2],
@@ -278,7 +301,8 @@ fn projections(element_positions: &[[f64; 3]], direction: [f64; 3]) -> KwaversRe
     }
     Ok(element_positions
         .iter()
-        .map(|pos| {
+        .map(|&pos| {
+            let pos: [f64; 3] = pos.into();
             pos[2].mul_add(
                 direction[2],
                 pos[0].mul_add(direction[0], pos[1] * direction[1]),
