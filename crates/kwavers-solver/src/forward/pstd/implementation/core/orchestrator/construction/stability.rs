@@ -17,13 +17,28 @@ use kwavers_math::fft::{kspace_max_wavenumber, kspace_time_step_limit};
 use leto::Array3;
 
 /// Refuse `config.dt` past the k-space bound of the operator built with
-/// reference speed `c_ref` for the sampled sound speed `c0`.
+/// reference speed `c_ref` for the sampled sound speed `c0`, and any
+/// non-finite speed: `f64::max` drops a NaN from the `c_max` fold and
+/// `dt > NaN` is false, so a NaN would otherwise pass the gate.
 pub(super) fn validate(
     config: &PSTDConfig,
     grid: &Grid,
     c_ref: f64,
     c0: &Array3<f64>,
 ) -> KwaversResult<()> {
+    let non_finite = |parameter: &str, value: f64| {
+        KwaversError::Config(ConfigError::InvalidValue {
+            parameter: parameter.to_owned(),
+            value: value.to_string(),
+            constraint: "sound speed must be finite".to_owned(),
+        })
+    };
+    if let Some(&c) = c0.iter().find(|c| !c.is_finite()) {
+        return Err(non_finite("sound_speed", c));
+    }
+    if !c_ref.is_finite() {
+        return Err(non_finite("reference_sound_speed", c_ref));
+    }
     // The second-order cosine recurrence is exact per mode, hence
     // unconditionally stable.
     if config.kspace_method != KSpaceMethod::KSpaceFirstOrder {
@@ -37,6 +52,8 @@ pub(super) fn validate(
     let c_max = c0.iter().copied().fold(0.0_f64, f64::max);
     let k_max = kspace_max_wavenumber([grid.nx, grid.ny, grid.nz], [grid.dx, grid.dy, grid.dz]);
     let limit = kspace_time_step_limit(reference_speed, c_max, k_max);
+    // `dt` is finite (`validate_time_step`) and so are the speeds, so the
+    // limit is finite or infinite, never NaN.
     if config.dt > limit {
         return Err(KwaversError::Config(ConfigError::InvalidValue {
             parameter: "dt".to_owned(),

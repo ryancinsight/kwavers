@@ -101,3 +101,37 @@ fn kappa_built_on_the_maximum_speed_admits_any_step() {
         "κ-corrected 1.5x grew to {peak}"
     );
 }
+
+#[test]
+fn non_finite_sound_speed_is_refused() {
+    // `dt > limit` is false for a NaN limit and `f64::max` drops a NaN from
+    // the c_max fold, so before the finiteness check a NaN sound speed, or
+    // a NaN reference speed, passed the gate.
+    let grid = Grid::new(N, N, N, DX, DX, DX).unwrap();
+    let mut config = PSTDConfig {
+        dt: 0.5 * fourier_limit(),
+        ..Default::default()
+    };
+    let mut c0 = Array3::from_elem([N, N, N], C_HIGH);
+    for corrected in [false, true] {
+        config.spectral_correction.enabled = corrected;
+        assert!(super::validate(&config, &grid, C_HIGH, &c0).is_ok());
+        let err = super::validate(&config, &grid, f64::NAN, &c0).unwrap_err();
+        assert!(err.to_string().contains("finite"), "{err}");
+        for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            c0[[7, 7, 7]] = bad;
+            let err = super::validate(&config, &grid, C_HIGH, &c0).unwrap_err();
+            assert!(err.to_string().contains("finite"), "c = {bad}: {err}");
+        }
+        c0[[7, 7, 7]] = C_HIGH;
+    }
+
+    // End to end: the heterogeneous medium clamps a NaN up to its minimum
+    // physical speed, but an infinite speed reaches the sampled c0.
+    let mut medium = two_speed_medium(&grid);
+    medium.sound_speed[[7, 7, 7]] = f64::INFINITY;
+    let Err(err) = PSTDSolver::new(config, grid, &medium, GridSource::new_empty()) else {
+        panic!("an infinite sound speed must be refused");
+    };
+    assert!(err.to_string().contains("finite"), "{err}");
+}
