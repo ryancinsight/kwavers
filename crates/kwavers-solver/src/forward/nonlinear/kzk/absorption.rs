@@ -53,7 +53,7 @@
 //! - Aanonsen SI et al. (1984). J. Acoust. Soc. Am. 75(3), 749–768.
 
 use super::KZKConfig;
-use apollo::{fft_1d_complex_inplace, ifft_1d_complex_inplace, Complex64 as ApolloComplex64};
+use apollo::{fft_1d_complex_inplace, ifft_1d_complex_inplace};
 use kwavers_math::fft::Complex64;
 use leto::Array1 as LetoArray1;
 use leto::Array3;
@@ -265,10 +265,10 @@ impl KzkAbsorptionOperator {
             pressure_values,
             slab_len,
             |_i, slab| {
-                let mut waveform = LetoArray1::<ApolloComplex64>::zeros([nt]);
+                let mut waveform = LetoArray1::<Complex64>::zeros([nt]);
                 for row in slab.chunks_exact_mut(nt) {
                     for (w, &p) in waveform.iter_mut().zip(row.iter()) {
-                        *w = ApolloComplex64::new(p.re, p.im);
+                        *w = p;
                     }
 
                     fft_1d_complex_inplace(&mut waveform);
@@ -280,7 +280,7 @@ impl KzkAbsorptionOperator {
                     ifft_1d_complex_inplace(&mut waveform);
 
                     for (p, &w) in row.iter_mut().zip(waveform.iter()) {
-                        *p = Complex64::new(w.re, w.im);
+                        *p = w;
                     }
                 }
             },

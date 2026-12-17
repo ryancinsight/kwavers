@@ -24,7 +24,10 @@
 //! - Zeng X, McGough RJ (2008). J. Acoust. Soc. Am. 123(1), 68–76.
 //!   DOI: 10.1121/1.2812579
 
-use apollo::{fft_2d_complex_inplace, ifft_2d_complex_inplace, Complex64 as ApolloComplex64};
+// `apollo::Complex64` and `kwavers_math::fft::Complex64` are both
+// re-exports of `eunomia::Complex64`, so the field and the FFT scratch share
+// one element type and are copied as slices.
+use apollo::{fft_2d_complex_inplace, ifft_2d_complex_inplace};
 use kwavers_math::fft::Complex64;
 use leto::Array2 as LetoArray2;
 use leto::{Array2, ArrayViewMut2};
@@ -50,7 +53,7 @@ pub struct AngularSpectrum2D {
     kx: Array2<f64>,
     ky: Array2<f64>,
     /// Reusable complex field/spectrum buffer for in-place angular-spectrum propagation.
-    scratch: LetoArray2<ApolloComplex64>,
+    scratch: LetoArray2<Complex64>,
 }
 
 impl std::fmt::Debug for AngularSpectrum2D {
@@ -122,13 +125,10 @@ impl AngularSpectrum2D {
             .as_slice_mut()
             .expect("invariant: KZK angular-spectrum scratch is standard-layout");
         if let Some(field_values) = field.as_slice() {
-            enumerate_mut_with::<Adaptive, _, _>(scratch, |idx, s| {
-                let value = field_values[idx];
-                *s = ApolloComplex64::new(value.re, value.im);
-            });
+            scratch.copy_from_slice(field_values);
         } else {
             for (s, &value) in scratch.iter_mut().zip(field.as_view().iter()) {
-                *s = ApolloComplex64::new(value.re, value.im);
+                *s = value;
             }
         }
 
@@ -153,7 +153,7 @@ impl AngularSpectrum2D {
 
             if kt2 < k0 * k0 {
                 let kz = (k0 * k0 - kt2).sqrt();
-                *value *= ApolloComplex64::from_polar(1.0, kz * distance);
+                *value *= Complex64::from_polar(1.0, kz * distance);
             } else {
                 let alpha = (kt2 - k0 * k0).sqrt();
                 *value *= (-alpha * distance).exp();
@@ -167,10 +167,7 @@ impl AngularSpectrum2D {
             .as_slice()
             .expect("invariant: KZK angular-spectrum scratch is standard-layout");
         if let Some(field_values) = field.as_mut_slice() {
-            enumerate_mut_with::<Adaptive, _, _>(field_values, |idx, out| {
-                let value = scratch[idx];
-                *out = Complex64::new(value.re, value.im);
-            });
+            field_values.copy_from_slice(scratch);
         } else {
             for (([_, _], out), value) in field
                 .reborrow()
@@ -178,7 +175,7 @@ impl AngularSpectrum2D {
                 .expect("invariant: 2-D field view yields indexed iterator")
                 .zip(scratch.iter())
             {
-                *out = Complex64::new(value.re, value.im);
+                *out = *value;
             }
         }
     }
