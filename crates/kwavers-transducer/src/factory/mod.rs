@@ -137,7 +137,7 @@ impl SourceFactory {
                     RectangularApodization,
                 );
                 if let Some(focus) = config.focus {
-                    array.adjust_focus(focus[0], focus[1], focus[2], SOUND_SPEED_WATER_SIM);
+                    array.adjust_focus(focus[0], focus[1], focus[2], SOUND_SPEED_WATER_SIM)?;
                 }
                 Ok(Box::new(array))
             }
@@ -158,7 +158,7 @@ impl SourceFactory {
                     RectangularApodization,
                 );
                 if let Some(focus) = config.focus {
-                    array.adjust_focus(focus[0], focus[1], focus[2], SOUND_SPEED_WATER_SIM);
+                    array.adjust_focus(focus[0], focus[1], focus[2], SOUND_SPEED_WATER_SIM)?;
                 }
                 Ok(Box::new(array))
             }

@@ -47,11 +47,10 @@
 //!
 //! // Calculate delays for focusing
 //! let element_positions = vec![(0.0, 0.0, 0.0), (0.001, 0.0, 0.0)];
-//! let mode = BeamformingMode::Focus { target: (0.0, 0.0, 0.05) };
-//!
-//! let delays = calculator.calculate_delays(&element_positions, &mode)?;
+//! let delays = calculator.calculate_focus_delays(&element_positions, (0.0, 0.0, 0.05))?;
 //! ```
 
+use kwavers_core::error::KwaversResult;
 use kwavers_math::geometry::delays;
 
 #[cfg(test)]
@@ -83,11 +82,14 @@ pub enum BeamformingMode {
     /// - `phi`: Azimuthal angle in xy-plane [0, 2π]
     Steer { theta: f64, phi: f64 },
 
-    /// Custom phase delays (rad).
+    /// Custom transmit phase delays (rad), one per element.
     ///
-    /// Directly specifies phase delays for each element. Used for advanced
-    /// applications like coded excitation, arbitrary wavefront synthesis, or
-    /// hardware calibration.
+    /// Each phase `φ_i` is applied as the firing time shift `τ_i = φ_i/(2πf)`
+    /// at the array frequency `f`: element `i` emits `w_i·s(t − τ_i)`, the same
+    /// convention as the `Focus`, `Steer` and `PlaneWave` laws. Values should
+    /// be non-negative, since an element emits nothing before it fires. Used
+    /// for coded excitation, arbitrary wavefront synthesis, or hardware
+    /// calibration.
     Custom { delays: Vec<f64> },
 
     /// Plane wave transmission in Cartesian direction.
@@ -166,42 +168,26 @@ impl BeamformingCalculator {
     /// Vector of phase delays (rad), one per element. Delays are normalized
     /// such that all values are non-negative (relative to maximum distance).
     ///
-    ///
-    /// Returns error if positions are invalid, target is non-finite, or medium
-    /// properties are invalid.
-    ///
     /// # Delegation
     ///
     /// Delegates to `math::geometry::delays::focus_phase_delays`.
-    /// # Panics
-    /// - Panics if `Focus delay calculation failed - invalid geometry or medium parameters`.
     ///
-    #[must_use]
+    /// # Errors
+    /// - Returns `KwaversError::InvalidInput` if `element_positions` is empty
+    ///   or non-finite, `target` is non-finite, the medium properties are not
+    ///   positive and finite, or every element sits on the target.
     pub fn calculate_focus_delays(
         &self,
         element_positions: &[(f64, f64, f64)],
         target: (f64, f64, f64),
-    ) -> Vec<f64> {
-        // Convert tuple positions to array format required by canonical utilities
-        let positions_array: Vec<[f64; 3]> = element_positions
-            .iter()
-            .map(|&(x, y, z)| [x, y, z])
-            .collect();
-
-        let focal_point = [target.0, target.1, target.2];
-
-        // Delegate to canonical SSOT implementation
-        // Note: This returns Result, but the old API returned Vec directly.
-        // For backward compatibility during refactor, we unwrap here.
-        // In production, propagate the error properly.
-        delays::focus_phase_delays(
-            &positions_array,
-            focal_point,
+    ) -> KwaversResult<Vec<f64>> {
+        Ok(delays::focus_phase_delays(
+            element_positions,
+            target.into(),
             self.frequency,
             self.sound_speed,
-        )
-        .expect("Focus delay calculation failed - invalid geometry or medium parameters")
-        .into_vec()
+        )?
+        .into_vec())
     }
 
     /// Calculate phase delays for beam steering to spherical angles.
@@ -214,8 +200,10 @@ impl BeamformingCalculator {
     ///
     /// # Returns
     ///
-    /// Vector of phase delays (rad), one per element. Values can be positive
-    /// or negative depending on geometry.
+    /// Vector of transmit phase delays (rad), one per element, in the same
+    /// delay convention as [`Self::calculate_focus_delays`]: `φ_i = ω τ_i` with
+    /// `τ_i = (n̂·r_i − min_j n̂·r_j)/c`, so elements farther along the steering
+    /// direction fire later and all values are non-negative.
     ///
     /// # Spherical Coordinate Convention
     ///
@@ -227,31 +215,25 @@ impl BeamformingCalculator {
     ///
     /// # Delegation
     ///
-    /// Delegates to `math::geometry::delays::spherical_steering_phase_delays`.
-    /// # Panics
-    /// - Panics if `Steering delay calculation failed`.
+    /// Delegates to `math::geometry::delays::spherical_steering_firing_delays`.
     ///
-    #[must_use]
+    /// # Errors
+    /// - Returns `KwaversError::InvalidInput` if the angles are non-finite,
+    ///   `element_positions` is empty or non-finite, or the medium properties
+    ///   are not positive and finite.
     pub fn calculate_steering_delays(
         &self,
         element_positions: &[(f64, f64, f64)],
         theta: f64,
         phi: f64,
-    ) -> Vec<f64> {
-        let positions_array: Vec<[f64; 3]> = element_positions
-            .iter()
-            .map(|&(x, y, z)| [x, y, z])
-            .collect();
-
-        delays::spherical_steering_phase_delays(
-            &positions_array,
+    ) -> KwaversResult<Vec<f64>> {
+        let firing = delays::spherical_steering_firing_delays(
+            element_positions,
             theta,
             phi,
-            self.frequency,
             self.sound_speed,
-        )
-        .expect("Steering delay calculation failed")
-        .into_vec()
+        )?;
+        Ok(delays::firing_to_phase_delays(firing, self.frequency)?.into_vec())
     }
 
     /// Calculate phase delays for plane wave transmission.
@@ -263,39 +245,28 @@ impl BeamformingCalculator {
     ///
     /// # Returns
     ///
-    /// Vector of phase delays (rad), one per element.
-    ///
-    ///
-    /// If direction is not normalized, the canonical utility will return an error.
-    /// Current implementation unwraps for API compatibility.
+    /// Vector of transmit phase delays (rad), one per element, `φ_i = ω τ_i`
+    /// with `τ_i` from `plane_wave_firing_delays` (non-negative).
     ///
     /// # Delegation
     ///
-    /// Delegates to `math::geometry::delays::plane_wave_phase_delays`.
-    /// # Panics
-    /// - Panics if `Plane wave delay calculation failed`.
+    /// Delegates to `math::geometry::delays::plane_wave_firing_delays`.
     ///
-    #[must_use]
+    /// # Errors
+    /// - Returns `KwaversError::InvalidInput` if `direction` is not a unit
+    ///   vector, `element_positions` is empty or non-finite, or the medium
+    ///   properties are not positive and finite.
     pub fn calculate_plane_wave_delays(
         &self,
         element_positions: &[(f64, f64, f64)],
         direction: (f64, f64, f64),
-    ) -> Vec<f64> {
-        let positions_array: Vec<[f64; 3]> = element_positions
-            .iter()
-            .map(|&(x, y, z)| [x, y, z])
-            .collect();
-
-        let direction_array = [direction.0, direction.1, direction.2];
-
-        delays::plane_wave_phase_delays(
-            &positions_array,
-            direction_array,
-            self.frequency,
+    ) -> KwaversResult<Vec<f64>> {
+        let firing = delays::plane_wave_firing_delays(
+            element_positions,
+            direction.into(),
             self.sound_speed,
-        )
-        .expect("Plane wave delay calculation failed")
-        .into_vec()
+        )?;
+        Ok(delays::firing_to_phase_delays(firing, self.frequency)?.into_vec())
     }
 
     /// Calculate beam width for given aperture configuration.

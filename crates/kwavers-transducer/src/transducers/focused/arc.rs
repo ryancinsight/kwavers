@@ -136,7 +136,10 @@ impl ArcSource {
     /// ## Theorem
     ///
     /// For an arc element at `x_i`, the retained 2-D line-source contribution is
-    /// proportional to `sin(omega (t - |x_focus - x_i| / c)) / sqrt(|x - x_i|)`.
+    /// proportional to `sin(omega (t - |x - x_i| / c)) / sqrt(|x - x_i|)`, the
+    /// far-field form of the 2-D Green's function `H_0^(1)(k r)`. Every element
+    /// is at distance `R` from the focus (the centre of curvature), so its
+    /// firing delay is zero.
     /// Grid coordinates are therefore part of the physical phase/amplitude
     /// contract and must use axis-specific spacing plus origin offsets.
     #[must_use]
@@ -151,21 +154,9 @@ impl ArcSource {
         let mut source = Array2::zeros([nx, ny]);
         let omega = TWO_PI * self.config.frequency.in_unit::<Hertz>();
 
-        // Focus is at the center of curvature
-        let focus = self.config.center.map(|value| value.in_unit::<Meter>());
-
-        // Calculate delays for focusing
-        let speed_of_sound = SOUND_SPEED_WATER;
-        let delays: Vec<f64> = self
-            .element_positions
-            .iter()
-            .map(|&pos| {
-                let pos = pos.map(|value| value.in_unit::<Meter>());
-                let distance = (focus[0] - pos[0]).hypot(focus[1] - pos[1]);
-                distance / speed_of_sound
-            })
-            .collect();
-
+        // The focus is the centre of curvature, equidistant from every element,
+        // so all firing delays are zero and only the retardation to the field
+        // point remains.
         let source_data = source
             .as_slice_mut()
             .expect("invariant: freshly allocated Array2 is contiguous");
@@ -183,8 +174,8 @@ impl ArcSource {
                 let r = (x - pos[0]).hypot(y - pos[1]);
 
                 if r > 0.0 {
-                    // Phase with focusing delay
-                    let phase = omega * (time - delays[i]);
+                    // Retarded to the field point (#1349).
+                    let phase = omega * (time - r / SOUND_SPEED_WATER);
 
                     // 2D Green's function (Hankel function calculation)
                     let element_pressure = self.config.amplitude.in_unit::<Pascal>()
@@ -332,8 +323,6 @@ mod tests {
 
         let element_position = arc.element_positions[0].map(|value| value.in_unit::<Meter>());
         let element_weight = arc.element_weights[0];
-        let delay = config.radius.in_unit::<Meter>() / SOUND_SPEED_WATER;
-        let phase = 2.0 * PI * config.frequency.in_unit::<Hertz>() * (time.into_base() - delay);
 
         for ix in 0..grid.nx {
             for iy in 0..grid.ny {
@@ -343,6 +332,10 @@ mod tests {
                 ];
                 let distance =
                     (point[0] - element_position[0]).hypot(point[1] - element_position[1]);
+                let phase = 2.0
+                    * PI
+                    * config.frequency.in_unit::<Hertz>()
+                    * (time.into_base() - distance / SOUND_SPEED_WATER);
                 let expected = if distance > 0.0 {
                     config.amplitude.in_unit::<Pascal>() * element_weight * phase.sin()
                         / distance.sqrt()
@@ -364,5 +357,42 @@ mod tests {
     fn assert_validation_error(config: ArcConfig) {
         let error = ArcSource::new(config).unwrap_err();
         assert!(matches!(error, KwaversError::Validation(_)));
+    }
+
+    /// With retardation to the field point every arc element arrives in phase
+    /// at the centre of curvature, so the focal peak is `A Σ w_i / √R` and
+    /// exceeds the field next to the arc. Before #1349 every element was
+    /// retarded by the constant `R/c`, so the field peaked at the arc.
+    #[test]
+    fn arc_field_focuses_at_the_centre_of_curvature() {
+        let radius = 0.04;
+        let config = ArcConfig {
+            radius: Length::from_unit::<Meter>(radius),
+            arc_angle: Angle::from_unit::<Radian>(1.0),
+            center: [Length::from_unit::<Meter>(0.0); 2],
+            orientation: Angle::from_unit::<Radian>(0.0),
+            frequency: Frequency::from_unit::<Hertz>(MHZ_TO_HZ),
+            amplitude: Pressure::from_unit::<Pascal>(1.0),
+            element_spacing: None,
+        };
+        let arc = ArcSource::new(config).unwrap();
+        let period = 1.0 / MHZ_TO_HZ;
+        // Harmonic amplitude from two samples a quarter period apart.
+        let peak = |point: [f64; 2]| {
+            let sample =
+                |t: f64| arc.generate_source_2d_on_grid(1, 1, point, [1.0, 1.0], t)[[0, 0]];
+            sample(0.0).hypot(sample(period / 4.0))
+        };
+        let coherent: f64 = arc.element_weights.iter().sum::<f64>() / radius.sqrt();
+        let at_focus = peak([0.0, 0.0]);
+        let near_arc = peak([radius - 2.0e-3, 0.0]);
+        assert!(
+            (at_focus - coherent).abs() < 1e-3 * coherent,
+            "{at_focus} vs {coherent}"
+        );
+        assert!(
+            at_focus > 2.0 * near_arc,
+            "focus {at_focus} vs arc {near_arc}"
+        );
     }
 }
