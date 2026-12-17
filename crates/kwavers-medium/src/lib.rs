@@ -20,6 +20,7 @@ pub mod material_fields;
 pub mod optical;
 pub mod optical_map;
 pub mod properties;
+pub mod reference_speed;
 pub mod thermal;
 pub mod traits;
 pub mod viscoelastic;
@@ -65,6 +66,7 @@ pub use viscous::ViscousProperties;
 // Re-export utility functions and types
 pub use core::{continuous_to_discrete, max_sound_speed, max_sound_speed_pointwise};
 pub use interface::{find_interfaces, MediumInterfacePoint};
+pub use reference_speed::reference_sound_speed;
 pub use wrapper::{absorption_at, density_at, nonlinearity_at, sound_speed_at};
 
 /// Custom iterators for medium property traversal

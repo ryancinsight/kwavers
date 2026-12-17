@@ -81,7 +81,11 @@ impl GpuPstdSession {
             let rho_arr = density.as_array();
             let c0_flat: Vec<f32> = ss_arr.iter().map(|&v| v as f32).collect();
             let rho0_flat: Vec<f32> = rho_arr.iter().map(|&v| v as f32).collect();
-            let c_ref = c0_flat.iter().cloned().fold(0.0f32, f32::max) as f64;
+            // The reference speed every acoustic solver shares (#1865), from
+            // the f64 samples the CPU solvers see: their maximum, refusing NaN
+            // and c ≤ 0 (`f32::max` dropped a NaN).
+            let c_ref = kwavers_math::fft::kspace_reference_speed(ss_arr.iter().copied())
+                .map_err(|e| PyRuntimeError::new_err(format!("GPU PSTD sound speed: {e}")))?;
 
             let bon_a_flat: Vec<f32> = if let Some(ref nl) = nonlinearity {
                 nl.as_array().iter().map(|&v| (v / 2.0) as f32).collect()

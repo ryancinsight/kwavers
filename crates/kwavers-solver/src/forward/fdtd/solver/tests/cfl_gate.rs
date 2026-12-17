@@ -3,6 +3,8 @@
 //! - The κ-corrected spectral path is gated by k-Wave's k-space bound
 //!   `dt ≤ 2/(c_ref·k_max)·asin(c_ref/c_max)` (Treeby & Cox 2010, J. Biomed.
 //!   Opt. 15(2) 021314; k-Wave `checkStability.m`), not by the stencil limit.
+//!   With `c_ref = max(c0)` (k-Wave's default, shared with PSTD, #1865) that
+//!   bound is infinite for the sampled medium.
 //! - Singleton axes take no part in the stencil spacing.
 //! - The Yoshida-4 divisor is an admission cap inside the composition edge.
 
@@ -34,7 +36,7 @@ fn spectral_config(dt: f64) -> FdtdConfig {
     }
 }
 
-/// Quarter slow, three quarters fast: `c_ref` (the mean) is below `c_max`.
+/// Quarter slow, three quarters fast: the mean speed is below `c_max`.
 fn two_speed_medium(grid: &Grid) -> HeterogeneousMedium {
     let mut medium = HeterogeneousMedium::new(grid.nx, grid.ny, grid.nz, false);
     for i in 0..grid.nx {
@@ -48,17 +50,25 @@ fn two_speed_medium(grid: &Grid) -> HeterogeneousMedium {
     medium
 }
 
-/// Mean sound speed: the k-space operators' `c_ref`.
-fn reference_speed() -> f64 {
+/// Mean sound speed of the two-speed medium: the `c_ref` FDTD used before
+/// #1865, kept as the control of a reference below `c_max`.
+fn mean_speed() -> f64 {
     (SPLIT as f64 * C_LOW + (N - SPLIT) as f64 * C_HIGH) / N as f64
 }
 
-/// k-Wave's k-space bound for the two-speed medium on the `N³` grid.
-fn kspace_limit() -> f64 {
-    let c_ref = reference_speed();
-    // Even N: the positive Nyquist wavenumber π/dx on each axis.
-    let k_max = 3.0_f64.sqrt() * std::f64::consts::PI / DX;
-    2.0 / (c_ref * k_max) * (c_ref / C_HIGH).asin()
+/// Largest wavenumber on the even `N³` grid: `π/dx` on each axis.
+fn k_max() -> f64 {
+    3.0_f64.sqrt() * std::f64::consts::PI / DX
+}
+
+/// Second-order staggered stencil limit `dx/(√3·c_max)`.
+fn stencil_limit() -> f64 {
+    DX / (3.0_f64.sqrt() * C_HIGH)
+}
+
+/// k-Wave's k-space bound at speed `c` for κ built with `c_ref`.
+fn kspace_bound(c_ref: f64, c: f64) -> f64 {
+    2.0 / (c_ref * k_max()) * (c_ref / c).asin()
 }
 
 fn build_two_speed(dt: f64) -> KwaversResult<FdtdSolver> {
@@ -83,21 +93,11 @@ fn peak(solver: &FdtdSolver) -> f64 {
     solver.fields.p.iter().fold(0.0_f64, |m, v| m.max(v.abs()))
 }
 
-/// Run the production velocity and pressure kernels at `dt` past the gate:
-/// a solver constructed inside the bound gets κ factors built for `dt`, then
-/// steps without the construction contract. Returns the final peak.
-fn propagate_past_gate(dt: f64, steps: usize) -> f64 {
-    let mut solver = build_two_speed(0.5 * kspace_limit()).unwrap();
-    solver.kspace_ops = Some(KSpaceFdtdOperators::new(
-        N,
-        N,
-        N,
-        DX,
-        DX,
-        DX,
-        reference_speed(),
-        dt,
-    ));
+/// Run the production velocity and pressure kernels at `dt` with κ built
+/// for `c_ref`, from a checkerboard seed. Returns the final peak.
+fn propagate_with_reference(c_ref: f64, dt: f64, steps: usize) -> f64 {
+    let mut solver = build_two_speed(dt).unwrap();
+    solver.kspace_ops = Some(KSpaceFdtdOperators::new(N, N, N, DX, DX, DX, c_ref, dt));
     seed_checkerboard(&mut solver);
     for _ in 0..steps {
         solver.update_velocity(dt).unwrap();
@@ -106,60 +106,53 @@ fn propagate_past_gate(dt: f64, steps: usize) -> f64 {
     peak(&solver)
 }
 
-/// **Regression (#1358): the spectral path is gated by the k-space bound.**
+/// **Regression (#1865): the spectral reference speed is `max(c0)`.**
 ///
-/// With `c_max = 3000 m/s` over three quarters of the grid and
-/// `c_ref = 2625 m/s`, the k-space bound is `ν = c_max·dt/dx ≈ 0.447`; the
-/// second-order staggered stencil limit `1/√3 ≈ 0.577` that gated this path
-/// before admitted a step at `ν = 0.52` that grows without bound.
+/// FDTD built κ with the mean (2625 m/s here) while PSTD and k-Wave use
+/// `c_max`, so FDTD refused `ν = c_max·dt/dx ≈ 0.52`, a step PSTD admits on
+/// the same medium. With `c_ref = c_max` the bound at the sampled speed is
+/// infinite; the k-space formula (#1358) still governs a later speed above
+/// `c_ref`.
 #[test]
-fn spectral_construction_uses_kspace_bound() {
-    let limit = kspace_limit();
-    let stencil_limit = DX / (3.0_f64.sqrt() * C_HIGH);
+fn spectral_reference_speed_is_the_sampled_maximum() {
+    let dt = 0.9 * stencil_limit();
+    let solver = build_two_speed(dt).expect("c_ref = c_max admits any step");
+    assert_eq!(solver.reference_sound_speed(), C_HIGH);
+    assert!(solver.max_stable_dt(C_HIGH).is_infinite());
+    let faster = 1.25 * C_HIGH;
+    let reported = solver.max_stable_dt(faster) / solver.config.cfl_factor;
+    let expected = kspace_bound(C_HIGH, faster);
     assert!(
-        limit < 0.8 * stencil_limit,
-        "fixture must separate the bounds"
-    );
-
-    let between = 0.9 * stencil_limit;
-    let err = build_two_speed(between)
-        .expect_err("a step past the k-space bound must be refused on the spectral path");
-    assert!(err.to_string().contains("dt"), "{err}");
-    build_two_speed(1.01 * limit).expect_err("1% past the k-space bound must be refused");
-    let solver = build_two_speed(0.99 * limit).expect("1% inside the k-space bound constructs");
-    let reported = solver.max_stable_dt(C_HIGH) / solver.config.cfl_factor;
-    assert!(
-        (reported / limit - 1.0).abs() < 1e-12,
-        "{reported} vs {limit}"
+        (reported / expected - 1.0).abs() < 1e-12,
+        "{reported} vs {expected}"
     );
 }
 
-/// The bound is the edge of the production spectral kernels: bounded at
-/// 0.95×, growing at 1.1× and at the step the stencil gate used to admit.
+/// The production spectral kernels with κ built on `c_max` stay bounded at
+/// the step the stencil and the mean-reference gates refused; κ built on the
+/// mean grows there, which is why the mean needed its finite bound
+/// (k-Wave `checkStability.m`).
 #[test]
-fn spectral_kernels_are_bounded_inside_and_grow_outside_the_kspace_bound() {
-    let limit = kspace_limit();
-    let mut inside = build_two_speed(0.95 * limit).unwrap();
-    seed_checkerboard(&mut inside);
-    for _ in 0..300 {
-        inside.step_forward().unwrap();
-    }
-    let p_inside = peak(&inside);
+fn max_reference_kernels_are_bounded_where_the_mean_reference_grows() {
+    let dt = 0.9 * stencil_limit();
     assert!(
-        p_inside.is_finite() && p_inside < 10.0,
-        "0.95x grew to {p_inside}"
+        dt > kspace_bound(mean_speed(), C_HIGH),
+        "fixture past the mean bound"
     );
-
-    // 1.1x the bound, and the step the stencil gate admitted (0.9x its limit).
-    let old_gate = 0.9 * DX / (3.0_f64.sqrt() * C_HIGH);
-    for dt in [1.1 * limit, old_gate] {
-        let p = propagate_past_gate(dt, 300);
-        assert!(
-            !p.is_finite() || p > 1.0e3,
-            "{:.3}x the k-space bound must grow, peak {p}",
-            dt / limit
-        );
+    let mut solver = build_two_speed(dt).unwrap();
+    seed_checkerboard(&mut solver);
+    for _ in 0..300 {
+        solver.step_forward().unwrap();
     }
+    let p = peak(&solver);
+    assert!(p.is_finite() && p < 10.0, "c_ref = c_max grew to {p}");
+
+    let p_mean = propagate_with_reference(mean_speed(), dt, 300);
+    assert!(
+        !p_mean.is_finite() || p_mean > 1.0e3,
+        "κ on the mean must grow at {:.3}x its bound, peak {p_mean}",
+        dt / kspace_bound(mean_speed(), C_HIGH)
+    );
 }
 
 /// Seed a broadband field (a fixed linear congruential sequence in
@@ -246,11 +239,12 @@ fn homogeneous_spectral_step_is_not_stencil_limited() {
 
 /// **Regression: the homogeneous verdict does not depend on rounding.**
 ///
-/// `c_ref` is the mean of `c0`. For `c = 1482.3 m/s` the plain f64 mean of
-/// 16³ and 32³ equal cells lands one ulp below `c` (on 8³ it lands above), so
+/// When `c_ref` was the mean of `c0`, for `c = 1482.3 m/s` the plain f64
+/// mean of 16³ and 32³ equal cells landed one ulp below `c` (on 8³ above), so
 /// `c_max > c_ref` and the gate fell to the asin branch: in 3-D that is the
 /// stencil value `ν = 1/√3 ≈ 0.577`, and `ν = 0.6` was refused on 16³ and
-/// 32³ but admitted on 8³. A uniform medium has `c_ref = c_max = c` exactly,
+/// 32³ but admitted on 8³. `c_ref = max(c0)` does not round, so a uniform
+/// medium has `c_ref = c_max = c` exactly,
 /// so every grid size admits the step (k-Wave `checkStability.m`:
 /// `dt_stability_limit = Inf` when `c_ref ≥ c_max`).
 #[test]
@@ -373,7 +367,7 @@ fn yoshida4_cap_lies_inside_the_composition_edge() {
 fn gpu_acceleration_is_refused_on_the_spectral_path() {
     let gpu = FdtdConfig {
         enable_gpu_acceleration: true,
-        ..spectral_config(0.5 * kspace_limit())
+        ..spectral_config(0.5 * stencil_limit())
     };
     assert!(gpu.validate().is_err());
     let grid = Grid::new(N, N, N, DX, DX, DX).unwrap();
@@ -383,7 +377,7 @@ fn gpu_acceleration_is_refused_on_the_spectral_path() {
     };
     assert!(err.to_string().contains("enable_gpu_acceleration"), "{err}");
 
-    let mut solver = build_two_speed(0.5 * kspace_limit()).unwrap();
+    let mut solver = build_two_speed(0.5 * stencil_limit()).unwrap();
     solver.config.enable_gpu_acceleration = true;
     assert!(solver.step_forward().is_err());
 }

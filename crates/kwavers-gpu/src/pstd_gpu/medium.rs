@@ -3,7 +3,7 @@
 use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_grid::Grid;
 use kwavers_medium::absorption::power_law::reference_loss_from_decibels_per_centimetre;
-use kwavers_medium::{core::MIN_PHYSICAL_SOUND_SPEED, Medium};
+use kwavers_medium::Medium;
 use kwavers_solver::forward::pstd::config::PowerLawDispersion;
 
 /// Distance from a degenerate exponent (`y = 0`, or `y = 1` for the causal
@@ -190,14 +190,15 @@ impl PstdMediumSnapshot {
         let mut bon_a_flat = Vec::with_capacity(total);
         let mut absorption =
             PowerLawResolver::new(alpha_coeff_db, alpha_power, power_law_dispersion, total)?;
-        let mut c_ref = MIN_PHYSICAL_SOUND_SPEED;
+        // The reference speed every acoustic solver shares (#1865): the
+        // maximum of the sampled sound speed, refusing NaN and c ≤ 0.
+        let c_ref = kwavers_medium::reference_sound_speed(medium, grid)?;
 
         for ix in 0..grid.nx {
             for iy in 0..grid.ny {
                 for iz in 0..grid.nz {
                     let flat = c0_flat.len();
                     let sound_speed = medium.sound_speed(ix, iy, iz).into_base();
-                    c_ref = c_ref.max(sound_speed);
                     c0_flat.push(sound_speed as f32);
                     rho0_flat.push(medium.density(ix, iy, iz).into_base() as f32);
                     bon_a_flat.push((medium.nonlinearity(ix, iy, iz).into_base() / 2.0) as f32);
