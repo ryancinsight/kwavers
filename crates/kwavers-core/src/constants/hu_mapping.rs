@@ -27,9 +27,10 @@
 //! [`HuAcousticModel::default`] keeps the Schneider density and sound-speed
 //! slopes at and above the fat anchor (HU -100). At and below the shared air
 //! anchor (HU -950) density and sound speed are dry air, with a linear lung
-//! segment between the two anchors. Kosciessa brackets overwrite the
-//! absorption, fraction, and thermal endpoints and leave the density and
-//! sound-speed map, air segment included.
+//! segment between the two anchors. On either path the absorption fraction is
+//! the attenuation-weighted share of the loss that path stores. Kosciessa
+//! brackets overwrite the absorption, fraction, and thermal endpoints and
+//! leave the density and sound-speed map, air segment included.
 //!
 //! ## References
 //! - Schneider U, Pedroni E, Lomax A (1996). *Phys. Med. Biol.* 41(1), 111–124.
@@ -50,14 +51,36 @@ use crate::error::{KwaversError, KwaversResult};
 use crate::units::{
     reference_loss_from_decibels_per_centimetre, reference_loss_to_decibels_per_centimetre,
 };
+use aequitas::systems::si::quantities::{
+    AcousticImpedance, Dimensionless, Frequency, MassDensity, ReciprocalLength, Velocity,
+};
 
 /// Standard HU of the dry-air plateau on both default calibrations.
 const REFERENCE_AIR_HU: f64 = -950.0;
 /// Standard HU where the default Schneider slopes resume (fat).
 const REFERENCE_FAT_HU: f64 = -100.0;
-use aequitas::systems::si::quantities::{
-    AcousticImpedance, Dimensionless, Frequency, MassDensity, ReciprocalLength, Velocity,
-};
+
+/// Absorbed share of a two-endpoint linear loss blend.
+///
+/// `weight` is the right-hand weight in a common loss unit:
+/// `α = (1−w) α_left + w α_right` and
+/// `α_abs = (1−w) α_left f_left + w α_right f_right`.
+/// The fraction is `α_abs / α`. A zero blend has no heat to assign.
+fn attenuation_weighted_fraction(
+    weight: f64,
+    alpha_left: f64,
+    alpha_right: f64,
+    fraction_left: f64,
+    fraction_right: f64,
+) -> f64 {
+    let left = (1.0 - weight) * alpha_left;
+    let right = weight * alpha_right;
+    let total = left + right;
+    if total == 0.0 {
+        return 0.0;
+    }
+    (left * fraction_left + right * fraction_right) / total
+}
 
 /// Finite standard Hounsfield coordinate.
 ///
@@ -328,14 +351,13 @@ impl HuAcousticModel {
     /// variants replace both endpoints.
     #[must_use]
     pub fn absorption_fraction(&self, hu: f64) -> f64 {
-        let phi = self.bone_fraction(hu);
-        let soft = (1.0 - phi) * self.absorption_soft;
-        let bone = phi * self.absorption_bone;
-        let total = soft + bone;
-        if total == 0.0 {
-            return 0.0;
-        }
-        (soft * self.absorption_fraction_soft + bone * self.absorption_fraction_bone) / total
+        attenuation_weighted_fraction(
+            self.bone_fraction(hu),
+            self.absorption_soft,
+            self.absorption_bone,
+            self.absorption_fraction_soft,
+            self.absorption_fraction_bone,
+        )
     }
 }
 
@@ -735,6 +757,46 @@ impl CranialHuProfile {
     pub fn nonlinearity(&self, hu: f64) -> f64 {
         self.properties_from_hu(hu)
             .map_or(f64::NAN, |p| p.nonlinearity.into_base())
+    }
+
+    /// Absorbed share of this profile's stored reference loss.
+    ///
+    /// Propagation stores `α(HU)` from [`Self::properties`]. Heat must use
+    /// `α_abs = fraction · α` of that same `α` (kwavers #1726). On the
+    /// water–cortical segment
+    /// `α(φ) = (1−φ) α_water + φ α_cortical` with
+    /// `φ = (HU − HU_water) / (HU_cortical − HU_water)`, and the fraction is
+    /// `α_abs(φ) / α(φ)` for the endpoint shares `soft_fraction` and
+    /// `bone_fraction`. Those shares are the heating contract (1 and 0.28 on
+    /// the reference set; a Kosciessa bracket replaces them) and they weight
+    /// this profile's own anchor losses. At and below the water anchor every
+    /// anchor is soft tissue, so the share is `soft_fraction`. At and above
+    /// the cortical anchor the share is `bone_fraction`.
+    #[must_use]
+    pub fn absorption_fraction(&self, hu: f64, soft_fraction: f64, bone_fraction: f64) -> f64 {
+        if !hu.is_finite() || !soft_fraction.is_finite() || !bone_fraction.is_finite() {
+            return f64::NAN;
+        }
+        let water_hu = self.points[2].hu.into_hu();
+        let cortical_hu = self.points[3].hu.into_hu();
+        if hu <= water_hu {
+            return soft_fraction;
+        }
+        if hu >= cortical_hu {
+            return bone_fraction;
+        }
+        let width = cortical_hu - water_hu;
+        if width == 0.0 {
+            return soft_fraction;
+        }
+        let weight = (hu - water_hu) / width;
+        attenuation_weighted_fraction(
+            weight,
+            self.points[2].properties.reference_loss.into_base(),
+            self.points[3].properties.reference_loss.into_base(),
+            soft_fraction,
+            bone_fraction,
+        )
     }
 }
 

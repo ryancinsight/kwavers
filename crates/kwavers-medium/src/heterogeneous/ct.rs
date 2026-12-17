@@ -61,9 +61,10 @@ impl<'a> CtMediumBuilder<'a> {
     }
 
     /// Map density, sound speed, loss, exponent and B/A from the piecewise
-    /// cranial profile. Absorption fraction and thermal endpoints still come
-    /// from [`HuAcousticModel`], including a Kosciessa bracket applied with
-    /// [`Self::with_model`].
+    /// cranial profile. The absorption fraction is the attenuation-weighted
+    /// share of that same stored loss. The soft and bone shares, and the
+    /// thermal endpoints, still come from [`HuAcousticModel`], so a Kosciessa
+    /// bracket applied with [`Self::with_model`] moves those shares.
     #[must_use]
     pub fn with_cranial_profile(mut self, profile: CranialHuProfile) -> Self {
         self.cranial = Some(profile);
@@ -110,8 +111,9 @@ impl<'a> CtMediumBuilder<'a> {
             })?;
 
         // Schneider ρ, c, α, y and B/A, unless a piecewise cranial profile is
-        // supplied. Absorption fraction and thermal endpoints follow
-        // `HuAcousticModel`, so a Kosciessa bracket still moves those fields.
+        // supplied. Thermal endpoints follow `HuAcousticModel`, so a Kosciessa
+        // bracket still moves them. The absorption fraction below is the
+        // share of whichever α(HU) this branch stored.
         if let Some(profile) = cranial {
             medium.reference_frequency = CT_LOSS_REFERENCE_FREQUENCY;
             for i in 0..dims.0 {
@@ -139,8 +141,21 @@ impl<'a> CtMediumBuilder<'a> {
             medium.nonlinearity = self.ct.mapv(|hu| model.nonlinearity(hu));
             medium.b_a = medium.nonlinearity.clone();
         }
-        medium.absorption_fraction =
-            AbsorptionField::from_base(self.ct.mapv(|hu| model.absorption_fraction(hu)));
+        // One loss law for propagation and heat (kwavers #1726). The voxel
+        // stores α from the calibration that also supplied ρ and c: the
+        // Schneider blend, or the cranial water–cortical blend when a profile
+        // is set. The fraction is α_abs/α of that same blend,
+        // α_abs(φ) = (1−φ) α_soft f_soft + φ α_bone f_bone, so
+        // fraction · α_stored is the absorbed part of the stored loss.
+        // f_soft and f_bone stay on `HuAcousticModel` because a Kosciessa
+        // bracket replaces those endpoint shares; it does not replace the
+        // cranial α(HU) already written into `medium.absorption`.
+        let soft_fraction = model.absorption_fraction_soft;
+        let bone_fraction = model.absorption_fraction_bone;
+        medium.absorption_fraction = AbsorptionField::from_base(self.ct.mapv(|hu| match cranial {
+            Some(profile) => profile.absorption_fraction(hu, soft_fraction, bone_fraction),
+            None => model.absorption_fraction(hu),
+        }));
         medium.specific_heat = self.ct.mapv(|hu| model.specific_heat(hu));
         medium.thermal_conductivity = self.ct.mapv(|hu| model.thermal_conductivity(hu));
 
@@ -152,8 +167,11 @@ impl<'a> CtMediumBuilder<'a> {
 #[cfg(test)]
 mod tests {
     use super::CtMediumBuilder;
+    use crate::bracketing::hu_model_for_bracket;
     use crate::{AcousticProperties, CoreMedium};
-    use kwavers_core::constants::hu_mapping::HuAcousticModel;
+    use aequitas::systems::si::quantities::ReciprocalLength;
+    use kwavers_core::constants::bracketing::PropertyBracket;
+    use kwavers_core::constants::hu_mapping::{CranialHuProfile, HuAcousticModel};
     use kwavers_core::error::KwaversError;
     use kwavers_grid::Grid;
     use leto::Array3;
@@ -274,5 +292,125 @@ mod tests {
         assert_eq!(medium.density(1, 0, 0).into_base(), model.density(1000.0));
         assert!((model.density(1000.0) - (1000.0 + 0.96 * 1000.0)).abs() < 1e-9);
         assert!((model.sound_speed(1000.0) - (1500.0 + 0.76 * 1000.0)).abs() < 1e-9);
+    }
+
+    /// Water–cortical blend of the profile's own anchor losses.
+    fn cranial_mixture(
+        hu: f64,
+        alpha_soft: f64,
+        alpha_bone: f64,
+        f_soft: f64,
+        f_bone: f64,
+    ) -> (f64, f64) {
+        let phi = (hu / 1500.0).clamp(0.0, 1.0);
+        let alpha = (1.0 - phi).mul_add(alpha_soft, phi * alpha_bone);
+        let absorbed = (1.0 - phi) * alpha_soft * f_soft + phi * alpha_bone * f_bone;
+        (alpha, absorbed)
+    }
+
+    // Heating's α_abs and the stored loss are one blend. The Schneider
+    // fraction, applied to the cranial loss, is a different blend.
+    #[test]
+    fn cranial_heating_uses_the_stored_loss() {
+        let hus = [-1000.0, 0.0, 250.0, 500.0, 1000.0, 1500.0];
+        let grid = Grid::new(hus.len(), 1, 1, 1e-3, 1e-3, 1e-3).expect("valid grid");
+        let mut ct = Array3::<f64>::zeros((hus.len(), 1, 1));
+        for (i, hu) in hus.iter().enumerate() {
+            ct[[i, 0, 0]] = *hu;
+        }
+        let profile = CranialHuProfile::default();
+        let model = HuAcousticModel::default();
+        let medium = CtMediumBuilder::new(&ct, &grid)
+            .with_cranial_profile(profile)
+            .build()
+            .unwrap();
+        let alpha_soft = profile
+            .properties_from_hu(0.0)
+            .unwrap()
+            .reference_loss
+            .into_base();
+        let alpha_bone = profile
+            .properties_from_hu(1500.0)
+            .unwrap()
+            .reference_loss
+            .into_base();
+        for (i, &hu) in hus.iter().enumerate() {
+            let stored = medium.absorption.get([i, 0, 0]).into_base();
+            let from_profile = profile
+                .properties_from_hu(hu)
+                .unwrap()
+                .reference_loss
+                .into_base();
+            assert!((stored - from_profile).abs() < 1e-12, "HU {hu} stored loss");
+            let fraction = medium.absorption_fraction_at([i, 0, 0]);
+            let absorbed = medium.absorbed_absorption_at([i, 0, 0]);
+            assert!((absorbed - fraction * stored).abs() < 1e-12);
+            if hu >= 0.0 {
+                let (alpha, alpha_abs) = cranial_mixture(
+                    hu,
+                    alpha_soft,
+                    alpha_bone,
+                    model.absorption_fraction_soft,
+                    model.absorption_fraction_bone,
+                );
+                assert!((stored - alpha).abs() < 1e-12, "HU {hu} α");
+                assert!(
+                    (absorbed - alpha_abs).abs() < 1e-12,
+                    "HU {hu}: heat {absorbed}, mixture {alpha_abs}"
+                );
+                if hu > 0.0 && hu < 1500.0 {
+                    let schneider_heat = model.absorption_fraction(hu) * stored;
+                    assert!(
+                        (schneider_heat - alpha_abs).abs() > 1e-3,
+                        "HU {hu}: Schneider fraction reproduces cranial heat"
+                    );
+                }
+            } else {
+                assert!((fraction - model.absorption_fraction_soft).abs() < 1e-12);
+                assert!(absorbed.abs() < 1e-12, "lossless air still heats");
+            }
+        }
+        assert!((medium.absorption_fraction_at([2, 0, 0]) - 0.451_428_571_428_571_4).abs() < 1e-12);
+        assert!((medium.absorption_fraction_at([3, 0, 0]) - 0.36).abs() < 1e-12);
+        assert!((medium.absorption_fraction_at([4, 0, 0]) - 0.301_818_181_818_181_8).abs() < 1e-12);
+    }
+
+    // A scanner loss anchor and a Kosciessa share both move heat, and both
+    // stay on the loss the profile stored.
+    #[test]
+    fn cranial_heat_tracks_the_profile_loss_and_the_bracket_share() {
+        let mut points = *CranialHuProfile::default().points();
+        let doubled = points[3].properties.reference_loss.into_base() * 2.0;
+        points[3].properties.reference_loss = ReciprocalLength::from_base(doubled);
+        let profile = CranialHuProfile::new(points).expect("valid scanner loss");
+        let grid = Grid::new(1, 1, 1, 1e-3, 1e-3, 1e-3).expect("valid grid");
+        let ct = Array3::from_elem((1, 1, 1), 750.0);
+        let bracket = hu_model_for_bracket(PropertyBracket::Conservative);
+        let medium = CtMediumBuilder::new(&ct, &grid)
+            .with_model(bracket)
+            .with_cranial_profile(profile)
+            .build()
+            .unwrap();
+        let stored = medium.absorption.get([0, 0, 0]).into_base();
+        let alpha_soft = profile
+            .properties_from_hu(0.0)
+            .unwrap()
+            .reference_loss
+            .into_base();
+        let alpha_bone = profile
+            .properties_from_hu(1500.0)
+            .unwrap()
+            .reference_loss
+            .into_base();
+        assert!((alpha_bone - doubled).abs() < 1e-12);
+        let (alpha, alpha_abs) = cranial_mixture(
+            750.0,
+            alpha_soft,
+            alpha_bone,
+            bracket.absorption_fraction_soft,
+            bracket.absorption_fraction_bone,
+        );
+        assert!((stored - alpha).abs() < 1e-12);
+        assert!((medium.absorbed_absorption_at([0, 0, 0]) - alpha_abs).abs() < 1e-12);
     }
 }
