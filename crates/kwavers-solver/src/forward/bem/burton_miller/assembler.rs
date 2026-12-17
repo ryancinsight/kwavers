@@ -35,6 +35,19 @@ use kwavers_core::error::{KwaversError, KwaversResult};
 /// not regularised: with C⁰ linear elements the HBIE is not defined at a node
 /// (Martin & Rizzo 1996), so the α-part of those entries is only a quadrature
 /// estimate.
+///
+/// # Status: only α = 0 is verified (kwavers #1408)
+///
+/// With α ≠ 0 the assembled system does **not** converge under mesh
+/// refinement. For the interior plane wave on an icosphere at k = 2, the
+/// HBIE-only residual ‖T p − (K' − ½I) q‖ / ‖(K' − ½I) q‖ of the exact
+/// solution was 7.2, 17.6 and 38.5 at refinement levels 1, 2 and 3 for
+/// α = ±i/k: it roughly doubles each level instead of shrinking. The default
+/// [`BurtonMillerConfig`] (α = −i/k) is therefore not usable for solving
+/// yet. The sphere and Gauss-identity tests check the CBIE part and the jump
+/// terms with α = 0 only. Until T is regularised (e.g. the Liu–Rizzo weakly
+/// singular form), build with
+/// `with_coupling_alpha(Complex64::ZERO)` or use [`crate::forward::bem::BemSolver`].
 #[derive(Debug)]
 pub struct BurtonMillerAssembler {
     pub(super) config: BurtonMillerConfig,
