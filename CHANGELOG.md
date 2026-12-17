@@ -37,6 +37,7 @@
 - [patch] `BowlTransducer::oneil_solution` follows O'Neil (1949): the rim is at the cap height `h`, the amplitude is divided by `|1 − z/R|`, and the focus reaches the gain `p0·k·h` (#1348).
 - [patch] Focused bowl, multi-bowl and arc sources retard each element by its distance to the field point, so their fields focus instead of peaking at the face. `FocusedSource` fires off-centre foci farthest element first, using the new `BowlTransducer::firing_delays` (#1349).
 - [patch] `UltrafastPlaneWave` beamforming delays and delay surfaces include the receive leg `√((x − x_e)² + z²)` and each pixel's lateral position. Reception delays are that receive leg, and transmission delays launch the requested tilt instead of its mirror. The laws live in `kwavers_math::geometry::delays` (#1353).
+- [patch] The elastic PSTD orchestrator builds its wavenumber axes with the shared `KSpaceCalculator::generate_k_axis` (new, `fftfreq` ordering). Its local copy split at `i < n/2`, so on odd extents the top positive bin got `−(n+1)/2·dk` and that mode propagated 1–13 % fast. The PSTD spectral derivative operator, `ElasticWave` and the angular-spectrum FWI operator drop the same copy (#1814).
 
 ## 5.2.0 Physics and Solver (2026-11-22)
 

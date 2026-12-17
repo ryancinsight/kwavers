@@ -53,7 +53,9 @@
 
 use kwavers_core::constants::numerical::TWO_PI;
 use kwavers_core::error::{KwaversError, KwaversResult};
-use kwavers_math::fft::{fft_1d_complex_inplace, ifft_1d_complex_inplace, Complex64};
+use kwavers_math::fft::{
+    fft_1d_complex_inplace, ifft_1d_complex_inplace, Complex64, KSpaceCalculator,
+};
 use leto::Array1 as LetoArray1;
 use leto::{Array1, Array3, ArrayView3};
 use moirai_parallel::{for_each_chunk_mut_enumerated_with, map_collect_index_with, Adaptive};
@@ -138,17 +140,10 @@ impl SpectralDerivativeOperator {
         }
     }
 
-    /// Compute wavenumber array: k\[n\] = 2π·n/(N·Δx) for n < N/2, 2π·(n-N)/(N·Δx) otherwise.
+    /// FFT-order wavenumber array from the shared generator
+    /// (NumPy/Apollo `fftfreq` ordering, correct for odd `n`; kwavers#1814).
     fn compute_wavenumbers(n: usize, dx: f64) -> Array1<f64> {
-        let mut k = Array1::zeros(n);
-        let norm = TWO_PI / (n as f64 * dx);
-        for i in 0..n / 2 {
-            k[i] = i as f64 * norm;
-        }
-        for i in n / 2..n {
-            k[i] = (i as f64 - n as f64) * norm;
-        }
-        k
+        KSpaceCalculator::generate_k_vector(n, dx)
     }
 
     /// Compute 2/3-rule dealiasing filter (sets |k| > 2π/(3Δx) to zero).

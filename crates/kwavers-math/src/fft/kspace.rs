@@ -27,6 +27,19 @@ impl KSpaceCalculator {
             .expect("k-space length")
             .mapv(|cycles_per_unit| TWO_PI * cycles_per_unit)
     }
+
+    /// [`Self::generate_k_vector`] laid out as an `(n, 1, 1)` array, ready to
+    /// broadcast along one axis of a 3-D spectral operator.
+    ///
+    /// Bins follow NumPy/Apollo `fftfreq` ordering: `k[i] = i·dk` for
+    /// `i ≤ (n−1)/2` and `(i−n)·dk` otherwise, with `dk = 2π/(n·dx)`. For odd
+    /// `n` the top positive bin `(n−1)/2` therefore stays below Nyquist with
+    /// a positive sign (kwavers#1814); for even `n` bin `n/2` is `−π/dx`.
+    #[must_use]
+    pub fn generate_k_axis(n: usize, dx: f64) -> Array3<f64> {
+        let k = Self::generate_k_vector(n, dx);
+        Array3::from_shape_fn([n, 1, 1], |[i, _, _]| k[i])
+    }
 }
 
 /// Build a 1-D vector of signed wavenumbers using the **positive-Nyquist**
@@ -190,6 +203,35 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    /// Odd `n` keeps the top positive bin `(n−1)/2` at `+(n−1)/2·dk` and its
+    /// conjugate at `−(n−1)/2·dk`, matching NumPy `fftfreq` (kwavers#1814).
+    #[test]
+    fn k_axis_is_antisymmetric_for_odd_extents() {
+        let (n, dx) = (9_usize, 1.0e-3);
+        let dk = std::f64::consts::TAU / (n as f64 * dx);
+        let k = KSpaceCalculator::generate_k_axis(n, dx);
+        assert_eq!(k.shape(), [n, 1, 1]);
+        for i in 0..n {
+            let signed = if i <= (n - 1) / 2 {
+                i as f64
+            } else {
+                i as f64 - n as f64
+            };
+            assert!(
+                (k[[i, 0, 0]] - signed * dk).abs() <= 1e-9 * dk,
+                "k[{i}] = {}, expected {}",
+                k[[i, 0, 0]],
+                signed * dk
+            );
+        }
+        for i in 1..n {
+            assert!(
+                (k[[i, 0, 0]] + k[[n - i, 0, 0]]).abs() <= 1e-9 * dk,
+                "k[{i}] + k[n-{i}]"
+            );
         }
     }
 }

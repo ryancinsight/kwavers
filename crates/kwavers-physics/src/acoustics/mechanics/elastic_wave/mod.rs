@@ -3,7 +3,6 @@
 //! This module implements elastic wave physics in heterogeneous media,
 //! following SOLID/CUPID principles with proper domain separation.
 
-use kwavers_core::constants::numerical::TWO_PI;
 pub mod fields;
 pub mod metrics;
 pub mod mode_conversion;
@@ -15,6 +14,7 @@ mod tests;
 
 use kwavers_core::error::{KwaversResult, PhysicsError};
 use kwavers_grid::Grid;
+use kwavers_math::fft::KSpaceCalculator;
 use kwavers_medium::Medium;
 
 use leto::{Array3, Array4};
@@ -83,9 +83,9 @@ impl ElasticWave {
         }
 
         // Create wavenumber arrays
-        let kx = Self::create_wavenumber_array(nx, dx);
-        let ky = Self::create_wavenumber_array(ny, dy);
-        let kz = Self::create_wavenumber_array(nz, dz);
+        let kx = KSpaceCalculator::generate_k_axis(nx, dx);
+        let ky = KSpaceCalculator::generate_k_axis(ny, dy);
+        let kz = KSpaceCalculator::generate_k_axis(nz, dz);
 
         Ok(Self {
             kx,
@@ -99,21 +99,6 @@ impl ElasticWave {
             stiffness_tensors: None,
             interface_mask: None,
         })
-    }
-
-    /// Create wavenumber array for spectral methods
-    fn create_wavenumber_array(n: usize, dx: f64) -> Array3<f64> {
-        let mut k = Array3::zeros([n, 1, 1]);
-        let dk = TWO_PI / (n as f64 * dx);
-
-        for i in 0..n / 2 {
-            k[[i, 0, 0]] = i as f64 * dk;
-        }
-        for i in n / 2..n {
-            k[[i, 0, 0]] = (i as f64 - n as f64) * dk;
-        }
-
-        k
     }
 
     /// Enable anisotropic mode with given properties
