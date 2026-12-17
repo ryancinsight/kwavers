@@ -109,6 +109,27 @@ def test_spectral_profiles_reject_a_five_percent_gain_error(solver_type, gain):
     assert not get_solver_tolerance_profile(solver_type).accepts(_gain_metrics(gain))
 
 
+@pytest.mark.parametrize("gain", [0.8, 1.2])
+def test_fdtd_amplitude_bound_alone_rejects_a_twenty_percent_gain(gain):
+    """Only ``amplitude_ratio_tol`` stands between FDTD and a 20 % gain error.
+
+    ``s·ref`` scores L2 = L∞ = 0.2 and r = 1, inside the FDTD L2 (0.25), L∞
+    (0.40) and correlation (0.98) bounds, so the rejection must come from the
+    15 % amplitude bound and from nothing else. For PSTD and hybrid the 2 %
+    bound is implied by L2 < 0.01 (|‖t‖ - ‖r‖| ≤ ‖t - r‖), so FDTD is where the
+    amplitude check carries weight (#1512).
+    """
+    profile = get_solver_tolerance_profile("fdtd")
+    metrics = _gain_metrics(gain)
+    assert metrics["l2_error"] < profile.l2_max
+    assert metrics["linf_error"] < profile.linf_max
+    assert metrics["correlation"] > profile.corr_min
+    failures = profile.failures(metrics)
+    assert len(failures) == 1, failures
+    assert failures[0].startswith("|rms ratio - 1|"), failures
+    assert not profile.accepts(metrics)
+
+
 @pytest.mark.parametrize("solver_type", ["fdtd", "pstd", "hybrid"])
 def test_profiles_accept_the_reference_itself(solver_type):
     """The bounds are not so tight that an exact match fails them."""
