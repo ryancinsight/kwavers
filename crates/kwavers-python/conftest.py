@@ -155,34 +155,19 @@ def compute_cfl_dt(dx, sound_speed, cfl=0.3):
     return cfl * dx / sound_speed
 
 
-def compute_error_metrics(reference, test):
-    """Compute L2, Linf, correlation and RMS ratio between two signals.
+# Import the same metric implementation as the installed comparison bridge.
+# A source-only pytest run may not have the compiled extension. Load the pure
+# NumPy module directly in that case without importing pykwavers.__init__.
+if _HAS_EXTENSION:
+    from pykwavers._comparison_metrics import compute_error_metrics
+else:
+    from importlib.util import module_from_spec, spec_from_file_location
 
-    ``rms_ratio = rms(test) / rms(reference)`` is the amplitude metric the
-    pykwavers.comparison tolerance profiles bound (#1512).
-    """
-    min_len = min(len(reference.flatten()), len(test.flatten()))
-    ref = reference.flatten()[:min_len].astype(np.float64)
-    tst = test.flatten()[:min_len].astype(np.float64)
-
-    ref_norm = np.linalg.norm(ref)
-    if ref_norm < 1e-30:
-        return {"l2_error": 0.0, "linf_error": 0.0, "correlation": 1.0, "rms_ratio": 1.0}
-
-    l2_error = float(np.linalg.norm(tst - ref) / ref_norm)
-    linf_error = float(np.max(np.abs(tst - ref)) / np.max(np.abs(ref))) if np.max(np.abs(ref)) > 0 else 0.0
-
-    if np.std(ref) > 1e-30 and np.std(tst) > 1e-30:
-        correlation = float(np.corrcoef(ref, tst)[0, 1])
-    else:
-        correlation = 1.0 if np.allclose(ref, tst) else 0.0
-
-    # Equal lengths, so the RMS ratio is the ratio of the norms.
-    rms_ratio = float(np.linalg.norm(tst) / ref_norm)
-
-    return {
-        "l2_error": l2_error,
-        "linf_error": linf_error,
-        "correlation": correlation,
-        "rms_ratio": rms_ratio,
-    }
+    spec = spec_from_file_location(
+        "_comparison_metrics",
+        ROOT / "python" / "pykwavers" / "_comparison_metrics.py",
+    )
+    assert spec is not None and spec.loader is not None
+    metrics_module = module_from_spec(spec)
+    spec.loader.exec_module(metrics_module)
+    compute_error_metrics = metrics_module.compute_error_metrics
