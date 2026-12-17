@@ -17,9 +17,22 @@
 //! | `nx`      | `grid.ny`     |
 //! | `ny`      | `grid.nz`     |
 //! | `nz`      | `grid.nx`     |
-//! | `dx`      | `grid.dy`     |
+//! | `dx`      | `grid.dy` (= `grid.dz`) |
 //! | `dz`      | `grid.dx`     |
+//!
+//! [`KZKConfig`] has one transverse spacing, so the adapter requires
+//! `grid.dy == grid.dz` and rejects anisotropic transverse grids instead of
+//! silently using `grid.dy` for both axes.
+//!
+//! # Units
+//!
+//! The source plane is taken in pascals and marched at its physical
+//! amplitude, so the nonlinear term `β p ∂p/∂τ / (ρ₀c₀³)` sees the real
+//! pressure and the plane-wave shock distance `ρ₀c₀³/(βωp₀)` is the
+//! physical one (Hamilton & Blackstock 1998 §4.3, eq. 4.3.5). The volume
+//! written back holds the RMS pressure over one period in pascals.
 
+use aequitas::systems::si::quantities::Frequency;
 use kwavers_core::error::KwaversError;
 use kwavers_core::error::KwaversResult;
 use kwavers_field::mapping::UnifiedFieldType;
@@ -47,6 +60,8 @@ pub struct KzkPlugin {
     cached_volume: Option<Array3<f64>>,
     /// Current z-slice index into the cached volume.
     current_step: usize,
+    /// Source fundamental; `None` uses the medium's reference frequency.
+    source_frequency: Option<Frequency<f64>>,
 }
 
 impl std::fmt::Debug for KzkPlugin {
@@ -62,6 +77,7 @@ impl std::fmt::Debug for KzkPlugin {
                 &self.cached_volume.as_ref().map(|volume| volume.shape()),
             )
             .field("current_step", &self.current_step)
+            .field("source_frequency", &self.source_frequency)
             .finish()
     }
 }
@@ -99,7 +115,19 @@ impl KzkPlugin {
             features: SolverFeatureSet::new(),
             cached_volume: None,
             current_step: 0,
+            source_frequency: None,
         }
+    }
+
+    /// Set the source fundamental frequency marched by the solver.
+    ///
+    /// Without it the adapter uses [`Medium::reference_frequency`]. The
+    /// frequency sets the retarded-time window (one period), the Nyquist
+    /// bound on `dt` and the carrier of the source plane.
+    #[must_use]
+    pub fn with_source_frequency(mut self, frequency: Frequency<f64>) -> Self {
+        self.source_frequency = Some(frequency);
+        self
     }
 
     /// Create a KZK plugin with an explicit propagation direction.
@@ -116,7 +144,32 @@ impl KzkPlugin {
     ///
     /// Applies the coordinate mapping: KZK axial = therapy x, KZK transverse =
     /// therapy (y, z).
-    fn build_config(grid: &Grid, medium: &dyn Medium) -> KZKConfig {
+    ///
+    /// # Errors
+    ///
+    /// Returns [`KwaversError::InvalidInput`] when `grid.dy != grid.dz` (the
+    /// KZK operators use one transverse spacing) or the source frequency is
+    /// not finite and positive.
+    fn build_config(
+        grid: &Grid,
+        medium: &dyn Medium,
+        source_frequency: Option<Frequency<f64>>,
+    ) -> KwaversResult<KZKConfig> {
+        if (grid.dy - grid.dz).abs() > 1e-12 * grid.dy.max(grid.dz) {
+            return Err(KwaversError::InvalidInput(format!(
+                "KZK plugin needs equal transverse spacings, got dy = {} m and dz = {} m",
+                grid.dy, grid.dz
+            )));
+        }
+        let frequency = source_frequency
+            .unwrap_or_else(|| medium.reference_frequency())
+            .into_base();
+        if !frequency.is_finite() || frequency <= 0.0 {
+            return Err(KwaversError::InvalidInput(format!(
+                "KZK source frequency must be finite and positive, got {frequency} Hz"
+            )));
+        }
+
         let c0 = kwavers_medium::sound_speed_at(medium, 0.0, 0.0, 0.0, grid).into_base();
         let rho0 = kwavers_medium::density_at(medium, 0.0, 0.0, 0.0, grid).into_base();
         let b_over_a = medium
@@ -133,24 +186,17 @@ impl KzkPlugin {
 
         // CFL constraint: c0 * dt / dz <= 0.5 for the parabolic approximation.
         let dz = grid.dx; // therapy axial spacing → KZK axial step
-        let mut dt = 0.4 * dz / c0; // conservative CFL = 0.4
+                          // Nyquist: dt <= 1 / (20 * f_max), where f_max ≈ 10 * fundamental.
+        let dt_bound = (0.4 * dz / c0).min(1.0 / (200.0 * frequency));
 
-        // Nyquist: dt <= 1 / (20 * f_max), where f_max ≈ 10 * fundamental.
-        let frequency = 1.0e6; // 1 MHz default
-        let f_max = 10.0 * frequency;
-        let dt_nyquist = 1.0 / (20.0 * f_max);
-        if dt > dt_nyquist {
-            dt = dt_nyquist;
-        }
-
-        // Number of retarded-time samples: enough to resolve the waveform.
+        // The retarded-time window spans exactly one source period, so the
+        // periodic spectral derivative and absorption masks see a whole
+        // number of cycles (the fundamental is DFT bin 1).
         let period = 1.0 / frequency;
-        let mut nt = (period / dt).ceil() as usize;
-        if nt < 64 {
-            nt = 64; // minimum for spectral accuracy
-        }
+        let nt = ((period / dt_bound).ceil() as usize).max(64);
+        let dt = period / nt as f64;
 
-        KZKConfig {
+        Ok(KZKConfig {
             // Coordinate mapping: KZK nx,ny = therapy ny,nz (transverse);
             // KZK nz = therapy nx (axial).
             nx: grid.ny,
@@ -173,42 +219,44 @@ impl KzkPlugin {
             include_nonlinearity: true,
             frequency,
             speed_map: None,
-        }
+        })
     }
 
-    /// Extract a 2D source amplitude map from the current 3D pressure field.
+    /// Extract the source plane (Pa) from the current 3D pressure field.
     ///
-    /// Collapses the therapy axial (x) dimension by summing absolute values,
-    /// producing a `(grid.ny, grid.nz)` amplitude map that maps to KZK
-    /// transverse coordinates.
-    fn extract_source(fields: &Array4<f64>, grid: &Grid) -> Array2<f64> {
-        let kzk_nx = grid.ny;
-        let kzk_ny = grid.nz;
-        let mut source = Array2::<f64>::zeros((kzk_nx, kzk_ny));
-
+    /// The source plane is the therapy axial plane `x = ix` with the largest
+    /// peak |p|; its signed values become the KZK source amplitude map
+    /// `A(y, z)` in pascals, so a negative value is a π phase. Nothing is
+    /// normalised: the march runs at the physical amplitude (#1431).
+    fn extract_source(fields: &Array4<f64>, grid: &Grid) -> KwaversResult<Array2<f64>> {
         let pressure_field = fields
             .index_axis::<3>(0, UnifiedFieldType::Pressure.index())
-            .expect("invariant: pressure field index within field stack");
+            .map_err(|err| {
+                KwaversError::InvalidInput(format!("KZK plugin: no pressure field: {err}"))
+            })?;
 
+        let mut source_x = 0;
+        let mut source_peak = 0.0_f64;
+        for ix in 0..grid.nx {
+            let mut plane_peak = 0.0_f64;
+            for iy in 0..grid.ny {
+                for iz in 0..grid.nz {
+                    plane_peak = plane_peak.max(pressure_field[[ix, iy, iz]].abs());
+                }
+            }
+            if plane_peak > source_peak {
+                source_peak = plane_peak;
+                source_x = ix;
+            }
+        }
+
+        let mut source = Array2::<f64>::zeros((grid.ny, grid.nz));
         for iy in 0..grid.ny {
             for iz in 0..grid.nz {
-                let mut amp = 0.0_f64;
-                for ix in 0..grid.nx {
-                    amp += pressure_field[[ix, iy, iz]].abs();
-                }
-                source[[iy, iz]] = amp;
+                source[[iy, iz]] = pressure_field[[source_x, iy, iz]];
             }
         }
-
-        // Normalise so the peak amplitude is 1 Pa (unit source).
-        let peak = source.iter().cloned().fold(0.0_f64, f64::max);
-        if peak > 0.0 {
-            for v in source.iter_mut() {
-                *v /= peak;
-            }
-        }
-
-        source
+        Ok(source)
     }
 }
 
@@ -224,7 +272,7 @@ impl crate::plugin::Plugin for KzkPlugin {
     }
 
     fn initialize(&mut self, grid: &Grid, medium: &dyn Medium) -> KwaversResult<()> {
-        let config = Self::build_config(grid, medium);
+        let config = Self::build_config(grid, medium, self.source_frequency)?;
 
         let solver = KZKSolver::from_feature_set(config.clone(), self.features).map_err(|msg| {
             KwaversError::InternalError(format!("KZKSolver::from_feature_set failed: {msg}"))
@@ -253,17 +301,21 @@ impl crate::plugin::Plugin for KzkPlugin {
                 KwaversError::InternalError("KzkPlugin::update called before initialize".to_owned())
             })?;
 
-            let source = Self::extract_source(fields, grid);
-            solver.set_source(source, 1.0e6);
+            let source = Self::extract_source(fields, grid)?;
+            let frequency = solver.config.frequency;
+            solver.set_source(source, frequency);
 
             // Collect RMS at each z-plane → volume shape (kzk_nx, kzk_ny, nz).
+            // Plane iz is at z = iz·dz, so plane 0 is the source plane.
             let kzk_nx = solver.config.nx;
             let kzk_ny = solver.config.ny;
             let total_z = solver.config.nz;
             let mut volume = Array3::<f64>::zeros((kzk_nx, kzk_ny, total_z));
 
             for iz in 0..total_z {
-                solver.step();
+                if iz > 0 {
+                    solver.step();
+                }
                 let rms_2d = solver.current_field(); // (kzk_nx, kzk_ny)
                 for i in 0..kzk_nx {
                     for j in 0..kzk_ny {
