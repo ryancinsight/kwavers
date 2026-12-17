@@ -13,7 +13,8 @@ pub struct RegularizationConfig {
     pub l1_weight: f64,
     /// Depth weighting exponent (0 = none, typical: 2.0)
     pub depth_weighting_exponent: f64,
-    /// Small value for TV to avoid division by zero
+    /// TV smoothing parameter ε, added to the squared gradient norm:
+    /// `√(|∇m|² + ε)` (Vogel 2002, eq. 8.4, β = ε)
     pub tv_epsilon: f64,
 }
 
@@ -55,6 +56,13 @@ impl RegularizationConfig {
     #[must_use]
     pub fn with_tv(mut self, weight: f64) -> Self {
         self.tv_weight = weight;
+        self
+    }
+
+    /// Set the TV smoothing parameter ε in `√(|∇m|² + ε)`
+    #[must_use]
+    pub fn with_tv_epsilon(mut self, epsilon: f64) -> Self {
+        self.tv_epsilon = epsilon;
         self
     }
 

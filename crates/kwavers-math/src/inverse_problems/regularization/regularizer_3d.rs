@@ -1,6 +1,6 @@
 //! `ModelRegularizer3D` — regularization on 3D spatial model arrays.
 
-use super::{config::RegularizationConfig, ops::for_each_pair_mut};
+use super::{config::RegularizationConfig, ops::for_each_pair_mut, total_variation};
 use leto::Array3;
 
 /// 3D Model Regularizer
@@ -47,30 +47,15 @@ impl ModelRegularizer3D {
         for_each_pair_mut(gradient.view_mut(), model.view(), |g, m| *g += weight * m);
     }
 
-    /// Apply Total Variation regularization
-    /// Edge-preserving penalty: grad_reg = λ·∇·(∇m/|∇m|)
+    /// Add the smoothed total-variation gradient `λ·(−div(∇m/√(|∇m|² + ε)))`;
+    /// see the shared, dimension-generic `total_variation` module.
     fn apply_total_variation(&self, gradient: &mut Array3<f64>, model: &Array3<f64>) {
-        let [nx, ny, nz] = model.shape();
-        let eps = self.config.tv_epsilon;
-
-        for i in 1..nx - 1 {
-            for j in 1..ny - 1 {
-                for k in 1..nz - 1 {
-                    let dx = model[[i + 1, j, k]] - model[[i, j, k]];
-                    let dy = model[[i, j + 1, k]] - model[[i, j, k]];
-                    let dz = model[[i, j, k + 1]] - model[[i, j, k]];
-
-                    let grad_norm = (dz.mul_add(dz, dx.mul_add(dx, dy * dy)) + eps).sqrt();
-
-                    let tv_term = (3.0f64.mul_add(model[[i, j, k]], -model[[i + 1, j, k]])
-                        - model[[i, j + 1, k]]
-                        - model[[i, j, k + 1]])
-                        / grad_norm;
-
-                    gradient[[i, j, k]] += self.config.tv_weight * tv_term;
-                }
-            }
-        }
+        total_variation::add_gradient(
+            gradient.view_mut(),
+            model.view(),
+            self.config.tv_weight,
+            self.config.tv_epsilon,
+        );
     }
 
     /// Apply smoothness regularization using Laplacian
