@@ -2,13 +2,23 @@
 //!
 //! ## Physics Model
 //!
-//! Plane wave field: p(r,t) = P₀ cos(ωt − k·r)
+//! A plane wave tilted by θ from the array normal propagates along
+//! `(sin θ, cos θ)`: `p(x, z) = A·exp(j k (x sin θ + z cos θ))`.
 //!
-//! Coherent compound intensity:
+//! Each angle is beamformed by delay-and-sum of the element I/Q data at the
+//! round-trip delay `τ = τ_tx(x, z) + √((x − x_e)² + z²)/c` (Montaldo et al.
+//! 2009, §II, eq. 1), then the complex angle images are summed coherently:
 //! ```text
-//! I(r) = |Σᵢ Aᵢ(r) exp(jφᵢ(r))|²
+//! I(r) = |Σᵢ sᵢ(r)|²
 //! ```
 //! SNR improvement ∝ √N_angles (Montaldo et al. 2009).
+//!
+//! ## Geometry and time origin
+//!
+//! Elements sit at `x_e = (e − (N − 1)/2)·pitch`, `z = 0`; pixel columns are
+//! centred on the array axis. Element firing delays are the causal
+//! plane-wave delays (first element fires at `t = 0`), so the wavefront
+//! crosses the array centre at `t = (N − 1)/2·pitch·|sin θ|/c`.
 //!
 //! ## References
 //! - Montaldo et al. (2009): "Coherent plane-wave compounding for very high frame rate."
@@ -16,8 +26,12 @@
 
 use super::config::PlaneWaveCompoundingConfig;
 use eunomia::Complex;
+use kwavers_analysis::signal_processing::beamforming::{
+    beamform_complex_image_das_with_transmit_delays, ImagingDasApodization, ImagingDasConfig,
+};
 use kwavers_core::constants::numerical::{FOUR_PI, TWO_PI};
 use kwavers_core::error::{KwaversError, KwaversResult};
+use kwavers_math::geometry::delays::plane_wave_transmit_delay;
 use leto::Array2;
 
 /// Plane wave compounding processor.
@@ -55,6 +69,12 @@ impl PlaneWaveCompound {
         if config.sound_speed <= 0.0 || config.frequency <= 0.0 {
             return Err(KwaversError::InvalidInput(
                 "sound_speed and frequency must be positive".to_owned(),
+            ));
+        }
+        if config.sampling_frequency.is_nan() || config.sampling_frequency <= 2.0 * config.frequency
+        {
+            return Err(KwaversError::InvalidInput(
+                "sampling_frequency must exceed twice the transmit frequency".to_owned(),
             ));
         }
         if config.depth <= 0.0 || config.axial_step <= 0.0 || config.lateral_step <= 0.0 {
@@ -99,51 +119,70 @@ impl PlaneWaveCompound {
 
     /// Generate a monochromatic plane wave pressure field at `angle_idx`.
     ///
-    /// Field: p(x,z) = A(x) exp(j·k·x·sin(θ)) · exp(j·k·z)
-    /// where A(x) is the aperture apodization.
+    /// Field: `p(x, z) = A(x − z tan θ)·exp(j k (x sin θ + z cos θ))`, a
+    /// solution of the Helmholtz equation at `k` travelling along
+    /// `(sin θ, cos θ)`. `A` is the aperture apodization of the element that
+    /// launches the ray through `(x, z)` (geometric shadow, no diffraction).
     /// # Errors
-    /// - Returns `KwaversError::InvalidInput` if the precondition for invalid or out-of-range input parameters is violated.
+    /// - Returns `KwaversError::InvalidInput` if `angle_idx` is out of range.
     ///
-    /// # Panics
-    ///
-    /// Panics if a validated angle index is used with a configuration whose
-    /// angle table has inconsistent dimensions.
     pub fn generate_plane_wave(&self, angle_idx: usize) -> KwaversResult<Array2<Complex<f64>>> {
-        if angle_idx >= self.config.num_angles {
-            return Err(KwaversError::InvalidInput(format!(
-                "angle_idx {} out of range",
-                angle_idx
-            )));
-        }
-
-        let angle = self.angles[angle_idx];
-        let mut field = Array2::zeros((self.num_axial, self.num_lateral));
+        let angle = *self.angles.get(angle_idx).ok_or_else(|| {
+            KwaversError::InvalidInput(format!("angle_idx {angle_idx} out of range"))
+        })?;
+        let (sin_t, cos_t) = angle.sin_cos();
         let apod = self.compute_apodization();
+        let half_span = self.half_span();
+        let pitch = self.config.element_spacing;
 
-        for ([axial_idx, lateral_idx], elem) in field
-            .indexed_iter_mut()
-            .expect("plane-wave field is contiguously stored")
-        {
-            let x = lateral_idx as f64 * self.config.lateral_step;
-            let z = axial_idx as f64 * self.config.axial_step;
-
-            let phase = self.wavenumber * x * angle.sin();
-            let amplitude = if lateral_idx < apod.len() {
-                apod[lateral_idx]
-            } else {
-                0.0
-            };
-
-            *elem = Complex::new(amplitude * phase.cos(), amplitude * phase.sin());
-
-            if z > 0.0 {
-                let prop_phase = self.wavenumber * z;
-                let prop = Complex::new(prop_phase.cos(), prop_phase.sin());
-                *elem *= prop;
+        let mut values = Vec::with_capacity(self.num_axial * self.num_lateral);
+        for axial_idx in 0..self.num_axial {
+            for lateral_idx in 0..self.num_lateral {
+                let (x, z) = self.pixel_position(axial_idx, lateral_idx);
+                let launch = x - z * sin_t / cos_t;
+                let element = ((launch + half_span) / pitch).round();
+                let amplitude = if element >= 0.0 && (element as usize) < apod.len() {
+                    apod[element as usize]
+                } else {
+                    0.0
+                };
+                let phase = self.wavenumber * x.mul_add(sin_t, z * cos_t);
+                values.push(Complex::from_polar(amplitude, phase));
             }
         }
+        Array2::from_shape_vec((self.num_axial, self.num_lateral), values)
+            .map_err(|err| KwaversError::Shape(err.to_string()))
+    }
 
-        Ok(field)
+    /// Lateral position `x_e` \[m\] of element `index` (array centred on `x = 0`).
+    #[must_use]
+    pub fn element_position(&self, index: usize) -> f64 {
+        (index as f64).mul_add(self.config.element_spacing, -self.half_span())
+    }
+
+    /// Pixel position `(x, z)` \[m\] of image sample `(axial_idx, lateral_idx)`.
+    #[must_use]
+    pub fn pixel_position(&self, axial_idx: usize, lateral_idx: usize) -> (f64, f64) {
+        let centre = (self.num_lateral as f64 - 1.0) / 2.0;
+        (
+            (lateral_idx as f64 - centre) * self.config.lateral_step,
+            axial_idx as f64 * self.config.axial_step,
+        )
+    }
+
+    /// Transmit arrival time \[s\] of plane wave `angle` at `(x, z)`, from the
+    /// first element firing at `t = 0`: `(x sin θ + z cos θ)/c` shifted by the
+    /// lead `(N − 1)/2·pitch·|sin θ|/c` (Montaldo et al. 2009, §II). Pixels ahead
+    /// of the first wavefront, outside the insonified region, get `0`.
+    #[must_use]
+    pub fn transmit_delay(&self, angle: f64, x: f64, z: f64) -> f64 {
+        let c = self.config.sound_speed;
+        let lead = self.half_span() * angle.sin().abs() / c;
+        (plane_wave_transmit_delay(x, z, angle, c) + lead).max(0.0)
+    }
+
+    fn half_span(&self) -> f64 {
+        (self.config.num_elements as f64 - 1.0) / 2.0 * self.config.element_spacing
     }
 
     /// Compute normalized aperture apodization weights.
@@ -189,44 +228,77 @@ impl PlaneWaveCompound {
         apod
     }
 
-    /// Delay-and-sum beamform `received_field` for the specified plane wave angle.
+    /// Delay-and-sum beamform the I/Q channel data of one plane-wave angle.
     ///
-    /// Phase correction: −k x sin(θ) reverses transmit steering; −k z removes depth phase.
+    /// `channel_iq[[e, n]]` is element `e`'s baseband I/Q sample at
+    /// `t = n / sampling_frequency`, demodulated at `frequency`, with the time
+    /// origin of [`Self::transmit_delay`]. Each pixel sums the interpolated,
+    /// carrier-rephased samples at `τ = τ_tx + √((x − x_e)² + z²)/c` (Montaldo
+    /// et al. 2009, §II, eq. 1) through the shared imaging DAS kernel.
     /// # Errors
-    /// - Returns [`Err`] if an internal constraint is violated.
+    /// - Returns `KwaversError::InvalidInput` if `angle_idx` is out of range,
+    ///   `channel_iq` does not have `num_elements` rows, or the DAS kernel
+    ///   rejects the data (empty record, non-finite samples).
     ///
-    pub(super) fn beamform_angle(
+    pub fn beamform_angle(
         &self,
         angle_idx: usize,
-        received_field: &Array2<Complex<f64>>,
+        channel_iq: &Array2<Complex<f64>>,
     ) -> KwaversResult<Array2<Complex<f64>>> {
-        let angle = self.angles[angle_idx];
-        let mut beamformed = Array2::zeros((self.num_axial, self.num_lateral));
-
-        for ([ai, li], elem) in beamformed
-            .indexed_iter_mut()
-            .expect("beamformed image is contiguously stored")
-        {
-            if ai >= received_field.shape()[0] || li >= received_field.shape()[1] {
-                continue;
-            }
-
-            let signal = received_field[[ai, li]];
-            let z = ai as f64 * self.config.axial_step;
-            let x = li as f64 * self.config.lateral_step;
-
-            let phase_corr = -self.wavenumber * x * angle.sin();
-            let corr = Complex::new(phase_corr.cos(), phase_corr.sin());
-
-            *elem = if z > 0.0 {
-                let dp = -self.wavenumber * z;
-                signal * corr * Complex::new(dp.cos(), dp.sin())
-            } else {
-                signal * corr
-            };
+        let angle = *self.angles.get(angle_idx).ok_or_else(|| {
+            KwaversError::InvalidInput(format!("angle_idx {angle_idx} out of range"))
+        })?;
+        let [n_channels, _] = channel_iq.shape();
+        if n_channels != self.config.num_elements {
+            return Err(KwaversError::InvalidInput(format!(
+                "Expected {} element rows of I/Q data, got {n_channels}",
+                self.config.num_elements
+            )));
         }
 
-        Ok(beamformed)
+        let mut sensors = Vec::with_capacity(3 * n_channels);
+        for e in 0..n_channels {
+            sensors.extend_from_slice(&[self.element_position(e), 0.0, 0.0]);
+        }
+        let n_pixels = self.num_axial * self.num_lateral;
+        let mut points = Vec::with_capacity(3 * n_pixels);
+        let mut transmit = Vec::with_capacity(n_pixels);
+        for axial_idx in 0..self.num_axial {
+            for lateral_idx in 0..self.num_lateral {
+                let (x, z) = self.pixel_position(axial_idx, lateral_idx);
+                points.extend_from_slice(&[x, 0.0, z]);
+                transmit.push(self.transmit_delay(angle, x, z));
+            }
+        }
+        let shape_err = |err: leto::LetoError| KwaversError::Shape(err.to_string());
+        let sensors = Array2::from_shape_vec((n_channels, 3), sensors).map_err(shape_err)?;
+        let points = Array2::from_shape_vec((n_pixels, 3), points).map_err(shape_err)?;
+        let transmit = leto::Array1::from_shape_vec([n_pixels], transmit).map_err(shape_err)?;
+
+        let das = ImagingDasConfig::new(
+            self.config.sound_speed,
+            self.config.sampling_frequency,
+            self.das_apodization(),
+        )?;
+        let image = beamform_complex_image_das_with_transmit_delays(
+            channel_iq.view(),
+            sensors.view(),
+            points.view(),
+            transmit.view(),
+            &das,
+            self.config.frequency,
+        )?;
+        Array2::from_shape_vec((self.num_axial, self.num_lateral), image.into_vec())
+            .map_err(shape_err)
+    }
+
+    fn das_apodization(&self) -> ImagingDasApodization {
+        match self.config.apodization.as_str() {
+            "hann" => ImagingDasApodization::Hanning,
+            "hamming" => ImagingDasApodization::Hamming,
+            "blackman" => ImagingDasApodization::Blackman,
+            _ => ImagingDasApodization::Rectangular,
+        }
     }
 
     /// Coherently compound all angle images and apply log-compression.
@@ -263,8 +335,10 @@ impl PlaneWaveCompound {
         Ok(())
     }
 
-    /// Beamform one received field per angle, then coherently compound.
+    /// Beamform one I/Q channel record per angle, then coherently compound.
     ///
+    /// `received_fields[i]` is the `(num_elements, n_samples)` baseband I/Q
+    /// channel data of angle `i`, as [`Self::beamform_angle`] takes it.
     /// Returns the normalized log-compressed display image.
     /// # Errors
     /// - Returns `KwaversError::InvalidInput` if the precondition for invalid or out-of-range input parameters is violated.

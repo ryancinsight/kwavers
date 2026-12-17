@@ -75,15 +75,116 @@ fn test_plane_wave_field_generation() {
 #[test]
 fn test_beamforming() {
     let config = PlaneWaveCompoundingConfig::default();
+    let num_elements = config.num_elements;
     let compounding = PlaneWaveCompound::new(config).unwrap();
 
-    let received = Array2::from_elem(
-        (compounding.num_axial, compounding.num_lateral),
-        Complex::new(1.0, 0.0),
-    );
+    let received = Array2::from_elem((num_elements, 512), Complex::new(1.0, 0.0));
 
     let beamformed = compounding.beamform_angle(0, &received).unwrap();
-    assert_eq!(beamformed.shape(), received.shape());
+    assert_eq!(
+        beamformed.shape(),
+        [compounding.num_axial, compounding.num_lateral]
+    );
+
+    let wrong_rows = Array2::from_elem((num_elements - 1, 512), Complex::new(1.0, 0.0));
+    assert!(compounding.beamform_angle(0, &wrong_rows).is_err());
+}
+
+/// The steered field must be `exp(j k (x sin θ + z cos θ))` (issue #1298):
+/// its phase advances by `k sin θ·Δx` laterally and `k cos θ·Δz` axially, so
+/// `|k_vec| = k` and the propagation angle is θ.
+#[test]
+fn steered_field_has_wave_vector_k_sin_cos() {
+    let compounding = PlaneWaveCompound::new(PlaneWaveCompoundingConfig::default()).unwrap();
+    let angle_idx = compounding.num_angles() - 1;
+    let theta = compounding.get_angles()[angle_idx].to_radians();
+    let field = compounding.generate_plane_wave(angle_idx).unwrap();
+    let k = compounding.wavenumber;
+    let (ai, li) = (40, compounding.num_lateral / 2);
+    let (dx, dz) = (
+        compounding.config.lateral_step,
+        compounding.config.axial_step,
+    );
+
+    let along_x = (field[[ai, li + 1]] / field[[ai, li]]).arg();
+    let along_z = (field[[ai + 1, li]] / field[[ai, li]]).arg();
+    let wrap = |phase: f64| Complex::from_polar(1.0, phase).arg();
+    assert!((along_x - wrap(k * theta.sin() * dx)).abs() < 1e-9);
+    assert!((along_z - wrap(k * theta.cos() * dz)).abs() < 1e-9);
+}
+
+/// Delay-and-sum compounding of a point scatterer (Montaldo et al. 2009,
+/// §II, eq. 1). Element `e`'s I/Q echo for angle θ peaks at
+/// `τ = (x_s sin θ + z_s cos θ + lead)/c + √((x_s − x_e)² + z_s²)/c` with
+/// phase `exp(−j ω τ)`. Every angle image must focus at the scatterer and
+/// the angle images must add in phase there (`|Σ|/N ≈ 1`); the former
+/// per-pixel phase model compounded to `|Σ|/N ≈ 0.2` (issue #1298).
+#[test]
+fn compounding_focuses_point_scatterer_coherently() {
+    let config = PlaneWaveCompoundingConfig {
+        num_angles: 5,
+        angle_range: 10.0,
+        num_elements: 64,
+        element_spacing: 0.3e-3,
+        aperture_size: 6.0e-3,
+        lateral_step: 0.1e-3,
+        depth: 25.0e-3,
+        axial_step: 0.1e-3,
+        apodization: "rect".to_owned(),
+        ..Default::default()
+    };
+    let (c, f0, fs) = (
+        config.sound_speed,
+        config.frequency,
+        config.sampling_frequency,
+    );
+    let mut compounding = PlaneWaveCompound::new(config.clone()).unwrap();
+    let (ai_s, li_s) = (200, 35);
+    let (xs, zs) = compounding.pixel_position(ai_s, li_s);
+    let half_span = (config.num_elements as f64 - 1.0) / 2.0 * config.element_spacing;
+    let sigma_t = 0.6 / f0;
+    let n_samples = 1600;
+
+    let fields: Vec<_> = compounding
+        .get_angles()
+        .iter()
+        .map(|deg| {
+            let (sin_t, cos_t) = deg.to_radians().sin_cos();
+            let tx = (xs * sin_t + zs * cos_t + half_span * sin_t.abs()) / c;
+            let mut iq =
+                Array2::from_elem((config.num_elements, n_samples), Complex::new(0.0, 0.0));
+            for e in 0..config.num_elements {
+                let x_e = compounding.element_position(e);
+                let tau = tx + (xs - x_e).hypot(zs) / c;
+                for n in 0..n_samples {
+                    let dt = n as f64 / fs - tau;
+                    let env = (-(dt * dt) / (2.0 * sigma_t * sigma_t)).exp();
+                    iq[[e, n]] = Complex::from_polar(env, -std::f64::consts::TAU * f0 * tau);
+                }
+            }
+            iq
+        })
+        .collect();
+
+    compounding.process_frame(&fields).unwrap();
+    let image = compounding.compounded_image();
+    let mut best = (0, 0, 0.0);
+    for ([i, j], v) in image.indexed_iter() {
+        if v.norm() > best.2 {
+            best = (i, j, v.norm());
+        }
+    }
+    assert!(
+        best.0.abs_diff(ai_s) <= 1 && best.1.abs_diff(li_s) <= 1,
+        "compounded peak at ({}, {}), scatterer at ({ai_s}, {li_s})",
+        best.0,
+        best.1
+    );
+    let gain = image[[ai_s, li_s]].norm() / compounding.num_angles() as f64;
+    assert!(
+        gain > 0.9,
+        "coherent compounding |Σ|/N = {gain}, expected ≈ 1"
+    );
 }
 
 #[test]
@@ -101,15 +202,11 @@ fn test_frame_rate_estimate() {
 fn test_process_frame() {
     let config = PlaneWaveCompoundingConfig::default();
     let num_angles = config.num_angles;
+    let num_elements = config.num_elements;
     let mut compounding = PlaneWaveCompound::new(config).unwrap();
 
     let received_fields: Vec<_> = (0..num_angles)
-        .map(|_| {
-            Array2::from_elem(
-                (compounding.num_axial, compounding.num_lateral),
-                Complex::new(1.0, 0.0),
-            )
-        })
+        .map(|_| Array2::from_elem((num_elements, 512), Complex::new(1.0, 0.0)))
         .collect();
 
     let image = compounding.process_frame(&received_fields).unwrap();
