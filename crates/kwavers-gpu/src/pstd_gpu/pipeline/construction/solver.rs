@@ -107,7 +107,8 @@ impl PstdStateBuilder for WgpuPstdStateProvider {
         pml_xyz.extend_from_slice(pml_y);
         pml_xyz.extend_from_slice(pml_z);
 
-        let rho0_inv: Vec<f32> = rho0_flat.iter().map(|&r| 1.0 / r).collect();
+        let mut rho0_inv = Vec::new();
+        crate::pstd_gpu::density::pack_inverse_face_density([nx, ny, nz], rho0_flat, &mut rho0_inv);
         let c0_sq: Vec<f32> = c0_flat.iter().map(|&c| c * c).collect();
         let device = context.device();
         let buffers = WgpuPstdBufferFactory::new(device);
@@ -358,7 +359,10 @@ impl PstdStateBuilder for WgpuPstdStateProvider {
             kspace: bg_kspace,
             absorb: bg_absorb,
         };
-        let layouts = WgpuPstdLayouts { sensor: bgl_sensor };
+        let layouts = WgpuPstdLayouts {
+            sensor: bgl_sensor,
+            kspace: bgl_kspace,
+        };
         let state = WgpuPstdState {
             context,
             field_buffers,
@@ -372,7 +376,8 @@ impl PstdStateBuilder for WgpuPstdStateProvider {
             layouts,
             run_cache: WgpuPstdRunCache::default(),
             scratch_c0_sq: vec![0.0f32; total],
-            scratch_rho0_inv: vec![0.0f32; total],
+            scratch_rho0_inv: rho0_inv,
+            density_shape: [nx, ny, nz],
             scratch_rho0_flat: vec![0.0f32; total],
             scratch_absorption: coefficients,
             scratch_source_kappa_ones: vec![1.0f32; total],
@@ -382,5 +387,29 @@ impl PstdStateBuilder for WgpuPstdStateProvider {
         };
 
         Ok(state)
+    }
+}
+
+impl WgpuPstdState {
+    /// Rebuild the one dependent bind group when the compact density layout
+    /// changes between scan lines; no FFT or other GPU state is recreated.
+    pub(in crate::pstd_gpu) fn replace_density_binding(&mut self) {
+        let buffer = WgpuPstdBufferFactory::new(self.device())
+            .read_only_storage(&self.scratch_rho0_inv, "rho0_inv");
+        let group = build_bg_kspace(
+            &WgpuPstdBindGroupFactory::new(self.device()),
+            &self.layouts.kspace,
+            &KspaceBuffers {
+                kspace_re: self.kspace_buffers.re.raw(),
+                kspace_im: self.kspace_buffers.im.raw(),
+                kappa: &self.medium_buffers.kappa,
+                rho0_inv: &buffer,
+                c0_sq: &self.medium_buffers.c0_sq,
+                rho0: &self.medium_buffers.rho0,
+                bon_a: &self.medium_buffers.bon_a,
+            },
+        );
+        self.medium_buffers.rho0_inv = buffer;
+        self.permanent_bind_groups.kspace = group;
     }
 }
