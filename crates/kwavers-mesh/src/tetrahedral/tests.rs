@@ -126,3 +126,59 @@ fn regular_tetrahedron_scores_one_and_coplanar_nodes_are_rejected() {
         assert!(mesh.add_element([0, 1, 2, 4], 0).is_err());
     }
 }
+
+/// Signed volume of the tetrahedron spanned by `face` and the mesh centroid;
+/// positive when the face normal points away from the centroid.
+fn outward_volume(mesh: &TetrahedralMesh, face: [usize; 3], centroid: [f64; 3]) -> f64 {
+    let [a, b, c] = face.map(|n| mesh.nodes[n].coordinates);
+    let e1 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+    let e2 = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+    let n = [
+        e1[1] * e2[2] - e1[2] * e2[1],
+        e1[2] * e2[0] - e1[0] * e2[2],
+        e1[0] * e2[1] - e1[1] * e2[0],
+    ];
+    let d = [a[0] - centroid[0], a[1] - centroid[1], a[2] - centroid[2]];
+    n[0] * d[0] + n[1] * d[1] + n[2] * d[2]
+}
+
+#[test]
+fn oriented_boundary_faces_point_outward() {
+    // Unit cube split into five tetrahedra. Sorted face keys left 6 of its 12
+    // boundary triangles wound inward (#1421).
+    let mut mesh = TetrahedralMesh::new();
+    for z in [0.0, 1.0] {
+        for y in [0.0, 1.0] {
+            for x in [0.0, 1.0] {
+                mesh.add_node([x, y, z], MeshBoundaryType::Interior);
+            }
+        }
+    }
+    for tet in [
+        [0, 1, 2, 4],
+        [1, 3, 2, 7],
+        [1, 4, 5, 7],
+        [2, 4, 7, 6],
+        [1, 2, 4, 7],
+    ] {
+        mesh.add_element(tet, 0).unwrap();
+    }
+
+    let faces = mesh.oriented_boundary_faces();
+    assert_eq!(faces.len(), 12);
+    let sorted_inward = mesh
+        .boundary_faces
+        .keys()
+        .filter(|&&face| outward_volume(&mesh, face, [0.5; 3]) < 0.0)
+        .count();
+    assert!(
+        sorted_inward > 0,
+        "fixture must exercise mis-wound sorted keys"
+    );
+    for face in faces {
+        assert!(
+            outward_volume(&mesh, face, [0.5; 3]) > 0.0,
+            "boundary face {face:?} is wound inward"
+        );
+    }
+}

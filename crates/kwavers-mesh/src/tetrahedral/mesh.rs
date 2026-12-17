@@ -255,6 +255,53 @@ impl TetrahedralMesh {
         }
     }
 
+    /// Boundary triangles wound so that their right-hand normal points out
+    /// of the mesh.
+    ///
+    /// `boundary_faces` keys are sorted node triples (for hashing) and carry
+    /// no winding. Each face here is ordered from its owning element: the
+    /// normal `(b − a) × (c − a)` is flipped whenever it points towards the
+    /// element's fourth (opposite) node, which lies inside the mesh. The list
+    /// is sorted by node triple, so it is deterministic. Boundary-integral
+    /// kernels and vertex normals take the normal from this winding
+    /// (Sauter & Schwab 2011, *Boundary Element Methods*: the
+    /// double-layer kernel uses the outward unit normal).
+    #[must_use]
+    pub fn oriented_boundary_faces(&self) -> Vec<[usize; 3]> {
+        let mut keys: Vec<&[usize; 3]> = self.boundary_faces.keys().collect();
+        keys.sort_unstable();
+        keys.into_iter()
+            .map(|&face| {
+                let Some(opposite) = self.boundary_faces.get(&face).and_then(|&(element, _)| {
+                    self.elements
+                        .get(element)
+                        .and_then(|e| e.nodes.iter().copied().find(|n| !face.contains(n)))
+                }) else {
+                    return face;
+                };
+                let [a, b, c] = face.map(|n| self.nodes[n].coordinates);
+                let o = self.nodes[opposite].coordinates;
+                let e1 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+                let e2 = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+                let normal = [
+                    e1[1].mul_add(e2[2], -(e1[2] * e2[1])),
+                    e1[2].mul_add(e2[0], -(e1[0] * e2[2])),
+                    e1[0].mul_add(e2[1], -(e1[1] * e2[0])),
+                ];
+                let inward = [o[0] - a[0], o[1] - a[1], o[2] - a[2]];
+                let dot = normal[0].mul_add(
+                    inward[0],
+                    normal[1].mul_add(inward[1], normal[2] * inward[2]),
+                );
+                if dot > 0.0 {
+                    [face[0], face[2], face[1]]
+                } else {
+                    face
+                }
+            })
+            .collect()
+    }
+
     /// Get mesh statistics
     #[must_use]
     pub fn statistics(&self) -> MeshStatistics {

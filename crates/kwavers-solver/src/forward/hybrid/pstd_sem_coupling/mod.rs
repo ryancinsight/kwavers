@@ -63,8 +63,10 @@ pub struct SpectralCouplingInterface {
     pub(super) pstd_interface_points: Vec<(usize, usize, usize)>,
     /// SEM nodes at interface
     pub(super) sem_interface_nodes: Vec<usize>,
-    /// Modal transformation matrix (PSTD spectral → SEM modal)
+    /// Resampling weights from SEM interface nodes onto PSTD interface
+    /// points (`n_pstd × n_sem`, rows sum to 1)
     pub(super) modal_transform: Array2<f64>,
-    /// Conservative projection matrix (SEM → PSTD)
+    /// Resampling weights from PSTD interface points onto SEM interface
+    /// nodes (`n_sem × n_pstd`, rows sum to 1)
     pub(super) projection_matrix: Array2<f64>,
 }

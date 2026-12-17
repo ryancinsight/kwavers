@@ -16,9 +16,10 @@ impl crate::interface::Solver for HybridSolver {
     }
 
     fn add_source(&mut self, source: Box<dyn Source>) -> KwaversResult<()> {
-        let arc_source: Arc<dyn Source> = Arc::from(source);
-        self.pstd_solver.add_source_arc(arc_source.clone())?;
-        self.fdtd_solver.add_source_arc(arc_source)?;
+        // Kept by the hybrid and injected once per step into the assembled
+        // fields (`HybridSolver::step_forward`), as `update` does; registering
+        // it with both sub-solvers' handlers sourced each with its own scaling.
+        self.sources.push(Arc::from(source));
         Ok(())
     }
 
