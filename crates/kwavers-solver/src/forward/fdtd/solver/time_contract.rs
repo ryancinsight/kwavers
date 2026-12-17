@@ -117,6 +117,28 @@ impl SpatialLimit {
     }
 }
 
+/// Reference speed `c_ref` of the κ-corrected operator: the mean of `c0`
+/// (the PSTD convention), kept inside `[c_min, c_max]`.
+///
+/// The k-space bound switches from `+∞` to `2/(c_ref·k_max)·asin(c_ref/c_max)`
+/// as soon as `c_max > c_ref`, and at `c_max = c_ref(1 + ε)` the asin branch
+/// is the stencil value `π/(c·k_max)`. A plain f64 mean of equal cells can
+/// land an ulp on either side of `c` depending on the cell count (1482.3 m/s:
+/// above on 8³, below on 16³ and 32³), which flipped a uniform medium's
+/// verdict between "any step" and `ν = 1/√3`. The exact mean lies in
+/// `[c_min, c_max]`, so clamping removes only rounding: a uniform medium gets
+/// `c_ref = c` exactly, and the gate and the κ operators built from this one
+/// value agree on it.
+pub(super) fn kspace_reference_speed<'a>(c0: impl ExactSizeIterator<Item = &'a f64>) -> f64 {
+    let count = c0.len();
+    let (sum, c_min, c_max) = c0.fold(
+        (0.0_f64, f64::INFINITY, f64::NEG_INFINITY),
+        |(sum, lo, hi), &c| (sum + c, lo.min(c), hi.max(c)),
+    );
+    // `max`/`min` rather than `clamp`, which panics on an empty field.
+    (sum / count as f64).max(c_min).min(c_max)
+}
+
 #[derive(Debug)]
 pub(super) struct TimeStepContract {
     spatial: SpatialLimit,

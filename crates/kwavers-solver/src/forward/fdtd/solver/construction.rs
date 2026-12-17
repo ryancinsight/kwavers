@@ -11,7 +11,7 @@ use log::info;
 use moirai_parallel::{enumerate_mut_with, Adaptive};
 
 use super::{
-    time_contract::{SpatialLimit, TimeStepContract},
+    time_contract::{kspace_reference_speed, SpatialLimit, TimeStepContract},
     GenericFdtdSolver,
 };
 use kwavers_core::constants::fundamental::DENSITY_WATER_NOMINAL;
@@ -232,9 +232,10 @@ impl GenericFdtdSolver<Array3<f64>> {
             .copied()
             .fold(0.0_f64, |acc, c| acc.max(c));
         // c_ref = mean sound speed over all grid cells (same convention as
-        // PSTD); the k-space operators below and the k-space limit share it.
+        // PSTD), with rounding clamped into [c_min, c_max]; the k-space
+        // operators below and the k-space limit share this one value.
         let kspace_reference_speed = (config.kspace_correction == KSpaceCorrectionMode::Spectral)
-            .then(|| materials.c0.iter().sum::<f64>() / (materials.c0.len()) as f64);
+            .then(|| kspace_reference_speed(materials.c0.iter()));
         let spatial_limit = if let Some(c_ref) = kspace_reference_speed {
             SpatialLimit::kspace(c_ref, grid)
         } else if config.staggered_grid {
