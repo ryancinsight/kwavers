@@ -27,6 +27,7 @@
 
 ### Added
 
+- [minor] `kwavers_grid::Bounds::cell_index_ranges(region, cells)` maps a sub-box onto the cell lattice that spans the bounds, relative to the bounds' own origin and extent, and `Bounds::extent` returns `max − min`. `Bounds` now lives in `kwavers_grid::bounds` and is still re-exported from `structure` and the crate root.
 - [minor] `kwavers_grid::sample_index(position, spacing, origin)` is the per-axis inverse of gaia-cartesian's `sample_coordinate`; `Grid::continuous_index`, the medium's `continuous_to_discrete` and the hybrid coupling lattice share it instead of their own `(p − origin)/spacing` copies (Refs #1729).
 - [minor] kwavers-mesh `TetrahedralMesh::oriented_boundary_faces` returns each boundary face wound outward (the opposite node marks the inside), for BEM surfaces and normals (#1421).
 - [minor] kwavers-analysis `beamform_image_das_with_transmit_delays` and `beamform_complex_image_das_with_transmit_delays` accept negative per-pixel transmit delays (the signed arrival on the record's time axis) and still reject non-finite ones; only the round trip indexes the record. `ImagingDasApodization::weights` returns the kernel's receive window. No signature changes (#1298).
@@ -39,6 +40,8 @@
 
 ### Fixed
 
+- [patch] AMR `interpolate_to_refined` maps each octree child onto its own sub-block relative to the root domain and synchronises only those cells, instead of prolongating the whole field from the low child and stretching it 2× toward the origin (#1405).
+- [patch] AMR `Octree::update_refinement` maps each node onto the marker lattice relative to the root domain, so marked regions away from the origin corner refine and the origin-corner chain no longer refines on any marker; a node now coarsens only when every marker it covers is -1, so 0 ("no change") keeps an existing refinement (#1410).
 - [patch] `fk_stolt_migration` migrates zero-angle plane-wave data with Garcia et al.'s (2013) exploding-reflector velocity `c/√2` instead of the monostatic `c/2`, and zero-pads the time axis so tails do not wrap onto the focus. Plane-wave point targets now focus at their true position; the output depth grid is still `z = (c/2)·t` (#1297).
 - [patch] `PlaneWaveReconstruction::reconstruct` (kwavers-physics) beamforms with the full plane-wave delay `(x sin θ + z cos θ + √((x − x_e)² + z²))/c` from `kwavers_math::geometry::delays`, interpolates the RF linearly, and no longer multiplies real RF by a carrier phase. Steered point targets now focus at their true position (#1847).
 - [patch] `PlaneWaveCompound::transmit_delay` no longer clamps negative arrivals to 0, so pixels beside the aperture near the surface are beamformed at their plane-wave round trip instead of with receive-only delays. `compute_apodization` builds its window through the DAS kernel's `kwavers_math` windows from the one apodization parse (#1298).
