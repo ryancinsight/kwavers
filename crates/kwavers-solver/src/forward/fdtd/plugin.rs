@@ -41,7 +41,12 @@ pub struct FdtdPlugin {
 }
 
 impl FdtdPlugin {
-    /// Create a new FDTD plugin
+    /// Create a new FDTD plugin.
+    ///
+    /// `config.dt` must be the step the plugin manager drives the plugin
+    /// with: the solver builds its timestep-dependent state for it, and
+    /// `update` refuses any other `dt` before touching fields or sources.
+    ///
     /// # Errors
     /// - Returns [`Err`] if an internal constraint is violated.
     ///
@@ -138,8 +143,6 @@ impl crate::plugin::Plugin for FdtdPlugin {
                 solver.add_source_arc(std::sync::Arc::clone(source))?;
             }
         }
-
-        solver.config.dt = dt;
 
         // Extract field slices
         let pressure_idx = UnifiedFieldType::Pressure.index();
@@ -257,8 +260,12 @@ mod tests {
         let mut context = make_context(&extra, &mut boundary);
         let configured = 1e-8;
 
+        // Any step other than the configured one is refused for both schemes:
+        // the solver's source scaling, phase factors and clock were built for
+        // it (#1762). 1e-6 is also past the CFL limit.
         for (scheme, invalid, valid) in [
-            (TemporalScheme::Leapfrog, 1e-6, 2e-8),
+            (TemporalScheme::Leapfrog, 1e-6, configured),
+            (TemporalScheme::Leapfrog, 2e-8, configured),
             (TemporalScheme::Yoshida4, 2e-8, configured),
         ] {
             let config = FdtdConfig {

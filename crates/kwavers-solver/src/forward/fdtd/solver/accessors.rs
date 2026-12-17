@@ -69,8 +69,14 @@ impl GenericFdtdSolver<Array3<f64>> {
         Ok(())
     }
 
-    /// Stable step estimate with the configured safety margin, stencil,
-    /// effective dimension and temporal scheme fixed at construction.
+    /// Stable step estimate with the configured safety margin, spatial
+    /// operator (stencil or κ-corrected k-space), effective dimension and
+    /// temporal scheme fixed at construction.
+    ///
+    /// On the k-space path the bound is k-Wave's
+    /// `2/(c_ref·k_max)·asin(c_ref/c)`, which is `f64::INFINITY` for
+    /// `max_sound_speed ≤ c_ref`: the κ-corrected leapfrog is stable at any
+    /// step there.
     pub fn max_stable_dt(&self, max_sound_speed: f64) -> f64 {
         self.time_contract.limit(max_sound_speed) * self.config.cfl_factor
     }
