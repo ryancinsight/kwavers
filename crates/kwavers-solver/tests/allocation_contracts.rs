@@ -554,7 +554,11 @@ fn pstd_solver_with_initial_pressure(n: usize, kspace_method: KSpaceMethod) -> P
     let config = PSTDConfig {
         dt: 0.3 * 1.0e-4 / 1_500.0,
         nt: 16,
-        boundary: BoundaryConfig::CPML(CPMLConfig::with_thickness(n / 4)),
+        boundary: if kspace_method == KSpaceMethod::KSpaceSecondOrder {
+            BoundaryConfig::None
+        } else {
+            BoundaryConfig::CPML(CPMLConfig::with_thickness(n / 4))
+        },
         smooth_sources: false,
         kspace_method,
         ..PSTDConfig::default()
@@ -569,7 +573,10 @@ fn pstd_solver_with_initial_pressure(n: usize, kspace_method: KSpaceMethod) -> P
 /// workers are outside it.
 #[test]
 fn pstd_steps_after_setup_do_not_allocate() {
-    for kspace_method in [KSpaceMethod::StandardPSTD, KSpaceMethod::FullKSpace] {
+    for kspace_method in [
+        KSpaceMethod::KSpaceFirstOrder,
+        KSpaceMethod::KSpaceSecondOrder,
+    ] {
         let mut solver = pstd_solver_with_initial_pressure(16, kspace_method);
         for _ in 0..4 {
             solver.step_forward().expect("setup step");

@@ -155,6 +155,7 @@ fn test_checkpoint_roundtrip_serialisation() {
         rhoy: make_arr(5000.0),
         rhoz: make_arr(6000.0),
         sensor_data: Some(sensor_data.clone()),
+        previous: Some(make_arr(7000.0)),
         sensor_next_step: 5,
         sensor_expected_steps: 21,
     };
@@ -179,6 +180,10 @@ fn test_checkpoint_roundtrip_serialisation() {
         assert_eq!(
             loaded.rhoz[[i, j, k]].to_bits(),
             ckpt.rhoz[[i, j, k]].to_bits()
+        );
+        assert_eq!(
+            loaded.previous.as_ref().expect("previous pressure")[[i, j, k]].to_bits(),
+            ckpt.previous.as_ref().expect("stored previous")[[i, j, k]].to_bits()
         );
     }
 
@@ -215,6 +220,7 @@ fn test_checkpoint_validate_restore_contract_rejects_mismatch() {
         rhoy: Array3::zeros((2, 2, 2)),
         rhoz: Array3::zeros((2, 2, 2)),
         sensor_data: None,
+        previous: None,
         sensor_next_step: 0,
         sensor_expected_steps: 0,
     };

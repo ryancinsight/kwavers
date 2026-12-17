@@ -1,6 +1,6 @@
 use super::{
-    add_density_source_components, add_gradient_source_term, add_masked_source_term,
-    multiply_complex_by_real_field, scale_real_field,
+    add_density_source_components, add_masked_source_term, multiply_complex_by_real_field,
+    scale_real_field,
 };
 use kwavers_math::fft::Complex64;
 use leto::Array3;
@@ -64,19 +64,6 @@ fn masked_source_is_the_per_element_sum_to_the_bit() {
             at(&dst, i).to_bits() == expected.to_bits()
         });
         assert!(same, "masked source diverges at {shape:?}");
-    }
-}
-
-#[test]
-fn gradient_source_is_the_per_element_sum_to_the_bit() {
-    for shape in SHAPES {
-        let mask = real_field(shape, 4.0);
-        let initial = real_field(shape, 5.0);
-        let mut dst = initial.clone();
-        add_gradient_source_term(&mut dst, &mask, -2.5);
-        let same = (0..dst.len())
-            .all(|i| at(&dst, i).to_bits() == (at(&initial, i) + at(&mask, i) * -2.5).to_bits());
-        assert!(same, "gradient source diverges at {shape:?}");
     }
 }
 

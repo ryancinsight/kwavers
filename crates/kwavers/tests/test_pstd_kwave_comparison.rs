@@ -410,7 +410,7 @@ fn test_pstd_vs_dalembert_1d_homogeneous() -> KwaversResult<()> {
     let pstd_config = PSTDConfig {
         dt,
         nt,
-        kspace_method: KSpaceMethod::StandardPSTD,
+        kspace_method: KSpaceMethod::KSpaceFirstOrder,
         boundary: kwavers_solver::forward::pstd::config::BoundaryConfig::None,
         ..Default::default()
     };
@@ -690,7 +690,7 @@ fn test_pstd_energy_conservation_homogeneous() -> KwaversResult<()> {
     let pstd_config = PSTDConfig {
         dt,
         nt,
-        kspace_method: KSpaceMethod::StandardPSTD,
+        kspace_method: KSpaceMethod::KSpaceFirstOrder,
         boundary: kwavers_solver::forward::pstd::config::BoundaryConfig::None,
         ..Default::default()
     };

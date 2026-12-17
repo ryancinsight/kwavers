@@ -79,7 +79,7 @@ fn run_pstd_two_layer(use_heterogeneous: bool) -> KwaversResult<(f64, f64)> {
         sensor_mask: Some(sen_mask),
         boundary: BoundaryConfig::CPML(cpml_config),
         pml_inside: true,
-        kspace_method: KSpaceMethod::StandardPSTD,
+        kspace_method: KSpaceMethod::KSpaceFirstOrder,
         ..Default::default()
     };
 
