@@ -32,6 +32,7 @@
 - [patch] Hybrid `CouplingInterface` conservation now imposes the source interface trace's integral and energy on the transferred trace instead of the target's pre-coupling state, so source amplitude reaches the target and waves can enter a quiescent region (#1420).
 - [patch] `PstdSemCoupler::couple_fields` relaxes each interface trace half-way towards the other side's resampled trace instead of adding the projected SEM pressure to the PSTD interface on every call, so continuous fields stay fixed and the SEM side now receives PSTD data (#1419).
 - [patch] `HybridSolver::new` decomposes the medium it is given instead of water, the Dynamic strategy adopts any change in the region map rather than only a change in region count, and block homogeneity is the largest local ρ/c jump, so uniform blocks are PSTD and only blocks holding an interface leave PSTD (#1422).
+- [patch] `BemFemCoupler` builds its BEM surface and interface normals from outward-wound boundary faces, and the BEM write-back stores each interface node's own surface pressure instead of the pressure at its list position (#1421).
 
 ## 5.2.0 Physics and Solver (2026-11-22)
 
