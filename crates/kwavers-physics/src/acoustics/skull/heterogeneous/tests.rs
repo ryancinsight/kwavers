@@ -239,8 +239,8 @@ fn hill_model_rejects_empty_ct_volume() {
 
 #[test]
 fn both_ct_models_preserve_physical_air_and_explicit_cortical_material() {
-    let ct = Array3::from_shape_vec([1, 1, 3], vec![-1000.0, -100.0, 1500.0])
-        .expect("three CT samples");
+    let ct =
+        Array3::from_shape_vec([1, 1, 3], vec![-1000.0, -100.0, 1500.0]).expect("three CT samples");
     let bone = bone_properties(3100.0, 2100.0, 20.0);
     let models = [
         HeterogeneousSkull::from_ct(&ct, &bone).expect("bounded CT"),

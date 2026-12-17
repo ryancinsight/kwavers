@@ -97,7 +97,9 @@ impl HeterogeneousSkull {
 
         let attenuation = ct_data.mapv(|hu| {
             if hu < 0.0 {
-                return low_hu.properties_from_hu(hu).map_or(f64::NAN, |p| p.reference_loss.into_base());
+                return low_hu
+                    .properties_from_hu(hu)
+                    .map_or(f64::NAN, |p| p.reference_loss.into_base());
             }
             let phi = Self::bone_volume_fraction(hu);
             phi.mul_add(alpha_bone, (1.0 - phi) * ALPHA_WATER)

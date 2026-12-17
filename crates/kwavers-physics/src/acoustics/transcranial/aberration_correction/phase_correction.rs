@@ -181,10 +181,7 @@ impl TranscranialAberrationCorrection {
         let dims = [self.grid.nx, self.grid.ny, self.grid.nz];
         let spacing = [self.grid.dx, self.grid.dy, self.grid.dz];
         let inside = |point: &[f64; 3]| {
-            (0..3).all(|axis| {
-                point[axis] >= 0.0
-                    && point[axis] / spacing[axis] < dims[axis] as f64
-            })
+            (0..3).all(|axis| point[axis] >= 0.0 && point[axis] / spacing[axis] < dims[axis] as f64)
         };
         if skull_ct_data.shape() != dims
             || !self.frequency.is_finite()
@@ -193,7 +190,10 @@ impl TranscranialAberrationCorrection {
             || self.reference_speed <= 0.0
             || !inside(target_point)
             || transducer_positions.is_empty()
-            || transducer_positions.iter().flatten().any(|x| !x.is_finite())
+            || transducer_positions
+                .iter()
+                .flatten()
+                .any(|x| !x.is_finite())
         {
             return Err(KwaversError::InvalidInput(
                 "Invalid CT phase-screen geometry or reference properties".into(),

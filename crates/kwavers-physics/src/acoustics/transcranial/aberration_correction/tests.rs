@@ -274,9 +274,8 @@ fn exterior_coupling_does_not_extend_boundary_bone() {
     let phases = corrector
         .calculate_aberration_phases(&ct, &[[0.005, 0.005, 0.025]], &target)
         .expect("finite ray");
-    let expected = TWO_PI * corrector.frequency
-        * (1.0 / 2900.0 - 1.0 / corrector.reference_speed)
-        * 0.005;
+    let expected =
+        TWO_PI * corrector.frequency * (1.0 / 2900.0 - 1.0 / corrector.reference_speed) * 0.005;
     assert!((phases[0] - expected).abs() < 1e-10);
     assert!(corrector
         .calculate_aberration_phases(&ct, &[[0.005, 0.005, 0.025]], &[0.02, 0.0, 0.0])
