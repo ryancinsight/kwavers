@@ -104,7 +104,8 @@ pub fn pulse_skip_interference_audit(
     f_drive_hz: f64,
 ) -> PulseSkipInterferenceReport {
     use crate::pulse_skip::{
-        max_skip_spur_dbc, rms_pressure_error_fraction, skip_induced_grating_lobe,
+        max_skip_spur_dbc, optimal_skip_fraction, rms_pressure_error_fraction,
+        skip_induced_grating_lobe,
     };
 
     let pressure_err = rms_pressure_error_fraction(n_channels, skip_fraction);
@@ -113,7 +114,7 @@ pub fn pulse_skip_interference_audit(
     let tonal_spur = max_skip_spur_dbc(skip_fraction, n_channels, f_drive_hz, f_drive_hz);
 
     let max_skip = if pressure_err > 0.05 {
-        (0.05 * 0.05 * n_channels as f64).min(0.9)
+        optimal_skip_fraction(n_channels, 0.05)
     } else {
         skip_fraction
     };
