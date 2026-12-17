@@ -28,6 +28,10 @@ fn test_zero_normal_rejected() {
 }
 
 /// Test ghost cell traction balance at planar water-steel interface.
+///
+/// The solid is loaded in equilibrium with the fluid (σ_xx = −p, kwavers
+/// #1403); the earlier version used σ_xx = +p, which only balanced because
+/// the ghost pressure had the wrong sign.
 /// # Panics
 /// - Panics if an internal invariant assumed to hold at this call site is violated.
 ///
@@ -48,7 +52,7 @@ fn test_ghost_cell_traction_balance() {
     let p0 = 1.0e5_f64;
     let fluid_pressure = Array3::from_elem([nx, nx, nx], p0);
     let solid_stress: [Array3<f64>; 6] = [
-        Array3::from_elem([nx, nx, nx], p0),
+        Array3::from_elem([nx, nx, nx], -p0),
         Array3::zeros((nx, nx, nx)),
         Array3::zeros((nx, nx, nx)),
         Array3::zeros((nx, nx, nx)),
@@ -64,8 +68,8 @@ fn test_ghost_cell_traction_balance() {
     for j in 0..nx {
         for k in 0..nx {
             let t_fluid_x = -fluid_pressure[[i_face, j, k]] * 1.0;
-            let t_solid_x = solver.p_fluid_ghost[[i_face, j, k]];
-            traction_jump_sq += (t_fluid_x + t_solid_x).powi(2);
+            let p_ghost = solver.p_fluid_ghost[[i_face, j, k]];
+            traction_jump_sq += (t_fluid_x + p_ghost).powi(2);
         }
     }
     assert!(
@@ -90,7 +94,7 @@ fn test_ghost_cell_traction_balance() {
 /// Test ghost exchange updates values without replacing workspace buffers.
 ///
 /// The FSI exchange contract is pointwise: for normal `n=(1,0,0)`,
-/// `p_fluid_ghost = σ_xx` and `t_solid_ghost[0] = -p`.  Repeating the exchange
+/// `p_fluid_ghost = −σ_xx` and `t_solid_ghost[0] = -p`.  Repeating the exchange
 /// with different physical inputs must update those values while preserving the
 /// solver-owned buffer addresses.
 /// # Panics
@@ -122,7 +126,7 @@ fn test_exchange_ghost_cells_reuses_workspace_buffers() {
         solver.t_solid_ghost[1].as_ptr(),
         solver.t_solid_ghost[2].as_ptr(),
     ];
-    assert_eq!(solver.p_fluid_ghost[[i_face, 2, 2]], 20.0);
+    assert_eq!(solver.p_fluid_ghost[[i_face, 2, 2]], -20.0);
     assert_eq!(solver.t_solid_ghost[0][[i_face, 2, 2]], -10.0);
 
     let pressure_b = Array3::from_elem([nx, nx, nx], 30.0);
@@ -140,7 +144,7 @@ fn test_exchange_ghost_cells_reuses_workspace_buffers() {
     assert_eq!(solver.t_solid_ghost[0].as_ptr(), t_ptrs[0]);
     assert_eq!(solver.t_solid_ghost[1].as_ptr(), t_ptrs[1]);
     assert_eq!(solver.t_solid_ghost[2].as_ptr(), t_ptrs[2]);
-    assert_eq!(solver.p_fluid_ghost[[i_face, 2, 2]], 40.0);
+    assert_eq!(solver.p_fluid_ghost[[i_face, 2, 2]], -40.0);
     assert_eq!(solver.t_solid_ghost[0][[i_face, 2, 2]], -30.0);
 }
 
@@ -193,4 +197,50 @@ fn test_ghost_cell_velocity_continuity() {
         !not_converged,
         "Velocity mismatch of 1 m/s should not satisfy convergence criterion"
     );
+}
+
+/// Kwavers #1403: with tension-positive stress the dynamic interface condition
+/// is σ·n̂ = −p n̂, i.e. σ_nn = −p (Farhat & Roux 1991; Fahy 2007, §1).
+/// A fluid at p = +1 MPa in equilibrium with a solid at σ_xx = −1 MPa must get
+/// back p_ghost = +1 MPa, and one Dirichlet–Neumann round trip (solid σ_nn
+/// ← t_solid_ghost·n̂, then fluid p ← p_fluid_ghost) must reproduce p.
+/// # Panics
+/// - Panics if the ghost pressure has the wrong sign.
+#[test]
+fn test_ghost_exchange_pressure_sign_is_fixed_point() {
+    let nx = 6usize;
+    let interface = FsiInterface::new(water_steel_spec([1.0, 0.0, 0.0], nx)).unwrap();
+    let mut solver = FluidStructureSolver::new(interface);
+    let i_face = nx / 2;
+    solver.interface.interface_mask[[i_face, 2, 2]] = true;
+
+    let p = 1.0e6;
+    let pressure = Array3::from_elem([nx, nx, nx], p);
+    let zeros = || Array3::zeros((nx, nx, nx));
+    let equilibrium = [
+        Array3::from_elem([nx, nx, nx], -p),
+        zeros(),
+        zeros(),
+        zeros(),
+        zeros(),
+        zeros(),
+    ];
+    solver
+        .exchange_ghost_cells(&pressure, &equilibrium)
+        .unwrap();
+    assert_eq!(solver.p_fluid_ghost[[i_face, 2, 2]], p);
+
+    // Round trip: the solid stress built from the fluid traction hands the
+    // fluid its own pressure back.
+    let sigma_nn = solver.t_solid_ghost[0][[i_face, 2, 2]];
+    let from_fluid = [
+        Array3::from_elem([nx, nx, nx], sigma_nn),
+        zeros(),
+        zeros(),
+        zeros(),
+        zeros(),
+        zeros(),
+    ];
+    solver.exchange_ghost_cells(&pressure, &from_fluid).unwrap();
+    assert_eq!(solver.p_fluid_ghost[[i_face, 2, 2]], p);
 }

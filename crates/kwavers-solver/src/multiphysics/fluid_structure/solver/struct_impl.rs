@@ -27,8 +27,12 @@ fn primary_normal_step(n0: f64, n1: f64, n2: f64) -> (i64, i64, i64) {
 /// ## Ghost Cell Layout
 ///
 /// For each interface cell (i,j,k) with outward normal n̂:
-/// - `p_fluid_ghost[i,j,k]` = σ_nn (solid normal stress → fluid pressure BC)
+/// - `p_fluid_ghost[i,j,k]` = −σ_nn (solid normal stress → fluid pressure BC)
 /// - `t_solid_ghost\[d\][i,j,k]` = −p · n̂\[d\] (fluid pressure → solid traction BC)
+///
+/// Both directions use the same dynamic condition σ·n̂ = −p n̂ (tension-positive
+/// stress), i.e. σ_nn = −p, so an interface in equilibrium is a fixed point of
+/// the exchange.
 ///
 /// Reference: Farhat, C. & Roux, F.X. (1991). Int J Numer Methods Eng 32(6), 1205–1227.
 /// DOI: 10.1002/nme.1620320604
@@ -42,7 +46,7 @@ pub struct FluidStructureSolver {
     relaxation: f64,
     /// Convergence tolerance
     tolerance: f64,
-    /// Ghost pressure values (fluid domain): p_ghost = σ_nn at interface + extrapolated layers
+    /// Ghost pressure values (fluid domain): p_ghost = −σ_nn at interface + extrapolated layers
     pub p_fluid_ghost: Array3<f64>,
     /// Ghost traction values (solid domain): t_ghost\[d\] = −p · n̂\[d\]
     pub t_solid_ghost: [Array3<f64>; 3],
@@ -213,7 +217,8 @@ impl FluidStructureSolver {
                         + 2.0 * n0 * n2 * sxz
                         + 2.0 * n1 * n2 * syz;
 
-                    self.p_fluid_ghost[[i, j, k]] = sigma_nn;
+                    // Dynamic condition σ·n̂ = −p n̂ ⇒ p = −σ_nn (kwavers #1403).
+                    self.p_fluid_ghost[[i, j, k]] = -sigma_nn;
                     self.t_solid_ghost[0][[i, j, k]] = -p * n0;
                     self.t_solid_ghost[1][[i, j, k]] = -p * n1;
                     self.t_solid_ghost[2][[i, j, k]] = -p * n2;
