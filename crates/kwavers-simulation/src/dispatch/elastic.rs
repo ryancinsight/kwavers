@@ -1,22 +1,11 @@
 //! Elastic wave solver dispatch.
 
+use crate::dispatch::shared::trim_initial_recorder_sample;
 use crate::types::{SimulationRunRequest, SimulationRunResult};
 use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_solver::forward::elastic::swe::{
     ElasticWaveConfig, ElasticWaveField, ElasticWaveSolver,
 };
-
-fn ndarray_from_leto3(arr: &leto::Array3<f64>) -> leto::Array3<f64> {
-    let [nx, ny, nz] = arr.shape();
-    leto::Array3::from_shape_vec((nx, ny, nz), arr.iter().copied().collect())
-        .expect("elastic initial field shape must match contiguous ndarray storage")
-}
-
-fn ndarray_from_leto2(arr: leto::Array2<f64>) -> leto::Array2<f64> {
-    let [rows, cols] = arr.shape();
-    leto::Array2::from_shape_vec((rows, cols), arr.into_vec())
-        .expect("elastic sensor data shape must match contiguous ndarray storage")
-}
 
 /// Run an elastic-wave simulation.
 ///
@@ -33,16 +22,19 @@ pub fn run(req: &SimulationRunRequest<'_>) -> KwaversResult<SimulationRunResult>
                     "Elastic initial displacement shape mismatch".into(),
                 ));
             }
-            Some(ndarray_from_leto3(u0))
+            Some(u0)
         }
         None => None,
     };
 
     let sensor_mask = req.sensor_mask.clone();
     let pml_thickness = req.pml.map(|p| p.size.unwrap_or(10)).unwrap_or(10);
+    // The solver plans `steps_covering(duration, dt)` steps, which is exactly
+    // `time_steps` for this duration (#1291).
+    let duration = req.dt * (req.time_steps as f64);
     let config = ElasticWaveConfig {
         time_step: req.dt,
-        simulation_time: req.dt * (req.time_steps as f64),
+        simulation_time: duration,
         pml_thickness,
         save_every: 1,
         sensor_mask,
@@ -51,19 +43,25 @@ pub fn run(req: &SimulationRunRequest<'_>) -> KwaversResult<SimulationRunResult>
 
     let mut solver = ElasticWaveSolver::new(req.grid, req.medium, config)?;
     let mut initial_field = ElasticWaveField::new(nx, ny, nz);
-    if let Some(ref u0) = u0_opt {
+    if let Some(u0) = u0_opt {
         initial_field.uz.assign(u0);
     }
 
-    let duration = req.dt * (req.time_steps as f64);
     let _final_field = solver.propagate(&initial_field, duration, None)?;
 
-    let recorded_p = solver.extract_recorded_data().map(ndarray_from_leto2);
-    let sensor_data = recorded_p.unwrap_or_else(|| leto::Array2::zeros((1, 0)));
+    // The solver records after each step, so the record has `time_steps`
+    // columns; `record_start_index` drops its leading samples as it does for
+    // every other time-domain dispatch (#1291).
+    let trim = |data: leto::Array2<f64>| {
+        trim_initial_recorder_sample(data, req.time_steps, req.record_start_index)
+    };
+    let sensor_data = solver
+        .extract_recorded_data()
+        .map_or_else(|| leto::Array2::zeros((1, 0)), trim);
     let (ux_data, uy_data, uz_data) = solver.extract_recorded_velocity_components();
-    let ux_data = ux_data.map(ndarray_from_leto2);
-    let uy_data = uy_data.map(ndarray_from_leto2);
-    let uz_data = uz_data.map(ndarray_from_leto2);
+    let ux_data = ux_data.map(trim);
+    let uy_data = uy_data.map(trim);
+    let uz_data = uz_data.map(trim);
 
     Ok(SimulationRunResult {
         sensor_data,
@@ -83,3 +81,6 @@ pub fn run(req: &SimulationRunRequest<'_>) -> KwaversResult<SimulationRunResult>
         thermal_dose: None,
     })
 }
+
+#[cfg(test)]
+mod tests;

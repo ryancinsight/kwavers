@@ -1,6 +1,7 @@
 //! Individual transducer element modeling
 
 use kwavers_core::constants::numerical::TWO_PI;
+use kwavers_signal::Signal;
 use std::f64::consts::PI;
 
 /// Individual transducer element with physics-based modeling
@@ -14,7 +15,8 @@ pub struct TransducerElement {
     pub width: f64,
     /// Height \[m\]
     pub height: f64,
-    /// Phase delay \[rad\]
+    /// Transmit phase delay \[rad\] at the array frequency `f`: the element
+    /// fires `τ = φ/(2πf)` late, emitting `w·s(t − τ)` (see [`Self::drive`]).
     pub phase_delay: f64,
     /// Amplitude weight [0.0-1.0]
     pub amplitude_weight: f64,
@@ -52,10 +54,25 @@ impl TransducerElement {
         }
     }
 
-    /// Apply phase and amplitude to signal
+    /// Firing delay \[s\] of this element at drive `frequency`: `τ = φ/(2πf)`.
     #[must_use]
-    pub fn apply_modulation(&self, signal: f64, time: f64) -> f64 {
-        signal * self.amplitude_weight * (TWO_PI).mul_add(time, self.phase_delay).cos()
+    pub fn firing_delay(&self, frequency: f64) -> f64 {
+        self.phase_delay / (TWO_PI * frequency)
+    }
+
+    /// Drive emitted by the element at `time`: `w·s(time − τ)`, and zero before
+    /// the element fires (`time < τ`).
+    ///
+    /// The beamforming phase law is a time shift of the already-oscillating
+    /// drive `s`, not a second carrier (Szabo 2014, §7.3).
+    #[must_use]
+    pub fn drive(&self, signal: &dyn Signal, time: f64, frequency: f64) -> f64 {
+        let emission_time = time - self.firing_delay(frequency);
+        if emission_time < 0.0 {
+            0.0
+        } else {
+            self.amplitude_weight * signal.amplitude(emission_time)
+        }
     }
 }
 

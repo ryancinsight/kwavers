@@ -4,6 +4,7 @@ use super::super::super::super::integration::integrator::calculate_stable_timest
 use super::super::super::super::types::{ElasticWaveConfig, ElasticWaveField};
 use core::alloc::Layout;
 use kwavers_core::error::{KwaversResult, NumericalError, ValidationError};
+use kwavers_core::time::steps_covering;
 use kwavers_core::validation::validate_positive_finite;
 use kwavers_grid::Grid;
 use leto::Array3;
@@ -75,10 +76,12 @@ impl PropagationPlan {
             "must be finite and greater than zero",
         )?;
 
+        // A duration of `dt * N` is exactly `N` steps; a bare `ceil` made it
+        // `N + 1` for about 5 % of `N` (#1291).
         let steps_f64 = if duration_s <= dt {
             1.0
         } else {
-            (duration_s / dt).ceil()
+            steps_covering(duration_s, dt)
         };
         if !steps_f64.is_finite() || steps_f64 < 1.0 || steps_f64 >= usize::MAX as f64 {
             return Err(ValidationError::InvalidValue {

@@ -20,7 +20,7 @@ fn pml_grazing_reflection_sf(
     pml: usize,
     h_test: usize,
     offset: usize,
-    sigma_factor: f64,
+    sigma_factor: Option<f64>,
 ) -> (f64, f64, f64) {
     pml_grazing_reflection_full(pml, h_test, offset, 1.0, 0.0, sigma_factor)
 }
@@ -32,7 +32,7 @@ fn pml_grazing_reflection(
     kappa_max: f64,
     alpha_max: f64,
 ) -> (f64, f64, f64) {
-    pml_grazing_reflection_full(pml, h_test, offset, kappa_max, alpha_max, 2.0)
+    pml_grazing_reflection_full(pml, h_test, offset, kappa_max, alpha_max, Some(2.0))
 }
 
 fn pml_grazing_reflection_full(
@@ -41,7 +41,7 @@ fn pml_grazing_reflection_full(
     offset: usize,
     kappa_max: f64,
     alpha_max: f64,
-    sigma_factor: f64,
+    sigma_factor: Option<f64>,
 ) -> (f64, f64, f64) {
     const NX: usize = 150;
     const H_REF: usize = 90;
@@ -87,14 +87,13 @@ fn pml_grazing_reflection_full(
             ..Default::default()
         };
         let mut solver = FdtdSolver::new(config, &grid, &medium, source).expect("solver");
-        let cpml = kwavers_boundary::cpml::CPMLConfig {
-            per_dimension: kwavers_boundary::cpml::PerDimensionPML::new(pml, pml, 0),
-            thickness: pml,
-            sigma_factor,
-            per_dimension_alpha: kwavers_boundary::cpml::PerDimensionAlpha::uniform(sigma_factor),
-            kappa_max,
-            alpha_max,
-            ..kwavers_boundary::cpml::CPMLConfig::default()
+        let cpml = kwavers_boundary::cpml::CPMLConfig::with_per_dimension_thickness(pml, pml, 0)
+            .with_cfs_pml(kappa_max, alpha_max);
+        // Exercise the production default against an explicit k-Wave baseline.
+        let cpml = if let Some(alpha) = sigma_factor {
+            cpml.with_alpha(alpha)
+        } else {
+            cpml
         };
         solver.enable_cpml(cpml, dt, C).expect("enable_cpml");
 
@@ -182,13 +181,12 @@ fn cpml_absorbs_grazing_incidence_within_the_reflection_bound() {
 /// measurements have reference residuals ~0.6× their signal, so they report the
 /// method's noise floor rather than reflection.
 ///
-/// The default stays at 2 because `sigma_factor` is k-Wave's `pml_alpha`, shared
-/// with the split-field PSTD path, which this measures nothing about. Changing
-/// it is KW-BND-100.
+/// The reference uses explicit k-Wave damping 2. The candidate uses the crate default.
 #[test]
 fn sigma_factor_three_outperforms_the_kwave_default_at_grazing_incidence() {
-    let (direct_default, spurious_default, residual) = pml_grazing_reflection_sf(10, 20, 110, 2.0);
-    let (direct_tuned, spurious_tuned, _) = pml_grazing_reflection_sf(10, 20, 110, 3.0);
+    let (direct_default, spurious_default, residual) =
+        pml_grazing_reflection_sf(10, 20, 110, Some(2.0));
+    let (direct_tuned, spurious_tuned, _) = pml_grazing_reflection_sf(10, 20, 110, None);
 
     assert!(
         residual <= 1e-8 * direct_default,

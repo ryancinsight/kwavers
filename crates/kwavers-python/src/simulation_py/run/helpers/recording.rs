@@ -88,17 +88,8 @@ impl Simulation {
             .to_contiguous()
     }
 
-    /// Return the minimum active axis length and admissible CPML thickness.
+    /// Return the default uniform width and admissible CPML thickness.
     pub(crate) fn cpml_thickness_limits(nx: usize, ny: usize, nz: usize) -> (usize, usize) {
-        let mut min_dim = usize::MAX;
-        for dim in [nx, ny, nz] {
-            if dim > 1 {
-                min_dim = min_dim.min(dim);
-            }
-        }
-        let min_dim = if min_dim == usize::MAX { 1 } else { min_dim };
-        let max_allowed = (min_dim.saturating_sub(2)) / 2;
-        let default_thickness = 20_usize.min(max_allowed).max(2);
-        (default_thickness, max_allowed)
+        kwavers_boundary::cpml::CPMLConfig::thickness_limits([nx, ny, nz])
     }
 }

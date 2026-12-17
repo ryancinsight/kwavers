@@ -424,3 +424,77 @@ fn test_cfs_pml_grading_and_coefficients() {
 }
 
 mod reflection;
+
+#[test]
+fn effective_damping_and_staggered_passivity() {
+    let grid = Grid::new(48, 48, 48, 0.001, 0.002, 0.003).unwrap();
+    for (cfg, scale) in [
+        (CPMLConfig::default(), 3.0),
+        (CPMLConfig::with_thickness(10), 3.0),
+        (CPMLConfig::with_per_dimension_thickness(4, 5, 6), 3.0),
+        (CPMLConfig::default().with_alpha(2.0), 2.0),
+    ] {
+        let p = CPMLProfiles::new(&cfg, &grid, 1500.0, 1e-7).unwrap();
+        for (sigma, dx) in [
+            (p.sigma_x[0], grid.dx),
+            (p.sigma_y[0], grid.dy),
+            (p.sigma_z[0], grid.dz),
+        ] {
+            assert!((sigma * dx / 1500.0 - scale).abs() < 1e-12);
+        }
+    }
+    for bad in [-1.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        for cfg in [
+            CPMLConfig::default().with_alpha_xyz(bad, 2.0, 2.0),
+            CPMLConfig::default().with_alpha_xyz(2.0, bad, 2.0),
+            CPMLConfig::default().with_alpha_xyz(2.0, 2.0, bad),
+        ] {
+            assert!(CPMLProfiles::new(&cfg, &grid, 1500.0, 1e-7).is_err());
+        }
+    }
+    let cfg = CPMLConfig::default()
+        .with_alpha_xyz(0.0, 2.0, 3.0)
+        .with_cfs_pml(5.0, 1e7);
+    let p = CPMLProfiles::new(&cfg, &grid, 1500.0, 1e-7).unwrap();
+    for values in [
+        &p.b_x,
+        &p.b_x_sgx,
+        &p.b_y,
+        &p.b_y_sgy,
+        &p.b_z,
+        &p.b_z_sgz,
+        &p.pml_den_x,
+        &p.pml_vel_x,
+        &p.pml_den_y,
+        &p.pml_vel_y,
+        &p.pml_den_z,
+        &p.pml_vel_z,
+    ] {
+        assert!(values.iter().all(|v| (0.0..=1.0).contains(v)));
+    }
+}
+
+#[test]
+fn small_grid_corrects_each_plane_once() {
+    use crate::cpml::CPMLBoundary;
+    let grid = Grid::new(32, 41, 1, 0.001, 0.001, 0.001).unwrap();
+    let cfg = CPMLConfig::default();
+    let mut boundary =
+        CPMLBoundary::new_with_time_step(cfg.clone(), &grid, 1500.0, Some(2e-7)).unwrap();
+    let widths = &boundary.config().per_dimension;
+    assert_eq!((widths.x, widths.y, widths.z), (15, 19, 0));
+    let mut g = leto::Array3::<f64>::from_elem((32, 41, 1), 1.0);
+    boundary.update_and_apply_v_gradient_correction(&mut g, 0);
+    for i in 0..32_usize {
+        let q = 15_usize.saturating_sub(i.min(31 - i)) as f64 / 15.0;
+        assert!((g[[i, 0, 0]] - (-0.9 * q.powi(4)).exp()).abs() < 1e-12);
+    }
+    assert!(cfg.resolved([3, 2, 1]).is_err());
+    assert_eq!(
+        CPMLConfig::with_thickness(usize::MAX)
+            .resolved([40, 42, 1])
+            .unwrap()
+            .thickness,
+        20
+    );
+}

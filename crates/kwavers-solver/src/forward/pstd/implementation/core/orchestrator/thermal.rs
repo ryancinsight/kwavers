@@ -157,6 +157,16 @@ impl PSTDSolver {
                 }
             }
         }
+        // Heat uses α_abs = φ · α_total. Propagation keeps the unscaled kernel.
+        let fraction = &kernel.absorption_fraction;
+        let [nx, ny, nz] = shape;
+        for k in 0..nz {
+            for j in 0..ny {
+                for i in 0..nx {
+                    buf[[i, j, k]] *= fraction[[i, j, k]];
+                }
+            }
+        }
     }
 
     /// Override `alpha_np_m` with an externally computed per-cell absorption field [Np/m].

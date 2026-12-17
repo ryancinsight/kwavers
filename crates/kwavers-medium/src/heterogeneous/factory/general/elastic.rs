@@ -148,6 +148,7 @@ impl HeterogeneousFactory {
             b_a: Array3::zeros([nx, ny, nz]),
             absorption: AbsorptionField::from_base(Array3::zeros([nx, ny, nz])),
             alpha_power: AbsorptionField::from_base(Array3::from_elem([nx, ny, nz], 1.0)),
+            absorption_fraction: AbsorptionField::from_base(Array3::from_elem([nx, ny, nz], 1.0)),
             nonlinearity: Array3::zeros([nx, ny, nz]),
             shear_sound_speed,
             shear_viscosity_coeff: Array3::zeros([nx, ny, nz]),

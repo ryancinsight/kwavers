@@ -90,3 +90,49 @@ fn absorption_at_frequency_scales_each_voxel_by_its_exponent() {
         assert_eq!(value, power_law_db_cm_to_np_omega_m(0.7, y) * omega.powf(y));
     }
 }
+
+/// A skull voxel with φ = 0.28 deposits 0.28 times the heat of a φ = 1 voxel
+/// when the acoustic fields match. Propagation attenuation is not rewritten.
+#[test]
+fn pstd_heat_source_scales_with_the_voxel_absorption_fraction() {
+    use kwavers_medium::heterogeneous::HeterogeneousMedium;
+
+    let grid = Grid::new(8, 8, 8, 1e-3, 1e-3, 1e-3).unwrap();
+    let mut background = HomogeneousMedium::new(
+        DENSITY_WATER_NOMINAL,
+        SOUND_SPEED_WATER_SIM,
+        0.0,
+        0.0,
+        &grid,
+    );
+    background.set_acoustic_properties(0.7, 1.0, 5.0).unwrap();
+    let mut medium = HeterogeneousMedium::from_homogeneous(&background, &grid).unwrap();
+    medium.set_absorption_fraction_at([4, 0, 0], 0.28).unwrap();
+    assert!(medium.set_absorption_fraction_at([4, 0, 0], 1.5).is_err());
+    assert_eq!(medium.absorption_fraction_at([4, 0, 0]), 0.28);
+
+    let config = PSTDConfig {
+        nt: 2,
+        absorption_mode: AbsorptionMode::PowerLaw {
+            alpha_coeff: None,
+            alpha_power: 1.5,
+        },
+        power_law_dispersion: PowerLawDispersion::Omitted,
+        ..PSTDConfig::default()
+    };
+    let mut solver = PSTDSolver::new(config, grid, &medium, GridSource::new_empty()).unwrap();
+    let omega = TAU * 1.0e6;
+    solver.populate_alpha_np_m_at_frequency(omega);
+    solver.fields.p[[0, 0, 0]] = 1.0e5;
+    solver.fields.p[[4, 0, 0]] = 1.0e5;
+    let heat = solver.compute_acoustic_heat_source();
+    let full = heat[[0, 0, 0]];
+    let partial = heat[[4, 0, 0]];
+    assert!(full.abs() > 0.0, "the reference voxel must deposit heat");
+    assert!(
+        (partial / full - 0.28).abs() < 1e-12,
+        "φ = 0.28 heat {partial} vs φ = 1 heat {full}"
+    );
+    let alpha = solver.alpha_np_m().unwrap();
+    assert!((alpha[[4, 0, 0]] / alpha[[0, 0, 0]] - 0.28).abs() < 1e-12);
+}

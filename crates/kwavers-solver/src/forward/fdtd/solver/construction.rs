@@ -189,7 +189,14 @@ impl GenericFdtdSolver<Array3<f64>> {
         // path below needs the coefficient *and* the exponent, which is why
         // this samples the whole set rather than the two properties the
         // lossless update happens to use.
-        let materials = MaterialFields::sample(medium, grid);
+        let mut materials = MaterialFields::sample(medium, grid);
+        // A run-level power law replaces the medium's coefficient and exponent
+        // at every voxel before anything reads them, so the lossless check,
+        // the Yoshida gate and the relaxation fit all see the law that runs.
+        if let Some(law) = config.absorption.uniform_power_law() {
+            materials.alpha0.fill(law.alpha0_np_m());
+            materials.alpha_power.fill(law.alpha_power);
+        }
 
         if config.temporal_scheme == TemporalScheme::Yoshida4
             && matches!(config.absorption, FdtdAbsorption::PowerLawRelaxation { .. })

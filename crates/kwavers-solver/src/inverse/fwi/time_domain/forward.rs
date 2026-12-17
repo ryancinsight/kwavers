@@ -18,12 +18,19 @@
 use super::{geometry::FwiGeometry, self_adjoint, FwiEngine, FwiProcessor};
 use crate::config::SolverType;
 use crate::interface::Solver;
-use kwavers_boundary::cpml::{CPMLConfig, PerDimensionPML};
+use kwavers_boundary::cpml::CPMLConfig;
 use kwavers_core::error::{KwaversError, KwaversResult, ValidationError};
 use kwavers_grid::Grid;
 use kwavers_medium::heterogeneous::HeterogeneousFactory;
 use kwavers_source::GridSource;
 use leto::{Array2, Array3, Array4};
+
+// Keep the existing thin-y acquisition convention for both forward engines.
+fn fwi_cpml(grid: &Grid) -> KwaversResult<Option<CPMLConfig>> {
+    let (nx, ny, nz) = grid.dimensions();
+    let y = if ny > 20 { 10 } else { 0 };
+    CPMLConfig::with_per_dimension_thickness(10, y, 10).resolved_if_supported([nx, ny, nz])
+}
 
 fn clone_array2(field: &leto::Array2<f64>) -> Array2<f64> {
     field.to_contiguous()
@@ -131,7 +138,6 @@ impl FwiProcessor {
     ) -> KwaversResult<Box<dyn Solver>> {
         use crate::fdtd::{FdtdConfig, FdtdSolver, KSpaceCorrectionMode};
 
-        let (_, ny, _) = grid.dimensions();
         let num_steps = self.parameters.nt;
 
         let config = FdtdConfig {
@@ -166,14 +172,10 @@ impl FwiProcessor {
 
         let mut solver = FdtdSolver::new(config, grid, &medium, source)?;
 
-        let c_max = model.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-        let y_pml = if ny > 20 { 10usize } else { 0usize };
-        let cpml_config = CPMLConfig {
-            thickness: 10,
-            per_dimension: PerDimensionPML::new(10, y_pml, 10),
-            ..CPMLConfig::default()
-        };
-        solver.enable_cpml(cpml_config, dt, c_max)?;
+        if let Some(cpml) = fwi_cpml(grid)? {
+            let c_max = model.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            solver.enable_cpml(cpml, dt, c_max)?;
+        }
 
         Ok(Box::new(solver))
     }
@@ -198,22 +200,13 @@ impl FwiProcessor {
         use crate::forward::pstd::implementation::core::orchestrator::PSTDSolver;
         use kwavers_physics::acoustics::mechanics::absorption::AbsorptionMode;
 
-        let (_, ny, _) = grid.dimensions();
         let num_steps = self.parameters.nt;
-        let y_pml = if ny > 20 { 10usize } else { 0usize };
-
-        let cpml_config = CPMLConfig {
-            thickness: 10,
-            per_dimension: PerDimensionPML::new(10, y_pml, 10),
-            ..CPMLConfig::default()
-        };
-
         let config = PSTDConfig {
             nt: num_steps,
             dt,
             absorption_mode: AbsorptionMode::Lossless,
             nonlinearity: false,
-            boundary: BoundaryConfig::CPML(cpml_config),
+            boundary: fwi_cpml(grid)?.map_or(BoundaryConfig::None, BoundaryConfig::CPML),
             sensor_mask,
             ..PSTDConfig::default()
         };

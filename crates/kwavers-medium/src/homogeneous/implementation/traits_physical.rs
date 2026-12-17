@@ -29,12 +29,12 @@ impl AcousticProperties for HomogeneousMedium {
         // Storage is the power-law prefactor α₀ [dB/(cm·MHz^y)] at the 1 MHz
         // reference; convert dB/cm to Np/m (× 100 [cm/m] × DB_TO_NP [Np/dB]),
         // matching the tissue implementor (Szabo 1994).
-        ReciprocalLength::from_base(
-            self.absorption_alpha
-                * (frequency / self.reference_frequency).powf(self.absorption_power)
-                * kwavers_core::constants::DB_TO_NP
-                * 100.0,
-        )
+        ReciprocalLength::from_base(super::acoustic_power_law_np_per_m(
+            self.absorption_alpha,
+            self.absorption_power,
+            frequency,
+            self.reference_frequency,
+        ))
     }
 
     fn alpha_coefficient(&self, _x: f64, _y: f64, _z: f64, _grid: &Grid) -> ReciprocalLength<f64> {

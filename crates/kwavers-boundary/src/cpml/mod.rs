@@ -79,12 +79,12 @@ impl CPMLBoundary {
         sound_speed: f64,
         dt_opt: Option<f64>,
     ) -> KwaversResult<Self> {
-        config.validate()?;
+        let config = config.resolved([grid.nx, grid.ny, grid.nz])?;
         let dt = dt_opt.unwrap_or_else(|| {
             let dx_min = grid.dx.min(grid.dy).min(grid.dz);
             0.3 * dx_min / sound_speed
         });
-        let profiles = CPMLProfiles::new(&config, grid, sound_speed, dt)?;
+        let profiles = CPMLProfiles::from_resolved(&config, grid, sound_speed, dt)?;
         let memory = CPMLMemory::new(&config, grid);
         let updater = CPMLUpdater::new();
 

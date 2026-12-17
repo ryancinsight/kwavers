@@ -14,9 +14,9 @@
 //! Tilted plane wave compounding delay geometry is fully implemented in `plane_wave.rs`:
 //!
 //! Fully implemented in `plane_wave.rs` module with:
-//! - Transmission delays: τ_tx(x,θ) = -x·sin(θ)/c
-//! - Reception delays: τ_rx(x,y,θ) = (x·sin(θ) + y·cos(θ))/c
-//! - Total beamforming delays: τ_total = (2x·sin(θ) + y·cos(θ))/c
+//! - Element firing delays: x_e·sin(θ)/c
+//! - Receive delays: τ_rx(x,z,x_e) = √((x − x_e)² + z²)/c
+//! - Beamforming delays: τ = (x·sin(θ) + z·cos(θ) + √((x − x_e)² + z²))/c
 //! - F-number dependent Hann apodization
 //! - Speed of sound compensation (1540 m/s tissue default)
 //! - Delay surface computation for full image grids

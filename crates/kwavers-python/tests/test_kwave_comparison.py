@@ -99,9 +99,11 @@ def test_comparison_preserves_driven_recording_alignment(
         pml_size=3,
     )
     grid, medium, source, sensor, nt, dt = config_to_pykwavers(config)
-    native = kw.Simulation(
+    native_sim = kw.Simulation(
         grid, medium, source, sensor, solver=native_solver, pml_size=config.pml_size
-    ).run(time_steps=nt, dt=dt)
+    )
+    native_sim.set_pml_alpha(2.0)
+    native = native_sim.run(time_steps=nt, dt=dt)
 
     comparison = run_pykwavers(config, solver_type=solver_type)
 
