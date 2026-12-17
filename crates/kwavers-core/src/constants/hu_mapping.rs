@@ -30,6 +30,7 @@
 //! - Webb TD et al. (2018). *IEEE Trans. Ultrason. Ferroelectr. Freq. Control* 65(7), 1111–1124.
 
 use super::fundamental::{DENSITY_WATER_NOMINAL, SOUND_SPEED_AIR, SOUND_SPEED_WATER_SIM};
+use super::thermodynamic::{SPECIFIC_HEAT_WATER, THERMAL_CONDUCTIVITY_WATER};
 use super::tissue_acoustics::{
     ABSORPTION_FRACTION_SKULL, ABSORPTION_FRACTION_SOFT_TISSUE, ACOUSTIC_ABSORPTION_BRAIN,
     ACOUSTIC_ABSORPTION_SKULL_MIN, B_OVER_A_BONE, B_OVER_A_SOFT_TISSUE, DENSITY_AIR,
@@ -70,6 +71,14 @@ pub struct HuAcousticModel {
     pub bovera_soft: f64,
     /// Cortical-bone acoustic nonlinearity parameter B/A.
     pub bovera_bone: f64,
+    /// Soft-tissue thermal conductivity [W/(m·K)].
+    pub thermal_conductivity_soft: f64,
+    /// Cortical-bone thermal conductivity [W/(m·K)].
+    pub thermal_conductivity_bone: f64,
+    /// Soft-tissue specific heat [J/(kg·K)].
+    pub specific_heat_soft: f64,
+    /// Cortical-bone specific heat [J/(kg·K)].
+    pub specific_heat_bone: f64,
     /// Soft-tissue absorption fraction (absorbed share of total attenuation).
     pub absorption_fraction_soft: f64,
     /// Cortical-bone absorption fraction (absorbed share of total attenuation).
@@ -95,6 +104,12 @@ impl Default for HuAcousticModel {
             exponent_bone: 1.0,            // skull α ∝ f¹ (Connor & Hynynen 2002)
             bovera_soft: B_OVER_A_SOFT_TISSUE, // 6.5 (Duck 1990)
             bovera_bone: B_OVER_A_BONE,    // 8.0
+            // Water, so an unbracketed CT build keeps the water background thermal
+            // field. Bracket variants replace both endpoints.
+            thermal_conductivity_soft: THERMAL_CONDUCTIVITY_WATER,
+            thermal_conductivity_bone: THERMAL_CONDUCTIVITY_WATER,
+            specific_heat_soft: SPECIFIC_HEAT_WATER,
+            specific_heat_bone: SPECIFIC_HEAT_WATER,
             absorption_fraction_soft: ABSORPTION_FRACTION_SOFT_TISSUE, // 1.00, explicit
             absorption_fraction_bone: ABSORPTION_FRACTION_SKULL, // 0.28 (Pinton 2012 via Kosciessa 2026)
         }
@@ -163,6 +178,23 @@ impl HuAcousticModel {
         (1.0 - phi).mul_add(self.bovera_soft, phi * self.bovera_bone)
     }
 
+    /// Thermal conductivity [W/(m·K)], blended soft → bone by [`Self::bone_fraction`].
+    #[must_use]
+    pub fn thermal_conductivity(&self, hu: f64) -> f64 {
+        let phi = self.bone_fraction(hu);
+        (1.0 - phi).mul_add(
+            self.thermal_conductivity_soft,
+            phi * self.thermal_conductivity_bone,
+        )
+    }
+
+    /// Specific heat [J/(kg·K)], blended soft → bone by [`Self::bone_fraction`].
+    #[must_use]
+    pub fn specific_heat(&self, hu: f64) -> f64 {
+        let phi = self.bone_fraction(hu);
+        (1.0 - phi).mul_add(self.specific_heat_soft, phi * self.specific_heat_bone)
+    }
+
     /// Absorption fraction (absorbed share of total attenuation, dimensionless).
     ///
     /// Total attenuation blends linearly in bone fraction `φ`, and so does the
@@ -171,7 +203,8 @@ impl HuAcousticModel {
     /// which equals the linear blend of `f_s` and `f_b` only at `φ = 0` and
     /// `φ = 1`. Heat-source paths then use `α_abs = fraction · α_total`
     /// (kwavers #1726). Soft tissue is 1.00; cortical bone is 0.28
-    /// (Pinton et al. 2012, as compiled by Kosciessa et al. 2026).
+    /// (Pinton et al. 2012, as compiled by Kosciessa et al. 2026). Bracket
+    /// variants replace both endpoints.
     #[must_use]
     pub fn absorption_fraction(&self, hu: f64) -> f64 {
         let phi = self.bone_fraction(hu);

@@ -219,6 +219,28 @@ impl HomogeneousMedium {
         Ok(())
     }
 
+    /// Absorbed share of total attenuation, in `[0, 1]`.
+    #[must_use]
+    pub fn absorption_fraction(&self) -> f64 {
+        self.absorption_fraction
+    }
+
+    /// Set the absorbed share of total attenuation.
+    ///
+    /// # Errors
+    /// The fraction is non-finite or outside `[0, 1]`.
+    pub fn set_absorption_fraction(&mut self, fraction: f64) -> KwaversResult<()> {
+        if !fraction.is_finite() || !(0.0..=1.0).contains(&fraction) {
+            return Err(KwaversError::Validation(ValidationError::InvalidValue {
+                parameter: "absorption_fraction".to_owned(),
+                value: fraction,
+                reason: "Absorption fraction must be finite and within [0, 1]".to_owned(),
+            }));
+        }
+        self.absorption_fraction = fraction;
+        Ok(())
+    }
+
     /// Scalar acoustic nonlinearity coefficient `B/A`.
     #[must_use]
     pub fn nonlinearity_coefficient(&self) -> f64 {
