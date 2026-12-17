@@ -242,7 +242,7 @@ mod tests {
         };
 
         let bowl = BowlTransducer::new(config).unwrap();
-        let delays = bowl.calculate_focus_delays();
+        let delays = bowl.firing_delays();
 
         // All delays should be positive
         for delay in delays {
@@ -540,55 +540,46 @@ mod tests {
         let r = bowl.config.radius_of_curvature.in_unit::<Meter>(); // 0.064 m
         let k = 2.0 * PI * frequency / c;
         let h = r - (r * r - a * a).sqrt(); // spherical-cap height
+        let p0 = bowl.config.amplitude.in_unit::<Pascal>();
 
-        // O'Neil (1949) on-axis amplitude at axial position z:
-        //   |P(z)| = P₀ · 2 · |sin(k (d₂ − d₁) / 2)| / d₁
-        // where d₁ = z, d₂ = √((z − (r−h))² + a²).
-        //
-        // Note: the argument is k(d₂−d₁)/2, NOT kh/2.  At z = focus = r
-        // these differ because d₂ = √(h² + a²) ≠ h.  The absolute value of
-        // sin is required: sin(k(d₂−d₁)/2) can be negative for many geometries.
-        let f = r - h; // distance from bowl apex to focus along axis
-        let d2_focus = ((focus_distance - f).powi(2) + a * a).sqrt();
-        let phase_at_focus = k * (d2_focus - focus_distance);
-        let expected_amplitude =
-            bowl.config.amplitude.in_unit::<Pascal>() * 2.0 * (phase_at_focus / 2.0).sin().abs()
-                / focus_distance;
+        // O'Neil (1949), as in k-Wave `focusedBowlONeil.m`, with z measured
+        // from the bowl apex:
+        //   |P(z)| = 2 p0 |sin(k (√((z − h)² + a²) − z) / 2)| / |1 − z/R|,
+        // whose limit at the geometric focus z = R is the focal gain p0 k h.
+        // Before #1348 the rim sat at R − h and the amplitude was divided by
+        // z in metres, so the "analytical" field peaked at the face.
+        let oneil = |z: f64| {
+            2.0 * p0 * (k * ((z - h).hypot(a) - z) / 2.0).sin().abs() / (1.0 - z / r).abs()
+        };
+        let expected_amplitude = p0 * k * h;
 
-        // Peak pressure at z occurs at t = d₁/c + T/4 (propagation delay + sin max).
-        // Using t = T/4 only is wrong because it ignores the k·d₁ phase in
-        //   P(z, t) = P_amplitude · sin(ω t − k d₁ + φ).
+        // Peak pressure at z occurs at t = z/c + T/4 (propagation delay + sin max)
+        // because P(z, t) = |P(z)| · sin(ω t − k z + φ).
         let peak_time = |z: f64| z / c + 1.0 / (4.0 * frequency);
+        let amplitude = |z: f64| bowl.oneil_solution(length(z), time(peak_time(z))).abs();
 
-        // Amplitude at the focal point.
-        let p_focus_max = bowl
-            .oneil_solution(length(focus_distance), time(peak_time(focus_distance)))
-            .abs();
         assert_relative_eq!(
-            p_focus_max,
+            amplitude(focus_distance),
             expected_amplitude,
-            epsilon = 0.01 * expected_amplitude
+            epsilon = 1e-9 * expected_amplitude
         );
+        for z in [0.0, 0.02, 0.05, 0.0635, 0.2] {
+            assert_relative_eq!(amplitude(z), oneil(z), epsilon = 1e-9 * expected_amplitude);
+        }
 
-        // Focusing: near-field amplitude must exceed far-field amplitude.
-        //
-        // For this geometry (r=0.064 m, a=0.032 m, F# = 1.0), the on-axis O'Neil
-        // field exhibits near-field interference maxima before the geometric focus.
-        // The pressure maximum is NOT necessarily at z = r (the centre of curvature)
-        // — it can appear earlier for strongly focused bowls.  The physically
-        // correct "focusing" check is that the near-field peak (here at z ≈ 0.05 m)
-        // exceeds the far-field amplitude (z = 0.20 m >> r), where 1/z spherical
-        // spreading dominates.
-        let amp_near_field = bowl
-            .oneil_solution(length(0.05), time(peak_time(0.05)))
-            .abs();
-        let amp_far_field = bowl
-            .oneil_solution(length(0.20), time(peak_time(0.20)))
-            .abs();
-        assert!(
-            amp_near_field > amp_far_field,
-            "Near-field amplitude ({amp_near_field:.3e}) must exceed far-field ({amp_far_field:.3e})"
-        );
+        // The axial maximum lies near the geometric focus, not at the face.
+        let (z_max, _) = (1..2000)
+            .map(|i| f64::from(i) * 1e-4)
+            .map(|z| (z, amplitude(z)))
+            .fold((0.0, 0.0), |best, candidate| {
+                if candidate.1 > best.1 {
+                    candidate
+                } else {
+                    best
+                }
+            });
+        assert!((z_max - r).abs() < 2e-3, "axial maximum at z = {z_max} m");
+        assert!(amplitude(0.002) < 0.1 * expected_amplitude);
 
         // Temporal periodicity: P(t + T/2) = −P(t) at the focal point.
         let t0 = peak_time(focus_distance);

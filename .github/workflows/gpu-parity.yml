@@ -53,6 +53,8 @@ jobs:
         run: |
           cargo test --locked -p kwavers-gpu --features gpu --lib pstd_gpu::tests::capacity -- --ignored
           cargo test --locked -p kwavers-gpu --features gpu --test pstd_parity pstd_cpu_gpu_parity_bluestein_shape -- --ignored
+          cargo test --locked -p kwavers-gpu --features gpu --test pstd_parity pstd_cpu_gpu_parity_cpml_small_grid -- --ignored --exact | tee "$RUNNER_TEMP/cpml.log"
+          grep -F "test result: ok. 1 passed" "$RUNNER_TEMP/cpml.log"
           cargo test --locked -p kwavers-gpu --features gpu --test pstd_velocity_parity pstd_cpu_gpu_parity_velocity_source -- --ignored
 
   gpu-parity:

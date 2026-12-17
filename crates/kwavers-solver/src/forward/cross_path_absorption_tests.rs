@@ -212,6 +212,7 @@ fn run_fdtd(alpha0_db: f64, gamma: f64, dt: f64) -> Traces {
             band_min_hz: 0.4e6,
             band_max_hz: 3.0e6,
             relaxation_arms: 4,
+            uniform: None,
         },
         ..Default::default()
     };

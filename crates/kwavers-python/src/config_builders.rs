@@ -59,6 +59,7 @@ impl PmlConfig {
     ///     Self for chaining.
     fn with_size(mut slf: PyRefMut<'_, Self>, size: usize) -> PyRefMut<'_, Self> {
         slf.inner.size = Some(size);
+        slf.inner.size_xyz = None;
         slf
     }
 
@@ -88,7 +89,7 @@ impl PmlConfig {
     /// Parameters
     /// ----------
     /// alpha : float
-    ///     Absorption factor. Default: 2.0. Use 0.0 to disable PML.
+    ///     Absorption factor. Default: 3.0. Use 2.0 for k-Wave parity or 0.0 to disable PML.
     fn with_alpha(mut slf: PyRefMut<'_, Self>, alpha: f64) -> PyRefMut<'_, Self> {
         slf.inner.alpha_xyz = Some((alpha, alpha, alpha));
         slf

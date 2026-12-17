@@ -4,6 +4,11 @@
 
 use leto::{Array1, Array2};
 
+/// Farthest element offset `|i − j|` that couples: nearest and second-nearest
+/// neighbours. Both the matrix build and [`CrosstalkModel::coupled`] use it, so
+/// the visited band always covers every non-zero entry.
+const COUPLING_REACH: usize = 2;
+
 /// Cross-talk model for element coupling
 #[derive(Debug, Clone)]
 pub struct CrosstalkModel {
@@ -28,32 +33,25 @@ impl CrosstalkModel {
         }
     }
 
-    /// Build coupling matrix based on element proximity
+    /// Build the banded coupling matrix: `C_ii = 1` and `C_ij = κ^|i−j|` for
+    /// `0 < |i−j| ≤ COUPLING_REACH` (nearest neighbour `κ`, second-nearest
+    /// `κ²`), zero elsewhere.
     fn build_coupling_matrix(n: usize, coefficient: f64) -> Array2<f64> {
         let mut matrix = Array2::zeros([n, n]);
         for i in 0..n {
-            matrix[[i, i]] = 1.0;
-        }
-
-        // Nearest-neighbor coupling
-        for i in 0..n {
-            if i > 0 {
-                matrix[[i, i - 1]] = coefficient;
-            }
-            if i < n - 1 {
-                matrix[[i, i + 1]] = coefficient;
-            }
-
-            // Second-nearest neighbor (weaker)
-            if i > 1 {
-                matrix[[i, i - 2]] = coefficient * coefficient;
-            }
-            if i < n - 2 {
-                matrix[[i, i + 2]] = coefficient * coefficient;
+            for j in Self::band(i, n) {
+                // |i − j| ≤ COUPLING_REACH, so the exponent always fits in i32.
+                let offset = i.abs_diff(j) as i32;
+                matrix[[i, j]] = coefficient.powi(offset);
             }
         }
-
         matrix
+    }
+
+    /// Columns `j` with `|i − j| ≤ COUPLING_REACH`: the only possibly non-zero
+    /// entries of row `i` of the coupling matrix. Requires `i < n`.
+    fn band(i: usize, n: usize) -> std::ops::RangeInclusive<usize> {
+        i.saturating_sub(COUPLING_REACH)..=(i + COUPLING_REACH).min(n - 1)
     }
 
     /// Apply cross-talk to element signals
@@ -61,13 +59,22 @@ impl CrosstalkModel {
     pub fn apply(&self, signals: &Array1<f64>) -> Array1<f64> {
         let mut output = Array1::zeros([self.num_elements]);
         for i in 0..self.num_elements {
-            let mut acc = 0.0;
-            for j in 0..self.num_elements {
-                acc += self.coupling_matrix[[i, j]] * signals[j];
-            }
-            output[i] = acc;
+            output[i] = self.coupled(i, |j| signals[j]);
         }
         output
+    }
+
+    /// Coupled drive of element `i`, `Σ_j C_ij e_j`, evaluating `drive(j)` only
+    /// for the elements actually coupled to `i`.
+    ///
+    /// Only the band `|i − j| ≤ COUPLING_REACH` is visited, so a field point
+    /// costs `O(N)` rather than `O(N²)` for an `N`-element array.
+    pub fn coupled(&self, i: usize, mut drive: impl FnMut(usize) -> f64) -> f64 {
+        Self::band(i, self.num_elements)
+            .map(|j| (self.coupling_matrix[[i, j]], j))
+            .filter(|&(coupling, _)| coupling != 0.0)
+            .map(|(coupling, j)| coupling * drive(j))
+            .sum()
     }
 
     /// Calculate isolation between elements in dB
@@ -108,6 +115,29 @@ mod tests {
                     model.coupling_matrix[[j, i]],
                     "Coupling matrix should be symmetric"
                 );
+            }
+        }
+    }
+
+    /// The banded sum of `coupled` must equal the full `Σ_j C_ij e_j` over all
+    /// `N` columns, i.e. no non-zero entry lies outside the visited band.
+    #[test]
+    fn banded_coupling_matches_full_matrix_sum() {
+        for n in [1, 2, 3, 4, 5, 64] {
+            let model = CrosstalkModel::create(n, 0.3);
+            let drive = |j: usize| (j as f64).mul_add(0.37, 1.0).sin();
+            for i in 0..n {
+                let full: f64 = (0..n)
+                    .map(|j| model.coupling_matrix[[i, j]] * drive(j))
+                    .sum();
+                let banded = model.coupled(i, drive);
+                assert!(
+                    (banded - full).abs() <= 1e-15 * full.abs().max(1.0),
+                    "n = {n}, i = {i}: banded {banded} vs full {full}"
+                );
+                for j in (0..n).filter(|j| !CrosstalkModel::band(i, n).contains(j)) {
+                    assert_eq!(model.coupling_matrix[[i, j]], 0.0, "C[{i}, {j}]");
+                }
             }
         }
     }

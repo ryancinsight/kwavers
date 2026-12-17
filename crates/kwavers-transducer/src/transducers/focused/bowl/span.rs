@@ -249,11 +249,13 @@ impl BowlTransducer {
             element_areas.push(element.area_weight);
         }
 
+        let firing_delays = super::firing_delays(&element_positions, config.focus)?;
         Ok(Self {
             config,
             element_positions,
             element_normals,
             element_areas,
+            firing_delays,
         })
     }
 }

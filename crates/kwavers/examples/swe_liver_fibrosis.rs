@@ -1,13 +1,13 @@
 //! Shear Wave Elastography (SWE) for Liver Fibrosis Assessment
 //!
 //! This example demonstrates clinical shear wave elastography for non-invasive
-//! quantification of liver fibrosis. The simulation includes:
+//! illustration of liver stiffness and study-specific staging. The simulation includes:
 //!
 //! 1. Acoustic Radiation Force Impulse (ARFI) push pulse generation
 //! 2. Shear wave propagation in viscoelastic tissue
 //! 3. Ultrafast displacement tracking
 //! 4. Elasticity reconstruction from shear wave speed
-//! 5. Clinical validation against phantom studies
+//! 5. Preliminary study-specific stiffness classification (not clinical validation)
 //!
 //! ## Clinical Context
 //!
@@ -27,10 +27,13 @@
 //! - Tissue: Viscoelastic model (E = 2-12 kPa, η = 1-5 Pa·s)
 //! - Reconstruction: Time-of-flight method with phase gradient refinement
 
+use kwavers_analysis::signal_processing::tissue_staging::{
+    classify_liver_roi, FibrosisStage, RoiStaging,
+};
 use kwavers_core::error::KwaversError;
 use kwavers_core::error::KwaversResult;
 use kwavers_grid::Grid;
-use kwavers_imaging::ultrasound::elastography::{ElasticityMap, InversionMethod};
+use kwavers_imaging::ultrasound::elastography::InversionMethod;
 use kwavers_medium::homogeneous::HomogeneousMedium;
 use kwavers_physics::acoustics::imaging::modalities::elastography::displacement::DisplacementEstimator;
 use kwavers_physics::acoustics::imaging::modalities::elastography::radiation_force::PushPulseParameters;
@@ -70,7 +73,7 @@ fn main() -> KwaversResult<()> {
     );
     let _ = writeln!(
         std::io::stdout().lock(),
-        "   Tissue: Heterogeneous liver phantom"
+        "   Tissue: Homogeneous synthetic liver model"
     );
     let _ = writeln!(
         std::io::stdout().lock(),
@@ -173,36 +176,32 @@ fn main() -> KwaversResult<()> {
         .ok_or_else(|| KwaversError::InvalidInput("tracked history holds no frames".to_string()))?;
     let elasticity_map = inversion.reconstruct(final_frame, &grid)?;
 
-    // Analyze results
-    let _ = writeln!(std::io::stdout().lock(), "\n📈 Clinical Analysis:");
-    let stiffness_stats = analyze_stiffness_distribution(&elasticity_map)?;
-
+    // The library's Bavu SSI lookup uses the median of valid ROI values.
+    // The example uses the reconstructed map as its illustrative ROI.
+    let _ = writeln!(std::io::stdout().lock(), "\nStiffness reference lookup:");
+    if let Some(staging) = stage_youngs_modulus_map(&elasticity_map.youngs_modulus) {
+        let _ = writeln!(
+            std::io::stdout().lock(),
+            "   Median Young's modulus: {:.2} kPa (IQR: {:.2} kPa)",
+            3.0 * staging.median_kpa,
+            3.0 * staging.iqr_kpa
+        );
+        let _ = writeln!(
+            std::io::stdout().lock(),
+            "   Preliminary Bavu SSI stage group: {:?}; heterogeneous ROI: {}",
+            staging.category,
+            staging.heterogeneous
+        );
+    } else {
+        let _ = writeln!(
+            std::io::stdout().lock(),
+            "   Unclassified: no valid positive stiffness measurements"
+        );
+    }
     let _ = writeln!(
         std::io::stdout().lock(),
-        "   Liver Stiffness: {:.1} ± {:.1} kPa (IQR: {:.1} - {:.1} kPa)",
-        stiffness_stats.mean / 1000.0,
-        stiffness_stats.std / 1000.0,
-        stiffness_stats.q25 / 1000.0,
-        stiffness_stats.q75 / 1000.0
+        "   Study-specific reference thresholds; not a clinical diagnosis or confidence estimate."
     );
-
-    // Clinical interpretation
-    let fibrosis_stage = interpret_fibrosis_stage(stiffness_stats.mean);
-    let _ = writeln!(
-        std::io::stdout().lock(),
-        "   Fibrosis Stage: {} ({} kPa)",
-        fibrosis_stage.name,
-        fibrosis_stage.threshold / 1000.0
-    );
-    let _ = writeln!(
-        std::io::stdout().lock(),
-        "   Confidence: {:.1}%",
-        fibrosis_stage.confidence * 100.0
-    );
-
-    // Validate against phantom studies
-    let _ = writeln!(std::io::stdout().lock(), "\n✅ Validation:");
-    validate_against_phantom(&elasticity_map, &stiffness_stats)?;
 
     let elapsed = start_time.elapsed();
     let _ = writeln!(
@@ -217,7 +216,7 @@ fn main() -> KwaversResult<()> {
     );
     let _ = writeln!(
         std::io::stdout().lock(),
-        "   Results demonstrate clinical-grade tissue characterization"
+        "   Synthetic demonstration only; no clinical or phantom validation claimed"
     );
 
     Ok(())
@@ -241,8 +240,7 @@ fn create_clinical_grid() -> KwaversResult<Grid> {
 /// Create liver phantom with average fibrosis properties
 /// Uses the new liver tissue medium with proper elastic properties
 fn create_liver_phantom(grid: &Grid) -> KwaversResult<HomogeneousMedium> {
-    // Use moderate fibrosis (F2 stage) for demonstration
-    // E ≈ 8 kPa for F2 fibrosis
+    // Select a synthetic stiffness preset, not a clinical stage label.
     let fibrosis_stage = 2; // F2: Moderate fibrosis
 
     Ok(HomogeneousMedium::liver_tissue(fibrosis_stage, grid))
@@ -285,159 +283,11 @@ fn track_shear_wave_propagation(
     Ok(tracked)
 }
 
-/// Analyze stiffness distribution for clinical interpretation
-fn analyze_stiffness_distribution(
-    elasticity_map: &ElasticityMap,
-) -> KwaversResult<StiffnessStatistics> {
-    let mut values: Vec<f64> = elasticity_map.youngs_modulus.iter().cloned().collect();
-    values.sort_by(|a: &f64, b: &f64| a.partial_cmp(b).unwrap());
-
-    let n = values.len();
-    let mean = values.iter().sum::<f64>() / n as f64;
-    let variance = values.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / n as f64;
-    let std = variance.sqrt();
-
-    // Quartiles
-    let q25 = values[n / 4];
-    let q75 = values[3 * n / 4];
-
-    Ok(StiffnessStatistics {
-        mean,
-        std,
-        q25,
-        q75,
-    })
-}
-
-/// Interpret fibrosis stage based on stiffness thresholds
-fn interpret_fibrosis_stage(mean_stiffness: f64) -> FibrosisStage {
-    // METAVIR scoring system thresholds (kPa)
-    match mean_stiffness / 1000.0 {
-        // Convert to kPa
-        s if s < 5.5 => FibrosisStage {
-            name: "F0-F1 (No/Mild Fibrosis)".to_string(),
-            threshold: 5500.0,
-            confidence: 0.85,
-        },
-        s if s < 7.5 => FibrosisStage {
-            name: "F2 (Moderate Fibrosis)".to_string(),
-            threshold: 7500.0,
-            confidence: 0.78,
-        },
-        s if s < 10.0 => FibrosisStage {
-            name: "F3 (Severe Fibrosis)".to_string(),
-            threshold: 10000.0,
-            confidence: 0.82,
-        },
-        s if s < 14.0 => FibrosisStage {
-            name: "F4 (Cirrhosis)".to_string(),
-            threshold: 14000.0,
-            confidence: 0.88,
-        },
-        _ => FibrosisStage {
-            name: "F4+ (Advanced Cirrhosis)".to_string(),
-            threshold: 20000.0,
-            confidence: 0.90,
-        },
-    }
-}
-
-/// Validate against phantom studies and clinical benchmarks
-fn validate_against_phantom(
-    elasticity_map: &ElasticityMap,
-    stats: &StiffnessStatistics,
-) -> KwaversResult<()> {
-    // Expected phantom stiffness ranges (CIRS model 039)
-    let expected_f1 = 8000.0..12000.0; // 8-12 kPa
-    let expected_f3 = 12000.0..18000.0; // 12-18 kPa
-
-    // Check if F1 region is within expected range
-    let f1_region_stiffness = extract_region_stiffness(elasticity_map, 0.020, 0.030, 0.010, 0.020)?;
-    if !expected_f1.contains(&f1_region_stiffness) {
-        eprintln!(
-            "   ⚠️  F1 region stiffness {:.1} kPa outside expected range {:.1}-{:.1} kPa",
-            f1_region_stiffness / 1000.0,
-            expected_f1.start / 1000.0,
-            expected_f1.end / 1000.0
-        );
-    } else {
-        let _ = writeln!(
-            std::io::stdout().lock(),
-            "   ✓ F1 region validated: {:.1} kPa",
-            f1_region_stiffness / 1000.0
-        );
-    }
-
-    // Check if F3 region is within expected range
-    let f3_region_stiffness = extract_region_stiffness(elasticity_map, 0.030, 0.040, 0.010, 0.020)?;
-    if !expected_f3.contains(&f3_region_stiffness) {
-        eprintln!(
-            "   ⚠️  F3 region stiffness {:.1} kPa outside expected range {:.1}-{:.1} kPa",
-            f3_region_stiffness / 1000.0,
-            expected_f3.start / 1000.0,
-            expected_f3.end / 1000.0
-        );
-    } else {
-        let _ = writeln!(
-            std::io::stdout().lock(),
-            "   ✓ F3 region validated: {:.1} kPa",
-            f3_region_stiffness / 1000.0
-        );
-    }
-
-    // Overall accuracy check
-    let target_accuracy = 0.10; // 10% target accuracy
-    let measured_error = stats.std / stats.mean;
-    if measured_error > target_accuracy {
-        eprintln!(
-            "   ⚠️  Measurement variability {:.1}% exceeds target {:.1}%",
-            measured_error * 100.0,
-            target_accuracy * 100.0
-        );
-    } else {
-        let _ = writeln!(
-            std::io::stdout().lock(),
-            "   ✓ Measurement precision: {:.1}% variability",
-            measured_error * 100.0
-        );
-    }
-
-    Ok(())
-}
-
-/// Extract mean stiffness from a specific region
-fn extract_region_stiffness(
-    elasticity_map: &ElasticityMap,
-    _x_min: f64,
-    _x_max: f64,
-    _y_min: f64,
-    _y_max: f64,
-) -> KwaversResult<f64> {
-    // This is a simplified implementation
-    // In practice, would need proper coordinate transformation
-    let mut sum = 0.0;
-    let mut count = 0;
-
-    let [nx, ny, nz] = elasticity_map.youngs_modulus.shape();
-    for i in 0..nx {
-        for j in 0..ny {
-            for k in 0..nz {
-                // Simplified region check (would need proper coordinate conversion)
-                if i > 80 && i < 120 && j > 80 && j < 120 && k > 40 && k < 80 {
-                    sum += elasticity_map.youngs_modulus[[i, j, k]];
-                    count += 1;
-                }
-            }
-        }
-    }
-
-    if count == 0 {
-        return Err(KwaversError::InvalidInput(
-            "No points found in specified region".to_string(),
-        ));
-    }
-
-    Ok(sum / count as f64)
+/// The map contains Young's modulus E in Pa. The shared ROI classifier takes
+/// shear modulus μ in kPa, using E ≈ 3μ for nearly incompressible tissue.
+fn stage_youngs_modulus_map(youngs_pa: &Array3<f64>) -> Option<RoiStaging<FibrosisStage>> {
+    let shear_kpa: Vec<_> = youngs_pa.iter().map(|&value| value / 3000.0).collect();
+    classify_liver_roi(&shear_kpa)
 }
 
 // Supporting data structures
@@ -459,17 +309,33 @@ struct SWESimulationConfig {
     roi_size: [f64; 2],
 }
 
-#[derive(Debug)]
-struct StiffnessStatistics {
-    mean: f64,
-    std: f64,
-    q25: f64,
-    q75: f64,
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-#[derive(Debug)]
-struct FibrosisStage {
-    name: String,
-    threshold: f64,
-    confidence: f64,
+    #[test]
+    fn example_uses_shared_bavu_stage_groups_and_median() {
+        for (e_pa, expected) in [
+            (6000.0, FibrosisStage::F0F1),
+            (9500.0, FibrosisStage::F2),
+            (12000.0, FibrosisStage::F3),
+            (14000.0, FibrosisStage::F4),
+            (20000.0, FibrosisStage::F4),
+        ] {
+            let map = Array3::from_elem([1, 1, 1], e_pa);
+            assert_eq!(stage_youngs_modulus_map(&map).unwrap().category, expected);
+        }
+        // Median 9.5 kPa is F2, while the mean exceeds the F4 threshold.
+        let map = Array3::from_shape_vec([3, 1, 1], vec![9000.0, 9500.0, 60000.0]).unwrap();
+        let result = stage_youngs_modulus_map(&map).unwrap();
+        assert_eq!(result.category, FibrosisStage::F2);
+        assert!((3.0 * result.median_kpa - 9.5).abs() < 1e-12);
+        assert!(result.heterogeneous);
+    }
+
+    #[test]
+    fn example_rejects_missing_stiffness_data() {
+        let map = Array3::from_shape_vec([3, 1, 1], vec![f64::NAN, 0.0, -1.0]).unwrap();
+        assert!(stage_youngs_modulus_map(&map).is_none());
+    }
 }

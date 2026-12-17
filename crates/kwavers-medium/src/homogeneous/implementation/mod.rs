@@ -67,6 +67,11 @@ pub struct HomogeneousMedium {
     pub(super) bulk_viscosity: f64,
     pub(super) absorption_alpha: f64,
     pub(super) absorption_power: f64,
+    /// Absorbed share of total attenuation, in [0, 1] (kwavers #1726).
+    /// Propagation uses total attenuation; heat-source and absorbed-power
+    /// paths use `absorption_fraction * alpha`. Defaults to 1.00 (soft
+    /// tissue / water: scattering negligible, stated explicitly).
+    pub(super) absorption_fraction: f64,
     pub(super) thermal_expansion: f64,
     pub(super) gas_diffusion: f64,
     pub(crate) nonlinearity: f64,
@@ -83,6 +88,26 @@ pub struct HomogeneousMedium {
     pub(super) lame_lambda: f64,
     pub(super) lame_mu: f64,
     pub(super) grid_shape: [usize; 3],
+}
+
+/// Power-law absorption in Np/m: `α₀ · (f/f_ref)^y · 100 · ln(10)/20`.
+///
+/// A zero prefactor is exactly zero at every frequency. That product is not
+/// formed with `powf`, so an exponent that would overflow the frequency ratio
+/// still returns zero instead of `0 * Inf`.
+pub(super) fn acoustic_power_law_np_per_m(
+    absorption_alpha: f64,
+    absorption_power: f64,
+    frequency_hz: f64,
+    reference_hz: f64,
+) -> f64 {
+    if absorption_alpha == 0.0 {
+        return 0.0;
+    }
+    absorption_alpha
+        * (frequency_hz / reference_hz).powf(absorption_power)
+        * kwavers_core::constants::DB_TO_NP
+        * 100.0
 }
 
 impl HomogeneousMedium {
@@ -103,6 +128,7 @@ impl HomogeneousMedium {
             bulk_viscosity: 2.5 * viscosity,
             absorption_alpha: WATER_ABSORPTION_ALPHA_0,
             absorption_power: WATER_ABSORPTION_POWER,
+            absorption_fraction: 1.0,
             thermal_expansion: THERMAL_EXPANSION_WATER_20C,
             gas_diffusion: 2.0e-9,
             nonlinearity: B_OVER_A_WATER, // 5.2 at 20°C (Duck 1990 Table 4.16)
@@ -121,6 +147,7 @@ impl HomogeneousMedium {
             grid_shape: [grid.nx, grid.ny, grid.nz],
         }
     }
+
     /// Set acoustic properties: bsorption_alpha is the Szabo power-law
     /// prefactor α₀ in dB/(cm·MHz^y) at the 1 MHz reference, bsorption_power is y.
     /// # Errors
@@ -156,6 +183,30 @@ impl HomogeneousMedium {
             }));
         }
 
+        // α(f) = α₀ (f/f_ref)^y · 100 cm/m · ln(10)/20 Np/dB. Reject a triple
+        // whose Np/m value is non-finite anywhere from the reference frequency
+        // through one octave above it, before any scalar or cache changes.
+        // α₀ = 0 is exactly 0 on that band, including when y would overflow powf.
+        let at_reference = acoustic_power_law_np_per_m(
+            absorption_alpha,
+            absorption_power,
+            self.reference_frequency,
+            self.reference_frequency,
+        );
+        let at_octave = acoustic_power_law_np_per_m(
+            absorption_alpha,
+            absorption_power,
+            2.0 * self.reference_frequency,
+            self.reference_frequency,
+        );
+        if !at_reference.is_finite() || !at_octave.is_finite() {
+            return Err(KwaversError::Validation(ValidationError::InvalidValue {
+                parameter: "absorption_alpha".to_owned(),
+                value: absorption_alpha,
+                reason: "Absorption power law must be finite from the reference frequency through one octave above it".to_owned(),
+            }));
+        }
+
         self.absorption_alpha = absorption_alpha;
         self.absorption_power = absorption_power;
         self.nonlinearity = nonlinearity;
@@ -172,6 +223,34 @@ impl HomogeneousMedium {
     #[must_use]
     pub fn nonlinearity_coefficient(&self) -> f64 {
         self.nonlinearity
+    }
+
+    /// Absorbed share of total attenuation (dimensionless, in [0, 1]).
+    ///
+    /// Propagation uses total attenuation; heat-source and absorbed-power
+    /// paths use α_abs = fraction · α (kwavers #1726). Skull bone: 0.28
+    /// (Pinton et al. 2012, as compiled by Kosciessa et al. 2026); soft
+    /// tissue: 1.00, stated explicitly.
+    #[must_use]
+    pub fn absorption_fraction(&self) -> f64 {
+        self.absorption_fraction
+    }
+
+    /// Set the absorbed share of total attenuation.
+    ///
+    /// # Errors
+    /// - Returns [`KwaversError::Validation`] if the fraction is not finite
+    ///   or lies outside [0, 1].
+    pub fn set_absorption_fraction(&mut self, fraction: f64) -> KwaversResult<()> {
+        if !fraction.is_finite() || !(0.0..=1.0).contains(&fraction) {
+            return Err(KwaversError::Validation(ValidationError::InvalidValue {
+                parameter: "absorption_fraction".to_owned(),
+                value: fraction,
+                reason: "Absorption fraction must be finite and within [0, 1]".to_owned(),
+            }));
+        }
+        self.absorption_fraction = fraction;
+        Ok(())
     }
 
     /// Set the scalar acoustic nonlinearity coefficient `B/A`, refreshing the

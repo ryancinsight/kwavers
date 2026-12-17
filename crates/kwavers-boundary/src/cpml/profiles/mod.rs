@@ -197,6 +197,24 @@ impl CPMLProfiles {
     /// - Propagates any [`kwavers_core::error::KwaversError`] returned by called functions.
     ///
     pub fn new(config: &CPMLConfig, grid: &Grid, sound_speed: f64, dt: f64) -> KwaversResult<Self> {
+        let effective = config.resolved([grid.nx, grid.ny, grid.nz])?;
+        Self::from_resolved(&effective, grid, sound_speed, dt)
+    }
+
+    pub(super) fn from_resolved(
+        config: &CPMLConfig,
+        grid: &Grid,
+        sound_speed: f64,
+        dt: f64,
+    ) -> KwaversResult<Self> {
+        if [sound_speed, dt, grid.dx, grid.dy, grid.dz]
+            .iter()
+            .any(|v| !v.is_finite() || *v <= 0.0)
+        {
+            return Err(kwavers_core::error::KwaversError::InvalidInput(
+                "CPML requires positive finite speed, time step and spacings".to_owned(),
+            ));
+        }
         let mut profiles = Self::neutral(grid.nx, grid.ny, grid.nz);
         profiles.compute_profiles(config, grid, sound_speed, dt)?;
         profiles.apply_radial_inner_z_transparency(config, grid.nz);

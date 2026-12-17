@@ -296,6 +296,75 @@ fn lazy_cache_arrays_are_realized_on_demand_with_grid_shape() {
     assert!((medium.nonlinearity_array()[[0, 0, 0]] - 3.0).abs() < 1e-12);
 }
 
+/// Overflowing prefactors are rejected before any scalar or cache changes.
+/// `α₀ = f64::MAX` is `+Inf` Np/m at 1 MHz. A finite `f64::MAX/32` stays
+/// representable through one octave and must match the typed getters and the
+/// uniform absorption array. `α₀ = 0` with an overflowing exponent is exactly
+/// zero at 1 MHz and 2 MHz, not `0 * Inf`.
+#[test]
+fn set_acoustic_properties_rejects_overflow_and_keeps_zero_exact() {
+    let grid = Grid::new(2, 2, 2, 1e-3, 1e-3, 1e-3).unwrap();
+    let mut medium = HomogeneousMedium::water(&grid);
+    let power_before = medium.alpha_power(0.0, 0.0, 0.0, &grid);
+    let nonlinearity_before = medium.nonlinearity_coefficient();
+    let cached_before = medium.absorption_array()[[0, 0, 0]];
+
+    assert!(medium
+        .set_acoustic_properties(f64::MAX, 1.0, nonlinearity_before)
+        .is_err());
+    assert_eq!(medium.alpha_power(0.0, 0.0, 0.0, &grid), power_before);
+    assert_eq!(medium.nonlinearity_coefficient(), nonlinearity_before);
+    assert_eq!(medium.absorption_array()[[0, 0, 0]], cached_before);
+
+    let alpha0 = f64::MAX / 32.0;
+    medium
+        .set_acoustic_properties(alpha0, 1.0, nonlinearity_before)
+        .expect("MAX/32 at one octave is finite");
+    let at_1mhz = alpha0 * DB_TO_NP * 100.0;
+    let at_2mhz = at_1mhz * 2.0;
+    assert_eq!(
+        medium
+            .absorption_coefficient(0.0, 0.0, 0.0, &grid, 1.0e6)
+            .into_base()
+            .to_bits(),
+        at_1mhz.to_bits()
+    );
+    assert_eq!(
+        medium
+            .absorption_coefficient(0.0, 0.0, 0.0, &grid, 2.0e6)
+            .into_base()
+            .to_bits(),
+        at_2mhz.to_bits()
+    );
+    assert_eq!(
+        medium.absorption_array()[[1, 0, 0]].to_bits(),
+        at_1mhz.to_bits()
+    );
+    assert_eq!(
+        medium.absorption(0, 0, 0).into_base().to_bits(),
+        at_1mhz.to_bits()
+    );
+
+    medium
+        .set_acoustic_properties(0.0, 1024.0, nonlinearity_before)
+        .expect("zero prefactor is defined for every exponent");
+    assert_eq!(
+        medium
+            .absorption_coefficient(0.0, 0.0, 0.0, &grid, 1.0e6)
+            .into_base(),
+        0.0
+    );
+    assert_eq!(
+        medium
+            .absorption_coefficient(0.0, 0.0, 0.0, &grid, 2.0e6)
+            .into_base(),
+        0.0
+    );
+    assert_eq!(medium.absorption(0, 0, 0).into_base(), 0.0);
+    assert_eq!(medium.absorption_array()[[0, 1, 0]], 0.0);
+    assert_eq!(medium.alpha_power(0.0, 0.0, 0.0, &grid), 1024.0);
+}
+
 /// `set_lame_parameters` must reject non-finite, negative-μ, or negative-λ
 /// values; valid pairs must be applied verbatim.
 /// # Panics

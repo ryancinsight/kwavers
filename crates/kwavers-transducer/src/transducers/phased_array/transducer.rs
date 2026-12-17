@@ -5,12 +5,12 @@ use super::config::PhasedArrayConfig;
 use super::crosstalk::CrosstalkModel;
 use super::element::TransducerElement;
 use kwavers_core::constants::numerical::FOUR_PI;
-use kwavers_core::error::KwaversResult;
+use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_grid::Grid;
 use kwavers_medium::Medium;
 use kwavers_signal::Signal;
 use kwavers_source::Source;
-use leto::{Array1, Array3};
+use leto::Array3;
 use moirai_parallel::{enumerate_mut_with, Adaptive};
 use std::sync::Arc;
 
@@ -75,20 +75,19 @@ impl PhasedArrayTransducer {
         // Create beamforming calculator
         let beamformer = BeamformingCalculator::with_medium(sound_speed, config.frequency);
 
+        let default_mode = BeamformingMode::PlaneWave {
+            direction: (0.0, 0.0, 1.0),
+        };
         let mut transducer = Self {
             config,
             elements,
             signal,
-            beamforming_mode: BeamformingMode::PlaneWave {
-                direction: (0.0, 0.0, 1.0),
-            },
+            beamforming_mode: default_mode.clone(),
             sound_speed,
             crosstalk_model,
             beamformer,
         };
-
-        // Apply default beamforming
-        transducer.update_delays();
+        transducer.set_beamforming(default_mode)?;
 
         Ok(transducer)
     }
@@ -117,17 +116,29 @@ impl PhasedArrayTransducer {
         elements
     }
 
-    /// Set beamforming mode
-    pub fn set_beamforming(&mut self, mode: BeamformingMode) {
+    /// Set the beamforming mode and recompute every element's firing delay.
+    ///
+    /// The delays are computed before anything changes, so on error the array
+    /// keeps its previous mode and delays.
+    ///
+    /// # Errors
+    /// - Returns `KwaversError::InvalidInput` if the mode's delay law rejects
+    ///   the array geometry (non-finite focus or angles, a non-unit plane-wave
+    ///   direction), or a `Custom` law does not give one finite phase per
+    ///   element.
+    pub fn set_beamforming(&mut self, mode: BeamformingMode) -> KwaversResult<()> {
+        let delays = self.delays_for(&mode)?;
+        for (element, delay) in self.elements.iter_mut().zip(delays) {
+            element.phase_delay = delay;
+        }
         self.beamforming_mode = mode;
-        self.update_delays();
+        Ok(())
     }
 
-    /// Update element delays based on beamforming mode
-    fn update_delays(&mut self) {
+    /// Transmit phase delays \[rad\] of `mode`, one per element.
+    fn delays_for(&self, mode: &BeamformingMode) -> KwaversResult<Vec<f64>> {
         let positions: Vec<_> = self.elements.iter().map(|e| e.position).collect();
-
-        let delays = match &self.beamforming_mode {
+        match mode {
             BeamformingMode::Focus { target } => {
                 self.beamformer.calculate_focus_delays(&positions, *target)
             }
@@ -137,16 +148,23 @@ impl PhasedArrayTransducer {
             BeamformingMode::PlaneWave { direction } => self
                 .beamformer
                 .calculate_plane_wave_delays(&positions, *direction),
-            BeamformingMode::Custom { delays } => delays.clone(),
-        };
-
-        // Apply delays to elements
-        for (element, delay) in self.elements.iter_mut().zip(delays.iter()) {
-            element.phase_delay = *delay;
+            BeamformingMode::Custom { delays } => {
+                if delays.len() != self.elements.len() || !delays.iter().all(|d| d.is_finite()) {
+                    return Err(KwaversError::InvalidInput(format!(
+                        "Custom beamforming needs {} finite phase delays, got {} values",
+                        self.elements.len(),
+                        delays.len()
+                    )));
+                }
+                Ok(delays.clone())
+            }
         }
     }
 
     /// Calculate pressure field at given time
+    ///
+    /// Each grid point receives the retarded monopole sum of
+    /// [`Self::get_source_term`].
     ///
     /// # Panics
     ///
@@ -154,51 +172,54 @@ impl PhasedArrayTransducer {
     /// the storage invariant required by the zero-copy fill.
     pub fn calculate_field(&self, grid: &Grid, time: f64) -> Array3<f64> {
         let mut field = grid.array_zeros();
-
-        // Generate element signals
-        let mut element_signals = Array1::zeros([self.config.num_elements]);
-        for (i, element) in self.elements.iter().enumerate() {
-            let signal_value = self.signal.amplitude(time);
-            element_signals[i] = element.apply_modulation(signal_value, time);
-        }
-
-        // Apply cross-talk if enabled
-        if let Some(ref crosstalk) = self.crosstalk_model {
-            element_signals = crosstalk.apply(&element_signals);
-        }
-
         let field_data = field
             .as_slice_mut()
             .expect("invariant: freshly allocated Array3 is contiguous");
 
-        // Calculate field contribution from each element.
         enumerate_mut_with::<Adaptive, _, _>(field_data, |idx, pressure| {
             let k = idx % grid.nz;
             let j = (idx / grid.nz) % grid.ny;
             let i = idx / (grid.ny * grid.nz);
             let (x, y, z) = grid.coords(i, j, k);
-
-            for (element, &signal) in self.elements.iter().zip(element_signals.iter()) {
-                let distance = Self::distance_to_element(element, x, y, z);
-
-                if distance > 0.0 {
-                    // Calculate propagation delay
-                    let _propagation_time = distance / self.sound_speed;
-
-                    // Calculate directivity
-                    let theta = (x - element.position.0)
-                        .hypot(y - element.position.1)
-                        .atan2(z - element.position.2);
-                    let directivity =
-                        element.directivity(theta, self.config.frequency, self.sound_speed);
-
-                    // Add contribution with spherical spreading
-                    *pressure += signal * directivity / (FOUR_PI * distance);
-                }
-            }
+            *pressure = self.radiated_pressure(time, x, y, z);
         });
 
         field
+    }
+
+    /// Retarded monopole sum over the elements (Jensen 1996, Field II):
+    ///
+    /// ```text
+    /// p(x, t) = Σ_i D_i(θ_i) e_i(t − |x − x_i|/c) / (4π |x − x_i|)
+    /// ```
+    ///
+    /// where `e_i(t) = Σ_j C_ij w_j s(t − τ_j)` is the delayed element drive of
+    /// [`TransducerElement::drive`], coupled by the optional cross-talk matrix.
+    fn radiated_pressure(&self, t: f64, x: f64, y: f64, z: f64) -> f64 {
+        let frequency = self.config.frequency;
+        let signal = self.signal.as_ref();
+        let mut total_pressure = 0.0;
+
+        for (i, element) in self.elements.iter().enumerate() {
+            let distance = Self::distance_to_element(element, x, y, z);
+            if distance <= 0.0 {
+                continue;
+            }
+            let retarded_time = t - distance / self.sound_speed;
+            let drive = match &self.crosstalk_model {
+                Some(crosstalk) => crosstalk.coupled(i, |j| {
+                    self.elements[j].drive(signal, retarded_time, frequency)
+                }),
+                None => element.drive(signal, retarded_time, frequency),
+            };
+            let theta = (x - element.position.0)
+                .hypot(y - element.position.1)
+                .atan2(z - element.position.2);
+            let directivity = element.directivity(theta, frequency, self.sound_speed);
+            total_pressure += drive * directivity / (FOUR_PI * distance);
+        }
+
+        total_pressure
     }
 
     /// Calculate distance from element to point
@@ -270,34 +291,7 @@ impl Source for PhasedArrayTransducer {
     }
 
     fn get_source_term(&self, t: f64, x: f64, y: f64, z: f64, _grid: &Grid) -> f64 {
-        // Calculate contribution from all elements
-        let mut total_pressure = 0.0;
-
-        for element in &self.elements {
-            let distance = Self::distance_to_element(element, x, y, z);
-
-            if distance > 0.0 {
-                let propagation_time = distance / self.sound_speed;
-                let retarded_time = t - propagation_time;
-
-                if retarded_time >= 0.0 {
-                    let signal_value = self.signal.amplitude(retarded_time);
-                    let modulated = element.apply_modulation(signal_value, retarded_time);
-
-                    // Calculate directivity
-                    let theta = (x - element.position.0)
-                        .hypot(y - element.position.1)
-                        .atan2(z - element.position.2);
-                    let directivity =
-                        element.directivity(theta, self.config.frequency, self.sound_speed);
-
-                    // Add with spherical spreading
-                    total_pressure += modulated * directivity / (FOUR_PI * distance);
-                }
-            }
-        }
-
-        total_pressure
+        self.radiated_pressure(t, x, y, z)
     }
 
     // ==================== Focal Properties Implementation ====================
@@ -392,26 +386,4 @@ impl Source for PhasedArrayTransducer {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use kwavers_medium::{DomainMediumParameters, MediumBuilder};
-    use kwavers_signal::NullSignal;
-
-    #[test]
-    fn position_visitor_matches_owned_positions() {
-        let grid = Grid::new(25, 25, 13, 0.02, 0.02, 0.02).unwrap();
-        let medium = MediumBuilder::build(&DomainMediumParameters::default(), &grid)
-            .expect("water medium builds");
-        let source = PhasedArrayTransducer::create(
-            PhasedArrayConfig::default(),
-            Arc::new(NullSignal),
-            medium.as_ref(),
-            &grid,
-        )
-        .expect("default phased array builds");
-        let mut visited = Vec::new();
-        source.for_each_position(&mut |position| visited.push(position));
-        assert_eq!(visited, source.positions());
-        assert!(!visited.is_empty());
-    }
-}
+mod tests;

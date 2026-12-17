@@ -79,6 +79,7 @@
 
 pub mod arf_field;
 pub mod channels;
+pub mod gorkov_field;
 pub mod membrane;
 pub mod neuron;
 pub mod pipeline;
@@ -88,6 +89,7 @@ pub use channels::{
     boltzmann_p_open, compute_p_open, ion_current, pressure_threshold_p_open,
     BoltzmannGatingParams, GatingModel, MechanoChannel, PressureThresholdParams,
 };
+pub use gorkov_field::{GorkovField, GorkovMedium, GorkovParticle, TrapEquilibrium};
 pub use membrane::{compute_membrane_tension, compute_radiation_pressure, CellMembraneParams};
 pub use neuron::{yoo_thermal_neural_response, LifNeuron, LifParams, ThermalNeuralParams};
 pub use pipeline::{

@@ -15,8 +15,11 @@ pub(crate) struct AbsorptionKernel {
     ///
     /// Converts to physical absorption at center angular frequency ω_c via
     /// `α(ω_c) [Np/m] = alpha_si · ω_c^y` with `y` from [`Self::spectrum`].
-    /// Used by `PSTDSolver::compute_acoustic_heat_source()` for thermal coupling.
+    /// Propagation uses this total attenuation. Heat deposition multiplies by
+    /// [`Self::absorption_fraction`].
     pub alpha_si: Array3<f64>,
+    /// Absorbed share of total attenuation, per cell, in `[0, 1]`.
+    pub absorption_fraction: Array3<f64>,
     /// Exponent `y` that `tau`, `eta` and `alpha_si` share, with the spectral
     /// operators built for it.
     pub spectrum: ExponentSpectrum,

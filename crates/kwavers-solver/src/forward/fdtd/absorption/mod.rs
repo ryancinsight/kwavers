@@ -321,6 +321,7 @@ impl PowerLawRelaxationSettings {
                 band_min_hz,
                 band_max_hz,
                 relaxation_arms,
+                ..
             } => Some(Self {
                 dt,
                 reference_frequency_hz,

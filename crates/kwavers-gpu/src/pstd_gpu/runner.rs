@@ -272,11 +272,7 @@ where
     validate_sensor_mask_shape(grid, sensor_mask)?;
     let sensor_indices = collect_sensor_indices(sensor_mask)?;
     medium.validate_absorption_config(alpha_coeff_db, alpha_power, power_law_dispersion)?;
-    let cpml_config = cpml.unwrap_or_else(|| {
-        let (default_thickness, _) = cpml_thickness_limits(nx, ny, nz);
-        CPMLConfig::with_thickness(default_thickness)
-    });
-
+    let cpml_config = cpml.unwrap_or_default();
     let profiles = pml_inside
         .then(|| CPMLProfiles::new(&cpml_config, grid, medium.c_ref, dt))
         .transpose()?;
@@ -395,16 +391,7 @@ fn collect_sensor_indices(sensor_mask: &LetoArray3<bool>) -> KwaversResult<Vec<u
 /// complete PML face return zero rather than constructing an invalid layer.
 #[must_use]
 pub fn cpml_thickness_limits(nx: usize, ny: usize, nz: usize) -> (usize, usize) {
-    let mut min_dim = usize::MAX;
-    for dim in [nx, ny, nz] {
-        if dim > 1 {
-            min_dim = min_dim.min(dim);
-        }
-    }
-    let min_dim = if min_dim == usize::MAX { 1 } else { min_dim };
-    let max_allowed = (min_dim.saturating_sub(2)) / 2;
-    let default_thickness = 20_usize.min(max_allowed);
-    (default_thickness, max_allowed)
+    CPMLConfig::thickness_limits([nx, ny, nz])
 }
 
 mod absorption;

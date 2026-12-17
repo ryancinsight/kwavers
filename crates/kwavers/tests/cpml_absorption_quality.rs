@@ -227,11 +227,7 @@ fn test_cpml_stable_across_thicknesses() -> KwaversResult<()> {
     Ok(())
 }
 
-/// Theorem (CPML sigma_max matches target reflection R₀, Roden & Gedney 2000):
-/// σ_max = −(m+1)·c₀·ln(R₀) / (2·d)
-/// For R₀=1e-6, m=4 (polynomial order), d = thickness*dx:
-///   σ_max = 5 * 1500 * ln(1e6) / (2 * thickness * dx)
-/// The sigma profile at the deepest PML cell should be approximately σ_max.
+/// The native CPML wall uses alpha times c/dx, independently of the target metadata.
 #[test]
 fn test_cpml_sigma_max_matches_theory() -> KwaversResult<()> {
     let nx = 64;
@@ -249,38 +245,11 @@ fn test_cpml_sigma_max_matches_theory() -> KwaversResult<()> {
 
     let profiles = CPMLProfiles::new(&config, &grid, c0, dt)?;
 
-    // Theoretical σ_max
-    let d = thickness as f64 * dx;
-    let m = config.polynomial_order;
-    let r0 = config.target_reflection;
-    let sigma_max_theory = -(m + 1.0) * c0 * r0.ln() / (2.0 * d);
-
-    // The sigma at the deepest PML cell (index 0 for left PML) should be ≈ sigma_max_theory
-    // Due to the alpha scaling factor (sigma_factor), the actual max may differ
-    // by the sigma_factor. Just verify the profile is monotonically graded (0 → sigma_max).
-    let sigma_at_boundary = profiles.sigma_x[0]; // left PML deepest cell
-    let sigma_at_interface = profiles.sigma_x[thickness]; // at domain/PML interface
-
-    // The profile must be monotonically decreasing from the wall to the interface
-    assert!(
-        sigma_at_boundary > sigma_at_interface,
-        "Sigma should be maximum at PML wall: sigma[0]={:.3e} > sigma[{}]={:.3e}",
-        sigma_at_boundary,
-        thickness,
-        sigma_at_interface
-    );
-
-    // Interior should be zero
-    assert_eq!(profiles.sigma_x[nx / 2], 0.0, "Interior sigma must be zero");
-
-    // The theoretical σ_max should be within a factor of 3 of the computed value
-    // (actual max is scaled by sigma_factor ≈ 2.0 and polynomial grading)
-    assert!(
-        sigma_at_boundary > sigma_max_theory * 0.1,
-        "sigma[0]={:.3e} too small vs theoretical σ_max={:.3e}",
-        sigma_at_boundary,
-        sigma_max_theory
-    );
-
+    for i in 0..=thickness {
+        let q = (thickness - i) as f64 / thickness as f64;
+        let expected = 3.0 * (c0 / dx) * q.powi(4);
+        assert!((profiles.sigma_x[i] - expected).abs() <= 1e-12 * (c0 / dx));
+        assert!((profiles.sigma_x[nx - 1 - i] - expected).abs() <= 1e-12 * (c0 / dx));
+    }
     Ok(())
 }

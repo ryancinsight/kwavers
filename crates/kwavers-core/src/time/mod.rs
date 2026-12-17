@@ -71,7 +71,7 @@ impl Time {
         let min_dx = dx.min(dy).min(dz);
         let max_dt = cfl_max_dt(min_dx, sound_speed);
         let dt = max_dt * 0.9;
-        let n_steps = (duration / dt).ceil() as usize;
+        let n_steps = steps_covering(duration, dt) as usize;
         Self::new(dt, n_steps)
     }
 
@@ -133,13 +133,34 @@ impl Time {
         let max_dt = cfl_max_dt(min_dx, sound_speed);
         if self.dt > max_dt {
             self.dt = max_dt * 0.9;
-            self.n_steps = (self.t_max / self.dt).ceil() as usize + 1;
+            self.n_steps = steps_covering(self.t_max, self.dt) as usize + 1;
             self.t_max = self.dt * (self.n_steps - 1) as f64;
             debug!(
                 "Adjusted time for k-space stability: dt = {:.6e}, n_steps = {}",
                 self.dt, self.n_steps
             );
         }
+    }
+}
+
+/// Whole steps of length `dt` that cover `duration`, as `f64`.
+///
+/// This is `ceil(duration / dt)`, except that a quotient within rounding of an
+/// integer `N` counts as `N`. A duration built as `dt * N` divides back to
+/// `N + δ` with `δ` a few ulps of `N` for about 5 % of `N` (#1291), and a bare
+/// `ceil` then runs one step past the requested end. The two roundings
+/// (product and quotient) put at most about one ulp of error on the quotient,
+/// so an 8-ulp tolerance absorbs them without swallowing a real fraction of a
+/// step. A non-finite quotient is returned unchanged, so the caller's own
+/// validation still sees it.
+#[must_use]
+pub fn steps_covering(duration: f64, dt: f64) -> f64 {
+    let ratio = duration / dt;
+    let nearest = ratio.round();
+    if ratio.is_finite() && (ratio - nearest).abs() <= 8.0 * f64::EPSILON * nearest.abs().max(1.0) {
+        nearest
+    } else {
+        ratio.ceil()
     }
 }
 
@@ -227,5 +248,43 @@ mod tests {
         assert_eq!(typed.n_steps, base.n_steps);
         assert_eq!(typed.t_max, base.t_max);
         assert_eq!(typed.dt, cfl_max_dt(0.5e-3, 1500.0) * 0.9);
+    }
+
+    /// `from_grid_and_duration` and `adjust_for_stability` count steps with
+    /// [`steps_covering`], so a span that is a whole number of the chosen step
+    /// gets exactly that many steps. A bare `ceil` adds one for about 5 % of
+    /// `N` (#1291, judge note N5 on #1830).
+    #[test]
+    fn whole_multiple_spans_take_exactly_their_step_count() {
+        let dx = 0.5e-3;
+        let sound_speed = 1500.0;
+        let dt = cfl_max_dt(dx, sound_speed) * 0.9;
+        for n in 1..=2000_usize {
+            let time = Time::from_grid_and_duration(dx, dx, dx, sound_speed, dt * n as f64);
+            assert_eq!(time.n_steps, n, "from_grid_and_duration, N={n}");
+
+            // Twice the stable step over N steps re-steps to 2N steps of
+            // `dt`, i.e. 2N + 1 samples.
+            let mut time = Time::new(2.0 * dt, n + 1);
+            time.adjust_for_stability(dx, dx, dx, sound_speed);
+            assert_eq!(time.dt, dt);
+            assert_eq!(time.n_steps, 2 * n + 1, "adjust_for_stability, N={n}");
+        }
+    }
+
+    /// A duration built as `dt * N` covers exactly `N` steps for every `N`
+    /// (#1291: a bare `ceil` gives `N + 1` for `N = 11, 15, 22, ...` at
+    /// `dt = 1e-7`), and a real fraction of a step still rounds up.
+    #[test]
+    fn steps_covering_counts_whole_multiples_exactly() {
+        for dt in [1e-7, 2e-8, 3.3e-8, 7.07e-8, 1e-8] {
+            for n in 1..=5000_usize {
+                let duration = dt * n as f64;
+                assert_eq!(steps_covering(duration, dt), n as f64, "dt={dt} N={n}");
+            }
+        }
+        assert_eq!(steps_covering(2.5e-7, 1e-7), 3.0);
+        assert_eq!(steps_covering(1.0e-7 * (1.0 + 1e-9), 1e-7), 2.0);
+        assert!(steps_covering(1.0, 0.0).is_infinite());
     }
 }

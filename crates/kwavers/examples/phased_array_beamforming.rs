@@ -104,7 +104,7 @@ fn demonstrate_focus_beamforming() -> KwaversResult<()> {
         let focus_target = (0.0, 0.0, depth);
         array.set_beamforming(BeamformingMode::Focus {
             target: focus_target,
-        });
+        })?;
 
         let delays = array.element_delays();
         let max_delay = delays.iter().copied().map(f64::abs).fold(0.0_f64, f64::max);
@@ -165,7 +165,7 @@ fn demonstrate_beam_steering() -> KwaversResult<()> {
         let theta = angle_deg.to_radians();
         let phi = 0.0; // Steering in x-z plane
 
-        array.set_beamforming(BeamformingMode::Steer { theta, phi });
+        array.set_beamforming(BeamformingMode::Steer { theta, phi })?;
 
         let delays = array.element_delays();
         let delay_gradient = (delays[delays.len() - 1] - delays[0]) / (delays.len() - 1) as f64;
@@ -177,9 +177,11 @@ fn demonstrate_beam_steering() -> KwaversResult<()> {
             delay_gradient
         );
 
-        // Calculate steering accuracy
+        // Calculate steering accuracy. Steering phases are firing delays
+        // φ_i = ω τ_i with τ_i = x_i sin θ / c, so the element farther toward
+        // +θ fires later: dφ/di = 2π d sin θ / λ (Szabo 2014, §7.3).
         let wavelength = 1500.0 / 2.5e6; // c/f
-        let expected_gradient = -2.0 * std::f64::consts::PI * theta.sin() / wavelength * 0.3e-3;
+        let expected_gradient = 2.0 * std::f64::consts::PI * theta.sin() / wavelength * 0.3e-3;
 
         let accuracy_metric = if expected_gradient.abs() < 1e-9 {
             // For 0-degree case, use absolute error metric
@@ -261,7 +263,7 @@ fn demonstrate_custom_patterns() -> KwaversResult<()> {
     }
     array.set_beamforming(BeamformingMode::Custom {
         delays: dual_focus_delays.clone(),
-    });
+    })?;
     let _ = writeln!(
         std::io::stdout().lock(),
         "    Applied {} custom delays for dual focus",
@@ -282,7 +284,7 @@ fn demonstrate_custom_patterns() -> KwaversResult<()> {
     }
     array.set_beamforming(BeamformingMode::Custom {
         delays: gaussian_delays.clone(),
-    });
+    })?;
     let _ = writeln!(
         std::io::stdout().lock(),
         "    Applied Gaussian-weighted linear phase pattern"
@@ -300,7 +302,7 @@ fn demonstrate_custom_patterns() -> KwaversResult<()> {
     }
     array.set_beamforming(BeamformingMode::Custom {
         delays: sinusoidal_delays,
-    });
+    })?;
     let _ = writeln!(
         std::io::stdout().lock(),
         "    Applied sinusoidal phase pattern for side lobe control"
@@ -342,15 +344,24 @@ fn demonstrate_cross_talk_effects() -> KwaversResult<()> {
         let focus_target = (0.0, 0.0, 50e-3);
         array.set_beamforming(BeamformingMode::Focus {
             target: focus_target,
-        });
+        })?;
 
-        // Calculate source term at focus point
-        let source_at_focus =
-            array.get_source_term(0.0, focus_target.0, focus_target.1, focus_target.2, &grid);
+        // Peak |p| over one period once the focused wave has arrived: the
+        // drive is causal, so at t = 0 nothing has reached either point yet.
+        // Wait twice the 50 mm travel time (≈ 33 µs at 1500 m/s) so every
+        // element's retarded, delayed wavefront is present.
+        let settle_time = 2.0 * focus_target.2 / 1500.0;
+        let period = 1.0 / 2.5e6;
+        let steady_peak = |x: f64, y: f64, z: f64| {
+            (0..32)
+                .map(|n| settle_time + f64::from(n) * period / 32.0)
+                .map(|t| array.get_source_term(t, x, y, z, &grid).abs())
+                .fold(0.0_f64, f64::max)
+        };
+        let source_at_focus = steady_peak(focus_target.0, focus_target.1, focus_target.2);
 
-        // Calculate source term off-axis (5mm lateral)
-        let source_off_axis =
-            array.get_source_term(0.0, 5e-3, focus_target.1, focus_target.2, &grid);
+        // Off-axis (5mm lateral) at the focal depth
+        let source_off_axis = steady_peak(5e-3, focus_target.1, focus_target.2);
 
         const EPSILON: f64 = 1e-10;
         let contrast_ratio = if source_off_axis.abs() > EPSILON {

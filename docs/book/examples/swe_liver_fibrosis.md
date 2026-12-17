@@ -6,7 +6,7 @@
 
 ## What This Example Demonstrates
 
-This example turns shear-wave elastography into a clinical liver-fibrosis workflow. It builds ARFI push parameters, simulates viscoelastic shear-wave propagation, tracks displacement, reconstructs elasticity, and maps the result onto a fibrosis staging interpretation.
+This synthetic example illustrates a shear-wave elastography stiffness workflow; it is not clinical or phantom validation. It builds ARFI push parameters, simulates viscoelastic shear-wave propagation, tracks displacement, reconstructs elasticity, and maps the result onto a fibrosis staging interpretation.
 
 | Component | API | Value |
 |---|---|---|
@@ -31,7 +31,9 @@ println!(
 
 ## Expected Output (if applicable)
 
-The console prints clinical setup details, elasticity/stiffness estimates, and the inferred fibrosis severity summary.
+The console prints simulation setup details, median Young's modulus and IQR, and a preliminary Bavu SSI stage group or an unclassified result when no valid measurement remains. It calls the shared `classify_liver_roi` after converting E in Pa to μ in kPa using E ≈ 3μ. No invented confidence percentage or F4+ tier is reported.
+
+The Bavu et al. (2011) study-specific Young's modulus boundaries are 9.12, 10.08 and 13.30 kPa (F2, F3 and F4; F0/F1 combined). DOI: 10.1016/j.ultrasmedbio.2011.05.016. These are not universal diagnostic cut-offs.
 
 ## Book Chapter
 

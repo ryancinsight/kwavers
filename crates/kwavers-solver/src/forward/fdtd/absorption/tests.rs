@@ -230,6 +230,7 @@ fn settings_resolve_only_for_the_absorbing_variant() {
             band_min_hz: 0.5e6,
             band_max_hz: 5.0e6,
             relaxation_arms: 3,
+            uniform: None,
         },
         DT,
     )

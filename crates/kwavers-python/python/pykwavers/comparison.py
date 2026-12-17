@@ -471,6 +471,8 @@ def run_pykwavers(config: SimulationConfig, solver_type: str = "fdtd") -> Simula
         solver=solver_type_map[solver_type],
         pml_size=config.pml_size,
     )
+    # Match k-Wave explicitly even when the native damping default changes.
+    sim.set_pml_alpha(2.0)
     result = sim.run(time_steps=nt, dt=dt)
 
     execution_time = time.perf_counter() - start_time
