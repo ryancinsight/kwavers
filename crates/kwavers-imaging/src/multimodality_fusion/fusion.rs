@@ -1,6 +1,22 @@
 use super::{FusionParameters, ImageData, MultimodalityFusionMethod, RegistrationTransform};
+use eunomia::FloatElement;
+use gaia_cartesian::{nearest_sample_index, sample_coordinate};
 use kwavers_core::error::KwaversResult;
+use kwavers_grid::sample_index;
 use leto::Array3;
+
+/// Value of a resampled voxel whose pre-image lies outside the floating
+/// image (background, as ITK's `ResampleImageFilter` default pixel value).
+pub const OUTSIDE_FILL: f64 = 0.0;
+
+/// Per-axis `(spacing, origin)` in mm.
+fn axes(image: &ImageData) -> [(f64, f64); 3] {
+    [
+        (image.voxel_spacing_mm.0, image.origin_mm.0),
+        (image.voxel_spacing_mm.1, image.origin_mm.1),
+        (image.voxel_spacing_mm.2, image.origin_mm.2),
+    ]
+}
 
 /// Image fusion engine
 #[derive(Debug)]
@@ -27,7 +43,7 @@ impl FusionEngine {
         transform: &RegistrationTransform,
     ) -> KwaversResult<Array3<f64>> {
         // Apply transformation to floating image
-        let transformed = Self::apply_transform(floating, transform)?;
+        let transformed = Self::apply_transform(reference, floating, transform)?;
 
         // Perform fusion based on method
         let fused = match self.params.method {
@@ -51,46 +67,50 @@ impl FusionEngine {
         Ok(fused)
     }
 
-    /// Apply transformation to floating image (nearest neighbor interpolation)
+    /// Resample the floating image onto the reference grid (nearest neighbour).
+    ///
+    /// `transform` maps floating physical coordinates (mm) to reference
+    /// physical coordinates. Each reference voxel is pulled back: its centre
+    /// `x_ref = origin_ref + i·Δ_ref` is mapped by `transform⁻¹` into floating
+    /// space and rounded to the nearest floating sample through
+    /// `kwavers_grid::sample_index` and gaia-cartesian's
+    /// `nearest_sample_index`. A pre-image outside the floating field of view
+    /// (beyond the outer half-sample edges) gets [`OUTSIDE_FILL`] instead of
+    /// a clamped edge voxel. The output has the reference shape, so the
+    /// fusion methods combine voxels that share a physical location
+    /// (kwavers#1315; resampling by pull-back as in Ibáñez et al., *The ITK
+    /// Software Guide*, 2005, §8.9 "Resample Image Filter").
     /// # Errors
-    /// - Propagates any `KwaversError` returned by called functions.
+    /// - Propagates any `KwaversError` from inverting `transform`.
     ///
     fn apply_transform(
+        reference: &ImageData,
         floating: &ImageData,
         transform: &RegistrationTransform,
     ) -> KwaversResult<Array3<f64>> {
-        let (nx, ny, nz) = floating.dimensions;
-        let mut transformed = Array3::from_shape_vec([nx, ny, nz], vec![0.0; nx * ny * nz])
-            .expect("invariant: dimensions match zero-filled transform buffer length");
+        let inverse = transform.invert()?;
+        let reference_axes = axes(reference);
+        let floating_axes = axes(floating);
+        let floating_shape = floating.data.shape();
 
-        // Apply inverse transform to avoid holes
-        let inv_transform = transform.invert()?;
-
-        for i in 0..nx {
-            for j in 0..ny {
-                for k in 0..nz {
-                    // Physical coordinates
-                    let phys_x = i as f64 * floating.voxel_spacing_mm.0;
-                    let phys_y = j as f64 * floating.voxel_spacing_mm.1;
-                    let phys_z = k as f64 * floating.voxel_spacing_mm.2;
-
-                    // Transform
-                    let (tx, ty, tz) = inv_transform.apply_to_point((phys_x, phys_y, phys_z));
-
-                    // Convert back to indices
-                    let vi = (tx / floating.voxel_spacing_mm.0).round() as usize;
-                    let vj = (ty / floating.voxel_spacing_mm.1).round() as usize;
-                    let vk = (tz / floating.voxel_spacing_mm.2).round() as usize;
-
-                    // Nearest neighbor interpolation with bounds check
-                    if vi < nx && vj < ny && vk < nz {
-                        transformed[[i, j, k]] = floating.data[[vi, vj, vk]];
-                    }
+        Ok(Array3::from_shape_fn(reference.data.shape(), |index| {
+            let position: [f64; 3] = core::array::from_fn(|axis| {
+                let (spacing, origin) = reference_axes[axis];
+                sample_coordinate(f64::from_count(index[axis]), spacing, origin)
+            });
+            let (x, y, z) = inverse.apply_to_point((position[0], position[1], position[2]));
+            let mapped = [x, y, z];
+            let mut source = [0; 3];
+            for axis in 0..3 {
+                let (spacing, origin) = floating_axes[axis];
+                let continuous = sample_index(mapped[axis], spacing, origin);
+                match nearest_sample_index(floating_shape[axis], continuous) {
+                    Some(sample) => source[axis] = sample,
+                    None => return OUTSIDE_FILL,
                 }
             }
-        }
-
-        Ok(transformed)
+            floating.data[source]
+        }))
     }
 
     /// Overlay fusion: weighted blend

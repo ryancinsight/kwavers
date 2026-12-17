@@ -1,4 +1,4 @@
-use kwavers_core::error::KwaversResult;
+use kwavers_core::error::{KwaversError, KwaversResult};
 use leto::Array2;
 
 /// Registration transformation (rigid or affine)
@@ -62,7 +62,13 @@ impl RegistrationTransform {
         )
     }
 
-    /// Invert a homogeneous rigid-body transformation.
+    /// Invert the homogeneous transformation.
+    ///
+    /// `Affine` and `NonRigid` (whose matrix holds the affine part) use the
+    /// general 4×4 inverse by partially pivoted LU (`leto_ops::inv`), so
+    /// scale and shear are inverted exactly. `Rigid` uses the closed form
+    /// below when its linear block is orthonormal, and the general inverse
+    /// otherwise, so a mislabelled scaled matrix is still inverted correctly.
     ///
     /// ## Theorem — Inverse of a 4×4 Homogeneous Rigid Transform
     ///
@@ -82,55 +88,70 @@ impl RegistrationTransform {
     ///   [ R  t ] · [ Rᵀ  −Rᵀt ] = [ R·Rᵀ  −R·Rᵀt + t ] = [ I  0 ] = I₄  ✓
     ///   [ 0  1 ]   [ 0     1  ]   [ 0         1       ]   [ 0  1 ]
     ///
-    /// Since R ∈ SO(3), R·Rᵀ = I₃ (orthogonality) and det(R) = 1.
-    ///
-    /// This formula is exact (no numerical LU decomposition needed) and produces
-    /// a result that is guaranteed to lie in SE(3) — the naive LU inverse of a
-    /// rotation matrix can drift out of SO(3) due to floating-point rounding.
+    /// Since R ∈ SO(3), R·Rᵀ = I₃ (orthogonality) and det(R) = 1. The
+    /// closed form keeps the result in SE(3); it is wrong for any R that is
+    /// not orthonormal, which is why the other types use the general inverse.
     ///
     /// ## Reference
     ///
     /// Craig, J.J. (2005). *Introduction to Robotics: Mechanics and Control*.
     /// 3rd ed. Pearson. §2.3, Eq. 2.45.
     /// # Errors
-    /// - Returns [`Err`] if an internal constraint is violated.
-    ///
+    /// - Returns [`KwaversError::InvalidInput`] if the matrix is not 4×4, is
+    ///   singular, or its inverse is not finite.
     pub fn invert(&self) -> KwaversResult<Self> {
-        // Extract R (3×3 upper-left) and t (column 3, rows 0..3) from the 4×4 matrix.
-        // Matrix is stored row-major: self.matrix[[row, col]].
-        let m = &self.matrix;
-
-        // Rᵀ (3×3): element [i,j] of Rᵀ = element [j,i] of R
-        let mut rt = [[0.0_f64; 3]; 3];
-        for i in 0..3 {
-            for j in 0..3 {
-                rt[i][j] = m[[j, i]];
+        let matrix = if self.transform_type == TransformationType::Rigid && self.is_rigid() {
+            self.rigid_inverse()
+        } else {
+            let singular = || {
+                KwaversError::InvalidInput(
+                    "registration transform matrix is singular or not 4×4".to_owned(),
+                )
+            };
+            let inverse = leto_ops::inv(&self.matrix.view()).map_err(|_| singular())?;
+            if inverse.shape() != [4, 4] || inverse.iter().any(|value| !value.is_finite()) {
+                return Err(singular());
             }
-        }
-
-        // −Rᵀ·t (3×1)
-        let t = [m[[0, 3]], m[[1, 3]], m[[2, 3]]];
-        let mut neg_rt_t = [0.0_f64; 3];
-        for i in 0..3 {
-            neg_rt_t[i] = -rt[i][2].mul_add(t[2], rt[i][0].mul_add(t[0], rt[i][1] * t[1]));
-        }
-
-        // Assemble 4×4 inverse matrix
-        let mut inv = Array2::<f64>::zeros([4, 4]);
-        for i in 0..3 {
-            for j in 0..3 {
-                inv[[i, j]] = rt[i][j];
-            }
-            inv[[i, 3]] = neg_rt_t[i];
-        }
-        inv[[3, 3]] = 1.0;
-
+            inverse
+        };
         Ok(Self {
             transform_type: self.transform_type,
-            matrix: inv,
+            matrix,
             registration_error_mm: self.registration_error_mm,
             iterations: self.iterations,
         })
+    }
+
+    /// Whether the matrix is `[R t; 0 1]` with `RᵀR = I₃` (to 1e-9).
+    fn is_rigid(&self) -> bool {
+        let m = &self.matrix;
+        if m.shape() != [4, 4] {
+            return false;
+        }
+        let bottom = (0..4).all(|j| (m[[3, j]] - f64::from(u8::from(j == 3))).abs() <= 1e-9);
+        bottom
+            && (0..3).all(|i| {
+                (0..3).all(|j| {
+                    let dot: f64 = (0..3).map(|k| m[[k, i]] * m[[k, j]]).sum();
+                    (dot - f64::from(u8::from(i == j))).abs() <= 1e-9
+                })
+            })
+    }
+
+    /// `[Rᵀ, −Rᵀ·t; 0, 1]` (Craig 2005, eq. 2.45).
+    fn rigid_inverse(&self) -> Array2<f64> {
+        let m = &self.matrix;
+        let mut inv = Array2::<f64>::zeros([4, 4]);
+        for i in 0..3 {
+            let mut neg_rt_t = 0.0;
+            for j in 0..3 {
+                inv[[i, j]] = m[[j, i]];
+                neg_rt_t -= m[[j, i]] * m[[j, 3]];
+            }
+            inv[[i, 3]] = neg_rt_t;
+        }
+        inv[[3, 3]] = 1.0;
+        inv
     }
 }
 
@@ -242,5 +263,41 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// A scaled, sheared and translated affine inverse satisfies T·T⁻¹ = I₄;
+    /// the rigid formula [Rᵀ, −Rᵀt] does not for a non-orthonormal block.
+    #[test]
+    fn test_invert_affine_with_scale_and_shear() {
+        let mut t = RegistrationTransform::identity();
+        t.transform_type = TransformationType::Affine;
+        t.matrix = Array2::from_shape_vec(
+            [4, 4],
+            vec![
+                2.0, 0.5, 0.0, 3.0, 0.0, 1.5, 0.0, -1.0, 0.0, 0.0, 0.5, 2.0, 0.0, 0.0, 0.0, 1.0,
+            ],
+        )
+        .unwrap();
+        let inv = t.invert().unwrap();
+        for i in 0..4 {
+            for j in 0..4 {
+                let product: f64 = (0..4).map(|k| t.matrix[[i, k]] * inv.matrix[[k, j]]).sum();
+                let expected = if i == j { 1.0 } else { 0.0 };
+                assert!((product - expected).abs() < 1e-12, "[{i},{j}] = {product}");
+            }
+        }
+        // A matrix labelled Rigid but scaled is still inverted exactly.
+        t.transform_type = TransformationType::Rigid;
+        let relabelled = t.invert().unwrap();
+        assert!((relabelled.matrix[[0, 0]] - 0.5).abs() < 1e-12);
+    }
+
+    /// A singular matrix (zero scale on z) has no inverse.
+    #[test]
+    fn test_invert_singular_affine_is_rejected() {
+        let mut t = RegistrationTransform::identity();
+        t.transform_type = TransformationType::Affine;
+        t.matrix[[2, 2]] = 0.0;
+        assert!(t.invert().is_err());
     }
 }

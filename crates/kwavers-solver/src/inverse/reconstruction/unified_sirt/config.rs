@@ -39,9 +39,39 @@ pub struct SirtConfig {
     pub max_iterations: usize,
     /// Relaxation parameter λ ∈ (0, 1] (typical: 0.5).
     pub relaxation_factor: f64,
-    /// Regularization configuration.
+    /// Regularization configuration; the default enables Tikhonov 0.01.
+    ///
+    /// Each iteration is a forward-backward step with step λ
+    /// (`relaxation_factor`): the smoothness penalty `(w_s/2)·Σ|D⁺x|²`, the
+    /// only smooth penalty, is descended at the current iterate together with
+    /// the data step, then Tikhonov, L1 and TV act through their proximal
+    /// operators (`x/(1 + λ·w)`, soft-thresholding at `λ·w`, and exact
+    /// isotropic TV over all three axes, so `tv_epsilon` is unused). The
+    /// proximal penalties converge for any weight. Rejected with an error:
+    /// a non-finite penalty weight, TV together with L1 (no closed-form joint
+    /// proximal operator), and a smoothness weight with `λ·(1 + 4d·w_s) ≥ 2`,
+    /// `d` the axes longer than one cell. That bound is exact when the column
+    /// sums are uniform and a per-term guard otherwise (the two operators do
+    /// not commute, so it does not prove stability for every `A`). With a
+    /// penalty active, iteration stops when
+    /// `‖x⁺ − x‖/λ ≤ tolerance·‖x⁺‖`, not on the data residual.
+    ///
+    /// The SIRT preconditioner `C` (reciprocal column sums `1/s_j`) scales
+    /// the data gradient only, not the penalty step. The fixed point solves
+    /// `0 ∈ C·Aᵀ·R·(A·x − b) + ∂R(x)`: for the separable penalties this
+    /// minimises `½‖A·x − b‖²_R + Σ_j s_j·r_j(x_j)`, i.e. each weight is
+    /// relative to the preconditioned data term. For TV and smoothness with
+    /// non-uniform `s_j`, the fixed point is not the minimiser of any
+    /// objective (`C⁻¹·∂R` is not a subdifferential). This keeps the
+    /// regularized solution scale-equivariant like unregularized SIRT
+    /// (A → αA, b → αb leaves x unchanged; with A = s·I, Tikhonov gives
+    /// `x = b/(s·(1 + w))`), so a weight need not be rescaled with the units
+    /// of A.
     pub regularization: RegularizationConfig,
-    /// Convergence tolerance (relative residual on observable rows for SIRT).
+    /// Convergence tolerance. Unregularized runs stop on the relative residual
+    /// on observable rows (SIRT). With a penalty active they stop on step size,
+    /// `‖x⁺ − x‖/λ ≤ tolerance·‖x⁺‖`, so the error at stop is about
+    /// `tolerance/(1 − q)` for an iteration contracting by `q`.
     pub tolerance: f64,
     /// Minimum relative residual change to continue iterations.
     /// SIRT reports stagnation above tolerance as nonconvergence.

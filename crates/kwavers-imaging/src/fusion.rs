@@ -72,7 +72,8 @@ pub struct AffineTransform {
     /// Rotation matrix (3x3)
     ///
     /// Orthonormal rotation matrix representing the rotational component
-    /// of the transformation.
+    /// of the transformation (column-normalised linear block when built
+    /// from a sheared matrix by [`Self::from_homogeneous`]).
     pub rotation: [[f64; 3]; 3],
 
     /// Translation vector
@@ -105,41 +106,30 @@ impl AffineTransform {
 
     /// Create a transformation from a homogeneous 4x4 matrix
     ///
-    /// Extracts rotation, translation, and scale from a homogeneous
-    /// transformation matrix stored in column-major order.
+    /// The matrix is stored row-major (`m[4·row + col]`, the layout of
+    /// `ritk_registration::AffineTransform`), so its linear block is
+    /// `M = m[0..3, 0..3]` and its translation is the last column. `M` is
+    /// factored as `M = R·S` with `S = diag(‖M e_j‖)` (column norms) and
+    /// `R = M·S⁻¹`, so [`Self::transform_point`] reproduces `M·p + t` exactly.
+    /// `R` is orthonormal when `M` has no shear; with shear it is the
+    /// column-normalised linear block, and the product `R·S` is still `M`
+    /// (kwavers#1308: `R` used to keep the scale as well, applying it twice).
+    /// A zero column keeps scale 0 and its zero column in `R`.
     #[must_use]
     pub fn from_homogeneous(homogeneous: &[f64; 16]) -> Self {
-        // Extract rotation matrix (upper-left 3x3)
-        let rotation = [
-            [homogeneous[0], homogeneous[1], homogeneous[2]],
-            [homogeneous[4], homogeneous[5], homogeneous[6]],
-            [homogeneous[8], homogeneous[9], homogeneous[10]],
-        ];
-
-        // Extract translation vector (last column, first 3 elements)
+        let linear = |row: usize, col: usize| homogeneous[4 * row + col];
+        let column_norm = |col: usize| linear(0, col).hypot(linear(1, col)).hypot(linear(2, col));
+        let scale = [column_norm(0), column_norm(1), column_norm(2)];
+        let rotation = core::array::from_fn(|row| {
+            core::array::from_fn(|col| {
+                if scale[col] > 0.0 {
+                    linear(row, col) / scale[col]
+                } else {
+                    linear(row, col)
+                }
+            })
+        });
         let translation = [homogeneous[3], homogeneous[7], homogeneous[11]];
-
-        // Extract scale factors from rotation matrix (assuming no shear)
-        let scale_x = rotation[2][0]
-            .mul_add(
-                rotation[2][0],
-                rotation[1][0].mul_add(rotation[1][0], rotation[0][0].powi(2)),
-            )
-            .sqrt();
-        let scale_y = rotation[2][1]
-            .mul_add(
-                rotation[2][1],
-                rotation[1][1].mul_add(rotation[1][1], rotation[0][1].powi(2)),
-            )
-            .sqrt();
-        let scale_z = rotation[2][2]
-            .mul_add(
-                rotation[2][2],
-                rotation[1][2].mul_add(rotation[1][2], rotation[0][2].powi(2)),
-            )
-            .sqrt();
-
-        let scale = [scale_x, scale_y, scale_z];
 
         Self {
             rotation,
@@ -294,6 +284,56 @@ mod tests {
         assert!((transformed[0] - 1.0).abs() < 1e-10);
         assert!((transformed[1] - 2.0).abs() < 1e-10);
         assert!((transformed[2] - 3.0).abs() < 1e-10);
+    }
+
+    /// `H·[p, 1]` for a row-major homogeneous matrix.
+    fn apply_homogeneous(h: &[f64; 16], p: [f64; 3]) -> [f64; 3] {
+        core::array::from_fn(|row| {
+            h[4 * row] * p[0] + h[4 * row + 1] * p[1] + h[4 * row + 2] * p[2] + h[4 * row + 3]
+        })
+    }
+
+    /// kwavers#1308: `from_homogeneous(H).transform_point(p) == H·[p, 1]`.
+    /// The issue's cases: diag(2) + (1, 0, 0) maps (1, 1, 1) to (3, 2, 2)
+    /// (was (5, 4, 4)); Rz(90°)·diag(0.5, 1, 1) maps it to (−1, 0.5, 1)
+    /// (was (−1, 0.25, 1)); plus a sheared, anisotropic matrix.
+    #[test]
+    fn from_homogeneous_round_trips_scaled_rotated_and_sheared_matrices() {
+        let scaled = [
+            2.0, 0.0, 0.0, 1.0, 0.0, 2.0, 0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+        ];
+        let rotated = [
+            0.0, -1.0, 0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+        ];
+        let sheared = [
+            1.5, 0.3, -0.2, 4.0, 0.1, 0.8, 0.4, -2.0, -0.3, 0.2, 2.5, 0.5, 0.0, 0.0, 0.0, 1.0,
+        ];
+        let point = [1.0, 1.0, 1.0];
+        let cases: [(&[f64; 16], Option<[f64; 3]>); 3] = [
+            (&scaled, Some([3.0, 2.0, 2.0])),
+            (&rotated, Some([-1.0, 0.5, 1.0])),
+            (&sheared, None),
+        ];
+        for (matrix, expected) in cases {
+            let transformed = AffineTransform::from_homogeneous(matrix).transform_point(point);
+            let reference = expected.unwrap_or_else(|| apply_homogeneous(matrix, point));
+            for axis in 0..3 {
+                assert!(
+                    (transformed[axis] - reference[axis]).abs() < 1e-12,
+                    "{transformed:?} vs {reference:?}"
+                );
+            }
+            for p in [[0.3, -1.7, 2.2], [-4.0, 0.5, 9.0]] {
+                let actual = AffineTransform::from_homogeneous(matrix).transform_point(p);
+                let reference = apply_homogeneous(matrix, p);
+                for axis in 0..3 {
+                    assert!((actual[axis] - reference[axis]).abs() < 1e-12);
+                }
+            }
+        }
+        let rigid = AffineTransform::from_homogeneous(&rotated);
+        assert!((rigid.scale[0] - 0.5).abs() < 1e-15);
+        assert!((rigid.rotation[1][0] - 1.0).abs() < 1e-15);
     }
 
     #[test]
