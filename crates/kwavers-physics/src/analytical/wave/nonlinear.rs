@@ -1,9 +1,9 @@
+use super::plane_harmonics::fubini_harmonic_amplitude;
 use apollo::fft_1d_leto;
 use eunomia::convert::IntegerTarget;
 use eunomia::FloatElement;
 use kwavers_core::constants::numerical::TWO_PI;
 use kwavers_math::hann;
-use super::plane_harmonics::fubini_harmonic_amplitude;
 
 /// Extract Hann-windowed harmonic amplitudes from row-major time traces.
 ///

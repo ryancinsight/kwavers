@@ -6,17 +6,19 @@
 //! dP/dz = (beta / (rho0 c0^3)) P dP/dtau
 //! ```
 //!
-//! For a monochromatic source, the pre-shock solution is the Fubini series and
-//! the post-shock asymptote is the Blackstock sawtooth coefficient. This module
-//! keeps the public facade stable while separating special functions, analytical
-//! coefficients, and tests into single-responsibility child modules.
+//! For a monochromatic source, the harmonic amplitudes are the Fubini series
+//! before the shock and Blackstock's (1966) exact continuation after it; both
+//! come from the single [`fubini_harmonic_amplitude`] in `analytical::wave`.
 
 mod solution;
 
 #[cfg(test)]
 mod tests;
 
-/// Canonical Bessel Jₙ (workspace SSOT) re-exported for the Fubini harmonic
-/// coefficients in `solution` and the harmonic-amplitude tests.
+/// Re-export of the one plane-wave harmonic-amplitude function (#1843).
+pub use crate::analytical::wave::fubini_harmonic_amplitude;
+/// Canonical Bessel Jₙ (workspace SSOT) re-exported for the harmonic-amplitude
+/// tests.
+#[cfg(test)]
 pub(crate) use kwavers_math::jn as bessel_j;
-pub use solution::{burgers_equation, fubini_harmonic_amplitude};
+pub use solution::burgers_equation;

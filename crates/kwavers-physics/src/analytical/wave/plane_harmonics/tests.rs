@@ -1,8 +1,6 @@
 //! Value tests for the lossless plane-wave harmonic amplitudes.
 
-use super::{
-    fubini_harmonic_amplitude, sawtooth_harmonic_amplitude, sawtooth_harmonic_spectrum,
-};
+use super::{fubini_harmonic_amplitude, sawtooth_harmonic_amplitude, sawtooth_harmonic_spectrum};
 use kwavers_math::jn;
 use std::f64::consts::PI;
 
@@ -62,7 +60,10 @@ fn post_shock_matches_blackstock_connection() {
     // Continuity at the shock: B₁(1⁺) → 2·J₁(1) ≈ 0.8801, not 1.
     let at_shock = fubini_harmonic_amplitude(1, 1.0);
     let just_past = fubini_harmonic_amplitude(1, 1.0 + 1e-9);
-    assert!((just_past - at_shock).abs() < 1e-6, "{just_past} vs {at_shock}");
+    assert!(
+        (just_past - at_shock).abs() < 1e-6,
+        "{just_past} vs {at_shock}"
+    );
     // Hand-checked values (Simpson, 2·10⁴ panels): B₁(2) = 0.647185,
     // B₂(1.5) = 0.348602, B₅(1.5) = 0.130987, B₁(3) = 0.494324.
     for &(n, sigma, value) in &[
@@ -72,9 +73,15 @@ fn post_shock_matches_blackstock_connection() {
         (1, 3.0, 0.494_324),
     ] {
         let got = fubini_harmonic_amplitude(n, sigma);
-        assert!((got - value).abs() < 2e-6, "B{n}({sigma}) = {got}, want {value}");
+        assert!(
+            (got - value).abs() < 2e-6,
+            "B{n}({sigma}) = {got}, want {value}"
+        );
         let reference = fourier_reference(n, sigma);
-        assert!((got - reference).abs() < 1e-8, "B{n}({sigma}): {got} vs {reference}");
+        assert!(
+            (got - reference).abs() < 1e-8,
+            "B{n}({sigma}): {got} vs {reference}"
+        );
     }
 }
 
@@ -85,7 +92,10 @@ fn old_age_tends_to_fay_sawtooth() {
     for n in 1..=4_u32 {
         let got = fubini_harmonic_amplitude(n, 50.0);
         let fay = sawtooth_harmonic_amplitude(n, 50.0);
-        assert!((got - fay).abs() / fay < 1e-4, "B{n}(50) = {got} vs Fay {fay}");
+        assert!(
+            (got - fay).abs() / fay < 1e-4,
+            "B{n}(50) = {got} vs Fay {fay}"
+        );
     }
     assert_eq!(fubini_harmonic_amplitude(1, f64::INFINITY), 0.0);
 }
