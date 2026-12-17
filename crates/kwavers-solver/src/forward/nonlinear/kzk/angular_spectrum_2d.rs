@@ -1,4 +1,31 @@
-use apollo::{fft_2d_complex_inplace, ifft_2d_complex_inplace, Complex64};
+//! Lab-frame angular-spectrum propagation of a complex transverse phasor.
+//!
+//! # Theorem (phasor propagation)
+//!
+//! A monochromatic field `p(x, y, z, t) = Re[P(x, y, z) e^{−iωt}]` with
+//! transverse spectrum `P̂(k_x, k_y, z)` obeys the Helmholtz equation, whose
+//! exact plane-to-plane solution is
+//!
+//! ```text
+//! P̂(k_T, z + d) = P̂(k_T, z) · exp(i k_z d),   k_z = √(k₀² − k_T²)  (k_T ≤ k₀)
+//! P̂(k_T, z + d) = P̂(k_T, z) · exp(−√(k_T² − k₀²) d)               (k_T > k₀)
+//! ```
+//!
+//! The transfer function is only meaningful on the complex phasor `P`. A real
+//! snapshot `p(x, y, z, t₀)` has a Hermitian spectrum, and multiplying it by
+//! `exp(i k_z d)` and keeping `.re` gives `|P|·cos(k_z d)` for each mode: a
+//! plane wave would vanish every quarter wavelength (#1430). This operator
+//! therefore takes and returns the complex phasor and never truncates it.
+//!
+//! # References
+//!
+//! - Goodman JW (2005). *Introduction to Fourier Optics*, 3rd ed., §3.10,
+//!   eq. (3-74).
+//! - Zeng X, McGough RJ (2008). J. Acoust. Soc. Am. 123(1), 68–76.
+//!   DOI: 10.1121/1.2812579
+
+use apollo::{fft_2d_complex_inplace, ifft_2d_complex_inplace, Complex64 as ApolloComplex64};
+use kwavers_math::fft::Complex64;
 use leto::Array2 as LetoArray2;
 use leto::{Array2, ArrayViewMut2};
 use moirai_parallel::{enumerate_mut_with, Adaptive};
@@ -7,7 +34,7 @@ use super::spectral_helpers::wavenumber_vec;
 use super::KZKConfig;
 use kwavers_core::constants::numerical::TWO_PI;
 
-/// Diffraction operator using angular spectrum method.
+/// Lab-frame angular-spectrum propagator for a complex phasor plane.
 ///
 /// **Note** — this operator applies the **lab-frame** propagator
 /// `H = exp(i kz Δz)` which accumulates the full axial phase `k₀ Δz`.
@@ -23,7 +50,7 @@ pub struct AngularSpectrum2D {
     kx: Array2<f64>,
     ky: Array2<f64>,
     /// Reusable complex field/spectrum buffer for in-place angular-spectrum propagation.
-    scratch: LetoArray2<Complex64>,
+    scratch: LetoArray2<ApolloComplex64>,
 }
 
 impl std::fmt::Debug for AngularSpectrum2D {
@@ -72,20 +99,22 @@ impl AngularSpectrum2D {
         }
     }
 
-    /// Apply angular spectrum propagation using the cached 2-D FFT workspace.
+    /// Propagate the complex phasor `field` by `distance` (m) in place.
     ///
     /// # Contract
-    /// The angular-spectrum transfer function is diagonal in transverse
-    /// wavenumber space. Therefore a single complex scratch buffer can hold
-    /// the real input, its spectrum, and the inverse-transformed result without
-    /// changing the mathematical operator. This removes one real-to-complex
-    /// allocation plus one allocating forward and inverse FFT per propagation.
+    /// `field` is the complex phasor `P(x, y)` at frequency
+    /// `config.frequency`; the physical pressure at phase `ωt` is
+    /// `Re[P e^{−iωt}]`. The transfer function is diagonal in transverse
+    /// wavenumber space, so a single complex scratch buffer holds the field,
+    /// its spectrum and the inverse-transformed result with no allocation.
+    /// Propagating modes keep their magnitude (|H| = 1); evanescent modes
+    /// decay as `exp(−√(k_T² − k₀²)·d)`.
     ///
     /// # Panics
     ///
     /// Panics if a caller-supplied shape or an internal solver state violates
     /// the precondition required by this operation.
-    pub fn propagate(&mut self, field: &mut ArrayViewMut2<f64>, distance: f64) {
+    pub fn propagate(&mut self, field: &mut ArrayViewMut2<Complex64>, distance: f64) {
         let k0 = TWO_PI * self.config.frequency / self.config.c0;
 
         let scratch = self
@@ -94,11 +123,12 @@ impl AngularSpectrum2D {
             .expect("invariant: KZK angular-spectrum scratch is standard-layout");
         if let Some(field_values) = field.as_slice() {
             enumerate_mut_with::<Adaptive, _, _>(scratch, |idx, s| {
-                *s = Complex64::new(field_values[idx], 0.0);
+                let value = field_values[idx];
+                *s = ApolloComplex64::new(value.re, value.im);
             });
         } else {
-            for (s, &x) in scratch.iter_mut().zip(field.as_view().iter()) {
-                *s = Complex64::new(x, 0.0);
+            for (s, &value) in scratch.iter_mut().zip(field.as_view().iter()) {
+                *s = ApolloComplex64::new(value.re, value.im);
             }
         }
 
@@ -123,8 +153,7 @@ impl AngularSpectrum2D {
 
             if kt2 < k0 * k0 {
                 let kz = (k0 * k0 - kt2).sqrt();
-                let phase = kz * distance;
-                *value *= Complex64::from_polar(1.0, phase);
+                *value *= ApolloComplex64::from_polar(1.0, kz * distance);
             } else {
                 let alpha = (kt2 - k0 * k0).sqrt();
                 *value *= (-alpha * distance).exp();
@@ -139,7 +168,8 @@ impl AngularSpectrum2D {
             .expect("invariant: KZK angular-spectrum scratch is standard-layout");
         if let Some(field_values) = field.as_mut_slice() {
             enumerate_mut_with::<Adaptive, _, _>(field_values, |idx, out| {
-                *out = scratch[idx].re;
+                let value = scratch[idx];
+                *out = Complex64::new(value.re, value.im);
             });
         } else {
             for (([_, _], out), value) in field
@@ -148,65 +178,11 @@ impl AngularSpectrum2D {
                 .expect("invariant: 2-D field view yields indexed iterator")
                 .zip(scratch.iter())
             {
-                *out = value.re;
+                *out = Complex64::new(value.re, value.im);
             }
         }
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use kwavers_core::constants::fundamental::SOUND_SPEED_WATER_SIM;
-    use kwavers_core::constants::numerical::MHZ_TO_HZ;
-
-    #[test]
-    fn test_2d_angular_spectrum() {
-        let config = KZKConfig {
-            nx: 128,
-            ny: 128,
-            dx: 0.2e-3,
-            frequency: MHZ_TO_HZ,
-            c0: SOUND_SPEED_WATER_SIM,
-            ..Default::default()
-        };
-
-        let mut op = AngularSpectrum2D::new(&config);
-
-        // Create Gaussian beam
-        let beam_waist = 5e-3;
-        let mut field = Array2::zeros((128, 128));
-
-        for i in 0..128 {
-            for j in 0..128 {
-                let x = (i as f64 - 64.0) * config.dx;
-                let y = (j as f64 - 64.0) * config.dx;
-                let r2 = x * x + y * y;
-                field[[i, j]] = (-r2 / (beam_waist * beam_waist)).exp();
-            }
-        }
-
-        // Propagate small distance
-        let scratch_ptr = op.scratch.as_ptr();
-        let mut field_view = field.view_mut();
-        op.propagate(&mut field_view, 10e-3);
-        let center_after_propagation = field_view[[64, 64]];
-        op.propagate(&mut field_view, 0.0);
-        assert_eq!(op.scratch.as_ptr(), scratch_ptr);
-        assert!((field_view[[64, 64]] - center_after_propagation).abs() < 1e-10);
-
-        // Should still have reasonable values (allow for phase shift)
-        let center = field[[64, 64]];
-        let center_magnitude = center.abs();
-        assert!(
-            center_magnitude > 0.5,
-            "Center magnitude too low: {}",
-            center_magnitude
-        );
-        assert!(
-            center_magnitude <= 1.1,
-            "Center magnitude too high: {}",
-            center_magnitude
-        );
-    }
-}
+mod tests;
