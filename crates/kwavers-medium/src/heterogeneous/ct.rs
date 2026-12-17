@@ -22,7 +22,9 @@ use crate::absorption::power_law::reference_loss_from_decibels_per_centimetre;
 use crate::heterogeneous::AbsorptionField;
 use crate::heterogeneous::HeterogeneousMedium;
 use crate::HomogeneousMedium;
-use kwavers_core::constants::hu_mapping::HuAcousticModel;
+use kwavers_core::constants::hu_mapping::{
+    CranialHuProfile, HuAcousticModel, CT_LOSS_REFERENCE_FREQUENCY,
+};
 use kwavers_core::error::{KwaversError, KwaversResult, MediumError};
 use kwavers_grid::Grid;
 use leto::Array3;
@@ -38,6 +40,7 @@ pub struct CtMediumBuilder<'a> {
     ct: &'a Array3<f64>,
     grid: &'a Grid,
     model: HuAcousticModel,
+    cranial: Option<CranialHuProfile>,
     background: HomogeneousMedium,
 }
 
@@ -50,8 +53,19 @@ impl<'a> CtMediumBuilder<'a> {
             ct,
             grid,
             model: HuAcousticModel::default(),
+            cranial: None,
             background: HomogeneousMedium::water(grid),
         }
+    }
+
+    /// Map density, sound speed, loss, exponent and B/A from the piecewise
+    /// cranial profile. Absorption fraction and thermal endpoints still come
+    /// from [`HuAcousticModel`], including a Kosciessa bracket applied with
+    /// [`Self::with_model`].
+    #[must_use]
+    pub fn with_cranial_profile(mut self, profile: CranialHuProfile) -> Self {
+        self.cranial = Some(profile);
+        self
     }
 
     /// Override the HU→acoustic-property calibration (e.g. a scanner-specific fit).
@@ -86,29 +100,45 @@ impl<'a> CtMediumBuilder<'a> {
             )));
         }
 
-        let model = &self.model;
+        let model = self.model;
+        let cranial = self.cranial;
         let mut medium = HeterogeneousMedium::from_homogeneous(&self.background, self.grid)
             .map_err(|error| MediumError::InitializationFailed {
                 reason: format!("invalid background optical properties: {error}"),
             })?;
 
-        // Overwrite every acoustic field with the per-voxel HU mapping. These are
-        // exactly the fields the solver's acoustic traits read: `absorption`
-        // stores the typed reference loss in Np/m (see `crate::core`), `alpha_power` the exponent y, and
-        // `nonlinearity`/`b_a` the B/A parameter.
-        medium.density = self.ct.mapv(|hu| model.density(hu));
-        medium.sound_speed = self.ct.mapv(|hu| model.sound_speed(hu));
-        medium.absorption = AbsorptionField::from_base(self.ct.mapv(|hu| {
-            reference_loss_from_decibels_per_centimetre(model.absorption(hu)).into_base()
-        }));
-        medium.alpha_power =
-            AbsorptionField::from_base(self.ct.mapv(|hu| model.power_law_exponent(hu)));
-        // Attenuation-weighted absorption fraction (kwavers #1726). Endpoints
-        // are the model's soft and bone fractions; a bracket replaces both.
+        // Schneider ρ, c, α, y and B/A, unless a piecewise cranial profile is
+        // supplied. Absorption fraction and thermal endpoints always follow
+        // `HuAcousticModel`, so a Kosciessa bracket still moves those fields.
+        if let Some(profile) = cranial {
+            medium.reference_frequency = CT_LOSS_REFERENCE_FREQUENCY;
+            for i in 0..dims.0 {
+                for j in 0..dims.1 {
+                    for k in 0..dims.2 {
+                        let index = [i, j, k];
+                        let properties = profile.properties_from_hu(self.ct[index])?;
+                        medium.density[index] = properties.density.into_base();
+                        medium.sound_speed[index] = properties.sound_speed.into_base();
+                        medium.absorption.set(index, properties.reference_loss);
+                        medium.alpha_power.set(index, properties.loss_exponent);
+                        medium.nonlinearity[index] = properties.nonlinearity.into_base();
+                        medium.b_a[index] = properties.nonlinearity.into_base();
+                    }
+                }
+            }
+        } else {
+            medium.density = self.ct.mapv(|hu| model.density(hu));
+            medium.sound_speed = self.ct.mapv(|hu| model.sound_speed(hu));
+            medium.absorption = AbsorptionField::from_base(self.ct.mapv(|hu| {
+                reference_loss_from_decibels_per_centimetre(model.absorption(hu)).into_base()
+            }));
+            medium.alpha_power =
+                AbsorptionField::from_base(self.ct.mapv(|hu| model.power_law_exponent(hu)));
+            medium.nonlinearity = self.ct.mapv(|hu| model.nonlinearity(hu));
+            medium.b_a = medium.nonlinearity.clone();
+        }
         medium.absorption_fraction =
             AbsorptionField::from_base(self.ct.mapv(|hu| model.absorption_fraction(hu)));
-        medium.nonlinearity = self.ct.mapv(|hu| model.nonlinearity(hu));
-        medium.b_a = medium.nonlinearity.clone();
         medium.specific_heat = self.ct.mapv(|hu| model.specific_heat(hu));
         medium.thermal_conductivity = self.ct.mapv(|hu| model.thermal_conductivity(hu));
 

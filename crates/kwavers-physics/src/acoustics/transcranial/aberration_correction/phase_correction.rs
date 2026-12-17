@@ -43,7 +43,7 @@
 //!   IEEE Trans. UFFC 39(5):555–566.
 
 use kwavers_core::constants::fundamental::SOUND_SPEED_WATER_SIM;
-use kwavers_core::constants::hu_mapping::HuAcousticModel;
+use kwavers_core::constants::hu_mapping::CranialHuProfile;
 use kwavers_core::constants::numerical::TWO_PI;
 use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_grid::Grid;
@@ -83,7 +83,7 @@ pub struct TranscranialAberrationCorrection {
     /// Reference sound speed in water (m/s)
     pub(crate) reference_speed: f64,
     /// Scanner-specific CT acoustic calibration.
-    pub(crate) calibration: HuAcousticModel,
+    pub(crate) calibration: CranialHuProfile,
     /// Number of transducer elements (reserved for future array geometry)
     pub(crate) _num_elements: usize,
 }
@@ -98,14 +98,14 @@ impl TranscranialAberrationCorrection {
             grid: grid.clone(),
             frequency: 650e3,
             reference_speed: SOUND_SPEED_WATER_SIM,
-            calibration: HuAcousticModel::default(),
+            calibration: CranialHuProfile::default(),
             _num_elements: 1024,
         })
     }
 
     /// Set the validated scanner-specific acoustic calibration.
     #[must_use]
-    pub fn with_calibration(mut self, calibration: HuAcousticModel) -> Self {
+    pub fn with_calibration(mut self, calibration: CranialHuProfile) -> Self {
         self.calibration = calibration;
         self
     }

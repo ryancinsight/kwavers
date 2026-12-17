@@ -4,7 +4,7 @@
 use super::{leto_request, SimulationRunner};
 use crate::types::SimulationRunRequest;
 use aequitas::systems::si::quantities::ReciprocalLength;
-use kwavers_core::constants::hu_mapping::HuAcousticModel;
+use kwavers_core::constants::hu_mapping::CranialHuProfile;
 use kwavers_grid::Grid;
 use kwavers_medium::{CtMediumBuilder, HomogeneousMedium};
 use kwavers_solver::config::SolverType;
@@ -31,13 +31,13 @@ fn transmitted_peak(nx: usize, layer_hu: f64, layer_speed: f64) -> f64 {
     for i in interface_i..nx {
         ct[[i, 0, 0]] = layer_hu;
     }
-    let mut points = *HuAcousticModel::default().points();
+    let mut points = *CranialHuProfile::default().points();
     for point in &mut points {
         point.properties.reference_loss = ReciprocalLength::from_base(0.0);
     }
-    let calibration = HuAcousticModel::new(points).expect("lossless calibration");
+    let calibration = CranialHuProfile::new(points).expect("lossless calibration");
     let medium = CtMediumBuilder::new(&ct, &grid)
-        .with_model(calibration)
+        .with_cranial_profile(calibration)
         .build()
         .expect("CT-derived medium");
     let baseline = HomogeneousMedium::from_minimal(1000.0, WATER_SPEED, &grid);
@@ -88,7 +88,7 @@ fn transmitted_peak(nx: usize, layer_hu: f64, layer_speed: f64) -> f64 {
 
 #[test]
 fn ct_air_and_bone_first_arrival_match_pressure_transmission() {
-    let model = HuAcousticModel::default();
+    let model = CranialHuProfile::default();
     let water = model.properties_from_hu(0.0).expect("water");
     let z_water = water.impedance().into_base();
     // Compare to a homogeneous run with the same discretization and source

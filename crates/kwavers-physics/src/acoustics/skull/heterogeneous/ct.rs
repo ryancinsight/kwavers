@@ -1,6 +1,6 @@
 use crate::acoustics::skull::AcousticSkullProperties;
 use aequitas::systems::si::quantities::ReciprocalLength;
-use kwavers_core::constants::hu_mapping::HuAcousticModel;
+use kwavers_core::constants::hu_mapping::CranialHuProfile;
 use kwavers_core::error::KwaversResult;
 use leto::Array3;
 
@@ -16,12 +16,12 @@ impl HeterogeneousSkull {
     /// Rejects empty or nonfinite CT volumes and invalid calibration.
     pub fn from_ct(ct_data: &Array3<f64>, props: &AcousticSkullProperties) -> KwaversResult<Self> {
         validate_ct_volume(ct_data)?;
-        let mut points = *HuAcousticModel::default().points();
+        let mut points = *CranialHuProfile::default().points();
         points[2].properties.reference_loss = ReciprocalLength::from_base(ALPHA_WATER);
         points[3].properties.density = props.density();
         points[3].properties.sound_speed = props.sound_speed();
         points[3].properties.reference_loss = props.attenuation_at_one_megahertz();
-        let model = HuAcousticModel::new(points)?;
+        let model = CranialHuProfile::new(points)?;
         let shape = ct_data.shape();
         let mut sound_speed = Array3::zeros(shape);
         let mut density = Array3::zeros(shape);
@@ -60,9 +60,9 @@ impl HeterogeneousSkull {
     ) -> KwaversResult<Self> {
         validate_ct_volume(ct_data)?;
 
-        let mut points = *HuAcousticModel::default().points();
+        let mut points = *CranialHuProfile::default().points();
         points[2].properties.reference_loss = ReciprocalLength::from_base(ALPHA_WATER);
-        let low_hu = HuAcousticModel::new(points)?;
+        let low_hu = CranialHuProfile::new(points)?;
         let c_bone = bone.sound_speed().into_base();
         let rho_bone = bone.density().into_base();
         let alpha_bone = bone.attenuation_at_one_megahertz().into_base();

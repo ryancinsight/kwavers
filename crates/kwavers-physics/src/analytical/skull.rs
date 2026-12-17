@@ -5,7 +5,7 @@
 //! solid surface temperature rise, and transfer-matrix skull transmission.
 
 use eunomia::Complex64;
-use kwavers_core::constants::hu_mapping::HuAcousticModel;
+use kwavers_core::constants::hu_mapping::CranialHuProfile;
 use kwavers_core::constants::numerical::TWO_PI;
 use rand::SeedableRng;
 use rand_chacha::ChaCha8Rng;
@@ -67,20 +67,20 @@ pub fn skull_phase_screen(n: usize, sigma_phi_rad: f64, seed: u64) -> Vec<f64> {
 ///
 /// Historical function name retained for existing callers. Schneider (1996)
 /// did not establish an acoustic velocity fit. The canonical bounded cranial
-/// model is `HuAcousticModel`; scanner-specific work should use that typed API.
+/// model is `CranialHuProfile`; scanner-specific work should use that typed API.
 #[must_use]
 pub fn hu_to_sound_speed_schneider(hu: &[f64]) -> Vec<f64> {
-    let model = HuAcousticModel::default();
+    let model = CranialHuProfile::default();
     hu.iter().map(|&h| model.sound_speed(h)).collect()
 }
 
 /// Convert standard HU to reference-profile mass density, batched.
 ///
 /// Historical function name retained for compatibility. This delegates to
-/// the bounded cranial `HuAcousticModel`, not a universal scanner fit.
+/// the bounded cranial `CranialHuProfile`, not a universal scanner fit.
 #[must_use]
 pub fn hu_to_density_schneider(hu: &[f64]) -> Vec<f64> {
-    let model = HuAcousticModel::default();
+    let model = CranialHuProfile::default();
     hu.iter().map(|&h| model.density(h)).collect()
 }
 
@@ -290,7 +290,7 @@ mod tests {
     fn calibrated_ct_slabs_match_independent_finite_volume_oracle() {
         // Independent conservative pressure-equation finite-volume solve,
         // 2048 cells per slab; lossless water on both sides.
-        let model = HuAcousticModel::default();
+        let model = CranialHuProfile::default();
         let water = model.properties_from_hu(0.0).expect("water");
         let z_water = water.impedance().into_base();
         for (hu, thickness, numerical) in [

@@ -4,7 +4,7 @@ use super::types::{
     PreparedCtAcousticPlan, TranscranialSafetyConstraints, TranscranialTargetVolume,
     TranscranialTransducerSpecification, TranscranialTreatmentPlan,
 };
-use kwavers_core::constants::hu_mapping::HuAcousticModel;
+use kwavers_core::constants::hu_mapping::CranialHuProfile;
 use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_grid::Grid;
 use kwavers_medium::CtMediumBuilder;
@@ -19,7 +19,7 @@ pub struct TreatmentPlanner {
     /// Skull CT data (Hounsfield units), grid-aligned
     pub(crate) skull_ct: Array3<f64>,
     /// Shared scanner-specific acoustic calibration.
-    pub(crate) calibration: HuAcousticModel,
+    pub(crate) calibration: CranialHuProfile,
 }
 
 impl TreatmentPlanner {
@@ -28,7 +28,7 @@ impl TreatmentPlanner {
     /// - Propagates any `KwaversError` returned by called functions.
     ///
     pub fn new(brain_grid: &Grid, skull_ct_data: &Array3<f64>) -> KwaversResult<Self> {
-        Self::with_calibration(brain_grid, skull_ct_data, HuAcousticModel::default())
+        Self::with_calibration(brain_grid, skull_ct_data, CranialHuProfile::default())
     }
 
     /// Create a planner with an explicitly configured scanner calibration.
@@ -38,7 +38,7 @@ impl TreatmentPlanner {
     pub fn with_calibration(
         brain_grid: &Grid,
         skull_ct_data: &Array3<f64>,
-        calibration: HuAcousticModel,
+        calibration: CranialHuProfile,
     ) -> KwaversResult<Self> {
         let (nx, ny, nz) = brain_grid.dimensions();
         if skull_ct_data.shape() != [nx, ny, nz] || skull_ct_data.iter().any(|hu| !hu.is_finite()) {
@@ -64,7 +64,7 @@ impl TreatmentPlanner {
     ) -> KwaversResult<PreparedCtAcousticPlan> {
         let setup = self.optimize_transducer_setup(targets, spec)?;
         let medium = CtMediumBuilder::new(&self.skull_ct, &self.brain_grid)
-            .with_model(self.calibration)
+            .with_cranial_profile(self.calibration)
             .build()?;
         Ok(PreparedCtAcousticPlan::new(
             self.brain_grid.clone(),

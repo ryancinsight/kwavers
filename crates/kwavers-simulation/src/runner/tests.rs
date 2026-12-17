@@ -255,7 +255,7 @@ mod gpu;
 #[test]
 fn prepared_ct_acoustic_run_consumes_heterogeneous_material() {
     use aequitas::systems::si::quantities::ReciprocalLength;
-    use kwavers_core::constants::hu_mapping::HuAcousticModel;
+    use kwavers_core::constants::hu_mapping::CranialHuProfile;
     use kwavers_physics::acoustics::transcranial::treatment_planning::{
         TranscranialTargetShape, TranscranialTargetVolume, TranscranialTransducerSpecification,
         TreatmentPlanner,
@@ -264,11 +264,11 @@ fn prepared_ct_acoustic_run_consumes_heterogeneous_material() {
 
     let grid = Grid::new(8, 8, 8, 1e-3, 1e-3, 1e-3).expect("grid");
     let baseline = HomogeneousMedium::from_minimal(1000.0, 1500.0, &grid);
-    let mut points = *HuAcousticModel::default().points();
+    let mut points = *CranialHuProfile::default().points();
     for point in &mut points {
         point.properties.reference_loss = ReciprocalLength::from_base(0.0);
     }
-    let calibration = HuAcousticModel::new(points).expect("lossless test calibration");
+    let calibration = CranialHuProfile::new(points).expect("lossless test calibration");
     let target = TranscranialTargetVolume {
         center: [0.004, 0.004, 0.004],
         dimensions: [0.001, 0.001, 0.001],

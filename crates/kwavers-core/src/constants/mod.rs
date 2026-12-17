@@ -64,7 +64,7 @@ pub use tissue_acoustics::{
 };
 
 // Continuous tissue-varying HU → {ρ, c, α₀} mapping (standard-HU convention)
-pub use hu_mapping::HuAcousticModel;
+pub use hu_mapping::{CranialHuProfile, HuAcousticModel};
 
 // CT / Hounsfield-unit thresholds and skull density model (SSOT: ct_acoustics)
 pub use ct_acoustics::{

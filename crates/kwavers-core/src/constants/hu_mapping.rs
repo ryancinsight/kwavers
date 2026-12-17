@@ -23,13 +23,11 @@
 //! (0.75 m·s⁻¹·HU⁻¹) — and a caller may override any coefficient for a specific
 //! scanner calibration.
 //!
-
-//!
 //! [`CranialHuProfile`] is a separate piecewise gas/fat/water/cortical profile.
 //! It does not replace [`HuAcousticModel::default`]: the default keeps the
 //! Schneider density and sound-speed slopes, the attenuation-weighted
 //! absorption fraction, and the endpoints the Kosciessa brackets overwrite.
-
+//!
 //! ## References
 //! - Schneider U, Pedroni E, Lomax A (1996). *Phys. Med. Biol.* 41(1), 111–124.
 //! - Aubry J-F et al. (2003). *J. Acoust. Soc. Am.* 113(1), 84–93.
@@ -664,7 +662,7 @@ impl Default for CranialHuProfile {
 }
 
 #[cfg(test)]
-mod tests {
+mod cranial_profile_tests {
     use super::*;
     use aequitas::systems::si::quantities::{Frequency, Length};
 
@@ -750,7 +748,7 @@ mod tests {
 
     #[test]
     fn lossless_cortical_slab_reference_transmission() {
-        let model = HuAcousticModel::default();
+        let model = CranialHuProfile::default();
         let water = model.properties_from_hu(0.0).expect("water");
         let bone = model.properties_from_hu(1500.0).expect("bone");
         let r = (bone.impedance() / water.impedance()).into_base();

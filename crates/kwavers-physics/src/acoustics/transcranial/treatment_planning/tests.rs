@@ -150,14 +150,14 @@ fn test_skull_properties_analysis() {
 #[test]
 fn planner_and_phase_screen_share_custom_scanner_calibration() {
     use aequitas::systems::si::quantities::Velocity;
-    use kwavers_core::constants::hu_mapping::HuAcousticModel;
+    use kwavers_core::constants::hu_mapping::CranialHuProfile;
 
     let (grid, spec, target) = aberration_fixture();
     let ct = Array3::from_elem((40, 40, 40), 1500.0);
-    let default_model = HuAcousticModel::default();
+    let default_model = CranialHuProfile::default();
     let mut points = *default_model.points();
     points[3].properties.sound_speed = Velocity::from_base(3100.0);
-    let scanner = HuAcousticModel::new(points).expect("valid scanner calibration");
+    let scanner = CranialHuProfile::new(points).expect("valid scanner calibration");
     let planner = TreatmentPlanner::with_calibration(&grid, &ct, scanner).expect("valid CT");
     let maps = planner.analyze_skull_properties().expect("material maps");
     assert!((maps.sound_speed.get([0, 0, 0]).into_base() - 3100.0).abs() < 1e-12);
