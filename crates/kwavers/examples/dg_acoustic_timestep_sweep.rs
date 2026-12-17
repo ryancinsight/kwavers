@@ -188,7 +188,7 @@ fn run_pstd_uniform(dt: f64, steps: usize) -> Result<Array1<f64>> {
         dt,
         nt: steps,
         boundary: BoundaryConfig::None,
-        kspace_method: KSpaceMethod::StandardPSTD,
+        kspace_method: KSpaceMethod::KSpaceFirstOrder,
         ..PSTDConfig::default()
     };
     let mut solver = PSTDSolver::new(config, grid.clone(), &medium, gaussian_source(&grid, dt))?;

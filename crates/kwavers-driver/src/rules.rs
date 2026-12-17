@@ -415,9 +415,9 @@ pub struct CreepageRule {
 
 impl CreepageRule {
     /// The holohv creepage rule: 0.60 mm HV-to-LV (matching the `HV_creepage` DRU rule and
-    /// IPC-2221B Table 6-1 B1 external-uncoated ≤150 V spacing per
+    /// IPC-2221B Table 6-1 B2 external-uncoated 101–150 V spacing per
     /// [`crate::physics::dielectric::ipc2221_min_spacing_mm`]). The earlier 0.5 mm floor left a 0.1 mm
-    /// deficit against the B1 rule which `detect_creepage_violations` would still flag.
+    /// deficit against the B2 rule which `detect_creepage_violations` would still flag.
     #[must_use]
     pub fn holohv() -> Self {
         CreepageRule {

@@ -73,9 +73,10 @@
 mod spectral_shape;
 use self::spectral_shape::multiply_spectral_shape;
 use crate::forward::lanes::for_each_z_lane;
+use crate::forward::pstd::config::KSpaceMethod;
 use crate::multiphysics::residual_gas_coupling::BubblyMediumProps;
 use crate::pstd::PSTDSolver;
-use kwavers_core::error::KwaversResult;
+use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_math::fft::Fft3dInOutExt;
 use kwavers_physics::acoustics::bubble_dynamics::{
     commander_prosperetti_attenuation, commander_prosperetti_phase_velocity,
@@ -373,6 +374,10 @@ impl PSTDSolver {
     /// every step inside `Self::update_pressure`. Returns `true` when gas was
     /// present and the operator was installed, `false` when it was cleared.
     ///
+    /// # Errors
+    /// Rejects the second-order pressure-only recurrence, which does not
+    /// evolve the split fields needed by this operator.
+    ///
     /// `c_liquid`/`rho_liquid` are the host-liquid sound speed and density of the
     /// residual-gas region (used both for the `ω = c·|k|` map and the CP model).
     pub fn set_residual_gas_absorption(
@@ -381,7 +386,12 @@ impl PSTDSolver {
         c_liquid: f64,
         rho_liquid: f64,
         props: &BubblyMediumProps,
-    ) -> bool {
+    ) -> KwaversResult<bool> {
+        if self.config.kspace_method == KSpaceMethod::KSpaceSecondOrder {
+            return Err(KwaversError::FeatureNotAvailable(
+                "KSpaceSecondOrder does not support residual-gas absorption".to_owned(),
+            ));
+        }
         match ResidualGasAbsorption::build(
             &self.k_mag_half,
             void_fraction,
@@ -391,11 +401,11 @@ impl PSTDSolver {
         ) {
             Some(op) => {
                 self.residual_gas_absorption = Some(op);
-                true
+                Ok(true)
             }
             None => {
                 self.residual_gas_absorption = None;
-                false
+                Ok(false)
             }
         }
     }

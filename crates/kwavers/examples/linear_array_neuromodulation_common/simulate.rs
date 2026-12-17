@@ -100,7 +100,7 @@ fn pstd_config(grid: &GridSpec, options: RunOptions) -> PSTDConfig {
         boundary: BoundaryConfig::CPML(cpml(grid)),
         pml_inside: true,
         smooth_sources: false,
-        kspace_method: KSpaceMethod::StandardPSTD,
+        kspace_method: KSpaceMethod::KSpaceFirstOrder,
         absorption_mode: absorption_mode(options),
         power_law_dispersion: PowerLawDispersion::Omitted,
         nonlinearity: options.nonlinear,

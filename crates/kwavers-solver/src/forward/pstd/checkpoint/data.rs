@@ -29,6 +29,11 @@
 //! ...    |    8*nx*ny*nz | f64[] | rhox
 //! ...    |    8*nx*ny*nz | f64[] | rhoy
 //! ...    |    8*nx*ny*nz | f64[] | rhoz
+//! ...    |    1 | u8       | has_previous (0 or 1). Absent on files written
+//!        |      |          | before the second-order pressure level was stored;
+//!        |      |          | a missing byte means no previous pressure.
+//! [if has_previous == 1]
+//! ...    |    8*nx*ny*nz | f64[] | pⁿ⁻¹ of `KSpaceLeapfrog`
 //! ```
 //!
 //! # Invariants
@@ -80,6 +85,9 @@ pub struct PSTDCheckpoint {
     /// Sensor pressure time series recorded so far, shape `(n_sensors, n_recorded)`.
     /// `n_recorded == sensor_next_step`. `None` when no sensor mask is active.
     pub sensor_data: Option<Array2<f64>>,
+    /// `pⁿ⁻¹` of a second-order leapfrog. `None` for first-order checkpoints
+    /// and for a second-order run that has not taken a step.
+    pub previous: Option<LetoArray3<f64>>,
     /// Number of recorder columns already written (`SensorRecorder::next_step`).
     pub sensor_next_step: usize,
     /// Total recorder capacity (`config.nt + 1`, one slot per step plus initial).
@@ -113,6 +121,7 @@ impl PSTDCheckpoint {
             self.sensor_data.as_ref(),
             self.sensor_next_step,
             self.sensor_expected_steps,
+            self.previous.as_ref(),
         )
     }
 
@@ -148,6 +157,7 @@ impl PSTDCheckpoint {
         sensor_data: Option<&Array2<f64>>,
         _sensor_next_step: usize,
         sensor_expected_steps: usize,
+        previous: Option<&LetoArray3<f64>>,
     ) -> KwaversResult<()> {
         let file = std::fs::File::create(path)?;
         let mut w = BufWriter::new(file);
@@ -184,6 +194,13 @@ impl PSTDCheckpoint {
         write_f64_iter(&mut w, rhox.iter())?;
         write_f64_iter(&mut w, rhoy.iter())?;
         write_f64_iter(&mut w, rhoz.iter())?;
+        match previous {
+            None => w.write_all(&[0u8])?,
+            Some(field) => {
+                w.write_all(&[1u8])?;
+                write_f64_iter(&mut w, field.iter())?;
+            }
+        }
 
         w.flush()?;
         Ok(())
@@ -245,6 +262,18 @@ impl PSTDCheckpoint {
         let rhox = read_array3(&mut r, n, nx, ny, nz)?;
         let rhoy = read_array3(&mut r, n, nx, ny, nz)?;
         let rhoz = read_array3(&mut r, n, nx, ny, nz)?;
+        let mut previous_flag = [0u8; 1];
+        let previous = match r.read(&mut previous_flag)? {
+            0 => None,
+            _ if previous_flag[0] == 0 => None,
+            _ if previous_flag[0] == 1 => Some(read_leto_array3(&mut r, n, nx, ny, nz)?),
+            _ => {
+                return Err(KwaversError::InvalidInput(format!(
+                    "invalid second-order previous-pressure flag {}",
+                    previous_flag[0]
+                )))
+            }
+        };
 
         Ok(Self {
             nx,
@@ -261,6 +290,7 @@ impl PSTDCheckpoint {
             rhoy,
             rhoz,
             sensor_data,
+            previous,
             sensor_next_step,
             sensor_expected_steps,
         })

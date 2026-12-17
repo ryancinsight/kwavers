@@ -41,16 +41,21 @@ fn assembles_kspace_solver_through_full_kspace_pstd() {
     let grid = Grid::new(4, 4, 4, 1.0e-3, 1.0e-3, 1.0e-3).unwrap();
     let medium = HomogeneousMedium::from_minimal(DENSITY_WATER_NOMINAL, SOUND_SPEED_WATER, &grid);
     let config = SolverConfiguration {
-        solver_type: SolverType::KSpace,
+        solver_type: SolverType::KSpaceSecondOrder,
         max_steps: 2,
         dt: 1.0e-8,
         ..SolverConfiguration::default()
     };
 
-    let mut solver =
-        SimulationSolverFactory::create_solver(SolverType::KSpace, config, &grid, &medium).unwrap();
+    let mut solver = SimulationSolverFactory::create_solver(
+        SolverType::KSpaceSecondOrder,
+        config,
+        &grid,
+        &medium,
+    )
+    .unwrap();
 
-    assert_eq!(solver.name(), "PSTD");
+    assert_eq!(solver.name(), "KSpaceSecondOrder");
     solver.run(0).unwrap();
     assert_eq!(solver.pressure_field().shape(), [4, 4, 4]);
 }
@@ -60,17 +65,22 @@ fn rejects_hephaestus_for_factory_kspace_before_cpu_assembly() {
     let grid = Grid::new(4, 4, 4, 1.0e-3, 1.0e-3, 1.0e-3).unwrap();
     let medium = HomogeneousMedium::from_minimal(DENSITY_WATER_NOMINAL, SOUND_SPEED_WATER, &grid);
     let config = SolverConfiguration {
-        solver_type: SolverType::KSpace,
+        solver_type: SolverType::KSpaceSecondOrder,
         fft_backend: FftBackend::Hephaestus,
         ..SolverConfiguration::default()
     };
 
-    let error = SimulationSolverFactory::create_solver(SolverType::KSpace, config, &grid, &medium)
-        .unwrap_err();
+    let error = SimulationSolverFactory::create_solver(
+        SolverType::KSpaceSecondOrder,
+        config,
+        &grid,
+        &medium,
+    )
+    .unwrap_err();
 
     assert_eq!(
         error.to_string(),
-        "Feature not available: KSpace does not yet support FftBackend::Hephaestus; select SolverType::PSTD and configure k-space correction"
+        "Feature not available: KSpaceSecondOrder does not support FftBackend::Hephaestus; select SolverType::PSTD for the coupled first-order method"
     );
 }
 

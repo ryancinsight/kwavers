@@ -52,6 +52,11 @@ impl PSTDSolver {
         let rhoy = clone_field(&self.rhoy);
         let rhoz = clone_field(&self.rhoz);
         let sensor_data_nd = sensor_data.clone();
+        let previous = self.kspace_operators.as_ref().and_then(|operators| {
+            operators
+                .previous_pressure()
+                .map(|field| field.to_contiguous())
+        });
         PSTDCheckpoint::save_borrowed(
             path,
             self.grid.nx,
@@ -70,6 +75,7 @@ impl PSTDSolver {
             sensor_data_nd.as_ref(),
             sensor_next_step,
             sensor_expected_steps,
+            previous.as_ref(),
         )
     }
 
@@ -123,6 +129,11 @@ impl PSTDSolver {
                 remaining_steps, expected_remaining
             )));
         }
+        if ckpt.previous.is_some() && self.kspace_operators.is_none() {
+            return Err(KwaversError::InvalidInput(
+                "checkpoint second-order pressure requires KSpaceSecondOrder".to_owned(),
+            ));
+        }
 
         self.fields.p.assign(&ckpt.p);
         self.fields.ux.assign(&ckpt.ux);
@@ -132,6 +143,14 @@ impl PSTDSolver {
         assign_field(&mut self.rhoy, &ckpt.rhoy);
         assign_field(&mut self.rhoz, &ckpt.rhoz);
         self.time_step_index = ckpt.time_step_index;
+        if let Some(previous) = ckpt.previous {
+            let operators = self.kspace_operators.as_mut().ok_or_else(|| {
+                KwaversError::InvalidInput(
+                    "checkpoint second-order pressure requires KSpaceSecondOrder".to_owned(),
+                )
+            })?;
+            operators.install_previous_pressure(self.c_ref, self.config.dt, previous)?;
+        }
 
         if let Some(sensor_data) = ckpt.sensor_data {
             self.sensor_recorder

@@ -8,6 +8,8 @@ use eunomia::Complex64;
 use kwavers_core::error::KwaversResult;
 use leto::{Array2, Array3, ArrayView3};
 
+use crate::signal_processing::clutter_filter::iir_filter::HighPassSection;
+
 /// Wall filter types
 #[derive(Debug, Clone, Copy)]
 pub enum WallFilterType {
@@ -15,7 +17,8 @@ pub enum WallFilterType {
     HighPass,
     /// Polynomial regression filter (Hoeks et al.)
     Polynomial { order: usize },
-    /// IIR filter (infinite impulse response)
+    /// First-order bilinear high-pass IIR, −3 dB at `cutoff_frequency`,
+    /// started in the steady state of the first pulse.
     IIR { cutoff_frequency: Frequency },
 }
 
@@ -97,13 +100,12 @@ impl WallFilter {
                 }
             }
             WallFilterType::IIR { cutoff_frequency } => {
-                // First-order Butterworth-equivalent high-pass IIR (one-pole,
-                // bilinear-transformed) applied along the slow-time axis:
-                //   y[n] = α (y[n-1] + x[n] - x[n-1])
-                //   α = exp(-2π fc / PRF)
-                // The recursion preserves the linearity required to operate
-                // independently on the real and imaginary parts of the IQ
-                // signal. Initial conditions y[-1] = x[-1] = 0 (zero-state).
+                // First-order bilinear (Butterworth) high-pass along slow time,
+                // −3 dB at f_c and unity gain at PRF/2, shared with the
+                // clutter filter (#1821). It starts in the steady state of the
+                // first pulse, so stationary clutter adds no start-up
+                // transient to the 8–16 pulse ensemble seen by Kasai. The
+                // recursion is linear, so it acts on I and Q independently.
                 let prf = self.prf.into_base();
                 let cutoff_frequency = cutoff_frequency.into_base();
                 if !(prf.is_finite() && cutoff_frequency > 0. && cutoff_frequency < 0.5 * prf) {
@@ -111,18 +113,16 @@ impl WallFilter {
                         "wall cutoff must lie between zero and PRF/2".into(),
                     ));
                 }
-                let omega_c = 2.0 * std::f64::consts::PI * cutoff_frequency / prf;
-                let alpha = (-omega_c).exp();
+                let section = HighPassSection::half_power(cutoff_frequency / prf, 1);
+                let mut trace = vec![Complex64::new(0.0, 0.0); ensemble_size];
                 for depth in 0..n_depths {
                     for beam in 0..n_beams {
-                        let mut y_prev = Complex64::new(0.0, 0.0);
-                        let mut x_prev = Complex64::new(0.0, 0.0);
-                        for n in 0..ensemble_size {
-                            let x = iq_data[[n, depth, beam]];
-                            let y = alpha * (y_prev + x - x_prev);
-                            filtered[[n, depth, beam]] = y;
-                            y_prev = y;
-                            x_prev = x;
+                        for (n, sample) in trace.iter_mut().enumerate() {
+                            *sample = iq_data[[n, depth, beam]];
+                        }
+                        section.apply(&mut trace);
+                        for (n, &sample) in trace.iter().enumerate() {
+                            filtered[[n, depth, beam]] = sample;
                         }
                     }
                 }
@@ -264,5 +264,7 @@ fn project_out(
     residual
 }
 
+#[cfg(test)]
+mod iir_tests;
 #[cfg(test)]
 mod tests;

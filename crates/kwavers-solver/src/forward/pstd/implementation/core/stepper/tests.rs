@@ -463,7 +463,7 @@ fn full_kspace_advances_a_fourier_mode_exactly() {
             dt,
             nt: FOURIER_MODE_STEPS,
             boundary: BoundaryConfig::None,
-            kspace_method: KSpaceMethod::FullKSpace,
+            kspace_method: KSpaceMethod::KSpaceSecondOrder,
             smooth_sources: false,
             ..Default::default()
         };
@@ -489,6 +489,141 @@ fn full_kspace_advances_a_fourier_mode_exactly() {
             );
         }
     }
+}
+
+/// A second-order restart must keep `KSpaceLeapfrog.previous`.
+///
+/// On an 8³ grid, mode 3 and `dt = 8 dx / (36 c)` advance the phase by `π/6`.
+/// Two uninterrupted steps scale the mode by `cos(π/3) = 1/2`. Dropping the
+/// previous pressure and taking the zero-velocity start again scales it by
+/// `cos²(π/6) = 3/4`.
+#[test]
+fn second_order_checkpoint_keeps_the_leapfrog_previous_pressure() {
+    let n = 8usize;
+    let dx = 1.0e-3;
+    let c0 = SOUND_SPEED_WATER_SIM;
+    let dt = 8.0 * dx / (36.0 * c0);
+    let grid = Grid::new(n, n, n, dx, dx, dx).unwrap();
+    let medium = HomogeneousMedium::new(DENSITY_WATER_NOMINAL, c0, 0.0, 0.0, &grid);
+    let wave = core::f64::consts::TAU * 3.0 / n as f64;
+    let mut p0 = leto::Array3::<f64>::zeros((n, n, n));
+    for i in 0..n {
+        let sample = (wave * i as f64).cos();
+        for j in 0..n {
+            for k in 0..n {
+                p0[[i, j, k]] = sample;
+            }
+        }
+    }
+    let source = |pressure: leto::Array3<f64>| GridSource {
+        p0: Some(pressure),
+        ..GridSource::new_empty()
+    };
+    let config = PSTDConfig {
+        dt,
+        nt: 2,
+        boundary: BoundaryConfig::None,
+        kspace_method: KSpaceMethod::KSpaceSecondOrder,
+        smooth_sources: false,
+        ..Default::default()
+    };
+    let mut continuous = PSTDSolver::new(config.clone(), grid.clone(), &medium, source(p0.clone()))
+        .expect("continuous second-order solver");
+    continuous.step_forward().unwrap();
+    continuous.step_forward().unwrap();
+
+    let path = std::env::temp_dir().join(format!(
+        "kwavers-second-order-checkpoint-{}-{}.kwcp",
+        std::process::id(),
+        n
+    ));
+    let mut restarted = PSTDSolver::new(config.clone(), grid.clone(), &medium, source(p0.clone()))
+        .expect("checkpointed second-order solver");
+    restarted
+        .run_to_checkpoint(1, &path)
+        .expect("save after the first step");
+    let mut resumed = PSTDSolver::new(config, grid, &medium, source(p0.clone())).expect("resume");
+    resumed
+        .run_from_checkpoint(&path, 1)
+        .expect("resume the second step");
+
+    let mut worst_match = 0.0_f64;
+    let mut worst_half = 0.0_f64;
+    let mut worst_three_quarters = 0.0_f64;
+    for i in 0..n {
+        for j in 0..n {
+            for k in 0..n {
+                let resumed_p = resumed.fields.p[[i, j, k]];
+                worst_match = worst_match.max((resumed_p - continuous.fields.p[[i, j, k]]).abs());
+                worst_half = worst_half.max((resumed_p - 0.5 * p0[[i, j, k]]).abs());
+                worst_three_quarters =
+                    worst_three_quarters.max((resumed_p - 0.75 * p0[[i, j, k]]).abs());
+            }
+        }
+    }
+    assert!(
+        worst_match <= 1e-12,
+        "restarted pressure must match the uninterrupted recurrence, worst {worst_match:e}"
+    );
+    assert!(
+        worst_half < worst_three_quarters,
+        "the mode must follow cos(π/3)=1/2 (worst {worst_half:e}), not the forgotten-previous cos²(π/6)=3/4 (worst {worst_three_quarters:e})"
+    );
+    let _ = std::fs::remove_file(&path);
+}
+
+/// First-order checkpoint equivalence does not depend on the leapfrog pressure.
+#[test]
+fn first_order_checkpoint_matches_an_uninterrupted_run() {
+    let n = 8usize;
+    let dx = 1.0e-3;
+    let c0 = SOUND_SPEED_WATER_SIM;
+    let dt = 0.3 * dx / c0;
+    let grid = Grid::new(n, n, n, dx, dx, dx).unwrap();
+    let medium = HomogeneousMedium::new(DENSITY_WATER_NOMINAL, c0, 0.0, 0.0, &grid);
+    let mut p0 = leto::Array3::<f64>::zeros((n, n, n));
+    p0[[3, 3, 3]] = 1.0;
+    let source = |pressure: leto::Array3<f64>| GridSource {
+        p0: Some(pressure),
+        ..GridSource::new_empty()
+    };
+    let config = PSTDConfig {
+        dt,
+        nt: 4,
+        boundary: BoundaryConfig::None,
+        kspace_method: KSpaceMethod::KSpaceFirstOrder,
+        smooth_sources: false,
+        ..Default::default()
+    };
+    let mut continuous = PSTDSolver::new(config.clone(), grid.clone(), &medium, source(p0.clone()))
+        .expect("continuous first-order solver");
+    for _ in 0..4 {
+        continuous.step_forward().unwrap();
+    }
+    let path = std::env::temp_dir().join(format!(
+        "kwavers-first-order-checkpoint-{}.kwcp",
+        std::process::id()
+    ));
+    let mut restarted = PSTDSolver::new(config.clone(), grid.clone(), &medium, source(p0.clone()))
+        .expect("checkpointed first-order solver");
+    restarted
+        .run_to_checkpoint(2, &path)
+        .expect("save the first-order state");
+    let mut resumed = PSTDSolver::new(config, grid, &medium, source(p0)).expect("resume");
+    resumed
+        .run_from_checkpoint(&path, 2)
+        .expect("finish the first-order run");
+    for i in 0..n {
+        for j in 0..n {
+            for k in 0..n {
+                assert_eq!(
+                    resumed.fields.p[[i, j, k]].to_bits(),
+                    continuous.fields.p[[i, j, k]].to_bits()
+                );
+            }
+        }
+    }
+    let _ = std::fs::remove_file(&path);
 }
 
 mod dynamic_source_amplitude_call_count;

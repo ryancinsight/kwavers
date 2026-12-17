@@ -117,3 +117,56 @@ fn test_empty_pressure_handling() {
     let result = tracker.analyze_harmonics(&empty_pressure);
     assert_invalid_input(result, "Pressure array is empty");
 }
+
+/// #1428 regression: one-sided harmonic amplitudes, RMS and the Fubini shock
+/// distance for `p = A·cos(ωt) + A₂·sin(2ωt)` over 100 whole periods.
+///
+/// The single-bin DFT of a sinusoid of amplitude A over whole periods is
+/// A·N/2, so the amplitude is 2|Σ|/N and the RMS is A/√2. The plane-wave
+/// shock distance x̄ = ρ₀c₀³/(βωp₀) takes the peak amplitude p₀ = A
+/// (Hamilton & Blackstock 1998 §4.3, eq. 4.3.5).
+#[test]
+fn harmonic_amplitudes_are_one_sided_peak_values() {
+    let config = HarmonicConfig {
+        frequency: MHZ_TO_HZ,
+        sampling_rate: 50.0 * MHZ_TO_HZ,
+        b_a: 5.0,
+        max_harmonic: 3,
+        ..HarmonicConfig::default()
+    };
+    let tracker = HarmonicTracker::new(config);
+    let amplitude = MPA_TO_PA;
+    let second = 0.25 * MPA_TO_PA;
+    let n = 5000;
+    let dt = 1.0 / config.sampling_rate;
+    let mut pressure = Array1::zeros([n]);
+    for i in 0..n {
+        let phase = TWO_PI * config.frequency * i as f64 * dt;
+        pressure[i] = amplitude * phase.cos() + second * (2.0 * phase).sin();
+    }
+
+    let analysis = tracker.analyze_harmonics(&pressure).expect("analysis");
+
+    let rel = |got: f64, want: f64| (got - want).abs() / want;
+    assert!(rel(analysis.amplitudes[0], amplitude) < 1e-9);
+    assert!(rel(analysis.amplitudes[1], second) < 1e-9);
+    assert!(analysis.amplitudes[2] < 1e-6 * amplitude);
+    assert!(rel(analysis.rms_fundamental, amplitude / 2.0_f64.sqrt()) < 1e-9);
+
+    let rho0: f64 = DENSITY_WATER_NOMINAL;
+    let c0: f64 = kwavers_core::constants::fundamental::SOUND_SPEED_TISSUE;
+    let beta = 1.0 + config.b_a / 2.0;
+    let expected = rho0 * c0.powi(3) / (beta * TWO_PI * config.frequency * amplitude);
+    let predicted = analysis.predicted_shock_distance.expect("shock distance");
+    assert!(rel(predicted, expected) < 1e-9, "{predicted} vs {expected}");
+}
+
+/// The default B/A is water's B/A (≈ 5), not water's β (= 3.5).
+#[test]
+fn default_b_over_a_is_water_ratio_not_beta() {
+    let config = HarmonicConfig::default();
+    assert_eq!(
+        config.b_a,
+        kwavers_core::constants::tissue_acoustics::B_OVER_A_WATER_37C
+    );
+}

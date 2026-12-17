@@ -132,19 +132,24 @@ fn test_harmonic_ratios_pure_sine_is_zero() {
     };
     let capture = ShockCapture::new(config);
 
+    // Spatial axial line: 16 whole wavelengths over the record.
     let nz = 256;
     let nx = 5;
-    let dz = 1.0 / 1000.0;
-    let f0 = 100.0_f64;
+    let f0 = MHZ_TO_HZ;
+    let c0 = SOUND_SPEED_TISSUE;
+    let dz = c0 / f0 / 16.0;
     let mut pressure = leto::Array2::zeros((nx, nz));
     for z in 0..nz {
-        let val = (TWO_PI * f0 * z as f64 * dz).sin() * 1000.0;
+        let val = (TWO_PI * f0 * z as f64 * dz / c0).sin() * 1000.0;
         for x in 0..nx {
             pressure[[x, z]] = val;
         }
     }
 
-    let ratios = capture.compute_harmonic_ratios(&pressure, f0, dz).unwrap();
+    let ratios = capture
+        .compute_harmonic_ratios(&pressure, f0, dz, c0)
+        .unwrap();
+    assert!(!ratios.is_empty(), "harmonic bins must be in range");
 
     for (n, &r) in ratios.iter().enumerate() {
         assert!(
@@ -168,23 +173,27 @@ fn test_harmonic_ratios_known_second_harmonic() {
     };
     let capture = ShockCapture::new(config);
 
+    // Spatial axial line: 20 whole wavelengths over 512 samples.
     let nz = 512;
     let nx = 5;
-    let dz = 1.0 / 5120.0;
-    let f0 = 200.0_f64;
+    let f0 = MHZ_TO_HZ;
+    let c0 = SOUND_SPEED_TISSUE;
+    let dz = 20.0 * c0 / f0 / nz as f64;
     let a1 = 1000.0_f64;
     let a2 = 200.0_f64;
 
     let mut pressure = leto::Array2::zeros((nx, nz));
     for z in 0..nz {
-        let t = z as f64 * dz;
-        let val = a1 * (TWO_PI * f0 * t).sin() + a2 * (TWO_PI * 2.0 * f0 * t).sin();
+        let phase = TWO_PI * f0 * z as f64 * dz / c0;
+        let val = a1 * phase.sin() + a2 * (2.0 * phase).sin();
         for x in 0..nx {
             pressure[[x, z]] = val;
         }
     }
 
-    let ratios = capture.compute_harmonic_ratios(&pressure, f0, dz).unwrap();
+    let ratios = capture
+        .compute_harmonic_ratios(&pressure, f0, dz, c0)
+        .unwrap();
 
     assert!(!ratios.is_empty(), "should produce at least one ratio");
     let expected_r2 = a2 / a1;
@@ -210,7 +219,7 @@ fn test_harmonic_ratios_zero_field_returns_empty() {
 
     let pressure = leto::Array2::zeros((8, 128));
     let ratios = capture
-        .compute_harmonic_ratios(&pressure, 100.0, 1e-4)
+        .compute_harmonic_ratios(&pressure, MHZ_TO_HZ, 1e-4, SOUND_SPEED_TISSUE)
         .unwrap();
     assert!(ratios.is_empty(), "zero field should yield empty ratios");
 }
@@ -227,7 +236,72 @@ fn test_harmonic_ratios_invalid_frequency_returns_empty() {
     let mut pressure = leto::Array2::zeros((8, 64));
     pressure[[4, 10]] = 1.0;
     let ratios = capture
-        .compute_harmonic_ratios(&pressure, 0.0, 1e-4)
+        .compute_harmonic_ratios(&pressure, 0.0, 1e-4, SOUND_SPEED_TISSUE)
         .unwrap();
     assert!(ratios.is_empty());
+}
+
+/// #1427 regression: a physically scaled axial line (f₀ = 1 MHz, dz = 0.1 mm,
+/// c₀ = 1540 m/s) must reach the harmonic analysis through `detect_shock`.
+///
+/// The fundamental sits at spatial bin k₀ = f₀·N·dz/c₀ (Hamilton & Blackstock
+/// 1998 §4.3: a spatial record of length N·dz holds N·dz/λ cycles, λ = c₀/f₀).
+/// Dropping c₀ puts k₀ at 25 600 ≥ N/2 and empties the ratios.
+#[test]
+fn detect_shock_harmonics_use_spatial_wavenumber_bin() {
+    let capture = ShockCapture::new(ShockCapturingConfig {
+        gradient_threshold: f64::INFINITY,
+        num_harmonics: 3,
+        ..Default::default()
+    });
+    let f0 = MHZ_TO_HZ;
+    let c0 = 1540.0;
+    // 16 whole wavelengths in nz = 256 samples: dz = λ/16 ≈ 0.096 mm.
+    let nz = 256;
+    let dz = c0 / f0 / 16.0;
+    let (a1, a2) = (1.0e5_f64, 3.0e4_f64);
+    let mut pressure = leto::Array2::zeros((5, nz));
+    for z in 0..nz {
+        let phase = TWO_PI * f0 * z as f64 * dz / c0;
+        for x in 0..5 {
+            pressure[[x, z]] = a1 * phase.sin() + a2 * (2.0 * phase).sin();
+        }
+    }
+
+    let result = capture
+        .detect_shock(&pressure, 1e-3, dz, c0, f0)
+        .expect("detect_shock");
+    assert!(
+        !result.harmonic_ratios.is_empty(),
+        "harmonic analysis must run for SI inputs"
+    );
+    assert!((result.harmonic_ratios[0] - a2 / a1).abs() < 1e-9);
+    assert!((result.thd - a2 / a1).abs() < 1e-9);
+}
+
+/// #1427 regression: `grad_z` is (nx, nz − 2) row-major, so the flat index
+/// of the strongest front on row x = 3 must map back to z = idx % (nz − 2) + 1.
+#[test]
+fn shock_location_maps_flat_gradient_index_to_pressure_plane() {
+    let capture = ShockCapture::new(ShockCapturingConfig {
+        gradient_threshold: 1.0,
+        ..Default::default()
+    });
+    let (nx, nz) = (9, 100);
+    let mut pressure = leto::Array2::zeros((nx, nz));
+    for x in 0..nx {
+        // Row 3 carries the strongest front; every row steps at z = 50.
+        let amplitude = if x == 3 { 1000.0 } else { 10.0 };
+        for z in 0..nz {
+            pressure[[x, z]] = if z < 50 { amplitude } else { -amplitude };
+        }
+    }
+
+    let result = capture
+        .detect_shock(&pressure, 1e-3, 1e-3, SOUND_SPEED_TISSUE, MHZ_TO_HZ)
+        .expect("detect_shock");
+    // The first maximal central difference is centred on plane 49.
+    assert_eq!(result.shock_location, Some(49));
+    assert_eq!(result.shock_strength, Some(2000.0));
+    assert!((result.shock_distance.expect("distance") - 49.0e-3).abs() < 1e-15);
 }

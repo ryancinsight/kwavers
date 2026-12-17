@@ -2,6 +2,7 @@
 //!
 //! Split by concern:
 //! - [`creation`]     — solver construction and defaults
+//! - [`direction`]    — forward/backward absorption per axial step
 //! - [`beam`]         — Gaussian beam propagation (Tier 1 fast + Tier 3 comprehensive)
 //! - [`conservation`] — energy/momentum conservation diagnostics
 //! - [`solve_api`]    — `solve(n)` API invariants (zero steps, counter, bounds, parity)
@@ -12,6 +13,7 @@ mod advanced;
 mod beam;
 mod conservation;
 mod creation;
+mod direction;
 mod solve_api;
 mod wide_angle;
 
