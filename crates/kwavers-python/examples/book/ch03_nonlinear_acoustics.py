@@ -106,9 +106,11 @@ def fubini_waveform(tau: np.ndarray, sigma: float, P0: float, N_harm: int = 30) 
 
 
 def fubini_harmonic_amplitude(n: int, sigma: float, P0: float) -> float:
-    """Amplitude of the n-th harmonic: |P_n| = P₀ · Bₙ(σ).
+    """Amplitude of the n-th harmonic: |P_n| = P₀ · Bₙ(σ), for any σ ≥ 0.
 
-    Computed via kw.fubini_harmonic_amplitude (Rust Bessel kernel, Corollary 3.3).
+    Computed via kw.fubini_harmonic_amplitude: the Fubini Bessel series
+    (Corollary 3.3) for σ ≤ 1, then Blackstock's exact post-shock solution
+    (Corollary 3.5), continuous at σ = 1 and tending to the Fay sawtooth.
     """
     return P0 * kw.fubini_harmonic_amplitude(n, sigma)
 

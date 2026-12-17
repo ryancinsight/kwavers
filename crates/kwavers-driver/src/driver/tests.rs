@@ -11,6 +11,7 @@ fn op() -> PulserOp {
         duty: 1.0,
         c_load_f: 50e-12,
         v_pp: 150.0,
+        n_levels: 2,
         r_on_ohm: 8.0,      // HV7355 P-channel on-resistance
         r_series_ohm: 56.0, // series damping resistor
         q_g_c: 20e-9,
@@ -33,6 +34,24 @@ fn dynamic_loss_is_cv2f_and_splits_by_resistance() {
     assert!((d.dynamic_series_r - 2.25 * 56.0 / 64.0).abs() < 1e-3);
     // Most of the dynamic loss is in the damping resistor, not the device — a real thermal insight.
     assert!(d.dynamic_series_r > d.dynamic_device * 5.0);
+}
+
+/// #1846: the dynamic loss names its waveform. Direct ±V switching makes two V_pp edges per cycle
+/// (C·V_pp²); 3-level return-to-zero makes four V_pp/2 edges (C·V_pp²/2), each edge dissipating
+/// ½·C·ΔV² (Svensson & Koller 1994). Same formula as `dynamic_switching_loss_w`.
+#[test]
+fn dynamic_loss_follows_the_drive_waveform() {
+    let edge = |dv: f64| 0.5 * 50e-12 * dv * dv * 2.0e6;
+    let direct = pulser_dissipation(&op());
+    let rtz = pulser_dissipation(&PulserOp {
+        n_levels: 3,
+        ..op()
+    });
+    assert!((direct.dynamic_total - 2.0 * edge(150.0)).abs() < 1e-12);
+    assert!((rtz.dynamic_total - 4.0 * edge(75.0)).abs() < 1e-12);
+    let ssot = crate::dynamic_switching_loss_w(50e-12, 150.0, 2.0e6, 1.0, 3, 0.0);
+    assert!((rtz.dynamic_total - ssot).abs() < 1e-15);
+    assert_eq!(DIRECT_SWITCHING_LEVELS, 2);
 }
 
 #[test]

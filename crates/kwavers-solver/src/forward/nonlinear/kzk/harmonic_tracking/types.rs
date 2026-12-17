@@ -1,9 +1,17 @@
 //! Types for harmonic tracking: config, model, and analysis result.
 
+use crate::forward::nonlinear::kzk::KZKConfig;
+use kwavers_core::constants::fundamental::{DENSITY_WATER_37C, SOUND_SPEED_WATER_37C};
 use kwavers_core::constants::numerical::MHZ_TO_HZ;
 use kwavers_core::constants::tissue_acoustics::B_OVER_A_WATER_37C;
 
 /// Harmonic analysis configuration.
+///
+/// For a KZK run build it with [`HarmonicConfig::for_kzk`], which takes the
+/// carrier frequency and the medium's c₀, ρ₀ and B/A from the run's
+/// [`KZKConfig`]. [`HarmonicConfig::default`] describes water at 37 °C, so a
+/// config built from it (including `HarmonicConfig { .., ..Default::default() }`)
+/// predicts shock distances for water whatever medium the field came from.
 #[derive(Debug, Clone, Copy)]
 pub struct HarmonicConfig {
     /// Operating frequency (Hz)
@@ -22,6 +30,30 @@ pub struct HarmonicConfig {
     pub prediction_model: PredictionModel,
     /// Medium nonlinearity parameter (B/A)
     pub b_a: f64,
+    /// Medium small-signal sound speed c₀ (m/s)
+    pub c0: f64,
+    /// Medium ambient density ρ₀ (kg/m³)
+    pub rho0: f64,
+}
+
+impl HarmonicConfig {
+    /// Harmonic-analysis settings for the medium a KZK run propagates through.
+    /// Use this constructor for KZK runs rather than [`HarmonicConfig::default`],
+    /// which assumes water at 37 °C.
+    ///
+    /// Copies the carrier frequency and the medium's ρ₀, c₀ and B/A from
+    /// `config` (which [`crate::forward::nonlinear::kzk::KzkPlugin`] fills
+    /// from the [`kwavers_medium::Medium`]), and keeps the other defaults.
+    #[must_use]
+    pub fn for_kzk(config: &KZKConfig) -> Self {
+        Self {
+            frequency: config.frequency,
+            b_a: config.b_over_a,
+            c0: config.c0,
+            rho0: config.rho0,
+            ..Self::default()
+        }
+    }
 }
 
 /// Prediction models for harmonic development.
@@ -36,6 +68,9 @@ pub enum PredictionModel {
 }
 
 impl Default for HarmonicConfig {
+    /// A 1 MHz carrier in water at 37 °C (c₀ = 1524 m/s, ρ₀ = 993.3 kg/m³,
+    /// B/A = 5.0). For a KZK run use [`HarmonicConfig::for_kzk`], which reads
+    /// the medium from the run's [`KZKConfig`].
     fn default() -> Self {
         Self {
             frequency: MHZ_TO_HZ, // 1 MHz
@@ -45,9 +80,11 @@ impl Default for HarmonicConfig {
             enable_spectral: true,
             enable_waveform: true,
             prediction_model: PredictionModel::Pierson,
-            // B/A of water near body temperature (Duck 1990); β = 1 + B/2A
-            // = 3.5 is derived from it in `predict_shock_distance`.
+            // One medium state, water at 37 °C: B/A (Duck 1990; β = 1 + B/2A
+            // = 3.5 is derived from it in `predict_shock_distance`), c₀ and ρ₀.
             b_a: B_OVER_A_WATER_37C,
+            c0: SOUND_SPEED_WATER_37C,
+            rho0: DENSITY_WATER_37C,
         }
     }
 }

@@ -2,6 +2,7 @@ use super::*;
 use kwavers_core::constants::fundamental::SOUND_SPEED_TISSUE;
 use kwavers_core::constants::numerical::MHZ_TO_HZ;
 use kwavers_core::constants::numerical::TWO_PI;
+use kwavers_core::constants::tissue_acoustics::B_OVER_A_SOFT_TISSUE;
 
 #[test]
 fn test_shock_capture_creation() {
@@ -28,7 +29,14 @@ fn test_no_shock_detection_smooth_field() {
     }
 
     let result = capture
-        .detect_shock(&pressure, 0.001, 0.001, SOUND_SPEED_TISSUE, MHZ_TO_HZ)
+        .detect_shock(
+            &pressure,
+            0.001,
+            0.001,
+            SOUND_SPEED_TISSUE,
+            B_OVER_A_SOFT_TISSUE,
+            MHZ_TO_HZ,
+        )
         .unwrap();
     assert!(result.max_gradient < config.gradient_threshold);
 }
@@ -49,7 +57,14 @@ fn test_shock_detection_steep_gradient() {
     }
 
     let result = capture
-        .detect_shock(&pressure, 0.001, 0.001, SOUND_SPEED_TISSUE, MHZ_TO_HZ)
+        .detect_shock(
+            &pressure,
+            0.001,
+            0.001,
+            SOUND_SPEED_TISSUE,
+            B_OVER_A_SOFT_TISSUE,
+            MHZ_TO_HZ,
+        )
         .unwrap();
     assert!(result.shock_detected);
     assert!(result.max_gradient > 0.0);
@@ -86,7 +101,14 @@ fn test_shock_filter_application() {
     }
 
     let result = capture
-        .detect_shock(&pressure, 0.001, 0.001, SOUND_SPEED_TISSUE, MHZ_TO_HZ)
+        .detect_shock(
+            &pressure,
+            0.001,
+            0.001,
+            SOUND_SPEED_TISSUE,
+            B_OVER_A_SOFT_TISSUE,
+            MHZ_TO_HZ,
+        )
         .unwrap();
 
     capture.shock_filter(&mut pressure, &result, 3).unwrap();
@@ -269,7 +291,7 @@ fn detect_shock_harmonics_use_spatial_wavenumber_bin() {
     }
 
     let result = capture
-        .detect_shock(&pressure, 1e-3, dz, c0, f0)
+        .detect_shock(&pressure, 1e-3, dz, c0, B_OVER_A_SOFT_TISSUE, f0)
         .expect("detect_shock");
     assert!(
         !result.harmonic_ratios.is_empty(),
@@ -298,10 +320,44 @@ fn shock_location_maps_flat_gradient_index_to_pressure_plane() {
     }
 
     let result = capture
-        .detect_shock(&pressure, 1e-3, 1e-3, SOUND_SPEED_TISSUE, MHZ_TO_HZ)
+        .detect_shock(
+            &pressure,
+            1e-3,
+            1e-3,
+            SOUND_SPEED_TISSUE,
+            B_OVER_A_SOFT_TISSUE,
+            MHZ_TO_HZ,
+        )
         .expect("detect_shock");
     // The first maximal central difference is centred on plane 49.
     assert_eq!(result.shock_location, Some(49));
     assert_eq!(result.shock_strength, Some(2000.0));
     assert!((result.shock_distance.expect("distance") - 49.0e-3).abs() < 1e-15);
+}
+
+/// #1842: the steepness parameter τ = 1/(β c₀ p_max |∇p|_max) uses the
+/// medium's β = 1 + B/(2A) (Hamilton & Blackstock 1998, §2.3.2), not water's
+/// fixed 3.5. With B/A = 10 (β = 6) the old water β gave 6/3.5 ≈ 1.71× τ.
+#[test]
+fn steepness_uses_the_medium_nonlinearity() {
+    let capture = ShockCapture::new(ShockCapturingConfig::default());
+    let (nx, nz, dz) = (5, 32, 1e-3);
+    let mut pressure = leto::Array2::zeros((nx, nz));
+    for x in 0..nx {
+        for z in 0..nz {
+            pressure[[x, z]] = 2.0e3 * z as f64 * dz;
+        }
+    }
+    let c0 = 1480.0;
+    let result = capture
+        .detect_shock(&pressure, 1e-3, dz, c0, 10.0, MHZ_TO_HZ)
+        .expect("detect_shock");
+    let (p_max, grad_max) = (2.0e3 * (nz - 1) as f64 * dz, 2.0e3);
+    let expected = 1.0 / (6.0 * c0 * p_max * grad_max);
+    assert!((result.max_gradient - grad_max).abs() < 1e-9);
+    assert!(
+        (result.steepness_parameter - expected).abs() <= 1e-12 * expected,
+        "τ = {} vs {expected}",
+        result.steepness_parameter
+    );
 }

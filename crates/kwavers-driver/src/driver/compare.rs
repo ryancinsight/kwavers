@@ -16,7 +16,8 @@ pub struct ComponentComparison {
     /// This is the full thermal load the IC package must dissipate; it drives the thermal headroom
     /// calculation and the `efficiency` comparison across ICs.
     pub total_w: f64,
-    /// Device-side dynamic switching loss (W): the device's R_on fraction of `D·f·C·V²`.
+    /// Device-side dynamic switching loss (W): the device's R_on fraction of the
+    /// dynamic loss (`D·f·C·V_pp²` for the direct switching assumed here).
     /// Lower R_on reduces this term; the complement (`dynamic_series_r`) goes into the external
     /// damping resistor and is not affected by which IC is fitted.
     pub device_w: f64,
@@ -53,6 +54,7 @@ pub fn compare_driver_ics_at(
                 duty,
                 c_load_f,
                 v_pp,
+                n_levels: super::DIRECT_SWITCHING_LEVELS,
                 r_on_ohm: r_on,
                 r_series_ohm,
                 q_g_c: q_g,

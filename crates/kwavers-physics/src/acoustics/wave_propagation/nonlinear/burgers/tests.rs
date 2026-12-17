@@ -102,17 +102,18 @@ fn fubini_b2_at_half_shock() {
 }
 
 #[test]
-fn fubini_post_shock_sawtooth() {
-    // Post-shock Fay sawtooth: B_n = 2/(n(1+sigma)) (Blackstock 1966). At
-    // sigma = 2 the fundamental is B1 = 2/(1·3) = 2/3. (The earlier 2/(2π)
-    // came from a wrong 2/(nπσ) branch that gave B1(sigma=1)=0.637 instead of
-    // the physically required full amplitude 1.)
+fn fubini_post_shock_follows_blackstock() {
+    // #1843: this test used to pin the Fay sawtooth 2/(n(1+sigma)) = 2/3 at
+    // sigma = 2. The sawtooth is only the sigma >~ 3 asymptote; Blackstock's
+    // (1966) exact lossless solution gives B1(2) = 0.647185 (independent
+    // Simpson evaluation of the Fourier coefficient), 3 % below it.
     let b1 = fubini_harmonic_amplitude(1, 2.0);
-    let expected = 2.0 / 3.0;
+    let expected = 0.647_185;
     assert!(
-        (b1 - expected).abs() < 1e-14,
+        (b1 - expected).abs() < 2e-6,
         "B1(sigma=2) = {b1}, expected {expected}"
     );
+    assert!(b1 < 2.0 / 3.0, "the sawtooth over-predicts at sigma = 2");
 }
 
 #[test]

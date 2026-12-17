@@ -3,7 +3,8 @@
 //! electrical→acoustic efficiency, and the LC turn-off ringing overshoot.
 
 /// Reactive power (VA, ~W of loss in a direct drive) cycled into a capacitive load each second:
-/// `D·f·C·V²`. This is the energy a matching inductor would recover.
+/// `D·f·C·V²`. This is the energy a matching inductor would recover, and equals the 2-level
+/// (direct `±V`) dynamic loss of [`crate::dynamic_switching_loss_w`].
 #[must_use]
 pub fn reactive_drive_power_w(c_f: f64, v: f64, freq_hz: f64, duty: f64) -> f64 {
     duty * freq_hz * c_f * v * v

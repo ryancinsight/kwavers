@@ -1,9 +1,9 @@
 //! HarmonicTracker implementation.
 
 use super::types::{HarmonicAnalysis, HarmonicConfig};
-use kwavers_core::constants::fundamental::DENSITY_WATER_NOMINAL;
 use kwavers_core::constants::numerical::TWO_PI;
 use kwavers_core::error::{KwaversError, KwaversResult};
+use kwavers_physics::analytical::wave::shock_formation_distance;
 use leto::{Array1, Array2};
 
 /// Harmonic tracker for nonlinear propagation.
@@ -14,7 +14,9 @@ pub struct HarmonicTracker {
 }
 
 impl HarmonicTracker {
-    /// Create new harmonic tracker.
+    /// Create new harmonic tracker. For a KZK run pass
+    /// [`HarmonicConfig::for_kzk`] so the shock-distance prediction uses the
+    /// run's medium; [`HarmonicConfig::default`] is water at 37 °C.
     #[must_use]
     pub fn new(config: HarmonicConfig) -> Self {
         Self {
@@ -214,15 +216,17 @@ impl HarmonicTracker {
             return None;
         }
 
-        // Fubini shock distance (Hamilton & Blackstock 1998, §4.3, eq. 4.3.5):
-        //   z_shock = ρ₀ c₀³ / (β · ω₀ · p₀)
-        // where β = 1 + B/(2A) and ω₀ = 2πf₀.
-        let rho0: f64 = DENSITY_WATER_NOMINAL; // kg/m³
-        let c0: f64 = kwavers_core::constants::fundamental::SOUND_SPEED_TISSUE; // m/s
-        let omega0: f64 = TWO_PI * self.config.frequency;
-        let beta: f64 = 1.0 + self.config.b_a / 2.0; // β = 1 + B/(2A)
-
-        let z_shock = rho0 * f64::powi(c0, 3) / (beta * omega0 * pressure_amplitude);
+        // Plane-wave shock-formation distance x̄ = ρ₀c₀³/(β·ω₀·p₀), β = 1 + B/(2A)
+        // (Hamilton & Blackstock 1998, §4.3, eq. 4.3.5), in the configured
+        // medium (#1842).
+        let beta: f64 = 1.0 + self.config.b_a / 2.0;
+        let z_shock = shock_formation_distance(
+            pressure_amplitude,
+            self.config.frequency,
+            self.config.c0,
+            self.config.rho0,
+            beta,
+        );
 
         Some(z_shock)
     }

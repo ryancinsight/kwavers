@@ -2,7 +2,6 @@
 
 use super::{ShockCapture, ShockDetectionResult};
 use apollo::fft_1d_leto;
-use kwavers_core::constants::tissue_acoustics::B_OVER_A_WATER_37C;
 use kwavers_core::error::{KwaversError, KwaversResult};
 use leto::Array1 as LetoArray1;
 use leto::Array2;
@@ -18,6 +17,11 @@ impl ShockCapture {
     }
 
     /// Detect shock formation from pressure field
+    ///
+    /// `c0` (m/s) and `b_over_a` (B/A, dimensionless) describe the medium the
+    /// field propagates in; take them from the same [`crate::forward::nonlinear::kzk::KZKConfig`]
+    /// the solver marches with, which the KZK plugin fills from the medium.
+    ///
     /// # Errors
     /// - Returns [`crate::KwaversError::InvalidInput`] if the precondition for invalid or out-of-range input parameters is violated.
     /// - Propagates any [`crate::KwaversError`] returned by called functions.
@@ -28,6 +32,7 @@ impl ShockCapture {
         dx: f64,
         dz: f64,
         c0: f64,
+        b_over_a: f64,
         frequency: f64,
     ) -> KwaversResult<ShockDetectionResult> {
         let [nx, nz] = pressure.shape();
@@ -66,8 +71,9 @@ impl ShockCapture {
         let max_pressure = pressure.iter().map(|x| x.abs()).fold(0.0, f64::max);
 
         if max_pressure > 1.0 && result.max_gradient > 1e-6 {
-            // β = 1 + B/(2A); for water at body temperature B/A = 5.0 → β = 3.5.
-            let beta = 1.0 + B_OVER_A_WATER_37C / 2.0;
+            // β = 1 + B/(2A) of the medium (Hamilton & Blackstock 1998,
+            // §2.3.2, eq. 2.3.10), not a fixed water value (#1842).
+            let beta = 1.0 + b_over_a / 2.0;
             result.steepness_parameter =
                 1.0 / (beta * c0 * max_pressure * result.max_gradient).max(1e-10);
         }

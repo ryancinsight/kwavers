@@ -1,6 +1,6 @@
 use super::super::NonlinearParameters;
-use crate::acoustics::wave_propagation::nonlinear::burgers::fubini_harmonic_amplitude;
 use crate::acoustics::wave_propagation::nonlinear::shock::shock_formation_distance;
+use crate::analytical::wave::fubini_harmonic_amplitude;
 
 /// Second harmonic pressure amplitude at axial distance z (Pa).
 ///

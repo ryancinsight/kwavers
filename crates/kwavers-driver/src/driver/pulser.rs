@@ -1,11 +1,14 @@
-//! The core class-D HV-pulser loss model: a [`PulserOp`] operating point yields the duty-weighted
+//! The core HV-pulser loss model: a [`PulserOp`] operating point yields the duty-weighted
 //! per-channel [`PulserDissipation`] breakdown, splitting the dynamic ½CV² loss between the device
 //! on-resistance and the series damping resistor so each is a correctly-weighted thermal source.
+
+use crate::five_level::dynamic_switching_loss_w;
 
 /// Per-channel pulser dissipation breakdown (W), duty-cycle weighted.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PulserDissipation {
-    /// Total dynamic (charge/discharge) loss `D·f·C·V²`, before the device/resistor split.
+    /// Total dynamic (charge/discharge) loss `D·f·C·V_pp²·k(N)` of the drive waveform
+    /// ([`crate::dynamic_switching_loss_w`]), before the device/resistor split.
     pub dynamic_total: f64,
     /// Dynamic loss dissipated **in the device** (its on-resistance share of the series path).
     pub dynamic_device: f64,
@@ -30,6 +33,11 @@ pub struct PulserOp {
     pub c_load_f: f64,
     /// Pulse voltage swing, V.
     pub v_pp: f64,
+    /// Output levels the drive waveform steps through: 2 for direct `+V → −V` switching
+    /// (`C·V_pp²` per cycle), 3 for return-to-zero `0 → +V → 0 → −V → 0` (`C·V_pp²/2`),
+    /// 4+ for multi-level drive without charge recycling. A 3-level IC driven without
+    /// return-to-zero is a 2-level waveform here (#1846).
+    pub n_levels: usize,
     /// Device output on-resistance (charge path), Ω.
     pub r_on_ohm: f64,
     /// Series damping resistor, Ω.
@@ -43,9 +51,13 @@ pub struct PulserOp {
 }
 
 /// Derive the per-channel pulser dissipation from the operating point.
+///
+/// The dynamic loss depends on the drive waveform through [`PulserOp::n_levels`]; with
+/// `n_levels < 2` it is `NaN`.
 #[must_use]
 pub fn pulser_dissipation(op: &PulserOp) -> PulserDissipation {
-    let dynamic_total = op.duty * op.drive_hz * op.c_load_f * op.v_pp * op.v_pp;
+    let dynamic_total =
+        dynamic_switching_loss_w(op.c_load_f, op.v_pp, op.drive_hz, op.duty, op.n_levels, 0.0);
     let r_sum = op.r_on_ohm + op.r_series_ohm;
     // The charge current flows through both resistances in series, so the ½CV² per-edge dissipation
     // splits by resistance ratio. If neither is specified, charge all dynamic loss to the device.

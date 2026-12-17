@@ -31,7 +31,8 @@ pub struct FreqSweepPoint {
 }
 
 /// Sweep driver loss over a frequency range, returning a point per frequency step.
-/// Useful for comparing transducer-driver matching across operating frequencies.
+/// Useful for comparing transducer-driver matching across operating frequencies. Assumes direct
+/// `+V → −V` switching ([`super::DIRECT_SWITCHING_LEVELS`]).
 #[must_use]
 #[allow(clippy::too_many_arguments)] // physics kernel: each argument is an irreducible input.
 pub fn sweep_driver_loss(
@@ -61,6 +62,7 @@ pub fn sweep_driver_loss(
                 duty,
                 c_load_f,
                 v_pp,
+                n_levels: super::DIRECT_SWITCHING_LEVELS,
                 r_on_ohm,
                 r_series_ohm,
                 q_g_c,
