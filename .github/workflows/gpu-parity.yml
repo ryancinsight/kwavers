@@ -126,7 +126,7 @@ jobs:
         run: cargo nextest run --locked -p kwavers --features gpu --profile heavy --run-ignored ignored-only -E 'binary(gpu_cpu_fft_parity) | binary(gpu_fft_arbitrary_size)'
 
       - name: PSTD CPU/GPU source and leapfrog contracts
-        run: cargo nextest run --locked -p kwavers-gpu --features gpu --profile heavy --run-ignored ignored-only -E 'binary(pstd_parity) | binary(pstd_velocity_parity) | test(velocity_window_cache_reuse) | test(matrix_256_absorbing_custom_source)'
+        run: cargo nextest run --locked -p kwavers-gpu --features gpu --profile heavy --run-ignored ignored-only -E 'binary(pstd_parity) | binary(pstd_velocity_parity) | test(velocity_window_cache_reuse) | test(matrix_256_absorbing_custom_source) | test(staggered_density_upload_transitions)'
 
       - name: FDTD fast-inclusion real-provider parity
         run: cargo nextest run --locked -p kwavers-gpu --features gpu --lib --profile heavy --run-ignored ignored-only -E 'test(fast_inclusion_real_fdtd_provider_parity)'
@@ -136,3 +136,7 @@ jobs:
 
       - name: Kwavers Hephaestus visualization transfer
         run: cargo nextest run --locked -p kwavers --features gpu-visualization --lib --profile heavy --run-ignored ignored-only -E 'test(hephaestus_selection_requires_real_pipeline_transfer)'
+
+      - name: Measure uniform and heterogeneous PSTD release propagation
+        if: ${{ github.event_name == 'workflow_dispatch' }}
+        run: cargo test --release --locked -p kwavers-gpu --features gpu --lib bench_gpu_pstd_bmode_grid -- --ignored --nocapture

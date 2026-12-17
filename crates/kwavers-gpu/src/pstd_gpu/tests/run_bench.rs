@@ -83,7 +83,7 @@ fn bench_gpu_pstd_bmode_grid() {
     let src = (nx / 4) * ny * nz + (ny / 2) * nz + (nz / 2);
     let sigs: Vec<f32> = (0..nt).map(|i| (i as f32 / nt as f32).sin()).collect();
 
-    let mut run = || {
+    let run = |solver: &mut GpuPstdSolver| {
         let start = std::time::Instant::now();
         let data = solver
             .run(PstdRunInputs {
@@ -107,16 +107,32 @@ fn bench_gpu_pstd_bmode_grid() {
         (elapsed_ms, peak)
     };
 
-    let (warm_up_ms, warm_up_peak) = run();
-    eprintln!("PSTD warm-up {warm_up_ms:.3} ms, sensor peak {warm_up_peak:.6e}");
-    let samples: [(f64, f32); SAMPLES] = std::array::from_fn(|_| run());
-    let samples_ms = samples.map(|(elapsed_ms, _)| elapsed_ms);
-    let peaks = samples.map(|(_, peak)| peak);
-    let mut sorted_ms = samples_ms;
-    sorted_ms.sort_by(f64::total_cmp);
-    let median_ms = sorted_ms[SAMPLES / 2];
-    eprintln!(
-        "GPU PSTD {nx}×{ny}×{nz}×{nt}, sensor readback included. Samples (ms) {samples_ms:.3?}, sensor peaks {peaks:?}, median {median_ms:.3} ms ({:.3} ms/step)",
-        median_ms / nt as f64,
-    );
+    for (label, density) in [
+        ("uniform", rho0v),
+        (
+            "heterogeneous",
+            (0..total)
+                .map(|i| if i / (ny * nz) < nx / 2 { 1000.0 } else { 1200.0 })
+                .collect(),
+        ),
+    ] {
+        let upload_start = std::time::Instant::now();
+        solver.update_medium_variable(&c0v, &density);
+        let upload_ms = upload_start.elapsed().as_secs_f64() * 1000.0;
+        let (warm_up_ms, warm_up_peak) = run(&mut solver);
+        eprintln!(
+            "{label}: upload preparation/queue {upload_ms:.3} ms, warm-up {warm_up_ms:.3} ms, peak {warm_up_peak:.6e}, inverse-density bytes {}",
+            solver.state.medium_buffers.rho0_inv.size(),
+        );
+        let samples: [(f64, f32); SAMPLES] = std::array::from_fn(|_| run(&mut solver));
+        let samples_ms = samples.map(|(elapsed_ms, _)| elapsed_ms);
+        let peaks = samples.map(|(_, peak)| peak);
+        let mut sorted_ms = samples_ms;
+        sorted_ms.sort_by(f64::total_cmp);
+        let median_ms = sorted_ms[SAMPLES / 2];
+        eprintln!(
+            "{label} GPU PSTD {nx}×{ny}×{nz}×{nt}, sensor readback included. Samples (ms) {samples_ms:.3?}, sensor peaks {peaks:?}, median {median_ms:.3} ms ({:.3} ms/step)",
+            median_ms / nt as f64,
+        );
+    }
 }
