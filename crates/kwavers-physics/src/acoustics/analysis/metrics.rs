@@ -1,8 +1,8 @@
 //! Field metrics calculation
 
-use super::peak_pressure_unchecked;
 use super::pressure::{acoustic_impedance, harmonic_peak_intensity};
 use super::validation::{validate_pressure_field_domain, validation_error};
+use super::{peak_index_unchecked, peak_pressure_unchecked};
 use kwavers_core::error::KwaversResult;
 use kwavers_grid::Grid;
 use leto::ArrayView3;
@@ -49,7 +49,12 @@ pub fn calculate_field_metrics(
     };
 
     // Find peak pressure
-    let (peak_location, peak_pressure) = peak_pressure_unchecked(pressure_field, grid);
+    let (peak_index, peak_pressure) = peak_index_unchecked(pressure_field, grid);
+    let peak_location = [
+        grid.x(peak_index[0]),
+        grid.y(peak_index[1]),
+        grid.z(peak_index[2]),
+    ];
 
     // Calculate focal distance
     let focal_distance = peak_location[2]
@@ -60,10 +65,10 @@ pub fn calculate_field_metrics(
         .sqrt();
 
     // Calculate beam width at focus
-    let beam_width = calculate_beam_width_at_location(
+    let beam_width = calculate_beam_width_at_index(
         pressure_field,
         grid,
-        peak_location,
+        peak_index,
         peak_pressure * 0.707, // -3dB point
     );
 
@@ -117,18 +122,17 @@ pub fn find_peak_pressure(
     Ok(peak_pressure_unchecked(pressure_field, grid))
 }
 
-/// Calculate beam width at a specific location
-fn calculate_beam_width_at_location(
+/// Calculate beam width through the sample `[ix, iy, iz]`.
+///
+/// Takes the peak's index directly rather than its world position, so no
+/// `position / spacing` inverse can drift from the origin-aware `Grid::x`
+/// (kwavers#1729).
+fn calculate_beam_width_at_index(
     pressure_field: ArrayView3<f64>,
     grid: &Grid,
-    location: [f64; 3],
+    [ix, iy, iz]: [usize; 3],
     threshold: f64,
 ) -> f64 {
-    // Find indices closest to location
-    let ix = (location[0] / grid.dx).round() as usize;
-    let iy = (location[1] / grid.dy).round() as usize;
-    let iz = (location[2] / grid.dz).round() as usize;
-
     // Measure width in x and y directions
 
     // X direction
@@ -314,6 +318,38 @@ mod tests {
                 assert_eq!(actual, "[7, 8, 8]");
             }
             other => panic!("unexpected error: {other}"),
+        }
+    }
+
+    /// The beam width is measured at the peak's own voxel whatever the grid
+    /// origin (kwavers#1729). Before the fix the peak's world position was
+    /// inverted as `location / dx`, so a positive origin indexed past the
+    /// grid and panicked, and a negative origin measured the wrong column.
+    #[test]
+    fn beam_width_is_independent_of_grid_origin() {
+        let field = {
+            let mut field = Array3::<f64>::zeros((4, 4, 4));
+            field[[3, 1, 1]] = 1.0;
+            field[[2, 1, 1]] = 0.9;
+            field[[3, 2, 1]] = 0.9;
+            field
+        };
+        let width_at = |origin: [f64; 3]| {
+            let mut grid = Grid::new(4, 4, 4, 1e-3, 1e-3, 1e-3).unwrap();
+            grid.origin = origin;
+            calculate_field_metrics(
+                field.view(),
+                &grid,
+                DENSITY_WATER_NOMINAL,
+                SOUND_SPEED_WATER_SIM,
+            )
+            .unwrap()
+            .beam_width
+        };
+        let reference = width_at([0.0; 3]);
+        assert!(reference > 0.0);
+        for origin in [[2e-3, 0.0, 0.0], [-2e-3, -1e-3, 0.0]] {
+            assert_close(width_at(origin), reference, 1e-15, "beam width");
         }
     }
 }

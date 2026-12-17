@@ -51,9 +51,10 @@
 //! - Canuto C et al. (2006). Spectral Methods: Fundamentals in Single Domains.
 //!   Springer. §2.3.
 
-use kwavers_core::constants::numerical::TWO_PI;
 use kwavers_core::error::{KwaversError, KwaversResult};
-use kwavers_math::fft::{fft_1d_complex_inplace, ifft_1d_complex_inplace, Complex64};
+use kwavers_math::fft::{
+    fft_1d_complex_inplace, ifft_1d_complex_inplace, Complex64, KSpaceCalculator,
+};
 use leto::Array1 as LetoArray1;
 use leto::{Array1, Array3, ArrayView3};
 use moirai_parallel::{for_each_chunk_mut_enumerated_with, map_collect_index_with, Adaptive};
@@ -114,9 +115,9 @@ impl SpectralDerivativeOperator {
         let ky = Self::compute_wavenumbers(ny, dy);
         let kz = Self::compute_wavenumbers(nz, dz);
 
-        let dealiasing_filter_x = Self::compute_dealiasing_filter(nx, dx);
-        let dealiasing_filter_y = Self::compute_dealiasing_filter(ny, dy);
-        let dealiasing_filter_z = Self::compute_dealiasing_filter(nz, dz);
+        let dealiasing_filter_x = Self::compute_dealiasing_filter(nx);
+        let dealiasing_filter_y = Self::compute_dealiasing_filter(ny);
+        let dealiasing_filter_z = Self::compute_dealiasing_filter(nz);
 
         let ikd_x: Vec<Complex64> = (0..nx)
             .map(|i| Complex64::new(0.0, kx[i] * dealiasing_filter_x[i]))
@@ -138,30 +139,30 @@ impl SpectralDerivativeOperator {
         }
     }
 
-    /// Compute wavenumber array: k\[n\] = 2π·n/(N·Δx) for n < N/2, 2π·(n-N)/(N·Δx) otherwise.
+    /// FFT-order wavenumber array from the shared generator
+    /// (NumPy/Apollo `fftfreq` ordering, correct for odd `n`; kwavers#1814).
     fn compute_wavenumbers(n: usize, dx: f64) -> Array1<f64> {
-        let mut k = Array1::zeros(n);
-        let norm = TWO_PI / (n as f64 * dx);
-        for i in 0..n / 2 {
-            k[i] = i as f64 * norm;
-        }
-        for i in n / 2..n {
-            k[i] = (i as f64 - n as f64) * norm;
-        }
-        k
+        KSpaceCalculator::generate_k_vector(n, dx)
     }
 
-    /// Compute 2/3-rule dealiasing filter (sets |k| > 2π/(3Δx) to zero).
-    fn compute_dealiasing_filter(n: usize, dx: f64) -> Array1<f64> {
-        let mut filter = Array1::ones(n);
-        let cutoff = TWO_PI / (3.0 * dx);
-        let k = Self::compute_wavenumbers(n, dx);
-        for i in 0..n {
-            if k[i].abs() > cutoff {
-                filter[i] = 0.0;
+    /// Compute the 2/3-rule dealiasing filter: bin `m` (signed, `fftfreq`
+    /// order) is kept iff `3·|m| ≤ n`, i.e. `|k_m| ≤ 2π/(3Δx)` (Orszag 1971,
+    /// J. Atmos. Sci. 28, 1074).
+    ///
+    /// The test runs on the integer bin index rather than on `|k|` against
+    /// the float cutoff: for `n ≡ 0 (mod 6)` the bin `m = n/3` lies exactly on
+    /// the cutoff, so a float comparison kept or zeroed it depending on the
+    /// last ulp of the axis and of `Δx`. The tie is kept, which is what the
+    /// float test did at the common sizes.
+    fn compute_dealiasing_filter(n: usize) -> Array1<f64> {
+        Array1::from_shape_fn(n, |[i]| {
+            let m = i.min(n - i);
+            if 3 * m > n {
+                0.0
+            } else {
+                1.0
             }
-        }
-        filter
+        })
     }
 
     /// Compute x-derivative via spectral method (FFT along x pencils).

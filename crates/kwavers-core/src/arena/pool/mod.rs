@@ -1,19 +1,26 @@
-//! Lock-Free Buffer Pool with NUMA Awareness
+//! NUMA-Aware Buffer Pool
 //!
 //! - 64-byte cache-line alignment: optimal SIMD/cache performance
 //! - NUMA awareness: delegates topology to [`super::numa`]
 //! - Batch allocation: atomic multi-buffer acquisition
-//! - Lock-free operations: Treiber stack for O(1) acquire/release
+//! - Index free list: O(1) acquire/release under a short mutex section
 //!
 //! # Algorithm
 //!
-//! **Theorem** (Treiber Stack Correctness): The CAS-based stack provides a
-//! linearizable, lock-free LIFO queue under any interleaving of concurrent
-//! operations.
+//! Buffers are tracked by index in a `Mutex<Vec<usize>>` kept outside the
+//! buffer memory. An index leaves the list in `acquire` and returns in the
+//! owning guard's `Drop`, so each buffer has at most one owner and pool
+//! metadata never shares bytes with buffer contents. The pool is
+//! coarse-grained (whole-field buffers), so the lock cost is negligible next
+//! to the per-buffer work. An in-buffer Treiber stack (Treiber 1986) was
+//! replaced because, without tagged pointers, it suffers the ABA problem
+//! (Michael & Scott 1996, §2) and races on the link word (kwavers#1798).
 //!
 //! # References
 //!
 //! - Treiber R.K. (1986). "Systems programming: coping with parallelism".
+//! - Michael M.M. & Scott M.L. (1996). "Simple, fast, and practical
+//!   non-blocking and blocking concurrent queue algorithms". *PODC '96*.
 //! - Bonwick J. (1994). "The Slab Allocator". *USENIX Summer Technical Conference*.
 
 mod batch;
@@ -67,16 +74,26 @@ impl PoolConfig {
     }
 
     /// Total size per buffer including alignment padding.
+    ///
+    /// Saturates at the largest cache-line multiple when the size overflows
+    /// `usize`; [`BufferPool::new`](super::BufferPool::new) rejects such a
+    /// configuration.
     #[must_use]
     pub fn buffer_size(&self) -> usize {
-        let raw_size = self.elements * self.element_size;
-        (raw_size + CACHE_LINE_SIZE - 1) & !(CACHE_LINE_SIZE - 1)
+        self.checked_buffer_size()
+            .unwrap_or(usize::MAX & !(CACHE_LINE_SIZE - 1))
     }
 
-    /// Total memory required for the pool.
+    /// Buffer size including alignment padding, or `None` on overflow.
+    pub(super) fn checked_buffer_size(&self) -> Option<usize> {
+        let raw_size = self.elements.checked_mul(self.element_size)?;
+        Some(raw_size.checked_add(CACHE_LINE_SIZE - 1)? & !(CACHE_LINE_SIZE - 1))
+    }
+
+    /// Total memory required for the pool (saturating on overflow).
     #[must_use]
     pub fn total_memory_bytes(&self) -> usize {
-        self.buffer_size() * self.capacity
+        self.buffer_size().saturating_mul(self.capacity)
     }
 }
 

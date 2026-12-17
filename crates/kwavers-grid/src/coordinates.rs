@@ -8,6 +8,21 @@ use eunomia::FloatElement;
 use gaia_cartesian::{nearest_sample_index, sample_coordinate, uniform_position};
 use leto::{Array1, Array3};
 
+/// Continuous (fractional) sample index of `position` on a uniform axis.
+///
+/// The inverse of gaia-cartesian's `sample_coordinate(index, spacing,
+/// origin)`: `(position − origin) / spacing`, without rounding or clipping.
+/// This is the one kwavers copy of the origin-aware inverse; per-axis
+/// lattices that are not a [`Grid`] use it directly, and
+/// [`Grid::continuous_index`] applies it on each axis (kwavers#1729).
+/// gaia-cartesian has no untyped scalar inverse yet; when it gains one,
+/// this should delegate to it.
+#[must_use]
+#[inline]
+pub fn sample_index(position: f64, spacing: f64, origin: f64) -> f64 {
+    (position - origin) / spacing
+}
+
 /// Coordinate system operations
 #[derive(Debug)]
 pub struct CoordinateSystem;

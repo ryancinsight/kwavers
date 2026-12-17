@@ -23,6 +23,8 @@ mnemosyne-backend = { workspace = true }
 mnemosyne-core = { workspace = true }
 mnemosyne-heap = { workspace = true }
 themis = { workspace = true }
+# `eunomia::layout::Pod` bounds the arena pool's typed buffer views.
+eunomia = { workspace = true }
 serde = { version = "1.0", features = ["derive"] }
 thiserror = "1.0"
 # `std` feature so `log::SetLoggerError` implements `std::error::Error`
@@ -37,9 +39,6 @@ anyhow = "1.0"
 # bound to this crate); the `kwavers` facade enables the ones it needs.
 flume = { version = "0.11", optional = true }
 ritk-registration = { workspace = true, optional = true }
-
-[dev-dependencies]
-eunomia = { workspace = true }
 
 [features]
 # `From<flume::RecvError>` for KwaversError.

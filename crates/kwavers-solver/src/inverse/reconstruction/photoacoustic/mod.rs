@@ -42,9 +42,13 @@ impl Reconstructor for PhotoacousticReconstructor {
         &self,
         sensor_data: &Array2<f64>,
         sensor_positions: &[[f64; 3]],
-        _grid: &kwavers_grid::Grid,
-        _config: &crate::reconstruction::ReconstructionConfig,
+        grid: &kwavers_grid::Grid,
+        config: &crate::reconstruction::ReconstructionConfig,
     ) -> KwaversResult<Array3<f64>> {
+        // The photoacoustic algorithms take their physics from `self.config`;
+        // the shared config is still validated so an unimplemented
+        // interpolation kernel is refused rather than ignored (kwavers#1695).
+        config.validate()?;
         // Dispatch to appropriate algorithm
         match &self.config.algorithm {
             PhotoacousticAlgorithm::UniversalBackProjection => {
@@ -56,7 +60,7 @@ impl Reconstructor for PhotoacousticReconstructor {
                 let volume = self.universal_on_grid(
                     sensor_data.view(),
                     sensor_positions,
-                    _grid,
+                    grid,
                     acquisition,
                     super::ubp::TraceLayout::SensorTime,
                 )?;
@@ -66,7 +70,7 @@ impl Reconstructor for PhotoacousticReconstructor {
                 self.filtered_back_projection(sensor_data.view(), sensor_positions)
             }
             PhotoacousticAlgorithm::PhotoacousticTimeReversal => {
-                self.time_reversal_reconstruction(sensor_data.view(), sensor_positions, _grid)
+                self.time_reversal_reconstruction(sensor_data.view(), sensor_positions, grid)
             }
             PhotoacousticAlgorithm::FourierDomain => {
                 self.fourier_domain_reconstruction(sensor_data.view(), sensor_positions)

@@ -20,9 +20,6 @@ pub const CFL_SPECTRAL: f64 = 0.2;
 // Convergence Tolerances
 // ============================================================================
 
-/// Default tolerance for iterative solver convergence
-pub const SOLVER_TOLERANCE: f64 = 1e-10;
-
 /// Conservation tolerance for mass/energy checks
 pub const CONSERVATION_TOLERANCE: f64 = 1e-10;
 

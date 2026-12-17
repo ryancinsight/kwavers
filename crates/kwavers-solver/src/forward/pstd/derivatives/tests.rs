@@ -167,3 +167,46 @@ fn test_invalid_field_size() {
     let result = op.derivative_x(&field_view);
     assert_invalid_input(result, "mismatch grid");
 }
+
+/// Derivative of `sin(2π·m·i/n)` along x on an `n × 2 × 2` operator, with
+/// the largest error against `k_m·cos(k_m·x)` normalised by `k_m`.
+fn mode_derivative_error(n: usize, dx: f64, m: usize) -> (f64, f64) {
+    let op = SpectralDerivativeOperator::new(n, 2, 2, dx, dx, dx);
+    let phase = |i: usize| TWO_PI * (m * i) as f64 / n as f64;
+    let field = Array3::from_shape_fn([n, 2, 2], |[i, _, _]| phase(i).sin());
+    let deriv = op.derivative_x(&field.view()).unwrap();
+    let k_m = TWO_PI * m as f64 / (n as f64 * dx);
+    let mut kept_err = 0.0_f64;
+    let mut zeroed_err = 0.0_f64;
+    for i in 0..n {
+        let got = deriv[[i, 0, 0]];
+        kept_err = kept_err.max((got - k_m * phase(i).cos()).abs() / k_m);
+        zeroed_err = zeroed_err.max(got.abs() / k_m);
+    }
+    (kept_err, zeroed_err)
+}
+
+/// The 2/3-rule filter keeps bin `m` iff `3·|m| ≤ n` (Orszag 1971, "On the
+/// elimination of aliasing in finite-difference schemes by filtering
+/// high-wavenumber components", J. Atmos. Sci. 28, 1074), decided on the
+/// integer bin index. For `n ≡ 0 (mod 6)` the bin `m = n/3` sits exactly on
+/// the cutoff `2π/(3Δx)`, and a float comparison of `|k|` against it flipped
+/// with a 1-ulp change of the axis (n = 42 kept it at Δx = 1 but zeroed it at
+/// Δx = 7.7e-5). The tie bin is kept, as the float test did at the common
+/// sizes 48/96/192/384, and the next bin is zeroed, for every Δx.
+#[test]
+fn two_thirds_rule_keeps_exact_cutoff_bin_for_any_spacing() {
+    let n = 42;
+    for dx in [1.0, 7.7e-5] {
+        let (kept_err, _) = mode_derivative_error(n, dx, n / 3);
+        assert!(
+            kept_err < 1e-10,
+            "n={n}, dx={dx}: bin n/3 sits on the 2/3 cutoff and must be kept, error {kept_err:.3e}"
+        );
+        let (_, zeroed) = mode_derivative_error(n, dx, n / 3 + 1);
+        assert!(
+            zeroed < 1e-10,
+            "n={n}, dx={dx}: bin n/3+1 is past the 2/3 cutoff and must be zeroed, |d| {zeroed:.3e}"
+        );
+    }
+}

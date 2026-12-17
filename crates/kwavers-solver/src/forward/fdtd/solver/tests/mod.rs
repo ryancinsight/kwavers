@@ -54,8 +54,11 @@ use kwavers_medium::HomogeneousMedium;
 use kwavers_source::GridSource;
 
 mod absorption;
+mod cfl_gate;
 mod energy;
+mod material_identity;
 mod phase_split;
+mod retime;
 mod stability;
 mod stepping;
 mod time_integration;

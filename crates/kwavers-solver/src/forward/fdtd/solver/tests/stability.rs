@@ -460,8 +460,14 @@ fn configured_yoshida_accessor_and_runtime_share_the_cfl_contract() {
     solver.step_forward().unwrap();
 }
 
+/// `step_forward` refuses a non-finite, negative, CFL-violating or merely
+/// different `dt` before any field or the step index moves. NaN and negative
+/// steps fail the positivity check; the CFL-violating and the stable-but-
+/// different step both fail the fixed-timestep check (#1762), not the cached
+/// CFL limit: the constructed step already passed that limit, so the runtime
+/// CFL branch cannot fire from here.
 #[test]
-fn runtime_leapfrog_rechecks_cached_cfl_without_a_medium_rescan() {
+fn runtime_leapfrog_refuses_any_step_other_than_the_constructed_one() {
     let mut solver = try_build_solver(1.0e-8, |_| {}).unwrap();
     let configured = solver.config.dt;
     let high = 1.01e-3 / (SOUND_SPEED_WATER_SIM * 3.0_f64.sqrt());
@@ -469,11 +475,19 @@ fn runtime_leapfrog_rechecks_cached_cfl_without_a_medium_rescan() {
     let p0 = solver.fields.p.clone();
     for dt in [f64::NAN, -configured, high] {
         solver.config.dt = dt;
-        assert!(solver.step_forward().is_err());
+        let err = solver.step_forward().unwrap_err().to_string();
+        if dt == high {
+            assert!(err.contains("construct a new solver"), "{err}");
+        }
         assert_eq!(solver.time_step_index, 0);
         assert!(solver.fields.p.iter().eq(p0.iter()));
     }
+    // A stable but different step is refused too: the solver's
+    // timestep-dependent state was built for `configured` (#1762).
     solver.config.dt = 2.0 * configured;
+    assert!(solver.step_forward().is_err());
+    assert_eq!(solver.time_step_index, 0);
+    solver.config.dt = configured;
     solver.step_forward().unwrap();
     assert_eq!(solver.time_step_index, 1);
 }

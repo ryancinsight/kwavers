@@ -41,6 +41,7 @@ impl Reconstructor for UniversalBackProjection {
         grid: &Grid,
         config: &ReconstructionConfig,
     ) -> KwaversResult<Array3<f64>> {
+        config.validate()?;
         let weight = match self.weight_function {
             WeightFunction::Uniform => ApproximateWeight::Uniform,
             WeightFunction::SolidAngle => ApproximateWeight::InverseDistance { power: 2.0 },

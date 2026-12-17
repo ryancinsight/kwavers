@@ -42,6 +42,7 @@ impl Reconstructor for PlaneRecon {
         grid: &Grid,
         config: &ReconstructionConfig,
     ) -> KwaversResult<Array3<f64>> {
+        config.validate()?;
         // Use universal back-projection with planar geometry considerations
         self.back_projector
             .reconstruct(sensor_data, sensor_positions, grid, config)

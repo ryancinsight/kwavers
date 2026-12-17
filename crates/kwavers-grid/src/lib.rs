@@ -30,7 +30,7 @@ pub use config::{DomainGridParameters, GridType};
 pub use simple_config::GridConfig;
 
 /// Coordinate systems
-pub use coordinates::CoordinateSystem;
+pub use coordinates::{sample_index, CoordinateSystem};
 
 /// Topology definitions
 pub use topology::{CartesianTopology, CylindricalTopology, GridTopology, TopologyDimension};

@@ -172,9 +172,8 @@ impl ConservationMonitor {
         let mut total_energy = 0.0;
 
         for_each_cell(pressure.shape(), |i, j, k| {
-            let x = i as f64 * self.grid.dx;
-            let y = j as f64 * self.grid.dy;
-            let z = k as f64 * self.grid.dz;
+            // Origin-aware cell position (kwavers#1729), matching `density_at`.
+            let (x, y, z) = self.grid.indices_to_coordinates(i, j, k);
             let p = pressure[[i, j, k]];
             let vx = velocity_x[[i, j, k]];
             let vy = velocity_y[[i, j, k]];
@@ -248,9 +247,8 @@ impl ConservationMonitor {
                     "invariant: pressure and z-velocity shapes must match"
                 );
                 for_each_cell(pressure.shape(), |i, j, k| {
-                    let x = i as f64 * self.grid.dx;
-                    let y = j as f64 * self.grid.dy;
-                    let z = k as f64 * self.grid.dz;
+                    // Origin-aware cell position (kwavers#1729), matching `density_at`.
+                    let (x, y, z) = self.grid.indices_to_coordinates(i, j, k);
                     let p = pressure[[i, j, k]];
                     let vx_val = vx[[i, j, k]];
                     let vy_val = vy[[i, j, k]];
@@ -275,9 +273,8 @@ impl ConservationMonitor {
         } else {
             // Potential energy only
             for_each_cell(pressure.shape(), |i, j, k| {
-                let x = i as f64 * self.grid.dx;
-                let y = j as f64 * self.grid.dy;
-                let z = k as f64 * self.grid.dz;
+                // Origin-aware cell position (kwavers#1729), matching `density_at`.
+                let (x, y, z) = self.grid.indices_to_coordinates(i, j, k);
                 let p = pressure[[i, j, k]];
 
                 let density = kwavers_medium::density_at(medium, x, y, z, &self.grid).into_base();
