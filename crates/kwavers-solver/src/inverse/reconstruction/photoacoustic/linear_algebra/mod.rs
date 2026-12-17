@@ -11,6 +11,8 @@ mod svd;
 mod tikhonov;
 mod tv_l1;
 
+pub(crate) use tv_l1::tv_proximal;
+
 use athena_core::Termination;
 
 /// Convergence information for a model-based TV reconstruction.

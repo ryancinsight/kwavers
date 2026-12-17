@@ -9,11 +9,12 @@
 //! - Hudson, H. M., & Larkin, R. S. (1994). "Accelerated image reconstruction using ordered subsets"
 
 use kwavers_core::error::{KwaversError, KwaversResult};
-use kwavers_math::inverse_problems::ModelRegularizer3D;
+use kwavers_math::inverse_problems::{ModelRegularizer3D, RegularizationConfig};
 use leto::{Array1, Array2, Array3};
 use log::debug;
 
 use super::config::{SirtAlgorithm, SirtConfig, SirtResult};
+use crate::inverse::reconstruction::photoacoustic::tv_proximal;
 
 /// Unified iterative reconstructor for SIRT, ART, and OSEM.
 #[derive(Debug)]
@@ -87,7 +88,11 @@ impl SirtReconstructor {
             0.0
         };
         let mut previous_observed_norm: Option<f64> = None;
-        let regularizer = ModelRegularizer3D::new(self.config.regularization);
+        let mut tv_dual = Vec::new();
+        let regularizer = ModelRegularizer3D::new(RegularizationConfig {
+            tv_weight: 0.0,
+            ..self.config.regularization
+        });
 
         for iteration in 0..self.config.max_iterations {
             let previous = self.config.regularization.is_active().then(|| x.clone());
@@ -107,7 +112,7 @@ impl SirtReconstructor {
             }
 
             if let Some(previous) = previous {
-                x = self.regularized_step(&regularizer, &previous, &x, grid_size);
+                x = self.regularized_step(&regularizer, &previous, &x, grid_size, &mut tv_dual)?;
             }
 
             let mut ax = Array1::<f64>::zeros(m);
@@ -262,32 +267,49 @@ impl SirtReconstructor {
         Ok(())
     }
 
-    /// Add the penalty gradient to the data step just taken (kwavers#1386).
+    /// Forward-backward regularized step (kwavers#1386).
     ///
     /// The data step `x_data = x − λ·g_data` defines the data-term gradient
     /// `g_data = (x − x_data)/λ`; for SIRT this is `C·Aᵀ·R·(A·x − b)`, SIRT
     /// being preconditioned gradient descent on `½‖A·x − b‖²_R` (Gregor &
-    /// Fessler 2015, IEEE TCI 1(1):44–55, §II). The regularizer adds its
-    /// penalty gradient evaluated at the current iterate `x` (Tikhonov `w·x`,
-    /// TV, L1 `w·sign(x)`, smoothness filtering of the gradient), and the step
-    /// `x − λ·(g_data + ∇R(x))` is returned, so the iterate itself, not a zero
-    /// model, is regularized and the penalty is descended, not ascended.
+    /// Fessler 2015, IEEE TCI 1(1):44–55, §II). The forward step adds the
+    /// smooth penalty gradients at the current iterate `x` (Tikhonov `w·x`,
+    /// L1 `w·sign(x)`, smoothness filtering of the gradient) and steps to
+    /// `v = x − λ·(g_data + ∇R(x))`, so the iterate itself, not a zero model,
+    /// is regularized. TV is the backward step: `x⁺ = prox_{λ·w·TV}(v)`
+    /// (Combettes & Wajs 2005, Multiscale Model. Simul. 4(4):1168, eq. 3.6),
+    /// computed over all three axes by the photoacoustic solver's
+    /// gap-certified dual ROF solver, warm-started from the previous
+    /// iteration's dual. It is stable for any TV weight and uses the exact
+    /// TV, so `tv_epsilon` does not apply; an explicit smoothed-TV gradient
+    /// step needs `λ·w·8/√ε < 2` and cycles beyond it.
+    ///
+    /// # Errors
+    /// Returns `Err` if the TV proximal objective is not finite.
     fn regularized_step(
         &self,
         regularizer: &ModelRegularizer3D,
         previous: &Array1<f64>,
         data_step: &Array1<f64>,
         grid_size: (usize, usize, usize),
-    ) -> Array1<f64> {
+        tv_dual: &mut Vec<[f64; 3]>,
+    ) -> KwaversResult<Array1<f64>> {
         let step = self.config.relaxation_factor;
         let data_gradient =
             Array1::from_shape_fn(previous.len(), |[j]| (previous[j] - data_step[j]) / step);
         let mut gradient = Self::reshape_to_3d(&data_gradient, grid_size);
         regularizer.apply_to_gradient(&mut gradient, &Self::reshape_to_3d(previous, grid_size));
         let gradient = Self::reshape_to_1d(&gradient);
-        Array1::from_shape_fn(previous.len(), |[j]| {
+        let forward = Array1::from_shape_fn(previous.len(), |[j]| {
             step.mul_add(-gradient[j], previous[j])
-        })
+        });
+        let tv_weight = self.config.regularization.tv_weight;
+        if tv_weight > 0.0 {
+            let shape = [grid_size.0, grid_size.1, grid_size.2];
+            tv_proximal(&forward, step * tv_weight, shape, tv_dual)
+        } else {
+            Ok(forward)
+        }
     }
 
     // ==================== Helper Functions ====================

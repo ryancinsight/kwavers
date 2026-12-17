@@ -39,9 +39,23 @@ pub struct SirtConfig {
     pub max_iterations: usize,
     /// Relaxation parameter λ ∈ (0, 1] (typical: 0.5).
     pub relaxation_factor: f64,
-    /// Regularization configuration. Each iteration descends the penalty at
-    /// the current iterate together with the data step, with step λ
-    /// (`relaxation_factor`); the default enables Tikhonov 0.01.
+    /// Regularization configuration; the default enables Tikhonov 0.01.
+    ///
+    /// Each iteration is a forward-backward step with step λ
+    /// (`relaxation_factor`): the smooth penalties (Tikhonov, L1,
+    /// smoothness) are descended at the current iterate together with the
+    /// data step, then TV is applied through its proximal operator
+    /// `prox_{λ·w_TV·TV}` (exact isotropic TV over all three axes, so
+    /// `tv_epsilon` is unused).
+    ///
+    /// The SIRT preconditioner `C` (reciprocal column sums `1/s_j`) scales
+    /// the data gradient only, not the penalty step. The fixed point solves
+    /// `C·Aᵀ·R·(A·x − b) + ∇R(x) = 0`: for the separable penalties this
+    /// minimises `½‖A·x − b‖²_R + Σ_j s_j·r_j(x_j)`, i.e. each weight is
+    /// relative to the preconditioned data term. This keeps the regularized
+    /// solution scale-equivariant like unregularized SIRT (A → αA, b → αb
+    /// leaves x unchanged; with A = s·I, Tikhonov gives `x = b/(s·(1 + w))`),
+    /// so a weight need not be rescaled with the units of A.
     pub regularization: RegularizationConfig,
     /// Convergence tolerance (relative residual on observable rows for SIRT).
     pub tolerance: f64,

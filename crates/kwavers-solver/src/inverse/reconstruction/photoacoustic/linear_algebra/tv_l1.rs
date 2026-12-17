@@ -21,6 +21,24 @@ impl TvProximalStep {
     }
 }
 
+/// Proximal operator of `weight·TV`: `argmin_u ½‖u − x‖² + weight·TV(u)`
+/// with isotropic, unit-spaced forward-difference TV over all three axes
+/// of the row-major `shape` (Neumann boundary; Chambolle 2004, eq. 2.1),
+/// solved by accelerated projection on the dual ROF problem (Beck &
+/// Teboulle 2009, IEEE TIP 18(11):2419) to a relative duality gap of
+/// 1e-10. `dual` warm-starts successive calls on similar inputs.
+///
+/// # Errors
+/// Returns `Err` if the proximal objective is not finite.
+pub(crate) fn tv_proximal(
+    x: &Array1<f64>,
+    weight: f64,
+    shape: [usize; 3],
+    dual: &mut Vec<[f64; 3]>,
+) -> KwaversResult<Array1<f64>> {
+    PhotoacousticLinearSolver::tv_proximal(x, weight, shape, dual).map(|step| step.image)
+}
+
 impl PhotoacousticLinearSolver {
     /// Solve using Total Variation regularization.
     ///
