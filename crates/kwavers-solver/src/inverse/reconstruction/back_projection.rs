@@ -51,8 +51,11 @@ impl Reconstructor for UniversalBackProjection {
         let data = if config.filter == ReconstructionFilterType::None {
             sensor_data
         } else {
-            filtered =
-                apply_reconstruction_filter(sensor_data, &config.filter, config.sampling_frequency)?;
+            filtered = apply_reconstruction_filter(
+                sensor_data,
+                &config.filter,
+                config.sampling_frequency,
+            )?;
             &filtered
         };
         reconstruct_points(

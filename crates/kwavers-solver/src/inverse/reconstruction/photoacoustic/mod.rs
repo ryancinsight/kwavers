@@ -270,7 +270,9 @@ mod tests {
                 ts[[t, s]] = p;
             }
         }
-        let generic_result = generic.reconstruct(&st, &positions, &grid, &general).unwrap();
+        let generic_result = generic
+            .reconstruct(&st, &positions, &grid, &general)
+            .unwrap();
         let trait_result = pa.reconstruct(&st, &positions, &grid, &general).unwrap();
         let direct = pa
             .universal_back_projection(ts.view(), &positions, [2, 1, 1], 1.0, 1.0)
@@ -288,5 +290,4 @@ mod tests {
         assert_eq!(moved[[0, 0, 0]], generic_result[[1, 0, 0]]);
         assert_ne!(moved[[0, 0, 0]], generic_result[[0, 0, 0]]);
     }
-
 }
