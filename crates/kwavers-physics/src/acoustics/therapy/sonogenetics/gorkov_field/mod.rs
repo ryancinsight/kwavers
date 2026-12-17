@@ -72,7 +72,7 @@ mod numerics;
 pub use equilibria::TrapEquilibrium;
 use numerics::gradient_negated;
 
-use aequitas::systems::si::quantities::{Length, MassDensity, Velocity};
+use aequitas::systems::si::quantities::{Dimensionless, Length, MassDensity, Velocity};
 use kwavers_core::error::{KwaversError, KwaversResult, ValidationError};
 use kwavers_math::fft::Complex64;
 use leto::Array3;
@@ -88,8 +88,8 @@ use crate::analytical::sonogenetics::{
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GorkovParticle {
     radius: Length,
-    density_ratio: f64,
-    compressibility_ratio: f64,
+    density_ratio: Dimensionless,
+    compressibility_ratio: Dimensionless,
 }
 
 impl GorkovParticle {
@@ -101,8 +101,8 @@ impl GorkovParticle {
     /// finite and both ratios are positive and finite.
     pub fn new(
         radius: Length,
-        density_ratio: f64,
-        compressibility_ratio: f64,
+        density_ratio: Dimensionless,
+        compressibility_ratio: Dimensionless,
     ) -> KwaversResult<Self> {
         let a = radius.into_base();
         if !a.is_finite() || a <= 0.0 {
@@ -112,17 +112,19 @@ impl GorkovParticle {
                 "particle radius must be positive and finite",
             ));
         }
-        if !density_ratio.is_finite() || density_ratio <= 0.0 {
+        let density_ratio_value = density_ratio.into_base();
+        if !density_ratio_value.is_finite() || density_ratio_value <= 0.0 {
             return Err(invalid(
                 "density_ratio",
-                density_ratio,
+                density_ratio_value,
                 "density ratio must be positive and finite",
             ));
         }
-        if !compressibility_ratio.is_finite() || compressibility_ratio < 0.0 {
+        let compressibility_ratio_value = compressibility_ratio.into_base();
+        if !compressibility_ratio_value.is_finite() || compressibility_ratio_value < 0.0 {
             return Err(invalid(
                 "compressibility_ratio",
-                compressibility_ratio,
+                compressibility_ratio_value,
                 "compressibility ratio must be non-negative and finite (0 is the incompressible limit)",
             ));
         }
@@ -144,7 +146,7 @@ impl GorkovParticle {
         radius: Length,
         particle_density: MassDensity,
         medium_density: MassDensity,
-        compressibility_ratio: f64,
+        compressibility_ratio: Dimensionless,
     ) -> KwaversResult<Self> {
         let rho_m = medium_density.into_base();
         if !rho_m.is_finite() || rho_m <= 0.0 {
@@ -156,7 +158,7 @@ impl GorkovParticle {
         }
         Self::new(
             radius,
-            particle_density.into_base() / rho_m,
+            Dimensionless::from_base(particle_density.into_base() / rho_m),
             compressibility_ratio,
         )
     }
@@ -169,26 +171,26 @@ impl GorkovParticle {
 
     /// Density ratio `ρ̃ = ρ_particle/ρ_medium`.
     #[must_use]
-    pub fn density_ratio(&self) -> f64 {
+    pub fn density_ratio(&self) -> Dimensionless {
         self.density_ratio
     }
 
     /// Compressibility ratio `κ̃ = κ_particle/κ_medium`.
     #[must_use]
-    pub fn compressibility_ratio(&self) -> f64 {
+    pub fn compressibility_ratio(&self) -> Dimensionless {
         self.compressibility_ratio
     }
 
     /// Monopole contrast factor `f₁ = 1 − κ̃`.
     #[must_use]
     pub fn monopole_contrast(&self) -> f64 {
-        acoustic_monopole_contrast(self.compressibility_ratio)
+        acoustic_monopole_contrast(self.compressibility_ratio.into_base())
     }
 
     /// Dipole contrast factor `f₂ = 2(ρ̃ − 1)/(2ρ̃ + 1)`.
     #[must_use]
     pub fn dipole_contrast(&self) -> f64 {
-        acoustic_dipole_contrast(self.density_ratio)
+        acoustic_dipole_contrast(self.density_ratio.into_base())
     }
 
     /// Signed acoustophoretic contrast factor `Φ = f₁/3 + f₂/2`
@@ -317,8 +319,8 @@ impl GorkovField {
                         mean_velocity_sq[[i, j, k]],
                         rho,
                         c,
-                        particle.density_ratio,
-                        particle.compressibility_ratio,
+                        particle.density_ratio.into_base(),
+                        particle.compressibility_ratio.into_base(),
                     );
                 }
             }

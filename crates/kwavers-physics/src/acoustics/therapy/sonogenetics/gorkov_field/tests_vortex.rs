@@ -18,8 +18,9 @@ fn steered_vortex_plane_force_points_to_core() {
         env!("CARGO_MANIFEST_DIR"),
         "/tests/fixtures/steered_vortex_caseB_plane_focal.csv"
     );
-    let text = std::fs::read_to_string(path)
-        .unwrap_or_else(|e| panic!("steered-vortex fixture plane required for this validation: {e}"));
+    let text = std::fs::read_to_string(path).unwrap_or_else(|e| {
+        panic!("steered-vortex fixture plane required for this validation: {e}")
+    });
     let n = 140;
     let dx_mm = 0.3;
     let mut amp = vec![vec![0.0_f64; n]; n];

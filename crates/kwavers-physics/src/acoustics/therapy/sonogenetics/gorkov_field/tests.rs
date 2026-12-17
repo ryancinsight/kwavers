@@ -15,7 +15,7 @@
 
 use super::*;
 use crate::analytical::sonogenetics::gorkov_potential;
-use aequitas::systems::si::quantities::{Length, MassDensity, Velocity};
+use aequitas::systems::si::quantities::{Dimensionless, Length, MassDensity, Velocity};
 use std::f64::consts::PI;
 
 const RHO: f64 = 1000.0;
@@ -29,13 +29,23 @@ fn water() -> GorkovMedium {
 /// Polystyrene-like particle in water: ρ̃ = 1.05, κ̃ = 0.90,
 /// Φ = f₁/3 + f₂/2 ≈ +0.0495 (positive contrast).
 fn positive_particle() -> GorkovParticle {
-    GorkovParticle::new(Length::from_base(5e-6), 1.05, 0.90).unwrap()
+    GorkovParticle::new(
+        Length::from_base(5e-6),
+        Dimensionless::from_base(1.05),
+        Dimensionless::from_base(0.90),
+    )
+    .unwrap()
 }
 
 /// Bubble-like particle: ρ̃ = 0.5, κ̃ = 2.0, Φ ≈ −0.583 (negative
 /// contrast).
 fn negative_particle() -> GorkovParticle {
-    GorkovParticle::new(Length::from_base(5e-6), 0.5, 2.0).unwrap()
+    GorkovParticle::new(
+        Length::from_base(5e-6),
+        Dimensionless::from_base(0.5),
+        Dimensionless::from_base(2.0),
+    )
+    .unwrap()
 }
 
 #[test]
@@ -74,8 +84,8 @@ fn potential_matches_scalar_helper_pointwise() {
                     v_sq[[i, j, k]],
                     RHO,
                     C,
-                    p.density_ratio(),
-                    p.compressibility_ratio(),
+                    p.density_ratio().into_base(),
+                    p.compressibility_ratio().into_base(),
                 );
                 assert_eq!(field.potential()[[i, j, k]], expected);
             }
@@ -236,7 +246,12 @@ fn stiffness_tensor_is_exact_for_a_quadratic_potential() {
     // rescaling of ⟨p²⟩, so feed a rotated quadratic through ⟨p²⟩.
     // Central differences are exact for quadratics: the recovered
     // tensor and its eigenvalues must match to rounding.
-    let particle = GorkovParticle::new(Length::from_base(1e-5), 1.0, 0.0).unwrap();
+    let particle = GorkovParticle::new(
+        Length::from_base(1e-5),
+        Dimensionless::from_base(1.0),
+        Dimensionless::from_base(0.0),
+    )
+    .unwrap();
     let (s, co) = (0.5_f64, 3.0_f64.sqrt() / 2.0); // 30° about z
     let diag = [2.0e-9, 5.0e-9, 9.0e-9];
     let mut k0 = [[0.0; 3]; 3];
@@ -383,8 +398,18 @@ fn validation_rejects_bad_inputs() {
         [1e-4; 3]
     )
     .is_err());
-    assert!(GorkovParticle::new(Length::from_base(0.0), 1.05, 0.9).is_err());
-    assert!(GorkovParticle::new(Length::from_base(5e-6), -1.0, 0.9).is_err());
+    assert!(GorkovParticle::new(
+        Length::from_base(0.0),
+        Dimensionless::from_base(1.05),
+        Dimensionless::from_base(0.9)
+    )
+    .is_err());
+    assert!(GorkovParticle::new(
+        Length::from_base(5e-6),
+        Dimensionless::from_base(-1.0),
+        Dimensionless::from_base(0.9)
+    )
+    .is_err());
     assert!(GorkovMedium::new(MassDensity::from_base(0.0), Velocity::from_base(C)).is_err());
 }
 

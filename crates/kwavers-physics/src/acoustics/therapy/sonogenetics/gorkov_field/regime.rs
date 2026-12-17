@@ -141,14 +141,19 @@ pub fn gorkov_field_checked(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use aequitas::systems::si::quantities::{Length, MassDensity, Velocity};
+    use aequitas::systems::si::quantities::{Dimensionless, Length, MassDensity, Velocity};
 
     fn water() -> GorkovMedium {
         GorkovMedium::new(MassDensity::from_base(1000.0), Velocity::from_base(1500.0)).unwrap()
     }
 
     fn particle(radius_m: f64) -> GorkovParticle {
-        GorkovParticle::new(Length::from_base(radius_m), 1.05, 0.90).unwrap()
+        GorkovParticle::new(
+            Length::from_base(radius_m),
+            Dimensionless::from_base(1.05),
+            Dimensionless::from_base(0.90),
+        )
+        .unwrap()
     }
 
     #[test]
