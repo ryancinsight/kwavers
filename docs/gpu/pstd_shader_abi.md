@@ -10,6 +10,37 @@ This note records the storage-buffer contract for
 - `group(2)`: PML, shifts, sensors, and sources: `pml_sgx`, `pml_sgy`, `pml_sgz`, packed `pml_xyz`, packed `shifts_all`, sensor indices, sensor output, and packed source data.
 - `group(3)`: fractional-Laplacian absorption constants and scratch buffers, used only by absorption pipelines.
 
+## Staggered density packing (#1880)
+
+Momentum uses the reciprocal of the density interpolated to each velocity
+face, not the reciprocal of node density. At the terminal face (including a
+singleton axis), the node value is retained. The medium owns interpolation;
+the GPU owns only serialisation and resource lifetime. Node density remains
+a separate buffer for mass conservation and the equation of state.
+
+For N grid points, binding 1:3 holds N f32 values when density is uniform,
+or 3N f32 values in axis-major order: [inverse x | inverse y | inverse z].
+Each plane uses C order (z contiguous). WGSL uses the bound runtime array
+length to select the offset (0 or axis * N). The existing 3N PML capacity
+check also bounds this buffer. Medium re-uploads regenerate faces; crossing
+the uniform/heterogeneous boundary replaces only this buffer and group 1.
+
+Layout alternatives (heterogeneous density, excluding the common node field):
+
+| Layout | Storage bytes | Bindings | Loads per velocity voxel | Trade-off |
+|---|---:|---:|---:|---|
+| Axis-major packed | 12N | 1 | 1 | contiguous, same ABI; selected |
+| Separate face buffers | 12N | 3 | 1 | expands group 1 and changes layout |
+| Interleaved vec3 | 16N | 1 | 1 scalar | WGSL vec3 array stride is 16 bytes |
+| On-demand node midpoint | 0 additional | 0 additional | 2 | no precompute, repeated neighbour addressing/division |
+
+The selected uniform path uses 4N bytes as before (no three-face copies).
+At 128³ the face buffer is 8 MiB uniform or 24 MiB heterogeneous; at 256³
+it is 64 MiB or 192 MiB. These are layout calculations, not measured device
+performance. The packed layout adds a uniform length selection and one
+offset per invocation, but no additional per-voxel coefficient load or
+division compared with the previous shader.
+
 ## Shift Packing
 
 `shifts_all` stores all staggered shift operators as contiguous `f32` slices:

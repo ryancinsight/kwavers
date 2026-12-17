@@ -37,7 +37,7 @@ fn test_medium_variable_update_preserves_static_buffers_and_disables_source_corr
         solver.state.device(),
         solver.state.queue(),
         &solver.state.medium_buffers.rho0_inv,
-        total,
+        3 * total,
     );
     let bon_a: Vec<f32> = read_buffer(
         solver.state.device(),
@@ -63,8 +63,22 @@ fn test_medium_variable_update_preserves_static_buffers_and_disables_source_corr
     assert!((c0_sq[last_idx] as f64 - last_c0 * last_c0).abs() < 1e-3);
     assert!((rho0[first_idx] as f64 - first_rho).abs() < 1e-6);
     assert!((rho0[last_idx] as f64 - last_rho).abs() < 1e-6);
-    assert!((rho0_inv[first_idx] as f64 - (1.0 / first_rho)).abs() < 1e-6);
-    assert!((rho0_inv[last_idx] as f64 - (1.0 / last_rho)).abs() < 1e-6);
+    // Independent flat-index oracle, including all terminal faces.
+    let [nx, ny, nz] = [solver.nx, solver.ny, solver.nz];
+    for (axis, (extent, stride)) in [(nx, ny * nz), (ny, nz), (nz, 1)]
+        .into_iter()
+        .enumerate()
+    {
+        for idx in 0..total {
+            let next = if (idx / stride) % extent == extent - 1 {
+                idx
+            } else {
+                idx + stride
+            };
+            let expected = (2.0 / (f64::from(new_rho[idx]) + f64::from(new_rho[next]))) as f32;
+            assert_eq!(rho0_inv[axis * total + idx], expected);
+        }
+    }
     let bon_a_expected = 0.375_f32;
     let unity_expected = 1.0_f32;
     let tol = 1e-6_f32;
@@ -116,4 +130,39 @@ fn absorption_update_uploads_each_tau_eta_pair_bit_for_bit() {
         bytemuck::cast_slice::<_, u32>(&packed),
         bytemuck::cast_slice::<_, u32>(&expected)
     );
+}
+
+/// This test must acquire a device in the PR software-Vulkan job. It
+/// exercises actual buffer recreation from homogeneous to heterogeneous
+/// and back, including the full medium upload entry point.
+#[test]
+#[ignore = "requires a GPU device for dynamic density buffer readback"]
+fn staggered_density_upload_transitions() {
+    let mut solver = make_small_test_solver().expect("PSTD device for density update");
+    let n = solver.nx * solver.ny * solver.nz;
+    let c = vec![1500.0_f32; n];
+    let uniform = vec![1000.0_f32; n];
+    assert_eq!(solver.state.medium_buffers.rho0_inv.size(), (4 * n) as u64);
+    let varying: Vec<_> = (0..n).map(|i| 1000.0 + i as f32).collect();
+    solver.update_medium_variable(&c, &varying);
+    assert_eq!(solver.state.medium_buffers.rho0_inv.size(), (12 * n) as u64);
+    let packed: Vec<f32> = read_buffer(
+        solver.state.device(),
+        solver.state.queue(),
+        &solver.state.medium_buffers.rho0_inv,
+        3 * n,
+    );
+    for (axis, stride) in [solver.ny * solver.nz, solver.nz, 1].into_iter().enumerate() {
+        assert_eq!(packed[axis * n], 2.0 / (varying[0] + varying[stride]));
+        assert_eq!(packed[(axis + 1) * n - 1], 1.0 / varying[n - 1]);
+    }
+    solver.update_medium(&c, &uniform, &vec![0.0; n], &vec![0.0; n], &vec![0.0; n]);
+    assert_eq!(solver.state.medium_buffers.rho0_inv.size(), (4 * n) as u64);
+    let compact: Vec<f32> = read_buffer(
+        solver.state.device(),
+        solver.state.queue(),
+        &solver.state.medium_buffers.rho0_inv,
+        n,
+    );
+    assert_eq!(compact, vec![1.0_f32 / 1000.0; n]);
 }
