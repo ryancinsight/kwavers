@@ -16,6 +16,8 @@ on:
       - Cargo.lock
       - Cargo.toml
       - crates/kwavers-gpu/**
+      - crates/kwavers-medium/**
+      - crates/kwavers-solver/**
   schedule:
     # Nightly at 02:17 UTC; staggered from other Atlas GPU jobs.
     - cron: "17 2 * * *"
@@ -55,6 +57,8 @@ jobs:
           cargo test --locked -p kwavers-gpu --features gpu --test pstd_parity pstd_cpu_gpu_parity_bluestein_shape -- --ignored
           cargo test --locked -p kwavers-gpu --features gpu --test pstd_parity pstd_cpu_gpu_parity_cpml_small_grid -- --ignored --exact | tee "$RUNNER_TEMP/cpml.log"
           grep -F "test result: ok. 1 passed" "$RUNNER_TEMP/cpml.log"
+          cargo test --locked -p kwavers-gpu --features gpu --lib staggered_density_upload_transitions -- --ignored
+          cargo test --locked -p kwavers-gpu --features gpu --test pstd_parity pstd_cpu_gpu_parity_staggered_density_xyz -- --ignored --exact
           cargo test --locked -p kwavers-gpu --features gpu --test pstd_velocity_parity pstd_cpu_gpu_parity_velocity_source -- --ignored
 
   gpu-parity:
