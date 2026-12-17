@@ -6,7 +6,7 @@ use super::super::{
 };
 use kwavers_core::constants::fundamental::SOUND_SPEED_WATER_SIM;
 
-fn make_solver(shape: [usize; 3], nt: usize) -> Option<GpuPstdSolver> {
+pub(super) fn make_solver(shape: [usize; 3], nt: usize) -> Option<GpuPstdSolver> {
     let [nx, ny, nz] = shape;
     let n3 = nx * ny * nz;
     let c0v = vec![SOUND_SPEED_WATER_SIM as f32; n3];

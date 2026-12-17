@@ -100,6 +100,10 @@ where
     /// static nonlinearity and [tau, eta] buffers.
     ///
     /// Call this before `run()` when only the phantom slice changes between runs.
+    ///
+    /// # Panics
+    /// Panics if either array does not span the solver grid or a density is
+    /// not finite and positive in the GPU's f32 representation.
     pub fn update_medium_variable<T>(&mut self, c0_flat: &[T], rho0_flat: &[T])
     where
         T: Into<f64> + Copy,
@@ -114,7 +118,8 @@ where
     /// `update_medium_variable()` so the static buffers remain resident.
     ///
     /// # Panics
-    /// Panics if an absorption coefficient array does not span the solver grid.
+    /// Panics if a sound-speed, density or absorption coefficient array does
+    /// not span the solver grid, or a density is not finite and positive in f32.
     pub fn update_medium<T>(
         &mut self,
         c0_flat: &[T],
