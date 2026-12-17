@@ -31,3 +31,14 @@ def test_metric_gain_and_constant_inputs():
 def test_metric_rejects_empty_or_nonfinite_comparison(test):
     with pytest.raises(ValueError):
         compute_error_metrics([1.0], test)
+
+@pytest.mark.parametrize("value", [1e-200, 1e200])
+def test_metric_identical_extreme_values(value):
+    result = compute_error_metrics([value], [value])
+    assert result["l2_error"] == result["linf_error"] == 0.0
+    assert result["rms_ratio"] == result["correlation"] == 1.0
+
+
+def test_metric_rejects_a_hidden_tail():
+    with pytest.raises(ValueError):
+        compute_error_metrics([0.0], [0.0, 1.0])

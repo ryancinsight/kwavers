@@ -180,9 +180,12 @@ fn staggered_density_upload_transitions() {
         assert_eq!(packed[(axis + 1) * n - 1], 1.0 / varying[n - 1]);
     }
     let varied = run(&mut solver);
-    assert!(initial.velocity_x.iter().any(|&u| u != 0.0));
-    assert!(varied.velocity_x.iter().zip(&initial.velocity_x)
-        .any(|(&a, &b)| (a - b).abs() > 0.01 * b.abs()));
+    assert_eq!(initial.velocity_x.len(), varied.velocity_x.len());
+    assert!(initial.velocity_x.iter().chain(&varied.velocity_x).all(|v| v.is_finite()));
+    let peak = initial.velocity_x.iter().fold(0.0_f32, |m, v| m.max(v.abs()));
+    let difference = initial.velocity_x.iter().zip(&varied.velocity_x)
+        .fold(0.0_f32, |m, (a, b)| m.max((a - b).abs()));
+    assert!(peak > 0.0 && difference > 0.01 * peak);
     let zeros = vec![0.0; n];
     solver.update_medium(&c, &uniform, &zeros, &zeros, &zeros);
     assert_eq!(solver.state.medium_buffers.rho0_inv.size(), (4 * n) as u64);
@@ -200,6 +203,8 @@ fn staggered_density_upload_transitions() {
         (&initial.velocity_y, &restored.velocity_y),
         (&initial.velocity_z, &restored.velocity_z),
     ] {
+        assert_eq!(before.len(), after.len());
+        assert!(before.iter().chain(after).all(|v| v.is_finite()));
         let peak = before.iter().fold(0.0_f32, |m, v| m.max(v.abs()));
         assert!(peak > 0.0);
         let error = before.iter().zip(after).fold(0.0_f32, |m, (a, b)| m.max((a - b).abs()));
