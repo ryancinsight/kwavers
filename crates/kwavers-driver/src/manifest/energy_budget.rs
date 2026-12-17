@@ -158,6 +158,7 @@ impl DriverManifest {
                 duty: profile.frame_duty(),
                 c_load_f: inputs.c_load_f,
                 v_pp: profile.vpp_v,
+                n_levels: crate::driver::DIRECT_SWITCHING_LEVELS,
                 r_on_ohm: inputs.r_on_ohm,
                 r_series_ohm: inputs.r_series_ohm,
                 q_g_c: 20e-9, // HV7355 class

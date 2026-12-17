@@ -15,7 +15,7 @@ use crate::place::FootprintDef;
 pub struct ChargeRecyclingReport {
     /// Estimated fraction of dynamic loss recoverable via charge-recycling.
     pub recovery_fraction: f64,
-    /// Dynamic loss without recycling (W) — in a 3-level driver, `duty·f·C·V_pp²/2`.
+    /// Dynamic loss without recycling (W) — 3-level return-to-zero, `duty·f·C·V_pp²/2`.
     pub loss_no_cr_w: f64,
     /// Dynamic loss with N-level + charge-recycling (W).
     pub loss_with_cr_w: f64,
@@ -45,9 +45,11 @@ pub fn charge_recycling_efficiency_audit(
     freq_hz: f64,
     duty: f64,
 ) -> ChargeRecyclingReport {
-    use crate::five_level::{class_d_dynamic_loss_w, nlevel_dynamic_loss_w, nlevel_power_saving_w};
+    use crate::five_level::{
+        dynamic_switching_loss_w, nlevel_dynamic_loss_w, nlevel_power_saving_w,
+    };
 
-    let p_3lv = class_d_dynamic_loss_w(c_load_f, v_pp, freq_hz, duty);
+    let p_3lv = dynamic_switching_loss_w(c_load_f, v_pp, freq_hz, duty, 3, 0.0);
     let p_cr = nlevel_dynamic_loss_w(p_3lv, n_levels, cr_efficiency);
     let saved = nlevel_power_saving_w(p_3lv, n_levels, cr_efficiency);
 

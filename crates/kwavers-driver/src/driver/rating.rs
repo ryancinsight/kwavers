@@ -86,7 +86,7 @@ pub fn power_rating_check(
 /// (typical for the HV7355 class of power switches; exact value from the I_D vs V_DS
 /// curves at elevated temperature on the datasheet).
 ///
-/// This raises the `dynamic_device` loss component (R_on fraction of `C·V²·f`) and
+/// This raises the `dynamic_device` loss component (R_on fraction of the waveform's dynamic loss) and
 /// lowers efficiency at high temperature — the key coupling between the thermal field
 /// and the driver electrical model. At 80 °C junction rise (T_j = 378 K), a typical
 /// `α = 0.6 %/K` gives `R_on(T_j) ≈ 1.48 × R_on(25 °C)`, reducing efficiency by a

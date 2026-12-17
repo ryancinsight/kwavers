@@ -57,6 +57,8 @@ pub fn compare_pulsers(
                 duty,
                 c_load_f: c_load_pf * 1.0e-12,
                 v_pp: v_drive_v,
+                // Direct ±V switching whatever `ic.n_levels` offers (#1846).
+                n_levels: crate::driver::DIRECT_SWITCHING_LEVELS,
                 r_on_ohm: ic.r_on_ohm,
                 r_series_ohm: 56.0,
                 q_g_c: ic.q_g_nc * 1.0e-9,

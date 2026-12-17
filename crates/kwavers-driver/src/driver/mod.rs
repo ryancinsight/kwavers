@@ -2,15 +2,17 @@
 //!
 //! The optimisation needs to know *where the heat is* and *how efficient the drive is*, both of which
 //! come from the pulser loss model — not a flat per-IC guess. This module derives, from first
-//! principles, the per-channel dissipation of a class-D HV pulser driving a (largely capacitive)
+//! principles, the per-channel dissipation of an HV pulser driving a (largely capacitive)
 //! piezoelectric load, splits it between the device and the series damping resistor (so each becomes a
 //! correctly-weighted thermal source for placement), and quantifies the electrical→acoustic
 //! efficiency and what an output matching network would buy.
 //!
 //! # Loss terms (per channel, duty-cycle weighted)
-//! * **Dynamic / switching** `P_dyn = D·f·C_load·V²` — charge+discharge of the clamped capacitance
-//!   each drive cycle. For an R-charged capacitor the dissipated energy is ½CV² per edge regardless
-//!   of R, so this term is fixed by `C, V, f` and then **split** between the device on-resistance and
+//! * **Dynamic / switching** `P_dyn = D·f·C_load·V_pp²·k(N)` — charge+discharge of the clamped
+//!   capacitance each drive cycle; `k = 1` for direct `±V` switching, `½` for 3-level
+//!   return-to-zero ([`crate::dynamic_switching_loss_w`], [`PulserOp::n_levels`]). For an
+//!   R-charged capacitor the dissipated energy is ½CΔV² per edge regardless of R, so this term is
+//!   fixed by `C, V, f` and the waveform and then **split** between the device on-resistance and
 //!   the series resistor in proportion to their resistance (series current path).
 //! * **Gate drive** `P_g = D·Q_g·V_drv·f` and **reverse recovery** `P_rr = D·Q_rr·V·f` — both
 //!   `Q·V·f`, device-side.
@@ -69,3 +71,8 @@ pub use sweep::{find_best_freq, sweep_driver_loss, FreqSweepPoint};
 /// so the `sweep` and `compare` sub-files share one source of truth without exposing it on the
 /// `crate::driver` surface.
 pub(super) const DEFAULT_THETA_JC_K_PER_W: f64 = 40.0;
+
+/// [`PulserOp::n_levels`] of direct `+V → −V` switching, the waveform the sweep, IC-comparison and
+/// energy-budget models assume: `C·V_pp²` dynamic loss per cycle (#1846). A return-to-zero
+/// 3-level drive dissipates half of that.
+pub const DIRECT_SWITCHING_LEVELS: usize = 2;

@@ -6,8 +6,9 @@
 //! switch dissipates `½·C₀·ΔV²`, whatever the switch resistance. Per drive
 //! cycle of peak-to-peak swing `V_pp` (#1320):
 //!
-//! - 2-level (`0 → V_pp → 0`): two steps of `V_pp`, `E₂ = C₀·V_pp²`.
-//! - 3-level class-D (`0 → +V → 0 → −V → 0`, `V_pp = 2V`): four steps of
+//! - 2-level (direct `+V → −V → +V` switching, or `0 → V_pp → 0`): two steps
+//!   of `V_pp`, `E₂ = C₀·V_pp²`.
+//! - 3-level return-to-zero (`0 → +V → 0 → −V → 0`, `V_pp = 2V`): four steps of
 //!   `V_pp/2`, `E₃ = C₀·V_pp²/2`. The ground level absorbs and returns charge
 //!   at no cost, so this halving needs no recycling hardware.
 //! - N-level (`N − 1` equal steps per swing): `E_N = C₀·V_pp²/(N − 1)`
@@ -18,7 +19,7 @@
 //! intermediate rails recycle the charge they absorb. The charge-recycling
 //! efficiency `η_cr` scales that saving: with 3-level drive as the reference,
 //! `E_N = E₃·(1 − η_cr·(1 − 2/(N − 1)))`, so ideal 5-level drive halves the
-//! class-D loss (a 4× reduction relative to 2-level drive, not to class-D).
+//! 3-level loss (a 4× reduction relative to 2-level drive, not to 3-level).
 //!
 //! # Evidence tier
 //!
@@ -26,32 +27,65 @@
 //! energy accounting: `E_N = E₂/(N − 1)` for full charge-recycling.
 //! Value-semantic unit tests against hand-computed references.
 
-/// Class-D (3-level, `±V_pp/2`) dynamic switching loss (W):
-/// `P₃ = duty·f·C·V_pp²/2`, half the 2-level `duty·f·C·V_pp²` (#1320).
+/// Dynamic (charge/discharge) loss (W) of an `n_levels`-level drive swinging a
+/// capacitive load `c_load_f` through `v_pp` peak to peak:
+///
+/// ```text
+/// P = duty·f·C·V_pp² · k(N, η_cr)
+/// k(2)   = 1                        direct ±V switching: two V_pp edges/cycle
+/// k(3)   = 1/2                      return-to-zero 0→+V→0→−V→0: four V_pp/2 edges
+/// k(N≥4) = ½·(1 − η_cr·(1 − 2/(N−1)))
+/// ```
+///
+/// Each edge `ΔV` dissipates `½·C·ΔV²` whatever the switch resistance, so
+/// `N − 1` equal steps per swing give `C·V_pp²/(N − 1)` per cycle when every
+/// intermediate rail returns the charge it absorbs (stepwise charging;
+/// Svensson & Koller 1994, "Driving a capacitive load without dissipating
+/// fCV²", Proc. IEEE Symp. Low Power Electronics).
+/// The ground rail of a 3-level drive does that for free; the extra rails of
+/// a 4+-level drive only do it through charge-recycling hardware of
+/// efficiency `cr_efficiency` (0 = none, 1 = ideal), which is ignored for
+/// `N ≤ 3`. `n_levels < 2` is not a drive and returns `NaN`.
 #[must_use]
-pub fn class_d_dynamic_loss_w(c_load_f: f64, v_pp: f64, freq_hz: f64, duty: f64) -> f64 {
-    0.5 * duty * freq_hz * c_load_f * v_pp * v_pp
+pub fn dynamic_switching_loss_w(
+    c_load_f: f64,
+    v_pp: f64,
+    freq_hz: f64,
+    duty: f64,
+    n_levels: usize,
+    cr_efficiency: f64,
+) -> f64 {
+    duty * freq_hz * c_load_f * v_pp * v_pp * level_loss_factor(n_levels, cr_efficiency)
+}
+
+/// `k(N, η_cr)` of [`dynamic_switching_loss_w`]: the N-level dynamic loss as
+/// a fraction of the 2-level `C·V_pp²` per cycle.
+fn level_loss_factor(n_levels: usize, cr_efficiency: f64) -> f64 {
+    match n_levels {
+        0 | 1 => f64::NAN,
+        2 => 1.0,
+        _ => {
+            let ideal_vs_3lv = 2.0 / (n_levels as f64 - 1.0);
+            0.5 * (1.0 - cr_efficiency * (1.0 - ideal_vs_3lv))
+        }
+    }
 }
 
 /// Dynamic loss (W) for an N-level pulser with charge recycling, relative to
-/// the class-D loss `p_3lv` (see [`class_d_dynamic_loss_w`]).
+/// the 3-level return-to-zero loss `p_3lv`
+/// (`dynamic_switching_loss_w(.., 3, _)`): `p_3lv · k(N, η_cr)/k(3)`.
 ///
-/// `P_N = p_3lv · (1 − cr_eff · (1 − 2/(N − 1)))`: perfect recycling gives the
-/// stepwise-charging limit `2·p_3lv/(N − 1)`, no recycling stays at `p_3lv`.
-/// A 2-level drive dissipates `2·p_3lv`.
+/// Perfect recycling gives the stepwise-charging limit `2·p_3lv/(N − 1)`, no
+/// recycling stays at `p_3lv`, a 2-level drive dissipates `2·p_3lv`, and
+/// `n_levels < 2` returns `NaN`.
 ///
 /// # Arguments
-/// * `p_3lv` — reference class-D dynamic loss (W).
+/// * `p_3lv` — reference 3-level return-to-zero dynamic loss (W).
 /// * `n_levels` — number of output voltage levels (e.g., 5).
 /// * `cr_efficiency` — charge-recycling efficiency, 0 = none, 1 = perfect.
 #[must_use]
 pub fn nlevel_dynamic_loss_w(p_3lv: f64, n_levels: usize, cr_efficiency: f64) -> f64 {
-    if n_levels < 3 {
-        return 2.0 * p_3lv;
-    }
-    let ideal_factor = 2.0 / (n_levels as f64 - 1.0);
-    let actual_factor = 1.0 - cr_efficiency * (1.0 - ideal_factor);
-    p_3lv * actual_factor
+    2.0 * p_3lv * level_loss_factor(n_levels, cr_efficiency)
 }
 
 /// Power saving (W) from using N-level drive instead of 3-level.
@@ -96,8 +130,8 @@ pub fn typical_cr_efficiency(part_number: &str) -> f64 {
 }
 
 /// Energy per cycle (J) for an N-level pulser driving load `C_load` with
-/// peak-to-peak voltage `V_pp`, given charge-recycling efficiency. The
-/// class-D reference is `C·V_pp²/2`.
+/// peak-to-peak voltage `V_pp`, given charge-recycling efficiency
+/// ([`dynamic_switching_loss_w`] over one cycle).
 #[must_use]
 pub fn nlevel_energy_per_cycle_j(
     c_load_f: f64,
@@ -105,16 +139,15 @@ pub fn nlevel_energy_per_cycle_j(
     n_levels: usize,
     cr_efficiency: f64,
 ) -> f64 {
-    let e_3lv = class_d_dynamic_loss_w(c_load_f, v_pp, 1.0, 1.0);
-    nlevel_dynamic_loss_w(e_3lv, n_levels, cr_efficiency)
+    dynamic_switching_loss_w(c_load_f, v_pp, 1.0, 1.0, n_levels, cr_efficiency)
 }
 
 /// Count of non-supply rails required for an N-level topology, with GND counted as one rail.
 ///
-/// For 3-level class-D (`+VPP / 0 / −VPP`) the only non-supply rail is GND, so this
+/// For 3-level return-to-zero (`+VPP / 0 / −VPP`) the only non-supply rail is GND, so this
 /// returns 1 — not 0. For 5-level it returns 2 (GND plus one mid-supply level). Higher
 /// levels scale as `n_levels − 2`. Use `nlevel_rails(n) − nlevel_rails(3)` to obtain the
-/// incremental rail count an N-level driver requires beyond a class-D baseline.
+/// incremental rail count an N-level driver requires beyond a 3-level baseline.
 #[must_use]
 pub fn nlevel_rails(n_levels: usize) -> usize {
     if n_levels <= 3 {
@@ -126,7 +159,7 @@ pub fn nlevel_rails(n_levels: usize) -> usize {
     }
 }
 
-/// Summary comparison of 3-level (class-D) vs 5-level drive.
+/// Summary comparison of 3-level return-to-zero vs 5-level drive.
 #[derive(Debug, Clone, Copy)]
 pub struct LevelComparison {
     /// Number of output voltage levels for this drive topology.
@@ -152,10 +185,10 @@ pub fn compare_drive_topologies(
     duty: f64,
     p_acoustic_w: f64,
 ) -> Vec<LevelComparison> {
-    let p_dyn_3lv = class_d_dynamic_loss_w(c_load_f, v_pp, freq_hz, duty);
+    let p_dyn_3lv = dynamic_switching_loss_w(c_load_f, v_pp, freq_hz, duty, 3, 0.0);
 
     let configs = [
-        (3, 0.0, "3-level (class-D)"),
+        (3, 0.0, "3-level return-to-zero"),
         (5, 0.85, "5-level (STHVUP32/MAX14815)"),
         (5, 0.70, "5-level (MD1715)"),
     ];
@@ -185,16 +218,18 @@ mod tests {
     /// #1320: counting ½·C·ΔV² per edge, 2-level drive dissipates C·V_pp²,
     /// 3-level C·V_pp²/2 and ideal 5-level C·V_pp²/4 per cycle. At 50 pF,
     /// 150 V, 2 MHz CW that is 2.25 W, 1.125 W and 0.5625 W, so perfect
-    /// recycling halves the class-D loss (the old model claimed 4×).
+    /// recycling halves the 3-level loss (the old model claimed 4×).
     #[test]
-    fn five_level_halves_class_d_loss_under_perfect_recycling() {
+    fn five_level_halves_three_level_loss_under_perfect_recycling() {
         let (c, v, f) = (50.0e-12_f64, 150.0_f64, 2.0e6_f64);
         let edge = |dv: f64| 0.5 * c * dv * dv * f;
         let p2 = 2.0 * edge(v);
         let p3_edges = 4.0 * edge(v / 2.0);
         let p5_edges = 8.0 * edge(v / 4.0);
-        let p3 = class_d_dynamic_loss_w(c, v, f, 1.0);
+        let p3 = dynamic_switching_loss_w(c, v, f, 1.0, 3, 0.85);
         assert!((p3 - p3_edges).abs() < 1e-12 && (p3 - 1.125).abs() < 1e-9);
+        assert!((dynamic_switching_loss_w(c, v, f, 1.0, 2, 0.85) - p2).abs() < 1e-12);
+        assert!((dynamic_switching_loss_w(c, v, f, 1.0, 5, 1.0) - p5_edges).abs() < 1e-12);
         assert!((nlevel_dynamic_loss_w(p3, 2, 0.85) - p2).abs() < 1e-12);
         assert!((nlevel_dynamic_loss_w(p3, 3, 0.85) - p3).abs() < 1e-12);
         let p5_perfect = nlevel_dynamic_loss_w(p3, 5, 1.0);
@@ -202,6 +237,16 @@ mod tests {
         assert!((nlevel_power_saving_w(p3, 5, 1.0) / p3 - 0.5).abs() < 1e-12);
         // No recycling: same as 3-level.
         assert!((nlevel_dynamic_loss_w(p3, 5, 0.0) - p3).abs() < 1e-12);
+    }
+
+    /// #1846: fewer than two levels is not a drive; the old relative model
+    /// silently returned the 2-level loss for N = 0 and N = 1.
+    #[test]
+    fn fewer_than_two_levels_is_refused() {
+        for n in [0, 1] {
+            assert!(dynamic_switching_loss_w(50e-12, 150.0, 2e6, 1.0, n, 0.0).is_nan());
+            assert!(nlevel_dynamic_loss_w(1.0, n, 0.0).is_nan());
+        }
     }
 
     #[test]
@@ -212,12 +257,12 @@ mod tests {
         assert_eq!(typical_cr_efficiency("STHV748S"), 0.0);
     }
 
-    /// 50 mW acoustic against the 1.125 W class-D loss at 50 pF, 150 V, 2 MHz.
+    /// 50 mW acoustic against the 1.125 W 3-level loss at 50 pF, 150 V, 2 MHz.
     /// With 85% recycling the 5-level loss is 1.125·(1 − 0.85·½) = 0.647 W,
     /// a 1.7× efficiency gain (the old 3×-overstated saving claimed > 2×).
     #[test]
     fn five_level_improves_driver_efficiency() {
-        let p3 = class_d_dynamic_loss_w(50.0e-12, 150.0, 2.0e6, 1.0);
+        let p3 = dynamic_switching_loss_w(50.0e-12, 150.0, 2.0e6, 1.0, 3, 0.0);
         let eta3 = nlevel_efficiency(0.05, p3, 3, 0.0);
         let eta5 = nlevel_efficiency(0.05, p3, 5, 0.85);
         assert!((eta3 - 0.05 / (0.05 + p3)).abs() < 1e-12);
