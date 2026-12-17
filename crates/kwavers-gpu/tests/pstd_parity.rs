@@ -571,11 +571,7 @@ fn pstd_cpu_gpu_parity_staggered_density_xyz() {
             ("CPU", cpu.pressure.clone()),
             (
                 "GPU",
-                gpu_fields
-                    .pressure
-                    .iter()
-                    .map(|&v| f64::from(v))
-                    .collect(),
+                gpu_fields.pressure.iter().map(|&v| f64::from(v)).collect(),
             ),
         ] {
             let norm_squared = reference.iter().map(|v| v * v).sum::<f64>();
