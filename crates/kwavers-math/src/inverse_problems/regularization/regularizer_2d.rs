@@ -1,6 +1,6 @@
 //! `ModelRegularizer2D` — regularization on 2D spatial model arrays.
 
-use super::{config::RegularizationConfig, ops::for_each_pair_mut, total_variation};
+use super::{config::RegularizationConfig, ops::for_each_pair_mut, smoothness, total_variation};
 use leto::Array2;
 
 /// 2D Model Regularizer
@@ -33,7 +33,7 @@ impl ModelRegularizer2D {
         }
 
         if self.config.smoothness_weight > 0.0 {
-            self.apply_smoothness(gradient);
+            self.apply_smoothness(gradient, model);
         }
 
         if self.config.l1_weight > 0.0 {
@@ -57,26 +57,14 @@ impl ModelRegularizer2D {
         );
     }
 
-    fn apply_smoothness(&self, gradient: &mut Array2<f64>) {
-        let [nx, ny] = gradient.shape();
-        let mut laplacian = Array2::zeros(gradient.shape());
-
-        for i in 1..nx - 1 {
-            for j in 1..ny - 1 {
-                laplacian[[i, j]] = 4.0f64.mul_add(
-                    -gradient[[i, j]],
-                    gradient[[i + 1, j]]
-                        + gradient[[i - 1, j]]
-                        + gradient[[i, j + 1]]
-                        + gradient[[i, j - 1]],
-                );
-            }
-        }
-
-        let weight = self.config.smoothness_weight;
-        for_each_pair_mut(gradient.view_mut(), laplacian.view(), |g, lap| {
-            *g += weight * lap
-        });
+    /// Add the gradient `w·L·m` of the smoothness penalty `(w/2)·Σ|D⁺m|²`
+    /// (Neumann boundary); see the shared, dimension-generic `smoothness` module.
+    fn apply_smoothness(&self, gradient: &mut Array2<f64>, model: &Array2<f64>) {
+        smoothness::add_gradient(
+            gradient.view_mut(),
+            model.view(),
+            self.config.smoothness_weight,
+        );
     }
 
     fn apply_l1(&self, gradient: &mut Array2<f64>, model: &Array2<f64>) {

@@ -10,17 +10,22 @@
 
 pub mod config;
 mod ops;
+mod proximal;
 pub mod regularizer_1d;
 pub mod regularizer_2d;
 pub mod regularizer_3d;
+mod smoothness;
 mod total_variation;
 
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_proximal;
+#[cfg(test)]
 mod tests_tv;
 
 pub use config::RegularizationConfig;
+pub use proximal::soft_threshold;
 pub use regularizer_1d::ModelRegularizer1D;
 pub use regularizer_2d::ModelRegularizer2D;
 pub use regularizer_3d::ModelRegularizer3D;

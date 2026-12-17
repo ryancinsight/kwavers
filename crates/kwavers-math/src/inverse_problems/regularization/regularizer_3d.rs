@@ -1,6 +1,6 @@
 //! `ModelRegularizer3D` — regularization on 3D spatial model arrays.
 
-use super::{config::RegularizationConfig, ops::for_each_pair_mut, total_variation};
+use super::{config::RegularizationConfig, ops::for_each_pair_mut, smoothness, total_variation};
 use leto::Array3;
 
 /// 3D Model Regularizer
@@ -34,7 +34,7 @@ impl ModelRegularizer3D {
         }
 
         if self.config.smoothness_weight > 0.0 {
-            self.apply_smoothness(gradient);
+            self.apply_smoothness(gradient, model);
         }
 
         if self.config.l1_weight > 0.0 {
@@ -58,32 +58,14 @@ impl ModelRegularizer3D {
         );
     }
 
-    /// Apply smoothness regularization using Laplacian
-    /// Penalizes second derivatives: grad_reg = λ·∇²m
-    fn apply_smoothness(&self, gradient: &mut Array3<f64>) {
-        let [nx, ny, nz] = gradient.shape();
-        let mut laplacian = Array3::zeros(gradient.shape());
-
-        for i in 1..nx - 1 {
-            for j in 1..ny - 1 {
-                for k in 1..nz - 1 {
-                    laplacian[[i, j, k]] = 6.0f64.mul_add(
-                        -gradient[[i, j, k]],
-                        gradient[[i + 1, j, k]]
-                            + gradient[[i - 1, j, k]]
-                            + gradient[[i, j + 1, k]]
-                            + gradient[[i, j - 1, k]]
-                            + gradient[[i, j, k + 1]]
-                            + gradient[[i, j, k - 1]],
-                    );
-                }
-            }
-        }
-
-        let weight = self.config.smoothness_weight;
-        for_each_pair_mut(gradient.view_mut(), laplacian.view(), |g, lap| {
-            *g += weight * lap
-        });
+    /// Add the gradient `w·L·m` of the smoothness penalty `(w/2)·Σ|D⁺m|²`
+    /// (Neumann boundary); see the shared, dimension-generic `smoothness` module.
+    fn apply_smoothness(&self, gradient: &mut Array3<f64>, model: &Array3<f64>) {
+        smoothness::add_gradient(
+            gradient.view_mut(),
+            model.view(),
+            self.config.smoothness_weight,
+        );
     }
 
     fn apply_l1(&self, gradient: &mut Array3<f64>, model: &Array3<f64>) {
