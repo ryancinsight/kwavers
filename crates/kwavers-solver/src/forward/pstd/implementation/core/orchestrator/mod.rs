@@ -90,9 +90,9 @@ pub struct PSTDSolver {
     pub(crate) kappa: LetoArray3<f64>,
     /// Source k-space correction cos(c_ref·|k|·dt/2) in r2c half-spectrum order.
     ///
-    /// Shape: `(nx, ny, nz_c)` — pre-truncated after `set_velocity_source_kappa()`
-    /// extracts per-source-point values from the full array. Saves
-    /// `nx·ny·(nz/2-1)·8` bytes vs. the full layout.
+    /// Shape: `(nx, ny, nz_c)`, truncated at construction. Applied as a spectral
+    /// filter to the additive pressure and velocity source fields, as k-Wave
+    /// does. Saves `nx·ny·(nz/2-1)·8` bytes vs. the full layout.
     pub(crate) source_kappa: LetoArray3<f64>,
     pub(crate) filter: Option<LetoArray3<f64>>,
     pub(crate) c_ref: f64,

@@ -13,35 +13,6 @@ impl Array3ValueAccess for leto::Array3<f64> {
 }
 
 impl SourceHandler {
-    /// Precompute per-voxel source_kappa for velocity source injection.
-    ///
-    /// ## Theorem (K-Wave ifftshift Convention)
-    /// K-Wave's source_kappa is stored as `ifftshift(cos(c_ref·|k|·dt/2))` so that
-    /// element `[i,j,k]` in physical space equals `cos(c_ref·|k_standard[(i+Nx/2)%Nx,`
-    /// `(j+Ny/2)%Ny, (k+Nz/2)%Nz]|·dt/2)`. The ifftshift maps DC (`k=0`) to the
-    /// grid corner `[0,0,0]`, matching the C++ k-Wave binary's direct-indexing convention.
-    ///
-    /// `source_kappa_fft`: the `(Nx,Ny,Nz)` k-space correction array in **standard FFT
-    /// order** (`kappa_fft[0,0,0]` = 1.0 at DC). The ifftshift mapping is applied here.
-    pub(crate) fn set_velocity_source_kappa(
-        &mut self,
-        source_kappa_fft: &impl Array3ValueAccess,
-        grid_nx: usize,
-        grid_ny: usize,
-        grid_nz: usize,
-    ) {
-        self.u_kappa = self
-            .u_indices
-            .iter()
-            .map(|&(i, j, k, _)| {
-                let ki = (i + grid_nx / 2) % grid_nx;
-                let kj = (j + grid_ny / 2) % grid_ny;
-                let kk = (k + grid_nz / 2) % grid_nz;
-                source_kappa_fft.at(ki, kj, kk)
-            })
-            .collect();
-    }
-
     /// Precompute k-Wave-compatible per-source-point velocity-source scale
     /// factors `2·c₀·Δt/Δα` for each spatial axis α.
     ///
@@ -51,12 +22,13 @@ impl SourceHandler {
     /// boundary condition is
     ///
     /// ```text
-    ///   u_α(x_s, t_n) ← u_α(x_s, t_n) + (2·c₀(x_s)·Δt/Δα) · κ(x_s) · u_α^src(t_n)
+    ///   u_α(t_n) ← u_α(t_n) + F⁻¹{ κ · F{ (2·c₀(x_s)·Δt/Δα) · u_α^src(x_s, t_n) } }
     /// ```
     ///
     /// where `c₀(x_s)` is the per-source-point sound speed, `Δα` is the grid
-    /// spacing along the injection axis, and `κ(x_s)` is the optional source
-    /// kappa correction stored in `Self::u_kappa`. This matches
+    /// spacing along the injection axis, and `κ` is the k-space source
+    /// correction, which the PSTD solver applies afterwards as a spectral filter
+    /// on the whole scaled source field (#1565). This matches
     /// `kwave/solvers/kspace_solver.py:533`
     /// (`scale = 2 * c0_src * self.dt / di`) and the C++ k-Wave binary's
     /// `velocity_source_input` term.

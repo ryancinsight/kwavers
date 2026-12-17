@@ -35,13 +35,7 @@ impl PSTDSolver {
 
         self.apply_dynamic_velocity_sources(dt);
         if self.source_handler.has_velocity_source() {
-            self.source_handler.inject_force_source(
-                time_index,
-                dt,
-                &mut self.fields.ux,
-                &mut self.fields.uy,
-                &mut self.fields.uz,
-            )?;
+            self.apply_velocity_sources(time_index, dt)?;
         }
 
         self.update_density(dt)?;

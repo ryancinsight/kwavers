@@ -13,20 +13,6 @@ pub struct SourceHandler {
     pub(super) u_indices: Vec<(usize, usize, usize, f64)>,
     pub(super) p_scale_rho: Vec<f64>,
     pub(super) p_scale_p: Vec<f64>,
-    /// Per-voxel k-space source correction for velocity sources in additive mode.
-    ///
-    /// ## Theorem (K-Wave Source Kappa, Treeby & Cox 2010)
-    /// For additive velocity sources, k-Wave applies the half-step leapfrog phase
-    /// correction `ifftshift(cos(c_ref·|k|·dt/2))` evaluated at each source voxel's
-    /// physical position. This compensates for the staggered-time discretisation and
-    /// ensures the injected source spectrum matches the analytic solution to spectral
-    /// accuracy.
-    ///
-    /// After ifftshift, the value at physical position (i,j,k) is:
-    ///   κ(i,j,k) = cos(c_ref·|k_fft[(i+Nx/2)%Nx, (j+Ny/2)%Ny, (k+Nz/2)%Nz]|·dt/2)
-    ///
-    /// Empty when no correction has been set (no k-space filtering applied).
-    pub(super) u_kappa: Vec<f64>,
     /// Per-source-point additive velocity source scale factor `2·c₀·Δt/Δα`
     /// for axis α ∈ {x, y, z} (Cox et al. IEEE IUS 2018; k-wave-python
     /// `kspace_solver.py:533`). Applied multiplicatively in
@@ -192,7 +178,6 @@ impl SourceHandler {
             u_indices,
             p_scale_rho: Vec::new(),
             p_scale_p: Vec::new(),
-            u_kappa: Vec::new(),
             u_scale_x: Vec::new(),
             u_scale_y: Vec::new(),
             u_scale_z: Vec::new(),

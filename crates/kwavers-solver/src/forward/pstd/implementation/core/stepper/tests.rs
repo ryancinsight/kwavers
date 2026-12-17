@@ -627,3 +627,4 @@ fn first_order_checkpoint_matches_an_uninterrupted_run() {
 }
 
 mod dynamic_source_amplitude_call_count;
+mod velocity_source_kappa;
