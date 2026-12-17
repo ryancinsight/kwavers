@@ -418,25 +418,38 @@ P₂(z) = P₀ J_2(2σ)/σ ≈ P₀σ/2 = βP₀² ω₀ z/(2ρ₀c₀³)    for
 The second harmonic grows linearly in z for small σ, confirming the quadratic
 nonlinearity argument: p² generates a component at 2ω₀ via cos²(ω₀τ) = (1 + cos 2ω₀τ)/2.
 
-**Corollary 3.5 (Post-shock sawtooth — Fay solution).** Past the shock (σ ≥ 1) the wave
-becomes a sawtooth whose harmonics decay as
+**Corollary 3.5 (Post-shock harmonics — Blackstock connection and Fay limit).** Past the
+shock (σ > 1) the Fubini series (3.21) no longer holds, because it assumes a single-valued
+waveform. Blackstock (1966) solved the lossless problem exactly: the Earnshaw solution
+P = sin Φ, ω₀τ = Φ − σ sin Φ, cut by a shock at the zero crossing (odd symmetry), gives
+
+```text
+Bₙ(σ) = 2/(nπ) · [ sin Φ_sh + ∫_{Φ_sh}^{π} cos(n(Φ − σ sin Φ)) cos Φ dΦ ],
+Φ_sh = σ sin Φ_sh  (the root in (0, π))                                 (3.25a)
+```
+
+At σ = 1 the shock phase is Φ_sh = 0 and (3.25a) equals the Fubini value (B₁(1) = 2J₁(1) ≈
+0.880), so the spectrum is continuous through shock formation. For large σ, Φ_sh → π and
+(3.25a) tends to the Fay sawtooth
 
 ```text
 Bₙ(σ) = 2 / (n·(1+σ))                                                   (3.25b)
 ```
 
 — every harmonic falls as 1/n (the sawtooth signature) and the whole spectrum decays as
-1/(1+σ). This is the Fay solution; Blackstock (1966) connects it to the pre-shock Fubini
-solution (3.21) through the transition region 1 ≲ σ ≲ 3, where neither is exact (at σ=1 the
-Fubini fundamental is depleted to ≈0.88 P₀ while the sawtooth form starts at P₀).
+1/(1+σ). The sawtooth form is within about 1 % of (3.25a) for σ ≳ 3 but over-predicts in
+the connection region (B₁ = 1 against 0.880 at σ = 1; 0.667 against 0.647 at σ = 2).
 
-*Implementation.* The Fubini pre-shock amplitudes (3.21) are
-`kwavers_physics::analytical::wave::fubini_harmonic_amplitude` / `fubini_harmonic_spectrum`
-/ `fubini_waveform`; the complementary Fay post-shock sawtooth (3.25b) is
-`sawtooth_harmonic_amplitude` / `sawtooth_harmonic_spectrum`. Value-semantic tests verify
-the 1/n harmonic decay, the 1/(1+σ) distance decay, the closed form, and the Fay–Fubini
-discontinuity at σ=1. The Chapter 3 figure script calls the `pykwavers.fubini_waveform`
-binding for Figure 3.3 and only plots the returned pressure samples.
+*Implementation.* `kwavers_physics::analytical::wave::fubini_harmonic_amplitude` /
+`fubini_harmonic_spectrum` evaluate one spectrum for every σ ≥ 0: the Fubini series (3.21)
+for σ ≤ 1 and Blackstock's (3.25a) by Gauss–Legendre quadrature for σ > 1.
+`fubini_waveform` sums the pre-shock series and stays limited to σ < 1. The Fay asymptote
+(3.25b) is `sawtooth_harmonic_amplitude` / `sawtooth_harmonic_spectrum`. Value-semantic
+tests verify the 1/n harmonic decay, the 1/(1+σ) distance decay, continuity at σ = 1,
+Blackstock values at σ = 1.5, 2 and 3 against a Simpson Fourier-series reference, and
+convergence to the sawtooth at large σ. The Chapter 3 figure script calls the
+`pykwavers.fubini_waveform` binding for Figure 3.3 and only plots the returned pressure
+samples.
 
 **Theorem 3.8 (Quadratic Nonlinearity Generates Harmonics — Proof from First Principles).**
 Let p = P₀ cos(ω₀t) be the incident pressure. The nonlinear term (β/ρ₀c₀⁴)∂²p²/∂t² in
