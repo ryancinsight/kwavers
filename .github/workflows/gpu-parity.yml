@@ -23,6 +23,11 @@ on:
     # Nightly at 02:17 UTC; staggered from other Atlas GPU jobs.
     - cron: "17 2 * * *"
   workflow_dispatch:
+    inputs:
+      baseline_ref:
+        description: "Optional pre-change commit SHA for paired hardware timing"
+        required: false
+        type: string
 
 jobs:
   pstd-vulkan:
@@ -160,6 +165,24 @@ jobs:
 
       - name: Kwavers Hephaestus visualization transfer
         run: cargo nextest run --locked -p kwavers --features gpu-visualization --lib --profile heavy --run-ignored ignored-only -E 'test(hephaestus_selection_requires_real_pipeline_transfer)'
+
+      # Use the existing benchmark at the pre-change revision, on the same
+      # physical runner as the candidate. Separate worktrees preserve both
+      # lockfiles and build outputs; no baseline solver code is modified.
+      - name: Check out pre-change PSTD timing baseline
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.baseline_ref != '' }}
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.baseline_ref }}
+          path: pstd-baseline
+          persist-credentials: false
+
+      - name: Measure pre-change homogeneous PSTD release propagation
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.baseline_ref != '' }}
+        working-directory: pstd-baseline
+        run: |
+          git rev-parse HEAD
+          cargo test --release --locked -p kwavers-gpu --features gpu --lib bench_gpu_pstd_bmode_grid -- --ignored --nocapture
 
       - name: Measure uniform and heterogeneous PSTD release propagation
         if: ${{ github.event_name == 'workflow_dispatch' }}
