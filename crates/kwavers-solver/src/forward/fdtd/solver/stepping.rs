@@ -53,6 +53,8 @@ impl GenericFdtdSolver<Array3<f64>> {
     pub(super) fn validate_next_step(&self) -> KwaversResult<()> {
         self.source_handler
             .validate_tone_step(self.config.dt, self.time_step_index)?;
+        // config is public: the GPU flag can be set after construction.
+        self.config.validate_gpu_propagation()?;
         if self.config.temporal_scheme == TemporalScheme::Yoshida4 {
             // config is public, and CPML can be installed after construction.
             // Refuse before touching fields, histories, sources or sensors.

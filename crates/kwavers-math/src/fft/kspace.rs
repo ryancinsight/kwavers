@@ -83,6 +83,52 @@ pub fn wavenumber_vec_positive_nyquist(n: usize, d: f64) -> Vec<f64> {
         .collect()
 }
 
+/// Largest wavenumber magnitude `k_max = ‖(k_x,max, k_y,max, k_z,max)‖` on a
+/// grid of `shape` cells with `spacing`, in the positive-Nyquist convention of
+/// [`wavenumber_vec_positive_nyquist`] that the κ operators are built from.
+///
+/// An even axis contributes `π/d`, an odd axis `(n − 1)/n · π/d`, and a
+/// singleton axis only `k = 0`: it carries no modes.
+#[must_use]
+pub fn kspace_max_wavenumber(shape: [usize; 3], spacing: [f64; 3]) -> f64 {
+    shape
+        .into_iter()
+        .zip(spacing)
+        .map(|(n, d)| {
+            let k = wavenumber_vec_positive_nyquist(n, d)
+                .into_iter()
+                .fold(0.0_f64, |m, k| m.max(k.abs()));
+            k * k
+        })
+        .sum::<f64>()
+        .sqrt()
+}
+
+/// Largest stable leapfrog step of the κ-corrected spectral operator.
+///
+/// With `κ = sinc(c_ref·Δt·|k|/2)` multiplying both spectral derivatives
+/// (Treeby & Cox 2010, J. Biomed. Opt. 15(2) 021314, Eq. 11), a mode in a
+/// medium of speed `c` advances with `ω·Δt = 2·(c/c_ref)·sin(c_ref·Δt·|k|/2)`.
+/// It stays inside the leapfrog edge `ω·Δt ≤ 2` for every `Δt` when
+/// `c_max ≤ c_ref`, and otherwise needs
+///
+/// `Δt ≤ 2/(c_ref·k_max)·asin(c_ref/c_max)`,
+///
+/// the bound of k-Wave's `checkStability.m`. `reference_speed = 0` is the
+/// uncorrected operator `κ = 1` (Fourier PSTD, Liu 1997, Microw. Opt.
+/// Technol. Lett. 15(3) 158), the `c_ref → 0` limit `2/(c_max·k_max)`.
+/// Returns `f64::INFINITY` when no step is unstable.
+#[must_use]
+pub fn kspace_time_step_limit(reference_speed: f64, max_speed: f64, max_wavenumber: f64) -> f64 {
+    if max_speed <= reference_speed || max_wavenumber == 0.0 || max_speed <= 0.0 {
+        f64::INFINITY
+    } else if reference_speed <= 0.0 {
+        2.0 / (max_speed * max_wavenumber)
+    } else {
+        2.0 / (reference_speed * max_wavenumber) * (reference_speed / max_speed).asin()
+    }
+}
+
 impl KSpaceCalculator {
     /// Generate 3D k-squared array for Laplacian operations
     ///
@@ -204,6 +250,39 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn max_wavenumber_counts_only_modes_the_grid_carries() {
+        use super::kspace_max_wavenumber;
+        use std::f64::consts::PI;
+        let (dx, dy) = (1.0e-3, 2.0e-3);
+        // Even x: π/dx. Odd y (9): 4/9 · 2π/dy. Singleton z: nothing.
+        let k = kspace_max_wavenumber([8, 9, 1], [dx, dy, 5.0e-4]);
+        let expected = (PI / dx).hypot(8.0 / 9.0 * PI / dy);
+        assert!(
+            (k - expected).abs() <= 1e-12 * expected,
+            "{k} vs {expected}"
+        );
+    }
+
+    #[test]
+    fn time_step_limit_is_k_waves_bound() {
+        use super::kspace_time_step_limit;
+        let k_max = 3.0_f64.sqrt() * std::f64::consts::PI / 1.0e-3;
+        let (c_ref, c_max) = (1500.0, 2500.0);
+        let bound = kspace_time_step_limit(c_ref, c_max, k_max);
+        assert_eq!(bound, 2.0 / (c_ref * k_max) * (c_ref / c_max).asin());
+        // At the bound the fastest mode sits on the leapfrog edge ω·Δt = 2.
+        let edge = 2.0 * c_max / c_ref * (0.5 * c_ref * bound * k_max).sin();
+        assert!((edge - 2.0).abs() < 1e-12, "ω·Δt = {edge}");
+        // c_max ≤ c_ref: unconditionally stable.
+        assert_eq!(kspace_time_step_limit(c_max, c_max, k_max), f64::INFINITY);
+        // κ = 1 (c_ref = 0) is the Fourier-PSTD limit and the c_ref → 0 limit.
+        let fourier = kspace_time_step_limit(0.0, c_max, k_max);
+        assert_eq!(fourier, 2.0 / (c_max * k_max));
+        let tiny = kspace_time_step_limit(1.0e-6, c_max, k_max);
+        assert!((tiny - fourier).abs() <= 1e-9 * fourier);
     }
 
     /// Odd `n` keeps the top positive bin `(n−1)/2` at `+(n−1)/2·dk` and its

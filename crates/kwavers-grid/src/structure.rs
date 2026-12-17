@@ -2,6 +2,7 @@
 //!
 //! This module defines the core grid structure for spatial discretization.
 
+pub use super::bounds::Bounds;
 use super::coordinates::sample_index;
 use super::error::GridError;
 use eunomia::FloatElement;
@@ -11,33 +12,6 @@ use log::debug;
 
 /// Epsilon for floating point comparisons of grid spacing (crate SSOT).
 pub(crate) const GRID_SPACING_EQUALITY_EPSILON: f64 = 1e-10;
-
-/// Spatial bounds for a region
-#[derive(Debug, Clone, Copy)]
-pub struct Bounds {
-    /// Minimum coordinates [x, y, z]
-    pub min: [f64; 3],
-    /// Maximum coordinates [x, y, z]
-    pub max: [f64; 3],
-}
-
-impl Bounds {
-    /// Create new bounds
-    #[must_use]
-    pub fn new(min: [f64; 3], max: [f64; 3]) -> Self {
-        Self { min, max }
-    }
-
-    /// Get the center point
-    #[must_use]
-    pub fn center(&self) -> [f64; 3] {
-        [
-            (self.min[0] + self.max[0]) / 2.0,
-            (self.min[1] + self.max[1]) / 2.0,
-            (self.min[2] + self.max[2]) / 2.0,
-        ]
-    }
-}
 
 /// GridDimension selector for coordinate generation
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

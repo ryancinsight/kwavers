@@ -1,6 +1,7 @@
 #![doc = include_str!("../README.md")]
 
 pub mod adapter;
+pub mod bounds;
 pub mod config;
 pub mod coordinates;
 pub mod error;

@@ -1,5 +1,6 @@
 mod ivp_velocity;
 mod second_order_contract;
+mod stability;
 
 use super::{pstd_source_gain, pstd_source_time_shift_samples, PSTDSolver};
 use crate::fdtd::SourceHandler;
@@ -211,6 +212,7 @@ impl PSTDSolver {
         // Density and sound speed come from the shared sampler below, which
         // carries the same homogeneous fast path this block used to duplicate.
         let materials = MaterialFields::sample(medium, &grid);
+        stability::validate(&config, &grid, c_ref, &materials.c0)?;
 
         // The recorder holds the initial state plus one record per step, so
         // `nt` must leave room for that extra record. `nt` is caller input:
