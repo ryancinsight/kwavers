@@ -49,6 +49,8 @@ from typing import Dict, List, Optional, Tuple, Union
 import numpy as np
 from numpy.typing import NDArray
 
+from ._comparison_metrics import compute_error_metrics
+
 
 def _array_fingerprint(array: NDArray) -> Dict[str, Union[str, List[int]]]:
     """Create a deterministic fingerprint for numpy arrays used in cache keys."""
@@ -923,53 +925,6 @@ class KWavePythonBridge:
 # ============================================================================
 # Utility Functions: Comparison and Validation
 # ============================================================================
-
-
-def compute_error_metrics(
-    reference: NDArray[np.float64], test: NDArray[np.float64]
-) -> Dict[str, float]:
-    """
-    Compute error metrics between reference and test data.
-
-    Mathematical Specifications:
-    - L2 error: ||test - ref||_2 / ||ref||_2
-    - L∞ error: max|test - ref| / max|ref|
-    - RMSE: sqrt(mean((test - ref)²))
-    - Max absolute error: max|test - ref|
-    - RMS ratio: rms(test) / rms(ref)
-
-    Args:
-        reference: Reference data (e.g., k-Wave)
-        test: Test data (e.g., pykwavers)
-
-    Returns:
-        Dictionary of error metrics
-    """
-    # Ensure same length
-    min_len = min(len(reference.flatten()), len(test.flatten()))
-    ref = reference.flatten()[:min_len]
-    tst = test.flatten()[:min_len]
-
-    # Compute metrics
-    l2_error = np.linalg.norm(tst - ref) / np.linalg.norm(ref)
-    linf_error = np.max(np.abs(tst - ref)) / np.max(np.abs(ref))
-    rmse = np.sqrt(np.mean((tst - ref) ** 2))
-    max_abs_error = np.max(np.abs(tst - ref))
-
-    # Correlation coefficient
-    correlation = np.corrcoef(ref, tst)[0, 1]
-
-    # Amplitude ratio: correlation is blind to a pure gain error (#1512).
-    rms_ratio = np.sqrt(np.mean(tst**2)) / np.sqrt(np.mean(ref**2))
-
-    return {
-        "l2_error": l2_error,
-        "linf_error": linf_error,
-        "rmse": rmse,
-        "max_abs_error": max_abs_error,
-        "correlation": correlation,
-        "rms_ratio": rms_ratio,
-    }
 
 
 def validate_against_acceptance_criteria(

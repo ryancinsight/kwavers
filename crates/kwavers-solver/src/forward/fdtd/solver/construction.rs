@@ -341,7 +341,7 @@ impl GenericFdtdSolver<Array3<f64>> {
             (None, None, None)
         };
 
-        let staggered_density = materials.staggered_density();
+        let staggered_density = kwavers_medium::material_fields::StaggeredDensity::new(&materials);
 
         Ok(Self {
             config,
