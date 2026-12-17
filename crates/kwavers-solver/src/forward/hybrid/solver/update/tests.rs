@@ -321,3 +321,46 @@ fn a_source_beside_a_shared_face_radiates_as_in_a_single_method_run() {
         }
     }
 }
+
+#[test]
+fn update_and_step_forward_agree_on_the_face_planes() {
+    // #1844 (M1): `update` ran the conservation rescale on both face planes
+    // after assembly and `step_forward` did not, so a quiet 1 µPa source
+    // beside a PSTD | FDTD face, whose face traces sit under the old absolute
+    // 1e-10 Pa² floor, was flattened on one path and kept on the other.
+    use crate::interface::Solver;
+    let split = [
+        DomainRegion::new((0, 0, 0), (6, N, N), DomainType::PSTD, 1.0),
+        DomainRegion::new((6, 0, 0), (N, N, N), DomainType::FDTD, 1.0),
+    ];
+    let src = (6, 6, 6);
+    let from_update = step_once(&split, &[point_source(src, 1.0e-6)]);
+
+    let grid = Grid::new(N, N, N, DX, DX, DX).unwrap();
+    let medium =
+        HomogeneousMedium::from_minimal(DENSITY_WATER_NOMINAL, SOUND_SPEED_WATER_SIM, &grid);
+    let mut solver = solver_with(&grid, &medium, &split);
+    let position = (src.0 as f64 * DX, src.1 as f64 * DX, src.2 as f64 * DX);
+    solver
+        .add_source(Box::new(PointSource::new(
+            position,
+            Arc::new(ConstantSignal(1.0e-6)),
+        )))
+        .unwrap();
+    Solver::step_forward(&mut solver).unwrap();
+
+    let p_idx = UnifiedFieldType::Pressure.index();
+    let pressure = solver.pressure_field();
+    assert!(pressure[[6, 6, 6]] > 5.0e-7, "quiet source lost");
+    for plane in [5, 6] {
+        for j in 0..N {
+            for k in 0..N {
+                assert_eq!(
+                    pressure[[plane, j, k]],
+                    from_update[[p_idx, plane, j, k]],
+                    "trait step and update differ at ({plane},{j},{k})"
+                );
+            }
+        }
+    }
+}

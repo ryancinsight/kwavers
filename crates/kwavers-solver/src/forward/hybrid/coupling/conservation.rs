@@ -7,15 +7,19 @@ use leto::Array3;
 /// Conservation enforcer for interface coupling
 #[derive(Debug)]
 pub struct HybridCouplingConservationEnforcer {
-    /// Conservation tolerance
-    tolerance: f64,
+    /// Relative round-off per sample: a trace of `N` samples whose centred
+    /// energy is at most `(N·roundoff)²·Σu²` carries no variation that
+    /// floating-point subtraction of its mean can resolve.
+    roundoff: f64,
 }
 
 impl HybridCouplingConservationEnforcer {
     /// Create a new conservation enforcer
     #[must_use]
     pub fn new(_geometry: &InterfaceGeometry) -> Self {
-        Self { tolerance: 1e-10 }
+        Self {
+            roundoff: f64::EPSILON,
+        }
     }
 
     /// Enforce conservation laws on transferred fields.
@@ -66,6 +70,15 @@ impl HybridCouplingConservationEnforcer {
     /// `alpha = 1` and `v = u`, so a conservative transfer is left unchanged
     /// (Farhat, Lesoinne & Le Tallec 1998, CMAME 157:95–114: interface
     /// transfers conserve the quantity leaving the source subdomain).
+    ///
+    /// The numerator is evaluated as `||s - m_s||_2^2`, equal to
+    /// `||s||_2^2 - N m_s^2` but free of its cancellation on a large mean,
+    /// and `z` counts as zero only below the round-off of subtracting the
+    /// mean, `||z||_2^2 <= (N eps)^2 ||u||_2^2` (Higham 2002, *Accuracy and
+    /// Stability of Numerical Algorithms*, 2nd ed., Sec. 4.2: summation
+    /// error `<= (N-1) eps sum|x_i|`). Both are homogeneous of degree two, so
+    /// `enforce(λu, λs) = λ·enforce(u, s)`: the transfer is unit-scale
+    /// invariant.
     fn enforce_integral_and_energy(
         &self,
         fields: &mut Array3<f64>,
@@ -75,22 +88,19 @@ impl HybridCouplingConservationEnforcer {
         let n = (source.len()) as f64;
         let interpolated_mean = interpolated.iter().sum::<f64>() / n;
         let source_mean = source.iter().sum::<f64>() / n;
-        let source_energy: f64 = source.iter().map(|x| x * x).sum();
-        let centered_energy: f64 = interpolated
-            .iter()
-            .map(|&x| {
-                let centered = x - interpolated_mean;
-                centered * centered
-            })
-            .sum();
+        let centered = |values: &Array3<f64>, mean: f64| -> f64 {
+            values.iter().map(|&x| (x - mean) * (x - mean)).sum()
+        };
+        let centered_energy = centered(interpolated, interpolated_mean);
+        let interpolated_energy: f64 = interpolated.iter().map(|x| x * x).sum();
+        let floor = n * self.roundoff;
 
-        if centered_energy <= self.tolerance {
+        if centered_energy <= floor * floor * interpolated_energy {
             fields.fill(source_mean);
             return;
         }
 
-        let constant_energy = n * source_mean * source_mean;
-        let variable_energy = (source_energy - constant_energy).max(0.0);
+        let variable_energy = centered(source, source_mean);
         let scale = (variable_energy / centered_energy).sqrt();
 
         for (field_value, value) in fields.iter_mut().zip(interpolated.iter()) {
@@ -151,6 +161,41 @@ mod tests {
         let conserved = enforcer.enforce(&interpolated, &interpolated).unwrap();
 
         assert_eq!(conserved, interpolated);
+    }
+
+    /// A 1e-3 Pa variation on a 1e6 Pa mean (relative 1e-9) and a 1e-7 Pa
+    /// trace both survive an exact transfer. Before the relative floor and the
+    /// centred numerator, the first was wiped by `Σs² − N·m²` cancellation and
+    /// the second flattened to its mean under the absolute 1e-10 Pa² floor.
+    #[test]
+    fn enforcement_is_unit_scale_invariant() {
+        let enforcer = HybridCouplingConservationEnforcer::new(&geometry());
+        let shape = [1, 3, 4];
+        let pattern = Array3::from_shape_fn(shape, |[_, j, k]| ((5 * j + 3 * k) % 7) as f64);
+        for (mean, variation) in [(1.0e6, 1.0e-3), (0.0, 1.0e-7), (0.0, 1.0e3)] {
+            let trace = pattern.mapv(|x| mean + variation * x);
+            let conserved = enforcer.enforce(&trace, &trace).unwrap();
+            for (got, want) in conserved.iter().zip(trace.iter()) {
+                assert!(
+                    (got - want).abs() <= 1.0e-6 * variation,
+                    "mean {mean}, variation {variation}: {want} -> {got}"
+                );
+            }
+        }
+        // Rescaling both traces rescales the result.
+        let interpolated = Array3::from_shape_vec([2, 2, 1], vec![1.0, 2.0, 4.0, 8.0]).unwrap();
+        let source = Array3::from_shape_vec([2, 2, 1], vec![3.0, 5.0, 6.0, 10.0]).unwrap();
+        let unit = enforcer.enforce(&interpolated, &source).unwrap();
+        let lambda = 1.0e-9;
+        let scaled = enforcer
+            .enforce(
+                &interpolated.mapv(|x| lambda * x),
+                &source.mapv(|x| lambda * x),
+            )
+            .unwrap();
+        for (got, want) in scaled.iter().zip(unit.iter()) {
+            assert!((got - lambda * want).abs() <= 1.0e-12 * lambda * want.abs());
+        }
     }
 
     #[test]

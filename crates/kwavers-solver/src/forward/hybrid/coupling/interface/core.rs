@@ -81,11 +81,16 @@ impl CouplingInterface {
     /// 1998, CMAME 157:95–114), and written there. The halo of the upper
     /// region is the lower region's last plane and vice versa.
     ///
-    /// The hybrid runs both sub-solvers on one conforming grid, so each halo
-    /// is the neighbour's own face plane: the resampling is exact, the
-    /// conservation scale is one, and both traces leave the coupling as they
-    /// entered it. A source on either side of a face therefore radiates as in
-    /// a single-method run. Before #1844 the start plane of `regions[0]` was
+    /// The hybrid runs both sub-solvers over the whole of one conforming grid
+    /// and assembly (`HybridSolver::advance`) takes each region from its
+    /// owner, so the shared field already is the halo exchange: each halo is
+    /// the neighbour's own face plane, the very plane the trace is read from.
+    /// Such a transfer is the identity and is skipped, so no resampling or
+    /// conservation rescale touches the face planes, both traces leave the
+    /// coupling bit for bit as they entered it, whatever the field's scale,
+    /// and `update` agrees with `step_forward`, which never couples. A source
+    /// on either side of a face therefore radiates as in a single-method run.
+    /// Before #1844 the start plane of `regions[0]` was
     /// copied onto the start plane of `regions[1]` (planes that need not be
     /// adjacent), wiping a source there, and further pairs were never coupled.
     ///
@@ -128,7 +133,7 @@ impl CouplingInterface {
     }
 
     /// Resample the trace on plane `from` onto plane `halo`, conserve it and
-    /// write it there.
+    /// write it there; nothing when `halo` is `from` itself.
     fn transfer_trace(
         &mut self,
         pressure: &mut ArrayViewMut3<'_, f64>,
@@ -137,6 +142,12 @@ impl CouplingInterface {
         from: usize,
         halo: usize,
     ) -> KwaversResult<()> {
+        if from == halo {
+            // The halo is the trace itself: copying it onto itself is exact,
+            // while the conservation rescale is not (it rounds `m + α(u − m)`
+            // and, below its round-off floor, flattens the trace to its mean).
+            return Ok(());
+        }
         let source_trace = face.trace(&pressure.as_view(), from);
         let interpolated = self.interpolation.interpolate(
             &source_trace,

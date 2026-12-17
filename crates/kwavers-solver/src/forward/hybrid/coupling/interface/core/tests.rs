@@ -120,3 +120,30 @@ fn every_adjacent_pair_transfers_a_linear_field_exactly() {
 
     assert_unchanged(&before, &fields);
 }
+
+/// Assembly already put each owner's trace on both face planes, so a
+/// coupling step must leave them bit-identical whatever the field's scale.
+/// Before the identity transfer was skipped, the conservation rescale wiped a
+/// 1e-3 Pa variation on a 1e6 Pa mean (cancellation in `Σs² − N·m²`) and
+/// flattened 1e-7 Pa traces to their mean (an absolute 1e-10 Pa² floor).
+#[test]
+fn small_variations_on_the_face_planes_survive_a_coupling_step() {
+    let grid = Grid::new(4, 6, 5, 1.0e-3, 1.0e-3, 1.0e-3).unwrap();
+    let regions = [region((0, 0, 0), (2, 6, 5)), region((2, 0, 0), (4, 6, 5))];
+    for (mean, variation) in [(1.0e6, 1.0e-3), (0.0, 1.0e-7)] {
+        let mut interface = interface_for(&grid);
+        let before = stack([4, 6, 5], |i, j, k| {
+            mean + variation * ((i * 31 + j * 7 + k * 3) % 11) as f64
+        });
+        let mut fields = before.clone();
+        interface
+            .apply_coupling(&mut fields, &regions, &grid)
+            .unwrap();
+        for (idx, &value) in fields.indexed_iter() {
+            assert_eq!(
+                value, before[idx],
+                "mean {mean} Pa, variation {variation} Pa: coupling changed {idx:?}"
+            );
+        }
+    }
+}
