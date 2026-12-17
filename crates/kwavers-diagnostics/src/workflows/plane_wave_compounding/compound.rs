@@ -29,7 +29,7 @@ use eunomia::Complex;
 use kwavers_analysis::signal_processing::beamforming::{
     beamform_complex_image_das_with_transmit_delays, ImagingDasApodization, ImagingDasConfig,
 };
-use kwavers_core::constants::numerical::{FOUR_PI, TWO_PI};
+use kwavers_core::constants::numerical::TWO_PI;
 use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_math::geometry::delays::plane_wave_transmit_delay;
 use leto::Array2;
@@ -172,13 +172,19 @@ impl PlaneWaveCompound {
 
     /// Transmit arrival time \[s\] of plane wave `angle` at `(x, z)`, from the
     /// first element firing at `t = 0`: `(x sin θ + z cos θ)/c` shifted by the
-    /// lead `(N − 1)/2·pitch·|sin θ|/c` (Montaldo et al. 2009, §II). Pixels ahead
-    /// of the first wavefront, outside the insonified region, get `0`.
+    /// lead `(N − 1)/2·pitch·|sin θ|/c` (Montaldo et al. 2009, §II).
+    ///
+    /// It is negative beside the aperture near the surface
+    /// (`x < −hs − z·cot θ` for θ > 0, mirrored for θ < 0, `hs` the half
+    /// span), where the extended wavefront arrives before the first element
+    /// fires. The round trip `τ_tx + √((x − x_e)² + z²)/c` stays non-negative
+    /// there, since `|x − x_e| ≥ |x + hs|`, so the DAS kernel reads the
+    /// sample the plane wave puts there instead of a receive-only one.
     #[must_use]
     pub fn transmit_delay(&self, angle: f64, x: f64, z: f64) -> f64 {
         let c = self.config.sound_speed;
         let lead = self.half_span() * angle.sin().abs() / c;
-        (plane_wave_transmit_delay(x, z, angle, c) + lead).max(0.0)
+        plane_wave_transmit_delay(x, z, angle, c) + lead
     }
 
     fn half_span(&self) -> f64 {
@@ -187,44 +193,19 @@ impl PlaneWaveCompound {
 
     /// Compute normalized aperture apodization weights.
     ///
-    /// Supported window types: `"hann"`, `"hamming"`, `"blackman"`, `"rect"` (default).
+    /// Supported window types: `"hann"`, `"hamming"`, `"blackman"`, `"rect"`
+    /// (default). The window is the DAS kernel's receive apodization
+    /// ([`ImagingDasApodization::weights`], the symmetric `kwavers_math`
+    /// windows), rescaled to a peak of 1.
+    #[must_use]
     pub fn compute_apodization(&self) -> Vec<f64> {
-        let n = self.config.num_elements;
-        let mut apod = vec![0.0_f64; n];
-
-        match self.config.apodization.as_str() {
-            "hann" => {
-                for (i, w) in apod.iter_mut().enumerate() {
-                    *w = 0.5f64.mul_add(-(TWO_PI * i as f64 / (n as f64 - 1.0)).cos(), 0.5);
-                }
-            }
-            "hamming" => {
-                for (i, w) in apod.iter_mut().enumerate() {
-                    *w = 0.46f64.mul_add(-(TWO_PI * i as f64 / (n as f64 - 1.0)).cos(), 0.54);
-                }
-            }
-            "blackman" => {
-                for (i, w) in apod.iter_mut().enumerate() {
-                    let nn = i as f64 / (n as f64 - 1.0);
-                    *w = 0.08f64.mul_add(
-                        (FOUR_PI * nn).cos(),
-                        0.5f64.mul_add(-(TWO_PI * nn).cos(), 0.42),
-                    );
-                }
-            }
-            _ => {
-                // "rect" or any other — uniform window
-                apod.fill(1.0);
-            }
-        }
-
+        let mut apod = self.das_apodization().weights(self.config.num_elements);
         let max_w = apod.iter().copied().fold(f64::NEG_INFINITY, f64::max);
         if max_w > 0.0 {
             for w in &mut apod {
                 *w = (*w / max_w).clamp(0.0, 1.0);
             }
         }
-
         apod
     }
 
@@ -292,6 +273,8 @@ impl PlaneWaveCompound {
             .map_err(shape_err)
     }
 
+    /// The one parse of the `apodization` string, shared by the transmit
+    /// field and the receive DAS weights.
     fn das_apodization(&self) -> ImagingDasApodization {
         match self.config.apodization.as_str() {
             "hann" => ImagingDasApodization::Hanning,

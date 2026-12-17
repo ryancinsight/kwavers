@@ -246,3 +246,68 @@ fn test_thermal_acoustic_config_uses_plane_wave_geometry() {
         0.3 * plane_wave.element_spacing / plane_wave.sound_speed
     );
 }
+
+/// Pixels beside the aperture near the surface, `x < −hs − z·cot θ`, lie
+/// ahead of the first fired element's wavefront, so their transmit arrival is
+/// negative (Montaldo et al. 2009, §II, eq. 1). `transmit_delay` must report
+/// that signed time, not 0, and beamforming must read the round trip
+/// `τ_tx + r/c`, not the receive-only sample `r/c` the former `max(0)` clamp
+/// selected. The channel data here holds a pulse only at each element's
+/// receive-only delay to the test pixel, so the clamped beamformer returned
+/// `|s| ≈ 1` there.
+#[test]
+fn pixels_ahead_of_the_first_wavefront_are_not_filled_with_receive_only_values() {
+    let config = PlaneWaveCompoundingConfig {
+        num_angles: 2,
+        angle_range: 20.0,
+        num_elements: 16,
+        element_spacing: 0.3e-3,
+        aperture_size: 12.0e-3,
+        lateral_step: 0.25e-3,
+        depth: 2.0e-3,
+        axial_step: 0.1e-3,
+        apodization: "rect".to_owned(),
+        ..Default::default()
+    };
+    let (c, f0, fs) = (
+        config.sound_speed,
+        config.frequency,
+        config.sampling_frequency,
+    );
+    let compounding = PlaneWaveCompound::new(config.clone()).unwrap();
+    let half_span = (config.num_elements as f64 - 1.0) / 2.0 * config.element_spacing;
+    let sigma_t = 0.4 / f0;
+    let n_samples = 256;
+    let last = compounding.num_lateral - 1;
+
+    // (angle index, lateral index): −20° unlit on the right, +20° on the left.
+    for (angle_idx, li) in [(0, last - 1), (1, 1)] {
+        let ai = 2;
+        let theta = compounding.get_angles()[angle_idx].to_radians();
+        let (x, z) = compounding.pixel_position(ai, li);
+        assert!(x.abs() - half_span > z / theta.tan().abs(), "pixel is lit");
+
+        let expected = (x * theta.sin() + z * theta.cos() + half_span * theta.sin().abs()) / c;
+        let tx = compounding.transmit_delay(theta, x, z);
+        assert!(tx < 0.0, "transmit delay {tx} should be negative");
+        assert!((tx - expected).abs() < 1e-15, "{tx} != {expected}");
+        assert!(-tx > 6.0 * sigma_t, "test pulse must clear |τ_tx|");
+
+        let mut iq = Array2::from_elem((config.num_elements, n_samples), Complex::new(0.0, 0.0));
+        for e in 0..config.num_elements {
+            let receive_only = (x - compounding.element_position(e)).hypot(z) / c;
+            for n in 0..n_samples {
+                let dt = n as f64 / fs - receive_only;
+                let env = (-(dt * dt) / (2.0 * sigma_t * sigma_t)).exp();
+                iq[[e, n]] = Complex::from_polar(env, -std::f64::consts::TAU * f0 * receive_only);
+            }
+        }
+
+        let image = compounding.beamform_angle(angle_idx, &iq).unwrap();
+        assert!(
+            image[[ai, li]].norm() < 0.05,
+            "angle {angle_idx}: pixel ({ai}, {li}) took the receive-only echo, |s| = {}",
+            image[[ai, li]].norm()
+        );
+    }
+}
