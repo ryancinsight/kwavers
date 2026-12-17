@@ -37,6 +37,7 @@
 
 ### Fixed
 
+- [patch] `SirtReconstructor` regularizes the current iterate: each iteration takes x − λ·(g_data + ∇R(x)), with the penalty gradient evaluated at x, instead of adding the penalty of a zero model, so Tikhonov, TV and L1 weights act (only smoothness used to). Behaviour change: the default config's Tikhonov 0.01 now shrinks reconstructions; use `RegularizationConfig::none()` for unregularized SIRT/ART (#1386).
 - [patch] `ModelRegularizer2D`/`ModelRegularizer3D` total variation adds the gradient of the smoothed ROF functional Σ√(|D⁺m|² + ε), −div(∇m/√(|∇m|² + ε)) with the backward-neighbour terms and Neumann boundary, from one dimension-generic implementation; 2-D no longer adds m/√ε on a constant model (#1382). `RegularizationConfig::with_tv_epsilon` is new.
 - [patch] The FDTD stability suite steps the production solver at 0.95× its staggered limit (bounded top mode, orders 2 and 4) and drives the production kernels at 1.05× (growth), instead of stopping at 0.45× and checking only constructor rejection above the bound (#1360).
 - [patch] A constructed FDTD solver refuses any `dt` other than its construction step for every temporal scheme, before fields, sources or sensors are touched; leapfrog used to step with stale spectral phase factors, source scaling and a `n·dt` source clock re-based on the new step. `PhysicsCatalog` hands the integrator step to the FDTD plugin, whose `config.dt` must match the step it is driven with (#1762).

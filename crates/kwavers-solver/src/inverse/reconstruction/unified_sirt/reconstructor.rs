@@ -52,14 +52,14 @@ impl SirtReconstructor {
         assert_eq!(n, grid_size.0 * grid_size.1 * grid_size.2);
         assert_eq!(m, (sensor_data.len()));
 
-        if self.config.algorithm == SirtAlgorithm::Sirt
+        if (self.config.algorithm == SirtAlgorithm::Sirt || self.config.regularization.is_active())
             && (!self.config.relaxation_factor.is_finite()
                 || self.config.relaxation_factor <= 0.0
                 || self.config.relaxation_factor > 1.0
                 || sensor_data.iter().any(|value| !value.is_finite()))
         {
             return Err(KwaversError::InvalidInput(
-                "SIRT requires finite data and relaxation in (0, 1]".to_owned(),
+                "SIRT and regularized ART require finite data and relaxation in (0, 1]".to_owned(),
             ));
         }
 
@@ -90,6 +90,7 @@ impl SirtReconstructor {
         let regularizer = ModelRegularizer3D::new(self.config.regularization);
 
         for iteration in 0..self.config.max_iterations {
+            let previous = self.config.regularization.is_active().then(|| x.clone());
             match self.config.algorithm {
                 SirtAlgorithm::Sirt => {
                     x = self.sirt_iteration(
@@ -105,11 +106,8 @@ impl SirtReconstructor {
                 }
             }
 
-            if self.config.regularization.is_active() {
-                let mut image_3d = Self::reshape_to_3d(&x, grid_size);
-                let model_3d = Array3::zeros(grid_size);
-                regularizer.apply_to_gradient(&mut image_3d, &model_3d);
-                x = Self::reshape_to_1d(&image_3d);
+            if let Some(previous) = previous {
+                x = self.regularized_step(&regularizer, &previous, &x, grid_size);
             }
 
             let mut ax = Array1::<f64>::zeros(m);
@@ -262,6 +260,34 @@ impl SirtReconstructor {
         }
 
         Ok(())
+    }
+
+    /// Add the penalty gradient to the data step just taken (kwavers#1386).
+    ///
+    /// The data step `x_data = x − λ·g_data` defines the data-term gradient
+    /// `g_data = (x − x_data)/λ`; for SIRT this is `C·Aᵀ·R·(A·x − b)`, SIRT
+    /// being preconditioned gradient descent on `½‖A·x − b‖²_R` (Gregor &
+    /// Fessler 2015, IEEE TCI 1(1):44–55, §II). The regularizer adds its
+    /// penalty gradient evaluated at the current iterate `x` (Tikhonov `w·x`,
+    /// TV, L1 `w·sign(x)`, smoothness filtering of the gradient), and the step
+    /// `x − λ·(g_data + ∇R(x))` is returned, so the iterate itself, not a zero
+    /// model, is regularized and the penalty is descended, not ascended.
+    fn regularized_step(
+        &self,
+        regularizer: &ModelRegularizer3D,
+        previous: &Array1<f64>,
+        data_step: &Array1<f64>,
+        grid_size: (usize, usize, usize),
+    ) -> Array1<f64> {
+        let step = self.config.relaxation_factor;
+        let data_gradient =
+            Array1::from_shape_fn(previous.len(), |[j]| (previous[j] - data_step[j]) / step);
+        let mut gradient = Self::reshape_to_3d(&data_gradient, grid_size);
+        regularizer.apply_to_gradient(&mut gradient, &Self::reshape_to_3d(previous, grid_size));
+        let gradient = Self::reshape_to_1d(&gradient);
+        Array1::from_shape_fn(previous.len(), |[j]| {
+            step.mul_add(-gradient[j], previous[j])
+        })
     }
 
     // ==================== Helper Functions ====================

@@ -39,7 +39,9 @@ pub struct SirtConfig {
     pub max_iterations: usize,
     /// Relaxation parameter λ ∈ (0, 1] (typical: 0.5).
     pub relaxation_factor: f64,
-    /// Regularization configuration.
+    /// Regularization configuration. Each iteration descends the penalty at
+    /// the current iterate together with the data step, with step λ
+    /// (`relaxation_factor`); the default enables Tikhonov 0.01.
     pub regularization: RegularizationConfig,
     /// Convergence tolerance (relative residual on observable rows for SIRT).
     pub tolerance: f64,

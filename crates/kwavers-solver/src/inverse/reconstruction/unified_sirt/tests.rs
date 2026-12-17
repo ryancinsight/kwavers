@@ -163,3 +163,96 @@ fn art_replaces_the_old_cyclic_row_sweep_with_its_actual_name() {
     assert_eq!(result.iterations, 1);
     assert!(!result.converged);
 }
+
+fn identity_system(n: usize) -> Array2<f64> {
+    Array2::from_shape_fn([n, n], |[i, j]| if i == j { 1.0 } else { 0.0 })
+}
+
+fn regularized_sirt(regularization: RegularizationConfig, iterations: usize) -> SirtConfig {
+    let mut config = SirtConfig::default()
+        .with_regularization(regularization)
+        .with_iterations(iterations);
+    config.tolerance = 0.0;
+    config.min_relative_change = 0.0;
+    config
+}
+
+/// With A = I the regularized SIRT fixed point solves
+/// `(x − b) + w·x = 0`, i.e. `x = b/(1 + w)` (kwavers#1386: the zero model
+/// made Tikhonov a no-op, so the iterate converged to `b`).
+#[test]
+fn sirt_tikhonov_regularizes_the_iterate() {
+    let b = Array1::from_vec([4], vec![1.0, -2.0, 3.0, 0.5]).unwrap();
+    let weight = 0.25;
+    let config = regularized_sirt(RegularizationConfig::none().with_tikhonov(weight), 200);
+    let result = SirtReconstructor::new(config)
+        .reconstruct(&identity_system(4), &b, (4, 1, 1))
+        .unwrap();
+    for (actual, &data) in result.image.iter().zip(b.iter()) {
+        assert!(
+            (actual - data / (1.0 + weight)).abs() < 1e-12,
+            "{actual} vs {data}"
+        );
+    }
+}
+
+fn anisotropic_tv(image: &Array3<f64>) -> f64 {
+    let [nx, ny, _] = image.shape();
+    let mut total = 0.0;
+    for i in 0..nx {
+        for j in 0..ny {
+            if i + 1 < nx {
+                total += (image[[i + 1, j, 0]] - image[[i, j, 0]]).abs();
+            }
+            if j + 1 < ny {
+                total += (image[[i, j + 1, 0]] - image[[i, j, 0]]).abs();
+            }
+        }
+    }
+    total
+}
+
+/// TV regularization denoises a noisy step image (A = I): the regularized
+/// reconstruction has lower total variation and lower error than the
+/// unregularized one, which reproduces the noisy data (kwavers#1386).
+/// Measured: TV 12.2 vs 18.2 and error 0.41 vs 0.67 (truth TV 8). ε = 1e-2
+/// keeps the explicit TV step stable at relaxation 0.5.
+#[test]
+fn sirt_total_variation_denoises_noisy_reconstruction() {
+    let (nx, ny) = (8, 8);
+    let n = nx * ny;
+    let truth = Array3::from_shape_fn([nx, ny, 1], |[i, _, _]| if i < nx / 2 { 0.0 } else { 1.0 });
+    let noise = |idx: usize| {
+        let x = (idx as f64 * 12.9898 + 78.233).sin() * 43_758.545_3;
+        0.3 * (x - x.floor() - 0.5)
+    };
+    let b = Array1::from_shape_fn(n, |[idx]| truth[[idx / ny, idx % ny, 0]] + noise(idx));
+    let a = identity_system(n);
+    let reconstruct = |regularization| {
+        SirtReconstructor::new(regularized_sirt(regularization, 200))
+            .reconstruct(&a, &b, (nx, ny, 1))
+            .unwrap()
+            .image
+    };
+    let plain = reconstruct(RegularizationConfig::none());
+    let tv = reconstruct(
+        RegularizationConfig::none()
+            .with_tv(0.05)
+            .with_tv_epsilon(1e-2),
+    );
+    let error = |image: &Array3<f64>| {
+        image
+            .iter()
+            .zip(truth.iter())
+            .map(|(x, t)| (x - t).powi(2))
+            .sum::<f64>()
+            .sqrt()
+    };
+    assert!(anisotropic_tv(&tv) < 0.75 * anisotropic_tv(&plain));
+    assert!(
+        error(&tv) < 0.7 * error(&plain),
+        "{} vs {}",
+        error(&tv),
+        error(&plain)
+    );
+}
