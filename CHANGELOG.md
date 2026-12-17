@@ -10,10 +10,12 @@
 
 - Move the facade, Physics, Solver, Simulation and Therapy to 6.0.0, Analysis and Diagnostics to 7.0.0, and GPU to 8.0.0. Update all direct requirements together. The unpublished Python binding uses the new graph.
 - Import oscillation-stability analysis from `bubble_dynamics::epstein_plesset_stability`. Use `bjerknes_forces::BjerknesInteractionType` for interaction classification and `bubbly_medium::wood_sound_speed` for the mixture sound speed. For bubble states use `BubbleState::new` to initialize the Keller–Miksis history. Emission and population record literals must supply the new history or regime field from the corresponding simulation.
+- [major] `SpectralMetrics::compute` (re-exported from `forward::hybrid::adaptive_selection`) gains a third argument `reference_amplitude`, the peak `|p|` of the whole field that the dimensionless roughness is measured against (#1424).
 - The optical packet and Fresnel types now originate in Hyperion. The Kwavers solver and source entry points accept the existing SI inputs. Code that constructs the shared packet directly supplies Aequitas position, direction and weight. [Ownership and version decision](docs/adr/147-dimensioned-photon-transport.md).
 
 ### Added
 
+- [minor] kwavers-mesh `TetrahedralMesh::oriented_boundary_faces` returns each boundary face wound outward (the opposite node marks the inside), for BEM surfaces and normals (#1421).
 - [minor] The public photon and scattering modules expose the shared Hyperion packet representation with Aequitas lengths and dimensionless packet weights. The acoustic grid and source adapters use SI quantities at the provider boundary.
 
 - [patch] Delegate optical photon transport to Hyperion. The Kwavers adapter retains sources, material lookup, parallel launches and field scoring. Oblique transparent paths follow the ray direction and internally reflected rays remain in the incident voxel.
@@ -26,7 +28,7 @@
   and secondary-lobe ratios, including negative-phase lobes.
 - [patch] Evaluate the signed uniform array factor at and near spatial
   replicas without dividing nearly canceled sine terms.
-- [major] `HybridSolver::update` takes every source (`&[Arc<dyn Source>]`) and injects each one into the assembled field before both sub-solvers step, so a source in a PSTD region or deep inside a Hybrid region is no longer dropped. Velocity sources are injected into their component, and `HybridPlugin` forwards all context sources instead of the first (#1423).
+- [major] `HybridSolver::update` takes every source (`&[Arc<dyn Source>]`) and injects each one into the assembled field before both sub-solvers step; the PSTD sub-solver takes the sourced pressure into its split densities (ρα += δp/(n·c²), k-Wave's split), so a 1 kPa point source gives 777 Pa in a PSTD region against 829 Pa in an FDTD region (was −219 Pa) and is no longer dropped deep inside a Hybrid region. `Solver::step_forward` runs the same step with the sources from `add_source`, which are no longer registered with the sub-solvers' own handlers. Velocity sources are injected into their component, and `HybridPlugin` forwards all context sources instead of the first (#1423).
 - [major] `AdaptiveMethodSelector::select_methods` takes the medium and reads density and sound speed from it instead of the pressure field, and its smoothness is a dimensionless roughness `|δp|/max|p|` in [0, 1]. Quiet regions no longer score NaN and resolved waves in homogeneous media no longer fall through to DG (#1424).
 - [patch] Hybrid coupling cubic (also Spectral and Adaptive) and linear interpolation no longer clamp target positions inside the source range: end cells use Keys (1981) boundary samples and the leto-ops trilinear stencil, so the identity transfer is exact on every plane (#1417).
 - [patch] Hybrid `CouplingInterface` conservation now imposes the source interface trace's integral and energy on the transferred trace instead of the target's pre-coupling state, so source amplitude reaches the target and waves can enter a quiescent region (#1420).

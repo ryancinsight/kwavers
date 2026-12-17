@@ -1,4 +1,4 @@
-//! Cubic-spline, spectral, and adaptive interpolation for inter-domain coupling.
+//! Cubic-convolution, spectral, and adaptive interpolation for inter-domain coupling.
 
 use super::{InterpolationManager, SourceIndexMap};
 use kwavers_core::error::KwaversResult;
@@ -133,9 +133,10 @@ impl InterpolationManager {
 
     /// Adaptive interpolation — selects method based on local conditions.
     ///
-    /// **Current**: Cubic spline provides C² continuity suitable for most cases.
+    /// **Current**: Keys (1981) cubic convolution with `a = −½`
+    /// (Catmull-Rom): third-order accurate and C¹ continuous, exact for
+    /// quadratics (Keys 1981, IEEE Trans. ASSP 29(6):1153, Sec. III).
     /// **Future**: Could analyze field smoothness and switch to linear/quintic as needed.
-    /// Cubic spline balances accuracy (4th order) with computational cost (Akima 1970).
     /// # Errors
     /// - Returns [`Err`] if an internal constraint is violated.
     ///

@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 pub enum HybridInterpolationScheme {
     /// Linear interpolation (2nd order)
     Linear,
-    /// Cubic spline interpolation (4th order)
+    /// Keys (1981) cubic convolution, `a = −½` (third order, C¹)
     #[default]
     CubicSpline,
     /// Spectral interpolation (machine precision)
