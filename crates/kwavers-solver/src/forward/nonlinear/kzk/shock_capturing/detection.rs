@@ -84,23 +84,22 @@ impl ShockCapture {
                     max_grad_idx = idx;
                 }
             }
-            result.shock_location = Some(max_grad_idx % nz);
-
-            if let Some(z_idx) = result.shock_location {
-                if z_idx > 0 && z_idx < nz - 1 {
-                    let p_before = pressure[[nx / 2, z_idx - 1]];
-                    let p_after = pressure[[nx / 2, z_idx + 1]];
-                    result.shock_strength = Some((p_after - p_before).abs());
-                }
-            }
-
-            if let Some(z_idx) = result.shock_location {
-                result.shock_distance = Some(z_idx as f64 * dz);
-            }
+            // `grad_z` is row-major with shape (nx, nz − 2) and column
+            // `c` holds the central difference centred on pressure plane
+            // z = c + 1, so the flat index splits as (x, c) =
+            // (idx / (nz − 2), idx % (nz − 2)).
+            let (x_idx, z_idx) = Self::shock_cell(max_grad_idx, nz);
+            result.shock_location = Some(z_idx);
+            // Jump across the front on the row where the gradient peaks;
+            // 1 ≤ z_idx ≤ nz − 2, so both neighbours exist.
+            let p_before = pressure[[x_idx, z_idx - 1]];
+            let p_after = pressure[[x_idx, z_idx + 1]];
+            result.shock_strength = Some((p_after - p_before).abs());
+            result.shock_distance = Some(z_idx as f64 * dz);
         }
 
         // 5. Harmonic analysis via FFT
-        result.harmonic_ratios = self.compute_harmonic_ratios(pressure, frequency, dz)?;
+        result.harmonic_ratios = self.compute_harmonic_ratios(pressure, frequency, dz, c0)?;
 
         // 6. Total Harmonic Distortion
         if !result.harmonic_ratios.is_empty() {
@@ -116,10 +115,23 @@ impl ShockCapture {
         Ok(result)
     }
 
+    /// Split a flat `grad_z` index into the `(x, z)` pressure cell it is
+    /// centred on.
+    ///
+    /// `grad_z` has shape `(nx, nz − 2)` in row-major order and column `c`
+    /// differences planes `c` and `c + 2`, so it is centred on plane `c + 1`.
+    pub(super) fn shock_cell(flat_idx: usize, nz: usize) -> (usize, usize) {
+        let interior = nz - 2;
+        (flat_idx / interior, flat_idx % interior + 1)
+    }
+
     /// Compute harmonic distortion ratios from FFT spectrum of the axial pressure.
     ///
     /// IEEE Std 519-2014, §3.1: `P`K` = Σ p\[n\] exp(−i·2π·k·n/N)`.
-    /// Fundamental bin: `k₀ = round(f₀ · N · dz)`.
+    ///
+    /// The line is sampled in space, so the fundamental's spatial frequency
+    /// is `1/λ = f₀/c₀` and its DFT bin is `k₀ = round(f₀ · N · dz / c₀)`
+    /// (N·dz is the record length; N·dz/λ cycles fit in it).
     /// Harmonic ratio: `r_n = |P[n·k₀]| / |P[k₀]|`.
     /// # Errors
     /// - Returns [`Err`] if an internal constraint is violated.
@@ -129,8 +141,9 @@ impl ShockCapture {
         pressure: &Array2<f64>,
         frequency: f64,
         dz: f64,
+        c0: f64,
     ) -> KwaversResult<Vec<f64>> {
-        if frequency <= 0.0 || dz <= 0.0 || pressure.is_empty() {
+        if frequency <= 0.0 || dz <= 0.0 || c0 <= 0.0 || pressure.is_empty() {
             return Ok(Vec::new());
         }
 
@@ -141,7 +154,7 @@ impl ShockCapture {
 
         let centre_line = (0..nz).map(|z| pressure[[nx / 2, z]]).collect::<Vec<_>>();
 
-        let k0_f = frequency * (nz as f64) * dz;
+        let k0_f = frequency * (nz as f64) * dz / c0;
         if k0_f < 0.5 {
             return Ok(Vec::new());
         }
