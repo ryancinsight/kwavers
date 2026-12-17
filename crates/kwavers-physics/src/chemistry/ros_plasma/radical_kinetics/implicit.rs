@@ -453,7 +453,7 @@ mod tests {
             (ROSSpecies::NitricOxide, 1.0, 10_000),
             (ROSSpecies::SingletOxygen, 5e-6, 10_000),
             (ROSSpecies::Superoxide, 1.0, 10),
-            (ROSSSpecies::AtomicHydrogen, 1e-6, 10),
+            (ROSSpecies::AtomicHydrogen, 1e-6, 10),
         ] {
             let mut samples = Vec::with_capacity(5);
             let mut steps = 0;
