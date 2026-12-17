@@ -4,7 +4,7 @@ use kwavers_core::error::KwaversResult;
 use kwavers_grid::Grid;
 use leto::Array3;
 
-use super::config::ReconstructionInterpolationMethod;
+use super::config::{InterpolationKernel, ReconstructionInterpolationMethod};
 
 /// Interpolate value at arbitrary world position.
 ///
@@ -22,20 +22,20 @@ pub fn interpolate_3d(
     grid: &Grid,
     method: &ReconstructionInterpolationMethod,
 ) -> KwaversResult<f64> {
-    method.ensure_supported()?;
+    let kernel = method.kernel()?;
     let [i, j, k] = grid.continuous_index(position);
     let i = i.clamp(0.0, (grid.nx - 1) as f64);
     let j = j.clamp(0.0, (grid.ny - 1) as f64);
     let k = k.clamp(0.0, (grid.nz - 1) as f64);
 
-    Ok(match method {
-        ReconstructionInterpolationMethod::NearestNeighbor => {
+    Ok(match kernel {
+        InterpolationKernel::Nearest => {
             let i = i.round() as usize;
             let j = j.round() as usize;
             let k = k.round() as usize;
             field[[i.min(grid.nx - 1), j.min(grid.ny - 1), k.min(grid.nz - 1)]]
         }
-        _ => trilinear_interpolation(field, i, j, k, grid),
+        InterpolationKernel::Trilinear => trilinear_interpolation(field, i, j, k, grid),
     })
 }
 
