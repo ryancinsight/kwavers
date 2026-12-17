@@ -2640,6 +2640,7 @@ dependencies = [
  "kwavers-math",
  "kwavers-medium",
  "leto",
+ "leto-ops",
  "log",
  "ritk-image",
  "ritk-io",

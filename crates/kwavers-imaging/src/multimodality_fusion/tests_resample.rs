@@ -5,7 +5,7 @@
 
 use super::{
     FusionEngine, FusionParameters, ImageData, ImageModality, MultimodalityFusionMethod,
-    RegistrationTransform,
+    RegistrationTransform, TransformationType,
 };
 use leto::{Array2, Array3};
 
@@ -22,7 +22,17 @@ fn image(data: Array3<f64>, spacing: (f64, f64, f64), origin: (f64, f64, f64)) -
 }
 
 fn resample(reference: &ImageData, floating: &ImageData, matrix: [f64; 16]) -> Array3<f64> {
+    resample_as(reference, floating, matrix, TransformationType::Rigid)
+}
+
+fn resample_as(
+    reference: &ImageData,
+    floating: &ImageData,
+    matrix: [f64; 16],
+    transform_type: TransformationType,
+) -> Array3<f64> {
     let mut transform = RegistrationTransform::identity();
+    transform.transform_type = transform_type;
     transform.matrix = Array2::from_shape_vec([4, 4], matrix.to_vec()).unwrap();
     let engine = FusionEngine::new(FusionParameters {
         method: MultimodalityFusionMethod::Overlay,
@@ -94,4 +104,24 @@ fn rotation_pulls_back_through_the_inverse_transform() {
             );
         }
     }
+}
+
+/// An affine floating → reference map x_ref = 2·x_f pulls back through its
+/// general inverse x_f = x_ref/2: reference voxel i samples floating index
+/// round(i/2) = [0, 1, 1, 2, 2, 3] (half away from zero). The rigid-only
+/// inverse [Rᵀ, −Rᵀt] gave x_f = 2·x_ref, i.e. [10, 12, 14, 0, 0, 0].
+#[test]
+fn scaled_affine_pulls_back_through_the_general_inverse() {
+    let values =
+        Array3::from_shape_vec([6, 1, 1], vec![10.0, 11.0, 12.0, 13.0, 14.0, 15.0]).unwrap();
+    let floating = image(values, (1.0, 1.0, 1.0), (0.0, 0.0, 0.0));
+    let reference = image(Array3::zeros([6, 1, 1]), (1.0, 1.0, 1.0), (0.0, 0.0, 0.0));
+    let scale_x = [
+        2.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+    ];
+    let out = resample_as(&reference, &floating, scale_x, TransformationType::Affine);
+    assert_eq!(
+        out.iter().copied().collect::<Vec<_>>(),
+        vec![10.0, 11.0, 11.0, 12.0, 12.0, 13.0]
+    );
 }

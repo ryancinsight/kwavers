@@ -19,6 +19,7 @@ kwavers-medium = { path = "../kwavers-medium", version = "6.0.0" }
 coeus-core = { workspace = true }
 eunomia = { workspace = true }
 leto = { workspace = true }
+leto-ops = { workspace = true }
 log = "0.4"
 ritk-image = { workspace = true }
 ritk-io = { workspace = true }
