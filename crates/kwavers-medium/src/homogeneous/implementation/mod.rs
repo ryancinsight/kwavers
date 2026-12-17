@@ -85,6 +85,26 @@ pub struct HomogeneousMedium {
     pub(super) grid_shape: [usize; 3],
 }
 
+/// Power-law absorption in Np/m: `α₀ · (f/f_ref)^y · 100 · ln(10)/20`.
+///
+/// A zero prefactor is exactly zero at every frequency. That product is not
+/// formed with `powf`, so an exponent that would overflow the frequency ratio
+/// still returns zero instead of `0 * Inf`.
+pub(super) fn acoustic_power_law_np_per_m(
+    absorption_alpha: f64,
+    absorption_power: f64,
+    frequency_hz: f64,
+    reference_hz: f64,
+) -> f64 {
+    if absorption_alpha == 0.0 {
+        return 0.0;
+    }
+    absorption_alpha
+        * (frequency_hz / reference_hz).powf(absorption_power)
+        * kwavers_core::constants::DB_TO_NP
+        * 100.0
+}
+
 impl HomogeneousMedium {
     /// Create a new homogeneous medium with specified properties
     pub fn new(density: f64, sound_speed: f64, mu_a: f64, mu_s_prime: f64, grid: &Grid) -> Self {
@@ -121,6 +141,7 @@ impl HomogeneousMedium {
             grid_shape: [grid.nx, grid.ny, grid.nz],
         }
     }
+
     /// Set acoustic properties: bsorption_alpha is the Szabo power-law
     /// prefactor α₀ in dB/(cm·MHz^y) at the 1 MHz reference, bsorption_power is y.
     /// # Errors
@@ -153,6 +174,30 @@ impl HomogeneousMedium {
                 parameter: "nonlinearity".to_owned(),
                 value: nonlinearity,
                 reason: "Nonlinearity must be finite and non-negative".to_owned(),
+            }));
+        }
+
+        // α(f) = α₀ (f/f_ref)^y · 100 cm/m · ln(10)/20 Np/dB. Reject a triple
+        // whose Np/m value is non-finite anywhere from the reference frequency
+        // through one octave above it, before any scalar or cache changes.
+        // α₀ = 0 is exactly 0 on that band, including when y would overflow powf.
+        let at_reference = acoustic_power_law_np_per_m(
+            absorption_alpha,
+            absorption_power,
+            self.reference_frequency,
+            self.reference_frequency,
+        );
+        let at_octave = acoustic_power_law_np_per_m(
+            absorption_alpha,
+            absorption_power,
+            2.0 * self.reference_frequency,
+            self.reference_frequency,
+        );
+        if !at_reference.is_finite() || !at_octave.is_finite() {
+            return Err(KwaversError::Validation(ValidationError::InvalidValue {
+                parameter: "absorption_alpha".to_owned(),
+                value: absorption_alpha,
+                reason: "Absorption power law must be finite from the reference frequency through one octave above it".to_owned(),
             }));
         }
 
