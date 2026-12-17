@@ -29,8 +29,8 @@ impl AcousticSolverBackend for FdtdBackend {
     fn get_intensity_field(&self) -> KwaversResult<Array3<f64>> {
         // Plane-wave approximation: I = p² / (ρc) = p² / Z
         let p = &self.solver.fields.p;
-        let rho = &self.solver.materials.rho0;
-        let c = &self.solver.materials.c0;
+        let rho = &self.solver.materials().rho0;
+        let c = &self.solver.materials().c0;
         let mut result = Array3::<f64>::zeros(p.shape());
         for (p_idx, (&p_val, (&rho_val, &c_val))) in
             p.iter().zip(rho.iter().zip(c.iter())).enumerate()
@@ -52,8 +52,8 @@ impl AcousticSolverBackend for FdtdBackend {
     }
 
     fn get_impedance_field(&self) -> KwaversResult<Array3<f64>> {
-        let rho = &self.solver.materials.rho0;
-        let c = &self.solver.materials.c0;
+        let rho = &self.solver.materials().rho0;
+        let c = &self.solver.materials().c0;
         let mut result = Array3::<f64>::zeros(rho.shape());
         for (idx, (&rho_val, &c_val)) in rho.iter().zip(c.iter()).enumerate() {
             let shape = rho.shape();

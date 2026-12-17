@@ -146,8 +146,15 @@ pub struct GenericFdtdSolver<T> {
     // Wave Fields (p, ux, uy, uz)
     pub fields: kwavers_field::wave::WaveFields,
 
-    // Material Properties (rho0, c0)
-    pub materials: kwavers_medium::material_fields::GenericMaterialFields<T>,
+    /// Material fields sampled at construction (#1761). Every coefficient
+    /// (`ρ₀c₀²`, staggered face densities, relaxation and nonlinear terms,
+    /// source scaling) and the cached CFL bound are built from this one
+    /// sample, and the collocated, spectral and GPU velocity updates read
+    /// `ρ₀` from it, so it is not writable from outside the crate: an edit
+    /// would mix two media and bypass the stability gate. Read it through
+    /// [`GenericFdtdSolver::materials`]; construct a new solver for a new
+    /// medium.
+    pub(crate) materials: kwavers_medium::material_fields::GenericMaterialFields<T>,
 
     // Precomputed fields
     pub(crate) rho_c_squared: T,
@@ -179,6 +186,23 @@ pub struct GenericFdtdSolver<T> {
 }
 
 pub type FdtdSolver = GenericFdtdSolver<Array3<f64>>;
+
+impl<T> GenericFdtdSolver<T> {
+    /// The material fields the solver was constructed with, read-only.
+    ///
+    /// They are frozen at construction (#1761): the coefficients and the CFL
+    /// bound are built from them, so they cannot be edited in place.
+    ///
+    /// ```compile_fail
+    /// fn edit(solver: &mut kwavers_solver::fdtd::FdtdSolver) {
+    ///     solver.materials.rho0.fill(0.1);
+    /// }
+    /// ```
+    #[must_use]
+    pub fn materials(&self) -> &kwavers_medium::material_fields::GenericMaterialFields<T> {
+        &self.materials
+    }
+}
 
 impl<T: std::fmt::Debug> std::fmt::Debug for GenericFdtdSolver<T> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

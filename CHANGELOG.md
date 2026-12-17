@@ -8,6 +8,7 @@
 
 ### Breaking
 
+- [major] `GenericFdtdSolver::materials` is no longer a public field; read it through the new `materials()` accessor. The sampled medium is frozen at construction because `ρ₀c₀²`, the face densities, the source scaling and the CFL bound are built from it while the collocated, spectral and GPU velocity updates read `ρ₀` live, so an in-place edit mixed two media and bypassed the stability gate (#1761). Construct a new solver for a new medium.
 - Move the facade, Physics, Solver, Simulation and Therapy to 6.0.0, Analysis and Diagnostics to 7.0.0, and GPU to 8.0.0. Update all direct requirements together. The unpublished Python binding uses the new graph.
 - Import oscillation-stability analysis from `bubble_dynamics::epstein_plesset_stability`. Use `bjerknes_forces::BjerknesInteractionType` for interaction classification and `bubbly_medium::wood_sound_speed` for the mixture sound speed. For bubble states use `BubbleState::new` to initialize the Keller–Miksis history. Emission and population record literals must supply the new history or regime field from the corresponding simulation.
 - [major] `FdtdAbsorption::PowerLawRelaxation` gains a `uniform: Option<UniformPowerLaw>` field for a run-level power law (#1293). Code that builds the variant as a struct literal must supply it (`uniform: None` keeps the medium's law). `kwavers_core::time::steps_covering` is new public API (#1291).
