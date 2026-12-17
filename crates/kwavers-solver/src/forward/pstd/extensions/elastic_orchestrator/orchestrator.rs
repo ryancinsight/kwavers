@@ -17,7 +17,7 @@
 //! 6. **Sensor recording** — copy the per-component values at masked grid
 //!    points into the recorder matrices.
 
-use super::kspace::{build_kappa, grid_spacing_from_wavenumber, max_p_wave_speed, wavenumber_axis};
+use super::kspace::{build_kappa, grid_spacing_from_wavenumber, max_p_wave_speed};
 use super::leapfrog_step::{propagate_leapfrog_step, seed_stress_from_displacement};
 use super::pml::{ElasticPml, ElasticPmlSpec};
 use super::source_sensor::{
@@ -45,7 +45,7 @@ pub struct ElasticPstdOrchestrator {
     pub(super) medium: ElasticPstdMedium,
     /// Pre-built complex derivative operators with the half-cell k-shift
     /// baked in (matches KWave.jl `pstd_elastic_2d`'s `ddx_k_shift_pos/neg`).
-    derivative_ops: StaggeredDerivativeOps,
+    pub(super) derivative_ops: StaggeredDerivativeOps,
     /// k-space correction factor `sinc(c_ref·dt·|k|/2)` (Tabei et al. 2002).
     /// Pre-computed at construction from the medium's maximum P-wave speed.
     /// Applied to every spectral derivative during stress and velocity updates,
@@ -114,9 +114,9 @@ impl ElasticPstdOrchestrator {
         validate("lame_mu", &medium.lame_mu)?;
         validate("density", &medium.density)?;
 
-        let kx = wavenumber_axis(nx, grid.dx);
-        let ky = wavenumber_axis(ny, grid.dy);
-        let kz = wavenumber_axis(nz, grid.dz);
+        let kx = kwavers_math::fft::KSpaceCalculator::generate_k_axis(nx, grid.dx); // #1814
+        let ky = kwavers_math::fft::KSpaceCalculator::generate_k_axis(ny, grid.dy);
+        let kz = kwavers_math::fft::KSpaceCalculator::generate_k_axis(nz, grid.dz);
         let derivative_ops =
             StaggeredDerivativeOps::build(&kx, &ky, &kz, grid.dx, grid.dy, grid.dz);
 

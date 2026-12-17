@@ -29,7 +29,7 @@ use super::acquisition::TransmissionAcquisition;
 use aequitas::systems::si::units::Meter;
 use kwavers_core::constants::numerical::TWO_PI;
 use kwavers_core::error::{KwaversError, KwaversResult};
-use kwavers_math::fft::{fft_2d_complex, ifft_2d_complex, Complex64};
+use kwavers_math::fft::{fft_2d_complex, ifft_2d_complex, Complex64, KSpaceCalculator};
 use kwavers_transducer::transducers::ElementPosition;
 use leto::{Array2, Array3};
 
@@ -294,17 +294,12 @@ fn apply_phase_screen(
     Ok(())
 }
 
-/// The discrete wavenumber axis for the angular-spectrum method (Goodman 2005).
+/// The discrete wavenumber axis for the angular-spectrum method (Goodman 2005),
+/// from the shared FFT-order generator (correct for odd `n`; kwavers#1814).
 fn wavenumber_axis(n: usize, spacing_m: f64) -> Vec<f64> {
-    (0..n)
-        .map(|i| {
-            let k = if i < n / 2 {
-                i as f64
-            } else {
-                i as f64 - n as f64
-            };
-            TWO_PI * k / (n as f64 * spacing_m)
-        })
+    KSpaceCalculator::generate_k_vector(n, spacing_m)
+        .iter()
+        .copied()
         .collect()
 }
 

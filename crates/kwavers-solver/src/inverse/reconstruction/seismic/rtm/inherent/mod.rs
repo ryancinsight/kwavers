@@ -36,6 +36,8 @@ impl ReverseTimeMigration {
     /// Reference: Baysal et al. (1983), "Reverse time migration",
     /// *Geophysics* **48**(11), 1514–1524.
     /// # Errors
+    /// - Returns `KwaversError::FeatureNotAvailable` if `base_config` fails
+    ///   [`crate::reconstruction::ReconstructionConfig::validate`] (kwavers#1695).
     /// - Propagates any [`crate::KwaversError`] returned by called functions.
     ///
     pub fn migrate_shot(
@@ -45,6 +47,7 @@ impl ReverseTimeMigration {
         receiver_positions: &[(usize, usize, usize)],
         grid: &kwavers_grid::Grid,
     ) -> KwaversResult<()> {
+        self.config.base_config.validate()?;
         let n_time_steps = shot_data.shape()[1];
 
         let source_wavefield = self.forward_propagation(source_position, grid, n_time_steps)?;

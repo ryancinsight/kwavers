@@ -65,39 +65,6 @@ pub(super) fn max_p_wave_speed(medium: &ElasticPstdMedium) -> f64 {
         .fold(0.0_f64, f64::max)
 }
 
-/// Pre-compute the k-space correction `kappa[i,j,k] = sinc(c_ref·dt·|k|/2)`.
-///
-/// `kx`, `ky`, `kz` are the raw wavenumber arrays shaped `(N_α, 1, 1)` built
-/// by `wavenumber_axis`. The full wavenumber magnitude at voxel `(i,j,k)` is
-/// `|k|² = kx`i`² + ky`J`² + kz`K`²`.
-///
-/// At `|k| = 0` (DC mode) the sinc function returns 1.0 by L'Hôpital's
-/// rule, enforced by the `arg < 1e-12` guard.
-/// Build the standard FFTW-convention wavenumber axis for `n` points with
-/// grid spacing `dx`.
-///
-/// Returns an `(n, 1, 1)` array (broadcast-ready for spectral derivative
-/// operators) with:
-/// - `k`i` = i · dk` for `i < n/2` (positive frequencies)
-/// - `k`i` = (i − n) · dk` for `i ≥ n/2` (negative frequencies / Nyquist)
-///
-/// where `dk = 2π / (n · dx)`. The DC mode (`i = 0`) has `k = 0`.
-/// For `n ≤ 1` the array is all zeros (only the DC mode exists).
-pub(super) fn wavenumber_axis(n: usize, dx: f64) -> Array3<f64> {
-    let mut k = Array3::<f64>::zeros([n, 1, 1]);
-    if n <= 1 {
-        return k;
-    }
-    let dk = TWO_PI / (n as f64 * dx);
-    for i in 0..n / 2 {
-        k[[i, 0, 0]] = i as f64 * dk;
-    }
-    for i in n / 2..n {
-        k[[i, 0, 0]] = (i as f64 - n as f64) * dk;
-    }
-    k
-}
-
 /// Recover the grid spacing `dx` from a precomputed complex spectral
 /// derivative operator axis shaped `(n, 1, 1)`.
 ///
@@ -317,6 +284,47 @@ mod tests {
             "kappa at Nyquist = {nyquist_kap:.10}, expected sinc(CFL·π/2) = {expected:.10}, \
              rel_err = {rel_err:.3e}"
         );
+    }
+
+    /// Odd extents: the staggered derivative operator of the highest
+    /// resolvable mode `m = (n−1)/2` must use `k_m = +m·dk` (NumPy/Apollo
+    /// `fftfreq` ordering), and its conjugate bin `n − m` must use `−m·dk`.
+    ///
+    /// Before kwavers#1814 the local `wavenumber_axis` split at `i < n/2`, so
+    /// for `n = 9` bin 4 got `−5·dk` (above Nyquist, wrong sign) and the
+    /// operator pair `D^±` lost Hermitian symmetry; the top mode then
+    /// propagated 1–13 % fast. Reference: Treeby & Cox (2010), J. Biomed.
+    /// Opt. 15(2) 021314, Eq. 16 (`D^± = i·k·exp(±i·k·Δ/2)` over the FFT
+    /// wavenumber grid).
+    #[test]
+    fn odd_extent_top_bin_uses_fftfreq_wavenumber() {
+        let nx = 9usize;
+        let dx = 1e-3_f64;
+        let cp = SOUND_SPEED_WATER_SIM;
+        let dt = 0.3 * dx / cp;
+        let grid = Grid::new(nx, 1, 1, dx, dx, dx).unwrap();
+        let medium = ElasticPstdMedium {
+            lame_lambda: Array3::from_elem([nx, 1, 1], DENSITY_WATER_NOMINAL * cp * cp),
+            lame_mu: Array3::zeros([nx, 1, 1]),
+            density: Array3::from_elem([nx, 1, 1], DENSITY_WATER_NOMINAL),
+        };
+        let orch = ElasticPstdOrchestrator::new(&grid, medium, dt).unwrap();
+        let dk = 2.0 * PI / (nx as f64 * dx);
+        let m = (nx - 1) / 2;
+        for (bin, k_expected) in [(m, m as f64 * dk), (nx - m, -(m as f64) * dk)] {
+            for (sign, op) in [
+                (1.0, &orch.derivative_ops.dkx_pos),
+                (-1.0, &orch.derivative_ops.dkx_neg),
+            ] {
+                let expected = kwavers_math::fft::Complex64::new(0.0, k_expected)
+                    * kwavers_math::fft::Complex64::new(0.0, sign * k_expected * dx * 0.5).exp();
+                let got = op[[bin, 0, 0]];
+                assert!(
+                    (got - expected).norm() < 1e-9 * dk,
+                    "D(sign {sign})[{bin}] = {got}, expected {expected} (k = {k_expected})"
+                );
+            }
+        }
     }
 
     /// k-space correction suppresses temporal dispersion at moderate CFL.

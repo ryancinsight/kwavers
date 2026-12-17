@@ -1,6 +1,6 @@
 //! Reconstruction configuration types and traits
 
-use kwavers_core::error::KwaversResult;
+use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_grid::Grid;
 use leto::{Array2, Array3};
 use serde::{Deserialize, Serialize};
@@ -30,6 +30,18 @@ impl Default for ReconstructionConfig {
             filter: ReconstructionFilterType::Hamming,
             interpolation: ReconstructionInterpolationMethod::Linear,
         }
+    }
+}
+
+impl ReconstructionConfig {
+    /// Validate the configuration before reconstruction.
+    ///
+    /// # Errors
+    /// - Returns `KwaversError::FeatureNotAvailable` if the interpolation
+    ///   method has no kernel (see
+    ///   [`ReconstructionInterpolationMethod::ensure_supported`]).
+    pub fn validate(&self) -> KwaversResult<()> {
+        self.interpolation.ensure_supported()
     }
 }
 
@@ -78,16 +90,64 @@ pub enum ReconstructionInterpolationMethod {
     NearestNeighbor,
     /// Linear interpolation
     Linear,
-    /// Cubic interpolation
+    /// Cubic interpolation (no kernel yet; refused by
+    /// [`Self::ensure_supported`])
     Cubic,
-    /// Sinc interpolation
+    /// Sinc interpolation (no kernel yet; refused by
+    /// [`Self::ensure_supported`])
     Sinc,
+}
+
+/// Interpolation kernels that have an implementation.
+///
+/// [`ReconstructionInterpolationMethod`] keeps variants with no kernel so
+/// saved configurations still deserialize; mapping it onto this enum is
+/// the one place that refuses them, and matching on it is exhaustive, so a
+/// variant added later cannot fall through to another kernel (kwavers#1695).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum InterpolationKernel {
+    /// Nearest sample.
+    Nearest,
+    /// Trilinear interpolation.
+    Trilinear,
+}
+
+impl ReconstructionInterpolationMethod {
+    /// Map this method onto its implemented kernel.
+    pub(crate) fn kernel(&self) -> KwaversResult<InterpolationKernel> {
+        match self {
+            Self::NearestNeighbor => Ok(InterpolationKernel::Nearest),
+            Self::Linear => Ok(InterpolationKernel::Trilinear),
+            Self::Cubic | Self::Sinc => Err(KwaversError::FeatureNotAvailable(format!(
+                "{self:?} reconstruction interpolation has no kernel; use Linear or NearestNeighbor"
+            ))),
+        }
+    }
+
+    /// Check that this method has an implemented kernel.
+    ///
+    /// `Cubic` and `Sinc` stay in the enum so saved configurations still
+    /// deserialize, but they are refused rather than silently replaced by
+    /// trilinear interpolation (kwavers#1695).
+    ///
+    /// # Errors
+    /// - Returns `KwaversError::FeatureNotAvailable` for `Cubic` and `Sinc`.
+    pub fn ensure_supported(&self) -> KwaversResult<()> {
+        self.kernel().map(|_| ())
+    }
 }
 
 /// Base trait for all reconstruction methods
 pub trait Reconstructor {
-    /// Perform reconstruction from sensor data
+    /// Perform reconstruction from sensor data.
+    ///
+    /// Implementations call [`ReconstructionConfig::validate`] first, so a
+    /// configuration that requests an unimplemented interpolation kernel is
+    /// refused instead of being reconstructed with another one.
+    ///
     /// # Errors
+    /// - Returns `KwaversError::FeatureNotAvailable` if `config` fails
+    ///   [`ReconstructionConfig::validate`].
     /// - Returns [`Err`] if an internal constraint is violated.
     ///
     fn reconstruct(
@@ -101,3 +161,6 @@ pub trait Reconstructor {
     /// Get reconstruction type name
     fn name(&self) -> &str;
 }
+
+#[cfg(test)]
+mod tests;

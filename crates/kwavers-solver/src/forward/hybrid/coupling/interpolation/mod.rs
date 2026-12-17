@@ -4,7 +4,9 @@ mod conservative;
 mod cubic;
 mod linear;
 
+use gaia_cartesian::sample_coordinate;
 use kwavers_core::error::KwaversResult;
+use kwavers_grid::sample_index;
 use leto::Array3;
 use serde::{Deserialize, Serialize};
 
@@ -68,7 +70,7 @@ impl SourceIndexMap {
         std::array::from_fn(|axis| {
             let upper = self.shape[axis].saturating_sub(1) as f64;
             if self.spacing[axis] > 0.0 {
-                ((p[axis] - self.origin[axis]) / self.spacing[axis]).clamp(0.0, upper)
+                sample_index(p[axis], self.spacing[axis], self.origin[axis]).clamp(0.0, upper)
             } else {
                 0.0
             }
@@ -77,7 +79,7 @@ impl SourceIndexMap {
 
     /// Physical coordinate of integer index `index` along `axis`.
     pub(super) fn coordinate(&self, axis: usize, index: usize) -> f64 {
-        (index as f64).mul_add(self.spacing[axis], self.origin[axis])
+        sample_coordinate(index as f64, self.spacing[axis], self.origin[axis])
     }
 
     /// Cell measure `Δx·Δy·Δz` of the source samples.

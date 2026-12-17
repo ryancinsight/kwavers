@@ -8,7 +8,6 @@ pub mod coupled_solver;
 pub mod field_coupling;
 pub mod fluid_structure;
 pub mod monolithic;
-pub mod photoacoustic;
 pub mod residual_gas_coupling;
 pub mod thermal_optical;
 
@@ -21,7 +20,6 @@ pub use field_coupling::{
 pub use monolithic::{
     CouplingConvergenceInfo, MonolithicCoupler, NewtonKrylovConfig, PhysicsCoefficients,
 };
-pub use photoacoustic::PhotoacousticSolver;
 pub use residual_gas_coupling::{
     apply_residual_gas_shielding, two_way_transmission, BubblyMediumProps, ShieldedMedium,
 };

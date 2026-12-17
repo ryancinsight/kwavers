@@ -2,6 +2,7 @@
 //!
 //! This module defines the core grid structure for spatial discretization.
 
+use super::coordinates::sample_index;
 use super::error::GridError;
 use eunomia::FloatElement;
 use gaia_cartesian::{sample_coordinate, GridAxisError, UniformGrid};
@@ -252,6 +253,23 @@ impl Grid {
         )
     }
 
+    /// Continuous (fractional) sample index of a physical position, per axis.
+    ///
+    /// The inverse of [`Self::indices_to_coordinates`]:
+    /// `index[a] = (position[a] − origin[a]) / spacing[a]`, without rounding
+    /// or clipping. Interpolators and nearest-sample lookups must use this
+    /// (or [`Self::position_to_indices`]) rather than `position / spacing`,
+    /// which ignores a nonzero origin (kwavers#1729).
+    #[must_use]
+    #[inline]
+    pub fn continuous_index(&self, position: [f64; 3]) -> [f64; 3] {
+        [
+            sample_index(position[0], self.dx, self.origin[0]),
+            sample_index(position[1], self.dy, self.origin[1]),
+            sample_index(position[2], self.dz, self.origin[2]),
+        ]
+    }
+
     /// Get an iterator over the coordinates for a specific dimension.
     /// This returns a statically-dispatched iterator with no heap allocation.
     pub fn coordinates(&self, dim: GridDimension) -> impl Iterator<Item = f64> + '_ {
@@ -323,6 +341,21 @@ impl Grid {
 mod tests {
     use super::{Grid, GridDimension};
     use crate::error::GridError;
+
+    #[test]
+    fn continuous_index_inverts_origin_aware_coordinates() {
+        let mut grid = Grid::new(4, 5, 6, 0.2, 0.3, 0.4).unwrap();
+        grid.origin = [1.0, -2.0, 0.5];
+        let (x, y, z) = grid.indices_to_coordinates(3, 2, 5);
+        let index = grid.continuous_index([x, y, z]);
+        for (got, want) in index.into_iter().zip([3.0, 2.0, 5.0]) {
+            assert!((got - want).abs() < 1e-12, "{got} vs {want}");
+        }
+        assert_eq!(
+            grid.continuous_index([1.1, -2.0, 0.5])[0],
+            (1.1 - 1.0) / 0.2
+        );
+    }
 
     #[test]
     fn coordinate_accessors_use_grid_origin() {

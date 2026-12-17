@@ -2,7 +2,6 @@
 //!
 //! Submodules:
 //! - `numeric_ops`: generic float trait (`NumericOps`)
-//! - `tolerance`: numerical tolerance constants
 //! - `sparse`: sparse matrix operations (CSR, COO, iterative solvers)
 //!
 //! Note: Basic linear algebra operations (solve, inv, LU, QR, Cholesky, symmetric eigen,
@@ -11,7 +10,6 @@
 
 pub mod numeric_ops;
 pub mod sparse;
-pub mod tolerance;
 
 pub use numeric_ops::NumericOps;
 

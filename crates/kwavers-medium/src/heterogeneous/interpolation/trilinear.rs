@@ -14,15 +14,14 @@ use leto::Array3;
 pub struct HetTrilinearInterpolator;
 
 impl HetTrilinearInterpolator {
-    /// Get grid indices for spatial coordinates with bounds checking
+    /// Nearest-sample grid indices for world coordinates, clamped to the grid.
     ///
-    /// **Safety**: All array accesses are bounds-checked per ICSE 2020 standards
+    /// Delegates to [`crate::continuous_to_discrete`], so the heterogeneous
+    /// property lookups and the `*_at` wrappers resolve a world point to the
+    /// same voxel, measured from the grid origin (kwavers#1729).
     #[inline]
     pub fn get_indices(x: f64, y: f64, z: f64, grid: &Grid) -> (usize, usize, usize) {
-        let ix = ((x / grid.dx).round() as usize).clamp(0, grid.nx - 1);
-        let iy = ((y / grid.dy).round() as usize).clamp(0, grid.ny - 1);
-        let iz = ((z / grid.dz).round() as usize).clamp(0, grid.nz - 1);
-        (ix, iy, iz)
+        crate::continuous_to_discrete(x, y, z, grid)
     }
 
     /// Trilinear interpolation for continuous field evaluation.
@@ -48,9 +47,8 @@ impl HetTrilinearInterpolator {
         // For a degenerate axis (extent 1) the only valid index is 0 and
         // there is no next neighbour; the corresponding fractional offset is
         // forced to 0 so the axis term collapses to the single sample.
-        let xi = x / grid.dx;
-        let yi = y / grid.dy;
-        let zi = z / grid.dz;
+        // Fractional sample index measured from the grid origin (kwavers#1729).
+        let [xi, yi, zi] = grid.continuous_index([x, y, z]);
 
         let (i, dxf) = if nx <= 1 {
             (0usize, 0.0_f64)
@@ -195,5 +193,35 @@ mod tests {
             "quasi-2D interpolation returned {} (expected 4.5)",
             v
         );
+    }
+
+    /// On a grid with a nonzero origin, nearest and trilinear lookups resolve
+    /// a world point to the same voxel as `continuous_to_discrete` and
+    /// `Grid::coords` (kwavers#1729). Before the fix both used `x / dx`, so
+    /// properties came from voxel `i + origin/dx`.
+    #[test]
+    fn lookups_measure_from_grid_origin() {
+        let mut grid = Grid::new(6, 1, 1, 1.0e-3, 1.0e-3, 1.0e-3).unwrap();
+        grid.origin = [2.0e-3, -1.0e-3, 0.5e-3];
+        let mut field = Array3::<f64>::zeros((grid.nx, grid.ny, grid.nz));
+        for ix in 0..grid.nx {
+            field[[ix, 0, 0]] = ix as f64;
+        }
+        for ix in 0..grid.nx {
+            let (x, y, z) = grid.coords(ix, 0, 0);
+            assert_eq!(
+                HetTrilinearInterpolator::get_indices(x, y, z, &grid),
+                crate::continuous_to_discrete(x, y, z, &grid)
+            );
+            let nearest = HetTrilinearInterpolator::get_field_value(&field, x, y, z, &grid, false);
+            assert_eq!(nearest, ix as f64, "nearest at voxel {ix}");
+            let x_mid = x + 0.5 * grid.dx;
+            let expected = (ix as f64 + 0.5).min((grid.nx - 1) as f64);
+            let linear = HetTrilinearInterpolator::interpolate(&field, x_mid, y, z, &grid);
+            assert!(
+                (linear - expected).abs() < 1e-9,
+                "trilinear at {ix}+0.5: {linear}"
+            );
+        }
     }
 }
