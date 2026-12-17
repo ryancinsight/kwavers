@@ -41,10 +41,16 @@ impl AmrConservativeInterpolator {
     ///
     /// Traverses the octree and, for every refined node's child, prolongates
     /// the coarse cells that the child covers to the child's (2×) level and
-    /// restricts the patch back onto those same coarse cells — the
-    /// coarse–fine synchronisation of Berger & Colella (1989) §3, in which a
-    /// covered coarse cell holds the average of its fine children. The
-    /// returned field stays on the base lattice of `field`.
+    /// restricts the patch back onto those same coarse cells. The returned
+    /// field stays on the base lattice of `field`.
+    ///
+    /// This is not yet the coarse–fine synchronisation of Berger & Colella
+    /// (1989) §3, which replaces a covered coarse cell with the average of
+    /// its *evolved* fine cells: no fine-level data is stored yet
+    /// (kwavers#1405). The only scheme a constructor sets is
+    /// [`AmrInterpolationScheme::Conservative`], whose restriction inverts
+    /// its prolongation, so the result equals `field` until fine-level
+    /// storage exists.
     ///
     /// A child's bounds are mapped onto the lattice relative to the octree
     /// root ([`kwavers_grid::Bounds::cell_index_ranges`], kwavers#1405), so
@@ -67,7 +73,7 @@ impl AmrConservativeInterpolator {
         Ok(refined_field)
     }
 
-    /// Recursively synchronise the coarse cells under each refined child.
+    /// Recursively prolongate and restrict the coarse cells under each refined child.
     /// # Errors
     /// - Propagates any [`crate::KwaversError`] returned by called functions.
     ///

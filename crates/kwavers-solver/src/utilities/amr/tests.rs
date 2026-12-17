@@ -113,7 +113,8 @@ fn interpolate_to_refined_keeps_the_field_in_place() {
         .unwrap();
 
     // Conservative prolongation followed by averaging restriction returns
-    // each covered coarse cell's own value (Berger & Colella 1989 §3).
+    // each covered coarse cell's own value; no fine-level data exists yet
+    // to synchronise from (kwavers#1405).
     assert!(field
         .iter()
         .zip(refined.iter())
