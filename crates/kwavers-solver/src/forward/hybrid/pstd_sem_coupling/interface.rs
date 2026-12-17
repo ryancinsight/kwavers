@@ -139,36 +139,104 @@ fn sem_node_points(
         .collect()
 }
 
+fn distance_squared(a: &[f64; 3], b: &[f64; 3]) -> f64 {
+    let d = [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    d[2].mul_add(d[2], d[0].mul_add(d[0], d[1] * d[1]))
+}
+
+/// Index and squared distance of the source nearest to `x`.
+fn nearest(sources: &[[f64; 3]], x: &[f64; 3]) -> Option<(usize, f64)> {
+    sources
+        .iter()
+        .map(|s| distance_squared(s, x))
+        .enumerate()
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+}
+
+/// Distance from `sources[index]` to its nearest distinct neighbour (`0`
+/// for a lone node). Interface node lists repeat a node once per grid point
+/// that maps onto it, so coincident copies are skipped.
+fn neighbour_spacing(sources: &[[f64; 3]], index: usize, h: f64) -> f64 {
+    let node = &sources[index];
+    let floor = 1e-18 * h * h;
+    let d2 = sources
+        .iter()
+        .map(|s| distance_squared(s, node))
+        .filter(|&d2| d2 > floor)
+        .fold(f64::INFINITY, f64::min);
+    if d2.is_finite() {
+        d2.sqrt()
+    } else {
+        0.0
+    }
+}
+
 /// Rows of resampling weights from `sources` onto each of `targets`.
 ///
-/// Moving-least-squares shape functions with a linear basis and a Gaussian
-/// weight one grid spacing `h` wide (Lancaster & Salkauskas 1981, Math.
-/// Comp. 37(155):141, Eq. 2.4): `φⱼ(x) = wⱼ(x)·p(xⱼ − x)ᵀ·A⁺(x)·e₀` with
-/// `A = Σⱼ wⱼ p pᵀ`, `p(d) = [1, d/h]`. Each row sums to 1 and reproduces
-/// linear fields exactly (`Σⱼ φⱼ xⱼ = x`), so a continuous linear trace is a
-/// fixed point of the exchange; the pseudo-inverse keeps that on the spanned
-/// subspace when the sources are coplanar. A source that coincides with the
-/// target is injected (`φ = δ`). The former kernel was a Gaussian of width
-/// `0.1·coupling_order` *metres* (0.4 m on a 1 mm grid), which averaged the
-/// whole interface (#1419).
-fn resampling_matrix(
+/// Moving-least-squares shape functions with a linear basis (Lancaster &
+/// Salkauskas 1981, Math. Comp. 37(155):141, Eq. 2.4):
+/// `φⱼ(x) = wⱼ(x)·p(xⱼ)ᵀ·A⁺(x)·p(x)` with `A = Σⱼ wⱼ p(xⱼ) p(xⱼ)ᵀ`,
+/// `p(q) = [1, (q − x̄)/H]` centred on the weighted source centroid
+/// `x̄ = Σⱼ wⱼ xⱼ / Σⱼ wⱼ` and Gaussian weights `wⱼ = exp(−|xⱼ − x|²/2H²)`.
+///
+/// Centring makes `Σⱼ wⱼ p(xⱼ) = A·e₀ = (Σⱼ wⱼ)·e₀`, so
+/// `Σⱼ φⱼ = e₀ᵀ A A⁺ p(x) = 1` whenever `e₀` lies in the range of `A`, which
+/// it always does: rows sum to 1 even when the sources span only a plane or
+/// a line and `A` is singular. The pseudo-inverse then reproduces linear
+/// fields along the spanned directions and extends them as constants along
+/// the rest (#1845). A basis centred on the target `x` lost that: for
+/// coplanar sources a target δ off the plane got row sums `1/(1 + (δ/h)²)`.
+///
+/// The width is `H = max(h, s)`, with `s` the spacing between the source
+/// nearest to `x` and its nearest neighbour, so a coarse SEM interface
+/// (spacing ≫ h) keeps several nodes in the support instead of underflowing
+/// to one. A source that coincides with the target is injected (`φ = δ`).
+/// The former kernel was a Gaussian of width `0.1·coupling_order` *metres*
+/// (0.4 m on a 1 mm grid), which averaged the whole interface (#1419).
+pub(super) fn resampling_matrix(
     targets: &[[f64; 3]],
     sources: &[[f64; 3]],
     h: f64,
 ) -> KwaversResult<Array2<f64>> {
     let mut weights = Array2::<f64>::zeros((targets.len(), sources.len()));
     let mut moment = Array2::<f64>::zeros((4, 4));
-    let basis =
-        |x: &[f64; 3], s: &[f64; 3]| [1.0, (s[0] - x[0]) / h, (s[1] - x[1]) / h, (s[2] - x[2]) / h];
+    let mut kernel = vec![0.0; sources.len()];
     for (row, x) in targets.iter().enumerate() {
-        let squared = |s: &[f64; 3]| basis(x, s)[1..].iter().map(|d| d * d).sum::<f64>();
-        if let Some(col) = sources.iter().position(|s| squared(s) < 1e-18) {
-            weights[[row, col]] = 1.0;
+        let Some((closest, d2)) = nearest(sources, x) else {
+            continue;
+        };
+        if d2 < 1e-18 * h * h {
+            weights[[row, closest]] = 1.0;
             continue;
         }
+        let width = h.max(neighbour_spacing(sources, closest, h));
+        let mut total = 0.0;
+        let mut centroid = [0.0; 3];
+        for (w, s) in kernel.iter_mut().zip(sources) {
+            *w = (-0.5 * distance_squared(s, x) / (width * width)).exp();
+            total += *w;
+            for axis in 0..3 {
+                centroid[axis] = w.mul_add(s[axis], centroid[axis]);
+            }
+        }
+        if total == 0.0 {
+            // Every weight underflowed: the target is far outside the
+            // support of all nodes. Take the nearest one.
+            weights[[row, closest]] = 1.0;
+            continue;
+        }
+        let centroid = centroid.map(|c| c / total);
+        let basis = |q: &[f64; 3]| {
+            [
+                1.0,
+                (q[0] - centroid[0]) / width,
+                (q[1] - centroid[1]) / width,
+                (q[2] - centroid[2]) / width,
+            ]
+        };
         moment.fill(0.0);
-        for s in sources {
-            let (p, w) = (basis(x, s), (-0.5 * squared(s)).exp());
+        for (&w, s) in kernel.iter().zip(sources) {
+            let p = basis(s);
             for a in 0..4 {
                 for b in 0..4 {
                     moment[[a, b]] += w * p[a] * p[b];
@@ -176,9 +244,11 @@ fn resampling_matrix(
             }
         }
         let inverse = leto_ops::pinv(&moment.view())?;
-        for (col, s) in sources.iter().enumerate() {
-            let (p, w) = (basis(x, s), (-0.5 * squared(s)).exp());
-            weights[[row, col]] = w * (0..4).map(|a| p[a] * inverse[[a, 0]]).sum::<f64>();
+        let px = basis(x);
+        let dual: [f64; 4] = std::array::from_fn(|a| (0..4).map(|b| inverse[[a, b]] * px[b]).sum());
+        for (col, (&w, s)) in kernel.iter().zip(sources).enumerate() {
+            let p = basis(s);
+            weights[[row, col]] = w * (0..4).map(|a| p[a] * dual[a]).sum::<f64>();
         }
     }
     Ok(weights)
