@@ -2,7 +2,9 @@
 
 use crate::geometry::SolverGeometry;
 use kwavers_core::constants::numerical::CFL_SAFETY_FACTOR;
+use kwavers_core::constants::REFERENCE_FREQUENCY_HZ;
 use kwavers_core::error::{KwaversResult, MultiError, ValidationError};
+use kwavers_medium::absorption::power_law::power_law_db_cm_to_np_m;
 use leto::Array3;
 use serde::{Deserialize, Serialize};
 
@@ -69,7 +71,52 @@ pub enum FdtdAbsorption {
         band_max_hz: f64,
         /// Relaxation arms, i.e. memory fields per voxel.
         relaxation_arms: usize,
+        /// A run-level power law that replaces the medium's `α₀(x)` and
+        /// `y(x)` at every voxel, or `None` to fit the medium's own fields.
+        #[serde(default)]
+        uniform: Option<UniformPowerLaw>,
     },
+}
+
+impl FdtdAbsorption {
+    /// The run-level power law that outranks the medium's fields, if any.
+    #[must_use]
+    pub const fn uniform_power_law(&self) -> Option<UniformPowerLaw> {
+        match *self {
+            Self::PowerLawRelaxation { uniform, .. } => uniform,
+            Self::Lossless => None,
+        }
+    }
+}
+
+/// A power law `α(f) = α₀·(f / 1 MHz)^y` applied uniformly at every voxel.
+///
+/// This is k-Wave's scalar `medium.alpha_coeff` / `medium.alpha_power` set on
+/// the run, with the same meaning as the PSTD solver's
+/// `AbsorptionMode::PowerLaw { alpha_coeff: Some(_), .. }`: the caller's
+/// coefficient and exponent apply together at every voxel and outrank the
+/// medium, so FDTD and PSTD realise the same power law for the same request
+/// (Treeby & Cox 2010, JASA 127(5), Eq. 9 for the law; ADR 120 for the rule
+/// that coefficient and exponent resolve from one owner).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct UniformPowerLaw {
+    /// Prefactor `α₀` \[dB/(MHz^y·cm)], k-Wave's unit.
+    pub alpha_coeff_db: f64,
+    /// Exponent `y` (dimensionless).
+    pub alpha_power: f64,
+}
+
+impl UniformPowerLaw {
+    /// The prefactor in the medium's SI convention, Np·m⁻¹ at 1 MHz — the unit
+    /// of `MaterialFields::alpha0`.
+    #[must_use]
+    pub fn alpha0_np_m(&self) -> f64 {
+        power_law_db_cm_to_np_m(
+            self.alpha_coeff_db,
+            self.alpha_power,
+            REFERENCE_FREQUENCY_HZ,
+        )
+    }
 }
 
 /// FDTD solver configuration
@@ -229,9 +276,16 @@ impl FdtdConfig {
             band_min_hz,
             band_max_hz,
             relaxation_arms,
+            uniform,
         } = self.absorption
         {
-            let ok = reference_frequency_hz.is_finite()
+            let uniform_ok = uniform.is_none_or(|law| {
+                law.alpha_coeff_db.is_finite()
+                    && law.alpha_coeff_db >= 0.0
+                    && law.alpha_power.is_finite()
+            });
+            let ok = uniform_ok
+                && reference_frequency_hz.is_finite()
                 && reference_frequency_hz > 0.0
                 && band_min_hz.is_finite()
                 && band_max_hz.is_finite()
@@ -243,7 +297,8 @@ impl FdtdConfig {
                     ValidationError::FieldValidation {
                         field: "absorption".to_owned(),
                         value: format!("{:?}", self.absorption),
-                        constraint: "requires 0 < band_min < band_max, f_ref > 0, arms >= 1"
+                        constraint: "requires 0 < band_min < band_max, f_ref > 0, arms >= 1, \
+                                     and a finite uniform alpha_coeff >= 0 and alpha_power"
                             .to_owned(),
                     }
                     .into(),

@@ -36,7 +36,7 @@ pub fn run(
     };
 
     let config = FdtdConfig {
-        absorption: absorption::fdtd_absorption(req)?,
+        absorption: absorption::fdtd_absorption(req),
         dt: req.dt,
         nt: req.time_steps,
         spatial_order: 4,

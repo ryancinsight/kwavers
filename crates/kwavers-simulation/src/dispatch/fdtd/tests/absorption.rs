@@ -11,7 +11,6 @@
 use crate::configs::NonlinearConfig;
 use crate::dispatch::test_support::request;
 use crate::types::SimulationRunRequest;
-use kwavers_core::error::KwaversError;
 use kwavers_grid::Grid;
 use kwavers_medium::homogeneous::HomogeneousMedium;
 use kwavers_solver::config::SolverType;
@@ -125,24 +124,40 @@ fn an_absorbing_medium_attenuates_the_fdtd_run_as_the_power_law_and_pstd() {
     );
 }
 
-/// The relaxation model reads `α₀` and `y` from the medium, so a run-level
-/// coefficient (k-Wave `medium.alpha_coeff` on the run) is refused rather
-/// than dropped.
+/// A run-level coefficient (k-Wave's scalar `medium.alpha_coeff` on the run,
+/// Python's `Simulation.set_alpha_coeff`) applies uniformly with the run's
+/// `alpha_power` and outranks the medium, as PSTD's `AbsorptionMode::PowerLaw
+/// { alpha_coeff: Some(_) }` does. On a lossless medium it must attenuate the
+/// FDTD run as the same law carried by the medium, and as PSTD. Before the fix
+/// the dispatch refused it with `FeatureNotAvailable`.
 #[test]
-fn a_run_level_alpha_coeff_is_refused() {
-    let grid = grid();
-    let medium = medium(0.0, &grid);
-    let nonlinear = NonlinearConfig::default().with_alpha_coeff(0.75);
-    let req = SimulationRunRequest {
-        solver_type: SolverType::FDTD,
-        time_steps: 3,
-        dt: dt(),
-        grid_source: launch(),
-        ..request(&grid, &medium, &nonlinear)
+fn a_run_level_alpha_coeff_attenuates_the_fdtd_run_as_pstd() {
+    let distance_cm = (FAR - NEAR) as f64 * DX * 100.0;
+    let expected = ALPHA0 * (F0 / 1.0e6).powf(GAMMA) * distance_cm;
+    let run_level = NonlinearConfig::default()
+        .with_alpha_coeff(ALPHA0)
+        .with_alpha_power(GAMMA);
+    let loss = |solver_type| {
+        let lossy = far_over_near(solver_type, 0.0, &run_level);
+        let lossless = far_over_near(solver_type, 0.0, &NonlinearConfig::default());
+        -20.0 * (lossy / lossless).log10()
     };
-    let error = super::super::run(&req, Vec::new()).expect_err("refused");
+    let fdtd = loss(SolverType::FDTD);
+    let pstd = loss(SolverType::PSTD);
+    let medium_carried = loss_db(SolverType::FDTD);
+    // Same tolerance as the medium-carried test above.
     assert!(
-        matches!(error, KwaversError::FeatureNotAvailable(ref m) if m.contains("alpha_coeff")),
-        "{error}"
+        (fdtd - expected).abs() < 0.05 * expected,
+        "FDTD loss {fdtd:.3} dB, power law {expected:.3} dB, PSTD {pstd:.3} dB"
+    );
+    assert!(
+        (fdtd - pstd).abs() < 0.05 * expected,
+        "FDTD loss {fdtd:.3} dB against PSTD {pstd:.3} dB"
+    );
+    // The run-level law and the same law on the medium feed the solver the
+    // same fields, so the two FDTD runs agree to rounding.
+    assert!(
+        (fdtd - medium_carried).abs() < 1e-9 * expected,
+        "run-level {fdtd:.6} dB against medium-carried {medium_carried:.6} dB"
     );
 }

@@ -80,6 +80,7 @@ fn fullwave_scatterer_experiment_medium_fits_both_exponents() {
             band_min_hz: 1.0e6,
             band_max_hz: 6.0e6,
             relaxation_arms: 4,
+            uniform: None,
         },
         ..Default::default()
     };
