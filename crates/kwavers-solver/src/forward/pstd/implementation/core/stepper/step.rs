@@ -137,7 +137,7 @@ impl PSTDSolver {
     /// Only the source-free pressure IVP is supported. Time-varying forcing
     /// is rejected at construction or registration rather than mis-scaled.
     ///
-    /// **Homogeneity.** `c_ref = medium.max_sound_speed()` is used for every mode,
+    /// **Homogeneity.** `c_ref = max(c0)` (the shared `kspace_reference_speed`) is used for every mode,
     /// so this propagator is exact only for homogeneous media. Heterogeneous media
     /// must use `KSpaceFirstOrder`, whose first-order split-field system carries `c(x)`
     /// in the equation of state.
