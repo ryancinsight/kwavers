@@ -432,3 +432,83 @@ fn pstd_cpu_gpu_parity_unit_exponent_without_dispersion() {
         "y = 1 no-dispersion GPU/CPU PSTD trace parity failed: max_rel_err = {rel_err:.2e} (threshold 2e-3)"
     );
 }
+
+#[test]
+#[ignore = "requires a GPU device on the GPU parity runner"]
+fn pstd_cpu_gpu_parity_cpml_small_grid() {
+    let shape = [16, 16, 16];
+    let nt = 64;
+    let dx = 1.0e-3;
+    let c0 = 1_500.0;
+    let rho0 = 1_000.0;
+    let dt = 0.3 * dx / c0;
+    let grid = Grid::new(shape[0], shape[1], shape[2], dx, dx, dx).expect("valid grid");
+    let medium = HomogeneousMedium::new(rho0, c0, 0.0, 0.0, &grid);
+    let source = [8, 8, 8];
+    let grid_source = point_pressure_burst_shape(shape, nt, source);
+    let mut sensor_mask = Array3::from_elem(shape, false);
+    sensor_mask[[source[0], source[1], source[2]]] = true;
+
+    use kwavers_boundary::cpml::CPMLConfig;
+    use kwavers_solver::forward::pstd::config::BoundaryConfig;
+    for cfg in [
+        CPMLConfig::default(),
+        CPMLConfig::with_thickness(4).with_alpha(2.0),
+    ] {
+        let gpu = run_gpu_pstd_with_outputs(
+            &grid,
+            &medium,
+            &grid_source,
+            &sensor_mask,
+            GpuPstdRunConfig {
+                time_steps: nt,
+                dt,
+                nonlinear: false,
+                alpha_coeff_db: 0.0,
+                alpha_power: 1.0,
+                power_law_dispersion: PowerLawDispersion::Causal,
+                cpml: Some(cfg.clone()),
+                pml_inside: true,
+            },
+            PstdOutputRequest::with_final_fields(),
+        )
+        .expect("GPU CPML run");
+        let gpu_fields = gpu
+            .final_fields
+            .expect("field comparison requests final GPU state");
+        let cpu = harness::run_cpu_with_boundary(
+            &grid,
+            &medium,
+            &grid_source,
+            source,
+            nt,
+            dt,
+            LOSSLESS,
+            BoundaryConfig::CPML(cfg),
+        );
+        assert_eq!(gpu.sensor_data.len(), nt);
+        assert_eq!(gpu_fields.pressure.len(), cpu.pressure.len());
+        assert!(cpu
+            .trace
+            .iter()
+            .chain(cpu.pressure.iter())
+            .all(|x| x.is_finite()));
+        assert!(gpu.sensor_data.iter().all(|x| x.is_finite()));
+        assert!(gpu_fields.pressure.iter().all(|x| x.is_finite()));
+        assert!(max_abs(&cpu.trace) > 0.0);
+
+        let pressure_error = max_field_rel_err(&cpu.pressure, &gpu_fields.pressure);
+        let trace_error = max_rel_err(
+            &cpu.trace,
+            &gpu.sensor_data
+                .iter()
+                .copied()
+                .map(f64::from)
+                .collect::<Vec<_>>(),
+        );
+        assert!(
+            pressure_error < 1e-3 && trace_error < 1e-3,
+            "CPML GPU/CPU mismatch: field={pressure_error:.2e}, trace={trace_error:.2e}"
+        );
+    }
+}

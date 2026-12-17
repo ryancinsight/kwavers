@@ -1,9 +1,9 @@
+use kwavers_core::error::KwaversResult;
 use kwavers_grid::Grid;
 use kwavers_signal::Signal;
 use kwavers_source::{Apodization, Source};
 use leto::Array3;
 use log::debug;
-use moirai_parallel::{enumerate_mut_with, Adaptive};
 use std::fmt::Debug;
 use std::sync::Arc;
 
@@ -79,29 +79,28 @@ impl LinearArray {
         }
     }
 
-    /// Adjust focus using proper time delays for broadband signals
-    /// This replaces the incorrect phase delay approach
-    pub fn adjust_focus(&mut self, focus_x: f64, focus_y: f64, focus_z: f64, sound_speed: f64) {
-        let c = sound_speed;
-        let spacing = self.element_spacing();
-        let start_x = self.x_pos - self.length / 2.0;
-
-        // Calculate time delays (not phase delays) for proper broadband focusing
-        enumerate_mut_with::<Adaptive, _, _>(&mut self.time_delays, |i, delay| {
-            let x_elem = (i as f64).mul_add(spacing, start_x);
-            let distance = (self.z_pos - focus_z)
-                .mul_add(
-                    self.z_pos - focus_z,
-                    (self.y_pos - focus_y)
-                        .mul_add(self.y_pos - focus_y, (x_elem - focus_x).powi(2)),
-                )
-                .sqrt();
-            *delay = distance / c; // Time delay, not phase delay
-        });
-        debug!(
-            "Adjusted focus to ({}, {}, {}) using time delays",
-            focus_x, focus_y, focus_z
-        );
+    /// Focus the array at `(focus_x, focus_y, focus_z)` with broadband firing
+    /// delays.
+    ///
+    /// Element `i` fires `τ_i = (max_j d_j − d_i)/c` late
+    /// ([`kwavers_math::geometry::delays::focus_firing_delays`]), so the element
+    /// farthest from the focus fires first and every wavefront reaches the
+    /// focus at `max_j d_j / c` (Szabo 2014, §7.3).
+    ///
+    /// # Errors
+    /// - Returns `KwaversError::InvalidInput` if the focus is non-finite,
+    ///   `sound_speed` is not positive and finite, or every element sits on the
+    ///   focus.
+    pub fn adjust_focus(
+        &mut self,
+        focus_x: f64,
+        focus_y: f64,
+        focus_z: f64,
+        sound_speed: f64,
+    ) -> KwaversResult<()> {
+        self.time_delays =
+            super::focus_time_delays(&self.positions(), [focus_x, focus_y, focus_z], sound_speed)?;
+        Ok(())
     }
 
     fn element_spacing(&self) -> f64 {
@@ -211,5 +210,36 @@ mod tests {
         source.for_each_position(&mut |position| visited.push(position));
         assert_eq!(visited, source.positions());
         assert_eq!(visited.len(), 8);
+    }
+
+    /// Szabo (2014) §7.3: firing delay plus flight time to the focus is the
+    /// same for every element, and the farthest element fires first. Before
+    /// #1351 the delay was `d_i/c`, which doubled the arrival spread.
+    #[test]
+    fn focus_delays_bring_every_element_to_the_focus_together() {
+        let c = SOUND_SPEED_WATER_SIM;
+        let (fx, fy, fz) = (2.0e-3, 0.0, 30.0e-3);
+        let mut source = LinearArray::new(
+            30.0e-3,
+            64,
+            (0.0, 0.0, 0.0),
+            Arc::new(NullSignal),
+            c,
+            2.0e6,
+            RectangularApodization,
+        );
+        source.adjust_focus(fx, fy, fz, c).expect("finite focus");
+        let positions = source.positions();
+        let arrival = |i: usize| {
+            let (x, y, z) = positions[i];
+            source.time_delays[i]
+                + ((x - fx).powi(2) + (y - fy).powi(2) + (z - fz).powi(2)).sqrt() / c
+        };
+        for i in 0..positions.len() {
+            assert!((arrival(i) - arrival(0)).abs() < 1e-15, "element {i}");
+        }
+        // Element 0 (x = −15 mm) is farthest from a focus at x = +2 mm.
+        assert!(source.time_delays[0].abs() < 1e-18);
+        assert!(source.adjust_focus(fx, fy, fz, 0.0).is_err());
     }
 }

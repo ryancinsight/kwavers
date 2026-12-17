@@ -206,6 +206,7 @@ fn fourth_order_time_validates_reversible_configuration() {
             band_min_hz: 0.5e6,
             band_max_hz: 3.0e6,
             relaxation_arms: 3,
+            uniform: None,
         },
         ..base.clone()
     };

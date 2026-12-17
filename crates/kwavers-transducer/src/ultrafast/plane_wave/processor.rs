@@ -4,6 +4,7 @@ use super::config::UltrafastPlaneWaveConfig;
 use aequitas::systems::si::quantities::{Angle, Dimensionless, Frequency, Length};
 use aequitas::systems::si::units::{Meter, MeterPerSecond, Radian};
 use kwavers_core::error::{KwaversError, KwaversResult};
+use kwavers_math::geometry::delays::{plane_wave_compounding_delay, receive_delay};
 use leto::{Array1, Array2};
 use std::f64::consts::PI;
 
@@ -13,10 +14,16 @@ use std::f64::consts::PI;
 ///
 /// ## Mathematical Foundation
 ///
-/// For a plane wave with tilt angle θ:
-/// - Transmission delay: `τ_tx(x, θ) = -x·sin(θ) / c`
-/// - Reception delay: `τ_rx(x, y, θ) = (x·sin(θ) + y·cos(θ)) / c`
-/// - Total beamforming delay: `τ(x_elem, y, θ) = (2·x_elem·sin(θ) + y·cos(θ)) / c`
+/// For a plane wave tilted by θ from the array normal (propagating along
+/// `(sin θ, cos θ)`), an element at `x_e` and a pixel at `(x, z)`
+/// (Montaldo et al. 2009, §II):
+/// - Element firing delay: `x_e·sin(θ) / c` (the wavefront through the origin at `t = 0`)
+/// - Transmit leg: `τ_tx(x, z, θ) = (x·sin(θ) + z·cos(θ)) / c`
+/// - Receive leg: `τ_rx(x, z, x_e) = √((x − x_e)² + z²) / c`
+/// - Beamforming delay: `τ(x, z; x_e, θ) = τ_tx + τ_rx`
+///
+/// The laws live in [`kwavers_math::geometry::delays`] so the imaging
+/// workflows share one implementation.
 ///
 /// ## References
 ///
@@ -45,107 +52,95 @@ impl UltrafastPlaneWave {
         })
     }
 
-    /// Compute transmission delays: `τ_tx(x, θ) = -x·sin(θ) / c`.
+    /// Compute element firing delays: `x_e·sin(θ) / c`.
+    ///
+    /// These launch a plane wave along `(sin θ, cos θ)` whose wavefront crosses
+    /// the origin at `t = 0`, the reference of [`Self::beamforming_delays`].
+    /// Elements on the `+x` side fire later. Delays may be negative; add a
+    /// common offset for causal hardware timing.
     ///
     /// Returns one delay per element.
     /// # Errors
-    /// - Propagates any `KwaversError` returned by called functions.
+    /// - Returns `KwaversError::InvalidInput` if no element positions are set.
     ///
     pub fn transmission_delays(&self, tilt_angle: Angle<f64>) -> KwaversResult<Array1<f64>> {
         self.require_elements()?;
         let c = self.config.sound_speed.in_unit::<MeterPerSecond>();
         let sin_theta = tilt_angle.in_unit::<Radian>().sin();
-        let delays: Vec<f64> = self
-            .config
-            .element_positions
-            .iter()
-            .map(|x| -x.in_unit::<Meter>() * sin_theta / c)
-            .collect();
-        Array1::from_vec([delays.len()], delays).map_err(|err| KwaversError::Shape(err.to_string()))
+        self.per_element(|x_e| x_e * sin_theta / c)
     }
 
-    /// Compute reception delays: `τ_rx(x_elem, y, θ) = ((x_elem−x)·sin(θ) + y·cos(θ)) / c`.
+    /// Compute receive delays from pixel `(x, z)`: `√((x − x_e)² + z²) / c`.
+    ///
+    /// The receive leg is independent of the tilt angle, which is kept for API
+    /// symmetry with [`Self::beamforming_delays`].
     ///
     /// Returns one delay per element.
     /// # Errors
-    /// - Propagates any `KwaversError` returned by called functions.
+    /// - Returns `KwaversError::InvalidInput` if no element positions are set.
     ///
     pub fn reception_delays(
         &self,
         x: Length<f64>,
-        y: Length<f64>,
-        tilt_angle: Angle<f64>,
+        z: Length<f64>,
+        _tilt_angle: Angle<f64>,
     ) -> KwaversResult<Array1<f64>> {
         self.require_elements()?;
         let c = self.config.sound_speed.in_unit::<MeterPerSecond>();
-        let sin_theta = tilt_angle.in_unit::<Radian>().sin();
-        let cos_theta = tilt_angle.in_unit::<Radian>().cos();
-        let x = x.in_unit::<Meter>();
-        let y = y.in_unit::<Meter>();
-        let delays: Vec<f64> = self
-            .config
-            .element_positions
-            .iter()
-            .map(|x_elem| (x_elem.in_unit::<Meter>() - x).mul_add(sin_theta, y * cos_theta) / c)
-            .collect();
-        Array1::from_vec([delays.len()], delays).map_err(|err| KwaversError::Shape(err.to_string()))
+        let (x, z) = (x.in_unit::<Meter>(), z.in_unit::<Meter>());
+        self.per_element(|x_e| receive_delay(x, z, x_e, c))
     }
 
-    /// Compute total beamforming delays: `τ = (2·x_elem·sin(θ) + y·cos(θ)) / c`.
+    /// Compute beamforming delays for pixel `(x, z)`:
+    /// `τ = (x·sin(θ) + z·cos(θ) + √((x − x_e)² + z²)) / c`.
     ///
     /// Returns one delay per element.
     /// # Errors
-    /// - Propagates any `KwaversError` returned by called functions.
+    /// - Returns `KwaversError::InvalidInput` if no element positions are set.
     ///
     pub fn beamforming_delays(
         &self,
-        _x: Length<f64>,
-        y: Length<f64>,
+        x: Length<f64>,
+        z: Length<f64>,
         tilt_angle: Angle<f64>,
     ) -> KwaversResult<Array1<f64>> {
         self.require_elements()?;
         let c = self.config.sound_speed.in_unit::<MeterPerSecond>();
-        let sin_theta = tilt_angle.in_unit::<Radian>().sin();
-        let cos_theta = tilt_angle.in_unit::<Radian>().cos();
-        let y = y.in_unit::<Meter>();
-        let delays: Vec<f64> = self
-            .config
-            .element_positions
-            .iter()
-            .map(|x_elem| (2.0 * x_elem.in_unit::<Meter>()).mul_add(sin_theta, y * cos_theta) / c)
-            .collect();
-        Array1::from_vec([delays.len()], delays).map_err(|err| KwaversError::Shape(err.to_string()))
+        let theta = tilt_angle.in_unit::<Radian>();
+        let (x, z) = (x.in_unit::<Meter>(), z.in_unit::<Meter>());
+        self.per_element(|x_e| plane_wave_compounding_delay(x, z, x_e, theta, c))
     }
 
-    /// Compute delay surface for an image grid.
+    /// Compute the beamforming delay surface for an image grid.
     ///
-    /// Returns `[N_elements × N_pixels]` delay matrix (seconds).
+    /// Returns an `[N_elements × N_pixels]` delay matrix (seconds), with pixel
+    /// index `iz·N_x + ix`; each entry is [`Self::beamforming_delays`] for that
+    /// pixel's own `(x, z)`.
     /// # Errors
-    /// - Returns [`Err`] if an internal constraint is violated.
+    /// - None at present: an empty element list yields a `0 × N_pixels` matrix.
     ///
     pub fn delay_surface(
         &self,
         x_pixels: &Array1<Length<f64>>,
-        y_pixels: &Array1<Length<f64>>,
+        z_pixels: &Array1<Length<f64>>,
         tilt_angle: Angle<f64>,
     ) -> KwaversResult<Array2<f64>> {
         let n_elements = self.config.element_positions.len();
-        let n_pixels = x_pixels.len() * y_pixels.len();
+        let n_pixels = x_pixels.len() * z_pixels.len();
         let mut delays = Array2::zeros([n_elements, n_pixels]);
 
         let c = self.config.sound_speed.in_unit::<MeterPerSecond>();
-        let sin_theta = tilt_angle.in_unit::<Radian>().sin();
-        let cos_theta = tilt_angle.in_unit::<Radian>().cos();
+        let theta = tilt_angle.in_unit::<Radian>();
 
-        let mut pixel_idx = 0;
-        for y in y_pixels.iter() {
-            let y = y.in_unit::<Meter>();
-            for _ in x_pixels.iter() {
-                for (elem_idx, &x_elem) in self.config.element_positions.iter().enumerate() {
-                    delays[[elem_idx, pixel_idx]] =
-                        (2.0 * x_elem.in_unit::<Meter>()).mul_add(sin_theta, y * cos_theta) / c;
-                }
-                pixel_idx += 1;
+        let pixels = z_pixels.iter().flat_map(|z| {
+            x_pixels
+                .iter()
+                .map(move |x| (x.in_unit::<Meter>(), z.in_unit::<Meter>()))
+        });
+        for (pixel_idx, (x, z)) in pixels.enumerate() {
+            for (elem_idx, x_e) in self.config.element_positions.iter().enumerate() {
+                delays[[elem_idx, pixel_idx]] =
+                    plane_wave_compounding_delay(x, z, x_e.in_unit::<Meter>(), theta, c);
             }
         }
 
@@ -207,6 +202,16 @@ impl UltrafastPlaneWave {
     #[must_use]
     pub fn compounded_frame_rate(&self, prf: Frequency<f64>) -> Frequency<f64> {
         Frequency::from_base(prf.into_base() / self.num_angles() as f64)
+    }
+
+    fn per_element(&self, delay: impl Fn(f64) -> f64) -> KwaversResult<Array1<f64>> {
+        let delays: Vec<f64> = self
+            .config
+            .element_positions
+            .iter()
+            .map(|x_e| delay(x_e.in_unit::<Meter>()))
+            .collect();
+        Array1::from_vec([delays.len()], delays).map_err(|err| KwaversError::Shape(err.to_string()))
     }
 
     fn require_elements(&self) -> KwaversResult<()> {

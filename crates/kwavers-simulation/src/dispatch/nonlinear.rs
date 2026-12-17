@@ -1,25 +1,34 @@
 //! Nonlinear acoustic solver dispatch.
 //!
 //! Routes `SolverType::Nonlinear` to the Westervelt FDTD solver.
+//!
+//! The Westervelt solver is a second-order-in-time pressure scheme, so the
+//! one excitation it takes from a request is the k-Wave initial-value problem
+//! `p(0) = p0`, `∂p/∂t(0) = 0` (`source.p0`; Treeby & Cox 2010, JBO 15(2),
+//! Sec. 2.4). Time-varying pressure and velocity sources and an initial
+//! velocity are refused rather than dropped (#1290).
 
 use crate::dispatch::shared::trim_initial_recorder_sample;
 use crate::types::{SimulationRunRequest, SimulationRunResult};
 use kwavers_core::error::{KwaversError, KwaversResult};
-use kwavers_grid::Grid;
 use kwavers_solver::forward::nonlinear::westervelt::{
     PropagationDirection, WesterveltFdtd, WesterveltFdtdConfig,
 };
-use kwavers_source::Source;
+use kwavers_source::GridSource;
 
 /// Run a Westervelt nonlinear FDTD simulation.
 ///
-/// Uses the Westervelt FDTD solver for nonlinear acoustic propagation.
-/// Sources are built from the grid source's p0 field as simple point sources.
+/// Uses the Westervelt FDTD solver for nonlinear acoustic propagation. The
+/// grid source's `p0` seeds the pressure field at `t = 0` with zero initial
+/// rate of change.
 ///
 /// # Errors
 ///
-/// Returns an error when nonlinearity is disabled, source construction fails,
-/// or a Westervelt update cannot advance the requested time step.
+/// Returns [`KwaversError::InvalidInput`] when nonlinearity is disabled or
+/// `p0` does not match the grid, [`KwaversError::FeatureNotAvailable`] for a
+/// time-varying source (`p_mask`/`p_signal`, `u_mask`/`u_signal`, `u_tone`)
+/// or an initial velocity `u0`, and propagates a Westervelt update that
+/// cannot advance the requested time step.
 pub fn run(req: &SimulationRunRequest<'_>) -> KwaversResult<SimulationRunResult> {
     let nl = req.nonlinear.cloned().unwrap_or_default();
     if !nl.enabled {
@@ -36,9 +45,19 @@ pub fn run(req: &SimulationRunRequest<'_>) -> KwaversResult<SimulationRunResult>
         propagation_direction: PropagationDirection::Forward,
     };
 
+    reject_unsupported_excitation(&req.grid_source)?;
     let mut solver = WesterveltFdtd::new(config, req.grid, req.medium);
-
-    let sources: Vec<Box<dyn Source>> = build_sources(&req.grid_source, req.grid);
+    if let Some(p0) = req.grid_source.p0.as_ref() {
+        let (nx, ny, nz) = req.grid.dimensions();
+        if p0.shape() != [nx, ny, nz] {
+            return Err(KwaversError::InvalidInput(format!(
+                "Westervelt initial pressure p0 has shape {:?}; the grid is {:?}",
+                p0.shape(),
+                [nx, ny, nz]
+            )));
+        }
+        solver.set_pressure_field(p0.view());
+    }
 
     let n_sensors = 1usize.max(
         req.sensor_mask
@@ -63,7 +82,7 @@ pub fn run(req: &SimulationRunRequest<'_>) -> KwaversResult<SimulationRunResult>
     let grid = req.grid;
     for step in 0..req.time_steps {
         let t = (step as f64) * req.dt;
-        solver.update(req.medium, grid, &sources, t, req.dt)?;
+        solver.update(req.medium, grid, &[], t, req.dt)?;
 
         if let Some(ref mask) = req.sensor_mask {
             let pressure = solver.pressure();
@@ -99,28 +118,34 @@ pub fn run(req: &SimulationRunRequest<'_>) -> KwaversResult<SimulationRunResult>
     })
 }
 
-/// Build a vector of source trait objects from a grid source.
+/// Refuse every grid-source excitation the Westervelt dispatch cannot apply.
 ///
-/// Uses the existing `PointSource` and `NullSignal` types from the domain
-/// layer.  Each non-zero node in `p0` becomes a constant-amplitude point
-/// source at that cell's physical coordinates.
-fn build_sources(gs: &kwavers_source::GridSource, grid: &Grid) -> Vec<Box<dyn Source>> {
-    use kwavers_signal::{NullSignal, Signal};
-    use kwavers_source::PointSource;
-    use std::sync::Arc;
-
-    let p0 = match gs.p0.as_ref() {
-        Some(p) => p,
-        None => return Vec::new(),
-    };
-
-    let signal: Arc<dyn Signal> = Arc::new(NullSignal::new());
-    let mut sources: Vec<Box<dyn Source>> = Vec::new();
-    for ([i, j, k], &val) in p0.indexed_iter() {
-        if val.abs() > 1e-15 {
-            let (x, y, z) = grid.indices_to_coordinates(i, j, k);
-            sources.push(Box::new(PointSource::new((x, y, z), Arc::clone(&signal))));
-        }
+/// Before #1290 these were dropped and the run returned zero pressure.
+fn reject_unsupported_excitation(gs: &GridSource) -> KwaversResult<()> {
+    let unsupported = [
+        ("p_mask", gs.p_mask.is_some()),
+        ("p_signal", gs.p_signal.is_some()),
+        ("u_mask", gs.u_mask.is_some()),
+        ("u_signal", gs.u_signal.is_some()),
+        ("u_tone", gs.u_tone.is_some()),
+        ("u0", gs.u0.is_some()),
+    ];
+    let named: Vec<&str> = unsupported
+        .iter()
+        .filter(|(_, set)| *set)
+        .map(|&(name, _)| name)
+        .collect();
+    if named.is_empty() {
+        Ok(())
+    } else {
+        Err(KwaversError::FeatureNotAvailable(format!(
+            "SolverType::Nonlinear (Westervelt FDTD) takes only an initial pressure p0; \
+             the request also sets {}. Select SolverType::PSTD or SolverType::FDTD with \
+             NonlinearConfig enabled for time-varying sources",
+            named.join(", ")
+        )))
     }
-    sources
 }
+
+#[cfg(test)]
+mod tests;

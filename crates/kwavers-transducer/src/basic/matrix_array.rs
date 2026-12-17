@@ -1,8 +1,8 @@
+use kwavers_core::error::KwaversResult;
 use kwavers_grid::Grid;
 use kwavers_signal::Signal;
 use kwavers_source::{Apodization, Source};
 use log::debug;
-use moirai_parallel::{enumerate_mut_with, Adaptive};
 use std::fmt::Debug;
 use std::sync::Arc;
 
@@ -100,6 +100,11 @@ impl MatrixArray {
         }
     }
 
+    /// Build an array focused at `(focus_x, focus_y, focus_z)`; see
+    /// [`Self::adjust_focus`].
+    ///
+    /// # Errors
+    /// - Returns any error of [`Self::adjust_focus`].
     #[allow(clippy::too_many_arguments)]
     pub fn with_focus<A: Apodization>(
         width: f64,
@@ -114,7 +119,7 @@ impl MatrixArray {
         focus_y: f64,
         focus_z: f64,
         apodization: A,
-    ) -> Self {
+    ) -> KwaversResult<Self> {
         let mut array = Self::new(
             width,
             height,
@@ -126,31 +131,32 @@ impl MatrixArray {
             frequency,
             apodization,
         );
-        array.adjust_focus(focus_x, focus_y, focus_z, sound_speed);
-        array
+        array.adjust_focus(focus_x, focus_y, focus_z, sound_speed)?;
+        Ok(array)
     }
 
-    pub fn adjust_focus(&mut self, focus_x: f64, focus_y: f64, focus_z: f64, sound_speed: f64) {
-        let c = sound_speed;
-        let dx = self.element_spacing_x();
-        let dy = self.element_spacing_y();
-        let start_x = self.x_pos - self.width / 2.0;
-        let start_y = self.y_pos - self.height / 2.0;
-
-        enumerate_mut_with::<Adaptive, _, _>(&mut self.time_delays, |idx, delay| {
-            let ix = idx % self.num_x;
-            let iy = idx / self.num_x;
-            let x_elem = (ix as f64).mul_add(dx, start_x);
-            let y_elem = (iy as f64).mul_add(dy, start_y);
-            let distance = (self.z_pos - focus_z)
-                .mul_add(
-                    self.z_pos - focus_z,
-                    (y_elem - focus_y).mul_add(y_elem - focus_y, (x_elem - focus_x).powi(2)),
-                )
-                .sqrt();
-            *delay = distance / c;
-        });
-        debug!("Adjusted focus to ({}, {}, {})", focus_x, focus_y, focus_z);
+    /// Focus the array at `(focus_x, focus_y, focus_z)` with broadband firing
+    /// delays.
+    ///
+    /// Element `i` fires `τ_i = (max_j d_j − d_i)/c` late
+    /// ([`kwavers_math::geometry::delays::focus_firing_delays`]), so the element
+    /// farthest from the focus fires first and every wavefront reaches the
+    /// focus at `max_j d_j / c` (Szabo 2014, §7.3).
+    ///
+    /// # Errors
+    /// - Returns `KwaversError::InvalidInput` if the focus is non-finite,
+    ///   `sound_speed` is not positive and finite, or every element sits on the
+    ///   focus.
+    pub fn adjust_focus(
+        &mut self,
+        focus_x: f64,
+        focus_y: f64,
+        focus_z: f64,
+        sound_speed: f64,
+    ) -> KwaversResult<()> {
+        self.time_delays =
+            super::focus_time_delays(&self.positions(), [focus_x, focus_y, focus_z], sound_speed)?;
+        Ok(())
     }
 
     fn element_spacing_x(&self) -> f64 {
@@ -293,5 +299,52 @@ mod tests {
         source.for_each_position(&mut |position| visited.push(position));
         assert_eq!(visited, source.positions());
         assert_eq!(visited.len(), 16);
+    }
+
+    /// Szabo (2014) §7.3: the firing delay plus the flight time to the focus is
+    /// the same for every element. Before #1351 the delay was `d_i/c`, so the
+    /// arrival spread doubled instead of cancelling.
+    #[test]
+    fn focus_delays_bring_every_element_to_the_focus_together() {
+        let c = SOUND_SPEED_WATER_SIM;
+        let focus = (1.0e-3, -0.5e-3, 30.0e-3);
+        let source = MatrixArray::with_focus(
+            8.0e-3,
+            6.0e-3,
+            5,
+            4,
+            (0.0, 0.0, 0.0),
+            Arc::new(NullSignal),
+            c,
+            500.0e3,
+            focus.0,
+            focus.1,
+            focus.2,
+            RectangularApodization,
+        )
+        .expect("focused matrix array builds");
+        let arrivals: Vec<f64> = source
+            .positions()
+            .iter()
+            .zip(&source.time_delays)
+            .map(|(&(x, y, z), &delay)| {
+                delay
+                    + ((x - focus.0).powi(2) + (y - focus.1).powi(2) + (z - focus.2).powi(2)).sqrt()
+                        / c
+            })
+            .collect();
+        for arrival in &arrivals {
+            assert!(
+                (arrival - arrivals[0]).abs() < 1e-15,
+                "{arrival} vs {}",
+                arrivals[0]
+            );
+        }
+        let min_delay = source
+            .time_delays
+            .iter()
+            .copied()
+            .fold(f64::INFINITY, f64::min);
+        assert!(min_delay.abs() < 1e-18);
     }
 }

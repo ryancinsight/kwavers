@@ -71,3 +71,40 @@ fn identity_fields_borrow_one_volume() {
         }
     });
 }
+
+#[test]
+fn small_grid_staging_matches_analytic_quartic() {
+    let shape = [32, 42, 1];
+    let grid = Grid::new(32, 42, 1, 1.0, 1.0, 1.0).unwrap();
+    for (cfg, alpha) in [
+        (CPMLConfig::default(), 3.0),
+        (CPMLConfig::default().with_alpha(2.0), 2.0),
+    ] {
+        let profiles = CPMLProfiles::new(&cfg, &grid, 1.0, 0.3).unwrap();
+        let staged = stage(shape, 32 * 42, 0.3, Some(&profiles));
+        let p = staged.as_arrays();
+        for (field, axis, shift) in [
+            (p.x, 0, 0.0),
+            (p.y, 1, 0.0),
+            (p.z, 2, 0.0),
+            (p.sgx, 0, 0.5),
+            (p.sgy, 1, 0.5),
+            (p.sgz, 2, 0.5),
+        ] {
+            for (flat, value) in field.iter().enumerate() {
+                let i = [flat / 42, flat % 42, 0][axis];
+                let t = [15, 20, 0][axis];
+                let n = shape[axis];
+                let q = if i < t {
+                    ((t - i) as f64 - shift) / t as f64
+                } else if i >= n - t {
+                    ((i + t + 1 - n) as f64 + shift) / t as f64
+                } else {
+                    0.0
+                };
+                let expected = (-0.15 * alpha * q.powi(4)).exp() as f32;
+                assert_eq!(value.to_bits(), expected.to_bits());
+            }
+        }
+    }
+}

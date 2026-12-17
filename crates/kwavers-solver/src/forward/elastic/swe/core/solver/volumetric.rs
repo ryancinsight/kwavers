@@ -151,7 +151,7 @@ impl ElasticWaveSolver {
             )
             .into());
         }
-        let steps = (duration_s / dt).ceil() as usize;
+        let steps = kwavers_core::time::steps_covering(duration_s, dt) as usize;
         let schedule = snapshot_schedule(steps, self.volumetric_config.max_snapshots)?;
         let mut recorder = R::try_new(self, schedule)?;
         let mut scratch = ElasticStepScratch::new(nx, ny, nz);
@@ -219,7 +219,7 @@ impl ElasticWaveSolver {
             )
             .into());
         }
-        let steps = (duration_s / dt).ceil() as usize;
+        let steps = kwavers_core::time::steps_covering(duration_s, dt) as usize;
         let schedule = snapshot_schedule(steps, self.volumetric_config.max_snapshots)?;
         let mut scratch = ElasticStepScratch::new(nx, ny, nz);
         let mut current_field = initial_field;

@@ -86,6 +86,7 @@ impl HeterogeneousFactory {
             b_a: nonlinearity.clone(),
             absorption: AbsorptionField::from_base(absorption),
             alpha_power: AbsorptionField::from_base(grid.array_fill(1.0)),
+            absorption_fraction: AbsorptionField::from_base(grid.array_fill(1.0)),
             nonlinearity,
             shear_sound_speed: grid.array_zeros(),
             shear_viscosity_coeff: grid.array_zeros(),

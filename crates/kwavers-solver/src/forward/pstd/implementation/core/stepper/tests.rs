@@ -297,8 +297,8 @@ fn test_source_kappa_equals_cosine() {
     );
 }
 
-fn pstd_grazing_reflection(pml: usize, sigma_factor: f64) -> (f64, f64, f64) {
-    use kwavers_boundary::cpml::{CPMLConfig, PerDimensionAlpha, PerDimensionPML};
+fn pstd_grazing_reflection(pml: usize, sigma_factor: Option<f64>) -> (f64, f64, f64) {
+    use kwavers_boundary::cpml::CPMLConfig;
     const NX: usize = 160;
     const UPPER: usize = 32;
     const H_REF: usize = 140;
@@ -330,12 +330,12 @@ fn pstd_grazing_reflection(pml: usize, sigma_factor: f64) -> (f64, f64, f64) {
             ..GridSource::new_empty()
         };
 
-        let cpml = CPMLConfig {
-            per_dimension: PerDimensionPML::new(pml, pml, 0),
-            thickness: pml,
-            sigma_factor,
-            per_dimension_alpha: PerDimensionAlpha::uniform(sigma_factor),
-            ..CPMLConfig::default()
+        let cpml = CPMLConfig::with_per_dimension_thickness(pml, pml, 0);
+        // Exercise the production default against an explicit k-Wave baseline.
+        let cpml = if let Some(alpha) = sigma_factor {
+            cpml.with_alpha(alpha)
+        } else {
+            cpml
         };
         let config = PSTDConfig {
             dt: 0.3 * DX / C,
@@ -381,8 +381,9 @@ fn pstd_grazing_reflection(pml: usize, sigma_factor: f64) -> (f64, f64, f64) {
 /// asserts at the shipping thickness, where they agree.
 #[test]
 fn pstd_sigma_factor_three_outperforms_the_kwave_default() {
-    let (direct_default, spurious_default, residual_default) = pstd_grazing_reflection(20, 2.0);
-    let (direct_tuned, spurious_tuned, residual_tuned) = pstd_grazing_reflection(20, 3.0);
+    let (direct_default, spurious_default, residual_default) =
+        pstd_grazing_reflection(20, Some(2.0));
+    let (direct_tuned, spurious_tuned, residual_tuned) = pstd_grazing_reflection(20, None);
 
     // Both references are judged against the *smaller* of the two signals. The
     // tuned configuration is ~100x quieter, so a reference clean enough to

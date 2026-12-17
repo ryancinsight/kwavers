@@ -48,6 +48,7 @@ fn signed_composition_refuses_active_relaxation() {
             band_min_hz: 0.2e6,
             band_max_hz: 4e6,
             relaxation_arms: 4,
+            uniform: None,
         },
         ..Default::default()
     };
@@ -116,6 +117,7 @@ fn check_absorption_power_law(scheme: TemporalScheme) {
                 band_min_hz: 0.2e6,
                 band_max_hz: 4.0e6,
                 relaxation_arms: 4,
+                uniform: None,
             },
             ..Default::default()
         };
@@ -229,6 +231,7 @@ fn lossless_medium_skips_absorption_state() {
             band_min_hz: 0.5e6,
             band_max_hz: 5.0e6,
             relaxation_arms: 3,
+            uniform: None,
         },
         ..Default::default()
     };
@@ -237,4 +240,84 @@ fn lossless_medium_skips_absorption_state() {
         solver.absorption.is_none(),
         "a lossless medium must not allocate relaxation memory fields"
     );
+}
+
+/// **A run-level power law applies uniformly and outranks the medium** (#1293).
+///
+/// `UniformPowerLaw` is k-Wave's scalar `medium.alpha_coeff` /
+/// `medium.alpha_power` set on the run, with the meaning PSTD gives
+/// `AbsorptionMode::PowerLaw { alpha_coeff: Some(_), .. }`: coefficient and
+/// exponent apply together at every voxel (Treeby & Cox 2010, JASA 127(5),
+/// Eq. 9; ADR 120). So over a lossless medium, and over a medium carrying
+/// another law, the run must match a medium that carries the run-level law
+/// itself. Over the lossless medium it must also build the relaxation state:
+/// the override has to land before the solver's lossless check skips it.
+#[test]
+fn a_uniform_power_law_outranks_the_medium() {
+    use crate::forward::fdtd::config::{FdtdAbsorption, UniformPowerLaw};
+    use std::f64::consts::TAU;
+
+    const N: usize = 32;
+    const DX: f64 = 1.0e-4;
+    const ALPHA0_DB: f64 = 0.75;
+    const Y: f64 = 1.5;
+
+    let grid = Grid::new(N, 4, 4, DX, DX, DX).unwrap();
+    let medium = |alpha0_db: f64, y: f64| {
+        let mut medium = HomogeneousMedium::new(1000.0, 1500.0, 0.0, 0.0, &grid);
+        medium.set_acoustic_properties(alpha0_db, y, 0.0).unwrap();
+        medium
+    };
+    let law = UniformPowerLaw {
+        alpha_coeff_db: ALPHA0_DB,
+        alpha_power: Y,
+    };
+    let run = |uniform: Option<UniformPowerLaw>, medium: &HomogeneousMedium| {
+        let config = FdtdConfig {
+            spatial_order: 2,
+            dt: 0.15 * DX / 1500.0,
+            nt: 200,
+            absorption: FdtdAbsorption::PowerLawRelaxation {
+                reference_frequency_hz: 1.0e6,
+                band_min_hz: 0.25e6,
+                band_max_hz: 2.5e6,
+                relaxation_arms: 3,
+                uniform,
+            },
+            ..Default::default()
+        };
+        let mut solver = FdtdSolver::new(config, &grid, medium, GridSource::new_empty()).unwrap();
+        assert_eq!(
+            solver.absorption.as_ref().map(|memory| memory.arm_count()),
+            Some(3),
+            "the relaxation state must carry the three configured arms"
+        );
+        let k0 = TAU * 4.0 / (N as f64 * DX);
+        for i in 0..N {
+            for j in 0..4 {
+                for k in 0..4 {
+                    solver.fields.p[[i, j, k]] = (k0 * i as f64 * DX).cos();
+                }
+            }
+        }
+        for _ in 0..200 {
+            solver.step_forward().unwrap();
+        }
+        solver.fields.p.iter().copied().collect::<Vec<f64>>()
+    };
+
+    let reference = run(None, &medium(ALPHA0_DB, Y));
+    let lossless = run(Some(law), &medium(0.0, Y));
+    let other_law = run(Some(law), &medium(3.0, 1.1));
+    let peak = reference.iter().fold(0.0_f64, |m, p| m.max(p.abs()));
+    for (name, field) in [("lossless medium", &lossless), ("other law", &other_law)] {
+        let deviation = reference
+            .iter()
+            .zip(field)
+            .fold(0.0_f64, |m, (a, b)| m.max((a - b).abs()));
+        assert!(
+            deviation <= 1e-9 * peak,
+            "{name}: run-level law deviates from the medium-carried law by {deviation:e}"
+        );
+    }
 }

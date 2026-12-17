@@ -41,6 +41,12 @@ use kwavers_physics::acoustics::mechanics::absorption::AbsorptionMode;
 use kwavers_physics::acoustics::mechanics::RelaxationAbsorption;
 use leto::Array3;
 
+fn absorbed_fraction_field(grid: &Grid, medium: &dyn Medium) -> Array3<f64> {
+    Array3::from_shape_fn([grid.nx, grid.ny, grid.nz], |[i, j, k]| {
+        medium.absorption_fraction(i, j, k)
+    })
+}
+
 /// Distance from a degenerate exponent (`y = 0`, or `y = 1` for the causal
 /// form) below which an exponent counts as that value. It sits far above the
 /// rounding of a value near 1 (`f64::EPSILON ≈ 2.2e-16`) and far below any
@@ -146,6 +152,7 @@ pub(crate) fn initialize_absorption_operators(
                 tau,
                 eta,
                 alpha_si: alpha_si_stokes,
+                absorption_fraction: absorbed_fraction_field(grid, medium),
                 // Stokes ⇒ y = 2 everywhere: |k|^0 = 1 and |k|^1 = |k| exactly.
                 spectrum: uniform_spectrum(2.0, k_mag),
             }))
@@ -291,6 +298,7 @@ pub(crate) fn initialize_absorption_operators(
                 tau,
                 eta,
                 alpha_si: alpha_si_field,
+                absorption_fraction: absorbed_fraction_field(grid, medium),
                 spectrum,
             }))
         }
@@ -406,6 +414,7 @@ fn build_relaxation_kernel(
         tau,
         eta,
         alpha_si: alpha_si_field,
+        absorption_fraction: absorbed_fraction_field(grid, medium),
         // y_eff is c₀-independent ⇒ spatially uniform exponent
         spectrum: uniform_spectrum(y_eff, k_mag),
     }))

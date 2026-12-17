@@ -1,6 +1,7 @@
 use super::super::wave_field::NonlinearElasticWaveField;
 use super::NonlinearElasticWaveSolver;
 use kwavers_core::error::KwaversResult;
+use kwavers_core::time::steps_covering;
 use kwavers_core::traversal::zip_mut;
 use log::info;
 
@@ -66,7 +67,7 @@ impl NonlinearElasticWaveSolver {
             simulation_time = simulation_time.max(10.0 * domain_time);
         }
 
-        let n_steps = ((simulation_time / dt).ceil() as usize).max(2);
+        let n_steps = (steps_covering(simulation_time, dt) as usize).max(2);
         let show_progress = std::env::var("KWAVERS_NLSWE_PROGRESS").is_ok();
         if show_progress {
             info!(

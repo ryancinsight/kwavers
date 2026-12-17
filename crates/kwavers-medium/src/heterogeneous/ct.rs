@@ -101,6 +101,10 @@ impl<'a> CtMediumBuilder<'a> {
         }));
         medium.alpha_power =
             AbsorptionField::from_base(self.ct.mapv(|hu| model.power_law_exponent(hu)));
+        // Absorption fraction per voxel (kwavers #1726): soft tissue 1.00,
+        // cortical bone 0.28, blended by bone fraction exactly like α₀ and y.
+        medium.absorption_fraction =
+            AbsorptionField::from_base(self.ct.mapv(|hu| model.absorption_fraction(hu)));
         medium.nonlinearity = self.ct.mapv(|hu| model.nonlinearity(hu));
         medium.b_a = medium.nonlinearity.clone();
 
@@ -153,6 +157,18 @@ mod tests {
         let y_bone = medium.alpha_power(3.0e-3, 0.0, 0.0, &grid);
         assert_eq!(y_soft, m.exponent_soft);
         assert_eq!(y_bone, m.exponent_bone);
+
+        // Absorption fraction is mapped per voxel alongside α₀ and y
+        // (kwavers #1726): soft tissue 1.00 (explicit), bone 0.28 (Pinton
+        // 2012 via Kosciessa 2026), and the absorbed attenuation in bone is
+        // the fraction times the total.
+        assert_eq!(medium.absorption_fraction_at([0, 0, 0]), 1.0);
+        assert_eq!(medium.absorption_fraction_at([3, 0, 0]), 0.28);
+        let total_bone = medium.absorption.get([3, 0, 0]).into_base();
+        assert_eq!(medium.absorbed_absorption_at([3, 0, 0]), 0.28 * total_bone);
+        assert_eq!(medium.absorbed_absorption_at([0, 0, 0]), {
+            medium.absorption.get([0, 0, 0]).into_base()
+        });
     }
 
     // Mismatched CT/grid shapes are rejected, not silently truncated.

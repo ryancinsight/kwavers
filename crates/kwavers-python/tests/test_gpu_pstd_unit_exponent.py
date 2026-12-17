@@ -282,3 +282,42 @@ def test_heterogeneous_medium_absorption_matches_homogeneous_without_override():
 
 if __name__ == "__main__":
     pytest.main(["-v", __file__])
+
+@pytest.mark.parametrize("alpha", [0.0, 0.75])
+def test_homogeneous_explicit_acoustics_matches_uniform_arrays(alpha):
+    import pykwavers as pkw
+
+    grid = pkw.Grid(N, N, N, DX, DX, DX)
+    shape = (N, N, N)
+    homogeneous = pkw.Medium.homogeneous(C0, RHO0, absorption=alpha, nonlinearity=0.0, alpha_power=1.5)
+    heterogeneous = pkw.Medium(
+        np.full(shape, C0), np.full(shape, RHO0),
+        absorption=np.full(shape, alpha), alpha_power=1.5,
+        nonlinearity=np.zeros(shape),
+    )
+
+    def trace(medium):
+        source = pkw.Source.from_velocity_mask(
+            _voxel_mask(SOURCE_IX), ux=_velocity_pulse(), mode="additive_no_correction"
+        )
+        sensor = pkw.Sensor.from_mask(_voxel_mask(SENSOR_IX).astype(bool))
+        sim = pkw.Simulation(grid, medium, source, sensor, solver=pkw.SolverType.PSTD)
+        sim.set_pml_size(PML)
+        sim.set_pml_inside(True)
+        return np.asarray(sim.run(time_steps=NT, dt=DT).sensor_data).ravel()
+
+    actual, expected = trace(homogeneous), trace(heterogeneous)
+    assert np.max(np.abs(expected)) > 0.0
+    np.testing.assert_allclose(actual, expected, rtol=1e-10, atol=1e-12)
+    if alpha == 0.0:
+        np.testing.assert_allclose(
+            trace(pkw.Medium.homogeneous(C0, RHO0)), expected, rtol=1e-10, atol=1e-12
+        )
+
+
+def test_homogeneous_rejects_invalid_explicit_properties_even_when_lossless():
+    import pykwavers as pkw
+
+    for kwargs in ({"alpha_power": float("nan")}, {"nonlinearity": -1.0}):
+        with pytest.raises(ValueError, match="Invalid acoustic properties"):
+            pkw.Medium.homogeneous(C0, RHO0, **kwargs)

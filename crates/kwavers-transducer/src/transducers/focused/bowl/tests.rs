@@ -5,23 +5,23 @@ use kwavers_core::constants::numerical::{FOUR_PI, MHZ_TO_HZ, MPA_TO_PA, TWO_PI};
 use kwavers_core::error::KwaversError;
 use kwavers_grid::Grid;
 
-fn length(value: f64) -> Length<f64> {
+pub(super) fn length(value: f64) -> Length<f64> {
     Length::from_unit::<Meter>(value)
 }
 
-fn point(values: [f64; 3]) -> [Length<f64>; 3] {
+pub(super) fn point(values: [f64; 3]) -> [Length<f64>; 3] {
     values.map(length)
 }
 
-fn raw_point(values: [Length<f64>; 3]) -> [f64; 3] {
+pub(super) fn raw_point(values: [Length<f64>; 3]) -> [f64; 3] {
     values.map(|value| value.in_unit::<Meter>())
 }
 
-fn frequency(value: f64) -> Frequency<f64> {
+pub(super) fn frequency(value: f64) -> Frequency<f64> {
     Frequency::from_unit::<Hertz>(value)
 }
 
-fn pressure(value: f64) -> Pressure<f64> {
+pub(super) fn pressure(value: f64) -> Pressure<f64> {
     Pressure::from_unit::<Pascal>(value)
 }
 
@@ -180,13 +180,9 @@ fn bowl_source_uses_axis_specific_grid_spacing_and_origin() {
     let time_s = 0.37e-6;
     let source = bowl.generate_source(&grid, time(time_s)).unwrap();
     let omega = TWO_PI * config.frequency.in_unit::<Hertz>();
-    let focus_delays = bowl.calculate_focus_delays();
+    let firing_delay = bowl.firing_delays()[0].in_unit::<Second>();
     let element_position = raw_point(bowl.element_positions()[0]);
     let element_area = bowl.element_areas()[0].in_unit::<SquareMeter>();
-    let phase = omega.mul_add(
-        time_s - focus_delays[0].in_unit::<Second>(),
-        config.phase.in_unit::<Radian>(),
-    );
 
     for ix in 0..grid.nx {
         for iy in 0..grid.ny {
@@ -205,6 +201,11 @@ fn bowl_source_uses_axis_specific_grid_spacing_and_origin() {
                         ),
                     )
                     .sqrt();
+                // Retarded to the field point (#1349).
+                let phase = omega.mul_add(
+                    time_s - firing_delay - distance / SOUND_SPEED_WATER,
+                    config.phase.in_unit::<Radian>(),
+                );
                 let expected = if distance > 0.0 {
                     config.amplitude.in_unit::<Pascal>() * element_area * phase.sin()
                         / (FOUR_PI * distance)
