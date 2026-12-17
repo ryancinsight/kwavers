@@ -154,7 +154,11 @@ impl MaterialFields {
 /// Density halfway toward the next node of the selected velocity axis.
 /// The terminal face and a singleton axis retain the node value. Callers
 /// must provide an in-bounds index and an axis in 0..3.
+///
+/// # Panics
+/// Panics for an axis outside 0..3.
 #[inline]
+#[must_use]
 pub fn staggered_face_density(
     shape: [usize; 3],
     index: [usize; 3],
