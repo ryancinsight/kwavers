@@ -12,6 +12,7 @@
 - [patch] Retain nanometre precision for routed segment coordinates and widths in PCB export.
 - [patch] Export the configured through drill separately from the via pad diameter and encode project filenames as JSON strings.
 - [patch] Correct the documented ordering of pulser comparison scores.
+- [patch] `ipc2221_min_spacing_mm` follows IPC-2221B Table 6-1 column B2 (external uncoated) in every row. It used the A6 component-lead column up to 100 V, so 31–100 V rails were allowed 0.40–0.50 mm instead of 0.6 mm, and it mislabelled the column as B1 (#1319).
 
 ## 0.4.0
 
