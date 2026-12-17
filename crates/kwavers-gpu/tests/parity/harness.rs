@@ -52,6 +52,29 @@ pub fn run_cpu_pstd<M: Medium>(
     dt: f64,
     absorption: PowerLaw,
 ) -> CpuPstdOutput {
+    run_cpu_with_boundary(
+        grid,
+        medium,
+        source,
+        sensor,
+        nt,
+        dt,
+        absorption,
+        BoundaryConfig::None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn run_cpu_with_boundary<M: Medium>(
+    grid: &Grid,
+    medium: &M,
+    source: &GridSource,
+    sensor: [usize; 3],
+    nt: usize,
+    dt: f64,
+    absorption: PowerLaw,
+    boundary: BoundaryConfig,
+) -> CpuPstdOutput {
     let config = PSTDConfig {
         dt,
         nt,
@@ -65,7 +88,7 @@ pub fn run_cpu_pstd<M: Medium>(
         },
         power_law_dispersion: absorption.dispersion,
         kspace_method: KSpaceMethod::StandardPSTD,
-        boundary: BoundaryConfig::None,
+        boundary,
         nonlinearity: medium
             .nonlinearity_array()
             .iter()

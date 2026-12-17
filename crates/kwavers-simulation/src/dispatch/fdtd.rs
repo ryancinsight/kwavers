@@ -5,7 +5,6 @@ use crate::dispatch::shared::{
 };
 use crate::types::extract_full_grid_stats;
 use crate::types::{SimulationRunRequest, SimulationRunResult};
-use kwavers_boundary::cpml::CPMLConfig;
 use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_solver::forward::fdtd::config::FdtdConfig;
 use kwavers_solver::forward::fdtd::solver::FdtdSolver;
@@ -64,23 +63,8 @@ pub fn run(
     )?;
 
     let pml = req.pml.cloned().unwrap_or_default();
-    let (default_thickness, max_allowed) =
-        pml.effective_thickness(req.grid.nx, req.grid.ny, req.grid.nz);
-    let thickness = pml.size.unwrap_or(default_thickness).min(max_allowed);
-
-    // A zero PML alpha means a transparent boundary: skip CPML entirely rather
-    // than constructing one with sigma_factor = 0 (which the CPML profile builder
-    // rejects). Mirrors the PSTD dispatch's `!pml.alpha_is_zero()` guard so
-    // `set_pml_alpha(0.0)` / `pml_size = 0` behave consistently across solvers.
-    if thickness > 0 && max_allowed > 0 && !pml.alpha_is_zero() {
-        let mut cpml_config = if let Some((px, py, pz)) = pml.size_xyz {
-            CPMLConfig::with_per_dimension_thickness(px, py, pz)
-        } else {
-            CPMLConfig::with_thickness(thickness)
-        };
-        if let Some((ax, ay, az)) = pml.alpha_xyz {
-            cpml_config = cpml_config.with_alpha_xyz(ax, ay, az);
-        }
+    let cpml = pml.acoustic_cpml([req.grid.nx, req.grid.ny, req.grid.nz])?;
+    if let Some(cpml_config) = cpml {
         let max_c = req.medium.max_sound_speed().into_base();
         solver.enable_cpml(cpml_config, req.dt, max_c)?;
     }

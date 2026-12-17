@@ -10,7 +10,6 @@ use crate::dispatch::shared::{
 };
 use crate::types::extract_full_grid_stats;
 use crate::types::{SimulationRunRequest, SimulationRunResult};
-use kwavers_boundary::cpml::CPMLConfig;
 use kwavers_core::error::{KwaversError, KwaversResult, ValidationError};
 use kwavers_grid::Grid;
 use kwavers_physics::acoustics::mechanics::absorption::AbsorptionMode;
@@ -207,123 +206,85 @@ pub(crate) fn prepare_solver(
         .unwrap_or_else(|| Array3::from_elem((req.grid.nx, req.grid.ny, req.grid.nz), false));
 
     let pml = req.pml.cloned().unwrap_or_default();
-    let (default_thickness, max_allowed) =
-        pml.effective_thickness(req.grid.nx, req.grid.ny, req.grid.nz);
-    let thickness = pml.size.unwrap_or(default_thickness).min(max_allowed);
+    let (cpml, padded_shape, offset) =
+        pml.pstd_layout([req.grid.nx, req.grid.ny, req.grid.nz], req.axisymmetric)?;
+    let (sim_grid, grid_source, sensor_mask, effective_pml_inside) =
+        if padded_shape != [req.grid.nx, req.grid.ny, req.grid.nz] {
+            if req.transducer_ordered_indices.is_some() {
+                return Err(KwaversError::Validation(ValidationError::FieldValidation {
+                    field: "pml_inside".to_string(),
+                    value: "false".to_string(),
+                    constraint: "pml_inside=false is not supported with transducer sensors".into(),
+                }));
+            }
+            let (nx, ny, nz) = (req.grid.nx, req.grid.ny, req.grid.nz);
+            let [pnx, pny, pnz] = padded_shape;
+            let [px_embed, py, pz_embed] = offset;
+            let padded_grid = Grid::new(pnx, pny, pnz, req.grid.dx, req.grid.dy, req.grid.dz)?;
+            let mut padded_mask = Array3::<bool>::from_elem((pnx, pny, pnz), false);
+            padded_mask
+                .slice_with_mut::<3>(&[
+                    SliceArg::Range {
+                        start: Some(px_embed as isize),
+                        end: Some((nx + px_embed) as isize),
+                        step: 1,
+                    },
+                    SliceArg::Range {
+                        start: Some(py as isize),
+                        end: Some((ny + py) as isize),
+                        step: 1,
+                    },
+                    SliceArg::Range {
+                        start: Some(pz_embed as isize),
+                        end: Some((nz + pz_embed) as isize),
+                        step: 1,
+                    },
+                ])
+                .expect("invariant: padded-mask embed slice bounds")
+                .assign(&sensor_mask);
 
-    let (sim_grid, grid_source, sensor_mask, effective_pml_inside) = if !pml.inside && thickness > 0
-    {
-        if req.transducer_ordered_indices.is_some() {
-            return Err(KwaversError::Validation(ValidationError::FieldValidation {
-                field: "pml_inside".to_string(),
-                value: "false".to_string(),
-                constraint: "pml_inside=false is not supported with transducer sensors".into(),
-            }));
-        }
-        let (nx, ny, nz) = (req.grid.nx, req.grid.ny, req.grid.nz);
-        let p = thickness;
-        let pad_x = nx > 1;
-        let pad_y = !req.axisymmetric && ny > 1;
-        let pad_z_two_sided = !req.axisymmetric && nz > 1;
-        let pad_z_one_sided = req.axisymmetric && nz > 1;
+            let padded_source = GridSource {
+                p0: req
+                    .grid_source
+                    .p0
+                    .as_ref()
+                    .map(|a| embed_leto3(a, padded_shape, offset)),
+                u0: req.grid_source.u0.as_ref().map(|(ux, uy, uz)| {
+                    (
+                        embed_leto3(ux, padded_shape, offset),
+                        embed_leto3(uy, padded_shape, offset),
+                        embed_leto3(uz, padded_shape, offset),
+                    )
+                }),
+                p_mask: req
+                    .grid_source
+                    .p_mask
+                    .as_ref()
+                    .map(|a| embed_leto3(a, padded_shape, offset)),
+                p_signal: req.grid_source.p_signal.clone(),
+                p_mode: req.grid_source.p_mode,
+                u_mask: req
+                    .grid_source
+                    .u_mask
+                    .as_ref()
+                    .map(|a| embed_leto3(a, padded_shape, offset)),
+                u_signal: req.grid_source.u_signal.clone(),
+                u_mode: req.grid_source.u_mode,
+                u_tone: req
+                    .grid_source
+                    .u_tone
+                    .as_ref()
+                    .map(|tone| tone.translated(padded_shape, offset))
+                    .transpose()?,
+            };
 
-        let pnx = if pad_x { nx + 2 * p } else { nx };
-        let pny = if pad_y { ny + 2 * p } else { ny };
-        let pnz = if pad_z_two_sided {
-            nz + 2 * p
-        } else if pad_z_one_sided {
-            nz + p
+            (padded_grid, padded_source, padded_mask, true)
         } else {
-            nz
-        };
-        let padded_grid = Grid::new(pnx, pny, pnz, req.grid.dx, req.grid.dy, req.grid.dz)?;
-
-        let px_embed = if pad_x { p } else { 0 };
-        let py = if pad_y { p } else { 0 };
-        let pz_embed = if pad_z_two_sided { p } else { 0 };
-        let offset = [px_embed, py, pz_embed];
-        let padded_shape = [pnx, pny, pnz];
-
-        let mut padded_mask = Array3::<bool>::from_elem((pnx, pny, pnz), false);
-        padded_mask
-            .slice_with_mut::<3>(&[
-                SliceArg::Range {
-                    start: Some(px_embed as isize),
-                    end: Some((nx + px_embed) as isize),
-                    step: 1,
-                },
-                SliceArg::Range {
-                    start: Some(py as isize),
-                    end: Some((ny + py) as isize),
-                    step: 1,
-                },
-                SliceArg::Range {
-                    start: Some(pz_embed as isize),
-                    end: Some((nz + pz_embed) as isize),
-                    step: 1,
-                },
-            ])
-            .expect("invariant: padded-mask embed slice bounds")
-            .assign(&sensor_mask);
-
-        let padded_source = GridSource {
-            p0: req
-                .grid_source
-                .p0
-                .as_ref()
-                .map(|a| embed_leto3(a, padded_shape, offset)),
-            u0: req.grid_source.u0.as_ref().map(|(ux, uy, uz)| {
-                (
-                    embed_leto3(ux, padded_shape, offset),
-                    embed_leto3(uy, padded_shape, offset),
-                    embed_leto3(uz, padded_shape, offset),
-                )
-            }),
-            p_mask: req
-                .grid_source
-                .p_mask
-                .as_ref()
-                .map(|a| embed_leto3(a, padded_shape, offset)),
-            p_signal: req.grid_source.p_signal.clone(),
-            p_mode: req.grid_source.p_mode,
-            u_mask: req
-                .grid_source
-                .u_mask
-                .as_ref()
-                .map(|a| embed_leto3(a, padded_shape, offset)),
-            u_signal: req.grid_source.u_signal.clone(),
-            u_mode: req.grid_source.u_mode,
-            u_tone: req
-                .grid_source
-                .u_tone
-                .as_ref()
-                .map(|tone| tone.translated(padded_shape, offset))
-                .transpose()?,
+            let source = req.grid_source.clone();
+            (req.grid.clone(), source, sensor_mask, pml.inside)
         };
 
-        (padded_grid, padded_source, padded_mask, true)
-    } else {
-        let source = req.grid_source.clone();
-        (req.grid.clone(), source, sensor_mask, pml.inside)
-    };
-
-    let boundary = if thickness > 0 && max_allowed > 0 && !pml.alpha_is_zero() {
-        let mut cpml_config = if let Some((px, py, pz)) = pml.size_xyz {
-            CPMLConfig::with_per_dimension_thickness(px, py, pz)
-        } else {
-            CPMLConfig::with_thickness(thickness)
-        };
-        if let Some((ax, ay, az)) = pml.alpha_xyz {
-            cpml_config = cpml_config.with_alpha_xyz(ax, ay, az);
-        }
-        if req.axisymmetric && !pml.inside {
-            cpml_config = cpml_config.with_radial_inner_z_transparent();
-        }
-        BoundaryConfig::CPML(cpml_config)
-    } else {
-        BoundaryConfig::None
-    };
-
+    let boundary = cpml.map_or(BoundaryConfig::None, BoundaryConfig::CPML);
     let nl = req.nonlinear.cloned().unwrap_or_default();
     let absorption_mode =
         power_law_absorption_mode(req.medium, req.grid, nl.alpha_coeff, nl.alpha_power);

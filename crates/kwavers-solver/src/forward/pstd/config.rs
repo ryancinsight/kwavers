@@ -136,10 +136,7 @@ impl Default for PSTDConfig {
             absorption_mode: AbsorptionMode::Lossless,
             power_law_dispersion: PowerLawDispersion::Causal,
             nonlinearity: false,
-            boundary: BoundaryConfig::CPML(CPMLConfig {
-                thickness: 20,
-                ..CPMLConfig::default()
-            }),
+            boundary: BoundaryConfig::default(),
             sensor_mask: None,
             pml_inside: true,
             smooth_sources: true,
