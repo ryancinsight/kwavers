@@ -8,7 +8,9 @@ use crate::forward::hybrid::domain_decomposition::DomainRegion;
 use kwavers_core::error::{ConfigError, KwaversError, KwaversResult};
 use kwavers_field::mapping::UnifiedFieldType;
 use kwavers_grid::Grid;
-use leto::{Array3, Array4};
+use leto::{Array3, Array4, ArrayViewMut3};
+
+use super::face::SharedFace;
 
 /// Main coupling interface between PSTD and FDTD domains
 #[derive(Debug)]
@@ -71,54 +73,79 @@ impl CouplingInterface {
         Ok(())
     }
 
-    /// Apply coupling between domains
-    /// # Errors
-    /// - Propagates any [`crate::KwaversError`] returned by called functions.
+    /// Couple every pair of adjacent regions across the face they share.
     ///
+    /// For each face (see `SharedFace`), each side's pressure trace is
+    /// resampled onto the halo the other side reads across the face, given
+    /// the source integral and energy (#1420, Farhat, Lesoinne & Le Tallec
+    /// 1998, CMAME 157:95–114), and written there. The halo of the upper
+    /// region is the lower region's last plane and vice versa.
+    ///
+    /// The hybrid runs both sub-solvers on one conforming grid, so each halo
+    /// is the neighbour's own face plane: the resampling is exact, the
+    /// conservation scale is one, and both traces leave the coupling as they
+    /// entered it. A source on either side of a face therefore radiates as in
+    /// a single-method run. Before #1844 the start plane of `regions[0]` was
+    /// copied onto the start plane of `regions[1]` (planes that need not be
+    /// adjacent), wiping a source there, and further pairs were never coupled.
+    ///
+    /// # Errors
+    /// - Returns [`KwaversError::Config`] if `fields` has no pressure
+    ///   component.
+    /// - Propagates interpolation and conservation errors.
     pub fn apply_coupling(
         &mut self,
         fields: &mut Array4<f64>,
         regions: &[DomainRegion],
-        _grid: &Grid,
+        grid: &Grid,
     ) -> KwaversResult<()> {
-        if (regions.len()) < 2 {
-            return Ok(());
+        let [n_fields, nx, ny, nz] = fields.shape();
+        let p_idx = UnifiedFieldType::Pressure.index();
+        if p_idx >= n_fields {
+            return Err(KwaversError::Config(ConfigError::InvalidValue {
+                parameter: "field_layout".to_owned(),
+                value: format!("{n_fields} components"),
+                constraint: format!("at least {} component(s)", p_idx + 1),
+            }));
         }
+        let mut pressure = fields.index_axis_mut::<3>(0, p_idx)?;
+        for (n, a) in regions.iter().enumerate() {
+            for b in &regions[n + 1..] {
+                let Some(face) = SharedFace::between(a, b, [nx, ny, nz]) else {
+                    continue;
+                };
+                // Lower → upper: the upper region's halo is the plane below
+                // its first plane; upper → lower likewise above.
+                for (from, halo) in [
+                    (face.lower_plane, face.upper_plane - 1),
+                    (face.upper_plane, face.lower_plane + 1),
+                ] {
+                    self.transfer_trace(&mut pressure, grid, &face, from, halo)?;
+                }
+            }
+        }
+        Ok(())
+    }
 
-        let source_region = regions.first().ok_or_else(|| {
-            KwaversError::Config(ConfigError::MissingParameter {
-                parameter: "source_region".to_owned(),
-                section: "coupling".to_owned(),
-            })
-        })?;
-
-        let interface_data = self.extract_interface_data(fields, source_region)?;
-
-        let source_coords = self.get_interface_coords(true)?;
-        let target_coords = self.get_interface_coords(false)?;
-
-        let interpolated =
-            self.interpolation
-                .interpolate(&interface_data, &source_coords, &target_coords)?;
-
-        // Restrict conservation to the physical interface plane. Region-shaped
-        // buffers keep extraction/writing layout-stable, but inactive planes
-        // are not transferred and must not receive affine conservation mass.
-        let interpolated = self.extract_active_plane(&interpolated)?;
-        let source_trace = self.extract_active_plane(&interface_data)?;
-
-        // Conserve what leaves the source interface, not what the target
-        // held before the transfer (#1420).
+    /// Resample the trace on plane `from` onto plane `halo`, conserve it and
+    /// write it there.
+    fn transfer_trace(
+        &mut self,
+        pressure: &mut ArrayViewMut3<'_, f64>,
+        grid: &Grid,
+        face: &SharedFace,
+        from: usize,
+        halo: usize,
+    ) -> KwaversResult<()> {
+        let source_trace = face.trace(&pressure.as_view(), from);
+        let interpolated = self.interpolation.interpolate(
+            &source_trace,
+            &face.coordinates(grid, from),
+            &face.coordinates(grid, halo),
+        )?;
         let conserved = self.conservation.enforce(&interpolated, &source_trace)?;
-
-        let target_region = &regions[1];
-        self.apply_to_target(fields, &conserved, target_region)?;
-
-        // Diagnostics compare the transferred trace against the source trace
-        // whose integral/energy class defined the constraint.
-        let time = 0.0;
-        self.quality.update(&conserved, &source_trace, time);
-
+        face.write(pressure, halo, &conserved);
+        self.quality.update(&conserved, &source_trace, 0.0);
         Ok(())
     }
 
@@ -128,6 +155,7 @@ impl CouplingInterface {
         self.quality.get_metrics()
     }
 
+    #[cfg(test)]
     fn extract_interface_data(
         &self,
         fields: &Array4<f64>,
@@ -206,6 +234,7 @@ impl CouplingInterface {
         Ok(interface_data)
     }
 
+    #[cfg(test)]
     fn apply_to_target(
         &self,
         fields: &mut Array4<f64>,
@@ -278,48 +307,6 @@ impl CouplingInterface {
         }
 
         Ok(())
-    }
-
-    /// Return the active interface plane with the original axis order.
-    ///
-    /// ## Theorem
-    ///
-    /// For a region-shaped buffer `B`, `apply_to_target` writes only the
-    /// codimension-one slice selected by `normal_direction`. Conservation over
-    /// all of `B` is not conservative for the physical transfer: any correction
-    /// placed outside that slice is discarded. Restricting the conservation
-    /// domain to this active slice makes the measured and applied integral
-    /// identical.
-    ///
-    /// # Errors
-    /// - Returns [`crate::KwaversError::Config`] if the active plane is empty or the
-    ///   normal direction is invalid.
-    fn extract_active_plane(&self, data: &Array3<f64>) -> KwaversResult<Array3<f64>> {
-        let [nx, ny, nz] = data.shape();
-        match self.geometry.normal_direction {
-            0 if nx > 0 => Ok(data
-                .slice_with::<3>(&s![0..1, .., ..])
-                .expect("invariant: nx > 0 guard ensures 0..1 is valid")
-                .to_contiguous()),
-            1 if ny > 0 => Ok(data
-                .slice_with::<3>(&s![.., 0..1, ..])
-                .expect("invariant: ny > 0 guard ensures 0..1 is valid")
-                .to_contiguous()),
-            2 if nz > 0 => Ok(data
-                .slice_with::<3>(&s![.., .., 0..1])
-                .expect("invariant: nz > 0 guard ensures 0..1 is valid")
-                .to_contiguous()),
-            0..=2 => Err(KwaversError::Config(ConfigError::InvalidValue {
-                parameter: "interface_plane".to_owned(),
-                value: format!("{:?}", data.shape()),
-                constraint: "active interface axis must be nonempty".to_owned(),
-            })),
-            _ => Err(KwaversError::Config(ConfigError::InvalidValue {
-                parameter: "normal_direction".to_owned(),
-                value: self.geometry.normal_direction.to_string(),
-                constraint: "Must be 0, 1, or 2".to_owned(),
-            })),
-        }
     }
 
     fn get_interface_coords(&self, _source: bool) -> KwaversResult<Vec<(f64, f64, f64)>> {
