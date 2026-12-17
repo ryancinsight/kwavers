@@ -1,39 +1,96 @@
-//! Harmonic amplitudes of an initially sinusoidal, lossless plane wave:
-//! the pre-shock Fubini series and the far-field Fay sawtooth asymptote.
+//! Harmonic amplitudes of an initially sinusoidal, lossless plane wave.
+//!
+//! One normalised spectrum `Bₙ(σ) = |Pₙ|/P₀` at the shock-normalised distance
+//! `σ = z/x̄` (`x̄ = ρ₀c₀³/(βωP₀)`), valid before and after shock formation,
+//! plus the far-field Fay sawtooth asymptote.
 
 use kwavers_math::jn;
+use leto_ops::{CompositeQuadrature, GaussLegendre5, Quadrature};
+use std::f64::consts::PI;
 
 #[cfg(test)]
 mod tests;
 
-/// Evaluate the normalised amplitude of the nth harmonic at nonlinear parameter σ.
+/// Normalised amplitude `Bₙ(σ)` of the nth harmonic of a lossless plane wave
+/// that starts as `P₀ sin ωt`.
 ///
-/// Fubini (1935) showed that for a lossless plane wave in the pre-shock
-/// regime (σ < 1):
+/// Before the shock forms (`0 ≤ σ ≤ 1`) this is the Fubini (1935) series
 /// ```text
-/// Bₙ(σ) = 2/(n·σ) · Jₙ(n·σ)
+/// Bₙ(σ) = 2 Jₙ(nσ) / (nσ)
 /// ```
-/// where Jₙ is the Bessel function of the first kind of order n.
+/// (Hamilton & Blackstock 1998, *Nonlinear Acoustics*, §4.3). The Fubini
+/// series assumes a single-valued waveform, so it is wrong past the shock.
+/// For `σ > 1` this function evaluates Blackstock's (1966) exact weak-shock
+/// solution, which places the shock at the zero crossing by odd symmetry:
+/// ```text
+/// Bₙ(σ) = 2/(nπ) · [ P_sh + ∫_{Φ_sh}^{π} cos(n(Φ − σ sin Φ)) cos Φ dΦ ]
+/// Φ_sh = σ sin Φ_sh,   P_sh = sin Φ_sh
+/// ```
+/// It is continuous with the Fubini value at `σ = 1` and relaxes onto the Fay
+/// sawtooth [`sawtooth_harmonic_amplitude`] `2/(n(1+σ))` for `σ ≳ 3`
+/// (Blackstock 1966; Hamilton & Blackstock 1998, §4.4). Gluing the sawtooth
+/// directly onto the Fubini series at `σ = 1` would jump the fundamental from
+/// `2J₁(1) ≈ 0.880` to `1`.
 ///
-/// # Arguments
-/// * `n` – harmonic number (n ≥ 1)
-/// * `sigma` – Fubini–Euler parameter (0 ≤ σ < 1)
+/// # Domain
+/// * `n = 0` returns `0` (a zero-mean wave has no DC term).
+/// * `σ < 0` or `σ = NaN` returns `NaN` (no physical distance).
+/// * `σ = +∞` returns `0`.
 ///
-/// # Reference
-/// Hamilton & Blackstock (1998) *Nonlinear Acoustics*, §3.3.
+/// # References
+/// - Fubini, E. (1935). *Alta Frequenza* 4, 530–581.
+/// - Blackstock, D. T. (1966). Connection between the Fay and Fubini
+///   solutions for plane sound waves of finite amplitude. *J. Acoust. Soc.
+///   Am.* 39(6), 1019–1026.
+/// - Hamilton, M. F. & Blackstock, D. T. (1998). *Nonlinear Acoustics*,
+///   Academic Press, §4.3–4.4.
 #[must_use]
 pub fn fubini_harmonic_amplitude(n: u32, sigma: f64) -> f64 {
-    let n_f = f64::from(n);
-    let x = n_f * sigma;
-    if x.abs() < 1e-15 {
-        return if n == 1 { 1.0 } else { 0.0 };
+    if sigma.is_nan() || sigma < 0.0 {
+        return f64::NAN;
     }
-    2.0 / x * jn(n as usize, x)
+    if n == 0 || sigma.is_infinite() {
+        return 0.0;
+    }
+    let n_f = f64::from(n);
+    if sigma <= 1.0 {
+        let x = n_f * sigma;
+        if x < 1e-15 {
+            return if n == 1 { 1.0 } else { 0.0 };
+        }
+        return 2.0 / x * jn(n as usize, x);
+    }
+    let phi_sh = shock_phase(sigma);
+    // Phase n·θ = n(Φ − σ sin Φ) advances by at most n(1+σ)·h across a
+    // panel of width h, so 2n(1+σ) panels keep each one under a quarter
+    // wave, where 5-point Gauss–Legendre is accurate to ~1e-10.
+    let panels = (2.0 * n_f * (1.0 + sigma)).ceil().clamp(32.0, 1_048_576.0) as usize;
+    let integral = CompositeQuadrature::new(GaussLegendre5, panels).integrate(
+        |phi: f64| (n_f * (phi - sigma * phi.sin())).cos() * phi.cos(),
+        phi_sh,
+        PI,
+    );
+    2.0 / (n_f * PI) * (phi_sh.sin() + integral)
 }
 
-/// Compute the Fubini harmonic spectrum for harmonics n = 1..=n_max at parameter σ.
-///
-/// Returns a `Vec<f64>` of length `n_max` where index 0 corresponds to n = 1.
+/// Earnshaw phase `Φ_sh ∈ (0, π)` of the shock for `σ > 1`: the non-zero root
+/// of `Φ = σ sin Φ` (Blackstock 1966). `g(Φ) = Φ − σ sin Φ` is negative just
+/// above 0 and equals π at π, so bisection brackets the single root.
+fn shock_phase(sigma: f64) -> f64 {
+    let (mut lo, mut hi) = (0.0_f64, PI);
+    for _ in 0..64 {
+        let mid = 0.5 * (lo + hi);
+        if mid - sigma * mid.sin() < 0.0 {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    0.5 * (lo + hi)
+}
+
+/// Normalised harmonic spectrum `[B₁(σ), …, B_{n_max}(σ)]` of
+/// [`fubini_harmonic_amplitude`] (index 0 ↔ n = 1).
 #[must_use]
 pub fn fubini_harmonic_spectrum(n_max: u32, sigma: f64) -> Vec<f64> {
     (1..=n_max)
@@ -42,21 +99,22 @@ pub fn fubini_harmonic_spectrum(n_max: u32, sigma: f64) -> Vec<f64> {
 }
 
 /// Normalised amplitude of the nth harmonic in the **post-shock sawtooth (Fay)
-/// region**, the complement of the pre-shock [`fubini_harmonic_amplitude`].
+/// region**, the far-field asymptote of [`fubini_harmonic_amplitude`].
 ///
 /// Past shock formation (σ ≥ 1) the lossless plane wave becomes a sawtooth whose
 /// slope — and hence amplitude — decays as `1/(1+σ)` (energy lost at the shock).
 /// The Fourier series of that sawtooth gives
 /// ```text
-/// Bₙ(σ) = 2 / (n·(1+σ))     (σ ≥ 1)
+/// Bₙ(σ) = 2 / (n·(1+σ))     (σ ≳ 3)
 /// ```
 /// so every harmonic decays as `1/n` (the sawtooth signature) and the whole
-/// spectrum decays as `1/(1+σ)` with distance. Together with the Fubini solution
-/// this is the Fay–Fubini pair connected by Blackstock (1966).
+/// spectrum decays as `1/(1+σ)` with distance. In the connection region
+/// `1 ≤ σ ≲ 3` it over-predicts (e.g. `B₁(1) = 1` against the exact `0.880`);
+/// use [`fubini_harmonic_amplitude`] there.
 ///
 /// # Arguments
 /// * `n` – harmonic number (n ≥ 1; `n = 0` returns 0)
-/// * `sigma` – normalised distance σ = z/z_s (sawtooth region σ ≥ 1)
+/// * `sigma` – normalised distance σ = z/z_s (sawtooth region σ ≳ 3)
 ///
 /// # Reference
 /// Blackstock (1966), *J. Acoust. Soc. Am.* 39, 1019 (Fay–Fubini connection);

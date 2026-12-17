@@ -3,6 +3,102 @@
 use super::{
     fubini_harmonic_amplitude, sawtooth_harmonic_amplitude, sawtooth_harmonic_spectrum,
 };
+use kwavers_math::jn;
+use std::f64::consts::PI;
+
+/// Independent reference: the Fourier sine coefficient of the weak-shock
+/// waveform, `Bₙ = (2/π)∫₀^π P(θ) sin(nθ) dθ`, written in the Earnshaw phase
+/// `Φ` (`P = sin Φ`, `θ = Φ − σ sin Φ`, shock at `θ = 0` by odd symmetry)
+/// and integrated by composite Simpson. This is the un-integrated-by-parts
+/// form of the expression the production code evaluates, with a different
+/// quadrature and root finder (Blackstock 1966, eq. 7 ff.).
+fn fourier_reference(n: u32, sigma: f64) -> f64 {
+    let mut phi_sh = 0.0;
+    if sigma > 1.0 {
+        let (mut lo, mut hi) = (1e-12_f64, PI);
+        for _ in 0..200 {
+            let mid = 0.5 * (lo + hi);
+            if mid - sigma * mid.sin() < 0.0 {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        phi_sh = 0.5 * (lo + hi);
+    }
+    let nf = f64::from(n);
+    let f = |p: f64| p.sin() * (nf * (p - sigma * p.sin())).sin() * (1.0 - sigma * p.cos());
+    let steps = 40_000;
+    let h = (PI - phi_sh) / f64::from(steps);
+    let mut acc = f(phi_sh) + f(PI);
+    for k in 1..steps {
+        let w = if k % 2 == 1 { 4.0 } else { 2.0 };
+        acc += w * f(phi_sh + f64::from(k) * h);
+    }
+    2.0 / PI * acc * h / 3.0
+}
+
+/// Pre-shock the function is the closed-form Fubini series 2Jₙ(nσ)/(nσ)
+/// (Hamilton & Blackstock 1998, §4.3).
+#[test]
+fn pre_shock_is_fubini_series() {
+    for n in 1..=5_u32 {
+        for &sigma in &[0.1, 0.5, 0.9, 1.0] {
+            let nf = f64::from(n);
+            let expected = 2.0 * jn(n as usize, nf * sigma) / (nf * sigma);
+            let got = fubini_harmonic_amplitude(n, sigma);
+            assert!((got - expected).abs() < 1e-12, "B{n}({sigma}) = {got}");
+        }
+    }
+    assert!((fubini_harmonic_amplitude(1, 0.0) - 1.0).abs() < 1e-15);
+    assert_eq!(fubini_harmonic_amplitude(3, 0.0), 0.0);
+}
+
+/// Past the shock the amplitude follows Blackstock's (1966) exact lossless
+/// solution: continuous through σ = 1 (no jump to the sawtooth's B₁ = 1) and
+/// matching the independent Fourier reference in the connection region.
+#[test]
+fn post_shock_matches_blackstock_connection() {
+    // Continuity at the shock: B₁(1⁺) → 2·J₁(1) ≈ 0.8801, not 1.
+    let at_shock = fubini_harmonic_amplitude(1, 1.0);
+    let just_past = fubini_harmonic_amplitude(1, 1.0 + 1e-9);
+    assert!((just_past - at_shock).abs() < 1e-6, "{just_past} vs {at_shock}");
+    // Hand-checked values (Simpson, 2·10⁴ panels): B₁(2) = 0.647185,
+    // B₂(1.5) = 0.348602, B₅(1.5) = 0.130987, B₁(3) = 0.494324.
+    for &(n, sigma, value) in &[
+        (1_u32, 2.0, 0.647_185),
+        (2, 1.5, 0.348_602),
+        (5, 1.5, 0.130_987),
+        (1, 3.0, 0.494_324),
+    ] {
+        let got = fubini_harmonic_amplitude(n, sigma);
+        assert!((got - value).abs() < 2e-6, "B{n}({sigma}) = {got}, want {value}");
+        let reference = fourier_reference(n, sigma);
+        assert!((got - reference).abs() < 1e-8, "B{n}({sigma}): {got} vs {reference}");
+    }
+}
+
+/// Far past the shock the exact solution relaxes onto the Fay sawtooth
+/// 2/(n(1+σ)) (Hamilton & Blackstock 1998, §4.4.2).
+#[test]
+fn old_age_tends_to_fay_sawtooth() {
+    for n in 1..=4_u32 {
+        let got = fubini_harmonic_amplitude(n, 50.0);
+        let fay = sawtooth_harmonic_amplitude(n, 50.0);
+        assert!((got - fay).abs() / fay < 1e-4, "B{n}(50) = {got} vs Fay {fay}");
+    }
+    assert_eq!(fubini_harmonic_amplitude(1, f64::INFINITY), 0.0);
+}
+
+/// One domain for every caller: n = 0 is the (zero) DC term of a zero-mean
+/// wave, and a negative or NaN σ has no physical meaning.
+#[test]
+fn domain_is_explicit() {
+    assert_eq!(fubini_harmonic_amplitude(0, 0.5), 0.0);
+    assert_eq!(fubini_harmonic_amplitude(0, 2.0), 0.0);
+    assert!(fubini_harmonic_amplitude(1, -0.5).is_nan());
+    assert!(fubini_harmonic_amplitude(2, f64::NAN).is_nan());
+}
 
 /// The sawtooth harmonics decay as 1/n (the defining sawtooth signature):
 /// Bₙ/B₁ = 1/n exactly, at any σ.

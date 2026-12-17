@@ -2735,6 +2735,7 @@ dependencies = [
  "kwavers-source",
  "kwavers-transducer",
  "leto",
+ "leto-ops",
  "log",
  "mnemosyne-memory",
  "moirai-parallel",
