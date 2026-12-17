@@ -195,3 +195,32 @@ fn update_reuses_source_mask_scratch_for_pressure_source() {
         "point-source mask must contain exactly one active cell"
     );
 }
+
+#[test]
+fn construction_and_dynamic_update_decompose_the_callers_medium() {
+    use crate::forward::hybrid::domain_decomposition::tests::{grid, layered};
+    // #1422: `new` decomposed water instead of the caller's medium, and the
+    // Dynamic update only adopted a map whose region count changed.
+    let grid = grid();
+    let medium = layered(&grid);
+    let config = HybridConfig {
+        decomposition_strategy: HybridDecompositionStrategy::Dynamic,
+        validation: HybridValidationConfig {
+            enable_validation: false,
+            ..HybridValidationConfig::default()
+        },
+        ..HybridConfig::default()
+    };
+    let mut solver = HybridSolver::new(config, &grid, &medium).unwrap();
+    let from_medium = solver.regions.clone();
+    assert_eq!(from_medium[0].domain_type, DomainType::PSTD);
+    assert_ne!(from_medium[1].domain_type, DomainType::PSTD);
+
+    // A stale map with the same region count must still be replaced.
+    for region in &mut solver.regions {
+        region.domain_type = DomainType::FDTD;
+    }
+    let fields = Array4::<f64>::zeros((UnifiedFieldType::COUNT, grid.nx, grid.ny, grid.nz));
+    solver.update_decomposition(&fields, &medium).unwrap();
+    assert_eq!(solver.regions, from_medium);
+}

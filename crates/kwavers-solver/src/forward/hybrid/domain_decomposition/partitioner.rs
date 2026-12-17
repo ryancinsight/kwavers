@@ -6,6 +6,10 @@ use crate::hybrid::config::HybridDecompositionStrategy;
 use kwavers_core::error::KwaversResult;
 use kwavers_grid::Grid;
 
+/// Rounding allowance for comparing a block score with a threshold: a few
+/// ulps of the three-term weighted sum of values in `[0, 1]`.
+const SCORE_ROUNDING: f64 = 1.0e-12;
+
 /// Partitions domain into regions for different solvers
 #[derive(Debug)]
 pub struct DomainPartitioner {
@@ -69,45 +73,51 @@ impl DomainPartitioner {
         Ok(regions)
     }
 
-    /// Compute quality score for a region
+    /// Compute quality score for a region.
+    ///
+    /// `0.2·mean(spectral) + 0.4·min(h) + 0.4·mean(smoothness)`: the block's
+    /// homogeneity is its *least* homogeneous voxel, so one material
+    /// interface marks the whole block instead of being averaged away
+    /// (#1422).
     fn compute_region_score(
         start: (usize, usize, usize),
         end: (usize, usize, usize),
         metrics: &DomainDecompQualityMetrics,
     ) -> f64 {
-        let mut sum = 0.0;
-        let mut count = 0;
+        let [nx, ny, nz] = metrics.homogeneity.shape();
+        let mut spectral = 0.0;
+        let mut smoothness = 0.0;
+        let mut homogeneity = f64::INFINITY;
+        let mut count = 0u32;
 
-        for i in start.0..end.0 {
-            for j in start.1..end.1 {
-                for k in start.2..end.2 {
-                    if i < metrics.homogeneity.shape()[0]
-                        && j < metrics.homogeneity.shape()[1]
-                        && k < metrics.homogeneity.shape()[2]
-                    {
-                        sum += metrics.spectral_content[[i, j, k]].mul_add(
-                            0.2,
-                            metrics.homogeneity[[i, j, k]]
-                                .mul_add(0.4, metrics.smoothness[[i, j, k]] * 0.4),
-                        );
-                        count += 1;
-                    }
+        for i in start.0..end.0.min(nx) {
+            for j in start.1..end.1.min(ny) {
+                for k in start.2..end.2.min(nz) {
+                    spectral += metrics.spectral_content[[i, j, k]];
+                    smoothness += metrics.smoothness[[i, j, k]];
+                    homogeneity = homogeneity.min(metrics.homogeneity[[i, j, k]]);
+                    count += 1;
                 }
             }
         }
 
-        if count > 0 {
-            sum / f64::from(count)
-        } else {
-            0.5
+        if count == 0 {
+            return 0.5;
         }
+        let n = f64::from(count);
+        (spectral / n).mul_add(0.2, homogeneity.mul_add(0.4, smoothness / n * 0.4))
     }
 
-    /// Classify region based on score
+    /// Classify region based on score.
+    ///
+    /// The thresholds are compared with a [`SCORE_ROUNDING`] allowance so
+    /// that a block lying exactly on a threshold (a uniform block scores
+    /// exactly 0.7 in exact arithmetic) is not decided by the rounding of
+    /// the weighted sum.
     fn classify_region(&self, score: f64) -> DomainType {
-        if score >= self.pstd_threshold {
+        if score >= self.pstd_threshold - SCORE_ROUNDING {
             DomainType::PSTD
-        } else if score <= self.fdtd_threshold {
+        } else if score <= self.fdtd_threshold + SCORE_ROUNDING {
             DomainType::FDTD
         } else {
             DomainType::Hybrid

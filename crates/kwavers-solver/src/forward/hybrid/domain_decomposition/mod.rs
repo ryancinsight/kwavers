@@ -80,3 +80,6 @@ impl Default for DomainDecomposer {
         Self::new()
     }
 }
+
+#[cfg(test)]
+pub(crate) mod tests;

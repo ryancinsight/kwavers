@@ -42,9 +42,8 @@ impl HybridSolver {
             crate::hybrid::coupling::HybridInterpolationScheme::Linear,
         )?;
 
-        let default_medium = kwavers_medium::homogeneous::HomogeneousMedium::water(grid);
-        let regions =
-            decomposer.decompose(grid, &default_medium, config.decomposition_strategy.clone())?;
+        // Decompose the caller's medium, not a stand-in (#1422).
+        let regions = decomposer.decompose(grid, medium, config.decomposition_strategy.clone())?;
 
         info!("Hybrid solver initialized with {} regions", (regions.len()));
 

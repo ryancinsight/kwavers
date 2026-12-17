@@ -31,6 +31,7 @@
 - [patch] Hybrid coupling cubic (also Spectral and Adaptive) and linear interpolation no longer clamp target positions inside the source range: end cells use Keys (1981) boundary samples and the leto-ops trilinear stencil, so the identity transfer is exact on every plane (#1417).
 - [patch] Hybrid `CouplingInterface` conservation now imposes the source interface trace's integral and energy on the transferred trace instead of the target's pre-coupling state, so source amplitude reaches the target and waves can enter a quiescent region (#1420).
 - [patch] `PstdSemCoupler::couple_fields` relaxes each interface trace half-way towards the other side's resampled trace instead of adding the projected SEM pressure to the PSTD interface on every call, so continuous fields stay fixed and the SEM side now receives PSTD data (#1419).
+- [patch] `HybridSolver::new` decomposes the medium it is given instead of water, the Dynamic strategy adopts any change in the region map rather than only a change in region count, and block homogeneity is the largest local ρ/c jump, so uniform blocks are PSTD and only blocks holding an interface leave PSTD (#1422).
 
 ## 5.2.0 Physics and Solver (2026-11-22)
 

@@ -225,8 +225,9 @@ impl MaterialMetrics {
 }
 
 /// Symmetric relative contrast `|a − b| / max(|a|, |b|)` in `[0, 1]`; zero
-/// when both values vanish.
-fn relative_contrast(a: f64, b: f64) -> f64 {
+/// when both values vanish. Shared by the adaptive selector and the domain
+/// decomposition so both measure a material jump the same way.
+pub(in crate::forward::hybrid) fn relative_contrast(a: f64, b: f64) -> f64 {
     let scale = a.abs().max(b.abs());
     if scale > 0.0 {
         (a - b).abs() / scale

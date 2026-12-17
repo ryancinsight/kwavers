@@ -277,7 +277,10 @@ impl HybridSolver {
             self.config.decomposition_strategy.clone(),
         )?;
 
-        if new_regions.len() != self.regions.len() {
+        // Adopt any change in the region map, not only a change in the
+        // region count: the partitioner's block count depends on the grid
+        // alone, so a count test never fires (#1422).
+        if new_regions != self.regions {
             use log::info;
             info!(
                 "Domain decomposition updated: {} regions",
