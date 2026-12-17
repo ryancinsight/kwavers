@@ -13,6 +13,8 @@ from datetime import datetime
 from typing import Dict, List, Optional, Any
 import numpy as np
 
+from pykwavers.comparison import get_solver_tolerance_profile
+
 
 @dataclass
 class MetricResult:
@@ -79,10 +81,10 @@ class ComparisonReport:
 class ComparisonReportGenerator:
     """Generate comparison reports between pykwavers and k-wave-python."""
     
-    # Tolerance thresholds for different solver types
+    # Tolerance thresholds for different solver types, from the single
+    # source of truth in pykwavers.comparison (#1512).
     SOLVER_TOLERANCES = {
-        "fdtd": {"l2_max": 1.50, "linf_max": 2.00, "corr_min": 0.40},
-        "pstd": {"l2_max": 0.90, "linf_max": 1.20, "corr_min": 0.65},
+        solver: asdict(get_solver_tolerance_profile(solver)) for solver in ("fdtd", "pstd")
     }
     
     def __init__(self, pykwavers_version: str = "unknown", kwave_version: str = "unknown"):

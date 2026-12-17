@@ -70,16 +70,51 @@ def _build_config(
 def _assert_metrics(metrics, solver_type="fdtd"):
     """Assert parity metrics using solver-specific tolerances."""
     tolerance = get_solver_tolerance_profile(solver_type)
+    failures = tolerance.failures(metrics)
+    assert not failures, f"{solver_type} parity: " + "; ".join(failures)
 
-    assert metrics["l2_error"] < tolerance.l2_max, (
-        f"L2 error {metrics['l2_error']:.3f} exceeds {tolerance.l2_max:.3f}"
-    )
-    assert metrics["linf_error"] < tolerance.linf_max, (
-        f"Linf error {metrics['linf_error']:.3f} exceeds {tolerance.linf_max:.3f}"
-    )
-    assert metrics["correlation"] > tolerance.corr_min, (
-        f"Correlation {metrics['correlation']:.3f} below {tolerance.corr_min:.3f}"
-    )
+
+def _tone_burst_trace():
+    t = np.arange(600) * 4e-8
+    return 1e5 * np.sin(2 * np.pi * 1e6 * (t - 6e-6)) * np.exp(-(((t - 6e-6) / 1.5e-6) ** 2))
+
+
+_PURE_GAIN_CORRELATION_MIN = 0.999
+
+
+def _gain_metrics(gain):
+    reference = _tone_burst_trace()
+    metrics = compute_error_metrics(reference, gain * reference)
+    assert metrics["correlation"] > _PURE_GAIN_CORRELATION_MIN
+    assert np.isclose(metrics["rms_ratio"], gain)
+    return metrics
+
+
+@pytest.mark.parametrize("solver_type", ["fdtd", "pstd", "hybrid"])
+@pytest.mark.parametrize("gain", [0.001, 0.1, 0.5, 2.0, 10.0])
+def test_profiles_reject_a_pure_gain_error(solver_type, gain):
+    """A correctly shaped trace with the wrong amplitude must fail every profile.
+
+    Relative L2 and L∞ of ``s·ref`` are ``|s - 1|`` and its correlation is 1, so
+    the old FDTD profile (L2 < 1.5) passed any gain from 0 to 2.5 and the old
+    PSTD profile (L2 < 0.9) any gain from 0.1 to 1.9 (#1512).
+    """
+    assert not get_solver_tolerance_profile(solver_type).accepts(_gain_metrics(gain))
+
+
+@pytest.mark.parametrize("solver_type", ["pstd", "hybrid"])
+@pytest.mark.parametrize("gain", [0.95, 1.05])
+def test_spectral_profiles_reject_a_five_percent_gain_error(solver_type, gain):
+    """The documented criterion admits no more than a 2 % amplitude error."""
+    assert not get_solver_tolerance_profile(solver_type).accepts(_gain_metrics(gain))
+
+
+@pytest.mark.parametrize("solver_type", ["fdtd", "pstd", "hybrid"])
+def test_profiles_accept_the_reference_itself(solver_type):
+    """The bounds are not so tight that an exact match fails them."""
+    reference = _tone_burst_trace()
+    metrics = compute_error_metrics(reference, reference.copy())
+    assert get_solver_tolerance_profile(solver_type).accepts(metrics)
 
 
 @pytest.mark.parametrize(

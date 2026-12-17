@@ -93,20 +93,81 @@ class SimulatorType(Enum):
 
 @dataclass(frozen=True)
 class SolverToleranceProfile:
-    """Solver-specific parity tolerance profile against k-Wave references."""
+    """Solver-specific parity tolerance profile against k-Wave references.
+
+    The errors are relative to the k-Wave trace, so a correctly shaped output
+    wrong only by a scale ``s`` scores ``L2 = L∞ = |s - 1|`` with correlation 1;
+    correlation alone cannot see a gain error. ``amplitude_ratio_tol`` bounds
+    ``|rms(test)/rms(ref) - 1|`` directly so a units or source-scaling error
+    fails even where the L2 bound would admit it (#1512).
+    """
 
     l2_max: float
     linf_max: float
     corr_min: float
+    amplitude_ratio_tol: float = 0.02
+
+    def failures(self, metrics: dict[str, float]) -> list[str]:
+        """Return one message per bound ``metrics`` violates (empty when it passes)."""
+        checks = [
+            ("L2", metrics["l2_error"], self.l2_max, metrics["l2_error"] < self.l2_max),
+            (
+                "Linf",
+                metrics["linf_error"],
+                self.linf_max,
+                metrics["linf_error"] < self.linf_max,
+            ),
+            (
+                "correlation",
+                metrics["correlation"],
+                self.corr_min,
+                metrics["correlation"] > self.corr_min,
+            ),
+            (
+                "|rms ratio - 1|",
+                abs(metrics["rms_ratio"] - 1.0),
+                self.amplitude_ratio_tol,
+                abs(metrics["rms_ratio"] - 1.0) <= self.amplitude_ratio_tol,
+            ),
+        ]
+        return [
+            f"{name} {value:.4g} outside bound {bound:.4g}"
+            for name, value, bound, ok in checks
+            if not ok
+        ]
+
+    def accepts(self, metrics: dict[str, float]) -> bool:
+        """``True`` when ``metrics`` meets every bound of this profile."""
+        return not self.failures(metrics)
 
 
-DEFAULT_TOLERANCE_PROFILE = SolverToleranceProfile(l2_max=0.01, linf_max=0.05, corr_min=0.95)
+# The documented criterion (module docstring; kwavers-solver
+# `validation::kwave_comparison`): relative L2 < 1e-2, L∞ < 5e-2, and the
+# amplitude within 2 %. An L2 that small already forces r > 0.9999, so the
+# correlation floor only states that consistently with the looser FDTD one.
+DEFAULT_TOLERANCE_PROFILE = SolverToleranceProfile(
+    l2_max=0.01, linf_max=0.05, corr_min=0.999, amplitude_ratio_tol=0.02
+)
 
 
-SOLVER_TOLERANCE_PROFILES: Dict[str, SolverToleranceProfile] = {
-    "fdtd": SolverToleranceProfile(l2_max=1.50, linf_max=2.00, corr_min=0.40),
-    "pstd": SolverToleranceProfile(l2_max=0.90, linf_max=1.20, corr_min=0.65),
-    "hybrid": SolverToleranceProfile(l2_max=1.20, linf_max=1.60, corr_min=0.50),
+# Per-solver profiles (#1512). The PSTD and hybrid solvers are held to the
+# documented criterion: the live PSTD plane-wave case in
+# tests/test_kwave_comparison.py already asserts L2 < 1e-3 against
+# k-wave-python. FDTD is a documented exception: a second-order-in-time
+# finite-difference scheme differs from k-Wave's k-space PSTD by its
+# dispersion, and the last live measurement against k-wave-python 0.6.2
+# (kwavers ca69489, #1512 comment of 2026-12-05) gave plane wave L2 0.172 /
+# L∞ 0.256 / r 0.993 with an RMS ratio of about 1.12, and point source L2 0.148
+# / L∞ 0.312 / r 0.989 with an RMS ratio of about 0.985. The FDTD bounds sit
+# just above that measurement, and a 0.5x or 2x gain error fails them. The
+# 12 % plane-wave amplitude excess is a real mismatch tracked on #1512, not a
+# property of finite differences; tighten this profile when it is fixed.
+SOLVER_TOLERANCE_PROFILES: dict[str, SolverToleranceProfile] = {
+    "fdtd": SolverToleranceProfile(
+        l2_max=0.25, linf_max=0.40, corr_min=0.98, amplitude_ratio_tol=0.15
+    ),
+    "pstd": DEFAULT_TOLERANCE_PROFILE,
+    "hybrid": DEFAULT_TOLERANCE_PROFILE,
 }
 
 
@@ -706,11 +767,7 @@ def run_comparison(
         tolerance = get_validation_tolerance_profile(sim_type, reference)
         tolerance_profiles[sim_type] = tolerance
 
-        # Validation against acceptance criteria
-        l2_pass = metrics["l2_error"] < tolerance.l2_max
-        linf_pass = metrics["linf_error"] < tolerance.linf_max
-        corr_pass = metrics["correlation"] > tolerance.corr_min
-        validation_passed[sim_type] = l2_pass and linf_pass and corr_pass
+        validation_passed[sim_type] = tolerance.accepts(metrics)
 
     # Generate validation report
     report = _generate_validation_report(
@@ -767,6 +824,7 @@ def _generate_validation_report(
     for sim_type, metrics in error_metrics.items():
         tolerance = tolerance_profiles[sim_type]
         passed = "[OK] PASS" if validation_passed[sim_type] else "[X] FAIL"
+        amplitude_off = abs(metrics["rms_ratio"] - 1.0) > tolerance.amplitude_ratio_tol
         lines.extend(
             [
                 f"{sim_type.value}:",
@@ -781,6 +839,11 @@ def _generate_validation_report(
                 f"  Correlation:  {metrics['correlation']:.4f}  "
                 f"{'[OK]' if metrics['correlation'] > tolerance.corr_min else '[X]'} "
                 f"(> {tolerance.corr_min:.2f})",
+                (
+                    f"  RMS ratio:    {metrics['rms_ratio']:.4f}  "
+                    f"{'[X]' if amplitude_off else '[OK]'} "
+                    f"(1 ± {tolerance.amplitude_ratio_tol:.2f})"
+                ),
                 f"  Overall:      {passed}",
                 "",
             ]

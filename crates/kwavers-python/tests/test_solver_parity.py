@@ -20,11 +20,13 @@ KWAVERS_RUN_SLOW=1 is set.
 """
 
 import os
+from dataclasses import asdict
 
 import numpy as np
 import pytest
 
 import pykwavers as kw
+from pykwavers.comparison import get_solver_tolerance_profile
 from conftest import (
     requires_kwave,
     compute_cfl_dt,
@@ -51,9 +53,10 @@ run_slow = os.getenv("KWAVERS_RUN_SLOW", "0") == "1"
 slow_reason = "Set KWAVERS_RUN_SLOW=1 to run slow k-wave-python tests"
 
 
+# One source of truth for the bounds: pykwavers.comparison's solver profiles
+# (#1512). The dict view keeps this module's subscript-style assertions.
 SOLVER_TOLERANCES = {
-    "fdtd": {"l2_max": 1.50, "linf_max": 2.00, "corr_min": 0.40},
-    "pstd": {"l2_max": 0.90, "linf_max": 1.20, "corr_min": 0.65},
+    solver: asdict(get_solver_tolerance_profile(solver)) for solver in ("fdtd", "pstd")
 }
 
 
