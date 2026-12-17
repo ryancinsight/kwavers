@@ -22,6 +22,7 @@
 ### Added
 
 - [minor] kwavers-mesh `TetrahedralMesh::oriented_boundary_faces` returns each boundary face wound outward (the opposite node marks the inside), for BEM surfaces and normals (#1421).
+- [minor] kwavers-analysis `beamform_image_das_with_transmit_delays` and `beamform_complex_image_das_with_transmit_delays` accept negative per-pixel transmit delays (the signed arrival on the record's time axis) and still reject non-finite ones; only the round trip indexes the record. `ImagingDasApodization::weights` returns the kernel's receive window. No signature changes (#1298).
 - [minor] The `kwavers_math::geometry::delays` focusing and plane-wave laws take positions as any `P: Copy + Into<[f64; 3]>`, so tuple and array callers need no converted copy, and `firing_to_phase_delays` converts firing delays to transmit phases `φ = ωτ` (#1347).
 - [minor] The public photon and scattering modules expose the shared Hyperion packet representation with Aequitas lengths and dimensionless packet weights. The acoustic grid and source adapters use SI quantities at the provider boundary.
 
