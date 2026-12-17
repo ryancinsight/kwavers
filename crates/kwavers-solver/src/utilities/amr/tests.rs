@@ -119,3 +119,33 @@ fn interpolate_to_refined_keeps_the_field_in_place() {
         .zip(refined.iter())
         .all(|(&expected, &actual)| (expected - actual).abs() < 1e-12));
 }
+
+#[test]
+fn octree_coarsens_only_where_every_marker_is_negative() {
+    // Marker contract: 1 = refine, -1 = coarsen, 0 = no change. A node is
+    // coarsened only when every covered marker is negative (deal.II and
+    // p4est coarsen a family only when all of it is flagged).
+    let domain = kwavers_grid::Bounds::new([0.0; 3], [1.0; 3]);
+    let mut octree = far_corner_octree(domain);
+    assert_eq!(octree.node_count(), 25);
+
+    // All "no change": the refinement stays.
+    octree
+        .update_refinement(&Array3::zeros([64, 64, 64]))
+        .unwrap();
+    assert_eq!(octree.node_count(), 25);
+
+    // One "no change" cell inside the deepest refined node keeps it.
+    let mut markers = Array3::from_shape_fn([64, 64, 64], |_| -1_i8);
+    markers[[63, 63, 63]] = 0;
+    octree.update_refinement(&markers).unwrap();
+    assert_eq!(octree.node_count(), 25);
+
+    // All "coarsen": one level per pass, deepest internal node first.
+    let markers = Array3::from_shape_fn([64, 64, 64], |_| -1_i8);
+    octree.update_refinement(&markers).unwrap();
+    assert_eq!(octree.node_count(), 17);
+    octree.update_refinement(&markers).unwrap();
+    octree.update_refinement(&markers).unwrap();
+    assert_eq!(octree.node_count(), 1);
+}

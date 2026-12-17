@@ -169,7 +169,7 @@ impl Octree {
 
         if should_refine && node.level < max_level {
             node.refine()?;
-        } else if !should_refine && Self::check_coarsening(node, domain, markers) {
+        } else if Self::check_coarsening(node, domain, markers) {
             node.coarsen();
         }
 
@@ -182,38 +182,57 @@ impl Octree {
         Ok(())
     }
 
+    /// Marker cells covered by `node`, mapped onto the marker lattice
+    /// relative to the root `domain` ([`Bounds::cell_index_ranges`],
+    /// kwavers#1410). `None` when the domain is degenerate or the node
+    /// covers no cell.
+    fn covered_markers<'a>(
+        node: &OctreeNode,
+        domain: &Bounds,
+        markers: &'a Array3<i8>,
+    ) -> Option<impl Iterator<Item = i8> + 'a> {
+        let [xs, ys, zs] = domain.cell_index_ranges(&node.bounds, markers.shape())?;
+        if xs.is_empty() || ys.is_empty() || zs.is_empty() {
+            return None;
+        }
+        Some(xs.flat_map(move |i| {
+            let zs = zs.clone();
+            ys.clone()
+                .flat_map(move |j| zs.clone().map(move |k| markers[[i, j, k]]))
+        }))
+    }
+
     /// Check if node should be refined based on marker array
     ///
     /// A node is marked for refinement if any marker cell its bounds touch
-    /// is positive (1 = refine). Node bounds are mapped onto the marker
-    /// lattice relative to the root `domain`
-    /// ([`Bounds::cell_index_ranges`], kwavers#1410); a degenerate domain
-    /// marks nothing.
+    /// is positive (1 = refine); a degenerate domain marks nothing.
     ///
     /// References:
     /// - Berger & Oliger (1984): "Adaptive mesh refinement for hyperbolic PDEs"
     /// - Lohner (1987): "Adaptive remeshing for transient problems"
     fn check_refinement_marker(node: &OctreeNode, domain: &Bounds, markers: &Array3<i8>) -> bool {
-        let Some([xs, ys, zs]) = domain.cell_index_ranges(&node.bounds, markers.shape()) else {
-            return false;
-        };
-        xs.into_iter().any(|i| {
-            ys.clone()
-                .any(|j| zs.clone().any(|k| markers[[i, j, k]] > 0))
-        })
+        Self::covered_markers(node, domain, markers).is_some_and(|mut m| m.any(|v| v > 0))
     }
 
     /// Check if an internal node can be coarsened based on marker array
     ///
-    /// A node can be coarsened if no marker cell within its bounds is
-    /// positive and all of its children are leaves.
+    /// A node is coarsened only when all of its children are leaves and
+    /// *every* marker cell its bounds touch is negative (-1 = coarsen).
+    /// A 0 marker means "no change" (the hysteresis band of
+    /// `RefinementManager::mark_cells`), so it keeps an existing refinement
+    /// instead of coarsening it; a node that covers no cell is kept.
     ///
     /// References:
     /// - Berger & Colella (1989): "Local adaptive mesh refinement for shock hydrodynamics"
+    /// - Bangerth, Hartmann & Kanschat (2007), deal.II: a cell is coarsened
+    ///   only if all its children carry the coarsen flag
+    /// - Burstedde, Wilcox & Ghattas (2011), p4est: `p4est_coarsen` decides
+    ///   per family of children, never from one child alone
     fn check_coarsening(node: &OctreeNode, domain: &Bounds, markers: &Array3<i8>) -> bool {
         node.children.as_ref().is_some_and(|children| {
             children.iter().all(OctreeNode::is_leaf)
-                && !Self::check_refinement_marker(node, domain, markers)
+                && Self::covered_markers(node, domain, markers)
+                    .is_some_and(|mut m| m.all(|v| v < 0))
         })
     }
 
