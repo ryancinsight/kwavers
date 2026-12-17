@@ -26,6 +26,7 @@
 
 ### Added
 
+- [minor] `kwavers_grid::Bounds::cell_index_ranges(region, cells)` maps a sub-box onto the cell lattice that spans the bounds, relative to the bounds' own origin and extent, and `Bounds::extent` returns `max − min`. `Bounds` now lives in `kwavers_grid::bounds` and is still re-exported from `structure` and the crate root.
 - [minor] `kwavers_grid::sample_index(position, spacing, origin)` is the per-axis inverse of gaia-cartesian's `sample_coordinate`; `Grid::continuous_index`, the medium's `continuous_to_discrete` and the hybrid coupling lattice share it instead of their own `(p − origin)/spacing` copies (Refs #1729).
 - [minor] kwavers-mesh `TetrahedralMesh::oriented_boundary_faces` returns each boundary face wound outward (the opposite node marks the inside), for BEM surfaces and normals (#1421).
 - [minor] The `kwavers_math::geometry::delays` focusing and plane-wave laws take positions as any `P: Copy + Into<[f64; 3]>`, so tuple and array callers need no converted copy, and `firing_to_phase_delays` converts firing delays to transmit phases `φ = ωτ` (#1347).
@@ -37,6 +38,8 @@
 
 ### Fixed
 
+- [patch] AMR `interpolate_to_refined` maps each octree child onto its own sub-block relative to the root domain and synchronises only those cells, instead of prolongating the whole field from the low child and stretching it 2× toward the origin (#1405).
+- [patch] AMR `Octree::update_refinement` maps each node onto the marker lattice relative to the root domain, so marked regions away from the origin corner refine and the origin-corner chain no longer refines on any marker (#1410).
 - [patch] The FDTD stability suite steps the production solver at 0.95× its staggered limit (bounded top mode, orders 2 and 4) and drives the production kernels at 1.05× (growth), instead of stopping at 0.45× and checking only constructor rejection above the bound (#1360).
 - [patch] A constructed FDTD solver refuses any `dt` other than its construction step for every temporal scheme, before fields, sources or sensors are touched; leapfrog used to step with stale spectral phase factors, source scaling and a `n·dt` source clock re-based on the new step. `PhysicsCatalog` hands the integrator step to the FDTD plugin, whose `config.dt` must match the step it is driven with (#1762).
 - [patch] The FDTD construction gate bounds the spectral k-space path by k-Wave's `2/(c_ref·k_max)·asin(c_ref/c_max)` instead of the finite-difference stencil limit, which admitted growing steps whenever `c_max > c_ref`; the stencil limit ignores singleton axes' spacing; the Yoshida-4 divisor is documented as an admission cap inside the composition edge ω·dt = 1.5734; `c_ref` (the mean of `c₀`) is clamped into `[c_min, c_max]`, so a uniform medium's verdict no longer flips between unbounded and ν = 1/√3 with how the mean rounds (1482.3 m/s on 16³ and 32³) (#1358).

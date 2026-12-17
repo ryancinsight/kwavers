@@ -1,7 +1,8 @@
 //! Interpolation schemes for mesh refinement
 
 use super::octree::Octree;
-use kwavers_core::error::KwaversResult;
+use kwavers_core::error::{KwaversError, KwaversResult};
+use kwavers_grid::Bounds;
 use leto::Array3;
 
 /// Interpolation scheme for refinement/coarsening
@@ -38,13 +39,17 @@ impl AmrConservativeInterpolator {
 
     /// Interpolate field to refined mesh using octree structure
     ///
-    /// Traverses the octree and interpolates field values from coarse cells
-    /// to refined cells based on the selected interpolation scheme.
+    /// Traverses the octree and, for every refined node's child, prolongates
+    /// the coarse cells that the child covers to the child's (2×) level and
+    /// restricts the patch back onto those same coarse cells — the
+    /// coarse–fine synchronisation of Berger & Colella (1989) §3, in which a
+    /// covered coarse cell holds the average of its fine children. The
+    /// returned field stays on the base lattice of `field`.
     ///
-    /// Algorithm:
-    /// 1. Traverse octree depth-first
-    /// 2. For each refined leaf node, interpolate from parent
-    /// 3. Use scheme-specific interpolation (linear/cubic/conservative)
+    /// A child's bounds are mapped onto the lattice relative to the octree
+    /// root ([`kwavers_grid::Bounds::cell_index_ranges`], kwavers#1405), so
+    /// every child addresses its own sub-block; no prolongated patch is
+    /// written back at coarse spacing.
     ///
     /// References:
     /// - Berger & Colella (1989): "Local adaptive mesh refinement for shock hydrodynamics"
@@ -57,102 +62,54 @@ impl AmrConservativeInterpolator {
         octree: &Octree,
         field: &Array3<f64>,
     ) -> KwaversResult<Array3<f64>> {
-        let [nx, ny, nz] = field.shape();
-
-        // Create output field with same dimensions initially
-        // Will be refined where octree indicates refinement
         let mut refined_field = field.clone();
-
-        // Traverse octree and interpolate refined regions
-        self.interpolate_node(octree.root(), field, &mut refined_field, nx, ny, nz)?;
-
+        self.interpolate_node(octree.root(), octree.bounds(), field, &mut refined_field)?;
         Ok(refined_field)
     }
 
-    /// Recursively interpolate field values for octree nodes
+    /// Recursively synchronise the coarse cells under each refined child.
     /// # Errors
     /// - Propagates any [`crate::KwaversError`] returned by called functions.
     ///
     fn interpolate_node(
         &self,
         node: &super::octree::OctreeNode,
+        domain: &Bounds,
         coarse_field: &Array3<f64>,
         refined_field: &mut Array3<f64>,
-        nx: usize,
-        ny: usize,
-        nz: usize,
     ) -> KwaversResult<()> {
-        // If leaf node, use current field values
-        if node.is_leaf() {
+        let Some(ref children) = node.children else {
             return Ok(());
-        }
-
-        // If internal node with children, interpolate for each child
-        if let Some(ref children) = node.children {
-            for child in children.iter() {
-                // Calculate child region bounds in grid coordinates
-                let bounds = &child.bounds;
-
-                // Map spatial bounds to grid indices
-                let i_min = ((bounds.min[0] / (bounds.max[0] - bounds.min[0])) * nx as f64).max(0.0)
-                    as usize;
-                let i_max = ((bounds.max[0] / (bounds.max[0] - bounds.min[0])) * nx as f64)
-                    .min(nx as f64) as usize;
-                let j_min = ((bounds.min[1] / (bounds.max[1] - bounds.min[1])) * ny as f64).max(0.0)
-                    as usize;
-                let j_max = ((bounds.max[1] / (bounds.max[1] - bounds.min[1])) * ny as f64)
-                    .min(ny as f64) as usize;
-                let k_min = ((bounds.min[2] / (bounds.max[2] - bounds.min[2])) * nz as f64).max(0.0)
-                    as usize;
-                let k_max = ((bounds.max[2] / (bounds.max[2] - bounds.min[2])) * nz as f64)
-                    .min(nz as f64) as usize;
-
-                // Extract subregion from coarse field
-                if i_max > i_min
-                    && j_max > j_min
-                    && k_max > k_min
-                    && i_max <= nx
-                    && j_max <= ny
-                    && k_max <= nz
-                {
-                    // Get coarse subregion
-                    let coarse_region = coarse_field
-                        .slice(&[(i_min, i_max, 1), (j_min, j_max, 1), (k_min, k_max, 1)])
-                        .expect("invariant: coarse subregion within field bounds")
-                        .to_contiguous();
-
-                    // Interpolate to refined mesh
-                    let refined_region = match self.scheme {
-                        AmrInterpolationScheme::Linear => self.prolongate(&coarse_region),
-                        AmrInterpolationScheme::Cubic => self.prolongate(&coarse_region),
-                        AmrInterpolationScheme::Conservative => self.prolongate(&coarse_region),
-                    };
-
-                    // Write refined values back to output (if dimensions match)
-                    let [ref_nx, ref_ny, ref_nz] = refined_region.shape();
-                    let write_i_max = (i_min + ref_nx).min(nx);
-                    let write_j_max = (j_min + ref_ny).min(ny);
-                    let write_k_max = (k_min + ref_nz).min(nz);
-
-                    for i in i_min..write_i_max {
-                        for j in j_min..write_j_max {
-                            for k in k_min..write_k_max {
-                                let ri = i - i_min;
-                                let rj = j - j_min;
-                                let rk = k - k_min;
-                                if ri < ref_nx && rj < ref_ny && rk < ref_nz {
-                                    refined_field[[i, j, k]] = refined_region[[ri, rj, rk]];
-                                }
-                            }
+        };
+        for child in children.iter() {
+            let Some([xs, ys, zs]) = domain.cell_index_ranges(&child.bounds, coarse_field.shape())
+            else {
+                return Ok(());
+            };
+            if !(xs.is_empty() || ys.is_empty() || zs.is_empty()) {
+                let coarse_region = coarse_field
+                    .slice(&[
+                        (xs.start, xs.end, 1),
+                        (ys.start, ys.end, 1),
+                        (zs.start, zs.end, 1),
+                    ])
+                    .map_err(|e| {
+                        KwaversError::InvalidInput(format!(
+                            "AMR child sub-block outside field: {e}"
+                        ))
+                    })?
+                    .to_contiguous();
+                let synchronised = self.restrict(&self.prolongate(&coarse_region));
+                for (ri, i) in xs.clone().enumerate() {
+                    for (rj, j) in ys.clone().enumerate() {
+                        for (rk, k) in zs.clone().enumerate() {
+                            refined_field[[i, j, k]] = synchronised[[ri, rj, rk]];
                         }
                     }
                 }
-
-                // Recursively process children
-                self.interpolate_node(child, coarse_field, refined_field, nx, ny, nz)?;
             }
+            self.interpolate_node(child, domain, coarse_field, refined_field)?;
         }
-
         Ok(())
     }
 
