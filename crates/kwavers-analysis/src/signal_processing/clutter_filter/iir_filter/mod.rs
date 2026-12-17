@@ -11,7 +11,9 @@
 //! ```
 //!
 //! The pole is prewarped so that the full digital filter, including the
-//! optional backward pass, has half power at the configured cutoff.
+//! optional backward pass, has half power at the configured cutoff. Every
+//! pass starts in the steady state of its first sample, so a stationary
+//! clutter level produces no start-up transient (#1821).
 //!
 //! # References
 //!
@@ -20,19 +22,24 @@
 //! - Brands, P. J., Hoeks, A. P., Reneman, R. S., et al. (1995). "A noninvasive method to estimate wall shear rate"
 //!   *Ultrasound in Medicine & Biology*, 21(2), 171-185.
 
-use eunomia::FloatElement;
 use kwavers_core::error::{KwaversError, KwaversResult};
 use leto::Array2;
-use std::f64::consts::{LN_2, PI};
 
+mod section;
 #[cfg(test)]
 mod tests;
+
+pub(crate) use section::HighPassSection;
 
 /// Cycles per sample, strictly below Nyquist.
 #[derive(Clone, Copy, Debug)]
 pub struct NormalizedFrequency(f64);
 impl NormalizedFrequency {
     /// Reject DC, nonfinite values and frequencies at or above Nyquist.
+    ///
+    /// # Errors
+    ///
+    /// Returns `KwaversError::InvalidInput` unless `0 < value < 0.5`.
     pub fn new(value: f64) -> KwaversResult<Self> {
         if value > 0. && value < 0.5 {
             Ok(Self(value))
@@ -91,6 +98,10 @@ impl Default for IirFilterConfig {
 
 impl IirFilterConfig {
     /// Construct from cycles per sample, rejecting values outside (0, 0.5).
+    ///
+    /// # Errors
+    ///
+    /// Returns `KwaversError::InvalidInput` unless `0 < cycles_per_sample < 0.5`.
     pub fn with_cutoff(cycles_per_sample: f64) -> KwaversResult<Self> {
         Ok(Self {
             cutoff_frequency: NormalizedFrequency::new(cycles_per_sample)?,
@@ -133,8 +144,7 @@ impl IirFilterConfig {
 #[derive(Debug)]
 pub struct IirFilter {
     config: IirFilterConfig,
-    gain: f64,
-    pole: f64,
+    section: HighPassSection,
 }
 
 impl IirFilter {
@@ -146,17 +156,15 @@ impl IirFilter {
     pub fn new(config: IirFilterConfig) -> KwaversResult<Self> {
         config.validate()?;
 
-        // With t = (1 - pole)/(1 + pole) and x = tan(πf), each section's
-        // power response is x²/(x²+t²). The backward pass doubles the
-        // number of sections in the final magnitude response.
+        // The backward pass doubles the number of sections in the final
+        // magnitude response.
         let passes = if config.zero_phase { 2 } else { 1 };
-        let effective_order = f64::from_count(passes * config.order);
-        let t = (PI * config.cutoff_frequency.cycles_per_sample()).tan()
-            * (LN_2 / effective_order).exp_m1().sqrt();
-        let gain = 1.0 / (1.0 + t);
-        let pole = (1.0 - t) * gain;
+        let section = HighPassSection::half_power(
+            config.cutoff_frequency.cycles_per_sample(),
+            passes * config.order,
+        );
 
-        Ok(Self { config, gain, pole })
+        Ok(Self { config, section })
     }
 
     /// Apply IIR high-pass filter to slow-time data
@@ -218,16 +226,7 @@ impl IirFilter {
 
     fn apply_cascade(&self, trace: &mut [f64]) {
         for _ in 0..self.config.order {
-            let mut previous_input = 0.0;
-            let mut previous_output = 0.0;
-            for sample in trace.iter_mut() {
-                let input = *sample;
-                let difference = input - previous_input;
-                let output = self.pole.mul_add(previous_output, self.gain * difference);
-                *sample = output;
-                previous_input = input;
-                previous_output = output;
-            }
+            self.section.apply(trace);
         }
     }
 }

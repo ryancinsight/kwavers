@@ -101,12 +101,14 @@ impl<'a> CtMediumBuilder<'a> {
         }));
         medium.alpha_power =
             AbsorptionField::from_base(self.ct.mapv(|hu| model.power_law_exponent(hu)));
-        // Absorption fraction per voxel (kwavers #1726): soft tissue 1.00,
-        // cortical bone 0.28, blended by bone fraction exactly like α₀ and y.
+        // Attenuation-weighted absorption fraction (kwavers #1726). Endpoints
+        // are the model's soft and bone fractions; a bracket replaces both.
         medium.absorption_fraction =
             AbsorptionField::from_base(self.ct.mapv(|hu| model.absorption_fraction(hu)));
         medium.nonlinearity = self.ct.mapv(|hu| model.nonlinearity(hu));
         medium.b_a = medium.nonlinearity.clone();
+        medium.specific_heat = self.ct.mapv(|hu| model.specific_heat(hu));
+        medium.thermal_conductivity = self.ct.mapv(|hu| model.thermal_conductivity(hu));
 
         medium.validate(self.grid)?;
         Ok(medium)

@@ -10,6 +10,9 @@ use leto::{Array3, ArrayView3};
 struct Axis {
     offsets: Vec<usize>,
     entries: Vec<(usize, f64)>,
+    /// Covered fraction of each target interval, exactly 1 when it lies
+    /// inside the source span.
+    target_coverage: Vec<f64>,
     source_coverage: f64,
 }
 
@@ -17,6 +20,8 @@ impl Axis {
     fn new(ns: usize, ds: f64, nt: usize, dt: f64, offset: f64) -> Self {
         let mut offsets = Vec::with_capacity(nt + 1);
         let mut entries = Vec::new();
+        let mut target_coverage = Vec::with_capacity(nt);
+        let span = ns as f64 * ds;
         let mut s = 0;
         let mut left = offset;
         offsets.push(0);
@@ -46,13 +51,18 @@ impl Axis {
                 s += 1;
             }
             offsets.push(entries.len());
+            target_coverage.push(if left >= 0.0 && right <= span {
+                1.0
+            } else {
+                ((right.min(span) - left.max(0.0)) / dt).clamp(0.0, 1.0)
+            });
             left = right;
         }
-        let span = ns as f64 * ds;
         let source_coverage = (left.min(span) - offset.max(0.0)).max(0.0) / span;
         Self {
             offsets,
             entries,
+            target_coverage,
             source_coverage,
         }
     }
@@ -129,6 +139,20 @@ impl UtilConservativeInterpolator {
     #[must_use]
     pub fn source_coverage(&self) -> f64 {
         self.axes.iter().map(|a| a.source_coverage).product()
+    }
+
+    /// Fraction of target cell `(i, j, k)` covered by the source box: 1 for
+    /// an interior cell, 0 for a disjoint or out-of-range cell. The remap of a
+    /// uniform source `u` is `target_coverage · u`, so a relaxed update
+    /// `old + ω·(remap − target_coverage·old)` leaves uncovered target cells
+    /// unchanged (#1797). Separable: the product of three per-axis fractions.
+    #[must_use]
+    pub fn target_coverage(&self, i: usize, j: usize, k: usize) -> f64 {
+        [i, j, k]
+            .iter()
+            .zip(&self.axes)
+            .map(|(&t, axis)| axis.target_coverage.get(t).copied().unwrap_or(0.0))
+            .product()
     }
 
     /// Nonzero (source i, j, k, fraction of target cell) entries for a target

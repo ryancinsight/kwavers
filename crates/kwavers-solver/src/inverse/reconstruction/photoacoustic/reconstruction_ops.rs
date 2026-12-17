@@ -22,20 +22,6 @@ impl Utils {
             .sqrt()
     }
 
-    /// Calculate back-projection weight for spherical spreading compensation
-    pub fn calculate_back_projection_weight(distance: f64, sound_speed: f64, dt: f64) -> f64 {
-        // Weight includes:
-        // - 1/r for spherical spreading
-        // - Solid angle factor
-        // - Time derivative factor
-        if distance > 0.0 {
-            let weight = 1.0 / (FOUR_PI * distance);
-            weight * sound_speed * dt
-        } else {
-            0.0
-        }
-    }
-
     /// Build forward model matrix for model-based reconstruction
     /// # Errors
     /// - Returns [`Err`] if an internal constraint is violated.

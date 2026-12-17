@@ -17,24 +17,36 @@ use leto::Array1;
 /// Configuration for the LSQR solver — local replacement for the deleted
 /// `leto_ops::LsqrConfig` so `kwavers-math` call sites keep their field names.
 ///
-/// `tolerance` is retained for compatibility but is not a separate Athena
-/// policy field; it is folded into the `atol`/`btol` threshold as
-/// `max(atol, tolerance * ||b||)` at the call site via the policy's
-/// `max(atol, btol*||b||)` check. For the sound-speed shift caller this is
-/// `tolerance=1e-6` with `atol/btol` already scaled by `||b||`, so the policy
-/// threshold is `max(atol, btol, tolerance*||b||)` — the `1e-6` term dominates
-/// exactly as before.
+/// Stopping contract (#1822). The solve stops when the residual satisfies
+///
+/// ```text
+/// ‖r‖₂ ≤ max(atol, btol, tolerance·‖b‖₂)        (Converged)
+/// ‖Aᵀr‖₂ ≤ tolerance·‖r‖₂                       (NormalEquations)
+/// ```
+///
+/// `atol` and `btol` are **absolute** residual floors in the units of `b`;
+/// `tolerance` is the only **relative** tolerance and is multiplied by
+/// `‖b‖₂` exactly once, by Athena's
+/// [`ConvergencePolicy::threshold`](athena_core::ConvergencePolicy::threshold).
+/// Rescaling `b` (and the floors with it) therefore leaves the relative
+/// accuracy of `x` unchanged.
+///
+/// Athena's policy has a single relative tolerance, shared by the residual
+/// and normal-equation tests, so there is no separate Paige–Saunders `atol`
+/// on `‖Aᵀr‖/(‖A‖·‖r‖)` (Paige & Saunders 1982, ACM TOMS 8(1), §6, stopping
+/// rules S1/S2).
 #[derive(Debug, Clone, Copy)]
 pub struct LsqrConfig {
     /// Maximum number of Lanczos iterations.
     pub max_iterations: usize,
     /// Tikhonov damping λ ≥ 0: minimises ‖Ax−b‖² + λ²‖x‖².
     pub damping: f64,
-    /// Tolerance on ‖Aᵀr‖ (normal-equation residual).
+    /// Absolute floor on ‖r‖, in the units of `b`.
     pub atol: f64,
-    /// Tolerance on ‖r‖ (primal residual).
+    /// Absolute floor on ‖r‖, in the units of `b`.
     pub btol: f64,
-    /// Convergence tolerance on the relative residual (folded into btol).
+    /// Relative residual tolerance: ‖r‖ ≤ `tolerance`·‖b‖ and
+    /// ‖Aᵀr‖ ≤ `tolerance`·‖r‖.
     pub tolerance: f64,
 }
 
@@ -155,6 +167,25 @@ impl<Op: MatFreeOperator> RectangularOperator<LetoBackend<f64>> for MatFreeOpera
     }
 }
 
+/// Athena convergence policy for `config`: absolute floor `max(atol, btol)`
+/// and relative tolerance `tolerance` (see [`LsqrConfig`]).
+///
+/// An invalid configuration (negative or non-finite tolerance, zero
+/// iterations) falls back to the `LsqrConfig::default` tolerances.
+fn lsqr_policy(config: &LsqrConfig) -> ConvergencePolicy<f64> {
+    let max_iterations = config.max_iterations.max(1);
+    ConvergencePolicy::new(
+        config.atol.max(config.btol),
+        config.tolerance,
+        max_iterations,
+    )
+    .unwrap_or_else(|_| {
+        let fallback = LsqrConfig::default();
+        ConvergencePolicy::new(fallback.atol, fallback.tolerance, max_iterations)
+            .expect("fallback policy is valid")
+    })
+}
+
 /// Solve `A x = b` using the LSQR algorithm with Tikhonov damping.
 ///
 /// Delegates to [`Lsqr`] over [`LetoBackend`] (Athena).
@@ -185,25 +216,11 @@ pub fn solve_lsqr_matfree(
     }
     assert_eq!(b.len(), m, "b.len() must equal operator rows");
 
-    // Map LsqrConfig onto Athena's ConvergencePolicy + damping.
-    // `tolerance` is folded into btol as `max(btol, tolerance * ||b||)` at the
-    // policy level would be `max(atol, btol*||b||)`. Since btol is already
-    // scaled by ||b|| in the caller (sound_speed_shift), the dominant term is
-    // `max(atol, btol, tolerance*||b||)`. We take the max of the two
-    // relative terms so the 1e-6 default is not lost when btol is 1e-8*||b||.
-    let b_norm = b
-        .iter()
-        .map(|x| x * x)
-        .sum::<f64>()
-        .sqrt()
-        .max(f64::EPSILON);
-    let effective_btol = config.btol.max(config.tolerance * b_norm);
-    let policy = ConvergencePolicy::new(config.atol, effective_btol, config.max_iterations)
-        .unwrap_or_else(|_| {
-            ConvergencePolicy::new(1e-8, 1e-6, config.max_iterations)
-                .expect("fallback policy is valid")
-        });
-
+    // Map LsqrConfig onto Athena's ConvergencePolicy + damping (#1822).
+    // Athena stops at ‖r‖ ≤ max(absolute, relative·‖b‖), so the relative term
+    // is passed unscaled; pre-multiplying it by ‖b‖ here would apply ‖b‖ twice
+    // and, for ‖b‖ ≥ 1/tolerance, accept x = 0 as converged.
+    let policy = lsqr_policy(config);
     let backend = LetoBackend::<f64>::default();
     let mut b_arr = Array1::zeros([m]);
     b_arr.as_slice_mut().unwrap().copy_from_slice(b);
@@ -317,5 +334,79 @@ mod tests {
         assert!((result.solution[0] - 1.0).abs() < 1e-3);
         assert!((result.solution[1] - 2.0).abs() < 1e-3);
         assert!((result.solution[2] - 3.0).abs() < 1e-3);
+    }
+
+    /// Upper-bidiagonal `A = I + ½·S` (S = superdiagonal shift), so LSQR needs
+    /// several Lanczos steps instead of the single step a scaled identity takes.
+    #[derive(Clone)]
+    struct BidiagonalOperator {
+        n: usize,
+    }
+
+    impl MatFreeOperator for BidiagonalOperator {
+        fn rows(&self) -> usize {
+            self.n
+        }
+        fn cols(&self) -> usize {
+            self.n
+        }
+        fn matvec(&self, x: &[f64], y: &mut [f64]) {
+            for i in 0..self.n {
+                let upper = if i + 1 < self.n { 0.5 * x[i + 1] } else { 0.0 };
+                y[i] = x[i] + upper;
+            }
+        }
+        fn t_matvec(&self, y: &[f64], x: &mut [f64]) {
+            for i in 0..self.n {
+                let lower = if i > 0 { 0.5 * y[i - 1] } else { 0.0 };
+                x[i] = y[i] + lower;
+            }
+        }
+    }
+
+    /// #1822: the relative tolerance must be applied to ‖b‖ once. Scaling `b`
+    /// (and the absolute floors with it, as both callers do) by 1e7 must give
+    /// the same relative accuracy and iteration count; before the fix the
+    /// policy threshold became `tolerance·‖b‖²` and LSQR returned x = 0 as
+    /// `InitialResidual` "converged".
+    #[test]
+    fn lsqr_stopping_rule_is_invariant_to_rhs_scale() {
+        let op = BidiagonalOperator { n: 16 };
+        let x_true: Vec<f64> = (0..16).map(|i| 1.0 + 0.1 * f64::from(i)).collect();
+        let mut b_unit = vec![0.0; 16];
+        op.matvec(&x_true, &mut b_unit);
+
+        let mut iterations = Vec::new();
+        for scale in [1.0, 1e3, 1e7] {
+            let b: Vec<f64> = b_unit.iter().map(|v| v * scale).collect();
+            let config = LsqrConfig {
+                max_iterations: 200,
+                damping: 0.0,
+                atol: 1e-12 * scale,
+                btol: 1e-12 * scale,
+                tolerance: 1e-8,
+            };
+            let result = solve_lsqr_matfree(&op, &b, &config);
+            assert!(result.converged, "scale {scale}: not converged");
+            let err = result
+                .solution
+                .iter()
+                .zip(&x_true)
+                .map(|(x, t)| (x / scale - t).powi(2))
+                .sum::<f64>()
+                .sqrt();
+            let norm = x_true.iter().map(|t| t * t).sum::<f64>().sqrt();
+            assert!(
+                err / norm < 1e-6,
+                "scale {scale}: relative error {} after {} iterations",
+                err / norm,
+                result.iterations
+            );
+            iterations.push(result.iterations);
+        }
+        assert!(
+            iterations.windows(2).all(|w| w[0] == w[1]),
+            "iteration counts depend on ‖b‖: {iterations:?}"
+        );
     }
 }

@@ -74,8 +74,9 @@ pub use driver::{
 pub use error::{Error, Result};
 pub use fabrication::{fabrication_readiness, is_exact_footprint, FabReadiness};
 pub use five_level::{
-    compare_drive_topologies, nlevel_dynamic_loss_w, nlevel_efficiency, nlevel_energy_per_cycle_j,
-    nlevel_power_saving_w, nlevel_rails, typical_cr_efficiency, LevelComparison,
+    class_d_dynamic_loss_w, compare_drive_topologies, nlevel_dynamic_loss_w, nlevel_efficiency,
+    nlevel_energy_per_cycle_j, nlevel_power_saving_w, nlevel_rails, typical_cr_efficiency,
+    LevelComparison,
 };
 pub use geom::{
     convex_hull, dist_point_seg, dist_seg_seg, mechanical_features, GridSpec, MechFeature,

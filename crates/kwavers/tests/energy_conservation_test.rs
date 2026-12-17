@@ -70,7 +70,7 @@ fn seeded_pstd_solver(
     let config = PSTDConfig {
         dt,
         nt,
-        kspace_method: KSpaceMethod::StandardPSTD,
+        kspace_method: KSpaceMethod::KSpaceFirstOrder,
         boundary: BoundaryConfig::None,
         ..Default::default()
     };
@@ -99,7 +99,7 @@ fn seeded_pstd_solver(
 
 /// ## Energy-conservation bound derivation
 ///
-/// The PSTD kernel (`StandardPSTD`) integrates the linear acoustics system
+/// The PSTD kernel (`KSpaceFirstOrder`) integrates the linear acoustics system
 /// with spectral (k-space) spatial derivatives and a staggered leapfrog
 /// (second-order symplectic) time integrator — the k-Wave `KSpaceFirstOrder`
 /// scheme, cf. `stepper/step.rs` and `propagator/pressure/mod.rs`.

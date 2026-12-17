@@ -15,7 +15,7 @@ use crate::place::FootprintDef;
 pub struct ChargeRecyclingReport {
     /// Estimated fraction of dynamic loss recoverable via charge-recycling.
     pub recovery_fraction: f64,
-    /// Dynamic loss without recycling (W) — in a 3-level driver.
+    /// Dynamic loss without recycling (W) — in a 3-level driver, `duty·f·C·V_pp²/2`.
     pub loss_no_cr_w: f64,
     /// Dynamic loss with N-level + charge-recycling (W).
     pub loss_with_cr_w: f64,
@@ -45,9 +45,9 @@ pub fn charge_recycling_efficiency_audit(
     freq_hz: f64,
     duty: f64,
 ) -> ChargeRecyclingReport {
-    use crate::five_level::{nlevel_dynamic_loss_w, nlevel_power_saving_w};
+    use crate::five_level::{class_d_dynamic_loss_w, nlevel_dynamic_loss_w, nlevel_power_saving_w};
 
-    let p_3lv = duty * freq_hz * c_load_f * v_pp * v_pp;
+    let p_3lv = class_d_dynamic_loss_w(c_load_f, v_pp, freq_hz, duty);
     let p_cr = nlevel_dynamic_loss_w(p_3lv, n_levels, cr_efficiency);
     let saved = nlevel_power_saving_w(p_3lv, n_levels, cr_efficiency);
 
@@ -104,7 +104,8 @@ pub fn pulse_skip_interference_audit(
     f_drive_hz: f64,
 ) -> PulseSkipInterferenceReport {
     use crate::pulse_skip::{
-        max_skip_spur_dbc, rms_pressure_error_fraction, skip_induced_grating_lobe,
+        max_skip_spur_dbc, optimal_skip_fraction, rms_pressure_error_fraction,
+        skip_induced_grating_lobe,
     };
 
     let pressure_err = rms_pressure_error_fraction(n_channels, skip_fraction);
@@ -113,7 +114,7 @@ pub fn pulse_skip_interference_audit(
     let tonal_spur = max_skip_spur_dbc(skip_fraction, n_channels, f_drive_hz, f_drive_hz);
 
     let max_skip = if pressure_err > 0.05 {
-        (0.05 * 0.05 * n_channels as f64).min(0.9)
+        optimal_skip_fraction(n_channels, 0.05)
     } else {
         skip_fraction
     };

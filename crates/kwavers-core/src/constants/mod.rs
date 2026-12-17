@@ -5,6 +5,7 @@
 
 pub mod acoustic_parameters;
 pub mod bone_acoustics;
+pub mod bracketing;
 pub mod cavitation;
 pub mod chemistry;
 pub mod ct_acoustics;

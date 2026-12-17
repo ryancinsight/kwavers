@@ -70,7 +70,7 @@ pub struct HeterogeneousMedium {
     /// [0, 1] (kwavers #1726). Heat-source and absorbed-power paths use
     /// α_abs = fraction · α_total; propagation keeps total α. Skull: 0.28
     /// (Pinton et al. 2012 via Kosciessa et al. 2026); soft tissue: 1.00,
-    /// stated explicitly.
+    /// stated explicitly. Bracket variants replace both endpoints.
     pub(crate) absorption_fraction: AbsorptionField<dimensions::Dimensionless>,
     pub nonlinearity: Array3<f64>,
 

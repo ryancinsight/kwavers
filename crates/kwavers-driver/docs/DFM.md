@@ -46,7 +46,7 @@ representative placement.
 ## High-voltage (150 V)
 - ✅ **Creepage gradient** — HV nets pay rising cost near LV features (and vice-versa);
   `PhysicsCost` from `CreepageRule::holohv()` in `src/rules.rs` (now bumped to **0.60 mm** per
-  IPC-2221B Table 6-1 B1 external uncoated ≤150 V, see `src/dielectric.rs::ipc2221_min_spacing_mm`).
+  IPC-2221B Table 6-1 B2 external uncoated 101–150 V, see `src/dielectric.rs::ipc2221_min_spacing_mm`).
 - ✅ **Isolation barrier as a placement axis** — closed by the `t.isolation_drift` term above;
   the placer now actively pushes LV components toward `axis_min_along` and HV components toward
   `axis_max_along` ([`Axis::X` ⇒ `proj = x`](src/place/energy.rs:898-921)), with the cost
