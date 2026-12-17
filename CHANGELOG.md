@@ -20,6 +20,7 @@
 
 ### Fixed
 
+- [patch] KZK `HarmonicTracker` reports one-sided peak harmonic amplitudes (2|Σ|/N), the fundamental RMS as A/√2, predicts the shock distance from the peak amplitude, and defaults `b_a` to water's B/A (5.0) instead of its β (3.5), so the predicted shock distance is no longer about 2.5× too long (#1428).
 - [patch] KZK `ShockCapture::detect_shock` finds the fundamental on the axial line at spatial bin f₀·N·dz/c₀, so harmonic ratios and THD are computed for SI inputs, and maps the strongest axial gradient back to its pressure plane (`idx % (nz − 2) + 1`) and row, so shock location, distance and strength are no longer offset by row (#1427).
 - [patch] `StabilityCalculator::recommended_timestep` treats its nonlinearity argument as β = 1 + B/(2A) and converts it to B/A before the B/A-based nonlinear bound, instead of using β (3.5 for water) as B/A (Refs #1795).
 - [patch] `WaterProperties::absorption_coefficient` now follows Francois & Garrison (1982) as published. Depth enters the pressure corrections in metres instead of kilometres, so deep-water absorption is no longer overstated (by a factor of about 1.8 near 100 kHz at 4 km). The boric-acid and magnesium-sulfate relaxation frequencies and the sound speed use the fit's own temperature and salinity terms instead of the Ainslie–McColm approximations and the pure-water speed.
