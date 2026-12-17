@@ -143,7 +143,7 @@ fn run_pstd() -> Result<SolverField> {
         boundary: BoundaryConfig::CPML(cpml_config()),
         pml_inside: true,
         smooth_sources: false,
-        kspace_method: KSpaceMethod::StandardPSTD,
+        kspace_method: KSpaceMethod::KSpaceFirstOrder,
         ..PSTDConfig::default()
     };
     let mut solver = PSTDSolver::new(config, grid, &medium, physics::focused_source())?;

@@ -86,12 +86,13 @@ pub struct SolverConfiguration {
 pub enum SolverType {
     /// Finite Difference Time Domain
     FDTD,
-    /// Pseudo-spectral Time Domain
+    /// Coupled first-order Fourier PSTD (k-space corrected by default).
     PSTD,
     /// Hybrid solver combining PSTD and FDTD
     Hybrid,
-    /// k-space pseudo-spectral
-    KSpace,
+    /// Specialized second-order scalar pressure cosine recurrence.
+    #[serde(alias = "KSpace")]
+    KSpaceSecondOrder,
     /// Discontinuous Galerkin
     DiscontinuousGalerkin,
     /// Finite Element Method

@@ -28,11 +28,40 @@ fn ipc2221_spacing_is_monotone_and_covers_150v() {
     assert!((ipc2221_min_spacing_mm(150.0) - 0.60).abs() < 1e-6);
     assert!(
         (crate::rules::CreepageRule::holohv().hv_clearance.to_mm() - 0.60).abs() < 1e-6,
-        "the routing creepage rule must match IPC-2221B B1 external uncoated for 150 V"
+        "the routing creepage rule must match IPC-2221B B2 external uncoated for 150 V"
     );
     // Higher rails need more; the spacing table is strictly monotone in voltage.
     assert!(ipc2221_min_spacing_mm(300.0) > ipc2221_min_spacing_mm(150.0));
     assert!(ipc2221_min_spacing_mm(600.0) > 0.5);
+}
+
+/// #1319: every row is the B2 (external uncoated) column of IPC-2221B Table
+/// 6-1. The previous table used A6 (component leads) up to 100 V, so a 48 V
+/// rail was allowed 0.40 mm instead of 0.6 mm.
+#[test]
+fn ipc2221_spacing_follows_the_b2_column() {
+    let rows = [
+        (5.0, 0.1),
+        (15.0, 0.1),
+        (24.0, 0.1),
+        (48.0, 0.6),
+        (90.0, 0.6),
+        (120.0, 0.6),
+        (160.0, 1.25),
+        (200.0, 1.25),
+        (300.0, 1.25),
+        (400.0, 2.5),
+        (500.0, 2.5),
+        (600.0, 3.0),
+        (-48.0, 0.6),
+    ];
+    for (volts, mm) in rows {
+        let got = ipc2221_min_spacing_mm(volts);
+        assert!(
+            (got - mm).abs() < 1e-12,
+            "{volts} V: {got} mm, B2 gives {mm} mm"
+        );
+    }
 }
 
 #[test]

@@ -62,29 +62,34 @@ impl StabilityCalculator {
         CFL_SAFETY_FACTOR * min_dx.powi(2) / (6.0 * thermal_diffusivity)
     }
 
-    /// Calculate nonlinear stability timestep
+    /// Calculate nonlinear stability timestep.
+    ///
+    /// `b_over_a` is the medium's parameter of nonlinearity B/A (water ≈ 5),
+    /// not the coefficient of nonlinearity β = 1 + B/(2A).
     #[must_use]
-    pub fn nonlinear_timestep(
-        grid: &Grid,
-        max_sound_speed: f64,
-        nonlinearity_coefficient: f64,
-    ) -> f64 {
+    pub fn nonlinear_timestep(grid: &Grid, max_sound_speed: f64, b_over_a: f64) -> f64 {
         let linear_dt = Self::cfl_timestep_fdtd(grid, max_sound_speed);
 
         // Nonlinear effects require smaller timestep
         // Factor depends on B/A parameter
-        let nonlinear_factor = 1.0 / (1.0 + nonlinearity_coefficient / 10.0);
+        let nonlinear_factor = 1.0 / (1.0 + b_over_a / 10.0);
 
         linear_dt * nonlinear_factor
     }
 
-    /// Get recommended timestep for multi-physics simulation
+    /// Get recommended timestep for multi-physics simulation.
+    ///
+    /// `nonlinearity_beta` is the coefficient of nonlinearity
+    /// β = 1 + B/(2A) (water ≈ 3.5), as returned by
+    /// `AcousticProperties::nonlinearity_coefficient`. It is converted to
+    /// B/A = 2(β − 1) before [`Self::nonlinear_timestep`], which takes B/A
+    /// (Hamilton & Blackstock 1998, *Nonlinear Acoustics* §2.3, eq. 2.3.10).
     #[must_use]
     pub fn recommended_timestep(
         grid: &Grid,
         max_sound_speed: f64,
         thermal_diffusivity: Option<f64>,
-        nonlinearity: Option<f64>,
+        nonlinearity_beta: Option<f64>,
     ) -> f64 {
         let mut dt = Self::cfl_timestep_fdtd(grid, max_sound_speed);
 
@@ -92,10 +97,29 @@ impl StabilityCalculator {
             dt = dt.min(Self::diffusion_timestep(grid, alpha));
         }
 
-        if let Some(beta) = nonlinearity {
-            dt = dt.min(Self::nonlinear_timestep(grid, max_sound_speed, beta));
+        if let Some(beta) = nonlinearity_beta {
+            let b_over_a = 2.0 * (beta - 1.0);
+            dt = dt.min(Self::nonlinear_timestep(grid, max_sound_speed, b_over_a));
         }
 
         dt
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// β = 3.5 (water) is B/A = 5; the nonlinear bound must use B/A = 5.
+    #[test]
+    fn recommended_timestep_converts_beta_to_b_over_a() {
+        let grid = Grid::new(16, 16, 16, 1e-4, 1e-4, 1e-4).expect("grid");
+        let c = 1500.0;
+        let expected = StabilityCalculator::nonlinear_timestep(&grid, c, 5.0);
+        let dt = StabilityCalculator::recommended_timestep(&grid, c, None, Some(3.5));
+        assert!(
+            (dt - expected).abs() <= 1e-15 * expected,
+            "{dt} vs {expected}"
+        );
     }
 }

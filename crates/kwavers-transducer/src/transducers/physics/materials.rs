@@ -247,22 +247,25 @@ impl MatchingLayer {
         layers
     }
 
-    /// Calculate power transmission coefficient
-    /// Single quarter-wave matching layer: T = 4Z₁Z₃/(Z₁+Z₃)²
-    /// For optimal matching: Z₂ = √(Z₁Z₃) per Kinsler et al. (2000) §10.3
+    /// Intensity transmission from the piezo through this λ/4 layer into the
+    /// medium at the design frequency (`kd = π/2`). The layer inverts the load,
+    /// `Z_in = Z₂²/Z₃`, so `T = 4Z₁Z₃ / (Z₂ + Z₁Z₃/Z₂)²` (Kinsler et al. 2000,
+    /// §6.3): unity for `Z₂ = √(Z₁Z₃)`, the bare-interface value when `Z₂ = Z₁`.
     #[must_use]
     pub fn transmission_coefficient(&self, piezo_impedance: f64, medium_impedance: f64) -> f64 {
-        // Quarter-wave layer transmission (reflections cancel at design frequency)
-        let _r1 = (self.acoustic_impedance - piezo_impedance)
-            / (self.acoustic_impedance + piezo_impedance);
-        let _r2 = (medium_impedance - self.acoustic_impedance)
-            / (medium_impedance + self.acoustic_impedance);
-
-        let numerator = 4.0 * piezo_impedance * medium_impedance;
-        let denominator = (piezo_impedance + medium_impedance).powi(2);
-        numerator / denominator
+        let input_impedance = self.acoustic_impedance.powi(2) / medium_impedance;
+        if !input_impedance.is_finite() {
+            return 0.0;
+        }
+        kwavers_medium::properties::intensity_transmission_coefficient(
+            piezo_impedance,
+            input_impedance,
+        )
     }
 }
+
+#[cfg(test)]
+mod matching_tests;
 
 /// Acoustic lens for beam focusing
 #[derive(Debug, Clone)]

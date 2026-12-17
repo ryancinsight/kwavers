@@ -172,7 +172,7 @@ fn pstd_error(nx: usize) -> KwaversResult<f64> {
     let config = PSTDConfig {
         dt,
         nt: n_steps,
-        kspace_method: KSpaceMethod::StandardPSTD,
+        kspace_method: KSpaceMethod::KSpaceFirstOrder,
         boundary: BoundaryConfig::None,
         ..Default::default()
     };

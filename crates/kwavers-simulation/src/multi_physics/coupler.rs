@@ -34,8 +34,10 @@ impl MultiPhysicsFieldCoupler {
     }
 
     /// Register or replace a directed transfer. Overlapping subdomains exchange
-    /// cell averages on their intersection with zero extension outside it.
-    /// Check [`Self::source_coverage`] for the fraction represented.
+    /// cell averages on their intersection only: target cells outside the
+    /// source box keep their value and partly covered cells relax only their
+    /// covered fraction. Check [`Self::source_coverage`] for the fraction of
+    /// the source represented.
     ///
     /// # Errors
     /// Rejects self-coupling and invalid grid geometry.
@@ -160,8 +162,21 @@ impl MultiPhysicsFieldCoupler {
                 "Target field differs from its grid".into(),
             ));
         }
-        for (next, &old) in update.iter_mut().zip(current.iter()) {
-            *next = relaxation.mul_add(*next, (1.0 - relaxation) * old);
+        // Coverage-masked relaxation (#1797): with c the covered fraction of a
+        // target cell, remap = c·⟨src⟩ and the update
+        //   next = old + ω·(remap − c·old) = ω·(c·⟨src⟩ + (1−c)·old) + (1−ω)·old
+        // relaxes only the covered part. Uncovered cells (c = 0) are unchanged;
+        // full coverage (c = 1) is the usual ω·src + (1−ω)·old.
+        let [nx, ny, nz] = update.shape();
+        for i in 0..nx {
+            for j in 0..ny {
+                for k in 0..nz {
+                    let old = current[[i, j, k]];
+                    let covered = plan.target_coverage(i, j, k);
+                    let next = &mut update[[i, j, k]];
+                    *next = relaxation.mul_add(covered.mul_add(-old, *next), old);
+                }
+            }
         }
         let residual = max_abs_difference(update.view(), current)?;
         target_solver.set_field(field_name, update.view())?;

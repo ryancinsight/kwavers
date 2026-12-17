@@ -53,41 +53,6 @@ pub(super) fn add_masked_source_term(
     }
 }
 
-pub(super) fn add_gradient_source_term(
-    dst: &mut LetoArray3<f64>,
-    grad_mask: &LetoArray3<f64>,
-    scale: f64,
-) {
-    assert_eq!(
-        dst.shape(),
-        grad_mask.shape(),
-        "invariant: PSTD source accumulator shape matches velocity gradient mask shape"
-    );
-
-    let [_nx, ny, nz] = grad_mask.shape();
-    if let (Some(dst_values), Some(mask_values)) = (dst.as_slice_mut(), grad_mask.as_slice()) {
-        for_each_z_lane(
-            dst_values,
-            [ny, nz],
-            2 * size_of::<f64>(),
-            |start, _, _, lane| {
-                for (value, &mask_value) in lane.iter_mut().zip(&mask_values[start..start + nz]) {
-                    *value += mask_value * scale;
-                }
-            },
-        );
-    } else {
-        let [nx, ny, nz] = dst.shape();
-        for k in 0..nz {
-            for j in 0..ny {
-                for i in 0..nx {
-                    dst[[i, j, k]] += grad_mask[[i, j, k]] * scale;
-                }
-            }
-        }
-    }
-}
-
 pub(super) fn multiply_complex_by_real_field(
     field: &mut LetoArray3<Complex64>,
     factors: &LetoArray3<f64>,
