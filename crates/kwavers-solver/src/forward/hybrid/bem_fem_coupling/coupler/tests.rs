@@ -108,3 +108,98 @@ fn test_solve_coupled_run() {
         }
     }
 }
+
+/// Unit cube split into five tetrahedra; every node lies on the boundary.
+fn five_tet_cube() -> TetrahedralMesh {
+    let mut mesh = TetrahedralMesh::new();
+    for z in [0.0, 1.0] {
+        for y in [0.0, 1.0] {
+            for x in [0.0, 1.0] {
+                mesh.add_node([x, y, z], MeshBoundaryType::Interior);
+            }
+        }
+    }
+    for tet in [
+        [0, 1, 2, 4],
+        [1, 3, 2, 7],
+        [1, 4, 5, 7],
+        [2, 4, 7, 6],
+        [1, 2, 4, 7],
+    ] {
+        mesh.add_element(tet, 0).unwrap();
+    }
+    mesh
+}
+
+fn away_from_centre(point: [f64; 3], direction: [f64; 3]) -> f64 {
+    (0..3).map(|i| (point[i] - 0.5) * direction[i]).sum()
+}
+
+#[test]
+fn bem_triangles_and_interface_normals_point_outward() {
+    let mesh = five_tet_cube();
+    let nodes: Vec<usize> = (0..8).collect();
+    let coupler = BemFemCoupler::new(BemFemCouplingConfig::default(), &mesh, &nodes).unwrap();
+
+    let vertices = &coupler.bem_solver.vertices;
+    assert_eq!(coupler.bem_solver.triangles.len(), 12);
+    for &[a, b, c] in &coupler.bem_solver.triangles {
+        let [pa, pb, pc] = [vertices[a], vertices[b], vertices[c]];
+        let e1 = [pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]];
+        let e2 = [pc[0] - pa[0], pc[1] - pa[1], pc[2] - pa[2]];
+        let normal = [
+            e1[1] * e2[2] - e1[2] * e2[1],
+            e1[2] * e2[0] - e1[0] * e2[2],
+            e1[0] * e2[1] - e1[1] * e2[0],
+        ];
+        assert!(
+            away_from_centre(pa, normal) > 0.0,
+            "BEM triangle {:?} is wound inward",
+            [a, b, c]
+        );
+    }
+
+    for (&node, &(nx, ny, nz)) in coupler
+        .interface
+        .fem_interface_nodes
+        .iter()
+        .zip(&coupler.interface.interface_normals)
+    {
+        let corner = mesh.nodes[node].coordinates;
+        assert!(
+            away_from_centre(corner, [nx, ny, nz]) > 0.0,
+            "interface normal at node {node} points into the FEM domain"
+        );
+    }
+}
+
+#[test]
+fn bem_write_back_is_indexed_by_node_not_by_list_position() {
+    // The BEM vertices are the FEM nodes in node order, so listing the
+    // interface nodes in another order must not permute the pressures (#1421).
+    let mesh = five_tet_cube();
+    let ordered: Vec<usize> = (0..8).collect();
+    let shuffled = [7, 3, 5, 1, 6, 2, 4, 0];
+    let wavenumber = 2.0;
+
+    let mut by_order = vec![Complex64::new(0.0, 0.0); 8];
+    BemFemCoupler::new(BemFemCouplingConfig::default(), &mesh, &ordered)
+        .unwrap()
+        .solve_bem_system(&mut by_order, wavenumber)
+        .unwrap();
+    let mut by_shuffle = vec![Complex64::new(0.0, 0.0); 8];
+    BemFemCoupler::new(BemFemCouplingConfig::default(), &mesh, &shuffled)
+        .unwrap()
+        .solve_bem_system(&mut by_shuffle, wavenumber)
+        .unwrap();
+
+    assert!(by_order.iter().any(|p| p.norm() > 1e-6));
+    for node in 0..8 {
+        assert!(
+            (by_order[node] - by_shuffle[node]).norm() < 1e-10,
+            "node {node}: {} vs {}",
+            by_order[node],
+            by_shuffle[node]
+        );
+    }
+}

@@ -2,10 +2,19 @@
 
 use super::criteria::HybridSelectionCriteria;
 use super::metrics::{ComputationalMetrics, MaterialMetrics, SpectralMetrics};
-use kwavers_core::constants::fundamental::SOUND_SPEED_WATER_SIM;
-use kwavers_core::error::KwaversResult;
+use kwavers_core::error::{KwaversError, KwaversResult, ValidationError};
+use kwavers_field::mapping::UnifiedFieldType;
 use kwavers_grid::Grid;
-use leto::{Array3, Array4};
+use kwavers_medium::Medium;
+use leto::{Array3, Array4, ArrayView3};
+
+/// Per-point inputs shared by every candidate score.
+struct PointInputs<'a> {
+    pressure: ArrayView3<'a, f64>,
+    density: ArrayView3<'a, f64>,
+    sound_speed: ArrayView3<'a, f64>,
+    reference_amplitude: f64,
+}
 
 /// Method selection result
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -32,35 +41,56 @@ impl AdaptiveMethodSelector {
         }
     }
 
-    /// Select optimal method for each region
+    /// Select optimal method for each region.
+    ///
+    /// Field metrics come from the pressure component of `fields`; material
+    /// metrics come from the medium's density and sound-speed arrays (not
+    /// from the pressure, #1424). Every metric is a dimensionless `[0, 1]`
+    /// score, so a quiet field (`p ≡ 0`) in a homogeneous medium selects the
+    /// spectral method instead of falling through NaN comparisons.
     /// # Errors
-    /// - Returns [`Err`] if an internal constraint is violated.
-    ///
-    ///
-    /// # Panics
-    ///
-    /// Panics if a caller-supplied shape or an internal solver state violates
-    /// the precondition required by this operation.
+    /// - Returns an error if `fields` has no pressure component.
+    /// - Returns [`KwaversError::Validation`] if the pressure, density or
+    ///   sound-speed arrays do not match the grid shape.
     pub fn select_methods(
         &mut self,
         fields: &Array4<f64>,
+        medium: &dyn Medium,
         grid: &Grid,
         dt: f64,
     ) -> KwaversResult<Array3<SelectedMethod>> {
         let (nx, ny, nz) = (grid.nx, grid.ny, grid.nz);
         let mut selection = Array3::from_elem([nx, ny, nz], SelectedMethod::Spectral);
 
-        // Analyze field properties
-        let pressure_field = fields
-            .index_axis::<3>(0, 0)
-            .expect("invariant: pressure field index 0 within field stack");
+        let pressure = fields.index_axis::<3>(0, UnifiedFieldType::Pressure.index())?;
+        let density = medium.density_array();
+        let sound_speed = medium.sound_speed_array();
+        for (name, shape) in [
+            ("pressure", pressure.shape()),
+            ("density", density.shape()),
+            ("sound_speed", sound_speed.shape()),
+        ] {
+            if shape != [nx, ny, nz] {
+                return Err(KwaversError::Validation(
+                    ValidationError::DimensionMismatch {
+                        expected: format!("{name} {:?}", [nx, ny, nz]),
+                        actual: format!("{name} {shape:?}"),
+                    },
+                ));
+            }
+        }
+        let reference_amplitude = pressure.iter().fold(0.0_f64, |m, v| m.max(v.abs()));
+        let inputs = PointInputs {
+            pressure,
+            density,
+            sound_speed,
+            reference_amplitude,
+        };
 
-        // Compute metrics for different regions
         for k in 0..nz {
             for j in 0..ny {
                 for i in 0..nx {
-                    let method = self.select_for_point(pressure_field, (i, j, k), grid, dt);
-                    selection[[i, j, k]] = method;
+                    selection[[i, j, k]] = self.select_for_point(&inputs, (i, j, k), grid, dt);
                 }
             }
         }
@@ -77,22 +107,23 @@ impl AdaptiveMethodSelector {
     /// Select method for a single point
     fn select_for_point(
         &self,
-        field: leto::ArrayView3<f64>,
+        inputs: &PointInputs<'_>,
         position: (usize, usize, usize),
         grid: &Grid,
         dt: f64,
     ) -> SelectedMethod {
-        // Extract local region around point
-        let region = Self::extract_region(field, position);
+        let pressure = Self::extract_region(inputs.pressure, position);
+        let density = Self::extract_region(inputs.density, position);
+        let sound_speed = Self::extract_region(inputs.sound_speed, position);
 
-        // Compute metrics
-        let spectral = SpectralMetrics::compute(region.view(), grid);
+        let spectral = SpectralMetrics::compute(pressure.view(), grid, inputs.reference_amplitude);
         let material = MaterialMetrics::compute(
-            region.view(),
-            region.view(),
+            density.view(),
+            sound_speed.view(),
             (1, 1, 1), // Center of extracted region
         );
-        let computational = ComputationalMetrics::compute(grid, dt, SOUND_SPEED_WATER_SIM); // Assume typical sound speed
+        let local_speed = sound_speed[[1, 1, 1]];
+        let computational = ComputationalMetrics::compute(grid, dt, local_speed);
 
         // Weighted score for each method
         let spectral_score = self.compute_spectral_score(&spectral, &material, &computational);
@@ -110,10 +141,7 @@ impl AdaptiveMethodSelector {
     }
 
     /// Extract local region around a point
-    fn extract_region(
-        field: leto::ArrayView3<f64>,
-        position: (usize, usize, usize),
-    ) -> Array3<f64> {
+    fn extract_region(field: ArrayView3<'_, f64>, position: (usize, usize, usize)) -> Array3<f64> {
         let (i, j, k) = position;
         let [nx, ny, nz] = field.shape();
         const REGION_SIZE: usize = 3;
@@ -248,3 +276,6 @@ impl AdaptiveMethodSelector {
 
 /// Type alias for convenience
 pub type AdaptiveSelector = AdaptiveMethodSelector;
+
+#[cfg(test)]
+mod tests;

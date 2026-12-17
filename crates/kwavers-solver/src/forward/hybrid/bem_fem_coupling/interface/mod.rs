@@ -153,62 +153,16 @@ impl BemFemInterface {
         let mut normals = Vec::new();
         let mut accumulated_normals: HashMap<usize, [f64; 3]> = HashMap::new();
 
-        // Accumulate weighted normals from boundary faces
-        for (face_nodes, &(elem_idx, _)) in &fem_mesh.boundary_faces {
-            // Get element to determine orientation
-            if let Some(element) = fem_mesh.elements.get(elem_idx) {
-                // Get face vertices
-                // Note: face_nodes are sorted, so we can't trust winding order from them.
-                // We use local_face_idx to get proper winding if needed, or check against 4th node.
-                // Let's get the 3 nodes of the face.
-                let n1_idx = face_nodes[0];
-                let n2_idx = face_nodes[1];
-                let n3_idx = face_nodes[2];
-
-                if let (Some(n1), Some(n2), Some(n3)) = (
-                    fem_mesh.nodes.get(n1_idx),
-                    fem_mesh.nodes.get(n2_idx),
-                    fem_mesh.nodes.get(n3_idx),
-                ) {
-                    let v1 = n1.coordinates;
-                    let v2 = n2.coordinates;
-                    let v3 = n3.coordinates;
-
-                    // Compute face normal (unnormalized to weight by area)
-                    let edge1 = vec3_sub(v2, v1);
-                    let edge2 = vec3_sub(v3, v1);
-                    let mut face_normal = vec3_cross(edge1, edge2);
-
-                    // Identify the 4th node (opposite node)
-                    // element.nodes has 4 indices. face_nodes has 3.
-                    // The one missing in face_nodes is the opposite node.
-                    let opp_node_idx = element
-                        .nodes
-                        .iter()
-                        .find(|&&idx| !face_nodes.contains(&idx))
-                        .copied();
-
-                    if let Some(opp_idx) = opp_node_idx {
-                        if let Some(opp_node) = fem_mesh.nodes.get(opp_idx) {
-                            let v_opp = opp_node.coordinates;
-                            // Vector from a face vertex to opposite node
-                            let to_interior = vec3_sub(v_opp, v1);
-
-                            // If normal points towards interior (dot > 0), flip it
-                            if vec3_dot(face_normal, to_interior) > 0.0 {
-                                face_normal = vec3_scale(face_normal, -1.0);
-                            }
-                        }
-                    }
-
-                    // Accumulate to vertices
-                    for &idx in face_nodes {
-                        accumulated_normals
-                            .entry(idx)
-                            .and_modify(|n| *n = vec3_add(*n, face_normal))
-                            .or_insert(face_normal);
-                    }
-                }
+        // Accumulate area-weighted normals of the outward-wound boundary
+        // faces (unnormalised cross products are twice the face area).
+        for face in fem_mesh.oriented_boundary_faces() {
+            let [v1, v2, v3] = face.map(|n| fem_mesh.nodes[n].coordinates);
+            let face_normal = vec3_cross(vec3_sub(v2, v1), vec3_sub(v3, v1));
+            for idx in face {
+                accumulated_normals
+                    .entry(idx)
+                    .and_modify(|n| *n = vec3_add(*n, face_normal))
+                    .or_insert(face_normal);
             }
         }
 

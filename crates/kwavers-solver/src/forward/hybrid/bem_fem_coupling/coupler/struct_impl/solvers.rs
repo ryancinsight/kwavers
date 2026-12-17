@@ -16,11 +16,13 @@ impl BemFemCoupler {
     /// Solve the BEM system via rigid-scattering CFIE for the given `wavenumber`.
     ///
     /// Updates `bem_boundary_values` at interface element indices with the
-    /// BEM surface pressure.
+    /// BEM surface pressure. The BEM vertices are the FEM nodes in node
+    /// order, so the pressure of interface node `g` is `p_surface[g]`
+    /// whatever order the caller listed the boundary nodes in (#1421).
     ///
     /// # Errors
     /// Propagates errors from `BemSolver::solve_rigid`.
-    pub(super) fn solve_bem_system(
+    pub(crate) fn solve_bem_system(
         &mut self,
         bem_boundary_values: &mut [Complex64],
         wavenumber: f64,
@@ -51,9 +53,11 @@ impl BemFemCoupler {
 
         let p_surface = self.bem_solver.solve_rigid(p_inc, dp_inc_dn)?;
 
-        for (local_idx, &global_idx) in self.interface.bem_interface_elements.iter().enumerate() {
-            if global_idx < (bem_boundary_values.len()) && local_idx < (p_surface.len()) {
-                bem_boundary_values[global_idx] = p_surface[local_idx];
+        for &node in &self.interface.bem_interface_elements {
+            if let (Some(value), Some(&pressure)) =
+                (bem_boundary_values.get_mut(node), p_surface.get(node))
+            {
+                *value = pressure;
             }
         }
 

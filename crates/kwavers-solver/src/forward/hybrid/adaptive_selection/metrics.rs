@@ -7,8 +7,13 @@ use leto::Array3 as LetoArray3;
 use leto::ArrayView3;
 
 /// Spectral analysis metrics for method selection
+///
+/// Every field is dimensionless and lies in `[0, 1]`, so the selector can
+/// combine them with its weights.
 #[derive(Debug, Clone)]
 pub struct SpectralMetrics {
+    /// Local roughness `min(1, |δp| / p_ref)` (0 = smooth, 1 = resolution
+    /// limit or discontinuity); see [`SpectralMetrics::compute`].
     pub smoothness: f64,
     pub frequency_content: f64,
     pub spectral_centroid: f64,
@@ -16,9 +21,19 @@ pub struct SpectralMetrics {
 }
 
 impl SpectralMetrics {
-    /// Compute spectral metrics from field data
-    pub fn compute(field: ArrayView3<f64>, grid: &Grid) -> Self {
-        let smoothness = Self::compute_smoothness(field, grid);
+    /// Compute spectral metrics from field data.
+    ///
+    /// `reference_amplitude` is the peak `|p|` of the whole field. Roughness
+    /// is the central half-difference `δp = ½(p[i+1] − p[i−1], …)` at the
+    /// region centre divided by it. For a resolved plane wave
+    /// `p = A sin(kx)` this is `sin(kh)|cos(kx)| ≤ sin(kh)`, a direct measure
+    /// of the phase advance per cell `kh = 2π/PPW` (Fornberg 1996, *A
+    /// Practical Guide to Pseudospectral Methods*, Sec. 1.2), independent of
+    /// the pressure units and amplitude (#1424). A quiet field
+    /// (`reference_amplitude == 0`) is smooth.
+    #[must_use]
+    pub fn compute(field: ArrayView3<f64>, grid: &Grid, reference_amplitude: f64) -> Self {
+        let smoothness = Self::compute_smoothness(field, reference_amplitude);
         let (frequency_content, spectral_centroid) = Self::compute_spectral_features(field, grid);
         let dispersion_error = Self::estimate_dispersion_error(field, grid);
 
@@ -30,31 +45,21 @@ impl SpectralMetrics {
         }
     }
 
-    fn compute_smoothness(field: ArrayView3<f64>, grid: &Grid) -> f64 {
-        // Compute gradient magnitude as measure of smoothness
+    fn compute_smoothness(field: ArrayView3<f64>, reference_amplitude: f64) -> f64 {
         let [nx, ny, nz] = field.shape();
-        let mut total_gradient = 0.0;
-        let mut count = 0;
-
-        for k in 1..nz - 1 {
-            for j in 1..ny - 1 {
-                for i in 1..nx - 1 {
-                    let dx = (field[[i + 1, j, k]] - field[[i - 1, j, k]]) / (2.0 * grid.dx);
-                    let dy = (field[[i, j + 1, k]] - field[[i, j - 1, k]]) / (2.0 * grid.dy);
-                    let dz = (field[[i, j, k + 1]] - field[[i, j, k - 1]]) / (2.0 * grid.dz);
-
-                    total_gradient += (dx * dx + dy * dy + dz * dz).sqrt();
-                    count += 1;
-                }
-            }
+        if nx < 3 || ny < 3 || nz < 3 || reference_amplitude.is_nan() || reference_amplitude <= 0.0
+        {
+            return 0.0;
         }
-
-        if count > 0 {
-            // Normalize by max possible gradient estimate or just return raw
-            // Ideally should be normalized for the selector
-            total_gradient / f64::from(count)
+        let (i, j, k) = (nx / 2, ny / 2, nz / 2);
+        let hx = 0.5 * (field[[i + 1, j, k]] - field[[i - 1, j, k]]);
+        let hy = 0.5 * (field[[i, j + 1, k]] - field[[i, j - 1, k]]);
+        let hz = 0.5 * (field[[i, j, k + 1]] - field[[i, j, k - 1]]);
+        let roughness = hz.mul_add(hz, hx.mul_add(hx, hy * hy)).sqrt() / reference_amplitude;
+        if roughness.is_finite() {
+            roughness.min(1.0)
         } else {
-            0.0
+            1.0
         }
     }
 
@@ -167,11 +172,11 @@ impl MaterialMetrics {
     }
 
     fn compute_homogeneity(density: ArrayView3<f64>, sound_speed: ArrayView3<f64>) -> f64 {
-        // Compute coefficient of variation as measure of homogeneity
+        // 1 − mean coefficient of variation of ρ and c, clamped to [0, 1].
         let density_cv = coefficient_of_variation(density.iter().copied());
         let speed_cv = coefficient_of_variation(sound_speed.iter().copied());
 
-        1.0 - (density_cv + speed_cv) / 2.0
+        (1.0 - (density_cv + speed_cv) / 2.0).clamp(0.0, 1.0)
     }
 
     fn compute_interface_proximity(
@@ -198,8 +203,8 @@ impl MaterialMetrics {
                     let nk = (k as i32 + dk) as usize;
 
                     if ni < nx && nj < ny && nk < nz {
-                        let change = (density[[ni, nj, nk]] - center).abs() / center;
-                        max_change = f64::max(max_change, change);
+                        max_change =
+                            f64::max(max_change, relative_contrast(density[[ni, nj, nk]], center));
                     }
                 }
             }
@@ -219,12 +224,24 @@ impl MaterialMetrics {
     }
 }
 
+/// Symmetric relative contrast `|a − b| / max(|a|, |b|)` in `[0, 1]`; zero
+/// when both values vanish. Shared by the adaptive selector and the domain
+/// decomposition so both measure a material jump the same way.
+pub(in crate::forward::hybrid) fn relative_contrast(a: f64, b: f64) -> f64 {
+    let scale = a.abs().max(b.abs());
+    if scale > 0.0 {
+        (a - b).abs() / scale
+    } else {
+        0.0
+    }
+}
+
 /// Population coefficient of variation (standard deviation with `ddof = 0`
-/// divided by the mean).
+/// divided by `|mean|`).
 ///
-/// Reproduces the ndarray expression `arr.std(0.0) / arr.mean().unwrap_or(1.0)`:
-/// the mean is `Σx / n`, the population variance is `Σ(x − mean)² / n`, and an
-/// empty input yields `0.0` (degenerate; the source arrays are never empty).
+/// The mean is `Σx / n` and the population variance is `Σ(x − mean)² / n`.
+/// An empty or constant-zero input yields `0.0`; a zero mean with non-zero
+/// spread yields `+∞` (maximally inhomogeneous), never NaN.
 fn coefficient_of_variation(values: impl IntoIterator<Item = f64>) -> f64 {
     let samples: Vec<f64> = values.into_iter().collect();
     let n = samples.len();
@@ -233,7 +250,14 @@ fn coefficient_of_variation(values: impl IntoIterator<Item = f64>) -> f64 {
     }
     let mean = samples.iter().sum::<f64>() / n as f64;
     let variance = samples.iter().map(|&x| (x - mean).powi(2)).sum::<f64>() / n as f64;
-    variance.sqrt() / mean
+    let std = variance.sqrt();
+    if std == 0.0 {
+        0.0
+    } else if mean == 0.0 {
+        f64::INFINITY
+    } else {
+        std / mean.abs()
+    }
 }
 
 /// Computational efficiency metrics
@@ -269,9 +293,15 @@ impl ComputationalMetrics {
     }
 
     fn compute_stability_margin(grid: &Grid, dt: f64, sound_speed: f64) -> f64 {
-        // CFL condition check
+        // CFL headroom `Δt_max / Δt`, saturated at 1 (any stable step is
+        // equally stable) so it is a [0, 1] score weight like the others.
         let max_dt = 0.5 * grid.dx.min(grid.dy).min(grid.dz) / sound_speed;
-        max_dt / dt
+        let margin = max_dt / dt;
+        if margin.is_nan() {
+            0.0
+        } else {
+            margin.min(1.0)
+        }
     }
 
     fn estimate_memory_efficiency(grid: &Grid) -> f64 {
@@ -326,8 +356,8 @@ mod tests {
             }
         }
 
-        let metrics_low = SpectralMetrics::compute(field_low.view(), &grid);
-        let metrics_high = SpectralMetrics::compute(field_high.view(), &grid);
+        let metrics_low = SpectralMetrics::compute(field_low.view(), &grid, 1.0);
+        let metrics_high = SpectralMetrics::compute(field_high.view(), &grid, 1.0);
 
         test_info!("Low Freq Metrics: {:?}", metrics_low);
         test_info!("High Freq Metrics: {:?}", metrics_high);

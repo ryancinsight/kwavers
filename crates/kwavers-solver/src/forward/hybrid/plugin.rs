@@ -66,15 +66,10 @@ impl crate::plugin::Plugin for HybridPlugin {
             )
         })?;
 
-        // Hybrid solver requires a single source and boundary for its update method.
-        // We use the first source from the context or a NullSource if none are provided.
-        // The boundary is taken from the context.
-        use kwavers_source::{NullSource, Source};
-        let null_source = NullSource::new();
-        let source: &dyn Source = context.sources.first().map_or(&null_source, |s| s.as_ref());
+        // Forward every registered context source; the solver injects each
+        // one into the assembled field before both sub-solvers step (#1423).
         let boundary = &mut *context.boundary;
-
-        solver.update(fields, medium, source, boundary, dt, t)
+        solver.update(fields, medium, context.sources, boundary, dt, t)
     }
 
     fn required_fields(&self) -> Vec<UnifiedFieldType> {
