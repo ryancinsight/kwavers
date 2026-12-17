@@ -170,3 +170,45 @@ fn coupling_exchanges_data_in_both_directions() {
         "one symmetric exchange makes the traces continuous"
     );
 }
+
+#[test]
+fn continuous_linear_interface_is_a_fixed_point_of_coupling() {
+    // #1419: the resampling kernel was a Gaussian 0.4 m wide on a 1 mm grid,
+    // so it averaged the whole interface and moved a linear trace by up to 7.7
+    // per call. Linear-reproducing weights keep any continuous linear field.
+    let (grid, mesh) = overlapping_setup(10);
+    let field = |x: [f64; 3]| 1.0 + 2.0e3 * x[0] + 3.0e3 * x[1] + 5.0e3 * x[2];
+    let mut coupler = PstdSemCoupler::new(PstdSemCouplingConfig::default(), &grid, &mesh).unwrap();
+    let mut pstd = Array3::<f64>::zeros((10, 10, 10));
+    for i in 0..10 {
+        for j in 0..10 {
+            for k in 0..10 {
+                let (x, y, z) = grid.indices_to_coordinates(i, j, k);
+                pstd[[i, j, k]] = field([x, y, z]);
+            }
+        }
+    }
+    let mut sem: Vec<f64> = mesh.nodes.iter().map(|n| field(n.coordinates)).collect();
+    let (pstd_before, sem_before) = (pstd.clone(), sem.clone());
+
+    let residual = coupler
+        .couple_fields(&mut pstd, &mut sem, &grid, &mesh)
+        .unwrap();
+    assert!(
+        residual < 1e-9,
+        "linear traces must agree: residual {residual}"
+    );
+    for (idx, &p) in pstd.indexed_iter() {
+        assert!(
+            (p - pstd_before[idx]).abs() < 1e-9,
+            "PSTD trace moved at {idx:?}: {} -> {p}",
+            pstd_before[idx]
+        );
+    }
+    for (node, (&s, &before)) in sem.iter().zip(&sem_before).enumerate() {
+        assert!(
+            (s - before).abs() < 1e-9,
+            "SEM node {node} moved: {before} -> {s}"
+        );
+    }
+}

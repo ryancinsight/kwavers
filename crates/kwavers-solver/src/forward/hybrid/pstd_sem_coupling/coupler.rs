@@ -48,14 +48,15 @@ impl PstdSemCoupler {
     /// Perform spectral coupling between PSTD and SEM fields.
     ///
     /// Both interface traces are resampled onto the other side with the
-    /// interface's row-normalised (partition-of-unity) weights: the modal
+    /// interface's linear-reproducing moving-least-squares weights (rows sum
+    /// to 1 and map a linear field onto itself): the modal
     /// transform maps SEM nodes to PSTD points and the projection maps PSTD
     /// points to SEM nodes. Each side is then relaxed towards the other,
     /// `p ← p + θ (T·s − p)` and `s ← s + θ (P·p − s)` with `θ = ½`, a
     /// symmetric (Jacobi) interface average in the sense of the overlapping
     /// Schwarz exchange (Quarteroni & Valli 1999, *Domain Decomposition
-    /// Methods for PDEs*, Sec. 1.2). Traces that already agree are a fixed
-    /// point, so repeated calls no longer accumulate the SEM pressure into
+    /// Methods for PDEs*, Sec. 1.2). Traces of one continuous linear field
+    /// are a fixed point, so repeated calls no longer accumulate the SEM pressure into
     /// the PSTD interface, and the SEM side now receives PSTD data (#1419).
     ///
     /// Returns the continuity residual `max |P·p − s|` before relaxation.
