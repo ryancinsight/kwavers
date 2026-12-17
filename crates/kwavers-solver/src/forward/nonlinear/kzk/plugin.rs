@@ -31,6 +31,13 @@
 //! pressure and the plane-wave shock distance `ρ₀c₀³/(βωp₀)` is the
 //! physical one (Hamilton & Blackstock 1998 §4.3, eq. 4.3.5). The volume
 //! written back holds the RMS pressure over one period in pascals.
+//!
+//! # Source plane
+//!
+//! The source is the therapy axial plane `x = x_s` with the largest peak
+//! |p|. KZK plane `k` lies at `z = k·dz` downstream of it, so it is written
+//! back to therapy plane `x = x_s + k`; planes upstream of `x_s` are left
+//! untouched and the march stops at the last therapy plane.
 
 use aequitas::systems::si::quantities::Frequency;
 use kwavers_core::error::KwaversError;
@@ -60,6 +67,8 @@ pub struct KzkPlugin {
     cached_volume: Option<Array3<f64>>,
     /// Current z-slice index into the cached volume.
     current_step: usize,
+    /// Therapy axial index of the source plane (KZK plane 0).
+    source_x: usize,
     /// Source fundamental; `None` uses the medium's reference frequency.
     source_frequency: Option<Frequency<f64>>,
 }
@@ -77,6 +86,7 @@ impl std::fmt::Debug for KzkPlugin {
                 &self.cached_volume.as_ref().map(|volume| volume.shape()),
             )
             .field("current_step", &self.current_step)
+            .field("source_x", &self.source_x)
             .field("source_frequency", &self.source_frequency)
             .finish()
     }
@@ -115,6 +125,7 @@ impl KzkPlugin {
             features: SolverFeatureSet::new(),
             cached_volume: None,
             current_step: 0,
+            source_x: 0,
             source_frequency: None,
         }
     }
@@ -185,8 +196,9 @@ impl KzkPlugin {
         );
 
         // CFL constraint: c0 * dt / dz <= 0.5 for the parabolic approximation.
-        let dz = grid.dx; // therapy axial spacing → KZK axial step
-                          // Nyquist: dt <= 1 / (20 * f_max), where f_max ≈ 10 * fundamental.
+        // The therapy axial spacing is the KZK axial step.
+        let dz = grid.dx;
+        // Nyquist: dt <= 1 / (20 * f_max), where f_max ≈ 10 * fundamental.
         let dt_bound = (0.4 * dz / c0).min(1.0 / (200.0 * frequency));
 
         // The retarded-time window spans exactly one source period, so the
@@ -222,13 +234,15 @@ impl KzkPlugin {
         })
     }
 
-    /// Extract the source plane (Pa) from the current 3D pressure field.
+    /// Extract the source plane (Pa) and its therapy axial index from the
+    /// current 3D pressure field.
     ///
     /// The source plane is the therapy axial plane `x = ix` with the largest
-    /// peak |p|; its signed values become the KZK source amplitude map
-    /// `A(y, z)` in pascals, so a negative value is a π phase. Nothing is
-    /// normalised: the march runs at the physical amplitude (#1431).
-    fn extract_source(fields: &Array4<f64>, grid: &Grid) -> KwaversResult<Array2<f64>> {
+    /// peak |p| (the first such plane on a tie); its signed values become the
+    /// KZK source amplitude map `A(y, z)` in pascals, so a negative value is a
+    /// π phase. Nothing is normalised: the march runs at the physical
+    /// amplitude (#1431).
+    fn extract_source(fields: &Array4<f64>, grid: &Grid) -> KwaversResult<(Array2<f64>, usize)> {
         let pressure_field = fields
             .index_axis::<3>(0, UnifiedFieldType::Pressure.index())
             .map_err(|err| {
@@ -256,7 +270,7 @@ impl KzkPlugin {
                 source[[iy, iz]] = pressure_field[[source_x, iy, iz]];
             }
         }
-        Ok(source)
+        Ok((source, source_x))
     }
 }
 
@@ -282,6 +296,7 @@ impl crate::plugin::Plugin for KzkPlugin {
         self.config = Some(config);
         self.cached_volume = None;
         self.current_step = 0;
+        self.source_x = 0;
         self.state = PluginState::Initialized;
         Ok(())
     }
@@ -301,15 +316,18 @@ impl crate::plugin::Plugin for KzkPlugin {
                 KwaversError::InternalError("KzkPlugin::update called before initialize".to_owned())
             })?;
 
-            let source = Self::extract_source(fields, grid)?;
+            let (source, source_x) = Self::extract_source(fields, grid)?;
             let frequency = solver.config.frequency;
             solver.set_source(source, frequency);
+            self.source_x = source_x;
 
             // Collect RMS at each z-plane → volume shape (kzk_nx, kzk_ny, nz).
-            // Plane iz is at z = iz·dz, so plane 0 is the source plane.
+            // Plane iz is at z = iz·dz downstream of the source plane, so it
+            // maps to therapy x = source_x + iz; march only the planes that
+            // fall inside the grid.
             let kzk_nx = solver.config.nx;
             let kzk_ny = solver.config.ny;
-            let total_z = solver.config.nz;
+            let total_z = solver.config.nz.saturating_sub(source_x);
             let mut volume = Array3::<f64>::zeros((kzk_nx, kzk_ny, total_z));
 
             for iz in 0..total_z {
@@ -336,10 +354,13 @@ impl crate::plugin::Plugin for KzkPlugin {
 
             let mut pressure_slice = fields
                 .index_axis_mut::<3>(0, UnifiedFieldType::Pressure.index())
-                .expect("invariant: pressure field index within field stack");
+                .map_err(|err| {
+                    KwaversError::InvalidInput(format!("KZK plugin: no pressure field: {err}"))
+                })?;
 
-            // Write RMS at the current axial plane (therapy x = step).
-            let therapy_x = step.min(grid.nx.saturating_sub(1));
+            // Write RMS at the current axial plane, `step` planes downstream
+            // of the source plane (total_z = nx − source_x keeps it in the grid).
+            let therapy_x = (self.source_x + step).min(grid.nx.saturating_sub(1));
             for iy in 0..grid.ny.min(kzk_nx) {
                 for iz in 0..grid.nz.min(kzk_ny) {
                     pressure_slice[[therapy_x, iy, iz]] = volume[[iy, iz, step]];
@@ -359,6 +380,7 @@ impl crate::plugin::Plugin for KzkPlugin {
         self.config = None;
         self.cached_volume = None;
         self.current_step = 0;
+        self.source_x = 0;
         self.state = PluginState::Finalized;
         Ok(())
     }
@@ -368,6 +390,7 @@ impl crate::plugin::Plugin for KzkPlugin {
         self.config = None;
         self.cached_volume = None;
         self.current_step = 0;
+        self.source_x = 0;
         self.state = PluginState::Created;
         Ok(())
     }

@@ -1,5 +1,5 @@
 //! KZK plugin adapter tests: physical source amplitude (#1431), source
-//! frequency and transverse spacing mapping (#1795).
+//! frequency and transverse spacing mapping (#1795), source-plane placement.
 
 use super::*;
 use crate::plugin::test_support::{make_context, null_plugin_fields, NullBoundary};
@@ -234,7 +234,7 @@ fn plane_wave_harmonics_follow_fubini() {
     let x_bar = config.rho0 * config.c0.powi(3) / (beta * TWO_PI * config.frequency * p0);
     let sigma = z / x_bar;
     assert!(sigma > 0.5 && sigma < 0.55, "σ = {sigma}");
-    for (n, tol) in [(1_u32, 0.005), (2, 0.02), (3, 0.02)] {
+    for (n, tol) in [(1_u32, 0.005), (2, 0.01), (3, 0.01)] {
         let expected = fubini_harmonic_amplitude(n, sigma) * p0;
         let got = analysis.amplitudes[n as usize - 1];
         assert!(
@@ -283,4 +283,72 @@ fn anisotropic_transverse_grid_is_rejected() {
         err.to_string().contains("equal transverse spacings"),
         "{err}"
     );
+}
+
+/// Source-plane placement: a plane-wave source at therapy x = 10 is KZK
+/// plane 0, so plane k is written back at x = 10 + k and the planes upstream
+/// of the source are left untouched. A weak (10 Pa) lossless plane wave
+/// stays linear, so every downstream plane holds p₀/√2.
+#[test]
+fn source_away_from_x0_is_written_back_downstream_of_it() {
+    let grid = small_grid();
+    let medium = lossless_water(&grid, 5.0);
+    let mut plugin = KzkPlugin::new();
+    plugin.initialize(&grid, &medium).expect("initialize");
+
+    let source_x = 10;
+    let p0 = 10.0;
+    let mut fields = Array4::<f64>::zeros((1, grid.nx, grid.ny, grid.nz));
+    for iy in 0..grid.ny {
+        for iz in 0..grid.nz {
+            fields[[0, source_x, iy, iz]] = p0;
+        }
+    }
+
+    let extra = null_plugin_fields(&grid);
+    let mut boundary = NullBoundary;
+    let mut ctx = make_context(&extra, &mut boundary);
+    for step in 0..grid.nx {
+        plugin
+            .update(
+                &mut fields,
+                &grid,
+                &medium,
+                1.0e-7,
+                step as f64 * 1.0e-7,
+                &mut ctx,
+            )
+            .expect("update");
+    }
+
+    let (cy, cz) = (grid.ny / 2, grid.nz / 2);
+    for ix in 0..source_x {
+        assert_eq!(
+            fields[[0, ix, cy, cz]],
+            0.0,
+            "plane x = {ix} lies upstream of the source and must be untouched"
+        );
+    }
+    let expected = p0 / 2.0_f64.sqrt();
+    for ix in source_x..grid.nx {
+        let written = fields[[0, ix, cy, cz]];
+        assert!(
+            (written - expected).abs() / expected < 1e-6,
+            "plane x = {ix}: RMS {written} Pa, expected {expected} Pa"
+        );
+    }
+}
+
+/// A non-finite or non-positive source frequency is rejected at initialize.
+#[test]
+fn invalid_source_frequency_is_rejected() {
+    let grid = small_grid();
+    let medium = water(&grid);
+    for f in [0.0, -1.0e6, f64::NAN, f64::INFINITY] {
+        let mut plugin = KzkPlugin::new().with_source_frequency(Frequency::from_base(f));
+        let err = plugin
+            .initialize(&grid, &medium)
+            .expect_err("invalid frequency must be rejected");
+        assert!(err.to_string().contains("finite and positive"), "{err}");
+    }
 }
