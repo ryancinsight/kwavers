@@ -14,7 +14,9 @@ pub struct HarmonicTracker {
 }
 
 impl HarmonicTracker {
-    /// Create new harmonic tracker.
+    /// Create new harmonic tracker. For a KZK run pass
+    /// [`HarmonicConfig::for_kzk`] so the shock-distance prediction uses the
+    /// run's medium; [`HarmonicConfig::default`] is water at 37 °C.
     #[must_use]
     pub fn new(config: HarmonicConfig) -> Self {
         Self {

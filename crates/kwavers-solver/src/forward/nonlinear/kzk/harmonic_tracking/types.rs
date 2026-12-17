@@ -6,6 +6,12 @@ use kwavers_core::constants::numerical::MHZ_TO_HZ;
 use kwavers_core::constants::tissue_acoustics::B_OVER_A_WATER_37C;
 
 /// Harmonic analysis configuration.
+///
+/// For a KZK run build it with [`HarmonicConfig::for_kzk`], which takes the
+/// carrier frequency and the medium's c₀, ρ₀ and B/A from the run's
+/// [`KZKConfig`]. [`HarmonicConfig::default`] describes water at 37 °C, so a
+/// config built from it (including `HarmonicConfig { .., ..Default::default() }`)
+/// predicts shock distances for water whatever medium the field came from.
 #[derive(Debug, Clone, Copy)]
 pub struct HarmonicConfig {
     /// Operating frequency (Hz)
@@ -32,6 +38,8 @@ pub struct HarmonicConfig {
 
 impl HarmonicConfig {
     /// Harmonic-analysis settings for the medium a KZK run propagates through.
+    /// Use this constructor for KZK runs rather than [`HarmonicConfig::default`],
+    /// which assumes water at 37 °C.
     ///
     /// Copies the carrier frequency and the medium's ρ₀, c₀ and B/A from
     /// `config` (which [`crate::forward::nonlinear::kzk::KzkPlugin`] fills
@@ -60,6 +68,9 @@ pub enum PredictionModel {
 }
 
 impl Default for HarmonicConfig {
+    /// A 1 MHz carrier in water at 37 °C (c₀ = 1524 m/s, ρ₀ = 993.3 kg/m³,
+    /// B/A = 5.0). For a KZK run use [`HarmonicConfig::for_kzk`], which reads
+    /// the medium from the run's [`KZKConfig`].
     fn default() -> Self {
         Self {
             frequency: MHZ_TO_HZ, // 1 MHz
