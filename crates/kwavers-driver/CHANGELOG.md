@@ -1,6 +1,23 @@
 # Changelog
 
-## 0.5.1 (proposed)
+## Unreleased
+
+### Breaking
+
+- [major] `PulserOp` gains the public field `n_levels`, the number of output levels the drive waveform steps through (2 = direct ±V switching, `C·V_pp²` per cycle; 3 = return-to-zero, `C·V_pp²/2`). `PulserOp` is not `#[non_exhaustive]`, so struct literals must add it; `DIRECT_SWITCHING_LEVELS` (2) keeps the sweep, IC-comparison and energy-budget numbers unchanged (#1846).
+- [major] Behaviour change: `nlevel_dynamic_loss_w`, `nlevel_energy_per_cycle_j`, `nlevel_power_saving_w` and `nlevel_efficiency` return `NaN` for `n_levels < 2`, which is not a drive; they used to return a finite loss as if the drive had 2 or 3 levels (#1846).
+
+### Added
+
+- [minor] `dynamic_switching_loss_w(C, V_pp, f, duty, n_levels, η_cr)` is the one capacitive dynamic-loss formula, `duty·f·C·V_pp²/(N − 1)` with ideal recycling (stepwise charging, Svensson & Koller 1994); `nlevel_dynamic_loss_w`, `nlevel_energy_per_cycle_j` and `PulserOp` use it. `DIRECT_SWITCHING_LEVELS` names the 2-level default (#1846).
+
+### Fixed
+
+- [patch] `ipc2221_min_spacing_mm` follows IPC-2221B Table 6-1 column B2 (external uncoated) in every row. It used the A6 component-lead column up to 100 V, so 31–100 V rails were allowed 0.40–0.50 mm instead of 0.6 mm, and it mislabelled the column as B1 (#1319).
+- [patch] Report the return-to-zero (3-level) dynamic loss as `duty·f·C·V_pp²/2`. The N-level model used the 2-level `duty·f·C·V_pp²` as its 3-level baseline, so the 3-level loss was 2× too high and the 5-level saving over 3-level was overstated 3× (75% instead of 50% with perfect recycling). The topology comparison and the charge-recycling audit take the loss from `dynamic_switching_loss_w` (#1846), which replaces the `class_d_dynamic_loss_w` helper this fix first added; that helper was never published (#1320).
+- [patch] Include the mean focal-pressure deficit in the pulse-skip error model: `ε = √(r² + r(1−r)/N)` instead of `√(r/N)`. `optimal_skip_fraction` inverts the corrected model, so a 5% tolerance on 96 channels allows about 5% skipping instead of 24%, and a 10% tolerance about 9.5% instead of 90%. The interference audit reuses it (#1321).
+
+## 0.6.0
 
 ### Fixed
 
@@ -12,9 +29,6 @@
 - [patch] Retain nanometre precision for routed segment coordinates and widths in PCB export.
 - [patch] Export the configured through drill separately from the via pad diameter and encode project filenames as JSON strings.
 - [patch] Correct the documented ordering of pulser comparison scores.
-- [patch] `ipc2221_min_spacing_mm` follows IPC-2221B Table 6-1 column B2 (external uncoated) in every row. It used the A6 component-lead column up to 100 V, so 31–100 V rails were allowed 0.40–0.50 mm instead of 0.6 mm, and it mislabelled the column as B1 (#1319).
-- [patch] Report the 3-level (class-D) dynamic loss as `duty·f·C·V_pp²/2`. The N-level model used the 2-level `duty·f·C·V_pp²` as its class-D baseline, so the 3-level loss was 2× too high and the 5-level saving over class-D was overstated 3× (75% instead of 50% with perfect recycling). Adds `class_d_dynamic_loss_w`, shared by the topology comparison and the charge-recycling audit (#1320).
-- [patch] Include the mean focal-pressure deficit in the pulse-skip error model: `ε = √(r² + r(1−r)/N)` instead of `√(r/N)`. `optimal_skip_fraction` inverts the corrected model, so a 5% tolerance on 96 channels allows about 5% skipping instead of 24%, and a 10% tolerance about 9.5% instead of 90%. The interference audit reuses it (#1321).
 
 ## 0.4.0
 
