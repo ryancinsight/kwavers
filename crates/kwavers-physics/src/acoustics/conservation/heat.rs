@@ -14,7 +14,7 @@ use leto::Array3;
 /// α_abs [Np/m]. Only the absorbed share of attenuation converts to heat;
 /// the scattered share does not. Callers holding the medium's *total*
 /// attenuation must use [`acoustic_heat_source_with_absorption_fraction`]
-/// (or pass `medium.absorbed_absorption`) — passing total α here silently
+/// (or pass `medium.absorbed_absorption_at`) — passing total α here silently
 /// assumes an absorption fraction of 1.00, the conservative extreme of the
 /// measured skull range 0.16–1.00 (kwavers #1726).
 #[must_use]

@@ -163,21 +163,25 @@ impl HuAcousticModel {
         (1.0 - phi).mul_add(self.bovera_soft, phi * self.bovera_bone)
     }
 
-    /// Absorption fraction (absorbed share of total attenuation, dimensionless),
-    /// blended soft → cortical bone by [`Self::bone_fraction`].
+    /// Absorption fraction (absorbed share of total attenuation, dimensionless).
     ///
-    /// Propagation uses total attenuation; heat-source and absorbed-power
-    /// paths use α_abs = fraction · α (kwavers #1726). Soft tissue is 1.00
-    /// (scattering negligible, stated explicitly); cortical bone is 0.28
-    /// (Pinton et al. 2012, as compiled by Kosciessa et al. 2026; compiled
-    /// range 0.16–1.00).
+    /// Total attenuation blends linearly in bone fraction `φ`, and so does the
+    /// absorbed attenuation `α_abs(φ) = (1−φ) α_s f_s + φ α_b f_b`. The fraction
+    /// stored per voxel is the attenuation-weighted ratio `α_abs / α_total`,
+    /// which equals the linear blend of `f_s` and `f_b` only at `φ = 0` and
+    /// `φ = 1`. Heat-source paths then use `α_abs = fraction · α_total`
+    /// (kwavers #1726). Soft tissue is 1.00; cortical bone is 0.28
+    /// (Pinton et al. 2012, as compiled by Kosciessa et al. 2026).
     #[must_use]
     pub fn absorption_fraction(&self, hu: f64) -> f64 {
         let phi = self.bone_fraction(hu);
-        (1.0 - phi).mul_add(
-            self.absorption_fraction_soft,
-            phi * self.absorption_fraction_bone,
-        )
+        let soft = (1.0 - phi) * self.absorption_soft;
+        let bone = phi * self.absorption_bone;
+        let total = soft + bone;
+        if total == 0.0 {
+            return 0.0;
+        }
+        (soft * self.absorption_fraction_soft + bone * self.absorption_fraction_bone) / total
     }
 }
 
@@ -279,20 +283,39 @@ mod tests {
         assert!(m.nonlinearity(500.0) > m.bovera_soft && m.nonlinearity(500.0) < m.bovera_bone);
     }
 
-    // Absorption fraction blends soft (1.00, explicit) → cortical bone (0.28,
-    // Pinton 2012 via Kosciessa 2026), hitting the endpoints exactly
-    // (kwavers #1726).
+    // The fraction is attenuation-weighted, so α_abs(φ) = (1−φ)α_s f_s + φ α_b f_b.
+    // A linear blend of the fractions over-states mixed-voxel heating.
     #[test]
-    fn absorption_fraction_blends_soft_to_bone() {
+    fn absorption_fraction_is_attenuation_weighted() {
         let m = HuAcousticModel::default();
         assert!((m.absorption_fraction(0.0) - 1.0).abs() < 1e-12);
         assert!((m.absorption_fraction(1000.0) - 0.28).abs() < 1e-12);
-        let mid = m.absorption_fraction(500.0);
+        for hu in [250.0, 500.0, 750.0] {
+            let phi = m.bone_fraction(hu);
+            let absorbed = (1.0 - phi) * m.absorption_soft * m.absorption_fraction_soft
+                + phi * m.absorption_bone * m.absorption_fraction_bone;
+            let total = m.absorption(hu);
+            assert!(
+                (m.absorption_fraction(hu) * total - absorbed).abs() < 1e-12,
+                "HU {hu}: fraction·α = {}, mixture α_abs = {absorbed}",
+                m.absorption_fraction(hu) * total
+            );
+        }
+        // HU 250 is about twice the linear-fraction product and exactly the mixture.
+        let linear = {
+            let phi = m.bone_fraction(250.0);
+            let fraction =
+                (1.0 - phi) * m.absorption_fraction_soft + phi * m.absorption_fraction_bone;
+            fraction * m.absorption(250.0)
+        };
+        let mixture = m.absorption_fraction(250.0) * m.absorption(250.0);
         assert!(
-            (mid - 0.5 * (1.0 + 0.28)).abs() < 1e-9,
-            "midpoint fraction {mid} not the soft/bone average"
+            (mixture - 0.935).abs() < 1e-12 && linear > 1.9 * mixture,
+            "HU 250 mixture {mixture}, linear product {linear}"
         );
-        // Fraction falls monotonically as bone fraction rises.
-        assert!(m.absorption_fraction(250.0) > mid && mid > m.absorption_fraction(750.0));
+        assert!(
+            m.absorption_fraction(250.0) > m.absorption_fraction(500.0)
+                && m.absorption_fraction(500.0) > m.absorption_fraction(750.0)
+        );
     }
 }

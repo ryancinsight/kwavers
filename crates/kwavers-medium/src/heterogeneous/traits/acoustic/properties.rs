@@ -34,6 +34,10 @@ impl CoreMedium for HeterogeneousMedium {
         Dimensionless::from_base(self.nonlinearity[[i, j, k]])
     }
 
+    fn absorption_fraction(&self, i: usize, j: usize, k: usize) -> f64 {
+        self.absorption_fraction_at([i, j, k])
+    }
+
     /// Get absorption coefficient at grid point
     #[inline]
     fn absorption(&self, i: usize, j: usize, k: usize) -> ReciprocalLength<f64> {

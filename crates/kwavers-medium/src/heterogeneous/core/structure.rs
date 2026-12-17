@@ -71,7 +71,7 @@ pub struct HeterogeneousMedium {
     /// α_abs = fraction · α_total; propagation keeps total α. Skull: 0.28
     /// (Pinton et al. 2012 via Kosciessa et al. 2026); soft tissue: 1.00,
     /// stated explicitly.
-    pub absorption_fraction: AbsorptionField<dimensions::Dimensionless>,
+    pub(crate) absorption_fraction: AbsorptionField<dimensions::Dimensionless>,
     pub nonlinearity: Array3<f64>,
 
     // Viscoelastic properties
@@ -152,6 +152,29 @@ impl HeterogeneousMedium {
     #[must_use]
     pub fn absorption_fraction_at(&self, index: [usize; 3]) -> f64 {
         self.absorption_fraction.get(index).into_base()
+    }
+
+    /// Set one voxel's absorbed share of total attenuation.
+    ///
+    /// # Errors
+    /// The fraction is non-finite or outside `[0, 1]`.
+    pub fn set_absorption_fraction_at(
+        &mut self,
+        index: [usize; 3],
+        fraction: f64,
+    ) -> kwavers_core::error::KwaversResult<()> {
+        use aequitas::systems::si::quantities::Dimensionless;
+        use kwavers_core::error::{KwaversError, ValidationError};
+        if !fraction.is_finite() || !(0.0..=1.0).contains(&fraction) {
+            return Err(KwaversError::Validation(ValidationError::InvalidValue {
+                parameter: "absorption_fraction".to_owned(),
+                value: fraction,
+                reason: "Absorption fraction must be finite and within [0, 1]".to_owned(),
+            }));
+        }
+        self.absorption_fraction
+            .set(index, Dimensionless::from_base(fraction));
+        Ok(())
     }
 
     /// Absorbed attenuation α_abs = fraction · α_total at a grid index, in
