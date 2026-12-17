@@ -29,6 +29,7 @@
 - [major] `HybridSolver::update` takes every source (`&[Arc<dyn Source>]`) and injects each one into the assembled field before both sub-solvers step, so a source in a PSTD region or deep inside a Hybrid region is no longer dropped. Velocity sources are injected into their component, and `HybridPlugin` forwards all context sources instead of the first (#1423).
 - [major] `AdaptiveMethodSelector::select_methods` takes the medium and reads density and sound speed from it instead of the pressure field, and its smoothness is a dimensionless roughness `|δp|/max|p|` in [0, 1]. Quiet regions no longer score NaN and resolved waves in homogeneous media no longer fall through to DG (#1424).
 - [patch] Hybrid coupling cubic (also Spectral and Adaptive) and linear interpolation no longer clamp target positions inside the source range: end cells use Keys (1981) boundary samples and the leto-ops trilinear stencil, so the identity transfer is exact on every plane (#1417).
+- [patch] Hybrid `CouplingInterface` conservation now imposes the source interface trace's integral and energy on the transferred trace instead of the target's pre-coupling state, so source amplitude reaches the target and waves can enter a quiescent region (#1420).
 
 ## 5.2.0 Physics and Solver (2026-11-22)
 

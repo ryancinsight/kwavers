@@ -62,11 +62,11 @@ impl CouplingInterface {
             self.interpolation
                 .interpolate(source_fields, &source_coords, &target_coords)?;
 
-        let conserved = self.conservation.enforce(&interpolated, target_fields)?;
+        let conserved = self.conservation.enforce(&interpolated, source_fields)?;
 
         self.transfer.apply(&conserved, target_fields)?;
 
-        self.quality.update(&conserved, target_fields, t);
+        self.quality.update(&conserved, source_fields, t);
 
         Ok(())
     }
@@ -105,20 +105,19 @@ impl CouplingInterface {
         // buffers keep extraction/writing layout-stable, but inactive planes
         // are not transferred and must not receive affine conservation mass.
         let interpolated = self.extract_active_plane(&interpolated)?;
+        let source_trace = self.extract_active_plane(&interface_data)?;
 
-        let target_field = self.extract_interface_data(fields, &regions[1])?;
-        let target_field = self.extract_active_plane(&target_field)?;
-
-        let conserved = self.conservation.enforce(&interpolated, &target_field)?;
+        // Conserve what leaves the source interface, not what the target
+        // held before the transfer (#1420).
+        let conserved = self.conservation.enforce(&interpolated, &source_trace)?;
 
         let target_region = &regions[1];
         self.apply_to_target(fields, &conserved, target_region)?;
 
-        // Conservation has already projected the interpolated trace into the
-        // target interface integral/energy class, so diagnostics compare the
-        // final transfer against the target trace that defined the constraint.
+        // Diagnostics compare the transferred trace against the source trace
+        // whose integral/energy class defined the constraint.
         let time = 0.0;
-        self.quality.update(&conserved, &target_field, time);
+        self.quality.update(&conserved, &source_trace, time);
 
         Ok(())
     }
@@ -447,7 +446,7 @@ mod tests {
     }
 
     #[test]
-    fn apply_coupling_updates_target_plane_and_quality_against_target() {
+    fn apply_coupling_carries_source_integral_into_target_plane() {
         let mut interface = test_interface();
         let grid = Grid::new(4, 3, 2, 1.0, 1.0, 1.0).unwrap();
         let p_idx = UnifiedFieldType::Pressure.index();
@@ -467,7 +466,7 @@ mod tests {
             }
         }
 
-        let target_sum_before = pressure_plane_sum(&fields, 2);
+        let source_sum = pressure_plane_sum(&fields, 0);
         let regions = [
             DomainRegion::new((0, 0, 0), (2, 3, 2), DomainType::PSTD, 1.0),
             DomainRegion::new((2, 0, 0), (4, 3, 2), DomainType::FDTD, 1.0),
@@ -477,8 +476,10 @@ mod tests {
             .apply_coupling(&mut fields, &regions, &grid)
             .unwrap();
 
+        // The target plane receives the source interface integral (#1420); it
+        // used to keep its own pre-coupling integral (135) instead of 21.
         let target_sum_after = pressure_plane_sum(&fields, 2);
-        assert!((target_sum_after - target_sum_before).abs() < 1e-9);
+        assert!((target_sum_after - source_sum).abs() < 1e-9);
         assert_eq!(fields[[t_idx, 2, 1, 1]], BODY_TEMPERATURE_C);
         assert_eq!(fields[[p_idx, 3, 1, 1]], 0.0);
 
@@ -486,5 +487,40 @@ mod tests {
         assert!(metrics.conservation_error.abs() < 1e-9);
         assert!(metrics.interpolation_error.is_finite());
         assert_eq!(metrics.time, 0.0);
+    }
+
+    #[test]
+    fn apply_coupling_lets_a_wave_enter_a_quiescent_target() {
+        let mut interface = test_interface();
+        let grid = Grid::new(4, 3, 2, 1.0, 1.0, 1.0).unwrap();
+        let p_idx = UnifiedFieldType::Pressure.index();
+        let mut fields = Array4::<f64>::zeros((UnifiedFieldType::COUNT, 4, 3, 2));
+        for j in 0..3 {
+            for k in 0..2 {
+                fields[[p_idx, 0, j, k]] = 1.0e5 * (j as f64 - 1.0) + 2.0e4;
+            }
+        }
+        let regions = [
+            DomainRegion::new((0, 0, 0), (2, 3, 2), DomainType::PSTD, 1.0),
+            DomainRegion::new((2, 0, 0), (4, 3, 2), DomainType::FDTD, 1.0),
+        ];
+
+        interface
+            .apply_coupling(&mut fields, &regions, &grid)
+            .unwrap();
+
+        let source_energy: f64 = (0..3)
+            .flat_map(|j| (0..2).map(move |k| (j, k)))
+            .map(|(j, k)| fields[[p_idx, 0, j, k]].powi(2))
+            .sum();
+        let target_energy: f64 = (0..3)
+            .flat_map(|j| (0..2).map(move |k| (j, k)))
+            .map(|(j, k)| fields[[p_idx, 2, j, k]].powi(2))
+            .sum();
+        assert!(
+            (target_energy - source_energy).abs() <= 1e-9 * source_energy,
+            "quiet target must receive the source energy: {target_energy} vs {source_energy}"
+        );
+        assert!((pressure_plane_sum(&fields, 2) - 6.0 * 2.0e4).abs() < 1e-6);
     }
 }

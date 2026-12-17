@@ -18,19 +18,26 @@ impl HybridCouplingConservationEnforcer {
         Self { tolerance: 1e-10 }
     }
 
-    /// Enforce conservation laws on transferred fields
+    /// Enforce conservation laws on transferred fields.
+    ///
+    /// `interpolated` is the source trace resampled onto the target
+    /// interface points; `source` is the source interface trace it was
+    /// resampled from (same uniform interface spacing, so equal sample sums
+    /// mean equal surface integrals). The result carries the **source's**
+    /// integral and quadratic energy into the target (#1420); the target's
+    /// previous state never enters, so a wave can enter a quiescent region.
     /// # Errors
-    /// - Propagates any [`crate::KwaversError`] returned by called functions.
+    /// - Returns [`KwaversError::Validation`] if the two traces differ in shape.
     ///
     pub fn enforce(
         &self,
         interpolated: &Array3<f64>,
-        target: &Array3<f64>,
+        source: &Array3<f64>,
     ) -> KwaversResult<Array3<f64>> {
-        if interpolated.shape() != target.shape() {
+        if interpolated.shape() != source.shape() {
             return Err(KwaversError::Validation(
                 ValidationError::DimensionMismatch {
-                    expected: format!("{:?}", target.shape()),
+                    expected: format!("{:?}", source.shape()),
                     actual: format!("{:?}", interpolated.shape()),
                 },
             ));
@@ -38,55 +45,56 @@ impl HybridCouplingConservationEnforcer {
 
         let mut conserved = interpolated.clone();
 
-        self.enforce_integral_and_energy(&mut conserved, interpolated, target);
+        self.enforce_integral_and_energy(&mut conserved, interpolated, source);
 
         Ok(conserved)
     }
 
-    /// Enforce target interface integral and quadratic energy.
+    /// Enforce the source interface integral and quadratic energy.
     ///
     /// ## Theorem
     ///
-    /// Let `u` be the interpolated pressure trace and `t` the target pressure
-    /// trace over `N` interface points. Set `m_t = sum(t)/N`,
-    /// `z = u - mean(u)`, and `v = m_t + alpha z`. Then
-    /// `sum(v)=sum(t)` for every `alpha` because `sum(z)=0`. If
+    /// Let `u` be the interpolated pressure trace and `s` the source pressure
+    /// trace over `N` interface points. Set `m_s = sum(s)/N`,
+    /// `z = u - mean(u)`, and `v = m_s + alpha z`. Then
+    /// `sum(v)=sum(s)` for every `alpha` because `sum(z)=0`. If
     /// `||z||_2 > 0`, choosing
-    /// `alpha = sqrt((||t||_2^2 - N m_t^2) / ||z||_2^2)` also gives
-    /// `||v||_2 = ||t||_2`. The numerator is non-negative by Cauchy's
+    /// `alpha = sqrt((||s||_2^2 - N m_s^2) / ||z||_2^2)` also gives
+    /// `||v||_2 = ||s||_2`. The numerator is non-negative by Cauchy's
     /// inequality. If `z` is zero, the least-distorting conservative field is
-    /// the constant target mean.
+    /// the constant source mean. An exact interpolation (`u = s`) gives
+    /// `alpha = 1` and `v = u`, so a conservative transfer is left unchanged
+    /// (Farhat, Lesoinne & Le Tallec 1998, CMAME 157:95–114: interface
+    /// transfers conserve the quantity leaving the source subdomain).
     fn enforce_integral_and_energy(
         &self,
         fields: &mut Array3<f64>,
         interpolated: &Array3<f64>,
-        target: &Array3<f64>,
+        source: &Array3<f64>,
     ) {
-        let n = (target.len()) as f64;
-        let source_sum: f64 = interpolated.iter().sum();
-        let source_mean = source_sum / n;
-        let target_sum: f64 = target.iter().sum();
-        let target_mean = target_sum / n;
-        let target_energy: f64 = target.iter().map(|x| x * x).sum();
+        let n = (source.len()) as f64;
+        let interpolated_mean = interpolated.iter().sum::<f64>() / n;
+        let source_mean = source.iter().sum::<f64>() / n;
+        let source_energy: f64 = source.iter().map(|x| x * x).sum();
         let centered_energy: f64 = interpolated
             .iter()
             .map(|&x| {
-                let centered = x - source_mean;
+                let centered = x - interpolated_mean;
                 centered * centered
             })
             .sum();
 
         if centered_energy <= self.tolerance {
-            fields.fill(target_mean);
+            fields.fill(source_mean);
             return;
         }
 
-        let constant_energy = n * target_mean * target_mean;
-        let variable_energy = (target_energy - constant_energy).max(0.0);
+        let constant_energy = n * source_mean * source_mean;
+        let variable_energy = (source_energy - constant_energy).max(0.0);
         let scale = (variable_energy / centered_energy).sqrt();
 
-        for (field_value, source_value) in fields.iter_mut().zip(interpolated.iter()) {
-            *field_value = target_mean + scale * (source_value - source_mean);
+        for (field_value, value) in fields.iter_mut().zip(interpolated.iter()) {
+            *field_value = source_mean + scale * (value - interpolated_mean);
         }
     }
 
@@ -124,15 +132,15 @@ mod tests {
     }
 
     #[test]
-    fn enforcement_matches_target_integral_and_energy() {
+    fn enforcement_matches_source_integral_and_energy() {
         let enforcer = HybridCouplingConservationEnforcer::new(&geometry());
         let interpolated = Array3::from_shape_vec([2, 2, 1], vec![1.0, 2.0, 4.0, 8.0]).unwrap();
-        let target = Array3::from_shape_vec([2, 2, 1], vec![3.0, 5.0, 6.0, 10.0]).unwrap();
+        let source = Array3::from_shape_vec([2, 2, 1], vec![3.0, 5.0, 6.0, 10.0]).unwrap();
 
-        let conserved = enforcer.enforce(&interpolated, &target).unwrap();
+        let conserved = enforcer.enforce(&interpolated, &source).unwrap();
 
-        assert!((sum(&conserved) - sum(&target)).abs() < 1e-12);
-        assert!((energy(&conserved) - energy(&target)).abs() < 1e-12);
+        assert!((sum(&conserved) - sum(&source)).abs() < 1e-12);
+        assert!((energy(&conserved) - energy(&source)).abs() < 1e-12);
     }
 
     #[test]
