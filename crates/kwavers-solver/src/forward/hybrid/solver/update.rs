@@ -2,12 +2,14 @@ use super::HybridSolver;
 use crate::forward::hybrid::config::HybridDecompositionStrategy;
 use crate::forward::hybrid::domain_decomposition::{DomainRegion, DomainType};
 use crate::forward::hybrid::metrics::{HybridMetrics, HybridValidationResults};
+use crate::plugin::fields::source_field_component;
 use kwavers_boundary::Boundary;
 use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_medium::Medium;
-use kwavers_source::{Source, SourceField};
+use kwavers_source::Source;
 use leto::Array4;
 use log::debug;
+use std::sync::Arc;
 use std::time::Instant;
 
 fn copy_view_into_owned(dst: &mut leto::Array3<f64>, src: leto::ArrayView3<'_, f64>) {
@@ -40,7 +42,15 @@ fn copy_owned_slice_into_view(
 }
 
 impl HybridSolver {
-    /// Update fields for one time step
+    /// Update fields for one time step.
+    ///
+    /// Every source in `sources` is injected additively (`f += mask · s(t)`)
+    /// into the component that its [`kwavers_source::SourceField`] names, once,
+    /// in the assembled field stack *before* it is copied into the PSTD and
+    /// FDTD sub-solvers. Both sub-solvers therefore advance the same sourced
+    /// state, and the per-region assembly (copy or raised-cosine blend
+    /// `w·PSTD + (1 − w)·FDTD`, a convex combination) keeps the full source
+    /// contribution in every region type (#1423).
     /// # Errors
     /// - Propagates any [`crate::KwaversError`] returned by called functions.
     ///
@@ -53,7 +63,7 @@ impl HybridSolver {
         &mut self,
         fields: &mut Array4<f64>,
         medium: &dyn Medium,
-        source: &dyn Source,
+        sources: &[Arc<dyn Source>],
         _boundary: &mut dyn Boundary,
         _dt: f64,
         t: f64,
@@ -69,6 +79,8 @@ impl HybridSolver {
         let vx_idx = UnifiedFieldType::VelocityX.index();
         let vy_idx = UnifiedFieldType::VelocityY.index();
         let vz_idx = UnifiedFieldType::VelocityZ.index();
+
+        self.inject_sources(fields, sources, t)?;
 
         copy_view_into_owned(&mut self.pstd_solver.fields.p, fields.index_axis(0, p_idx)?);
         copy_view_into_owned(
@@ -97,22 +109,6 @@ impl HybridSolver {
             &mut self.fdtd_solver.fields.uz,
             fields.index_axis(0, vz_idx)?,
         );
-
-        let amp = source.amplitude(t);
-        if amp.abs() > 1e-12 && source.source_type() == SourceField::Pressure {
-            source.create_mask_into(&self.grid, &mut self.source_mask_scratch);
-            for (p, m) in self
-                .fdtd_solver
-                .fields
-                .p
-                .as_slice_mut()
-                .expect("leto hybrid pressure field must be contiguous")
-                .iter_mut()
-                .zip(self.source_mask_scratch.iter())
-            {
-                *p += m * amp;
-            }
-        }
 
         self.pstd_solver.step_forward()?;
         self.fdtd_solver.step_forward()?;
@@ -167,6 +163,33 @@ impl HybridSolver {
             update_start.elapsed()
         );
 
+        Ok(())
+    }
+
+    /// Add every source's `mask · amplitude(t)` to its unified field component.
+    ///
+    /// Additive source injection as in k-Wave's `source.p_mode = 'additive'`
+    /// (Treeby & Cox 2010, J. Biomed. Opt. 15(2) 021314, Sec. 2.3): the source
+    /// term is summed into the field, never substituted, so several sources
+    /// at one cell superpose.
+    fn inject_sources(
+        &mut self,
+        fields: &mut Array4<f64>,
+        sources: &[Arc<dyn Source>],
+        t: f64,
+    ) -> KwaversResult<()> {
+        for source in sources {
+            let amplitude = source.amplitude(t);
+            if amplitude == 0.0 {
+                continue;
+            }
+            source.create_mask_into(&self.grid, &mut self.source_mask_scratch);
+            let component = source_field_component(source.source_type()).index();
+            let mut field = fields.index_axis_mut(0, component)?;
+            leto_ops::zip_mut_with(&mut field, &self.source_mask_scratch.view(), |f, m| {
+                *f += amplitude * *m;
+            })?;
+        }
         Ok(())
     }
 
@@ -316,72 +339,4 @@ impl HybridSolver {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::forward::hybrid::config::{
-        HybridConfig, HybridDecompositionStrategy, HybridValidationConfig,
-    };
-    use kwavers_boundary::{DomainPMLBoundary, DomainPmlConfig};
-    use kwavers_core::constants::fundamental::{DENSITY_WATER_NOMINAL, SOUND_SPEED_WATER_SIM};
-    use kwavers_field::mapping::UnifiedFieldType;
-    use kwavers_grid::Grid;
-    use kwavers_medium::HomogeneousMedium;
-    use kwavers_signal::Signal;
-    use kwavers_source::PointSource;
-    use leto::Array4;
-    use std::sync::Arc;
-
-    #[derive(Debug, Clone)]
-    struct ConstantSignal(f64);
-
-    impl Signal for ConstantSignal {
-        fn amplitude(&self, _t: f64) -> f64 {
-            self.0
-        }
-
-        fn frequency(&self, _t: f64) -> f64 {
-            0.0
-        }
-
-        fn phase(&self, _t: f64) -> f64 {
-            0.0
-        }
-
-        fn clone_box(&self) -> Box<dyn Signal> {
-            Box::new(self.clone())
-        }
-    }
-
-    #[test]
-    fn update_reuses_source_mask_scratch_for_pressure_source() {
-        let grid = Grid::new(6, 6, 6, 1.0e-3, 1.0e-3, 1.0e-3).unwrap();
-        let medium =
-            HomogeneousMedium::from_minimal(DENSITY_WATER_NOMINAL, SOUND_SPEED_WATER_SIM, &grid);
-        let config = HybridConfig {
-            decomposition_strategy: HybridDecompositionStrategy::Static,
-            validation: HybridValidationConfig {
-                enable_validation: false,
-                ..HybridValidationConfig::default()
-            },
-            ..HybridConfig::default()
-        };
-        let mut solver = HybridSolver::new(config, &grid, &medium).unwrap();
-        let before = solver.source_mask_scratch.as_ptr();
-        let source = PointSource::new((1.0e-3, 2.0e-3, 3.0e-3), Arc::new(ConstantSignal(1.0)));
-        let mut boundary =
-            DomainPMLBoundary::new(DomainPmlConfig::default().with_thickness(1)).unwrap();
-        let mut fields = Array4::<f64>::zeros((UnifiedFieldType::COUNT, grid.nx, grid.ny, grid.nz));
-
-        solver
-            .update(&mut fields, &medium, &source, &mut boundary, 1.0e-8, 0.0)
-            .unwrap();
-
-        assert_eq!(solver.source_mask_scratch.as_ptr(), before);
-        assert_eq!(solver.source_mask_scratch[[1, 2, 3]], 1.0);
-        assert_eq!(
-            solver.source_mask_scratch.iter().sum::<f64>(),
-            1.0,
-            "point-source mask must contain exactly one active cell"
-        );
-    }
-}
+mod tests;
