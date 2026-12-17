@@ -16,7 +16,9 @@ fn test_focus_delays_symmetry() {
 
     let target = (0.0, 0.0, 0.05); // Axial focus
 
-    let delays = calculator.calculate_focus_delays(&positions, target);
+    let delays = calculator
+        .calculate_focus_delays(&positions, target)
+        .unwrap();
 
     assert_eq!(delays.len(), 4);
 
@@ -37,7 +39,9 @@ fn test_steering_delays_broadside() {
     let positions = vec![(0.0, 0.0, 0.0), (0.001, 0.0, 0.0), (0.002, 0.0, 0.0)];
 
     // Broadside: theta = 0 (axial)
-    let delays = calculator.calculate_steering_delays(&positions, 0.0, 0.0);
+    let delays = calculator
+        .calculate_steering_delays(&positions, 0.0, 0.0)
+        .unwrap();
 
     assert_eq!(delays.len(), 3);
 
@@ -55,7 +59,9 @@ fn test_plane_wave_delays() {
 
     // Axial plane wave
     let direction = (0.0, 0.0, 1.0);
-    let delays = calculator.calculate_plane_wave_delays(&positions, direction);
+    let delays = calculator
+        .calculate_plane_wave_delays(&positions, direction)
+        .unwrap();
 
     assert_eq!(delays.len(), 2);
 
@@ -99,10 +105,15 @@ fn steering_delays_match_far_focus_along_the_same_direction() {
     let range = 1.0e3;
     let target = (range * theta.sin(), 0.0, range * theta.cos());
 
-    let steering = calculator.calculate_steering_delays(&positions, theta, 0.0);
-    let plane_wave =
-        calculator.calculate_plane_wave_delays(&positions, (theta.sin(), 0.0, theta.cos()));
-    let far_focus = calculator.calculate_focus_delays(&positions, target);
+    let steering = calculator
+        .calculate_steering_delays(&positions, theta, 0.0)
+        .unwrap();
+    let plane_wave = calculator
+        .calculate_plane_wave_delays(&positions, (theta.sin(), 0.0, theta.cos()))
+        .unwrap();
+    let far_focus = calculator
+        .calculate_focus_delays(&positions, target)
+        .unwrap();
 
     for i in 0..positions.len() {
         assert!(steering[i] >= 0.0);
@@ -116,4 +127,21 @@ fn steering_delays_match_far_focus_along_the_same_direction() {
     }
     // The element farthest along +x (toward the steering side) fires last.
     assert!(steering[7] > steering[0]);
+}
+
+/// Invalid geometry is reported as an error instead of a panic.
+#[test]
+fn invalid_steering_inputs_return_errors() {
+    let calculator = BeamformingCalculator::with_medium(SOUND_SPEED_TISSUE, MHZ_TO_HZ);
+    let positions = vec![(0.0, 0.0, 0.0), (0.001, 0.0, 0.0)];
+    assert!(calculator
+        .calculate_plane_wave_delays(&positions, (1.0, 1.0, 0.0))
+        .is_err());
+    assert!(calculator
+        .calculate_steering_delays(&positions, f64::NAN, 0.0)
+        .is_err());
+    assert!(calculator.calculate_steering_delays(&[], 0.1, 0.0).is_err());
+    assert!(calculator
+        .calculate_focus_delays(&positions, (0.0, 0.0, f64::INFINITY))
+        .is_err());
 }

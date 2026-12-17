@@ -5,7 +5,7 @@ use super::config::PhasedArrayConfig;
 use super::crosstalk::CrosstalkModel;
 use super::element::TransducerElement;
 use kwavers_core::constants::numerical::FOUR_PI;
-use kwavers_core::error::KwaversResult;
+use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_grid::Grid;
 use kwavers_medium::Medium;
 use kwavers_signal::Signal;
@@ -75,20 +75,19 @@ impl PhasedArrayTransducer {
         // Create beamforming calculator
         let beamformer = BeamformingCalculator::with_medium(sound_speed, config.frequency);
 
+        let default_mode = BeamformingMode::PlaneWave {
+            direction: (0.0, 0.0, 1.0),
+        };
         let mut transducer = Self {
             config,
             elements,
             signal,
-            beamforming_mode: BeamformingMode::PlaneWave {
-                direction: (0.0, 0.0, 1.0),
-            },
+            beamforming_mode: default_mode.clone(),
             sound_speed,
             crosstalk_model,
             beamformer,
         };
-
-        // Apply default beamforming
-        transducer.update_delays();
+        transducer.set_beamforming(default_mode)?;
 
         Ok(transducer)
     }
@@ -117,17 +116,29 @@ impl PhasedArrayTransducer {
         elements
     }
 
-    /// Set beamforming mode
-    pub fn set_beamforming(&mut self, mode: BeamformingMode) {
+    /// Set the beamforming mode and recompute every element's firing delay.
+    ///
+    /// The delays are computed before anything changes, so on error the array
+    /// keeps its previous mode and delays.
+    ///
+    /// # Errors
+    /// - Returns `KwaversError::InvalidInput` if the mode's delay law rejects
+    ///   the array geometry (non-finite focus or angles, a non-unit plane-wave
+    ///   direction), or a `Custom` law does not give one finite phase per
+    ///   element.
+    pub fn set_beamforming(&mut self, mode: BeamformingMode) -> KwaversResult<()> {
+        let delays = self.delays_for(&mode)?;
+        for (element, delay) in self.elements.iter_mut().zip(delays) {
+            element.phase_delay = delay;
+        }
         self.beamforming_mode = mode;
-        self.update_delays();
+        Ok(())
     }
 
-    /// Update element delays based on beamforming mode
-    fn update_delays(&mut self) {
+    /// Transmit phase delays \[rad\] of `mode`, one per element.
+    fn delays_for(&self, mode: &BeamformingMode) -> KwaversResult<Vec<f64>> {
         let positions: Vec<_> = self.elements.iter().map(|e| e.position).collect();
-
-        let delays = match &self.beamforming_mode {
+        match mode {
             BeamformingMode::Focus { target } => {
                 self.beamformer.calculate_focus_delays(&positions, *target)
             }
@@ -137,12 +148,16 @@ impl PhasedArrayTransducer {
             BeamformingMode::PlaneWave { direction } => self
                 .beamformer
                 .calculate_plane_wave_delays(&positions, *direction),
-            BeamformingMode::Custom { delays } => delays.clone(),
-        };
-
-        // Apply delays to elements
-        for (element, delay) in self.elements.iter_mut().zip(delays.iter()) {
-            element.phase_delay = *delay;
+            BeamformingMode::Custom { delays } => {
+                if delays.len() != self.elements.len() || !delays.iter().all(|d| d.is_finite()) {
+                    return Err(KwaversError::InvalidInput(format!(
+                        "Custom beamforming needs {} finite phase delays, got {} values",
+                        self.elements.len(),
+                        delays.len()
+                    )));
+                }
+                Ok(delays.clone())
+            }
         }
     }
 

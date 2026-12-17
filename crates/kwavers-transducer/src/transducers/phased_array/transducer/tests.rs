@@ -41,7 +41,9 @@ fn sine_array(mode: BeamformingMode) -> (PhasedArrayTransducer, Grid, f64) {
     let signal = Arc::new(kwavers_signal::SineWave::new(FREQUENCY, 1.0, 0.0));
     let mut array = PhasedArrayTransducer::create(config, signal, medium.as_ref(), &grid)
         .expect("phased array builds");
-    array.set_beamforming(mode);
+    array
+        .set_beamforming(mode)
+        .expect("beamforming law applies");
     (array, grid, c)
 }
 
@@ -107,4 +109,47 @@ fn steer_mode_points_the_beam_at_the_requested_angle() {
         (-range * theta.sin(), 0.0, range * theta.cos()),
     );
     assert!(toward > 4.0 * mirror, "+θ {toward} vs −θ {mirror}");
+}
+
+/// `Custom` phases are firing time shifts `τ_i = φ_i/(2πf)` (Szabo 2014,
+/// §7.3): supplying the focusing law's own phases reproduces the `Focus` field.
+#[test]
+fn custom_phases_are_applied_as_firing_delays() {
+    let focus = (0.0, 0.0, 0.03);
+    let (focused, grid, _) = sine_array(BeamformingMode::Focus { target: focus });
+    let (custom, _, _) = sine_array(BeamformingMode::Custom {
+        delays: focused.element_delays(),
+    });
+    for t in [20e-6, 40e-6, 61.3e-6] {
+        for point in [focus, (2.0e-3, 0.0, 0.03)] {
+            let expected = focused.get_source_term(t, point.0, point.1, point.2, &grid);
+            let actual = custom.get_source_term(t, point.0, point.1, point.2, &grid);
+            assert!(
+                (actual - expected).abs() <= 1e-12 * expected.abs().max(1.0),
+                "t = {t}, {point:?}: custom {actual} vs focus {expected}"
+            );
+        }
+    }
+}
+
+/// A `Custom` law with the wrong element count is an error and leaves the
+/// previous mode and delays untouched, instead of being silently truncated.
+#[test]
+fn custom_law_with_wrong_length_is_rejected_without_changing_state() {
+    let (mut array, _, _) = sine_array(BeamformingMode::Focus {
+        target: (0.0, 0.0, 0.03),
+    });
+    let before = array.element_delays();
+    assert!(array
+        .set_beamforming(BeamformingMode::Custom {
+            delays: vec![0.0; 3]
+        })
+        .is_err());
+    assert!(array
+        .set_beamforming(BeamformingMode::PlaneWave {
+            direction: (1.0, 1.0, 0.0)
+        })
+        .is_err());
+    assert_eq!(array.element_delays(), before);
+    assert!(array.focal_point().is_some());
 }
