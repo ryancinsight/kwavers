@@ -20,6 +20,12 @@
 //! * The `FdtdConfig` validation properties call the production
 //!   `FdtdConfig::validate` — retained from the old file, because those
 //!   ones genuinely exercised production code.
+//! * `fdtd_near_bound_run_stays_bounded` and
+//!   `fdtd_kernels_past_the_bound_grow` straddle the scheme bound itself:
+//!   the production solver stepped at 0.95× its staggered limit keeps the
+//!   seeded top mode bounded, and the same production velocity/pressure
+//!   kernels driven at 1.05× (the construction gate refuses that step, so
+//!   the test calls the kernels directly) grow by orders of magnitude.
 //! * `cpml_absorbs_outgoing_pulse` runs the production solver twice —
 //!   once against its reflecting default boundary, once with the
 //!   production CPML enabled — and asserts the CPML run's late-time field
@@ -155,6 +161,91 @@ proptest! {
              (c={sound_speed}, dx={dx}, order={spatial_order})"
         );
     }
+}
+
+// ============================================================================
+// Production FDTD at the stability bound (#1360)
+// ============================================================================
+
+/// Staggered leapfrog limit `ν_max = 1/(√3·Σ|cₙ|)` (Taflove & Hagness 2005,
+/// §4.7): Σ|cₙ| = 1 at 2nd order, 9/8 + 1/24 = 7/6 at 4th (Fornberg 1988
+/// staggered weights).
+fn staggered_courant_limit(spatial_order: usize) -> f64 {
+    let tap_sum = match spatial_order {
+        2 => 1.0,
+        4 => 7.0 / 6.0,
+        _ => unreachable!("fixture covers orders 2 and 4"),
+    };
+    1.0 / (3.0_f64.sqrt() * tap_sum)
+}
+
+/// Production solver on a 12³ water grid at `fraction` of its staggered
+/// limit, seeded with the checkerboard `(−1)^(i+j+k)` that carries the
+/// highest-frequency mode, the one that leaves the unit circle first.
+fn checkerboard_solver(spatial_order: usize, dt: f64) -> KwaversResult<FdtdSolver> {
+    let (n, dx) = (12usize, 1.0e-3_f64);
+    let grid = Grid::new(n, n, n, dx, dx, dx)?;
+    let medium = HomogeneousMedium::new(1000.0, 1500.0, 0.0, 0.0, &grid);
+    let config = FdtdConfig {
+        spatial_order,
+        staggered_grid: true,
+        dt,
+        nt: 400,
+        ..Default::default()
+    };
+    let mut solver = FdtdSolver::new(config, &grid, &medium, GridSource::new_empty())?;
+    for i in 0..n {
+        for j in 0..n {
+            for k in 0..n {
+                solver.fields.p[[i, j, k]] = if (i + j + k) % 2 == 0 { 1.0 } else { -1.0 };
+            }
+        }
+    }
+    Ok(solver)
+}
+
+/// Stepped through `step_forward` at 0.95× the bound for 400 steps, the
+/// top mode stays bounded at both orders.
+#[test]
+fn fdtd_near_bound_run_stays_bounded() -> KwaversResult<()> {
+    for spatial_order in [2, 4] {
+        let dt = 0.95 * staggered_courant_limit(spatial_order) * 1.0e-3 / 1500.0;
+        let mut solver = checkerboard_solver(spatial_order, dt)?;
+        for _ in 0..400 {
+            solver.step_forward()?;
+        }
+        let peak = max_abs_p(&solver);
+        assert!(
+            peak.is_finite() && peak < 10.0,
+            "order {spatial_order}: 0.95x the bound reached peak {peak:.3e}"
+        );
+    }
+    Ok(())
+}
+
+/// Past the bound the same production kernels diverge. The constructor
+/// refuses 1.05× (the gate), so the solver is built at 0.95× and its public
+/// `update_velocity`/`update_pressure` kernels are driven at 1.05× directly.
+#[test]
+fn fdtd_kernels_past_the_bound_grow() -> KwaversResult<()> {
+    for spatial_order in [2, 4] {
+        let limit = staggered_courant_limit(spatial_order) * 1.0e-3 / 1500.0;
+        assert!(
+            checkerboard_solver(spatial_order, 1.05 * limit).is_err(),
+            "order {spatial_order}: the gate must refuse 1.05x the bound"
+        );
+        let mut solver = checkerboard_solver(spatial_order, 0.95 * limit)?;
+        for _ in 0..300 {
+            solver.update_velocity(1.05 * limit)?;
+            solver.update_pressure(1.05 * limit)?;
+        }
+        let peak = max_abs_p(&solver);
+        assert!(
+            !peak.is_finite() || peak > 1.0e3,
+            "order {spatial_order}: 1.05x the bound stayed at peak {peak:.3e}"
+        );
+    }
+    Ok(())
 }
 
 // ============================================================================

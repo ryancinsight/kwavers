@@ -26,6 +26,7 @@
 
 ### Fixed
 
+- [patch] The FDTD stability suite steps the production solver at 0.95× its staggered limit (bounded top mode, orders 2 and 4) and drives the production kernels at 1.05× (growth), instead of stopping at 0.45× and checking only constructor rejection above the bound (#1360).
 - [patch] A constructed FDTD solver refuses any `dt` other than its construction step for every temporal scheme, before fields, sources or sensors are touched; leapfrog used to step with stale spectral phase factors, source scaling and a `n·dt` source clock re-based on the new step. `PhysicsCatalog` hands the integrator step to the FDTD plugin, whose `config.dt` must match the step it is driven with (#1762).
 - [patch] The FDTD construction gate bounds the spectral k-space path by k-Wave's `2/(c_ref·k_max)·asin(c_ref/c_max)` instead of the finite-difference stencil limit, which admitted growing steps whenever `c_max > c_ref`; the stencil limit ignores singleton axes' spacing; the Yoshida-4 divisor is documented as an admission cap inside the composition edge ω·dt = 1.5734 (#1358).
 - [patch] `SolverType::Nonlinear` (Westervelt) seeds the field from `p0` instead of turning it into zero-amplitude point sources, so runs no longer record zero pressure. Time-varying sources, `u0` and dynamic sources, which the Westervelt dispatch cannot inject, are refused with `FeatureNotAvailable` (#1290).
