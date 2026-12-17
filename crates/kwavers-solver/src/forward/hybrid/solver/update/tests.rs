@@ -251,3 +251,39 @@ fn construction_and_dynamic_update_decompose_the_callers_medium() {
     assert_eq!(solver.regions, from_medium);
 }
 
+#[test]
+fn solver_trait_step_sources_every_region_like_update() {
+    // `Solver::add_source` used to register the source with both sub-solvers'
+    // own handlers, which scale it differently (PSTD as a k-Wave mass-source
+    // rate, FDTD as a pressure increment), so the trait path and `update`
+    // sourced the same regions differently. Both now run one shared step.
+    use crate::interface::Solver;
+    let src = (6, 6, 6);
+    for domain_type in [DomainType::FDTD, DomainType::PSTD, DomainType::Hybrid] {
+        let region = [whole_grid(domain_type)];
+        let from_update = step_once(&region, &[point_source(src, 1.0e3)]);
+
+        let grid = Grid::new(N, N, N, DX, DX, DX).unwrap();
+        let medium =
+            HomogeneousMedium::from_minimal(DENSITY_WATER_NOMINAL, SOUND_SPEED_WATER_SIM, &grid);
+        let mut solver = solver_with(&grid, &medium, &region);
+        let position = (src.0 as f64 * DX, src.1 as f64 * DX, src.2 as f64 * DX);
+        solver
+            .add_source(Box::new(PointSource::new(
+                position,
+                Arc::new(ConstantSignal(1.0e3)),
+            )))
+            .unwrap();
+        Solver::step_forward(&mut solver).unwrap();
+
+        let p_idx = UnifiedFieldType::Pressure.index();
+        for (idx, value) in solver.pressure_field().indexed_iter() {
+            let [i, j, k] = idx;
+            assert_eq!(
+                *value,
+                from_update[[p_idx, i, j, k]],
+                "{domain_type:?}: trait step and update differ at {idx:?}"
+            );
+        }
+    }
+}

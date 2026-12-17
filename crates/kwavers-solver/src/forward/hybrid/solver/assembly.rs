@@ -81,6 +81,16 @@ impl AcousticStack for Array4<f64> {
     }
 }
 
+impl AcousticStack for WaveFields {
+    fn component(&self, field: Acoustic) -> KwaversResult<ArrayView3<'_, f64>> {
+        Ok(field.of(self).view())
+    }
+
+    fn component_mut(&mut self, field: Acoustic) -> KwaversResult<ArrayViewMut3<'_, f64>> {
+        Ok(field.of_mut(self).view_mut())
+    }
+}
+
 fn region_slice(region: &DomainRegion) -> [(usize, usize, isize); 3] {
     [
         (region.start.0, region.end.0, 1),

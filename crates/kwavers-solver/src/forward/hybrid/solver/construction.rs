@@ -62,6 +62,7 @@ impl HybridSolver {
             validation_results: HybridValidationResults::default(),
             time_step: 0,
             fields: WaveFields::new(shape),
+            sources: Vec::new(),
             source_mask_scratch: grid.array_zeros(),
         })
     }
