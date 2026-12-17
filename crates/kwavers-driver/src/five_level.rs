@@ -2,30 +2,43 @@
 //!
 //! # Background
 //!
-//! A conventional 3-level (class-D) pulser charges the load capacitance `C₀` from
-//! `0 → V` and discharges `V → 0` each cycle, dissipating `C₀·V²` per cycle
-//! (½CV² per edge, two edges). A 5-level pulser (e.g., STHVUP32, MAX14815)
-//! interpolates through intermediate voltage levels (`V/4`, `V/2`, `3V/4`), and
-//! critically, *recycles charge* between levels — the charge removed from one
-//! phase goes to charge the next phase's output capacitance.
+//! Charging or discharging the load capacitance `C₀` by a step `ΔV` through a
+//! switch dissipates `½·C₀·ΔV²`, whatever the switch resistance. Per drive
+//! cycle of peak-to-peak swing `V_pp` (#1320):
 //!
-//! The charge-recycling efficiency `η_cr` depends on the level-transition
-//! pattern. In the best case (all intermediate levels visited each cycle),
-//! the dynamic loss is reduced by a factor of `(n_levels - 1)⁻¹` relative to
-//! 3-level drive — i.e., 5-level achieves ~4× reduction vs class-D.
+//! - 2-level (`0 → V_pp → 0`): two steps of `V_pp`, `E₂ = C₀·V_pp²`.
+//! - 3-level class-D (`0 → +V → 0 → −V → 0`, `V_pp = 2V`): four steps of
+//!   `V_pp/2`, `E₃ = C₀·V_pp²/2`. The ground level absorbs and returns charge
+//!   at no cost, so this halving needs no recycling hardware.
+//! - N-level (`N − 1` equal steps per swing): `E_N = C₀·V_pp²/(N − 1)`
+//!   (stepwise charging; Svensson & Koller 1994, "Driving a capacitive load
+//!   without dissipating fCV²", Proc. IEEE Symp. Low Power Electronics).
+//!
+//! A 5-level pulser (e.g., STHVUP32, MAX14815) reaches `E₅ = E₃/2` only if its
+//! intermediate rails recycle the charge they absorb. The charge-recycling
+//! efficiency `η_cr` scales that saving: with 3-level drive as the reference,
+//! `E_N = E₃·(1 − η_cr·(1 − 2/(N − 1)))`, so ideal 5-level drive halves the
+//! class-D loss (a 4× reduction relative to 2-level drive, not to class-D).
 //!
 //! # Evidence tier
 //!
 //! Closed-form circuit physics (charge-redistribution loss model), verified by
-//! energy accounting: `E_5lv = E_3lv / (n_levels - 1)` for full charge-recycling.
+//! energy accounting: `E_N = E₂/(N − 1)` for full charge-recycling.
 //! Value-semantic unit tests against hand-computed references.
 
-/// Dynamic loss (W) for an N-level pulser with charge recycling.
+/// Class-D (3-level, `±V_pp/2`) dynamic switching loss (W):
+/// `P₃ = duty·f·C·V_pp²/2`, half the 2-level `duty·f·C·V_pp²` (#1320).
+#[must_use]
+pub fn class_d_dynamic_loss_w(c_load_f: f64, v_pp: f64, freq_hz: f64, duty: f64) -> f64 {
+    0.5 * duty * freq_hz * c_load_f * v_pp * v_pp
+}
+
+/// Dynamic loss (W) for an N-level pulser with charge recycling, relative to
+/// the class-D loss `p_3lv` (see [`class_d_dynamic_loss_w`]).
 ///
-/// For a conventional 3-level pulser, all `C·V²·f` energy is dissipated each
-/// cycle. For N-level with perfect charge recycling, the dissipation is divided
-/// by `(N - 1)`. Real charge-recycling efficiency (`cr_efficiency` in 0..1)
-/// scales the saving linearly: `P = P_3lv · (1 − cr_eff · (1 − 1/(N-1)))`.
+/// `P_N = p_3lv · (1 − cr_eff · (1 − 2/(N − 1)))`: perfect recycling gives the
+/// stepwise-charging limit `2·p_3lv/(N − 1)`, no recycling stays at `p_3lv`.
+/// A 2-level drive dissipates `2·p_3lv`.
 ///
 /// # Arguments
 /// * `p_3lv` — reference class-D dynamic loss (W).
@@ -33,10 +46,10 @@
 /// * `cr_efficiency` — charge-recycling efficiency, 0 = none, 1 = perfect.
 #[must_use]
 pub fn nlevel_dynamic_loss_w(p_3lv: f64, n_levels: usize, cr_efficiency: f64) -> f64 {
-    if n_levels <= 2 {
-        return p_3lv;
+    if n_levels < 3 {
+        return 2.0 * p_3lv;
     }
-    let ideal_factor = 1.0 / (n_levels as f64 - 1.0);
+    let ideal_factor = 2.0 / (n_levels as f64 - 1.0);
     let actual_factor = 1.0 - cr_efficiency * (1.0 - ideal_factor);
     p_3lv * actual_factor
 }
@@ -83,7 +96,8 @@ pub fn typical_cr_efficiency(part_number: &str) -> f64 {
 }
 
 /// Energy per cycle (J) for an N-level pulser driving load `C_load` with
-/// peak voltage `V_pp`, given charge-recycling efficiency.
+/// peak-to-peak voltage `V_pp`, given charge-recycling efficiency. The
+/// class-D reference is `C·V_pp²/2`.
 #[must_use]
 pub fn nlevel_energy_per_cycle_j(
     c_load_f: f64,
@@ -91,7 +105,7 @@ pub fn nlevel_energy_per_cycle_j(
     n_levels: usize,
     cr_efficiency: f64,
 ) -> f64 {
-    let e_3lv = c_load_f * v_pp * v_pp;
+    let e_3lv = class_d_dynamic_loss_w(c_load_f, v_pp, 1.0, 1.0);
     nlevel_dynamic_loss_w(e_3lv, n_levels, cr_efficiency)
 }
 
@@ -138,7 +152,7 @@ pub fn compare_drive_topologies(
     duty: f64,
     p_acoustic_w: f64,
 ) -> Vec<LevelComparison> {
-    let p_dyn_3lv = duty * freq_hz * c_load_f * v_pp * v_pp;
+    let p_dyn_3lv = class_d_dynamic_loss_w(c_load_f, v_pp, freq_hz, duty);
 
     let configs = [
         (3, 0.0, "3-level (class-D)"),
@@ -168,17 +182,26 @@ pub fn compare_drive_topologies(
 mod tests {
     use super::*;
 
+    /// #1320: counting ½·C·ΔV² per edge, 2-level drive dissipates C·V_pp²,
+    /// 3-level C·V_pp²/2 and ideal 5-level C·V_pp²/4 per cycle. At 50 pF,
+    /// 150 V, 2 MHz CW that is 2.25 W, 1.125 W and 0.5625 W, so perfect
+    /// recycling halves the class-D loss (the old model claimed 4×).
     #[test]
-    fn five_level_cuts_dynamic_loss_by_4x_under_perfect_recycling() {
-        // 50 pF, 150 V, 2 MHz, CW → 2.25 W class-D.
-        let p3: f64 = 1.0 * 2.0e6 * 50.0e-12 * 150.0 * 150.0; // 2.25 W
-        assert!((p3 - 2.25).abs() < 1e-3);
-        // Perfect 5-level: 1/(5-1)=0.25× → 0.5625 W.
+    fn five_level_halves_class_d_loss_under_perfect_recycling() {
+        let (c, v, f) = (50.0e-12_f64, 150.0_f64, 2.0e6_f64);
+        let edge = |dv: f64| 0.5 * c * dv * dv * f;
+        let p2 = 2.0 * edge(v);
+        let p3_edges = 4.0 * edge(v / 2.0);
+        let p5_edges = 8.0 * edge(v / 4.0);
+        let p3 = class_d_dynamic_loss_w(c, v, f, 1.0);
+        assert!((p3 - p3_edges).abs() < 1e-12 && (p3 - 1.125).abs() < 1e-9);
+        assert!((nlevel_dynamic_loss_w(p3, 2, 0.85) - p2).abs() < 1e-12);
+        assert!((nlevel_dynamic_loss_w(p3, 3, 0.85) - p3).abs() < 1e-12);
         let p5_perfect = nlevel_dynamic_loss_w(p3, 5, 1.0);
-        assert!((p5_perfect - p3 / 4.0).abs() < 1e-6);
+        assert!((p5_perfect - p5_edges).abs() < 1e-12);
+        assert!((nlevel_power_saving_w(p3, 5, 1.0) / p3 - 0.5).abs() < 1e-12);
         // No recycling: same as 3-level.
-        let p5_none = nlevel_dynamic_loss_w(p3, 5, 0.0);
-        assert!((p5_none - p3).abs() < 1e-6);
+        assert!((nlevel_dynamic_loss_w(p3, 5, 0.0) - p3).abs() < 1e-12);
     }
 
     #[test]
@@ -189,15 +212,17 @@ mod tests {
         assert_eq!(typical_cr_efficiency("STHV748S"), 0.0);
     }
 
+    /// 50 mW acoustic against the 1.125 W class-D loss at 50 pF, 150 V, 2 MHz.
+    /// With 85% recycling the 5-level loss is 1.125·(1 − 0.85·½) = 0.647 W,
+    /// a 1.7× efficiency gain (the old 3×-overstated saving claimed > 2×).
     #[test]
     fn five_level_improves_driver_efficiency() {
-        // 50 mW acoustic, 2.25 W dynamic (direct 3-level).
-        let eta3 = nlevel_efficiency(0.05, 2.25, 3, 0.0);
-        let eta5 = nlevel_efficiency(0.05, 2.25, 5, 0.85);
-        assert!(
-            eta5 > eta3 * 2.0,
-            "5-level with recycling should more than double efficiency: 3={eta3:.4}, 5={eta5:.4}"
-        );
+        let p3 = class_d_dynamic_loss_w(50.0e-12, 150.0, 2.0e6, 1.0);
+        let eta3 = nlevel_efficiency(0.05, p3, 3, 0.0);
+        let eta5 = nlevel_efficiency(0.05, p3, 5, 0.85);
+        assert!((eta3 - 0.05 / (0.05 + p3)).abs() < 1e-12);
+        assert!((eta5 - 0.05 / (0.05 + 0.575 * p3)).abs() < 1e-12);
+        assert!(eta5 > 1.6 * eta3, "3={eta3:.4}, 5={eta5:.4}");
     }
 
     #[test]
@@ -221,6 +246,7 @@ mod tests {
     fn nlevel_energy_per_cycle_is_consistent() {
         let e3 = nlevel_energy_per_cycle_j(50.0e-12, 150.0, 3, 0.0);
         let e5 = nlevel_energy_per_cycle_j(50.0e-12, 150.0, 5, 1.0);
-        assert!((e5 - e3 / 4.0).abs() < 1e-12);
+        assert!((e3 - 0.5 * 50.0e-12 * 150.0 * 150.0).abs() < 1e-18);
+        assert!((e5 - e3 / 2.0).abs() < 1e-18);
     }
 }

@@ -21,9 +21,12 @@
 //!
 //! # Key results
 //!
-//! For a 96-channel array focused at 10 mm, typical skip rates of 20–40% are
-//! achievable with <5% mean pressure error, yielding proportional power savings
-//! in the dynamic (CV²f) loss term.
+//! Uncompensated skipping lowers the mean focal pressure by the skip fraction
+//! itself, so the RMS error relative to the nominal pressure is at least the
+//! skip fraction (#1321). A 5% pressure-error tolerance therefore allows only
+//! about 4–5% skipping on a 96-channel array, with a proportional saving in the
+//! dynamic (CV²f) loss term. Larger skip rates need amplitude compensation of
+//! the remaining channels, which this module does not model.
 
 use crate::physics::acoustic::focused_delay_profile_s;
 
@@ -86,38 +89,39 @@ pub fn power_saving_fraction(skip_fraction: f64) -> f64 {
 }
 
 /// RMS pressure error at focus from independent Bernoulli skipping across
-/// `n_channels`, each contributing pressure `p_ch` at focus.
+/// `n_channels`, relative to the nominal (no-skip) focal pressure.
 ///
-/// Under a random skip model where each channel independently skips with
-/// probability `r = skip_fraction`, the RMS error relative to the nominal
-/// pressure is `sqrt(r) * (p_ch_rms / p_total)`. For a focused array with
-/// uniform channel weights, this simplifies to:
+/// With uniform channel weights the focal pressure is
+/// `p/p₀ = (1/n)·Σ Bᵢ`, `Bᵢ ~ Bernoulli(1 − r)`, so `E[p/p₀] = 1 − r` and
+/// `Var[p/p₀] = r(1 − r)/n`. The mean-square error about the nominal pressure
+/// is the squared mean deficit plus the variance (#1321):
 ///
-/// `ε_RMS = sqrt(r / n)`
+/// `ε_RMS = sqrt(r² + r(1 − r)/n)`
 ///
-/// Derivation: variance of the sum of n Bernoulli(r) variables = n·r·(1-r);
-/// each channel's pressure is 1/n of the total; relative RMS error =
-/// `sqrt(Var[sum]) / n = sqrt(n·r·(1-r)) / n ≈ sqrt(r/n)` for small r.
+/// For `n ≫ 1` this is ≈ `r`: the mean deficit, not the fluctuation, governs.
 #[must_use]
 pub fn rms_pressure_error_fraction(n_channels: usize, skip_fraction: f64) -> f64 {
     if n_channels == 0 || skip_fraction <= 0.0 {
         return 0.0;
     }
     let r = skip_fraction.clamp(0.0, 1.0);
-    (r / n_channels as f64).sqrt()
+    r.mul_add(r, r * (1.0 - r) / n_channels as f64).sqrt()
 }
 
-/// Compute the optimal skip fraction given a pressure error tolerance and array size.
+/// Largest skip fraction whose [`rms_pressure_error_fraction`] stays within
+/// `pressure_error_tol` for `n_channels`, capped at 0.9.
 ///
-/// The skip fraction is bounded by `ε_max² · n`, where `ε_max` is the maximum
-/// tolerable RMS pressure error and `n` is the channel count. Returns the fraction
-/// (capped at 0.9 to avoid pathological patterns).
+/// Solves `(1 − 1/n)·r² + r/n = ε²` for its positive root, written in the
+/// cancellation-free form `r = 2ε² / (1/n + sqrt(1/n² + 4(1 − 1/n)ε²))`.
 #[must_use]
 pub fn optimal_skip_fraction(n_channels: usize, pressure_error_tol: f64) -> f64 {
     if n_channels == 0 || pressure_error_tol <= 0.0 {
         return 0.0;
     }
-    let max_skip = pressure_error_tol * pressure_error_tol * n_channels as f64;
+    let inv_n = 1.0 / n_channels as f64;
+    let tol_sq = pressure_error_tol * pressure_error_tol;
+    let discriminant = inv_n.mul_add(inv_n, 4.0 * (1.0 - inv_n) * tol_sq);
+    let max_skip = 2.0 * tol_sq / (inv_n + discriminant.sqrt());
     max_skip.clamp(0.0, 0.9)
 }
 
@@ -247,26 +251,56 @@ pub fn max_skip_spur_dbc(skip_fraction: f64, n_channels: usize, fsamples: f64, f
 mod tests {
     use super::*;
 
+    /// #1321: the error includes the (1 − r) mean deficit. For n = 100,
+    /// r = 0.2: sqrt(0.04 + 0.2·0.8/100) = sqrt(0.0416) ≈ 0.204 (the old
+    /// fluctuation-only sqrt(r/n) gave 0.045).
     #[test]
     fn rms_error_vs_skip_rate() {
-        // For n=100, r=0.2 → ε ≈ sqrt(0.002) ≈ 0.045.
         let eps = rms_pressure_error_fraction(100, 0.2);
-        assert!((eps - 0.0447).abs() < 0.001, "got {eps:.4}");
+        assert!((eps - 0.0416_f64.sqrt()).abs() < 1e-12, "got {eps:.4}");
         // Zero skip or zero channels gives zero error.
         assert_eq!(rms_pressure_error_fraction(100, 0.0), 0.0);
         assert_eq!(rms_pressure_error_fraction(0, 0.5), 0.0);
     }
 
+    /// Monte Carlo of the uniform-weight Bernoulli model: the RMS deviation of
+    /// p/p₀ from 1 matches the closed form.
     #[test]
-    fn optimal_skip_scales_with_tolerance_and_channel_count() {
-        // 64 channels, 5% error tol → max skip = 0.0025 × 64 = 0.16
-        let r = optimal_skip_fraction(64, 0.05);
-        assert!((r - 0.16).abs() < 0.001, "got {r:.4}");
-        // 256 channels → 0.64
-        let r256 = optimal_skip_fraction(256, 0.05);
-        assert!((r256 - 0.64).abs() < 0.001, "got {r256:.4}");
-        // At most 0.9
-        assert!((optimal_skip_fraction(1000, 0.1) - 0.9).abs() < 1e-6);
+    fn rms_error_matches_monte_carlo() {
+        let (n, r, trials) = (96_usize, 0.24, 4000);
+        let mut patterns: Vec<_> = (0..n).map(|ch| channel_skip_pattern(ch, r, 7)).collect();
+        let mut sum_sq = 0.0;
+        for _ in 0..trials {
+            let kept = patterns
+                .iter_mut()
+                .map(|p| p.next().unwrap_or(true))
+                .filter(|&skip| !skip)
+                .count();
+            sum_sq += (kept as f64 / n as f64 - 1.0).powi(2);
+        }
+        let mc = (sum_sq / f64::from(trials)).sqrt();
+        let model = rms_pressure_error_fraction(n, r);
+        assert!(
+            (mc / model - 1.0).abs() < 0.03,
+            "MC {mc:.4} vs model {model:.4}"
+        );
+    }
+
+    #[test]
+    fn optimal_skip_inverts_the_error_model() {
+        for (n, tol) in [(1, 0.1), (64, 0.05), (96, 0.05), (96, 0.10), (256, 0.05)] {
+            let r = optimal_skip_fraction(n, tol);
+            let eps = rms_pressure_error_fraction(n, r);
+            assert!(
+                (eps - tol).abs() < 1e-12,
+                "n={n}, tol={tol}: r={r}, ε={eps}"
+            );
+            assert!(r < tol, "r={r} must not exceed the tolerance {tol}");
+        }
+        // 96 channels at 10% tolerance allowed 90% skipping before; now ≈ 9.5%.
+        let r = optimal_skip_fraction(96, 0.10);
+        assert!((0.09..0.1).contains(&r), "got {r}");
+        assert!((optimal_skip_fraction(1, 0.5) - 0.25).abs() < 1e-12);
     }
 
     #[test]
