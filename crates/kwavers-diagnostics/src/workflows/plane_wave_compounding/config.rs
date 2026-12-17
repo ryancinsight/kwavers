@@ -14,8 +14,10 @@ pub struct PlaneWaveCompoundingConfig {
     pub num_angles: usize,
     /// Half-angle sweep: angles run from −angle_range to +angle_range (degrees).
     pub angle_range: f64,
-    /// Transmit frequency (Hz).
+    /// Transmit frequency (Hz); also the I/Q demodulation carrier.
     pub frequency: f64,
+    /// Channel I/Q sampling frequency (Hz); must exceed `2·frequency`.
+    pub sampling_frequency: f64,
     /// Speed of sound in the medium (m/s).
     pub sound_speed: f64,
     /// Aperture size (m).
@@ -44,6 +46,7 @@ impl Default for PlaneWaveCompoundingConfig {
             num_angles: 11,
             angle_range: 30.0,
             frequency: 5.0 * MHZ_TO_HZ,
+            sampling_frequency: 40.0 * MHZ_TO_HZ,
             sound_speed: SOUND_SPEED_TISSUE,
             aperture_size: 0.04,
             num_elements: 128,
