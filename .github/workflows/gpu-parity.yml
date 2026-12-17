@@ -48,6 +48,7 @@ jobs:
         uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
         with:
           toolchain: 1.97.0
+          components: rustfmt, clippy
 
       - name: Set up Python for independent k-Wave reference
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
@@ -70,7 +71,7 @@ jobs:
           cargo test --locked -p kwavers-gpu --features gpu --test pstd_parity pstd_cpu_gpu_parity_cpml_small_grid -- --ignored --exact | tee "$RUNNER_TEMP/cpml.log"
           grep -F "test result: ok. 1 passed" "$RUNNER_TEMP/cpml.log"
           cargo test --locked -p kwavers-gpu --features gpu --lib staggered_density_upload_transitions -- --ignored
-          cargo test --locked -p kwavers-gpu --features gpu --test pstd_parity pstd_cpu_gpu_parity_staggered_density_xyz -- --ignored --exact
+          cargo test --locked -p kwavers-gpu --features gpu --test pstd_parity pstd_cpu_gpu_parity_staggered_density_xyz -- --ignored --exact --nocapture
           cargo test --locked -p kwavers-gpu --features gpu --test pstd_velocity_parity pstd_cpu_gpu_parity_velocity_source -- --ignored
 
   gpu-parity:
