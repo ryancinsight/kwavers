@@ -23,6 +23,7 @@ mod checkpoint;
 mod construction;
 mod interface;
 mod source;
+mod staggered_density;
 pub mod thermal;
 #[cfg(test)]
 mod thermal_tests;
@@ -89,9 +90,9 @@ pub struct PSTDSolver {
     pub(crate) kappa: LetoArray3<f64>,
     /// Source k-space correction cos(c_ref·|k|·dt/2) in r2c half-spectrum order.
     ///
-    /// Shape: `(nx, ny, nz_c)` — pre-truncated after `set_velocity_source_kappa()`
-    /// extracts per-source-point values from the full array. Saves
-    /// `nx·ny·(nz/2-1)·8` bytes vs. the full layout.
+    /// Shape: `(nx, ny, nz_c)`, truncated at construction. Applied as a spectral
+    /// filter to the additive pressure and velocity source fields, as k-Wave
+    /// does. Saves `nx·ny·(nz/2-1)·8` bytes vs. the full layout.
     pub(crate) source_kappa: LetoArray3<f64>,
     pub(crate) filter: Option<LetoArray3<f64>>,
     pub(crate) c_ref: f64,
@@ -127,6 +128,8 @@ pub struct PSTDSolver {
     /// Single k-space gradient scratch, reused for all three spatial axes sequentially.
     pub(crate) grad_k: LetoArray3<Complex64>,
     pub(crate) materials: MaterialFields,
+    /// `materials.rho0` on the staggered velocity grids (#1566).
+    pub(crate) staggered_density: staggered_density::StaggeredDensity,
     /// Precomputed absorption kernel — `None` for lossless simulations.
     pub(crate) absorption: Option<AbsorptionKernel>,
     /// Raw spectral wavenumber magnitude `|k|` in r2c half-spectrum order
@@ -329,6 +332,7 @@ impl std::fmt::Debug for PSTDSolver {
             .field("ux_k", &self.ux_k.shape())
             .field("grad_k", &self.grad_k.shape())
             .field("materials", &self.materials)
+            .field("staggered_density", &self.staggered_density)
             .field("absorption", &self.absorption.is_some())
             .field("k_mag_half", &self.k_mag_half.shape())
             .field(

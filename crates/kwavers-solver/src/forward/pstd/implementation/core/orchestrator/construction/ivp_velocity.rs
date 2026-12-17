@@ -170,12 +170,13 @@ impl PSTDSolver {
     /// Initialize velocity fields at t = −dt/2 for exact IVP staggered leapfrog start.
     ///
     /// Matches k-Wave convention (kspaceFirstOrder2D.m line 920):
-    ///   u_α(x, dt/2) = dt/(2·ρ₀(x)) · [∂p₀/∂α]_κ
+    ///   u_α(x + Δα/2, dt/2) = dt/(2·ρ₀(x + Δα/2)) · [∂p₀/∂α]_κ
     ///
     /// where [∂p₀/∂α]_κ = IFFT(dd_α_shift_pos · sinc(c_ref·|k|·dt/2) · FFT(p₀)) is the
-    /// k-space-corrected staggered derivative. The density factor dt/(2·ρ₀(x)) is applied
-    /// pointwise in real space to preserve spatial heterogeneity; using a scalar mean density
-    /// instead would produce an O(δρ/ρ̄) amplitude error in heterogeneous media.
+    /// k-space-corrected staggered derivative. The density factor is applied pointwise in
+    /// real space at the velocity's own staggered point — k-Wave's `rho0_sgx`/`sgy`/`sgz`
+    /// (#1566) — so a heterogeneous medium's interface cells divide by the interpolated
+    /// face density rather than the node density beside it.
     ///
     /// ## Implementation note (Opt-10)
     ///
@@ -220,7 +221,11 @@ impl PSTDSolver {
         }
         self.fft
             .inverse_c2r_into(&mut self.grad_k, &mut self.fields.ux);
-        scale_velocity_by_density(&mut self.fields.ux, &self.materials.rho0, half_dt);
+        scale_velocity_by_density(
+            &mut self.fields.ux,
+            self.staggered_density.face(&self.materials.rho0, 0),
+            half_dt,
+        );
 
         if has_y {
             write_spectral_gradient_axis(
@@ -232,7 +237,11 @@ impl PSTDSolver {
             );
             self.fft
                 .inverse_c2r_into(&mut self.grad_k, &mut self.fields.uy);
-            scale_velocity_by_density(&mut self.fields.uy, &self.materials.rho0, half_dt);
+            scale_velocity_by_density(
+                &mut self.fields.uy,
+                self.staggered_density.face(&self.materials.rho0, 1),
+                half_dt,
+            );
         } else {
             self.fields.uy.fill(0.0);
         }
@@ -248,7 +257,11 @@ impl PSTDSolver {
             );
             self.fft
                 .inverse_c2r_into(&mut self.grad_k, &mut self.fields.uz);
-            scale_velocity_by_density(&mut self.fields.uz, &self.materials.rho0, half_dt);
+            scale_velocity_by_density(
+                &mut self.fields.uz,
+                self.staggered_density.face(&self.materials.rho0, 2),
+                half_dt,
+            );
         } else {
             self.fields.uz.fill(0.0);
         }

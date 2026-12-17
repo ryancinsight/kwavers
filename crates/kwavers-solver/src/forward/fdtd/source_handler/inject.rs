@@ -204,11 +204,12 @@ impl SourceHandler {
 
     /// Inject force source (velocity source) into velocity fields.
     ///
-    /// For `Additive` mode, applies the per-voxel k-space source correction
-    /// `κ(i,j,k) = ifftshift(cos(c_ref·|k|·dt/2))[i,j,k]` precomputed by
-    /// `set_velocity_source_kappa()`. This matches k-Wave's additive velocity
-    /// source injection (Treeby & Cox 2010). `AdditiveNoCorrection` bypasses the
-    /// k-space filter for direct injection.
+    /// Adds (or, in `Dirichlet` mode, writes) `scale · weight · u_src(t)` at
+    /// each source point, with the k-Wave additive scale `2·c₀·Δt/Δα`. No k-space
+    /// source correction is applied here: it is a spectral filter on the whole
+    /// source field, not a per-voxel weight, so the PSTD solver injects into a
+    /// zeroed scratch field and filters that (#1565; k-Wave
+    /// `real(ifftn(source_kappa .* fftn(source_mat)))`).
     ///
     /// # Errors
     /// Returns an error if an active procedural tone has a nonfinite phase.
@@ -254,10 +255,8 @@ impl SourceHandler {
         uz: &mut LetoArray3<f64>,
     ) {
         let mode = self.source.u_mode;
-        let has_kappa = mode == SourceMode::Additive && !self.u_kappa.is_empty();
         let has_scale = !self.u_scale_x.is_empty();
         for (idx, &(i, j, k, weight)) in self.u_indices.iter().enumerate() {
-            let kappa = if has_kappa { self.u_kappa[idx] } else { 1.0 };
             let [sx, sy, sz] = if has_scale {
                 [
                     self.u_scale_x[idx],
@@ -269,11 +268,7 @@ impl SourceHandler {
             };
             let [x, y, z] = row(idx);
             let pos = [i, j, k];
-            let [x, y, z] = [
-                sx * kappa * weight * x,
-                sy * kappa * weight * y,
-                sz * kappa * weight * z,
-            ];
+            let [x, y, z] = [sx * weight * x, sy * weight * y, sz * weight * z];
             match mode {
                 SourceMode::Additive | SourceMode::AdditiveNoCorrection => {
                     ux[pos] += x;
