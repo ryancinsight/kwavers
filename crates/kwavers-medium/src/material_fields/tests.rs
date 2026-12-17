@@ -192,3 +192,20 @@ fn finite_positive_density_keeps_its_floor() {
     assert!(fields.rho0.iter().all(|&rho| rho == MIN_PHYSICAL_DENSITY));
     assert!(fields.reference_speed().is_ok());
 }
+
+#[test]
+fn compact_density_aliases_uniform_nodes_and_owns_heterogeneous_faces() {
+    let mut fields = MaterialFields::new((3, 1, 2));
+    fields.rho0.fill(1000.0);
+    let uniform = StaggeredDensity::new(&fields);
+    for axis in 0..3 {
+        assert!(std::ptr::eq(uniform.face(&fields.rho0, axis), &fields.rho0));
+    }
+
+    fields.rho0[[1, 0, 1]] = 1800.0;
+    let varied = StaggeredDensity::new(&fields);
+    assert_eq!(varied.face(&fields.rho0, 0)[[0, 0, 1]], 1400.0);
+    assert_eq!(varied.face(&fields.rho0, 1)[[1, 0, 1]], 1800.0);
+    assert_eq!(varied.face(&fields.rho0, 2)[[1, 0, 0]], 1400.0);
+    assert_eq!(varied.face(&fields.rho0, 2)[[1, 0, 1]], 1800.0);
+}
