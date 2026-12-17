@@ -1,7 +1,11 @@
 use kwavers_core::constants::numerical::TWO_PI;
 use kwavers_math::fft::Complex64;
 
-/// Configuration for Burton-Miller BEM formulation
+/// Configuration for Burton-Miller BEM formulation.
+///
+/// The default coupling α = −i/k is not yet usable: with α ≠ 0 the
+/// assembled system diverges under mesh refinement (kwavers #1408; see
+/// [`super::BurtonMillerAssembler`]). Only α = 0 is verified.
 #[derive(Debug, Clone, Copy)]
 pub struct BurtonMillerConfig {
     pub wavenumber: f64,

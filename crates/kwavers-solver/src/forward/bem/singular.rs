@@ -55,33 +55,31 @@
 
 use kwavers_math::fft::Complex64;
 
+use super::geometry::{norm_sq, sub, triangle_area_normal};
 use super::green::green_helmholtz;
-use kwavers_core::constants::numerical::TWO_PI;
+use kwavers_core::constants::numerical::FOUR_PI;
 
-// ─── 3×3 Gauss-Legendre quadrature on [0, 1]^2 ─────────────────────────────
-
-/// 3-point Gauss-Legendre nodes and weights on [0, 1].
-const GL3_NODES: [f64; 3] = [
-    0.112701665379258, // (1 - sqrt(3/5)) / 2
-    0.500000000000000, // 1/2
-    0.887298334620742, // (1 + sqrt(3/5)) / 2
-];
-const GL3_WEIGHTS: [f64; 3] = [
-    0.277777777777778, // 5/18
-    0.444444444444444, // 4/9
-    0.277777777777778, // 5/18
+/// 3-point Gauss–Legendre nodes and weights on \[0, 1\]: (1 ∓ √(3/5))/2 and ½,
+/// weights 5/18, 4/9, 5/18.
+const GAUSS_LEGENDRE_3: [(f64, f64); 3] = [
+    (0.112_701_665_379_258_3, 5.0 / 18.0),
+    (0.5, 4.0 / 9.0),
+    (0.887_298_334_620_741_7, 5.0 / 18.0),
 ];
 
 /// Compute the BEM singular integrals for the case where the source node
 /// is one of the element vertices.
 ///
-/// Uses the Duffy transformation to regularize the 1/R singularity.
+/// Uses the Duffy transformation to regularize the 1/R singularity. This is
+/// the single Duffy rule of the BEM module: `BemSolver` and
+/// `BurtonMillerAssembler` reach it through the CBIE element-integral
+/// dispatcher in `integrals.rs`.
 ///
 /// # Algorithm
 ///
 /// See module-level documentation. The integrand `G(r_src, r) · N_j(r)` is
 /// evaluated in Duffy (u, v) coordinates where the Jacobian `2A·u` cancels
-/// the `1/R` factor.
+/// the `1/R` factor, and summed with a 3×3 Gauss–Legendre rule on \[0,1\]².
 ///
 /// # Arguments
 ///
@@ -95,9 +93,9 @@ const GL3_WEIGHTS: [f64; 3] = [
 /// `(h_contrib, g_contrib)` — contributions to the H and G BEM matrices
 /// for each of the 3 element nodes. `h_contrib` is zero for flat elements
 /// (since `(r−r_src)·n = 0` for same-plane source and field points).
-/// # Panics
-/// - Panics if an internal precondition is violated.
 ///
+/// # Panics
+/// Panics if `vertex_idx > 2` (out-of-bounds vertex index).
 #[must_use]
 pub fn compute_singular_integrals(
     k: f64,
@@ -106,98 +104,57 @@ pub fn compute_singular_integrals(
     vertex_idx: usize,
 ) -> ([Complex64; 3], [Complex64; 3]) {
     // H matrix: ∂G/∂n has zero contribution when source is on the element
-    // because (r − r_src) · n = 0 on a flat triangle.
+    // because (r − r_src) · n = 0 on a flat triangle. The free term c(x) is
+    // added separately by the assembler.
     let h_res = [Complex64::ZERO; 3];
 
-    // Reorder so singular vertex is at index 0 → p₀
-    let (p0, p1, p2) = match vertex_idx {
-        0 => (element_nodes[0], element_nodes[1], element_nodes[2]),
-        1 => (element_nodes[1], element_nodes[2], element_nodes[0]),
-        2 => (element_nodes[2], element_nodes[0], element_nodes[1]),
-        _ => unreachable!(),
-    };
+    // Rotate so the singular vertex is p₀: order[m] is the element-local index
+    // of rotated vertex m.
+    let order = [vertex_idx, (vertex_idx + 1) % 3, (vertex_idx + 2) % 3];
+    let [p0, p1, p2] = order.map(|m| element_nodes[m]);
 
-    // Triangle area for Jacobian
-    let e1 = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
-    let e2 = [p2[0] - p1[0], p2[1] - p1[1], p2[2] - p1[2]];
-    let cx = e1[1].mul_add(e2[2], -(e1[2] * e2[1]));
-    let cy = e1[2].mul_add(e2[0], -(e1[0] * e2[2]));
-    let cz = e1[0].mul_add(e2[1], -(e1[1] * e2[0]));
-    let area = 0.5 * cz.mul_add(cz, cx.mul_add(cx, cy * cy)).sqrt();
+    // Duffy map: r(u,v) = p₀ + u·(e₁ + v·e₂), e₁ = p₁ − p₀, e₂ = p₂ − p₁,
+    // i.e. r = (1−u)p₀ + u(1−v)p₁ + uv·p₂, Jacobian 2A·u.
+    let e1 = sub(p1, p0);
+    let e2 = sub(p2, p1);
+    let (area, _) = triangle_area_normal(p0, p1, p2);
 
-    // 3×3 Gauss-Legendre quadrature on [0,1]² (9 points)
-    let mut g_duffy = [Complex64::ZERO; 3]; // indices: [p0, p1, p2]
+    let mut g_duffy = [Complex64::ZERO; 3];
+    for &(u, wu) in &GAUSS_LEGENDRE_3 {
+        for &(v, wv) in &GAUSS_LEGENDRE_3 {
+            let dir = [
+                v.mul_add(e2[0], e1[0]),
+                v.mul_add(e2[1], e1[1]),
+                v.mul_add(e2[2], e1[2]),
+            ];
+            let dir_norm = norm_sq(dir).sqrt();
+            let r_field = [
+                u.mul_add(dir[0], p0[0]),
+                u.mul_add(dir[1], p0[1]),
+                u.mul_add(dir[2], p0[2]),
+            ];
 
-    for (&u, &wu) in GL3_NODES.iter().zip(GL3_WEIGHTS.iter()) {
-        for (&v, &wv) in GL3_NODES.iter().zip(GL3_WEIGHTS.iter()) {
-            // Duffy map: r = p₀ + u·(e₁ + v·e₂) where e₁=p₁-p₀, e₂=p₂-p₁
-            // = (1-u)p₀ + u(1-v)p₁ + uv·p₂
-            let dp1 = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
-            let dp2 = [p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]];
-
-            let rx = (u * v).mul_add(dp2[0] - dp1[0], u.mul_add(dp1[0], p0[0]));
-            let ry = (u * v).mul_add(dp2[1] - dp1[1], u.mul_add(dp1[1], p0[1]));
-            let rz = (u * v).mul_add(dp2[2] - dp1[2], u.mul_add(dp1[2], p0[2]));
-            let r_field = [rx, ry, rz];
-
-            // Barycentric: λ₀ = 1-u, λ₁ = u(1-v), λ₂ = uv
-            let lambda = [1.0 - u, u * (1.0 - v), u * v];
-
-            // Jacobian: J_Duffy = 2A·u (cancels 1/R in G)
-            let jac = 2.0 * area * u;
-
-            // Compute G(p₀, r_field) with regularized form:
-            // G * J = exp(ikR)/(4πR) * 2A·u
-            // At R=0 (u=0): G*J → A/(2π·|dir|) (bounded)
-            let dx = rx - p0[0];
-            let dy = ry - p0[1];
-            let dz = rz - p0[2];
-            let r_dist = dz.mul_add(dz, dx.mul_add(dx, dy * dy)).sqrt();
-
-            let g_times_jac = if r_dist < 1e-14 {
-                // Limit u→0: G·J → 1/(4πu|dir|) * 2A·u = A/(2π|dir|)
-                let dir = [
-                    v.mul_add(dp2[0] - dp1[0], dp1[0]),
-                    v.mul_add(dp2[1] - dp1[1], dp1[1]),
-                    v.mul_add(dp2[2] - dp1[2], dp1[2]),
-                ];
-                let dir_norm = dir[2]
-                    .mul_add(dir[2], dir[0].mul_add(dir[0], dir[1] * dir[1]))
-                    .sqrt();
-                Complex64::new(area / (TWO_PI * dir_norm.max(1e-20)), 0.0)
+            // G·J = e^{ikR}/(4πR) · 2A·u with R = u·|dir|; at u → 0 the limit
+            // is 2A/(4π|dir|) (bounded).
+            let g_times_jac = if u * dir_norm < 1e-14 {
+                Complex64::new(2.0 * area / (FOUR_PI * dir_norm.max(1e-20)), 0.0)
             } else {
-                let (g_val, _) = green_helmholtz(k, p0, r_field);
-                g_val * jac
+                green_helmholtz(k, p0, r_field).0 * (2.0 * area * u)
             };
 
+            // Collapsed barycentric shape functions λ₀ = 1−u, λ₁ = u(1−v), λ₂ = uv.
+            let lambda = [1.0 - u, u * (1.0 - v), u * v];
             let w = wu * wv;
-            for m in 0..3 {
-                g_duffy[m] += g_times_jac * lambda[m] * w;
+            for (acc, l) in g_duffy.iter_mut().zip(lambda) {
+                *acc += g_times_jac * (l * w);
             }
         }
     }
 
-    // Map back from reordered [p₀, p₁, p₂] to original element order
+    // Map back from rotated [p₀, p₁, p₂] to the element's own node order.
     let mut g_res = [Complex64::ZERO; 3];
-    match vertex_idx {
-        0 => {
-            g_res[0] = g_duffy[0];
-            g_res[1] = g_duffy[1];
-            g_res[2] = g_duffy[2];
-        }
-        1 => {
-            // p₀=node₁, p₁=node₂, p₂=node₀
-            g_res[1] = g_duffy[0];
-            g_res[2] = g_duffy[1];
-            g_res[0] = g_duffy[2];
-        }
-        2 => {
-            // p₀=node₂, p₁=node₀, p₂=node₁
-            g_res[2] = g_duffy[0];
-            g_res[0] = g_duffy[1];
-            g_res[1] = g_duffy[2];
-        }
-        _ => unreachable!(),
+    for (m, value) in order.into_iter().zip(g_duffy) {
+        g_res[m] = value;
     }
 
     (h_res, g_res)
@@ -293,7 +250,7 @@ mod tests {
 
         // Naive 3-point (skips the singularity)
         let qpoints = crate::forward::bem::quadrature::TRIANGLE_3PT;
-        let (area, _) = crate::forward::bem::quadrature::triangle_area_normal(p0, p1, p2);
+        let (area, _) = crate::forward::bem::geometry::triangle_area_normal(p0, p1, p2);
         let naive_sum: f64 = qpoints
             .iter()
             .map(|qp| {
@@ -345,6 +302,31 @@ mod tests {
                     h.norm()
                 );
             }
+        }
+    }
+
+    /// The singular vertex may be any of the three element nodes: relabelling
+    /// the same triangle must give the same per-node integrals, mapped back to
+    /// the element's own node order. Checks the rotation shared by
+    /// `BemSolver` and `BurtonMillerAssembler` after the two Duffy copies were
+    /// folded into this one (kwavers PR #1878).
+    /// # Panics
+    /// - Panics if a relabelled node value differs from the reference.
+    #[test]
+    fn test_singular_vertex_relabelling_is_consistent() {
+        let a = [0.2, -0.1, 0.3];
+        let b = [1.3, 0.4, -0.2];
+        let c = [0.1, 0.9, 0.5];
+        let k = 3.0;
+        let (_, reference) = compute_singular_integrals(k, a, [a, b, c], 0);
+        // a is node 1 of [c, a, b] and node 2 of [b, c, a].
+        let (_, as_node1) = compute_singular_integrals(k, a, [c, a, b], 1);
+        let (_, as_node2) = compute_singular_integrals(k, a, [b, c, a], 2);
+        for (m, expected) in reference.iter().enumerate() {
+            let got1 = as_node1[(m + 1) % 3];
+            let got2 = as_node2[(m + 2) % 3];
+            assert!((got1 - expected).norm() < 1e-14, "node {m} as vertex 1");
+            assert!((got2 - expected).norm() < 1e-14, "node {m} as vertex 2");
         }
     }
 }

@@ -88,7 +88,8 @@ pub(crate) fn triangle_characteristic_length(p1: [f64; 3], p2: [f64; 3], p3: [f6
 /// `area = ‖n‖ / 2` and `n̂ = n / ‖n‖`.
 ///
 /// For degenerate triangles (area < ε), returns `(0, [0, 0, 1])`.
-pub(crate) fn triangle_area_normal(p1: [f64; 3], p2: [f64; 3], p3: [f64; 3]) -> (f64, [f64; 3]) {
+#[must_use]
+pub fn triangle_area_normal(p1: [f64; 3], p2: [f64; 3], p3: [f64; 3]) -> (f64, [f64; 3]) {
     let n = cross(sub(p2, p1), sub(p3, p1));
     let norm = norm_sq(n).sqrt();
     if norm < 1e-30 {

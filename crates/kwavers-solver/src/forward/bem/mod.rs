@@ -12,7 +12,8 @@
 //! - [`integrals`] — Numerical quadrature for boundary integrals (singular, near-field, far-field)
 //! - [`gmres`] — Preconditioned GMRES iterative solver (Saad & Schultz 1986)
 //! - [`green`] — Helmholtz Green's function and derivatives (SSOT)
-//! - [`burton_miller`] — Burton-Miller CFIE formulation
+//! - [`burton_miller`] — Burton-Miller CFIE formulation (only α = 0 verified;
+//!   the α·HBIE part diverges under refinement, kwavers #1408)
 //! - [`quadrature`] — Gaussian quadrature rules for triangles
 //! - [`singular`] — Duffy transformation for singular integrals
 //!

@@ -1,5 +1,5 @@
 use super::BemSolver;
-use crate::forward::bem::integrals::{compute_nonsingular_integrals, compute_singular_integrals};
+use crate::forward::bem::integrals::cbie_element_integrals;
 use kwavers_core::error::KwaversResult;
 use kwavers_math::fft::Complex64;
 use kwavers_math::linear_algebra::sparse::CompressedSparseRowMatrix;
@@ -34,13 +34,8 @@ impl BemSolver {
                 let p2 = self.vertices[node_indices[1]];
                 let p3 = self.vertices[node_indices[2]];
 
-                let singular_idx = node_indices.iter().position(|&idx| idx == i);
-
-                let (h_contrib, g_contrib) = if let Some(vertex_idx) = singular_idx {
-                    compute_singular_integrals(k, r_i, [p1, p2, p3], vertex_idx)
-                } else {
-                    compute_nonsingular_integrals(k, r_i, [p1, p2, p3])
-                };
+                let (h_contrib, g_contrib) =
+                    cbie_element_integrals(k, r_i, i, *node_indices, [p1, p2, p3]);
 
                 for m in 0..3 {
                     let col = node_indices[m];

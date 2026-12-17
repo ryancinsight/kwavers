@@ -2,11 +2,52 @@ use kwavers_math::fft::Complex64;
 use leto::Array2;
 
 use super::config::BurtonMillerConfig;
-use kwavers_core::error::KwaversResult;
+use crate::forward::bem::field::compute_vertex_normals;
+use crate::forward::bem::geometry::triangle_area_normal;
+use crate::forward::bem::green::green_helmholtz;
+use crate::forward::bem::integrals::cbie_element_integrals;
+use crate::forward::bem::quadrature::{integrate_shape_weighted, TRIANGLE_7PT};
+use kwavers_core::error::{KwaversError, KwaversResult};
 
-/// Burton-Miller System Matrix Builder.
+/// Burton–Miller system matrix builder for linear triangles collocated at the
+/// mesh nodes.
 ///
-/// Constructs combined CBIE + α·HBIE system matrix.
+/// With the normal pointing out of the acoustic domain, G = e^{ikR}/(4πR),
+/// p the boundary pressure and q = ∂p/∂n, the two boundary integral equations
+/// are (Burton & Miller 1971; jump relations: Colton & Kress 2013, §3.1)
+///
+/// ```text
+/// CBIE: ½ p + K p = S q                K p  = ∫ ∂G/∂n_y p dS_y,  S q = ∫ G q dS_y
+/// HBIE: ½ q + T p = K' q               T p  = ∫ ∂²G/∂n_x∂n_y p dS_y,
+///                                      K' q = ∫ ∂G/∂n_x q dS_y
+/// ```
+///
+/// and CBIE + α·HBIE is assembled as H p = G q with
+/// `H = ½I + K + α T` and `G = S + α (K' − ½I)`.
+///
+/// Each element integral is weighted by the linear shape function N_m of the
+/// column node, so a node receives ∫_e N_m k dS rather than the whole element
+/// integral. The CBIE parts reuse the element integrals of
+/// [`crate::forward::bem::BemSolver`] (Duffy rule on elements touching the
+/// collocation node, symmetric 3-point rule elsewhere). The HBIE kernels use
+/// the symmetric degree-5 Dunavant 7-point rule. The strongly singular K' and
+/// hypersingular T integrals over elements that touch the collocation node are
+/// not regularised: with C⁰ linear elements the HBIE is not defined at a node
+/// (Martin & Rizzo 1996), so the α-part of those entries is only a quadrature
+/// estimate.
+///
+/// # Status: only α = 0 is verified (kwavers #1408)
+///
+/// With α ≠ 0 the assembled system does **not** converge under mesh
+/// refinement. For the interior plane wave on an icosphere at k = 2, the
+/// HBIE-only residual ‖T p − (K' − ½I) q‖ / ‖(K' − ½I) q‖ of the exact
+/// solution was 7.2, 17.6 and 38.5 at refinement levels 1, 2 and 3 for
+/// α = ±i/k: it roughly doubles each level instead of shrinking. The default
+/// [`BurtonMillerConfig`] (α = −i/k) is therefore not usable for solving
+/// yet. The sphere and Gauss-identity tests check the CBIE part and the jump
+/// terms with α = 0 only. Until T is regularised (e.g. the Liu–Rizzo weakly
+/// singular form), build with
+/// `with_coupling_alpha(Complex64::ZERO)` or use [`crate::forward::bem::BemSolver`].
 #[derive(Debug)]
 pub struct BurtonMillerAssembler {
     pub(super) config: BurtonMillerConfig,
@@ -18,237 +59,94 @@ impl BurtonMillerAssembler {
         Self { config }
     }
 
-    /// Compute area-weighted vertex normals for a triangular mesh (Gouraud shading).
-    fn compute_vertex_normals(nodes: &[[f64; 3]], elements: &[[usize; 3]]) -> Vec<[f64; 3]> {
-        let mut normals: Vec<[f64; 3]> = vec![[0.0, 0.0, 0.0]; nodes.len()];
-
-        for &elem in elements {
-            let (n1, n2, n3) = (elem[0], elem[1], elem[2]);
-            let tri_normal = Self::triangle_normal(nodes[n1], nodes[n2], nodes[n3]);
-            let area = Self::triangle_area(nodes[n1], nodes[n2], nodes[n3]);
-            for &v in &[n1, n2, n3] {
-                normals[v][0] += area * tri_normal[0];
-                normals[v][1] += area * tri_normal[1];
-                normals[v][2] += area * tri_normal[2];
-            }
-        }
-
-        for n in &mut normals {
-            let len = n[2].mul_add(n[2], n[0].mul_add(n[0], n[1] * n[1])).sqrt();
-            if len > 1e-14 {
-                n[0] /= len;
-                n[1] /= len;
-                n[2] /= len;
-            } else {
-                *n = [0.0, 0.0, 1.0];
-            }
-        }
-
-        normals
-    }
-
-    /// Assemble Burton-Miller H matrix (CBIE + α·HBIE).
-    /// # Errors
-    /// - Propagates any [`crate::KwaversError`] returned by called functions.
+    /// Assemble the Burton–Miller H matrix (`½I + K + α T`).
     ///
+    /// # Errors
+    /// Returns [`KwaversError::InvalidInput`] if `num_collocation_points`
+    /// exceeds the node count or an element references a node outside
+    /// `0..num_collocation_points`.
     pub fn assemble_h_matrix(
         &self,
         boundary_nodes: &[[f64; 3]],
         elements: &[[usize; 3]],
         num_collocation_points: usize,
     ) -> KwaversResult<Array2<Complex64>> {
-        let n = num_collocation_points;
-        let mut h_matrix = Array2::zeros((n, n));
-        let alpha = self.config.coupling_alpha;
-        let vertex_normals = Self::compute_vertex_normals(boundary_nodes, elements);
-
-        for i in 0..n {
-            let collocation_point = boundary_nodes[i];
-            let collocation_normal = vertex_normals.get(i).copied().unwrap_or([0.0, 0.0, 1.0]);
-
-            for (elem_idx, &elem) in elements.iter().enumerate() {
-                let node1 = boundary_nodes[elem[0]];
-                let node2 = boundary_nodes[elem[1]];
-                let node3 = boundary_nodes[elem[2]];
-
-                let (h_cbie, h_hbie) = self.element_contribution(
-                    &collocation_point,
-                    &collocation_normal,
-                    node1,
-                    node2,
-                    node3,
-                )?;
-
-                for &global_node_idx in &elements[elem_idx] {
-                    h_matrix[[i, global_node_idx]] += h_cbie;
-                    h_matrix[[i, global_node_idx]] += alpha * h_hbie;
-                }
-            }
-
-            h_matrix[[i, i]] += Complex64::new(0.5, 0.0) + alpha * Complex64::new(0.5, 0.0);
-        }
-
-        Ok(h_matrix)
+        self.assemble_matrices(boundary_nodes, elements, num_collocation_points)
+            .map(|(h, _)| h)
     }
 
-    /// Assemble Burton-Miller G matrix (Neumann data RHS).
-    /// # Errors
-    /// - Propagates any [`crate::KwaversError`] returned by called functions.
+    /// Assemble the Burton–Miller G matrix (`S + α (K' − ½I)`).
     ///
+    /// # Errors
+    /// Same conditions as [`Self::assemble_h_matrix`].
     pub fn assemble_g_matrix(
         &self,
         boundary_nodes: &[[f64; 3]],
         elements: &[[usize; 3]],
         num_collocation_points: usize,
     ) -> KwaversResult<Array2<Complex64>> {
+        self.assemble_matrices(boundary_nodes, elements, num_collocation_points)
+            .map(|(_, g)| g)
+    }
+
+    /// Assemble H and G in one pass over collocation nodes and elements.
+    ///
+    /// # Errors
+    /// Same conditions as [`Self::assemble_h_matrix`].
+    pub fn assemble_matrices(
+        &self,
+        boundary_nodes: &[[f64; 3]],
+        elements: &[[usize; 3]],
+        num_collocation_points: usize,
+    ) -> KwaversResult<(Array2<Complex64>, Array2<Complex64>)> {
         let n = num_collocation_points;
-        let mut g_matrix = Array2::zeros((n, n));
+        if n > boundary_nodes.len() {
+            return Err(KwaversError::InvalidInput(format!(
+                "Burton-Miller: {n} collocation points but only {} boundary nodes",
+                boundary_nodes.len()
+            )));
+        }
+        if let Some(bad) = elements.iter().find(|e| e.iter().any(|&v| v >= n)) {
+            return Err(KwaversError::InvalidInput(format!(
+                "Burton-Miller: element {bad:?} references a node outside 0..{n}"
+            )));
+        }
+
+        let k = self.config.wavenumber;
         let alpha = self.config.coupling_alpha;
-        let vertex_normals = Self::compute_vertex_normals(boundary_nodes, elements);
+        let half = Complex64::new(0.5, 0.0);
+        let vertex_normals = compute_vertex_normals(boundary_nodes, elements);
+        let mut h_matrix = Array2::zeros((n, n));
+        let mut g_matrix = Array2::zeros((n, n));
 
         for i in 0..n {
-            let collocation_point = boundary_nodes[i];
-            let collocation_normal = vertex_normals.get(i).copied().unwrap_or([0.0, 0.0, 1.0]);
-
-            for (elem_idx, &elem) in elements.iter().enumerate() {
-                let node1 = boundary_nodes[elem[0]];
-                let node2 = boundary_nodes[elem[1]];
-                let node3 = boundary_nodes[elem[2]];
-
-                let (g_cbie, g_hbie) = self.element_contribution_g(
-                    &collocation_point,
-                    &collocation_normal,
-                    node1,
-                    node2,
-                    node3,
-                )?;
-
-                for &global_node_idx in &elements[elem_idx] {
-                    g_matrix[[i, global_node_idx]] += g_cbie + alpha * g_hbie;
+            let x = boundary_nodes[i];
+            let n_x = vertex_normals[i];
+            for &elem in elements {
+                let p = elem.map(|v| boundary_nodes[v]);
+                let (k_cbie, s_cbie) = cbie_element_integrals(k, x, i, elem, p);
+                let (_, n_y) = triangle_area_normal(p[0], p[1], p[2]);
+                let [t_hbie, kp_hbie] = integrate_shape_weighted(
+                    |y| {
+                        let (_, grad_x) = green_helmholtz(k, y, x);
+                        let dg_dnx = grad_x[0] * n_x[0] + grad_x[1] * n_x[1] + grad_x[2] * n_x[2];
+                        [
+                            Self::double_normal_derivative(k, &x, &y, &n_y, &n_x),
+                            dg_dnx,
+                        ]
+                    },
+                    p,
+                    &TRIANGLE_7PT,
+                );
+                for (m, &col) in elem.iter().enumerate() {
+                    h_matrix[[i, col]] += k_cbie[m] + alpha * t_hbie[m];
+                    g_matrix[[i, col]] += s_cbie[m] + alpha * kp_hbie[m];
                 }
             }
+            h_matrix[[i, i]] += half;
+            g_matrix[[i, i]] -= alpha * half;
         }
 
-        Ok(g_matrix)
-    }
-
-    /// Compute element contribution to H matrix (CBIE + HBIE).
-    /// # Errors
-    /// - Returns [`Err`] if an internal constraint is violated.
-    ///
-    fn element_contribution(
-        &self,
-        collocation: &[f64; 3],
-        collocation_normal: &[f64; 3],
-        node1: [f64; 3],
-        node2: [f64; 3],
-        node3: [f64; 3],
-    ) -> KwaversResult<(Complex64, Complex64)> {
-        let k = self.config.wavenumber;
-        let mut h_cbie = Complex64::new(0.0, 0.0);
-        let mut h_hbie = Complex64::new(0.0, 0.0);
-
-        let gauss_points: [(f64, f64); 3] = [(1.0 / 3.0, 1.0 / 3.0), (0.6, 0.2), (0.2, 0.6)];
-        let gauss_weights = [1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0];
-
-        let normal_y = Self::triangle_normal(node1, node2, node3);
-
-        for (gp_idx, &(xi, eta)) in gauss_points.iter().enumerate() {
-            let zeta = 1.0 - xi - eta;
-            let point_on_element = [
-                eta.mul_add(node3[0], zeta * node1[0] + xi * node2[0]),
-                eta.mul_add(node3[1], zeta * node1[1] + xi * node2[1]),
-                eta.mul_add(node3[2], zeta * node1[2] + xi * node2[2]),
-            ];
-
-            let r = Self::distance(collocation, &point_on_element);
-            if r < self.config.singular_regularization {
-                continue;
-            }
-
-            let dg_dn = Self::greens_function_normal_derivative_full(
-                k,
-                r,
-                collocation,
-                &point_on_element,
-                &normal_y,
-            );
-            h_cbie += gauss_weights[gp_idx] * dg_dn;
-
-            let d2g_dndn = Self::greens_function_double_normal_derivative(
-                k,
-                r,
-                collocation,
-                &point_on_element,
-                &normal_y,
-                collocation_normal,
-            );
-            h_hbie += gauss_weights[gp_idx] * d2g_dndn;
-        }
-
-        let element_area = Self::triangle_area(node1, node2, node3);
-        h_cbie *= element_area;
-        h_hbie *= element_area;
-
-        Ok((h_cbie, h_hbie))
-    }
-
-    /// Compute element contribution to G matrix (CBIE + HBIE).
-    ///
-    /// CBIE G-kernel: `G(x,y)` — the Helmholtz free-space Green's function.
-    /// HBIE G-kernel: `∂G/∂n_x(x,y) = G·(ik−1/R)·(x−y)·n_x/R` — the normal
-    /// derivative of G with respect to the collocation point x.
-    ///
-    /// To reuse `greens_function_normal_derivative_full` (which computes
-    /// `∂G/∂n_y = G·(ik−1/R)·(y−x)·n_y/R`), the source and observer arguments
-    /// are **swapped**: passing `r_src = point_on_element` and `r_obs = collocation`
-    /// yields `rhat = (collocation−point)/R`, giving `∂G/∂n_x` correctly.
-    fn element_contribution_g(
-        &self,
-        collocation: &[f64; 3],
-        collocation_normal: &[f64; 3],
-        node1: [f64; 3],
-        node2: [f64; 3],
-        node3: [f64; 3],
-    ) -> KwaversResult<(Complex64, Complex64)> {
-        let k = self.config.wavenumber;
-        let mut g_cbie = Complex64::new(0.0, 0.0);
-        let mut g_hbie = Complex64::new(0.0, 0.0);
-
-        let gauss_points: [(f64, f64); 3] = [(1.0 / 3.0, 1.0 / 3.0), (0.6, 0.2), (0.2, 0.6)];
-        let gauss_weights = [1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0];
-
-        for (gp_idx, &(xi, eta)) in gauss_points.iter().enumerate() {
-            let zeta = 1.0 - xi - eta;
-            let point_on_element = [
-                eta.mul_add(node3[0], zeta * node1[0] + xi * node2[0]),
-                eta.mul_add(node3[1], zeta * node1[1] + xi * node2[1]),
-                eta.mul_add(node3[2], zeta * node1[2] + xi * node2[2]),
-            ];
-
-            let r = Self::distance(collocation, &point_on_element);
-            if r < self.config.singular_regularization {
-                continue;
-            }
-
-            let g = Self::greens_function_helmholtz(k, r);
-            g_cbie += gauss_weights[gp_idx] * g;
-
-            // ∂G/∂n_x: swap src/obs so rhat = (collocation − point)/R
-            let dg_dnx = Self::greens_function_normal_derivative_full(
-                k,
-                r,
-                &point_on_element,
-                collocation,
-                collocation_normal,
-            );
-            g_hbie += gauss_weights[gp_idx] * dg_dnx;
-        }
-
-        let element_area = Self::triangle_area(node1, node2, node3);
-        g_cbie *= element_area;
-        g_hbie *= element_area;
-
-        Ok((g_cbie, g_hbie))
+        Ok((h_matrix, g_matrix))
     }
 }
