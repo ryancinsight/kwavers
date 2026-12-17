@@ -9,11 +9,12 @@
 //
 // At the fluid-structure interface Γ, the following conditions must be satisfied:
 //
-// **1. Pressure Continuity (Dynamic Condition)**
+// **1. Normal Stress Continuity (Dynamic Condition)**
 // ```text
-// p_f = σ_ns   on Γ
+// σ_nn = −p_f   on Γ
 // ```
-// where p_f is fluid pressure and σ_ns is normal stress in the solid.
+// where p_f is fluid pressure and σ_nn = n·σ·n is the (tension-positive)
+// normal stress in the solid.
 //
 // **2. Velocity Continuity (Kinematic Condition)**
 // ```text
@@ -48,17 +49,14 @@
 //
 // ### Transmission and Reflection Coefficients
 //
-// For plane waves incident on a planar interface between fluid (ρ₁, c₁) and solid (ρ₂, c_l, c_t):
+// For a plane wave incident from the fluid (ρ_f, c_f) at angle θ_i on a solid
+// (ρ_s, c_l, c_t), with Snell angles θ_l, θ_t and obliquity impedances
+// Z_f = ρ_f c_f / cos θ_i, Z_l = ρ_s c_l / cos θ_l, Z_t = ρ_s c_t / cos θ_t:
 //
-// **Reflection Coefficient**:
 // ```text
-// R = [(ρ₁c_l/cos θ_l - ρ₂c₁/cos θ_i)(ρ₁c_t/cos θ_t + ρ₂c₁/cos θ_i) + ρ₂²c₁²tan² θ_t /cos² θ_i] /
-//     [(ρ₁c_l/cos θ_l + ρ₂c₁/cos θ_i)(ρ₁c_t/cos θ_t + ρ₂c₁/cos θ_i) - ρ₂²c₁²tan² θ_t /cos² θ_i]
-// ```
-//
-// **Transmission Coefficient** (refracted longitudinal):
-// ```text
-// T_l = 2ρ₂c₁cos θ_l / [(ρ₁c_l/cos θ_l + ρ₂c₁/cos θ_i)(ρ₁c_t/cos θ_t + ρ₂c₁/cos θ_i) - ρ₂²c₁²tan² θ_t /cos² θ_i]
+// Z_tot = Z_l cos² 2θ_t + Z_t sin² 2θ_t
+// R     = (Z_tot − Z_f) / (Z_tot + Z_f)
+// |R|² + 4 Z_f Z_l cos² 2θ_t / (Z_tot + Z_f)² + 4 Z_f Z_t sin² 2θ_t / (Z_tot + Z_f)² = 1
 // ```
 //
 // **References**:
