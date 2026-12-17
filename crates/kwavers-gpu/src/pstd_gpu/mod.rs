@@ -47,6 +47,7 @@
 //! - Treeby & Cox (2010). J. Biomed. Opt. 15(2), 021314.
 //! - Liu (1998). Microwave Opt. Technol. Lett. 15(3), 158-165.
 
+mod density;
 mod medium;
 mod medium_update;
 mod pipeline;
