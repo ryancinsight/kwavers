@@ -213,7 +213,7 @@ pub(crate) fn project_points(
         .iter()
         .map(|&position| Geometry::Point { position, weight })
         .collect::<Vec<_>>();
-    reconstruct(
+    reconstruct::<true>(
         grid,
         data,
         layout,
@@ -328,9 +328,7 @@ fn reconstruct<const PARALLEL: bool>(
             }
             if u < 0.0 || u > (nt - 1) as f64 {
                 match missing {
-                    MissingArrival::Reject => {
-                        return Err(invalid("UBP arrival outside recording"))
-                    }
+                    MissingArrival::Reject => return Err(invalid("UBP arrival outside recording")),
                     MissingArrival::ZeroExtend => continue,
                 }
             }
@@ -624,7 +622,6 @@ mod tests {
         assert_eq!(a.to_string(), b.to_string());
     }
 
-
     // Deliberately not a timing assertion: the same numerical operation is
     // measured in alternating order on one host and the full outputs compared.
     #[test]
@@ -707,5 +704,4 @@ mod tests {
             serial[2].as_secs_f64() / parallel[2].as_secs_f64()
         );
     }
-
 }
