@@ -527,7 +527,8 @@ fn pstd_cpu_gpu_parity_staggered_density_xyz() {
     let mut medium = HeterogeneousMedium::new(shape[0], shape[1], shape[2], true);
     medium.sound_speed = Array3::from_elem(shape, c0);
     medium.density = Array3::from_shape_fn(shape, |[i, j, k]| {
-        1000.0 + if i >= 8 { 500.0 } else { 0.0 }
+        1000.0
+            + if i >= 8 { 500.0 } else { 0.0 }
             + if j >= 6 { 300.0 } else { 0.0 }
             + if k >= 4 { 200.0 } else { 0.0 }
     });
@@ -568,15 +569,28 @@ fn pstd_cpu_gpu_parity_staggered_density_xyz() {
         assert!(max_abs(&reference) > 0.0);
         for (name, candidate) in [
             ("CPU", cpu.pressure.clone()),
-            ("GPU", gpu_fields.pressure.iter().map(|&v| f64::from(v)).collect()),
+            (
+                "GPU",
+                gpu_fields
+                    .pressure
+                    .iter()
+                    .map(|&v| f64::from(v))
+                    .collect(),
+            ),
         ] {
             let norm_squared = reference.iter().map(|v| v * v).sum::<f64>();
-            let error_squared = reference.iter().zip(&candidate)
-                .map(|(a, b)| (a - b) * (a - b)).sum::<f64>();
+            let error_squared = reference
+                .iter()
+                .zip(&candidate)
+                .map(|(a, b)| (a - b) * (a - b))
+                .sum::<f64>();
             let l2 = (error_squared / norm_squared).sqrt();
             let linf = max_rel_err(&reference, &candidate);
             eprintln!("{name} vs live heterogeneous k-Wave: L2={l2:.6e}, Linf={linf:.6e}");
-            assert!(l2 < 1e-3 && linf < 1e-3, "{name} vs k-Wave L2={l2:e}, Linf={linf:e}");
+            assert!(
+                l2 < 1e-3 && linf < 1e-3,
+                "{name} vs k-Wave L2={l2:e}, Linf={linf:e}"
+            );
         }
     }
     for (name, want, got) in [

@@ -65,10 +65,7 @@ fn test_medium_variable_update_preserves_static_buffers_and_disables_source_corr
     assert!((rho0[last_idx] as f64 - last_rho).abs() < 1e-6);
     // Independent flat-index oracle, including all terminal faces.
     let [nx, ny, nz] = [solver.nx, solver.ny, solver.nz];
-    for (axis, (extent, stride)) in [(nx, ny * nz), (ny, nz), (nz, 1)]
-        .into_iter()
-        .enumerate()
-    {
+    for (axis, (extent, stride)) in [(nx, ny * nz), (ny, nz), (nz, 1)].into_iter().enumerate() {
         for idx in 0..total {
             let next = if (idx / stride) % extent == extent - 1 {
                 idx
@@ -175,15 +172,28 @@ fn staggered_density_upload_transitions() {
         &solver.state.medium_buffers.rho0_inv,
         3 * n,
     );
-    for (axis, stride) in [solver.ny * solver.nz, solver.nz, 1].into_iter().enumerate() {
+    for (axis, stride) in [solver.ny * solver.nz, solver.nz, 1]
+        .into_iter()
+        .enumerate()
+    {
         assert_eq!(packed[axis * n], 2.0 / (varying[0] + varying[stride]));
         assert_eq!(packed[(axis + 1) * n - 1], 1.0 / varying[n - 1]);
     }
     let varied = run(&mut solver);
     assert_eq!(initial.velocity_x.len(), varied.velocity_x.len());
-    assert!(initial.velocity_x.iter().chain(&varied.velocity_x).all(|v| v.is_finite()));
-    let peak = initial.velocity_x.iter().fold(0.0_f32, |m, v| m.max(v.abs()));
-    let difference = initial.velocity_x.iter().zip(&varied.velocity_x)
+    assert!(initial
+        .velocity_x
+        .iter()
+        .chain(&varied.velocity_x)
+        .all(|v| v.is_finite()));
+    let peak = initial
+        .velocity_x
+        .iter()
+        .fold(0.0_f32, |m, v| m.max(v.abs()));
+    let difference = initial
+        .velocity_x
+        .iter()
+        .zip(&varied.velocity_x)
         .fold(0.0_f32, |m, (a, b)| m.max((a - b).abs()));
     assert!(peak > 0.0 && difference > 0.01 * peak);
     let zeros = vec![0.0; n];
@@ -207,7 +217,13 @@ fn staggered_density_upload_transitions() {
         assert!(before.iter().chain(after).all(|v| v.is_finite()));
         let peak = before.iter().fold(0.0_f32, |m, v| m.max(v.abs()));
         assert!(peak > 0.0);
-        let error = before.iter().zip(after).fold(0.0_f32, |m, (a, b)| m.max((a - b).abs()));
-        assert!(error <= 1e-6 * peak, "restored homogeneous field error {error:e}");
+        let error = before
+            .iter()
+            .zip(after)
+            .fold(0.0_f32, |m, (a, b)| m.max((a - b).abs()));
+        assert!(
+            error <= 1e-6 * peak,
+            "restored homogeneous field error {error:e}"
+        );
     }
 }

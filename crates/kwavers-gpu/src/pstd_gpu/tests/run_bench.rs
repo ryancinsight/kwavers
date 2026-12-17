@@ -112,7 +112,13 @@ fn bench_gpu_pstd_bmode_grid() {
         (
             "heterogeneous",
             (0..total)
-                .map(|i| if i / (ny * nz) < nx / 2 { 1000.0 } else { 1200.0 })
+                .map(|i| {
+                    if i / (ny * nz) < nx / 2 {
+                        1000.0
+                    } else {
+                        1200.0
+                    }
+                })
                 .collect(),
         ),
     ] {

@@ -5,11 +5,7 @@ use kwavers_medium::material_fields::staggered_face_density;
 /// A uniform field retains one inverse-density array. A heterogeneous
 /// field packs three contiguous arrays [x | y | z], each in grid C order.
 /// The shader distinguishes the layouts by the runtime array length.
-pub(super) fn pack_inverse_face_density(
-    shape: [usize; 3],
-    rho: &[f32],
-    packed: &mut Vec<f32>,
-) {
+pub(super) fn pack_inverse_face_density(shape: [usize; 3], rho: &[f32], packed: &mut Vec<f32>) {
     let [nx, ny, nz] = shape;
     let total = nx * ny * nz;
     assert_eq!(rho.len(), total, "density must span the PSTD grid");
@@ -52,9 +48,8 @@ mod tests {
         assert_eq!(packed, vec![1.0_f32 / 1000.0; 6]);
         pack_inverse_face_density(shape, &rho, &mut packed);
         let expected = [
-            1200.0, 1400.0, 1600.0, 1800.0, 1800.0, 2000.0,
-            1100.0, 1200.0, 1500.0, 1600.0, 1900.0, 2000.0,
-            1000.0, 1200.0, 1400.0, 1600.0, 1800.0, 2000.0,
+            1200.0, 1400.0, 1600.0, 1800.0, 1800.0, 2000.0, 1100.0, 1200.0, 1500.0, 1600.0, 1900.0,
+            2000.0, 1000.0, 1200.0, 1400.0, 1600.0, 1800.0, 2000.0,
         ];
         for (actual, face) in packed.iter().zip(expected) {
             assert_eq!(*actual, 1.0_f32 / face);
@@ -62,7 +57,11 @@ mod tests {
         assert_eq!(packed.len(), 18);
         let pointer = packed.as_ptr();
         pack_inverse_face_density(shape, &rho, &mut packed);
-        assert_eq!(pointer, packed.as_ptr(), "same layout reuses the allocation");
+        assert_eq!(
+            pointer,
+            packed.as_ptr(),
+            "same layout reuses the allocation"
+        );
         pack_inverse_face_density(shape, &[1250.0; 6], &mut packed);
         assert_eq!(packed, vec![1.0_f32 / 1250.0; 6]);
     }
