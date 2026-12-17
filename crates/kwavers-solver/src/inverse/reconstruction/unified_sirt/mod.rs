@@ -2,6 +2,7 @@
 
 pub mod config;
 pub mod reconstructor;
+mod regularized;
 #[cfg(test)]
 mod tests;
 
