@@ -131,31 +131,9 @@ pub fn map_to_triangle(bary: [f64; 3], p1: [f64; 3], p2: [f64; 3], p3: [f64; 3])
     ]
 }
 
-/// Compute the area and outward unit normal of a triangle defined by 3 vertices.
-///
-/// # Returns
-///
-/// `(area, normal)` where `area = |v₁ × v₂| / 2` and `normal = (v₁ × v₂) / |v₁ × v₂|`.
-#[inline]
-#[must_use]
-pub fn triangle_area_normal(p1: [f64; 3], p2: [f64; 3], p3: [f64; 3]) -> (f64, [f64; 3]) {
-    let v1 = [p2[0] - p1[0], p2[1] - p1[1], p2[2] - p1[2]];
-    let v2 = [p3[0] - p1[0], p3[1] - p1[1], p3[2] - p1[2]];
-
-    let cx = v1[1].mul_add(v2[2], -(v1[2] * v2[1]));
-    let cy = v1[2].mul_add(v2[0], -(v1[0] * v2[2]));
-    let cz = v1[0].mul_add(v2[1], -(v1[1] * v2[0]));
-    let norm = cz.mul_add(cz, cx.mul_add(cx, cy * cy)).sqrt();
-
-    let area = 0.5 * norm;
-    let normal = if norm > 1e-15 {
-        [cx / norm, cy / norm, cz / norm]
-    } else {
-        [0.0, 0.0, 1.0]
-    };
-
-    (area, normal)
-}
+/// Triangle area and unit normal; re-exported from the BEM geometry module so
+/// quadrature and assembly share one definition.
+pub use super::geometry::triangle_area_normal;
 
 /// Integrate a scalar function over a triangle using the specified quadrature rule.
 ///
