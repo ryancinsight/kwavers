@@ -26,6 +26,7 @@
   and secondary-lobe ratios, including negative-phase lobes.
 - [patch] Evaluate the signed uniform array factor at and near spatial
   replicas without dividing nearly canceled sine terms.
+- [patch] `solve_lsqr_matfree` applies the relative `tolerance` to ‖b‖ once. It was multiplied by ‖b‖ twice, so accuracy degraded with the scale of `b` and for ‖b‖ ≥ 1/`tolerance` LSQR returned x = 0 reported as converged. `atol` and `btol` are documented as absolute residual floors (#1822).
 
 ## 5.2.0 Physics and Solver (2026-11-22)
 
