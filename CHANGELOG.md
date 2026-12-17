@@ -20,6 +20,7 @@
 
 ### Fixed
 
+- [patch] The backward (time-reversal) KZK march selects the absorption mask by step length, so each step attenuates by exp(−α·dz) as going forward instead of exp(−2α·dz); step lengths other than dz/2 and dz get an exact mask instead of the full-step one (#1412).
 - [patch] KZK `HarmonicTracker` reports one-sided peak harmonic amplitudes (2|Σ|/N), the fundamental RMS as A/√2, predicts the shock distance from the peak amplitude, and defaults `b_a` to water's B/A (5.0) instead of its β (3.5), so the predicted shock distance is no longer about 2.5× too long (#1428).
 - [patch] KZK `ShockCapture::detect_shock` finds the fundamental on the axial line at spatial bin f₀·N·dz/c₀, so harmonic ratios and THD are computed for SI inputs, and maps the strongest axial gradient back to its pressure plane (`idx % (nz − 2) + 1`) and row, so shock location, distance and strength are no longer offset by row (#1427).
 - [patch] `StabilityCalculator::recommended_timestep` treats its nonlinearity argument as β = 1 + B/(2A) and converts it to B/A before the B/A-based nonlinear bound, instead of using β (3.5 for water) as B/A (Refs #1795).
