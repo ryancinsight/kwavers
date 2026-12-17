@@ -13,7 +13,7 @@ Synthetic 3D SWE workflow illustrating stiffness estimation and study-specific r
 1. Generate synthetic liver phantom with spatially-varying stiffness (fibrosis grades F0–F4)
 2. Simulate multi-directional shear wave propagation (lateral + axial)
 3. Extract displacement fields via cross-correlation tracking
-4. Estimate 3D shear modulus map via local frequency estimation
+4. Estimate the 3D Young's modulus map from nearest-push time of flight (`c_s = distance / arrival`, `E = 3 ρ c_s²`). The shared classifier takes shear modulus `μ = E/3` in kPa; the table keeps E and μ in separate columns
 5. Classify the median ROI modulus using preliminary Bavu SSI reference thresholds
 6. Output volumetric stiffness map and per-ROI statistics
 
