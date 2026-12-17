@@ -1,5 +1,7 @@
 //! Types for harmonic tracking: config, model, and analysis result.
 
+use crate::forward::nonlinear::kzk::KZKConfig;
+use kwavers_core::constants::fundamental::{DENSITY_WATER_37C, SOUND_SPEED_WATER_37C};
 use kwavers_core::constants::numerical::MHZ_TO_HZ;
 use kwavers_core::constants::tissue_acoustics::B_OVER_A_WATER_37C;
 
@@ -22,6 +24,28 @@ pub struct HarmonicConfig {
     pub prediction_model: PredictionModel,
     /// Medium nonlinearity parameter (B/A)
     pub b_a: f64,
+    /// Medium small-signal sound speed c₀ (m/s)
+    pub c0: f64,
+    /// Medium ambient density ρ₀ (kg/m³)
+    pub rho0: f64,
+}
+
+impl HarmonicConfig {
+    /// Harmonic-analysis settings for the medium a KZK run propagates through.
+    ///
+    /// Copies the carrier frequency and the medium's ρ₀, c₀ and B/A from
+    /// `config` (which [`crate::forward::nonlinear::kzk::KzkPlugin`] fills
+    /// from the [`kwavers_medium::Medium`]), and keeps the other defaults.
+    #[must_use]
+    pub fn for_kzk(config: &KZKConfig) -> Self {
+        Self {
+            frequency: config.frequency,
+            b_a: config.b_over_a,
+            c0: config.c0,
+            rho0: config.rho0,
+            ..Self::default()
+        }
+    }
 }
 
 /// Prediction models for harmonic development.
@@ -45,9 +69,11 @@ impl Default for HarmonicConfig {
             enable_spectral: true,
             enable_waveform: true,
             prediction_model: PredictionModel::Pierson,
-            // B/A of water near body temperature (Duck 1990); β = 1 + B/2A
-            // = 3.5 is derived from it in `predict_shock_distance`.
+            // One medium state, water at 37 °C: B/A (Duck 1990; β = 1 + B/2A
+            // = 3.5 is derived from it in `predict_shock_distance`), c₀ and ρ₀.
             b_a: B_OVER_A_WATER_37C,
+            c0: SOUND_SPEED_WATER_37C,
+            rho0: DENSITY_WATER_37C,
         }
     }
 }

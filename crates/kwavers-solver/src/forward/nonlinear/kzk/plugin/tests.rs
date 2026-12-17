@@ -221,11 +221,9 @@ fn plane_wave_harmonics_follow_fubini() {
     let signal = leto::Array1::from_shape_vec([config.nt], solver.get_time_signal(4, 4))
         .expect("signal length");
     let tracker = HarmonicTracker::new(HarmonicConfig {
-        frequency: config.frequency,
         sampling_rate: 1.0 / config.dt,
         max_harmonic: 3,
-        b_a: b_over_a,
-        ..HarmonicConfig::default()
+        ..HarmonicConfig::for_kzk(&config)
     });
     let analysis = tracker.analyze_harmonics(&signal).expect("analysis");
 

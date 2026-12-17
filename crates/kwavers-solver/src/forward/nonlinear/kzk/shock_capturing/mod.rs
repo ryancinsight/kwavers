@@ -14,8 +14,6 @@
 //! - Blackstock (1966) J. Acoust. Soc. Am. 39(6)
 //! - IEEE Std 519-2014 §3.1 (THD via DFT)
 
-use kwavers_core::constants::SOUND_SPEED_TISSUE;
-
 mod capture;
 mod detection;
 #[cfg(test)]
@@ -38,8 +36,6 @@ pub struct ShockCapturingConfig {
     pub num_harmonics: usize,
     /// Window size for gradient calculation (samples)
     pub gradient_window: usize,
-    /// Shock velocity estimate (m/s)
-    pub shock_velocity_estimate: f64,
 }
 
 impl Default for ShockCapturingConfig {
@@ -52,7 +48,6 @@ impl Default for ShockCapturingConfig {
             harmonic_threshold: 0.1,
             num_harmonics: 3,
             gradient_window: 3,
-            shock_velocity_estimate: SOUND_SPEED_TISSUE,
         }
     }
 }

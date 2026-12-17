@@ -1,6 +1,6 @@
 use super::tracker::HarmonicTracker;
 use super::types::{HarmonicAnalysis, HarmonicConfig};
-use kwavers_core::constants::fundamental::DENSITY_WATER_NOMINAL;
+use kwavers_core::constants::fundamental::{DENSITY_WATER_37C, SOUND_SPEED_WATER_37C};
 use kwavers_core::constants::numerical::{MHZ_TO_HZ, MPA_TO_PA, TWO_PI};
 use kwavers_core::test_support::assert_invalid_input;
 use leto::Array1;
@@ -71,8 +71,7 @@ fn shock_distance_uses_fubini_frequency_dependent_contract() {
     let tracker = HarmonicTracker::new(config);
     let pressure_amplitude = MPA_TO_PA;
 
-    let rho0: f64 = DENSITY_WATER_NOMINAL;
-    let c0: f64 = kwavers_core::constants::fundamental::SOUND_SPEED_TISSUE;
+    let (rho0, c0) = (config.rho0, config.c0);
     let beta = 1.0 + config.b_a / 2.0;
     let omega0 = TWO_PI * config.frequency;
     let expected = rho0 * c0.powi(3) / (beta * omega0 * pressure_amplitude);
@@ -153,8 +152,7 @@ fn harmonic_amplitudes_are_one_sided_peak_values() {
     assert!(analysis.amplitudes[2] < 1e-6 * amplitude);
     assert!(rel(analysis.rms_fundamental, amplitude / 2.0_f64.sqrt()) < 1e-9);
 
-    let rho0: f64 = DENSITY_WATER_NOMINAL;
-    let c0: f64 = kwavers_core::constants::fundamental::SOUND_SPEED_TISSUE;
+    let (rho0, c0) = (config.rho0, config.c0);
     let beta = 1.0 + config.b_a / 2.0;
     let expected = rho0 * c0.powi(3) / (beta * TWO_PI * config.frequency * amplitude);
     let predicted = analysis.predicted_shock_distance.expect("shock distance");
@@ -168,5 +166,40 @@ fn default_b_over_a_is_water_ratio_not_beta() {
     assert_eq!(
         config.b_a,
         kwavers_core::constants::tissue_acoustics::B_OVER_A_WATER_37C
+    );
+}
+
+/// #1842: the default medium is one consistent state (water at 37 °C), not
+/// water's density paired with soft tissue's 1540 m/s.
+#[test]
+fn default_medium_is_one_water_state() {
+    let config = HarmonicConfig::default();
+    assert_eq!(config.c0, SOUND_SPEED_WATER_37C);
+    assert_eq!(config.rho0, DENSITY_WATER_37C);
+}
+
+/// #1842: the shock distance x̄ = ρ₀c₀³/(βωp₀) (Hamilton & Blackstock 1998,
+/// eq. 4.3.5) is evaluated in the KZK run's medium. The old hard-coded
+/// ρ₀ = 1000 kg/m³ and c₀ = 1540 m/s gave 1.13× this liver-like x̄.
+#[test]
+fn shock_distance_reads_the_kzk_medium() {
+    let kzk = crate::forward::nonlinear::kzk::KZKConfig {
+        c0: 1450.0,
+        rho0: 1060.0,
+        b_over_a: 6.75,
+        frequency: 2.0 * MHZ_TO_HZ,
+        ..crate::forward::nonlinear::kzk::KZKConfig::default()
+    };
+    let config = HarmonicConfig::for_kzk(&kzk);
+    assert_eq!(config.frequency, kzk.frequency);
+    assert_eq!(config.b_a, kzk.b_over_a);
+    let tracker = HarmonicTracker::new(config);
+    let p0 = MPA_TO_PA;
+    let beta = 1.0 + 6.75 / 2.0;
+    let expected = 1060.0 * 1450.0_f64.powi(3) / (beta * TWO_PI * 2.0 * MHZ_TO_HZ * p0);
+    let got = tracker.predict_shock_distance(p0).expect("shock distance");
+    assert!(
+        (got - expected).abs() <= 1e-12 * expected,
+        "{got} vs {expected}"
     );
 }
