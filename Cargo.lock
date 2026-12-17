@@ -2633,6 +2633,7 @@ dependencies = [
  "aequitas 0.5.0",
  "coeus-core",
  "eunomia 0.12.1",
+ "gaia-cartesian 0.1.8",
  "hyperion-transport",
  "kwavers-core",
  "kwavers-grid",

@@ -14,8 +14,10 @@ hyperion = { workspace = true }
 kwavers-core = { path = "../kwavers-core", features = ["registration"], version = "5.0.0" }
 kwavers-math = { path = "../kwavers-math", version = "5.0.0" }
 kwavers-grid = { path = "../kwavers-grid", version = "5.0.0" }
+gaia-cartesian = { workspace = true }
 kwavers-medium = { path = "../kwavers-medium", version = "6.0.0" }
 coeus-core = { workspace = true }
+eunomia = { workspace = true }
 leto = { workspace = true }
 log = "0.4"
 ritk-image = { workspace = true }
@@ -27,7 +29,6 @@ ritk-registration = { workspace = true }
 [dev-dependencies]
 # Rejection assertions shared across the workspace's test modules.
 kwavers-core = { path = "../kwavers-core", features = ["test-util"] }
-eunomia = { workspace = true }
 # Per-test temporary files: the single-file rejection needs a path that exists.
 tempfile = { workspace = true }
 

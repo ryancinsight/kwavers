@@ -47,6 +47,9 @@ pub mod manager;
 pub mod parameters;
 pub mod transform;
 
+#[cfg(test)]
+mod tests_resample;
+
 pub use fusion::FusionEngine;
 pub use image::{ImageData, ImageModality};
 pub use manager::{MultimodalityFusionManager, MultimodalitySession};
