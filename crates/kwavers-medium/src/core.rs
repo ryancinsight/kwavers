@@ -170,13 +170,13 @@ pub fn continuous_to_discrete(x: f64, y: f64, z: f64, grid: &Grid) -> (usize, us
     // below-origin positions saturate to the first cell, past-the-end to the
     // last, and non-finite positions map to zero. `from_truncated` saturates
     // instead of wrapping, so no manual conversions are needed.
-    let axis = |position: f64, origin: f64, spacing: f64, count: usize| {
-        usize::from_truncated(((position - origin) / spacing).round().max(0.0))
-            .min(count.saturating_sub(1))
+    let [fi, fj, fk] = grid.continuous_index([x, y, z]);
+    let axis = |index: f64, count: usize| {
+        usize::from_truncated(index.round().max(0.0)).min(count.saturating_sub(1))
     };
-    let i = axis(x, grid.origin[0], grid.dx, grid.nx);
-    let j = axis(y, grid.origin[1], grid.dy, grid.ny);
-    let k = axis(z, grid.origin[2], grid.dz, grid.nz);
+    let i = axis(fi, grid.nx);
+    let j = axis(fj, grid.ny);
+    let k = axis(fk, grid.nz);
     (i, j, k)
 }
 

@@ -2,6 +2,7 @@
 //!
 //! This module defines the core grid structure for spatial discretization.
 
+use super::coordinates::sample_index;
 use super::error::GridError;
 use eunomia::FloatElement;
 use gaia_cartesian::{sample_coordinate, GridAxisError, UniformGrid};
@@ -263,9 +264,9 @@ impl Grid {
     #[inline]
     pub fn continuous_index(&self, position: [f64; 3]) -> [f64; 3] {
         [
-            (position[0] - self.origin[0]) / self.dx,
-            (position[1] - self.origin[1]) / self.dy,
-            (position[2] - self.origin[2]) / self.dz,
+            sample_index(position[0], self.dx, self.origin[0]),
+            sample_index(position[1], self.dy, self.origin[1]),
+            sample_index(position[2], self.dz, self.origin[2]),
         ]
     }
 
