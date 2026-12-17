@@ -29,3 +29,4 @@ pub use proximal::soft_threshold;
 pub use regularizer_1d::ModelRegularizer1D;
 pub use regularizer_2d::ModelRegularizer2D;
 pub use regularizer_3d::ModelRegularizer3D;
+pub use smoothness::add_smoothness_gradient;

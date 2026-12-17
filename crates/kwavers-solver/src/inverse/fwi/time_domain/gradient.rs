@@ -3,6 +3,7 @@
 use super::FwiProcessor;
 use crate::inverse::fwi::time_domain::field_ops::{add_scaled_field, write_negative_product};
 use kwavers_core::error::KwaversResult;
+use kwavers_math::inverse_problems::add_smoothness_gradient;
 use leto::Array3;
 
 /// Zero the gradient within `radius` voxels (L2 norm) of every active source voxel.
@@ -387,37 +388,19 @@ pub(in crate::inverse::fwi::time_domain) fn directional_tv_gradient(
     grad
 }
 
-/// Gradient of the first-order smoothness penalty `S(m) = ½ Σ_c |D⁺m|²_c`.
-///
-/// `D⁺` takes unit-spaced forward differences along each axis and none across
-/// the last plane of an axis (the discrete Neumann boundary of Chambolle 2004,
-/// *J. Math. Imaging Vis.* 20, eq. 2.1), so axes of length one contribute
-/// nothing and quasi-2-D (`ny = 1`) grids keep the prior. The result is
-/// `D⁺ᵀD⁺ m = −Δ_N m`, the graph Laplacian `L m`; adding `w·L m` to the
-/// objective gradient makes a descent step smooth the model. Its spectral
-/// radius is below `4d` for `d` active axes (Strang 1999, *SIAM Rev.* 41(1),
-/// 135, DCT-II eigenvalues `2 − 2cos(πk/n)` per axis).
-///
-/// The earlier interior-only `+Δm` stencil had the opposite sign and dropped
-/// the boundary rows (kwavers#1870). kwavers#1863 adds the same operator,
-/// generic over rank, to `kwavers-math` regularization (kwavers#1869); FWI is
-/// meant to call that one shared kernel once it is public.
+/// Gradient of the first-order smoothness penalty `S(m) = ½ Σ_c |D⁺m|²_c`,
+/// `D⁺ᵀD⁺ m = L m` with Neumann edges and active axes only, from the shared
+/// rank-generic kernel [`kwavers_math::inverse_problems::add_smoothness_gradient`]
+/// (Chambolle 2004, *J. Math. Imaging Vis.* 20, eq. 2.1). Adding `w·L m` to the
+/// objective gradient makes a descent step smooth the model; quasi-2-D
+/// (`ny = 1`) grids keep the prior. The earlier interior-only `+Δm` stencil
+/// had the opposite sign and dropped the boundary rows (kwavers#1870).
 #[must_use]
 pub(in crate::inverse::fwi::time_domain) fn compute_smoothness_gradient(
     model: &Array3<f64>,
 ) -> Array3<f64> {
     let dims = model.shape();
     let mut gradient = Array3::zeros((dims[0], dims[1], dims[2]));
-    for (cell, &value) in model.indexed_iter() {
-        for axis in 0..3 {
-            if cell[axis] + 1 < dims[axis] {
-                let mut next = cell;
-                next[axis] += 1;
-                let flux = model[next] - value;
-                gradient[cell] -= flux;
-                gradient[next] += flux;
-            }
-        }
-    }
+    add_smoothness_gradient(gradient.view_mut(), model.view(), 1.0);
     gradient
 }

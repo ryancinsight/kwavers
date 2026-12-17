@@ -40,6 +40,7 @@
 - [patch] Delegate optical photon transport to Hyperion. The Kwavers adapter retains sources, material lookup, parallel launches and field scoring. Oblique transparent paths follow the ray direction and internally reflected rays remain in the incident voxel.
 - [minor] `kwavers_math::inverse_problems::soft_threshold` and `RegularizationConfig::{separable_proximal, tikhonov_scale, smoothness_lipschitz, validate}`: the closed-form proximal operators of the Tikhonov and L1 penalties, the 4d·w bound on the smoothness Hessian, and a check that every penalty weight is finite, for forward-backward solvers; the speed-shift ISTA in kwavers-diagnostics uses the shared soft-threshold (#1386).
 - [minor] `RegularizationConfig::with_tv_epsilon` sets the ε of the smoothed TV gradient √(|∇m|² + ε) (#1382), and `kwavers_imaging::multimodality_fusion::OUTSIDE_FILL` (0) is the value of resampled voxels outside the floating field of view (Refs #1315).
+- [minor] `kwavers_math::inverse_problems::add_smoothness_gradient` (rank-generic) adds `w·L·m`, the gradient of the H¹ smoothness penalty `(w/2)·Σ|D⁺m|²` with Neumann edges and active axes only; the model regularizers and time-domain FWI's smoothness prior now share this one kernel (#1870).
 
 ### Fixed
 
