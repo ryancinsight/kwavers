@@ -9,7 +9,7 @@
 //! - Hudson, H. M., & Larkin, R. S. (1994). "Accelerated image reconstruction using ordered subsets"
 
 use kwavers_core::error::{KwaversError, KwaversResult};
-use kwavers_math::inverse_problems::ModelRegularizer3D;
+use kwavers_math::inverse_problems::{ModelRegularizer3D, RegularizationConfig};
 use leto::{Array1, Array2, Array3};
 use log::debug;
 
@@ -18,7 +18,7 @@ use super::config::{SirtAlgorithm, SirtConfig, SirtResult};
 /// Unified iterative reconstructor for SIRT, ART, and OSEM.
 #[derive(Debug)]
 pub struct SirtReconstructor {
-    config: SirtConfig,
+    pub(super) config: SirtConfig,
 }
 
 impl SirtReconstructor {
@@ -52,14 +52,14 @@ impl SirtReconstructor {
         assert_eq!(n, grid_size.0 * grid_size.1 * grid_size.2);
         assert_eq!(m, (sensor_data.len()));
 
-        if self.config.algorithm == SirtAlgorithm::Sirt
+        if (self.config.algorithm == SirtAlgorithm::Sirt || self.config.regularization.is_active())
             && (!self.config.relaxation_factor.is_finite()
                 || self.config.relaxation_factor <= 0.0
                 || self.config.relaxation_factor > 1.0
                 || sensor_data.iter().any(|value| !value.is_finite()))
         {
             return Err(KwaversError::InvalidInput(
-                "SIRT requires finite data and relaxation in (0, 1]".to_owned(),
+                "SIRT and regularized ART require finite data and relaxation in (0, 1]".to_owned(),
             ));
         }
 
@@ -87,9 +87,24 @@ impl SirtReconstructor {
             0.0
         };
         let mut previous_observed_norm: Option<f64> = None;
-        let regularizer = ModelRegularizer3D::new(self.config.regularization);
+        // Before `is_active`: a NaN weight reads as inactive.
+        self.config.regularization.validate()?;
+        let regularized = self.config.regularization.is_active();
+        if regularized {
+            Self::validate_regularization(
+                &self.config.regularization,
+                self.config.relaxation_factor,
+                grid_size,
+            )?;
+        }
+        let mut tv_dual = Vec::new();
+        let smoothness = ModelRegularizer3D::new(RegularizationConfig {
+            smoothness_weight: self.config.regularization.smoothness_weight,
+            ..RegularizationConfig::none()
+        });
 
         for iteration in 0..self.config.max_iterations {
+            let previous = regularized.then(|| x.clone());
             match self.config.algorithm {
                 SirtAlgorithm::Sirt => {
                     x = self.sirt_iteration(
@@ -105,12 +120,14 @@ impl SirtReconstructor {
                 }
             }
 
-            if self.config.regularization.is_active() {
-                let mut image_3d = Self::reshape_to_3d(&x, grid_size);
-                let model_3d = Array3::zeros(grid_size);
-                regularizer.apply_to_gradient(&mut image_3d, &model_3d);
-                x = Self::reshape_to_1d(&image_3d);
-            }
+            let fixed_point = match previous {
+                Some(previous) => {
+                    x =
+                        self.regularized_step(&smoothness, &previous, &x, grid_size, &mut tv_dual)?;
+                    Some(self.fixed_point_converged(&previous, &x)?)
+                }
+                None => None,
+            };
 
             let mut ax = Array1::<f64>::zeros(m);
             leto_ops::matvec(&system_matrix.view(), &x.view(), &mut ax.view_mut())
@@ -127,7 +144,18 @@ impl SirtReconstructor {
                 );
             }
 
-            if is_sirt {
+            if let Some(converged) = fixed_point {
+                if converged {
+                    return Ok(SirtResult {
+                        image: Self::reshape_to_3d(&x, grid_size),
+                        iterations: iteration + 1,
+                        final_residual: residual_norm,
+                        residual_history,
+                        converged,
+                        computation_time: start_time.elapsed().as_secs_f64(),
+                    });
+                }
+            } else if is_sirt {
                 let observed_norm = residual
                     .iter()
                     .zip(row_norms.iter())
@@ -299,7 +327,7 @@ impl SirtReconstructor {
         Ok(sums)
     }
 
-    fn reshape_to_3d(x: &Array1<f64>, grid_size: (usize, usize, usize)) -> Array3<f64> {
+    pub(super) fn reshape_to_3d(x: &Array1<f64>, grid_size: (usize, usize, usize)) -> Array3<f64> {
         let mut img = Array3::zeros(grid_size);
         for (idx, &val) in x.iter().enumerate() {
             let (i, j, k) = Self::linear_to_3d(idx, grid_size);
@@ -308,7 +336,7 @@ impl SirtReconstructor {
         img
     }
 
-    fn reshape_to_1d(img: &Array3<f64>) -> Array1<f64> {
+    pub(super) fn reshape_to_1d(img: &Array3<f64>) -> Array1<f64> {
         let [nx, ny, nz] = img.shape();
         let mut x = Array1::zeros(nx * ny * nz);
         for i in 0..nx {

@@ -49,18 +49,34 @@ fn test_tv_3d_basic() {
     assert_eq!(gradient[[1, 1, 1]], 0.0);
 }
 
+/// Smoothness adds the penalty gradient `w·L·m` of the model (a unit spike
+/// gives `6w` at the spike and `−w` at its six neighbours). The old
+/// expectation (`gradient < 1` for a spike in the *gradient* and a zero
+/// model) encoded a Laplacian filter of the gradient, which penalises
+/// nothing: the SIRT iterate then converged to the unregularized solution.
 #[test]
 fn test_smoothness_3d() {
     use leto::Array3;
     let mut gradient = Array3::zeros([5, 5, 5]);
-    gradient[[2, 2, 2]] = 1.0;
+    let mut model = Array3::zeros([5, 5, 5]);
+    model[[2, 2, 2]] = 1.0;
 
-    let cfg = RegularizationConfig::default().with_smoothness(0.1);
+    let cfg = RegularizationConfig::none().with_smoothness(0.1);
     let regularizer = ModelRegularizer3D::new(cfg);
-    let model = Array3::zeros([5, 5, 5]);
     regularizer.apply_to_gradient(&mut gradient, &model);
 
-    assert!(gradient[[2, 2, 2]] < 1.0);
+    assert!((gradient[[2, 2, 2]] - 0.6).abs() < 1e-15);
+    for neighbour in [
+        [1, 2, 2],
+        [3, 2, 2],
+        [2, 1, 2],
+        [2, 3, 2],
+        [2, 2, 1],
+        [2, 2, 3],
+    ] {
+        assert!((gradient[neighbour] + 0.1).abs() < 1e-15);
+    }
+    assert!(gradient.iter().sum::<f64>().abs() < 1e-15);
 }
 
 #[test]
@@ -131,4 +147,37 @@ fn test_no_regularization() {
     regularizer.apply_to_gradient(&mut gradient, &model);
 
     assert_eq!(gradient, original);
+}
+
+/// `f64::max(NaN, 0.0)` is 0 and `NaN > 0.0` is false, so before
+/// `validate` a NaN Tikhonov, L1 or TV weight silently disabled its penalty
+/// (#1863 review, note 7).
+#[test]
+fn test_validate_rejects_non_finite_weights() {
+    use kwavers_core::error::KwaversError;
+    assert!(RegularizationConfig::default().validate().is_ok());
+    assert!(RegularizationConfig::none()
+        .with_tv(-1.0)
+        .validate()
+        .is_ok());
+    let cases = [
+        (
+            RegularizationConfig::none().with_tikhonov(f64::NAN),
+            "Tikhonov",
+        ),
+        (RegularizationConfig::none().with_tv(f64::INFINITY), "TV"),
+        (
+            RegularizationConfig::none().with_smoothness(f64::NEG_INFINITY),
+            "smoothness",
+        ),
+        (RegularizationConfig::none().with_l1(f64::NAN), "L1"),
+    ];
+    for (config, name) in cases {
+        match config.validate() {
+            Err(KwaversError::InvalidInput(message)) => {
+                assert!(message.starts_with(name), "{message}");
+            }
+            other => panic!("{name}: expected InvalidInput, got {other:?}"),
+        }
+    }
 }

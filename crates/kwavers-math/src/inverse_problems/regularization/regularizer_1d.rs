@@ -1,6 +1,6 @@
 //! `ModelRegularizer1D` — regularization on 1D vector models.
 
-use super::{config::RegularizationConfig, ops::for_each_pair_mut};
+use super::{config::RegularizationConfig, ops::for_each_pair_mut, smoothness};
 use leto::Array1;
 
 /// 1D Regularizer for vector models
@@ -27,7 +27,7 @@ impl ModelRegularizer1D {
         }
 
         if self.config.smoothness_weight > 0.0 {
-            self.apply_smoothness(gradient);
+            self.apply_smoothness(gradient, model);
         }
 
         if self.config.l1_weight > 0.0 {
@@ -40,21 +40,14 @@ impl ModelRegularizer1D {
         for_each_pair_mut(gradient.view_mut(), model.view(), |g, m| *g += weight * m);
     }
 
-    fn apply_smoothness(&self, gradient: &mut Array1<f64>) {
-        let n = gradient.len();
-        if n < 3 {
-            return;
-        }
-
-        let mut laplacian = Array1::zeros([n]);
-        for i in 1..n - 1 {
-            laplacian[i] = 2.0f64.mul_add(-gradient[i], gradient[i + 1] + gradient[i - 1]);
-        }
-
-        let weight = self.config.smoothness_weight;
-        for_each_pair_mut(gradient.view_mut(), laplacian.view(), |g, lap| {
-            *g += weight * lap
-        });
+    /// Add the gradient `w·L·m` of the smoothness penalty `(w/2)·Σ|D⁺m|²`
+    /// (Neumann boundary); see the shared, dimension-generic `smoothness` module.
+    fn apply_smoothness(&self, gradient: &mut Array1<f64>, model: &Array1<f64>) {
+        smoothness::add_gradient(
+            gradient.view_mut(),
+            model.view(),
+            self.config.smoothness_weight,
+        );
     }
 
     fn apply_l1(&self, gradient: &mut Array1<f64>, model: &Array1<f64>) {
