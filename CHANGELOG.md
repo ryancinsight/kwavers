@@ -15,6 +15,7 @@
 - [major] `PhasedArrayTransducer` applies its beamforming phase law as element firing delays and retards each element by its distance to the field point, so Focus, Steer and PlaneWave modes focus and steer. Steering phases now use the same delay sign as focusing. `TransducerElement::apply_modulation` is replaced by `drive` and `firing_delay`. Behaviour change: `get_source_term` now applies the element cross-talk model, which it never did before, so default arrays (cross-talk on) give larger source amplitudes; the coupled sum visits only the ±2 neighbour band. `BeamformingCalculator::calculate_{focus,steering,plane_wave}_delays` and `PhasedArrayTransducer::set_beamforming` return `KwaversResult` instead of panicking, and a `Custom` law must give one finite phase per element (#1347).
 - [major] `LinearArray::adjust_focus` and `MatrixArray::adjust_focus` fire the farthest element first, `(d_max − d_i)/c`, through the shared `kwavers_math::geometry::delays::focus_firing_delays`. Both now return `KwaversResult`, as does `MatrixArray::with_focus` (#1351).
 - [major] Behaviour change: `FocusedSource` for a bowl focused at its centre of curvature no longer fires every element `R/c` late, so its output starts about 42 µs earlier for R = 64 mm. This matches k-Wave (#1349).
+- [major] `kwavers_solver::inverse::reconstruction::interpolate_3d` returns `KwaversResult<f64>` and refuses `ReconstructionInterpolationMethod::Cubic` and `Sinc` with `FeatureNotAvailable` instead of silently running trilinear; `ReconstructionConfig::validate` and `ReconstructionInterpolationMethod::ensure_supported` reject them up front. The variants stay so saved configs still deserialize (#1695).
 
 ### Added
 
@@ -39,6 +40,7 @@
 - [patch] `UltrafastPlaneWave` beamforming delays and delay surfaces include the receive leg `√((x − x_e)² + z²)` and each pixel's lateral position. Reception delays are that receive leg, and transmission delays launch the requested tilt instead of its mirror. The laws live in `kwavers_math::geometry::delays` (#1353).
 - [patch] The elastic PSTD orchestrator builds its wavenumber axes with the shared `KSpaceCalculator::generate_k_axis` (new, `fftfreq` ordering). Its local copy split at `i < n/2`, so on odd extents the top positive bin got `−(n+1)/2·dk` and that mode propagated 1–13 % fast. The PSTD spectral derivative operator, `ElasticWave` and the angular-spectrum FWI operator drop the same copy (#1814).
 - [patch] `calculate_field_metrics` measures the beam width at the peak's own index, so it no longer panics or picks the wrong column on a grid with a nonzero origin. `HeterogeneousMedium` nearest and trilinear lookups and the `ConservationMonitor` energy integrals measure from the grid origin, through the new `Grid::continuous_index` and `continuous_to_discrete`, so they agree with `density_at`/`Grid::coords` (part of #1729; UBP, transcranial, ARFI and setup sites remain).
+- [patch] Reconstruction `interpolate_3d` measures positions from the grid origin (#1695).
 
 ## 5.2.0 Physics and Solver (2026-11-22)
 

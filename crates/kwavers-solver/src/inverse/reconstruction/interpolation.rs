@@ -1,32 +1,42 @@
 //! 3D interpolation utilities for reconstruction
 
+use kwavers_core::error::KwaversResult;
 use kwavers_grid::Grid;
 use leto::Array3;
 
 use super::config::ReconstructionInterpolationMethod;
 
-/// Interpolate value at arbitrary position
+/// Interpolate value at arbitrary world position.
+///
+/// The position is mapped to a fractional sample index through the
+/// origin-aware [`Grid::continuous_index`], then clamped to the grid.
+///
+/// # Errors
+/// - Returns `KwaversError::FeatureNotAvailable` for
+///   [`ReconstructionInterpolationMethod::Cubic`] and
+///   [`ReconstructionInterpolationMethod::Sinc`], which have no kernel yet;
+///   they are refused rather than silently run as trilinear (kwavers#1695).
 pub fn interpolate_3d(
     field: &Array3<f64>,
     position: [f64; 3],
     grid: &Grid,
     method: &ReconstructionInterpolationMethod,
-) -> f64 {
-    let i = (position[0] / grid.dx).clamp(0.0, (grid.nx - 1) as f64);
-    let j = (position[1] / grid.dy).clamp(0.0, (grid.ny - 1) as f64);
-    let k = (position[2] / grid.dz).clamp(0.0, (grid.nz - 1) as f64);
+) -> KwaversResult<f64> {
+    method.ensure_supported()?;
+    let [i, j, k] = grid.continuous_index(position);
+    let i = i.clamp(0.0, (grid.nx - 1) as f64);
+    let j = j.clamp(0.0, (grid.ny - 1) as f64);
+    let k = k.clamp(0.0, (grid.nz - 1) as f64);
 
-    match method {
+    Ok(match method {
         ReconstructionInterpolationMethod::NearestNeighbor => {
             let i = i.round() as usize;
             let j = j.round() as usize;
             let k = k.round() as usize;
             field[[i.min(grid.nx - 1), j.min(grid.ny - 1), k.min(grid.nz - 1)]]
         }
-        ReconstructionInterpolationMethod::Linear => trilinear_interpolation(field, i, j, k, grid),
-        ReconstructionInterpolationMethod::Cubic => tricubic_interpolation(field, i, j, k, grid),
-        ReconstructionInterpolationMethod::Sinc => sinc_interpolation(field, i, j, k, grid),
-    }
+        _ => trilinear_interpolation(field, i, j, k, grid),
+    })
 }
 
 /// Trilinear interpolation
@@ -63,14 +73,49 @@ fn trilinear_interpolation(field: &Array3<f64>, x: f64, y: f64, z: f64, grid: &G
     v0 * (1.0 - fz) + v1 * fz
 }
 
-/// Tricubic interpolation implementation
-fn tricubic_interpolation(field: &Array3<f64>, x: f64, y: f64, z: f64, grid: &Grid) -> f64 {
-    // Using trilinear interpolation as foundation
-    trilinear_interpolation(field, x, y, z, grid)
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kwavers_core::error::KwaversError;
 
-/// Sinc interpolation implementation
-fn sinc_interpolation(field: &Array3<f64>, x: f64, y: f64, z: f64, grid: &Grid) -> f64 {
-    // Using trilinear interpolation as foundation
-    trilinear_interpolation(field, x, y, z, grid)
+    fn ramp_grid(origin: [f64; 3]) -> (Grid, Array3<f64>) {
+        let mut grid = Grid::new(4, 2, 2, 1e-3, 1e-3, 1e-3).unwrap();
+        grid.origin = origin;
+        let field = Array3::from_shape_fn([4, 2, 2], |[i, _, _]| (i * i) as f64);
+        (grid, field)
+    }
+
+    /// Linear interpolation measures from the grid origin (kwavers#1695,
+    /// #1729): halfway between samples 1 and 2 of `f = i²` gives 2.5.
+    #[test]
+    fn linear_interpolation_is_origin_aware() {
+        let (grid, field) = ramp_grid([5e-3, -1e-3, 0.0]);
+        let (x, y, z) = grid.coords(1, 0, 0);
+        let value = interpolate_3d(
+            &field,
+            [x + 0.5 * grid.dx, y, z],
+            &grid,
+            &ReconstructionInterpolationMethod::Linear,
+        )
+        .unwrap();
+        assert!((value - 2.5).abs() < 1e-12, "got {value}");
+    }
+
+    /// `Cubic` and `Sinc` have no kernel; they are refused instead of
+    /// silently returning the trilinear value (for `f = x²` at 0.5 a cubic
+    /// kernel must give 0.25, trilinear gives 0.5; kwavers#1695).
+    #[test]
+    fn unimplemented_kernels_are_refused() {
+        let (grid, field) = ramp_grid([0.0; 3]);
+        for method in [
+            ReconstructionInterpolationMethod::Cubic,
+            ReconstructionInterpolationMethod::Sinc,
+        ] {
+            let result = interpolate_3d(&field, [0.5e-3, 0.0, 0.0], &grid, &method);
+            assert!(
+                matches!(result, Err(KwaversError::FeatureNotAvailable(_))),
+                "{method:?} must be refused, got {result:?}"
+            );
+        }
+    }
 }

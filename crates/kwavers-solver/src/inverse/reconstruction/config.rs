@@ -1,6 +1,6 @@
 //! Reconstruction configuration types and traits
 
-use kwavers_core::error::KwaversResult;
+use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_grid::Grid;
 use leto::{Array2, Array3};
 use serde::{Deserialize, Serialize};
@@ -30,6 +30,18 @@ impl Default for ReconstructionConfig {
             filter: ReconstructionFilterType::Hamming,
             interpolation: ReconstructionInterpolationMethod::Linear,
         }
+    }
+}
+
+impl ReconstructionConfig {
+    /// Validate the configuration before reconstruction.
+    ///
+    /// # Errors
+    /// - Returns `KwaversError::FeatureNotAvailable` if the interpolation
+    ///   method has no kernel (see
+    ///   [`ReconstructionInterpolationMethod::ensure_supported`]).
+    pub fn validate(&self) -> KwaversResult<()> {
+        self.interpolation.ensure_supported()
     }
 }
 
@@ -78,10 +90,31 @@ pub enum ReconstructionInterpolationMethod {
     NearestNeighbor,
     /// Linear interpolation
     Linear,
-    /// Cubic interpolation
+    /// Cubic interpolation (no kernel yet; refused by
+    /// [`Self::ensure_supported`])
     Cubic,
-    /// Sinc interpolation
+    /// Sinc interpolation (no kernel yet; refused by
+    /// [`Self::ensure_supported`])
     Sinc,
+}
+
+impl ReconstructionInterpolationMethod {
+    /// Check that this method has an implemented kernel.
+    ///
+    /// `Cubic` and `Sinc` stay in the enum so saved configurations still
+    /// deserialize, but they are refused rather than silently replaced by
+    /// trilinear interpolation (kwavers#1695).
+    ///
+    /// # Errors
+    /// - Returns `KwaversError::FeatureNotAvailable` for `Cubic` and `Sinc`.
+    pub fn ensure_supported(&self) -> KwaversResult<()> {
+        match self {
+            Self::NearestNeighbor | Self::Linear => Ok(()),
+            Self::Cubic | Self::Sinc => Err(KwaversError::FeatureNotAvailable(format!(
+                "{self:?} reconstruction interpolation has no kernel; use Linear or NearestNeighbor"
+            ))),
+        }
+    }
 }
 
 /// Base trait for all reconstruction methods
