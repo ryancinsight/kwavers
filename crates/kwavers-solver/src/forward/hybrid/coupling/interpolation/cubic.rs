@@ -1,13 +1,67 @@
 //! Cubic-spline, spectral, and adaptive interpolation for inter-domain coupling.
 
-use super::InterpolationManager;
+use super::{InterpolationManager, SourceIndexMap};
 use kwavers_core::error::KwaversResult;
 use leto::Array3;
+
+/// Catmull-Rom cubic convolution (Keys 1981, kernel parameter `a = −1/2`)
+/// through `v[0..4]` at parameter `t ∈ [0, 1]` between `v[1]` and `v[2]`.
+fn catmull_rom(t: f64, v: [f64; 4]) -> f64 {
+    let [v0, v1, v2, v3] = v;
+    let a3 = 3.0f64.mul_add(v1 - v2, v3 - v0);
+    let a2 = 4.0f64.mul_add(v2, 2.0f64.mul_add(v0, -5.0 * v1)) - v3;
+    let a1 = v2 - v0;
+    0.5 * a3.mul_add(t, a2).mul_add(t, a1).mul_add(t, 2.0 * v1)
+}
+
+/// The four stencil values `f[i−1..=i+2]` of one axis of length `n`, with
+/// Keys' (1981, Sec. III) boundary samples `f[−1] = 3f[0] − 3f[1] + f[2]`
+/// and `f[n] = 3f[n−1] − 3f[n−2] + f[n−3]` where the stencil leaves the
+/// array. These ghosts are exact for quadratics, so the end cells keep the
+/// interior's reproduction of linear fields and the transfer of a grid onto
+/// itself is the identity (#1417). Axes of length 2 use linear ghosts and a
+/// degenerate axis is constant.
+fn axis_stencil(n: usize, i: usize, sample: &mut impl FnMut(usize) -> f64) -> [f64; 4] {
+    if n <= 1 {
+        let v = sample(0);
+        return [v; 4];
+    }
+    let v1 = sample(i);
+    let v2 = sample(i + 1);
+    let v0 = if i >= 1 {
+        sample(i - 1)
+    } else if n >= 3 {
+        3.0f64.mul_add(v1 - v2, sample(2))
+    } else {
+        2.0f64.mul_add(v1, -v2)
+    };
+    let v3 = if i + 2 < n {
+        sample(i + 2)
+    } else if n >= 3 {
+        3.0f64.mul_add(v2 - v1, sample(n - 3))
+    } else {
+        2.0f64.mul_add(v2, -v1)
+    };
+    [v0, v1, v2, v3]
+}
+
+/// Cell index `min(⌊f⌋, n − 2)` and offset `f − i ∈ [0, 1]` for a fractional
+/// index already clamped to `[0, n − 1]`.
+fn cell_and_offset(f: f64, n: usize) -> (usize, f64) {
+    if n <= 1 {
+        return (0, 0.0);
+    }
+    let i = (f.floor() as usize).min(n - 2);
+    (i, f - i as f64)
+}
 
 impl InterpolationManager {
     /// Tricubic interpolation using Catmull-Rom splines.
     ///
-    /// Reference: Keys (1981), "Cubic convolution interpolation for digital image processing"
+    /// Reference: Keys (1981), "Cubic convolution interpolation for digital
+    /// image processing", IEEE Trans. ASSP 29(6):1153–1160. Targets are
+    /// clamped only to the source range `[0, n − 1]`; the end cells use
+    /// Keys' boundary samples rather than clamping the target position.
     /// # Errors
     /// - Returns [`Err`] if an internal constraint is violated.
     ///
@@ -17,99 +71,32 @@ impl InterpolationManager {
         target_coords: &[(f64, f64, f64)],
     ) -> KwaversResult<Array3<f64>> {
         let shape = source_field.shape();
-        let mut result = Array3::zeros([shape[0], shape[1], shape[2]]);
+        let [nx, ny, nz] = shape;
+        let mut result = Array3::zeros(shape);
 
         if source_coords.is_empty() || target_coords.is_empty() {
             return Ok(result);
         }
 
-        // Build bounding box
-        let (min_x, max_x) = source_coords
-            .iter()
-            .fold((f64::MAX, f64::MIN), |(min, max), &(x, _, _)| {
-                (min.min(x), max.max(x))
-            });
-        let (min_y, max_y) = source_coords
-            .iter()
-            .fold((f64::MAX, f64::MIN), |(min, max), &(_, y, _)| {
-                (min.min(y), max.max(y))
-            });
-        let (min_z, max_z) = source_coords
-            .iter()
-            .fold((f64::MAX, f64::MIN), |(min, max), &(_, _, z)| {
-                (min.min(z), max.max(z))
-            });
+        let map = SourceIndexMap::new(source_coords, shape);
+        for (idx, &target) in target_coords.iter().enumerate().take(result.len()) {
+            let [fi, fj, fk] = map.fractional_index(target);
+            let (i, wx) = cell_and_offset(fi, nx);
+            let (j, wy) = cell_and_offset(fj, ny);
+            let (k, wz) = cell_and_offset(fk, nz);
 
-        let dx = (max_x - min_x) / (shape[0] as f64 - 1.0);
-        let dy = (max_y - min_y) / (shape[1] as f64 - 1.0);
-        let dz = (max_z - min_z) / (shape[2] as f64 - 1.0);
-
-        // Catmull-Rom cubic basis function
-        let cubic_basis = |t: f64, v0: f64, v1: f64, v2: f64, v3: f64| -> f64 {
-            let t2 = t * t;
-            let t3 = t2 * t;
-            0.5 * (3.0f64.mul_add(-v2, 3.0f64.mul_add(v1, -v0)) + v3).mul_add(
-                t3,
-                (4.0f64.mul_add(v2, 2.0f64.mul_add(v0, -(5.0 * v1))) - v3)
-                    .mul_add(t2, 2.0f64.mul_add(v1, (-v0 + v2) * t)),
-            )
-        };
-
-        let clamp_i = (shape[0] - 3) as f64;
-        let clamp_j = (shape[1] - 3) as f64;
-        let clamp_k = (shape[2] - 3) as f64;
-
-        for (idx, &(tx, ty, tz)) in target_coords.iter().enumerate().take(result.len()) {
-            let fi = ((tx - min_x) / dx).max(1.0).min(clamp_i);
-            let fj = ((ty - min_y) / dy).max(1.0).min(clamp_j);
-            let fk = ((tz - min_z) / dz).max(1.0).min(clamp_k);
-
-            let i = fi.floor() as usize;
-            let j = fj.floor() as usize;
-            let k = fk.floor() as usize;
-
-            let wx = fi.fract();
-            let wy = fj.fract();
-            let wz = fk.fract();
-
-            // Sample 4x4x4 neighborhood for cubic interpolation
-            // Interpolate along z for each x,y position
-            let mut temp_xy = [[0.0; 4]; 4];
-            for (idx_x, row) in temp_xy.iter_mut().enumerate() {
-                for (idx_y, val) in row.iter_mut().enumerate() {
-                    let ix = (i + idx_x).saturating_sub(1).min(shape[0] - 1);
-                    let iy = (j + idx_y).saturating_sub(1).min(shape[1] - 1);
-
-                    let v0 = source_field[[ix, iy, k.saturating_sub(1).min(shape[2] - 1)]];
-                    let v1 = source_field[[ix, iy, k.min(shape[2] - 1)]];
-                    let v2 = source_field[[ix, iy, (k + 1).min(shape[2] - 1)]];
-                    let v3 = source_field[[ix, iy, (k + 2).min(shape[2] - 1)]];
-
-                    *val = cubic_basis(wz, v0, v1, v2, v3);
-                }
-            }
-
-            // Interpolate along y
-            let mut temp_x = [0.0; 4];
-            for (idx_x, val) in temp_x.iter_mut().enumerate() {
-                *val = cubic_basis(
-                    wy,
-                    temp_xy[idx_x][0],
-                    temp_xy[idx_x][1],
-                    temp_xy[idx_x][2],
-                    temp_xy[idx_x][3],
-                );
-            }
-
-            // Final interpolation along x
-            let value = cubic_basis(wx, temp_x[0], temp_x[1], temp_x[2], temp_x[3]);
-
-            let ri = idx / (shape[1] * shape[2]);
-            let rj = (idx / shape[2]) % shape[1];
-            let rk = idx % shape[2];
-            if ri < shape[0] && rj < shape[1] && rk < shape[2] {
-                result[[ri, rj, rk]] = value;
-            }
+            let value = catmull_rom(
+                wx,
+                axis_stencil(nx, i, &mut |a| {
+                    catmull_rom(
+                        wy,
+                        axis_stencil(ny, j, &mut |b| {
+                            catmull_rom(wz, axis_stencil(nz, k, &mut |c| source_field[[a, b, c]]))
+                        }),
+                    )
+                }),
+            );
+            SourceIndexMap::store(&mut result, idx, value);
         }
 
         Ok(result)
@@ -160,3 +147,6 @@ impl InterpolationManager {
         Self::cubic_spline_interpolation(source_field, source_coords, target_coords)
     }
 }
+
+#[cfg(test)]
+mod tests;
