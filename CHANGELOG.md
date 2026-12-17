@@ -25,6 +25,7 @@
 
 ### Fixed
 
+- [patch] `fk_stolt_migration` migrates zero-angle plane-wave data with Garcia et al.'s (2013) exploding-reflector velocity `c/√2` instead of the monostatic `c/2`, and zero-pads the time axis so tails do not wrap onto the focus. Plane-wave point targets now focus at their true position; the output depth grid is still `z = (c/2)·t` (#1297).
 - [patch] `SolverType::Nonlinear` (Westervelt) seeds the field from `p0` instead of turning it into zero-amplitude point sources, so runs no longer record zero pressure. Time-varying sources, `u0` and dynamic sources, which the Westervelt dispatch cannot inject, are refused with `FeatureNotAvailable` (#1290).
 - [patch] The FDTD dispatch no longer runs an absorbing medium losslessly. It selects the relaxation power-law model when the medium absorbs (the PSTD dispatch's condition), fitted over the decade below the grid's six-points-per-wavelength limit. A run-level `alpha_coeff` (Python `Simulation.set_alpha_coeff`) applies uniformly with `alpha_power` and outranks the medium, as on PSTD, through the new `FdtdAbsorption::PowerLawRelaxation::uniform` field (#1293).
 - [patch] Elastic and ElasticPSTD runs record exactly `time_steps` samples and honour `record_start_index`. The SWE plan counted `ceil(dt·N/dt)`, which is `N + 1` for about 5 % of `N`; it now uses `kwavers_core::time::steps_covering`, as do `Time::from_grid_and_duration`, `Time::adjust_for_stability` and the nonlinear elastic propagation (#1291).
