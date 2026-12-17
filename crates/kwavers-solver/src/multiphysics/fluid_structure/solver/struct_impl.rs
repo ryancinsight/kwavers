@@ -1,4 +1,4 @@
-use leto::{Array1, Array3};
+use leto::Array3;
 
 use kwavers_core::error::{KwaversError, KwaversResult};
 
@@ -161,7 +161,6 @@ impl FluidStructureSolver {
                 }
             }
 
-            self.compute_interface_traction(fluid_pressure, solid_stress)?;
             converged = self.check_convergence(fluid_velocity, solid_velocity)?;
             iteration += 1;
         }
@@ -270,48 +269,6 @@ impl FluidStructureSolver {
         }
 
         Ok(())
-    }
-
-    /// Compute traction vector at interface.
-    /// # Errors
-    /// - Returns [`Err`] if an internal constraint is violated.
-    ///
-    fn compute_interface_traction(
-        &self,
-        fluid_pressure: &Array3<f64>,
-        solid_stress: &[Array3<f64>; 6],
-    ) -> KwaversResult<Array1<f64>> {
-        let [nx, ny, nz] = self.interface.normal;
-        let mut traction = Array1::zeros(3);
-
-        // Interface traction reduction: native indexed loop over the mask grid
-        // (leto_ops has no indexed-zip; the `(i,j,k)` index addresses solid_stress).
-        let [gi, gj, gk] = self.interface.interface_mask.shape();
-        for i in 0..gi {
-            for j in 0..gj {
-                for k in 0..gk {
-                    if self.interface.interface_mask[[i, j, k]] {
-                        let p = fluid_pressure[[i, j, k]];
-                        let s_xx = solid_stress[0][[i, j, k]];
-                        let s_yy = solid_stress[1][[i, j, k]];
-                        let s_zz = solid_stress[2][[i, j, k]];
-                        let s_xy = solid_stress[3][[i, j, k]];
-                        let s_xz = solid_stress[4][[i, j, k]];
-                        let s_yz = solid_stress[5][[i, j, k]];
-
-                        let t_x = -p * nx + s_xx * nx + s_xy * ny + s_xz * nz;
-                        let t_y = -p * ny + s_xy * nx + s_yy * ny + s_yz * nz;
-                        let t_z = -p * nz + s_xz * nx + s_yz * ny + s_zz * nz;
-
-                        traction[0] += t_x;
-                        traction[1] += t_y;
-                        traction[2] += t_z;
-                    }
-                }
-            }
-        }
-
-        Ok(traction)
     }
 
     /// Check convergence of coupling iterations.
