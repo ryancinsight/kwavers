@@ -51,10 +51,12 @@ class TestErrorMetrics:
         assert abs(metrics["correlation"]) < 0.1
 
     def test_different_lengths(self):
-        """Handles signals of different lengths (truncates to min)."""
+        """Reject hidden truncation; explicitly aligned windows are accepted."""
         s1 = np.sin(np.linspace(0, 4 * np.pi, 100))
         s2 = np.sin(np.linspace(0, 4 * np.pi, 80))
-        metrics = compute_error_metrics(s1, s2)
+        with pytest.raises(ValueError, match="equal length"):
+            compute_error_metrics(s1, s2)
+        metrics = compute_error_metrics(s1[: s2.size], s2)
         assert "l2_error" in metrics
         assert "correlation" in metrics
 
