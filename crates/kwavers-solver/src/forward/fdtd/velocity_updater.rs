@@ -342,25 +342,6 @@ fn apply_rigid_wall(ux: &mut Array3<f64>, uy: &mut Array3<f64>, uz: &mut Array3<
     }
 }
 
-/// Half-cell densities on the three velocity faces: `½(ρ[i] + ρ[i+1])` along
-/// each axis with the far face averaged with itself (`(i+1).min(n−1)`) — the
-/// neighbour gather the staggered update performed per component per step,
-/// now performed once so the update is a slice zip.
-pub(crate) fn staggered_face_densities(density: &Array3<f64>) -> [Array3<f64>; 3] {
-    let [nx, ny, nz] = density.shape();
-    let face = |shift: [usize; 3]| {
-        Array3::from_shape_fn((nx, ny, nz), |[i, j, k]| {
-            let neighbour = [
-                (i + shift[0]).min(nx - 1),
-                (j + shift[1]).min(ny - 1),
-                (k + shift[2]).min(nz - 1),
-            ];
-            0.5 * (density[[i, j, k]] + density[neighbour])
-        })
-    };
-    [face([1, 0, 0]), face([0, 1, 0]), face([0, 0, 1])]
-}
-
 #[cfg(test)]
 mod tests {
     use super::update_velocity_from_gradient;

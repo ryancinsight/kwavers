@@ -936,6 +936,7 @@ def compute_error_metrics(
     - L∞ error: max|test - ref| / max|ref|
     - RMSE: sqrt(mean((test - ref)²))
     - Max absolute error: max|test - ref|
+    - RMS ratio: rms(test) / rms(ref)
 
     Args:
         reference: Reference data (e.g., k-Wave)
@@ -958,12 +959,16 @@ def compute_error_metrics(
     # Correlation coefficient
     correlation = np.corrcoef(ref, tst)[0, 1]
 
+    # Amplitude ratio: correlation is blind to a pure gain error (#1512).
+    rms_ratio = np.sqrt(np.mean(tst**2)) / np.sqrt(np.mean(ref**2))
+
     return {
         "l2_error": l2_error,
         "linf_error": linf_error,
         "rmse": rmse,
         "max_abs_error": max_abs_error,
         "correlation": correlation,
+        "rms_ratio": rms_ratio,
     }
 
 

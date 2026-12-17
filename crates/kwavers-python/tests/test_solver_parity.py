@@ -11,7 +11,9 @@ uses finite differences. These are fundamentally different numerical methods
 and will always have some quantitative differences. The tests track:
 
   Tier 1 (hard fail):  Both produce finite, non-zero, bounded results
-  Tier 2 (soft/xfail): L2 error and correlation within acceptable range
+  Tier 2 (hard fail):  The solver's tolerance profile from
+                       pykwavers.comparison (L2, L∞, correlation and
+                       amplitude; #1512)
   Tier 3 (info only):  Print metrics for parity tracking
 
 The k-wave-python tests require C++ binaries and take minutes per test.
@@ -25,6 +27,7 @@ import numpy as np
 import pytest
 
 import pykwavers as kw
+from pykwavers.comparison import get_solver_tolerance_profile
 from conftest import (
     requires_kwave,
     compute_cfl_dt,
@@ -51,10 +54,15 @@ run_slow = os.getenv("KWAVERS_RUN_SLOW", "0") == "1"
 slow_reason = "Set KWAVERS_RUN_SLOW=1 to run slow k-wave-python tests"
 
 
-SOLVER_TOLERANCES = {
-    "fdtd": {"l2_max": 1.50, "linf_max": 2.00, "corr_min": 0.40},
-    "pstd": {"l2_max": 0.90, "linf_max": 1.20, "corr_min": 0.65},
-}
+def _assert_parity(metrics, solver):
+    """Hold ``metrics`` to ``solver``'s profile in pykwavers.comparison (#1512).
+
+    The profile is the one source of truth for the bounds, the amplitude
+    bound included: a pure gain error ``s`` scores L2 = L∞ = |s - 1| with
+    correlation 1, so only ``amplitude_ratio_tol`` sees it inside the L2 bound.
+    """
+    failures = get_solver_tolerance_profile(solver).failures(metrics)
+    assert not failures, f"{solver} parity: " + "; ".join(failures)
 
 
 def _run_kwave_3d(N, dx, c, rho, p_mask, signal, sensor_mask, nt, dt, pml_size=10):
@@ -140,9 +148,8 @@ class TestPlaneWaveParity:
     def test_plane_wave_fdtd_vs_kwave(self):
         """Plane wave: pykwavers FDTD vs k-wave-python.
 
-        Note: FDTD and k-space pseudospectral are fundamentally different
-        methods. Correlation > 0.5 indicates qualitative agreement on
-        waveform shape. Amplitude differences are expected.
+        Note: FDTD and k-space pseudospectral are different methods; the
+        FDTD profile is a documented, measured exception (#1512).
         """
         N = 32
         dx = 0.2e-3
@@ -191,16 +198,7 @@ class TestPlaneWaveParity:
         print(f"  k-wave max:  {np.max(np.abs(p_kw)):.2e}")
         print(f"  pykwavers max: {np.max(np.abs(p_pk)):.2e}")
 
-        tolerance = SOLVER_TOLERANCES["fdtd"]
-        assert metrics["l2_error"] < tolerance["l2_max"], (
-            f"L2 error {metrics['l2_error']:.3f} exceeds {tolerance['l2_max']:.3f}"
-        )
-        assert metrics["linf_error"] < tolerance["linf_max"], (
-            f"Linf error {metrics['linf_error']:.3f} exceeds {tolerance['linf_max']:.3f}"
-        )
-        assert metrics["correlation"] > tolerance["corr_min"], (
-            f"Correlation {metrics['correlation']:.3f} below {tolerance['corr_min']:.3f}"
-        )
+        _assert_parity(metrics, "fdtd")
 
     def test_plane_wave_pstd_vs_kwave(self):
         """Plane wave: pykwavers PSTD vs k-wave-python.
@@ -245,30 +243,14 @@ class TestPlaneWaveParity:
         print(f"  Linf error:  {metrics['linf_error']:.3f}")
         print(f"  Correlation: {metrics['correlation']:.3f}")
 
-        fdtd_tolerance = SOLVER_TOLERANCES["fdtd"]
-        pstd_tolerance = SOLVER_TOLERANCES["pstd"]
+        fdtd_profile = get_solver_tolerance_profile("fdtd")
+        pstd_profile = get_solver_tolerance_profile("pstd")
+        assert pstd_profile.l2_max < fdtd_profile.l2_max
+        assert pstd_profile.corr_min > fdtd_profile.corr_min
 
-        assert pstd_tolerance["l2_max"] < fdtd_tolerance["l2_max"]
-        assert pstd_tolerance["corr_min"] > fdtd_tolerance["corr_min"]
-
-        if (
-            metrics["l2_error"] >= pstd_tolerance["l2_max"]
-            or metrics["linf_error"] >= pstd_tolerance["linf_max"]
-            or metrics["correlation"] <= pstd_tolerance["corr_min"]
-        ):
-            pytest.xfail(
-                "PSTD parity remains below strict target thresholds; tracking until PSTD phase/timing parity improves"
-            )
-
-        assert metrics["l2_error"] < pstd_tolerance["l2_max"], (
-            f"L2 error {metrics['l2_error']:.3f} exceeds {pstd_tolerance['l2_max']:.3f}"
-        )
-        assert metrics["linf_error"] < pstd_tolerance["linf_max"], (
-            f"Linf error {metrics['linf_error']:.3f} exceeds {pstd_tolerance['linf_max']:.3f}"
-        )
-        assert metrics["correlation"] > pstd_tolerance["corr_min"], (
-            f"Correlation {metrics['correlation']:.3f} below {pstd_tolerance['corr_min']:.3f}"
-        )
+        # No documented PSTD exception exists (#1512 holds PSTD to the
+        # criterion), so a miss here is a regression, not an expected failure.
+        _assert_parity(metrics, "pstd")
 
 
 # ============================================================================
@@ -321,16 +303,7 @@ class TestPointSourceParity:
         print(f"  L2 error:    {metrics['l2_error']:.3f}")
         print(f"  Correlation: {metrics['correlation']:.3f}")
 
-        tolerance = SOLVER_TOLERANCES["fdtd"]
-        assert metrics["l2_error"] < tolerance["l2_max"], (
-            f"L2 error {metrics['l2_error']:.3f} exceeds {tolerance['l2_max']:.3f}"
-        )
-        assert metrics["linf_error"] < tolerance["linf_max"], (
-            f"Linf error {metrics['linf_error']:.3f} exceeds {tolerance['linf_max']:.3f}"
-        )
-        assert metrics["correlation"] > tolerance["corr_min"], (
-            f"Correlation {metrics['correlation']:.3f} below {tolerance['corr_min']:.3f}"
-        )
+        _assert_parity(metrics, "fdtd")
 
 
 # ============================================================================
@@ -383,16 +356,7 @@ class TestToneBurstParity:
         print(f"  L2 error:    {metrics['l2_error']:.3f}")
         print(f"  Correlation: {metrics['correlation']:.3f}")
 
-        tolerance = SOLVER_TOLERANCES["fdtd"]
-        assert metrics["l2_error"] < tolerance["l2_max"], (
-            f"L2 error {metrics['l2_error']:.3f} exceeds {tolerance['l2_max']:.3f}"
-        )
-        assert metrics["linf_error"] < tolerance["linf_max"], (
-            f"Linf error {metrics['linf_error']:.3f} exceeds {tolerance['linf_max']:.3f}"
-        )
-        assert metrics["correlation"] > tolerance["corr_min"], (
-            f"Correlation {metrics['correlation']:.3f} below {tolerance['corr_min']:.3f}"
-        )
+        _assert_parity(metrics, "fdtd")
 
 
 # ============================================================================
@@ -902,8 +866,7 @@ class TestHeterogeneousMediumParity:
         print(f"  L2 error:    {metrics['l2_error']:.3f}")
         print(f"  Correlation: {metrics['correlation']:.3f}")
 
-        tolerance = SOLVER_TOLERANCES["fdtd"]
-        assert metrics["l2_error"] < tolerance["l2_max"]
+        _assert_parity(metrics, "fdtd")
 
 
 # ============================================================================
@@ -1076,6 +1039,4 @@ class TestP0InitialPressureParity:
         metrics = compute_error_metrics(p_kw, p_pk)
         print(f"\nP0 IVP parity: L2={metrics['l2_error']:.3f}, "
               f"corr={metrics['correlation']:.3f}")
-        assert metrics["l2_error"] < SOLVER_TOLERANCES["fdtd"]["l2_max"], (
-            f"L2 error {metrics['l2_error']:.3f} exceeds {SOLVER_TOLERANCES['fdtd']['l2_max']}"
-        )
+        _assert_parity(metrics, "fdtd")

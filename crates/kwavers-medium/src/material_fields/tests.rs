@@ -88,3 +88,61 @@ fn losslessness_tracks_the_absorption_prefactor() {
         "a single absorbing cell makes the medium lossy"
     );
 }
+
+/// k-Wave's `rho0_sgx = interpn(x, rho0, x + dx/2, '*linear')`, with the
+/// out-of-range last face set back to `rho0`: every interior face is the mean
+/// of its two nodes and the far face keeps its node value, independently per
+/// axis. A density step between y = 1 and y = 2 therefore shows up only on the
+/// y face at j = 1, which sits on the interface and takes the mean.
+#[test]
+fn staggered_density_is_the_k_wave_face_interpolant() {
+    let mut fields = MaterialFields::new((4, 3, 2));
+    for i in 0..4 {
+        for j in 0..3 {
+            for k in 0..2 {
+                fields.rho0[[i, j, k]] = if j >= 2 { 1200.0 } else { 1000.0 };
+            }
+        }
+    }
+    fields.rho0[[1, 0, 0]] = 1100.0;
+    assert!(!fields.has_uniform_density());
+
+    let [x_face, y_face, z_face] = fields.staggered_density();
+    assert_eq!(x_face[[0, 0, 0]], 1050.0, "x face between 1000 and 1100");
+    assert_eq!(x_face[[1, 0, 0]], 1050.0, "x face between 1100 and 1000");
+    assert_eq!(
+        x_face[[3, 0, 0]],
+        1000.0,
+        "last x face keeps its node value"
+    );
+    assert_eq!(y_face[[0, 0, 0]], 1000.0, "y face inside the 1000 layer");
+    assert_eq!(y_face[[0, 1, 1]], 1100.0, "y face on the density step");
+    assert_eq!(
+        y_face[[0, 2, 1]],
+        1200.0,
+        "last y face keeps its node value"
+    );
+    assert_eq!(z_face[[2, 2, 0]], 1200.0, "z face inside the 1200 layer");
+    assert_eq!(z_face[[1, 0, 0]], 1050.0, "z face between 1100 and 1000");
+    assert_eq!(
+        z_face[[1, 0, 1]],
+        1000.0,
+        "last z face keeps its node value"
+    );
+}
+
+/// On a uniform medium the faces are the nodes to the bit, which is what lets
+/// a solver use the node density in place of storing three copies.
+#[test]
+fn uniform_density_faces_equal_the_nodes() {
+    let grid = grid();
+    let fields = MaterialFields::sample(&HomogeneousMedium::water(&grid), &grid);
+    assert!(fields.has_uniform_density());
+    for face in fields.staggered_density() {
+        let same = face
+            .iter()
+            .zip(fields.rho0.iter())
+            .all(|(a, b)| a.to_bits() == b.to_bits());
+        assert!(same);
+    }
+}

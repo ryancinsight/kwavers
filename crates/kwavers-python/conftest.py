@@ -156,14 +156,18 @@ def compute_cfl_dt(dx, sound_speed, cfl=0.3):
 
 
 def compute_error_metrics(reference, test):
-    """Compute L2, Linf, and correlation between two signals."""
+    """Compute L2, Linf, correlation and RMS ratio between two signals.
+
+    ``rms_ratio = rms(test) / rms(reference)`` is the amplitude metric the
+    pykwavers.comparison tolerance profiles bound (#1512).
+    """
     min_len = min(len(reference.flatten()), len(test.flatten()))
     ref = reference.flatten()[:min_len].astype(np.float64)
     tst = test.flatten()[:min_len].astype(np.float64)
 
     ref_norm = np.linalg.norm(ref)
     if ref_norm < 1e-30:
-        return {"l2_error": 0.0, "linf_error": 0.0, "correlation": 1.0}
+        return {"l2_error": 0.0, "linf_error": 0.0, "correlation": 1.0, "rms_ratio": 1.0}
 
     l2_error = float(np.linalg.norm(tst - ref) / ref_norm)
     linf_error = float(np.max(np.abs(tst - ref)) / np.max(np.abs(ref))) if np.max(np.abs(ref)) > 0 else 0.0
@@ -173,4 +177,12 @@ def compute_error_metrics(reference, test):
     else:
         correlation = 1.0 if np.allclose(ref, tst) else 0.0
 
-    return {"l2_error": l2_error, "linf_error": linf_error, "correlation": correlation}
+    # Equal lengths, so the RMS ratio is the ratio of the norms.
+    rms_ratio = float(np.linalg.norm(tst) / ref_norm)
+
+    return {
+        "l2_error": l2_error,
+        "linf_error": linf_error,
+        "correlation": correlation,
+        "rms_ratio": rms_ratio,
+    }

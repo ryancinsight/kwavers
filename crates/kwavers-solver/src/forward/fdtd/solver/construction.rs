@@ -343,8 +343,7 @@ impl GenericFdtdSolver<Array3<f64>> {
             (None, None, None)
         };
 
-        let staggered_density =
-            super::super::velocity_updater::staggered_face_densities(&materials.rho0);
+        let staggered_density = materials.staggered_density();
 
         Ok(Self {
             config,

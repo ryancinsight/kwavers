@@ -173,17 +173,12 @@ impl PSTDSolver {
         // residual-gas absorption spectral shape ĝ(c·|k|) on demand.
         let k_mag_half = truncate_z_half(&k_mag, nz_c);
         apply_kappa_cosine_transform(&mut k_mag, 0.5 * c_ref * config.dt);
-        // source_kappa still has shape (nx, ny, nz) here — set_velocity_source_kappa
-        // needs the full array to perform ifftshift indexing (kk = (k+nz/2)%nz).
         let source_kappa = k_mag;
 
-        // Truncate kappa and source_kappa to the r2c half-spectrum AFTER source_handler
-        // has extracted per-source-point values from the full array.
+        // Truncate kappa and source_kappa to the r2c half-spectrum.
         // kappa = sinc(c_ref·|k|·dt) is symmetric; source_kappa = cos(c_ref·|k|·dt/2) is
         // symmetric. Both are evaluated only for kz in [0, nz_c) during every solver step.
         // Truncating saves nx·ny·(nz/2-1)·8 bytes per array at construction time.
-        // NOTE: must happen AFTER set_velocity_source_kappa() call below.
-        //
         // Also truncate the anti-aliasing filter to the r2c half-spectrum.
         // The filter is real-valued and symmetric (depends on |k|), so values at
         // kz ∈ [0, nz/2] (indices [0, nz_c)) are the complete independent set.
@@ -232,16 +227,11 @@ impl PSTDSolver {
                 config.nt,
             )?;
         }
-        let mut source_handler = SourceHandler::new(source, &grid)?;
-        if source_handler.has_velocity_source() {
-            // set_velocity_source_kappa uses ifftshift indexing (kk = (k+nz/2)%nz),
-            // requiring the full (nx,ny,nz) source_kappa. Must be called BEFORE truncation.
-            source_handler.set_velocity_source_kappa(&source_kappa, grid.nx, grid.ny, grid.nz);
-        }
+        let source_handler = SourceHandler::new(source, &grid)?;
 
-        // Truncate kappa and source_kappa to the r2c half-spectrum after source_handler
-        // has extracted its per-source-point values. Every subsequent solver use operates
-        // on the half-spectrum only: nz_c = nz/2+1 rather than nz.
+        // Truncate kappa and source_kappa to the r2c half-spectrum. Every solver use,
+        // the pressure and velocity source filters included, operates on the
+        // half-spectrum only: nz_c = nz/2+1 rather than nz.
         // Saves: nx·ny·(nz/2-1)·8 bytes per array
         //   (≈1 MB/array at 64³, 8 MB at 128³, 66 MB at 256³).
         let kappa = truncate_z_half(&kappa, nz_c);
@@ -291,6 +281,7 @@ impl PSTDSolver {
             // (Opt-8) — all three axes are processed sequentially, one buffer suffices.
             ux_k: leto::Array3::zeros([grid.nx, grid.ny, nz_c]),
             grad_k: leto::Array3::zeros([grid.nx, grid.ny, nz_c]),
+            staggered_density: super::staggered_density::StaggeredDensity::new(&materials),
             materials,
             absorption,
             k_mag_half,

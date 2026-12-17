@@ -1,7 +1,7 @@
 //! Dense array operations shared by PSTD stepper paths.
 
 use crate::forward::lanes::{for_each_z_lane, for_each_z_lane_pair, for_each_z_lane_triple};
-use kwavers_math::fft::Complex64;
+use kwavers_math::fft::{Complex64, Fft3d, Fft3dInOutExt};
 use leto::Array3 as LetoArray3;
 
 pub(super) fn scale_real_field(field: &mut LetoArray3<f64>, factor: f64) {
@@ -86,6 +86,24 @@ pub(super) fn multiply_complex_by_real_field(
             }
         }
     }
+}
+
+/// Filter a real field in place by a real k-space multiplier,
+/// `field ← real(ifftn(multiplier .* fftn(field)))`.
+///
+/// `multiplier` is in r2c half-spectrum order, shape `(nx, ny, nz/2+1)`, and
+/// `spectrum` is scratch of that shape. This is k-Wave's form for both the
+/// additive-source correction (`real(ifftn(source_kappa .* fftn(source_mat)))`,
+/// `kspaceFirstOrder3D`) and the anti-aliasing filter.
+pub(super) fn filter_real_field_in_place(
+    fft: &Fft3d,
+    spectrum: &mut LetoArray3<Complex64>,
+    multiplier: &LetoArray3<f64>,
+    field: &mut LetoArray3<f64>,
+) {
+    fft.forward_r2c_into(field, spectrum);
+    multiply_complex_by_real_field(spectrum, multiplier);
+    fft.inverse_c2r_into(spectrum, field);
 }
 
 pub(super) fn add_density_source_components(

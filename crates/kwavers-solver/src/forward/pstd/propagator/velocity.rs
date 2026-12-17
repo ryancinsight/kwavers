@@ -433,8 +433,9 @@ impl PSTDSolver {
         // mutable field borrows in the dense loops below (disjoint struct fields).
         let use_fused = self.pml_exp.is_some() && self.dirichlet_pml_bypass_x.is_empty();
 
+        // k-Wave's rho0_sgx/sgy/sgz: each component divides by the density on
+        // its own staggered grid, not at the pressure node (#1566).
         if use_fused {
-            let rho0 = self.materials.rho0.view();
             // ── Fused path: no separate pre/post PML passes ───────────────────────
             // SAFETY of disjoint borrows: `pml_exp` is a separate field from
             // `fields`, `dpx`, `materials` — Rust's field-granular borrow rules allow
@@ -467,7 +468,7 @@ impl PSTDSolver {
                 &self.ddx_k_shift_pos,
                 &mut self.dpx,
                 &mut self.fields.ux,
-                rho0,
+                self.staggered_density.face(&self.materials.rho0, 0).view(),
                 LaneAxis::X,
                 dt,
                 Some(pml_vx),
@@ -488,7 +489,7 @@ impl PSTDSolver {
                     &self.ddy_k_shift_pos,
                     &mut self.dpx,
                     &mut self.fields.uy,
-                    rho0,
+                    self.staggered_density.face(&self.materials.rho0, 1).view(),
                     LaneAxis::Y,
                     dt,
                     Some(pml_vy),
@@ -510,7 +511,7 @@ impl PSTDSolver {
                     &self.ddz_k_shift_pos,
                     &mut self.dpx,
                     &mut self.fields.uz,
-                    rho0,
+                    self.staggered_density.face(&self.materials.rho0, 2).view(),
                     LaneAxis::Z,
                     dt,
                     Some(pml_vz),
@@ -530,7 +531,7 @@ impl PSTDSolver {
                 &self.ddx_k_shift_pos,
                 &mut self.dpx,
                 &mut self.fields.ux,
-                self.materials.rho0.view(),
+                self.staggered_density.face(&self.materials.rho0, 0).view(),
                 LaneAxis::X,
                 dt,
                 None,
@@ -547,7 +548,7 @@ impl PSTDSolver {
                     &self.ddy_k_shift_pos,
                     &mut self.dpx,
                     &mut self.fields.uy,
-                    self.materials.rho0.view(),
+                    self.staggered_density.face(&self.materials.rho0, 1).view(),
                     LaneAxis::Y,
                     dt,
                     None,
@@ -565,7 +566,7 @@ impl PSTDSolver {
                     &self.ddz_k_shift_pos,
                     &mut self.dpx,
                     &mut self.fields.uz,
-                    self.materials.rho0.view(),
+                    self.staggered_density.face(&self.materials.rho0, 2).view(),
                     LaneAxis::Z,
                     dt,
                     None,
@@ -621,7 +622,10 @@ impl PSTDSolver {
         })?;
 
         let pressure = self.fields.p.view();
-        let rho0 = self.materials.rho0.view();
+        // Axial u_x sits at x + dx/2 and radial u_r at r + dr/2 (the grid's
+        // z axis), so each divides by its own staggered density (#1566).
+        let rho_x = self.staggered_density.face(&self.materials.rho0, 0).view();
+        let rho_r = self.staggered_density.face(&self.materials.rho0, 2).view();
         ctx.compute_vel_grads(
             pressure
                 .slice_with::<2>(&s![.., 0, ..])
@@ -650,7 +654,8 @@ impl PSTDSolver {
                 ux.slice_with_mut::<2>(&s![.., 0, ..])
                     .expect("invariant: axisymmetric r=0 plane within ux bounds"),
                 &ctx.dpdx,
-                rho0.slice_with::<2>(&s![.., 0, ..])
+                rho_x
+                    .slice_with::<2>(&s![.., 0, ..])
                     .expect("invariant: axisymmetric r=0 plane within rho0 bounds"),
                 pml_vx,
                 AsLaneAxis::X,
@@ -662,7 +667,8 @@ impl PSTDSolver {
                 uz.slice_with_mut::<2>(&s![.., 0, ..])
                     .expect("invariant: axisymmetric r=0 plane within uz bounds"),
                 &ctx.dpdr,
-                rho0.slice_with::<2>(&s![.., 0, ..])
+                rho_r
+                    .slice_with::<2>(&s![.., 0, ..])
                     .expect("invariant: axisymmetric r=0 plane within rho0 bounds"),
                 pml_vz,
                 AsLaneAxis::R,
@@ -674,7 +680,8 @@ impl PSTDSolver {
                 ux.slice_with_mut::<2>(&s![.., 0, ..])
                     .expect("invariant: axisymmetric r=0 plane within ux bounds"),
                 &ctx.dpdx,
-                rho0.slice_with::<2>(&s![.., 0, ..])
+                rho_x
+                    .slice_with::<2>(&s![.., 0, ..])
                     .expect("invariant: axisymmetric r=0 plane within rho0 bounds"),
                 dt,
             );
@@ -684,7 +691,8 @@ impl PSTDSolver {
                 uz.slice_with_mut::<2>(&s![.., 0, ..])
                     .expect("invariant: axisymmetric r=0 plane within uz bounds"),
                 &ctx.dpdr,
-                rho0.slice_with::<2>(&s![.., 0, ..])
+                rho_r
+                    .slice_with::<2>(&s![.., 0, ..])
                     .expect("invariant: axisymmetric r=0 plane within rho0 bounds"),
                 dt,
             );

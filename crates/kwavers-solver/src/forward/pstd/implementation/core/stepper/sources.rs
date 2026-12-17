@@ -2,12 +2,11 @@
 
 use super::super::orchestrator::PSTDSolver;
 use super::ops::{
-    add_density_source_components, add_masked_source_term, multiply_complex_by_real_field,
+    add_density_source_components, add_masked_source_term, filter_real_field_in_place,
     scale_real_field,
 };
 use crate::geometry::SolverGeometry;
 use kwavers_core::error::KwaversResult;
-use kwavers_math::fft::Fft3dInOutExt;
 use kwavers_source::{SourceField, SourceInjectionMode};
 
 impl PSTDSolver {
@@ -113,9 +112,12 @@ impl PSTDSolver {
             }
             kwavers_source::SourceMode::Additive => {
                 // R2C: dpx (nx,ny,nz) → p_k (nx,ny,nz_c); source_kappa pre-truncated to nz_c.
-                self.fft.forward_r2c_into(&self.dpx, &mut self.p_k);
-                multiply_complex_by_real_field(&mut self.p_k, &self.source_kappa);
-                self.fft.inverse_c2r_into(&mut self.p_k, &mut self.dpx);
+                filter_real_field_in_place(
+                    &self.fft,
+                    &mut self.p_k,
+                    &self.source_kappa,
+                    &mut self.dpx,
+                );
 
                 if is_axisymmetric {
                     add_density_source_components(
@@ -205,6 +207,68 @@ impl PSTDSolver {
             }
         }
 
+        Ok(())
+    }
+
+    /// Add the grid (`u_mask` + `u_signal`) velocity source after the velocity
+    /// update.
+    ///
+    /// In `Additive` mode the scaled source field of each component is passed
+    /// through the k-space source correction as a spectral filter before it is
+    /// added, exactly as k-Wave does (`kspaceFirstOrder3D`, additive `u_mode`):
+    ///
+    /// ```text
+    ///   source_mat(u_source_pos_index) = source.ux(:, t_index)
+    ///   ux_sgx = ux_sgx + real(ifftn(source_kappa .* fftn(source_mat)))
+    /// ```
+    ///
+    /// `source_kappa = ifftshift(cos(c_ref·|k|·Δt/2))` is a k-space array; the
+    /// `ifftshift` only puts it into FFT order. Reading it as a per-voxel weight
+    /// gave each source point a gain set by its grid position (#1565), so a
+    /// translated source produced a different field. This is the same filter
+    /// the pressure source already receives in [`Self::apply_pressure_sources`].
+    /// `Dirichlet` and `AdditiveNoCorrection` write the source values directly.
+    ///
+    /// # Errors
+    /// Returns an error if an active procedural tone has a nonfinite phase.
+    pub(super) fn apply_velocity_sources(
+        &mut self,
+        time_index: usize,
+        dt: f64,
+    ) -> KwaversResult<()> {
+        if self.source_handler.velocity_mode() != kwavers_source::SourceMode::Additive {
+            return self.source_handler.inject_force_source(
+                time_index,
+                dt,
+                &mut self.fields.ux,
+                &mut self.fields.uy,
+                &mut self.fields.uz,
+            );
+        }
+        // dpx, dpy and div_u are free between the velocity update and the
+        // density update, which overwrites div_u before reading it.
+        self.dpx.fill(0.0);
+        self.dpy.fill(0.0);
+        self.div_u.fill(0.0);
+        self.source_handler.inject_force_source(
+            time_index,
+            dt,
+            &mut self.dpx,
+            &mut self.dpy,
+            &mut self.div_u,
+        )?;
+        for (source, velocity) in [
+            (&mut self.dpx, &mut self.fields.ux),
+            (&mut self.dpy, &mut self.fields.uy),
+            (&mut self.div_u, &mut self.fields.uz),
+        ] {
+            if source.iter().all(|&value| value == 0.0) {
+                continue;
+            }
+            filter_real_field_in_place(&self.fft, &mut self.p_k, &self.source_kappa, source);
+            // With no second or third target this is the plain field add.
+            add_density_source_components(velocity, None, None, source);
+        }
         Ok(())
     }
 
