@@ -3,6 +3,7 @@ use super::{
     PoolConfig, PoolStats,
 };
 use crate::error::{KwaversError, KwaversResult};
+use eunomia::layout::Pod;
 use std::sync::Arc;
 
 /// Batch allocation for multi-field operations.
@@ -77,22 +78,22 @@ impl BufferBatch {
         self.buffers[index].as_bytes_mut()
     }
 
-    /// Access buffer as typed slice.
+    /// Access buffer as a typed slice of plain-old-data `T`.
     /// # Panics
     /// - Panics if an internal precondition is violated.
     ///
     #[must_use]
-    pub fn get_typed<T>(&self, index: usize) -> &[T] {
+    pub fn get_typed<T: Pod>(&self, index: usize) -> &[T] {
         assert!(index < self.buffers.len(), "buffer index out of bounds");
         self.buffers[index].as_typed::<T>()
     }
 
-    /// Access buffer as mutable typed slice.
+    /// Access buffer as a mutable typed slice of plain-old-data `T`.
     /// # Panics
     /// - Panics if an internal precondition is violated.
     ///
     #[must_use]
-    pub fn get_typed_mut<T>(&mut self, index: usize) -> &mut [T] {
+    pub fn get_typed_mut<T: Pod>(&mut self, index: usize) -> &mut [T] {
         assert!(index < self.buffers.len(), "buffer index out of bounds");
         self.buffers[index].as_typed_mut::<T>()
     }
