@@ -1,6 +1,8 @@
 pub mod axisymmetric;
 mod pml_bypass;
 pub mod pressure;
+#[cfg(test)]
+mod staggered_density_tests;
 pub mod velocity;
 
 #[inline(always)]
