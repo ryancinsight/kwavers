@@ -19,5 +19,6 @@ pub use constrained::{projected_gradient_descent, BoxConstraints};
 pub use parameter_selection::{l_curve_corner, morozov_lambda};
 pub use pnp::tv_denoise_chambolle;
 pub use regularization::{
-    ModelRegularizer1D, ModelRegularizer2D, ModelRegularizer3D, RegularizationConfig,
+    soft_threshold, ModelRegularizer1D, ModelRegularizer2D, ModelRegularizer3D,
+    RegularizationConfig,
 };
