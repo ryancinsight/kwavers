@@ -473,7 +473,12 @@ fn runtime_leapfrog_rechecks_cached_cfl_without_a_medium_rescan() {
         assert_eq!(solver.time_step_index, 0);
         assert!(solver.fields.p.iter().eq(p0.iter()));
     }
+    // A stable but different step is refused too: the solver's
+    // timestep-dependent state was built for `configured` (#1762).
     solver.config.dt = 2.0 * configured;
+    assert!(solver.step_forward().is_err());
+    assert_eq!(solver.time_step_index, 0);
+    solver.config.dt = configured;
     solver.step_forward().unwrap();
     assert_eq!(solver.time_step_index, 1);
 }

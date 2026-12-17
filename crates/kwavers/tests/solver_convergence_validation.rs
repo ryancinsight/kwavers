@@ -36,8 +36,11 @@ fn test_cfl_stability_condition() {
     let mut fields: Array4<f64> = Array4::zeros((17, nx, nx, nx));
     fields[[0, nx / 2, nx / 2, nx / 2]] = 1e6;
 
+    let c = 1500.0;
+    let dt = 0.5 * dx / (c * (3.0_f64).sqrt());
     let config = FdtdConfig {
         spatial_order: 2,
+        dt,
         staggered_grid: true,
         cfl_factor: 0.5,
         subgridding: false,
@@ -54,9 +57,6 @@ fn test_cfl_stability_condition() {
     plugin_manager
         .initialize(&grid, &medium)
         .expect("Failed to initialize plugins");
-
-    let c = 1500.0;
-    let dt = 0.5 * dx / (c * (3.0_f64).sqrt());
 
     let mut boundary = DomainPMLBoundary::new(DomainPmlConfig::default().with_thickness(2))
         .expect("Failed to create PML boundary");
@@ -122,8 +122,11 @@ fn test_energy_conservation() {
         }
     }
 
+    let c = 1500.0;
+    let dt = 0.3 * dx / (c * (3.0_f64).sqrt());
     let config = FdtdConfig {
         spatial_order: 2,
+        dt,
         staggered_grid: true,
         cfl_factor: 0.5,
         subgridding: false,
@@ -140,9 +143,6 @@ fn test_energy_conservation() {
     plugin_manager
         .initialize(&grid, &medium)
         .expect("Failed to initialize plugins");
-
-    let c = 1500.0;
-    let dt = 0.3 * dx / (c * (3.0_f64).sqrt());
 
     let rho = 1000.0;
     let rho_c2 = rho * c * c;

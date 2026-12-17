@@ -57,6 +57,7 @@ mod absorption;
 mod cfl_gate;
 mod energy;
 mod phase_split;
+mod retime;
 mod stability;
 mod stepping;
 mod time_integration;

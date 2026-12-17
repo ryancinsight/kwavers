@@ -128,9 +128,14 @@ impl PhysicsCatalog {
     ) -> KwaversResult<Box<dyn Plugin>> {
         match kind {
             PhysicsModelType::LinearAcoustics { solver_type, .. } => match solver_type {
+                // The FDTD solver builds its timestep-dependent state (source
+                // scaling, phase factors, absorption, clock) for `config.dt`
+                // and refuses any other step (#1762), so it gets the
+                // integrator's step here rather than the default.
                 AcousticSolver::FDTD { order } => Ok(Box::new(FdtdPlugin::new(
                     FdtdConfig {
                         spatial_order: usize::from(*order),
+                        dt,
                         ..FdtdConfig::default()
                     },
                     grid,

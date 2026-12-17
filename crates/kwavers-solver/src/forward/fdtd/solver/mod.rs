@@ -113,8 +113,8 @@ use kwavers_receiver::recorder::simple::SensorRecorder;
 ///
 /// Reference: Westervelt (1963), Hamilton & Blackstock (1998) Ch. 4.
 pub struct GenericFdtdSolver<T> {
-    /// Configuration. Staggering and integration scheme are fixed by
-    /// construction; Yoshida also requires its original timestep.
+    /// Configuration. Staggering, integration scheme and timestep are fixed
+    /// by construction: stepping refuses a changed `dt` (#1762).
     pub config: FdtdConfig,
     time_contract: time_contract::TimeStepContract,
     /// Grid reference

@@ -17,6 +17,16 @@
 //!   `checkStability.m` applies, with `k_max` the largest `|k|` on the grid.
 //!   The stencil limit of the configured order says nothing about this
 //!   operator; it admitted unstable steps whenever `c_max > c_ref`.
+//!
+//! # Fixed timestep
+//!
+//! Every timestep-dependent quantity is built once at construction: the
+//! spectral phase factors `κ`, the k-Wave source scalings `2·c·dt/dx`, the
+//! relaxation-absorption update factors and the dynamic-source clock
+//! `t = n·dt`. A later step with another `dt` would combine coefficients built
+//! for two different steps and restart the source clock on the new step
+//! (#1762), so the contract refuses any `dt` other than the initialized one,
+//! for every temporal scheme, before fields, sources or sensors are touched.
 
 use kwavers_core::error::{ConfigError, KwaversError, KwaversResult};
 use kwavers_grid::Grid;
@@ -162,12 +172,15 @@ impl TimeStepContract {
                 "construct a new solver to change the initialized field time levels".into(),
             ));
         }
-        if self.scheme == TemporalScheme::Yoshida4 && dt.to_bits() != self.initial_dt.to_bits() {
+        if dt.to_bits() != self.initial_dt.to_bits() {
             return Err(invalid(
                 "dt",
                 dt.to_string(),
-                "Yoshida4 uses the solver's original timestep; construct a new solver to change it"
-                    .into(),
+                format!(
+                    "phase factors, source scaling, absorption and the source clock were \
+                     built for dt = {:e} s; construct a new solver to change it",
+                    self.initial_dt
+                ),
             ));
         }
         if self.max_speed.is_finite() && self.max_speed > 0.0 {
