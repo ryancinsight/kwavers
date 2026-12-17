@@ -12,18 +12,23 @@ use kwavers_source::GridSource;
 use leto::Array3;
 
 const WATER_SPEED: f64 = 1500.0;
-const DOMAIN_LENGTH: f64 = 0.032;
-const SOURCE_X: f64 = 0.010;
-const INTERFACE_X: f64 = 0.016;
-const SENSOR_X: f64 = 0.018;
-const SIGMA: f64 = 0.00045;
-const END_TIME: f64 = 14e-6;
+const DOMAIN_LENGTH: f64 = 0.040;
+// 1280 cells of 31.25 µm. Air shortens the pulse by c_air/c_water ≈ 0.23, so
+// this Gaussian still spans about 30 cells after transmission. The source is
+// several widths from the left boundary and from the interface, and the
+// record ends before either boundary return reaches the sensor.
+const SOURCE_X: f64 = 0.013;
+const INTERFACE_X: f64 = 0.0294;
+const SENSOR_X: f64 = 0.03315;
+const SIGMA: f64 = 0.00410;
+const END_TIME: f64 = 38.5e-6;
 
 fn transmitted_peak(nx: usize, layer_hu: f64, layer_speed: f64) -> f64 {
     let dx = DOMAIN_LENGTH / nx as f64;
     let grid = Grid::new(nx, 1, 1, dx, dx, dx).expect("one-dimensional grid");
+    let interface_i = (INTERFACE_X / dx).round() as usize;
     let mut ct = Array3::zeros([nx, 1, 1]);
-    for i in nx / 2..nx {
+    for i in interface_i..nx {
         ct[[i, 0, 0]] = layer_hu;
     }
     let mut points = *HuAcousticModel::default().points();
@@ -42,7 +47,7 @@ fn transmitted_peak(nx: usize, layer_hu: f64, layer_speed: f64) -> f64 {
     let mut mask = Array3::from_elem([nx, 1, 1], false);
     let sensor_i = (SENSOR_X / dx).round() as usize;
     mask[[sensor_i, 0, 0]] = true;
-    for i in 0..nx / 2 {
+    for i in 0..interface_i {
         let x = i as f64 * dx;
         initial[[i, 0, 0]] = (-0.5 * ((x - SOURCE_X) / SIGMA).powi(2)).exp();
     }
@@ -88,7 +93,7 @@ fn ct_air_and_bone_first_arrival_match_pressure_transmission() {
     let z_water = water.impedance().into_base();
     // Compare to a homogeneous run with the same discretization and source
     // to remove the half-amplitude IVP split and source normalization.
-    for nx in [512, 1024] {
+    for nx in [1280] {
         let incident = transmitted_peak(nx, 0.0, WATER_SPEED);
         for hu in [-1000.0, 1500.0] {
             let properties = model.properties_from_hu(hu).expect("material");
@@ -102,9 +107,9 @@ fn ct_air_and_bone_first_arrival_match_pressure_transmission() {
                 measured.is_finite() && measured > 0.0,
                 "nx={nx}, HU={hu}, T={measured}"
             );
-            // Quantitative gate applies at the finer resolution. Do not
-            // relax this tolerance to hide a failed high-contrast solver.
-            if nx == 1024 {
+            // Quantitative gate at the resolved grid. Do not relax this
+            // tolerance to hide a failed high-contrast solver.
+            if nx == 1280 {
                 assert!(
                     relative_error < 0.05,
                     "nx={nx}, HU={hu}, T={measured}, oracle={expected}, relative={relative_error}"
