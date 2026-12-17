@@ -2,8 +2,8 @@
 
 use super::super::operator::SoundSpeedShiftOperator;
 use super::super::types::{SoundSpeedShiftConfig, SoundSpeedShiftWorkspace};
-use super::linear_algebra::soft_threshold;
 use super::normal::{estimate_lipschitz, normal_apply, objective};
+use kwavers_math::inverse_problems::soft_threshold;
 
 pub(super) fn solve_sparse_ista(
     operator: &SoundSpeedShiftOperator,
