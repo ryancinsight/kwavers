@@ -1,6 +1,5 @@
 use kwavers_core::error::KwaversResult;
 use kwavers_grid::Grid;
-use kwavers_math::geometry::delays::focus_firing_delays;
 use kwavers_signal::Signal;
 use kwavers_source::{Apodization, Source};
 use log::debug;
@@ -155,14 +154,8 @@ impl MatrixArray {
         focus_z: f64,
         sound_speed: f64,
     ) -> KwaversResult<()> {
-        let positions: Vec<[f64; 3]> = self
-            .positions()
-            .into_iter()
-            .map(|(x, y, z)| [x, y, z])
-            .collect();
         self.time_delays =
-            focus_firing_delays(&positions, [focus_x, focus_y, focus_z], sound_speed)?.into_vec();
-        debug!("Adjusted focus to ({focus_x}, {focus_y}, {focus_z})");
+            super::focus_time_delays(&self.positions(), [focus_x, focus_y, focus_z], sound_speed)?;
         Ok(())
     }
 
