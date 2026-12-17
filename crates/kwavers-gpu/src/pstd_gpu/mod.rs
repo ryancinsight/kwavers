@@ -146,6 +146,12 @@ fn validate_pstd_grid_shape(grid: &Grid) -> Result<usize, String> {
             u32::MAX
         )
     })?;
+    // Packed PML and heterogeneous density index three grid planes in WGSL.
+    if total > (u32::MAX / 3) as usize {
+        return Err(format!(
+            "GPU PSTD grid has {total} points; packed axis buffers exceed u32 shader addressing"
+        ));
+    }
     Ok(total)
 }
 
@@ -174,7 +180,7 @@ pub struct GpuPstdSolver<P: PstdStateProvider = WgpuPstdStateProvider> {
     pub(super) absorbing: bool,
     // CPU-side medium scratch buffers are preallocated to avoid per-scan-line allocation.
     // update_medium_variable() computes squared sound speed and inverse density here.
-    // Sized to nx*ny*nz at construction; never reallocated.
+    // Cached medium uploads resize only the inverse-density buffer when density uniformity changes.
     // Persistent unity staging buffer for disable_source_correction(); avoids a
     // per-call allocation when the caller needs raw additive injection.
     // Packed host-side source upload buffers. The index prefix is stable across

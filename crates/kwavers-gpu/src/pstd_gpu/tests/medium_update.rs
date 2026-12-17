@@ -138,9 +138,32 @@ fn absorption_update_uploads_each_tau_eta_pair_bit_for_bit() {
 #[test]
 #[ignore = "requires a GPU device for dynamic density buffer readback"]
 fn staggered_density_upload_transitions() {
-    let mut solver = make_small_test_solver().expect("PSTD device for density update");
+    use super::super::{PstdFinalFields, PstdOutputRequest, PstdRunInputs};
+    use super::run::make_solver;
+    use kwavers_core::constants::fundamental::SOUND_SPEED_WATER_SIM;
+
+    // The run fixture has unity PML, unlike the readback-only fixture.
+    let mut solver = make_solver([8, 8, 8], 4).expect("PSTD device for density update");
     let n = solver.nx * solver.ny * solver.nz;
-    let c = vec![1500.0_f32; n];
+    let c = vec![SOUND_SPEED_WATER_SIM as f32; n];
+    let run = |solver: &mut super::super::GpuPstdSolver| -> PstdFinalFields {
+        solver
+            .run(PstdRunInputs {
+                sensor_indices: &[219],
+                source_indices: &[219],
+                source_signals: &[0.0, 1.0, 0.0, 0.0],
+                pressure_source_correction: true,
+                vel_x_indices: &[],
+                vel_x_signals: &[],
+                velocity_drive: None,
+                velocity_source_correction: false,
+                output_request: PstdOutputRequest::with_final_fields(),
+            })
+            .expect("medium transition run")
+            .final_fields
+            .expect("requested final fields")
+    };
+    let initial = run(&mut solver);
     let uniform = vec![1000.0_f32; n];
     assert_eq!(solver.state.medium_buffers.rho0_inv.size(), (4 * n) as u64);
     let varying: Vec<_> = (0..n).map(|i| 1000.0 + i as f32).collect();
@@ -156,7 +179,12 @@ fn staggered_density_upload_transitions() {
         assert_eq!(packed[axis * n], 2.0 / (varying[0] + varying[stride]));
         assert_eq!(packed[(axis + 1) * n - 1], 1.0 / varying[n - 1]);
     }
-    solver.update_medium(&c, &uniform, &vec![0.0; n], &vec![0.0; n], &vec![0.0; n]);
+    let varied = run(&mut solver);
+    assert!(initial.velocity_x.iter().any(|&u| u != 0.0));
+    assert!(varied.velocity_x.iter().zip(&initial.velocity_x)
+        .any(|(&a, &b)| (a - b).abs() > 0.01 * b.abs()));
+    let zeros = vec![0.0; n];
+    solver.update_medium(&c, &uniform, &zeros, &zeros, &zeros);
     assert_eq!(solver.state.medium_buffers.rho0_inv.size(), (4 * n) as u64);
     let compact: Vec<f32> = read_buffer(
         solver.state.device(),
@@ -165,4 +193,16 @@ fn staggered_density_upload_transitions() {
         n,
     );
     assert_eq!(compact, vec![1.0_f32 / 1000.0; n]);
+    let restored = run(&mut solver);
+    for (before, after) in [
+        (&initial.pressure, &restored.pressure),
+        (&initial.velocity_x, &restored.velocity_x),
+        (&initial.velocity_y, &restored.velocity_y),
+        (&initial.velocity_z, &restored.velocity_z),
+    ] {
+        let peak = before.iter().fold(0.0_f32, |m, v| m.max(v.abs()));
+        assert!(peak > 0.0);
+        let error = before.iter().zip(after).fold(0.0_f32, |m, (a, b)| m.max((a - b).abs()));
+        assert!(error <= 1e-6 * peak, "restored homogeneous field error {error:e}");
+    }
 }
