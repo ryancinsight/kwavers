@@ -150,3 +150,27 @@ fn energy_computation_preserves_logical_order_for_nonstandard_layouts() {
         expected_potential
     );
 }
+
+/// Energy integrals take ρ and c from each cell's own voxel on a grid with a
+/// nonzero origin (kwavers#1729). Before the fix the cell position was built
+/// as `i·dx` (origin-blind) and then looked up through the origin-aware
+/// `density_at`, so voxel `i − origin/dx` (clamped) was used instead.
+#[test]
+fn acoustic_energy_uses_each_cells_own_density_on_shifted_grid() {
+    use kwavers_medium::heterogeneous::HeterogeneousMedium;
+    let mut grid = Grid::new(4, 1, 1, 1e-3, 1e-3, 1e-3).unwrap();
+    grid.origin = [2e-3, 0.0, 0.0];
+    let background = HomogeneousMedium::from_minimal(1000.0, 1500.0, &grid);
+    let mut medium = HeterogeneousMedium::from_homogeneous(&background, &grid).unwrap();
+    for i in 0..grid.nx {
+        medium.density[[i, 0, 0]] = 1000.0 * (i + 1) as f64;
+    }
+    let mut pressure = Array3::<f64>::zeros((4, 1, 1));
+    pressure[[3, 0, 0]] = 1e3;
+    let monitor = ConservationMonitor::new(&grid);
+    let energy = monitor.compute_acoustic_energy(&pressure, &medium);
+    // Reference: p²/(2ρc²)·ΔV with ρ of voxel 3 (Kinsler et al. 2000, Fundamentals of Acoustics, §5.8).
+    let dv = grid.dx * grid.dy * grid.dz;
+    let expected = 1e6 / (2.0 * 4000.0 * 1500.0_f64.powi(2)) * dv;
+    assert_relative_roundoff_eq(energy, expected, 8);
+}

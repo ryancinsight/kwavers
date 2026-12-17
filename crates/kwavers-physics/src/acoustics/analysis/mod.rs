@@ -27,14 +27,14 @@ pub use pressure::{calculate_intensity, calculate_mechanical_index};
 /// Shared peak-pressure locator used by both `focus` and `metrics`.
 ///
 /// Scans the entire field for the index with maximum `|p|` and returns
-/// the grid-coordinate triple together with the absolute pressure.
+/// that index together with the absolute pressure.
 /// Does **not** validate domain shape — callers must call
 /// `validation::validate_pressure_field_domain` first.
 #[inline]
-pub(super) fn peak_pressure_unchecked(
+pub(super) fn peak_index_unchecked(
     pressure_field: leto::ArrayView3<f64>,
     grid: &kwavers_grid::Grid,
-) -> ([f64; 3], f64) {
+) -> ([usize; 3], f64) {
     let mut max_pressure = 0.0_f64;
     let mut max_index = [0_usize; 3];
 
@@ -50,12 +50,16 @@ pub(super) fn peak_pressure_unchecked(
         }
     }
 
-    (
-        [
-            grid.x(max_index[0]),
-            grid.y(max_index[1]),
-            grid.z(max_index[2]),
-        ],
-        max_pressure,
-    )
+    (max_index, max_pressure)
+}
+
+/// [`peak_index_unchecked`] with the index mapped to its origin-aware world
+/// position `[grid.x(i), grid.y(j), grid.z(k)]`.
+#[inline]
+pub(super) fn peak_pressure_unchecked(
+    pressure_field: leto::ArrayView3<f64>,
+    grid: &kwavers_grid::Grid,
+) -> ([f64; 3], f64) {
+    let ([i, j, k], max_pressure) = peak_index_unchecked(pressure_field, grid);
+    ([grid.x(i), grid.y(j), grid.z(k)], max_pressure)
 }

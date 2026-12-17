@@ -38,6 +38,7 @@
 - [patch] Focused bowl, multi-bowl and arc sources retard each element by its distance to the field point, so their fields focus instead of peaking at the face. `FocusedSource` fires off-centre foci farthest element first, using the new `BowlTransducer::firing_delays` (#1349).
 - [patch] `UltrafastPlaneWave` beamforming delays and delay surfaces include the receive leg `√((x − x_e)² + z²)` and each pixel's lateral position. Reception delays are that receive leg, and transmission delays launch the requested tilt instead of its mirror. The laws live in `kwavers_math::geometry::delays` (#1353).
 - [patch] The elastic PSTD orchestrator builds its wavenumber axes with the shared `KSpaceCalculator::generate_k_axis` (new, `fftfreq` ordering). Its local copy split at `i < n/2`, so on odd extents the top positive bin got `−(n+1)/2·dk` and that mode propagated 1–13 % fast. The PSTD spectral derivative operator, `ElasticWave` and the angular-spectrum FWI operator drop the same copy (#1814).
+- [patch] `calculate_field_metrics` measures the beam width at the peak's own index, so it no longer panics or picks the wrong column on a grid with a nonzero origin. `HeterogeneousMedium` nearest and trilinear lookups and the `ConservationMonitor` energy integrals measure from the grid origin, through the new `Grid::continuous_index` and `continuous_to_discrete`, so they agree with `density_at`/`Grid::coords` (part of #1729; UBP, transcranial, ARFI and setup sites remain).
 
 ## 5.2.0 Physics and Solver (2026-11-22)
 
