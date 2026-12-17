@@ -22,6 +22,15 @@
 //! Sensors whose interpolated sample index falls outside `[0, n_samples − 1]`
 //! are excluded from both the sum and `N_active(p)`. When `N_active(p) = 0` the
 //! pixel value is zero.
+//!
+//! `τ_tx(p)` is the signed transmit arrival time at `p` on the record's time
+//! axis, so it may be negative: a pixel that the extended transmit wavefront
+//! reaches before the record starts, such as one beside the aperture ahead of
+//! the first fired element of a steered plane wave (Montaldo et al. 2009,
+//! IEEE UFFC 56(3), §II, eq. 1), or one in front of a diverging wave's virtual
+//! source. Only the round trip `τ_{s,p}` indexes the record, and the range
+//! test above already excludes negative totals, so the sign of `τ_tx` needs no
+//! separate rule.
 
 use eunomia::Complex64;
 use kwavers_core::constants::numerical::TWO_PI;
@@ -36,6 +45,16 @@ pub enum ImagingDasApodization {
     Hamming,
     Hanning,
     Blackman,
+}
+
+impl ImagingDasApodization {
+    /// Receive weights of an `n`-element aperture, the ones the DAS kernel
+    /// applies: the symmetric window sampled at `x = i/(n − 1)` (`x = 0` for
+    /// one element) through the `kwavers_math` window definitions.
+    #[must_use]
+    pub fn weights(self, n: usize) -> Vec<f64> {
+        apodization_weights(n, self)
+    }
 }
 
 /// Configuration for [`beamform_image_das`].
@@ -105,8 +124,9 @@ pub fn beamform_image_das(
 
 /// Active-imaging DAS reconstruction with a shared transmit arrival per pixel.
 ///
-/// `transmit_delays_s[p]` is the non-negative transmit travel time for
-/// `grid_points[p]`. It is deliberately a per-pixel array rather than a
+/// `transmit_delays_s[p]` is the signed transmit arrival time at
+/// `grid_points[p]` on the record's time axis; it may be negative (see the
+/// module contract). It is deliberately a per-pixel array rather than a
 /// wavefront enum so synthetic, measured, and refracting transmit models can
 /// reuse this receive-DAS kernel without duplicating interpolation or
 /// apodization. The total sample index is
@@ -114,8 +134,8 @@ pub fn beamform_image_das(
 ///
 /// # Errors
 /// Returns `KwaversError::InvalidInput` for the [`beamform_image_das`]
-/// validation failures, a transmit-delay length mismatch, or a non-finite or
-/// negative transmit delay.
+/// validation failures, a transmit-delay length mismatch, or a non-finite
+/// transmit delay.
 pub fn beamform_image_das_with_transmit_delays(
     sensor_data: ArrayView2<'_, f64>,
     sensor_positions: ArrayView2<'_, f64>,
@@ -318,13 +338,9 @@ fn beamform_with_transmit_delays<S: DasSample>(
             grid_points.shape()[0]
         )));
     }
-    if !transmit_delays_s
-        .iter()
-        .all(|delay| delay.is_finite() && *delay >= 0.0)
-    {
+    if !transmit_delays_s.iter().all(|delay| delay.is_finite()) {
         return Err(KwaversError::InvalidInput(
-            "imaging_das: transmit_delays_s must contain only finite non-negative values"
-                .to_owned(),
+            "imaging_das: transmit_delays_s must contain only finite values".to_owned(),
         ));
     }
 
@@ -434,6 +450,9 @@ fn apodization_weights(n: usize, kind: ImagingDasApodization) -> Vec<f64> {
         })
         .collect()
 }
+
+#[cfg(test)]
+mod transmit_delay_tests;
 
 #[cfg(test)]
 mod tests {
@@ -634,7 +653,7 @@ mod tests {
         let sensor_data = Array2::from_shape_vec((1, 2), vec![0.0, 1.0]).unwrap();
         let positions = Array2::from_shape_vec((1, 3), vec![0.0, 0.0, 0.0]).unwrap();
         let grid = Array2::from_shape_vec((1, 3), vec![0.0, 0.0, 0.0]).unwrap();
-        let delays = Array1::from_vec([1], vec![-1.0e-6]).unwrap();
+        let delays = Array1::from_vec([1], vec![f64::NAN]).unwrap();
         let config = ImagingDasConfig::new(
             SOUND_SPEED_WATER_SIM,
             MHZ_TO_HZ,
@@ -653,7 +672,7 @@ mod tests {
         match error {
             KwaversError::InvalidInput(message) => assert_eq!(
                 message,
-                "imaging_das: transmit_delays_s must contain only finite non-negative values"
+                "imaging_das: transmit_delays_s must contain only finite values"
             ),
             other => panic!("expected invalid transmit delay error, got {other:?}"),
         }
