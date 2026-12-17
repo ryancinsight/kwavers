@@ -11,9 +11,13 @@
 - Move the facade, Physics, Solver, Simulation and Therapy to 6.0.0, Analysis and Diagnostics to 7.0.0, and GPU to 8.0.0. Update all direct requirements together. The unpublished Python binding uses the new graph.
 - Import oscillation-stability analysis from `bubble_dynamics::epstein_plesset_stability`. Use `bjerknes_forces::BjerknesInteractionType` for interaction classification and `bubbly_medium::wood_sound_speed` for the mixture sound speed. For bubble states use `BubbleState::new` to initialize the Keller–Miksis history. Emission and population record literals must supply the new history or regime field from the corresponding simulation.
 - The optical packet and Fresnel types now originate in Hyperion. The Kwavers solver and source entry points accept the existing SI inputs. Code that constructs the shared packet directly supplies Aequitas position, direction and weight. [Ownership and version decision](docs/adr/147-dimensioned-photon-transport.md).
+- [major] `PhasedArrayTransducer` applies its beamforming phase law as element firing delays and retards each element by its distance to the field point, so Focus, Steer and PlaneWave modes focus and steer. Steering phases now use the same delay sign as focusing. `TransducerElement::apply_modulation` is replaced by `drive` and `firing_delay`. Behaviour change: `get_source_term` now applies the element cross-talk model, which it never did before, so default arrays (cross-talk on) give larger source amplitudes; the coupled sum visits only the ±2 neighbour band. `BeamformingCalculator::calculate_{focus,steering,plane_wave}_delays` and `PhasedArrayTransducer::set_beamforming` return `KwaversResult` instead of panicking, and a `Custom` law must give one finite phase per element (#1347).
+- [major] `LinearArray::adjust_focus` and `MatrixArray::adjust_focus` fire the farthest element first, `(d_max − d_i)/c`, through the shared `kwavers_math::geometry::delays::focus_firing_delays`. Both now return `KwaversResult`, as does `MatrixArray::with_focus` (#1351).
+- [major] Behaviour change: `FocusedSource` for a bowl focused at its centre of curvature no longer fires every element `R/c` late, so its output starts about 42 µs earlier for R = 64 mm. This matches k-Wave (#1349).
 
 ### Added
 
+- [minor] The `kwavers_math::geometry::delays` focusing and plane-wave laws take positions as any `P: Copy + Into<[f64; 3]>`, so tuple and array callers need no converted copy, and `firing_to_phase_delays` converts firing delays to transmit phases `φ = ωτ` (#1347).
 - [minor] The public photon and scattering modules expose the shared Hyperion packet representation with Aequitas lengths and dimensionless packet weights. The acoustic grid and source adapters use SI quantities at the provider boundary.
 
 - [patch] Delegate optical photon transport to Hyperion. The Kwavers adapter retains sources, material lookup, parallel launches and field scoring. Oblique transparent paths follow the ray direction and internally reflected rays remain in the incident voxel.
@@ -26,10 +30,8 @@
   and secondary-lobe ratios, including negative-phase lobes.
 - [patch] Evaluate the signed uniform array factor at and near spatial
   replicas without dividing nearly canceled sine terms.
-- [major] `PhasedArrayTransducer` applies its beamforming phase law as element firing delays and retards each element by its distance to the field point, so Focus, Steer and PlaneWave modes focus and steer. Steering phases now use the same delay sign as focusing. `TransducerElement::apply_modulation` is replaced by `drive` and `firing_delay` (#1347).
 - [patch] `BowlTransducer::oneil_solution` follows O'Neil (1949): the rim is at the cap height `h`, the amplitude is divided by `|1 − z/R|`, and the focus reaches the gain `p0·k·h` (#1348).
 - [patch] Focused bowl, multi-bowl and arc sources retard each element by its distance to the field point, so their fields focus instead of peaking at the face. `FocusedSource` fires off-centre foci farthest element first, using the new `BowlTransducer::firing_delays` (#1349).
-- [major] `LinearArray::adjust_focus` and `MatrixArray::adjust_focus` fire the farthest element first, `(d_max − d_i)/c`, through the shared `kwavers_math::geometry::delays::focus_firing_delays`. Both now return `KwaversResult`, as does `MatrixArray::with_focus` (#1351).
 - [patch] `UltrafastPlaneWave` beamforming delays and delay surfaces include the receive leg `√((x − x_e)² + z²)` and each pixel's lateral position. Reception delays are that receive leg, and transmission delays launch the requested tilt instead of its mirror. The laws live in `kwavers_math::geometry::delays` (#1353).
 
 ## 5.2.0 Physics and Solver (2026-11-22)
