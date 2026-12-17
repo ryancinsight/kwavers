@@ -3,6 +3,7 @@
 use super::FwiProcessor;
 use crate::inverse::fwi::time_domain::field_ops::{add_scaled_field, write_negative_product};
 use kwavers_core::error::KwaversResult;
+use kwavers_math::inverse_problems::add_smoothness_gradient;
 use leto::Array3;
 
 /// Zero the gradient within `radius` voxels (L2 norm) of every active source voxel.
@@ -387,33 +388,19 @@ pub(in crate::inverse::fwi::time_domain) fn directional_tv_gradient(
     grad
 }
 
-/// Compute smoothness gradient (Laplacian) for regularization.
-///
-/// # Loop ordering
-///
-/// `i`-outer, `k`-inner: inner-loop accesses `model[[i,j,k±1]]` at stride 1.
+/// Gradient of the first-order smoothness penalty `S(m) = ½ Σ_c |D⁺m|²_c`,
+/// `D⁺ᵀD⁺ m = L m` with Neumann edges and active axes only, from the shared
+/// rank-generic kernel [`kwavers_math::inverse_problems::add_smoothness_gradient`]
+/// (Chambolle 2004, *J. Math. Imaging Vis.* 20, eq. 2.1). Adding `w·L m` to the
+/// objective gradient makes a descent step smooth the model; quasi-2-D
+/// (`ny = 1`) grids keep the prior. The earlier interior-only `+Δm` stencil
+/// had the opposite sign and dropped the boundary rows (kwavers#1870).
 #[must_use]
 pub(in crate::inverse::fwi::time_domain) fn compute_smoothness_gradient(
     model: &Array3<f64>,
 ) -> Array3<f64> {
-    let [nx, ny, nz] = model.shape();
-    let mut laplacian = Array3::zeros((nx, ny, nz));
-
-    for i in 1..nx - 1 {
-        for j in 1..ny - 1 {
-            for k in 1..nz - 1 {
-                laplacian[[i, j, k]] = 6.0f64.mul_add(
-                    -model[[i, j, k]],
-                    model[[i + 1, j, k]]
-                        + model[[i - 1, j, k]]
-                        + model[[i, j + 1, k]]
-                        + model[[i, j - 1, k]]
-                        + model[[i, j, k + 1]]
-                        + model[[i, j, k - 1]],
-                );
-            }
-        }
-    }
-
-    laplacian
+    let dims = model.shape();
+    let mut gradient = Array3::zeros((dims[0], dims[1], dims[2]));
+    add_smoothness_gradient(gradient.view_mut(), model.view(), 1.0);
+    gradient
 }

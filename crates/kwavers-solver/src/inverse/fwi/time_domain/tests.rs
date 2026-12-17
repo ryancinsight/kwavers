@@ -5,4 +5,5 @@ mod math;
 mod medium;
 mod misfit_wiring;
 mod pwls_robustness;
+mod smoothness;
 mod solver_type;
