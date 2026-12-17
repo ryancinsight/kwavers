@@ -101,3 +101,73 @@ fn test_plane_wave_compounding() {
 
     assert!((compounded[[50, 50]] - 2.0).abs() < 1e-6);
 }
+
+/// A point scatterer imaged with a 10° plane wave must focus at its true
+/// position. Its echo reaches element `x_e` at
+/// `t = (x₀ sin θ + z₀ cos θ + √((x₀ − x_e)² + z₀²))/c` (Montaldo et al. 2009,
+/// §II, eq. 1); a receive-leg-only beamformer misplaces it axially and smears
+/// it with the steering angle (issue #1847, the bug #1353 fixed in
+/// `UltrafastPlaneWave`).
+#[test]
+fn plane_wave_point_scatterer_focuses_at_true_position_when_steered() {
+    let config = UltrasoundPlaneWaveConfig {
+        tx_angle: 10.0_f64.to_radians(),
+        ..UltrasoundPlaneWaveConfig::default()
+    };
+    let (c, fs, f0) = (
+        config.sound_speed,
+        config.sampling_frequency,
+        config.frequency,
+    );
+    let n_elements = config.num_elements;
+    let (x0, z0) = (2.0e-3, 20.0e-3);
+    let (sin_t, cos_t) = config.tx_angle.sin_cos();
+
+    let n_samples = 2048;
+    let sigma_t = 0.6 / f0;
+    let mut rf = leto::Array2::<f64>::zeros([n_samples, n_elements]);
+    for e in 0..n_elements {
+        let x_e = (e as f64 - (n_elements - 1) as f64 / 2.0) * config.element_spacing;
+        let arrival = (x0 * sin_t + z0 * cos_t + (x0 - x_e).hypot(z0)) / c;
+        for s in 0..n_samples {
+            let tau = s as f64 / fs - arrival;
+            rf[[s, e]] = (-(tau * tau) / (2.0 * sigma_t * sigma_t)).exp()
+                * (std::f64::consts::TAU * f0 * tau).cos();
+        }
+    }
+
+    // 6 mm × 6 mm grid at 0.1 mm around the scatterer
+    let n = 61;
+    let step = 0.1e-3;
+    let mut grid = Array3::<f64>::zeros((2, n, n));
+    for i in 0..n {
+        for j in 0..n {
+            grid[[0, i, j]] = x0 + (j as f64 - 30.0) * step;
+            grid[[1, i, j]] = z0 + (i as f64 - 30.0) * step;
+        }
+    }
+
+    let image = PlaneWaveReconstruction::new(config).reconstruct(&rf, &grid);
+    let mut best = (0, 0, f64::NEG_INFINITY);
+    for i in 0..n {
+        for j in 0..n {
+            if image[[i, j]] > best.2 {
+                best = (i, j, image[[i, j]]);
+            }
+        }
+    }
+    let (dx, dz) = (
+        grid[[0, best.0, best.1]] - x0,
+        grid[[1, best.0, best.1]] - z0,
+    );
+    assert!(
+        dx.abs() <= 0.2e-3 && dz.abs() <= 0.1e-3,
+        "peak offset ({dx:.2e}, {dz:.2e}) m from the scatterer"
+    );
+    // all elements add in phase at the scatterer: |Σ| ≈ N·pulse peak
+    assert!(
+        best.2 > 0.9 * n_elements as f64,
+        "peak {} below coherent sum of {n_elements} elements",
+        best.2
+    );
+}
