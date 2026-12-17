@@ -20,6 +20,8 @@ impl SimulationRunner {
     ///
     /// # Errors
     /// - Returns `KwaversError::InvalidInput` for unsupported solver/config combos.
+    /// - Returns `KwaversError::FeatureNotAvailable` for `SolverType::Nonlinear`
+    ///   with dynamic sources, which the Westervelt dispatch cannot inject.
     /// - Returns `KwaversError::FeatureNotAvailable` for `SolverType::Hybrid`
     ///   under every `FftBackend`: the runner has no path that hands a
     ///   request's grid source and sensor recording to `HybridSolver`, and it
@@ -70,6 +72,16 @@ impl SimulationRunner {
             SolverType::ElasticPSTD => dispatch::elastic_pstd::run(req),
 
             // ── Nonlinear acoustics ───────────────────────────────────────────
+            // The Westervelt dispatch takes only an initial pressure (#1290);
+            // dynamic sources would otherwise be dropped.
+            SolverType::Nonlinear if !sources.is_empty() => Err(KwaversError::FeatureNotAvailable(
+                format!(
+                    "SolverType::Nonlinear (Westervelt FDTD) takes only an initial pressure p0; \
+                     {} dynamic source(s) were supplied. Select SolverType::PSTD or \
+                     SolverType::FDTD with NonlinearConfig enabled",
+                    sources.len()
+                ),
+            )),
             SolverType::Nonlinear => dispatch::nonlinear::run(req),
 
             // ── Poroelastic ───────────────────────────────────────────────────

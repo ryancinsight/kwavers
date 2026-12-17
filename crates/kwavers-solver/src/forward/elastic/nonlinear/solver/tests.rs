@@ -203,7 +203,7 @@ fn wave_propagation_history_is_monotone_in_time() {
 ///   - `dt_cfl ≈ 0.45 × 0.001 / 1500.075 ≈ 3.0×10⁻⁷ s`
 ///   - `dt = min(3.0e-7, 1e-7) = 1e-7 s`
 ///
-/// `n_steps = ⌈simulation_time / dt⌉` ≥ 2, `final_time = n_steps × dt`.
+/// `n_steps = steps_covering(simulation_time, dt)` ≥ 2, `final_time = n_steps × dt`.
 /// We verify `final_time ≈ domain_time` to within one step tolerance.
 #[test]
 fn wave_propagation_final_time_matches_domain_crossing_time() {
@@ -254,7 +254,7 @@ fn wave_propagation_final_time_matches_domain_crossing_time() {
     };
     let frac = 0.30; // beta=0.05, max_abs_u < 1e-3
     let simulation_time = domain_time.min(frac * t_shock).max(dt);
-    let n_steps = ((simulation_time / dt).ceil() as usize).max(2);
+    let n_steps = (kwavers_core::time::steps_covering(simulation_time, dt) as usize).max(2);
     let expected_final_time = n_steps as f64 * dt;
 
     assert!(
@@ -264,4 +264,45 @@ fn wave_propagation_final_time_matches_domain_crossing_time() {
         final_time,
         dt
     );
+}
+
+/// A domain-crossing time that is a whole number `K` of steps runs exactly
+/// `K` steps. `propagate_waves` counted `ceil(t / dt)`, which is `K + 1` when
+/// the quotient rounds a few ulps above `K` (#1291, judge note N5 on #1830);
+/// it now uses `kwavers_core::time::steps_covering`.
+#[test]
+fn a_whole_multiple_crossing_time_takes_exactly_its_step_count() {
+    let nx = 16_usize;
+    let dx = 0.001_f64;
+    let c = SOUND_SPEED_WATER_SIM;
+    let domain_time = (nx as f64 * dx) / c;
+    // The first step count whose quotient lands above the integer, so a bare
+    // `ceil` takes one step too many. `dt = max_dt` because the CFL step
+    // (~3e-7 s) is longer than every candidate.
+    let (k, max_dt) = (40..400_usize)
+        .map(|k| (k, domain_time / k as f64))
+        .find(|&(k, dt)| (domain_time / dt).ceil() as usize != k)
+        .expect("a step count whose quotient rounds up exists in range");
+
+    let grid = Grid::new(nx, 8, 8, dx, dx, dx).unwrap();
+    let medium = HomogeneousMedium::soft_tissue(1000.0, 0.49, &grid);
+    let config = NonlinearSWEConfig {
+        nonlinearity_parameter: 0.05,
+        enable_harmonics: false,
+        max_dt,
+        ..Default::default()
+    };
+    let solver = NonlinearElasticWaveSolver::new(
+        &grid,
+        &medium,
+        HyperelasticModel::neo_hookean_soft_tissue(),
+        config,
+    )
+    .unwrap();
+    let mut initial = Array3::zeros((nx, 8, 8));
+    initial[[8, 4, 4]] = 1e-6;
+
+    let history = solver.propagate_waves(&initial).unwrap();
+    let final_time = history.last().unwrap().time;
+    assert_eq!(final_time, k as f64 * max_dt, "K = {k}");
 }

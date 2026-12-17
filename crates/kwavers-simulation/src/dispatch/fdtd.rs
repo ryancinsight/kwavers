@@ -17,7 +17,10 @@ use kwavers_source::Source as KwaversSource;
 /// # Errors
 ///
 /// Returns an error when recorder configuration, CPML setup, source
-/// registration, or the orchestrated FDTD run fails. A request without
+/// registration, or the orchestrated FDTD run fails. An absorbing medium,
+/// or a run-level absorption coefficient (`NonlinearConfig::alpha_coeff > 0`,
+/// applied uniformly with `alpha_power` as on PSTD), is propagated with the
+/// relaxation power-law model (#1293). A request without
 /// sensors is not an error: its `sensor_data` has no rows
 /// ([`SimulationRunRequest::sensor_mask`]).
 pub fn run(
@@ -31,8 +34,7 @@ pub fn run(
     };
 
     let config = FdtdConfig {
-        // Lossless: this path does not configure a power-law medium.
-        absorption: kwavers_solver::forward::fdtd::config::FdtdAbsorption::Lossless,
+        absorption: absorption::fdtd_absorption(req),
         dt: req.dt,
         nt: req.time_steps,
         spatial_order: 4,
@@ -111,6 +113,8 @@ pub fn run(
         thermal_dose: None,
     })
 }
+
+mod absorption;
 
 #[cfg(test)]
 mod tests;

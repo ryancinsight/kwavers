@@ -1,5 +1,6 @@
 //! Elastic PSTD solver dispatch.
 
+use crate::dispatch::shared::trim_initial_recorder_sample;
 use crate::types::{SimulationRunRequest, SimulationRunResult};
 use kwavers_core::error::KwaversResult;
 use kwavers_solver::forward::pstd::extensions::{ElasticPstdMedium, ElasticPstdOrchestrator};
@@ -65,17 +66,25 @@ pub fn run(req: &SimulationRunRequest<'_>) -> KwaversResult<SimulationRunResult>
         req.sensor_mask.as_ref(),
     )?;
 
-    let sensor_data = recorded
-        .vz
+    // The orchestrator records after each step (`time_steps` columns);
+    // `record_start_index` drops leading samples as in every other
+    // time-domain dispatch (#1291).
+    let trim = |data: leto::Array2<f64>| {
+        trim_initial_recorder_sample(data, req.time_steps, req.record_start_index)
+    };
+    let ux_data = recorded.vx.map(trim);
+    let uy_data = recorded.vy.map(trim);
+    let uz_data = recorded.vz.map(trim);
+    let sensor_data = uz_data
         .clone()
         .unwrap_or_else(|| leto::Array2::zeros((1, 0)));
 
     Ok(SimulationRunResult {
         sensor_data,
         stats: None,
-        ux_data: recorded.vx,
-        uy_data: recorded.vy,
-        uz_data: recorded.vz,
+        ux_data,
+        uy_data,
+        uz_data,
         ix_data: None,
         iy_data: None,
         iz_data: None,
