@@ -9,8 +9,11 @@ use crate::forward::hybrid::metrics::{HybridMetrics, HybridValidationResults};
 use crate::forward::pstd::PSTDSolver;
 use kwavers_field::wave::WaveFields;
 use kwavers_grid::Grid;
+use kwavers_source::Source;
 use leto::Array3;
+use std::sync::Arc;
 
+mod assembly;
 mod construction;
 mod interface_impl;
 mod stepping;
@@ -52,6 +55,10 @@ pub struct HybridSolver {
 
     // Unified Fields
     pub(super) fields: WaveFields,
+
+    /// Sources registered through `Solver::add_source`, injected by
+    /// [`HybridSolver::step_forward`].
+    pub(super) sources: Vec<Arc<dyn Source>>,
 
     /// Reusable source-mask workspace for update-time injection.
     pub(super) source_mask_scratch: Array3<f64>,

@@ -1,46 +1,24 @@
 use super::HybridSolver;
 use crate::forward::hybrid::config::HybridDecompositionStrategy;
-use crate::forward::hybrid::domain_decomposition::{DomainRegion, DomainType};
 use crate::forward::hybrid::metrics::{HybridMetrics, HybridValidationResults};
 use kwavers_boundary::Boundary;
 use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_medium::Medium;
-use kwavers_source::{Source, SourceField};
+use kwavers_source::Source;
 use leto::Array4;
 use log::debug;
+use std::sync::Arc;
 use std::time::Instant;
 
-fn copy_view_into_owned(dst: &mut leto::Array3<f64>, src: leto::ArrayView3<'_, f64>) {
-    for (dst_value, src_value) in dst
-        .as_slice_mut()
-        .expect("leto hybrid field must be contiguous")
-        .iter_mut()
-        .zip(src.iter())
-    {
-        *dst_value = *src_value;
-    }
-}
-
-fn copy_owned_slice_into_view(
-    dst: &mut leto::ArrayViewMut3<'_, f64>,
-    src: &leto::Array3<f64>,
-    region: &DomainRegion,
-) {
-    let leto_slice = &[
-        (region.start.0, region.end.0, 1isize),
-        (region.start.1, region.end.1, 1isize),
-        (region.start.2, region.end.2, 1isize),
-    ];
-    let mut dst_slice = dst.reborrow().slice_mut(leto_slice).unwrap();
-    let src_slice = src.slice(leto_slice).unwrap();
-    leto_ops::zip_mut_with(&mut dst_slice, &src_slice, |dst_value, src_value| {
-        *dst_value = *src_value;
-    })
-    .expect("invariant: source and destination region slices share shape");
-}
-
 impl HybridSolver {
-    /// Update fields for one time step
+    /// Update fields for one time step.
+    ///
+    /// Every source in `sources` is injected additively (`f += mask · s(t)`)
+    /// into the component that its [`kwavers_source::SourceField`] names, once,
+    /// in the assembled field stack *before* both sub-solvers load it; the
+    /// PSTD solver takes the sourced pressure into its split densities, so a
+    /// source radiates the same amplitude in every region type (#1423). The
+    /// same step drives [`HybridSolver::step_forward`].
     /// # Errors
     /// - Propagates any [`crate::KwaversError`] returned by called functions.
     ///
@@ -53,7 +31,7 @@ impl HybridSolver {
         &mut self,
         fields: &mut Array4<f64>,
         medium: &dyn Medium,
-        source: &dyn Source,
+        sources: &[Arc<dyn Source>],
         _boundary: &mut dyn Boundary,
         _dt: f64,
         t: f64,
@@ -64,93 +42,7 @@ impl HybridSolver {
             self.update_decomposition(fields, medium)?;
         }
 
-        use kwavers_field::mapping::UnifiedFieldType;
-        let p_idx = UnifiedFieldType::Pressure.index();
-        let vx_idx = UnifiedFieldType::VelocityX.index();
-        let vy_idx = UnifiedFieldType::VelocityY.index();
-        let vz_idx = UnifiedFieldType::VelocityZ.index();
-
-        copy_view_into_owned(&mut self.pstd_solver.fields.p, fields.index_axis(0, p_idx)?);
-        copy_view_into_owned(
-            &mut self.pstd_solver.fields.ux,
-            fields.index_axis(0, vx_idx)?,
-        );
-        copy_view_into_owned(
-            &mut self.pstd_solver.fields.uy,
-            fields.index_axis(0, vy_idx)?,
-        );
-        copy_view_into_owned(
-            &mut self.pstd_solver.fields.uz,
-            fields.index_axis(0, vz_idx)?,
-        );
-
-        copy_view_into_owned(&mut self.fdtd_solver.fields.p, fields.index_axis(0, p_idx)?);
-        copy_view_into_owned(
-            &mut self.fdtd_solver.fields.ux,
-            fields.index_axis(0, vx_idx)?,
-        );
-        copy_view_into_owned(
-            &mut self.fdtd_solver.fields.uy,
-            fields.index_axis(0, vy_idx)?,
-        );
-        copy_view_into_owned(
-            &mut self.fdtd_solver.fields.uz,
-            fields.index_axis(0, vz_idx)?,
-        );
-
-        let amp = source.amplitude(t);
-        if amp.abs() > 1e-12 && source.source_type() == SourceField::Pressure {
-            source.create_mask_into(&self.grid, &mut self.source_mask_scratch);
-            for (p, m) in self
-                .fdtd_solver
-                .fields
-                .p
-                .as_slice_mut()
-                .expect("leto hybrid pressure field must be contiguous")
-                .iter_mut()
-                .zip(self.source_mask_scratch.iter())
-            {
-                *p += m * amp;
-            }
-        }
-
-        self.pstd_solver.step_forward()?;
-        self.fdtd_solver.step_forward()?;
-
-        for region_index in 0..self.regions.len() {
-            let region = self.regions[region_index];
-            match region.domain_type {
-                DomainType::PSTD => {
-                    let mut p_view = fields.index_axis_mut(0, p_idx)?;
-                    copy_owned_slice_into_view(&mut p_view, &self.pstd_solver.fields.p, &region);
-
-                    let mut vx_view = fields.index_axis_mut(0, vx_idx)?;
-                    copy_owned_slice_into_view(&mut vx_view, &self.pstd_solver.fields.ux, &region);
-
-                    let mut vy_view = fields.index_axis_mut(0, vy_idx)?;
-                    copy_owned_slice_into_view(&mut vy_view, &self.pstd_solver.fields.uy, &region);
-
-                    let mut vz_view = fields.index_axis_mut(0, vz_idx)?;
-                    copy_owned_slice_into_view(&mut vz_view, &self.pstd_solver.fields.uz, &region);
-                }
-                DomainType::FDTD => {
-                    let mut p_view = fields.index_axis_mut(0, p_idx)?;
-                    copy_owned_slice_into_view(&mut p_view, &self.fdtd_solver.fields.p, &region);
-
-                    let mut vx_view = fields.index_axis_mut(0, vx_idx)?;
-                    copy_owned_slice_into_view(&mut vx_view, &self.fdtd_solver.fields.ux, &region);
-
-                    let mut vy_view = fields.index_axis_mut(0, vy_idx)?;
-                    copy_owned_slice_into_view(&mut vy_view, &self.fdtd_solver.fields.uy, &region);
-
-                    let mut vz_view = fields.index_axis_mut(0, vz_idx)?;
-                    copy_owned_slice_into_view(&mut vz_view, &self.fdtd_solver.fields.uz, &region);
-                }
-                DomainType::Hybrid => {
-                    self.apply_hybrid_region_blended(fields, &region)?;
-                }
-            }
-        }
+        self.advance(fields, sources, t)?;
 
         let coupling_start = Instant::now();
         self.apply_coupling(fields)?;
@@ -167,62 +59,6 @@ impl HybridSolver {
             update_start.elapsed()
         );
 
-        Ok(())
-    }
-
-    /// Apply hybrid processing to transition region
-    /// # Errors
-    /// - Propagates any [`crate::KwaversError`] returned by called functions.
-    ///
-    fn apply_hybrid_region_blended(
-        &mut self,
-        fields: &mut Array4<f64>,
-        region: &DomainRegion,
-    ) -> KwaversResult<()> {
-        use kwavers_field::mapping::UnifiedFieldType;
-        let p_idx = UnifiedFieldType::Pressure.index();
-        let vx_idx = UnifiedFieldType::VelocityX.index();
-        let uy_idx = UnifiedFieldType::VelocityY.index();
-        let uz_idx = UnifiedFieldType::VelocityZ.index();
-
-        let nx = region.end.0 - region.start.0;
-        let ny = region.end.1 - region.start.1;
-        let nz = region.end.2 - region.start.2;
-
-        for i in 0..nx {
-            for j in 0..ny {
-                for k in 0..nz {
-                    let dist_from_boundary = ((i.min(nx - i - 1))
-                        .min(j.min(ny - j - 1))
-                        .min(k.min(nz - k - 1)))
-                        as f64;
-
-                    let weight =
-                        super::hybrid_pstd_weight(dist_from_boundary, super::HYBRID_BLEND_WIDTH);
-
-                    let gi = region.start.0 + i;
-                    let gj = region.start.1 + j;
-                    let gk = region.start.2 + k;
-
-                    fields[[p_idx, gi, gj, gk]] = weight * self.pstd_solver.fields.p[[gi, gj, gk]]
-                        + (1.0 - weight) * self.fdtd_solver.fields.p[[gi, gj, gk]];
-
-                    fields[[vx_idx, gi, gj, gk]] = weight
-                        * self.pstd_solver.fields.ux[[gi, gj, gk]]
-                        + (1.0 - weight) * self.fdtd_solver.fields.ux[[gi, gj, gk]];
-
-                    fields[[uy_idx, gi, gj, gk]] = weight
-                        * self.pstd_solver.fields.uy[[gi, gj, gk]]
-                        + (1.0 - weight) * self.fdtd_solver.fields.uy[[gi, gj, gk]];
-
-                    fields[[uz_idx, gi, gj, gk]] = weight
-                        * self.pstd_solver.fields.uz[[gi, gj, gk]]
-                        + (1.0 - weight) * self.fdtd_solver.fields.uz[[gi, gj, gk]];
-                }
-            }
-        }
-
-        debug!("Applied hybrid blending to region {:?}", region);
         Ok(())
     }
 
@@ -254,7 +90,10 @@ impl HybridSolver {
             self.config.decomposition_strategy.clone(),
         )?;
 
-        if new_regions.len() != self.regions.len() {
+        // Adopt any change in the region map, not only a change in the
+        // region count: the partitioner's block count depends on the grid
+        // alone, so a count test never fires (#1422).
+        if new_regions != self.regions {
             use log::info;
             info!(
                 "Domain decomposition updated: {} regions",
@@ -316,72 +155,4 @@ impl HybridSolver {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::forward::hybrid::config::{
-        HybridConfig, HybridDecompositionStrategy, HybridValidationConfig,
-    };
-    use kwavers_boundary::{DomainPMLBoundary, DomainPmlConfig};
-    use kwavers_core::constants::fundamental::{DENSITY_WATER_NOMINAL, SOUND_SPEED_WATER_SIM};
-    use kwavers_field::mapping::UnifiedFieldType;
-    use kwavers_grid::Grid;
-    use kwavers_medium::HomogeneousMedium;
-    use kwavers_signal::Signal;
-    use kwavers_source::PointSource;
-    use leto::Array4;
-    use std::sync::Arc;
-
-    #[derive(Debug, Clone)]
-    struct ConstantSignal(f64);
-
-    impl Signal for ConstantSignal {
-        fn amplitude(&self, _t: f64) -> f64 {
-            self.0
-        }
-
-        fn frequency(&self, _t: f64) -> f64 {
-            0.0
-        }
-
-        fn phase(&self, _t: f64) -> f64 {
-            0.0
-        }
-
-        fn clone_box(&self) -> Box<dyn Signal> {
-            Box::new(self.clone())
-        }
-    }
-
-    #[test]
-    fn update_reuses_source_mask_scratch_for_pressure_source() {
-        let grid = Grid::new(6, 6, 6, 1.0e-3, 1.0e-3, 1.0e-3).unwrap();
-        let medium =
-            HomogeneousMedium::from_minimal(DENSITY_WATER_NOMINAL, SOUND_SPEED_WATER_SIM, &grid);
-        let config = HybridConfig {
-            decomposition_strategy: HybridDecompositionStrategy::Static,
-            validation: HybridValidationConfig {
-                enable_validation: false,
-                ..HybridValidationConfig::default()
-            },
-            ..HybridConfig::default()
-        };
-        let mut solver = HybridSolver::new(config, &grid, &medium).unwrap();
-        let before = solver.source_mask_scratch.as_ptr();
-        let source = PointSource::new((1.0e-3, 2.0e-3, 3.0e-3), Arc::new(ConstantSignal(1.0)));
-        let mut boundary =
-            DomainPMLBoundary::new(DomainPmlConfig::default().with_thickness(1)).unwrap();
-        let mut fields = Array4::<f64>::zeros((UnifiedFieldType::COUNT, grid.nx, grid.ny, grid.nz));
-
-        solver
-            .update(&mut fields, &medium, &source, &mut boundary, 1.0e-8, 0.0)
-            .unwrap();
-
-        assert_eq!(solver.source_mask_scratch.as_ptr(), before);
-        assert_eq!(solver.source_mask_scratch[[1, 2, 3]], 1.0);
-        assert_eq!(
-            solver.source_mask_scratch.iter().sum::<f64>(),
-            1.0,
-            "point-source mask must contain exactly one active cell"
-        );
-    }
-}
+mod tests;
