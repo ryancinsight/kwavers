@@ -26,6 +26,7 @@
 
 ### Added
 
+- [minor] `kwavers_math::fft::{kspace_max_wavenumber, kspace_time_step_limit}` give the largest grid wavenumber and k-Wave's κ-corrected leapfrog bound `2/(c_ref·k_max)·asin(c_ref/c_max)`; spectral FDTD and PSTD both gate on them (#1853).
 - [minor] `kwavers_grid::sample_index(position, spacing, origin)` is the per-axis inverse of gaia-cartesian's `sample_coordinate`; `Grid::continuous_index`, the medium's `continuous_to_discrete` and the hybrid coupling lattice share it instead of their own `(p − origin)/spacing` copies (Refs #1729).
 - [minor] kwavers-mesh `TetrahedralMesh::oriented_boundary_faces` returns each boundary face wound outward (the opposite node marks the inside), for BEM surfaces and normals (#1421).
 - [minor] The `kwavers_math::geometry::delays` focusing and plane-wave laws take positions as any `P: Copy + Into<[f64; 3]>`, so tuple and array callers need no converted copy, and `firing_to_phase_delays` converts firing delays to transmit phases `φ = ωτ` (#1347).

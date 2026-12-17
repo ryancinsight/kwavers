@@ -30,7 +30,7 @@
 
 use kwavers_core::error::{ConfigError, KwaversError, KwaversResult};
 use kwavers_grid::Grid;
-use kwavers_math::fft::wavenumber_vec_positive_nyquist;
+use kwavers_math::fft::{kspace_max_wavenumber, kspace_time_step_limit};
 
 use crate::forward::fdtd::config::{FdtdConfig, TemporalScheme};
 
@@ -78,25 +78,16 @@ impl SpatialLimit {
         }
     }
 
-    /// k-space limit for reference speed `reference_speed` on `grid`.
-    ///
-    /// `k_max` is the norm of the per-axis largest wavenumbers in the
-    /// positive-Nyquist convention that `generate_kappa` builds `κ` from; a
-    /// singleton axis contributes only `k = 0`.
+    /// k-space limit for reference speed `reference_speed` on `grid`, with
+    /// `k_max` from the shared positive-Nyquist wavenumber generator that
+    /// `generate_kappa` builds `κ` from.
     pub(super) fn kspace(reference_speed: f64, grid: &Grid) -> Self {
-        let max_wavenumber = [(grid.nx, grid.dx), (grid.ny, grid.dy), (grid.nz, grid.dz)]
-            .into_iter()
-            .map(|(n, d)| {
-                let k = wavenumber_vec_positive_nyquist(n, d)
-                    .into_iter()
-                    .fold(0.0_f64, |m, k| m.max(k.abs()));
-                k * k
-            })
-            .sum::<f64>()
-            .sqrt();
         Self::KSpace {
             reference_speed,
-            max_wavenumber,
+            max_wavenumber: kspace_max_wavenumber(
+                [grid.nx, grid.ny, grid.nz],
+                [grid.dx, grid.dy, grid.dz],
+            ),
         }
     }
 
@@ -106,19 +97,13 @@ impl SpatialLimit {
             Self::KSpace {
                 reference_speed,
                 max_wavenumber,
-            } => {
-                if speed <= reference_speed || max_wavenumber == 0.0 {
-                    f64::INFINITY
-                } else {
-                    2.0 / (reference_speed * max_wavenumber) * (reference_speed / speed).asin()
-                }
-            }
+            } => kspace_time_step_limit(reference_speed, speed, max_wavenumber),
         }
     }
 }
 
-/// Reference speed `c_ref` of the κ-corrected operator: the mean of `c0`
-/// (the PSTD convention), kept inside `[c_min, c_max]`.
+/// Reference speed `c_ref` of the κ-corrected operator: the mean of `c0`,
+/// kept inside `[c_min, c_max]` (PSTD and k-Wave use `c_max`).
 ///
 /// The k-space bound switches from `+∞` to `2/(c_ref·k_max)·asin(c_ref/c_max)`
 /// as soon as `c_max > c_ref`, and at `c_max = c_ref(1 + ε)` the asin branch
