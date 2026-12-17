@@ -4,6 +4,7 @@
 )]
 
 use super::*;
+use std::sync::Arc;
 
 #[test]
 fn test_pool_config_buffer_size_alignment() {
@@ -86,4 +87,73 @@ fn test_pooled_buffer_typed_access() {
     assert_eq!(data.len(), 8);
     data[0] = std::f64::consts::PI;
     assert_eq!(buf.as_typed::<f64>()[0], std::f64::consts::PI);
+}
+
+/// A freshly acquired buffer is fully initialised (zeroed by `new`).
+///
+/// Before kwavers#1798 the free list lived inside the buffers, so the first
+/// word of every acquired buffer held the stale free-list pointer and the rest
+/// was uninitialised memory from the allocator.
+#[test]
+fn acquired_buffer_is_zero_initialised() {
+    let config = PoolConfig::for_scalar_field::<f64>(16, 3, -1);
+    let pool = BufferPool::new(config).expect("pool must create");
+    let held: Vec<_> = (0..3).map(|_| pool.acquire().expect("acquire")).collect();
+    for buffer in &held {
+        assert!(
+            buffer.as_bytes().iter().all(|&byte| byte == 0),
+            "acquired buffer must not expose free-list links or uninitialised bytes"
+        );
+    }
+}
+
+/// Concurrent acquire/release never hands one buffer to two owners.
+///
+/// Each owner stamps its whole buffer with a unique tag, yields, and checks
+/// the tag survived. A Treiber-stack ABA (kwavers#1798; Treiber 1986,
+/// Michael & Scott 1996 §2 on the ABA problem) installs an owned buffer as
+/// the free-list head, so a later acquire aliases it and the check fails.
+#[test]
+fn concurrent_acquire_release_never_aliases_buffers() {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    let config = PoolConfig::for_scalar_field::<u64>(64, 3, -1);
+    let pool = BufferPool::new(config).expect("pool must create");
+    let next_tag = Arc::new(AtomicU64::new(1));
+    let workers: Vec<_> = (0..4)
+        .map(|_| {
+            let pool = Arc::clone(&pool);
+            let next_tag = Arc::clone(&next_tag);
+            std::thread::spawn(move || {
+                for _ in 0..2_000 {
+                    let Ok(mut buffer) = pool.acquire() else {
+                        std::thread::yield_now();
+                        continue;
+                    };
+                    let tag = next_tag.fetch_add(1, Ordering::Relaxed);
+                    buffer.as_typed_mut::<u64>().fill(tag);
+                    std::thread::yield_now();
+                    assert!(
+                        buffer.as_typed::<u64>().iter().all(|&word| word == tag),
+                        "buffer was handed to a second owner"
+                    );
+                }
+            })
+        })
+        .collect();
+    for worker in workers {
+        worker.join().expect("worker must not panic");
+    }
+    assert_eq!(pool.stats().allocated, 0);
+}
+
+/// A configuration whose size overflows `usize` is rejected, not wrapped.
+#[test]
+fn overflowing_pool_size_is_rejected() {
+    let config = PoolConfig {
+        elements: usize::MAX / 2,
+        element_size: 8,
+        capacity: 2,
+        numa_node: -1,
+    };
+    assert!(BufferPool::new(config).is_err());
 }
