@@ -205,6 +205,10 @@ impl TimeStepContract {
                 ),
             ));
         }
+        // The CFL gate proper. `dt` equals `initial_dt` here, so this can only
+        // refuse during construction (the first `validate`); a step admitted
+        // there passes it on every later call from `step_forward` and the
+        // plugin, which add their own cfl_factor-scaled check.
         if self.max_speed.is_finite() && self.max_speed > 0.0 {
             let limit = self.limit(self.max_speed);
             if dt > limit {
