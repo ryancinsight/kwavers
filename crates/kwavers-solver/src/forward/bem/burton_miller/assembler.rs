@@ -3,7 +3,7 @@ use leto::Array2;
 
 use super::config::BurtonMillerConfig;
 use crate::forward::bem::field::compute_vertex_normals;
-use crate::forward::bem::geometry::{norm_sq, sub, triangle_area_normal};
+use crate::forward::bem::geometry::triangle_area_normal;
 use crate::forward::bem::green::green_helmholtz;
 use crate::forward::bem::integrals::cbie_element_integrals;
 use crate::forward::bem::quadrature::{integrate_shape_weighted, TRIANGLE_7PT};
@@ -118,14 +118,7 @@ impl BurtonMillerAssembler {
                         let (_, grad_x) = green_helmholtz(k, y, x);
                         let dg_dnx = grad_x[0] * n_x[0] + grad_x[1] * n_x[1] + grad_x[2] * n_x[2];
                         [
-                            Self::greens_function_double_normal_derivative(
-                                k,
-                                norm_sq(sub(y, x)).sqrt(),
-                                &x,
-                                &y,
-                                &n_y,
-                                &n_x,
-                            ),
+                            Self::double_normal_derivative(k, &x, &y, &n_y, &n_x),
                             dg_dnx,
                         ]
                     },
