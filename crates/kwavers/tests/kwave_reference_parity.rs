@@ -888,19 +888,6 @@ const PARITY_LINF_TO_L2_RATIO: f64 = 5.0;
 /// solver that has mismodelled the absorption it is meant to reproduce.
 const ABSORBING_RELATIVE_L2_MAX: f64 = 2.0e-2;
 
-/// The layered case's bound.
-///
-/// Heterogeneity moves the residual for reasons the uniform cases do not have:
-/// the density gradient enters the momentum update through a term the two codes
-/// discretize differently, and the reflected and transmitted amplitudes depend
-/// on the interface profile as each code samples it. Neither shrinks with
-/// resolution at fixed profile width, so the bound is stated at the level those
-/// choices produce rather than as a convergence rate. The measurement is
-/// `7.97e-3`, close to the absorbing case's `8.1e-3` and for the same kind of
-/// reason; `2e-2` clears it with margin while staying an order below the `0.27`
-/// separation from a uniform run that the case is testing.
-const LAYERED_RELATIVE_L2_MAX: f64 = 2.0e-2;
-
 /// The correlation floor is the published k-Wave parity standard the README
 /// cites. It is the shape oracle: invariant to a pure scale error, so it
 /// isolates a genuine difference in the propagated waveform.
@@ -1174,7 +1161,14 @@ fn pstd_matches_kwave_on_a_layered_medium() {
         layered.dt_s,
         &separation,
     );
-    assert_parity("ivp_layered_2d", &measured, LAYERED_RELATIVE_L2_MAX);
+    // The layered case meets the uniform cases' storage-precision bound. It used
+    // to measure 7.97e-3 and carry its own 2e-2 bound, written off as the two
+    // codes discretizing the density-gradient term differently; the residual was
+    // kwavers dividing every velocity component by the node density where k-Wave
+    // interpolates rho0 onto each staggered grid (rho0_sgx/sgy). With the face
+    // densities it measures 5.2e-7, the same floor as the 2-D uniform case
+    // (#1566).
+    assert_parity("ivp_layered_2d", &measured, PARITY_RELATIVE_L2_MAX);
     assert!(
         separation.relative_l2 >= 0.2,
         "a uniform-medium run differs from the layered reference by only          {:.6e} relative L2; the layered case cannot discriminate a solver that          ignores the medium arrays from one that reads them",

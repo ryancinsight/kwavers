@@ -291,6 +291,7 @@ impl PSTDSolver {
             // (Opt-8) — all three axes are processed sequentially, one buffer suffices.
             ux_k: leto::Array3::zeros([grid.nx, grid.ny, nz_c]),
             grad_k: leto::Array3::zeros([grid.nx, grid.ny, nz_c]),
+            staggered_density: super::staggered_density::StaggeredDensity::new(&materials),
             materials,
             absorption,
             k_mag_half,

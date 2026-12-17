@@ -405,7 +405,7 @@ neither code's boundary treatment has reached.
 | `ivp_homogeneous_2d` | 64 × 64 | 100 | 5.50e-7 | 1.05e-6 | 1.000000000 |
 | `ivp_homogeneous_3d` | 32 × 32 × 32 | 50 | 1.06e-4 | 2.20e-4 | 0.999999994 |
 | `ivp_absorbing_2d` | 64 × 64 | 100 | 8.10e-3 | 4.99e-3 | 0.999999924 |
-| `ivp_layered_2d` | 80 × 64 | 120 | 7.97e-3 | 1.54e-2 | 0.999963422 |
+| `ivp_layered_2d` | 80 × 64 | 120 | 5.15e-7 | 1.04e-6 | 1.000000000 |
 | `src_tone_burst_2d` | 96 × 80 | 151 | 2.58e-3 | 2.20e-3 | 0.999996674 |
 | `src_nonlinear_2d` | 96 × 80 | 151 | 3.30e-3 | 2.80e-3 | 0.999994550 |
 
@@ -424,7 +424,10 @@ agreement alone would not prove the model ran.
 `ivp_layered_2d` steps sound speed and density across a smoothed interface eight
 cells from the seed, so the recorded field carries a transmitted wave, a
 reflection, and a refracted front; it is measured against a uniform-medium run at
-the same discretization, which it separates from by `0.27`. Its grid is
+the same discretization, which it separates from by `0.27`. It meets the
+uniform cases' bound because the momentum update divides each velocity component
+by the density interpolated onto its own staggered grid, as k-Wave's `rho0_sgx`
+and `rho0_sgy` do; with the node density it measured `7.97e-3`. Its grid is
 deliberately non-square — a square case cannot distinguish a correct axis
 orientation from a transposed one, and two such conventions were live in the
 harness until this case exposed them.
