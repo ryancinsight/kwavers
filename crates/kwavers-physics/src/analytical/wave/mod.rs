@@ -7,6 +7,7 @@
 mod dispersion;
 mod linear;
 mod nonlinear;
+mod plane_harmonics;
 #[cfg(test)]
 mod tests;
 
@@ -22,9 +23,11 @@ pub use linear::{
     stokes_kirchhoff_absorption_np_m, tone_burst_waveform, transmission_pressure_coeff,
 };
 pub use nonlinear::{
-    fubini_harmonic_amplitude, fubini_harmonic_spectrum, fubini_waveform,
-    goldberg_shock_parameter_sweep, hann_windowed_harmonic_amplitudes, sawtooth_harmonic_amplitude,
-    sawtooth_harmonic_spectrum, shock_enhanced_absorption_gain, shock_formation_distance,
-    shock_heat_source_density, shock_vapor_pulse_waveform, shock_waveform_pressure,
-    westervelt_harmonic_evolution,
+    fubini_waveform, goldberg_shock_parameter_sweep, hann_windowed_harmonic_amplitudes,
+    shock_enhanced_absorption_gain, shock_formation_distance, shock_heat_source_density,
+    shock_vapor_pulse_waveform, shock_waveform_pressure, westervelt_harmonic_evolution,
+};
+pub use plane_harmonics::{
+    fubini_harmonic_amplitude, fubini_harmonic_spectrum, sawtooth_harmonic_amplitude,
+    sawtooth_harmonic_spectrum,
 };
