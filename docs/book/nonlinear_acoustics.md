@@ -442,7 +442,10 @@ the connection region (B₁ = 1 against 0.880 at σ = 1; 0.667 against 0.647 at 
 
 *Implementation.* `kwavers_physics::analytical::wave::fubini_harmonic_amplitude` /
 `fubini_harmonic_spectrum` evaluate one spectrum for every σ ≥ 0: the Fubini series (3.21)
-for σ ≤ 1 and Blackstock's (3.25a) by Gauss–Legendre quadrature for σ > 1.
+for σ ≤ 1 and Blackstock's (3.25a) by Gauss–Legendre quadrature for σ > 1. For very high
+harmonics (n(1+σ) > 2¹⁹) the integral is replaced by its large-n expansion
+Bₙ ≈ 2 sin Φ_sh/(nπ)·(1 + 1/(n²(1 − σ cos Φ_sh)³)), the 1/n sawtooth with the exact shock
+amplitude, which tends to (3.25b).
 `fubini_waveform` sums the pre-shock series and stays limited to σ < 1. The Fay asymptote
 (3.25b) is `sawtooth_harmonic_amplitude` / `sawtooth_harmonic_spectrum`. Value-semantic
 tests verify the 1/n harmonic decay, the 1/(1+σ) distance decay, continuity at σ = 1,

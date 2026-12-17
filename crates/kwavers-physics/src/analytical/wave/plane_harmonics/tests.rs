@@ -166,3 +166,36 @@ fn fay_fubini_connection_at_shock() {
     assert!((sawtooth_b1 - 1.0).abs() < 1e-12);
     assert!(sawtooth_b1 > fubini_b1, "sawtooth over-predicts near σ=1");
 }
+
+/// Very high harmonics past the shock, where 2n(1+σ) exceeds the 2²⁰ panel
+/// cap: the large-n expansion 2·P_sh/(nπ)·(1 + 1/(n²D³)) of Blackstock's
+/// (1966) integral replaces an under-resolved quadrature. References are
+/// 4- to 8-fold finer composite Gauss–Legendre evaluations of the same
+/// integral (NumPy, 4·10⁷ panels): B(5·10⁶, 1.01) = 3.07716403231724e-8,
+/// B(10⁶, 2) = 6.033545644017488e-7. The capped quadrature was 4.9·10⁻⁴ off
+/// at the first.
+#[test]
+fn very_high_harmonics_use_the_shock_expansion() {
+    for &(n, sigma, value) in &[
+        (5_000_000_u32, 1.01, 3.077_164_032_317_24e-8),
+        (1_000_000, 2.0, 6.033_545_644_017_488e-7),
+    ] {
+        let got = fubini_harmonic_amplitude(n, sigma);
+        assert!(
+            ((got - value) / value).abs() < 1e-9,
+            "B{n}({sigma}) = {got:e}, want {value:e}"
+        );
+    }
+    // Continuity across the switch at σ = 2: 2n(1+σ) = 2²⁰ between n =
+    // 174 762 (quadrature) and 174 763 (expansion); n·Bₙ is flat there.
+    let below = 174_762.0 * fubini_harmonic_amplitude(174_762, 2.0);
+    let above = 174_763.0 * fubini_harmonic_amplitude(174_763, 2.0);
+    assert!(((above - below) / below).abs() < 1e-9, "{below} vs {above}");
+    // σ ≫ 1: the shock amplitude is π/(1+σ), so B₁ → Fay's 2/(1+σ)
+    // (Hamilton & Blackstock 1998, §4.4.2) without losing it to the
+    // rounding of Φ_sh ≈ π.
+    let sigma = 1e9;
+    let fay = sawtooth_harmonic_amplitude(1, sigma);
+    let got = fubini_harmonic_amplitude(1, sigma);
+    assert!(((got - fay) / fay).abs() < 1e-9, "{got:e} vs Fay {fay:e}");
+}

@@ -32,6 +32,23 @@ mod tests;
 /// directly onto the Fubini series at `σ = 1` would jump the fundamental from
 /// `2J₁(1) ≈ 0.880` to `1`.
 ///
+/// # Very high harmonics
+/// Past `σ = 1` the integral oscillates `n(1+σ)` times over `[Φ_sh, π]`. Once
+/// that needs more than 2²⁰ quadrature panels (`n(1+σ) > 2¹⁹`) and
+/// `n²D³ ≥ 10⁶`, with `D = 1 − σ cos Φ_sh = dθ/dΦ` at the shock, the integral
+/// is replaced by its large-`n` expansion (two integrations by parts; the
+/// `θ = π` end contributes nothing by symmetry):
+/// ```text
+/// Bₙ(σ) ≈ 2 P_sh/(nπ) · (1 + 1/(n² D³))
+/// ```
+/// the 1/n spectrum of a sawtooth whose jump is the Blackstock shock
+/// amplitude `2 P_sh`. It is better than 10⁻⁹ relative wherever it is used
+/// (checked against 2- to 64-fold finer quadrature) and tends to the Fay value
+/// `2/(n(1+σ))` as `σ → ∞`. The Fay value itself is not used there: at high
+/// `n` it is 17 % high at `σ = 1.7` and several-fold high just past `σ = 1`.
+/// In the remaining corner, `n ≳ 10⁷` within about 10⁻³ of `σ = 1`, the
+/// capped quadrature degrades to about 10⁻³ relative.
+///
 /// # Domain
 /// * `n = 0` returns `0` (a zero-mean wave has no DC term).
 /// * `σ < 0` or `σ = NaN` returns `NaN` (no physical distance).
@@ -61,17 +78,33 @@ pub fn fubini_harmonic_amplitude(n: u32, sigma: f64) -> f64 {
         return 2.0 / x * jn(n as usize, x);
     }
     let phi_sh = shock_phase(sigma);
+    // P_sh = sin Φ_sh, taken from Φ_sh = σ sin Φ_sh: near Φ_sh → π (σ ≫ 1)
+    // `sin` of the rounded phase loses the small shock amplitude π/(1+σ).
+    let p_sh = phi_sh / sigma;
     // Phase n·θ = n(Φ − σ sin Φ) advances by at most n(1+σ)·h across a
     // panel of width h, so 2n(1+σ) panels keep each one under a quarter
     // wave, where 5-point Gauss–Legendre is accurate to ~1e-10.
-    let panels = (2.0 * n_f * (1.0 + sigma)).ceil().clamp(32.0, 1_048_576.0) as usize;
+    let wanted_panels = (2.0 * n_f * (1.0 + sigma)).ceil();
+    let slope = 1.0 - sigma * phi_sh.cos();
+    if wanted_panels > MAX_PANELS && n_f * n_f * slope.powi(3) >= ASYMPTOTIC_N2D3 {
+        return 2.0 * p_sh / (n_f * PI) * (1.0 + 1.0 / (n_f * n_f * slope.powi(3)));
+    }
+    let panels = wanted_panels.clamp(32.0, MAX_PANELS) as usize;
     let integral = CompositeQuadrature::new(GaussLegendre5, panels).integrate(
         |phi: f64| (n_f * (phi - sigma * phi.sin())).cos() * phi.cos(),
         phi_sh,
         PI,
     );
-    2.0 / (n_f * PI) * (phi_sh.sin() + integral)
+    2.0 / (n_f * PI) * (p_sh + integral)
 }
+
+/// Most composite Gauss–Legendre panels one post-shock amplitude may use.
+const MAX_PANELS: f64 = 1_048_576.0;
+
+/// `n²D³` from which the two-term large-`n` expansion of the post-shock
+/// integral is accurate to about 10⁻⁹ relative (its error falls as
+/// `(n²D³)⁻²`).
+const ASYMPTOTIC_N2D3: f64 = 1e6;
 
 /// Earnshaw phase `Φ_sh ∈ (0, π)` of the shock for `σ > 1`: the non-zero root
 /// of `Φ = σ sin Φ` (Blackstock 1966). `g(Φ) = Φ − σ sin Φ` is negative just
