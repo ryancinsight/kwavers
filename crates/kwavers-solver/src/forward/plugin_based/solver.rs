@@ -3,6 +3,7 @@
 //! Orchestrates physics simulations using a plugin architecture.
 //! Follows SOLID principles with clear separation of concerns.
 
+use crate::plugin::fields::source_field_component;
 use crate::plugin::Plugin;
 use crate::plugin::PluginManager;
 use kwavers_boundary::Boundary;
@@ -12,7 +13,7 @@ use kwavers_field::mapping::UnifiedFieldType;
 use kwavers_grid::Grid;
 use kwavers_medium::Medium;
 use kwavers_receiver::recorder::traits::RecorderTrait;
-use kwavers_source::{Source, SourceField};
+use kwavers_source::Source;
 use leto::Array3;
 use log::{debug, info};
 use std::sync::Arc;
@@ -122,12 +123,7 @@ impl PluginBasedSolver {
     ///
     pub fn add_source(&mut self, source: Box<dyn Source>) -> KwaversResult<()> {
         let source: Arc<dyn Source> = Arc::from(source);
-        let required_field = match source.source_type() {
-            SourceField::Pressure => UnifiedFieldType::Pressure,
-            SourceField::VelocityX => UnifiedFieldType::VelocityX,
-            SourceField::VelocityY => UnifiedFieldType::VelocityY,
-            SourceField::VelocityZ => UnifiedFieldType::VelocityZ,
-        };
+        let required_field = source_field_component(source.source_type());
         self.field_registry.register_field(required_field)?;
 
         let mask = clone_mask(&source.create_mask(&self.grid));
@@ -155,12 +151,7 @@ impl PluginBasedSolver {
 
         let mut required_fields = Vec::new();
         for source in &self.sources {
-            let field = match source.source_type() {
-                SourceField::Pressure => UnifiedFieldType::Pressure,
-                SourceField::VelocityX => UnifiedFieldType::VelocityX,
-                SourceField::VelocityY => UnifiedFieldType::VelocityY,
-                SourceField::VelocityZ => UnifiedFieldType::VelocityZ,
-            };
+            let field = source_field_component(source.source_type());
             required_fields.push(field);
         }
         self.field_registry.register_fields(&required_fields)?;
@@ -178,12 +169,7 @@ impl PluginBasedSolver {
                 continue;
             }
 
-            let field_type = match source.source_type() {
-                SourceField::Pressure => UnifiedFieldType::Pressure,
-                SourceField::VelocityX => UnifiedFieldType::VelocityX,
-                SourceField::VelocityY => UnifiedFieldType::VelocityY,
-                SourceField::VelocityZ => UnifiedFieldType::VelocityZ,
-            };
+            let field_type = source_field_component(source.source_type());
 
             if let Ok(mut field) = self.field_registry.get_field_mut(field_type) {
                 leto_ops::zip_mut_with(&mut field, &mask.view(), |d, s| {
@@ -254,12 +240,7 @@ impl PluginBasedSolver {
 
         // Apply sources
         for (source, mask) in self.sources.iter().zip(self.source_masks.iter()) {
-            let field_type = match source.source_type() {
-                SourceField::Pressure => UnifiedFieldType::Pressure,
-                SourceField::VelocityX => UnifiedFieldType::VelocityX,
-                SourceField::VelocityY => UnifiedFieldType::VelocityY,
-                SourceField::VelocityZ => UnifiedFieldType::VelocityZ,
-            };
+            let field_type = source_field_component(source.source_type());
 
             if let Ok(mut field) = self.field_registry.get_field_mut(field_type) {
                 let amplitude = source.amplitude(t);

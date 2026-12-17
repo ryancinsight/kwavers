@@ -90,23 +90,14 @@ impl SpectralCouplingInterface {
         sem_nodes: &[usize],
         pstd_grid: &Grid,
         sem_mesh: &TetrahedralMesh,
-        config: &PstdSemCouplingConfig,
+        _config: &PstdSemCouplingConfig,
     ) -> KwaversResult<Array2<f64>> {
-        let n_pstd = pstd_points.len();
-        let n_sem = sem_nodes.len();
-        let mut transform = Array2::<f64>::zeros((n_pstd, n_sem));
-
-        for (i, &(pi, pj, pk)) in pstd_points.iter().enumerate() {
-            let (x, y, z) = pstd_grid.indices_to_coordinates(pi, pj, pk);
-            let weights = Self::compute_sem_weights(x, y, z, sem_nodes, sem_mesh, config)?;
-            for (j, &weight) in weights.iter().enumerate() {
-                if j < n_sem {
-                    transform[[i, j]] = weight;
-                }
-            }
-        }
-
-        Ok(transform)
+        let targets: Vec<[f64; 3]> = pstd_points
+            .iter()
+            .map(|&(i, j, k)| grid_point(pstd_grid, i, j, k))
+            .collect();
+        let sources = sem_node_points(sem_nodes, sem_mesh)?;
+        resampling_matrix(&targets, &sources, pstd_grid.min_spacing())
     }
 
     fn compute_projection_matrix(
@@ -114,105 +105,81 @@ impl SpectralCouplingInterface {
         sem_nodes: &[usize],
         pstd_grid: &Grid,
         sem_mesh: &TetrahedralMesh,
-        config: &PstdSemCouplingConfig,
+        _config: &PstdSemCouplingConfig,
     ) -> KwaversResult<Array2<f64>> {
-        let n_pstd = pstd_points.len();
-        let n_sem = sem_nodes.len();
-        let mut projection = Array2::<f64>::zeros((n_sem, n_pstd));
+        let targets = sem_node_points(sem_nodes, sem_mesh)?;
+        let sources: Vec<[f64; 3]> = pstd_points
+            .iter()
+            .map(|&(i, j, k)| grid_point(pstd_grid, i, j, k))
+            .collect();
+        resampling_matrix(&targets, &sources, pstd_grid.min_spacing())
+    }
+}
 
-        for (i, &sem_node_idx) in sem_nodes.iter().enumerate() {
-            let sem_node = &sem_mesh.nodes[sem_node_idx];
-            let x = sem_node.coordinates[0];
-            let y = sem_node.coordinates[1];
-            let z = sem_node.coordinates[2];
+fn grid_point(grid: &Grid, i: usize, j: usize, k: usize) -> [f64; 3] {
+    let (x, y, z) = grid.indices_to_coordinates(i, j, k);
+    [x, y, z]
+}
 
-            let weights = Self::compute_pstd_weights(x, y, z, pstd_points, pstd_grid, config)?;
-            for (j, &weight) in weights.iter().enumerate() {
-                if j < n_pstd {
-                    projection[[i, j]] = weight;
+fn sem_node_points(
+    sem_nodes: &[usize],
+    sem_mesh: &TetrahedralMesh,
+) -> KwaversResult<Vec<[f64; 3]>> {
+    sem_nodes
+        .iter()
+        .map(|&n| {
+            sem_mesh
+                .nodes
+                .get(n)
+                .map(|node| node.coordinates)
+                .ok_or_else(|| {
+                    KwaversError::InvalidInput(format!("SEM interface node {n} is not in the mesh"))
+                })
+        })
+        .collect()
+}
+
+/// Rows of resampling weights from `sources` onto each of `targets`.
+///
+/// Moving-least-squares shape functions with a linear basis and a Gaussian
+/// weight one grid spacing `h` wide (Lancaster & Salkauskas 1981, Math.
+/// Comp. 37(155):141, Eq. 2.4): `φⱼ(x) = wⱼ(x)·p(xⱼ − x)ᵀ·A⁺(x)·e₀` with
+/// `A = Σⱼ wⱼ p pᵀ`, `p(d) = [1, d/h]`. Each row sums to 1 and reproduces
+/// linear fields exactly (`Σⱼ φⱼ xⱼ = x`), so a continuous linear trace is a
+/// fixed point of the exchange; the pseudo-inverse keeps that on the spanned
+/// subspace when the sources are coplanar. A source that coincides with the
+/// target is injected (`φ = δ`). The former kernel was a Gaussian of width
+/// `0.1·coupling_order` *metres* (0.4 m on a 1 mm grid), which averaged the
+/// whole interface (#1419).
+fn resampling_matrix(
+    targets: &[[f64; 3]],
+    sources: &[[f64; 3]],
+    h: f64,
+) -> KwaversResult<Array2<f64>> {
+    let mut weights = Array2::<f64>::zeros((targets.len(), sources.len()));
+    let mut moment = Array2::<f64>::zeros((4, 4));
+    let basis =
+        |x: &[f64; 3], s: &[f64; 3]| [1.0, (s[0] - x[0]) / h, (s[1] - x[1]) / h, (s[2] - x[2]) / h];
+    for (row, x) in targets.iter().enumerate() {
+        let squared = |s: &[f64; 3]| basis(x, s)[1..].iter().map(|d| d * d).sum::<f64>();
+        if let Some(col) = sources.iter().position(|s| squared(s) < 1e-18) {
+            weights[[row, col]] = 1.0;
+            continue;
+        }
+        moment.fill(0.0);
+        for s in sources {
+            let (p, w) = (basis(x, s), (-0.5 * squared(s)).exp());
+            for a in 0..4 {
+                for b in 0..4 {
+                    moment[[a, b]] += w * p[a] * p[b];
                 }
             }
         }
-
-        Ok(projection)
+        let inverse = leto_ops::pinv(&moment.view())?;
+        for (col, s) in sources.iter().enumerate() {
+            let (p, w) = (basis(x, s), (-0.5 * squared(s)).exp());
+            weights[[row, col]] = w * (0..4).map(|a| p[a] * inverse[[a, 0]]).sum::<f64>();
+        }
     }
-
-    fn compute_sem_weights(
-        x: f64,
-        y: f64,
-        z: f64,
-        sem_nodes: &[usize],
-        sem_mesh: &TetrahedralMesh,
-        config: &PstdSemCouplingConfig,
-    ) -> KwaversResult<Vec<f64>> {
-        let mut weights = Vec::new();
-        let mut total_weight = 0.0;
-
-        for &node_idx in sem_nodes {
-            if node_idx >= (sem_mesh.nodes.len()) {
-                continue;
-            }
-            let node = &sem_mesh.nodes[node_idx];
-            let dx = x - node.coordinates[0];
-            let dy = y - node.coordinates[1];
-            let dz = z - node.coordinates[2];
-            let distance = dz.mul_add(dz, dx.mul_add(dx, dy * dy)).sqrt();
-
-            let sigma = config.coupling_order as f64 * 0.1;
-            let weight = if distance < 1e-12 {
-                1.0
-            } else {
-                (-distance * distance / (2.0 * sigma * sigma)).exp()
-            };
-
-            weights.push(weight);
-            total_weight += weight;
-        }
-
-        if total_weight > 1e-12 {
-            for weight in &mut weights {
-                *weight /= total_weight;
-            }
-        }
-
-        Ok(weights)
-    }
-
-    fn compute_pstd_weights(
-        x: f64,
-        y: f64,
-        z: f64,
-        pstd_points: &[(usize, usize, usize)],
-        pstd_grid: &Grid,
-        config: &PstdSemCouplingConfig,
-    ) -> KwaversResult<Vec<f64>> {
-        let mut weights = Vec::new();
-        let mut total_weight = 0.0;
-
-        for &(pi, pj, pk) in pstd_points {
-            let (px, py, pz) = pstd_grid.indices_to_coordinates(pi, pj, pk);
-            let dx = x - px;
-            let dy = y - py;
-            let dz = z - pz;
-            let distance = dz.mul_add(dz, dx.mul_add(dx, dy * dy)).sqrt();
-
-            let sigma = config.coupling_order as f64 * 0.1;
-            let weight = if distance < 1e-12 {
-                1.0
-            } else {
-                (-distance * distance / (2.0 * sigma * sigma)).exp()
-            };
-
-            weights.push(weight);
-            total_weight += weight;
-        }
-
-        if total_weight > 1e-12 {
-            for weight in &mut weights {
-                *weight /= total_weight;
-            }
-        }
-
-        Ok(weights)
-    }
+    Ok(weights)
 }

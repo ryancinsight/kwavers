@@ -1,27 +1,14 @@
 //! IVP staggered leapfrog velocity initialisation for `PSTDSolver`.
 
 use super::PSTDSolver;
+use crate::forward::pstd::implementation::core::stepper::acoustic_state::{
+    split_pressure_into_density, SplitDensity,
+};
 use kwavers_core::error::KwaversResult;
 use kwavers_math::fft::{Complex64, Fft3dInOutExt};
 use leto::Array1;
 use leto::Array3 as LetoArray3;
-use moirai_parallel::{enumerate_mut_with, for_each_chunk_triple_mut_enumerated_with, Adaptive};
-
-const DENSE_IVP_CHUNK: usize = 4096;
-
-struct DensitySeedFields<'a> {
-    rhox: &'a mut LetoArray3<f64>,
-    rhoy: &'a mut LetoArray3<f64>,
-    rhoz: &'a mut LetoArray3<f64>,
-    pressure: &'a LetoArray3<f64>,
-    c0: &'a LetoArray3<f64>,
-}
-
-struct DensitySeedConfig {
-    divisor: f64,
-    has_y: bool,
-    has_z: bool,
-}
+use moirai_parallel::{enumerate_mut_with, Adaptive};
 
 #[derive(Clone, Copy)]
 enum GradientAxis {
@@ -55,89 +42,6 @@ fn sinc_from_source_kappa(kap: f64) -> f64 {
         1.0
     } else {
         theta.sin() / theta
-    }
-}
-
-fn seed_density_components_from_pressure(fields: DensitySeedFields<'_>, config: DensitySeedConfig) {
-    let DensitySeedFields {
-        rhox,
-        rhoy,
-        rhoz,
-        pressure,
-        c0,
-    } = fields;
-    assert_eq!(
-        rhox.shape(),
-        rhoy.shape(),
-        "invariant: PSTD IVP rhox and rhoy shapes match"
-    );
-    assert_eq!(
-        rhox.shape(),
-        rhoz.shape(),
-        "invariant: PSTD IVP rhox and rhoz shapes match"
-    );
-    assert_eq!(
-        rhox.shape(),
-        pressure.shape(),
-        "invariant: PSTD IVP density shape matches pressure shape"
-    );
-    assert_eq!(
-        rhox.shape(),
-        c0.shape(),
-        "invariant: PSTD IVP density shape matches sound-speed shape"
-    );
-
-    let used_dense_path = match (
-        rhox.as_slice_mut(),
-        rhoy.as_slice_mut(),
-        rhoz.as_slice_mut(),
-        pressure.as_slice(),
-        c0.as_slice(),
-    ) {
-        (Some(rx_values), Some(ry_values), Some(rz_values), Some(p_values), Some(c_values)) => {
-            for_each_chunk_triple_mut_enumerated_with::<Adaptive, _, _, _, _>(
-                rx_values,
-                ry_values,
-                rz_values,
-                DENSE_IVP_CHUNK,
-                |chunk_index, rx_chunk, ry_chunk, rz_chunk| {
-                    let start = chunk_index * DENSE_IVP_CHUNK;
-                    for (offset, rx) in rx_chunk.iter_mut().enumerate() {
-                        let index = start + offset;
-                        let c = c_values[index];
-                        let share = if c > 1e-6 {
-                            p_values[index] / (c * c) / config.divisor
-                        } else {
-                            0.0
-                        };
-                        *rx = share;
-                        ry_chunk[offset] = if config.has_y { share } else { 0.0 };
-                        rz_chunk[offset] = if config.has_z { share } else { 0.0 };
-                    }
-                },
-            );
-            true
-        }
-        _ => false,
-    };
-
-    if !used_dense_path {
-        let [nx, ny, nz] = rhox.shape();
-        for k in 0..nz {
-            for j in 0..ny {
-                for i in 0..nx {
-                    let c = c0[[i, j, k]];
-                    let share = if c > 1e-6 {
-                        pressure[[i, j, k]] / (c * c) / config.divisor
-                    } else {
-                        0.0
-                    };
-                    rhox[[i, j, k]] = share;
-                    rhoy[[i, j, k]] = if config.has_y { share } else { 0.0 };
-                    rhoz[[i, j, k]] = if config.has_z { share } else { 0.0 };
-                }
-            }
-        }
     }
 }
 
@@ -248,22 +152,17 @@ impl PSTDSolver {
     /// # Errors
     /// Propagates [`Self::initialize_ivp_velocity`] failures.
     pub(crate) fn seed_ivp_from_pressure(&mut self) -> KwaversResult<()> {
-        let has_y = self.grid.ny > 1;
-        let has_z = self.grid.nz > 1;
-        let divisor = (1 + has_y as usize + has_z as usize) as f64;
-        seed_density_components_from_pressure(
-            DensitySeedFields {
+        let active = self.active_density_axes();
+        split_pressure_into_density(
+            SplitDensity {
                 rhox: &mut self.rhox,
                 rhoy: &mut self.rhoy,
                 rhoz: &mut self.rhoz,
                 pressure: &self.fields.p,
                 c0: &self.materials.c0,
             },
-            DensitySeedConfig {
-                divisor,
-                has_y,
-                has_z,
-            },
+            active,
+            |rho, share| *rho = share,
         );
         self.initialize_ivp_velocity()
     }

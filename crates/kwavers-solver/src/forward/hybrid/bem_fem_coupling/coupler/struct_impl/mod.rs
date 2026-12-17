@@ -54,17 +54,9 @@ impl BemFemCoupler {
 
         let bem_config = BemConfig::default();
         let boundary_verts: Vec<[f64; 3]> = fem_mesh.nodes.iter().map(|n| n.coordinates).collect();
-        let boundary_tris: Vec<[usize; 3]> = fem_mesh
-            .boundary_faces
-            .keys()
-            .filter_map(|face| {
-                if (face.len()) == 3 {
-                    Some([face[0], face[1], face[2]])
-                } else {
-                    None
-                }
-            })
-            .collect();
+        // Outward-wound triangles: the sorted `boundary_faces` keys carry no
+        // winding, which left about half of the BEM normals inward (#1421).
+        let boundary_tris = fem_mesh.oriented_boundary_faces();
         let bem_solver = BemSolver::new(bem_config, boundary_verts, boundary_tris)?;
 
         Ok(Self {
