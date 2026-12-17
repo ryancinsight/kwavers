@@ -93,27 +93,53 @@ fn pressure_at(fields: &Array4<f64>, index: (usize, usize, usize)) -> f64 {
     ]]
 }
 
+fn total_pressure(fields: &Array4<f64>) -> f64 {
+    fields
+        .index_axis::<3>(0, UnifiedFieldType::Pressure.index())
+        .unwrap()
+        .iter()
+        .sum()
+}
+
 #[test]
 fn pressure_source_radiates_identically_in_every_region_type() {
     // Source 5 cells from every face of a whole-grid Hybrid region, where the
     // raised-cosine PSTD weight w(5) = 1. Before #1423 only the FDTD copy was
     // sourced, so PSTD regions and Hybrid interiors returned an all-zero field.
     let src = (6, 6, 6);
-    let sources = [point_source(src, 1.0e3)];
+    let amplitude = 1.0e3;
+    let sources = [point_source(src, amplitude)];
     let fdtd = step_once(&[whole_grid(DomainType::FDTD)], &sources);
     let pstd = step_once(&[whole_grid(DomainType::PSTD)], &sources);
     let hybrid = step_once(&[whole_grid(DomainType::Hybrid)], &sources);
 
-    for (name, fields) in [("FDTD", &fdtd), ("PSTD", &pstd), ("Hybrid", &hybrid)] {
-        let p = pressure_at(fields, src);
+    // One step of the linear acoustic system from rest moves the injected
+    // excess pressure outwards, p(src) = s·(1 − (cΔt)²·λ), where λ is the
+    // centre weight of the discrete Laplacian: 7.5/Δx² for 4th-order FD and
+    // π²/Δx² for the spectral operator (Treeby & Cox 2010, Eq. 9-11). At
+    // cΔt/Δx = 0.15 both keep ≈ 80 % of s with the same sign, so a source must
+    // give the same amplitude to within 10 % whichever solver owns its cell.
+    // Before the PSTD split densities took the source, PSTD returned
+    // −219 Pa against FDTD's +829 Pa.
+    let p_fdtd = pressure_at(&fdtd, src);
+    let p_pstd = pressure_at(&pstd, src);
+    assert!(p_fdtd > 0.5 * amplitude, "FDTD source lost: p = {p_fdtd}");
+    assert!(
+        (p_pstd - p_fdtd).abs() <= 0.1 * p_fdtd,
+        "PSTD region radiates {p_pstd} Pa where FDTD radiates {p_fdtd} Pa"
+    );
+    // The divergence term integrates to zero away from the PML, so one step
+    // conserves the injected excess pressure Σp = s in both region types.
+    for (name, fields) in [("FDTD", &fdtd), ("PSTD", &pstd)] {
+        let total = total_pressure(fields);
         assert!(
-            p.abs() > 1.0e2,
-            "{name} region must keep the injected source, got p = {p}"
+            (total - amplitude).abs() <= 0.05 * amplitude,
+            "{name} region must conserve the injected source: Σp = {total}"
         );
     }
     // Deep in the Hybrid region the blend is pure PSTD, so it must equal the
     // PSTD-region result exactly once the source reaches both sub-solvers.
-    assert_eq!(pressure_at(&hybrid, src), pressure_at(&pstd, src));
+    assert_eq!(pressure_at(&hybrid, src), p_pstd);
 }
 
 #[test]
@@ -224,3 +250,4 @@ fn construction_and_dynamic_update_decompose_the_callers_medium() {
     solver.update_decomposition(&fields, &medium).unwrap();
     assert_eq!(solver.regions, from_medium);
 }
+

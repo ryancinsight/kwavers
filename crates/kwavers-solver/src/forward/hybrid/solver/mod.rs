@@ -11,6 +11,7 @@ use kwavers_field::wave::WaveFields;
 use kwavers_grid::Grid;
 use leto::Array3;
 
+mod assembly;
 mod construction;
 mod interface_impl;
 mod stepping;
