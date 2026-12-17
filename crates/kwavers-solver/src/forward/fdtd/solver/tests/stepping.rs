@@ -91,17 +91,17 @@ fn the_fused_velocity_update_is_the_sweep_then_the_pass_to_the_bit() {
             (
                 leto_ops::Axis::X,
                 &solver.fields.ux,
-                &solver.staggered_density[0],
+                solver.staggered_density.face(&solver.materials.rho0, 0),
             ),
             (
                 leto_ops::Axis::Y,
                 &solver.fields.uy,
-                &solver.staggered_density[1],
+                solver.staggered_density.face(&solver.materials.rho0, 1),
             ),
             (
                 leto_ops::Axis::Z,
                 &solver.fields.uz,
-                &solver.staggered_density[2],
+                solver.staggered_density.face(&solver.materials.rho0, 2),
             ),
         ]
         .map(|(axis, velocity, density)| {
