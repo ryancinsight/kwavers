@@ -5,7 +5,8 @@
 //! and absorption. This builder produces a [`HeterogeneousMedium`] whose every
 //! acoustic field — density, sound speed,
 //! absorption prefactor α₀, exponent y, and B/A — is mapped per-voxel from
-//! Hounsfield units via `HuAcousticModel`, with the non-acoustic fields
+//! Hounsfield units via `HuAcousticModel` (air segment included), with the
+//! non-acoustic fields
 //! (thermal, optical, bubble, elastic, viscous) broadcast from a homogeneous
 //! `background` medium. See book Ch4 §4.5.
 //!
@@ -33,8 +34,8 @@ use leto::Array3;
 /// tissue-varying [`HeterogeneousMedium`].
 ///
 /// The HU→property calibration (`HuAcousticModel`) and the background medium
-/// are both overridable; defaults are the Schneider (1996) calibration and a
-/// water background.
+/// are both overridable; defaults are the Schneider (1996) calibration with
+/// the dry-air plateau and a water background.
 #[derive(Debug)]
 pub struct CtMediumBuilder<'a> {
     ct: &'a Array3<f64>,
@@ -46,7 +47,8 @@ pub struct CtMediumBuilder<'a> {
 
 impl<'a> CtMediumBuilder<'a> {
     /// Start a builder over a CT volume (standard Hounsfield units) and the
-    /// simulation grid. Defaults: Schneider calibration, water background.
+    /// simulation grid. Defaults: Schneider calibration with the air plateau,
+    /// water background.
     #[must_use]
     pub fn new(ct: &'a Array3<f64>, grid: &'a Grid) -> Self {
         Self {
@@ -108,7 +110,7 @@ impl<'a> CtMediumBuilder<'a> {
             })?;
 
         // Schneider ρ, c, α, y and B/A, unless a piecewise cranial profile is
-        // supplied. Absorption fraction and thermal endpoints always follow
+        // supplied. Absorption fraction and thermal endpoints follow
         // `HuAcousticModel`, so a Kosciessa bracket still moves those fields.
         if let Some(profile) = cranial {
             medium.reference_frequency = CT_LOSS_REFERENCE_FREQUENCY;
@@ -241,5 +243,36 @@ mod tests {
             a_bone > a_soft && a_soft >= 0.0,
             "soft={a_soft} bone={a_bone}"
         );
+    }
+
+    // `CtMediumBuilder::new` is the default constructor. HU -1000 is air
+    // (1.204 kg/m³, 343 m/s) and a water/air interface transmits ≈ 0.11%.
+    // HU 1000 stays on the Schneider bone slope.
+    #[test]
+    fn default_constructor_maps_air_to_physical_transmission() {
+        let grid = Grid::new(2, 1, 1, 1e-3, 1e-3, 1e-3).expect("valid grid");
+        let mut ct = Array3::<f64>::zeros((2, 1, 1));
+        ct[[0, 0, 0]] = -1000.0;
+        ct[[1, 0, 0]] = 1000.0;
+        let medium = CtMediumBuilder::new(&ct, &grid).build().unwrap();
+        let model = HuAcousticModel::default();
+
+        let rho_air = medium.density(0, 0, 0).into_base();
+        let c_air = medium.sound_speed(0, 0, 0).into_base();
+        let rho_water = model.density(0.0);
+        let c_water = model.sound_speed(0.0);
+        assert_eq!(rho_air, model.density(-1000.0));
+        assert_eq!(c_air, model.sound_speed(-1000.0));
+        assert!((rho_air - 1.204).abs() < 1e-12);
+        assert!((c_air - 343.0).abs() < 1e-12);
+        let ratio = (rho_air * c_air) / (rho_water * c_water);
+        let transmitted = 4.0 * ratio / (1.0 + ratio).powi(2);
+        assert!(
+            (transmitted - 0.001_100_652_531_669_478_8).abs() < 1e-12,
+            "water/air intensity transmission {transmitted}"
+        );
+        assert_eq!(medium.density(1, 0, 0).into_base(), model.density(1000.0));
+        assert!((model.density(1000.0) - (1000.0 + 0.96 * 1000.0)).abs() < 1e-9);
+        assert!((model.sound_speed(1000.0) - (1500.0 + 0.76 * 1000.0)).abs() < 1e-9);
     }
 }

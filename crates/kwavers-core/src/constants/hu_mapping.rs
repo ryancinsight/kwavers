@@ -24,9 +24,12 @@
 //! scanner calibration.
 //!
 //! [`CranialHuProfile`] is a separate piecewise gas/fat/water/cortical profile.
-//! It does not replace [`HuAcousticModel::default`]: the default keeps the
-//! Schneider density and sound-speed slopes, the attenuation-weighted
-//! absorption fraction, and the endpoints the Kosciessa brackets overwrite.
+//! [`HuAcousticModel::default`] keeps the Schneider density and sound-speed
+//! slopes at and above the fat anchor (HU -100). At and below the shared air
+//! anchor (HU -950) density and sound speed are dry air, with a linear lung
+//! segment between the two anchors. Kosciessa brackets overwrite the
+//! absorption, fraction, and thermal endpoints and leave the density and
+//! sound-speed map, air segment included.
 //!
 //! ## References
 //! - Schneider U, Pedroni E, Lomax A (1996). *Phys. Med. Biol.* 41(1), 111–124.
@@ -47,6 +50,11 @@ use crate::error::{KwaversError, KwaversResult};
 use crate::units::{
     reference_loss_from_decibels_per_centimetre, reference_loss_to_decibels_per_centimetre,
 };
+
+/// Standard HU of the dry-air plateau on both default calibrations.
+const REFERENCE_AIR_HU: f64 = -950.0;
+/// Standard HU where the default Schneider slopes resume (fat).
+const REFERENCE_FAT_HU: f64 = -100.0;
 use aequitas::systems::si::quantities::{
     AcousticImpedance, Dimensionless, Frequency, MassDensity, ReciprocalLength, Velocity,
 };
@@ -116,6 +124,19 @@ pub struct HuAcousticModel {
     pub sound_speed_per_hu_bone: f64,
     /// Lower sound-speed clamp (air) [m·s⁻¹].
     pub sound_speed_floor: f64,
+    /// Standard HU at and below which density and sound speed are the air floors.
+    ///
+    /// The reference value is −950, the gas anchor of [`CranialHuProfile::default`].
+    /// Require `air_hu < fat_hu` for a lung segment; otherwise every voxel at or
+    /// below `air_hu` is air and the Schneider line covers the rest.
+    pub air_hu: f64,
+    /// Standard HU where the air–fat segment rejoins the Schneider slopes.
+    ///
+    /// The reference value is −100 (fat). Tissue and bone at and above this
+    /// coordinate keep the Schneider density and sound-speed slopes. The
+    /// reference configuration has `fat_hu < 0`, so the water kink stays on
+    /// the Schneider line.
+    pub fat_hu: f64,
     /// HU at which a voxel is fully cortical bone (bone-fraction denominator).
     pub cortical_hu: f64,
     /// Soft-tissue absorption prefactor α₀ [dB·cm⁻¹·MHz⁻ʸ].
@@ -145,8 +166,9 @@ pub struct HuAcousticModel {
 }
 
 impl Default for HuAcousticModel {
-    /// Schneider (1996) whole-range linear density and sound speed, with
-    /// Aubry/Connor soft↔cortical absorption blend and air floors.
+    /// Schneider (1996) density and sound speed from the fat anchor upward,
+    /// the shared air plateau at and below HU -950, and the Aubry/Connor
+    /// soft↔cortical absorption blend.
     fn default() -> Self {
         Self {
             density_water: DENSITY_WATER_NOMINAL,           // 1000
@@ -156,6 +178,8 @@ impl Default for HuAcousticModel {
             sound_speed_per_hu_soft: 0.50,                  // Schneider, HU < 0
             sound_speed_per_hu_bone: 0.76, // Schneider, HU ≥ 0 (≈ Webb 120 kVp 0.75)
             sound_speed_floor: SOUND_SPEED_AIR, // 343
+            air_hu: REFERENCE_AIR_HU,      // -950, dry-air plateau
+            fat_hu: REFERENCE_FAT_HU,      // -100, Schneider resumes
             cortical_hu: 1000.0,           // HU of fully cortical bone
             absorption_soft: ACOUSTIC_ABSORPTION_BRAIN, // 0.5 dB/cm/MHz
             absorption_bone: ACOUSTIC_ABSORPTION_SKULL_MIN, // 8.0 dB/cm/MHz
@@ -178,23 +202,43 @@ impl Default for HuAcousticModel {
 impl HuAcousticModel {
     /// Mass density [kg·m⁻³] for a standard-HU voxel.
     ///
-    /// `ρ(HU) = max(ρ_water + (dρ/dHU)·HU, ρ_floor)` — a continuous, strictly
-    /// increasing fit (above the floor) that resolves fat (HU ≈ −100 → ~904),
-    /// water (0 → 1000), muscle (≈ 50 → ~1048), and cortical bone (1000 → ~1960).
+    /// Air plateau `ρ_floor` at and below [`Self::air_hu`], linear from that
+    /// plateau to the Schneider density at [`Self::fat_hu`], then
+    /// `ρ(HU) = max(ρ_water + (dρ/dHU)·HU, ρ_floor)`. Continuous at both
+    /// joints. The reference fit resolves air (HU ≤ −950 → 1.204), fat
+    /// (−100 → 904), water (0 → 1000), muscle (≈ 50 → 1048), and cortical
+    /// bone (1000 → 1960). Absorption does not follow this segment.
     #[must_use]
     pub fn density(&self, hu: f64) -> f64 {
+        self.with_air_segment(hu, self.density_floor, |model, h| {
+            model.schneider_density(h)
+        })
+    }
+
+    /// Sound speed [m·s⁻¹] for a standard-HU voxel.
+    ///
+    /// Air plateau `c_floor` at and below [`Self::air_hu`], linear from that
+    /// plateau to the Schneider speed at [`Self::fat_hu`], then the bilinear
+    /// Schneider fit (soft-tissue slope for HU < 0, bone slope for HU ≥ 0),
+    /// still clamped to the air floor. Continuous at the air anchor, the fat
+    /// anchor, and the water crossing. The reference plateau is 343 m/s, so
+    /// HU −1000 is air rather than the Schneider extrapolation at 1000 m/s.
+    #[must_use]
+    pub fn sound_speed(&self, hu: f64) -> f64 {
+        self.with_air_segment(hu, self.sound_speed_floor, |model, h| {
+            model.schneider_sound_speed(h)
+        })
+    }
+
+    /// Schneider density, including the air floor, with no lung segment.
+    fn schneider_density(&self, hu: f64) -> f64 {
         self.density_per_hu
             .mul_add(hu, self.density_water)
             .max(self.density_floor)
     }
 
-    /// Sound speed [m·s⁻¹] for a standard-HU voxel.
-    ///
-    /// Bilinear Schneider fit: the slope steepens at the water crossing
-    /// (soft-tissue slope for HU < 0, bone slope for HU ≥ 0), clamped to the air
-    /// floor for deep-negative (gas) voxels. Continuous at HU = 0.
-    #[must_use]
-    pub fn sound_speed(&self, hu: f64) -> f64 {
+    /// Bilinear Schneider sound speed, including the air floor.
+    fn schneider_sound_speed(&self, hu: f64) -> f64 {
         let slope = if hu < 0.0 {
             self.sound_speed_per_hu_soft
         } else {
@@ -203,6 +247,24 @@ impl HuAcousticModel {
         slope
             .mul_add(hu, self.sound_speed_water)
             .max(self.sound_speed_floor)
+    }
+
+    /// Air plateau, linear lung segment, then `schneider` at and above `fat_hu`.
+    fn with_air_segment(&self, hu: f64, air: f64, schneider: impl Fn(&Self, f64) -> f64) -> f64 {
+        // A non-finite HU is not a material. `.max` would otherwise turn NaN
+        // into the air floor.
+        if !hu.is_finite() {
+            return f64::NAN;
+        }
+        if hu <= self.air_hu {
+            return air;
+        }
+        if self.air_hu < self.fat_hu && hu < self.fat_hu {
+            let weight = (hu - self.air_hu) / (self.fat_hu - self.air_hu);
+            let fat = schneider(self, self.fat_hu);
+            return (1.0 - weight).mul_add(air, weight * fat);
+        }
+        schneider(self, hu)
     }
 
     /// Bone volume fraction `φ = clamp(HU / cortical_HU, 0, 1)` — the porosity
@@ -409,6 +471,67 @@ mod tests {
             m.absorption_fraction(250.0) > m.absorption_fraction(500.0)
                 && m.absorption_fraction(500.0) > m.absorption_fraction(750.0)
         );
+    }
+
+    // HU -1000 is the air plateau: ρ ≈ 1.204 kg/m³, c = 343 m/s. The
+    // water/air intensity transmission is 4Z_a Z_w / (Z_a + Z_w)² ≈ 0.11%.
+    // Schneider tissue and bone stay on the linear slopes.
+    #[test]
+    fn default_air_range_transmits_like_physical_air() {
+        use crate::constants::fundamental::SOUND_SPEED_AIR;
+
+        let m = HuAcousticModel::default();
+        assert_eq!(m.density(-1000.0), DENSITY_AIR);
+        assert_eq!(m.density(-1024.0), DENSITY_AIR);
+        assert_eq!(m.density(m.air_hu), DENSITY_AIR);
+        assert_eq!(m.sound_speed(-1000.0), SOUND_SPEED_AIR);
+        assert_eq!(m.sound_speed(-1024.0), SOUND_SPEED_AIR);
+        assert_eq!(m.sound_speed(m.air_hu), SOUND_SPEED_AIR);
+        let cranial = super::CranialHuProfile::default();
+        for hu in [-1024.0, -1000.0, m.air_hu, -800.0, m.fat_hu] {
+            assert!(
+                (m.density(hu) - cranial.density(hu)).abs() < 1e-9,
+                "density at {hu}"
+            );
+            assert!(
+                (m.sound_speed(hu) - cranial.sound_speed(hu)).abs() < 1e-9,
+                "sound speed at {hu}"
+            );
+        }
+
+        let z_air = m.density(-1000.0) * m.sound_speed(-1000.0);
+        let z_water = m.density(0.0) * m.sound_speed(0.0);
+        let ratio = z_air / z_water;
+        let transmitted = 4.0 * ratio / (1.0 + ratio).powi(2);
+        let reflected = ((ratio - 1.0) / (ratio + 1.0)).powi(2);
+        assert!(
+            (transmitted - 0.001_100_652_531_669_478_8).abs() < 1e-12,
+            "water/air intensity transmission {transmitted}"
+        );
+        assert!((transmitted + reflected - 1.0).abs() < 1e-12);
+
+        // Fat, water, and cortical bone stay on the Schneider line.
+        assert!((m.density(-100.0) - (1000.0 + 0.96 * -100.0)).abs() < 1e-9);
+        assert!((m.sound_speed(-100.0) - (1500.0 + 0.50 * -100.0)).abs() < 1e-9);
+        assert!((m.density(0.0) - 1000.0).abs() < 1e-12);
+        assert!((m.sound_speed(0.0) - 1500.0).abs() < 1e-12);
+        assert!((m.density(1000.0) - (1000.0 + 0.96 * 1000.0)).abs() < 1e-9);
+        assert!((m.sound_speed(1000.0) - (1500.0 + 0.76 * 1000.0)).abs() < 1e-9);
+        assert!((m.density(50.0) - (1000.0 + 0.96 * 50.0)).abs() < 1e-9);
+
+        // C0 at the air plateau, the fat rejoin, and the water kink.
+        for hu in [m.air_hu, m.fat_hu, 0.0] {
+            assert!(
+                (m.density(hu - 1e-6) - m.density(hu + 1e-6)).abs() < 1e-4,
+                "density jump at {hu}"
+            );
+            assert!(
+                (m.sound_speed(hu - 1e-6) - m.sound_speed(hu + 1e-6)).abs() < 1e-4,
+                "sound-speed jump at {hu}"
+            );
+        }
+        assert!(m.density(-800.0) > DENSITY_AIR && m.density(-800.0) < m.density(-100.0));
+        assert!(m.density(f64::NAN).is_nan());
     }
 }
 
@@ -631,9 +754,16 @@ impl Default for CranialHuProfile {
         // atmospheric absorption law. B/A = gamma - 1 for ideal diatomic gas.
         Self {
             points: [
-                point(-950.0, DENSITY_AIR, SOUND_SPEED_AIR, 0.0, 2.0, 0.4),
                 point(
-                    -100.0,
+                    REFERENCE_AIR_HU,
+                    DENSITY_AIR,
+                    SOUND_SPEED_AIR,
+                    0.0,
+                    2.0,
+                    0.4,
+                ),
+                point(
+                    REFERENCE_FAT_HU,
                     904.0,
                     1450.0,
                     ACOUSTIC_ABSORPTION_BRAIN,
