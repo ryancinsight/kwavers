@@ -287,3 +287,37 @@ fn solver_trait_step_sources_every_region_like_update() {
         }
     }
 }
+
+#[test]
+fn a_source_beside_a_shared_face_radiates_as_in_a_single_method_run() {
+    // #1844: the coupling copied plane 0 onto plane 6, the first plane of the
+    // FDTD region, so a 1 kPa source at x = 6 read −2.9 Pa instead of the
+    // ≈829 Pa of a single-method run. Both sub-solvers step the whole grid
+    // from the same state, so each side of the face must equal its own
+    // single-method run.
+    let split = [
+        DomainRegion::new((0, 0, 0), (6, N, N), DomainType::PSTD, 1.0),
+        DomainRegion::new((6, 0, 0), (N, N, N), DomainType::FDTD, 1.0),
+    ];
+    let p_idx = UnifiedFieldType::Pressure.index();
+    for (src, owner) in [((6, 6, 6), DomainType::FDTD), ((5, 6, 6), DomainType::PSTD)] {
+        let sources = [point_source(src, 1.0e3)];
+        let hybrid = step_once(&split, &sources);
+        let single = step_once(&[whole_grid(owner)], &sources);
+        assert!(
+            pressure_at(&single, src) > 500.0,
+            "{owner:?} reference lost"
+        );
+        // Both face planes, on the side the owner's region covers.
+        let plane = src.0;
+        for j in 0..N {
+            for k in 0..N {
+                let (got, want) = (hybrid[[p_idx, plane, j, k]], single[[p_idx, plane, j, k]]);
+                assert!(
+                    (got - want).abs() <= 1.0e-9 * want.abs().max(1.0),
+                    "{owner:?} source: p({plane},{j},{k}) = {got}, single-method {want}"
+                );
+            }
+        }
+    }
+}

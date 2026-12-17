@@ -1,70 +1,9 @@
-//! Tests for the hybrid coupling interface.
+//! Tests for the hybrid coupling interface (#1844).
 
 use super::*;
 use crate::forward::hybrid::domain_decomposition::DomainType;
 use kwavers_core::constants::thermodynamic::BODY_TEMPERATURE_C;
 use leto::Array4;
-
-fn test_interface() -> CouplingInterface {
-    let grid = Grid::new(4, 3, 2, 1.0, 1.0, 1.0).unwrap();
-    let mut interface =
-        CouplingInterface::new(&grid, &grid, HybridInterpolationScheme::Linear).unwrap();
-    interface.geometry.normal_direction = 0;
-    interface
-}
-
-#[test]
-fn extract_interface_data_reads_component_first_pressure_plane() {
-    let interface = test_interface();
-    let p_idx = UnifiedFieldType::Pressure.index();
-    let t_idx = UnifiedFieldType::Temperature.index();
-    let mut fields = Array4::<f64>::zeros((UnifiedFieldType::COUNT, 4, 3, 2));
-    for i in 0..4 {
-        for j in 0..3 {
-            for k in 0..2 {
-                fields[[p_idx, i, j, k]] = 100.0 * i as f64 + 10.0 * j as f64 + k as f64;
-                fields[[t_idx, i, j, k]] = -10_000.0;
-            }
-        }
-    }
-
-    let region = DomainRegion::new((1, 0, 0), (4, 3, 2), DomainType::PSTD, 1.0);
-    let data = interface.extract_interface_data(&fields, &region).unwrap();
-
-    assert_eq!(data.shape(), [3, 3, 2]);
-    assert_eq!(data[[0, 2, 1]], fields[[p_idx, 1, 2, 1]]);
-    assert_eq!(data[[1, 2, 1]], 0.0);
-    assert_eq!(fields[[t_idx, 1, 2, 1]], -10_000.0);
-}
-
-#[test]
-fn apply_to_target_writes_component_first_pressure_plane_only() {
-    let interface = test_interface();
-    let p_idx = UnifiedFieldType::Pressure.index();
-    let t_idx = UnifiedFieldType::Temperature.index();
-    let mut fields = Array4::<f64>::zeros((UnifiedFieldType::COUNT, 4, 3, 2));
-    fields.index_axis_mut::<3>(0, t_idx).unwrap().fill(25.0);
-    let mut data = Array3::<f64>::zeros((2, 3, 2));
-    for j in 0..3 {
-        for k in 0..2 {
-            data[[0, j, k]] = 10.0 * j as f64 + k as f64;
-            data[[1, j, k]] = 999.0;
-        }
-    }
-
-    let region = DomainRegion::new((2, 0, 0), (4, 3, 2), DomainType::FDTD, 1.0);
-    interface
-        .apply_to_target(&mut fields, &data, &region)
-        .unwrap();
-
-    for j in 0..3 {
-        for k in 0..2 {
-            assert_eq!(fields[[p_idx, 2, j, k]], data[[0, j, k]]);
-            assert_eq!(fields[[p_idx, 3, j, k]], 0.0);
-            assert_eq!(fields[[t_idx, 2, j, k]], 25.0);
-        }
-    }
-}
 
 fn interface_for(grid: &Grid) -> CouplingInterface {
     CouplingInterface::new(grid, grid, HybridInterpolationScheme::Linear).unwrap()
@@ -104,6 +43,34 @@ fn assert_unchanged(before: &Array4<f64>, after: &Array4<f64>) {
     }
 }
 
+#[test]
+fn shared_face_lies_between_the_last_and_first_planes_of_the_pair() {
+    let shape = [12, 10, 9];
+    let lower = region((0, 1, 2), (6, 9, 8));
+    let upper = region((6, 0, 0), (12, 10, 9));
+    let face = SharedFace::between(&upper, &lower, shape).unwrap();
+    assert_eq!((face.axis, face.lower_plane, face.upper_plane), (0, 5, 6));
+    // One trace sample per cell of the 8 × 6 tangential overlap.
+    assert_eq!(face.trace_shape(), [1, 8, 6]);
+
+    // Along y, with a partial overlap in x.
+    let below = region((0, 0, 0), (8, 4, 9));
+    let above = region((4, 4, 0), (12, 10, 9));
+    let face = SharedFace::between(&below, &above, shape).unwrap();
+    assert_eq!((face.axis, face.lower_plane, face.upper_plane), (1, 3, 4));
+    assert_eq!(face.trace_shape(), [4, 1, 9]);
+}
+
+#[test]
+fn regions_touching_on_an_edge_or_separated_share_no_face() {
+    let shape = [12, 12, 12];
+    let a = region((0, 0, 0), (6, 6, 12));
+    // Edge contact: adjacent in x but disjoint in y.
+    assert!(SharedFace::between(&a, &region((6, 6, 0), (12, 12, 12)), shape).is_none());
+    // A one-plane gap.
+    assert!(SharedFace::between(&a, &region((7, 0, 0), (12, 6, 12)), shape).is_none());
+}
+
 /// The hybrid's sub-solvers share one grid, so the halo each side reads is
 /// the neighbour's own face plane and the coupling must leave both traces
 /// intact. Before #1844 plane 0 here was copied onto plane 2, the first plane
@@ -127,4 +94,29 @@ fn apply_coupling_preserves_both_traces_of_a_conforming_face() {
     let metrics = interface.quality_metrics();
     assert!(metrics.conservation_error.abs() < 1e-9);
     assert!(metrics.interpolation_error.abs() < 1e-9);
+}
+
+/// A non-square 8 × 6 face inside a larger grid, between three regions along
+/// x: the old coordinate path laid ⌊√48⌋² = 36 points over the full-grid
+/// extent and scrambled such a trace, and the third region was never coupled.
+#[test]
+fn every_adjacent_pair_transfers_a_linear_field_exactly() {
+    let shape = [12, 10, 9];
+    let grid = Grid::new(12, 10, 9, 1.0e-3, 1.0e-3, 1.0e-3).unwrap();
+    let mut interface = interface_for(&grid);
+    let before = stack(shape, |i, j, k| {
+        100.0 * i as f64 + 10.0 * j as f64 + k as f64 + 0.5
+    });
+    let mut fields = before.clone();
+    let regions = [
+        region((0, 1, 2), (4, 9, 8)),
+        region((4, 1, 2), (8, 9, 8)),
+        region((8, 1, 2), (12, 9, 8)),
+    ];
+
+    interface
+        .apply_coupling(&mut fields, &regions, &grid)
+        .unwrap();
+
+    assert_unchanged(&before, &fields);
 }
