@@ -28,6 +28,7 @@
   replicas without dividing nearly canceled sine terms.
 - [patch] `solve_lsqr_matfree` applies the relative `tolerance` to ‖b‖ once. It was multiplied by ‖b‖ twice, so accuracy degraded with the scale of `b` and for ‖b‖ ≥ 1/`tolerance` LSQR returned x = 0 reported as converged. `atol` and `btol` are documented as absolute residual floors (#1822).
 - [patch] The Doppler IIR wall filter recovers colour-flow velocity under strong stationary clutter. It used `α = exp(−2π f_c/PRF)` from a zero state, so the clutter step transient filled 8–16 pulse ensembles and Kasai reported about 1 % of the true velocity. It now shares the clutter filter's bilinear first-order section (−3 dB at f_c, unity gain at PRF/2), and both filters start each pass in the steady state of the first sample (#1821).
+- [patch] `MultiPhysicsFieldCoupler` transfers change the target only where the source covers it. A partial overlap used to overwrite the whole target, erasing cells outside the intersection at ω = 1, decaying them as (1 − ω)^n otherwise, and biasing partly covered cells low. The update now relaxes each cell by its covered fraction, which `UtilConservativeInterpolator::target_coverage` exposes (#1797).
 
 ## 5.2.0 Physics and Solver (2026-11-22)
 

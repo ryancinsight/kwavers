@@ -243,3 +243,21 @@ fn audit_zero_and_invalid_inputs_are_explicit() {
     bad.origin[1] = f64::NAN;
     assert!(UtilConservativeInterpolator::new(&bad, &grid, ConservationMode::All).is_err());
 }
+
+/// #1797: per-target-cell coverage is the separable covered fraction, so a
+/// relaxed coupler update can leave uncovered cells untouched.
+#[test]
+fn target_coverage_is_covered_fraction_of_each_target_cell() {
+    let source = Grid::new(4, 1, 1, 1.0, 1.0, 1.0).unwrap();
+    let mut target = source.clone();
+    target.origin[0] = 2.5;
+    let plan = UtilConservativeInterpolator::new(&source, &target, ConservationMode::All).unwrap();
+    let coverage: Vec<f64> = (0..4).map(|i| plan.target_coverage(i, 0, 0)).collect();
+    assert_eq!(coverage, [1.0, 0.5, 0.0, 0.0]);
+    assert_eq!(plan.target_coverage(4, 0, 0), 0.0);
+    let field = Array3::from_elem([4, 1, 1], 2.0);
+    let remapped = plan.remap(&field.view()).unwrap();
+    for (i, c) in coverage.iter().enumerate() {
+        assert_eq!(remapped[[i, 0, 0]], c * 2.0);
+    }
+}
