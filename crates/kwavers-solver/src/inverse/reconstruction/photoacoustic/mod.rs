@@ -23,6 +23,7 @@ mod iterative;
 mod line_reconstruction;
 mod linear_algebra;
 mod reconstruction_ops;
+mod time_of_flight;
 mod time_reversal;
 
 pub use algorithms::{PhotoacousticAlgorithm, PhotoacousticReconstructor};
@@ -76,10 +77,13 @@ impl Reconstructor for PhotoacousticReconstructor {
             PhotoacousticAlgorithm::FourierDomain => {
                 self.fourier_domain_reconstruction(sensor_data.view(), sensor_positions)
             }
-            PhotoacousticAlgorithm::Iterative { .. } => self.iterative_reconstruction(
+            // The trait's record is sensor-major; the solver takes the
+            // caller's grid (origin and spacing) and layout.
+            PhotoacousticAlgorithm::Iterative { .. } => self.iterative.reconstruct(
                 sensor_data.view(),
+                super::ubp::TraceLayout::SensorTime,
                 sensor_positions,
-                self.config.grid_size,
+                grid,
             ),
             PhotoacousticAlgorithm::ModelBased => {
                 self.model_based_reconstruction(sensor_data.view(), sensor_positions)
@@ -161,7 +165,7 @@ mod tests {
         };
 
         let reconstructor = PhotoacousticReconstructor::new(config);
-        let sensor_data = Array2::zeros((2, 100)); // Sensors x Time
+        let sensor_data = Array2::zeros((100, 2)); // Time x Sensors
         let result = reconstructor.iterative_reconstruction(
             sensor_data.view(),
             &reconstructor.config.sensor_positions,

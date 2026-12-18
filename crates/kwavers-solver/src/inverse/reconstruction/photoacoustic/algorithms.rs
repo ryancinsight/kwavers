@@ -45,7 +45,7 @@ pub enum PhotoacousticAlgorithm {
 pub struct PhotoacousticReconstructor {
     pub(crate) config: ReconstructionPhotoacousticConfig,
     filters: Filters,
-    iterative: IterativeMethods,
+    pub(super) iterative: IterativeMethods,
     linear_solver: PhotoacousticLinearSolver,
 }
 
@@ -293,9 +293,12 @@ impl PhotoacousticReconstructor {
         fourier.reconstruct(sensor_data, sensor_positions)
     }
 
-    /// Iterative reconstruction using SIRT/ART/OSEM
+    /// Iterative reconstruction using SIRT/ART/OSEM of a time-major
+    /// (`[n_time, n_sensors]`) pressure record on `grid_size` voxels at the
+    /// configured spacing, through the shared time-of-flight model.
     /// # Errors
-    /// - Returns [`Err`] if an internal constraint is violated.
+    /// - Returns [`Err`] for a record that does not match the sensors, or an
+    ///   invalid grid or sampling.
     ///
     pub fn iterative_reconstruction(
         &self,
@@ -303,8 +306,16 @@ impl PhotoacousticReconstructor {
         sensor_positions: &[[f64; 3]],
         grid_size: [usize; 3],
     ) -> KwaversResult<Array3<f64>> {
-        self.iterative
-            .reconstruct(sensor_data, sensor_positions, grid_size)
+        let [nx, ny, nz] = grid_size;
+        let [dx, dy, dz] = self.config.grid_spacing;
+        let grid = Grid::new(nx, ny, nz, dx, dy, dz)
+            .map_err(|_| KwaversError::InvalidInput("invalid PA reconstruction grid".to_owned()))?;
+        self.iterative.reconstruct(
+            sensor_data,
+            TraceLayout::TimeSensor,
+            sensor_positions,
+            &grid,
+        )
     }
 
     /// Model-based reconstruction returning the latest image estimate.

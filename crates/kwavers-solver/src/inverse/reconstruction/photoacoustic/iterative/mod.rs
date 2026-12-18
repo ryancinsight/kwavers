@@ -1,13 +1,18 @@
 //! Iterative reconstruction methods for photoacoustic imaging.
 //!
-//! Implements SIRT, ART, and OSEM algorithms.
+//! Implements SIRT (Gilbert 1972), ART (Kaczmarz row projections, Gordon et
+//! al. 1970) and OSEM on the time-resolved system `y = A x` of the shared
+//! time-of-flight model, one row per (time sample, sensor).
 //! References: Kak & Slaney (1988) "Principles of Computerized Tomographic Imaging".
 
 mod iterations;
-mod system;
 
 use kwavers_core::error::KwaversResult;
+use kwavers_grid::Grid;
 use leto::{Array1, Array3, ArrayView2};
+
+use super::super::ubp::TraceLayout;
+use super::time_of_flight::{record_length, volume_from_voxels, TimeOfFlight};
 
 use super::algorithms::PhotoacousticAlgorithm;
 use super::config::ReconstructionPhotoacousticConfig;
@@ -30,10 +35,8 @@ pub struct IterativeMethods {
     pub(super) iterations: usize,
     pub(super) relaxation_factor: f64,
     pub(super) regularization_parameter: f64,
-    /// Physical voxel spacing `[dx, dy, dz]` (m) from the reconstruction config.
-    /// Used to place voxels and size the Green's-function system matrix in the
-    /// same physical frame as the sensor positions.
-    pub(super) grid_spacing: [f64; 3],
+    pub(super) sound_speed: f64,
+    pub(super) sampling_frequency: f64,
 }
 
 impl IterativeMethods {
@@ -56,35 +59,36 @@ impl IterativeMethods {
             iterations,
             relaxation_factor,
             regularization_parameter: config.regularization_parameter,
-            grid_spacing: config.grid_spacing,
+            sound_speed: config.sound_speed,
+            sampling_frequency: config.sampling_frequency,
         }
     }
 
-    /// Perform iterative reconstruction.
+    /// Perform iterative reconstruction of a pressure record in `layout`.
     ///
-    /// Builds the system matrix, then runs the selected algorithm for
-    /// `self.iterations` steps, applying regularization after each step.
+    /// Builds the time-of-flight system on `grid` (physical spacing and origin),
+    /// then runs the selected algorithm for `self.iterations` steps, applying
+    /// regularization after each step.
     /// # Errors
-    /// - Propagates any [`crate::KwaversError`] returned by called functions.
-    ///
-    /// # Panics
-    /// - Panics if an internal invariant assumed to hold at this call site is violated.
+    /// - Returns [`Err`] for a record that does not match the sensors, or an
+    ///   invalid grid or sampling.
     ///
     pub fn reconstruct(
         &self,
         sensor_data: ArrayView2<f64>,
+        layout: TraceLayout,
         sensor_positions: &[[f64; 3]],
-        grid_size: [usize; 3],
+        grid: &Grid,
     ) -> KwaversResult<Array3<f64>> {
-        let system_matrix = self.build_system_matrix(sensor_positions, grid_size)?;
-
-        let mut reconstruction = Array3::zeros((grid_size[0], grid_size[1], grid_size[2]));
-        let n_voxels = grid_size[0] * grid_size[1] * grid_size[2];
-        let mut x = Array1::zeros(n_voxels);
-
-        let y_vec = sensor_data.as_slice().unwrap().to_vec();
-        let y = Array1::from_vec(y_vec.len(), y_vec)
-            .expect("invariant: sensor data length matches its Leto shape");
+        let (system_matrix, y) = TimeOfFlight {
+            grid,
+            sensors: sensor_positions,
+            sound_speed: self.sound_speed,
+            sampling_frequency: self.sampling_frequency,
+            n_time: record_length(sensor_data, layout),
+        }
+        .linear_problem(sensor_data, layout)?;
+        let mut x = Array1::zeros(system_matrix.shape()[1]);
 
         for _iter in 0..self.iterations {
             match &self.algorithm {
@@ -104,11 +108,16 @@ impl IterativeMethods {
             }
         }
 
-        for (idx, val) in x.iter().enumerate() {
-            let (i, j, k) = Self::linear_to_3d_index(idx, grid_size);
-            reconstruction[[i, j, k]] = *val;
-        }
+        volume_from_voxels(grid, &x)
+    }
 
-        Ok(reconstruction)
+    /// Convert linear voxel index to (i, j, k) 3-D index.
+    ///
+    /// Row-major order: k varies fastest, i slowest.
+    pub(super) fn linear_to_3d_index(idx: usize, grid_size: [usize; 3]) -> (usize, usize, usize) {
+        let k = idx % grid_size[2];
+        let j = (idx / grid_size[2]) % grid_size[1];
+        let i = idx / (grid_size[1] * grid_size[2]);
+        (i, j, k)
     }
 }
