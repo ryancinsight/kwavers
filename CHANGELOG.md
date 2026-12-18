@@ -45,6 +45,7 @@
 
 ### Fixed
 
+- [patch] kwavers-transducer `CalibrationManager::triangulate_position` uses the linearised range system `2(p_i − p_0)·x = |p_i|² − |p_0|² − d_i² + d_0²` (it squared the range difference and flipped the `|p|²` signs, so exact ranges to (5, 8, 12) mm gave (−8.7, −9.3, −9.5) mm) and solves it with leto-ops column-pivoted QR, which refuses coplanar reflectors, instead of normal equations and a local Gaussian elimination (#1359).
 - [patch] kwavers-transducer flexible-array tracking Kalman filter uses the discrete white-noise-acceleration process noise `σ_a²[[dt⁴/4, dt³/2], [dt³/2, dt²]]` per axis instead of scaling the whole `σ_a²[[¼, ½], [½, 1]]` block by dt⁴, which froze the velocity and left filtered positions ≈ 5× worse than the raw measurements at 100 Hz (#1356).
 - [patch] kwavers-transducer `FlexibleTransducerArray` element normals (`geometry_state().element_normals`) are the in-plane surface normals, the previous normal projected perpendicular to the new tangent, instead of the curve binormal `t₁ × t₂`; end elements and straight or tilted arrays no longer fall back to (0, 0, 1) (#1365).
 - [patch] kwavers-transducer `flexible::steering_delays` fires the most upstream element first, `τ_i = (r_i·d̂ − min_j r_j·d̂)/c`, so a 20° request steers to +20° instead of −20°; it and `flexible::focusing_delays` now delegate to the shared `kwavers_math::geometry::delays` plane-wave and focusing laws, and steering equals the far-focus limit of focusing (#1355).

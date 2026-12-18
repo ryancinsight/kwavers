@@ -5,7 +5,7 @@ use aequitas::systems::si::quantities::{Dimensionless, Length, Time};
 use aequitas::systems::si::units::{Meter, Second};
 use kwavers_core::error::KwaversResult;
 use leto::{Array1, Array2, Array3};
-use leto_ops::MatrixProduct;
+use leto_ops::application::linalg::col_piv_qr;
 
 mod acoustic;
 mod kalman;
@@ -72,16 +72,24 @@ impl CalibrationManager {
         Ok(positions)
     }
 
-    /// Triangulate position from multiple measurements using least-squares.
+    /// Position \[m\] of a point from its ranges `measurements[i]` \[m\] to
+    /// `reflectors[i]` \[m\], by linear least squares.
+    ///
+    /// Subtracting the reference range equation `|x − p_0|² = d_0²` from
+    /// `|x − p_i|² = d_i²` gives the linear system
+    /// `2(p_i − p_0)·x = |p_i|² − |p_0|² − d_i² + d_0²`, `i = 1…n−1`
+    /// (Caffery 2000, "A new approach to the geometry of TOA location", IEEE
+    /// VTC Fall, §II), solved by rank-revealing column-pivoted QR
+    /// (`leto_ops::application::linalg::col_piv_qr`). Exact ranges return the
+    /// exact position (#1359).
+    ///
     /// # Errors
-    /// - Returns [`kwavers_core::error::KwaversError::InvalidInput`] if fewer than 4 reflectors.
-    /// - Propagates any [`kwavers_core::error::KwaversError`] returned by called functions.
-    ///
-    /// # Panics
-    ///
-    /// Panics only if the array backend rejects the dimensionally valid
-    /// transpose or matrix product constructed from the validated inputs.
-    ///
+    /// - Returns [`kwavers_core::error::KwaversError::InvalidInput`] if fewer
+    ///   than 4 reflectors or fewer ranges than reflectors are given, or a
+    ///   range is non-finite.
+    /// - Returns [`kwavers_core::error::KwaversError::Numerical`] if the
+    ///   reflectors are coplanar (rank-deficient system) or a reflector
+    ///   coordinate is non-finite.
     pub fn triangulate_position(
         &self,
         measurements: &[f64],
@@ -93,55 +101,35 @@ impl CalibrationManager {
                 "Insufficient measurements for triangulation".to_owned(),
             ));
         }
-
-        let mut a_matrix = Array2::zeros([n - 1, 3]);
-        let mut b_vector = Array1::zeros([n - 1]);
-
-        let ref_pos = &reflectors[0];
-        let ref_dist = measurements[0];
-
-        for i in 1..n {
-            let pos = &reflectors[i];
-            let dist_diff = measurements[i] - ref_dist;
-
-            a_matrix[[i - 1, 0]] = 2.0 * (pos[0] - ref_pos[0]);
-            a_matrix[[i - 1, 1]] = 2.0 * (pos[1] - ref_pos[1]);
-            a_matrix[[i - 1, 2]] = 2.0 * (pos[2] - ref_pos[2]);
-
-            b_vector[[i - 1]] = dist_diff.mul_add(
-                dist_diff,
-                -pos[2].mul_add(pos[2], pos[0].mul_add(pos[0], pos[1] * pos[1])),
-            ) + ref_pos[2].mul_add(
-                ref_pos[2],
-                ref_pos[0].mul_add(ref_pos[0], ref_pos[1] * ref_pos[1]),
-            );
+        if !measurements[..n].iter().all(|d| d.is_finite()) {
+            return Err(kwavers_core::error::KwaversError::InvalidInput(
+                "Triangulation ranges must be finite".to_owned(),
+            ));
         }
 
-        let a_t = a_matrix.transpose([1, 0]).unwrap();
-        let at_a = a_t.matmul(&a_matrix).unwrap();
-        let at_b = {
-            let m = a_t.shape()[0];
-            let mut result = Array1::zeros([m]);
-            for i in 0..m {
-                let mut sum = 0.0;
-                for j in 0..a_t.shape()[1] {
-                    sum += a_t[[i, j]] * b_vector[j];
-                }
-                result[i] = sum;
+        let norm_sq = |p: &[f64; 3]| p[2].mul_add(p[2], p[0].mul_add(p[0], p[1] * p[1]));
+        let (p0, d0) = (&reflectors[0], measurements[0]);
+        let mut a_matrix = Array2::zeros([n - 1, 3]);
+        let mut b_vector = Array1::zeros([n - 1]);
+        for (row, (p, &d)) in reflectors.iter().zip(measurements).enumerate().skip(1) {
+            for axis in 0..3 {
+                a_matrix[[row - 1, axis]] = 2.0 * (p[axis] - p0[axis]);
             }
-            result
-        };
+            b_vector[[row - 1]] = d0.mul_add(d0, d.mul_add(-d, norm_sq(p) - norm_sq(p0)));
+        }
 
-        let solution = solve_linear_system(&at_a, &at_b).ok_or(
+        let solver_failed = |reason: String| {
             kwavers_core::error::KwaversError::Numerical(
                 kwavers_core::error::NumericalError::SolverFailed {
-                    method: "Gaussian elimination".to_owned(),
-                    reason: "Singular matrix in triangulation".to_owned(),
+                    method: "Column-pivoted QR least squares".to_owned(),
+                    reason,
                 },
-            ),
-        )?;
-
-        Ok(solution)
+            )
+        };
+        let solution = col_piv_qr(&a_matrix.view())
+            .and_then(|qr| qr.solve_least_squares(&b_vector.view()))
+            .map_err(|err| solver_failed(err.to_string()))?;
+        Ok([solution[0], solution[1], solution[2]])
     }
 
     /// Process external tracking data with Kalman filtering.
@@ -199,60 +187,6 @@ impl CalibrationManager {
     pub fn data(&self) -> &CalibrationData {
         &self.data
     }
-}
-
-fn solve_linear_system(a: &Array2<f64>, b: &Array1<f64>) -> Option<[f64; 3]> {
-    if a.shape()[0] != 3 || a.shape()[1] != 3 || b.shape()[0] != 3 {
-        return None;
-    }
-
-    let mut aug = [[0.0; 4]; 3];
-    for i in 0..3 {
-        for j in 0..3 {
-            aug[i][j] = a[[i, j]];
-        }
-        aug[i][3] = b[i];
-    }
-
-    let eps = 1e-15;
-    for i in 0..3 {
-        let mut pivot = i;
-        let mut max_abs = aug[i][i].abs();
-        for (r, row) in aug.iter().enumerate().skip(i + 1) {
-            let cand = row[i].abs();
-            if cand > max_abs {
-                max_abs = cand;
-                pivot = r;
-            }
-        }
-        if max_abs <= eps {
-            return None;
-        }
-        if pivot != i {
-            aug.swap(i, pivot);
-        }
-
-        let diag = aug[i][i];
-        for v in aug[i].iter_mut().skip(i) {
-            *v /= diag;
-        }
-
-        for r in 0..3 {
-            if r == i {
-                continue;
-            }
-            let factor = aug[r][i];
-            if factor.abs() <= eps {
-                continue;
-            }
-            let row_i = aug[i];
-            for (c, v) in aug[r].iter_mut().enumerate().skip(i) {
-                *v -= factor * row_i[c];
-            }
-        }
-    }
-
-    Some([aug[0][3], aug[1][3], aug[2][3]])
 }
 
 #[cfg(test)]

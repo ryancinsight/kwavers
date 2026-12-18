@@ -61,3 +61,52 @@ fn kalman_filter_beats_raw_measurements_on_constant_velocity_track() {
         "filtered RMS {filtered} m must be below raw RMS {raw} m"
     );
 }
+
+/// #1359: exact ranges recover the true position. Subtracting the reference
+/// range equation `|x − p_0|² = d_0²` from `|x − p_i|² = d_i²` gives
+/// `2(p_i − p_0)·x = |p_i|² − |p_0|² − d_i² + d_0²` (Caffery 2000, IEEE VTC
+/// Fall, §II); the old right-hand side gave (−8.7, −9.3, −9.5) mm.
+#[test]
+fn triangulation_recovers_true_position_from_exact_ranges() {
+    let mm = 1e-3_f64;
+    let reflectors = [
+        [0.0, 0.0, 0.0],
+        [20.0 * mm, 0.0, 0.0],
+        [0.0, 20.0 * mm, 0.0],
+        [0.0, 0.0, 20.0 * mm],
+        [20.0 * mm, 20.0 * mm, 10.0 * mm],
+    ];
+    let truth = [5.0 * mm, 8.0 * mm, 12.0 * mm];
+    let ranges: Vec<f64> = reflectors
+        .iter()
+        .map(|r| {
+            let d = [truth[0] - r[0], truth[1] - r[1], truth[2] - r[2]];
+            d[2].mul_add(d[2], d[0].mul_add(d[0], d[1] * d[1])).sqrt()
+        })
+        .collect();
+    let solution = CalibrationManager::new()
+        .triangulate_position(&ranges, &reflectors)
+        .expect("well-posed triangulation");
+    for axis in 0..3 {
+        assert!(
+            (solution[axis] - truth[axis]).abs() < 1e-12,
+            "axis {axis}: {} m vs {} m",
+            solution[axis],
+            truth[axis]
+        );
+    }
+}
+
+/// Coplanar reflectors cannot fix the out-of-plane coordinate: the
+/// rank-revealing solve refuses them instead of returning a guess.
+#[test]
+fn triangulation_refuses_coplanar_reflectors() {
+    let reflectors = [
+        [0.0, 0.0, 0.0],
+        [0.02, 0.0, 0.0],
+        [0.0, 0.02, 0.0],
+        [0.02, 0.02, 0.0],
+    ];
+    let result = CalibrationManager::new().triangulate_position(&[0.01; 4], &reflectors);
+    assert!(result.is_err(), "coplanar reflectors gave {result:?}");
+}
