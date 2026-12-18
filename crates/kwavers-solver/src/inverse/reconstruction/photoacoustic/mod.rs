@@ -101,6 +101,10 @@ impl Reconstructor for PhotoacousticReconstructor {
 }
 
 #[cfg(test)]
+#[path = "recon_tests.rs"]
+mod recon_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use kwavers_core::constants::fundamental::SOUND_SPEED_WATER_SIM;

@@ -1,0 +1,176 @@
+//! End-to-end source localization for the time-of-flight solvers
+//! (kwavers#1450 model-based, kwavers#1452 SIRT/ART/OSEM).
+//!
+//! The record is the analytic pressure of a Gaussian initial pressure
+//! `p₀ = exp(−|r − r_c|²/2σ²)` at distance `R` from a point sensor:
+//! `p(R, t) = [(R − ct)·e^{−(R−ct)²/2σ²} + (R + ct)·e^{−(R+ct)²/2σ²}] / (2R)`,
+//! the time derivative over `c²` of its spherical projection
+//! `(cσ²/2R)[e^{−(R−ct)²/2σ²} − e^{−(R+ct)²/2σ²}]` (Poisson solution, Xu &
+//! Wang 2005, Eq. 2). It is computed from physical positions alone,
+//! independently of the operator under test, on a non-unit, anisotropic grid.
+
+use super::*;
+use crate::reconstruction::{ReconstructionConfig, Reconstructor};
+use kwavers_grid::Grid;
+use leto::Array3;
+
+const C: f64 = 1500.0;
+const FS: f64 = 4.0e7;
+const N_TIME: usize = 80;
+const DIMS: [usize; 3] = [9, 7, 1];
+const SPACING: [f64; 3] = [1.0e-4, 1.5e-4, 1.0e-4];
+const SOURCE_VOXEL: [usize; 2] = [6, 2];
+
+fn ring(origin: [f64; 3]) -> Vec<[f64; 3]> {
+    let centre = [origin[0] + 4.0e-4, origin[1] + 4.5e-4, origin[2]];
+    (0..16)
+        .map(|s| {
+            let phi = std::f64::consts::TAU * s as f64 / 16.0;
+            [
+                centre[0] + 1.5e-3 * phi.cos(),
+                centre[1] + 1.5e-3 * phi.sin(),
+                centre[2],
+            ]
+        })
+        .collect()
+}
+
+/// `[n_time, n_sensors]` record of a Gaussian centred on `SOURCE_VOXEL`.
+fn gaussian_record(origin: [f64; 3], sensors: &[[f64; 3]]) -> Array2<f64> {
+    let two_sigma_sq = 2.0 * 7.0e-5_f64.powi(2);
+    let centre = [
+        origin[0] + SOURCE_VOXEL[0] as f64 * SPACING[0],
+        origin[1] + SOURCE_VOXEL[1] as f64 * SPACING[1],
+        origin[2],
+    ];
+    Array2::from_shape_fn([N_TIME, sensors.len()], |[t, s]| {
+        let p = sensors[s];
+        let r =
+            ((p[0] - centre[0]).powi(2) + (p[1] - centre[1]).powi(2) + (p[2] - centre[2]).powi(2))
+                .sqrt();
+        let ct = C * t as f64 / FS;
+        let lobe = |x: f64| x * (-x * x / two_sigma_sq).exp();
+        (lobe(r - ct) + lobe(r + ct)) / (2.0 * r)
+    })
+}
+
+fn config(
+    algorithm: PhotoacousticAlgorithm,
+    sensors: &[[f64; 3]],
+) -> ReconstructionPhotoacousticConfig {
+    ReconstructionPhotoacousticConfig {
+        algorithm,
+        sensor_positions: sensors.to_vec(),
+        grid_size: DIMS,
+        grid_spacing: SPACING,
+        sound_speed: C,
+        sampling_frequency: FS,
+        envelope_detection: false,
+        bandpass_filter: None,
+        regularization_parameter: 0.0,
+    }
+}
+
+fn peak(volume: &Array3<f64>) -> [usize; 2] {
+    let mut best = (f64::NEG_INFINITY, [0, 0]);
+    for i in 0..DIMS[0] {
+        for j in 0..DIMS[1] {
+            if volume[[i, j, 0]] > best.0 {
+                best = (volume[[i, j, 0]], [i, j]);
+            }
+        }
+    }
+    assert!(best.0 > 0.0, "no positive reconstruction: {volume:?}");
+    best.1
+}
+
+#[test]
+fn model_based_locates_a_point_source_on_a_physical_grid() {
+    let sensors = ring([0.0; 3]);
+    let record = gaussian_record([0.0; 3], &sensors);
+    // A vanishing TV weight: the minimum-residual solution of the model.
+    let mut config = config(PhotoacousticAlgorithm::ModelBased, &sensors);
+    config.regularization_parameter = 1.0e-12;
+    let solver = PhotoacousticReconstructor::new(config);
+    let volume = solver
+        .model_based_reconstruction(record.view(), &sensors)
+        .unwrap();
+    assert_eq!(peak(&volume), SOURCE_VOXEL);
+}
+
+#[test]
+fn art_and_sirt_locate_a_point_source_from_the_time_resolved_record() {
+    let sensors = ring([0.0; 3]);
+    let record = gaussian_record([0.0; 3], &sensors);
+    // Landweber (SIRT) converges for λ < 2/σ²_max; ‖A‖²_F bounds σ²_max.
+    let grid = Grid::new(
+        DIMS[0], DIMS[1], DIMS[2], SPACING[0], SPACING[1], SPACING[2],
+    )
+    .unwrap();
+    let model = time_of_flight::TimeOfFlight {
+        grid: &grid,
+        sensors: &sensors,
+        sound_speed: C,
+        sampling_frequency: FS,
+        n_time: N_TIME,
+    }
+    .spherical_projection()
+    .unwrap();
+    let frobenius: f64 = model.iter().map(|a| a * a).sum();
+    for algorithm in [IterativeAlgorithm::ART, IterativeAlgorithm::SIRT] {
+        let relaxation_factor = match algorithm {
+            IterativeAlgorithm::ART => 1.0,
+            _ => 1.0 / frobenius,
+        };
+        let algorithm = PhotoacousticAlgorithm::Iterative {
+            algorithm,
+            iterations: 50,
+            relaxation_factor,
+        };
+        let solver = PhotoacousticReconstructor::new(config(algorithm, &sensors));
+        let volume = solver
+            .iterative_reconstruction(record.view(), &sensors, DIMS)
+            .unwrap();
+        let [i, j] = peak(&volume);
+        assert!(i.abs_diff(SOURCE_VOXEL[0]) <= 1 && j.abs_diff(SOURCE_VOXEL[1]) <= 1);
+    }
+}
+
+#[test]
+fn trait_route_honours_sensor_major_records_and_grid_origin() {
+    let origin = [-3.0e-4, 2.0e-4, 0.0];
+    let sensors = ring(origin);
+    let time_major = gaussian_record(origin, &sensors);
+    let sensor_major = Array2::from_shape_fn([sensors.len(), N_TIME], |[s, t]| time_major[[t, s]]);
+    let mut grid = Grid::new(
+        DIMS[0], DIMS[1], DIMS[2], SPACING[0], SPACING[1], SPACING[2],
+    )
+    .unwrap();
+    grid.origin = origin;
+    let general = ReconstructionConfig {
+        sound_speed: C,
+        sampling_frequency: FS,
+        ..ReconstructionConfig::default()
+    };
+    let mut config = config(PhotoacousticAlgorithm::ModelBased, &sensors);
+    config.regularization_parameter = 1.0e-12;
+    let solver = PhotoacousticReconstructor::new(config);
+    let volume = solver
+        .reconstruct(&sensor_major, &sensors, &grid, &general)
+        .unwrap();
+    assert_eq!(peak(&volume), SOURCE_VOXEL);
+}
+
+#[test]
+fn mismatched_record_is_an_error_not_a_panic() {
+    let sensors = ring([0.0; 3]);
+    let solver =
+        PhotoacousticReconstructor::new(config(PhotoacousticAlgorithm::ModelBased, &sensors));
+    let wrong = Array2::zeros([N_TIME, sensors.len() - 1]);
+    assert!(solver
+        .model_based_reconstruction(wrong.view(), &sensors)
+        .is_err());
+    assert!(solver
+        .iterative_reconstruction(wrong.view(), &sensors, DIMS)
+        .is_err());
+}
