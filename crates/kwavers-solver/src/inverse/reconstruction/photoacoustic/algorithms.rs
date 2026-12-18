@@ -285,6 +285,7 @@ impl PhotoacousticReconstructor {
     ) -> KwaversResult<Array3<f64>> {
         let fourier = FourierReconstructor::new(
             self.config.grid_size,
+            self.config.grid_spacing,
             self.config.sound_speed,
             self.config.sampling_frequency,
         );
