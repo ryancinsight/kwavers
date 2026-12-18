@@ -10,7 +10,11 @@ use leto::Array3;
 pub enum AmrInterpolationScheme {
     /// Linear interpolation
     Linear,
-    /// Cubic interpolation
+    /// Cubic interpolation (not implemented yet).
+    ///
+    /// Currently identical to [`AmrInterpolationScheme::Linear`]: prolongation
+    /// is the cell-centred trilinear operator and restriction is the 2×2×2
+    /// average, so a cubic field is not reproduced.
     Cubic,
     /// Conservative interpolation
     Conservative,
@@ -122,18 +126,16 @@ impl AmrConservativeInterpolator {
     /// Prolongation: coarse to fine
     #[must_use]
     pub fn prolongate(&self, coarse: &Array3<f64>) -> Array3<f64> {
-        let [nx, ny, nz] = coarse.shape();
-        let mut fine = Array3::zeros((nx * 2, ny * 2, nz * 2));
-
         match self.scheme {
-            AmrInterpolationScheme::Linear => Self::linear_prolongation(coarse, &mut fine),
-            AmrInterpolationScheme::Cubic => Self::cubic_prolongation(coarse, &mut fine),
+            AmrInterpolationScheme::Linear => Self::linear_prolongation(coarse),
+            AmrInterpolationScheme::Cubic => Self::cubic_prolongation(coarse),
             AmrInterpolationScheme::Conservative => {
-                Self::conservative_prolongation(coarse, &mut fine)
+                let [nx, ny, nz] = coarse.shape();
+                let mut fine = Array3::zeros((nx * 2, ny * 2, nz * 2));
+                Self::conservative_prolongation(coarse, &mut fine);
+                fine
             }
         }
-
-        fine
     }
 
     /// Restriction: fine to coarse
@@ -153,44 +155,62 @@ impl AmrConservativeInterpolator {
         coarse
     }
 
-    /// Linear prolongation (injection with linear interpolation)
-    fn linear_prolongation(coarse: &Array3<f64>, fine: &mut Array3<f64>) {
-        let [nx, ny, nz] = coarse.shape();
+    /// Cell-centred trilinear prolongation by 2 along every axis (kwavers#1868).
+    ///
+    /// The AMR lattice is cell-centred: `Bounds::cell_index_ranges` maps a
+    /// child onto `n` cells, restriction averages 2×2×2 blocks and
+    /// `Conservative` injects one value into all eight children. In coarse
+    /// index units, coarse cell `i` is centred at `i` and its two children
+    /// along an axis, fine cells `2i` and `2i + 1`, are centred at `i − ¼`
+    /// and `i + ¼`. The 1-D operator gives them `¾·c_i + ¼·c_{i−1}` and
+    /// `¾·c_i + ¼·c_{i+1}` (Trottenberg, Oosterlee & Schüller, *Multigrid*,
+    /// 2001, §2.8.4, multigrid components for cell-centred discretisations;
+    /// Wesseling, *An Introduction to Multigrid Methods*, 1992, ch. 5), and the 3-D operator
+    /// is its tensor product, with weights 27/64, 9/64, 3/64 and 1/64.
+    ///
+    /// At both ends of an axis the missing neighbour is linearly extrapolated
+    /// (`c_{−1} = 2c_0 − c_1`), so affine fields are reproduced at every fine
+    /// cell centre and the 2×2×2 average of the children of a cell returns
+    /// that cell's value for affine fields. An axis with one cell carries no
+    /// slope and is copied.
+    fn linear_prolongation(coarse: &Array3<f64>) -> Array3<f64> {
+        let along_x = Self::linear_prolongation_along(coarse, 0);
+        let along_xy = Self::linear_prolongation_along(&along_x, 1);
+        Self::linear_prolongation_along(&along_xy, 2)
+    }
 
-        for i in 0..nx {
-            for j in 0..ny {
-                for k in 0..nz {
-                    let val = coarse[[i, j, k]];
-
-                    // Direct injection
-                    fine[[2 * i, 2 * j, 2 * k]] = val;
-
-                    // Linear interpolation for other points
-                    if i < nx - 1 {
-                        fine[[2 * i + 1, 2 * j, 2 * k]] = 0.5 * (val + coarse[[i + 1, j, k]]);
-                    }
-                    if j < ny - 1 {
-                        fine[[2 * i, 2 * j + 1, 2 * k]] = 0.5 * (val + coarse[[i, j + 1, k]]);
-                    }
-                    if k < nz - 1 {
-                        fine[[2 * i, 2 * j, 2 * k + 1]] = 0.5 * (val + coarse[[i, j, k + 1]]);
-                    }
-
-                    // Trilinear for interior points
-                    if i < nx - 1 && j < ny - 1 && k < nz - 1 {
-                        fine[[2 * i + 1, 2 * j + 1, 2 * k + 1]] = 0.125
-                            * (coarse[[i, j, k]]
-                                + coarse[[i + 1, j, k]]
-                                + coarse[[i, j + 1, k]]
-                                + coarse[[i + 1, j + 1, k]]
-                                + coarse[[i, j, k + 1]]
-                                + coarse[[i + 1, j, k + 1]]
-                                + coarse[[i, j + 1, k + 1]]
-                                + coarse[[i + 1, j + 1, k + 1]]);
-                    }
-                }
+    /// 1-D cell-centred linear prolongation by 2 along `axis`, leaving the
+    /// other axes as is.
+    fn linear_prolongation_along(source: &Array3<f64>, axis: usize) -> Array3<f64> {
+        let shape = source.shape();
+        let n = shape[axis];
+        let mut fine_shape = shape;
+        fine_shape[axis] = 2 * n;
+        Array3::from_shape_fn(fine_shape, |index| {
+            let cell = |coarse_index: usize| {
+                let mut at = index;
+                at[axis] = coarse_index;
+                source[at]
+            };
+            let i = index[axis] / 2;
+            let centre = cell(i);
+            if n == 1 {
+                return centre;
             }
-        }
+            // Neighbour on the child's side, linearly extrapolated past an end.
+            let neighbour = if index[axis] % 2 == 0 {
+                if i == 0 {
+                    2.0_f64.mul_add(centre, -cell(1))
+                } else {
+                    cell(i - 1)
+                }
+            } else if i + 1 < n {
+                cell(i + 1)
+            } else {
+                2.0_f64.mul_add(centre, -cell(i - 1))
+            };
+            0.75_f64.mul_add(centre, 0.25 * neighbour)
+        })
     }
 
     /// Conservative prolongation (preserves integral)
@@ -234,9 +254,9 @@ impl AmrConservativeInterpolator {
     /// applications where the refinement factor is typically 2:1.
     ///
     /// Full cubic implementation deferred to Sprint 122+ pending performance requirements.
-    fn cubic_prolongation(coarse: &Array3<f64>, fine: &mut Array3<f64>) {
+    fn cubic_prolongation(coarse: &Array3<f64>) -> Array3<f64> {
         // Use linear prolongation - sufficient for 2:1 refinement ratios
-        Self::linear_prolongation(coarse, fine);
+        Self::linear_prolongation(coarse)
     }
 
     /// Linear restriction (averaging)
@@ -293,3 +313,7 @@ impl AmrConservativeInterpolator {
         Self::linear_restriction(fine, coarse);
     }
 }
+
+#[cfg(test)]
+#[path = "interpolation_tests.rs"]
+mod tests;
