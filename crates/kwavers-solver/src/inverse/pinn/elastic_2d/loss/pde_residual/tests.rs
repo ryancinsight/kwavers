@@ -85,3 +85,37 @@ fn test_residual_gradient_reaches_network_weights() -> KwaversResult<()> {
     );
     Ok(())
 }
+
+/// Exact plane P- and S-waves `u = p̂ tanh(k·x − ωt)` must leave a residual
+/// ≈ 0 relative to `(λ+2μ)k²` (kwavers #1444). With `(λ + 2μ)∇(∇·u)` the
+/// P-wave left `μk²u` (15 % here); S-waves are divergence-free either way.
+#[test]
+fn test_exact_plane_waves_satisfy_navier_equation() -> KwaversResult<()> {
+    use crate::inverse::pinn::ml::autodiff_utils::test_support::{
+        coordinate, max_abs, plane_wave_parameters,
+    };
+    let (rho, lambda, mu) = (1000.0_f64, 2.25e9_f64, 5.0e8_f64);
+    let (n, k) = ([0.6_f32, 0.8], 3.0_f32);
+    let c_p = ((lambda + 2.0 * mu) / rho).sqrt() as f32;
+    let c_s = (mu / rho).sqrt() as f32;
+    let x = coordinate(&[0.05, 0.42, 0.81, 0.27, 0.66])?;
+    let y = coordinate(&[0.12, 0.93, 0.35, 0.58, 0.04])?;
+    let t = coordinate(&[0.0, 1.5e-4, 3.0e-4, 0.8e-4, 2.2e-4])?;
+    let scale = ((lambda + 2.0 * mu) as f32) * k * k;
+
+    for (name, polarisation, speed) in [("P", n, c_p), ("S", [-n[1], n[0]], c_s)] {
+        let mut model = ElasticPINN2D::<B>::new(&Config {
+            hidden_layers: vec![1],
+            ..Config::default()
+        })?;
+        let mut params = model.parameters();
+        let wave = plane_wave_parameters(&[k * n[0], k * n[1], -k * speed], &polarisation)?;
+        params.splice(0..4, wave);
+        model.load_parameters(&params);
+
+        let (rx, ry) = compute_elastic_wave_pde_residual(&model, &x, &y, &t, rho, lambda, mu)?;
+        let worst = max_abs(&rx).max(max_abs(&ry)) / scale;
+        assert!(worst < 1e-2, "{name}-wave residual / ((λ+2μ)k²) = {worst}");
+    }
+    Ok(())
+}

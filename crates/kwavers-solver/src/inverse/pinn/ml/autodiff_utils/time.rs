@@ -68,25 +68,18 @@ where
 ///
 /// # Arguments
 /// - `forward_fn`: Function that performs forward pass through the model.
-/// - `input`: Input tensor `[batch, 3]`.
+/// - `input`: Input tensor `[batch, 3]` with columns `[t, x, y]`.
 /// - `output_component`: Output component index.
 ///
 /// # Returns
 /// `Var` `[batch, 1]` containing ∂²u/∂t², still connected to the network's
-/// weight graph: built entirely from finite-difference arithmetic on three
-/// independent forward passes (never through a `Var::grad()` extraction),
-/// so a subsequent `.backward()` on a loss containing this value correctly
-/// updates the weights used inside `forward_fn` (see
-/// `second_order`'s module-level weight-gradient contract).
+/// weight graph (see `second_order`'s weight-gradient contract).
 ///
 /// # Mathematical Note
-/// Central finite-difference approximation (ε = 1e-4):
-/// ```text
-/// ∂²u/∂t² ≈ (u(t+ε) − 2u(t) + u(t−ε)) / ε²
-/// ```
-/// Truncation error O(ε²).
+/// `∂²u/∂t² ≈ (u(t+h) − 2u(t) + u(t−h)) / h²` on the shared central stencil
+/// with its non-dimensional step `h = 2⁻⁶`; truncation `O(h²)`.
 /// # Errors
-/// - Returns [`Err`] if an internal constraint is violated.
+/// - Propagates forward and backend errors.
 pub fn compute_second_time_derivative<B, F, O>(
     forward_fn: F,
     input: &coeus_tensor::Tensor<f32, B>,
@@ -98,53 +91,6 @@ where
     F: Fn(&Var<f32, B>) -> O,
     O: ForwardOutput<B>,
 {
-    let eps = super::SECOND_ORDER_STEP;
-    let batch = input.shape()[0];
-    let backend = B::default();
-
-    let raw = input.as_slice();
-    let mut plus = raw.to_vec();
-    let mut minus = raw.to_vec();
-    for row in 0..batch {
-        plus[row * 3] += eps;
-        minus[row * 3] -= eps;
-    }
-    let input_plus = be(coeus_tensor::Tensor::from_slice_on(
-        vec![batch, 3],
-        &plus,
-        &backend,
-    ))?;
-    let input_minus = be(coeus_tensor::Tensor::from_slice_on(
-        vec![batch, 3],
-        &minus,
-        &backend,
-    ))?;
-
-    let output = forward_fn(&be(Var::new(input.clone(), false))?).into_forward_result()?;
-    let u_t = be(coeus_autograd::slice(
-        &output,
-        &[(0, batch), (output_component, output_component + 1)],
-    ))?;
-
-    let output_plus = forward_fn(&be(Var::new(input_plus, false))?).into_forward_result()?;
-    let u_t_plus = be(coeus_autograd::slice(
-        &output_plus,
-        &[(0, batch), (output_component, output_component + 1)],
-    ))?;
-
-    let output_minus = forward_fn(&be(Var::new(input_minus, false))?).into_forward_result()?;
-    let u_t_minus = be(coeus_autograd::slice(
-        &output_minus,
-        &[(0, batch), (output_component, output_component + 1)],
-    ))?;
-
-    let two_u = be(coeus_autograd::scalar_mul(&u_t, 2.0))?;
-    let d2u_dt2 = be(coeus_autograd::scalar_mul(
-        &be(coeus_autograd::sub(
-            &be(coeus_autograd::add(&u_t_plus, &u_t_minus))?,
-            &two_u,
-        ))?,
-        1.0 / (eps * eps),
-    ))?;
-    Ok(d2u_dt2)
+    let stencil = super::second_order::unit_stencil(forward_fn, input)?;
+    super::second_order::output_component(&stencil.second(0)?, output_component)
 }

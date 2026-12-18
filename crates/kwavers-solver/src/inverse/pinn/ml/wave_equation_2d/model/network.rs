@@ -9,6 +9,7 @@ use kwavers_core::error::{KwaversError, KwaversResult};
 use leto::{Array1, Array2};
 use std::sync::Arc;
 
+use crate::inverse::pinn::ml::autodiff_utils::{split_columns, stack_columns, CentralStencil};
 use crate::inverse::pinn::ml::coeus_forward::map_forward;
 
 /// Decomposed physics-informed loss components returned by
@@ -253,11 +254,19 @@ where
         Ok(Array2::from_shape_vec([n, 1], u_vec).unwrap())
     }
 
-    /// Compute PDE residual using finite differences.
+    /// Compute the residual `R = ∂²u/∂t² − c²(x,y)(∂²u/∂x² + ∂²u/∂y²)` of the
+    /// 2D wave equation at the collocation points.
+    ///
+    /// The second derivatives come from the shared central stencil
+    /// (`autodiff_utils::CentralStencil`) with a physical step per axis:
+    /// `h = 1.9e-2·L` from the spread `L` of each spatial column and
+    /// `h_t = min(h_x, h_y) / max c`. The former fixed `f32` step
+    /// `sqrt(ε)·1e-2 = 3.45e-6` drowned unit domains in round-off and
+    /// under-resolved time at ultrasound scales (kwavers #1446).
     /// # Errors
     ///
-    /// Returns a solver error when a Coeus module rejects a finite-difference
-    /// sample or the configured backend cannot evaluate it.
+    /// [`KwaversError::InvalidInput`] for a non-positive wave speed or
+    /// mismatched columns; forward and backend errors otherwise.
     pub fn compute_pde_residual(
         &self,
         x: &Var<f32, B>,
@@ -265,64 +274,37 @@ where
         t: &Var<f32, B>,
         wave_speed: f64,
     ) -> KwaversResult<Var<f32, B>> {
-        let base_eps = (f32::EPSILON).sqrt();
-        let scale_factor = 1e-2_f32;
-        let eps = base_eps * scale_factor;
-
-        let x_plus = be(coeus_autograd::scalar_add(x, eps))?;
-        let x_minus = be(coeus_autograd::scalar_add(x, -eps))?;
-        let y_plus = be(coeus_autograd::scalar_add(y, eps))?;
-        let y_minus = be(coeus_autograd::scalar_add(y, -eps))?;
-        let t_plus = be(coeus_autograd::scalar_add(t, eps))?;
-        let t_minus = be(coeus_autograd::scalar_add(t, -eps))?;
-
-        let u = self.forward(x, y, t)?;
-        let two_u = be(coeus_autograd::scalar_mul(&u, 2.0))?;
-
-        let u_xx = {
-            let u_x_plus = self.forward(&x_plus, y, t)?;
-            let u_x_minus = self.forward(&x_minus, y, t)?;
-            let sum = be(coeus_autograd::add(&u_x_plus, &u_x_minus))?;
-            let diff = be(coeus_autograd::sub(&sum, &two_u))?;
-            be(coeus_autograd::scalar_mul(&diff, 1.0 / (eps * eps)))?
-        };
-
-        let u_yy = {
-            let u_y_plus = self.forward(x, &y_plus, t)?;
-            let u_y_minus = self.forward(x, &y_minus, t)?;
-            let sum = be(coeus_autograd::add(&u_y_plus, &u_y_minus))?;
-            let diff = be(coeus_autograd::sub(&sum, &two_u))?;
-            be(coeus_autograd::scalar_mul(&diff, 1.0 / (eps * eps)))?
-        };
-
-        let u_tt = {
-            let u_t_plus = self.forward(x, y, &t_plus)?;
-            let u_t_minus = self.forward(x, y, &t_minus)?;
-            let sum = be(coeus_autograd::add(&u_t_plus, &u_t_minus))?;
-            let diff = be(coeus_autograd::sub(&sum, &two_u))?;
-            be(coeus_autograd::scalar_mul(&diff, 1.0 / (eps * eps)))?
-        };
-
-        let laplacian = be(coeus_autograd::add(&u_xx, &u_yy))?;
-
         let x_slice = x.tensor.as_slice();
         let y_slice = y.tensor.as_slice();
-        let batch_size = x_slice.len();
-        let c_values: Vec<f32> = (0..batch_size)
-            .map(|i| self.get_wave_speed_with_default(x_slice[i], y_slice[i], wave_speed as f32))
+        let c_values: Vec<f32> = x_slice
+            .iter()
+            .zip(y_slice)
+            .map(|(&xv, &yv)| self.get_wave_speed_with_default(xv, yv, wave_speed as f32))
             .collect();
+        let c_max = c_values.iter().copied().fold(0.0_f32, f32::max);
 
-        let backend = B::default();
-        let c_tensor = be(coeus_tensor::Tensor::from_slice_on(
-            vec![batch_size, 1],
-            &c_values,
-            &backend,
+        let input = stack_columns([x, y, t])?;
+        let forward = |input: &Var<f32, B>| -> KwaversResult<Var<f32, B>> {
+            let [x, y, t] = split_columns::<B, 3>(input)?;
+            self.forward(&x, &y, &t)
+        };
+        let stencil = CentralStencil::<B, _, 3>::physical(forward, &input, 2, f64::from(c_max))?;
+        let laplacian = be(coeus_autograd::add(
+            &stencil.second(0)?,
+            &stencil.second(1)?,
         ))?;
-        let c_var = be(Var::new(c_tensor, false))?;
-        let c_squared = be(coeus_autograd::mul(&c_var, &c_var))?;
 
+        let c_squared: Vec<f32> = c_values.iter().map(|c| c * c).collect();
+        let c_squared = be(Var::new(
+            be(coeus_tensor::Tensor::from_slice_on(
+                vec![c_squared.len(), 1],
+                &c_squared,
+                &B::default(),
+            ))?,
+            false,
+        ))?;
         be(coeus_autograd::sub(
-            &u_tt,
+            &stencil.second(2)?,
             &be(coeus_autograd::mul(&laplacian, &c_squared))?,
         ))
     }

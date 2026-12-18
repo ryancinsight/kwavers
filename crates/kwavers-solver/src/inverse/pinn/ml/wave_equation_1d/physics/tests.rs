@@ -343,3 +343,58 @@ fn test_zero_boundary_conditions() -> KwaversResult<()> {
 
     Ok(())
 }
+
+/// A one-neuron network carrying the exact d'Alembert wave
+/// `u = tanh(k(x − ct))`.
+fn travelling_wave(k: f32, c: f32) -> KwaversResult<PinnWave1D<TestBackend>> {
+    use crate::inverse::pinn::ml::autodiff_utils::test_support::plane_wave_parameters;
+    let mut pinn = PinnWave1D::<TestBackend>::new(PinnConfig {
+        hidden_layers: vec![1],
+        ..Default::default()
+    })?;
+    pinn.load_parameters(&plane_wave_parameters(&[k, -k * c], &[1.0])?);
+    Ok(pinn)
+}
+
+/// kwavers #1445: the residual of an exact solution vanishes relative to
+/// `c²k²`. The former operator `u_t − c²u_x` left `k c (1 + c) sech²`.
+#[test]
+fn test_exact_travelling_wave_has_zero_residual() -> KwaversResult<()> {
+    use crate::inverse::pinn::ml::autodiff_utils::test_support::{coordinate, max_abs};
+    let (k, c) = (2.0_f32, 343.0_f32);
+    let pinn = travelling_wave(k, c)?;
+    let x = coordinate(&[0.05, 0.31, 0.62, 0.88, 0.47])?;
+    let t = coordinate(&[0.0, 4.0e-4, 1.1e-3, 1.9e-3, 7.0e-4])?;
+    let residual = pinn.compute_pde_residual(&x, &t, f64::from(c))?;
+    let relative = max_abs(&residual) / (c * c * k * k);
+    assert!(relative < 1e-2, "residual / (c²k²) = {relative}");
+    Ok(())
+}
+
+/// kwavers #1445: computing the residual leaves the weight gradients
+/// untouched, and `pde_loss` back-propagates into them.
+#[test]
+fn test_pde_loss_gradient_reaches_weights() -> KwaversResult<()> {
+    use crate::inverse::pinn::ml::autodiff_utils::test_support::{
+        coordinate, gradients_vanish, zero_gradients,
+    };
+    let pinn = travelling_wave(2.0, 343.0)?;
+    let x = coordinate(&[0.05, 0.31, 0.62])?;
+    let t = coordinate(&[0.0, 4.0e-4, 1.1e-3])?;
+    let params = pinn.parameters();
+    zero_gradients(&params)?;
+    let residual = pinn.compute_pde_residual(&x, &t, 300.0)?;
+    assert!(
+        gradients_vanish(&params),
+        "residual evaluation accumulated gradients"
+    );
+    let loss = be(coeus_autograd::mean(&be(coeus_autograd::mul(
+        &residual, &residual,
+    ))?))?;
+    be(loss.backward())?;
+    assert!(
+        !gradients_vanish(&params),
+        "pde_loss produced no weight gradient"
+    );
+    Ok(())
+}

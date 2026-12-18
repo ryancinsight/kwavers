@@ -20,7 +20,7 @@
 //! gradients, divergence, Laplacian, strain, and elastic-wave residual terms:
 //!
 //! ```text
-//! rho d²u/dt² = (lambda + 2mu) grad(div u) + mu laplacian(u)
+//! rho d²u/dt² = (lambda + mu) grad(div u) + mu laplacian(u)
 //! ```
 
 use coeus_autograd::Var;
@@ -76,6 +76,8 @@ pub(crate) const SECOND_ORDER_STEP: f32 = 1.9e-2;
 mod elastic;
 mod second_order;
 mod spatial;
+mod stencil;
+mod steps;
 mod time;
 
 pub use elastic::{compute_elastic_wave_residual_2d, compute_strain_tensor_2d};
@@ -83,7 +85,11 @@ pub use second_order::{
     compute_gradient_of_divergence_2d, compute_laplacian_2d, compute_second_derivative_2d,
 };
 pub use spatial::{compute_divergence_2d, compute_spatial_gradient_2d};
+pub use stencil::{CentralStencil, StencilForward};
+pub use steps::{physical_steps, split_columns, stack_columns};
 pub use time::{compute_second_time_derivative, compute_time_derivative};
 
+#[cfg(test)]
+pub(crate) mod test_support;
 #[cfg(test)]
 mod tests;
