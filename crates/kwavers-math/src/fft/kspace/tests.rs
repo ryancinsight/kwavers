@@ -3,6 +3,27 @@
 use super::KSpaceCalculator;
 
 #[test]
+fn wavenumber_bin_inverts_positive_nyquist_axis_and_scales_with_spacing() {
+    use super::{wavenumber_bin_positive_nyquist, wavenumber_vec_positive_nyquist, TWO_PI};
+    for (n, d) in [(64, 1.0e-4), (63, 2.5e-4), (8, 0.3)] {
+        for (bin, k) in wavenumber_vec_positive_nyquist(n, d)
+            .into_iter()
+            .enumerate()
+        {
+            assert_eq!(wavenumber_bin_positive_nyquist(k, n, d), Some(bin));
+        }
+    }
+    // 1 MHz in water on a 0.1 mm, 64-point axis: k/2pi = 666.7 cycles/m,
+    // bin round(666.7 * 64 * 1e-4) = 4, and -k lands in bin 60.
+    let k = TWO_PI * 1.0e6 / 1500.0;
+    assert_eq!(wavenumber_bin_positive_nyquist(k, 64, 1.0e-4), Some(4));
+    assert_eq!(wavenumber_bin_positive_nyquist(-k, 64, 1.0e-4), Some(60));
+    // Beyond Nyquist is refused rather than wrapped.
+    assert_eq!(wavenumber_bin_positive_nyquist(k, 64, 1.0e-2), None);
+    assert_eq!(wavenumber_bin_positive_nyquist(k, 64, 0.0), None);
+}
+
+#[test]
 fn every_wavenumber_is_the_sum_of_its_axis_squares() {
     // 32768 cells is several unit tasks wide at one output byte each, and
     // past the policy's parallel floor.
