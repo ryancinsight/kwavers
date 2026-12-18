@@ -119,15 +119,19 @@ impl FlexibleTransducerArray {
 
     /// Element surface normals of the tracked line array.
     ///
-    /// The normal of element `i` lies in the bending plane, perpendicular to
-    /// the local tangent `t̂_i` (the principal-normal direction of the element
-    /// curve, do Carmo 1976 §1-5), not along the binormal `t₁ × t₂` that is
-    /// perpendicular to the bending plane. It is the element's previous
-    /// normal projected onto the plane perpendicular to the new tangent,
-    /// `n_i = normalize(n_i⁻ − (n_i⁻·t̂_i) t̂_i)`: a strip that bends about its
+    /// The normal of element `i` is the in-plane surface normal: it lies in
+    /// the bending plane, perpendicular to the local tangent `t̂_i`, and is
+    /// transported continuously from the element's previous normal by
+    /// projecting it onto the plane perpendicular to the new tangent,
+    /// `n_i = normalize(n_i⁻ − (n_i⁻·t̂_i) t̂_i)`. A strip that bends about its
     /// elevation axis keeps `n ⟂ elevation`, and the facing side is carried
     /// over, so straight, tilted and S-shaped arrays and the end elements all
-    /// get the surface normal (#1365). Tangents are central differences
+    /// get the surface normal (#1365). It is not the binormal `t₁ × t₂`,
+    /// which is perpendicular to the bending plane, and not the principal
+    /// normal of the curve (do Carmo 1976 §1-5), which points toward the
+    /// centre of curvature and so flips sign at an inflection point; this
+    /// normal does not flip there. Continuity holds while the tangent turns
+    /// less than 90° between updates. Tangents are central differences
     /// inside and second-order one-sided differences at the ends.
     fn calculate_normals(
         positions: &leto::Array2<f64>,
