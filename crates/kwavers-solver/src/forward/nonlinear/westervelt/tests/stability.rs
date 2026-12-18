@@ -263,4 +263,12 @@ fn cfl_timestep_uses_the_fastest_cell_and_rejects_invalid_samples() {
         medium.sound_speed[[1, 1, 1]] = invalid;
         assert!(solver.calculate_dt(&medium, &grid).is_err());
     }
+    // A bad density is refused by the same shared check (#1865), not floored
+    // to 1 kg/m³ and divided by later.
+    medium.sound_speed[[1, 1, 1]] = 3000.0;
+    for invalid in [f64::NAN, 0.0] {
+        medium.density[[2, 2, 2]] = invalid;
+        let err = solver.calculate_dt(&medium, &grid).unwrap_err();
+        assert!(err.to_string().contains("density"), "{invalid}: {err}");
+    }
 }

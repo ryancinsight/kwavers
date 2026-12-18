@@ -105,8 +105,10 @@ impl crate::CoreMedium for ProceduralSpeed {
         })
     }
 
+    // The reference check samples density as well as speed (#1865), so this
+    // medium answers with water's density instead of `unreachable!`.
     fn density(&self, _: usize, _: usize, _: usize) -> MassDensity<f64> {
-        unreachable!("speed reduction must not sample density")
+        MassDensity::from_base(1000.0)
     }
 
     fn absorption(&self, _: usize, _: usize, _: usize) -> ReciprocalLength<f64> {
@@ -157,4 +159,33 @@ fn procedural_reference_scans_exactly_one_sample_per_grid_cell() {
     medium.calls.store(0, Ordering::Relaxed);
     assert!(reference_sound_speed(&medium, &empty_grid).is_err());
     assert_eq!(medium.calls.load(Ordering::Relaxed), 0);
+}
+
+/// A NaN, infinite or non-positive density is refused on the sampling path
+/// every non-`MaterialFields` solver takes (GPU PSTD, Westervelt, the
+/// cylindrical adapter, Python), by the same rule as
+/// `MaterialFields::reference_speed`; `HeterogeneousMedium::density` passes
+/// such a value through rather than flooring it to 1 kg/m³ (#1865).
+#[test]
+fn reference_refuses_invalid_density_cells() {
+    use crate::MaterialFields;
+
+    let grid = Grid::new(4, 3, 2, 1e-3, 1e-3, 1e-3).unwrap();
+    let mut medium = HeterogeneousMedium::new(4, 3, 2, false);
+    medium.sound_speed.fill(1500.0);
+    medium.density.fill(1000.0);
+    for invalid in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 0.0, -0.0, -1.0] {
+        medium.density[[2, 1, 1]] = invalid;
+        let err = reference_sound_speed(&medium, &grid).unwrap_err();
+        assert!(err.to_string().contains("density"), "{invalid}: {err}");
+        let sampled = MaterialFields::sample(&medium, &grid);
+        assert!(sampled.reference_speed().is_err(), "{invalid}");
+    }
+}
+
+#[test]
+fn homogeneous_reference_refuses_nan_density() {
+    let grid = Grid::new(4, 4, 4, 1e-3, 1e-3, 1e-3).unwrap();
+    let medium = HomogeneousMedium::new(f64::NAN, 1500.0, 0.0, 0.0, &grid);
+    assert!(reference_sound_speed(&medium, &grid).is_err());
 }

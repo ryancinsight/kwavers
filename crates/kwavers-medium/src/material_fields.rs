@@ -14,7 +14,6 @@
 
 use kwavers_core::error::KwaversResult;
 use kwavers_grid::Grid;
-use kwavers_math::fft::{finite_positive_maximum, kspace_reference_speed};
 use leto::Array3;
 
 use crate::{acoustic::AcousticProperties, CoreMedium};
@@ -120,8 +119,10 @@ impl MaterialFields {
     /// [`kwavers_core::error::KwaversError::Config`] naming `density` or
     /// `sound_speed` for an empty field or a non-finite or non-positive cell.
     pub fn reference_speed(&self) -> KwaversResult<f64> {
-        finite_positive_maximum("density", self.rho0.iter().copied())?;
-        kspace_reference_speed(self.c0.iter().copied())
+        crate::reference_speed::material_reference_speed(
+            self.c0.iter().copied(),
+            self.rho0.iter().copied(),
+        )
     }
 
     /// `ρ₀c₀²` \[Pa] — the lossless bulk modulus, per cell.
