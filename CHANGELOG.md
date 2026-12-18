@@ -50,6 +50,7 @@
 
 ### Fixed
 
+- [patch] The PSTD `numerical_accuracy` tests run the solver and bound what they name: dispersion is measured at 3–16 points per wavelength (exact to 1e-9 rad, as the k-space method is in a homogeneous medium), the plane wave holds its phase to 1e-3 rad after one period, and the former "Gaussian beam" test is now `gaussian_pulse` on a periodic line without the C-PML, with a sub-step correlation lag held to 0.1 %; each has a negative control that a 0.1–1 % sound-speed error fails (#1883).
 - [minor] `kwavers_solver::validation::GaussianBeam::pressure` subtracts the Gouy phase and includes the wavefront curvature `k r²/(2R)`, so it solves the paraxial equation and matches `GaussianSource` (#1274); off the waist it was about 100 % wrong in relative L2 (#1882).
 - [minor] Power-law-absorbing PSTD gates its step on the absorbing k-space bound (k-Wave `checkStability.m`) instead of the lossless one, which is infinite for `c_ref = c_max`: a κ-corrected tissue power law past the bound used to be admitted and diverge (#1864).
 - [minor] One reference sound speed for every acoustic solver: `kwavers_math::fft::kspace_reference_speed` (`c_ref = max(c0)`, k-Wave's default) feeds spectral FDTD's κ and stability gate (which used the mean), CPU PSTD and its axisymmetric context, GPU PSTD and the Python GPU session, and refuses a NaN, infinite or non-positive sample that `f64::max` folds dropped; `kwavers_medium::reference_sound_speed` samples a medium, `FdtdSolver::reference_sound_speed` reports the value, and FDTD's C-PML takes it as PSTD's does (#1865).

@@ -1,6 +1,6 @@
 mod dispersion;
 mod eigenmode;
-mod gaussian_beam;
+mod gaussian_pulse;
 mod linear_array;
 mod phase_velocity;
 mod plane_wave;
