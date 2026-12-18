@@ -8,11 +8,12 @@
 //! that column-slicing adaptation; the physics and finite-difference
 //! numerics live entirely in `autodiff_utils::elastic`.
 
-use crate::inverse::pinn::be;
 use coeus_autograd::Var;
 
 use crate::inverse::pinn::elastic_2d::model::ElasticPINN2D;
-use crate::inverse::pinn::ml::autodiff_utils::compute_elastic_wave_residual_2d;
+use crate::inverse::pinn::ml::autodiff_utils::{
+    compute_elastic_wave_residual_2d, split_columns, stack_columns,
+};
 
 /// Elastic-wave PDE residual components `(residual_x, residual_y)`, each `[N, 1]`.
 type ElasticResidualPair<B> = (Var<f32, B>, Var<f32, B>);
@@ -56,30 +57,10 @@ where
     B::DeviceBuffer<f32>:
         coeus_core::CpuAddressableStorage<f32> + coeus_core::CpuAddressableStorageMut<f32>,
 {
-    let batch = x.tensor.shape()[0];
-    let backend = B::default();
-
-    let mut combined = vec![0.0_f32; batch * 3];
-    let t_slice = t.tensor.as_slice();
-    let x_slice = x.tensor.as_slice();
-    let y_slice = y.tensor.as_slice();
-    for row in 0..batch {
-        combined[row * 3] = t_slice[row];
-        combined[row * 3 + 1] = x_slice[row];
-        combined[row * 3 + 2] = y_slice[row];
-    }
-    let input = be(coeus_tensor::Tensor::from_slice_on(
-        vec![batch, 3],
-        &combined,
-        &backend,
-    ))?;
-
+    let input = stack_columns([t, x, y])?;
     let forward_fn =
         |combined_input: &Var<f32, B>| -> kwavers_core::error::KwaversResult<Var<f32, B>> {
-            let n = combined_input.tensor.shape()[0];
-            let t = be(coeus_autograd::slice(combined_input, &[(0, n), (0, 1)]))?;
-            let x = be(coeus_autograd::slice(combined_input, &[(0, n), (1, 2)]))?;
-            let y = be(coeus_autograd::slice(combined_input, &[(0, n), (2, 3)]))?;
+            let [t, x, y] = split_columns::<B, 3>(combined_input)?;
             model.forward(&x, &y, &t)
         };
 
