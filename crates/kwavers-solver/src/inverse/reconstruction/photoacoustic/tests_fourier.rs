@@ -1,5 +1,6 @@
-//! kwavers#1451 acceptance: physical wavenumber → bin with the grid spacing,
-//! one unshifted FFT convention, and a ramp `|ω|` instead of `iω`.
+//! kwavers#1451 (partial): physical wavenumber → bin with the grid spacing and
+//! one unshifted FFT convention. The `|ω|` ramp test pins the heuristic
+//! kernel's behaviour; it is not the 3D reference kernel.
 
 use super::*;
 

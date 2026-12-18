@@ -28,7 +28,8 @@ pub enum PhotoacousticAlgorithm {
     FilteredBackProjection,
     /// Time reversal reconstruction
     PhotoacousticTimeReversal,
-    /// Fourier domain reconstruction
+    /// Fourier domain reconstruction (heuristic: 2D ramp kernel and an
+    /// x-only angular spectrum; not a reference 3D inversion).
     FourierDomain,
     /// Iterative reconstruction (SIRT/ART)
     Iterative {

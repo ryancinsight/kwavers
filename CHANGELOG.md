@@ -4,6 +4,7 @@
 
 ### Added
 
+- [minor] `kwavers_signal::apodization_value` (window value at a normalized frequency `|f|/f_N`, peaked at DC), `kwavers_math::fft::wavenumber_bin_positive_nyquist` (physical wavenumber → nearest DFT bin for a grid spacing) and `ReconstructionFilterType::response` / `bin_response` (one ramp-family filter response) (#1451, #1453).
 - Grid 5.1.0 exposes the centered second-derivative coefficients used by the Westervelt Laplacian. Solver 6 requires this Grid version. Both ship in the same registry release.
 
 ### Breaking
@@ -48,7 +49,8 @@
 ### Fixed
 
 - [minor] Photoacoustic `ModelBased` reconstruction placed voxels in a fixed 1 m cube (`dx = 1/nx`), assumed a 1 ms record and packed the data in the transposed order, so it panicked in the truncated-SVD path or inverted a different object. It now uses the shared time-of-flight model on the configured spacing (#1450).
-- [minor] Photoacoustic `FourierReconstructor` maps a physical wavenumber to its DFT bin with the grid spacing (`kwavers_math::fft::wavenumber_bin_positive_nyquist`, new), builds its k-space filter in the same unshifted order as the inverse FFT (no Nyquist checkerboard), and filters traces with the even ramp `|ω|` instead of the derivative `iω` (#1451).
+- [minor] `PhotoacousticLinearSolver::solve_truncated_svd` used a power-iteration SVD without deflation, so every singular triplet was the dominant one and an unregularized `ModelBased` reconstruction returned `k` copies of it; it now uses `leto_ops::svd_decompose` (Golub–Reinsch) and returns `Err` for a right-hand side of the wrong length (#1450).
+- [minor] Photoacoustic `FourierReconstructor` maps a physical wavenumber to its DFT bin with the grid spacing and builds its k-space filter in the same unshifted order as the inverse FFT (no Nyquist checkerboard). `FourierDomain` remains a heuristic, not a reference inversion: it now filters traces with the 2D ramp `|ω|` (the 3D spherical inversion uses `iω` on the pressure, a Fourier-slice gridding `c²P/(iω)`), and its angular spectrum uses only the sensor's x coordinate (Refs #1451).
 - [minor] Photoacoustic SIRT/ART/OSEM fitted `n_sensors` static weights to the first time sample only; the system now has a time axis, so a point source is localized (#1452).
 - [minor] Hann and Hamming reconstruction filters apodize the ramp with a window of `|f|` peaked at DC (`kwavers_signal::apodization_value`, new): the photoacoustic copy windowed FFT-ordered bins (peaking at Nyquist) and the generic copy tapered time samples with no ramp (#1453).
 - [minor] One reference sound speed for every acoustic solver: `kwavers_math::fft::kspace_reference_speed` (`c_ref = max(c0)`, k-Wave's default) feeds spectral FDTD's κ and stability gate (which used the mean), CPU PSTD and its axisymmetric context, GPU PSTD and the Python GPU session, and refuses a NaN, infinite or non-positive sample that `f64::max` folds dropped; `kwavers_medium::reference_sound_speed` samples a medium, `FdtdSolver::reference_sound_speed` reports the value, and FDTD's C-PML takes it as PSTD's does (#1865).

@@ -12,7 +12,7 @@
 //! # Discretization
 //! Voxels sit at `Grid::indices_to_coordinates` (origin and physical spacing
 //! included) with volume `ΔV = dx·dy·dz`. `δ(t − τ)` is sampled with the
-//! linear hat kernel `f_s·Λ(u − i)` at `u = (τ − t₀)·f_s`, the adjoint of the
+//! linear hat kernel `f_s·Λ(u − i)` at `u = τ·f_s` (sample 0 at `t = 0`), the adjoint of the
 //! linear interpolation with which universal back-projection (`ubp.rs`) reads
 //! a trace at the same arrival, so `Aᵀ` with unit amplitude is that
 //! back-projection. Rows are time-major, `row = t·n_sensors + s`, matching a

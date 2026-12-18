@@ -1,7 +1,11 @@
 //! Fourier domain reconstruction for photoacoustic imaging
 //!
-//! This module implements Fourier-domain reconstruction algorithms
-//! based on the Fourier slice theorem and k-space methods.
+//! **Heuristic, not a reference inversion.** The trace kernel is the 2D
+//! (cylindrical) ramp `|ω|`; the 3D spherical inversion applies `iω` to the
+//! pressure, and a Fourier-slice gridding needs `G = c²P/(iω)`. The angular
+//! spectrum also uses only the sensor's `x` coordinate. Only the wavenumber →
+//! bin mapping and the unshifted FFT order are verified (Refs kwavers#1451);
+//! for a planar array use the Köstli `PlaneRecon` path instead.
 //!
 //! References:
 //! - Norton (1980) "Reconstruction from projections"
@@ -81,7 +85,7 @@ impl FourierReconstructor {
                 .slice_with::<1>(&s![.., sensor_idx])
                 .expect("invariant: sensor index within column count");
 
-            // Ramp filter |ω| (real and even), not the derivative iω.
+            // Heuristic 2D ramp |ω|; see the module docs for the 3D kernels.
             let filtered_signal = self.apply_ramp_filter(&signal.to_contiguous());
 
             // Compute angular spectrum for this sensor
@@ -100,7 +104,9 @@ impl FourierReconstructor {
 
     /// Ramp filter `|f|/f_N`, the shared Ram-Lak response of
     /// [`ReconstructionFilterType::response`]: even in `f`, so a real trace
-    /// stays real and no component is phase-shifted (Kak & Slaney 1988, ch. 3).
+    /// stays real (Kak & Slaney 1988, ch. 3). This is the 2D/cylindrical
+    /// kernel, kept as a heuristic; it is not the 3D spherical-inversion
+    /// kernel (see the module docs).
     fn apply_ramp_filter(&self, signal: &Array1<f64>) -> Array1<f64> {
         let n = signal.len();
         apply_spectral_response_1d(signal, self.sampling_frequency, |i, _, _| {
