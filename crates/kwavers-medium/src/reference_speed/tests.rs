@@ -49,7 +49,10 @@ fn heterogeneous_positive_floor_matches_sampled_speed() {
         reference_sound_speed(&medium, &grid).unwrap(),
         MIN_PHYSICAL_SOUND_SPEED
     );
-    assert_eq!(medium.max_sound_speed().into_base(), MIN_PHYSICAL_SOUND_SPEED);
+    assert_eq!(
+        medium.max_sound_speed().into_base(),
+        MIN_PHYSICAL_SOUND_SPEED
+    );
     assert!(sampled.c0.iter().all(|&c| c == MIN_PHYSICAL_SOUND_SPEED));
 }
 
@@ -93,7 +96,8 @@ struct ProceduralSpeed {
 
 impl crate::CoreMedium for ProceduralSpeed {
     fn sound_speed(&self, i: usize, j: usize, k: usize) -> Velocity<f64> {
-        self.calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.calls
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Velocity::from_base(if !self.homogeneous && (i, j, k) == (1, 1, 1) {
             self.inclusion
         } else {

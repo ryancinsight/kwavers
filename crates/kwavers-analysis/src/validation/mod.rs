@@ -176,20 +176,22 @@ pub fn validate_all(
 ) -> Vec<PhysicsValidation> {
     let mut reports = Vec::new();
 
-    // CFL validation
-    // Calculate max sound speed directly since we have a trait object
-    let mut c_max = 0.0;
-    for i in 0..grid.nx {
-        for j in 0..grid.ny {
-            for k in 0..grid.nz {
-                let (x, y, z) = grid.indices_to_coordinates(i, j, k);
-                let speed = kwavers_medium::sound_speed_at(medium, x, y, z, grid).into_base();
-                if speed > c_max {
-                    c_max = speed;
-                }
-            }
+    let c_max = match kwavers_medium::reference_sound_speed(medium, grid) {
+        Ok(speed) => speed,
+        Err(error) => {
+            // No physical benchmark is meaningful with an invalid medium or
+            // an incompatible grid. Keep this infallible reporting API while
+            // explicitly returning a failed validation, never a passing CFL.
+            log::warn!("Sound-speed validation failed: {error}");
+            return vec![PhysicsValidation {
+                test_name: "Sound Speed Validation".to_owned(),
+                passed: false,
+                error_l2: f64::INFINITY,
+                error_linf: f64::INFINITY,
+                reference: error.to_string(),
+            }];
         }
-    }
+    };
     reports.push(validate_cfl_condition(grid, dt, c_max));
 
     // Dispersion validation
@@ -235,6 +237,28 @@ mod tests {
             report.passed,
             "CFL condition should pass for conservative timestep"
         );
+    }
+
+    #[test]
+    fn invalid_sound_speed_cannot_pass_validation() {
+        use kwavers_medium::heterogeneous::HeterogeneousMedium;
+
+        let grid = Grid::new(4, 4, 4, 1e-3, 1e-3, 1e-3).unwrap();
+        let mut medium = HeterogeneousMedium::new(4, 4, 4, false);
+        medium.sound_speed.fill(1500.0);
+        medium.density.fill(1000.0);
+        medium.sound_speed[[1, 1, 1]] = 3000.0;
+        let reports = validate_all(&grid, 3e-7, &medium);
+        assert_eq!(reports[0].test_name, "CFL Stability Condition");
+        assert!(!reports[0].passed);
+        for invalid in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 0.0, -0.0, -1.0] {
+            medium.sound_speed[[1, 1, 1]] = invalid;
+            let reports = validate_all(&grid, 1e-7, &medium);
+            assert_eq!(reports.len(), 1);
+            assert!(!reports[0].passed);
+            assert!(reports[0].error_l2.is_infinite());
+            assert!(reports[0].error_linf.is_infinite());
+        }
     }
 
     /// ADR 135: the water absorption boundary is Np/m. Theory leg proves the

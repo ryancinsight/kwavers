@@ -138,9 +138,9 @@ pub fn generate_breast_ust_pstd_frequency_dataset(
     config: BreastUstPstdDatasetConfig,
 ) -> KwaversResult<BreastUstPstdDataset> {
     validate_config(&config)?;
-    validate_sound_speed(sound_speed_m_s)?;
+    let max_sound_speed = validate_sound_speed(sound_speed_m_s)?;
     validate_frequencies(frequencies_hz, config.time_step_s)?;
-    validate_cfl(sound_speed_m_s, config)?;
+    validate_cfl(max_sound_speed, config)?;
 
     let grid = centered_grid(sound_speed_m_s.shape(), Length::from_base(config.spacing_m))?;
     let receiver_indices = map_ring_points_to_grid(&grid, array.elements())?;

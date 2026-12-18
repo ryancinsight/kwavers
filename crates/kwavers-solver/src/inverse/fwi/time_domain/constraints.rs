@@ -109,15 +109,6 @@ impl FwiProcessor {
             ));
         }
 
-        if model.iter().any(|&v| !v.is_finite() || v <= 0.0) {
-            return Err(KwaversError::Validation(
-                ValidationError::ConstraintViolation {
-                    message: "FWI requires a finite, strictly positive sound speed model"
-                        .to_owned(),
-                },
-            ));
-        }
-
         let stable_dt = Self::calculate_stable_timestep(model, grid)?;
         if self.parameters.dt > stable_dt {
             return Err(KwaversError::Validation(
@@ -145,14 +136,13 @@ impl FwiProcessor {
         model: &Array3<f64>,
         grid: &Grid,
     ) -> KwaversResult<f64> {
-        let c_max = model.iter().copied().fold(0.0, f64::max);
-        if !c_max.is_finite() || c_max <= 0.0 {
-            return Err(KwaversError::Validation(
-                ValidationError::ConstraintViolation {
-                    message: "FWI requires a strictly positive finite sound speed model".to_owned(),
-                },
-            ));
-        }
+        let c_max =
+            kwavers_math::fft::kspace_reference_speed(model.iter().copied()).map_err(|_| {
+                KwaversError::Validation(ValidationError::ConstraintViolation {
+                    message: "FWI requires a finite, strictly positive sound speed model"
+                        .to_owned(),
+                })
+            })?;
 
         let min_spacing = grid.dx.min(grid.dy).min(grid.dz);
         let cfl_number = 0.3;
@@ -238,5 +228,31 @@ impl FwiProcessor {
             .expect("invariant: axis-0 index within forward-history bounds");
         pressure_second_derivative_views_into(dst, prev, current, next, inv_dt_sq);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stable_timestep_checks_every_model_sample() {
+        let grid = Grid::new(4, 4, 4, 0.5e-3, 1e-3, 2e-3).unwrap();
+        let mut model = Array3::from_elem([4, 4, 4], 1500.0);
+        model[[1, 1, 1]] = 3000.0;
+        let expected = 0.3 * 0.5e-3 / (3000.0 * 3.0_f64.sqrt());
+        let actual = FwiProcessor::calculate_stable_timestep(&model, &grid).unwrap();
+        assert!((actual - expected).abs() < 1e-20);
+        for invalid in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 0.0, -0.0, -1.0] {
+            model[[1, 1, 1]] = invalid;
+            assert!(matches!(
+                FwiProcessor::calculate_stable_timestep(&model, &grid),
+                Err(KwaversError::Validation(
+                    ValidationError::ConstraintViolation { .. }
+                ))
+            ));
+        }
+        let empty = Array3::zeros([0, 4, 4]);
+        assert!(FwiProcessor::calculate_stable_timestep(&empty, &grid).is_err());
     }
 }

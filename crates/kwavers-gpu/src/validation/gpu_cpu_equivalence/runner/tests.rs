@@ -244,8 +244,8 @@ fn fast_inclusion_real_fdtd_provider_parity() {
     )
     .unwrap();
     medium.sound_speed[[1, 1, 1]] = 1500.0;
-    let uniform = run_simulation_cpu(&medium_values(&grid, &medium).unwrap(), 4, params, initial)
-        .unwrap();
+    let uniform =
+        run_simulation_cpu(&medium_values(&grid, &medium).unwrap(), 4, params, initial).unwrap();
     let fast_cell = flat_index(1, 1, 1, grid.nx, grid.ny);
     assert!((heterogeneous[fast_cell] - uniform[fast_cell]).abs() > 0.2);
 }

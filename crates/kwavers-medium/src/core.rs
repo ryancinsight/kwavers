@@ -162,10 +162,13 @@ pub fn try_max_sound_speed_pointwise<F>(
 where
     F: Fn(usize, usize, usize) -> f64,
 {
+    if nx == 0 || ny == 0 || nz == 0 {
+        return kspace_reference_speed(std::iter::empty::<f64>());
+    }
     let accessor = &accessor;
-    kspace_reference_speed((0..nz).flat_map(|k| {
-        (0..ny).flat_map(move |j| (0..nx).map(move |i| accessor(i, j, k)))
-    }))
+    kspace_reference_speed(
+        (0..nz).flat_map(|k| (0..ny).flat_map(move |j| (0..nx).map(move |i| accessor(i, j, k)))),
+    )
 }
 
 /// Calculate maximum sound speed with a custom pointwise accessor.
@@ -258,29 +261,63 @@ mod tests {
         use std::hint::black_box;
         use std::time::{Duration, Instant};
 
+        use crate::heterogeneous::HeterogeneousMedium;
+        use crate::{reference_sound_speed, HomogeneousMedium};
+
         for (n, repetitions) in [(32, 100), (128, 10)] {
-            let mut field = Array3::from_elem([n, n, n], 1500.0);
-            field[[1, 1, 1]] = 3000.0;
-            let mut raw = Duration::ZERO;
-            let mut validated = Duration::ZERO;
-            for _ in 0..repetitions {
-                let start = Instant::now();
-                let raw_max = black_box(&field)
+            let grid = Grid::new(n, n, n, 1e-3, 1e-3, 1e-3).unwrap();
+            let mut medium = HeterogeneousMedium::new(n, n, n, false);
+            medium.sound_speed.fill(1500.0);
+            medium.density.fill(1000.0);
+            medium.sound_speed[[1, 1, 1]] = 3000.0;
+            let uniform = HomogeneousMedium::new(1000.0, 1500.0, 0.0, 0.0, &grid);
+            let field = &medium.sound_speed;
+            let as_dyn: &dyn CoreMedium = &medium;
+            let raw_max = || {
+                black_box(field)
                     .iter()
                     .copied()
-                    .fold(f64::NEG_INFINITY, f64::max);
-                raw += start.elapsed();
-                let start = Instant::now();
-                let checked_max = try_max_sound_speed(black_box(&field)).unwrap();
-                validated += start.elapsed();
-                assert_eq!(black_box(raw_max), 3000.0);
-                assert_eq!(black_box(checked_max), 3000.0);
+                    .fold(f64::NEG_INFINITY, f64::max)
+            };
+            let checked_max = || try_max_sound_speed(black_box(field)).unwrap();
+            let sampled_max = || reference_sound_speed(black_box(as_dyn), &grid).unwrap();
+            let uniform_max = || reference_sound_speed(black_box(&uniform), &grid).unwrap();
+            assert_eq!(raw_max(), 3000.0);
+            assert_eq!(checked_max(), 3000.0);
+            assert_eq!(sampled_max(), 3000.0);
+            assert_eq!(uniform_max(), 1500.0);
+
+            let mut raw = Duration::ZERO;
+            let mut validated = Duration::ZERO;
+            let mut sampled = Duration::ZERO;
+            let mut homogeneous = Duration::ZERO;
+            // Alternate the order to reduce systematic cache warming bias.
+            for repeat in 0..repetitions {
+                let measure = |f: &dyn Fn() -> f64, expected| {
+                    let start = Instant::now();
+                    let value = black_box(f());
+                    let elapsed = start.elapsed();
+                    assert_eq!(value, expected);
+                    elapsed
+                };
+                if repeat % 2 == 0 {
+                    raw += measure(&raw_max, 3000.0);
+                    validated += measure(&checked_max, 3000.0);
+                    sampled += measure(&sampled_max, 3000.0);
+                } else {
+                    sampled += measure(&sampled_max, 3000.0);
+                    validated += measure(&checked_max, 3000.0);
+                    raw += measure(&raw_max, 3000.0);
+                }
+                homogeneous += measure(&uniform_max, 1500.0);
             }
             let samples = (n * n * n * repetitions) as f64;
             eprintln!(
-                "speed reduction {n}^3, {repetitions} repeats: raw {:.3} ns/cell; validated {:.3} ns/cell",
+                "speed reduction {n}^3, {repetitions} repeats: raw {:.3} ns/cell; validated array {:.3} ns/cell; sampled {:.3} ns/cell; homogeneous {:.1} ns/call",
                 raw.as_secs_f64() * 1e9 / samples,
                 validated.as_secs_f64() * 1e9 / samples,
+                sampled.as_secs_f64() * 1e9 / samples,
+                homogeneous.as_secs_f64() * 1e9 / repetitions as f64,
             );
         }
     }

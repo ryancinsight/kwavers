@@ -195,7 +195,10 @@ fn invalid_off_stride_sound_speeds_are_rejected_before_timestep_selection() {
     for invalid in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 0.0, -0.0, -1.0] {
         medium.sound_speed[[1, 1, 1]] = invalid;
         let error = FdtdBackend::estimate_max_sound_speed(&medium, &grid).unwrap_err();
-        assert!(error.to_string().contains("sound_speed"), "{invalid}: {error}");
+        assert!(
+            error.to_string().contains("sound_speed"),
+            "{invalid}: {error}"
+        );
         assert!(FdtdBackend::new(&grid, &medium, AcousticSpatialOrder::Second).is_err());
     }
 }
