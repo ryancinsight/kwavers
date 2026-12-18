@@ -1,4 +1,5 @@
-//! Second-order spatial autodiff utilities: ∂²u/∂xᵢ², ∇²u, and ∇(∇·u).
+//! Second-order spatial derivatives over `[t, x, y]` inputs: ∂²u/∂xᵢ², ∇²u
+//! and ∇(∇·u), all evaluated on the shared [`CentralStencil`].
 //!
 //! # References
 //! - Raissi et al. (2019): "Physics-informed neural networks". *J. Comput. Phys.*, 378, 686–707.
@@ -22,42 +23,122 @@
 //! since removed): an FD combination of forward passes yields a nonzero
 //! weight gradient after `backward()`, while combining a `.grad()`-derived
 //! value the same way yields exactly zero.
+//!
+//! The public functions here keep their non-dimensional step
+//! (`SECOND_ORDER_STEP` on every axis); PDE residuals on physical
+//! coordinates build a [`CentralStencil::physical`] instead.
 
 use crate::inverse::pinn::be;
 use coeus_autograd::Var;
-use kwavers_core::error::KwaversResult;
+use kwavers_core::error::{KwaversError, KwaversResult};
 
-use super::ForwardOutput;
+use super::stencil::{CentralStencil, StencilForward};
+use super::{ForwardOutput, SECOND_ORDER_STEP};
 
 /// 2D gradient component pair `(∂/∂x, ∂/∂y)`, each `[batch, 1]`.
-type GradientPair2D<B> = (Var<f32, B>, Var<f32, B>);
+pub(super) type GradientPair2D<B> = (Var<f32, B>, Var<f32, B>);
 
-/// Compute second-order spatial derivative ∂²u/∂xᵢ² via central finite differences.
+/// Column `component` of a `[batch, n_out]` value, `[batch, 1]`.
+pub(super) fn output_component<B>(
+    value: &Var<f32, B>,
+    component: usize,
+) -> KwaversResult<Var<f32, B>>
+where
+    B: coeus_ops::BackendOps<f32> + Default,
+{
+    let batch = value.tensor.shape()[0];
+    be(coeus_autograd::slice(
+        value,
+        &[(0, batch), (component, component + 1)],
+    ))
+}
+
+/// The spatial second derivatives `∂²u/∂x²`, `∂²u/∂y²`, `∂²u/∂x∂y` of
+/// every output component on a `[t, x, y]` stencil, each `[batch, n_out]`.
+pub(super) struct SpatialHessian<B: coeus_ops::BackendOps<f32> + Default> {
+    xx: Var<f32, B>,
+    yy: Var<f32, B>,
+    xy: Var<f32, B>,
+}
+
+impl<B> SpatialHessian<B>
+where
+    B: coeus_ops::BackendOps<f32> + coeus_ops::CpuBackend + Default,
+    B::DeviceBuffer<f32>: coeus_core::CpuAddressableStorage<f32>,
+{
+    /// Evaluate on the spatial axes 1 (x) and 2 (y) of `stencil`.
+    pub(super) fn of<F>(stencil: &CentralStencil<B, F, 3>) -> KwaversResult<Self>
+    where
+        F: StencilForward<B>,
+    {
+        Ok(Self {
+            xx: stencil.second(1)?,
+            yy: stencil.second(2)?,
+            xy: stencil.mixed(1, 2)?,
+        })
+    }
+
+    /// ∇²u of one output component, `[batch, 1]`.
+    pub(super) fn laplacian(&self, component: usize) -> KwaversResult<Var<f32, B>> {
+        be(coeus_autograd::add(
+            &output_component(&self.xx, component)?,
+            &output_component(&self.yy, component)?,
+        ))
+    }
+
+    /// ∇(∇·u) of the displacement `(u_x, u_y)` = output components 0 and 1:
+    /// `∂(∇·u)/∂x = ∂²u_x/∂x² + ∂²u_y/∂x∂y`, `∂(∇·u)/∂y = ∂²u_x/∂x∂y + ∂²u_y/∂y²`.
+    pub(super) fn gradient_of_divergence(&self) -> KwaversResult<GradientPair2D<B>> {
+        let ddiv_dx = be(coeus_autograd::add(
+            &output_component(&self.xx, 0)?,
+            &output_component(&self.xy, 1)?,
+        ))?;
+        let ddiv_dy = be(coeus_autograd::add(
+            &output_component(&self.xy, 0)?,
+            &output_component(&self.yy, 1)?,
+        ))?;
+        Ok((ddiv_dx, ddiv_dy))
+    }
+}
+
+/// Stencil with the non-dimensional step on every axis of a `[t, x, y]` input.
+pub(super) fn unit_stencil<B, F, O>(
+    forward_fn: F,
+    input: &coeus_tensor::Tensor<f32, B>,
+) -> KwaversResult<CentralStencil<B, F, 3>>
+where
+    B: coeus_ops::BackendOps<f32> + coeus_ops::CpuBackend + Default,
+    B::DeviceBuffer<f32>: coeus_core::CpuAddressableStorage<f32>,
+    F: Fn(&Var<f32, B>) -> O,
+    O: ForwardOutput<B>,
+{
+    CentralStencil::with_steps(forward_fn, input, [SECOND_ORDER_STEP; 3])
+}
+
+/// Compute second-order derivative ∂²u/∂xᵢ² via central finite differences.
 ///
 /// # Arguments
 /// - `forward_fn`: Forward pass function.
-/// - `input`: Input tensor `[batch, 3]`.
+/// - `input`: Input tensor `[batch, 3]` with columns `[t, x, y]`.
 /// - `output_component`: Output component (0 for u_x, 1 for u_y).
-/// - `spatial_dim`: Spatial dimension to differentiate twice (1 for x, 2 for y).
+/// - `spatial_dim`: Dimension to differentiate twice (1 for x, 2 for y).
 ///
 /// # Returns
 /// `Var` `[batch, 1]` containing the second derivative, still connected to
 /// the network's weight graph (see module-level weight-gradient contract).
 ///
 /// # Mathematical Note
-/// Central finite-difference approximation (ε = 1e-4):
-/// ```text
-/// ∂²u/∂xᵢ² ≈ (u(xᵢ+ε) − 2u(xᵢ) + u(xᵢ−ε)) / ε²
-/// ```
-/// Truncation error O(ε²).
+/// `∂²u/∂xᵢ² ≈ (u(xᵢ+h) − 2u(xᵢ) + u(xᵢ−h)) / h²`, truncation `O(h²)`, with
+/// `h = 2⁻⁶`, the power of two below the f32 optimum `1.9e-2`.
 /// # Errors
-/// - Returns [`Err`] if an internal constraint is violated.
+/// - [`KwaversError::InvalidInput`] if `spatial_dim` is not 1 or 2; forward
+///   and backend errors otherwise.
 pub fn compute_second_derivative_2d<B, F, O>(
     forward_fn: F,
     input: &coeus_tensor::Tensor<f32, B>,
     output_component: usize,
     spatial_dim: usize,
-) -> Result<Var<f32, B>, kwavers_core::error::KwaversError>
+) -> Result<Var<f32, B>, KwaversError>
 where
     B: coeus_ops::BackendOps<f32> + coeus_ops::CpuBackend + Default,
     B::DeviceBuffer<f32>: coeus_core::CpuAddressableStorage<f32>,
@@ -65,199 +146,71 @@ where
     O: ForwardOutput<B>,
 {
     if !(1..=2).contains(&spatial_dim) {
-        return Err(kwavers_core::error::KwaversError::InvalidInput(format!(
-            "spatial_dim must be 1 (x) or 2 (y), got {}",
-            spatial_dim
+        return Err(KwaversError::InvalidInput(format!(
+            "spatial_dim must be 1 (x) or 2 (y), got {spatial_dim}"
         )));
     }
-
-    let eps = super::SECOND_ORDER_STEP;
-    let batch = input.shape()[0];
-    let backend = B::default();
-
-    let raw = input.as_slice();
-    let mut plus = raw.to_vec();
-    let mut minus = raw.to_vec();
-    for row in 0..batch {
-        plus[row * 3 + spatial_dim] += eps;
-        minus[row * 3 + spatial_dim] -= eps;
-    }
-    let input_plus = be(coeus_tensor::Tensor::from_slice_on(
-        vec![batch, 3],
-        &plus,
-        &backend,
-    ))?;
-    let input_minus = be(coeus_tensor::Tensor::from_slice_on(
-        vec![batch, 3],
-        &minus,
-        &backend,
-    ))?;
-
-    let output = forward_fn(&be(Var::new(input.clone(), false))?).into_forward_result()?;
-    let u = be(coeus_autograd::slice(
-        &output,
-        &[(0, batch), (output_component, output_component + 1)],
-    ))?;
-
-    let output_plus = forward_fn(&be(Var::new(input_plus, false))?).into_forward_result()?;
-    let u_plus = be(coeus_autograd::slice(
-        &output_plus,
-        &[(0, batch), (output_component, output_component + 1)],
-    ))?;
-
-    let output_minus = forward_fn(&be(Var::new(input_minus, false))?).into_forward_result()?;
-    let u_minus = be(coeus_autograd::slice(
-        &output_minus,
-        &[(0, batch), (output_component, output_component + 1)],
-    ))?;
-
-    let two_u = be(coeus_autograd::scalar_mul(&u, 2.0))?;
-    let d2u = be(coeus_autograd::scalar_mul(
-        &be(coeus_autograd::sub(
-            &be(coeus_autograd::add(&u_plus, &u_minus))?,
-            &two_u,
-        ))?,
-        1.0 / (eps * eps),
-    ))?;
-    Ok(d2u)
+    let stencil = unit_stencil(forward_fn, input)?;
+    self::output_component(&stencil.second(spatial_dim)?, output_component)
 }
 
 /// Compute scalar Laplacian ∇²u = ∂²u/∂x² + ∂²u/∂y².
 ///
 /// # Arguments
 /// - `forward_fn`: Forward pass function.
-/// - `input`: Input tensor `[batch, 3]`.
+/// - `input`: Input tensor `[batch, 3]` with columns `[t, x, y]`.
 /// - `output_component`: Output component.
 ///
 /// # Returns
 /// `Var` `[batch, 1]` containing the Laplacian.
-///
-/// # Mathematical Note
-/// ```text
-/// ∇²u = ∂²u/∂x² + ∂²u/∂y²
-/// ```
 /// # Errors
 /// - Propagates any [`crate::KwaversError`] returned by called functions.
 pub fn compute_laplacian_2d<B, F, O>(
     forward_fn: F,
     input: &coeus_tensor::Tensor<f32, B>,
     output_component: usize,
-) -> Result<Var<f32, B>, kwavers_core::error::KwaversError>
-where
-    B: coeus_ops::BackendOps<f32> + coeus_ops::CpuBackend + Default,
-    B::DeviceBuffer<f32>: coeus_core::CpuAddressableStorage<f32>,
-    F: Fn(&Var<f32, B>) -> O + Clone,
-    O: ForwardOutput<B>,
-{
-    let d2u_dx2 = compute_second_derivative_2d(forward_fn.clone(), input, output_component, 1)?;
-    let d2u_dy2 = compute_second_derivative_2d(forward_fn, input, output_component, 2)?;
-    be(coeus_autograd::add(&d2u_dx2, &d2u_dy2))
-}
-
-/// Compute gradient of divergence ∇(∇·u) = [∂(∇·u)/∂x, ∂(∇·u)/∂y] for the P-wave term.
-///
-/// # Arguments
-/// - `forward_fn`: Forward pass function.
-/// - `input`: Input tensor `[batch, 3]` with columns `[t, x, y]`; `output_component`
-///   0 is `u_x`, 1 is `u_y`.
-///
-/// # Returns
-/// Tuple `(∂(∇·u)/∂x, ∂(∇·u)/∂y)`.
-///
-/// # Mathematical Specification
-/// Elastic wave P-wave term (Achenbach 1973), expanded directly into raw
-/// second partials of the displacement components (never routed through
-/// `compute_divergence_2d`'s `Var::grad()` extraction — see module-level
-/// weight-gradient contract):
-/// ```text
-/// ∇·u = ∂u_x/∂x + ∂u_y/∂y
-/// ∂(∇·u)/∂x = ∂²u_x/∂x² + ∂²u_y/∂x∂y
-/// ∂(∇·u)/∂y = ∂²u_x/∂x∂y + ∂²u_y/∂y²
-/// ```
-/// The mixed partial ∂²uᵢ/∂x∂y uses the standard 4-point central stencil:
-/// ```text
-/// ∂²f/∂x∂y ≈ [f(x+ε,y+ε) − f(x+ε,y−ε) − f(x−ε,y+ε) + f(x−ε,y−ε)] / (4ε²)
-/// ```
-/// Truncation error O(ε²), matching [`compute_second_derivative_2d`].
-/// # Errors
-/// - Propagates any [`crate::KwaversError`] returned by called functions.
-pub fn compute_gradient_of_divergence_2d<B, F, O>(
-    forward_fn: F,
-    input: &coeus_tensor::Tensor<f32, B>,
-) -> Result<GradientPair2D<B>, kwavers_core::error::KwaversError>
-where
-    B: coeus_ops::BackendOps<f32> + coeus_ops::CpuBackend + Default,
-    B::DeviceBuffer<f32>: coeus_core::CpuAddressableStorage<f32>,
-    F: Fn(&Var<f32, B>) -> O + Clone,
-    O: ForwardOutput<B>,
-{
-    let d2ux_dx2 = compute_second_derivative_2d(forward_fn.clone(), input, 0, 1)?;
-    let d2uy_dy2 = compute_second_derivative_2d(forward_fn.clone(), input, 1, 2)?;
-    let d2ux_dxdy = compute_mixed_partial_2d(forward_fn.clone(), input, 0)?;
-    let d2uy_dxdy = compute_mixed_partial_2d(forward_fn, input, 1)?;
-
-    let ddiv_dx = be(coeus_autograd::add(&d2ux_dx2, &d2uy_dxdy))?;
-    let ddiv_dy = be(coeus_autograd::add(&d2ux_dxdy, &d2uy_dy2))?;
-
-    Ok((ddiv_dx, ddiv_dy))
-}
-
-/// Compute mixed partial ∂²u/∂x∂y for output component `output_component`
-/// via the standard 4-point central finite-difference stencil, entirely on
-/// forward-pass outputs (weight-gradient-preserving, see module docs).
-fn compute_mixed_partial_2d<B, F, O>(
-    forward_fn: F,
-    input: &coeus_tensor::Tensor<f32, B>,
-    output_component: usize,
-) -> Result<Var<f32, B>, kwavers_core::error::KwaversError>
+) -> Result<Var<f32, B>, KwaversError>
 where
     B: coeus_ops::BackendOps<f32> + coeus_ops::CpuBackend + Default,
     B::DeviceBuffer<f32>: coeus_core::CpuAddressableStorage<f32>,
     F: Fn(&Var<f32, B>) -> O,
     O: ForwardOutput<B>,
 {
-    let eps = super::SECOND_ORDER_STEP;
-    let batch = input.shape()[0];
-    let backend = B::default();
-    let raw = input.as_slice();
+    let stencil = unit_stencil(forward_fn, input)?;
+    let sum = be(coeus_autograd::add(
+        &stencil.second(1)?,
+        &stencil.second(2)?,
+    ))?;
+    self::output_component(&sum, output_component)
+}
 
-    let perturb = |dx: f32, dy: f32| -> KwaversResult<coeus_tensor::Tensor<f32, B>> {
-        let mut v = raw.to_vec();
-        for row in 0..batch {
-            v[row * 3 + 1] += dx;
-            v[row * 3 + 2] += dy;
-        }
-        be(coeus_tensor::Tensor::from_slice_on(
-            vec![batch, 3],
-            &v,
-            &backend,
-        ))
-    };
-    let component_of = |output: &Var<f32, B>| -> KwaversResult<Var<f32, B>> {
-        be(coeus_autograd::slice(
-            output,
-            &[(0, batch), (output_component, output_component + 1)],
-        ))
-    };
-
-    let u_pp = component_of(
-        &forward_fn(&be(Var::new(perturb(eps, eps)?, false))?).into_forward_result()?,
-    )?;
-    let u_pm = component_of(
-        &forward_fn(&be(Var::new(perturb(eps, -eps)?, false))?).into_forward_result()?,
-    )?;
-    let u_mp = component_of(
-        &forward_fn(&be(Var::new(perturb(-eps, eps)?, false))?).into_forward_result()?,
-    )?;
-    let u_mm = component_of(
-        &forward_fn(&be(Var::new(perturb(-eps, -eps)?, false))?).into_forward_result()?,
-    )?;
-
-    let sum_diag = be(coeus_autograd::add(&u_pp, &u_mm))?;
-    let sum_anti = be(coeus_autograd::add(&u_pm, &u_mp))?;
-    let numerator = be(coeus_autograd::sub(&sum_diag, &sum_anti))?;
-    be(coeus_autograd::scalar_mul(
-        &numerator,
-        1.0 / (4.0 * eps * eps),
-    ))
+/// Compute gradient of divergence ∇(∇·u) = [∂(∇·u)/∂x, ∂(∇·u)/∂y] for the P-wave term.
+///
+/// # Arguments
+/// - `forward_fn`: Forward pass function.
+/// - `input`: Input tensor `[batch, 3]` with columns `[t, x, y]`; output
+///   component 0 is `u_x`, 1 is `u_y`.
+///
+/// # Returns
+/// Tuple `(∂(∇·u)/∂x, ∂(∇·u)/∂y)`.
+///
+/// # Mathematical Specification
+/// ```text
+/// ∂(∇·u)/∂x = ∂²u_x/∂x² + ∂²u_y/∂x∂y
+/// ∂(∇·u)/∂y = ∂²u_x/∂x∂y + ∂²u_y/∂y²
+/// ∂²f/∂x∂y ≈ [f(x+h,y+h) − f(x+h,y−h) − f(x−h,y+h) + f(x−h,y−h)] / (4h²)
+/// ```
+/// # Errors
+/// - Propagates any [`crate::KwaversError`] returned by called functions.
+pub fn compute_gradient_of_divergence_2d<B, F, O>(
+    forward_fn: F,
+    input: &coeus_tensor::Tensor<f32, B>,
+) -> Result<GradientPair2D<B>, KwaversError>
+where
+    B: coeus_ops::BackendOps<f32> + coeus_ops::CpuBackend + Default,
+    B::DeviceBuffer<f32>: coeus_core::CpuAddressableStorage<f32>,
+    F: Fn(&Var<f32, B>) -> O,
+    O: ForwardOutput<B>,
+{
+    SpatialHessian::of(&unit_stencil(forward_fn, input)?)?.gradient_of_divergence()
 }
