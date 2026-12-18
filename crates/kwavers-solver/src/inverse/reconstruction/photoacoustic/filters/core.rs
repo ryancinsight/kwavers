@@ -4,13 +4,13 @@
 //! filtering operations (bandpass, envelope detection, FBP filters).
 
 use super::spatial;
+use crate::reconstruction::filters::filter_traces;
 use crate::reconstruction::ReconstructionFilterType;
 use apollo::{fft_1d_leto, ifft_1d_leto};
 use kwavers_core::error::KwaversResult;
-use kwavers_signal::{analytic, window_value, SignalWindowType};
+use kwavers_signal::analytic;
 use leto::Array1 as LetoArray1;
 use leto::{Array1, Array2, Array3};
-use std::f64::consts::PI;
 
 use crate::reconstruction::photoacoustic::config::ReconstructionPhotoacousticConfig;
 
@@ -136,215 +136,17 @@ impl Filters {
         Ok(envelope)
     }
 
-    /// Apply FBP filter to data
+    /// Apply the configured FBP filter to time-major data (`[time, sensor]`).
+    ///
+    /// Every filter type uses the single ramp-family response of
+    /// [`ReconstructionFilterType::response`], applied along the time axis.
     /// # Errors
     /// - Propagates any [`crate::KwaversError`] returned by called functions.
     ///
     pub fn apply_fbp_filter(&self, data: &Array2<f64>) -> KwaversResult<Array2<f64>> {
-        let mut filtered = data.clone();
-
-        match self.filter_type {
-            ReconstructionFilterType::RamLak => Self::apply_ram_lak_filter(&mut filtered)?,
-            ReconstructionFilterType::SheppLogan => Self::apply_shepp_logan_filter(&mut filtered)?,
-            ReconstructionFilterType::Cosine => Self::apply_cosine_filter(&mut filtered)?,
-            ReconstructionFilterType::Hamming => self.apply_hamming_filter(&mut filtered)?,
-            ReconstructionFilterType::Hann => self.apply_hann_filter(&mut filtered)?,
-            ReconstructionFilterType::None => {} // No filtering applied
-        }
-
-        Ok(filtered)
-    }
-
-    /// Apply Ram-Lak filter
-    /// # Errors
-    /// - Propagates any [`crate::KwaversError`] returned by called functions.
-    ///
-    fn apply_ram_lak_filter(data: &mut Array2<f64>) -> KwaversResult<()> {
-        let [n_samples, _] = data.shape();
-        let filter = Self::create_ram_lak_filter(n_samples);
-
-        for mut col in data
-            .columns_mut()
-            .expect("invariant: column iteration over 2-D array")
-        {
-            let filtered = Self::apply_filter_1d(col.to_contiguous(), &filter)?;
-            col.assign(&filtered);
-        }
-
-        Ok(())
-    }
-
-    /// Apply Shepp-Logan filter
-    /// # Errors
-    /// - Propagates any [`crate::KwaversError`] returned by called functions.
-    ///
-    fn apply_shepp_logan_filter(data: &mut Array2<f64>) -> KwaversResult<()> {
-        let [n_samples, _] = data.shape();
-        let filter = Self::create_shepp_logan_filter(n_samples);
-
-        for mut col in data
-            .columns_mut()
-            .expect("invariant: column iteration over 2-D array")
-        {
-            let filtered = Self::apply_filter_1d(col.to_contiguous(), &filter)?;
-            col.assign(&filtered);
-        }
-
-        Ok(())
-    }
-
-    /// Apply Cosine filter
-    /// # Errors
-    /// - Propagates any [`crate::KwaversError`] returned by called functions.
-    ///
-    fn apply_cosine_filter(data: &mut Array2<f64>) -> KwaversResult<()> {
-        let [n_samples, _] = data.shape();
-        let filter = Self::create_cosine_filter(n_samples);
-
-        for mut col in data
-            .columns_mut()
-            .expect("invariant: column iteration over 2-D array")
-        {
-            let filtered = Self::apply_filter_1d(col.to_contiguous(), &filter)?;
-            col.assign(&filtered);
-        }
-
-        Ok(())
-    }
-
-    /// Create Ram-Lak filter
-    fn create_ram_lak_filter(n: usize) -> Array1<f64> {
-        let mut filter = Array1::zeros(n);
-        for i in 0..n {
-            let freq = i as f64 / n as f64;
-            filter[i] = if i <= n / 2 { freq } else { 1.0 - freq };
-        }
-        filter
-    }
-
-    /// Create Shepp-Logan filter
-    ///
-    /// H_SL = ram_lak × sinc(ram_lak/2) = (2/π) × sin(π × ram_lak / 2)
-    /// where ram_lak = |f|/f_Nyquist ∈ [0,1] is the absolute normalised frequency.
-    /// Uses `ram_lak` (not raw `freq`) so negative-frequency DFT bins (i > n/2)
-    /// receive the same gain as the symmetric positive-frequency bins.
-    fn create_shepp_logan_filter(n: usize) -> Array1<f64> {
-        let mut filter = Array1::zeros(n);
-        for i in 0..n {
-            let freq = i as f64 / n as f64;
-            let ram_lak = if i <= n / 2 { freq } else { 1.0 - freq };
-            // (2/π) sin(π ram_lak / 2) is the simplified form of ram_lak × sinc(ram_lak/2)
-            filter[i] = (2.0 / PI) * (PI * ram_lak / 2.0).sin();
-        }
-        filter
-    }
-
-    /// Create Cosine filter
-    ///
-    /// H_C = ram_lak × cos(π × ram_lak / 2)
-    /// where ram_lak = |f|/f_Nyquist ∈ [0,1] is the absolute normalised frequency.
-    /// Uses `ram_lak` (not raw `freq`) so negative-frequency DFT bins (i > n/2)
-    /// receive the same gain as the symmetric positive-frequency bins.
-    fn create_cosine_filter(n: usize) -> Array1<f64> {
-        let mut filter = Array1::zeros(n);
-        for i in 0..n {
-            let freq = i as f64 / n as f64;
-            let ram_lak = if i <= n / 2 { freq } else { 1.0 - freq };
-            filter[i] = ram_lak * (PI * ram_lak / 2.0).cos();
-        }
-        filter
-    }
-
-    /// Apply Hamming filter
-    ///
-    /// Hamming window: w(n) = 0.54 - 0.46*cos(2πn/(N-1))
-    /// Applied to Ram-Lak filter for improved noise reduction
-    /// # Errors
-    /// - Propagates any [`crate::KwaversError`] returned by called functions.
-    ///
-    fn apply_hamming_filter(&self, data: &mut Array2<f64>) -> KwaversResult<()> {
-        let [n_samples, _] = data.shape();
-        let filter = self.create_hamming_filter(n_samples);
-
-        for mut col in data
-            .columns_mut()
-            .expect("invariant: column iteration over 2-D array")
-        {
-            let filtered = Self::apply_filter_1d(col.to_contiguous(), &filter)?;
-            col.assign(&filtered);
-        }
-
-        Ok(())
-    }
-
-    /// Apply Hann filter
-    ///
-    /// Hann window: w(n) = 0.5 * (1 - cos(2πn/(N-1)))
-    /// Applied to Ram-Lak filter for smooth frequency response
-    /// # Errors
-    /// - Propagates any [`crate::KwaversError`] returned by called functions.
-    ///
-    fn apply_hann_filter(&self, data: &mut Array2<f64>) -> KwaversResult<()> {
-        let [n_samples, _] = data.shape();
-        let filter = self.create_hann_filter(n_samples);
-
-        for mut col in data
-            .columns_mut()
-            .expect("invariant: column iteration over 2-D array")
-        {
-            let filtered = Self::apply_filter_1d(col.to_contiguous(), &filter)?;
-            col.assign(&filtered);
-        }
-
-        Ok(())
-    }
-
-    /// Create Hamming filter
-    ///
-    /// Combines Ram-Lak filter with Hamming window for improved sidelobe suppression
-    /// Literature: Hamming, R. W. (1989). Digital Filters, 3rd ed.
-    ///
-    /// # Note
-    /// This method is exposed as `pub` for integration testing. Not part of stable public API.
-    #[doc(hidden)]
-    #[must_use]
-    pub fn create_hamming_filter(&self, n: usize) -> Array1<f64> {
-        let mut filter = Array1::zeros(n);
-        for i in 0..n {
-            let freq = i as f64 / n as f64;
-            let ram_lak = if i <= n / 2 { freq } else { 1.0 - freq };
-            let hamming_window = if n > 1 {
-                window_value(SignalWindowType::Hamming, i as f64 / (n - 1) as f64)
-            } else {
-                1.0
-            };
-            filter[i] = ram_lak * hamming_window;
-        }
-        filter
-    }
-
-    /// Create Hann filter
-    ///
-    /// Combines Ram-Lak filter with Hann window for smooth frequency rolloff
-    /// Literature: Blackman, R. B., & Tukey, J. W. (1958). The Measurement of Power Spectra
-    ///
-    /// # Note
-    /// This method is exposed as `pub` for integration testing. Not part of stable public API.
-    #[doc(hidden)]
-    #[must_use]
-    pub fn create_hann_filter(&self, n: usize) -> Array1<f64> {
-        let mut filter = Array1::zeros(n);
-        for i in 0..n {
-            let freq = i as f64 / n as f64;
-            let ram_lak = if i <= n / 2 { freq } else { 1.0 - freq };
-            let hann_window = if n > 1 {
-                window_value(SignalWindowType::Hann, i as f64 / (n - 1) as f64)
-            } else {
-                1.0
-            };
-            filter[i] = ram_lak * hann_window;
-        }
-        filter
+        // The response depends on the bin index only, so any positive sampling
+        // frequency gives the same filter.
+        filter_traces(data.view(), &self.filter_type, 0, 1.0)
     }
 
     /// Apply filter in frequency domain

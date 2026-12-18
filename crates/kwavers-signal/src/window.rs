@@ -34,6 +34,24 @@ pub fn window_value(window: SignalWindowType, normalized_time: f64) -> f64 {
     }
 }
 
+/// Apodization weight of a symmetric window at a normalized frequency
+/// magnitude `ν = |f| / f_cut`.
+///
+/// Returns the right half of the window evaluated at `½(1 + |ν|)`: unity at
+/// DC (`ν = 0`), the window edge value at the cutoff (`|ν| = 1`; 0 for Hann,
+/// 0.08 for Hamming) and zero beyond it. The weight depends on `|ν|` only, so
+/// positive and negative frequency bins receive identical gain. This is the
+/// form used to apodize the ramp of filtered back-projection,
+/// `H(f) = |f|/f_N · w(|f|/f_N)` (Kak & Slaney 1988, ch. 3, Eq. 43).
+#[must_use]
+pub fn apodization_value(window: SignalWindowType, normalized_frequency: f64) -> f64 {
+    let nu = normalized_frequency.abs();
+    if nu > 1.0 || nu.is_nan() {
+        return 0.0;
+    }
+    window_value(window, 0.5f64.mul_add(nu, 0.5))
+}
+
 /// Get win.
 #[must_use]
 pub fn get_win(window: SignalWindowType, n: usize, symmetric: bool) -> Vec<f64> {
@@ -70,6 +88,30 @@ pub fn apply_window(signal: &[f64], window: &[f64]) -> KwaversResult<Vec<f64>> {
 mod tests {
     use super::*;
     use proptest::prelude::*;
+
+    #[test]
+    fn apodization_peaks_at_dc_and_reaches_window_edge_at_cutoff() {
+        for (window, edge) in [
+            (SignalWindowType::Hann, 0.0),
+            (SignalWindowType::Hamming, 0.08),
+            (SignalWindowType::Rectangular, 1.0),
+        ] {
+            assert!((apodization_value(window, 0.0) - 1.0).abs() < 1e-12);
+            assert!((apodization_value(window, 1.0) - edge).abs() < 1e-12);
+            assert!((apodization_value(window, -1.0) - edge).abs() < 1e-12);
+            assert_eq!(apodization_value(window, 1.5), 0.0);
+            for nu in [0.1, 0.4, 0.75] {
+                assert_eq!(
+                    apodization_value(window, nu),
+                    apodization_value(window, -nu)
+                );
+            }
+        }
+        // Hann half-window: 0.5 (1 + cos(pi nu)).
+        let nu = 0.3_f64;
+        let expected = 0.5 * (1.0 + (std::f64::consts::PI * nu).cos());
+        assert!((apodization_value(SignalWindowType::Hann, nu) - expected).abs() < 1e-12);
+    }
 
     #[test]
     fn hann_symmetric_has_zero_endpoints() {
