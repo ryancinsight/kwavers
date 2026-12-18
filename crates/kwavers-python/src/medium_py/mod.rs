@@ -61,11 +61,8 @@ impl Medium {
                 "density shape must match sound_speed shape",
             ));
         }
-        if c_arr.iter().any(|&v| v <= 0.0) {
-            return Err(PyValueError::new_err(
-                "All sound_speed values must be positive",
-            ));
-        }
+        kwavers_math::fft::kspace_reference_speed(c_arr.iter().copied())
+            .map_err(|e| PyValueError::new_err(format!("Invalid sound_speed: {e}")))?;
         if rho_arr.iter().any(|&v| v <= 0.0) {
             return Err(PyValueError::new_err("All density values must be positive"));
         }
