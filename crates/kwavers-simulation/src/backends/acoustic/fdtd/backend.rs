@@ -1,6 +1,6 @@
 //! `FdtdBackend` struct definition and construction.
 
-use kwavers_core::error::{KwaversError, KwaversResult};
+use kwavers_core::error::KwaversResult;
 use kwavers_grid::Grid;
 use kwavers_medium::Medium;
 use kwavers_physics::acoustics::mechanics::acoustic_wave::AcousticSpatialOrder;
@@ -86,39 +86,14 @@ impl FdtdBackend {
         CFL_SAFETY_FACTOR * dx / (c_max * SQRT_3)
     }
 
-    /// Estimate the maximum sound speed by sparse grid sampling.
+    /// Find the validated maximum sound speed over the full simulation grid.
     ///
-    /// Samples an 8×8×8 sparse grid for efficiency. Over-estimating c_max
-    /// is conservative: it produces a smaller (more stable) dt.
+    /// Uses the same samples and reduction as solver construction, including
+    /// procedural media, without materializing another full-grid field.
+    ///
     /// # Errors
-    /// - Returns `KwaversError::InvalidInput` if the precondition for invalid or out-of-range input parameters is violated.
-    ///
+    /// Rejects empty grids and any non-finite or non-positive sound speed.
     pub(crate) fn estimate_max_sound_speed(medium: &dyn Medium, grid: &Grid) -> KwaversResult<f64> {
-        const SAMPLE_POINTS: usize = 8;
-        let mut c_max = 0.0;
-
-        let di = (grid.nx / SAMPLE_POINTS).max(1);
-        let dj = (grid.ny / SAMPLE_POINTS).max(1);
-        let dk = (grid.nz / SAMPLE_POINTS).max(1);
-
-        for k in (0..grid.nz).step_by(dk.max(1)) {
-            for j in (0..grid.ny).step_by(dj.max(1)) {
-                for i in (0..grid.nx).step_by(di.max(1)) {
-                    let (x, y, z) = grid.indices_to_coordinates(i, j, k);
-                    let c = kwavers_medium::sound_speed_at(medium, x, y, z, grid).into_base();
-                    if c > c_max {
-                        c_max = c;
-                    }
-                }
-            }
-        }
-
-        if c_max <= 0.0 {
-            return Err(KwaversError::InvalidInput(
-                "Maximum sound speed must be positive".into(),
-            ));
-        }
-
-        Ok(c_max)
+        kwavers_medium::reference_sound_speed(medium, grid)
     }
 }

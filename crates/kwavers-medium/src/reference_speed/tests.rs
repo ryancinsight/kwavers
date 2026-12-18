@@ -1,6 +1,7 @@
 use super::reference_sound_speed;
 use crate::heterogeneous::HeterogeneousMedium;
 use crate::HomogeneousMedium;
+use aequitas::systems::si::quantities::{Dimensionless, MassDensity, ReciprocalLength, Velocity};
 use kwavers_grid::Grid;
 
 #[test]
@@ -18,4 +19,142 @@ fn homogeneous_reference_is_its_speed() {
     let grid = Grid::new(8, 8, 8, 1e-3, 1e-3, 1e-3).unwrap();
     let medium = HomogeneousMedium::new(1000.0, 1482.3, 0.0, 0.0, &grid);
     assert_eq!(reference_sound_speed(&medium, &grid).unwrap(), 1482.3);
+}
+
+#[test]
+fn heterogeneous_reference_rejects_invalid_raw_cells() {
+    use crate::CoreMedium;
+
+    let grid = Grid::new(4, 3, 2, 1e-3, 1e-3, 1e-3).unwrap();
+    let mut medium = HeterogeneousMedium::new(4, 3, 2, false);
+    medium.sound_speed.fill(1500.0);
+    medium.density.fill(1000.0);
+    for invalid in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 0.0, -0.0, -1.0] {
+        medium.sound_speed[[1, 1, 1]] = invalid;
+        assert!(reference_sound_speed(&medium, &grid).is_err());
+        assert!(medium.max_sound_speed().into_base().is_nan());
+    }
+}
+
+#[test]
+fn heterogeneous_positive_floor_matches_sampled_speed() {
+    use crate::{core::MIN_PHYSICAL_SOUND_SPEED, CoreMedium, MaterialFields};
+
+    let grid = Grid::new(4, 3, 2, 1e-3, 1e-3, 1e-3).unwrap();
+    let mut medium = HeterogeneousMedium::new(4, 3, 2, false);
+    medium.sound_speed.fill(0.5 * MIN_PHYSICAL_SOUND_SPEED);
+    medium.density.fill(1000.0);
+    let sampled = MaterialFields::sample(&medium, &grid);
+    assert_eq!(
+        reference_sound_speed(&medium, &grid).unwrap(),
+        MIN_PHYSICAL_SOUND_SPEED
+    );
+    assert_eq!(
+        medium.max_sound_speed().into_base(),
+        MIN_PHYSICAL_SOUND_SPEED
+    );
+    assert!(sampled.c0.iter().all(|&c| c == MIN_PHYSICAL_SOUND_SPEED));
+}
+
+#[test]
+fn heterogeneous_reference_refuses_mismatched_grid_and_speed_shape() {
+    let grid = Grid::new(4, 3, 2, 1e-3, 1e-3, 1e-3).unwrap();
+    let mut medium = HeterogeneousMedium::new(4, 3, 2, false);
+    medium.sound_speed.fill(1500.0);
+    medium.density.fill(1000.0);
+    let larger = Grid::new(5, 3, 2, 1e-3, 1e-3, 1e-3).unwrap();
+    assert!(reference_sound_speed(&medium, &larger).is_err());
+    medium.sound_speed = leto::Array3::from_elem([3, 3, 2], 1500.0);
+    assert!(reference_sound_speed(&medium, &grid).is_err());
+}
+
+#[test]
+fn mutable_tissue_speed_disables_homogeneous_broadcast() {
+    use crate::heterogeneous::tissue::HeterogeneousTissueMedium;
+    use crate::{AbsorptionTissueType, ArrayAccess, CoreMedium, MaterialFields};
+
+    let grid = Grid::new(4, 3, 2, 1e-3, 1e-3, 1e-3).unwrap();
+    let mut medium = HeterogeneousTissueMedium::new(grid.clone(), AbsorptionTissueType::Water);
+    assert!(medium.is_homogeneous());
+    medium.sound_speed_array_mut().unwrap()[[1, 1, 1]] = 3000.0;
+    assert!(!medium.is_homogeneous());
+    assert_eq!(reference_sound_speed(&medium, &grid).unwrap(), 3000.0);
+    assert_eq!(medium.max_sound_speed().into_base(), 3000.0);
+    let sampled = MaterialFields::sample(&medium, &grid);
+    assert_eq!(sampled.c0[[1, 1, 1]], 3000.0);
+    medium.sound_speed_array_mut().unwrap()[[1, 1, 1]] = f64::NAN;
+    assert!(reference_sound_speed(&medium, &grid).is_err());
+    assert!(medium.max_sound_speed().into_base().is_nan());
+}
+
+#[derive(Debug)]
+struct ProceduralSpeed {
+    calls: std::sync::atomic::AtomicUsize,
+    homogeneous: bool,
+    inclusion: f64,
+}
+
+impl crate::CoreMedium for ProceduralSpeed {
+    fn sound_speed(&self, i: usize, j: usize, k: usize) -> Velocity<f64> {
+        self.calls
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Velocity::from_base(if !self.homogeneous && (i, j, k) == (1, 1, 1) {
+            self.inclusion
+        } else {
+            1500.0
+        })
+    }
+
+    fn density(&self, _: usize, _: usize, _: usize) -> MassDensity<f64> {
+        unreachable!("speed reduction must not sample density")
+    }
+
+    fn absorption(&self, _: usize, _: usize, _: usize) -> ReciprocalLength<f64> {
+        unreachable!("speed reduction must not sample absorption")
+    }
+
+    fn nonlinearity(&self, _: usize, _: usize, _: usize) -> Dimensionless<f64> {
+        unreachable!("speed reduction must not sample nonlinearity")
+    }
+
+    fn max_sound_speed(&self) -> Velocity<f64> {
+        unreachable!("grid reference must not trust an unvalidated legacy maximum")
+    }
+
+    fn is_homogeneous(&self) -> bool {
+        self.homogeneous
+    }
+
+    fn validate(&self, _: &Grid) -> kwavers_core::error::KwaversResult<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn procedural_reference_scans_exactly_one_sample_per_grid_cell() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    let grid = Grid::new(32, 32, 32, 1e-3, 1e-3, 1e-3).unwrap();
+    let mut medium = ProceduralSpeed {
+        calls: AtomicUsize::new(0),
+        homogeneous: false,
+        inclusion: 3000.0,
+    };
+    let as_dyn: &dyn crate::CoreMedium = &medium;
+    assert_eq!(reference_sound_speed(as_dyn, &grid).unwrap(), 3000.0);
+    assert_eq!(medium.calls.load(Ordering::Relaxed), 32 * 32 * 32);
+
+    medium.inclusion = f64::NAN;
+    assert!(reference_sound_speed(&medium, &grid).is_err());
+
+    medium.homogeneous = true;
+    medium.calls.store(0, Ordering::Relaxed);
+    assert_eq!(reference_sound_speed(&medium, &grid).unwrap(), 1500.0);
+    assert_eq!(medium.calls.load(Ordering::Relaxed), 1);
+
+    let mut empty_grid = grid;
+    empty_grid.nx = 0;
+    medium.calls.store(0, Ordering::Relaxed);
+    assert!(reference_sound_speed(&medium, &empty_grid).is_err());
+    assert_eq!(medium.calls.load(Ordering::Relaxed), 0);
 }

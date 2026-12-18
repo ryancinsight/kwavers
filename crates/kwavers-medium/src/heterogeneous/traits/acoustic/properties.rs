@@ -16,10 +16,18 @@ use kwavers_core::error::{KwaversError, KwaversResult, ValidationError};
 use kwavers_grid::Grid;
 
 impl CoreMedium for HeterogeneousMedium {
-    /// Get sound speed at grid point with physical limits
+    /// Get sound speed at grid point with the floor for finite positive values.
+    ///
+    /// Invalid raw data must remain visible to the shared stability checks,
+    /// rather than being turned into a plausible positive speed by `max`.
     #[inline]
     fn sound_speed(&self, i: usize, j: usize, k: usize) -> Velocity<f64> {
-        Velocity::from_base(self.sound_speed[[i, j, k]].max(MIN_PHYSICAL_SOUND_SPEED))
+        let c = self.sound_speed[[i, j, k]];
+        Velocity::from_base(if c.is_finite() && c > 0.0 {
+            c.max(MIN_PHYSICAL_SOUND_SPEED)
+        } else {
+            c
+        })
     }
 
     /// Get density at grid point with physical limits
@@ -46,7 +54,11 @@ impl CoreMedium for HeterogeneousMedium {
 
     /// Get maximum sound speed in the medium
     fn max_sound_speed(&self) -> Velocity<f64> {
-        Velocity::from_base(crate::max_sound_speed(&self.sound_speed))
+        Velocity::from_base(
+            crate::try_max_sound_speed(&self.sound_speed)
+                .map(|c| c.max(MIN_PHYSICAL_SOUND_SPEED))
+                .unwrap_or(f64::NAN),
+        )
     }
 
     /// Get reference frequency for absorption calculations
@@ -69,13 +81,15 @@ impl CoreMedium for HeterogeneousMedium {
         let (nx, ny, nz) = (grid.nx, grid.ny, grid.nz);
         let expected_shape = [nx, ny, nz];
 
-        if self.density.shape() != expected_shape {
-            return Err(KwaversError::Validation(
-                ValidationError::DimensionMismatch {
-                    expected: format!("{expected_shape:?}"),
-                    actual: format!("{:?}", self.density.shape()),
-                },
-            ));
+        for actual_shape in [self.density.shape(), self.sound_speed.shape()] {
+            if actual_shape != expected_shape {
+                return Err(KwaversError::Validation(
+                    ValidationError::DimensionMismatch {
+                        expected: format!("{expected_shape:?}"),
+                        actual: format!("{actual_shape:?}"),
+                    },
+                ));
+            }
         }
 
         Ok(())

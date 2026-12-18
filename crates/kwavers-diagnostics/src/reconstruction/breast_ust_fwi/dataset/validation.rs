@@ -44,20 +44,15 @@ pub(super) fn validate_config(config: &BreastUstPstdDatasetConfig) -> KwaversRes
     Ok(())
 }
 
-pub(super) fn validate_sound_speed(sound_speed_m_s: &Array3<f64>) -> KwaversResult<()> {
+pub(super) fn validate_sound_speed(sound_speed_m_s: &Array3<f64>) -> KwaversResult<f64> {
     if sound_speed_m_s.is_empty() {
         return Err(KwaversError::InvalidInput(
             "sound_speed_m_s volume must not be empty".to_owned(),
         ));
     }
-    for &speed in sound_speed_m_s.iter() {
-        if !speed.is_finite() || speed <= 0.0 {
-            return Err(KwaversError::InvalidInput(format!(
-                "sound speed must be positive and finite, got {speed}"
-            )));
-        }
-    }
-    Ok(())
+    kwavers_math::fft::kspace_reference_speed(sound_speed_m_s.iter().copied()).map_err(|error| {
+        KwaversError::InvalidInput(format!("sound speed must be positive and finite: {error}"))
+    })
 }
 
 pub(super) fn validate_frequencies(frequencies_hz: &[f64], dt: f64) -> KwaversResult<()> {
@@ -82,14 +77,11 @@ pub(super) fn validate_frequencies(frequencies_hz: &[f64], dt: f64) -> KwaversRe
     Ok(())
 }
 
+/// Apply the acquisition-specific limit to the validated sound-speed maximum.
 pub(super) fn validate_cfl(
-    sound_speed_m_s: &Array3<f64>,
+    max_sound_speed: f64,
     config: BreastUstPstdDatasetConfig,
 ) -> KwaversResult<()> {
-    let max_sound_speed = sound_speed_m_s
-        .iter()
-        .copied()
-        .fold(f64::NEG_INFINITY, f64::max);
     let cfl = max_sound_speed * config.time_step_s / config.spacing_m;
     if cfl > PSTD_DATASET_CFL_LIMIT {
         return Err(KwaversError::InvalidInput(format!(
@@ -97,4 +89,29 @@ pub(super) fn validate_cfl(
         )));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn acquisition_cfl_uses_the_validated_maximum() {
+        let mut field = Array3::from_elem([4, 4, 4], 1500.0);
+        let config = BreastUstPstdDatasetConfig {
+            spacing_m: 1e-3,
+            time_step_s: 1.5e-7,
+            ..Default::default()
+        };
+        assert!(validate_cfl(validate_sound_speed(&field).unwrap(), config).is_ok());
+        field[[1, 1, 1]] = 3000.0;
+        assert!(validate_cfl(validate_sound_speed(&field).unwrap(), config).is_err());
+        for invalid in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 0.0, -0.0, -1.0] {
+            field[[1, 1, 1]] = invalid;
+            assert!(matches!(
+                validate_sound_speed(&field),
+                Err(KwaversError::InvalidInput(_))
+            ));
+        }
+    }
 }

@@ -179,18 +179,27 @@ impl CoreMedium for HeterogeneousTissueMedium {
     }
 
     fn max_sound_speed(&self) -> Velocity<f64> {
-        Velocity::from_base(
-            self.sound_speed
-                .iter()
-                .copied()
-                .fold(f64::NAN, f64::max)
-                .max(MIN_PHYSICAL_SOUND_SPEED),
-        )
+        Velocity::from_base(crate::max_sound_speed(&self.sound_speed))
     }
 
     fn is_homogeneous(&self) -> bool {
-        let first = &self.tissue_map[[0, 0, 0]];
-        self.tissue_map.iter().all(|t| t == first)
+        let mut tissues = self.tissue_map.iter();
+        let Some(first) = tissues.next() else {
+            return false;
+        };
+        // Mutable property views may change cached values without changing
+        // tissue labels (for example residual gas coupling).
+        let uniform = |field: &Array3<f64>| {
+            let mut values = field.iter();
+            values
+                .next()
+                .is_some_and(|first| values.all(|v| v.to_bits() == first.to_bits()))
+        };
+        tissues.all(|t| t == first)
+            && uniform(&self.sound_speed)
+            && uniform(&self.density)
+            && uniform(self.absorption.base())
+            && uniform(&self.nonlinearity)
     }
 
     fn validate(&self, grid: &Grid) -> KwaversResult<()> {

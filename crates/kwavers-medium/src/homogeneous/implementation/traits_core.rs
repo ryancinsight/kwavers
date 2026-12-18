@@ -44,7 +44,9 @@ impl CoreMedium for HomogeneousMedium {
     }
 
     fn max_sound_speed(&self) -> Velocity<f64> {
-        Velocity::from_base(self.sound_speed)
+        Velocity::from_base(
+            kwavers_math::fft::kspace_reference_speed([self.sound_speed]).unwrap_or(f64::NAN),
+        )
     }
 
     fn is_homogeneous(&self) -> bool {

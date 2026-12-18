@@ -242,3 +242,25 @@ fn pressure_buffers_stable_set_across_many_steps() {
     };
     assert_eq!(final_set, initial_set, "buffer address set must be stable");
 }
+
+#[test]
+fn cfl_timestep_uses_the_fastest_cell_and_rejects_invalid_samples() {
+    use kwavers_medium::heterogeneous::HeterogeneousMedium;
+
+    let grid = Grid::new(8, 8, 8, 0.5e-3, 1e-3, 2e-3).unwrap();
+    let mut medium = HeterogeneousMedium::new(8, 8, 8, false);
+    medium.sound_speed.fill(1500.0);
+    medium.density.fill(1000.0);
+    medium.sound_speed[[1, 1, 1]] = 3000.0;
+    let config = WesterveltFdtdConfig {
+        cfl_safety: 0.25,
+        ..Default::default()
+    };
+    let solver = WesterveltFdtd::new(config, &grid, &medium);
+    let expected = 0.25 * 0.5e-3 / (3000.0 * 3.0_f64.sqrt());
+    assert!((solver.calculate_dt(&medium, &grid).unwrap() - expected).abs() < 1e-20);
+    for invalid in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 0.0, -0.0, -1.0] {
+        medium.sound_speed[[1, 1, 1]] = invalid;
+        assert!(solver.calculate_dt(&medium, &grid).is_err());
+    }
+}

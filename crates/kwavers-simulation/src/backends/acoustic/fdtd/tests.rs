@@ -4,7 +4,7 @@ use super::super::backend::AcousticSolverBackend;
 use super::backend::FdtdBackend;
 use kwavers_core::constants::fundamental::{DENSITY_WATER_NOMINAL, SOUND_SPEED_WATER_SIM};
 use kwavers_grid::Grid;
-use kwavers_medium::HomogeneousMedium;
+use kwavers_medium::{heterogeneous::HeterogeneousMedium, HomogeneousMedium};
 use kwavers_physics::acoustics::mechanics::acoustic_wave::AcousticSpatialOrder;
 
 fn create_test_grid() -> Grid {
@@ -151,5 +151,54 @@ fn test_spatial_order_variants() {
             backend.get_dt() > 0.0,
             "order {order:?}: dt must be positive"
         );
+    }
+}
+
+/// The old stride-four scan of a 32 cubed grid missed this interior inclusion.
+/// The adapter's inverse-speed timestep policy must use the true maximum,
+/// independently of the solver's (order-dependent) hard admission limit.
+#[test]
+fn fast_inclusion_sets_backend_timestep_for_every_spatial_order() {
+    let grid = create_test_grid();
+    let mut medium = HeterogeneousMedium::new(32, 32, 32, false);
+    medium.sound_speed.fill(1500.0);
+    medium.density.fill(DENSITY_WATER_NOMINAL);
+    medium.sound_speed[[1, 1, 1]] = 3000.0;
+
+    let c_max = FdtdBackend::estimate_max_sound_speed(&medium, &grid).unwrap();
+    assert_eq!(c_max, 3000.0);
+    // Derive the expected step from the three-axis Courant norm rather than
+    // calling the production timestep calculator or maximum-speed helper.
+    let inverse_spacing_norm =
+        (grid.dx.recip().powi(2) + grid.dy.recip().powi(2) + grid.dz.recip().powi(2)).sqrt();
+    let expected = 0.5 / (3000.0 * inverse_spacing_norm);
+    let old_step = 0.5 / (1500.0 * inverse_spacing_norm);
+    for order in [
+        AcousticSpatialOrder::Second,
+        AcousticSpatialOrder::Fourth,
+        AcousticSpatialOrder::Sixth,
+    ] {
+        let backend = FdtdBackend::new(&grid, &medium, order).unwrap();
+        let dt = backend.get_dt();
+        assert!((dt / expected - 1.0).abs() < 1e-14, "{order:?}: {dt:e}");
+        assert!((old_step / dt - 2.0).abs() < 1e-14, "{order:?}: {dt:e}");
+        assert_eq!(backend.solver.reference_sound_speed(), 3000.0);
+    }
+}
+
+#[test]
+fn invalid_off_stride_sound_speeds_are_rejected_before_timestep_selection() {
+    let grid = create_test_grid();
+    let mut medium = HeterogeneousMedium::new(32, 32, 32, false);
+    medium.sound_speed.fill(1500.0);
+    medium.density.fill(DENSITY_WATER_NOMINAL);
+    for invalid in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 0.0, -0.0, -1.0] {
+        medium.sound_speed[[1, 1, 1]] = invalid;
+        let error = FdtdBackend::estimate_max_sound_speed(&medium, &grid).unwrap_err();
+        assert!(
+            error.to_string().contains("sound_speed"),
+            "{invalid}: {error}"
+        );
+        assert!(FdtdBackend::new(&grid, &medium, AcousticSpatialOrder::Second).is_err());
     }
 }

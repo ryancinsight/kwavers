@@ -385,11 +385,7 @@ impl WesterveltFdtd {
     /// - Returns [`Err`] if an internal constraint is violated.
     ///
     pub fn calculate_dt(&self, medium: &dyn Medium, grid: &Grid) -> KwaversResult<f64> {
-        // Get maximum sound speed
-        let c_max = medium
-            .sound_speed_array()
-            .iter()
-            .fold(0.0f64, |acc, &x| acc.max(x));
+        let c_max = kwavers_medium::reference_sound_speed(medium, grid)?;
 
         // CFL condition for 3D FDTD
         let dx_min = grid.dx.min(grid.dy).min(grid.dz);

@@ -23,6 +23,7 @@ use kwavers_core::constants::REFERENCE_FREQUENCY_HZ;
 use kwavers_core::error::KwaversResult;
 use kwavers_core::ComponentBase;
 use kwavers_grid::Grid;
+use kwavers_math::fft::kspace_reference_speed;
 use leto::{Array3, ArrayView3, ArrayViewMut3};
 
 /// Minimum physical density to prevent numerical instabilities (kg/m³)
@@ -65,9 +66,16 @@ pub trait CoreMedium: ComponentBase {
     fn nonlinearity(&self, i: usize, j: usize, k: usize) -> Dimensionless<f64>;
 
     /// Get maximum sound speed in the medium, in metres per second.
+    ///
+    /// The legacy infallible accessor reports NaN for invalid speed data.
+    /// Stability-sensitive callers should use [`crate::reference_sound_speed`],
+    /// which validates every speed sampled on the simulation grid.
     fn max_sound_speed(&self) -> Velocity<f64>;
 
-    /// Check if the medium is homogeneous
+    /// Check if the medium is homogeneous.
+    ///
+    /// Returning true promises that indexed properties can be sampled once
+    /// and broadcast on the simulation grid.
     fn is_homogeneous(&self) -> bool;
 
     /// Get reference frequency for the medium in hertz (used for absorption calculations)
@@ -122,36 +130,56 @@ pub trait ArrayAccess: CoreMedium {
     }
 }
 
-/// Calculate maximum sound speed from a 3D array
+/// Calculate the validated maximum sound speed from a 3D array.
 ///
-/// Efficiently finds the maximum value using iterator combinators
-/// for potential SIMD optimization by the compiler.
-#[must_use]
-pub fn max_sound_speed(sound_speed: &Array3<f64>) -> f64 {
-    sound_speed
-        .iter()
-        .fold(f64::NEG_INFINITY, |max, &val| max.max(val))
+/// # Errors
+/// Returns an error for an empty field or a non-finite or non-positive cell.
+pub fn try_max_sound_speed(sound_speed: &Array3<f64>) -> KwaversResult<f64> {
+    kspace_reference_speed(sound_speed.iter().copied())
 }
 
-/// Calculate maximum sound speed with custom point-wise accessor
+/// Calculate maximum sound speed from a 3D array.
 ///
-/// Provides flexibility for media that compute properties on-demand
-/// rather than storing them in arrays.
+/// Retains the infallible API; invalid data produces NaN. Use
+/// [`try_max_sound_speed`] when the caller can propagate errors.
+#[must_use]
+pub fn max_sound_speed(sound_speed: &Array3<f64>) -> f64 {
+    try_max_sound_speed(sound_speed).unwrap_or(f64::NAN)
+}
+
+/// Calculate the validated maximum speed from a custom pointwise accessor.
+///
+/// Visits the same full grid as material sampling, without allocating any
+/// material array. This supports procedural media.
+/// # Errors
+/// Returns an error for an empty grid or a non-finite or non-positive cell.
+pub fn try_max_sound_speed_pointwise<F>(
+    nx: usize,
+    ny: usize,
+    nz: usize,
+    accessor: F,
+) -> KwaversResult<f64>
+where
+    F: Fn(usize, usize, usize) -> f64,
+{
+    if nx == 0 || ny == 0 || nz == 0 {
+        return kspace_reference_speed(std::iter::empty::<f64>());
+    }
+    let accessor = &accessor;
+    kspace_reference_speed(
+        (0..nz).flat_map(|k| (0..ny).flat_map(move |j| (0..nx).map(move |i| accessor(i, j, k)))),
+    )
+}
+
+/// Calculate maximum sound speed with a custom pointwise accessor.
+///
+/// Retains the infallible API; invalid data produces NaN. Use
+/// [`try_max_sound_speed_pointwise`] when the caller can propagate errors.
 pub fn max_sound_speed_pointwise<F>(nx: usize, ny: usize, nz: usize, accessor: F) -> f64
 where
     F: Fn(usize, usize, usize) -> f64,
 {
-    let mut max_speed = f64::NEG_INFINITY;
-
-    for i in 0..nx {
-        for j in 0..ny {
-            for k in 0..nz {
-                max_speed = max_speed.max(accessor(i, j, k));
-            }
-        }
-    }
-
-    max_speed
+    try_max_sound_speed_pointwise(nx, ny, nz, accessor).unwrap_or(f64::NAN)
 }
 
 /// Convert continuous coordinates to discrete grid indices
@@ -187,8 +215,7 @@ mod tests {
 
     #[test]
     fn test_max_sound_speed() {
-        let mut data = Array3::zeros([2, 2, 2]);
-        data[[0, 0, 0]] = SOUND_SPEED_WATER_SIM;
+        let mut data = Array3::from_elem([2, 2, 2], SOUND_SPEED_WATER_SIM);
         data[[1, 1, 1]] = 1600.0;
 
         assert_eq!(max_sound_speed(&data), 1600.0);
@@ -205,6 +232,94 @@ mod tests {
         };
 
         assert_eq!(max_sound_speed_pointwise(2, 2, 2, accessor), 1600.0);
+    }
+
+    #[test]
+    fn reductions_reject_every_invalid_sample_and_empty_fields() {
+        for invalid in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 0.0, -0.0, -1.0] {
+            let mut data = Array3::from_elem([2, 2, 2], 1500.0);
+            data[[1, 1, 1]] = invalid;
+            let accessor = |i, j, k| data[[i, j, k]];
+            assert!(try_max_sound_speed(&data).is_err());
+            assert!(max_sound_speed(&data).is_nan());
+            assert!(try_max_sound_speed_pointwise(2, 2, 2, accessor).is_err());
+            assert!(max_sound_speed_pointwise(2, 2, 2, accessor).is_nan());
+        }
+        let empty = Array3::zeros([0, 2, 2]);
+        assert!(try_max_sound_speed(&empty).is_err());
+        assert!(max_sound_speed(&empty).is_nan());
+        let unreachable = |_, _, _| panic!("empty grid must not access samples");
+        assert!(try_max_sound_speed_pointwise(2, 0, 2, unreachable).is_err());
+        assert!(max_sound_speed_pointwise(2, 0, 2, unreachable).is_nan());
+    }
+
+    // Measure in release mode, on the same process/runner; this reports
+    // overhead rather than asserting a timing threshold on noisy CI hardware.
+    #[test]
+    #[ignore = "release-mode timing diagnostic"]
+    fn validated_speed_reduction_release_timing() {
+        use std::hint::black_box;
+        use std::time::{Duration, Instant};
+
+        use crate::heterogeneous::HeterogeneousMedium;
+        use crate::{reference_sound_speed, HomogeneousMedium};
+
+        for (n, repetitions) in [(32, 100), (128, 10)] {
+            let grid = Grid::new(n, n, n, 1e-3, 1e-3, 1e-3).unwrap();
+            let mut medium = HeterogeneousMedium::new(n, n, n, false);
+            medium.sound_speed.fill(1500.0);
+            medium.density.fill(1000.0);
+            medium.sound_speed[[1, 1, 1]] = 3000.0;
+            let uniform = HomogeneousMedium::new(1000.0, 1500.0, 0.0, 0.0, &grid);
+            let field = &medium.sound_speed;
+            let as_dyn: &dyn CoreMedium = &medium;
+            let raw_max = || {
+                black_box(field)
+                    .iter()
+                    .copied()
+                    .fold(f64::NEG_INFINITY, f64::max)
+            };
+            let checked_max = || try_max_sound_speed(black_box(field)).unwrap();
+            let sampled_max = || reference_sound_speed(black_box(as_dyn), &grid).unwrap();
+            let uniform_max = || reference_sound_speed(black_box(&uniform), &grid).unwrap();
+            assert_eq!(raw_max(), 3000.0);
+            assert_eq!(checked_max(), 3000.0);
+            assert_eq!(sampled_max(), 3000.0);
+            assert_eq!(uniform_max(), 1500.0);
+
+            let mut raw = Duration::ZERO;
+            let mut validated = Duration::ZERO;
+            let mut sampled = Duration::ZERO;
+            let mut homogeneous = Duration::ZERO;
+            // Alternate the order to reduce systematic cache warming bias.
+            for repeat in 0..repetitions {
+                let measure = |f: &dyn Fn() -> f64, expected| {
+                    let start = Instant::now();
+                    let value = black_box(f());
+                    let elapsed = start.elapsed();
+                    assert_eq!(value, expected);
+                    elapsed
+                };
+                if repeat % 2 == 0 {
+                    raw += measure(&raw_max, 3000.0);
+                    validated += measure(&checked_max, 3000.0);
+                    sampled += measure(&sampled_max, 3000.0);
+                } else {
+                    sampled += measure(&sampled_max, 3000.0);
+                    validated += measure(&checked_max, 3000.0);
+                    raw += measure(&raw_max, 3000.0);
+                }
+                homogeneous += measure(&uniform_max, 1500.0);
+            }
+            let samples = (n * n * n * repetitions) as f64;
+            eprintln!(
+                "speed reduction {n}^3, {repetitions} repeats: raw {:.3} ns/cell; validated array {:.3} ns/cell; sampled {:.3} ns/cell; homogeneous {:.1} ns/call",
+                raw.as_secs_f64() * 1e9 / samples,
+                validated.as_secs_f64() * 1e9 / samples,
+                sampled.as_secs_f64() * 1e9 / samples,
+                homogeneous.as_secs_f64() * 1e9 / repetitions as f64,
+            );
+        }
     }
 
     #[test]

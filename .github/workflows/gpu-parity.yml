@@ -57,6 +57,34 @@ jobs:
           grep -F "test result: ok. 1 passed" "$RUNNER_TEMP/cpml.log"
           cargo test --locked -p kwavers-gpu --features gpu --test pstd_velocity_parity pstd_cpu_gpu_parity_velocity_source -- --ignored
 
+      - name: Run FDTD fast-inclusion real-provider parity
+        run: |
+          set -euo pipefail
+          cargo test --locked -p kwavers-gpu --features gpu --lib fast_inclusion_real_fdtd_provider_parity -- --ignored | tee "$RUNNER_TEMP/fdtd-inclusion.log"
+          grep -F "test result: ok. 1 passed" "$RUNNER_TEMP/fdtd-inclusion.log"
+
+  speed-reduction-timing:
+    name: Validated speed reduction release diagnostic
+    if: ${{ github.event_name != 'schedule' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: 1.97.0
+
+      - name: Compare raw and validated full-grid reductions in release mode
+        shell: bash
+        run: |
+          cargo test --release --locked -p kwavers-medium validated_speed_reduction_release_timing -- --ignored --nocapture 2>&1 | tee "$RUNNER_TEMP/speed-reduction.log"
+          grep -F "test result: ok. 1 passed" "$RUNNER_TEMP/speed-reduction.log"
+
   gpu-parity:
     name: GPU/CPU parity oracles
     if: ${{ github.event_name != 'pull_request' }}
@@ -95,6 +123,9 @@ jobs:
 
       - name: PSTD CPU/GPU source and leapfrog contracts
         run: cargo nextest run --locked -p kwavers-gpu --features gpu --profile heavy --run-ignored ignored-only -E 'binary(pstd_parity) | binary(pstd_velocity_parity) | test(velocity_window_cache_reuse) | test(matrix_256_absorbing_custom_source)'
+
+      - name: FDTD fast-inclusion real-provider parity
+        run: cargo nextest run --locked -p kwavers-gpu --features gpu --lib --profile heavy --run-ignored ignored-only -E 'test(fast_inclusion_real_fdtd_provider_parity)'
 
       - name: Streamed grid tone through SimulationRunner
         run: cargo nextest run --locked -p kwavers-simulation --features gpu --lib --profile heavy --run-ignored ignored-only -E 'test(gpu_runner_records_a_gated_grid_velocity_tone)'

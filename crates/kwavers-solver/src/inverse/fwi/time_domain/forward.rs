@@ -173,7 +173,7 @@ impl FwiProcessor {
         let mut solver = FdtdSolver::new(config, grid, &medium, source)?;
 
         if let Some(cpml) = fwi_cpml(grid)? {
-            let c_max = model.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            let c_max = solver.reference_sound_speed();
             solver.enable_cpml(cpml, dt, c_max)?;
         }
 

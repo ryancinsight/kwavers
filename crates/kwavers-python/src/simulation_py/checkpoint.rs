@@ -27,7 +27,9 @@ impl Simulation {
                 "run_to_checkpoint only supports SolverType.PSTD",
             ));
         }
-        let c_max = self.medium.inner.as_medium().max_sound_speed().into_base();
+        let c_max =
+            kwavers_medium::reference_sound_speed(self.medium.inner.as_medium(), &self.grid.inner)
+                .map_err(kwavers_error_to_py)?;
         let dx_min = self
             .grid
             .inner
@@ -95,7 +97,9 @@ impl Simulation {
                 "run_from_checkpoint only supports SolverType.PSTD",
             ));
         }
-        let c_max = self.medium.inner.as_medium().max_sound_speed().into_base();
+        let c_max =
+            kwavers_medium::reference_sound_speed(self.medium.inner.as_medium(), &self.grid.inner)
+                .map_err(kwavers_error_to_py)?;
         let dx_min = self
             .grid
             .inner

@@ -1,6 +1,6 @@
 //! Reference sound speed of a medium sampled on a grid (#1865).
 
-use crate::core::CoreMedium;
+use crate::core::{try_max_sound_speed_pointwise, CoreMedium};
 use kwavers_core::error::KwaversResult;
 use kwavers_grid::Grid;
 use kwavers_math::fft::kspace_reference_speed;
@@ -16,19 +16,24 @@ use kwavers_math::fft::kspace_reference_speed;
 ///
 /// # Errors
 ///
-/// Propagates the refusal of [`kspace_reference_speed`]: an empty grid, or a
-/// non-finite or non-positive sound speed in any cell.
+/// Propagates a medium/grid validation error, or the refusal of
+/// [`kspace_reference_speed`]: an empty grid or a non-finite or non-positive
+/// sound speed in any cell.
 pub fn reference_sound_speed<M: CoreMedium + ?Sized>(
     medium: &M,
     grid: &Grid,
 ) -> KwaversResult<f64> {
+    let (nx, ny, nz) = (grid.nx, grid.ny, grid.nz);
+    if nx == 0 || ny == 0 || nz == 0 {
+        return kspace_reference_speed(std::iter::empty::<f64>());
+    }
+    medium.validate(grid)?;
     if medium.is_homogeneous() {
         return kspace_reference_speed([medium.sound_speed(0, 0, 0).into_base()]);
     }
-    let (nx, ny, nz) = (grid.nx, grid.ny, grid.nz);
-    kspace_reference_speed((0..nz).flat_map(|k| {
-        (0..ny).flat_map(move |j| (0..nx).map(move |i| medium.sound_speed(i, j, k).into_base()))
-    }))
+    try_max_sound_speed_pointwise(nx, ny, nz, |i, j, k| {
+        medium.sound_speed(i, j, k).into_base()
+    })
 }
 
 #[cfg(test)]
