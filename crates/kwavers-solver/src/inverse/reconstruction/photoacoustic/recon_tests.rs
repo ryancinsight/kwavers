@@ -98,6 +98,20 @@ fn model_based_locates_a_point_source_on_a_physical_grid() {
     assert_eq!(peak(&volume), SOURCE_VOXEL);
 }
 
+/// Regularization 0 takes the truncated-SVD path; it must reconstruct the
+/// source, not `k` copies of the dominant singular vector (kwavers#1450).
+#[test]
+fn unregularized_model_based_locates_a_point_source() {
+    let sensors = ring([0.0; 3]);
+    let record = gaussian_record([0.0; 3], &sensors);
+    let solver =
+        PhotoacousticReconstructor::new(config(PhotoacousticAlgorithm::ModelBased, &sensors));
+    let volume = solver
+        .model_based_reconstruction(record.view(), &sensors)
+        .unwrap();
+    assert_eq!(peak(&volume), SOURCE_VOXEL);
+}
+
 #[test]
 fn art_and_sirt_locate_a_point_source_from_the_time_resolved_record() {
     let sensors = ring([0.0; 3]);
