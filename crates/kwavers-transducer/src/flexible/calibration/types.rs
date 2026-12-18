@@ -44,8 +44,9 @@ pub(super) struct KalmanState {
     pub(super) state: Array1<f64>,
     /// Error covariance matrix
     pub(super) covariance: Array2<f64>,
-    /// Process noise covariance
-    pub(super) process_noise: Array2<f64>,
+    /// White acceleration-noise variance σ_a² \[m²/s⁴\]; the per-step
+    /// process noise is built from it and `dt`.
+    pub(super) accel_variance: f64,
     /// Measurement noise covariance
     pub(super) measurement_noise: Array2<f64>,
 }

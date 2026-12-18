@@ -254,3 +254,6 @@ fn solve_linear_system(a: &Array2<f64>, b: &Array1<f64>) -> Option<[f64; 3]> {
 
     Some([aug[0][3], aug[1][3], aug[2][3]])
 }
+
+#[cfg(test)]
+mod tests;

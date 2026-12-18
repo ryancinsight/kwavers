@@ -7,11 +7,34 @@ use leto::{Array1, Array2};
 
 use super::super::types::KalmanState;
 
+/// White acceleration-noise variance σ_a² \[m²/s⁴\] of the tracking model.
+const ACCEL_VARIANCE: f64 = 0.01;
+
+/// Discrete white-noise-acceleration process noise of one axis of a
+/// constant-velocity state `[position, velocity]` over a step `dt`:
+///
+/// `Q = σ_a² Γ Γᵀ = σ_a² [[dt⁴/4, dt³/2], [dt³/2, dt²]]`, `Γ = [dt²/2, dt]ᵀ`
+///
+/// (Bar-Shalom, Li & Kirubarajan 2001, *Estimation with Applications to
+/// Tracking and Navigation*, §6.3.2, eq. 6.3.2-4). Scaling all four entries by
+/// `dt⁴` made the velocity variance `dt²` times too small, froze the velocity
+/// estimate and left the filtered track worse than the raw one (#1356).
+fn white_noise_acceleration_q(dt: f64, accel_variance: f64) -> [[f64; 2]; 2] {
+    let dt2 = dt * dt;
+    let cross = accel_variance * dt2 * dt / 2.0;
+    [
+        [accel_variance * dt2 * dt2 / 4.0, cross],
+        [cross, accel_variance * dt2],
+    ]
+}
+
 impl CalibrationManager {
     /// Initialise Kalman filter state for `num_elements` array elements.
     ///
     /// State vector: [x, y, z, vx, vy, vz] per element (6 per element).
-    /// Process noise models constant-acceleration dynamics with `accel_variance = 0.01`.
+    /// Constant-velocity motion driven by white acceleration noise of variance
+    /// `ACCEL_VARIANCE`; the process noise is built per step by
+    /// `white_noise_acceleration_q`.
     pub(super) fn initialize_kalman_filter(
         &mut self,
         num_elements: usize,
@@ -29,20 +52,6 @@ impl CalibrationManager {
         let covariance = Array2::from_shape_vec([state_dim, state_dim], covariance_flat)
             .expect("square covariance");
 
-        let mut process_noise_flat = vec![0.0_f64; state_dim * state_dim];
-        let accel_variance = 0.01_f64;
-        for i in 0..num_elements {
-            let base = i * 6;
-            for j in 0..3 {
-                process_noise_flat[(base + j) * state_dim + (base + j)] = accel_variance * 0.25;
-                process_noise_flat[(base + j) * state_dim + (base + j + 3)] = accel_variance * 0.5;
-                process_noise_flat[(base + j + 3) * state_dim + (base + j)] = accel_variance * 0.5;
-                process_noise_flat[(base + j + 3) * state_dim + (base + j + 3)] = accel_variance;
-            }
-        }
-        let process_noise = Array2::from_shape_vec([state_dim, state_dim], process_noise_flat)
-            .expect("square process noise");
-
         let meas_noise_val = measurement_noise * measurement_noise;
         let mut meas_noise_flat = vec![0.0_f64; meas_dim * meas_dim];
         for i in 0..meas_dim {
@@ -55,7 +64,7 @@ impl CalibrationManager {
         self.kalman_state = Some(KalmanState {
             state,
             covariance,
-            process_noise,
+            accel_variance: ACCEL_VARIANCE,
             measurement_noise: measurement_noise_matrix,
         });
 
@@ -183,18 +192,19 @@ impl CalibrationManager {
         kalman.state = mat_matvec(&f_matrix, &kalman.state);
         let ft = mat_transpose(&f_matrix);
         let fpc = mat_mul(&f_matrix, &kalman.covariance);
-        let dt4 = dt * dt * dt * dt;
-        let q_scaled: Vec<f64> = (0..state_dim * state_dim)
-            .map(|idx| {
-                *kalman
-                    .process_noise
-                    .get([idx / state_dim, idx % state_dim])
-                    .unwrap()
-                    * dt4
-            })
-            .collect();
-        let q_s = Array2::from_shape_vec([state_dim, state_dim], q_scaled).unwrap();
-        kalman.covariance = mat_add(&mat_mul(&fpc, &ft), &q_s);
+        kalman.covariance = mat_mul(&fpc, &ft);
+        let q = white_noise_acceleration_q(dt, kalman.accel_variance);
+        for element in 0..num_elements {
+            for axis in 0..3 {
+                let position = element * 6 + axis;
+                let indices = [position, position + 3];
+                for (r, &row) in indices.iter().enumerate() {
+                    for (c, &col) in indices.iter().enumerate() {
+                        kalman.covariance[[row, col]] += q[r][c];
+                    }
+                }
+            }
+        }
 
         // Update
         let z_flat: Vec<f64> = measurements.iter().copied().collect();
