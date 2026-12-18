@@ -33,25 +33,52 @@ where
     I: IntoIterator,
     I::Item: Into<f64>,
 {
-    let refuse = |value: String, constraint: &str| {
+    finite_positive_maximum("sound_speed", sound_speed)
+}
+
+/// Maximum of a sampled material field whose every sample must be finite and
+/// positive, such as the sound speed `c0` or the ambient density `ρ₀`.
+///
+/// This is the one check a solver runs on its sampled medium at construction
+/// (#1865): a medium passes a non-finite or non-positive sample through
+/// rather than flooring it, so the refusal names the field instead of the run
+/// silently using a substitute value.
+///
+/// # Errors
+///
+/// [`KwaversError::Config`] with [`ConfigError::InvalidValue`] naming
+/// `parameter` when `samples` is empty, or when any sample is non-finite or
+/// not positive. `f64::max` drops a NaN, so a plain fold would hand a NaN
+/// cell through as if it were the next-smallest value.
+pub fn finite_positive_maximum<I>(parameter: &str, samples: I) -> KwaversResult<f64>
+where
+    I: IntoIterator,
+    I::Item: Into<f64>,
+{
+    let refuse = |value: String, constraint: String| {
         KwaversError::Config(ConfigError::InvalidValue {
-            parameter: "sound_speed".to_owned(),
+            parameter: parameter.to_owned(),
             value,
-            constraint: constraint.to_owned(),
+            constraint,
         })
     };
-    let mut c_max: Option<f64> = None;
-    for c in sound_speed {
-        let c: f64 = c.into();
-        if !c.is_finite() || c <= 0.0 {
+    let mut maximum: Option<f64> = None;
+    for sample in samples {
+        let sample: f64 = sample.into();
+        if !sample.is_finite() || sample <= 0.0 {
             return Err(refuse(
-                c.to_string(),
-                "every sound speed sample must be finite and positive",
+                sample.to_string(),
+                format!("every {parameter} sample must be finite and positive"),
             ));
         }
-        c_max = Some(c_max.map_or(c, |m| m.max(c)));
+        maximum = Some(maximum.map_or(sample, |m| m.max(sample)));
     }
-    c_max.ok_or_else(|| refuse("[]".to_owned(), "sound speed field must not be empty"))
+    maximum.ok_or_else(|| {
+        refuse(
+            "[]".to_owned(),
+            format!("{parameter} field must not be empty"),
+        )
+    })
 }
 
 #[cfg(test)]

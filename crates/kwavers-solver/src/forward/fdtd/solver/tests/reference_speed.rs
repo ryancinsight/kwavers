@@ -108,3 +108,34 @@ fn fdtd_and_pstd_refuse_the_same_non_finite_speed() {
         assert!(err.to_string().contains("finite"), "{label}: {err}");
     }
 }
+
+/// **Regression (#1865): a NaN density is refused, not run as 1 kg/m³.**
+///
+/// The heterogeneous medium floored every density with `max(1.0)`, which
+/// turns a NaN into 1 kg/m³, and both solvers ran it. The density now goes
+/// through the same construction check as the sound speed.
+#[test]
+fn fdtd_and_pstd_refuse_a_non_physical_density() {
+    let grid = Grid::new(N, N, N, DX, DX, DX).unwrap();
+    for bad in [f64::NAN, f64::INFINITY, 0.0, -1000.0] {
+        let mut medium = layered_medium();
+        medium.density[[3, 2, 1]] = bad;
+        let Err(err) = pstd(&medium) else {
+            panic!("PSTD: density {bad} must be refused");
+        };
+        assert!(err.to_string().contains("density"), "PSTD {bad}: {err}");
+        for mode in [KSpaceCorrectionMode::None, KSpaceCorrectionMode::Spectral] {
+            let label = format!("{mode:?}");
+            let config = FdtdConfig {
+                kspace_correction: mode,
+                dt: DT,
+                nt: 4,
+                ..Default::default()
+            };
+            let Err(err) = FdtdSolver::new(config, &grid, &medium, GridSource::new_empty()) else {
+                panic!("FDTD {label}: density {bad} must be refused");
+            };
+            assert!(err.to_string().contains("density"), "FDTD {bad}: {err}");
+        }
+    }
+}

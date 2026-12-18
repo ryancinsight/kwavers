@@ -8,6 +8,7 @@
 
 ### Breaking
 
+- [major] Behaviour change: `HeterogeneousMedium::density` (and its kinematic viscosity) no longer floors a NaN, infinite or non-positive density to 1 kg/m³; it passes the value through, as the sound speed already did, and FDTD and PSTD construction refuse it through `MaterialFields::reference_speed`. Finite positive densities below 1 kg/m³ are still raised to it (Refs #1865).
 - [major] `kwavers_math::fft::KSpaceCalculator::max_k_stable` is removed; use `kwavers_math::fft::kspace_max_wavenumber(shape, spacing)`. PSTD's stored `k_max` now comes from it, so it no longer counts a singleton axis or the missing Nyquist bin of an odd axis, and equals the wavenumber the stability gate uses (Refs #1865).
 - [major] `PlaneWaveCompound` (kwavers-diagnostics) beamforms by delay-and-sum: `process_frame` and the now public `beamform_angle` take each angle's `(num_elements, n_samples)` baseband I/Q channel data, and `PlaneWaveCompoundingConfig` gains `sampling_frequency`. Pixel columns are centred on the array axis. `generate_plane_wave` uses the wave vector `k(sin θ, cos θ)` (#1298).
 - [major] `GenericFdtdSolver::materials` is no longer a public field; read it through the new `materials()` accessor. The sampled medium is frozen at construction because `ρ₀c₀²`, the face densities, the source scaling and the CFL bound are built from it while the collocated, spectral and GPU velocity updates read `ρ₀` live, so an in-place edit mixed two media and bypassed the stability gate (#1761). Construct a new solver for a new medium.
@@ -28,6 +29,7 @@
 
 ### Added
 
+- [minor] `kwavers_math::fft::finite_positive_maximum(parameter, samples)` is the shared fold behind `kspace_reference_speed`, refusing an empty field or any non-finite or non-positive sample by name, and kwavers-medium `MaterialFields::reference_speed` runs it on the sampled density and sound speed and returns `c_ref = max(c0)`; spectral FDTD and PSTD construct through it (Refs #1865).
 - [minor] `kwavers_math::fft::{kspace_max_wavenumber, kspace_time_step_limit}` give the largest grid wavenumber and k-Wave's κ-corrected leapfrog bound `2/(c_ref·k_max)·asin(c_ref/c_max)`; spectral FDTD and PSTD both gate on them (#1853).
 - [minor] `kwavers_grid::Bounds::cell_index_ranges(region, cells)` maps a sub-box onto the cell lattice that spans the bounds, relative to the bounds' own origin and extent, and `Bounds::extent` returns `max − min`. `Bounds` now lives in `kwavers_grid::bounds` and is still re-exported from `structure` and the crate root.
 - [minor] `kwavers_grid::sample_index(position, spacing, origin)` is the per-axis inverse of gaia-cartesian's `sample_coordinate`; `Grid::continuous_index`, the medium's `continuous_to_discrete` and the hybrid coupling lattice share it instead of their own `(p − origin)/spacing` copies (Refs #1729).

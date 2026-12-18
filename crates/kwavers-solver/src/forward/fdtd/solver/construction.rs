@@ -231,8 +231,9 @@ impl GenericFdtdSolver<Array3<f64>> {
         // One fold gives both the stability gate's `c_max` and the κ
         // operators' `c_ref`: the maximum of the sampled `c0`, the same value
         // PSTD (CPU, GPU, axisymmetric) uses (#1865). It refuses a NaN,
-        // infinite or non-positive cell, which `f64::max` would drop.
-        let c_max = kwavers_math::fft::kspace_reference_speed(materials.c0.iter().copied())?;
+        // infinite or non-positive cell, which `f64::max` would drop, and so
+        // does the density field.
+        let c_max = materials.reference_speed()?;
         let kspace_reference_speed =
             (config.kspace_correction == KSpaceCorrectionMode::Spectral).then_some(c_max);
         let spatial_limit = if let Some(c_ref) = kspace_reference_speed {

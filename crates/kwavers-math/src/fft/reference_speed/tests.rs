@@ -50,3 +50,16 @@ fn infinite_zero_and_negative_speeds_are_refused() {
 fn empty_field_is_refused() {
     assert!(kspace_reference_speed(std::iter::empty::<f64>()).is_err());
 }
+
+#[test]
+fn shared_check_names_the_refused_field() {
+    use super::finite_positive_maximum;
+    assert_eq!(
+        finite_positive_maximum("density", [998.0, 1050.0]).unwrap(),
+        1050.0
+    );
+    for bad in [f64::NAN, f64::INFINITY, 0.0, -1000.0] {
+        let err = finite_positive_maximum("density", [1000.0, bad]).unwrap_err();
+        assert!(err.to_string().contains("density"), "{bad}: {err}");
+    }
+}

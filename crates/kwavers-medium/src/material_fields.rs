@@ -12,7 +12,9 @@
 //! the two properties it happened to need and recomputed the rest inline, which
 //! is why the FDTD path had no absorption available to it at all.
 
+use kwavers_core::error::KwaversResult;
 use kwavers_grid::Grid;
+use kwavers_math::fft::{finite_positive_maximum, kspace_reference_speed};
 use leto::Array3;
 
 use crate::{acoustic::AcousticProperties, CoreMedium};
@@ -100,6 +102,26 @@ impl MaterialFields {
             }
         }
         fields
+    }
+
+    /// Reference sound speed `c_ref = max(c0)` of the sampled medium, after
+    /// refusing any cell whose density or sound speed is non-finite or not
+    /// positive.
+    ///
+    /// This is the one construction check every acoustic solver runs on its
+    /// samples (#1865): the medium accessors pass such a cell through rather
+    /// than flooring it, so a NaN density no longer becomes 1 kg/m³ and a NaN
+    /// speed no longer becomes the slowest admissible one. The returned value
+    /// is [`kwavers_math::fft::kspace_reference_speed`] of `c0`, the κ
+    /// reference and stability `c_max` of FDTD and PSTD alike.
+    ///
+    /// # Errors
+    ///
+    /// [`kwavers_core::error::KwaversError::Config`] naming `density` or
+    /// `sound_speed` for an empty field or a non-finite or non-positive cell.
+    pub fn reference_speed(&self) -> KwaversResult<f64> {
+        finite_positive_maximum("density", self.rho0.iter().copied())?;
+        kspace_reference_speed(self.c0.iter().copied())
     }
 
     /// `ρ₀c₀²` \[Pa] — the lossless bulk modulus, per cell.

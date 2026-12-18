@@ -30,7 +30,7 @@ pub use plan::{
     get_fft_for_grid, Fft1d, Fft2d, Fft3d, FftCache1d, FftCache2d, FftCache3d, FFT_CACHE_1D,
     FFT_CACHE_2D, FFT_CACHE_3D,
 };
-pub use reference_speed::kspace_reference_speed;
+pub use reference_speed::{finite_positive_maximum, kspace_reference_speed};
 pub use spectral::{analytic_signal_1d, apply_spectral_response_1d};
 pub use transform::{
     fft_1d_array, fft_1d_complex, fft_1d_complex_inplace, fft_1d_complex_slice_inplace,

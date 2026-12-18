@@ -127,8 +127,8 @@ fn non_finite_sound_speed_is_refused() {
         c0[[7, 7, 7]] = C_HIGH;
     }
 
-    // End to end: the heterogeneous medium clamps a NaN up to its minimum
-    // physical speed, but an infinite speed reaches the sampled c0.
+    // End to end: the heterogeneous medium passes a non-finite speed through
+    // to the sampled c0, and construction refuses it.
     let mut medium = two_speed_medium(&grid);
     medium.sound_speed[[7, 7, 7]] = f64::INFINITY;
     let Err(err) = PSTDSolver::new(config, grid, &medium, GridSource::new_empty()) else {
