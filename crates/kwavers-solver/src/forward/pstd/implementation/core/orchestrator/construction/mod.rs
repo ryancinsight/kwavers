@@ -210,7 +210,7 @@ impl PSTDSolver {
 
         let shape = (grid.nx, grid.ny, grid.nz);
         let shape3 = [grid.nx, grid.ny, grid.nz];
-        stability::validate(&config, &grid, c_ref, &materials.c0)?;
+        stability::validate(&config, &grid, c_ref, &materials.c0, absorption.as_ref())?;
 
         // The recorder holds the initial state plus one record per step, so
         // `nt` must leave room for that extra record. `nt` is caller input:

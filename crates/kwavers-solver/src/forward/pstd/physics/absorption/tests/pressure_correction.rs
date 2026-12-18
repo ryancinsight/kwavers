@@ -9,6 +9,9 @@ use kwavers_medium::HomogeneousMedium;
 use kwavers_physics::acoustics::mechanics::absorption::AbsorptionMode;
 use kwavers_source::GridSource;
 
+/// CFL 0.45: inside the absorbing k-space bound (CFL ≈ 0.53 here, #1864).
+const ABSORBING_DT: f64 = 3e-8;
+
 #[test]
 fn test_lossless_mode_no_pressure_correction() {
     let grid = Grid::new(32, 32, 32, 1e-4, 1e-4, 1e-4).unwrap();
@@ -85,7 +88,7 @@ fn test_pressure_correction_formula_dc_bin_nullification() {
             alpha_coeff: Some(0.5),
             alpha_power: 1.5,
         },
-        dt: 1e-7,
+        dt: ABSORBING_DT,
         ..PSTDConfig::default()
     };
 
@@ -151,7 +154,7 @@ fn test_pressure_correction_dispersion_term_matches_analytical() {
             alpha_coeff: Some(ALPHA),
             alpha_power: Y,
         },
-        dt: 1e-7,
+        dt: ABSORBING_DT,
         ..PSTDConfig::default()
     };
     let mut solver = PSTDSolver::new(config, grid.clone(), &medium, GridSource::default()).unwrap();
@@ -224,7 +227,7 @@ fn test_fft_absorption_energy_dissipation() {
             alpha_coeff: Some(0.5),
             alpha_power: 1.5,
         },
-        dt: 1e-7,
+        dt: ABSORBING_DT,
         ..PSTDConfig::default()
     };
 
@@ -395,7 +398,7 @@ fn multi_relaxation_mode_realizes_spectrum_at_drive_frequency() {
             tau: tau.clone(),
             weights: weights.clone(),
         },
-        dt: 1e-7,
+        dt: 1e-16, // α(ω_ref) ≈ 2.4e10 Np/m: absorbing bound ≈ 1.7e-16 s (#1864); not stepped.
         ..PSTDConfig::default()
     };
 
@@ -486,7 +489,7 @@ fn stratified_exponent_matches_per_tissue_uniform_operator() {
                 alpha_coeff: None,
                 alpha_power: y,
             },
-            dt: 1e-7,
+            dt: ABSORBING_DT,
             ..PSTDConfig::default()
         };
         PSTDSolver::new(cfg, grid.clone(), &med, GridSource::default()).unwrap()
@@ -513,7 +516,7 @@ fn stratified_exponent_matches_per_tissue_uniform_operator() {
             alpha_coeff: None,
             alpha_power: ya,
         },
-        dt: 1e-7,
+        dt: ABSORBING_DT,
         ..PSTDConfig::default()
     };
     let strat = PSTDSolver::new(cfg, grid.clone(), &het, GridSource::default()).unwrap();

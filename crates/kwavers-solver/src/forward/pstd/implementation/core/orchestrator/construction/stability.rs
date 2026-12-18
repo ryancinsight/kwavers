@@ -10,23 +10,35 @@
 //! With `c_ref = c_max` that bound is infinite; it is finite when the
 //! correction is off (`2/(c_max·k_max)`) or when `c_ref` falls below the
 //! sampled `c_max`.
+//!
+//! Power-law absorption makes even the `c_ref = c_max` operator conditionally
+//! stable (#1864): the gate then takes the absorbing branch of
+//! `checkStability.m`, through the same `kwavers_math` function family
+//! ([`kspace_time_step_limit_with`] with [`PowerLawLoss`] built from the
+//! absorption kernel's per-cell `τ`, `η` and `y`).
 
 use crate::forward::pstd::config::{KSpaceMethod, PSTDConfig};
+use crate::forward::pstd::physics::absorption::AbsorptionKernel;
 use kwavers_core::error::{ConfigError, KwaversError, KwaversResult};
 use kwavers_grid::Grid;
-use kwavers_math::fft::{kspace_max_wavenumber, kspace_reference_speed, kspace_time_step_limit};
+use kwavers_math::fft::{
+    kspace_max_wavenumber, kspace_reference_speed, kspace_time_step_limit,
+    kspace_time_step_limit_with, PowerLawLoss,
+};
 use leto::Array3;
 
 /// Refuse `config.dt` past the k-space bound of the operator built with
 /// reference speed `c_ref` for the sampled sound speed `c0`, and any
 /// non-finite or non-positive speed: `f64::max` drops a NaN from a plain
 /// `c_max` fold and `dt > NaN` is false, so a NaN would otherwise pass the
-/// gate. `c_max` comes from the fold every solver shares (#1865).
+/// gate. `c_max` comes from the fold every solver shares (#1865). With an
+/// absorption kernel the bound is the absorbing one (#1864).
 pub(super) fn validate(
     config: &PSTDConfig,
     grid: &Grid,
     c_ref: f64,
     c0: &Array3<f64>,
+    absorption: Option<&AbsorptionKernel>,
 ) -> KwaversResult<()> {
     let c_max = kspace_reference_speed(c0.iter().copied())?;
     if !c_ref.is_finite() {
@@ -47,16 +59,32 @@ pub(super) fn validate(
         0.0
     };
     let k_max = kspace_max_wavenumber([grid.nx, grid.ny, grid.nz], [grid.dx, grid.dy, grid.dz]);
-    let limit = kspace_time_step_limit(reference_speed, c_max, k_max);
+    let loss = absorption.and_then(|kernel| {
+        let cells = kernel
+            .tau
+            .indexed_iter()
+            .zip(kernel.eta.iter())
+            .map(|((index, &tau), &eta)| (tau, eta, kernel.spectrum.exponent_at(index)));
+        PowerLawLoss::fold(cells, k_max)
+    });
+    let limit = match &loss {
+        Some(loss) => kspace_time_step_limit_with(loss, reference_speed, c_max, k_max),
+        None => kspace_time_step_limit(reference_speed, c_max, k_max),
+    };
     // `dt` is finite (`validate_time_step`) and so are the speeds, so the
-    // limit is finite or infinite, never NaN.
+    // limit is finite or infinite, never NaN (a non-finite loss gives 0).
     if config.dt > limit {
         return Err(KwaversError::Config(ConfigError::InvalidValue {
             parameter: "dt".to_owned(),
             value: config.dt.to_string(),
             constraint: format!(
                 "time step exceeds the k-space stability limit dt_max = {limit:.6e} s \
-                 (c_ref = {reference_speed} m/s, c_max = {c_max} m/s)"
+                 (c_ref = {reference_speed} m/s, c_max = {c_max} m/s, {})",
+                if loss.is_some() {
+                    "power-law absorption"
+                } else {
+                    "lossless"
+                }
             ),
         }));
     }
