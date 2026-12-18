@@ -10,7 +10,8 @@ from __future__ import annotations
 
 import json
 import os
-import sys
+import sysconfig
+from importlib.machinery import EXTENSION_SUFFIXES
 from pathlib import Path
 
 import pytest
@@ -23,19 +24,21 @@ INVENTORY = Path(__file__).resolve().parents[1] / "python" / "pykwavers" / "_gen
 #   - "source" (default): the in-tree python/pykwavers must carry the compiled
 #     extension (maturin develop leaves _pykwavers.pyd there); otherwise a
 #     bare source tree has no extension and the runtime tests are skipped.
-_EXT_SUFFIXES = (".pyd", ".so", ".dylib")
 _PACKAGE_DIR = Path(__file__).resolve().parents[1] / "python" / "pykwavers"
 
 
 def _has_extension(package_dir: Path) -> bool:
     # Path.glob may return a `map` whose truthiness is the object itself, so
     # materialize each glob before testing.
-    return any(list(package_dir.glob(f"_pykwavers{ext}")) for ext in _EXT_SUFFIXES)
+    return any(list(package_dir.glob(f"_pykwavers{ext}")) for ext in EXTENSION_SUFFIXES)
 
 
 _mode = os.getenv("KWAVERS_PYTHON_PACKAGE", "source")
 if _mode == "installed":
-    _EXT_AVAILABLE = _has_extension(Path(sys.prefix) / "Lib" / "site-packages" / "pykwavers")
+    # The wheel may use an ABI-tagged extension and POSIX site-packages.
+    _EXT_AVAILABLE = _has_extension(Path(sysconfig.get_path("platlib")) / "pykwavers")
+    if not _EXT_AVAILABLE:
+        raise RuntimeError("Installed-wheel runtime inventory requires the compiled pykwavers extension")
 else:
     _EXT_AVAILABLE = _has_extension(_PACKAGE_DIR)
 
