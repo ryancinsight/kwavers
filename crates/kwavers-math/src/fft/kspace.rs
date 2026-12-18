@@ -103,7 +103,8 @@ pub fn kspace_max_wavenumber(shape: [usize; 3], spacing: [f64; 3]) -> f64 {
         .sqrt()
 }
 
-/// Largest stable leapfrog step of the κ-corrected spectral operator.
+/// Largest stable leapfrog step of the κ-corrected spectral operator in a
+/// lossless medium: [`kspace_time_step_limit_with`] for [`Lossless`].
 ///
 /// With `κ = sinc(c_ref·Δt·|k|/2)` multiplying both spectral derivatives
 /// (Treeby & Cox 2010, J. Biomed. Opt. 15(2) 021314, Eq. 11), a mode in a
@@ -119,13 +120,177 @@ pub fn kspace_max_wavenumber(shape: [usize; 3], spacing: [f64; 3]) -> f64 {
 /// Returns `f64::INFINITY` when no step is unstable.
 #[must_use]
 pub fn kspace_time_step_limit(reference_speed: f64, max_speed: f64, max_wavenumber: f64) -> f64 {
-    if max_speed <= reference_speed || max_wavenumber == 0.0 || max_speed <= 0.0 {
-        f64::INFINITY
-    } else if reference_speed <= 0.0 {
-        2.0 / (max_speed * max_wavenumber)
-    } else {
-        2.0 / (reference_speed * max_wavenumber) * (reference_speed / max_speed).asin()
+    kspace_time_step_limit_with(&Lossless, reference_speed, max_speed, max_wavenumber)
+}
+
+/// Loss model of the κ-corrected first-order leapfrog, seen at its fastest
+/// mode `|k| = k_max`: the largest stable value of that mode's normalised
+/// step `s = κ·c_max·k_max·Δt`, for the operator's `κ` at `k_max`.
+///
+/// [`kspace_time_step_limit_with`] is generic over it, so each model gets its
+/// own monomorphised bound.
+pub trait KSpaceLoss {
+    /// `Some(s)` when the edge does not depend on `κ`, which gives the bound
+    /// in closed form.
+    const FIXED_EDGE: Option<f64> = None;
+
+    /// Largest stable `κ·c_max·k_max·Δt` of the top mode when `κ` there is
+    /// `kappa` (`1` for the uncorrected operator).
+    fn edge(&self, kappa: f64, max_speed: f64) -> f64;
+}
+
+/// A lossless medium: the leapfrog edge `ω·Δt ≤ 2`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Lossless;
+
+impl KSpaceLoss for Lossless {
+    const FIXED_EDGE: Option<f64> = Some(2.0);
+
+    fn edge(&self, _kappa: f64, _max_speed: f64) -> f64 {
+        2.0
     }
+}
+
+/// Power-law absorption and dispersion in k-Wave's equation of state
+/// `p = c²(ρ + τ·∇^(y−2)(ρ₀∇·u) − η·∇^(y−1)ρ)` (Treeby & Cox 2010, J. Acoust.
+/// Soc. Am. 127(5) 2741, Eqs. 19–21), evaluated at the top mode `k_max`.
+///
+/// It keeps the two folds k-Wave's `checkStability.m` takes over the medium,
+/// `min τ·k_max^(y−1)` and `min η·k_max^(y−1)`, each per cell, so a
+/// per-voxel exponent `y` is folded with its own power; for one exponent this
+/// is k-Wave's `min(τ)·k_max^(y−1)` and `min(η)·k_max^(y−1)` exactly.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PowerLawLoss {
+    /// `min τ·k_max^(y−1)` \[s/m]; `τ = −2α₀c₀^(y−1)` is negative.
+    absorption: f64,
+    /// `min η·k_max^(y−1)` (dimensionless); `η = 2α₀c₀^y·tan(πy/2)`.
+    dispersion: f64,
+}
+
+impl PowerLawLoss {
+    /// Fold the per-cell `(τ, η, y)` of a power-law medium at `max_wavenumber`.
+    ///
+    /// Returns `None` when no cell absorbs or disperses (every `τ` and `η` is
+    /// zero): that medium is [`Lossless`], whose `c_ref ≥ c_max` bound is
+    /// infinite, as in k-Wave, rather than the `α → 0` limit of this model.
+    #[must_use]
+    pub fn fold<I>(cells: I, max_wavenumber: f64) -> Option<Self>
+    where
+        I: IntoIterator<Item = (f64, f64, f64)>,
+    {
+        // `f64::min` would drop a NaN; keep it so the bound refuses it.
+        let least = |a: f64, b: f64| {
+            if a.is_nan() || b.is_nan() {
+                f64::NAN
+            } else {
+                a.min(b)
+            }
+        };
+        cells
+            .into_iter()
+            .filter(|&(tau, eta, _)| tau != 0.0 || eta != 0.0)
+            .map(|(tau, eta, power)| {
+                let scale = max_wavenumber.powf(power - 1.0);
+                (tau * scale, eta * scale)
+            })
+            .reduce(|(a0, d0), (a1, d1)| (least(a0, a1), least(d0, d1)))
+            .map(|(absorption, dispersion)| Self {
+                absorption,
+                dispersion,
+            })
+    }
+}
+
+impl KSpaceLoss for PowerLawLoss {
+    /// k-Wave `checkStability.m`, absorbing branch: with
+    /// `A = c_max·min(τ)·k_max^(y−1)` and `B = 1 − min(η)·k_max^(y−1)`,
+    /// `κ·c_max·k_max·Δt ≤ (A·κ + √(A²κ² + 4B))/B`. A non-positive `B`
+    /// (dispersion swamping the stiffness, `y < 1` only) has no stable step.
+    fn edge(&self, kappa: f64, max_speed: f64) -> f64 {
+        let a = max_speed * self.absorption * kappa;
+        let b = 1.0 - self.dispersion;
+        if b > 0.0 {
+            (a + a.mul_add(a, 4.0 * b).sqrt()) / b
+        } else if b.is_nan() {
+            f64::NAN
+        } else {
+            0.0
+        }
+    }
+}
+
+/// Largest stable step of the κ-corrected first-order leapfrog, with
+/// reference speed `c_ref = reference_speed` (`0` for `κ = 1`), sampled
+/// maximum speed `c_max` and largest wavenumber `k_max`, for the loss model
+/// `loss`.
+///
+/// With `x = c_ref·k_max·Δt/2` the top mode's `κ = sin x/x` and its step is
+/// `s = κ·c_max·k_max·Δt = 2·(c_max/c_ref)·sin x`; the bound is the smallest
+/// `Δt` at which `s` reaches [`KSpaceLoss::edge`]. k-Wave's `checkStability.m`
+/// finds it by fixed-point iteration from the `κ = 1` estimate; here the first
+/// root on `0 < x ≤ π/2` is bracketed and bisected, which needs no convergence
+/// tolerance (past `π/2` the step falls while the edge rises, so a root there
+/// cannot be the first). Returns `f64::INFINITY` when no step reaches the
+/// edge, and `0` when the model has no stable step or is not finite.
+#[must_use]
+pub fn kspace_time_step_limit_with<L: KSpaceLoss>(
+    loss: &L,
+    reference_speed: f64,
+    max_speed: f64,
+    max_wavenumber: f64,
+) -> f64 {
+    if max_wavenumber == 0.0 || max_speed <= 0.0 {
+        return f64::INFINITY;
+    }
+    if let Some(edge) = L::FIXED_EDGE {
+        // `s = 2·(c_max/c_ref)·sin x` reaches `edge` at
+        // `sin x = (edge/2)·c_ref/c_max`.
+        let ratio = 0.5 * edge * reference_speed / max_speed;
+        return if ratio >= 1.0 {
+            f64::INFINITY
+        } else if reference_speed <= 0.0 {
+            edge / (max_speed * max_wavenumber)
+        } else {
+            2.0 / (reference_speed * max_wavenumber) * ratio.asin()
+        };
+    }
+    let uncorrected = loss.edge(1.0, max_speed);
+    if !(uncorrected.is_finite() && uncorrected > 0.0) {
+        return 0.0;
+    }
+    if reference_speed <= 0.0 {
+        return uncorrected / (max_speed * max_wavenumber);
+    }
+    let speed_ratio = max_speed / reference_speed;
+    let excess = |x: f64| 2.0 * speed_ratio * x.sin() - loss.edge(x.sin() / x, max_speed);
+    const SAMPLES: u32 = 512;
+    let half_pi = std::f64::consts::FRAC_PI_2;
+    let mut lo = 0.0_f64;
+    let Some(mut hi) = (1..=SAMPLES)
+        .map(|n| half_pi * f64::from(n) / f64::from(SAMPLES))
+        .find(|&x| {
+            let crossed = excess(x) >= 0.0;
+            if !crossed {
+                lo = x;
+            }
+            crossed
+        })
+    else {
+        return f64::INFINITY;
+    };
+    // `excess(lo) < 0 ≤ excess(hi)`; 64 halvings reach the spacing of f64.
+    for _ in 0..64 {
+        let mid = 0.5 * (lo + hi);
+        if mid <= lo || mid >= hi {
+            break;
+        }
+        if excess(mid) >= 0.0 {
+            hi = mid;
+        } else {
+            lo = mid;
+        }
+    }
+    2.0 * lo / (reference_speed * max_wavenumber)
 }
 
 impl KSpaceCalculator {
