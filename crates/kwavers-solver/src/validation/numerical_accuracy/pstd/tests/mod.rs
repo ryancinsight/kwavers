@@ -1,4 +1,5 @@
 mod dispersion;
+mod eigenmode;
 mod gaussian_beam;
 mod linear_array;
 mod phase_velocity;
