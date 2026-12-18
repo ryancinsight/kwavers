@@ -456,14 +456,17 @@ mod tests {
         assert!(rel <= 3e-6, "relative error {rel:e}");
     }
 
-    /// #1822 with the default config at ‖b‖ = 1e6 = 1/tolerance: the old
-    /// mapping made Athena's threshold `1e-6·‖b‖² = ‖b‖`, so the initial
-    /// residual already passed and LSQR returned x = 0 after zero iterations
-    /// as `InitialResidual`, reported converged.
+    /// #1822 with the default config at ‖b‖ = 2e6, twice 1/tolerance: the
+    /// old mapping made Athena's threshold `1e-6·‖b‖² = 2‖b‖`, so the initial
+    /// residual ‖b‖ already passed and LSQR returned x = 0 after zero
+    /// iterations as `InitialResidual`, reported converged (checked with the
+    /// pre-7eb6d830f mapping restored: 0 iterations, ‖r‖ = ‖b‖). Exactly at
+    /// ‖b‖ = 1/tolerance the threshold equals ‖b‖ up to rounding and the old
+    /// code ran one iteration (‖r‖ ≈ 6.3e4), so that edge is not used here.
     #[test]
-    fn lsqr_does_not_accept_zero_iterate_when_rhs_norm_is_inverse_tolerance() {
-        let (result, x_true, b) = solve_default_at_rhs_norm(1e6);
-        assert!((norm(&b) - 1e6).abs() <= 1e-6 * 1e6);
+    fn lsqr_does_not_accept_zero_iterate_when_rhs_norm_exceeds_inverse_tolerance() {
+        let (result, x_true, b) = solve_default_at_rhs_norm(2e6);
+        assert!((norm(&b) - 2e6).abs() <= 1e-6 * 2e6);
         assert!(result.converged);
         assert!(result.iterations > 0, "returned the initial iterate");
         let err: Vec<f64> = result
