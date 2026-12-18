@@ -83,6 +83,26 @@ pub fn wavenumber_vec_positive_nyquist(n: usize, d: f64) -> Vec<f64> {
         .collect()
 }
 
+/// DFT bin holding the physical wavenumber `k` (rad/m) on an `n`-point axis of
+/// spacing `d` (m): the inverse of [`wavenumber_vec_positive_nyquist`].
+///
+/// The signed bin is `m = round(k·n·d / 2π)`, wrapped into FFT order
+/// (`m mod n`). The spacing is load-bearing: the same `k` lands in different
+/// bins on grids of different pitch. Returns `None` for a wavenumber beyond
+/// the Nyquist wavenumber `π/d` (it would alias into an unrelated bin), for
+/// `n = 0`, or for a non-positive or non-finite spacing.
+#[must_use]
+pub fn wavenumber_bin_positive_nyquist(k: f64, n: usize, d: f64) -> Option<usize> {
+    if n == 0 || !(d.is_finite() && d > 0.0) || !k.is_finite() {
+        return None;
+    }
+    let signed = (k * n as f64 * d / TWO_PI).round();
+    if signed.abs() > (n / 2) as f64 {
+        return None;
+    }
+    Some((signed as i64).rem_euclid(n as i64) as usize)
+}
+
 /// Largest wavenumber magnitude `k_max = ‖(k_x,max, k_y,max, k_z,max)‖` on a
 /// grid of `shape` cells with `spacing`, in the positive-Nyquist convention of
 /// [`wavenumber_vec_positive_nyquist`] that the κ operators are built from.
@@ -224,6 +244,27 @@ impl KSpaceCalculator {
 #[cfg(test)]
 mod tests {
     use super::KSpaceCalculator;
+
+    #[test]
+    fn wavenumber_bin_inverts_positive_nyquist_axis_and_scales_with_spacing() {
+        use super::{wavenumber_bin_positive_nyquist, wavenumber_vec_positive_nyquist, TWO_PI};
+        for (n, d) in [(64, 1.0e-4), (63, 2.5e-4), (8, 0.3)] {
+            for (bin, k) in wavenumber_vec_positive_nyquist(n, d)
+                .into_iter()
+                .enumerate()
+            {
+                assert_eq!(wavenumber_bin_positive_nyquist(k, n, d), Some(bin));
+            }
+        }
+        // 1 MHz in water on a 0.1 mm, 64-point axis: k/2pi = 666.7 cycles/m,
+        // bin round(666.7 * 64 * 1e-4) = 4, and -k lands in bin 60.
+        let k = TWO_PI * 1.0e6 / 1500.0;
+        assert_eq!(wavenumber_bin_positive_nyquist(k, 64, 1.0e-4), Some(4));
+        assert_eq!(wavenumber_bin_positive_nyquist(-k, 64, 1.0e-4), Some(60));
+        // Beyond Nyquist is refused rather than wrapped.
+        assert_eq!(wavenumber_bin_positive_nyquist(k, 64, 1.0e-2), None);
+        assert_eq!(wavenumber_bin_positive_nyquist(k, 64, 0.0), None);
+    }
 
     #[test]
     fn every_wavenumber_is_the_sum_of_its_axis_squares() {

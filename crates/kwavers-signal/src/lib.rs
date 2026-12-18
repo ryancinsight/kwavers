@@ -24,7 +24,7 @@ pub use functions::{
 pub use special::{NullSignal, TimeVaryingSignal};
 pub use traits::{Signal, SignalPrimitive};
 pub use waveform::{SineWave, SquareWave, TriangleWave};
-pub use window::{window_value, SignalWindowType};
+pub use window::{apodization_value, window_value, SignalWindowType};
 
 // Re-export pulse signals
 pub use pulse::{
