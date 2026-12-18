@@ -1,4 +1,9 @@
 //! Tests for the AMR prolongation operators (kwavers#1868).
+//!
+//! The AMR lattice is cell-centred: in coarse index units coarse cell `i` is
+//! centred at `i`, and fine cell `f` (children `2i`, `2i + 1`) at `(f − ½)/2`,
+//! i.e. `i ∓ ¼` (Trottenberg, Oosterlee & Schüller, *Multigrid*, 2001,
+//! §2.8.4).
 
 use super::{AmrConservativeInterpolator, AmrInterpolationScheme};
 use leto::Array3;
@@ -7,33 +12,37 @@ fn interpolator(scheme: AmrInterpolationScheme) -> AmrConservativeInterpolator {
     AmrConservativeInterpolator { scheme }
 }
 
-/// Affine field f(x, y, z) = 1 + 2x − 3y + 0.5z sampled in coarse index units.
+/// Affine field f(x, y, z) = 1 + 2x − 3y + 0.5z in coarse index units.
 fn affine(x: f64, y: f64, z: f64) -> f64 {
     0.5_f64.mul_add(z, 2.0_f64.mul_add(x, (-3.0_f64).mul_add(y, 1.0)))
 }
 
-/// Trilinear interpolation reproduces affine fields exactly (any tensor
-/// product of 1-D linear interpolants does; Briggs, Henson & McCormick,
-/// *A Multigrid Tutorial*, 2nd ed., ch. 3). Fine node
-/// `2i + a` sits at coarse coordinate `i + a/2`, so every one of the eight
-/// children of a coarse node — the injected corner, the three edge midpoints,
-/// the three face centres and the cell centre — must equal the affine field
-/// there. Before kwavers#1868 the face centres `(1,1,0)`, `(1,0,1)` and
-/// `(0,1,1)` were never written and stayed 0.
+/// Centre of fine cell `f` in coarse index units.
+fn fine_centre(f: usize) -> f64 {
+    (f as f64 - 0.5) / 2.0
+}
+
+fn affine_coarse(shape: [usize; 3]) -> Array3<f64> {
+    Array3::from_shape_fn(shape, |[i, j, k]| affine(i as f64, j as f64, k as f64))
+}
+
+/// Linear interpolation reproduces affine fields exactly, so every fine cell,
+/// boundary children included (linear extrapolation), must hold the affine
+/// field at its own centre. Before kwavers#1868 three of the eight children
+/// were never written (0); a vertex-convention operator would instead shift
+/// every value by a quarter coarse cell.
 #[test]
-fn linear_prolongation_writes_all_eight_children_with_trilinear_values() {
+fn linear_prolongation_reproduces_affine_fields_at_fine_cell_centres() {
     for scheme in [
         AmrInterpolationScheme::Linear,
         AmrInterpolationScheme::Cubic,
     ] {
-        let coarse =
-            Array3::from_shape_fn([4, 3, 5], |[i, j, k]| affine(i as f64, j as f64, k as f64));
-        let fine = interpolator(scheme).prolongate(&coarse);
+        let fine = interpolator(scheme).prolongate(&affine_coarse([4, 3, 5]));
         assert_eq!(fine.shape(), [8, 6, 10]);
         for fi in 0..8 {
             for fj in 0..6 {
                 for fk in 0..10 {
-                    let expected = affine(fi as f64 / 2.0, fj as f64 / 2.0, fk as f64 / 2.0);
+                    let expected = affine(fine_centre(fi), fine_centre(fj), fine_centre(fk));
                     let actual = fine[[fi, fj, fk]];
                     assert!(
                         (actual - expected).abs() < 1e-12,
@@ -45,28 +54,66 @@ fn linear_prolongation_writes_all_eight_children_with_trilinear_values() {
     }
 }
 
-/// The three face-centre children are the bilinear average of the four coarse
-/// nodes of that face; the cell centre is the average of all eight.
+/// On a cell-centred lattice the 2×2×2 average of a cell's children is the
+/// cell value for affine fields, so `restrict(prolongate(c)) == c`.
+/// `interpolate_to_refined` computes exactly this composition, so a
+/// mismatch would shift every covered field.
 #[test]
-fn linear_prolongation_face_and_cell_centres_average_their_coarse_corners() {
-    let coarse = Array3::from_shape_vec([2, 2, 2], vec![1.0, 2.0, 3.0, 5.0, 7.0, 11.0, 13.0, 17.0])
-        .expect("invariant: 8 values for a 2×2×2 block");
-    let fine = interpolator(AmrInterpolationScheme::Linear).prolongate(&coarse);
-    let c = |i: usize, j: usize, k: usize| coarse[[i, j, k]];
-    let face_ij = 0.25 * (c(0, 0, 0) + c(1, 0, 0) + c(0, 1, 0) + c(1, 1, 0));
-    let face_ik = 0.25 * (c(0, 0, 0) + c(1, 0, 0) + c(0, 0, 1) + c(1, 0, 1));
-    let face_jk = 0.25 * (c(0, 0, 0) + c(0, 1, 0) + c(0, 0, 1) + c(0, 1, 1));
-    let centre = coarse.iter().sum::<f64>() / 8.0;
-    assert!((fine[[1, 1, 0]] - face_ij).abs() < 1e-12);
-    assert!((fine[[1, 0, 1]] - face_ik).abs() < 1e-12);
-    assert!((fine[[0, 1, 1]] - face_jk).abs() < 1e-12);
-    assert!((fine[[1, 1, 1]] - centre).abs() < 1e-12);
+fn restriction_inverts_prolongation_on_affine_fields() {
+    for scheme in [
+        AmrInterpolationScheme::Linear,
+        AmrInterpolationScheme::Cubic,
+        AmrInterpolationScheme::Conservative,
+    ] {
+        let coarse = affine_coarse([4, 3, 5]);
+        let interp = interpolator(scheme);
+        let round_trip = interp.restrict(&interp.prolongate(&coarse));
+        assert_eq!(round_trip.shape(), coarse.shape());
+        for (index, (&got, &want)) in round_trip.iter().zip(coarse.iter()).enumerate() {
+            assert!(
+                (got - want).abs() < 1e-12,
+                "{scheme:?} R(P(c)) − c = {} at flat index {index}",
+                got - want
+            );
+        }
+    }
 }
 
-/// A single coarse node along an axis carries no slope, so its two children
+/// An interior unit impulse spreads with the tensor-product weights
+/// (¾, ¼)³: 27/64 to its own children, and 9/64, 3/64 and 1/64 to the
+/// nearest children of the cells that differ from it along 1, 2 and 3 axes.
+#[test]
+fn linear_prolongation_uses_cell_centred_tensor_weights() {
+    let coarse = Array3::from_shape_fn(
+        [3, 3, 3],
+        |index| {
+            if index == [1, 1, 1] {
+                1.0
+            } else {
+                0.0
+            }
+        },
+    );
+    let fine = interpolator(AmrInterpolationScheme::Linear).prolongate(&coarse);
+    let cases = [
+        ([2, 2, 2], 27.0 / 64.0),
+        ([1, 2, 2], 9.0 / 64.0),
+        ([1, 1, 2], 3.0 / 64.0),
+        ([1, 1, 1], 1.0 / 64.0),
+    ];
+    for (index, expected) in cases {
+        let actual = fine[index];
+        assert!(
+            (actual - expected).abs() < 1e-12,
+            "fine{index:?} = {actual}, expected {expected}"
+        );
+    }
+}
+
+/// A single coarse cell along an axis carries no slope, so its two children
 /// along that axis both take its value (constant fields stay constant).
 #[test]
-fn linear_prolongation_of_a_constant_is_constant_including_single_node_axes() {
+fn linear_prolongation_of_a_constant_is_constant_including_single_cell_axes() {
     let coarse = Array3::from_elem([3, 1, 2], 4.25);
     let fine = interpolator(AmrInterpolationScheme::Linear).prolongate(&coarse);
     assert_eq!(fine.shape(), [6, 2, 4]);
