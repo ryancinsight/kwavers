@@ -1,4 +1,4 @@
-use super::{distance3, make_circle, make_line, normalize3, *};
+use super::{distance3, dot3, make_circle, make_line, normalize3, unit3, *};
 use kwavers_core::test_support::assert_rejects;
 
 #[test]
@@ -264,4 +264,48 @@ fn make_line_single_point_marks_one_voxel() {
         mask[[2, 2, 2]],
         "the single marked voxel must be at start=end=[2,2,2]"
     );
+}
+
+// ─── dot3 / unit3 ─────────────────────────────────────────────────────────────
+
+/// `dot3` is exact on small integers: (1,2,3)·(4,−5,6) = 4 − 10 + 18 = 12,
+/// and orthogonal axes give 0.
+#[test]
+fn geometry_dot3_exact() {
+    assert_eq!(dot3([1.0, 2.0, 3.0], [4.0, -5.0, 6.0]), 12.0);
+    assert_eq!(dot3([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]), 0.0);
+}
+
+/// `dot3(d, d)` is the squared length `distance3` and `normalize3` use, bit for bit.
+#[test]
+fn geometry_dot3_is_the_shared_squared_length() {
+    let (a, b) = ([0.1, -0.7, 2.3], [1.9, 0.4, -0.6]);
+    let d = [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    assert_eq!(distance3(a, b).to_bits(), dot3(d, d).sqrt().to_bits());
+}
+
+/// `unit3((3, 0, 4)) = (0.6, 0, 0.8)`, and it has unit length.
+#[test]
+fn geometry_unit3_normalizes() {
+    let u = unit3([3.0, 0.0, 4.0]).expect("non-zero vector");
+    assert!((u[0] - 0.6).abs() < 1e-15 && u[1] == 0.0 && (u[2] - 0.8).abs() < 1e-15);
+    assert!((dot3(u, u) - 1.0).abs() < 1e-15);
+}
+
+/// `unit3` refuses zero and non-finite vectors instead of returning a zero vector.
+#[test]
+fn geometry_unit3_refuses_zero_and_non_finite() {
+    assert_eq!(unit3([0.0; 3]), None);
+    assert_eq!(unit3([f64::NAN, 0.0, 0.0]), None);
+    assert_eq!(unit3([f64::INFINITY, 0.0, 0.0]), None);
+    assert_eq!(unit3([1e200, 1e200, 0.0]), None, "|v|² overflows");
+}
+
+/// A 1 nm vector is below `normalize3`'s absolute floor but `unit3` still
+/// normalizes it.
+#[test]
+fn geometry_unit3_has_no_length_floor() {
+    let v = [1e-9, 0.0, 0.0];
+    assert_eq!(normalize3(v), [0.0; 3]);
+    assert_eq!(unit3(v), Some([1.0, 0.0, 0.0]));
 }

@@ -17,6 +17,7 @@ use aequitas::systems::si::quantities::{
     Dimensionless, EnergyPerVolume, Length, Pressure, Time, Velocity,
 };
 use aequitas::systems::si::units::{Meter, NewtonPerMeter, Pascal, Second};
+use kwavers_math::geometry::{dot3, unit3};
 
 /// Flexible transducer array with real-time geometry tracking
 #[derive(Debug)]
@@ -104,7 +105,7 @@ impl FlexibleTransducerArray {
         };
 
         // Update geometry state
-        let normals = Self::calculate_normals(&new_positions);
+        let normals = Self::calculate_normals(&new_positions, &self.geometry_state.element_normals);
         self.geometry_state.update_positions(new_positions, normals);
         self.geometry_state.timestamp = timestamp;
 
@@ -116,50 +117,82 @@ impl FlexibleTransducerArray {
         Ok(())
     }
 
-    /// Calculate element normals from positions
-    fn calculate_normals(positions: &leto::Array2<f64>) -> leto::Array2<f64> {
+    /// Element surface normals of the tracked line array.
+    ///
+    /// The normal of element `i` is the in-plane surface normal: it lies in
+    /// the bending plane, perpendicular to the local tangent `t̂_i`, and is
+    /// transported continuously from the element's previous normal by
+    /// projecting it onto the plane perpendicular to the new tangent,
+    /// `n_i = normalize(n_i⁻ − (n_i⁻·t̂_i) t̂_i)`. A strip that bends about its
+    /// elevation axis keeps `n ⟂ elevation`, and the facing side is carried
+    /// over, so straight, tilted and S-shaped arrays and the end elements all
+    /// get the surface normal (#1365). It is not the binormal `t₁ × t₂`,
+    /// which is perpendicular to the bending plane, and not the principal
+    /// normal of the curve (do Carmo 1976 §1-5), which points toward the
+    /// centre of curvature and so flips sign at an inflection point; this
+    /// normal does not flip there. Continuity holds while the tangent turns
+    /// less than 90° between updates. Tangents are central differences
+    /// inside and second-order one-sided differences at the ends.
+    fn calculate_normals(
+        positions: &leto::Array2<f64>,
+        previous: &leto::Array2<f64>,
+    ) -> leto::Array2<f64> {
         let n = positions.shape()[0];
+        let row = |a: &leto::Array2<f64>, r: usize| [a[[r, 0]], a[[r, 1]], a[[r, 2]]];
+        let combine = |weights: [(f64, usize); 3]| -> [f64; 3] {
+            let mut v = [0.0; 3];
+            for (weight, r) in weights {
+                for (axis, value) in v.iter_mut().enumerate() {
+                    *value = weight.mul_add(positions[[r, axis]], *value);
+                }
+            }
+            v
+        };
         let mut normals = leto::Array2::zeros([n, 3]);
-
         for i in 0..n {
-            let get_pos = |r: usize| -> [f64; 3] {
-                [positions[[r, 0]], positions[[r, 1]], positions[[r, 2]]]
+            let tangent = match (n, i) {
+                (1, _) => [0.0; 3],
+                (2, _) => combine([(-1.0, 0), (1.0, 1), (0.0, 0)]),
+                (_, 0) => combine([(-3.0, 0), (4.0, 1), (-1.0, 2)]),
+                (_, last) if last == n - 1 => {
+                    combine([(3.0, last), (-4.0, last - 1), (1.0, last - 2)])
+                }
+                _ => combine([(-1.0, i - 1), (1.0, i + 1), (0.0, i)]),
             };
-            let sub = |a: [f64; 3], b: [f64; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-            let (v1, v2) = if i == 0 {
-                let p0 = get_pos(0);
-                let p1 = get_pos(1.min(n - 1));
-                let v = sub(p1, p0);
-                (v, v)
-            } else if i == n - 1 {
-                let p0 = get_pos(n - 2);
-                let p1 = get_pos(n - 1);
-                let v = sub(p1, p0);
-                (v, v)
-            } else {
-                let p0 = get_pos(i - 1);
-                let p1 = get_pos(i);
-                let p2 = get_pos(i + 1);
-                (sub(p1, p0), sub(p2, p1))
-            };
-            let normal = [
-                v1[1].mul_add(v2[2], -(v1[2] * v2[1])),
-                v1[2].mul_add(v2[0], -(v1[0] * v2[2])),
-                v1[0].mul_add(v2[1], -(v1[1] * v2[0])),
-            ];
-            let mag = normal[2]
-                .mul_add(normal[2], normal[1].mul_add(normal[1], normal[0].powi(2)))
-                .sqrt();
-            if mag > 0.0 {
-                normals[[i, 0]] = normal[0] / mag;
-                normals[[i, 1]] = normal[1] / mag;
-                normals[[i, 2]] = normal[2] / mag;
-            } else {
-                normals[[i, 2]] = 1.0;
+            let normal = Self::surface_normal(
+                unit3(tangent),
+                (i < previous.shape()[0]).then(|| row(previous, i)),
+            );
+            for (axis, value) in normal.into_iter().enumerate() {
+                normals[[i, axis]] = value;
             }
         }
-
         normals
+    }
+
+    /// Unit vector perpendicular to `tangent` nearest to the previous normal,
+    /// falling back to +z, +y, +x when that is missing or along the tangent.
+    fn surface_normal(tangent: Option<[f64; 3]>, previous: Option<[f64; 3]>) -> [f64; 3] {
+        let candidates =
+            previous
+                .into_iter()
+                .chain([[0.0, 0.0, 1.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]]);
+        for candidate in candidates {
+            let Some(c) = unit3(candidate) else { continue };
+            let Some(t) = tangent else { return c };
+            let along = dot3(c, t);
+            // Reject candidates within ~0.6° of the tangent.
+            if let Some(n) = unit3([
+                along.mul_add(-t[0], c[0]),
+                along.mul_add(-t[1], c[1]),
+                along.mul_add(-t[2], c[2]),
+            ])
+            .filter(|_| along.abs() < 1.0 - 1e-4)
+            {
+                return n;
+            }
+        }
+        [0.0, 0.0, 1.0]
     }
 
     /// Update deformation state based on current geometry
@@ -368,18 +401,5 @@ impl Source for FlexibleTransducerArray {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use kwavers_signal::NullSignal;
-
-    #[test]
-    fn position_visitor_matches_owned_positions() {
-        let source =
-            FlexibleTransducerArray::new(FlexibleTransducerConfig::default(), Arc::new(NullSignal))
-                .expect("default flexible array builds");
-        let mut visited = Vec::new();
-        source.for_each_position(&mut |position| visited.push(position));
-        assert_eq!(visited, source.positions());
-        assert_eq!(visited.len(), 128);
-    }
-}
+#[path = "array_tests.rs"]
+mod tests;
