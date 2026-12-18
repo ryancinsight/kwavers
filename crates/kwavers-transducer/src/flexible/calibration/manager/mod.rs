@@ -4,6 +4,7 @@ use super::types::{CalibrationData, CalibrationQualityMetrics, GeometrySnapshot,
 use aequitas::systems::si::quantities::{Dimensionless, Length, Time};
 use aequitas::systems::si::units::{Meter, Second};
 use kwavers_core::error::KwaversResult;
+use kwavers_grid::Grid;
 use leto::{Array1, Array2, Array3};
 use leto_ops::application::linalg::col_piv_qr;
 
@@ -49,20 +50,44 @@ impl CalibrationManager {
     }
 
     /// Perform self-calibration using acoustic reflections.
-    /// # Errors
-    /// - Propagates any [`kwavers_core::error::KwaversError`] returned by called functions.
     ///
+    /// `pressure_field` is sampled on `grid`; echo peaks are detected (see
+    /// `extract_peaks`) at the half-wavelength separation `λ/2 = c/(2f)`,
+    /// converted to physical coordinates \[m\] with
+    /// [`Grid::indices_to_coordinates`], and matched to `known_reflectors`,
+    /// which are positions \[m\] in the same frame.
+    ///
+    /// # Errors
+    /// - Returns [`kwavers_core::error::KwaversError::InvalidInput`] if the
+    ///   field shape differs from the grid, or `frequency` or `sound_speed` is
+    ///   not positive and finite.
+    /// - Propagates any [`kwavers_core::error::KwaversError`] returned by called functions.
     pub fn self_calibrate(
         &mut self,
         pressure_field: &Array3<f64>,
+        grid: &Grid,
         known_reflectors: &[[f64; 3]],
         frequency: f64,
         sound_speed: f64,
     ) -> KwaversResult<Array2<f64>> {
+        let invalid = |reason: String| kwavers_core::error::KwaversError::InvalidInput(reason);
+        if pressure_field.shape() != [grid.nx, grid.ny, grid.nz] {
+            return Err(invalid(format!(
+                "pressure field shape {:?} differs from grid {:?}",
+                pressure_field.shape(),
+                [grid.nx, grid.ny, grid.nz]
+            )));
+        }
+        for (name, value) in [("frequency", frequency), ("sound speed", sound_speed)] {
+            if !(value.is_finite() && value > 0.0) {
+                return Err(invalid(format!(
+                    "{name} must be positive and finite, got {value}"
+                )));
+            }
+        }
         let wavelength = sound_speed / frequency;
-        let [_nx, _ny, _nz] = pressure_field.shape();
 
-        let peaks = Self::extract_peaks(pressure_field, wavelength)?;
+        let peaks = Self::extract_peaks(pressure_field, grid, wavelength);
         let correspondences = Self::match_reflectors(&peaks, known_reflectors)?;
         let positions = Self::estimate_positions(&correspondences, known_reflectors)?;
 

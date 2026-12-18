@@ -4,55 +4,74 @@ use super::CalibrationManager;
 use aequitas::systems::si::quantities::{Angle, Dimensionless, Length};
 use aequitas::systems::si::units::{Meter, Radian};
 use kwavers_core::error::KwaversResult;
+use kwavers_grid::Grid;
 use leto::{Array2, Array3};
 
 impl CalibrationManager {
-    /// Detect local pressure-field peaks above 3 × RMS, separated by at least
-    /// `wavelength / 2` grid cells.
+    /// Echo peaks of `pressure_field` (sampled on `grid`) at physical
+    /// coordinates \[m\], in raster order.
+    ///
+    /// A peak is an interior voxel whose `|p|` exceeds 3 × RMS, with
+    /// `RMS = √(Σp²/N)`, and is not below any of its 26 neighbours. Peaks are
+    /// accepted strongest first, and a weaker one is dropped when it lies
+    /// closer than `⌈λ/(2 d_a)⌉ ≥ 1` cells to an accepted peak along every axis
+    /// `a`, so accepted peaks are at least half a wavelength apart on some
+    /// axis (#1357). Face voxels have no full neighbourhood and are never
+    /// peaks; the scan never indexes outside the field.
     pub(super) fn extract_peaks(
         pressure_field: &Array3<f64>,
+        grid: &Grid,
         wavelength: f64,
-    ) -> KwaversResult<Vec<[f64; 3]>> {
+    ) -> Vec<[f64; 3]> {
         let [nx, ny, nz] = pressure_field.shape();
-        let mut peaks = Vec::new();
-
-        let rms: f64 =
-            pressure_field.iter().map(|&x| x * x).sum::<f64>().sqrt() / (nx * ny * nz) as f64;
+        let count = nx * ny * nz;
+        if count == 0 {
+            return Vec::new();
+        }
+        let rms = (pressure_field.iter().map(|&x| x * x).sum::<f64>() / count as f64).sqrt();
         let threshold = 3.0 * rms;
-        let min_separation = (wavelength / 2.0) as usize;
+        let separation = [grid.dx, grid.dy, grid.dz]
+            .map(|spacing| ((wavelength / (2.0 * spacing)).ceil() as usize).max(1));
 
-        for i in min_separation..(nx - min_separation) {
-            for j in min_separation..(ny - min_separation) {
-                for k in min_separation..(nz - min_separation) {
-                    let val = pressure_field[[i, j, k]].abs();
-
-                    if val > threshold {
-                        let mut is_max = true;
-                        'outer: for di in 0..=2 {
-                            for dj in 0..=2 {
-                                for dk in 0..=2 {
-                                    if di == 1 && dj == 1 && dk == 1 {
-                                        continue;
-                                    }
-                                    let neighbor =
-                                        pressure_field[[i + di - 1, j + dj - 1, k + dk - 1]].abs();
-                                    if neighbor > val {
-                                        is_max = false;
-                                        break 'outer;
-                                    }
-                                }
-                            }
-                        }
-
-                        if is_max {
-                            peaks.push([i as f64, j as f64, k as f64]);
-                        }
+        let mut candidates = Vec::new();
+        for i in 1..nx.saturating_sub(1) {
+            for j in 1..ny.saturating_sub(1) {
+                for k in 1..nz.saturating_sub(1) {
+                    let value = pressure_field[[i, j, k]].abs();
+                    if value > threshold && Self::is_local_maximum(pressure_field, [i, j, k], value)
+                    {
+                        candidates.push((value, [i, j, k]));
                     }
                 }
             }
         }
+        candidates.sort_by(|a, b| b.0.total_cmp(&a.0));
 
-        Ok(peaks)
+        let mut accepted: Vec<[usize; 3]> = Vec::new();
+        for (_, index) in candidates {
+            let separated = accepted.iter().all(|peak| {
+                (0..3).any(|axis| peak[axis].abs_diff(index[axis]) >= separation[axis])
+            });
+            if separated {
+                accepted.push(index);
+            }
+        }
+        accepted.sort_unstable();
+        accepted
+            .into_iter()
+            .map(|[i, j, k]| {
+                let (x, y, z) = grid.indices_to_coordinates(i, j, k);
+                [x, y, z]
+            })
+            .collect()
+    }
+
+    /// Whether no 26-neighbour of the interior voxel `centre` exceeds `value`.
+    fn is_local_maximum(field: &Array3<f64>, centre: [usize; 3], value: f64) -> bool {
+        let [i, j, k] = centre;
+        (i - 1..=i + 1).all(|ni| {
+            (j - 1..=j + 1).all(|nj| (k - 1..=k + 1).all(|nk| field[[ni, nj, nk]].abs() <= value))
+        })
     }
 
     /// Match detected peaks to known reflectors by nearest-neighbour Euclidean distance.

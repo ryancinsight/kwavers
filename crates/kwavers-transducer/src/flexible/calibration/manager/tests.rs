@@ -1,7 +1,8 @@
-//! Regression tests for [`CalibrationManager`].
+//! Regression tests for [`CalibrationManager`] (#1356, #1357, #1359).
 
 use super::CalibrationManager;
-use leto::Array2;
+use kwavers_grid::Grid;
+use leto::{Array2, Array3};
 
 /// Deterministic standard-normal samples (xorshift64* + Box–Muller), so the
 /// tracking tests do not depend on a random-number crate.
@@ -109,4 +110,47 @@ fn triangulation_refuses_coplanar_reflectors() {
     ];
     let result = CalibrationManager::new().triangulate_position(&[0.01; 4], &reflectors);
     assert!(result.is_err(), "coplanar reflectors gave {result:?}");
+}
+
+/// #1357: a peak on the grid boundary used to reach `0 − 1` on `usize`
+/// because `min_separation = (λ/2 [m]) as usize = 0`.
+#[test]
+fn self_calibration_with_boundary_peak_does_not_panic() {
+    let grid = Grid::uniform(16, 1e-4).expect("grid");
+    let mut field = Array3::zeros([16, 16, 16]);
+    field[[0, 0, 0]] = 1.0;
+    field[[15, 15, 15]] = 1.0;
+    let positions = CalibrationManager::new()
+        .self_calibrate(&field, &grid, &[[0.0, 0.0, 0.0]], 1.0e6, 1540.0)
+        .expect("calibration runs");
+    assert_eq!(positions.shape()[0], 0, "face voxels are never peaks");
+}
+
+/// #1357: the threshold is 3 × `√(Σp²/N)` (the old `√(Σp²)/N` was √N = 181
+/// times too low here and let the 1 % bumps through), peaks closer than
+/// `λ/2` (8 cells at 0.1 mm) on every axis merge into the stronger one, and
+/// peaks are reported in metres so they match reflectors given in metres.
+#[test]
+fn self_calibration_thresholds_on_rms_and_separates_by_half_wavelength() {
+    let grid = Grid::uniform(32, 1e-4).expect("grid");
+    let mut field = Array3::zeros([32, 32, 32]);
+    field[[16, 16, 16]] = 1.0;
+    field[[16, 16, 17]] = 1.0; // plateau: one echo, not two
+    field[[16, 16, 28]] = 0.5; // second echo, 12 cells away
+    field[[3, 3, 3]] = 0.01; // noise-level bumps below 3 × RMS
+    field[[28, 5, 20]] = 0.01;
+    let at = |i, j, k| {
+        let (x, y, z) = grid.indices_to_coordinates(i, j, k);
+        [x, y, z]
+    };
+    let reflectors = [at(3, 3, 3), at(16, 16, 16), at(16, 16, 28)];
+    let positions = CalibrationManager::new()
+        .self_calibrate(&field, &grid, &reflectors, 1.0e6, 1540.0)
+        .expect("calibration runs");
+    assert_eq!(positions.shape()[0], 2, "two echoes: {positions:?}");
+    for (row, expected) in [reflectors[1], reflectors[2]].iter().enumerate() {
+        for axis in 0..3 {
+            assert_eq!(positions[[row, axis]], expected[axis]);
+        }
+    }
 }
