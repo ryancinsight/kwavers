@@ -188,3 +188,7 @@ pub(crate) fn volume_from_voxels(grid: &Grid, values: &Array1<f64>) -> KwaversRe
     Array3::from_shape_vec([nx, ny, nz], values.iter().copied().collect())
         .map_err(|_| invalid("solution length does not match the grid"))
 }
+
+#[cfg(test)]
+#[path = "tests_time_of_flight.rs"]
+mod tests;

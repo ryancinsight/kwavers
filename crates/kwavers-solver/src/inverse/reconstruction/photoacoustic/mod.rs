@@ -22,7 +22,6 @@ mod fourier;
 mod iterative;
 mod line_reconstruction;
 mod linear_algebra;
-mod reconstruction_ops;
 mod time_of_flight;
 mod time_reversal;
 
@@ -77,7 +76,7 @@ impl Reconstructor for PhotoacousticReconstructor {
             PhotoacousticAlgorithm::FourierDomain => {
                 self.fourier_domain_reconstruction(sensor_data.view(), sensor_positions)
             }
-            // The trait's record is sensor-major; the solver takes the
+            // The trait's record is sensor-major; the solvers take the
             // caller's grid (origin and spacing) and layout.
             PhotoacousticAlgorithm::Iterative { .. } => self.iterative.reconstruct(
                 sensor_data.view(),
@@ -85,9 +84,14 @@ impl Reconstructor for PhotoacousticReconstructor {
                 sensor_positions,
                 grid,
             ),
-            PhotoacousticAlgorithm::ModelBased => {
-                self.model_based_reconstruction(sensor_data.view(), sensor_positions)
-            }
+            PhotoacousticAlgorithm::ModelBased => self
+                .model_based_on_grid(
+                    sensor_data.view(),
+                    super::ubp::TraceLayout::SensorTime,
+                    sensor_positions,
+                    grid,
+                )
+                .map(|(volume, _)| volume),
         }
     }
 
@@ -174,26 +178,33 @@ mod tests {
         result.unwrap();
     }
 
+    /// Two voxels whose time-of-flight columns do not overlap, so `AᵀA` is
+    /// diagonal and the TV minimizer of `½‖Ax − g‖² + λ|x₁ − x₀|` is
+    /// `xᵢ = (aᵢᵀg ± λ)/‖aᵢ‖²` with `+λ` on the smaller value.
     #[test]
     fn model_based_api_preserves_capped_images_and_exposes_termination() {
-        for (distance, termination) in [
-            (0.001_f64, Termination::MaxIterations),
-            (0.25, Termination::Converged),
+        // c = 10 m/s and f_s = 100 Hz keep 10 samples per metre and give
+        // O(1) model amplitudes ΔV·f_s/(4πR) and integrated data c²/f_s.
+        let (c, fs) = (10.0, 100.0);
+        for (distance, transverse, termination) in [
+            (0.001_f64, 0.01, Termination::MaxIterations),
+            (0.25, 0.25, Termination::Converged),
         ] {
             let positions = [[-distance, 0.0, 0.0]];
+            let lambda = 1e-5;
             let config = ReconstructionPhotoacousticConfig {
                 algorithm: PhotoacousticAlgorithm::ModelBased,
                 sensor_positions: positions.to_vec(),
                 grid_size: [2, 1, 1],
-                grid_spacing: [0.5, 1.0, 1.0],
-                sound_speed: 1000.0,
-                sampling_frequency: 10_000.0,
+                grid_spacing: [0.5, transverse, transverse],
+                sound_speed: c,
+                sampling_frequency: fs,
                 envelope_detection: false,
                 bandpass_filter: None,
-                regularization_parameter: 1e-5,
+                regularization_parameter: lambda,
             };
             let mut solver = PhotoacousticReconstructor::new(config);
-            let mut data = Array2::zeros([1, 10]);
+            let mut data = Array2::zeros([10, 1]);
             let (initial, report) = solver
                 .model_based_reconstruction_with_report(data.view(), &positions)
                 .unwrap();
@@ -204,8 +215,8 @@ mod tests {
             assert_eq!(report.gradient_mapping_norm_bound, 0.0);
 
             let [first, second] = if distance == 0.25 { [2, 7] } else { [0, 5] };
-            data[[0, first]] = 1.0;
-            data[[0, second]] = 1.0;
+            data[[first, 0]] = 1.0;
+            data[[second, 0]] = 1.0;
 
             let (volume, report) = solver
                 .model_based_reconstruction_with_report(data.view(), &positions)
@@ -220,12 +231,29 @@ mod tests {
                 assert_eq!(report.iterations, 1000);
                 assert!(report.gradient_mapping_norm_bound > 1e-8);
             } else {
-                let d0 = 1.0 / (std::f64::consts::TAU * 2.0 * distance);
-                let d1 = 1.0 / (std::f64::consts::TAU * 2.0 * (distance + 0.5));
-                let expected = [(d0 + 1e-5) / d0.powi(2), (d1 - 1e-5) / d1.powi(2)];
+                let grid = kwavers_grid::Grid::new(2, 1, 1, 0.5, transverse, transverse).unwrap();
+                let (a, g) = time_of_flight::TimeOfFlight {
+                    grid: &grid,
+                    sensors: &positions,
+                    sound_speed: c,
+                    sampling_frequency: fs,
+                    n_time: 10,
+                }
+                .linear_problem(data.view(), super::super::ubp::TraceLayout::TimeSensor)
+                .unwrap();
+                let column = |v: usize| {
+                    let norm: f64 = (0..10).map(|r| a[[r, v]] * a[[r, v]]).sum();
+                    let proj: f64 = (0..10).map(|r| a[[r, v]] * g[r]).sum();
+                    (proj, norm)
+                };
+                let ((p0, n0), (p1, n1)) = (column(0), column(1));
+                let mut expected = [(p0 + lambda) / n0, (p1 - lambda) / n1];
+                if expected[0] > expected[1] {
+                    expected = [(p0 - lambda) / n0, (p1 + lambda) / n1];
+                }
                 assert!(report.gradient_mapping_norm_bound <= 1e-8);
                 for (actual, expected) in volume.iter().zip(expected) {
-                    assert!((actual - expected).abs() < 1e-6);
+                    assert!((actual - expected).abs() < 1e-6 * expected.abs().max(1.0));
                 }
 
                 solver.config.regularization_parameter = 0.0;
