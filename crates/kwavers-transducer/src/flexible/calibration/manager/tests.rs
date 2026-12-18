@@ -1,6 +1,7 @@
 //! Regression tests for [`CalibrationManager`] (#1356, #1357, #1359).
 
 use super::CalibrationManager;
+use kwavers_core::error::{KwaversError, NumericalError};
 use kwavers_grid::Grid;
 use leto::{Array2, Array3};
 
@@ -109,7 +110,13 @@ fn triangulation_refuses_coplanar_reflectors() {
         [0.02, 0.02, 0.0],
     ];
     let result = CalibrationManager::new().triangulate_position(&[0.01; 4], &reflectors);
-    assert!(result.is_err(), "coplanar reflectors gave {result:?}");
+    assert!(
+        matches!(
+            result,
+            Err(KwaversError::Numerical(NumericalError::SolverFailed { .. }))
+        ),
+        "coplanar reflectors gave {result:?}"
+    );
 }
 
 /// #1357: a peak on the grid boundary used to reach `0 − 1` on `usize`
