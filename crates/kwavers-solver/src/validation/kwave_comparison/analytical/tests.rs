@@ -114,3 +114,109 @@ fn test_error_metrics_phase_shifted() {
     assert!(metrics.phase_error > 0.1);
     assert!(!metrics.meets_acceptance_criteria());
 }
+
+/// 1 MHz in water with w₀ = 5 mm (z_R ≈ 52.4 mm), waist at z = 10 mm: the
+/// configuration of #1882's oracle.
+fn reference_beam() -> GaussianBeam {
+    GaussianBeam::new(1.0, MHZ_TO_HZ, SOUND_SPEED_WATER_SIM, 5e-3, 10e-3).unwrap()
+}
+
+/// Complex field `u = A e^{iφ}` from two real snapshots:
+/// `p(0) = A sin φ` and `p(T/4) = −A cos φ`.
+fn complex_field(beam: &GaussianBeam, x: f64, y: f64, z: f64) -> (f64, f64) {
+    let quarter = 0.25 / beam.frequency;
+    (
+        -beam.pressure(x, y, z, quarter),
+        beam.pressure(x, y, z, 0.0),
+    )
+}
+
+/// **Regression (#1882): the reference solves the paraxial wave equation.**
+///
+/// With the Gouy phase added and no curvature term the envelope
+/// `a = u·e^{−ikz}` left a relative residual of 2.29 at (2, 1, z_R) mm; the
+/// textbook beam leaves ~1e-6 (finite differences).
+#[test]
+fn gaussian_beam_satisfies_the_paraxial_equation_off_the_waist() {
+    let beam = reference_beam();
+    let k = beam.paraxial().wave_number();
+    let z_r = beam.rayleigh_range();
+    let envelope = |x: f64, y: f64, z: f64| {
+        let (re, im) = complex_field(&beam, x, y, z);
+        let (c, s) = (
+            (k * (z - beam.focal_z)).cos(),
+            (k * (z - beam.focal_z)).sin(),
+        );
+        (re * c + im * s, im * c - re * s)
+    };
+    for z_rel in [0.5 * z_r, z_r, 2.0 * z_r] {
+        let (x, y, z) = (2e-3, 1e-3, beam.focal_z + z_rel);
+        let h = 2e-5;
+        let a = envelope(x, y, z);
+        let second = |dx: f64, dy: f64| {
+            let (p, m) = (envelope(x + dx, y + dy, z), envelope(x - dx, y - dy, z));
+            (
+                (p.0 - 2.0 * a.0 + m.0) / (h * h),
+                (p.1 - 2.0 * a.1 + m.1) / (h * h),
+            )
+        };
+        let (lx, ly) = (second(h, 0.0), second(0.0, h));
+        let lap = (lx.0 + ly.0, lx.1 + ly.1);
+        let (zp, zm) = (envelope(x, y, z + h), envelope(x, y, z - h));
+        let dz = ((zp.0 - zm.0) / (2.0 * h), (zp.1 - zm.1) / (2.0 * h));
+        // ∇⊥²a + 2ik·∂a/∂z, with 2ik·(dz.0 + i dz.1) = (−2k dz.1, 2k dz.0).
+        let residual = (lap.0 - 2.0 * k * dz.1, lap.1 + 2.0 * k * dz.0);
+        let relative = residual.0.hypot(residual.1) / lap.0.hypot(lap.1);
+        assert!(
+            relative < 1e-3,
+            "z = {z_rel:.3e}: relative residual {relative:.3e}"
+        );
+    }
+}
+
+/// The on-axis phase lags `kz` by the Gouy phase: at `z = z_R` the field is
+/// `(1/√2)·sin(k z_R − ωt − π/4)`.
+#[test]
+fn gaussian_beam_gouy_phase_is_a_lag() {
+    let beam = reference_beam();
+    let z_r = beam.rayleigh_range();
+    let k = beam.paraxial().wave_number();
+    let (re, im) = complex_field(&beam, 0.0, 0.0, beam.focal_z + z_r);
+    let expected = k * z_r - std::f64::consts::FRAC_PI_4;
+    let (er, ei) = (expected.cos(), expected.sin());
+    let scale = std::f64::consts::FRAC_1_SQRT_2;
+    assert!((re - scale * er).abs() < 1e-9 && (im - scale * ei).abs() < 1e-9);
+}
+
+/// The validation reference and `GaussianSource` (fixed in #1274) are one
+/// beam: the source's mask with phase offset −π/2 is `pressure(·, t = 0)`.
+#[test]
+fn gaussian_beam_matches_gaussian_source() {
+    use kwavers_source::{GaussianConfig, GaussianSource, Source};
+    use std::sync::Arc;
+    let beam = reference_beam();
+    let source = GaussianSource::new(
+        GaussianConfig {
+            focal_point: (0.0, 0.0, beam.focal_z),
+            waist_radius: beam.waist_radius,
+            wavelength: beam.sound_speed / beam.frequency,
+            direction: (0.0, 0.0, 1.0),
+            phase: -std::f64::consts::FRAC_PI_2,
+            ..GaussianConfig::default()
+        },
+        Arc::new(kwavers_signal::NullSignal::new()),
+    );
+    let grid = Grid::new(4, 4, 4, 2e-3, 2e-3, 2e-2).unwrap();
+    let mask = source.create_mask(&grid);
+    for ((i, j, k), &value) in (0..4)
+        .flat_map(|i| (0..4).flat_map(move |j| (0..4).map(move |k| (i, j, k))))
+        .zip(mask.iter())
+    {
+        let (x, y, z) = grid.coords(i, j, k);
+        let reference = beam.pressure(x, y, z, 0.0);
+        assert!(
+            (value - reference).abs() < 1e-12,
+            "[{i}, {j}, {k}]: {value} vs {reference}"
+        );
+    }
+}

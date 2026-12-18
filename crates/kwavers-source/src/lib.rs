@@ -46,7 +46,7 @@ pub use optical::laser::{GaussianLaser, LaserConfig, LaserSource};
 // Analytic wavefronts
 pub use wavefront::{
     bessel::{BesselBuilder, BesselConfig, BesselSource},
-    gaussian::{GaussianBuilder, GaussianConfig, GaussianSource},
+    gaussian::{GaussianBuilder, GaussianConfig, GaussianSource, ParaxialGaussianBeam},
     plane_wave::{InjectionMode, PlaneWaveBuilder, PlaneWaveSource, PlaneWaveSourceConfig},
     spherical::{SphericalBuilder, SphericalConfig, SphericalSource, SphericalWaveType},
 };

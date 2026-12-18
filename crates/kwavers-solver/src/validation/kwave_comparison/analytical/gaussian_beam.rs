@@ -1,19 +1,25 @@
 use leto::Array3;
-use std::f64::consts::PI;
 
 use kwavers_core::constants::numerical::TWO_PI;
 use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_grid::Grid;
+use kwavers_source::ParaxialGaussianBeam;
 
 /// Analytical solution for Gaussian beam propagation (paraxial approximation).
 ///
-/// # Mathematical Specification (Goodman 2005, Ch. 3)
+/// # Mathematical Specification (Siegman 1986, *Lasers*, §16.4)
 ///
 /// ```text
-/// p(r, z, t) = A₀(w₀/w(z)) exp(-r²/w(z)²) exp(i(kz - ωt + φ(z)))
-/// w(z) = w₀√(1 + (z/z_R)²)    z_R = πw₀²/λ
-/// φ(z) = arctan(z/z_R)         r = √(x² + y²)
+/// p(r, z, t) = A₀(w₀/w(z)) exp(−r²/w(z)²) sin(k z − ωt + k r²/(2R(z)) − ψ(z))
+/// w(z) = w₀√(1 + (z/z_R)²)    z_R = πw₀²/λ    1/R(z) = z/(z² + z_R²)
+/// ψ(z) = arctan(z/z_R)         r = √(x² + y²)  z = z_abs − focal_z
 /// ```
+///
+/// The beam and its phase are [`ParaxialGaussianBeam`], the expression
+/// `kwavers_source::GaussianSource` uses, so the reference and the source
+/// model agree (#1882). The axis is `x = y = 0`: on a [`Grid`] whose
+/// coordinates start at the corner, [`Self::pressure_field`] puts it along a
+/// grid edge, so shift the coordinates to centre it.
 ///
 /// Validity: paraxial approximation requires w₀ > 3λ.
 #[derive(Debug, Clone)]
@@ -80,42 +86,40 @@ impl GaussianBeam {
         })
     }
 
+    /// The paraxial beam this reference evaluates.
+    #[must_use]
+    pub fn paraxial(&self) -> ParaxialGaussianBeam {
+        ParaxialGaussianBeam::new(self.sound_speed / self.frequency, self.waist_radius)
+    }
+
     /// Rayleigh range z_R = πw₀²/λ (m)
     #[must_use]
     pub fn rayleigh_range(&self) -> f64 {
-        let wavelength = self.sound_speed / self.frequency;
-        PI * self.waist_radius.powi(2) / wavelength
+        self.paraxial().rayleigh_range()
     }
 
     /// Beam width w(z) = w₀√(1 + (z/z_R)²) (m)
     #[must_use]
     pub fn beam_width(&self, z: f64) -> f64 {
-        let z_rel = z - self.focal_z;
-        let z_r = self.rayleigh_range();
-        self.waist_radius * (z_rel / z_r).mul_add(z_rel / z_r, 1.0).sqrt()
+        self.paraxial().width(z - self.focal_z)
     }
 
-    /// Gouy phase φ(z) = arctan(z/z_R) (rad)
+    /// Gouy phase ψ(z) = arctan(z/z_R) (rad), by which the beam's phase lags
+    /// the plane wave `kz`.
     #[must_use]
     pub fn gouy_phase(&self, z: f64) -> f64 {
-        let z_rel = z - self.focal_z;
-        let z_r = self.rayleigh_range();
-        (z_rel / z_r).atan()
+        self.paraxial().gouy_phase(z - self.focal_z)
     }
 
     /// Evaluate Gaussian beam pressure (real part) at given position and time.
     #[must_use]
     pub fn pressure(&self, x: f64, y: f64, z: f64, t: f64) -> f64 {
-        let r = x.hypot(y);
-        let z_rel = z - self.focal_z;
-        let w_z = self.beam_width(z);
-        let amplitude_factor = self.waist_radius / w_z;
-        let gaussian_envelope = (-r.powi(2) / w_z.powi(2)).exp();
-        let k = TWO_PI * self.frequency / self.sound_speed;
+        let radial_sq = x.mul_add(x, y * y);
+        let (envelope, phase) = self
+            .paraxial()
+            .amplitude_and_phase(radial_sq, z - self.focal_z);
         let omega = TWO_PI * self.frequency;
-        let gouy = self.gouy_phase(z);
-        let phase = k * z_rel - omega * t + gouy;
-        self.amplitude * amplitude_factor * gaussian_envelope * phase.sin()
+        self.amplitude * envelope * (-omega).mul_add(t, phase).sin()
     }
 
     /// Evaluate on 3D grid at time t.
