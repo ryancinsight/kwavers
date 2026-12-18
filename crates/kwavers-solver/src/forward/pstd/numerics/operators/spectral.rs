@@ -9,7 +9,7 @@
 
 use kwavers_core::error::KwaversResult;
 use kwavers_grid::Grid;
-use kwavers_math::fft::KSpaceCalculator;
+use kwavers_math::fft::kspace_max_wavenumber;
 use kwavers_medium::Medium;
 use leto::Array3;
 
@@ -95,12 +95,14 @@ pub fn build_spectral_operators(
     (k_ops, kappa, k_max, c_ref)
 }
 
-/// Compute k-space operators for spectral differentiation
+/// Compute k-space operators for spectral differentiation, with the largest
+/// wavenumber the grid carries ([`kspace_max_wavenumber`]).
 pub fn compute_k_operators(grid: &Grid) -> (SpectralOperators, f64) {
     let (kx, ky, kz) = compute_wavenumbers(grid);
 
-    // Maximum k-vector magnitude
-    let k_max = KSpaceCalculator::max_k_stable(grid.dx, grid.dy, grid.dz);
+    // Largest wavenumber the grid carries, the value the stability gate and
+    // the absorption operators share (#1865).
+    let k_max = kspace_max_wavenumber([grid.nx, grid.ny, grid.nz], [grid.dx, grid.dy, grid.dz]);
 
     let operators = SpectralOperators {
         kx,
@@ -111,3 +113,6 @@ pub fn compute_k_operators(grid: &Grid) -> (SpectralOperators, f64) {
     };
     (operators, k_max)
 }
+
+#[cfg(test)]
+mod tests;
