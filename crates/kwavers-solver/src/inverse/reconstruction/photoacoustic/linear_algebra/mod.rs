@@ -5,7 +5,7 @@
 //!
 //! - `tikhonov` — Tikhonov regularized least squares (CGNE).
 //! - `tv_l1` — Total Variation (ISTA) and L1/Lasso (FISTA) regularization.
-//! - `svd` — Truncated SVD via power iteration.
+//! - `svd` — Truncated SVD on Leto's Golub–Reinsch SVD.
 
 mod svd;
 mod tikhonov;

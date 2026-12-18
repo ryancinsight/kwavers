@@ -1,0 +1,194 @@
+//! Shared time-of-flight forward operator for model-based (kwavers#1450) and
+//! algebraic SIRT/ART/OSEM (kwavers#1452) photoacoustic reconstruction.
+//!
+//! # Model
+//! In a homogeneous lossless medium an initial pressure `p₀` radiates
+//! `p(r_s, t) = (1/c²) ∂g/∂t` with the spherical projection
+//! `g(r_s, t) = ∫ p₀(r) δ(t − |r − r_s|/c) / (4π|r − r_s|) dV`
+//! (Poisson solution; Xu & Wang 2005, Phys. Rev. E 71, 016706, Eq. 2).
+//! The time-integrated record `c² ∫₀ᵗ p dt'` therefore equals `g`, which is
+//! linear and non-negative in `p₀`; that is the system `y = A x` solved here.
+//!
+//! # Discretization
+//! Voxels sit at `Grid::indices_to_coordinates` (origin and physical spacing
+//! included) with volume `ΔV = dx·dy·dz`. `δ(t − τ)` is sampled with the
+//! linear hat kernel `f_s·Λ(u − i)` at `u = τ·f_s` (sample 0 at `t = 0`), the adjoint of the
+//! linear interpolation with which universal back-projection (`ubp.rs`) reads
+//! a trace at the same arrival, so `Aᵀ` with unit amplitude is that
+//! back-projection. Rows are time-major, `row = t·n_sensors + s`, matching a
+//! C-ordered `[n_time, n_sensors]` record; columns follow the C order of the
+//! `[nx, ny, nz]` volume.
+
+use kwavers_core::constants::numerical::FOUR_PI;
+use kwavers_core::error::{KwaversError, KwaversResult};
+use kwavers_grid::Grid;
+use leto::{Array1, Array2, Array3, ArrayView2};
+
+use super::super::ubp::TraceLayout;
+
+fn invalid(message: &str) -> KwaversError {
+    KwaversError::InvalidInput(format!("photoacoustic time-of-flight model: {message}"))
+}
+
+/// Sensor geometry and sampling of a time-resolved photoacoustic record.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct TimeOfFlight<'a> {
+    pub grid: &'a Grid,
+    pub sensors: &'a [[f64; 3]],
+    pub sound_speed: f64,
+    pub sampling_frequency: f64,
+    pub n_time: usize,
+}
+
+impl TimeOfFlight<'_> {
+    fn validate(&self) -> KwaversResult<()> {
+        let (c, fs) = (self.sound_speed, self.sampling_frequency);
+        if !(c.is_finite() && c > 0.0 && fs.is_finite() && fs > 0.0) {
+            return Err(invalid(
+                "sound speed and sampling frequency must be positive",
+            ));
+        }
+        if self.sensors.is_empty() || self.n_time < 2 {
+            return Err(invalid("needs a sensor and at least two time samples"));
+        }
+        if self.sensors.iter().flatten().any(|x| !x.is_finite()) {
+            return Err(invalid("nonfinite sensor position"));
+        }
+        Ok(())
+    }
+
+    /// Assemble `A[(t, s), v] = amplitude(R)·Λ(u − t)`, `u = R·f_s/c`, with
+    /// `R` the voxel–sensor distance. Arrivals outside the record add nothing.
+    ///
+    /// # Errors
+    /// Invalid geometry or sampling, size overflow, or nonfinite arithmetic.
+    pub fn assemble(&self, amplitude: impl Fn(f64) -> f64) -> KwaversResult<Array2<f64>> {
+        self.validate()?;
+        let (_, ny, nz) = self.grid.dimensions();
+        let n_sensors = self.sensors.len();
+        let n_voxels = self
+            .grid
+            .checked_size()
+            .ok_or_else(|| invalid("grid size"))?;
+        let rows = n_sensors
+            .checked_mul(self.n_time)
+            .ok_or_else(|| invalid("row count overflow"))?;
+        rows.checked_mul(n_voxels)
+            .ok_or_else(|| invalid("matrix size overflow"))?;
+        let mut model = Array2::zeros((rows, n_voxels));
+        let last = (self.n_time - 1) as f64;
+        let samples_per_metre = self.sampling_frequency / self.sound_speed;
+        for v in 0..n_voxels {
+            let (x, y, z) = self
+                .grid
+                .indices_to_coordinates(v / (ny * nz), (v / nz) % ny, v % nz);
+            for (s, p) in self.sensors.iter().enumerate() {
+                let (rx, ry, rz) = (x - p[0], y - p[1], z - p[2]);
+                let distance = rz.mul_add(rz, rx.mul_add(rx, ry * ry)).sqrt();
+                let u = distance * samples_per_metre;
+                let weight = amplitude(distance);
+                if !(u.is_finite() && weight.is_finite()) {
+                    return Err(invalid("nonfinite arrival or amplitude"));
+                }
+                if u > last {
+                    continue;
+                }
+                // Same arrival split as `ubp.rs`: lo = ⌊u⌋ capped at nt − 2.
+                let lo = (u.floor() as usize).min(self.n_time - 2);
+                let f = u - lo as f64;
+                model[[lo * n_sensors + s, v]] += weight * (1.0 - f);
+                model[[(lo + 1) * n_sensors + s, v]] += weight * f;
+            }
+        }
+        Ok(model)
+    }
+
+    /// Spherical-projection model: amplitude `ΔV·f_s / (4π·R)`, with `R`
+    /// floored at the radius of a sphere of volume `ΔV` so a voxel at a
+    /// sensor stays finite.
+    ///
+    /// # Errors
+    /// As [`Self::assemble`].
+    pub fn spherical_projection(&self) -> KwaversResult<Array2<f64>> {
+        let (dx, dy, dz) = self.grid.spacing();
+        let volume = dx * dy * dz;
+        let floor = (3.0 * volume / FOUR_PI).cbrt();
+        let scale = volume * self.sampling_frequency / FOUR_PI;
+        self.assemble(|distance| scale / distance.max(floor))
+    }
+
+    /// Time-integrated record `g = c² ∫₀ᵗ p dt'` (cumulative trapezoid, `g = 0`
+    /// at the first sample), flattened in the row order of [`Self::assemble`].
+    /// The record must start before any arrival, as a pulsed acquisition does.
+    ///
+    /// # Errors
+    /// A record whose shape does not match the sensors and `n_time`, or a
+    /// nonfinite sample.
+    pub fn integrated_record(
+        &self,
+        data: ArrayView2<f64>,
+        layout: TraceLayout,
+    ) -> KwaversResult<Array1<f64>> {
+        self.validate()?;
+        let n_sensors = self.sensors.len();
+        let expected = match layout {
+            TraceLayout::TimeSensor => [self.n_time, n_sensors],
+            TraceLayout::SensorTime => [n_sensors, self.n_time],
+        };
+        if data.shape() != expected {
+            return Err(invalid("record shape does not match sensors and samples"));
+        }
+        let sample = |t: usize, s: usize| match layout {
+            TraceLayout::TimeSensor => data[[t, s]],
+            TraceLayout::SensorTime => data[[s, t]],
+        };
+        let half_step = 0.5 * self.sound_speed * self.sound_speed / self.sampling_frequency;
+        let mut g = Array1::zeros([n_sensors * self.n_time]);
+        for s in 0..n_sensors {
+            let mut acc = 0.0;
+            for t in 1..self.n_time {
+                acc += half_step * (sample(t - 1, s) + sample(t, s));
+                if !acc.is_finite() {
+                    return Err(invalid("nonfinite pressure sample"));
+                }
+                g[t * n_sensors + s] = acc;
+            }
+        }
+        Ok(g)
+    }
+
+    /// The linear problem `(A, g)` for a pressure record in `layout`.
+    ///
+    /// # Errors
+    /// As [`Self::spherical_projection`] and [`Self::integrated_record`].
+    pub fn linear_problem(
+        &self,
+        data: ArrayView2<f64>,
+        layout: TraceLayout,
+    ) -> KwaversResult<(Array2<f64>, Array1<f64>)> {
+        let g = self.integrated_record(data, layout)?;
+        Ok((self.spherical_projection()?, g))
+    }
+}
+
+/// Record length (samples) of a pressure record in `layout`.
+pub(crate) fn record_length(data: ArrayView2<f64>, layout: TraceLayout) -> usize {
+    match layout {
+        TraceLayout::TimeSensor => data.shape()[0],
+        TraceLayout::SensorTime => data.shape()[1],
+    }
+}
+
+/// Reshape voxel values in model column order into the `[nx, ny, nz]` volume.
+///
+/// # Errors
+/// A value count that differs from the grid size.
+pub(crate) fn volume_from_voxels(grid: &Grid, values: &Array1<f64>) -> KwaversResult<Array3<f64>> {
+    let (nx, ny, nz) = grid.dimensions();
+    Array3::from_shape_vec([nx, ny, nz], values.iter().copied().collect())
+        .map_err(|_| invalid("solution length does not match the grid"))
+}
+
+#[cfg(test)]
+#[path = "tests_time_of_flight.rs"]
+mod tests;
