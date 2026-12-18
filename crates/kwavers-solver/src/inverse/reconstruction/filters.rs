@@ -1,179 +1,108 @@
-//! Reconstruction filter implementations
+//! Reconstruction filters: one ramp-family frequency response for every route.
+//!
+//! Filtered back-projection multiplies each trace's spectrum by a ramp `|f|`,
+//! optionally apodized by a window of `|f|` to suppress noise near Nyquist
+//! (Kak & Slaney 1988, *Principles of Computerized Tomographic Imaging*,
+//! ch. 3, Eq. 43 and Table 3.1). With `ν = |f| / f_N`:
+//!
+//! | filter      | `H(ν)`                          |
+//! |-------------|---------------------------------|
+//! | Ram-Lak     | `ν`                             |
+//! | Shepp-Logan | `(2/π)·sin(πν/2)`               |
+//! | Cosine      | `ν·cos(πν/2)`                   |
+//! | Hamming     | `ν·(0.54 + 0.46·cos(πν))`       |
+//! | Hann        | `ν·0.5·(1 + cos(πν))`           |
+//!
+//! `H` depends on `|f|` only, so positive and negative DFT bins at the same
+//! frequency receive identical gain and filtered real traces stay real.
 
-use kwavers_core::error::KwaversResult;
-use leto::Array2;
+use kwavers_core::error::{KwaversError, KwaversResult};
+use kwavers_signal::{apodization_value, SignalWindowType};
+use leto::{Array2, ArrayView2};
 use std::f64::consts::PI;
 
 use super::config::ReconstructionFilterType;
-use kwavers_core::constants::numerical::TWO_PI;
 
-/// Apply reconstruction filter to sensor data
-/// # Errors
-/// - Returns [`Err`] if an internal constraint is violated.
+impl ReconstructionFilterType {
+    /// Gain at the normalized frequency magnitude `ν = |f| / f_N`, clamped to
+    /// `[0, 1]`.
+    #[must_use]
+    pub fn response(&self, normalized_frequency: f64) -> f64 {
+        let nu = normalized_frequency.abs().min(1.0);
+        match self {
+            Self::None => 1.0,
+            Self::RamLak => nu,
+            Self::SheppLogan => (2.0 / PI) * (PI * nu / 2.0).sin(),
+            Self::Cosine => nu * (PI * nu / 2.0).cos(),
+            Self::Hamming => nu * apodization_value(SignalWindowType::Hamming, nu),
+            Self::Hann => nu * apodization_value(SignalWindowType::Hann, nu),
+        }
+    }
+
+    /// Gain of DFT bin `index` of an `n`-sample trace in FFT order, where bin
+    /// `i` and bin `n - i` carry the same `|f| = min(i, n - i)·f_s/n`.
+    #[must_use]
+    pub fn bin_response(&self, index: usize, n: usize) -> f64 {
+        if n == 0 {
+            return 0.0;
+        }
+        let folded = index.min(n.saturating_sub(index)) as f64;
+        self.response(2.0 * folded / n as f64)
+    }
+}
+
+/// Apply the reconstruction filter to sensor-major data (`[sensor, time]`).
 ///
+/// # Errors
+/// Returns [`KwaversError::InvalidInput`] if a trace cannot be addressed.
 pub fn apply_reconstruction_filter(
     data: &Array2<f64>,
     filter_type: &ReconstructionFilterType,
     sampling_freq: f64,
 ) -> KwaversResult<Array2<f64>> {
-    match filter_type {
-        ReconstructionFilterType::None => Ok(data.clone()),
-        ReconstructionFilterType::RamLak => apply_ram_lak_filter(data, sampling_freq),
-        ReconstructionFilterType::SheppLogan => apply_shepp_logan_filter(data, sampling_freq),
-        ReconstructionFilterType::Cosine => apply_cosine_filter(data, sampling_freq),
-        ReconstructionFilterType::Hamming => apply_hamming_filter(data, sampling_freq),
-        ReconstructionFilterType::Hann => apply_hann_filter(data, sampling_freq),
-    }
+    filter_traces(data.view(), filter_type, 1, sampling_freq)
 }
 
-/// Ram-Lak (ramp) filter
-/// # Errors
-/// - Returns [`Err`] if an internal constraint is violated.
+/// Apply `filter_type` to every trace of `data`, where `time_axis` (0 or 1)
+/// indexes time samples. [`ReconstructionFilterType::None`] copies the data.
 ///
-fn apply_ram_lak_filter(data: &Array2<f64>, sampling_freq: f64) -> KwaversResult<Array2<f64>> {
-    let n = data.shape()[1];
-    let mut filtered = Array2::zeros(data.shape());
-
-    for sensor_idx in 0..data.shape()[0] {
-        let trace = data.index_axis::<1>(0, sensor_idx).unwrap().to_contiguous();
-        let filtered_trace = kwavers_math::fft::apply_spectral_response_1d(
-            &trace,
-            sampling_freq,
-            move |i, freq, nyquist| {
-                if i <= n / 2 {
-                    freq / nyquist
-                } else {
-                    (n - i) as f64 * (sampling_freq / n as f64) / nyquist
-                }
-            },
-        );
+/// # Errors
+/// Returns [`KwaversError::InvalidInput`] for a time axis other than 0 or 1.
+pub(crate) fn filter_traces(
+    data: ArrayView2<f64>,
+    filter_type: &ReconstructionFilterType,
+    time_axis: usize,
+    sampling_freq: f64,
+) -> KwaversResult<Array2<f64>> {
+    if time_axis > 1 {
+        return Err(KwaversError::InvalidInput(
+            "reconstruction filter time axis must be 0 or 1".to_owned(),
+        ));
+    }
+    let mut filtered = data.to_contiguous();
+    if *filter_type == ReconstructionFilterType::None {
+        return Ok(filtered);
+    }
+    let lane_axis = 1 - time_axis;
+    let n = data.shape()[time_axis];
+    let invalid = |_| KwaversError::InvalidInput("reconstruction filter trace".to_owned());
+    for lane in 0..data.shape()[lane_axis] {
+        let trace = filtered
+            .index_axis::<1>(lane_axis, lane)
+            .map_err(invalid)?
+            .to_contiguous();
+        let out =
+            kwavers_math::fft::apply_spectral_response_1d(&trace, sampling_freq, |i, _, _| {
+                filter_type.bin_response(i, n)
+            });
         filtered
-            .index_axis_mut::<1>(0, sensor_idx)
-            .unwrap()
-            .assign(&filtered_trace);
+            .index_axis_mut::<1>(lane_axis, lane)
+            .map_err(invalid)?
+            .assign(&out);
     }
-
     Ok(filtered)
 }
 
-/// Shepp-Logan filter
-///
-/// Implements the Shepp-Logan filter with frequency response:
-/// H(f) = (2/π) * sin(π|f|/2f_max)
-///
-/// Derived from H_SL = H_RL * sinc(|f|/2W) = |f|/W * sin(π|f|/2W)/(π|f|/2W) = (2/π)*sin(π|f|/2W)
-/// where W = f_Nyquist. The filter is symmetric: positive and negative DFT
-/// bins at the same absolute frequency must receive identical gain.
-///
-/// # References
-/// - Kak & Slaney (1988): "Principles of Computerized Tomographic Imaging", Chapter 3, Table 3.1
-/// - Shepp & Logan (1974): "The Fourier reconstruction of a head section"
-/// # Errors
-/// - Returns [`Err`] if an internal constraint is violated.
-///
-fn apply_shepp_logan_filter(data: &Array2<f64>, sampling_freq: f64) -> KwaversResult<Array2<f64>> {
-    let n = data.shape()[1];
-    let mut filtered = Array2::zeros(data.shape());
-
-    for sensor_idx in 0..data.shape()[0] {
-        let trace = data.index_axis::<1>(0, sensor_idx).unwrap().to_contiguous();
-        let filtered_trace = kwavers_math::fft::apply_spectral_response_1d(
-            &trace,
-            sampling_freq,
-            move |i, freq, nyquist| {
-                // Absolute frequency magnitude for both positive and negative DFT bins
-                let abs_freq = if i <= n / 2 {
-                    freq
-                } else {
-                    (n - i) as f64 * (sampling_freq / n as f64)
-                };
-                // H_SL(f) = (2/π) * sin(π |f| / 2 W)   [Kak & Slaney Table 3.1]
-                (2.0 / PI) * (PI * abs_freq / (2.0 * nyquist)).sin()
-            },
-        );
-        filtered
-            .index_axis_mut::<1>(0, sensor_idx)
-            .unwrap()
-            .assign(&filtered_trace);
-    }
-
-    Ok(filtered)
-}
-
-/// Cosine filter
-///
-/// Implements the cosine filter with frequency response:
-/// H(f) = (|f|/f_max) * cos(π|f|/2f_max)
-///
-/// The filter is symmetric: positive and negative DFT bins at the same
-/// absolute frequency receive identical gain.
-///
-/// # References
-/// - Kak & Slaney (1988): "Principles of Computerized Tomographic Imaging", Chapter 3
-/// # Errors
-/// - Returns [`Err`] if an internal constraint is violated.
-///
-fn apply_cosine_filter(data: &Array2<f64>, sampling_freq: f64) -> KwaversResult<Array2<f64>> {
-    let n = data.shape()[1];
-    let mut filtered = Array2::zeros(data.shape());
-
-    for sensor_idx in 0..data.shape()[0] {
-        let trace = data.index_axis::<1>(0, sensor_idx).unwrap().to_contiguous();
-        let filtered_trace = kwavers_math::fft::apply_spectral_response_1d(
-            &trace,
-            sampling_freq,
-            move |i, freq, nyquist| {
-                // Absolute frequency magnitude for both positive and negative DFT bins
-                let abs_freq = if i <= n / 2 {
-                    freq
-                } else {
-                    (n - i) as f64 * (sampling_freq / n as f64)
-                };
-                let ram_lak = abs_freq / nyquist;
-                ram_lak * (PI * ram_lak / 2.0).cos()
-            },
-        );
-        filtered
-            .index_axis_mut::<1>(0, sensor_idx)
-            .unwrap()
-            .assign(&filtered_trace);
-    }
-
-    Ok(filtered)
-}
-
-/// Hamming window filter
-/// # Errors
-/// - Returns [`Err`] if an internal constraint is violated.
-///
-fn apply_hamming_filter(data: &Array2<f64>, _sampling_freq: f64) -> KwaversResult<Array2<f64>> {
-    let n = data.shape()[1];
-    let mut filtered = data.clone();
-
-    for sensor_idx in 0..data.shape()[0] {
-        for i in 0..n {
-            let window = 0.46f64.mul_add(-(TWO_PI * i as f64 / (n - 1) as f64).cos(), 0.54);
-            filtered[[sensor_idx, i]] *= window;
-        }
-    }
-
-    Ok(filtered)
-}
-
-/// Hann window filter
-/// # Errors
-/// - Returns [`Err`] if an internal constraint is violated.
-///
-fn apply_hann_filter(data: &Array2<f64>, _sampling_freq: f64) -> KwaversResult<Array2<f64>> {
-    let n = data.shape()[1];
-    let mut filtered = data.clone();
-
-    for sensor_idx in 0..data.shape()[0] {
-        for i in 0..n {
-            let window = 0.5 * (1.0 - (TWO_PI * i as f64 / (n - 1) as f64).cos());
-            filtered[[sensor_idx, i]] *= window;
-        }
-    }
-
-    Ok(filtered)
-}
+#[cfg(test)]
+#[path = "tests_filters.rs"]
+mod tests;

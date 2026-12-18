@@ -16,7 +16,7 @@ use super::filters::Filters;
 use super::fourier::FourierReconstructor;
 use super::iterative::{IterativeAlgorithm, IterativeMethods};
 use super::linear_algebra::{PhotoacousticLinearSolver, PhotoacousticTvReport};
-use super::reconstruction_ops::Utils;
+use super::time_of_flight::{record_length, volume_from_voxels, TimeOfFlight};
 use super::time_reversal::PhotoacousticTimeReversal;
 
 /// Photoacoustic reconstruction algorithms
@@ -28,7 +28,8 @@ pub enum PhotoacousticAlgorithm {
     FilteredBackProjection,
     /// Time reversal reconstruction
     PhotoacousticTimeReversal,
-    /// Fourier domain reconstruction
+    /// Fourier domain reconstruction (heuristic: 2D ramp kernel and an
+    /// x-only angular spectrum; not a reference 3D inversion).
     FourierDomain,
     /// Iterative reconstruction (SIRT/ART)
     Iterative {
@@ -45,7 +46,7 @@ pub enum PhotoacousticAlgorithm {
 pub struct PhotoacousticReconstructor {
     pub(crate) config: ReconstructionPhotoacousticConfig,
     filters: Filters,
-    iterative: IterativeMethods,
+    pub(super) iterative: IterativeMethods,
     linear_solver: PhotoacousticLinearSolver,
 }
 
@@ -140,10 +141,7 @@ impl PhotoacousticReconstructor {
         sound_speed: f64,
         sampling_frequency: f64,
     ) -> KwaversResult<Array3<f64>> {
-        let [dx, dy, dz] = self.config.grid_spacing;
-        let [nx, ny, nz] = grid_size;
-        let grid = Grid::new(nx, ny, nz, dx, dy, dz)
-            .map_err(|_| KwaversError::InvalidInput("invalid PA reconstruction grid".to_owned()))?;
+        let grid = self.grid_of_size(grid_size)?;
         self.universal_on_grid(
             sensor_data,
             sensor_positions,
@@ -151,6 +149,15 @@ impl PhotoacousticReconstructor {
             Acquisition::from_si(sound_speed, sampling_frequency, 0.0),
             TraceLayout::TimeSensor,
         )
+    }
+
+    /// Reconstruction grid of `grid_size` voxels at the configured physical
+    /// spacing, origin at zero.
+    fn grid_of_size(&self, grid_size: [usize; 3]) -> KwaversResult<Grid> {
+        let [nx, ny, nz] = grid_size;
+        let [dx, dy, dz] = self.config.grid_spacing;
+        Grid::new(nx, ny, nz, dx, dy, dz)
+            .map_err(|_| KwaversError::InvalidInput("invalid PA reconstruction grid".to_owned()))
     }
 
     pub(super) fn regularize_ubp(&self, volume: Array3<f64>) -> KwaversResult<Array3<f64>> {
@@ -234,10 +241,7 @@ impl PhotoacousticReconstructor {
 
         // The FBP filter already supplies its own spectral weighting. Do not
         // silently compose it with the universal pressure-derivative operator.
-        let [nx, ny, nz] = self.config.grid_size;
-        let [dx, dy, dz] = self.config.grid_spacing;
-        let grid = Grid::new(nx, ny, nz, dx, dy, dz)
-            .map_err(|_| KwaversError::InvalidInput("invalid PA reconstruction grid".to_owned()))?;
+        let grid = self.grid_of_size(self.config.grid_size)?;
         let mut volume = project_points(
             &grid,
             filtered_data.view(),
@@ -285,6 +289,7 @@ impl PhotoacousticReconstructor {
     ) -> KwaversResult<Array3<f64>> {
         let fourier = FourierReconstructor::new(
             self.config.grid_size,
+            self.config.grid_spacing,
             self.config.sound_speed,
             self.config.sampling_frequency,
         );
@@ -292,9 +297,12 @@ impl PhotoacousticReconstructor {
         fourier.reconstruct(sensor_data, sensor_positions)
     }
 
-    /// Iterative reconstruction using SIRT/ART/OSEM
+    /// Iterative reconstruction using SIRT/ART/OSEM of a time-major
+    /// (`[n_time, n_sensors]`) pressure record on `grid_size` voxels at the
+    /// configured spacing, through the shared time-of-flight model.
     /// # Errors
-    /// - Returns [`Err`] if an internal constraint is violated.
+    /// - Returns [`Err`] for a record that does not match the sensors, or an
+    ///   invalid grid or sampling.
     ///
     pub fn iterative_reconstruction(
         &self,
@@ -302,8 +310,13 @@ impl PhotoacousticReconstructor {
         sensor_positions: &[[f64; 3]],
         grid_size: [usize; 3],
     ) -> KwaversResult<Array3<f64>> {
-        self.iterative
-            .reconstruct(sensor_data, sensor_positions, grid_size)
+        let grid = self.grid_of_size(grid_size)?;
+        self.iterative.reconstruct(
+            sensor_data,
+            TraceLayout::TimeSensor,
+            sensor_positions,
+            &grid,
+        )
     }
 
     /// Model-based reconstruction returning the latest image estimate.
@@ -329,70 +342,64 @@ impl PhotoacousticReconstructor {
 
     /// Model-based reconstruction with a TV convergence report.
     ///
-    /// The report is `None` for the direct truncated-SVD path. The TV path
-    /// returns its latest finite image after convergence, budget exhaustion,
-    /// or stalled descent. Inspect the termination to distinguish these outcomes.
+    /// Solves the shared time-of-flight model on the configured physical grid
+    /// for the time-major (`[n_time, n_sensors]`) pressure record. The report is
+    /// `None` for the direct truncated-SVD path. The TV path returns its latest
+    /// finite image after convergence, budget exhaustion, or stalled descent.
+    /// Inspect the termination to distinguish these outcomes.
     ///
     /// # Errors
-    /// Returns an error if the input, forward model or solver is invalid.
-    ///
-    /// # Panics
-    /// Panics if the sensor view is not contiguous.
+    /// Returns an error if the record does not match the sensors, or the grid,
+    /// sampling or solver is invalid.
     pub fn model_based_reconstruction_with_report(
         &self,
         sensor_data: ArrayView2<f64>,
         sensor_positions: &[[f64; 3]],
     ) -> KwaversResult<(Array3<f64>, Option<PhotoacousticTvReport>)> {
-        // Build forward model
-        let forward_model = Utils::build_forward_model(
+        let grid = self.grid_of_size(self.config.grid_size)?;
+        self.model_based_on_grid(
+            sensor_data,
+            TraceLayout::TimeSensor,
             sensor_positions,
-            self.config.grid_size,
-            self.config.sound_speed,
-            self.config.sampling_frequency,
-        )?;
+            &grid,
+        )
+    }
 
-        // Flatten sensor data
-        let b_slice = sensor_data
-            .as_slice()
-            .expect("invariant: sensor data view is contiguous");
-        let b_layout = leto::Layout::<1>::c_contiguous([b_slice.len()])
-            .expect("invariant: 1-D contiguous layout for sensor-data length");
-        let b = leto::ArrayView1::new(b_layout, b_slice);
+    pub(super) fn model_based_on_grid(
+        &self,
+        sensor_data: ArrayView2<f64>,
+        layout: TraceLayout,
+        sensor_positions: &[[f64; 3]],
+        grid: &Grid,
+    ) -> KwaversResult<(Array3<f64>, Option<PhotoacousticTvReport>)> {
+        let (forward_model, b) = TimeOfFlight {
+            grid,
+            sensors: sensor_positions,
+            sound_speed: self.config.sound_speed,
+            sampling_frequency: self.config.sampling_frequency,
+            n_time: record_length(sensor_data, layout),
+        }
+        .linear_problem(sensor_data, layout)?;
+        let (nx, ny, nz) = grid.dimensions();
 
-        // Solve using robust linear algebra with regularization
         let (solution, report) = if self.config.regularization_parameter > 0.0 {
-            // Use Total Variation regularization for better edge preservation
+            // Total Variation regularization for edge preservation.
             let (image, report) = self.linear_solver.solve_tv_regularized(
                 &forward_model,
-                b,
+                b.view(),
                 self.config.regularization_parameter,
-                self.config.grid_size,
+                [nx, ny, nz],
             )?;
             (image, Some(report))
         } else {
-            // Use truncated SVD for unregularized case
-            (
-                PhotoacousticLinearSolver::solve_truncated_svd(
-                    &forward_model,
-                    b,
-                    0.01, // Truncation threshold
-                )?,
-                None,
-            )
+            let truncation = 0.01;
+            let image = PhotoacousticLinearSolver::solve_truncated_svd(
+                &forward_model,
+                b.view(),
+                truncation,
+            )?;
+            (image, None)
         };
-
-        // Reshape to 3D
-        let [nx, ny, nz] = self.config.grid_size;
-        let mut reconstruction = Array3::zeros((nx, ny, nz));
-        for (idx, val) in solution.iter().enumerate() {
-            let k = idx % nz;
-            let j = (idx / nz) % ny;
-            let i = idx / (ny * nz);
-            if i < nx && j < ny && k < nz {
-                reconstruction[[i, j, k]] = *val;
-            }
-        }
-
-        Ok((reconstruction, report))
+        Ok((volume_from_voxels(grid, &solution)?, report))
     }
 }

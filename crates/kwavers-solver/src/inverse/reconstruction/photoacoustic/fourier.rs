@@ -1,36 +1,58 @@
 //! Fourier domain reconstruction for photoacoustic imaging
 //!
-//! This module implements Fourier-domain reconstruction algorithms
-//! based on the Fourier slice theorem and k-space methods.
+//! **Heuristic, not a reference inversion.** The trace kernel is the 2D
+//! (cylindrical) ramp `|ω|`; the 3D spherical inversion applies `iω` to the
+//! pressure, and a Fourier-slice gridding needs `G = c²P/(iω)`. The angular
+//! spectrum also uses only the sensor's `x` coordinate. Only the wavenumber →
+//! bin mapping and the unshifted FFT order are verified (Refs kwavers#1451);
+//! for a planar array use the Köstli `PlaneRecon` path instead.
 //!
 //! References:
 //! - Norton (1980) "Reconstruction from projections"
 //! - Kostli et al. (2001) "Temporal backward projection of optoacoustic pressure"
 
-use apollo::{fft_1d_leto, ifft_1d_leto, Complex64 as ApolloComplex64};
+use apollo::{fft_1d_leto, Complex64 as ApolloComplex64};
 use kwavers_core::constants::numerical::TWO_PI;
 use kwavers_core::error::KwaversResult;
 use kwavers_core::traversal::zip_mut;
-use kwavers_math::fft::{Complex64, Fft3dInOutExt, Shape3D, FFT_CACHE_3D};
-use kwavers_signal::window_value;
-use kwavers_signal::SignalWindowType;
+use kwavers_math::fft::{
+    apply_spectral_response_1d, wavenumber_bin_positive_nyquist, wavenumber_vec_positive_nyquist,
+    Complex64, Fft3dInOutExt, Shape3D, FFT_CACHE_3D,
+};
+use kwavers_signal::{apodization_value, SignalWindowType};
 use leto::{Array1, Array2, Array3, ArrayView2};
 use leto::{Array1 as LetoArray1, Array3 as LetoArray3};
 use std::f64::consts::PI;
 
+use crate::reconstruction::ReconstructionFilterType;
+
 /// Fourier domain reconstruction algorithm
+///
+/// The k-space grid is the unshifted DFT grid of the reconstruction volume:
+/// bin `i` of an `n`-point axis of spacing `d` holds the physical wavenumber
+/// of [`wavenumber_vec_positive_nyquist`]`(n, d)[i]`, index 0 is DC, and the
+/// inverse FFT therefore needs no `ifftshift` (kwavers#1451).
 #[derive(Debug)]
 pub struct FourierReconstructor {
     grid_size: [usize; 3],
+    /// Physical voxel spacing `[dx, dy, dz]` (m) that maps wavenumbers to bins.
+    grid_spacing: [f64; 3],
     sound_speed: f64,
     sampling_frequency: f64,
 }
 
 impl FourierReconstructor {
-    /// Create new Fourier domain reconstructor
-    pub fn new(grid_size: [usize; 3], sound_speed: f64, sampling_frequency: f64) -> Self {
+    /// Create new Fourier domain reconstructor on a grid of `grid_size`
+    /// voxels spaced `grid_spacing` metres apart.
+    pub fn new(
+        grid_size: [usize; 3],
+        grid_spacing: [f64; 3],
+        sound_speed: f64,
+        sampling_frequency: f64,
+    ) -> Self {
         Self {
             grid_size,
+            grid_spacing,
             sound_speed,
             sampling_frequency,
         }
@@ -50,7 +72,7 @@ impl FourierReconstructor {
         sensor_data: ArrayView2<f64>,
         sensor_positions: &[[f64; 3]],
     ) -> KwaversResult<Array3<f64>> {
-        let [_n_time, _n_sensors] = sensor_data.shape();
+        let [n_time, _n_sensors] = sensor_data.shape();
         let [nx, ny, nz] = self.grid_size;
 
         // Initialize k-space representation
@@ -63,14 +85,14 @@ impl FourierReconstructor {
                 .slice_with::<1>(&s![.., sensor_idx])
                 .expect("invariant: sensor index within column count");
 
-            // Apply ramp filter for derivative (d/dt -> multiplication by iω in Fourier)
-            let filtered_signal = self.apply_ramp_filter(signal.to_contiguous())?;
+            // Heuristic 2D ramp |ω|; see the module docs for the 3D kernels.
+            let filtered_signal = self.apply_ramp_filter(&signal.to_contiguous());
 
             // Compute angular spectrum for this sensor
             let angular_spectrum = self.compute_angular_spectrum(&filtered_signal, sensor_pos)?;
 
             // Add to k-space using projection theorem
-            self.add_to_k_space(&mut k_space, &angular_spectrum, sensor_pos)?;
+            self.add_to_k_space(&mut k_space, &angular_spectrum, sensor_pos, n_time)?;
         }
 
         // Apply k-space filter for regularization
@@ -80,37 +102,16 @@ impl FourierReconstructor {
         self.inverse_fourier_transform(&k_space)
     }
 
-    /// Apply ramp filter (derivative in time domain)
-    /// # Errors
-    /// - Returns [`Err`] if an internal constraint is violated.
-    ///
-    fn apply_ramp_filter(&self, signal: Array1<f64>) -> KwaversResult<Array1<f64>> {
+    /// Ramp filter `|f|/f_N`, the shared Ram-Lak response of
+    /// [`ReconstructionFilterType::response`]: even in `f`, so a real trace
+    /// stays real (Kak & Slaney 1988, ch. 3). This is the 2D/cylindrical
+    /// kernel, kept as a heuristic; it is not the 3D spherical-inversion
+    /// kernel (see the module docs).
+    fn apply_ramp_filter(&self, signal: &Array1<f64>) -> Array1<f64> {
         let n = signal.len();
-        let leto_signal =
-            LetoArray1::from_shape_vec([n], signal.iter().cloned().collect::<Vec<_>>())
-                .expect("photoacoustic ramp-filter signal length must match its Leto shape");
-        let mut complex_signal = fft_1d_leto(leto_signal.view());
-
-        // Apply ramp filter: H(ω) = iω
-        let df = self.sampling_frequency / n as f64;
-        let spectrum = complex_signal
-            .as_slice_mut()
-            .expect("Apollo 1-D FFT output must be contiguous");
-        for (i, val) in spectrum.iter_mut().enumerate() {
-            let freq = if i <= n / 2 {
-                i as f64 * df
-            } else {
-                f64::from(i as i32 - n as i32) * df
-            };
-
-            // Multiply by iω (derivative in frequency domain)
-            let omega = TWO_PI * freq;
-            *val *= ApolloComplex64::new(0.0, omega);
-        }
-
-        let filtered_vec = ifft_1d_leto(complex_signal.view()).into_vec();
-        Ok(Array1::from_vec(filtered_vec.len(), filtered_vec)
-            .expect("invariant: ramp-filtered signal length matches its Leto shape"))
+        apply_spectral_response_1d(signal, self.sampling_frequency, |i, _, _| {
+            ReconstructionFilterType::RamLak.bin_response(i, n)
+        })
     }
 
     /// Compute angular spectrum from filtered sensor data
@@ -167,13 +168,16 @@ impl FourierReconstructor {
         k_space: &mut LetoArray3<Complex64>,
         angular_spectrum: &Array2<Complex64>,
         sensor_pos: &[f64; 3],
+        n_time: usize,
     ) -> KwaversResult<()> {
         let [nx, ny, nz] = self.grid_size;
+        let [dx, dy, dz] = self.grid_spacing;
         let [n_freq, n_angles] = angular_spectrum.shape();
 
         // Map angular spectrum to k-space using projection theorem
         for f_idx in 0..n_freq {
-            let freq = f_idx as f64 * self.sampling_frequency / (2.0 * n_freq as f64);
+            // Same frequency axis as `compute_angular_spectrum`.
+            let freq = f_idx as f64 * self.sampling_frequency / n_time as f64;
             let k_mag = TWO_PI * freq / self.sound_speed;
 
             for angle_idx in 0..n_angles {
@@ -185,10 +189,15 @@ impl FourierReconstructor {
                 let ky = k_mag * theta.sin() * phi.sin();
                 let kz = k_mag * theta.cos();
 
-                // Find nearest k-space grid point
-                let ix = ((kx / (TWO_PI) + 0.5) * nx as f64) as usize % nx;
-                let iy = ((ky / (TWO_PI) + 0.5) * ny as f64) as usize % ny;
-                let iz = ((kz / (TWO_PI) + 0.5) * nz as f64) as usize % nz;
+                // Nearest DFT bin of each physical wavenumber component;
+                // components beyond Nyquist would alias and are dropped.
+                let (Some(ix), Some(iy), Some(iz)) = (
+                    wavenumber_bin_positive_nyquist(kx, nx, dx),
+                    wavenumber_bin_positive_nyquist(ky, ny, dy),
+                    wavenumber_bin_positive_nyquist(kz, nz, dz),
+                ) else {
+                    continue;
+                };
 
                 // Add contribution (with proper weighting for spherical integration)
                 let weight = theta.sin(); // Jacobian for spherical coordinates
@@ -199,26 +208,26 @@ impl FourierReconstructor {
         Ok(())
     }
 
-    /// Apply k-space filter for noise suppression and regularization
+    /// Apply k-space filter for noise suppression and regularization.
+    ///
+    /// Hann apodization of the radial wavenumber normalized per axis to its
+    /// Nyquist wavenumber, `ν = |(k_x·dx, k_y·dy, k_z·dz)| / π`: unity at DC,
+    /// zero at and beyond `ν = 1`. Bins follow the unshifted DFT order.
     fn apply_k_space_filter(&self, k_space: &mut LetoArray3<Complex64>) {
         let [nx, ny, nz] = self.grid_size;
-
-        for ix in 0..nx {
-            for iy in 0..ny {
-                for iz in 0..nz {
-                    let kx = (ix as f64 - nx as f64 / 2.0) / nx as f64;
-                    let ky = (iy as f64 - ny as f64 / 2.0) / ny as f64;
-                    let kz = (iz as f64 - nz as f64 / 2.0) / nz as f64;
-
-                    let k_norm = (kx * kx + ky * ky + kz * kz).sqrt();
-
-                    let window = if k_norm < 0.5 {
-                        window_value(SignalWindowType::Hann, k_norm / 0.5)
-                    } else {
-                        0.0
-                    };
-
-                    k_space[[ix, iy, iz]] *= window;
+        let [dx, dy, dz] = self.grid_spacing;
+        let normalized = |n: usize, d: f64| -> Vec<f64> {
+            wavenumber_vec_positive_nyquist(n, d)
+                .into_iter()
+                .map(|k| k * d / PI)
+                .collect()
+        };
+        let (ux, uy, uz) = (normalized(nx, dx), normalized(ny, dy), normalized(nz, dz));
+        for (ix, kx) in ux.iter().enumerate() {
+            for (iy, ky) in uy.iter().enumerate() {
+                for (iz, kz) in uz.iter().enumerate() {
+                    let nu = kz.mul_add(*kz, kx.mul_add(*kx, ky * ky)).sqrt();
+                    k_space[[ix, iy, iz]] *= apodization_value(SignalWindowType::Hann, nu);
                 }
             }
         }
@@ -243,9 +252,13 @@ impl FourierReconstructor {
         let mut result = Array3::from_shape_vec([nx, ny, nz], result_leto.into_vec())
             .expect("photoacoustic inverse FFT output shape must match reconstruction grid");
 
-        // Apply positivity constraint (pressure should be non-negative)
+        // Positivity constraint: the initial pressure of an absorber is non-negative.
         zip_mut(result.view_mut(), (), |x, ()| *x = x.max(0.0));
 
         Ok(result)
     }
 }
+
+#[cfg(test)]
+#[path = "tests_fourier.rs"]
+mod tests;

@@ -7,9 +7,11 @@
 use crate::inverse::pinn::be;
 use coeus_autograd::Var;
 
-use super::second_order::{compute_gradient_of_divergence_2d, compute_laplacian_2d};
+use kwavers_core::error::KwaversResult;
+
+use super::second_order::{output_component, SpatialHessian};
 use super::spatial::compute_spatial_gradient_2d;
-use super::time::compute_second_time_derivative;
+use super::stencil::CentralStencil;
 use super::ForwardOutput;
 
 /// 2D infinitesimal strain components `(ε_xx, ε_yy, ε_xy)`, each `[batch, 1]`.
@@ -80,8 +82,8 @@ where
 /// Compute the elastic wave equation PDE residual for a 2D domain.
 ///
 /// # Arguments
-/// - `forward_fn`: Forward pass function.
-/// - `input`: Input tensor `[batch, 3]`.
+/// - `forward_fn`: Forward pass function over `[t, x, y]` inputs.
+/// - `input`: Input tensor `[batch, 3]` with columns `[t, x, y]`.
 /// - `rho`: Mass density ρ (kg/m³).
 /// - `lambda`: Lamé first parameter λ (Pa).
 /// - `mu`: Shear modulus μ (Pa).
@@ -91,17 +93,22 @@ where
 /// exact solution. Both are live `Var`s — see `ElasticResidual2D`.
 ///
 /// # Mathematical Specification
-/// Isotropic elastic wave equation (Achenbach 1973, §1.2):
+/// Isotropic Navier displacement equation of motion (Achenbach 1973):
 /// ```text
-/// ρ ∂²u/∂t² = (λ + 2μ)∇(∇·u) + μ∇²u
+/// ρ ∂²u/∂t² = (λ + μ)∇(∇·u) + μ∇²u
 /// ```
-/// PDE residual:
+/// equivalently `(λ + 2μ)∇(∇·u) − μ∇×∇×u`. Using `λ + 2μ` in front of the
+/// Laplacian form, as before kwavers #1444, left a residual `μk²u` on an
+/// exact P-wave and trained `c_p = √((λ+3μ)/ρ)`. PDE residual:
 /// ```text
-/// R = ρ ∂²u/∂t² − (λ + 2μ)∇(∇·u) − μ∇²u
+/// R = ρ ∂²u/∂t² − (λ + μ)∇(∇·u) − μ∇²u
 /// ```
-/// `R = 0` ⟺ u satisfies the governing equation.
+/// Derivatives come from one shared central stencil with physical steps:
+/// spatial steps from the collocation spread and `h_t = h_x / c_p`, with
+/// `c_p = √((λ+2μ)/ρ)` the fastest wave.
 /// # Errors
-/// - Propagates any [`crate::KwaversError`] returned by called functions.
+/// - [`crate::KwaversError::InvalidInput`] if `c_p` is not finite and
+///   positive or the input is not `[batch, 3]`; forward and backend errors.
 pub fn compute_elastic_wave_residual_2d<B, F, O>(
     forward_fn: F,
     input: &coeus_tensor::Tensor<f32, B>,
@@ -112,38 +119,27 @@ pub fn compute_elastic_wave_residual_2d<B, F, O>(
 where
     B: coeus_ops::BackendOps<f32> + coeus_ops::CpuBackend + Default,
     B::DeviceBuffer<f32>: coeus_core::CpuAddressableStorage<f32>,
-    F: Fn(&Var<f32, B>) -> O + Clone,
+    F: Fn(&Var<f32, B>) -> O,
     O: ForwardOutput<B>,
 {
-    let rho = rho as f32;
-    let p_wave_coeff = (lambda + 2.0 * mu) as f32;
-    let mu = mu as f32;
+    let p_wave_speed = ((lambda + 2.0 * mu) / rho).sqrt();
+    let stencil = CentralStencil::<B, _, 3>::physical(forward_fn, input, 0, p_wave_speed)?;
 
-    // Inertia: ρ ∂²u/∂t²
-    let d2u_x_dt2 = compute_second_time_derivative(forward_fn.clone(), input, 0)?;
-    let d2u_y_dt2 = compute_second_time_derivative(forward_fn.clone(), input, 1)?;
-    let accel_x = be(coeus_autograd::scalar_mul(&d2u_x_dt2, rho))?;
-    let accel_y = be(coeus_autograd::scalar_mul(&d2u_y_dt2, rho))?;
+    let accel = be(coeus_autograd::scalar_mul(&stencil.second(0)?, rho as f32))?;
+    let hessian = SpatialHessian::of(&stencil)?;
+    let (d_div_dx, d_div_dy) = hessian.gradient_of_divergence()?;
 
-    // P-wave term: (λ + 2μ)∇(∇·u)
-    let (d_div_dx, d_div_dy) = compute_gradient_of_divergence_2d(forward_fn.clone(), input)?;
-    let p_wave_x = be(coeus_autograd::scalar_mul(&d_div_dx, p_wave_coeff))?;
-    let p_wave_y = be(coeus_autograd::scalar_mul(&d_div_dy, p_wave_coeff))?;
-
-    // S-wave term: μ∇²u
-    let lap_u_x = compute_laplacian_2d(forward_fn.clone(), input, 0)?;
-    let lap_u_y = compute_laplacian_2d(forward_fn, input, 1)?;
-    let s_wave_x = be(coeus_autograd::scalar_mul(&lap_u_x, mu))?;
-    let s_wave_y = be(coeus_autograd::scalar_mul(&lap_u_y, mu))?;
-
-    let residual_x = be(coeus_autograd::sub(
-        &be(coeus_autograd::sub(&accel_x, &p_wave_x))?,
-        &s_wave_x,
-    ))?;
-    let residual_y = be(coeus_autograd::sub(
-        &be(coeus_autograd::sub(&accel_y, &p_wave_y))?,
-        &s_wave_y,
-    ))?;
-
-    Ok((residual_x, residual_y))
+    let residual = |component: usize, d_div: &Var<f32, B>| -> KwaversResult<Var<f32, B>> {
+        let p_term = be(coeus_autograd::scalar_mul(d_div, (lambda + mu) as f32))?;
+        let s_term = be(coeus_autograd::scalar_mul(
+            &hessian.laplacian(component)?,
+            mu as f32,
+        ))?;
+        let inertia = output_component(&accel, component)?;
+        be(coeus_autograd::sub(
+            &be(coeus_autograd::sub(&inertia, &p_term))?,
+            &s_term,
+        ))
+    };
+    Ok((residual(0, &d_div_dx)?, residual(1, &d_div_dy)?))
 }
