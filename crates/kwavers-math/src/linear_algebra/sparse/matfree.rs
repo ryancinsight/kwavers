@@ -409,4 +409,70 @@ mod tests {
             "iteration counts depend on ‖b‖: {iterations:?}"
         );
     }
+
+    /// Solve `A x = b` with `A = I + ½·S` (n = 16), `b` scaled to `‖b‖₂ =
+    /// b_norm`, under the default `LsqrConfig` (tolerance 1e-6, absolute
+    /// floors 1e-8). Returns the result, `x_true` and `b`.
+    fn solve_default_at_rhs_norm(b_norm: f64) -> (MatFreeResult, Vec<f64>, Vec<f64>) {
+        let op = BidiagonalOperator { n: 16 };
+        let x_unit: Vec<f64> = (0..16).map(|i| 1.0 + 0.1 * f64::from(i)).collect();
+        let mut b_unit = vec![0.0; 16];
+        op.matvec(&x_unit, &mut b_unit);
+        let scale = b_norm / norm(&b_unit);
+        let x_true: Vec<f64> = x_unit.iter().map(|v| v * scale).collect();
+        let b: Vec<f64> = b_unit.iter().map(|v| v * scale).collect();
+        let result = solve_lsqr_matfree(&op, &b, &LsqrConfig::default());
+        let mut ax = vec![0.0; 16];
+        op.matvec(&result.solution, &mut ax);
+        let residual: Vec<f64> = ax.iter().zip(&b).map(|(a, bi)| a - bi).collect();
+        // Documented contract: ‖r‖ ≤ max(atol, btol, tolerance·‖b‖).
+        let bound = 1e-8_f64.max(1e-6 * norm(&b));
+        assert!(
+            norm(&residual) <= bound,
+            "‖b‖ = {b_norm:e}: ‖r‖ = {:e} exceeds {bound:e}",
+            norm(&residual)
+        );
+        (result, x_true, b)
+    }
+
+    fn norm(v: &[f64]) -> f64 {
+        v.iter().map(|x| x * x).sum::<f64>().sqrt()
+    }
+
+    /// #1822 with the default config at ‖b‖ = 1e3: the old mapping passed
+    /// relative tolerance 1e-6·‖b‖ = 1e-3 to Athena and stopped at ~1e-3
+    /// relative accuracy. κ(A) ≤ 1.5/0.5 = 3, so ‖x − x*‖/‖x*‖ ≤ 3·1e-6.
+    #[test]
+    fn lsqr_reaches_requested_tolerance_at_large_rhs_norm() {
+        let (result, x_true, _) = solve_default_at_rhs_norm(1e3);
+        assert!(result.converged);
+        let err: Vec<f64> = result
+            .solution
+            .iter()
+            .zip(&x_true)
+            .map(|(x, t)| x - t)
+            .collect();
+        let rel = norm(&err) / norm(&x_true);
+        assert!(rel <= 3e-6, "relative error {rel:e}");
+    }
+
+    /// #1822 with the default config at ‖b‖ = 1e6 = 1/tolerance: the old
+    /// mapping made Athena's threshold `1e-6·‖b‖² = ‖b‖`, so the initial
+    /// residual already passed and LSQR returned x = 0 after zero iterations
+    /// as `InitialResidual`, reported converged.
+    #[test]
+    fn lsqr_does_not_accept_zero_iterate_when_rhs_norm_is_inverse_tolerance() {
+        let (result, x_true, b) = solve_default_at_rhs_norm(1e6);
+        assert!((norm(&b) - 1e6).abs() <= 1e-6 * 1e6);
+        assert!(result.converged);
+        assert!(result.iterations > 0, "returned the initial iterate");
+        let err: Vec<f64> = result
+            .solution
+            .iter()
+            .zip(&x_true)
+            .map(|(x, t)| x - t)
+            .collect();
+        let rel = norm(&err) / norm(&x_true);
+        assert!(rel <= 3e-6, "relative error {rel:e} (x = 0 gives 1)");
+    }
 }
