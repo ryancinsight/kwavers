@@ -147,9 +147,9 @@ impl PSTDSolver {
         // carries the homogeneous fast path. `c_ref = max(c0)` of these
         // samples is the reference speed of every acoustic solver (FDTD,
         // PSTD, GPU, axisymmetric; #1865), and it refuses a non-finite or
-        // non-positive cell.
+        // non-positive cell, density included.
         let materials = MaterialFields::sample(medium, &grid);
-        let c_ref = kwavers_math::fft::kspace_reference_speed(materials.c0.iter().copied())?;
+        let c_ref = materials.reference_speed()?;
         let (mut k_ops, kappa, k_max, _) = build_spectral_operators(&config, &grid, c_ref);
         let mut k_mag = compute_k_magnitude(&k_ops.kx, &k_ops.ky, &k_ops.kz);
 
@@ -210,7 +210,7 @@ impl PSTDSolver {
 
         let shape = (grid.nx, grid.ny, grid.nz);
         let shape3 = [grid.nx, grid.ny, grid.nz];
-        stability::validate(&config, &grid, c_ref, &materials.c0)?;
+        stability::validate(&config, &grid, c_ref, &materials.c0, absorption.as_ref())?;
 
         // The recorder holds the initial state plus one record per step, so
         // `nt` must leave room for that extra record. `nt` is caller input:

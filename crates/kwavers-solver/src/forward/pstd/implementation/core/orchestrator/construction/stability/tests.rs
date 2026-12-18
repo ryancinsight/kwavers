@@ -1,5 +1,7 @@
 //! The heterogeneous PSTD k-space gate (#1853).
 
+mod absorbing;
+
 use crate::forward::pstd::config::{BoundaryConfig, PSTDConfig};
 use crate::forward::pstd::PSTDSolver;
 use kwavers_core::error::KwaversResult;
@@ -8,13 +10,13 @@ use kwavers_medium::heterogeneous::HeterogeneousMedium;
 use kwavers_source::GridSource;
 use leto::Array3;
 
-const N: usize = 16;
-const DX: f64 = 1.0e-3;
+pub(super) const N: usize = 16;
+pub(super) const DX: f64 = 1.0e-3;
 const C_LOW: f64 = 1500.0;
-const C_HIGH: f64 = 3000.0;
+pub(super) const C_HIGH: f64 = 3000.0;
 
 /// x < 4 slow, the rest fast, uniform density.
-fn two_speed_medium(grid: &Grid) -> HeterogeneousMedium {
+pub(super) fn two_speed_medium(grid: &Grid) -> HeterogeneousMedium {
     let mut medium = HeterogeneousMedium::new(grid.nx, grid.ny, grid.nz, false);
     for i in 0..grid.nx {
         for j in 0..grid.ny {
@@ -30,7 +32,7 @@ fn two_speed_medium(grid: &Grid) -> HeterogeneousMedium {
 /// The uncorrected (κ = 1) Fourier-PSTD bound `2/(c_max·k_max)`, with
 /// `k_max = √3·π/dx` on the even `N³` grid (Liu 1997; k-Wave
 /// `checkStability.m` at `c_ref → 0`).
-fn fourier_limit() -> f64 {
+pub(super) fn fourier_limit() -> f64 {
     2.0 / (C_HIGH * 3.0_f64.sqrt() * std::f64::consts::PI / DX)
 }
 
@@ -50,7 +52,7 @@ fn build(dt: f64, corrected: bool) -> KwaversResult<PSTDSolver> {
 
 /// Peak |p| after `steps` steps from a checkerboard, the pattern the top mode
 /// projects onto.
-fn peak_after(solver: &mut PSTDSolver, steps: usize) -> f64 {
+pub(super) fn peak_after(solver: &mut PSTDSolver, steps: usize) -> f64 {
     let p = Array3::from_shape_fn(
         [N, N, N],
         |[i, j, k]| {
@@ -115,20 +117,20 @@ fn non_finite_sound_speed_is_refused() {
     let mut c0 = Array3::from_elem([N, N, N], C_HIGH);
     for corrected in [false, true] {
         config.spectral_correction.enabled = corrected;
-        assert!(super::validate(&config, &grid, C_HIGH, &c0).is_ok());
-        let err = super::validate(&config, &grid, f64::NAN, &c0).unwrap_err();
+        assert!(super::validate(&config, &grid, C_HIGH, &c0, None).is_ok());
+        let err = super::validate(&config, &grid, f64::NAN, &c0, None).unwrap_err();
         assert!(err.to_string().contains("finite"), "{err}");
         // c ≤ 0 too (#1865): the shared c_max fold refuses it.
         for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 0.0, -C_HIGH] {
             c0[[7, 7, 7]] = bad;
-            let err = super::validate(&config, &grid, C_HIGH, &c0).unwrap_err();
+            let err = super::validate(&config, &grid, C_HIGH, &c0, None).unwrap_err();
             assert!(err.to_string().contains("finite"), "c = {bad}: {err}");
         }
         c0[[7, 7, 7]] = C_HIGH;
     }
 
-    // End to end: the heterogeneous medium clamps a NaN up to its minimum
-    // physical speed, but an infinite speed reaches the sampled c0.
+    // End to end: the heterogeneous medium passes a non-finite speed through
+    // to the sampled c0, and construction refuses it.
     let mut medium = two_speed_medium(&grid);
     medium.sound_speed[[7, 7, 7]] = f64::INFINITY;
     let Err(err) = PSTDSolver::new(config, grid, &medium, GridSource::new_empty()) else {

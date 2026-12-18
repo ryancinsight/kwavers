@@ -63,9 +63,10 @@ impl Medium {
         }
         kwavers_math::fft::kspace_reference_speed(c_arr.iter().copied())
             .map_err(|e| PyValueError::new_err(format!("Invalid sound_speed: {e}")))?;
-        if rho_arr.iter().any(|&v| v <= 0.0) {
-            return Err(PyValueError::new_err("All density values must be positive"));
-        }
+        // The same finite-positive rule as the solvers' construction check
+        // (#1865); `v <= 0.0` let a NaN density through.
+        kwavers_math::fft::finite_positive_maximum("density", rho_arr.iter().copied())
+            .map_err(|e| PyValueError::new_err(format!("Invalid density: {e}")))?;
 
         let (nx, ny, nz) = (shape[0], shape[1], shape[2]);
         let mut het = HeterogeneousMedium::new_acoustic_only(nx, ny, nz, true);

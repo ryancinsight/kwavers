@@ -146,3 +146,49 @@ fn uniform_density_faces_equal_the_nodes() {
         assert!(same);
     }
 }
+
+/// A NaN density used to be floored to 1 kg/m³ by the heterogeneous medium's
+/// accessor and simulated as a 1 kg/m³ cell; it now reaches the sampled field
+/// and the shared construction check refuses it (#1865).
+#[test]
+fn non_physical_density_or_speed_is_refused_not_floored() {
+    use crate::heterogeneous::HeterogeneousMedium;
+    let grid = Grid::new(4, 3, 2, 1e-3, 1e-3, 1e-3).unwrap();
+    let mut medium = HeterogeneousMedium::new(4, 3, 2, false);
+    medium.sound_speed.fill(1500.0);
+    medium.density.fill(1000.0);
+    medium.sound_speed[[2, 1, 1]] = 2500.0;
+    assert_eq!(
+        MaterialFields::sample(&medium, &grid)
+            .reference_speed()
+            .unwrap(),
+        2500.0
+    );
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 0.0, -1000.0] {
+        medium.density[[1, 1, 0]] = bad;
+        let fields = MaterialFields::sample(&medium, &grid);
+        assert_eq!(fields.rho0[[1, 1, 0]].to_bits(), bad.to_bits());
+        let err = fields.reference_speed().unwrap_err();
+        assert!(err.to_string().contains("density"), "{bad}: {err}");
+    }
+    medium.density[[1, 1, 0]] = 1000.0;
+    medium.sound_speed[[0, 0, 0]] = f64::NAN;
+    let err = MaterialFields::sample(&medium, &grid)
+        .reference_speed()
+        .unwrap_err();
+    assert!(err.to_string().contains("sound_speed"), "{err}");
+}
+
+/// Finite positive values below the physical floor are still raised to it.
+#[test]
+fn finite_positive_density_keeps_its_floor() {
+    use crate::core::MIN_PHYSICAL_DENSITY;
+    use crate::heterogeneous::HeterogeneousMedium;
+    let grid = Grid::new(2, 2, 2, 1e-3, 1e-3, 1e-3).unwrap();
+    let mut medium = HeterogeneousMedium::new(2, 2, 2, false);
+    medium.sound_speed.fill(1500.0);
+    medium.density.fill(0.25 * MIN_PHYSICAL_DENSITY);
+    let fields = MaterialFields::sample(&medium, &grid);
+    assert!(fields.rho0.iter().all(|&rho| rho == MIN_PHYSICAL_DENSITY));
+    assert!(fields.reference_speed().is_ok());
+}

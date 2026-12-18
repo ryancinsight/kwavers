@@ -42,21 +42,110 @@ impl Default for GaussianConfig {
     }
 }
 
+/// Fundamental paraxial Gaussian beam of waist `w₀` at wavelength `λ`.
+///
+/// For propagation `exp(i(kz − ωt))` the solution of the paraxial wave
+/// equation `∇⊥²a + 2ik·∂a/∂z = 0` (Siegman 1986, *Lasers*, ch. 17,
+/// "Physical properties of Gaussian beams") is
+///
+/// ```text
+/// u(r, z) = (w₀/w(z))·exp(−r²/w(z)²)·exp(i(kz + k r²/(2R(z)) − arctan(z/z_R)))
+/// z_R = π w₀²/λ,   w(z) = w₀·√(1 + (z/z_R)²),   1/R(z) = z/(z² + z_R²)
+/// ```
+///
+/// with `z` measured from the waist along the axis and `r` from the axis.
+/// [`GaussianSource`] and the `kwavers-solver` validation reference evaluate
+/// the beam through this one type (#1274, #1882).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ParaxialGaussianBeam {
+    wave_number: f64,
+    waist_radius: f64,
+    rayleigh_range: f64,
+}
+
+impl ParaxialGaussianBeam {
+    /// Beam of waist radius `waist_radius` at `wavelength` (both in metres).
+    #[must_use]
+    pub fn new(wavelength: f64, waist_radius: f64) -> Self {
+        Self {
+            wave_number: TWO_PI / wavelength,
+            waist_radius,
+            rayleigh_range: PI * waist_radius.powi(2) / wavelength,
+        }
+    }
+
+    /// Wave number `k = 2π/λ` \[rad/m].
+    #[must_use]
+    pub fn wave_number(&self) -> f64 {
+        self.wave_number
+    }
+
+    /// Rayleigh range `z_R = π w₀²/λ` \[m].
+    #[must_use]
+    pub fn rayleigh_range(&self) -> f64 {
+        self.rayleigh_range
+    }
+
+    /// Beam radius `w(z) = w₀·√(1 + (z/z_R)²)` at axial distance `axial`
+    /// from the waist \[m].
+    #[must_use]
+    pub fn width(&self, axial: f64) -> f64 {
+        self.waist_radius * (axial / self.rayleigh_range).hypot(1.0)
+    }
+
+    /// Gouy phase `ψ(z) = arctan(z/z_R)` \[rad]; the field's phase lags the
+    /// plane wave `kz` by it.
+    #[must_use]
+    pub fn gouy_phase(&self, axial: f64) -> f64 {
+        (axial / self.rayleigh_range).atan()
+    }
+
+    /// Inverse wavefront radius of curvature `1/R(z) = z/(z² + z_R²)`
+    /// \[1/m], zero at the waist.
+    #[must_use]
+    pub fn inverse_curvature_radius(&self, axial: f64) -> f64 {
+        let scale = axial.hypot(self.rayleigh_range);
+        (axial / scale) / scale
+    }
+
+    /// Wavefront radius of curvature `R(z) = z·(1 + (z_R/z)²)` \[m],
+    /// infinite (a plane wavefront) at the waist.
+    #[must_use]
+    pub fn radius_of_curvature(&self, axial: f64) -> f64 {
+        self.inverse_curvature_radius(axial).recip()
+    }
+
+    /// Envelope `(w₀/w)·exp(−r²/w²)` and phase `kz + k r²/(2R) − ψ(z)` at
+    /// squared distance `radial_sq` from the axis and signed distance `axial`
+    /// from the waist.
+    #[must_use]
+    pub fn amplitude_and_phase(&self, radial_sq: f64, axial: f64) -> (f64, f64) {
+        let axial_ratio = axial / self.rayleigh_range;
+        let width_ratio = axial_ratio.hypot(1.0);
+        let radius = self.waist_radius * width_ratio;
+        let amplitude = (-radial_sq / radius.powi(2)).exp() / width_ratio;
+        let curvature_phase =
+            0.5 * self.wave_number * radial_sq * self.inverse_curvature_radius(axial);
+        let phase = self
+            .wave_number
+            .mul_add(axial, curvature_phase - axial_ratio.atan());
+        (amplitude, phase)
+    }
+}
+
 /// Gaussian beam source implementation
 #[derive(Debug)]
 pub struct GaussianSource {
     config: GaussianConfig,
     signal: Arc<dyn Signal>,
-    wave_number: f64,
+    beam: ParaxialGaussianBeam,
     direction: (f64, f64, f64),
-    rayleigh_range: f64,
 }
 
 impl GaussianSource {
     /// Create a new Gaussian beam source
     pub fn new(config: GaussianConfig, signal: Arc<dyn Signal>) -> Self {
-        let wave_number = TWO_PI / config.wavelength;
-        let rayleigh_range = PI * config.waist_radius.powi(2) / config.wavelength;
+        let beam = ParaxialGaussianBeam::new(config.wavelength, config.waist_radius);
         let (nx, ny, nz) = config.direction;
         let norm = nx.hypot(ny).hypot(nz);
         let direction = if norm.is_finite() && norm > 0.0 {
@@ -68,9 +157,8 @@ impl GaussianSource {
         Self {
             config,
             signal,
-            wave_number,
+            beam,
             direction,
-            rayleigh_range,
         }
     }
 
@@ -88,7 +176,7 @@ impl GaussianSource {
     /// Get the Rayleigh range (depth of focus)
     #[must_use]
     pub fn rayleigh_range(&self) -> f64 {
-        self.rayleigh_range
+        self.beam.rayleigh_range()
     }
 
     /// Get the focal point position
@@ -109,18 +197,8 @@ impl GaussianSource {
         let rz = (-axial).mul_add(nz, dz);
         let radial_sq = rx.mul_add(rx, ry.mul_add(ry, rz * rz));
 
-        let axial_ratio = axial / self.rayleigh_range;
-        let width_ratio = axial_ratio.hypot(1.0);
-        let radius = self.config.waist_radius * width_ratio;
-        let amplitude = (-radial_sq / radius.powi(2)).exp() / width_ratio;
-        // 1/R = z/(z² + z_R²), including zero curvature at the waist.
-        let scale = axial.hypot(self.rayleigh_range);
-        let inverse_curvature_radius = (axial / scale) / scale;
-        let curvature_phase = 0.5 * self.wave_number * radial_sq * inverse_curvature_radius;
-        let phase = self.wave_number.mul_add(
-            axial,
-            curvature_phase - axial_ratio.atan() + self.config.phase,
-        );
+        let (amplitude, phase) = self.beam.amplitude_and_phase(radial_sq, axial);
+        let phase = phase + self.config.phase;
 
         amplitude * phase.cos()
     }
@@ -207,7 +285,7 @@ impl Source for GaussianSource {
 
     fn rayleigh_range(&self) -> Option<f64> {
         // Rayleigh range: z_R = π * w0² / λ
-        Some(self.rayleigh_range)
+        Some(self.beam.rayleigh_range())
     }
 
     fn numerical_aperture(&self) -> Option<f64> {
@@ -222,7 +300,7 @@ impl Source for GaussianSource {
         // beam parameters. Approximate as the ratio of beam area at large
         // distance to area at waist: gain ≈ (w(z)/w0)² at far field
         // For simplicity, use a conservative estimate based on focusing geometry
-        let gain = TWO_PI * self.rayleigh_range / self.config.wavelength;
+        let gain = TWO_PI * self.beam.rayleigh_range() / self.config.wavelength;
         Some(gain)
     }
 }

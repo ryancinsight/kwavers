@@ -6,7 +6,9 @@
 use crate::heterogeneous::core::HeterogeneousMedium;
 use crate::{
     acoustic::AcousticProperties,
-    core::{ArrayAccess, CoreMedium, MIN_PHYSICAL_DENSITY, MIN_PHYSICAL_SOUND_SPEED},
+    core::{
+        floor_physical, ArrayAccess, CoreMedium, MIN_PHYSICAL_DENSITY, MIN_PHYSICAL_SOUND_SPEED,
+    },
 };
 use aequitas::systems::si::quantities::{
     Dimensionless, Frequency, MassDensity, ReciprocalLength, Velocity,
@@ -22,18 +24,23 @@ impl CoreMedium for HeterogeneousMedium {
     /// rather than being turned into a plausible positive speed by `max`.
     #[inline]
     fn sound_speed(&self, i: usize, j: usize, k: usize) -> Velocity<f64> {
-        let c = self.sound_speed[[i, j, k]];
-        Velocity::from_base(if c.is_finite() && c > 0.0 {
-            c.max(MIN_PHYSICAL_SOUND_SPEED)
-        } else {
-            c
-        })
+        Velocity::from_base(floor_physical(
+            self.sound_speed[[i, j, k]],
+            MIN_PHYSICAL_SOUND_SPEED,
+        ))
     }
 
-    /// Get density at grid point with physical limits
+    /// Get density at grid point with the floor for finite positive values.
+    ///
+    /// A NaN, infinite or non-positive density passes through, like the sound
+    /// speed, for the solvers' construction check to refuse (#1865); `max`
+    /// turned a NaN into 1 kg/m³.
     #[inline]
     fn density(&self, i: usize, j: usize, k: usize) -> MassDensity<f64> {
-        MassDensity::from_base(self.density[[i, j, k]].max(MIN_PHYSICAL_DENSITY))
+        MassDensity::from_base(floor_physical(
+            self.density[[i, j, k]],
+            MIN_PHYSICAL_DENSITY,
+        ))
     }
 
     /// Get nonlinearity parameter at grid point

@@ -1,45 +1,40 @@
-use kwavers_core::constants::fundamental::SOUND_SPEED_WATER_SIM;
-use kwavers_core::constants::numerical::MHZ_TO_HZ;
-use kwavers_core::constants::numerical::TWO_PI;
+//! k-space PSTD dispersion (#1883).
+//!
+//! The κ-corrected k-space PSTD has no numerical dispersion in a homogeneous
+//! medium with `c_ref = c` (Treeby & Cox 2010, J. Biomed. Opt. 15(2) 021314,
+//! §2.3; Tabei, Mast & Waag 2002, J. Acoust. Soc. Am. 111(1) 53, Eq. 18):
+//! every mode advances by exactly `ω·Δt = c·k·Δt`. The former test evaluated
+//! the second-order finite-difference formula `sin(kΔx/2)/(kΔx/2)` against a
+//! bound it always met, without running a solver; finite-difference
+//! dispersion belongs with the FDTD tests.
+
+use super::eigenmode::plane_wave_phase_error;
+
+/// Phase error after two periods (or more steps at coarse sampling).
+fn phase_error(ppw: usize, speed_scale: f64) -> (f64, f64) {
+    // Two wavelengths on the line; ~2 periods of travel at CFL 0.3.
+    let steps = ((2 * ppw) as f64 / 0.3).ceil() as usize;
+    plane_wave_phase_error(ppw, 2, 0.3, steps, speed_scale)
+}
 
 #[test]
-fn test_numerical_dispersion() {
-    // Test numerical dispersion for different PPW values
-    let frequencies = vec![0.5 * MHZ_TO_HZ, MHZ_TO_HZ, 2.0 * MHZ_TO_HZ, 5.0 * MHZ_TO_HZ];
-    let dx = 1e-3;
-    let _n = 64;
-
-    for freq in frequencies {
-        let wavelength = SOUND_SPEED_WATER_SIM / freq;
-        let ppw = wavelength / dx;
-
-        if ppw < 2.0 {
-            continue; // Skip under-resolved cases
-        }
-
-        // Theoretical phase velocity (no dispersion)
-        let c_theoretical = SOUND_SPEED_WATER_SIM;
-
-        // Numerical phase velocity (with dispersion)
-        let k = TWO_PI / wavelength;
-        let k_dx = k * dx;
-
-        // Second-order finite difference dispersion relation
-        let c_numerical = c_theoretical * (k_dx / 2.0).sin() / (k_dx / 2.0);
-
-        let dispersion_error = (c_numerical - c_theoretical).abs() / c_theoretical;
-
-        // Error should decrease with increasing PPW
-        let expected_error = 1.0 / ppw.powi(2); // Second-order accuracy
-
+fn kspace_pstd_is_dispersion_free_down_to_three_points_per_wavelength() {
+    for ppw in [3, 4, 8, 16] {
+        let (phase, amplitude) = phase_error(ppw, 1.0);
+        assert!(phase.abs() < 1e-9, "PPW {ppw}: phase error {phase:.3e} rad");
         assert!(
-            dispersion_error < expected_error * 10.0,
-            "Dispersion error at {} MHz: {:.4} (PPW: {:.1})",
-            freq / MHZ_TO_HZ,
-            dispersion_error,
-            ppw
+            (amplitude - 1.0).abs() < 1e-9,
+            "PPW {ppw}: amplitude {amplitude}"
         );
     }
-    // Reference PPW_MINIMUM to suppress dead_code lint
-    let _ = super::PPW_MINIMUM;
+}
+
+/// Negative control: a 0.1 % speed error moves the phase by `2π·0.001` per
+/// period travelled, far past the bound above.
+#[test]
+fn dispersion_check_detects_a_small_speed_error() {
+    for ppw in [3, 16] {
+        let (phase, _) = phase_error(ppw, 1.001);
+        assert!(phase.abs() > 1e-3, "PPW {ppw}: {phase:.3e} rad");
+    }
 }

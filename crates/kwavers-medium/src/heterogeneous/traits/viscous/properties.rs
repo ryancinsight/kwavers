@@ -1,6 +1,6 @@
 //! Viscous properties implementation for heterogeneous media
 
-use crate::core::MIN_PHYSICAL_DENSITY;
+use crate::core::{floor_physical, MIN_PHYSICAL_DENSITY};
 use crate::heterogeneous::core::HeterogeneousMedium;
 use crate::viscous::ViscousProperties;
 use aequitas::systems::si::quantities::{DynamicViscosity, KinematicViscosity};
@@ -29,9 +29,10 @@ impl ViscousProperties for HeterogeneousMedium {
     #[inline]
     fn kinematic_viscosity(&self, x: f64, y: f64, z: f64, grid: &Grid) -> KinematicViscosity {
         let mu = self.viscosity(x, y, z, grid).into_base();
-        let rho = self
-            .lookup_field(&self.density, x, y, z, grid)
-            .max(MIN_PHYSICAL_DENSITY);
+        let rho = floor_physical(
+            self.lookup_field(&self.density, x, y, z, grid),
+            MIN_PHYSICAL_DENSITY,
+        );
         KinematicViscosity::from_base(mu / rho)
     }
 }

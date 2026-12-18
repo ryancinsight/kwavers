@@ -36,6 +36,24 @@ pub const MIN_PHYSICAL_DENSITY: f64 = 1.0;
 /// Values below this floor indicate degenerate or uninitialized medium data.
 pub const MIN_PHYSICAL_SOUND_SPEED: f64 = 100.0;
 
+/// Raise a finite positive sample to `floor`; pass a non-finite or
+/// non-positive one through unchanged.
+///
+/// `NaN.max(floor)` is `floor`, so flooring every sample would turn a NaN or a
+/// negative cell into a plausible material value. Passing it through leaves it
+/// for the solvers' shared construction check
+/// ([`MaterialFields::reference_speed`](crate::MaterialFields::reference_speed))
+/// to refuse (#1865).
+#[inline]
+#[must_use]
+pub(crate) fn floor_physical(value: f64, floor: f64) -> f64 {
+    if value.is_finite() && value > 0.0 {
+        value.max(floor)
+    } else {
+        value
+    }
+}
+
 /// Core trait that all medium types must implement
 ///
 /// Provides the fundamental interface for accessing acoustic properties
