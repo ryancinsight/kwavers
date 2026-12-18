@@ -1,4 +1,4 @@
-use criterion::{criterion_group, Criterion};
+use criterion::{criterion_group, criterion_main, Criterion};
 use kwavers_solver::inverse::reconstruction::photoacoustic::{
     IterativeAlgorithm, PhotoacousticAlgorithm, PhotoacousticReconstructor,
     ReconstructionPhotoacousticConfig,
@@ -49,3 +49,4 @@ fn osem_reconstruction_benchmark(c: &mut Criterion) {
 }
 
 criterion_group!(benches, osem_reconstruction_benchmark);
+criterion_main!(benches);
