@@ -18,7 +18,9 @@
 use super::super::mems::CmutCell;
 use aequitas::systems::si::quantities::{Dimensionless, Length, ReciprocalLength, Time, Velocity};
 use aequitas::systems::si::units::{Meter, MeterPerSecond, PerMeter, Second};
-use leto::ArrayView2;
+use kwavers_core::error::KwaversResult;
+use kwavers_math::geometry::{delays, dot3, unit3};
+use leto::{Array1, ArrayView2};
 
 /// Conformal **delay-and-sum focusing** delays \`s` for a (possibly deformed)
 /// array focusing at `focus` \`m`.
@@ -27,69 +29,73 @@ use leto::ArrayView2;
 /// element's emission arrives at the focus simultaneously:
 /// `d_i/c + τ_i = d_max/c` for all `i`, so the farthest element fires first
 /// (`τ = 0`) and the nearest is delayed the most. Delays are non-negative.
+/// The law is the shared
+/// [`focus_firing_delays`](kwavers_math::geometry::delays::focus_firing_delays)
+/// (Szabo 2014, §7.3).
 ///
-/// Returns an empty vector if `positions` is empty or `c ≤ 0`.
+/// Returns an empty vector if `positions` is empty or non-finite, the focus is
+/// non-finite, `c` is not positive and finite, or every element sits on the
+/// focus.
 #[must_use]
 pub fn focusing_delays(
     positions: &ArrayView2<f64>,
     focus: [Length<f64>; 3],
     c: Velocity<f64>,
 ) -> Vec<Time<f64>> {
-    let n = positions.shape()[0];
     let focus = focus.map(|coordinate| coordinate.in_unit::<Meter>());
-    let c = c.in_unit::<MeterPerSecond>();
-    if n == 0 || c <= 0.0 {
-        return Vec::new();
-    }
-    let distances: Vec<f64> = (0..n)
-        .map(|i| {
-            let dx = focus[0] - positions[[i, 0]];
-            let dy = focus[1] - positions[[i, 1]];
-            let dz = focus[2] - positions[[i, 2]];
-            dz.mul_add(dz, dx.mul_add(dx, dy * dy)).sqrt()
-        })
-        .collect();
-    let d_max = distances.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-    distances
-        .iter()
-        .map(|&d| Time::from_unit::<Second>((d_max - d) / c))
-        .collect()
+    seconds(delays::focus_firing_delays(
+        &rows(positions),
+        focus,
+        c.in_unit::<MeterPerSecond>(),
+    ))
 }
 
-/// Far-field **plane-wave steering** delays \`s` toward unit direction `dir`.
+/// Far-field **plane-wave steering** delays \`s` toward direction `dir`.
 ///
-/// `τ_i = (p_max − r_i·d̂)/c` where `p_i = r_i·d̂` is the projection of element
-/// `i` onto the steering direction. Wavefronts then align along `dir`; the
-/// most-advanced element (largest projection) fires first (`τ = 0`).
-/// `dir` is normalized internally. Returns empty if `positions` is empty,
-/// `c ≤ 0`, or `dir` is the zero vector.
+/// `τ_i = (r_i·d̂ − min_j r_j·d̂)/c`: a plane wave travelling along `d̂` reaches
+/// `r` at `t₀ + r·d̂/c`, so the most upstream element (smallest projection)
+/// fires first (`τ = 0`) and the beam leaves along `+d̂`. This is the far-field
+/// limit of [`focusing_delays`] for a focus far along `d̂`, and the law is the
+/// shared
+/// [`plane_wave_firing_delays`](kwavers_math::geometry::delays::plane_wave_firing_delays)
+/// (Szabo 2014, §7.3).
+///
+/// `dir` is normalized internally. Returns empty if `positions` is empty or
+/// non-finite, `c` is not positive and finite, or `dir` is zero or non-finite.
 #[must_use]
 pub fn steering_delays(
     positions: &ArrayView2<f64>,
     dir: [f64; 3],
     c: Velocity<f64>,
 ) -> Vec<Time<f64>> {
-    let n = positions.shape()[0];
-    let c = c.in_unit::<MeterPerSecond>();
-    let norm = dir[2]
-        .mul_add(dir[2], dir[0].mul_add(dir[0], dir[1] * dir[1]))
-        .sqrt();
-    if n == 0 || c <= 0.0 || norm <= 0.0 {
+    let Some(dir) = unit3(dir) else {
         return Vec::new();
-    }
-    let u = [dir[0] / norm, dir[1] / norm, dir[2] / norm];
-    let proj: Vec<f64> = (0..n)
-        .map(|i| {
-            positions[[i, 2]].mul_add(
-                u[2],
-                positions[[i, 0]].mul_add(u[0], positions[[i, 1]] * u[1]),
-            )
-        })
-        .collect();
-    let p_max = proj.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-    proj.iter()
-        .map(|&p| Time::from_unit::<Second>((p_max - p) / c))
+    };
+    seconds(delays::plane_wave_firing_delays(
+        &rows(positions),
+        dir,
+        c.in_unit::<MeterPerSecond>(),
+    ))
+}
+
+/// Element positions of an `n×3` view as rows for the shared delay laws.
+fn rows(positions: &ArrayView2<f64>) -> Vec<[f64; 3]> {
+    (0..positions.shape()[0])
+        .map(|i| [positions[[i, 0]], positions[[i, 1]], positions[[i, 2]]])
         .collect()
+}
+
+/// Typed delays from a shared delay law; a refused law gives no delays.
+fn seconds(delays: KwaversResult<Array1<f64>>) -> Vec<Time<f64>> {
+    delays.map_or_else(
+        |_| Vec::new(),
+        |delays| {
+            delays
+                .iter()
+                .map(|&t| Time::from_unit::<Second>(t))
+                .collect()
+        },
+    )
 }
 
 /// Per-element local **Menger curvature** \[1/m] of the array centreline from
@@ -106,7 +112,7 @@ pub fn per_element_curvature(positions: &ArrayView2<f64>) -> Vec<ReciprocalLengt
     }
     let row = |i: usize| [positions[[i, 0]], positions[[i, 1]], positions[[i, 2]]];
     let sub = |a: [f64; 3], b: [f64; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-    let norm = |v: [f64; 3]| v[2].mul_add(v[2], v[0].mul_add(v[0], v[1] * v[1])).sqrt();
+    let norm = |v: [f64; 3]| dot3(v, v).sqrt();
     let cross = |a: [f64; 3], b: [f64; 3]| {
         [
             a[1].mul_add(b[2], -(a[2] * b[1])),
@@ -177,11 +183,6 @@ mod tests {
         a
     }
 
-    fn distance(p: [f64; 3], q: [f64; 3]) -> f64 {
-        let d = [p[0] - q[0], p[1] - q[1], p[2] - q[2]];
-        d[2].mul_add(d[2], d[0].mul_add(d[0], d[1] * d[1])).sqrt()
-    }
-
     fn sound_speed() -> Velocity<f64> {
         Velocity::from_unit::<MeterPerSecond>(SOUND_SPEED_WATER_SIM)
     }
@@ -206,7 +207,8 @@ mod tests {
         let arrival: Vec<f64> = (0..5)
             .map(|i| {
                 let r = [pos[[i, 0]], pos[[i, 1]], pos[[i, 2]]];
-                distance(r, [0.0, 0.0, 10e-3]) / SOUND_SPEED_WATER_SIM + tau[i].in_unit::<Second>()
+                kwavers_math::geometry::distance3(r, [0.0, 0.0, 10e-3]) / SOUND_SPEED_WATER_SIM
+                    + tau[i].in_unit::<Second>()
             })
             .collect();
         let a0 = arrival[0];
@@ -265,20 +267,76 @@ mod tests {
         let broadside = steering_delays(&pos.view(), [0.0, 0.0, 1.0], sound_speed());
         assert!(broadside.iter().all(|t| t.into_base().abs() < 1e-15));
 
-        // Along +x: projections increase with index ⇒ delays decrease linearly.
+        // Along +x: projections increase with index ⇒ delays increase
+        // linearly; the upstream element (index 0) fires first (#1355: the old
+        // expectation had the downstream element first, which steers to −d̂).
         let along = steering_delays(&pos.view(), [1.0, 0.0, 0.0], sound_speed());
-        let step = along[0].into_base() - along[1].into_base();
+        let step = along[1].into_base() - along[0].into_base();
         assert!(step > 0.0);
         for i in 0..3 {
             assert!(
-                (along[i].into_base() - along[i + 1].into_base() - step).abs() < 1e-15,
+                (along[i + 1].into_base() - along[i].into_base() - step).abs() < 1e-15,
                 "linear ramp"
             );
         }
         assert!(
-            along[3].into_base().abs() < 1e-15,
-            "leading element fires first"
+            along[0].into_base().abs() < 1e-15,
+            "upstream element fires first"
         );
+    }
+
+    /// #1355: a plane wave steered to +20° must peak at +20°, not −20°.
+    ///
+    /// Array factor `|Σ_i exp(j(k x_i sin a − ω τ_i))|` for a drive `s(t − τ_i)`
+    /// (Szabo 2014, §7.3); the steering law must also equal the far-field limit
+    /// of the focusing law, a focus 10 m away along the same direction.
+    #[test]
+    fn steering_twenty_degrees_peaks_at_plus_twenty_and_matches_far_focus() {
+        let pitch = 0.3e-3;
+        let rows: Vec<[f64; 3]> = (0..16)
+            .map(|i| [(f64::from(i) - 7.5) * pitch, 0.0, 0.0])
+            .collect();
+        let pos = positions(&rows);
+        let theta = 20.0_f64.to_radians();
+        let dir = [theta.sin(), 0.0, theta.cos()];
+        let c = 1540.0;
+        let speed = Velocity::from_unit::<MeterPerSecond>(c);
+        let tau: Vec<f64> = steering_delays(&pos.view(), dir, speed)
+            .iter()
+            .map(|t| t.in_unit::<Second>())
+            .collect();
+        assert_eq!(tau.len(), 16);
+
+        let omega = 2.0 * std::f64::consts::PI * 5.0e6;
+        let k = omega / c;
+        let mut best = (f64::NEG_INFINITY, 0.0_f64);
+        for step in -9000..=9000 {
+            let a = (f64::from(step) * 0.01).to_radians();
+            let (re, im) = rows.iter().zip(&tau).fold((0.0, 0.0), |(re, im), (r, &t)| {
+                let phase = (k * r[0]).mul_add(a.sin(), -omega * t);
+                (re + phase.cos(), im + phase.sin())
+            });
+            let af = re.hypot(im);
+            if af > best.0 {
+                best = (af, a);
+            }
+        }
+        assert!(
+            (best.1.to_degrees() - 20.0).abs() < 0.05,
+            "beam must peak at +20°, got {}°",
+            best.1.to_degrees()
+        );
+
+        let far = 10.0;
+        let focus = [meters(far * dir[0]), meters(0.0), meters(far * dir[2])];
+        let focus_tau = focusing_delays(&pos.view(), focus, speed);
+        for (s, f) in tau.iter().zip(&focus_tau) {
+            assert!(
+                (s - f.in_unit::<Second>()).abs() < 1e-9,
+                "steering {s} s vs far focus {} s",
+                f.in_unit::<Second>()
+            );
+        }
     }
 
     /// Per-element curvature is zero for a collinear (flat) array and equals
