@@ -45,8 +45,8 @@ impl Default for GaussianConfig {
 /// Fundamental paraxial Gaussian beam of waist `w₀` at wavelength `λ`.
 ///
 /// For propagation `exp(i(kz − ωt))` the solution of the paraxial wave
-/// equation `∇⊥²a + 2ik·∂a/∂z = 0` (Siegman 1986, *Lasers*, §16.4, Eqs.
-/// 16.45–16.48) is
+/// equation `∇⊥²a + 2ik·∂a/∂z = 0` (Siegman 1986, *Lasers*, ch. 17,
+/// "Physical properties of Gaussian beams") is
 ///
 /// ```text
 /// u(r, z) = (w₀/w(z))·exp(−r²/w(z)²)·exp(i(kz + k r²/(2R(z)) − arctan(z/z_R)))
@@ -100,6 +100,21 @@ impl ParaxialGaussianBeam {
         (axial / self.rayleigh_range).atan()
     }
 
+    /// Inverse wavefront radius of curvature `1/R(z) = z/(z² + z_R²)`
+    /// \[1/m], zero at the waist.
+    #[must_use]
+    pub fn inverse_curvature_radius(&self, axial: f64) -> f64 {
+        let scale = axial.hypot(self.rayleigh_range);
+        (axial / scale) / scale
+    }
+
+    /// Wavefront radius of curvature `R(z) = z·(1 + (z_R/z)²)` \[m],
+    /// infinite (a plane wavefront) at the waist.
+    #[must_use]
+    pub fn radius_of_curvature(&self, axial: f64) -> f64 {
+        self.inverse_curvature_radius(axial).recip()
+    }
+
     /// Envelope `(w₀/w)·exp(−r²/w²)` and phase `kz + k r²/(2R) − ψ(z)` at
     /// squared distance `radial_sq` from the axis and signed distance `axial`
     /// from the waist.
@@ -109,10 +124,8 @@ impl ParaxialGaussianBeam {
         let width_ratio = axial_ratio.hypot(1.0);
         let radius = self.waist_radius * width_ratio;
         let amplitude = (-radial_sq / radius.powi(2)).exp() / width_ratio;
-        // 1/R = z/(z² + z_R²), including zero curvature at the waist.
-        let scale = axial.hypot(self.rayleigh_range);
-        let inverse_curvature_radius = (axial / scale) / scale;
-        let curvature_phase = 0.5 * self.wave_number * radial_sq * inverse_curvature_radius;
+        let curvature_phase =
+            0.5 * self.wave_number * radial_sq * self.inverse_curvature_radius(axial);
         let phase = self
             .wave_number
             .mul_add(axial, curvature_phase - axial_ratio.atan());

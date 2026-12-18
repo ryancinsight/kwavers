@@ -7,10 +7,15 @@
 //! - Saleh & Teich (2007) "Fundamentals of Photonics", Ch. 3
 
 use kwavers_core::constants::numerical::TWO_PI;
+use kwavers_source::ParaxialGaussianBeam;
 use leto::Array2;
 use std::f64::consts::PI;
 
-/// Analytical Gaussian beam parameters
+/// Analytical Gaussian beam parameters.
+///
+/// Every beam quantity is evaluated through kwavers-source's
+/// [`ParaxialGaussianBeam`], the one paraxial Gaussian beam that
+/// `GaussianSource` and `validation::GaussianBeam` also use (#1882).
 #[derive(Debug, Clone)]
 pub struct GaussianBeamParameters {
     /// Beam waist radius (minimum radius)
@@ -32,43 +37,40 @@ impl GaussianBeamParameters {
         Self { w0, lambda, z_r, k }
     }
 
+    /// The shared beam these parameters describe.
+    #[must_use]
+    pub fn beam(&self) -> ParaxialGaussianBeam {
+        ParaxialGaussianBeam::new(self.lambda, self.w0)
+    }
+
     /// Beam radius at distance z: w(z) = w0 * sqrt(1 + (`z/z_R)²`)
     #[must_use]
     pub fn beam_radius(&self, z: f64) -> f64 {
-        self.w0 * (z / self.z_r).mul_add(z / self.z_r, 1.0).sqrt()
+        self.beam().width(z)
     }
 
-    /// Radius of curvature: R(z) = z * (1 + (`z_R/z)²`)
+    /// Radius of curvature: R(z) = z * (1 + (`z_R/z)²`), infinite at the waist
     #[must_use]
     pub fn radius_of_curvature(&self, z: f64) -> f64 {
-        if z.abs() < 1e-10 {
-            f64::INFINITY
-        } else {
-            z * (self.z_r / z).mul_add(self.z_r / z, 1.0)
-        }
+        self.beam().radius_of_curvature(z)
     }
 
     /// Gouy phase: ψ(z) = `arctan(z/z_R)`
     #[must_use]
     pub fn gouy_phase(&self, z: f64) -> f64 {
-        (z / self.z_r).atan()
+        self.beam().gouy_phase(z)
     }
 
-    /// Field amplitude at (r, z) in paraxial approximation
+    /// Field magnitude `|u(r, z)| = (w₀/w(z))·exp(−r²/w(z)²)` of the
+    /// three-dimensional paraxial beam. Its phase, `kz + k r²/(2R) − ψ(z)`,
+    /// is [`ParaxialGaussianBeam::amplitude_and_phase`]'s second value.
+    ///
+    /// The `w₀/w` factor keeps the transverse power `∫|u|² dA` constant in
+    /// `z`; the former `√(w₀/w)` is the two-dimensional (one transverse
+    /// axis) factor and let the 3D power grow as `w(z)`.
     #[must_use]
     pub fn field_amplitude(&self, r: f64, z: f64) -> f64 {
-        let w_z = self.beam_radius(z);
-        let _r_c = self.radius_of_curvature(z);
-        let _psi = self.gouy_phase(z);
-
-        // Amplitude factor
-        let amp = (self.w0 / w_z).sqrt();
-
-        // Gaussian envelope
-        let gauss = (-r * r / (w_z * w_z)).exp();
-
-        // Phase factor (ignoring for amplitude)
-        amp * gauss
+        self.beam().amplitude_and_phase(r * r, z).0
     }
 
     /// Intensity at (r, z): I(r,z) = |E(r,z)|²
@@ -170,16 +172,20 @@ mod tests {
         let params = GaussianBeamParameters::new(5e-3, 1.5e-3);
 
         // Total power should be conserved
+        // ±25.6 mm holds the beam out to w(2 z_R) = √5·w₀ ≈ 11 mm without
+        // truncating its power.
         let dx = 0.1e-3;
-        let n = 256;
+        let n = 512;
 
         let p0 = compute_total_power(&params, 0.0, n, dx);
         let p1 = compute_total_power(&params, params.z_r, n, dx);
         let p2 = compute_total_power(&params, 2.0 * params.z_r, n, dx);
 
-        // Power should be conserved (within numerical error)
-        assert_relative_eq!(p0, p1, epsilon = 0.01);
-        assert_relative_eq!(p0, p2, epsilon = 0.01);
+        // Power is conserved to 1 % relative; the powers are ~1e-5, so an
+        // absolute epsilon of 0.01 passed any amplitude. The 2D factor
+        // √(w₀/w) grows the power by √2 at z_R and fails this.
+        assert_relative_eq!(p0, p1, max_relative = 0.01);
+        assert_relative_eq!(p0, p2, max_relative = 0.01);
     }
 
     fn compute_total_power(params: &GaussianBeamParameters, z: f64, n: usize, dx: f64) -> f64 {

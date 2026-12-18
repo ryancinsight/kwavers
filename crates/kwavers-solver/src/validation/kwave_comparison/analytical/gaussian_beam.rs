@@ -7,7 +7,7 @@ use kwavers_source::ParaxialGaussianBeam;
 
 /// Analytical solution for Gaussian beam propagation (paraxial approximation).
 ///
-/// # Mathematical Specification (Siegman 1986, *Lasers*, §16.4)
+/// # Mathematical Specification (Siegman 1986, *Lasers*, ch. 17)
 ///
 /// ```text
 /// p(r, z, t) = A₀(w₀/w(z)) exp(−r²/w(z)²) sin(k z − ωt + k r²/(2R(z)) − ψ(z))
