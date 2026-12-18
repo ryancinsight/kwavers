@@ -122,18 +122,16 @@ impl AmrConservativeInterpolator {
     /// Prolongation: coarse to fine
     #[must_use]
     pub fn prolongate(&self, coarse: &Array3<f64>) -> Array3<f64> {
-        let [nx, ny, nz] = coarse.shape();
-        let mut fine = Array3::zeros((nx * 2, ny * 2, nz * 2));
-
         match self.scheme {
-            AmrInterpolationScheme::Linear => Self::linear_prolongation(coarse, &mut fine),
-            AmrInterpolationScheme::Cubic => Self::cubic_prolongation(coarse, &mut fine),
+            AmrInterpolationScheme::Linear => Self::linear_prolongation(coarse),
+            AmrInterpolationScheme::Cubic => Self::cubic_prolongation(coarse),
             AmrInterpolationScheme::Conservative => {
-                Self::conservative_prolongation(coarse, &mut fine)
+                let [nx, ny, nz] = coarse.shape();
+                let mut fine = Array3::zeros((nx * 2, ny * 2, nz * 2));
+                Self::conservative_prolongation(coarse, &mut fine);
+                fine
             }
         }
-
-        fine
     }
 
     /// Restriction: fine to coarse
@@ -153,44 +151,46 @@ impl AmrConservativeInterpolator {
         coarse
     }
 
-    /// Linear prolongation (injection with linear interpolation)
-    fn linear_prolongation(coarse: &Array3<f64>, fine: &mut Array3<f64>) {
-        let [nx, ny, nz] = coarse.shape();
+    /// Trilinear prolongation by 2 along every axis (kwavers#1868).
+    ///
+    /// Vertex convention: fine node `2i + a` (`a ∈ {0, 1}`) sits at coarse
+    /// coordinate `i + a/2`. The 3-D operator is the tensor product of the 1-D
+    /// linear prolongation applied once per axis, so every one of the eight
+    /// children of a coarse node is written: the injected corner, the three
+    /// edge midpoints (mean of 2 coarse nodes), the three face centres (mean of
+    /// 4) and the cell centre (mean of 8): the trilinear interpolation operator
+    /// of Briggs, Henson & McCormick, *A Multigrid Tutorial* (2nd ed., 2000),
+    /// ch. 3, extended to 3-D as a tensor product. The last child along an
+    /// axis lies half a coarse step beyond the last coarse node and is
+    /// linearly extrapolated from the final two nodes, so affine fields are
+    /// reproduced exactly everywhere (an axis with one node is copied).
+    fn linear_prolongation(coarse: &Array3<f64>) -> Array3<f64> {
+        let along_x = Self::linear_prolongation_along(coarse, 0);
+        let along_xy = Self::linear_prolongation_along(&along_x, 1);
+        Self::linear_prolongation_along(&along_xy, 2)
+    }
 
-        for i in 0..nx {
-            for j in 0..ny {
-                for k in 0..nz {
-                    let val = coarse[[i, j, k]];
-
-                    // Direct injection
-                    fine[[2 * i, 2 * j, 2 * k]] = val;
-
-                    // Linear interpolation for other points
-                    if i < nx - 1 {
-                        fine[[2 * i + 1, 2 * j, 2 * k]] = 0.5 * (val + coarse[[i + 1, j, k]]);
-                    }
-                    if j < ny - 1 {
-                        fine[[2 * i, 2 * j + 1, 2 * k]] = 0.5 * (val + coarse[[i, j + 1, k]]);
-                    }
-                    if k < nz - 1 {
-                        fine[[2 * i, 2 * j, 2 * k + 1]] = 0.5 * (val + coarse[[i, j, k + 1]]);
-                    }
-
-                    // Trilinear for interior points
-                    if i < nx - 1 && j < ny - 1 && k < nz - 1 {
-                        fine[[2 * i + 1, 2 * j + 1, 2 * k + 1]] = 0.125
-                            * (coarse[[i, j, k]]
-                                + coarse[[i + 1, j, k]]
-                                + coarse[[i, j + 1, k]]
-                                + coarse[[i + 1, j + 1, k]]
-                                + coarse[[i, j, k + 1]]
-                                + coarse[[i + 1, j, k + 1]]
-                                + coarse[[i, j + 1, k + 1]]
-                                + coarse[[i + 1, j + 1, k + 1]]);
-                    }
-                }
+    /// 1-D linear prolongation by 2 along `axis`, leaving the other axes as is.
+    fn linear_prolongation_along(source: &Array3<f64>, axis: usize) -> Array3<f64> {
+        let shape = source.shape();
+        let n = shape[axis];
+        let mut fine_shape = shape;
+        fine_shape[axis] = 2 * n;
+        Array3::from_shape_fn(fine_shape, |index| {
+            let node = |coarse_index: usize| {
+                let mut at = index;
+                at[axis] = coarse_index;
+                source[at]
+            };
+            let i = index[axis] / 2;
+            if index[axis] % 2 == 0 || n == 1 {
+                node(i)
+            } else if i + 1 < n {
+                0.5 * (node(i) + node(i + 1))
+            } else {
+                1.5_f64.mul_add(node(i), -0.5 * node(i - 1))
             }
-        }
+        })
     }
 
     /// Conservative prolongation (preserves integral)
@@ -234,9 +234,9 @@ impl AmrConservativeInterpolator {
     /// applications where the refinement factor is typically 2:1.
     ///
     /// Full cubic implementation deferred to Sprint 122+ pending performance requirements.
-    fn cubic_prolongation(coarse: &Array3<f64>, fine: &mut Array3<f64>) {
+    fn cubic_prolongation(coarse: &Array3<f64>) -> Array3<f64> {
         // Use linear prolongation - sufficient for 2:1 refinement ratios
-        Self::linear_prolongation(coarse, fine);
+        Self::linear_prolongation(coarse)
     }
 
     /// Linear restriction (averaging)
@@ -293,3 +293,7 @@ impl AmrConservativeInterpolator {
         Self::linear_restriction(fine, coarse);
     }
 }
+
+#[cfg(test)]
+#[path = "interpolation_tests.rs"]
+mod tests;
