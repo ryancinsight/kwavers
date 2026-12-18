@@ -1,6 +1,6 @@
 use super::*;
 use kwavers_core::constants::fundamental::{DENSITY_WATER_NOMINAL, SOUND_SPEED_WATER_SIM};
-use kwavers_medium::HomogeneousMedium;
+use kwavers_medium::{heterogeneous::HeterogeneousMedium, HomogeneousMedium};
 
 /// Test helper: Create a 64³ grid with homogeneous medium
 /// Used in Test Matrix: 64³ | Homogeneous | Plane wave
@@ -184,4 +184,68 @@ fn test_calculate_stable_dt() {
         (dt - expected_dt).abs() < 1e-20,
         "CFL calculation should be correct"
     );
+}
+
+fn create_fast_inclusion() -> (Grid, HeterogeneousMedium) {
+    let grid = Grid::new(32, 32, 32, 0.1e-3, 0.2e-3, 0.3e-3).unwrap();
+    let mut medium = HeterogeneousMedium::new(32, 32, 32, false);
+    medium.sound_speed.fill(1500.0);
+    medium.density.fill(1000.0);
+    medium.sound_speed[[1, 1, 1]] = 3000.0;
+    (grid, medium)
+}
+
+#[test]
+fn stable_dt_resolves_fast_inclusion_and_rejects_invalid_cells() {
+    let (grid, mut medium) = create_fast_inclusion();
+    // Provider's centered gradient/divergence CFL policy; use the known
+    // inclusion speed and finest spacing, not another production reduction.
+    let expected_dt = 0.5 * 0.1e-3 / 3000.0;
+    let actual = calculate_stable_dt(&grid, &medium).unwrap();
+    assert!((actual - expected_dt).abs() < 1e-20);
+    let params = provider_params(&grid, actual * CFL_SAFETY_FACTOR).unwrap();
+    let expected_provider_dt = (0.9 * expected_dt) as f32;
+    assert_eq!(params.dt(), expected_provider_dt);
+    for index in [[0, 0, 0], [1, 1, 1], [31, 31, 31]] {
+        for invalid in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 0.0, -0.0, -1.0] {
+            let previous = medium.sound_speed[index];
+            medium.sound_speed[index] = invalid;
+            let error = calculate_stable_dt(&grid, &medium).unwrap_err();
+            assert!(error.to_string().contains("sound_speed"), "{error}");
+            medium.sound_speed[index] = previous;
+        }
+    }
+}
+
+#[test]
+#[ignore = "Requires a real WGPU dispatch; software-Vulkan and hardware parity CI execute this test"]
+fn fast_inclusion_real_fdtd_provider_parity() {
+    let (grid, mut medium) = create_fast_inclusion();
+    let report =
+        validate_gpu_cpu_equivalence(&grid, &medium, 4).expect("valid fast-inclusion problem");
+    assert!(
+        report.failure_reason.is_none() && report.passed(),
+        "real provider dispatch did not pass: {report:?}"
+    );
+    assert_eq!(report.total_points, 32 * 32 * 32);
+    assert!(report.cpu_peak_pressure.is_finite() && report.cpu_peak_pressure > 0.0);
+    assert!(report.gpu_peak_pressure.is_finite() && report.gpu_peak_pressure > 0.0);
+
+    // Test the inclusion itself at the same physical time, not just the
+    // global timestep. The independent CPU stencil sees a material pressure
+    // change relative to the uniform control at the fast cell.
+    let params = provider_params(&grid, 0.9 * 0.5 * 0.1e-3 / 3000.0).unwrap();
+    let initial = initial_pressure(&grid).unwrap();
+    let heterogeneous = run_simulation_cpu(
+        &medium_values(&grid, &medium).unwrap(),
+        4,
+        params,
+        initial.clone(),
+    )
+    .unwrap();
+    medium.sound_speed[[1, 1, 1]] = 1500.0;
+    let uniform = run_simulation_cpu(&medium_values(&grid, &medium).unwrap(), 4, params, initial)
+        .unwrap();
+    let fast_cell = flat_index(1, 1, 1, grid.nx, grid.ny);
+    assert!((heterogeneous[fast_cell] - uniform[fast_cell]).abs() > 0.2);
 }
