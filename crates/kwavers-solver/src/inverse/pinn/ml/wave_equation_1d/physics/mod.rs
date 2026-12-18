@@ -35,7 +35,7 @@
 //!   - Enforces data fidelity constraint
 //!
 //! - **L_pde**: Mean squared error of PDE residual at collocation points
-//!   - L_pde = (1/M) Σⱼ (∂²u/∂t² - c²∂²u/∂x²)²
+//!   - L_pde = (1/M) Σⱼ (∂²u/∂t² - c²∂²u/∂x²)² / c⁴, the residual in units of ∂²u/∂x²
 //!   - Enforces wave equation physics constraint
 //!
 //! - **L_bc**: Mean squared error of boundary condition violations
@@ -47,20 +47,14 @@
 //! - λ_pde: Weight for physics constraint (typical: 1.0-10.0)
 //! - λ_bc: Weight for boundary enforcement (typical: 10.0-100.0)
 //!
-//! ### Automatic Differentiation for Second Derivatives
+//! ### Second Derivatives
 //!
-//! **Challenge**: Computing second derivatives ∂²u/∂x², ∂²u/∂t² requires nested differentiation.
-//!
-//! **Algorithm**:
-//! 1. Enable gradient tracking for input coordinates: x' = require_grad(x), t' = require_grad(t)
-//! 2. Forward pass: u = network(x', t')
-//! 3. First derivative via backward: ∂u/∂x = grad(u, x'), ∂u/∂t = grad(u, t')
-//! 4. Second derivative via re-forward and backward:
-//!    - u_x = network(x'', t) where x'' = require_grad(x)
-//!    - ∂²u/∂x² = grad(u_x, x'')
-//!
-//! **Note**: Coeus autodiff computes exact gradients via backpropagation, avoiding
-//! numerical differentiation errors from finite differences.
+//! `coeus_autograd` has no double backward: one `backward()` on a
+//! `requires_grad` input yields a *first* derivative, as a tensor detached
+//! from the weights. ∂²u/∂x² and ∂²u/∂t² therefore come from the shared
+//! central stencil (`autodiff_utils::CentralStencil`) over forward passes,
+//! which keeps the residual on the weight graph. Steps are physical: `h_x`
+//! from the spread of the collocation batch and `h_t = h_x / c`.
 //!
 //! ### Energy Conservation Validation
 //!
@@ -114,9 +108,10 @@
 
 use crate::inverse::pinn::be;
 use coeus_autograd::Var;
-use kwavers_core::error::{KwaversError, KwaversResult};
+use kwavers_core::error::KwaversResult;
 
 use super::{config::LossWeights, network::PinnWave1D};
+use crate::inverse::pinn::ml::autodiff_utils::{split_columns, stack_columns, CentralStencil};
 
 #[cfg(test)]
 mod tests;
@@ -126,33 +121,15 @@ where
     B::DeviceBuffer<f32>:
         coeus_core::CpuAddressableStorage<f32> + coeus_core::CpuAddressableStorageMut<f32>,
 {
-    /// Compute PDE residual using automatic differentiation
+    /// Compute the PDE residual `r = ∂²u/∂t² − c²∂²u/∂x²` of the 1D wave
+    /// equation (d'Alembert 1747) at the collocation points.
     ///
-    /// Calculates the residual of the 1D wave equation: r = ∂²u/∂t² - c²∂²u/∂x²
-    ///
-    /// For a perfect solution to the wave equation, the residual should be zero everywhere.
-    /// During PINN training, minimizing the squared residual enforces the physics constraint.
-    ///
-    /// ## Mathematical Specification
-    ///
-    /// **Wave Equation**: ∂²u/∂t² = c²∂²u/∂x²
-    ///
-    /// **Residual Definition**: r(x,t) = ∂²u/∂t² - c²∂²u/∂x²
-    ///
-    /// **Target**: r(x,t) ≈ 0 for all (x,t) in the domain
-    ///
-    /// ## Implementation Details
-    ///
-    /// Second derivatives are computed via automatic differentiation:
-    /// 1. Create gradient-trackable inputs: x' = require_grad(x), t' = require_grad(t)
-    /// 2. Forward pass: u = network(x', t')
-    /// 3. Backward pass: gradients = u.backward()
-    /// 4. Extract first derivatives: ∂u/∂x = x'.grad(gradients), ∂u/∂t = t'.grad(gradients)
-    /// 5. Re-forward for second derivatives (nested autodiff)
-    ///
-    /// **Note**: The current implementation follows the pattern from `acoustic_wave.rs`
-    /// for autodiff compatibility. Each forward-backward cycle computes first derivatives;
-    /// we re-run to approximate second derivatives.
+    /// Both second derivatives come from one central stencil over forward
+    /// passes (`autodiff_utils::CentralStencil`) with `h_x = 1.9e-2·L_x`,
+    /// `L_x` the spread of `x`, and `h_t = h_x / c`. The residual stays on the
+    /// network's weight graph, so `pde_loss` back-propagates, and computing
+    /// it accumulates no gradient. Before kwavers #1445 one `backward()` per
+    /// "second" derivative gave `u_t − c²u_x`, detached from the weights.
     ///
     /// # Arguments
     ///
@@ -162,21 +139,13 @@ where
     ///
     /// # Returns
     ///
-    /// PDE residual values r(x,t) [batch_size, 1]
-    ///
-    /// # Convergence Criterion
-    ///
-    /// **Theorem**: For a well-trained PINN, ||r||² → 0 as training progresses.
-    ///
-    /// Typical convergence targets:
-    /// - Initial: ||r||² ~ 1e0 - 1e1
-    /// - Mid-training: ||r||² ~ 1e-2 - 1e-3
-    /// - Well-trained: ||r||² < 1e-4
+    /// PDE residual values r(x,t) [batch_size, 1]; zero for an exact solution
+    /// up to the stencil's `O(h²)` truncation.
     ///
     /// # Errors
     ///
-    /// - Propagates any [`crate::KwaversError`] from model forwards
-    ///   and autograd ops.
+    /// - [`crate::KwaversError::InvalidInput`] for a non-positive wave speed or
+    ///   mismatched columns; forward and backend errors otherwise.
     ///
     pub fn compute_pde_residual(
         &self,
@@ -184,52 +153,16 @@ where
         t: &Var<f32, B>,
         wave_speed: f64,
     ) -> KwaversResult<Var<f32, B>> {
+        let input = stack_columns([x, t])?;
+        let forward = |input: &Var<f32, B>| -> KwaversResult<Var<f32, B>> {
+            let [x, t] = split_columns::<B, 2>(input)?;
+            self.forward(&x, &t)
+        };
+        let stencil = CentralStencil::<B, _, 2>::physical(forward, &input, 1, wave_speed)?;
         let c_squared = (wave_speed * wave_speed) as f32;
-        let x_grad = be(Var::new(x.tensor.clone(), true))?;
-        let u_for_x_deriv = self.forward(&x_grad, t)?;
-        u_for_x_deriv
-            .backward()
-            .map_err(|error| KwaversError::InternalError(format!("1D x derivative: {error}")))?;
-        let _du_dx = x_grad.grad().ok_or_else(|| {
-            KwaversError::InternalError("1D x derivative did not produce a gradient".into())
-        })?;
-
-        let x_grad_2 = be(Var::new(x.tensor.clone(), true))?;
-        let u_xx = self.forward(&x_grad_2, t)?;
-        u_xx.backward().map_err(|error| {
-            KwaversError::InternalError(format!("1D x second derivative: {error}"))
-        })?;
-        let d2u_dx2 = x_grad_2.grad().ok_or_else(|| {
-            KwaversError::InternalError("1D x second derivative did not produce a gradient".into())
-        })?;
-
-        let t_grad = be(Var::new(t.tensor.clone(), true))?;
-        let u_for_t_deriv = self.forward(x, &t_grad)?;
-        u_for_t_deriv
-            .backward()
-            .map_err(|error| KwaversError::InternalError(format!("1D t derivative: {error}")))?;
-        let _du_dt = t_grad.grad().ok_or_else(|| {
-            KwaversError::InternalError("1D t derivative did not produce a gradient".into())
-        })?;
-
-        let t_grad_2 = be(Var::new(t.tensor.clone(), true))?;
-        let u_tt = self.forward(x, &t_grad_2)?;
-        u_tt.backward().map_err(|error| {
-            KwaversError::InternalError(format!("1D t second derivative: {error}"))
-        })?;
-        let d2u_dt2 = t_grad_2.grad().ok_or_else(|| {
-            KwaversError::InternalError("1D t second derivative did not produce a gradient".into())
-        })?;
-
-        // Wrap the extracted (already-detached) second derivatives as fresh
-        // leaves: the weight gradients they contribute to the physics loss
-        // were already accumulated by the four `backward()` calls above, so
-        // this residual value itself does not need further grad-tracking.
-        let d2u_dt2 = be(Var::new(d2u_dt2, false))?;
-        let d2u_dx2 = be(Var::new(d2u_dx2, false))?;
         be(coeus_autograd::sub(
-            &d2u_dt2,
-            &be(coeus_autograd::scalar_mul(&d2u_dx2, c_squared))?,
+            &stencil.second(1)?,
+            &be(coeus_autograd::scalar_mul(&stencil.second(0)?, c_squared))?,
         ))
     }
 
@@ -259,6 +192,7 @@ where
     ///
     /// Tuple of `(total_loss, data_loss, pde_loss, bc_loss)` where each is a
     /// scalar tensor with shape `[1]`.
+    /// `pde_loss` is `mean((r / c²)²)`, the residual in units of `∂²u/∂x²`.
     ///
     /// # Errors
     ///
@@ -286,9 +220,14 @@ where
             &data_diff, &data_diff,
         ))?))?;
 
+        // L_pde = mean((r / c²)²): the residual in units of u_xx, so the PDE
+        // weight is independent of c. Unscaled, a live residual (#1445) of
+        // order c²u_xx ~ 1e5 dominates the loss and diverges the optimizer.
         let residual = self.compute_pde_residual(x_collocation, t_collocation, wave_speed)?;
+        let inv_c_squared = (1.0 / (wave_speed * wave_speed)) as f32;
+        let scaled = be(coeus_autograd::scalar_mul(&residual, inv_c_squared))?;
         let pde_loss = be(coeus_autograd::mean(&be(coeus_autograd::mul(
-            &residual, &residual,
+            &scaled, &scaled,
         ))?))?;
 
         let u_pred_boundary = self.forward(x_boundary, t_boundary)?;
