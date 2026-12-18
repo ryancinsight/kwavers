@@ -150,3 +150,70 @@ fn octree_coarsens_only_where_every_marker_is_negative() {
     octree.update_refinement(&markers).unwrap();
     assert_eq!(octree.node_count(), 1);
 }
+
+#[test]
+fn cubic_prolongation_reproduces_cubic_polynomial_while_linear_differs() {
+    let eval = |x: f64, y: f64, z: f64| {
+        0.2 * x * x * x - 0.5 * x * x + 1.3 * y * y * y - 0.7 * z * z + 0.4 * x * y * z + 2.0
+    };
+    let coarse = Array3::from_shape_fn([5, 5, 5], |[i, j, k]| eval(i as f64, j as f64, k as f64));
+    let cubic_interp = AmrConservativeInterpolator::with_scheme(AmrInterpolationScheme::Cubic);
+    let linear_interp = AmrConservativeInterpolator::with_scheme(AmrInterpolationScheme::Linear);
+    assert_eq!(cubic_interp.scheme(), AmrInterpolationScheme::Cubic);
+    assert_eq!(linear_interp.scheme(), AmrInterpolationScheme::Linear);
+    assert_eq!(
+        AmrConservativeInterpolator::new().scheme(),
+        AmrInterpolationScheme::Conservative
+    );
+
+    let cubic = cubic_interp.prolongate(&coarse);
+    let linear = linear_interp.prolongate(&coarse);
+
+    let mut max_cubic_err = 0.0_f64;
+    let mut max_linear_err = 0.0_f64;
+    for fi in 0..cubic.shape()[0] {
+        for fj in 0..cubic.shape()[1] {
+            for fk in 0..cubic.shape()[2] {
+                let expected = eval(
+                    0.5 * fi as f64 - 0.25,
+                    0.5 * fj as f64 - 0.25,
+                    0.5 * fk as f64 - 0.25,
+                );
+                max_cubic_err = max_cubic_err.max((cubic[[fi, fj, fk]] - expected).abs());
+                max_linear_err = max_linear_err.max((linear[[fi, fj, fk]] - expected).abs());
+            }
+        }
+    }
+
+    assert!(
+        max_cubic_err < 1e-11,
+        "cubic prolongation max error {max_cubic_err} exceeds tolerance"
+    );
+    assert!(
+        max_linear_err > 1e-2,
+        "expected linear prolongation to show curvature error on cubic field, got {max_linear_err}"
+    );
+}
+
+#[test]
+fn cubic_prolongation_handles_quadratic_and_short_axes() {
+    // Axis length 3 uses quadratic Lagrange (exact for quadratic in y);
+    // axis lengths 1 and 2 fall back to cell-centred linear (exact for affine in z).
+    let eval = |x: f64, y: f64, z: f64| 1.25 + 0.5 * x - 0.3 * y * y + 0.75 * y + 2.0 * z;
+    let coarse = Array3::from_shape_fn([1, 3, 2], |[i, j, k]| eval(i as f64, j as f64, k as f64));
+    let fine =
+        AmrConservativeInterpolator::with_scheme(AmrInterpolationScheme::Cubic).prolongate(&coarse);
+    assert_eq!(fine.shape(), [2, 6, 4]);
+    for fi in 0..2 {
+        for fj in 0..6 {
+            for fk in 0..4 {
+                let expected = eval(0.0, 0.5 * fj as f64 - 0.25, 0.5 * fk as f64 - 0.25);
+                let actual = fine[[fi, fj, fk]];
+                assert!(
+                    (actual - expected).abs() < 1e-12,
+                    "fine[{fi},{fj},{fk}] = {actual}, expected {expected}"
+                );
+            }
+        }
+    }
+}

@@ -6,15 +6,12 @@ use kwavers_grid::Bounds;
 use leto::Array3;
 
 /// Interpolation scheme for refinement/coarsening
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AmrInterpolationScheme {
     /// Linear interpolation
     Linear,
-    /// Cubic interpolation (not implemented yet).
-    ///
-    /// Currently identical to [`AmrInterpolationScheme::Linear`]: prolongation
-    /// is the cell-centred trilinear operator and restriction is the 2×2×2
-    /// average, so a cubic field is not reproduced.
+    /// Cell-centred 4-point cubic Lagrange interpolation (quadratic at length 3,
+    /// linear at length ≤ 2).
     Cubic,
     /// Conservative interpolation
     Conservative,
@@ -36,9 +33,19 @@ impl AmrConservativeInterpolator {
     /// Create a new conservative interpolator
     #[must_use]
     pub fn new() -> Self {
-        Self {
-            scheme: AmrInterpolationScheme::Conservative,
-        }
+        Self::with_scheme(AmrInterpolationScheme::Conservative)
+    }
+
+    /// Create an interpolator using the specified scheme.
+    #[must_use]
+    pub const fn with_scheme(scheme: AmrInterpolationScheme) -> Self {
+        Self { scheme }
+    }
+
+    /// Return the configured interpolation scheme.
+    #[must_use]
+    pub const fn scheme(&self) -> AmrInterpolationScheme {
+        self.scheme
     }
 
     /// Interpolate field to refined mesh using octree structure
@@ -51,10 +58,12 @@ impl AmrConservativeInterpolator {
     /// This is not yet the coarse–fine synchronisation of Berger & Colella
     /// (1989) §3, which replaces a covered coarse cell with the average of
     /// its *evolved* fine cells: no fine-level data is stored yet
-    /// (kwavers#1405). The only scheme a constructor sets is
+    /// (kwavers#1405). By default [`Self::new`] selects
     /// [`AmrInterpolationScheme::Conservative`], whose restriction inverts
     /// its prolongation, so the result equals `field` until fine-level
-    /// storage exists.
+    /// storage exists; [`Self::with_scheme`] selects
+    /// [`AmrInterpolationScheme::Linear`] or [`AmrInterpolationScheme::Cubic`]
+    /// prolongation.
     ///
     /// A child's bounds are mapped onto the lattice relative to the octree
     /// root ([`kwavers_grid::Bounds::cell_index_ranges`], kwavers#1405), so
@@ -246,17 +255,61 @@ impl AmrConservativeInterpolator {
         }
     }
 
-    /// Cubic prolongation (higher-order interpolation)
+    /// Cell-centred 4-point cubic Lagrange prolongation by 2 along every axis (kwavers#1895).
     ///
-    /// Currently uses linear interpolation as cubic spline interpolation requires
-    /// solving tridiagonal systems for each dimension which adds computational complexity.
-    /// Linear interpolation is second-order accurate which is sufficient for AMR
-    /// applications where the refinement factor is typically 2:1.
-    ///
-    /// Full cubic implementation deferred to Sprint 122+ pending performance requirements.
+    /// Evaluates the local cubic Lagrange interpolant at fine cell centres
+    /// `i - 1/4` (`2 * i`, window `s = i.saturating_sub(2).min(n - 4)`) and
+    /// `i + 1/4` (`2 * i + 1`, window `s = i.saturating_sub(1).min(n - 4)`) for
+    /// `n >= 4`, 3-point quadratic Lagrange for `n == 3`, and reuses
+    /// [`Self::linear_prolongation_along`] for `n <= 2` (Trottenberg, Oosterlee
+    /// & Schüller, *Multigrid*, 2001, §2.8.4). Reproduces every 3D polynomial
+    /// of degree at most 3 in each coordinate across the entire fine grid when
+    /// `nx, ny, nz >= 4`, and satisfies `restrict(prolongate(affine)) == affine`.
     fn cubic_prolongation(coarse: &Array3<f64>) -> Array3<f64> {
-        // Use linear prolongation - sufficient for 2:1 refinement ratios
-        Self::linear_prolongation(coarse)
+        let along_x = Self::cubic_prolongation_along(coarse, 0);
+        let along_xy = Self::cubic_prolongation_along(&along_x, 1);
+        Self::cubic_prolongation_along(&along_xy, 2)
+    }
+
+    fn cubic_prolongation_along(source: &Array3<f64>, axis: usize) -> Array3<f64> {
+        let shape = source.shape();
+        let n = shape[axis];
+        if n <= 2 {
+            return Self::linear_prolongation_along(source, axis);
+        }
+        let mut fine_shape = shape;
+        fine_shape[axis] = 2 * n;
+        Array3::from_shape_fn(fine_shape, |index| {
+            let cell = |coarse_index: usize| {
+                let mut at = index;
+                at[axis] = coarse_index;
+                source[at]
+            };
+            let f = index[axis];
+            let i = f / 2;
+            let x = if f % 2 == 0 {
+                i as f64 - 0.25
+            } else {
+                i as f64 + 0.25
+            };
+            if n == 3 {
+                let l0 = 0.5 * (x - 1.0) * (x - 2.0);
+                let l1 = -x * (x - 2.0);
+                let l2 = 0.5 * x * (x - 1.0);
+                return l0 * cell(0) + l1 * cell(1) + l2 * cell(2);
+            }
+            let s = if f % 2 == 0 {
+                i.saturating_sub(2).min(n - 4)
+            } else {
+                i.saturating_sub(1).min(n - 4)
+            };
+            let t = x - s as f64;
+            let l0 = (t - 1.0) * (t - 2.0) * (t - 3.0) / -6.0;
+            let l1 = t * (t - 2.0) * (t - 3.0) / 2.0;
+            let l2 = t * (t - 1.0) * (t - 3.0) / -2.0;
+            let l3 = t * (t - 1.0) * (t - 2.0) / 6.0;
+            l0 * cell(s) + l1 * cell(s + 1) + l2 * cell(s + 2) + l3 * cell(s + 3)
+        })
     }
 
     /// Linear restriction (averaging)
@@ -303,13 +356,9 @@ impl AmrConservativeInterpolator {
         Self::linear_restriction(fine, coarse);
     }
 
-    /// Cubic restriction
-    ///
-    /// Currently uses linear restriction for computational efficiency.
-    /// Cubic restriction would require weighted averaging with cubic kernel support
-    /// which is rarely needed in practice as simple averaging is conservative.
+    /// Cubic restriction uses uniform cell-volume averaging (the same discrete
+    /// conservation operator as [`Self::conservative_restriction`]).
     fn cubic_restriction(fine: &Array3<f64>, coarse: &mut Array3<f64>) {
-        // Linear restriction is sufficient for most AMR applications
         Self::linear_restriction(fine, coarse);
     }
 }
