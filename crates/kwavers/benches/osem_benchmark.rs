@@ -6,11 +6,13 @@ use kwavers_solver::inverse::reconstruction::photoacoustic::{
 use leto::Array2;
 
 fn osem_reconstruction_benchmark(c: &mut Criterion) {
-    let grid_size = [16, 16, 16]; // 4096 voxels
+    // The time-of-flight system is dense (rows = samples × sensors):
+    // 6400 × 512 keeps it at ~26 MB.
+    let grid_size = [16, 16, 2]; // 512 voxels
     let n_sensors = 64;
 
-    // Create random sensor data
-    let sensor_data = Array2::zeros((n_sensors, 100)); // 100 samples
+    // Time-major record `[n_time, n_sensors]`, as `iterative_reconstruction` takes.
+    let sensor_data = Array2::zeros((100, n_sensors)); // 100 samples
     let sensor_positions: Vec<[f64; 3]> = (0..n_sensors)
         .map(|i| [i as f64 * 0.001, 0.0, 0.0])
         .collect();
@@ -33,6 +35,11 @@ fn osem_reconstruction_benchmark(c: &mut Criterion) {
     };
 
     let reconstructor = PhotoacousticReconstructor::new(config);
+
+    // Time the reconstruction, not an input-validation error path.
+    reconstructor
+        .iterative_reconstruction(sensor_data.view(), &sensor_positions, grid_size)
+        .expect("OSEM bench record matches the sensors");
 
     c.bench_function("osem_reconstruction", |b| {
         b.iter(|| {
