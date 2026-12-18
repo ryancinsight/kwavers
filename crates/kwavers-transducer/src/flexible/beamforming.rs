@@ -19,7 +19,7 @@ use super::super::mems::CmutCell;
 use aequitas::systems::si::quantities::{Dimensionless, Length, ReciprocalLength, Time, Velocity};
 use aequitas::systems::si::units::{Meter, MeterPerSecond, PerMeter, Second};
 use kwavers_core::error::KwaversResult;
-use kwavers_math::geometry::delays;
+use kwavers_math::geometry::{delays, dot3, unit3};
 use leto::{Array1, ArrayView2};
 
 /// Conformal **delay-and-sum focusing** delays \`s` for a (possibly deformed)
@@ -68,15 +68,12 @@ pub fn steering_delays(
     dir: [f64; 3],
     c: Velocity<f64>,
 ) -> Vec<Time<f64>> {
-    let norm = dir[2]
-        .mul_add(dir[2], dir[0].mul_add(dir[0], dir[1] * dir[1]))
-        .sqrt();
-    if !(norm.is_finite() && norm > 0.0) {
+    let Some(dir) = unit3(dir) else {
         return Vec::new();
-    }
+    };
     seconds(delays::plane_wave_firing_delays(
         &rows(positions),
-        dir.map(|component| component / norm),
+        dir,
         c.in_unit::<MeterPerSecond>(),
     ))
 }
@@ -115,7 +112,7 @@ pub fn per_element_curvature(positions: &ArrayView2<f64>) -> Vec<ReciprocalLengt
     }
     let row = |i: usize| [positions[[i, 0]], positions[[i, 1]], positions[[i, 2]]];
     let sub = |a: [f64; 3], b: [f64; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-    let norm = |v: [f64; 3]| v[2].mul_add(v[2], v[0].mul_add(v[0], v[1] * v[1])).sqrt();
+    let norm = |v: [f64; 3]| dot3(v, v).sqrt();
     let cross = |a: [f64; 3], b: [f64; 3]| {
         [
             a[1].mul_add(b[2], -(a[2] * b[1])),
@@ -186,11 +183,6 @@ mod tests {
         a
     }
 
-    fn distance(p: [f64; 3], q: [f64; 3]) -> f64 {
-        let d = [p[0] - q[0], p[1] - q[1], p[2] - q[2]];
-        d[2].mul_add(d[2], d[0].mul_add(d[0], d[1] * d[1])).sqrt()
-    }
-
     fn sound_speed() -> Velocity<f64> {
         Velocity::from_unit::<MeterPerSecond>(SOUND_SPEED_WATER_SIM)
     }
@@ -215,7 +207,8 @@ mod tests {
         let arrival: Vec<f64> = (0..5)
             .map(|i| {
                 let r = [pos[[i, 0]], pos[[i, 1]], pos[[i, 2]]];
-                distance(r, [0.0, 0.0, 10e-3]) / SOUND_SPEED_WATER_SIM + tau[i].in_unit::<Second>()
+                kwavers_math::geometry::distance3(r, [0.0, 0.0, 10e-3]) / SOUND_SPEED_WATER_SIM
+                    + tau[i].in_unit::<Second>()
             })
             .collect();
         let a0 = arrival[0];

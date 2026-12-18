@@ -81,10 +81,7 @@ fn triangulation_recovers_true_position_from_exact_ranges() {
     let truth = [5.0 * mm, 8.0 * mm, 12.0 * mm];
     let ranges: Vec<f64> = reflectors
         .iter()
-        .map(|r| {
-            let d = [truth[0] - r[0], truth[1] - r[1], truth[2] - r[2]];
-            d[2].mul_add(d[2], d[0].mul_add(d[0], d[1] * d[1])).sqrt()
-        })
+        .map(|&r| kwavers_math::geometry::distance3(truth, r))
         .collect();
     let solution = CalibrationManager::new()
         .triangulate_position(&ranges, &reflectors)

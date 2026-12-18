@@ -5,6 +5,7 @@ use aequitas::systems::si::quantities::{Angle, Dimensionless, Length};
 use aequitas::systems::si::units::{Meter, Radian};
 use kwavers_core::error::KwaversResult;
 use kwavers_grid::Grid;
+use kwavers_math::geometry::distance3;
 use leto::{Array2, Array3};
 
 impl CalibrationManager {
@@ -86,13 +87,7 @@ impl CalibrationManager {
             let mut best_match = 0;
 
             for (j, reflector) in reflectors.iter().enumerate() {
-                let dist = (peak[2] - reflector[2])
-                    .mul_add(
-                        peak[2] - reflector[2],
-                        (peak[1] - reflector[1])
-                            .mul_add(peak[1] - reflector[1], (peak[0] - reflector[0]).powi(2)),
-                    )
-                    .sqrt();
+                let dist = distance3(*peak, *reflector);
 
                 if dist < min_dist {
                     min_dist = dist;

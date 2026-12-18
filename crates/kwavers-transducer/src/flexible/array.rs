@@ -17,6 +17,7 @@ use aequitas::systems::si::quantities::{
     Dimensionless, EnergyPerVolume, Length, Pressure, Time, Velocity,
 };
 use aequitas::systems::si::units::{Meter, NewtonPerMeter, Pascal, Second};
+use kwavers_math::geometry::{dot3, unit3};
 
 /// Flexible transducer array with real-time geometry tracking
 #[derive(Debug)]
@@ -155,7 +156,7 @@ impl FlexibleTransducerArray {
                 _ => combine([(-1.0, i - 1), (1.0, i + 1), (0.0, i)]),
             };
             let normal = Self::surface_normal(
-                unit(tangent),
+                unit3(tangent),
                 (i < previous.shape()[0]).then(|| row(previous, i)),
             );
             for (axis, value) in normal.into_iter().enumerate() {
@@ -173,11 +174,11 @@ impl FlexibleTransducerArray {
                 .into_iter()
                 .chain([[0.0, 0.0, 1.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]]);
         for candidate in candidates {
-            let Some(c) = unit(candidate) else { continue };
+            let Some(c) = unit3(candidate) else { continue };
             let Some(t) = tangent else { return c };
-            let along = dot(c, t);
+            let along = dot3(c, t);
             // Reject candidates within ~0.6° of the tangent.
-            if let Some(n) = unit([
+            if let Some(n) = unit3([
                 along.mul_add(-t[0], c[0]),
                 along.mul_add(-t[1], c[1]),
                 along.mul_add(-t[2], c[2]),
@@ -333,16 +334,6 @@ impl FlexibleTransducerArray {
         );
         super::beamforming::cmut_flex_apodization(&curvatures, cell)
     }
-}
-
-fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
-    a[2].mul_add(b[2], a[0].mul_add(b[0], a[1] * b[1]))
-}
-
-/// `v/|v|`, or `None` for a zero or non-finite vector.
-fn unit(v: [f64; 3]) -> Option<[f64; 3]> {
-    let norm = dot(v, v).sqrt();
-    (norm.is_finite() && norm > 0.0).then(|| v.map(|component| component / norm))
 }
 
 impl Source for FlexibleTransducerArray {
