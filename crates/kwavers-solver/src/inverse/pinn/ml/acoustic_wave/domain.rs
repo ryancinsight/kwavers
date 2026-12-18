@@ -3,13 +3,14 @@
 use super::types::{AcousticBoundarySpec, AcousticProblemType, PinnAcousticBoundaryType};
 use crate::inverse::pinn::be;
 use crate::inverse::pinn::ml::adapters::source::PinnAcousticSource;
+use crate::inverse::pinn::ml::autodiff_utils::{split_columns, stack_columns, CentralStencil};
 use crate::inverse::pinn::ml::physics::{
     BoundaryPosition, InitialConditionSpec, PhysicsLossWeights, PhysicsValidationMetric,
     PinnBoundaryComponent, PinnBoundaryConditionSpec, PinnCouplingInterface,
     PinnDomainPhysicsParameters, PinnPhysicsCouplingType, SimulationPhysicsDomain,
 };
 use coeus_autograd::Var;
-use kwavers_core::error::{KwaversError, KwaversResult};
+use kwavers_core::error::KwaversResult;
 use std::collections::HashMap;
 
 /// Acoustic wave physics domain implementation
@@ -91,60 +92,28 @@ where
         t: &Var<f32, B>,
         physics_params: &PinnDomainPhysicsParameters,
     ) -> KwaversResult<Var<f32, B>> {
-        // First derivatives are not needed by the residual itself (only the
-        // second derivatives below and the raw field `p` for the nonlinear
-        // term), so this is a plain forward pass.
-        let p = model.forward(x, y, t)?;
-
-        let x_grad_2 = be(Var::new(x.tensor.clone(), true))?;
-        let p_x_for_xx = model.forward(&x_grad_2, y, t)?;
-        p_x_for_xx.backward().map_err(|error| {
-            KwaversError::InternalError(format!("acoustic x derivative: {error}"))
-        })?;
-        let p_xx = be(Var::new(
-            x_grad_2.grad().ok_or_else(|| {
-                KwaversError::InternalError(
-                    "acoustic x derivative did not produce a gradient".into(),
-                )
-            })?,
-            false,
-        ))?;
-
-        let y_grad_2 = be(Var::new(y.tensor.clone(), true))?;
-        let p_y_for_yy = model.forward(x, &y_grad_2, t)?;
-        p_y_for_yy.backward().map_err(|error| {
-            KwaversError::InternalError(format!("acoustic y derivative: {error}"))
-        })?;
-        let p_yy = be(Var::new(
-            y_grad_2.grad().ok_or_else(|| {
-                KwaversError::InternalError(
-                    "acoustic y derivative did not produce a gradient".into(),
-                )
-            })?,
-            false,
-        ))?;
-
-        let t_grad_2 = be(Var::new(t.tensor.clone(), true))?;
-        let p_t_for_tt = model.forward(x, y, &t_grad_2)?;
-        p_t_for_tt.backward().map_err(|error| {
-            KwaversError::InternalError(format!("acoustic t derivative: {error}"))
-        })?;
-        let p_tt = be(Var::new(
-            t_grad_2.grad().ok_or_else(|| {
-                KwaversError::InternalError(
-                    "acoustic t derivative did not produce a gradient".into(),
-                )
-            })?,
-            false,
-        ))?;
-
-        let laplacian = be(coeus_autograd::add(&p_xx, &p_yy))?;
-
+        // Linear wave equation p_tt = c²∇²p, plus the Westervelt term when
+        // nonlinear. Every derivative comes from one shared central stencil
+        // over forward passes with physical steps, so the residual stays on
+        // the weight graph. Before kwavers #1448 each "second" derivative
+        // was one detached `backward()`, i.e. a first derivative.
         let c = physics_params
             .material_properties
             .get("wave_speed")
             .copied()
             .unwrap_or(self.wave_speed);
+        let input = stack_columns([x, y, t])?;
+        let forward = |input: &Var<f32, B>| -> KwaversResult<Var<f32, B>> {
+            let [x, y, t] = split_columns::<B, 3>(input)?;
+            model.forward(&x, &y, &t)
+        };
+        let stencil = CentralStencil::<B, _, 3>::physical(forward, &input, 2, c)?;
+        let (p_t, p_tt) = stencil.first_and_second(2)?;
+        let laplacian = be(coeus_autograd::add(
+            &stencil.second(0)?,
+            &stencil.second(1)?,
+        ))?;
+
         let c_squared = (c * c) as f32;
         let mut residual = be(coeus_autograd::sub(
             &p_tt,
@@ -164,24 +133,11 @@ where
                 //   R = p_tt - c²∇²p - β/(ρ₀c²) * ∂²(p²)/∂t²
                 // coeff = β/(ρ₀c²), not β/(ρ₀c⁴).
                 let coeff = (beta / (rho_0 * (c * c))) as f32;
-
-                let t_grad_for_pt = be(Var::new(t.tensor.clone(), true))?;
-                let p_for_pt = model.forward(x, y, &t_grad_for_pt)?;
-                p_for_pt.backward().map_err(|error| {
-                    KwaversError::InternalError(format!("acoustic nonlinear t derivative: {error}"))
-                })?;
-                let p_t = be(Var::new(
-                    t_grad_for_pt.grad().ok_or_else(|| {
-                        KwaversError::InternalError(
-                            "acoustic nonlinear t derivative did not produce a gradient".into(),
-                        )
-                    })?,
-                    false,
-                ))?;
+                let p = stencil.center();
 
                 // ∂²(p²)/∂t² = 2*(p_t² + p * p_tt)
                 let p_t_sq = be(coeus_autograd::mul(&p_t, &p_t))?;
-                let p_p_tt = be(coeus_autograd::mul(&p, &p_tt))?;
+                let p_p_tt = be(coeus_autograd::mul(p, &p_tt))?;
                 let p2_tt = be(coeus_autograd::scalar_mul(
                     &be(coeus_autograd::add(&p_t_sq, &p_p_tt))?,
                     2.0,

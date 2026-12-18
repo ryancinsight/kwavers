@@ -24,62 +24,31 @@ fn create_test_config() -> ReconstructionPhotoacousticConfig {
     }
 }
 
+/// Apodized ramp `H(f) = |f|/f_N · w(|f|/f_N)` with the window a function of
+/// `|f|` peaked at DC (Kak & Slaney 1988, ch. 3, Eq. 43). In FFT order bin
+/// `n/2` is Nyquist, not DC, and bins `i` and `n - i` share one `|f|`.
+fn check_apodized_ramp(filter: &ReconstructionFilterType, nyquist_window: f64) {
+    let n = 128;
+    assert_eq!(filter.bin_response(0, n), 0.0, "{filter:?} DC gain");
+    for i in 1..n {
+        assert_eq!(filter.bin_response(i, n), filter.bin_response(n - i, n));
+        assert!(filter.bin_response(i, n) >= 0.0);
+    }
+    let ram_lak = ReconstructionFilterType::RamLak;
+    // Window ~1 at low frequency, window edge at Nyquist.
+    assert!(filter.bin_response(1, n) / ram_lak.bin_response(1, n) > 0.999);
+    assert!((filter.bin_response(n / 2, n) - nyquist_window).abs() < 1e-12);
+    assert!(filter.bin_response(3 * n / 8, n) < ram_lak.bin_response(3 * n / 8, n));
+}
+
 #[test]
 fn test_hamming_filter_creation() {
-    let config = create_test_config();
-    let filters = Filters::new(&config);
-
-    // Create Hamming filter with known size
-    let n = 128;
-    let filter = filters.create_hamming_filter(n);
-
-    // Verify filter properties
-    assert_eq!(filter.len(), n);
-
-    // Hamming window should have specific characteristics
-    // - DC component (center) should be near maximum
-    // - Edges should be attenuated
-    let center = filter[n / 2];
-    let edge = filter[0].max(filter[n - 1]);
-
-    assert!(
-        center > edge,
-        "Center of Hamming filter should be larger than edges"
-    );
-
-    // All values should be non-negative
-    for &val in filter.iter() {
-        assert!(val >= 0.0, "Hamming filter should have non-negative values");
-    }
+    check_apodized_ramp(&ReconstructionFilterType::Hamming, 0.08);
 }
 
 #[test]
 fn test_hann_filter_creation() {
-    let config = create_test_config();
-    let filters = Filters::new(&config);
-
-    // Create Hann filter with known size
-    let n = 128;
-    let filter = filters.create_hann_filter(n);
-
-    // Verify filter properties
-    assert_eq!(filter.len(), n);
-
-    // Hann window should smoothly taper to edges
-    let center = filter[n / 2];
-    let quarter = filter[n / 4];
-    let edge = filter[0].max(filter[n - 1]);
-
-    assert!(
-        center > quarter,
-        "Center should be larger than quarter point"
-    );
-    assert!(quarter > edge, "Quarter point should be larger than edge");
-
-    // All values should be non-negative
-    for &val in filter.iter() {
-        assert!(val >= 0.0, "Hann filter should have non-negative values");
-    }
+    check_apodized_ramp(&ReconstructionFilterType::Hann, 0.0);
 }
 
 #[test]
@@ -205,36 +174,12 @@ fn test_filter_type_exhaustive() {
 
 #[test]
 fn test_filter_window_properties() {
-    // Verify that window functions have expected mathematical properties
-    let config = create_test_config();
-    let filters = Filters::new(&config);
+    // Hann: nu * 0.5 (1 + cos(pi nu)); Hamming: nu * (0.54 + 0.46 cos(pi nu)).
     let n = 64;
-
-    // Test Hamming window
-    let hamming = filters.create_hamming_filter(n);
-
-    // Hamming coefficients: 0.54 - 0.46*cos(2πn/(N-1))
-    // At n=0: 0.54 - 0.46*cos(0) = 0.54 - 0.46 = 0.08
-    // At n=(N-1)/2: 0.54 - 0.46*cos(π) = 0.54 + 0.46 = 1.0
-    let center_idx = n / 2;
-    let center_ram_lak = 0.5; // Ram-Lak at center
-    let expected_hamming = center_ram_lak * 1.0; // Hamming window ≈ 1.0 at center
-
-    assert!(
-        (hamming[center_idx] - expected_hamming).abs() < 0.2,
-        "Hamming filter center should be close to expected value"
-    );
-
-    // Test Hann window
-    let hann = filters.create_hann_filter(n);
-
-    // Hann coefficients: 0.5 * (1 - cos(2πn/(N-1)))
-    // At n=0: 0.5 * (1 - cos(0)) = 0.5 * (1 - 1) = 0.0
-    // At n=(N-1)/2: 0.5 * (1 - cos(π)) = 0.5 * (1 - (-1)) = 1.0
-    let expected_hann = center_ram_lak * 1.0;
-
-    assert!(
-        (hann[center_idx] - expected_hann).abs() < 0.2,
-        "Hann filter center should be close to expected value"
-    );
+    let nu = 0.5;
+    let bin = n / 4; // |f| = f_N / 2
+    let hann = ReconstructionFilterType::Hann.bin_response(bin, n);
+    let hamming = ReconstructionFilterType::Hamming.bin_response(bin, n);
+    assert!((hann - nu * 0.5 * (1.0 + (PI * nu).cos())).abs() < 1e-12);
+    assert!((hamming - nu * (0.54 + 0.46 * (PI * nu).cos())).abs() < 1e-12);
 }

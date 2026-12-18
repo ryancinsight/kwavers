@@ -1,118 +1,67 @@
-//! Truncated SVD solver via power iteration.
+//! Truncated-SVD solver on Leto's Golub–Reinsch SVD.
 
 use leto::{Array1, Array2, ArrayView1};
 
-use kwavers_core::error::KwaversResult;
+use kwavers_core::error::{KwaversError, KwaversResult};
 
 use super::PhotoacousticLinearSolver;
 
 impl PhotoacousticLinearSolver {
     /// Solve using truncated SVD for ill-conditioned problems.
     ///
-    /// Computes the pseudo-inverse solution discarding singular values below
-    /// `truncation * σ_max`. Uses the power-iteration SVD internally.
+    /// Returns the truncated pseudo-inverse solution
+    /// `x = Σ_{σᵢ > τ·σ₁} (uᵢ·b / σᵢ) vᵢ` (Hansen 1987, *BIT* 27, Eq. 2.3),
+    /// discarding singular values below `truncation · σ_max`.
     ///
     /// # Errors
-    /// Returns `Err` when the power-iteration SVD fails.
+    /// Returns `Err` when `b` does not have one entry per row of `a`, or when
+    /// the SVD rejects `a` (empty, non-finite, or QR non-convergence).
     pub fn solve_truncated_svd(
         a: &Array2<f64>,
         b: ArrayView1<f64>,
         truncation: f64,
     ) -> KwaversResult<Array1<f64>> {
-        let (u, s, vt) = Self::power_iteration_svd(a)?;
+        let [m, n] = a.shape();
+        if b.shape()[0] != m {
+            return Err(KwaversError::InvalidInput(format!(
+                "truncated SVD: right-hand side has {} entries, matrix has {m} rows",
+                b.shape()[0]
+            )));
+        }
+        let (u, s, v) = Self::singular_triplets(a)?;
+        let threshold = truncation * s.first().copied().unwrap_or(0.0);
 
-        let s_max = s.iter().copied().fold(0.0, f64::max);
-        let threshold = truncation * s_max;
-
-        let mut x = Array1::<f64>::zeros(vt.shape()[0]);
+        let mut x = Array1::<f64>::zeros(n);
         for (i, &s_val) in s.iter().enumerate() {
-            if s_val > threshold {
-                let ui = u
-                    .index_axis::<1>(1, i)
-                    .expect("invariant: SVD U column index in range");
-                let vi = vt
-                    .index_axis::<1>(0, i)
-                    .expect("invariant: SVD Vᵀ row index in range");
-                let coeff = leto_ops::dot(&ui, &b).expect("invariant: SVD uᵢ·b conforms") / s_val;
-                for j in 0..x.len() {
-                    x[j] += vi[j] * coeff;
-                }
+            if s_val <= threshold || s_val <= 0.0 {
+                // Descending order: every later value is also discarded.
+                break;
+            }
+            let coeff = (0..m).map(|r| u[[r, i]] * b[r]).sum::<f64>() / s_val;
+            for j in 0..n {
+                x[j] += v[[j, i]] * coeff;
             }
         }
-
         Ok(x)
     }
 
-    /// Power-iteration SVD: computes `(U, s, Vᵀ)` for an `m × n` matrix `A`.
+    /// Thin SVD `A = U Σ Vᵀ` with `U` (`m × k`) and `V` (`n × k`) stored as
+    /// orthonormal columns and `σ` sorted descending, `k = min(m, n)`.
     ///
-    /// Runs 100 power iterations per singular triplet. For production workloads
-    /// prefer LAPACK `DGESVD`; this implementation suffices for moderate
-    /// problem sizes in the photoacoustic reconstruction pipeline.
-    ///
-    /// # Errors
-    /// Always returns `Ok`; the signature matches callers that propagate errors.
-    fn power_iteration_svd(a: &Array2<f64>) -> KwaversResult<(Array2<f64>, Vec<f64>, Array2<f64>)> {
-        let [m, n] = a.shape();
-        let k = m.min(n);
-
-        // AᵀA  (n×n dense)
-        let at = a.transpose([1, 0]).expect("invariant: SVD transpose valid");
-        let mut ata = Array2::<f64>::zeros((n, n));
-        leto_ops::matmul(&at, &a.view(), &mut ata.view_mut()).expect("invariant: SVD AᵀA conforms");
-
-        let mut v = Array2::eye(n);
-        let mut s = vec![0.0; k];
-
-        for i in 0..k {
-            let mut vi = Array1::<f64>::ones(n);
-            for _ in 0..100 {
-                // vi ← AᵀA·vi, then normalise
-                let mut vi_next = Array1::<f64>::zeros(n);
-                leto_ops::matvec(&ata.view(), &vi.view(), &mut vi_next.view_mut())
-                    .expect("invariant: SVD AᵀA·v conforms");
-                let norm = leto_ops::dot(&vi_next.view(), &vi_next.view())
-                    .expect("invariant: SVD ‖v‖ conforms")
-                    .sqrt();
-                for j in 0..n {
-                    vi_next[j] /= norm;
-                }
-                vi = vi_next;
-            }
-
-            let mut avi = Array1::<f64>::zeros(m);
-            leto_ops::matvec(&a.view(), &vi.view(), &mut avi.view_mut())
-                .expect("invariant: SVD A·v conforms");
-            s[i] = leto_ops::dot(&avi.view(), &avi.view())
-                .expect("invariant: SVD singular value conforms")
-                .sqrt();
-
-            for j in 0..n {
-                v[[j, i]] = vi[j];
-            }
-        }
-
-        // U = AV / S, column-wise.
-        let mut u = Array2::<f64>::zeros((m, k));
-        for i in 0..k {
-            if s[i] > 1e-10 {
-                let vi = v
-                    .index_axis::<1>(1, i)
-                    .expect("invariant: SVD V column index in range");
-                let mut ui = Array1::<f64>::zeros(m);
-                leto_ops::matvec(&a.view(), &vi, &mut ui.view_mut())
-                    .expect("invariant: SVD A·vᵢ conforms");
-                for j in 0..m {
-                    u[[j, i]] = ui[j] / s[i];
-                }
-            }
-        }
-
+    /// Delegates to [`leto_ops::svd_decompose`] (implicit-shift bidiagonal QR,
+    /// Golub & Reinsch 1970), which never forms `AᵀA` and so does not square
+    /// the condition number of the time-of-flight model.
+    pub(super) fn singular_triplets(
+        a: &Array2<f64>,
+    ) -> KwaversResult<(Array2<f64>, Vec<f64>, Array2<f64>)> {
+        let svd = leto_ops::svd_decompose(&a.view())?;
         Ok((
-            u,
-            s,
-            v.transpose([1, 0])
-                .expect("invariant: SVD Vᵀ transpose valid")
-                .to_contiguous(),
+            svd.left_singular_vectors,
+            svd.singular_values,
+            svd.right_singular_vectors,
         ))
     }
 }
+
+#[cfg(test)]
+mod tests;
