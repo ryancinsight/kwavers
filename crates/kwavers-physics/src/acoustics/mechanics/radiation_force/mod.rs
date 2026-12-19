@@ -114,6 +114,12 @@ pub enum RadiationForceError {
         /// The dimensionless sampling radius.
         kr: f64,
     },
+    /// leto-ops could not build the Gauss–Legendre rule of the projection.
+    #[error("Gauss–Legendre rule: {reason}")]
+    QuadratureRule {
+        /// leto-ops' reason.
+        reason: String,
+    },
 }
 
 #[cfg(test)]

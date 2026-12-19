@@ -96,3 +96,63 @@ fn vertex_relabelling_is_consistent() {
         assert!((as2[(m + 2) % 3] - expected).norm() < 1e-13);
     }
 }
+
+/// The singular rules take the order the phase k·D needs. The Duffy moments
+/// of the Helmholtz single layer at a vertex apex stay within the phase
+/// tolerance of an order-48 rule up to k·D = 40; the former fixed order 8
+/// erred by 3.7e-5 at k·D = 16 and 1.0e-2 at k·D = 24 (kwavers #1916). The
+/// self-element S and T moments at an interior apex (finite-part rule)
+/// agree with order 48 to 1e-12 at every k·D here. Up to k·D ≈ 11.5 the
+/// orders are the former ones.
+#[test]
+fn singular_orders_follow_the_phase() {
+    use crate::forward::bem::green::green_helmholtz;
+    use crate::forward::bem::hypersingular::self_element_moments;
+    use crate::forward::bem::kernels::{HYPERSINGULAR, SINGLE};
+    use crate::forward::bem::triangle_rules::PHASE_TOLERANCE;
+    use kwavers_math::fft::Complex64;
+    let nodes = [[0.0, 0.0, 0.0], [1.0, 0.1, 0.0], [0.2, 0.9, 0.0]];
+    let diameter =
+        crate::forward::bem::geometry::triangle_characteristic_length(nodes[0], nodes[1], nodes[2]);
+    let x = [0.4, 0.3, 0.0];
+    let relative = |got: &[[Complex64; 3]], best: &[[Complex64; 3]]| {
+        let scale = best.iter().flatten().map(|v| v.norm()).fold(0.0, f64::max);
+        got.iter()
+            .flatten()
+            .zip(best.iter().flatten())
+            .map(|(a, b)| (a - b).norm() / scale)
+            .fold(0.0, f64::max)
+    };
+    let errors = |kd: f64, [duffy, finite_part]: [usize; 2]| {
+        let k = kd / diameter;
+        let single = |y| [green_helmholtz(k, nodes[0], y).0];
+        let vertex = |order| {
+            duffy_moments(
+                single,
+                nodes,
+                ApexLocation::Vertex(0),
+                &UnitGaussLegendre::new(order).unwrap(),
+            )
+        };
+        let interior =
+            |order| self_element_moments(k, nodes, x, &UnitGaussLegendre::new(order).unwrap());
+        let (got, best) = (interior(finite_part), interior(48));
+        [
+            relative(&vertex(duffy), &vertex(48)),
+            relative(&got[SINGLE..=SINGLE], &best[SINGLE..=SINGLE]),
+            relative(
+                &got[HYPERSINGULAR..=HYPERSINGULAR],
+                &best[HYPERSINGULAR..=HYPERSINGULAR],
+            ),
+        ]
+    };
+    assert_eq!(singular_orders(11.0), [DUFFY_ORDER, FINITE_PART_ORDER]);
+    for kd in [4.0, 11.0, 16.0, 24.0, 40.0] {
+        let orders = singular_orders(kd);
+        let err = errors(kd, orders);
+        assert!(
+            err.iter().all(|&e| e < PHASE_TOLERANCE),
+            "k·D = {kd}, orders {orders:?}: {err:?}"
+        );
+    }
+}

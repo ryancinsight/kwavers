@@ -21,9 +21,7 @@
 
 use kwavers_math::fft::Complex64;
 
-use super::special::{
-    gauss_legendre, spherical_bessel_j, spherical_bessel_j_deriv, spherical_harmonic,
-};
+use super::special::{spherical_bessel_j, spherical_bessel_j_deriv, spherical_harmonic};
 use super::RadiationForceError;
 
 /// Beam-shape coefficients up to degree `n_max`, with their reference
@@ -148,7 +146,9 @@ impl BeamShapeCoefficients {
     /// # Errors
     /// Rejects non-positive radii/pressures/wavenumber, quadrature orders
     /// too small for `n_max`, and a sampling radius where some retained
-    /// $j_n(kR)$ is unresolved. Also rejects nonfinite samples and coefficients.
+    /// $j_n(kR)$ is unresolved. Also rejects nonfinite samples and
+    /// coefficients, and returns [`RadiationForceError::QuadratureRule`] if
+    /// leto-ops cannot build the `n_theta`-point Gauss–Legendre rule.
     pub fn from_field_sampler(
         sampler: &dyn Fn([f64; 3]) -> Complex64,
         sample_radius: f64,
@@ -184,7 +184,8 @@ impl BeamShapeCoefficients {
             }
             radial.push(jn);
         }
-        let (xs, ws) = gauss_legendre(n_theta);
+        let (xs, ws) = leto_ops::gauss_legendre_nodes_weights(n_theta)
+            .map_err(|reason| RadiationForceError::QuadratureRule { reason })?;
         // Sample the field on the quadrature sphere once.
         let mut samples = vec![Complex64::new(0.0, 0.0); n_theta * n_phi];
         let mut thetas = vec![0.0; n_theta];

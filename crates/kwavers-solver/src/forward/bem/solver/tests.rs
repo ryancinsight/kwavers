@@ -253,3 +253,53 @@ fn solve_after_a_mesh_edit_reassembles() {
         .fold(0.0, f64::max);
     assert!(diff < 1e-12, "edited mesh differs from fresh by {diff:.2e}");
 }
+
+/// The unit cube split into five tetrahedra (every node on the boundary).
+fn five_tet_cube() -> TetrahedralMesh {
+    let mut mesh = TetrahedralMesh::new();
+    for z in [0.0, 1.0] {
+        for y in [0.0, 1.0] {
+            for x in [0.0, 1.0] {
+                mesh.add_node([x, y, z], MeshBoundaryType::Interior);
+            }
+        }
+    }
+    for tet in [
+        [0, 1, 2, 4],
+        [1, 3, 2, 7],
+        [1, 4, 5, 7],
+        [2, 4, 7, 6],
+        [1, 2, 4, 7],
+    ] {
+        mesh.add_element(tet, 0).unwrap();
+    }
+    mesh
+}
+
+/// Two solvers built from equal meshes (whose face hash maps iterate in
+/// different orders) number their nodes and triangles identically: local
+/// nodes are the boundary nodes in ascending global index, and every face
+/// is wound outward. `from_mesh` used to number nodes in hash-map order
+/// (kwavers #1916).
+#[test]
+fn from_mesh_numbers_nodes_deterministically() {
+    use crate::forward::bem::geometry::{cross, dot, sub};
+    let solvers: Vec<BemSolver> = (0..4)
+        .map(|_| BemSolver::from_mesh(BemConfig::default(), &five_tet_cube()).unwrap())
+        .collect();
+    let mesh = five_tet_cube();
+    let expected: Vec<[f64; 3]> = mesh.nodes.iter().map(|n| n.coordinates).collect();
+    for solver in &solvers {
+        assert_eq!(solver.vertices, expected);
+        assert_eq!(solver.triangles, solvers[0].triangles);
+        assert_eq!(solver.triangles.len(), 12);
+        for (g, _) in expected.iter().enumerate() {
+            assert_eq!(solver.local_index(g), Some(g));
+        }
+        for &[a, b, c] in &solver.triangles {
+            let v = &solver.vertices;
+            let normal = cross(sub(v[b], v[a]), sub(v[c], v[a]));
+            assert!(dot(normal, sub(v[a], [0.5; 3])) > 0.0, "inward face");
+        }
+    }
+}

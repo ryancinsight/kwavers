@@ -20,8 +20,10 @@
 mod accessors;
 mod assembly;
 mod element;
+mod ilu0;
 mod interpolation;
 mod solve;
+mod sparse_solve;
 
 use super::config::FemHelmholtzConfig;
 use kwavers_boundary::FemBoundaryManager;

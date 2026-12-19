@@ -44,14 +44,18 @@ mod pulser_ic;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_ratings;
 
 pub use catalog::{available_pulsers, find_pulser};
-pub(crate) use catalog::{names_charge_recycling_ic, CR_EXTERNAL_FET, CR_INTEGRATED};
+pub(crate) use catalog::{
+    names_charge_recycling_ic, FIVE_LEVEL_EXTERNAL_FET, FIVE_LEVEL_INTEGRATED,
+};
 pub use compare::{
     compare_pulsers, compare_pulsers_at_levels, recommend_96ch_architecture, PulserComparison,
 };
 pub use dcdc::{available_dcdc_modules, DcDcModule};
 pub use pulser_ic::{
     board_area_per_n_channels_mm2, decoupling_per_ch_uf, output_pin_capacitance_pf, pkg_area_mm2,
-    signal_pins_per_ch, supply_pins_per_ch, PulserIc, StockStatus,
+    signal_pins_per_ch, supply_pins_per_ch, DriveMode, PulserIc, StockStatus,
 };

@@ -24,21 +24,45 @@ pub struct VoltageRange {
 }
 
 impl VoltageRange {
-    /// `0 V` to `+|peak|`: a unipolar output such as HV7355's "0 to +150V output voltage".
+    /// `0 V` to `+peak`: a unipolar output such as HV7355's "0 to +150V output voltage"; `None`
+    /// unless `peak` is finite and `≥ 0` (a NaN or negative peak was silently taken as `|peak|`,
+    /// #1915).
     #[must_use]
-    pub const fn unipolar(peak: ElectricPotential) -> Self {
-        Self {
-            positive: ElectricPotential::from_base(peak.as_base().abs()),
-            negative: ElectricPotential::from_base(0.0),
+    pub const fn unipolar(peak: ElectricPotential) -> Option<Self> {
+        let p = *peak.as_base();
+        if p.is_finite() && p >= 0.0 {
+            Some(Self {
+                positive: peak,
+                negative: ElectricPotential::from_base(0.0),
+            })
+        } else {
+            None
         }
     }
 
-    /// `±|peak|`: a symmetric bipolar output such as STHVUP32's "0V～±100V" (200 Vpp).
+    /// `±peak`: a symmetric bipolar output such as STHVUP32's "0V～±100V" (200 Vpp); `None`
+    /// unless `peak` is finite and `≥ 0` (#1915).
     #[must_use]
-    pub const fn bipolar(peak: ElectricPotential) -> Self {
+    pub const fn bipolar(peak: ElectricPotential) -> Option<Self> {
+        let p = *peak.as_base();
+        if p.is_finite() && p >= 0.0 {
+            Some(Self {
+                positive: peak,
+                negative: ElectricPotential::from_base(-p),
+            })
+        } else {
+            None
+        }
+    }
+
+    /// The rails scaled toward ground by `derating` (each rail times
+    /// [`VoltageDerating::fraction`]): the range a design may use when it keeps a margin below the
+    /// absolute rating (#1915). [`VoltageDerating::NONE`] returns the range unchanged.
+    #[must_use]
+    pub fn derated(self, derating: VoltageDerating) -> Self {
         Self {
-            positive: ElectricPotential::from_base(peak.as_base().abs()),
-            negative: ElectricPotential::from_base(-peak.as_base().abs()),
+            positive: self.positive * derating.fraction(),
+            negative: self.negative * derating.fraction(),
         }
     }
 
@@ -118,5 +142,49 @@ impl VoltageRange {
             positive: ElectricPotential::from_base(low + v),
             negative: ElectricPotential::from_base(low),
         })
+    }
+}
+
+/// Unwrap a rating in a `const` item: a rejected rating (NaN or negative peak) fails the build
+/// instead of reaching a catalog table.
+pub(crate) const fn const_rating(range: Option<VoltageRange>) -> VoltageRange {
+    match range {
+        Some(range) => range,
+        None => panic!("voltage rating must be finite with negative ≤ 0 ≤ positive"),
+    }
+}
+
+/// Fraction of a part's absolute voltage rating a design allows itself, in `(0, 1]`: `0.8` keeps
+/// a 20 % margin below the rails, [`VoltageDerating::NONE`] qualifies at 100 % of the rating
+/// (#1915). Component-derating practice applies a voltage factor of this kind to the absolute
+/// maximum rating (NASA EEE-INST-002 derates power-MOSFET drain–source voltage to 75 %); the
+/// factor is a design policy, not a datasheet figure, so it is the caller's.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct VoltageDerating(f64);
+
+impl VoltageDerating {
+    /// No derating: the full rating is usable.
+    pub const NONE: Self = Self(1.0);
+
+    /// `fraction` of the rating, or `None` unless `0 < fraction ≤ 1` (NaN included).
+    #[must_use]
+    pub const fn new(fraction: f64) -> Option<Self> {
+        if fraction > 0.0 && fraction <= 1.0 {
+            Some(Self(fraction))
+        } else {
+            None
+        }
+    }
+
+    /// The usable fraction of the rating, in `(0, 1]`.
+    #[must_use]
+    pub const fn fraction(self) -> f64 {
+        self.0
+    }
+}
+
+impl Default for VoltageDerating {
+    fn default() -> Self {
+        Self::NONE
     }
 }
