@@ -20,6 +20,8 @@
 //! - `singular` — Duffy transformation for weakly singular integrals
 //! - `sauter_schwab` — regularising cube rules for touching Galerkin element
 //!   pairs (Sauter & Schwab 2011, §5.2)
+//! - `element_pairs` — test × trial element double integrals for the
+//!   Galerkin discretisation
 //!
 //! ## Mathematical Foundation
 //!
@@ -51,6 +53,7 @@
 //! ```
 
 pub mod burton_miller;
+mod element_pairs;
 pub mod field;
 pub mod geometry;
 pub mod gmres;
