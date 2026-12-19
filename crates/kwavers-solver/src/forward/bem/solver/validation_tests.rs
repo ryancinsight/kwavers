@@ -3,7 +3,9 @@
 
 use super::{BemConfig, BemSolver};
 use crate::forward::bem::burton_miller::test_mesh::icosphere;
-use crate::forward::bem::burton_miller::Coupling;
+use crate::forward::bem::burton_miller::{CollocationLayout, Coupling, Discretisation};
+use crate::forward::bem::geometry::triangle_area_normal;
+use crate::forward::bem::quadrature::{map_to_triangle, TRIANGLE_7PT};
 use kwavers_math::fft::Complex64;
 use kwavers_physics::acoustics::mechanics::radiation_force::special::spherical_hankel1_deriv;
 use std::f64::consts::PI;
@@ -40,10 +42,20 @@ fn rigid_sphere_surface_pressure(ka: f64, cos_theta: f64) -> Complex64 {
 /// GMRES for Burton–Miller; Gaussian elimination for the CBIE, whose
 /// system is near-singular at the resonances these tests seek out.
 fn solver(level: usize, k: f64, coupling: Coupling) -> BemSolver {
+    solver_with(level, k, coupling, Discretisation::DiscontinuousLinear)
+}
+
+fn solver_with(
+    level: usize,
+    k: f64,
+    coupling: Coupling,
+    discretisation: Discretisation,
+) -> BemSolver {
     let (vertices, triangles) = icosphere(level);
     let config = BemConfig {
         wavenumber: k,
         coupling,
+        discretisation,
         tolerance: 1e-10,
         max_iterations: 2000,
         use_direct_solver: coupling == Coupling::Cbie,
@@ -60,22 +72,62 @@ fn relative_l2(got: &[Complex64], exact: &[Complex64]) -> f64 {
 
 /// Relative L2 error of the rigid-sphere surface pressure at ka = `k`.
 fn rigid_sphere_error(level: usize, k: f64, coupling: Coupling) -> f64 {
-    let mut s = solver(level, k, coupling);
+    rigid_sphere_errors(level, k, coupling, Discretisation::DiscontinuousLinear)[0]
+}
+
+/// The exact rigid-sphere pressure at the radial projection of `x`.
+fn rigid_exact(k: f64, x: [f64; 3]) -> Complex64 {
+    let r = (x[0] * x[0] + x[1] * x[1] + x[2] * x[2]).sqrt();
+    rigid_sphere_surface_pressure(k, x[2] / r)
+}
+
+/// Relative errors of the rigid-sphere surface pressure at ka = `k`:
+/// `[at the unknowns, in L²(Γ_h)]`, the second by the 7-point rule on every
+/// element of the piecewise-linear field the unknowns carry.
+fn rigid_sphere_errors(
+    level: usize,
+    k: f64,
+    coupling: Coupling,
+    discretisation: Discretisation,
+) -> [f64; 2] {
+    let mut s = solver_with(level, k, coupling, discretisation);
     let field = s
         .solve_rigid_incident(|x, n| {
             let p = Complex64::new(0.0, k * x[2]).exp();
             (p, Complex64::new(0.0, k * n[2]) * p)
         })
         .expect("rigid solve");
-    let exact: Vec<Complex64> = field
-        .points
-        .iter()
-        .map(|x| {
-            let r = (x[0] * x[0] + x[1] * x[1] + x[2] * x[2]).sqrt();
-            rigid_sphere_surface_pressure(k, x[2] / r)
-        })
-        .collect();
-    relative_l2(&field.pressure, &exact)
+    let exact: Vec<Complex64> = field.points.iter().map(|&x| rigid_exact(k, x)).collect();
+    let layout = CollocationLayout::new(discretisation, &s.vertices, &s.triangles);
+    let l2 = surface_l2_error(&s, &layout, &field.pressure, |x| rigid_exact(k, x));
+    [relative_l2(&field.pressure, &exact), l2]
+}
+
+/// ‖u_h − u‖_{L²(Γ_h)} / ‖u‖_{L²(Γ_h)} for the linear field of `layout`
+/// with values `dofs` on every element.
+fn surface_l2_error<F>(
+    s: &BemSolver,
+    layout: &CollocationLayout,
+    dofs: &[Complex64],
+    exact: F,
+) -> f64
+where
+    F: Fn([f64; 3]) -> Complex64,
+{
+    let (mut diff, mut norm) = (0.0, 0.0);
+    for (elem, element_dofs) in s.triangles.iter().zip(&layout.element_dofs) {
+        let p = elem.map(|v| s.vertices[v]);
+        let (area, _) = triangle_area_normal(p[0], p[1], p[2]);
+        for qp in &TRIANGLE_7PT {
+            // N_m at a point: the basis moments of its barycentric coordinates.
+            let basis = layout.basis_moments(qp.bary.map(|l| Complex64::new(l, 0.0)));
+            let uh: Complex64 = (0..3).map(|m| basis[m] * dofs[element_dofs[m]]).sum();
+            let u = exact(map_to_triangle(qp.bary, p[0], p[1], p[2]));
+            diff += qp.weight * area * (uh - u).norm_sqr();
+            norm += qp.weight * area * u.norm_sqr();
+        }
+    }
+    (diff / norm).sqrt()
 }
 
 /// Relative L2 error of the surface pressure radiated by a pulsating sphere,
@@ -175,4 +227,55 @@ fn burton_miller_refinement_study() {
     );
     assert!(orders(&rigid).iter().all(|&o| o > 1.2), "rigid {rigid:?}");
     assert!(orders(&mono).iter().all(|&o| o > 0.85), "monopole {mono:?}");
+}
+
+/// Galerkin Burton–Miller on continuous linear elements, rigid sphere at
+/// ka = π (the first interior Dirichlet eigenvalue), icosphere levels 1–3
+/// (42, 162, 642 unknowns): relative L²(Γ_h) error 2.38e-1, 6.54e-2,
+/// 1.66e-2 (orders 1.86, 1.98); at the nodes 4.92e-2, 1.04e-2, 2.37e-3
+/// (orders 2.23, 2.14). Levels 1–2 here, level 3 in
+/// `galerkin_refinement_study`.
+#[test]
+fn rigid_sphere_galerkin_converges_at_second_order() {
+    let errors: Vec<[f64; 2]> = (1..=2)
+        .map(|l| rigid_sphere_errors(l, PI, Coupling::Optimal, Discretisation::GalerkinLinear))
+        .collect();
+    let l2: Vec<f64> = errors.iter().map(|e| e[1]).collect();
+    assert!(l2[1] < 0.07, "errors {errors:?}");
+    assert!(orders(&l2)[0] > 1.7, "errors {errors:?}");
+}
+
+/// Galerkin against discontinuous collocation over levels 1–3: errors at
+/// the unknowns and in L²(Γ_h), with the unknown counts and times. In a
+/// release build: Galerkin 42/162/642 unknowns, L² 2.38e-1/6.54e-2/1.66e-2,
+/// 0.3/1.7/9.9 s; collocation 240/960/3840 unknowns, L² 1.15e-1/3.21e-2/
+/// 1.12e-2 (orders 1.84, 1.52), at the unknowns 9.00e-2/2.56e-2/9.95e-3,
+/// 0.1/0.7/5.9 s.
+#[test]
+#[ignore = "refinement study (Galerkin and collocation to level 3): run with --release --ignored --nocapture"]
+fn galerkin_refinement_study() {
+    for discretisation in [
+        Discretisation::GalerkinLinear,
+        Discretisation::DiscontinuousLinear,
+    ] {
+        let mut l2 = Vec::new();
+        for level in 1..=3 {
+            let start = std::time::Instant::now();
+            let errors = rigid_sphere_errors(level, PI, Coupling::Optimal, discretisation);
+            let (v, t) = icosphere(level);
+            let unknowns = CollocationLayout::new(discretisation, &v, &t).len();
+            eprintln!(
+                "{discretisation:?} level {level}: {unknowns} unknowns, \
+                 errors at unknowns {:.3e}, L2 {:.3e}, {:.1} s",
+                errors[0],
+                errors[1],
+                start.elapsed().as_secs_f64()
+            );
+            l2.push(errors[1]);
+        }
+        eprintln!("{discretisation:?} L2 orders {:?}", orders(&l2));
+        if discretisation == Discretisation::GalerkinLinear {
+            assert!(orders(&l2).iter().all(|&o| o > 1.7), "{l2:?}");
+        }
+    }
 }
