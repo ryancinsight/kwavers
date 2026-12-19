@@ -1,6 +1,7 @@
 use super::tests::{argmax_voxel, make_config, synthesize_point_reflector_rf};
 use super::{delay_and_sum_cpu, Array4, Beamforming3dApodizationWindow};
-use kwavers_core::constants::numerical::MHZ_TO_HZ;
+use aequitas::systems::si::quantities::Frequency as SiFrequency;
+use aequitas::systems::si::units::Megahertz;
 
 /// ## Acceptance: steered plane wave images at the true position
 ///
@@ -18,7 +19,7 @@ fn das_point_reflector_images_at_true_position_steered() {
         (1e-3, 1e-3, 1e-3),
         (31, 31, 51),
         1500.0,
-        10.0 * MHZ_TO_HZ,
+        SiFrequency::from_unit::<Megahertz>(10.0).into_base(),
     );
     config.transmit_steering_angles = vec![(theta, 0.0)];
     // Reflector at (6 mm, 0, +12 mm); direction (sin θ, 0, cos θ).
@@ -46,7 +47,7 @@ fn compound_distinct_transmit_frames_at_the_same_reflector() {
         (1e-3, 1e-3, 1e-3),
         (31, 31, 51),
         1500.0,
-        10.0 * MHZ_TO_HZ,
+        SiFrequency::from_unit::<Megahertz>(10.0).into_base(),
     );
     let reflector = [6e-3, -4e-3, 12e-3];
     config.transmit_steering_angles = vec![(0.0, 0.0), (theta, 0.0), (0.0, phi)];

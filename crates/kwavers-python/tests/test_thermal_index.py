@@ -47,3 +47,23 @@ def test_invalid_scalar_bone_index_is_not_exported():
     assert not hasattr(kw, "thermal_index_bone")
     assert not hasattr(_pykwavers, "thermal_index_bone")
     assert "thermal_index_bone" not in kw.__all__
+
+
+def test_thermal_index_unit_boundary_reference_values():
+    assert kw.thermal_index_soft_tissue(210.0, 1.0) == pytest.approx(1.0)
+    assert kw.thermal_index_soft_tissue(0.21, 1.0) == pytest.approx(0.001)
+    assert kw.thermal_index_bone_non_scanning([(2.0, 40.0, 250.0)], 1.0) == pytest.approx(
+        (2.0, 2.0)
+    )
+    assert kw.thermal_index_bone_non_scanning([(2.0, 4.4, 2500.0)], 1.0) == pytest.approx(
+        (1.0, 2.0)
+    )
+    assert kw.thermal_index_cranial(80.0, 2.0) == pytest.approx(1.0)
+    for function, args in [
+        (kw.thermal_index_soft_tissue, (-1.0, 1.0)),
+        (kw.thermal_index_soft_tissue, (210.0, 0.0)),
+        (kw.thermal_index_cranial, (80.0, 0.0)),
+        (kw.thermal_index_cranial, (float("nan"), 2.0)),
+    ]:
+        with pytest.raises(ValueError):
+            function(*args)

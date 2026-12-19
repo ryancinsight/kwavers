@@ -206,8 +206,9 @@ mod tests {
     use crate::signal_processing::beamforming::three_dimensional::config::{
         Beamforming3dApodizationWindow, BeamformingConfig3D,
     };
+    use aequitas::systems::si::quantities::Frequency as SiFrequency;
+    use aequitas::systems::si::units::Megahertz;
     use kwavers_core::constants::fundamental::SOUND_SPEED_WATER_SIM;
-    use kwavers_core::constants::numerical::MHZ_TO_HZ;
     use leto::Array4;
 
     pub(super) fn make_config(
@@ -249,7 +250,7 @@ mod tests {
             (1e-3, 1e-3, 1e-3),
             (1, 1, 1),
             SOUND_SPEED_WATER_SIM,
-            MHZ_TO_HZ,
+            SiFrequency::<f64>::from_unit::<Megahertz>(1.0).into_base(),
         );
         let mut rf = Array4::<f32>::zeros((1, 1, 4, 1));
         rf[[0, 0, 0, 0]] = 7.0;
@@ -281,7 +282,7 @@ mod tests {
             (1e-3, 1e-3, 1e-3),
             (1, 1, 1),
             SOUND_SPEED_WATER_SIM,
-            MHZ_TO_HZ,
+            SiFrequency::<f64>::from_unit::<Megahertz>(1.0).into_base(),
         );
         // RF supplies 5 channels; config expects 1.
         let rf = Array4::<f32>::zeros((1, 5, 4, 1));
@@ -319,7 +320,7 @@ mod tests {
             (0.0, 0.0, 0.0), // all elements co-located at origin
             (1, 1, 1),
             SOUND_SPEED_WATER_SIM,
-            MHZ_TO_HZ,
+            SiFrequency::<f64>::from_unit::<Megahertz>(1.0).into_base(),
         );
         let mut rf = Array4::<f32>::zeros((1, M, 4, 1));
         for ch in 0..M {
@@ -357,7 +358,7 @@ mod tests {
     fn das_receive_delay_is_geometrically_correct() {
         let sz = 3e-3_f64; // 3 mm element z-spacing
         let c = SOUND_SPEED_WATER_SIM;
-        let fs = MHZ_TO_HZ;
+        let fs = SiFrequency::<f64>::from_unit::<Megahertz>(1.0).into_base();
         // Precondition: τ is exactly 1.0 sample.
         let tau_exact = 0.5 * sz / c * fs;
         assert!(
@@ -470,7 +471,7 @@ mod tests {
             (1e-3, 1e-3, 1e-3),
             (31, 31, 51),
             1500.0,
-            10.0 * MHZ_TO_HZ,
+            SiFrequency::<f64>::from_unit::<Megahertz>(10.0).into_base(),
         );
         // Reflector at (0, 0, +10 mm); broadside transmit direction +z.
         let rf = synthesize_point_reflector_rf(&config, [0.0, 0.0, 10e-3], [0.0, 0.0, 1.0], 256);
