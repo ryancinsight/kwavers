@@ -32,6 +32,18 @@
 //! of `triangle_rules.rs` at the phase k·(D_x + D_y), the same tolerance as
 //! the regular pairs.
 //!
+//! The model is not loose, so it is not tightened: on a vertex-adjacent pair
+//! of equilateral triangles at k·D = 5 (phase 10) it picks order 8 (1.9e-6
+//! against order 22), where a model in the larger diameter alone,
+//! k·max(D_x, D_y), would pick order 6 (1.2e-3). At low phase it is
+//! slightly optimistic: that pair at k·D = 2 takes order 5 and errs by
+//! 2.8e-5, the order-5 floor of these rules (2.4e-5 on the coincident
+//! panel at k = 0, see `PHASE_TOLERANCE`). From k·D ≈ 4 every pair meets
+//! the tolerance up to order [`MAX_ORDER`] (phase ≈ 32.9, about 0.4
+//! elements per wavelength); past it the order stays at [`MAX_ORDER`] and
+//! assembly logs a warning. The former cap at order 10 left that vertex
+//! pair off by 2.1e-4 at phase 20 and 3.5e-3 at phase 24 (kwavers #1916).
+//!
 //! # References
 //!
 //! - Sauter, S.A. & Schwab, C. (2011). *Boundary Element Methods*. Springer,
@@ -42,13 +54,13 @@
 use kwavers_core::error::KwaversResult;
 
 use super::singular::UnitGaussLegendre;
-use super::triangle_rules::{phase_error, PHASE_TOLERANCE};
+use super::triangle_rules::gauss_legendre_order;
 
 /// Gauss–Legendre order of the rules for pairs with little phase to resolve.
 pub(crate) const BASE_ORDER: usize = 5;
-/// Highest order given to a touching pair (phase k·(D_x + D_y) ≈ 16.5 at
-/// the tolerance, under half an element per wavelength).
-pub(crate) const MAX_ORDER: usize = 10;
+/// Highest order given to a touching pair (phase k·(D_x + D_y) ≈ 32.9 at
+/// the tolerance, about 0.4 elements per wavelength).
+pub(crate) const MAX_ORDER: usize = 16;
 
 /// The lowest Gauss–Legendre order n ≥ [`BASE_ORDER`] whose rules resolve a
 /// touching pair with the phase spread `phase` = k·(D_x + D_y): the n-point
@@ -56,9 +68,7 @@ pub(crate) const MAX_ORDER: usize = 10;
 /// error is ε(2n − 1, phase) (`triangle_rules.rs`). At most [`MAX_ORDER`].
 #[must_use]
 pub(crate) fn order_for_phase(phase: f64) -> usize {
-    (BASE_ORDER..MAX_ORDER)
-        .find(|&n| phase_error(2 * n - 1, phase) <= PHASE_TOLERANCE)
-        .unwrap_or(MAX_ORDER)
+    gauss_legendre_order(phase, BASE_ORDER..=MAX_ORDER).unwrap_or(MAX_ORDER)
 }
 
 /// The Sauter–Schwab rules of every order from [`BASE_ORDER`] up to the one
@@ -74,6 +84,14 @@ impl SauterSchwabLadder {
     /// # Errors
     /// Returns a numerical error if a Gauss–Legendre rule cannot be built.
     pub(crate) fn new(max_phase: f64) -> KwaversResult<Self> {
+        if gauss_legendre_order(max_phase, BASE_ORDER..=MAX_ORDER).is_none() {
+            tracing::warn!(
+                max_phase,
+                max_order = MAX_ORDER,
+                "BEM: touching element pairs with phase k·(D_x + D_y) up to {max_phase:.1} exceed \
+                 the Sauter–Schwab rules' accuracy limit; refine the mesh"
+            );
+        }
         let rules = (BASE_ORDER..=order_for_phase(max_phase))
             .map(SauterSchwab::new)
             .collect::<KwaversResult<_>>()?;

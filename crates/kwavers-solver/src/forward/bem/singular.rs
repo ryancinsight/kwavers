@@ -30,6 +30,45 @@ use kwavers_core::error::{KwaversError, KwaversResult, NumericalError};
 use kwavers_math::fft::Complex64;
 
 use super::geometry::{barycentric_coords, cross, dot, norm_sq, sub};
+use super::triangle_rules::gauss_legendre_order;
+
+/// Least Gauss–Legendre order of the Duffy rule on each singular
+/// sub-triangle.
+pub(crate) const DUFFY_ORDER: usize = 8;
+/// Least Gauss–Legendre order of the finite-part rule (`hypersingular.rs`),
+/// which also integrates S and the weakly singular part of T on the self
+/// element of discontinuous collocation.
+pub(crate) const FINITE_PART_ORDER: usize = 16;
+/// Highest order either rule is raised to: ε(63, k·D) meets the tolerance
+/// up to k·D ≈ 78.
+pub(crate) const MAX_SINGULAR_ORDER: usize = 32;
+
+/// Orders `[Duffy, finite part]` of the singular rules for elements up to
+/// the phase spread `phase` = k·D_max.
+///
+/// In Duffy coordinates the kernel times the Jacobian is smooth and the
+/// radial direction carries R = u·|e(t) − c| ≤ D, so the phase e^{ikR}
+/// spreads by up to k·D over u ∈ [0, 1] (the angular panels are at most
+/// π/8 wide). Each rule takes the lowest order, from its least order up,
+/// that meets the phase model of `triangle_rules.rs`: the Duffy rule stays
+/// at order 8 up to k·D ≈ 11.5 and the finite-part rule at 16 up to
+/// k·D ≈ 33, and both rise past that, where the fixed orders lost accuracy
+/// (kwavers #1916). Past k·D ≈ 78 both stay at [`MAX_SINGULAR_ORDER`] and a
+/// warning is logged.
+#[must_use]
+pub(crate) fn singular_orders(phase: f64) -> [usize; 2] {
+    if gauss_legendre_order(phase, DUFFY_ORDER..=MAX_SINGULAR_ORDER).is_none() {
+        tracing::warn!(
+            phase,
+            max_order = MAX_SINGULAR_ORDER,
+            "BEM: elements with k·D up to {phase:.1} exceed the singular rules' accuracy limit; \
+             refine the mesh"
+        );
+    }
+    [DUFFY_ORDER, FINITE_PART_ORDER].map(|least| {
+        gauss_legendre_order(phase, least..=MAX_SINGULAR_ORDER).unwrap_or(MAX_SINGULAR_ORDER)
+    })
+}
 
 /// Gauss–Legendre rule mapped to [0, 1]: `(node, weight)` pairs, weights
 /// summing to 1. Nodes and weights come from leto-ops' Gauss–Legendre SSOT.

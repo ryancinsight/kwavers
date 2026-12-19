@@ -47,6 +47,8 @@
 //! - Marburg, S. (2002). Six boundary elements per wavelength: is that
 //!   enough? *J. Comput. Acoust.* 10(1):25–51.
 
+use std::ops::RangeInclusive;
+
 use super::quadrature::{QuadPoint, TRIANGLE_7PT};
 
 /// Largest relative error of a panel rule on the phase e^{ikR} (the model
@@ -96,6 +98,19 @@ pub(crate) fn rule_for_phase(phase: f64) -> &'static [QuadPoint] {
 pub(crate) fn phase_error(degree: usize, phase: f64) -> f64 {
     let order = degree as f64 + 1.0;
     (std::f64::consts::E * phase / (4.0 * order)).powf(order)
+}
+
+/// The lowest Gauss–Legendre order n in `orders` whose degree 2n − 1 meets
+/// [`PHASE_TOLERANCE`] on the phase spread `phase` under ε(2n − 1, phase),
+/// or `None` when even the highest order does not (or `phase` is NaN).
+/// The one order model of the tensor Gauss–Legendre rules: Duffy and
+/// finite-part rules (`singular.rs`) and Sauter–Schwab rules
+/// (`sauter_schwab.rs`).
+#[must_use]
+pub(crate) fn gauss_legendre_order(phase: f64, orders: RangeInclusive<usize>) -> Option<usize> {
+    orders
+        .into_iter()
+        .find(|&n| phase_error(2 * n - 1, phase) <= PHASE_TOLERANCE)
 }
 
 /// The largest k·D at which a degree-`degree` rule meets `tolerance` under
