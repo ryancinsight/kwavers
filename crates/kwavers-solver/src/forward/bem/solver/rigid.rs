@@ -122,7 +122,7 @@ impl BemSolver {
     /// Solve `H p_s = G q_s` with `q_s = −q_inc` (rigid: the total normal
     /// velocity vanishes) and return `p_inc + p_s` at the unknowns.
     fn solve_rigid_dofs(
-        &self,
+        &mut self,
         system: &BoundarySystem,
         p_inc: &[Complex64],
         q_inc: &[Complex64],

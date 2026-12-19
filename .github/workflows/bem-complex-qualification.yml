@@ -1,0 +1,210 @@
+name: Native complex BEM qualification
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'crates/kwavers-solver/src/forward/bem/**'
+      - 'crates/kwavers-solver/tests/bem_complex_benchmark.rs'
+      - 'scripts/compare_bem_complex.py'
+      - '.github/workflows/bem-complex-qualification.yml'
+  workflow_dispatch:
+    inputs:
+      baseline:
+        description: 'Optional exact pre-native-complex predecessor SHA (40 hex digits)'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bem-complex-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  registry-consumer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: 1.97.0
+      - name: Check the published complex solver from an independent consumer
+        run: |
+          set -euo pipefail
+          cargo update --workspace
+          sha256sum Cargo.lock
+          echo BEM_LOCK_DIFF_BEGIN
+          git diff --no-color -- Cargo.lock
+          echo BEM_LOCK_DIFF_END
+          cargo new --bin --vcs none "$RUNNER_TEMP/complex_consumer"
+          cd "$RUNNER_TEMP/complex_consumer"
+          cat >> Cargo.toml <<'TOML'
+          athena-core = "=0.6.1"
+          athena-leto = "=0.7.1"
+          TOML
+          cat > src/main.rs <<'RS'
+          use athena_core::{AbsoluteTolerance, Complex64, ComplexGmresWorkspace, ComplexIdentity,
+                            ConvergencePolicy, RelativeTolerance};
+          use athena_leto::BorrowedComplexDenseOperator;
+          fn main() -> Result<(), Box<dyn std::error::Error>> {
+              let a = [Complex64::new(0.0, 2.0)];
+              let op = BorrowedComplexDenseOperator::new(1, &a)?;
+              let rhs = [Complex64::new(1.0, 2.0)];
+              let mut x = [Complex64::new(0.0, 0.0)];
+              let policy = ConvergencePolicy::new(AbsoluteTolerance::from_residual_units(0.0),
+                                                  RelativeTolerance::from_ratio(1e-12), 1)?;
+              let report = ComplexGmresWorkspace::new(1, 1)?
+                  .solve(&op, &ComplexIdentity, &rhs, &mut x, policy)?;
+              assert!(report.converged() && report.iterations == 1);
+              assert!((a[0] * x[0] - rhs[0]).norm() < 1e-12);
+              Ok(())
+          }
+          RS
+          cargo generate-lockfile
+          cargo run --locked
+          cd "$GITHUB_WORKSPACE"
+          git diff --exit-code -- Cargo.lock
+
+  numerical-release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_RELEASE_LTO: "false"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+      MALLOC_ARENA_MAX: "1"
+      CARGO_BUILD_JOBS: "2"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: ./.github/actions/install-system-dependencies
+        with:
+          packages: libfontconfig1-dev
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: 1.97.0
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+        with:
+          shared-key: kwavers-bem-complex-qualification
+          save-if: false
+      - name: Exact predecessor and runner metadata
+        shell: bash
+        env:
+          # Pin the last inspected real-expansion implementation so future
+          # BEM PRs cannot compare native against native and vacuously fail
+          # the memory-reduction target.
+          BASE_SHA: ${{ inputs.baseline || '7ce9577832ace9ff5a411958beada6621fdf4071' }}
+        run: |
+          set -euo pipefail
+          [[ "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]]
+          candidate_sha="$(git rev-parse HEAD)"
+          git cat-file -e "$BASE_SHA^{commit}"
+          git merge-base --is-ancestor "$BASE_SHA" "$candidate_sha"
+          git worktree add --detach "$RUNNER_TEMP/bem-base" "$BASE_SHA"
+          mkdir -p "$RUNNER_TEMP/bem-evidence"
+          {
+            printf 'predecessor=%s\ncandidate=%s\n' "$BASE_SHA" "$candidate_sha"
+            uname -a
+            lscpu
+            rustc -vV
+            cargo -V
+          } > "$RUNNER_TEMP/bem-evidence/runner.txt"
+          cat "$RUNNER_TEMP/bem-evidence/runner.txt"
+          echo "BEM_BASE_SHA=$BASE_SHA" >> "$GITHUB_ENV"
+          echo "BEM_CANDIDATE_SHA=$candidate_sha" >> "$GITHUB_ENV"
+      - name: Resolve only necessary workspace lockfile changes
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo update --workspace
+          sha256sum Cargo.lock | tee "$RUNNER_TEMP/bem-evidence/lock-sha.txt"
+          cp Cargo.lock "$RUNNER_TEMP/bem-evidence/Cargo.lock"
+          if ! git diff --quiet -- Cargo.lock; then
+            echo "BEM_LOCK_PROVISIONAL=true" >> "$GITHUB_ENV"
+            echo "::warning::Lockfile differs from committed candidate; provisional qualification only"
+            git diff --binary -- Cargo.lock > "$RUNNER_TEMP/bem-evidence/Cargo.lock.patch"
+            echo 'BEM_LOCK_DIFF_BEGIN'
+            cat "$RUNNER_TEMP/bem-evidence/Cargo.lock.patch"
+            echo 'BEM_LOCK_DIFF_END'
+          else
+            echo "BEM_LOCK_PROVISIONAL=false" >> "$GITHUB_ENV"
+          fi
+      - name: Recover exact rustfmt patch for provisional branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo fmt --all
+          if ! git diff --quiet -- '*.rs'; then
+            echo "BEM_FMT_PROVISIONAL=true" >> "$GITHUB_ENV"
+            echo "::warning::Rustfmt differs from committed candidate; provisional qualification only"
+            git diff --binary -- '*.rs' > "$RUNNER_TEMP/bem-evidence/rustfmt.patch"
+            echo 'BEM_FMT_DIFF_BEGIN'
+            cat "$RUNNER_TEMP/bem-evidence/rustfmt.patch"
+            echo 'BEM_FMT_DIFF_END'
+          else
+            echo "BEM_FMT_PROVISIONAL=false" >> "$GITHUB_ENV"
+          fi
+      - name: Numerical regression and format/lint
+        run: |
+          cargo fmt --all -- --check
+          cargo test --locked --release -p kwavers-solver --lib forward::bem -- --nocapture --test-threads=1
+          cargo clippy --locked -p kwavers-solver --lib --test bem_complex_benchmark
+      - name: Build identical benchmark fixture against both commits
+        shell: bash
+        run: |
+          set -euo pipefail
+          benchmark=crates/kwavers-solver/tests/bem_complex_benchmark.rs
+          cp "$benchmark" "$RUNNER_TEMP/bem-base/$benchmark"
+          # Worktrees have independent lockfiles; share build cache only.
+          export CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target"
+          build() {
+            local source="$1" variant="$2"
+            (
+              cd "$source"
+              cargo test --locked --release -p kwavers-solver --test bem_complex_benchmark --no-run --message-format=json-render-diagnostics
+            ) > "$RUNNER_TEMP/bem-evidence/$variant-build.jsonl"
+            executable="$(python3 - "$RUNNER_TEMP/bem-evidence/$variant-build.jsonl" <<'PY'
+          import json, sys
+          rows = [json.loads(line) for line in open(sys.argv[1], encoding="utf-8")]
+          matches = [row["executable"] for row in rows
+                     if row.get("reason") == "compiler-artifact"
+                     and row.get("target", {}).get("name") == "bem_complex_benchmark"
+                     and row.get("executable")]
+          if len(matches) != 1:
+              raise RuntimeError(f"expected one test executable, received {matches!r}")
+          print(matches[0])
+          PY
+            )"
+            cp "$executable" "$RUNNER_TEMP/bem-$variant"
+          }
+          build "$RUNNER_TEMP/bem-base" predecessor
+          build "$GITHUB_WORKSPACE" candidate
+      - name: Same runner, independent processes, release comparison
+        run: |
+          python3 scripts/compare_bem_complex.py \
+            --base "$RUNNER_TEMP/bem-predecessor" \
+            --candidate "$RUNNER_TEMP/bem-candidate" \
+            --base-sha "$BEM_BASE_SHA" --candidate-sha "$BEM_CANDIDATE_SHA" \
+            --output "$RUNNER_TEMP/bem-evidence/report.json"
+      - name: Require committed lockfile and formatting for green qualification
+        if: ${{ !cancelled() }}
+        run: |
+          test "$BEM_LOCK_PROVISIONAL" = "false"
+          test "$BEM_FMT_PROVISIONAL" = "false"
+          git diff --exit-code -- Cargo.lock '*.rs'
+      - name: Retain benchmark evidence
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: bem-complex-comparison
+          path: ${{ runner.temp }}/bem-evidence/

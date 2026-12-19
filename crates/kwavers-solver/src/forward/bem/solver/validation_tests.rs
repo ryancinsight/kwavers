@@ -280,3 +280,38 @@ fn galerkin_refinement_study() {
         }
     }
 }
+
+/// Exercise the native BEM caller, including cached matrices, two distinct
+/// incident fields, an updated wavenumber, and the independent Leto direct
+/// solve. The analytic sphere regressions above separately constrain the
+/// physical discretisation error.
+#[test]
+fn complex_gmres_rigid_sphere_matches_direct_across_repeated_solves() {
+    for discretisation in [
+        Discretisation::GalerkinLinear,
+        Discretisation::DiscontinuousLinear,
+    ] {
+        let mut s = solver_with(0, PI, Coupling::Optimal, discretisation);
+        for (k, direction) in [
+            (PI, [0.0, 0.0, 1.0]),
+            (PI, [1.0, 0.0, 0.0]),
+            (2.0, [0.0, 1.0, 0.0]),
+        ] {
+            s.config.wavenumber = k;
+            let incident = |x: [f64; 3], n: [f64; 3]| {
+                let dot = |p: [f64; 3]| p.iter().zip(direction).map(|(u, v)| u * v).sum::<f64>();
+                let p = Complex64::new(0.0, k * dot(x)).exp();
+                (p, Complex64::new(0.0, k * dot(n)) * p)
+            };
+            s.config.use_direct_solver = false;
+            let iterative = s.solve_rigid_incident(incident).unwrap();
+            s.config.use_direct_solver = true;
+            let direct = s.solve_rigid_incident(incident).unwrap();
+            assert_eq!(iterative.points, direct.points);
+            assert!(
+                relative_l2(&iterative.pressure, &direct.pressure) < 1e-8,
+                "{discretisation:?}, k={k}: direct agreement"
+            );
+        }
+    }
+}

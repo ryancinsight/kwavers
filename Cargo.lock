@@ -349,15 +349,39 @@ dependencies = [
 ]
 
 [[package]]
+name = "athena-core"
+version = "0.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "86f1719cc36180eebfed4c899787a9946eb629c69c4e5d72ddbcdc54264efeff"
+dependencies = [
+ "aequitas 0.11.0",
+ "eunomia 0.13.5",
+]
+
+[[package]]
 name = "athena-leto"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b077e25ec41078692ecdd3e2677c181b3d014ec1c4c39ce3b4d47d8f5efb10a2"
 dependencies = [
- "athena-core",
+ "athena-core 0.4.0",
  "eunomia 0.12.1",
  "leto 0.52.0",
  "leto-ops 0.52.0",
+ "tracing",
+]
+
+[[package]]
+name = "athena-leto"
+version = "0.7.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "305236141dd181079e2c513a3c95f6cca7b72feb4b16b11c901b932a0d1e5561"
+dependencies = [
+ "aequitas 0.11.0",
+ "athena-core 0.6.1",
+ "eunomia 0.13.5",
+ "leto 0.53.0",
+ "leto-ops 0.53.0",
  "tracing",
 ]
 
@@ -2734,8 +2758,8 @@ name = "kwavers-math"
 version = "5.0.0"
 dependencies = [
  "apollo-fft 0.32.0",
- "athena-core",
- "athena-leto",
+ "athena-core 0.4.0",
+ "athena-leto 0.5.0",
  "eunomia 0.12.1",
  "hermes-simd 0.10.0",
  "kwavers-core",
@@ -2944,13 +2968,15 @@ dependencies = [
 
 [[package]]
 name = "kwavers-solver"
-version = "6.0.0"
+version = "6.1.0"
 dependencies = [
  "aequitas 0.5.0",
  "anyhow",
  "apollo-fft 0.32.0",
- "athena-core",
- "athena-leto",
+ "athena-core 0.4.0",
+ "athena-core 0.6.1",
+ "athena-leto 0.5.0",
+ "athena-leto 0.7.1",
  "bitflags 2.13.2",
  "coeus-autograd",
  "coeus-core",

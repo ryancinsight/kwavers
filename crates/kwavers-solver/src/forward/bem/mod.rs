@@ -58,6 +58,7 @@ mod element_pairs;
 pub mod field;
 pub mod geometry;
 pub mod gmres;
+mod gmres_complex;
 pub mod green;
 mod hypersingular;
 mod integrals;

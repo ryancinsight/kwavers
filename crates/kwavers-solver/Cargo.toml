@@ -1,6 +1,6 @@
 [package]
 name = "kwavers-solver"
-version = "6.0.0"
+version = "6.1.0"
 publish = true
 edition = "2021"
 authors = ["Ryan Clanton PhD <ryanclanton@outlook.com>"]
@@ -43,6 +43,8 @@ tracing = { version = "0.1", features = ["attributes"] }
 apollo = { workspace = true }
 athena-core = { workspace = true }
 athena-leto = { workspace = true }
+athena-core-complex = { workspace = true }
+athena-leto-complex = { workspace = true }
 eunomia = { workspace = true }
 tyche-core = { workspace = true }
 

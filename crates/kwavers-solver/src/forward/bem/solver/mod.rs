@@ -41,6 +41,7 @@ mod tests;
 mod validation_tests;
 
 use crate::forward::bem::burton_miller::{BoundarySystem, Coupling, Discretisation};
+use crate::forward::bem::gmres::ComplexSolveWorkspace;
 use assembly::{Assembled, CbieMatrices};
 use kwavers_boundary::BemBoundaryManager;
 use std::collections::HashMap;
@@ -107,4 +108,6 @@ pub struct BemSolver {
     /// Burton–Miller system of the rigid-scattering solve (lazy-assembled,
     /// keyed the same way)
     pub(self) rigid_system: Option<Assembled<BoundarySystem>>,
+    /// Reusable Krylov and matvec buffers, independent of the matrix cache key.
+    pub(self) complex_workspace: ComplexSolveWorkspace,
 }
