@@ -32,10 +32,10 @@ rand = "0.8"
 rand_distr = "0.4"
 rand_chacha = "0.3"
 anyhow = "1.0"
-# Speckle-tracking seam. Light by construction (anyhow only), so it is a
-# plain dependency rather than being gated behind clinical-imaging like the
-# registration stack.
-ritk-block-matching = { workspace = true }
+# Speckle-tracking seam for thermal-strain tracking. Since 0.3.0 it brings its
+# own leto, apollo-fft, eunomia and aequitas, so like the registration stack it
+# is gated behind clinical-imaging, its only user.
+ritk-block-matching = { workspace = true, optional = true }
 ritk-registration = { workspace = true, optional = true }
 eunomia = { workspace = true }
 aequitas-photon.workspace = true
@@ -46,6 +46,7 @@ thiserror = { workspace = true }
 [features]
 clinical-imaging = [
     "dep:kwavers-imaging",
+    "dep:ritk-block-matching",
     "dep:ritk-registration",
     "kwavers-core/registration",
 ]

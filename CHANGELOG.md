@@ -4,6 +4,7 @@
 
 ### Added
 
+- [patch] Dependencies: `ritk-block-matching` 0.3.0, published Dec 19 with typed transducer inputs (ritk #1523). kwavers calls only `match_block`, which is unchanged. It brings leto 0.53 and apollo-fft 0.33 beside the workspace's leto 0.52 until #1877 moves the workspace; kwavers-physics now builds it only with `clinical-imaging`, its only user.
 - [minor] `kwavers_signal::apodization_value` (window value at a normalized frequency `|f|/f_N`, peaked at DC), `kwavers_math::fft::wavenumber_bin_positive_nyquist` (physical wavenumber → nearest DFT bin for a grid spacing) and `ReconstructionFilterType::response` / `bin_response` (one ramp-family filter response) (#1451, #1453).
 - [minor] `kwavers_math::geometry::dot3` and `kwavers_math::geometry::unit3` (`v/|v|`, or `None` for a zero or non-finite length, with no absolute length floor) are the shared 3-vector dot product and unit vector; `normalize3` and `distance3` use `dot3`, and kwavers-transducer's flexible array, `steering_delays` and reflector matching use them instead of local copies.
 - Grid 5.1.0 exposes the centered second-derivative coefficients used by the Westervelt Laplacian. Solver 6 requires this Grid version. Both ship in the same registry release.
