@@ -34,6 +34,8 @@ mod assembly;
 mod construction;
 mod rigid;
 pub use rigid::BoundaryField;
+#[cfg(test)]
+mod robin_tests;
 mod solution;
 #[cfg(test)]
 mod tests;

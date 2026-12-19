@@ -21,6 +21,8 @@
 mod config;
 mod core;
 #[cfg(test)]
+mod robin_tests;
+#[cfg(test)]
 mod sparse_tests;
 #[cfg(test)]
 mod tests;
