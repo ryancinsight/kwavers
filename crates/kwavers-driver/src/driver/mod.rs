@@ -49,6 +49,7 @@
 //!   [`VoltageDerating`]).
 
 mod compare;
+mod dwell;
 mod pulser;
 mod rating;
 mod reactive;
@@ -64,6 +65,7 @@ mod tests_edge_time;
 mod tests_saturation;
 
 pub use compare::{compare_driver_ics_at, ComponentComparison};
+pub use dwell::{DwellPattern, StaircaseAngles};
 pub use pulser::{
     pulser_dissipation, OutputPath, OutputStage, PulserDissipation, PulserOp, EDGE_SETTLE_FRACTION,
 };

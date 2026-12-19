@@ -12,6 +12,7 @@ fn hv7355_op() -> PulserOp {
         c_load_f: 50e-12,
         v_pp: 150.0,
         scheme: crate::SwitchingScheme::TwoLevel,
+        dwell: crate::DwellPattern::default(),
         output: crate::OutputStage::resistive(8.0),
         r_series_ohm: 56.0,
         q_g_c: 20e-9,

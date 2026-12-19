@@ -89,7 +89,8 @@ pub struct EnergyBudgetReport {
     /// Time (s) the slower of a channel's charge and discharge edges takes to settle on each
     /// tile, current-limited or not ([`crate::OutputPath::edge_time_s`]) (#1920); `len() == 4`.
     pub per_tile_edge_time_s: Vec<f64>,
-    /// Time (s) each tile's waveform gives one edge at the manifest's drive frequency
+    /// Time (s) each tile's waveform gives its edges at the manifest's drive frequency: the dwell
+    /// of its shortest-held level under the default sine-following [`crate::DwellPattern`]
     /// ([`crate::SwitchingScheme::step_time_s`]); every `per_tile_edge_time_s[i]` is within it,
     /// the validator refusing a board whose edges cannot finish (#1920); `len() == 4`.
     pub per_tile_step_time_s: Vec<f64>,

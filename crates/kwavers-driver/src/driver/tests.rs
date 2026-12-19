@@ -12,6 +12,7 @@ fn op() -> PulserOp {
         c_load_f: 50e-12,
         v_pp: 150.0,
         scheme: SwitchingScheme::TwoLevel,
+        dwell: DwellPattern::default(),
         output: OutputStage::resistive(8.0), // HV7355 P-channel on-resistance, unsaturated
         r_series_ohm: 56.0,                  // series damping resistor
         q_g_c: 20e-9,

@@ -68,6 +68,7 @@ pub fn sweep_driver_loss(
                 c_load_f,
                 v_pp,
                 scheme,
+                dwell: super::dwell::DwellPattern::default(),
                 output,
                 r_series_ohm,
                 q_g_c,

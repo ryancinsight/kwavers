@@ -45,6 +45,7 @@ fn dissipation_uses_the_discharge_path() {
         c_load_f: 50e-12,
         v_pp: 60.0,
         scheme: SwitchingScheme::TwoLevel,
+        dwell: DwellPattern::default(),
         output: OutputStage::resistive(8.0),
         r_series_ohm: 56.0,
         q_g_c: 0.0,

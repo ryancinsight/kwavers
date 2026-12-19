@@ -4,6 +4,7 @@
 //! discharge paths) and the series damping resistor so each is a correctly-weighted thermal
 //! source, and flagging an edge whose load current the output cannot deliver (#1920).
 
+use super::dwell::DwellPattern;
 use super::scheme::SwitchingScheme;
 
 /// One switch path of a pulser output (the pull-up that charges the load or the pull-down that
@@ -126,7 +127,7 @@ impl OutputPath {
 /// (`ln 100 ≈ 4.6` time constants of a resistive edge): an edge stopped at a residual `ε·ΔV`
 /// has delivered `1 − ε` of the step's charge and `1 − ε²` of its `½·C·ΔV²` loss, so the loss
 /// model holds to 0.01 % and the drive amplitude to 1 % once every edge settles this far within
-/// its [`SwitchingScheme::step_time_s`] (#1920).
+/// its [`SwitchingScheme::step_time_s`], the dwell of the waveform's shortest-held level (#1920).
 pub const EDGE_SETTLE_FRACTION: f64 = 0.01;
 
 /// A pulser output stage: the path that charges the load (pull-up, `P`-channel or high side;
@@ -191,8 +192,8 @@ pub struct PulserDissipation {
     /// Time (s) the slower of the charge and discharge edges takes to settle,
     /// [`OutputPath::edge_time_s`] (#1920).
     pub edge_time_s: f64,
-    /// Time (s) the waveform gives each edge, [`SwitchingScheme::step_time_s`] at the drive
-    /// frequency (#1920).
+    /// Time (s) the waveform gives its edges, the dwell of its shortest-held level
+    /// ([`SwitchingScheme::step_time_s`] at the drive frequency with [`PulserOp::dwell`]) (#1920).
     pub step_time_s: f64,
 }
 
@@ -222,6 +223,10 @@ pub struct PulserOp {
     /// (`C·V_pp²/2`) or multi-level with charge recycling. A 3-level IC driven without
     /// return-to-zero is [`SwitchingScheme::TwoLevel`] here (#1846, #1875).
     pub scheme: SwitchingScheme,
+    /// How long the waveform holds each level; its shortest dwell is the time an edge has to
+    /// settle (#1920). [`DwellPattern::SineFollowing`] (the default) is the standard
+    /// harmonic-optimised staircase.
+    pub dwell: DwellPattern,
     /// Device output stage: on-resistance and saturation current of the charge and discharge
     /// paths (#1920). A catalogued part's comes from its [`crate::DriveMode`].
     pub output: OutputStage,
@@ -270,6 +275,6 @@ pub fn pulser_dissipation(op: &PulserOp) -> PulserDissipation {
         edge_time_s: source
             .edge_time_s(step, op.r_series_ohm, op.c_load_f)
             .max(sink.edge_time_s(step, op.r_series_ohm, op.c_load_f)),
-        step_time_s: op.scheme.step_time_s(op.drive_hz),
+        step_time_s: op.scheme.step_time_s(op.drive_hz, op.dwell),
     }
 }

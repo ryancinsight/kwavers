@@ -210,6 +210,7 @@ impl PulserIc {
             c_load_f,
             v_pp,
             scheme: mode.scheme,
+            dwell: crate::DwellPattern::default(),
             output: mode.output,
             r_series_ohm,
             q_g_c: self.q_g_nc * 1.0e-9,
