@@ -229,3 +229,32 @@ fn rounded_ratio(n: &mut UInt, d: &mut UInt, e: i32) -> f64 {
     }
     FloatElement::scale_binary(q as f64, quantum)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::phase_speed;
+
+    #[test]
+    fn adjacent_unit_pole_reference() {
+        // mpmath 100 decimal digits, true pi, exact binary64 input values.
+        // Kept here because PowerLawAbsorption::new rejects |y - 1.0| < 1e-12
+        // when dispersion_correction is enabled (#1725).
+        let cases = [
+            (
+                f64::from_bits(1.0_f64.to_bits() - 1),
+                0.916_370_213_360_000_5,
+            ),
+            (
+                f64::from_bits(1.0_f64.to_bits() + 1),
+                1.047_812_748_218_245_5,
+            ),
+        ];
+        for (reduced, expected) in cases {
+            let got = phase_speed(1.0, 1e-16, 1.0, reduced);
+            assert!(
+                (got - expected).abs() <= 8.0 * f64::EPSILON * expected.abs(),
+                "{got} != {expected}"
+            );
+        }
+    }
+}

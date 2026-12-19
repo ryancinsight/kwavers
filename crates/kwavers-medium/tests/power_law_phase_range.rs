@@ -107,16 +107,16 @@ fn ordinary_and_adjacent_pole_reference() {
             1e-16,
             1.0,
             1.0,
-            f64::from_bits(1.0_f64.to_bits() - 1),
-            0.916_370_213_360_000_5,
+            f64::from_bits(3.0_f64.to_bits() - 1),
+            0.977_693_433_278_294_7,
         ),
         (
             1.0,
             1e-16,
             1.0,
             1.0,
-            f64::from_bits(1.0_f64.to_bits() + 1),
-            1.047_812_748_218_245_5,
+            f64::from_bits(3.0_f64.to_bits() + 1),
+            1.023_348_203_227_979,
         ),
     ];
     for (c, loss, f, reference, y, expected) in cases {
@@ -135,7 +135,22 @@ fn ordinary_and_adjacent_pole_reference() {
 fn validation_and_existing_bypasses() {
     let f = Frequency::from_base(1.0);
     let c = Velocity::from_base(1.0);
-    for y in [1.0, 3.0, power(52) + 1.0] {
+    for loss in [1.0, 0.0] {
+        assert!(PowerLawAbsorption::new(
+            ReciprocalLength::from_base(loss),
+            Frequency::from_base(1.0),
+            Dimensionless::from_base(1.0),
+            true,
+        )
+        .is_err());
+    }
+    assert_eq!(
+        law(1.0, 1.0, 1.0, false)
+            .phase_velocity(f, c)
+            .expect("disabled"),
+        c
+    );
+    for y in [3.0, power(52) + 1.0] {
         assert!(law(1.0, 1.0, y, true).phase_velocity(f, c).is_err());
         assert_eq!(
             law(0.0, 1.0, y, true)
