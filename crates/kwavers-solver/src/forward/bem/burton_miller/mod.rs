@@ -10,6 +10,8 @@ mod assembler;
 mod config;
 mod layout;
 #[cfg(test)]
+pub(crate) mod test_mesh;
+#[cfg(test)]
 mod tests;
 
 pub use assembler::{BoundarySystem, BurtonMillerAssembler};
