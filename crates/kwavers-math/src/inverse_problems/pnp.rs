@@ -9,126 +9,63 @@
 //! while preserving tissue boundaries.
 //!
 //! This module provides the canonical PnP prior: the **ROF total-variation
-//! denoiser** solved by Chambolle's (2004) dual projection algorithm, the
-//! proximal map of `λ·TV`:
+//! denoiser**, the proximal map of `λ·TV`, solved on Chambolle's (2004) dual
+//! by the shared, gap-certified [`super::TvProximal`]:
 //! ```text
 //! prox_{λ TV}(f) = argmin_u  ½‖u − f‖² + λ·TV(u).
 //! ```
 
+use super::regularization::{TvCertificate, TvProximal};
+use kwavers_core::error::{KwaversError, KwaversResult};
 use leto::Array3;
 
-/// Edge-preserving TV denoiser (Chambolle 2004), applied in-plane to every
-/// `z`-slice of a 3-D field. This is the proximal operator of `λ·TV` and the
-/// canonical Plug-and-Play / compressed-sensing prior.
+/// Edge-preserving TV denoiser: the proximal operator of `λ·TV` with
+/// isotropic differences along all three axes (a 2-D image is `nz = 1`),
+/// the canonical Plug-and-Play / compressed-sensing prior. It is the shared
+/// [`TvProximal`] (Beck–Teboulle 2009 FGP on Chambolle's 2004 dual), so the
+/// PnP prior, photoacoustic TV-ISTA and regularized SIRT use one operator.
 ///
 /// - `image`: the field to denoise (e.g. an FWI sound-speed estimate).
 /// - `weight` (`λ ≥ 0`): TV strength; larger ⇒ flatter (more denoising). `0`
 ///   returns a copy.
-/// - `iterations`: dual-ascent steps (20–100 typical).
+/// - `iterations`: cap on dual iterations (20–100 typical for PnP); the solve
+///   stops earlier once its relative duality gap reaches `1e-10`. A PnP
+///   denoiser is usually inexact, so the cap normally ends the solve: the
+///   returned [`TvCertificate`] says whether it did (`certified`) and bounds
+///   the distance to the exact prox (`error_bound`), for the caller to judge
+///   or report.
 /// - `frozen`: optional mask; `true` voxels are left exactly equal to `image`
 ///   (e.g. a known, fixed skull) and excluded from the difference stencils so the
 ///   high-contrast boundary is not smeared into the reconstructed region.
 ///
-/// # Panics
-/// - Panics if `frozen` is supplied with a shape differing from `image`.
-#[must_use]
+/// Returns the denoised image and the certificate of its prox solve.
+///
+/// # Errors
+/// Returns `Err` if `frozen` has a shape differing from `image`, `weight` is
+/// not finite and nonnegative, or `image` is not finite.
 pub fn tv_denoise_chambolle(
     image: &Array3<f64>,
     weight: f64,
     iterations: usize,
-    frozen: Option<&leto::Array3<bool>>,
-) -> Array3<f64> {
-    if let Some(m) = frozen {
-        assert_eq!(
-            m.shape(),
-            image.shape(),
-            "frozen mask must match image shape"
-        );
-    }
-    if weight <= 0.0 {
-        return image.clone();
-    }
-    let [nx, ny, nz] = image.shape();
-    // Chambolle–Pock primal-dual for ROF (στ‖∇‖² ≤ 1, ‖∇‖² ≤ 8).
-    let sigma = 0.35_f64;
-    let tau = 0.35_f64;
-    let active = |i: usize, j: usize, k: usize| frozen.is_none_or(|m| !m[[i, j, k]]);
-
-    let mut out = image.clone();
-    for k in 0..nz {
-        let idx = |i: usize, j: usize| j * nx + i;
-        let f = |i: usize, j: usize| image[[i, j, k]];
-        let mut u = vec![0.0_f64; nx * ny];
-        let mut ubar = vec![0.0_f64; nx * ny];
-        for j in 0..ny {
-            for i in 0..nx {
-                u[idx(i, j)] = f(i, j);
-                ubar[idx(i, j)] = f(i, j);
-            }
+    frozen: Option<&Array3<bool>>,
+) -> KwaversResult<(Array3<f64>, TvCertificate)> {
+    let shape = image.shape();
+    let mut prox = TvProximal::new(shape)?.with_max_iterations(iterations);
+    if let Some(mask) = frozen {
+        if mask.shape() != shape {
+            return Err(KwaversError::InvalidInput(format!(
+                "frozen mask shape {:?} must match image shape {shape:?}",
+                mask.shape()
+            )));
         }
-        let mut px = vec![0.0_f64; nx * ny];
-        let mut py = vec![0.0_f64; nx * ny];
-
-        for _ in 0..iterations {
-            // Dual ascent: p ← proj_{‖·‖₂ ≤ weight}( p + σ ∇ū ).
-            for j in 0..ny {
-                for i in 0..nx {
-                    if !active(i, j, k) {
-                        continue;
-                    }
-                    let gx = if i + 1 < nx && active(i + 1, j, k) {
-                        ubar[idx(i + 1, j)] - ubar[idx(i, j)]
-                    } else {
-                        0.0
-                    };
-                    let gy = if j + 1 < ny && active(i, j + 1, k) {
-                        ubar[idx(i, j + 1)] - ubar[idx(i, j)]
-                    } else {
-                        0.0
-                    };
-                    let qx = px[idx(i, j)] + sigma * gx;
-                    let qy = py[idx(i, j)] + sigma * gy;
-                    let n = (qx * qx + qy * qy).sqrt();
-                    let scale = if n > weight { weight / n } else { 1.0 };
-                    px[idx(i, j)] = qx * scale;
-                    py[idx(i, j)] = qy * scale;
-                }
-            }
-            // Primal descent: u⁺ = prox_{τ·½‖·−f‖²}( u + τ·div p ) = (u + τ div p + τ f)/(1+τ).
-            for j in 0..ny {
-                for i in 0..nx {
-                    if !active(i, j, k) {
-                        continue;
-                    }
-                    let dpx = px[idx(i, j)]
-                        - if i > 0 && active(i - 1, j, k) {
-                            px[idx(i - 1, j)]
-                        } else {
-                            0.0
-                        };
-                    let dpy = py[idx(i, j)]
-                        - if j > 0 && active(i, j - 1, k) {
-                            py[idx(i, j - 1)]
-                        } else {
-                            0.0
-                        };
-                    let div = dpx + dpy;
-                    let un = (u[idx(i, j)] + tau * div + tau * f(i, j)) / (1.0 + tau);
-                    ubar[idx(i, j)] = 2.0 * un - u[idx(i, j)];
-                    u[idx(i, j)] = un;
-                }
-            }
-        }
-        for j in 0..ny {
-            for i in 0..nx {
-                if active(i, j, k) {
-                    out[[i, j, k]] = u[idx(i, j)];
-                }
-            }
-        }
+        prox = prox.with_frozen(&mask.iter().copied().collect::<Vec<_>>())?;
     }
-    let _ = 0usize; // placeholder kept in scope for future n-D generalisation
-    out
+    let samples: Vec<f64> = image.iter().copied().collect();
+    let solution = prox.apply(&samples, weight, &mut Vec::new())?;
+    let certificate = solution.certificate();
+    let image = Array3::from_shape_vec(shape, solution.image)
+        .map_err(|error| KwaversError::InvalidInput(format!("TV denoiser output: {error}")))?;
+    Ok((image, certificate))
 }
 
 #[cfg(test)]
@@ -168,7 +105,7 @@ mod tests {
                 .sqrt()
         };
         let noisy_err = err(&noisy);
-        let den = tv_denoise_chambolle(&noisy, 0.4, 200, None);
+        let den = tv_denoise_chambolle(&noisy, 0.4, 200, None).unwrap().0;
         let den_err = err(&den);
         assert!(
             den_err < 0.6 * noisy_err,
@@ -200,15 +137,52 @@ mod tests {
         for (n, v) in img.iter_mut().enumerate() {
             *v = (n % 5) as f64;
         }
-        assert_eq!(tv_denoise_chambolle(&img, 0.0, 10, None), img);
+        let (same, certificate) = tv_denoise_chambolle(&img, 0.0, 10, None).unwrap();
+        assert_eq!(same, img);
+        assert!(certificate.certified && certificate.error_bound == 0.0);
 
         let mut frozen = Array3::from_elem((8, 8, 1), false);
         frozen[[2, 2, 0]] = true;
-        let out = tv_denoise_chambolle(&img, 0.2, 20, Some(&frozen));
+        let out = tv_denoise_chambolle(&img, 0.2, 20, Some(&frozen))
+            .unwrap()
+            .0;
         assert_eq!(
             out[[2, 2, 0]],
             img[[2, 2, 0]],
             "frozen voxel must be unchanged"
         );
+    }
+
+    /// The prior couples slices: a step across z is shrunk like the 1-D ROF
+    /// solution (each plateau moves `λ/n`), where the former in-plane,
+    /// per-slice denoiser returned it unchanged (kwavers#1869).
+    #[test]
+    fn tv_denoise_regularizes_across_slices() {
+        let image = Array3::from_shape_fn([3, 3, 8], |[_, _, k]| f64::from(u8::from(k >= 4)));
+        let (out, certificate) = tv_denoise_chambolle(&image, 1.0, 5_000, None).unwrap();
+        assert!(certificate.certified, "{certificate:?}");
+        for ([_, _, k], &value) in out.indexed_iter() {
+            let expected = if k >= 4 { 0.75 } else { 0.25 };
+            assert!((value - expected).abs() < 1e-6, "k = {k}: {value}");
+        }
+    }
+
+    /// A cap that cuts the solve short is returned to the caller, uncertified
+    /// with a finite distance bound, instead of only being logged.
+    #[test]
+    fn capped_denoise_reports_an_uncertified_certificate() {
+        let image =
+            Array3::from_shape_fn([12, 12, 6], |[i, j, k]| ((i * 7 + j * 3 + k) % 5) as f64);
+        let (_, certificate) = tv_denoise_chambolle(&image, 0.5, 2, None).unwrap();
+        assert!(!certificate.certified);
+        assert_eq!(certificate.iterations, 2);
+        assert!(certificate.error_bound.is_finite() && certificate.error_bound > 0.0);
+    }
+
+    #[test]
+    fn tv_denoise_rejects_a_mismatched_mask() {
+        let image = Array3::zeros([4, 4, 1]);
+        let mask = Array3::from_elem([4, 4, 2], false);
+        assert!(tv_denoise_chambolle(&image, 0.1, 10, Some(&mask)).is_err());
     }
 }

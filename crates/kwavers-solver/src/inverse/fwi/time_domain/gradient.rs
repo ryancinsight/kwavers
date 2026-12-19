@@ -3,7 +3,7 @@
 use super::FwiProcessor;
 use crate::inverse::fwi::time_domain::field_ops::{add_scaled_field, write_negative_product};
 use kwavers_core::error::KwaversResult;
-use kwavers_math::inverse_problems::add_smoothness_gradient;
+use kwavers_math::inverse_problems::{add_masked_smoothness_gradient, add_smoothness_gradient};
 use leto::Array3;
 
 /// Zero the gradient within `radius` voxels (L2 norm) of every active source voxel.
@@ -175,7 +175,10 @@ impl FwiProcessor {
     /// `dtv_scale` multiplies the four-direction-TV (FDTV) weight only; it is the
     /// adaptive schedule factor (see [`adaptive_dtv_scale`]). Pass `1.0` for the
     /// constant-weight (non-adaptive) behavior used by every driver except the
-    /// steepest-descent [`FwiProcessor::invert`] loop.
+    /// steepest-descent [`FwiProcessor::invert`] loop. `frozen` marks voxels
+    /// held at known values (a masked inversion's skull): the smoothness
+    /// prior then couples only free voxels, so it does not pull the brain
+    /// beside the skull toward skull speed (kwavers#1876).
     /// # Errors
     /// - Returns [`Err`] if an internal constraint is violated.
     ///
@@ -184,6 +187,7 @@ impl FwiProcessor {
         gradient: &Array3<f64>,
         model: &Array3<f64>,
         dtv_scale: f64,
+        frozen: Option<&Array3<bool>>,
     ) -> KwaversResult<Array3<f64>> {
         let mut regularized = gradient.clone();
         let reg_params = &self.parameters.regularization;
@@ -206,7 +210,7 @@ impl FwiProcessor {
         }
 
         if reg_params.smoothness_weight > 0.0 {
-            let smoothness_term = compute_smoothness_gradient(model);
+            let smoothness_term = compute_smoothness_gradient(model, frozen);
             let w = reg_params.smoothness_weight;
             add_scaled_field(&mut regularized, &smoothness_term, w);
         }
@@ -394,13 +398,21 @@ pub(in crate::inverse::fwi::time_domain) fn directional_tv_gradient(
 /// (Chambolle 2004, *J. Math. Imaging Vis.* 20, eq. 2.1). Adding `w·L m` to the
 /// objective gradient makes a descent step smooth the model; quasi-2-D
 /// (`ny = 1`) grids keep the prior. The earlier interior-only `+Δm` stencil
-/// had the opposite sign and dropped the boundary rows (kwavers#1870).
+/// had the opposite sign and dropped the boundary rows (kwavers#1870). With
+/// `frozen`, only differences between two free voxels count (the masked
+/// graph Laplacian of [`kwavers_math::inverse_problems::add_masked_smoothness_gradient`]).
 #[must_use]
 pub(in crate::inverse::fwi::time_domain) fn compute_smoothness_gradient(
     model: &Array3<f64>,
+    frozen: Option<&Array3<bool>>,
 ) -> Array3<f64> {
     let dims = model.shape();
     let mut gradient = Array3::zeros((dims[0], dims[1], dims[2]));
-    add_smoothness_gradient(gradient.view_mut(), model.view(), 1.0);
+    match frozen {
+        Some(mask) => {
+            add_masked_smoothness_gradient(gradient.view_mut(), model.view(), 1.0, mask.view());
+        }
+        None => add_smoothness_gradient(gradient.view_mut(), model.view(), 1.0),
+    }
     gradient
 }

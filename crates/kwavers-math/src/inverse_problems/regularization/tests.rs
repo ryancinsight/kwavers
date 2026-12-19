@@ -203,3 +203,49 @@ fn add_smoothness_gradient_rejects_shape_mismatch() {
     let mut gradient = leto::Array2::<f64>::zeros((3, 2));
     add_smoothness_gradient(gradient.view_mut(), model.view(), 1.0);
 }
+
+/// The masked kernel is the graph Laplacian of the free voxels (kwavers#1876):
+/// on the line `m = [0, 1, 9, 3, 7]` with voxel 2 frozen, the free edges are
+/// (0,1) and (3,4), so `L_free·m = [−1, 1, 0, −4, 4]`, independent of the
+/// frozen value, and it is the gradient of `smoothness_energy` there.
+#[test]
+fn masked_smoothness_couples_only_free_voxels() {
+    let model = leto::Array1::from_shape_vec([5], vec![0.0, 1.0, 9.0, 3.0, 7.0]).unwrap();
+    let frozen = leto::Array1::from_shape_vec([5], vec![false, false, true, false, false]).unwrap();
+    let mut gradient = leto::Array1::<f64>::zeros(5);
+    add_masked_smoothness_gradient(gradient.view_mut(), model.view(), 1.0, frozen.view());
+    assert_eq!(gradient.as_slice().unwrap(), &[-1.0, 1.0, 0.0, -4.0, 4.0]);
+    let energy = smoothness_energy(model.view(), 2.0, Some(frozen.view()));
+    assert_eq!(energy, 0.5 * 2.0 * (1.0 + 16.0));
+    // Unmasked, the same model also pays the 8² and 6² edges through voxel 2.
+    let full = smoothness_energy(model.view(), 2.0, None);
+    assert_eq!(full, 0.5 * 2.0 * (1.0 + 64.0 + 36.0 + 16.0));
+}
+
+/// Finite differences of the masked energy match the masked gradient on a
+/// 3-D grid with a frozen shell (unit weight, quadratic energy: exact).
+#[test]
+fn masked_smoothness_gradient_matches_finite_difference() {
+    let shape = [5, 4, 3];
+    let model = leto::Array3::from_shape_fn(shape, |[i, j, k]| {
+        ((i * 13 + j * 7 + k * 5) % 11) as f64 * 0.25
+    });
+    let frozen = leto::Array3::from_shape_fn(shape, |[i, j, _]| i == 0 || j == 3);
+    let mut gradient = leto::Array3::<f64>::zeros(shape);
+    add_masked_smoothness_gradient(gradient.view_mut(), model.view(), 0.7, frozen.view());
+    for (index, &analytic) in gradient.indexed_iter() {
+        let mut plus = model.clone();
+        let mut minus = model.clone();
+        plus[index] += 0.5;
+        minus[index] -= 0.5;
+        let numeric = smoothness_energy(plus.view(), 0.7, Some(frozen.view()))
+            - smoothness_energy(minus.view(), 0.7, Some(frozen.view()));
+        assert!(
+            (analytic - numeric).abs() < 1e-12,
+            "{index:?}: {analytic} vs {numeric}"
+        );
+        if frozen[index] {
+            assert_eq!(analytic, 0.0);
+        }
+    }
+}
