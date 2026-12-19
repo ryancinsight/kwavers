@@ -15,7 +15,8 @@ use super::config::ReconstructionPhotoacousticConfig;
 use super::filters::Filters;
 use super::fourier::FourierReconstructor;
 use super::iterative::{IterativeAlgorithm, IterativeMethods};
-use super::linear_algebra::{PhotoacousticLinearSolver, PhotoacousticTvReport};
+use super::linear_algebra::PhotoacousticLinearSolver;
+use super::report::PhotoacousticSolveReport;
 use super::time_of_flight::{record_length, volume_from_voxels, TimeOfFlight};
 use super::time_reversal::PhotoacousticTimeReversal;
 
@@ -387,7 +388,7 @@ impl PhotoacousticReconstructor {
         &self,
         sensor_data: ArrayView2<f64>,
         sensor_positions: &[[f64; 3]],
-    ) -> KwaversResult<(Array3<f64>, Option<PhotoacousticTvReport>)> {
+    ) -> KwaversResult<(Array3<f64>, Option<PhotoacousticSolveReport>)> {
         let grid = self.grid_of_size(self.config.grid_size)?;
         self.model_based_on_grid(
             sensor_data,
@@ -403,7 +404,7 @@ impl PhotoacousticReconstructor {
         layout: TraceLayout,
         sensor_positions: &[[f64; 3]],
         grid: &Grid,
-    ) -> KwaversResult<(Array3<f64>, Option<PhotoacousticTvReport>)> {
+    ) -> KwaversResult<(Array3<f64>, Option<PhotoacousticSolveReport>)> {
         if !self.config.regularization_parameter.is_finite()
             || self.config.regularization_parameter < 0.0
         {

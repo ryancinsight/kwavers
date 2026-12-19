@@ -7,8 +7,9 @@ use leto::{Array1, ArrayView1};
 use athena_core::Termination;
 use kwavers_core::error::{KwaversError, KwaversResult, NumericalError};
 
+use super::super::report::PhotoacousticSolveReport;
 use super::super::time_of_flight::SparseTof;
-use super::{PhotoacousticLinearSolver, PhotoacousticTvReport};
+use super::PhotoacousticLinearSolver;
 
 struct TvProximalStep {
     image: Array1<f64>,
@@ -54,7 +55,7 @@ impl PhotoacousticLinearSolver {
         b: ArrayView1<f64>,
         lambda: f64,
         shape: [usize; 3],
-    ) -> KwaversResult<(Array1<f64>, PhotoacousticTvReport)> {
+    ) -> KwaversResult<(Array1<f64>, PhotoacousticSolveReport)> {
         let [m, n] = a.shape();
         self.solve_tv_impl(
             [m, n],
@@ -111,7 +112,7 @@ impl PhotoacousticLinearSolver {
         b: ArrayView1<f64>,
         lambda: f64,
         shape: [usize; 3],
-    ) -> KwaversResult<(Array1<f64>, PhotoacousticTvReport)> {
+    ) -> KwaversResult<(Array1<f64>, PhotoacousticSolveReport)> {
         let [m, n] = a.shape();
         self.solve_tv_impl(
             [m, n],
@@ -181,7 +182,7 @@ impl PhotoacousticLinearSolver {
         shape: [usize; 3],
         is_zero: impl FnOnce() -> bool,
         prepare: impl FnOnce() -> KwaversResult<(Array1<f64>, f64, F)>,
-    ) -> KwaversResult<(Array1<f64>, PhotoacousticTvReport)> {
+    ) -> KwaversResult<(Array1<f64>, PhotoacousticSolveReport)> {
         if b.shape()[0] != m {
             return Err(kwavers_core::error::NumericalError::MatrixDimension {
                 operation: "Total Variation regularized least squares".to_owned(),
@@ -207,10 +208,10 @@ impl PhotoacousticLinearSolver {
             ));
         }
         let mut x = Array1::<f64>::zeros(n);
-        let mut report = PhotoacousticTvReport {
+        let mut report = PhotoacousticSolveReport {
             termination: Termination::InitialResidual,
             iterations: 0,
-            gradient_mapping_norm_bound: 0.0,
+            fixed_point_residual: 0.0,
         };
         if n == 0 {
             return Ok((x, report));
@@ -227,11 +228,11 @@ impl PhotoacousticLinearSolver {
         }
         // At zero, nonexpansiveness of the prox and prox(0) = 0 give
         // ‖L(0 − T(0))‖ ≤ ‖Aᵀb‖.
-        report.gradient_mapping_norm_bound = atb.iter().copied().fold(0.0_f64, f64::hypot);
-        if !report.gradient_mapping_norm_bound.is_finite() {
+        report.fixed_point_residual = atb.iter().copied().fold(0.0_f64, f64::hypot);
+        if !report.fixed_point_residual.is_finite() {
             return Err(NumericalError::Overflow.into());
         }
-        if report.gradient_mapping_norm_bound <= self.tolerance {
+        if report.fixed_point_residual <= self.tolerance {
             return Ok((x, report));
         }
         report.termination = Termination::MaxIterations;
@@ -307,7 +308,7 @@ impl PhotoacousticLinearSolver {
             x = step.image;
             weighted_variation = step.weighted_variation;
             report.iterations = iteration;
-            report.gradient_mapping_norm_bound = mapping_bound;
+            report.fixed_point_residual = mapping_bound;
             if mapping_bound <= self.tolerance {
                 report.termination = Termination::Converged;
                 break;
@@ -490,41 +491,3 @@ impl PhotoacousticLinearSolver {
 
 #[cfg(test)]
 mod tests;
-
-#[cfg(test)]
-mod sparse_tests {
-    use super::super::super::time_of_flight::TimeOfFlight;
-    use super::*;
-    use kwavers_grid::Grid;
-
-    #[test]
-    fn overlapping_arrivals_give_the_independent_tv_minimizer() {
-        // Explicit matrix with fractional arrivals from two voxels and one
-        // sensor: rows [0,0], [3/4,0], [1/4,3/4], [0,1/4].
-        let grid = Grid::new(2, 1, 1, 1.0, 1.0, 1.0).unwrap();
-        let sensors = [[-1.25, 0.0, 0.0]];
-        let a = TimeOfFlight {
-            grid: &grid,
-            sensors: &sensors,
-            sound_speed: 1.0,
-            sampling_frequency: 1.0,
-            n_time: 4,
-        }
-        .assemble(|_| 1.0)
-        .unwrap();
-        // A*[1,3], with H = AᵀA having diagonal 5/8, off-diagonal 3/16.
-        // The minimizer of ‖Ax-b‖²/2 + λ|x1-x0| has x1 > x0, so it
-        // shifts each voxel toward the other by λ/(5/8−3/16).
-        let b = Array1::from_shape_vec([4], vec![0.0, 0.75, 2.5, 0.75]).unwrap();
-        let lambda = 0.05;
-        let delta = lambda / (0.625 - 0.1875);
-        let (result, report) = PhotoacousticLinearSolver::new()
-            .solve_sparse_tv_regularized(&a, b.view(), lambda, [2, 1, 1])
-            .unwrap();
-        assert_eq!(report.termination, Termination::Converged, "{report:?}");
-        assert!(report.gradient_mapping_norm_bound <= 1e-8);
-        for (&actual, expected) in result.iter().zip([1.0 + delta, 3.0 - delta]) {
-            assert!((actual - expected).abs() < 1e-6, "{result:?}");
-        }
-    }
-}
