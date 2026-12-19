@@ -20,5 +20,5 @@ pub use parameter_selection::{l_curve_corner, morozov_lambda};
 pub use pnp::tv_denoise_chambolle;
 pub use regularization::{
     add_smoothness_gradient, add_tv_gradient, soft_threshold, tv_energy, ModelRegularizer1D,
-    ModelRegularizer2D, ModelRegularizer3D, RegularizationConfig,
+    ModelRegularizer2D, ModelRegularizer3D, RegularizationConfig, TvProximal, TvProximalSolution,
 };
