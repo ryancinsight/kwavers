@@ -15,7 +15,7 @@
 //! prox_{λ TV}(f) = argmin_u  ½‖u − f‖² + λ·TV(u).
 //! ```
 
-use super::regularization::TvProximal;
+use super::regularization::{TvCertificate, TvProximal};
 use kwavers_core::error::{KwaversError, KwaversResult};
 use leto::Array3;
 
@@ -29,11 +29,16 @@ use leto::Array3;
 /// - `weight` (`λ ≥ 0`): TV strength; larger ⇒ flatter (more denoising). `0`
 ///   returns a copy.
 /// - `iterations`: cap on dual iterations (20–100 typical for PnP); the solve
-///   stops earlier once its relative duality gap reaches `1e-10`. A result
-///   the cap cut short is logged at `warn` with its distance bound.
+///   stops earlier once its relative duality gap reaches `1e-10`. A PnP
+///   denoiser is usually inexact, so the cap normally ends the solve: the
+///   returned [`TvCertificate`] says whether it did (`certified`) and bounds
+///   the distance to the exact prox (`error_bound`), for the caller to judge
+///   or report.
 /// - `frozen`: optional mask; `true` voxels are left exactly equal to `image`
 ///   (e.g. a known, fixed skull) and excluded from the difference stencils so the
 ///   high-contrast boundary is not smeared into the reconstructed region.
+///
+/// Returns the denoised image and the certificate of its prox solve.
 ///
 /// # Errors
 /// Returns `Err` if `frozen` has a shape differing from `image`, `weight` is
@@ -43,7 +48,7 @@ pub fn tv_denoise_chambolle(
     weight: f64,
     iterations: usize,
     frozen: Option<&Array3<bool>>,
-) -> KwaversResult<Array3<f64>> {
+) -> KwaversResult<(Array3<f64>, TvCertificate)> {
     let shape = image.shape();
     let mut prox = TvProximal::new(shape)?.with_max_iterations(iterations);
     if let Some(mask) = frozen {
@@ -57,16 +62,10 @@ pub fn tv_denoise_chambolle(
     }
     let samples: Vec<f64> = image.iter().copied().collect();
     let solution = prox.apply(&samples, weight, &mut Vec::new())?;
-    if !solution.certified {
-        log::warn!(
-            "TV denoiser stopped after {} iterations without certifying the prox: \
-             ‖u − prox‖ ≤ {:.3e}",
-            solution.iterations,
-            solution.error_bound
-        );
-    }
-    Array3::from_shape_vec(shape, solution.image)
-        .map_err(|error| KwaversError::InvalidInput(format!("TV denoiser output: {error}")))
+    let certificate = solution.certificate();
+    let image = Array3::from_shape_vec(shape, solution.image)
+        .map_err(|error| KwaversError::InvalidInput(format!("TV denoiser output: {error}")))?;
+    Ok((image, certificate))
 }
 
 #[cfg(test)]
@@ -106,7 +105,7 @@ mod tests {
                 .sqrt()
         };
         let noisy_err = err(&noisy);
-        let den = tv_denoise_chambolle(&noisy, 0.4, 200, None).unwrap();
+        let den = tv_denoise_chambolle(&noisy, 0.4, 200, None).unwrap().0;
         let den_err = err(&den);
         assert!(
             den_err < 0.6 * noisy_err,
@@ -138,11 +137,15 @@ mod tests {
         for (n, v) in img.iter_mut().enumerate() {
             *v = (n % 5) as f64;
         }
-        assert_eq!(tv_denoise_chambolle(&img, 0.0, 10, None).unwrap(), img);
+        let (same, certificate) = tv_denoise_chambolle(&img, 0.0, 10, None).unwrap();
+        assert_eq!(same, img);
+        assert!(certificate.certified && certificate.error_bound == 0.0);
 
         let mut frozen = Array3::from_elem((8, 8, 1), false);
         frozen[[2, 2, 0]] = true;
-        let out = tv_denoise_chambolle(&img, 0.2, 20, Some(&frozen)).unwrap();
+        let out = tv_denoise_chambolle(&img, 0.2, 20, Some(&frozen))
+            .unwrap()
+            .0;
         assert_eq!(
             out[[2, 2, 0]],
             img[[2, 2, 0]],
@@ -156,11 +159,24 @@ mod tests {
     #[test]
     fn tv_denoise_regularizes_across_slices() {
         let image = Array3::from_shape_fn([3, 3, 8], |[_, _, k]| f64::from(u8::from(k >= 4)));
-        let out = tv_denoise_chambolle(&image, 1.0, 5_000, None).unwrap();
+        let (out, certificate) = tv_denoise_chambolle(&image, 1.0, 5_000, None).unwrap();
+        assert!(certificate.certified, "{certificate:?}");
         for ([_, _, k], &value) in out.indexed_iter() {
             let expected = if k >= 4 { 0.75 } else { 0.25 };
             assert!((value - expected).abs() < 1e-6, "k = {k}: {value}");
         }
+    }
+
+    /// A cap that cuts the solve short is returned to the caller, uncertified
+    /// with a finite distance bound, instead of only being logged.
+    #[test]
+    fn capped_denoise_reports_an_uncertified_certificate() {
+        let image =
+            Array3::from_shape_fn([12, 12, 6], |[i, j, k]| ((i * 7 + j * 3 + k) % 5) as f64);
+        let (_, certificate) = tv_denoise_chambolle(&image, 0.5, 2, None).unwrap();
+        assert!(!certificate.certified);
+        assert_eq!(certificate.iterations, 2);
+        assert!(certificate.error_bound.is_finite() && certificate.error_bound > 0.0);
     }
 
     #[test]
