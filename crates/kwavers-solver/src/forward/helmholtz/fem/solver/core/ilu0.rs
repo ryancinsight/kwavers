@@ -85,48 +85,26 @@ impl Ilu0Factor {
 type CanonicalCsr = (Vec<usize>, Vec<usize>, Vec<Complex64>, Vec<usize>);
 
 fn canonicalize_csr(matrix: &CompressedSparseRowMatrix<Complex64>) -> KwaversResult<CanonicalCsr> {
-    let n = matrix.rows;
-    let mut row_ptrs = Vec::with_capacity(n + 1);
-    let mut col_indices = Vec::with_capacity(matrix.nnz);
-    let mut values = Vec::with_capacity(matrix.nnz);
-    let mut diag_pos = Vec::with_capacity(n);
-    let mut row_buf: Vec<(usize, Complex64)> = Vec::new();
-    row_ptrs.push(0);
-
-    for row in 0..n {
-        let (vals, cols) = matrix.get_row(row);
-        row_buf.clear();
-        row_buf.extend(cols.iter().copied().zip(vals.iter().copied()));
-        row_buf.sort_unstable_by_key(|&(col, _)| col);
-
-        let mut row_diag = None;
-        let mut i = 0;
-        while i < row_buf.len() {
-            let col = row_buf[i].0;
-            let mut sum = row_buf[i].1;
-            i += 1;
-            while i < row_buf.len() && row_buf[i].0 == col {
-                sum += row_buf[i].1;
-                i += 1;
-            }
-            if !is_finite_complex(sum) {
-                return Err(solver_failed("non-finite matrix entry in ILU(0)"));
-            }
-            if col == row {
-                row_diag = Some(col_indices.len());
-            }
-            col_indices.push(col);
-            values.push(sum);
-        }
-
-        let Some(d_pos) = row_diag else {
+    let canonical = matrix
+        .canonicalized()
+        .map_err(|reason| solver_failed(&reason))?;
+    if canonical.values.iter().any(|&v| !is_finite_complex(v)) {
+        return Err(solver_failed("non-finite matrix entry in ILU(0)"));
+    }
+    let mut diag_pos = Vec::with_capacity(canonical.rows);
+    for row in 0..canonical.rows {
+        let range = canonical.row_pointers[row]..canonical.row_pointers[row + 1];
+        let Ok(offset) = canonical.col_indices[range.clone()].binary_search(&row) else {
             return Err(singular_err("fem_ilu0_factorization"));
         };
-        diag_pos.push(d_pos);
-        row_ptrs.push(col_indices.len());
+        diag_pos.push(range.start + offset);
     }
-
-    Ok((row_ptrs, col_indices, values, diag_pos))
+    Ok((
+        canonical.row_pointers,
+        canonical.col_indices,
+        canonical.values,
+        diag_pos,
+    ))
 }
 
 #[inline]

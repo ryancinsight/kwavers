@@ -1,5 +1,6 @@
 use super::config::{FemHelmholtzConfig, FemPreconditionerType};
 use super::core::FemHelmholtzSolver;
+use kwavers_boundary::BoundaryMassScheme;
 use kwavers_core::constants::fundamental::SOUND_SPEED_WATER_SIM;
 use kwavers_core::error::{KwaversError, NumericalError};
 use kwavers_grid::Grid;
@@ -35,25 +36,18 @@ fn build_helmholtz_solver(
     let mut solver = FemHelmholtzSolver::from_grid(config, &grid).unwrap();
     let max_coord = (n - 1) as f64 * h;
     let eps = 1e-12 * max_coord.max(1.0);
-    let mut rad_nodes = Vec::new();
     let mut dirichlet = Vec::new();
     for node in &solver.mesh().nodes {
         let [x, y, z] = node.coordinates;
-        let on_boundary = x <= eps
-            || y <= eps
-            || z <= eps
-            || (x - max_coord).abs() <= eps
-            || (y - max_coord).abs() <= eps
-            || (z - max_coord).abs() <= eps;
-        if on_boundary {
-            if with_dirichlet && x <= eps && y <= eps && z <= eps {
-                dirichlet.push((node.index, Complex64::new(1.0, 0.25)));
-            } else {
-                rad_nodes.push(node.index);
-            }
+        if with_dirichlet && x <= eps && y <= eps && z <= eps {
+            dirichlet.push((node.index, Complex64::new(1.0, 0.25)));
         }
     }
-    solver.boundary_manager().add_radiation(rad_nodes);
+    let faces = solver.boundary_faces_where(|_| true);
+    assert!(!faces.is_empty() && faces.iter().all(|f| f.area > 0.0));
+    solver
+        .boundary_manager()
+        .add_radiation_surface(faces, BoundaryMassScheme::Consistent);
     if !dirichlet.is_empty() {
         solver.boundary_manager().add_dirichlet(dirichlet);
     }

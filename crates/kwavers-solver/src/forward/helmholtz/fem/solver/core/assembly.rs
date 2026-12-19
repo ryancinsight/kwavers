@@ -1,6 +1,6 @@
 use super::FemHelmholtzSolver;
 use crate::forward::helmholtz::fem::assembly::FemAssembly;
-use kwavers_core::error::{KwaversError, KwaversResult, NumericalError};
+use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_math::fft::Complex64;
 use kwavers_math::CompressedSparseRowMatrix;
 use kwavers_medium::Medium;
@@ -40,26 +40,21 @@ impl FemHelmholtzSolver {
         let (stiffness_vec, mass_vec, rhs_vec) = self.compute_element_matrices()?;
 
         let assembler = FemAssembly::new();
-        let (mut k_global, mut m_global, rhs_global) = assembler
-            .assemble_global_matrices_parallel(
-                &self.mesh.elements,
-                &stiffness_vec,
-                &mass_vec,
-                &rhs_vec,
-            )?;
+        let (k_global, mut m_global, rhs_global) = assembler.assemble_global_matrices_parallel(
+            &self.mesh.elements,
+            &stiffness_vec,
+            &mass_vec,
+            &rhs_vec,
+        )?;
 
+        // A = K − k²M merged by column on the union pattern, not zipped by
+        // storage position (kwavers #1923).
         let k_sq = Complex64::from(self.config.wavenumber.powi(2));
-
-        if (k_global.values.len()) != (m_global.values.len()) {
-            return Err(KwaversError::Numerical(NumericalError::Instability {
-                operation: "matrix_combination".to_owned(),
-                condition: 0.0,
-            }));
-        }
-
-        for (val_k, val_m) in k_global.values.iter_mut().zip(m_global.values.iter()) {
-            *val_k -= k_sq * val_m;
-        }
+        let k_global = k_global
+            .linear_combination(Complex64::new(1.0, 0.0), &m_global, -k_sq)
+            .map_err(|reason| {
+                KwaversError::InvalidInput(format!("FEM K − k²M combination: {reason}"))
+            })?;
 
         self.system_matrix = k_global;
         self.rhs = rhs_global;

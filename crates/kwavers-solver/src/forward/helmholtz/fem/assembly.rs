@@ -3,6 +3,7 @@
 //! Handles the assembly of global stiffness and mass matrices from element contributions.
 //! Provides efficient sparse matrix construction and boundary condition application.
 
+use kwavers_boundary::fem::boundary_mass::add_nodal_boundary_mass;
 use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_math::fft::Complex64;
 use kwavers_math::CompressedSparseRowMatrix;
@@ -233,27 +234,26 @@ impl FemAssembly {
         Ok(())
     }
 
-    /// Apply radiation (Sommerfeld) boundary conditions
+    /// Apply lumped first-order Sommerfeld conditions `∂u/∂n − iku = 0`:
+    /// `A_ii += −ik w_i` for `(node, w_i)` with boundary weight
+    /// `w_i = ∫_Γ φ_i dS`.
+    ///
+    /// Delegates to [`kwavers_boundary::fem::boundary_mass::add_nodal_boundary_mass`],
+    /// which accumulates (inserting a missing diagonal) instead of the old
+    /// read–modify–write that skipped nodes without a stored diagonal
+    /// (kwavers #1923). Surface-integral (consistent) radiation is
+    /// [`kwavers_boundary::FemBoundaryManager::add_radiation_surface`].
     /// # Errors
-    /// - Returns [`Err`] if an internal constraint is violated.
+    /// - Returns a validation error for a node outside the system or a
+    ///   non-finite wavenumber or weight.
     ///
     pub fn apply_radiation_bc(
         &self,
         stiffness: &mut CompressedSparseRowMatrix<Complex64>,
         wavenumber: f64,
-        radiation_nodes: &[usize],
+        radiation_nodes: &[(usize, f64)],
     ) -> KwaversResult<()> {
-        let radiation_term = Complex64::new(0.0, -wavenumber);
-
-        for &node_idx in radiation_nodes {
-            // Add -ik to diagonal for Sommerfeld radiation condition
-            if let Some(mut current_diag) = stiffness.get_diagonal(node_idx) {
-                current_diag += radiation_term;
-                stiffness.set_diagonal(node_idx, current_diag);
-            }
-        }
-
-        Ok(())
+        add_nodal_boundary_mass(stiffness, radiation_nodes, Complex64::new(0.0, -wavenumber))
     }
 
     /// Find maximum node index in mesh
