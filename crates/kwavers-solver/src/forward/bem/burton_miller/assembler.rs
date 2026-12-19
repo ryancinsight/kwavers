@@ -131,10 +131,7 @@ impl BurtonMillerAssembler {
                     |y| {
                         let (_, grad_x) = green_helmholtz(k, y, x);
                         let dg_dnx = grad_x[0] * n_x[0] + grad_x[1] * n_x[1] + grad_x[2] * n_x[2];
-                        [
-                            hypersingular_kernel(k, x, y, n_y, n_x),
-                            dg_dnx,
-                        ]
+                        [hypersingular_kernel(k, x, y, n_y, n_x), dg_dnx]
                     },
                     p,
                     &TRIANGLE_7PT,
