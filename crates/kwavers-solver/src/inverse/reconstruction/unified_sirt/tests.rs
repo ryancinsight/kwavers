@@ -59,6 +59,8 @@ fn test_sirt_result_structure() {
         residual_history: vec![1.0, 0.9, 0.8, 0.7],
         converged: true,
         computation_time: 1.23,
+        tv_worst_certificate: None,
+        uncertified_tv_steps: 0,
     };
 
     assert_eq!(result.iterations, 42);

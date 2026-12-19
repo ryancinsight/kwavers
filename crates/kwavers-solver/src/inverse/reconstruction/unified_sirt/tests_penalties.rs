@@ -209,3 +209,34 @@ fn sirt_refuses_non_finite_weights() {
         );
     }
 }
+
+/// The TV proximal certificates reach the caller in the result (instead of
+/// a `warn` per outer iteration): on the 6³ problem every step is
+/// gap-certified, and a run without TV reports none.
+#[test]
+fn sirt_tv_reports_its_proximal_certificate() {
+    let b = noisy_step_volume();
+    let system = identity_system(b.len());
+    let tv = SirtReconstructor::new(regularized_sirt(
+        RegularizationConfig::none().with_tv(0.05),
+        20,
+    ))
+    .reconstruct(&system, &b, SHAPE)
+    .unwrap();
+    let worst = tv
+        .tv_worst_certificate
+        .expect("TV run reports a certificate");
+    assert!(
+        worst.certified && worst.error_bound.is_finite(),
+        "{worst:?}"
+    );
+    assert_eq!(tv.uncertified_tv_steps, 0);
+    let smooth = SirtReconstructor::new(regularized_sirt(
+        RegularizationConfig::none().with_smoothness(0.05),
+        20,
+    ))
+    .reconstruct(&system, &b, SHAPE)
+    .unwrap();
+    assert!(smooth.tv_worst_certificate.is_none());
+    assert_eq!(smooth.uncertified_tv_steps, 0);
+}
