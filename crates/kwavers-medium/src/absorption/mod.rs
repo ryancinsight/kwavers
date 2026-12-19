@@ -32,6 +32,7 @@ pub mod histotripsy;
 pub mod power_law;
 pub mod relaxation_fit;
 pub mod spatially_varying;
+pub mod splat;
 pub mod stokes;
 pub mod tissue;
 
@@ -48,6 +49,11 @@ pub use relaxation_fit::{
     RelaxationSpectrumFit, RelaxationTimePlacement,
 };
 pub use spatially_varying::{AbsorptionStatistics, SpatiallyVaryingAbsorption};
+pub use splat::{
+    calibrate_splat, splat_gain, splat_lambda, splat_lambda_d, splat_two_coefficient_unchecked,
+    splat_worst_in_band_error, SplatCalibrationContext, SplatCoefficients, SplatMaterial,
+    SplatVariant,
+};
 pub use stokes::{StokesAbsorption, StokesParameters};
 pub use tissue::{
     tissue_thermal_properties, AbsorptionTissueType, TissueAbsorption, TISSUE_PROPERTIES,

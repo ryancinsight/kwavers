@@ -24,13 +24,13 @@ impl FdtdSolver {
             // The GPU accelerator trait carries no relaxation state, so running
             // it with absorption configured would silently propagate a lossless
             // medium -- a quiet accuracy loss rather than a failure. Refuse.
-            if self.absorption.is_some() {
+            if self.absorption.is_some() || self.splat_absorption.is_some() {
                 return Err(KwaversError::Config(
                     kwavers_core::error::ConfigError::InvalidValue {
                         parameter: "enable_gpu_acceleration".to_owned(),
                         value: "true".to_owned(),
-                        constraint: "GPU acceleration does not implement relaxation absorption; \
-                                     use FdtdAbsorption::Lossless or the CPU path"
+                        constraint: "GPU acceleration does not implement relaxation or SPLAT \
+                                     absorption; use FdtdAbsorption::Lossless or the CPU path"
                             .to_owned(),
                     },
                 ));
@@ -84,12 +84,22 @@ impl FdtdSolver {
         if self.config.staggered_grid {
             if self.cpml_boundary.is_none()
                 && self.absorption.is_none()
+                && self.splat_absorption.is_none()
+                && self.drp_operator.is_none()
                 && self.config.geometry != SolverGeometry::CylindricalAS
             {
                 return self.update_pressure_staggered_fused(dt);
             }
             self.compute_divergence_components_staggered()?;
             self.apply_pressure_from_components(dt);
+            // SPLAT: the stateless filter applied to p^{n+1}, fused
+            // into the step here — after the update that produced
+            // the new pressure, before anything else reads it. The
+            // modulus above stayed the lossless rho_c_squared; the
+            // loss lives entirely in this filter.
+            if let Some(splat) = self.splat_absorption.as_mut() {
+                splat.apply_fused(&mut self.fields.p);
+            }
         } else {
             // The same operator the velocity update uses. On a collocated grid
             // that is the point: one operator means the energy behaviour is

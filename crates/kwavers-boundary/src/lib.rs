@@ -17,6 +17,7 @@ pub mod pml;
 pub mod smoothing;
 pub mod traits;
 pub mod types;
+pub mod zero_state;
 
 pub use bem::{BemBoundaryCondition, BemBoundaryManager};
 pub use coupling::{
@@ -183,3 +184,4 @@ pub trait Boundary: ComponentBase {
 pub use cpml::{CPMLBoundary, CPMLConfig, PerDimensionAlpha, PerDimensionPML};
 pub use pml::{DomainPMLBoundary, DomainPmlConfig};
 pub use smoothing::{BoundarySmoothing, BoundarySmoothingConfig, SmoothingMethod};
+pub use zero_state::{ZeroStateConfig, ZeroStateLayer};
