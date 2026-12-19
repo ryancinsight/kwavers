@@ -136,6 +136,18 @@ impl SwitchingScheme {
         }
     }
 
+    /// Time (s) one edge of this waveform has at `freq_hz` before the next level is commanded:
+    /// `1/(2·f·(N − 1))`, a cycle's `2·(N − 1)` edges sharing its period equally (half a period
+    /// for two levels, a quarter for return-to-zero) (#1920). An edge that has not settled by
+    /// then never reaches its level. `NaN` for fewer than two levels.
+    #[must_use]
+    pub fn step_time_s(self, freq_hz: f64) -> f64 {
+        match self.n_levels() {
+            n if n >= 2 => 1.0 / (2.0 * freq_hz * (n - 1) as f64),
+            _ => f64::NAN,
+        }
+    }
+
     /// Dynamic loss as a fraction of the two-level `C·V_pp²` per cycle: 1, ½, or
     /// `½·(1 − η_cr·(1 − 2/(N − 1)))`.
     #[must_use]

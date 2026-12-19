@@ -71,7 +71,7 @@ pub use driver::{
     reactive_drive_power_w, ringdown_cycles, sweep_driver_loss, switching_node_ringing_v,
     thermally_derated_efficiency, tuning_inductor_h, ComponentComparison, FreqSweepPoint,
     LevelChoice, MultiLevelDrive, OutputPath, OutputStage, PowerRatingReport, PulserDissipation,
-    PulserOp, SwitchingScheme, VoltageDerating, VoltageRange,
+    PulserOp, SwitchingScheme, VoltageDerating, VoltageRange, EDGE_SETTLE_FRACTION,
 };
 pub use error::{Error, Result};
 pub use fabrication::{fabrication_readiness, is_exact_footprint, FabReadiness};

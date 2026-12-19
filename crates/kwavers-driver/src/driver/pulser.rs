@@ -83,7 +83,51 @@ impl OutputPath {
         let i_sat = self.peak_current_a;
         r_series_ohm * i_sat * (2.0 * step - i_sat * r) / (step * step)
     }
+
+    /// Time (s) an edge of `step_v` through `r_series_ohm` takes to charge `c_load_f` to within
+    /// [`EDGE_SETTLE_FRACTION`] of the step (#1920).
+    ///
+    /// A saturated path slews at the constant current `I_sat` (`i = C·dv/dt`, so
+    /// `t = C·ΔV/I`) until the remaining step falls to `v₁ = I_sat·(R_on + R_s)`, taking
+    /// `C·(ΔV − v₁)/I_sat`; the loop then settles as a first-order RC, the remaining step
+    /// `v₁·e^{−t/τ}` with `τ = (R_on + R_s)·C` reaching `ε·ΔV` after `τ·ln(v₁/(ε·ΔV))` (Rabaey,
+    /// Chandrakasan & Nikolić, *Digital Integrated Circuits*, 2nd ed., §5.4, the
+    /// saturated-then-linear charging of a capacitive load). An unsaturated edge is the tail
+    /// alone from `v₁ = ΔV`, `τ·ln(1/ε)`.
+    #[must_use]
+    pub fn edge_time_s(self, step_v: f64, r_series_ohm: f64, c_load_f: f64) -> f64 {
+        let step = step_v.abs();
+        if step == 0.0 {
+            return 0.0;
+        }
+        let r = self.r_on_ohm + r_series_ohm;
+        let settled = EDGE_SETTLE_FRACTION * step;
+        // Remaining step when the path leaves saturation: the whole step if it never saturates.
+        let v1 = if self.saturates(step, r_series_ohm) {
+            self.peak_current_a * r
+        } else {
+            step
+        };
+        let slew = if v1 < step {
+            c_load_f * (step - v1.max(settled)) / self.peak_current_a
+        } else {
+            0.0
+        };
+        let tail = if v1 > settled {
+            r * c_load_f * (v1 / settled).ln()
+        } else {
+            0.0
+        };
+        slew + tail
+    }
 }
+
+/// Fraction of an edge's step left unsettled when the edge counts as finished, 1 %
+/// (`ln 100 ≈ 4.6` time constants of a resistive edge): an edge stopped at a residual `ε·ΔV`
+/// has delivered `1 − ε` of the step's charge and `1 − ε²` of its `½·C·ΔV²` loss, so the loss
+/// model holds to 0.01 % and the drive amplitude to 1 % once every edge settles this far within
+/// its [`SwitchingScheme::step_time_s`] (#1920).
+pub const EDGE_SETTLE_FRACTION: f64 = 0.01;
 
 /// A pulser output stage: the path that charges the load (pull-up, `P`-channel or high side;
 /// rising edges) and the one that discharges it (pull-down, `N`-channel, clamp or low side;
@@ -144,6 +188,23 @@ pub struct PulserDissipation {
     /// current the load asks for, so its edges are current-limited and the dynamic split above
     /// is the saturation-aware one (#1920).
     pub current_limited: bool,
+    /// Time (s) the slower of the charge and discharge edges takes to settle,
+    /// [`OutputPath::edge_time_s`] (#1920).
+    pub edge_time_s: f64,
+    /// Time (s) the waveform gives each edge, [`SwitchingScheme::step_time_s`] at the drive
+    /// frequency (#1920).
+    pub step_time_s: f64,
+}
+
+impl PulserDissipation {
+    /// Whether every edge settles within its step time (`edge_time_s ≤ step_time_s`). An edge
+    /// that does not finish never charges the load through its full step, so neither the
+    /// `½·C·ΔV²` loss above nor the drive amplitude holds; a current-limited edge that does
+    /// finish is only slower (#1920).
+    #[must_use]
+    pub fn edges_settle(&self) -> bool {
+        self.edge_time_s <= self.step_time_s
+    }
 }
 
 /// Inputs describing one channel's pulser + load operating point.
@@ -206,5 +267,9 @@ pub fn pulser_dissipation(op: &PulserOp) -> PulserDissipation {
             .max(sink.demanded_current_a(step, op.r_series_ohm)),
         current_limited: source.saturates(step, op.r_series_ohm)
             || sink.saturates(step, op.r_series_ohm),
+        edge_time_s: source
+            .edge_time_s(step, op.r_series_ohm, op.c_load_f)
+            .max(sink.edge_time_s(step, op.r_series_ohm, op.c_load_f)),
+        step_time_s: op.scheme.step_time_s(op.drive_hz),
     }
 }

@@ -59,10 +59,14 @@ mod voltage_range;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_edge_time;
+#[cfg(test)]
 mod tests_saturation;
 
 pub use compare::{compare_driver_ics_at, ComponentComparison};
-pub use pulser::{pulser_dissipation, OutputPath, OutputStage, PulserDissipation, PulserOp};
+pub use pulser::{
+    pulser_dissipation, OutputPath, OutputStage, PulserDissipation, PulserOp, EDGE_SETTLE_FRACTION,
+};
 pub use rating::{
     chip_power_rating_w, max_safe_duty, power_rating_check, thermally_derated_efficiency,
     PowerOverload, PowerRatingReport,

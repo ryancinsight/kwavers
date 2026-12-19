@@ -107,11 +107,15 @@ const HV7360_STAGE: OutputStage = stage((7.0, 2.5), (6.0, 2.5));
 ///   VLL 3.3 V, gate-driver floating voltage 5.0 V; "eight-channel, unipolar" (product page,
 ///   microchip.com/en-us/product/HV7355): two levels only. Two output modes (#1920), set by the
 ///   MC pin ("When MC = 0, all the output stages drop the peak current to ±500mA for
-///   low-voltage CW mode operation"). Electrical characteristics, "Output saturation current"
-///   and "Channel resistance": `MC = 1` P-channel 1.4 A min. (1.6 typ.) at 8.0 Ω, N-channel
-///   1.5 A min. (1.7 typ.) at 3.0 Ω; `MC = 0` 0.5 A min. on both, P-channel 18 Ω, N-channel 22 Ω
-///   (the Drive Mode Control table gives 13 Ω; the characterised 22 Ω is taken, the larger
-///   device share). The figures are guaranteed minimum saturation currents.
+///   low-voltage CW mode operation to save power"). Electrical characteristics, "Output
+///   saturation current" and "Channel resistance": `MC = 1` P-channel 1.4 A min. (1.6 typ.) at
+///   8.0 Ω, N-channel 1.5 A min. (1.7 typ.) at 3.0 Ω; `MC = 0` 0.5 A in the Min. column (no
+///   typ. given) on both, P-channel 18 Ω, N-channel 22 Ω typ. (the Drive Mode Control table
+///   gives `ISC` 0.50 A and 13 Ω; the characterised 22 Ω is taken, the larger device share).
+///   The same data sheet's Features list says "±300mA current in CW mode", which no table
+///   backs; the catalog takes the table's guaranteed 0.5 A minimum. Read from the Supertex
+///   issue DSFP-HV7355 (rev. D011314); Microchip's reissue DS20005896A could not be opened
+///   (ww1.microchip.com refuses automated reads), so its CW figure is not confirmed.
 /// * STHVUP32 — ST product page (st.com/en/switches-and-multiplexers/sthvup32.html) and flyer
 ///   FL2210: "3- or 5-level ±100 V output waveform", "0V～±100V", "200Vpp", 32 integrated T/R
 ///   switches (23 Ω, 36 pF), "FCBGA168 11.5X10.5X1.35 0.8P", supplies
