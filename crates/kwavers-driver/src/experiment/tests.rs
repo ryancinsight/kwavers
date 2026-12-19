@@ -473,6 +473,7 @@ fn energy_budget_follows_the_drive_scheme() {
     let series_share =
         0.5 * (56.0 / (56.0 + output.source.r_on_ohm) + 56.0 / (56.0 + output.sink.r_on_ohm));
     for i in 0..4 {
+        assert!(!two.per_tile_current_limited[i] && !rtz.per_tile_current_limited[i]);
         let (r2, rr) = (two.per_tile_resistor_w[i], rtz.per_tile_resistor_w[i]);
         assert!(r2 > 0.0 && (rr - 0.5 * r2).abs() < 1e-12 * r2.max(1.0));
         let dyn2 = r2 / series_share;

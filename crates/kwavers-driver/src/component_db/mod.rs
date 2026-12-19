@@ -45,6 +45,8 @@ mod pulser_ic;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_current;
+#[cfg(test)]
 mod tests_ratings;
 
 pub use catalog::{available_pulsers, find_pulser};

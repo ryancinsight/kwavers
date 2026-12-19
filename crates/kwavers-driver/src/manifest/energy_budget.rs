@@ -77,7 +77,17 @@ pub struct EnergyBudgetReport {
     /// that tile's `V_pp`, with its waveform (`.scheme`), output stage and current rating (#1915,
     /// #1920); `len() == 4`.
     pub per_tile_mode: Vec<DriveMode>,
-    /// Per-tile device-side dissipation (W) from [`crate::driver::pulser_dissipation`].
+    /// Largest current one channel's edge asks of the pulser output on each tile,
+    /// `ΔV/(R_on + R_series)` over the charge and discharge paths, as if neither saturated (A)
+    /// (#1920); `len() == 4`.
+    pub per_tile_peak_edge_current_a: Vec<f64>,
+    /// Whether that current exceeds the mode's peak-current figure on either path, so the tile's
+    /// edges are current-limited and its device/resistor split is the saturation-aware one
+    /// ([`crate::OutputPath::series_share`]); what that means for a given part is in
+    /// `per_tile_mode[i].current_rating` (#1920); `len() == 4`.
+    pub per_tile_current_limited: Vec<bool>,
+    /// Per-tile device-side dissipation (W) from [`crate::driver::pulser_dissipation`], with the
+    /// saturation-aware dynamic split on a current-limited tile (#1920).
     /// Thermal-placer weight: each HV tile carries exactly this heat in its IC package, so the
     /// per-tile copper-area allocation must supply a thermal-resistance ceiling below
     /// `θ_jc · per_tile_device_total_w` per channel.
@@ -118,6 +128,9 @@ impl DriverManifest {
     /// requires exactly 4 tile profiles, sums the per-tile protocol-load proxy (J·s), and
     /// compares the worst-case duty-weighted peak-tile current `(C_load · V_pp · f · n_ch ·
     /// frame_duty)` against the routed-board ampacity headroom supplied by [`EnergyBudgetInputs`].
+    /// Each tile's per-edge load current is checked against the pulser mode's peak-current
+    /// figure and reported in [`EnergyBudgetReport::per_tile_current_limited`], not refused: the
+    /// catalogued figures are saturation currents, not damage ratings (#1920).
     /// Returns the aggregated budget on success, `Err` describing the offending channel count
     /// or current overload.
     ///
@@ -172,6 +185,8 @@ impl DriverManifest {
         let mut peak_i_a = 0.0_f64;
         let mut max_duty = 0.0_f64;
         let mut per_tile_mode = Vec::with_capacity(self.tile_profiles.len());
+        let mut per_tile_edge_i_a = Vec::with_capacity(self.tile_profiles.len());
+        let mut per_tile_limited = Vec::with_capacity(self.tile_profiles.len());
         let mut per_tile_device_w = Vec::with_capacity(self.tile_profiles.len());
         let mut per_tile_pulser_w = Vec::with_capacity(self.tile_profiles.len());
         let mut per_tile_resistor_w = Vec::with_capacity(self.tile_profiles.len());
@@ -211,6 +226,8 @@ impl DriverManifest {
             per_tile_device_w.push(d.device_total);
             per_tile_pulser_w.push(d.dynamic_total + d.gate + d.recovery);
             per_tile_resistor_w.push(d.dynamic_series_r);
+            per_tile_edge_i_a.push(d.peak_edge_current_a);
+            per_tile_limited.push(d.current_limited);
         }
         let peak_duty_weighted_i_a = peak_i_a * max_duty;
         // Stack-level gate fires first: if both the routed-ampacity headroom and the per-tile
@@ -247,6 +264,8 @@ impl DriverManifest {
             peak_duty_weighted_i_a,
             max_frame_duty: max_duty,
             per_tile_mode,
+            per_tile_peak_edge_current_a: per_tile_edge_i_a,
+            per_tile_current_limited: per_tile_limited,
             per_tile_device_total_w: per_tile_device_w,
             per_tile_pulser_total_w: per_tile_pulser_w,
             per_tile_resistor_w,

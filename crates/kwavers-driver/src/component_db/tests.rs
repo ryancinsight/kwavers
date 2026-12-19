@@ -236,6 +236,7 @@ fn compare_pulsers_uses_each_ics_own_levels() {
     let gate_rr = duty * f * (ic.q_g_nc * 1e-9 * ic.v_gate_v + 5e-9 * v);
     // 45 V return-to-zero steps ask 0.76 A of the 2 A stage: linear, so each path keeps
     // `R_on/(R_on + 56 Ω)` of its half of the loss (charge 3.5 Ω, discharge 2.5 Ω).
+    assert!(!st748.current_limited);
     let frac = 0.5 * (3.5 / (3.5 + 56.0) + 2.5 / (2.5 + 56.0));
     let rtz = crate::dynamic_switching_loss_w(c, v, f, duty, 3, 0.0);
     assert!((rtz - 0.5 * two_level).abs() < 1e-15);
