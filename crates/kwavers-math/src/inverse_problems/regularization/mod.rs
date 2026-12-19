@@ -30,3 +30,4 @@ pub use regularizer_1d::ModelRegularizer1D;
 pub use regularizer_2d::ModelRegularizer2D;
 pub use regularizer_3d::ModelRegularizer3D;
 pub use smoothness::add_smoothness_gradient;
+pub use total_variation::{add_tv_gradient, tv_energy};
