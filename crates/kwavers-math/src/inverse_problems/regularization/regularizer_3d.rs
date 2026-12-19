@@ -50,7 +50,7 @@ impl ModelRegularizer3D {
     /// Add the smoothed total-variation gradient `λ·(−div(∇m/√(|∇m|² + ε)))`;
     /// see the shared, dimension-generic `total_variation` module.
     fn apply_total_variation(&self, gradient: &mut Array3<f64>, model: &Array3<f64>) {
-        total_variation::add_gradient(
+        total_variation::add_tv_gradient(
             gradient.view_mut(),
             model.view(),
             self.config.tv_weight,

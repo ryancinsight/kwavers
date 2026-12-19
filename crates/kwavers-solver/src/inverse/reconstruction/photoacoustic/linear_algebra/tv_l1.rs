@@ -4,43 +4,14 @@ use leto::{Array1, ArrayView1};
 
 use athena_core::Termination;
 use kwavers_core::error::{KwaversError, KwaversResult, NumericalError};
+use kwavers_math::inverse_problems::TvProximal;
+#[cfg(test)]
+use kwavers_math::inverse_problems::TvProximalSolution;
 
 use super::super::report::PhotoacousticSolveReport;
 use super::super::time_of_flight::SparseTof;
 use super::PhotoacousticLinearSolver;
 use data_term::{DataTerm, VectorMap};
-
-struct TvProximalStep {
-    image: Array1<f64>,
-    objective: f64,
-    weighted_variation: f64,
-    /// Upper bound on the distance to the exact prox, sqrt(2 * duality gap).
-    error_bound: f64,
-}
-
-impl TvProximalStep {
-    fn is_gap_certified(&self) -> bool {
-        self.error_bound <= (2e-10_f64).sqrt() * self.objective.sqrt()
-    }
-}
-
-/// Proximal operator of `weight·TV`: `argmin_u ½‖u − x‖² + weight·TV(u)`
-/// with isotropic, unit-spaced forward-difference TV over all three axes
-/// of the row-major `shape` (Neumann boundary; Chambolle 2004, eq. 2.1),
-/// solved by accelerated projection on the dual ROF problem (Beck &
-/// Teboulle 2009, IEEE TIP 18(11):2419) to a relative duality gap of
-/// 1e-10. `dual` warm-starts successive calls on similar inputs.
-///
-/// # Errors
-/// Returns `Err` if the proximal objective is not finite.
-pub(crate) fn tv_proximal(
-    x: &Array1<f64>,
-    weight: f64,
-    shape: [usize; 3],
-    dual: &mut Vec<[f64; 3]>,
-) -> KwaversResult<Array1<f64>> {
-    PhotoacousticLinearSolver::tv_proximal(x, weight, shape, dual).map(|step| step.image)
-}
 
 impl PhotoacousticLinearSolver {
     /// Solve the physical sparse spherical-projection system using total variation.
@@ -147,6 +118,7 @@ impl PhotoacousticLinearSolver {
                 "TV proximal weight is unrepresentable".to_owned(),
             ));
         }
+        let prox = TvProximal::new(shape)?;
         let mut gradient = Array1::<f64>::zeros(n);
         let mut x_grad = Array1::<f64>::zeros(n);
         let mut dual = Vec::new();
@@ -162,7 +134,11 @@ impl PhotoacousticLinearSolver {
                 return Err(KwaversError::InvalidInput("nonfinite TV step".into()));
             }
 
-            let step = Self::tv_proximal(&x_grad, weight, shape, &mut dual)?;
+            let samples = x_grad.as_slice().map_or_else(
+                || std::borrow::Cow::Owned(x_grad.iter().copied().collect()),
+                std::borrow::Cow::Borrowed,
+            );
+            let step = prox.apply(&samples, weight, &mut dual)?;
             let stalled = if weight > 0.0 {
                 let previous_objective = weighted_variation
                     + x.iter()
@@ -210,10 +186,12 @@ impl PhotoacousticLinearSolver {
             let certificate = mapping_bound + data.gradient_error_bound(&x);
             // Converged up to the gradient's evaluation accuracy, but that
             // accuracy cannot certify the tolerance: iterating cannot help.
-            let accuracy_limited = (!step.is_gap_certified()
+            let accuracy_limited = (!step.certified
                 && mapping_norm <= lipschitz * step.error_bound)
                 || mapping_bound <= self.tolerance;
-            x = step.image;
+            x = Array1::from_shape_vec([n], step.image).map_err(|error| {
+                KwaversError::InvalidInput(format!("TV proximal image: {error}"))
+            })?;
             weighted_variation = step.weighted_variation;
             report.iterations = iteration;
             report.fixed_point_residual = certificate;
@@ -232,168 +210,17 @@ impl PhotoacousticLinearSolver {
         Ok((x, report))
     }
 
-    /// Accelerated projected gradient on the dual ROF objective.
+    /// The shared, gap-certified `prox_{weight·TV}` of kwavers-math on the
+    /// row-major `shape`, packing a strided input to logical order first.
+    #[cfg(test)]
     fn tv_proximal(
         x: &Array1<f64>,
         weight: f64,
         shape: [usize; 3],
         dual: &mut Vec<[f64; 3]>,
-    ) -> KwaversResult<TvProximalStep> {
-        if weight == 0.0 || x.len() <= 1 || x.iter().all(|&value| value == x[0]) {
-            dual.clear();
-            return Ok(TvProximalStep {
-                image: x.clone(),
-                objective: 0.0,
-                weighted_variation: 0.0,
-                error_bound: 0.0,
-            });
-        }
-        let [nx, ny, nz] = shape;
-        let stride = [ny * nz, nz, 1];
-        // Store both faces in one byte per voxel instead of decoding the
-        // same coordinates via division at every primal and dual sweep.
-        let mut neighbors = Vec::with_capacity(x.len());
-        for i in 0..nx {
-            let x_faces = u8::from(i > 0) | (u8::from(i + 1 < nx) << 3);
-            for j in 0..ny {
-                let xy_faces = x_faces | (u8::from(j > 0) << 1) | (u8::from(j + 1 < ny) << 4);
-                for k in 0..nz {
-                    neighbors.push(xy_faces | (u8::from(k > 0) << 2) | (u8::from(k + 1 < nz) << 5));
-                }
-            }
-        }
-        let adjacent = |index: usize, axis: usize, forward: bool| {
-            let bit = axis + if forward { 3 } else { 0 };
-            if neighbors[index] & (1 << bit) == 0 {
-                None
-            } else if forward {
-                Some(index + stride[axis])
-            } else {
-                Some(index - stride[axis])
-            }
-        };
-        // The scratch iterate is contiguous. Bind the input slice once,
-        // packing logical order only if the caller supplied a strided array.
-        let samples = x.as_slice().map_or_else(
-            || std::borrow::Cow::Owned(x.iter().copied().collect::<Vec<_>>()),
-            std::borrow::Cow::Borrowed,
-        );
-        let diff = |u: &[f64], idx: usize| {
-            std::array::from_fn(|axis| adjacent(idx, axis, true).map_or(0.0, |j| u[j] - u[idx]))
-        };
-        let norm = |v: [f64; 3]| v[0].hypot(v[1]).hypot(v[2]);
-        let primal = |u: &mut [f64], p: &[[f64; 3]], measure_error: bool| {
-            let mut error = 0.0_f64;
-            for (i, value) in u.iter_mut().enumerate() {
-                let div = (0..3)
-                    .map(|a| p[i][a] - adjacent(i, a, false).map_or(0.0, |j| p[j][a]))
-                    .sum::<f64>();
-                *value = samples[i] + div;
-                if measure_error {
-                    error = error.hypot((*value - samples[i]) - div);
-                }
-            }
-            error
-        };
-        // Accumulate square roots of the gap terms in a norm so a tiny
-        // objective cannot underflow before the distance bound is computed.
-        let gap_component =
-            |slack: f64, length: f64| core::f64::consts::SQRT_2 * slack.sqrt() * length.sqrt();
-        let mut baseline = 0.0;
-        let mut baseline_error = 0.0_f64;
-        for i in 0..x.len() {
-            let length = norm(diff(&samples, i));
-            baseline += weight * length;
-            baseline_error = baseline_error.hypot(gap_component(weight, length));
-        }
-        if !baseline.is_finite() {
-            return Err(KwaversError::InvalidInput(
-                "TV proximal objective must be finite".into(),
-            ));
-        }
-        // With zero dual, the input is a feasible primal baseline and its
-        // objective is also its gap. Keep a matching image, gap and dual.
-        let mut best = TvProximalStep {
-            image: Array1::from_shape_vec([samples.len()], samples.to_vec())
-                .expect("invariant: TV sample count matches the copied image"),
-            objective: baseline,
-            weighted_variation: baseline,
-            error_bound: baseline_error,
-        };
-
-        // ‖D‖² ≤ 4 per non-singleton axis.
-        let active_dimensions: f64 = shape.into_iter().map(|size| f64::from(size > 1)).sum();
-        let step = 0.25 / active_dimensions;
-        let mut u = vec![0.0; x.len()];
-        let mut p = std::mem::take(dual);
-        p.resize(x.len(), [0.0; 3]);
-        let mut q = p.clone();
-        let mut t = 1.0_f64;
-        let limit = 16_384.min((64_000_000 / x.len()).max(16));
-        for iteration in 0..=limit {
-            if iteration % 16 == 0 || iteration == limit {
-                let mut error_bound = primal(&mut u, &p, true);
-                let mut fidelity = 0.0;
-                let mut weighted_variation = 0.0;
-                for (i, p) in p.iter().enumerate() {
-                    let d = diff(&u, i);
-                    let length = norm(d);
-                    let difference = u[i] - samples[i];
-                    fidelity += difference * (0.5 * difference);
-                    weighted_variation += weight * length;
-                    if length > 0.0 {
-                        let support = (0..3).map(|a| p[a] * (d[a] / length)).sum::<f64>();
-                        error_bound =
-                            error_bound.hypot(gap_component((weight - support).max(0.0), length));
-                    }
-                }
-                let objective = fidelity + weighted_variation;
-                if objective.is_finite()
-                    && error_bound.is_finite()
-                    && (objective < best.objective
-                        || (objective == best.objective && error_bound < best.error_bound))
-                {
-                    for (best, &value) in best.image.iter_mut().zip(u.iter()) {
-                        *best = value;
-                    }
-                    best.objective = objective;
-                    best.weighted_variation = weighted_variation;
-                    best.error_bound = error_bound;
-                    dual.clone_from(&p);
-                }
-                if best.is_gap_certified() || iteration == limit {
-                    break;
-                }
-            }
-
-            primal(&mut u, &q, false);
-            let next_t = (1.0 + (1.0 + 4.0 * t * t).sqrt()) * 0.5;
-            let momentum = (t - 1.0) / next_t;
-            let mut restart = 0.0;
-            for i in 0..x.len() {
-                let d = diff(&u, i);
-                let v = std::array::from_fn(|a| step.mul_add(d[a], q[i][a]));
-                let length = norm(v);
-                let factor = if length > weight {
-                    weight / length
-                } else {
-                    1.0
-                };
-                for a in 0..3 {
-                    let next = factor * v[a];
-                    let delta = next - p[i][a];
-                    restart += (q[i][a] - next) * delta;
-                    q[i][a] = next + momentum * delta;
-                    p[i][a] = next;
-                }
-            }
-            t = next_t;
-            if restart > 0.0 {
-                q.copy_from_slice(&p);
-                t = 1.0;
-            }
-        }
-        Ok(best)
+    ) -> KwaversResult<TvProximalSolution> {
+        let samples: Vec<f64> = x.iter().copied().collect();
+        TvProximal::new(shape)?.apply(&samples, weight, dual)
     }
 }
 

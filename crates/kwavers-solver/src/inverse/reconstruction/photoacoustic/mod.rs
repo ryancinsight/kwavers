@@ -32,7 +32,6 @@ pub use config::ReconstructionPhotoacousticConfig;
 pub use filters::Filters;
 pub use iterative::IterativeAlgorithm;
 pub use line_reconstruction::{kspace_line_recon, LineReconDataOrder, LineReconInterpolation};
-pub(crate) use linear_algebra::tv_proximal;
 pub use report::PhotoacousticSolveReport;
 
 use crate::reconstruction::Reconstructor;

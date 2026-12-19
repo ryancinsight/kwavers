@@ -179,7 +179,7 @@ impl FwiProcessor {
             self.forward_misfit_raw_gradient(current_model, observed_data, geometry, grid)?;
         let smoothed_gradient = Self::smooth_gradient(&gradient);
         let regularized_gradient =
-            self.apply_regularization(&smoothed_gradient, current_model, dtv_scale)?;
+            self.apply_regularization(&smoothed_gradient, current_model, dtv_scale, None)?;
         Ok((objective, regularized_gradient))
     }
 

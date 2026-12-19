@@ -13,8 +13,6 @@ mod svd;
 mod tikhonov;
 mod tv_l1;
 
-pub(crate) use tv_l1::tv_proximal;
-
 /// Linear algebra solver with various regularization methods.
 #[derive(Debug)]
 pub struct PhotoacousticLinearSolver {
