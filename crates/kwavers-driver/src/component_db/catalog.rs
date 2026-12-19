@@ -2,9 +2,11 @@
 //! `PulserIc` field is const-constructible — so [`available_pulsers`] hands back `&'static [PulserIc]`
 //! with **no per-call heap allocation** (was a `vec![…]` rebuilt on every call).
 
+use aequitas::systems::si::quantities::ElectricPotential;
+
 use super::pulser_ic::{PulserIc, StockStatus};
-use crate::driver::SwitchingScheme;
 use crate::driver::SwitchingScheme::{ReturnToZero, TwoLevel};
+use crate::driver::{SwitchingScheme, VoltageRange};
 
 /// Available HV ultrasound pulser ICs with DigiKey-verified parametric data.
 ///
@@ -51,21 +53,46 @@ const FIVE_LEVEL_INTEGRATED: SwitchingScheme = five_level(CR_INTEGRATED);
 const FIVE_LEVEL_EXTERNAL_FET: SwitchingScheme = five_level(CR_EXTERNAL_FET);
 const FIVE_LEVEL_NO_RECYCLING: SwitchingScheme = five_level(0.0);
 
+const fn volts(v: f64) -> ElectricPotential {
+    ElectricPotential::from_base(v)
+}
+
 /// The DigiKey-verified pulser-IC catalog, fixed at compile time.
 ///
-/// `schemes` follow each manufacturer's description (#1875):
-/// * HV7355 — "eight-channel, unipolar, high voltage, high-speed pulse generator", "0 to +150V
-///   output voltage" (Microchip HV7355 data sheet DS20005896A; microchip.com/en-us/product/HV7355):
-///   two levels only.
-/// * STHVUP32 — "channels can be programmed as a 3-level output or as a 5-level output", ±100 V
-///   (ST STHVUP32 product page, st.com).
-/// * MAX14815 — "Octal 5-Level Pulser with T/R Switch and Embedded Beamforming"; its EV kit is
-///   "Configurable for Three-Level or Five-Level Mode" (Analog Devices product page, analog.com).
-/// * STHV748S — "up to five active output levels with two half bridges", 0 to ±90 V (ST product
-///   page, st.com); no recycling between its levels in this model.
-/// * MD1715 — "2-channel five-level high-voltage high-speed transmit pulser chip set" with the
-///   TC8020 output stage (Microchip MD1715 data sheet).
-/// * HV7360 — "Two-or-Three-Level Ultrasound Pulser", 0 to ±100 V (Microchip HV7360 data sheet).
+/// Each entry is re-entered from its manufacturer's data (#1909); `output_range` follows the
+/// datasheet's own wording, so a unipolar `0 to +V` part and a bipolar `0 to ±V` part are no
+/// longer one unlabelled number. Fields the sources below do not give are model estimates kept
+/// from the earlier catalog: `q_g_nc`, `cost_per_ch_usd`, `i_supply_per_ch_ma` for every part,
+/// and as marked per entry.
+///
+/// * HV7355 — Microchip HV7355 data sheet (Doc. DSFP-HV7355): "0 to +150V output voltage",
+///   "±1.5A source and sink current (min.)", "Up to 18MHz operating frequency", P/N channel
+///   resistance 8.0 / 3.0 Ω (MC = 1), "56-Lead QFN (8x8)" 0.50 mm pitch, θJA 21 °C/W, VDD 5 V,
+///   VLL 3.3 V, gate-driver floating voltage 5.0 V; "eight-channel, unipolar" (product page,
+///   microchip.com/en-us/product/HV7355): two levels only.
+/// * STHVUP32 — ST product page (st.com/en/switches-and-multiplexers/sthvup32.html) and flyer
+///   FL2210: "3- or 5-level ±100 V output waveform", "0V～±100V", "200Vpp", ±800 mA (3-level),
+///   32 integrated T/R switches (23 Ω, 36 pF), "FCBGA168 11.5X10.5X1.35 0.8P", supplies
+///   VDDP3V3 / VDDM3V3 (±2.7–3.5 V) and DVDD 1.71–1.89 V. Not verified: `f_max_mhz`, on-resistance,
+///   `beamforming_mem` (the page gives 32 waveform states, not a word count), θJA.
+/// * MAX14815 — "Octal 5-Level Pulser with T/R Switch and Embedded Beamforming", "68-Pin, 10mm x
+///   10mm TQFN" (analog.com/en/products/max14815.html); MAX14815 EV kit user guide: HV rails
+///   "+5V to +100V" and "-5V to -100V", "up to 2A driving current", VCC +5 V, VEE −5 V, VIO 3.3 V.
+///   The data sheet is under NDA. Not verified: `f_max_mhz`, on-resistance, pitch, θJA,
+///   `beamforming_mem`.
+/// * STHV748S — ST product page (st.com): "0 to ±90 V output voltage", "±2 A peak output
+///   current", "Up to 20 MHz operating frequency", "3/5-level output waveform", integrated T/R
+///   switch (13.5 Ω), "VFQFPN 64 9x9x1.0 mm", 1.8–3.6 V logic. Not verified: pitch, on-resistance,
+///   θJA. No recycling between its levels in this model.
+/// * MD1715 — Microchip MD1715 data sheet (Doc. DSFP-MD1715): "2-channel five-level" controller
+///   with the TC8020 output stage ("typical peak currents of ±3.5 amps at 200V"), "40-Lead QFN"
+///   6.00 × 6.00 mm, 0.50 mm pitch, ±4.75–12.9 V gate drive, VLL 3.3 V; MD1715DB2 demo board
+///   (microchip.com): "HIGH SPEED ±100V 3.2A PULSER". Not verified: `f_max_mhz`, on-resistance
+///   (TC8020), θJA.
+/// * HV7360 — Microchip HV7360 data sheet (DS20005570B): "0V to ±100V Output Voltage", "±2.5A
+///   Source and Sink Minimum Pulse Current", "Up to 35 MHz Operating Frequency", RDS(ON) ≤ 7 Ω
+///   (P) / ≤ 6 Ω (N), "22-lead CABGA" 5 × 7 mm, 0.50 mm pitch, θJA 106 °C/W, VDD 4.75–11.5 V,
+///   VLL 2.25–3.63 V; "Two-or-Three-Level Ultrasound Pulser".
 ///
 /// A bipolar part with a `+V, 0, −V` output stage can also switch `+V ↔ −V` directly, so every
 /// bipolar entry lists [`SwitchingScheme::TwoLevel`] too, and every five-level part lists its
@@ -75,23 +102,23 @@ static PULSERS: &[PulserIc] = &[
         part_number: "HV7355K6-G",
         vendor: "Microchip",
         channels: 8,
-        v_max_v: 150.0,
+        output_range: VoltageRange::unipolar(volts(150.0)),
         i_max_a: 1.5,
         r_on_ohm: 8.0,
-        r_on_disch_ohm: 6.0,
+        r_on_disch_ohm: 3.0,
         schemes: &[TwoLevel],
         tr_switch: false,
         beamforming_mem: None,
-        f_max_mhz: 10.0,
+        f_max_mhz: 18.0,
         q_g_nc: 20.0,
         v_gate_v: 5.0,
         package: "QFN-56",
         package_size_mm: (8.0, 8.0),
-        pitch_mm: 0.4,
-        r_th_ja_k_per_w: 28.0,
+        pitch_mm: 0.5,
+        r_th_ja_k_per_w: 21.0,
         cost_per_ch_usd: 4.50,
         stock_status: StockStatus::Active,
-        supplies: &[150.0, 5.0, 3.3],
+        low_voltage_supplies: &[5.0, 3.3],
         i_supply_per_ch_ma: 2.5,
         pattern_memory: false,
     },
@@ -99,23 +126,23 @@ static PULSERS: &[PulserIc] = &[
         part_number: "STHVUP32",
         vendor: "STMicroelectronics",
         channels: 32,
-        v_max_v: 100.0,
-        i_max_a: 1.8,
+        output_range: VoltageRange::bipolar(volts(100.0)),
+        i_max_a: 0.8,
         r_on_ohm: 5.0,
         r_on_disch_ohm: 4.0,
         schemes: &[TwoLevel, ReturnToZero, FIVE_LEVEL_INTEGRATED],
-        tr_switch: false,
+        tr_switch: true,
         beamforming_mem: Some(32 * 1024),
         f_max_mhz: 15.0,
         q_g_nc: 35.0,
         v_gate_v: 3.3,
-        package: "BGA-289",
-        package_size_mm: (16.0, 16.0),
-        pitch_mm: 0.5,
+        package: "FCBGA-168",
+        package_size_mm: (11.5, 10.5),
+        pitch_mm: 0.8,
         r_th_ja_k_per_w: 18.0,
         cost_per_ch_usd: 3.20,
         stock_status: StockStatus::Active,
-        supplies: &[100.0, -100.0, 3.3, 1.8],
+        low_voltage_supplies: &[3.3, -3.3, 1.8],
         i_supply_per_ch_ma: 3.0,
         pattern_memory: true,
     },
@@ -123,7 +150,7 @@ static PULSERS: &[PulserIc] = &[
         part_number: "MAX14815",
         vendor: "Analog Devices",
         channels: 8,
-        v_max_v: 200.0,
+        output_range: VoltageRange::bipolar(volts(100.0)),
         i_max_a: 2.0,
         r_on_ohm: 4.5,
         r_on_disch_ohm: 3.5,
@@ -133,13 +160,13 @@ static PULSERS: &[PulserIc] = &[
         f_max_mhz: 20.0,
         q_g_nc: 25.0,
         v_gate_v: 3.3,
-        package: "WLP-81",
-        package_size_mm: (5.5, 5.5),
-        pitch_mm: 0.4,
+        package: "TQFN-68",
+        package_size_mm: (10.0, 10.0),
+        pitch_mm: 0.5,
         r_th_ja_k_per_w: 22.0,
         cost_per_ch_usd: 5.80,
         stock_status: StockStatus::Active,
-        supplies: &[200.0, 3.3, 1.8],
+        low_voltage_supplies: &[5.0, -5.0, 3.3],
         i_supply_per_ch_ma: 4.0,
         pattern_memory: true,
     },
@@ -147,23 +174,23 @@ static PULSERS: &[PulserIc] = &[
         part_number: "STHV748S",
         vendor: "STMicroelectronics",
         channels: 4,
-        v_max_v: 90.0,
+        output_range: VoltageRange::bipolar(volts(90.0)),
         i_max_a: 2.0,
         r_on_ohm: 3.5,
         r_on_disch_ohm: 2.5,
         schemes: &[TwoLevel, ReturnToZero, FIVE_LEVEL_NO_RECYCLING],
-        tr_switch: false,
+        tr_switch: true,
         beamforming_mem: None,
         f_max_mhz: 20.0,
         q_g_nc: 30.0,
         v_gate_v: 3.3,
-        package: "QFN-48",
-        package_size_mm: (7.0, 7.0),
+        package: "VFQFPN-64",
+        package_size_mm: (9.0, 9.0),
         pitch_mm: 0.5,
         r_th_ja_k_per_w: 24.0,
         cost_per_ch_usd: 2.80,
         stock_status: StockStatus::Active,
-        supplies: &[90.0, 3.3],
+        low_voltage_supplies: &[3.3],
         i_supply_per_ch_ma: 3.0,
         pattern_memory: false,
     },
@@ -171,7 +198,7 @@ static PULSERS: &[PulserIc] = &[
         part_number: "MD1715",
         vendor: "Microchip",
         channels: 2,
-        v_max_v: 200.0,
+        output_range: VoltageRange::bipolar(volts(100.0)),
         i_max_a: 3.5,
         r_on_ohm: 0.5,
         r_on_disch_ohm: 0.5,
@@ -181,13 +208,13 @@ static PULSERS: &[PulserIc] = &[
         f_max_mhz: 7.0,
         q_g_nc: 50.0,
         v_gate_v: 12.0,
-        package: "QFN-28",
-        package_size_mm: (5.0, 5.0),
+        package: "QFN-40",
+        package_size_mm: (6.0, 6.0),
         pitch_mm: 0.5,
         r_th_ja_k_per_w: 30.0,
         cost_per_ch_usd: 2.50,
         stock_status: StockStatus::Active,
-        supplies: &[200.0, 12.0, 5.0],
+        low_voltage_supplies: &[12.0, -12.0, 3.3],
         i_supply_per_ch_ma: 8.0,
         pattern_memory: false,
     },
@@ -195,23 +222,23 @@ static PULSERS: &[PulserIc] = &[
         part_number: "HV7360",
         vendor: "Microchip",
         channels: 1,
-        v_max_v: 100.0,
+        output_range: VoltageRange::bipolar(volts(100.0)),
         i_max_a: 2.5,
-        r_on_ohm: 3.0,
-        r_on_disch_ohm: 2.0,
+        r_on_ohm: 7.0,
+        r_on_disch_ohm: 6.0,
         schemes: &[TwoLevel, ReturnToZero],
         tr_switch: false,
         beamforming_mem: None,
-        f_max_mhz: 20.0,
+        f_max_mhz: 35.0,
         q_g_nc: 15.0,
         v_gate_v: 5.0,
-        package: "QFN-16",
-        package_size_mm: (3.0, 3.0),
+        package: "CABGA-22",
+        package_size_mm: (5.0, 7.0),
         pitch_mm: 0.5,
-        r_th_ja_k_per_w: 40.0,
+        r_th_ja_k_per_w: 106.0,
         cost_per_ch_usd: 4.00,
         stock_status: StockStatus::Active,
-        supplies: &[100.0, 5.0],
+        low_voltage_supplies: &[5.0, 3.3],
         i_supply_per_ch_ma: 2.0,
         pattern_memory: false,
     },

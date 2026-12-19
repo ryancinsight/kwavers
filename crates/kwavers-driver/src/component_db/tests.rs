@@ -18,36 +18,131 @@ fn hvpulser_db_has_all_active_parts() {
     for p in pulsers {
         assert!(!p.part_number.is_empty());
         assert!(p.channels > 0);
-        assert!(p.v_max_v > 0.0);
+        assert!(p.output_range.peak_to_peak() > volts(0.0));
         assert!(p.r_on_ohm > 0.0);
         assert!(!p.package.is_empty());
     }
 }
 
+/// #1909: a 200 Vpp drive is compared with each part's rails. The ±100 V parts (STHVUP32,
+/// MAX14815, MD1715, HV7360: 200 Vpp) qualify; the `0 to +150 V` HV7355 and the ±90 V STHV748S
+/// do not. The old expectation excluded STHVUP32 and HV7360 by comparing 200 with their 100 V
+/// amplitude.
 #[test]
 fn compare_pulsers_filters_voltage_insufficient() {
-    // Only parts rated ≥ 200 V survive a 200 V requirement.
-    let results = compare_pulsers(64, 200.0, 2.0, 0.5, 50.0);
-    for r in &results {
-        assert!(
-            r.part_number != "STHVUP32",
-            "STHVUP32 is 100V max, should be excluded at 200V"
-        );
-        assert!(
-            r.part_number != "STHV748S",
-            "STHV748S is 90V max, should be excluded at 200V"
-        );
-        assert!(
-            r.part_number != "HV7360",
-            "HV7360 is 100V max, should be excluded at 200V"
+    let results = compare_pulsers(64, volts(200.0), 2.0, 0.5, 50.0);
+    let mut parts: Vec<_> = results.iter().map(|r| r.part_number).collect();
+    parts.sort_unstable();
+    assert_eq!(parts, ["HV7360", "MAX14815", "MD1715", "STHVUP32"]);
+    // ±100 V is exactly 200 Vpp, so the symmetric five-level drive still fits.
+    let st = results.iter().find(|r| r.part_number == "STHVUP32");
+    assert_eq!(st.map(|r| r.scheme.n_levels()), Some(5));
+}
+
+/// #1909: STHVUP32 is "0V～±100V", "200Vpp" (ST flyer FL2210), so a 150 Vpp drive (±75 V) fits;
+/// it used to be catalogued as 100 and dropped from every 150 V comparison, the 96-channel
+/// recommendation included. Every catalogued part reaches 150 Vpp.
+#[test]
+fn sthvup32_qualifies_at_150_vpp() {
+    let results = compare_pulsers(96, volts(150.0), 2.0, 0.5, 50.0);
+    let st = results
+        .iter()
+        .find(|r| r.part_number == "STHVUP32")
+        .expect("STHVUP32 drives 150 Vpp as ±75 V");
+    assert_eq!(st.scheme.n_levels(), 5);
+    assert_eq!(results.len(), available_pulsers().len());
+    // With STHVUP32 in the field, the 96-channel 150 Vpp recommendation moves from MAX14815 to it
+    // (three ICs with integrated beamforming and T/R switches).
+    assert_eq!(recommend_96ch_architecture(), "STHVUP32");
+}
+
+/// #1909: the rails, not one number, decide which waveform fits. A unipolar part takes its full
+/// span two-level and no ground-symmetric drive; a bipolar part takes `2·min(V+, |V−|)` symmetric
+/// and its full span two-level, centred on ground.
+#[test]
+fn voltage_range_places_each_waveform_in_the_rails() {
+    let five = SwitchingScheme::five_level(0.85).expect("valid");
+    let uni = VoltageRange::unipolar(volts(150.0));
+    let bi = VoltageRange::bipolar(volts(100.0));
+    assert_eq!(uni.peak_to_peak(), volts(150.0));
+    assert_eq!(bi.peak_to_peak(), volts(200.0));
+    assert_eq!((uni.rail_count(), bi.rail_count()), (1, 2));
+    let two = uni
+        .excursion(SwitchingScheme::TwoLevel, volts(150.0))
+        .expect("fits");
+    assert_eq!((two.negative(), two.positive()), (volts(0.0), volts(150.0)));
+    assert_eq!(
+        uni.excursion(SwitchingScheme::ReturnToZero, volts(1.0)),
+        None
+    );
+    assert_eq!(uni.excursion(SwitchingScheme::TwoLevel, volts(150.5)), None);
+    let sym = bi.excursion(five, volts(150.0)).expect("fits");
+    assert_eq!(
+        (sym.negative(), sym.positive()),
+        (volts(-75.0), volts(75.0))
+    );
+    assert_eq!(bi.max_swing(five), volts(200.0));
+    assert_eq!(bi.excursion(five, volts(201.0)), None);
+    assert_eq!(bi.excursion(five, volts(-1.0)), None);
+    assert_eq!(bi.excursion(five, volts(f64::NAN)), None);
+    let asym = VoltageRange::new(volts(100.0), volts(-50.0)).expect("valid rails");
+    assert_eq!(asym.max_swing(five), volts(100.0));
+    let placed = asym
+        .excursion(SwitchingScheme::TwoLevel, volts(120.0))
+        .expect("fits two-level");
+    assert_eq!(
+        (placed.negative(), placed.positive()),
+        (volts(-50.0), volts(70.0))
+    );
+    assert!(asym.contains(placed) && !bi.contains(uni));
+    assert_eq!(VoltageRange::new(volts(-1.0), volts(0.0)), None);
+    assert_eq!(VoltageRange::new(volts(1.0), volts(f64::INFINITY)), None);
+}
+
+/// #1909: catalog entries match their datasheets (see `catalog.rs` for each quote): output
+/// ranges, HV7355 18 MHz, HV7360's 22-ball CABGA, the STHVUP32 / STHV748S integrated T/R
+/// switches, and the high-voltage rails taken from `output_range` rather than repeated as supplies.
+#[test]
+fn catalog_entries_follow_their_datasheets() {
+    let ic = |pn: &str| find_pulser(pn).expect("catalogued");
+    assert_eq!(
+        ic("HV7355K6-G").output_range,
+        VoltageRange::unipolar(volts(150.0))
+    );
+    for pn in ["STHVUP32", "MAX14815", "MD1715", "HV7360"] {
+        assert_eq!(
+            ic(pn).output_range,
+            VoltageRange::bipolar(volts(100.0)),
+            "{pn}"
         );
     }
-    assert!(!results.is_empty(), "at least MAX14815 and MD1715 survive");
+    assert_eq!(
+        ic("STHV748S").output_range,
+        VoltageRange::bipolar(volts(90.0))
+    );
+    assert_eq!(ic("HV7355K6-G").f_max_mhz, 18.0);
+    assert_eq!(ic("HV7360").f_max_mhz, 35.0);
+    assert_eq!(
+        (ic("HV7360").package, ic("HV7360").package_size_mm),
+        ("CABGA-22", (5.0, 7.0))
+    );
+    assert_eq!(ic("STHVUP32").package, "FCBGA-168");
+    assert_eq!(ic("MAX14815").package, "TQFN-68");
+    assert!(ic("STHVUP32").tr_switch && ic("STHV748S").tr_switch);
+    for p in available_pulsers() {
+        assert!(
+            p.low_voltage_supplies.iter().all(|v| v.abs() < 20.0),
+            "{}: high-voltage rails live in output_range",
+            p.part_number
+        );
+    }
+    assert_eq!(supply_pins_per_ch(ic("HV7355K6-G")), 2 * (1 + 2));
+    assert_eq!(supply_pins_per_ch(ic("STHVUP32")), 2 * (2 + 3));
 }
 
 #[test]
 fn compare_pulsers_scores_sthvup32_highly_for_96ch_100v() {
-    let results = compare_pulsers(96, 100.0, 2.0, 0.5, 50.0);
+    let results = compare_pulsers(96, volts(100.0), 2.0, 0.5, 50.0);
     assert!(!results.is_empty());
     let top = &results[0];
     assert_eq!(
@@ -79,7 +174,7 @@ fn board_area_scales_with_channel_count() {
 
 #[test]
 fn cost_is_per_channel_proportional() {
-    let results = compare_pulsers(8, 90.0, 2.0, 0.5, 50.0);
+    let results = compare_pulsers(8, volts(90.0), 2.0, 0.5, 50.0);
     // 8 channels at 90V: HV7355 (2 units) and STHV748S (2 units) compete.
     // STHV748S is cheaper per-channel ($2.80 vs $4.50), so its total should be less.
     let hv7355 = results.iter().find(|r| r.part_number == "HV7355K6-G");
@@ -110,7 +205,7 @@ fn max14815_offers_tr_switch_and_5level() {
 
 #[test]
 fn pulser_comparison_score_prefers_integrated_beamforming() {
-    let results = compare_pulsers(32, 100.0, 2.0, 0.5, 50.0);
+    let results = compare_pulsers(32, volts(100.0), 2.0, 0.5, 50.0);
     let Some(top) = results.first() else {
         panic!("no valid pulser for 32ch×100V");
     };
@@ -127,7 +222,7 @@ fn pulser_comparison_score_prefers_integrated_beamforming() {
 #[test]
 fn compare_pulsers_uses_each_ics_own_levels() {
     let (c, v, f, duty) = (50e-12, 90.0, 2.0e6, 0.5);
-    let results = compare_pulsers(8, v, 2.0, duty, 50.0);
+    let results = compare_pulsers(8, volts(v), 2.0, duty, 50.0);
     let two_level = crate::dynamic_switching_loss_w(c, v, f, duty, 2, 0.0);
     let st748 = results
         .iter()
@@ -190,14 +285,14 @@ fn catalogued_schemes_and_defaults_follow_the_datasheets() {
 /// levels reproduces the old direct-switching figures, which overstate every bipolar part's loss.
 #[test]
 fn compare_pulsers_at_levels_selects_per_design() {
-    let at = |l| compare_pulsers_at_levels(8, 90.0, 2.0, 0.5, 50.0, l);
+    let at = |l| compare_pulsers_at_levels(8, volts(90.0), 2.0, 0.5, 50.0, l);
     let five = at(LevelChoice::Levels(5));
     assert!(five.iter().all(|r| r.scheme.n_levels() == 5));
     assert!(five
         .iter()
         .all(|r| r.part_number != "HV7355K6-G" && r.part_number != "HV7360"));
     let two = at(LevelChoice::Levels(2));
-    let own = compare_pulsers(8, 90.0, 2.0, 0.5, 50.0);
+    let own = compare_pulsers(8, volts(90.0), 2.0, 0.5, 50.0);
     for r in &own {
         let ic = find_pulser(r.part_number).expect("catalogued");
         assert_eq!(Some(r.scheme), ic.default_scheme());
@@ -215,47 +310,4 @@ fn compare_pulsers_at_levels_selects_per_design() {
             );
         }
     }
-}
-
-/// #1909: the rails, not one number, decide which waveform fits. A unipolar part takes its full
-/// span two-level and no ground-symmetric drive; a bipolar part takes `2·min(V+, |V−|)` symmetric
-/// and its full span two-level, centred on ground.
-#[test]
-fn voltage_range_places_each_waveform_in_the_rails() {
-    let five = SwitchingScheme::five_level(0.85).expect("valid");
-    let uni = VoltageRange::unipolar(volts(150.0));
-    let bi = VoltageRange::bipolar(volts(100.0));
-    assert_eq!(uni.peak_to_peak(), volts(150.0));
-    assert_eq!(bi.peak_to_peak(), volts(200.0));
-    assert_eq!((uni.rail_count(), bi.rail_count()), (1, 2));
-    let two = uni
-        .excursion(SwitchingScheme::TwoLevel, volts(150.0))
-        .expect("fits");
-    assert_eq!((two.negative(), two.positive()), (volts(0.0), volts(150.0)));
-    assert_eq!(
-        uni.excursion(SwitchingScheme::ReturnToZero, volts(1.0)),
-        None
-    );
-    assert_eq!(uni.excursion(SwitchingScheme::TwoLevel, volts(150.5)), None);
-    let sym = bi.excursion(five, volts(150.0)).expect("fits");
-    assert_eq!(
-        (sym.negative(), sym.positive()),
-        (volts(-75.0), volts(75.0))
-    );
-    assert_eq!(bi.max_swing(five), volts(200.0));
-    assert_eq!(bi.excursion(five, volts(201.0)), None);
-    assert_eq!(bi.excursion(five, volts(-1.0)), None);
-    assert_eq!(bi.excursion(five, volts(f64::NAN)), None);
-    let asym = VoltageRange::new(volts(100.0), volts(-50.0)).expect("valid rails");
-    assert_eq!(asym.max_swing(five), volts(100.0));
-    let placed = asym
-        .excursion(SwitchingScheme::TwoLevel, volts(120.0))
-        .expect("fits two-level");
-    assert_eq!(
-        (placed.negative(), placed.positive()),
-        (volts(-50.0), volts(70.0))
-    );
-    assert!(asym.contains(placed) && !bi.contains(uni));
-    assert_eq!(VoltageRange::new(volts(-1.0), volts(0.0)), None);
-    assert_eq!(VoltageRange::new(volts(1.0), volts(f64::INFINITY)), None);
 }

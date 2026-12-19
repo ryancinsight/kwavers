@@ -1,6 +1,8 @@
 //! Candidate-IC comparison and the 96-channel recommendation: filter the catalog to viable parts,
 //! run each through the pulser loss model, and rank by a composite cost/power/area/routing score.
 
+use aequitas::systems::si::quantities::ElectricPotential;
+
 use crate::driver::{pulser_dissipation, LevelChoice, PulserOp, SwitchingScheme};
 
 use super::catalog::available_pulsers;
@@ -38,19 +40,22 @@ pub struct PulserComparison {
 }
 
 /// Compare pulser IC candidates for a given channel count and operating point, each driven with
-/// its own default waveform ([`super::PulserIc::default_scheme`]).
+/// its lowest-loss waveform among those whose `v_pp` swing fits its output rails
+/// ([`super::PulserIc::scheme_for`]). `v_pp` is the drive's peak-to-peak swing, the quantity the
+/// loss model uses, so a ±100 V part qualifies up to 200 Vpp and a `0 to +150 V` part up to
+/// 150 Vpp (#1909).
 /// Returns a list of viable candidates ranked by composite score (lower is better).
 #[must_use]
 pub fn compare_pulsers(
     n_channels: usize,
-    v_drive_v: f64,
+    v_pp: ElectricPotential,
     f_drive_mhz: f64,
     duty: f64,
     c_load_pf: f64,
 ) -> Vec<PulserComparison> {
     compare_pulsers_at_levels(
         n_channels,
-        v_drive_v,
+        v_pp,
         f_drive_mhz,
         duty,
         c_load_pf,
@@ -60,11 +65,11 @@ pub fn compare_pulsers(
 
 /// [`compare_pulsers`] with the drive waveform `levels` picks from each IC's supported schemes
 /// (`LevelChoice::Levels(3)` compares every return-to-zero-capable part as return-to-zero); ICs
-/// that cannot drive it are left out (#1875).
+/// that cannot drive it at `v_pp` within their output rails are left out (#1875, #1909).
 #[must_use]
 pub fn compare_pulsers_at_levels(
     n_channels: usize,
-    v_drive_v: f64,
+    v_pp: ElectricPotential,
     f_drive_mhz: f64,
     duty: f64,
     c_load_pf: f64,
@@ -73,16 +78,15 @@ pub fn compare_pulsers_at_levels(
     let mut results: Vec<PulserComparison> = available_pulsers()
         .iter()
         .filter(|ic| ic.stock_status == StockStatus::Active)
-        .filter(|ic| ic.v_max_v >= v_drive_v)
         .filter(|ic| ic.f_max_mhz >= f_drive_mhz)
-        .filter_map(|ic| ic.scheme(levels).map(|scheme| (ic, scheme)))
+        .filter_map(|ic| ic.scheme_for(levels, v_pp).map(|scheme| (ic, scheme)))
         .map(|(ic, scheme)| {
             let ics_required = n_channels.div_ceil(ic.channels);
             let op = PulserOp {
                 drive_hz: f_drive_mhz * 1.0e6,
                 duty,
                 c_load_f: c_load_pf * 1.0e-12,
-                v_pp: v_drive_v,
+                v_pp: v_pp.into_base(),
                 scheme,
                 r_on_ohm: ic.r_on_ohm,
                 r_series_ohm: 56.0,
@@ -156,11 +160,11 @@ pub fn compare_pulsers_at_levels(
     results
 }
 
-/// ICs of interest for the current 96-channel HoloHV design,
+/// ICs of interest for the current 96-channel HoloHV design (150 Vpp, 2 MHz),
 /// with a recommended decision based on the trade-off.
 #[must_use]
 pub fn recommend_96ch_architecture() -> &'static str {
-    let results = compare_pulsers(96, 150.0, 2.0, 0.5, 50.0);
+    let results = compare_pulsers(96, ElectricPotential::from_base(150.0), 2.0, 0.5, 50.0);
     results
         .first()
         .map(|r| r.part_number)
