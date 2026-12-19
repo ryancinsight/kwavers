@@ -26,6 +26,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable
         with:
           toolchain: 1.97.0
+      - name: Verify the release lock against hosted Cargo
+        run: |
+          cargo update --workspace
+          sha256sum Cargo.lock
+          git diff --no-color --exit-code -- Cargo.lock
       - name: Read the release cohort from the publishing workflow
         id: cohort
         run: |
