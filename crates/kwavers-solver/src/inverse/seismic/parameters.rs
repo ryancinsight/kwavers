@@ -68,12 +68,22 @@ pub struct FwiParameters {
     pub solver_type: SolverType,
 }
 
-/// Regularization parameters for inversion
+/// Regularization parameters for inversion.
+///
+/// The TV, FDTV and smoothness priors differentiate the sound-speed model
+/// `c` in physical units on the grid's spacing (kwavers-math `GridGraph`,
+/// kwavers#1876): `∇c` is in (m/s)/m, so a weight tuned on one grid keeps
+/// its meaning when the resolution or the dx : dz ratio changes. Before
+/// kwavers#1876 the differences were per grid cell; a weight `w_old` tuned
+/// then gives the same gradient as `w_old·h` (TV, FDTV) or `w_old·h²`
+/// (smoothness) now on an isotropic grid of spacing `h`.
 #[derive(Debug, Clone)]
 pub struct RegularizationParameters {
     /// Tikhonov regularization weight
     pub tikhonov_weight: f64,
-    /// Axis-aligned (isotropic ROF) total variation weight.
+    /// Weight `w` of the axis-aligned (isotropic ROF) total variation
+    /// `w·Σ_c √(|∇c|²_c + ε)`, with `∇c` the forward differences divided by
+    /// the spacing: units of objective per (m/s)/m per cell.
     pub tv_weight: f64,
     /// Four-direction total variation (FDTV) weight.
     ///
@@ -83,6 +93,8 @@ pub struct RegularizationParameters {
     /// (few-source / few-receiver) acquisition — the acoustic analog of
     /// sparse-view CT. In any coordinate plane the operator reduces to the
     /// horizontal, vertical, and two diagonal differences of the FDTV model.
+    /// Each diagonal difference is divided by its physical length
+    /// `√(h_a² + h_b²)`, so the units are those of `tv_weight`.
     ///
     /// Reference: Zhang et al. (2023), *adaptive four-direction TV for
     /// sparse-view CT*, PMC10745410. Default `0.0` (disabled, backward-compatible).
@@ -101,12 +113,12 @@ pub struct RegularizationParameters {
     /// Default `false` (constant weight, backward-compatible).
     pub directional_tv_adaptive: bool,
     /// Weight `w` of the first-order smoothness prior
-    /// `R(c) = (w/2)·Σ_c Σ_α (c_{c+e_α} − c_c)²` on the sound-speed model, in
-    /// grid-index differences: `w` has units of objective per (m/s)², and its
-    /// strength does not scale with the grid spacing, so `w` must be retuned
-    /// when the resolution or the dx : dz ratio changes. Its gradient `w·L·c`
-    /// is added to the smoothed data gradient. In a masked inversion only
-    /// differences between two free voxels count (kwavers#1876).
+    /// `R(c) = (w/2)·Σ_c Σ_α ((c_{c+e_α} − c_c)/h_α)²` on the sound-speed
+    /// model: `w` has units of objective per ((m/s)/m)² per cell, and its
+    /// gradient `w·L·c` (`L` ≈ `−∇²` in (m/s)/m², independent of the
+    /// resolution and isotropic for dx ≠ dz) is added to the smoothed data
+    /// gradient. In a masked inversion only differences between two free
+    /// voxels count, for this and both TV priors (kwavers#1876, #1926).
     pub smoothness_weight: f64,
 }
 
