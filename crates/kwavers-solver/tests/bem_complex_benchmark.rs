@@ -71,10 +71,7 @@ fn dense_case(n: usize) {
     // this fixture isolates solve cost from expensive quadrature.
     let a = Array2::from_shape_fn([n, n], |[i, j]| {
         if i == j {
-            Complex64::new(
-                0.5 + (i % 17) as f64 * 0.01,
-                0.2 + (i % 13) as f64 * 0.01,
-            )
+            Complex64::new(0.5 + (i % 17) as f64 * 0.01, 0.2 + (i % 13) as f64 * 0.01)
         } else {
             Complex64::new(
                 ((i * 19 + j * 13) % 31) as f64 - 15.0,
@@ -83,10 +80,7 @@ fn dense_case(n: usize) {
         }
     });
     let x = Array1::from_shape_fn([n], |[i]| {
-        Complex64::new(
-            0.5 + (i % 23) as f64 * 0.02,
-            -0.3 + (i % 17) as f64 * 0.03,
-        )
+        Complex64::new(0.5 + (i % 23) as f64 * 0.02, -0.3 + (i % 17) as f64 * 0.03)
     });
     let b = apply(&a, &x);
     measure("dense", &a, &b, &x);

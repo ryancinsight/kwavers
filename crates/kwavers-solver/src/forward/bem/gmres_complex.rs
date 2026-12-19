@@ -148,7 +148,7 @@ impl ComplexSolveWorkspace {
         if self.prepared.as_ref().is_none_or(|p| p.dimension != n) {
             self.prepared = Some(
                 Prepared::new(n)
-                    .map_err(|error| backend_failure("BEM complex GMRES allocation", &error))?,
+                    .map_err(|error| backend_failure("BEM complex GMRES allocation", error))?,
             );
         }
         let prepared = self
@@ -170,7 +170,7 @@ impl ComplexSolveWorkspace {
             };
         }
         let jacobi = BorrowedComplexJacobi::new(&prepared.diagonal)
-            .map_err(|error| backend_failure("BEM complex Jacobi", &error))?;
+            .map_err(|error| backend_failure("BEM complex Jacobi", error))?;
         let operator = LegacyDenseOperator {
             a,
             scratch: RefCell::new(&mut prepared.scratch),
@@ -255,7 +255,7 @@ impl ComplexLinearOperator for LegacyDenseOperator<'_> {
     }
 }
 
-fn backend_failure(operation: &str, error: &ComplexWorkspaceError) -> KwaversError {
+fn backend_failure(operation: &str, error: ComplexWorkspaceError) -> KwaversError {
     KwaversError::Numerical(NumericalError::SolverFailed {
         method: operation.to_owned(),
         reason: error.to_string(),
@@ -273,7 +273,7 @@ fn solve_failure(error: &SolveError<ComplexWorkspaceError>) -> KwaversError {
             expected: expected.to_string(),
             actual: actual.to_string(),
         }),
-        SolveError::Backend(backend) => backend_failure("BEM complex GMRES", backend),
+        SolveError::Backend(backend) => backend_failure("BEM complex GMRES", *backend),
         other => KwaversError::Numerical(NumericalError::SolverFailed {
             method: "BEM complex GMRES".to_owned(),
             reason: other.to_string(),
@@ -325,7 +325,9 @@ mod tests {
             .unwrap_err();
         match err {
             KwaversError::Numerical(NumericalError::ConvergenceFailed {
-                iterations, error, ..
+                iterations,
+                error,
+                ..
             }) => {
                 assert_eq!(iterations, 61);
                 assert!((error - 1.200_627e-8).abs() < 2e-10, "{error}");
@@ -375,8 +377,11 @@ mod tests {
             ],
         )
         .unwrap();
-        let b = Array1::from_vec([2], vec![Complex64::new(1.0, 0.5), Complex64::new(-0.5, 2.0)])
-            .unwrap();
+        let b = Array1::from_vec(
+            [2],
+            vec![Complex64::new(1.0, 0.5), Complex64::new(-0.5, 2.0)],
+        )
+        .unwrap();
         let method = ComplexSolve::Gmres {
             tolerance: 1e-12,
             max_iterations: 2,
@@ -422,9 +427,15 @@ mod tests {
         let a = Array2::new(
             leto::Layout::try_new([3, 3], [1, 3], 0).unwrap(),
             leto::VecStorage::new(vec![
-                z(4.0, 2.0), z(-0.3, 0.4), z(0.1, -0.5),
-                z(0.2, -0.6), z(3.0, -1.0), z(0.7, 0.3),
-                z(-0.4, 0.7), z(-0.1, -0.2), z(5.0, 0.2),
+                z(4.0, 2.0),
+                z(-0.3, 0.4),
+                z(0.1, -0.5),
+                z(0.2, -0.6),
+                z(3.0, -1.0),
+                z(0.7, 0.3),
+                z(-0.4, 0.7),
+                z(-0.1, -0.2),
+                z(5.0, 0.2),
             ]),
         )
         .unwrap();
@@ -462,17 +473,15 @@ mod tests {
             Array1::from_elem([1], Complex64::new(1.0, 0.0)),
             Array1::from_elem([1], Complex64::ZERO),
         ] {
-            assert!(
-                solve_complex(
-                    &a,
-                    &b,
-                    ComplexSolve::Gmres {
-                        tolerance: 1e-10,
-                        max_iterations: 2,
-                    },
-                )
-                .is_err()
-            );
+            assert!(solve_complex(
+                &a,
+                &b,
+                ComplexSolve::Gmres {
+                    tolerance: 1e-10,
+                    max_iterations: 2,
+                },
+            )
+            .is_err());
         }
         // Finite diagonal: a nonfinite off-diagonal is discovered by the
         // true residual operator, including when the initial iterate is zero.

@@ -292,7 +292,11 @@ fn complex_gmres_rigid_sphere_matches_direct_across_repeated_solves() {
         Discretisation::DiscontinuousLinear,
     ] {
         let mut s = solver_with(0, PI, Coupling::Optimal, discretisation);
-        for (k, direction) in [(PI, [0.0, 0.0, 1.0]), (PI, [1.0, 0.0, 0.0]), (2.0, [0.0, 1.0, 0.0])] {
+        for (k, direction) in [
+            (PI, [0.0, 0.0, 1.0]),
+            (PI, [1.0, 0.0, 0.0]),
+            (2.0, [0.0, 1.0, 0.0]),
+        ] {
             s.config.wavenumber = k;
             let incident = |x: [f64; 3], n: [f64; 3]| {
                 let dot = |p: [f64; 3]| p.iter().zip(direction).map(|(u, v)| u * v).sum::<f64>();
