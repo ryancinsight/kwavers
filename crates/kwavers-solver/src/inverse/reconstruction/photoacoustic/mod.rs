@@ -22,6 +22,7 @@ mod fourier;
 mod iterative;
 mod line_reconstruction;
 mod linear_algebra;
+mod report;
 mod time_of_flight;
 mod time_reversal;
 
@@ -31,7 +32,7 @@ pub use config::ReconstructionPhotoacousticConfig;
 pub use filters::Filters;
 pub use iterative::IterativeAlgorithm;
 pub use line_reconstruction::{kspace_line_recon, LineReconDataOrder, LineReconInterpolation};
-pub use linear_algebra::PhotoacousticTvReport;
+pub use report::{PhotoacousticResidual, PhotoacousticSolveReport};
 
 use crate::reconstruction::Reconstructor;
 use kwavers_core::error::{KwaversError, KwaversResult};
@@ -104,12 +105,15 @@ impl Reconstructor for PhotoacousticReconstructor {
             }
             // The trait's record is sensor-major; the solvers take the
             // caller's grid (origin and spacing) and layout.
-            PhotoacousticAlgorithm::Iterative { .. } => self.iterative.reconstruct(
-                sensor_data.view(),
-                super::ubp::TraceLayout::SensorTime,
-                sensor_positions,
-                grid,
-            ),
+            PhotoacousticAlgorithm::Iterative { .. } => self
+                .iterative
+                .reconstruct(
+                    sensor_data.view(),
+                    super::ubp::TraceLayout::SensorTime,
+                    sensor_positions,
+                    grid,
+                )
+                .map(|(volume, _)| volume),
             PhotoacousticAlgorithm::ModelBased => self
                 .model_based_on_grid(
                     sensor_data.view(),
@@ -246,7 +250,7 @@ mod tests {
             let report = report.unwrap();
             assert_eq!(report.termination, Termination::InitialResidual);
             assert_eq!(report.iterations, 0);
-            assert_eq!(report.gradient_mapping_norm_bound, 0.0);
+            assert_eq!(report.residual.gradient_mapping_bound().unwrap(), 0.0);
 
             let [first, second] = if distance == 0.25 { [2, 7] } else { [0, 5] };
             data[[first, 0]] = 1.0;
@@ -263,7 +267,7 @@ mod tests {
             assert_eq!(volume, approximate);
             if termination == Termination::MaxIterations {
                 assert_eq!(report.iterations, 1000);
-                assert!(report.gradient_mapping_norm_bound > 1e-8);
+                assert!(report.residual.gradient_mapping_bound().unwrap() > 1e-8);
             } else {
                 let grid = kwavers_grid::Grid::new(2, 1, 1, 0.5, transverse, transverse).unwrap();
                 let (a, g) = time_of_flight::TimeOfFlight {
@@ -286,7 +290,7 @@ mod tests {
                 if expected[0] > expected[1] {
                     expected = [(p0 - lambda) / n0, (p1 + lambda) / n1];
                 }
-                assert!(report.gradient_mapping_norm_bound <= 1e-8);
+                assert!(report.residual.gradient_mapping_bound().unwrap() <= 1e-8);
                 for (actual, expected) in volume.iter().zip(expected) {
                     assert!((actual - expected).abs() < 1e-6 * expected.abs().max(1.0));
                 }

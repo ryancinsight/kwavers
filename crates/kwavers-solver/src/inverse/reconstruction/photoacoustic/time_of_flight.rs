@@ -22,6 +22,8 @@
 use kwavers_core::constants::numerical::FOUR_PI;
 use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_grid::Grid;
+use std::borrow::Cow;
+
 use leto::{Array1, Array2, Array3, ArrayView2};
 use leto_ops::CsrMatrix;
 
@@ -34,7 +36,7 @@ fn invalid(message: &str) -> KwaversError {
 /// Shared row-compressed arrival operator. Row order is time-major; every
 /// row has strictly increasing voxel indices. No transpose or normal matrix
 /// is stored.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct SparseTof {
     matrix: CsrMatrix<f64>,
 }
@@ -51,6 +53,21 @@ impl SparseTof {
 
     pub fn nnz(&self) -> usize {
         self.matrix.nnz()
+    }
+
+    /// `|A|`, the same pattern with absolute values. The physical
+    /// spherical projector is nonnegative, so it is borrowed without a copy;
+    /// only a signed operator is copied once.
+    pub fn magnitudes(&self) -> Cow<'_, Self> {
+        let (values, _, _) = self.matrix.as_parts();
+        if values.iter().all(|value| value.is_sign_positive()) {
+            return Cow::Borrowed(self);
+        }
+        let mut magnitudes = self.clone();
+        for value in magnitudes.matrix.values_mut() {
+            *value = value.abs();
+        }
+        Cow::Owned(magnitudes)
     }
 
     pub fn row(&self, row: usize) -> impl Iterator<Item = (usize, f64)> + '_ {
@@ -82,6 +99,27 @@ impl SparseTof {
                 x[v] += a * value;
             }
         }
+    }
+
+    /// Test fixture: the CSR form of an explicit matrix, keeping only its
+    /// nonzero entries, so that arbitrary signed systems exercise the
+    /// production sparse solvers.
+    #[cfg(test)]
+    pub fn from_dense(dense: &Array2<f64>) -> Self {
+        let [rows, columns] = dense.shape();
+        let (mut values, mut indices, mut offsets) = (Vec::new(), Vec::new(), vec![0]);
+        for r in 0..rows {
+            for c in 0..columns {
+                if dense[[r, c]] != 0.0 {
+                    values.push(dense[[r, c]]);
+                    indices.push(c);
+                }
+            }
+            offsets.push(values.len());
+        }
+        let matrix = CsrMatrix::from_parts(values, indices, offsets, rows, columns)
+            .expect("test fixture: valid CSR");
+        SparseTof { matrix }
     }
 
     /// Only for the explicitly bounded direct-SVD path and small references.
