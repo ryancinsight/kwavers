@@ -40,18 +40,21 @@ impl FemHelmholtzSolver {
         let (stiffness_vec, mass_vec, rhs_vec) = self.compute_element_matrices()?;
 
         let assembler = FemAssembly::new();
-        let (k_global, mut m_global, rhs_global) = assembler.assemble_global_matrices_parallel(
-            &self.mesh.elements,
-            &stiffness_vec,
-            &mass_vec,
-            &rhs_vec,
-        )?;
+        let (mut k_global, mut m_global, rhs_global) = assembler
+            .assemble_global_matrices_parallel(
+                &self.mesh.elements,
+                &stiffness_vec,
+                &mass_vec,
+                &rhs_vec,
+            )?;
 
-        // A = K − k²M merged by column on the union pattern, not zipped by
-        // storage position (kwavers #1923).
+        // A = K − k²M merged by column, not zipped by storage position
+        // (kwavers #1923). K and M share one assembled pattern, so this is
+        // an in-place O(nnz) update; a different pattern falls back to the
+        // union-pattern merge.
         let k_sq = Complex64::from(self.config.wavenumber.powi(2));
-        let k_global = k_global
-            .linear_combination(Complex64::new(1.0, 0.0), &m_global, -k_sq)
+        k_global
+            .combine_in_place(Complex64::new(1.0, 0.0), &m_global, -k_sq)
             .map_err(|reason| {
                 KwaversError::InvalidInput(format!("FEM K − k²M combination: {reason}"))
             })?;
