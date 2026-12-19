@@ -373,10 +373,14 @@ fn identity_and_permuted_identity_share_the_tv_result() {
         }
         assert_eq!(fast_report.termination, dense_report.termination);
         assert_eq!(fast_report.iterations, dense_report.iterations);
-        assert_eq!(
-            fast_report.fixed_point_residual.to_bits(),
-            dense_report.fixed_point_residual.to_bits()
+        // The identity path evaluates its gradient exactly; the general
+        // dense path must also bound the summation error of AᵀA·x and Aᵀb
+        // (kwavers#1522), so its certificate is larger by that bound only.
+        let (fast, dense) = (
+            fast_report.fixed_point_residual,
+            dense_report.fixed_point_residual,
         );
+        assert!(fast <= dense && dense - fast < 1e-14, "{fast} {dense}");
     }
 }
 

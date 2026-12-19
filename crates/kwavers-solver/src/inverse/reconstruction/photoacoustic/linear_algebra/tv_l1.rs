@@ -8,6 +8,7 @@ use kwavers_core::error::{KwaversError, KwaversResult, NumericalError};
 use super::super::report::PhotoacousticSolveReport;
 use super::super::time_of_flight::SparseTof;
 use super::PhotoacousticLinearSolver;
+use data_term::{DataTerm, VectorMap};
 
 struct TvProximalStep {
     image: Array1<f64>,
@@ -61,57 +62,26 @@ impl PhotoacousticLinearSolver {
             lambda,
             shape,
             || a.nnz() == 0,
-            || {
-                let packed = Array1::from_shape_fn([m], |[i]| b[i]);
-                let mut atb = Array1::zeros(n);
-                a.transpose(&packed, &mut atb);
-
-                // For any real A, ‖AᵀA‖₂ ≤ ‖|A|ᵀ|A|‖∞. For the physical
-                // nonnegative projector this is exactly the old normal-matrix
-                // infinity-norm bound. Obtain it in O(nnz + n) storage/work
-                // without materializing the n-by-n matrix.
-                let mut curvature = Array1::<f64>::zeros(n);
-                for row in 0..m {
-                    let row_sum = a.row(row).map(|(_, value)| value.abs()).sum::<f64>();
-                    for (column, coefficient) in a.row(row) {
-                        curvature[column] += coefficient.abs() * row_sum;
-                    }
-                }
-                if curvature
-                    .iter()
-                    .chain(atb.iter())
-                    .any(|value| !value.is_finite())
-                {
-                    return Err(KwaversError::InvalidInput(
-                        "TV normal equations must be finite".to_owned(),
-                    ));
-                }
-                let lipschitz = curvature.iter().copied().fold(0.0_f64, f64::max);
-                let mut projected = Array1::<f64>::zeros(m);
-                Ok((
-                    atb,
-                    lipschitz,
-                    move |x: &Array1<f64>, gradient: &mut Array1<f64>| {
-                        a.forward(x, &mut projected);
-                        a.transpose(&projected, gradient);
-                    },
-                ))
-            },
+            || data_term::sparse(a, &b),
         )
     }
 
     // The adapters differ only in how they obtain and apply the normal
     // operator. Keep the proximal objective, stopping semantics and bounds in
     // one implementation.
-    fn solve_tv_impl<F: FnMut(&Array1<f64>, &mut Array1<f64>)>(
+    fn solve_tv_impl<F, G>(
         &self,
         [m, n]: [usize; 2],
         b: &ArrayView1<f64>,
         lambda: f64,
         shape: [usize; 3],
         is_zero: impl FnOnce() -> bool,
-        prepare: impl FnOnce() -> KwaversResult<(Array1<f64>, f64, F)>,
-    ) -> KwaversResult<(Array1<f64>, PhotoacousticSolveReport)> {
+        prepare: impl FnOnce() -> KwaversResult<DataTerm<F, G>>,
+    ) -> KwaversResult<(Array1<f64>, PhotoacousticSolveReport)>
+    where
+        F: VectorMap,
+        G: VectorMap,
+    {
         if b.shape()[0] != m {
             return Err(kwavers_core::error::NumericalError::MatrixDimension {
                 operation: "Total Variation regularized least squares".to_owned(),
@@ -145,7 +115,8 @@ impl PhotoacousticLinearSolver {
         if n == 0 {
             return Ok((x, report));
         }
-        let (atb, lipschitz, mut apply_normal) = prepare()?;
+        let mut data = prepare()?;
+        let lipschitz = data.lipschitz;
         if lipschitz == 0.0 {
             return if is_zero() {
                 Ok((x, report))
@@ -156,11 +127,12 @@ impl PhotoacousticLinearSolver {
             };
         }
         // At zero, nonexpansiveness of the prox and prox(0) = 0 give
-        // ‖L(0 − T(0))‖ ≤ ‖Aᵀb‖.
-        report.fixed_point_residual = atb.iter().copied().fold(0.0_f64, f64::hypot);
-        if !report.fixed_point_residual.is_finite() {
+        // ‖L(0 − T(0))‖ ≤ ‖Aᵀb‖, plus the rounding of the evaluated Aᵀb.
+        let initial = data.atb.iter().copied().fold(0.0_f64, f64::hypot);
+        if !initial.is_finite() {
             return Err(NumericalError::Overflow.into());
         }
+        report.fixed_point_residual = initial + data.gradient_error_bound(&x);
         if report.fixed_point_residual <= self.tolerance {
             return Ok((x, report));
         }
@@ -181,7 +153,8 @@ impl PhotoacousticLinearSolver {
         let mut weighted_variation = 0.0;
 
         for iteration in 1..=self.max_iterations {
-            apply_normal(&x, &mut gradient);
+            (data.apply_normal)(&x, &mut gradient);
+            let atb = &data.atb;
             for j in 0..n {
                 x_grad[j] = x[j] - (gradient[j] - atb[j]) / lipschitz;
             }
@@ -226,19 +199,25 @@ impl PhotoacousticLinearSolver {
                 .fold(0.0_f64, f64::hypot);
             // The exact proximal-gradient update T is nonexpansive. At the
             // returned image u, ‖u − T(u)‖ ≤ ‖x − u‖ + ‖u − T(x)‖.
-            // The latter includes rounding in the gradient step.
+            // The latter includes rounding in the gradient step and, since
+            // the prox is nonexpansive, the evaluated gradient's own error
+            // at x (kwavers#1522).
             let mapping_bound =
                 lipschitz.mul_add(step.error_bound, mapping_norm + gradient_rounding);
             if !mapping_bound.is_finite() {
                 return Err(NumericalError::Overflow.into());
             }
-            let accuracy_limited =
-                !step.is_gap_certified() && mapping_norm <= lipschitz * step.error_bound;
+            let certificate = mapping_bound + data.gradient_error_bound(&x);
+            // Converged up to the gradient's evaluation accuracy, but that
+            // accuracy cannot certify the tolerance: iterating cannot help.
+            let accuracy_limited = (!step.is_gap_certified()
+                && mapping_norm <= lipschitz * step.error_bound)
+                || mapping_bound <= self.tolerance;
             x = step.image;
             weighted_variation = step.weighted_variation;
             report.iterations = iteration;
-            report.fixed_point_residual = mapping_bound;
-            if mapping_bound <= self.tolerance {
+            report.fixed_point_residual = certificate;
+            if certificate <= self.tolerance {
                 report.termination = Termination::Converged;
                 break;
             }
@@ -418,6 +397,9 @@ impl PhotoacousticLinearSolver {
     }
 }
 
+#[cfg(test)]
+mod cancellation_tests;
+mod data_term;
 #[cfg(test)]
 mod dense_reference;
 #[cfg(test)]
