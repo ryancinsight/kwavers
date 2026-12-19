@@ -92,10 +92,12 @@ pub const PHYSICS_WATER_Z0_RAYL: f64 = 1.48e6;
 /// them. Use `p_pa / UNIT_PA_PER_MPA` to get p in MPa.
 pub const UNIT_PA_PER_MPA: f64 = 1.0e6;
 
-/// Hz → MHz conversion.
+/// Hz per MHz (i.e. 1 MHz = 1e6 Hz). Use `f_hz / UNIT_MHZ_PER_HZ` to get frequency in MHz;
+/// prefer `Frequency::from_unit::<Hertz>(f_hz).in_unit::<Megahertz>()` in new code.
 pub const UNIT_MHZ_PER_HZ: f64 = 1.0e6;
 
-/// W/m² → W/cm² conversion: 1 cm² = 1e-4 m², so the intensity in W/cm² = intensity in W/m² × 1e4.
+/// W/m² per W/cm² (i.e. 1 W/cm² = 1e4 W/m²): intensity in W/cm² = intensity in W/m² ÷ 1e4.
+/// Prefer `Intensity::in_unit::<Quotient<Watt, SquareCentimeter>>()` in new code.
 pub const UNIT_W_CM2_PER_W_M2: f64 = 1.0e4;
 
 /// m → mm conversion.
