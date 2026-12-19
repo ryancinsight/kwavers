@@ -152,10 +152,10 @@ def _run_pykwavers(
     sim = kw.Simulation(grid, medium, source, sensor, solver=kw.SolverType.PSTD)
     sim.set_pml_size(20)
     sim.set_pml_inside(True)
-    if pml_alpha is not None:
-        # k-Wave's default pml_alpha is 2. A caller-supplied value is a
-        # kwavers-only change: the reference run does not see it.
-        sim.set_pml_alpha(pml_alpha)
+    # Match k-Wave's default pml_alpha (2.0) explicitly even though kwavers'
+    # native default is 3.0 (#1808/#1809, 7341fae13). A caller-supplied value
+    # is a kwavers-only change that the reference run does not see.
+    sim.set_pml_alpha(2.0 if pml_alpha is None else pml_alpha)
     # Reference mode selects the Treeby & Cox 2010 k-space correction, which is
     # also the solver default. Setting it keeps the example on that correction
     # if the default later changes.
