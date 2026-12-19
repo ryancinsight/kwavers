@@ -2,7 +2,7 @@
 
 use super::types::CTMetadata;
 use crate::medical::{MedicalImageLoader, MedicalImageMetadata};
-use kwavers_core::constants::hu_mapping::HuAcousticModel;
+use kwavers_core::constants::hu_mapping::CranialHuProfile;
 use kwavers_core::error::{KwaversError, KwaversResult, ValidationError};
 use leto::Array3;
 use log::warn;
@@ -207,29 +207,29 @@ impl CTImageLoader {
         ]
     }
 
-    /// Convert HU to sound speed [m/s] via the continuous tissue-varying model.
+    /// Convert HU to sound speed [m/s] via the reference cranial profile.
     ///
-    /// Delegates to [`HuAcousticModel::default`] (Schneider 1996 bilinear fit),
-    /// so every tissue type — fat, water, muscle, marrow, cortical bone — maps to
-    /// a distinct speed rather than a binary bone/soft split. See book Ch4 §4.5.
+    /// Delegates to [`CranialHuProfile::default`]: linear from water at HU 0 to
+    /// the cortical anchor at HU 1500 (2900 m/s), then held. This is not the
+    /// Schneider slope on `HuAcousticModel`.
     #[must_use]
     pub fn hu_to_sound_speed(hu: f64) -> f64 {
-        HuAcousticModel::default().sound_speed(hu)
+        CranialHuProfile::default().sound_speed(hu)
     }
 
-    /// Convert HU to mass density [kg/m³] via the continuous tissue-varying model.
+    /// Convert HU to mass density [kg/m³] via the reference cranial profile.
     ///
-    /// Delegates to [`HuAcousticModel::default`] (Schneider 1996), resolving the
-    /// full soft-tissue contrast a threshold model erases. See book Ch4 §4.5.
+    /// Delegates to [`CranialHuProfile::default`]: linear from water at HU 0 to
+    /// the cortical anchor at HU 1500 (2100 kg/m³), then held.
     #[must_use]
     pub fn hu_to_density(hu: f64) -> f64 {
-        HuAcousticModel::default().density(hu)
+        CranialHuProfile::default().density(hu)
     }
 
     /// Convert HU to power-law absorption prefactor α₀ [dB·cm⁻¹·MHz⁻ʸ] via the
     /// continuous tissue-varying model (soft↔cortical blend, Aubry 2003).
     #[must_use]
     pub fn hu_to_absorption(hu: f64) -> f64 {
-        HuAcousticModel::default().absorption(hu)
+        CranialHuProfile::default().absorption(hu)
     }
 }

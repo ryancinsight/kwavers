@@ -1,8 +1,11 @@
 //! Core data structures for transcranial treatment planning
 
+use aequitas::systems::si::dimensions;
 use kwavers_core::constants::fundamental::SOUND_SPEED_WATER_SIM;
 use kwavers_core::constants::medical::{MI_LIMIT_SOFT_TISSUE, THERMAL_SAFETY_TEMPERATURE_LIMIT_C};
-use leto::Array3;
+use kwavers_grid::Grid;
+use kwavers_medium::heterogeneous::HeterogeneousMedium;
+use leto::{Array3, QuantityField};
 
 /// Treatment target volume in brain coordinates
 #[derive(Debug, Clone)]
@@ -122,7 +125,49 @@ impl Default for TranscranialTransducerSpecification {
 /// Skull acoustic properties derived from CT
 #[derive(Debug)]
 pub struct TranscranialSkullProperties {
-    pub sound_speed: Array3<f64>,
-    pub density: Array3<f64>,
-    pub attenuation: Array3<f64>,
+    /// Longitudinal sound speed in canonical velocity units.
+    pub sound_speed: QuantityField<dimensions::Velocity>,
+    /// Mass density in canonical density units.
+    pub density: QuantityField<dimensions::MassDensity>,
+    /// Effective pressure-amplitude propagation loss at 1 MHz in Np/m.
+    /// Not an intrinsic heating coefficient.
+    pub attenuation: QuantityField<dimensions::ReciprocalLength>,
+}
+
+/// Prepared acoustic-only CT plan, using one scanner calibration for phase
+/// correction and heterogeneous medium construction. It contains no qualified
+/// intrinsic thermal absorption or clinical treatment authorization.
+#[derive(Debug)]
+pub struct PreparedCtAcousticPlan {
+    grid: Grid,
+    medium: HeterogeneousMedium,
+    setup: TransducerSetup,
+}
+
+impl PreparedCtAcousticPlan {
+    pub(crate) fn new(grid: Grid, medium: HeterogeneousMedium, setup: TransducerSetup) -> Self {
+        Self {
+            grid,
+            medium,
+            setup,
+        }
+    }
+
+    /// Computational grid used for the phase correction and medium.
+    #[must_use]
+    pub const fn grid(&self) -> &Grid {
+        &self.grid
+    }
+
+    /// Calibrated medium for acoustic-only propagation.
+    #[must_use]
+    pub const fn medium(&self) -> &HeterogeneousMedium {
+        &self.medium
+    }
+
+    /// Element geometry and phase corrections for calibrated source assembly.
+    #[must_use]
+    pub const fn transducer_setup(&self) -> &TransducerSetup {
+        &self.setup
+    }
 }

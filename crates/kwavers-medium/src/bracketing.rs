@@ -19,7 +19,8 @@
 //! [`hu_model_for_bracket`] is the Kosciessa compilation, not
 //! [`HuAcousticModel::default`]. In particular the default bracket moves the
 //! bone attenuation endpoint off `ACOUSTIC_ABSORPTION_SKULL_MIN`. Density and
-//! sound-speed maps stay on the Schneider calibration.
+//! sound speed, including the air segment below the fat anchor, stay on that
+//! default calibration.
 
 use crate::HomogeneousMedium;
 use kwavers_core::constants::bracketing::{PropertyBracket, TissuePropertySet};
@@ -52,8 +53,9 @@ pub fn homogeneous_from_property_set(
 /// Soft attenuation and its exponent come from the brain set. Bone attenuation
 /// and absorption fraction come from the skull set, as do the bone thermal
 /// endpoints; soft thermal endpoints come from the brain set. Density and
-/// sound speed stay on the Schneider default. This default bracket is the
-/// Kosciessa central set, not [`HuAcousticModel::default`].
+/// sound speed, including the air segment, stay on the Schneider default.
+/// This default bracket is the Kosciessa central set, not
+/// [`HuAcousticModel::default`].
 #[must_use]
 pub fn hu_model_for_bracket(bracket: PropertyBracket) -> HuAcousticModel {
     let mut model = HuAcousticModel::default();

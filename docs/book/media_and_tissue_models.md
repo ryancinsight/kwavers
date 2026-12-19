@@ -385,47 +385,103 @@ let z   = HounsfieldUnits::to_impedance(1300.0);   // ρc
 `HounsfieldUnits` lives in `kwavers-core` as the constants SSOT; `classify_tissue` returns the
 coarse tissue label (Air/Fat/Water/Soft Tissue/Muscle/Liver/Trabecular/Cortical Bone).
 
-### 4.5.3 Continuous tissue-varying model — `HuAcousticModel` (default)
+### 4.5.3 Two standard-HU calibrations
 
-The workhorse for whole-volume, tissue-varying simulation is the **Schneider (1996)** continuous
-linear fit, which resolves the entire HU axis rather than thresholding bone:
+kwavers keeps two standard-HU maps. They share the water anchor and the dry-air
+plateau, and they diverge above fat. `CtMediumBuilder::new` uses the Schneider
+map. Skull analysis, `CTImageLoader`, and `CtMediumBuilder::with_cranial_profile`
+use the bounded cranial profile.
 
-| Property | Relation (standard HU) |
-|---|---|
-| Density | $\rho = \max\!\big(1000 + 0.96\,\text{HU},\; \rho_{\text{air}}\big)$ kg m⁻³ |
-| Sound speed | $c = \max\!\big(1500 + s\,\text{HU},\; c_{\text{air}}\big)$, $s = 0.50$ (HU < 0), $0.76$ (HU ≥ 0) m s⁻¹ |
-| Absorption | $\alpha_0 = (1-\phi)\,\alpha_{\text{soft}} + \phi\,\alpha_{\text{bone}}$, $\phi = \text{clamp}(\text{HU}/1000,0,1)$ |
+#### Schneider tissue and bone — `HuAcousticModel`
 
-This distinguishes fat (HU ≈ −100 → 904 kg m⁻³, 1450 m s⁻¹), water (0 → 1000, 1500), muscle
-(≈ 50 → 1048, 1576), and cortical bone (1000 → 1960, 2640) — contrast a binary bone/soft
-threshold erases. The air **floors** clamp gas voxels (HU ≪ −1000) to physical air values rather
-than the negative density / sub-300 m s⁻¹ the bare line extrapolates, which matters for abdominal
-and lung-adjacent simulations. Schneider's 0.76 m s⁻¹ HU⁻¹ bone slope matches Webb et al. (2018)'s
-120-kVp bone-kernel measurement (0.75), and its HU=1500 speed (2640 m s⁻¹) sits inside Webb's
-measured 1996–3114 m s⁻¹ skull range.
+`HuAcousticModel::default` is the scanner-configurable fit. Every coefficient is
+a public field. Evaluate it with `density`, `sound_speed`, `absorption`,
+`power_law_exponent`, and `nonlinearity`, each taking a plain `f64` HU.
+`StandardHu` and `properties` belong to `CranialHuProfile`, below.
+
+Density and sound speed are continuous and piecewise. At and below the air
+anchor (HU −950) the voxel is dry air: ρ = 1.204 kg m⁻³ and c = 343 m s⁻¹.
+From that anchor to the fat anchor (HU −100) both fields are linear and meet
+the Schneider values ρ = 904 kg m⁻³ and c = 1450 m s⁻¹. At and above the fat
+anchor the Schneider slopes resume,
+
+$$
+\rho = 1000 + 0.96\,\text{HU}\ \text{kg m}^{-3},
+$$
+
+$$
+c =
+\begin{cases}
+1500 + 0.50\,\text{HU}\ \text{m s}^{-1}, & \text{HU} < 0, \\
+1500 + 0.76\,\text{HU}\ \text{m s}^{-1}, & \text{HU} \ge 0.
+\end{cases}
+$$
+
+HU 0 is water (1000 kg m⁻³, 1500 m s⁻¹). HU 1000 is ρ = 1960 kg m⁻³ and
+c = 2260 m s⁻¹. HU −1000 on this default is the air plateau, so a normal
+water/air interface transmits about 0.11% of the incident intensity. Move
+`air_hu` and `fat_hu` for a scanner-specific gas cutoff; the reference
+ordering is `air_hu < fat_hu < 0`, which leaves the water kink on the
+Schneider line.
+
+Absorption is a separate Aubry bone-fraction blend,
+φ = clamp(HU / `cortical_hu`, 0, 1), from 0.5 dB cm⁻¹ MHz⁻ʸ in soft tissue to
+8 dB cm⁻¹ MHz⁻ʸ in cortical bone (`cortical_hu` = 1000). The air segment does
+not change α₀, y, or B/A, so an air voxel on this map still carries the
+soft-tissue loss. The absorbed share of that loss is
+`absorption_fraction(HU)`. A Kosciessa bracket (`hu_model_for_bracket`) replaces
+the absorption, absorption-fraction, and thermal endpoints and leaves density
+and sound speed, air segment included, on this default.
 
 ```rust,ignore
 use kwavers_core::constants::hu_mapping::HuAcousticModel;
 
-let m = HuAcousticModel::default();              // Schneider 1996 + Aubry absorption
-let (rho, c, a) = (m.density(50.0), m.sound_speed(50.0), m.absorption(50.0)); // muscle
+let model = HuAcousticModel::default();
+let rho_air = model.density(-1000.0); // 1.204 kg/m³
+let c_air = model.sound_speed(-1000.0); // 343 m/s
+let rho_bone = model.density(1000.0); // 1960 kg/m³
+let _fraction = model.absorption_fraction(500.0);
 ```
 
-`HuAcousticModel` is the `kwavers-core` SSOT for the HU→property fit; the CT image loader
-(`CTImageLoader::hu_to_{density,sound_speed,absorption}`), the batched
-`kwavers_physics::analytical::skull::hu_to_*_schneider`, and `HeterogeneousSkull::from_ct` all
-delegate to it.
+#### Bounded cranial profile — `CranialHuProfile`
 
-**Calibration is scanner-dependent.** Webb et al. (2018) showed the HU→velocity slope in skull
-bone spans ~0.37–1.8 m s⁻¹ HU⁻¹ across photon energy and reconstruction kernel (best R² ≈ 0.53),
-so **no single mapping is universal**. Every coefficient on `HuAcousticModel` is therefore a public
-field: the default is Schneider/Aubry, and a caller substitutes a scanner-specific calibration by
-overriding fields. The alternative linear CT mixture in
-`kwavers_therapy::theranostic_guidance::medium` uses
-($c = 1500(1-\phi) + 2900\,\phi$, $\phi = \text{clamp}(\text{HU}/1000,0,1)$).
-[Marsac et al. (2017)](https://doi.org/10.1080/02656736.2017.1295322) use a different
-CT-to-density step and sound-speed endpoint. The density-linear skull relation
-$c = 1.33\rho + 167$ (BabelBrain, Pichardo) is realized by the bone-fraction mixing of §4.5.4.
+`CranialHuProfile` is the piecewise gas/fat/water/cortical profile. Its default
+anchors are:
+
+| Standard HU | Density (kg/m³) | Longitudinal speed (m/s) |
+|---:|---:|---:|
+| −950 and below | 1.204 | 343 |
+| −100 | 904 | 1450 |
+| 0 | 1000 | 1500 |
+| 1500 and above | 2100 | 2900 |
+
+The gas cutoff, the transition to fat, and the cortical HU are modeling
+choices, distinct from a measured lung calibration. The positive-HU segment is
+an Aubry-type bounded mixture (Aubry et al., 2003, DOI: 10.1121/1.1529663).
+Scanner and reconstruction dependence is documented by Webb et al. (2018,
+https://pmc.ncbi.nlm.nih.gov/articles/PMC6118210/). The stored reference loss
+is effective propagation loss; heat deposition uses the attenuation-weighted
+share of that same loss (§4.5.5). The air anchor is lossless. That is an
+interface-test approximation. B/A there is γ − 1 = 0.4 for an ideal diatomic gas.
+
+`StandardHu` is `kwavers_core::constants::hu_mapping::StandardHu`. The workspace
+pins aequitas 0.5.0. Build a scanner-specific profile with `CranialHuProfile::new`
+and four validated anchors; the third anchor is fixed at HU 0. Read a voxel
+with `properties` or `properties_from_hu`. `points` returns the anchors.
+
+```rust,ignore
+use kwavers_core::constants::hu_mapping::{CranialHuProfile, StandardHu};
+
+let model = CranialHuProfile::default();
+let hu = StandardHu::try_from_hu(-1000.0).expect("finite");
+let properties = model.properties(hu).expect("covered");
+let _impedance = properties.impedance();
+let _scanner = CranialHuProfile::new(*model.points()).expect("valid anchors");
+```
+
+Keep the shifted k-Wave numerical convention (`HounsfieldUnits`, §4.5.2)
+separate. Clinical use still needs acquisition-specific calibration, explicit
+material segmentation, and a wave-solver comparison.
 
 ### 4.5.4 Bone-volume-fraction mixing (Aubry / Hill)
 
@@ -460,7 +516,7 @@ let skull = HeterogeneousSkull::from_ct_hill(&ct, &bone)?;
 // skull.density, skull.sound_speed, skull.attenuation feed the heterogeneous medium (§4.6.4)
 ```
 
-`from_ct_hill` (Hill-averaged) and `from_ct` (continuous Schneider, §4.5.3) both live in
+`from_ct_hill` (Hill-averaged) and `from_ct` (`CranialHuProfile`, §4.5.3) both live in
 `kwavers_physics::acoustics::skull::heterogeneous`; the produced fields route directly into the
 heterogeneous medium of §4.6.4. CT volumes are ingested from NIfTI by
 `kwavers_imaging::medical::CTImageLoader` (ritk-backed).
@@ -473,6 +529,7 @@ power-law **exponent** $y$ and the **nonlinearity** $B/A$ by tissue — soft tis
 $f^{1.1}$ (Duck 1990) while skull absorbs roughly as $f^{1.0}$ (Connor & Hynynen 2002), and $B/A$
 rises from ≈ 6.5 (soft tissue) to ≈ 8 (bone). `HuAcousticModel` therefore also exposes
 `power_law_exponent(HU)` and `nonlinearity(HU)`, both blended soft → cortical by bone fraction.
+`CranialHuProfile` exposes the same two scalars from its own anchors.
 
 `kwavers_medium::CtMediumBuilder` assembles all of this into a
 solver-ready `HeterogeneousMedium`: it maps **every** acoustic field — density, sound speed,
@@ -484,8 +541,18 @@ use kwavers_medium::CtMediumBuilder;
 
 // ct: Array3<f64> of standard-HU voxels, grid: simulation Grid
 let medium = CtMediumBuilder::new(&ct, &grid).build()?;   // -> HeterogeneousMedium (impl Medium)
-// .with_model(custom_calibration) and .with_background(HomogeneousMedium::tissue(&grid)) override defaults
+// .with_model(custom_calibration), .with_cranial_profile(profile), and
+// .with_background(HomogeneousMedium::tissue(&grid)) override defaults
 ```
+
+`new` stores the Schneider map of §4.5.3, so HU −1000 is air (1.204 kg m⁻³,
+343 m s⁻¹). `with_cranial_profile` replaces density, sound speed, reference
+loss, exponent, and B/A with that profile. In both cases the absorption
+fraction is the attenuation-weighted share of the loss just stored:
+α_abs(φ) = (1−φ) α_soft f_soft + φ α_bone f_bone, and the voxel fraction is
+α_abs/α. Heat then uses fraction · α_stored. The endpoint shares f_soft and
+f_bone stay on `HuAcousticModel`, which is where a Kosciessa bracket writes
+them. Thermal conductivity and specific heat follow that same model.
 
 The result drives PSTD/FDTD directly: the absorption operator reads the per-voxel α₀ and $y$, so
 bone and soft tissue attenuate with their own frequency dependence rather than a single global
@@ -511,7 +578,8 @@ operator built with that region's $y$ to FFT round-off.
 
 - **Full forward simulation, tissue-varying (default)** → `CtMediumBuilder` (§4.5.5) — complete
   ρ, c, α₀, $y$, $B/A$ medium, scanner-configurable.
-- **Property arrays only (ρ, c, α)** → `HuAcousticModel` / `from_ct` (§4.5.3).
+- **Property arrays, Schneider tissue/bone with the air segment** → `HuAcousticModel` (§4.5.3).
+- **Property arrays, bounded cranial anchors** → `CranialHuProfile` / `from_ct` (§4.5.3).
 - **Soft-tissue / abdominal, k-wave cross-validation** → `HounsfieldUnits` (§4.5.2, CT-number).
 - **Transcranial skull with diplöe gradient (porous mixing)** → `from_ct_hill` BVF + Hill (§4.5.4).
 

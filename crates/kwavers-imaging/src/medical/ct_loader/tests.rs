@@ -24,58 +24,75 @@ fn test_ct_loader_name() {
     assert_eq!(loader.modality(), "CT");
 }
 
+/// Positive standard-HU segment of the reference profile: linear from the
+/// water anchor at HU 0 to the cortical anchor at HU 1500, then held.
+fn cortical_blend(hu: f64, water: f64, cortical: f64) -> f64 {
+    let fraction = (hu / 1500.0).clamp(0.0, 1.0);
+    water + fraction * (cortical - water)
+}
+
 #[test]
 fn test_hu_to_sound_speed_bone() {
-    // Schneider 1996: c(1500) = 1500 + 0.76·1500 = 2640 m/s — within the
-    // 1996–3114 m/s skull range measured by Webb (2018). The previous binary
-    // ramp gave an unphysical 4400 m/s; that assertion was analytically wrong.
+    // Cortical anchor is exactly 2900 m/s at HU 1500 and is held beyond it.
+    // Interior bone (HU 1000) is the same linear blend, so it is slower.
     let c_bone = CTImageLoader::hu_to_sound_speed(1500.0);
+    assert!((c_bone - 2900.0).abs() < 1e-9, "cortical speed {c_bone}");
+    let c_interior = CTImageLoader::hu_to_sound_speed(1000.0);
+    let expected_interior = cortical_blend(1000.0, SOUND_SPEED_WATER_SIM, 2900.0);
     assert!(
-        (2500.0..=3100.0).contains(&c_bone),
-        "skull speed {c_bone} out of band"
+        (c_interior - expected_interior).abs() < 1e-9,
+        "interior bone speed {c_interior} != {expected_interior}"
     );
-    let c_very_dense = CTImageLoader::hu_to_sound_speed(2500.0);
-    assert!(c_very_dense > c_bone, "speed must increase with HU");
+    assert!(c_bone > c_interior);
+    let c_beyond = CTImageLoader::hu_to_sound_speed(2500.0);
+    assert!(
+        (c_beyond - c_bone).abs() < 1e-12,
+        "HU above the cortical anchor must hold 2900 m/s, got {c_beyond}"
+    );
 }
 
 #[test]
 fn test_hu_to_sound_speed_soft_tissue_is_resolved() {
-    // Water anchor exact; muscle (HU = 100) is DISTINCT from and faster than
-    // water (1576 vs 1500 m/s). The old model collapsed all soft tissue to
-    // water — the bug this change fixes — so `c(100) == c_water` was incorrect.
+    // Water is the HU 0 anchor. Muscle (HU 100) is the open-segment blend
+    // 1500 + (100/1500)·(2900 − 1500) = 1593.3̇ m/s, distinct from water.
     let c_water = CTImageLoader::hu_to_sound_speed(0.0);
-    assert!((c_water - SOUND_SPEED_WATER_SIM).abs() < 1e-6);
+    assert!((c_water - SOUND_SPEED_WATER_SIM).abs() < 1e-12);
     let c_muscle = CTImageLoader::hu_to_sound_speed(100.0);
+    let expected = cortical_blend(100.0, SOUND_SPEED_WATER_SIM, 2900.0);
     assert!(
-        (c_muscle - 1576.0).abs() < 1e-6,
-        "muscle speed {c_muscle} != 1576"
+        (c_muscle - expected).abs() < 1e-9,
+        "muscle speed {c_muscle} != {expected}"
     );
     assert!(c_muscle > c_water);
 }
 
 #[test]
 fn test_hu_to_density_bone() {
-    // Schneider: ρ(1000) = 1000 + 0.96·1000 = 1960 kg/m³ (cortical band).
+    // HU 1000 is two thirds of the way from water (1000 kg/m³) to the
+    // cortical anchor (2100 kg/m³): 1000 + (2/3)·1100 = 1733.3̇ kg/m³.
+    // HU 2000 is past the anchor and holds 2100 kg/m³.
     let rho_bone = CTImageLoader::hu_to_density(1000.0);
+    let expected = cortical_blend(1000.0, DENSITY_WATER_NOMINAL, 2100.0);
     assert!(
-        (1900.0..=2000.0).contains(&rho_bone),
-        "bone density {rho_bone}"
+        (rho_bone - expected).abs() < 1e-9,
+        "bone density {rho_bone} != {expected}"
     );
-    let rho_very_dense = CTImageLoader::hu_to_density(2000.0);
-    assert!(rho_very_dense > rho_bone);
+    let rho_cortical = CTImageLoader::hu_to_density(2000.0);
+    assert!((rho_cortical - 2100.0).abs() < 1e-12);
+    assert!(rho_cortical > rho_bone);
 }
 
 #[test]
 fn test_hu_to_density_soft_tissue_is_resolved() {
-    // Water anchor exact; muscle (HU = 50) is DISTINCT from water (1048 vs
-    // 1000 kg/m³). The old model forced ρ(50) == ρ_water, erasing tissue
-    // contrast — an analytically incorrect assertion now corrected.
+    // Water anchor exact. Muscle (HU 50) is
+    // 1000 + (50/1500)·(2100 − 1000) = 1036.6̇ kg/m³, not water.
     let rho_water = CTImageLoader::hu_to_density(0.0);
     assert_eq!(rho_water, DENSITY_WATER_NOMINAL);
     let rho_muscle = CTImageLoader::hu_to_density(50.0);
+    let expected = cortical_blend(50.0, DENSITY_WATER_NOMINAL, 2100.0);
     assert!(
-        (rho_muscle - 1048.0).abs() < 1e-6,
-        "muscle density {rho_muscle} != 1048"
+        (rho_muscle - expected).abs() < 1e-9,
+        "muscle density {rho_muscle} != {expected}"
     );
     assert!(rho_muscle > rho_water);
 }
