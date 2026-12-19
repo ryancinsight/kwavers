@@ -1,0 +1,85 @@
+//! The drive waveform's output-level scheme: [`SwitchingScheme`] names how many levels a pulser
+//! steps the load through and how well its intermediate rails recycle charge, so every dynamic-loss
+//! figure in the crate goes through the one stepwise-charging formula
+//! [`crate::dynamic_switching_loss_w`] with an explicit waveform instead of an assumed one (#1875).
+
+use crate::five_level::dynamic_switching_loss_w;
+
+/// Output-level scheme of a pulser drive waveform.
+///
+/// Charging a capacitance `C` by a step `ΔV` through any resistance dissipates `½·C·ΔV²`, so a
+/// full `V_pp` swing taken in `N − 1` equal steps dissipates `½·C·V_pp²/(N − 1)` and one drive
+/// cycle (two swings) `C·V_pp²/(N − 1)` when every intermediate level returns the charge it
+/// absorbs (Svensson & Koller 1994, "Driving a capacitive load without dissipating fCV²", Proc.
+/// IEEE Symp. Low Power Electronics; the stepwise-charging limit, which the ground
+/// level of a return-to-zero drive reaches without extra hardware).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum SwitchingScheme {
+    /// Two levels: unipolar `0 ↔ +V` (e.g. HV7355) or direct bipolar `+V ↔ −V` switching. Two
+    /// `V_pp` edges per cycle: `C·V_pp²`.
+    TwoLevel,
+    /// Three levels, return to zero `0 → +V → 0 → −V → 0` (`V_pp = 2V`): four `V_pp/2` edges per
+    /// cycle, `C·V_pp²/2`. The ground level absorbs and returns charge at no cost.
+    ReturnToZero,
+    /// `levels` equally spaced levels (5 for `±V, ±V/2, 0`) whose intermediate rails return the
+    /// charge they absorb with efficiency `cr_efficiency` (0 = none, which stays at the
+    /// return-to-zero loss; 1 = ideal, `C·V_pp²/(levels − 1)`).
+    MultiLevel {
+        /// Number of output levels, 4 or more (5 for the catalogued multi-level pulsers).
+        levels: usize,
+        /// Charge-recycling efficiency of the intermediate rails, 0–1.
+        cr_efficiency: f64,
+    },
+}
+
+impl SwitchingScheme {
+    /// Five levels `±V, ±V/2, 0` with charge-recycling efficiency `cr_efficiency`.
+    #[must_use]
+    pub const fn five_level(cr_efficiency: f64) -> Self {
+        Self::MultiLevel {
+            levels: 5,
+            cr_efficiency,
+        }
+    }
+
+    /// Number of output levels the waveform steps through.
+    #[must_use]
+    pub const fn n_levels(self) -> usize {
+        match self {
+            Self::TwoLevel => 2,
+            Self::ReturnToZero => 3,
+            Self::MultiLevel { levels, .. } => levels,
+        }
+    }
+
+    /// Charge-recycling efficiency of the intermediate rails (0 for two and three levels).
+    #[must_use]
+    pub const fn cr_efficiency(self) -> f64 {
+        match self {
+            Self::TwoLevel | Self::ReturnToZero => 0.0,
+            Self::MultiLevel { cr_efficiency, .. } => cr_efficiency,
+        }
+    }
+
+    /// Dynamic (charge/discharge) loss (W) of this waveform driving `c_load_f` through `v_pp`
+    /// at `freq_hz` and `duty`: [`crate::dynamic_switching_loss_w`], the crate's one formula.
+    /// `NaN` for fewer than two levels.
+    #[must_use]
+    pub fn dynamic_loss_w(self, c_load_f: f64, v_pp: f64, freq_hz: f64, duty: f64) -> f64 {
+        dynamic_switching_loss_w(
+            c_load_f,
+            v_pp,
+            freq_hz,
+            duty,
+            self.n_levels(),
+            self.cr_efficiency(),
+        )
+    }
+
+    /// Dynamic loss as a fraction of the two-level `C·V_pp²` per cycle: 1, ½, or
+    /// `½·(1 − η_cr·(1 − 2/(N − 1)))`.
+    #[must_use]
+    pub fn loss_factor(self) -> f64 {
+        self.dynamic_loss_w(1.0, 1.0, 1.0, 1.0)
+    }
+}

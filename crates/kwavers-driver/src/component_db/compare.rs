@@ -1,7 +1,7 @@
 //! Candidate-IC comparison and the 96-channel recommendation: filter the catalog to viable parts,
 //! run each through the pulser loss model, and rank by a composite cost/power/area/routing score.
 
-use crate::driver::{pulser_dissipation, PulserOp};
+use crate::driver::{pulser_dissipation, PulserOp, SwitchingScheme};
 
 use super::catalog::available_pulsers;
 use super::pulser_ic::{board_area_per_n_channels_mm2, StockStatus};
@@ -57,8 +57,8 @@ pub fn compare_pulsers(
                 duty,
                 c_load_f: c_load_pf * 1.0e-12,
                 v_pp: v_drive_v,
-                // Direct ±V switching whatever `ic.n_levels` offers (#1846).
-                n_levels: crate::driver::DIRECT_SWITCHING_LEVELS,
+                // Two-level switching whatever `ic.n_levels` offers (#1846).
+                scheme: SwitchingScheme::TwoLevel,
                 r_on_ohm: ic.r_on_ohm,
                 r_series_ohm: 56.0,
                 q_g_c: ic.q_g_nc * 1.0e-9,

@@ -9,8 +9,8 @@
 //!
 //! # Loss terms (per channel, duty-cycle weighted)
 //! * **Dynamic / switching** `P_dyn = D·f·C_load·V_pp²·k(N)` — charge+discharge of the clamped
-//!   capacitance each drive cycle; `k = 1` for direct `±V` switching, `½` for 3-level
-//!   return-to-zero ([`crate::dynamic_switching_loss_w`], [`PulserOp::n_levels`]). For an
+//!   capacitance each drive cycle; `k = 1` for two-level (unipolar or direct `±V`) switching, `½`
+//!   for 3-level return-to-zero ([`crate::dynamic_switching_loss_w`], [`PulserOp::scheme`]). For an
 //!   R-charged capacitor the dissipated energy is ½CΔV² per edge regardless of R, so this term is
 //!   fixed by `C, V, f` and the waveform and then **split** between the device on-resistance and
 //!   the series resistor in proportion to their resistance (series current path).
@@ -42,11 +42,13 @@
 //!   [`find_best_freq`]).
 //! * `compare` — cross-IC comparison at one operating point ([`ComponentComparison`],
 //!   [`compare_driver_ics_at`]).
+//! * `scheme` — the drive waveform's output levels ([`SwitchingScheme`]).
 
 mod compare;
 mod pulser;
 mod rating;
 mod reactive;
+mod scheme;
 mod sweep;
 
 #[cfg(test)]
@@ -62,6 +64,7 @@ pub use reactive::{
     damping_resistor_ohm, driver_efficiency, load_quality_factor, reactive_drive_power_w,
     ringdown_cycles, switching_node_ringing_v, tuning_inductor_h,
 };
+pub use scheme::SwitchingScheme;
 pub use sweep::{find_best_freq, sweep_driver_loss, FreqSweepPoint};
 
 /// Nominal junction-to-case thermal resistance (K/W) for a typical HV-class pulser IC in a
@@ -71,8 +74,3 @@ pub use sweep::{find_best_freq, sweep_driver_loss, FreqSweepPoint};
 /// so the `sweep` and `compare` sub-files share one source of truth without exposing it on the
 /// `crate::driver` surface.
 pub(super) const DEFAULT_THETA_JC_K_PER_W: f64 = 40.0;
-
-/// [`PulserOp::n_levels`] of direct `+V → −V` switching, the waveform the sweep, IC-comparison and
-/// energy-budget models assume: `C·V_pp²` dynamic loss per cycle (#1846). A return-to-zero
-/// 3-level drive dissipates half of that.
-pub const DIRECT_SWITCHING_LEVELS: usize = 2;

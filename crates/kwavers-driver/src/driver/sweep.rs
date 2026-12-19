@@ -5,6 +5,7 @@
 use super::pulser::{pulser_dissipation, PulserOp};
 use super::rating::max_safe_duty;
 use super::reactive::{driver_efficiency, load_quality_factor, tuning_inductor_h};
+use super::scheme::SwitchingScheme;
 use super::DEFAULT_THETA_JC_K_PER_W;
 
 /// A single frequency point in the driver-loss sweep.
@@ -31,8 +32,8 @@ pub struct FreqSweepPoint {
 }
 
 /// Sweep driver loss over a frequency range, returning a point per frequency step.
-/// Useful for comparing transducer-driver matching across operating frequencies. Assumes direct
-/// `+V → −V` switching ([`super::DIRECT_SWITCHING_LEVELS`]).
+/// Useful for comparing transducer-driver matching across operating frequencies. `scheme` is the
+/// drive waveform's output-level scheme (#1875).
 #[must_use]
 #[allow(clippy::too_many_arguments)] // physics kernel: each argument is an irreducible input.
 pub fn sweep_driver_loss(
@@ -49,6 +50,7 @@ pub fn sweep_driver_loss(
     p_acoustic_w: f64,
     thermal_limit_k: f64,
     duty: f64,
+    scheme: SwitchingScheme,
 ) -> Vec<FreqSweepPoint> {
     if n_points < 2 {
         return Vec::new();
@@ -62,7 +64,7 @@ pub fn sweep_driver_loss(
                 duty,
                 c_load_f,
                 v_pp,
-                n_levels: super::DIRECT_SWITCHING_LEVELS,
+                scheme,
                 r_on_ohm,
                 r_series_ohm,
                 q_g_c,

@@ -5,6 +5,7 @@
 use super::pulser::{pulser_dissipation, PulserOp};
 use super::rating::max_safe_duty;
 use super::reactive::{driver_efficiency, load_quality_factor, tuning_inductor_h};
+use super::scheme::SwitchingScheme;
 use super::DEFAULT_THETA_JC_K_PER_W;
 
 /// Cross-component comparison at a single operating point.
@@ -17,7 +18,7 @@ pub struct ComponentComparison {
     /// calculation and the `efficiency` comparison across ICs.
     pub total_w: f64,
     /// Device-side dynamic switching loss (W): the device's R_on fraction of the
-    /// dynamic loss (`D·f·C·V_pp²` for the direct switching assumed here).
+    /// dynamic loss of the IC's own drive waveform (`D·f·C·V_pp²·k(N)`).
     /// Lower R_on reduces this term; the complement (`dynamic_series_r`) goes into the external
     /// damping resistor and is not affected by which IC is fitted.
     pub device_w: f64,
@@ -32,7 +33,9 @@ pub struct ComponentComparison {
 }
 
 /// Compare multiple driver ICs at one operating point.
-/// Accepts a list of `(name, r_on, q_g)` tuples.
+/// Accepts a list of `(name, r_on, q_g, scheme)` tuples: each IC is evaluated with the drive
+/// waveform it runs, not an assumed
+/// two-level one (#1875).
 #[must_use]
 #[allow(clippy::too_many_arguments)] // physics kernel: each argument is an irreducible input.
 pub fn compare_driver_ics_at(
@@ -45,16 +48,16 @@ pub fn compare_driver_ics_at(
     p_acoustic_w: f64,
     thermal_limit_k: f64,
     duty: f64,
-    ics: &[(&str, f64, f64)],
+    ics: &[(&str, f64, f64, SwitchingScheme)],
 ) -> Vec<ComponentComparison> {
     ics.iter()
-        .map(|&(name, r_on, q_g)| {
+        .map(|&(name, r_on, q_g, scheme)| {
             let op = PulserOp {
                 drive_hz: freq_hz,
                 duty,
                 c_load_f,
                 v_pp,
-                n_levels: super::DIRECT_SWITCHING_LEVELS,
+                scheme,
                 r_on_ohm: r_on,
                 r_series_ohm,
                 q_g_c: q_g,

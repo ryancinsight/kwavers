@@ -22,6 +22,12 @@ pub struct EnergyBudgetInputs {
     pub r_on_ohm: f64,
     /// Series damping resistor (Ω) per channel.
     pub r_series_ohm: f64,
+    /// Drive waveform of the pulser (#1875). The v2 board's HV7355 is a unipolar `0 → +V` pulser,
+    /// so its datasheet-supported (and only) scheme is [`crate::SwitchingScheme::TwoLevel`]
+    /// (`find_pulser("HV7355K6-G")`'s `default_scheme`); a bipolar per-board equivalent passes
+    /// [`crate::SwitchingScheme::ReturnToZero`] or a multi-level scheme to halve or further cut
+    /// the dynamic loss.
+    pub drive_scheme: crate::SwitchingScheme,
     /// Routed-board ampacity headroom (A) summed over every HV supply rail a tile's VPP/VNN must
     /// deliver under worst-case firing.
     pub ampacity_headroom_a: f64,
@@ -158,7 +164,7 @@ impl DriverManifest {
                 duty: profile.frame_duty(),
                 c_load_f: inputs.c_load_f,
                 v_pp: profile.vpp_v,
-                n_levels: crate::driver::DIRECT_SWITCHING_LEVELS,
+                scheme: inputs.drive_scheme,
                 r_on_ohm: inputs.r_on_ohm,
                 r_series_ohm: inputs.r_series_ohm,
                 q_g_c: 20e-9, // HV7355 class
