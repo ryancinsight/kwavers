@@ -291,6 +291,19 @@ fn run_experiment_returns_valid_report_for_article_class() {
         "focal pressure below 1 MPa floor"
     );
     assert_eq!(report.thermal.per_tile_rise_k.len(), 4);
+    // The four beam checks, then the same pulser-edge rows as `validate_against_budget` (#1920).
+    let names: Vec<_> = report
+        .record
+        .beam_report
+        .checks
+        .iter()
+        .map(|c| c.name)
+        .collect();
+    assert_eq!(
+        names[4..],
+        [CHECK_EDGE_SETTLE_NAME, CHECK_CURRENT_LIMITED_NAME],
+        "{names:?}"
+    );
 }
 
 #[test]

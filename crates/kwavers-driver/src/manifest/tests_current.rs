@@ -95,3 +95,36 @@ fn energy_budget_flags_a_current_limited_pulser() {
         .iter()
         .all(|&i| (i - 150.0 / 62.0).abs() < 1e-12));
 }
+
+/// The article-class HV7355 board is current-limited but its edges settle: the slower
+/// (P-channel) edge takes about 15 ns of the 250 ns half period at 2 MHz, and the report carries
+/// both times.
+#[test]
+fn current_limited_edges_that_settle_are_reported_not_refused() {
+    let m = four_tile_v2_manifest();
+    let hv = budget(&m, "HV7355K6-G").expect("edges settle at 50 pF");
+    for i in 0..4 {
+        assert!(hv.per_tile_current_limited[i], "tile {i}");
+        assert_eq!(hv.per_tile_step_time_s[i], 0.5 / m.frequency_hz);
+        let edge = hv.per_tile_edge_time_s[i];
+        assert!(edge > 10e-9 && edge < 20e-9, "tile {i}: {edge}");
+    }
+}
+
+/// A 3 nF load through 2 Ω: HV7355's P-channel slews at 1.4 A for
+/// `C·ΔV/I = 3 nF·(150 − 14)/1.4 = 291 ns`, past the 250 ns half period at 2 MHz, so the load
+/// never reaches the rail and the board is refused rather than reported with a `½·C·ΔV²` loss it
+/// does not dissipate.
+#[test]
+fn energy_budget_refuses_an_edge_that_cannot_settle() {
+    let m = four_tile_v2_manifest();
+    let err = m
+        .validate_v2_energy_budget(EnergyBudgetInputs {
+            c_load_f: 3e-9,
+            r_series_ohm: 2.0,
+            ampacity_headroom_a: 1.0e3,
+            ..inputs("HV7355K6-G")
+        })
+        .expect_err("a 291 ns slew cannot finish in a 250 ns step");
+    assert!(err.contains("settle") && err.contains("tile 0"), "{err}");
+}

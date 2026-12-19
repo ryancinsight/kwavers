@@ -86,6 +86,13 @@ pub struct EnergyBudgetReport {
     /// ([`crate::OutputPath::series_share`]); what that means for a given part is in
     /// `per_tile_mode[i].current_rating` (#1920); `len() == 4`.
     pub per_tile_current_limited: Vec<bool>,
+    /// Time (s) the slower of a channel's charge and discharge edges takes to settle on each
+    /// tile, current-limited or not ([`crate::OutputPath::edge_time_s`]) (#1920); `len() == 4`.
+    pub per_tile_edge_time_s: Vec<f64>,
+    /// Time (s) each tile's waveform gives one edge at the manifest's drive frequency
+    /// ([`crate::SwitchingScheme::step_time_s`]); every `per_tile_edge_time_s[i]` is within it,
+    /// the validator refusing a board whose edges cannot finish (#1920); `len() == 4`.
+    pub per_tile_step_time_s: Vec<f64>,
     /// Per-tile device-side dissipation (W) from [`crate::driver::pulser_dissipation`], with the
     /// saturation-aware dynamic split on a current-limited tile (#1920).
     /// Thermal-placer weight: each HV tile carries exactly this heat in its IC package, so the
@@ -130,16 +137,21 @@ impl DriverManifest {
     /// frame_duty)` against the routed-board ampacity headroom supplied by [`EnergyBudgetInputs`].
     /// Each tile's per-edge load current is checked against the pulser mode's peak-current
     /// figure and reported in [`EnergyBudgetReport::per_tile_current_limited`], not refused: the
-    /// catalogued figures are saturation currents, not damage ratings (#1920).
+    /// catalogued figures are saturation currents, not damage ratings, and a current-limited
+    /// edge is only slower. An edge that cannot settle within its step time
+    /// ([`crate::PulserDissipation::edges_settle`]) is refused, because the load then never
+    /// charges through its full step and neither the `½·C·ΔV²` loss nor the drive amplitude
+    /// holds (#1920).
     /// Returns the aggregated budget on success, `Err` describing the offending channel count
     /// or current overload.
     ///
     /// # Errors
     ///
     /// Returns `Err(String)` when the v2 lane count, tile profile count, electrical inputs, or
-    /// calculated current/ampacity margins violate the manifest contract, or when the pulser
+    /// calculated current/ampacity margins violate the manifest contract, when the pulser
     /// cannot drive [`EnergyBudgetInputs::drive`] at a tile's `V_pp` within its (derated) output
-    /// range.
+    /// range, or when a tile's edges cannot settle within their step time at the manifest's
+    /// drive frequency.
     pub fn validate_v2_energy_budget(
         &self,
         inputs: EnergyBudgetInputs,
@@ -187,6 +199,8 @@ impl DriverManifest {
         let mut per_tile_mode = Vec::with_capacity(self.tile_profiles.len());
         let mut per_tile_edge_i_a = Vec::with_capacity(self.tile_profiles.len());
         let mut per_tile_limited = Vec::with_capacity(self.tile_profiles.len());
+        let mut per_tile_edge_s = Vec::with_capacity(self.tile_profiles.len());
+        let mut per_tile_step_s = Vec::with_capacity(self.tile_profiles.len());
         let mut per_tile_device_w = Vec::with_capacity(self.tile_profiles.len());
         let mut per_tile_pulser_w = Vec::with_capacity(self.tile_profiles.len());
         let mut per_tile_resistor_w = Vec::with_capacity(self.tile_profiles.len());
@@ -223,6 +237,22 @@ impl DriverManifest {
                 inputs.r_series_ohm,
             );
             let d = crate::driver::pulser_dissipation(&op);
+            if !d.edges_settle() {
+                return Err(format!(
+                    "{} edges on tile {tile} take {:.3e} s to settle (peak {:.3} A asked, \
+                     current-limited: {}) but {:?} at {} Hz gives each edge {:.3e} s on {}",
+                    pulser.part_number,
+                    d.edge_time_s,
+                    d.peak_edge_current_a,
+                    d.current_limited,
+                    mode.scheme,
+                    self.frequency_hz,
+                    d.step_time_s,
+                    self.hv_board
+                ));
+            }
+            per_tile_edge_s.push(d.edge_time_s);
+            per_tile_step_s.push(d.step_time_s);
             per_tile_device_w.push(d.device_total);
             per_tile_pulser_w.push(d.dynamic_total + d.gate + d.recovery);
             per_tile_resistor_w.push(d.dynamic_series_r);
@@ -266,6 +296,8 @@ impl DriverManifest {
             per_tile_mode,
             per_tile_peak_edge_current_a: per_tile_edge_i_a,
             per_tile_current_limited: per_tile_limited,
+            per_tile_edge_time_s: per_tile_edge_s,
+            per_tile_step_time_s: per_tile_step_s,
             per_tile_device_total_w: per_tile_device_w,
             per_tile_pulser_total_w: per_tile_pulser_w,
             per_tile_resistor_w,
