@@ -4,7 +4,7 @@
 //! [`crate::run_experiment`], so both reports carry the same rows.
 
 use crate::manifest::EnergyBudgetReport;
-use crate::ssot::{CHECK_CURRENT_LIMITED_NAME, CHECK_EDGE_SETTLE_NAME};
+use crate::ssot::{CHANNELS_PER_TILE_V2, CHECK_CURRENT_LIMITED_NAME, CHECK_EDGE_SETTLE_NAME};
 
 use super::check::Check;
 
@@ -19,12 +19,24 @@ use super::check::Check;
 ///    already refuses such a board; this row keeps the contract at the seam for a report built
 ///    by hand or by an older validator (a NaN ratio fails).
 /// 2. [`CHECK_CURRENT_LIMITED_NAME`]: the number of tiles whose edges ask more than the
-///    pulser's peak current, `per_tile_current_limited`, against the tile count. It always
-///    passes; the report carries the flag without failing on it.
+///    pulser's peak current, `per_tile_current_limited`, against the tile count. It passes
+///    whenever the per-tile lists are well formed; the report carries the flag without failing
+///    on it.
+///
+/// The tile count is the report's own, `lanes / CHANNELS_PER_TILE_V2`. When it is zero or any of
+/// `per_tile_edge_time_s`, `per_tile_step_time_s` and `per_tile_current_limited` has another
+/// length, both rows carry NaN and fail: a short or empty list would otherwise check only the
+/// tiles it holds (an empty one passing with a ratio of 0).
 ///
 /// [`DriverManifest::validate_v2_energy_budget`]: crate::manifest::DriverManifest::validate_v2_energy_budget
 #[must_use]
 pub fn pulser_edge_checks(budget: &EnergyBudgetReport) -> [Check; 2] {
+    let tiles = budget.lanes / CHANNELS_PER_TILE_V2;
+    let well_formed = tiles > 0
+        && budget.lanes % CHANNELS_PER_TILE_V2 == 0
+        && budget.per_tile_edge_time_s.len() == tiles
+        && budget.per_tile_step_time_s.len() == tiles
+        && budget.per_tile_current_limited.len() == tiles;
     let worst_ratio = budget
         .per_tile_edge_time_s
         .iter()
@@ -37,19 +49,18 @@ pub fn pulser_edge_checks(budget: &EnergyBudgetReport) -> [Check; 2] {
                 worst.max(r)
             }
         });
-    let tiles = budget.per_tile_current_limited.len();
     let limited = budget
         .per_tile_current_limited
         .iter()
         .filter(|&&l| l)
         .count();
+    let (worst_ratio, limited) = if well_formed {
+        (worst_ratio, limited as f64)
+    } else {
+        (f64::NAN, f64::NAN)
+    };
     [
         Check::upper(CHECK_EDGE_SETTLE_NAME, worst_ratio, 1.0, ""),
-        Check::upper(
-            CHECK_CURRENT_LIMITED_NAME,
-            limited as f64,
-            tiles as f64,
-            "tiles",
-        ),
+        Check::upper(CHECK_CURRENT_LIMITED_NAME, limited, tiles as f64, "tiles"),
     ]
 }

@@ -310,6 +310,33 @@ fn validate_against_budget_surfaces_current_limiting_and_fails_unsettled_edges()
         !row(&v, CHECK_EDGE_SETTLE_NAME).pass,
         "a NaN step time fails"
     );
+
+    // Short or empty per-tile lists fail both rows instead of checking only the tiles they hold
+    // (judge round 2 on #1936: an empty list passed with a ratio of 0).
+    let shorten: [fn(&mut crate::manifest::EnergyBudgetReport); 4] = [
+        |b| b.per_tile_edge_time_s.clear(),
+        |b| b.per_tile_step_time_s.truncate(2),
+        |b| b.per_tile_current_limited.clear(),
+        |b| {
+            b.per_tile_edge_time_s.clear();
+            b.per_tile_step_time_s.clear();
+            b.per_tile_current_limited.clear();
+        },
+    ];
+    for (i, cut) in shorten.into_iter().enumerate() {
+        let mut short = budget.clone();
+        cut(&mut short);
+        let v = validate_against_budget(&m, &short).expect("v2 validation");
+        let (settle, limited) = (
+            row(&v, CHECK_EDGE_SETTLE_NAME),
+            row(&v, CHECK_CURRENT_LIMITED_NAME),
+        );
+        assert!(
+            !settle.pass && !limited.pass,
+            "case {i}: {settle:?} {limited:?}"
+        );
+        assert!(!v.report.all_pass, "case {i}");
+    }
 }
 
 #[test]
