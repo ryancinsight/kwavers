@@ -125,7 +125,7 @@ impl FdtdAbsorption {
     pub const fn uniform_power_law(&self) -> Option<UniformPowerLaw> {
         match *self {
             Self::PowerLawRelaxation { uniform, .. } => uniform,
-            Self::Lossless => None,
+            Self::Lossless | Self::Splat { .. } => None,
         }
     }
 }

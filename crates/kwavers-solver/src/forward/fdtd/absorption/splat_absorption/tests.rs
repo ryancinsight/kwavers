@@ -1,5 +1,4 @@
 use super::*;
-use super::*;
 use kwavers_medium::material_fields::MaterialFields;
 
 fn context(dimension: usize) -> SplatCalibrationContext {

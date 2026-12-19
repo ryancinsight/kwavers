@@ -25,7 +25,9 @@ use kwavers_source::grid_source::GridSource;
 use leto_ops::StaggeredLeapfrog3D;
 
 use super::super::absorption::{PowerLawRelaxationSettings, RelaxationAbsorption, SplatAbsorption};
-use super::super::config::{FdtdAbsorption, FdtdConfig, FdtdDerivative, KSpaceCorrectionMode};
+use super::super::config::{
+    FdtdAbsorption, FdtdConfig, FdtdDerivative, KSpaceCorrectionMode, TemporalScheme,
+};
 use super::super::drp_derivative::DrpDerivative;
 use super::super::kspace_correction::KSpaceFdtdOperators;
 use super::super::source_handler::SourceHandler;

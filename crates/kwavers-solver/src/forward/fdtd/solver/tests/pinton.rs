@@ -363,11 +363,19 @@ fn splat_rejects_post_construction_config_mutation() {
     let uy_snap = solver.fields.uy.clone();
     let uz_snap = solver.fields.uz.clone();
     let step_snap = solver.time_step_index;
-    let rec_snap = solver.sensor_recorder.recorded_sample_count();
+    let rec_snap = solver
+        .sensor_recorder
+        .checkpoint_state_view()
+        .map_or(0, |(_, next_step, _)| next_step);
 
     let assert_unchanged = |s: &FdtdSolver| {
         assert_eq!(s.time_step_index, step_snap);
-        assert_eq!(s.sensor_recorder.recorded_sample_count(), rec_snap);
+        assert_eq!(
+            s.sensor_recorder
+                .checkpoint_state_view()
+                .map_or(0, |(_, next_step, _)| next_step),
+            rec_snap
+        );
         assert_eq!(s.fields.p.as_slice(), p_snap.as_slice());
         assert_eq!(s.fields.ux.as_slice(), ux_snap.as_slice());
         assert_eq!(s.fields.uy.as_slice(), uy_snap.as_slice());

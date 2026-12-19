@@ -300,9 +300,10 @@ impl SplatAbsorption {
     /// solver invariants, not runtime conditions.
     pub fn apply_unfused(&mut self, p: &mut Array3<f64>) {
         let shape = [p.shape()[0], p.shape()[1], p.shape()[2]];
-        let scratch = self.scratch.get_or_insert_with(|| Array3::zeros(shape));
-        scratch.clone_from(p);
-        let src = scratch.as_slice().unwrap();
+        self.scratch
+            .get_or_insert_with(|| Array3::zeros(shape))
+            .clone_from(p);
+        let src = self.scratch.as_ref().unwrap().as_slice().unwrap();
         let idx = self.material_index.as_slice().unwrap();
         let dst = p.as_slice_mut().unwrap();
         for i in 0..shape[0] {

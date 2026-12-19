@@ -1,5 +1,4 @@
 use super::*;
-use super::*;
 
 /// A2 pin (Stage 3): the shipped one-class sets at r = 0.2 must
 /// certify ppw_req ≤ 5.25 (2D) / ≤ 5.75 (3D) under the paper's
