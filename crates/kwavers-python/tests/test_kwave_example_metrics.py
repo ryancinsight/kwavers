@@ -13,7 +13,10 @@ sys.path.insert(0, str(_PACKAGE_ROOT))
 
 from kwave_examples.metrics import (  # noqa: E402
     PSTD_GATE,
+    KnownFailureSignature,
+    classify_comparison,
     delay_trace,
+    evaluate_field_parity,
     evaluate_parity,
     relative_l2,
 )
@@ -87,4 +90,60 @@ def test_zero_reference_is_rejected() -> None:
         assert "zero" in str(exc)
     else:
         raise AssertionError("a zero reference must not pass")
+
+
+def test_field_parity_preserves_geometry_without_spurious_lag() -> None:
+    reference = np.arange(1, 201, dtype=np.float64).reshape(10, 20)
+    candidate = np.arange(0, 200, dtype=np.float64).reshape(10, 20)
+    # Flattening into the trace scorer finds a spurious +1 lag across voxels.
+    flattened = evaluate_parity(reference.ravel(), candidate.ravel())
+    assert flattened.best_lag == 1
+    # Geometry-preserving field parity never fabricates a time-lag score.
+    field_report = evaluate_field_parity(reference, candidate)
+    assert field_report.passed
+    assert field_report.best_lag is None
+    assert field_report.lag_l2 is None
+    assert "lag=n/a (spatial field)" in field_report.summary()
+
+
+def test_field_parity_negative_controls_fail() -> None:
+    reference = np.arange(1, 201, dtype=np.float64).reshape(10, 20)
+    for bad in (np.zeros_like(reference), -reference, 2.0 * reference, 0.5 * reference):
+        report = evaluate_field_parity(reference, bad)
+        assert not report.passed
+        assert report.best_lag is None
+    with pytest.raises(ValueError, match="at least 2-D"):
+        evaluate_field_parity(reference.ravel(), reference.ravel())
+    with pytest.raises(ValueError, match="shape"):
+        evaluate_field_parity(reference, reference.T)
+
+
+def test_classify_comparison_only_xfails_known_signature() -> None:
+    tone = _tone()
+    dipole_sig = KnownFailureSignature(
+        l2_min=0.01,
+        l2_max=0.05,
+        linf_min=0.01,
+        linf_max=0.06,
+        rms_ratio_min=0.95,
+        rms_ratio_max=0.99,
+        correlation_min=0.999,
+        expected_best_lag=0,
+    )
+    matching = evaluate_parity(tone, 0.976 * tone)
+    passing = evaluate_parity(tone, tone.copy())
+    zero = evaluate_parity(tone, np.zeros_like(tone))
+    inverted = evaluate_parity(tone, -tone)
+    delayed = evaluate_parity(tone, delay_trace(tone, 1))
+
+    assert classify_comparison("pass", passing) == "pass"
+    for bad in (zero, inverted, delayed, matching):
+        assert classify_comparison("pass", bad) == "fail"
+        assert classify_comparison("pass", bad, dipole_sig) == "fail"
+
+    assert classify_comparison("fail", matching, dipole_sig) == "xfail"
+    assert classify_comparison("fail", matching, None) == "fail"
+    assert classify_comparison("fail", passing, dipole_sig) == "fail"
+    for bad in (zero, inverted, delayed):
+        assert classify_comparison("fail", bad, dipole_sig) == "fail"
 

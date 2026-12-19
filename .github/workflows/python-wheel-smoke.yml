@@ -6,7 +6,24 @@ on:
     paths:
       - Cargo.lock
       - Cargo.toml
+      - crates/kwavers-analysis/**
+      - crates/kwavers-boundary/**
+      - crates/kwavers-core/**
+      - crates/kwavers-diagnostics/**
+      - crates/kwavers-gpu/**
+      - crates/kwavers-grid/**
+      - crates/kwavers-imaging/**
+      - crates/kwavers-math/**
+      - crates/kwavers-medium/**
+      - crates/kwavers-physics/**
       - crates/kwavers-python/**
+      - crates/kwavers-receiver/**
+      - crates/kwavers-signal/**
+      - crates/kwavers-simulation/**
+      - crates/kwavers-solver/**
+      - crates/kwavers-source/**
+      - crates/kwavers-therapy/**
+      - crates/kwavers-transducer/**
       - .github/actions/install-system-dependencies/**
       - .github/workflows/python-wheel-smoke.yml
   pull_request:
@@ -15,7 +32,24 @@ on:
     paths:
       - Cargo.lock
       - Cargo.toml
+      - crates/kwavers-analysis/**
+      - crates/kwavers-boundary/**
+      - crates/kwavers-core/**
+      - crates/kwavers-diagnostics/**
+      - crates/kwavers-gpu/**
+      - crates/kwavers-grid/**
+      - crates/kwavers-imaging/**
+      - crates/kwavers-math/**
+      - crates/kwavers-medium/**
+      - crates/kwavers-physics/**
       - crates/kwavers-python/**
+      - crates/kwavers-receiver/**
+      - crates/kwavers-signal/**
+      - crates/kwavers-simulation/**
+      - crates/kwavers-solver/**
+      - crates/kwavers-source/**
+      - crates/kwavers-therapy/**
+      - crates/kwavers-transducer/**
       - .github/actions/install-system-dependencies/**
       - .github/workflows/python-wheel-smoke.yml
   # The full three-OS matrix below is a drift backstop, not a per-change

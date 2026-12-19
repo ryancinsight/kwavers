@@ -20,7 +20,16 @@ sys.path.insert(0, str(_PACKAGE_ROOT))
 
 from kwave_examples.cases import RUNNERS, ivp_binary_sensor_mask, run_example  # noqa: E402
 from kwave_examples.inventory import BY_ID  # noqa: E402
-from kwave_examples.metrics import relative_l2  # noqa: E402
+from kwave_examples.metrics import (  # noqa: E402
+    KnownFailureSignature,
+    classify_comparison,
+    relative_l2,
+)
+
+# Narrow signatures for catalog rows currently expected to fail. Any other
+# failure mode (zero output, sign inversion, timing shift, or drift outside the
+# tracked signature) fails CI normally instead of being hidden as xfail.
+KNOWN_FAILURES: dict[str, KnownFailureSignature] = {}
 
 _HAVE_KWAVE = True
 try:
@@ -59,13 +68,21 @@ def test_fresh_example_parity(example_id: str) -> None:
     assert comparison.half_gain_rejected, "halving the reference must fail the gate"
     assert comparison.delay_rejected, "a one-step delay of the reference must fail the gate"
     summary = comparison.report.summary()
-    if record.status == "pass":
-        assert comparison.report.passed, summary
+    outcome = classify_comparison(
+        record.status,
+        comparison.report,
+        KNOWN_FAILURES.get(example_id),
+    )
+    if outcome == "pass":
         return
-    if record.status == "fail":
-        if comparison.report.passed:
-            pytest.fail(f"{example_id} now meets the PSTD gate; promote it to pass\n{summary}")
+    if outcome == "xfail":
         pytest.xfail(f"{record.note}\n{summary}")
+    if record.status == "fail" and comparison.report.passed:
+        pytest.fail(f"{example_id} now meets the PSTD gate; promote it to pass\n{summary}")
+    if record.status == "fail":
+        pytest.fail(f"{example_id} failed outside its tracked failure signature\n{summary}")
+    if record.status == "pass":
+        pytest.fail(summary)
     pytest.fail(f"{example_id} was measured and is still not_covered\n{summary}")
 
 

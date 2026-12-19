@@ -77,3 +77,26 @@ def test_matrix_file_matches_the_catalog() -> None:
 )
 def test_named_gaps_stay_gaps(example_id: str) -> None:
     assert BY_ID[example_id].status == "gap"
+
+
+def test_python_wheel_smoke_tracks_all_linked_rust_crates() -> None:
+    """Every workspace crate linked by kwavers-python triggers live parity CI."""
+    import re
+
+    repo_root = _PACKAGE_ROOT.parents[1]
+    cargo_toml = (_PACKAGE_ROOT / "Cargo.toml").read_text(encoding="utf-8")
+    linked = set(re.findall(r'^([a-z0-9_-]+)\s*=\s*\{[^}]*path\s*=\s*"\.\./(kwavers-[^"]+)"', cargo_toml, re.MULTILINE))
+    expected_paths = {f"crates/{crate}/**" for _, crate in linked} | {"crates/kwavers-python/**"}
+    assert len(expected_paths) >= 18
+
+    workflow_text = (repo_root / ".github" / "workflows" / "python-wheel-smoke.yml").read_text(
+        encoding="utf-8"
+    )
+    sections = workflow_text.split("  pull_request:")
+    assert len(sections) == 2
+    push_block = sections[0]
+    pr_block = sections[1].split("  schedule:")[0]
+    push_paths = set(re.findall(r"^\s*-\s*(\S+)\s*$", push_block, re.MULTILINE))
+    pr_paths = set(re.findall(r"^\s*-\s*(\S+)\s*$", pr_block, re.MULTILINE))
+    assert expected_paths <= push_paths, f"missing from push.paths: {sorted(expected_paths - push_paths)}"
+    assert expected_paths <= pr_paths, f"missing from pull_request.paths: {sorted(expected_paths - pr_paths)}"

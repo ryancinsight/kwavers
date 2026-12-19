@@ -18,6 +18,7 @@ dispersion is a different error and is not given this bound.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Literal
 
 import numpy as np
 from numpy.typing import NDArray
@@ -34,6 +35,30 @@ class ParityGate:
     linf_max: float
     rms_ratio_min: float
     rms_ratio_max: float
+
+
+@dataclass(frozen=True)
+class KnownFailureSignature:
+    """Narrow signature for a tracked known failure allowed to xfail."""
+
+    l2_min: float
+    l2_max: float
+    linf_min: float
+    linf_max: float
+    rms_ratio_min: float
+    rms_ratio_max: float
+    correlation_min: float
+    expected_best_lag: int | None = 0
+
+    def matches(self, report: ParityReport) -> bool:
+        return (
+            not report.passed
+            and self.l2_min <= report.l2 <= self.l2_max
+            and self.linf_min <= report.linf <= self.linf_max
+            and self.rms_ratio_min <= report.rms_ratio <= self.rms_ratio_max
+            and report.correlation >= self.correlation_min
+            and report.best_lag == self.expected_best_lag
+        )
 
 
 # Documented criterion in pykwavers.comparison.DEFAULT_TOLERANCE_PROFILE.
@@ -56,19 +81,40 @@ class ParityReport:
     linf: float
     rms_ratio: float
     correlation: float
-    best_lag: int
-    lag_l2: tuple[float, float, float]
+    best_lag: int | None
+    lag_l2: tuple[float, float, float] | None
     passed: bool
     reasons: tuple[str, ...]
 
     def summary(self) -> str:
-        lag_text = ", ".join(f"{lag:+d}:{value:.6g}" for lag, value in zip((-1, 0, 1), self.lag_l2))
         reason = "; ".join(self.reasons) if self.reasons else "within gate"
+        if self.best_lag is None or self.lag_l2 is None:
+            lag_part = "lag=n/a (spatial field)"
+        else:
+            lag_text = ", ".join(
+                f"{lag:+d}:{value:.6g}" for lag, value in zip((-1, 0, 1), self.lag_l2)
+            )
+            lag_part = f"best_lag={self.best_lag:+d} lag_l2=[{lag_text}]"
         return (
             f"L2={self.l2:.6g} Linf={self.linf:.6g} "
             f"rms_ratio={self.rms_ratio:.6g} r={self.correlation:.6g} "
-            f"best_lag={self.best_lag:+d} lag_l2=[{lag_text}] {reason}"
+            f"{lag_part} {reason}"
         )
+
+
+def classify_comparison(
+    status: str,
+    report: ParityReport,
+    known_failure: KnownFailureSignature | None = None,
+) -> Literal["pass", "xfail", "fail"]:
+    """Classify a comparison without turning arbitrary regressions into xfail."""
+    if status == "pass":
+        return "pass" if report.passed else "fail"
+    if status == "fail":
+        if not report.passed and known_failure is not None and known_failure.matches(report):
+            return "xfail"
+        return "fail"
+    return "fail"
 
 
 def _as_float_vector(name: str, values: Array) -> Array:
@@ -199,6 +245,45 @@ def evaluate_parity(reference: Array, candidate: Array, gate: ParityGate = PSTD_
         correlation=corr,
         best_lag=best_lag,
         lag_l2=lag_scores,
+        passed=not reasons,
+        reasons=tuple(reasons),
+    )
+
+
+def evaluate_field_parity(
+    reference: Array,
+    candidate: Array,
+    gate: ParityGate = PSTD_GATE,
+) -> ParityReport:
+    """Score a 2-D or 3-D spatial field snapshot without flattening into a lag search."""
+    ref = _as_float_vector("reference", reference)
+    cand = _as_float_vector("candidate", candidate)
+    if ref.ndim < 2:
+        raise ValueError(f"reference field must be at least 2-D, got {ref.ndim}-D")
+    if cand.ndim < 2:
+        raise ValueError(f"candidate field must be at least 2-D, got {cand.ndim}-D")
+    if ref.shape != cand.shape:
+        raise ValueError(f"shape {cand.shape} does not match reference {ref.shape}")
+    l2 = relative_l2(ref, cand)
+    linf = relative_linf(ref, cand)
+    ratio = rms_ratio(ref, cand)
+    corr = correlation(ref, cand)
+    reasons: list[str] = []
+    if l2 >= gate.l2_max:
+        reasons.append(f"relative L2 {l2:.6g} >= {gate.l2_max:.6g}")
+    if linf >= gate.linf_max:
+        reasons.append(f"relative L∞ {linf:.6g} >= {gate.linf_max:.6g}")
+    if not gate.rms_ratio_min <= ratio <= gate.rms_ratio_max:
+        reasons.append(
+            f"RMS ratio {ratio:.6g} outside [{gate.rms_ratio_min:.6g}, {gate.rms_ratio_max:.6g}]"
+        )
+    return ParityReport(
+        l2=l2,
+        linf=linf,
+        rms_ratio=ratio,
+        correlation=corr,
+        best_lag=None,
+        lag_l2=None,
         passed=not reasons,
         reasons=tuple(reasons),
     )
