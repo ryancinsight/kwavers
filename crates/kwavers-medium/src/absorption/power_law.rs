@@ -32,9 +32,18 @@ impl Default for PowerLawAbsorption {
 impl PowerLawAbsorption {
     /// Construct a law from amplitude loss at the specified frequency.
     ///
+    /// A unit exponent (`y = 1`, the form of dB/cm/MHz media) has no
+    /// constant-eta causal-dispersion representation (`tan(pi*y/2)` is
+    /// singular), so it is rejected here when `dispersion_correction` is set.
+    /// The documented first-class route for such media is
+    /// `dispersion_correction = false` (absorb without dispersion, the
+    /// `PowerLawDispersion::Omitted` equivalent), or the anchored y = 1
+    /// log-limit in [`crate::absorption::dispersion::power_law_phase_velocity`]
+    /// with an explicit speed reference frequency.
+    ///
     /// # Errors
-    /// Rejects nonfinite inputs, negative loss or exponent, and nonpositive
-    /// reference frequency.
+    /// Rejects nonfinite inputs, negative loss or exponent, nonpositive
+    /// reference frequency, and a unit exponent with dispersion enabled.
     pub fn new(
         reference_loss: ReciprocalLength,
         reference_frequency: Frequency,
@@ -50,6 +59,15 @@ impl PowerLawAbsorption {
         {
             return Err(KwaversError::InvalidInput(
                 "Invalid reference amplitude loss, reference frequency, or power-law exponent"
+                    .into(),
+            ));
+        }
+        if dispersion_correction && (exponent.into_base() - 1.0).abs() < 1e-12 {
+            return Err(KwaversError::InvalidInput(
+                "Power-law exponent y = 1 has no constant-eta causal-dispersion term \
+                 (tan(pi*y/2) singular); construct with dispersion_correction = false \
+                 to absorb without dispersion, or use power_law_phase_velocity with an \
+                 explicit speed anchor for the y = 1 log-limit"
                     .into(),
             ));
         }

@@ -186,3 +186,47 @@ fn fractional_absorption_uses_declared_reference_and_rejects_invalid_axis_atomic
         });
     });
 }
+
+#[test]
+fn unit_exponent_with_dispersion_is_rejected_at_the_config_type() {
+    let at_one = PowerLawAbsorption::new(
+        ReciprocalLength::from_base(6.0),
+        Frequency::from_base(MHZ_TO_HZ),
+        Dimensionless::from_base(1.0),
+        true,
+    );
+    let err = at_one.expect_err("y = 1 with dispersion must not construct");
+    assert!(
+        matches!(err, KwaversError::InvalidInput(ref m) if m.contains("y = 1")),
+        "y = 1 rejection must name the unit exponent, got {err:?}"
+    );
+
+    PowerLawAbsorption::new(
+        ReciprocalLength::from_base(6.0),
+        Frequency::from_base(MHZ_TO_HZ),
+        Dimensionless::from_base(1.0),
+        false,
+    )
+    .expect("y = 1 without dispersion stays the documented Omitted route");
+}
+
+#[test]
+fn unit_exponent_log_limit_is_finite_and_dispersive() {
+    let anchored = crate::absorption::dispersion::power_law_phase_velocity(
+        5.0 * MHZ_TO_HZ,
+        MHZ_TO_HZ,
+        1500.0,
+        MHZ_TO_HZ,
+        61.02,
+        1.0,
+    )
+    .expect("anchored y = 1 log-limit must evaluate");
+    assert!(anchored.is_finite() && anchored != 1500.0);
+
+    let loud = crate::absorption::dispersion::DispersionModel::new(1500.0, 9.71e-6, 1.0)
+        .phase_velocity(5.0 * MHZ_TO_HZ);
+    assert!(
+        loud.is_nan(),
+        "unanchored y = 1 must fail loudly, not silently"
+    );
+}
