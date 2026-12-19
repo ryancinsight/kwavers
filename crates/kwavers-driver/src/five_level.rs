@@ -27,6 +27,8 @@
 //! energy accounting: `E_N = E₂/(N − 1)` for full charge-recycling.
 //! Value-semantic unit tests against hand-computed references.
 
+use crate::driver::SwitchingScheme;
+
 /// Dynamic (charge/discharge) loss (W) of an `n_levels`-level drive swinging a
 /// capacitive load `c_load_f` through `v_pp` peak to peak:
 ///
@@ -105,8 +107,15 @@ pub fn nlevel_efficiency(
     n_levels: usize,
     cr_efficiency: f64,
 ) -> f64 {
-    let p_loss = nlevel_dynamic_loss_w(p_3lv_dynamic_w, n_levels, cr_efficiency);
-    let total = p_acoustic_w + p_loss;
+    efficiency_against_loss(
+        p_acoustic_w,
+        nlevel_dynamic_loss_w(p_3lv_dynamic_w, n_levels, cr_efficiency),
+    )
+}
+
+/// `P_ac / (P_ac + P_loss)`, 0 when the sum is not positive.
+fn efficiency_against_loss(p_acoustic_w: f64, p_loss_w: f64) -> f64 {
+    let total = p_acoustic_w + p_loss_w;
     if total > 0.0 {
         p_acoustic_w / total
     } else {
@@ -157,6 +166,8 @@ pub fn nlevel_rails(n_levels: usize) -> usize {
 /// Summary comparison of 3-level return-to-zero vs 5-level drive.
 #[derive(Debug, Clone, Copy)]
 pub struct LevelComparison {
+    /// The drive waveform compared, as the catalog defines it (#1915).
+    pub scheme: SwitchingScheme,
     /// Number of output voltage levels for this drive topology.
     pub n_levels: usize,
     /// Charge-recycling efficiency improvement over 3-level (fractional).
@@ -171,7 +182,10 @@ pub struct LevelComparison {
     pub additional_rails: usize,
 }
 
-/// Compare drive topologies for the given operating point.
+/// Compare drive topologies for the given operating point: 3-level return-to-zero, the
+/// integrated-recycling five-level drive of STHVUP32 / MAX14815, and MD1715's external-FET
+/// five-level drive. The schemes are the catalog's own constants and each loss is
+/// [`SwitchingScheme::dynamic_loss_w`], so the comparison cannot drift from the catalog (#1915).
 #[must_use]
 pub fn compare_drive_topologies(
     c_load_f: f64,
@@ -180,35 +194,27 @@ pub fn compare_drive_topologies(
     duty: f64,
     p_acoustic_w: f64,
 ) -> Vec<LevelComparison> {
-    let p_dyn_3lv = dynamic_switching_loss_w(c_load_f, v_pp, freq_hz, duty, 3, 0.0);
-
-    // The catalog's efficiencies, one source (#1909).
-    let configs = [
-        (3, 0.0, "3-level return-to-zero"),
-        (
-            5,
-            crate::component_db::CR_INTEGRATED,
-            "5-level (STHVUP32/MAX14815)",
-        ),
-        (5, crate::component_db::CR_EXTERNAL_FET, "5-level (MD1715)"),
-    ];
-
-    configs
-        .iter()
-        .map(|&(n, cr, _name)| {
-            let loss = nlevel_dynamic_loss_w(p_dyn_3lv, n, cr);
-            let saving = p_dyn_3lv - loss;
-            let eta = nlevel_efficiency(p_acoustic_w, p_dyn_3lv, n, cr);
-            LevelComparison {
-                n_levels: n,
-                cr_efficiency: cr,
-                dynamic_loss_w: loss,
-                power_saving_w: saving,
-                efficiency: eta,
-                additional_rails: nlevel_rails(n) - nlevel_rails(3),
-            }
-        })
-        .collect()
+    let loss = |scheme: SwitchingScheme| scheme.dynamic_loss_w(c_load_f, v_pp, freq_hz, duty);
+    let p_dyn_3lv = loss(SwitchingScheme::ReturnToZero);
+    [
+        SwitchingScheme::ReturnToZero,
+        crate::component_db::FIVE_LEVEL_INTEGRATED,
+        crate::component_db::FIVE_LEVEL_EXTERNAL_FET,
+    ]
+    .into_iter()
+    .map(|scheme| {
+        let dynamic_loss_w = loss(scheme);
+        LevelComparison {
+            scheme,
+            n_levels: scheme.n_levels(),
+            cr_efficiency: scheme.cr_efficiency(),
+            dynamic_loss_w,
+            power_saving_w: p_dyn_3lv - dynamic_loss_w,
+            efficiency: efficiency_against_loss(p_acoustic_w, dynamic_loss_w),
+            additional_rails: nlevel_rails(scheme.n_levels()) - nlevel_rails(3),
+        }
+    })
+    .collect()
 }
 
 #[cfg(test)]
@@ -288,6 +294,20 @@ mod tests {
         // #1909: the efficiencies are the catalog's, one source.
         assert_eq!(comp[1].cr_efficiency, typical_cr_efficiency("STHVUP32"));
         assert_eq!(comp[2].cr_efficiency, typical_cr_efficiency("MD1715"));
+        // #1915: the schemes are the catalog's own five-level drives, not rebuilt tuples, and
+        // each loss is that scheme's `dynamic_loss_w`.
+        let five = |pn: &str| {
+            crate::find_pulser(pn)
+                .and_then(|ic| ic.scheme(crate::LevelChoice::Levels(5)))
+                .expect("catalogued five-level part")
+        };
+        assert_eq!(comp[0].scheme, crate::SwitchingScheme::ReturnToZero);
+        assert_eq!(comp[1].scheme, five("STHVUP32"));
+        assert_eq!(comp[2].scheme, five("MD1715"));
+        for c in &comp {
+            let expected = c.scheme.dynamic_loss_w(50.0e-12, 150.0, 2.0e6, 1.0);
+            assert!((c.dynamic_loss_w - expected).abs() <= 1e-15 * expected);
+        }
     }
 
     #[test]

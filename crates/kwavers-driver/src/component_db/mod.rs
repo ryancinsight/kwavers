@@ -48,7 +48,9 @@ mod tests;
 mod tests_ratings;
 
 pub use catalog::{available_pulsers, find_pulser};
-pub(crate) use catalog::{names_charge_recycling_ic, CR_EXTERNAL_FET, CR_INTEGRATED};
+pub(crate) use catalog::{
+    names_charge_recycling_ic, FIVE_LEVEL_EXTERNAL_FET, FIVE_LEVEL_INTEGRATED,
+};
 pub use compare::{
     compare_pulsers, compare_pulsers_at_levels, recommend_96ch_architecture, PulserComparison,
 };

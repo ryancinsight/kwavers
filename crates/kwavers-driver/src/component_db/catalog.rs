@@ -36,9 +36,10 @@ pub(crate) fn names_charge_recycling_ic(footprint_name: &str) -> bool {
 /// Charge-recycling efficiency of the five-level drives of STHVUP32 / MAX14815 (dedicated
 /// recycling between level drivers) and MD1715 (external FETs). Model estimates carried over from
 /// `typical_cr_efficiency`, not datasheet figures; neither vendor publishes one. The one source
-/// for every use in the crate (`compare_drive_topologies` reads them too, #1909).
-pub(crate) const CR_INTEGRATED: f64 = 0.85;
-pub(crate) const CR_EXTERNAL_FET: f64 = 0.70;
+/// for every use in the crate: `compare_drive_topologies` reads the schemes built from them
+/// (#1909, #1915).
+const CR_INTEGRATED: f64 = 0.85;
+const CR_EXTERNAL_FET: f64 = 0.70;
 
 /// The checked five-level scheme with efficiency `cr`, evaluated at compile time: an efficiency
 /// outside `[0, 1]` fails the build instead of reaching the catalog.
@@ -49,8 +50,8 @@ const fn five_level(cr: f64) -> SwitchingScheme {
     }
 }
 
-const FIVE_LEVEL_INTEGRATED: SwitchingScheme = five_level(CR_INTEGRATED);
-const FIVE_LEVEL_EXTERNAL_FET: SwitchingScheme = five_level(CR_EXTERNAL_FET);
+pub(crate) const FIVE_LEVEL_INTEGRATED: SwitchingScheme = five_level(CR_INTEGRATED);
+pub(crate) const FIVE_LEVEL_EXTERNAL_FET: SwitchingScheme = five_level(CR_EXTERNAL_FET);
 const FIVE_LEVEL_NO_RECYCLING: SwitchingScheme = five_level(0.0);
 
 const fn volts(v: f64) -> ElectricPotential {
