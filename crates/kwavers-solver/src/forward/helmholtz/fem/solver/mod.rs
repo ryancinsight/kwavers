@@ -21,6 +21,8 @@
 mod config;
 mod core;
 #[cfg(test)]
+mod sparse_tests;
+#[cfg(test)]
 mod tests;
 
 pub use config::{FemHelmholtzConfig, FemPreconditionerType};
