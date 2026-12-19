@@ -5,6 +5,7 @@ use super::super::{
     AcousticSide, BurtonMillerAssembler, BurtonMillerConfig, Coupling, Discretisation,
 };
 use super::*;
+use crate::forward::bem::geometry::triangle_area_normal;
 use kwavers_physics::acoustics::mechanics::radiation_force::special::{
     spherical_bessel_j, spherical_hankel1, spherical_hankel1_deriv,
 };

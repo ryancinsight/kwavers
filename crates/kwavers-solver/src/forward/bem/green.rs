@@ -88,40 +88,6 @@ pub fn green_helmholtz(k: f64, r_src: [f64; 3], r_obs: [f64; 3]) -> (Complex64, 
 /// Distance cutoff squared below which G is treated as singular.
 const NEAR_FIELD_CUTOFF_SQ: f64 = 1e-24; // R < 1e-12 m
 
-/// Normal derivative of the Green's function: ∂G/∂n'(r, r') = ∇_{r'} G · n'.
-///
-/// This is the kernel of the hypersingular integral operator (H matrix).
-///
-/// # Arguments
-///
-/// * `k` — wavenumber
-/// * `r_src` — source point r'
-/// * `r_obs` — field point r
-/// * `normal` — outward unit normal at r'
-#[inline]
-#[must_use]
-pub fn green_normal_deriv(k: f64, r_src: [f64; 3], r_obs: [f64; 3], normal: [f64; 3]) -> Complex64 {
-    let dx = r_obs[0] - r_src[0];
-    let dy = r_obs[1] - r_src[1];
-    let dz = r_obs[2] - r_src[2];
-    let r_sq = dz.mul_add(dz, dx.mul_add(dx, dy * dy));
-
-    if r_sq < NEAR_FIELD_CUTOFF_SQ {
-        return Complex64::ZERO;
-    }
-
-    let r = r_sq.sqrt();
-    let g = Complex64::new(0.0, k * r).exp() / (FOUR_PI * r);
-
-    // ∇_{r'} G = −∇_r G  (anti-symmetry with respect to source/field swap)
-    // = (1/R − ik) · G · (r − r') / R
-    let factor = (1.0 / r - Complex64::new(0.0, k)) * g / r;
-    let grad_r_prime = [factor * dx, factor * dy, factor * dz];
-
-    // ∂G/∂n' = ∇_{r'} G · n'
-    grad_r_prime[0] * normal[0] + grad_r_prime[1] * normal[1] + grad_r_prime[2] * normal[2]
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -99,7 +99,10 @@ pub enum Discretisation {
 }
 
 /// Configuration of the Burton–Miller boundary-element assembler.
-#[derive(Debug, Clone, Copy)]
+///
+/// Equal configurations assemble equal systems on the same mesh, which is
+/// what `BemSolver` keys its cached systems by.
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BurtonMillerConfig {
     /// Wavenumber k = 2πf/c (rad/m).
     pub wavenumber: f64,

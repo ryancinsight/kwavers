@@ -1,5 +1,6 @@
 //! Rigid (sound-hard) scattering by the Burton–Miller equation.
 
+use super::assembly::Assembled;
 use super::BemSolver;
 use crate::forward::bem::burton_miller::{AcousticSide, BoundarySystem, BurtonMillerAssembler};
 use kwavers_core::error::KwaversResult;
@@ -50,15 +51,16 @@ impl BemSolver {
                 dp_inc_dn.len()
             )));
         }
-        let system = self.take_rigid_system()?;
+        let cached = self.take_rigid_system()?;
+        let system = &cached.value;
         let p = system.layout.from_vertex_values(&self.triangles, &p_inc);
         let q = system
             .layout
             .from_vertex_values(&self.triangles, &dp_inc_dn);
         let vertex_values = self
-            .solve_rigid_dofs(&system, &p, &q)
+            .solve_rigid_dofs(system, &p, &q)
             .map(|total| system.layout.to_vertex_values(nv, &self.triangles, &total));
-        self.rigid_system = Some(system);
+        self.rigid_system = Some(cached);
         vertex_values
     }
 
@@ -80,16 +82,16 @@ impl BemSolver {
                 pressure: Vec::new(),
             });
         }
-        let system = self.take_rigid_system()?;
-        let points = system.layout.points.clone();
-        let normals = system.layout.normals.clone();
+        let cached = self.take_rigid_system()?;
+        let points = cached.value.layout.points.clone();
+        let normals = cached.value.layout.normals.clone();
         let (p, q): (Vec<_>, Vec<_>) = points
             .iter()
             .zip(&normals)
             .map(|(&x, &n)| incident(x, n))
             .unzip();
-        let pressure = self.solve_rigid_dofs(&system, &p, &q);
-        self.rigid_system = Some(system);
+        let pressure = self.solve_rigid_dofs(&cached.value, &p, &q);
+        self.rigid_system = Some(cached);
         let pressure = pressure?;
         Ok(BoundaryField {
             points,
@@ -98,19 +100,23 @@ impl BemSolver {
         })
     }
 
-    /// The cached exterior Burton–Miller system, assembled on first use
-    /// after a wavenumber change. The caller puts it back.
-    fn take_rigid_system(&mut self) -> KwaversResult<BoundarySystem> {
-        match self.rigid_system.take() {
-            Some(system) => Ok(system),
-            None => {
-                let config = self
-                    .assembler_config()
-                    .with_side(AcousticSide::Exterior)
-                    .with_discretisation(self.config.discretisation);
-                BurtonMillerAssembler::new(config).assemble(&self.vertices, &self.triangles)
-            }
-        }
+    /// The exterior Burton–Miller system at the current configuration:
+    /// the cached one if it was built for it on this mesh, otherwise a new
+    /// assembly (kwavers #1910). The caller puts it back.
+    fn take_rigid_system(&mut self) -> KwaversResult<Assembled<BoundarySystem>> {
+        let config = self
+            .assembler_config()
+            .with_side(AcousticSide::Exterior)
+            .with_discretisation(self.config.discretisation);
+        Assembled::take_or_build(
+            &mut self.rigid_system,
+            config,
+            &self.vertices,
+            &self.triangles,
+            |config, vertices, triangles| {
+                BurtonMillerAssembler::new(config).assemble(vertices, triangles)
+            },
+        )
     }
 
     /// Solve `H p_s = G q_s` with `q_s = −q_inc` (rigid: the total normal

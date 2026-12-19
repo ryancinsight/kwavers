@@ -66,6 +66,17 @@ pub(crate) fn layer_kernels(
     [g, dg_dny, dg_dnx]
 }
 
+/// K⁰ = ∂G₀/∂n_y with G₀ = 1/(4πR), the static (k = 0) double layer at
+/// `x` and `y` (normal `n_y`): the kernel of the rigid-body free term
+/// `c_i = −σ Σ_j K⁰_ij` of nodal collocation (see
+/// `burton_miller/assembler.rs`). The k = 0 case of [`layer_kernels`], so
+/// it shares its sign convention.
+#[inline]
+#[must_use]
+pub(crate) fn static_double_layer(x: [f64; 3], y: [f64; 3], n_y: [f64; 3]) -> Complex64 {
+    layer_kernels(0.0, x, n_y, y, n_y)[DOUBLE]
+}
+
 /// ∂²G/(∂n_x ∂n_y), the hypersingular kernel (Colton & Kress 2013, §3.3).
 ///
 /// Returns zero for R < 1e-10, where the integral must be taken as a
@@ -138,6 +149,18 @@ mod tests {
             hypersingular_kernel(2.0, [0.0; 3], [1e-11, 0.0, 0.0], n, n),
             Complex64::ZERO
         );
+    }
+
+    /// K⁰ is the static dipole kernel −(y − x)·n_y/(4πR³) (Colton & Kress
+    /// 2013, §3.1, with ∇_y(1/R) = −(y − x)/R³).
+    #[test]
+    fn static_double_layer_is_the_dipole_kernel() {
+        let (x, y, n_y) = ([0.1, -0.2, 0.05], [0.7, 0.4, -0.3], [0.0, -0.28, 0.96]);
+        let d = sub(y, x);
+        let r = norm_sq(d).sqrt();
+        let expected = -dot(d, n_y) / (FOUR_PI * r * r * r);
+        let got = static_double_layer(x, y, n_y);
+        assert!((got - Complex64::new(expected, 0.0)).norm() < 1e-15 * expected.abs());
     }
 
     /// K, K' and T agree with central differences of G in x and y

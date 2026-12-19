@@ -41,9 +41,8 @@ mod tests;
 mod validation_tests;
 
 use crate::forward::bem::burton_miller::{BoundarySystem, Coupling, Discretisation};
+use assembly::{Assembled, CbieMatrices};
 use kwavers_boundary::BemBoundaryManager;
-use kwavers_math::fft::Complex64;
-use kwavers_math::CompressedSparseRowMatrix;
 use std::collections::HashMap;
 
 /// Configuration for BEM solver
@@ -101,9 +100,11 @@ pub struct BemSolver {
     pub(self) global_to_local_node: HashMap<usize, usize>,
     /// Boundary condition manager
     pub(self) boundary_manager: BemBoundaryManager,
-    /// BEM system matrices (lazy-assembled, invalidated on wavenumber change)
-    pub(self) h_matrix: Option<CompressedSparseRowMatrix<Complex64>>,
-    pub(self) g_matrix: Option<CompressedSparseRowMatrix<Complex64>>,
-    /// Burton–Miller system of the rigid-scattering solve (lazy-assembled)
-    pub(self) rigid_system: Option<BoundarySystem>,
+    /// CBIE matrices H and G of [`BemSolver::solve`] (lazy-assembled, keyed
+    /// by the assembler configuration, so by the wavenumber, and the mesh
+    /// they were built for)
+    pub(self) cbie: Option<Assembled<CbieMatrices>>,
+    /// Burton–Miller system of the rigid-scattering solve (lazy-assembled,
+    /// keyed the same way)
+    pub(self) rigid_system: Option<Assembled<BoundarySystem>>,
 }

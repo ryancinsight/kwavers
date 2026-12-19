@@ -6,11 +6,12 @@ use moirai_parallel::{map_collect_with, Adaptive};
 use super::config::{BurtonMillerConfig, Discretisation};
 use super::galerkin::{assemble_galerkin, OperatorWeights};
 use super::layout::CollocationLayout;
-use crate::forward::bem::geometry::triangle_area_normal;
-use crate::forward::bem::green::green_normal_deriv;
+use crate::forward::bem::geometry::FlatTriangle;
 use crate::forward::bem::hypersingular::self_element_moments;
 use crate::forward::bem::integrals::{element_moments, Admissibility};
-use crate::forward::bem::kernels::{boundary_kernels, ADJOINT, DOUBLE, HYPERSINGULAR, SINGLE};
+use crate::forward::bem::kernels::{
+    boundary_kernels, static_double_layer, ADJOINT, DOUBLE, HYPERSINGULAR, SINGLE,
+};
 use crate::forward::bem::singular::{duffy_moments, UnitGaussLegendre};
 
 /// Gauss–Legendre order of the Duffy rule on each singular sub-triangle.
@@ -37,7 +38,7 @@ const FINITE_PART_ORDER: usize = 16;
 ///
 /// | collocation point vs element | method |
 /// |---|---|
-/// | off the element | adaptive subdivision, 7-point rule (`integrals.rs`) |
+/// | off the element | adaptive subdivision, Dunavant rule of degree 5–14 by k·D (`integrals.rs`) |
 /// | at an element vertex (nodal) | Duffy rule (`singular.rs`); K = 0 on a flat element |
 /// | inside the element (discontinuous) | Duffy for S, K = K' = 0, Guiggiani finite part for T (`hypersingular.rs`) |
 ///
@@ -142,9 +143,10 @@ impl BurtonMillerAssembler {
         let duffy = UnitGaussLegendre::new(DUFFY_ORDER)?;
         let finite_part = UnitGaussLegendre::new(FINITE_PART_ORDER)?;
         let n = layout.len();
+        let shapes = FlatTriangle::mesh(vertices, elements);
         let rows: Vec<usize> = (0..n).collect();
         let row_data = map_collect_with::<Adaptive, _, _, _>(&rows, |&i| {
-            self.assemble_row(i, vertices, elements, &layout, &duffy, &finite_part)
+            self.assemble_row(i, elements, &shapes, &layout, &duffy, &finite_part)
         });
 
         let mut h = Array2::zeros((n, n));
@@ -163,8 +165,8 @@ impl BurtonMillerAssembler {
     fn assemble_row(
         &self,
         i: usize,
-        vertices: &[[f64; 3]],
         elements: &[[usize; 3]],
+        shapes: &[FlatTriangle],
         layout: &CollocationLayout,
         duffy: &UnitGaussLegendre,
         finite_part: &UnitGaussLegendre,
@@ -175,6 +177,7 @@ impl BurtonMillerAssembler {
         let n = layout.len();
         let x = layout.points[i];
         let n_x = layout.normals[i];
+        let admissibility = Admissibility::STANDARD.at_wavenumber(k);
         let mut h_row = vec![Complex64::ZERO; n];
         let mut g_row = vec![Complex64::ZERO; n];
         // Σ_j K⁰_ij for the rigid-body free term of nodal collocation.
@@ -187,9 +190,8 @@ impl BurtonMillerAssembler {
             Discretisation::NodalLinear | Discretisation::GalerkinLinear => false,
         };
 
-        for (e, &elem) in elements.iter().enumerate() {
-            let p = elem.map(|v| vertices[v]);
-            let (_, n_y) = triangle_area_normal(p[0], p[1], p[2]);
+        for (e, (&elem, shape)) in elements.iter().zip(shapes).enumerate() {
+            let (p, n_y) = (shape.corners, shape.normal);
             let kernels = |y| boundary_kernels(k, x, n_x, y, n_y);
             let moments = match (discontinuous, layout.apex_on(i, e, elem)) {
                 (true, Some(_)) => self_element_moments(k, p, x, finite_part),
@@ -205,11 +207,11 @@ impl BurtonMillerAssembler {
                     let [s, d, d0] = element_moments(
                         |y| {
                             let kk = kernels(y);
-                            [kk[SINGLE], kk[DOUBLE], green_normal_deriv(0.0, y, x, n_y)]
+                            [kk[SINGLE], kk[DOUBLE], static_double_layer(x, y, n_y)]
                         },
                         p,
                         x,
-                        Admissibility::STANDARD,
+                        admissibility,
                     );
                     static_double += d0.iter().sum::<Complex64>();
                     let mut m = [[Complex64::ZERO; 3]; 4];
@@ -217,7 +219,7 @@ impl BurtonMillerAssembler {
                     m[DOUBLE] = d;
                     m
                 }
-                (true, None) => element_moments(kernels, p, x, Admissibility::STANDARD),
+                (true, None) => element_moments(kernels, p, x, admissibility),
             };
             let basis = moments.map(|m| layout.basis_moments(m));
             let (s, d, a, t) = (

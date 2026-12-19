@@ -8,9 +8,8 @@
 //!
 //! ## Adaptive subdivision
 //!
-//! The symmetric degree-5 Dunavant rule (`TRIANGLE_7PT`) is accurate on a
-//! (sub-)triangle whose diameter D is small against its distance d from x.
-//! A sub-triangle with D > η·d is split into its four midpoint children,
+//! A symmetric Dunavant rule is accurate on a (sub-)triangle whose diameter
+//! D is small against its distance d from x. A sub-triangle with D > η·d is split into its four midpoint children,
 //! recursively, until D ≤ η·d or a depth limit is reached (Sauter & Schwab
 //! 2011, *Boundary Element Methods*, §5.3, admissibility of a panel for a
 //! smooth rule). Because the barycentric coordinates of the parent are affine
@@ -21,31 +20,76 @@
 //! element of a collocation point at distance ~h/6 leaves an O(1/h) relative
 //! error in T, which no mesh refinement removes.
 //!
+//! ## Rule degree from the wavelength
+//!
+//! The kernels also carry the factor e^{ikR}, which the degree-5 rule
+//! integrates with an error growing like (k·D)⁶: a purely geometric test
+//! left a far element pair at k·D = 2.4, under three elements per
+//! wavelength, off by 3.3e-4 (kwavers #1911). Each admissible panel is
+//! therefore integrated by the cheapest rule of `triangle_rules.rs` whose
+//! degree resolves its phase spread k·D ([`Admissibility::at_wavenumber`]);
+//! the panel is split for the wavelength only past the highest rule
+//! (k·D > `MAX_RULE_PHASE` ≈ 10, about 0.6 elements per wavelength). The
+//! number of points of an element then grows like the rule size, about
+//! (k·D)², instead of the 7·(k·D)² of splitting at a fixed k·D, and meshes
+//! at Marburg's six elements per wavelength (k·h ≈ 1.05; Marburg 2002,
+//! *J. Comput. Acoust.* 10(1):25–51) keep the 7-point rule.
+//!
 //! ## References
 //!
-//! - Dunavant, D.A. (1985). *Int. J. Numer. Methods Eng.* 21(6):1129–1148.
 //! - Sauter, S.A. & Schwab, C. (2011). *Boundary Element Methods*. Springer, §5.
+//! - Marburg, S. (2002). Six boundary elements per wavelength: is that
+//!   enough? *J. Comput. Acoust.* 10(1):25–51.
 
 use kwavers_math::fft::Complex64;
 
 use super::geometry::{add, point_to_triangle_distance, scale, triangle_characteristic_length};
-use super::quadrature::{integrate_shape_weighted, TRIANGLE_7PT};
+use super::quadrature::{integrate_shape_weighted, QuadPoint};
+use super::triangle_rules::{rule_for_phase, MAX_RULE_PHASE};
 
-/// Admissibility of a sub-triangle for the fixed 7-point rule.
+/// Admissibility of a sub-triangle for a smooth rule, and the rule's degree.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Admissibility {
     /// Largest diameter/distance ratio integrated without splitting (η).
     pub(crate) ratio: f64,
     /// Deepest subdivision level.
     pub(crate) max_depth: usize,
+    /// Wavenumber of the kernel's phase e^{ikR} (rad/m), 0 for a static
+    /// kernel: the rule of a panel of diameter D resolves k·D
+    /// (`triangle_rules.rs`).
+    pub(crate) wavenumber: f64,
 }
 
 impl Admissibility {
-    /// η = ½ with up to 12 levels.
+    /// η = ½ with up to 12 levels, for a static kernel.
     pub(crate) const STANDARD: Self = Self {
         ratio: 0.5,
         max_depth: 12,
+        wavenumber: 0.0,
     };
+
+    /// This admissibility for a kernel with the phase e^{ikR}.
+    #[must_use]
+    pub(crate) const fn at_wavenumber(self, k: f64) -> Self {
+        Self {
+            wavenumber: k,
+            ..self
+        }
+    }
+
+    /// Whether a sub-triangle of `diameter` at `distance` from the
+    /// singularity, at subdivision `depth`, is split: it is too close for a
+    /// smooth rule, or too wide for the highest rule.
+    pub(crate) fn splits(&self, diameter: f64, distance: f64, depth: usize) -> bool {
+        (diameter > self.ratio * distance || self.wavenumber * diameter > MAX_RULE_PHASE)
+            && depth < self.max_depth
+    }
+
+    /// The rule for an admissible panel of `diameter`.
+    #[inline]
+    pub(crate) fn rule(&self, diameter: f64) -> &'static [QuadPoint] {
+        rule_for_phase(self.wavenumber * diameter)
+    }
 }
 
 /// A sub-triangle with the parent barycentric coordinates of its corners.
@@ -89,23 +133,33 @@ where
     F: FnMut([f64; 3]) -> [Complex64; K],
     D: FnMut([[f64; 3]; 3]) -> f64,
 {
+    let root_diameter = triangle_characteristic_length(nodes[0], nodes[1], nodes[2]);
+    if !admissibility.splits(root_diameter, distance_to(nodes), 0) {
+        // The whole element is admissible: one rule, no panel stack.
+        return integrate_shape_weighted(&mut kernel, nodes, admissibility.rule(root_diameter));
+    }
     let mut out = [[Complex64::ZERO; 3]; K];
-    let mut stack = vec![Panel {
-        corners: nodes,
-        lambdas: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
-        depth: 0,
-    }];
+    let mut stack = Vec::with_capacity(16);
+    split(
+        &Panel {
+            corners: nodes,
+            lambdas: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+            depth: 0,
+        },
+        &mut stack,
+    );
     while let Some(panel) = stack.pop() {
         let [c0, c1, c2] = panel.corners;
         let diameter = triangle_characteristic_length(c0, c1, c2);
         let distance = distance_to(panel.corners);
-        if diameter > admissibility.ratio * distance && panel.depth < admissibility.max_depth {
+        if admissibility.splits(diameter, distance, panel.depth) {
             split(&panel, &mut stack);
             continue;
         }
         // Moments in the panel's own barycentrics, mapped to the parent's:
         // λ_parent = Σ_j λ_panel,j · λ_parent(corner j) (affine).
-        let panel_moments = integrate_shape_weighted(&mut kernel, panel.corners, &TRIANGLE_7PT);
+        let rule = admissibility.rule(diameter);
+        let panel_moments = integrate_shape_weighted(&mut kernel, panel.corners, rule);
         for (acc, moments) in out.iter_mut().zip(panel_moments) {
             for (corner_lambda, value) in panel.lambdas.iter().zip(moments) {
                 for (node_acc, &l) in acc.iter_mut().zip(corner_lambda) {

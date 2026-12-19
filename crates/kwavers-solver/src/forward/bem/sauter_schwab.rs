@@ -21,6 +21,17 @@
 //! | common edge | 5 | ξ³η₁² (first), ξ³η₁²η₂ (others) |
 //! | common vertex | 2 | ξ³η₂ |
 //!
+//! # Order
+//!
+//! The rules converge exponentially in the order for the singular part, but
+//! the phase e^{ikR} varies by up to k·(D_x + D_y) over a touching pair, and
+//! a fixed order loses accuracy as k·h grows: at order 5 a vertex-adjacent
+//! pair errs by 2.4e-5 at k·D = 2.4 and by 2.2e-3 at k·D = 4.9.
+//! [`SauterSchwabLadder`] gives each pair the lowest order n ≥
+//! [`BASE_ORDER`] whose Gauss–Legendre degree 2n − 1 meets the phase model
+//! of `triangle_rules.rs` at the phase k·(D_x + D_y), the same tolerance as
+//! the regular pairs.
+//!
 //! # References
 //!
 //! - Sauter, S.A. & Schwab, C. (2011). *Boundary Element Methods*. Springer,
@@ -31,6 +42,57 @@
 use kwavers_core::error::KwaversResult;
 
 use super::singular::UnitGaussLegendre;
+use super::triangle_rules::{phase_error, PHASE_TOLERANCE};
+
+/// Gauss–Legendre order of the rules for pairs with little phase to resolve.
+pub(crate) const BASE_ORDER: usize = 5;
+/// Highest order given to a touching pair (phase k·(D_x + D_y) ≈ 16.5 at
+/// the tolerance, under half an element per wavelength).
+pub(crate) const MAX_ORDER: usize = 10;
+
+/// The lowest Gauss–Legendre order n ≥ [`BASE_ORDER`] whose rules resolve a
+/// touching pair with the phase spread `phase` = k·(D_x + D_y): the n-point
+/// rule is exact to degree 2n − 1 in each cube direction, so the model
+/// error is ε(2n − 1, phase) (`triangle_rules.rs`). At most [`MAX_ORDER`].
+#[must_use]
+pub(crate) fn order_for_phase(phase: f64) -> usize {
+    (BASE_ORDER..MAX_ORDER)
+        .find(|&n| phase_error(2 * n - 1, phase) <= PHASE_TOLERANCE)
+        .unwrap_or(MAX_ORDER)
+}
+
+/// The Sauter–Schwab rules of every order from [`BASE_ORDER`] up to the one
+/// the largest phase of a mesh needs.
+#[derive(Debug, Clone)]
+pub(crate) struct SauterSchwabLadder {
+    rules: Vec<SauterSchwab>,
+}
+
+impl SauterSchwabLadder {
+    /// Rules for touching pairs with phase spreads up to `max_phase`.
+    ///
+    /// # Errors
+    /// Returns a numerical error if a Gauss–Legendre rule cannot be built.
+    pub(crate) fn new(max_phase: f64) -> KwaversResult<Self> {
+        let rules = (BASE_ORDER..=order_for_phase(max_phase))
+            .map(SauterSchwab::new)
+            .collect::<KwaversResult<_>>()?;
+        Ok(Self { rules })
+    }
+
+    /// The [`BASE_ORDER`] rules.
+    #[must_use]
+    pub(crate) fn base(&self) -> &SauterSchwab {
+        &self.rules[0]
+    }
+
+    /// The rules for a touching pair with the phase spread `phase`.
+    #[must_use]
+    pub(crate) fn for_phase(&self, phase: f64) -> &SauterSchwab {
+        let index = order_for_phase(phase) - BASE_ORDER;
+        &self.rules[index.min(self.rules.len() - 1)]
+    }
+}
 
 /// One quadrature point of a reference pair rule: `x̂`, `ŷ` in `τ̂` and the
 /// weight, which includes the Jacobian of the regularising map.

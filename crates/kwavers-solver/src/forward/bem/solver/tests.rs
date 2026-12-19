@@ -22,8 +22,8 @@ fn test_bem_solver_creation() {
 
     assert_eq!((solver.vertices.len()), 4);
     assert!(solver.boundary_manager_ref().is_empty());
-    assert!(solver.h_matrix.is_none());
-    assert!(solver.g_matrix.is_none());
+    assert!(solver.cbie.is_none());
+    assert!(solver.rigid_system.is_none());
 }
 
 #[test]
@@ -34,8 +34,8 @@ fn test_bem_system_assembly() {
 
     solver.assemble_system().unwrap();
 
-    let h = solver.h_matrix.clone().unwrap();
-    let g = solver.g_matrix.clone().unwrap();
+    let cbie = &solver.cbie.as_ref().unwrap().value;
+    let (h, g) = (&cbie.h, &cbie.g);
 
     // The free term at a corner of the tetrahedron is its interior
     // solid-angle fraction Ω/(4π), not ½ (rigid-body identity, kwavers
@@ -136,4 +136,120 @@ fn test_grid_box_dirichlet_radiation_solve_converges() {
     let solution = solver.solve(k, None).unwrap();
     assert!(solution.boundary_pressure.iter().all(|p| p.is_finite()));
     assert_eq!(solution.boundary_pressure[0], Complex64::new(1.0, 0.0));
+}
+
+/// Dirichlet node 0 and radiation elsewhere on the unit tetrahedron, solved
+/// directly at `k`.
+fn tetrahedron_solve(solver: &mut BemSolver, k: f64) -> Array1<Complex64> {
+    solver.solve(k, None).unwrap().boundary_pressure
+}
+
+/// The unit tetrahedron with a fixed node order (`from_mesh` numbers the
+/// nodes in hash-map order, which differs between solvers).
+fn tetrahedron_solver() -> BemSolver {
+    let config = BemConfig {
+        use_direct_solver: true,
+        ..BemConfig::default()
+    };
+    let vertices = vec![
+        [0.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        [0.0, 0.0, 1.0],
+    ];
+    let triangles = vec![[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]];
+    let mut solver = BemSolver::new(config, vertices, triangles).unwrap();
+    let bc = solver.boundary_manager();
+    bc.add_dirichlet(vec![(0, Complex64::new(1.0, 0.0))]);
+    bc.add_radiation(vec![1, 2, 3]);
+    solver
+}
+
+/// A frequency sweep on one solver gives the same pressures as a fresh
+/// solver at each wavenumber: the cached H and G are keyed by the
+/// wavenumber they were assembled at (kwavers #1910; before the fix the
+/// second solve reused the k = 1 operators, off by order one).
+#[test]
+fn solve_at_a_new_wavenumber_reassembles() {
+    let mut sweep = tetrahedron_solver();
+    for k in [1.0, 3.0, 1.0] {
+        let swept = tetrahedron_solve(&mut sweep, k);
+        let fresh = tetrahedron_solve(&mut tetrahedron_solver(), k);
+        let diff = swept
+            .iter()
+            .zip(fresh.iter())
+            .map(|(a, b)| (a - b).norm())
+            .fold(0.0, f64::max);
+        assert!(
+            diff < 1e-12,
+            "k = {k}: sweep differs from fresh by {diff:.2e}"
+        );
+    }
+}
+
+/// The same for the cached Burton–Miller system of the rigid solve when the
+/// caller changes `config.wavenumber` between solves (kwavers #1910).
+#[test]
+fn solve_rigid_at_a_new_wavenumber_reassembles() {
+    use crate::forward::bem::burton_miller::test_mesh::icosphere;
+    let rigid = |solver: &mut BemSolver, k: f64| {
+        solver.config.wavenumber = k;
+        let field = solver
+            .solve_rigid_incident(|x, n| {
+                let p = Complex64::new(0.0, k * x[2]).exp();
+                (p, p * Complex64::new(0.0, k * n[2]))
+            })
+            .unwrap();
+        field.pressure
+    };
+    let fresh_solver = || {
+        let (vertices, triangles) = icosphere(0);
+        let config = BemConfig {
+            use_direct_solver: true,
+            ..BemConfig::default()
+        };
+        BemSolver::new(config, vertices, triangles).unwrap()
+    };
+    let mut sweep = fresh_solver();
+    for k in [1.0, 2.5] {
+        let swept = rigid(&mut sweep, k);
+        let fresh = rigid(&mut fresh_solver(), k);
+        let diff = swept
+            .iter()
+            .zip(&fresh)
+            .map(|(a, b)| (a - b).norm())
+            .fold(0.0, f64::max);
+        assert!(
+            diff < 1e-12,
+            "k = {k}: sweep differs from fresh by {diff:.2e}"
+        );
+    }
+}
+
+/// Editing the public mesh in place reassembles as well: the caches are
+/// keyed by the mesh they were built on. Scaling the tetrahedron by 2 after
+/// a solve gives the pressures of a fresh solver on the scaled mesh; before
+/// the mesh was part of the key the second solve reused the unit
+/// tetrahedron's H and G.
+#[test]
+fn solve_after_a_mesh_edit_reassembles() {
+    let k = 1.0;
+    let scale_mesh = |solver: &mut BemSolver| {
+        for v in &mut solver.vertices {
+            *v = v.map(|c| 2.0 * c);
+        }
+    };
+    let mut edited = tetrahedron_solver();
+    tetrahedron_solve(&mut edited, k);
+    scale_mesh(&mut edited);
+    let swept = tetrahedron_solve(&mut edited, k);
+    let mut fresh = tetrahedron_solver();
+    scale_mesh(&mut fresh);
+    let reference = tetrahedron_solve(&mut fresh, k);
+    let diff = swept
+        .iter()
+        .zip(reference.iter())
+        .map(|(a, b)| (a - b).norm())
+        .fold(0.0, f64::max);
+    assert!(diff < 1e-12, "edited mesh differs from fresh by {diff:.2e}");
 }
