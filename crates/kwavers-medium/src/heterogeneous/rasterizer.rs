@@ -84,13 +84,13 @@ pub struct RasterizedPlate {
     pub error: RasterErrorReport,
 }
 
-/// Validate one sound-speed/density pair is a physical medium.
+/// Validate one layer's material parameters are physical.
 ///
 /// # Errors
 ///
 /// Returns [`KwaversError::InvalidInput`] for a non-positive or
 /// non-finite sound speed or density, or a negative or non-finite
-/// absorption prefactor.
+/// `alpha0`, `alpha_power`, or `nonlinearity`.
 fn check_layer(name: &str, layer: &RasterLayer) -> KwaversResult<()> {
     for (label, v) in [
         ("sound speed", layer.sound_speed),
@@ -102,11 +102,16 @@ fn check_layer(name: &str, layer: &RasterLayer) -> KwaversResult<()> {
             )));
         }
     }
-    if !layer.alpha0.is_finite() || layer.alpha0 < 0.0 {
-        return Err(KwaversError::InvalidInput(format!(
-            "rasterize_height_map: {name} alpha0 must be finite and non-negative, got {}",
-            layer.alpha0
-        )));
+    for (label, v) in [
+        ("alpha0", layer.alpha0),
+        ("alpha_power", layer.alpha_power),
+        ("nonlinearity", layer.nonlinearity),
+    ] {
+        if !v.is_finite() || v < 0.0 {
+            return Err(KwaversError::InvalidInput(format!(
+                "rasterize_height_map: {name} {label} must be finite and non-negative, got {v}"
+            )));
+        }
     }
     Ok(())
 }
@@ -115,14 +120,18 @@ fn check_layer(name: &str, layer: &RasterLayer) -> KwaversResult<()> {
 ///
 /// `h[i][j]` is the nominal plate height above `base` at column `(i, j)`
 /// \[m]; `dx` is the isotropic cell size \[m]; `nz` is the vertical cell
-/// count. Each column is filled to `round((base + h[i][j]) / dx)` cells.
+/// count. Each column is filled to `min(round((base + h[i][j]) / dx), nz)`
+/// cells; nominal heights above `nz * dx` clamp to `nz` cells and the
+/// resulting deficit is recorded in [`RasterErrorReport`].
 ///
 /// # Errors
 ///
 /// Returns [`KwaversError::InvalidInput`] for a non-positive or
-/// non-finite `dx`, zero `nz`, a negative or non-finite height, a
-/// non-positive or non-finite layer/background sound speed or density, or
-/// a non-positive or non-finite `frequency_hz`.
+/// non-finite `dx`, zero `nz`, an empty height map (`nx == 0 || ny == 0`),
+/// a negative or non-finite `base`, height, or `base + h[i][j]` sum, a
+/// non-positive or non-finite layer/background sound speed or density, a
+/// negative or non-finite layer/background `alpha0`, `alpha_power`, or
+/// `nonlinearity`, or a non-positive or non-finite `frequency_hz`.
 pub fn rasterize_height_map(
     h: &Array2<f64>,
     dx: f64,
@@ -156,6 +165,11 @@ pub fn rasterize_height_map(
 
     let shape2 = h.shape();
     let (nx, ny) = (shape2[0], shape2[1]);
+    if nx == 0 || ny == 0 {
+        return Err(KwaversError::InvalidInput(format!(
+            "rasterize_height_map: height map must contain at least one column, got {nx}x{ny}"
+        )));
+    }
     let mut fields = MaterialFields::new((nx, ny, nz));
     let mut mask = Array3::from_elem((nx, ny, nz), false);
 
@@ -179,6 +193,11 @@ pub fn rasterize_height_map(
                 )));
             }
             let nominal = base + hij;
+            if !nominal.is_finite() {
+                return Err(KwaversError::InvalidInput(format!(
+                    "rasterize_height_map: base + height at ({i}, {j}) overflowed to {nominal}"
+                )));
+            }
             let surface = (nominal / dx).round().min(f64::from_count(nz));
             let realized = surface * dx;
             for k in 0..nz {
