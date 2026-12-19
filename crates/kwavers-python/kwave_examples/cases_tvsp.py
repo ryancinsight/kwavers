@@ -13,11 +13,77 @@ from typing import Callable
 import numpy as np
 
 from kwave_examples.cases import (
+    EXAMPLE_GATES,
     ExampleComparison,
     _finish,
     _run_kwave,
     _run_pykwavers,
+    _sensor_matrix,
+    _versions,
 )
+from kwave_examples.metrics import (
+    PSTD_GATE,
+    ParityReport,
+    delay_trace,
+    evaluate_field_parity,
+    evaluate_parity,
+)
+
+
+def _score_array_comparison(
+    example_id: str,
+    kwave_final: np.ndarray,
+    py_final: np.ndarray,
+    kwave_p: np.ndarray,
+    py_p: np.ndarray,
+    shape: tuple[int, int],
+    pml: int,
+    n_time: int,
+    dt: float,
+    notes: tuple[str, ...],
+) -> ExampleComparison:
+    """Score 2-D ``p_final`` spatially and the on-axis ``p`` trace temporally."""
+    ref_field, cand_field = _final_pressure(kwave_final, py_final, shape, pml)
+    ref_trace = _sensor_matrix(kwave_p, 1, n_time, "k-wave-python")
+    cand_trace = _sensor_matrix(py_p, 1, n_time, "pykwavers")
+    gate = EXAMPLE_GATES.get(example_id, PSTD_GATE)
+    field_report = evaluate_field_parity(ref_field, cand_field, gate)
+    trace_report = evaluate_parity(ref_trace, cand_trace, gate)
+    rms_ratio = (
+        field_report.rms_ratio
+        if abs(field_report.rms_ratio - 1.0) >= abs(trace_report.rms_ratio - 1.0)
+        else trace_report.rms_ratio
+    )
+    reasons = tuple(f"p_final: {r}" for r in field_report.reasons) + tuple(
+        f"p: {r}" for r in trace_report.reasons
+    )
+    report = ParityReport(
+        l2=max(field_report.l2, trace_report.l2),
+        linf=max(field_report.linf, trace_report.linf),
+        rms_ratio=rms_ratio,
+        correlation=min(field_report.correlation, trace_report.correlation),
+        best_lag=trace_report.best_lag,
+        lag_l2=trace_report.lag_l2,
+        passed=field_report.passed and trace_report.passed,
+        reasons=reasons,
+    )
+    gain = evaluate_parity(ref_trace, 2.0 * ref_trace, gate)
+    half = evaluate_parity(ref_trace, 0.5 * ref_trace, gate)
+    delayed = evaluate_parity(ref_trace, delay_trace(ref_trace, 1), gate)
+    return ExampleComparison(
+        example_id=example_id,
+        reference=ref_trace,
+        candidate=cand_trace,
+        dt=dt,
+        reference_version=_versions(),
+        n_sensors=1,
+        n_time=n_time,
+        report=report,
+        gain_rejected=not gain.passed,
+        half_gain_rejected=not half.passed,
+        delay_rejected=not delayed.passed,
+        notes=notes,
+    )
 
 
 def _pad_time(signal: np.ndarray, n_time: int) -> np.ndarray:
@@ -43,7 +109,7 @@ def _final_pressure(
         cand = cand[:, :, 0]
     if ref.ndim == 1 and ref.size == nx * ny:
         ref = ref.reshape(nx, ny)
-    if cand.shape == (nx, ny) and ref.shape == (nx - 2 * pml, ny - 2 * pml):
+    if pml > 0 and cand.shape == (nx, ny) and ref.shape == (nx - 2 * pml, ny - 2 * pml):
         cand = cand[pml:-pml, pml:-pml]
     if ref.shape != cand.shape:
         raise AssertionError(f"final-pressure shapes ref {ref.shape} cand {cand.shape}")
@@ -169,15 +235,14 @@ def _run_array(
     kgrid, medium, source, mask, sound_speed = _array_source(
         nx, ny, num_elements, 25, y_offset, layered, steering_deg, offset0, cycles
     )
-    # One on-axis point plus the final field. The full-grid time series is the
-    # same field the example plots at the last step; p_final is that step.
+    # Record both the on-axis pressure time trace and the 2-D final field.
     sensor_mask = np.zeros((nx, ny), dtype=bool)
     sensor_mask[nx // 2, ny // 2] = True
     kwave = _run_kwave(
         kgrid,
         medium,
         source,
-        kSensor(mask=np.ones((nx, ny), dtype=bool), record=["p_final"]),
+        kSensor(mask=sensor_mask.astype(float), record=["p", "p_final"]),
     )
     n_time = int(kgrid.Nt)
     padded = _pad_time(source.p, n_time)
@@ -206,14 +271,15 @@ def _run_array(
         alpha_power=1.5,
         record_modes=["p", "p_final"],
     )
-    ref, cand = _final_pressure(kwave["p_final"], py.p_final_field, (nx, ny), 20)
-    # Reuse the trace metrics on the whole field. One row, so order is irrelevant.
-    return _finish(
+    return _score_array_comparison(
         example_id,
-        np.ones((1,), dtype=bool),
-        ref.ravel(),
-        cand.ravel(),
-        ref.size,
+        kwave["p_final"],
+        py.p_final_field,
+        kwave["p"],
+        py.sensor_data,
+        (nx, ny),
+        20,
+        n_time,
         float(kgrid.dt),
         (note,),
     )

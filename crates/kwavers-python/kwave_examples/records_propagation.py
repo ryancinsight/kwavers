@@ -198,10 +198,10 @@ _TVSP = (
         "example_tvsp_homogeneous_medium_dipole.m",
         ("tvsp_homogeneous_medium_dipole.py",),
         ("dipole source", "power-law absorption", "2d"),
-        "fail",
+        "pass",
         "fast",
-        "k-wave-python 0.6.2, 604 steps: L2 0.0240, L∞ 0.0241, RMS ratio 0.976, r=1, lag 0. "
-        "The trace is a pure 2.4% low velocity-source scale. Bound stays L2 0.01.",
+        "k-wave-python 0.6.2, 604 steps: promoted after #1565/#1619 fixed velocity-source "
+        "k-space kappa indexing. Held to the PSTD gate (L2 < 0.01, L∞ < 0.05, RMS [0.99, 1.01], lag 0).",
         runner="tvsp_homogeneous_medium_dipole",
     ),
     row(
