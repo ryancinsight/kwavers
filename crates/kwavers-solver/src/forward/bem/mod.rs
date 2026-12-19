@@ -66,4 +66,4 @@ pub use burton_miller::{
 };
 pub use field::{compute_vertex_normals, plane_wave_incident, BemSolution};
 pub use gmres::solve_gmres;
-pub use solver::{BemConfig, BemSolver};
+pub use solver::{BemConfig, BemSolver, BoundaryField};

@@ -30,11 +30,13 @@
 
 mod assembly;
 mod construction;
+mod rigid;
+pub use rigid::BoundaryField;
 mod solution;
 #[cfg(test)]
 mod tests;
 
-use crate::forward::bem::burton_miller::Coupling;
+use crate::forward::bem::burton_miller::{BoundarySystem, Coupling};
 use kwavers_boundary::BemBoundaryManager;
 use kwavers_math::fft::Complex64;
 use kwavers_math::CompressedSparseRowMatrix;
@@ -91,4 +93,6 @@ pub struct BemSolver {
     /// BEM system matrices (lazy-assembled, invalidated on wavenumber change)
     pub(self) h_matrix: Option<CompressedSparseRowMatrix<Complex64>>,
     pub(self) g_matrix: Option<CompressedSparseRowMatrix<Complex64>>,
+    /// Burton–Miller system of the rigid-scattering solve (lazy-assembled)
+    pub(self) rigid_system: Option<BoundarySystem>,
 }

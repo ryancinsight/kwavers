@@ -112,3 +112,28 @@ fn test_compute_scattered_field() {
     assert_eq!((field.len()), 1);
     assert!(field[0].norm() > 1e-10, "Field should be non-zero");
 }
+
+/// The simulation dispatch's problem: the surface of a 6³ grid box with one
+/// Dirichlet node and radiation conditions elsewhere, solved by GMRES to the
+/// dispatch tolerance 5e-4 (the old conjugate-gradient loop returned its last
+/// iterate here without a convergence check, kwavers #1409).
+#[test]
+fn test_grid_box_dirichlet_radiation_solve_converges() {
+    let grid = kwavers_grid::Grid::new(6, 6, 6, 1e-3, 1e-3, 1e-3).unwrap();
+    let mesh = TetrahedralMesh::from_grid_vertices(&grid).unwrap();
+    let k = 2.0 * std::f64::consts::PI * 5e4 / 1500.0;
+    let config = BemConfig {
+        wavenumber: k,
+        tolerance: 5e-4,
+        ..BemConfig::default()
+    };
+    let mut solver = BemSolver::from_mesh(config, &mesh).unwrap();
+    let n = solver.vertices.len();
+    solver
+        .boundary_manager()
+        .add_dirichlet(vec![(0, Complex64::new(1.0, 0.0))]);
+    solver.boundary_manager().add_radiation((1..n).collect());
+    let solution = solver.solve(k, None).unwrap();
+    assert!(solution.boundary_pressure.iter().all(|p| p.is_finite()));
+    assert_eq!(solution.boundary_pressure[0], Complex64::new(1.0, 0.0));
+}
