@@ -39,10 +39,10 @@ jobs:
         with:
           shared-key: kwavers-pa-qualification
           save-if: false
-      - name: Format and compile/test on hosted runner
-        run: |
-          cargo fmt --all -- --check
       - name: Independent physical and algebraic regression suite
         run: cargo test --locked --release -p kwavers-solver --lib photoacoustic -- --nocapture --test-threads=1
+      - name: Format check
+        if: ${{ !cancelled() }}
+        run: cargo fmt --all -- --check
       - name: Solver lint
         run: cargo clippy --locked -p kwavers-solver --lib --tests

@@ -145,6 +145,29 @@ mod tests {
     }
 
     #[test]
+    fn hard_spectral_cutoff_and_sparse_least_squares_are_distinct() {
+        let grid = Grid::new(2, 1, 1, 1.0, 1.0, 1.0).unwrap();
+        let sensors = [[-1.0, 0.0, 0.0]];
+        let tof = TimeOfFlight {
+            grid: &grid,
+            sensors: &sensors,
+            sound_speed: 1.0,
+            sampling_frequency: 1.0,
+            n_time: 4,
+        };
+        let b = Array1::from_shape_vec([4], vec![0.0, 1.0, 0.005, 0.0]).unwrap();
+        let make = || tof.assemble(|r| if r <= 1.0 { 1.0 } else { 0.005 }).unwrap();
+        let solver = PhotoacousticLinearSolver::new();
+        let truncated = solver.solve_unregularized(make(), &b).unwrap();
+        let least_squares = solver.solve_sparse_lsqr(make(), &b).unwrap();
+        assert!((truncated[0] - 1.0).abs() < 1e-8);
+        assert!(truncated[1].abs() < 1e-8);
+        for value in least_squares.iter() {
+            assert!((*value - 1.0).abs() < 1e-8);
+        }
+    }
+
+    #[test]
     fn scalable_public_dispatch_uses_sparse_lsqr() {
         let n = DIRECT_SVD_MAX_RANK + 1;
         let grid = Grid::new(n, 1, 1, 1.0, 1.0, 1.0).unwrap();

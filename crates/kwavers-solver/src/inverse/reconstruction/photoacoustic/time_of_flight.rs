@@ -59,35 +59,26 @@ impl SparseTof {
         columns[range.clone()].iter().copied().zip(values[range].iter().copied())
     }
 
-    pub fn forward_slices(&self, x: &[f64], y: &mut [f64]) {
-        assert_eq!([y.len(), x.len()], self.shape());
-        for (r, output) in y.iter_mut().enumerate() {
-            *output = self.row(r).map(|(v, a)| a * x[v]).sum();
-        }
+    pub fn forward(&self, x: &Array1<f64>, y: &mut Array1<f64>) {
+        leto_ops::spmv_into(
+            &self.matrix,
+            &x.view(),
+            y.as_slice_mut().expect("contiguous PA output"),
+        )
+        .expect("invariant: sparse PA forward dimensions conform");
     }
 
-    pub fn transpose_slices(&self, y: &[f64], x: &mut [f64]) {
+    /// Adjoint scatter over the same CSR entries, without allocating Aᵀ.
+    pub fn transpose(&self, y: &Array1<f64>, x: &mut Array1<f64>) {
         assert_eq!([y.len(), x.len()], self.shape());
-        x.fill(0.0);
+        for value in x.iter_mut() {
+            *value = 0.0;
+        }
         for (r, &value) in y.iter().enumerate() {
             for (v, a) in self.row(r) {
                 x[v] += a * value;
             }
         }
-    }
-
-    pub fn forward(&self, x: &Array1<f64>, y: &mut Array1<f64>) {
-        self.forward_slices(
-            x.as_slice().expect("contiguous PA input"),
-            y.as_slice_mut().expect("contiguous PA output"),
-        );
-    }
-
-    pub fn transpose(&self, y: &Array1<f64>, x: &mut Array1<f64>) {
-        self.transpose_slices(
-            y.as_slice().expect("contiguous PA input"),
-            x.as_slice_mut().expect("contiguous PA output"),
-        );
     }
 
     /// Only for the explicitly bounded direct-SVD path and small references.
