@@ -7,10 +7,11 @@ use super::config::{BurtonMillerConfig, Discretisation};
 use super::galerkin::{assemble_galerkin, OperatorWeights};
 use super::layout::CollocationLayout;
 use crate::forward::bem::geometry::FlatTriangle;
-use crate::forward::bem::green::green_normal_deriv;
 use crate::forward::bem::hypersingular::self_element_moments;
 use crate::forward::bem::integrals::{element_moments, Admissibility};
-use crate::forward::bem::kernels::{boundary_kernels, ADJOINT, DOUBLE, HYPERSINGULAR, SINGLE};
+use crate::forward::bem::kernels::{
+    boundary_kernels, static_double_layer, ADJOINT, DOUBLE, HYPERSINGULAR, SINGLE,
+};
 use crate::forward::bem::singular::{duffy_moments, UnitGaussLegendre};
 
 /// Gauss–Legendre order of the Duffy rule on each singular sub-triangle.
@@ -205,7 +206,7 @@ impl BurtonMillerAssembler {
                     let [s, d, d0] = element_moments(
                         |y| {
                             let kk = kernels(y);
-                            [kk[SINGLE], kk[DOUBLE], green_normal_deriv(0.0, y, x, n_y)]
+                            [kk[SINGLE], kk[DOUBLE], static_double_layer(x, y, n_y)]
                         },
                         p,
                         x,
