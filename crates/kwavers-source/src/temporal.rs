@@ -314,6 +314,6 @@ mod tests {
         }
         let dense_time = start.elapsed();
         assert_eq!(sparse, dense);
-        println!("sparse {sparse_time:?}; dense {dense_time:?}; 500 steps");
+        eprintln!("sparse {sparse_time:?}; dense {dense_time:?}; 500 steps");
     }
 }
