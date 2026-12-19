@@ -5,8 +5,12 @@ from __future__ import annotations
 from kwave_examples.inventory import (
     CATALOG,
     EXCLUDED_HELPERS,
+    FROZEN_JULIA,
     FROZEN_KWAVE_PYTHON,
     FROZEN_MATLAB,
+    FROZEN_PYTHON_ALIASES,
+    JULIA_NOT_IN_CI,
+    KWAVE_JULIA_TREE,
     KWAVE_PYTHON_TREE,
     MATLAB_TREE,
     ExampleRecord,
@@ -17,15 +21,17 @@ def _cell(value: str) -> str:
     return value.replace("|", "\\|").replace("\n", " ")
 
 
-def _paths(record: ExampleRecord) -> str:
-    if not record.kwave_python:
-        return "—"
-    return "<br>".join(f"`{path}`" for path in record.kwave_python)
+def _one(paths: tuple[str, ...]) -> str:
+    if not paths:
+        return "none"
+    if len(paths) != 1:
+        raise RuntimeError(f"a canonical port must be a single path, got {paths}")
+    return f"`{paths[0]}`"
 
 
 def _row(record: ExampleRecord) -> str:
-    matlab = f"`{record.matlab_file}`" if record.matlab_file else "—"
-    julia = f"`{record.kwave_jl}`" if record.kwave_jl else "—"
+    matlab = f"`{record.matlab_file}`" if record.matlab_file else "none"
+    julia = f"`{record.kwave_jl}`" if record.kwave_jl else "none"
     features = ", ".join(record.features)
     runner = f"`{record.runner}`" if record.runner else "missing"
     note = record.note if record.note else "—"
@@ -35,7 +41,7 @@ def _row(record: ExampleRecord) -> str:
             _cell(record.title),
             record.category,
             matlab,
-            _paths(record),
+            _one(record.kwave_python),
             julia,
             _cell(features),
             runner,
@@ -51,11 +57,17 @@ def render_matrix() -> str:
     header = (
         "# k-Wave example parity matrix",
         "",
-        "Every official MATLAB example and every k-wave-python example is one row.",
+        "One row is one example. The key is the MATLAB original. The k-wave-python",
+        "and k-Wave.jl columns are ports of that example, or `none`. A port is not",
+        "a second row. A k-wave-python file or a Julia file with no MATLAB original",
+        "is its own row.",
+        "",
         "A row is `pass` or `fail` only when a fresh comparison ran: k-wave-python's",
         "NumPy `kspaceFirstOrder` and the current pykwavers PSTD, scored in this",
         "process. `gap` means kwavers does not have the feature the example exists",
         "to exercise. `not_covered` is not a pass.",
+        "",
+        JULIA_NOT_IN_CI,
         "",
         "The default PSTD gate is relative L2 < 0.01, relative L∞ < 0.05, and an RMS",
         "ratio inside [0.99, 1.01]. A one-sample delay fails because the best integer",
@@ -68,25 +80,49 @@ def render_matrix() -> str:
         "still called once. FDTD dispersion is not given this bound, and this",
         "suite does not use the loose solver profiles.",
         "",
-        f"MATLAB filenames: `ucl-bug/k-wave` `{MATLAB_TREE}`.",
-        f"k-wave-python paths: `waltsims/k-wave-python` `{KWAVE_PYTHON_TREE}`"
-        f" ({len(FROZEN_KWAVE_PYTHON)} example files).",
-        f"MATLAB example files: {len(FROZEN_MATLAB)}.",
+        f"MATLAB filenames: `ucl-bug/k-wave` `{MATLAB_TREE}` ({len(FROZEN_MATLAB)} files).",
+        f"k-wave-python: `waltsims/k-wave-python` `{KWAVE_PYTHON_TREE}`"
+        f" ({len(FROZEN_KWAVE_PYTHON)} example files,"
+        f" {len(FROZEN_PYTHON_ALIASES)} of them legacy copies).",
+        f"k-Wave.jl: `JClingo/k-wave-julia` `{KWAVE_JULIA_TREE}`"
+        f" ({len(FROZEN_JULIA)} example files).",
+        "",
+        "Legacy copies, each an alias of the row above and not a second example:",
+        "",
+    )
+    excluded_helpers = "\n".join(f"- `{path}`" for path in EXCLUDED_HELPERS)
+    aliases = "\n".join(f"- `{path}`" for path in FROZEN_PYTHON_ALIASES)
+    matlab_rows = [record for record in CATALOG if record.matlab_file]
+    python_ports = sum(1 for record in matlab_rows if record.kwave_python)
+    julia_ports = sum(1 for record in matlab_rows if record.kwave_jl)
+    both_ports = sum(1 for record in matlab_rows if record.kwave_python and record.kwave_jl)
+    python_only = sum(1 for record in CATALOG if record.matlab_file is None and record.kwave_python)
+    julia_only = sum(
+        1 for record in CATALOG if record.matlab_file is None and record.kwave_jl and not record.kwave_python
+    )
+    counts = {
+        status: sum(record.status == status for record in CATALOG)
+        for status in ("pass", "fail", "gap", "not_covered")
+    }
+    summary = (
         "",
         "Excluded, because it is a helper imported by the B-mode script and not an example:",
         "",
-    )
-    excluded = "\n".join(f"- `{path}`" for path in EXCLUDED_HELPERS)
-    counts = {status: sum(record.status == status for record in CATALOG) for status in ("pass", "fail", "gap", "not_covered")}
-    summary = (
+        excluded_helpers,
         "",
         "## Counts",
         "",
+        f"- unique examples: {len(CATALOG)}",
+        f"- MATLAB originals: {len(matlab_rows)}",
+        f"- with a k-wave-python port: {python_ports}",
+        f"- with a k-Wave.jl port: {julia_ports}",
+        f"- with both ports: {both_ports}",
+        f"- k-wave-python only: {python_only}",
+        f"- k-Wave.jl only: {julia_only}",
         f"- pass: {counts['pass']}",
         f"- fail: {counts['fail']}",
         f"- gap: {counts['gap']}",
         f"- not covered: {counts['not_covered']}",
-        f"- rows: {len(CATALOG)}",
         "",
         "Regenerate a comparison with `scripts/run_kwave_example_parity.py`.",
         "The script runs both solvers. It does not read a stored pressure file.",
@@ -97,4 +133,4 @@ def render_matrix() -> str:
         "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     )
     rows = "\n".join(_row(record) for record in CATALOG)
-    return "\n".join((*header, excluded, *summary, rows, ""))
+    return "\n".join((*header, aliases, *summary, rows, ""))

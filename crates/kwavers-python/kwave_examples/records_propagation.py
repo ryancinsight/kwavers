@@ -17,6 +17,7 @@ _IVP = (
         "k-wave-python 0.6.2 NumPy CPU, 50 cart2grid nodes, 604 steps: "
         "L2 3.2e-15, L∞ 3.7e-15, RMS ratio 1, lag 0. Bound L2/L∞ 1e-8.",
         runner="ivp_homogeneous_medium",
+        kwave_jl="KWave.jl/examples/ivp_homogeneous_medium_2d.jl",
     ),
     row(
         "ivp_binary_sensor_mask",
@@ -60,9 +61,12 @@ _IVP = (
         "example_ivp_heterogeneous_medium.m",
         ("ivp_heterogeneous_medium.py",),
         ("p0", "heterogeneous sound speed and density", "2d"),
-        "not_covered",
+        "fail",
         "fast",
-        "",
+        "k-wave-python 0.6.2, 50 sensors, 725 steps: L2 0.01083, L∞ 0.0206, "
+        "RMS ratio 0.9997, r=0.99994, lag 0. Misses the 0.01 gate by 8e-4. Bound unchanged.",
+        runner="ivp_heterogeneous_medium",
+        kwave_jl="KWave.jl/examples/ivp_heterogeneous_medium_2d.jl",
     ),
     row(
         "ivp_saving_movie_files",
@@ -82,9 +86,11 @@ _IVP = (
         "example_ivp_recording_particle_velocity.m",
         ("ivp_recording_particle_velocity.py",),
         ("p0", "particle velocity", "2d"),
-        "not_covered",
+        "fail",
         "fast",
-        "pykwavers records ux, uy, and uz when those modes are requested.",
+        "Pressure at the four nodes is L2 3.5e-15. Staggered ux and uy are L2 0.197, "
+        "L∞ 0.233, RMS ratio 1.000, r=0.981, lag 0. The velocity shape misses the 0.01 gate. Bound unchanged.",
+        runner="ivp_recording_particle_velocity",
     ),
     row(
         "ivp_sensor_frequency_response",
@@ -137,6 +143,7 @@ _IVP = (
         "L2 3.30e-3, L∞ 3.14e-3, RMS ratio 1, lag 0. Bound is twice that L2 (6e-3). "
         "The residual is the layered interface, not a gain or a one-step delay.",
         runner="ivp_1D_simulation",
+        kwave_jl="KWave.jl/examples/ivp_1d_simulation.jl",
     ),
     row(
         "ivp_3D_simulation",
@@ -148,6 +155,7 @@ _IVP = (
         "not_covered",
         "scheduled",
         "",
+        kwave_jl="KWave.jl/examples/ivp_3d_simulation.jl",
     ),
     row(
         "ivp_axisymmetric_simulation",
@@ -166,14 +174,13 @@ _IVP = (
         "Photoacoustic waveforms in 1D, 2D, and 3D",
         "ivp",
         "example_ivp_photoacoustic_waveforms.m",
-        (
-            "ivp_photoacoustic_waveforms.py",
-            "legacy/ivp_photoacoustic_waveforms/ivp_photoacoustic_waveforms.py",
-        ),
+        ("ivp_photoacoustic_waveforms.py",),
         ("p0", "1d", "2d", "3d", "analytical waveform"),
         "not_covered",
         "scheduled",
         "The legacy script is the same example as the top-level port.",
+        python_aliases=("legacy/ivp_photoacoustic_waveforms/ivp_photoacoustic_waveforms.py",),
+        kwave_jl="KWave.jl/examples/ivp_absorption_2d.jl",
     ),
 )
 
@@ -317,42 +324,37 @@ _SD = (
         "Focused detector in 2D",
         "sd",
         "example_sd_focussed_detector_2D.m",
-        (
-            "sd_focussed_detector_2D.py",
-            "legacy/sd_focussed_detector_2D/sd_focussed_detector_2D.py",
-        ),
+        ("sd_focussed_detector_2D.py",),
         ("p0", "arc sensor", "2d"),
         "not_covered",
         "fast",
         "The arc is a sensor mask, not a directional element.",
+        python_aliases=("legacy/sd_focussed_detector_2D/sd_focussed_detector_2D.py",),
     ),
     row(
         "sd_focussed_detector_3D",
         "Focused detector in 3D",
         "sd",
         "example_sd_focussed_detector_3D.m",
-        (
-            "sd_focussed_detector_3D.py",
-            "legacy/sd_focussed_detector_3D/sd_focussed_detector_3D.py",
-        ),
+        ("sd_focussed_detector_3D.py",),
         ("p0", "bowl sensor", "3d"),
         "not_covered",
         "scheduled",
         "",
+        python_aliases=("legacy/sd_focussed_detector_3D/sd_focussed_detector_3D.py",),
     ),
     row(
         "sd_directivity_modelling_2D",
         "Sensor directivity in 2D",
         "sd",
         "example_sd_directivity_modelling_2D.m",
-        (
-            "sd_directivity_modelling_2D.py",
-            "legacy/sd_directivity_modelling_2D/sd_directivity_modelling_2D.py",
-        ),
+        ("sd_directivity_modelling_2D.py",),
         ("directivity", "2d"),
         "gap",
         "none",
         DIRECTIVITY_GAP,
+        python_aliases=("legacy/sd_directivity_modelling_2D/sd_directivity_modelling_2D.py",),
+        kwave_jl="KWave.jl/examples/sd_sensor_directivity_2d.jl",
     ),
     row(
         "sd_directivity_modelling_3D",

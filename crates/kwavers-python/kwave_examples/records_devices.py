@@ -10,28 +10,25 @@ _PR = (
         "2D FFT reconstruction, line sensor",
         "pr",
         "example_pr_2D_FFT_line_sensor.m",
-        (
-            "pr_2D_FFT_line_sensor.py",
-            "legacy/pr_2D_FFT_line_sensor/pr_2D_FFT_line_sensor.py",
-        ),
+        ("pr_2D_FFT_line_sensor.py",),
         ("p0", "fft reconstruction", "line sensor", "2d"),
         "not_covered",
         "fast",
         "",
+        python_aliases=("legacy/pr_2D_FFT_line_sensor/pr_2D_FFT_line_sensor.py",),
+        kwave_jl="KWave.jl/examples/pr_fft_reconstruction_2d.jl",
     ),
     row(
         "pr_3D_FFT_planar_sensor",
         "3D FFT reconstruction, planar sensor",
         "pr",
         "example_pr_3D_FFT_planar_sensor.m",
-        (
-            "pr_3D_FFT_planar_sensor.py",
-            "legacy/pr_3D_FFT_planar_sensor/pr_3D_FFT_planar_sensor.py",
-        ),
+        ("pr_3D_FFT_planar_sensor.py",),
         ("p0", "fft reconstruction", "3d"),
         "not_covered",
         "scheduled",
         "",
+        python_aliases=("legacy/pr_3D_FFT_planar_sensor/pr_3D_FFT_planar_sensor.py",),
     ),
     row(
         "pr_2D_TR_line_sensor",
@@ -43,7 +40,7 @@ _PR = (
         "not_covered",
         "fast",
         "",
-        kwave_jl="examples/pr_time_reversal_2d.jl",
+        kwave_jl="KWave.jl/examples/pr_time_reversal_2d.jl",
     ),
     row(
         "pr_2D_TR_circular_sensor",
@@ -260,6 +257,7 @@ _US = (
         "not_covered",
         "scheduled",
         "pykwavers.TransducerArray2D covers a flat array, not the full kWaveTransducer elevation model. Not yet compared.",
+        kwave_jl="KWave.jl/examples/us_phased_array_3d.jl",
     ),
     row(
         "us_beam_patterns",
@@ -304,7 +302,6 @@ _US = (
         "not_covered",
         "scheduled",
         "",
-        kwave_jl="examples/us_phased_array_3d.jl",
     ),
 )
 
