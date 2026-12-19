@@ -248,7 +248,7 @@ fn compare_pulsers_uses_each_ics_own_levels() {
 #[test]
 fn catalogued_schemes_and_defaults_follow_the_datasheets() {
     let ic = |pn: &str| find_pulser(pn).expect("catalogued");
-    assert_eq!(ic("HV7355K6-G").schemes, &[SwitchingScheme::TwoLevel]);
+    assert!(ic("HV7355K6-G").schemes().eq([SwitchingScheme::TwoLevel]));
     assert_eq!(
         ic("HV7355K6-G").default_scheme(),
         Some(SwitchingScheme::TwoLevel)

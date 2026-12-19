@@ -1,11 +1,32 @@
-//! The [`PulserIc`] datasheet record, the [`StockStatus`] availability enum, and the per-IC derived
-//! property accessors (pin capacitance, supply/signal pin counts, decoupling, package and board
+//! The [`PulserIc`] datasheet record, its per-scheme [`DriveMode`] rows, the [`StockStatus`]
+//! availability enum, and the per-IC derived property accessors (pin capacitance, supply/signal pin counts, decoupling, package and board
 //! area). All fields are `&'static str` / scalar / `&'static [_]`, so `PulserIc` is fully
 //! const-constructible — the catalog table is a compile-time `static`.
 
 use aequitas::systems::si::quantities::ElectricPotential;
 
-use crate::driver::{select_scheme, LevelChoice, SwitchingScheme, VoltageDerating, VoltageRange};
+use crate::driver::{
+    select_scheme, LevelChoice, PulserOp, SwitchingScheme, VoltageDerating, VoltageRange,
+};
+
+/// Clamp/body-diode reverse-recovery charge (C) the loss model assumes for every catalogued part;
+/// no source in the catalog gives a per-part figure, so the comparison and the energy budget share
+/// this one model estimate through [`PulserIc::operating_point`].
+const Q_RR_MODEL_C: f64 = 5.0e-9;
+
+/// One drive waveform an IC supports and the peak output current its datasheet gives for it.
+///
+/// The current is per scheme because a part's output stage is configured differently per
+/// waveform: STHVUP32 parallels its four half-bridges for 3-level drive (±800 mA) but drives them
+/// independently for 5-level drive, ±400 mA at most (#1915).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DriveMode {
+    /// The waveform; a [`SwitchingScheme::MultiLevel`] entry carries its charge-recycling
+    /// efficiency (#1875).
+    pub scheme: SwitchingScheme,
+    /// Peak source/sink output current per channel in this waveform (A).
+    pub peak_current_a: f64,
+}
 
 /// Ultrasound pulser IC parametric model.
 #[derive(Debug, Clone)]
@@ -20,15 +41,13 @@ pub struct PulserIc {
     /// [`VoltageRange::unipolar`], `0 to ±100 V` [`VoltageRange::bipolar`]); a drive's `V_pp` is
     /// compared with it through [`PulserIc::scheme_for`] (#1909).
     pub output_range: VoltageRange,
-    /// Maximum per-channel current (A).
-    pub i_max_a: f64,
     /// Output on-resistance per channel, charge path (Ω).
     pub r_on_ohm: f64,
     /// Output on-resistance per channel, discharge path (Ω).
     pub r_on_disch_ohm: f64,
-    /// Drive waveforms the IC supports, from its datasheet, ordered by level count; a
-    /// [`SwitchingScheme::MultiLevel`] entry carries its charge-recycling efficiency (#1875).
-    pub schemes: &'static [SwitchingScheme],
+    /// Drive waveforms the IC supports, from its datasheet, ordered by level count, each with its
+    /// peak output current ([`DriveMode`], #1915).
+    pub drive_modes: &'static [DriveMode],
     /// Integrated T/R switch for receive mode.
     pub tr_switch: bool,
     /// Integrated beamforming delay memory (channels × words).
@@ -58,19 +77,39 @@ pub struct PulserIc {
     pub i_supply_per_ch_ma: f64,
     /// Whether integrated pattern memory exists.
     pub pattern_memory: bool,
+    /// Per-channel output pin capacitance including ESD and PCB parasitics (pF), for load-aware
+    /// routing and loss computation.
+    pub output_pin_capacitance_pf: f64,
+    /// Recommended decoupling capacitance per channel (µF).
+    pub decoupling_per_ch_uf: f64,
 }
 
 impl PulserIc {
+    /// The supported drive waveforms, in [`PulserIc::drive_modes`] order.
+    pub fn schemes(&self) -> impl Iterator<Item = SwitchingScheme> + '_ {
+        self.drive_modes.iter().map(|m| m.scheme)
+    }
+
+    /// Peak output current per channel (A) the datasheet gives for `scheme`, or `None` when the
+    /// IC does not support it (#1915).
+    #[must_use]
+    pub fn peak_current_a(&self, scheme: SwitchingScheme) -> Option<f64> {
+        self.drive_modes
+            .iter()
+            .find(|m| m.scheme == scheme)
+            .map(|m| m.peak_current_a)
+    }
+
     /// Largest number of output levels the IC drives (0 if it lists no scheme).
     #[must_use]
     pub fn max_levels(&self) -> usize {
-        self.schemes.iter().map(|s| s.n_levels()).max().unwrap_or(0)
+        self.schemes().map(|s| s.n_levels()).max().unwrap_or(0)
     }
 
     /// The supported scheme `choice` names, or `None` when the IC has none with that level count.
     #[must_use]
     pub fn scheme(&self, choice: LevelChoice) -> Option<SwitchingScheme> {
-        select_scheme(self.schemes.iter().copied(), choice)
+        select_scheme(self.schemes(), choice)
     }
 
     /// The supported scheme `choice` names among those whose `v_pp` drive fits
@@ -96,12 +135,38 @@ impl PulserIc {
     ) -> Option<SwitchingScheme> {
         let rails = self.output_range.derated(derating);
         select_scheme(
-            self.schemes
-                .iter()
-                .copied()
+            self.schemes()
                 .filter(|&s| rails.excursion(s, v_pp).is_some()),
             choice,
         )
+    }
+
+    /// The loss-model operating point of one channel of this IC driving `c_load_f` through `v_pp`
+    /// with `scheme` behind an `r_series_ohm` damping resistor. On-resistance, gate charge and
+    /// gate-drive voltage come from the catalog, so every caller evaluates a part the same way
+    /// (#1915). `scheme` is taken as given; pick it with [`PulserIc::scheme_for`].
+    #[must_use]
+    pub fn operating_point(
+        &self,
+        scheme: SwitchingScheme,
+        drive_hz: f64,
+        duty: f64,
+        c_load_f: f64,
+        v_pp: f64,
+        r_series_ohm: f64,
+    ) -> PulserOp {
+        PulserOp {
+            drive_hz,
+            duty,
+            c_load_f,
+            v_pp,
+            scheme,
+            r_on_ohm: self.r_on_ohm,
+            r_series_ohm,
+            q_g_c: self.q_g_nc * 1.0e-9,
+            v_gate: self.v_gate_v,
+            q_rr_c: Q_RR_MODEL_C,
+        }
     }
 
     /// Number of supply rails: the one or two high-voltage output rails plus the low-voltage
@@ -122,7 +187,7 @@ impl PulserIc {
     /// Whether any supported scheme recycles charge between levels (`cr_efficiency > 0`).
     #[must_use]
     pub fn charge_recycling(&self) -> bool {
-        self.schemes.iter().any(|s| s.cr_efficiency() > 0.0)
+        self.schemes().any(|s| s.cr_efficiency() > 0.0)
     }
 }
 
@@ -137,19 +202,11 @@ pub enum StockStatus {
     Nrfnd,
 }
 
-/// Per-channel output pin capacitance including ESD and PCB parasitics (pF).
-/// Used for load-aware routing and loss computation.
+/// Per-channel output pin capacitance including ESD and PCB parasitics (pF): the catalog's
+/// [`PulserIc::output_pin_capacitance_pf`]. Used for load-aware routing and loss computation.
 #[must_use]
 pub fn output_pin_capacitance_pf(part: &PulserIc) -> f64 {
-    match part.part_number {
-        "HV7355K6-G" => 15.0,
-        "STHVUP32" => 8.0,
-        "MAX14815" => 6.0,
-        "STHV748S" => 10.0,
-        "MD1715" => 20.0,
-        "HV7360" => 5.0,
-        _ => 12.0,
-    }
+    part.output_pin_capacitance_pf
 }
 
 /// Number of supply pins per channel — drives PDN complexity.
@@ -158,18 +215,11 @@ pub fn supply_pins_per_ch(part: &PulserIc) -> usize {
     part.supply_rail_count() * 2
 }
 
-/// Recommended decoupling capacitance per channel (µF).
+/// Recommended decoupling capacitance per channel (µF): the catalog's
+/// [`PulserIc::decoupling_per_ch_uf`].
 #[must_use]
 pub fn decoupling_per_ch_uf(part: &PulserIc) -> f64 {
-    match part.part_number {
-        "HV7355K6-G" => 1.0,
-        "STHVUP32" => 0.47,
-        "MAX14815" => 0.33,
-        "STHV748S" => 0.47,
-        "MD1715" => 2.2,
-        "HV7360" => 0.22,
-        _ => 1.0,
-    }
+    part.decoupling_per_ch_uf
 }
 
 /// Per-channel pin count for high-level topology / fanout estimation.

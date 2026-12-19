@@ -120,10 +120,7 @@ pub fn nlevel_efficiency(
 #[must_use]
 pub fn typical_cr_efficiency(part_number: &str) -> f64 {
     crate::component_db::find_pulser(part_number).map_or(0.0, |ic| {
-        ic.schemes
-            .iter()
-            .map(|s| s.cr_efficiency())
-            .fold(0.0, f64::max)
+        ic.schemes().map(|s| s.cr_efficiency()).fold(0.0, f64::max)
     })
 }
 

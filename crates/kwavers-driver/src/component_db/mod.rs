@@ -55,5 +55,5 @@ pub use compare::{
 pub use dcdc::{available_dcdc_modules, DcDcModule};
 pub use pulser_ic::{
     board_area_per_n_channels_mm2, decoupling_per_ch_uf, output_pin_capacitance_pf, pkg_area_mm2,
-    signal_pins_per_ch, supply_pins_per_ch, PulserIc, StockStatus,
+    signal_pins_per_ch, supply_pins_per_ch, DriveMode, PulserIc, StockStatus,
 };
