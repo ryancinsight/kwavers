@@ -52,6 +52,7 @@ pub mod geometry;
 pub mod gmres;
 pub mod green;
 pub mod integrals;
+pub mod kernels;
 pub mod quadrature;
 pub mod singular;
 pub mod solver;

@@ -8,7 +8,6 @@
 
 mod assembler;
 mod config;
-mod kernels;
 #[cfg(test)]
 mod tests;
 
