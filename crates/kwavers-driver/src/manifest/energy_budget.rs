@@ -18,6 +18,9 @@ use super::resistor::ResistorPackage;
 pub struct EnergyBudgetInputs {
     /// Total transducer clamped capacitance (F) charged per cycle.
     pub c_load_f: f64,
+    /// Catalogued pulser IC on the board; the budget reads its gate charge and gate-drive voltage
+    /// (`find_pulser("HV7355K6-G")` for the v2 board) instead of hard-coding them (#1909).
+    pub pulser: &'static crate::PulserIc,
     /// HV7355 (or per-board equivalent) on-resistance (Ω).
     pub r_on_ohm: f64,
     /// Series damping resistor (Ω) per channel.
@@ -167,8 +170,8 @@ impl DriverManifest {
                 scheme: inputs.drive_scheme,
                 r_on_ohm: inputs.r_on_ohm,
                 r_series_ohm: inputs.r_series_ohm,
-                q_g_c: 20e-9, // HV7355 class
-                v_gate: 5.0,
+                q_g_c: inputs.pulser.q_g_nc * 1.0e-9,
+                v_gate: inputs.pulser.v_gate_v,
                 q_rr_c: 5e-9,
             };
             let d = crate::driver::pulser_dissipation(&op);

@@ -185,10 +185,15 @@ pub fn compare_drive_topologies(
 ) -> Vec<LevelComparison> {
     let p_dyn_3lv = dynamic_switching_loss_w(c_load_f, v_pp, freq_hz, duty, 3, 0.0);
 
+    // The catalog's efficiencies, one source (#1909).
     let configs = [
         (3, 0.0, "3-level return-to-zero"),
-        (5, 0.85, "5-level (STHVUP32/MAX14815)"),
-        (5, 0.70, "5-level (MD1715)"),
+        (
+            5,
+            crate::component_db::CR_INTEGRATED,
+            "5-level (STHVUP32/MAX14815)",
+        ),
+        (5, crate::component_db::CR_EXTERNAL_FET, "5-level (MD1715)"),
     ];
 
     configs
@@ -283,6 +288,9 @@ mod tests {
             comp[1].efficiency > comp[0].efficiency,
             "5-level with CR must beat 3-level"
         );
+        // #1909: the efficiencies are the catalog's, one source.
+        assert_eq!(comp[1].cr_efficiency, typical_cr_efficiency("STHVUP32"));
+        assert_eq!(comp[2].cr_efficiency, typical_cr_efficiency("MD1715"));
     }
 
     #[test]

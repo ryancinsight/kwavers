@@ -306,7 +306,8 @@ fn switching_schemes_match_the_staircase_energy_sum() {
     let loss = |s: SwitchingScheme| s.dynamic_loss_w(c, v_pp, f, duty);
     assert!((loss(SwitchingScheme::TwoLevel) - two).abs() < 1e-12);
     assert!((loss(SwitchingScheme::ReturnToZero) - rtz).abs() < 1e-12);
-    assert!((loss(SwitchingScheme::five_level(1.0)) - five).abs() < 1e-12);
+    let five_level = |cr| SwitchingScheme::five_level(cr).expect("efficiency in [0, 1]");
+    assert!((loss(five_level(1.0)) - five).abs() < 1e-12);
     assert!(
         (rtz - 0.5 * two).abs() < 1e-12,
         "return-to-zero halves the 2-level loss"
@@ -316,14 +317,27 @@ fn switching_schemes_match_the_staircase_energy_sum() {
         "ideal 5-level quarters it"
     );
     // Without recycling the intermediate rails save nothing over return-to-zero.
-    assert!((loss(SwitchingScheme::five_level(0.0)) - rtz).abs() < 1e-12);
-    assert_eq!(SwitchingScheme::five_level(0.7).n_levels(), 5);
-    assert!(SwitchingScheme::MultiLevel {
-        levels: 1,
-        cr_efficiency: 0.0
+    assert!((loss(five_level(0.0)) - rtz).abs() < 1e-12);
+    assert_eq!(five_level(0.7).n_levels(), 5);
+}
+
+/// #1909: a multi-level drive is built only through the checked constructor, so fewer than four
+/// levels (two and three are `TwoLevel` / `ReturnToZero`) and an efficiency outside `[0, 1]` are
+/// refused instead of reaching the loss formula (which returned NaN for `levels = 1`).
+#[test]
+fn multi_level_drive_is_validated() {
+    use crate::MultiLevelDrive;
+    for levels in 0..MultiLevelDrive::MIN_LEVELS {
+        assert_eq!(MultiLevelDrive::new(levels, 0.5), None, "{levels} levels");
     }
-    .loss_factor()
-    .is_nan());
+    for cr in [-0.01, 1.01, f64::NAN, f64::INFINITY] {
+        assert_eq!(MultiLevelDrive::new(5, cr), None, "η_cr = {cr}");
+        assert_eq!(SwitchingScheme::five_level(cr), None, "η_cr = {cr}");
+    }
+    let drive = MultiLevelDrive::new(4, 1.0).expect("valid");
+    assert_eq!((drive.levels(), drive.cr_efficiency()), (4, 1.0));
+    assert_eq!(SwitchingScheme::MultiLevel(drive).n_levels(), 4);
+    assert!(SwitchingScheme::MultiLevel(drive).loss_factor().is_finite());
 }
 
 /// #1875: the sweep and the IC comparison take the drive waveform instead of assuming two levels.

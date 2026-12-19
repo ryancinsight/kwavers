@@ -6,14 +6,17 @@
 //!
 //! # Component tiers
 //!
-//! | Part | Channels | Voltage | Topology | DigiKey status 2026 |
+//! | Part | Channels | Output range (max Vpp) | Topology | DigiKey status 2026 |
 //! |---|---|---|---|---|
-//! | HV7355 (Microchip) | 8 | 0 to +150V | 2-level unipolar | ✓ current design target |
-//! | STHVUP32 (ST) | 32 | ±100V | 3/5-level + beamformer | ✓ stocked |
-//! | MAX14815 (Analog) | 8 | 200Vpp | 5-level + T/R | ✓ stocked evaluation |
-//! | STHV748S (ST) | 4 | ±90V | 3/5-level rugged | ✓ stocked |
-//! | MD1715 (Microchip) | 2 | 200V | 5-level + ext FET | ✓ evaluation |
-//! | HV7360 (Microchip) | 1 | ±100V | 2/3-level | ✓ stocked |
+//! | HV7355 (Microchip) | 8 | 0 to +150 V (150) | 2-level unipolar | ✓ current design target |
+//! | STHVUP32 (ST) | 32 | ±100 V (200) | 3/5-level + beamformer + T/R | ✓ stocked |
+//! | MAX14815 (Analog) | 8 | ±100 V (200) | 5-level + T/R | ✓ stocked evaluation |
+//! | STHV748S (ST) | 4 | ±90 V (180) | 3/5-level + T/R | ✓ stocked |
+//! | MD1715 (Microchip) | 2 | ±100 V (200) | 5-level + TC8020 FETs | ✓ evaluation |
+//! | HV7360 (Microchip) | 1 | ±100 V (200) | 2/3-level | ✓ stocked |
+//!
+//! Every output range is a [`crate::VoltageRange`] (rails referred to ground), and a drive's
+//! peak-to-peak swing is placed inside it for its waveform before any comparison (#1909).
 //!
 //! Evidence tier: parametric data from manufacturer datasheets verified against
 //! DigiKey stock availability; value-semantic unit tests ground the comparison
@@ -42,8 +45,8 @@ mod pulser_ic;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use catalog::names_charge_recycling_ic;
 pub use catalog::{available_pulsers, find_pulser};
+pub(crate) use catalog::{names_charge_recycling_ic, CR_EXTERNAL_FET, CR_INTEGRATED};
 pub use compare::{
     compare_pulsers, compare_pulsers_at_levels, recommend_96ch_architecture, PulserComparison,
 };

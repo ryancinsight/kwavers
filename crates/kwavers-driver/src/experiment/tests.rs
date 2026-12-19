@@ -50,6 +50,7 @@ fn v2_budget(manifest: &DriverManifest) -> crate::manifest::EnergyBudgetReport {
     manifest
         .validate_v2_energy_budget(EnergyBudgetInputs {
             c_load_f: 50.0e-12,
+            pulser: crate::find_pulser("HV7355K6-G").expect("catalogued"),
             r_on_ohm: 15.0,
             r_series_ohm: 56.0,
             drive_scheme: crate::SwitchingScheme::TwoLevel,
@@ -299,6 +300,7 @@ fn run_experiment_rejects_non_v2_manifest() {
     m.tx_nets.truncate(48);
     let b = m.validate_v2_energy_budget(EnergyBudgetInputs {
         c_load_f: 50.0e-12,
+        pulser: crate::find_pulser("HV7355K6-G").expect("catalogued"),
         r_on_ohm: 15.0,
         r_series_ohm: 56.0,
         drive_scheme: crate::SwitchingScheme::TwoLevel,
@@ -449,6 +451,7 @@ fn energy_budget_follows_the_drive_scheme() {
     let budget = |drive_scheme| {
         m.validate_v2_energy_budget(EnergyBudgetInputs {
             c_load_f: 50.0e-12,
+            pulser: crate::find_pulser("HV7355K6-G").expect("catalogued"),
             r_on_ohm: 15.0,
             r_series_ohm: 56.0,
             drive_scheme,

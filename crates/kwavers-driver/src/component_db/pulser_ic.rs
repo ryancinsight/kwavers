@@ -3,7 +3,9 @@
 //! area). All fields are `&'static str` / scalar / `&'static [_]`, so `PulserIc` is fully
 //! const-constructible — the catalog table is a compile-time `static`.
 
-use crate::driver::{select_scheme, LevelChoice, SwitchingScheme};
+use aequitas::systems::si::quantities::ElectricPotential;
+
+use crate::driver::{select_scheme, LevelChoice, SwitchingScheme, VoltageRange};
 
 /// Ultrasound pulser IC parametric model.
 #[derive(Debug, Clone)]
@@ -14,8 +16,10 @@ pub struct PulserIc {
     pub vendor: &'static str,
     /// Number of independent output channels.
     pub channels: usize,
-    /// Maximum per-channel voltage swing (V).
-    pub v_max_v: f64,
+    /// Output-voltage rating referred to ground, as the datasheet quotes it (`0 to +150 V` is
+    /// [`VoltageRange::unipolar`], `0 to ±100 V` [`VoltageRange::bipolar`]); a drive's `V_pp` is
+    /// compared with it through [`PulserIc::scheme_for`] (#1909).
+    pub output_range: VoltageRange,
     /// Maximum per-channel current (A).
     pub i_max_a: f64,
     /// Output on-resistance per channel, charge path (Ω).
@@ -47,8 +51,9 @@ pub struct PulserIc {
     pub cost_per_ch_usd: f64,
     /// DigiKey stock status.
     pub stock_status: StockStatus,
-    /// Typical supply voltages (V).
-    pub supplies: &'static [f64],
+    /// Low-voltage (logic, gate-drive, bias) supplies (V). The high-voltage rails are the
+    /// [`PulserIc::output_range`] rails and are not repeated here (#1909).
+    pub low_voltage_supplies: &'static [f64],
     /// Supply current per channel at max frequency (mA).
     pub i_supply_per_ch_ma: f64,
     /// Whether integrated pattern memory exists.
@@ -65,7 +70,32 @@ impl PulserIc {
     /// The supported scheme `choice` names, or `None` when the IC has none with that level count.
     #[must_use]
     pub fn scheme(&self, choice: LevelChoice) -> Option<SwitchingScheme> {
-        select_scheme(self.schemes, choice)
+        select_scheme(self.schemes.iter().copied(), choice)
+    }
+
+    /// The supported scheme `choice` names among those whose `v_pp` drive fits
+    /// [`PulserIc::output_range`] ([`VoltageRange::excursion`]); `None` when none fits (#1909).
+    /// `LowestLoss` therefore falls back to two-level when only the full rail span reaches `v_pp`.
+    #[must_use]
+    pub fn scheme_for(
+        &self,
+        choice: LevelChoice,
+        v_pp: ElectricPotential,
+    ) -> Option<SwitchingScheme> {
+        select_scheme(
+            self.schemes
+                .iter()
+                .copied()
+                .filter(|&s| self.output_range.excursion(s, v_pp).is_some()),
+            choice,
+        )
+    }
+
+    /// Number of supply rails: the one or two high-voltage output rails plus the low-voltage
+    /// supplies.
+    #[must_use]
+    pub fn supply_rail_count(&self) -> usize {
+        self.output_range.rail_count() + self.low_voltage_supplies.len()
     }
 
     /// The IC's default drive waveform: its lowest-loss supported scheme (fewest levels on a
@@ -112,7 +142,7 @@ pub fn output_pin_capacitance_pf(part: &PulserIc) -> f64 {
 /// Number of supply pins per channel — drives PDN complexity.
 #[must_use]
 pub fn supply_pins_per_ch(part: &PulserIc) -> usize {
-    part.supplies.len() * 2
+    part.supply_rail_count() * 2
 }
 
 /// Recommended decoupling capacitance per channel (µF).
@@ -133,7 +163,7 @@ pub fn decoupling_per_ch_uf(part: &PulserIc) -> f64 {
 #[must_use]
 pub fn signal_pins_per_ch(part: &PulserIc) -> usize {
     let base = if part.beamforming_mem.is_some() { 4 } else { 3 };
-    base + usize::from(part.tr_switch) + part.supplies.len()
+    base + usize::from(part.tr_switch) + part.supply_rail_count()
 }
 
 /// Area (mm²) of one instance in the given package.
