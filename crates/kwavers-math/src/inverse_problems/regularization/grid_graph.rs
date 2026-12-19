@@ -70,11 +70,7 @@ impl<const N: usize> GridGraph<N> {
     /// Returns `Err` if a spacing is not finite and positive, `N` exceeds the
     /// 15 directions a graph holds, or the voxel count overflows `usize`.
     pub fn new(shape: [usize; N], spacing: [f64; N]) -> KwaversResult<Self> {
-        if let Some(h) = spacing.iter().find(|h| !h.is_finite() || **h <= 0.0) {
-            return Err(KwaversError::InvalidInput(format!(
-                "grid graph spacing must be finite and positive, got {h} in {spacing:?}"
-            )));
-        }
+        validate_spacing(spacing)?;
         if N > MAX_DIRECTIONS {
             return Err(KwaversError::InvalidInput(format!(
                 "grid graph holds at most {MAX_DIRECTIONS} axes, got {N}"
@@ -142,6 +138,22 @@ impl<const N: usize> GridGraph<N> {
             }
         }
         self.rebuild_edges();
+        Ok(self)
+    }
+
+    /// The same graph (stencil, edges and frozen voxels) with every scale
+    /// rebuilt for `spacing`: `s_d = 1/|δ_d ⊙ h|`. `with_spacing([1.0; N])`
+    /// measures the differences in grid cells, the units of a per-cell
+    /// weight ([`super::RegularizationWeight::PerCell`]).
+    ///
+    /// # Errors
+    /// Returns `Err` if a spacing is not finite and positive.
+    pub fn with_spacing(mut self, spacing: [f64; N]) -> KwaversResult<Self> {
+        validate_spacing(spacing)?;
+        self.spacing = spacing;
+        for direction in &mut self.directions {
+            direction.scale = 1.0 / offset_length(direction.offset, spacing);
+        }
         Ok(self)
     }
 
@@ -257,14 +269,10 @@ impl<const N: usize> GridGraph<N> {
         let flat = (0..N)
             .map(|a| offset[a] * self.strides[a] as isize)
             .sum::<isize>();
-        let length = (0..N)
-            .map(|a| (offset[a] as f64 * self.spacing[a]).powi(2))
-            .sum::<f64>()
-            .sqrt();
         self.directions.push(Direction {
             offset,
             flat,
-            scale: 1.0 / length,
+            scale: 1.0 / offset_length(offset, self.spacing),
         });
     }
 
@@ -299,6 +307,24 @@ impl<const N: usize> GridGraph<N> {
             }
         }
     }
+}
+
+/// Reject a spacing that is not finite and positive on every axis.
+fn validate_spacing<const N: usize>(spacing: [f64; N]) -> KwaversResult<()> {
+    match spacing.iter().find(|h| !h.is_finite() || **h <= 0.0) {
+        Some(h) => Err(KwaversError::InvalidInput(format!(
+            "grid graph spacing must be finite and positive, got {h} in {spacing:?}"
+        ))),
+        None => Ok(()),
+    }
+}
+
+/// Physical length `|δ ⊙ h|` of a stencil offset.
+fn offset_length<const N: usize>(offset: [isize; N], spacing: [f64; N]) -> f64 {
+    (0..N)
+        .map(|a| (offset[a] as f64 * spacing[a]).powi(2))
+        .sum::<f64>()
+        .sqrt()
 }
 
 /// Run `f` on the row-major values of `view`: its own slice when it is

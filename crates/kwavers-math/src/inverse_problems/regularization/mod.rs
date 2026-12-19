@@ -17,6 +17,7 @@ pub mod regularizer;
 mod smoothness;
 mod total_variation;
 mod tv_proximal;
+mod weight;
 
 #[cfg(test)]
 mod tests;
@@ -28,6 +29,8 @@ mod tests_proximal;
 mod tests_tv;
 #[cfg(test)]
 mod tests_tv_proximal;
+#[cfg(test)]
+mod tests_weight;
 
 pub use compact_graph::CompactGridGraph;
 pub use config::RegularizationConfig;
@@ -39,3 +42,4 @@ pub use regularizer::{
 pub use smoothness::{add_smoothness_gradient, smoothness_energy};
 pub use total_variation::{add_tv_gradient, tv_energy};
 pub use tv_proximal::{TvCertificate, TvProximal, TvProximalSolution};
+pub use weight::RegularizationWeight;

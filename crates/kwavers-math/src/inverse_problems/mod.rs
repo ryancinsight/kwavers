@@ -21,5 +21,6 @@ pub use pnp::tv_denoise_chambolle;
 pub use regularization::{
     add_smoothness_gradient, add_tv_gradient, smoothness_energy, soft_threshold, tv_energy,
     CompactGridGraph, GridGraph, ModelRegularizer, ModelRegularizer1D, ModelRegularizer2D,
-    ModelRegularizer3D, RegularizationConfig, TvCertificate, TvProximal, TvProximalSolution,
+    ModelRegularizer3D, RegularizationConfig, RegularizationWeight, TvCertificate, TvProximal,
+    TvProximalSolution,
 };
