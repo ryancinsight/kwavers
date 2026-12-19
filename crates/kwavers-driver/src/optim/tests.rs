@@ -11,7 +11,7 @@ fn hv7355_op() -> PulserOp {
         duty: 0.5,
         c_load_f: 50e-12,
         v_pp: 150.0,
-        n_levels: 2,
+        scheme: crate::SwitchingScheme::TwoLevel,
         r_on_ohm: 8.0,
         r_series_ohm: 56.0,
         q_g_c: 20e-9,

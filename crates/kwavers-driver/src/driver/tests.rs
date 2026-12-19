@@ -11,7 +11,7 @@ fn op() -> PulserOp {
         duty: 1.0,
         c_load_f: 50e-12,
         v_pp: 150.0,
-        n_levels: 2,
+        scheme: SwitchingScheme::TwoLevel,
         r_on_ohm: 8.0,      // HV7355 P-channel on-resistance
         r_series_ohm: 56.0, // series damping resistor
         q_g_c: 20e-9,
@@ -44,14 +44,13 @@ fn dynamic_loss_follows_the_drive_waveform() {
     let edge = |dv: f64| 0.5 * 50e-12 * dv * dv * 2.0e6;
     let direct = pulser_dissipation(&op());
     let rtz = pulser_dissipation(&PulserOp {
-        n_levels: 3,
+        scheme: SwitchingScheme::ReturnToZero,
         ..op()
     });
     assert!((direct.dynamic_total - 2.0 * edge(150.0)).abs() < 1e-12);
     assert!((rtz.dynamic_total - 4.0 * edge(75.0)).abs() < 1e-12);
     let ssot = crate::dynamic_switching_loss_w(50e-12, 150.0, 2.0e6, 1.0, 3, 0.0);
     assert!((rtz.dynamic_total - ssot).abs() < 1e-15);
-    assert_eq!(DIRECT_SWITCHING_LEVELS, 2);
 }
 
 #[test]
@@ -165,7 +164,20 @@ fn matching_lifts_efficiency() {
 #[test]
 fn sweep_produces_n_points() {
     let sweep = sweep_driver_loss(
-        1.0e6, 3.0e6, 5, 50e-12, 150.0, 8.0, 56.0, 20e-9, 5.0, 5e-9, 0.05, 40.0, 1.0,
+        1.0e6,
+        3.0e6,
+        5,
+        50e-12,
+        150.0,
+        8.0,
+        56.0,
+        20e-9,
+        5.0,
+        5e-9,
+        0.05,
+        40.0,
+        1.0,
+        SwitchingScheme::TwoLevel,
     );
     assert_eq!(sweep.len(), 5);
     // Points should be in ascending frequency order.
@@ -181,7 +193,20 @@ fn sweep_produces_n_points() {
 #[test]
 fn find_best_freq_returns_min_loss() {
     let sweep = sweep_driver_loss(
-        1.0e6, 3.0e6, 5, 50e-12, 150.0, 8.0, 56.0, 20e-9, 5.0, 5e-9, 0.05, 40.0, 1.0,
+        1.0e6,
+        3.0e6,
+        5,
+        50e-12,
+        150.0,
+        8.0,
+        56.0,
+        20e-9,
+        5.0,
+        5e-9,
+        0.05,
+        40.0,
+        1.0,
+        SwitchingScheme::TwoLevel,
     );
     let best = find_best_freq(&sweep).expect("sweep has points");
     // All others should have >= total_device_w.
@@ -203,7 +228,10 @@ fn compare_driver_ics_ranks_by_efficiency() {
         0.05,
         40.0,
         1.0,
-        &[("HV7355", 8.0, 20e-9), ("STHV748S", 3.5, 30e-9)],
+        &[
+            ("HV7355", 8.0, 20e-9, SwitchingScheme::TwoLevel),
+            ("STHV748S", 3.5, 30e-9, SwitchingScheme::TwoLevel),
+        ],
     );
     assert_eq!(comps.len(), 2);
     // At this operating point STHV748S's larger Q_g (30 nC) adds 0.1 W
@@ -256,4 +284,78 @@ fn thermally_derated_efficiency_decreases_with_temperature() {
         (eta_ref - eta_baseline).abs() < 1e-9,
         "at T_ref derated efficiency must match cold model"
     );
+}
+
+/// #1875: every scheme's dynamic loss is the staircase sum of `½·C·ΔV²` over its edges
+/// (Svensson & Koller 1994). Two-level: two `V_pp` edges; return-to-zero `0 → +V → 0 → −V → 0`:
+/// four `V_pp/2` edges, half the two-level figure; ideal five-level: eight `V_pp/4` edges, a quarter.
+#[test]
+fn switching_schemes_match_the_staircase_energy_sum() {
+    let (c, v_pp, f, duty) = (50e-12, 150.0, 2.0e6, 0.5);
+    let staircase = |levels: &[f64]| {
+        let e: f64 = levels
+            .windows(2)
+            .map(|w| 0.5 * c * (w[1] - w[0]).powi(2))
+            .sum();
+        e * f * duty
+    };
+    let h = v_pp / 2.0;
+    let two = staircase(&[h, -h, h]);
+    let rtz = staircase(&[0.0, h, 0.0, -h, 0.0]);
+    let five = staircase(&[0.0, h / 2.0, h, h / 2.0, 0.0, -h / 2.0, -h, -h / 2.0, 0.0]);
+    let loss = |s: SwitchingScheme| s.dynamic_loss_w(c, v_pp, f, duty);
+    assert!((loss(SwitchingScheme::TwoLevel) - two).abs() < 1e-12);
+    assert!((loss(SwitchingScheme::ReturnToZero) - rtz).abs() < 1e-12);
+    assert!((loss(SwitchingScheme::five_level(1.0)) - five).abs() < 1e-12);
+    assert!(
+        (rtz - 0.5 * two).abs() < 1e-12,
+        "return-to-zero halves the 2-level loss"
+    );
+    assert!(
+        (five - 0.25 * two).abs() < 1e-12,
+        "ideal 5-level quarters it"
+    );
+    // Without recycling the intermediate rails save nothing over return-to-zero.
+    assert!((loss(SwitchingScheme::five_level(0.0)) - rtz).abs() < 1e-12);
+    assert_eq!(SwitchingScheme::five_level(0.7).n_levels(), 5);
+    assert!(SwitchingScheme::MultiLevel {
+        levels: 1,
+        cr_efficiency: 0.0
+    }
+    .loss_factor()
+    .is_nan());
+}
+
+/// #1875: the sweep and the IC comparison take the drive waveform instead of assuming two levels.
+#[test]
+fn sweep_and_ic_comparison_follow_the_scheme() {
+    let sweep = |s| {
+        sweep_driver_loss(
+            1.0e6, 3.0e6, 3, 50e-12, 150.0, 8.0, 56.0, 20e-9, 5.0, 5e-9, 0.05, 40.0, 1.0, s,
+        )
+    };
+    let (two, rtz) = (
+        sweep(SwitchingScheme::TwoLevel),
+        sweep(SwitchingScheme::ReturnToZero),
+    );
+    for (a, b) in two.iter().zip(&rtz) {
+        assert!((b.dynamic_loss_w - 0.5 * a.dynamic_loss_w).abs() < 1e-12);
+    }
+    let comps = compare_driver_ics_at(
+        2.0e6,
+        50e-12,
+        150.0,
+        56.0,
+        5.0,
+        5e-9,
+        0.05,
+        40.0,
+        1.0,
+        &[
+            ("2L", 8.0, 20e-9, SwitchingScheme::TwoLevel),
+            ("RTZ", 8.0, 20e-9, SwitchingScheme::ReturnToZero),
+        ],
+    );
+    assert!((comps[1].device_w - 0.5 * comps[0].device_w).abs() < 1e-12);
+    assert!(comps[1].efficiency > comps[0].efficiency);
 }

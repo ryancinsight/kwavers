@@ -1,0 +1,48 @@
+name: Photoacoustic qualification
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'crates/kwavers-solver/src/inverse/reconstruction/photoacoustic/**'
+      - '.github/workflows/photoacoustic-qualification.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pa-qualification-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  numerical-release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: "0"
+      # Benchmark both operators in the same optimized executable, avoiding
+      # cross-crate LTO's unrelated build-time and memory overhead.
+      CARGO_PROFILE_RELEASE_LTO: "false"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: ./.github/actions/install-system-dependencies
+        with:
+          packages: libfontconfig1-dev
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: 1.97.0
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+        with:
+          shared-key: kwavers-pa-qualification
+          save-if: false
+      - name: Independent physical and algebraic regression suite
+        run: cargo test --locked --release -p kwavers-solver --lib photoacoustic -- --nocapture --test-threads=1
+      - name: Format check
+        if: ${{ !cancelled() }}
+        run: cargo fmt --all -- --check
+      - name: Solver lint
+        run: cargo clippy --locked -p kwavers-solver --lib --tests

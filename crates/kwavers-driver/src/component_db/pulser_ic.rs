@@ -1,7 +1,9 @@
 //! The [`PulserIc`] datasheet record, the [`StockStatus`] availability enum, and the per-IC derived
 //! property accessors (pin capacitance, supply/signal pin counts, decoupling, package and board
-//! area). All fields are `&'static str` / scalar / `&'static [f64]`, so `PulserIc` is fully
+//! area). All fields are `&'static str` / scalar / `&'static [_]`, so `PulserIc` is fully
 //! const-constructible — the catalog table is a compile-time `static`.
+
+use crate::driver::{select_scheme, LevelChoice, SwitchingScheme};
 
 /// Ultrasound pulser IC parametric model.
 #[derive(Debug, Clone)]
@@ -20,8 +22,9 @@ pub struct PulserIc {
     pub r_on_ohm: f64,
     /// Output on-resistance per channel, discharge path (Ω).
     pub r_on_disch_ohm: f64,
-    /// Number of output voltage levels (2, 3, or 5).
-    pub n_levels: usize,
+    /// Drive waveforms the IC supports, from its datasheet, ordered by level count; a
+    /// [`SwitchingScheme::MultiLevel`] entry carries its charge-recycling efficiency (#1875).
+    pub schemes: &'static [SwitchingScheme],
     /// Integrated T/R switch for receive mode.
     pub tr_switch: bool,
     /// Integrated beamforming delay memory (channels × words).
@@ -48,10 +51,36 @@ pub struct PulserIc {
     pub supplies: &'static [f64],
     /// Supply current per channel at max frequency (mA).
     pub i_supply_per_ch_ma: f64,
-    /// Whether charge-recycling is supported between levels.
-    pub charge_recycling: bool,
     /// Whether integrated pattern memory exists.
     pub pattern_memory: bool,
+}
+
+impl PulserIc {
+    /// Largest number of output levels the IC drives (0 if it lists no scheme).
+    #[must_use]
+    pub fn max_levels(&self) -> usize {
+        self.schemes.iter().map(|s| s.n_levels()).max().unwrap_or(0)
+    }
+
+    /// The supported scheme `choice` names, or `None` when the IC has none with that level count.
+    #[must_use]
+    pub fn scheme(&self, choice: LevelChoice) -> Option<SwitchingScheme> {
+        select_scheme(self.schemes, choice)
+    }
+
+    /// The IC's default drive waveform: its lowest-loss supported scheme (fewest levels on a
+    /// tie), e.g. two-level for the unipolar HV7355 and five-level with recycling for STHVUP32.
+    /// `None` only for an IC that lists no scheme.
+    #[must_use]
+    pub fn default_scheme(&self) -> Option<SwitchingScheme> {
+        self.scheme(LevelChoice::LowestLoss)
+    }
+
+    /// Whether any supported scheme recycles charge between levels (`cr_efficiency > 0`).
+    #[must_use]
+    pub fn charge_recycling(&self) -> bool {
+        self.schemes.iter().any(|s| s.cr_efficiency() > 0.0)
+    }
 }
 
 /// DigiKey stock availability.

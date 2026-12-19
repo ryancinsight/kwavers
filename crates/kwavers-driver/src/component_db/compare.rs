@@ -1,7 +1,7 @@
 //! Candidate-IC comparison and the 96-channel recommendation: filter the catalog to viable parts,
 //! run each through the pulser loss model, and rank by a composite cost/power/area/routing score.
 
-use crate::driver::{pulser_dissipation, PulserOp};
+use crate::driver::{pulser_dissipation, LevelChoice, PulserOp, SwitchingScheme};
 
 use super::catalog::available_pulsers;
 use super::pulser_ic::{board_area_per_n_channels_mm2, StockStatus};
@@ -19,6 +19,8 @@ pub struct PulserComparison {
     pub total_cost_usd: f64,
     /// Combined package footprint area for all ICs (mm²).
     pub total_pkg_area_mm2: f64,
+    /// Drive waveform the IC was evaluated with (#1875).
+    pub scheme: SwitchingScheme,
     /// Total power dissipated across all ICs at the operating point (W).
     pub total_dissipation_w: f64,
     /// True if the IC includes an integrated beamforming delay block.
@@ -35,7 +37,8 @@ pub struct PulserComparison {
     pub score: f64,
 }
 
-/// Compare pulser IC candidates for a given channel count and operating point.
+/// Compare pulser IC candidates for a given channel count and operating point, each driven with
+/// its own default waveform ([`super::PulserIc::default_scheme`]).
 /// Returns a list of viable candidates ranked by composite score (lower is better).
 #[must_use]
 pub fn compare_pulsers(
@@ -45,20 +48,42 @@ pub fn compare_pulsers(
     duty: f64,
     c_load_pf: f64,
 ) -> Vec<PulserComparison> {
+    compare_pulsers_at_levels(
+        n_channels,
+        v_drive_v,
+        f_drive_mhz,
+        duty,
+        c_load_pf,
+        LevelChoice::LowestLoss,
+    )
+}
+
+/// [`compare_pulsers`] with the drive waveform `levels` picks from each IC's supported schemes
+/// (`LevelChoice::Levels(3)` compares every return-to-zero-capable part as return-to-zero); ICs
+/// that cannot drive it are left out (#1875).
+#[must_use]
+pub fn compare_pulsers_at_levels(
+    n_channels: usize,
+    v_drive_v: f64,
+    f_drive_mhz: f64,
+    duty: f64,
+    c_load_pf: f64,
+    levels: LevelChoice,
+) -> Vec<PulserComparison> {
     let mut results: Vec<PulserComparison> = available_pulsers()
         .iter()
         .filter(|ic| ic.stock_status == StockStatus::Active)
         .filter(|ic| ic.v_max_v >= v_drive_v)
         .filter(|ic| ic.f_max_mhz >= f_drive_mhz)
-        .map(|ic| {
+        .filter_map(|ic| ic.scheme(levels).map(|scheme| (ic, scheme)))
+        .map(|(ic, scheme)| {
             let ics_required = n_channels.div_ceil(ic.channels);
             let op = PulserOp {
                 drive_hz: f_drive_mhz * 1.0e6,
                 duty,
                 c_load_f: c_load_pf * 1.0e-12,
                 v_pp: v_drive_v,
-                // Direct ±V switching whatever `ic.n_levels` offers (#1846).
-                n_levels: crate::driver::DIRECT_SWITCHING_LEVELS,
+                scheme,
                 r_on_ohm: ic.r_on_ohm,
                 r_series_ohm: 56.0,
                 q_g_c: ic.q_g_nc * 1.0e-9,
@@ -108,9 +133,6 @@ pub fn compare_pulsers(
             if tr_switch_integrated {
                 score *= 0.90;
             }
-            if ic.charge_recycling {
-                score *= 0.92;
-            }
 
             PulserComparison {
                 part_number: ic.part_number,
@@ -118,10 +140,11 @@ pub fn compare_pulsers(
                 ics_required,
                 total_cost_usd,
                 total_pkg_area_mm2,
+                scheme,
                 total_dissipation_w,
                 beamformer_integrated,
                 tr_switch_integrated,
-                charge_recycling_enabled: ic.charge_recycling,
+                charge_recycling_enabled: scheme.cr_efficiency() > 0.0,
                 pcb_layers_estimate,
                 routed_vias_estimate,
                 score,

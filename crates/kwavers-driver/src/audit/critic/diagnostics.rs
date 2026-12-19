@@ -53,10 +53,9 @@ pub fn charge_recycling_efficiency_audit(
     let p_cr = nlevel_dynamic_loss_w(p_3lv, n_levels, cr_efficiency);
     let saved = nlevel_power_saving_w(p_3lv, n_levels, cr_efficiency);
 
-    let has_nlevel_ic = lib.iter().any(|fp| {
-        let name = fp.name.to_uppercase();
-        name.contains("STHVUP32") || name.contains("MAX14815") || name.contains("MD1715")
-    });
+    let has_nlevel_ic = lib
+        .iter()
+        .any(|fp| crate::component_db::names_charge_recycling_ic(&fp.name));
 
     ChargeRecyclingReport {
         recovery_fraction: if p_3lv > 0.0 { saved / p_3lv } else { 0.0 },
