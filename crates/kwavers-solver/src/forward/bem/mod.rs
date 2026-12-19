@@ -51,6 +51,7 @@ pub mod field;
 pub mod geometry;
 pub mod gmres;
 pub mod green;
+mod hypersingular;
 pub mod integrals;
 pub mod kernels;
 pub mod quadrature;
