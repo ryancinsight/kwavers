@@ -37,11 +37,7 @@
 //! * `quantity` — the [`Unit`] trait, the `#[repr(transparent)]` [`Float<U>`] wrapper, and
 //!   [`approx_eq`].
 //! * `kinds` — the per-unit ZST kind markers + the concrete aliases ([`Hz`], [`Ohm`], …).
-//! * `factories` — SI-prefix constructors + the temperature (K/°C/°F) bridge (impls only).
-//! * `arithmetic` — same-unit/scalar/cross-unit dimensional algebra (impls only).
 
-mod arithmetic;
-mod factories;
 mod kinds;
 mod length;
 mod quantity;
