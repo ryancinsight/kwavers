@@ -9,14 +9,14 @@ use kwavers_math::fft::Complex64;
 fn test_burton_miller_config_creation() {
     let cfg = BurtonMillerConfig::new(100_000.0, SOUND_SPEED_WATER_SIM);
     assert!(cfg.wavenumber > 0.0);
-    assert!(cfg.coupling_alpha.norm() > 0.0);
+    assert!(cfg.alpha().norm() > 0.0);
 }
 
 #[test]
 fn test_burton_miller_config_custom_alpha() {
     let cfg = BurtonMillerConfig::new(100_000.0, SOUND_SPEED_WATER_SIM)
         .with_coupling_alpha(Complex64::new(0.0, 1.0));
-    assert_eq!(cfg.coupling_alpha, Complex64::new(0.0, 1.0));
+    assert_eq!(cfg.alpha(), Complex64::new(0.0, 1.0));
 }
 
 #[test]

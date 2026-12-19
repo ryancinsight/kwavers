@@ -8,8 +8,10 @@
 
 mod assembler;
 mod config;
+mod layout;
 #[cfg(test)]
 mod tests;
 
 pub use assembler::BurtonMillerAssembler;
-pub use config::BurtonMillerConfig;
+pub use config::{AcousticSide, BurtonMillerConfig, Coupling, Discretisation};
+pub use layout::{CollocationLayout, DISCONTINUOUS_OFFSET};

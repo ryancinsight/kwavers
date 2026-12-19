@@ -114,7 +114,7 @@ impl BurtonMillerAssembler {
         }
 
         let k = self.config.wavenumber;
-        let alpha = self.config.coupling_alpha;
+        let alpha = self.config.alpha();
         let half = Complex64::new(0.5, 0.0);
         let vertex_normals = compute_vertex_normals(boundary_nodes, elements);
         let mut h_matrix = Array2::zeros((n, n));
