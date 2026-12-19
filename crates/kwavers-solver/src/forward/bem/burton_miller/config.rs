@@ -85,7 +85,6 @@ pub enum Discretisation {
     /// permutations. Every collocation point is a smooth point of the
     /// (flat) surface, so both jump terms are exactly ½ and the hypersingular
     /// self-integral is a Guiggiani finite part.
-    #[default]
     DiscontinuousLinear,
     /// Continuous piecewise-linear elements tested by the same hat functions
     /// (Galerkin), one unknown per mesh node. The hypersingular operator is
@@ -94,7 +93,8 @@ pub enum Discretisation {
     /// integrated by Sauter–Schwab rules, so α ≠ 0 is fully supported. The
     /// L² error of the surface pressure is O(h²) (Aubin–Nitsche duality,
     /// Sauter & Schwab 2011, ch. 4), against O(h) for discontinuous
-    /// collocation of the HBIE.
+    /// collocation of the HBIE. This is the default.
+    #[default]
     GalerkinLinear,
 }
 
@@ -117,7 +117,7 @@ pub struct BurtonMillerConfig {
 
 impl BurtonMillerConfig {
     /// Exterior problem at `frequency` in a medium of `sound_speed`, with the
-    /// optimal coupling and discontinuous linear elements.
+    /// optimal coupling and Galerkin linear elements.
     #[must_use]
     pub fn new(frequency: f64, sound_speed: f64) -> Self {
         Self {
@@ -126,7 +126,7 @@ impl BurtonMillerConfig {
             sound_speed,
             coupling: Coupling::Optimal,
             side: AcousticSide::Exterior,
-            discretisation: Discretisation::DiscontinuousLinear,
+            discretisation: Discretisation::GalerkinLinear,
         }
     }
 

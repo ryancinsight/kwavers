@@ -58,8 +58,10 @@ pub struct BemConfig {
     /// Burton–Miller coupling rule of [`BemSolver::solve_rigid`]
     pub coupling: Coupling,
     /// Discretisation of [`BemSolver::solve_rigid`]:
-    /// [`Discretisation::DiscontinuousLinear`] collocation (default) or
-    /// [`Discretisation::GalerkinLinear`]
+    /// [`Discretisation::GalerkinLinear`] (default; second-order L² error,
+    /// about 10× more accurate per unknown on the rigid sphere at ka = π) or
+    /// [`Discretisation::DiscontinuousLinear`] collocation (cheaper assembly
+    /// per unknown, first-order HBIE)
     pub discretisation: Discretisation,
     /// Relative residual tolerance of the GMRES solve
     pub tolerance: f64,
@@ -78,7 +80,7 @@ impl Default for BemConfig {
             sound_speed: SOUND_SPEED_TISSUE,
             frequency: MHZ_TO_HZ,
             coupling: Coupling::Optimal,
-            discretisation: Discretisation::DiscontinuousLinear,
+            discretisation: Discretisation::GalerkinLinear,
             tolerance: 1e-8,
             max_iterations: 1000,
             use_direct_solver: false,

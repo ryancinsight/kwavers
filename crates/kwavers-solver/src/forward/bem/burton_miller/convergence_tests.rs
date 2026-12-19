@@ -13,7 +13,8 @@ fn hbie_residual(level: usize, k: f64) -> f64 {
     let build = |coupling| {
         let mut cfg = BurtonMillerConfig::new(1.0, 1.0)
             .with_coupling(coupling)
-            .with_side(AcousticSide::Interior);
+            .with_side(AcousticSide::Interior)
+            .with_discretisation(Discretisation::DiscontinuousLinear);
         cfg.wavenumber = k;
         BurtonMillerAssembler::new(cfg).assemble(&v, &t).unwrap()
     };
@@ -62,7 +63,8 @@ fn hbie_is_exact_for_representable_fields() {
         let build = |coupling| {
             let mut cfg = BurtonMillerConfig::new(1.0, 1.0)
                 .with_coupling(coupling)
-                .with_side(AcousticSide::Interior);
+                .with_side(AcousticSide::Interior)
+                .with_discretisation(Discretisation::DiscontinuousLinear);
             cfg.wavenumber = 0.0;
             BurtonMillerAssembler::new(cfg).assemble(&v, &t).unwrap()
         };
