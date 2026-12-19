@@ -2,7 +2,7 @@
 
 use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_grid::Grid;
-use kwavers_math::inverse_problems::add_smoothness_gradient;
+use kwavers_math::inverse_problems::{add_smoothness_gradient, GridGraph};
 use leto::{Array1, Array3};
 
 use super::super::time_of_flight::{volume_from_voxels, SparseTof};
@@ -262,10 +262,13 @@ impl IterationWorkspace {
 }
 
 impl IterativeMethods {
-    /// Smoothness descent step using the shared rank-generic Neumann graph
-    /// Laplacian (index space): x <- x - weight * D^T D x. Singleton axes
-    /// contribute no differences. Signed SIRT/ART images remain signed;
-    /// OSEM applies the nonnegative constraint after smoothing.
+    /// Smoothness descent step on the shared kwavers-math grid graph in voxel
+    /// units: x <- x - weight * D^T D x. The weight is a dimensionless
+    /// relaxation of the image (stable for weight * 4d <= 2, d the axes
+    /// longer than one cell), so the graph keeps unit spacing rather than the
+    /// grid's metres. Singleton axes contribute no differences. Signed
+    /// SIRT/ART images remain signed; OSEM applies the nonnegative constraint
+    /// after smoothing.
     pub(super) fn apply_regularization(
         &self,
         x: &mut Array1<f64>,
@@ -277,6 +280,7 @@ impl IterativeMethods {
         let model = volume_from_voxels(grid, x)?;
         let mut gradient = Array3::<f64>::zeros(model.shape());
         add_smoothness_gradient(
+            &GridGraph::unit(model.shape())?,
             gradient.view_mut(),
             model.view(),
             self.regularization_parameter,

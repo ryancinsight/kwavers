@@ -49,6 +49,7 @@ pub use acquisition::{
 
 use kwavers_core::error::KwaversResult;
 use kwavers_grid::Grid;
+use kwavers_math::inverse_problems::GridGraph;
 use kwavers_medium::Medium;
 use leto::Array3;
 
@@ -80,7 +81,11 @@ pub struct ElasticFwiConfig {
     pub step_size: f64,
     /// Tikhonov weight `λ_Tik` penalizing departure from the starting model.
     pub tikhonov_weight: f64,
-    /// Isotropic total-variation weight `λ_TV` (edge-preserving smoothing).
+    /// Isotropic total-variation weight `λ_TV` (edge-preserving smoothing)
+    /// of `λ_TV·Σ_c √(|∇μ|²_c + ε)`, with `∇μ` the forward differences divided
+    /// by the grid spacing (kwavers-math `GridGraph`, kwavers#1876): units of
+    /// objective per Pa/m per cell, independent of the resolution. A weight
+    /// tuned on per-cell differences before #1876 corresponds to `λ_TV·h`.
     pub tv_weight: f64,
     /// Radius \[cells] within which the gradient is zeroed around every source
     /// and receiver, suppressing the near-singular strain imprint that would
@@ -133,6 +138,8 @@ pub struct ElasticFwi {
     mu_start: Array3<f64>,
     /// Grid spacing `(dx, dy, dz)` \\[m\] for the strain operators.
     grid_spacing: (f64, f64, f64),
+    /// The physically spaced difference graph of the TV prior.
+    tv_graph: GridGraph<3>,
 }
 
 impl ElasticFwi {
@@ -153,12 +160,15 @@ impl ElasticFwi {
     ) -> KwaversResult<Self> {
         let mut solver = ElasticWaveSolver::new(grid, base_medium, swe_config)?;
         solver.set_mu(&mu_start)?;
+        let (dx, dy, dz) = grid.spacing();
+        let tv_graph = GridGraph::new(mu_start.shape(), [dx, dy, dz])?;
         Ok(Self {
             solver,
             config,
             observed,
             mu_start,
             grid_spacing: grid.spacing(),
+            tv_graph,
         })
     }
 

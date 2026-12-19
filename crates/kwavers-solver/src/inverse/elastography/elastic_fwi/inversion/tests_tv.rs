@@ -2,8 +2,9 @@
 //!
 //! The penalty is the smoothed isotropic TV of Rudin, Osher & Fatemi (1992,
 //! Physica D 60, eq. 2.1), `Σ_c √(|D⁺μ|²_c + ε²)` over **all** voxels with
-//! forward differences along x, y and z; the 2-D plane-strain case is
-//! `nz = 1`, where the z-differences vanish.
+//! forward differences along x, y and z, divided by the grid spacing
+//! (Pa/m, kwavers#1876); the 2-D plane-strain case is `nz = 1`, where the
+//! z-differences vanish.
 
 use super::{ElasticFwi, TV_EPS_SQ};
 use crate::forward::elastic::swe::{ElasticPointForce, ElasticWaveConfig};
@@ -13,11 +14,13 @@ use kwavers_medium::homogeneous::HomogeneousMedium;
 use leto::Array3;
 
 const MU_BG: f64 = 4000.0;
+/// Grid spacing of [`tv_only`] \[m\].
+const H: f64 = 1.0e-3;
 
 /// A tiny FWI engine whose only active term is `λ_TV = 1` TV.
 fn tv_only(shape: [usize; 3]) -> ElasticFwi {
     let [nx, ny, nz] = shape;
-    let g = Grid::new(nx, ny, nz, 1.0e-3, 1.0e-3, 1.0e-3).expect("grid");
+    let g = Grid::new(nx, ny, nz, H, H, H).expect("grid");
     let m = HomogeneousMedium::elastic_homogeneous(1000.0, 3.464_101_6, 2.0, &g).expect("medium");
     let swe = || ElasticWaveConfig {
         time_step: 0.0,
@@ -69,10 +72,10 @@ fn tv_penalty_includes_z_differences() {
     let shape = [4, 5, 6];
     let fwi = tv_only(shape);
     let ramp = Array3::from_shape_fn(shape, |[_, _, k]| MU_BG + 100.0 * k as f64);
-    // Every voxel below the last z-plane has |D⁺μ| = 100 exactly; the last
-    // plane has no forward difference (Neumann), so √ε² each.
+    // Every voxel below the last z-plane has |D⁺μ| = 100 Pa per cell, i.e.
+    // 100/H Pa/m; the last plane has no forward difference (Neumann), so √ε².
     let eps = TV_EPS_SQ.sqrt();
-    let expected = 4.0 * 5.0 * (5.0 * 100.0_f64.hypot(eps) + eps);
+    let expected = 4.0 * 5.0 * (5.0 * (100.0 / H).hypot(eps) + eps);
     let actual = fwi.regularization_penalty(&ramp);
     assert!(
         (actual - expected).abs() <= 1e-9 * expected,
@@ -119,12 +122,12 @@ fn tv_penalty_plane_strain_is_the_planar_functional() {
     for i in 0..6 {
         for j in 0..5 {
             let dx = if i + 1 < 6 {
-                mu[[i + 1, j, 0]] - mu[[i, j, 0]]
+                (mu[[i + 1, j, 0]] - mu[[i, j, 0]]) / H
             } else {
                 0.0
             };
             let dy = if j + 1 < 5 {
-                mu[[i, j + 1, 0]] - mu[[i, j, 0]]
+                (mu[[i, j + 1, 0]] - mu[[i, j, 0]]) / H
             } else {
                 0.0
             };

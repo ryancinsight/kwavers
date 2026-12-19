@@ -9,7 +9,7 @@ use leto_ops::application::optimization::LbfgsMemory;
 use super::{l2_misfit, sample_receivers, ElasticFwi};
 use crate::forward::elastic::swe::types::ElasticDisplacementSnapshot;
 
-/// Huber smoothing for the isotropic-TV denominator (`ε²`), in Pa².
+/// Huber smoothing for the isotropic-TV denominator (`ε²`), in (Pa/m)².
 const TV_EPS_SQ: f64 = 1.0e-6;
 
 impl ElasticFwi {
@@ -221,7 +221,8 @@ impl ElasticFwi {
 
     /// Regularization penalty `R(μ) = (λ_Tik/2)‖μ − μ₀‖² + λ_TV·TV(μ)`, with the
     /// isotropic smoothed TV `Σ_c √(|D⁺μ|²_c + ε²)` over every voxel and every
-    /// axis (x, y and z; plane strain is `nz = 1`), shared with kwavers-math
+    /// axis (x, y and z; plane strain is `nz = 1`), differences divided by the
+    /// grid spacing, on the kwavers-math grid graph
     /// (Rudin, Osher & Fatemi 1992, eq. 2.1; kwavers#1459).
     fn regularization_penalty(&self, mu: &Array3<f64>) -> f64 {
         let mut penalty = 0.0;
@@ -234,7 +235,7 @@ impl ElasticFwi {
             penalty += 0.5 * self.config.tikhonov_weight * acc;
         }
         if self.config.tv_weight > 0.0 {
-            penalty += self.config.tv_weight * tv_energy(mu.view(), TV_EPS_SQ);
+            penalty += self.config.tv_weight * tv_energy(&self.tv_graph, mu.view(), TV_EPS_SQ);
         }
         penalty
     }
@@ -251,7 +252,13 @@ impl ElasticFwi {
             }
         }
         if self.config.tv_weight > 0.0 {
-            add_tv_gradient(grad.view_mut(), mu.view(), self.config.tv_weight, TV_EPS_SQ);
+            add_tv_gradient(
+                &self.tv_graph,
+                grad.view_mut(),
+                mu.view(),
+                self.config.tv_weight,
+                TV_EPS_SQ,
+            );
         }
     }
 }
