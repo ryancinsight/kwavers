@@ -320,6 +320,7 @@ pub(super) struct WgpuPstdPermanentBindGroups {
 /// WGPU-owned PSTD layout handles retained after construction.
 pub(super) struct WgpuPstdLayouts {
     pub(super) sensor: wgpu::BindGroupLayout,
+    pub(super) kspace: wgpu::BindGroupLayout,
 }
 
 /// WGPU-owned fractional-Laplacian absorption pipelines.
@@ -374,8 +375,9 @@ pub struct WgpuPstdState {
     pub(super) run_cache: WgpuPstdRunCache,
     /// Preallocated host buffer for medium sound-speed-squared uploads.
     pub(super) scratch_c0_sq: Vec<f32>,
-    /// Preallocated host buffer for inverse-density uploads.
+    /// Packed inverse-face density uploads (one or three grid arrays).
     pub(super) scratch_rho0_inv: Vec<f32>,
+    pub(super) density_shape: [usize; 3],
     /// Preallocated host buffer for density uploads.
     pub(super) scratch_rho0_flat: Vec<f32>,
     /// Preallocated host buffer for [tau, eta] uploads.

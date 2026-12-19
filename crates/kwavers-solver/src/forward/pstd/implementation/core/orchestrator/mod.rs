@@ -129,7 +129,7 @@ pub struct PSTDSolver {
     pub(crate) grad_k: LetoArray3<Complex64>,
     pub(crate) materials: MaterialFields,
     /// `materials.rho0` on the staggered velocity grids (#1566).
-    pub(crate) staggered_density: staggered_density::StaggeredDensity,
+    pub(crate) staggered_density: staggered_density::StaggeredDensity<Array3<f64>>,
     /// Precomputed absorption kernel — `None` for lossless simulations.
     pub(crate) absorption: Option<AbsorptionKernel>,
     /// Raw spectral wavenumber magnitude `|k|` in r2c half-spectrum order

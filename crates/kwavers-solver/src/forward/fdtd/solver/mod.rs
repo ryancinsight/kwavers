@@ -180,9 +180,9 @@ pub struct GenericFdtdSolver<T> {
     /// Half-cell densities `½(ρ[i] + ρ[i+1])` on the three staggered velocity
     /// faces (the far face averaged with itself), computed once at
     /// construction: the staggered velocity update then zips slices instead
-    /// of gathering a neighbour per component per step. Three grid-sized
-    /// arrays, paid once.
-    pub(crate) staggered_density: [T; 3],
+    /// of gathering a neighbour per component per step. Uniform density
+    /// aliases the node tensor without allocating three grid-sized arrays.
+    pub(crate) staggered_density: kwavers_medium::material_fields::StaggeredDensity<T>,
 }
 
 pub type FdtdSolver = GenericFdtdSolver<Array3<f64>>;

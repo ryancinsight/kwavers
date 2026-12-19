@@ -55,7 +55,7 @@ struct PstdParams {
 
 var<immediate> params: PstdParams;
 
-// ─── Bind Group 1: K-space + medium scalars (8 storage) ──────────────────────
+// ─── Bind Group 1: K-space + medium scalars (7 storage) ──────────────────────
 // kspace2_re/im removed: kspace_shift_apply now writes in-place to kspace_re/im.
 
 @group(1) @binding(0)
@@ -278,7 +278,9 @@ fn velocity_update(@builtin(global_invocation_id) gid: vec3<u32>) {
 
     let ax      = params.axis;
     let dt      = params.dt;
-    let rho_inv = precomp_rho0_inv[idx];
+    // N values for uniform density, otherwise axis-major [x | y | z].
+    let face_offset = select(ax * total, 0u, arrayLength(&precomp_rho0_inv) == total);
+    let rho_inv = precomp_rho0_inv[face_offset + idx];
     let grad    = kspace_re[idx];
 
     if ax == 0u {

@@ -144,23 +144,15 @@ impl MaterialFields {
     /// J. Biomed. Opt. 15(2) 021314, Eq. 8; k-Wave `kspaceFirstOrder3D`
     /// "interpolate density onto the staggered grids").
     ///
-    /// Both terms are the same value on a uniform medium, and `½(a + a) = a`
-    /// exactly in IEEE arithmetic, so a homogeneous medium's faces equal its
-    /// nodes to the bit.
+    /// A homogeneous medium's faces equal its nodes to the bit.
     #[must_use]
     pub fn staggered_density(&self) -> [Array3<f64>; 3] {
         let [nx, ny, nz] = self.rho0.shape();
-        let face = |shift: [usize; 3]| {
-            Array3::from_shape_fn((nx, ny, nz), |[i, j, k]| {
-                let neighbour = [
-                    (i + shift[0]).min(nx - 1),
-                    (j + shift[1]).min(ny - 1),
-                    (k + shift[2]).min(nz - 1),
-                ];
-                0.5 * (self.rho0[[i, j, k]] + self.rho0[neighbour])
+        std::array::from_fn(|axis| {
+            Array3::from_shape_fn((nx, ny, nz), |index| {
+                staggered_face_density([nx, ny, nz], index, axis, |point| self.rho0[point])
             })
-        };
-        [face([1, 0, 0]), face([0, 1, 0]), face([0, 0, 1])]
+        })
     }
 
     /// `true` when every cell has the same ambient density, so the staggered
@@ -179,6 +171,56 @@ impl MaterialFields {
     #[must_use]
     pub fn is_lossless(&self) -> bool {
         self.alpha0.iter().all(|&a| a == 0.0)
+    }
+}
+
+/// Density halfway toward the next node of the selected velocity axis.
+/// The terminal face and a singleton axis retain the node value. Callers
+/// must provide an in-bounds index and an axis in 0..3.
+///
+/// # Panics
+/// Panics for an axis outside 0..3.
+#[inline]
+#[must_use]
+pub fn staggered_face_density(
+    shape: [usize; 3],
+    index: [usize; 3],
+    axis: usize,
+    mut density: impl FnMut([usize; 3]) -> f64,
+) -> f64 {
+    let mut neighbour = index;
+    if index[axis] + 1 < shape[axis] {
+        neighbour[axis] += 1;
+    }
+    let node = density(index);
+    if neighbour == index {
+        node
+    } else {
+        node.midpoint(density(neighbour))
+    }
+}
+
+/// Optional cached densities on velocity faces. Uniform density aliases the
+/// existing node tensor rather than allocating three additional tensors.
+#[derive(Debug, Clone)]
+pub struct StaggeredDensity<T> {
+    faces: Option<[T; 3]>,
+}
+
+impl StaggeredDensity<Array3<f64>> {
+    /// Prepare the immutable density coefficients for a sampled medium.
+    #[must_use]
+    pub fn new(materials: &MaterialFields) -> Self {
+        let faces = (!materials.has_uniform_density()).then(|| materials.staggered_density());
+        Self { faces }
+    }
+}
+
+impl<T> StaggeredDensity<T> {
+    /// The density for a velocity component, using nodes for uniform density.
+    #[must_use]
+    pub fn face<'a>(&'a self, rho0: &'a T, axis: usize) -> &'a T {
+        self.faces.as_ref().map_or(rho0, |faces| &faces[axis])
     }
 }
 

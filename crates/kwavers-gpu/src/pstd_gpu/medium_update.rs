@@ -15,6 +15,8 @@ impl PstdMediumUpdateState for WgpuPstdState {
     where
         T: Into<f64> + Copy,
     {
+        assert_eq!(c0_flat.len(), self.scratch_c0_sq.len());
+        assert_eq!(rho0_flat.len(), self.scratch_rho0_flat.len());
         self.scratch_c0_sq
             .iter_mut()
             .zip(c0_flat)
@@ -22,19 +24,27 @@ impl PstdMediumUpdateState for WgpuPstdState {
                 let c = c.into() as f32;
                 *o = c * c;
             });
-        self.scratch_rho0_inv
-            .iter_mut()
-            .zip(rho0_flat)
-            .for_each(|(o, &r)| *o = 1.0 / (r.into() as f32));
         self.scratch_rho0_flat
             .iter_mut()
             .zip(rho0_flat)
             .for_each(|(o, &r)| *o = r.into() as f32);
 
+        let previous_len = self.scratch_rho0_inv.len();
+        super::density::pack_inverse_face_density(
+            self.density_shape,
+            &self.scratch_rho0_flat,
+            &mut self.scratch_rho0_inv,
+        );
+        let layout_changed = previous_len != self.scratch_rho0_inv.len();
+        if layout_changed {
+            self.replace_density_binding();
+        }
         let commands = WgpuPstdCommandProvider::new(self.device(), self.queue());
         commands.write_buffer(&self.medium_buffers.c0_sq, 0, &self.scratch_c0_sq);
         commands.write_buffer(&self.medium_buffers.rho0, 0, &self.scratch_rho0_flat);
-        commands.write_buffer(&self.medium_buffers.rho0_inv, 0, &self.scratch_rho0_inv);
+        if !layout_changed {
+            commands.write_buffer(&self.medium_buffers.rho0_inv, 0, &self.scratch_rho0_inv);
+        }
     }
 
     fn update_medium<T>(
@@ -90,6 +100,10 @@ where
     /// static nonlinearity and [tau, eta] buffers.
     ///
     /// Call this before `run()` when only the phantom slice changes between runs.
+    ///
+    /// # Panics
+    /// Panics if either array does not span the solver grid or a density is
+    /// not finite and positive in the GPU's f32 representation.
     pub fn update_medium_variable<T>(&mut self, c0_flat: &[T], rho0_flat: &[T])
     where
         T: Into<f64> + Copy,
@@ -104,7 +118,8 @@ where
     /// `update_medium_variable()` so the static buffers remain resident.
     ///
     /// # Panics
-    /// Panics if an absorption coefficient array does not span the solver grid.
+    /// Panics if a sound-speed, density or absorption coefficient array does
+    /// not span the solver grid, or a density is not finite and positive in f32.
     pub fn update_medium<T>(
         &mut self,
         c0_flat: &[T],
