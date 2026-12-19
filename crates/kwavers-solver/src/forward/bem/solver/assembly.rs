@@ -8,35 +8,65 @@ use kwavers_math::fft::Complex64;
 use kwavers_math::linear_algebra::sparse::CompressedSparseRowMatrix;
 use leto::{Array1, Array2};
 
-/// A cached assembly and the assembler configuration it was built for.
+/// A cached assembly with the assembler configuration and the mesh it was
+/// built for.
 ///
 /// The configuration carries the wavenumber, so a solve at another
 /// wavenumber (or coupling, side or discretisation) misses the cache and
 /// reassembles instead of reusing operators of an earlier frequency
-/// (kwavers #1910).
+/// (kwavers #1910). [`BemSolver::vertices`] and [`BemSolver::triangles`]
+/// are public, so the mesh is part of the key too: an in-place edit of
+/// either reassembles as well.
 #[derive(Debug)]
 pub(super) struct Assembled<T> {
     pub(super) config: BurtonMillerConfig,
+    vertices: Vec<[f64; 3]>,
+    triangles: Vec<[usize; 3]>,
     pub(super) value: T,
 }
 
 impl<T> Assembled<T> {
-    /// Take the cached assembly out of `slot` if it was built for `config`,
-    /// otherwise build a new one. The caller puts it back.
+    /// `value`, assembled for `config` on the mesh `vertices`, `triangles`.
+    pub(super) fn new(
+        config: BurtonMillerConfig,
+        vertices: &[[f64; 3]],
+        triangles: &[[usize; 3]],
+        value: T,
+    ) -> Self {
+        Self {
+            config,
+            vertices: vertices.to_vec(),
+            triangles: triangles.to_vec(),
+            value,
+        }
+    }
+
+    /// Take the cached assembly out of `slot` if it was built for `config`
+    /// on this mesh, otherwise build a new one. The caller puts it back.
     ///
     /// # Errors
     /// Propagates the errors of `build`.
     pub(super) fn take_or_build(
         slot: &mut Option<Self>,
         config: BurtonMillerConfig,
-        build: impl FnOnce(BurtonMillerConfig) -> KwaversResult<T>,
+        vertices: &[[f64; 3]],
+        triangles: &[[usize; 3]],
+        build: impl FnOnce(BurtonMillerConfig, &[[f64; 3]], &[[usize; 3]]) -> KwaversResult<T>,
     ) -> KwaversResult<Self> {
         match slot.take() {
-            Some(cached) if cached.config == config => Ok(cached),
-            _ => Ok(Self {
+            Some(cached)
+                if cached.config == config
+                    && cached.vertices == vertices
+                    && cached.triangles == triangles =>
+            {
+                Ok(cached)
+            }
+            _ => Ok(Self::new(
                 config,
-                value: build(config)?,
-            }),
+                vertices,
+                triangles,
+                build(config, vertices, triangles)?,
+            )),
         }
     }
 }
@@ -57,8 +87,8 @@ impl BemSolver {
     /// are continuous linear and collocated at the nodes, and the free term
     /// is the polyhedral solid-angle fraction from the rigid-body identity,
     /// all through [`BurtonMillerAssembler`] with α = 0. H and G are stored
-    /// for the boundary-condition manager, with the configuration they were
-    /// built for.
+    /// for the boundary-condition manager, with the configuration and mesh
+    /// they were built for.
     ///
     /// # Errors
     /// Returns an error if the mesh or wavenumber is invalid (see
@@ -68,10 +98,13 @@ impl BemSolver {
             return Ok(());
         }
         let config = self.cbie_config();
-        self.cbie = Some(Assembled {
+        let value = assemble_cbie(config, &self.vertices, &self.triangles)?;
+        self.cbie = Some(Assembled::new(
             config,
-            value: assemble_cbie(config, &self.vertices, &self.triangles)?,
-        });
+            &self.vertices,
+            &self.triangles,
+            value,
+        ));
         Ok(())
     }
 

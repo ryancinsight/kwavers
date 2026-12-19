@@ -225,3 +225,31 @@ fn solve_rigid_at_a_new_wavenumber_reassembles() {
         );
     }
 }
+
+/// Editing the public mesh in place reassembles as well: the caches are
+/// keyed by the mesh they were built on. Scaling the tetrahedron by 2 after
+/// a solve gives the pressures of a fresh solver on the scaled mesh; before
+/// the mesh was part of the key the second solve reused the unit
+/// tetrahedron's H and G.
+#[test]
+fn solve_after_a_mesh_edit_reassembles() {
+    let k = 1.0;
+    let scale_mesh = |solver: &mut BemSolver| {
+        for v in &mut solver.vertices {
+            *v = v.map(|c| 2.0 * c);
+        }
+    };
+    let mut edited = tetrahedron_solver();
+    tetrahedron_solve(&mut edited, k);
+    scale_mesh(&mut edited);
+    let swept = tetrahedron_solve(&mut edited, k);
+    let mut fresh = tetrahedron_solver();
+    scale_mesh(&mut fresh);
+    let reference = tetrahedron_solve(&mut fresh, k);
+    let diff = swept
+        .iter()
+        .zip(reference.iter())
+        .map(|(a, b)| (a - b).norm())
+        .fold(0.0, f64::max);
+    assert!(diff < 1e-12, "edited mesh differs from fresh by {diff:.2e}");
+}

@@ -101,17 +101,22 @@ impl BemSolver {
     }
 
     /// The exterior Burton–Miller system at the current configuration:
-    /// the cached one if it was built for it, otherwise a new assembly
-    /// (kwavers #1910). The caller puts it back.
+    /// the cached one if it was built for it on this mesh, otherwise a new
+    /// assembly (kwavers #1910). The caller puts it back.
     fn take_rigid_system(&mut self) -> KwaversResult<Assembled<BoundarySystem>> {
         let config = self
             .assembler_config()
             .with_side(AcousticSide::Exterior)
             .with_discretisation(self.config.discretisation);
-        let (vertices, triangles) = (&self.vertices, &self.triangles);
-        Assembled::take_or_build(&mut self.rigid_system, config, |config| {
-            BurtonMillerAssembler::new(config).assemble(vertices, triangles)
-        })
+        Assembled::take_or_build(
+            &mut self.rigid_system,
+            config,
+            &self.vertices,
+            &self.triangles,
+            |config, vertices, triangles| {
+                BurtonMillerAssembler::new(config).assemble(vertices, triangles)
+            },
+        )
     }
 
     /// Solve `H p_s = G q_s` with `q_s = −q_inc` (rigid: the total normal

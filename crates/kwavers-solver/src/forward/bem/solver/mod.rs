@@ -101,7 +101,8 @@ pub struct BemSolver {
     /// Boundary condition manager
     pub(self) boundary_manager: BemBoundaryManager,
     /// CBIE matrices H and G of [`BemSolver::solve`] (lazy-assembled, keyed
-    /// by the assembler configuration, so by the wavenumber, they were built for)
+    /// by the assembler configuration, so by the wavenumber, and the mesh
+    /// they were built for)
     pub(self) cbie: Option<Assembled<CbieMatrices>>,
     /// Burton–Miller system of the rigid-scattering solve (lazy-assembled,
     /// keyed the same way)

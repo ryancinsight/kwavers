@@ -15,10 +15,11 @@ use moirai_parallel::{map_collect_with, Adaptive};
 impl BemSolver {
     /// Drop the cached system matrices.
     ///
-    /// The caches are keyed by the assembler configuration they were built
-    /// for (wavenumber, coupling, side, discretisation), so a change of
-    /// configuration reassembles by itself; call this only after editing
-    /// [`Self::vertices`] or [`Self::triangles`].
+    /// The caches are keyed by the assembler configuration (wavenumber,
+    /// coupling, side, discretisation) and the mesh they were built for, so
+    /// a change of either, including an in-place edit of [`Self::vertices`]
+    /// or [`Self::triangles`], reassembles by itself; this only frees their
+    /// memory.
     pub fn invalidate_matrix(&mut self) {
         self.cbie = None;
         self.rigid_system = None;
@@ -70,10 +71,13 @@ impl BemSolver {
         }
         self.config.wavenumber = wavenumber;
         let config = self.cbie_config();
-        let (vertices, triangles) = (&self.vertices, &self.triangles);
-        let cbie = Assembled::take_or_build(&mut self.cbie, config, |config| {
-            assemble_cbie(config, vertices, triangles)
-        })?;
+        let cbie = Assembled::take_or_build(
+            &mut self.cbie,
+            config,
+            &self.vertices,
+            &self.triangles,
+            assemble_cbie,
+        )?;
         let system =
             self.boundary_manager
                 .assemble_bem_system(&cbie.value.h, &cbie.value.g, wavenumber);
