@@ -249,6 +249,7 @@ impl PSTDSolver {
             source_handler,
             dynamic_sources: Vec::new(),
             source_injection_modes: Vec::new(),
+            temporal_sources: Vec::new(),
             time_step_index: 0,
             fft: kwavers_math::fft::get_fft_for_grid(grid.nx, grid.ny, grid.nz),
             kappa,

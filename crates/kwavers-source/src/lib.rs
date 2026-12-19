@@ -10,7 +10,9 @@ pub mod optical;
 mod parallel;
 pub mod phased_array;
 pub mod structs;
+pub mod temporal;
 pub mod types;
+pub use temporal::{PreparedChannels, TemporalChannel};
 pub mod wavefront;
 
 // Core source trait and value types
