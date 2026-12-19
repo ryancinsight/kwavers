@@ -12,6 +12,6 @@ mod layout;
 #[cfg(test)]
 mod tests;
 
-pub use assembler::BurtonMillerAssembler;
+pub use assembler::{BoundarySystem, BurtonMillerAssembler};
 pub use config::{AcousticSide, BurtonMillerConfig, Coupling, Discretisation};
 pub use layout::{CollocationLayout, DISCONTINUOUS_OFFSET};
