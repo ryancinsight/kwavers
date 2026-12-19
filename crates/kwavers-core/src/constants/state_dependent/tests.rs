@@ -227,8 +227,7 @@ fn test_vft_viscosity_known_values() {
 #[test]
 fn test_viscosity_arrhenius() {
     let eta = StateDependentConstants::viscosity_arrhenius(5e-5, 30_000.0, 300.0);
-    let expected =
-        5e-5 * (30_000.0_f64 / (crate::constants::fundamental::GAS_CONSTANT * 300.0)).exp();
+    let expected = 5e-5 * (30_000.0_f64 / (8.314_462_618_153_24 * 300.0)).exp();
     assert!(
         (eta - expected).abs() < 1e-10,
         "Arrhenius model must reproduce exact exponential, got {eta:.6e}"
