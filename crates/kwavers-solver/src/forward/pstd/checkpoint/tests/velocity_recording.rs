@@ -167,3 +167,58 @@ fn test_checkpoint_velocity_recording_survives_resume() {
     }
     let _ = std::fs::remove_file(&ckpt_path);
 }
+
+#[test]
+fn test_zero_step_record_initial_ivp_records_checkpoint_once() {
+    const NX: usize = 16;
+    const NY: usize = 16;
+    const NZ: usize = 16;
+    const NT: usize = 4;
+    const DT: f64 = 1e-8;
+
+    let mut source = GridSource::new_empty();
+    let mut p0 = Array3::<f64>::zeros([NX, NY, NZ]);
+    p0[[NX / 4, NY / 4, NZ / 4]] = 1.0e5;
+    source.p0 = Some(p0);
+
+    let grid = Grid::new(NX, NY, NZ, 1e-3, 1e-3, 1e-3).unwrap();
+    let medium = HomogeneousMedium::new(
+        DENSITY_WATER_NOMINAL,
+        SOUND_SPEED_WATER_SIM,
+        0.0,
+        0.0,
+        &grid,
+    );
+    let config = PSTDConfig {
+        compatibility_mode: CompatibilityMode::Reference,
+        dt: DT,
+        nt: NT,
+        ..Default::default()
+    };
+    let mut mask = Array3::<bool>::from_elem([NX, NY, NZ], false);
+    mask[[NX / 4, NY / 4, NZ / 4]] = true;
+    let spec =
+        SensorRecordSpec::from_fields(&[SensorRecordField::Pressure, SensorRecordField::VelocityX]);
+
+    let mut solver_orch =
+        PSTDSolver::new(config.clone(), grid.clone(), &medium, source.clone()).unwrap();
+    solver_orch.sensor_recorder =
+        SensorRecorder::with_spec(Some(&mask), (NX, NY, NZ), NT + 1, spec.clone()).unwrap();
+    solver_orch.run_orchestrated(0).unwrap();
+    assert_eq!(solver_orch.sensor_recorder.recorded_sample_count(), 0);
+
+    let ckpt_path = std::env::temp_dir().join("kwavers_test_zero_step_initial_ivp.bin");
+    let _ = std::fs::remove_file(&ckpt_path);
+    let mut solver_ckpt = PSTDSolver::new(config, grid, &medium, source).unwrap();
+    solver_ckpt.sensor_recorder =
+        SensorRecorder::with_spec(Some(&mask), (NX, NY, NZ), NT + 1, spec).unwrap();
+    solver_ckpt.run_to_checkpoint(0, &ckpt_path).unwrap();
+    assert_eq!(solver_ckpt.sensor_recorder.recorded_sample_count(), 1);
+    let p_data = solver_ckpt.sensor_recorder.extract_pressure_data().unwrap();
+    assert_eq!(p_data[[0, 0]], 1.0e5);
+    assert!(solver_ckpt.sensor_recorder.extract_ux_data().is_some());
+    // Calling run_to_checkpoint(0) again must be a no-op once column 0 is recorded.
+    solver_ckpt.run_to_checkpoint(0, &ckpt_path).unwrap();
+    assert_eq!(solver_ckpt.sensor_recorder.recorded_sample_count(), 1);
+    let _ = std::fs::remove_file(&ckpt_path);
+}

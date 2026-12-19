@@ -1,8 +1,9 @@
 use super::*;
 use crate::signal_processing::beamforming::covariance::CovariancePostProcess;
+use aequitas::systems::si::quantities::Frequency as SiFrequency;
+use aequitas::systems::si::units::Megahertz;
 use eunomia::assert_abs_diff_eq;
 use kwavers_core::constants::fundamental::SOUND_SPEED_WATER_SIM;
-use kwavers_core::constants::numerical::MHZ_TO_HZ;
 use kwavers_core::constants::numerical::TWO_PI;
 use leto::Array3;
 
@@ -66,7 +67,7 @@ fn capon_spectrum_is_finite_for_simple_case() {
     use crate::signal_processing::beamforming::covariance::CovarianceEstimator;
     use crate::signal_processing::beamforming::utils::steering::SteeringVectorMethod;
     let cfg = CaponSpectrumConfig {
-        frequency_hz: MHZ_TO_HZ,
+        frequency_hz: SiFrequency::<f64>::from_unit::<Megahertz>(1.0).into_base(),
         sound_speed: SOUND_SPEED_WATER_SIM,
         diagonal_loading: 1e-3,
         covariance: CovarianceEstimator {

@@ -1,7 +1,8 @@
 use super::*;
 use crate::signal_processing::beamforming::three_dimensional::config::BeamformingConfig3D;
+use aequitas::systems::si::quantities::Frequency as SiFrequency;
+use aequitas::systems::si::units::Megahertz;
 use kwavers_core::constants::fundamental::SOUND_SPEED_WATER_SIM;
-use kwavers_core::constants::numerical::MHZ_TO_HZ;
 use kwavers_core::test_support::assert_invalid_input;
 use leto::Array4;
 
@@ -48,7 +49,7 @@ fn mvdr_single_element_equals_signal_at_delay() {
         (1e-3, 1e-3, 1e-3),
         (1, 1, 1),
         SOUND_SPEED_WATER_SIM,
-        MHZ_TO_HZ,
+        SiFrequency::<f64>::from_unit::<Megahertz>(1.0).into_base(),
     );
     let mut rf = Array4::<f32>::zeros((1, 1, 6, 1));
     rf[[0, 0, 0, 0]] = 3.0;
@@ -78,7 +79,7 @@ fn mvdr_single_element_invariant_to_diagonal_loading() {
         (1e-3, 1e-3, 1e-3),
         (1, 1, 1),
         SOUND_SPEED_WATER_SIM,
-        MHZ_TO_HZ,
+        SiFrequency::<f64>::from_unit::<Megahertz>(1.0).into_base(),
     );
     let mut rf = Array4::<f32>::zeros((1, 1, 6, 1));
     rf[[0, 0, 0, 0]] = 4.0;
@@ -107,7 +108,7 @@ fn mvdr_channel_mismatch_returns_error() {
         (1e-3, 1e-3, 1e-3),
         (1, 1, 1),
         SOUND_SPEED_WATER_SIM,
-        MHZ_TO_HZ,
+        SiFrequency::<f64>::from_unit::<Megahertz>(1.0).into_base(),
     );
     let rf = Array4::<f32>::zeros((1, 7, 4, 1));
     match mvdr_cpu(&rf, &config, 0.01, [1, 1, 1]).unwrap_err() {
@@ -135,7 +136,7 @@ fn mvdr_subarray_exceeds_array_returns_error() {
         (1e-3, 1e-3, 1e-3),
         (1, 1, 1),
         SOUND_SPEED_WATER_SIM,
-        MHZ_TO_HZ,
+        SiFrequency::<f64>::from_unit::<Megahertz>(1.0).into_base(),
     );
     let rf = Array4::<f32>::zeros((1, 2, 4, 1));
     // ly = 3 > nel_y = 2 → must be rejected.
@@ -165,7 +166,7 @@ fn mvdr_diagonal_loading_ensures_finite_positive_output() {
         (0.0, 0.0, 0.0),
         (1, 1, 1),
         SOUND_SPEED_WATER_SIM,
-        MHZ_TO_HZ,
+        SiFrequency::<f64>::from_unit::<Megahertz>(1.0).into_base(),
     );
     // Uncorrelated pulses: ch0 fires at n=0, ch1 fires at n=2.
     let mut rf = Array4::<f32>::zeros((1, 2, 5, 1));

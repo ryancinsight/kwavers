@@ -7,15 +7,17 @@
 
 mod iterations;
 
+use athena_core::Termination;
 use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_grid::Grid;
-use leto::{Array3, ArrayView2};
+use leto::{Array1, Array3, ArrayView2};
 
 use super::super::ubp::TraceLayout;
 use super::time_of_flight::{record_length, volume_from_voxels, TimeOfFlight};
 
 use super::algorithms::PhotoacousticAlgorithm;
 use super::config::ReconstructionPhotoacousticConfig;
+use super::report::{PhotoacousticResidual, PhotoacousticSolveReport};
 use iterations::IterationWorkspace;
 
 /// Iterative reconstruction algorithm selector.
@@ -29,6 +31,12 @@ pub enum IterativeAlgorithm {
     /// Each subset contains complete traces of interleaved sensors.
     OSEM { subsets: usize },
 }
+
+/// Relative step tolerance of the SIRT, ART and OSEM sweeps: a sweep that
+/// changes the image by at most this fraction of its norm ends the iteration
+/// as converged. It bounds the last step, not the distance to the fixed
+/// point.
+pub(super) const SWEEP_RELATIVE_TOLERANCE: f64 = 1e-8;
 
 /// Iterative reconstruction methods handler.
 #[derive(Debug)]
@@ -69,9 +77,21 @@ impl IterativeMethods {
     /// Perform iterative reconstruction of a pressure record in `layout`.
     ///
     /// Builds the time-of-flight system on `grid` (physical spacing and origin),
-    /// then runs the selected algorithm for `self.iterations` sweeps, applying
-    /// the rank-generic Neumann smoothness gradient after each sweep.
+    /// then runs the selected algorithm for at most `self.iterations` sweeps,
+    /// applying the rank-generic Neumann smoothness gradient after each sweep.
     /// Relaxation applies to SIRT and ART, not multiplicative OSEM.
+    ///
+    /// Each sweep (with its smoothing) is a fixed-point map `x ← T(x)`; the
+    /// iteration stops as converged once `‖T(x) − x‖ ≤ 1e-8·‖T(x)‖`
+    /// (`InitialResidual` when the first sweep already meets it, so the
+    /// initial estimate was the fixed point). Otherwise it returns the last
+    /// image with `MaxIterations`. Cyclic ART converges to the fixed point of
+    /// a whole sweep, which for inconsistent data is its cyclic limit rather
+    /// than the least-squares solution (Censor, Eggermont & Gordon 1983,
+    /// Numer. Math. 41, 83–92); `Converged` reports convergence of the
+    /// selected method, not optimality for another objective. An update-norm
+    /// criterion is met by a sweep that makes no progress, so sweeps do not
+    /// report `Stagnated`.
     /// # Errors
     /// - Returns [`Err`] for a record that does not match the sensors, or an
     ///   invalid grid, sampling, relaxation, regularization or OSEM subset/data
@@ -83,7 +103,7 @@ impl IterativeMethods {
         layout: TraceLayout,
         sensor_positions: &[[f64; 3]],
         grid: &Grid,
-    ) -> KwaversResult<Array3<f64>> {
+    ) -> KwaversResult<(Array3<f64>, PhotoacousticSolveReport)> {
         if !self.regularization_parameter.is_finite() || self.regularization_parameter < 0.0 {
             return Err(KwaversError::InvalidInput(
                 "photoacoustic regularization must be finite and nonnegative".to_owned(),
@@ -113,11 +133,39 @@ impl IterativeMethods {
         let mut workspace =
             IterationWorkspace::new(&self.algorithm, &operator, &y, sensor_positions.len())?;
         let mut x = workspace.initial_estimate();
-        for _ in 0..self.iterations {
+        let mut previous = Array1::zeros(x.len());
+        // No sweep, no measured fixed-point residual.
+        let mut report = PhotoacousticSolveReport {
+            termination: Termination::MaxIterations,
+            iterations: 0,
+            residual: PhotoacousticResidual::RelativeSweepChange(f64::INFINITY),
+        };
+        for sweep in 1..=self.iterations {
+            previous.clone_from(&x);
             workspace.step(&operator, &mut x, &y, self.relaxation_factor)?;
             self.apply_regularization(&mut x, grid)?;
+            let change = x
+                .iter()
+                .zip(previous.iter())
+                .map(|(&next, &last)| next - last)
+                .fold(0.0_f64, f64::hypot);
+            let size = x.iter().copied().fold(0.0_f64, f64::hypot);
+            report.iterations = sweep;
+            report.residual = PhotoacousticResidual::RelativeSweepChange(if change == 0.0 {
+                0.0
+            } else {
+                change / size
+            });
+            if change <= SWEEP_RELATIVE_TOLERANCE * size {
+                report.termination = if sweep == 1 {
+                    Termination::InitialResidual
+                } else {
+                    Termination::Converged
+                };
+                break;
+            }
         }
 
-        volume_from_voxels(grid, &x)
+        Ok((volume_from_voxels(grid, &x)?, report))
     }
 }

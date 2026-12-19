@@ -1,7 +1,7 @@
 use super::*;
 use aequitas::systems::si::quantities::{Frequency, Length};
+use aequitas::systems::si::units::Megahertz;
 use aequitas::systems::si::units::{Hertz, Meter, MeterPerSecond};
-use kwavers_core::constants::numerical::MHZ_TO_HZ;
 use kwavers_core::constants::{SAMPLING_FREQUENCY_DEFAULT, SOUND_SPEED_TISSUE};
 
 #[test]
@@ -30,8 +30,8 @@ fn pam_policy_to_core_capon_loading_and_midpoint_frequency() {
             diagonal_loading: 0.05,
         },
         frequency_range: (
-            Frequency::from_unit::<Hertz>(MHZ_TO_HZ),
-            Frequency::from_unit::<Hertz>(3.0 * MHZ_TO_HZ),
+            Frequency::from_unit::<Megahertz>(1.0),
+            Frequency::from_unit::<Megahertz>(3.0),
         ),
         spatial_resolution: Length::from_unit::<Meter>(1e-3),
         apodization: ApodizationType::Hamming,
@@ -39,7 +39,7 @@ fn pam_policy_to_core_capon_loading_and_midpoint_frequency() {
     };
 
     let core: BeamformingCoreConfig = pam.into();
-    assert!((core.reference_frequency.in_unit::<Hertz>() - 2.0 * MHZ_TO_HZ).abs() < 1.0);
+    assert!((core.reference_frequency.in_unit::<Hertz>() - 2000000.0).abs() < 1.0);
     assert!((core.diagonal_loading - 0.05).abs() < 1e-12);
 
     assert_eq!(
@@ -65,8 +65,8 @@ fn pam_policy_to_core_non_capon_preserves_core_loading_and_sets_reference_freque
         core: embedded_core.clone(),
         method: PamBeamformingMethod::DelayAndSum,
         frequency_range: (
-            Frequency::from_unit::<Hertz>(2.0 * MHZ_TO_HZ),
-            Frequency::from_unit::<Hertz>(2.0 * MHZ_TO_HZ),
+            Frequency::from_unit::<Megahertz>(2.0),
+            Frequency::from_unit::<Megahertz>(2.0),
         ),
         spatial_resolution: Length::from_unit::<Meter>(1e-3),
         apodization: ApodizationType::Uniform,
@@ -74,7 +74,7 @@ fn pam_policy_to_core_non_capon_preserves_core_loading_and_sets_reference_freque
     };
 
     let core: BeamformingCoreConfig = pam.into();
-    assert!((core.reference_frequency.in_unit::<Hertz>() - 2.0 * MHZ_TO_HZ).abs() < 1.0);
+    assert!((core.reference_frequency.in_unit::<Hertz>() - 2000000.0).abs() < 1.0);
     assert!((core.diagonal_loading - embedded_core.diagonal_loading).abs() < 1e-12);
 }
 

@@ -83,7 +83,7 @@ version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f6e3faed630fb2e7b938e5aea5164ac71cfb2a562ee6935e810d930ac2e18c7a"
 dependencies = [
- "eunomia 0.13.5",
+ "eunomia 0.13.6",
  "typenum",
 ]
 
@@ -272,7 +272,7 @@ checksum = "a84f040d9d2f74b7a1e29569c7a5c2332334b6726a6742dee1fc1b496da74e5f"
 dependencies = [
  "apollo-fft-macros",
  "apollo-leto-interop 0.23.0",
- "eunomia 0.13.5",
+ "eunomia 0.13.6",
  "hermes-simd 0.12.0",
  "leto 0.53.0",
  "leto-ops 0.53.0",
@@ -355,7 +355,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "86f1719cc36180eebfed4c899787a9946eb629c69c4e5d72ddbcdc54264efeff"
 dependencies = [
  "aequitas 0.11.0",
- "eunomia 0.13.5",
+ "eunomia 0.13.6",
 ]
 
 [[package]]
@@ -379,7 +379,7 @@ checksum = "305236141dd181079e2c513a3c95f6cca7b72feb4b16b11c901b932a0d1e5561"
 dependencies = [
  "aequitas 0.11.0",
  "athena-core 0.6.1",
- "eunomia 0.13.5",
+ "eunomia 0.13.6",
  "leto 0.53.0",
  "leto-ops 0.53.0",
  "tracing",
@@ -1282,7 +1282,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3555339ae7116eb610fafe44da23aedf0389b58d725d75a959fed659d010f0a7"
 dependencies = [
  "bytemuck",
- "eunomia-derive",
+ "eunomia-derive 0.12.1",
  "libm",
  "numpy",
  "pyo3",
@@ -1291,11 +1291,12 @@ dependencies = [
 
 [[package]]
 name = "eunomia"
-version = "0.13.5"
+version = "0.13.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "72709d9d054992f0348a97588bcf3e0f9ca0e9f6113a1217dc07e9826651551a"
+checksum = "12f4f8f581d6b2b831ab7b3df301391efeab795c5436c176f13851893a1eb785"
 dependencies = [
  "bytemuck",
+ "eunomia-derive 0.13.0",
  "libm",
  "rkyv",
 ]
@@ -1305,6 +1306,17 @@ name = "eunomia-derive"
 version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3e01e52c26273b3cbd8f11b01c6220bb643c576943052fe48daf16ff4a69ca10"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "eunomia-derive"
+version = "0.13.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4c0baccb8bedf25deccfd8c2a51f6f87ec266f5e055d37d151c23507d9f0f963"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -1503,7 +1515,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fb51ee7542a0d79e7c90ce6799d5daa3fbd0819f1f69cb50217c2eb63db2d5cf"
 dependencies = [
  "aequitas 0.11.0",
- "eunomia 0.13.5",
+ "eunomia 0.13.6",
 ]
 
 [[package]]
@@ -1743,7 +1755,7 @@ version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3d2025387b63c20c3a016cee511ad792564178169ab5868d4e46dc0a09c10218"
 dependencies = [
- "eunomia 0.13.5",
+ "eunomia 0.13.6",
  "hermes-simd-core 0.12.0",
  "hermes-simd-intrinsics 0.12.0",
  "hermes-simd-macros",
@@ -1770,7 +1782,7 @@ version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2f505e794c360826914feec99e47cf907dbf5c45dfebb2e65bd23f39070d8051"
 dependencies = [
- "eunomia 0.13.5",
+ "eunomia 0.13.6",
  "mnemosyne-memory 0.11.0",
  "rkyv",
  "themis-topology",
@@ -1793,7 +1805,7 @@ version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2aa12f77b4fd3e1646c2ca013c359c10057c66eee422b972b509bdb16a34cb6"
 dependencies = [
- "eunomia 0.13.5",
+ "eunomia 0.13.6",
  "hermes-simd-core 0.12.0",
  "hermes-simd-macros",
 ]
@@ -2137,11 +2149,11 @@ checksum = "791930b43c0d5973160d90a8f3894509f2b273430f5c5c73b668636d0287c5c0"
 
 [[package]]
 name = "iris-plot-html"
-version = "0.1.0"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ba4fb0c3334170ee849f17d17330aff60cb940289c5bf0698d286dbe891fcdec"
+checksum = "51135dea2f4ebdbb0b09173619a13a29b745caf02bbb530e41c6c365ab597626"
 dependencies = [
- "iris-viz",
+ "iris-viz 0.2.6",
  "serde",
  "serde_json",
 ]
@@ -2151,6 +2163,16 @@ name = "iris-viz"
 version = "0.1.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "da27a501d3867d51bd062c239002d39f5fdb5f43b6840b1dae88cebfdfecebe1"
+
+[[package]]
+name = "iris-viz"
+version = "0.2.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "60514a6c45b564bb3aaaa795ead64162fa9f79a37f179c81b9277b125eb10620"
+dependencies = [
+ "aequitas 0.11.0",
+ "eunomia 0.13.6",
+]
 
 [[package]]
 name = "is_terminal_polyfill"
@@ -2558,7 +2580,7 @@ dependencies = [
  "gaia-cartesian 0.1.8",
  "horae-civil-time",
  "iris-plot-html",
- "iris-viz",
+ "iris-viz 0.2.6",
  "kwavers-core",
  "kwavers-field",
  "kwavers-grid",
@@ -3127,7 +3149,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "241e56733b7e11d1db6d7aeecd1e9bb7ace2907e64ac605b128714ae237a0a57"
 dependencies = [
  "aequitas 0.11.0",
- "eunomia 0.13.5",
+ "eunomia 0.13.6",
  "mnemosyne-memory 0.11.0",
  "serde",
  "thiserror 2.0.21",
@@ -3154,7 +3176,7 @@ version = "0.53.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "46b75ac90a6514e23a75bfcc9ee945da9fc6ba2adc2cd9340de7dc8284baf44e"
 dependencies = [
- "eunomia 0.13.5",
+ "eunomia 0.13.6",
  "hermes-simd 0.12.0",
  "leto 0.53.0",
  "moirai-runtime",
@@ -3319,7 +3341,7 @@ version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "77fe5ccbedd82699dc23179963245d2d979bbca5dcdcb9817c9c25117e1668a7"
 dependencies = [
- "eunomia 0.13.5",
+ "eunomia 0.13.6",
  "libc",
  "mnemosyne-backend",
  "mnemosyne-memory-core",
@@ -3449,7 +3471,7 @@ version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2d4737429bc69022065c8ae2da757789718fca56fd5d2bb41667b9bd8619249b"
 dependencies = [
- "eunomia 0.13.5",
+ "eunomia 0.13.6",
  "mnemosyne-arena 0.8.0",
  "mnemosyne-backend",
  "mnemosyne-decay 0.4.0",
@@ -4663,7 +4685,7 @@ dependencies = [
  "aequitas 0.11.0",
  "anyhow",
  "apollo-fft 0.33.0",
- "eunomia 0.13.5",
+ "eunomia 0.13.6",
  "leto 0.53.0",
 ]
 
@@ -5145,7 +5167,7 @@ dependencies = [
  "consus-core",
  "consus-io",
  "gaia-mesh",
- "iris-viz",
+ "iris-viz 0.1.4",
  "ritk-image",
  "ritk-spatial",
  "serde_json",

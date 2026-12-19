@@ -364,3 +364,32 @@ fn collocated_only_uses_a_single_buffer_with_legacy_access() {
     assert_eq!(recorder.uy_data_view().unwrap()[[0, 0]], 4.0);
     assert_eq!(recorder.extract_uy_data().unwrap()[[0, 0]], 4.0);
 }
+
+#[test]
+fn velocity_recording_cannot_overwrite_a_committed_column() {
+    let mask = Array3::from_elem([1, 1, 1], true);
+    let spec = SensorRecordSpec::from_fields(&[
+        SensorRecordField::Pressure,
+        SensorRecordField::VelocityX,
+        SensorRecordField::IntensityX,
+        SensorRecordField::IntensityAvgX,
+    ]);
+    let mut recorder = SensorRecorder::with_spec(Some(&mask), (1, 1, 1), 1, spec).unwrap();
+    let p = Array3::from_elem([1, 1, 1], 3.0);
+    let u = Array3::from_elem([1, 1, 1], 2.0);
+    let other = Array3::from_elem([1, 1, 1], 99.0);
+    recorder.record_step(&p).unwrap();
+    recorder.record_velocity_step(&u, &u, &u).unwrap();
+    recorder
+        .record_velocity_step(&other, &other, &other)
+        .unwrap();
+    recorder.record_step(&other).unwrap();
+    recorder
+        .record_velocity_step(&other, &other, &other)
+        .unwrap();
+    assert_eq!(recorder.extract_ux_data().unwrap()[[0, 0]], 2.0);
+    assert_eq!(recorder.extract_pressure_data().unwrap()[[0, 0]], 3.0);
+    assert_eq!(recorder.extract_ix_data().unwrap()[[0, 0]], 6.0);
+    assert_eq!(recorder.extract_i_avg_x().unwrap()[0], 6.0);
+    assert_eq!(recorder.recorded_sample_count(), 1);
+}

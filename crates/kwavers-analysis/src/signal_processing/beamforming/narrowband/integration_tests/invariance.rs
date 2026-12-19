@@ -9,8 +9,9 @@ use crate::signal_processing::beamforming::{
     covariance::{CovarianceEstimator, CovariancePostProcess},
     utils::steering::SteeringVectorMethod,
 };
+use aequitas::systems::si::quantities::Frequency as SiFrequency;
+use aequitas::systems::si::units::Megahertz;
 use kwavers_core::constants::fundamental::SOUND_SPEED_WATER_SIM;
-use kwavers_core::constants::numerical::MHZ_TO_HZ;
 use leto::Array3;
 
 #[test]
@@ -22,7 +23,7 @@ fn pipeline_is_invariant_to_global_time_shift() {
     let n_sensors = 4;
     let spacing_m = 0.0075;
     let n_samples = 128;
-    let fs = MHZ_TO_HZ;
+    let fs = SiFrequency::<f64>::from_unit::<Megahertz>(1.0).into_base();
     let f0 = 100_000.0;
     let c = SOUND_SPEED_WATER_SIM;
     let snr_db = 25.0;
