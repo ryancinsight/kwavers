@@ -68,8 +68,7 @@ fn thermal_index_benchmark(c: &mut Criterion) {
     });
     group.bench_function("tic_typed", |b| {
         b.iter(|| {
-            thermal_index_cranial(black_box(power), black_box(aperture))
-                .expect("valid TIC fixture")
+            thermal_index_cranial(black_box(power), black_box(aperture)).expect("valid TIC fixture")
         });
     });
 

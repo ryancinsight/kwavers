@@ -88,7 +88,10 @@ fn scanning_tib_is_identical_to_scanning_tis() {
     // 5.25 at the corresponding inputs (0.07 W, 3 MHz, α = 1), so this
     // point also pins the surviving API where the removed third definition
     // disagreed with IEC.
-    assert_index(thermal_index_bone_scanning(mw(70.0), mhz(3.0)).unwrap(), 1.0);
+    assert_index(
+        thermal_index_bone_scanning(mw(70.0), mhz(3.0)).unwrap(),
+        1.0,
+    );
 }
 
 fn tib_sample(depth_cm: f64, power_mw: f64, intensity_mw_cm2: f64) -> BoneThermalDepthSample {

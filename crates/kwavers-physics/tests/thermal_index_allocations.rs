@@ -32,8 +32,8 @@ fn thermal_index_valid_paths_allocate_nothing() {
         let tib =
             thermal_index_bone_non_scanning(&samples, aperture).expect("valid non-scanning TIB");
         let tic = thermal_index_cranial(power, aperture).expect("valid TIC");
-        let combined =
-            thermal_index_bone_combined(&[scanning], &[(tis, tib.index)]).expect("valid combination");
+        let combined = thermal_index_bone_combined(&[scanning], &[(tis, tib.index)])
+            .expect("valid combination");
         (tis, tib.index, tic, combined)
     });
     assert_eq!(delta.allocations, 0);

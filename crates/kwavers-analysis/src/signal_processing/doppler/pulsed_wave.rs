@@ -79,9 +79,9 @@ impl Default for PWDConfig {
     fn default() -> Self {
         Self {
             center_frequency: Frequency::from_unit::<Megahertz>(5.0), // 5 MHz
-            prf: Frequency::from_base(4e3),                         // 4 kHz PRF
-            sample_volume_depth: Length::from_base(0.05),           // 5 cm
-            sample_volume_length: Length::from_base(0.005),         // 5 mm gate
+            prf: Frequency::from_base(4e3),                           // 4 kHz PRF
+            sample_volume_depth: Length::from_base(0.05),             // 5 cm
+            sample_volume_length: Length::from_base(0.005),           // 5 mm gate
             fft_size: 128,
             sound_speed: Velocity::from_base(SOUND_SPEED_TISSUE), // m/s
             beam_angle: Angle::from_base(0.0),                    // 0° (parallel to flow)
@@ -518,8 +518,8 @@ mod tests {
         assert_eq!(v_axis.len(), config.fft_size / 2 + 1);
 
         let v_max = pwd.max_velocity().unwrap().into_base();
-        let expected_v_max =
-            4000.0 * SOUND_SPEED_TISSUE / (4.0 * Frequency::from_unit::<Megahertz>(5.0).into_base());
+        let expected_v_max = 4000.0 * SOUND_SPEED_TISSUE
+            / (4.0 * Frequency::from_unit::<Megahertz>(5.0).into_base());
         let rel_err = (v_max - expected_v_max).abs() / expected_v_max;
         assert!(
             rel_err < 1e-10,
