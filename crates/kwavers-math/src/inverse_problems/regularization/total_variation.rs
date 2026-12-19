@@ -53,22 +53,37 @@ fn forward_differences<const N: usize>(
     (diffs, squared.sqrt())
 }
 
-/// Test oracle: smoothed TV functional `E(m) = Σ_c √(|D⁺m|²_c + ε)` (see module docs).
-#[cfg(test)]
-pub(super) fn energy<const N: usize>(model: ArrayView<'_, f64, N>, epsilon: f64) -> f64 {
+/// Smoothed isotropic TV `E(m) = Σ_c √(|D⁺m|²_c + ε)` over every axis
+/// (Rudin, Osher & Fatemi 1992, eq. 2.1, smoothed as in Vogel 2002, eq. 8.4;
+/// see the module docs). Axes of length one contribute no differences, so a
+/// 2-D model is the `nz = 1` case of a 3-D one.
+#[must_use]
+pub fn tv_energy<const N: usize>(model: ArrayView<'_, f64, N>, epsilon: f64) -> f64 {
     model
         .indexed_iter()
         .map(|(index, &value)| forward_differences(&model, index, value, epsilon).1)
         .sum()
 }
 
-/// Add `weight · ∂E/∂m` (see module docs) to `gradient`.
-pub(super) fn add_gradient<const N: usize>(
+/// Add `weight · ∂E/∂m` of [`tv_energy`] to `gradient`: the backward-difference
+/// divergence `−div(∇m/√(|∇m|² + ε))`, the negative adjoint of `D⁺`
+/// (Chambolle 2004, eq. 2.2; see the module docs). One implementation for
+/// every rank `N`: the 2-D/3-D model regularizers and the elastic FWI share it.
+///
+/// # Panics
+///
+/// Panics if `gradient` and `model` have different shapes.
+pub fn add_tv_gradient<const N: usize>(
     mut gradient: ArrayViewMut<'_, f64, N>,
     model: ArrayView<'_, f64, N>,
     weight: f64,
     epsilon: f64,
 ) {
+    assert_eq!(
+        gradient.shape(),
+        model.shape(),
+        "TV gradient and model shapes differ"
+    );
     for (index, &value) in model.indexed_iter() {
         let (diffs, norm) = forward_differences(&model, index, value, epsilon);
         for (axis, &d) in diffs.iter().enumerate() {

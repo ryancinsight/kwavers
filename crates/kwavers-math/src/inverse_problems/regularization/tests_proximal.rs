@@ -112,6 +112,20 @@ fn soft_threshold_is_the_l1_proximal_operator() {
     assert_eq!(soft_threshold(-0.25, 0.25), 0.0);
 }
 
+/// The same operator serves `f32` pipelines (kwavers#1869): it agrees with
+/// the `f64` result and maps NaN to zero.
+#[test]
+fn soft_threshold_is_generic_over_the_real_field() {
+    assert_eq!(soft_threshold(0.75_f32, 0.25_f32), 0.5_f32);
+    assert_eq!(soft_threshold(-3.0_f32, 0.5_f32), -2.5_f32);
+    assert_eq!(soft_threshold(0.1_f32, 0.5_f32), 0.0_f32);
+    assert_eq!(soft_threshold(f32::NAN, 0.5_f32), 0.0_f32);
+    for v in [-1.5_f32, -0.2, 0.0, 0.3, 2.25] {
+        let wide = soft_threshold(f64::from(v), 0.25);
+        assert_eq!(f64::from(soft_threshold(v, 0.25_f32)), wide);
+    }
+}
+
 /// The elastic-net proximal operator `soft(v, τl)/(1 + τt)` minimises
 /// `½(u − v)² + τ(t/2·u² + l·|u|)` (Parikh & Boyd 2014, §6.5.3): checked
 /// against a dense scan of the objective.

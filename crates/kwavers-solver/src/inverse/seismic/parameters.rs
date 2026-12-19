@@ -100,7 +100,13 @@ pub struct RegularizationParameters {
     /// drivers (which require a constant prior), or before the first step.
     /// Default `false` (constant weight, backward-compatible).
     pub directional_tv_adaptive: bool,
-    /// Smoothness constraint weight
+    /// Weight `w` of the first-order smoothness prior
+    /// `R(c) = (w/2)·Σ_c Σ_α (c_{c+e_α} − c_c)²` on the sound-speed model, in
+    /// grid-index differences: `w` has units of objective per (m/s)², and its
+    /// strength does not scale with the grid spacing, so `w` must be retuned
+    /// when the resolution or the dx : dz ratio changes. Its gradient `w·L·c`
+    /// is added to the smoothed data gradient. In a masked inversion only
+    /// differences between two free voxels count (kwavers#1876).
     pub smoothness_weight: f64,
 }
 

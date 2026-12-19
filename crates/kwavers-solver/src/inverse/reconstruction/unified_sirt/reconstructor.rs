@@ -14,6 +14,7 @@ use leto::{Array1, Array2, Array3};
 use log::debug;
 
 use super::config::{SirtAlgorithm, SirtConfig, SirtResult};
+use super::regularized::SirtTvProx;
 
 /// Unified iterative reconstructor for SIRT, ART, and OSEM.
 #[derive(Debug)]
@@ -97,7 +98,28 @@ impl SirtReconstructor {
                 grid_size,
             )?;
         }
-        let mut tv_dual = Vec::new();
+        let mut tv = (regularized && self.config.regularization.tv_weight > 0.0)
+            .then(|| SirtTvProx::new(grid_size))
+            .transpose()?;
+        let finish = |x: &Array1<f64>,
+                      iterations: usize,
+                      final_residual: f64,
+                      residual_history: Vec<f64>,
+                      converged: bool,
+                      tv: Option<&SirtTvProx>| {
+            let (tv_worst_certificate, uncertified_tv_steps) =
+                tv.map_or((None, 0), SirtTvProx::summary);
+            SirtResult {
+                image: Self::reshape_to_3d(x, grid_size),
+                iterations,
+                final_residual,
+                residual_history,
+                converged,
+                computation_time: start_time.elapsed().as_secs_f64(),
+                tv_worst_certificate,
+                uncertified_tv_steps,
+            }
+        };
         let smoothness = ModelRegularizer3D::new(RegularizationConfig {
             smoothness_weight: self.config.regularization.smoothness_weight,
             ..RegularizationConfig::none()
@@ -123,7 +145,7 @@ impl SirtReconstructor {
             let fixed_point = match previous {
                 Some(previous) => {
                     x =
-                        self.regularized_step(&smoothness, &previous, &x, grid_size, &mut tv_dual)?;
+                        self.regularized_step(&smoothness, &previous, &x, grid_size, tv.as_mut())?;
                     Some(self.fixed_point_converged(&previous, &x)?)
                 }
                 None => None,
@@ -146,14 +168,14 @@ impl SirtReconstructor {
 
             if let Some(converged) = fixed_point {
                 if converged {
-                    return Ok(SirtResult {
-                        image: Self::reshape_to_3d(&x, grid_size),
-                        iterations: iteration + 1,
-                        final_residual: residual_norm,
+                    return Ok(finish(
+                        &x,
+                        iteration + 1,
+                        residual_norm,
                         residual_history,
                         converged,
-                        computation_time: start_time.elapsed().as_secs_f64(),
-                    });
+                        tv.as_ref(),
+                    ));
                 }
             } else if is_sirt {
                 let observed_norm = residual
@@ -174,14 +196,14 @@ impl SirtReconstructor {
                         && (observed_norm / previous - 1.0).abs() < self.config.min_relative_change
                 });
                 if converged || stagnated {
-                    return Ok(SirtResult {
-                        image: Self::reshape_to_3d(&x, grid_size),
-                        iterations: iteration + 1,
-                        final_residual: residual_norm,
+                    return Ok(finish(
+                        &x,
+                        iteration + 1,
+                        residual_norm,
                         residual_history,
                         converged,
-                        computation_time: start_time.elapsed().as_secs_f64(),
-                    });
+                        tv.as_ref(),
+                    ));
                 }
                 previous_observed_norm = Some(observed_norm);
             } else if iteration > 0 {
@@ -195,27 +217,27 @@ impl SirtReconstructor {
                     if self.config.verbose {
                         debug!("Converged after {} iterations", iteration + 1);
                     }
-                    return Ok(SirtResult {
-                        image: Self::reshape_to_3d(&x, grid_size),
-                        iterations: iteration + 1,
-                        final_residual: residual_norm,
+                    return Ok(finish(
+                        &x,
+                        iteration + 1,
+                        residual_norm,
                         residual_history,
-                        converged: true,
-                        computation_time: start_time.elapsed().as_secs_f64(),
-                    });
+                        true,
+                        tv.as_ref(),
+                    ));
                 }
             }
         }
 
         let final_residual = residual_history.last().copied().unwrap_or(0.0);
-        Ok(SirtResult {
-            image: Self::reshape_to_3d(&x, grid_size),
-            iterations: self.config.max_iterations,
+        Ok(finish(
+            &x,
+            self.config.max_iterations,
             final_residual,
             residual_history,
-            converged: false,
-            computation_time: start_time.elapsed().as_secs_f64(),
-        })
+            false,
+            tv.as_ref(),
+        ))
     }
 
     // ==================== Algorithm Implementations ====================
