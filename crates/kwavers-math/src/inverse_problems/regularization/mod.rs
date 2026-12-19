@@ -16,6 +16,7 @@ pub mod regularizer_2d;
 pub mod regularizer_3d;
 mod smoothness;
 mod total_variation;
+mod tv_proximal;
 
 #[cfg(test)]
 mod tests;
@@ -31,3 +32,4 @@ pub use regularizer_2d::ModelRegularizer2D;
 pub use regularizer_3d::ModelRegularizer3D;
 pub use smoothness::add_smoothness_gradient;
 pub use total_variation::{add_tv_gradient, tv_energy};
+pub use tv_proximal::{TvProximal, TvProximalSolution};
