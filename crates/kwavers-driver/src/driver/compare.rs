@@ -34,7 +34,7 @@ pub struct ComponentComparison {
 
 /// Compare multiple driver ICs at one operating point.
 /// Accepts a list of `(name, r_on, q_g, scheme)` tuples: each IC is evaluated with the drive
-/// waveform it runs, not an assumed
+/// waveform it runs (its catalogued default is `PulserIc::default_scheme`), not an assumed
 /// two-level one (#1875).
 #[must_use]
 #[allow(clippy::too_many_arguments)] // physics kernel: each argument is an irreducible input.

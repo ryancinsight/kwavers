@@ -138,7 +138,8 @@ pub(crate) fn detect_split_plane_crossings(
 
 /// Detect boards that carry N-level-capable pulser ICs but lack a charge-recycling bus net.
 ///
-/// N-level ICs (STHVUP32 / MAX14815 / MD1715) have a shared CR pin that must be tied to a
+/// N-level ICs with charge recycling in the pulser catalog (STHVUP32 / MAX14815 / MD1715) have a
+/// shared CR pin that must be tied to a
 /// dedicated charge-recycling bus net (`CHR*`, `CR_*`, `CHREC*`). If the bus is absent the
 /// energy stored in the load capacitance on each transition is dissipated rather than
 /// recovered, wasting up to 50 % of driver dynamic loss. One violation is emitted per
@@ -166,8 +167,7 @@ pub(crate) fn detect_charge_recycling_violations_board(
         if comp.fp >= lib.len() {
             continue;
         }
-        let name = lib[comp.fp].name.to_ascii_uppercase();
-        if name.contains("STHVUP32") || name.contains("MAX14815") || name.contains("MD1715") {
+        if crate::component_db::names_charge_recycling_ic(&lib[comp.fp].name) {
             count += 1;
             pts.push(comp.placement.pos);
         }

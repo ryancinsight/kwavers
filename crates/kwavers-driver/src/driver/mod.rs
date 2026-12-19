@@ -42,7 +42,7 @@
 //!   [`find_best_freq`]).
 //! * `compare` — cross-IC comparison at one operating point ([`ComponentComparison`],
 //!   [`compare_driver_ics_at`]).
-//! * `scheme` — the drive waveform's output levels ([`SwitchingScheme`]).
+//! * `scheme` — the drive waveform's output levels ([`SwitchingScheme`], [`LevelChoice`]).
 
 mod compare;
 mod pulser;
@@ -64,7 +64,8 @@ pub use reactive::{
     damping_resistor_ohm, driver_efficiency, load_quality_factor, reactive_drive_power_w,
     ringdown_cycles, switching_node_ringing_v, tuning_inductor_h,
 };
-pub use scheme::SwitchingScheme;
+pub(crate) use scheme::select_scheme;
+pub use scheme::{LevelChoice, SwitchingScheme};
 pub use sweep::{find_best_freq, sweep_driver_loss, FreqSweepPoint};
 
 /// Nominal junction-to-case thermal resistance (K/W) for a typical HV-class pulser IC in a

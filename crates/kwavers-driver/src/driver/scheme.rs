@@ -83,3 +83,31 @@ impl SwitchingScheme {
         self.dynamic_loss_w(1.0, 1.0, 1.0, 1.0)
     }
 }
+
+/// Which of an IC's supported [`SwitchingScheme`]s a design drives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum LevelChoice {
+    /// The IC's lowest-loss supported scheme (fewest levels on a tie).
+    #[default]
+    LowestLoss,
+    /// The IC's supported scheme with exactly this many levels; ICs without one are skipped.
+    Levels(usize),
+}
+
+/// Pick the scheme `choice` names from `supported` (ordered by level count); `None` if none fits.
+#[must_use]
+pub(crate) fn select_scheme(
+    supported: &[SwitchingScheme],
+    choice: LevelChoice,
+) -> Option<SwitchingScheme> {
+    match choice {
+        LevelChoice::LowestLoss => supported.iter().copied().reduce(|best, s| {
+            if s.loss_factor() < best.loss_factor() {
+                s
+            } else {
+                best
+            }
+        }),
+        LevelChoice::Levels(n) => supported.iter().copied().find(|s| s.n_levels() == n),
+    }
+}
