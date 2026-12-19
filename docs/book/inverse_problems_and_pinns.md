@@ -462,10 +462,11 @@ rather than using a generic revolve scheduler).
 Gradient assembly is performed by `FwiProcessor` methods rather than a generic
 `GradientComputer<M>` trait: `calculate_interaction()` forms the forward × adjoint product,
 `smooth_gradient()` applies box/stencil smoothing (3×3 in 2-D, 6-point in 3-D), and
-`apply_regularization()` adds the Tikhonov, total-variation (Huber-smoothed,
-`compute_total_variation_gradient`), and Laplacian-smoothness (`compute_smoothness_gradient`)
-terms — the same functionals exposed standalone by
-`kwavers_math::inverse_problems::regularization::ModelRegularizer3D`. The sound-speed gradient is
+`apply_regularization()` adds the Tikhonov, total-variation and four-direction TV
+(Huber-smoothed) and Laplacian-smoothness terms, all on one
+`kwavers_math::inverse_problems::GridGraph` with the grid's physical spacing and the
+inversion's frozen mask — the same functionals exposed standalone by
+`kwavers_math::inverse_problems::ModelRegularizer3D`. The sound-speed gradient is
 the primary target; multi-parameter (density/absorption) gradients are not separate
 `GradientComputer` impls.
 
