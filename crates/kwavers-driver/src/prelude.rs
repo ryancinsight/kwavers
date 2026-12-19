@@ -6,11 +6,8 @@
 //!
 //! # What lands in scope
 //!
-//! * **Unit newtypes** — every type-level-unit wrapper from [`crate::units`]:
-//!   `Nm` (length), `Hz` (frequency), `Ohm` (impedance), `Watt` (power),
-//!   `Kelvin` / `Celsius` (temperature), `Volt`, `Amp`, `Henry`, `Farad`,
-//!   `Coulomb`. Together these are the "compile-time units" surface the rest
-//!   of the crate rests on.
+//! * **Unit types** — exact integer [`Nm`] board length plus the `aequitas` SI
+//!   quantities re-exported from [`crate::units`].
 //! * **Geometry types** — [`Point`], [`GridSpec`] from [`crate::geom`].
 //! * **Board model** — [`Board`], [`LayerId`], [`NetId`], [`NetClassKind`],
 //!   [`Pad`], [`Track`], [`Via`], [`ViaKind`] from [`crate::board`].
@@ -34,8 +31,12 @@
 //! `use kwavers_driver::prelude::*;` lands the unit, geometry, and board types listed
 //! above.
 
-// ── Unit newtypes (the compile-time-units surface) ────────────────────────
-pub use crate::units::{Amp, Celsius, Coulomb, Farad, Henry, Hz, Kelvin, Nm, Ohm, Volt, Watt};
+// ── Unit types (exact Nm + aequitas SI quantities) ────────────────────────
+pub use crate::units::{
+    AcousticImpedance, Capacitance, ElectricCharge, ElectricCurrent, ElectricPotential,
+    ElectricalImpedance, Frequency, Inductance, Intensity, Nm, Power, TemperatureDifference,
+    ThermodynamicTemperature,
+};
 
 // ── Geometry (length-aware board coordinate types) ────────────────────────
 pub use crate::geom::{GridSpec, Point};

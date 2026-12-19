@@ -2,7 +2,7 @@
 //!
 //! Each sub-module owns one physical domain end to end — its types, its kernels, and its
 //! tests — and the domains do not couple to one another: a slice depends only on
-//! [`crate::geom`], [`crate::board`], and the unit newtypes in [`crate::units`], never on a
+//! [`crate::geom`], [`crate::board`], and the unit types in [`crate::units`], never on a
 //! sibling slice. That isolation is what lets the placer and router consult any subset of
 //! the physics without dragging the rest in.
 //!

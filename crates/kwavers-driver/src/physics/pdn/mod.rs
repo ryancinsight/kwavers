@@ -23,8 +23,9 @@
 //! Impedance, voltage, and current parameters are plain `f64` in their documented SI units;
 //! only the `supply` point carries an [`crate::units::Nm`]. Typing them — the
 //! `(C_f, ESR_ohm, ESL_h)` tuple in [`impedance::pdn_impedance_at_freq`] as a
-//! `(Farad, Ohm, Henry)` struct, and [`crate::physics::thermal::IrDrop::max_drop_v`] as a
-//! [`crate::units::Volt`] — is tracked in `docs/MIGRATION.md`.
+//! `(Capacitance, ElectricalImpedance, Inductance)` struct, and
+//! [`crate::physics::thermal::IrDrop::max_drop_v`] as an
+//! [`crate::units::ElectricPotential`] — is tracked in `docs/MIGRATION.md`.
 //!
 //! The acoustic output of a 150 V pulser scales with the delivered rail voltage, so resistive
 //! voltage drop on VPP/GND between the supply connector and each device sets the channel-to-channel
