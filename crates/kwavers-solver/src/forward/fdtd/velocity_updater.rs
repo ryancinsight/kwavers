@@ -249,7 +249,8 @@ impl FdtdSolver {
                 cpml.update_and_apply_p_gradient_correction(&mut self.dvy_scratch, 1);
                 cpml.update_and_apply_p_gradient_correction(&mut self.divergence_scratch, 2);
             }
-            let [rho_x, rho_y, rho_z] = &self.staggered_density;
+            let [rho_x, rho_y, rho_z]: [&Array3<f64>; 3] =
+                std::array::from_fn(|axis| self.staggered_density.face(&self.materials.rho0, axis));
             update_velocity_from_gradient(&mut self.fields.ux, &self.dvx_scratch, rho_x, dt);
             update_velocity_from_gradient(&mut self.fields.uy, &self.dvy_scratch, rho_y, dt);
             update_velocity_from_gradient(&mut self.fields.uz, &self.divergence_scratch, rho_z, dt);
