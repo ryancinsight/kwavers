@@ -23,6 +23,54 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  registry-consumer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: 1.97.0
+      - name: Check the published complex solver from an independent consumer
+        run: |
+          set -euo pipefail
+          cargo update --workspace
+          sha256sum Cargo.lock
+          echo BEM_LOCK_DIFF_BEGIN
+          git diff --no-color -- Cargo.lock
+          echo BEM_LOCK_DIFF_END
+          cargo new --bin --vcs none "$RUNNER_TEMP/complex_consumer"
+          cd "$RUNNER_TEMP/complex_consumer"
+          cat >> Cargo.toml <<'TOML'
+          athena-core = "=0.6.1"
+          athena-leto = "=0.7.1"
+          TOML
+          cat > src/main.rs <<'RS'
+          use athena_core::{AbsoluteTolerance, Complex64, ComplexGmresWorkspace, ComplexIdentity,
+                            ConvergencePolicy, RelativeTolerance};
+          use athena_leto::BorrowedComplexDenseOperator;
+          fn main() -> Result<(), Box<dyn std::error::Error>> {
+              let a = [Complex64::new(0.0, 2.0)];
+              let op = BorrowedComplexDenseOperator::new(1, &a)?;
+              let rhs = [Complex64::new(1.0, 2.0)];
+              let mut x = [Complex64::new(0.0, 0.0)];
+              let policy = ConvergencePolicy::new(AbsoluteTolerance::from_residual_units(0.0),
+                                                  RelativeTolerance::from_ratio(1e-12), 1)?;
+              let report = ComplexGmresWorkspace::new(1, 1)?
+                  .solve(&op, &ComplexIdentity, &rhs, &mut x, policy)?;
+              assert!(report.converged() && report.iterations == 1);
+              assert!((a[0] * x[0] - rhs[0]).norm() < 1e-12);
+              Ok(())
+          }
+          RS
+          cargo generate-lockfile
+          cargo run --locked
+          cd "$GITHUB_WORKSPACE"
+          git diff --exit-code -- Cargo.lock
+
   numerical-release:
     runs-on: ubuntu-latest
     timeout-minutes: 90

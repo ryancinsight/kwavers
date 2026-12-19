@@ -79,7 +79,7 @@ jobs:
           "kwavers-driver": "0.6.0",
           "kwavers-grid": "5.1.0",
           "kwavers-physics": "6.0.0",
-          "kwavers-solver": "6.0.0",
+          "kwavers-solver": "6.1.0",
           "kwavers-analysis": "7.0.0",
           "kwavers-gpu": "8.0.0",
           "kwavers-diagnostics": "7.0.0",

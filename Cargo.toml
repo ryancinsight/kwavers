@@ -32,10 +32,9 @@ apollo = { package = "apollo-fft", version = "0.32.0" }
 athena-core = "0.4.0"
 athena-leto = "0.5.0"
 # Native complex Krylov cohort. Keep the legacy real-solver dependencies
-# until the full Kwavers Leto/Eunomia cohort is migrated. The temporary
-# immutable provider pin is removed after Athena's release qualifies.
-athena-core-complex = { package = "athena-core", version = "0.6.1", git = "https://github.com/ryancinsight/athena", rev = "f2d430cc608a0242c19d4dc534563db59e5927f6" }
-athena-leto-complex = { package = "athena-leto", version = "0.7.1", git = "https://github.com/ryancinsight/athena", rev = "f2d430cc608a0242c19d4dc534563db59e5927f6" }
+# until the full Kwavers Leto/Eunomia cohort is migrated.
+athena-core-complex = { package = "athena-core", version = "0.6.1" }
+athena-leto-complex = { package = "athena-leto", version = "0.7.1" }
 hephaestus-core = { version = "0.33.0", default-features = false }
 hephaestus-wgpu = { version = "0.33.0", default-features = false, features = ["decomposition"] }
 hephaestus-cuda = { version = "0.33.0", default-features = false }
