@@ -16,6 +16,7 @@ fn test_rk45_constant_first_order_decay() {
         rate_constant: 0.01,
         activation_energy: 0.0,
         ph_factor: 0.0,
+        condition: crate::chemistry::ros_plasma::radical_kinetics::RateCondition::Fixed,
     });
 
     let mut integrator = RadicalIntegrator::with_tolerances(kinetics, 1e-8, 1e-18);

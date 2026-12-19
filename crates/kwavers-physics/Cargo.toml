@@ -10,6 +10,7 @@ repository = "https://github.com/ryancinsight/kwavers"
 
 [dependencies]
 aequitas = { workspace = true }
+horae-time = { workspace = true }
 asclepius = { workspace = true }
 consus-npy = { workspace = true }
 kwavers-core = { path = "../kwavers-core", version = "5.0.0" }
