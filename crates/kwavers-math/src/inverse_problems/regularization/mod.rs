@@ -24,6 +24,8 @@ mod tests;
 mod tests_proximal;
 #[cfg(test)]
 mod tests_tv;
+#[cfg(test)]
+mod tests_tv_proximal;
 
 pub use config::RegularizationConfig;
 pub use proximal::soft_threshold;
