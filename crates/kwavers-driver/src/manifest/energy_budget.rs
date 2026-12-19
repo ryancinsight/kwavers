@@ -5,8 +5,9 @@
 
 use aequitas::systems::si::quantities::ElectricPotential;
 
-use crate::driver::{LevelChoice, SwitchingScheme, VoltageDerating};
+use crate::driver::{LevelChoice, VoltageDerating};
 use crate::ssot::{CHANNELS_PER_TILE_V2, TX_LANES_V2};
+use crate::DriveMode;
 
 use super::driver_manifest::DriverManifest;
 use super::resistor::ResistorPackage;
@@ -23,14 +24,15 @@ pub struct EnergyBudgetInputs {
     /// Total transducer clamped capacitance (F) charged per cycle.
     pub c_load_f: f64,
     /// Catalogued pulser IC on the board (`find_pulser("HV7355K6-G")` for the v2 board). The
-    /// budget reads its on-resistance, gate charge and gate-drive voltage
+    /// budget reads its drive mode's output stage (on-resistance and peak current of the charge
+    /// and discharge paths), gate charge and gate-drive voltage
     /// ([`crate::PulserIc::operating_point`]) and takes the drive waveform from its supported
-    /// schemes, so none of them can disagree with the part (#1909, #1915).
+    /// schemes, so none of them can disagree with the part (#1909, #1915, #1920).
     pub pulser: &'static crate::PulserIc,
     /// Series damping resistor (Ω) per channel.
     pub r_series_ohm: f64,
     /// Which of the pulser's supported drive waveforms to run (#1875, #1915), resolved per tile
-    /// with [`crate::PulserIc::scheme_for_derated`] at that tile's `V_pp`. The v2 board's HV7355
+    /// with [`crate::PulserIc::mode_for_derated`] at that tile's `V_pp`. The v2 board's HV7355
     /// is a unipolar `0 → +V` part whose only scheme is [`crate::SwitchingScheme::TwoLevel`]; a
     /// bipolar part picks return-to-zero with `LevelChoice::Levels(3)`, and
     /// [`LevelChoice::LowestLoss`] picks its lowest-loss waveform that fits. A choice the part
@@ -71,16 +73,18 @@ pub struct EnergyBudgetReport {
     pub peak_duty_weighted_i_a: f64,
     /// Largest frame duty across the 4 tile profiles (0..=1).
     pub max_frame_duty: f64,
-    /// Drive waveform each tile runs, the pulser's scheme [`EnergyBudgetInputs::drive`] resolved
-    /// at that tile's `V_pp` (#1915); `len() == 4`.
-    pub per_tile_scheme: Vec<SwitchingScheme>,
+    /// Drive mode each tile runs: the pulser's mode for [`EnergyBudgetInputs::drive`] resolved at
+    /// that tile's `V_pp`, with its waveform (`.scheme`), output stage and current rating (#1915,
+    /// #1920); `len() == 4`.
+    pub per_tile_mode: Vec<DriveMode>,
     /// Per-tile device-side dissipation (W) from [`crate::driver::pulser_dissipation`].
     /// Thermal-placer weight: each HV tile carries exactly this heat in its IC package, so the
     /// per-tile copper-area allocation must supply a thermal-resistance ceiling below
     /// `θ_jc · per_tile_device_total_w` per channel.
     pub per_tile_device_total_w: Vec<f64>,
     /// Per-tile total pulser loss (W) = dynamic + gate + recovery; the dynamic share is split
-    /// between device and series damping resistor in proportion to `R_on/(R_on+R_series)`.
+    /// between device and series damping resistor in proportion to `R_on/(R_on+R_series)` per
+    /// charge and discharge path, or by the saturation-aware split where the output saturates.
     /// The damping-resistor share is the keystone tying board copper width to the v2 budget.
     pub per_tile_pulser_total_w: Vec<f64>,
     /// Per-tile dissipation in the series damping resistor (W) = `dynamic_series_r` from
@@ -167,14 +171,14 @@ impl DriverManifest {
         // routed copper.
         let mut peak_i_a = 0.0_f64;
         let mut max_duty = 0.0_f64;
-        let mut per_tile_scheme = Vec::with_capacity(self.tile_profiles.len());
+        let mut per_tile_mode = Vec::with_capacity(self.tile_profiles.len());
         let mut per_tile_device_w = Vec::with_capacity(self.tile_profiles.len());
         let mut per_tile_pulser_w = Vec::with_capacity(self.tile_profiles.len());
         let mut per_tile_resistor_w = Vec::with_capacity(self.tile_profiles.len());
         for (tile, profile) in self.tile_profiles.iter().enumerate() {
             let pulser = inputs.pulser;
-            let scheme = pulser
-                .scheme_for_derated(
+            let mode = pulser
+                .mode_for_derated(
                     inputs.drive,
                     ElectricPotential::from_base(profile.vpp_v),
                     inputs.voltage_derating,
@@ -190,13 +194,13 @@ impl DriverManifest {
                         self.hv_board
                     )
                 })?;
-            per_tile_scheme.push(scheme);
+            per_tile_mode.push(*mode);
             let i_pulse = inputs.c_load_f * profile.vpp_v * self.frequency_hz;
             let i_tile = i_pulse * (CHANNELS_PER_TILE_V2 as f64);
             peak_i_a = peak_i_a.max(i_tile);
             max_duty = max_duty.max(profile.frame_duty());
             let op = pulser.operating_point(
-                scheme,
+                mode,
                 self.frequency_hz,
                 profile.frame_duty(),
                 inputs.c_load_f,
@@ -242,7 +246,7 @@ impl DriverManifest {
             peak_i_a,
             peak_duty_weighted_i_a,
             max_frame_duty: max_duty,
-            per_tile_scheme,
+            per_tile_mode,
             per_tile_device_total_w: per_tile_device_w,
             per_tile_pulser_total_w: per_tile_pulser_w,
             per_tile_resistor_w,

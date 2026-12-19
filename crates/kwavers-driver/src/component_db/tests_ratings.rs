@@ -58,21 +58,23 @@ fn derating_scales_the_rails_and_gates_scheme_selection() {
 /// independently in 5-level mode (±400 mA at most): "Programmable ±200 mA or ±400 mA or ±600 mA
 /// or ±800 mA source and sink current in 3-level configuration (±400 mA or ±200 mA in 5-level
 /// configuration)" (st.com STHVUP32 product page). The old single `i_max_a = 0.8` overstated the
-/// default five-level drive twofold.
+/// default five-level drive twofold. HV7355's pulse-mode figure is the smaller of its P-channel
+/// (1.4 A min.) and N-channel (1.5 A min.) saturation currents (#1920).
 #[test]
 fn peak_current_is_per_scheme() {
     let st = find_pulser("STHVUP32").expect("catalogued");
     let five = st.default_scheme().expect("five-level default");
     assert_eq!(five.n_levels(), 5);
-    assert_eq!(st.peak_current_a(five), Some(0.4));
-    assert_eq!(st.peak_current_a(SwitchingScheme::ReturnToZero), Some(0.8));
+    let current = |ic: &crate::PulserIc, s| ic.drive_mode(s).map(|m| m.peak_current_a());
+    assert_eq!(current(st, five), Some(0.4));
+    assert_eq!(current(st, SwitchingScheme::ReturnToZero), Some(0.8));
     let hv = find_pulser("HV7355K6-G").expect("catalogued");
-    assert_eq!(hv.peak_current_a(SwitchingScheme::TwoLevel), Some(1.5));
-    assert_eq!(hv.peak_current_a(SwitchingScheme::ReturnToZero), None);
+    assert_eq!(current(hv, SwitchingScheme::TwoLevel), Some(1.4));
+    assert_eq!(current(hv, SwitchingScheme::ReturnToZero), None);
     for p in available_pulsers() {
         assert_eq!(p.schemes().count(), p.drive_modes.len());
         assert!(
-            p.drive_modes.iter().all(|m| m.peak_current_a > 0.0),
+            p.drive_modes.iter().all(|m| m.peak_current_a() > 0.0),
             "{}",
             p.part_number
         );

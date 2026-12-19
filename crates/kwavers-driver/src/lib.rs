@@ -57,7 +57,7 @@ pub use component_accuracy::{ComponentAccuracy, ComponentAccuracyReport};
 pub use component_db::{
     available_pulsers, board_area_per_n_channels_mm2, compare_pulsers, compare_pulsers_at_levels,
     decoupling_per_ch_uf, find_pulser, output_pin_capacitance_pf, pkg_area_mm2,
-    recommend_96ch_architecture, signal_pins_per_ch, supply_pins_per_ch, DriveMode,
+    recommend_96ch_architecture, signal_pins_per_ch, supply_pins_per_ch, CurrentRating, DriveMode,
     PulserComparison, PulserIc, StockStatus,
 };
 pub use cost::{PhysicsCost, RoutingCost};

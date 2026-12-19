@@ -3,7 +3,7 @@
 
 use aequitas::systems::si::quantities::ElectricPotential;
 
-use crate::driver::{pulser_dissipation, LevelChoice, SwitchingScheme};
+use crate::driver::{pulser_dissipation, LevelChoice, SwitchingScheme, VoltageDerating};
 
 use super::catalog::available_pulsers;
 use super::pulser_ic::{board_area_per_n_channels_mm2, StockStatus};
@@ -43,7 +43,8 @@ pub struct PulserComparison {
 /// its lowest-loss waveform among those whose `v_pp` swing fits its output rails
 /// ([`super::PulserIc::scheme_for`]). `v_pp` is the drive's peak-to-peak swing, the quantity the
 /// loss model uses, so a ±100 V part qualifies up to 200 Vpp and a `0 to +150 V` part up to
-/// 150 Vpp (#1909).
+/// 150 Vpp (#1909). Each part is evaluated through its drive mode's output stage
+/// ([`super::DriveMode::output`], #1920).
 /// Returns a list of viable candidates ranked by composite score (lower is better).
 #[must_use]
 pub fn compare_pulsers(
@@ -79,11 +80,15 @@ pub fn compare_pulsers_at_levels(
         .iter()
         .filter(|ic| ic.stock_status == StockStatus::Active)
         .filter(|ic| ic.f_max_mhz >= f_drive_mhz)
-        .filter_map(|ic| ic.scheme_for(levels, v_pp).map(|scheme| (ic, scheme)))
-        .map(|(ic, scheme)| {
+        .filter_map(|ic| {
+            ic.mode_for_derated(levels, v_pp, VoltageDerating::NONE)
+                .map(|mode| (ic, mode))
+        })
+        .map(|(ic, mode)| {
             let ics_required = n_channels.div_ceil(ic.channels);
+            let scheme = mode.scheme;
             let op = ic.operating_point(
-                scheme,
+                mode,
                 f_drive_mhz * 1.0e6,
                 duty,
                 c_load_pf * 1.0e-12,
