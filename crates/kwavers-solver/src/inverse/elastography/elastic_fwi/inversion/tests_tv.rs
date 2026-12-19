@@ -2,14 +2,15 @@
 //!
 //! The penalty is the smoothed isotropic TV of Rudin, Osher & Fatemi (1992,
 //! Physica D 60, eq. 2.1), `Σ_c √(|D⁺μ|²_c + ε²)` over **all** voxels with
-//! forward differences along x, y and z, divided by the grid spacing
-//! (Pa/m, kwavers#1876); the 2-D plane-strain case is `nz = 1`, where the
-//! z-differences vanish.
+//! forward differences along x, y and z, divided by the grid spacing for a
+//! physical weight (Pa/m, kwavers#1876) and per cell for a per-cell one; the
+//! 2-D plane-strain case is `nz = 1`, where the z-differences vanish.
 
 use super::{ElasticFwi, TV_EPS_SQ};
 use crate::forward::elastic::swe::{ElasticPointForce, ElasticWaveConfig};
 use crate::inverse::elastography::elastic_fwi::ElasticFwiConfig;
 use kwavers_grid::Grid;
+use kwavers_math::inverse_problems::RegularizationWeight;
 use kwavers_medium::homogeneous::HomogeneousMedium;
 use leto::Array3;
 
@@ -17,10 +18,15 @@ const MU_BG: f64 = 4000.0;
 /// Grid spacing of [`tv_only`] \[m\].
 const H: f64 = 1.0e-3;
 
-/// A tiny FWI engine whose only active term is `λ_TV = 1` TV.
+/// A tiny FWI engine whose only active term is `λ_TV = 1` physical TV.
 fn tv_only(shape: [usize; 3]) -> ElasticFwi {
+    tv_engine(shape, [H; 3], RegularizationWeight::Physical(1.0))
+}
+
+/// A tiny FWI engine on `spacing` whose only active term is `tv` TV.
+fn tv_engine(shape: [usize; 3], spacing: [f64; 3], tv: RegularizationWeight) -> ElasticFwi {
     let [nx, ny, nz] = shape;
-    let g = Grid::new(nx, ny, nz, H, H, H).expect("grid");
+    let g = Grid::new(nx, ny, nz, spacing[0], spacing[1], spacing[2]).expect("grid");
     let m = HomogeneousMedium::elastic_homogeneous(1000.0, 3.464_101_6, 2.0, &g).expect("medium");
     let swe = || ElasticWaveConfig {
         time_step: 0.0,
@@ -31,7 +37,7 @@ fn tv_only(shape: [usize; 3]) -> ElasticFwi {
     let n_steps = 2;
     let source = vec![ElasticPointForce::zeros((1, 1, 0), n_steps)];
     let mut cfg = ElasticFwiConfig::new(n_steps, 1.0e-7, vec![(2, 2, 0)], source);
-    cfg.tv_weight = 1.0;
+    cfg.tv_weight = tv;
     let mu0 = Array3::from_elem(g.dimensions(), MU_BG);
     let observed = ElasticFwi::synthesize_observed(&g, swe(), &m, &mu0, &cfg).expect("observed");
     ElasticFwi::new(&g, swe(), &m, mu0, observed, cfg).expect("fwi")
@@ -138,5 +144,26 @@ fn tv_penalty_plane_strain_is_the_planar_functional() {
     assert!(
         (actual - expected).abs() <= 1e-12 * expected,
         "{actual} vs {expected}"
+    );
+}
+
+/// A per-cell weight keeps the pre-#1876 per-cell TV on any grid: on an
+/// anisotropic one the penalty of a z-ramp is the per-cell value, `100` Pa
+/// per cell whatever `dz` is.
+#[test]
+fn per_cell_tv_weight_ignores_the_spacing() {
+    let shape = [4, 5, 6];
+    let fwi = tv_engine(
+        shape,
+        [1e-3, 2e-3, 5e-4],
+        RegularizationWeight::PerCell(1.0),
+    );
+    let ramp = Array3::from_shape_fn(shape, |[_, _, k]| MU_BG + 100.0 * k as f64);
+    let eps = TV_EPS_SQ.sqrt();
+    let expected = 4.0 * 5.0 * (5.0 * 100.0_f64.hypot(eps) + eps);
+    let actual = fwi.regularization_penalty(&ramp);
+    assert!(
+        (actual - expected).abs() <= 1e-12 * expected,
+        "per-cell TV {actual} vs {expected}"
     );
 }

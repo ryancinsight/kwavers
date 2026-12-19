@@ -1,14 +1,25 @@
 //! The FWI TV, four-direction TV and smoothness priors on the shared
 //! kwavers-math grid graph (kwavers#1926, #1876 item 2): frozen masks for
-//! every prior, physical spacing, and the folded FDTV operator.
+//! every prior, physical spacing, the folded FDTV operator, and per-cell
+//! defaults that reproduce the pre-#1876 priors on any grid.
 
 use super::super::gradient::{regularization_graph, TV_EPSILON_SQUARED};
 use super::super::FwiProcessor;
-use crate::inverse::seismic::parameters::{FwiParameters, RegularizationParameters};
+use crate::inverse::seismic::parameters::{
+    FwiParameters, RegularizationParameters, RegularizationWeight,
+};
 use kwavers_math::inverse_problems::{add_tv_gradient, tv_energy};
 use leto::Array3;
 
-fn processor(tv: f64, dtv: f64, smoothness: f64) -> FwiProcessor {
+use RegularizationWeight::{PerCell, Physical};
+
+const OFF: RegularizationWeight = RegularizationWeight::OFF;
+
+fn processor(
+    tv: RegularizationWeight,
+    dtv: RegularizationWeight,
+    smoothness: RegularizationWeight,
+) -> FwiProcessor {
     FwiProcessor::new(FwiParameters {
         regularization: RegularizationParameters {
             tikhonov_weight: 0.0,
@@ -105,10 +116,18 @@ mod previous {
 fn folded_tv_and_fdtv_match_the_previous_operator() {
     let model = structured_model((6, 5, 4));
     for (tv, dtv, reference) in [
-        (1.0, 0.0, previous::gradient(&model, &previous::AXIS)),
-        (0.0, 1.0, previous::gradient(&model, &previous::FDTV)),
+        (
+            PerCell(1.0),
+            OFF,
+            previous::gradient(&model, &previous::AXIS),
+        ),
+        (
+            OFF,
+            PerCell(1.0),
+            previous::gradient(&model, &previous::FDTV),
+        ),
     ] {
-        let folded = regularize(&processor(tv, dtv, 0.0), &model, None, [1.0; 3]);
+        let folded = regularize(&processor(tv, dtv, OFF), &model, None, [1.0; 3]);
         for (index, &want) in reference.indexed_iter() {
             let got = folded[index];
             assert!(
@@ -134,14 +153,14 @@ fn masked_tv_priors_do_not_couple_brain_to_skull() {
         unmasked_axis[[1, 0, 3]].abs() > 0.1,
         "the previous TV coupled across the shell"
     );
-    for (tv, dtv) in [(1.0, 0.0), (0.0, 1.0)] {
-        let p = processor(tv, dtv, 0.0);
+    for (tv, dtv) in [(Physical(1.0), OFF), (OFF, Physical(1.0))] {
+        let p = processor(tv, dtv, OFF);
         let unmasked = regularize(&p, &model, None, spacing);
         assert!(unmasked[[1, 0, 3]].abs() > 0.1);
         let masked = regularize(&p, &model, Some(&frozen), spacing);
         assert!(
             masked.iter().all(|g| *g == 0.0),
-            "tv {tv} dtv {dtv}: masked prior coupled"
+            "tv {tv:?} dtv {dtv:?}: masked prior coupled"
         );
     }
 }
@@ -152,7 +171,7 @@ fn masked_tv_priors_do_not_couple_brain_to_skull() {
 #[test]
 fn smoothness_prior_is_physical_and_isotropic() {
     let (a, b) = (4.0e6, 1.0e6);
-    let p = processor(0.0, 0.0, 1.0);
+    let p = processor(OFF, OFF, Physical(1.0));
     for (dx, dz) in [(5e-4, 5e-4), (2.5e-4, 2.5e-4), (5e-4, 1.25e-4)] {
         let model = Array3::from_shape_fn((9, 1, 9), |[i, _, k]| {
             1500.0 + a * (i as f64 * dx).powi(2) + b * (k as f64 * dz).powi(2)
@@ -200,6 +219,92 @@ fn masked_fdtv_gradient_matches_finite_difference() {
         );
         if frozen[index] {
             assert_eq!(g, 0.0);
+        }
+    }
+}
+
+/// The per-cell smoothness gradient `L·m` of the pre-#1876 FWI: the unit
+/// graph Laplacian with Neumann edges, written out independently.
+fn per_cell_laplacian(model: &Array3<f64>) -> Array3<f64> {
+    let [nx, ny, nz] = model.shape();
+    Array3::from_shape_fn(model.shape(), |[i, j, k]| {
+        let c = model[[i, j, k]];
+        let mut g = 0.0;
+        for (inside, q) in [
+            (i > 0, [i.wrapping_sub(1), j, k]),
+            (i + 1 < nx, [i + 1, j, k]),
+            (j > 0, [i, j.wrapping_sub(1), k]),
+            (j + 1 < ny, [i, j + 1, k]),
+            (k > 0, [i, j, k.wrapping_sub(1)]),
+            (k + 1 < nz, [i, j, k + 1]),
+        ] {
+            if inside {
+                g += c - model[q];
+            }
+        }
+        g
+    })
+}
+
+/// kwavers#1926: the default weights are per cell, so on a non-unit,
+/// anisotropic grid the default regularization gradient is main's
+/// `1e-3·m + 1e-4·∇TV + 1e-2·L·m` with per-cell differences, to round-off;
+/// before this fix the defaults were read as physical, and on this 0.5 mm
+/// grid the smoothness term was up to `1/dz² = 1.6e7` times stronger.
+#[test]
+fn default_priors_reproduce_the_per_cell_regularization_on_any_grid() {
+    let model = structured_model((6, 5, 7));
+    let defaults = FwiProcessor::new(FwiParameters::default());
+    let spacing = [5e-4, 1e-3, 2.5e-4];
+    let got = regularize(&defaults, &model, None, spacing);
+    let tv = previous::gradient(&model, &previous::AXIS);
+    let laplacian = per_cell_laplacian(&model);
+    for (index, &g) in got.indexed_iter() {
+        let want = 1e-3 * model[index] + 1e-4 * tv[index] + 1e-2 * laplacian[index];
+        assert!(
+            (g - want).abs() <= 1e-12 * (1.0 + want.abs()),
+            "{index:?}: {g} vs {want}"
+        );
+    }
+    let physical = FwiProcessor::new(FwiParameters {
+        regularization: RegularizationParameters {
+            tv_weight: Physical(1e-4),
+            smoothness_weight: Physical(1e-2),
+            ..RegularizationParameters::default()
+        },
+        ..FwiParameters::default()
+    });
+    let stronger = regularize(&physical, &model, None, spacing);
+    let interior = [2, 2, 3];
+    assert!(
+        (stronger[interior] - 1e-3 * model[interior]).abs()
+            > 1e6 * (got[interior] - 1e-3 * model[interior]).abs(),
+        "the same numbers as physical weights act per metre"
+    );
+}
+
+/// An explicit physical TV weight acts per metre: on an isotropic grid of
+/// spacing `h`, `Physical(w)` is `PerCell(w/h)` (Huber `ε²` aside), so
+/// halving the spacing doubles the TV gradient of the same model.
+#[test]
+fn physical_tv_weight_is_per_metre() {
+    let model = structured_model((6, 5, 4));
+    let per_cell = regularize(&processor(PerCell(1.0), OFF, OFF), &model, None, [1.0; 3]);
+    for h in [1e-3, 5e-4] {
+        for (tv, dtv) in [(Physical(1.0), OFF), (OFF, Physical(1.0))] {
+            let reference = if dtv.is_active() {
+                previous::gradient(&model, &previous::FDTV)
+            } else {
+                per_cell.clone()
+            };
+            let got = regularize(&processor(tv, dtv, OFF), &model, None, [h; 3]);
+            for (index, &g) in got.indexed_iter() {
+                let want = reference[index] / h;
+                assert!(
+                    (g - want).abs() <= 1e-9 * (1.0 + want.abs()),
+                    "h {h}, {index:?}: {g} vs {want}"
+                );
+            }
         }
     }
 }

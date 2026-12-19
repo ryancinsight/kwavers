@@ -53,7 +53,11 @@ impl FwiProcessor {
         // iteration is derived from the relative model change observed on the
         // *previous* step (causal), normalized by the largest change seen.
         let adaptive = self.parameters.regularization.directional_tv_adaptive
-            && self.parameters.regularization.directional_tv_weight > 0.0;
+            && self
+                .parameters
+                .regularization
+                .directional_tv_weight
+                .is_active();
         let mut dtv_scale = 1.0_f64;
         let mut max_rel_change = 0.0_f64;
 

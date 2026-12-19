@@ -2,14 +2,17 @@
 //! (kwavers#1870).
 //!
 //! The penalty is `R(m) = (w/2) Σ_c |D⁺m|²_c` with forward differences
-//! (unit spacing here, so the expectations are per cell) and no difference
+//! (a per-cell weight, so the expectations are per cell) and no difference
 //! across the last plane of each axis (the discrete Neumann boundary,
-//! Chambolle 2004, J. Math. Imaging Vis. 20, eq. 2.1). Its gradient is `w·D⁺ᵀD⁺m = −w·Δ_N m`, so a small descent step
-//! `m ← m − τ·∇R` must lower `R` and flatten an isolated spike.
+//! Chambolle 2004, J. Math. Imaging Vis. 20, eq. 2.1). Its gradient is
+//! `w·D⁺ᵀD⁺m = −w·Δ_N m`, so a small descent step `m ← m − τ·∇R` must lower
+//! `R` and flatten an isolated spike.
 
 use super::super::gradient::regularization_graph;
 use super::super::FwiProcessor;
-use crate::inverse::seismic::parameters::{FwiParameters, RegularizationParameters};
+use crate::inverse::seismic::parameters::{
+    FwiParameters, RegularizationParameters, RegularizationWeight,
+};
 use kwavers_math::inverse_problems::add_smoothness_gradient;
 use leto::Array3;
 
@@ -51,10 +54,10 @@ fn smoothness_only_processor() -> FwiProcessor {
     FwiProcessor::new(FwiParameters {
         regularization: RegularizationParameters {
             tikhonov_weight: 0.0,
-            tv_weight: 0.0,
-            directional_tv_weight: 0.0,
+            tv_weight: RegularizationWeight::OFF,
+            directional_tv_weight: RegularizationWeight::OFF,
             directional_tv_adaptive: false,
-            smoothness_weight: WEIGHT,
+            smoothness_weight: RegularizationWeight::PerCell(WEIGHT),
         },
         ..FwiParameters::default()
     })

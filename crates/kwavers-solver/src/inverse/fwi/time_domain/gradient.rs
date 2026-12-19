@@ -4,7 +4,9 @@
 use super::FwiProcessor;
 use crate::inverse::fwi::time_domain::field_ops::{add_scaled_field, write_negative_product};
 use kwavers_core::error::KwaversResult;
-use kwavers_math::inverse_problems::{add_smoothness_gradient, add_tv_gradient, GridGraph};
+use kwavers_math::inverse_problems::{
+    add_smoothness_gradient, add_tv_gradient, GridGraph, RegularizationWeight,
+};
 use leto::Array3;
 
 /// Zero the gradient within `radius` voxels (L2 norm) of every active source voxel.
@@ -180,8 +182,8 @@ impl FwiProcessor {
     /// held at known values (a masked inversion's skull): the TV, FDTV and
     /// smoothness priors then couple only free voxels, so none of them pulls
     /// the brain beside the skull toward skull speed (kwavers#1876, #1926).
-    /// `spacing` is the grid spacing `[dx, dy, dz]` in metres: every prior
-    /// differentiates in physical units (see
+    /// `spacing` is the grid spacing `[dx, dy, dz]` in metres: a physical
+    /// weight differentiates on it, a per-cell weight in grid cells (see
     /// [`crate::inverse::seismic::parameters::RegularizationParameters`]).
     ///
     /// # Errors
@@ -202,38 +204,81 @@ impl FwiProcessor {
             let w = reg_params.tikhonov_weight;
             add_scaled_field(&mut regularized, model, w);
         }
-        let dtv_weight = reg_params.directional_tv_weight * dtv_scale;
-        if reg_params.tv_weight <= 0.0 && dtv_weight <= 0.0 && reg_params.smoothness_weight <= 0.0 {
-            return Ok(regularized);
-        }
-        let graph = regularization_graph(model.shape(), spacing, frozen)?;
-        if reg_params.tv_weight > 0.0 {
+        let tv = reg_params.tv_weight;
+        let dtv = reg_params.directional_tv_weight.scaled(dtv_scale);
+        let smoothness = reg_params.smoothness_weight;
+        let mut graphs = PriorGraphs::new(model.shape(), spacing, frozen);
+        if tv.is_active() {
             add_tv_gradient(
-                &graph,
+                graphs.get(tv)?,
                 regularized.view_mut(),
                 model.view(),
-                reg_params.tv_weight,
+                tv.value(),
                 TV_EPSILON_SQUARED,
             );
         }
-        if dtv_weight > 0.0 {
+        if dtv.is_active() {
             add_tv_gradient(
-                &graph.clone().with_face_diagonals()?,
+                &graphs.get(dtv)?.clone().with_face_diagonals()?,
                 regularized.view_mut(),
                 model.view(),
-                dtv_weight,
+                dtv.value(),
                 TV_EPSILON_SQUARED,
             );
         }
-        if reg_params.smoothness_weight > 0.0 {
+        if smoothness.is_active() {
             add_smoothness_gradient(
-                &graph,
+                graphs.get(smoothness)?,
                 regularized.view_mut(),
                 model.view(),
-                reg_params.smoothness_weight,
+                smoothness.value(),
             );
         }
         Ok(regularized)
+    }
+}
+
+/// The FWI prior graphs of one gradient evaluation, built on first use: at
+/// most one per unit system ([`RegularizationWeight::PerCell`] on unit
+/// spacing, [`RegularizationWeight::Physical`] on the grid's), the second
+/// rescaled from the first so the frozen mask is applied once.
+struct PriorGraphs<'a> {
+    shape: [usize; 3],
+    spacing: [f64; 3],
+    frozen: Option<&'a Array3<bool>>,
+    per_cell: Option<GridGraph<3>>,
+    physical: Option<GridGraph<3>>,
+}
+
+impl<'a> PriorGraphs<'a> {
+    const fn new(shape: [usize; 3], spacing: [f64; 3], frozen: Option<&'a Array3<bool>>) -> Self {
+        Self {
+            shape,
+            spacing,
+            frozen,
+            per_cell: None,
+            physical: None,
+        }
+    }
+
+    /// The graph in the units of `weight`.
+    fn get(&mut self, weight: RegularizationWeight) -> KwaversResult<&GridGraph<3>> {
+        let spacing = weight.spacing(self.spacing);
+        let (slot, other) = if weight.is_physical() {
+            (&mut self.physical, &self.per_cell)
+        } else {
+            (&mut self.per_cell, &self.physical)
+        };
+        match slot {
+            Some(graph) => Ok(graph),
+            None => {
+                let graph = match other {
+                    Some(graph) => graph.clone().with_spacing(spacing)?,
+                    None => regularization_graph(self.shape, spacing, self.frozen)?,
+                };
+                Ok(slot.insert(graph))
+            }
+        }
     }
 }
 
@@ -267,13 +312,15 @@ pub(in crate::inverse::fwi::time_domain) fn adaptive_dtv_scale(
     (rel_change / max_change).clamp(min_scale, 1.0)
 }
 
-/// Huber smoothing constant ε², in (m/s per metre)², shared by the TV and
-/// FDTV functionals and their gradients (kwavers-math `tv_energy` /
+/// Huber smoothing constant ε², in (m/s)² per cell or (m/s per metre)² for
+/// a physical weight, shared by the TV and FDTV functionals and their
+/// gradients (kwavers-math `tv_energy` /
 /// `add_tv_gradient` on one graph, so the gradient is the exact derivative).
 pub(in crate::inverse::fwi::time_domain) const TV_EPSILON_SQUARED: f64 = 1e-16;
 
 /// The kwavers-math difference graph behind every FWI prior: the axis
-/// stencil with physical `spacing` (metres), minus the edges that touch a
+/// stencil with `spacing` (metres, or unit spacing for per-cell weights),
+/// minus the edges that touch a
 /// `frozen` voxel. The TV and smoothness terms use it as is; the
 /// four-direction TV adds its face diagonals, scaled `1/√(h_a² + h_b²)`
 /// (Zhang et al. 2023, PMC10745410).

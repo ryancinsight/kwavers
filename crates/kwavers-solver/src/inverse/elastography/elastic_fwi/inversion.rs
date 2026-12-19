@@ -9,7 +9,8 @@ use leto_ops::application::optimization::LbfgsMemory;
 use super::{l2_misfit, sample_receivers, ElasticFwi};
 use crate::forward::elastic::swe::types::ElasticDisplacementSnapshot;
 
-/// Huber smoothing for the isotropic-TV denominator (`ε²`), in (Pa/m)².
+/// Huber smoothing for the isotropic-TV denominator (`ε²`), in (Pa/m)² for a
+/// physical TV weight and Pa² for a per-cell one.
 const TV_EPS_SQ: f64 = 1.0e-6;
 
 impl ElasticFwi {
@@ -221,8 +222,9 @@ impl ElasticFwi {
 
     /// Regularization penalty `R(μ) = (λ_Tik/2)‖μ − μ₀‖² + λ_TV·TV(μ)`, with the
     /// isotropic smoothed TV `Σ_c √(|D⁺μ|²_c + ε²)` over every voxel and every
-    /// axis (x, y and z; plane strain is `nz = 1`), differences divided by the
-    /// grid spacing, on the kwavers-math grid graph
+    /// axis (x, y and z; plane strain is `nz = 1`), differences per cell or
+    /// divided by the grid spacing as the weight's units say, on the
+    /// kwavers-math grid graph
     /// (Rudin, Osher & Fatemi 1992, eq. 2.1; kwavers#1459).
     fn regularization_penalty(&self, mu: &Array3<f64>) -> f64 {
         let mut penalty = 0.0;
@@ -234,8 +236,9 @@ impl ElasticFwi {
             }
             penalty += 0.5 * self.config.tikhonov_weight * acc;
         }
-        if self.config.tv_weight > 0.0 {
-            penalty += self.config.tv_weight * tv_energy(&self.tv_graph, mu.view(), TV_EPS_SQ);
+        if self.config.tv_weight.is_active() {
+            penalty +=
+                self.config.tv_weight.value() * tv_energy(&self.tv_graph, mu.view(), TV_EPS_SQ);
         }
         penalty
     }
@@ -251,12 +254,12 @@ impl ElasticFwi {
                 *g += w * (m - m0);
             }
         }
-        if self.config.tv_weight > 0.0 {
+        if self.config.tv_weight.is_active() {
             add_tv_gradient(
                 &self.tv_graph,
                 grad.view_mut(),
                 mu.view(),
-                self.config.tv_weight,
+                self.config.tv_weight.value(),
                 TV_EPS_SQ,
             );
         }

@@ -4,6 +4,7 @@
 //! Following GRASP principles: Information Expert pattern for parameter management
 
 use crate::config::SolverType;
+pub use kwavers_math::inverse_problems::RegularizationWeight;
 
 /// Full Waveform Inversion Parameters
 #[derive(Debug, Clone)]
@@ -70,21 +71,26 @@ pub struct FwiParameters {
 
 /// Regularization parameters for inversion.
 ///
-/// The TV, FDTV and smoothness priors differentiate the sound-speed model
-/// `c` in physical units on the grid's spacing (kwavers-math `GridGraph`,
-/// kwavers#1876): `∇c` is in (m/s)/m, so a weight tuned on one grid keeps
-/// its meaning when the resolution or the dx : dz ratio changes. Before
-/// kwavers#1876 the differences were per grid cell; a weight `w_old` tuned
-/// then gives the same gradient as `w_old·h` (TV, FDTV) or `w_old·h²`
-/// (smoothness) now on an isotropic grid of spacing `h`.
+/// The TV, FDTV and smoothness weights carry their units
+/// ([`RegularizationWeight`], kwavers#1926): a
+/// [`RegularizationWeight::PerCell`] weight differentiates the sound-speed
+/// model `c` in grid cells, exactly as every FWI prior did before
+/// kwavers#1876, so its effect does not change with the spacing; a
+/// [`RegularizationWeight::Physical`] weight differentiates on the grid
+/// spacing (kwavers-math `GridGraph`): `∇c` in (m/s)/m, so the weight keeps
+/// its meaning when the resolution or the dx : dz ratio changes. The
+/// defaults are per cell, at the numbers they always had. On an isotropic
+/// grid of spacing `h` a per-cell `w` equals a physical `w·h` (TV, FDTV,
+/// whose Huber `ε²` is then per (m/s)/m) or `w·h²` (smoothness).
 #[derive(Debug, Clone)]
 pub struct RegularizationParameters {
     /// Tikhonov regularization weight
     pub tikhonov_weight: f64,
     /// Weight `w` of the axis-aligned (isotropic ROF) total variation
-    /// `w·Σ_c √(|∇c|²_c + ε)`, with `∇c` the forward differences divided by
-    /// the spacing: units of objective per (m/s)/m per cell.
-    pub tv_weight: f64,
+    /// `w·Σ_c √(|∇c|²_c + ε)`, `∇c` the forward differences per cell or, for
+    /// a physical weight, divided by the spacing (objective per (m/s)/m per
+    /// cell).
+    pub tv_weight: RegularizationWeight,
     /// Four-direction total variation (FDTV) weight.
     ///
     /// Adds the in-plane face-diagonal difference directions to the TV operator,
@@ -93,12 +99,14 @@ pub struct RegularizationParameters {
     /// (few-source / few-receiver) acquisition — the acoustic analog of
     /// sparse-view CT. In any coordinate plane the operator reduces to the
     /// horizontal, vertical, and two diagonal differences of the FDTV model.
-    /// Each diagonal difference is divided by its physical length
-    /// `√(h_a² + h_b²)`, so the units are those of `tv_weight`.
+    /// Each diagonal difference is divided by its length: `√2` cells per
+    /// cell, `√(h_a² + h_b²)` for a physical weight, so the units are those of
+    /// `tv_weight`.
     ///
     /// Reference: Zhang et al. (2023), *adaptive four-direction TV for
-    /// sparse-view CT*, PMC10745410. Default `0.0` (disabled, backward-compatible).
-    pub directional_tv_weight: f64,
+    /// sparse-view CT*, PMC10745410. Default [`RegularizationWeight::OFF`]
+    /// (disabled, backward-compatible).
+    pub directional_tv_weight: RegularizationWeight,
     /// Enable the adaptive directional-TV (FDTV) weight schedule in the
     /// steepest-descent driver ([`crate::inverse::fwi::time_domain::FwiProcessor::invert`]).
     ///
@@ -108,18 +116,20 @@ pub struct RegularizationParameters {
     /// relaxes as the inversion converges, preserving recovered detail near the
     /// solution. This is the FWI analog of the adaptive parameter control of the
     /// FDTV+POCS scheme (PMC10745410). Has no effect when
-    /// `directional_tv_weight == 0.0`, in the L-BFGS / multi-source / encoded
+    /// `directional_tv_weight` is off, in the L-BFGS / multi-source / encoded
     /// drivers (which require a constant prior), or before the first step.
     /// Default `false` (constant weight, backward-compatible).
     pub directional_tv_adaptive: bool,
     /// Weight `w` of the first-order smoothness prior
-    /// `R(c) = (w/2)·Σ_c Σ_α ((c_{c+e_α} − c_c)/h_α)²` on the sound-speed
-    /// model: `w` has units of objective per ((m/s)/m)² per cell, and its
-    /// gradient `w·L·c` (`L` ≈ `−∇²` in (m/s)/m², independent of the
-    /// resolution and isotropic for dx ≠ dz) is added to the smoothed data
-    /// gradient. In a masked inversion only differences between two free
-    /// voxels count, for this and both TV priors (kwavers#1876, #1926).
-    pub smoothness_weight: f64,
+    /// `R(c) = (w/2)·Σ_c Σ_α (D_α c)²_c` on the sound-speed model, `D_α c`
+    /// the forward difference per cell or, for a physical weight,
+    /// `(c_{c+e_α} − c_c)/h_α` (objective per ((m/s)/m)² per cell; the
+    /// gradient `w·L·c` then has `L` ≈ `−∇²` in (m/s)/m², independent of the
+    /// resolution and isotropic for dx ≠ dz). The gradient is added to the
+    /// smoothed data gradient. In a masked inversion only differences
+    /// between two free voxels count, for this and both TV priors
+    /// (kwavers#1876, #1926).
+    pub smoothness_weight: RegularizationWeight,
 }
 
 /// Convergence criteria for iterative methods
@@ -219,10 +229,10 @@ impl Default for RegularizationParameters {
     fn default() -> Self {
         Self {
             tikhonov_weight: 1e-3,
-            tv_weight: 1e-4,
-            directional_tv_weight: 0.0,
+            tv_weight: RegularizationWeight::PerCell(1e-4),
+            directional_tv_weight: RegularizationWeight::OFF,
             directional_tv_adaptive: false,
-            smoothness_weight: 1e-2,
+            smoothness_weight: RegularizationWeight::PerCell(1e-2),
         }
     }
 }
