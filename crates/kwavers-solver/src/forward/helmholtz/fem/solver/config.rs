@@ -1,21 +1,22 @@
 //! FEM Helmholtz solver configuration types.
 
-/// HelmholtzPreconditioner selection for the BiCGSTAB iterative solve.
+/// Preconditioner selection for the sparse right-preconditioned BiCGSTAB solve.
 ///
 /// # Status
-/// - `None` - no preconditioning.
-/// - `Diagonal` - Jacobi diagonal preconditioning.
-/// - `ILU` and `AMG` return `FeatureNotAvailable` until real factorizations
-///   are provided.
+/// - `None` — no preconditioning.
+/// - `Diagonal` — Jacobi diagonal preconditioning (`M = diag(A)`).
+/// - `ILU` — zero-fill incomplete LU factorization (`ILU(0)`) on the CSR pattern.
+/// - `AMG` — returns `FeatureNotAvailable`; complex indefinite Helmholtz operators
+///   require a shifted-Laplacian multigrid formulation rather than plain SPD AMG.
 #[derive(Debug, Clone, Copy)]
 pub enum FemPreconditionerType {
     /// No preconditioning.
     None,
     /// Diagonal (Jacobi) preconditioning.
     Diagonal,
-    /// Incomplete LU factorization.
+    /// Zero-fill incomplete LU factorization (`ILU(0)`).
     ILU,
-    /// Algebraic multigrid.
+    /// Algebraic multigrid (unsupported for complex indefinite Helmholtz).
     AMG,
 }
 

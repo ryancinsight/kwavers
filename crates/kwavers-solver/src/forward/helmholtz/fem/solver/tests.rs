@@ -156,19 +156,39 @@ fn test_from_grid_structured_mesh_assembly() {
 }
 
 #[test]
-fn test_ilu_and_amg_preconditioners_fail_explicitly() {
-    for preconditioner in [FemPreconditionerType::ILU, FemPreconditionerType::AMG] {
-        let (mesh, _) = unit_tet();
-        let config = FemHelmholtzConfig {
-            preconditioner,
+fn test_amg_fails_explicitly_and_ilu_solves_assembled_system() {
+    let (amg_mesh, _) = unit_tet();
+    let mut amg_solver = FemHelmholtzSolver::new(
+        FemHelmholtzConfig {
+            preconditioner: FemPreconditionerType::AMG,
             ..Default::default()
-        };
-        let mut solver = FemHelmholtzSolver::new(config, mesh);
+        },
+        amg_mesh,
+    );
+    let error = amg_solver.solve_system().unwrap_err();
+    assert!(matches!(error, KwaversError::FeatureNotAvailable(_)));
 
-        let error = solver.solve_system().unwrap_err();
-
-        assert!(matches!(error, KwaversError::FeatureNotAvailable(_)));
-    }
+    let (ilu_mesh, [n0, n1, n2, n3]) = unit_tet();
+    let mut ilu_solver = FemHelmholtzSolver::new(
+        FemHelmholtzConfig {
+            wavenumber: 0.0,
+            radiation_boundary: false,
+            preconditioner: FemPreconditionerType::ILU,
+            tolerance: 1e-10,
+            ..Default::default()
+        },
+        ilu_mesh,
+    );
+    ilu_solver.boundary_manager().add_dirichlet(vec![
+        (n0, Complex64::new(0.0, 0.0)),
+        (n1, Complex64::new(1.0, 0.0)),
+        (n2, Complex64::new(0.0, 0.0)),
+    ]);
+    let (medium, ()) = homogeneous_medium();
+    ilu_solver.assemble_system(&medium).unwrap();
+    ilu_solver.solve_system().unwrap();
+    assert_relative_eq!(ilu_solver.solution()[n1].re, 1.0, epsilon = 1e-8);
+    assert_relative_eq!(ilu_solver.solution()[n3].re, 0.0, epsilon = 1e-8);
 }
 
 #[test]

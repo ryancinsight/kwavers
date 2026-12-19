@@ -1,4 +1,5 @@
 use super::super::config::FemPreconditionerType;
+use super::ilu0::{invert_pivot, is_finite_complex, singular_err, solver_failed, Ilu0Factor};
 use super::FemHelmholtzSolver;
 use kwavers_core::error::{KwaversError, KwaversResult, NumericalError};
 use kwavers_math::fft::Complex64;
@@ -10,6 +11,7 @@ const BREAKDOWN_REL_TOL: f64 = 1e-30;
 enum Preconditioner {
     None,
     Diagonal(Vec<Complex64>),
+    Ilu0(Ilu0Factor),
 }
 
 impl Preconditioner {
@@ -21,6 +23,7 @@ impl Preconditioner {
                     *out = inp * inv;
                 }
             }
+            Self::Ilu0(factor) => factor.apply(src, dst),
         }
     }
 }
@@ -28,6 +31,10 @@ impl Preconditioner {
 impl FemHelmholtzSolver {
     /// Solve the assembled CSR Helmholtz system with right-preconditioned BiCGSTAB.
     pub(super) fn solve_system_sparse(&mut self) -> KwaversResult<()> {
+        self.solve_system_with_iterations().map(|_| ())
+    }
+
+    pub(in super::super) fn solve_system_with_iterations(&mut self) -> KwaversResult<usize> {
         let n = self.validate_sparse_solve_inputs()?;
         let precond = match self.config.preconditioner {
             FemPreconditionerType::None => Preconditioner::None,
@@ -35,9 +42,7 @@ impl FemHelmholtzSolver {
                 Preconditioner::Diagonal(build_diagonal_inverse(&self.system_matrix)?)
             }
             FemPreconditionerType::ILU => {
-                return Err(KwaversError::FeatureNotAvailable(
-                    "FEM Helmholtz ILU preconditioner requires a real sparse incomplete factorization backend".to_owned(),
-                ));
+                Preconditioner::Ilu0(Ilu0Factor::from_csr(&self.system_matrix)?)
             }
             FemPreconditionerType::AMG => {
                 return Err(KwaversError::FeatureNotAvailable(
@@ -53,10 +58,10 @@ impl FemHelmholtzSolver {
         }
         if b_norm == 0.0 {
             self.solution = Array1::zeros(n);
-            return Ok(());
+            return Ok(0);
         }
 
-        let x = run_bicgstab(
+        let (x, iters) = run_bicgstab(
             &self.system_matrix,
             &b,
             b_norm,
@@ -66,7 +71,7 @@ impl FemHelmholtzSolver {
         )?;
         self.solution = Array1::from_vec(n, x)
             .map_err(|err| solver_failed(&format!("failed to store solution vector: {err}")))?;
-        Ok(())
+        Ok(iters)
     }
 
     fn validate_sparse_solve_inputs(&self) -> KwaversResult<usize> {
@@ -92,6 +97,7 @@ impl FemHelmholtzSolver {
                 self.rhs.len()
             )));
         }
+        validate_csr_structure(mat)?;
         if self.rhs.iter().any(|&val| !is_finite_complex(val)) {
             return Err(KwaversError::InvalidInput(
                 "FEM RHS contains non-finite values".to_owned(),
@@ -99,6 +105,36 @@ impl FemHelmholtzSolver {
         }
         Ok(n)
     }
+}
+
+fn validate_csr_structure(mat: &CompressedSparseRowMatrix<Complex64>) -> KwaversResult<()> {
+    let expected = mat
+        .rows
+        .checked_add(1)
+        .ok_or_else(|| KwaversError::InvalidInput("CSR row-pointer length overflows".to_owned()))?;
+    if mat.row_pointers.len() != expected
+        || mat.values.len() != mat.col_indices.len()
+        || mat.nnz != mat.values.len()
+        || mat.row_pointers.first().copied() != Some(0)
+        || mat.row_pointers.last().copied() != Some(mat.nnz)
+        || mat.row_pointers.windows(2).any(|w| w[0] > w[1])
+    {
+        return Err(KwaversError::InvalidInput(
+            "Malformed CSR matrix pointers or array lengths".to_owned(),
+        ));
+    }
+    if let Some(&col) = mat.col_indices.iter().find(|&&c| c >= mat.cols) {
+        return Err(KwaversError::InvalidInput(format!(
+            "CSR column index {col} is outside column count {}",
+            mat.cols
+        )));
+    }
+    if mat.values.iter().any(|&val| !is_finite_complex(val)) {
+        return Err(KwaversError::InvalidInput(
+            "FEM system matrix contains non-finite values".to_owned(),
+        ));
+    }
+    Ok(())
 }
 
 fn build_diagonal_inverse(
@@ -130,16 +166,17 @@ fn run_bicgstab(
     precond: &Preconditioner,
     tol: f64,
     max_iters: usize,
-) -> KwaversResult<Vec<Complex64>> {
+) -> KwaversResult<(Vec<Complex64>, usize)> {
     let n = b.len();
     let zero = Complex64::new(0.0, 0.0);
     let one = Complex64::new(1.0, 0.0);
     let mut x = vec![zero; n];
     let mut r: Vec<Complex64> = b.iter().map(|&bi| bi / b_norm).collect();
-    let r_hat = r.clone();
+    let mut r_hat = r.clone();
     let (mut p, mut v, mut s) = (vec![zero; n], vec![zero; n], vec![zero; n]);
     let (mut t, mut y, mut z) = (vec![zero; n], vec![zero; n], vec![zero; n]);
     let (mut rho_prev, mut alpha, mut omega) = (one, one, one);
+    let mut restart = false;
     let mut last_rel_res = 1.0_f64;
 
     for iter in 0..max_iters {
@@ -149,8 +186,9 @@ fn run_bicgstab(
         if !is_finite_complex(rho) || rho.norm() <= BREAKDOWN_REL_TOL * r_hat_norm * r_norm {
             return Err(solver_failed("BiCGSTAB breakdown: vanishing rho"));
         }
-        if iter == 0 {
+        if iter == 0 || restart {
             p.copy_from_slice(&r);
+            restart = false;
         } else {
             let beta = (rho / rho_prev) * (alpha / omega);
             if !is_finite_complex(beta) {
@@ -179,9 +217,14 @@ fn run_bicgstab(
         }
         if s_norm <= tol {
             for i in 0..n {
-                x[i] = (x[i] + alpha * y[i]) * b_norm;
+                x[i] += alpha * y[i];
             }
-            return Ok(x);
+            if check_true_residual(matrix, b, b_norm, &x, &mut t, tol)? {
+                return Ok((scale_solution(x, b_norm)?, iter + 1));
+            }
+            last_rel_res = restart_from_buffer(&t, b_norm, &mut r, &mut r_hat);
+            restart = true;
+            continue;
         }
         precond.apply(&s, &mut z);
         spmv(matrix, &z, &mut t);
@@ -202,10 +245,12 @@ fn run_bicgstab(
             return Err(solver_failed("BiCGSTAB breakdown: non-finite residual"));
         }
         if last_rel_res <= tol {
-            for xi in &mut x {
-                *xi *= b_norm;
+            if check_true_residual(matrix, b, b_norm, &x, &mut t, tol)? {
+                return Ok((scale_solution(x, b_norm)?, iter + 1));
             }
-            return Ok(x);
+            last_rel_res = restart_from_buffer(&t, b_norm, &mut r, &mut r_hat);
+            restart = true;
+            continue;
         }
         if omega.norm() <= BREAKDOWN_REL_TOL {
             return Err(solver_failed("BiCGSTAB breakdown: vanishing omega"));
@@ -228,6 +273,50 @@ fn spmv(matrix: &CompressedSparseRowMatrix<Complex64>, x: &[Complex64], out: &mu
             .zip(cols.iter())
             .fold(Complex64::new(0.0, 0.0), |acc, (&v, &c)| acc + v * x[c]);
     }
+}
+
+fn check_true_residual(
+    matrix: &CompressedSparseRowMatrix<Complex64>,
+    b: &[Complex64],
+    b_norm: f64,
+    x_scaled: &[Complex64],
+    buf: &mut [Complex64],
+    tol: f64,
+) -> KwaversResult<bool> {
+    spmv(matrix, x_scaled, buf);
+    for (ri, &bi) in buf.iter_mut().zip(b.iter()) {
+        *ri = bi - b_norm * *ri;
+    }
+    let rel = vec_norm2(buf) / b_norm;
+    if !rel.is_finite() {
+        return Err(solver_failed(
+            "BiCGSTAB breakdown: non-finite true residual",
+        ));
+    }
+    Ok(rel <= tol)
+}
+
+fn restart_from_buffer(
+    buf: &[Complex64],
+    b_norm: f64,
+    r: &mut [Complex64],
+    r_hat: &mut [Complex64],
+) -> f64 {
+    for (ri, &ti) in r.iter_mut().zip(buf.iter()) {
+        *ri = ti / b_norm;
+    }
+    r_hat.copy_from_slice(r);
+    vec_norm2(r)
+}
+
+fn scale_solution(mut x: Vec<Complex64>, b_norm: f64) -> KwaversResult<Vec<Complex64>> {
+    for xi in &mut x {
+        *xi *= b_norm;
+        if !is_finite_complex(*xi) {
+            return Err(solver_failed("non-finite solution value"));
+        }
+    }
+    Ok(x)
 }
 
 #[inline]
@@ -259,34 +348,4 @@ fn vec_norm2(v: &[Complex64]) -> f64 {
         })
         .sum();
     scale * sum_sq.sqrt()
-}
-
-#[inline]
-fn is_finite_complex(v: Complex64) -> bool {
-    v.re.is_finite() && v.im.is_finite()
-}
-
-fn invert_pivot(pivot: Complex64, operation: &str) -> KwaversResult<Complex64> {
-    if !is_finite_complex(pivot) || pivot.norm() == 0.0 {
-        return Err(singular_err(operation));
-    }
-    let inv = Complex64::new(1.0, 0.0) / pivot;
-    if !is_finite_complex(inv) {
-        return Err(singular_err(operation));
-    }
-    Ok(inv)
-}
-
-fn singular_err(operation: &str) -> KwaversError {
-    KwaversError::Numerical(NumericalError::SingularMatrix {
-        operation: operation.to_owned(),
-        condition_number: f64::INFINITY,
-    })
-}
-
-fn solver_failed(reason: &str) -> KwaversError {
-    KwaversError::Numerical(NumericalError::SolverFailed {
-        method: "FEM Helmholtz BiCGSTAB".to_owned(),
-        reason: reason.to_owned(),
-    })
 }
