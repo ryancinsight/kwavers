@@ -1,9 +1,10 @@
-//! Gradient processing: smoothing, regularization, near-source mute, TV/Laplacian helpers.
+//! Gradient processing: smoothing, regularization, near-source mute; the TV,
+//! four-direction TV and smoothness priors on the shared kwavers-math grid graph.
 
 use super::FwiProcessor;
 use crate::inverse::fwi::time_domain::field_ops::{add_scaled_field, write_negative_product};
 use kwavers_core::error::KwaversResult;
-use kwavers_math::inverse_problems::{add_masked_smoothness_gradient, add_smoothness_gradient};
+use kwavers_math::inverse_problems::{add_smoothness_gradient, add_tv_gradient, GridGraph};
 use leto::Array3;
 
 /// Zero the gradient within `radius` voxels (L2 norm) of every active source voxel.
@@ -176,18 +177,23 @@ impl FwiProcessor {
     /// adaptive schedule factor (see [`adaptive_dtv_scale`]). Pass `1.0` for the
     /// constant-weight (non-adaptive) behavior used by every driver except the
     /// steepest-descent [`FwiProcessor::invert`] loop. `frozen` marks voxels
-    /// held at known values (a masked inversion's skull): the smoothness
-    /// prior then couples only free voxels, so it does not pull the brain
-    /// beside the skull toward skull speed (kwavers#1876).
-    /// # Errors
-    /// - Returns [`Err`] if an internal constraint is violated.
+    /// held at known values (a masked inversion's skull): the TV, FDTV and
+    /// smoothness priors then couple only free voxels, so none of them pulls
+    /// the brain beside the skull toward skull speed (kwavers#1876, #1926).
+    /// `spacing` is the grid spacing `[dx, dy, dz]` in metres: every prior
+    /// differentiates in physical units (see
+    /// [`crate::inverse::seismic::parameters::RegularizationParameters`]).
     ///
+    /// # Errors
+    /// Returns [`Err`] if a spacing is not finite and positive or `frozen`
+    /// does not have the model's shape.
     pub(super) fn apply_regularization(
         &self,
         gradient: &Array3<f64>,
         model: &Array3<f64>,
         dtv_scale: f64,
         frozen: Option<&Array3<bool>>,
+        spacing: [f64; 3],
     ) -> KwaversResult<Array3<f64>> {
         let mut regularized = gradient.clone();
         let reg_params = &self.parameters.regularization;
@@ -196,40 +202,38 @@ impl FwiProcessor {
             let w = reg_params.tikhonov_weight;
             add_scaled_field(&mut regularized, model, w);
         }
-
+        let dtv_weight = reg_params.directional_tv_weight * dtv_scale;
+        if reg_params.tv_weight <= 0.0 && dtv_weight <= 0.0 && reg_params.smoothness_weight <= 0.0 {
+            return Ok(regularized);
+        }
+        let graph = regularization_graph(model.shape(), spacing, frozen)?;
         if reg_params.tv_weight > 0.0 {
-            let tv_term = Self::compute_total_variation_gradient(model);
-            let w = reg_params.tv_weight;
-            add_scaled_field(&mut regularized, &tv_term, w);
+            add_tv_gradient(
+                &graph,
+                regularized.view_mut(),
+                model.view(),
+                reg_params.tv_weight,
+                TV_EPSILON_SQUARED,
+            );
         }
-
-        if reg_params.directional_tv_weight > 0.0 {
-            let fdtv_term = directional_tv_gradient(model, &FDTV_DIRECTIONS);
-            let w = reg_params.directional_tv_weight * dtv_scale;
-            add_scaled_field(&mut regularized, &fdtv_term, w);
+        if dtv_weight > 0.0 {
+            add_tv_gradient(
+                &graph.clone().with_face_diagonals()?,
+                regularized.view_mut(),
+                model.view(),
+                dtv_weight,
+                TV_EPSILON_SQUARED,
+            );
         }
-
         if reg_params.smoothness_weight > 0.0 {
-            let smoothness_term = compute_smoothness_gradient(model, frozen);
-            let w = reg_params.smoothness_weight;
-            add_scaled_field(&mut regularized, &smoothness_term, w);
+            add_smoothness_gradient(
+                &graph,
+                regularized.view_mut(),
+                model.view(),
+                reg_params.smoothness_weight,
+            );
         }
-
         Ok(regularized)
-    }
-
-    /// Compute the axis-aligned (isotropic ROF) total-variation gradient.
-    ///
-    /// Thin wrapper over the generic [`directional_tv_gradient`] operator with
-    /// the three Cartesian-axis difference directions. See that function for the
-    /// functional and its analytically derived gradient.
-    ///
-    /// ## Reference
-    ///
-    /// Rudin, Osher & Fatemi (1992). Physica D 60, 259–268, Eq. (11).
-    #[must_use]
-    pub(super) fn compute_total_variation_gradient(model: &Array3<f64>) -> Array3<f64> {
-        directional_tv_gradient(model, &AXIS_TV_DIRECTIONS)
     }
 }
 
@@ -263,156 +267,28 @@ pub(in crate::inverse::fwi::time_domain) fn adaptive_dtv_scale(
     (rel_change / max_change).clamp(min_scale, 1.0)
 }
 
-/// Huber smoothing constant ε² shared by the TV functional and its gradient.
+/// Huber smoothing constant ε², in (m/s per metre)², shared by the TV and
+/// FDTV functionals and their gradients (kwavers-math `tv_energy` /
+/// `add_tv_gradient` on one graph, so the gradient is the exact derivative).
+pub(in crate::inverse::fwi::time_domain) const TV_EPSILON_SQUARED: f64 = 1e-16;
+
+/// The kwavers-math difference graph behind every FWI prior: the axis
+/// stencil with physical `spacing` (metres), minus the edges that touch a
+/// `frozen` voxel. The TV and smoothness terms use it as is; the
+/// four-direction TV adds its face diagonals, scaled `1/√(h_a² + h_b²)`
+/// (Zhang et al. 2023, PMC10745410).
 ///
-/// Identical value in both so the analytic gradient is the exact derivative of
-/// the discrete functional (verified by the finite-difference differential test).
-const TV_EPSILON_SQUARED: f64 = 1e-16;
-
-/// Axis-aligned difference directions (classic isotropic ROF TV).
-///
-/// Each entry is `(offset, a_d)` where `a_d = 1/|offset|²` distance-normalizes
-/// the squared difference so every direction contributes a per-unit-length
-/// directional derivative.
-pub(in crate::inverse::fwi::time_domain) const AXIS_TV_DIRECTIONS: [([isize; 3], f64); 3] =
-    [([1, 0, 0], 1.0), ([0, 1, 0], 1.0), ([0, 0, 1], 1.0)];
-
-/// Four-direction TV (FDTV) stencil generalized to 3-D: the three Cartesian
-/// axes plus the six in-plane face diagonals (step length √2, `a_d = 1/2`).
-///
-/// In any coordinate plane this reduces to the horizontal, vertical, and two
-/// diagonal differences of the FDTV operator (PMC10745410), giving a more
-/// rotation-invariant discretization than the axis-only stencil.
-pub(in crate::inverse::fwi::time_domain) const FDTV_DIRECTIONS: [([isize; 3], f64); 9] = [
-    ([1, 0, 0], 1.0),
-    ([0, 1, 0], 1.0),
-    ([0, 0, 1], 1.0),
-    ([1, 1, 0], 0.5),
-    ([1, -1, 0], 0.5),
-    ([1, 0, 1], 0.5),
-    ([1, 0, -1], 0.5),
-    ([0, 1, 1], 0.5),
-    ([0, 1, -1], 0.5),
-];
-
-/// In-bounds neighbor index `p + offset`, or `None` if outside the grid.
-#[inline]
-fn offset_index(p: [usize; 3], offset: [isize; 3], dims: [usize; 3]) -> Option<[usize; 3]> {
-    let mut out = [0usize; 3];
-    for ax in 0..3 {
-        let v = p[ax] as isize + offset[ax];
-        if v < 0 || v >= dims[ax] as isize {
-            return None;
-        }
-        out[ax] = v as usize;
-    }
-    Some(out)
-}
-
-/// Per-voxel Huber-smoothed directional-TV weight
-/// `W[p] = √(ε² + Σ_d a_d (m[p+d] − m[p])²)` over in-bounds forward neighbors.
-fn directional_tv_weights(model: &Array3<f64>, directions: &[([isize; 3], f64)]) -> Array3<f64> {
-    let [nx, ny, nz] = model.shape();
-    let dims = [nx, ny, nz];
-    let mut w = Array3::<f64>::zeros((nx, ny, nz));
-    for ([i, j, k], w_val) in w
-        .indexed_iter_mut()
-        .expect("invariant: weight array yields indexed iterator")
-    {
-        let p = [i, j, k];
-        let center = model[[i, j, k]];
-        let mut acc = TV_EPSILON_SQUARED;
-        for &(offset, a) in directions {
-            if let Some(q) = offset_index(p, offset, dims) {
-                let d = model[q] - center;
-                acc += a * d * d;
-            }
-        }
-        *w_val = acc.sqrt();
-    }
-    w
-}
-
-/// Discrete Huber-smoothed directional-TV functional value
-/// `J(m) = Σ_p √(ε² + Σ_d a_d (m[p+d] − m[p])²)`.
-///
-/// Exposed for the finite-difference differential test that proves
-/// [`directional_tv_gradient`] is the exact functional derivative.
-#[cfg(test)]
-#[must_use]
-pub(in crate::inverse::fwi::time_domain) fn directional_tv_functional(
-    model: &Array3<f64>,
-    directions: &[([isize; 3], f64)],
-) -> f64 {
-    directional_tv_weights(model, directions).iter().sum()
-}
-
-/// Analytically derived gradient `∂J/∂m` of the directional-TV functional
-/// [`directional_tv_functional`].
-///
-/// ## Derivation
-///
-/// With `W[p] = √(ε² + Σ_d a_d (m[p+d]−m[p])²)`, the chain rule gives
-/// `∂J/∂m[q] = −(1/W[q]) Σ_{d: q+d∈Ω} a_d (m[q+d]−m[q])`
-/// `           + Σ_{d: q−d∈Ω} a_d (m[q]−m[q−d]) / W[q−d]`,
-/// i.e. the divergence of the W-normalized directional-difference field. The
-/// axis-only special case ([`AXIS_TV_DIRECTIONS`]) is the standard ROF gradient;
-/// the FDTV stencil ([`FDTV_DIRECTIONS`]) adds the diagonal directions.
-#[must_use]
-pub(in crate::inverse::fwi::time_domain) fn directional_tv_gradient(
-    model: &Array3<f64>,
-    directions: &[([isize; 3], f64)],
-) -> Array3<f64> {
-    let [nx, ny, nz] = model.shape();
-    let dims = [nx, ny, nz];
-    let w = directional_tv_weights(model, directions);
-
-    let mut grad = Array3::<f64>::zeros((nx, ny, nz));
-    for ([i, j, k], g_val) in grad
-        .indexed_iter_mut()
-        .expect("invariant: gradient array yields indexed iterator")
-    {
-        let p = [i, j, k];
-        let center = model[[i, j, k]];
-        let w_c = w[[i, j, k]];
-        let mut g = 0.0;
-        for &(offset, a) in directions {
-            // Self-contribution: forward difference leaving p.
-            if let Some(q) = offset_index(p, offset, dims) {
-                g -= a * (model[q] - center) / w_c;
-            }
-            // Back-contribution: forward difference ending at p (from p−d).
-            let neg = [-offset[0], -offset[1], -offset[2]];
-            if let Some(r) = offset_index(p, neg, dims) {
-                g += a * (center - model[r]) / w[r];
-            }
-        }
-        *g_val = g;
-    }
-    grad
-}
-
-/// Gradient of the first-order smoothness penalty `S(m) = ½ Σ_c |D⁺m|²_c`,
-/// `D⁺ᵀD⁺ m = L m` with Neumann edges and active axes only, from the shared
-/// rank-generic kernel [`kwavers_math::inverse_problems::add_smoothness_gradient`]
-/// (Chambolle 2004, *J. Math. Imaging Vis.* 20, eq. 2.1). Adding `w·L m` to the
-/// objective gradient makes a descent step smooth the model; quasi-2-D
-/// (`ny = 1`) grids keep the prior. The earlier interior-only `+Δm` stencil
-/// had the opposite sign and dropped the boundary rows (kwavers#1870). With
-/// `frozen`, only differences between two free voxels count (the masked
-/// graph Laplacian of [`kwavers_math::inverse_problems::add_masked_smoothness_gradient`]).
-#[must_use]
-pub(in crate::inverse::fwi::time_domain) fn compute_smoothness_gradient(
-    model: &Array3<f64>,
+/// # Errors
+/// Returns `Err` if a spacing is not finite and positive or `frozen` does
+/// not have the model's shape.
+pub(in crate::inverse::fwi::time_domain) fn regularization_graph(
+    shape: [usize; 3],
+    spacing: [f64; 3],
     frozen: Option<&Array3<bool>>,
-) -> Array3<f64> {
-    let dims = model.shape();
-    let mut gradient = Array3::zeros((dims[0], dims[1], dims[2]));
+) -> KwaversResult<GridGraph<3>> {
+    let graph = GridGraph::new(shape, spacing)?;
     match frozen {
-        Some(mask) => {
-            add_masked_smoothness_gradient(gradient.view_mut(), model.view(), 1.0, mask.view());
-        }
-        None => add_smoothness_gradient(gradient.view_mut(), model.view(), 1.0),
+        Some(mask) => graph.with_frozen_view(mask.view()),
+        None => Ok(graph),
     }
-    gradient
 }

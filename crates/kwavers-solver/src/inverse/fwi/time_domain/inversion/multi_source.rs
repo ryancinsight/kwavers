@@ -58,7 +58,13 @@ impl FwiProcessor {
             }
 
             let smoothed = Self::smooth_gradient(&total_gradient);
-            let regularized = self.apply_regularization(&smoothed, &current_model, 1.0, None)?;
+            let regularized = self.apply_regularization(
+                &smoothed,
+                &current_model,
+                1.0,
+                None,
+                [grid.dx, grid.dy, grid.dz],
+            )?;
 
             let grad_max = regularized
                 .iter()
@@ -168,8 +174,13 @@ impl FwiProcessor {
             zero_masked_field(&mut total_gradient, frozen_mask);
 
             let smoothed = Self::smooth_gradient(&total_gradient);
-            let mut regularized =
-                self.apply_regularization(&smoothed, &current_model, 1.0, Some(frozen_mask))?;
+            let mut regularized = self.apply_regularization(
+                &smoothed,
+                &current_model,
+                1.0,
+                Some(frozen_mask),
+                [grid.dx, grid.dy, grid.dz],
+            )?;
 
             // Re-zero skull voxels after smoothing to prevent smooth-gradient leakage
             // from triggering spurious CFL violations in the line search.
