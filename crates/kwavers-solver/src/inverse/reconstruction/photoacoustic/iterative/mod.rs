@@ -7,15 +7,16 @@
 
 mod iterations;
 
-use kwavers_core::error::KwaversResult;
+use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_grid::Grid;
-use leto::{Array1, Array3, ArrayView2};
+use leto::{Array3, ArrayView2};
 
 use super::super::ubp::TraceLayout;
 use super::time_of_flight::{record_length, volume_from_voxels, TimeOfFlight};
 
 use super::algorithms::PhotoacousticAlgorithm;
 use super::config::ReconstructionPhotoacousticConfig;
+use iterations::IterationWorkspace;
 
 /// Iterative reconstruction algorithm selector.
 #[derive(Debug, Clone)]
@@ -24,7 +25,8 @@ pub enum IterativeAlgorithm {
     SIRT,
     /// Algebraic Reconstruction Technique.
     ART,
-    /// Ordered Subset Expectation Maximization.
+    /// Ordered Subset Expectation Maximization on nonnegative integrated data.
+    /// Each subset contains complete traces of interleaved sensors.
     OSEM { subsets: usize },
 }
 
@@ -67,11 +69,13 @@ impl IterativeMethods {
     /// Perform iterative reconstruction of a pressure record in `layout`.
     ///
     /// Builds the time-of-flight system on `grid` (physical spacing and origin),
-    /// then runs the selected algorithm for `self.iterations` steps, applying
-    /// regularization after each step.
+    /// then runs the selected algorithm for `self.iterations` sweeps, applying
+    /// the rank-generic Neumann smoothness gradient after each sweep.
+    /// Relaxation applies to SIRT and ART, not multiplicative OSEM.
     /// # Errors
     /// - Returns [`Err`] for a record that does not match the sensors, or an
-    ///   invalid grid or sampling.
+    ///   invalid grid, sampling, relaxation, regularization or OSEM subset/data
+    ///   contract.
     ///
     pub fn reconstruct(
         &self,
@@ -80,7 +84,25 @@ impl IterativeMethods {
         sensor_positions: &[[f64; 3]],
         grid: &Grid,
     ) -> KwaversResult<Array3<f64>> {
-        let (system_matrix, y) = TimeOfFlight {
+        if !self.regularization_parameter.is_finite() || self.regularization_parameter < 0.0 {
+            return Err(KwaversError::InvalidInput(
+                "photoacoustic regularization must be finite and nonnegative".to_owned(),
+            ));
+        }
+        let valid_relaxation = self.relaxation_factor > 0.0 && self.relaxation_factor < 2.0;
+        if !matches!(self.algorithm, IterativeAlgorithm::OSEM { .. }) && !valid_relaxation {
+            return Err(KwaversError::InvalidInput(
+                "photoacoustic SIRT/ART relaxation must lie in (0, 2)".to_owned(),
+            ));
+        }
+        if let IterativeAlgorithm::OSEM { subsets } = &self.algorithm {
+            if *subsets == 0 || *subsets > sensor_positions.len() {
+                return Err(KwaversError::InvalidInput(
+                    "photoacoustic OSEM needs between one and n_sensors subsets".to_owned(),
+                ));
+            }
+        }
+        let (operator, y) = TimeOfFlight {
             grid,
             sensors: sensor_positions,
             sound_speed: self.sound_speed,
@@ -88,36 +110,14 @@ impl IterativeMethods {
             n_time: record_length(sensor_data, layout),
         }
         .linear_problem(sensor_data, layout)?;
-        let mut x = Array1::zeros(system_matrix.shape()[1]);
-
-        for _iter in 0..self.iterations {
-            match &self.algorithm {
-                IterativeAlgorithm::SIRT => {
-                    x = self.sirt_iteration(&system_matrix, &x, &y)?;
-                }
-                IterativeAlgorithm::ART => {
-                    self.art_iteration(&system_matrix, &mut x, &y)?;
-                }
-                IterativeAlgorithm::OSEM { subsets } => {
-                    Self::osem_iteration(&system_matrix, &mut x, &y, *subsets)?;
-                }
-            }
-
-            if self.regularization_parameter > 0.0 {
-                self.apply_regularization(&mut x)?;
-            }
+        let mut workspace =
+            IterationWorkspace::new(&self.algorithm, &operator, &y, sensor_positions.len())?;
+        let mut x = workspace.initial_estimate();
+        for _ in 0..self.iterations {
+            workspace.step(&operator, &mut x, &y, self.relaxation_factor)?;
+            self.apply_regularization(&mut x, grid)?;
         }
 
         volume_from_voxels(grid, &x)
-    }
-
-    /// Convert linear voxel index to (i, j, k) 3-D index.
-    ///
-    /// Row-major order: k varies fastest, i slowest.
-    pub(super) fn linear_to_3d_index(idx: usize, grid_size: [usize; 3]) -> (usize, usize, usize) {
-        let k = idx % grid_size[2];
-        let j = (idx / grid_size[2]) % grid_size[1];
-        let i = idx / (grid_size[1] * grid_size[2]);
-        (i, j, k)
     }
 }

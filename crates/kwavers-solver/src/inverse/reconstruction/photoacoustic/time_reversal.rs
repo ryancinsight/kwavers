@@ -48,7 +48,7 @@
 //!   imaging." New J. Phys. 12, 055008. DOI:10.1088/1367-2630/12/5/055008
 
 use crate::forward::nonlinear::kzk::spectral_helpers::wavenumber_vec;
-use kwavers_core::error::KwaversResult;
+use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_grid::Grid;
 use kwavers_math::fft::Complex64;
 use kwavers_math::fft::{get_fft_for_grid, Fft3dInOutExt};
@@ -103,9 +103,22 @@ impl PhotoacousticTimeReversal {
         sensor_positions: &[[f64; 3]],
         grid: &Grid,
     ) -> KwaversResult<Array3<f64>> {
+        super::validate_time_major_record(sensor_data, sensor_positions)?;
         let [n_time, _n_sensors] = sensor_data.shape();
         let [nx, ny, nz] = self.grid_size;
-        let fft = get_fft_for_grid(nx, ny, nz);
+        if grid.dimensions() != (nx, ny, nz)
+            || !matches!(grid.checked_size(), Some(n) if n > 0)
+            || ![grid.dx, grid.dy, grid.dz]
+                .iter()
+                .all(|d| d.is_finite() && *d > 0.0)
+            || grid.origin.iter().any(|x| !x.is_finite())
+            || !(self.sound_speed.is_finite() && self.sound_speed > 0.0)
+            || !(self.sampling_frequency.is_finite() && self.sampling_frequency > 0.0)
+        {
+            return Err(KwaversError::InvalidInput(
+                "invalid photoacoustic time reversal grid or sampling".to_owned(),
+            ));
+        }
 
         // Time step from sampling frequency (s).
         let dt = 1.0 / self.sampling_frequency;
@@ -123,6 +136,8 @@ impl PhotoacousticTimeReversal {
                 },
             ));
         }
+
+        let fft = get_fft_for_grid(nx, ny, nz);
 
         // ── k-vectors (rad/m) ─────────────────────────────────────────────
         // Standard DFT frequency ordering: k_n = n·(2π)/(N·dx) for n ≤ N/2,
@@ -153,10 +168,13 @@ impl PhotoacousticTimeReversal {
         let sensor_indices: Vec<[usize; 3]> = sensor_positions
             .iter()
             .map(|pos| {
+                // Preserve the existing nearest/clamped policy, but use the
+                // caller's physical origin rather than assuming zero.
+                let [i, j, k] = grid.continuous_index(*pos);
                 [
-                    ((pos[0] / grid.dx).round() as usize).min(nx - 1),
-                    ((pos[1] / grid.dy).round() as usize).min(ny - 1),
-                    ((pos[2] / grid.dz).round() as usize).min(nz - 1),
+                    (i.round() as usize).min(nx - 1),
+                    (j.round() as usize).min(ny - 1),
+                    (k.round() as usize).min(nz - 1),
                 ]
             })
             .collect();
