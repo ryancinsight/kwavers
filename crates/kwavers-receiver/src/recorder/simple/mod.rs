@@ -44,6 +44,8 @@ pub struct SensorRecorder {
     pub(super) pressure: Option<Array2<f64>>,
     pub(super) expected_steps: usize,
     pub(super) next_step: usize,
+    // One velocity transaction per pressure update, including stats-only updates.
+    pub(super) pending_velocity_step: Option<usize>,
     pub(super) stats: Option<PressureFieldStatistics>,
     /// k-Wave record specification — determines what quantities are accumulated.
     pub(super) record_spec: SensorRecordSpec,
