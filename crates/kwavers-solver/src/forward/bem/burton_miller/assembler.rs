@@ -6,7 +6,7 @@ use moirai_parallel::{map_collect_with, Adaptive};
 use super::config::{BurtonMillerConfig, Discretisation};
 use super::galerkin::{assemble_galerkin, OperatorWeights};
 use super::layout::CollocationLayout;
-use crate::forward::bem::geometry::triangle_area_normal;
+use crate::forward::bem::geometry::FlatTriangle;
 use crate::forward::bem::green::green_normal_deriv;
 use crate::forward::bem::hypersingular::self_element_moments;
 use crate::forward::bem::integrals::{element_moments, Admissibility};
@@ -142,9 +142,10 @@ impl BurtonMillerAssembler {
         let duffy = UnitGaussLegendre::new(DUFFY_ORDER)?;
         let finite_part = UnitGaussLegendre::new(FINITE_PART_ORDER)?;
         let n = layout.len();
+        let shapes = FlatTriangle::mesh(vertices, elements);
         let rows: Vec<usize> = (0..n).collect();
         let row_data = map_collect_with::<Adaptive, _, _, _>(&rows, |&i| {
-            self.assemble_row(i, vertices, elements, &layout, &duffy, &finite_part)
+            self.assemble_row(i, elements, &shapes, &layout, &duffy, &finite_part)
         });
 
         let mut h = Array2::zeros((n, n));
@@ -163,8 +164,8 @@ impl BurtonMillerAssembler {
     fn assemble_row(
         &self,
         i: usize,
-        vertices: &[[f64; 3]],
         elements: &[[usize; 3]],
+        shapes: &[FlatTriangle],
         layout: &CollocationLayout,
         duffy: &UnitGaussLegendre,
         finite_part: &UnitGaussLegendre,
@@ -187,9 +188,8 @@ impl BurtonMillerAssembler {
             Discretisation::NodalLinear | Discretisation::GalerkinLinear => false,
         };
 
-        for (e, &elem) in elements.iter().enumerate() {
-            let p = elem.map(|v| vertices[v]);
-            let (_, n_y) = triangle_area_normal(p[0], p[1], p[2]);
+        for (e, (&elem, shape)) in elements.iter().zip(shapes).enumerate() {
+            let (p, n_y) = (shape.corners, shape.normal);
             let kernels = |y| boundary_kernels(k, x, n_x, y, n_y);
             let moments = match (discontinuous, layout.apex_on(i, e, elem)) {
                 (true, Some(_)) => self_element_moments(k, p, x, finite_part),

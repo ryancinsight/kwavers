@@ -2,7 +2,7 @@ use super::assembly::{assemble_cbie, csr_to_dense, Assembled};
 use super::BemSolver;
 use crate::forward::bem::{
     field::BemSolution,
-    geometry::triangle_area_normal,
+    geometry::FlatTriangle,
     integrals::{element_moments, Admissibility},
     kernels::layer_kernels,
 };
@@ -115,13 +115,14 @@ impl BemSolver {
             )
         })?;
 
+        let shapes = FlatTriangle::mesh(&self.vertices, &self.triangles);
         let results: Vec<Complex64> =
             map_collect_with::<Adaptive, _, _, _>(points_slice, |&r_eval| {
                 self.triangles
                     .iter()
-                    .map(|&element| {
-                        let nodes = element.map(|v| self.vertices[v]);
-                        let (_, n_y) = triangle_area_normal(nodes[0], nodes[1], nodes[2]);
+                    .zip(&shapes)
+                    .map(|(&element, shape)| {
+                        let (nodes, n_y) = (shape.corners, shape.normal);
                         // Single and double layer; the field point has no
                         // normal, so K' (whose n_x is a placeholder) is dropped.
                         let [g_res, h_res] = element_moments(

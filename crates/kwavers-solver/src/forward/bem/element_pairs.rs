@@ -20,7 +20,7 @@
 
 use kwavers_math::fft::Complex64;
 
-use super::geometry::{add, norm_sq, point_to_triangle_distance, scale, sub, triangle_area_normal};
+use super::geometry::{add, norm_sq, point_to_triangle_distance, scale, sub, FlatTriangle};
 use super::green::green_helmholtz;
 use super::integrals::{element_moments, panel_moments, Admissibility};
 use super::kernels::{layer_kernels, ADJOINT, DOUBLE, SINGLE};
@@ -98,26 +98,24 @@ impl PairRelation {
     }
 }
 
-/// `[S, K, K']` pair moments of the test element `x_nodes` and the trial
-/// element `y_nodes`, which touch as `relation` says.
+/// `[S, K, K']` pair moments of the test element `test` and the trial
+/// element `trial`, which touch as `relation` says.
 pub(crate) fn pair_moments(
     k: f64,
-    x_nodes: [[f64; 3]; 3],
-    y_nodes: [[f64; 3]; 3],
+    test: &FlatTriangle,
+    trial: &FlatTriangle,
     relation: PairRelation,
     rules: &SauterSchwab,
 ) -> PairMoments {
     match relation {
         PairRelation::Coincident { x, y } => {
-            singular_moments(k, x_nodes, y_nodes, (x, y), &rules.coincident, true)
+            singular_moments(k, test, trial, (x, y), &rules.coincident, true)
         }
-        PairRelation::Edge { x, y } => {
-            singular_moments(k, x_nodes, y_nodes, (x, y), &rules.edge, false)
-        }
+        PairRelation::Edge { x, y } => singular_moments(k, test, trial, (x, y), &rules.edge, false),
         PairRelation::Vertex { x, y } => {
-            singular_moments(k, x_nodes, y_nodes, (x, y), &rules.vertex, false)
+            singular_moments(k, test, trial, (x, y), &rules.vertex, false)
         }
-        PairRelation::Disjoint => disjoint_moments(k, x_nodes, y_nodes),
+        PairRelation::Disjoint => disjoint_moments(k, test, trial),
     }
 }
 
@@ -131,15 +129,14 @@ struct Ordered {
 }
 
 impl Ordered {
-    fn new(nodes: [[f64; 3]; 3], order: [usize; 3]) -> Self {
-        let q = order.map(|i| nodes[i]);
-        let (area, normal) = triangle_area_normal(nodes[0], nodes[1], nodes[2]);
+    fn new(triangle: &FlatTriangle, order: [usize; 3]) -> Self {
+        let q = order.map(|i| triangle.corners[i]);
         Self {
             origin: q[0],
             first: sub(q[1], q[0]),
             second: sub(q[2], q[1]),
-            twice_area: 2.0 * area,
-            normal,
+            twice_area: 2.0 * triangle.area,
+            normal: triangle.normal,
         }
     }
 
@@ -156,14 +153,14 @@ impl Ordered {
 /// on which K and K' vanish identically and are not evaluated.
 fn singular_moments(
     k: f64,
-    x_nodes: [[f64; 3]; 3],
-    y_nodes: [[f64; 3]; 3],
+    test: &FlatTriangle,
+    trial: &FlatTriangle,
     (x_order, y_order): ([usize; 3], [usize; 3]),
     rule: &[PairPoint],
     flat_self: bool,
 ) -> PairMoments {
-    let tx = Ordered::new(x_nodes, x_order);
-    let ty = Ordered::new(y_nodes, y_order);
+    let tx = Ordered::new(test, x_order);
+    let ty = Ordered::new(trial, y_order);
     let scale_area = tx.twice_area * ty.twice_area;
     let mut out = [[[Complex64::ZERO; 3]; 3]; 3];
     for &(xh, yh, w) in rule {
@@ -193,9 +190,8 @@ fn singular_moments(
 
 /// Pair moments of disjoint triangles: adaptive outer rule over the test
 /// element, adaptive inner rule over the trial element at every outer point.
-fn disjoint_moments(k: f64, x_nodes: [[f64; 3]; 3], y_nodes: [[f64; 3]; 3]) -> PairMoments {
-    let (_, n_x) = triangle_area_normal(x_nodes[0], x_nodes[1], x_nodes[2]);
-    let (_, n_y) = triangle_area_normal(y_nodes[0], y_nodes[1], y_nodes[2]);
+fn disjoint_moments(k: f64, test: &FlatTriangle, trial: &FlatTriangle) -> PairMoments {
+    let (n_x, n_y, y_nodes) = (test.normal, trial.normal, trial.corners);
     let outer: [[Complex64; 3]; 9] = panel_moments(
         |x| {
             let inner: [[Complex64; 3]; 3] = element_moments(
@@ -210,7 +206,7 @@ fn disjoint_moments(k: f64, x_nodes: [[f64; 3]; 3], y_nodes: [[f64; 3]; 3]) -> P
             }
             flat
         },
-        x_nodes,
+        test.corners,
         |corners| separation_lower_bound(corners, y_nodes),
         OUTER,
     );

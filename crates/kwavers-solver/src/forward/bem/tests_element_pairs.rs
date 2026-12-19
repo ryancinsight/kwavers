@@ -1,7 +1,25 @@
 use super::*;
+use crate::forward::bem::geometry::{triangle_area_normal, FlatTriangle};
 use crate::forward::bem::singular::{duffy_moments, ApexLocation, UnitGaussLegendre};
 
 const K: f64 = 2.0;
+
+/// `pair_moments` of two triangles given by their corners.
+fn moments(
+    k: f64,
+    x: [[f64; 3]; 3],
+    y: [[f64; 3]; 3],
+    relation: PairRelation,
+    rules: &SauterSchwab,
+) -> PairMoments {
+    pair_moments(
+        k,
+        &FlatTriangle::new(x),
+        &FlatTriangle::new(y),
+        relation,
+        rules,
+    )
+}
 
 /// `[S, K, K']` pair moments by a nested reference rule: the identical pair
 /// with a 7-point rule on each of 4^depth uniform sub-triangles of the test
@@ -124,9 +142,9 @@ fn sauter_schwab_pairs_converge_exponentially() {
     cases.extend(partners());
     for (partner, nodes) in cases {
         let relation = PairRelation::of([0, 1, 2], nodes);
-        let best = pair_moments(K, TRIANGLE, partner, relation, &finest);
+        let best = moments(K, TRIANGLE, partner, relation, &finest);
         for (order, tolerance) in [(5, 3e-5), (7, 5e-7)] {
-            let got = pair_moments(
+            let got = moments(
                 K,
                 TRIANGLE,
                 partner,
@@ -157,7 +175,7 @@ fn sauter_schwab_pairs_converge_exponentially() {
 fn coincident_single_layer_matches_outer_duffy_reference() {
     let rules = SauterSchwab::new(5).unwrap();
     let relation = PairRelation::of([0, 1, 2], [0, 1, 2]);
-    let got = pair_moments(K, TRIANGLE, TRIANGLE, relation, &rules);
+    let got = moments(K, TRIANGLE, TRIANGLE, relation, &rules);
     let reference = reference_moments(K, TRIANGLE, TRIANGLE, true, (0.5, 4));
     let err = max_relative(&got, &reference, SINGLE);
     assert!(err < 1e-4, "S error {err:.2e}");
@@ -176,7 +194,7 @@ fn touching_pairs_match_adaptive_reference() {
     let rules = SauterSchwab::new(5).unwrap();
     for (partner, nodes) in partners() {
         let relation = PairRelation::of([0, 1, 2], nodes);
-        let got = pair_moments(K, TRIANGLE, partner, relation, &rules);
+        let got = moments(K, TRIANGLE, partner, relation, &rules);
         let reference = reference_moments(K, TRIANGLE, partner, false, (0.5, 8));
         let kernels: &[usize] = match relation {
             PairRelation::Edge { .. } => &[SINGLE, DOUBLE],
@@ -196,14 +214,14 @@ fn touching_pairs_match_adaptive_reference() {
 fn adjoint_moments_are_transposed_double_layer_moments() {
     let rules = SauterSchwab::new(5).unwrap();
     for (partner, nodes) in partners() {
-        let forward = pair_moments(
+        let forward = moments(
             K,
             TRIANGLE,
             partner,
             PairRelation::of([0, 1, 2], nodes),
             &rules,
         );
-        let swapped = pair_moments(
+        let swapped = moments(
             K,
             partner,
             TRIANGLE,
@@ -237,7 +255,7 @@ fn disjoint_pairs_match_subdivided_reference() {
         ([4.0, -3.0, 2.0], 0.5, 3e-6),
     ] {
         let partner = shift(offset);
-        let got = pair_moments(k, TRIANGLE, partner, PairRelation::Disjoint, &rules);
+        let got = moments(k, TRIANGLE, partner, PairRelation::Disjoint, &rules);
         let reference = reference_moments(k, TRIANGLE, partner, false, (0.2, 8));
         for kernel in [SINGLE, DOUBLE, ADJOINT] {
             let err = max_relative(&got, &reference, kernel);
