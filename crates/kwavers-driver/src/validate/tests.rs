@@ -203,6 +203,7 @@ fn v2_budget(m: &DriverManifest) -> EnergyBudgetReport {
         c_load_f: 50e-12,
         r_on_ohm: 8.0,
         r_series_ohm: 56.0,
+        drive_scheme: crate::SwitchingScheme::TwoLevel,
         ampacity_headroom_a: 8.0,
         damping_footprint: ResistorPackage::Smd4527,
     };

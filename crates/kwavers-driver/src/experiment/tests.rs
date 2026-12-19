@@ -52,6 +52,7 @@ fn v2_budget(manifest: &DriverManifest) -> crate::manifest::EnergyBudgetReport {
             c_load_f: 50.0e-12,
             r_on_ohm: 15.0,
             r_series_ohm: 56.0,
+            drive_scheme: crate::SwitchingScheme::TwoLevel,
             ampacity_headroom_a: 20.0,
             damping_footprint: ResistorPackage::Smd2512,
         })
@@ -300,6 +301,7 @@ fn run_experiment_rejects_non_v2_manifest() {
         c_load_f: 50.0e-12,
         r_on_ohm: 15.0,
         r_series_ohm: 56.0,
+        drive_scheme: crate::SwitchingScheme::TwoLevel,
         ampacity_headroom_a: 20.0,
         damping_footprint: ResistorPackage::Smd2512,
     });
@@ -437,4 +439,31 @@ fn kwavers_sim_report_uses_realized_geometry_and_tile_current() {
             <= expected.mechanical_index.into_base() * 1.0e-12
     );
     assert!(report.record.metrics.mechanical_index <= KWVERS_MI_CAVITATION_CEILING);
+}
+
+/// #1875: the energy budget evaluates the configured drive waveform. A return-to-zero drive halves
+/// each tile's dynamic loss (Svensson & Koller 1994) while gate and recovery losses are unchanged.
+#[test]
+fn energy_budget_follows_the_drive_scheme() {
+    let m = v2_manifest();
+    let budget = |drive_scheme| {
+        m.validate_v2_energy_budget(EnergyBudgetInputs {
+            c_load_f: 50.0e-12,
+            r_on_ohm: 15.0,
+            r_series_ohm: 56.0,
+            drive_scheme,
+            ampacity_headroom_a: 20.0,
+            damping_footprint: ResistorPackage::Smd2512,
+        })
+        .expect("article-class fixture must yield a valid budget")
+    };
+    let two = budget(crate::SwitchingScheme::TwoLevel);
+    let rtz = budget(crate::SwitchingScheme::ReturnToZero);
+    for i in 0..4 {
+        let (r2, rr) = (two.per_tile_resistor_w[i], rtz.per_tile_resistor_w[i]);
+        assert!(r2 > 0.0 && (rr - 0.5 * r2).abs() < 1e-12 * r2.max(1.0));
+        let dyn2 = r2 / (56.0 / 71.0);
+        let saved = two.per_tile_pulser_total_w[i] - rtz.per_tile_pulser_total_w[i];
+        assert!((saved - 0.5 * dyn2).abs() < 1e-9, "tile {i}: saved {saved}");
+    }
 }

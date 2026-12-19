@@ -3,6 +3,8 @@
 //! with **no per-call heap allocation** (was a `vec![…]` rebuilt on every call).
 
 use super::pulser_ic::{PulserIc, StockStatus};
+use crate::driver::SwitchingScheme;
+use crate::driver::SwitchingScheme::{ReturnToZero, TwoLevel};
 
 /// Available HV ultrasound pulser ICs with DigiKey-verified parametric data.
 ///
@@ -13,7 +15,47 @@ pub fn available_pulsers() -> &'static [PulserIc] {
     PULSERS
 }
 
+/// The catalogued IC with this part number, if any.
+#[must_use]
+pub fn find_pulser(part_number: &str) -> Option<&'static PulserIc> {
+    PULSERS.iter().find(|p| p.part_number == part_number)
+}
+
+/// Whether a footprint name carries the part number of a catalogued IC whose multi-level drive
+/// recycles charge between levels — the parts whose CR pin needs a charge-recycling bus.
+#[must_use]
+pub(crate) fn names_charge_recycling_ic(footprint_name: &str) -> bool {
+    let up = footprint_name.to_ascii_uppercase();
+    PULSERS
+        .iter()
+        .any(|p| p.charge_recycling() && up.contains(p.part_number))
+}
+
+/// Charge-recycling efficiency of the five-level drives of STHVUP32 / MAX14815 (dedicated
+/// recycling between level drivers) and MD1715 (external FETs). Model estimates carried over from
+/// `typical_cr_efficiency`, not datasheet figures.
+const CR_INTEGRATED: f64 = 0.85;
+const CR_EXTERNAL_FET: f64 = 0.70;
+
 /// The DigiKey-verified pulser-IC catalog, fixed at compile time.
+///
+/// `schemes` follow each manufacturer's description (#1875):
+/// * HV7355 — "eight-channel, unipolar, high voltage, high-speed pulse generator", "0 to +150V
+///   output voltage" (Microchip HV7355 data sheet DS20005896A; microchip.com/en-us/product/HV7355):
+///   two levels only.
+/// * STHVUP32 — "channels can be programmed as a 3-level output or as a 5-level output", ±100 V
+///   (ST STHVUP32 product page, st.com).
+/// * MAX14815 — "Octal 5-Level Pulser with T/R Switch and Embedded Beamforming"; its EV kit is
+///   "Configurable for Three-Level or Five-Level Mode" (Analog Devices product page, analog.com).
+/// * STHV748S — "up to five active output levels with two half bridges", 0 to ±90 V (ST product
+///   page, st.com); no recycling between its levels in this model.
+/// * MD1715 — "2-channel five-level high-voltage high-speed transmit pulser chip set" with the
+///   TC8020 output stage (Microchip MD1715 data sheet).
+/// * HV7360 — "Two-or-Three-Level Ultrasound Pulser", 0 to ±100 V (Microchip HV7360 data sheet).
+///
+/// A bipolar part with a `+V, 0, −V` output stage can also switch `+V ↔ −V` directly, so every
+/// bipolar entry lists [`SwitchingScheme::TwoLevel`] too, and every five-level part lists its
+/// return-to-zero subset; those two are inferred from the level set, not quoted.
 static PULSERS: &[PulserIc] = &[
     PulserIc {
         part_number: "HV7355K6-G",
@@ -23,7 +65,7 @@ static PULSERS: &[PulserIc] = &[
         i_max_a: 1.5,
         r_on_ohm: 8.0,
         r_on_disch_ohm: 6.0,
-        n_levels: 3,
+        schemes: &[TwoLevel],
         tr_switch: false,
         beamforming_mem: None,
         f_max_mhz: 10.0,
@@ -37,7 +79,6 @@ static PULSERS: &[PulserIc] = &[
         stock_status: StockStatus::Active,
         supplies: &[150.0, 5.0, 3.3],
         i_supply_per_ch_ma: 2.5,
-        charge_recycling: false,
         pattern_memory: false,
     },
     PulserIc {
@@ -48,7 +89,11 @@ static PULSERS: &[PulserIc] = &[
         i_max_a: 1.8,
         r_on_ohm: 5.0,
         r_on_disch_ohm: 4.0,
-        n_levels: 5,
+        schemes: &[
+            TwoLevel,
+            ReturnToZero,
+            SwitchingScheme::five_level(CR_INTEGRATED),
+        ],
         tr_switch: false,
         beamforming_mem: Some(32 * 1024),
         f_max_mhz: 15.0,
@@ -62,7 +107,6 @@ static PULSERS: &[PulserIc] = &[
         stock_status: StockStatus::Active,
         supplies: &[100.0, -100.0, 3.3, 1.8],
         i_supply_per_ch_ma: 3.0,
-        charge_recycling: true,
         pattern_memory: true,
     },
     PulserIc {
@@ -73,7 +117,11 @@ static PULSERS: &[PulserIc] = &[
         i_max_a: 2.0,
         r_on_ohm: 4.5,
         r_on_disch_ohm: 3.5,
-        n_levels: 5,
+        schemes: &[
+            TwoLevel,
+            ReturnToZero,
+            SwitchingScheme::five_level(CR_INTEGRATED),
+        ],
         tr_switch: true,
         beamforming_mem: Some(8 * 4096),
         f_max_mhz: 20.0,
@@ -87,7 +135,6 @@ static PULSERS: &[PulserIc] = &[
         stock_status: StockStatus::Active,
         supplies: &[200.0, 3.3, 1.8],
         i_supply_per_ch_ma: 4.0,
-        charge_recycling: true,
         pattern_memory: true,
     },
     PulserIc {
@@ -98,7 +145,7 @@ static PULSERS: &[PulserIc] = &[
         i_max_a: 2.0,
         r_on_ohm: 3.5,
         r_on_disch_ohm: 2.5,
-        n_levels: 3,
+        schemes: &[TwoLevel, ReturnToZero, SwitchingScheme::five_level(0.0)],
         tr_switch: false,
         beamforming_mem: None,
         f_max_mhz: 20.0,
@@ -112,7 +159,6 @@ static PULSERS: &[PulserIc] = &[
         stock_status: StockStatus::Active,
         supplies: &[90.0, 3.3],
         i_supply_per_ch_ma: 3.0,
-        charge_recycling: false,
         pattern_memory: false,
     },
     PulserIc {
@@ -123,7 +169,11 @@ static PULSERS: &[PulserIc] = &[
         i_max_a: 3.5,
         r_on_ohm: 0.5,
         r_on_disch_ohm: 0.5,
-        n_levels: 5,
+        schemes: &[
+            TwoLevel,
+            ReturnToZero,
+            SwitchingScheme::five_level(CR_EXTERNAL_FET),
+        ],
         tr_switch: false,
         beamforming_mem: None,
         f_max_mhz: 7.0,
@@ -137,7 +187,6 @@ static PULSERS: &[PulserIc] = &[
         stock_status: StockStatus::Active,
         supplies: &[200.0, 12.0, 5.0],
         i_supply_per_ch_ma: 8.0,
-        charge_recycling: true,
         pattern_memory: false,
     },
     PulserIc {
@@ -148,7 +197,7 @@ static PULSERS: &[PulserIc] = &[
         i_max_a: 2.5,
         r_on_ohm: 3.0,
         r_on_disch_ohm: 2.0,
-        n_levels: 3,
+        schemes: &[TwoLevel, ReturnToZero],
         tr_switch: false,
         beamforming_mem: None,
         f_max_mhz: 20.0,
@@ -162,7 +211,6 @@ static PULSERS: &[PulserIc] = &[
         stock_status: StockStatus::Active,
         supplies: &[100.0, 5.0],
         i_supply_per_ch_ma: 2.0,
-        charge_recycling: false,
         pattern_memory: false,
     },
 ];

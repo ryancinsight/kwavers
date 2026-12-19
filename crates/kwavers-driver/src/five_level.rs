@@ -114,19 +114,17 @@ pub fn nlevel_efficiency(
     }
 }
 
-/// Charge-recycling efficiency expected for a given architecture.
-///
-/// * STHVUP32 / MAX14815: ~0.85 (dedicated charge pump between level drivers)
-/// * MD1715: ~0.70 (external FETs, less efficient charge recovery)
-/// * HV7355 / STHV748S: 0.0 (no charge-recycling)
+/// Charge-recycling efficiency of a catalogued part's multi-level drive, read from its
+/// [`crate::PulserIc::schemes`] (the one source): STHVUP32 / MAX14815 ~0.85, MD1715 ~0.70,
+/// 0.0 for parts without recycling (HV7355, STHV748S, HV7360) and for unknown part numbers.
 #[must_use]
 pub fn typical_cr_efficiency(part_number: &str) -> f64 {
-    match part_number {
-        "STHVUP32" => 0.85,
-        "MAX14815" => 0.85,
-        "MD1715" => 0.70,
-        _ => 0.0,
-    }
+    crate::component_db::find_pulser(part_number).map_or(0.0, |ic| {
+        ic.schemes
+            .iter()
+            .map(|s| s.cr_efficiency())
+            .fold(0.0, f64::max)
+    })
 }
 
 /// Energy per cycle (J) for an N-level pulser driving load `C_load` with
