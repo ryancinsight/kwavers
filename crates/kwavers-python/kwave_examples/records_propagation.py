@@ -198,9 +198,11 @@ _TVSP = (
         "example_tvsp_homogeneous_medium_dipole.m",
         ("tvsp_homogeneous_medium_dipole.py",),
         ("dipole source", "power-law absorption", "2d"),
-        "not_covered",
+        "pass",
         "fast",
-        "",
+        "k-wave-python 0.6.2, 604 steps: promoted after #1565/#1619 fixed velocity-source "
+        "k-space kappa indexing. Held to the PSTD gate (L2 < 0.01, L∞ < 0.05, RMS [0.99, 1.01], lag 0).",
+        runner="tvsp_homogeneous_medium_dipole",
     ),
     row(
         "tvsp_transducer_field_patterns",
@@ -220,9 +222,10 @@ _TVSP = (
         "example_tvsp_steering_linear_array.m",
         ("tvsp_steering_linear_array.py",),
         ("linear array", "per-element delay", "2d"),
-        "not_covered",
+        "pass",
         "fast",
-        "",
+        "k-wave-python 0.6.2 final pressure, PML interior 88×88: L2 3.2e-11, L∞ 5.1e-11. Bound 1e-8.",
+        runner="tvsp_steering_linear_array",
     ),
     row(
         "tvsp_snells_law",
@@ -231,9 +234,11 @@ _TVSP = (
         "example_tvsp_snells_law.m",
         ("tvsp_snells_law.py",),
         ("time-varying source", "fluid interface", "2d"),
-        "not_covered",
+        "pass",
         "fast",
-        "",
+        "k-wave-python 0.6.2 final pressure, 1500/3000 interface, PML interior: "
+        "L2 1.3e-11, L∞ 1.3e-11. Bound 1e-8.",
+        runner="tvsp_snells_law",
     ),
     row(
         "tvsp_doppler_effect",

@@ -147,3 +147,58 @@ def test_classify_comparison_only_xfails_known_signature() -> None:
     for bad in (zero, inverted, delayed):
         assert classify_comparison("fail", bad, dipole_sig) == "fail"
 
+
+def test_score_array_comparison_gates_field_and_trace_independently(monkeypatch: pytest.MonkeyPatch) -> None:
+    import kwave_examples.cases_tvsp as cases_tvsp
+
+    monkeypatch.setattr(cases_tvsp, "_versions", lambda: "test-0.0")
+    field = np.arange(1, 201, dtype=np.float64).reshape(10, 20)
+    trace = _tone()
+    ok = cases_tvsp._score_array_comparison(
+        "tvsp_steering_linear_array",
+        field,
+        field.copy(),
+        trace,
+        trace.copy(),
+        (10, 20),
+        0,
+        trace.size,
+        1e-7,
+        ("ok",),
+    )
+    assert ok.report.passed
+    assert ok.report.best_lag == 0
+    assert ok.gain_rejected and ok.half_gain_rejected and ok.delay_rejected
+
+    # Field mismatch fails even when the on-axis pressure trace matches.
+    bad_field = cases_tvsp._score_array_comparison(
+        "tvsp_steering_linear_array",
+        field,
+        field - 1.0,
+        trace,
+        trace.copy(),
+        (10, 20),
+        0,
+        trace.size,
+        1e-7,
+        ("bad field",),
+    )
+    assert not bad_field.report.passed
+    assert any(r.startswith("p_final:") for r in bad_field.report.reasons)
+
+    # Trace delay fails even when the 2-D final field matches.
+    bad_trace = cases_tvsp._score_array_comparison(
+        "tvsp_steering_linear_array",
+        field,
+        field.copy(),
+        trace,
+        delay_trace(trace, 1),
+        (10, 20),
+        0,
+        trace.size,
+        1e-7,
+        ("bad trace",),
+    )
+    assert not bad_trace.report.passed
+    assert any(r.startswith("p:") for r in bad_trace.report.reasons)
+
