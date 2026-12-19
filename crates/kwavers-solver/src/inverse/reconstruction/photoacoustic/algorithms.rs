@@ -15,7 +15,8 @@ use super::config::ReconstructionPhotoacousticConfig;
 use super::filters::Filters;
 use super::fourier::FourierReconstructor;
 use super::iterative::{IterativeAlgorithm, IterativeMethods};
-use super::linear_algebra::{PhotoacousticLinearSolver, PhotoacousticTvReport};
+use super::linear_algebra::PhotoacousticLinearSolver;
+use super::report::PhotoacousticSolveReport;
 use super::time_of_flight::{record_length, volume_from_voxels, TimeOfFlight};
 use super::time_reversal::PhotoacousticTimeReversal;
 
@@ -32,9 +33,12 @@ pub enum PhotoacousticAlgorithm {
     /// (heuristic: 2D ramp kernel and x-only angular spectrum; not a reference
     /// 3D inversion). Nonplanar and oblique geometries are refused.
     FourierDomain,
-    /// Iterative reconstruction (SIRT/ART)
+    /// Iterative reconstruction (SIRT/ART/OSEM)
     Iterative {
         algorithm: IterativeAlgorithm,
+        /// Sweep budget; the sweeps stop earlier once the last sweep changed
+        /// the image by at most `1e-8` of its norm (see
+        /// [`PhotoacousticReconstructor::iterative_reconstruction_with_report`]).
         iterations: usize,
         relaxation_factor: f64,
     },
@@ -339,6 +343,29 @@ impl PhotoacousticReconstructor {
         sensor_positions: &[[f64; 3]],
         grid_size: [usize; 3],
     ) -> KwaversResult<Array3<f64>> {
+        self.iterative_reconstruction_with_report(sensor_data, sensor_positions, grid_size)
+            .map(|(image, _)| image)
+    }
+
+    /// [`Self::iterative_reconstruction`] with its convergence report.
+    ///
+    /// The sweeps stop early, as `Converged`, once the last sweep changed the
+    /// image by at most `1e-8` of its norm; otherwise the image after the
+    /// configured number of sweeps is returned with `MaxIterations`, so
+    /// iteration-limited estimates stay available and distinguishable from
+    /// converged ones. The criterion bounds the last step, not the distance
+    /// to the fixed point, which for a sweep contracting at rate `ρ` can be
+    /// up to `ρ/(1 − ρ)` times larger (about 30× at the `ρ ≈ 0.97` seen on
+    /// photoacoustic SIRT).
+    ///
+    /// # Errors
+    /// As [`Self::iterative_reconstruction`].
+    pub fn iterative_reconstruction_with_report(
+        &self,
+        sensor_data: ArrayView2<f64>,
+        sensor_positions: &[[f64; 3]],
+        grid_size: [usize; 3],
+    ) -> KwaversResult<(Array3<f64>, PhotoacousticSolveReport)> {
         let grid = self.grid_of_size(grid_size)?;
         self.iterative.reconstruct(
             sensor_data,
@@ -387,7 +414,7 @@ impl PhotoacousticReconstructor {
         &self,
         sensor_data: ArrayView2<f64>,
         sensor_positions: &[[f64; 3]],
-    ) -> KwaversResult<(Array3<f64>, Option<PhotoacousticTvReport>)> {
+    ) -> KwaversResult<(Array3<f64>, Option<PhotoacousticSolveReport>)> {
         let grid = self.grid_of_size(self.config.grid_size)?;
         self.model_based_on_grid(
             sensor_data,
@@ -403,7 +430,7 @@ impl PhotoacousticReconstructor {
         layout: TraceLayout,
         sensor_positions: &[[f64; 3]],
         grid: &Grid,
-    ) -> KwaversResult<(Array3<f64>, Option<PhotoacousticTvReport>)> {
+    ) -> KwaversResult<(Array3<f64>, Option<PhotoacousticSolveReport>)> {
         if !self.config.regularization_parameter.is_finite()
             || self.config.regularization_parameter < 0.0
         {

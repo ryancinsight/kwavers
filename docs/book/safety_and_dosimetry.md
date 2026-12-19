@@ -347,10 +347,18 @@ $D_{\mathrm{eq}} = \sqrt{4 A_{\mathrm{aprt}}/\pi}$ is the equivalent aperture
 diameter (cm). Use the output beam area for non-scanning modes or the scanned
 aperture area for scanning modes (IEC 62359:2010+A1:2017 Eqs. 17 and 24): the worst-case heating is at the skin–skull interface near the
 transducer, where the full source power is deposited over the aperture rather
-than concentrated by focal absorption.  TIC is typically the dominant thermal
-constraint for transcranial ultrasound and HIFU.  kwavers implements this as
-`analytical::safety::thermal_index_cranial(w0_mw, aperture_diameter_cm)`
-(constant `IEC_TIC_COEFFICIENT_MW_PER_CM = 40`).
+than concentrated by focal absorption.  The diagnostic TIC model is a supplementary exposure descriptor, not a predictor
+of patient-specific skull temperature or a therapeutic exposure limit. Kwavers
+implements it as `analytical::safety::thermal_index_cranial(output_power,
+equivalent_aperture_diameter)` with Aequitas `Power` and `Length` inputs
+(constant `IEC_TIC_COEFFICIENT`, 4 W/m).
+
+The Rust thermal-index kernels use Aequitas quantities in coherent SI. The
+Python float bindings retain their documented mW, MHz, cm and mW/cm² input
+conventions and return errors for invalid inputs. IEC 62359:2010+A1:2017
+addresses diagnostic ultrasound fields; these mode-specific arithmetic kernels
+are not a complete compliance implementation, and their use in therapeutic
+research does not establish clinical safety or regulatory conformity.
 
 ### 16.4.5 FDA and AIUM Limits
 
@@ -932,9 +940,10 @@ the thermal coupling solver in `kwavers_physics::thermal::coupling`.
 ### 16.12.2 Tissue Selectivity
 
 Bone absorbs ultrasound at $\sim$10–20× the soft-tissue rate.  For transcranial
-HIFU, skull heating is the primary safety constraint.  TIC provides the
-regulatory metric; real-time skull thermometry via PRF-MR is mandatory for
-exposures exceeding TIC $> 2$.
+HIFU, skull heating is the primary safety constraint.  TIC is a supplementary diagnostic-model descriptor; patient-specific
+acoustic and thermal dosimetry and validated monitoring methods are needed for
+therapeutic exposure assessment. This calculation establishes no regulatory
+threshold for HIFU.
 
 ### 16.12.3 Cavitation in Therapy
 

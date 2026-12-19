@@ -23,7 +23,6 @@ use eunomia::Complex64;
 use kwavers_core::constants::fundamental::SOUND_SPEED_TISSUE;
 #[cfg(test)]
 use kwavers_core::constants::numerical::FOUR_PI;
-use kwavers_core::constants::numerical::MHZ_TO_HZ;
 use kwavers_core::error::{KwaversError, KwaversResult};
 use leto::{Array2, ArrayView3};
 
@@ -54,10 +53,10 @@ pub struct AutocorrelationConfig {
 impl Default for AutocorrelationConfig {
     fn default() -> Self {
         Self {
-            center_frequency: Frequency::from_base(5.0 * MHZ_TO_HZ), // 5 MHz
-            prf: Frequency::from_base(4e3),                          // 4 kHz
-            sound_speed: Velocity::from_base(SOUND_SPEED_TISSUE),    // m/s
-            beam_angle: Angle::from_base(0.0),                       // Parallel to beam
+            center_frequency: Frequency::from_unit::<aequitas::systems::si::units::Megahertz>(5.0), // 5 MHz
+            prf: Frequency::from_base(4e3), // 4 kHz
+            sound_speed: Velocity::from_base(SOUND_SPEED_TISSUE), // m/s
+            beam_angle: Angle::from_base(0.0), // Parallel to beam
             ensemble_size: 10,
             variance_threshold: Dimensionless::from_base(0.5), // Reject high-variance estimates
         }
@@ -366,7 +365,7 @@ mod tests {
     #[test]
     fn test_phase_to_velocity_conversion() {
         let config = AutocorrelationConfig {
-            center_frequency: Frequency::from_base(5.0 * MHZ_TO_HZ),
+            center_frequency: Frequency::from_unit::<aequitas::systems::si::units::Megahertz>(5.0),
             prf: Frequency::from_base(4e3),
             sound_speed: Velocity::from_base(SOUND_SPEED_TISSUE),
             beam_angle: Angle::from_base(0.0), // cos(0) = 1
@@ -438,7 +437,7 @@ mod tests {
         const ENSEMBLE_SIZE: usize = 8;
         let phase_step = PI / 3.0;
         let config = AutocorrelationConfig {
-            center_frequency: Frequency::from_base(5.0 * MHZ_TO_HZ),
+            center_frequency: Frequency::from_unit::<aequitas::systems::si::units::Megahertz>(5.0),
             prf: Frequency::from_base(4e3),
             sound_speed: Velocity::from_base(SOUND_SPEED_TISSUE),
             beam_angle: Angle::from_base(0.0),

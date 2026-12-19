@@ -1,6 +1,7 @@
 //! BasebandSnapshotConfig — legacy analytic-signal snapshot parameters
 
-use kwavers_core::constants::numerical::MHZ_TO_HZ;
+use aequitas::systems::si::quantities::Frequency as SiFrequency;
+use aequitas::systems::si::units::Megahertz;
 use kwavers_core::error::{KwaversError, KwaversResult};
 
 /// Snapshot extraction configuration for **legacy** analytic-signal complex baseband.
@@ -46,7 +47,7 @@ impl BasebandSnapshotConfig {
 impl Default for BasebandSnapshotConfig {
     fn default() -> Self {
         Self {
-            sampling_frequency_hz: MHZ_TO_HZ,
+            sampling_frequency_hz: SiFrequency::<f64>::from_unit::<Megahertz>(1.0).into_base(),
             center_frequency_hz: 200_000.0,
             snapshot_step_samples: 1,
         }

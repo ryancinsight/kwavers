@@ -26,8 +26,10 @@
 use crate::signal_processing::beamforming::covariance::CovarianceEstimator;
 use crate::signal_processing::beamforming::narrowband::snapshots::SnapshotSelection;
 use crate::signal_processing::beamforming::utils::steering::SteeringVectorMethod;
+use aequitas::systems::si::quantities::Frequency as SiFrequency;
+use aequitas::systems::si::units::Megahertz;
 use kwavers_core::constants::fundamental::SOUND_SPEED_WATER_SIM;
-use kwavers_core::constants::numerical::{DEFAULT_DIAGONAL_LOADING, MHZ_TO_HZ};
+use kwavers_core::constants::numerical::DEFAULT_DIAGONAL_LOADING;
 use kwavers_core::error::{KwaversError, KwaversResult};
 
 mod spectrum;
@@ -110,7 +112,7 @@ impl CaponSpectrumConfig {
 impl Default for CaponSpectrumConfig {
     fn default() -> Self {
         Self {
-            frequency_hz: MHZ_TO_HZ,
+            frequency_hz: SiFrequency::from_unit::<Megahertz>(1.0).into_base(),
             sound_speed: SOUND_SPEED_WATER_SIM,
             diagonal_loading: DEFAULT_DIAGONAL_LOADING,
             covariance: CovarianceEstimator::default(),
