@@ -156,13 +156,10 @@ pub const VISIBLE_LIGHT_FREQUENCY_HZ: f64 = 5e14;
 
 /// Impedance of free space Z₀ = μ₀c (Ω).
 ///
-/// Exact value: √(μ₀/ε₀) = 376.730 313 668... Ω.
-/// Optical impedance of a non-magnetic medium: Z = Z₀/n.
-///
-/// Reference: BIPM SI Brochure, 9th ed. (2019); NIST CODATA 2018 (Z₀ is not
-/// exact after the 2019 SI redefinition but deviates from 376.730 313 668 by
-/// < 2×10⁻¹⁰ Ω).
-pub const VACUUM_IMPEDANCE: f64 = 376.730_313_668; // Ω
+/// CODATA 2022 central value: √(μ₀/ε₀) ≈ 376.730 313 412 Ω.
+/// Optical impedance of a non-magnetic medium: Z = Z₀/n (re-exported from [`super::fundamental`],
+/// sourced from `aequitas::systems::si::constants::VACUUM_IMPEDANCE`).
+pub use super::fundamental::VACUUM_IMPEDANCE;
 
 // ── Gold Drude model parameters ───────────────────────────────────────────────
 //

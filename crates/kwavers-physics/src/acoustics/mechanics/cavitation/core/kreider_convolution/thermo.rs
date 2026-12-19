@@ -19,8 +19,8 @@ pub const WATER_T_CRIT_K: f64 = 647.096;
 pub const WATER_P_CRIT_PA: f64 = 22.064e6;
 /// Molar mass of water vapour [kg/mol].
 pub const WATER_MOLAR_MASS: f64 = 0.018015;
-/// Ideal-gas constant [J/(mol·K)].
-pub const R_GAS: f64 = 8.314_462_618;
+/// Ideal-gas constant [J/(mol·K)] (re-exported from `kwavers_core` / `aequitas`).
+pub use kwavers_core::constants::GAS_CONSTANT as R_GAS;
 /// Gas thermal conductivity [W/(m·K)] (air, ~300 K).
 pub const K_GAS_W_MK: f64 = 0.026;
 /// Liquid thermal conductivity [W/(m·K)] (water).
