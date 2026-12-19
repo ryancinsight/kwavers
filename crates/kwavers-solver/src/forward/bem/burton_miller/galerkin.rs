@@ -168,3 +168,7 @@ fn test_element_rows(
     }
     (h_rows, g_rows)
 }
+
+#[cfg(test)]
+#[path = "tests_galerkin.rs"]
+mod tests;
