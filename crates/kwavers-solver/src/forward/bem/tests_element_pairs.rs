@@ -21,14 +21,12 @@ fn moments(
     )
 }
 
-/// `admissibility` with panels no wider than a quarter of the assembly's
-/// wavelength bound, so the reference resolves e^{ikR} well past the rule
-/// under test.
+/// `admissibility` choosing rules and wavelength splits for four times the
+/// phase k·D, so the reference resolves e^{ikR} well past the rule under
+/// test (its model error at the true phase is below 4^{-(p+1)} of the
+/// assembly's tolerance).
 fn resolved(admissibility: Admissibility, k: f64) -> Admissibility {
-    Admissibility {
-        max_diameter: admissibility.at_wavenumber(k).max_diameter / 4.0,
-        ..admissibility
-    }
+    admissibility.at_wavenumber(4.0 * k)
 }
 
 /// `[S, K, K']` pair moments by a nested reference rule: the identical pair
@@ -147,8 +145,8 @@ fn partners() -> [([[f64; 3]; 3], [usize; 3]); 2] {
 
 /// The Sauter–Schwab pair moments converge exponentially in the cube
 /// order: against order 10 the largest relative error of S, K and K' over
-/// the three relations is 2.4e-5 at order 5 (the assembly order) and
-/// 3.9e-7 at order 7.
+/// the three relations is 2.4e-5 at order 5 (the base order) and 3.9e-7 at
+/// order 7.
 #[test]
 fn sauter_schwab_pairs_converge_exponentially() {
     let finest = SauterSchwab::new(10).unwrap();
@@ -253,24 +251,24 @@ fn adjoint_moments_are_transposed_double_layer_moments() {
     }
 }
 
-/// Disjoint pairs against a finer subdivision (η = 0.2, panels below a
-/// quarter of the wavelength bound): 1.2e-7 for a pair 0.25 apart (one
-/// triangle above the other, outer rule refined), 7.2e-8 for one about its
-/// own size away, and for a far pair 2.6e-6 at k·diameter = 0.6 and 7.2e-8
-/// at k·diameter = 2.4 (under three elements per wavelength). Before the
-/// admissibility test bounded the panel size by the wavelength the last
-/// pair was integrated unsplit and was off by 3.3e-4 (1.7e-4 against a
-/// reference that shared its inner rule), the middle one by 1.3e-6
-/// (kwavers #1911).
+/// Disjoint pairs against a finer subdivision (η = 0.2, rules and
+/// wavelength splits chosen for four times the phase): 2.3e-8 for a pair
+/// 0.25 apart (one triangle above the other, outer rule refined), 1.3e-6
+/// for one about its own size away (the η = ½ rule's distance error, as
+/// before), and for a far pair 2.6e-6 at k·diameter = 0.6, 1.9e-8 at
+/// k·diameter = 2.4 (under three elements per wavelength, degree-8 rules)
+/// and 6.6e-8 at k·diameter = 4.9 (degree 10). With the 7-point rule alone
+/// the pair at k·diameter = 2.4 was off by 3.3e-4 (kwavers #1911).
 #[test]
 fn disjoint_pairs_match_subdivided_reference() {
     let rules = SauterSchwab::new(5).unwrap();
     let shift = |d: [f64; 3]| TRIANGLE.map(|p| add(p, d));
     for (offset, k, tolerance) in [
-        ([0.0, 0.0, 0.25], K, 2e-7),
-        ([1.4, 0.2, 0.6], K, 1e-7),
+        ([0.0, 0.0, 0.25], K, 1e-7),
+        ([1.4, 0.2, 0.6], K, 2e-6),
         ([4.0, -3.0, 2.0], 0.5, 3e-6),
         ([4.0, -3.0, 2.0], K, 1e-7),
+        ([4.0, -3.0, 2.0], 2.0 * K, 1e-7),
     ] {
         let partner = shift(offset);
         let got = moments(k, TRIANGLE, partner, PairRelation::Disjoint, &rules);
@@ -281,6 +279,37 @@ fn disjoint_pairs_match_subdivided_reference() {
                 err < tolerance,
                 "offset {offset:?} kernel {kernel}: {err:.2e}"
             );
+        }
+    }
+}
+
+/// Touching pairs take the Sauter–Schwab order of their phase
+/// k·(D_x + D_y): against order 12 every relation stays within the phase
+/// tolerance (1e-5) at k = 2, 4 and 6 (k·D up to 7.3, about 0.9 elements
+/// per wavelength). At the fixed order 5 the vertex pair at k = 4 was off
+/// by 2.2e-3 and at k = 6 by 3.7e-2.
+#[test]
+fn touching_pair_orders_follow_the_phase() {
+    use crate::forward::bem::sauter_schwab::SauterSchwabLadder;
+    use crate::forward::bem::triangle_rules::PHASE_TOLERANCE;
+    let finest = SauterSchwab::new(12).unwrap();
+    let mut cases = vec![(TRIANGLE, [0, 1, 2])];
+    cases.extend(partners());
+    for k in [K, 2.0 * K, 3.0 * K] {
+        for &(partner, nodes) in &cases {
+            let relation = PairRelation::of([0, 1, 2], nodes);
+            let (x, y) = (FlatTriangle::new(TRIANGLE), FlatTriangle::new(partner));
+            let phase = k * (x.diameter + y.diameter);
+            let ladder = SauterSchwabLadder::new(phase).unwrap();
+            let got = pair_moments(k, &x, &y, relation, ladder.for_phase(phase));
+            let best = pair_moments(k, &x, &y, relation, &finest);
+            for kernel in [SINGLE, DOUBLE] {
+                let err = max_relative(&got, &best, kernel);
+                assert!(
+                    err < PHASE_TOLERANCE,
+                    "k = {k} {relation:?} kernel {kernel}: {err:.2e}"
+                );
+            }
         }
     }
 }

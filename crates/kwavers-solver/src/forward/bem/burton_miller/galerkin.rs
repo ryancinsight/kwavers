@@ -39,10 +39,7 @@ use moirai_parallel::{map_collect_with, Parallel};
 use crate::forward::bem::element_pairs::{pair_moments, PairRelation};
 use crate::forward::bem::geometry::{cross, dot, scale, sub, FlatTriangle};
 use crate::forward::bem::kernels::{ADJOINT, DOUBLE, SINGLE};
-use crate::forward::bem::sauter_schwab::SauterSchwab;
-
-/// Gauss–Legendre order per cube direction of the Sauter–Schwab rules.
-const SAUTER_SCHWAB_ORDER: usize = 5;
+use crate::forward::bem::sauter_schwab::SauterSchwabLadder;
 /// Test elements assembled per parallel batch (bounds the row buffers).
 /// Batches always run with the `Parallel` policy: a batch is below the 1024
 /// items at which moirai's `Adaptive` policy starts spawning work, yet each
@@ -88,6 +85,9 @@ impl Element {
 
 /// Assemble `H` and `G` on the node unknowns from their operator weights.
 ///
+/// Touching pairs take the Sauter–Schwab order their phase k·(D_x + D_y)
+/// needs (`sauter_schwab.rs`), the others the rules of `element_pairs.rs`.
+///
 /// # Errors
 /// Returns a numerical error if the Sauter–Schwab rules cannot be built.
 pub(crate) fn assemble_galerkin(
@@ -97,11 +97,12 @@ pub(crate) fn assemble_galerkin(
     h_weights: OperatorWeights,
     g_weights: OperatorWeights,
 ) -> KwaversResult<(Array2<Complex64>, Array2<Complex64>)> {
-    let rules = SauterSchwab::new(SAUTER_SCHWAB_ORDER)?;
     let elems: Vec<Element> = elements
         .iter()
         .map(|&nodes| Element::new(nodes, vertices))
         .collect();
+    let largest = elems.iter().map(|e| e.shape.diameter).fold(0.0, f64::max);
+    let rules = SauterSchwabLadder::new(k * 2.0 * largest)?;
     let n = vertices.len();
     let mut h = Array2::zeros((n, n));
     let mut g = Array2::zeros((n, n));
@@ -130,7 +131,7 @@ fn test_element_rows(
     e: usize,
     elems: &[Element],
     n: usize,
-    rules: &SauterSchwab,
+    rules: &SauterSchwabLadder,
     h_weights: OperatorWeights,
     g_weights: OperatorWeights,
 ) -> (Rows, Rows) {
@@ -139,7 +140,13 @@ fn test_element_rows(
     let mut g_rows: Rows = std::array::from_fn(|_| vec![Complex64::ZERO; n]);
     for (f, trial) in elems.iter().enumerate() {
         let relation = PairRelation::of(test.nodes, trial.nodes);
-        let moments = pair_moments(k, &test.shape, &trial.shape, relation, rules);
+        // Disjoint pairs use no Sauter–Schwab rule; skip the order choice.
+        let pair_rules = if relation == PairRelation::Disjoint {
+            rules.base()
+        } else {
+            rules.for_phase(k * (test.shape.diameter + trial.shape.diameter))
+        };
+        let moments = pair_moments(k, &test.shape, &trial.shape, relation, pair_rules);
         let single = moments[SINGLE];
         let total: Complex64 = single.iter().flatten().sum();
         let nxny = dot(test.shape.normal, trial.shape.normal);

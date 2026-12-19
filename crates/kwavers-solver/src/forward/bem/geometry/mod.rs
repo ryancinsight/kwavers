@@ -99,8 +99,9 @@ pub fn triangle_area_normal(p1: [f64; 3], p2: [f64; 3], p3: [f64; 3]) -> (f64, [
     }
 }
 
-/// A flat triangle with its area and outward unit normal, computed once per
-/// element so the O(E²) pair loops of the assemblers do not recompute them.
+/// A flat triangle with its area, outward unit normal and diameter, computed
+/// once per element so the O(E²) pair loops of the assemblers do not
+/// recompute them.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct FlatTriangle {
     /// The three vertices, counter-clockwise seen from outside.
@@ -109,6 +110,8 @@ pub(crate) struct FlatTriangle {
     pub(crate) area: f64,
     /// Outward unit normal ([`triangle_area_normal`]).
     pub(crate) normal: [f64; 3],
+    /// Longest edge ([`triangle_characteristic_length`]).
+    pub(crate) diameter: f64,
 }
 
 impl FlatTriangle {
@@ -120,6 +123,7 @@ impl FlatTriangle {
             corners,
             area,
             normal,
+            diameter: triangle_characteristic_length(corners[0], corners[1], corners[2]),
         }
     }
 

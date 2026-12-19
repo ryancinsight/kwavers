@@ -16,8 +16,11 @@
 //!
 //! The outer rule splits a test sub-triangle whose diameter exceeds η times
 //! a lower bound of its distance from τ_y (Sauter & Schwab 2011, §5.3), so
-//! close but disjoint pairs keep the accuracy of far ones, or exceeds the
-//! wavelength bound of `integrals.rs`, so far pairs at high k·h do too.
+//! close but disjoint pairs keep the accuracy of far ones. Both rules take
+//! the degree that resolves the phase k·D of their panel
+//! (`triangle_rules.rs`), so far pairs at high k·h do too. A pair whose two
+//! elements are admissible whole (most of them) is integrated by the tensor
+//! product of the two rules directly.
 
 use kwavers_math::fft::Complex64;
 
@@ -25,16 +28,18 @@ use super::geometry::{add, norm_sq, point_to_triangle_distance, scale, sub, Flat
 use super::green::green_helmholtz;
 use super::integrals::{element_moments, panel_moments, Admissibility};
 use super::kernels::{layer_kernels, ADJOINT, DOUBLE, SINGLE};
+use super::quadrature::{map_to_triangle, QuadPoint};
 use super::sauter_schwab::{reference_lambda, PairPoint, SauterSchwab};
+use super::triangle_rules::MAX_RULE_POINTS;
 
 /// Pair moments of `[S, K, K']`, indexed `[kernel][test node][trial node]`.
 pub(crate) type PairMoments = [[[Complex64; 3]; 3]; 3];
 
-/// Admissibility of a test sub-triangle for the outer 7-point rule.
+/// Admissibility of a test sub-triangle for the outer rule.
 const OUTER: Admissibility = Admissibility {
     ratio: 0.5,
     max_depth: 6,
-    max_diameter: f64::INFINITY,
+    wavenumber: 0.0,
 };
 
 /// How two triangles of a mesh touch, with the local vertex orders that put
@@ -193,15 +198,29 @@ fn singular_moments(
 /// Pair moments of disjoint triangles: adaptive outer rule over the test
 /// element, adaptive inner rule over the trial element at every outer point.
 fn disjoint_moments(k: f64, test: &FlatTriangle, trial: &FlatTriangle) -> PairMoments {
+    let (outer_rule, inner_rule) = (
+        OUTER.at_wavenumber(k),
+        Admissibility::STANDARD.at_wavenumber(k),
+    );
+    let separation = separation_lower_bound(test.corners, trial.corners);
+    // Every outer point is at least `separation` from the trial element, so
+    // neither rule splits anywhere when both elements pass at the top level.
+    if !outer_rule.splits(test.diameter, separation, 0)
+        && !inner_rule.splits(trial.diameter, separation, 0)
+    {
+        return tensor_moments(
+            k,
+            test,
+            trial,
+            outer_rule.rule(test.diameter),
+            inner_rule.rule(trial.diameter),
+        );
+    }
     let (n_x, n_y, y_nodes) = (test.normal, trial.normal, trial.corners);
     let outer: [[Complex64; 3]; 9] = panel_moments(
         |x| {
-            let inner: [[Complex64; 3]; 3] = element_moments(
-                |y| layer_kernels(k, x, n_x, y, n_y),
-                y_nodes,
-                x,
-                Admissibility::STANDARD.at_wavenumber(k),
-            );
+            let inner: [[Complex64; 3]; 3] =
+                element_moments(|y| layer_kernels(k, x, n_x, y, n_y), y_nodes, x, inner_rule);
             let mut flat = [Complex64::ZERO; 9];
             for (c, row) in inner.iter().enumerate() {
                 flat[3 * c..3 * c + 3].copy_from_slice(row);
@@ -210,13 +229,56 @@ fn disjoint_moments(k: f64, test: &FlatTriangle, trial: &FlatTriangle) -> PairMo
         },
         test.corners,
         |corners| separation_lower_bound(corners, y_nodes),
-        OUTER.at_wavenumber(k),
+        outer_rule,
     );
     let mut out = [[[Complex64::ZERO; 3]; 3]; 3];
     for c in [SINGLE, DOUBLE, ADJOINT] {
         for b in 0..3 {
             for a in 0..3 {
                 out[c][a][b] = outer[3 * c + b][a];
+            }
+        }
+    }
+    out
+}
+
+/// Pair moments of two well-separated elements by the tensor product of the
+/// rule `outer` on the test element and `inner` on the trial element:
+/// `M_c[a][b] = A_x A_y Σ_i Σ_j w_i w_j λ_a(x_i) λ_b(y_j) k_c(x_i, y_j)`.
+fn tensor_moments(
+    k: f64,
+    test: &FlatTriangle,
+    trial: &FlatTriangle,
+    outer: &[QuadPoint],
+    inner: &[QuadPoint],
+) -> PairMoments {
+    let [p0, p1, p2] = trial.corners;
+    let mut ys = [[0.0; 3]; MAX_RULE_POINTS];
+    for (y, q) in ys.iter_mut().zip(inner) {
+        *y = map_to_triangle(q.bary, p0, p1, p2);
+    }
+    let [q0, q1, q2] = test.corners;
+    let area = test.area * trial.area;
+    let mut out = [[[Complex64::ZERO; 3]; 3]; 3];
+    for qx in outer {
+        let x = map_to_triangle(qx.bary, q0, q1, q2);
+        // Inner moments [kernel][trial node] at x.
+        let mut row = [[Complex64::ZERO; 3]; 3];
+        for (y, qy) in ys.iter().zip(inner) {
+            let values = layer_kernels(k, x, test.normal, *y, trial.normal);
+            for (acc, value) in row.iter_mut().zip(values) {
+                let v = value * qy.weight;
+                for (node, &l) in acc.iter_mut().zip(&qy.bary) {
+                    *node += v * l;
+                }
+            }
+        }
+        let w = qx.weight * area;
+        for (block, acc) in out.iter_mut().zip(&row) {
+            for (block_row, &la) in block.iter_mut().zip(&qx.bary) {
+                for (entry, &v) in block_row.iter_mut().zip(acc) {
+                    *entry += v * (w * la);
+                }
             }
         }
     }

@@ -38,7 +38,7 @@ const FINITE_PART_ORDER: usize = 16;
 ///
 /// | collocation point vs element | method |
 /// |---|---|
-/// | off the element | adaptive subdivision, 7-point rule (`integrals.rs`) |
+/// | off the element | adaptive subdivision, Dunavant rule of degree 5–14 by k·D (`integrals.rs`) |
 /// | at an element vertex (nodal) | Duffy rule (`singular.rs`); K = 0 on a flat element |
 /// | inside the element (discontinuous) | Duffy for S, K = K' = 0, Guiggiani finite part for T (`hypersingular.rs`) |
 ///
