@@ -94,8 +94,8 @@ pub struct SplatAbsorption {
     context: SplatCalibrationContext,
     /// Worst in-band relative error across the fitted materials.
     worst_fit_error: f64,
-    /// Full-grid scratch used only by the unfused reference apply.
-    scratch: Array3<f64>,
+    /// Full-grid scratch allocated lazily only by the unfused reference apply.
+    scratch: Option<Array3<f64>>,
 }
 
 impl SplatAbsorption {
@@ -156,7 +156,7 @@ impl SplatAbsorption {
             material_index,
             context,
             worst_fit_error,
-            scratch: Array3::zeros(shape),
+            scratch: None,
         })
     }
 
@@ -299,9 +299,10 @@ impl SplatAbsorption {
     /// for, or is not in standard (contiguous) layout — both are
     /// solver invariants, not runtime conditions.
     pub fn apply_unfused(&mut self, p: &mut Array3<f64>) {
-        self.scratch.clone_from(p);
         let shape = [p.shape()[0], p.shape()[1], p.shape()[2]];
-        let src = self.scratch.as_slice().unwrap();
+        let scratch = self.scratch.get_or_insert_with(|| Array3::zeros(shape));
+        scratch.clone_from(p);
+        let src = scratch.as_slice().unwrap();
         let idx = self.material_index.as_slice().unwrap();
         let dst = p.as_slice_mut().unwrap();
         for i in 0..shape[0] {

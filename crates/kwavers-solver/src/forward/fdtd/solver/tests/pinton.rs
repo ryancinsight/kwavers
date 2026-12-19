@@ -330,3 +330,69 @@ fn drp_and_splat_compose() {
         "SPLAT+DRP energy {lossy:e} not damped vs lossless {lossless:e}"
     );
 }
+
+#[test]
+fn splat_rejects_post_construction_config_mutation() {
+    let grid = Grid::new(32, 8, 8, DX, DX, DX).unwrap();
+    let medium = lossy_medium(&grid);
+    let dt = 0.2 * DX / C0;
+    let base = FdtdConfig {
+        spatial_order: 2,
+        staggered_grid: true,
+        dt,
+        nt: 10,
+        absorption: FdtdAbsorption::Splat {
+            band_min_hz: 1.5e6,
+            band_max_hz: 3.0e6,
+        },
+        ..Default::default()
+    };
+
+    // Confirm half-dt is independently valid at construction.
+    let mut half_cfg = base.clone();
+    half_cfg.dt = 0.5 * dt;
+    assert!(FdtdSolver::new(half_cfg, &grid, &medium, GridSource::new_empty()).is_ok());
+
+    let mut solver = FdtdSolver::new(base, &grid, &medium, GridSource::new_empty()).unwrap();
+    solver.fields.p[[16, 4, 4]] = 1.0;
+
+    // Positive control: unchanged configuration steps cleanly.
+    assert!(solver.step_forward().is_ok());
+    let p_snap = solver.fields.p.clone();
+    let ux_snap = solver.fields.ux.clone();
+    let uy_snap = solver.fields.uy.clone();
+    let uz_snap = solver.fields.uz.clone();
+    let step_snap = solver.time_step_index;
+    let rec_snap = solver.sensor_recorder.recorded_sample_count();
+
+    let assert_unchanged = |s: &FdtdSolver| {
+        assert_eq!(s.time_step_index, step_snap);
+        assert_eq!(s.sensor_recorder.recorded_sample_count(), rec_snap);
+        assert_eq!(s.fields.p.as_slice(), p_snap.as_slice());
+        assert_eq!(s.fields.ux.as_slice(), ux_snap.as_slice());
+        assert_eq!(s.fields.uy.as_slice(), uy_snap.as_slice());
+        assert_eq!(s.fields.uz.as_slice(), uz_snap.as_slice());
+    };
+
+    // Mutating dt after construction must fail before touching solver state.
+    solver.config.dt = 0.5 * dt;
+    assert!(solver.step_forward().is_err());
+    assert_unchanged(&solver);
+    solver.config.dt = dt;
+
+    // Mutating temporal_scheme to Yoshida4 must fail before touching solver state.
+    solver.config.temporal_scheme = TemporalScheme::Yoshida4;
+    assert!(solver.step_forward().is_err());
+    assert_unchanged(&solver);
+    solver.config.temporal_scheme = TemporalScheme::Leapfrog;
+
+    // Mutating derivative after construction must fail before touching solver state.
+    solver.config.derivative = FdtdDerivative::Drp;
+    assert!(solver.step_forward().is_err());
+    assert_unchanged(&solver);
+    solver.config.derivative = FdtdDerivative::Taylor;
+
+    // Restored configuration continues cleanly.
+    assert!(solver.step_forward().is_ok());
+    assert_eq!(solver.time_step_index, step_snap + 1);
+}

@@ -8,8 +8,8 @@
 use leto::Array3;
 
 use super::GenericFdtdSolver;
-use crate::forward::fdtd::config::{FdtdConfig, TemporalScheme};
-use kwavers_core::error::KwaversResult;
+use crate::forward::fdtd::config::{FdtdConfig, FdtdDerivative, TemporalScheme};
+use kwavers_core::error::{ConfigError, KwaversError, KwaversResult};
 #[cfg(debug_assertions)]
 use kwavers_source::SourceField;
 
@@ -55,6 +55,14 @@ impl GenericFdtdSolver<Array3<f64>> {
             .validate_tone_step(self.config.dt, self.time_step_index)?;
         // config is public: the GPU flag can be set after construction.
         self.config.validate_gpu_propagation()?;
+        if self.drp_operator.is_some() != (self.config.derivative == FdtdDerivative::Drp) {
+            return Err(KwaversError::Config(ConfigError::InvalidValue {
+                parameter: "derivative".to_owned(),
+                value: format!("{:?}", self.config.derivative),
+                constraint: "construct a new solver to change the spatial derivative operator"
+                    .to_owned(),
+            }));
+        }
         if self.config.temporal_scheme == TemporalScheme::Yoshida4 {
             // config is public, and CPML can be installed after construction.
             // Refuse before touching fields, histories, sources or sensors.
@@ -71,6 +79,9 @@ impl GenericFdtdSolver<Array3<f64>> {
                 return Err(FdtdConfig::yoshida_incompatible(
                     "active relaxation absorption",
                 ));
+            }
+            if self.splat_absorption.is_some() {
+                return Err(FdtdConfig::yoshida_incompatible("active SPLAT absorption"));
             }
         }
         self.time_contract.validate(&self.config, self.config.dt)

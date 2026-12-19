@@ -265,7 +265,6 @@ impl GenericFdtdSolver<Array3<f64>> {
                          (a 2D run has nz = 1)",
                     ));
                 }
-                let c_max = materials.c0.iter().copied().fold(0.0_f64, f64::max);
                 let mut r = c_max * config.dt / grid.dx;
                 if config.temporal_scheme == super::super::config::TemporalScheme::Yoshida4 {
                     r *= 1.7025;
