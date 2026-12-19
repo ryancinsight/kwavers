@@ -7,6 +7,8 @@ pub mod manager;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_order;
+#[cfg(test)]
 mod tests_surface;
 pub mod types;
 

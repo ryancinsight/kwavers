@@ -6,39 +6,19 @@
 //! nodes is kept (kwavers #1923).
 
 use super::types::{BoundaryMassScheme, FemBoundaryFace};
-use kwavers_core::error::{KwaversError, KwaversResult, ValidationError};
+use crate::validation::{invalid_parameter, validate_finite, validate_node};
+use kwavers_core::error::KwaversResult;
 use kwavers_math::fft::Complex64;
 use kwavers_math::CompressedSparseRowMatrix;
 use leto::Array1;
 
-fn invalid(parameter: &str, reason: String) -> KwaversError {
-    KwaversError::Validation(ValidationError::InvalidParameter {
-        parameter: parameter.to_owned(),
-        reason,
-    })
-}
-
-fn validate_coefficient(coefficient: Complex64) -> KwaversResult<()> {
-    if coefficient.re.is_finite() && coefficient.im.is_finite() {
-        Ok(())
-    } else {
-        Err(invalid(
-            "coefficient",
-            format!("Boundary coefficient must be finite, got {coefficient}"),
-        ))
-    }
-}
-
 fn validate_faces(faces: &[FemBoundaryFace], system_size: usize) -> KwaversResult<()> {
     for face in faces {
-        if let Some(&node) = face.nodes.iter().find(|&&n| n >= system_size) {
-            return Err(invalid(
-                "node_idx",
-                format!("Boundary node index {node} is outside FEM system dimension {system_size}"),
-            ));
+        for &node in &face.nodes {
+            validate_node(node, system_size)?;
         }
         if !face.area.is_finite() || face.area < 0.0 {
-            return Err(invalid(
+            return Err(invalid_parameter(
                 "area",
                 format!(
                     "Boundary face area must be finite and non-negative, got {}",
@@ -66,7 +46,7 @@ pub fn add_boundary_mass(
     coefficient: Complex64,
     scheme: BoundaryMassScheme,
 ) -> KwaversResult<()> {
-    validate_coefficient(coefficient)?;
+    validate_finite("coefficient", coefficient)?;
     validate_faces(faces, matrix.rows.min(matrix.cols))?;
     for face in faces {
         match scheme {
@@ -101,7 +81,7 @@ pub fn add_boundary_load(
     faces: &[FemBoundaryFace],
     g: Complex64,
 ) -> KwaversResult<()> {
-    validate_coefficient(g)?;
+    validate_finite("g", g)?;
     validate_faces(faces, rhs.len())?;
     for face in faces {
         let share = g * (face.area / 3.0);
@@ -123,17 +103,12 @@ pub fn add_nodal_boundary_mass(
     nodes: &[(usize, f64)],
     coefficient: Complex64,
 ) -> KwaversResult<()> {
-    validate_coefficient(coefficient)?;
+    validate_finite("coefficient", coefficient)?;
     let size = matrix.rows.min(matrix.cols);
     for &(node, weight) in nodes {
-        if node >= size {
-            return Err(invalid(
-                "node_idx",
-                format!("Boundary node index {node} is outside FEM system dimension {size}"),
-            ));
-        }
+        validate_node(node, size)?;
         if !weight.is_finite() {
-            return Err(invalid(
+            return Err(invalid_parameter(
                 "weight",
                 format!("Boundary weight must be finite, got {weight}"),
             ));

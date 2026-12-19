@@ -17,6 +17,7 @@ pub mod pml;
 pub mod smoothing;
 pub mod traits;
 pub mod types;
+mod validation;
 
 pub use bem::{BemBoundaryCondition, BemBoundaryManager};
 pub use coupling::{
