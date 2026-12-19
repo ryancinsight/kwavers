@@ -37,10 +37,16 @@ impl GmresConvergenceInfo {
 /// A zero initial residual means the initial iterate already solved the system,
 /// not a division to guard: no residual remains, so the reduction is zero.
 fn relative_residual(report: &SolveReport<f64>) -> f64 {
-    if report.initial_residual_norm > 0.0 {
-        report.final_residual_norm / report.initial_residual_norm
-    } else {
+    relative_residual_norms(report.initial_residual_norm, report.final_residual_norm)
+}
+
+fn relative_residual_norms(initial: f64, final_residual: f64) -> f64 {
+    if !initial.is_finite() || !final_residual.is_finite() {
+        f64::NAN
+    } else if initial == 0.0 && final_residual == 0.0 {
         0.0
+    } else {
+        final_residual / initial
     }
 }
 
@@ -52,9 +58,26 @@ fn relative_residual(report: &SolveReport<f64>) -> f64 {
 /// whose own contract is "converged or fail" convert it here, keeping the
 /// terminal condition in the message.
 pub(crate) fn convergence_failure(method: &str, report: &SolveReport<f64>) -> KwaversError {
+    convergence_failure_parts(
+        method,
+        report.termination,
+        report.iterations,
+        report.initial_residual_norm,
+        report.final_residual_norm,
+    )
+}
+
+/// Shared report translation across Athena dependency generations.
+pub(crate) fn convergence_failure_parts(
+    method: &str,
+    termination: impl std::fmt::Debug,
+    iterations: usize,
+    initial_residual: f64,
+    final_residual: f64,
+) -> KwaversError {
     KwaversError::Numerical(NumericalError::ConvergenceFailed {
-        method: format!("{method} ({:?})", report.termination),
-        iterations: report.iterations,
-        error: relative_residual(report),
+        method: format!("{method} ({termination:?})"),
+        iterations,
+        error: relative_residual_norms(initial_residual, final_residual),
     })
 }

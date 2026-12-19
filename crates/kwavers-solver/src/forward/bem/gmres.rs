@@ -24,7 +24,7 @@
 use crate::krylov::{backend_failure, convergence_failure, solve_failure, KrylovWorkspace};
 use athena_leto::{BorrowedDenseOperator, Jacobi};
 use kwavers_core::error::{KwaversError, KwaversResult, NumericalError};
-use kwavers_math::complex_solve;
+#[cfg(test)]
 use kwavers_math::fft::Complex64;
 use leto::{Array1, Array2};
 use leto_ops::CsrMatrix;
@@ -107,107 +107,9 @@ pub fn solve_gmres(
     }
 }
 
-/// How [`solve_complex`] solves the dense complex boundary-element system.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum ComplexSolve {
-    /// Gaussian elimination with partial pivoting (leto-ops `complex_solve`).
-    Direct,
-    /// Restarted GMRES to a relative residual `tolerance` within
-    /// `max_iterations` Krylov steps.
-    Gmres {
-        /// Relative residual target ‖b − A x‖ / ‖b‖.
-        tolerance: f64,
-        /// Total Krylov steps allowed across restarts.
-        max_iterations: usize,
-    },
-}
-
-/// Krylov dimension per GMRES restart cycle.
-const COMPLEX_RESTART: usize = 60;
-
-/// Solve the dense complex system `A·x = b` of a boundary-element method.
-///
-/// BEM matrices are dense, complex and non-Hermitian, so conjugate gradients
-/// does not apply (kwavers #1409). The iterative path runs Athena's GMRES on
-/// the real equivalent form `[[Re A, −Im A], [Im A, Re A]]` of the system
-/// right-preconditioned by the complex diagonal, `(A D⁻¹)(D x) = b`
-/// (Day & Heroux 2001, SIAM J. Sci. Comput. 23(2):480, the K1 form): the
-/// scaled real system has a unit diagonal, and the residual GMRES tests is
-/// the true residual `b − A x`. Athena's Krylov solvers are real-only; a
-/// native complex GMRES belongs there.
-///
-/// # Errors
-///
-/// Returns [`NumericalError::MatrixDimension`] if `a` is not `b.len()`
-/// square, [`NumericalError::ConvergenceFailed`] if GMRES misses the
-/// tolerance, and the elimination error if the direct solve meets a singular
-/// pivot.
-pub fn solve_complex(
-    a: &Array2<Complex64>,
-    b: &Array1<Complex64>,
-    method: ComplexSolve,
-) -> KwaversResult<Array1<Complex64>> {
-    let n = b.len();
-    if a.shape() != [n, n] {
-        return Err(KwaversError::Numerical(NumericalError::MatrixDimension {
-            operation: "BEM complex solve".to_owned(),
-            expected: format!("[{n}, {n}]"),
-            actual: format!("{:?}", a.shape()),
-        }));
-    }
-    if b.iter().all(|v| *v == Complex64::ZERO) {
-        // x = 0 is the exact solution; a relative-residual test has no scale.
-        return Ok(Array1::from_elem([n], Complex64::ZERO));
-    }
-    let (tolerance, max_iterations) = match method {
-        ComplexSolve::Direct => {
-            let a = a.to_contiguous();
-            let b = contiguous_complex(b);
-            return Ok(complex_solve(&a, &b)?);
-        }
-        ComplexSolve::Gmres {
-            tolerance,
-            max_iterations,
-        } => (tolerance, max_iterations),
-    };
-    let scale: Vec<Complex64> = (0..n)
-        .map(|j| {
-            let d = a[[j, j]];
-            if d.norm().is_normal() {
-                Complex64::new(1.0, 0.0) / d
-            } else {
-                Complex64::new(1.0, 0.0)
-            }
-        })
-        .collect();
-    let mut real = Array2::<f64>::zeros((2 * n, 2 * n));
-    let mut rhs = Array1::<f64>::zeros([2 * n]);
-    for i in 0..n {
-        for (j, &s) in scale.iter().enumerate() {
-            let v = a[[i, j]] * s;
-            real[[i, j]] = v.re;
-            real[[i, j + n]] = -v.im;
-            real[[i + n, j]] = v.im;
-            real[[i + n, j + n]] = v.re;
-        }
-        rhs[i] = b[i].re;
-        rhs[i + n] = b[i].im;
-    }
-    let restart = COMPLEX_RESTART.min(2 * n).min(max_iterations).max(1);
-    let cycles = max_iterations.div_ceil(restart).max(1);
-    let y = solve_gmres(&real, &rhs, tolerance, cycles, restart)?;
-    Ok(Array1::from_shape_fn([n], |[j]| {
-        Complex64::new(y[j], y[j + n]) * scale[j]
-    }))
-}
-
-fn contiguous_complex(vector: &Array1<Complex64>) -> Array1<Complex64> {
-    if vector.as_slice().is_some() {
-        vector.clone()
-    } else {
-        vector.to_contiguous()
-    }
-}
+// Preserve the public BEM solve facade. The complex path uses Athena's native
+// recurrence (rather than the expanded real system).
+pub use super::gmres_complex::{solve_complex, ComplexSolve, ComplexSolveWorkspace};
 
 /// Total operator applications the restarted solve may spend.
 fn budget(max_iter: usize, restart: usize) -> KwaversResult<usize> {

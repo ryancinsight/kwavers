@@ -2,7 +2,7 @@ use super::BemSolver;
 use crate::forward::bem::burton_miller::{
     AcousticSide, BurtonMillerAssembler, BurtonMillerConfig, Coupling, Discretisation,
 };
-use crate::forward::bem::gmres::{solve_complex, ComplexSolve};
+use crate::forward::bem::gmres::ComplexSolve;
 use kwavers_core::error::KwaversResult;
 use kwavers_math::fft::Complex64;
 use kwavers_math::linear_algebra::sparse::CompressedSparseRowMatrix;
@@ -128,9 +128,9 @@ impl BemSolver {
     /// settings.
     ///
     /// # Errors
-    /// Propagates [`solve_complex`] errors, including non-convergence.
+    /// Propagates [`crate::forward::bem::gmres::ComplexSolveWorkspace::solve`] errors, including non-convergence.
     pub(super) fn solve_dense(
-        &self,
+        &mut self,
         a: &Array2<Complex64>,
         b: &Array1<Complex64>,
     ) -> KwaversResult<Array1<Complex64>> {
@@ -142,7 +142,7 @@ impl BemSolver {
                 max_iterations: self.config.max_iterations,
             }
         };
-        solve_complex(a, b, method)
+        self.complex_workspace.solve(a, b, method)
     }
 }
 

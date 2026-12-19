@@ -35,4 +35,4 @@ pub use report::GmresConvergenceInfo;
 
 pub(crate) use config::policy;
 pub(crate) use failure::{backend_failure, solve_failure};
-pub(crate) use report::convergence_failure;
+pub(crate) use report::{convergence_failure, convergence_failure_parts};

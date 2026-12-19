@@ -36,6 +36,7 @@ impl BemSolver {
             boundary_manager: BemBoundaryManager::new(),
             cbie: None,
             rigid_system: None,
+            complex_workspace: Default::default(),
         })
     }
 
@@ -122,6 +123,7 @@ impl BemSolver {
             boundary_manager: BemBoundaryManager::new(),
             cbie: None,
             rigid_system: None,
+            complex_workspace: Default::default(),
         })
     }
 }
