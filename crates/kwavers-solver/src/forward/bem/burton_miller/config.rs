@@ -87,6 +87,15 @@ pub enum Discretisation {
     /// self-integral is a Guiggiani finite part.
     #[default]
     DiscontinuousLinear,
+    /// Continuous piecewise-linear elements tested by the same hat functions
+    /// (Galerkin), one unknown per mesh node. The hypersingular operator is
+    /// assembled in Maue's integration-by-parts form, which leaves only
+    /// weakly singular kernels, and the touching element pairs are
+    /// integrated by Sauter–Schwab rules, so α ≠ 0 is fully supported. The
+    /// L² error of the surface pressure is O(h²) (Aubin–Nitsche duality,
+    /// Sauter & Schwab 2011, ch. 4), against O(h) for discontinuous
+    /// collocation of the HBIE.
+    GalerkinLinear,
 }
 
 /// Configuration of the Burton–Miller boundary-element assembler.
