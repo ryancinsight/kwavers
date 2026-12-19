@@ -106,12 +106,15 @@ impl Reconstructor for PhotoacousticReconstructor {
             }
             // The trait's record is sensor-major; the solvers take the
             // caller's grid (origin and spacing) and layout.
-            PhotoacousticAlgorithm::Iterative { .. } => self.iterative.reconstruct(
-                sensor_data.view(),
-                super::ubp::TraceLayout::SensorTime,
-                sensor_positions,
-                grid,
-            ),
+            PhotoacousticAlgorithm::Iterative { .. } => self
+                .iterative
+                .reconstruct(
+                    sensor_data.view(),
+                    super::ubp::TraceLayout::SensorTime,
+                    sensor_positions,
+                    grid,
+                )
+                .map(|(volume, _)| volume),
             PhotoacousticAlgorithm::ModelBased => self
                 .model_based_on_grid(
                     sensor_data.view(),

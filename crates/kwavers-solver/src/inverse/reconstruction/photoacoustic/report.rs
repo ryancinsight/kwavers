@@ -28,7 +28,7 @@ pub struct PhotoacousticSolveReport {
     ///   rounding error of the evaluated data gradient. Convergence compares
     ///   it with the solver's absolute tolerance.
     /// - SIRT, ART, OSEM: the measured relative change `‖xₖ − xₖ₋₁‖ / ‖xₖ‖`
-    ///   over the last sweep (zero when both are zero). Convergence compares
-    ///   it with a relative tolerance of `1e-8`.
+    ///   over the last sweep (zero when both are zero; infinite when no sweep
+    ///   ran). Convergence compares it with a relative tolerance of `1e-8`.
     pub fixed_point_residual: f64,
 }
