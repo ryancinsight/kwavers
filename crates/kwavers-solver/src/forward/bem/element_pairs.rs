@@ -236,3 +236,7 @@ fn separation_lower_bound(corners: [[f64; 3]; 3], other: [[f64; 3]; 3]) -> f64 {
         .fold(0.0, f64::max);
     (point_to_triangle_distance(centroid, other[0], other[1], other[2]) - radius).max(0.0)
 }
+
+#[cfg(test)]
+#[path = "tests_element_pairs.rs"]
+mod tests;
