@@ -32,8 +32,8 @@ fn assert_matches_finite_difference<const N: usize>(
         let mut minus = model.clone();
         minus[index] -= h;
         let numeric = WEIGHT
-            * (total_variation::energy(plus.view(), EPSILON)
-                - total_variation::energy(minus.view(), EPSILON))
+            * (total_variation::tv_energy(plus.view(), EPSILON)
+                - total_variation::tv_energy(minus.view(), EPSILON))
             / (2.0 * h);
         assert!(
             (analytic - numeric).abs() <= 1e-6 * (1.0 + numeric.abs()),
