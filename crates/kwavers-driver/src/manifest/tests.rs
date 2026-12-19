@@ -133,7 +133,7 @@ fn sonication_count_handles_degenerate_programs() {
     assert_eq!(tight.sonication_count(), 1);
 }
 
-fn four_tile_v2_manifest() -> DriverManifest {
+pub(super) fn four_tile_v2_manifest() -> DriverManifest {
     // Four HV7355 tiles, each with its own PRF/SHIFT/PHASE/RAMP override. The 96-lane
     // binding is `4 × 24` so the kwavers validator can consume it directly.
     let mut tile_profiles = Vec::new();
@@ -311,6 +311,7 @@ fn v2_tile_form_validation_passes_for_a_well_sized_routed_board() {
     // 50 pF clamped load intact.
     let inputs = EnergyBudgetInputs {
         c_load_f: 50e-12,
+        pulser: crate::find_pulser("HV7355K6-G").expect("catalogued"),
         r_on_ohm: 8.0,
         r_series_ohm: 56.0,
         drive_scheme: crate::SwitchingScheme::TwoLevel,
@@ -363,6 +364,7 @@ fn v2_tile_form_validation_rejects_wrong_lane_count() {
     m.tx_nets = (0..24).map(|i| format!("TX_{i}")).collect(); // single tile
     let inputs = EnergyBudgetInputs {
         c_load_f: 50e-12,
+        pulser: crate::find_pulser("HV7355K6-G").expect("catalogued"),
         r_on_ohm: 8.0,
         r_series_ohm: 56.0,
         drive_scheme: crate::SwitchingScheme::TwoLevel,
@@ -384,6 +386,7 @@ fn v2_tile_form_validation_rejects_insufficient_ampacity_headroom() {
     // Route ships with 0.05 A headroom ⇒ far below the article-class tile peak ⇒ fails.
     let inputs = EnergyBudgetInputs {
         c_load_f: 50e-12,
+        pulser: crate::find_pulser("HV7355K6-G").expect("catalogued"),
         r_on_ohm: 8.0,
         r_series_ohm: 56.0,
         drive_scheme: crate::SwitchingScheme::TwoLevel,
@@ -497,6 +500,7 @@ fn v2_tile_form_validation_surfaces_signed_margins_for_underrated_resistor_packa
     // through `validate_against_budget`).
     let inputs = EnergyBudgetInputs {
         c_load_f: 50e-12,
+        pulser: crate::find_pulser("HV7355K6-G").expect("catalogued"),
         r_on_ohm: 8.0,
         r_series_ohm: 56.0,
         drive_scheme: crate::SwitchingScheme::TwoLevel,

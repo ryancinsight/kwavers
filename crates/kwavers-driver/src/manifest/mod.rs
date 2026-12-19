@@ -29,6 +29,8 @@ mod stimulation;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_pulser;
 
 pub use driver_manifest::DriverManifest;
 pub use energy_budget::{EnergyBudgetInputs, EnergyBudgetReport};
