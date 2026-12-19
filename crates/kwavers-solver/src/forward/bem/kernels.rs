@@ -43,10 +43,27 @@ pub(crate) fn boundary_kernels(
     y: [f64; 3],
     n_y: [f64; 3],
 ) -> [Complex64; 4] {
+    let [g, dg_dny, dg_dnx] = layer_kernels(k, x, n_x, y, n_y);
+    [g, dg_dny, dg_dnx, hypersingular_kernel(k, x, y, n_y, n_x)]
+}
+
+/// `[S, K, K']` at `x` (normal `n_x`) and `y` (normal `n_y`): the weakly
+/// and strongly singular kernels without the hypersingular one, which the
+/// Galerkin assembly replaces by Maue's integration by parts and the
+/// representation formula does not need.
+#[inline]
+#[must_use]
+pub(crate) fn layer_kernels(
+    k: f64,
+    x: [f64; 3],
+    n_x: [f64; 3],
+    y: [f64; 3],
+    n_y: [f64; 3],
+) -> [Complex64; 3] {
     let (g, grad_y) = green_helmholtz(k, x, y);
     let dg_dny = grad_y[0] * n_y[0] + grad_y[1] * n_y[1] + grad_y[2] * n_y[2];
     let dg_dnx = -(grad_y[0] * n_x[0] + grad_y[1] * n_x[1] + grad_y[2] * n_x[2]);
-    [g, dg_dny, dg_dnx, hypersingular_kernel(k, x, y, n_y, n_x)]
+    [g, dg_dny, dg_dnx]
 }
 
 /// ∂²G/(∂n_x ∂n_y), the hypersingular kernel (Colton & Kress 2013, §3.3).

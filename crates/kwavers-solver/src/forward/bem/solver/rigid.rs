@@ -1,9 +1,7 @@
 //! Rigid (sound-hard) scattering by the Burton–Miller equation.
 
 use super::BemSolver;
-use crate::forward::bem::burton_miller::{
-    AcousticSide, BoundarySystem, BurtonMillerAssembler, Discretisation,
-};
+use crate::forward::bem::burton_miller::{AcousticSide, BoundarySystem, BurtonMillerAssembler};
 use kwavers_core::error::KwaversResult;
 use kwavers_math::fft::Complex64;
 use leto::Array1;
@@ -24,10 +22,11 @@ impl BemSolver {
     /// given at the mesh vertices.
     ///
     /// `p_inc` and `dp_inc_dn` (along the outward mesh normal) are
-    /// interpolated linearly to the collocation points of the discontinuous
-    /// elements, the scattered field is solved from the Burton–Miller
-    /// equation, and the total pressure is returned at the vertices (each
-    /// element's linear field at its vertices, averaged). Use
+    /// interpolated linearly to the unknowns of
+    /// [`super::BemConfig::discretisation`], the scattered field is solved
+    /// from the Burton–Miller equation, and the total pressure is returned at
+    /// the vertices (for discontinuous elements each element's linear field
+    /// at its vertices, averaged). Use
     /// [`Self::solve_rigid_incident`] to sample an analytic incident field
     /// exactly at the collocation points instead.
     ///
@@ -108,7 +107,7 @@ impl BemSolver {
                 let config = self
                     .assembler_config()
                     .with_side(AcousticSide::Exterior)
-                    .with_discretisation(Discretisation::DiscontinuousLinear);
+                    .with_discretisation(self.config.discretisation);
                 BurtonMillerAssembler::new(config).assemble(&self.vertices, &self.triangles)
             }
         }

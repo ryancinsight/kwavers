@@ -4,6 +4,7 @@ use leto::Array2;
 use moirai_parallel::{map_collect_with, Adaptive};
 
 use super::config::{BurtonMillerConfig, Discretisation};
+use super::galerkin::{assemble_galerkin, OperatorWeights};
 use super::layout::CollocationLayout;
 use crate::forward::bem::geometry::triangle_area_normal;
 use crate::forward::bem::green::green_normal_deriv;
@@ -40,13 +41,19 @@ const FINITE_PART_ORDER: usize = 16;
 /// | at an element vertex (nodal) | Duffy rule (`singular.rs`); K = 0 on a flat element |
 /// | inside the element (discontinuous) | Duffy for S, K = K' = 0, Guiggiani finite part for T (`hypersingular.rs`) |
 ///
+/// [`Discretisation::GalerkinLinear`] tests the same equation with the hat
+/// functions instead: `H = ½M + σK + αT`, `G = σS + α(K' − σ½M)` with the
+/// Galerkin matrices of `galerkin.rs` (T in Maue's form, Sauter–Schwab rules
+/// for touching element pairs, the adaptive rules of `integrals.rs` around
+/// the others).
+///
 /// # Extending
 ///
 /// A discretisation is a [`Discretisation`] variant plus its
-/// [`CollocationLayout`] (unknowns, basis moments, vertex maps). The element
-/// integrals are moments over the *integration* element for one observation
-/// point; a Galerkin variant adds an outer quadrature over the test element
-/// and the Maue-regularised T, reusing the kernels and element integrators.
+/// [`CollocationLayout`] (unknowns, basis moments, vertex maps). Collocation
+/// variants supply element moments for one observation point; Galerkin
+/// variants supply element-pair moments (`element_pairs.rs`). Both evaluate
+/// the kernels of `kernels.rs`.
 #[derive(Debug)]
 pub struct BurtonMillerAssembler {
     config: BurtonMillerConfig,
@@ -114,6 +121,24 @@ impl BurtonMillerAssembler {
         }
 
         let layout = CollocationLayout::new(self.config.discretisation, vertices, elements);
+        if self.config.discretisation == Discretisation::GalerkinLinear {
+            let sigma = Complex64::new(self.config.side.sign(), 0.0);
+            let half = Complex64::new(0.5, 0.0);
+            let h_weights = OperatorWeights {
+                double: sigma,
+                hypersingular: alpha,
+                mass: half,
+                ..OperatorWeights::default()
+            };
+            let g_weights = OperatorWeights {
+                single: sigma,
+                adjoint: alpha,
+                mass: -alpha * sigma * half,
+                ..OperatorWeights::default()
+            };
+            let (h, g) = assemble_galerkin(k, vertices, elements, h_weights, g_weights)?;
+            return Ok(BoundarySystem { h, g, layout });
+        }
         let duffy = UnitGaussLegendre::new(DUFFY_ORDER)?;
         let finite_part = UnitGaussLegendre::new(FINITE_PART_ORDER)?;
         let n = layout.len();
@@ -154,24 +179,29 @@ impl BurtonMillerAssembler {
         let mut g_row = vec![Complex64::ZERO; n];
         // Σ_j K⁰_ij for the rigid-body free term of nodal collocation.
         let mut static_double = Complex64::ZERO;
+        // Collocation rows only: discontinuous or nodal. Galerkin systems are
+        // assembled by `galerkin.rs` and never reach this row; the match is
+        // exhaustive so a new discretisation has to choose its row here.
+        let discontinuous = match layout.discretisation {
+            Discretisation::DiscontinuousLinear => true,
+            Discretisation::NodalLinear | Discretisation::GalerkinLinear => false,
+        };
 
         for (e, &elem) in elements.iter().enumerate() {
             let p = elem.map(|v| vertices[v]);
             let (_, n_y) = triangle_area_normal(p[0], p[1], p[2]);
             let kernels = |y| boundary_kernels(k, x, n_x, y, n_y);
-            let moments = match (layout.discretisation, layout.apex_on(i, e, elem)) {
-                (Discretisation::DiscontinuousLinear, Some(_)) => {
-                    self_element_moments(k, p, x, finite_part)
-                }
+            let moments = match (discontinuous, layout.apex_on(i, e, elem)) {
+                (true, Some(_)) => self_element_moments(k, p, x, finite_part),
                 // Nodal self element: the flat element through x has
                 // (y − x)·n_y = 0, so K (and K⁰) vanish; only S is singular.
-                (Discretisation::NodalLinear, Some(apex)) => {
+                (false, Some(apex)) => {
                     let [s] = duffy_moments(|y| [kernels(y)[SINGLE]], p, apex, duffy);
                     let mut m = [[Complex64::ZERO; 3]; 4];
                     m[SINGLE] = s;
                     m
                 }
-                (Discretisation::NodalLinear, None) => {
+                (false, None) => {
                     let [s, d, d0] = element_moments(
                         |y| {
                             let kk = kernels(y);
@@ -187,9 +217,7 @@ impl BurtonMillerAssembler {
                     m[DOUBLE] = d;
                     m
                 }
-                (Discretisation::DiscontinuousLinear, None) => {
-                    element_moments(kernels, p, x, Admissibility::STANDARD)
-                }
+                (true, None) => element_moments(kernels, p, x, Admissibility::STANDARD),
             };
             let basis = moments.map(|m| layout.basis_moments(m));
             let (s, d, a, t) = (
@@ -204,9 +232,10 @@ impl BurtonMillerAssembler {
             }
         }
 
-        let free_term = match layout.discretisation {
-            Discretisation::NodalLinear => -static_double * sigma,
-            Discretisation::DiscontinuousLinear => Complex64::new(0.5, 0.0),
+        let free_term = if discontinuous {
+            Complex64::new(0.5, 0.0)
+        } else {
+            -static_double * sigma
         };
         h_row[i] += free_term;
         g_row[i] -= alpha * (0.5 * sigma);

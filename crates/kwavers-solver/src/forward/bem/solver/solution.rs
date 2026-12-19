@@ -3,8 +3,8 @@ use super::BemSolver;
 use crate::forward::bem::{
     field::BemSolution,
     geometry::triangle_area_normal,
-    green::green_helmholtz,
     integrals::{element_moments, Admissibility},
+    kernels::layer_kernels,
 };
 use kwavers_boundary::BemBoundaryManager;
 use kwavers_core::error::KwaversResult;
@@ -89,15 +89,11 @@ impl BemSolver {
         })
     }
 
-    /// Compute scattered field at evaluation points using the BEM representation formula.
+    /// Compute scattered field at evaluation points using the BEM representation formula,
+    /// with the single- and double-layer kernels of `kernels.rs`.
     /// # Errors
-    /// - Propagates any [`crate::KwaversError`] returned by called functions.
-    ///
-    ///
-    /// # Panics
-    ///
-    /// Panics if a caller-supplied shape or an internal solver state violates
-    /// the precondition required by this operation.
+    /// - Returns [`kwavers_core::error::KwaversError::InvalidInput`] if the
+    ///   evaluation points are not contiguous.
     pub fn compute_scattered_field(
         &self,
         evaluation_points: &Array1<[f64; 3]>,
@@ -113,51 +109,32 @@ impl BemSolver {
 
         let results: Vec<Complex64> =
             map_collect_with::<Adaptive, _, _, _>(points_slice, |&r_eval| {
-                let mut total_field = Complex64::new(0.0, 0.0);
-
-                for element_indices in &self.triangles {
-                    let n1 = element_indices[0];
-                    let n2 = element_indices[1];
-                    let n3 = element_indices[2];
-
-                    let p1 = self.vertices[n1];
-                    let p2 = self.vertices[n2];
-                    let p3 = self.vertices[n3];
-
-                    let (_, n_y) = triangle_area_normal(p1, p2, p3);
-                    let [h_res, g_res] = element_moments(
-                        |y| {
-                            let (g, grad_y) = green_helmholtz(k, r_eval, y);
-                            let dg_dn =
-                                grad_y[0] * n_y[0] + grad_y[1] * n_y[1] + grad_y[2] * n_y[2];
-                            [dg_dn, g]
-                        },
-                        [p1, p2, p3],
-                        r_eval,
-                        Admissibility::STANDARD,
-                    );
-
-                    let u_vals = [
-                        solution.boundary_pressure[n1],
-                        solution.boundary_pressure[n2],
-                        solution.boundary_pressure[n3],
-                    ];
-
-                    let q_vals = [
-                        solution.boundary_velocity[n1],
-                        solution.boundary_velocity[n2],
-                        solution.boundary_velocity[n3],
-                    ];
-
-                    for m in 0..3 {
-                        total_field += g_res[m] * q_vals[m] - h_res[m] * u_vals[m];
-                    }
-                }
-
-                total_field
+                self.triangles
+                    .iter()
+                    .map(|&element| {
+                        let nodes = element.map(|v| self.vertices[v]);
+                        let (_, n_y) = triangle_area_normal(nodes[0], nodes[1], nodes[2]);
+                        // Single and double layer; the field point has no
+                        // normal, so K' (whose n_x is a placeholder) is dropped.
+                        let [g_res, h_res] = element_moments(
+                            |y| {
+                                let [s, d, _] = layer_kernels(k, r_eval, n_y, y, n_y);
+                                [s, d]
+                            },
+                            nodes,
+                            r_eval,
+                            Admissibility::STANDARD,
+                        );
+                        (0..3)
+                            .map(|m| {
+                                g_res[m] * solution.boundary_velocity[element[m]]
+                                    - h_res[m] * solution.boundary_pressure[element[m]]
+                            })
+                            .sum::<Complex64>()
+                    })
+                    .sum()
             });
 
-        Ok(Array1::from_vec(results.len(), results)
-            .expect("invariant: BEM result vector length well-formed"))
+        Ok(Array1::from_shape_fn([results.len()], |[i]| results[i]))
     }
 }

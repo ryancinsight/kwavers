@@ -20,11 +20,12 @@ pub const DISCONTINUOUS_OFFSET: f64 = 1.0 / 6.0;
 pub struct CollocationLayout {
     /// The discretisation this layout realises.
     pub discretisation: Discretisation,
-    /// Collocation point of every unknown.
+    /// Collocation point of every unknown (the mesh node of a Galerkin
+    /// unknown).
     pub points: Vec<[f64; 3]>,
     /// Outward mesh normal at every collocation point (the element normal
     /// for discontinuous elements, the area-weighted vertex normal for nodal
-    /// ones).
+    /// and Galerkin ones).
     pub normals: Vec<[f64; 3]>,
     /// The unknown carried by local node m of each element.
     pub element_dofs: Vec<[usize; 3]>,
@@ -39,7 +40,7 @@ impl CollocationLayout {
         elements: &[[usize; 3]],
     ) -> Self {
         match discretisation {
-            Discretisation::NodalLinear => Self {
+            Discretisation::NodalLinear | Discretisation::GalerkinLinear => Self {
                 discretisation,
                 points: vertices.to_vec(),
                 normals: compute_vertex_normals(vertices, elements),
@@ -90,7 +91,7 @@ impl CollocationLayout {
         nodes: [usize; 3],
     ) -> Option<ApexLocation> {
         match self.discretisation {
-            Discretisation::NodalLinear => nodes
+            Discretisation::NodalLinear | Discretisation::GalerkinLinear => nodes
                 .iter()
                 .position(|&v| v == dof)
                 .map(ApexLocation::Vertex),
@@ -106,7 +107,7 @@ impl CollocationLayout {
     /// collocation points (Σ N_m = 1, N_m = δ at the points).
     pub(crate) fn basis_moments(&self, lambda: [Complex64; 3]) -> [Complex64; 3] {
         match self.discretisation {
-            Discretisation::NodalLinear => lambda,
+            Discretisation::NodalLinear | Discretisation::GalerkinLinear => lambda,
             Discretisation::DiscontinuousLinear => {
                 let beta = DISCONTINUOUS_OFFSET;
                 let total: Complex64 = lambda.iter().sum();
@@ -124,7 +125,7 @@ impl CollocationLayout {
         vertex_values: &[Complex64],
     ) -> Vec<Complex64> {
         match self.discretisation {
-            Discretisation::NodalLinear => vertex_values.to_vec(),
+            Discretisation::NodalLinear | Discretisation::GalerkinLinear => vertex_values.to_vec(),
             Discretisation::DiscontinuousLinear => elements
                 .iter()
                 .flat_map(|elem| {
@@ -149,7 +150,7 @@ impl CollocationLayout {
         dof_values: &[Complex64],
     ) -> Vec<Complex64> {
         match self.discretisation {
-            Discretisation::NodalLinear => dof_values.to_vec(),
+            Discretisation::NodalLinear | Discretisation::GalerkinLinear => dof_values.to_vec(),
             Discretisation::DiscontinuousLinear => {
                 let beta = DISCONTINUOUS_OFFSET;
                 let mut sums = vec![Complex64::ZERO; num_vertices];

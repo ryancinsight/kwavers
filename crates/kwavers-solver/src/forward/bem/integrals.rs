@@ -60,13 +60,34 @@ struct Panel {
 /// point `x` off the element. Panels closer than the admissibility ratio are
 /// subdivided; at `max_depth` they are integrated as they are.
 pub(crate) fn element_moments<const K: usize, F>(
-    mut kernel: F,
+    kernel: F,
     nodes: [[f64; 3]; 3],
     x: [f64; 3],
     admissibility: Admissibility,
 ) -> [[Complex64; 3]; K]
 where
     F: FnMut([f64; 3]) -> [Complex64; K],
+{
+    panel_moments(
+        kernel,
+        nodes,
+        |[c0, c1, c2]| point_to_triangle_distance(x, c0, c1, c2),
+        admissibility,
+    )
+}
+
+/// [`element_moments`] with the distance of a sub-triangle (given by its
+/// corners) from the singularity supplied by the caller: the outer
+/// integral of a Galerkin pair measures it from the other element.
+pub(crate) fn panel_moments<const K: usize, F, D>(
+    mut kernel: F,
+    nodes: [[f64; 3]; 3],
+    mut distance_to: D,
+    admissibility: Admissibility,
+) -> [[Complex64; 3]; K]
+where
+    F: FnMut([f64; 3]) -> [Complex64; K],
+    D: FnMut([[f64; 3]; 3]) -> f64,
 {
     let mut out = [[Complex64::ZERO; 3]; K];
     let mut stack = vec![Panel {
@@ -77,7 +98,7 @@ where
     while let Some(panel) = stack.pop() {
         let [c0, c1, c2] = panel.corners;
         let diameter = triangle_characteristic_length(c0, c1, c2);
-        let distance = point_to_triangle_distance(x, c0, c1, c2);
+        let distance = distance_to(panel.corners);
         if diameter > admissibility.ratio * distance && panel.depth < admissibility.max_depth {
             split(&panel, &mut stack);
             continue;

@@ -12,12 +12,17 @@
 //! - `integrals` — adaptive regular and nearly singular element integrals
 //! - [`gmres`] — Preconditioned GMRES iterative solver (Saad & Schultz 1986)
 //! - [`green`] — Helmholtz Green's function and derivatives (SSOT)
-//! - [`burton_miller`] — the single BEM assembler: CBIE + α·HBIE with nodal or
-//!   discontinuous linear elements (kwavers #1408, #1881)
+//! - [`burton_miller`] — the single BEM assembler: CBIE + α·HBIE collocated
+//!   on nodal or discontinuous linear elements, or Galerkin on continuous
+//!   linear elements (kwavers #1408, #1881)
 //! - `kernels` — the four Helmholtz boundary kernels S, K, K', T (SSOT)
 //! - `hypersingular` — Guiggiani finite part of the self-element T integral
 //! - [`quadrature`] — Gaussian quadrature rules for triangles
 //! - `singular` — Duffy transformation for weakly singular integrals
+//! - `sauter_schwab` — regularising cube rules for touching Galerkin element
+//!   pairs (Sauter & Schwab 2011, §5.2)
+//! - `element_pairs` — test × trial element double integrals for the
+//!   Galerkin discretisation
 //!
 //! ## Mathematical Foundation
 //!
@@ -49,6 +54,7 @@
 //! ```
 
 pub mod burton_miller;
+mod element_pairs;
 pub mod field;
 pub mod geometry;
 pub mod gmres;
@@ -57,6 +63,7 @@ mod hypersingular;
 mod integrals;
 pub mod kernels;
 pub mod quadrature;
+mod sauter_schwab;
 mod singular;
 pub mod solver;
 

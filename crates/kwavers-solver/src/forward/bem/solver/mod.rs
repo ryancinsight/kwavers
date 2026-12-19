@@ -18,6 +18,8 @@
 //! [`crate::forward::bem::BurtonMillerAssembler`] (the same assembler that
 //! builds the CBIE of [`BemSolver::assemble_system`]); α defaults to
 //! [`Coupling::Optimal`] (see its docs for the sign convention).
+//! [`BemConfig::discretisation`] selects the Galerkin formulation on
+//! continuous linear elements instead ([`Discretisation::GalerkinLinear`]).
 //!
 //! ## References
 //!
@@ -38,7 +40,7 @@ mod tests;
 #[cfg(test)]
 mod validation_tests;
 
-use crate::forward::bem::burton_miller::{BoundarySystem, Coupling};
+use crate::forward::bem::burton_miller::{BoundarySystem, Coupling, Discretisation};
 use kwavers_boundary::BemBoundaryManager;
 use kwavers_math::fft::Complex64;
 use kwavers_math::CompressedSparseRowMatrix;
@@ -55,6 +57,12 @@ pub struct BemConfig {
     pub frequency: f64,
     /// Burton–Miller coupling rule of [`BemSolver::solve_rigid`]
     pub coupling: Coupling,
+    /// Discretisation of [`BemSolver::solve_rigid`]:
+    /// [`Discretisation::GalerkinLinear`] (default; second-order L² error,
+    /// about 10× more accurate per unknown on the rigid sphere at ka = π) or
+    /// [`Discretisation::DiscontinuousLinear`] collocation (cheaper assembly
+    /// per unknown, first-order HBIE)
+    pub discretisation: Discretisation,
     /// Relative residual tolerance of the GMRES solve
     pub tolerance: f64,
     /// Maximum GMRES (Krylov) iterations
@@ -72,6 +80,7 @@ impl Default for BemConfig {
             sound_speed: SOUND_SPEED_TISSUE,
             frequency: MHZ_TO_HZ,
             coupling: Coupling::Optimal,
+            discretisation: Discretisation::GalerkinLinear,
             tolerance: 1e-8,
             max_iterations: 1000,
             use_direct_solver: false,

@@ -59,7 +59,7 @@ fn coupling_rules() {
     let default = BurtonMillerConfig::new(1.0e5, 1500.0);
     assert_eq!(default.coupling, Coupling::Optimal);
     assert_eq!(default.side, AcousticSide::Exterior);
-    assert_eq!(default.discretisation, Discretisation::DiscontinuousLinear);
+    assert_eq!(default.discretisation, Discretisation::GalerkinLinear);
 }
 
 /// Nodal collocation: the CBIE free term is the interior solid-angle
