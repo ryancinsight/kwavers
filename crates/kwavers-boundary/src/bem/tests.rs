@@ -144,5 +144,64 @@ fn test_robin_rejects_out_of_range_node() {
     let error = manager
         .apply_all(&mut h, &mut g, &mut boundary_values, 1.0)
         .unwrap_err();
-    assert!(error.to_string().contains("node 3"), "{error}");
+    assert!(error.to_string().contains("node index 3"), "{error}");
+}
+
+type BemApplied = (
+    Vec<Complex64>,
+    Vec<Complex64>,
+    Vec<Complex64>,
+    Vec<Complex64>,
+);
+
+/// Apply a Dirichlet value on node 1 before or after a Robin set and a
+/// Neumann value that also name node 1, through both entry points.
+fn apply_with_dirichlet(dirichlet_first: bool) -> BemApplied {
+    let dirichlet = vec![(1, c(4.0, -2.0))];
+    let mut manager = BemBoundaryManager::new();
+    if dirichlet_first {
+        manager.add_dirichlet(dirichlet.clone());
+    }
+    manager.add_robin(vec![(1, 0.5, c(3.0, 0.0)), (2, 0.25, c(1.0, 0.0))]);
+    manager.add_neumann(vec![(1, c(8.0, 0.0))]);
+    manager.add_radiation(vec![1]);
+    if !dirichlet_first {
+        manager.add_dirichlet(dirichlet);
+    }
+    let (h0, g0) = h_and_g();
+    let (mut h, mut g) = (h0.clone(), g0.clone());
+    let mut boundary_values = Array1::zeros([3]);
+    manager
+        .apply_all(&mut h, &mut g, &mut boundary_values, 2.0)
+        .unwrap();
+    let (a, b) = manager.assemble_bem_system(&h0, &g0, 2.0).unwrap();
+    let flat = |m: &CompressedSparseRowMatrix<Complex64>| {
+        (0..9).map(|k| entry(m, k / 3, k % 3)).collect::<Vec<_>>()
+    };
+    let mut values: Vec<Complex64> = boundary_values.iter().copied().collect();
+    values.extend(b.iter().copied());
+    (flat(&h), flat(&g), flat(&a), values)
+}
+
+/// A Dirichlet node keeps `p = g_D` whatever was added after it, and both
+/// `apply_all` and `assemble_bem_system` give the same result in either
+/// insertion order (kwavers #1935 review).
+#[test]
+fn dirichlet_takes_precedence_in_any_order() {
+    let first = apply_with_dirichlet(true);
+    assert_eq!(first, apply_with_dirichlet(false));
+    let (h, g, _, values) = first;
+    assert_eq!(values[1], c(4.0, -2.0));
+    for j in 0..3 {
+        assert_eq!(h[3 + j], c(0.0, 0.0), "H[1,{j}]");
+        assert_eq!(g[3 + j], c(0.0, 0.0), "G[1,{j}]");
+    }
+    let manager = {
+        let mut m = BemBoundaryManager::new();
+        m.add_dirichlet(vec![(1, c(4.0, -2.0))]);
+        m.add_robin(vec![(1, 0.5, c(3.0, 0.0))]);
+        m
+    };
+    let (pressure, _) = manager.reconstruct_solution(&Array1::from_elem([3], c(1.0, 0.0)), 2.0);
+    assert_eq!(pressure[1], c(4.0, -2.0));
 }
