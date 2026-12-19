@@ -253,10 +253,10 @@ fn compare_pulsers_uses_each_ics_own_levels() {
 #[test]
 fn catalogued_schemes_and_defaults_follow_the_datasheets() {
     let ic = |pn: &str| find_pulser(pn).expect("catalogued");
-    // Two-level only, in its pulse (MC = 1) and CW (MC = 0) output modes (#1920).
-    assert!(ic("HV7355K6-G")
-        .schemes()
-        .eq([SwitchingScheme::TwoLevel, SwitchingScheme::TwoLevel]));
+    // Two-level only, in its pulse (MC = 1) and CW (MC = 0) output modes; the waveform is
+    // listed once, the two modes being two `drive_modes` entries (#1920).
+    assert!(ic("HV7355K6-G").schemes().eq([SwitchingScheme::TwoLevel]));
+    assert_eq!(ic("HV7355K6-G").drive_modes.len(), 2);
     assert_eq!(
         ic("HV7355K6-G").default_scheme(),
         Some(SwitchingScheme::TwoLevel)

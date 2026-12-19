@@ -121,9 +121,15 @@ pub struct PulserIc {
 }
 
 impl PulserIc {
-    /// The supported drive waveforms, in [`PulserIc::drive_modes`] order.
+    /// The supported drive waveforms, each once, in [`PulserIc::drive_modes`] order. A part with
+    /// several modes for one waveform (HV7355's pulse and CW modes, both two-level) lists that
+    /// waveform once; its other modes are reached through [`PulserIc::drive_modes`] (#1920).
     pub fn schemes(&self) -> impl Iterator<Item = SwitchingScheme> + '_ {
-        self.drive_modes.iter().map(|m| m.scheme)
+        self.drive_modes
+            .iter()
+            .enumerate()
+            .filter(|&(i, m)| !self.drive_modes[..i].iter().any(|e| e.scheme == m.scheme))
+            .map(|(_, m)| m.scheme)
     }
 
     /// The first-listed mode driving `scheme` (its full-current mode), or `None` when the IC

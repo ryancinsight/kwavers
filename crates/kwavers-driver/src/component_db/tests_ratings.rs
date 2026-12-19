@@ -71,8 +71,23 @@ fn peak_current_is_per_scheme() {
     let hv = find_pulser("HV7355K6-G").expect("catalogued");
     assert_eq!(current(hv, SwitchingScheme::TwoLevel), Some(1.4));
     assert_eq!(current(hv, SwitchingScheme::ReturnToZero), None);
+    // Each waveform is listed once, though HV7355 has two two-level modes (pulse and CW).
+    assert_eq!(hv.drive_modes.len(), 2);
+    assert_eq!(
+        hv.schemes().collect::<Vec<_>>(),
+        [SwitchingScheme::TwoLevel]
+    );
     for p in available_pulsers() {
-        assert_eq!(p.schemes().count(), p.drive_modes.len());
+        let schemes: Vec<_> = p.schemes().collect();
+        assert!(
+            schemes
+                .iter()
+                .enumerate()
+                .all(|(i, s)| !schemes[..i].contains(s)),
+            "{}",
+            p.part_number
+        );
+        assert!(p.drive_modes.iter().all(|m| schemes.contains(&m.scheme)));
         assert!(
             p.drive_modes.iter().all(|m| m.peak_current_a() > 0.0),
             "{}",
