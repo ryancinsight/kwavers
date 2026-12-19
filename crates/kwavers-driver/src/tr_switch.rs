@@ -8,7 +8,19 @@
 //! # Evidence tier
 //!
 //! Closed-form circuit physics (clamp voltage, RC time constant, diode
-//! conduction loss), verified against typical values from MAX14815 datasheet.
+//! conduction loss). The MAX14815 data sheet is under NDA; its profile's rating is the pulser
+//! output range its EV kit user guide gives (HV rails ±5 to ±100 V), and its clamp, on-resistance
+//! and capacitance are model values, as are both external profiles.
+//!
+//! # Voltage convention
+//!
+//! A switch's rating and the transmit drive it must withstand are both a [`VoltageRange`] (rails
+//! referred to ground), so a unipolar `0 → +150 V` drive and a `±75 V` drive of the same 150 Vpp
+//! are told apart (#1909).
+
+use aequitas::systems::si::quantities::ElectricPotential;
+
+use crate::driver::VoltageRange;
 
 /// T/R switch configuration.
 #[derive(Debug, Clone, Copy)]
@@ -19,8 +31,8 @@ pub struct TrSwitchConfig {
     pub r_on_ohm: f64,
     /// Off-capacitance in transmit mode (pF).
     pub c_off_pf: f64,
-    /// Maximum transmit voltage before breakdown (V).
-    pub v_max_v: f64,
+    /// Transmit-node voltages the switch withstands, referred to ground.
+    pub rating: VoltageRange,
     /// Whether the T/R switch is integrated on-chip with the pulser.
     pub integrated: bool,
 }
@@ -35,7 +47,7 @@ pub fn tr_switch_profiles() -> Vec<(&'static str, TrSwitchConfig)> {
                 clamp_v: 1.5,
                 r_on_ohm: 12.0,
                 c_off_pf: 2.5,
-                v_max_v: 200.0,
+                rating: VoltageRange::bipolar(ElectricPotential::from_base(100.0)),
                 integrated: true,
             },
         ),
@@ -45,7 +57,7 @@ pub fn tr_switch_profiles() -> Vec<(&'static str, TrSwitchConfig)> {
                 clamp_v: 0.7,
                 r_on_ohm: 5.0,
                 c_off_pf: 1.5,
-                v_max_v: 200.0,
+                rating: VoltageRange::bipolar(ElectricPotential::from_base(100.0)),
                 integrated: false,
             },
         ),
@@ -55,7 +67,7 @@ pub fn tr_switch_profiles() -> Vec<(&'static str, TrSwitchConfig)> {
                 clamp_v: 1.8,
                 r_on_ohm: 15.0,
                 c_off_pf: 3.0,
-                v_max_v: 150.0,
+                rating: VoltageRange::unipolar(ElectricPotential::from_base(150.0)),
                 integrated: false,
             },
         ),
@@ -99,10 +111,11 @@ pub fn tr_area_saving_mm2(tr: &TrSwitchConfig) -> f64 {
     }
 }
 
-/// Whether the T/R switch is adequate for a given transmit voltage.
+/// Whether the T/R switch withstands a transmit drive whose node swings over `tx_excursion`
+/// (e.g. [`VoltageRange::excursion`] of the pulser's output range for its scheme and `V_pp`).
 #[must_use]
-pub fn tr_adequate(tr: &TrSwitchConfig, tx_v: f64) -> bool {
-    tr.v_max_v >= tx_v
+pub fn tr_adequate(tr: &TrSwitchConfig, tx_excursion: VoltageRange) -> bool {
+    tr.rating.contains(tx_excursion)
 }
 
 #[cfg(test)]
@@ -138,10 +151,37 @@ mod tests {
         assert!(p1 > 0.0, "overdrive should dissipate power");
     }
 
+    /// #1909: adequacy compares the drive's excursion with the switch's rails. A ±100 V switch
+    /// takes a 150 Vpp five-level drive (±75 V) but not HV7355's unipolar 150 Vpp (0 → +150 V),
+    /// which the old `v_max_v (200) ≥ 150` check passed; HV7355's own limiter takes it.
     #[test]
     fn tr_adequacy_checks_voltage_rating() {
-        let max15 = tr_switch_profiles()[0].1;
-        assert!(tr_adequate(&max15, 150.0));
-        assert!(!tr_adequate(&max15, 250.0));
+        use crate::{find_pulser, LevelChoice};
+        let v = ElectricPotential::from_base;
+        let profiles = tr_switch_profiles();
+        let (max15, hv_limiter) = (profiles[0].1, profiles[2].1);
+        let excursion = |pn: &str, vpp: f64| {
+            let ic = find_pulser(pn).expect("catalogued");
+            let scheme = ic
+                .scheme_for(LevelChoice::LowestLoss, v(vpp))
+                .expect("fits");
+            ic.output_range.excursion(scheme, v(vpp)).expect("fits")
+        };
+        let hv7355 = excursion("HV7355K6-G", 150.0);
+        assert_eq!((hv7355.negative(), hv7355.positive()), (v(0.0), v(150.0)));
+        assert!(!tr_adequate(&max15, hv7355));
+        assert!(tr_adequate(&hv_limiter, hv7355));
+        let sthvup32 = excursion("STHVUP32", 150.0);
+        assert_eq!(
+            (sthvup32.negative(), sthvup32.positive()),
+            (v(-75.0), v(75.0))
+        );
+        assert!(tr_adequate(&max15, sthvup32));
+        assert!(
+            !tr_adequate(&hv_limiter, sthvup32),
+            "a unipolar limiter takes no −75 V"
+        );
+        assert!(tr_adequate(&max15, excursion("MAX14815", 200.0)));
+        assert!(!tr_adequate(&max15, VoltageRange::bipolar(v(125.0))));
     }
 }
