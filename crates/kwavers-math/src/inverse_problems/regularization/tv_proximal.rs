@@ -21,7 +21,8 @@
 //! recovery `u = f − Dᵀp` (Chambolle 2004, eq. 9 and Thm. 3.1), is solved by
 //! accelerated projected gradient — the fast gradient projection (FGP) of
 //! Beck & Teboulle 2009, *IEEE Trans. Image Process.* 18(11):2419, Alg. 4 —
-//! with step `1/‖D‖² ≥ 1/(4d)` for `d` axes longer than one cell, and the
+//! with step `1/(4d) ≤ 1/‖D‖²` for `d` axes longer than one cell (`‖D‖² < 4d`),
+//! and the
 //! gradient-based adaptive restart of O'Donoghue & Candès 2015, *Found.
 //! Comput. Math.* 15:715, eq. 12.
 //!
@@ -33,7 +34,9 @@
 //! (weak duality plus strong convexity; Beck 2017, *First-Order Methods in
 //! Optimization*, SIAM, Thm. 5.25(b)). Every result reports that bound, and
 //! the rounding of `u = f − Dᵀp`; it is certified when
-//! `G ≤ relative_gap · objective`.
+//! `G ≤ relative_gap · objective`. The bound needs a feasible dual, so a
+//! warm-start dual is first projected onto `{|p_c| ≤ w}` on the existing
+//! edges (see [`TvProximal::apply`]).
 
 use kwavers_core::error::{KwaversError, KwaversResult};
 
@@ -59,6 +62,22 @@ pub struct TvProximal<const N: usize> {
     relative_gap: f64,
 }
 
+/// The convergence certificate of one [`TvProximal::apply`], without its
+/// image: what a caller needs to judge or report an inexact prox.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TvCertificate {
+    /// Primal objective `½‖u − f‖² + w·TV(u)` at the returned image.
+    pub objective: f64,
+    /// `w·TV(u)` at the returned image.
+    pub weighted_variation: f64,
+    /// Bound `√(2·gap)` on `‖u − prox_{w·TV}(f)‖₂` (see the module docs).
+    pub error_bound: f64,
+    /// Dual iterations taken.
+    pub iterations: usize,
+    /// Whether the duality gap met the relative target before the cap.
+    pub certified: bool,
+}
+
 /// Result of one [`TvProximal::apply`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct TvProximalSolution {
@@ -77,6 +96,18 @@ pub struct TvProximalSolution {
 }
 
 impl TvProximalSolution {
+    /// The certificate of this solution, without the image.
+    #[must_use]
+    pub const fn certificate(&self) -> TvCertificate {
+        TvCertificate {
+            objective: self.objective,
+            weighted_variation: self.weighted_variation,
+            error_bound: self.error_bound,
+            iterations: self.iterations,
+            certified: self.certified,
+        }
+    }
+
     fn identity(input: &[f64]) -> Self {
         Self {
             image: input.to_vec(),
@@ -96,13 +127,14 @@ impl<const N: usize> TvProximal<N> {
     /// (never fewer than 16 iterations). [`TvProximalSolution::certified`]
     /// reports when the cap, not the gap, ended the solve.
     ///
+    /// At most 16 axes (each voxel's forward and backward edges are 32
+    /// bits); a larger `N` fails to compile.
+    ///
     /// # Errors
-    /// Returns `Err` if `N > 16` or the voxel count overflows `usize`.
+    /// Returns `Err` if the voxel count overflows `usize`.
     pub fn new(shape: [usize; N]) -> KwaversResult<Self> {
-        if N > 16 {
-            return Err(KwaversError::InvalidInput(format!(
-                "TV proximal operator supports at most 16 axes, got {N}"
-            )));
+        const {
+            assert!(N <= 16, "TV proximal operator supports at most 16 axes");
         }
         let voxels = shape
             .iter()
@@ -250,9 +282,39 @@ impl<const N: usize> TvProximal<N> {
         error
     }
 
+    /// Zero `p` on missing edges and where it is not finite, and project each
+    /// `p_c` onto `{|p_c| ≤ weight}` (Chambolle 2004, eq. 9: the gap bound
+    /// of the module docs needs a feasible dual). A component the FGP
+    /// projection left within `4ε` relative of `weight` is kept as is, so a
+    /// same-weight warm start is unchanged bit for bit; that excess lowers
+    /// the computed gap by at most `4ε·w·TV(u) ≤ 4ε·objective`.
+    fn make_feasible(&self, p: &mut [[f64; N]], weight: f64) {
+        let radius = weight * 4.0f64.mul_add(f64::EPSILON, 1.0);
+        for (component, &edges) in p.iter_mut().zip(&self.edges) {
+            for (axis, value) in component.iter_mut().enumerate() {
+                if edges & (1 << axis) == 0 {
+                    *value = 0.0;
+                }
+            }
+            let length = component.iter().fold(0.0_f64, |acc, &x| acc.hypot(x));
+            if !length.is_finite() {
+                *component = [0.0; N];
+            } else if length > radius {
+                let factor = weight / length;
+                for value in component.iter_mut() {
+                    *value *= factor;
+                }
+            }
+        }
+    }
+
     /// Proximal point of `weight·TV` at `input` (row-major, one value per
     /// voxel). `dual` warm-starts the solve and returns the dual of the best
     /// iterate; pass the same vector to successive calls on similar inputs.
+    /// Any vector is accepted (another weight, another grid, non-finite
+    /// entries): it is made dual feasible first, by zeroing components on
+    /// edges this grid lacks or non-finite ones and projecting each `p_c`
+    /// onto `{|p_c| ≤ weight}`, so the certificate stays valid.
     ///
     /// # Errors
     /// Returns `Err` if `input` has the wrong length, `weight` is not finite
@@ -311,6 +373,7 @@ impl<const N: usize> TvProximal<N> {
         let mut u = vec![0.0; n];
         let mut p = std::mem::take(dual);
         p.resize(n, [0.0; N]);
+        self.make_feasible(&mut p, weight);
         let mut q = p.clone();
         let mut t = 1.0_f64;
         let limit = self.iteration_limit();

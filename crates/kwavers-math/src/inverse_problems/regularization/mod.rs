@@ -34,4 +34,4 @@ pub use regularizer_2d::ModelRegularizer2D;
 pub use regularizer_3d::ModelRegularizer3D;
 pub use smoothness::{add_masked_smoothness_gradient, add_smoothness_gradient, smoothness_energy};
 pub use total_variation::{add_tv_gradient, tv_energy};
-pub use tv_proximal::{TvProximal, TvProximalSolution};
+pub use tv_proximal::{TvCertificate, TvProximal, TvProximalSolution};
