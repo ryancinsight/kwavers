@@ -1,0 +1,255 @@
+"""Example rows for the k-Wave inventory. Imported by inventory.py."""
+
+from __future__ import annotations
+
+from kwave_examples.record import row
+
+_NA = (
+    row(
+        "na_controlling_the_PML",
+        "Controlling the absorbing boundary",
+        "na",
+        "example_na_controlling_the_PML.m",
+        (
+            "na_controlling_the_PML.py",
+            "legacy/na_controlling_the_pml/na_controlling_the_pml.ipynb",
+        ),
+        ("pml size", "pml alpha", "pml inside"),
+        "not_covered",
+        "fast",
+        "pykwavers exposes PML size, per-axis alpha, and inside/outside. "
+        "The legacy notebook is the same example.",
+    ),
+    row(
+        "na_source_smoothing",
+        "Source smoothing",
+        "na",
+        "example_na_source_smoothing.m",
+        ("na_source_smoothing.py",),
+        ("source smoothing", "2d"),
+        "not_covered",
+        "fast",
+        "",
+    ),
+    row(
+        "na_filtering_part_1",
+        "Filtering a delta-function source, part 1",
+        "na",
+        "example_na_filtering_part_1.m",
+        ("na_filtering_part_1.py",),
+        ("time-varying source", "band-limit filter", "2d"),
+        "not_covered",
+        "fast",
+        "",
+    ),
+    row(
+        "na_filtering_part_2",
+        "Filtering a delta-function source, part 2",
+        "na",
+        "example_na_filtering_part_2.m",
+        ("na_filtering_part_2.py",),
+        ("time-varying source", "band-limit filter", "2d"),
+        "not_covered",
+        "fast",
+        "",
+    ),
+    row(
+        "na_filtering_part_3",
+        "Filtering a delta-function source, part 3",
+        "na",
+        "example_na_filtering_part_3.m",
+        ("na_filtering_part_3.py",),
+        ("time-varying source", "band-limit filter", "2d"),
+        "not_covered",
+        "fast",
+        "",
+    ),
+    row(
+        "na_modelling_absorption",
+        "Power-law absorption",
+        "na",
+        "example_na_modelling_absorption.m",
+        (),
+        ("power-law absorption", "dispersion", "2d"),
+        "not_covered",
+        "fast",
+        "No k-wave-python port. The homogeneous and monopole runners already exercise alpha_coeff 0.75.",
+    ),
+    row(
+        "na_modelling_nonlinearity",
+        "Nonlinear propagation",
+        "na",
+        "example_na_modelling_nonlinearity.m",
+        ("na_modelling_nonlinearity.py",),
+        ("nonlinearity", "power-law absorption", "2d"),
+        "not_covered",
+        "scheduled",
+        "pykwavers.SolverType.Nonlinear and Medium.nonlinearity exist.",
+    ),
+    row(
+        "na_optimising_performance",
+        "Optimising k-Wave performance",
+        "na",
+        "example_na_optimising_performance.m",
+        ("na_optimising_performance.py",),
+        ("p0", "grid-size sweep"),
+        "not_covered",
+        "scheduled",
+        "A performance sweep of otherwise ordinary initial-value runs.",
+    ),
+)
+
+_CPP = (
+    row(
+        "cpp_running_simulations",
+        "Running C++ simulations",
+        "cpp",
+        "example_cpp_running_simulations.m",
+        (),
+        ("kspaceFirstOrder-OMP", "hdf5"),
+        "gap",
+        "none",
+        "The example launches kspaceFirstOrder-OMP and reads its HDF5 output. "
+        "kwavers does not drive that binary. The wave problem it submits is an ordinary "
+        "fluid initial-value run, the same class as ivp_homogeneous_medium, not a separate equation.",
+    ),
+    row(
+        "cpp_io_in_parts",
+        "Saving input files in parts",
+        "cpp",
+        "example_cpp_io_in_parts.m",
+        (),
+        ("hdf5 input splitting", "kspaceFirstOrder-OMP"),
+        "gap",
+        "none",
+        "The example splits one k-Wave HDF5 input across files for the C++ solver. "
+        "kwavers does not write that input format.",
+    ),
+)
+
+_EWP = (
+    row(
+        "ewp_layered_medium",
+        "Explosive source in a layered elastic medium",
+        "ewp",
+        "example_ewp_layered_medium.m",
+        (),
+        ("elastic", "p and s waves", "2d"),
+        "not_covered",
+        "scheduled",
+        "pykwavers.SolverType.Elastic and ElasticPSTD exist. k-wave-python rejects elastic "
+        "media (kWaveMedium.sound_speed_shear raises NotImplementedError), so a fresh "
+        "reference needs MATLAB pstdElastic2D or KWave.jl.",
+        kwave_jl="examples/ewp_elastic_2d.jl",
+    ),
+    row(
+        "ewp_plane_wave_absorption",
+        "Elastic plane-wave absorption",
+        "ewp",
+        "example_ewp_plane_wave_absorption.m",
+        (),
+        ("elastic", "absorption", "2d"),
+        "not_covered",
+        "fast",
+        "Same reference limit as ewp_layered_medium: no elastic k-wave-python solver.",
+    ),
+    row(
+        "ewp_shear_wave_snells_law",
+        "Shear waves and critical-angle reflection",
+        "ewp",
+        "example_ewp_shear_wave_snells_law.m",
+        (),
+        ("elastic", "mode conversion", "2d"),
+        "not_covered",
+        "scheduled",
+        "Same reference limit as ewp_layered_medium.",
+    ),
+    row(
+        "ewp_3D_simulation",
+        "Elastic simulation in three dimensions",
+        "ewp",
+        "example_ewp_3D_simulation.m",
+        (),
+        ("elastic", "3d"),
+        "not_covered",
+        "scheduled",
+        "Same reference limit as ewp_layered_medium.",
+    ),
+)
+
+_DIFF = (
+    row(
+        "diff_homogeneous_medium_diffusion",
+        "Heat diffusion in a homogeneous medium",
+        "diff",
+        "example_diff_homogeneous_medium_diffusion.m",
+        (),
+        ("heat diffusion",),
+        "not_covered",
+        "fast",
+        "pykwavers.ThermalSimulation exists. k-wave-python has no kWaveDiffusion, so the "
+        "reference is not regenerable from that package.",
+    ),
+    row(
+        "diff_homogeneous_medium_source",
+        "Constant rate of heat deposition",
+        "diff",
+        "example_diff_homogeneous_medium_source.m",
+        (),
+        ("heat source", "bioheat"),
+        "not_covered",
+        "fast",
+        "Same reference limit as diff_homogeneous_medium_diffusion.",
+        kwave_jl="examples/diff_bioheat_1d.jl",
+    ),
+    row(
+        "diff_binary_sensor_mask",
+        "Thermal binary sensor mask",
+        "diff",
+        "example_diff_binary_sensor_mask.m",
+        (),
+        ("heat diffusion", "binary sensor"),
+        "not_covered",
+        "fast",
+        "Same reference limit as diff_homogeneous_medium_diffusion.",
+    ),
+    row(
+        "diff_focused_ultrasound_heating",
+        "Heating by a focused ultrasound transducer",
+        "diff",
+        "example_diff_focused_ultrasound_heating.m",
+        (),
+        ("acoustic heating", "bioheat", "2d"),
+        "not_covered",
+        "scheduled",
+        "The acoustic leg can use k-wave-python; the thermal leg cannot. Not yet run.",
+    ),
+)
+
+_EXTRAS = (
+    row(
+        "kwave_python_checkpointing",
+        "k-wave-python checkpoint and restart",
+        "cpp",
+        None,
+        ("legacy/checkpointing/checkpoint.py",),
+        ("checkpoint", "restart"),
+        "not_covered",
+        "fast",
+        "k-wave-python example with no MATLAB twin. pykwavers has run_to_checkpoint and run_from_checkpoint.",
+    ),
+    row(
+        "kwave_jl_us_beamforming_2d",
+        "k-Wave.jl delay-and-sum beamforming",
+        "us",
+        None,
+        (),
+        ("delay and sum", "2d"),
+        "not_covered",
+        "fast",
+        "Julia example with no MATLAB twin. The existing compare script reads a cached report; "
+        "it is not a fresh comparison.",
+        kwave_jl="examples/us_beamforming_2d.jl",
+    ),
+)
+
