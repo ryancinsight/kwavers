@@ -291,7 +291,7 @@ fn tv_noisy_square_returns_a_finite_denoised_estimate() {
     let mut dual = Vec::new();
     let capped = PhotoacousticLinearSolver::tv_proximal(&input, 0.2, shape, &mut dual).unwrap();
     assert!(capped.error_bound.is_finite());
-    assert!(!capped.is_gap_certified());
+    assert!(!capped.certified);
     assert!(capped.objective < 0.2 * variation(&input));
     assert_eq!(dual.len(), n);
     assert!(dual
