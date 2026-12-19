@@ -401,10 +401,20 @@ fn typed_temperature_boundary_converts_kelvin_and_celsius() {
     let t_art = ThermodynamicTemperature::from_unit::<Kelvin>(293.15_f64);
     let cfg = GpuThermalAcousticConfig::default().with_temperatures(t_ref, t_art);
     assert!((cfg.T_ref - 37.0).abs() < 1e-5, "got {}", cfg.T_ref);
-    assert!((cfg.T_arterial - 20.0).abs() < 1e-5, "got {}", cfg.T_arterial);
+    assert!(
+        (cfg.T_arterial - 20.0).abs() < 1e-5,
+        "got {}",
+        cfg.T_arterial
+    );
     assert!((cfg.reference_temperature().in_unit::<Kelvin>() - 310.15).abs() < 1e-4);
     assert!((cfg.arterial_temperature().in_unit::<Kelvin>() - 293.15).abs() < 1e-4);
-    assert!((cfg.reference_temperature().in_affine_unit::<DegreeCelsius>() - 37.0).abs() < 1e-5);
+    assert!(
+        (cfg.reference_temperature()
+            .in_affine_unit::<DegreeCelsius>()
+            - 37.0)
+            .abs()
+            < 1e-5
+    );
 
     let freezing = ThermodynamicTemperature::from_unit::<Kelvin>(273.15_f64);
     let cfg_zero = GpuThermalAcousticConfig::default().with_temperatures(freezing, t_ref);
