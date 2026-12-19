@@ -6,6 +6,8 @@ pub mod boundary_mass;
 pub mod manager;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_surface;
 pub mod types;
 
 pub use manager::FemBoundaryManager;
