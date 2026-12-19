@@ -146,7 +146,11 @@ impl PowerLawAbsorption {
             return Ok(c0);
         }
         let exponent = self.exponent.into_base();
-        let reduced = if exponent < 2.0 { exponent } else { exponent % 2.0 };
+        let reduced = if exponent < 2.0 {
+            exponent
+        } else {
+            exponent % 2.0
+        };
         if reduced == 0.0 {
             return Ok(c0);
         }

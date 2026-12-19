@@ -69,7 +69,10 @@ fn exact_sign_at_cancellation_and_adjacent_frequency() {
 fn final_subnormal_rounding_and_tiny_exponent() {
     // Exact rational, not a tolerance comparison that accepts zero.
     for (e, bits) in [(-52, 3), (-51, 6), (-50, 13)] {
-        assert_eq!(evaluate(power(1023), power(1023), power(e), 0.5).to_bits(), bits);
+        assert_eq!(
+            evaluate(power(1023), power(1023), power(e), 0.5).to_bits(),
+            bits
+        );
     }
     // tan(pi*y/2) cannot be stored with sufficient relative accuracy.
     // Keep y as a separate dyadic factor.
@@ -78,10 +81,16 @@ fn final_subnormal_rounding_and_tiny_exponent() {
         0x0360_0000_0000_0000
     );
     assert!(law(power(1023), power(-1074), 0.5, true)
-        .phase_velocity(Frequency::from_base(power(-1074)), Velocity::from_base(power(1023)))
+        .phase_velocity(
+            Frequency::from_base(power(-1074)),
+            Velocity::from_base(power(1023))
+        )
         .is_err());
     assert!(law(6.0, power(1023), 1.5, true)
-        .phase_velocity(Frequency::from_base(power(1023)), Velocity::from_base(power(1023)))
+        .phase_velocity(
+            Frequency::from_base(power(1023)),
+            Velocity::from_base(power(1023))
+        )
         .is_err());
 }
 
@@ -93,15 +102,32 @@ fn ordinary_and_adjacent_pole_reference() {
         (1540.0, 3.0, 2e6, 1e6, 1.5, 1541.603_059_597_670_4),
         (1500.0, 1.0, 0.5e6, 1e6, 0.4, 1499.605_753_790_124_5),
         (1500.0, 1.0, 1e6, 1e6, 2.5, 1499.641_986_847_387_7),
-        (1.0, 1e-16, 1.0, 1.0, f64::from_bits(1.0_f64.to_bits() - 1), 0.916_370_213_360_000_5),
-        (1.0, 1e-16, 1.0, 1.0, f64::from_bits(1.0_f64.to_bits() + 1), 1.047_812_748_218_245_5),
+        (
+            1.0,
+            1e-16,
+            1.0,
+            1.0,
+            f64::from_bits(1.0_f64.to_bits() - 1),
+            0.916_370_213_360_000_5,
+        ),
+        (
+            1.0,
+            1e-16,
+            1.0,
+            1.0,
+            f64::from_bits(1.0_f64.to_bits() + 1),
+            1.047_812_748_218_245_5,
+        ),
     ];
     for (c, loss, f, reference, y, expected) in cases {
         let got = law(loss, reference, y, true)
             .phase_velocity(Frequency::from_base(f), Velocity::from_base(c))
             .expect("positive reference")
             .into_base();
-        assert!((got - expected).abs() <= 8.0 * f64::EPSILON * expected.abs(), "{got} != {expected}");
+        assert!(
+            (got - expected).abs() <= 8.0 * f64::EPSILON * expected.abs(),
+            "{got} != {expected}"
+        );
     }
 }
 
@@ -111,18 +137,34 @@ fn validation_and_existing_bypasses() {
     let c = Velocity::from_base(1.0);
     for y in [1.0, 3.0, power(52) + 1.0] {
         assert!(law(1.0, 1.0, y, true).phase_velocity(f, c).is_err());
-        assert_eq!(law(0.0, 1.0, y, true).phase_velocity(f, c).expect("lossless"), c);
-        assert_eq!(law(1.0, 1.0, y, false).phase_velocity(f, c).expect("disabled"), c);
         assert_eq!(
-            law(1.0, 1.0, y, true).phase_velocity(Frequency::from_base(0.0), c).expect("DC"),
+            law(0.0, 1.0, y, true)
+                .phase_velocity(f, c)
+                .expect("lossless"),
+            c
+        );
+        assert_eq!(
+            law(1.0, 1.0, y, false)
+                .phase_velocity(f, c)
+                .expect("disabled"),
+            c
+        );
+        assert_eq!(
+            law(1.0, 1.0, y, true)
+                .phase_velocity(Frequency::from_base(0.0), c)
+                .expect("DC"),
             c
         );
     }
     for invalid in [f64::NAN, f64::INFINITY, -1.0] {
-        assert!(law(1.0, 1.0, 2.0, true).phase_velocity(Frequency::from_base(invalid), c).is_err());
+        assert!(law(1.0, 1.0, 2.0, true)
+            .phase_velocity(Frequency::from_base(invalid), c)
+            .is_err());
     }
     for invalid in [f64::NAN, f64::INFINITY, -1.0, 0.0] {
-        assert!(law(1.0, 1.0, 2.0, true).phase_velocity(f, Velocity::from_base(invalid)).is_err());
+        assert!(law(1.0, 1.0, 2.0, true)
+            .phase_velocity(f, Velocity::from_base(invalid))
+            .is_err());
     }
 }
 
@@ -141,7 +183,9 @@ fn paired_ordinary_benchmark() {
         let start = Instant::now();
         for i in 0..n {
             let (law, y) = black_box(inputs[i % inputs.len()]);
-            let f = black_box(Frequency::from_base(0.5e6 + f64::from((i % 101) as u32) * 10_000.0));
+            let f = black_box(Frequency::from_base(
+                0.5e6 + f64::from((i % 101) as u32) * 10_000.0,
+            ));
             let c = black_box(c);
             let result = if candidate {
                 law.phase_velocity(f, c).expect("ordinary phase")
@@ -152,8 +196,9 @@ fn paired_ordinary_benchmark() {
                     c
                 } else {
                     assert_ne!(y % 2.0, 1.0);
-                    c / (1.0 + (c * loss / (f * TWO_PI)).into_base()
-                        * (std::f64::consts::FRAC_PI_2 * y).tan())
+                    c / (1.0
+                        + (c * loss / (f * TWO_PI)).into_base()
+                            * (std::f64::consts::FRAC_PI_2 * y).tan())
                 };
                 assert!(value.into_base().is_finite() && value.into_base() > 0.0);
                 value
@@ -176,5 +221,10 @@ fn paired_ordinary_benchmark() {
     }
     old.sort_by(f64::total_cmp);
     new.sort_by(f64::total_cmp);
-    eprintln!("median ns/eval: baseline={:.3}, candidate={:.3}, ratio={:.4}", old[4], new[4], new[4] / old[4]);
+    eprintln!(
+        "median ns/eval: baseline={:.3}, candidate={:.3}, ratio={:.4}",
+        old[4],
+        new[4],
+        new[4] / old[4]
+    );
 }
