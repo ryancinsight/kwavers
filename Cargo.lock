@@ -230,7 +230,7 @@ dependencies = [
  "apollo-leto-interop 0.22.0",
  "eunomia 0.12.1",
  "hermes-simd 0.10.0",
- "leto 0.52.0",
+ "leto 0.52.2",
  "leto-ops 0.52.0",
  "mnemosyne-memory 0.10.2",
  "moirai-runtime",
@@ -253,7 +253,7 @@ dependencies = [
  "hephaestus-core",
  "hephaestus-wgpu",
  "hermes-simd 0.10.0",
- "leto 0.52.0",
+ "leto 0.52.2",
  "leto-ops 0.52.0",
  "mnemosyne-memory 0.10.2",
  "moirai-runtime",
@@ -302,7 +302,7 @@ version = "0.22.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e62abff161f1696edab00c5a13d6a8472eec4599e46a97f99e35b1376d178ad4"
 dependencies = [
- "leto 0.52.0",
+ "leto 0.52.2",
 ]
 
 [[package]]
@@ -366,7 +366,7 @@ checksum = "b077e25ec41078692ecdd3e2677c181b3d014ec1c4c39ce3b4d47d8f5efb10a2"
 dependencies = [
  "athena-core 0.4.0",
  "eunomia 0.12.1",
- "leto 0.52.0",
+ "leto 0.52.2",
  "leto-ops 0.52.0",
  "tracing",
 ]
@@ -804,7 +804,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "44a9c725ae7340f94e54acf8d84ced0a6fb9ae486a3a5a4a4f5f8655c6ebe2fc"
 dependencies = [
  "coeus-core",
- "leto 0.52.0",
+ "leto 0.52.2",
  "leto-ops 0.52.0",
 ]
 
@@ -836,7 +836,7 @@ dependencies = [
  "coeus-sparse",
  "coeus-tensor",
  "eunomia 0.12.1",
- "leto 0.52.0",
+ "leto 0.52.2",
  "leto-ops 0.52.0",
  "smallvec",
  "thiserror 2.0.21",
@@ -852,7 +852,7 @@ dependencies = [
  "coeus-core",
  "coeus-ops",
  "coeus-tensor",
- "leto 0.52.0",
+ "leto 0.52.2",
  "leto-ops 0.52.0",
  "thiserror 2.0.21",
 ]
@@ -1517,7 +1517,7 @@ dependencies = [
  "eunomia 0.12.1",
  "geometry-predicates",
  "hashbrown 0.17.1",
- "leto 0.52.0",
+ "leto 0.52.2",
  "melinoe",
  "mnemosyne-memory 0.10.2",
  "moirai-runtime",
@@ -1682,7 +1682,7 @@ checksum = "ddd996891a83880148eacc1b8b3e6aa81f8fa7bed96549e84e6ae879c14af73c"
 dependencies = [
  "aequitas 0.5.0",
  "eunomia 0.12.1",
- "leto 0.52.0",
+ "leto 0.52.2",
  "themis-topology",
  "thiserror 2.0.21",
 ]
@@ -1695,7 +1695,7 @@ checksum = "830714ddb8babbdda7a666164087b5cde7fe52186665b8ae94352dda968e46aa"
 dependencies = [
  "eunomia 0.12.1",
  "hephaestus-core",
- "leto 0.52.0",
+ "leto 0.52.2",
  "leto-ops 0.52.0",
  "libloading",
  "moirai-sync",
@@ -1712,7 +1712,7 @@ checksum = "8bdfe44695189705df2146b3892bdd73a28f10584df668ad212518174fe55371"
 dependencies = [
  "eunomia 0.12.1",
  "hephaestus-core",
- "leto 0.52.0",
+ "leto 0.52.2",
  "leto-ops 0.52.0",
  "moirai-executor",
  "moirai-sync",
@@ -2505,7 +2505,7 @@ dependencies = [
  "kwavers-source",
  "kwavers-therapy",
  "kwavers-transducer",
- "leto 0.52.0",
+ "leto 0.52.2",
  "leto-ops 0.52.0",
  "log",
  "loom",
@@ -2558,7 +2558,7 @@ dependencies = [
  "kwavers-signal",
  "kwavers-solver",
  "kwavers-transducer",
- "leto 0.52.0",
+ "leto 0.52.2",
  "leto-ops 0.52.0",
  "log",
  "moirai-parallel",
@@ -2583,7 +2583,7 @@ dependencies = [
  "kwavers-grid",
  "kwavers-math",
  "kwavers-medium",
- "leto 0.52.0",
+ "leto 0.52.2",
  "leto-ops 0.52.0",
  "log",
  "mnemosyne-memory 0.10.2",
@@ -2598,7 +2598,7 @@ dependencies = [
  "anyhow",
  "eunomia 0.12.1",
  "flume",
- "leto 0.52.0",
+ "leto 0.52.2",
  "libc",
  "log",
  "mnemosyne-arena 0.7.2",
@@ -2639,7 +2639,7 @@ dependencies = [
  "kwavers-solver",
  "kwavers-source",
  "kwavers-transducer",
- "leto 0.52.0",
+ "leto 0.52.2",
  "leto-ops 0.52.0",
  "log",
  "moirai-parallel",
@@ -2671,7 +2671,7 @@ dependencies = [
  "kwavers-core",
  "kwavers-grid",
  "kwavers-math",
- "leto 0.52.0",
+ "leto 0.52.2",
 ]
 
 [[package]]
@@ -2697,7 +2697,7 @@ dependencies = [
  "kwavers-signal",
  "kwavers-solver",
  "kwavers-source",
- "leto 0.52.0",
+ "leto 0.52.2",
  "log",
  "mnemosyne-memory 0.10.2",
  "moirai-parallel",
@@ -2719,7 +2719,7 @@ dependencies = [
  "gaia-cartesian 0.1.8",
  "kwavers-core",
  "kwavers-math",
- "leto 0.52.0",
+ "leto 0.52.2",
  "log",
  "mnemosyne-memory 0.10.2",
  "moirai-parallel",
@@ -2742,7 +2742,7 @@ dependencies = [
  "kwavers-grid",
  "kwavers-math",
  "kwavers-medium",
- "leto 0.52.0",
+ "leto 0.52.2",
  "leto-ops 0.52.0",
  "log",
  "ritk-image",
@@ -2763,7 +2763,7 @@ dependencies = [
  "eunomia 0.12.1",
  "hermes-simd 0.10.0",
  "kwavers-core",
- "leto 0.52.0",
+ "leto 0.52.2",
  "leto-ops 0.52.0",
  "log",
  "moirai-parallel",
@@ -2781,7 +2781,7 @@ dependencies = [
  "kwavers-core",
  "kwavers-grid",
  "kwavers-math",
- "leto 0.52.0",
+ "leto 0.52.2",
  "leto-ops 0.52.0",
  "log",
  "moirai-parallel",
@@ -2800,7 +2800,7 @@ dependencies = [
  "gaia-mesh",
  "kwavers-core",
  "kwavers-grid",
- "leto 0.52.0",
+ "leto 0.52.2",
 ]
 
 [[package]]
@@ -2814,7 +2814,7 @@ dependencies = [
  "kwavers-grid",
  "kwavers-math",
  "kwavers-medium",
- "leto 0.52.0",
+ "leto 0.52.2",
 ]
 
 [[package]]
@@ -2839,7 +2839,7 @@ dependencies = [
  "kwavers-receiver",
  "kwavers-source",
  "kwavers-transducer",
- "leto 0.52.0",
+ "leto 0.52.2",
  "leto-ops 0.52.0",
  "log",
  "mnemosyne-memory 0.10.2",
@@ -2883,7 +2883,7 @@ dependencies = [
  "kwavers-source",
  "kwavers-therapy",
  "kwavers-transducer",
- "leto 0.52.0",
+ "leto 0.52.2",
  "leto-ops 0.52.0",
  "numpy",
  "pyo3",
@@ -2907,7 +2907,7 @@ dependencies = [
  "kwavers-grid",
  "kwavers-math",
  "kwavers-signal",
- "leto 0.52.0",
+ "leto 0.52.2",
  "log",
  "moirai-parallel",
  "serde",
@@ -2924,7 +2924,7 @@ dependencies = [
  "eunomia 0.12.1",
  "kwavers-core",
  "kwavers-math",
- "leto 0.52.0",
+ "leto 0.52.2",
  "leto-ops 0.52.0",
  "log",
  "proptest",
@@ -2956,7 +2956,7 @@ dependencies = [
  "kwavers-solver",
  "kwavers-source",
  "kwavers-transducer",
- "leto 0.52.0",
+ "leto 0.52.2",
  "log",
  "moirai-parallel",
  "serde",
@@ -3002,7 +3002,7 @@ dependencies = [
  "kwavers-signal",
  "kwavers-source",
  "kwavers-transducer",
- "leto 0.52.0",
+ "leto 0.52.2",
  "leto-ops 0.52.0",
  "log",
  "mnemosyne-memory 0.10.2",
@@ -3030,7 +3030,7 @@ dependencies = [
  "kwavers-math",
  "kwavers-medium",
  "kwavers-signal",
- "leto 0.52.0",
+ "leto 0.52.2",
  "moirai-parallel",
  "serde",
 ]
@@ -3055,7 +3055,7 @@ dependencies = [
  "kwavers-solver",
  "kwavers-source",
  "kwavers-transducer",
- "leto 0.52.0",
+ "leto 0.52.2",
  "leto-ops 0.52.0",
  "log",
  "moirai-parallel",
@@ -3077,7 +3077,7 @@ dependencies = [
  "kwavers-receiver",
  "kwavers-signal",
  "kwavers-source",
- "leto 0.52.0",
+ "leto 0.52.2",
  "leto-ops 0.52.0",
  "log",
  "moirai-parallel",
@@ -3130,7 +3130,7 @@ checksum = "9a00c590edea971a5c6130fee3d3a9c9e03b2cd7c6b3606f5b5fe81984105525"
 dependencies = [
  "eunomia 0.12.1",
  "hermes-simd 0.10.0",
- "leto 0.52.0",
+ "leto 0.52.2",
  "moirai-runtime",
  "serde",
  "themis-topology",
@@ -4731,7 +4731,7 @@ dependencies = [
  "coeus-tensor",
  "eunomia 0.12.1",
  "gaia-mesh",
- "leto 0.52.0",
+ "leto 0.52.2",
  "leto-ops 0.52.0",
  "mnemosyne-memory 0.10.2",
  "moirai-runtime",
@@ -5008,7 +5008,7 @@ dependencies = [
  "coeus-optim",
  "coeus-tensor",
  "eunomia 0.12.1",
- "leto 0.52.0",
+ "leto 0.52.2",
  "leto-ops 0.52.0",
  "moirai-runtime",
  "ritk-core",
@@ -5034,7 +5034,7 @@ dependencies = [
  "anyhow",
  "coeus-core",
  "coeus-tensor",
- "leto 0.52.0",
+ "leto 0.52.2",
  "leto-ops 0.52.0",
  "mnemosyne-memory 0.10.2",
  "moirai-runtime",
@@ -5051,7 +5051,7 @@ version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f81a8b8d4916715826e3b87aa22ec00399a925f66d8bfcf48d81ca1817ec2622"
 dependencies = [
- "leto 0.52.0",
+ "leto 0.52.2",
  "serde",
  "thiserror 2.0.21",
 ]
