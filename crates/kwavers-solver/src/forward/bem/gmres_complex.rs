@@ -465,20 +465,16 @@ mod tests {
 
     #[test]
     fn nonfinite_operator_cannot_report_convergence() {
+        let method = ComplexSolve::Gmres {
+            tolerance: 1e-10,
+            max_iterations: 2,
+        };
         let a = Array2::from_elem([1, 1], Complex64::new(f64::NAN, 0.0));
         for b in [
             Array1::from_elem([1], Complex64::new(1.0, 0.0)),
             Array1::from_elem([1], Complex64::ZERO),
         ] {
-            assert!(solve_complex(
-                &a,
-                &b,
-                ComplexSolve::Gmres {
-                    tolerance: 1e-10,
-                    max_iterations: 2,
-                },
-            )
-            .is_err());
+            assert!(solve_complex(&a, &b, method).is_err());
         }
         // Finite diagonal: a nonfinite off-diagonal is discovered by the
         // true residual operator, including when the initial iterate is zero.
@@ -490,14 +486,6 @@ mod tests {
             }
         });
         let zero = Array1::from_elem([2], Complex64::ZERO);
-        assert!(solve_complex(
-            &a,
-            &zero,
-            ComplexSolve::Gmres {
-                tolerance: 1e-10,
-                max_iterations: 2,
-            },
-        )
-        .is_err());
+        assert!(solve_complex(&a, &zero, method).is_err());
     }
 }

@@ -1046,7 +1046,7 @@ jobs:
         continue-on-error: true # Allow to continue while fixing UB
 
       - name: Run miri on other safe tests
-        run: cargo +nightly miri test --locked -p kwavers --lib --exclude configuration::builder::tests
+        run: cargo +nightly miri test --locked -p kwavers --lib -- --skip configuration::builder::tests
         continue-on-error: true
 
   coverage:
@@ -1163,10 +1163,11 @@ jobs:
     name: Solver Validation Suite
     needs: lockfile
     runs-on: ubuntu-latest
-    # Measured 5.7m with a cold dependency graph (run 37653456632: 4.1m
-    # solver-test compile plus 0.6m GPU check); warm plus sccache this is a
-    # delta compile and a short suite, inside the pull-request budget.
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 15 || 30 }}
+    # Observed 14-16m with cold builds across kwavers-solver,
+    # kwave_reference_parity, kwavers-gpu --features gpu, and
+    # kwavers-analysis --features gpu-visualization (e.g. #1621 13m56s,
+    # #1624 timed out at 15m15s/15m17s); give PRs headroom while warm cache populates.
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 25 || 30 }}
     env:
       RUSTC_WRAPPER: sccache
       SCCACHE_GHA_ENABLED: "true"
@@ -1195,9 +1196,8 @@ jobs:
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
         with:
           shared-key: kwavers-validation
-          # The architecture preflight is the sole dev-profile writer.
-          # This narrower consumer restores only.
-          save-if: false
+          # Save from main only so pull requests restore a warm validation cache.
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Analytical wave and error-metric helper tests
         run: cargo nextest run --locked -p kwavers-solver --lib validation::kwave_comparison
