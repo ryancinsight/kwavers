@@ -60,12 +60,12 @@ impl Simulation {
         let ux = ux_data.map(|d| PyArray2::from_owned_array(py, into_ndarray(d)).into());
         let uy = uy_data.map(|d| PyArray2::from_owned_array(py, into_ndarray(d)).into());
         let uz = uz_data.map(|d| PyArray2::from_owned_array(py, into_ndarray(d)).into());
-        let ux_non_staggered = ux_non_staggered_data
-            .map(|d| PyArray2::from_owned_array(py, into_ndarray(d)).into());
-        let uy_non_staggered = uy_non_staggered_data
-            .map(|d| PyArray2::from_owned_array(py, into_ndarray(d)).into());
-        let uz_non_staggered = uz_non_staggered_data
-            .map(|d| PyArray2::from_owned_array(py, into_ndarray(d)).into());
+        let ux_non_staggered =
+            ux_non_staggered_data.map(|d| PyArray2::from_owned_array(py, into_ndarray(d)).into());
+        let uy_non_staggered =
+            uy_non_staggered_data.map(|d| PyArray2::from_owned_array(py, into_ndarray(d)).into());
+        let uz_non_staggered =
+            uz_non_staggered_data.map(|d| PyArray2::from_owned_array(py, into_ndarray(d)).into());
         let ix = ix_data.map(|d| PyArray2::from_owned_array(py, into_ndarray(d)).into());
         let iy = iy_data.map(|d| PyArray2::from_owned_array(py, into_ndarray(d)).into());
         let iz = iz_data.map(|d| PyArray2::from_owned_array(py, into_ndarray(d)).into());

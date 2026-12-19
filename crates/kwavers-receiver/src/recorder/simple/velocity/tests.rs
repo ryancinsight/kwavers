@@ -411,8 +411,14 @@ fn simultaneous_staggered_and_collocated_velocity_are_independent() {
     recorder.record_step(&p).unwrap();
     recorder.record_velocity_step(&ux, &p, &p).unwrap();
     assert_eq!(recorder.extract_ux_data().unwrap()[[0, 0]], 8.0);
-    assert_eq!(recorder.extract_ux_non_staggered_data().unwrap()[[0, 0]], 5.0);
+    assert_eq!(
+        recorder.extract_ux_non_staggered_data().unwrap()[[0, 0]],
+        5.0
+    );
     recorder.reset();
     assert_eq!(recorder.extract_ux_data().unwrap()[[0, 0]], 0.0);
-    assert_eq!(recorder.extract_ux_non_staggered_data().unwrap()[[0, 0]], 0.0);
+    assert_eq!(
+        recorder.extract_ux_non_staggered_data().unwrap()[[0, 0]],
+        0.0
+    );
 }
