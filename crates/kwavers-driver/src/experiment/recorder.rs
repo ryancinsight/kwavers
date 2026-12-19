@@ -51,7 +51,7 @@ impl ExperimentRecord {
 /// experiments physically distinct: drive frequency (MHz, 3 d.p.), lane count, and focal depth
 /// (mm, 2 d.p.).
 ///
-/// Example: `"500.000MHz_96ch_10.00mm"` for the article-class v2 stack.
+/// Example: `"0.500MHz_96ch_10.00mm"` for the 500 kHz article-class v2 stack.
 #[must_use]
 pub fn artifact_key(frequency_hz: f64, lanes: usize, focal_m: f64) -> String {
     let freq_mhz = frequency_hz * 1.0e-6;

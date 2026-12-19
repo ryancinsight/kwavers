@@ -3,9 +3,9 @@
 //! # Units
 //!
 //! Public functions take and return plain `f64` in their documented SI units — watts,
-//! kelvin, W/(m·K), celsius. Adopting the `Watt` / `Kelvin` / `Celsius` newtypes here
-//! reaches every caller that threads power figures through `crate::driver`, so it is
-//! tracked as its own step in `docs/MIGRATION.md`.
+//! kelvin, W/(m·K), celsius. Adopting the `Power` / `ThermodynamicTemperature` /
+//! `TemperatureDifference` quantities here reaches every caller that threads power
+//! figures through `crate::driver`, so it is tracked as its own step in `docs/MIGRATION.md`.
 //!
 //! The HV power stage is the measured hot spot in the source paper, with passive heatsinks on the
 //! board. This solves the steady-state heat equation in the board plane,

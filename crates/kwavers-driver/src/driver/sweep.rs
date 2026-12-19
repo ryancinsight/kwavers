@@ -2,6 +2,9 @@
 //! duty headroom and matching-tank parameters across an operating-frequency range and pick the
 //! lowest-loss point.
 
+use aequitas::systems::si::quantities::TemperatureDifference;
+use aequitas::systems::si::units::Kelvin;
+
 use super::pulser::{pulser_dissipation, PulserOp};
 use super::rating::max_safe_duty;
 use super::reactive::{driver_efficiency, load_quality_factor, tuning_inductor_h};
@@ -48,7 +51,7 @@ pub fn sweep_driver_loss(
     v_gate: f64,
     q_rr_c: f64,
     p_acoustic_w: f64,
-    thermal_limit_k: f64,
+    thermal_limit: TemperatureDifference,
     duty: f64,
     scheme: SwitchingScheme,
 ) -> Vec<FreqSweepPoint> {
@@ -75,10 +78,12 @@ pub fn sweep_driver_loss(
             let eta = driver_efficiency(p_acoustic_w, d.device_total + d.dynamic_series_r);
             let max_d = max_safe_duty(
                 duty,
-                d.device_total * DEFAULT_THETA_JC_K_PER_W,
-                thermal_limit_k,
+                TemperatureDifference::from_unit::<Kelvin>(
+                    d.device_total * DEFAULT_THETA_JC_K_PER_W,
+                ),
+                thermal_limit,
             );
-            let l_h = tuning_inductor_h(c_load_f, freq) * 1e6;
+            let l_uh = tuning_inductor_h(c_load_f, freq) * 1e6;
             let q = load_quality_factor(c_load_f, freq, r_series_ohm);
             FreqSweepPoint {
                 freq_hz: freq,
@@ -88,7 +93,7 @@ pub fn sweep_driver_loss(
                 total_device_w: d.device_total,
                 efficiency: eta,
                 max_safe_duty: max_d,
-                tuning_l_uh: l_h,
+                tuning_l_uh: l_uh,
                 load_q: q,
             }
         })

@@ -2,6 +2,8 @@
 //!
 //! SRP: changes when the uniform buffer layout or CFL bounds change.
 
+use aequitas::systems::si::quantities::ThermodynamicTemperature;
+use aequitas::systems::si::units::DegreeCelsius;
 use kwavers_core::constants::fundamental::{DENSITY_TISSUE, SOUND_SPEED_TISSUE};
 use kwavers_core::constants::thermodynamic::BODY_TEMPERATURE_C;
 use kwavers_core::constants::{SPECIFIC_HEAT_BLOOD, SPECIFIC_HEAT_TISSUE};
@@ -91,6 +93,32 @@ impl Default for GpuThermalAcousticConfig {
 }
 
 impl GpuThermalAcousticConfig {
+    /// Set the shader uniform temperatures (`T_ref`, `T_arterial`) from typed
+    /// [`ThermodynamicTemperature`] values, converting once to °C `f32` at the
+    /// host-to-GPU upload boundary.
+    #[must_use]
+    pub fn with_temperatures(
+        mut self,
+        t_ref: ThermodynamicTemperature,
+        t_arterial: ThermodynamicTemperature,
+    ) -> Self {
+        self.T_ref = t_ref.in_affine_unit::<DegreeCelsius>() as f32;
+        self.T_arterial = t_arterial.in_affine_unit::<DegreeCelsius>() as f32;
+        self
+    }
+
+    /// Return `T_ref` as a typed [`ThermodynamicTemperature`] (converted from the °C uniform field).
+    #[must_use]
+    pub fn reference_temperature(&self) -> ThermodynamicTemperature {
+        ThermodynamicTemperature::from_affine_unit::<DegreeCelsius>(f64::from(self.T_ref))
+    }
+
+    /// Return `T_arterial` as a typed [`ThermodynamicTemperature`] (converted from the °C uniform field).
+    #[must_use]
+    pub fn arterial_temperature(&self) -> ThermodynamicTemperature {
+        ThermodynamicTemperature::from_affine_unit::<DegreeCelsius>(f64::from(self.T_arterial))
+    }
+
     /// Validate CFL conditions for acoustic and thermal stability.
     ///
     /// Acoustic CFL: c_max · Δt / Δx < 0.3.

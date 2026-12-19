@@ -2,16 +2,28 @@
 //! thermal ceiling, the chip-passive power rating lookup and its board-wide overload check, and the
 //! hot-Rds_on efficiency derating that couples the thermal field back into the electrical model.
 
+use aequitas::systems::si::quantities::TemperatureDifference;
+use aequitas::systems::si::units::Kelvin;
+
 use super::pulser::{pulser_dissipation, PulserOp};
 use super::reactive::driver_efficiency;
 
 /// Maximum safe burst **duty cycle** before the board hits its thermal limit. The steady-state
 /// temperature rise is ~linear in dissipation, and pulser dissipation is ~linear in duty, so from a
-/// solved operating point (`current_duty`, `current_rise_k`) the headroom scales: `D_max = D ·
+/// solved operating point (`current_duty`, `current_rise`) the headroom scales: `D_max = D ·
 /// (ΔT_limit / ΔT)`, capped at 1.0 (CW). The binding driver-design constraint linking the loss model
 /// to the thermal envelope.
+///
+/// Both thermal arguments are [`TemperatureDifference`] (ΔT), preventing an absolute junction
+/// temperature (`ThermodynamicTemperature`) from being passed as a rise limit.
 #[must_use]
-pub fn max_safe_duty(current_duty: f64, current_rise_k: f64, limit_rise_k: f64) -> f64 {
+pub fn max_safe_duty(
+    current_duty: f64,
+    current_rise: TemperatureDifference,
+    limit_rise: TemperatureDifference,
+) -> f64 {
+    let current_rise_k = current_rise.in_unit::<Kelvin>();
+    let limit_rise_k = limit_rise.in_unit::<Kelvin>();
     if current_rise_k <= 0.0 || current_duty <= 0.0 {
         return 1.0;
     }

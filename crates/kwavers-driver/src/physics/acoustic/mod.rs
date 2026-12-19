@@ -33,8 +33,8 @@
 //! # Units
 //!
 //! Signatures pass plain `f64` in their documented units (metres, MHz, henries, farads,
-//! dB/cm/MHz). Typing them with the [`crate::units`] newtypes — which needs a `Rayl` for
-//! acoustic impedance — is tracked in `docs/MIGRATION.md`.
+//! dB/cm/MHz). Typing them with [`crate::units`] (`aequitas` provides `AcousticImpedance` /
+//! `Rayl` and `Intensity`) is tracked in `docs/MIGRATION.md`.
 //!
 //! [`crate::units`]: crate::units
 

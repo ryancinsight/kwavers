@@ -51,14 +51,16 @@ pub fn risetime_degradation_ps_per_m(
     freq_hz: f64,
     copper_oz: f64,
 ) -> f64 {
+    use aequitas::systems::si::constants::{SPEED_OF_LIGHT, VACUUM_PERMEABILITY};
     use std::f64::consts::PI;
+
     let eeff = crate::physics::si::impedance::microstrip_eeff(w, h, er);
-    let c = 2.998e8;
+    let c = *SPEED_OF_LIGHT.as_base();
     // Skin-effect term: Rs·P/(A·c·√eeff) in ps/m.
     // Surface resistance Rs = sqrt(π·f·µ₀·ρ); P/A ~ 2/w (perimeter/area for a rectangular trace).
-    let rho_cu = 1.68e-8_f64;
-    let mu0 = 1.256_637_062e-6_f64;
-    let t_cu = copper_oz * 34.8e-6; // foil thickness in metres
+    let rho_cu = crate::physics::ampacity::ipc2221::COPPER_RESISTIVITY_OHM_M;
+    let mu0 = *VACUUM_PERMEABILITY.as_base();
+    let t_cu = crate::physics::ampacity::copper_thickness_m(copper_oz);
     let rs = (PI * freq_hz * mu0 * rho_cu).sqrt();
     // Use normalised width for perimeter-to-area ratio; w and h in same unit (cancel).
     let pa_ratio = 2.0 / (w * t_cu / h); // rough P/A normalised by h — dimensionally consistent when w,h same unit

@@ -100,55 +100,62 @@ pub const ACOUSTIC_IMPEDANCE_TISSUE_NOMINAL: f64 = DENSITY_TISSUE * SOUND_SPEED_
 /// Reference: Duck, F.A. (1990) Table 4.1.
 pub const ACOUSTIC_ABSORPTION_TISSUE: f64 = 0.5; // dB/(cm·MHz^y)
 
-// ── Universal physical constants ──────────────────────────────────────────────
+// ── Universal physical constants (SSOT: aequitas::systems::si::constants) ─────
+//
+// Kept as raw `f64` wrappers pending the typed-constant migration across
+// downstream callers (ryancinsight/aequitas#249, ryancinsight/aequitas#258).
 
 /// Standard atmospheric pressure (Pa).
-pub const ATMOSPHERIC_PRESSURE: f64 = 101325.0;
+pub const ATMOSPHERIC_PRESSURE: f64 =
+    *aequitas::systems::si::constants::STANDARD_ATMOSPHERIC_PRESSURE.as_base();
 
 // Water vapor pressure lives in `constants::cavitation::VAPOR_PRESSURE_WATER`
 // (single source of truth); the former `VAPOR_PRESSURE_WATER_20C` duplicate here
 // was unused and has been removed.
 
 /// Gravitational acceleration (m/s²).
-pub const GRAVITY: f64 = 9.80665;
+pub const GRAVITY: f64 = *aequitas::systems::si::constants::STANDARD_GRAVITY.as_base();
 
-/// Universal gas constant (J/(mol·K)).
-pub const GAS_CONSTANT: f64 = 8.314462618;
+/// Universal molar gas constant (J/(mol·K)). Exact SI 2019 product `N_A · k_B`
+/// rounded once to binary64 via `aequitas`.
+pub const GAS_CONSTANT: f64 = *aequitas::systems::si::constants::MOLAR_GAS_CONSTANT.as_base();
 
 /// Avogadro's number (1/mol).
-pub const AVOGADRO: f64 = 6.02214076e23;
+pub const AVOGADRO: f64 = *aequitas::systems::si::constants::AVOGADRO_CONSTANT.as_base();
 
 /// Boltzmann constant (J/K).
-pub const BOLTZMANN: f64 = 1.380649e-23;
+pub const BOLTZMANN: f64 = *aequitas::systems::si::constants::BOLTZMANN_CONSTANT.as_base();
 
 /// Planck constant (J·s). Exact defined value since the 2019 SI redefinition.
-pub const PLANCK: f64 = 6.62607015e-34;
+pub const PLANCK: f64 = *aequitas::systems::si::constants::PLANCK_CONSTANT.as_base();
 
-/// Reduced Planck constant ℏ = h / (2π) (J·s). CODATA 2018.
-pub const REDUCED_PLANCK: f64 = 1.054_571_817e-34;
+/// Reduced Planck constant ℏ = h / (2π) (J·s).
+pub const REDUCED_PLANCK: f64 =
+    *aequitas::systems::si::constants::REDUCED_PLANCK_CONSTANT.as_base();
 
 /// Speed of light in vacuum (m/s).
-pub const SPEED_OF_LIGHT: f64 = 299792458.0;
+pub const SPEED_OF_LIGHT: f64 = *aequitas::systems::si::constants::SPEED_OF_LIGHT.as_base();
 
 /// Stefan-Boltzmann constant (W/(m²·K⁴)).
-pub const STEFAN_BOLTZMANN: f64 = 5.670374419e-8;
+pub const STEFAN_BOLTZMANN: f64 =
+    *aequitas::systems::si::constants::STEFAN_BOLTZMANN_CONSTANT.as_base();
 
 /// Elementary charge (C).
-pub const ELEMENTARY_CHARGE: f64 = 1.602176634e-19;
+pub const ELEMENTARY_CHARGE: f64 = *aequitas::systems::si::constants::ELEMENTARY_CHARGE.as_base();
 
-/// Vacuum permittivity (F/m). CODATA 2018.
-pub const VACUUM_PERMITTIVITY: f64 = 8.8541878128e-12;
+/// Vacuum permittivity (F/m). CODATA 2022 central value via `aequitas`.
+pub const VACUUM_PERMITTIVITY: f64 =
+    *aequitas::systems::si::constants::VACUUM_PERMITTIVITY.as_base();
 
-/// Vacuum permeability (H/m). CODATA 2018.
-///
-/// Satisfies c² · ε₀ · μ₀ = 1 with the other defined constants.
-pub const VACUUM_PERMEABILITY: f64 = 1.25663706212e-6;
+/// Vacuum permeability (H/m). CODATA 2022 central value via `aequitas`.
+pub const VACUUM_PERMEABILITY: f64 =
+    *aequitas::systems::si::constants::VACUUM_PERMEABILITY.as_base();
 
-/// Vacuum impedance Z₀ = √(μ₀ / ε₀) (Ω). CODATA 2018.
-pub const VACUUM_IMPEDANCE: f64 = 376.730_313_668;
+/// Vacuum impedance Z₀ = √(μ₀ / ε₀) (Ω). CODATA 2022 central value via `aequitas`.
+pub const VACUUM_IMPEDANCE: f64 = *aequitas::systems::si::constants::VACUUM_IMPEDANCE.as_base();
 
-/// Electron invariant mass (kg). CODATA 2018.
-pub const ELECTRON_MASS: f64 = 9.1093837015e-31;
+/// Electron invariant mass (kg). CODATA 2022 central value via `aequitas`.
+pub const ELECTRON_MASS: f64 = *aequitas::systems::si::constants::ELECTRON_MASS.as_base();
 
 // ── Elastic / structural constants ────────────────────────────────────────────
 
@@ -172,3 +179,63 @@ pub const OPTICAL_ABSORPTION_TISSUE_NIR: f64 = 10.0; // m⁻¹
 ///
 /// Reference: Jacques, S.L. (2013). Phys. Med. Biol. 58(11), R37–R61.
 pub const REDUCED_SCATTERING_TISSUE_NIR: f64 = 1000.0; // m⁻¹
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aequitas::systems::si::constants as si;
+
+    #[test]
+    fn universal_constants_match_aequitas_ssot() {
+        assert_eq!(
+            ATMOSPHERIC_PRESSURE.to_bits(),
+            si::STANDARD_ATMOSPHERIC_PRESSURE.as_base().to_bits()
+        );
+        assert_eq!(GRAVITY.to_bits(), si::STANDARD_GRAVITY.as_base().to_bits());
+        assert_eq!(
+            GAS_CONSTANT.to_bits(),
+            si::MOLAR_GAS_CONSTANT.as_base().to_bits()
+        );
+        assert_eq!(
+            AVOGADRO.to_bits(),
+            si::AVOGADRO_CONSTANT.as_base().to_bits()
+        );
+        assert_eq!(
+            BOLTZMANN.to_bits(),
+            si::BOLTZMANN_CONSTANT.as_base().to_bits()
+        );
+        assert_eq!(PLANCK.to_bits(), si::PLANCK_CONSTANT.as_base().to_bits());
+        assert_eq!(
+            REDUCED_PLANCK.to_bits(),
+            si::REDUCED_PLANCK_CONSTANT.as_base().to_bits()
+        );
+        assert_eq!(
+            SPEED_OF_LIGHT.to_bits(),
+            si::SPEED_OF_LIGHT.as_base().to_bits()
+        );
+        assert_eq!(
+            STEFAN_BOLTZMANN.to_bits(),
+            si::STEFAN_BOLTZMANN_CONSTANT.as_base().to_bits()
+        );
+        assert_eq!(
+            ELEMENTARY_CHARGE.to_bits(),
+            si::ELEMENTARY_CHARGE.as_base().to_bits()
+        );
+        assert_eq!(
+            VACUUM_PERMITTIVITY.to_bits(),
+            si::VACUUM_PERMITTIVITY.as_base().to_bits()
+        );
+        assert_eq!(
+            VACUUM_PERMEABILITY.to_bits(),
+            si::VACUUM_PERMEABILITY.as_base().to_bits()
+        );
+        assert_eq!(
+            VACUUM_IMPEDANCE.to_bits(),
+            si::VACUUM_IMPEDANCE.as_base().to_bits()
+        );
+        assert_eq!(
+            ELECTRON_MASS.to_bits(),
+            si::ELECTRON_MASS.as_base().to_bits()
+        );
+    }
+}
