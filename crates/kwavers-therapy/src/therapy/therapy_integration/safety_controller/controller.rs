@@ -24,8 +24,8 @@ pub struct SafetyController {
     organ_max_doses: HashMap<String, f64>,
     /// Treatment start time (seconds)
     treatment_start_time: f64,
-    /// Whether a violation has occurred (sticky flag)
-    violation_detected: bool,
+    /// First hard-limit status, retained until monitoring restarts.
+    stop_status: Option<TherapyIntegrationSafetyStatus>,
     /// Last action taken
     pub(super) last_action: TherapyAction,
     /// Number of warning events
@@ -53,7 +53,7 @@ impl SafetyController {
             organ_doses: HashMap::new(),
             organ_max_doses: organ_limits.unwrap_or_default(),
             treatment_start_time: 0.0,
-            violation_detected: false,
+            stop_status: None,
             last_action: TherapyAction::Continue,
             warning_count: 0,
             reduction_count: 0,
@@ -63,7 +63,8 @@ impl SafetyController {
     /// Start monitoring (reset treatment timer).
     pub fn start_monitoring(&mut self, current_time: f64) {
         self.treatment_start_time = current_time;
-        self.violation_detected = false;
+        self.stop_status = None;
+        self.last_action = TherapyAction::Continue;
         self.warning_count = 0;
         self.reduction_count = 0;
     }
@@ -79,13 +80,20 @@ impl SafetyController {
     ) -> KwaversResult<TherapyAction> {
         self.current_metrics = metrics;
 
-        let action = self.check_limits(current_time);
+        if self.stop_status.is_none() {
+            self.stop_status = self.hard_limit_status(current_time);
+        }
 
-        if action != TherapyAction::Continue && self.last_action == TherapyAction::Continue {
+        let action = if self.stop_status.is_some() {
+            TherapyAction::Stop
+        } else {
+            self.check_margins(current_time)
+        };
+
+        if self.last_action == TherapyAction::Continue {
             match action {
                 TherapyAction::Warning => self.warning_count += 1,
                 TherapyAction::ReducePower => self.reduction_count += 1,
-                TherapyAction::Stop => self.violation_detected = true,
                 _ => {}
             }
         }
@@ -119,17 +127,8 @@ impl SafetyController {
 
     /// Get current safety status.
     pub fn status(&self) -> TherapyIntegrationSafetyStatus {
-        if self.violation_detected {
-            TherapyIntegrationSafetyStatus::TimeLimitExceeded
-        } else if self.current_metrics.thermal_index > self.limits.thermal_index_max {
-            TherapyIntegrationSafetyStatus::ThermalLimitExceeded
-        } else if self.current_metrics.mechanical_index > self.limits.mechanical_index_max {
-            TherapyIntegrationSafetyStatus::MechanicalLimitExceeded
-        } else if self.current_metrics.cavitation_dose > self.limits.cavitation_dose_max {
-            TherapyIntegrationSafetyStatus::CavitationLimitExceeded
-        } else {
-            TherapyIntegrationSafetyStatus::Safe
-        }
+        self.stop_status
+            .unwrap_or(TherapyIntegrationSafetyStatus::Safe)
     }
 
     /// Get current metrics.
@@ -141,13 +140,15 @@ impl SafetyController {
     pub fn event_summary(&self) -> String {
         format!(
             "Warnings: {}, Power reductions: {}, Violation detected: {}",
-            self.warning_count, self.reduction_count, self.violation_detected
+            self.warning_count,
+            self.reduction_count,
+            self.stop_status.is_some()
         )
     }
 
     /// Check if therapy should stop.
     pub fn should_stop(&self) -> bool {
-        self.violation_detected || self.last_action == TherapyAction::Stop
+        self.stop_status.is_some()
     }
 
     /// Get power reduction factor in [0.0, 1.0].
@@ -160,13 +161,36 @@ impl SafetyController {
         }
     }
 
-    fn check_limits(&self, current_time: f64) -> TherapyAction {
+    fn hard_limit_status(&self, current_time: f64) -> Option<TherapyIntegrationSafetyStatus> {
+        use TherapyIntegrationSafetyStatus as Status;
         let elapsed = current_time - self.treatment_start_time;
-        // ≥ not > : at exactly max_treatment_time the session must stop.
+        // At exactly max_treatment_time the session must stop.
         if elapsed >= self.limits.max_treatment_time {
-            return TherapyAction::Stop;
+            return Some(Status::TimeLimitExceeded);
         }
+        if self.current_metrics.thermal_index > self.limits.thermal_index_max {
+            return Some(Status::ThermalLimitExceeded);
+        }
+        if self.current_metrics.mechanical_index > self.limits.mechanical_index_max {
+            return Some(Status::MechanicalLimitExceeded);
+        }
+        if self.current_metrics.cavitation_dose > self.limits.cavitation_dose_max {
+            return Some(Status::CavitationLimitExceeded);
+        }
+        if self.organ_max_doses.iter().any(|(organ, max_dose)| {
+            self.organ_doses
+                .get(organ)
+                .is_some_and(|dose| dose > max_dose)
+        }) {
+            // Preserve the legacy status for an organ-dose stop; the public
+            // status enum does not have a dedicated organ-dose variant.
+            return Some(Status::TimeLimitExceeded);
+        }
+        None
+    }
 
+    fn check_margins(&self, current_time: f64) -> TherapyAction {
+        let elapsed = current_time - self.treatment_start_time;
         let time_margin = self
             .warning_margins
             .get("treatment_time")
@@ -174,10 +198,6 @@ impl SafetyController {
             .unwrap_or(0.9);
         if elapsed > self.limits.max_treatment_time * time_margin {
             return TherapyAction::ReducePower;
-        }
-
-        if self.current_metrics.thermal_index > self.limits.thermal_index_max {
-            return TherapyAction::Stop;
         }
 
         let ti_margin = self
@@ -189,10 +209,6 @@ impl SafetyController {
             return TherapyAction::ReducePower;
         }
 
-        if self.current_metrics.mechanical_index > self.limits.mechanical_index_max {
-            return TherapyAction::Stop;
-        }
-
         let mi_margin = self
             .warning_margins
             .get("mechanical_index")
@@ -200,10 +216,6 @@ impl SafetyController {
             .unwrap_or(0.8);
         if self.current_metrics.mechanical_index > self.limits.mechanical_index_max * mi_margin {
             return TherapyAction::Warning;
-        }
-
-        if self.current_metrics.cavitation_dose > self.limits.cavitation_dose_max {
-            return TherapyAction::Stop;
         }
 
         let cav_margin = self
@@ -217,9 +229,6 @@ impl SafetyController {
 
         for (organ, max_dose) in &self.organ_max_doses {
             if let Some(current_dose) = self.organ_doses.get(organ) {
-                if current_dose > max_dose {
-                    return TherapyAction::Stop;
-                }
                 if *current_dose > max_dose * 0.8 {
                     return TherapyAction::Warning;
                 }

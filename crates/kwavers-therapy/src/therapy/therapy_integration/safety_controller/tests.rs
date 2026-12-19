@@ -1,7 +1,7 @@
 use super::controller::SafetyController;
 use super::types::TherapyAction;
 use crate::therapy::therapy_integration::config::TherapyIntegrationSafetyLimits;
-use crate::therapy::therapy_integration::state::SafetyMetrics;
+use crate::therapy::therapy_integration::state::{SafetyMetrics, TherapyIntegrationSafetyStatus};
 use kwavers_core::constants::medical::TI_LIMIT_SOFT_TISSUE;
 use std::collections::HashMap;
 
@@ -153,4 +153,110 @@ fn test_event_summary() {
     let summary = controller.event_summary();
     assert!(summary.contains("Warnings:"));
     assert!(summary.contains("Power reductions:"));
+}
+
+#[test]
+fn hard_simulation_limit_takes_precedence_over_time_margin() {
+    let mut controller = create_test_controller();
+    controller.start_monitoring(10.0);
+    assert_eq!(
+        controller
+            .evaluate_safety(SafetyMetrics::default(), 580.0)
+            .unwrap(),
+        TherapyAction::ReducePower
+    );
+    let metrics = SafetyMetrics {
+        thermal_index: 7.0,
+        ..SafetyMetrics::default()
+    };
+    assert_eq!(
+        controller.evaluate_safety(metrics, 580.0).unwrap(),
+        TherapyAction::Stop
+    );
+}
+
+#[test]
+fn stop_after_reduction_stays_latched_until_monitoring_restarts() {
+    let mut controller = create_test_controller();
+    controller.start_monitoring(0.0);
+    let thermal = |thermal_index| SafetyMetrics {
+        thermal_index,
+        ..SafetyMetrics::default()
+    };
+    assert_eq!(
+        controller.evaluate_safety(thermal(5.0), 1.0).unwrap(),
+        TherapyAction::ReducePower
+    );
+    assert_eq!(
+        controller.evaluate_safety(thermal(7.0), 2.0).unwrap(),
+        TherapyAction::Stop
+    );
+    assert_eq!(
+        controller.evaluate_safety(thermal(1.0), 3.0).unwrap(),
+        TherapyAction::Stop
+    );
+    assert!(controller.should_stop());
+    assert_eq!(
+        controller.status(),
+        TherapyIntegrationSafetyStatus::ThermalLimitExceeded
+    );
+    assert_eq!(controller.power_reduction_factor(), 0.0);
+    controller.start_monitoring(3.0);
+    assert!(!controller.should_stop());
+    assert_eq!(controller.status(), TherapyIntegrationSafetyStatus::Safe);
+    assert_eq!(controller.power_reduction_factor(), 1.0);
+    assert_eq!(
+        controller.evaluate_safety(thermal(1.0), 4.0).unwrap(),
+        TherapyAction::Continue
+    );
+}
+
+#[test]
+fn all_hard_limits_override_unrelated_margins() {
+    for metrics in [
+        SafetyMetrics {
+            mechanical_index: 2.0,
+            thermal_index: 5.0,
+            ..SafetyMetrics::default()
+        },
+        SafetyMetrics {
+            cavitation_dose: 1.1,
+            mechanical_index: 1.7,
+            ..SafetyMetrics::default()
+        },
+    ] {
+        let mut controller = create_test_controller();
+        assert_eq!(
+            controller.evaluate_safety(metrics, 1.0).unwrap(),
+            TherapyAction::Stop
+        );
+    }
+
+    let limits = TherapyIntegrationSafetyLimits {
+        thermal_index_max: TI_LIMIT_SOFT_TISSUE,
+        mechanical_index_max: 1.9,
+        cavitation_dose_max: 1.0,
+        max_treatment_time: 600.0,
+    };
+    let mut controller = SafetyController::new(
+        limits,
+        Some(HashMap::from([
+            ("at warning".to_string(), 100.0),
+            ("past limit".to_string(), 100.0),
+        ])),
+    );
+    controller
+        .accumulate_organ_dose("at warning", 90.0)
+        .unwrap();
+    controller
+        .accumulate_organ_dose("past limit", 101.0)
+        .unwrap();
+    let metrics = SafetyMetrics {
+        thermal_index: 5.0,
+        ..SafetyMetrics::default()
+    };
+    assert_eq!(
+        controller.evaluate_safety(metrics, 1.0).unwrap(),
+        TherapyAction::Stop
+    );
 }
