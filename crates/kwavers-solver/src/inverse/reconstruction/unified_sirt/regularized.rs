@@ -25,11 +25,10 @@
 //! `Err` once its iterate stops being finite.
 
 use kwavers_core::error::{KwaversError, KwaversResult};
-use kwavers_math::inverse_problems::{ModelRegularizer3D, RegularizationConfig};
+use kwavers_math::inverse_problems::{ModelRegularizer3D, RegularizationConfig, TvProximal};
 use leto::{Array1, Array3};
 
 use super::reconstructor::SirtReconstructor;
-use crate::inverse::reconstruction::photoacoustic::tv_proximal;
 
 impl SirtReconstructor {
     /// Reject regularizations the forward-backward step cannot solve.
@@ -72,9 +71,10 @@ impl SirtReconstructor {
     /// Tikhonov composes exactly with the other proximal operator:
     /// `prox_{λ(φ + t/2‖·‖²)}(v) = prox_{s·φ}(v/(1 + λt))`, `s = λ/(1 + λt)`
     /// (Parikh & Boyd 2014, Found. Trends Optim. 1(3), §2.2). TV uses the
-    /// photoacoustic solver's gap-certified dual ROF solver over all three
-    /// axes (exact TV, so `tv_epsilon` does not apply), warm-started from
-    /// the previous iteration's dual.
+    /// shared gap-certified dual ROF solver of kwavers-math ([`TvProximal`])
+    /// over all three axes (exact TV, so `tv_epsilon` does not apply),
+    /// warm-started from the previous iteration's dual; a step the iteration
+    /// budget cuts short is logged at `warn` with its distance bound.
     ///
     /// # Errors
     /// Returns `Err` if the TV proximal objective is not finite.
@@ -101,7 +101,19 @@ impl SirtReconstructor {
             let scale = regularization.tikhonov_scale(step);
             let shape = [grid_size.0, grid_size.1, grid_size.2];
             let weight = step * scale * regularization.tv_weight;
-            tv_proximal(&forward.mapv(|value| value * scale), weight, shape, tv_dual)
+            let scaled: Vec<f64> = forward.iter().map(|value| value * scale).collect();
+            let solution = TvProximal::new(shape)?.apply(&scaled, weight, tv_dual)?;
+            if !solution.certified {
+                log::warn!(
+                    "SIRT TV proximal step stopped after {} iterations uncertified: \
+                     ‖x⁺ − prox‖ ≤ {:.3e}",
+                    solution.iterations,
+                    solution.error_bound
+                );
+            }
+            Array1::from_shape_vec([solution.image.len()], solution.image).map_err(|error| {
+                KwaversError::InvalidInput(format!("SIRT TV proximal image: {error}"))
+            })
         } else {
             Ok(forward.mapv(|value| regularization.separable_proximal(value, step)))
         }
