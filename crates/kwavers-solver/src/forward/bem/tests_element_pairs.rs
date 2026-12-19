@@ -252,8 +252,12 @@ fn adjoint_moments_are_transposed_double_layer_moments() {
 }
 
 /// Disjoint pairs against a finer subdivision (η = 0.2, rules and
-/// wavelength splits chosen for four times the phase): 2.3e-8 for a pair
-/// 0.25 apart (one triangle above the other, outer rule refined), 1.3e-6
+/// wavelength splits chosen for four times the phase): 1.2e-7 for a pair
+/// 0.25 apart (one triangle above the other, outer rule refined; 2.3e-8
+/// while the 7-point rule also took the inner half-panels at k·D = 1.22,
+/// which the degree-6 rule takes since its rung was lowered to 1.15 for
+/// needles, kwavers #1916: both are the near-field error of the η rule,
+/// far below the 1e-5 tolerance), 1.3e-6
 /// for one about its own size away (the η = ½ rule's distance error, as
 /// before), and for a far pair 2.6e-6 at k·diameter = 0.6, 1.9e-8 at
 /// k·diameter = 2.4 (under three elements per wavelength, degree-8 rules)
@@ -264,7 +268,7 @@ fn disjoint_pairs_match_subdivided_reference() {
     let rules = SauterSchwab::new(5).unwrap();
     let shift = |d: [f64; 3]| TRIANGLE.map(|p| add(p, d));
     for (offset, k, tolerance) in [
-        ([0.0, 0.0, 0.25], K, 1e-7),
+        ([0.0, 0.0, 0.25], K, 2e-7),
         ([1.4, 0.2, 0.6], K, 2e-6),
         ([4.0, -3.0, 2.0], 0.5, 3e-6),
         ([4.0, -3.0, 2.0], K, 1e-7),

@@ -55,9 +55,15 @@ use super::quadrature::{QuadPoint, TRIANGLE_7PT};
 pub(crate) const PHASE_TOLERANCE: f64 = 1e-5;
 
 /// The rules by degree, with the largest k·D at which ε(p, kD) ≤
-/// [`PHASE_TOLERANCE`]: 4(p + 1)/e · tol^{1/(p+1)}.
+/// [`PHASE_TOLERANCE`]: 4(p + 1)/e · tol^{1/(p+1)}. The 7-point rule meets
+/// the model on shape-regular triangles but errs up to 1.8× more on
+/// needles (1.5e-5 at the model's limit 1.296 on a right-angled triangle of
+/// aspect 20; an aspect-500 needle adds under 1 %), so its rung is
+/// limited at half the tolerance, 4·6/e · (tol/2)^{1/6}. Every other rung
+/// keeps a margin of 3× or more on every shape (kwavers #1916;
+/// `triangle_rules_tests.rs`).
 const LADDER: [(f64, &[QuadPoint]); 6] = [
-    (1.295_935_6, &TRIANGLE_7PT),
+    (1.154_547_4, &TRIANGLE_7PT),
     (1.988_739_2, &DEGREE_6),
     (3.685_127, &DEGREE_8),
     (5.683_459_1, &DEGREE_10),
