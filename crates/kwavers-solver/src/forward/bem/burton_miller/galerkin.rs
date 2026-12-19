@@ -44,9 +44,9 @@ use crate::forward::bem::sauter_schwab::SauterSchwab;
 /// Gauss–Legendre order per cube direction of the Sauter–Schwab rules.
 const SAUTER_SCHWAB_ORDER: usize = 5;
 /// Test elements assembled per parallel batch (bounds the row buffers).
-/// Batches always run with the `Parallel` policy: each test element costs
-/// O(E) pair integrals, far above the item count at which moirai's
-/// `Adaptive` policy starts spawning work.
+/// Batches always run with the `Parallel` policy: a batch is below the 1024
+/// items at which moirai's `Adaptive` policy starts spawning work, yet each
+/// test element costs O(E) pair integrals.
 const BATCH: usize = 256;
 
 /// Coefficients of the Galerkin operators in one assembled matrix

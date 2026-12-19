@@ -247,10 +247,11 @@ fn rigid_sphere_galerkin_converges_at_second_order() {
 
 /// Galerkin against discontinuous collocation over levels 1–3: errors at
 /// the unknowns and in L²(Γ_h), with the unknown counts and times. In a
-/// release build: Galerkin 42/162/642 unknowns, L² 2.38e-1/6.54e-2/1.66e-2,
-/// 0.3/1.7/9.9 s; collocation 240/960/3840 unknowns, L² 1.15e-1/3.21e-2/
-/// 1.12e-2 (orders 1.84, 1.52), at the unknowns 9.00e-2/2.56e-2/9.95e-3,
-/// 0.1/0.7/5.9 s.
+/// release build: Galerkin 42/162/642 unknowns, L² 2.38e-1/6.54e-2/1.66e-2;
+/// collocation 240/960/3840 unknowns, L² 1.15e-1/3.21e-2/
+/// 1.12e-2 (orders 1.84, 1.52), at the unknowns 9.00e-2/2.56e-2/9.95e-3.
+/// Level 3 end to end on 4 cores: Galerkin about 6 s (parallel assembly),
+/// collocation about 15 s.
 #[test]
 #[ignore = "refinement study (Galerkin and collocation to level 3): run with --release --ignored --nocapture"]
 fn galerkin_refinement_study() {
