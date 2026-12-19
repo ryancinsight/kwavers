@@ -38,8 +38,7 @@ impl BemFemCoupler {
         let f = wavenumber * c / (TWO_PI);
         self.bem_solver.config.frequency = f;
         self.bem_solver.config.wavenumber = wavenumber;
-        self.bem_solver.config.coupling_alpha =
-            kwavers_math::fft::Complex64::new(0.0, 1.0 / wavenumber);
+        self.bem_solver.config.coupling = crate::forward::bem::Coupling::Optimal;
         self.bem_solver.invalidate_matrix();
 
         let normals = compute_vertex_normals(&self.bem_solver.vertices, &self.bem_solver.triangles);

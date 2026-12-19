@@ -1,152 +1,215 @@
+use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_math::fft::Complex64;
 use leto::Array2;
+use moirai_parallel::{map_collect_with, Adaptive};
 
-use super::config::BurtonMillerConfig;
-use crate::forward::bem::field::compute_vertex_normals;
+use super::config::{BurtonMillerConfig, Discretisation};
+use super::layout::CollocationLayout;
 use crate::forward::bem::geometry::triangle_area_normal;
-use crate::forward::bem::green::green_helmholtz;
-use crate::forward::bem::integrals::cbie_element_integrals;
-use crate::forward::bem::quadrature::{integrate_shape_weighted, TRIANGLE_7PT};
-use kwavers_core::error::{KwaversError, KwaversResult};
+use crate::forward::bem::green::green_normal_deriv;
+use crate::forward::bem::hypersingular::self_element_moments;
+use crate::forward::bem::integrals::{element_moments, Admissibility};
+use crate::forward::bem::kernels::{boundary_kernels, ADJOINT, DOUBLE, HYPERSINGULAR, SINGLE};
+use crate::forward::bem::singular::{duffy_moments, UnitGaussLegendre};
 
-/// Burton–Miller system matrix builder for linear triangles collocated at the
-/// mesh nodes.
+/// Gauss–Legendre order of the Duffy rule on each singular sub-triangle.
+const DUFFY_ORDER: usize = 8;
+/// Gauss–Legendre order of the one-dimensional finite-part integral.
+const FINITE_PART_ORDER: usize = 16;
+
+/// The one boundary-element assembler of the BEM module: `BemSolver`'s CBIE
+/// and its Burton–Miller rigid-scattering solve both build their operators
+/// here.
 ///
-/// With the normal pointing out of the acoustic domain, G = e^{ikR}/(4πR),
-/// p the boundary pressure and q = ∂p/∂n, the two boundary integral equations
-/// are (Burton & Miller 1971; jump relations: Colton & Kress 2013, §3.1)
-///
+/// For the medium on the side `σ` of the mesh (ν = σ·n out of the medium,
+/// see [`super::Coupling`] for the convention) the assembled system is
+/// `H p = G q` for the pressure p and q = ∂p/∂n along the mesh normal, with
 /// ```text
-/// CBIE: ½ p + K p = S q                K p  = ∫ ∂G/∂n_y p dS_y,  S q = ∫ G q dS_y
-/// HBIE: ½ q + T p = K' q               T p  = ∫ ∂²G/∂n_x∂n_y p dS_y,
-///                                      K' q = ∫ ∂G/∂n_x q dS_y
+/// H = c I + σ K + α T,      G = σ S + α (K' − σ ½ I)
 /// ```
+/// (Burton & Miller 1971; jump relations Colton & Kress 2013, §3.1). The
+/// CBIE free term c is ½ at the smooth discontinuous collocation points and
+/// the polyhedral solid-angle fraction `c_i = −σ Σ_j K⁰_ij` (rigid-body
+/// identity: a constant solves the k = 0 problem) at mesh nodes.
 ///
-/// and CBIE + α·HBIE is assembled as H p = G q with
-/// `H = ½I + K + α T` and `G = S + α (K' − ½I)`.
+/// # Integration
 ///
-/// Each element integral is weighted by the linear shape function N_m of the
-/// column node, so a node receives ∫_e N_m k dS rather than the whole element
-/// integral. The CBIE parts reuse the element integrals of
-/// [`crate::forward::bem::BemSolver`] (Duffy rule on elements touching the
-/// collocation node, symmetric 3-point rule elsewhere). The HBIE kernels use
-/// the symmetric degree-5 Dunavant 7-point rule. The strongly singular K' and
-/// hypersingular T integrals over elements that touch the collocation node are
-/// not regularised: with C⁰ linear elements the HBIE is not defined at a node
-/// (Martin & Rizzo 1996), so the α-part of those entries is only a quadrature
-/// estimate.
+/// | collocation point vs element | method |
+/// |---|---|
+/// | off the element | adaptive subdivision, 7-point rule (`integrals.rs`) |
+/// | at an element vertex (nodal) | Duffy rule (`singular.rs`); K = 0 on a flat element |
+/// | inside the element (discontinuous) | Duffy for S, K = K' = 0, Guiggiani finite part for T (`hypersingular.rs`) |
 ///
-/// # Status: only α = 0 is verified (kwavers #1408)
+/// # Extending
 ///
-/// With α ≠ 0 the assembled system does **not** converge under mesh
-/// refinement. For the interior plane wave on an icosphere at k = 2, the
-/// HBIE-only residual ‖T p − (K' − ½I) q‖ / ‖(K' − ½I) q‖ of the exact
-/// solution was 7.2, 17.6 and 38.5 at refinement levels 1, 2 and 3 for
-/// α = ±i/k: it roughly doubles each level instead of shrinking. The default
-/// [`BurtonMillerConfig`] (α = −i/k) is therefore not usable for solving
-/// yet. The sphere and Gauss-identity tests check the CBIE part and the jump
-/// terms with α = 0 only. Until T is regularised (e.g. the Liu–Rizzo weakly
-/// singular form), build with
-/// `with_coupling_alpha(Complex64::ZERO)` or use [`crate::forward::bem::BemSolver`].
+/// A discretisation is a [`Discretisation`] variant plus its
+/// [`CollocationLayout`] (unknowns, basis moments, vertex maps). The element
+/// integrals are moments over the *integration* element for one observation
+/// point; a Galerkin variant adds an outer quadrature over the test element
+/// and the Maue-regularised T, reusing the kernels and element integrators.
 #[derive(Debug)]
 pub struct BurtonMillerAssembler {
-    pub(super) config: BurtonMillerConfig,
+    config: BurtonMillerConfig,
+}
+
+/// An assembled boundary system `H p = G q` and the unknowns it is written in.
+#[derive(Debug, Clone)]
+pub struct BoundarySystem {
+    /// Matrix multiplying the boundary pressure.
+    pub h: Array2<Complex64>,
+    /// Matrix multiplying the normal derivative along the mesh normal.
+    pub g: Array2<Complex64>,
+    /// The unknowns.
+    pub layout: CollocationLayout,
 }
 
 impl BurtonMillerAssembler {
+    /// Assembler for `config`.
     #[must_use]
     pub fn new(config: BurtonMillerConfig) -> Self {
         Self { config }
     }
 
-    /// Assemble the Burton–Miller H matrix (`½I + K + α T`).
-    ///
-    /// # Errors
-    /// Returns [`KwaversError::InvalidInput`] if `num_collocation_points`
-    /// exceeds the node count or an element references a node outside
-    /// `0..num_collocation_points`.
-    pub fn assemble_h_matrix(
-        &self,
-        boundary_nodes: &[[f64; 3]],
-        elements: &[[usize; 3]],
-        num_collocation_points: usize,
-    ) -> KwaversResult<Array2<Complex64>> {
-        self.assemble_matrices(boundary_nodes, elements, num_collocation_points)
-            .map(|(h, _)| h)
+    /// The assembler's configuration.
+    #[must_use]
+    pub fn config(&self) -> &BurtonMillerConfig {
+        &self.config
     }
 
-    /// Assemble the Burton–Miller G matrix (`S + α (K' − ½I)`).
+    /// Assemble `H` and `G` on a closed triangle mesh with outward
+    /// (counter-clockwise) winding.
     ///
     /// # Errors
-    /// Same conditions as [`Self::assemble_h_matrix`].
-    pub fn assemble_g_matrix(
+    /// Returns [`KwaversError::InvalidInput`] if an element references a
+    /// missing vertex, the wavenumber is negative or not finite, or α ≠ 0 is
+    /// requested with [`Discretisation::NodalLinear`]. Returns a numerical
+    /// error if a quadrature rule cannot be built.
+    pub fn assemble(
         &self,
-        boundary_nodes: &[[f64; 3]],
+        vertices: &[[f64; 3]],
         elements: &[[usize; 3]],
-        num_collocation_points: usize,
-    ) -> KwaversResult<Array2<Complex64>> {
-        self.assemble_matrices(boundary_nodes, elements, num_collocation_points)
-            .map(|(_, g)| g)
-    }
-
-    /// Assemble H and G in one pass over collocation nodes and elements.
-    ///
-    /// # Errors
-    /// Same conditions as [`Self::assemble_h_matrix`].
-    pub fn assemble_matrices(
-        &self,
-        boundary_nodes: &[[f64; 3]],
-        elements: &[[usize; 3]],
-        num_collocation_points: usize,
-    ) -> KwaversResult<(Array2<Complex64>, Array2<Complex64>)> {
-        let n = num_collocation_points;
-        if n > boundary_nodes.len() {
-            return Err(KwaversError::InvalidInput(format!(
-                "Burton-Miller: {n} collocation points but only {} boundary nodes",
-                boundary_nodes.len()
-            )));
-        }
-        if let Some(bad) = elements.iter().find(|e| e.iter().any(|&v| v >= n)) {
-            return Err(KwaversError::InvalidInput(format!(
-                "Burton-Miller: element {bad:?} references a node outside 0..{n}"
-            )));
-        }
-
+    ) -> KwaversResult<BoundarySystem> {
         let k = self.config.wavenumber;
-        let alpha = self.config.coupling_alpha;
-        let half = Complex64::new(0.5, 0.0);
-        let vertex_normals = compute_vertex_normals(boundary_nodes, elements);
-        let mut h_matrix = Array2::zeros((n, n));
-        let mut g_matrix = Array2::zeros((n, n));
-
-        for i in 0..n {
-            let x = boundary_nodes[i];
-            let n_x = vertex_normals[i];
-            for &elem in elements {
-                let p = elem.map(|v| boundary_nodes[v]);
-                let (k_cbie, s_cbie) = cbie_element_integrals(k, x, i, elem, p);
-                let (_, n_y) = triangle_area_normal(p[0], p[1], p[2]);
-                let [t_hbie, kp_hbie] = integrate_shape_weighted(
-                    |y| {
-                        let (_, grad_x) = green_helmholtz(k, y, x);
-                        let dg_dnx = grad_x[0] * n_x[0] + grad_x[1] * n_x[1] + grad_x[2] * n_x[2];
-                        [
-                            Self::double_normal_derivative(k, &x, &y, &n_y, &n_x),
-                            dg_dnx,
-                        ]
-                    },
-                    p,
-                    &TRIANGLE_7PT,
-                );
-                for (m, &col) in elem.iter().enumerate() {
-                    h_matrix[[i, col]] += k_cbie[m] + alpha * t_hbie[m];
-                    g_matrix[[i, col]] += s_cbie[m] + alpha * kp_hbie[m];
-                }
-            }
-            h_matrix[[i, i]] += half;
-            g_matrix[[i, i]] -= alpha * half;
+        let alpha = self.config.alpha();
+        if !(k.is_finite() && k >= 0.0) {
+            return Err(KwaversError::InvalidInput(format!(
+                "Burton-Miller: wavenumber must be finite and non-negative, got {k}"
+            )));
+        }
+        if let Some(bad) = elements
+            .iter()
+            .find(|e| e.iter().any(|&v| v >= vertices.len()))
+        {
+            return Err(KwaversError::InvalidInput(format!(
+                "Burton-Miller: element {bad:?} references a vertex outside 0..{}",
+                vertices.len()
+            )));
+        }
+        if self.config.discretisation == Discretisation::NodalLinear && alpha != Complex64::ZERO {
+            return Err(KwaversError::InvalidInput(
+                "Burton-Miller: the hypersingular equation is undefined at the nodes of \
+                 continuous linear elements; use Discretisation::DiscontinuousLinear for α ≠ 0"
+                    .to_owned(),
+            ));
         }
 
-        Ok((h_matrix, g_matrix))
+        let layout = CollocationLayout::new(self.config.discretisation, vertices, elements);
+        let duffy = UnitGaussLegendre::new(DUFFY_ORDER)?;
+        let finite_part = UnitGaussLegendre::new(FINITE_PART_ORDER)?;
+        let n = layout.len();
+        let rows: Vec<usize> = (0..n).collect();
+        let row_data = map_collect_with::<Adaptive, _, _, _>(&rows, |&i| {
+            self.assemble_row(i, vertices, elements, &layout, &duffy, &finite_part)
+        });
+
+        let mut h = Array2::zeros((n, n));
+        let mut g = Array2::zeros((n, n));
+        for (i, (h_row, g_row)) in row_data.into_iter().enumerate() {
+            for (j, (hv, gv)) in h_row.into_iter().zip(g_row).enumerate() {
+                h[[i, j]] = hv;
+                g[[i, j]] = gv;
+            }
+        }
+        Ok(BoundarySystem { h, g, layout })
+    }
+
+    /// One row of H and G: every element's moments seen from collocation
+    /// point `i`, plus the free terms.
+    fn assemble_row(
+        &self,
+        i: usize,
+        vertices: &[[f64; 3]],
+        elements: &[[usize; 3]],
+        layout: &CollocationLayout,
+        duffy: &UnitGaussLegendre,
+        finite_part: &UnitGaussLegendre,
+    ) -> (Vec<Complex64>, Vec<Complex64>) {
+        let k = self.config.wavenumber;
+        let alpha = self.config.alpha();
+        let sigma = self.config.side.sign();
+        let n = layout.len();
+        let x = layout.points[i];
+        let n_x = layout.normals[i];
+        let mut h_row = vec![Complex64::ZERO; n];
+        let mut g_row = vec![Complex64::ZERO; n];
+        // Σ_j K⁰_ij for the rigid-body free term of nodal collocation.
+        let mut static_double = Complex64::ZERO;
+
+        for (e, &elem) in elements.iter().enumerate() {
+            let p = elem.map(|v| vertices[v]);
+            let (_, n_y) = triangle_area_normal(p[0], p[1], p[2]);
+            let kernels = |y| boundary_kernels(k, x, n_x, y, n_y);
+            let moments = match (layout.discretisation, layout.apex_on(i, e, elem)) {
+                (Discretisation::DiscontinuousLinear, Some(_)) => {
+                    self_element_moments(k, p, x, finite_part)
+                }
+                // Nodal self element: the flat element through x has
+                // (y − x)·n_y = 0, so K (and K⁰) vanish; only S is singular.
+                (Discretisation::NodalLinear, Some(apex)) => {
+                    let [s] = duffy_moments(|y| [kernels(y)[SINGLE]], p, apex, duffy);
+                    let mut m = [[Complex64::ZERO; 3]; 4];
+                    m[SINGLE] = s;
+                    m
+                }
+                (Discretisation::NodalLinear, None) => {
+                    let [s, d, d0] = element_moments(
+                        |y| {
+                            let kk = kernels(y);
+                            [kk[SINGLE], kk[DOUBLE], green_normal_deriv(0.0, y, x, n_y)]
+                        },
+                        p,
+                        x,
+                        Admissibility::STANDARD,
+                    );
+                    static_double += d0.iter().sum::<Complex64>();
+                    let mut m = [[Complex64::ZERO; 3]; 4];
+                    m[SINGLE] = s;
+                    m[DOUBLE] = d;
+                    m
+                }
+                (Discretisation::DiscontinuousLinear, None) => {
+                    element_moments(kernels, p, x, Admissibility::STANDARD)
+                }
+            };
+            let basis = moments.map(|m| layout.basis_moments(m));
+            let (s, d, a, t) = (
+                basis[SINGLE],
+                basis[DOUBLE],
+                basis[ADJOINT],
+                basis[HYPERSINGULAR],
+            );
+            for (m, &col) in layout.element_dofs[e].iter().enumerate() {
+                h_row[col] += d[m] * sigma + alpha * t[m];
+                g_row[col] += s[m] * sigma + alpha * a[m];
+            }
+        }
+
+        let free_term = match layout.discretisation {
+            Discretisation::NodalLinear => -static_double * sigma,
+            Discretisation::DiscontinuousLinear => Complex64::new(0.5, 0.0),
+        };
+        h_row[i] += free_term;
+        g_row[i] -= alpha * (0.5 * sigma);
+        (h_row, g_row)
     }
 }

@@ -36,6 +36,7 @@ impl BemSolver {
             boundary_manager: BemBoundaryManager::new(),
             h_matrix: None,
             g_matrix: None,
+            rigid_system: None,
         })
     }
 
@@ -122,6 +123,7 @@ impl BemSolver {
             boundary_manager: BemBoundaryManager::new(),
             h_matrix: None,
             g_matrix: None,
+            rigid_system: None,
         })
     }
 }

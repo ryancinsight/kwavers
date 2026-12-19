@@ -34,12 +34,32 @@ fn test_bem_system_assembly() {
 
     solver.assemble_system().unwrap();
 
-    let h = solver.h_matrix.unwrap();
-    let g = solver.g_matrix.unwrap();
+    let h = solver.h_matrix.clone().unwrap();
+    let g = solver.g_matrix.clone().unwrap();
 
+    // The free term at a corner of the tetrahedron is its interior
+    // solid-angle fraction Ω/(4π), not ½ (rigid-body identity, kwavers
+    // #1881); the flat self elements add nothing to the diagonal. Ω from
+    // Van Oosterom & Strackee (1983).
+    use crate::forward::bem::geometry::{cross, dot, sub};
+    let v = &solver.vertices;
     for i in 0..4 {
+        let e: Vec<[f64; 3]> = (0..4)
+            .filter(|&j| j != i)
+            .map(|j| sub(v[j], v[i]))
+            .collect();
+        let l: Vec<f64> = e.iter().map(|&a| dot(a, a).sqrt()).collect();
+        let num = dot(e[0], cross(e[1], e[2])).abs();
+        let den = l[0] * l[1] * l[2]
+            + dot(e[0], e[1]) * l[2]
+            + dot(e[0], e[2]) * l[1]
+            + dot(e[1], e[2]) * l[0];
+        let fraction = 2.0 * num.atan2(den) / (4.0 * std::f64::consts::PI);
         let diag = h.get_diagonal(i).expect("Diagonal should exist");
-        assert!((diag.re - 0.5).abs() < 1e-6, "Diagonal H should be 0.5");
+        assert!(
+            (diag.re - fraction).abs() < 1e-6,
+            "H[{i},{i}] = {diag} vs {fraction}"
+        );
     }
 
     for i in 0..4 {
@@ -91,4 +111,29 @@ fn test_compute_scattered_field() {
 
     assert_eq!((field.len()), 1);
     assert!(field[0].norm() > 1e-10, "Field should be non-zero");
+}
+
+/// The simulation dispatch's problem: the surface of a 6³ grid box with one
+/// Dirichlet node and radiation conditions elsewhere, solved by GMRES to the
+/// dispatch tolerance 5e-4 (the old conjugate-gradient loop returned its last
+/// iterate here without a convergence check, kwavers #1409).
+#[test]
+fn test_grid_box_dirichlet_radiation_solve_converges() {
+    let grid = kwavers_grid::Grid::new(6, 6, 6, 1e-3, 1e-3, 1e-3).unwrap();
+    let mesh = TetrahedralMesh::from_grid_vertices(&grid).unwrap();
+    let k = 2.0 * std::f64::consts::PI * 5e4 / 1500.0;
+    let config = BemConfig {
+        wavenumber: k,
+        tolerance: 5e-4,
+        ..BemConfig::default()
+    };
+    let mut solver = BemSolver::from_mesh(config, &mesh).unwrap();
+    let n = solver.vertices.len();
+    solver
+        .boundary_manager()
+        .add_dirichlet(vec![(0, Complex64::new(1.0, 0.0))]);
+    solver.boundary_manager().add_radiation((1..n).collect());
+    let solution = solver.solve(k, None).unwrap();
+    assert!(solution.boundary_pressure.iter().all(|p| p.is_finite()));
+    assert_eq!(solution.boundary_pressure[0], Complex64::new(1.0, 0.0));
 }
