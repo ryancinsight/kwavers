@@ -35,8 +35,33 @@ pub(crate) use linear_algebra::tv_proximal;
 pub use linear_algebra::PhotoacousticTvReport;
 
 use crate::reconstruction::Reconstructor;
-use kwavers_core::error::KwaversResult;
-use leto::{Array2, Array3};
+use kwavers_core::error::{KwaversError, KwaversResult};
+use leto::{Array2, Array3, ArrayView2};
+
+/// Adapt the trait's `[sensor, time]` record to direct PA methods' `[time, sensor]`.
+fn time_major_view(data: &Array2<f64>) -> KwaversResult<ArrayView2<'_, f64>> {
+    data.view()
+        .transpose([1, 0])
+        .map_err(|_| KwaversError::InvalidInput("invalid photoacoustic record axes".to_owned()))
+}
+
+/// Validate time-major pressure records before invoking spectral kernels.
+fn validate_time_major_record(data: ArrayView2<f64>, sensors: &[[f64; 3]]) -> KwaversResult<()> {
+    if sensors.is_empty() || data.shape()[0] < 2 || data.shape()[1] != sensors.len() {
+        return Err(KwaversError::InvalidInput(
+            "expected time-major photoacoustic record with at least two samples per sensor"
+                .to_owned(),
+        ));
+    }
+    if data.iter().any(|value| !value.is_finite())
+        || sensors.iter().flatten().any(|value| !value.is_finite())
+    {
+        return Err(KwaversError::InvalidInput(
+            "nonfinite photoacoustic pressure or sensor position".to_owned(),
+        ));
+    }
+    Ok(())
+}
 
 impl Reconstructor for PhotoacousticReconstructor {
     fn reconstruct(
@@ -68,13 +93,12 @@ impl Reconstructor for PhotoacousticReconstructor {
                 self.regularize_ubp(volume)
             }
             PhotoacousticAlgorithm::FilteredBackProjection => {
-                self.filtered_back_projection(sensor_data.view(), sensor_positions)
+                self.filtered_on_grid(time_major_view(sensor_data)?, sensor_positions, grid)
             }
-            PhotoacousticAlgorithm::PhotoacousticTimeReversal => {
-                self.time_reversal_reconstruction(sensor_data.view(), sensor_positions, grid)
-            }
+            PhotoacousticAlgorithm::PhotoacousticTimeReversal => self
+                .time_reversal_reconstruction(time_major_view(sensor_data)?, sensor_positions, grid),
             PhotoacousticAlgorithm::FourierDomain => {
-                self.fourier_domain_reconstruction(sensor_data.view(), sensor_positions)
+                self.fourier_on_grid(time_major_view(sensor_data)?, sensor_positions, grid)
             }
             // The trait's record is sensor-major; the solvers take the
             // caller's grid (origin and spacing) and layout.
@@ -103,6 +127,10 @@ impl Reconstructor for PhotoacousticReconstructor {
 #[cfg(test)]
 #[path = "recon_tests.rs"]
 mod recon_tests;
+
+#[cfg(test)]
+#[path = "tests_routing.rs"]
+mod routing_tests;
 
 #[cfg(test)]
 mod tests {
@@ -245,6 +273,7 @@ mod tests {
                 }
                 .linear_problem(data.view(), super::super::ubp::TraceLayout::TimeSensor)
                 .unwrap();
+                let a = a.to_dense();
                 let column = |v: usize| {
                     let norm: f64 = (0..10).map(|r| a[[r, v]] * a[[r, v]]).sum();
                     let proj: f64 = (0..10).map(|r| a[[r, v]] * g[r]).sum();

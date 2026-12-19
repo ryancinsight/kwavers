@@ -560,7 +560,7 @@ yields, upon angular integration $\oint d\Omega$, the sum $\Omega_0 p_0(\mathbf{
 
 ### 10.6.3 Planar and Linear Sensor Geometries
 
-For a planar detector array spanning the $z=0$ plane, $\Omega_0 = 2\pi$ and the back-projection simplifies to a 2D integration. The Fourier-domain equivalent (k-Wave planar reconstruction) is equivalent to a matched filter applied in the $(\mathbf{k}_\perp, \omega)$ domain. This is implemented in `kwavers_solver::inverse::reconstruction::photoacoustic::PhotoacousticReconstructor::fourier_domain_reconstruction`.
+For a planar detector array spanning the $z=0$ plane, $\Omega_0 = 2\pi$ and the back-projection simplifies to a 2D integration. The Fourier-domain equivalent (k-Wave planar reconstruction) is equivalent to a matched filter applied in the $(\mathbf{k}_\perp, \omega)$ domain. The legacy `PhotoacousticReconstructor::fourier_domain_reconstruction` is instead a 2D-ramp, x-only angular-spectrum heuristic restricted to axis-aligned planar detector arrays and zero-origin reconstruction grids; it is not the reference planar inversion. `PlaneRecon` uses approximate universal back-projection.
 
 For a linear array, the 2D cross-sectional image is reconstructed by delay-and-sum (DAS) back-projection:
 
@@ -570,6 +570,32 @@ p_0(\mathbf{r}) = \frac{1}{N_s}\sum_{s=1}^{N_s} w_s\, b\!\left(\mathbf{r}_s,\, \
 $$
 
 where $w_s$ are apodization weights. DAS is the discrete approximation of (10.51) applied to a finite aperture; it degrades for sparse or incomplete apertures.
+
+### 10.6.4 Sparse Time-of-Flight Model and Algebraic Solvers
+
+The model-based and SIRT/ART/OSEM paths share a homogeneous, lossless spherical-projection model. For a signed pressure record starting before the first arrival, the right-hand side is $g=c_s^2\int_0^t p\,dt'$ (cumulative trapezoids, zero at sample 0). The sparse operator $A$ maps voxel initial pressure $x$ to $g$. Its discretization places the voxel at its physical grid coordinate (including origin and spacing), and for detector $s$ distributes its contribution over the two adjacent time samples with the same linear hat kernel used for arrival interpolation. The amplitude is $\Delta V f_s/(4\pi\max(R,R_\mathrm{floor}))$, where $R$ is the detector–voxel distance, $f_s$ the sampling frequency, $\Delta V$ the voxel volume, and $R_\mathrm{floor}=(3\Delta V/(4\pi))^{1/3}$. Arrivals beyond the recorded interval contribute nothing.
+
+Rows are time-major, $i=tN_s+s$, with C-order voxel columns. Leto's row-compressed sparse storage requires $O(N_tN_s+\mathrm{nnz})$ entries, where $\mathrm{nnz}\le 2N_sN_v$; reconstruction does not store a dense transpose or normal matrix. The normalized SIRT sweep is
+
+$$
+x^{k+1}=x^k+\lambda C^{-1}A^T R^{-1}(g-Ax^k),
+\quad R_{ii}=\sum_j A_{ij},\quad C_{jj}=\sum_i A_{ij}.
+$$
+
+The diagonal inverses are zero for unsupported rows and columns. ART instead performs sequential Kaczmarz row projections, using the squared row norm for normalization. Both methods use a relaxation factor in $(0,2)$.
+
+OSEM uses interleaved **sensor** subsets: subset $q$ contains all time samples for detectors $q,q+K,q+2K,\ldots$ for $K$ subsets ($1\le K\le N_s$). Starting from a positive estimate on observable voxels, each subset updates the estimate using its own sensitivity:
+
+$$
+x\leftarrow x\odot
+\frac{A_q^T\left(g_q/(A_qx)\right)}{A_q^T\mathbf{1}}.
+$$
+
+The multiplication and divisions are elementwise, and voxels with zero subset sensitivity are unchanged. The implementation excludes unsupported rows and rejects negative supported integrated measurements; it cannot infer a Poisson likelihood for arbitrary signed pressure or noise. Unlike SIRT/ART, OSEM is multiplicative and does not use the relaxation factor. A nonzero iterative regularization parameter applies a shared rank-generic Neumann smoothness gradient after each complete sweep, based on index-space nearest-neighbor differences (singleton axes contribute no differences); OSEM subsequently enforces nonnegativity. This is distinct from model-based total variation (TV).
+
+For model-based least squares without regularization, the legacy 1% hard singular-value cutoff is retained only for bounded small problems (dense matrix at most 4,194,304 entries, minimum matrix dimension at most 256). Larger systems use the Atlas Athena sparse LSQR solver and must report convergence before returning an image. LSQR solves the untruncated least-squares problem; it is not an exact substitute for the hard spectral cutoff. With positive regularization, the model-based solver uses sparse forward and adjoint applications in its TV optimization and exposes a convergence report; an iteration-capped or stalled image should not be interpreted as converged.
+
+The generic `Reconstructor` trait takes `[n_sensors, n_time]` data and uses the caller's physical grid; the direct PA reconstruction methods take `[n_time, n_sensors]`. Direct methods without a grid argument construct the configured zero-origin grid, whereas time reversal uses the supplied grid. FBP and time reversal honor nonzero origins; the legacy Fourier heuristic explicitly refuses translated grids and unsupported detector geometries.
 
 
 ---
@@ -868,8 +894,10 @@ kwavers_solver::inverse::reconstruction::photoacoustic
 ├── PhotoacousticReconstructor
 │   ├── universal_back_projection      # Theorem 10.7 (§10.6.2)
 │   ├── filtered_back_projection
-│   ├── fourier_domain_reconstruction  # k-space planar algorithm (§10.6.1)
-│   └── time_reversal_reconstruction   # Theorem 10.8 (drives kwavers_solver::forward::pstd)
+│   ├── fourier_domain_reconstruction  # restricted Fourier heuristic (§10.6.3)
+│   ├── iterative_reconstruction       # sparse SIRT/ART/OSEM (§10.6.4)
+│   ├── model_based_reconstruction     # bounded TSVD, sparse LSQR/TV (§10.6.4)
+│   └── time_reversal_reconstruction   # homogeneous time reversal (§10.7)
 └── line_reconstruction::kspace_line_recon               # linear-array k-space FFT reconstruction
 
 kwavers_physics::photoacoustics

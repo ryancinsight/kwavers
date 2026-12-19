@@ -4,8 +4,9 @@
 //! (cylindrical) ramp `|ω|`; the 3D spherical inversion applies `iω` to the
 //! pressure, and a Fourier-slice gridding needs `G = c²P/(iω)`. The angular
 //! spectrum also uses only the sensor's `x` coordinate. Only the wavenumber →
-//! bin mapping and the unshifted FFT order are verified (Refs kwavers#1451);
-//! for a planar array use the Köstli `PlaneRecon` path instead.
+//! bin mapping and the unshifted FFT order are verified (Refs kwavers#1451).
+//! The heuristic accepts only axis-aligned planar arrays on a zero-origin grid.
+//! `PlaneRecon` implements approximate UBP, not the Köstli Fourier inversion.
 //!
 //! References:
 //! - Norton (1980) "Reconstruction from projections"
@@ -13,7 +14,7 @@
 
 use apollo::{fft_1d_leto, Complex64 as ApolloComplex64};
 use kwavers_core::constants::numerical::TWO_PI;
-use kwavers_core::error::KwaversResult;
+use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_core::traversal::zip_mut;
 use kwavers_math::fft::{
     apply_spectral_response_1d, wavenumber_bin_positive_nyquist, wavenumber_vec_positive_nyquist,
@@ -58,12 +59,10 @@ impl FourierReconstructor {
         }
     }
 
-    /// Perform Fourier domain reconstruction using the projection theorem
+    /// Perform the legacy Fourier heuristic on time-major pressure data.
     ///
-    /// This method reconstructs the initial pressure distribution from
-    /// sensor data using the Fourier slice theorem, which states that
-    /// the Fourier transform of a projection equals a slice through
-    /// the Fourier transform of the object.
+    /// The planar restriction prevents silent use for nonplanar arrays; it
+    /// does not make the x-only angular spectrum a reference inversion.
     /// # Errors
     /// - Propagates any [`crate::KwaversError`] returned by called functions.
     ///
@@ -72,8 +71,32 @@ impl FourierReconstructor {
         sensor_data: ArrayView2<f64>,
         sensor_positions: &[[f64; 3]],
     ) -> KwaversResult<Array3<f64>> {
+        super::validate_time_major_record(sensor_data, sensor_positions)?;
         let [n_time, _n_sensors] = sensor_data.shape();
         let [nx, ny, nz] = self.grid_size;
+        if !(self.sound_speed.is_finite()
+            && self.sound_speed > 0.0
+            && self.sampling_frequency.is_finite()
+            && self.sampling_frequency > 0.0
+            && self.grid_spacing.iter().all(|d| d.is_finite() && *d > 0.0))
+            || nx == 0
+            || ny == 0
+            || nz == 0
+            || nx.checked_mul(ny).and_then(|n| n.checked_mul(nz)).is_none()
+        {
+            return Err(KwaversError::InvalidInput(
+                "invalid FourierDomain grid or sampling".to_owned(),
+            ));
+        }
+        // There is no detector-plane rotation in the legacy angular spectrum.
+        // Require one constant Cartesian coordinate; oblique planes are also
+        // unsupported. Do not pretend a nearly planar 3D aperture is planar.
+        let first = sensor_positions[0];
+        if !(0..3).any(|axis| sensor_positions.iter().all(|p| p[axis] == first[axis])) {
+            return Err(KwaversError::FeatureNotAvailable(
+                "FourierDomain heuristic requires an axis-aligned planar sensor array".to_owned(),
+            ));
+        }
 
         // Initialize k-space representation
         let mut k_space = LetoArray3::zeros([nx, ny, nz]);

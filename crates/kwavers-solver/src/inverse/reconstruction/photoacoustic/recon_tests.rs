@@ -116,26 +116,9 @@ fn unregularized_model_based_locates_a_point_source() {
 fn art_and_sirt_locate_a_point_source_from_the_time_resolved_record() {
     let sensors = ring([0.0; 3]);
     let record = gaussian_record([0.0; 3], &sensors);
-    // Landweber (SIRT) converges for λ < 2/σ²_max; ‖A‖²_F bounds σ²_max.
-    let grid = Grid::new(
-        DIMS[0], DIMS[1], DIMS[2], SPACING[0], SPACING[1], SPACING[2],
-    )
-    .unwrap();
-    let model = time_of_flight::TimeOfFlight {
-        grid: &grid,
-        sensors: &sensors,
-        sound_speed: C,
-        sampling_frequency: FS,
-        n_time: N_TIME,
-    }
-    .spherical_projection()
-    .unwrap();
-    let frobenius: f64 = model.iter().map(|a| a * a).sum();
+    // Normalized SIRT and Kaczmarz ART both admit unit relaxation.
     for algorithm in [IterativeAlgorithm::ART, IterativeAlgorithm::SIRT] {
-        let relaxation_factor = match algorithm {
-            IterativeAlgorithm::ART => 1.0,
-            _ => 1.0 / frobenius,
-        };
+        let relaxation_factor = 1.0;
         let algorithm = PhotoacousticAlgorithm::Iterative {
             algorithm,
             iterations: 50,
@@ -187,4 +170,48 @@ fn mismatched_record_is_an_error_not_a_panic() {
     assert!(solver
         .iterative_reconstruction(wrong.view(), &sensors, DIMS)
         .is_err());
+}
+
+
+#[test]
+fn osem_public_routes_reconstruct_integer_arrivals() {
+    let positions = [[-1.0, 0.0, 0.0], [2.0, 0.0, 0.0]];
+    let grid = Grid::new(2, 1, 1, 1.0, 1.0, 1.0).unwrap();
+    let four_pi = 4.0 * std::f64::consts::PI;
+    // Independent spherical projection: each voxel has one integer arrival
+    // per sensor. Invert the trapezoid recurrence to obtain signed pressure.
+    let integrated = [[2.0 / four_pi, 4.0 / (2.0 * four_pi)],
+                      [4.0 / four_pi, 2.0 / (2.0 * four_pi)]];
+    let time_major = Array2::from_shape_fn([3, 2], |[t, s]| match t {
+        0 => 0.0,
+        1 => 2.0 * integrated[s][0],
+        _ => 2.0 * (integrated[s][1] - integrated[s][0]) - 2.0 * integrated[s][0],
+    });
+    let sensor_major = Array2::from_shape_fn([2, 3], |[s, t]| time_major[[t, s]]);
+    for subsets in [1, 2] {
+        let mut config = config(
+            PhotoacousticAlgorithm::Iterative {
+                algorithm: IterativeAlgorithm::OSEM { subsets },
+                iterations: 1,
+                relaxation_factor: 1.0,
+            },
+            &positions,
+        );
+        config.grid_size = [2, 1, 1];
+        config.grid_spacing = [1.0; 3];
+        config.sound_speed = 1.0;
+        config.sampling_frequency = 1.0;
+        let solver = PhotoacousticReconstructor::new(config);
+        let a = solver.iterative_reconstruction(time_major.view(), &positions, [2, 1, 1]).unwrap();
+        let general = ReconstructionConfig {
+            sound_speed: 1.0,
+            sampling_frequency: 1.0,
+            ..ReconstructionConfig::default()
+        };
+        let b = solver.reconstruct(&sensor_major, &positions, &grid, &general).unwrap();
+        for (actual, expected) in a.iter().zip([2.0, 4.0]) {
+            assert!((actual - expected).abs() < 1e-12);
+        }
+        assert_eq!(a, b);
+    }
 }

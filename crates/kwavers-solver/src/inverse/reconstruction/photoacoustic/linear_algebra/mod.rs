@@ -5,9 +5,11 @@
 //!
 //! - `tikhonov` — Tikhonov regularized least squares (CGNE).
 //! - `tv_l1` — Total Variation (ISTA) and L1/Lasso (FISTA) regularization.
-//! - `svd` — Truncated SVD on Leto's Golub–Reinsch SVD.
+//! - `svd` — Bounded truncated SVD on Leto's Golub–Reinsch SVD.
+//! - `sparse_lsqr` — Large unregularized least-squares on Athena.
 
 mod svd;
+mod sparse_lsqr;
 mod tikhonov;
 mod tv_l1;
 

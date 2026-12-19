@@ -28,8 +28,9 @@ pub enum PhotoacousticAlgorithm {
     FilteredBackProjection,
     /// Time reversal reconstruction
     PhotoacousticTimeReversal,
-    /// Fourier domain reconstruction (heuristic: 2D ramp kernel and an
-    /// x-only angular spectrum; not a reference 3D inversion).
+    /// Fourier domain reconstruction on axis-aligned planar sensor geometry
+    /// (heuristic: 2D ramp kernel and x-only angular spectrum; not a reference
+    /// 3D inversion). Nonplanar and oblique geometries are refused.
     FourierDomain,
     /// Iterative reconstruction (SIRT/ART)
     Iterative {
@@ -225,7 +226,7 @@ impl PhotoacousticReconstructor {
         }
     }
 
-    /// Filtered back-projection algorithm
+    /// Filtered back-projection algorithm for a time-major pressure record.
     /// # Errors
     /// - Propagates any [`crate::KwaversError`] returned by called functions.
     ///
@@ -234,16 +235,25 @@ impl PhotoacousticReconstructor {
         sensor_data: ArrayView2<f64>,
         sensor_positions: &[[f64; 3]],
     ) -> KwaversResult<Array3<f64>> {
-        // Apply FBP filter
+        let grid = self.grid_of_size(self.config.grid_size)?;
+        self.filtered_on_grid(sensor_data, sensor_positions, &grid)
+    }
+
+    pub(super) fn filtered_on_grid(
+        &self,
+        sensor_data: ArrayView2<f64>,
+        sensor_positions: &[[f64; 3]],
+        grid: &Grid,
+    ) -> KwaversResult<Array3<f64>> {
+        super::validate_time_major_record(sensor_data, sensor_positions)?;
         let filtered_data = self
             .filters
             .apply_fbp_filter(&sensor_data.to_contiguous())?;
 
         // The FBP filter already supplies its own spectral weighting. Do not
         // silently compose it with the universal pressure-derivative operator.
-        let grid = self.grid_of_size(self.config.grid_size)?;
         let mut volume = project_points(
-            &grid,
+            grid,
             filtered_data.view(),
             TraceLayout::TimeSensor,
             sensor_positions,
@@ -257,7 +267,7 @@ impl PhotoacousticReconstructor {
         Ok(volume)
     }
 
-    /// Time reversal reconstruction
+    /// Time reversal reconstruction for a time-major pressure record.
     /// # Errors
     /// - Returns [`Err`] if an internal constraint is violated.
     ///
@@ -267,9 +277,9 @@ impl PhotoacousticReconstructor {
         sensor_positions: &[[f64; 3]],
         grid: &Grid,
     ) -> KwaversResult<Array3<f64>> {
-        // Use proper k-space time reversal implementation
+        let (nx, ny, nz) = grid.dimensions();
         let time_reversal = PhotoacousticTimeReversal::new(
-            self.config.grid_size,
+            [nx, ny, nz],
             self.config.sound_speed,
             self.config.sampling_frequency,
             sensor_data.shape()[0],
@@ -278,18 +288,37 @@ impl PhotoacousticReconstructor {
         time_reversal.reconstruct(sensor_data, sensor_positions, grid)
     }
 
-    /// Fourier domain reconstruction
+    /// Fourier domain heuristic for a time-major pressure record and an
+    /// axis-aligned planar sensor array.
     /// # Errors
-    /// - Returns [`Err`] if an internal constraint is violated.
+    /// Invalid input, or unsupported geometry (see the algorithm variant).
     ///
     pub fn fourier_domain_reconstruction(
         &self,
         sensor_data: ArrayView2<f64>,
         sensor_positions: &[[f64; 3]],
     ) -> KwaversResult<Array3<f64>> {
+        let grid = self.grid_of_size(self.config.grid_size)?;
+        self.fourier_on_grid(sensor_data, sensor_positions, &grid)
+    }
+
+    pub(super) fn fourier_on_grid(
+        &self,
+        sensor_data: ArrayView2<f64>,
+        sensor_positions: &[[f64; 3]],
+        grid: &Grid,
+    ) -> KwaversResult<Array3<f64>> {
+        // The legacy spectrum has no translated-image phase convention.
+        if grid.origin != [0.0; 3] {
+            return Err(KwaversError::FeatureNotAvailable(
+                "FourierDomain heuristic requires a zero-origin reconstruction grid".to_owned(),
+            ));
+        }
+        let (nx, ny, nz) = grid.dimensions();
+        let (dx, dy, dz) = grid.spacing();
         let fourier = FourierReconstructor::new(
-            self.config.grid_size,
-            self.config.grid_spacing,
+            [nx, ny, nz],
+            [dx, dy, dz],
             self.config.sound_speed,
             self.config.sampling_frequency,
         );
@@ -344,8 +373,11 @@ impl PhotoacousticReconstructor {
     ///
     /// Solves the shared time-of-flight model on the configured physical grid
     /// for the time-major (`[n_time, n_sensors]`) pressure record. The report is
-    /// `None` for the direct truncated-SVD path. The TV path returns its latest
-    /// finite image after convergence, budget exhaustion, or stalled descent.
+    /// `None` for the unregularized path: bounded small systems retain the
+    /// direct 1%-cutoff truncated SVD; larger systems use converged sparse
+    /// least squares (LSQR), which is not a hard spectral truncation.
+    /// The TV path returns its latest finite image after convergence, budget
+    /// exhaustion, or stalled descent.
     /// Inspect the termination to distinguish these outcomes.
     ///
     /// # Errors
@@ -372,6 +404,13 @@ impl PhotoacousticReconstructor {
         sensor_positions: &[[f64; 3]],
         grid: &Grid,
     ) -> KwaversResult<(Array3<f64>, Option<PhotoacousticTvReport>)> {
+        if !self.config.regularization_parameter.is_finite()
+            || self.config.regularization_parameter < 0.0
+        {
+            return Err(KwaversError::InvalidInput(
+                "PA model-based regularization must be finite and nonnegative".to_owned(),
+            ));
+        }
         let (forward_model, b) = TimeOfFlight {
             grid,
             sensors: sensor_positions,
@@ -384,7 +423,7 @@ impl PhotoacousticReconstructor {
 
         let (solution, report) = if self.config.regularization_parameter > 0.0 {
             // Total Variation regularization for edge preservation.
-            let (image, report) = self.linear_solver.solve_tv_regularized(
+            let (image, report) = self.linear_solver.solve_sparse_tv_regularized(
                 &forward_model,
                 b.view(),
                 self.config.regularization_parameter,
@@ -392,12 +431,7 @@ impl PhotoacousticReconstructor {
             )?;
             (image, Some(report))
         } else {
-            let truncation = 0.01;
-            let image = PhotoacousticLinearSolver::solve_truncated_svd(
-                &forward_model,
-                b.view(),
-                truncation,
-            )?;
+            let image = self.linear_solver.solve_unregularized(forward_model, &b)?;
             (image, None)
         };
         Ok((volume_from_voxels(grid, &solution)?, report))
