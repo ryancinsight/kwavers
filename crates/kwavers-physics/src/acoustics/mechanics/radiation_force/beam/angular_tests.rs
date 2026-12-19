@@ -64,7 +64,7 @@ fn plane_wave_force_rotates_with_propagation() {
 
 fn quadrature(beam: &BeamShapeCoefficients, model: &SphereModel, ka: f64, cap: usize) -> [f64; 3] {
     let s = scattering_coefficients(model, &HostMedium::water(), ka, cap).unwrap();
-    let (nodes, weights) = gauss_legendre(cap + 3);
+    let (nodes, weights) = leto_ops::gauss_legendre_nodes_weights(cap + 3).unwrap();
     let count = 2 * cap + 5;
     let dphi = TAU / count as f64;
     let mut force = [0.0; 3];

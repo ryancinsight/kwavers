@@ -1,5 +1,5 @@
 use super::*;
-use crate::forward::bem::geometry::{dot, scale, sub, triangle_characteristic_length};
+use crate::forward::bem::geometry::{add, cross, dot, scale, sub, triangle_characteristic_length};
 use crate::forward::bem::integrals::{element_moments, Admissibility};
 use crate::forward::bem::quadrature::integrate_shape_weighted;
 use kwavers_math::fft::Complex64;
@@ -41,12 +41,17 @@ fn rules_are_exact_to_their_degree() {
     }
 }
 
-/// The ladder's phase limits are the error model's, and the chosen rule
-/// grows with the phase.
+/// The ladder's phase limits are the error model's (the 7-point rung's at
+/// half the tolerance), and the chosen rule grows with the phase.
 #[test]
 fn ladder_follows_the_error_model() {
     for (&degree, &(limit, _)) in DEGREES.iter().zip(&LADDER) {
-        let model = max_phase(degree, PHASE_TOLERANCE);
+        let tolerance = if degree == 5 {
+            0.5 * PHASE_TOLERANCE
+        } else {
+            PHASE_TOLERANCE
+        };
+        let model = max_phase(degree, tolerance);
         assert!(
             (limit - model).abs() < 1e-6 * model,
             "{degree}: {limit} vs {model}"
@@ -58,51 +63,80 @@ fn ladder_follows_the_error_model() {
     assert_eq!(rule_for_phase(1e3).len(), MAX_RULE_POINTS);
 }
 
-/// Each rung meets the tolerance at the largest phase it is chosen for:
-/// the shape moments ∫ λ_m e^{ik ŝ·y} dA of a plane wave over a triangle,
-/// at k·D on the rung's limit and for directions along each edge and
-/// oblique to the plane, against the degree-14 rule on 4⁴ sub-triangles.
-/// The 7-point rule alone at k·D = 2.4 errs by 4.0e-4 here.
-#[test]
-fn every_rung_meets_the_tolerance_at_its_phase_limit() {
-    let nodes = [[0.1, -0.2, 0.0], [1.2, 0.1, 0.1], [0.3, 0.9, -0.1]];
+/// Triangles of every shape a mesh may hold: the skewed test triangle,
+/// equilateral, right, obtuse (120°), and right-angled needles of aspect 20
+/// and 500 (the needle is the 7-point rule's worst case, kwavers #1916).
+fn shapes() -> [[[f64; 3]; 3]; 6] {
+    let h = 3f64.sqrt() / 2.0;
+    [
+        [[0.1, -0.2, 0.0], [1.2, 0.1, 0.1], [0.3, 0.9, -0.1]],
+        [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.5, h, 0.0]],
+        [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+        [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [-0.5, h, 0.0]],
+        [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.05, 0.0]],
+        [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.002, 0.0]],
+    ]
+}
+
+/// Largest relative error of the shape moments ∫ λ_m e^{ik ŝ·y} dA of a
+/// plane wave over `nodes` by `rule` at k·D = `phase`, over directions along
+/// each edge, 18 in-plane directions 10° apart and two oblique ones, against
+/// the degree-14 rule on 4⁴ sub-triangles.
+fn plane_wave_error(nodes: [[f64; 3]; 3], phase: f64, rule: &[QuadPoint]) -> f64 {
     let diameter = triangle_characteristic_length(nodes[0], nodes[1], nodes[2]);
     let unit = |v: [f64; 3]| scale(v, 1.0 / dot(v, v).sqrt());
-    let directions = [
-        unit(sub(nodes[1], nodes[0])),
+    let (e1, e2) = (sub(nodes[1], nodes[0]), sub(nodes[2], nodes[0]));
+    let normal = unit(cross(e1, e2));
+    let (u, w) = (unit(e1), cross(normal, unit(e1)));
+    let mut directions = vec![
+        u,
         unit(sub(nodes[2], nodes[1])),
         unit(sub(nodes[0], nodes[2])),
         unit([1.0, 1.0, 1.0]),
+        unit(add(u, normal)),
     ];
+    directions.extend((0..18).map(|i| {
+        let angle = f64::from(i) * std::f64::consts::PI / 18.0;
+        add(scale(u, angle.cos()), scale(w, angle.sin()))
+    }));
     let reference_rule = Admissibility {
         ratio: 0.0,
         max_depth: 4,
         wavenumber: 1e6,
     };
-    let error_at = |phase: f64, rule: &[QuadPoint]| {
-        let k = phase / diameter;
-        directions
-            .iter()
-            .map(|&s| {
-                let wave = |y: [f64; 3]| [Complex64::new(0.0, k * dot(s, y)).exp()];
-                let [got] = integrate_shape_weighted(wave, nodes, rule);
-                let [reference] = element_moments(wave, nodes, [0.0, 0.0, 10.0], reference_rule);
-                let scale = reference.iter().map(|v| v.norm()).fold(0.0, f64::max);
-                got.iter()
-                    .zip(&reference)
-                    .map(|(a, b)| (a - b).norm() / scale)
-                    .fold(0.0, f64::max)
-            })
-            .fold(0.0, f64::max)
-    };
-    for &(limit, rule) in &LADDER {
-        let err = error_at(limit, rule);
-        assert!(
-            err <= PHASE_TOLERANCE,
-            "{}-point rule at k·D = {limit}: {err:.2e}",
-            rule.len()
-        );
+    let k = phase / diameter;
+    directions
+        .iter()
+        .map(|&s| {
+            let wave = |y: [f64; 3]| [Complex64::new(0.0, k * dot(s, y)).exp()];
+            let [got] = integrate_shape_weighted(wave, nodes, rule);
+            let [reference] = element_moments(wave, nodes, [0.0, 0.0, 10.0], reference_rule);
+            let scale = reference.iter().map(|v| v.norm()).fold(0.0, f64::max);
+            got.iter()
+                .zip(&reference)
+                .map(|(a, b)| (a - b).norm() / scale)
+                .fold(0.0, f64::max)
+        })
+        .fold(0.0, f64::max)
+}
+
+/// Each rung meets the tolerance at the largest phase it is chosen for, on
+/// every shape of [`shapes`], needles included (the 7-point rule at the
+/// model's limit 1.296 erred by 1.5e-5 on the aspect-20 needle; at its
+/// rung's limit 1.155 it errs by 8.5e-6, kwavers #1916). The
+/// 7-point rule alone at k·D = 2.4 errs by 4.0e-4 on the skewed triangle.
+#[test]
+fn every_rung_meets_the_tolerance_at_its_phase_limit() {
+    for nodes in shapes() {
+        for &(limit, rule) in &LADDER {
+            let err = plane_wave_error(nodes, limit, rule);
+            assert!(
+                err <= PHASE_TOLERANCE,
+                "{}-point rule at k·D = {limit} on {nodes:?}: {err:.2e}",
+                rule.len()
+            );
+        }
     }
-    let fixed = error_at(2.4, LADDER[0].1);
+    let fixed = plane_wave_error(shapes()[0], 2.4, LADDER[0].1);
     assert!(fixed > 1e-4, "7-point rule at k·D = 2.4: {fixed:.2e}");
 }

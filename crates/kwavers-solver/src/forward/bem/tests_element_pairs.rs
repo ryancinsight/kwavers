@@ -252,8 +252,12 @@ fn adjoint_moments_are_transposed_double_layer_moments() {
 }
 
 /// Disjoint pairs against a finer subdivision (η = 0.2, rules and
-/// wavelength splits chosen for four times the phase): 2.3e-8 for a pair
-/// 0.25 apart (one triangle above the other, outer rule refined), 1.3e-6
+/// wavelength splits chosen for four times the phase): 1.2e-7 for a pair
+/// 0.25 apart (one triangle above the other, outer rule refined; 2.3e-8
+/// while the 7-point rule also took the inner half-panels at k·D = 1.22,
+/// which the degree-6 rule takes since its rung was lowered to 1.15 for
+/// needles, kwavers #1916: both are the near-field error of the η rule,
+/// far below the 1e-5 tolerance), 1.3e-6
 /// for one about its own size away (the η = ½ rule's distance error, as
 /// before), and for a far pair 2.6e-6 at k·diameter = 0.6, 1.9e-8 at
 /// k·diameter = 2.4 (under three elements per wavelength, degree-8 rules)
@@ -264,7 +268,7 @@ fn disjoint_pairs_match_subdivided_reference() {
     let rules = SauterSchwab::new(5).unwrap();
     let shift = |d: [f64; 3]| TRIANGLE.map(|p| add(p, d));
     for (offset, k, tolerance) in [
-        ([0.0, 0.0, 0.25], K, 1e-7),
+        ([0.0, 0.0, 0.25], K, 2e-7),
         ([1.4, 0.2, 0.6], K, 2e-6),
         ([4.0, -3.0, 2.0], 0.5, 3e-6),
         ([4.0, -3.0, 2.0], K, 1e-7),
@@ -312,4 +316,52 @@ fn touching_pair_orders_follow_the_phase() {
             }
         }
     }
+}
+
+/// A vertex-adjacent pair of equilateral triangles of unit diameter, the
+/// relation and shape on which the Sauter–Schwab order model is tightest.
+fn equilateral_vertex_pair() -> (FlatTriangle, FlatTriangle, PairRelation) {
+    let h = 3f64.sqrt();
+    let x = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.5, 0.5 * h, 0.0]];
+    let y = [x[2], [1.0, h, 0.0], [0.0, h, 0.05]];
+    let relation = PairRelation::of([0, 1, 2], [2, 6, 7]);
+    (FlatTriangle::new(x), FlatTriangle::new(y), relation)
+}
+
+/// Past the former cap of order 10 (phase 16.5) the ladder keeps raising
+/// the order, so the vertex pair stays within the tolerance of order 18 up
+/// to k·D = 12 (phase 24); order 10 errs by 2.1e-4 at phase 20 and 3.5e-3
+/// at phase 24 (kwavers #1916). The model in k·(D_x + D_y) is not loose:
+/// the order a model in k·max(D_x, D_y) would pick errs by 1.2e-3 at
+/// k·D = 5.
+#[test]
+fn touching_pair_orders_escalate_with_the_phase() {
+    use crate::forward::bem::sauter_schwab::{order_for_phase, SauterSchwabLadder};
+    use crate::forward::bem::triangle_rules::PHASE_TOLERANCE;
+    let (x, y, relation) = equilateral_vertex_pair();
+    let finest = SauterSchwab::new(18).unwrap();
+    let error = |k: f64, order: usize| {
+        let rules = SauterSchwab::new(order).unwrap();
+        let got = pair_moments(k, &x, &y, relation, &rules);
+        let best = pair_moments(k, &x, &y, relation, &finest);
+        max_relative(&got, &best, SINGLE).max(max_relative(&got, &best, DOUBLE))
+    };
+    for kd in [4.0, 5.0, 8.0, 10.0, 12.0] {
+        let k = kd / x.diameter.max(y.diameter);
+        let phase = k * (x.diameter + y.diameter);
+        let ladder = SauterSchwabLadder::new(phase).unwrap();
+        let order = order_for_phase(phase);
+        let got = pair_moments(k, &x, &y, relation, ladder.for_phase(phase));
+        let best = pair_moments(k, &x, &y, relation, &finest);
+        let err = max_relative(&got, &best, SINGLE).max(max_relative(&got, &best, DOUBLE));
+        assert!(
+            err < PHASE_TOLERANCE,
+            "k·D = {kd}, order {order}: {err:.2e}"
+        );
+    }
+    let k = 10.0 / x.diameter;
+    assert!(error(k, 10) > 1e-4, "order 10 at k·D = 10");
+    let k = 5.0 / x.diameter;
+    assert_eq!(order_for_phase(k * x.diameter.max(y.diameter)), 6);
+    assert!(error(k, 6) > 1e-4, "order 6 at k·D = 5");
 }

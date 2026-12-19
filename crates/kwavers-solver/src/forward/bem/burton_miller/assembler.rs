@@ -12,12 +12,7 @@ use crate::forward::bem::integrals::{element_moments, Admissibility};
 use crate::forward::bem::kernels::{
     boundary_kernels, static_double_layer, ADJOINT, DOUBLE, HYPERSINGULAR, SINGLE,
 };
-use crate::forward::bem::singular::{duffy_moments, UnitGaussLegendre};
-
-/// Gauss–Legendre order of the Duffy rule on each singular sub-triangle.
-const DUFFY_ORDER: usize = 8;
-/// Gauss–Legendre order of the one-dimensional finite-part integral.
-const FINITE_PART_ORDER: usize = 16;
+use crate::forward::bem::singular::{duffy_moments, singular_orders, UnitGaussLegendre};
 
 /// The one boundary-element assembler of the BEM module: `BemSolver`'s CBIE
 /// and its Burton–Miller rigid-scattering solve both build their operators
@@ -41,6 +36,9 @@ const FINITE_PART_ORDER: usize = 16;
 /// | off the element | adaptive subdivision, Dunavant rule of degree 5–14 by k·D (`integrals.rs`) |
 /// | at an element vertex (nodal) | Duffy rule (`singular.rs`); K = 0 on a flat element |
 /// | inside the element (discontinuous) | Duffy for S, K = K' = 0, Guiggiani finite part for T (`hypersingular.rs`) |
+///
+/// The singular rules take the order the largest element's k·D needs
+/// (`singular::singular_orders`).
 ///
 /// [`Discretisation::GalerkinLinear`] tests the same equation with the hat
 /// functions instead: `H = ½M + σK + αT`, `G = σS + α(K' − σ½M)` with the
@@ -140,10 +138,12 @@ impl BurtonMillerAssembler {
             let (h, g) = assemble_galerkin(k, vertices, elements, h_weights, g_weights)?;
             return Ok(BoundarySystem { h, g, layout });
         }
-        let duffy = UnitGaussLegendre::new(DUFFY_ORDER)?;
-        let finite_part = UnitGaussLegendre::new(FINITE_PART_ORDER)?;
         let n = layout.len();
         let shapes = FlatTriangle::mesh(vertices, elements);
+        let largest = shapes.iter().map(|s| s.diameter).fold(0.0, f64::max);
+        let [duffy_order, finite_part_order] = singular_orders(k * largest);
+        let duffy = UnitGaussLegendre::new(duffy_order)?;
+        let finite_part = UnitGaussLegendre::new(finite_part_order)?;
         let rows: Vec<usize> = (0..n).collect();
         let row_data = map_collect_with::<Adaptive, _, _, _>(&rows, |&i| {
             self.assemble_row(i, elements, &shapes, &layout, &duffy, &finite_part)
