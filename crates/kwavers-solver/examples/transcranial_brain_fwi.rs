@@ -207,8 +207,9 @@ fn main() {
                 &grid,
             )
             .expect("PnP masked FWI burst");
-        recon_pnp =
-            tv_denoise_chambolle(&recon_pnp, 0.4, 60, Some(&skull_mask)).expect("TV denoise");
+        recon_pnp = tv_denoise_chambolle(&recon_pnp, 0.4, 60, Some(&skull_mask))
+            .expect("TV denoise")
+            .0;
     }
 
     // Brain-region accuracy (skull excluded): RMS error, lesion-peak recovery,
