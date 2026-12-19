@@ -5,7 +5,7 @@
 use aequitas::systems::si::quantities::TemperatureDifference;
 use aequitas::systems::si::units::Kelvin;
 
-use super::pulser::{pulser_dissipation, PulserOp};
+use super::pulser::{pulser_dissipation, OutputStage, PulserOp};
 use super::rating::max_safe_duty;
 use super::reactive::{driver_efficiency, load_quality_factor, tuning_inductor_h};
 use super::scheme::SwitchingScheme;
@@ -45,7 +45,7 @@ pub fn sweep_driver_loss(
     n_points: usize,
     c_load_f: f64,
     v_pp: f64,
-    r_on_ohm: f64,
+    output: OutputStage,
     r_series_ohm: f64,
     q_g_c: f64,
     v_gate: f64,
@@ -68,7 +68,7 @@ pub fn sweep_driver_loss(
                 c_load_f,
                 v_pp,
                 scheme,
-                r_on_ohm,
+                output,
                 r_series_ohm,
                 q_g_c,
                 v_gate,

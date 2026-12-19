@@ -6,7 +6,8 @@
 use aequitas::systems::si::quantities::ElectricPotential;
 
 use crate::driver::{
-    select_scheme, LevelChoice, PulserOp, SwitchingScheme, VoltageDerating, VoltageRange,
+    select_scheme, LevelChoice, OutputStage, PulserOp, SwitchingScheme, VoltageDerating,
+    VoltageRange,
 };
 
 /// Clamp/body-diode reverse-recovery charge (C) the loss model assumes for every catalogued part;
@@ -161,7 +162,7 @@ impl PulserIc {
             c_load_f,
             v_pp,
             scheme,
-            r_on_ohm: self.r_on_ohm,
+            output: OutputStage::resistive(self.r_on_ohm),
             r_series_ohm,
             q_g_c: self.q_g_nc * 1.0e-9,
             v_gate: self.v_gate_v,

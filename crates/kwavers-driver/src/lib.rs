@@ -70,8 +70,8 @@ pub use driver::{
     find_best_freq, load_quality_factor, max_safe_duty, power_rating_check, pulser_dissipation,
     reactive_drive_power_w, ringdown_cycles, sweep_driver_loss, switching_node_ringing_v,
     thermally_derated_efficiency, tuning_inductor_h, ComponentComparison, FreqSweepPoint,
-    LevelChoice, MultiLevelDrive, PowerRatingReport, PulserDissipation, PulserOp, SwitchingScheme,
-    VoltageDerating, VoltageRange,
+    LevelChoice, MultiLevelDrive, OutputPath, OutputStage, PowerRatingReport, PulserDissipation,
+    PulserOp, SwitchingScheme, VoltageDerating, VoltageRange,
 };
 pub use error::{Error, Result};
 pub use fabrication::{fabrication_readiness, is_exact_footprint, FabReadiness};

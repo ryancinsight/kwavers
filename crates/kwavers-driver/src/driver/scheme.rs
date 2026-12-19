@@ -124,6 +124,18 @@ impl SwitchingScheme {
         )
     }
 
+    /// Voltage step (V) of one edge of this waveform at `v_pp`: `V_pp/(N − 1)`, every level
+    /// being equally spaced (the whole swing for two levels, half for return-to-zero, a quarter
+    /// for five levels). It sets the current an edge asks of the output (#1920). `NaN` for fewer
+    /// than two levels.
+    #[must_use]
+    pub fn edge_step(self, v_pp: f64) -> f64 {
+        match self.n_levels() {
+            n if n >= 2 => v_pp / (n - 1) as f64,
+            _ => f64::NAN,
+        }
+    }
+
     /// Dynamic loss as a fraction of the two-level `C·V_pp²` per cycle: 1, ½, or
     /// `½·(1 − η_cr·(1 − 2/(N − 1)))`.
     #[must_use]

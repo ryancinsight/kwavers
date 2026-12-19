@@ -31,8 +31,9 @@
 //!
 //! Carved by **physics role**. Plain backticks name the slice-private submodules; the
 //! public items each hosts stay clickable.
-//! * `pulser` — the core loss model: [`PulserOp`] operating point → [`PulserDissipation`] breakdown
-//!   via [`pulser_dissipation`].
+//! * `pulser` — the core loss model: [`PulserOp`] operating point (with its [`OutputStage`] of
+//!   charge and discharge [`OutputPath`]s) → [`PulserDissipation`] breakdown via
+//!   [`pulser_dissipation`].
 //! * `reactive` — matching-network / reactive-drive / ringdown math
 //!   ([`tuning_inductor_h`], [`load_quality_factor`], [`damping_resistor_ohm`], [`ringdown_cycles`],
 //!   [`reactive_drive_power_w`], [`driver_efficiency`], [`switching_node_ringing_v`]).
@@ -57,9 +58,11 @@ mod voltage_range;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod tests_saturation;
 
 pub use compare::{compare_driver_ics_at, ComponentComparison};
-pub use pulser::{pulser_dissipation, PulserDissipation, PulserOp};
+pub use pulser::{pulser_dissipation, OutputPath, OutputStage, PulserDissipation, PulserOp};
 pub use rating::{
     chip_power_rating_w, max_safe_duty, power_rating_check, thermally_derated_efficiency,
     PowerOverload, PowerRatingReport,

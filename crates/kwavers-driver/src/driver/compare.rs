@@ -5,7 +5,7 @@
 use aequitas::systems::si::quantities::TemperatureDifference;
 use aequitas::systems::si::units::Kelvin;
 
-use super::pulser::{pulser_dissipation, PulserOp};
+use super::pulser::{pulser_dissipation, OutputStage, PulserOp};
 use super::rating::max_safe_duty;
 use super::reactive::{driver_efficiency, load_quality_factor, tuning_inductor_h};
 use super::scheme::SwitchingScheme;
@@ -36,9 +36,10 @@ pub struct ComponentComparison {
 }
 
 /// Compare multiple driver ICs at one operating point.
-/// Accepts a list of `(name, r_on, q_g, scheme)` tuples: each IC is evaluated with the drive
+/// Accepts a list of `(name, output, q_g, scheme)` tuples: each IC is evaluated with the drive
 /// waveform it runs (its catalogued default is `PulserIc::default_scheme`), not an assumed
-/// two-level one (#1875).
+/// two-level one (#1875), through its output stage (a catalogued part's
+/// [`crate::DriveMode::output`], or [`OutputStage::resistive`] for a bare on-resistance, #1920).
 #[must_use]
 #[allow(clippy::too_many_arguments)] // physics kernel: each argument is an irreducible input.
 pub fn compare_driver_ics_at(
@@ -51,17 +52,17 @@ pub fn compare_driver_ics_at(
     p_acoustic_w: f64,
     thermal_limit: TemperatureDifference,
     duty: f64,
-    ics: &[(&str, f64, f64, SwitchingScheme)],
+    ics: &[(&str, OutputStage, f64, SwitchingScheme)],
 ) -> Vec<ComponentComparison> {
     ics.iter()
-        .map(|&(name, r_on, q_g, scheme)| {
+        .map(|&(name, output, q_g, scheme)| {
             let op = PulserOp {
                 drive_hz: freq_hz,
                 duty,
                 c_load_f,
                 v_pp,
                 scheme,
-                r_on_ohm: r_on,
+                output,
                 r_series_ohm,
                 q_g_c: q_g,
                 v_gate,
