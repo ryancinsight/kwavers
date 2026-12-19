@@ -20,7 +20,14 @@
 
 use aequitas::systems::si::quantities::ElectricPotential;
 
-use crate::driver::VoltageRange;
+use crate::driver::{const_rating, VoltageRange};
+
+/// `±100 V`, the MAX14815 and external-diode ratings.
+const BIPOLAR_100_V: VoltageRange =
+    const_rating(VoltageRange::bipolar(ElectricPotential::from_base(100.0)));
+/// `0 to +150 V`, the HV7355 limiter rating.
+const UNIPOLAR_150_V: VoltageRange =
+    const_rating(VoltageRange::unipolar(ElectricPotential::from_base(150.0)));
 
 /// T/R switch configuration.
 #[derive(Debug, Clone, Copy)]
@@ -47,7 +54,7 @@ pub fn tr_switch_profiles() -> Vec<(&'static str, TrSwitchConfig)> {
                 clamp_v: 1.5,
                 r_on_ohm: 12.0,
                 c_off_pf: 2.5,
-                rating: VoltageRange::bipolar(ElectricPotential::from_base(100.0)),
+                rating: BIPOLAR_100_V,
                 integrated: true,
             },
         ),
@@ -57,7 +64,7 @@ pub fn tr_switch_profiles() -> Vec<(&'static str, TrSwitchConfig)> {
                 clamp_v: 0.7,
                 r_on_ohm: 5.0,
                 c_off_pf: 1.5,
-                rating: VoltageRange::bipolar(ElectricPotential::from_base(100.0)),
+                rating: BIPOLAR_100_V,
                 integrated: false,
             },
         ),
@@ -67,7 +74,7 @@ pub fn tr_switch_profiles() -> Vec<(&'static str, TrSwitchConfig)> {
                 clamp_v: 1.8,
                 r_on_ohm: 15.0,
                 c_off_pf: 3.0,
-                rating: VoltageRange::unipolar(ElectricPotential::from_base(150.0)),
+                rating: UNIPOLAR_150_V,
                 integrated: false,
             },
         ),
@@ -182,6 +189,7 @@ mod tests {
             "a unipolar limiter takes no −75 V"
         );
         assert!(tr_adequate(&max15, excursion("MAX14815", 200.0)));
-        assert!(!tr_adequate(&max15, VoltageRange::bipolar(v(125.0))));
+        let over = VoltageRange::bipolar(v(125.0)).expect("finite, non-negative peak");
+        assert!(!tr_adequate(&max15, over));
     }
 }

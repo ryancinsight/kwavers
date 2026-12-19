@@ -3,7 +3,7 @@
 
 use aequitas::systems::si::quantities::ElectricPotential;
 
-use crate::driver::{pulser_dissipation, LevelChoice, PulserOp, SwitchingScheme};
+use crate::driver::{pulser_dissipation, LevelChoice, SwitchingScheme};
 
 use super::catalog::available_pulsers;
 use super::pulser_ic::{board_area_per_n_channels_mm2, StockStatus};
@@ -82,18 +82,14 @@ pub fn compare_pulsers_at_levels(
         .filter_map(|ic| ic.scheme_for(levels, v_pp).map(|scheme| (ic, scheme)))
         .map(|(ic, scheme)| {
             let ics_required = n_channels.div_ceil(ic.channels);
-            let op = PulserOp {
-                drive_hz: f_drive_mhz * 1.0e6,
-                duty,
-                c_load_f: c_load_pf * 1.0e-12,
-                v_pp: v_pp.into_base(),
+            let op = ic.operating_point(
                 scheme,
-                r_on_ohm: ic.r_on_ohm,
-                r_series_ohm: 56.0,
-                q_g_c: ic.q_g_nc * 1.0e-9,
-                v_gate: ic.v_gate_v,
-                q_rr_c: 5.0e-9,
-            };
+                f_drive_mhz * 1.0e6,
+                duty,
+                c_load_pf * 1.0e-12,
+                v_pp.into_base(),
+                56.0,
+            );
             let diss = pulser_dissipation(&op);
 
             let total_dissipation_w = diss.device_total * ics_required as f64 * ic.channels as f64;

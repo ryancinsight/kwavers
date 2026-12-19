@@ -202,9 +202,9 @@ fn v2_budget(m: &DriverManifest) -> EnergyBudgetReport {
     let inputs = EnergyBudgetInputs {
         c_load_f: 50e-12,
         pulser: crate::find_pulser("HV7355K6-G").expect("catalogued"),
-        r_on_ohm: 8.0,
         r_series_ohm: 56.0,
-        drive_scheme: crate::SwitchingScheme::TwoLevel,
+        drive: crate::LevelChoice::Levels(2),
+        voltage_derating: crate::VoltageDerating::NONE,
         ampacity_headroom_a: 8.0,
         damping_footprint: ResistorPackage::Smd4527,
     };

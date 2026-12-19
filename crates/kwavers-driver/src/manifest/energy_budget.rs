@@ -3,13 +3,17 @@
 //! consumes), and [`DriverManifest::validate_v2_energy_budget`] — the routed-ampacity / per-tile
 //! dissipation gate that ties acoustic accounting to the copper place-and-route actually emitted.
 
+use aequitas::systems::si::quantities::ElectricPotential;
+
+use crate::driver::{LevelChoice, SwitchingScheme, VoltageDerating};
 use crate::ssot::{CHANNELS_PER_TILE_V2, TX_LANES_V2};
 
 use super::driver_manifest::DriverManifest;
 use super::resistor::ResistorPackage;
 
 /// Inputs the kwavers-conformant energy-budget validator needs that the manifest alone does not
-/// carry: the transducer load capacitance, the pulser on-resistance / series-damping network, and
+/// carry: the transducer load capacitance, the catalogued pulser and its drive waveform, the
+/// series-damping network, and
 /// the **routed board's** CDR/PDN ampacity headroom as measured by [`mod@crate::audit`] or the
 /// placement annealing routine. Passing the routed-board number, not the design envelope, is the
 /// critical part of the contract: it ties acoustic accounting to the actual copper that the
@@ -18,19 +22,23 @@ use super::resistor::ResistorPackage;
 pub struct EnergyBudgetInputs {
     /// Total transducer clamped capacitance (F) charged per cycle.
     pub c_load_f: f64,
-    /// Catalogued pulser IC on the board; the budget reads its gate charge and gate-drive voltage
-    /// (`find_pulser("HV7355K6-G")` for the v2 board) instead of hard-coding them (#1909).
+    /// Catalogued pulser IC on the board (`find_pulser("HV7355K6-G")` for the v2 board). The
+    /// budget reads its on-resistance, gate charge and gate-drive voltage
+    /// ([`crate::PulserIc::operating_point`]) and takes the drive waveform from its supported
+    /// schemes, so none of them can disagree with the part (#1909, #1915).
     pub pulser: &'static crate::PulserIc,
-    /// HV7355 (or per-board equivalent) on-resistance (Ω).
-    pub r_on_ohm: f64,
     /// Series damping resistor (Ω) per channel.
     pub r_series_ohm: f64,
-    /// Drive waveform of the pulser (#1875). The v2 board's HV7355 is a unipolar `0 → +V` pulser,
-    /// so its datasheet-supported (and only) scheme is [`crate::SwitchingScheme::TwoLevel`]
-    /// (`find_pulser("HV7355K6-G")`'s `default_scheme`); a bipolar per-board equivalent passes
-    /// [`crate::SwitchingScheme::ReturnToZero`] or a multi-level scheme to halve or further cut
-    /// the dynamic loss.
-    pub drive_scheme: crate::SwitchingScheme,
+    /// Which of the pulser's supported drive waveforms to run (#1875, #1915), resolved per tile
+    /// with [`crate::PulserIc::scheme_for_derated`] at that tile's `V_pp`. The v2 board's HV7355
+    /// is a unipolar `0 → +V` part whose only scheme is [`crate::SwitchingScheme::TwoLevel`]; a
+    /// bipolar part picks return-to-zero with `LevelChoice::Levels(3)`, and
+    /// [`LevelChoice::LowestLoss`] picks its lowest-loss waveform that fits. A choice the part
+    /// cannot drive at a tile's `V_pp` is an error, not a silently different waveform.
+    pub drive: LevelChoice,
+    /// Fraction of the pulser's output rating the drive may use ([`VoltageDerating::NONE`] for
+    /// 100 %); a tile whose `V_pp` needs more is refused (#1915).
+    pub voltage_derating: VoltageDerating,
     /// Routed-board ampacity headroom (A) summed over every HV supply rail a tile's VPP/VNN must
     /// deliver under worst-case firing.
     pub ampacity_headroom_a: f64,
@@ -63,6 +71,9 @@ pub struct EnergyBudgetReport {
     pub peak_duty_weighted_i_a: f64,
     /// Largest frame duty across the 4 tile profiles (0..=1).
     pub max_frame_duty: f64,
+    /// Drive waveform each tile runs, the pulser's scheme [`EnergyBudgetInputs::drive`] resolved
+    /// at that tile's `V_pp` (#1915); `len() == 4`.
+    pub per_tile_scheme: Vec<SwitchingScheme>,
     /// Per-tile device-side dissipation (W) from [`crate::driver::pulser_dissipation`].
     /// Thermal-placer weight: each HV tile carries exactly this heat in its IC package, so the
     /// per-tile copper-area allocation must supply a thermal-resistance ceiling below
@@ -109,7 +120,9 @@ impl DriverManifest {
     /// # Errors
     ///
     /// Returns `Err(String)` when the v2 lane count, tile profile count, electrical inputs, or
-    /// calculated current/ampacity margins violate the manifest contract.
+    /// calculated current/ampacity margins violate the manifest contract, or when the pulser
+    /// cannot drive [`EnergyBudgetInputs::drive`] at a tile's `V_pp` within its (derated) output
+    /// range.
     pub fn validate_v2_energy_budget(
         &self,
         inputs: EnergyBudgetInputs,
@@ -154,26 +167,42 @@ impl DriverManifest {
         // routed copper.
         let mut peak_i_a = 0.0_f64;
         let mut max_duty = 0.0_f64;
+        let mut per_tile_scheme = Vec::with_capacity(self.tile_profiles.len());
         let mut per_tile_device_w = Vec::with_capacity(self.tile_profiles.len());
         let mut per_tile_pulser_w = Vec::with_capacity(self.tile_profiles.len());
         let mut per_tile_resistor_w = Vec::with_capacity(self.tile_profiles.len());
-        for profile in &self.tile_profiles {
+        for (tile, profile) in self.tile_profiles.iter().enumerate() {
+            let pulser = inputs.pulser;
+            let scheme = pulser
+                .scheme_for_derated(
+                    inputs.drive,
+                    ElectricPotential::from_base(profile.vpp_v),
+                    inputs.voltage_derating,
+                )
+                .ok_or_else(|| {
+                    format!(
+                        "{} cannot drive {:?} at {} Vpp on tile {tile} within {:.0} % of its \
+                         output range on {}",
+                        pulser.part_number,
+                        inputs.drive,
+                        profile.vpp_v,
+                        inputs.voltage_derating.fraction() * 100.0,
+                        self.hv_board
+                    )
+                })?;
+            per_tile_scheme.push(scheme);
             let i_pulse = inputs.c_load_f * profile.vpp_v * self.frequency_hz;
             let i_tile = i_pulse * (CHANNELS_PER_TILE_V2 as f64);
             peak_i_a = peak_i_a.max(i_tile);
             max_duty = max_duty.max(profile.frame_duty());
-            let op = crate::driver::PulserOp {
-                drive_hz: self.frequency_hz,
-                duty: profile.frame_duty(),
-                c_load_f: inputs.c_load_f,
-                v_pp: profile.vpp_v,
-                scheme: inputs.drive_scheme,
-                r_on_ohm: inputs.r_on_ohm,
-                r_series_ohm: inputs.r_series_ohm,
-                q_g_c: inputs.pulser.q_g_nc * 1.0e-9,
-                v_gate: inputs.pulser.v_gate_v,
-                q_rr_c: 5e-9,
-            };
+            let op = pulser.operating_point(
+                scheme,
+                self.frequency_hz,
+                profile.frame_duty(),
+                inputs.c_load_f,
+                profile.vpp_v,
+                inputs.r_series_ohm,
+            );
             let d = crate::driver::pulser_dissipation(&op);
             per_tile_device_w.push(d.device_total);
             per_tile_pulser_w.push(d.dynamic_total + d.gate + d.recovery);
@@ -213,6 +242,7 @@ impl DriverManifest {
             peak_i_a,
             peak_duty_weighted_i_a,
             max_frame_duty: max_duty,
+            per_tile_scheme,
             per_tile_device_total_w: per_tile_device_w,
             per_tile_pulser_total_w: per_tile_pulser_w,
             per_tile_resistor_w,

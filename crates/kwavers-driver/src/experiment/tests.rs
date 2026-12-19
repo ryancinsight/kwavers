@@ -51,9 +51,9 @@ fn v2_budget(manifest: &DriverManifest) -> crate::manifest::EnergyBudgetReport {
         .validate_v2_energy_budget(EnergyBudgetInputs {
             c_load_f: 50.0e-12,
             pulser: crate::find_pulser("HV7355K6-G").expect("catalogued"),
-            r_on_ohm: 15.0,
             r_series_ohm: 56.0,
-            drive_scheme: crate::SwitchingScheme::TwoLevel,
+            drive: crate::LevelChoice::Levels(2),
+            voltage_derating: crate::VoltageDerating::NONE,
             ampacity_headroom_a: 20.0,
             damping_footprint: ResistorPackage::Smd2512,
         })
@@ -301,9 +301,9 @@ fn run_experiment_rejects_non_v2_manifest() {
     let b = m.validate_v2_energy_budget(EnergyBudgetInputs {
         c_load_f: 50.0e-12,
         pulser: crate::find_pulser("HV7355K6-G").expect("catalogued"),
-        r_on_ohm: 15.0,
         r_series_ohm: 56.0,
-        drive_scheme: crate::SwitchingScheme::TwoLevel,
+        drive: crate::LevelChoice::Levels(2),
+        voltage_derating: crate::VoltageDerating::NONE,
         ampacity_headroom_a: 20.0,
         damping_footprint: ResistorPackage::Smd2512,
     });
@@ -445,27 +445,30 @@ fn kwavers_sim_report_uses_realized_geometry_and_tile_current() {
 
 /// #1875: the energy budget evaluates the configured drive waveform. A return-to-zero drive halves
 /// each tile's dynamic loss (Svensson & Koller 1994) while gate and recovery losses are unchanged.
+/// #1915: the part is the bipolar HV7360 (`0 to ±100 V`, two- or three-level), not the unipolar
+/// HV7355 this test used to run return-to-zero, and its 7 Ω on-resistance is the catalog's.
 #[test]
 fn energy_budget_follows_the_drive_scheme() {
     let m = v2_manifest();
-    let budget = |drive_scheme| {
+    let pulser = crate::find_pulser("HV7360").expect("catalogued");
+    let budget = |levels| {
         m.validate_v2_energy_budget(EnergyBudgetInputs {
             c_load_f: 50.0e-12,
-            pulser: crate::find_pulser("HV7355K6-G").expect("catalogued"),
-            r_on_ohm: 15.0,
+            pulser,
             r_series_ohm: 56.0,
-            drive_scheme,
+            drive: crate::LevelChoice::Levels(levels),
+            voltage_derating: crate::VoltageDerating::NONE,
             ampacity_headroom_a: 20.0,
             damping_footprint: ResistorPackage::Smd2512,
         })
         .expect("article-class fixture must yield a valid budget")
     };
-    let two = budget(crate::SwitchingScheme::TwoLevel);
-    let rtz = budget(crate::SwitchingScheme::ReturnToZero);
+    let (two, rtz) = (budget(2), budget(3));
+    let series_share = 56.0 / (56.0 + pulser.r_on_ohm);
     for i in 0..4 {
         let (r2, rr) = (two.per_tile_resistor_w[i], rtz.per_tile_resistor_w[i]);
         assert!(r2 > 0.0 && (rr - 0.5 * r2).abs() < 1e-12 * r2.max(1.0));
-        let dyn2 = r2 / (56.0 / 71.0);
+        let dyn2 = r2 / series_share;
         let saved = two.per_tile_pulser_total_w[i] - rtz.per_tile_pulser_total_w[i];
         assert!((saved - 0.5 * dyn2).abs() < 1e-9, "tile {i}: saved {saved}");
     }

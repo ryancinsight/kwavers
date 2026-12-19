@@ -4,9 +4,9 @@
 
 use aequitas::systems::si::quantities::ElectricPotential;
 
-use super::pulser_ic::{PulserIc, StockStatus};
+use super::pulser_ic::{DriveMode, PulserIc, StockStatus};
 use crate::driver::SwitchingScheme::{ReturnToZero, TwoLevel};
-use crate::driver::{SwitchingScheme, VoltageRange};
+use crate::driver::{const_rating, SwitchingScheme, VoltageRange};
 
 /// Available HV ultrasound pulser ICs with DigiKey-verified parametric data.
 ///
@@ -36,9 +36,10 @@ pub(crate) fn names_charge_recycling_ic(footprint_name: &str) -> bool {
 /// Charge-recycling efficiency of the five-level drives of STHVUP32 / MAX14815 (dedicated
 /// recycling between level drivers) and MD1715 (external FETs). Model estimates carried over from
 /// `typical_cr_efficiency`, not datasheet figures; neither vendor publishes one. The one source
-/// for every use in the crate (`compare_drive_topologies` reads them too, #1909).
-pub(crate) const CR_INTEGRATED: f64 = 0.85;
-pub(crate) const CR_EXTERNAL_FET: f64 = 0.70;
+/// for every use in the crate: `compare_drive_topologies` reads the schemes built from them
+/// (#1909, #1915).
+const CR_INTEGRATED: f64 = 0.85;
+const CR_EXTERNAL_FET: f64 = 0.70;
 
 /// The checked five-level scheme with efficiency `cr`, evaluated at compile time: an efficiency
 /// outside `[0, 1]` fails the build instead of reaching the catalog.
@@ -49,12 +50,19 @@ const fn five_level(cr: f64) -> SwitchingScheme {
     }
 }
 
-const FIVE_LEVEL_INTEGRATED: SwitchingScheme = five_level(CR_INTEGRATED);
-const FIVE_LEVEL_EXTERNAL_FET: SwitchingScheme = five_level(CR_EXTERNAL_FET);
+pub(crate) const FIVE_LEVEL_INTEGRATED: SwitchingScheme = five_level(CR_INTEGRATED);
+pub(crate) const FIVE_LEVEL_EXTERNAL_FET: SwitchingScheme = five_level(CR_EXTERNAL_FET);
 const FIVE_LEVEL_NO_RECYCLING: SwitchingScheme = five_level(0.0);
 
 const fn volts(v: f64) -> ElectricPotential {
     ElectricPotential::from_base(v)
+}
+
+const fn mode(scheme: SwitchingScheme, peak_current_a: f64) -> DriveMode {
+    DriveMode {
+        scheme,
+        peak_current_a,
+    }
 }
 
 /// The DigiKey-verified pulser-IC catalog, fixed at compile time.
@@ -71,10 +79,15 @@ const fn volts(v: f64) -> ElectricPotential {
 ///   VLL 3.3 V, gate-driver floating voltage 5.0 V; "eight-channel, unipolar" (product page,
 ///   microchip.com/en-us/product/HV7355): two levels only.
 /// * STHVUP32 — ST product page (st.com/en/switches-and-multiplexers/sthvup32.html) and flyer
-///   FL2210: "3- or 5-level ±100 V output waveform", "0V～±100V", "200Vpp", ±800 mA (3-level),
-///   32 integrated T/R switches (23 Ω, 36 pF), "FCBGA168 11.5X10.5X1.35 0.8P", supplies
+///   FL2210: "3- or 5-level ±100 V output waveform", "0V～±100V", "200Vpp", 32 integrated T/R
+///   switches (23 Ω, 36 pF), "FCBGA168 11.5X10.5X1.35 0.8P", supplies
 ///   VDDP3V3 / VDDM3V3 (±2.7–3.5 V) and DVDD 1.71–1.89 V. Not verified: `f_max_mhz`, on-resistance,
-///   `beamforming_mem` (the page gives 32 waveform states, not a word count), θJA.
+///   `beamforming_mem` (the page gives 32 waveform states, not a word count), θJA. Peak current
+///   per scheme (#1915): "Programmable ±200 mA or ±400 mA or ±600 mA or ±800 mA source and sink
+///   current in 3-level configuration (±400 mA or ±200 mA in 5-level configuration)"; "In 3-level
+///   mode, the four half-bridges are driven in parallel to provide a default peak current of
+///   800 mA", while in 5-level mode "each half-bridge has a current capability of 200 mA"
+///   (st.com product page, read 2026-12-19). The catalog takes each mode's maximum.
 /// * MAX14815 — "Octal 5-Level Pulser with T/R Switch and Embedded Beamforming", "68-Pin, 10mm x
 ///   10mm TQFN" (analog.com/en/products/max14815.html); MAX14815 EV kit user guide: HV rails
 ///   "+5V to +100V" and "-5V to -100V", "up to 2A driving current", VCC +5 V, VEE −5 V, VIO 3.3 V.
@@ -96,17 +109,21 @@ const fn volts(v: f64) -> ElectricPotential {
 ///
 /// A bipolar part with a `+V, 0, −V` output stage can also switch `+V ↔ −V` directly, so every
 /// bipolar entry lists [`SwitchingScheme::TwoLevel`] too, and every five-level part lists its
-/// return-to-zero subset; those two are inferred from the level set, not quoted.
+/// return-to-zero subset; those two are inferred from the level set, not quoted, and take the
+/// peak current of the datasheet mode whose output stage they use (the 3-level stage for STHVUP32;
+/// a part quoting one current gives it for every mode).
+///
+/// `output_pin_capacitance_pf` and `decoupling_per_ch_uf` are model estimates carried over from
+/// the part-number tables they replace (#1915); no source above gives them.
 static PULSERS: &[PulserIc] = &[
     PulserIc {
         part_number: "HV7355K6-G",
         vendor: "Microchip",
         channels: 8,
-        output_range: VoltageRange::unipolar(volts(150.0)),
-        i_max_a: 1.5,
+        output_range: const_rating(VoltageRange::unipolar(volts(150.0))),
         r_on_ohm: 8.0,
         r_on_disch_ohm: 3.0,
-        schemes: &[TwoLevel],
+        drive_modes: &[mode(TwoLevel, 1.5)],
         tr_switch: false,
         beamforming_mem: None,
         f_max_mhz: 18.0,
@@ -121,16 +138,21 @@ static PULSERS: &[PulserIc] = &[
         low_voltage_supplies: &[5.0, 3.3],
         i_supply_per_ch_ma: 2.5,
         pattern_memory: false,
+        output_pin_capacitance_pf: 15.0,
+        decoupling_per_ch_uf: 1.0,
     },
     PulserIc {
         part_number: "STHVUP32",
         vendor: "STMicroelectronics",
         channels: 32,
-        output_range: VoltageRange::bipolar(volts(100.0)),
-        i_max_a: 0.8,
+        output_range: const_rating(VoltageRange::bipolar(volts(100.0))),
         r_on_ohm: 5.0,
         r_on_disch_ohm: 4.0,
-        schemes: &[TwoLevel, ReturnToZero, FIVE_LEVEL_INTEGRATED],
+        drive_modes: &[
+            mode(TwoLevel, 0.8),
+            mode(ReturnToZero, 0.8),
+            mode(FIVE_LEVEL_INTEGRATED, 0.4),
+        ],
         tr_switch: true,
         beamforming_mem: Some(32 * 1024),
         f_max_mhz: 15.0,
@@ -145,16 +167,21 @@ static PULSERS: &[PulserIc] = &[
         low_voltage_supplies: &[3.3, -3.3, 1.8],
         i_supply_per_ch_ma: 3.0,
         pattern_memory: true,
+        output_pin_capacitance_pf: 8.0,
+        decoupling_per_ch_uf: 0.47,
     },
     PulserIc {
         part_number: "MAX14815",
         vendor: "Analog Devices",
         channels: 8,
-        output_range: VoltageRange::bipolar(volts(100.0)),
-        i_max_a: 2.0,
+        output_range: const_rating(VoltageRange::bipolar(volts(100.0))),
         r_on_ohm: 4.5,
         r_on_disch_ohm: 3.5,
-        schemes: &[TwoLevel, ReturnToZero, FIVE_LEVEL_INTEGRATED],
+        drive_modes: &[
+            mode(TwoLevel, 2.0),
+            mode(ReturnToZero, 2.0),
+            mode(FIVE_LEVEL_INTEGRATED, 2.0),
+        ],
         tr_switch: true,
         beamforming_mem: Some(8 * 4096),
         f_max_mhz: 20.0,
@@ -169,16 +196,21 @@ static PULSERS: &[PulserIc] = &[
         low_voltage_supplies: &[5.0, -5.0, 3.3],
         i_supply_per_ch_ma: 4.0,
         pattern_memory: true,
+        output_pin_capacitance_pf: 6.0,
+        decoupling_per_ch_uf: 0.33,
     },
     PulserIc {
         part_number: "STHV748S",
         vendor: "STMicroelectronics",
         channels: 4,
-        output_range: VoltageRange::bipolar(volts(90.0)),
-        i_max_a: 2.0,
+        output_range: const_rating(VoltageRange::bipolar(volts(90.0))),
         r_on_ohm: 3.5,
         r_on_disch_ohm: 2.5,
-        schemes: &[TwoLevel, ReturnToZero, FIVE_LEVEL_NO_RECYCLING],
+        drive_modes: &[
+            mode(TwoLevel, 2.0),
+            mode(ReturnToZero, 2.0),
+            mode(FIVE_LEVEL_NO_RECYCLING, 2.0),
+        ],
         tr_switch: true,
         beamforming_mem: None,
         f_max_mhz: 20.0,
@@ -193,16 +225,21 @@ static PULSERS: &[PulserIc] = &[
         low_voltage_supplies: &[3.3],
         i_supply_per_ch_ma: 3.0,
         pattern_memory: false,
+        output_pin_capacitance_pf: 10.0,
+        decoupling_per_ch_uf: 0.47,
     },
     PulserIc {
         part_number: "MD1715",
         vendor: "Microchip",
         channels: 2,
-        output_range: VoltageRange::bipolar(volts(100.0)),
-        i_max_a: 3.5,
+        output_range: const_rating(VoltageRange::bipolar(volts(100.0))),
         r_on_ohm: 0.5,
         r_on_disch_ohm: 0.5,
-        schemes: &[TwoLevel, ReturnToZero, FIVE_LEVEL_EXTERNAL_FET],
+        drive_modes: &[
+            mode(TwoLevel, 3.5),
+            mode(ReturnToZero, 3.5),
+            mode(FIVE_LEVEL_EXTERNAL_FET, 3.5),
+        ],
         tr_switch: false,
         beamforming_mem: None,
         f_max_mhz: 7.0,
@@ -217,16 +254,17 @@ static PULSERS: &[PulserIc] = &[
         low_voltage_supplies: &[12.0, -12.0, 3.3],
         i_supply_per_ch_ma: 8.0,
         pattern_memory: false,
+        output_pin_capacitance_pf: 20.0,
+        decoupling_per_ch_uf: 2.2,
     },
     PulserIc {
         part_number: "HV7360",
         vendor: "Microchip",
         channels: 1,
-        output_range: VoltageRange::bipolar(volts(100.0)),
-        i_max_a: 2.5,
+        output_range: const_rating(VoltageRange::bipolar(volts(100.0))),
         r_on_ohm: 7.0,
         r_on_disch_ohm: 6.0,
-        schemes: &[TwoLevel, ReturnToZero],
+        drive_modes: &[mode(TwoLevel, 2.5), mode(ReturnToZero, 2.5)],
         tr_switch: false,
         beamforming_mem: None,
         f_max_mhz: 35.0,
@@ -241,5 +279,7 @@ static PULSERS: &[PulserIc] = &[
         low_voltage_supplies: &[5.0, 3.3],
         i_supply_per_ch_ma: 2.0,
         pattern_memory: false,
+        output_pin_capacitance_pf: 5.0,
+        decoupling_per_ch_uf: 0.22,
     },
 ];
