@@ -1,6 +1,7 @@
 //! Special functions for the partial-wave radiation-force machinery:
 //! spherical Bessel and Hankel functions (real and complex argument),
-//! fully normalised spherical harmonics, and Gauss–Legendre quadrature.
+//! and fully normalised spherical harmonics. Gauss–Legendre rules come from
+//! `leto_ops::gauss_legendre_nodes_weights`, the workspace's one rule.
 //!
 //! Regular solutions use a series near zero, forward recurrence for real
 //! arguments above the order, and scaled Miller descent elsewhere. The spherical Neumann
@@ -211,53 +212,6 @@ pub fn spherical_harmonic(n: usize, m: i32, theta: f64, phi: f64) -> Complex64 {
     y_cur
 }
 
-/// Gauss–Legendre nodes and weights on $[-1, 1]$ for an $n$-point rule,
-/// by Newton iteration on $P_n$ with the standard cosine initial guess.
-#[must_use]
-pub fn gauss_legendre(n: usize) -> (Vec<f64>, Vec<f64>) {
-    let mut xs = vec![0.0; n];
-    let mut ws = vec![0.0; n];
-    for i in 0..((n + 1) / 2) {
-        let mut x = (std::f64::consts::PI * (i as f64 + 0.75) / (n as f64 + 0.5)).cos();
-        for _ in 0..100 {
-            // P_n(x), P_n'(x) by recurrence.
-            let (p, dp) = legendre_and_deriv(n, x);
-            let dx = p / dp;
-            x -= dx;
-            if dx.abs() < 1e-15 {
-                break;
-            }
-        }
-        let (_, dp) = legendre_and_deriv(n, x);
-        let w = 2.0 / ((1.0 - x * x) * dp * dp);
-        xs[i] = -x;
-        xs[n - 1 - i] = x;
-        ws[i] = w;
-        ws[n - 1 - i] = w;
-    }
-    (xs, ws)
-}
-
-/// Legendre polynomial $P_n(x)$ and its derivative, by recurrence.
-fn legendre_and_deriv(n: usize, x: f64) -> (f64, f64) {
-    if n == 0 {
-        return (1.0, 0.0);
-    }
-    let mut p_prev = 1.0;
-    let mut p_cur = x;
-    if n == 1 {
-        return (p_cur, 1.0);
-    }
-    for k in 2..=n {
-        let kf = k as f64;
-        let p_next = ((2.0 * kf - 1.0) * x * p_cur - (kf - 1.0) * p_prev) / kf;
-        p_prev = p_cur;
-        p_cur = p_next;
-    }
-    let dp = n as f64 * (x * p_cur - p_prev) / (x * x - 1.0);
-    (p_cur, dp)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -342,7 +296,7 @@ mod tests {
     #[test]
     fn harmonics_orthonormality() {
         // int |Y_n^m|^2 dOmega = 1 by Gauss quadrature
-        let (xs, ws) = gauss_legendre(48);
+        let (xs, ws) = leto_ops::gauss_legendre_nodes_weights(48).unwrap();
         let nphi = 48;
         for (n, m) in [(0, 0), (1, 1), (3, 2), (7, 5), (12, 0)] {
             let mut acc = 0.0;
@@ -358,9 +312,11 @@ mod tests {
         }
     }
 
+    /// The leto-ops rule (the workspace's one Gauss–Legendre) that the
+    /// projection in `beam.rs` uses: exact to degree 2n − 1.
     #[test]
     fn gauss_legendre_exact_for_polynomials() {
-        let (xs, ws) = gauss_legendre(6);
+        let (xs, ws) = leto_ops::gauss_legendre_nodes_weights(6).unwrap();
         // int_{-1}^{1} x^4 dx = 2/5 ; int x^9 = 0
         let s4: f64 = xs.iter().zip(&ws).map(|(x, w)| w * x.powi(4)).sum();
         let s9: f64 = xs.iter().zip(&ws).map(|(x, w)| w * x.powi(9)).sum();
