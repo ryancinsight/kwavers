@@ -375,6 +375,10 @@ impl std::fmt::Debug for PSTDSolver {
                 "pml_bypass_plane_scratch",
                 &self.pml_bypass_plane_scratch.shape(),
             )
+            .field(
+                "recording_half_cell_phases",
+                &self.recording_half_cell_phases.is_some(),
+            )
             .finish()
     }
 }
