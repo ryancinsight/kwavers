@@ -30,8 +30,19 @@ impl RasterFace {
         let a = usize::from(tangent[0].abs() / step[0] < tangent[1].abs() / step[1]);
         let b = 1 - a;
         let bounds = |axis: usize, extent: f64| {
-            let lo = (((center[axis] - extent) - grid.origin[axis]) / step[axis]).ceil() as isize;
-            let hi = (((center[axis] + extent) - grid.origin[axis]) / step[axis]).floor() as isize;
+            let ic =
+                isize::from_truncated(((center[axis] - grid.origin[axis]) / step[axis]).round());
+            let raw_lo = isize::from_truncated(
+                (((center[axis] - extent) - grid.origin[axis]) / step[axis]).ceil(),
+            );
+            let raw_hi = isize::from_truncated(
+                (((center[axis] + extent) - grid.origin[axis]) / step[axis]).floor(),
+            );
+            let (lo, hi) = if raw_lo > raw_hi {
+                (ic, ic)
+            } else {
+                (raw_lo.min(ic), raw_hi.max(ic))
+            };
             (lo.max(0), hi.min(size[axis] as isize - 1))
         };
         let (lo, hi) = bounds(a, element.width.in_unit::<Meter>() / 2.0 * tangent[a].abs());

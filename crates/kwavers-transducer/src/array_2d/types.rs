@@ -122,6 +122,9 @@ impl TransducerArray2DConfig {
         {
             return Err("Center position coordinates must be finite".to_owned());
         }
+        if !self.aperture_width().in_unit::<Meter>().is_finite() {
+            return Err("Total aperture width must be finite".to_owned());
+        }
         self.curvature.validate()
     }
 

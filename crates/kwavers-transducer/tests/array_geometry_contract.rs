@@ -137,11 +137,7 @@ fn curved_raster_matches_ray_plane_oracle() {
                     let ey = center[1] + 0.005 * (1.0 - c);
                     let mut hit = [p[0] - ex, p[1] - ey];
                     let normal = [-s, c];
-                    let axis = if c.abs() / grid.dx >= s.abs() / grid.dy {
-                        1
-                    } else {
-                        0
-                    };
+                    let axis = usize::from(c.abs() / grid.dx >= s.abs() / grid.dy);
                     let delta = -(normal[0] * hit[0] + normal[1] * hit[1]) / normal[axis];
                     hit[axis] += delta;
                     let step = [grid.dx, grid.dy][axis];

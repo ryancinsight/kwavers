@@ -377,3 +377,40 @@ fn position_visitor_tracks_active_element_mask() {
     assert_eq!(visited, array.positions());
     assert_eq!(visited.len(), 8);
 }
+
+#[test]
+fn rejects_nonrepresentable_aperture_width_issue_1629() {
+    let overflow = TransducerArray2DConfig {
+        number_elements: 2,
+        element_width: Length::from_unit::<Meter>(1.0e308),
+        element_length: Length::from_unit::<Meter>(1.0),
+        element_spacing: Length::from_unit::<Meter>(1.0e308),
+        curvature: ArrayCurvature::Flat,
+        center_position: [Length::from_unit::<Meter>(0.0); 3],
+    };
+    assert!(overflow.validate().is_err());
+    let err = TransducerArray2D::new(
+        overflow,
+        Velocity::from_unit::<MeterPerSecond>(SOUND_SPEED_TISSUE),
+        Frequency::from_unit::<Hertz>(MHZ_TO_HZ),
+    )
+    .unwrap_err();
+    assert!(err.contains("aperture"), "{err}");
+
+    let finite_control = TransducerArray2DConfig {
+        number_elements: 2,
+        element_width: Length::from_unit::<Meter>(7.5e307),
+        element_length: Length::from_unit::<Meter>(1.0),
+        element_spacing: Length::from_unit::<Meter>(1.0e308),
+        curvature: ArrayCurvature::Flat,
+        center_position: [Length::from_unit::<Meter>(0.0); 3],
+    };
+    assert!(finite_control.validate().is_ok());
+    let array = TransducerArray2D::new(
+        finite_control,
+        Velocity::from_unit::<MeterPerSecond>(SOUND_SPEED_TISSUE),
+        Frequency::from_unit::<Hertz>(MHZ_TO_HZ),
+    )
+    .unwrap();
+    assert!((array.aperture_width().in_unit::<Meter>() - 1.75e308).abs() <= 1.0e293);
+}
