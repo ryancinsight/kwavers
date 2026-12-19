@@ -2,10 +2,11 @@
 //!
 //! Handles boundary conditions for finite element and other variational methods.
 
+pub mod boundary_mass;
 pub mod manager;
 #[cfg(test)]
 mod tests;
 pub mod types;
 
 pub use manager::FemBoundaryManager;
-pub use types::FemBoundaryCondition;
+pub use types::{BoundaryMassScheme, FemBoundaryCondition, FemBoundaryFace};

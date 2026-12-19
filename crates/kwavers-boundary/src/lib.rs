@@ -23,7 +23,7 @@ pub use coupling::{
     AdaptiveBoundary, BoundaryMultiPhysicsInterface, ImpedanceBoundary, MaterialInterface,
     SchwarzBoundary,
 };
-pub use fem::{FemBoundaryCondition, FemBoundaryManager};
+pub use fem::{BoundaryMassScheme, FemBoundaryCondition, FemBoundaryFace, FemBoundaryManager};
 pub use field_updater::{FieldUpdater, GradientFieldUpdater};
 pub use periodic::{PeriodicBoundaryCondition, PeriodicConfig};
 pub use traits::{
