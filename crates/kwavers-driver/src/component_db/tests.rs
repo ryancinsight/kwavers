@@ -4,7 +4,12 @@
 //! for the `&'static [PulserIc]` slice return. `super::*` resolves the slice facade.
 
 use super::*;
-use crate::{LevelChoice, SwitchingScheme};
+use crate::{LevelChoice, SwitchingScheme, VoltageRange};
+use aequitas::systems::si::quantities::ElectricPotential;
+
+fn volts(v: f64) -> ElectricPotential {
+    ElectricPotential::from_base(v)
+}
 
 #[test]
 fn hvpulser_db_has_all_active_parts() {
@@ -210,4 +215,47 @@ fn compare_pulsers_at_levels_selects_per_design() {
             );
         }
     }
+}
+
+/// #1909: the rails, not one number, decide which waveform fits. A unipolar part takes its full
+/// span two-level and no ground-symmetric drive; a bipolar part takes `2·min(V+, |V−|)` symmetric
+/// and its full span two-level, centred on ground.
+#[test]
+fn voltage_range_places_each_waveform_in_the_rails() {
+    let five = SwitchingScheme::five_level(0.85).expect("valid");
+    let uni = VoltageRange::unipolar(volts(150.0));
+    let bi = VoltageRange::bipolar(volts(100.0));
+    assert_eq!(uni.peak_to_peak(), volts(150.0));
+    assert_eq!(bi.peak_to_peak(), volts(200.0));
+    assert_eq!((uni.rail_count(), bi.rail_count()), (1, 2));
+    let two = uni
+        .excursion(SwitchingScheme::TwoLevel, volts(150.0))
+        .expect("fits");
+    assert_eq!((two.negative(), two.positive()), (volts(0.0), volts(150.0)));
+    assert_eq!(
+        uni.excursion(SwitchingScheme::ReturnToZero, volts(1.0)),
+        None
+    );
+    assert_eq!(uni.excursion(SwitchingScheme::TwoLevel, volts(150.5)), None);
+    let sym = bi.excursion(five, volts(150.0)).expect("fits");
+    assert_eq!(
+        (sym.negative(), sym.positive()),
+        (volts(-75.0), volts(75.0))
+    );
+    assert_eq!(bi.max_swing(five), volts(200.0));
+    assert_eq!(bi.excursion(five, volts(201.0)), None);
+    assert_eq!(bi.excursion(five, volts(-1.0)), None);
+    assert_eq!(bi.excursion(five, volts(f64::NAN)), None);
+    let asym = VoltageRange::new(volts(100.0), volts(-50.0)).expect("valid rails");
+    assert_eq!(asym.max_swing(five), volts(100.0));
+    let placed = asym
+        .excursion(SwitchingScheme::TwoLevel, volts(120.0))
+        .expect("fits two-level");
+    assert_eq!(
+        (placed.negative(), placed.positive()),
+        (volts(-50.0), volts(70.0))
+    );
+    assert!(asym.contains(placed) && !bi.contains(uni));
+    assert_eq!(VoltageRange::new(volts(-1.0), volts(0.0)), None);
+    assert_eq!(VoltageRange::new(volts(1.0), volts(f64::INFINITY)), None);
 }
