@@ -85,6 +85,9 @@ Focused delays retain the longest-path reference and rationalized arithmetic.
 Flat zero-delay masks must remain identical to the legacy x–z raster. Grid-node
 queries share the raster contract; off-grid queries evaluate the finite face.
 
-Do not release this migration before #1621 temporal transport is reconciled,
-native field convergence and orientation-dependent amplitude are qualified,
-and the Python examples/documentation reflect the corrected focus axis.
+Sub-`dx` elements widen empty strict intervals to their nearest center voxel
+(`#1644`, `#1646`), and `TransducerArray2DConfig::validate()` rejects finite
+element configs whose derived `aperture_width()` overflows (`#1629`). Follow-up
+before crate publication: reconcile `#1621` temporal transport, qualify
+orientation-dependent curved-aperture amplitude, and update Python examples for
+the corrected `+y` broadside axis.
