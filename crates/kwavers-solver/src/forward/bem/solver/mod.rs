@@ -35,6 +35,8 @@ pub use rigid::BoundaryField;
 mod solution;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod validation_tests;
 
 use crate::forward::bem::burton_miller::{BoundarySystem, Coupling};
 use kwavers_boundary::BemBoundaryManager;
