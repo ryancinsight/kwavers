@@ -139,8 +139,7 @@ impl TransferFunction {
     }
 
     fn map_value(&self, value: f32) -> Rgba {
-        let normalized = Normalized::new(value.clamp(0.0, 1.0))
-            .unwrap_or(Normalized::from_u8(0));
+        let normalized = Normalized::new(value.clamp(0.0, 1.0)).unwrap_or(Normalized::from_u8(0));
         self.color_map.sample(normalized)
     }
 }
@@ -206,11 +205,11 @@ mod tests {
         ];
         for (scheme, colors) in cases {
             let transfer = TransferFunction::new(scheme);
-            for (value, [red, green, blue]) in [0.0, 0.25, 0.5, 0.75, 1.0]
-                .into_iter()
-                .zip(colors)
-            {
-                assert_eq!(transfer.map_value(value).to_rgba8(), [red, green, blue, 255]);
+            for (value, [red, green, blue]) in [0.0, 0.25, 0.5, 0.75, 1.0].into_iter().zip(colors) {
+                assert_eq!(
+                    transfer.map_value(value).to_rgba8(),
+                    [red, green, blue, 255]
+                );
             }
         }
     }
@@ -247,8 +246,8 @@ mod tests {
         assert_eq!(
             rgba,
             [
-                68, 1, 84, 0, 59, 82, 139, 63, 33, 145, 140, 127,
-                94, 201, 98, 191, 253, 231, 37, 255, 33, 145, 140, 127,
+                68, 1, 84, 0, 59, 82, 139, 63, 33, 145, 140, 127, 94, 201, 98, 191, 253, 231, 37,
+                255, 33, 145, 140, 127,
             ]
         );
     }
