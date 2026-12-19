@@ -143,10 +143,12 @@ impl<const N: usize> TvProximal<N> {
                 KwaversError::InvalidInput(format!("TV grid {shape:?} overflows usize"))
             })?;
         let mut strides = [0; N];
-        let mut stride = 1;
-        for axis in (0..N).rev() {
-            strides[axis] = stride;
-            stride *= shape[axis].max(1);
+        if voxels > 0 {
+            let mut stride = 1;
+            for axis in (0..N).rev() {
+                strides[axis] = stride;
+                stride *= shape[axis].max(1);
+            }
         }
         let mut edges = Vec::with_capacity(voxels);
         let mut index = [0_usize; N];
@@ -317,8 +319,9 @@ impl<const N: usize> TvProximal<N> {
     /// onto `{|p_c| ≤ weight}`, so the certificate stays valid.
     ///
     /// # Errors
-    /// Returns `Err` if `input` has the wrong length, `weight` is not finite
-    /// and nonnegative, or the objective is not finite.
+    /// Returns `Err` if `input` has the wrong length or contains a non-finite
+    /// value, `weight` is not finite and nonnegative, or the objective is not
+    /// finite.
     pub fn apply(
         &self,
         input: &[f64],
@@ -336,6 +339,9 @@ impl<const N: usize> TvProximal<N> {
             return Err(KwaversError::InvalidInput(format!(
                 "TV weight must be finite and nonnegative, got {weight}"
             )));
+        }
+        if input.iter().any(|v| !v.is_finite()) {
+            return Err(KwaversError::InvalidInput("TV input must be finite".into()));
         }
         if weight == 0.0 || n <= 1 || self.step == 0.0 || input.iter().all(|&v| v == input[0]) {
             dual.clear();

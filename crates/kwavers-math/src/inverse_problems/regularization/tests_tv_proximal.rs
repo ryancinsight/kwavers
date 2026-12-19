@@ -223,3 +223,28 @@ fn foreign_or_nonfinite_warm_start_is_made_feasible() {
         .iter()
         .all(|p| p.iter().fold(0.0_f64, |a, &x| a.hypot(x)) <= 0.2 * (1.0 + 1e-12)));
 }
+
+#[test]
+fn nonfinite_input_is_rejected_before_early_returns_and_frozen_skip() {
+    let grid1 = TvProximal::new([1, 1]).unwrap();
+    assert!(grid1.apply(&[f64::NAN], 0.5, &mut Vec::new()).is_err());
+
+    let grid2 = TvProximal::new([2, 2]).unwrap();
+    assert!(grid2
+        .apply(&[f64::NAN, 0.0, 0.0, 0.0], 0.0, &mut Vec::new())
+        .is_err());
+    assert!(grid2
+        .apply(&[f64::INFINITY; 4], 0.5, &mut Vec::new())
+        .is_err());
+
+    let frozen_grid = TvProximal::new([2, 2])
+        .unwrap()
+        .with_frozen(&[true, false, false, false])
+        .unwrap();
+    assert!(frozen_grid
+        .apply(&[f64::NAN, 1.0, 2.0, 3.0], 0.5, &mut Vec::new())
+        .is_err());
+
+    let empty = TvProximal::new([0, usize::MAX, 2]).unwrap();
+    assert!(empty.apply(&[], 0.5, &mut Vec::new()).is_ok());
+}
