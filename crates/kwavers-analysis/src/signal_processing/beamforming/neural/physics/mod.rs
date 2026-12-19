@@ -33,6 +33,7 @@
 //! - Donoho (1995): "De-noising by soft-thresholding" - Sparsity enforcement
 
 use kwavers_core::error::KwaversResult;
+use kwavers_math::inverse_problems::soft_threshold;
 use leto::Array3;
 
 use super::types::BeamformingFeedback;
@@ -248,20 +249,14 @@ impl PhysicsConstraints {
     /// - Threshold: λ = 0.1 · sparsity_weight · max(|I|)
     /// - Adaptive scaling relative to signal peak ensures robustness
     /// - Promotes focused beams by suppressing low-amplitude artifacts
+    /// - The operator is kwavers-math's generic `soft_threshold` (kwavers#1869)
     fn apply_sparsity(&self, image: &Array3<f32>) -> Array3<f32> {
         // Determine adaptive threshold relative to peak signal
         let max_val = image.iter().fold(0.0_f32, |a, &b| a.max(b.abs()));
         let threshold = (self.sparsity_weight * 0.1) as f32 * max_val;
 
-        // Apply soft thresholding element-wise
-        image.mapv(|x| {
-            let abs_x = x.abs();
-            if abs_x > threshold {
-                x.signum() * (abs_x - threshold)
-            } else {
-                0.0
-            }
-        })
+        // Apply the shared soft-thresholding operator element-wise
+        image.mapv(|x| soft_threshold(x, threshold))
     }
 
     /// Update constraint weights based on performance feedback.

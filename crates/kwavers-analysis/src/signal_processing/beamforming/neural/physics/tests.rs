@@ -59,6 +59,20 @@ fn test_sparsity_thresholding() {
     assert!(result[[2, 2, 0]] > 50.0);
 }
 
+/// Exact soft-threshold values (Parikh & Boyd 2014, §6.5.2) through the
+/// shared kwavers-math operator: λ = 0.1 · sparsity_weight · max|I| = 10.
+#[test]
+fn sparsity_is_the_shared_soft_threshold() {
+    let pc = PhysicsConstraints::new(0.0, 0.0, 1.0);
+    let mut image = Array3::from_elem((3, 3, 1), 4.0_f32);
+    image[[1, 1, 0]] = 100.0;
+    image[[0, 2, 0]] = -25.0;
+    let result = pc.apply_sparsity(&image);
+    assert_eq!(result[[1, 1, 0]], 90.0);
+    assert_eq!(result[[0, 2, 0]], -15.0);
+    assert_eq!(result[[0, 0, 0]], 0.0);
+}
+
 #[test]
 fn test_combined_constraints() {
     let pc = PhysicsConstraints::default();
