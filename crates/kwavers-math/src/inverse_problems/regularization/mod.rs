@@ -32,6 +32,6 @@ pub use proximal::soft_threshold;
 pub use regularizer_1d::ModelRegularizer1D;
 pub use regularizer_2d::ModelRegularizer2D;
 pub use regularizer_3d::ModelRegularizer3D;
-pub use smoothness::add_smoothness_gradient;
+pub use smoothness::{add_masked_smoothness_gradient, add_smoothness_gradient, smoothness_energy};
 pub use total_variation::{add_tv_gradient, tv_energy};
 pub use tv_proximal::{TvProximal, TvProximalSolution};

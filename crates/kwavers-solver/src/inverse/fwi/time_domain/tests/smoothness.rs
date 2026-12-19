@@ -68,7 +68,7 @@ fn assert_step_smooths(shape: (usize, usize, usize)) {
     let model = spiky_model(shape);
     let centre = [shape.0 / 2, shape.1 / 2, shape.2 / 2];
     let zero = Array3::<f64>::zeros(shape);
-    let grad = match processor.apply_regularization(&zero, &model, 1.0) {
+    let grad = match processor.apply_regularization(&zero, &model, 1.0, None) {
         Ok(g) => g,
         Err(e) => panic!("regularization failed: {e}"),
     };
@@ -109,7 +109,7 @@ fn smoothness_step_reduces_penalty_and_flattens_spike_quasi_2d() {
 #[test]
 fn smoothness_gradient_matches_finite_difference_of_penalty() {
     let model = spiky_model((5, 4, 3));
-    let analytic = compute_smoothness_gradient(&model);
+    let analytic = compute_smoothness_gradient(&model, None);
     let h = 1e-6;
     for (p, &g) in analytic.indexed_iter() {
         let mut plus = model.clone();
@@ -129,6 +129,48 @@ fn smoothness_gradient_matches_finite_difference_of_penalty() {
 #[test]
 fn smoothness_gradient_vanishes_on_constant_model() {
     let model = Array3::<f64>::from_elem((4, 3, 5), 1500.0);
-    let grad = compute_smoothness_gradient(&model);
+    let grad = compute_smoothness_gradient(&model, None);
     assert!(grad.iter().all(|g| g.abs() < 1e-9));
+}
+
+/// A masked (transcranial) inversion freezes the skull; the smoothness prior
+/// must couple only free voxels (kwavers#1876). On a uniform brain inside a
+/// 2900 m/s skull shell, the unmasked prior pulls every brain voxel beside
+/// the shell by `w·(1500 − 2900)` per skull neighbour; the masked one adds
+/// nothing anywhere, and still smooths a spike inside the brain.
+#[test]
+fn masked_smoothness_does_not_couple_brain_to_skull() {
+    let processor = smoothness_only_processor();
+    let shape = (8, 1, 8);
+    let shell = |i: usize, k: usize| i == 0 || k == 0 || i == 7 || k == 7;
+    let mut model =
+        Array3::from_shape_fn(shape, |[i, _, k]| if shell(i, k) { 2900.0 } else { 1500.0 });
+    let frozen = Array3::from_shape_fn(shape, |[i, _, k]| shell(i, k));
+    let zero = Array3::<f64>::zeros(shape);
+    let regularize = |model: &Array3<f64>, mask: Option<&Array3<bool>>| match processor
+        .apply_regularization(&zero, model, 1.0, mask)
+    {
+        Ok(g) => g,
+        Err(e) => panic!("regularization failed: {e}"),
+    };
+    let unmasked = regularize(&model, None);
+    let pull = unmasked[[1, 0, 3]];
+    assert!(
+        (pull - WEIGHT * (1500.0 - 2900.0)).abs() < 1e-9,
+        "unmasked pull {pull}"
+    );
+    let masked = regularize(&model, Some(&frozen));
+    assert!(
+        masked.iter().all(|g| g.abs() < 1e-12),
+        "masked prior touched a uniform brain"
+    );
+
+    model[[3, 0, 4]] += 10.0;
+    let masked = regularize(&model, Some(&frozen));
+    assert!(
+        (masked[[3, 0, 4]] - WEIGHT * 40.0).abs() < 1e-9,
+        "{}",
+        masked[[3, 0, 4]]
+    );
+    assert_eq!(masked[[0, 0, 4]], 0.0);
 }

@@ -41,27 +41,99 @@ use leto::{ArrayView, ArrayViewMut};
 ///
 /// Panics if `gradient` and `model` have different shapes.
 pub fn add_smoothness_gradient<const N: usize>(
-    mut gradient: ArrayViewMut<'_, f64, N>,
+    gradient: ArrayViewMut<'_, f64, N>,
     model: ArrayView<'_, f64, N>,
     weight: f64,
 ) {
+    add_graph_laplacian(gradient, model, weight, None);
+}
+
+/// [`add_smoothness_gradient`] on the graph of free voxels: every difference
+/// that touches a voxel where `frozen` is `true` is dropped, so free voxels
+/// are smoothed only toward free neighbours and frozen voxels get no term.
+/// This is the gradient of `(weight/2)·Σ_{(c, c+e_α) both free} (m_{c+e_α} − m_c)²`
+/// ([`smoothness_energy`]), the masked graph Laplacian `L_free·m` (Chung 1997,
+/// *Spectral Graph Theory*, §1.2); it keeps a known, fixed region such as a
+/// skull from pulling the reconstructed voxels beside it toward its values.
+///
+/// # Panics
+///
+/// Panics if `gradient`, `model` and `frozen` do not all have one shape.
+pub fn add_masked_smoothness_gradient<const N: usize>(
+    gradient: ArrayViewMut<'_, f64, N>,
+    model: ArrayView<'_, f64, N>,
+    weight: f64,
+    frozen: ArrayView<'_, bool, N>,
+) {
+    add_graph_laplacian(gradient, model, weight, Some(&frozen));
+}
+
+/// The smoothness penalty `(weight/2)·Σ_c |D⁺m|²_c` itself (Neumann edges,
+/// unit spacing), over the differences between free voxels when `frozen` is
+/// given; its gradient is [`add_smoothness_gradient`] or
+/// [`add_masked_smoothness_gradient`].
+///
+/// # Panics
+///
+/// Panics if `frozen` and `model` have different shapes.
+#[must_use]
+pub fn smoothness_energy<const N: usize>(
+    model: ArrayView<'_, f64, N>,
+    weight: f64,
+    frozen: Option<ArrayView<'_, bool, N>>,
+) -> f64 {
+    let mut sum = 0.0;
+    for_each_edge(&model, frozen.as_ref(), |index, next| {
+        let d = model[next] - model[index];
+        sum = d.mul_add(d, sum);
+    });
+    0.5 * weight * sum
+}
+
+/// Visit every forward difference `(c, c + e_α)` of the grid whose two ends
+/// are free.
+fn for_each_edge<const N: usize>(
+    model: &ArrayView<'_, f64, N>,
+    frozen: Option<&ArrayView<'_, bool, N>>,
+    mut visit: impl FnMut([usize; N], [usize; N]),
+) {
     let shape = model.shape();
-    assert_eq!(
-        gradient.shape(),
-        shape,
-        "smoothness gradient and model shapes differ"
-    );
-    for (index, &value) in model.indexed_iter() {
+    if let Some(mask) = frozen {
+        assert_eq!(mask.shape(), shape, "frozen mask and model shapes differ");
+    }
+    let free = |index: [usize; N]| frozen.is_none_or(|mask| !mask[index]);
+    for (index, _) in model.indexed_iter() {
+        if !free(index) {
+            continue;
+        }
         for axis in 0..N {
             if index[axis] + 1 < shape[axis] {
                 let mut next = index;
                 next[axis] += 1;
-                let flux = weight * (model[next] - value);
-                gradient[index] -= flux;
-                gradient[next] += flux;
+                if free(next) {
+                    visit(index, next);
+                }
             }
         }
     }
+}
+
+fn add_graph_laplacian<const N: usize>(
+    mut gradient: ArrayViewMut<'_, f64, N>,
+    model: ArrayView<'_, f64, N>,
+    weight: f64,
+    frozen: Option<&ArrayView<'_, bool, N>>,
+) {
+    assert_eq!(
+        gradient.shape(),
+        model.shape(),
+        "smoothness gradient and model shapes differ"
+    );
+    for_each_edge(&model, frozen, |index, next| {
+        let flux = weight * (model[next] - model[index]);
+        gradient[index] -= flux;
+        gradient[next] += flux;
+    });
 }
 
 impl RegularizationConfig {
