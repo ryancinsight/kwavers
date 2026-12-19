@@ -55,7 +55,9 @@ mod fwi_demo {
     use kwavers_grid::Grid;
     use kwavers_math::pearson;
     use kwavers_solver::inverse::fwi::time_domain::{FwiGeometry, FwiProcessor};
-    use kwavers_solver::inverse::seismic::parameters::{FwiParameters, RegularizationParameters};
+    use kwavers_solver::inverse::seismic::parameters::{
+        FwiParameters, RegularizationParameters, RegularizationWeight,
+    };
     use kwavers_source::{GridSource, SourceMode};
     use leto::{Array2, Array3};
     use std::f64::consts::PI;
@@ -215,10 +217,10 @@ mod fwi_demo {
             n_depth: 1,
             regularization: RegularizationParameters {
                 tikhonov_weight: 0.0,
-                tv_weight: 2.0e-4,
-                directional_tv_weight: 0.0,
+                tv_weight: RegularizationWeight::PerCell(2.0e-4),
+                directional_tv_weight: RegularizationWeight::OFF,
                 directional_tv_adaptive: false,
-                smoothness_weight: 0.0,
+                smoothness_weight: RegularizationWeight::OFF,
             },
             source_mute_radius: 4,
             ..FwiParameters::default()

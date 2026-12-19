@@ -3,8 +3,8 @@
 use super::seismic_imaging::medium::SkullModel;
 use super::{
     seismic_acquisition, seismic_initial_model, seismic_metrics, Array2, Array3, FwiGeometry,
-    FwiParameters, FwiProcessor, Grid, KwaversResult, RegularizationParameters, DX,
-    SOUND_SPEED_WATER_SIM, STEP_SIZE,
+    FwiParameters, FwiProcessor, Grid, KwaversResult, RegularizationParameters,
+    RegularizationWeight, DX, SOUND_SPEED_WATER_SIM, STEP_SIZE,
 };
 use std::io::Write;
 use std::time::Instant;
@@ -35,10 +35,10 @@ fn fwi_parameters(
         tolerance: 1e-12,
         regularization: RegularizationParameters {
             tikhonov_weight: 0.0,
-            tv_weight: 0.0,
-            directional_tv_weight: 0.0,
+            tv_weight: RegularizationWeight::OFF,
+            directional_tv_weight: RegularizationWeight::OFF,
             directional_tv_adaptive: false,
-            smoothness_weight: 0.0,
+            smoothness_weight: RegularizationWeight::OFF,
         },
         source_mute_radius,
         ..FwiParameters::default()

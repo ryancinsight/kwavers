@@ -45,7 +45,9 @@ use kwavers_core::constants::fundamental::SOUND_SPEED_WATER_SIM;
 use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_grid::Grid;
 use kwavers_solver::inverse::fwi::time_domain::{FwiGeometry, FwiProcessor};
-use kwavers_solver::inverse::seismic::parameters::{FwiParameters, RegularizationParameters};
+use kwavers_solver::inverse::seismic::parameters::{
+    FwiParameters, RegularizationParameters, RegularizationWeight,
+};
 use leto::{Array2, Array3};
 
 #[path = "support/brain_prior.rs"]

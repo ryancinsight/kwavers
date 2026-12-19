@@ -56,7 +56,9 @@ use kwavers_core::error::KwaversResult;
 use kwavers_grid::Grid;
 use kwavers_physics::thermal::{TemperatureCoefficients, ThermalCEM43Grid};
 use kwavers_solver::inverse::fwi::time_domain::{FwiGeometry, FwiProcessor};
-use kwavers_solver::inverse::seismic::parameters::{FwiParameters, RegularizationParameters};
+use kwavers_solver::inverse::seismic::parameters::{
+    FwiParameters, RegularizationParameters, RegularizationWeight,
+};
 use kwavers_source::{GridSource, Source, SourceMode};
 use kwavers_transducer::HemisphericalArray;
 use leto::Array3 as LetoArray3;
@@ -243,10 +245,10 @@ fn fwi_params(nt: usize, dt: f64, n_recv: usize, iters: usize) -> FwiParameters 
         n_depth: 1,
         regularization: RegularizationParameters {
             tikhonov_weight: 0.0,
-            tv_weight: 2.0e-4, // low-dose edge-preserving smoothing
-            directional_tv_weight: 0.0,
+            tv_weight: RegularizationWeight::PerCell(2.0e-4), // low-dose edge-preserving smoothing
+            directional_tv_weight: RegularizationWeight::OFF,
             directional_tv_adaptive: false,
-            smoothness_weight: 0.0,
+            smoothness_weight: RegularizationWeight::OFF,
         },
         source_mute_radius: 0,
         ..FwiParameters::default()

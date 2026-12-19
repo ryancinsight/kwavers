@@ -464,8 +464,11 @@ Gradient assembly is performed by `FwiProcessor` methods rather than a generic
 `smooth_gradient()` applies box/stencil smoothing (3×3 in 2-D, 6-point in 3-D), and
 `apply_regularization()` adds the Tikhonov, total-variation and four-direction TV
 (Huber-smoothed) and Laplacian-smoothness terms, all on one
-`kwavers_math::inverse_problems::GridGraph` with the grid's physical spacing and the
-inversion's frozen mask — the same functionals exposed standalone by
+`kwavers_math::inverse_problems::GridGraph` with the inversion's frozen mask. Each weight is a
+`RegularizationWeight`: `PerCell` (the default, differences in grid cells, the same result on
+every grid as before #1876) or `Physical` (differences divided by the grid spacing, so a weight
+keeps its meaning across resolutions and for dx ≠ dz; on an isotropic grid of spacing `h` a
+per-cell `w` is a physical `w·h` for TV and `w·h²` for smoothness) — the same functionals exposed standalone by
 `kwavers_math::inverse_problems::ModelRegularizer3D`. The sound-speed gradient is
 the primary target; multi-parameter (density/absorption) gradients are not separate
 `GradientComputer` impls.

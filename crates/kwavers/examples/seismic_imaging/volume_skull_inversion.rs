@@ -3,8 +3,8 @@
 use super::seismic_imaging::medium::SkullModel;
 use super::{
     seismic_metrics, seismic_volume_acquisition, Array2, Array3, FwiGeometry, FwiParameters,
-    FwiProcessor, Grid, KwaversResult, RegularizationParameters, F0_HZ, N_RECEIVERS_3D,
-    SOUND_SPEED_WATER_SIM, STEP_SIZE,
+    FwiProcessor, Grid, KwaversResult, RegularizationParameters, RegularizationWeight, F0_HZ,
+    N_RECEIVERS_3D, SOUND_SPEED_WATER_SIM, STEP_SIZE,
 };
 use std::io::Write;
 use std::time::Instant;
@@ -38,10 +38,10 @@ pub(super) fn run_skull_inversion(
             tolerance: 1e-12,
             regularization: RegularizationParameters {
                 tikhonov_weight: 0.0,
-                tv_weight: 0.0,
-                directional_tv_weight: 0.0,
+                tv_weight: RegularizationWeight::OFF,
+                directional_tv_weight: RegularizationWeight::OFF,
                 directional_tv_adaptive: false,
-                smoothness_weight: 0.0,
+                smoothness_weight: RegularizationWeight::OFF,
             },
             source_mute_radius: 4,
             ..FwiParameters::default()
@@ -80,10 +80,10 @@ pub(super) fn run_skull_inversion(
             tolerance: 1e-12,
             regularization: RegularizationParameters {
                 tikhonov_weight: 0.0,
-                tv_weight: 0.0,
-                directional_tv_weight: 0.0,
+                tv_weight: RegularizationWeight::OFF,
+                directional_tv_weight: RegularizationWeight::OFF,
                 directional_tv_adaptive: false,
-                smoothness_weight: 0.0,
+                smoothness_weight: RegularizationWeight::OFF,
             },
             source_mute_radius: 4,
             ..FwiParameters::default()
@@ -132,10 +132,10 @@ pub(super) fn run_skull_inversion(
             tolerance: 1e-12,
             regularization: RegularizationParameters {
                 tikhonov_weight: 0.0,
-                tv_weight: 0.0,
-                directional_tv_weight: 0.0,
+                tv_weight: RegularizationWeight::OFF,
+                directional_tv_weight: RegularizationWeight::OFF,
                 directional_tv_adaptive: false,
-                smoothness_weight: 0.0,
+                smoothness_weight: RegularizationWeight::OFF,
             },
             source_mute_radius: mute_r,
             ..FwiParameters::default()
@@ -201,10 +201,10 @@ pub(super) fn run_skull_inversion(
             tolerance: 1e-12,
             regularization: RegularizationParameters {
                 tikhonov_weight: 0.0,
-                tv_weight: 0.0,
-                directional_tv_weight: 0.0,
+                tv_weight: RegularizationWeight::OFF,
+                directional_tv_weight: RegularizationWeight::OFF,
                 directional_tv_adaptive: false,
-                smoothness_weight: 0.0,
+                smoothness_weight: RegularizationWeight::OFF,
             },
             source_mute_radius: 4,
             ..FwiParameters::default()
