@@ -130,7 +130,6 @@ fn integrated_record_follows_layout_and_rejects_mismatched_shapes() {
     assert!(short.assemble(|_| 1.0).is_err());
 }
 
-
 /// Independent dense reference evaluates all time samples rather than
 /// reproducing the sparse arrival split or CSR traversal.
 fn reference_dense(tof: &TimeOfFlight<'_>) -> Array2<f64> {
@@ -145,7 +144,10 @@ fn reference_dense(tof: &TimeOfFlight<'_>) -> Array2<f64> {
             origin[2] + (v % nz) as f64 * dz,
         ];
         let p = tof.sensors[r % ns];
-        let distance = (0..3).map(|i| (point[i] - p[i]).powi(2)).sum::<f64>().sqrt();
+        let distance = (0..3)
+            .map(|i| (point[i] - p[i]).powi(2))
+            .sum::<f64>()
+            .sqrt();
         let u = distance / tof.sound_speed * tof.sampling_frequency;
         if u > (tof.n_time - 1) as f64 {
             0.0
@@ -187,8 +189,13 @@ fn sparse_forward_and_transpose_match_independent_dense_reference() {
         &dense.transpose([1, 0]).unwrap(),
         &y.view(),
         &mut expected_aty.view_mut(),
-    ).unwrap();
-    for (&got, &want) in ax.iter().zip(expected_ax.iter()).chain(aty.iter().zip(expected_aty.iter())) {
+    )
+    .unwrap();
+    for (&got, &want) in ax
+        .iter()
+        .zip(expected_ax.iter())
+        .chain(aty.iter().zip(expected_aty.iter()))
+    {
         assert!((got - want).abs() < 1e-12, "{got} != {want}");
     }
     let lhs: f64 = ax.iter().zip(y.iter()).map(|(&a, &b)| a * b).sum();
@@ -222,7 +229,8 @@ fn sparse_same_runner_reference_comparison() {
         // Original #1894 assembly, retained only as a bounded benchmark.
         let mut dense = Array2::<f64>::zeros([m, n]);
         for v in 0..n {
-            let (x, y, z) = grid.indices_to_coordinates(v / (side * side), (v / side) % side, v % side);
+            let (x, y, z) =
+                grid.indices_to_coordinates(v / (side * side), (v / side) % side, v % side);
             for (s, p) in sensors.iter().enumerate() {
                 let (rx, ry, rz) = (x - p[0], y - p[1], z - p[2]);
                 let u = rz.mul_add(rz, rx.mul_add(rx, ry * ry)).sqrt();
@@ -265,12 +273,16 @@ fn sparse_same_runner_reference_comparison() {
             black_box((&sparse_ax, &sparse_aty));
         }
         let sparse_apply = start.elapsed();
-        for (&got, &want) in sparse_ax.iter().zip(dense_ax.iter()).chain(sparse_aty.iter().zip(dense_aty.iter())) {
+        for (&got, &want) in sparse_ax
+            .iter()
+            .zip(dense_ax.iter())
+            .chain(sparse_aty.iter().zip(dense_aty.iter()))
+        {
             assert!((got - want).abs() <= 1e-10 * want.abs().max(1.0));
         }
         let dense_bytes = m * n * size_of::<f64>();
-        let sparse_bytes = a.nnz() * (size_of::<f64>() + size_of::<usize>())
-            + (m + 1) * size_of::<usize>();
+        let sparse_bytes =
+            a.nnz() * (size_of::<f64>() + size_of::<usize>()) + (m + 1) * size_of::<usize>();
         assert!(sparse_bytes < dense_bytes);
         eprintln!("PA #1902 side={side} rows={m} voxels={n} nnz={} dense_payload_bytes={dense_bytes} sparse_payload_bytes={sparse_bytes} dense_assembly={dense_assembly:?} sparse_assembly={sparse_assembly:?} dense_5_pairs={dense_apply:?} sparse_5_pairs={sparse_apply:?}", a.nnz());
     }

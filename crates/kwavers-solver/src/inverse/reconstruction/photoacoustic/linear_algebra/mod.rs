@@ -8,8 +8,8 @@
 //! - `svd` — Bounded truncated SVD on Leto's Golub–Reinsch SVD.
 //! - `sparse_lsqr` — Large unregularized least-squares on Athena.
 
-mod svd;
 mod sparse_lsqr;
+mod svd;
 mod tikhonov;
 mod tv_l1;
 

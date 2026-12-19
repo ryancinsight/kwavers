@@ -134,7 +134,10 @@ impl IterationWorkspace {
             // EM needs a strictly positive initial estimate at observable
             // voxels. Do not invent a baseline for unobservable voxels.
             Self::Osem { observable, .. } => {
-                Array1::from_shape_fn([observable.len()], |[col]| if observable[col] { 1.0 } else { 0.0 })
+                Array1::from_shape_fn(
+                    [observable.len()],
+                    |[col]| if observable[col] { 1.0 } else { 0.0 },
+                )
             }
         }
     }

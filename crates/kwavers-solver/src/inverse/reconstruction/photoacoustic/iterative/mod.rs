@@ -110,12 +110,8 @@ impl IterativeMethods {
             n_time: record_length(sensor_data, layout),
         }
         .linear_problem(sensor_data, layout)?;
-        let mut workspace = IterationWorkspace::new(
-            &self.algorithm,
-            &operator,
-            &y,
-            sensor_positions.len(),
-        )?;
+        let mut workspace =
+            IterationWorkspace::new(&self.algorithm, &operator, &y, sensor_positions.len())?;
         let mut x = workspace.initial_estimate();
         for _ in 0..self.iterations {
             workspace.step(&operator, &mut x, &y, self.relaxation_factor)?;

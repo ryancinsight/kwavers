@@ -62,8 +62,7 @@ fn osem_interleaves_whole_sensor_traces_and_uses_subset_sensitivity() {
             (2, [2.375, 3.625]),
         ] {
             let mut workspace =
-                IterationWorkspace::new(&IterativeAlgorithm::OSEM { subsets }, &a, &y, 3)
-                    .unwrap();
+                IterationWorkspace::new(&IterativeAlgorithm::OSEM { subsets }, &a, &y, 3).unwrap();
             let mut image = workspace.initial_estimate();
             workspace.step(&a, &mut image, &y, 1.0).unwrap();
             assert_values(&image, &expected);
@@ -76,14 +75,10 @@ fn osem_rejects_bad_subsets_and_negative_supported_data() {
     let a = unit_operator(1.0);
     let mut y = data(1.0);
     for subsets in [0, 4] {
-        assert!(
-            IterationWorkspace::new(&IterativeAlgorithm::OSEM { subsets }, &a, &y, 3).is_err()
-        );
+        assert!(IterationWorkspace::new(&IterativeAlgorithm::OSEM { subsets }, &a, &y, 3).is_err());
     }
     y[0] = -1.0;
-    assert!(
-        IterationWorkspace::new(&IterativeAlgorithm::OSEM { subsets: 2 }, &a, &y, 3).is_err()
-    );
+    assert!(IterationWorkspace::new(&IterativeAlgorithm::OSEM { subsets: 2 }, &a, &y, 3).is_err());
 }
 
 #[test]
@@ -149,11 +144,7 @@ fn osem_rejects_inconsistent_positive_measurement_after_zero_lock() {
     // Its exact multiplicative EM step therefore zeros both columns. Sensor
     // 1 subsequently observes positive data, which cannot be predicted by a
     // zero estimate. Do not silently divide by a floor or return a false image.
-    let y = Array1::from_shape_vec(
-        [9],
-        vec![0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0],
-    )
-    .unwrap();
+    let y = Array1::from_shape_vec([9], vec![0.0, 1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0]).unwrap();
     let mut workspace =
         IterationWorkspace::new(&IterativeAlgorithm::OSEM { subsets: 2 }, &a, &y, 3).unwrap();
     let mut image = workspace.initial_estimate();

@@ -95,8 +95,11 @@ impl Reconstructor for PhotoacousticReconstructor {
             PhotoacousticAlgorithm::FilteredBackProjection => {
                 self.filtered_on_grid(time_major_view(sensor_data)?, sensor_positions, grid)
             }
-            PhotoacousticAlgorithm::PhotoacousticTimeReversal => self
-                .time_reversal_reconstruction(time_major_view(sensor_data)?, sensor_positions, grid),
+            PhotoacousticAlgorithm::PhotoacousticTimeReversal => self.time_reversal_reconstruction(
+                time_major_view(sensor_data)?,
+                sensor_positions,
+                grid,
+            ),
             PhotoacousticAlgorithm::FourierDomain => {
                 self.fourier_on_grid(time_major_view(sensor_data)?, sensor_positions, grid)
             }

@@ -1,14 +1,14 @@
 //! Total Variation (ISTA) and L1/Lasso (FISTA) regularized solvers.
 
-use leto::{Array1, ArrayView1};
 #[cfg(test)]
 use leto::Array2;
+use leto::{Array1, ArrayView1};
 
 use athena_core::Termination;
 use kwavers_core::error::{KwaversError, KwaversResult, NumericalError};
 
-use super::{PhotoacousticLinearSolver, PhotoacousticTvReport};
 use super::super::time_of_flight::SparseTof;
+use super::{PhotoacousticLinearSolver, PhotoacousticTvReport};
 
 struct TvProximalStep {
     image: Array1<f64>,
@@ -78,17 +78,25 @@ impl PhotoacousticLinearSolver {
                         curvature[column] += coefficient.abs() * row_sum;
                     }
                 }
-                if curvature.iter().chain(atb.iter()).any(|value| !value.is_finite()) {
+                if curvature
+                    .iter()
+                    .chain(atb.iter())
+                    .any(|value| !value.is_finite())
+                {
                     return Err(KwaversError::InvalidInput(
                         "TV normal equations must be finite".to_owned(),
                     ));
                 }
                 let lipschitz = curvature.iter().copied().fold(0.0_f64, f64::max);
                 let mut projected = Array1::<f64>::zeros(m);
-                Ok((atb, lipschitz, move |x: &Array1<f64>, gradient: &mut Array1<f64>| {
-                    a.forward(x, &mut projected);
-                    a.transpose(&projected, gradient);
-                }))
+                Ok((
+                    atb,
+                    lipschitz,
+                    move |x: &Array1<f64>, gradient: &mut Array1<f64>| {
+                        a.forward(x, &mut projected);
+                        a.transpose(&projected, gradient);
+                    },
+                ))
             },
         )
     }
@@ -128,7 +136,8 @@ impl PhotoacousticLinearSolver {
                     leto_ops::matmul(&at, &a.view(), &mut ata.view_mut())
                         .expect("invariant: TV AᵀA conforms");
                     let mut atb = Array1::<f64>::zeros(n);
-                    leto_ops::matvec(&at, b, &mut atb.view_mut()).expect("invariant: TV Aᵀb conforms");
+                    leto_ops::matvec(&at, b, &mut atb.view_mut())
+                        .expect("invariant: TV Aᵀb conforms");
 
                     // H = AᵀA is symmetric: λ_max(H) ≤ ‖H‖∞, also on nonconstant modes.
                     let mut lipschitz = 0.0_f64;
@@ -143,16 +152,20 @@ impl PhotoacousticLinearSolver {
                     }
                     (Some(ata), atb, lipschitz)
                 };
-                Ok((atb, lipschitz, move |x: &Array1<f64>, gradient: &mut Array1<f64>| {
-                    if let Some(ata) = &ata {
-                        leto_ops::matvec(&ata.view(), &x.view(), &mut gradient.view_mut())
-                            .expect("invariant: TV AᵀA·x conforms");
-                    } else {
-                        for (value, &source) in gradient.iter_mut().zip(x.iter()) {
-                            *value = 0.0 + source;
+                Ok((
+                    atb,
+                    lipschitz,
+                    move |x: &Array1<f64>, gradient: &mut Array1<f64>| {
+                        if let Some(ata) = &ata {
+                            leto_ops::matvec(&ata.view(), &x.view(), &mut gradient.view_mut())
+                                .expect("invariant: TV AᵀA·x conforms");
+                        } else {
+                            for (value, &source) in gradient.iter_mut().zip(x.iter()) {
+                                *value = 0.0 + source;
+                            }
                         }
-                    }
-                }))
+                    },
+                ))
             },
         )
     }
@@ -480,8 +493,8 @@ mod tests;
 
 #[cfg(test)]
 mod sparse_tests {
-    use super::*;
     use super::super::super::time_of_flight::TimeOfFlight;
+    use super::*;
     use kwavers_grid::Grid;
 
     #[test]

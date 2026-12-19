@@ -172,7 +172,6 @@ fn mismatched_record_is_an_error_not_a_panic() {
         .is_err());
 }
 
-
 #[test]
 fn osem_public_routes_reconstruct_integer_arrivals() {
     let positions = [[-1.0, 0.0, 0.0], [2.0, 0.0, 0.0]];
@@ -180,8 +179,10 @@ fn osem_public_routes_reconstruct_integer_arrivals() {
     let four_pi = 4.0 * std::f64::consts::PI;
     // Independent spherical projection: each voxel has one integer arrival
     // per sensor. Invert the trapezoid recurrence to obtain signed pressure.
-    let integrated = [[2.0 / four_pi, 4.0 / (2.0 * four_pi)],
-                      [4.0 / four_pi, 2.0 / (2.0 * four_pi)]];
+    let integrated = [
+        [2.0 / four_pi, 4.0 / (2.0 * four_pi)],
+        [4.0 / four_pi, 2.0 / (2.0 * four_pi)],
+    ];
     let time_major = Array2::from_shape_fn([3, 2], |[t, s]| match t {
         0 => 0.0,
         1 => 2.0 * integrated[s][0],
@@ -202,13 +203,17 @@ fn osem_public_routes_reconstruct_integer_arrivals() {
         config.sound_speed = 1.0;
         config.sampling_frequency = 1.0;
         let solver = PhotoacousticReconstructor::new(config);
-        let a = solver.iterative_reconstruction(time_major.view(), &positions, [2, 1, 1]).unwrap();
+        let a = solver
+            .iterative_reconstruction(time_major.view(), &positions, [2, 1, 1])
+            .unwrap();
         let general = ReconstructionConfig {
             sound_speed: 1.0,
             sampling_frequency: 1.0,
             ..ReconstructionConfig::default()
         };
-        let b = solver.reconstruct(&sensor_major, &positions, &grid, &general).unwrap();
+        let b = solver
+            .reconstruct(&sensor_major, &positions, &grid, &general)
+            .unwrap();
         for (actual, expected) in a.iter().zip([2.0, 4.0]) {
             assert!((actual - expected).abs() < 1e-12);
         }

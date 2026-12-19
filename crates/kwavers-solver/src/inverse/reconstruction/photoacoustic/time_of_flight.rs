@@ -56,7 +56,10 @@ impl SparseTof {
     pub fn row(&self, row: usize) -> impl Iterator<Item = (usize, f64)> + '_ {
         let (values, columns, offsets) = self.matrix.as_parts();
         let range = offsets[row]..offsets[row + 1];
-        columns[range.clone()].iter().copied().zip(values[range].iter().copied())
+        columns[range.clone()]
+            .iter()
+            .copied()
+            .zip(values[range].iter().copied())
     }
 
     pub fn forward(&self, x: &Array1<f64>, y: &mut Array1<f64>) {
@@ -96,7 +99,8 @@ impl SparseTof {
 
 fn allocate<T: Clone>(len: usize, value: T) -> KwaversResult<Vec<T>> {
     let mut out = Vec::new();
-    out.try_reserve_exact(len).map_err(|_| invalid("sparse allocation failed"))?;
+    out.try_reserve_exact(len)
+        .map_err(|_| invalid("sparse allocation failed"))?;
     out.resize(len, value);
     Ok(out)
 }
@@ -127,8 +131,13 @@ impl TimeOfFlight<'_> {
         }
         if self.grid.checked_size().is_none_or(|n| n == 0)
             || self.grid.origin.iter().any(|x| !x.is_finite())
-            || [self.grid.spacing().0, self.grid.spacing().1, self.grid.spacing().2]
-                .iter().any(|&x| !x.is_finite() || x <= 0.0)
+            || [
+                self.grid.spacing().0,
+                self.grid.spacing().1,
+                self.grid.spacing().2,
+            ]
+            .iter()
+            .any(|&x| !x.is_finite() || x <= 0.0)
         {
             return Err(invalid("invalid reconstruction grid"));
         }
@@ -186,17 +195,28 @@ impl TimeOfFlight<'_> {
     /// or failed sparse allocation.
     pub fn assemble(&self, amplitude: impl Fn(f64) -> f64) -> KwaversResult<SparseTof> {
         self.validate()?;
-        let n_voxels = self.grid.checked_size().ok_or_else(|| invalid("grid size"))?;
-        let rows = self.sensors.len().checked_mul(self.n_time)
+        let n_voxels = self
+            .grid
+            .checked_size()
+            .ok_or_else(|| invalid("grid size"))?;
+        let rows = self
+            .sensors
+            .len()
+            .checked_mul(self.n_time)
             .ok_or_else(|| invalid("row count overflow"))?;
-        let offset_len = rows.checked_add(1).ok_or_else(|| invalid("row offset count overflow"))?;
+        let offset_len = rows
+            .checked_add(1)
+            .ok_or_else(|| invalid("row offset count overflow"))?;
         let mut offsets = allocate(offset_len, 0_usize)?;
         self.arrivals(n_voxels, &amplitude, |r, _, _| {
-            offsets[r + 1] = offsets[r + 1].checked_add(1).ok_or_else(|| invalid("row size overflow"))?;
+            offsets[r + 1] = offsets[r + 1]
+                .checked_add(1)
+                .ok_or_else(|| invalid("row size overflow"))?;
             Ok(())
         })?;
         for r in 0..rows {
-            offsets[r + 1] = offsets[r + 1].checked_add(offsets[r])
+            offsets[r + 1] = offsets[r + 1]
+                .checked_add(offsets[r])
                 .ok_or_else(|| invalid("nonzero count overflow"))?;
         }
         let nnz = offsets[rows];
@@ -233,7 +253,10 @@ impl TimeOfFlight<'_> {
         let volume = dx * dy * dz;
         let floor = (3.0 * volume / FOUR_PI).cbrt();
         let scale = volume * self.sampling_frequency / FOUR_PI;
-        if [volume, floor, scale].iter().any(|&x| !x.is_finite() || x <= 0.0) {
+        if [volume, floor, scale]
+            .iter()
+            .any(|&x| !x.is_finite() || x <= 0.0)
+        {
             return Err(invalid("unrepresentable spherical-projection amplitude"));
         }
         self.assemble(|distance| scale / distance.max(floor))
@@ -268,7 +291,9 @@ impl TimeOfFlight<'_> {
         if !half_step.is_finite() || half_step <= 0.0 {
             return Err(invalid("unrepresentable pressure integration scale"));
         }
-        let len = n_sensors.checked_mul(self.n_time).ok_or_else(|| invalid("row count overflow"))?;
+        let len = n_sensors
+            .checked_mul(self.n_time)
+            .ok_or_else(|| invalid("row count overflow"))?;
         let mut g = Array1::from_shape_vec([len], allocate(len, 0.0)?)
             .map_err(|_| invalid("record allocation shape"))?;
         for s in 0..n_sensors {

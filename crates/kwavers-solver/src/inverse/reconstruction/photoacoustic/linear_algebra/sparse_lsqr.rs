@@ -46,24 +46,23 @@ impl PhotoacousticLinearSolver {
         }
     }
 
-    fn solve_sparse_lsqr(
-        &self,
-        a: SparseTof,
-        b: &Array1<f64>,
-    ) -> KwaversResult<Array1<f64>> {
+    fn solve_sparse_lsqr(&self, a: SparseTof, b: &Array1<f64>) -> KwaversResult<Array1<f64>> {
         let [m, n] = a.shape();
         // Transfer the only CSR storage to the provider (no cloned matrix or
         // explicit transpose). Normalize the tiny physical projector scale
         // out of both A and b to prevent the absolute normal-equations test
         // from spuriously accepting the zero solution solely due to SI units.
         let mut csr = a.into_csr();
-        let scale = csr.values().iter().map(|value| value.abs()).fold(0.0_f64, f64::max);
+        let scale = csr
+            .values()
+            .iter()
+            .map(|value| value.abs())
+            .fold(0.0_f64, f64::max);
         if scale == 0.0 {
             return Ok(Array1::zeros(n));
         }
-        let invalid_scale = || KwaversError::InvalidInput(
-            "PA sparse LSQR normalization is unrepresentable".into(),
-        );
+        let invalid_scale =
+            || KwaversError::InvalidInput("PA sparse LSQR normalization is unrepresentable".into());
         if !scale.is_finite() {
             return Err(invalid_scale());
         }
@@ -82,22 +81,33 @@ impl PhotoacousticLinearSolver {
         }
         let backend = LetoBackend::<f64>::default();
         let operator = RectangularCsrOperator::new(csr);
-        let policy = ConvergencePolicy::new(0.0, self.tolerance, self.max_iterations)
-            .map_err(|error| NumericalError::InvalidOperation(format!(
-                "PA sparse LSQR convergence policy: {error}"
-            )))?;
+        let policy =
+            ConvergencePolicy::new(0.0, self.tolerance, self.max_iterations).map_err(|error| {
+                NumericalError::InvalidOperation(format!(
+                    "PA sparse LSQR convergence policy: {error}"
+                ))
+            })?;
         let mut x = Array1::zeros(n);
         let mut workspace = LsqrWorkspace::new(&backend, m, n)
             .map_err(|error| crate::krylov::backend_failure("PA sparse LSQR workspace", &error))?;
         let report = Lsqr::<LetoBackend<f64>>::solve_damped_into(
-            &backend, &operator, &rhs, &mut x, &mut workspace, policy, 0.0,
+            &backend,
+            &operator,
+            &rhs,
+            &mut x,
+            &mut workspace,
+            policy,
+            0.0,
         )
         .map_err(|error| NumericalError::SolverFailed {
             method: "PA sparse LSQR".to_owned(),
             reason: error.to_string(),
         })?;
         if !report.converged() {
-            return Err(crate::krylov::convergence_failure("PA sparse LSQR", &report));
+            return Err(crate::krylov::convergence_failure(
+                "PA sparse LSQR",
+                &report,
+            ));
         }
         if x.iter().any(|value| !value.is_finite()) {
             return Err(NumericalError::Overflow.into());
@@ -108,8 +118,8 @@ impl PhotoacousticLinearSolver {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use super::super::super::time_of_flight::TimeOfFlight;
+    use super::*;
     use kwavers_grid::Grid;
 
     #[test]
@@ -136,10 +146,16 @@ mod tests {
         };
         for scale in [1.0e-12, 1.0, 1.0e12] {
             let a = tof.assemble(|_| scale).unwrap();
-            let b = Array1::from_shape_vec([4], vec![0.0, 2.0*scale, 3.0*scale, scale]).unwrap();
-            let result = PhotoacousticLinearSolver::new().solve_sparse_lsqr(a, &b).unwrap();
+            let b =
+                Array1::from_shape_vec([4], vec![0.0, 2.0 * scale, 3.0 * scale, scale]).unwrap();
+            let result = PhotoacousticLinearSolver::new()
+                .solve_sparse_lsqr(a, &b)
+                .unwrap();
             for (&actual, expected) in result.iter().zip([2.0, 3.0]) {
-                assert!((actual - expected).abs() < 1e-10, "scale={scale}: {result:?}");
+                assert!(
+                    (actual - expected).abs() < 1e-10,
+                    "scale={scale}: {result:?}"
+                );
             }
         }
     }
@@ -156,7 +172,10 @@ mod tests {
             n_time: 4,
         };
         let b = Array1::from_shape_vec([4], vec![0.0, 1.0, 0.005, 0.0]).unwrap();
-        let make = || tof.assemble(|r| if r <= 1.0 { 1.0 } else { 0.005 }).unwrap();
+        let make = || {
+            tof.assemble(|r| if r <= 1.0 { 1.0 } else { 0.005 })
+                .unwrap()
+        };
         let solver = PhotoacousticLinearSolver::new();
         let truncated = solver.solve_unregularized(make(), &b).unwrap();
         let least_squares = solver.solve_sparse_lsqr(make(), &b).unwrap();
@@ -181,7 +200,9 @@ mod tests {
         };
         let a = tof.assemble(|_| 0.01).unwrap();
         let b = Array1::from_shape_fn([n + 1], |[i]| if i == 0 { 0.0 } else { 0.01 * i as f64 });
-        let result = PhotoacousticLinearSolver::new().solve_unregularized(a, &b).unwrap();
+        let result = PhotoacousticLinearSolver::new()
+            .solve_unregularized(a, &b)
+            .unwrap();
         for (i, &actual) in result.iter().enumerate() {
             assert!((actual - (i + 1) as f64).abs() < 1e-8);
         }
