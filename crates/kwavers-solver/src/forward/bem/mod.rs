@@ -66,6 +66,7 @@ pub mod quadrature;
 mod sauter_schwab;
 mod singular;
 pub mod solver;
+mod triangle_rules;
 
 pub use burton_miller::{
     AcousticSide, BoundarySystem, BurtonMillerAssembler, BurtonMillerConfig, CollocationLayout,
