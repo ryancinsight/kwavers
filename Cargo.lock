@@ -351,7 +351,8 @@ dependencies = [
 [[package]]
 name = "athena-core"
 version = "0.6.1"
-source = "git+https://github.com/ryancinsight/athena?rev=f2d430cc608a0242c19d4dc534563db59e5927f6#f2d430cc608a0242c19d4dc534563db59e5927f6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "86f1719cc36180eebfed4c899787a9946eb629c69c4e5d72ddbcdc54264efeff"
 dependencies = [
  "aequitas 0.11.0",
  "eunomia 0.13.5",
@@ -373,7 +374,8 @@ dependencies = [
 [[package]]
 name = "athena-leto"
 version = "0.7.1"
-source = "git+https://github.com/ryancinsight/athena?rev=f2d430cc608a0242c19d4dc534563db59e5927f6#f2d430cc608a0242c19d4dc534563db59e5927f6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "305236141dd181079e2c513a3c95f6cca7b72feb4b16b11c901b932a0d1e5561"
 dependencies = [
  "aequitas 0.11.0",
  "athena-core 0.6.1",
@@ -2966,7 +2968,7 @@ dependencies = [
 
 [[package]]
 name = "kwavers-solver"
-version = "6.0.0"
+version = "6.1.0"
 dependencies = [
  "aequitas 0.5.0",
  "anyhow",
