@@ -9,6 +9,8 @@ pub enum BemBoundaryCondition {
     Neumann(Vec<(usize, Complex64)>),
     /// Robin: ∂p/∂n + αp = g on boundary nodes (node, alpha, g).
     Robin(Vec<(usize, f64, Complex64)>),
-    /// Radiation: Sommerfeld ABC for unbounded domains.
+    /// Radiation on Γ: the plane-wave impedance `∂p/∂n = ikp` (Robin with
+    /// `α = −ik`, `g = 0`). The Sommerfeld condition at infinity needs no
+    /// boundary term: the free-space Green's function satisfies it.
     Radiation(Vec<usize>),
 }

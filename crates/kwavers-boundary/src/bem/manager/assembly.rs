@@ -7,13 +7,14 @@ use kwavers_math::fft::Complex64;
 use kwavers_math::CompressedSparseRowMatrix;
 use leto::Array1;
 
+/// The condition on one boundary node. Radiation is stored as the Robin
+/// condition it is on Γ, `α = −ik`, `g = 0` (see [`super::BemBoundaryManager`]).
 #[derive(Clone, Copy)]
 enum NodeBc {
     None,
     Dirichlet(Complex64),
     Neumann(Complex64),
-    Robin(f64, Complex64),
-    Radiation,
+    Robin(Complex64, Complex64),
 }
 
 impl BemBoundaryManager {
@@ -34,7 +35,7 @@ impl BemBoundaryManager {
         wavenumber: f64,
     ) -> KwaversResult<(CompressedSparseRowMatrix<Complex64>, Array1<Complex64>)> {
         let n = h_matrix.rows;
-        let bc_map = self.build_bc_map(n);
+        let bc_map = self.build_bc_map(n, wavenumber);
 
         let mut a_values = Vec::new();
         let mut a_col_indices = Vec::new();
@@ -52,7 +53,7 @@ impl BemBoundaryManager {
                     NodeBc::Dirichlet(p_known) => {
                         b[i] -= val * p_known;
                     }
-                    NodeBc::Neumann(_) | NodeBc::Robin(_, _) | NodeBc::Radiation | NodeBc::None => {
+                    NodeBc::Neumann(_) | NodeBc::Robin(_, _) | NodeBc::None => {
                         row_entries.push((col, val));
                     }
                 }
@@ -68,12 +69,9 @@ impl BemBoundaryManager {
                         b[i] += val * q_known;
                     }
                     NodeBc::Robin(alpha, g_known) => {
+                        // q = g − αp: G q = G g − G α p.
                         b[i] += val * g_known;
                         row_entries.push((col, val * alpha));
-                    }
-                    NodeBc::Radiation => {
-                        let ik = Complex64::new(0.0, wavenumber);
-                        row_entries.push((col, -val * ik));
                     }
                     NodeBc::None => {}
                 }
@@ -118,7 +116,7 @@ impl BemBoundaryManager {
         wavenumber: f64,
     ) -> (Array1<Complex64>, Array1<Complex64>) {
         let n = x.len();
-        let bc_map = self.build_bc_map(n);
+        let bc_map = self.build_bc_map(n, wavenumber);
         let mut pressure = Array1::from_elem([n], Complex64::default());
         let mut velocity = Array1::from_elem([n], Complex64::default());
 
@@ -136,10 +134,6 @@ impl BemBoundaryManager {
                     pressure[i] = x[i];
                     velocity[i] = g_known - x[i] * alpha;
                 }
-                NodeBc::Radiation => {
-                    pressure[i] = x[i];
-                    velocity[i] = Complex64::new(0.0, wavenumber) * x[i];
-                }
                 NodeBc::None => {
                     pressure[i] = x[i];
                     velocity[i] = Complex64::default();
@@ -152,7 +146,7 @@ impl BemBoundaryManager {
 
     // ── Private helper ────────────────────────────────────────────────────────
 
-    fn build_bc_map(&self, n: usize) -> Vec<NodeBc> {
+    fn build_bc_map(&self, n: usize, wavenumber: f64) -> Vec<NodeBc> {
         let mut bc_map = vec![NodeBc::None; n];
         for condition in &self.conditions {
             match condition {
@@ -173,14 +167,15 @@ impl BemBoundaryManager {
                 BemBoundaryCondition::Robin(nodes) => {
                     for &(idx, alpha, val) in nodes {
                         if idx < n {
-                            bc_map[idx] = NodeBc::Robin(alpha, val);
+                            bc_map[idx] = NodeBc::Robin(Complex64::new(alpha, 0.0), val);
                         }
                     }
                 }
                 BemBoundaryCondition::Radiation(nodes) => {
+                    let alpha = Self::radiation_alpha(wavenumber);
                     for &idx in nodes {
                         if idx < n {
-                            bc_map[idx] = NodeBc::Radiation;
+                            bc_map[idx] = NodeBc::Robin(alpha, Complex64::default());
                         }
                     }
                 }

@@ -9,8 +9,10 @@
 //!
 //! - **Dirichlet (Γ_D)**: p = g_D
 //! - **Neumann (Γ_N)**: ∂p/∂n = g_N
-//! - **Robin (Γ_R)**: ∂p/∂n + αp = g_R
-//! - **Radiation (Γ_∞)**: Sommerfeld — ∂p/∂n − ikp ≈ 0
+//! - **Robin (Γ_R)**: ∂p/∂n + αp = g_R, i.e. `(H + G·diag(α)) p = G g`
+//! - **Radiation**: the free-space Green's function satisfies the
+//!   Sommerfeld condition at infinity by construction; on Γ this condition
+//!   is the plane-wave impedance `∂p/∂n = ikp` (Robin with `α = −ik`).
 
 mod applicators;
 mod assembly;
@@ -87,7 +89,7 @@ impl BemBoundaryManager {
                     Self::apply_robin(h_matrix, g_matrix, boundary_values, nc)?;
                 }
                 BemBoundaryCondition::Radiation(nodes) => {
-                    Self::apply_radiation(h_matrix, g_matrix, wavenumber, nodes)?;
+                    Self::apply_radiation(h_matrix, g_matrix, boundary_values, wavenumber, nodes)?;
                 }
             }
         }
