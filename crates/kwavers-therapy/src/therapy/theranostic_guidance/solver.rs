@@ -169,7 +169,7 @@ pub fn run_theranostic_inverse(
     let transmit_schedule = select_transmit_schedule(&layout, &prepared, config.transmit_schedule)?;
     let acquisition_layout = acquisition_layout_for_schedule(&layout, &transmit_schedule);
     let active_mask = &prepared.body_mask;
-    let active = active_grid(active_mask, prepared.spacing_m);
+    let active = active_grid(active_mask, prepared.spacing_m)?;
     if active.len() < 16 {
         return Err(KwaversError::InvalidInput(
             "theranostic active support has fewer than 16 voxels".to_owned(),
