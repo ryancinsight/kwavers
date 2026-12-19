@@ -165,7 +165,7 @@ fn catalogued_schemes_and_defaults_follow_the_datasheets() {
     }
     assert_eq!(
         ic("STHVUP32").default_scheme(),
-        Some(SwitchingScheme::five_level(0.85))
+        SwitchingScheme::five_level(0.85)
     );
     // STHV748S's five levels recycle nothing here, so the tie goes to return-to-zero.
     assert_eq!(

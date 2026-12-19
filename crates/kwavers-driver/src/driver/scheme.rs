@@ -21,25 +21,71 @@ pub enum SwitchingScheme {
     /// Three levels, return to zero `0 → +V → 0 → −V → 0` (`V_pp = 2V`): four `V_pp/2` edges per
     /// cycle, `C·V_pp²/2`. The ground level absorbs and returns charge at no cost.
     ReturnToZero,
-    /// `levels` equally spaced levels (5 for `±V, ±V/2, 0`) whose intermediate rails return the
-    /// charge they absorb with efficiency `cr_efficiency` (0 = none, which stays at the
-    /// return-to-zero loss; 1 = ideal, `C·V_pp²/(levels − 1)`).
-    MultiLevel {
-        /// Number of output levels, 4 or more (5 for the catalogued multi-level pulsers).
-        levels: usize,
-        /// Charge-recycling efficiency of the intermediate rails, 0–1.
-        cr_efficiency: f64,
-    },
+    /// Four or more equally spaced levels whose intermediate rails recycle charge; built only
+    /// through the checked [`MultiLevelDrive::new`] (#1909).
+    MultiLevel(MultiLevelDrive),
+}
+
+/// A validated multi-level drive: `levels` equally spaced levels (5 for `±V, ±V/2, 0`) whose
+/// intermediate rails return the charge they absorb with efficiency `cr_efficiency` (0 = none,
+/// which stays at the return-to-zero loss; 1 = ideal, `C·V_pp²/(levels − 1)`).
+///
+/// The fields are private so every value holds `levels ≥ 4` (two and three levels are
+/// [`SwitchingScheme::TwoLevel`] and [`SwitchingScheme::ReturnToZero`], one representation
+/// each) and a finite `cr_efficiency` in `[0, 1]` (#1909).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MultiLevelDrive {
+    levels: usize,
+    cr_efficiency: f64,
+}
+
+impl MultiLevelDrive {
+    /// Fewest levels a [`MultiLevelDrive`] steps through.
+    pub const MIN_LEVELS: usize = 4;
+
+    /// `levels` levels with charge-recycling efficiency `cr_efficiency`, or `None` for fewer
+    /// than [`Self::MIN_LEVELS`] levels or an efficiency outside `[0, 1]` (NaN included).
+    #[must_use]
+    pub const fn new(levels: usize, cr_efficiency: f64) -> Option<Self> {
+        if levels >= Self::MIN_LEVELS && cr_efficiency >= 0.0 && cr_efficiency <= 1.0 {
+            Some(Self {
+                levels,
+                cr_efficiency,
+            })
+        } else {
+            None
+        }
+    }
+
+    /// Number of output levels, at least [`Self::MIN_LEVELS`].
+    #[must_use]
+    pub const fn levels(self) -> usize {
+        self.levels
+    }
+
+    /// Charge-recycling efficiency of the intermediate rails, in `[0, 1]`.
+    #[must_use]
+    pub const fn cr_efficiency(self) -> f64 {
+        self.cr_efficiency
+    }
 }
 
 impl SwitchingScheme {
-    /// Five levels `±V, ±V/2, 0` with charge-recycling efficiency `cr_efficiency`.
+    /// Five levels `±V, ±V/2, 0` with charge-recycling efficiency `cr_efficiency`, or `None`
+    /// when the efficiency is outside `[0, 1]` ([`MultiLevelDrive::new`]).
     #[must_use]
-    pub const fn five_level(cr_efficiency: f64) -> Self {
-        Self::MultiLevel {
-            levels: 5,
-            cr_efficiency,
+    pub const fn five_level(cr_efficiency: f64) -> Option<Self> {
+        match MultiLevelDrive::new(5, cr_efficiency) {
+            Some(drive) => Some(Self::MultiLevel(drive)),
+            None => None,
         }
+    }
+
+    /// Whether the waveform is symmetric about ground (`±V_pp/2`): return-to-zero and
+    /// multi-level drives pass through 0 V; a two-level drive may sit anywhere in the rails.
+    #[must_use]
+    pub const fn is_ground_symmetric(self) -> bool {
+        !matches!(self, Self::TwoLevel)
     }
 
     /// Number of output levels the waveform steps through.
@@ -48,7 +94,7 @@ impl SwitchingScheme {
         match self {
             Self::TwoLevel => 2,
             Self::ReturnToZero => 3,
-            Self::MultiLevel { levels, .. } => levels,
+            Self::MultiLevel(drive) => drive.levels(),
         }
     }
 
@@ -57,7 +103,7 @@ impl SwitchingScheme {
     pub const fn cr_efficiency(self) -> f64 {
         match self {
             Self::TwoLevel | Self::ReturnToZero => 0.0,
-            Self::MultiLevel { cr_efficiency, .. } => cr_efficiency,
+            Self::MultiLevel(drive) => drive.cr_efficiency(),
         }
     }
 
@@ -97,17 +143,18 @@ pub enum LevelChoice {
 /// Pick the scheme `choice` names from `supported` (ordered by level count); `None` if none fits.
 #[must_use]
 pub(crate) fn select_scheme(
-    supported: &[SwitchingScheme],
+    supported: impl IntoIterator<Item = SwitchingScheme>,
     choice: LevelChoice,
 ) -> Option<SwitchingScheme> {
+    let mut supported = supported.into_iter();
     match choice {
-        LevelChoice::LowestLoss => supported.iter().copied().reduce(|best, s| {
+        LevelChoice::LowestLoss => supported.reduce(|best, s| {
             if s.loss_factor() < best.loss_factor() {
                 s
             } else {
                 best
             }
         }),
-        LevelChoice::Levels(n) => supported.iter().copied().find(|s| s.n_levels() == n),
+        LevelChoice::Levels(n) => supported.find(|s| s.n_levels() == n),
     }
 }

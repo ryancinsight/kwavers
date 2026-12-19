@@ -42,8 +42,8 @@ mod pulser_ic;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use catalog::names_charge_recycling_ic;
 pub use catalog::{available_pulsers, find_pulser};
+pub(crate) use catalog::{names_charge_recycling_ic, CR_EXTERNAL_FET, CR_INTEGRATED};
 pub use compare::{
     compare_pulsers, compare_pulsers_at_levels, recommend_96ch_architecture, PulserComparison,
 };

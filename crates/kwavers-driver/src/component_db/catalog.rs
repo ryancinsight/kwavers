@@ -33,9 +33,23 @@ pub(crate) fn names_charge_recycling_ic(footprint_name: &str) -> bool {
 
 /// Charge-recycling efficiency of the five-level drives of STHVUP32 / MAX14815 (dedicated
 /// recycling between level drivers) and MD1715 (external FETs). Model estimates carried over from
-/// `typical_cr_efficiency`, not datasheet figures.
-const CR_INTEGRATED: f64 = 0.85;
-const CR_EXTERNAL_FET: f64 = 0.70;
+/// `typical_cr_efficiency`, not datasheet figures; neither vendor publishes one. The one source
+/// for every use in the crate (`compare_drive_topologies` reads them too, #1909).
+pub(crate) const CR_INTEGRATED: f64 = 0.85;
+pub(crate) const CR_EXTERNAL_FET: f64 = 0.70;
+
+/// The checked five-level scheme with efficiency `cr`, evaluated at compile time: an efficiency
+/// outside `[0, 1]` fails the build instead of reaching the catalog.
+const fn five_level(cr: f64) -> SwitchingScheme {
+    match SwitchingScheme::five_level(cr) {
+        Some(scheme) => scheme,
+        None => panic!("catalog charge-recycling efficiency outside [0, 1]"),
+    }
+}
+
+const FIVE_LEVEL_INTEGRATED: SwitchingScheme = five_level(CR_INTEGRATED);
+const FIVE_LEVEL_EXTERNAL_FET: SwitchingScheme = five_level(CR_EXTERNAL_FET);
+const FIVE_LEVEL_NO_RECYCLING: SwitchingScheme = five_level(0.0);
 
 /// The DigiKey-verified pulser-IC catalog, fixed at compile time.
 ///
@@ -89,11 +103,7 @@ static PULSERS: &[PulserIc] = &[
         i_max_a: 1.8,
         r_on_ohm: 5.0,
         r_on_disch_ohm: 4.0,
-        schemes: &[
-            TwoLevel,
-            ReturnToZero,
-            SwitchingScheme::five_level(CR_INTEGRATED),
-        ],
+        schemes: &[TwoLevel, ReturnToZero, FIVE_LEVEL_INTEGRATED],
         tr_switch: false,
         beamforming_mem: Some(32 * 1024),
         f_max_mhz: 15.0,
@@ -117,11 +127,7 @@ static PULSERS: &[PulserIc] = &[
         i_max_a: 2.0,
         r_on_ohm: 4.5,
         r_on_disch_ohm: 3.5,
-        schemes: &[
-            TwoLevel,
-            ReturnToZero,
-            SwitchingScheme::five_level(CR_INTEGRATED),
-        ],
+        schemes: &[TwoLevel, ReturnToZero, FIVE_LEVEL_INTEGRATED],
         tr_switch: true,
         beamforming_mem: Some(8 * 4096),
         f_max_mhz: 20.0,
@@ -145,7 +151,7 @@ static PULSERS: &[PulserIc] = &[
         i_max_a: 2.0,
         r_on_ohm: 3.5,
         r_on_disch_ohm: 2.5,
-        schemes: &[TwoLevel, ReturnToZero, SwitchingScheme::five_level(0.0)],
+        schemes: &[TwoLevel, ReturnToZero, FIVE_LEVEL_NO_RECYCLING],
         tr_switch: false,
         beamforming_mem: None,
         f_max_mhz: 20.0,
@@ -169,11 +175,7 @@ static PULSERS: &[PulserIc] = &[
         i_max_a: 3.5,
         r_on_ohm: 0.5,
         r_on_disch_ohm: 0.5,
-        schemes: &[
-            TwoLevel,
-            ReturnToZero,
-            SwitchingScheme::five_level(CR_EXTERNAL_FET),
-        ],
+        schemes: &[TwoLevel, ReturnToZero, FIVE_LEVEL_EXTERNAL_FET],
         tr_switch: false,
         beamforming_mem: None,
         f_max_mhz: 7.0,

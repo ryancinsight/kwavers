@@ -65,7 +65,7 @@ impl PulserIc {
     /// The supported scheme `choice` names, or `None` when the IC has none with that level count.
     #[must_use]
     pub fn scheme(&self, choice: LevelChoice) -> Option<SwitchingScheme> {
-        select_scheme(self.schemes, choice)
+        select_scheme(self.schemes.iter().copied(), choice)
     }
 
     /// The IC's default drive waveform: its lowest-loss supported scheme (fewest levels on a
