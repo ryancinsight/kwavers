@@ -7,17 +7,22 @@
 //! `τ·(L_f + w) < 2`) or on the non-smooth `w·sign(x)` (cycles at zero).
 
 use super::config::RegularizationConfig;
+use eunomia::RealField;
 
 /// Soft-thresholding, the proximal operator of `threshold·|u|`
 /// (Parikh & Boyd 2014, §6.5.2): `sign(v)·max(|v| − threshold, 0)`.
+///
+/// Generic over the real field so `f32` image pipelines (neural
+/// beamforming) and `f64` solvers share one implementation (kwavers#1869).
+/// A NaN `value` maps to zero, like any value inside the threshold band.
 #[must_use]
-pub fn soft_threshold(value: f64, threshold: f64) -> f64 {
+pub fn soft_threshold<T: RealField>(value: T, threshold: T) -> T {
     if value > threshold {
         value - threshold
     } else if value < -threshold {
         value + threshold
     } else {
-        0.0
+        T::ZERO
     }
 }
 

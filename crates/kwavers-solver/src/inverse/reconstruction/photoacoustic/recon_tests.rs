@@ -220,3 +220,97 @@ fn osem_public_routes_reconstruct_integer_arrivals() {
         assert_eq!(a, b);
     }
 }
+
+/// kwavers#1522: SIRT and ART stopped after `iterations` sweeps and returned
+/// the image as if it were the solution. Two sweeps cannot reconstruct the
+/// 63-voxel Gaussian, so both must report budget exhaustion while keeping
+/// exactly the image the estimate-only API returns; a zero budget has no
+/// measured residual at all.
+#[test]
+fn sweeps_report_budget_exhaustion_and_keep_the_capped_image() {
+    let sensors = ring([0.0; 3]);
+    let record = gaussian_record([0.0; 3], &sensors);
+    for algorithm in [IterativeAlgorithm::ART, IterativeAlgorithm::SIRT] {
+        for iterations in [0, 2] {
+            let algorithm = PhotoacousticAlgorithm::Iterative {
+                algorithm: algorithm.clone(),
+                iterations,
+                relaxation_factor: 1.0,
+            };
+            let solver = PhotoacousticReconstructor::new(config(algorithm, &sensors));
+            let (volume, report) = solver
+                .iterative_reconstruction_with_report(record.view(), &sensors, DIMS)
+                .unwrap();
+            assert_eq!(report.termination, Termination::MaxIterations, "{report:?}");
+            assert_eq!(report.iterations, iterations);
+            assert!(report.fixed_point_residual > 1e-8, "{report:?}");
+            let estimate = solver
+                .iterative_reconstruction(record.view(), &sensors, DIMS)
+                .unwrap();
+            assert_eq!(volume, estimate);
+        }
+    }
+}
+
+/// Every voxel of the integer-arrival phantom below has one arrival per
+/// sensor, so ART, SIRT and OSEM reach the independent solution [2, 4] in
+/// one sweep and the next sweep certifies the fixed point. Zero data are a
+/// fixed point of the zero initial estimate of ART and SIRT.
+#[test]
+fn sweeps_report_convergence_and_initial_fixed_points() {
+    let positions = [[-1.0, 0.0, 0.0], [2.0, 0.0, 0.0]];
+    let four_pi = 4.0 * std::f64::consts::PI;
+    // The same record as `osem_public_routes_reconstruct_integer_arrivals`.
+    let integrated = [
+        [2.0 / four_pi, 4.0 / (2.0 * four_pi)],
+        [4.0 / four_pi, 2.0 / (2.0 * four_pi)],
+    ];
+    let record = Array2::from_shape_fn([3, 2], |[t, s]| match t {
+        0 => 0.0,
+        1 => 2.0 * integrated[s][0],
+        _ => 2.0 * (integrated[s][1] - integrated[s][0]) - 2.0 * integrated[s][0],
+    });
+    let solver = |algorithm| {
+        let mut config = config(
+            PhotoacousticAlgorithm::Iterative {
+                algorithm,
+                iterations: 50,
+                relaxation_factor: 1.0,
+            },
+            &positions,
+        );
+        config.grid_size = [2, 1, 1];
+        config.grid_spacing = [1.0; 3];
+        config.sound_speed = 1.0;
+        config.sampling_frequency = 1.0;
+        PhotoacousticReconstructor::new(config)
+    };
+    for algorithm in [
+        IterativeAlgorithm::ART,
+        IterativeAlgorithm::SIRT,
+        IterativeAlgorithm::OSEM { subsets: 1 },
+        IterativeAlgorithm::OSEM { subsets: 2 },
+    ] {
+        let (volume, report) = solver(algorithm.clone())
+            .iterative_reconstruction_with_report(record.view(), &positions, [2, 1, 1])
+            .unwrap();
+        assert_eq!(report.termination, Termination::Converged, "{report:?}");
+        assert_eq!(report.iterations, 2, "{algorithm:?}");
+        assert!(report.fixed_point_residual <= 1e-8);
+        for (actual, expected) in volume.iter().zip([2.0, 4.0]) {
+            assert!((actual - expected).abs() < 1e-12, "{algorithm:?}");
+        }
+        if !matches!(algorithm, IterativeAlgorithm::OSEM { .. }) {
+            let (volume, report) = solver(algorithm)
+                .iterative_reconstruction_with_report(
+                    Array2::zeros([3, 2]).view(),
+                    &positions,
+                    [2, 1, 1],
+                )
+                .unwrap();
+            assert_eq!(report.termination, Termination::InitialResidual);
+            assert_eq!((report.iterations, report.fixed_point_residual), (1, 0.0));
+            assert!(volume.iter().all(|&value| value == 0.0));
+        }
+    }
+}

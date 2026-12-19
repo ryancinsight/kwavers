@@ -1,6 +1,6 @@
 //! Configuration types for SIRT/ART reconstruction.
 
-use kwavers_math::inverse_problems::RegularizationConfig;
+use kwavers_math::inverse_problems::{RegularizationConfig, TvCertificate};
 use leto::Array3;
 use std::fmt;
 
@@ -154,4 +154,10 @@ pub struct SirtResult {
     pub converged: bool,
     /// Wall-clock computation time in seconds.
     pub computation_time: f64,
+    /// Certificate of the TV proximal step with the largest distance bound
+    /// to the exact prox; `None` without TV regularization.
+    pub tv_worst_certificate: Option<TvCertificate>,
+    /// TV proximal steps the iteration budget stopped before their duality
+    /// gap was certified (each is still within its certificate's bound).
+    pub uncertified_tv_steps: usize,
 }

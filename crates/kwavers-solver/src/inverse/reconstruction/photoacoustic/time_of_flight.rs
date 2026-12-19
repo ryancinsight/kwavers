@@ -84,6 +84,27 @@ impl SparseTof {
         }
     }
 
+    /// Test fixture: the CSR form of an explicit matrix, keeping only its
+    /// nonzero entries, so that arbitrary signed systems exercise the
+    /// production sparse solvers.
+    #[cfg(test)]
+    pub fn from_dense(dense: &Array2<f64>) -> Self {
+        let [rows, columns] = dense.shape();
+        let (mut values, mut indices, mut offsets) = (Vec::new(), Vec::new(), vec![0]);
+        for r in 0..rows {
+            for c in 0..columns {
+                if dense[[r, c]] != 0.0 {
+                    values.push(dense[[r, c]]);
+                    indices.push(c);
+                }
+            }
+            offsets.push(values.len());
+        }
+        let matrix = CsrMatrix::from_parts(values, indices, offsets, rows, columns)
+            .expect("test fixture: valid CSR");
+        SparseTof { matrix }
+    }
+
     /// Only for the explicitly bounded direct-SVD path and small references.
     pub fn to_dense(&self) -> Array2<f64> {
         let [m, n] = self.shape();

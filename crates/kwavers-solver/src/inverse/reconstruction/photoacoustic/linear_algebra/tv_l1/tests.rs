@@ -1,4 +1,7 @@
+use super::super::super::time_of_flight::TimeOfFlight;
 use super::*;
+use kwavers_grid::Grid;
+use leto::Array2;
 
 fn identity_tv(input: &[f64], weight: f64, shape: [usize; 3]) -> KwaversResult<Array1<f64>> {
     let n = input.len();
@@ -115,9 +118,9 @@ fn tv_reports_the_iteration_limit_for_the_reported_ill_conditioned_system() {
     // The branch x₁ > x₀ gives the independent objective derivative below.
     let gradient = 0.0001 * result[1] - 0.01 + 1e-5;
     assert!(gradient.abs() > 0.009);
-    assert!(report.gradient_mapping_norm_bound >= gradient.abs() - 1e-12);
+    assert!(report.fixed_point_residual >= gradient.abs() - 1e-12);
     assert!(
-        report.gradient_mapping_norm_bound <= gradient.abs() + 2e-6,
+        report.fixed_point_residual <= gradient.abs() + 2e-6,
         "{report:?}"
     );
 }
@@ -134,7 +137,7 @@ fn tv_does_not_treat_exact_data_fit_as_optimal_with_regularization() {
     let gain = 1.0 + 2.0_f64.sqrt();
     let optimal = gain * 2.0_f64.sqrt() / (1.0 + gain * gain);
     assert_eq!(report.termination, Termination::Converged);
-    assert!(report.gradient_mapping_norm_bound <= 1e-8);
+    assert!(report.fixed_point_residual <= 1e-8);
     for value in result.iter() {
         assert!((value - optimal).abs() < 1e-7);
     }
@@ -220,7 +223,7 @@ fn tv_zero_budget_reports_a_large_finite_initial_residual_as_capped() {
     assert_eq!(report.iterations, 0);
     assert_eq!(report.termination, Termination::MaxIterations);
     assert!(
-        (report.gradient_mapping_norm_bound / 5e200 - 1.0).abs() < 1e-15,
+        (report.fixed_point_residual / 5e200 - 1.0).abs() < 1e-15,
         "{report:?}"
     );
 }
@@ -240,7 +243,7 @@ fn tv_reports_a_small_finite_initial_residual_without_rounding_it_to_zero() {
     assert_eq!(report.iterations, 0);
     assert_eq!(report.termination, Termination::InitialResidual);
     assert!(
-        (report.gradient_mapping_norm_bound / 5e-200 - 1.0).abs() < 1e-15,
+        (report.fixed_point_residual / 5e-200 - 1.0).abs() < 1e-15,
         "{report:?}"
     );
 }
@@ -291,7 +294,7 @@ fn tv_noisy_square_returns_a_finite_denoised_estimate() {
     let mut dual = Vec::new();
     let capped = PhotoacousticLinearSolver::tv_proximal(&input, 0.2, shape, &mut dual).unwrap();
     assert!(capped.error_bound.is_finite());
-    assert!(!capped.is_gap_certified());
+    assert!(!capped.certified);
     assert!(capped.objective < 0.2 * variation(&input));
     assert_eq!(dual.len(), n);
     assert!(dual
@@ -308,11 +311,8 @@ fn tv_noisy_square_returns_a_finite_denoised_estimate() {
     let step_norm = estimate.iter().copied().fold(0.0_f64, f64::hypot);
     assert_eq!(report.termination, Termination::MaxIterations);
     assert_eq!(report.iterations, 1);
-    assert!(report.gradient_mapping_norm_bound > step_norm);
-    assert_eq!(
-        report.gradient_mapping_norm_bound,
-        step_norm + capped.error_bound
-    );
+    assert!(report.fixed_point_residual > step_norm);
+    assert_eq!(report.fixed_point_residual, step_norm + capped.error_bound);
 
     for weight in [0.1, 0.2] {
         let (estimate, report) = PhotoacousticLinearSolver::new()
@@ -323,7 +323,7 @@ fn tv_noisy_square_returns_a_finite_denoised_estimate() {
             Termination::Stagnated,
             "{weight}: {report:?}"
         );
-        assert!(report.gradient_mapping_norm_bound > 1e-8);
+        assert!(report.fixed_point_residual > 1e-8);
         assert!(estimate.iter().all(|value| value.is_finite()));
         let objective = 0.5 * squared_error(&estimate, input.as_slice().unwrap())
             + weight * variation(&estimate);
@@ -348,7 +348,7 @@ fn tv_does_not_certify_large_scale_rounding_as_convergence() {
         let residual = (0.25 * image[1] - 5e99 + weight).abs();
         assert!(residual > 1e80, "{image:?}");
         assert!(!report.termination.converged(), "{report:?}");
-        assert!(report.gradient_mapping_norm_bound >= residual, "{report:?}");
+        assert!(report.fixed_point_residual >= residual, "{report:?}");
     }
 }
 
@@ -373,10 +373,14 @@ fn identity_and_permuted_identity_share_the_tv_result() {
         }
         assert_eq!(fast_report.termination, dense_report.termination);
         assert_eq!(fast_report.iterations, dense_report.iterations);
-        assert_eq!(
-            fast_report.gradient_mapping_norm_bound.to_bits(),
-            dense_report.gradient_mapping_norm_bound.to_bits()
+        // The identity path evaluates its gradient exactly; the general
+        // dense path must also bound the summation error of AᵀA·x and Aᵀb
+        // (kwavers#1522), so its certificate is larger by that bound only.
+        let (fast, dense) = (
+            fast_report.fixed_point_residual,
+            dense_report.fixed_point_residual,
         );
+        assert!(fast <= dense && dense - fast < 1e-14, "{fast} {dense}");
     }
 }
 
@@ -413,4 +417,35 @@ fn tv_proximal_reverse_stride_matches_contiguous_logical_order() {
     );
     assert_eq!(actual_dual, expected_dual);
     assert!(!expected_dual.is_empty());
+}
+
+#[test]
+fn overlapping_arrivals_give_the_independent_tv_minimizer() {
+    // Explicit matrix with fractional arrivals from two voxels and one
+    // sensor: rows [0,0], [3/4,0], [1/4,3/4], [0,1/4].
+    let grid = Grid::new(2, 1, 1, 1.0, 1.0, 1.0).unwrap();
+    let sensors = [[-1.25, 0.0, 0.0]];
+    let a = TimeOfFlight {
+        grid: &grid,
+        sensors: &sensors,
+        sound_speed: 1.0,
+        sampling_frequency: 1.0,
+        n_time: 4,
+    }
+    .assemble(|_| 1.0)
+    .unwrap();
+    // A*[1,3], with H = AᵀA having diagonal 5/8, off-diagonal 3/16.
+    // The minimizer of ‖Ax-b‖²/2 + λ|x1-x0| has x1 > x0, so it
+    // shifts each voxel toward the other by λ/(5/8−3/16).
+    let b = Array1::from_shape_vec([4], vec![0.0, 0.75, 2.5, 0.75]).unwrap();
+    let lambda = 0.05;
+    let delta = lambda / (0.625 - 0.1875);
+    let (result, report) = PhotoacousticLinearSolver::new()
+        .solve_sparse_tv_regularized(&a, b.view(), lambda, [2, 1, 1])
+        .unwrap();
+    assert_eq!(report.termination, Termination::Converged, "{report:?}");
+    assert!(report.fixed_point_residual <= 1e-8);
+    for (&actual, expected) in result.iter().zip([1.0 + delta, 3.0 - delta]) {
+        assert!((actual - expected).abs() < 1e-6, "{result:?}");
+    }
 }
