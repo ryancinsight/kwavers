@@ -115,3 +115,92 @@ fn linear_combination_rejects_shape_mismatch_and_bad_storage() {
     let error = bad.canonicalized().unwrap_err();
     assert!(error.contains("column index 5"), "{error}");
 }
+
+/// Same storage pattern (uncoalesced, unsorted): the in-place update and
+/// the fast-path combination keep that pattern, reuse the value buffer and
+/// equal the dense `αA + βB`; a malformed twin is still rejected.
+#[test]
+fn shared_pattern_combination_is_in_place() {
+    let a = uncoalesced();
+    let mut b = uncoalesced();
+    b.values = vec![1.0, -2.0, 0.5, 4.0, 8.0];
+    let expected: Vec<Vec<f64>> = {
+        let (da, db) = (dense(&a), dense(&b));
+        (0..3)
+            .map(|r| (0..3).map(|c| 2.0 * da[r][c] - 3.0 * db[r][c]).collect())
+            .collect()
+    };
+
+    let combined = a.linear_combination(2.0, &b, -3.0).unwrap();
+    assert_eq!(combined.col_indices, a.col_indices);
+    assert_eq!(combined.row_pointers, a.row_pointers);
+    assert_eq!(dense(&combined), expected);
+
+    let mut in_place = a.clone();
+    let buffer = in_place.values.as_ptr();
+    in_place.combine_in_place(2.0, &b, -3.0).unwrap();
+    assert_eq!(in_place.values.as_ptr(), buffer, "no reallocation");
+    assert_eq!(in_place.values, combined.values);
+
+    let mut short = b.clone();
+    short.values.pop();
+    assert!(in_place.combine_in_place(1.0, &short, 1.0).is_err());
+}
+
+/// Different patterns still merge by column in place of `self`.
+#[test]
+fn combine_in_place_falls_back_to_union_merge() {
+    let k = uncoalesced();
+    let m = CompressedSparseRowMatrix::new(3, 3, vec![1.0, 2.0], vec![1, 0], vec![0, 0, 1, 2], 2);
+    let mut in_place = k.clone();
+    in_place.combine_in_place(1.0, &m, -4.0).unwrap();
+    let merged = k.linear_combination(1.0, &m, -4.0).unwrap();
+    assert_eq!(in_place.values, merged.values);
+    assert_eq!(in_place.col_indices, merged.col_indices);
+    assert_eq!(dense(&in_place)[1], [0.0, -4.0, 5.0]);
+}
+
+/// Two P1 "elements" sharing nodes 1 and 2 (with node 3 unused): the
+/// pattern holds exactly the couplings of nodes sharing an element, rows
+/// sorted, values zero; blocks add in place, an exact-zero sum stays stored,
+/// and stiffness and mass built on one pattern combine in place.
+#[test]
+fn element_assembly_builds_one_canonical_pattern() {
+    let connectivity = [[2, 0, 1], [1, 2, 4]];
+    let mut k = CompressedSparseRowMatrix::<f64>::from_element_pattern(5, &connectivity).unwrap();
+    assert_eq!(k.row_pointers, [0, 3, 7, 11, 11, 14]);
+    assert_eq!(k.col_indices, [0, 1, 2, 0, 1, 2, 4, 0, 1, 2, 4, 1, 2, 4]);
+    assert!(k.values.iter().all(|&v| v == 0.0));
+    k.validate_storage().unwrap();
+
+    let mut m = k.clone();
+    for nodes in &connectivity {
+        k.add_element_block(nodes, |i, j| (1 + i + 3 * j) as f64)
+            .unwrap();
+        m.add_element_block(nodes, |i, j| if i == j { 2.0 } else { -1.0 })
+            .unwrap();
+    }
+    k.add_element_block(&[1, 2], |_, _| 0.0).unwrap();
+    let dk = dense(&k);
+    // Node 2 is local 0 in element 0 and local 1 in element 1.
+    assert_eq!(dk[2][2], 1.0 + 5.0);
+    assert_eq!(dk[2][0], 4.0);
+    assert_eq!(dk[1][2], 3.0 + 4.0);
+    assert_eq!(dk[3], [0.0; 5]);
+
+    let buffer = k.values.as_ptr();
+    k.combine_in_place(1.0, &m, -4.0).unwrap();
+    assert_eq!(
+        k.values.as_ptr(),
+        buffer,
+        "shared pattern combines in place"
+    );
+    assert_eq!(dense(&k)[2][2], 6.0 - 4.0 * 4.0);
+
+    assert!(
+        k.add_element_block(&[0, 4], |_, _| 1.0).is_err(),
+        "(0, 4) not coupled"
+    );
+    let error = CompressedSparseRowMatrix::<f64>::from_element_pattern(3, &[[0, 3]]).unwrap_err();
+    assert!(error.contains("node 3"), "{error}");
+}
