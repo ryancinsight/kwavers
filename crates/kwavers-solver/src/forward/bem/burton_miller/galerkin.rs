@@ -29,12 +29,12 @@
 //!   c_ab = (n_x × ∇λ_a)·(n_y × ∇λ_b).
 //! ```
 //! The sign is checked against the collocated Guiggiani finite part and the
-//! sphere eigenvalues in `galerkin_tests.rs`.
+//! sphere eigenvalues in `tests_galerkin.rs`.
 
 use kwavers_core::error::KwaversResult;
 use kwavers_math::fft::Complex64;
 use leto::Array2;
-use moirai_parallel::{map_collect_with, Adaptive};
+use moirai_parallel::{map_collect_with, Parallel};
 
 use crate::forward::bem::element_pairs::{pair_moments, PairRelation};
 use crate::forward::bem::geometry::{cross, dot, scale, sub, triangle_area_normal};
@@ -44,6 +44,9 @@ use crate::forward::bem::sauter_schwab::SauterSchwab;
 /// Gauss–Legendre order per cube direction of the Sauter–Schwab rules.
 const SAUTER_SCHWAB_ORDER: usize = 5;
 /// Test elements assembled per parallel batch (bounds the row buffers).
+/// Batches always run with the `Parallel` policy: each test element costs
+/// O(E) pair integrals, far above the item count at which moirai's
+/// `Adaptive` policy starts spawning work.
 const BATCH: usize = 256;
 
 /// Coefficients of the Galerkin operators in one assembled matrix
@@ -108,7 +111,7 @@ pub(crate) fn assemble_galerkin(
     let mut g = Array2::zeros((n, n));
     let tests: Vec<usize> = (0..elems.len()).collect();
     for batch in tests.chunks(BATCH) {
-        let rows = map_collect_with::<Adaptive, _, _, _>(batch, |&e| {
+        let rows = map_collect_with::<Parallel, _, _, _>(batch, |&e| {
             test_element_rows(k, e, &elems, n, &rules, h_weights, g_weights)
         });
         for (&e, (h_rows, g_rows)) in batch.iter().zip(rows) {

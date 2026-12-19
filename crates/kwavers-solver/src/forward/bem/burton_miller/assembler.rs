@@ -179,9 +179,13 @@ impl BurtonMillerAssembler {
         let mut g_row = vec![Complex64::ZERO; n];
         // Σ_j K⁰_ij for the rigid-body free term of nodal collocation.
         let mut static_double = Complex64::ZERO;
-        // Collocation rows only: discontinuous or nodal (Galerkin systems
-        // are assembled by `galerkin.rs`).
-        let discontinuous = layout.discretisation == Discretisation::DiscontinuousLinear;
+        // Collocation rows only: discontinuous or nodal. Galerkin systems are
+        // assembled by `galerkin.rs` and never reach this row; the match is
+        // exhaustive so a new discretisation has to choose its row here.
+        let discontinuous = match layout.discretisation {
+            Discretisation::DiscontinuousLinear => true,
+            Discretisation::NodalLinear | Discretisation::GalerkinLinear => false,
+        };
 
         for (e, &elem) in elements.iter().enumerate() {
             let p = elem.map(|v| vertices[v]);
