@@ -144,12 +144,21 @@ fn tetrahedron_solve(solver: &mut BemSolver, k: f64) -> Array1<Complex64> {
     solver.solve(k, None).unwrap().boundary_pressure
 }
 
+/// The unit tetrahedron with a fixed node order (`from_mesh` numbers the
+/// nodes in hash-map order, which differs between solvers).
 fn tetrahedron_solver() -> BemSolver {
     let config = BemConfig {
         use_direct_solver: true,
         ..BemConfig::default()
     };
-    let mut solver = BemSolver::from_mesh(config, &create_test_mesh()).unwrap();
+    let vertices = vec![
+        [0.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0],
+        [0.0, 0.0, 1.0],
+    ];
+    let triangles = vec![[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]];
+    let mut solver = BemSolver::new(config, vertices, triangles).unwrap();
     let bc = solver.boundary_manager();
     bc.add_dirichlet(vec![(0, Complex64::new(1.0, 0.0))]);
     bc.add_radiation(vec![1, 2, 3]);
