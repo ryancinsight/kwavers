@@ -18,6 +18,8 @@
 //! - `hypersingular` — Guiggiani finite part of the self-element T integral
 //! - [`quadrature`] — Gaussian quadrature rules for triangles
 //! - `singular` — Duffy transformation for weakly singular integrals
+//! - `sauter_schwab` — regularising cube rules for touching Galerkin element
+//!   pairs (Sauter & Schwab 2011, §5.2)
 //!
 //! ## Mathematical Foundation
 //!
@@ -57,6 +59,7 @@ mod hypersingular;
 mod integrals;
 pub mod kernels;
 pub mod quadrature;
+mod sauter_schwab;
 mod singular;
 pub mod solver;
 
