@@ -1,6 +1,7 @@
 use super::super::super::time_of_flight::TimeOfFlight;
 use super::*;
 use kwavers_grid::Grid;
+use leto::Array2;
 
 fn identity_tv(input: &[f64], weight: f64, shape: [usize; 3]) -> KwaversResult<Array1<f64>> {
     let n = input.len();
