@@ -145,16 +145,13 @@ impl ComplexSolveWorkspace {
             return Ok(Array1::from_elem([n], Complex64::ZERO));
         }
 
-        if self.prepared.as_ref().is_none_or(|p| p.dimension != n) {
-            self.prepared = Some(
+        let prepared = match &mut self.prepared {
+            Some(current) if current.dimension == n => current,
+            slot => slot.insert(
                 Prepared::new(n)
                     .map_err(|error| backend_failure("BEM complex GMRES allocation", error))?,
-            );
-        }
-        let prepared = self
-            .prepared
-            .as_mut()
-            .expect("invariant: workspace prepared for dimension");
+            ),
+        };
         for (dst, src) in prepared.rhs.iter_mut().zip(b.iter()) {
             *dst = AthenaComplex64::new(src.re, src.im);
         }
