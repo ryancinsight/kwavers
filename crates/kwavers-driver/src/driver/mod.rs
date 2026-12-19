@@ -44,7 +44,8 @@
 //!   [`compare_driver_ics_at`]).
 //! * `scheme` — the drive waveform's output levels ([`SwitchingScheme`], [`MultiLevelDrive`],
 //!   [`LevelChoice`]).
-//! * `voltage_range` — the one pulser / T/R-switch voltage-rating convention ([`VoltageRange`]).
+//! * `voltage_range` — the one pulser / T/R-switch voltage-rating convention ([`VoltageRange`],
+//!   [`VoltageDerating`]).
 
 mod compare;
 mod pulser;
@@ -70,7 +71,8 @@ pub use reactive::{
 pub(crate) use scheme::select_scheme;
 pub use scheme::{LevelChoice, MultiLevelDrive, SwitchingScheme};
 pub use sweep::{find_best_freq, sweep_driver_loss, FreqSweepPoint};
-pub use voltage_range::VoltageRange;
+pub(crate) use voltage_range::const_rating;
+pub use voltage_range::{VoltageDerating, VoltageRange};
 
 /// Nominal junction-to-case thermal resistance (K/W) for a typical HV-class pulser IC in a
 /// SOIC-8 or QFN-class package, used to convert device dissipation to a temperature rise in

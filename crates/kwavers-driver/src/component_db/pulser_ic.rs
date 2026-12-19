@@ -5,7 +5,7 @@
 
 use aequitas::systems::si::quantities::ElectricPotential;
 
-use crate::driver::{select_scheme, LevelChoice, SwitchingScheme, VoltageRange};
+use crate::driver::{select_scheme, LevelChoice, SwitchingScheme, VoltageDerating, VoltageRange};
 
 /// Ultrasound pulser IC parametric model.
 #[derive(Debug, Clone)]
@@ -82,11 +82,24 @@ impl PulserIc {
         choice: LevelChoice,
         v_pp: ElectricPotential,
     ) -> Option<SwitchingScheme> {
+        self.scheme_for_derated(choice, v_pp, VoltageDerating::NONE)
+    }
+
+    /// [`PulserIc::scheme_for`] against the output range derated by `derating`
+    /// ([`VoltageRange::derated`]): a design keeping a voltage margin below the rails (#1915).
+    #[must_use]
+    pub fn scheme_for_derated(
+        &self,
+        choice: LevelChoice,
+        v_pp: ElectricPotential,
+        derating: VoltageDerating,
+    ) -> Option<SwitchingScheme> {
+        let rails = self.output_range.derated(derating);
         select_scheme(
             self.schemes
                 .iter()
                 .copied()
-                .filter(|&s| self.output_range.excursion(s, v_pp).is_some()),
+                .filter(|&s| rails.excursion(s, v_pp).is_some()),
             choice,
         )
     }

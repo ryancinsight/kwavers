@@ -6,7 +6,7 @@ use aequitas::systems::si::quantities::ElectricPotential;
 
 use super::pulser_ic::{PulserIc, StockStatus};
 use crate::driver::SwitchingScheme::{ReturnToZero, TwoLevel};
-use crate::driver::{SwitchingScheme, VoltageRange};
+use crate::driver::{const_rating, SwitchingScheme, VoltageRange};
 
 /// Available HV ultrasound pulser ICs with DigiKey-verified parametric data.
 ///
@@ -102,7 +102,7 @@ static PULSERS: &[PulserIc] = &[
         part_number: "HV7355K6-G",
         vendor: "Microchip",
         channels: 8,
-        output_range: VoltageRange::unipolar(volts(150.0)),
+        output_range: const_rating(VoltageRange::unipolar(volts(150.0))),
         i_max_a: 1.5,
         r_on_ohm: 8.0,
         r_on_disch_ohm: 3.0,
@@ -126,7 +126,7 @@ static PULSERS: &[PulserIc] = &[
         part_number: "STHVUP32",
         vendor: "STMicroelectronics",
         channels: 32,
-        output_range: VoltageRange::bipolar(volts(100.0)),
+        output_range: const_rating(VoltageRange::bipolar(volts(100.0))),
         i_max_a: 0.8,
         r_on_ohm: 5.0,
         r_on_disch_ohm: 4.0,
@@ -150,7 +150,7 @@ static PULSERS: &[PulserIc] = &[
         part_number: "MAX14815",
         vendor: "Analog Devices",
         channels: 8,
-        output_range: VoltageRange::bipolar(volts(100.0)),
+        output_range: const_rating(VoltageRange::bipolar(volts(100.0))),
         i_max_a: 2.0,
         r_on_ohm: 4.5,
         r_on_disch_ohm: 3.5,
@@ -174,7 +174,7 @@ static PULSERS: &[PulserIc] = &[
         part_number: "STHV748S",
         vendor: "STMicroelectronics",
         channels: 4,
-        output_range: VoltageRange::bipolar(volts(90.0)),
+        output_range: const_rating(VoltageRange::bipolar(volts(90.0))),
         i_max_a: 2.0,
         r_on_ohm: 3.5,
         r_on_disch_ohm: 2.5,
@@ -198,7 +198,7 @@ static PULSERS: &[PulserIc] = &[
         part_number: "MD1715",
         vendor: "Microchip",
         channels: 2,
-        output_range: VoltageRange::bipolar(volts(100.0)),
+        output_range: const_rating(VoltageRange::bipolar(volts(100.0))),
         i_max_a: 3.5,
         r_on_ohm: 0.5,
         r_on_disch_ohm: 0.5,
@@ -222,7 +222,7 @@ static PULSERS: &[PulserIc] = &[
         part_number: "HV7360",
         vendor: "Microchip",
         channels: 1,
-        output_range: VoltageRange::bipolar(volts(100.0)),
+        output_range: const_rating(VoltageRange::bipolar(volts(100.0))),
         i_max_a: 2.5,
         r_on_ohm: 7.0,
         r_on_disch_ohm: 6.0,

@@ -11,6 +11,14 @@ fn volts(v: f64) -> ElectricPotential {
     ElectricPotential::from_base(v)
 }
 
+pub(super) fn unipolar(v: f64) -> VoltageRange {
+    VoltageRange::unipolar(volts(v)).expect("finite, non-negative peak")
+}
+
+pub(super) fn bipolar(v: f64) -> VoltageRange {
+    VoltageRange::bipolar(volts(v)).expect("finite, non-negative peak")
+}
+
 #[test]
 fn hvpulser_db_has_all_active_parts() {
     let pulsers = available_pulsers();
@@ -62,8 +70,8 @@ fn sthvup32_qualifies_at_150_vpp() {
 #[test]
 fn voltage_range_places_each_waveform_in_the_rails() {
     let five = SwitchingScheme::five_level(0.85).expect("valid");
-    let uni = VoltageRange::unipolar(volts(150.0));
-    let bi = VoltageRange::bipolar(volts(100.0));
+    let uni = unipolar(150.0);
+    let bi = bipolar(100.0);
     assert_eq!(uni.peak_to_peak(), volts(150.0));
     assert_eq!(bi.peak_to_peak(), volts(200.0));
     assert_eq!((uni.rail_count(), bi.rail_count()), (1, 2));
@@ -105,21 +113,11 @@ fn voltage_range_places_each_waveform_in_the_rails() {
 #[test]
 fn catalog_entries_follow_their_datasheets() {
     let ic = |pn: &str| find_pulser(pn).expect("catalogued");
-    assert_eq!(
-        ic("HV7355K6-G").output_range,
-        VoltageRange::unipolar(volts(150.0))
-    );
+    assert_eq!(ic("HV7355K6-G").output_range, unipolar(150.0));
     for pn in ["STHVUP32", "MAX14815", "MD1715", "HV7360"] {
-        assert_eq!(
-            ic(pn).output_range,
-            VoltageRange::bipolar(volts(100.0)),
-            "{pn}"
-        );
+        assert_eq!(ic(pn).output_range, bipolar(100.0), "{pn}");
     }
-    assert_eq!(
-        ic("STHV748S").output_range,
-        VoltageRange::bipolar(volts(90.0))
-    );
+    assert_eq!(ic("STHV748S").output_range, bipolar(90.0));
     assert_eq!(ic("HV7355K6-G").f_max_mhz, 18.0);
     assert_eq!(ic("HV7360").f_max_mhz, 35.0);
     assert_eq!(

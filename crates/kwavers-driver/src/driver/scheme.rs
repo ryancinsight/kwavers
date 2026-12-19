@@ -82,7 +82,9 @@ impl SwitchingScheme {
     }
 
     /// Whether the waveform is symmetric about ground (`±V_pp/2`): return-to-zero and
-    /// multi-level drives pass through 0 V; a two-level drive may sit anywhere in the rails.
+    /// multi-level drives take equally spaced levels centred on 0 V (an odd level count includes
+    /// 0 V itself, an even one such as `±V, ±V/3` straddles it); a two-level drive may sit
+    /// anywhere in the rails.
     #[must_use]
     pub const fn is_ground_symmetric(self) -> bool {
         !matches!(self, Self::TwoLevel)
