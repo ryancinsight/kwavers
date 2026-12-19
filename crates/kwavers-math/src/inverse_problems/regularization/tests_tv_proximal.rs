@@ -156,3 +156,70 @@ fn invalid_inputs_are_rejected() {
     assert!(prox.apply(&bad, 1.0, &mut Vec::new()).is_err());
     assert!(prox.with_relative_gap(-1.0).is_err());
 }
+
+fn uniform_noise(len: usize, seed: u64) -> Vec<f64> {
+    let mut state = seed;
+    (0..len)
+        .map(|_| {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            2.0 * ((state >> 11) as f64 / (1_u64 << 53) as f64) - 1.0
+        })
+        .collect()
+}
+
+fn distance(a: &[f64], b: &[f64]) -> f64 {
+    a.iter()
+        .zip(b)
+        .fold(0.0_f64, |acc, (x, y)| acc.hypot(x - y))
+}
+
+/// A dual warm-started from a larger weight is infeasible for the smaller
+/// one; used as is, its gap certificate is too small and the solve stopped
+/// at iteration 0 "certified" at a point far from the prox (#1924 review:
+/// 24×24 noise, weight 1.0 then 0.3). It must be projected onto
+/// `{|p_c| ≤ w}` first (Chambolle 2004, eq. 9).
+#[test]
+fn warm_start_from_a_larger_weight_is_projected_before_certifying() {
+    let input = uniform_noise(24 * 24, 0x5eed);
+    let prox = TvProximal::new([24, 24]).unwrap();
+    let mut dual = Vec::new();
+    prox.apply(&input, 1.0, &mut dual).unwrap();
+    let warm = prox.apply(&input, 0.3, &mut dual).unwrap();
+    let cold = prox.apply(&input, 0.3, &mut Vec::new()).unwrap();
+    assert!(warm.certified && cold.certified);
+    let gap = distance(&warm.image, &cold.image);
+    assert!(
+        gap <= warm.error_bound + cold.error_bound,
+        "warm start certified {:.3e} but is {gap:.3e} from the cold prox",
+        warm.error_bound
+    );
+    assert!((warm.objective - cold.objective).abs() <= 1e-8 * cold.objective);
+}
+
+/// A dual from another grid, with entries on edges this grid lacks and
+/// non-finite entries, is made feasible rather than trusted.
+#[test]
+fn foreign_or_nonfinite_warm_start_is_made_feasible() {
+    let input = uniform_noise(5 * 6, 7);
+    let frozen: Vec<bool> = (0..30).map(|i| i % 7 == 3).collect();
+    let prox = TvProximal::new([5, 6])
+        .unwrap()
+        .with_frozen(&frozen)
+        .unwrap();
+    let cold = prox.apply(&input, 0.2, &mut Vec::new()).unwrap();
+    let mut dual = vec![[50.0, -50.0]; 40];
+    dual[4] = [f64::NAN, 1.0];
+    dual[9] = [f64::INFINITY, 0.0];
+    let warm = prox.apply(&input, 0.2, &mut dual).unwrap();
+    assert!(warm.certified && cold.certified);
+    assert!(distance(&warm.image, &cold.image) <= warm.error_bound + cold.error_bound);
+    for (voxel, _) in frozen.iter().enumerate().filter(|(_, &f)| f) {
+        assert_eq!(warm.image[voxel], input[voxel]);
+    }
+    assert_eq!(dual.len(), 30);
+    assert!(dual
+        .iter()
+        .all(|p| p.iter().fold(0.0_f64, |a, &x| a.hypot(x)) <= 0.2 * (1.0 + 1e-12)));
+}
