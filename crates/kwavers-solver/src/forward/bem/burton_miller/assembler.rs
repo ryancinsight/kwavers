@@ -177,6 +177,7 @@ impl BurtonMillerAssembler {
         let n = layout.len();
         let x = layout.points[i];
         let n_x = layout.normals[i];
+        let admissibility = Admissibility::STANDARD.at_wavenumber(k);
         let mut h_row = vec![Complex64::ZERO; n];
         let mut g_row = vec![Complex64::ZERO; n];
         // Σ_j K⁰_ij for the rigid-body free term of nodal collocation.
@@ -210,7 +211,7 @@ impl BurtonMillerAssembler {
                         },
                         p,
                         x,
-                        Admissibility::STANDARD,
+                        admissibility,
                     );
                     static_double += d0.iter().sum::<Complex64>();
                     let mut m = [[Complex64::ZERO; 3]; 4];
@@ -218,7 +219,7 @@ impl BurtonMillerAssembler {
                     m[DOUBLE] = d;
                     m
                 }
-                (true, None) => element_moments(kernels, p, x, Admissibility::STANDARD),
+                (true, None) => element_moments(kernels, p, x, admissibility),
             };
             let basis = moments.map(|m| layout.basis_moments(m));
             let (s, d, a, t) = (

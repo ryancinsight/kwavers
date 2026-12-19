@@ -19,9 +19,10 @@ fn interior_point(lambda: [f64; 3]) -> [f64; 3] {
 fn double_layer_above(k: f64, x: [f64; 3], z: f64) -> [Complex64; 3] {
     let xz = [x[0], x[1], x[2] + z];
     let fine = Admissibility {
-        ratio: 0.5,
         max_depth: 18,
-    };
+        ..Admissibility::STANDARD
+    }
+    .at_wavenumber(k);
     let [d] = element_moments(
         |y| [boundary_kernels(k, xz, N, y, N)[DOUBLE]],
         NODES,

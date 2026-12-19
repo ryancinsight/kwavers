@@ -17,6 +17,15 @@
 //! on every child, the children carry the parent λ of their corners and the
 //! moments stay with respect to the parent's shape functions.
 //!
+//! The test is also wavelength-aware: the kernels carry the factor e^{ikR},
+//! which the degree-5 rule integrates with an error growing like (k·D)⁶, so
+//! a sub-triangle wider than [`MAX_PANEL_KD`]/k is split however far it is
+//! from x ([`Admissibility::at_wavenumber`]). A purely geometric test leaves
+//! a far element pair at k·D = 2.4, under three elements per wavelength,
+//! off by 1.7e-4 (kwavers #1911); bounding the panel size by the wavelength
+//! is the quadrature counterpart of the elements-per-wavelength rule for the
+//! mesh (Marburg 2002, *J. Comput. Acoust.* 10(1):25–51).
+//!
 //! The 1/R³ hypersingular kernel needs this most: a fixed rule on a neighbour
 //! element of a collocation point at distance ~h/6 leaves an O(1/h) relative
 //! error in T, which no mesh refinement removes.
@@ -25,11 +34,18 @@
 //!
 //! - Dunavant, D.A. (1985). *Int. J. Numer. Methods Eng.* 21(6):1129–1148.
 //! - Sauter, S.A. & Schwab, C. (2011). *Boundary Element Methods*. Springer, §5.
+//! - Marburg, S. (2002). Six boundary elements per wavelength: is that
+//!   enough? *J. Comput. Acoust.* 10(1):25–51.
 
 use kwavers_math::fft::Complex64;
 
 use super::geometry::{add, point_to_triangle_distance, scale, triangle_characteristic_length};
 use super::quadrature::{integrate_shape_weighted, TRIANGLE_7PT};
+
+/// Largest k·D of a sub-triangle integrated by the 7-point rule without
+/// splitting: the rule's error on e^{ikR} then stays below about 1e-7 of
+/// the moment for well-separated panels (`tests_element_pairs.rs`).
+pub(crate) const MAX_PANEL_KD: f64 = 1.0;
 
 /// Admissibility of a sub-triangle for the fixed 7-point rule.
 #[derive(Debug, Clone, Copy)]
@@ -38,14 +54,39 @@ pub(crate) struct Admissibility {
     pub(crate) ratio: f64,
     /// Deepest subdivision level.
     pub(crate) max_depth: usize,
+    /// Largest diameter integrated without splitting, whatever the distance
+    /// (m): [`MAX_PANEL_KD`]/k for an oscillating kernel, ∞ for a static one.
+    pub(crate) max_diameter: f64,
 }
 
 impl Admissibility {
-    /// η = ½ with up to 12 levels.
+    /// η = ½ with up to 12 levels, no wavelength bound.
     pub(crate) const STANDARD: Self = Self {
         ratio: 0.5,
         max_depth: 12,
+        max_diameter: f64::INFINITY,
     };
+
+    /// This admissibility with sub-triangles no wider than [`MAX_PANEL_KD`]/k
+    /// (unchanged for k = 0).
+    #[must_use]
+    pub(crate) fn at_wavenumber(self, k: f64) -> Self {
+        let max_diameter = if k > 0.0 {
+            MAX_PANEL_KD / k
+        } else {
+            f64::INFINITY
+        };
+        Self {
+            max_diameter,
+            ..self
+        }
+    }
+
+    /// Whether a sub-triangle of `diameter` at `distance` from the
+    /// singularity, at subdivision `depth`, is split.
+    fn splits(&self, diameter: f64, distance: f64, depth: usize) -> bool {
+        (diameter > self.ratio * distance || diameter > self.max_diameter) && depth < self.max_depth
+    }
 }
 
 /// A sub-triangle with the parent barycentric coordinates of its corners.
@@ -99,7 +140,7 @@ where
         let [c0, c1, c2] = panel.corners;
         let diameter = triangle_characteristic_length(c0, c1, c2);
         let distance = distance_to(panel.corners);
-        if diameter > admissibility.ratio * distance && panel.depth < admissibility.max_depth {
+        if admissibility.splits(diameter, distance, panel.depth) {
             split(&panel, &mut stack);
             continue;
         }

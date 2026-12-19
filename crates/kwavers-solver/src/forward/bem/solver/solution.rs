@@ -132,7 +132,7 @@ impl BemSolver {
                             },
                             nodes,
                             r_eval,
-                            Admissibility::STANDARD,
+                            Admissibility::STANDARD.at_wavenumber(k),
                         );
                         (0..3)
                             .map(|m| {

@@ -21,6 +21,16 @@ fn moments(
     )
 }
 
+/// `admissibility` with panels no wider than a quarter of the assembly's
+/// wavelength bound, so the reference resolves e^{ikR} well past the rule
+/// under test.
+fn resolved(admissibility: Admissibility, k: f64) -> Admissibility {
+    Admissibility {
+        max_diameter: admissibility.at_wavenumber(k).max_diameter / 4.0,
+        ..admissibility
+    }
+}
+
 /// `[S, K, K']` pair moments by a nested reference rule: the identical pair
 /// with a 7-point rule on each of 4^depth uniform sub-triangles of the test
 /// element around an inner Duffy rule about x; every other pair with the
@@ -42,7 +52,7 @@ fn reference_moments(
             let inner: [[Complex64; 3]; 3] = if same {
                 duffy_moments(kernel, y_nodes, ApexLocation::Interior(x), &duffy)
             } else {
-                element_moments(kernel, y_nodes, x, Admissibility::STANDARD)
+                element_moments(kernel, y_nodes, x, resolved(Admissibility::STANDARD, k))
             };
             let mut flat = [Complex64::ZERO; 9];
             for (c, row) in inner.iter().enumerate() {
@@ -58,10 +68,14 @@ fn reference_moments(
                 separation_lower_bound(corners, y_nodes)
             }
         },
-        Admissibility {
-            ratio,
-            max_depth: depth,
-        },
+        resolved(
+            Admissibility {
+                ratio,
+                max_depth: depth,
+                ..Admissibility::STANDARD
+            },
+            k,
+        ),
     );
     let mut out = [[[Complex64::ZERO; 3]; 3]; 3];
     for (c, block) in out.iter_mut().enumerate() {
@@ -239,20 +253,24 @@ fn adjoint_moments_are_transposed_double_layer_moments() {
     }
 }
 
-/// Disjoint pairs against a finer subdivision (η = 0.2): 4e-9 for a pair
-/// 0.25 apart (one triangle above the other, outer rule refined) and 1.1e-7
-/// for one about its own size away. The far pair is resolved at
-/// k·diameter = 0.6; at k·diameter = 2.4 (under three elements per
-/// wavelength) the unsplit 7 × 7 rule is off by 1.7e-4, which the
-/// admissibility test, purely geometric, does not see.
+/// Disjoint pairs against a finer subdivision (η = 0.2, panels below a
+/// quarter of the wavelength bound): 1.2e-7 for a pair 0.25 apart (one
+/// triangle above the other, outer rule refined), 7.2e-8 for one about its
+/// own size away, and for a far pair 2.6e-6 at k·diameter = 0.6 and 7.2e-8
+/// at k·diameter = 2.4 (under three elements per wavelength). Before the
+/// admissibility test bounded the panel size by the wavelength the last
+/// pair was integrated unsplit and was off by 3.3e-4 (1.7e-4 against a
+/// reference that shared its inner rule), the middle one by 1.3e-6
+/// (kwavers #1911).
 #[test]
 fn disjoint_pairs_match_subdivided_reference() {
     let rules = SauterSchwab::new(5).unwrap();
     let shift = |d: [f64; 3]| TRIANGLE.map(|p| add(p, d));
     for (offset, k, tolerance) in [
-        ([0.0, 0.0, 0.25], K, 2e-8),
-        ([1.4, 0.2, 0.6], K, 5e-7),
+        ([0.0, 0.0, 0.25], K, 2e-7),
+        ([1.4, 0.2, 0.6], K, 1e-7),
         ([4.0, -3.0, 2.0], 0.5, 3e-6),
+        ([4.0, -3.0, 2.0], K, 1e-7),
     ] {
         let partner = shift(offset);
         let got = moments(k, TRIANGLE, partner, PairRelation::Disjoint, &rules);

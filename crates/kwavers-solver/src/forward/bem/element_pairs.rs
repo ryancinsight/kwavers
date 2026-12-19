@@ -16,7 +16,8 @@
 //!
 //! The outer rule splits a test sub-triangle whose diameter exceeds η times
 //! a lower bound of its distance from τ_y (Sauter & Schwab 2011, §5.3), so
-//! close but disjoint pairs keep the accuracy of far ones.
+//! close but disjoint pairs keep the accuracy of far ones, or exceeds the
+//! wavelength bound of `integrals.rs`, so far pairs at high k·h do too.
 
 use kwavers_math::fft::Complex64;
 
@@ -33,6 +34,7 @@ pub(crate) type PairMoments = [[[Complex64; 3]; 3]; 3];
 const OUTER: Admissibility = Admissibility {
     ratio: 0.5,
     max_depth: 6,
+    max_diameter: f64::INFINITY,
 };
 
 /// How two triangles of a mesh touch, with the local vertex orders that put
@@ -198,7 +200,7 @@ fn disjoint_moments(k: f64, test: &FlatTriangle, trial: &FlatTriangle) -> PairMo
                 |y| layer_kernels(k, x, n_x, y, n_y),
                 y_nodes,
                 x,
-                Admissibility::STANDARD,
+                Admissibility::STANDARD.at_wavenumber(k),
             );
             let mut flat = [Complex64::ZERO; 9];
             for (c, row) in inner.iter().enumerate() {
@@ -208,7 +210,7 @@ fn disjoint_moments(k: f64, test: &FlatTriangle, trial: &FlatTriangle) -> PairMo
         },
         test.corners,
         |corners| separation_lower_bound(corners, y_nodes),
-        OUTER,
+        OUTER.at_wavenumber(k),
     );
     let mut out = [[[Complex64::ZERO; 3]; 3]; 3];
     for c in [SINGLE, DOUBLE, ADJOINT] {
