@@ -1,6 +1,6 @@
 [package]
 name = "kwavers-grid"
-version = "5.1.0"
+version = "6.0.0"
 publish = true
 edition = "2021"
 authors = ["Ryan Clanton PhD <ryanclanton@outlook.com>"]
@@ -12,8 +12,8 @@ repository = "https://github.com/ryancinsight/kwavers"
 aequitas = { workspace = true }
 gaia-cartesian.workspace = true
 eunomia = { workspace = true }
-kwavers-core = { path = "../kwavers-core", version = "5.0.0" }
-kwavers-math = { path = "../kwavers-math", version = "5.0.0" }
+kwavers-core = { path = "../kwavers-core", version = "6.0.0" }
+kwavers-math = { path = "../kwavers-math", version = "6.0.0" }
 moirai-parallel = { workspace = true }
 leto = { workspace = true }
 tyche-core = { workspace = true }

@@ -1,0 +1,84 @@
+name: Release qualification
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/rust-release.yml
+      - .github/workflows/release-qualification.yml
+      - 'crates/*/Cargo.toml'
+      - Cargo.lock
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    name: Rehearse release cohort
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    outputs:
+      packages: ${{ steps.plan.outputs.packages }}
+      count: ${{ steps.plan.outputs.count }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable
+        with:
+          toolchain: 1.97.0
+      - name: Verify the release lock against hosted Cargo
+        run: |
+          cargo update --workspace
+          sha256sum Cargo.lock
+          git diff --no-color --exit-code -- Cargo.lock
+      - name: Read the release cohort from the publishing workflow
+        id: cohort
+        run: |
+          python3 - <<'PY'
+          import json, os, pathlib, re, subprocess
+          workflow = pathlib.Path('.github/workflows/rust-release.yml').read_text()
+          body = re.search(r"^      cohort-json: >-\n((?:        [^\n]*\n?)+)", workflow, re.M)
+          cohort = json.loads(body.group(1))
+          metadata = json.loads(subprocess.check_output([
+              'cargo', 'metadata', '--locked', '--no-deps', '--format-version', '1']))
+          versions = {p['name']: p['version'] for p in metadata['packages']}
+          for name, version in cohort.items():
+              if versions.get(name) != version:
+                  raise SystemExit(f'{name} disagrees with release cohort {version}')
+          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+              print('json=' + json.dumps(cohort, separators=(',', ':')), file=output)
+          PY
+      # Same read-only planner as rust-release.yml; no upload, tagging, or deployment.
+      - name: Select and verify the pending set
+        id: plan
+        uses: ryancinsight/atlas/.github/actions/crates-pending@4afb6483587438cb41aba1aa11adde826da29bda
+        with:
+          command: plan
+          owner: ryancinsight
+          cohort-json: ${{ steps.cohort.outputs.json }}
+
+      - name: Refuse partial preparation of the solver release
+        if: steps.plan.outputs.count != '0'
+        env:
+          PLANNED: ${{ steps.plan.outputs.packages }}
+          COHORT: ${{ steps.cohort.outputs.json }}
+        run: |
+          python3 - <<'PY'
+          import json, os
+          missing = set(json.loads(os.environ['COHORT'])) - set(os.environ['PLANNED'].split(','))
+          if missing:
+              raise SystemExit(f'Incomplete release plan: {sorted(missing)}')
+          PY
+
+  semver:
+    needs: plan
+    if: needs.plan.outputs.count != '0'
+    uses: ryancinsight/atlas/.github/workflows/semver-gate.yml@4afb6483587438cb41aba1aa11adde826da29bda
+    permissions:
+      contents: read
+    with:
+      release-gate: true
+      package: ${{ needs.plan.outputs.packages }}
+      baseline-source: locked-registry
+      rust-toolchain: 1.97.0
+      atlas-ref: 4afb6483587438cb41aba1aa11adde826da29bda
