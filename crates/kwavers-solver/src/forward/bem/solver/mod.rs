@@ -12,17 +12,19 @@
 //!
 //! ## Burton-Miller CFIE (spurious resonance suppression)
 //!
-//! The standard BIE has spurious interior resonances at exterior eigenvalues.
-//! The Burton–Miller combined field integral equation (CFIE):
-//! ```text
-//!   (H + α·(0.5I + H')) p = (G + α·G') q   (q = ∂p/∂n)
-//! ```
-//! with α = i/k eliminates all interior eigenvalues (Amini 1990).
+//! The exterior BIE alone fails at the interior Dirichlet eigenfrequencies of
+//! the scatterer. [`BemSolver::solve_rigid`] solves the Burton–Miller
+//! combination CBIE + α·HBIE on discontinuous linear elements, assembled by
+//! [`crate::forward::bem::BurtonMillerAssembler`] (the same assembler that
+//! builds the CBIE of [`BemSolver::assemble_system`]); α defaults to
+//! [`Coupling::Optimal`] (see its docs for the sign convention).
 //!
 //! ## References
 //!
 //! - Burton AJ, Miller GF (1971). Proc. R. Soc. Lond. A 323:201–210.
-//! - Amini S (1990). Int. J. Numer. Methods Eng. 29(7):1457–1469.
+//! - Amini S (1990). On the choice of the coupling parameter in boundary
+//!   integral formulations of the exterior acoustic problem. Appl. Anal.
+//!   35:75–92.
 //! - Colton D, Kress R (1998). *Inverse Acoustic and Electromagnetic Scattering Theory*. Springer.
 //! - Wu TW (2000). *Boundary Element Acoustics*. WIT Press.
 
@@ -32,6 +34,7 @@ mod solution;
 #[cfg(test)]
 mod tests;
 
+use crate::forward::bem::burton_miller::Coupling;
 use kwavers_boundary::BemBoundaryManager;
 use kwavers_math::fft::Complex64;
 use kwavers_math::CompressedSparseRowMatrix;
@@ -46,13 +49,13 @@ pub struct BemConfig {
     pub sound_speed: f64,
     /// Excitation frequency (Hz)
     pub frequency: f64,
-    /// Burton–Miller coupling parameter α for CFIE
-    pub coupling_alpha: Complex64,
-    /// Tolerance for iterative solvers
+    /// Burton–Miller coupling rule of [`BemSolver::solve_rigid`]
+    pub coupling: Coupling,
+    /// Relative residual tolerance of the GMRES solve
     pub tolerance: f64,
-    /// Maximum iterations for iterative solvers
+    /// Maximum GMRES (Krylov) iterations
     pub max_iterations: usize,
-    /// Use direct solver (dense matrix) instead of iterative
+    /// Solve by dense Gaussian elimination instead of GMRES
     pub use_direct_solver: bool,
 }
 
@@ -64,7 +67,7 @@ impl Default for BemConfig {
             wavenumber: 1.0,
             sound_speed: SOUND_SPEED_TISSUE,
             frequency: MHZ_TO_HZ,
-            coupling_alpha: Complex64::new(0.0, 1.0),
+            coupling: Coupling::Optimal,
             tolerance: 1e-8,
             max_iterations: 1000,
             use_direct_solver: false,

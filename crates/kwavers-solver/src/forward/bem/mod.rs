@@ -9,13 +9,15 @@
 //! - [`solver`] — Core `BemSolver` struct, system assembly, and solve logic
 //! - [`field`] — Post-processing: vertex normals, incident wave fields, `BemSolution`
 //! - `geometry` — Triangle geometry utilities (distance, barycentric coords)
-//! - [`integrals`] — Numerical quadrature for boundary integrals (singular, near-field, far-field)
+//! - `integrals` — adaptive regular and nearly singular element integrals
 //! - [`gmres`] — Preconditioned GMRES iterative solver (Saad & Schultz 1986)
 //! - [`green`] — Helmholtz Green's function and derivatives (SSOT)
-//! - [`burton_miller`] — Burton-Miller CFIE formulation (only α = 0 verified;
-//!   the α·HBIE part diverges under refinement, kwavers #1408)
+//! - [`burton_miller`] — the single BEM assembler: CBIE + α·HBIE with nodal or
+//!   discontinuous linear elements (kwavers #1408, #1881)
+//! - `kernels` — the four Helmholtz boundary kernels S, K, K', T (SSOT)
+//! - `hypersingular` — Guiggiani finite part of the self-element T integral
 //! - [`quadrature`] — Gaussian quadrature rules for triangles
-//! - [`singular`] — Duffy transformation for singular integrals
+//! - `singular` — Duffy transformation for weakly singular integrals
 //!
 //! ## Mathematical Foundation
 //!
@@ -52,13 +54,16 @@ pub mod geometry;
 pub mod gmres;
 pub mod green;
 mod hypersingular;
-pub mod integrals;
+mod integrals;
 pub mod kernels;
 pub mod quadrature;
-pub mod singular;
+mod singular;
 pub mod solver;
 
-pub use burton_miller::{BurtonMillerAssembler, BurtonMillerConfig};
+pub use burton_miller::{
+    AcousticSide, BoundarySystem, BurtonMillerAssembler, BurtonMillerConfig, CollocationLayout,
+    Coupling, Discretisation,
+};
 pub use field::{compute_vertex_normals, plane_wave_incident, BemSolution};
 pub use gmres::solve_gmres;
 pub use solver::{BemConfig, BemSolver};

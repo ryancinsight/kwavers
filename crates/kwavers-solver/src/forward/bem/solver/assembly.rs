@@ -1,181 +1,93 @@
 use super::BemSolver;
-use crate::forward::bem::integrals::cbie_element_integrals;
+use crate::forward::bem::burton_miller::{
+    AcousticSide, BurtonMillerAssembler, BurtonMillerConfig, Coupling, Discretisation,
+};
+use crate::forward::bem::gmres::{solve_complex, ComplexSolve};
 use kwavers_core::error::KwaversResult;
 use kwavers_math::fft::Complex64;
 use kwavers_math::linear_algebra::sparse::CompressedSparseRowMatrix;
-use leto::Array1;
+use leto::{Array1, Array2};
 
 impl BemSolver {
-    /// Assemble BEM system matrices
+    /// Assemble the conventional boundary integral equation `H p = G q` at
+    /// the mesh nodes.
     ///
-    /// Computes the boundary integrals to assemble the H and G matrices.
-    /// Uses standard Gaussian quadrature for non-singular elements and
-    /// Duffy transformation / singularity handling for singular elements.
+    /// The medium is inside the mesh (normals point out of it), the elements
+    /// are continuous linear and collocated at the nodes, and the free term
+    /// is the polyhedral solid-angle fraction from the rigid-body identity,
+    /// all through [`BurtonMillerAssembler`] with α = 0. H and G are stored
+    /// for the boundary-condition manager.
+    ///
     /// # Errors
-    /// - Returns [`Err`] if an internal constraint is violated.
-    ///
+    /// Returns an error if the mesh or wavenumber is invalid (see
+    /// [`BurtonMillerAssembler::assemble`]).
     pub fn assemble_system(&mut self) -> KwaversResult<()> {
-        let n = self.vertices.len();
-        if n == 0 {
+        if self.vertices.is_empty() {
             return Ok(());
         }
-
-        let mut h_values = vec![Complex64::new(0.0, 0.0); n * n];
-        let mut g_values = vec![Complex64::new(0.0, 0.0); n * n];
-        let idx = |row: usize, col: usize| row * n + col;
-        let k = self.config.wavenumber;
-
-        for i in 0..n {
-            let r_i = self.vertices[i];
-
-            for element in &self.triangles {
-                let node_indices = element;
-                let p1 = self.vertices[node_indices[0]];
-                let p2 = self.vertices[node_indices[1]];
-                let p3 = self.vertices[node_indices[2]];
-
-                let (h_contrib, g_contrib) =
-                    cbie_element_integrals(k, r_i, i, *node_indices, [p1, p2, p3]);
-
-                for m in 0..3 {
-                    let col = node_indices[m];
-                    h_values[idx(i, col)] += h_contrib[m];
-                    g_values[idx(i, col)] += g_contrib[m];
-                }
-            }
-
-            h_values[idx(i, i)] += Complex64::new(0.5, 0.0);
-        }
-
-        let mut col_indices = Vec::with_capacity(n * n);
-        for _ in 0..n {
-            for c in 0..n {
-                col_indices.push(c);
-            }
-        }
-
-        let mut row_pointers = Vec::with_capacity(n + 1);
-        for i in 0..=n {
-            row_pointers.push(i * n);
-        }
-
-        self.h_matrix = Some(CompressedSparseRowMatrix {
-            rows: n,
-            cols: n,
-            values: h_values,
-            col_indices: col_indices.clone(),
-            row_pointers: row_pointers.clone(),
-            nnz: n * n,
-        });
-
-        self.g_matrix = Some(CompressedSparseRowMatrix {
-            rows: n,
-            cols: n,
-            values: g_values,
-            col_indices,
-            row_pointers,
-            nnz: n * n,
-        });
-
+        let config = self
+            .assembler_config()
+            .with_coupling(Coupling::Cbie)
+            .with_side(AcousticSide::Interior)
+            .with_discretisation(Discretisation::NodalLinear);
+        let system =
+            BurtonMillerAssembler::new(config).assemble(&self.vertices, &self.triangles)?;
+        self.h_matrix = Some(dense_to_csr(&system.h));
+        self.g_matrix = Some(dense_to_csr(&system.g));
         Ok(())
+    }
+
+    /// The shared assembler configuration at this solver's wavenumber.
+    pub(super) fn assembler_config(&self) -> BurtonMillerConfig {
+        let mut config = BurtonMillerConfig::new(self.config.frequency, self.config.sound_speed)
+            .with_coupling(self.config.coupling);
+        config.wavenumber = self.config.wavenumber;
+        config
+    }
+
+    /// Solve a dense complex BEM system with this solver's linear-solve
+    /// settings.
+    ///
+    /// # Errors
+    /// Propagates [`solve_complex`] errors, including non-convergence.
+    pub(super) fn solve_dense(
+        &self,
+        a: &Array2<Complex64>,
+        b: &Array1<Complex64>,
+    ) -> KwaversResult<Array1<Complex64>> {
+        let method = if self.config.use_direct_solver {
+            ComplexSolve::Direct
+        } else {
+            ComplexSolve::Gmres {
+                tolerance: self.config.tolerance,
+                max_iterations: self.config.max_iterations,
+            }
+        };
+        solve_complex(a, b, method)
     }
 }
 
-/// Solve a complex CSR linear system via BiCGSTAB.
-///
-/// Uses a hand-rolled complex BiCGSTAB to avoid the `RealField` bound
-/// required by `leto_ops::bicgstab`, which is designed for real-valued systems.
-#[allow(unused_assignments)]
-pub fn solve_csr_complex(
-    a_matrix: &CompressedSparseRowMatrix<Complex64>,
-    b: &Array1<Complex64>,
-    max_iter: usize,
-    tol: f64,
-) -> KwaversResult<Array1<Complex64>> {
-    let n = a_matrix.rows;
-    let mut x = Array1::zeros([n]);
-    let mut r = b.clone();
-    let mut p = Array1::zeros([n]);
-    let mut ap = Array1::zeros([n]);
-    let mut alpha = Complex64::new(0.0, 0.0);
-    let mut beta = Complex64::new(0.0, 0.0);
-    let mut rho = Complex64::new(0.0, 0.0);
-    let mut rho_old = Complex64::new(0.0, 0.0);
-    let mut k = 0usize;
+/// Store a dense matrix in the (fully populated) CSR form the boundary
+/// condition manager consumes.
+fn dense_to_csr(dense: &Array2<Complex64>) -> CompressedSparseRowMatrix<Complex64> {
+    let [rows, cols] = dense.shape();
+    CompressedSparseRowMatrix {
+        rows,
+        cols,
+        values: dense.iter().copied().collect(),
+        col_indices: (0..rows).flat_map(|_| 0..cols).collect(),
+        row_pointers: (0..=rows).map(|i| i * cols).collect(),
+        nnz: rows * cols,
+    }
+}
 
-    // r = b - A*x (with x = 0 initially)
-    {
-        let (values, col_indices, row_pointers) = (
-            &a_matrix.values,
-            &a_matrix.col_indices,
-            &a_matrix.row_pointers,
-        );
-        for i in 0..n {
-            let row_start = row_pointers[i];
-            let row_end = if i + 1 < n {
-                row_pointers[i + 1]
-            } else {
-                a_matrix.nnz
-            };
-            let mut sum = Complex64::new(0.0, 0.0);
-            for ptr in row_start..row_end {
-                let j = col_indices[ptr];
-                sum += values[ptr] * x[j];
-            }
-            r[i] -= sum;
+/// Expand a CSR matrix to dense storage for the dense solvers.
+pub(super) fn csr_to_dense(csr: &CompressedSparseRowMatrix<Complex64>) -> Array2<Complex64> {
+    let mut dense = Array2::zeros((csr.rows, csr.cols));
+    for (row, window) in csr.row_pointers.windows(2).enumerate() {
+        for ptr in window[0]..window[1] {
+            dense[[row, csr.col_indices[ptr]]] += csr.values[ptr];
         }
     }
-
-    while k < max_iter {
-        rho = r.iter().map(|&v| v * v.conj()).sum();
-        if rho.norm() < tol {
-            break;
-        }
-        if k == 0 {
-            for i in 0..n {
-                p[i] = r[i];
-            }
-        } else {
-            beta = rho / rho_old;
-            for i in 0..n {
-                p[i] = r[i] + beta * p[i];
-            }
-        }
-        // Ap = A*p
-        {
-            let (values, col_indices, row_pointers) = (
-                &a_matrix.values,
-                &a_matrix.col_indices,
-                &a_matrix.row_pointers,
-            );
-            ap.fill(Complex64::new(0.0, 0.0));
-            for i in 0..n {
-                let row_start = row_pointers[i];
-                let row_end = if i + 1 < n {
-                    row_pointers[i + 1]
-                } else {
-                    a_matrix.nnz
-                };
-                let mut sum = Complex64::new(0.0, 0.0);
-                for ptr in row_start..row_end {
-                    let j = col_indices[ptr];
-                    sum += values[ptr] * p[j];
-                }
-                ap[i] = sum;
-            }
-        }
-        alpha = rho
-            / (p.iter()
-                .zip(ap.iter())
-                .map(|(pi, api)| pi * api.conj())
-                .sum::<Complex64>());
-        for i in 0..n {
-            x[i] += alpha * p[i];
-            r[i] -= alpha * ap[i];
-        }
-        rho_old = rho;
-        k += 1;
-    }
-
-    Ok(x)
+    dense
 }
