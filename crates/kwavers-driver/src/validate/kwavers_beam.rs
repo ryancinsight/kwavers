@@ -206,13 +206,24 @@ fn propagate_beam_step(
     step: &KwaversBeamStep,
     budget: &EnergyBudgetReport,
 ) -> Result<BeamPropagationScalars, String> {
+    use aequitas::systems::si::quantities::{Frequency, Intensity, Length, Pressure};
+    use aequitas::systems::si::units::{
+        Hertz, Megahertz, Megapascal, Meter, Millimeter, Pascal, SquareCentimeter, Watt,
+        WattPerSquareMeter,
+    };
+    use aequitas::unit::Quotient;
+
     let focal_pressure_pa = estimate_focal_pressure_pa(budget, step.lanes);
     // Average over the sinusoidal pulse itself. Its on-window duty is one.
-    let isppa_w_cm2 =
-        isppa_w_per_m2(focal_pressure_pa, PHYSICS_WATER_Z0_RAYL, 1.0) / UNIT_W_CM2_PER_W_M2;
+    let isppa_w_cm2 = Intensity::from_unit::<WattPerSquareMeter>(isppa_w_per_m2(
+        focal_pressure_pa,
+        PHYSICS_WATER_Z0_RAYL,
+        1.0,
+    ))
+    .in_unit::<Quotient<Watt, SquareCentimeter>>();
     let mi = mechanical_index(
-        focal_pressure_pa / UNIT_PA_PER_MPA,
-        step.frequency_hz / UNIT_MHZ_PER_HZ,
+        Pressure::from_unit::<Pascal>(focal_pressure_pa).in_unit::<Megapascal>(),
+        Frequency::from_unit::<Hertz>(step.frequency_hz).in_unit::<Megahertz>(),
     );
     let grating_lobe_free = max_grating_free_steer_deg(step.pitch_m, step.wavelength_m)
         >= KWVERS_MIN_GRATING_FREE_STEER_DEG;
@@ -223,8 +234,10 @@ fn propagate_beam_step(
         in_far_field: step.focal_m >= n_far,
         isppa_w_cm2,
         mechanical_index: mi,
-        axial_extent_mm: 2.0 * step.f_number * step.wavelength_m * UNIT_MM_PER_M,
-        lateral_extent_mm: step.wavelength_m * step.f_number * UNIT_MM_PER_M,
+        axial_extent_mm: Length::from_unit::<Meter>(2.0 * step.f_number * step.wavelength_m)
+            .in_unit::<Millimeter>(),
+        lateral_extent_mm: Length::from_unit::<Meter>(step.wavelength_m * step.f_number)
+            .in_unit::<Millimeter>(),
     })
 }
 
@@ -238,8 +251,9 @@ fn propagate_beam_step(
         PressurePerElectricCurrent, Velocity,
     };
     use aequitas::systems::si::units::{
-        Ampere, Hertz, Meter, MeterPerSecond, Rayl, WattPerSquareMeter,
+        Ampere, Hertz, MeterPerSecond, Millimeter, Rayl, SquareCentimeter, Watt,
     };
+    use aequitas::unit::Quotient;
     use kwavers_transducer::{
         design_array, propagate_focused_linear_array, ApertureDesignSpec, ChannelWiring,
         FocusedLinearArrayPropagationSpec, DEFAULT_KERF_FRACTION,
@@ -281,10 +295,10 @@ fn propagate_beam_step(
             .in_unit::<aequitas::systems::si::units::Pascal>(),
         grating_lobe_free: map.grating_lobe_free,
         in_far_field: map.in_far_field,
-        isppa_w_cm2: map.isppa.in_unit::<WattPerSquareMeter>() / UNIT_W_CM2_PER_W_M2,
+        isppa_w_cm2: map.isppa.in_unit::<Quotient<Watt, SquareCentimeter>>(),
         mechanical_index: map.mechanical_index.into_base(),
-        axial_extent_mm: map.axial_extent.in_unit::<Meter>() * UNIT_MM_PER_M,
-        lateral_extent_mm: map.lateral_extent.in_unit::<Meter>() * UNIT_MM_PER_M,
+        axial_extent_mm: map.axial_extent.in_unit::<Millimeter>(),
+        lateral_extent_mm: map.lateral_extent.in_unit::<Millimeter>(),
     })
 }
 

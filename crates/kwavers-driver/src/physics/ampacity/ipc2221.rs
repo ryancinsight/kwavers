@@ -1,11 +1,20 @@
 use crate::board::{Board, NetId};
 use crate::geom::Nm;
 
+/// Nominal copper foil thickness per oz/ft² weight (m): 1 oz ≈ 34.8 µm.
+pub(crate) const COPPER_OZ_THICKNESS_M: f64 = 34.8e-6;
+
+/// Annealed copper electrical resistivity at 20 °C (Ω·m).
+pub(crate) const COPPER_RESISTIVITY_OHM_M: f64 = 1.68e-8;
+
+/// Exact international mil in metres (0.001 in = 25.4 µm).
+const METERS_PER_MIL: f64 = 0.0254e-3;
+
 /// Copper thickness in metres for a weight in ounces (1 oz ≈ 34.8 µm).
 #[inline]
 #[must_use]
 pub fn copper_thickness_m(copper_oz: f64) -> f64 {
-    copper_oz * 34.8e-6
+    copper_oz * COPPER_OZ_THICKNESS_M
 }
 
 /// Minimum IPC-2221 track width for `current_a` at a `dt_c` °C rise.
@@ -16,9 +25,9 @@ pub fn ipc2221_min_width(current_a: f64, dt_c: f64, copper_oz: f64, internal: bo
     }
     let k = if internal { 0.024 } else { 0.048 };
     let area_mil2 = (current_a / (k * dt_c.powf(0.44))).powf(1.0 / 0.725);
-    let thickness_mil = 1.378 * copper_oz; // 1 oz ≈ 1.378 mil
+    let thickness_mil = copper_thickness_m(copper_oz) / METERS_PER_MIL;
     let width_mil = area_mil2 / thickness_mil;
-    Nm::from_mm(width_mil * 0.0254) // mil → mm
+    Nm::from_mm(width_mil * (METERS_PER_MIL * 1.0e3)) // mil → mm
 }
 
 /// Current density (A/mm²) in a track of `width_m` and copper weight `oz`.

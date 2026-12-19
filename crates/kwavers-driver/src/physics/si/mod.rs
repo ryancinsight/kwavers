@@ -21,10 +21,10 @@
 //! # Units
 //!
 //! The dimensioned parameters (`w`, `h`, `t`, `b`, `s`) and the impedance return values are
-//! plain `f64` in their documented SI units. Typing them as lengths and [`Ohm`] is tracked
-//! in `docs/MIGRATION.md`.
+//! plain `f64` in their documented SI units. Typing them as lengths and [`ElectricalImpedance`]
+//! is tracked in `docs/MIGRATION.md`.
 //!
-//! [`Ohm`]: crate::units::Ohm
+//! [`ElectricalImpedance`]: crate::units::ElectricalImpedance
 //!
 //! # SSOT distinction with PDN
 //!

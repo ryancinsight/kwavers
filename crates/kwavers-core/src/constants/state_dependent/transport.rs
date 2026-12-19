@@ -99,7 +99,7 @@ impl StateDependentConstants {
         activation_energy: f64,
         temperature_kelvin: f64,
     ) -> f64 {
-        const GAS_CONSTANT: f64 = 8.314_462_618; // J mol⁻¹ K⁻¹ (CODATA 2018)
+        use crate::constants::fundamental::GAS_CONSTANT;
         pre_exponential * (activation_energy / (GAS_CONSTANT * temperature_kelvin)).exp()
     }
 

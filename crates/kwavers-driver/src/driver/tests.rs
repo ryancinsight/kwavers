@@ -93,10 +93,13 @@ fn damping_q_and_ringdown() {
 
 #[test]
 fn max_safe_duty_scales_with_thermal_headroom() {
+    use aequitas::systems::si::quantities::TemperatureDifference;
+    use aequitas::systems::si::units::Kelvin;
+    let dt = TemperatureDifference::from_unit::<Kelvin>;
     // At 10 % duty the board rises 20 K; the 40 K limit allows 2× ⇒ 20 % max duty.
-    assert!((max_safe_duty(0.10, 20.0, 40.0) - 0.20).abs() < 1e-9);
+    assert!((max_safe_duty(0.10, dt(20.0), dt(40.0)) - 0.20).abs() < 1e-9);
     // Headroom beyond CW saturates at 1.0.
-    assert_eq!(max_safe_duty(0.10, 1.0, 40.0), 1.0);
+    assert_eq!(max_safe_duty(0.10, dt(1.0), dt(40.0)), 1.0);
 }
 
 #[test]
@@ -163,6 +166,8 @@ fn matching_lifts_efficiency() {
 
 #[test]
 fn sweep_produces_n_points() {
+    use aequitas::systems::si::quantities::TemperatureDifference;
+    use aequitas::systems::si::units::Kelvin;
     let sweep = sweep_driver_loss(
         1.0e6,
         3.0e6,
@@ -175,7 +180,7 @@ fn sweep_produces_n_points() {
         5.0,
         5e-9,
         0.05,
-        40.0,
+        TemperatureDifference::from_unit::<Kelvin>(40.0),
         1.0,
         SwitchingScheme::TwoLevel,
     );
@@ -192,6 +197,8 @@ fn sweep_produces_n_points() {
 
 #[test]
 fn find_best_freq_returns_min_loss() {
+    use aequitas::systems::si::quantities::TemperatureDifference;
+    use aequitas::systems::si::units::Kelvin;
     let sweep = sweep_driver_loss(
         1.0e6,
         3.0e6,
@@ -204,7 +211,7 @@ fn find_best_freq_returns_min_loss() {
         5.0,
         5e-9,
         0.05,
-        40.0,
+        TemperatureDifference::from_unit::<Kelvin>(40.0),
         1.0,
         SwitchingScheme::TwoLevel,
     );
@@ -217,6 +224,8 @@ fn find_best_freq_returns_min_loss() {
 
 #[test]
 fn compare_driver_ics_ranks_by_efficiency() {
+    use aequitas::systems::si::quantities::TemperatureDifference;
+    use aequitas::systems::si::units::Kelvin;
     // HV7355 (R_on=8, Q_g=20nC) vs STHV748S (R_on=3.5, Q_g=30nC)
     let comps = compare_driver_ics_at(
         2.0e6,
@@ -226,7 +235,7 @@ fn compare_driver_ics_ranks_by_efficiency() {
         5.0,
         5e-9,
         0.05,
-        40.0,
+        TemperatureDifference::from_unit::<Kelvin>(40.0),
         1.0,
         &[
             ("HV7355", 8.0, 20e-9, SwitchingScheme::TwoLevel),
@@ -343,9 +352,12 @@ fn multi_level_drive_is_validated() {
 /// #1875: the sweep and the IC comparison take the drive waveform instead of assuming two levels.
 #[test]
 fn sweep_and_ic_comparison_follow_the_scheme() {
+    use aequitas::systems::si::quantities::TemperatureDifference;
+    use aequitas::systems::si::units::Kelvin;
+    let limit = TemperatureDifference::from_unit::<Kelvin>(40.0);
     let sweep = |s| {
         sweep_driver_loss(
-            1.0e6, 3.0e6, 3, 50e-12, 150.0, 8.0, 56.0, 20e-9, 5.0, 5e-9, 0.05, 40.0, 1.0, s,
+            1.0e6, 3.0e6, 3, 50e-12, 150.0, 8.0, 56.0, 20e-9, 5.0, 5e-9, 0.05, limit, 1.0, s,
         )
     };
     let (two, rtz) = (
@@ -363,7 +375,7 @@ fn sweep_and_ic_comparison_follow_the_scheme() {
         5.0,
         5e-9,
         0.05,
-        40.0,
+        limit,
         1.0,
         &[
             ("2L", 8.0, 20e-9, SwitchingScheme::TwoLevel),

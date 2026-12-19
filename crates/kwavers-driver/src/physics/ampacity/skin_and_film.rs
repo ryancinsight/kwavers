@@ -1,3 +1,7 @@
+use aequitas::systems::si::constants::VACUUM_PERMEABILITY;
+
+use super::ipc2221::COPPER_RESISTIVITY_OHM_M;
+
 /// Copper skin depth (m) at frequency `f` (Hz): `δ = √(ρ / (π·f·μ₀))` (copper µ_r ≈ 1).
 #[inline]
 #[must_use]
@@ -5,9 +9,8 @@ pub fn skin_depth_m(freq_hz: f64) -> f64 {
     if freq_hz <= 0.0 {
         return f64::INFINITY;
     }
-    let rho = 1.68e-8;
-    let mu0 = 1.256_637_062e-6;
-    (rho / (std::f64::consts::PI * freq_hz * mu0)).sqrt()
+    let mu0 = *VACUUM_PERMEABILITY.as_base();
+    (COPPER_RESISTIVITY_OHM_M / (std::f64::consts::PI * freq_hz * mu0)).sqrt()
 }
 
 /// AC/DC resistance ratio for a foil of thickness `t` carrying current on both faces, at frequency
