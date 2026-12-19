@@ -286,7 +286,8 @@ fn sampled_and_full_field_averages_agree_at_extreme_scale() {
         recorder.record_step(&zero).unwrap();
         let ux = Array3::from_elem([2, 1, 1], value);
         recorder.record_velocity_step(&ux, &zero, &zero).unwrap();
-        let data = recorder.extract_ux_data().unwrap();
+        assert!(recorder.extract_ux_data().is_none());
+        let data = recorder.extract_ux_non_staggered_data().unwrap();
         let full = crate::recorder::interpolate_staggered_to_collocated(&ux, 0);
         assert_eq!(data[[1, 0]], full[[1, 0, 0]]);
         assert_eq!(data[[1, 0]], value);
@@ -341,7 +342,7 @@ fn requesting_both_velocity_grids_preserves_staggered_samples() {
 }
 
 #[test]
-fn collocated_only_uses_a_single_buffer_with_legacy_access() {
+fn collocated_only_uses_a_single_buffer_without_staggered_alias() {
     use SensorRecordField as F;
     let mask = Array3::from_elem([1, 1, 1], true);
     let mut recorder = SensorRecorder::with_spec(
@@ -363,9 +364,17 @@ fn collocated_only_uses_a_single_buffer_with_legacy_access() {
             .unwrap()[[0, 0]],
         4.0
     );
-    assert_eq!(recorder.recorded_uy_view().unwrap()[[0, 0]], 4.0);
-    assert_eq!(recorder.uy_data_view().unwrap()[[0, 0]], 4.0);
-    assert_eq!(recorder.extract_uy_data().unwrap()[[0, 0]], 4.0);
+    assert!(recorder.recorded_uy_view().is_none());
+    assert!(recorder.uy_data_view().is_none());
+    assert!(recorder.extract_uy_data().is_none());
+    assert_eq!(
+        recorder.recorded_uy_non_staggered_view().unwrap()[[0, 0]],
+        4.0
+    );
+    assert_eq!(
+        recorder.extract_uy_non_staggered_data().unwrap()[[0, 0]],
+        4.0
+    );
 }
 
 #[test]

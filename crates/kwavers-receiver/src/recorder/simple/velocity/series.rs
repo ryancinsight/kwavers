@@ -1,8 +1,9 @@
 //! Velocity time series at sensor positions.
 //!
-//! Component-only accessors return the staggered series when requested,
-//! falling back to the collocated series for collocated-only specifications.
-//! Use [`SensorRecorder::recorded_velocity_view`] to select a specific grid.
+//! Component accessors (`extract_u*_data`, `u*_data_view`, `recorded_u*_view`)
+//! return the staggered series only and never alias the collocated buffers.
+//! Use `extract_u*_non_staggered_data` / `recorded_u*_non_staggered_view` or
+//! [`SensorRecorder::recorded_velocity_view`] to read collocated traces.
 
 use super::super::SensorRecorder;
 use crate::recorder::fields::SensorRecordField;
@@ -33,66 +34,66 @@ impl SensorRecorder {
     }
 
     fn ux_series(&self) -> Option<&Array2<f64>> {
-        self.ux_data.as_ref().or(self.collocated[0].as_ref())
+        self.ux_data.as_ref()
     }
 
-    /// Full ux buffer, preferring staggered samples when both grids are recorded.
+    /// Full staggered ux buffer (`None` when only `ux_non_staggered` is recorded).
     #[must_use]
     pub fn extract_ux_data(&self) -> Option<Array2<f64>> {
         self.ux_series().cloned()
     }
 
-    /// Borrow the full ux buffer, preferring staggered samples when available.
+    /// Borrow the full staggered ux buffer (`None` when only `ux_non_staggered` is recorded).
     #[must_use]
     pub fn ux_data_view(&self) -> Option<ArrayView2<'_, f64>> {
         Some(self.ux_series()?.view())
     }
 
-    /// Borrow the populated ux prefix, preferring staggered samples when available.
+    /// Borrow the populated staggered ux prefix (`None` when only `ux_non_staggered` is recorded).
     #[must_use]
     pub fn recorded_ux_view(&self) -> Option<ArrayView2<'_, f64>> {
         self.prefix(self.ux_series()?)
     }
 
     fn uy_series(&self) -> Option<&Array2<f64>> {
-        self.uy_data.as_ref().or(self.collocated[1].as_ref())
+        self.uy_data.as_ref()
     }
 
-    /// Full uy buffer, preferring staggered samples when both grids are recorded.
+    /// Full staggered uy buffer (`None` when only `uy_non_staggered` is recorded).
     #[must_use]
     pub fn extract_uy_data(&self) -> Option<Array2<f64>> {
         self.uy_series().cloned()
     }
 
-    /// Borrow the full uy buffer, preferring staggered samples when available.
+    /// Borrow the full staggered uy buffer (`None` when only `uy_non_staggered` is recorded).
     #[must_use]
     pub fn uy_data_view(&self) -> Option<ArrayView2<'_, f64>> {
         Some(self.uy_series()?.view())
     }
 
-    /// Borrow the populated uy prefix, preferring staggered samples when available.
+    /// Borrow the populated staggered uy prefix (`None` when only `uy_non_staggered` is recorded).
     #[must_use]
     pub fn recorded_uy_view(&self) -> Option<ArrayView2<'_, f64>> {
         self.prefix(self.uy_series()?)
     }
 
     fn uz_series(&self) -> Option<&Array2<f64>> {
-        self.uz_data.as_ref().or(self.collocated[2].as_ref())
+        self.uz_data.as_ref()
     }
 
-    /// Full uz buffer, preferring staggered samples when both grids are recorded.
+    /// Full staggered uz buffer (`None` when only `uz_non_staggered` is recorded).
     #[must_use]
     pub fn extract_uz_data(&self) -> Option<Array2<f64>> {
         self.uz_series().cloned()
     }
 
-    /// Borrow the full uz buffer, preferring staggered samples when available.
+    /// Borrow the full staggered uz buffer (`None` when only `uz_non_staggered` is recorded).
     #[must_use]
     pub fn uz_data_view(&self) -> Option<ArrayView2<'_, f64>> {
         Some(self.uz_series()?.view())
     }
 
-    /// Borrow the populated uz prefix, preferring staggered samples when available.
+    /// Borrow the populated staggered uz prefix (`None` when only `uz_non_staggered` is recorded).
     #[must_use]
     pub fn recorded_uz_view(&self) -> Option<ArrayView2<'_, f64>> {
         self.prefix(self.uz_series()?)
@@ -109,9 +110,7 @@ impl SensorRecorder {
     /// Borrow the populated collocated ux trace without cloning.
     #[must_use]
     pub fn recorded_ux_non_staggered_view(&self) -> Option<ArrayView2<'_, f64>> {
-        let data = self.collocated[0].as_ref()?;
-        data.slice(&[(0, data.shape()[0], 1), (0, self.next_step, 1)])
-            .ok()
+        self.prefix(self.collocated[0].as_ref()?)
     }
 
     /// Clone spatially collocated uy without altering the staggered output.
@@ -123,9 +122,7 @@ impl SensorRecorder {
     /// Borrow the populated collocated uy trace without cloning.
     #[must_use]
     pub fn recorded_uy_non_staggered_view(&self) -> Option<ArrayView2<'_, f64>> {
-        let data = self.collocated[1].as_ref()?;
-        data.slice(&[(0, data.shape()[0], 1), (0, self.next_step, 1)])
-            .ok()
+        self.prefix(self.collocated[1].as_ref()?)
     }
 
     /// Clone spatially collocated uz without altering the staggered output.
@@ -137,8 +134,6 @@ impl SensorRecorder {
     /// Borrow the populated collocated uz trace without cloning.
     #[must_use]
     pub fn recorded_uz_non_staggered_view(&self) -> Option<ArrayView2<'_, f64>> {
-        let data = self.collocated[2].as_ref()?;
-        data.slice(&[(0, data.shape()[0], 1), (0, self.next_step, 1)])
-            .ok()
+        self.prefix(self.collocated[2].as_ref()?)
     }
 }
