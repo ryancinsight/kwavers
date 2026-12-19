@@ -92,8 +92,8 @@ fn focused_steered_array_has_equal_arrivals_at_target() {
             let angle = heading.to_radians();
             let target = [
                 center[0] + depth * angle.sin(),
-                center[1],
-                center[2] + depth * angle.cos(),
+                center[1] + depth * angle.cos(),
+                center[2],
             ];
             let distances: Vec<_> = array
                 .element_positions()
