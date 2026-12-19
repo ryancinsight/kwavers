@@ -34,8 +34,7 @@ impl BemSolver {
             triangles,
             global_to_local_node: HashMap::new(),
             boundary_manager: BemBoundaryManager::new(),
-            h_matrix: None,
-            g_matrix: None,
+            cbie: None,
             rigid_system: None,
         })
     }
@@ -121,8 +120,7 @@ impl BemSolver {
             triangles: triangles_local,
             global_to_local_node,
             boundary_manager: BemBoundaryManager::new(),
-            h_matrix: None,
-            g_matrix: None,
+            cbie: None,
             rigid_system: None,
         })
     }

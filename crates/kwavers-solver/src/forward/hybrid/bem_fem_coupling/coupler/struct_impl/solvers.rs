@@ -39,7 +39,9 @@ impl BemFemCoupler {
         self.bem_solver.config.frequency = f;
         self.bem_solver.config.wavenumber = wavenumber;
         self.bem_solver.config.coupling = crate::forward::bem::Coupling::Optimal;
-        self.bem_solver.invalidate_matrix();
+        // The rigid system is cached per configuration (wavenumber included),
+        // so repeated coupling iterations at one wavenumber reuse it and a new
+        // wavenumber reassembles it (kwavers #1910).
 
         let normals = compute_vertex_normals(&self.bem_solver.vertices, &self.bem_solver.triangles);
         let (p_inc, dp_inc_dn) = plane_wave_incident(

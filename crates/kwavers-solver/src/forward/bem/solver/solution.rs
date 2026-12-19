@@ -1,4 +1,4 @@
-use super::assembly::csr_to_dense;
+use super::assembly::{assemble_cbie, csr_to_dense, Assembled};
 use super::BemSolver;
 use crate::forward::bem::{
     field::BemSolution,
@@ -13,10 +13,14 @@ use leto::Array1;
 use moirai_parallel::{map_collect_with, Adaptive};
 
 impl BemSolver {
-    /// Invalidate cached system matrices (called when wavenumber changes).
+    /// Drop the cached system matrices.
+    ///
+    /// The caches are keyed by the assembler configuration they were built
+    /// for (wavenumber, coupling, side, discretisation), so a change of
+    /// configuration reassembles by itself; call this only after editing
+    /// [`Self::vertices`] or [`Self::triangles`].
     pub fn invalidate_matrix(&mut self) {
-        self.h_matrix = None;
-        self.g_matrix = None;
+        self.cbie = None;
         self.rigid_system = None;
     }
 
@@ -41,7 +45,10 @@ impl BemSolver {
         self.global_to_local_node.get(&global_idx).copied()
     }
 
-    /// Solve the BEM system applying boundary conditions.
+    /// Solve the BEM system applying boundary conditions at `wavenumber`.
+    ///
+    /// `wavenumber` becomes [`super::BemConfig::wavenumber`]; H and G are
+    /// reassembled unless the cached ones were built at it (kwavers #1910).
     ///
     /// The dense system is solved by GMRES (or by Gaussian elimination with
     /// [`super::BemConfig::use_direct_solver`]).
@@ -56,21 +63,22 @@ impl BemSolver {
         wavenumber: f64,
         source_terms: Option<&Array1<Complex64>>,
     ) -> KwaversResult<BemSolution> {
-        if self.h_matrix.is_none() || self.g_matrix.is_none() {
-            self.config.wavenumber = wavenumber;
-            self.assemble_system()?;
-        }
-
-        let (Some(h_matrix), Some(g_matrix)) = (self.h_matrix.as_ref(), self.g_matrix.as_ref())
-        else {
+        if self.vertices.is_empty() {
             return Err(kwavers_core::error::KwaversError::InvalidInput(
                 "BEM solve: the boundary mesh has no vertices".to_owned(),
             ));
-        };
-
-        let (a_matrix, mut b_vector) = self
-            .boundary_manager
-            .assemble_bem_system(h_matrix, g_matrix, wavenumber)?;
+        }
+        self.config.wavenumber = wavenumber;
+        let config = self.cbie_config();
+        let (vertices, triangles) = (&self.vertices, &self.triangles);
+        let cbie = Assembled::take_or_build(&mut self.cbie, config, |config| {
+            assemble_cbie(config, vertices, triangles)
+        })?;
+        let system =
+            self.boundary_manager
+                .assemble_bem_system(&cbie.value.h, &cbie.value.g, wavenumber);
+        self.cbie = Some(cbie);
+        let (a_matrix, mut b_vector) = system?;
 
         if let Some(sources) = source_terms {
             for (dst, src) in b_vector.iter_mut().zip(sources.iter()) {
