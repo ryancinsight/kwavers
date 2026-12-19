@@ -29,7 +29,20 @@ from kwave_examples.metrics import (  # noqa: E402
 # Narrow signatures for catalog rows currently expected to fail. Any other
 # failure mode (zero output, sign inversion, timing shift, or drift outside the
 # tracked signature) fails CI normally instead of being hidden as xfail.
-KNOWN_FAILURES: dict[str, KnownFailureSignature] = {}
+KNOWN_FAILURES: dict[str, KnownFailureSignature] = {
+    # Pending #1622: k-wave-python 0.6.2 returns collocated ux/uy whereas
+    # kwavers records raw staggered ux/uy (L2 0.197, Linf 0.233, RMS 1.000, r 0.981, lag 0).
+    "ivp_recording_particle_velocity": KnownFailureSignature(
+        l2_min=0.15,
+        l2_max=0.25,
+        linf_min=0.18,
+        linf_max=0.30,
+        rms_ratio_min=0.98,
+        rms_ratio_max=1.02,
+        correlation_min=0.97,
+        expected_best_lag=0,
+    ),
+}
 
 _HAVE_KWAVE = True
 try:
