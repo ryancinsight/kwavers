@@ -1046,6 +1046,11 @@ jobs:
         continue-on-error: true # Allow to continue while fixing UB
 
       - name: Run miri on other safe tests
+        # Full-library Miri sweeps exceed the 15m PR budget (>13m observed on #1939);
+        # keep PRs on the fast configuration::builder::tests subset and run the full
+        # sweep on push/schedule/dispatch under a 20m step cap.
+        if: ${{ github.event_name != 'pull_request' }}
+        timeout-minutes: 20
         run: cargo +nightly miri test --locked -p kwavers --lib -- --skip configuration::builder::tests
         continue-on-error: true
 
