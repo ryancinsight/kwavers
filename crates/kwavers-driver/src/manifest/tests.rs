@@ -312,9 +312,9 @@ fn v2_tile_form_validation_passes_for_a_well_sized_routed_board() {
     let inputs = EnergyBudgetInputs {
         c_load_f: 50e-12,
         pulser: crate::find_pulser("HV7355K6-G").expect("catalogued"),
-        r_on_ohm: 8.0,
         r_series_ohm: 56.0,
-        drive_scheme: crate::SwitchingScheme::TwoLevel,
+        drive: crate::LevelChoice::Levels(2),
+        voltage_derating: crate::VoltageDerating::NONE,
         ampacity_headroom_a: 8.0,
         damping_footprint: ResistorPackage::Smd4527,
     };
@@ -365,9 +365,9 @@ fn v2_tile_form_validation_rejects_wrong_lane_count() {
     let inputs = EnergyBudgetInputs {
         c_load_f: 50e-12,
         pulser: crate::find_pulser("HV7355K6-G").expect("catalogued"),
-        r_on_ohm: 8.0,
         r_series_ohm: 56.0,
-        drive_scheme: crate::SwitchingScheme::TwoLevel,
+        drive: crate::LevelChoice::Levels(2),
+        voltage_derating: crate::VoltageDerating::NONE,
         ampacity_headroom_a: 8.0,
         damping_footprint: ResistorPackage::Smd2512,
     };
@@ -387,9 +387,9 @@ fn v2_tile_form_validation_rejects_insufficient_ampacity_headroom() {
     let inputs = EnergyBudgetInputs {
         c_load_f: 50e-12,
         pulser: crate::find_pulser("HV7355K6-G").expect("catalogued"),
-        r_on_ohm: 8.0,
         r_series_ohm: 56.0,
-        drive_scheme: crate::SwitchingScheme::TwoLevel,
+        drive: crate::LevelChoice::Levels(2),
+        voltage_derating: crate::VoltageDerating::NONE,
         ampacity_headroom_a: 0.05,
         damping_footprint: ResistorPackage::Smd2512,
     };
@@ -501,9 +501,9 @@ fn v2_tile_form_validation_surfaces_signed_margins_for_underrated_resistor_packa
     let inputs = EnergyBudgetInputs {
         c_load_f: 50e-12,
         pulser: crate::find_pulser("HV7355K6-G").expect("catalogued"),
-        r_on_ohm: 8.0,
         r_series_ohm: 56.0,
-        drive_scheme: crate::SwitchingScheme::TwoLevel,
+        drive: crate::LevelChoice::Levels(2),
+        voltage_derating: crate::VoltageDerating::NONE,
         ampacity_headroom_a: 8.0,
         damping_footprint: ResistorPackage::Smd1206,
     };
