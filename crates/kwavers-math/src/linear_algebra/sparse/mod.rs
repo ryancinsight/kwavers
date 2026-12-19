@@ -24,6 +24,9 @@ pub use eunomia::Complex64;
 
 // Domain-specific sparse matrix type for BEM/FEM
 pub mod csr;
+mod csr_combine;
+#[cfg(test)]
+mod csr_tests;
 
 // Matrix-free linear operators and LSQR solver
 pub mod matfree;
