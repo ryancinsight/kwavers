@@ -24,7 +24,7 @@ pub struct FocalMetrics {
     pub peak_m: [f64; 3],
     /// Peak position minus requested target, in metres.
     pub shift_m: [f64; 3],
-    /// Nearest interpolated half-input-maximum crossings. None if truncated.
+    /// First half-height contacts from the peak. None if truncated.
     pub fwhm_m: [Option<f64>; 3],
     /// Face-connected voxel count times voxel volume. No extrapolation.
     pub volume_m3: f64,
@@ -140,7 +140,11 @@ pub fn measure(
     }
     let mut side = 0.0_f64;
     for (word, &used) in bits.iter().enumerate() {
-        if used != u64::MAX {
+        if let (0, Some(data)) = (used, contiguous) {
+            for &v in &data[word * 64..n.min(word * 64 + 64)] {
+                side = side.max(v.abs());
+            }
+        } else if used != u64::MAX {
             for i in word * 64..n.min(word * 64 + 64) {
                 if used & mask(i) == 0 {
                     side = side.max(raw(i).abs());
@@ -185,7 +189,7 @@ mod tests {
         let mut p = Array3::zeros([5, 1, 1]);
         p[[1, 0, 0]] = -1.0;
         p[[3, 0, 0]] = 0.9;
-        let run = |f, kind| measure(f, kind, [2., 3., 4.], [1.; 3]).unwrap();
+        let run = |f: &Array3<f64>, kind| measure(f, kind, [2., 3., 4.], [1.; 3]).unwrap();
         let amplitude = run(&p, FieldKind::Pressure);
         p[[1, 0, 0]] = 1.;
         p[[3, 0, 0]] = 0.81;

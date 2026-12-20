@@ -110,3 +110,11 @@ fn test_focal_spot_size_zero_field() {
     let target = [0.0_f64, 0.0, 0.0];
     assert!(correction.focal_metrics(&field, &target).is_err());
 }
+
+#[test]
+fn intensity_includes_last_node() {
+    let correction = make_correction();
+    let mut field = Array3::zeros([32; 3]);
+    field[[31, 31, 31]] = 1.0;
+    assert!(correction.calculate_focal_intensity(&field, &[0.031; 3]) > 0.0);
+}

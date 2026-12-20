@@ -68,8 +68,8 @@ impl TranscranialAberrationCorrection {
             target_point,
         )?;
 
-        let focal_intensity = self.calculate_focal_intensity(&corrected_field, target_point);
         let metrics = self.focal_metrics(&corrected_field, target_point)?;
+        let focal_intensity = self.calculate_focal_intensity(&corrected_field, target_point);
         Ok(CorrectionValidation {
             focal_intensity,
             sidelobe_level_db: metrics.sidelobe_db,

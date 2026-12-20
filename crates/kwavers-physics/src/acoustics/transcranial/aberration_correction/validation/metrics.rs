@@ -15,7 +15,7 @@ impl TranscranialAberrationCorrection {
     ///
     /// ## Algorithm
     /// 1. Convert physical coordinates to fractional grid indices (xi, yj, zk).
-    /// 2. Clamp to [0, N−2] so the upper corner is always valid.
+    /// 2. Let the shared interpolator clamp to the full grid.
     /// 3. Perform 3D trilinear interpolation over the enclosing unit cell.
     /// 4. Divide by 2ρ₀c₀ (ρ₀ = 1000 kg/m³, c₀ = reference_speed).
     ///
@@ -27,11 +27,9 @@ impl TranscranialAberrationCorrection {
         field: &Array3<f64>,
         target_point: &[f64; 3],
     ) -> f64 {
-        let [nx, ny, nz] = field.shape();
-        let xi = (target_point[0] / self.grid.dx).clamp(0.0, nx.saturating_sub(2) as f64);
-        let yj = (target_point[1] / self.grid.dy).clamp(0.0, ny.saturating_sub(2) as f64);
-        let zk = (target_point[2] / self.grid.dz).clamp(0.0, nz.saturating_sub(2) as f64);
-
+        let xi = target_point[0] / self.grid.dx;
+        let yj = target_point[1] / self.grid.dy;
+        let zk = target_point[2] / self.grid.dz;
         let p2_interp = trilinear_index_space(field, xi, yj, zk);
         let rho0 = DENSITY_WATER_NOMINAL;
         p2_interp / (2.0 * rho0 * self.reference_speed)
