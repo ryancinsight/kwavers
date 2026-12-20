@@ -59,6 +59,10 @@ pub(super) const ARMIJO_C1: f64 = 1e-4;
 /// Trials (one halving each) per direction in the single-source search.
 const SINGLE_SOURCE_TRIALS: usize = 10;
 
+/// Trials per direction in the multi-source search (each costs one
+/// forward solve per shot).
+const MULTI_SOURCE_TRIALS: usize = 5;
+
 /// The iterate a line search starts from.
 pub(super) struct SearchStart<'a> {
     /// The current (projected) model `m`.
@@ -75,7 +79,6 @@ pub(super) struct AcceptedStep {
     /// `m(α) = P(m − α·p)`.
     pub model: Array3<f64>,
     /// `Φ(m(α))`.
-    #[allow(dead_code, reason = "the multi-source drivers read it")]
     pub objective: f64,
     /// The accepted `α`.
     pub step: f64,
@@ -286,55 +289,32 @@ impl FwiProcessor {
         )
     }
 
-    /// Line search for multi-source inversion.
-    ///
-    /// ## Algorithm
-    ///
-    /// First tries `c − α·g` (standard gradient descent, `g = +∂J/∂c`).  If all
-    /// halvings fail, tries `c + α·g` as a fallback.  Returns a **signed** step:
-    /// positive `α` → caller applies `c − α·g`; negative `α` → caller applies
-    /// `c + |α|·g`.  Returns `0.0` when neither direction satisfies sufficient
-    /// decrease.
+    /// Projected Armijo line search on `Φ = Σᵢ Jᵢ + R` (multi-source); see
+    /// the module docs. `project` is the driver's update projection (the
+    /// clamp, or the frozen reference and brain bounds of a masked run).
     /// # Errors
-    /// - Propagates any [`crate::KwaversError`] returned by called functions.
-    ///
+    /// - Propagates a non-validation [`crate::KwaversError`] of a forward solve.
     pub(super) fn line_search_multi(
         &self,
-        model: &Array3<f64>,
-        gradient: &Array3<f64>,
+        start: &SearchStart<'_>,
+        preconditioned: &Array3<f64>,
+        priors: &Priors,
         shots: &[(FwiGeometry, Array2<f64>)],
         grid: &Grid,
-    ) -> KwaversResult<f64> {
-        let max_halvings = 5;
-        let current_obj = self.compute_joint_objective(model, shots, grid)?;
-
-        let mut test_model = Array3::<f64>::zeros(model.shape());
-
-        let mut step = self.parameters.step_size;
-        for _ in 0..max_halvings {
-            write_trial_model(&mut test_model, model, gradient, -step);
-            let test_obj = self.compute_joint_objective(&test_model, shots, grid)?;
-            if test_obj < current_obj {
-                return Ok(step);
-            }
-            step *= 0.5;
-        }
-
-        let mut step = self.parameters.step_size;
-        for _ in 0..max_halvings {
-            write_trial_model(&mut test_model, model, gradient, step);
-            let test_obj = self.compute_joint_objective(&test_model, shots, grid)?;
-            if test_obj < current_obj {
-                log::info!(
-                    "FWI line search: gradient sign flipped — using c += step · g \
-                     (g = −∂J/∂c convention)"
-                );
-                return Ok(-step);
-            }
-            step *= 0.5;
-        }
-
-        Ok(0.0)
+        project: &dyn Fn(&mut Array3<f64>),
+    ) -> KwaversResult<Option<AcceptedStep>> {
+        let mut objective = |model: &Array3<f64>| {
+            let misfit = admissible(self.compute_joint_objective(model, shots, grid))?;
+            Ok(misfit.map(|j| j + priors.energy(model)))
+        };
+        steepest_descent_search(
+            start,
+            preconditioned,
+            self.parameters.step_size,
+            MULTI_SOURCE_TRIALS,
+            project,
+            &mut objective,
+        )
     }
 }
 

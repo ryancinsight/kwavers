@@ -177,6 +177,7 @@ impl FwiProcessor {
     /// # Errors
     /// Returns [`Err`] if a spacing is not finite and positive or `frozen`
     /// does not have the model's shape.
+    #[cfg(test)]
     pub(super) fn apply_regularization(
         &self,
         gradient: &Array3<f64>,
