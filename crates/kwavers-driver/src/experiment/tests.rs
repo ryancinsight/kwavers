@@ -55,6 +55,7 @@ fn v2_budget(manifest: &DriverManifest) -> crate::manifest::EnergyBudgetReport {
             drive: crate::LevelChoice::Levels(2),
             voltage_derating: crate::VoltageDerating::NONE,
             ampacity_headroom_a: 20.0,
+            dwell: crate::DwellPattern::default(),
             damping_footprint: ResistorPackage::Smd2512,
         })
         .expect("article-class fixture must yield a valid budget")
@@ -318,6 +319,7 @@ fn run_experiment_rejects_non_v2_manifest() {
         drive: crate::LevelChoice::Levels(2),
         voltage_derating: crate::VoltageDerating::NONE,
         ampacity_headroom_a: 20.0,
+        dwell: crate::DwellPattern::default(),
         damping_footprint: ResistorPackage::Smd2512,
     });
     // The budget validation itself will fail first (wrong lane count).
@@ -474,6 +476,7 @@ fn energy_budget_follows_the_drive_scheme() {
             drive: crate::LevelChoice::Levels(levels),
             voltage_derating: crate::VoltageDerating::NONE,
             ampacity_headroom_a: 20.0,
+            dwell: crate::DwellPattern::default(),
             damping_footprint: ResistorPackage::Smd2512,
         })
         .expect("article-class fixture must yield a valid budget")

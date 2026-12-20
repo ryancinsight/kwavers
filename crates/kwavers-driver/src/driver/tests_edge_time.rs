@@ -125,6 +125,7 @@ fn dissipation_reports_whether_edges_settle() {
         scheme: SwitchingScheme::TwoLevel,
         dwell: DwellPattern::default(),
         output: OutputStage {
+            zero_clamp: None,
             source: OutputPath::new(8.0, 1.4),
             sink: OutputPath::new(3.0, 1.5),
         },
@@ -139,6 +140,7 @@ fn dissipation_reports_whether_edges_settle() {
     assert!(d.edge_time_s > 3e-9 * 136.0 / 1.4);
     let unclamped = pulser_dissipation(&PulserOp {
         output: OutputStage {
+            zero_clamp: None,
             source: OutputPath::resistive(8.0),
             sink: OutputPath::resistive(3.0),
         },
@@ -182,4 +184,30 @@ fn return_to_zero_edge_is_checked_against_its_zero_dwell() {
         equal.edges_settle() && equal.step_time_s == 125e-9,
         "{equal:?}"
     );
+}
+
+#[test]
+fn modulated_sine_matches_full_quarter_wave_enumeration() {
+    for n in 2..=33 {
+        let threshold = (n - 2) as f64 / (n - 1) as f64;
+        for m in [f64::NAN, f64::INFINITY, -1.0, 0.0, threshold, 1.01] {
+            assert!(DwellPattern::ModulatedSine(m)
+                .shortest_dwell_fraction(n)
+                .is_nan());
+        }
+        for fraction in [0.001, 0.1, 0.5, 1.0] {
+            let m = threshold + fraction * (1.0 - threshold);
+            let angles: Vec<_> = (1..=(n - 1) / 2)
+                .map(|i| {
+                    let h = (2 * i - n % 2) as f64;
+                    (h / ((n - 1) as f64 * m)).asin()
+                })
+                .collect();
+            let explicit = DwellPattern::Angles(StaircaseAngles::new(&angles).expect("angles"));
+            let (a, b) = DwellPattern::ModulatedSine(m).path_fractions(n);
+            let (x, y) = explicit.path_fractions(n);
+            assert!((a - x).abs() < 1e-12, "{n} {m}");
+            assert!(b == y || (b - y).abs() < 1e-12);
+        }
+    }
 }

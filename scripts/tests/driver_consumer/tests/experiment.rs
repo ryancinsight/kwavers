@@ -1,6 +1,7 @@
 use super::support::{near, trace};
 use kwavers_driver::{
-    run_experiment, DriverManifest, EnergyBudgetInputs, ResistorPackage, TileStimulationProfile,
+    find_pulser, run_experiment, DriverManifest, DwellPattern, EnergyBudgetInputs, LevelChoice,
+    ResistorPackage, TileStimulationProfile, VoltageDerating,
 };
 
 #[test]
@@ -28,9 +29,12 @@ fn four_tile_manifest_to_selected_simulator() {
             })
             .collect(),
     });
-    let inputs = || EnergyBudgetInputs {
+    let inputs = EnergyBudgetInputs {
         c_load_f: 50e-12,
-        r_on_ohm: 15.0,
+        pulser: find_pulser("HV7360").unwrap(),
+        drive: LevelChoice::Levels(3),
+        dwell: DwellPattern::ModulatedSine(std::f64::consts::FRAC_1_SQRT_2),
+        voltage_derating: VoltageDerating::NONE,
         r_series_ohm: 56.0,
         ampacity_headroom_a: 20.0,
         damping_footprint: ResistorPackage::Smd2512,
@@ -39,7 +43,30 @@ fn four_tile_manifest_to_selected_simulator() {
     assert_eq!(decoded.tx_nets, manifest.tx_nets);
     assert_eq!(decoded.tile_profiles.len(), 4);
     assert_eq!(decoded.frequency_hz, 500_000.0);
-    let budget = decoded.validate_v2_energy_budget(inputs()).unwrap();
+    let budget = decoded.validate_v2_energy_budget(inputs).unwrap();
+    // At m = 1/√2 the first threshold crossing is 45°, giving four 500 ns
+    // dwells at 500 kHz. Unity modulation leaves only 60° around zero.
+    let unity = decoded
+        .validate_v2_energy_budget(EnergyBudgetInputs {
+            dwell: DwellPattern::SineFollowing,
+            ..inputs
+        })
+        .unwrap();
+    for (i, profile) in decoded.tile_profiles.iter().enumerate() {
+        near(budget.per_tile_step_time_s[i], 500e-9);
+        near(unity.per_tile_step_time_s[i], 2e-6 / 6.0);
+        // Four settled 75 V edges, two through each 7 Ω / 6 Ω path.
+        // Only timing changes. The 1 W margin is per damping resistor.
+        let edge_w = 0.5 * 50e-12 * 75.0 * 75.0 * 500_000.0 * profile.frame_duty();
+        let resistor_w = 2.0 * edge_w * (56.0 / 63.0 + 56.0 / 62.0);
+        near(budget.per_tile_resistor_w[i], resistor_w);
+        near(budget.per_tile_resistor_margin_w[i], 1.0 - resistor_w);
+        near(unity.per_tile_resistor_w[i], resistor_w);
+        near(
+            budget.per_tile_device_total_w[i],
+            unity.per_tile_device_total_w[i],
+        );
+    }
     #[cfg(feature = "kwavers")]
     let backend = kwavers_driver::KwaversSim;
     #[cfg(not(feature = "kwavers"))]
@@ -91,7 +118,7 @@ fn four_tile_manifest_to_selected_simulator() {
         );
         manifest.tx_nets.pop();
         assert!(manifest
-            .validate_v2_energy_budget(inputs())
+            .validate_v2_energy_budget(inputs)
             .unwrap_err()
             .contains("TX lanes"));
     });

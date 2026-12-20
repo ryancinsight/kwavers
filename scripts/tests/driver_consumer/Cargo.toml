@@ -14,7 +14,7 @@ io = ["kwavers-driver/default"]
 kwavers = ["kwavers-driver/kwavers"]
 
 [dependencies]
-kwavers-driver = { version = "=0.5.0", default-features = false }
+kwavers-driver = { version = "=0.7.0", default-features = false }
 
 [dev-dependencies]
 serde_json = "1"

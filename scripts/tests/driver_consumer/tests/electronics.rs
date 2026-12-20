@@ -1,19 +1,31 @@
 use super::support::{near, trace};
 use kwavers_driver::{
     available_pulsers, compare_pulsers, driver_efficiency, junction_temperature_k,
-    pulser_dissipation, thermal_time_constant_s, transient_rise_k, PulserOp,
+    pulser_dissipation, thermal_time_constant_s, transient_rise_k, DwellPattern,
+    ElectricPotential, OutputStage, PulserOp, SwitchingScheme,
 };
 
 #[test]
 fn pulser_candidates_for_a_96_channel_tile_stack() {
     let _trace = trace("96-channel selection");
     let catalog = tracing::info_span!("arrange").in_scope(available_pulsers);
-    let options =
-        tracing::info_span!("act").in_scope(|| compare_pulsers(96, 150.0, 2.0, 0.125, 50.0));
+    let compare = |v| compare_pulsers(96, ElectricPotential::from_base(v), 2.0, 0.125, 50.0);
+    let options = tracing::info_span!("act").in_scope(|| compare(150.0));
     tracing::info_span!("assert").in_scope(|| {
         let mut parts: Vec<_> = options.iter().map(|c| c.part_number).collect();
         parts.sort_unstable();
-        assert_eq!(parts, ["HV7355K6-G", "MAX14815", "MD1715"]);
+        // A 150 Vpp bipolar waveform needs ±75 V on a symmetric supply.
+        assert_eq!(
+            parts,
+            [
+                "HV7355K6-G",
+                "HV7360",
+                "MAX14815",
+                "MD1715",
+                "STHV748S",
+                "STHVUP32"
+            ]
+        );
         for c in &options {
             let ic = catalog
                 .iter()
@@ -23,7 +35,7 @@ fn pulser_candidates_for_a_96_channel_tile_stack() {
             assert_eq!(c.total_channels, 96);
         }
         assert!(options.windows(2).all(|w| w[0].score <= w[1].score));
-        assert!(compare_pulsers(96, 201.0, 2.0, 0.125, 50.0).is_empty());
+        assert!(compare(201.0).is_empty());
     });
 }
 
@@ -35,7 +47,9 @@ fn pulsed_capacitive_load_and_junction_transient() {
         duty: 0.125,
         c_load_f: 50e-12,
         v_pp: 80.0,
-        r_on_ohm: 8.0,
+        scheme: SwitchingScheme::TwoLevel,
+        dwell: DwellPattern::EqualDwell,
+        output: OutputStage::resistive(8.0),
         r_series_ohm: 56.0,
         q_g_c: 4e-9,
         v_gate: 5.0,

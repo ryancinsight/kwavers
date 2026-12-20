@@ -206,6 +206,7 @@ fn v2_budget(m: &DriverManifest) -> EnergyBudgetReport {
         drive: crate::LevelChoice::Levels(2),
         voltage_derating: crate::VoltageDerating::NONE,
         ampacity_headroom_a: 8.0,
+        dwell: crate::DwellPattern::default(),
         damping_footprint: ResistorPackage::Smd4527,
     };
     m.validate_v2_energy_budget(inputs)

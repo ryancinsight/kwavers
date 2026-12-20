@@ -17,6 +17,7 @@ fn inputs(pn: &str) -> EnergyBudgetInputs {
         drive: LevelChoice::LowestLoss,
         voltage_derating: VoltageDerating::NONE,
         ampacity_headroom_a: 8.0,
+        dwell: crate::DwellPattern::default(),
         damping_footprint: ResistorPackage::Smd4527,
     }
 }

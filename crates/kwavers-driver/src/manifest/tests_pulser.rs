@@ -22,6 +22,7 @@ fn budget(
         drive,
         voltage_derating,
         ampacity_headroom_a: 8.0,
+        dwell: crate::DwellPattern::default(),
         damping_footprint: ResistorPackage::Smd4527,
     })
 }

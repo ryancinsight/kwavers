@@ -33,61 +33,90 @@ pub enum DwellPattern {
     /// `2·asin(¼)/2π·T ≈ T/12.4`. Two levels give the square wave, `T/2`.
     #[default]
     SineFollowing,
+    /// Nearest-level sine with reference peak / outer rail amplitude `m`.
+    /// Require `(N-2)/(N-1) < m <= 1`. At or below the lower bound the
+    /// outer rail has no dwell. Select a different scheme and actual swing
+    /// explicitly in that case. This changes timing, never the physical Vpp,
+    /// edge count or burst duty of a fully traversed staircase.
+    ModulatedSine(f64),
     /// Every level held equally long, `T/(2·(N − 1))`: the square wave, the 90° quasi-square
     /// return-to-zero wave (`T/4` per level), and an equal-dwell staircase (`T/8` at five levels).
     EqualDwell,
-    /// Explicit first-quarter switching angles: a return-to-zero conduction angle
-    /// ([`StaircaseAngles::return_to_zero`]) or a selective-harmonic-elimination staircase
-    /// (Cowell, Smith & Freear 2013, "Phase-inversion-based selective harmonic elimination
-    /// (PI-SHE) in multi-level switched-mode tone- and frequency-modulated excitation", IEEE
-    /// Trans. Ultrason. Ferroelectr. Freq. Control 60(6):1084–1097).
+    /// Monotone fundamental-switching staircase only. Cowell, Smith & Freear
+    /// (2013, PI-SHE) also describe more general sequences. Repeated switching,
+    /// phase inversion and frequency modulation are outside this representation.
     Angles(StaircaseAngles),
 }
 
 impl DwellPattern {
     /// Shortest level dwell of an `n_levels`-level waveform with this pattern, as a fraction of
-    /// the drive period. `NaN` for fewer than two levels, or for [`DwellPattern::Angles`] whose
-    /// angle count is not `⌊(n_levels − 1)/2⌋`.
+    /// the drive period. Incompatible angles, skipped levels and invalid
+    /// modulation indices return `NaN`.
     #[must_use]
     pub fn shortest_dwell_fraction(self, n_levels: usize) -> f64 {
-        if n_levels < 2 {
-            return f64::NAN;
-        }
-        let odd = n_levels % 2 == 1;
-        let s = (n_levels - 1) / 2;
-        match self {
-            Self::EqualDwell => 1.0 / (2.0 * (n_levels - 1) as f64),
-            Self::SineFollowing => {
-                // Positive midpoints between levels, in level steps: `k − ½` (odd) or `k` (even).
-                let amplitude = (n_levels - 1) as f64 / 2.0;
-                let offset = if odd { 0.5 } else { 0.0 };
-                quarter_wave_shortest(
-                    odd,
-                    (1..=s).map(|k| ((k as f64 - offset) / amplitude).asin()),
-                )
-            }
-            Self::Angles(angles) if angles.len == s => {
-                quarter_wave_shortest(odd, angles.as_slice().iter().copied())
-            }
-            Self::Angles(_) => f64::NAN,
-        }
+        let (rail, zero) = self.path_fractions(n_levels);
+        rail.min(zero)
     }
-}
 
-/// Shortest dwell (fraction of the period) of a quarter-wave-symmetric staircase with increasing
-/// first-quarter switching angles `alphas` (radians); `odd` when the level count is odd.
-fn quarter_wave_shortest(odd: bool, alphas: impl Iterator<Item = f64>) -> f64 {
-    let mut shortest = f64::INFINITY;
-    // An odd staircase holds 0 V from −α₁ to α₁; an even one steps at the zero crossing (0).
-    let mut previous: Option<f64> = if odd { None } else { Some(0.0) };
-    for alpha in alphas {
-        let dwell = previous.map_or(2.0 * alpha, |p| alpha - p);
-        shortest = shortest.min(dwell);
-        previous = Some(alpha);
+    // Shortest nonzero destination and zero destination. Infinity denotes
+    // the absent zero path of an even staircase. Both entries fail together.
+    pub(crate) fn path_fractions(self, n: usize) -> (f64, f64) {
+        const INVALID: (f64, f64) = (f64::NAN, f64::NAN);
+        if n < 2 {
+            return INVALID;
+        }
+        let odd = n % 2 == 1;
+        let steps = (n - 1) as f64;
+        let count = (n - 1) / 2;
+        match self {
+            Self::EqualDwell => {
+                let t = 0.5 / steps;
+                (t, if odd { t } else { f64::INFINITY })
+            }
+            Self::SineFollowing | Self::ModulatedSine(_) => {
+                let m = match self {
+                    Self::ModulatedSine(m) => m,
+                    _ => 1.0,
+                };
+                let last = (n - 2) as f64 / steps;
+                if !(m > last && m <= 1.0) {
+                    return INVALID;
+                }
+                if n == 2 {
+                    return (0.5, f64::INFINITY);
+                }
+                // asin is convex on [0,1]. Only the first interior gap
+                // can be limiting. acos avoids cancellation near dropout.
+                let top = (last / m).acos() / PI;
+                let scale = steps * m;
+                if !odd {
+                    return (top.min((2.0 / scale).asin() / (2.0 * PI)), f64::INFINITY);
+                }
+                let first = (1.0 / scale).asin();
+                let rail = if count == 1 {
+                    top
+                } else {
+                    top.min(((3.0 / scale).asin() - first) / (2.0 * PI))
+                };
+                (rail, first / PI)
+            }
+            Self::Angles(a) if a.len == count => {
+                let angles = a.as_slice();
+                let first = angles.first().copied().unwrap_or(0.0);
+                let last = angles.last().copied().unwrap_or(0.0);
+                let mut rail = PI - 2.0 * last;
+                if !odd && count > 0 {
+                    rail = rail.min(first);
+                }
+                for pair in angles.windows(2) {
+                    rail = rail.min(pair[1] - pair[0]);
+                }
+                let zero = if odd { first / PI } else { f64::INFINITY };
+                (rail / (2.0 * PI), zero)
+            }
+            Self::Angles(_) => INVALID,
+        }
     }
-    // Top level, from α_s to π − α_s (the whole half period for a two-level square wave).
-    let top = PI - 2.0 * previous.unwrap_or(0.0);
-    shortest.min(top) / (2.0 * PI)
 }
 
 /// Validated first-quarter switching angles of a staircase waveform: strictly increasing, in

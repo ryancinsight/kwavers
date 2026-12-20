@@ -1,7 +1,7 @@
 //! The core HV-pulser loss model: a [`PulserOp`] operating point yields the duty-weighted
 //! per-channel [`PulserDissipation`] breakdown, splitting the dynamic ½CV² loss between the device
 //! output stage ([`OutputStage`]: on-resistance and saturation current of its charge and
-//! discharge paths) and the series damping resistor so each is a correctly-weighted thermal
+//! discharge paths and optional zero clamp) and the series damping resistor so each is a thermal
 //! source, and flagging an edge whose load current the output cannot deliver (#1920).
 
 use super::dwell::DwellPattern;
@@ -127,7 +127,7 @@ impl OutputPath {
 /// (`ln 100 ≈ 4.6` time constants of a resistive edge): an edge stopped at a residual `ε·ΔV`
 /// has delivered `1 − ε` of the step's charge and `1 − ε²` of its `½·C·ΔV²` loss, so the loss
 /// model holds to 0.01 % and the drive amplitude to 1 % once every edge settles this far within
-/// its [`SwitchingScheme::step_time_s`], the dwell of the waveform's shortest-held level (#1920).
+/// the dwell of its destination level (#1920, #1938).
 pub const EDGE_SETTLE_FRACTION: f64 = 0.01;
 
 /// A pulser output stage: the path that charges the load (pull-up, `P`-channel or high side;
@@ -135,10 +135,13 @@ pub const EDGE_SETTLE_FRACTION: f64 = 0.01;
 /// falling edges) (#1920).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct OutputStage {
-    /// Charge path, taken by every rising edge.
+    /// Charge path for rising edges except those using the zero clamp.
     pub source: OutputPath,
-    /// Discharge path, taken by every falling edge.
+    /// Discharge path for falling edges except those using the zero clamp.
     pub sink: OutputPath,
+    /// Optional bidirectional path for steps ending at ground in odd-level staircases.
+    /// Set to `None` for ordinary source/sink drive, including unipolar two-level operation.
+    pub zero_clamp: Option<OutputPath>,
 }
 
 impl OutputStage {
@@ -150,6 +153,7 @@ impl OutputStage {
         Self {
             source: OutputPath::resistive(r_on_ohm),
             sink: OutputPath::resistive(r_on_ohm),
+            zero_clamp: None,
         }
     }
 
@@ -161,6 +165,7 @@ impl OutputStage {
         Self {
             source: scale(self.source),
             sink: scale(self.sink),
+            zero_clamp: self.zero_clamp.map(scale),
         }
     }
 }
@@ -182,18 +187,17 @@ pub struct PulserDissipation {
     /// Total heat in the **device** = dynamic_device + gate + recovery.
     pub device_total: f64,
     /// Largest current an edge of the waveform asks of the output, `ΔV/(R_on + R_series)` over
-    /// the charge and discharge paths, as if neither saturated (A); `ΔV` is
+    /// all active paths, as if none saturated (A); `ΔV` is
     /// [`SwitchingScheme::edge_step`] (#1920).
     pub peak_edge_current_a: f64,
-    /// Whether either path saturates ([`OutputPath::saturates`]): the output cannot deliver the
+    /// Whether any active path saturates ([`OutputPath::saturates`]): the output cannot deliver the
     /// current the load asks for, so its edges are current-limited and the dynamic split above
     /// is the saturation-aware one (#1920).
     pub current_limited: bool,
-    /// Time (s) the slower of the charge and discharge edges takes to settle,
-    /// [`OutputPath::edge_time_s`] (#1920).
+    /// Settling time (s) of the edge using the largest fraction of its destination dwell.
     pub edge_time_s: f64,
-    /// Time (s) the waveform gives its edges, the dwell of its shortest-held level
-    /// ([`SwitchingScheme::step_time_s`] at the drive frequency with [`PulserOp::dwell`]) (#1920).
+    /// Dwell (s) matched to that edge. Without a separate ground clamp this is the
+    /// shortest level dwell ([`SwitchingScheme::step_time_s`]).
     pub step_time_s: f64,
 }
 
@@ -249,13 +253,36 @@ pub fn pulser_dissipation(op: &PulserOp) -> PulserDissipation {
     let dynamic_total = op
         .scheme
         .dynamic_loss_w(op.c_load_f, op.v_pp, op.drive_hz, op.duty);
-    // Rising edges go through the charge path and falling edges through the discharge path, and
-    // every waveform here takes equal rising and falling steps, so each path dissipates half the
-    // dynamic loss, split with the resistor by `OutputPath::series_share` (#1920).
     let step = op.scheme.edge_step(op.v_pp);
     let (source, sink) = (op.output.source, op.output.sink);
-    let series_share = 0.5
-        * (source.series_share(step, op.r_series_ohm) + sink.series_share(step, op.r_series_ohm));
+    let r = op.r_series_ohm;
+    let levels = op.scheme.n_levels();
+    let (rail, zero) = op.dwell.path_fractions(levels);
+    let mut series_share = 0.5 * (source.series_share(step, r) + sink.series_share(step, r));
+    let mut peak_edge_current_a = source
+        .demanded_current_a(step, r)
+        .max(sink.demanded_current_a(step, r));
+    let mut current_limited = source.saturates(step, r) || sink.saturates(step, r);
+    let mut edge_time_s = source
+        .edge_time_s(step, r, op.c_load_f)
+        .max(sink.edge_time_s(step, r, op.c_load_f));
+    let mut fraction = rail.min(zero);
+    if let Some(clamp) = op.output.zero_clamp.filter(|_| levels % 2 == 1) {
+        // Two of 2(N−1) equal steps end at zero, replacing one source and one sink
+        // edge. Distribute modeled recycling losses in the same proportions as before.
+        series_share += (clamp.series_share(step, r) - series_share) / (levels - 1) as f64;
+        peak_edge_current_a = peak_edge_current_a.max(clamp.demanded_current_a(step, r));
+        current_limited |= clamp.saturates(step, r);
+        // The slowest path need not be the one with the shortest dwell. Compare
+        // utilization ratios, keeping both times from the same physical transition.
+        let clamp_time = clamp.edge_time_s(step, r, op.c_load_f);
+        if clamp_time * rail > edge_time_s * zero {
+            edge_time_s = clamp_time;
+            fraction = zero;
+        } else {
+            fraction = rail;
+        }
+    }
     let dynamic_series_r = dynamic_total * series_share;
     let dynamic_device = dynamic_total - dynamic_series_r;
     let gate = op.duty * op.q_g_c * op.v_gate * op.drive_hz;
@@ -267,14 +294,9 @@ pub fn pulser_dissipation(op: &PulserOp) -> PulserDissipation {
         gate,
         recovery,
         device_total: dynamic_device + gate + recovery,
-        peak_edge_current_a: source
-            .demanded_current_a(step, op.r_series_ohm)
-            .max(sink.demanded_current_a(step, op.r_series_ohm)),
-        current_limited: source.saturates(step, op.r_series_ohm)
-            || sink.saturates(step, op.r_series_ohm),
-        edge_time_s: source
-            .edge_time_s(step, op.r_series_ohm, op.c_load_f)
-            .max(sink.edge_time_s(step, op.r_series_ohm, op.c_load_f)),
-        step_time_s: op.scheme.step_time_s(op.drive_hz, op.dwell),
+        peak_edge_current_a,
+        current_limited,
+        edge_time_s,
+        step_time_s: fraction / op.drive_hz,
     }
 }
