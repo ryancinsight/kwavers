@@ -1,12 +1,12 @@
 //! Total-variation regularizer of the elastic FWI over every axis (#1459).
 //!
 //! The penalty is the smoothed isotropic TV of Rudin, Osher & Fatemi (1992,
-//! Physica D 60, eq. 2.1), `Σ_c √(|D⁺μ|²_c + ε²)` over **all** voxels with
+//! Physica D 60, eq. 2.1), `Σ_c √(|D⁺μ|²_c + ε)` over **all** voxels with
 //! forward differences along x, y and z, divided by the grid spacing for a
 //! physical weight (Pa/m, kwavers#1876) and per cell for a per-cell one; the
 //! 2-D plane-strain case is `nz = 1`, where the z-differences vanish.
 
-use super::{ElasticFwi, TV_EPS_SQ};
+use super::{ElasticFwi, TV_EPSILON};
 use crate::forward::elastic::swe::{ElasticPointForce, ElasticWaveConfig};
 use crate::inverse::elastography::elastic_fwi::ElasticFwiConfig;
 use kwavers_grid::Grid;
@@ -79,8 +79,8 @@ fn tv_penalty_includes_z_differences() {
     let fwi = tv_only(shape);
     let ramp = Array3::from_shape_fn(shape, |[_, _, k]| MU_BG + 100.0 * k as f64);
     // Every voxel below the last z-plane has |D⁺μ| = 100 Pa per cell, i.e.
-    // 100/H Pa/m; the last plane has no forward difference (Neumann), so √ε².
-    let eps = TV_EPS_SQ.sqrt();
+    // 100/H Pa/m; the last plane has no forward difference (Neumann), so √ε.
+    let eps = TV_EPSILON.sqrt();
     let expected = 4.0 * 5.0 * (5.0 * (100.0 / H).hypot(eps) + eps);
     let actual = fwi.regularization_penalty(&ramp);
     assert!(
@@ -137,7 +137,7 @@ fn tv_penalty_plane_strain_is_the_planar_functional() {
             } else {
                 0.0
             };
-            expected += (dx * dx + dy * dy + TV_EPS_SQ).sqrt();
+            expected += (dx * dx + dy * dy + TV_EPSILON).sqrt();
         }
     }
     let actual = fwi.regularization_penalty(&mu);
@@ -159,7 +159,7 @@ fn per_cell_tv_weight_ignores_the_spacing() {
         RegularizationWeight::PerCell(1.0),
     );
     let ramp = Array3::from_shape_fn(shape, |[_, _, k]| MU_BG + 100.0 * k as f64);
-    let eps = TV_EPS_SQ.sqrt();
+    let eps = TV_EPSILON.sqrt();
     let expected = 4.0 * 5.0 * (5.0 * 100.0_f64.hypot(eps) + eps);
     let actual = fwi.regularization_penalty(&ramp);
     assert!(

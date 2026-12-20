@@ -81,7 +81,7 @@ pub struct FwiParameters {
 /// its meaning when the resolution or the dx : dz ratio changes. The
 /// defaults are per cell, at the numbers they always had. On an isotropic
 /// grid of spacing `h` a per-cell `w` equals a physical `w·h` (TV, FDTV,
-/// whose Huber `ε²` is then per (m/s)/m) or `w·h²` (smoothness).
+/// whose smoothing `ε`, added to `|∇c|²`, is then in ((m/s)/m)²) or `w·h²` (smoothness).
 #[derive(Debug, Clone)]
 pub struct RegularizationParameters {
     /// Tikhonov regularization weight

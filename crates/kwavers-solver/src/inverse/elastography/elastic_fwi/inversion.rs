@@ -9,9 +9,10 @@ use leto_ops::application::optimization::LbfgsMemory;
 use super::{l2_misfit, sample_receivers, ElasticFwi};
 use crate::forward::elastic::swe::types::ElasticDisplacementSnapshot;
 
-/// Huber smoothing for the isotropic-TV denominator (`ε²`), in (Pa/m)² for a
-/// physical TV weight and Pa² for a per-cell one.
-const TV_EPS_SQ: f64 = 1.0e-6;
+/// TV smoothing `ε` added to `|Dμ|²` under the root, `√(|Dμ|² + ε)`
+/// (kwavers-math `tv_energy`), in (Pa/m)² for a physical TV weight and Pa²
+/// for a per-cell one.
+const TV_EPSILON: f64 = 1.0e-6;
 
 impl ElasticFwi {
     /// Total objective `J_data(μ) + R(μ)` (data misfit plus regularization).
@@ -221,7 +222,7 @@ impl ElasticFwi {
     }
 
     /// Regularization penalty `R(μ) = (λ_Tik/2)‖μ − μ₀‖² + λ_TV·TV(μ)`, with the
-    /// isotropic smoothed TV `Σ_c √(|D⁺μ|²_c + ε²)` over every voxel and every
+    /// isotropic smoothed TV `Σ_c √(|D⁺μ|²_c + ε)` over every voxel and every
     /// axis (x, y and z; plane strain is `nz = 1`), differences per cell or
     /// divided by the grid spacing as the weight's units say, on the
     /// kwavers-math grid graph
@@ -238,7 +239,7 @@ impl ElasticFwi {
         }
         if self.config.tv_weight.is_active() {
             penalty +=
-                self.config.tv_weight.value() * tv_energy(&self.tv_graph, mu.view(), TV_EPS_SQ);
+                self.config.tv_weight.value() * tv_energy(&self.tv_graph, mu.view(), TV_EPSILON);
         }
         penalty
     }
@@ -260,7 +261,7 @@ impl ElasticFwi {
                 grad.view_mut(),
                 mu.view(),
                 self.config.tv_weight.value(),
-                TV_EPS_SQ,
+                TV_EPSILON,
             );
         }
     }

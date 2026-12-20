@@ -2,7 +2,7 @@
 //! (kwavers#1926, #1876).
 //!
 //! A prior on the [`super::GridGraph`] (smoothness `(w/2)·Σ|Dm|²`, smoothed TV
-//! `w·Σ√(|Dm|² + ε²)`) differentiates the model either in grid cells
+//! `w·Σ√(|Dm|² + ε)`, `ε` added to `|Dm|²`) differentiates the model either in grid cells
 //! (`h = 1`, the units every kwavers prior used before kwavers#1876) or in
 //! physical units on the grid spacing (`D_α m = Δ_α m / h_α`). The same
 //! number means different things in the two: on an isotropic grid of
@@ -74,7 +74,7 @@ impl RegularizationWeight {
 
     /// The physical weight with the same effect on an isotropic grid of
     /// spacing `h`, for a prior homogeneous of degree `order` in `D` (1 for
-    /// TV, whose Huber `ε²` then scales by `1/h²` too, 2 for smoothness):
+    /// TV, whose smoothing `ε` then scales by `1/h²` too, 2 for smoothness):
     /// `w·h^order` for [`Self::PerCell`], the value itself for
     /// [`Self::Physical`].
     #[must_use]
