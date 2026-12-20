@@ -46,6 +46,13 @@
 //! the oscillatory totals, fourteen needle (aspect 12.5), folded (30° to
 //! 85°) and aspect-2 and -4 pairs stay within 2.3e-6 against order 40 at
 //! every phase from 0 to the ladder's last limit, 46.4, in steps of 0.05.
+//! A halving's difference is the larger of the oscillatory and the static
+//! totals' (each relative to the pair's totals of its kind), so the
+//! partition is never coarser than the static totals (those of the spread
+//! check) require: on the oscillatory totals alone a jittered-cube
+//! vertex pair (aspects 2.06 and 2.66) stopped at 3 boxes at phases 3.4 to
+//! 9.2 (4 at phase 0) and erred by up to 1.21e-5, about as much as plain
+//! order 7; it now keeps its 4 boxes and stays within 1.6e-7.
 //! The moments are then integrated by the pair's angular rule on every box
 //! (global adaptive cubature, Genz & Malik 1980; geometric grading as in
 //! Sauter & Schwab 2011, §5.3.2).
@@ -109,8 +116,9 @@ pub(crate) const SPREAD_TOLERANCE: f64 = PHASE_TOLERANCE;
 /// the passed pairs keep the bounds given at [`NEEDLE_ASPECT`], and the
 /// cube mesh's flagged pairs stay the same 5 of 46.
 pub(crate) const MODERATE_SPREAD_TOLERANCE: f64 = 0.5 * PHASE_TOLERANCE;
-/// Summed indicator differences, relative to the pair's totals, at which
-/// the partition stops (graded needle and folded pairs then meet
+/// Summed indicator differences, relative to the pair's totals (the
+/// larger of the oscillatory and the static ones per box), at which the
+/// partition stops (graded needle and folded pairs then meet
 /// [`PHASE_TOLERANCE`] with a margin of 4× or more against order 40).
 pub(crate) const PARTITION_TOLERANCE: f64 = 0.05 * PHASE_TOLERANCE;
 /// Most angular boxes of one pair; a pair that needs more (aspect far past
@@ -294,8 +302,8 @@ impl Scale {
 }
 
 /// Indicator integrals over a box: the totals `[S, K, K']` and the
-/// integrals of their magnitudes.
-type Values = ([Complex64; 3], [f64; 3]);
+/// integrals of their magnitudes, and the static totals (k = 0).
+type Values = ([Complex64; 3], [f64; 3], Statics);
 
 /// A box with its indicator integrals.
 type Integrated = ([[f64; 2]; 3], Values);
@@ -330,6 +338,7 @@ where
     let inverse_k = 1.0 / k;
     let indicator = |map: usize, bounds: [[f64; 2]; 3]| -> Values {
         let (mut sum, mut size) = ([Complex64::ZERO; 3], [0.0; 3]);
+        let mut statics: Statics = ([0.0; 3], [0.0; 3]);
         rules
             .grading
             .floor
@@ -346,14 +355,14 @@ where
                 let single = w * inverse;
                 let s = i[1] * single;
                 let layer = layer * (single * inverse * inverse);
-                let k_y = layer * dot(d, normals[1]);
-                let k_x = layer * -dot(d, normals[0]);
-                for (c, v) in [s, k_y, k_x].into_iter().enumerate() {
+                let (dy, dx) = (dot(d, normals[1]), dot(d, normals[0]));
+                for (c, v) in [s, layer * dy, layer * -dx].into_iter().enumerate() {
                     sum[c] += v;
                     size[c] += v.norm();
                 }
+                add_statics(&mut statics, w, inverse, [dy, dx]);
             });
-        (sum, size)
+        (sum, size, statics)
     };
     let whole: Vec<Values> = (0..touch.maps())
         .map(|map| indicator(map, [[0.0, 1.0]; 3]))
@@ -361,7 +370,22 @@ where
     let total = [0, 1, 2].map(|c| whole.iter().map(|v| v.0[c]).sum::<Complex64>().norm());
     let size = [0, 1, 2].map(|c| whole.iter().map(|v| v.1[c]).sum::<f64>());
     let scale = Scale::new(total, size);
-    let relative = |gap: [f64; 3]| scale.relative(gap);
+    let statics = whole.iter().fold(([0.0; 3], [0.0; 3]), |(t, m), v| {
+        (
+            [0, 1, 2].map(|c| t[c] + v.2 .0[c]),
+            [0, 1, 2].map(|c| m[c] + v.2 .1[c]),
+        )
+    });
+    let static_scale = Scale::new(statics.0.map(f64::abs), statics.1);
+    // A halving's change of the oscillatory totals and of the static ones,
+    // each relative to the pair's totals of its kind: the partition is
+    // never coarser than the static indicator alone requires.
+    let relative = |halves: &[Integrated; 2], value: &Values| {
+        let gap = [0, 1, 2].map(|c| (halves[0].1 .0[c] + halves[1].1 .0[c] - value.0[c]).norm());
+        let (lower, upper) = (&halves[0].1 .2, &halves[1].1 .2);
+        let static_gap = [0, 1, 2].map(|c| (lower.0[c] + upper.0[c] - value.2 .0[c]).abs());
+        scale.relative(gap).max(static_scale.relative(static_gap))
+    };
     // The halves of a box along the direction where halving changes the
     // integrals most, with that change relative to the totals.
     let split = |map: usize, (bounds, value): Integrated| {
@@ -375,15 +399,19 @@ where
                 (lower, indicator(map, lower)),
                 (upper, indicator(map, upper)),
             ];
-            let gap =
-                [0, 1, 2].map(|c| (halves[0].1 .0[c] + halves[1].1 .0[c] - value.0[c]).norm());
-            let error = relative(gap);
+            let error = relative(&halves, &value);
             if best.as_ref().is_none_or(|(_, e)| error > *e) {
                 best = Some((halves, error));
             }
         }
         best.unwrap_or((
-            [(bounds, value), (bounds, ([Complex64::ZERO; 3], [0.0; 3]))],
+            [
+                (bounds, value),
+                (
+                    bounds,
+                    ([Complex64::ZERO; 3], [0.0; 3], ([0.0; 3], [0.0; 3])),
+                ),
+            ],
             0.0,
         ))
     };
