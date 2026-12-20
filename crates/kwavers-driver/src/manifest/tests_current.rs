@@ -140,7 +140,9 @@ fn waveform_controls_budget_settlement_and_rejects_incompatible_inputs() {
         ..inputs("HV7360")
     };
     // 433 Ω × 50 pF × ln(100) = 99.7 ns. Unity leaves 83 ns at zero.
-    let error = board.validate_v2_energy_budget(input).expect_err("too slow");
+    let error = board
+        .validate_v2_energy_budget(input)
+        .expect_err("too slow");
     assert!(error.contains("settle"));
     let quarter = StaircaseAngles::return_to_zero(std::f64::consts::FRAC_PI_2).expect("90°");
     for dwell in [
@@ -202,5 +204,39 @@ fn electra_linear_edge_network_predicts_resistor_margin() {
         let total = (2.0 * C_LOAD * 75.0 * 75.0 + 15e-9 * 5.0 + 5e-9 * 150.0) * rate;
         assert!((report.per_tile_resistor_margin_w[i] - (1.0 - watts)).abs() < 1e-12);
         assert!((report.per_tile_device_total_w[i] + watts - total).abs() < 1e-12);
+    }
+}
+
+/// Numerically integrate resistor energy as R·I dq, including the saturated
+/// part of the edge. Repeated and changing swings exercise both cache paths.
+#[test]
+fn clamped_budget_matches_charge_quadrature_across_tile_voltages() {
+    let mut board = four_tile_v2_manifest();
+    for (profile, voltage) in board.tile_profiles.iter_mut().zip([150., 150., 40., 150.]) {
+        profile.vpp_v = voltage;
+    }
+    let report = board
+        .validate_v2_energy_budget(EnergyBudgetInputs {
+            drive: LevelChoice::Levels(3),
+            damping_footprint: ResistorPackage::Smd2512,
+            ..inputs("STHVUP32")
+        })
+        .expect("settled");
+    for (tile, profile) in board.tile_profiles.iter().enumerate() {
+        let dv = profile.vpp_v / 2.0 / 8192.0;
+        let mut energy = 0.0;
+        for (r, limit) in [(5., 0.8), (23., 0.64), (4., 0.8), (23., 0.64)] {
+            for bin in 0..8192 {
+                let remaining = (f64::from(bin) + 0.5) * dv;
+                let current = (remaining / (r + R_SERIES)).min(limit);
+                energy += R_SERIES * current * C_LOAD * dv;
+            }
+        }
+        let rate = profile.frame_duty() * board.frequency_hz;
+        let resistor = energy * rate;
+        let v = profile.vpp_v;
+        let total = (0.5 * C_LOAD * v * v + 35e-9 * 3.3 + 5e-9 * v) * rate;
+        assert!((report.per_tile_resistor_margin_w[tile] - (1.0 - resistor)).abs() < 1e-8);
+        assert!((report.per_tile_device_total_w[tile] - (total - resistor)).abs() < 1e-8);
     }
 }

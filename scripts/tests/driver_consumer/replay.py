@@ -80,12 +80,16 @@ def replay(options, stage):
         assert any(packages[n["id"]]["name"] == "kwavers-transducer" for n in nodes) == ("kwavers" in expected)
         cmd = ["nextest", "run", "--locked", "--no-fail-fast", "--success-output", "immediate",
                "--hide-progress-bar", *flags]
+        if options.cargo_test:
+            cmd = ["test", "--locked", "--no-fail-fast", *flags]
         result = run(cmd, work, check=False)
         log = result.stdout + result.stderr
         (output / f"{name}.log").write_text(log)
-        summary = next((line.strip() for line in reversed(log.splitlines()) if "tests run:" in line), "")
+        summary = next((line.strip() for line in reversed(log.splitlines()) if "tests run:" in line or "test result:" in line), "")
         record["rows"][name] = {"features": expected, "direct_dependencies": deps,
             "command": ["cargo", "+1.97.0", *cmd], "exit_code": result.returncode, "summary": summary}
+        if result.returncode:
+            print(log[-5000:], flush=True)
         print(f"{name}: {summary or log[-600:]}", flush=True)
         all_pass &= result.returncode == 0
     if options.bench:
@@ -101,6 +105,7 @@ if __name__ == "__main__":
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--archive", type=Path, help="Optional unpublished .crate to rehearse")
     parser.add_argument("--bench", action="store_true")
+    parser.add_argument("--cargo-test", action="store_true", help="Use cargo test instead of nextest")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="driver-qualification-") as directory:
         stage = Path(directory)

@@ -71,17 +71,20 @@ jobs:
             )
           done
           python3 scripts/compare_driver_budget.py "$RUNNER_TEMP/base-run" "$RUNNER_TEMP/head-run"
-      - name: Rehearse packaged consumer with registry dependencies
-        run: |
-          cargo package -p kwavers-driver --no-verify
-          tar -xzf target/package/kwavers-driver-0.7.0.crate -C "$RUNNER_TEMP"
-          cd scripts/tests/driver_consumer
-          patch="patch.crates-io.kwavers-driver.path=\"$RUNNER_TEMP/kwavers-driver-0.7.0\""
-          cargo generate-lockfile --config "$patch"
-          cargo tree --locked --config "$patch" --depth 1
-          for flags in "" "--no-default-features" "--no-default-features --features kwavers" "--all-features"; do
-            cargo test --config "$patch" --locked $flags
-          done
+
+  consumer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: 1.97.0
+          components: rustfmt, clippy
       - name: Check formatting
         if: ${{ !cancelled() }}
         run: |
@@ -90,3 +93,11 @@ jobs:
           cargo fmt -p kwavers-driver -- --check || status=1
           cargo fmt --manifest-path scripts/tests/driver_consumer/Cargo.toml -- --check || status=1
           exit "$status"
+      - name: Rehearse packaged consumer with registry dependencies
+        if: ${{ !cancelled() }}
+        run: |
+          cargo package -p kwavers-driver --no-verify
+          python3 scripts/tests/driver_consumer/replay.py --cargo-test \
+            --archive target/package/kwavers-driver-0.7.0.crate \
+            --output "$RUNNER_TEMP/driver-results"
+          cat "$RUNNER_TEMP/driver-results/results.json"
