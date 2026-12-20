@@ -82,7 +82,9 @@ fn test_sidelobe_zero_for_uniform_field() {
 #[test]
 fn test_sidelobe_less_than_main_lobe_for_gaussian() {
     let field = gaussian_field(32, 32, 32, 16.0, 16.0, 16.0, 2.0);
-    let m = make_correction().focal_metrics(&field, &[0.016; 3]).unwrap();
+    let m = make_correction()
+        .focal_metrics(&field, &[0.016; 3])
+        .unwrap();
     assert!(m.sidelobe_db < -6.0);
 }
 

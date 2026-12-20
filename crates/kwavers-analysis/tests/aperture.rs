@@ -133,10 +133,9 @@ fn matched_subdivision_and_steering() {
     let power = measure(&intensity, FieldKind::Intensity, STEP, TARGET).unwrap();
     // O'Neil/Kossoff diffraction anchors. The often quoted pair 1.41,
     // 7.1 mixes half-pressure lateral and half-intensity axial widths.
-    for (widths, lateral_factor, axial_factor) in [
-        (base.fwhm_m, 1.41, 9.65),
-        (power.fwhm_m, 1.03, 7.09),
-    ] {
+    for (widths, lateral_factor, axial_factor) in
+        [(base.fwhm_m, 1.41, 9.65), (power.fwhm_m, 1.03, 7.09)]
+    {
         for width in &widths[..2] {
             assert!((width.unwrap() / (LAMBDA * F) - lateral_factor).abs() < 0.02);
         }

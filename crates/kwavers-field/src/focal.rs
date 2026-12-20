@@ -104,7 +104,9 @@ pub fn measure(
     let value = |i| raw(i).abs() / peak;
     let fwhm_m = std::array::from_fn(|a| {
         let left = crossing(peak_index[a], |k| value(seed - k * strides[a]))?;
-        let right = crossing(shape[a] - 1 - peak_index[a], |k| value(seed + k * strides[a]))?;
+        let right = crossing(shape[a] - 1 - peak_index[a], |k| {
+            value(seed + k * strides[a])
+        })?;
         Some((left + right) * spacing_m[a])
     });
     let (threshold, factor) = match kind {
