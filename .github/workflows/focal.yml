@@ -32,10 +32,10 @@ jobs:
         with:
           toolchain: 1.97.0
           components: rustfmt
-      - name: Show formatting fixes
+      - name: Check formatting
+        continue-on-error: true
         run: |
-          cargo fmt --all
-          git diff -- crates/kwavers-{field,analysis,physics,transducer,solver} | head -400 || true
+          cargo fmt --all -- --check
       - run: cargo test --locked --release -p kwavers-field --lib focal::
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:

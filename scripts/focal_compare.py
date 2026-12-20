@@ -21,7 +21,7 @@ fn main() {
     let n:usize = args[2].parse().unwrap();
     let field = Array3::from_shape_fn([n;3], |idx| {
         let r2 = idx.map(|i| i.abs_diff(n/2).pow(2)).iter().sum::<usize>();
-        if args[3]=="dense" { 1.0 } else { (-0.02*r2 as f64).exp() }
+        match args[3].as_str() { "dense" => 1.0, "broad" => (-(r2 as f64) * 6.0 / (n*n) as f64).exp(), _ => (-0.02*r2 as f64).exp() }
     });
     let legacy = Legacy { grid:Grid{dx:1.,dy:1.,dz:1.} };
     for _ in 0..5 {
@@ -42,7 +42,7 @@ try:
 finally:
     source.unlink()
 for n in (64, 160):
-    for case in ("focus", "dense"):
+    for case in ("focus", "broad", "dense"):
         values = {}
         for mode in ("base", "candidate", "candidate", "base"):
             r = subprocess.run(["/usr/bin/time", "-f", "%M",

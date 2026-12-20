@@ -62,7 +62,7 @@ pub fn measure(
     spacing_m: [f64; 3],
     target_m: [f64; 3],
 ) -> KwaversResult<FocalMetrics> {
-    let shape = field.shape();
+    let shape: [usize; 3] = field.shape();
     let voxel = spacing_m.iter().product::<f64>();
     if shape.contains(&0)
         || spacing_m.iter().any(|&d| d <= 0.0 || !d.is_finite())
@@ -81,6 +81,7 @@ pub fn measure(
         None => field[coords(i)],
     };
     let n = shape.iter().product::<usize>();
+    let mut lowest = f64::INFINITY;
     let mut peak = 0.0;
     let mut seed = 0;
     for i in 0..n {
@@ -88,6 +89,7 @@ pub fn measure(
         if !v.is_finite() || (kind == FieldKind::Intensity && v < 0.0) {
             return Err(invalid("invalid focal sample"));
         }
+        lowest = lowest.min(v.abs());
         if v.abs() > peak {
             peak = v.abs();
             seed = i;
@@ -109,6 +111,39 @@ pub fn measure(
         FieldKind::Pressure => (0.5, 20.0),
         FieldKind::Intensity => (0.25, 10.0),
     };
+    let (count, touches_boundary, side) = if lowest / peak >= threshold {
+        // Every sample is connected, including on singleton axes.
+        (n, true, 0.0)
+    } else {
+        component(shape, seed, peak, threshold, contiguous, raw)
+    };
+    let volume_m3 = count as f64 * voxel;
+    if !volume_m3.is_finite() || !shift_m.into_iter().all(f64::is_finite) {
+        return Err(invalid("focal geometry overflow"));
+    }
+    Ok(FocalMetrics {
+        peak,
+        peak_index,
+        peak_m,
+        shift_m,
+        fwhm_m,
+        volume_m3,
+        touches_boundary,
+        sidelobe_db: factor * (side.log10() - peak.log10()),
+    })
+}
+
+fn component(
+    shape: [usize; 3],
+    seed: usize,
+    peak: f64,
+    threshold: f64,
+    contiguous: Option<&[f64]>,
+    raw: impl Fn(usize) -> f64,
+) -> (usize, bool, f64) {
+    let [_, ny, nz] = shape;
+    let strides = [ny * nz, nz, 1];
+    let n = shape.iter().product::<usize>();
     let mut bits = vec![0_u64; n.div_ceil(64)];
     let mask = |i: usize| 1_u64 << (i % 64);
     bits[seed / 64] |= mask(seed);
@@ -119,12 +154,12 @@ pub fn measure(
         count += 1;
         let mut visit = |j: usize| {
             let word = &mut bits[j / 64];
-            if *word & mask(j) == 0 && value(j) >= threshold {
+            if *word & mask(j) == 0 && raw(j).abs() / peak >= threshold {
                 *word |= mask(j);
                 queue.push_back(j);
             }
         };
-        let p = coords(i);
+        let p = [i / strides[0], i / nz % ny, i % nz];
         for a in 0..3 {
             if p[a] > 0 {
                 visit(i - strides[a]);
@@ -152,20 +187,7 @@ pub fn measure(
             }
         }
     }
-    let volume_m3 = count as f64 * voxel;
-    if !volume_m3.is_finite() || !shift_m.into_iter().all(f64::is_finite) {
-        return Err(invalid("focal geometry overflow"));
-    }
-    Ok(FocalMetrics {
-        peak,
-        peak_index,
-        peak_m,
-        shift_m,
-        fwhm_m,
-        volume_m3,
-        touches_boundary,
-        sidelobe_db: factor * (side.log10() - peak.log10()),
-    })
+    (count, touches_boundary, side)
 }
 
 fn crossing(limit: usize, sample: impl Fn(usize) -> f64) -> Option<f64> {
@@ -214,6 +236,20 @@ mod tests {
         assert!(!m.touches_boundary);
         assert_eq!(m.sidelobe_db, 0.);
         assert!((m.fwhm_m[0].unwrap() - 7. / 6.).abs() < 1e-12);
+    }
+
+    #[test]
+    fn nonstandard_layout_preserves_logical_coordinates() {
+        let layout = leto::Layout::f_contiguous([3, 4, 7]).unwrap();
+        let mut f = leto::Array::new(layout, leto::VecStorage::generate(84, || 0.0)).unwrap();
+        f[[1, 2, 5]] = 1.0;
+        f[[1, 2, 4]] = 0.5;
+        f[[1, 2, 1]] = 0.9;
+        let m = measure(&f, FieldKind::Pressure, [1.; 3], [0.; 3]).unwrap();
+        assert_eq!(m.peak_index, [1, 2, 5]);
+        assert_eq!(m.volume_m3, 2.);
+        assert_eq!(m.fwhm_m[2], Some(1.5));
+        assert!((m.sidelobe_db + 0.9151498112).abs() < 1e-9);
     }
 
     #[test]
