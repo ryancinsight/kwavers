@@ -19,11 +19,11 @@
 
 mod accessors;
 mod assembly;
+mod bicgstab;
 mod element;
-mod ilu0;
 mod interpolation;
+mod operator;
 mod solve;
-mod sparse_solve;
 
 use super::config::FemHelmholtzConfig;
 use kwavers_boundary::FemBoundaryManager;
@@ -44,6 +44,10 @@ pub struct FemHelmholtzSolver {
     pub(super) rhs: Array1<Complex64>,
     /// Nodal solution vector u_h ∈ ℂ^{n_dof}.
     pub solution: Array1<Complex64>,
+    /// BiCGSTAB iterations used by the most recent `solve_system` call.
+    pub(super) solve_iterations: usize,
+    /// Final relative residual of the most recent `solve_system` call.
+    pub(super) solve_relative_residual: f64,
 }
 
 impl FemHelmholtzSolver {
@@ -58,6 +62,8 @@ impl FemHelmholtzSolver {
             system_matrix: CompressedSparseRowMatrix::create(num_dofs, num_dofs),
             rhs: Array1::zeros(num_dofs),
             solution: Array1::zeros(num_dofs),
+            solve_iterations: 0,
+            solve_relative_residual: 0.0,
         }
     }
 

@@ -1,5 +1,5 @@
 use super::FemHelmholtzSolver;
-use kwavers_boundary::{FemBoundaryFace, FemBoundaryManager};
+use kwavers_boundary::FemBoundaryManager;
 use kwavers_math::fft::Complex64;
 use kwavers_mesh::TetrahedralMesh;
 use leto::Array1;
@@ -35,22 +35,17 @@ impl FemHelmholtzSolver {
         &self.solution
     }
 
-    /// The mesh's boundary triangles whose centroid satisfies `keep`, with
-    /// their areas, for the surface-integral Robin and radiation conditions
-    /// of [`FemBoundaryManager`]. Faces are in the mesh's deterministic
-    /// boundary order.
+    /// BiCGSTAB iterations used by the most recent `solve_system` call
+    /// (0 before the first solve).
     #[must_use]
-    pub fn boundary_faces_where(&self, keep: impl Fn([f64; 3]) -> bool) -> Vec<FemBoundaryFace> {
-        self.mesh
-            .oriented_boundary_faces()
-            .into_iter()
-            .filter_map(|nodes| {
-                let vertices = nodes.map(|n| self.mesh.nodes[n].coordinates);
-                let centroid = std::array::from_fn(|d| {
-                    (vertices[0][d] + vertices[1][d] + vertices[2][d]) / 3.0
-                });
-                keep(centroid).then(|| FemBoundaryFace::from_vertices(nodes, vertices))
-            })
-            .collect()
+    pub fn solve_iterations(&self) -> usize {
+        self.solve_iterations
+    }
+
+    /// Final relative residual `‖r‖₂ / ‖rhs‖₂` of the most recent
+    /// `solve_system` call (0 before the first solve).
+    #[must_use]
+    pub fn solve_relative_residual(&self) -> f64 {
+        self.solve_relative_residual
     }
 }

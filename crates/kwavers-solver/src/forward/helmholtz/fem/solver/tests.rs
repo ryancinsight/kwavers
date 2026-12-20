@@ -155,40 +155,110 @@ fn test_from_grid_structured_mesh_assembly() {
     assert!(diagonal_sum > 0.0);
 }
 
+/// Solver parity: BiCGSTAB (the production solve) vs the dense direct
+/// solve of the *same* assembled system, on a loaded, Dirichlet-
+/// constrained grid mesh — the solver-level analogue of WaveSimFEM's
+/// matrix-free↔CSR waveform parity tests.
+///
+/// With the solver tolerance set to 1e-12 the two solutions must agree
+/// to < 1e-9 relative L2; the reported residual must honour the
+/// configured tolerance.
+/// # Panics
+/// - Panics if `Assembly failed`.
+/// - Panics if `Solve failed`.
+///
 #[test]
-fn test_amg_fails_explicitly_and_ilu_solves_assembled_system() {
-    let (amg_mesh, _) = unit_tet();
-    let mut amg_solver = FemHelmholtzSolver::new(
-        FemHelmholtzConfig {
-            preconditioner: FemPreconditionerType::AMG,
-            ..Default::default()
-        },
-        amg_mesh,
-    );
-    let error = amg_solver.solve_system().unwrap_err();
-    assert!(matches!(error, KwaversError::FeatureNotAvailable(_)));
-
-    let (ilu_mesh, [n0, n1, n2, n3]) = unit_tet();
-    let mut ilu_solver = FemHelmholtzSolver::new(
-        FemHelmholtzConfig {
-            wavenumber: 0.0,
-            radiation_boundary: false,
-            preconditioner: FemPreconditionerType::ILU,
-            tolerance: 1e-10,
-            ..Default::default()
-        },
-        ilu_mesh,
-    );
-    ilu_solver.boundary_manager().add_dirichlet(vec![
-        (n0, Complex64::new(0.0, 0.0)),
-        (n1, Complex64::new(1.0, 0.0)),
-        (n2, Complex64::new(0.0, 0.0)),
-    ]);
+fn test_bicgstab_matches_dense_direct_solve() {
+    let grid = Grid::new(4, 3, 3, 0.25, 0.25, 0.25).unwrap();
+    let config = FemHelmholtzConfig {
+        wavenumber: 3.0,
+        radiation_boundary: false,
+        tolerance: 1e-12,
+        max_iterations: 1000,
+        preconditioner: FemPreconditionerType::Diagonal,
+        ..Default::default()
+    };
+    let mut solver = FemHelmholtzSolver::from_grid(config, &grid).unwrap();
+    solver
+        .boundary_manager()
+        .add_dirichlet(vec![(0, Complex64::new(0.0, 0.0))]);
     let (medium, ()) = homogeneous_medium();
-    ilu_solver.assemble_system(&medium).unwrap();
-    ilu_solver.solve_system().unwrap();
-    assert_relative_eq!(ilu_solver.solution()[n1].re, 1.0, epsilon = 1e-8);
-    assert_relative_eq!(ilu_solver.solution()[n3].re, 0.0, epsilon = 1e-8);
+    solver.assemble_system(&medium).expect("Assembly failed");
+    solver
+        .add_nodal_load(17, Complex64::new(1.0, 0.25))
+        .unwrap();
+
+    // Dense direct reference on the identical assembled system.
+    let dense = solver.system_matrix.to_dense_array().unwrap();
+    let reference = kwavers_math::complex_solve(&dense, solver.rhs()).unwrap();
+
+    solver.solve_system().expect("Solve failed");
+
+    assert!(solver.solve_iterations() >= 1);
+    assert!(
+        solver.solve_relative_residual() < 2e-12,
+        "reported residual {} must honour the 1e-12 tolerance",
+        solver.solve_relative_residual()
+    );
+
+    let solution = solver.solution();
+    let mut err_sqr = 0.0_f64;
+    let mut ref_sqr = 0.0_f64;
+    for i in 0..reference.len() {
+        err_sqr += (solution[i] - reference[i]).norm_sqr();
+        ref_sqr += reference[i].norm_sqr();
+    }
+    let rel_err = (err_sqr / ref_sqr).sqrt();
+    assert!(
+        rel_err < 1e-9,
+        "BiCGSTAB solution must match the dense direct solve: rel err {rel_err:.3e}"
+    );
+}
+
+/// Config honesty: a one-iteration cap at a 1e-14 tolerance cannot
+/// converge on this system, and the failure must surface as an error —
+/// before the #1887 fix this configuration silently ran a dense direct
+/// solve and reported success.
+/// # Panics
+/// - Panics if `Assembly failed`.
+///
+#[test]
+fn test_bicgstab_nonconvergence_is_an_error() {
+    let grid = Grid::new(4, 3, 3, 0.25, 0.25, 0.25).unwrap();
+    let config = FemHelmholtzConfig {
+        wavenumber: 3.0,
+        radiation_boundary: false,
+        tolerance: 1e-14,
+        max_iterations: 1,
+        ..Default::default()
+    };
+    let mut solver = FemHelmholtzSolver::from_grid(config, &grid).unwrap();
+    let (medium, ()) = homogeneous_medium();
+    solver.assemble_system(&medium).expect("Assembly failed");
+    solver
+        .add_nodal_load(17, Complex64::new(1.0, 0.0))
+        .unwrap();
+
+    assert!(
+        solver.solve_system().is_err(),
+        "non-convergence within max_iterations must be reported as an error"
+    );
+}
+
+#[test]
+fn test_ilu_and_amg_preconditioners_fail_explicitly() {
+    for preconditioner in [FemPreconditionerType::ILU, FemPreconditionerType::AMG] {
+        let (mesh, _) = unit_tet();
+        let config = FemHelmholtzConfig {
+            preconditioner,
+            ..Default::default()
+        };
+        let mut solver = FemHelmholtzSolver::new(config, mesh);
+
+        let error = solver.solve_system().unwrap_err();
+
+        assert!(matches!(error, KwaversError::FeatureNotAvailable(_)));
+    }
 }
 
 #[test]
