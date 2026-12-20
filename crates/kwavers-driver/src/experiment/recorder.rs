@@ -23,9 +23,11 @@ pub struct ExperimentRecord {
     pub step: KwaversBeamStep,
     /// Aggregated acoustic + thermal metrics.
     pub metrics: ExperimentMetrics,
-    /// 4-check kwavers-beam physics report (focal pressure / MI / grating / resistor margin).
+    /// Kwavers-beam physics report: the 4 beam checks (focal pressure / MI / grating / resistor
+    /// margin) then the [`crate::validate::pulser_edge_checks`] rows (edge settling, the
+    /// current-limited flag) (#1920).
     pub beam_report: PhysicsReport,
-    /// True iff all 4 kwavers-beam checks passed (mirrors `beam_report.all_pass`).
+    /// True iff every check in `beam_report` passed (mirrors `beam_report.all_pass`).
     pub all_pass: bool,
 }
 

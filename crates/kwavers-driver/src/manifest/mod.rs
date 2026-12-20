@@ -30,6 +30,8 @@ mod stimulation;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_current;
+#[cfg(test)]
 mod tests_pulser;
 
 pub use driver_manifest::DriverManifest;

@@ -27,7 +27,9 @@ fn hvpulser_db_has_all_active_parts() {
         assert!(!p.part_number.is_empty());
         assert!(p.channels > 0);
         assert!(p.output_range.peak_to_peak() > volts(0.0));
-        assert!(p.r_on_ohm > 0.0);
+        assert!(p.drive_modes.iter().all(|m| m.output.source.r_on_ohm > 0.0
+            && m.output.sink.r_on_ohm > 0.0
+            && m.peak_current_a() > 0.0));
         assert!(!p.package.is_empty());
     }
 }
@@ -232,7 +234,10 @@ fn compare_pulsers_uses_each_ics_own_levels() {
         .expect("catalogued");
     let per_ch = st748.total_dissipation_w / (st748.ics_required * ic.channels) as f64;
     let gate_rr = duty * f * (ic.q_g_nc * 1e-9 * ic.v_gate_v + 5e-9 * v);
-    let frac = ic.r_on_ohm / (ic.r_on_ohm + 56.0);
+    // 45 V return-to-zero steps ask 0.76 A of the 2 A stage: linear, so each path keeps
+    // `R_on/(R_on + 56 Ω)` of its half of the loss (charge 3.5 Ω, discharge 2.5 Ω).
+    assert!(!st748.current_limited);
+    let frac = 0.5 * (3.5 / (3.5 + 56.0) + 2.5 / (2.5 + 56.0));
     let rtz = crate::dynamic_switching_loss_w(c, v, f, duty, 3, 0.0);
     assert!((rtz - 0.5 * two_level).abs() < 1e-15);
     assert!(
@@ -248,7 +253,10 @@ fn compare_pulsers_uses_each_ics_own_levels() {
 #[test]
 fn catalogued_schemes_and_defaults_follow_the_datasheets() {
     let ic = |pn: &str| find_pulser(pn).expect("catalogued");
+    // Two-level only, in its pulse (MC = 1) and CW (MC = 0) output modes; the waveform is
+    // listed once, the two modes being two `drive_modes` entries (#1920).
     assert!(ic("HV7355K6-G").schemes().eq([SwitchingScheme::TwoLevel]));
+    assert_eq!(ic("HV7355K6-G").drive_modes.len(), 2);
     assert_eq!(
         ic("HV7355K6-G").default_scheme(),
         Some(SwitchingScheme::TwoLevel)

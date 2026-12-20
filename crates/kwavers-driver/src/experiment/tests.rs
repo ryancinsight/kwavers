@@ -291,6 +291,19 @@ fn run_experiment_returns_valid_report_for_article_class() {
         "focal pressure below 1 MPa floor"
     );
     assert_eq!(report.thermal.per_tile_rise_k.len(), 4);
+    // The four beam checks, then the same pulser-edge rows as `validate_against_budget` (#1920).
+    let names: Vec<_> = report
+        .record
+        .beam_report
+        .checks
+        .iter()
+        .map(|c| c.name)
+        .collect();
+    assert_eq!(
+        names[4..],
+        [CHECK_EDGE_SETTLE_NAME, CHECK_CURRENT_LIMITED_NAME],
+        "{names:?}"
+    );
 }
 
 #[test]
@@ -446,7 +459,9 @@ fn kwavers_sim_report_uses_realized_geometry_and_tile_current() {
 /// #1875: the energy budget evaluates the configured drive waveform. A return-to-zero drive halves
 /// each tile's dynamic loss (Svensson & Koller 1994) while gate and recovery losses are unchanged.
 /// #1915: the part is the bipolar HV7360 (`0 to ±100 V`, two- or three-level), not the unipolar
-/// HV7355 this test used to run return-to-zero, and its 7 Ω on-resistance is the catalog's.
+/// HV7355 this test used to run return-to-zero, and its 7 / 6 Ω charge / discharge
+/// on-resistance is the catalog's (#1920); 150 Vpp asks 2.4 A of its ≥ 2.5 A outputs, so neither
+/// drive saturates and the resistor keeps the linear share.
 #[test]
 fn energy_budget_follows_the_drive_scheme() {
     let m = v2_manifest();
@@ -464,8 +479,14 @@ fn energy_budget_follows_the_drive_scheme() {
         .expect("article-class fixture must yield a valid budget")
     };
     let (two, rtz) = (budget(2), budget(3));
-    let series_share = 56.0 / (56.0 + pulser.r_on_ohm);
+    let output = pulser
+        .drive_mode(crate::SwitchingScheme::TwoLevel)
+        .expect("two-level drive")
+        .output;
+    let series_share =
+        0.5 * (56.0 / (56.0 + output.source.r_on_ohm) + 56.0 / (56.0 + output.sink.r_on_ohm));
     for i in 0..4 {
+        assert!(!two.per_tile_current_limited[i] && !rtz.per_tile_current_limited[i]);
         let (r2, rr) = (two.per_tile_resistor_w[i], rtz.per_tile_resistor_w[i]);
         assert!(r2 > 0.0 && (rr - 0.5 * r2).abs() < 1e-12 * r2.max(1.0));
         let dyn2 = r2 / series_share;

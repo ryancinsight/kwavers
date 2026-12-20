@@ -126,6 +126,14 @@ pub const CHECK_GRATING_LOBE_NAME: &str = "grating-lobe-free steer ≥ 89°";
 /// the kwavers pre-step's resistor rating contract).
 pub const CHECK_RESISTOR_MARGIN_NAME: &str = "resistor margin (per-tile min) ≥ 0 W";
 
+/// `PhysicsReport` check name for the pulser edge-settling upper bound: the slowest tile's edge
+/// time over its step time must not exceed 1 (#1920).
+pub const CHECK_EDGE_SETTLE_NAME: &str = "pulser edge time / step time (per-tile max) ≤ 1";
+
+/// `PhysicsReport` row name for the informational current-limited tile count: it never fails,
+/// since a current-limited edge that settles is only slower (#1920).
+pub const CHECK_CURRENT_LIMITED_NAME: &str = "current-limited tiles (flag, not a failure)";
+
 // ============================================================================
 // Driver manifest schema keys + article-class transducer preset (src/manifest.rs)
 // ============================================================================
@@ -209,6 +217,14 @@ mod tests {
         assert_eq!(
             CHECK_RESISTOR_MARGIN_NAME,
             "resistor margin (per-tile min) ≥ 0 W"
+        );
+        assert_eq!(
+            CHECK_EDGE_SETTLE_NAME,
+            "pulser edge time / step time (per-tile max) ≤ 1"
+        );
+        assert_eq!(
+            CHECK_CURRENT_LIMITED_NAME,
+            "current-limited tiles (flag, not a failure)"
         );
 
         // Manifest schema + article-class preset

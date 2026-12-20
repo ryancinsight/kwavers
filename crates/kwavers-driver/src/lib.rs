@@ -57,7 +57,7 @@ pub use component_accuracy::{ComponentAccuracy, ComponentAccuracyReport};
 pub use component_db::{
     available_pulsers, board_area_per_n_channels_mm2, compare_pulsers, compare_pulsers_at_levels,
     decoupling_per_ch_uf, find_pulser, output_pin_capacitance_pf, pkg_area_mm2,
-    recommend_96ch_architecture, signal_pins_per_ch, supply_pins_per_ch, DriveMode,
+    recommend_96ch_architecture, signal_pins_per_ch, supply_pins_per_ch, CurrentRating, DriveMode,
     PulserComparison, PulserIc, StockStatus,
 };
 pub use cost::{PhysicsCost, RoutingCost};
@@ -69,9 +69,10 @@ pub use driver::{
     chip_power_rating_w, compare_driver_ics_at, damping_resistor_ohm, driver_efficiency,
     find_best_freq, load_quality_factor, max_safe_duty, power_rating_check, pulser_dissipation,
     reactive_drive_power_w, ringdown_cycles, sweep_driver_loss, switching_node_ringing_v,
-    thermally_derated_efficiency, tuning_inductor_h, ComponentComparison, FreqSweepPoint,
-    LevelChoice, MultiLevelDrive, PowerRatingReport, PulserDissipation, PulserOp, SwitchingScheme,
-    VoltageDerating, VoltageRange,
+    thermally_derated_efficiency, tuning_inductor_h, ComponentComparison, DwellPattern,
+    FreqSweepPoint, LevelChoice, MultiLevelDrive, OutputPath, OutputStage, PowerRatingReport,
+    PulserDissipation, PulserOp, StaircaseAngles, SwitchingScheme, VoltageDerating, VoltageRange,
+    EDGE_SETTLE_FRACTION,
 };
 pub use error::{Error, Result};
 pub use fabrication::{fabrication_readiness, is_exact_footprint, FabReadiness};

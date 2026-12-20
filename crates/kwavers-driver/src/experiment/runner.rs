@@ -6,7 +6,8 @@
 //! 1. Validate the manifest + budget into a typed [`crate::validate::KwaversBeamStep`].
 //! 2. Simulate the acoustic field via the injected [`AcousticSimulator`].
 //! 3. Propagate device dissipation to a [`ThermalState`] via the package θ_jc.
-//! 4. Build the 4-check [`crate::validate::PhysicsReport`] from the simulated scalars.
+//! 4. Build the 4-check [`crate::validate::PhysicsReport`] from the simulated scalars, plus the
+//!    [`crate::validate::pulser_edge_checks`] rows from the budget (#1920).
 //! 5. Assemble and return an [`ExperimentReport`].
 //!
 //! All dependency injection is by trait bound (`S: AcousticSimulator`); the orchestrator has no
@@ -14,7 +15,7 @@
 
 use crate::error::validate::Validate;
 use crate::manifest::{DriverManifest, EnergyBudgetReport};
-use crate::validate::manifest_to_kwavers_beam_step;
+use crate::validate::{manifest_to_kwavers_beam_step, pulser_edge_checks, PhysicsReport};
 
 use super::acoustic::AcousticSimulator;
 use super::metrics::{build_beam_report, ExperimentMetrics};
@@ -76,7 +77,11 @@ pub fn run_experiment<S: AcousticSimulator>(
     } else {
         0.0
     };
-    let beam_report = build_beam_report(&pressure_map, &step, min_resistor_margin_w);
+    // The pulser-edge rows come from the budget, not the acoustic model, so they are the same
+    // as in `validate_against_budget` (#1920).
+    let mut checks = build_beam_report(&pressure_map, &step, min_resistor_margin_w).checks;
+    checks.extend(pulser_edge_checks(budget));
+    let beam_report = PhysicsReport::new(checks);
 
     // 5. Assemble.
     let metrics = ExperimentMetrics::from_parts(&pressure_map, &thermal);

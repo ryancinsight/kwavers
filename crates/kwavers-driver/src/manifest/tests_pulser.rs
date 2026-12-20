@@ -26,11 +26,12 @@ fn budget(
     })
 }
 
-/// Device dissipation is the dynamic loss's on-resistance share `R_on/(R_on + R_series)` plus the
-/// gate term `D·f·Q_g·V_gate` (Q·V·f gate-drive loss, see `crate::driver`) plus recovery, and
-/// both `R_on` and `Q_g·V_gate` are the catalogued part's. The old budget used 20 nC at 5 V and
+/// Device dissipation is the dynamic loss's output-stage share plus the gate term
+/// `D·f·Q_g·V_gate` (Q·V·f gate-drive loss, see `crate::driver`) plus recovery, and both the
+/// output stage and `Q_g·V_gate` are the catalogued part's. The old budget used 20 nC at 5 V and
 /// a caller-supplied `R_on` whatever the board carried (the fixtures passed 15 Ω for the 8 Ω
-/// HV7355).
+/// HV7355). The share is each path's `OutputPath::series_share` (saturation-aware, checked by
+/// hand in `tests_current`), averaged over the charge and discharge edges (#1920).
 #[test]
 fn energy_budget_device_loss_reads_the_catalogued_pulser() {
     let m = four_tile_v2_manifest();
@@ -41,21 +42,26 @@ fn energy_budget_device_loss_reads_the_catalogued_pulser() {
         find_pulser("HV7355K6-G").expect("catalogued"),
         find_pulser("MD1715").expect("catalogued"),
     );
-    let share = |r_on: f64| r_on / (r_on + R_SERIES);
+    let two_level = SwitchingScheme::TwoLevel;
+    let stage = |ic: &crate::PulserIc| ic.drive_mode(two_level).expect("two-level").output;
+    let (hv_out, md_out) = (stage(hv_ic), stage(md_ic));
     let qv = |ic: &crate::PulserIc| ic.q_g_nc * 1e-9 * ic.v_gate_v;
     for (i, profile) in m.tile_profiles.iter().enumerate() {
         let (d, f, v) = (profile.frame_duty(), m.frequency_hz, profile.vpp_v);
         let dynamic = d * f * C_LOAD * v * v; // two-level: C·V_pp² per cycle
-        let resistor = dynamic * (1.0 - share(hv_ic.r_on_ohm));
+        let device_share = |o: crate::OutputStage| {
+            1.0 - 0.5 * (o.source.series_share(v, R_SERIES) + o.sink.series_share(v, R_SERIES))
+        };
+        let resistor = dynamic * (1.0 - device_share(hv_out));
         assert!((hv.per_tile_resistor_w[i] - resistor).abs() <= 1e-12 * resistor);
-        let expected = dynamic * (share(md_ic.r_on_ohm) - share(hv_ic.r_on_ohm))
+        let expected = dynamic * (device_share(md_out) - device_share(hv_out))
             + d * f * (qv(md_ic) - qv(hv_ic));
         let got = md.per_tile_device_total_w[i] - hv.per_tile_device_total_w[i];
         assert!(
             (got - expected).abs() <= 1e-12 * expected.abs().max(1.0),
             "tile {i}: {got} vs {expected}"
         );
-        assert_eq!(hv.per_tile_scheme[i], SwitchingScheme::TwoLevel);
+        assert_eq!(hv.per_tile_mode[i].scheme, two_level);
     }
 }
 
@@ -76,9 +82,9 @@ fn energy_budget_refuses_a_scheme_the_pulser_cannot_drive() {
     let rtz = budget(&m, "HV7360", LevelChoice::Levels(3), VoltageDerating::NONE)
         .expect("HV7360 drives return-to-zero");
     assert!(rtz
-        .per_tile_scheme
+        .per_tile_mode
         .iter()
-        .all(|&s| s == SwitchingScheme::ReturnToZero));
+        .all(|m| m.scheme == SwitchingScheme::ReturnToZero));
 }
 
 /// The article's 150 Vpp uses all of HV7355's 150 V rating; with a 90 % derating the part has
@@ -96,5 +102,5 @@ fn energy_budget_applies_the_voltage_derating() {
     let five = find_pulser("STHVUP32")
         .and_then(|ic| ic.scheme(LevelChoice::Levels(5)))
         .expect("catalogued five-level drive");
-    assert!(st.per_tile_scheme.iter().all(|&s| s == five));
+    assert!(st.per_tile_mode.iter().all(|m| m.scheme == five));
 }
