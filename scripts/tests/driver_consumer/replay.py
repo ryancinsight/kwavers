@@ -12,7 +12,8 @@ import tomllib
 
 ROOT = Path(__file__).resolve().parent
 CRATES_IO = "registry+https://github.com/rust-lang/crates.io-index"
-BASELINE = "bde4385ea3a7d18ddecbcbd0e00f7075d3958c3ab437a489768b62de6b5f9023"
+DRIVER_PIN = tomllib.loads((ROOT / "Cargo.toml").read_text())["dependencies"]["kwavers-driver"]["version"]
+assert DRIVER_PIN.startswith("=")
 ROWS = {
     "neither": (["--no-default-features"], []),
     "default": ([], ["default", "io"]),
@@ -23,7 +24,10 @@ ROWS = {
 
 def run(args, cwd, *, check=True):
     cmd = ["cargo", "+1.97.0", *args]
-    return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=600, check=check)
+    result = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=600)
+    if check and result.returncode:
+        raise RuntimeError(f"{cmd} failed\n{result.stdout}\n{result.stderr}")
+    return result
 
 
 def replay(options, stage):
@@ -31,28 +35,34 @@ def replay(options, stage):
     shutil.copytree(ROOT, work, ignore=shutil.ignore_patterns("target", "__pycache__", ".git"))
     output = options.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
-    digest = BASELINE
+    version = DRIVER_PIN[1:]
+    lockfile = work / "Cargo.lock"
+    lockfile.unlink(missing_ok=True)
     if options.archive:
         archive = options.archive.resolve()
         digest = hashlib.sha256(archive.read_bytes()).hexdigest()
         with tarfile.open(archive, "r:gz") as contents:
             contents.extractall(stage / "archive", filter="data")
         crate, = (stage / "archive").glob("*/Cargo.toml")
-        version = tomllib.loads(crate.read_text())["package"]["version"]
+        package = tomllib.loads(crate.read_text())["package"]
+        assert (package["name"], package["version"]) == ("kwavers-driver", version)
         manifest = work / "Cargo.toml"
-        manifest.write_text(manifest.read_text().replace('version = "=0.5.0"',
-            f'version = "={version}", path = {json.dumps(str(crate.parent))}'))
-        # Keep other versions from the registry consumer lock while changing Driver.
-        run(["metadata", "--format-version", "1"], work)
-    else:
-        version = "0.5.0"
-
-    lock = tomllib.loads((work / "Cargo.lock").read_text())
-    providers = {p["name"]: p for p in lock["package"] if p["name"] in
-                 ("kwavers-driver", "kwavers-transducer", "aequitas", "eunomia")}
-    assert providers["kwavers-driver"]["version"] == version
+        pin = f'version = "{DRIVER_PIN}"'
+        manifest.write_text(manifest.read_text().replace(
+            pin, f'{pin}, path = {json.dumps(str(crate.parent))}'))
+    # Resolve one fresh graph per replay. Every feature cell uses this exact graph.
+    run(["generate-lockfile"], work)
+    shutil.copyfile(lockfile, output / "Cargo.lock")
+    lock = tomllib.loads(lockfile.read_text())
+    providers = [p for p in lock["package"] if p["name"] in
+                 ("kwavers-driver", "kwavers-transducer", "aequitas", "eunomia",
+                  "electra-board", "electra-network")]
+    driver_lock, = (p for p in providers if p["name"] == "kwavers-driver")
+    assert driver_lock["version"] == version
     if not options.archive:
-        assert providers["kwavers-driver"]["checksum"] == BASELINE
+        assert driver_lock["source"] == CRATES_IO
+        # Cargo verifies the downloaded .crate against the registry checksum.
+        digest = driver_lock["checksum"]
     record = {"driver_version": version, "archive_sha256": digest,
               "origin": "unpacked local archive" if options.archive else "crates.io",
               "locked_providers": providers, "rows": {}}
@@ -70,12 +80,16 @@ def replay(options, stage):
         assert any(packages[n["id"]]["name"] == "kwavers-transducer" for n in nodes) == ("kwavers" in expected)
         cmd = ["nextest", "run", "--locked", "--no-fail-fast", "--success-output", "immediate",
                "--hide-progress-bar", *flags]
+        if options.cargo_test:
+            cmd = ["test", "--locked", "--no-fail-fast", *flags]
         result = run(cmd, work, check=False)
         log = result.stdout + result.stderr
         (output / f"{name}.log").write_text(log)
-        summary = next((line.strip() for line in reversed(log.splitlines()) if "tests run:" in line), "")
+        summary = next((line.strip() for line in reversed(log.splitlines()) if "tests run:" in line or "test result:" in line), "")
         record["rows"][name] = {"features": expected, "direct_dependencies": deps,
             "command": ["cargo", "+1.97.0", *cmd], "exit_code": result.returncode, "summary": summary}
+        if result.returncode:
+            print(log[-5000:], flush=True)
         print(f"{name}: {summary or log[-600:]}", flush=True)
         all_pass &= result.returncode == 0
     if options.bench:
@@ -91,6 +105,7 @@ if __name__ == "__main__":
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--archive", type=Path, help="Optional unpublished .crate to rehearse")
     parser.add_argument("--bench", action="store_true")
+    parser.add_argument("--cargo-test", action="store_true", help="Use cargo test instead of nextest")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="driver-qualification-") as directory:
         stage = Path(directory)

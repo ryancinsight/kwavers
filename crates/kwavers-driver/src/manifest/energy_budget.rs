@@ -3,7 +3,9 @@
 //! consumes), and [`DriverManifest::validate_v2_energy_budget`] — the routed-ampacity / per-tile
 //! dissipation gate that ties acoustic accounting to the copper place-and-route actually emitted.
 
-use aequitas::systems::si::quantities::ElectricPotential;
+use aequitas::systems::si::quantities::{
+    Capacitance, ElectricCurrent, ElectricPotential, Frequency,
+};
 
 use crate::driver::{LevelChoice, VoltageDerating};
 use crate::ssot::{CHANNELS_PER_TILE_V2, TX_LANES_V2};
@@ -38,6 +40,8 @@ pub struct EnergyBudgetInputs {
     /// [`LevelChoice::LowestLoss`] picks its lowest-loss waveform that fits. A choice the part
     /// cannot drive at a tile's `V_pp` is an error, not a silently different waveform.
     pub drive: LevelChoice,
+    /// Timing applied to every selected mode. Incompatible patterns fail per tile.
+    pub dwell: crate::DwellPattern,
     /// Fraction of the pulser's output rating the drive may use ([`VoltageDerating::NONE`] for
     /// 100 %); a tile whose `V_pp` needs more is refused (#1915).
     pub voltage_derating: VoltageDerating,
@@ -76,21 +80,21 @@ pub struct EnergyBudgetReport {
     /// Drive mode each tile runs: the pulser's mode for [`EnergyBudgetInputs::drive`] resolved at
     /// that tile's `V_pp`, with its waveform (`.scheme`), output stage and current rating (#1915,
     /// #1920); `len() == 4`.
-    pub per_tile_mode: Vec<DriveMode>,
+    pub per_tile_mode: [&'static DriveMode; 4],
     /// Largest current one channel's edge asks of the pulser output on each tile,
     /// `ΔV/(R_on + R_series)` over the charge and discharge paths, as if neither saturated (A)
     /// (#1920); `len() == 4`.
-    pub per_tile_peak_edge_current_a: Vec<f64>,
+    pub per_tile_peak_edge_current_a: [f64; 4],
     /// Whether that current exceeds the mode's peak-current figure on either path, so the tile's
     /// edges are current-limited and its device/resistor split is the saturation-aware one
     /// ([`crate::OutputPath::series_share`]); what that means for a given part is in
     /// `per_tile_mode[i].current_rating` (#1920); `len() == 4`.
     pub per_tile_current_limited: Vec<bool>,
-    /// Time (s) the slower of a channel's charge and discharge edges takes to settle on each
+    /// Settlement time (s) for the path using the largest fraction of its dwell on each
     /// tile, current-limited or not ([`crate::OutputPath::edge_time_s`]) (#1920); `len() == 4`.
     pub per_tile_edge_time_s: Vec<f64>,
     /// Time (s) each tile's waveform gives its edges at the manifest's drive frequency: the dwell
-    /// of its shortest-held level under the default sine-following [`crate::DwellPattern`]
+    /// of the limiting path under [`EnergyBudgetInputs::dwell`]
     /// ([`crate::SwitchingScheme::step_time_s`]); every `per_tile_edge_time_s[i]` is within it,
     /// the validator refusing a board whose edges cannot finish (#1920); `len() == 4`.
     pub per_tile_step_time_s: Vec<f64>,
@@ -99,17 +103,17 @@ pub struct EnergyBudgetReport {
     /// Thermal-placer weight: each HV tile carries exactly this heat in its IC package, so the
     /// per-tile copper-area allocation must supply a thermal-resistance ceiling below
     /// `θ_jc · per_tile_device_total_w` per channel.
-    pub per_tile_device_total_w: Vec<f64>,
+    pub per_tile_device_total_w: [f64; 4],
     /// Per-tile total pulser loss (W) = dynamic + gate + recovery; the dynamic share is split
     /// between device and series damping resistor in proportion to `R_on/(R_on+R_series)` per
     /// charge and discharge path, or by the saturation-aware split where the output saturates.
     /// The damping-resistor share is the keystone tying board copper width to the v2 budget.
-    pub per_tile_pulser_total_w: Vec<f64>,
+    pub per_tile_pulser_total_w: [f64; 4],
     /// Per-tile dissipation in the series damping resistor (W) = `dynamic_series_r` from
     /// [`crate::driver::pulser_dissipation`]. Sizing lever for `power_margin_w`: each tile's
     /// 56 Ω damping resistors must fit a 1206 (250 mW) or 2512 (1 W) footprint, and the v2 budget
     /// surfaces the per-tile choice without forcing the consumer to subtract scalar fields.
-    pub per_tile_resistor_w: Vec<f64>,
+    pub per_tile_resistor_w: [f64; 4],
     /// Per-tile resistor power margin (W) under the chosen footprint's IPC-7351 70 °C rating.
     /// SIGNED — `footprint_max_w − per_tile_resistor_w`i`` propagates verbatim: positive
     /// entry ⇒ headroom above the dissipation; negative entry ⇒ footprint under-rates this
@@ -161,13 +165,19 @@ impl DriverManifest {
         // zero-cap load (no transducer clamped capacitance) or a zero routed ampacity means
         // the routed board cannot be evaluated against the v2 stack, and the caller should
         // know about the operator error rather than silently accepting the result.
-        if inputs.c_load_f <= 0.0 {
+        if !self.frequency_hz.is_finite() || self.frequency_hz <= 0.0 {
+            return Err("v2 energy budget requires positive finite frequency".into());
+        }
+        if !inputs.r_series_ohm.is_finite() || inputs.r_series_ohm < 0.0 {
+            return Err("v2 energy budget requires finite nonnegative series resistance".into());
+        }
+        if !inputs.c_load_f.is_finite() || inputs.c_load_f <= 0.0 {
             return Err(format!(
                 "v2 energy budget requires c_load_f > 0 (got {}) on {}",
                 inputs.c_load_f, self.hv_board
             ));
         }
-        if inputs.ampacity_headroom_a <= 0.0 {
+        if !inputs.ampacity_headroom_a.is_finite() || inputs.ampacity_headroom_a <= 0.0 {
             return Err(format!(
                 "v2 energy budget requires ampacity_headroom_a > 0 (got {}) on {}",
                 inputs.ampacity_headroom_a, self.hv_board
@@ -197,17 +207,18 @@ impl DriverManifest {
         // routed copper.
         let mut peak_i_a = 0.0_f64;
         let mut max_duty = 0.0_f64;
-        let mut per_tile_mode = Vec::with_capacity(self.tile_profiles.len());
-        let mut per_tile_edge_i_a = Vec::with_capacity(self.tile_profiles.len());
+
+        let mut per_tile_edge_i_a = [0.0; 4];
         let mut per_tile_limited = Vec::with_capacity(self.tile_profiles.len());
         let mut per_tile_edge_s = Vec::with_capacity(self.tile_profiles.len());
         let mut per_tile_step_s = Vec::with_capacity(self.tile_profiles.len());
-        let mut per_tile_device_w = Vec::with_capacity(self.tile_profiles.len());
-        let mut per_tile_pulser_w = Vec::with_capacity(self.tile_profiles.len());
-        let mut per_tile_resistor_w = Vec::with_capacity(self.tile_profiles.len());
-        for (tile, profile) in self.tile_profiles.iter().enumerate() {
-            let pulser = inputs.pulser;
-            let mode = pulser
+        let mut per_tile_device_w = [0.0; 4];
+        let mut per_tile_pulser_w = [0.0; 4];
+        let mut per_tile_resistor_w = [0.0; 4];
+        let pulser = inputs.pulser;
+        let resolve = |tile: usize| {
+            let profile = &self.tile_profiles[tile];
+            pulser
                 .mode_for_derated(
                     inputs.drive,
                     ElectricPotential::from_base(profile.vpp_v),
@@ -215,33 +226,59 @@ impl DriverManifest {
                 )
                 .ok_or_else(|| {
                     format!(
-                        "{} cannot drive {:?} at {} Vpp on tile {tile} within {:.0} % of its \
-                         output range on {}",
+                        "{} cannot drive {:?} at {} Vpp on tile {tile} within {:.0} % of its output range on {}",
                         pulser.part_number,
                         inputs.drive,
                         profile.vpp_v,
                         inputs.voltage_derating.fraction() * 100.0,
                         self.hv_board
                     )
-                })?;
-            per_tile_mode.push(*mode);
-            let i_pulse = inputs.c_load_f * profile.vpp_v * self.frequency_hz;
+                })
+        };
+        let per_tile_mode = [resolve(0)?, resolve(1)?, resolve(2)?, resolve(3)?];
+        let capacitance = Capacitance::from_base(inputs.c_load_f);
+        let frequency = Frequency::from_base(self.frequency_hz);
+        // Mode selection is deterministic for a given Vpp on this board.
+        // Edge timing is duty-independent and all three powers scale linearly.
+        let mut previous = None;
+        for (tile, profile) in self.tile_profiles.iter().enumerate() {
+            if !(profile.tbd_s * profile.prf_hz).is_finite() {
+                return Err(format!("invalid frame duty on tile {tile}"));
+            }
+            let duty = profile.frame_duty();
+            let mode = per_tile_mode[tile];
+            let current: ElectricCurrent =
+                capacitance * ElectricPotential::from_base(profile.vpp_v) * frequency;
+            let i_pulse = current.into_base();
             let i_tile = i_pulse * (CHANNELS_PER_TILE_V2 as f64);
             peak_i_a = peak_i_a.max(i_tile);
-            max_duty = max_duty.max(profile.frame_duty());
-            let op = pulser.operating_point(
-                mode,
-                self.frequency_hz,
-                profile.frame_duty(),
-                inputs.c_load_f,
-                profile.vpp_v,
-                inputs.r_series_ohm,
-            );
-            let d = crate::driver::pulser_dissipation(&op);
+            max_duty = max_duty.max(duty);
+            let d = match previous {
+                Some((v, loss)) if v == profile.vpp_v => loss,
+                _ => {
+                    let op = pulser.operating_point(
+                        mode,
+                        self.frequency_hz,
+                        1.0,
+                        inputs.c_load_f,
+                        profile.vpp_v,
+                        inputs.r_series_ohm,
+                    );
+                    let loss = crate::driver::pulser_dissipation(&op.with_dwell(inputs.dwell));
+                    previous = Some((profile.vpp_v, loss));
+                    loss
+                }
+            };
+            if !d.step_time_s.is_finite() || d.step_time_s <= 0.0 {
+                return Err(format!(
+                    "invalid dwell {:?} for {:?} on tile {tile}",
+                    inputs.dwell, mode.scheme
+                ));
+            }
             if !d.edges_settle() {
                 return Err(format!(
                     "{} edges on tile {tile} take {:.3e} s to settle (peak {:.3} A asked, \
-                     current-limited: {}) but {:?} at {} Hz gives each edge {:.3e} s on {}",
+                     current-limited: {}) but {:?} at {} Hz gives the limiting path {:.3e} s on {}",
                     pulser.part_number,
                     d.edge_time_s,
                     d.peak_edge_current_a,
@@ -254,10 +291,10 @@ impl DriverManifest {
             }
             per_tile_edge_s.push(d.edge_time_s);
             per_tile_step_s.push(d.step_time_s);
-            per_tile_device_w.push(d.device_total);
-            per_tile_pulser_w.push(d.dynamic_total + d.gate + d.recovery);
-            per_tile_resistor_w.push(d.dynamic_series_r);
-            per_tile_edge_i_a.push(d.peak_edge_current_a);
+            per_tile_device_w[tile] = duty * d.device_total;
+            per_tile_pulser_w[tile] = duty * (d.dynamic_total + d.gate + d.recovery);
+            per_tile_resistor_w[tile] = duty * d.dynamic_series_r;
+            per_tile_edge_i_a[tile] = d.peak_edge_current_a;
             per_tile_limited.push(d.current_limited);
         }
         let peak_duty_weighted_i_a = peak_i_a * max_duty;

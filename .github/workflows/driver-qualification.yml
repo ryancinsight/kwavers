@@ -1,0 +1,106 @@
+name: Driver waveform qualification
+on:
+  push:
+    branches: [fix/1938-waveform-budget]
+  pull_request:
+    paths:
+      - 'crates/kwavers-driver/**'
+      - 'scripts/tests/driver_consumer/**'
+      - 'scripts/driver_budget.rs'
+      - 'scripts/compare_driver_budget.py'
+      - '.github/workflows/driver-qualification.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  driver:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      BASE: d137577ca2923786884485889ad62ef0c9f5eb67
+      CARGO_PROFILE_RELEASE_LTO: "false"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: 1.97.0
+          components: rustfmt, clippy
+      - name: Qualify driver
+        run: |
+          cargo test --locked --release -p kwavers-driver
+          cargo clippy --locked -p kwavers-driver --all-targets
+      - name: Compare release builds on identical synthetic inputs
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD
+          rustc -vV
+          lscpu
+          git merge-base --is-ancestor "$BASE" HEAD
+          git worktree add --detach "$RUNNER_TEMP/base" "$BASE"
+          git worktree add --detach "$RUNNER_TEMP/head" HEAD
+          export CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target"
+          for side in base head; do
+            src="$RUNNER_TEMP/$side/crates/kwavers-driver"
+            mkdir -p "$src/examples"
+            cp scripts/driver_budget.rs "$src/examples/"
+            (
+              cd "$src"
+              # Register probe-only features in disposable copies. Time the
+              # uninstrumented binary and count allocations in a separate build.
+              cat >> Cargo.toml <<'TOML'
+
+          [dependencies.stats_alloc]
+          version = "=0.1.10"
+          optional = true
+          TOML
+              sed -i '/^\[features\]/a waveform = []\nmeter = ["dep:stats_alloc"]' Cargo.toml
+              flags=()
+              if [[ "$side" == head ]]; then flags+=(--features waveform); fi
+              cargo build --release --example driver_budget "${flags[@]}"
+              cp "$CARGO_TARGET_DIR/release/examples/driver_budget" "$RUNNER_TEMP/$side-run"
+              cargo build --release --locked --example driver_budget "${flags[@]}" --features meter
+              cp "$CARGO_TARGET_DIR/release/examples/driver_budget" "$RUNNER_TEMP/$side-run-meter"
+            )
+          done
+          python3 scripts/compare_driver_budget.py "$RUNNER_TEMP/base-run" "$RUNNER_TEMP/head-run"
+
+      - name: Exercise workspace transducer integration
+        run: cargo test --locked -p kwavers-driver --all-features
+
+  consumer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: 1.97.0
+          components: rustfmt, clippy
+      - name: Check formatting
+        if: ${{ !cancelled() }}
+        run: |
+          rustfmt --edition 2021 --check scripts/driver_budget.rs
+          status=0
+          cargo fmt -p kwavers-driver -- --check || status=1
+          cargo fmt --manifest-path scripts/tests/driver_consumer/Cargo.toml -- --check || status=1
+          exit "$status"
+      - name: Rehearse packaged consumer with registry dependencies
+        if: ${{ !cancelled() }}
+        run: |
+          cargo package -p kwavers-driver --no-verify
+          python3 scripts/tests/driver_consumer/replay.py --cargo-test \
+            --archive target/package/kwavers-driver-0.7.0.crate \
+            --output "$RUNNER_TEMP/driver-results"
+          cat "$RUNNER_TEMP/driver-results/results.json"

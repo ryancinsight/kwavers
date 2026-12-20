@@ -89,6 +89,37 @@ pub fn compare_pulsers_at_levels(
     c_load_pf: f64,
     levels: LevelChoice,
 ) -> Vec<PulserComparison> {
+    compare_pulsers_with_dwell(
+        n_channels,
+        v_pp,
+        f_drive_mhz,
+        duty,
+        c_load_pf,
+        levels,
+        crate::DwellPattern::default(),
+    )
+}
+
+/// Rank only parts whose selected waveform settles at the specified dwell.
+/// The series resistor is 56 Ω per channel. No alternative scheme is substituted.
+#[must_use]
+pub fn compare_pulsers_with_dwell(
+    n_channels: usize,
+    v_pp: ElectricPotential,
+    f_drive_mhz: f64,
+    duty: f64,
+    c_load_pf: f64,
+    levels: LevelChoice,
+    dwell: crate::DwellPattern,
+) -> Vec<PulserComparison> {
+    if !f_drive_mhz.is_finite()
+        || f_drive_mhz <= 0.0
+        || !c_load_pf.is_finite()
+        || c_load_pf <= 0.0
+        || !(0.0..=1.0).contains(&duty)
+    {
+        return Vec::new();
+    }
     let mut results: Vec<PulserComparison> = available_pulsers()
         .iter()
         .filter(|ic| ic.stock_status == StockStatus::Active)
@@ -97,7 +128,7 @@ pub fn compare_pulsers_at_levels(
             ic.mode_for_derated(levels, v_pp, VoltageDerating::NONE)
                 .map(|mode| (ic, mode))
         })
-        .map(|(ic, mode)| {
+        .filter_map(|(ic, mode)| {
             let ics_required = n_channels.div_ceil(ic.channels);
             let scheme = mode.scheme;
             let op = ic.operating_point(
@@ -108,7 +139,10 @@ pub fn compare_pulsers_at_levels(
                 v_pp.into_base(),
                 56.0,
             );
-            let diss = pulser_dissipation(&op);
+            let diss = pulser_dissipation(&op.with_dwell(dwell));
+            if !diss.edges_settle() || !diss.device_total.is_finite() {
+                return None;
+            }
 
             let total_dissipation_w = diss.device_total * ics_required as f64 * ic.channels as f64;
             let total_cost_usd = ic.cost_per_ch_usd * n_channels as f64;
@@ -152,7 +186,7 @@ pub fn compare_pulsers_at_levels(
                 score *= 0.90;
             }
 
-            PulserComparison {
+            Some(PulserComparison {
                 part_number: ic.part_number,
                 total_channels: n_channels,
                 ics_required,
@@ -169,7 +203,7 @@ pub fn compare_pulsers_at_levels(
                 pcb_layers_estimate,
                 routed_vias_estimate,
                 score,
-            }
+            })
         })
         .collect();
 

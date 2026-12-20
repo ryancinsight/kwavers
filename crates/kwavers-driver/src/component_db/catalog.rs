@@ -64,6 +64,7 @@ const fn stage(source: (f64, f64), sink: (f64, f64)) -> OutputStage {
     OutputStage {
         source: OutputPath::new(source.0, source.1),
         sink: OutputPath::new(sink.0, sink.1),
+        zero_clamp: None,
     }
 }
 
@@ -81,13 +82,19 @@ const fn mode(
 
 /// HV7355 `MC = 1` (pulse mode): P-channel 8.0 Ω and ≥ 1.4 A, N-channel 3.0 Ω and ≥ 1.5 A.
 const HV7355_PULSE: OutputStage = stage((8.0, 1.4), (3.0, 1.5));
-/// HV7355 `MC = 0` (CW mode): P-channel 18 Ω and N-channel 22 Ω, ≥ 0.5 A each.
-const HV7355_CW: OutputStage = stage((18.0, 0.5), (22.0, 0.5));
+/// HV7355 `MC = 0` (CW mode): both paths 18 Ω typical, ≥ 0.5 A saturation current.
+const HV7355_CW: OutputStage = stage((18.0, 0.5), (18.0, 0.5));
+/// DB4798 Rev 3, p. 2. Assume the XDCR-to-ground clamp drives both returns to zero.
+/// Its stated peak is a model input, independent of the programmed bridge current.
+const STHVUP32_CLAMP: OutputPath = OutputPath::new(23.0, 0.64);
 /// STHVUP32 3-level stage: four half-bridges in parallel, 800 mA.
 const STHVUP32_PARALLEL: OutputStage = stage((5.0, 0.8), (4.0, 0.8));
 /// STHVUP32 5-level stage at its 400 mA setting: two of the four half-bridges per level, so
 /// half the parallel stage's current and twice its on-resistance.
-const STHVUP32_FIVE_LEVEL: OutputStage = stage((10.0, 0.4), (8.0, 0.4));
+const STHVUP32_FIVE_LEVEL: OutputStage = OutputStage {
+    zero_clamp: Some(STHVUP32_CLAMP),
+    ..stage((10.0, 0.4), (8.0, 0.4))
+};
 const MAX14815_STAGE: OutputStage = stage((4.5, 2.0), (3.5, 2.0));
 const STHV748S_STAGE: OutputStage = stage((3.5, 2.0), (2.5, 2.0));
 const MD1715_STAGE: OutputStage = stage((0.5, 3.5), (0.5, 3.5));
@@ -101,21 +108,14 @@ const HV7360_STAGE: OutputStage = stage((7.0, 2.5), (6.0, 2.5));
 /// from the earlier catalog: `q_g_nc`, `cost_per_ch_usd`, `i_supply_per_ch_ma` for every part,
 /// and as marked per entry.
 ///
-/// * HV7355 — Microchip HV7355 data sheet (Doc. DSFP-HV7355): "0 to +150V output voltage",
-///   "±1.5A source and sink current (min.)", "Up to 18MHz operating frequency", "56-Lead QFN
-///   (8x8)" 0.50 mm pitch, θJA 21 °C/W, VDD 5 V,
-///   VLL 3.3 V, gate-driver floating voltage 5.0 V; "eight-channel, unipolar" (product page,
-///   microchip.com/en-us/product/HV7355): two levels only. Two output modes (#1920), set by the
-///   MC pin ("When MC = 0, all the output stages drop the peak current to ±500mA for
-///   low-voltage CW mode operation to save power"). Electrical characteristics, "Output
-///   saturation current" and "Channel resistance": `MC = 1` P-channel 1.4 A min. (1.6 typ.) at
-///   8.0 Ω, N-channel 1.5 A min. (1.7 typ.) at 3.0 Ω; `MC = 0` 0.5 A in the Min. column (no
-///   typ. given) on both, P-channel 18 Ω, N-channel 22 Ω typ. (the Drive Mode Control table
-///   gives `ISC` 0.50 A and 13 Ω; the characterised 22 Ω is taken, the larger device share).
-///   The same data sheet's Features list says "±300mA current in CW mode", which no table
-///   backs; the catalog takes the table's guaranteed 0.5 A minimum. Read from the Supertex
-///   issue DSFP-HV7355 (rev. D011314); Microchip's reissue DS20005896A could not be opened
-///   (ww1.microchip.com refuses automated reads), so its CW figure is not confirmed.
+/// * HV7355 — Microchip DS20005896A: unipolar 0 to +150 V, eight channels, 18 MHz,
+///   56-lead QFN (8×8 mm), 0.50 mm pitch, θJA 21 °C/W, VDD 5 V, VLL 3.3 V, gate drive 5 V.
+///   The DC characteristics (p. 4) give minimum saturation currents and typical resistances:
+///   pulse mode (`MC = 1`) P 1.4 A / 8 Ω and N 1.5 A / 3 Ω, low-voltage CW (`MC = 0`)
+///   0.5 A and 18 Ω on both paths (resistance at 100 mA). Table 3-3 (p. 9) agrees on
+///   CW current but gives 13 Ω for N. Page 1 lists ±300 mA in Features and ±500 mA in
+///   the description. Use the DC table for the model, pending vendor clarification.
+///   Saturation current does not establish a safe continuous operating point.
 /// * STHVUP32 — ST product page (st.com/en/switches-and-multiplexers/sthvup32.html) and flyer
 ///   FL2210: "3- or 5-level ±100 V output waveform", "0V～±100V", "200Vpp", 32 integrated T/R
 ///   switches (23 Ω, 36 pF), "FCBGA168 11.5X10.5X1.35 0.8P", supplies
@@ -142,8 +142,9 @@ const HV7360_STAGE: OutputStage = stage((7.0, 2.5), (6.0, 2.5));
 ///   each channel is able to provide ±2 A peak output current" (unqualified,
 ///   [`CurrentRating::Typical`]), "Up to 20 MHz operating frequency", "3/5-level output waveform", integrated T/R
 ///   switch (13.5 Ω), "VFQFPN 64 9x9x1.0 mm", 1.8–3.6 V logic. Not verified: pitch, on-resistance,
-///   θJA. No recycling between its levels in this model. Its CW mode ("the peak current is
-///   limited to 0.6 A") is not catalogued: no source gives its on-resistance.
+///   θJA. No recycling between its levels in this model. ST's STHV748S data brief (p. 1)
+///   lists a separate ±0.6 A CW bridge without its on-resistance. Neither the 8 Ω clamp
+///   nor the 13.5 Ω T/R switch characterizes that bridge. Omit CW from loss estimates.
 /// * MD1715 — Microchip MD1715 data sheet (Doc. DSFP-MD1715): "2-channel five-level" controller
 ///   with the TC8020 output stage ("typical peak currents of ±3.5 amps at 200V",
 ///   [`CurrentRating::Typical`]), "40-Lead QFN"
@@ -199,7 +200,14 @@ static PULSERS: &[PulserIc] = &[
         output_range: const_rating(VoltageRange::bipolar(volts(100.0))),
         drive_modes: &[
             mode(TwoLevel, STHVUP32_PARALLEL, Limit),
-            mode(ReturnToZero, STHVUP32_PARALLEL, Limit),
+            mode(
+                ReturnToZero,
+                OutputStage {
+                    zero_clamp: Some(STHVUP32_CLAMP),
+                    ..STHVUP32_PARALLEL
+                },
+                Limit,
+            ),
             mode(FIVE_LEVEL_INTEGRATED, STHVUP32_FIVE_LEVEL, Limit),
         ],
         tr_switch: true,

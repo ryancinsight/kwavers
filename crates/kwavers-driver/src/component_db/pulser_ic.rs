@@ -49,13 +49,12 @@ pub struct DriveMode {
     pub scheme: SwitchingScheme,
     /// Charge (source) and discharge (sink) paths: on-resistance and peak current per channel.
     pub output: OutputStage,
-    /// What the peak-current figures guarantee.
+    /// Rating of the rail paths. A separate ground clamp has its own peak.
     pub current_rating: CurrentRating,
 }
 
 impl DriveMode {
-    /// The smaller of the source and sink peak currents (A): the most current this mode
-    /// delivers on every edge.
+    /// The smaller of the source and sink peak currents (A), excluding the optional ground clamp.
     #[must_use]
     pub fn peak_current_a(&self) -> f64 {
         self.output

@@ -316,6 +316,7 @@ fn v2_tile_form_validation_passes_for_a_well_sized_routed_board() {
         drive: crate::LevelChoice::Levels(2),
         voltage_derating: crate::VoltageDerating::NONE,
         ampacity_headroom_a: 8.0,
+        dwell: crate::DwellPattern::default(),
         damping_footprint: ResistorPackage::Smd4527,
     };
     let r = m
@@ -369,6 +370,7 @@ fn v2_tile_form_validation_rejects_wrong_lane_count() {
         drive: crate::LevelChoice::Levels(2),
         voltage_derating: crate::VoltageDerating::NONE,
         ampacity_headroom_a: 8.0,
+        dwell: crate::DwellPattern::default(),
         damping_footprint: ResistorPackage::Smd2512,
     };
     let err = m
@@ -391,6 +393,7 @@ fn v2_tile_form_validation_rejects_insufficient_ampacity_headroom() {
         drive: crate::LevelChoice::Levels(2),
         voltage_derating: crate::VoltageDerating::NONE,
         ampacity_headroom_a: 0.05,
+        dwell: crate::DwellPattern::default(),
         damping_footprint: ResistorPackage::Smd2512,
     };
     let err = m
@@ -505,6 +508,7 @@ fn v2_tile_form_validation_surfaces_signed_margins_for_underrated_resistor_packa
         drive: crate::LevelChoice::Levels(2),
         voltage_derating: crate::VoltageDerating::NONE,
         ampacity_headroom_a: 8.0,
+        dwell: crate::DwellPattern::default(),
         damping_footprint: ResistorPackage::Smd1206,
     };
     let r = m

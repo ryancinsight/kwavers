@@ -54,6 +54,7 @@ fn dissipation_uses_the_discharge_path() {
     };
     let split = PulserOp {
         output: OutputStage {
+            zero_clamp: None,
             source: OutputPath::resistive(8.0),
             sink: OutputPath::resistive(3.0),
         },
