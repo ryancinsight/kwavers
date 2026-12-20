@@ -14,7 +14,7 @@
 //!
 //! ### Sidelobe Level (Peak Sidelobe Level, PSL)
 //! The main lobe is defined as the −6 dB region (cells where `I ≥ I_peak / 4`).
-//! The bounding box of this region delineates the main lobe extent.
+//! Only the face-connected component at the global peak is excluded.
 //! The peak sidelobe level is:
 //! ```text
 //!   PSL = 10 · log10(I_sidelobe_peak / I_main_peak)   (dB)
@@ -25,7 +25,7 @@
 //! The 3D Full Width at Half Maximum (FWHM) characterizes spatial resolution.
 //! For each axis α ∈ {x, y, z}:
 //! 1. Extract the 1D profile through the peak voxel along α.
-//! 2. Find the leftmost and rightmost indices where `I ≥ 0.5 · I_peak`.
+//! 2. Interpolate the nearest half-intensity crossings on either side.
 //! 3. `FWHM_α = (right_index − left_index) · Δα`.
 //!
 //! The scalar focal spot size stored in `CorrectionValidation` is the geometric
@@ -69,17 +69,11 @@ impl TranscranialAberrationCorrection {
         )?;
 
         let focal_intensity = self.calculate_focal_intensity(&corrected_field, target_point);
-        let sidelobe_ratio = Self::calculate_sidelobe_level(&corrected_field, target_point);
-        let sidelobe_level_db = if sidelobe_ratio > 0.0 {
-            10.0 * sidelobe_ratio.log10()
-        } else {
-            f64::NEG_INFINITY
-        };
-
+        let metrics = self.focal_metrics(&corrected_field, target_point)?;
         Ok(CorrectionValidation {
             focal_intensity,
-            sidelobe_level_db,
-            focal_spot_size: self.calculate_focal_spot_size(&corrected_field, target_point),
+            sidelobe_level_db: metrics.sidelobe_db,
+            focal_spot_size: metrics.geometric_width_m().unwrap_or(0.0),
         })
     }
 }

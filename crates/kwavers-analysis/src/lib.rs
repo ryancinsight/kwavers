@@ -1,6 +1,7 @@
 #![doc = include_str!("../README.md")]
 
 pub mod conservation;
+pub use kwavers_field::focal;
 pub mod ml;
 pub mod performance;
 pub mod plotting;

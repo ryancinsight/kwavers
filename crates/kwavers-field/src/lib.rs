@@ -3,6 +3,7 @@
 
 pub mod bubble;
 pub mod electromagnetic;
+pub mod focal;
 pub mod r#type;
 
 pub use bubble::BubbleStateFields;
