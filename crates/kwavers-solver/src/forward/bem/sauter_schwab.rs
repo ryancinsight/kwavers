@@ -157,6 +157,82 @@ impl SauterSchwabLadder {
 /// integrated in closed form).
 pub(crate) type PairPoint = ([f64; 2], [f64; 2], f64);
 
+/// How two triangles touch, for the reference pair rules.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Touch {
+    /// The same triangle twice.
+    Coincident,
+    /// Triangles sharing the edge `Q₀Q₁`.
+    Edge,
+    /// Triangles sharing the vertex `Q₀`.
+    Vertex,
+}
+
+impl Touch {
+    /// Number of sub-maps (simplices of `τ̂ × τ̂`) of the relation.
+    #[must_use]
+    pub(crate) const fn maps(self) -> usize {
+        match self {
+            Self::Coincident => 6,
+            Self::Edge => 5,
+            Self::Vertex => 2,
+        }
+    }
+
+    /// Sub-map `index` (below [`Touch::maps`]) at ξ = 1 and the angular
+    /// point `(η₁, η₂, η₃)`: `(α, β, J)` (Sauter & Schwab 2011, §5.2).
+    #[must_use]
+    pub(crate) fn map(self, index: usize, [e1, e2, e3]: [f64; 3]) -> PairPoint {
+        match self {
+            // Identical panels: the six simplices around the diagonal x̂ = ŷ.
+            Self::Coincident => {
+                let jac = e1 * e1 * e2;
+                let (x, y) = match index / 2 {
+                    0 => ([1.0, 1.0 - e1 + e1 * e2], [1.0 - e1 * e2 * e3, 1.0 - e1]),
+                    1 => (
+                        [1.0, e1 * (1.0 - e2 + e2 * e3)],
+                        [1.0 - e1 * e2, e1 * (1.0 - e2)],
+                    ),
+                    _ => (
+                        [1.0 - e1 * e2 * e3, e1 * (1.0 - e2 * e3)],
+                        [1.0, e1 * (1.0 - e2)],
+                    ),
+                };
+                if index % 2 == 0 {
+                    (x, y, jac)
+                } else {
+                    (y, x, jac)
+                }
+            }
+            // Common edge {(s, 0)} in both reference triangles.
+            Self::Edge => {
+                let base = e1 * e1;
+                let rest = base * e2;
+                match index {
+                    0 => ([1.0, e1 * e3], [1.0 - e1 * e2, e1 * (1.0 - e2)], base),
+                    1 => ([1.0, e1], [1.0 - e1 * e2 * e3, e1 * e2 * (1.0 - e3)], rest),
+                    2 => ([1.0 - e1 * e2, e1 * (1.0 - e2)], [1.0, e1 * e2 * e3], rest),
+                    3 => ([1.0 - e1 * e2 * e3, e1 * e2 * (1.0 - e3)], [1.0, e1], rest),
+                    _ => (
+                        [1.0 - e1 * e2 * e3, e1 * (1.0 - e2 * e3)],
+                        [1.0, e1 * e2],
+                        rest,
+                    ),
+                }
+            }
+            // Common vertex at the origin of both reference triangles.
+            Self::Vertex => {
+                let (near, far) = ([1.0, e1], [e2, e2 * e3]);
+                if index == 0 {
+                    (near, far, e2)
+                } else {
+                    (far, near, e2)
+                }
+            }
+        }
+    }
+}
+
 /// Reference pair rules for the three touching relations of two triangles.
 #[derive(Debug, Clone)]
 pub(crate) struct SauterSchwab {
@@ -175,71 +251,79 @@ impl SauterSchwab {
     /// # Errors
     /// Returns a numerical error if the Gauss–Legendre rule cannot be built.
     pub(crate) fn new(order: usize) -> KwaversResult<Self> {
-        let rule = UnitGaussLegendre::new(order)?;
-        let mut out = Self {
-            coincident: Vec::new(),
-            edge: Vec::new(),
-            vertex: Vec::new(),
-        };
-        for &(e1, w1) in &rule.points {
-            for &(e2, w2) in &rule.points {
-                for &(e3, w3) in &rule.points {
-                    let w = w1 * w2 * w3;
-                    push_coincident(&mut out.coincident, [e1, e2, e3], w);
-                    push_edge(&mut out.edge, [e1, e2, e3], w);
-                    push_vertex(&mut out.vertex, [e1, e2, e3], w);
-                }
+        let cube = AngularRule::new(order)?;
+        let points = |touch: Touch| {
+            let mut out = Vec::with_capacity(touch.maps() * cube.len());
+            for index in 0..touch.maps() {
+                cube.for_each(touch, index, [[0.0, 1.0]; 3], |p| out.push(p));
             }
+            out
+        };
+        Ok(Self {
+            coincident: points(Touch::Coincident),
+            edge: points(Touch::Edge),
+            vertex: points(Touch::Vertex),
+        })
+    }
+
+    /// The points of the relation `touch`.
+    #[must_use]
+    pub(crate) fn points(&self, touch: Touch) -> &[PairPoint] {
+        match touch {
+            Touch::Coincident => &self.coincident,
+            Touch::Edge => &self.edge,
+            Touch::Vertex => &self.vertex,
         }
-        Ok(out)
     }
 }
 
-/// Sauter & Schwab (2011) §5.2 at ξ = 1, identical panels: the six
-/// simplices of `τ̂ × τ̂` around the diagonal `x̂ = ŷ`.
-fn push_coincident(out: &mut Vec<PairPoint>, [e1, e2, e3]: [f64; 3], w: f64) {
-    let jac = w * e1 * e1 * e2;
-    let a = [1.0, 1.0 - e1 + e1 * e2];
-    let b = [1.0 - e1 * e2 * e3, 1.0 - e1];
-    let c = [1.0, e1 * (1.0 - e2 + e2 * e3)];
-    let d = [1.0 - e1 * e2, e1 * (1.0 - e2)];
-    let e = [1.0 - e1 * e2 * e3, e1 * (1.0 - e2 * e3)];
-    let f = [1.0, e1 * (1.0 - e2)];
-    out.extend([
-        (a, b, jac),
-        (b, a, jac),
-        (c, d, jac),
-        (d, c, jac),
-        (e, f, jac),
-        (f, e, jac),
-    ]);
+/// A tensor Gauss–Legendre rule on a box of the angular cube.
+#[derive(Debug, Clone)]
+pub(crate) struct AngularRule {
+    rule: UnitGaussLegendre,
 }
 
-/// Sauter & Schwab (2011) §5.2 at ξ = 1, common edge: the common edge is
-/// `{(s, 0)}` in both reference triangles.
-fn push_edge(out: &mut Vec<PairPoint>, [e1, e2, e3]: [f64; 3], w: f64) {
-    let base = w * e1 * e1;
-    let rest = base * e2;
-    out.extend([
-        ([1.0, e1 * e3], [1.0 - e1 * e2, e1 * (1.0 - e2)], base),
-        ([1.0, e1], [1.0 - e1 * e2 * e3, e1 * e2 * (1.0 - e3)], rest),
-        ([1.0 - e1 * e2, e1 * (1.0 - e2)], [1.0, e1 * e2 * e3], rest),
-        ([1.0 - e1 * e2 * e3, e1 * e2 * (1.0 - e3)], [1.0, e1], rest),
-        (
-            [1.0 - e1 * e2 * e3, e1 * (1.0 - e2 * e3)],
-            [1.0, e1 * e2],
-            rest,
-        ),
-    ]);
-}
+impl AngularRule {
+    /// `order` points in each η direction.
+    ///
+    /// # Errors
+    /// Returns a numerical error if the Gauss–Legendre rule cannot be built.
+    pub(crate) fn new(order: usize) -> KwaversResult<Self> {
+        Ok(Self {
+            rule: UnitGaussLegendre::new(order)?,
+        })
+    }
 
-/// Sauter & Schwab (2011) §5.2 at ξ = 1, common vertex: the common vertex
-/// is the origin of both reference triangles.
-fn push_vertex(out: &mut Vec<PairPoint>, [e1, e2, e3]: [f64; 3], w: f64) {
-    let jac = w * e2;
-    let near = [1.0, e1];
-    let far = [e2, e2 * e3];
-    out.extend([(near, far, jac), (far, near, jac)]);
+    /// Points per sub-map and box.
+    #[must_use]
+    pub(crate) fn len(&self) -> usize {
+        self.rule.points.len().pow(3)
+    }
+
+    /// Visit the points of sub-map `index` of `touch` with η in the box
+    /// `bounds` (`[lo, hi]` per direction), weights scaled by its volume.
+    pub(crate) fn for_each<F>(
+        &self,
+        touch: Touch,
+        index: usize,
+        bounds: [[f64; 2]; 3],
+        mut visit: F,
+    ) where
+        F: FnMut(PairPoint),
+    {
+        let along = |d: usize, t: f64| bounds[d][0] + t * (bounds[d][1] - bounds[d][0]);
+        let volume: f64 = bounds.iter().map(|[lo, hi]| hi - lo).product();
+        let points = &self.rule.points;
+        for &(t1, w1) in points {
+            for &(t2, w2) in points {
+                for &(t3, w3) in points {
+                    let eta = [along(0, t1), along(1, t2), along(2, t3)];
+                    let (x, y, jac) = touch.map(index, eta);
+                    visit((x, y, jac * w1 * w2 * w3 * volume));
+                }
+            }
+        }
+    }
 }
 
 /// Below this κ the radial moments are summed as a power series and

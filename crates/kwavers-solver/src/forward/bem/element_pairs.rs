@@ -29,7 +29,7 @@ use super::geometry::{add, dot, norm_sq, point_to_triangle_distance, scale, sub,
 use super::integrals::{element_moments, panel_moments, Admissibility};
 use super::kernels::{layer_kernels, ADJOINT, DOUBLE, SINGLE};
 use super::quadrature::{map_to_triangle, QuadPoint};
-use super::sauter_schwab::{radial_moments, PairPoint, SauterSchwab};
+use super::sauter_schwab::{radial_moments, PairPoint, SauterSchwab, Touch};
 use super::triangle_rules::MAX_RULE_POINTS;
 
 /// Pair moments of `[S, K, K']`, indexed `[kernel][test node][trial node]`.
@@ -114,16 +114,20 @@ pub(crate) fn pair_moments(
     relation: PairRelation,
     rules: &SauterSchwab,
 ) -> PairMoments {
-    match relation {
-        PairRelation::Coincident { x, y } => {
-            singular_moments(k, test, trial, (x, y), &rules.coincident, true)
-        }
-        PairRelation::Edge { x, y } => singular_moments(k, test, trial, (x, y), &rules.edge, false),
-        PairRelation::Vertex { x, y } => {
-            singular_moments(k, test, trial, (x, y), &rules.vertex, false)
-        }
-        PairRelation::Disjoint => disjoint_moments(k, test, trial),
-    }
+    let (touch, orders) = match relation {
+        PairRelation::Coincident { x, y } => (Touch::Coincident, (x, y)),
+        PairRelation::Edge { x, y } => (Touch::Edge, (x, y)),
+        PairRelation::Vertex { x, y } => (Touch::Vertex, (x, y)),
+        PairRelation::Disjoint => return disjoint_moments(k, test, trial),
+    };
+    singular_moments(
+        k,
+        test,
+        trial,
+        orders,
+        rules.points(touch),
+        touch == Touch::Coincident,
+    )
 }
 
 /// A flat triangle with its vertices reordered for a reference pair rule.
