@@ -59,7 +59,7 @@
 //! - `constraints`: CFL validation, model clamping, pressure second-derivative.
 //! - `inversion`: `invert`, `invert_multi_source`, `invert_multi_source_masked`, shot-gradient dispatch.
 //! - `priors`: the active priors' energy and gradient (one term list).
-//! - `search`: line-search and joint-objective helpers.
+//! - `search`: projected Armijo line search on the full objective, joint-objective helpers.
 
 mod adjoint;
 pub mod adjoint_state;
