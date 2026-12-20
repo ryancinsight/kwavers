@@ -1,8 +1,8 @@
 use super::support::{near, trace};
 use kwavers_driver::{
     available_pulsers, compare_pulsers, driver_efficiency, junction_temperature_k,
-    pulser_dissipation, thermal_time_constant_s, transient_rise_k, DwellPattern,
-    ElectricPotential, OutputStage, PulserOp, SwitchingScheme,
+    pulser_dissipation, thermal_time_constant_s, transient_rise_k, DwellPattern, ElectricPotential,
+    OutputStage, PulserOp, SwitchingScheme,
 };
 
 #[test]

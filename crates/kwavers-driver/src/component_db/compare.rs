@@ -112,6 +112,14 @@ pub fn compare_pulsers_with_dwell(
     levels: LevelChoice,
     dwell: crate::DwellPattern,
 ) -> Vec<PulserComparison> {
+    if !f_drive_mhz.is_finite()
+        || f_drive_mhz <= 0.0
+        || !c_load_pf.is_finite()
+        || c_load_pf <= 0.0
+        || !(0.0..=1.0).contains(&duty)
+    {
+        return Vec::new();
+    }
     let mut results: Vec<PulserComparison> = available_pulsers()
         .iter()
         .filter(|ic| ic.stock_status == StockStatus::Active)

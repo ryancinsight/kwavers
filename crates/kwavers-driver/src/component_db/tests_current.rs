@@ -148,8 +148,19 @@ fn sthvup32_settlement_uses_the_destination_dwell() {
 fn comparison_excludes_unsettled_and_unreachable_waveforms() {
     use crate::{compare_pulsers_with_dwell, DwellPattern, LevelChoice};
     let compare = |pf, dwell| {
-        compare_pulsers_with_dwell(96, volts(150.0), 2.0, 0.5, pf, LevelChoice::Levels(5), dwell)
+        compare_pulsers_with_dwell(
+            96,
+            volts(150.0),
+            2.0,
+            0.5,
+            pf,
+            LevelChoice::Levels(5),
+            dwell,
+        )
     };
+    assert!(compare_pulsers(96, volts(150.0), 0.0, 0.5, 50.0).is_empty());
+    assert!(compare_pulsers(96, volts(150.0), 2.0, -0.1, 50.0).is_empty());
+    assert!(compare(-1.0, DwellPattern::EqualDwell).is_empty());
     assert!(!compare(50.0, DwellPattern::SineFollowing).is_empty());
     assert!(compare(1000.0, DwellPattern::SineFollowing).is_empty());
     assert!(compare(50.0, DwellPattern::ModulatedSine(0.75)).is_empty());

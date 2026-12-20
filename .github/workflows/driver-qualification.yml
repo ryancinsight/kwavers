@@ -72,6 +72,9 @@ jobs:
           done
           python3 scripts/compare_driver_budget.py "$RUNNER_TEMP/base-run" "$RUNNER_TEMP/head-run"
 
+      - name: Exercise workspace transducer integration
+        run: cargo test --locked -p kwavers-driver --all-features
+
   consumer:
     runs-on: ubuntu-latest
     timeout-minutes: 35
