@@ -1,6 +1,8 @@
 //! FEM boundary condition manager.
 
-use super::types::FemBoundaryCondition;
+use super::boundary_mass::{add_boundary_load, add_boundary_mass, add_nodal_boundary_mass};
+use super::types::{BoundaryMassScheme, FemBoundaryCondition, FemBoundaryFace};
+use crate::validation::{invalid_parameter, validate_node};
 use kwavers_core::error::{KwaversError, KwaversResult, ValidationError};
 use kwavers_math::fft::Complex64;
 use kwavers_math::CompressedSparseRowMatrix;
@@ -38,15 +40,49 @@ impl FemBoundaryManager {
             .push(FemBoundaryCondition::Neumann(node_fluxes));
     }
 
-    /// Add Robin boundary condition
+    /// Add a lumped, pre-integrated nodal Robin condition `(node, α_i, g_i)`
+    /// (see [`FemBoundaryCondition::Robin`]). Prefer
+    /// [`Self::add_robin_surface`], which integrates over the boundary faces.
     pub fn add_robin(&mut self, node_conditions: Vec<(usize, f64, Complex64)>) {
         self.conditions
             .push(FemBoundaryCondition::Robin(node_conditions));
     }
 
-    /// Add radiation boundary condition
-    pub fn add_radiation(&mut self, nodes: Vec<usize>) {
-        self.conditions.push(FemBoundaryCondition::Radiation(nodes));
+    /// Add a lumped nodal radiation condition `(node, w_i)` with boundary
+    /// weights `w_i = ∫_Γ φ_i dS` (see [`FemBoundaryCondition::Radiation`]).
+    /// Prefer [`Self::add_radiation_surface`].
+    pub fn add_radiation(&mut self, weighted_nodes: Vec<(usize, f64)>) {
+        self.conditions
+            .push(FemBoundaryCondition::Radiation(weighted_nodes));
+    }
+
+    /// Add a Robin condition `∂u/∂n + αu = g` integrated over boundary
+    /// triangles with the chosen boundary-mass scheme
+    /// ([`BoundaryMassScheme::Consistent`] is the accurate default).
+    pub fn add_robin_surface(
+        &mut self,
+        faces: Vec<FemBoundaryFace>,
+        alpha: Complex64,
+        g: Complex64,
+        scheme: BoundaryMassScheme,
+    ) {
+        self.conditions.push(FemBoundaryCondition::RobinSurface {
+            faces,
+            alpha,
+            g,
+            scheme,
+        });
+    }
+
+    /// Add a first-order Sommerfeld condition `∂u/∂n − iku = 0` integrated
+    /// over boundary triangles.
+    pub fn add_radiation_surface(
+        &mut self,
+        faces: Vec<FemBoundaryFace>,
+        scheme: BoundaryMassScheme,
+    ) {
+        self.conditions
+            .push(FemBoundaryCondition::RadiationSurface { faces, scheme });
     }
 
     /// Apply all boundary conditions to the FEM system
@@ -57,8 +93,14 @@ impl FemBoundaryManager {
     /// Boundary functionals are well-defined only when every boundary degree of
     /// freedom is in `[0, n)`. Dirichlet replacement sets the constrained row to
     /// the identity equation `u_i = g_i`; Neumann adds the boundary load
-    /// contribution to `f_i`; Robin adds the diagonal trace-mass contribution
-    /// `αu_i`; and the first-order Sommerfeld term contributes `-ik u_i`.
+    /// contribution to `f_i`; Robin *adds* the boundary mass `α M_Γ` and the
+    /// load `g ∫_Γ φ_i dS`; and the first-order Sommerfeld term adds
+    /// `−ik M_Γ` (Robin with `α = −ik`). `M_Γ` is the consistent or lumped
+    /// face mass for the surface variants and the caller's pre-integrated
+    /// nodal weights for the nodal ones. None of them overwrites the
+    /// assembled `(K − k²M)_ii` (kwavers #1923). The additive terms are
+    /// applied first and the Dirichlet rows last, so the result does not
+    /// depend on the order the conditions were added in.
     ///
     /// # Proof sketch
     ///
@@ -92,24 +134,56 @@ impl FemBoundaryManager {
             ));
         }
 
+        // Additive terms first, Dirichlet identity rows last, so a Robin or
+        // radiation face through a Dirichlet node cannot write into its
+        // `u_i = g_i` row whatever order the conditions were added in
+        // (kwavers #1935 review).
         for condition in &self.conditions {
-            match condition {
-                FemBoundaryCondition::Dirichlet(node_values) => {
-                    Self::apply_dirichlet(stiffness, mass, rhs, node_values)?;
-                }
-                FemBoundaryCondition::Neumann(node_fluxes) => {
-                    Self::apply_neumann(rhs, node_fluxes)?;
-                }
-                FemBoundaryCondition::Robin(node_conditions) => {
-                    Self::apply_robin(stiffness, rhs, node_conditions)?;
-                }
-                FemBoundaryCondition::Radiation(nodes) => {
-                    Self::apply_radiation(stiffness, wavenumber, nodes)?;
-                }
+            Self::apply_additive(condition, stiffness, rhs, wavenumber)?;
+        }
+        for condition in &self.conditions {
+            if let FemBoundaryCondition::Dirichlet(node_values) = condition {
+                Self::apply_dirichlet(stiffness, mass, rhs, node_values)?;
             }
         }
 
         Ok(())
+    }
+
+    /// Add one non-Dirichlet condition's operator and load terms.
+    fn apply_additive(
+        condition: &FemBoundaryCondition,
+        stiffness: &mut CompressedSparseRowMatrix<Complex64>,
+        rhs: &mut Array1<Complex64>,
+        wavenumber: f64,
+    ) -> KwaversResult<()> {
+        match condition {
+            FemBoundaryCondition::Dirichlet(_) => Ok(()),
+            FemBoundaryCondition::Neumann(node_fluxes) => Self::apply_neumann(rhs, node_fluxes),
+            FemBoundaryCondition::Robin(node_conditions) => {
+                Self::apply_robin(stiffness, rhs, node_conditions)
+            }
+            FemBoundaryCondition::Radiation(weighted_nodes) => add_nodal_boundary_mass(
+                stiffness,
+                weighted_nodes,
+                Self::radiation_coefficient(wavenumber),
+            ),
+            FemBoundaryCondition::RobinSurface {
+                faces,
+                alpha,
+                g,
+                scheme,
+            } => {
+                add_boundary_mass(stiffness, faces, *alpha, *scheme)?;
+                add_boundary_load(rhs, faces, *g)
+            }
+            FemBoundaryCondition::RadiationSurface { faces, scheme } => add_boundary_mass(
+                stiffness,
+                faces,
+                Self::radiation_coefficient(wavenumber),
+                *scheme,
+            ),
+        }
     }
 
     fn invalid_value(parameter: &str, value: f64, reason: &str) -> KwaversError {
@@ -120,20 +194,13 @@ impl FemBoundaryManager {
         })
     }
 
-    fn invalid_parameter(parameter: &str, reason: impl Into<String>) -> KwaversError {
-        KwaversError::Validation(ValidationError::InvalidParameter {
-            parameter: parameter.to_owned(),
-            reason: reason.into(),
-        })
-    }
-
     fn validate_system(
         stiffness: &CompressedSparseRowMatrix<Complex64>,
         mass: &CompressedSparseRowMatrix<Complex64>,
         rhs: &Array1<Complex64>,
     ) -> KwaversResult<()> {
         if stiffness.rows != stiffness.cols {
-            return Err(Self::invalid_parameter(
+            return Err(invalid_parameter(
                 "stiffness",
                 format!(
                     "Stiffness matrix must be square, got {}x{}",
@@ -143,7 +210,7 @@ impl FemBoundaryManager {
         }
 
         if mass.rows != stiffness.rows || mass.cols != stiffness.cols {
-            return Err(Self::invalid_parameter(
+            return Err(invalid_parameter(
                 "mass",
                 format!(
                     "Mass matrix shape {}x{} must match stiffness shape {}x{}",
@@ -153,25 +220,12 @@ impl FemBoundaryManager {
         }
 
         if rhs.len() != stiffness.rows {
-            return Err(Self::invalid_parameter(
+            return Err(invalid_parameter(
                 "rhs",
                 format!(
                     "RHS length {} must match FEM system dimension {}",
                     rhs.len(),
                     stiffness.rows
-                ),
-            ));
-        }
-
-        Ok(())
-    }
-
-    fn validate_node(node_idx: usize, system_size: usize) -> KwaversResult<()> {
-        if node_idx >= system_size {
-            return Err(Self::invalid_parameter(
-                "node_idx",
-                format!(
-                    "Boundary node index {node_idx} is outside FEM system dimension {system_size}"
                 ),
             ));
         }
@@ -195,7 +249,7 @@ impl FemBoundaryManager {
         node_values: &[(usize, Complex64)],
     ) -> KwaversResult<()> {
         for &(node_idx, bc_value) in node_values {
-            Self::validate_node(node_idx, rhs.len())?;
+            validate_node(node_idx, rhs.len())?;
             // Set RHS first (before zeroing, to preserve bc_value)
             rhs[node_idx] = bc_value;
             // Zero the row (clears off-diagonals but preserves diagonal set below)
@@ -220,20 +274,18 @@ impl FemBoundaryManager {
         node_fluxes: &[(usize, Complex64)],
     ) -> KwaversResult<()> {
         for &(node_idx, flux_value) in node_fluxes {
-            Self::validate_node(node_idx, rhs.len())?;
+            validate_node(node_idx, rhs.len())?;
             rhs[node_idx] += flux_value;
         }
 
         Ok(())
     }
 
-    /// Apply Robin boundary conditions
-    ///
-    /// For Robin conditions ∂u/∂n + αu = g, we modify:
-    /// - Stiffness diagonal: K_ii += α
-    /// - Load vector: f_i += g
+    /// Apply lumped nodal Robin conditions `∂u/∂n + αu = g`:
+    /// `A_ii += α_i`, `f_i += g_i` (pre-integrated nodal values).
     /// # Errors
-    /// - Propagates any `KwaversError` returned by called functions.
+    /// - Returns a validation error for a node outside the system or a
+    ///   non-finite α.
     ///
     fn apply_robin(
         stiffness: &mut CompressedSparseRowMatrix<Complex64>,
@@ -241,7 +293,7 @@ impl FemBoundaryManager {
         node_conditions: &[(usize, f64, Complex64)],
     ) -> KwaversResult<()> {
         for &(node_idx, alpha, g_value) in node_conditions {
-            Self::validate_node(node_idx, rhs.len())?;
+            validate_node(node_idx, rhs.len())?;
             if !alpha.is_finite() {
                 return Err(Self::invalid_value(
                     "alpha",
@@ -249,32 +301,17 @@ impl FemBoundaryManager {
                     "Robin coefficient must be finite",
                 ));
             }
-            stiffness.set_diagonal(node_idx, Complex64::new(alpha, 0.0));
+            stiffness.add_value(node_idx, node_idx, Complex64::new(alpha, 0.0));
             rhs[node_idx] += g_value;
         }
 
         Ok(())
     }
 
-    /// Apply radiation boundary conditions (Sommerfeld ABC)
-    ///
-    /// The Sommerfeld radiation condition: ∂u/∂n - iku ≈ 0
-    /// # Errors
-    /// - Propagates any `KwaversError` returned by called functions.
-    ///
-    fn apply_radiation(
-        stiffness: &mut CompressedSparseRowMatrix<Complex64>,
-        wavenumber: f64,
-        nodes: &[usize],
-    ) -> KwaversResult<()> {
-        let radiation_term = Complex64::new(0.0, -wavenumber);
-
-        for &node_idx in nodes {
-            Self::validate_node(node_idx, stiffness.rows)?;
-            stiffness.set_diagonal(node_idx, radiation_term);
-        }
-
-        Ok(())
+    /// The first-order Sommerfeld condition `∂u/∂n = iku` (outgoing for the
+    /// `e^{−iωt}` convention) enters the weak form as `−ik ∫_Γ u v dS`.
+    fn radiation_coefficient(wavenumber: f64) -> Complex64 {
+        Complex64::new(0.0, -wavenumber)
     }
 
     /// Get the number of boundary conditions

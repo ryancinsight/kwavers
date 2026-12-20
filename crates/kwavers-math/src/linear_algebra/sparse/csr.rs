@@ -125,44 +125,49 @@ impl<T: leto_ops::Scalar + Clone> CompressedSparseRowMatrix<T> {
         }
     }
 
-    /// Set a diagonal entry. If the diagonal is not stored, it is added.
+    /// Set the diagonal entry `A_rr` to `value`, replacing what is stored.
+    ///
+    /// This is an *assignment*: it discards the assembled `A_rr`. Boundary
+    /// terms that add to an assembled operator (Robin, impedance, radiation)
+    /// must accumulate with [`Self::add_value`] instead (kwavers #1923).
+    /// When an uncoalesced row stores the diagonal more than once, the first
+    /// copy takes `value` and the others are zeroed, so the summed entry is
+    /// `value`. A missing diagonal is inserted.
     pub fn set_diagonal(&mut self, row: usize, value: T) {
         if row >= self.rows || row >= self.cols {
             return;
         }
-        let start = self.row_pointers[row];
-        let end = if row + 1 < self.rows {
-            self.row_pointers[row + 1]
-        } else {
-            self.nnz
-        };
-        for i in start..end {
+        let mut written = false;
+        for i in self.row_pointers[row]..self.row_pointers[row + 1] {
             if self.col_indices[i] == row {
-                self.values[i] = value;
-                return;
+                self.values[i] = if written {
+                    <T as eunomia::NumericElement>::ZERO
+                } else {
+                    value
+                };
+                written = true;
             }
         }
-        self.insert_at_row_end(row, row, value);
+        if !written {
+            self.insert_at_row_end(row, row, value);
+        }
     }
 
-    /// Get a diagonal entry. Returns None if the diagonal is not stored.
+    /// The diagonal entry `A_rr`, summing duplicate stored copies (CSR
+    /// duplicates add, as in `to_dense_array`). `None` when the
+    /// diagonal is not stored.
     #[must_use]
     pub fn get_diagonal(&self, row: usize) -> Option<T> {
         if row >= self.rows || row >= self.cols {
             return None;
         }
-        let start = self.row_pointers[row];
-        let end = if row + 1 < self.rows {
-            self.row_pointers[row + 1]
-        } else {
-            self.nnz
-        };
-        for i in start..end {
-            if self.col_indices[i] == row {
-                return Some(self.values[i]);
-            }
-        }
-        None
+        let (values, cols) = self.get_row(row);
+        values
+            .iter()
+            .zip(cols)
+            .filter(|&(_, &col)| col == row)
+            .map(|(&value, _)| value)
+            .reduce(|sum, value| sum + value)
     }
 
     /// Get all non-zero values and column indices for a given row.
@@ -181,7 +186,10 @@ impl<T: leto_ops::Scalar + Clone> CompressedSparseRowMatrix<T> {
         (&self.values[start..end], &self.col_indices[start..end])
     }
 
-    /// Add a value to an existing entry. If the entry doesn't exist, it is added.
+    /// Accumulate `A_rc += value`. A missing entry is inserted; with duplicate
+    /// stored copies the first one takes the increment, which leaves the
+    /// summed entry correct. This is the accumulating update for boundary
+    /// terms on an assembled operator, diagonal ones included.
     pub fn add_value(&mut self, row: usize, col: usize, value: T) {
         if row >= self.rows || col >= self.cols {
             return;
@@ -283,25 +291,7 @@ impl CompressedSparseRowMatrix<Complex64> {
     /// Returns an error when the CSR storage invariants are invalid or the
     /// dense allocation/array construction cannot be represented.
     pub fn to_dense_array(&self) -> Result<leto::Array2<Complex64>, String> {
-        let expected_row_pointer_len = self
-            .rows
-            .checked_add(1)
-            .ok_or_else(|| "CSR row-pointer length overflows usize".to_owned())?;
-        if self.row_pointers.len() != expected_row_pointer_len {
-            return Err("CSR row-pointer length must equal rows + 1".to_owned());
-        }
-        if self.values.len() != self.col_indices.len() || self.nnz != self.values.len() {
-            return Err("CSR values, columns, and nnz lengths disagree".to_owned());
-        }
-        if self.row_pointers.first().copied() != Some(0)
-            || self.row_pointers.last().copied() != Some(self.nnz)
-            || self
-                .row_pointers
-                .windows(2)
-                .any(|window| window[0] > window[1])
-        {
-            return Err("CSR row pointers are not monotone or do not bound nnz".to_owned());
-        }
+        self.validate_storage()?;
 
         let dense_len = self
             .rows
@@ -312,14 +302,7 @@ impl CompressedSparseRowMatrix<Complex64> {
             let start = self.row_pointers[row];
             let end = self.row_pointers[row + 1];
             for offset in start..end {
-                let column = self.col_indices[offset];
-                if column >= self.cols {
-                    return Err(format!(
-                        "CSR column index {column} is outside column count {}",
-                        self.cols
-                    ));
-                }
-                dense[row * self.cols + column] += self.values[offset];
+                dense[row * self.cols + self.col_indices[offset]] += self.values[offset];
             }
         }
 
@@ -330,25 +313,3 @@ impl CompressedSparseRowMatrix<Complex64> {
 
 /// Type alias for Complex64 CSR matrices used in BEM solvers.
 pub type CsrMatrixComplex = CompressedSparseRowMatrix<Complex64>;
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn insertions_into_earlier_rows_preserve_later_rows() {
-        let mut matrix = CompressedSparseRowMatrix::create(4, 4);
-        matrix.add_value(3, 1, 9.0);
-        matrix.add_value(1, 3, 5.0);
-        matrix.set_diagonal(0, 2.0);
-        matrix.add_value(1, 3, 1.0);
-        matrix.set_diagonal(3, 4.0);
-        matrix.add_value(2, 0, 7.0);
-
-        assert_eq!(matrix.row_pointers, [0, 1, 2, 3, 5]);
-        assert_eq!(matrix.get_row(0), (&[2.0][..], &[0][..]));
-        assert_eq!(matrix.get_row(1), (&[6.0][..], &[3][..]));
-        assert_eq!(matrix.get_row(2), (&[7.0][..], &[0][..]));
-        assert_eq!(matrix.get_row(3), (&[9.0, 4.0][..], &[1, 3][..]));
-    }
-}

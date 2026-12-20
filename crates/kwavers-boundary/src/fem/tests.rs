@@ -101,8 +101,9 @@ fn test_robin_boundary_condition() {
         .apply_all(&mut stiffness, &mut mass, &mut rhs, 1.0)
         .unwrap();
 
-    // set_diagonal replaces (does not accumulate)
-    assert_eq!(stiffness.get_diagonal(2), Some(Complex64::new(0.5, 0.0)));
+    // Robin adds αu_i to the assembled row: 2.0 + 0.5 (it replaced it with
+    // 0.5 before kwavers #1923).
+    assert_eq!(stiffness.get_diagonal(2), Some(Complex64::new(2.5, 0.0)));
     assert_eq!(rhs[2], Complex64::new(3.0, 0.0));
 }
 
@@ -110,7 +111,8 @@ fn test_robin_boundary_condition() {
 fn test_radiation_boundary_condition() {
     let mut manager = FemBoundaryManager::new();
 
-    manager.add_radiation(vec![0]);
+    // Tributary boundary weight w_0 = 0.25.
+    manager.add_radiation(vec![(0, 0.25)]);
 
     let mut stiffness = CompressedSparseRowMatrix::create(3, 3);
     let mut mass = CompressedSparseRowMatrix::create(3, 3);
@@ -122,9 +124,37 @@ fn test_radiation_boundary_condition() {
         .apply_all(&mut stiffness, &mut mass, &mut rhs, 2.0)
         .unwrap();
 
-    // set_diagonal replaces, so radiation term (0, -2) replaces existing (1, 0)
-    let expected = Complex64::new(0.0, -2.0);
-    assert_eq!(stiffness.get_diagonal(0), Some(expected));
+    // A_00 = 1 − ik w_0 = 1 − 0.5i: the radiation term is added to the
+    // assembled diagonal, not substituted for it (kwavers #1923).
+    assert_eq!(stiffness.get_diagonal(0), Some(Complex64::new(1.0, -0.5)));
+}
+
+/// A boundary node with no stored diagonal gets one, and a node whose
+/// diagonal is stored twice (uncoalesced assembly) keeps both copies' sum.
+#[test]
+fn test_robin_accumulates_onto_missing_and_duplicate_diagonals() {
+    let mut manager = FemBoundaryManager::new();
+    manager.add_robin(vec![
+        (0, 1.5, Complex64::new(0.0, 0.0)),
+        (1, 0.25, Complex64::new(0.0, 0.0)),
+    ]);
+    let mut stiffness = CompressedSparseRowMatrix::new(
+        2,
+        2,
+        vec![Complex64::new(3.0, 0.0), Complex64::new(4.0, 0.0)],
+        vec![0, 0],
+        vec![0, 2, 2],
+        2,
+    );
+    let mut mass = CompressedSparseRowMatrix::create(2, 2);
+    let mut rhs = Array1::zeros([2]);
+
+    manager
+        .apply_all(&mut stiffness, &mut mass, &mut rhs, 1.0)
+        .unwrap();
+
+    assert_eq!(stiffness.get_diagonal(0), Some(Complex64::new(8.5, 0.0)));
+    assert_eq!(stiffness.get_diagonal(1), Some(Complex64::new(0.25, 0.0)));
 }
 
 #[test]
@@ -175,7 +205,7 @@ fn test_rejects_nonfinite_robin_and_radiation_parameters() {
     assert!(robin_error.to_string().contains("alpha"));
 
     let mut radiation = FemBoundaryManager::new();
-    radiation.add_radiation(vec![0]);
+    radiation.add_radiation(vec![(0, 1.0)]);
     let radiation_error = radiation
         .apply_all(&mut stiffness, &mut mass, &mut rhs, f64::INFINITY)
         .unwrap_err();

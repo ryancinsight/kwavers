@@ -32,7 +32,8 @@
 //!
 //! let mut boundary_manager = FemBoundaryManager::new();
 //! boundary_manager.add_dirichlet(vec![(node_id, Complex64::new(0.0, 0.0))]);
-//! boundary_manager.add_radiation(vec![node_id]); // Sommerfeld ABC
+//! // Sommerfeld ABC integrated over boundary triangles (consistent mass)
+//! boundary_manager.add_radiation_surface(faces, BoundaryMassScheme::Consistent);
 //!
 //! // Apply to FEM system during assembly
 //! boundary_manager.apply_all(&mut stiffness, &mut mass, &mut rhs, wavenumber)?;

@@ -9,13 +9,15 @@
 //!
 //! - **Dirichlet (Γ_D)**: p = g_D
 //! - **Neumann (Γ_N)**: ∂p/∂n = g_N
-//! - **Robin (Γ_R)**: ∂p/∂n + αp = g_R
-//! - **Radiation (Γ_∞)**: Sommerfeld — ∂p/∂n − ikp ≈ 0
+//! - **Robin (Γ_R)**: ∂p/∂n + αp = g_R, i.e. `(H + G·diag(α)) p = G g`
+//! - **Radiation**: the free-space Green's function satisfies the
+//!   Sommerfeld condition at infinity by construction; on Γ this condition
+//!   is the plane-wave impedance `∂p/∂n = ikp` (Robin with `α = −ik`).
 
-mod applicators;
 mod assembly;
 
 use super::types::BemBoundaryCondition;
+use assembly::NodeBc;
 use kwavers_core::error::KwaversResult;
 use kwavers_math::fft::Complex64;
 use kwavers_math::CompressedSparseRowMatrix;
@@ -64,9 +66,18 @@ impl BemBoundaryManager {
         self.conditions.push(BemBoundaryCondition::Radiation(nodes));
     }
 
-    /// Apply all boundary conditions to the BEM system.
+    /// Apply all boundary conditions to the BEM system in place.
+    ///
+    /// Robin and radiation columns become `H ← H + G·diag(α)` (the same
+    /// algebra as [`Self::assemble_bem_system`]) with `g_j` stored in
+    /// `boundary_values`; Neumann stores `q_j`; Dirichlet zeroes rows `j` of
+    /// H and G and stores `p_j`. Each node takes one condition, Dirichlet
+    /// overriding the others, so the result does not depend on the order
+    /// the conditions were added in (kwavers #1935 review).
     /// # Errors
-    /// - Propagates any [`kwavers_core::error::KwaversError`] returned by called functions.
+    /// - Returns a validation error, before touching anything, when H, G
+    ///   and `boundary_values` disagree in size, a node is out of range or a
+    ///   Robin coefficient is not finite.
     ///
     pub fn apply_all(
         &self,
@@ -75,20 +86,40 @@ impl BemBoundaryManager {
         boundary_values: &mut Array1<Complex64>,
         wavenumber: f64,
     ) -> KwaversResult<()> {
-        for condition in &self.conditions {
-            match condition {
-                BemBoundaryCondition::Dirichlet(nv) => {
-                    Self::apply_dirichlet(h_matrix, g_matrix, boundary_values, nv)?;
+        let n = assembly::validate_shapes(h_matrix, g_matrix)?;
+        if boundary_values.len() != n {
+            return Err(crate::validation::invalid_parameter(
+                "boundary_values",
+                format!(
+                    "BEM boundary values length {} must match system dimension {n}",
+                    boundary_values.len()
+                ),
+            ));
+        }
+        self.validate_conditions(n, wavenumber)?;
+        let bc_map = self.build_bc_map(n, wavenumber);
+
+        let robin_only: Vec<NodeBc> = bc_map
+            .iter()
+            .map(|&bc| match bc {
+                NodeBc::Robin(_, _) => bc,
+                _ => NodeBc::None,
+            })
+            .collect();
+        if robin_only.iter().any(|&bc| bc != NodeBc::None) {
+            *h_matrix = assembly::assemble_rows(h_matrix, g_matrix, &robin_only).0;
+        }
+
+        for (j, &bc) in bc_map.iter().enumerate() {
+            match bc {
+                NodeBc::Dirichlet(p_known) => {
+                    h_matrix.zero_row(j);
+                    g_matrix.zero_row(j);
+                    boundary_values[j] = p_known;
                 }
-                BemBoundaryCondition::Neumann(nd) => {
-                    Self::apply_neumann(h_matrix, g_matrix, boundary_values, nd)?;
-                }
-                BemBoundaryCondition::Robin(nc) => {
-                    Self::apply_robin(h_matrix, g_matrix, boundary_values, nc)?;
-                }
-                BemBoundaryCondition::Radiation(nodes) => {
-                    Self::apply_radiation(h_matrix, g_matrix, wavenumber, nodes)?;
-                }
+                NodeBc::Neumann(q_known) => boundary_values[j] = q_known,
+                NodeBc::Robin(_, g_known) => boundary_values[j] = g_known,
+                NodeBc::None => {}
             }
         }
         Ok(())
