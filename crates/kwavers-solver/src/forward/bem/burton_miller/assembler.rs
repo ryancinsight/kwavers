@@ -211,7 +211,7 @@ impl BurtonMillerAssembler {
                         },
                         p,
                         x,
-                        admissibility,
+                        admissibility.for_element(shape),
                     );
                     static_double += d0.iter().sum::<Complex64>();
                     let mut m = [[Complex64::ZERO; 3]; 4];
@@ -219,7 +219,7 @@ impl BurtonMillerAssembler {
                     m[DOUBLE] = d;
                     m
                 }
-                (true, None) => element_moments(kernels, p, x, admissibility),
+                (true, None) => element_moments(kernels, p, x, admissibility.for_element(shape)),
             };
             let basis = moments.map(|m| layout.basis_moments(m));
             let (s, d, a, t) = (
