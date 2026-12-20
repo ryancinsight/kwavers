@@ -12,7 +12,7 @@ use rand::SeedableRng;
 
 #[test]
 fn test_normalize() {
-    let v = normalize([3.0, 4.0, 0.0]);
+    let v = normalize([3.0, 4.0, 0.0].map(Dimensionless::from_base)).map(Dimensionless::into_base);
     assert!((v[0] - 0.6).abs() < 1e-6);
     assert!((v[1] - 0.8).abs() < 1e-6);
     assert!((v[2] - 0.0).abs() < 1e-6);
@@ -20,7 +20,11 @@ fn test_normalize() {
 
 #[test]
 fn test_cross_product() {
-    let v = cross([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]);
+    let v = cross(
+        [1.0, 0.0, 0.0].map(Dimensionless::from_base),
+        [0.0, 1.0, 0.0].map(Dimensionless::from_base),
+    )
+    .map(Dimensionless::into_base);
     assert!((v[0] - 0.0).abs() < 1e-6);
     assert!((v[1] - 0.0).abs() < 1e-6);
     assert!((v[2] - 1.0).abs() < 1e-6);
@@ -29,7 +33,7 @@ fn test_cross_product() {
 #[test]
 fn test_sample_isotropic_direction() {
     let mut rng = rand::thread_rng();
-    let dir = sample_isotropic_direction(&mut rng);
+    let dir = sample_isotropic_direction(&mut rng).map(Dimensionless::into_base);
     let len = (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]).sqrt();
     assert!((len - 1.0).abs() < 1e-6);
 }

@@ -91,7 +91,7 @@ pub mod source;
 mod tests;
 
 pub use config::SimulationConfig;
-pub use interfaces::{fresnel_reflectance, InterfaceOutcome};
+pub use interfaces::{fresnel_reflectance, InterfaceOutcome, RefractivePair};
 pub use result::MCResult;
 pub use solver::MonteCarloSolver;
 pub use source::PhotonSource;
