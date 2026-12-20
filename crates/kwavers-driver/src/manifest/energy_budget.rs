@@ -5,8 +5,9 @@
 
 use aequitas::systems::si::quantities::ElectricPotential;
 
-use crate::driver::{LevelChoice, SwitchingScheme, VoltageDerating};
+use crate::driver::{LevelChoice, VoltageDerating};
 use crate::ssot::{CHANNELS_PER_TILE_V2, TX_LANES_V2};
+use crate::DriveMode;
 
 use super::driver_manifest::DriverManifest;
 use super::resistor::ResistorPackage;
@@ -23,14 +24,15 @@ pub struct EnergyBudgetInputs {
     /// Total transducer clamped capacitance (F) charged per cycle.
     pub c_load_f: f64,
     /// Catalogued pulser IC on the board (`find_pulser("HV7355K6-G")` for the v2 board). The
-    /// budget reads its on-resistance, gate charge and gate-drive voltage
+    /// budget reads its drive mode's output stage (on-resistance and peak current of the charge
+    /// and discharge paths), gate charge and gate-drive voltage
     /// ([`crate::PulserIc::operating_point`]) and takes the drive waveform from its supported
-    /// schemes, so none of them can disagree with the part (#1909, #1915).
+    /// schemes, so none of them can disagree with the part (#1909, #1915, #1920).
     pub pulser: &'static crate::PulserIc,
     /// Series damping resistor (Ω) per channel.
     pub r_series_ohm: f64,
     /// Which of the pulser's supported drive waveforms to run (#1875, #1915), resolved per tile
-    /// with [`crate::PulserIc::scheme_for_derated`] at that tile's `V_pp`. The v2 board's HV7355
+    /// with [`crate::PulserIc::mode_for_derated`] at that tile's `V_pp`. The v2 board's HV7355
     /// is a unipolar `0 → +V` part whose only scheme is [`crate::SwitchingScheme::TwoLevel`]; a
     /// bipolar part picks return-to-zero with `LevelChoice::Levels(3)`, and
     /// [`LevelChoice::LowestLoss`] picks its lowest-loss waveform that fits. A choice the part
@@ -71,16 +73,36 @@ pub struct EnergyBudgetReport {
     pub peak_duty_weighted_i_a: f64,
     /// Largest frame duty across the 4 tile profiles (0..=1).
     pub max_frame_duty: f64,
-    /// Drive waveform each tile runs, the pulser's scheme [`EnergyBudgetInputs::drive`] resolved
-    /// at that tile's `V_pp` (#1915); `len() == 4`.
-    pub per_tile_scheme: Vec<SwitchingScheme>,
-    /// Per-tile device-side dissipation (W) from [`crate::driver::pulser_dissipation`].
+    /// Drive mode each tile runs: the pulser's mode for [`EnergyBudgetInputs::drive`] resolved at
+    /// that tile's `V_pp`, with its waveform (`.scheme`), output stage and current rating (#1915,
+    /// #1920); `len() == 4`.
+    pub per_tile_mode: Vec<DriveMode>,
+    /// Largest current one channel's edge asks of the pulser output on each tile,
+    /// `ΔV/(R_on + R_series)` over the charge and discharge paths, as if neither saturated (A)
+    /// (#1920); `len() == 4`.
+    pub per_tile_peak_edge_current_a: Vec<f64>,
+    /// Whether that current exceeds the mode's peak-current figure on either path, so the tile's
+    /// edges are current-limited and its device/resistor split is the saturation-aware one
+    /// ([`crate::OutputPath::series_share`]); what that means for a given part is in
+    /// `per_tile_mode[i].current_rating` (#1920); `len() == 4`.
+    pub per_tile_current_limited: Vec<bool>,
+    /// Time (s) the slower of a channel's charge and discharge edges takes to settle on each
+    /// tile, current-limited or not ([`crate::OutputPath::edge_time_s`]) (#1920); `len() == 4`.
+    pub per_tile_edge_time_s: Vec<f64>,
+    /// Time (s) each tile's waveform gives its edges at the manifest's drive frequency: the dwell
+    /// of its shortest-held level under the default sine-following [`crate::DwellPattern`]
+    /// ([`crate::SwitchingScheme::step_time_s`]); every `per_tile_edge_time_s[i]` is within it,
+    /// the validator refusing a board whose edges cannot finish (#1920); `len() == 4`.
+    pub per_tile_step_time_s: Vec<f64>,
+    /// Per-tile device-side dissipation (W) from [`crate::driver::pulser_dissipation`], with the
+    /// saturation-aware dynamic split on a current-limited tile (#1920).
     /// Thermal-placer weight: each HV tile carries exactly this heat in its IC package, so the
     /// per-tile copper-area allocation must supply a thermal-resistance ceiling below
     /// `θ_jc · per_tile_device_total_w` per channel.
     pub per_tile_device_total_w: Vec<f64>,
     /// Per-tile total pulser loss (W) = dynamic + gate + recovery; the dynamic share is split
-    /// between device and series damping resistor in proportion to `R_on/(R_on+R_series)`.
+    /// between device and series damping resistor in proportion to `R_on/(R_on+R_series)` per
+    /// charge and discharge path, or by the saturation-aware split where the output saturates.
     /// The damping-resistor share is the keystone tying board copper width to the v2 budget.
     pub per_tile_pulser_total_w: Vec<f64>,
     /// Per-tile dissipation in the series damping resistor (W) = `dynamic_series_r` from
@@ -114,15 +136,23 @@ impl DriverManifest {
     /// requires exactly 4 tile profiles, sums the per-tile protocol-load proxy (J·s), and
     /// compares the worst-case duty-weighted peak-tile current `(C_load · V_pp · f · n_ch ·
     /// frame_duty)` against the routed-board ampacity headroom supplied by [`EnergyBudgetInputs`].
+    /// Each tile's per-edge load current is checked against the pulser mode's peak-current
+    /// figure and reported in [`EnergyBudgetReport::per_tile_current_limited`], not refused: the
+    /// catalogued figures are saturation currents, not damage ratings, and a current-limited
+    /// edge is only slower. An edge that cannot settle within its step time
+    /// ([`crate::PulserDissipation::edges_settle`]) is refused, because the load then never
+    /// charges through its full step and neither the `½·C·ΔV²` loss nor the drive amplitude
+    /// holds (#1920).
     /// Returns the aggregated budget on success, `Err` describing the offending channel count
     /// or current overload.
     ///
     /// # Errors
     ///
     /// Returns `Err(String)` when the v2 lane count, tile profile count, electrical inputs, or
-    /// calculated current/ampacity margins violate the manifest contract, or when the pulser
+    /// calculated current/ampacity margins violate the manifest contract, when the pulser
     /// cannot drive [`EnergyBudgetInputs::drive`] at a tile's `V_pp` within its (derated) output
-    /// range.
+    /// range, or when a tile's edges cannot settle within their step time at the manifest's
+    /// drive frequency.
     pub fn validate_v2_energy_budget(
         &self,
         inputs: EnergyBudgetInputs,
@@ -167,14 +197,18 @@ impl DriverManifest {
         // routed copper.
         let mut peak_i_a = 0.0_f64;
         let mut max_duty = 0.0_f64;
-        let mut per_tile_scheme = Vec::with_capacity(self.tile_profiles.len());
+        let mut per_tile_mode = Vec::with_capacity(self.tile_profiles.len());
+        let mut per_tile_edge_i_a = Vec::with_capacity(self.tile_profiles.len());
+        let mut per_tile_limited = Vec::with_capacity(self.tile_profiles.len());
+        let mut per_tile_edge_s = Vec::with_capacity(self.tile_profiles.len());
+        let mut per_tile_step_s = Vec::with_capacity(self.tile_profiles.len());
         let mut per_tile_device_w = Vec::with_capacity(self.tile_profiles.len());
         let mut per_tile_pulser_w = Vec::with_capacity(self.tile_profiles.len());
         let mut per_tile_resistor_w = Vec::with_capacity(self.tile_profiles.len());
         for (tile, profile) in self.tile_profiles.iter().enumerate() {
             let pulser = inputs.pulser;
-            let scheme = pulser
-                .scheme_for_derated(
+            let mode = pulser
+                .mode_for_derated(
                     inputs.drive,
                     ElectricPotential::from_base(profile.vpp_v),
                     inputs.voltage_derating,
@@ -190,13 +224,13 @@ impl DriverManifest {
                         self.hv_board
                     )
                 })?;
-            per_tile_scheme.push(scheme);
+            per_tile_mode.push(*mode);
             let i_pulse = inputs.c_load_f * profile.vpp_v * self.frequency_hz;
             let i_tile = i_pulse * (CHANNELS_PER_TILE_V2 as f64);
             peak_i_a = peak_i_a.max(i_tile);
             max_duty = max_duty.max(profile.frame_duty());
             let op = pulser.operating_point(
-                scheme,
+                mode,
                 self.frequency_hz,
                 profile.frame_duty(),
                 inputs.c_load_f,
@@ -204,9 +238,27 @@ impl DriverManifest {
                 inputs.r_series_ohm,
             );
             let d = crate::driver::pulser_dissipation(&op);
+            if !d.edges_settle() {
+                return Err(format!(
+                    "{} edges on tile {tile} take {:.3e} s to settle (peak {:.3} A asked, \
+                     current-limited: {}) but {:?} at {} Hz gives each edge {:.3e} s on {}",
+                    pulser.part_number,
+                    d.edge_time_s,
+                    d.peak_edge_current_a,
+                    d.current_limited,
+                    mode.scheme,
+                    self.frequency_hz,
+                    d.step_time_s,
+                    self.hv_board
+                ));
+            }
+            per_tile_edge_s.push(d.edge_time_s);
+            per_tile_step_s.push(d.step_time_s);
             per_tile_device_w.push(d.device_total);
             per_tile_pulser_w.push(d.dynamic_total + d.gate + d.recovery);
             per_tile_resistor_w.push(d.dynamic_series_r);
+            per_tile_edge_i_a.push(d.peak_edge_current_a);
+            per_tile_limited.push(d.current_limited);
         }
         let peak_duty_weighted_i_a = peak_i_a * max_duty;
         // Stack-level gate fires first: if both the routed-ampacity headroom and the per-tile
@@ -242,7 +294,11 @@ impl DriverManifest {
             peak_i_a,
             peak_duty_weighted_i_a,
             max_frame_duty: max_duty,
-            per_tile_scheme,
+            per_tile_mode,
+            per_tile_peak_edge_current_a: per_tile_edge_i_a,
+            per_tile_current_limited: per_tile_limited,
+            per_tile_edge_time_s: per_tile_edge_s,
+            per_tile_step_time_s: per_tile_step_s,
             per_tile_device_total_w: per_tile_device_w,
             per_tile_pulser_total_w: per_tile_pulser_w,
             per_tile_resistor_w,

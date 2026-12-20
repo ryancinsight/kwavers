@@ -138,6 +138,8 @@ pub struct GenericFdtdSolver<T> {
     pub(crate) source_handler: SourceHandler,
     pub(crate) dynamic_sources: Vec<(Arc<dyn Source>, Array3<f64>)>,
     pub(crate) source_injection_modes: Vec<SourceInjectionMode>,
+    pub(crate) temporal_sources: Vec<Option<kwavers_source::PreparedChannels>>,
+    pub(crate) boundary_samples: Vec<f64>,
     pub sensor_recorder: SensorRecorder,
 
     // State
@@ -164,6 +166,19 @@ pub struct GenericFdtdSolver<T> {
     /// When present its unrelaxed modulus replaces `rho_c_squared` in the
     /// pressure update and its memory fields are advanced each step.
     pub(crate) absorption: Option<super::absorption::RelaxationAbsorption>,
+
+    /// DRP derivative operator (Pinton 2026), `None` for the classical
+    /// Taylor path. When present it replaces `leapfrog_operator` in the
+    /// staggered gradient/divergence calls; the pair is an exact
+    /// negative-adjoint pair, so the leapfrog's energy property is
+    /// preserved.
+    pub(crate) drp_operator: Option<super::drp_derivative::DrpDerivative>,
+
+    /// SPLAT absorption state, `None` unless
+    /// `FdtdAbsorption::Splat` is configured on a lossy medium. Carries
+    /// no persistent full-grid fields; its filter is applied to the
+    /// pressure after each staggered pressure update.
+    pub(crate) splat_absorption: Option<super::absorption::SplatAbsorption>,
 
     // Nonlinear Westervelt fields
     pub(crate) p_prev: Option<T>,
@@ -221,12 +236,16 @@ impl<T: std::fmt::Debug> std::fmt::Debug for GenericFdtdSolver<T> {
             .field("source_handler", &self.source_handler)
             .field("dynamic_sources", &(self.dynamic_sources.len()))
             .field("source_injection_modes", &self.source_injection_modes)
+            .field("temporal_sources", &self.temporal_sources.len())
+            .field("boundary_samples", &self.boundary_samples.len())
             .field("sensor_recorder", &self.sensor_recorder)
             .field("time_step_index", &self.time_step_index)
             .field("fields", &self.fields)
             .field("materials", &self.materials)
             .field("rho_c_squared", &self.rho_c_squared)
             .field("absorption", &self.absorption)
+            .field("drp_operator", &self.drp_operator)
+            .field("splat_absorption", &self.splat_absorption)
             .field("p_prev", &self.p_prev)
             .field("nl_scratch", &self.nl_scratch)
             .field("nl_coeff", &self.nl_coeff)

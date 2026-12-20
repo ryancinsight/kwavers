@@ -3,10 +3,10 @@
 
 use aequitas::systems::si::quantities::ElectricPotential;
 
-use crate::driver::{pulser_dissipation, LevelChoice, SwitchingScheme};
+use crate::driver::{pulser_dissipation, LevelChoice, SwitchingScheme, VoltageDerating};
 
 use super::catalog::available_pulsers;
-use super::pulser_ic::{board_area_per_n_channels_mm2, StockStatus};
+use super::pulser_ic::{board_area_per_n_channels_mm2, CurrentRating, StockStatus};
 
 /// Comparison result between two pulser ICs for a given operating point.
 #[derive(Debug, Clone)]
@@ -23,8 +23,19 @@ pub struct PulserComparison {
     pub total_pkg_area_mm2: f64,
     /// Drive waveform the IC was evaluated with (#1875).
     pub scheme: SwitchingScheme,
-    /// Total power dissipated across all ICs at the operating point (W).
+    /// Total power dissipated across all ICs at the operating point (W), with the dynamic loss
+    /// split by the saturation-aware model when the output is current-limited (#1920).
     pub total_dissipation_w: f64,
+    /// Largest current one channel's edge asks of the output, `ΔV/(R_on + 56 Ω)`, as if it did
+    /// not saturate (A) (#1920).
+    pub peak_edge_current_a: f64,
+    /// Whether that current exceeds the mode's peak-current figure on the charge or the discharge
+    /// path, so the output is current-limited at this operating point (#1920).
+    pub current_limited: bool,
+    /// What the part's peak-current figure guarantees: with
+    /// [`CurrentRating::GuaranteedMinimum`] `current_limited` means "may saturate", with
+    /// [`CurrentRating::Limit`] it means "does" (#1920).
+    pub current_rating: CurrentRating,
     /// True if the IC includes an integrated beamforming delay block.
     pub beamformer_integrated: bool,
     /// True if the IC includes an integrated T/R switch.
@@ -43,7 +54,10 @@ pub struct PulserComparison {
 /// its lowest-loss waveform among those whose `v_pp` swing fits its output rails
 /// ([`super::PulserIc::scheme_for`]). `v_pp` is the drive's peak-to-peak swing, the quantity the
 /// loss model uses, so a ±100 V part qualifies up to 200 Vpp and a `0 to +150 V` part up to
-/// 150 Vpp (#1909).
+/// 150 Vpp (#1909). Each part's load current is checked against its drive mode's peak-current
+/// figure and reported in [`PulserComparison::current_limited`]; a current-limited part stays a
+/// candidate, since saturating is not a damage rating, and its device loss is the
+/// saturation-aware split (#1920).
 /// Returns a list of viable candidates ranked by composite score (lower is better).
 #[must_use]
 pub fn compare_pulsers(
@@ -79,11 +93,15 @@ pub fn compare_pulsers_at_levels(
         .iter()
         .filter(|ic| ic.stock_status == StockStatus::Active)
         .filter(|ic| ic.f_max_mhz >= f_drive_mhz)
-        .filter_map(|ic| ic.scheme_for(levels, v_pp).map(|scheme| (ic, scheme)))
-        .map(|(ic, scheme)| {
+        .filter_map(|ic| {
+            ic.mode_for_derated(levels, v_pp, VoltageDerating::NONE)
+                .map(|mode| (ic, mode))
+        })
+        .map(|(ic, mode)| {
             let ics_required = n_channels.div_ceil(ic.channels);
+            let scheme = mode.scheme;
             let op = ic.operating_point(
-                scheme,
+                mode,
                 f_drive_mhz * 1.0e6,
                 duty,
                 c_load_pf * 1.0e-12,
@@ -142,6 +160,9 @@ pub fn compare_pulsers_at_levels(
                 total_pkg_area_mm2,
                 scheme,
                 total_dissipation_w,
+                peak_edge_current_a: diss.peak_edge_current_a,
+                current_limited: diss.current_limited,
+                current_rating: mode.current_rating,
                 beamformer_integrated,
                 tr_switch_integrated,
                 charge_recycling_enabled: scheme.cr_efficiency() > 0.0,

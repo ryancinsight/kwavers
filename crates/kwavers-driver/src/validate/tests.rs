@@ -262,9 +262,81 @@ fn validate_against_budget_produces_full_report_for_v2() {
     assert!(v.axial_extent_mm > 0.0 && v.lateral_extent_mm > 0.0);
     // Article-class ~half-wavelength pitch ⇒ grating-lobe-free over ±90°.
     assert!(v.grating_lobe_free);
-    // Four kwavers safety checks aggregated; margin vector mirrors the 4 tiles.
-    assert_eq!(v.report.checks.len(), 4);
+    // Four kwavers safety checks, then the two pulser-edge rows (#1920); margin vector mirrors
+    // the 4 tiles.
+    assert_eq!(v.report.checks.len(), 6);
     assert_eq!(v.resistor_margin_w.len(), 4);
+}
+
+/// #1920: the report surfaces the budget's current-limited flag without failing on it (the
+/// HV7355 board's edges ask 2.54 A of a 1.5 A output on every tile but settle in about 15 ns of
+/// 250 ns), and fails a report whose edges do not settle within their step time.
+#[test]
+fn validate_against_budget_surfaces_current_limiting_and_fails_unsettled_edges() {
+    use crate::ssot::{CHECK_CURRENT_LIMITED_NAME, CHECK_EDGE_SETTLE_NAME};
+    let m = four_tile_v2_manifest();
+    let budget = v2_budget(&m);
+    let row = |v: &crate::validate::KwaversBeamValidation, name: &str| {
+        v.report
+            .checks
+            .iter()
+            .find(|c| c.name == name)
+            .cloned()
+            .expect("row present")
+    };
+    let v = validate_against_budget(&m, &budget).expect("v2 validation");
+    let limited = row(&v, CHECK_CURRENT_LIMITED_NAME);
+    assert_eq!((limited.value, limited.limit), (4.0, 4.0));
+    assert!(limited.pass && v.report.all_pass, "{:?}", v.report);
+    let settle = row(&v, CHECK_EDGE_SETTLE_NAME);
+    assert!(
+        settle.pass && settle.value > 0.0 && settle.value < 0.1,
+        "{settle:?}"
+    );
+
+    // A report (hand-built, or from an older validator) whose tile-2 edge outlasts its step.
+    let mut slow = budget.clone();
+    slow.per_tile_edge_time_s[2] = 1.2 * slow.per_tile_step_time_s[2];
+    let v = validate_against_budget(&m, &slow).expect("v2 validation");
+    let settle = row(&v, CHECK_EDGE_SETTLE_NAME);
+    assert!(
+        !settle.pass && (settle.value - 1.2).abs() < 1e-12,
+        "{settle:?}"
+    );
+    assert!(!v.report.all_pass);
+    slow.per_tile_step_time_s[1] = f64::NAN;
+    let v = validate_against_budget(&m, &slow).expect("v2 validation");
+    assert!(
+        !row(&v, CHECK_EDGE_SETTLE_NAME).pass,
+        "a NaN step time fails"
+    );
+
+    // Short or empty per-tile lists fail both rows instead of checking only the tiles they hold
+    // (judge round 2 on #1936: an empty list passed with a ratio of 0).
+    let shorten: [fn(&mut crate::manifest::EnergyBudgetReport); 4] = [
+        |b| b.per_tile_edge_time_s.clear(),
+        |b| b.per_tile_step_time_s.truncate(2),
+        |b| b.per_tile_current_limited.clear(),
+        |b| {
+            b.per_tile_edge_time_s.clear();
+            b.per_tile_step_time_s.clear();
+            b.per_tile_current_limited.clear();
+        },
+    ];
+    for (i, cut) in shorten.into_iter().enumerate() {
+        let mut short = budget.clone();
+        cut(&mut short);
+        let v = validate_against_budget(&m, &short).expect("v2 validation");
+        let (settle, limited) = (
+            row(&v, CHECK_EDGE_SETTLE_NAME),
+            row(&v, CHECK_CURRENT_LIMITED_NAME),
+        );
+        assert!(
+            !settle.pass && !limited.pass,
+            "case {i}: {settle:?} {limited:?}"
+        );
+        assert!(!v.report.all_pass, "case {i}");
+    }
 }
 
 #[test]

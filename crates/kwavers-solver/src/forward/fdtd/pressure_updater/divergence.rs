@@ -23,6 +23,21 @@ impl FdtdSolver {
     /// - Propagates any [`crate::KwaversError`] returned by called functions.
     ///
     pub(crate) fn compute_divergence_components_staggered(&mut self) -> KwaversResult<()> {
+        if let Some(drp) = &self.drp_operator {
+            drp.divergence_into(Axis::X, self.fields.ux.view(), self.dvx_scratch.view_mut());
+            drp.divergence_into(Axis::Y, self.fields.uy.view(), self.dvy_scratch.view_mut());
+            drp.divergence_into(
+                Axis::Z,
+                self.fields.uz.view(),
+                self.divergence_scratch.view_mut(),
+            );
+            if let Some(ref mut cpml) = self.cpml_boundary {
+                cpml.update_and_apply_v_gradient_correction(&mut self.dvx_scratch, 0);
+                cpml.update_and_apply_v_gradient_correction(&mut self.dvy_scratch, 1);
+                cpml.update_and_apply_v_gradient_correction(&mut self.divergence_scratch, 2);
+            }
+            return Ok(());
+        }
         self.leapfrog_operator.divergence_into(
             Axis::X,
             self.fields.ux.view(),

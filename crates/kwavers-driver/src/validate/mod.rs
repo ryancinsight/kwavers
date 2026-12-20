@@ -15,6 +15,8 @@
 //! * `kwavers_beam` — the driver→transducer beam-validation seam: the typed [`KwaversBeamStep`] the
 //!   `kwavers-transducer` simulator consumes, [`manifest_to_kwavers_beam_step`], the
 //!   [`KwaversBeamValidation`] prediction set, and [`validate_against_budget`].
+//! * `pulser_edges` — [`pulser_edge_checks`], the edge-settling check and current-limited flag
+//!   both kwavers-side reports carry (#1920).
 //! * `transmission_line` — λ/10 trace-length check ([`check_transmission_line_lengths`],
 //!   [`transmission_line_threshold_mm`], [`TransmissionLineViolation`]). Covers PCB design
 //!   article mistake #7: traces that exceed λ/10 behave as antennas and require controlled
@@ -26,6 +28,7 @@
 mod board_checks;
 mod check;
 mod kwavers_beam;
+mod pulser_edges;
 mod transmission_line;
 
 #[cfg(test)]
@@ -39,6 +42,7 @@ pub use check::{Check, PhysicsReport};
 pub use kwavers_beam::{
     manifest_to_kwavers_beam_step, validate_against_budget, KwaversBeamStep, KwaversBeamValidation,
 };
+pub use pulser_edges::pulser_edge_checks;
 pub use transmission_line::{
     check_transmission_line_lengths, transmission_line_threshold_mm, TransmissionLineViolation,
 };

@@ -118,9 +118,9 @@ pub fn thermally_derated_efficiency(
     p_acoustic_w: f64,
 ) -> f64 {
     let t_ref_k = 298.0; // 25 °C
-    let r_on_hot = op.r_on_ohm * (1.0 + alpha_per_k * (t_j_k - t_ref_k).max(0.0));
+    let hot_factor = 1.0 + alpha_per_k * (t_j_k - t_ref_k).max(0.0);
     let op_hot = PulserOp {
-        r_on_ohm: r_on_hot,
+        output: op.output.with_r_on_scaled(hot_factor),
         ..*op
     };
     let d = pulser_dissipation(&op_hot);

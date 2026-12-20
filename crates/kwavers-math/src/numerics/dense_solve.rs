@@ -16,7 +16,7 @@ use kwavers_core::error::{KwaversError, KwaversResult};
 /// Returns [`KwaversError::InvalidInput`] if the matrix is singular. `context`
 /// names the system in that message, since the caller knows what it was solving
 /// and this function does not.
-pub(crate) fn solve_in_place(
+pub fn solve_in_place(
     matrix: &mut [f64],
     rhs: &mut [f64],
     n: usize,

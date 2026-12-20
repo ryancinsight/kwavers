@@ -12,8 +12,9 @@ fn op() -> PulserOp {
         c_load_f: 50e-12,
         v_pp: 150.0,
         scheme: SwitchingScheme::TwoLevel,
-        r_on_ohm: 8.0,      // HV7355 P-channel on-resistance
-        r_series_ohm: 56.0, // series damping resistor
+        dwell: DwellPattern::default(),
+        output: OutputStage::resistive(8.0), // HV7355 P-channel on-resistance, unsaturated
+        r_series_ohm: 56.0,                  // series damping resistor
         q_g_c: 20e-9,
         v_gate: 5.0,
         q_rr_c: 5e-9,
@@ -174,7 +175,7 @@ fn sweep_produces_n_points() {
         5,
         50e-12,
         150.0,
-        8.0,
+        OutputStage::resistive(8.0),
         56.0,
         20e-9,
         5.0,
@@ -205,7 +206,7 @@ fn find_best_freq_returns_min_loss() {
         5,
         50e-12,
         150.0,
-        8.0,
+        OutputStage::resistive(8.0),
         56.0,
         20e-9,
         5.0,
@@ -238,8 +239,18 @@ fn compare_driver_ics_ranks_by_efficiency() {
         TemperatureDifference::from_unit::<Kelvin>(40.0),
         1.0,
         &[
-            ("HV7355", 8.0, 20e-9, SwitchingScheme::TwoLevel),
-            ("STHV748S", 3.5, 30e-9, SwitchingScheme::TwoLevel),
+            (
+                "HV7355",
+                OutputStage::resistive(8.0),
+                20e-9,
+                SwitchingScheme::TwoLevel,
+            ),
+            (
+                "STHV748S",
+                OutputStage::resistive(3.5),
+                30e-9,
+                SwitchingScheme::TwoLevel,
+            ),
         ],
     );
     assert_eq!(comps.len(), 2);
@@ -357,7 +368,20 @@ fn sweep_and_ic_comparison_follow_the_scheme() {
     let limit = TemperatureDifference::from_unit::<Kelvin>(40.0);
     let sweep = |s| {
         sweep_driver_loss(
-            1.0e6, 3.0e6, 3, 50e-12, 150.0, 8.0, 56.0, 20e-9, 5.0, 5e-9, 0.05, limit, 1.0, s,
+            1.0e6,
+            3.0e6,
+            3,
+            50e-12,
+            150.0,
+            OutputStage::resistive(8.0),
+            56.0,
+            20e-9,
+            5.0,
+            5e-9,
+            0.05,
+            limit,
+            1.0,
+            s,
         )
     };
     let (two, rtz) = (
@@ -378,8 +402,18 @@ fn sweep_and_ic_comparison_follow_the_scheme() {
         limit,
         1.0,
         &[
-            ("2L", 8.0, 20e-9, SwitchingScheme::TwoLevel),
-            ("RTZ", 8.0, 20e-9, SwitchingScheme::ReturnToZero),
+            (
+                "2L",
+                OutputStage::resistive(8.0),
+                20e-9,
+                SwitchingScheme::TwoLevel,
+            ),
+            (
+                "RTZ",
+                OutputStage::resistive(8.0),
+                20e-9,
+                SwitchingScheme::ReturnToZero,
+            ),
         ],
     );
     assert!((comps[1].device_w - 0.5 * comps[0].device_w).abs() < 1e-12);

@@ -1,0 +1,130 @@
+//! #1920: the energy budget checks each edge's load current against the pulser's per-mode
+//! current figure and splits the dynamic loss with a saturation-aware model, through the charge
+//! (source) and discharge (sink) paths separately.
+
+use super::tests::four_tile_v2_manifest;
+use super::{DriverManifest, EnergyBudgetInputs, EnergyBudgetReport, ResistorPackage};
+use crate::{find_pulser, LevelChoice, VoltageDerating};
+
+const R_SERIES: f64 = 56.0;
+const C_LOAD: f64 = 50e-12;
+
+fn inputs(pn: &str) -> EnergyBudgetInputs {
+    EnergyBudgetInputs {
+        c_load_f: C_LOAD,
+        pulser: find_pulser(pn).expect("catalogued"),
+        r_series_ohm: R_SERIES,
+        drive: LevelChoice::LowestLoss,
+        voltage_derating: VoltageDerating::NONE,
+        ampacity_headroom_a: 8.0,
+        damping_footprint: ResistorPackage::Smd4527,
+    }
+}
+
+fn budget(m: &DriverManifest, pn: &str) -> Result<EnergyBudgetReport, String> {
+    m.validate_v2_energy_budget(inputs(pn))
+}
+
+/// Share of one edge's `½·C·ΔV²` loss taken by `R_series` when the switch delivers at most
+/// `i_sat` and has on-resistance `r_on` below it (hand derivation, independent of the crate):
+/// the load charges at the constant current `i_sat` until the remaining step falls to
+/// `v₁ = i_sat·(r_on + R_series)`, then exponentially through `r_on + R_series`. The resistor
+/// takes `i_sat·R_series·C·(ΔV − v₁)` in the first phase and `½·C·v₁²·R_series/(r_on +
+/// R_series)` in the second, i.e. `R_series·i_sat·(2ΔV − v₁)/ΔV²` of the edge loss.
+fn series_share(step: f64, r_on: f64, i_sat: f64) -> f64 {
+    let r = r_on + R_SERIES;
+    if step / r <= i_sat {
+        R_SERIES / r
+    } else {
+        R_SERIES * i_sat * (2.0 * step - i_sat * r) / (step * step)
+    }
+}
+
+/// HV7355 at 150 Vpp through 56 Ω asks 150/(8 + 56) = 2.34 A of its P-channel and
+/// 150/(3 + 56) = 2.54 A of its N-channel, above their guaranteed 1.4 A and 1.5 A saturation
+/// currents (Microchip HV7355 data sheet, P- and N-channel "Output saturation current", MC = 1).
+/// The outputs current-limit, so the device carries far more than the `R_on/(R_on + R_series)`
+/// share of the dynamic loss the old split charged it with: the resistor takes 76 % of it, not
+/// 87.5 %.
+#[test]
+fn hv7355_150vpp_resistor_share_is_saturation_aware() {
+    let m = four_tile_v2_manifest();
+    let hv = budget(&m, "HV7355K6-G").expect("150 Vpp fits 0 to +150 V");
+    for (i, profile) in m.tile_profiles.iter().enumerate() {
+        let (d, f, v) = (profile.frame_duty(), m.frequency_hz, profile.vpp_v);
+        let dynamic = d * f * C_LOAD * v * v; // two-level: C·V_pp² per cycle
+                                              // Half the dynamic loss is dissipated on rising edges (P-channel, 8 Ω, 1.4 A min.), half
+                                              // on falling edges (N-channel, 3 Ω, 1.5 A min.).
+        let share = 0.5 * (series_share(v, 8.0, 1.4) + series_share(v, 3.0, 1.5));
+        assert!((share - 0.761_364).abs() < 1e-6, "{share}");
+        let resistor = dynamic * share;
+        assert!(
+            (hv.per_tile_resistor_w[i] - resistor).abs() <= 1e-12 * resistor,
+            "tile {i}: {} vs {resistor}",
+            hv.per_tile_resistor_w[i]
+        );
+    }
+}
+
+/// The same HV7355 board is flagged: every tile's edges ask 150/(3 + 56) = 2.54 A of the N-channel
+/// (2.34 A of the P-channel), above the pulse mode's guaranteed 1.5 A / 1.4 A. HV7360's
+/// "±2.5A Source and Sink Minimum Pulse Current" covers the 150/(6 + 56) = 2.42 A its
+/// two-level edges ask, so it is not.
+#[test]
+fn energy_budget_flags_a_current_limited_pulser() {
+    let m = four_tile_v2_manifest();
+    let hv = budget(&m, "HV7355K6-G").expect("150 Vpp fits 0 to +150 V");
+    for i in 0..4 {
+        assert!(hv.per_tile_current_limited[i], "tile {i}");
+        let edge = hv.per_tile_peak_edge_current_a[i];
+        assert!((edge - 150.0 / 59.0).abs() < 1e-12, "tile {i}: {edge}");
+        assert_eq!(
+            hv.per_tile_mode[i].current_rating,
+            crate::CurrentRating::GuaranteedMinimum
+        );
+    }
+    let hv7360 = m
+        .validate_v2_energy_budget(EnergyBudgetInputs {
+            drive: LevelChoice::Levels(2),
+            ..inputs("HV7360")
+        })
+        .expect("150 Vpp fits ±100 V");
+    assert!(hv7360.per_tile_current_limited.iter().all(|&l| !l));
+    assert!(hv7360
+        .per_tile_peak_edge_current_a
+        .iter()
+        .all(|&i| (i - 150.0 / 62.0).abs() < 1e-12));
+}
+
+/// The article-class HV7355 board is current-limited but its edges settle: the slower
+/// (P-channel) edge takes about 15 ns of the 250 ns half period at 2 MHz, and the report carries
+/// both times.
+#[test]
+fn current_limited_edges_that_settle_are_reported_not_refused() {
+    let m = four_tile_v2_manifest();
+    let hv = budget(&m, "HV7355K6-G").expect("edges settle at 50 pF");
+    for i in 0..4 {
+        assert!(hv.per_tile_current_limited[i], "tile {i}");
+        assert_eq!(hv.per_tile_step_time_s[i], 0.5 / m.frequency_hz);
+        let edge = hv.per_tile_edge_time_s[i];
+        assert!(edge > 10e-9 && edge < 20e-9, "tile {i}: {edge}");
+    }
+}
+
+/// A 3 nF load through 2 Ω: HV7355's P-channel slews at 1.4 A for
+/// `C·ΔV/I = 3 nF·(150 − 14)/1.4 = 291 ns`, past the 250 ns half period at 2 MHz, so the load
+/// never reaches the rail and the board is refused rather than reported with a `½·C·ΔV²` loss it
+/// does not dissipate.
+#[test]
+fn energy_budget_refuses_an_edge_that_cannot_settle() {
+    let m = four_tile_v2_manifest();
+    let err = m
+        .validate_v2_energy_budget(EnergyBudgetInputs {
+            c_load_f: 3e-9,
+            r_series_ohm: 2.0,
+            ampacity_headroom_a: 1.0e3,
+            ..inputs("HV7355K6-G")
+        })
+        .expect_err("a 291 ns slew cannot finish in a 250 ns step");
+    assert!(err.contains("settle") && err.contains("tile 0"), "{err}");
+}

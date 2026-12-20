@@ -1,4 +1,5 @@
-//! The [`PulserIc`] datasheet record, its per-scheme [`DriveMode`] rows, the [`StockStatus`]
+//! The [`PulserIc`] datasheet record, its per-scheme [`DriveMode`] rows (output stage and
+//! [`CurrentRating`]), the [`StockStatus`]
 //! availability enum, and the per-IC derived property accessors (pin capacitance, supply/signal pin counts, decoupling, package and board
 //! area). All fields are `&'static str` / scalar / `&'static [_]`, so `PulserIc` is fully
 //! const-constructible — the catalog table is a compile-time `static`.
@@ -6,7 +7,8 @@
 use aequitas::systems::si::quantities::ElectricPotential;
 
 use crate::driver::{
-    select_scheme, LevelChoice, PulserOp, SwitchingScheme, VoltageDerating, VoltageRange,
+    select_scheme, LevelChoice, OutputStage, PulserOp, SwitchingScheme, VoltageDerating,
+    VoltageRange,
 };
 
 /// Clamp/body-diode reverse-recovery charge (C) the loss model assumes for every catalogued part;
@@ -14,18 +16,53 @@ use crate::driver::{
 /// this one model estimate through [`PulserIc::operating_point`].
 const Q_RR_MODEL_C: f64 = 5.0e-9;
 
-/// One drive waveform an IC supports and the peak output current its datasheet gives for it.
+/// What a datasheet's peak output-current figure guarantees (#1920).
 ///
-/// The current is per scheme because a part's output stage is configured differently per
-/// waveform: STHVUP32 parallels its four half-bridges for 3-level drive (±800 mA) but drives them
-/// independently for 5-level drive, ±400 mA at most (#1915).
+/// None of the catalogued figures is an absolute-maximum (damage) rating: each says how much
+/// current the output stage delivers before it saturates, so a load asking for more is
+/// current-limited, not destroyed. The kind says how certain that is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CurrentRating {
+    /// A tested minimum ("min." column): every part delivers at least this much, so a load that
+    /// asks for no more is never current-limited, and one that asks for more may be. The
+    /// saturation-aware loss split at this figure bounds the device's share from above.
+    GuaranteedMinimum,
+    /// A typical or unqualified headline figure: a typical part saturates at about this current,
+    /// but individual parts may deliver less.
+    Typical,
+    /// A designed or programmed limit the output does not exceed (e.g. STHVUP32's per
+    /// half-bridge 200 mA): a load asking for more is current-limited at exactly this figure.
+    Limit,
+}
+
+/// One drive waveform an IC supports, with the output stage that drives it: each path's
+/// on-resistance and the peak current the datasheet gives for it (#1915, #1920).
+///
+/// Current and on-resistance are per mode because a part's output stage is configured
+/// differently per waveform or mode pin: STHVUP32 parallels its four half-bridges for 3-level
+/// drive (±800 mA) but uses at most two per level in 5-level drive (±400 mA, about twice the
+/// on-resistance), and HV7355's `MC = 0` continuous-wave mode drops to ±0.5 A at 18 Ω.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DriveMode {
     /// The waveform; a [`SwitchingScheme::MultiLevel`] entry carries its charge-recycling
     /// efficiency (#1875).
     pub scheme: SwitchingScheme,
-    /// Peak source/sink output current per channel in this waveform (A).
-    pub peak_current_a: f64,
+    /// Charge (source) and discharge (sink) paths: on-resistance and peak current per channel.
+    pub output: OutputStage,
+    /// What the peak-current figures guarantee.
+    pub current_rating: CurrentRating,
+}
+
+impl DriveMode {
+    /// The smaller of the source and sink peak currents (A): the most current this mode
+    /// delivers on every edge.
+    #[must_use]
+    pub fn peak_current_a(&self) -> f64 {
+        self.output
+            .source
+            .peak_current_a
+            .min(self.output.sink.peak_current_a)
+    }
 }
 
 /// Ultrasound pulser IC parametric model.
@@ -41,12 +78,11 @@ pub struct PulserIc {
     /// [`VoltageRange::unipolar`], `0 to ±100 V` [`VoltageRange::bipolar`]); a drive's `V_pp` is
     /// compared with it through [`PulserIc::scheme_for`] (#1909).
     pub output_range: VoltageRange,
-    /// Output on-resistance per channel, charge path (Ω).
-    pub r_on_ohm: f64,
-    /// Output on-resistance per channel, discharge path (Ω).
-    pub r_on_disch_ohm: f64,
     /// Drive waveforms the IC supports, from its datasheet, ordered by level count, each with its
-    /// peak output current ([`DriveMode`], #1915).
+    /// output stage: on-resistance and peak output current of the charge and discharge paths
+    /// ([`DriveMode`], #1915, #1920). Where a part has several modes for one waveform (HV7355's
+    /// `MC` pin), the full-current mode is listed first and is the one the scheme selectors
+    /// pick.
     pub drive_modes: &'static [DriveMode],
     /// Integrated T/R switch for receive mode.
     pub tr_switch: bool,
@@ -85,19 +121,22 @@ pub struct PulserIc {
 }
 
 impl PulserIc {
-    /// The supported drive waveforms, in [`PulserIc::drive_modes`] order.
+    /// The supported drive waveforms, each once, in [`PulserIc::drive_modes`] order. A part with
+    /// several modes for one waveform (HV7355's pulse and CW modes, both two-level) lists that
+    /// waveform once; its other modes are reached through [`PulserIc::drive_modes`] (#1920).
     pub fn schemes(&self) -> impl Iterator<Item = SwitchingScheme> + '_ {
-        self.drive_modes.iter().map(|m| m.scheme)
-    }
-
-    /// Peak output current per channel (A) the datasheet gives for `scheme`, or `None` when the
-    /// IC does not support it (#1915).
-    #[must_use]
-    pub fn peak_current_a(&self, scheme: SwitchingScheme) -> Option<f64> {
         self.drive_modes
             .iter()
-            .find(|m| m.scheme == scheme)
-            .map(|m| m.peak_current_a)
+            .enumerate()
+            .filter(|&(i, m)| !self.drive_modes[..i].iter().any(|e| e.scheme == m.scheme))
+            .map(|(_, m)| m.scheme)
+    }
+
+    /// The first-listed mode driving `scheme` (its full-current mode), or `None` when the IC
+    /// does not support it (#1920).
+    #[must_use]
+    pub fn drive_mode(&self, scheme: SwitchingScheme) -> Option<&'static DriveMode> {
+        self.drive_modes.iter().find(|m| m.scheme == scheme)
     }
 
     /// Largest number of output levels the IC drives (0 if it lists no scheme).
@@ -141,14 +180,30 @@ impl PulserIc {
         )
     }
 
+    /// The [`DriveMode`] of [`PulserIc::scheme_for_derated`]'s scheme
+    /// ([`PulserIc::drive_mode`]), carrying the output stage the loss model and the current
+    /// check use (#1920).
+    #[must_use]
+    pub fn mode_for_derated(
+        &self,
+        choice: LevelChoice,
+        v_pp: ElectricPotential,
+        derating: VoltageDerating,
+    ) -> Option<&'static DriveMode> {
+        self.scheme_for_derated(choice, v_pp, derating)
+            .and_then(|s| self.drive_mode(s))
+    }
+
     /// The loss-model operating point of one channel of this IC driving `c_load_f` through `v_pp`
-    /// with `scheme` behind an `r_series_ohm` damping resistor. On-resistance, gate charge and
-    /// gate-drive voltage come from the catalog, so every caller evaluates a part the same way
-    /// (#1915). `scheme` is taken as given; pick it with [`PulserIc::scheme_for`].
+    /// in `mode` behind an `r_series_ohm` damping resistor. The output stage (on-resistance and
+    /// saturation current of both paths) comes from `mode`, gate charge and gate-drive voltage
+    /// from the catalog, so every caller evaluates a part the same way (#1915, #1920). `mode` is
+    /// taken as given; pick it with [`PulserIc::mode_for_derated`] or from
+    /// [`PulserIc::drive_modes`].
     #[must_use]
     pub fn operating_point(
         &self,
-        scheme: SwitchingScheme,
+        mode: &DriveMode,
         drive_hz: f64,
         duty: f64,
         c_load_f: f64,
@@ -160,8 +215,9 @@ impl PulserIc {
             duty,
             c_load_f,
             v_pp,
-            scheme,
-            r_on_ohm: self.r_on_ohm,
+            scheme: mode.scheme,
+            dwell: crate::DwellPattern::default(),
+            output: mode.output,
             r_series_ohm,
             q_g_c: self.q_g_nc * 1.0e-9,
             v_gate: self.v_gate_v,

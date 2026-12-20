@@ -19,6 +19,7 @@ use crate::physics::acoustic::{f_number, pitch_from_aperture_m, wavelength_m};
 use crate::ssot::*;
 
 use super::check::{Check, PhysicsReport};
+use super::pulser_edges::pulser_edge_checks;
 
 /// Typed pre-step kwavers-transducer consumes. Every field is a scalar this
 /// crate already computes; the kwavers-side simulator reads them verbatim
@@ -311,7 +312,11 @@ fn propagate_beam_step(
 ///    reads verbatim.
 /// 3. Propagate the focused beam through `kwavers-transducer` when the
 ///    `kwavers` feature is enabled, otherwise use the analytical fallback.
-/// 4. Surface predictions + [`PhysicsReport`] aggregation to the caller.
+/// 4. Surface predictions + [`PhysicsReport`] aggregation to the caller: the four beam checks,
+///    then [`crate::validate::pulser_edge_checks`] (a failing check that every tile's pulser
+///    edges settle within their step time, and a never-failing row counting the tiles whose
+///    edges are current-limited, read from [`EnergyBudgetReport::per_tile_current_limited`])
+///    (#1920).
 ///
 /// Returns `Err` if the manifest is not full-stack v2 or the geometry is
 /// non-physical (zero/NaN/inf aperture/frequency/sound-speed).
@@ -363,7 +368,9 @@ pub fn validate_against_budget(
         min_resistor_margin_w
     };
 
-    // 4. Physics checks against article-grade AND safety limits.
+    // 4. Physics checks against article-grade AND safety limits, then the pulser-edge rows: the
+    //    edge-settling check and the current-limited flag (#1920).
+    let [edge_settle, current_limited] = pulser_edge_checks(budget);
     let report = PhysicsReport::new(vec![
         Check::lower(
             CHECK_FOCAL_PRESSURE_NAME,
@@ -397,6 +404,8 @@ pub fn validate_against_budget(
             KWVERS_MIN_RESISTOR_MARGIN_W,
             "W",
         ),
+        edge_settle,
+        current_limited,
     ]);
 
     // Clone the per-tile margin out of `step` before the struct-literal move consumes `step`.

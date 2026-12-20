@@ -3,6 +3,7 @@
 //! figure in the crate goes through the one stepwise-charging formula
 //! [`crate::dynamic_switching_loss_w`] with an explicit waveform instead of an assumed one (#1875).
 
+use super::dwell::DwellPattern;
 use crate::five_level::dynamic_switching_loss_w;
 
 /// Output-level scheme of a pulser drive waveform.
@@ -122,6 +123,30 @@ impl SwitchingScheme {
             self.n_levels(),
             self.cr_efficiency(),
         )
+    }
+
+    /// Voltage step (V) of one edge of this waveform at `v_pp`: `V_pp/(N − 1)`, every level
+    /// being equally spaced (the whole swing for two levels, half for return-to-zero, a quarter
+    /// for five levels). It sets the current an edge asks of the output (#1920). `NaN` for fewer
+    /// than two levels.
+    #[must_use]
+    pub fn edge_step(self, v_pp: f64) -> f64 {
+        match self.n_levels() {
+            n if n >= 2 => v_pp / (n - 1) as f64,
+            _ => f64::NAN,
+        }
+    }
+
+    /// Time (s) the shortest-held level of this waveform gives the edge into it at `freq_hz`,
+    /// before the next level is commanded: `dwell`'s [`DwellPattern::shortest_dwell_fraction`]
+    /// of the period (#1920). Levels are not held equally long in general: the sine-following
+    /// default holds 0 V for `T/6` in a return-to-zero wave and about `T/12.4` in a five-level
+    /// one, against the `T/4` and `T/8` an equal split would give. An edge that has not settled
+    /// by then never reaches its level. `NaN` for fewer than two levels or a pattern that does
+    /// not fit the level count.
+    #[must_use]
+    pub fn step_time_s(self, freq_hz: f64, dwell: DwellPattern) -> f64 {
+        dwell.shortest_dwell_fraction(self.n_levels()) / freq_hz
     }
 
     /// Dynamic loss as a fraction of the two-level `C·V_pp²` per cycle: 1, ½, or

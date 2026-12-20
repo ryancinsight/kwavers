@@ -10,10 +10,11 @@
 //! `kwavers-solver`, which is private to that crate and cannot be reused
 //! from here.
 
+use kwavers_core::error::KwaversResult;
 use kwavers_grid::Grid;
 use kwavers_signal::Signal;
 use kwavers_source::types::SourceFocalProperties;
-use kwavers_source::{Source, SourceField};
+use kwavers_source::{Source, SourceField, TemporalChannel};
 use leto::Array3;
 use std::sync::Arc;
 
@@ -45,6 +46,10 @@ impl Source for ArcSourceAdapter {
 
     fn amplitude(&self, t: f64) -> f64 {
         self.inner.amplitude(t)
+    }
+
+    fn temporal_channels(&self, grid: &Grid) -> KwaversResult<Option<Vec<TemporalChannel>>> {
+        self.inner.temporal_channels(grid)
     }
 
     fn positions(&self) -> Vec<(f64, f64, f64)> {

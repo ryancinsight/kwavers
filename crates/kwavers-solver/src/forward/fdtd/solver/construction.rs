@@ -8,7 +8,6 @@
 
 use leto::Array3;
 use log::info;
-use moirai_parallel::{enumerate_mut_with, Adaptive};
 
 use super::{
     time_contract::{SpatialLimit, TimeStepContract},
@@ -25,86 +24,19 @@ use kwavers_receiver::recorder::simple::SensorRecorder;
 use kwavers_source::grid_source::GridSource;
 use leto_ops::StaggeredLeapfrog3D;
 
-use super::super::absorption::{PowerLawRelaxationSettings, RelaxationAbsorption};
-use super::super::config::{FdtdAbsorption, FdtdConfig, KSpaceCorrectionMode, TemporalScheme};
+use super::super::absorption::{PowerLawRelaxationSettings, RelaxationAbsorption, SplatAbsorption};
+use super::super::config::{
+    FdtdAbsorption, FdtdConfig, FdtdDerivative, KSpaceCorrectionMode, TemporalScheme,
+};
+use super::super::drp_derivative::DrpDerivative;
 use super::super::kspace_correction::KSpaceFdtdOperators;
 use super::super::source_handler::SourceHandler;
+use crate::geometry::SolverGeometry;
+use kwavers_grid::operators::DrpCoefficientSet;
+use kwavers_medium::absorption::SplatCalibrationContext;
 use kwavers_physics::acoustics::mechanics::acoustic_wave::AcousticSpatialOrder;
 
-fn fill_rho_c_squared(output: &mut Array3<f64>, rho0: &Array3<f64>, c0: &Array3<f64>) {
-    assert_eq!(
-        output.shape(),
-        rho0.shape(),
-        "invariant: FDTD rho*c^2 output shape matches density field"
-    );
-    assert_eq!(
-        output.shape(),
-        c0.shape(),
-        "invariant: FDTD rho*c^2 output shape matches sound-speed field"
-    );
-
-    if let (Some(output_values), Some(rho_values), Some(c_values)) =
-        (output.as_slice_mut(), rho0.as_slice(), c0.as_slice())
-    {
-        enumerate_mut_with::<Adaptive, _, _>(output_values, |index, value| {
-            let c = c_values[index];
-            *value = rho_values[index] * c * c;
-        });
-    } else {
-        let [nx, ny, nz] = output.shape();
-        for k in 0..nz {
-            for j in 0..ny {
-                for i in 0..nx {
-                    let c = c0[[i, j, k]];
-                    output[[i, j, k]] = rho0[[i, j, k]] * c * c;
-                }
-            }
-        }
-    }
-}
-
-fn fill_nonlinear_coeff(
-    output: &mut Array3<f64>,
-    beta: &Array3<f64>,
-    rho0: &Array3<f64>,
-    c2: &Array3<f64>,
-) {
-    assert_eq!(
-        output.shape(),
-        beta.shape(),
-        "invariant: FDTD nonlinear coefficient shape matches beta field"
-    );
-    assert_eq!(
-        output.shape(),
-        rho0.shape(),
-        "invariant: FDTD nonlinear coefficient shape matches density field"
-    );
-    assert_eq!(
-        output.shape(),
-        c2.shape(),
-        "invariant: FDTD nonlinear coefficient shape matches squared sound-speed field"
-    );
-
-    if let (Some(output_values), Some(beta_values), Some(rho_values), Some(c2_values)) = (
-        output.as_slice_mut(),
-        beta.as_slice(),
-        rho0.as_slice(),
-        c2.as_slice(),
-    ) {
-        enumerate_mut_with::<Adaptive, _, _>(output_values, |index, value| {
-            *value = beta_values[index] / (rho_values[index] * c2_values[index]);
-        });
-    } else {
-        let [nx, ny, nz] = output.shape();
-        for k in 0..nz {
-            for j in 0..ny {
-                for i in 0..nx {
-                    output[[i, j, k]] = beta[[i, j, k]] / (rho0[[i, j, k]] * c2[[i, j, k]]);
-                }
-            }
-        }
-    }
-}
+mod support;
 
 impl GenericFdtdSolver<Array3<f64>> {
     /// Create a new FDTD solver
@@ -256,7 +188,7 @@ impl GenericFdtdSolver<Array3<f64>> {
 
         // Pre-compute rho * c^2 element-wise
         let mut rho_c_squared = Array3::<f64>::zeros(shape);
-        fill_rho_c_squared(&mut rho_c_squared, &materials.rho0, &materials.c0);
+        support::fill_rho_c_squared(&mut rho_c_squared, &materials.rho0, &materials.c0);
 
         // Fit the relaxation spectrum when an absorbing model is configured.
         // A lossless medium under an absorbing configuration is not an error --
@@ -269,6 +201,172 @@ impl GenericFdtdSolver<Array3<f64>> {
                 }
                 _ => None,
             };
+
+        // Effective dimension: the count of axes that carry a wave.
+        // Degenerate axes must be trailing (a 2D run is nz == 1) —
+        // the SPLAT symbols and the DRP transverse sums are both
+        // built on the first `dimension` axes.
+        let shape_axes = [grid.nx, grid.ny, grid.nz];
+        let dimension = shape_axes.iter().filter(|&&n| n > 1).count();
+        let degenerate_trailing = shape_axes[..dimension.min(3)].iter().all(|&n| n > 1)
+            && shape_axes[dimension.min(3)..].iter().all(|&n| n == 1);
+        let uniform_spacing = (grid.dx - grid.dy).abs() <= 1e-9 * grid.dx
+            && (grid.dx - grid.dz).abs() <= 1e-9 * grid.dx;
+
+        // DRP derivative (Pinton 2026): the coefficient set is
+        // selected from the shipped tables by dimension and Courant
+        // zone — automated selection, no call-site choice — and its
+        // Eq. (12) constraint is re-verified against this run's own
+        // r inside `DrpCoefficientSet::from_table`. Under Yoshida4
+        // the binding sub-step is |w0|·dt with |w0| ≈ 1.7025, so the
+        // zone and the check use r_eff = 1.7025·r.
+        let drp_operator = match config.derivative {
+            FdtdDerivative::Drp => {
+                let refuse = |parameter: &str, value: String, constraint: &str| {
+                    KwaversError::Config(ConfigError::InvalidValue {
+                        parameter: parameter.to_owned(),
+                        value,
+                        constraint: constraint.to_owned(),
+                    })
+                };
+                if !config.staggered_grid {
+                    return Err(refuse(
+                        "derivative",
+                        "drp".to_owned(),
+                        "DRP derivative requires the staggered grid",
+                    ));
+                }
+                if config.geometry != SolverGeometry::Cartesian3D {
+                    return Err(refuse(
+                        "derivative",
+                        "drp".to_owned(),
+                        "DRP derivative requires Cartesian geometry",
+                    ));
+                }
+                if config.kspace_correction == KSpaceCorrectionMode::Spectral {
+                    return Err(refuse(
+                        "derivative",
+                        "drp".to_owned(),
+                        "DRP derivative is bypassed by the spectral k-space \
+                         correction; the two cannot be combined",
+                    ));
+                }
+                if !uniform_spacing {
+                    return Err(refuse(
+                        "derivative",
+                        "drp".to_owned(),
+                        "DRP coefficient tables assume uniform spacing \
+                         (dx = dy = dz)",
+                    ));
+                }
+                if !degenerate_trailing {
+                    return Err(refuse(
+                        "derivative",
+                        "drp".to_owned(),
+                        "DRP requires degenerate axes to be trailing \
+                         (a 2D run has nz = 1)",
+                    ));
+                }
+                let mut r = c_max * config.dt / grid.dx;
+                if config.temporal_scheme == super::super::config::TemporalScheme::Yoshida4 {
+                    r *= 1.7025;
+                }
+                // Automated class selection: the one-class set is
+                // the default; where its Courant zone has no
+                // feasible shipped set (d=3, r in (0.25, 0.35] —
+                // see the table's coverage note), the two-class
+                // set for the zone is selected instead. Both are
+                // certified under the same procedure; the choice
+                // is a regime fact, not a call-site preference.
+                let set = DrpCoefficientSet::from_table(
+                    dimension,
+                    kwavers_grid::operators::DrpStencilClass::OneRhombus,
+                    r,
+                )
+                .or_else(|_| {
+                    DrpCoefficientSet::from_table(
+                        dimension,
+                        kwavers_grid::operators::DrpStencilClass::TwoRhombus,
+                        r,
+                    )
+                })?;
+                Some(DrpDerivative::new(set, grid.dx, shape_axes)?)
+            }
+            FdtdDerivative::Taylor => None,
+        };
+
+        // SPLAT absorption (Pinton 2026): calibrated per material
+        // under an explicit grid-dependent context. Like the
+        // relaxation state, a lossless medium skips the state
+        // entirely (its filter would be the identity).
+        let splat_absorption = match config.absorption {
+            FdtdAbsorption::Splat {
+                band_min_hz,
+                band_max_hz,
+            } => {
+                let refuse = |parameter: &str, constraint: &str| {
+                    KwaversError::Config(ConfigError::InvalidValue {
+                        parameter: parameter.to_owned(),
+                        value: "splat".to_owned(),
+                        constraint: constraint.to_owned(),
+                    })
+                };
+                if !config.staggered_grid {
+                    return Err(refuse(
+                        "absorption",
+                        "SPLAT absorption requires the staggered grid",
+                    ));
+                }
+                if config.enable_gpu_acceleration {
+                    return Err(refuse(
+                        "absorption",
+                        "SPLAT absorption is not implemented on the GPU path",
+                    ));
+                }
+                if config.kspace_correction == KSpaceCorrectionMode::Spectral {
+                    return Err(refuse(
+                        "absorption",
+                        "SPLAT absorption is not combined with the spectral \
+                         k-space correction",
+                    ));
+                }
+                if config.enable_nonlinear {
+                    return Err(refuse(
+                        "absorption",
+                        "SPLAT absorption is not combined with the nonlinear \
+                         (Westervelt) update",
+                    ));
+                }
+                if config.temporal_scheme == super::super::config::TemporalScheme::Yoshida4 {
+                    return Err(refuse(
+                        "absorption",
+                        "SPLAT calibration is per-step-h; Yoshida4 sub-steps \
+                         have different h and would need their own \
+                         calibrations",
+                    ));
+                }
+                if !uniform_spacing || !degenerate_trailing {
+                    return Err(refuse(
+                        "absorption",
+                        "SPLAT symbols assume uniform spacing and trailing \
+                         degenerate axes (a 2D run has nz = 1)",
+                    ));
+                }
+                if materials.is_lossless() {
+                    None
+                } else {
+                    let context = SplatCalibrationContext {
+                        band_min_hz,
+                        band_max_hz,
+                        dx_m: grid.dx,
+                        dt_s: config.dt,
+                        dimension,
+                    };
+                    Some(SplatAbsorption::new(&materials, context)?)
+                }
+            }
+            _ => None,
+        };
 
         // Precompute k-Wave compatible pressure and velocity source scaling
         let mut source_handler = source_handler;
@@ -332,7 +430,7 @@ impl GenericFdtdSolver<Array3<f64>> {
             let c2 = materials.c0.mapv(|c| c * c);
             // Precompute β/(ρ₀·c₀²) for the first-order pressure-rate correction.
             let mut nl = Array3::<f64>::zeros(shape);
-            fill_nonlinear_coeff(&mut nl, &beta, &materials.rho0, &c2);
+            support::fill_nonlinear_coeff(&mut nl, &beta, &materials.rho0, &c2);
             (
                 Some(Array3::<f64>::zeros(shape)),
                 Some(Array3::<f64>::zeros(shape)),
@@ -356,12 +454,16 @@ impl GenericFdtdSolver<Array3<f64>> {
             source_handler,
             dynamic_sources: Vec::new(),
             source_injection_modes: Vec::new(),
+            temporal_sources: Vec::new(),
+            boundary_samples: Vec::new(),
             sensor_recorder,
             time_step_index: 0,
             fields,
             materials,
             rho_c_squared,
             absorption,
+            drp_operator,
+            splat_absorption,
             p_prev,
             nl_scratch,
             nl_coeff,
