@@ -237,17 +237,21 @@ impl DriverManifest {
         let capacitance = Capacitance::from_base(inputs.c_load_f);
         let frequency = Frequency::from_base(self.frequency_hz);
         for (tile, profile) in self.tile_profiles.iter().enumerate() {
+            if !(profile.tbd_s * profile.prf_hz).is_finite() {
+                return Err(format!("invalid frame duty on tile {tile}"));
+            }
+            let duty = profile.frame_duty();
             let mode = per_tile_mode[tile];
             let current: ElectricCurrent =
                 capacitance * ElectricPotential::from_base(profile.vpp_v) * frequency;
             let i_pulse = current.into_base();
             let i_tile = i_pulse * (CHANNELS_PER_TILE_V2 as f64);
             peak_i_a = peak_i_a.max(i_tile);
-            max_duty = max_duty.max(profile.frame_duty());
+            max_duty = max_duty.max(duty);
             let mut op = pulser.operating_point(
                 mode,
                 self.frequency_hz,
-                profile.frame_duty(),
+                duty,
                 inputs.c_load_f,
                 profile.vpp_v,
                 inputs.r_series_ohm,
@@ -263,7 +267,7 @@ impl DriverManifest {
             if !d.edges_settle() {
                 return Err(format!(
                     "{} edges on tile {tile} take {:.3e} s to settle (peak {:.3} A asked, \
-                     current-limited: {}) but {:?} at {} Hz gives each edge {:.3e} s on {}",
+                     current-limited: {}) but {:?} at {} Hz gives the limiting path {:.3e} s on {}",
                     pulser.part_number,
                     d.edge_time_s,
                     d.peak_edge_current_a,
