@@ -8,6 +8,7 @@ impl KWaveArray {
     /// Returns a 3D boolean array where `true` indicates grid points that are
     /// part of the transducer array.
     pub fn get_array_binary_mask(&self, grid: &kwavers_grid::Grid) -> Array3<bool> {
+        self.warn_if_under_resolved(grid);
         let mut mask = grid.array_fill(false);
         for element in &self.elements {
             if let KWaveElement::PlanarAperture(geometry) = element {
@@ -76,6 +77,7 @@ impl KWaveArray {
     /// produce per-cell weights that sum to each element's geometric measure
     /// expressed in grid cells.
     pub fn get_array_weighted_mask(&self, grid: &kwavers_grid::Grid) -> Array3<f64> {
+        self.warn_if_under_resolved(grid);
         let mut mask = grid.array_zeros();
         for element in &self.elements {
             if let KWaveElement::PlanarAperture(geometry) = element {
