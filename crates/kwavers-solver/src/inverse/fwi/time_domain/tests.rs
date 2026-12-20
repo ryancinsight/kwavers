@@ -2,6 +2,7 @@ mod forward;
 mod gradient;
 mod graph_priors;
 mod lbfgs;
+mod line_search;
 mod math;
 mod medium;
 mod misfit_wiring;
