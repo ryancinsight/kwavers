@@ -3,7 +3,8 @@
 //! every prior, physical spacing, the folded FDTV operator, and per-cell
 //! defaults that reproduce the pre-#1876 priors on any grid.
 
-use super::super::gradient::{regularization_graph, TV_EPSILON_SQUARED};
+use super::super::gradient::TV_EPSILON;
+use super::super::prior_graphs::regularization_graph;
 use super::super::FwiProcessor;
 use crate::inverse::seismic::parameters::{
     FwiParameters, RegularizationParameters, RegularizationWeight,
@@ -86,7 +87,7 @@ mod previous {
     pub fn gradient(model: &Array3<f64>, directions: &[([isize; 3], f64)]) -> Array3<f64> {
         let dims = model.shape();
         let w = Array3::from_shape_fn(dims, |p| {
-            let mut acc = super::TV_EPSILON_SQUARED;
+            let mut acc = super::TV_EPSILON;
             for &(offset, a) in directions {
                 if let Some(q) = shifted(p, offset, dims) {
                     let d = model[q] - model[p];
@@ -284,7 +285,7 @@ fn default_priors_reproduce_the_per_cell_regularization_on_any_grid() {
 }
 
 /// An explicit physical TV weight acts per metre: on an isotropic grid of
-/// spacing `h`, `Physical(w)` is `PerCell(w/h)` (Huber `ε²` aside), so
+/// spacing `h`, `Physical(w)` is `PerCell(w/h)` (TV smoothing `ε` aside), so
 /// halving the spacing doubles the TV gradient of the same model.
 #[test]
 fn physical_tv_weight_is_per_metre() {
@@ -305,6 +306,45 @@ fn physical_tv_weight_is_per_metre() {
                     "h {h}, {index:?}: {g} vs {want}"
                 );
             }
+        }
+    }
+}
+
+/// The processor builds its prior graphs once per grid and mask and reuses
+/// them (kwavers#1940 review): a run of calls that changes the mask, the
+/// spacing, the shape and the units in turn, and comes back, gives exactly
+/// what a fresh processor gives for each call, so a cached graph never
+/// outlives the grid it was built for.
+#[test]
+fn cached_prior_graphs_follow_the_grid_mask_and_units() {
+    let weights = [
+        (PerCell(0.3), PerCell(0.2), PerCell(0.1)),
+        (Physical(3e-4), Physical(2e-4), OFF),
+        (OFF, PerCell(0.2), Physical(1e-7)),
+    ];
+    let small = structured_model((6, 5, 4));
+    let large = structured_model((7, 5, 4));
+    let shell = Array3::from_shape_fn([6, 5, 4], |[i, j, _]| i == 2 || j == 4);
+    let other = Array3::from_shape_fn([6, 5, 4], |[i, _, k]| i == 3 && k > 0);
+    let calls = [
+        (&small, None, [1e-3; 3]),
+        (&small, Some(&shell), [1e-3; 3]),
+        (&small, Some(&other), [1e-3; 3]),
+        (&small, Some(&other), [1e-3, 5e-4, 2e-3]),
+        (&large, None, [1e-3, 5e-4, 2e-3]),
+        (&small, Some(&shell), [1e-3; 3]),
+        (&small, Some(&shell), [1e-3; 3]),
+    ];
+    for (tv, dtv, smoothness) in weights {
+        let cached = processor(tv, dtv, smoothness);
+        for (model, frozen, spacing) in calls {
+            let fresh = processor(tv, dtv, smoothness);
+            assert_eq!(
+                regularize(&cached, model, frozen, spacing),
+                regularize(&fresh, model, frozen, spacing),
+                "{tv:?} {dtv:?} {smoothness:?} {spacing:?} masked: {}",
+                frozen.is_some()
+            );
         }
     }
 }

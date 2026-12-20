@@ -8,7 +8,7 @@
 //! `w·D⁺ᵀD⁺m = −w·Δ_N m`, so a small descent step `m ← m − τ·∇R` must lower
 //! `R` and flatten an isolated spike.
 
-use super::super::gradient::regularization_graph;
+use super::super::prior_graphs::regularization_graph;
 use super::super::FwiProcessor;
 use crate::inverse::seismic::parameters::{
     FwiParameters, RegularizationParameters, RegularizationWeight,

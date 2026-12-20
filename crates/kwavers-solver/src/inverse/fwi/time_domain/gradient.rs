@@ -1,11 +1,12 @@
 //! Gradient processing: smoothing, regularization, near-source mute; the TV,
 //! four-direction TV and smoothness priors on the shared kwavers-math grid graph.
 
+use super::prior_graphs::Stencil;
 use super::FwiProcessor;
 use crate::inverse::fwi::time_domain::field_ops::{add_scaled_field, write_negative_product};
 use kwavers_core::error::KwaversResult;
 use kwavers_math::inverse_problems::{
-    add_smoothness_gradient, add_tv_gradient, GridGraph, RegularizationWeight,
+    add_smoothness_gradient, add_tv_gradient, RegularizationWeight,
 };
 use leto::Array3;
 
@@ -185,6 +186,8 @@ impl FwiProcessor {
     /// `spacing` is the grid spacing `[dx, dy, dz]` in metres: a physical
     /// weight differentiates on it, a per-cell weight in grid cells (see
     /// [`crate::inverse::seismic::parameters::RegularizationParameters`]).
+    /// The difference graphs are built on the first call for a grid and mask
+    /// and reused by every later one (the processor's prior-graph cache).
     ///
     /// # Errors
     /// Returns [`Err`] if a spacing is not finite and positive or `frozen`
@@ -207,78 +210,37 @@ impl FwiProcessor {
         let tv = reg_params.tv_weight;
         let dtv = reg_params.directional_tv_weight.scaled(dtv_scale);
         let smoothness = reg_params.smoothness_weight;
-        let mut graphs = PriorGraphs::new(model.shape(), spacing, frozen);
+        let graph = |weight: RegularizationWeight, stencil| {
+            self.prior_graphs
+                .graph(model.shape(), spacing, frozen, weight, stencil)
+        };
         if tv.is_active() {
             add_tv_gradient(
-                graphs.get(tv)?,
+                &*graph(tv, Stencil::Axis)?,
                 regularized.view_mut(),
                 model.view(),
                 tv.value(),
-                TV_EPSILON_SQUARED,
+                TV_EPSILON,
             );
         }
         if dtv.is_active() {
             add_tv_gradient(
-                &graphs.get(dtv)?.clone().with_face_diagonals()?,
+                &*graph(dtv, Stencil::FaceDiagonals)?,
                 regularized.view_mut(),
                 model.view(),
                 dtv.value(),
-                TV_EPSILON_SQUARED,
+                TV_EPSILON,
             );
         }
         if smoothness.is_active() {
             add_smoothness_gradient(
-                graphs.get(smoothness)?,
+                &*graph(smoothness, Stencil::Axis)?,
                 regularized.view_mut(),
                 model.view(),
                 smoothness.value(),
             );
         }
         Ok(regularized)
-    }
-}
-
-/// The FWI prior graphs of one gradient evaluation, built on first use: at
-/// most one per unit system ([`RegularizationWeight::PerCell`] on unit
-/// spacing, [`RegularizationWeight::Physical`] on the grid's), the second
-/// rescaled from the first so the frozen mask is applied once.
-struct PriorGraphs<'a> {
-    shape: [usize; 3],
-    spacing: [f64; 3],
-    frozen: Option<&'a Array3<bool>>,
-    per_cell: Option<GridGraph<3>>,
-    physical: Option<GridGraph<3>>,
-}
-
-impl<'a> PriorGraphs<'a> {
-    const fn new(shape: [usize; 3], spacing: [f64; 3], frozen: Option<&'a Array3<bool>>) -> Self {
-        Self {
-            shape,
-            spacing,
-            frozen,
-            per_cell: None,
-            physical: None,
-        }
-    }
-
-    /// The graph in the units of `weight`.
-    fn get(&mut self, weight: RegularizationWeight) -> KwaversResult<&GridGraph<3>> {
-        let spacing = weight.spacing(self.spacing);
-        let (slot, other) = if weight.is_physical() {
-            (&mut self.physical, &self.per_cell)
-        } else {
-            (&mut self.per_cell, &self.physical)
-        };
-        match slot {
-            Some(graph) => Ok(graph),
-            None => {
-                let graph = match other {
-                    Some(graph) => graph.clone().with_spacing(spacing)?,
-                    None => regularization_graph(self.shape, spacing, self.frozen)?,
-                };
-                Ok(slot.insert(graph))
-            }
-        }
     }
 }
 
@@ -312,30 +274,9 @@ pub(in crate::inverse::fwi::time_domain) fn adaptive_dtv_scale(
     (rel_change / max_change).clamp(min_scale, 1.0)
 }
 
-/// Huber smoothing constant ε², in (m/s)² per cell or (m/s per metre)² for
-/// a physical weight, shared by the TV and FDTV functionals and their
-/// gradients (kwavers-math `tv_energy` /
-/// `add_tv_gradient` on one graph, so the gradient is the exact derivative).
-pub(in crate::inverse::fwi::time_domain) const TV_EPSILON_SQUARED: f64 = 1e-16;
-
-/// The kwavers-math difference graph behind every FWI prior: the axis
-/// stencil with `spacing` (metres, or unit spacing for per-cell weights),
-/// minus the edges that touch a
-/// `frozen` voxel. The TV and smoothness terms use it as is; the
-/// four-direction TV adds its face diagonals, scaled `1/√(h_a² + h_b²)`
-/// (Zhang et al. 2023, PMC10745410).
-///
-/// # Errors
-/// Returns `Err` if a spacing is not finite and positive or `frozen` does
-/// not have the model's shape.
-pub(in crate::inverse::fwi::time_domain) fn regularization_graph(
-    shape: [usize; 3],
-    spacing: [f64; 3],
-    frozen: Option<&Array3<bool>>,
-) -> KwaversResult<GridGraph<3>> {
-    let graph = GridGraph::new(shape, spacing)?;
-    match frozen {
-        Some(mask) => graph.with_frozen_view(mask.view()),
-        None => Ok(graph),
-    }
-}
+/// TV smoothing `ε` added to `|Dm|²` under the root, `√(|Dm|² + ε)`
+/// (kwavers-math `tv_energy`; Vogel 2002, eq. 8.4, `β = ε`), in (m/s)² per
+/// cell or (m/s per metre)² for a physical weight, shared by the TV and
+/// FDTV functionals and their gradients (one graph, so the gradient is the
+/// exact derivative).
+pub(in crate::inverse::fwi::time_domain) const TV_EPSILON: f64 = 1e-16;
