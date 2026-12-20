@@ -329,7 +329,10 @@ fn equilateral_vertex_pair() -> (FlatTriangle, FlatTriangle, PairRelation) {
 
 /// Past the former cap of order 10 the ladder keeps raising the angular
 /// order, so the vertex pair stays within the tolerance of order 28 up to
-/// k·D = 23 (phase 46; kwavers #1916), where order 10 errs by 4.7e-4.
+/// k·D = 23 (phase 46, the ladder's last limit 46.4; kwavers #1916). The
+/// phase is k·(D_x + D_y), not k·max(D_x, D_y): at k·D = 23 the order the
+/// larger diameter alone would pick (10, also the former cap) errs by
+/// 4.7e-4.
 #[test]
 fn touching_pair_orders_escalate_with_the_phase() {
     use crate::forward::bem::sauter_schwab::{order_for_phase, SauterSchwabLadder};
@@ -353,6 +356,8 @@ fn touching_pair_orders_escalate_with_the_phase() {
         );
     }
     let k = 23.0 / x.diameter;
-    let err = error(k, &SauterSchwab::new(10).unwrap());
-    assert!(err > 1e-4, "order 10 at k·D = 23: {err:.2e}");
+    let loose = order_for_phase(k * x.diameter.max(y.diameter));
+    assert_eq!(loose, 10);
+    let err = error(k, &SauterSchwab::new(loose).unwrap());
+    assert!(err > 1e-4, "order {loose} at k·D = 23: {err:.2e}");
 }

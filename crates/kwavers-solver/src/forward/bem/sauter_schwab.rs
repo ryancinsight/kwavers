@@ -40,15 +40,16 @@
 //! limits, kwavers #1921), has no error left; the angular rule costs n³
 //! points per sub-map instead of n_ξ·n³.
 //!
-//! # Order
+//! # Angular order
 //!
 //! The angular integrand is the static factor above (complex poles about ½
 //! from the cube) times `I_m(kρ(η))`, which oscillates like e^{ikρ} with ρ
-//! up to D_x + D_y. [`SauterSchwabLadder`] gives each pair the lowest
-//! angular order n ≥ [`BASE_ORDER`] whose Gauss–Legendre degree 2n − 1
-//! meets the phase model of `triangle_rules.rs` at the phase
-//! k·(D_x + D_y), up to [`MAX_ORDER`] (phase ≈ 32.9); past it the order
-//! stays at [`MAX_ORDER`] and assembly logs a warning.
+//! up to D_x + D_y. [`ANGULAR_LADDER`] gives each order the largest phase
+//! k·(D_x + D_y) at which it meets [`PHASE_TOLERANCE`], calibrated against
+//! order 32 on shape-regular pairs (see its docs); [`SauterSchwabLadder`]
+//! gives each touching pair the lowest order whose limit covers its phase.
+//! Past the last limit the order stays at [`MAX_ORDER`] and assembly logs a
+//! warning.
 //!
 //! # References
 //!
@@ -63,26 +64,51 @@ use kwavers_core::error::KwaversResult;
 use kwavers_math::fft::Complex64;
 
 use super::singular::UnitGaussLegendre;
-use super::triangle_rules::gauss_legendre_order;
+#[cfg(doc)]
+use super::triangle_rules::PHASE_TOLERANCE;
 
-/// Gauss–Legendre order of the rules for pairs with little phase to resolve.
-pub(crate) const BASE_ORDER: usize = 5;
-/// Highest order given to a touching pair (phase k·(D_x + D_y) ≈ 32.9 at
-/// the tolerance, about 0.4 elements per wavelength).
-pub(crate) const MAX_ORDER: usize = 16;
+/// `(angular order, largest phase k·(D_x + D_y))`: 0.95 of the largest
+/// phase up to which the order meets [`PHASE_TOLERANCE`] on every
+/// shape-regular test pair, scanned in steps of 0.05 against order 32
+/// (orders 28 and 32 agree to 1e-13) over 73 pairs: the fixtures of
+/// `tests_touching_pairs.rs`, every touching pair of three level-3 icosphere
+/// faces, and 30 random coincident, edge (folded by up to 90°) and vertex
+/// pairs of aspect ≤ 1.75 (kwavers #1921). The measured limits are 13.7,
+/// 17.2, 20.7, 24.55, 28.65, 32.55, 36.45, 40.6, 44.8 and 48.85; the
+/// limiting pair is the flat equilateral edge pair from order 8 on. Order 6
+/// errs by 1.0e-5 on a random vertex pair (aspects 1.50 and 1.64) at k = 0
+/// and order 7 by at most 8.9e-7 there, so the ladder starts at 7.
+pub(crate) const ANGULAR_LADDER: [(usize, f64); 10] = [
+    (7, 13.0),
+    (8, 16.3),
+    (9, 19.6),
+    (10, 23.3),
+    (11, 27.2),
+    (12, 30.9),
+    (13, 34.6),
+    (14, 38.5),
+    (15, 42.5),
+    (16, 46.4),
+];
+/// Highest angular order.
+pub(crate) const MAX_ORDER: usize = ANGULAR_LADDER[ANGULAR_LADDER.len() - 1].0;
 
-/// The lowest angular Gauss–Legendre order n ≥ [`BASE_ORDER`] whose rules
-/// resolve a touching pair with the phase spread `phase` = k·(D_x + D_y):
-/// the n-point rule is exact to degree 2n − 1 in each angular direction, so
-/// the model error is ε(2n − 1, phase) (`triangle_rules.rs`). At most
-/// [`MAX_ORDER`].
-#[must_use]
-pub(crate) fn order_for_phase(phase: f64) -> usize {
-    gauss_legendre_order(phase, BASE_ORDER..=MAX_ORDER).unwrap_or(MAX_ORDER)
+/// The position in [`ANGULAR_LADDER`] of the lowest order that covers
+/// `phase`, or `None` past the last limit (or for NaN).
+fn rung(phase: f64) -> Option<usize> {
+    ANGULAR_LADDER.iter().position(|&(_, limit)| phase <= limit)
 }
 
-/// The Sauter–Schwab rules of every order from [`BASE_ORDER`] up to the one
-/// the largest phase of a mesh needs.
+/// The angular order for a touching pair with the phase spread `phase` =
+/// k·(D_x + D_y); [`MAX_ORDER`] past the ladder.
+#[cfg(test)]
+#[must_use]
+pub(crate) fn order_for_phase(phase: f64) -> usize {
+    ANGULAR_LADDER[rung(phase).unwrap_or(ANGULAR_LADDER.len() - 1)].0
+}
+
+/// The Sauter–Schwab rules of every angular order up to the one that the
+/// largest phase of a mesh needs.
 #[derive(Debug, Clone)]
 pub(crate) struct SauterSchwabLadder {
     rules: Vec<SauterSchwab>,
@@ -94,30 +120,33 @@ impl SauterSchwabLadder {
     /// # Errors
     /// Returns a numerical error if a Gauss–Legendre rule cannot be built.
     pub(crate) fn new(max_phase: f64) -> KwaversResult<Self> {
-        if gauss_legendre_order(max_phase, BASE_ORDER..=MAX_ORDER).is_none() {
+        let top = rung(max_phase).unwrap_or_else(|| {
             tracing::warn!(
                 max_phase,
                 max_order = MAX_ORDER,
                 "BEM: touching element pairs with phase k·(D_x + D_y) up to {max_phase:.1} exceed \
                  the Sauter–Schwab rules' accuracy limit; refine the mesh"
             );
-        }
-        let rules = (BASE_ORDER..=order_for_phase(max_phase))
-            .map(SauterSchwab::new)
+            ANGULAR_LADDER.len() - 1
+        });
+        let rules = ANGULAR_LADDER[..=top]
+            .iter()
+            .map(|&(order, _)| SauterSchwab::new(order))
             .collect::<KwaversResult<_>>()?;
         Ok(Self { rules })
     }
 
-    /// The [`BASE_ORDER`] rules.
+    /// The rules of the lowest order (for pairs that use none).
     #[must_use]
     pub(crate) fn base(&self) -> &SauterSchwab {
         &self.rules[0]
     }
 
-    /// The rules for a touching pair with the phase spread `phase`.
+    /// The rules for a touching pair with the phase spread `phase`; the
+    /// highest of the ladder past its largest phase.
     #[must_use]
     pub(crate) fn for_phase(&self, phase: f64) -> &SauterSchwab {
-        let index = order_for_phase(phase) - BASE_ORDER;
+        let index = rung(phase).unwrap_or(ANGULAR_LADDER.len() - 1);
         &self.rules[index.min(self.rules.len() - 1)]
     }
 }
