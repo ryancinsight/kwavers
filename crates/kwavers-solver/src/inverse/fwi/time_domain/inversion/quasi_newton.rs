@@ -7,7 +7,8 @@
 //! the canonical [`LbfgsMemory`] from
 //! `leto_ops::application::optimization` (provider SSOT); this module owns
 //! only the FWI-specific glue: flattening the 3-D model, running the
-//! forward+adjoint gradient pass, and an Armijo projected line search.
+//! forward+adjoint gradient pass, and the shared projected Armijo line search
+//! on the full objective `Φ = J + R` (`search`).
 //!
 //! L-BFGS gives super-linear convergence near the minimiser and conditions the
 //! gradient by the (approximate) inverse Hessian, which mitigates the geometric
@@ -19,6 +20,7 @@
 //! - Métivier, L., & Brossier, R. (2016). "The SEISCOPE optimization toolbox."
 //!   *Geophysics*, 81(2), F1–F15.
 
+use super::super::search::{admissible, armijo_backtrack, SearchStart};
 use super::super::{geometry::FwiGeometry, FwiProcessor};
 use kwavers_core::error::{KwaversError, KwaversResult, ValidationError};
 use kwavers_grid::Grid;
@@ -28,8 +30,6 @@ use leto_ops::application::optimization::LbfgsMemory;
 
 /// Maximum Armijo backtracking halvings per outer L-BFGS iteration.
 const MAX_LINE_SEARCH: usize = 12;
-/// Armijo sufficient-decrease constant `c₁ ∈ (0, 1)`.
-const ARMIJO_C1: f64 = 1e-4;
 
 impl FwiProcessor {
     /// Perform Full Waveform Inversion with the L-BFGS quasi-Newton update.
@@ -42,8 +42,8 @@ impl FwiProcessor {
     /// identical to [`Self::invert`].
     ///
     /// The gradient used to drive L-BFGS is the **un-normalized** smoothed,
-    /// regularized reduced gradient `g = +∂J/∂c` from
-    /// `Self::misfit_and_gradient`: the curvature pairs `(s, y = Δg)` must
+    /// regularized reduced gradient `g = +∂Φ/∂c` from
+    /// `Self::objective_and_gradient`: the curvature pairs `(s, y = Δg)` must
     /// retain physical scaling for the inverse-Hessian estimate `γ = sᵀy/yᵀy`
     /// to be meaningful. The first iteration (empty memory ⇒ steepest descent
     /// direction `−g`) is scaled by `parameters.step_size / ‖g‖∞` so its model
@@ -80,16 +80,19 @@ impl FwiProcessor {
         let dim = initial_model.shape();
         let mut model = initial_model.clone();
         Self::apply_model_constraints(&mut model);
+        // L-BFGS uses a constant prior weight (dtv_scale = 1.0): an iteration-
+        // varying regularizer would corrupt the secant curvature pairs (s, y=Δg).
+        let priors = self.priors(dim, 1.0, None, [grid.dx, grid.dy, grid.dz])?;
 
         let mut mem = LbfgsMemory::new(memory);
 
-        // Initial objective and gradient at the (constrained) starting model.
-        // L-BFGS uses a constant prior weight (dtv_scale = 1.0): an iteration-
-        // varying regularizer would corrupt the secant curvature pairs (s, y=Δg).
-        let (mut objective, grad_arr) =
-            self.misfit_and_gradient(&model, observed_data, geometry, grid, 1.0)?;
-        let mut x: Vec<f64> = model.iter().copied().collect();
-        let mut g: Vec<f64> = grad_arr.iter().copied().collect();
+        // Initial objective Φ = J + R and gradients at the (constrained)
+        // starting model. `g` (smoothed misfit gradient + ∇R) drives the
+        // two-loop recursion; `pass.gradient` (∇Φ) gives the line search's
+        // directional derivative.
+        let mut pass =
+            self.objective_and_gradient(&model, observed_data, geometry, grid, &priors)?;
+        let mut g: Vec<f64> = pass.preconditioned.iter().copied().collect();
 
         // Convergence is judged RELATIVE to the initial gradient norm: the FWI
         // gradient magnitude is problem-scale-dependent (e.g. the self-adjoint
@@ -101,11 +104,7 @@ impl FwiProcessor {
         const GRAD_REL_TOL: f64 = 1e-8;
         if g0_inf <= f64::MIN_POSITIVE {
             log::info!("FWI(L-BFGS): initial gradient is identically zero, stopping");
-            return Array3::from_shape_vec(dim, x).map_err(|e| {
-                KwaversError::Validation(ValidationError::ConstraintViolation {
-                    message: format!("L-BFGS model reshape failed: {e}"),
-                })
-            });
+            return Ok(model);
         }
 
         for iteration in 0..self.parameters.max_iterations {
@@ -131,103 +130,101 @@ impl FwiProcessor {
 
             // First iteration: scale the steepest step to the configured step
             // size; afterwards the L-BFGS scaling carries the units → try α = 1.
-            let mut step = if mem.is_empty() {
+            let step = if mem.is_empty() {
                 (self.parameters.step_size / g_inf).max(f64::MIN_POSITIVE)
             } else {
                 1.0
             };
 
-            let mut accepted: Option<Vec<f64>> = None;
-            for _ in 0..MAX_LINE_SEARCH {
-                let mut trial = Array3::from_shape_vec(
-                    dim,
-                    x.iter()
-                        .zip(&dir)
-                        .map(|(&xi, &di)| step.mul_add(di, xi))
-                        .collect(),
-                )
-                .expect("trial model shares the model shape");
-                Self::apply_model_constraints(&mut trial);
-                // A trial the forward solver cannot integrate is a *bad step*,
-                // not a failed inversion. `apply_model_constraints` clamps to a
-                // broad physical range (750–6000 m/s), which is far wider than
-                // the range any single `dt` is CFL-stable for, so a large first
-                // step can land on a model whose fastest cell outruns the time
-                // step. Mathematically that trial has an infinite objective: it
-                // can never satisfy Armijo, so the right response is to halve
-                // the step and try again — exactly what this loop already does
-                // for a trial that is merely not a descent.
-                //
-                // Propagating the error instead aborted the whole inversion
-                // (KW-FWI-082). Only *validation* failures are treated this
-                // way; a shape mismatch or a numerical fault is a real defect
-                // and still propagates.
-                let trial_obj = match self.compute_objective(&trial, observed_data, geometry, grid)
-                {
-                    Ok(value) => value,
-                    Err(KwaversError::Validation(reason)) => {
-                        log::debug!(
-                            "FWI(L-BFGS) iter {iteration}: rejecting inadmissible trial at \
-                             step={step:.3e} ({reason}); backtracking"
-                        );
-                        step *= 0.5;
-                        continue;
-                    }
-                    Err(other) => return Err(other),
-                };
-                if trial_obj <= objective + ARMIJO_C1 * step * gd {
-                    accepted = Some(trial.iter().copied().collect());
-                    break;
-                }
-                step *= 0.5;
-            }
-
-            let Some(x_new) = accepted else {
+            // Projected Armijo on Φ along P(m + α·d) (see `search`). A trial the
+            // forward solver cannot integrate is a *bad step*, not a failed
+            // inversion: `apply_model_constraints` clamps to a broad physical
+            // range (750–6000 m/s), far wider than the range any single `dt` is
+            // CFL-stable for, so a large first step can outrun the time step.
+            // Such a trial has an infinite objective and is halved (KW-FWI-082);
+            // a shape mismatch or a numerical fault still propagates.
+            let ascent = reshape(dim, dir.iter().map(|d| -d).collect())?;
+            let start = SearchStart {
+                model: &model,
+                objective: pass.objective,
+                gradient: &pass.gradient,
+            };
+            let mut objective = |trial: &Array3<f64>| {
+                let misfit =
+                    admissible(self.compute_objective(trial, observed_data, geometry, grid))?;
+                Ok(misfit.map(|j| j + priors.energy(trial)))
+            };
+            let accepted = armijo_backtrack(
+                &start,
+                &ascent,
+                step,
+                MAX_LINE_SEARCH,
+                &Self::apply_model_constraints,
+                &mut objective,
+            )?;
+            let Some(accepted) = accepted else {
                 log::info!(
                     "FWI(L-BFGS) stalled at iter {iteration}: line search found no descent \
-                     (J={objective:.6e})"
+                     (Φ={:.6e})",
+                    pass.objective
                 );
                 break;
             };
 
             // Recompute the gradient at the accepted model to form the curvature
             // pair and to drive the next iteration.
-            let model_new = Array3::from_shape_vec(dim, x_new.clone())
-                .expect("accepted model shares the model shape");
-            let (obj_grad, grad_new_arr) =
-                self.misfit_and_gradient(&model_new, observed_data, geometry, grid, 1.0)?;
-            let g_new: Vec<f64> = grad_new_arr.iter().copied().collect();
+            let new_pass = self.objective_and_gradient(
+                &accepted.model,
+                observed_data,
+                geometry,
+                grid,
+                &priors,
+            )?;
+            let g_new: Vec<f64> = new_pass.preconditioned.iter().copied().collect();
 
             // s = xₖ₊₁ − xₖ,  y = ∇Jₖ₊₁ − ∇Jₖ.
-            let s: Vec<f64> = x_new.iter().zip(&x).map(|(&a, &b)| a - b).collect();
+            let s: Vec<f64> = accepted
+                .model
+                .iter()
+                .zip(model.iter())
+                .map(|(&a, &b)| a - b)
+                .collect();
             let y: Vec<f64> = g_new.iter().zip(&g).map(|(&a, &b)| a - b).collect();
             mem.push(s, y);
 
-            let relative_change = (objective - obj_grad).abs() / objective.max(f64::EPSILON);
+            let relative_change =
+                (pass.objective - new_pass.objective).abs() / pass.objective.max(f64::EPSILON);
             log::info!(
-                "FWI(L-BFGS) iter {iteration}: J={objective:.6e} step={step:.6e} \
-                 ‖g‖∞={g_inf:.3e}"
+                "FWI(L-BFGS) iter {iteration}: Φ={:.6e} step={:.6e} ‖g‖∞={g_inf:.3e}",
+                pass.objective,
+                accepted.step
             );
 
-            x = x_new;
+            model = accepted.model;
             g = g_new;
-            objective = obj_grad;
+            pass = new_pass;
 
             if relative_change < self.parameters.tolerance {
                 log::info!(
                     "FWI(L-BFGS) converged after {iteration} iterations with objective: \
-                     {objective:.6e}"
+                     {:.6e}",
+                    pass.objective
                 );
                 break;
             }
         }
 
-        Array3::from_shape_vec(dim, x).map_err(|e| {
-            KwaversError::Validation(ValidationError::ConstraintViolation {
-                message: format!("L-BFGS model reshape failed: {e}"),
-            })
-        })
+        Ok(model)
     }
+}
+
+/// `values` as a model of shape `dim`.
+fn reshape(dim: [usize; 3], values: Vec<f64>) -> KwaversResult<Array3<f64>> {
+    Array3::from_shape_vec(dim, values).map_err(|e| {
+        KwaversError::Validation(ValidationError::ConstraintViolation {
+            message: format!("L-BFGS model reshape failed: {e}"),
+        })
+    })
 }
 
 #[inline]

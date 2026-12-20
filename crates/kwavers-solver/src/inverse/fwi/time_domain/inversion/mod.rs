@@ -251,39 +251,6 @@ impl FwiProcessor {
         ))
     }
 
-    /// Evaluate the misfit objective and the smoothed, regularized reduced
-    /// gradient `g = +∂J/∂c` at `current_model`.
-    ///
-    /// This is the single forward+adjoint+regularization pass shared by the
-    /// steepest-descent driver ([`Self::descent_update`]) and the quasi-Newton
-    /// driver ([`Self::invert_lbfgs`](super::FwiProcessor::invert_lbfgs)). Unlike
-    /// `descent_update`, the gradient is returned **un-normalized**: L-BFGS
-    /// requires the true gradient so the stored curvature pairs
-    /// `(s, y = Δg)` retain their physical scaling.
-    /// # Errors
-    /// - Propagates any [`crate::KwaversError`] from the forward/adjoint solve, the
-    ///   misfit evaluation, or regularization.
-    pub(in crate::inverse::fwi::time_domain) fn misfit_and_gradient(
-        &self,
-        current_model: &Array3<f64>,
-        observed_data: &leto::Array2<f64>,
-        geometry: &FwiGeometry,
-        grid: &Grid,
-        dtv_scale: f64,
-    ) -> KwaversResult<(f64, Array3<f64>)> {
-        let (objective, gradient) =
-            self.forward_misfit_raw_gradient(current_model, observed_data, geometry, grid)?;
-        let smoothed_gradient = Self::smooth_gradient(&gradient);
-        let regularized_gradient = self.apply_regularization(
-            &smoothed_gradient,
-            current_model,
-            dtv_scale,
-            None,
-            [grid.dx, grid.dy, grid.dz],
-        )?;
-        Ok((objective, regularized_gradient))
-    }
-
     /// Shared forward + misfit + raw (unsmoothed, unregularized) physics gradient
     /// pass used by [`Self::objective_and_gradient`] and
     /// [`Self::compute_shot_gradient`](super::FwiProcessor::compute_shot_gradient).
