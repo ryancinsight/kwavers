@@ -43,6 +43,7 @@
 //! condition needs `∇Φ` at every trial, one adjoint solve per trial on top
 //! of the forward solve that Armijo needs.
 
+use super::priors::Priors;
 use super::{geometry::FwiGeometry, FwiProcessor};
 use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_grid::Grid;
@@ -53,11 +54,12 @@ const TRIAL_MODEL_CHUNK_LEN: usize = 4096;
 
 /// Armijo sufficient-decrease constant `c₁ ∈ (0, 1)` (Nocedal & Wright
 /// 2006, §3.1: `c₁ = 1e-4` is the usual choice).
-#[allow(dead_code, reason = "the drivers use it from the switch-over on")]
 pub(super) const ARMIJO_C1: f64 = 1e-4;
 
+/// Trials (one halving each) per direction in the single-source search.
+const SINGLE_SOURCE_TRIALS: usize = 10;
+
 /// The iterate a line search starts from.
-#[allow(dead_code, reason = "the drivers use it from the switch-over on")]
 pub(super) struct SearchStart<'a> {
     /// The current (projected) model `m`.
     pub model: &'a Array3<f64>,
@@ -68,19 +70,18 @@ pub(super) struct SearchStart<'a> {
 }
 
 /// An accepted step: the projected trial model, `Φ` there, and `α`.
-#[allow(dead_code, reason = "the drivers use it from the switch-over on")]
 #[derive(Debug)]
 pub(super) struct AcceptedStep {
     /// `m(α) = P(m − α·p)`.
     pub model: Array3<f64>,
     /// `Φ(m(α))`.
+    #[allow(dead_code, reason = "the multi-source drivers read it")]
     pub objective: f64,
     /// The accepted `α`.
     pub step: f64,
 }
 
 /// The full objective at a trial model, `None` if it is inadmissible.
-#[allow(dead_code, reason = "the drivers use it from the switch-over on")]
 pub(super) type TrialObjective<'a> = dyn FnMut(&Array3<f64>) -> KwaversResult<Option<f64>> + 'a;
 
 fn write_trial_model(
@@ -113,7 +114,6 @@ fn write_trial_model(
 
 /// `⟨gradient, trial − model⟩`, the first-order change of the objective
 /// along the projected step.
-#[allow(dead_code, reason = "the drivers use it from the switch-over on")]
 fn projected_slope(gradient: &Array3<f64>, trial: &Array3<f64>, model: &Array3<f64>) -> f64 {
     gradient
         .iter()
@@ -127,7 +127,6 @@ fn projected_slope(gradient: &Array3<f64>, trial: &Array3<f64>, model: &Array3<f
 ///
 /// # Errors
 /// Propagates a non-validation error of `objective`.
-#[allow(dead_code, reason = "the drivers use it from the switch-over on")]
 pub(super) fn armijo_backtrack(
     start: &SearchStart<'_>,
     direction: &Array3<f64>,
@@ -160,7 +159,6 @@ pub(super) fn armijo_backtrack(
 
 /// The steepest-descent search: along the preconditioned direction, then
 /// along `−∇Φ/‖∇Φ‖∞` (see the module docs).
-#[allow(dead_code, reason = "the drivers use it from the switch-over on")]
 fn steepest_descent_search(
     start: &SearchStart<'_>,
     preconditioned: &Array3<f64>,
@@ -204,7 +202,6 @@ fn steepest_descent_search(
 
 /// `Some(value)`, or `None` for a trial the forward solver rejects as
 /// inadmissible (a validation error, e.g. CFL): an infinite objective.
-#[allow(dead_code, reason = "the drivers use it from the switch-over on")]
 pub(super) fn admissible(result: KwaversResult<f64>) -> KwaversResult<Option<f64>> {
     match result {
         Ok(value) => Ok(Some(value)),
@@ -260,44 +257,33 @@ impl FwiProcessor {
         Ok(total)
     }
 
-    /// Line search for optimal step size (single-source).
-    ///
-    /// Uses the Armijo sufficient-decrease condition with `c1 = 0`: any trial
-    /// step that strictly reduces the objective is accepted.
-    ///
-    /// Reference: Nocedal & Wright (2006) §3.1, Condition (3.6a) with c₁ → 0.
+    /// Projected Armijo line search on `Φ = J + R` (single source); see the
+    /// module docs. `preconditioned` is the normalized search direction;
+    /// trials are clamped as the update is. Returns `None` when neither it
+    /// nor `−∇Φ` gives sufficient decrease.
     /// # Errors
-    /// - Propagates any [`crate::KwaversError`] returned by called functions.
-    ///
+    /// - Propagates a non-validation [`crate::KwaversError`] of the forward solve.
     pub(super) fn line_search(
         &self,
-        model: &Array3<f64>,
-        gradient: &Array3<f64>,
+        start: &SearchStart<'_>,
+        preconditioned: &Array3<f64>,
+        priors: &Priors,
         observed_data: &Array2<f64>,
         geometry: &FwiGeometry,
         grid: &Grid,
-    ) -> KwaversResult<f64> {
-        let mut step_size = self.parameters.step_size;
-        let max_iter = 10;
-
-        let current_objective = self.compute_objective(model, observed_data, geometry, grid)?;
-
-        let mut test_model = Array3::<f64>::zeros(model.shape());
-
-        for _ in 0..max_iter {
-            let s = step_size;
-            write_trial_model(&mut test_model, model, gradient, -s);
-            let test_objective =
-                self.compute_objective(&test_model, observed_data, geometry, grid)?;
-
-            if test_objective < current_objective {
-                return Ok(step_size);
-            }
-
-            step_size *= 0.5;
-        }
-
-        Ok(0.0)
+    ) -> KwaversResult<Option<AcceptedStep>> {
+        let mut objective = |model: &Array3<f64>| {
+            let misfit = admissible(self.compute_objective(model, observed_data, geometry, grid))?;
+            Ok(misfit.map(|j| j + priors.energy(model)))
+        };
+        steepest_descent_search(
+            start,
+            preconditioned,
+            self.parameters.step_size,
+            SINGLE_SOURCE_TRIALS,
+            &Self::apply_model_constraints,
+            &mut objective,
+        )
     }
 
     /// Line search for multi-source inversion.

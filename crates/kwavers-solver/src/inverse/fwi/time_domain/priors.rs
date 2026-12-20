@@ -70,7 +70,6 @@ impl Priors {
 
     /// The prior energy `R(model)`, whose gradient is [`Self::add_gradient`].
     #[must_use]
-    #[allow(dead_code, reason = "the line search reads it from the switch-over on")]
     pub(in crate::inverse::fwi::time_domain) fn energy(&self, model: &Array3<f64>) -> f64 {
         self.terms
             .iter()
@@ -86,7 +85,6 @@ impl Priors {
 
     /// Whether no prior is active (`R ≡ 0`).
     #[must_use]
-    #[allow(dead_code, reason = "the drivers read it from the switch-over on")]
     pub(in crate::inverse::fwi::time_domain) fn is_empty(&self) -> bool {
         self.terms.is_empty()
     }
