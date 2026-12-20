@@ -65,6 +65,7 @@ mod integrals;
 pub mod kernels;
 pub mod quadrature;
 mod sauter_schwab;
+mod sauter_schwab_graded;
 mod singular;
 pub mod solver;
 mod triangle_rules;

@@ -14,6 +14,10 @@
 //! | common vertex | Sauter–Schwab, common vertex |
 //! | disjoint | adaptive outer rule on τ_x around the adaptive inner rule of `integrals.rs` |
 //!
+//! Touching pairs with a needle-shaped element, and edge pairs folded to a
+//! wedge sharper than a right angle, take graded angular boxes
+//! (`sauter_schwab_graded.rs`).
+//!
 //! The outer rule splits a test sub-triangle whose diameter exceeds η times
 //! a lower bound of its distance from τ_y (Sauter & Schwab 2011, §5.3), so
 //! close but disjoint pairs keep the accuracy of far ones. Both rules take
@@ -30,6 +34,7 @@ use super::integrals::{element_moments, panel_moments, Admissibility};
 use super::kernels::{layer_kernels, ADJOINT, DOUBLE, SINGLE};
 use super::quadrature::{map_to_triangle, QuadPoint};
 use super::sauter_schwab::{radial_moments, PairPoint, SauterSchwab, Touch};
+use super::sauter_schwab_graded::{graded_points, needs_grading};
 use super::triangle_rules::MAX_RULE_POINTS;
 
 /// Pair moments of `[S, K, K']`, indexed `[kernel][test node][trial node]`.
@@ -120,14 +125,19 @@ pub(crate) fn pair_moments(
         PairRelation::Vertex { x, y } => (Touch::Vertex, (x, y)),
         PairRelation::Disjoint => return disjoint_moments(k, test, trial),
     };
-    singular_moments(
+    let flat_self = touch == Touch::Coincident;
+    if !needs_grading(test, trial, touch, orders) {
+        return singular_moments(k, test, trial, orders, rules.points(touch), flat_self);
+    }
+    let (tx, ty) = (Ordered::new(test, orders.0), Ordered::new(trial, orders.1));
+    let points = graded_points(
+        touch,
         k,
-        test,
-        trial,
-        orders,
-        rules.points(touch),
-        touch == Touch::Coincident,
-    )
+        rules,
+        |x, y| sub(ty.offset(y), tx.offset(x)),
+        [test.normal, trial.normal],
+    );
+    singular_moments(k, test, trial, orders, &points, flat_self)
 }
 
 /// A flat triangle with its vertices reordered for a reference pair rule.

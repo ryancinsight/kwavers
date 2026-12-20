@@ -49,7 +49,9 @@
 //! order 32 on shape-regular pairs (see its docs); [`SauterSchwabLadder`]
 //! gives each touching pair the lowest order whose limit covers its phase.
 //! Past the last limit the order stays at [`MAX_ORDER`] and assembly logs a
-//! warning.
+//! warning. Needle-shaped elements and sharp folds put a near-singularity
+//! of width ~1/aspect into the angular integrand; `sauter_schwab_graded.rs`
+//! refines the angular cube for such pairs.
 //!
 //! # References
 //!
@@ -236,6 +238,10 @@ impl Touch {
 /// Reference pair rules for the three touching relations of two triangles.
 #[derive(Debug, Clone)]
 pub(crate) struct SauterSchwab {
+    /// The tensor rule the points come from, for graded angular boxes.
+    pub(crate) cube: AngularRule,
+    /// The lowest rule of [`ANGULAR_LADDER`], which grades the boxes.
+    pub(crate) floor: AngularRule,
     /// The same triangle twice.
     pub(crate) coincident: Vec<PairPoint>,
     /// Triangles sharing the edge `Q₀Q₁`.
@@ -263,6 +269,8 @@ impl SauterSchwab {
             coincident: points(Touch::Coincident),
             edge: points(Touch::Edge),
             vertex: points(Touch::Vertex),
+            cube,
+            floor: AngularRule::new(ANGULAR_LADDER[0].0)?,
         })
     }
 

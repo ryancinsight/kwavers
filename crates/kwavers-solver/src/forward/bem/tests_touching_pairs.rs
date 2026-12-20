@@ -1,6 +1,7 @@
 //! Touching pairs against high-order Sauter–Schwab references (plain tensor
 //! rules on the whole cube) at the phases where the angular order is about
-//! to switch, on fixtures and level-3 icosphere pairs (kwavers #1921).
+//! to switch, on fixtures, level-3 icosphere pairs, needles and folded
+//! wedges (kwavers #1921).
 
 use super::*;
 use crate::forward::bem::burton_miller::test_mesh::icosphere;
@@ -159,4 +160,77 @@ fn icosphere_pairs_meet_the_tolerance_below_every_switch() {
         &switch_phases(f64::INFINITY),
         &reference,
     );
+}
+
+/// Right-angled needles of aspect 12.5 (legs 1 and 0.08) touching a second
+/// needle at every kind of shared entity; one long-edge partner is kinked
+/// out of the plane.
+fn needle_pairs() -> [Case; 6] {
+    let s = 0.08;
+    let n = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, s, 0.0]];
+    [
+        ("needle, same", n, n, [0, 1, 2]),
+        (
+            "needle, long edge",
+            n,
+            [n[1], n[0], [0.0, -s, 0.0]],
+            [1, 0, 5],
+        ),
+        (
+            "needle, kinked long edge",
+            n,
+            [n[1], n[0], [0.0, -0.6 * s, 0.6 * s]],
+            [1, 0, 5],
+        ),
+        (
+            "needle, short edge",
+            n,
+            [n[2], n[0], [-1.0, 0.0, 0.0]],
+            [2, 0, 5],
+        ),
+        (
+            "needle, apex",
+            n,
+            [n[1], [2.0, 0.0, 0.0], [2.0, s, 0.02]],
+            [1, 6, 7],
+        ),
+        (
+            "needle, right angle",
+            n,
+            [n[0], [-1.0, 0.0, 0.0], [0.0, -s, 0.02]],
+            [0, 6, 7],
+        ),
+    ]
+}
+
+/// Needle pairs on graded angular boxes meet the tolerance against order 36
+/// on the whole cube (order 30 agrees with it to 4e-12) at every switch up
+/// to phase 24. The plain rules erred by up to 3.6e-2 at order 6 and 6.5e-5
+/// at order 14 (kinked long edge, kwavers #1921).
+#[test]
+fn needle_pairs_meet_the_tolerance_below_every_switch() {
+    let reference = SauterSchwab::new(36).unwrap();
+    assert_cases(&needle_pairs(), &switch_phases(24.0), &reference);
+}
+
+/// Equilateral edge pairs folded to wedges of 45° and 70° between the two
+/// panels meet the tolerance on graded boxes at every switch up to phase 24.
+/// The plain rules erred by 5.4e-5 and 1.6e-5 there (2.4e-6 at a right
+/// angle, kwavers #1921).
+#[test]
+fn folded_edge_pairs_meet_the_tolerance_below_every_switch() {
+    let reference = SauterSchwab::new(28).unwrap();
+    let h = 0.5 * 3f64.sqrt();
+    let e = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.5, h, 0.0]];
+    let cases = [45.0f64, 70.0].map(|degrees| {
+        let (cos, sin) = (degrees.to_radians().cos(), degrees.to_radians().sin());
+        let case: Case = (
+            "folded",
+            e,
+            [e[1], e[0], [0.6, h * cos, -h * sin]],
+            [1, 0, 5],
+        );
+        case
+    });
+    assert_cases(&cases, &switch_phases(24.0), &reference);
 }
