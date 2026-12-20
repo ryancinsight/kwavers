@@ -105,7 +105,7 @@ fn ladder_error(case: &Case, phase: f64, reference: &SauterSchwab) -> f64 {
         PairRelation::Disjoint => unreachable!("touching cases only"),
     };
     let flat_self = touch == Touch::Coincident;
-    let best = singular_moments(k, &x, &y, orders, reference.points(touch), flat_self);
+    let best = singular_moments(k, &x, &y, orders, reference.points(touch), flat_self).0;
     pair_error(&got, &best)
 }
 
@@ -233,4 +233,51 @@ fn folded_edge_pairs_meet_the_tolerance_below_every_switch() {
         case
     });
     assert_cases(&cases, &switch_phases(24.0), &reference);
+}
+
+/// Vertex pairs of shape-regular elements (aspects 1.35 to 1.63) whose
+/// partner folds back over the test element, from the random pairs of the
+/// spread calibration (`sauter_schwab_graded.rs`).
+fn folded_vertex_pairs() -> [Case; 3] {
+    [
+        (
+            "folded vertex, 1",
+            [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.629, 0.742, 0.0]],
+            [
+                [1.0, 0.0, 0.0],
+                [2.16, 0.723, 0.579],
+                [1.046, 1.238, -0.452],
+            ],
+            [1, 6, 7],
+        ),
+        (
+            "folded vertex, 2",
+            [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.314, 0.695, 0.0]],
+            [
+                [0.314, 0.695, 0.0],
+                [-0.662, 1.093, 0.078],
+                [-0.74, 0.095, -0.09],
+            ],
+            [2, 6, 7],
+        ),
+        (
+            "folded vertex, 3",
+            [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.311, 0.663, 0.0]],
+            [
+                [0.311, 0.663, 0.0],
+                [-0.781, 1.065, -0.081],
+                [-0.899, 0.202, 0.361],
+            ],
+            [2, 6, 7],
+        ),
+    ]
+}
+
+/// The folded vertex pairs meet the tolerance against order 32 at every
+/// switch up to phase 24: their static spread sends them to graded boxes.
+/// On the whole cube order 7 erred by 5.6e-5, 3.3e-5 and 1.6e-5.
+#[test]
+fn folded_vertex_pairs_meet_the_tolerance_below_every_switch() {
+    let reference = SauterSchwab::new(32).unwrap();
+    assert_cases(&folded_vertex_pairs(), &switch_phases(24.0), &reference);
 }

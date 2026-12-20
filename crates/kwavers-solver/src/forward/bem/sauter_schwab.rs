@@ -79,7 +79,10 @@ use super::triangle_rules::PHASE_TOLERANCE;
 /// 17.2, 20.7, 24.55, 28.65, 32.55, 36.45, 40.6, 44.8 and 48.85; the
 /// limiting pair is the flat equilateral edge pair from order 8 on. Order 6
 /// errs by 1.0e-5 on a random vertex pair (aspects 1.50 and 1.64) at k = 0
-/// and order 7 by at most 8.9e-7 there, so the ladder starts at 7.
+/// and order 7 by at most 8.9e-7 there, so the ladder starts at 7. With the
+/// pairs that `sauter_schwab_graded.rs` grades, the ladder keeps 2,400
+/// further random pairs of aspect ≤ 1.75 within 6.2e-6 at every phase up
+/// to 46.4 (steps of 0.4, against order 32).
 pub(crate) const ANGULAR_LADDER: [(usize, f64); 10] = [
     (7, 13.0),
     (8, 16.3),
@@ -242,6 +245,9 @@ pub(crate) struct SauterSchwab {
     pub(crate) cube: AngularRule,
     /// The lowest rule of [`ANGULAR_LADDER`], which grades the boxes.
     pub(crate) floor: AngularRule,
+    /// Edge and vertex points of the order below [`ANGULAR_LADDER`], whose
+    /// static spread from a pair's own rule flags it for graded boxes.
+    pub(crate) spread: [Vec<PairPoint>; 2],
     /// The same triangle twice.
     pub(crate) coincident: Vec<PairPoint>,
     /// Triangles sharing the edge `Q₀Q₁`.
@@ -271,6 +277,7 @@ impl SauterSchwab {
             vertex: points(Touch::Vertex),
             cube,
             floor: AngularRule::new(ANGULAR_LADDER[0].0)?,
+            spread: spread_points()?,
         })
     }
 
@@ -283,6 +290,18 @@ impl SauterSchwab {
             Touch::Vertex => &self.vertex,
         }
     }
+}
+
+/// `[edge, vertex]` points of the angular order below [`ANGULAR_LADDER`].
+fn spread_points() -> KwaversResult<[Vec<PairPoint>; 2]> {
+    let rule = AngularRule::new(ANGULAR_LADDER[0].0 - 1)?;
+    Ok([Touch::Edge, Touch::Vertex].map(|touch| {
+        let mut out = Vec::with_capacity(touch.maps() * rule.len());
+        for index in 0..touch.maps() {
+            rule.for_each(touch, index, [[0.0, 1.0]; 3], |p| out.push(p));
+        }
+        out
+    }))
 }
 
 /// A tensor Gauss–Legendre rule on a box of the angular cube.

@@ -17,6 +17,14 @@
 //! right-angled needle of aspect 12.5 the order-6 rules err by up to 3.6e-2
 //! and order 14 still by 6.5e-5 (kwavers #1921).
 //!
+//! Shape-regular elements can meet the same way: a vertex partner that
+//! folds back over the test element, or an edge pair folded close to a
+//! right angle, erred by up to 5.6e-5 at order 7 over 2,400 random pairs of
+//! aspect ≤ 1.75. Such pairs are found without kernel evaluations: the
+//! static totals of S, K and K' by the angular orders 6 and 7 differ by
+//! more than [`SPREAD_TOLERANCE`] (1.3 % of those random pairs, no
+//! level-3 icosphere pair).
+//!
 //! The angular cube of each sub-map is therefore partitioned adaptively
 //! from these totals, which cost one radial-moment evaluation per point and
 //! no shape functions: a box's integrals by the lowest angular rule of the
@@ -60,6 +68,15 @@ use super::triangle_rules::PHASE_TOLERANCE;
 /// 4.8e-5. The angular ladder is calibrated on pairs up to this aspect
 /// (`sauter_schwab.rs`).
 pub(crate) const GRADED_ASPECT: f64 = 1.75;
+/// Largest difference between the static totals of S, K and K' by the
+/// angular order 6 and the pair's own order (7 or more; relative to the
+/// latter's totals) of a touching pair integrated on the whole cube. Over 2,400 random coincident, edge and
+/// vertex pairs of aspect ≤ 1.75 (edges folded by up to 90°) the pairs
+/// within it err by at most 6.2e-6 at order 7 at phases 0, 6.5 and 13
+/// against order 28; the 33 past it (1.3 %, vertex pairs whose partner
+/// folds over the test element and edge pairs folded close to a right
+/// angle) by up to 5.6e-5. Level-3 icosphere pairs stay below 6.7e-7.
+pub(crate) const SPREAD_TOLERANCE: f64 = PHASE_TOLERANCE;
 /// Summed indicator differences, relative to the pair's totals, at which
 /// the partition stops (graded needle and folded pairs then meet
 /// [`PHASE_TOLERANCE`] with a margin of 4× or more against order 40).
@@ -74,38 +91,134 @@ pub(crate) fn aspect(triangle: &FlatTriangle) -> f64 {
     triangle.diameter * triangle.diameter / (2.0 * triangle.area)
 }
 
-/// Whether a touching pair of `test` and `trial` (vertices ordered for
-/// `touch`, `orders` as in `element_pairs::PairRelation`) needs graded
-/// boxes: a needle-shaped element, or an edge pair folded to a wedge
-/// sharper than a right angle, where the plain order-6 rules err by up to
-/// 5.4e-5 on equilateral triangles (1.6e-5 at 70°, 7.2e-6 at 80°, 2.4e-6
-/// at 90°).
+/// How a touching pair is integrated.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Grading {
+    /// On graded angular boxes.
+    Graded,
+    /// On the whole cube, then on graded boxes if [`spread_exceeds`].
+    Checked,
+    /// On the whole cube.
+    Plain,
+}
+
+/// How a touching pair of `test` and `trial` (vertices ordered for `touch`,
+/// `orders` as in `element_pairs::PairRelation`) is integrated: graded for
+/// a needle-shaped element, or an edge pair folded to a wedge sharper than
+/// a right angle, where the plain order-6 rules err by up to 5.4e-5 on
+/// equilateral triangles (1.6e-5 at 70°, 7.2e-6 at 80°, 2.4e-6 at 90°);
+/// checked for vertex pairs and edge pairs folded by less than 120°;
+/// plain for coincident pairs (their spread stays below 1.3e-6) and flatter
+/// edge pairs (below 5.8e-6).
 #[must_use]
-pub(crate) fn needs_grading(
+pub(crate) fn grading(
     test: &FlatTriangle,
     trial: &FlatTriangle,
     touch: Touch,
     (x, y): ([usize; 3], [usize; 3]),
-) -> bool {
+) -> Grading {
     if aspect(test).max(aspect(trial)) > GRADED_ASPECT {
-        return true;
+        return Grading::Graded;
     }
-    if touch != Touch::Edge {
-        return false;
+    match touch {
+        Touch::Coincident => Grading::Plain,
+        Touch::Vertex => Grading::Checked,
+        Touch::Edge => {
+            // The cosine of the fold between the two panels, from the parts
+            // of the third vertices normal to the shared edge.
+            let [a, b] = [test.corners[x[0]], test.corners[x[1]]];
+            let edge = sub(b, a);
+            let normal_part = |p: [f64; 3]| {
+                let v = sub(p, a);
+                sub(v, scale(edge, dot(v, edge) / norm_sq(edge)))
+            };
+            let (p, q) = (
+                normal_part(test.corners[x[2]]),
+                normal_part(trial.corners[y[2]]),
+            );
+            let cos = dot(p, q) / (norm_sq(p) * norm_sq(q)).sqrt();
+            if cos > 0.0 {
+                Grading::Graded
+            } else if cos > -0.5 {
+                Grading::Checked
+            } else {
+                Grading::Plain
+            }
+        }
     }
-    // The wedge is sharper than a right angle where the parts of the two
-    // third vertices normal to the shared edge point the same way.
-    let [a, b] = [test.corners[x[0]], test.corners[x[1]]];
-    let edge = sub(b, a);
-    let normal_part = |p: [f64; 3]| {
-        let v = sub(p, a);
-        sub(v, scale(edge, dot(v, edge) / norm_sq(edge)))
-    };
-    let (p, q) = (
-        normal_part(test.corners[x[2]]),
-        normal_part(trial.corners[y[2]]),
-    );
-    dot(p, q) > 1e-9 * (norm_sq(p) * norm_sq(q)).sqrt()
+}
+
+/// Static totals `(Σ v, Σ |v|)` of the integrands `v = [J/ρ, J (d·n_y)/ρ³,
+/// J (d·n_x)/ρ³]` (radial factors at k = 0 dropped) over a rule's points.
+pub(crate) type Statics = ([f64; 3], [f64; 3]);
+
+/// Add one point's static integrands, `w` its weight, `inverse` = 1/ρ and
+/// `[d·n_y, d·n_x]` the chord's normal parts.
+#[inline]
+pub(crate) fn add_statics(statics: &mut Statics, w: f64, inverse: f64, [dy, dx]: [f64; 2]) {
+    let single = w * inverse;
+    let layer = single * inverse * inverse;
+    for (c, v) in [single, layer * dy, layer * dx].into_iter().enumerate() {
+        statics.0[c] += v;
+        statics.1[c] += v.abs();
+    }
+}
+
+/// Whether the static totals `high` of a pair's rule (from
+/// `element_pairs::singular_moments`) and those of the order below the
+/// ladder, `rules.spread`, differ by more than [`SPREAD_TOLERANCE`]
+/// relative to `high`; `touch` is an edge or a vertex relation and `chord`
+/// as in [`graded_points`].
+pub(crate) fn spread_exceeds<C>(
+    touch: Touch,
+    rules: &SauterSchwab,
+    chord: &C,
+    normals: [[f64; 3]; 2],
+    high: Statics,
+) -> bool
+where
+    C: Fn([f64; 2], [f64; 2]) -> [f64; 3],
+{
+    let mut low: Statics = ([0.0; 3], [0.0; 3]);
+    for &(x, y, w) in &rules.spread[usize::from(touch == Touch::Vertex)] {
+        let d = chord(x, y);
+        let inverse = 1.0 / norm_sq(d).sqrt();
+        add_statics(
+            &mut low,
+            w,
+            inverse,
+            [dot(d, normals[1]), dot(d, normals[0])],
+        );
+    }
+    let gap = [0, 1, 2].map(|c| (low.0[c] - high.0[c]).abs());
+    Scale::new(high.0.map(f64::abs), high.1).relative(gap) > SPREAD_TOLERANCE
+}
+
+/// Kernel totals as the scale of their differences: each kernel against
+/// its total, but at least 1 % of the integral of its magnitude where it
+/// cancels; the double layers count only off the plane (they vanish on
+/// coplanar panels).
+struct Scale {
+    scale: [f64; 3],
+    components: usize,
+}
+
+impl Scale {
+    fn new(total: [f64; 3], size: [f64; 3]) -> Self {
+        let scale = [0, 1, 2].map(|c| total[c].max(0.01 * size[c]));
+        let components = if size[1] + size[2] > 1e-9 * scale[0] {
+            3
+        } else {
+            1
+        };
+        Self { scale, components }
+    }
+
+    fn relative(&self, gap: [f64; 3]) -> f64 {
+        (0..self.components)
+            .map(|c| gap[c] / self.scale[c])
+            .fold(0.0, f64::max)
+    }
 }
 
 /// Indicator integrals over a box: the totals `[S, K, K']` and the
@@ -166,22 +279,10 @@ where
     let whole: Vec<Values> = (0..touch.maps())
         .map(|map| indicator(map, [[0.0, 1.0]; 3]))
         .collect();
-    let total = |c: usize| whole.iter().map(|v| v.0[c]).sum::<Complex64>().norm();
-    let size = |c: usize| whole.iter().map(|v| v.1[c]).sum::<f64>();
-    // Each kernel counts against its total, but at least 1 % of the
-    // integral of its magnitude where it cancels; the double layers count
-    // only off the plane (they vanish on coplanar panels).
-    let scale = [0, 1, 2].map(|c| total(c).max(0.01 * size(c)));
-    let components = if size(1) + size(2) > 1e-9 * scale[0] {
-        3
-    } else {
-        1
-    };
-    let relative = |gap: [f64; 3]| {
-        (0..components)
-            .map(|c| gap[c] / scale[c])
-            .fold(0.0, f64::max)
-    };
+    let total = [0, 1, 2].map(|c| whole.iter().map(|v| v.0[c]).sum::<Complex64>().norm());
+    let size = [0, 1, 2].map(|c| whole.iter().map(|v| v.1[c]).sum::<f64>());
+    let scale = Scale::new(total, size);
+    let relative = |gap: [f64; 3]| scale.relative(gap);
     // The halves of a box along the direction where halving changes the
     // integrals most, with that change relative to the totals.
     let split = |map: usize, (bounds, value): Integrated| {
