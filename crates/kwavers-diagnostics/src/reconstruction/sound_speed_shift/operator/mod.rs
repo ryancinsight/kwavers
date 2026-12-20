@@ -17,7 +17,6 @@ use super::types::SoundSpeedShiftSample;
 #[derive(Clone, Debug)]
 pub(super) struct SoundSpeedShiftOperator {
     active: ActiveGrid,
-    neighbor_indices: Vec<[Option<usize>; 4]>,
     rows: RayRowStorage,
     shape: (usize, usize),
 }

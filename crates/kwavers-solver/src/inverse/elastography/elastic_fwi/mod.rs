@@ -49,6 +49,7 @@ pub use acquisition::{
 
 use kwavers_core::error::KwaversResult;
 use kwavers_grid::Grid;
+use kwavers_math::inverse_problems::{GridGraph, RegularizationWeight};
 use kwavers_medium::Medium;
 use leto::Array3;
 
@@ -80,8 +81,14 @@ pub struct ElasticFwiConfig {
     pub step_size: f64,
     /// Tikhonov weight `λ_Tik` penalizing departure from the starting model.
     pub tikhonov_weight: f64,
-    /// Isotropic total-variation weight `λ_TV` (edge-preserving smoothing).
-    pub tv_weight: f64,
+    /// Isotropic total-variation weight `λ_TV` (edge-preserving smoothing)
+    /// of `λ_TV·Σ_c √(|∇μ|²_c + ε)`. A [`RegularizationWeight::Physical`]
+    /// weight takes `∇μ` as the forward differences divided by the grid
+    /// spacing (kwavers-math `GridGraph`, kwavers#1876): objective per Pa/m
+    /// per cell, independent of the resolution, with `ε` in (Pa/m)². A
+    /// [`RegularizationWeight::PerCell`] weight takes the differences per
+    /// cell (Pa, `ε` in Pa²), as before kwavers#1876. Off by default.
+    pub tv_weight: RegularizationWeight,
     /// Radius \[cells] within which the gradient is zeroed around every source
     /// and receiver, suppressing the near-singular strain imprint that would
     /// otherwise dominate the max-norm-normalized descent step.
@@ -112,7 +119,7 @@ impl ElasticFwiConfig {
             iterations: 10,
             step_size: 1.0,
             tikhonov_weight: 0.0,
-            tv_weight: 0.0,
+            tv_weight: RegularizationWeight::OFF,
             mute_radius: 3,
             precond_eps: 1.0e-2,
         }
@@ -133,6 +140,9 @@ pub struct ElasticFwi {
     mu_start: Array3<f64>,
     /// Grid spacing `(dx, dy, dz)` \\[m\] for the strain operators.
     grid_spacing: (f64, f64, f64),
+    /// The difference graph of the TV prior, in the units of
+    /// [`ElasticFwiConfig::tv_weight`].
+    tv_graph: GridGraph<3>,
 }
 
 impl ElasticFwi {
@@ -153,12 +163,15 @@ impl ElasticFwi {
     ) -> KwaversResult<Self> {
         let mut solver = ElasticWaveSolver::new(grid, base_medium, swe_config)?;
         solver.set_mu(&mu_start)?;
+        let (dx, dy, dz) = grid.spacing();
+        let tv_graph = GridGraph::new(mu_start.shape(), config.tv_weight.spacing([dx, dy, dz]))?;
         Ok(Self {
             solver,
             config,
             observed,
             mu_start,
             grid_spacing: grid.spacing(),
+            tv_graph,
         })
     }
 

@@ -31,7 +31,11 @@ fn test_tikhonov_3d() {
 
     let cfg = RegularizationConfig::default().with_tikhonov(0.5);
     let regularizer = ModelRegularizer3D::new(cfg);
-    regularizer.apply_to_gradient(&mut gradient, &model);
+    regularizer.apply_to_gradient(
+        &mut gradient,
+        &model,
+        &GridGraph::unit(model.shape()).unwrap(),
+    );
 
     assert!(gradient[[1, 1, 1]] > 0.0);
 }
@@ -44,7 +48,11 @@ fn test_tv_3d_basic() {
 
     let cfg = RegularizationConfig::default().with_tv(0.1);
     let regularizer = ModelRegularizer3D::new(cfg);
-    regularizer.apply_to_gradient(&mut gradient, &model);
+    regularizer.apply_to_gradient(
+        &mut gradient,
+        &model,
+        &GridGraph::unit(model.shape()).unwrap(),
+    );
 
     assert_eq!(gradient[[1, 1, 1]], 0.0);
 }
@@ -63,7 +71,11 @@ fn test_smoothness_3d() {
 
     let cfg = RegularizationConfig::none().with_smoothness(0.1);
     let regularizer = ModelRegularizer3D::new(cfg);
-    regularizer.apply_to_gradient(&mut gradient, &model);
+    regularizer.apply_to_gradient(
+        &mut gradient,
+        &model,
+        &GridGraph::unit(model.shape()).unwrap(),
+    );
 
     assert!((gradient[[2, 2, 2]] - 0.6).abs() < 1e-15);
     for neighbour in [
@@ -87,7 +99,11 @@ fn test_l1_3d() {
 
     let cfg = RegularizationConfig::default().with_l1(0.5);
     let regularizer = ModelRegularizer3D::new(cfg);
-    regularizer.apply_to_gradient(&mut gradient, &model);
+    regularizer.apply_to_gradient(
+        &mut gradient,
+        &model,
+        &GridGraph::unit(model.shape()).unwrap(),
+    );
 
     assert!(gradient[[1, 1, 1]] > 0.0);
 }
@@ -100,7 +116,11 @@ fn test_regularization_2d() {
 
     let cfg = RegularizationConfig::default().with_tikhonov(0.2);
     let regularizer = ModelRegularizer2D::new(cfg);
-    regularizer.apply_to_gradient(&mut gradient, &model);
+    regularizer.apply_to_gradient(
+        &mut gradient,
+        &model,
+        &GridGraph::unit(model.shape()).unwrap(),
+    );
 
     assert!(gradient[[1, 1]] > 0.0);
 }
@@ -113,7 +133,11 @@ fn test_regularization_1d() {
 
     let cfg = RegularizationConfig::default().with_tikhonov(0.3);
     let regularizer = ModelRegularizer1D::new(cfg);
-    regularizer.apply_to_gradient(&mut gradient, &model);
+    regularizer.apply_to_gradient(
+        &mut gradient,
+        &model,
+        &GridGraph::unit(model.shape()).unwrap(),
+    );
 
     assert!(gradient[2] > 0.0);
 }
@@ -130,7 +154,11 @@ fn test_combined_regularization() {
         .with_smoothness(0.01);
 
     let regularizer = ModelRegularizer3D::new(cfg);
-    regularizer.apply_to_gradient(&mut gradient, &model);
+    regularizer.apply_to_gradient(
+        &mut gradient,
+        &model,
+        &GridGraph::unit(model.shape()).unwrap(),
+    );
 
     assert!(gradient[[2, 2, 2]] > 0.0);
 }
@@ -144,7 +172,11 @@ fn test_no_regularization() {
 
     let cfg = RegularizationConfig::none();
     let regularizer = ModelRegularizer3D::new(cfg);
-    regularizer.apply_to_gradient(&mut gradient, &model);
+    regularizer.apply_to_gradient(
+        &mut gradient,
+        &model,
+        &GridGraph::unit(model.shape()).unwrap(),
+    );
 
     assert_eq!(gradient, original);
 }
@@ -189,7 +221,12 @@ fn test_validate_rejects_non_finite_weights() {
 fn add_smoothness_gradient_is_graph_laplacian() {
     let model = leto::Array2::from_shape_vec((1, 3), vec![0.0, 1.0, 3.0]).unwrap();
     let mut gradient = leto::Array2::<f64>::zeros((1, 3));
-    add_smoothness_gradient(gradient.view_mut(), model.view(), 2.0);
+    add_smoothness_gradient(
+        &GridGraph::unit([1, 3]).unwrap(),
+        gradient.view_mut(),
+        model.view(),
+        2.0,
+    );
     let expected = [-2.0, -2.0, 4.0];
     for (got, want) in gradient.iter().zip(expected) {
         assert!((got - want).abs() < 1e-12, "{got} != {want}");
@@ -197,11 +234,12 @@ fn add_smoothness_gradient_is_graph_laplacian() {
 }
 
 #[test]
-#[should_panic(expected = "shapes differ")]
+#[should_panic(expected = "shape differs from grid")]
 fn add_smoothness_gradient_rejects_shape_mismatch() {
     let model = leto::Array2::<f64>::zeros((2, 3));
     let mut gradient = leto::Array2::<f64>::zeros((3, 2));
-    add_smoothness_gradient(gradient.view_mut(), model.view(), 1.0);
+    let graph = GridGraph::unit([2, 3]).unwrap();
+    add_smoothness_gradient(&graph, gradient.view_mut(), model.view(), 1.0);
 }
 
 /// The masked kernel is the graph Laplacian of the free voxels (kwavers#1876):
@@ -213,12 +251,14 @@ fn masked_smoothness_couples_only_free_voxels() {
     let model = leto::Array1::from_shape_vec([5], vec![0.0, 1.0, 9.0, 3.0, 7.0]).unwrap();
     let frozen = leto::Array1::from_shape_vec([5], vec![false, false, true, false, false]).unwrap();
     let mut gradient = leto::Array1::<f64>::zeros(5);
-    add_masked_smoothness_gradient(gradient.view_mut(), model.view(), 1.0, frozen.view());
+    let full_graph = GridGraph::unit([5]).unwrap();
+    let graph = full_graph.clone().with_frozen_view(frozen.view()).unwrap();
+    add_smoothness_gradient(&graph, gradient.view_mut(), model.view(), 1.0);
     assert_eq!(gradient.as_slice().unwrap(), &[-1.0, 1.0, 0.0, -4.0, 4.0]);
-    let energy = smoothness_energy(model.view(), 2.0, Some(frozen.view()));
+    let energy = smoothness_energy(&graph, model.view(), 2.0);
     assert_eq!(energy, 0.5 * 2.0 * (1.0 + 16.0));
     // Unmasked, the same model also pays the 8² and 6² edges through voxel 2.
-    let full = smoothness_energy(model.view(), 2.0, None);
+    let full = smoothness_energy(&full_graph, model.view(), 2.0);
     assert_eq!(full, 0.5 * 2.0 * (1.0 + 64.0 + 36.0 + 16.0));
 }
 
@@ -232,14 +272,18 @@ fn masked_smoothness_gradient_matches_finite_difference() {
     });
     let frozen = leto::Array3::from_shape_fn(shape, |[i, j, _]| i == 0 || j == 3);
     let mut gradient = leto::Array3::<f64>::zeros(shape);
-    add_masked_smoothness_gradient(gradient.view_mut(), model.view(), 0.7, frozen.view());
+    let graph = GridGraph::unit(shape)
+        .unwrap()
+        .with_frozen_view(frozen.view())
+        .unwrap();
+    add_smoothness_gradient(&graph, gradient.view_mut(), model.view(), 0.7);
     for (index, &analytic) in gradient.indexed_iter() {
         let mut plus = model.clone();
         let mut minus = model.clone();
         plus[index] += 0.5;
         minus[index] -= 0.5;
-        let numeric = smoothness_energy(plus.view(), 0.7, Some(frozen.view()))
-            - smoothness_energy(minus.view(), 0.7, Some(frozen.view()));
+        let numeric = smoothness_energy(&graph, plus.view(), 0.7)
+            - smoothness_energy(&graph, minus.view(), 0.7);
         assert!(
             (analytic - numeric).abs() < 1e-12,
             "{index:?}: {analytic} vs {numeric}"

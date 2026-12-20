@@ -7,7 +7,7 @@
 //! the starting misfit and (b) move the model toward the truth at the anomaly.
 
 use super::super::{FwiEngine, FwiGeometry, FwiProcessor};
-use crate::inverse::seismic::parameters::FwiParameters;
+use crate::inverse::seismic::parameters::{FwiParameters, RegularizationWeight};
 use kwavers_core::constants::fundamental::SOUND_SPEED_WATER_SIM;
 use kwavers_grid::Grid;
 use kwavers_source::{GridSource, SourceMode};
@@ -78,10 +78,10 @@ fn build_problem(anomaly: f64) -> (Grid, FwiGeometry, FwiParameters, Array3<f64>
     // artefact per the `source_mute_radius` recommendation.
     let regularization = crate::inverse::seismic::parameters::RegularizationParameters {
         tikhonov_weight: 0.0,
-        tv_weight: 0.0,
-        directional_tv_weight: 0.0,
+        tv_weight: RegularizationWeight::OFF,
+        directional_tv_weight: RegularizationWeight::OFF,
         directional_tv_adaptive: false,
-        smoothness_weight: 0.0,
+        smoothness_weight: RegularizationWeight::OFF,
     };
     let parameters = FwiParameters {
         nt,

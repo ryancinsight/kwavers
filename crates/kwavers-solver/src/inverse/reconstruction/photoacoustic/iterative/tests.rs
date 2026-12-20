@@ -128,13 +128,18 @@ fn smoothness_uses_actual_noncubic_shape_and_neumann_boundaries() {
         sound_speed: 1.0,
         sampling_frequency: 1.0,
     };
+    let mut smoothing = Smoothing::new(&grid).unwrap();
     let mut constant = Array1::from_shape_fn([6], |_| 5.0);
-    methods.apply_regularization(&mut constant, &grid).unwrap();
+    methods
+        .apply_regularization(&mut constant, &mut smoothing)
+        .unwrap();
     assert_values(&constant, &[5.0; 6]);
     // Impulse in the corner has two neighbors, not six or a cubically
     // inferred stencil. Neumann smoothing preserves the total sum.
     let mut impulse = Array1::from_shape_vec([6], vec![1.0, 0.0, 0.0, 0.0, 0.0, 0.0]).unwrap();
-    methods.apply_regularization(&mut impulse, &grid).unwrap();
+    methods
+        .apply_regularization(&mut impulse, &mut smoothing)
+        .unwrap();
     assert_values(&impulse, &[0.8, 0.1, 0.0, 0.1, 0.0, 0.0]);
 }
 #[test]

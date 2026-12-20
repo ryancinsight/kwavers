@@ -18,7 +18,7 @@ use super::time_of_flight::{record_length, volume_from_voxels, TimeOfFlight};
 use super::algorithms::PhotoacousticAlgorithm;
 use super::config::ReconstructionPhotoacousticConfig;
 use super::report::{PhotoacousticResidual, PhotoacousticSolveReport};
-use iterations::IterationWorkspace;
+use iterations::{IterationWorkspace, Smoothing};
 
 /// Iterative reconstruction algorithm selector.
 #[derive(Debug, Clone)]
@@ -133,6 +133,11 @@ impl IterativeMethods {
         let mut workspace =
             IterationWorkspace::new(&self.algorithm, &operator, &y, sensor_positions.len())?;
         let mut x = workspace.initial_estimate();
+        let mut smoothing = if self.regularization_parameter > 0.0 {
+            Some(Smoothing::new(grid)?)
+        } else {
+            None
+        };
         let mut previous = Array1::zeros(x.len());
         // No sweep, no measured fixed-point residual.
         let mut report = PhotoacousticSolveReport {
@@ -143,7 +148,9 @@ impl IterativeMethods {
         for sweep in 1..=self.iterations {
             previous.clone_from(&x);
             workspace.step(&operator, &mut x, &y, self.relaxation_factor)?;
-            self.apply_regularization(&mut x, grid)?;
+            if let Some(smoothing) = smoothing.as_mut() {
+                self.apply_regularization(&mut x, smoothing)?;
+            }
             let change = x
                 .iter()
                 .zip(previous.iter())

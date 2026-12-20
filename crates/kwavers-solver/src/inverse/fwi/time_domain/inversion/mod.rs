@@ -53,7 +53,11 @@ impl FwiProcessor {
         // iteration is derived from the relative model change observed on the
         // *previous* step (causal), normalized by the largest change seen.
         let adaptive = self.parameters.regularization.directional_tv_adaptive
-            && self.parameters.regularization.directional_tv_weight > 0.0;
+            && self
+                .parameters
+                .regularization
+                .directional_tv_weight
+                .is_active();
         let mut dtv_scale = 1.0_f64;
         let mut max_rel_change = 0.0_f64;
 
@@ -178,8 +182,13 @@ impl FwiProcessor {
         let (objective, gradient) =
             self.forward_misfit_raw_gradient(current_model, observed_data, geometry, grid)?;
         let smoothed_gradient = Self::smooth_gradient(&gradient);
-        let regularized_gradient =
-            self.apply_regularization(&smoothed_gradient, current_model, dtv_scale, None)?;
+        let regularized_gradient = self.apply_regularization(
+            &smoothed_gradient,
+            current_model,
+            dtv_scale,
+            None,
+            [grid.dx, grid.dy, grid.dz],
+        )?;
         Ok((objective, regularized_gradient))
     }
 

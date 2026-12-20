@@ -7,7 +7,7 @@ use kwavers_solver::inverse::same_aperture::active_grid;
 
 use super::super::propagation::row_entries;
 use super::super::types::{SoundSpeedShiftConfig, SoundSpeedShiftSample};
-use super::graph::{active_lookup, neighbor_indices};
+use super::graph::active_lookup;
 use super::row_storage::RayRowStorage;
 use super::validation::validate_inputs;
 use super::SoundSpeedShiftOperator;
@@ -19,7 +19,7 @@ impl SoundSpeedShiftOperator {
         config: SoundSpeedShiftConfig,
     ) -> KwaversResult<Self> {
         validate_inputs(samples, active_mask, config)?;
-        let active = active_grid(active_mask, config.spacing_m);
+        let active = active_grid(active_mask, config.spacing_m)?;
         let shape = {
             let [rows, cols] = active_mask.shape();
             (rows, cols)
@@ -46,7 +46,6 @@ impl SoundSpeedShiftOperator {
         }
 
         Ok(Self {
-            neighbor_indices: neighbor_indices(&active, shape, &active_lookup),
             active,
             rows,
             shape,

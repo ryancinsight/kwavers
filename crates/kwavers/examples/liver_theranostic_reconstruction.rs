@@ -77,8 +77,8 @@ use kwavers_grid::Grid;
 use kwavers_solver::inverse::fwi::time_domain::{FwiGeometry, FwiProcessor};
 use kwavers_solver::inverse::seismic::{
     parameters::{
-        FwiParameters, ImagingCondition, RegularizationParameters, RtmSettings,
-        SeismicBoundaryType, StorageStrategy,
+        FwiParameters, ImagingCondition, RegularizationParameters, RegularizationWeight,
+        RtmSettings, SeismicBoundaryType, StorageStrategy,
     },
     rtm::RtmProcessor,
 };
@@ -1085,10 +1085,10 @@ fn main() -> KwaversResult<()> {
         n_depth: 1,
         regularization: RegularizationParameters {
             tikhonov_weight: 0.0,
-            tv_weight: 0.0,
-            directional_tv_weight: 0.0,
+            tv_weight: RegularizationWeight::OFF,
+            directional_tv_weight: RegularizationWeight::OFF,
             directional_tv_adaptive: false,
-            smoothness_weight: 0.0,
+            smoothness_weight: RegularizationWeight::OFF,
         },
         source_mute_radius: 0,
         ..FwiParameters::default()

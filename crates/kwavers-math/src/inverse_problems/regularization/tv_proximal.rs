@@ -8,9 +8,12 @@
 //! prox_{w·TV}(f) = argmin_u ½‖u − f‖² + w·Σ_c |(D u)_c|₂
 //! ```
 //!
-//! `D` takes unit-spaced forward differences `(D_α u)_c = u_{c+e_α} − u_c`
-//! along every axis and none across the last plane of an axis (the discrete
-//! Neumann boundary of Chambolle 2004, *J. Math. Imaging Vis.* 20, eq. 2.1).
+//! `D` is the axis stencil of a [`GridGraph`]: forward differences
+//! `(D_α u)_c = s_α(u_{c+e_α} − u_c)` along every axis, `s_α = 1` (voxel
+//! units, [`TvProximal::new`]) or `1/h_α` (physical spacing,
+//! [`TvProximal::from_graph`]), and none across the last plane of an axis
+//! (the discrete Neumann boundary of Chambolle 2004, *J. Math. Imaging Vis.*
+//! 20, eq. 2.1).
 //! A `frozen` mask removes every difference that touches a frozen voxel, so
 //! frozen voxels are returned unchanged and do not smear into their
 //! neighbours (TV on the graph of free voxels).
@@ -21,9 +24,8 @@
 //! recovery `u = f − Dᵀp` (Chambolle 2004, eq. 9 and Thm. 3.1), is solved by
 //! accelerated projected gradient — the fast gradient projection (FGP) of
 //! Beck & Teboulle 2009, *IEEE Trans. Image Process.* 18(11):2419, Alg. 4 —
-//! with step `1/(4d) ≤ 1/‖D‖²` for `d` axes longer than one cell (`‖D‖² < 4d`),
-//! and the
-//! gradient-based adaptive restart of O'Donoghue & Candès 2015, *Found.
+//! with step `1/(4·Σ_α s_α²) ≤ 1/‖D‖²` over the axes longer than one cell
+//! (`1/(4d)` in voxel units), and the gradient-based adaptive restart of O'Donoghue & Candès 2015, *Found.
 //! Comput. Math.* 15:715, eq. 12.
 //!
 //! # Certificate
@@ -38,6 +40,7 @@
 //! warm-start dual is first projected onto `{|p_c| ≤ w}` on the existing
 //! edges (see [`TvProximal::apply`]).
 
+use super::grid_graph::GridGraph;
 use kwavers_core::error::{KwaversError, KwaversResult};
 
 const DEFAULT_RELATIVE_GAP: f64 = 1e-10;
@@ -52,10 +55,11 @@ const CERTIFICATE_INTERVAL: usize = 16;
 /// input; the dual returned in `dual` warm-starts the next call.
 #[derive(Debug, Clone)]
 pub struct TvProximal<const N: usize> {
-    strides: [usize; N],
-    /// Bit `α` set: forward difference along `α` exists; bit `N + α`: backward.
-    edges: Vec<u32>,
-    /// Dual step `1/(4d)`, `d` the axes longer than one cell (0 if none).
+    /// The axis-stencil difference graph `D` (strides, scales, edge bits).
+    graph: GridGraph<N>,
+    /// Per-axis difference scales `s_α` of `graph`.
+    scales: [f64; N],
+    /// Dual step `1/(4·Σ s_α²)` over the axes longer than one cell (0 if none).
     step: f64,
     max_iterations: usize,
     voxel_iteration_budget: Option<usize>,
@@ -122,60 +126,40 @@ impl TvProximalSolution {
 
 impl<const N: usize> TvProximal<N> {
     /// TV proximal operator on a row-major grid of `shape` (last axis
-    /// fastest), with the default stopping rule: a relative duality gap of
-    /// `1e-10`, at most 16 384 iterations, and at most `6.4e7` voxel-iterations
-    /// (never fewer than 16 iterations). [`TvProximalSolution::certified`]
-    /// reports when the cap, not the gap, ended the solve.
-    ///
-    /// At most 16 axes (each voxel's forward and backward edges are 32
-    /// bits); a larger `N` fails to compile.
+    /// fastest) with unit spacing — differences in voxel units, so `w` is a
+    /// per-voxel denoising strength — and the default stopping rule: a
+    /// relative duality gap of `1e-10`, at most 16 384 iterations, and at
+    /// most `6.4e7` voxel-iterations (never fewer than 16 iterations).
+    /// [`TvProximalSolution::certified`] reports when the cap, not the gap,
+    /// ended the solve. [`Self::from_graph`] takes physical spacing.
     ///
     /// # Errors
-    /// Returns `Err` if the voxel count overflows `usize`.
+    /// Returns `Err` if `N` exceeds 15 axes or the voxel count overflows
+    /// `usize`.
     pub fn new(shape: [usize; N]) -> KwaversResult<Self> {
-        const {
-            assert!(N <= 16, "TV proximal operator supports at most 16 axes");
+        Self::from_graph(GridGraph::unit(shape)?)
+    }
+
+    /// TV proximal operator on `graph`'s axis-stencil differences
+    /// `(D_α u)_c = s_α(u_{c+e_α} − u_c)` (its spacing and frozen voxels
+    /// included), with the default stopping rule of [`Self::new`]. The dual
+    /// step is `1/`[`GridGraph::laplacian_bound`] `≤ 1/‖D‖²`.
+    ///
+    /// # Errors
+    /// Returns `Err` if `graph` has face diagonals (the dual holds one
+    /// component per axis).
+    pub fn from_graph(graph: GridGraph<N>) -> KwaversResult<Self> {
+        if !graph.is_axis_stencil() {
+            return Err(KwaversError::InvalidInput(
+                "TV proximal operator needs the axis stencil, not face diagonals".into(),
+            ));
         }
-        let voxels = shape
-            .iter()
-            .try_fold(1_usize, |count, &len| count.checked_mul(len))
-            .ok_or_else(|| {
-                KwaversError::InvalidInput(format!("TV grid {shape:?} overflows usize"))
-            })?;
-        let mut strides = [0; N];
-        if voxels > 0 {
-            let mut stride = 1;
-            for axis in (0..N).rev() {
-                strides[axis] = stride;
-                stride *= shape[axis].max(1);
-            }
-        }
-        let mut edges = Vec::with_capacity(voxels);
-        let mut index = [0_usize; N];
-        for _ in 0..voxels {
-            let mut bits = 0_u32;
-            for axis in 0..N {
-                bits |= u32::from(index[axis] + 1 < shape[axis]) << axis;
-                bits |= u32::from(index[axis] > 0) << (N + axis);
-            }
-            edges.push(bits);
-            for axis in (0..N).rev() {
-                index[axis] += 1;
-                if index[axis] < shape[axis] {
-                    break;
-                }
-                index[axis] = 0;
-            }
-        }
-        let active = shape.iter().filter(|&&len| len > 1).count();
+        let scales = std::array::from_fn(|axis| graph.directions()[axis].scale);
+        let bound = graph.laplacian_bound();
         Ok(Self {
-            strides,
-            edges,
-            step: if active == 0 {
-                0.0
-            } else {
-                0.25 / active as f64
-            },
+            graph,
+            scales,
+            step: if bound > 0.0 { 1.0 / bound } else { 0.0 },
             max_iterations: DEFAULT_MAX_ITERATIONS,
             voxel_iteration_budget: Some(DEFAULT_VOXEL_ITERATION_BUDGET),
             relative_gap: DEFAULT_RELATIVE_GAP,
@@ -189,24 +173,7 @@ impl<const N: usize> TvProximal<N> {
     /// # Errors
     /// Returns `Err` if `frozen` does not have one entry per voxel.
     pub fn with_frozen(mut self, frozen: &[bool]) -> KwaversResult<Self> {
-        if frozen.len() != self.edges.len() {
-            return Err(KwaversError::InvalidInput(format!(
-                "TV frozen mask has {} entries for {} voxels",
-                frozen.len(),
-                self.edges.len()
-            )));
-        }
-        for (voxel, _) in frozen.iter().enumerate().filter(|(_, &f)| f) {
-            for axis in 0..N {
-                if self.edges[voxel] & (1 << axis) != 0 {
-                    self.edges[voxel + self.strides[axis]] &= !(1 << (N + axis));
-                }
-                if self.edges[voxel] & (1 << (N + axis)) != 0 {
-                    self.edges[voxel - self.strides[axis]] &= !(1 << axis);
-                }
-            }
-            self.edges[voxel] = 0;
-        }
+        self.graph = self.graph.with_frozen(frozen)?;
         Ok(self)
     }
 
@@ -237,25 +204,22 @@ impl<const N: usize> TvProximal<N> {
         self.voxel_iteration_budget
             .map_or(self.max_iterations, |budget| {
                 self.max_iterations
-                    .min((budget / self.edges.len().max(1)).max(MIN_BUDGETED_ITERATIONS))
+                    .min((budget / self.graph.len().max(1)).max(MIN_BUDGETED_ITERATIONS))
             })
     }
 
     fn neighbour(&self, voxel: usize, axis: usize, forward: bool) -> Option<usize> {
-        let bit = if forward { axis } else { N + axis };
-        if self.edges[voxel] & (1 << bit) == 0 {
-            None
-        } else if forward {
-            Some(voxel + self.strides[axis])
-        } else {
-            Some(voxel - self.strides[axis])
-        }
+        self.graph.neighbour(voxel, axis, forward)
+    }
+
+    fn has_forward(&self, voxel: usize, axis: usize) -> bool {
+        self.graph.edge_bits()[voxel] & (1 << axis) != 0
     }
 
     fn differences(&self, u: &[f64], voxel: usize) -> [f64; N] {
         std::array::from_fn(|axis| {
             self.neighbour(voxel, axis, true)
-                .map_or(0.0, |next| u[next] - u[voxel])
+                .map_or(0.0, |next| self.scales[axis] * (u[next] - u[voxel]))
         })
     }
 
@@ -266,14 +230,16 @@ impl<const N: usize> TvProximal<N> {
         for (voxel, value) in u.iter_mut().enumerate() {
             let div = (0..N)
                 .map(|axis| {
-                    let own = if self.edges[voxel] & (1 << axis) == 0 {
-                        0.0
-                    } else {
+                    let own = if self.has_forward(voxel, axis) {
                         p[voxel][axis]
+                    } else {
+                        0.0
                     };
-                    own - self
-                        .neighbour(voxel, axis, false)
-                        .map_or(0.0, |previous| p[previous][axis])
+                    self.scales[axis]
+                        * (own
+                            - self
+                                .neighbour(voxel, axis, false)
+                                .map_or(0.0, |previous| p[previous][axis]))
                 })
                 .sum::<f64>();
             *value = f[voxel] + div;
@@ -292,7 +258,7 @@ impl<const N: usize> TvProximal<N> {
     /// the computed gap by at most `4ε·w·TV(u) ≤ 4ε·objective`.
     fn make_feasible(&self, p: &mut [[f64; N]], weight: f64) {
         let radius = weight * 4.0f64.mul_add(f64::EPSILON, 1.0);
-        for (component, &edges) in p.iter_mut().zip(&self.edges) {
+        for (component, &edges) in p.iter_mut().zip(self.graph.edge_bits()) {
             for (axis, value) in component.iter_mut().enumerate() {
                 if edges & (1 << axis) == 0 {
                     *value = 0.0;
@@ -328,7 +294,7 @@ impl<const N: usize> TvProximal<N> {
         weight: f64,
         dual: &mut Vec<[f64; N]>,
     ) -> KwaversResult<TvProximalSolution> {
-        let n = self.edges.len();
+        let n = self.graph.len();
         if input.len() != n {
             return Err(KwaversError::InvalidInput(format!(
                 "TV input has {} values for {n} voxels",
@@ -423,10 +389,10 @@ impl<const N: usize> TvProximal<N> {
             for voxel in 0..n {
                 let d = self.differences(&u, voxel);
                 let v: [f64; N] = std::array::from_fn(|a| {
-                    if self.edges[voxel] & (1 << a) == 0 {
-                        0.0
-                    } else {
+                    if self.has_forward(voxel, a) {
                         self.step.mul_add(d[a], q[voxel][a])
+                    } else {
+                        0.0
                     }
                 });
                 let length = norm(v);

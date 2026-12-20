@@ -26,7 +26,7 @@
 
 use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_math::inverse_problems::{
-    ModelRegularizer3D, RegularizationConfig, TvCertificate, TvProximal,
+    add_smoothness_gradient, GridGraph, RegularizationConfig, TvCertificate, TvProximal,
 };
 use leto::{Array1, Array3};
 
@@ -113,7 +113,7 @@ impl SirtReconstructor {
             ));
         }
         let shape = [grid_size.0, grid_size.1, grid_size.2];
-        let bound = step * (1.0 + regularization.smoothness_lipschitz(&shape));
+        let bound = step * (1.0 + regularization.smoothness_lipschitz(&GridGraph::unit(shape)?));
         if bound.is_nan() || bound >= 2.0 {
             return Err(KwaversError::InvalidInput(format!(
                 "SIRT smoothness weight {} needs relaxation·(1 + 4d·w) < 2 with d = {} \
@@ -141,7 +141,7 @@ impl SirtReconstructor {
     /// Returns `Err` if the TV proximal objective is not finite.
     pub(super) fn regularized_step(
         &self,
-        smoothness: &ModelRegularizer3D,
+        smoothness: &GridGraph<3>,
         previous: &Array1<f64>,
         data_step: &Array1<f64>,
         grid_size: (usize, usize, usize),
@@ -152,7 +152,12 @@ impl SirtReconstructor {
         let mut forward = data_step.clone();
         if regularization.smoothness_weight > 0.0 {
             let mut penalty = Array3::zeros(grid_size);
-            smoothness.apply_to_gradient(&mut penalty, &Self::reshape_to_3d(previous, grid_size));
+            add_smoothness_gradient(
+                smoothness,
+                penalty.view_mut(),
+                Self::reshape_to_3d(previous, grid_size).view(),
+                regularization.smoothness_weight,
+            );
             let penalty = Self::reshape_to_1d(&penalty);
             for (value, &gradient) in forward.iter_mut().zip(penalty.iter()) {
                 *value = step.mul_add(-gradient, *value);

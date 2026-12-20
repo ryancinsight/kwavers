@@ -14,7 +14,9 @@
 
 use super::super::{FwiGeometry, FwiProcessor};
 use crate::inverse::reconstruction::seismic::DataWeighting;
-use crate::inverse::seismic::parameters::{FwiParameters, RegularizationParameters};
+use crate::inverse::seismic::parameters::{
+    FwiParameters, RegularizationParameters, RegularizationWeight,
+};
 use kwavers_boundary::cpml::CPMLConfig;
 use kwavers_core::constants::fundamental::SOUND_SPEED_WATER_SIM;
 use kwavers_grid::Grid;
@@ -98,10 +100,10 @@ fn build_problem() -> (Grid, FwiGeometry, FwiParameters, Array3<f64>, Array3<f64
         source_mute_radius: 3,
         regularization: RegularizationParameters {
             tikhonov_weight: 0.0,
-            tv_weight: 0.0,
-            directional_tv_weight: 0.0,
+            tv_weight: RegularizationWeight::OFF,
+            directional_tv_weight: RegularizationWeight::OFF,
             directional_tv_adaptive: false,
-            smoothness_weight: 0.0,
+            smoothness_weight: RegularizationWeight::OFF,
         },
         ..FwiParameters::default()
     };

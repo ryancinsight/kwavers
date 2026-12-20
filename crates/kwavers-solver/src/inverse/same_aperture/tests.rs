@@ -9,7 +9,7 @@ use super::{
 #[test]
 fn graph_laplacian_matches_edge_energy_identity() {
     let mask = Array2::from_elem([2, 2], true);
-    let active = active_grid(&mask, 1.0);
+    let active = active_grid(&mask, 1.0).unwrap();
     let values = [1.0_f32, 2.0, 4.0, 8.0];
     let mut laplacian = [0.0_f32; 4];
     active.graph_laplacian_into(&values, &mut laplacian);
@@ -26,6 +26,48 @@ fn graph_laplacian_matches_edge_energy_identity() {
 
     assert_eq!(energy, edge_energy);
     assert!(energy >= 0.0);
+}
+
+/// The compacted kwavers-math graph (kwavers#1926) reproduces the previous
+/// four-neighbor lists bit for bit on an irregular mask, in f32 and f64.
+#[test]
+fn graph_laplacian_matches_previous_neighbor_lists() {
+    let (nx, ny) = (7, 6);
+    let mask = Array2::from_shape_fn([nx, ny], |[i, j]| (i * 5 + j * 3) % 7 != 0);
+    let active = active_grid(&mask, 1e-3).unwrap();
+    let lookup = |ix: usize, iy: usize| active.indices.iter().position(|&p| p == (ix, iy));
+    let values: Vec<f32> = (0..active.len())
+        .map(|n| ((n * 13) % 11) as f32 * 0.37)
+        .collect();
+    let mut expected = vec![0.0_f32; active.len()];
+    for (row, &(ix, iy)) in active.indices.iter().enumerate() {
+        let candidates = [
+            (ix > 0).then(|| (ix - 1, iy)),
+            (iy > 0).then(|| (ix, iy - 1)),
+            (ix + 1 < nx).then_some((ix + 1, iy)),
+            (iy + 1 < ny).then_some((ix, iy + 1)),
+        ];
+        let (mut degree, mut sum) = (0.0_f32, 0.0_f32);
+        for neighbor in candidates
+            .into_iter()
+            .flatten()
+            .filter_map(|(a, b)| lookup(a, b))
+        {
+            degree += 1.0;
+            sum += values[neighbor];
+        }
+        expected[row] = degree * values[row] - sum;
+    }
+    let mut got = vec![0.0_f32; active.len()];
+    active.graph_laplacian_into(&values, &mut got);
+    assert_eq!(got, expected);
+    let wide: Vec<f64> = values.iter().map(|&v| f64::from(v)).collect();
+    let mut got64 = vec![0.0_f64; active.len()];
+    active.graph_laplacian_into(&wide, &mut got64);
+    assert!(got64
+        .iter()
+        .zip(&expected)
+        .all(|(a, b)| (a - f64::from(*b)).abs() < 1e-5));
 }
 
 #[test]
@@ -46,7 +88,7 @@ fn row_matrix_products_match_manual_linear_algebra() {
 #[test]
 fn finite_frequency_rows_are_normalized_and_input_sensitive() {
     let mask = Array2::from_elem([3, 3], true);
-    let active = active_grid(&mask, 0.001);
+    let active = active_grid(&mask, 0.001).unwrap();
     let attenuation = Array2::from_shape_fn((3, 3), |[ix, iy]| 0.1 + 0.01 * (ix + iy) as f64);
     let medium = SameApertureMedium {
         attenuation_np_per_m_mhz: &attenuation,
@@ -90,7 +132,7 @@ fn finite_frequency_rows_are_normalized_and_input_sensitive() {
 #[test]
 fn phase_speed_changes_pitch_catch_phase_without_changing_row_normalization() {
     let mask = Array2::from_elem([4, 4], true);
-    let active = active_grid(&mask, 0.001);
+    let active = active_grid(&mask, 0.001).unwrap();
     let attenuation = Array2::from_elem([4, 4], 0.06);
     let medium = SameApertureMedium {
         attenuation_np_per_m_mhz: &attenuation,
@@ -147,7 +189,7 @@ fn phase_speed_changes_pitch_catch_phase_without_changing_row_normalization() {
 #[test]
 fn matrix_free_operator_matches_materialized_rows() {
     let mask = Array2::from_elem([4, 4], true);
-    let active = active_grid(&mask, 0.001);
+    let active = active_grid(&mask, 0.001).unwrap();
     let attenuation = Array2::from_shape_fn((4, 4), |[ix, iy]| 0.08 + 0.02 * (ix + iy) as f64);
     let medium = SameApertureMedium {
         attenuation_np_per_m_mhz: &attenuation,
@@ -200,7 +242,7 @@ fn matrix_free_operator_matches_materialized_rows() {
 #[test]
 fn encoded_operator_matches_materialized_source_encoding() {
     let mask = Array2::from_elem([4, 4], true);
-    let active = active_grid(&mask, 0.001);
+    let active = active_grid(&mask, 0.001).unwrap();
     let attenuation = Array2::from_shape_fn((4, 4), |[ix, iy]| 0.06 + 0.015 * (ix + iy) as f64);
     let medium = SameApertureMedium {
         attenuation_np_per_m_mhz: &attenuation,
@@ -271,7 +313,7 @@ fn encoded_operator_matches_materialized_source_encoding() {
 #[test]
 fn pcg_solves_regularized_identity_normal_equations() {
     let mask = Array2::from_elem([1, 2], true);
-    let active = active_grid(&mask, 1.0);
+    let active = active_grid(&mask, 1.0).unwrap();
     let mut matrix = RowMatrix::zeros(2, 2);
     matrix.row_mut(0).copy_from_slice(&[1.0, 0.0]);
     matrix.row_mut(1).copy_from_slice(&[0.0, 1.0]);

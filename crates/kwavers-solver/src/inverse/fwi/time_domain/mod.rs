@@ -70,6 +70,7 @@ mod frequency_continuation;
 mod gradient;
 mod inversion;
 pub mod mofi;
+mod prior_graphs;
 mod search;
 mod self_adjoint;
 
@@ -204,6 +205,9 @@ pub struct FwiProcessor {
     /// [`DataWeighting::InverseNoiseVariance`] weights each trace by its inverse
     /// noise variance (MBIR/PWLS). Applied only to [`MisfitType::L2Norm`].
     pub(super) data_weighting: DataWeighting,
+    /// The prior graphs of the last grid and mask regularized on, reused by
+    /// every gradient evaluation of an inversion.
+    prior_graphs: prior_graphs::PriorGraphCache,
 }
 
 impl FwiProcessor {
@@ -220,6 +224,7 @@ impl FwiProcessor {
             engine: FwiEngine::default(),
             sa_damping: None,
             data_weighting: DataWeighting::default(),
+            prior_graphs: prior_graphs::PriorGraphCache::default(),
         }
     }
 

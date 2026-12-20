@@ -8,7 +8,9 @@ use super::{
     SOUND_SPEED_WATER_SIM,
 };
 use anyhow::Context as _;
-use kwavers_solver::inverse::seismic::parameters::RegularizationParameters;
+use kwavers_solver::inverse::seismic::parameters::{
+    RegularizationParameters, RegularizationWeight,
+};
 use std::io::Write;
 use std::time::Instant;
 
@@ -108,10 +110,10 @@ pub(super) fn run_brain_inversion(
         tolerance: 1e-14,
         regularization: RegularizationParameters {
             tikhonov_weight: 0.0,
-            tv_weight: 0.0,
-            directional_tv_weight: 0.0,
+            tv_weight: RegularizationWeight::OFF,
+            directional_tv_weight: RegularizationWeight::OFF,
             directional_tv_adaptive: false,
-            smoothness_weight: 0.0,
+            smoothness_weight: RegularizationWeight::OFF,
         },
         source_mute_radius: 2,
         ..FwiParameters::default()

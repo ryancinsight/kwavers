@@ -9,7 +9,7 @@
 //! - Hudson, H. M., & Larkin, R. S. (1994). "Accelerated image reconstruction using ordered subsets"
 
 use kwavers_core::error::{KwaversError, KwaversResult};
-use kwavers_math::inverse_problems::{ModelRegularizer3D, RegularizationConfig};
+use kwavers_math::inverse_problems::GridGraph;
 use leto::{Array1, Array2, Array3};
 use log::debug;
 
@@ -120,10 +120,9 @@ impl SirtReconstructor {
                 uncertified_tv_steps,
             }
         };
-        let smoothness = ModelRegularizer3D::new(RegularizationConfig {
-            smoothness_weight: self.config.regularization.smoothness_weight,
-            ..RegularizationConfig::none()
-        });
+        // Voxel-unit differences: the SIRT step λ is dimensionless and each
+        // weight is relative to the preconditioned data term (see the config).
+        let smoothness = GridGraph::unit([grid_size.0, grid_size.1, grid_size.2])?;
 
         for iteration in 0..self.config.max_iterations {
             let previous = regularized.then(|| x.clone());

@@ -1,16 +1,33 @@
 //! Sign and boundary contract of the FWI first-order smoothness regularizer
 //! (kwavers#1870).
 //!
-//! The penalty is `R(m) = (w/2) Σ_c |D⁺m|²_c` with unit-spaced forward
-//! differences and no difference across the last plane of each axis (the
-//! discrete Neumann boundary, Chambolle 2004, J. Math. Imaging Vis. 20,
-//! eq. 2.1). Its gradient is `w·D⁺ᵀD⁺m = −w·Δ_N m`, so a small descent step
-//! `m ← m − τ·∇R` must lower `R` and flatten an isolated spike.
+//! The penalty is `R(m) = (w/2) Σ_c |D⁺m|²_c` with forward differences
+//! (a per-cell weight, so the expectations are per cell) and no difference
+//! across the last plane of each axis (the discrete Neumann boundary,
+//! Chambolle 2004, J. Math. Imaging Vis. 20, eq. 2.1). Its gradient is
+//! `w·D⁺ᵀD⁺m = −w·Δ_N m`, so a small descent step `m ← m − τ·∇R` must lower
+//! `R` and flatten an isolated spike.
 
-use super::super::gradient::compute_smoothness_gradient;
+use super::super::prior_graphs::regularization_graph;
 use super::super::FwiProcessor;
-use crate::inverse::seismic::parameters::{FwiParameters, RegularizationParameters};
+use crate::inverse::seismic::parameters::{
+    FwiParameters, RegularizationParameters, RegularizationWeight,
+};
+use kwavers_math::inverse_problems::add_smoothness_gradient;
 use leto::Array3;
+
+const UNIT: [f64; 3] = [1.0; 3];
+
+/// `L·m` on the unit-spaced FWI graph.
+fn smoothness_gradient(model: &Array3<f64>) -> Array3<f64> {
+    let graph = match regularization_graph(model.shape(), UNIT, None) {
+        Ok(graph) => graph,
+        Err(e) => panic!("graph: {e}"),
+    };
+    let mut gradient = Array3::zeros(model.shape());
+    add_smoothness_gradient(&graph, gradient.view_mut(), model.view(), 1.0);
+    gradient
+}
 
 const WEIGHT: f64 = 0.1;
 
@@ -37,10 +54,10 @@ fn smoothness_only_processor() -> FwiProcessor {
     FwiProcessor::new(FwiParameters {
         regularization: RegularizationParameters {
             tikhonov_weight: 0.0,
-            tv_weight: 0.0,
-            directional_tv_weight: 0.0,
+            tv_weight: RegularizationWeight::OFF,
+            directional_tv_weight: RegularizationWeight::OFF,
             directional_tv_adaptive: false,
-            smoothness_weight: WEIGHT,
+            smoothness_weight: RegularizationWeight::PerCell(WEIGHT),
         },
         ..FwiParameters::default()
     })
@@ -68,7 +85,7 @@ fn assert_step_smooths(shape: (usize, usize, usize)) {
     let model = spiky_model(shape);
     let centre = [shape.0 / 2, shape.1 / 2, shape.2 / 2];
     let zero = Array3::<f64>::zeros(shape);
-    let grad = match processor.apply_regularization(&zero, &model, 1.0, None) {
+    let grad = match processor.apply_regularization(&zero, &model, 1.0, None, UNIT) {
         Ok(g) => g,
         Err(e) => panic!("regularization failed: {e}"),
     };
@@ -109,7 +126,7 @@ fn smoothness_step_reduces_penalty_and_flattens_spike_quasi_2d() {
 #[test]
 fn smoothness_gradient_matches_finite_difference_of_penalty() {
     let model = spiky_model((5, 4, 3));
-    let analytic = compute_smoothness_gradient(&model, None);
+    let analytic = smoothness_gradient(&model);
     let h = 1e-6;
     for (p, &g) in analytic.indexed_iter() {
         let mut plus = model.clone();
@@ -129,7 +146,7 @@ fn smoothness_gradient_matches_finite_difference_of_penalty() {
 #[test]
 fn smoothness_gradient_vanishes_on_constant_model() {
     let model = Array3::<f64>::from_elem((4, 3, 5), 1500.0);
-    let grad = compute_smoothness_gradient(&model, None);
+    let grad = smoothness_gradient(&model);
     assert!(grad.iter().all(|g| g.abs() < 1e-9));
 }
 
@@ -148,7 +165,7 @@ fn masked_smoothness_does_not_couple_brain_to_skull() {
     let frozen = Array3::from_shape_fn(shape, |[i, _, k]| shell(i, k));
     let zero = Array3::<f64>::zeros(shape);
     let regularize = |model: &Array3<f64>, mask: Option<&Array3<bool>>| match processor
-        .apply_regularization(&zero, model, 1.0, mask)
+        .apply_regularization(&zero, model, 1.0, mask, UNIT)
     {
         Ok(g) => g,
         Err(e) => panic!("regularization failed: {e}"),

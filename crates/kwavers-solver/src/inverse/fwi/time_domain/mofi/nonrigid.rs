@@ -21,6 +21,7 @@ use super::transform::{bilinear_with_gradient, PlaneGeometry};
 use crate::inverse::fwi::time_domain::{FwiEngine, FwiGeometry, FwiProcessor};
 use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_grid::Grid;
+use kwavers_math::inverse_problems::GridGraph;
 use leto::{Array2, Array3};
 
 /// Control-lattice interpolation basis for the FFD displacement field.
@@ -244,32 +245,17 @@ fn project_warp_gradient(
 }
 
 /// First-difference (bending-energy) smoothness penalty on the lattice and its
-/// gradient: `R = λ Σ_{adjacent (a,b)} (u_a − u_b)²`.
-fn smoothness(field: &FfdField, weight: f64) -> (f64, Vec<f64>, Vec<f64>) {
-    let (ncx, ncy) = (field.n_ctrl_x, field.n_ctrl_y);
-    let mut r = 0.0;
+/// gradient: `R = λ Σ_{adjacent (a,b)} (u_a − u_b)²` for each displacement
+/// component. This is the kwavers-math grid-graph smoothness `(w/2)·Σ|D u|²`
+/// at `w = 2λ` on the `[n_ctrl_y, n_ctrl_x]` lattice in lattice units
+/// (`λ` already carries the `1/dx²` that measures differences in cells).
+fn smoothness(lattice: &GridGraph<2>, field: &FfdField, weight: f64) -> (f64, Vec<f64>, Vec<f64>) {
+    let w = 2.0 * weight;
     let mut g_ux = vec![0.0; field.len()];
     let mut g_uy = vec![0.0; field.len()];
-    let idx = |p: usize, q: usize| q * ncx + p;
-    let accumulate = |a: usize, b: usize, g_ux: &mut [f64], g_uy: &mut [f64], r: &mut f64| {
-        let dux = field.ux[a] - field.ux[b];
-        let duy = field.uy[a] - field.uy[b];
-        *r += weight * (dux * dux + duy * duy);
-        g_ux[a] += 2.0 * weight * dux;
-        g_ux[b] -= 2.0 * weight * dux;
-        g_uy[a] += 2.0 * weight * duy;
-        g_uy[b] -= 2.0 * weight * duy;
-    };
-    for q in 0..ncy {
-        for p in 0..ncx {
-            if p + 1 < ncx {
-                accumulate(idx(p, q), idx(p + 1, q), &mut g_ux, &mut g_uy, &mut r);
-            }
-            if q + 1 < ncy {
-                accumulate(idx(p, q), idx(p, q + 1), &mut g_ux, &mut g_uy, &mut r);
-            }
-        }
-    }
+    lattice.add_smoothness_gradient(&mut g_ux, &field.ux, w);
+    lattice.add_smoothness_gradient(&mut g_uy, &field.uy, w);
+    let r = lattice.smoothness_energy(&field.ux, w) + lattice.smoothness_energy(&field.uy, w);
     (r, g_ux, g_uy)
 }
 
@@ -300,6 +286,7 @@ pub fn align_nonrigid(
     let bg = config.background_c;
 
     let mut field = FfdField::zeros(config.n_ctrl_x, config.n_ctrl_y, config.basis);
+    let lattice = GridGraph::unit([config.n_ctrl_y, config.n_ctrl_x])?;
     let n = field.len();
 
     let data_misfit = |f: &FfdField| -> KwaversResult<f64> {
@@ -314,7 +301,7 @@ pub fn align_nonrigid(
     // (penalising lattice differences measured in cells, (Δu/dx)²).
     let lambda =
         config.smoothness_weight * initial_misfit.max(f64::MIN_POSITIVE) / (grid.dx * grid.dx);
-    let mut current = initial_misfit + smoothness(&field, lambda).0;
+    let mut current = initial_misfit + smoothness(&lattice, &field, lambda).0;
     let mut iterations = 0usize;
 
     for _ in 0..config.max_iterations {
@@ -326,7 +313,7 @@ pub fn align_nonrigid(
         let g = processor
             .adjoint_gradient_self_adjoint(&residual, &model, geometry, grid, &history, None)?;
         let (gd_ux, gd_uy) = project_warp_gradient(template, &field, &g, &geom, bg);
-        let (smooth_f, gs_ux, gs_uy) = smoothness(&field, lambda);
+        let (smooth_f, gs_ux, gs_uy) = smoothness(&lattice, &field, lambda);
         current = data_f + smooth_f;
 
         // Total gradient and its norm.
@@ -353,7 +340,7 @@ pub fn align_nonrigid(
                 trial.ux[c] -= step * g_ux[c] / gnorm;
                 trial.uy[c] -= step * g_uy[c] / gnorm;
             }
-            let trial_total = data_misfit(&trial)? + smoothness(&trial, lambda).0;
+            let trial_total = data_misfit(&trial)? + smoothness(&lattice, &trial, lambda).0;
             if trial_total <= current + config.armijo_c1 * step * gd {
                 accepted = Some((trial, trial_total));
                 break;
@@ -399,3 +386,7 @@ pub fn sample_displacement(
     }
     (ux, uy)
 }
+
+#[cfg(test)]
+#[path = "tests_lattice.rs"]
+mod tests_lattice;

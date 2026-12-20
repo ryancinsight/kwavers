@@ -4,7 +4,9 @@ use kwavers_core::constants::fundamental::SOUND_SPEED_WATER_SIM;
 use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_grid::Grid;
 use kwavers_solver::inverse::fwi::time_domain::{FwiGeometry, FwiProcessor};
-use kwavers_solver::inverse::seismic::parameters::{FwiParameters, RegularizationParameters};
+use kwavers_solver::inverse::seismic::parameters::{
+    FwiParameters, RegularizationParameters, RegularizationWeight,
+};
 use leto::{Array2, Array3};
 use std::time::Instant;
 
@@ -70,10 +72,10 @@ pub(super) fn run_brain_fwi(
         tolerance: 1e-14,
         regularization: RegularizationParameters {
             tikhonov_weight: 0.0,
-            tv_weight: 0.0,
-            directional_tv_weight: 0.0,
+            tv_weight: RegularizationWeight::OFF,
+            directional_tv_weight: RegularizationWeight::OFF,
             directional_tv_adaptive: false,
-            smoothness_weight: 0.0,
+            smoothness_weight: RegularizationWeight::OFF,
         },
         source_mute_radius: 2,
         ..FwiParameters::default()

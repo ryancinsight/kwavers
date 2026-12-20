@@ -2,7 +2,7 @@
 //! (kwavers#1386, SIRT forward-backward step).
 
 use super::{
-    soft_threshold, ModelRegularizer1D, ModelRegularizer2D, ModelRegularizer3D,
+    soft_threshold, GridGraph, ModelRegularizer1D, ModelRegularizer2D, ModelRegularizer3D,
     RegularizationConfig,
 };
 use leto::{Array1, Array2, Array3};
@@ -54,18 +54,30 @@ fn smoothness_adds_the_penalty_gradient_of_the_model() {
 
     let model = Array1::from_shape_fn([5], |[i]| pseudo_random(i));
     let mut gradient = Array1::zeros([5]);
-    ModelRegularizer1D::new(config).apply_to_gradient(&mut gradient, &model);
+    ModelRegularizer1D::new(config).apply_to_gradient(
+        &mut gradient,
+        &model,
+        &GridGraph::unit(model.shape()).unwrap(),
+    );
     assert_is_energy_gradient(&model, &gradient);
 
     let model = Array2::from_shape_fn([4, 3], |[i, j]| pseudo_random(3 * i + j));
     let mut gradient = Array2::zeros([4, 3]);
-    ModelRegularizer2D::new(config).apply_to_gradient(&mut gradient, &model);
+    ModelRegularizer2D::new(config).apply_to_gradient(
+        &mut gradient,
+        &model,
+        &GridGraph::unit(model.shape()).unwrap(),
+    );
     assert_is_energy_gradient(&model, &gradient);
 
     // A length-one axis contributes nothing (only the active axes couple).
     let model = Array3::from_shape_fn([3, 1, 4], |[i, _, k]| pseudo_random(4 * i + k));
     let mut gradient = Array3::zeros([3, 1, 4]);
-    ModelRegularizer3D::new(config).apply_to_gradient(&mut gradient, &model);
+    ModelRegularizer3D::new(config).apply_to_gradient(
+        &mut gradient,
+        &model,
+        &GridGraph::unit(model.shape()).unwrap(),
+    );
     assert_is_energy_gradient(&model, &gradient);
 }
 
@@ -74,10 +86,16 @@ fn smoothness_adds_the_penalty_gradient_of_the_model() {
 #[test]
 fn smoothness_lipschitz_bounds_the_penalty_hessian() {
     let config = RegularizationConfig::none().with_smoothness(WEIGHT);
-    assert_eq!(config.smoothness_lipschitz(&[6, 1, 6]), 8.0 * WEIGHT);
-    assert_eq!(config.smoothness_lipschitz(&[6, 6, 6]), 12.0 * WEIGHT);
     assert_eq!(
-        RegularizationConfig::none().smoothness_lipschitz(&[6, 6, 6]),
+        config.smoothness_lipschitz(&GridGraph::unit([6, 1, 6]).unwrap()),
+        8.0 * WEIGHT
+    );
+    assert_eq!(
+        config.smoothness_lipschitz(&GridGraph::unit([6, 6, 6]).unwrap()),
+        12.0 * WEIGHT
+    );
+    assert_eq!(
+        RegularizationConfig::none().smoothness_lipschitz(&GridGraph::unit([6, 6, 6]).unwrap()),
         0.0
     );
 
@@ -92,15 +110,19 @@ fn smoothness_lipschitz_bounds_the_penalty_hessian() {
         },
     );
     let mut gradient = Array3::zeros([6, 6, 6]);
-    ModelRegularizer3D::new(config).apply_to_gradient(&mut gradient, &model);
+    ModelRegularizer3D::new(config).apply_to_gradient(
+        &mut gradient,
+        &model,
+        &GridGraph::unit(model.shape()).unwrap(),
+    );
     let quotient = gradient
         .iter()
         .zip(model.iter())
         .map(|(g, m)| g * m)
         .sum::<f64>()
         / model.iter().map(|m| m * m).sum::<f64>();
-    assert!(quotient > 0.8 * config.smoothness_lipschitz(&[6, 6, 6]));
-    assert!(quotient < config.smoothness_lipschitz(&[6, 6, 6]));
+    assert!(quotient > 0.8 * config.smoothness_lipschitz(&GridGraph::unit([6, 6, 6]).unwrap()));
+    assert!(quotient < config.smoothness_lipschitz(&GridGraph::unit([6, 6, 6]).unwrap()));
 }
 
 /// Soft-thresholding minimises `½(u − v)² + t·|u|` (Parikh & Boyd 2014, §6.5.2).

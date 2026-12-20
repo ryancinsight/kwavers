@@ -1,5 +1,6 @@
 mod forward;
 mod gradient;
+mod graph_priors;
 mod lbfgs;
 mod math;
 mod medium;
