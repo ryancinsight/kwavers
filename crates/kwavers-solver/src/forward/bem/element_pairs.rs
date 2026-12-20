@@ -344,3 +344,6 @@ fn separation_lower_bound(corners: [[f64; 3]; 3], other: [[f64; 3]; 3]) -> f64 {
 #[cfg(test)]
 #[path = "tests_element_pairs.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "tests_touching_pairs.rs"]
+mod touching_tests;

@@ -1,0 +1,162 @@
+//! Touching pairs against high-order Sauter–Schwab references (plain tensor
+//! rules on the whole cube) at the phases where the angular order is about
+//! to switch, on fixtures and level-3 icosphere pairs (kwavers #1921).
+
+use super::*;
+use crate::forward::bem::burton_miller::test_mesh::icosphere;
+use crate::forward::bem::geometry::FlatTriangle;
+use crate::forward::bem::sauter_schwab::{SauterSchwabLadder, Touch, ANGULAR_LADDER};
+use crate::forward::bem::triangle_rules::PHASE_TOLERANCE;
+
+/// Largest relative error of S, K and K' (each against its own largest
+/// reference entry).
+fn pair_error(got: &PairMoments, reference: &PairMoments) -> f64 {
+    let mut worst = 0.0f64;
+    for (block, best) in got.iter().zip(reference) {
+        let scale = best.iter().flatten().map(|v| v.norm()).fold(0.0, f64::max);
+        if scale > 0.0 {
+            for (a, b) in block.iter().flatten().zip(best.iter().flatten()) {
+                worst = worst.max((a - b).norm() / scale);
+            }
+        }
+    }
+    worst
+}
+
+/// A pair `(name, test, trial, trial vertex ids)`; the test element has ids
+/// `[0, 1, 2]`.
+type Case = (&'static str, [[f64; 3]; 3], [[f64; 3]; 3], [usize; 3]);
+
+/// Shape-regular touching pairs: a skewed triangle with a kinked edge and
+/// vertex partner, and equilateral triangles (flat and kinked edge pairs).
+fn regular_pairs() -> [Case; 7] {
+    let t = [[0.1, -0.2, 0.0], [1.2, 0.1, 0.1], [0.3, 0.9, -0.1]];
+    let h = 3f64.sqrt();
+    let e = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.5, 0.5 * h, 0.0]];
+    [
+        ("skewed, same", t, t, [0, 1, 2]),
+        ("skewed, edge", t, [t[1], t[0], [0.4, -0.9, 0.5]], [1, 0, 5]),
+        (
+            "skewed, vertex",
+            t,
+            [t[2], [-0.6, 1.4, 0.3], [-0.8, 0.2, -0.4]],
+            [2, 6, 7],
+        ),
+        ("equilateral, same", e, e, [0, 1, 2]),
+        (
+            "equilateral, flat edge",
+            e,
+            [e[1], e[0], [0.5, -0.5 * h, 0.0]],
+            [1, 0, 5],
+        ),
+        (
+            "equilateral, kinked edge",
+            e,
+            [e[1], e[0], [0.5, -0.4 * h, 0.3]],
+            [1, 0, 5],
+        ),
+        (
+            "equilateral, vertex",
+            e,
+            [e[2], [1.0, h, 0.0], [0.0, h, 0.05]],
+            [2, 6, 7],
+        ),
+    ]
+}
+
+/// Every touching pair of the level-3 icosphere face at one of the
+/// icosahedron's valence-5 vertices: the face itself, its 3 edge and 9
+/// vertex neighbours, with the trial vertex ids in the test's local space.
+fn icosphere_pairs() -> Vec<Case> {
+    let (v, f) = icosphere(3);
+    let Some(&test) = f.iter().find(|t| t.contains(&0)) else {
+        unreachable!("vertex 0 is on the mesh")
+    };
+    let corners = |t: [usize; 3]| t.map(|i| v[i]);
+    f.iter()
+        .filter(|t| t.iter().any(|i| test.contains(i)))
+        .map(|&t| {
+            let mut extra = 5..;
+            let ids = t.map(|g| {
+                test.iter()
+                    .position(|&a| a == g)
+                    .unwrap_or_else(|| extra.next().unwrap_or(5))
+            });
+            ("icosphere", corners(test), corners(t), ids)
+        })
+        .collect()
+}
+
+/// The assembly's moments of the pair at the phase k·(D_x + D_y) =
+/// `phase` against the plain (ungraded) tensor rule `reference` on the whole
+/// cube.
+fn ladder_error(case: &Case, phase: f64, reference: &SauterSchwab) -> f64 {
+    let (_, xa, ya, nodes) = *case;
+    let (x, y) = (FlatTriangle::new(xa), FlatTriangle::new(ya));
+    let relation = PairRelation::of([0, 1, 2], nodes);
+    let k = phase / (x.diameter + y.diameter);
+    let ladder = SauterSchwabLadder::new(phase).unwrap();
+    let got = pair_moments(k, &x, &y, relation, ladder.for_phase(phase));
+    let (touch, orders) = match relation {
+        PairRelation::Coincident { x, y } => (Touch::Coincident, (x, y)),
+        PairRelation::Edge { x, y } => (Touch::Edge, (x, y)),
+        PairRelation::Vertex { x, y } => (Touch::Vertex, (x, y)),
+        PairRelation::Disjoint => unreachable!("touching cases only"),
+    };
+    let flat_self = touch == Touch::Coincident;
+    let best = singular_moments(k, &x, &y, orders, reference.points(touch), flat_self);
+    pair_error(&got, &best)
+}
+
+/// The phases just below every switch of the angular order (where each
+/// order is used at its limit) up to `max`, k = 0, and the bands where the
+/// former radial orders 3–5 failed just below their switches (0.05–0.73,
+/// 1.2–1.99 and 3.35–3.68, up to 6.4e-4; kwavers #1921).
+fn switch_phases(max: f64) -> Vec<f64> {
+    let mut phases = vec![0.0, 0.1, 0.7, 1.95, 3.6];
+    phases.extend(
+        ANGULAR_LADDER
+            .iter()
+            .map(|&(_, limit)| limit - 0.01)
+            .filter(|&p| p <= max),
+    );
+    phases
+}
+
+fn assert_cases(cases: &[Case], phases: &[f64], reference: &SauterSchwab) {
+    for case in cases {
+        for &phase in phases {
+            let err = ladder_error(case, phase, reference);
+            assert!(
+                err <= PHASE_TOLERANCE,
+                "{} {:?} at phase {phase}: {err:.2e}",
+                case.0,
+                case.3
+            );
+        }
+    }
+}
+
+/// Shape-regular fixtures meet the tolerance against order 24 (converged to
+/// 1e-13 here) at every switch of the angular order. Before, the radial
+/// orders 3–5 just below their switches erred by up to 6.4e-4 on the
+/// equilateral vertex pair at phase 0.7 and the fixed order 5 by 1.9e-5 on
+/// the skewed edge pair at k = 0.
+#[test]
+fn regular_pairs_meet_the_tolerance_below_every_switch() {
+    let reference = SauterSchwab::new(24).unwrap();
+    assert_cases(&regular_pairs(), &switch_phases(f64::INFINITY), &reference);
+}
+
+/// The 13 touching pairs of a level-3 icosphere face at a valence-5 vertex
+/// meet the tolerance at every switch: the former radial orders erred by
+/// 5.0e-4 on such vertex pairs at phase 0.7 (k ≈ 2.2) and 3.9e-5 at 1.95.
+#[test]
+fn icosphere_pairs_meet_the_tolerance_below_every_switch() {
+    let reference = SauterSchwab::new(24).unwrap();
+    assert_cases(
+        &icosphere_pairs(),
+        &switch_phases(f64::INFINITY),
+        &reference,
+    );
+}
