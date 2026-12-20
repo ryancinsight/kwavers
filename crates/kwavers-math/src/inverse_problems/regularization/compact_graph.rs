@@ -25,31 +25,35 @@ impl<const N: usize> GridGraph<N> {
     /// The Laplacian of this graph on its free voxels, in compact numbering.
     #[must_use]
     pub fn compact(&self) -> CompactGridGraph {
+        let bits = self.edge_bits();
         let mut compact_index = vec![usize::MAX; self.len()];
-        let voxels: Vec<usize> = (0..self.len()).filter(|&v| !self.is_frozen(v)).collect();
-        for (index, &voxel) in voxels.iter().enumerate() {
-            compact_index[voxel] = index;
+        let mut voxels = Vec::new();
+        let mut edge_count = 0;
+        for (voxel, &edges) in bits.iter().enumerate() {
+            if !self.is_frozen(voxel) {
+                compact_index[voxel] = voxels.len();
+                voxels.push(voxel);
+                edge_count += edges.count_ones() as usize;
+            }
         }
+        let squares: Vec<f64> = self
+            .directions()
+            .iter()
+            .map(|direction| direction.scale * direction.scale)
+            .collect();
         let mut row_start = Vec::with_capacity(voxels.len() + 1);
-        let mut neighbours = Vec::new();
-        let mut coefficients = Vec::new();
+        let mut neighbours = Vec::with_capacity(edge_count);
+        let mut coefficients = Vec::with_capacity(edge_count);
         row_start.push(0);
         for &voxel in &voxels {
-            let bits = self.edge_bits()[voxel];
-            for forward in [false, true] {
-                let mut edges = if forward {
-                    bits & FORWARD_MASK
-                } else {
-                    (bits >> BACKWARD_SHIFT) & FORWARD_MASK
-                };
+            for (shift, sign) in [(BACKWARD_SHIFT, -1), (0, 1)] {
+                let mut edges = (bits[voxel] >> shift) & FORWARD_MASK;
                 while edges != 0 {
                     let d = edges.trailing_zeros() as usize;
                     edges &= edges - 1;
-                    if let Some(next) = self.neighbour(voxel, d, forward) {
-                        let scale = self.directions()[d].scale;
-                        neighbours.push(compact_index[next]);
-                        coefficients.push(scale * scale);
-                    }
+                    let next = voxel.wrapping_add_signed(sign * self.directions()[d].flat);
+                    neighbours.push(compact_index[next]);
+                    coefficients.push(squares[d]);
                 }
             }
             row_start.push(neighbours.len());

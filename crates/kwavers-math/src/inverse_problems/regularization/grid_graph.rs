@@ -170,10 +170,11 @@ impl<const N: usize> GridGraph<N> {
                 self.edges.len()
             )));
         }
-        for (bits, _) in self.edges.iter_mut().zip(frozen).filter(|(_, &f)| f) {
-            *bits = FROZEN_BIT;
+        for (voxel, _) in frozen.iter().enumerate().filter(|(_, &f)| f) {
+            if !self.is_frozen(voxel) {
+                self.freeze(voxel);
+            }
         }
-        self.rebuild_edges();
         Ok(self)
     }
 
@@ -279,34 +280,102 @@ impl<const N: usize> GridGraph<N> {
     /// Recompute every edge bit from the stencil and the frozen flags: an
     /// edge exists when its far end is inside the grid and neither end is
     /// frozen.
+    ///
+    /// Whether an edge stays inside the grid depends on a voxel's index only
+    /// through which axes it sits on the first or last cell of, so every row
+    /// of the last axis shares one bit pattern for its interior cells and
+    /// one for each end: the patterns are built per row (`O(D·N)`) and
+    /// written with a streaming fill, then the frozen voxels prune their own
+    /// edges ([`Self::freeze`], `O(D)` each). This replaces a per-voxel,
+    /// per-direction bounds and neighbour scan.
     fn rebuild_edges(&mut self) {
-        let mut index = [0_usize; N];
-        for voxel in 0..self.edges.len() {
-            if self.edges[voxel] & FROZEN_BIT == 0 {
-                let mut bits = 0_u32;
-                for (d, direction) in self.directions.iter().enumerate() {
-                    let edge = |sign: isize| {
-                        (0..N).all(|a| {
-                            let next = index[a] as isize + sign * direction.offset[a];
-                            (0..self.shape[a] as isize).contains(&next)
-                        }) && self.edges[voxel.wrapping_add_signed(sign * direction.flat)]
-                            & FROZEN_BIT
-                            == 0
-                    };
-                    bits |= u32::from(edge(1)) << d;
-                    bits |= u32::from(edge(-1)) << (BACKWARD_SHIFT + d as u32);
-                }
-                self.edges[voxel] = bits;
+        if self.edges.is_empty() {
+            return;
+        }
+        if N == 0 {
+            for bits in &mut self.edges {
+                *bits &= FROZEN_BIT;
             }
-            for axis in (0..N).rev() {
-                index[axis] += 1;
-                if index[axis] < self.shape[axis] {
-                    break;
+        } else {
+            let row_len = self.shape[N - 1];
+            let mut outer = [0_usize; N];
+            for row in self.edges.chunks_exact_mut(row_len) {
+                let pattern = |last: usize| {
+                    let mut index = outer;
+                    index[N - 1] = last;
+                    boundary_bits(&self.directions, self.shape, index)
+                };
+                let (first, interior, end) = (
+                    pattern(0),
+                    pattern(1.min(row_len - 1)),
+                    pattern(row_len - 1),
+                );
+                for bits in row.iter_mut() {
+                    *bits = (*bits & FROZEN_BIT) | interior;
                 }
-                index[axis] = 0;
+                row[0] = (row[0] & FROZEN_BIT) | first;
+                row[row_len - 1] = (row[row_len - 1] & FROZEN_BIT) | end;
+                for axis in (0..N - 1).rev() {
+                    outer[axis] += 1;
+                    if outer[axis] < self.shape[axis] {
+                        break;
+                    }
+                    outer[axis] = 0;
+                }
+            }
+        }
+        for voxel in 0..self.edges.len() {
+            if self.edges[voxel] & FROZEN_BIT != 0 {
+                self.freeze(voxel);
             }
         }
     }
+
+    /// Freeze `voxel`: remove each of its edges from the neighbour at the far
+    /// end, then clear its own. The edge bits of every other voxel stay
+    /// exact (an edge exists iff it is in the grid and neither end is
+    /// frozen), whatever order voxels are frozen in: an edge already gone
+    /// from `voxel` leads to a frozen neighbour, whose bits are cleared too.
+    fn freeze(&mut self, voxel: usize) {
+        let bits = self.edges[voxel];
+        let mut forward = bits & FORWARD_MASK;
+        while forward != 0 {
+            let d = forward.trailing_zeros();
+            forward &= forward - 1;
+            let next = voxel.wrapping_add_signed(self.directions[d as usize].flat);
+            self.edges[next] &= !(1 << (BACKWARD_SHIFT + d));
+        }
+        let mut backward = (bits >> BACKWARD_SHIFT) & FORWARD_MASK;
+        while backward != 0 {
+            let d = backward.trailing_zeros();
+            backward &= backward - 1;
+            let previous = voxel.wrapping_add_signed(-self.directions[d as usize].flat);
+            self.edges[previous] &= !(1 << d);
+        }
+        self.edges[voxel] = FROZEN_BIT;
+    }
+}
+
+/// Edge bits of the voxel at `index` ignoring frozen voxels: forward bit
+/// `d` when `index + δ_d` is in the grid, backward bit when `index − δ_d` is.
+fn boundary_bits<const N: usize>(
+    directions: &[Direction<N>],
+    shape: [usize; N],
+    index: [usize; N],
+) -> u32 {
+    let inside = |offset: [isize; N], sign: isize| {
+        (0..N).all(|a| {
+            let next = index[a] as isize + sign * offset[a];
+            (0..shape[a] as isize).contains(&next)
+        })
+    };
+    directions
+        .iter()
+        .enumerate()
+        .fold(0, |bits, (d, direction)| {
+            bits | u32::from(inside(direction.offset, 1)) << d
+                | u32::from(inside(direction.offset, -1)) << (BACKWARD_SHIFT + d as u32)
+        })
 }
 
 /// Reject a spacing that is not finite and positive on every axis.

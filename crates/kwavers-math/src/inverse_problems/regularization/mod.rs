@@ -22,6 +22,8 @@ mod weight;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+mod tests_graph_build;
+#[cfg(test)]
 mod tests_grid_graph;
 #[cfg(test)]
 mod tests_proximal;
