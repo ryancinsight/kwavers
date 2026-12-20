@@ -103,3 +103,30 @@ fn singular_rules_converge_on_the_coulomb_kernel() {
         assert!((c - f).abs() < tol * f.abs(), "{coarse:?} vs {fine:?}");
     }
 }
+
+/// The closed-form radial moments match a 40-point Gauss–Legendre rule
+/// (exact to degree 79, so resolved to round-off up to κ ≈ 40) to 1e-12
+/// on both sides of the switch from the series to the recurrence
+/// (κ = 0.5, where the upward recurrence amplifies rounding most) and at
+/// large κ.
+#[test]
+fn radial_moments_match_quadrature() {
+    use kwavers_math::fft::Complex64;
+    let rule = UnitGaussLegendre::new(40).unwrap();
+    for kappa in [
+        0.0, 1e-6, 0.1, 0.249_999, 0.25, 0.250_001, 1.0, 2.5, 7.0, 31.0,
+    ] {
+        let got = radial_moments(kappa, 1.0 / kappa);
+        for (m, &value) in (1i32..).zip(&got) {
+            let exact: Complex64 = rule
+                .points
+                .iter()
+                .map(|&(t, w)| Complex64::new(0.0, kappa * t).exp() * (w * t.powi(m)))
+                .sum();
+            assert!(
+                (value - exact).norm() < 1e-12,
+                "κ = {kappa}, m = {m}: {value} vs {exact}"
+            );
+        }
+    }
+}
