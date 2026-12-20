@@ -2,10 +2,10 @@
 
 use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_grid::Grid;
-use kwavers_math::inverse_problems::{add_smoothness_gradient, GridGraph};
-use leto::{Array1, Array3};
+use kwavers_math::inverse_problems::GridGraph;
+use leto::Array1;
 
-use super::super::time_of_flight::{volume_from_voxels, SparseTof};
+use super::super::time_of_flight::SparseTof;
 use super::{IterativeAlgorithm, IterativeMethods};
 
 fn invalid(message: &str) -> KwaversError {
@@ -261,6 +261,24 @@ impl IterationWorkspace {
     }
 }
 
+/// The smoothness step's voxel-unit grid graph and gradient scratch, built
+/// once per reconstruction and reused by every sweep.
+pub(super) struct Smoothing {
+    graph: GridGraph<3>,
+    gradient: Vec<f64>,
+}
+
+impl Smoothing {
+    /// # Errors
+    /// Returns `Err` if the grid's voxel count overflows `usize`.
+    pub(super) fn new(grid: &Grid) -> KwaversResult<Self> {
+        let (nx, ny, nz) = grid.dimensions();
+        let graph = GridGraph::unit([nx, ny, nz])?;
+        let gradient = vec![0.0; graph.len()];
+        Ok(Self { graph, gradient })
+    }
+}
+
 impl IterativeMethods {
     /// Smoothness descent step on the shared kwavers-math grid graph in voxel
     /// units: x <- x - weight * D^T D x. The weight is a dimensionless
@@ -272,20 +290,19 @@ impl IterativeMethods {
     pub(super) fn apply_regularization(
         &self,
         x: &mut Array1<f64>,
-        grid: &Grid,
+        smoothing: &mut Smoothing,
     ) -> KwaversResult<()> {
         if self.regularization_parameter == 0.0 {
             return Ok(());
         }
-        let model = volume_from_voxels(grid, x)?;
-        let mut gradient = Array3::<f64>::zeros(model.shape());
-        add_smoothness_gradient(
-            &GridGraph::unit(model.shape())?,
-            gradient.view_mut(),
-            model.view(),
-            self.regularization_parameter,
-        );
-        for (value, &derivative) in x.iter_mut().zip(gradient.iter()) {
+        let Smoothing { graph, gradient } = smoothing;
+        let values = match x.as_slice_mut() {
+            Some(values) if values.len() == graph.len() => values,
+            _ => return Err(invalid("solution length does not match the grid")),
+        };
+        gradient.fill(0.0);
+        graph.add_smoothness_gradient(gradient, values, self.regularization_parameter);
+        for (value, &derivative) in values.iter_mut().zip(gradient.iter()) {
             *value -= derivative;
         }
         // Validate before the positivity projection so NaN cannot disappear.

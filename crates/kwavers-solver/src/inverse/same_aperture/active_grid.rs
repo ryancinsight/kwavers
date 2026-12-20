@@ -62,21 +62,23 @@ impl ActiveGrid {
 /// Returns `Err` if the mask's pixel count overflows `usize`.
 pub fn active_grid(mask: &Array2<bool>, spacing_m: f64) -> KwaversResult<ActiveGrid> {
     let [nx, ny] = mask.shape();
-    let cx = (nx - 1) as f64 * 0.5;
-    let cy = (ny - 1) as f64 * 0.5;
-    let mut indices = Vec::new();
-    let mut points_m = Vec::new();
-    for ([ix, iy], active) in mask.indexed_iter() {
-        if *active {
-            indices.push((ix, iy));
-            points_m.push(PlanarPoint {
-                x_m: (ix as f64 - cx) * spacing_m,
-                y_m: (iy as f64 - cy) * spacing_m,
-            });
-        }
-    }
     let inactive: Vec<bool> = mask.iter().map(|active| !active).collect();
     let graph = GridGraph::unit([nx, ny])?.with_frozen(&inactive)?.compact();
+    // The compact voxels are the active pixels in row-major order.
+    let indices: Vec<(usize, usize)> = graph
+        .voxels()
+        .iter()
+        .map(|&voxel| (voxel / ny, voxel % ny))
+        .collect();
+    let cx = nx.saturating_sub(1) as f64 * 0.5;
+    let cy = ny.saturating_sub(1) as f64 * 0.5;
+    let points_m = indices
+        .iter()
+        .map(|&(ix, iy)| PlanarPoint {
+            x_m: (ix as f64 - cx) * spacing_m,
+            y_m: (iy as f64 - cy) * spacing_m,
+        })
+        .collect();
     Ok(ActiveGrid {
         indices,
         points_m,
