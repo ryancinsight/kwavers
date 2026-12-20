@@ -1,5 +1,6 @@
 use super::*;
 use crate::forward::bem::geometry::{triangle_area_normal, FlatTriangle};
+use crate::forward::bem::sauter_schwab::SauterSchwabLadder;
 use crate::forward::bem::singular::{duffy_moments, ApexLocation, UnitGaussLegendre};
 
 const K: f64 = 2.0;
@@ -10,7 +11,7 @@ fn moments(
     x: [[f64; 3]; 3],
     y: [[f64; 3]; 3],
     relation: PairRelation,
-    rules: &SauterSchwab,
+    rules: PairRules<'_>,
 ) -> PairMoments {
     pair_moments(
         k,
@@ -149,20 +150,15 @@ fn partners() -> [([[f64; 3]; 3], [usize; 3]); 2] {
 /// order 7.
 #[test]
 fn sauter_schwab_pairs_converge_exponentially() {
-    let finest = SauterSchwab::new(10).unwrap();
+    let finest = SauterSchwabLadder::fixed(10).unwrap();
     let mut cases = vec![(TRIANGLE, [0, 1, 2])];
     cases.extend(partners());
     for (partner, nodes) in cases {
         let relation = PairRelation::of([0, 1, 2], nodes);
-        let best = moments(K, TRIANGLE, partner, relation, &finest);
+        let best = moments(K, TRIANGLE, partner, relation, finest.base());
         for (order, tolerance) in [(5, 3e-5), (7, 5e-7)] {
-            let got = moments(
-                K,
-                TRIANGLE,
-                partner,
-                relation,
-                &SauterSchwab::new(order).unwrap(),
-            );
+            let rules = SauterSchwabLadder::fixed(order).unwrap();
+            let got = moments(K, TRIANGLE, partner, relation, rules.base());
             for kernel in [SINGLE, DOUBLE, ADJOINT] {
                 let err = if relation == PairRelation::of([0, 1, 2], [0, 1, 2]) && kernel != SINGLE
                 {
@@ -185,9 +181,9 @@ fn sauter_schwab_pairs_converge_exponentially() {
 /// and K = K' = 0.
 #[test]
 fn coincident_single_layer_matches_outer_duffy_reference() {
-    let rules = SauterSchwab::new(5).unwrap();
+    let rules = SauterSchwabLadder::fixed(5).unwrap();
     let relation = PairRelation::of([0, 1, 2], [0, 1, 2]);
-    let got = moments(K, TRIANGLE, TRIANGLE, relation, &rules);
+    let got = moments(K, TRIANGLE, TRIANGLE, relation, rules.base());
     let reference = reference_moments(K, TRIANGLE, TRIANGLE, true, (0.5, 4));
     let err = max_relative(&got, &reference, SINGLE);
     assert!(err < 1e-4, "S error {err:.2e}");
@@ -203,10 +199,10 @@ fn coincident_single_layer_matches_outer_duffy_reference() {
 /// through K' = Kᵀ instead.
 #[test]
 fn touching_pairs_match_adaptive_reference() {
-    let rules = SauterSchwab::new(5).unwrap();
+    let rules = SauterSchwabLadder::fixed(5).unwrap();
     for (partner, nodes) in partners() {
         let relation = PairRelation::of([0, 1, 2], nodes);
-        let got = moments(K, TRIANGLE, partner, relation, &rules);
+        let got = moments(K, TRIANGLE, partner, relation, rules.base());
         let reference = reference_moments(K, TRIANGLE, partner, false, (0.5, 8));
         let kernels: &[usize] = match relation {
             PairRelation::Edge { .. } => &[SINGLE, DOUBLE],
@@ -224,21 +220,21 @@ fn touching_pairs_match_adaptive_reference() {
 /// the swapped pair, whichever rule integrates them.
 #[test]
 fn adjoint_moments_are_transposed_double_layer_moments() {
-    let rules = SauterSchwab::new(5).unwrap();
+    let rules = SauterSchwabLadder::fixed(5).unwrap();
     for (partner, nodes) in partners() {
         let forward = moments(
             K,
             TRIANGLE,
             partner,
             PairRelation::of([0, 1, 2], nodes),
-            &rules,
+            rules.base(),
         );
         let swapped = moments(
             K,
             partner,
             TRIANGLE,
             PairRelation::of(nodes, [0, 1, 2]),
-            &rules,
+            rules.base(),
         );
         let mut transposed = swapped;
         for a in 0..3 {
@@ -265,7 +261,7 @@ fn adjoint_moments_are_transposed_double_layer_moments() {
 /// the pair at k·diameter = 2.4 was off by 3.3e-4 (kwavers #1911).
 #[test]
 fn disjoint_pairs_match_subdivided_reference() {
-    let rules = SauterSchwab::new(5).unwrap();
+    let rules = SauterSchwabLadder::fixed(5).unwrap();
     let shift = |d: [f64; 3]| TRIANGLE.map(|p| add(p, d));
     for (offset, k, tolerance) in [
         ([0.0, 0.0, 0.25], K, 2e-7),
@@ -275,7 +271,7 @@ fn disjoint_pairs_match_subdivided_reference() {
         ([4.0, -3.0, 2.0], 2.0 * K, 1e-7),
     ] {
         let partner = shift(offset);
-        let got = moments(k, TRIANGLE, partner, PairRelation::Disjoint, &rules);
+        let got = moments(k, TRIANGLE, partner, PairRelation::Disjoint, rules.base());
         let reference = reference_moments(k, TRIANGLE, partner, false, (0.2, 8));
         for kernel in [SINGLE, DOUBLE, ADJOINT] {
             let err = max_relative(&got, &reference, kernel);
@@ -294,9 +290,8 @@ fn disjoint_pairs_match_subdivided_reference() {
 /// by 2.2e-3 and at k = 6 by 3.7e-2.
 #[test]
 fn touching_pair_orders_follow_the_phase() {
-    use crate::forward::bem::sauter_schwab::SauterSchwabLadder;
     use crate::forward::bem::triangle_rules::PHASE_TOLERANCE;
-    let finest = SauterSchwab::new(12).unwrap();
+    let finest = SauterSchwabLadder::fixed(12).unwrap();
     let mut cases = vec![(TRIANGLE, [0, 1, 2])];
     cases.extend(partners());
     for k in [K, 2.0 * K, 3.0 * K] {
@@ -306,7 +301,7 @@ fn touching_pair_orders_follow_the_phase() {
             let phase = k * (x.diameter + y.diameter);
             let ladder = SauterSchwabLadder::new(phase).unwrap();
             let got = pair_moments(k, &x, &y, relation, ladder.for_phase(phase));
-            let best = pair_moments(k, &x, &y, relation, &finest);
+            let best = pair_moments(k, &x, &y, relation, finest.base());
             for kernel in [SINGLE, DOUBLE] {
                 let err = max_relative(&got, &best, kernel);
                 assert!(
@@ -335,13 +330,13 @@ fn equilateral_vertex_pair() -> (FlatTriangle, FlatTriangle, PairRelation) {
 /// 4.7e-4.
 #[test]
 fn touching_pair_orders_escalate_with_the_phase() {
-    use crate::forward::bem::sauter_schwab::{order_for_phase, SauterSchwabLadder};
+    use crate::forward::bem::sauter_schwab::order_for_phase;
     use crate::forward::bem::triangle_rules::PHASE_TOLERANCE;
     let (x, y, relation) = equilateral_vertex_pair();
-    let finest = SauterSchwab::new(28).unwrap();
-    let error = |k: f64, rules: &SauterSchwab| {
+    let finest = SauterSchwabLadder::fixed(28).unwrap();
+    let error = |k: f64, rules: PairRules<'_>| {
         let got = pair_moments(k, &x, &y, relation, rules);
-        let best = pair_moments(k, &x, &y, relation, &finest);
+        let best = pair_moments(k, &x, &y, relation, finest.base());
         max_relative(&got, &best, SINGLE).max(max_relative(&got, &best, DOUBLE))
     };
     for kd in [4.0, 8.0, 12.0, 16.0, 20.0, 23.0] {
@@ -358,6 +353,6 @@ fn touching_pair_orders_escalate_with_the_phase() {
     let k = 23.0 / x.diameter;
     let loose = order_for_phase(k * x.diameter.max(y.diameter));
     assert_eq!(loose, 10);
-    let err = error(k, &SauterSchwab::new(loose).unwrap());
+    let err = error(k, SauterSchwabLadder::fixed(loose).unwrap().base());
     assert!(err > 1e-4, "order {loose} at k·D = 23: {err:.2e}");
 }

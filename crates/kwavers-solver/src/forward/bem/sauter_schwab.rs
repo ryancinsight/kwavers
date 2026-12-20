@@ -65,6 +65,7 @@
 use kwavers_core::error::KwaversResult;
 use kwavers_math::fft::Complex64;
 
+use super::sauter_schwab_graded::GradingRules;
 use super::singular::UnitGaussLegendre;
 #[cfg(doc)]
 use super::triangle_rules::PHASE_TOLERANCE;
@@ -113,10 +114,22 @@ pub(crate) fn order_for_phase(phase: f64) -> usize {
 }
 
 /// The Sauter–Schwab rules of every angular order up to the one that the
-/// largest phase of a mesh needs.
+/// largest phase of a mesh needs, and the rules that grade needle-shaped
+/// and folded pairs, held once for every order.
 #[derive(Debug, Clone)]
 pub(crate) struct SauterSchwabLadder {
     rules: Vec<SauterSchwab>,
+    grading: GradingRules,
+}
+
+/// The rules for one touching pair: its angular order's Sauter–Schwab
+/// rules and the ladder's grading rules.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct PairRules<'a> {
+    /// The pair's angular order.
+    pub(crate) order: &'a SauterSchwab,
+    /// Shared by every order (`sauter_schwab_graded.rs`).
+    pub(crate) grading: &'a GradingRules,
 }
 
 impl SauterSchwabLadder {
@@ -138,21 +151,40 @@ impl SauterSchwabLadder {
             .iter()
             .map(|&(order, _)| SauterSchwab::new(order))
             .collect::<KwaversResult<_>>()?;
-        Ok(Self { rules })
+        Ok(Self {
+            rules,
+            grading: GradingRules::new()?,
+        })
+    }
+
+    /// A ladder of the single angular order `order`, for tests against
+    /// fixed orders.
+    #[cfg(test)]
+    pub(crate) fn fixed(order: usize) -> KwaversResult<Self> {
+        Ok(Self {
+            rules: vec![SauterSchwab::new(order)?],
+            grading: GradingRules::new()?,
+        })
     }
 
     /// The rules of the lowest order (for pairs that use none).
     #[must_use]
-    pub(crate) fn base(&self) -> &SauterSchwab {
-        &self.rules[0]
+    pub(crate) fn base(&self) -> PairRules<'_> {
+        self.rung(0)
     }
 
     /// The rules for a touching pair with the phase spread `phase`; the
     /// highest of the ladder past its largest phase.
     #[must_use]
-    pub(crate) fn for_phase(&self, phase: f64) -> &SauterSchwab {
-        let index = rung(phase).unwrap_or(ANGULAR_LADDER.len() - 1);
-        &self.rules[index.min(self.rules.len() - 1)]
+    pub(crate) fn for_phase(&self, phase: f64) -> PairRules<'_> {
+        self.rung(rung(phase).unwrap_or(ANGULAR_LADDER.len() - 1))
+    }
+
+    fn rung(&self, index: usize) -> PairRules<'_> {
+        PairRules {
+            order: &self.rules[index.min(self.rules.len() - 1)],
+            grading: &self.grading,
+        }
     }
 }
 
@@ -243,11 +275,6 @@ impl Touch {
 pub(crate) struct SauterSchwab {
     /// The tensor rule the points come from, for graded angular boxes.
     pub(crate) cube: AngularRule,
-    /// The lowest rule of [`ANGULAR_LADDER`], which grades the boxes.
-    pub(crate) floor: AngularRule,
-    /// Edge and vertex points of the order below [`ANGULAR_LADDER`], whose
-    /// static spread from a pair's own rule flags it for graded boxes.
-    pub(crate) spread: [Vec<PairPoint>; 2],
     /// The same triangle twice.
     pub(crate) coincident: Vec<PairPoint>,
     /// Triangles sharing the edge `Q₀Q₁`.
@@ -264,20 +291,11 @@ impl SauterSchwab {
     /// Returns a numerical error if the Gauss–Legendre rule cannot be built.
     pub(crate) fn new(order: usize) -> KwaversResult<Self> {
         let cube = AngularRule::new(order)?;
-        let points = |touch: Touch| {
-            let mut out = Vec::with_capacity(touch.maps() * cube.len());
-            for index in 0..touch.maps() {
-                cube.for_each(touch, index, [[0.0, 1.0]; 3], |p| out.push(p));
-            }
-            out
-        };
         Ok(Self {
-            coincident: points(Touch::Coincident),
-            edge: points(Touch::Edge),
-            vertex: points(Touch::Vertex),
+            coincident: cube.whole(Touch::Coincident),
+            edge: cube.whole(Touch::Edge),
+            vertex: cube.whole(Touch::Vertex),
             cube,
-            floor: AngularRule::new(ANGULAR_LADDER[0].0)?,
-            spread: spread_points()?,
         })
     }
 
@@ -290,18 +308,6 @@ impl SauterSchwab {
             Touch::Vertex => &self.vertex,
         }
     }
-}
-
-/// `[edge, vertex]` points of the angular order below [`ANGULAR_LADDER`].
-fn spread_points() -> KwaversResult<[Vec<PairPoint>; 2]> {
-    let rule = AngularRule::new(ANGULAR_LADDER[0].0 - 1)?;
-    Ok([Touch::Edge, Touch::Vertex].map(|touch| {
-        let mut out = Vec::with_capacity(touch.maps() * rule.len());
-        for index in 0..touch.maps() {
-            rule.for_each(touch, index, [[0.0, 1.0]; 3], |p| out.push(p));
-        }
-        out
-    }))
 }
 
 /// A tensor Gauss–Legendre rule on a box of the angular cube.
@@ -325,6 +331,16 @@ impl AngularRule {
     #[must_use]
     pub(crate) fn len(&self) -> usize {
         self.rule.points.len().pow(3)
+    }
+
+    /// The points of every sub-map of `touch` on the whole cube.
+    #[must_use]
+    pub(crate) fn whole(&self, touch: Touch) -> Vec<PairPoint> {
+        let mut out = Vec::with_capacity(touch.maps() * self.len());
+        for index in 0..touch.maps() {
+            self.for_each(touch, index, [[0.0, 1.0]; 3], |p| out.push(p));
+        }
+        out
     }
 
     /// Visit the points of sub-map `index` of `touch` with η in the box

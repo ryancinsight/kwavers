@@ -33,7 +33,7 @@ use super::geometry::{add, dot, norm_sq, point_to_triangle_distance, scale, sub,
 use super::integrals::{element_moments, panel_moments, Admissibility};
 use super::kernels::{layer_kernels, ADJOINT, DOUBLE, SINGLE};
 use super::quadrature::{map_to_triangle, QuadPoint};
-use super::sauter_schwab::{radial_moments, PairPoint, SauterSchwab, Touch};
+use super::sauter_schwab::{radial_moments, PairPoint, PairRules, Touch};
 use super::sauter_schwab_graded::{
     add_statics, graded_points, grading, spread_exceeds, Grading, Statics,
 };
@@ -119,7 +119,7 @@ pub(crate) fn pair_moments(
     test: &FlatTriangle,
     trial: &FlatTriangle,
     relation: PairRelation,
-    rules: &SauterSchwab,
+    rules: PairRules<'_>,
 ) -> PairMoments {
     let (touch, orders) = match relation {
         PairRelation::Coincident { x, y } => (Touch::Coincident, (x, y)),
@@ -134,8 +134,10 @@ pub(crate) fn pair_moments(
     let grading = grading(test, trial, touch, orders);
     if grading != Grading::Graded {
         let (moments, statics) =
-            singular_moments(k, test, trial, orders, rules.points(touch), flat_self);
-        if grading == Grading::Plain || !spread_exceeds(touch, rules, &chord, normals, statics) {
+            singular_moments(k, test, trial, orders, rules.order.points(touch), flat_self);
+        if grading == Grading::Plain
+            || !spread_exceeds(touch, rules.grading, &chord, normals, statics)
+        {
             return moments;
         }
     }

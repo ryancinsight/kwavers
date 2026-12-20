@@ -55,10 +55,13 @@
 //!   integration over an n-dimensional rectangular region. *J. Comput. Appl.
 //!   Math.* 6(4):295–302.
 
+use kwavers_core::error::KwaversResult;
 use kwavers_math::fft::Complex64;
 
 use super::geometry::{dot, norm_sq, scale, sub, FlatTriangle};
-use super::sauter_schwab::{radial_moments, PairPoint, SauterSchwab, Touch};
+use super::sauter_schwab::{
+    radial_moments, AngularRule, PairPoint, PairRules, Touch, ANGULAR_LADDER,
+};
 use super::triangle_rules::PHASE_TOLERANCE;
 
 /// Aspect (longest edge over its altitude) above which a touching pair is
@@ -84,6 +87,29 @@ pub(crate) const PARTITION_TOLERANCE: f64 = 0.05 * PHASE_TOLERANCE;
 /// Most angular boxes of one pair; a pair that needs more (aspect far past
 /// 10⁴) is integrated on these and a warning is logged.
 const MAX_BOXES: usize = 512;
+
+/// The rules that grade touching pairs, the same for every angular order of
+/// the ladder.
+#[derive(Debug, Clone)]
+pub(crate) struct GradingRules {
+    /// The lowest rule of [`ANGULAR_LADDER`], which grades the boxes.
+    floor: AngularRule,
+    /// Edge and vertex points of the order below [`ANGULAR_LADDER`], whose
+    /// static spread from a pair's own rule flags it for graded boxes.
+    spread: [Vec<PairPoint>; 2],
+}
+
+impl GradingRules {
+    /// # Errors
+    /// Returns a numerical error if a Gauss–Legendre rule cannot be built.
+    pub(crate) fn new() -> KwaversResult<Self> {
+        let below = AngularRule::new(ANGULAR_LADDER[0].0 - 1)?;
+        Ok(Self {
+            floor: AngularRule::new(ANGULAR_LADDER[0].0)?,
+            spread: [below.whole(Touch::Edge), below.whole(Touch::Vertex)],
+        })
+    }
+}
 
 /// The longest edge of `triangle` over the altitude onto it, D²/(2A).
 #[must_use]
@@ -166,12 +192,12 @@ pub(crate) fn add_statics(statics: &mut Statics, w: f64, inverse: f64, [dy, dx]:
 
 /// Whether the static totals `high` of a pair's rule (from
 /// `element_pairs::singular_moments`) and those of the order below the
-/// ladder, `rules.spread`, differ by more than [`SPREAD_TOLERANCE`]
-/// relative to `high`; `touch` is an edge or a vertex relation and `chord`
-/// as in [`graded_points`].
+/// ladder differ by more than [`SPREAD_TOLERANCE`] relative to `high`;
+/// `touch` is an edge or a vertex relation and `chord` as in
+/// [`graded_points`].
 pub(crate) fn spread_exceeds<C>(
     touch: Touch,
-    rules: &SauterSchwab,
+    rules: &GradingRules,
     chord: &C,
     normals: [[f64; 3]; 2],
     high: Statics,
@@ -182,7 +208,13 @@ where
     let mut low: Statics = ([0.0; 3], [0.0; 3]);
     for &(x, y, w) in &rules.spread[usize::from(touch == Touch::Vertex)] {
         let d = chord(x, y);
-        let inverse = 1.0 / norm_sq(d).sqrt();
+        let rho = norm_sq(d).sqrt();
+        // A point where the elements meet away from the shared entity (a
+        // degenerate element) carries no integrand.
+        if rho == 0.0 {
+            continue;
+        }
+        let inverse = 1.0 / rho;
         add_statics(
             &mut low,
             w,
@@ -240,7 +272,7 @@ struct AngularBox {
 }
 
 /// Graded points for the touching pair of the relation `touch` at the
-/// wavenumber `k`, with the angular order of `rules` on every box.
+/// wavenumber `k`, with the pair's angular order `rules.order` on every box.
 ///
 /// `chord(α, β)` is `d = (y − x)/ξ` for reference directions of the test
 /// and the trial element (vertices ordered as `touch` needs) and `normals`
@@ -248,7 +280,7 @@ struct AngularBox {
 pub(crate) fn graded_points<C>(
     touch: Touch,
     k: f64,
-    rules: &SauterSchwab,
+    rules: PairRules<'_>,
     chord: C,
     normals: [[f64; 3]; 2],
 ) -> Vec<PairPoint>
@@ -258,22 +290,29 @@ where
     let inverse_k = 1.0 / k;
     let indicator = |map: usize, bounds: [[f64; 2]; 3]| -> Values {
         let (mut sum, mut size) = ([Complex64::ZERO; 3], [0.0; 3]);
-        rules.floor.for_each(touch, map, bounds, |(x, y, w)| {
-            let d = chord(x, y);
-            let rho = norm_sq(d).sqrt();
-            let inverse = 1.0 / rho;
-            let i = radial_moments(k * rho, inverse * inverse_k);
-            let layer = Complex64::new(0.0, k * rho) * i[1] - i[0];
-            let single = w * inverse;
-            let s = i[1] * single;
-            let layer = layer * (single * inverse * inverse);
-            let k_y = layer * dot(d, normals[1]);
-            let k_x = layer * -dot(d, normals[0]);
-            for (c, v) in [s, k_y, k_x].into_iter().enumerate() {
-                sum[c] += v;
-                size[c] += v.norm();
-            }
-        });
+        rules
+            .grading
+            .floor
+            .for_each(touch, map, bounds, |(x, y, w)| {
+                let d = chord(x, y);
+                let rho = norm_sq(d).sqrt();
+                // As in `spread_exceeds`.
+                if rho == 0.0 {
+                    return;
+                }
+                let inverse = 1.0 / rho;
+                let i = radial_moments(k * rho, inverse * inverse_k);
+                let layer = Complex64::new(0.0, k * rho) * i[1] - i[0];
+                let single = w * inverse;
+                let s = i[1] * single;
+                let layer = layer * (single * inverse * inverse);
+                let k_y = layer * dot(d, normals[1]);
+                let k_x = layer * -dot(d, normals[0]);
+                for (c, v) in [s, k_y, k_x].into_iter().enumerate() {
+                    sum[c] += v;
+                    size[c] += v.norm();
+                }
+            });
         (sum, size)
     };
     let whole: Vec<Values> = (0..touch.maps())
@@ -352,9 +391,10 @@ where
              improve the mesh quality"
         );
     }
-    let mut points = Vec::with_capacity(boxes.len() * rules.cube.len());
+    let mut points = Vec::with_capacity(boxes.len() * rules.order.cube.len());
     for b in &boxes {
         rules
+            .order
             .cube
             .for_each(touch, b.map, b.bounds, |p| points.push(p));
     }

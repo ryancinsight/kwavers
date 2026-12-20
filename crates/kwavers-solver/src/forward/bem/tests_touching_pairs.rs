@@ -6,7 +6,7 @@
 use super::*;
 use crate::forward::bem::burton_miller::test_mesh::icosphere;
 use crate::forward::bem::geometry::FlatTriangle;
-use crate::forward::bem::sauter_schwab::{SauterSchwabLadder, Touch, ANGULAR_LADDER};
+use crate::forward::bem::sauter_schwab::{SauterSchwab, SauterSchwabLadder, Touch, ANGULAR_LADDER};
 use crate::forward::bem::triangle_rules::PHASE_TOLERANCE;
 
 /// Largest relative error of S, K and K' (each against its own largest
