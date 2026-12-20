@@ -23,6 +23,7 @@ mod geometry;
 pub(crate) mod math;
 mod rasterizer_curved;
 mod rasterizer_planar;
+mod resolution;
 mod transform;
 mod validation;
 

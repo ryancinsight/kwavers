@@ -65,6 +65,7 @@ impl KWaveArray {
             ));
         }
 
+        self.warn_if_under_resolved(grid);
         let mut combined_weights: HashMap<(usize, usize, usize), f64> = HashMap::new();
         for element in &self.elements {
             self.rasterize_element_weighted_cells(element, grid, |i, j, k, weight| {
@@ -115,6 +116,7 @@ impl KWaveArray {
     where
         F: FnMut(usize, usize, usize, usize, f64),
     {
+        self.warn_if_under_resolved(grid);
         for (element_idx, element) in self.elements.iter().enumerate() {
             self.rasterize_element_weighted_cells(element, grid, |i, j, k, weight| {
                 visit(element_idx, i, j, k, weight);

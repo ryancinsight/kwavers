@@ -74,22 +74,18 @@ fn test_focal_intensity_zero_field() {
 fn test_sidelobe_zero_for_uniform_field() {
     let field = Array3::from_elem((32, 32, 32), 1.0);
     let target = [16e-3_f64, 16e-3, 16e-3];
-    let ratio = TranscranialAberrationCorrection::calculate_sidelobe_level(&field, &target);
-    assert_eq!(
-        ratio, 0.0,
-        "uniform field has no sidelobe outside bounding box"
-    );
+    let m = make_correction().focal_metrics(&field, &target).unwrap();
+    assert_eq!(m.sidelobe_db, f64::NEG_INFINITY);
+    assert_eq!(m.geometric_width_m(), None);
 }
 
 #[test]
 fn test_sidelobe_less_than_main_lobe_for_gaussian() {
     let field = gaussian_field(32, 32, 32, 16.0, 16.0, 16.0, 2.0);
-    let target = [16e-3_f64, 16e-3, 16e-3];
-    let ratio = TranscranialAberrationCorrection::calculate_sidelobe_level(&field, &target);
-    assert!(
-        ratio < 1.0,
-        "sidelobe ratio must be < 1 for Gaussian field; got {ratio}"
-    );
+    let m = make_correction()
+        .focal_metrics(&field, &[0.016; 3])
+        .unwrap();
+    assert!(m.sidelobe_db < -6.0);
 }
 
 #[test]
@@ -99,7 +95,8 @@ fn test_focal_spot_size_matches_gaussian_fwhm() {
     let dx = 1e-3_f64;
     let field = gaussian_field(32, 32, 32, 16.0, 16.0, 16.0, sigma_cells);
     let target = [16e-3_f64, 16e-3, 16e-3];
-    let spot = correction.calculate_focal_spot_size(&field, &target);
+    let m = correction.focal_metrics(&field, &target).unwrap();
+    let spot = m.geometric_width_m().unwrap();
     let expected_fwhm = 2.0 * (2.0_f64 * std::f64::consts::LN_2).sqrt() * sigma_cells * dx;
     let tol = 2.0 * dx;
     assert!(
@@ -113,5 +110,13 @@ fn test_focal_spot_size_zero_field() {
     let correction = make_correction();
     let field = Array3::<f64>::zeros((32, 32, 32));
     let target = [0.0_f64, 0.0, 0.0];
-    assert_eq!(correction.calculate_focal_spot_size(&field, &target), 0.0);
+    assert!(correction.focal_metrics(&field, &target).is_err());
+}
+
+#[test]
+fn intensity_includes_last_node() {
+    let correction = make_correction();
+    let mut field = Array3::zeros([32; 3]);
+    field[[31, 31, 31]] = 1.0;
+    assert!(correction.calculate_focal_intensity(&field, &[0.031; 3]) > 0.0);
 }

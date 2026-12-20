@@ -120,6 +120,7 @@ pub fn generalized_cnr(lesion: &[f64], background: &[f64], n_bins: usize) -> f64
 /// between the first up-crossing and last down-crossing of that level, located
 /// by linear interpolation. Returns `None` when the profile is too short, the
 /// peak is non-positive, or the half-level is not crossed on both sides.
+/// For widths local to one 3D peak, use [`crate::focal::measure`].
 #[must_use]
 pub fn fwhm(profile: &[f64], spacing: f64) -> Option<f64> {
     if profile.len() < 2 || !spacing.is_finite() || spacing <= 0.0 {

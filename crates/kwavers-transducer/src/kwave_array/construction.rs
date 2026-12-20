@@ -138,8 +138,9 @@ impl KWaveArray {
     ///
     /// Builds a `PlanarApertureShape::Rectangle` under
     /// `SurfaceConvention::KWave`: the rect-canonical lattice deposited
-    /// through the raw k-Wave BLI stencil, bit-for-bit the retired
-    /// `ElementShape::Rect` path. The legacy `length` parameter is gone
+    /// through the raw k-Wave BLI stencil. Singleton axes are centred,
+    /// correcting the negative-edge offset in the retired rect path.
+    /// The legacy `length` parameter is gone
     /// (nothing consumed it); this is a breaking change, see below.
     ///
     /// # Arguments
