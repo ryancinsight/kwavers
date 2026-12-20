@@ -23,7 +23,10 @@
 //! aspect ≤ 1.75. Such pairs are found without kernel evaluations: the
 //! static totals of S, K and K' by the angular orders 6 and 7 differ by
 //! more than [`SPREAD_TOLERANCE`] (1.3 % of those random pairs, no
-//! level-3 icosphere pair).
+//! level-3 icosphere pair). Elements of moderate aspect, up to
+//! [`NEEDLE_ASPECT`] (right-angled isosceles triangles from split squares
+//! among them), are checked the same way at [`MODERATE_SPREAD_TOLERANCE`];
+//! only needles past it are graded whatever their spread.
 //!
 //! The angular cube of each sub-map is therefore partitioned adaptively
 //! from these totals, which cost one radial-moment evaluation per point and
@@ -64,13 +67,33 @@ use super::sauter_schwab::{
 };
 use super::triangle_rules::PHASE_TOLERANCE;
 
-/// Aspect (longest edge over its altitude) above which a touching pair is
-/// integrated on graded angular boxes. Up to aspect 1.82 the plain order-6
-/// rules stay within 4.8e-6 on flat and folded pairs; at aspect 2
-/// (right-angled isosceles triangles) folded edge pairs err by 1.1e-5 to
-/// 4.8e-5. The angular ladder is calibrated on pairs up to this aspect
-/// (`sauter_schwab.rs`).
-pub(crate) const GRADED_ASPECT: f64 = 1.75;
+/// Aspect (longest edge over its altitude) up to which the angular ladder
+/// is calibrated (`sauter_schwab.rs`) and coincident and flat edge pairs
+/// are integrated on the whole cube without a check. Up to aspect 1.82 the
+/// plain order-6 rules stay within 4.8e-6 on flat and folded pairs; at
+/// aspect 2 (right-angled isosceles triangles) folded edge pairs err by
+/// 1.1e-5 to 4.8e-5 at order 6.
+pub(crate) const REGULAR_ASPECT: f64 = 1.75;
+/// Aspect above which a touching pair is a needle and integrated on graded
+/// angular boxes whatever its spread. Up to it, edge and vertex pairs are
+/// checked: the pair's own order meets [`PHASE_TOLERANCE`] unless the
+/// static spread flags it. Over 795 touching pairs (box meshes of right
+/// triangles of aspect 2 to 6.2, a jittered cube mesh, random pairs of
+/// aspect 1.75 to 6, folded right triangles and needles) at the ladder's
+/// switch phases, the pairs of aspect 1.75 to 2.2 that the spread passes
+/// err by at most 3.9e-6 (7.1e-6 for one edge pair of aspect 1.78 at phase
+/// 30.9, from the oscillation). Past 2.2 the passed pairs reach 1.0e-5 (an
+/// edge pair of aspect 2.35 at phase 13) and coincident pairs 1.5e-5 (aspect
+/// 2.73), errors of the oscillation that the static spread does not see
+/// (kwavers #1921). Right-angled isosceles triangles (aspect 2, from split
+/// squares) are thus checked: on a cube mesh 5 of 46 touching pairs are
+/// flagged, and grading all of them made Galerkin assembly 13–28 % slower
+/// than the former 4-D rules for no gain on the others.
+pub(crate) const NEEDLE_ASPECT: f64 = 2.2;
+/// Cosine band around a right-angled fold of an edge pair: a fold whose
+/// cosine lies in it (a cube's edges, where rounding leaves |cos| ~ 1e-16)
+/// is checked, never graded, so equal geometries take one path.
+const RIGHT_ANGLE_BAND: f64 = 1e-9;
 /// Largest difference between the static totals of S, K and K' by the
 /// angular order 6 and the pair's own order (7 or more; relative to the
 /// latter's totals) of a touching pair integrated on the whole cube. Over 2,400 random coincident, edge and
@@ -80,6 +103,12 @@ pub(crate) const GRADED_ASPECT: f64 = 1.75;
 /// folds over the test element and edge pairs folded close to a right
 /// angle) by up to 5.6e-5. Level-3 icosphere pairs stay below 6.7e-7.
 pub(crate) const SPREAD_TOLERANCE: f64 = PHASE_TOLERANCE;
+/// [`SPREAD_TOLERANCE`] for checked pairs with an element past
+/// [`REGULAR_ASPECT`]. At [`SPREAD_TOLERANCE`] a vertex pair of aspects
+/// 2.13 and 2.09 passed with an error of 1.4e-5 at order 7; at half of it
+/// the passed pairs keep the bounds given at [`NEEDLE_ASPECT`], and the
+/// cube mesh's flagged pairs stay the same 5 of 46.
+pub(crate) const MODERATE_SPREAD_TOLERANCE: f64 = 0.5 * PHASE_TOLERANCE;
 /// Summed indicator differences, relative to the pair's totals, at which
 /// the partition stops (graded needle and folded pairs then meet
 /// [`PHASE_TOLERANCE`] with a margin of 4× or more against order 40).
@@ -118,24 +147,28 @@ pub(crate) fn aspect(triangle: &FlatTriangle) -> f64 {
 }
 
 /// How a touching pair is integrated.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Grading {
     /// On graded angular boxes.
     Graded,
-    /// On the whole cube, then on graded boxes if [`spread_exceeds`].
-    Checked,
+    /// On the whole cube, then on graded boxes if [`spread_exceeds`] the
+    /// tolerance.
+    Checked(f64),
     /// On the whole cube.
     Plain,
 }
 
 /// How a touching pair of `test` and `trial` (vertices ordered for `touch`,
 /// `orders` as in `element_pairs::PairRelation`) is integrated: graded for
-/// a needle-shaped element, or an edge pair folded to a wedge sharper than
-/// a right angle, where the plain order-6 rules err by up to 5.4e-5 on
-/// equilateral triangles (1.6e-5 at 70°, 7.2e-6 at 80°, 2.4e-6 at 90°);
-/// checked for vertex pairs and edge pairs folded by less than 120°;
-/// plain for coincident pairs (their spread stays below 1.3e-6) and flatter
-/// edge pairs (below 5.8e-6).
+/// a needle-shaped element (aspect above [`NEEDLE_ASPECT`]), or an edge
+/// pair folded to a wedge sharper than a right angle by more than
+/// [`RIGHT_ANGLE_BAND`], where the plain order-6 rules err by up to 5.4e-5
+/// on equilateral triangles (1.6e-5 at 70°, 7.2e-6 at 80°, 2.4e-6 at 90°);
+/// checked for vertex pairs, edge pairs folded by less than 120°, and flat
+/// edge pairs of an element past [`REGULAR_ASPECT`]; plain for coincident
+/// pairs (within 2.3e-6 up to [`NEEDLE_ASPECT`], 9.8e-7 at aspect 2) and
+/// flatter edge pairs of shape-regular
+/// elements (below 5.8e-6).
 #[must_use]
 pub(crate) fn grading(
     test: &FlatTriangle,
@@ -143,12 +176,18 @@ pub(crate) fn grading(
     touch: Touch,
     (x, y): ([usize; 3], [usize; 3]),
 ) -> Grading {
-    if aspect(test).max(aspect(trial)) > GRADED_ASPECT {
+    let shape = aspect(test).max(aspect(trial));
+    if shape > NEEDLE_ASPECT {
         return Grading::Graded;
     }
+    let checked = Grading::Checked(if shape > REGULAR_ASPECT {
+        MODERATE_SPREAD_TOLERANCE
+    } else {
+        SPREAD_TOLERANCE
+    });
     match touch {
         Touch::Coincident => Grading::Plain,
-        Touch::Vertex => Grading::Checked,
+        Touch::Vertex => checked,
         Touch::Edge => {
             // The cosine of the fold between the two panels, from the parts
             // of the third vertices normal to the shared edge.
@@ -163,10 +202,10 @@ pub(crate) fn grading(
                 normal_part(trial.corners[y[2]]),
             );
             let cos = dot(p, q) / (norm_sq(p) * norm_sq(q)).sqrt();
-            if cos > 0.0 {
+            if cos > RIGHT_ANGLE_BAND {
                 Grading::Graded
-            } else if cos > -0.5 {
-                Grading::Checked
+            } else if cos > -0.5 || shape > REGULAR_ASPECT {
+                checked
             } else {
                 Grading::Plain
             }
@@ -192,7 +231,7 @@ pub(crate) fn add_statics(statics: &mut Statics, w: f64, inverse: f64, [dy, dx]:
 
 /// Whether the static totals `high` of a pair's rule (from
 /// `element_pairs::singular_moments`) and those of the order below the
-/// ladder differ by more than [`SPREAD_TOLERANCE`] relative to `high`;
+/// ladder differ by more than `tolerance` relative to `high`;
 /// `touch` is an edge or a vertex relation and `chord` as in
 /// [`graded_points`].
 pub(crate) fn spread_exceeds<C>(
@@ -201,6 +240,7 @@ pub(crate) fn spread_exceeds<C>(
     chord: &C,
     normals: [[f64; 3]; 2],
     high: Statics,
+    tolerance: f64,
 ) -> bool
 where
     C: Fn([f64; 2], [f64; 2]) -> [f64; 3],
@@ -223,7 +263,7 @@ where
         );
     }
     let gap = [0, 1, 2].map(|c| (low.0[c] - high.0[c]).abs());
-    Scale::new(high.0.map(f64::abs), high.1).relative(gap) > SPREAD_TOLERANCE
+    Scale::new(high.0.map(f64::abs), high.1).relative(gap) > tolerance
 }
 
 /// Kernel totals as the scale of their differences: each kernel against
@@ -400,3 +440,7 @@ where
     }
     points
 }
+
+#[cfg(test)]
+#[path = "tests_grading.rs"]
+mod tests;

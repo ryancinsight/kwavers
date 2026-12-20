@@ -131,15 +131,18 @@ pub(crate) fn pair_moments(
     let (tx, ty) = (Ordered::new(test, orders.0), Ordered::new(trial, orders.1));
     let chord = |x, y| sub(ty.offset(y), tx.offset(x));
     let normals = [test.normal, trial.normal];
-    let grading = grading(test, trial, touch, orders);
-    if grading != Grading::Graded {
-        let (moments, statics) =
-            singular_moments(k, test, trial, orders, rules.order.points(touch), flat_self);
-        if grading == Grading::Plain
-            || !spread_exceeds(touch, rules.grading, &chord, normals, statics)
-        {
-            return moments;
+    match grading(test, trial, touch, orders) {
+        Grading::Plain => {
+            return singular_moments(k, test, trial, orders, rules.order.points(touch), flat_self).0
         }
+        Grading::Checked(tolerance) => {
+            let (moments, statics) =
+                singular_moments(k, test, trial, orders, rules.order.points(touch), flat_self);
+            if !spread_exceeds(touch, rules.grading, &chord, normals, statics, tolerance) {
+                return moments;
+            }
+        }
+        Grading::Graded => {}
     }
     let points = graded_points(touch, k, rules, chord, normals);
     singular_moments(k, test, trial, orders, &points, flat_self).0
