@@ -54,7 +54,8 @@ pub(crate) use catalog::{
     names_charge_recycling_ic, FIVE_LEVEL_EXTERNAL_FET, FIVE_LEVEL_INTEGRATED,
 };
 pub use compare::{
-    compare_pulsers, compare_pulsers_at_levels, recommend_96ch_architecture, PulserComparison,
+    compare_pulsers, compare_pulsers_at_levels, compare_pulsers_with_dwell, recommend_96ch_architecture,
+    PulserComparison,
 };
 pub use dcdc::{available_dcdc_modules, DcDcModule};
 pub use pulser_ic::{

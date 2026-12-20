@@ -3,7 +3,9 @@
 //! consumes), and [`DriverManifest::validate_v2_energy_budget`] — the routed-ampacity / per-tile
 //! dissipation gate that ties acoustic accounting to the copper place-and-route actually emitted.
 
-use aequitas::systems::si::quantities::{Capacitance, ElectricCurrent, ElectricPotential, Frequency};
+use aequitas::systems::si::quantities::{
+    Capacitance, ElectricCurrent, ElectricPotential, Frequency,
+};
 
 use crate::driver::{LevelChoice, VoltageDerating};
 use crate::ssot::{CHANNELS_PER_TILE_V2, TX_LANES_V2};
@@ -236,6 +238,9 @@ impl DriverManifest {
         let per_tile_mode = [resolve(0)?, resolve(1)?, resolve(2)?, resolve(3)?];
         let capacitance = Capacitance::from_base(inputs.c_load_f);
         let frequency = Frequency::from_base(self.frequency_hz);
+        // Mode selection is deterministic for a given Vpp on this board.
+        // Edge timing is duty-independent and all three powers scale linearly.
+        let mut previous = None;
         for (tile, profile) in self.tile_profiles.iter().enumerate() {
             if !(profile.tbd_s * profile.prf_hz).is_finite() {
                 return Err(format!("invalid frame duty on tile {tile}"));
@@ -248,16 +253,22 @@ impl DriverManifest {
             let i_tile = i_pulse * (CHANNELS_PER_TILE_V2 as f64);
             peak_i_a = peak_i_a.max(i_tile);
             max_duty = max_duty.max(duty);
-            let mut op = pulser.operating_point(
-                mode,
-                self.frequency_hz,
-                duty,
-                inputs.c_load_f,
-                profile.vpp_v,
-                inputs.r_series_ohm,
-            );
-            op.dwell = inputs.dwell;
-            let d = crate::driver::pulser_dissipation(&op);
+            let d = match previous {
+                Some((v, loss)) if v == profile.vpp_v => loss,
+                _ => {
+                    let op = pulser.operating_point(
+                        mode,
+                        self.frequency_hz,
+                        1.0,
+                        inputs.c_load_f,
+                        profile.vpp_v,
+                        inputs.r_series_ohm,
+                    );
+                    let loss = crate::driver::pulser_dissipation(&op.with_dwell(inputs.dwell));
+                    previous = Some((profile.vpp_v, loss));
+                    loss
+                }
+            };
             if !d.step_time_s.is_finite() || d.step_time_s <= 0.0 {
                 return Err(format!(
                     "invalid dwell {:?} for {:?} on tile {tile}",
@@ -280,9 +291,9 @@ impl DriverManifest {
             }
             per_tile_edge_s.push(d.edge_time_s);
             per_tile_step_s.push(d.step_time_s);
-            per_tile_device_w[tile] = d.device_total;
-            per_tile_pulser_w[tile] = d.dynamic_total + d.gate + d.recovery;
-            per_tile_resistor_w[tile] = d.dynamic_series_r;
+            per_tile_device_w[tile] = duty * d.device_total;
+            per_tile_pulser_w[tile] = duty * (d.dynamic_total + d.gate + d.recovery);
+            per_tile_resistor_w[tile] = duty * d.dynamic_series_r;
             per_tile_edge_i_a[tile] = d.peak_edge_current_a;
             per_tile_limited.push(d.current_limited);
         }

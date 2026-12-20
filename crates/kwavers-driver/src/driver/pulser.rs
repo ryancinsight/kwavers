@@ -244,6 +244,15 @@ pub struct PulserOp {
     pub q_rr_c: f64,
 }
 
+impl PulserOp {
+    /// Apply a waveform to a catalog operating point before evaluating its losses.
+    #[must_use]
+    pub fn with_dwell(mut self, dwell: DwellPattern) -> Self {
+        self.dwell = dwell;
+        self
+    }
+}
+
 /// Derive the per-channel pulser dissipation from the operating point.
 ///
 /// The dynamic loss depends on the drive waveform through [`PulserOp::scheme`]

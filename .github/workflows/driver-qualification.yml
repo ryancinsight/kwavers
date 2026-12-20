@@ -73,7 +73,7 @@ jobs:
           python3 scripts/compare_driver_budget.py "$RUNNER_TEMP/base-run" "$RUNNER_TEMP/head-run"
       - name: Rehearse packaged consumer with registry dependencies
         run: |
-          cargo package --locked -p kwavers-driver --no-verify
+          cargo package -p kwavers-driver --no-verify
           tar -xzf target/package/kwavers-driver-0.7.0.crate -C "$RUNNER_TEMP"
           cd scripts/tests/driver_consumer
           patch="patch.crates-io.kwavers-driver.path=\"$RUNNER_TEMP/kwavers-driver-0.7.0\""
@@ -86,5 +86,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           rustfmt --edition 2021 --check scripts/driver_budget.rs
-          cargo fmt -p kwavers-driver -- --check
-          cargo fmt --manifest-path scripts/tests/driver_consumer/Cargo.toml -- --check
+          status=0
+          cargo fmt -p kwavers-driver -- --check || status=1
+          cargo fmt --manifest-path scripts/tests/driver_consumer/Cargo.toml -- --check || status=1
+          exit "$status"

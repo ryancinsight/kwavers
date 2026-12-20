@@ -143,3 +143,14 @@ fn sthvup32_settlement_uses_the_destination_dwell() {
         assert!((d.edge_time_s - 50e-12 * expected_r * 100.0_f64.ln()).abs() < 1e-18);
     }
 }
+
+#[test]
+fn comparison_excludes_unsettled_and_unreachable_waveforms() {
+    use crate::{compare_pulsers_with_dwell, DwellPattern, LevelChoice};
+    let compare = |pf, dwell| {
+        compare_pulsers_with_dwell(96, volts(150.0), 2.0, 0.5, pf, LevelChoice::Levels(5), dwell)
+    };
+    assert!(!compare(50.0, DwellPattern::SineFollowing).is_empty());
+    assert!(compare(1000.0, DwellPattern::SineFollowing).is_empty());
+    assert!(compare(50.0, DwellPattern::ModulatedSine(0.75)).is_empty());
+}

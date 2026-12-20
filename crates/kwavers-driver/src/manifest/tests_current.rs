@@ -169,7 +169,9 @@ fn waveform_controls_budget_settlement_and_rejects_incompatible_inputs() {
 
 #[test]
 fn electra_linear_edge_network_predicts_resistor_margin() {
-    use aequitas::systems::si::quantities::{ElectricConductance, ElectricCurrent, ElectricPotential};
+    use aequitas::systems::si::quantities::{
+        ElectricConductance, ElectricCurrent, ElectricPotential,
+    };
     use electra_network::{sweep, RelaxationRow};
 
     // Solve the junction between switch and damping resistor for each
