@@ -65,6 +65,17 @@ mod tests {
     use super::*;
 
     #[test]
+    fn singleton_rect_is_centred_and_preserves_area() {
+        let grid = Grid::new(32, 32, 32, 0.001, 0.001, 0.001).unwrap();
+        let mut array = KWaveArray::new();
+        let centre = grid.indices_to_coordinates(16, 16, 16);
+        array.add_rect_element(centre, 0.00025, 0.00025).unwrap();
+        let weights = array.get_array_weighted_mask(&grid);
+        assert_eq!(weights.iter().filter(|&&w| w != 0.0).count(), 1);
+        assert!((weights[[16, 16, 16]] - 0.0625).abs() < 1e-12);
+    }
+
+    #[test]
     fn resolution_uses_the_narrow_dimension_and_coarsest_spacing() {
         let fine = Grid::new(32, 32, 32, 0.001, 0.001, 0.001).unwrap();
         let coarse = Grid::new(32, 32, 32, 0.001, 0.002, 0.001).unwrap();

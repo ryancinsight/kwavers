@@ -70,16 +70,10 @@ impl KWaveArray {
         let num_points = npts_x * npts_y;
         let scale = m_grid / f64::from_count(num_points);
 
-        let dx = if npts_x <= 1 {
-            0.0
-        } else {
-            2.0 / f64::from_count(npts_x)
-        };
-        let dy = if npts_y <= 1 {
-            0.0
-        } else {
-            2.0 / f64::from_count(npts_y)
-        };
+        // Both counts are positive. A singleton spans the entire interval,
+        // so its midpoint is zero rather than the negative edge.
+        let dx = 2.0 / f64::from_count(npts_x);
+        let dy = 2.0 / f64::from_count(npts_y);
 
         for ix in 0..npts_x {
             let ux = -1.0 + dx / 2.0 + dx * f64::from_count(ix);
