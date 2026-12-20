@@ -4,7 +4,7 @@
 //! wedges (kwavers #1921).
 
 use super::*;
-use crate::forward::bem::burton_miller::test_mesh::icosphere;
+use crate::forward::bem::burton_miller::test_mesh::{cube, icosphere};
 use crate::forward::bem::geometry::FlatTriangle;
 use crate::forward::bem::sauter_schwab::{SauterSchwab, SauterSchwabLadder, Touch, ANGULAR_LADDER};
 use crate::forward::bem::triangle_rules::PHASE_TOLERANCE;
@@ -280,4 +280,79 @@ fn folded_vertex_pairs() -> [Case; 3] {
 fn folded_vertex_pairs_meet_the_tolerance_below_every_switch() {
     let reference = SauterSchwab::new(32).unwrap();
     assert_cases(&folded_vertex_pairs(), &switch_phases(24.0), &reference);
+}
+
+/// Every touching pair of the triangles at a corner, on an edge and in the
+/// middle of a face of a cube's surface mesh of right-angled isosceles
+/// triangles (aspect 2, from split squares).
+fn cube_pairs() -> Vec<Case> {
+    let (v, f) = cube(3);
+    let corners = |t: [usize; 3]| t.map(|i| v[i]);
+    // A corner triangle, one along a cube edge (not at a corner) and one
+    // in the middle of a face: 9 × 2 triangles per face, face 0 first.
+    [0, 2, 8]
+        .into_iter()
+        .flat_map(|e| {
+            let test = f[e];
+            f.iter()
+                .filter(move |t| t.iter().any(|i| test.contains(i)))
+                .map(move |&t| {
+                    let mut extra = 5..;
+                    let ids = t.map(|g| {
+                        test.iter()
+                            .position(|&a| a == g)
+                            .unwrap_or_else(|| extra.next().unwrap_or(5))
+                    });
+                    ("cube", corners(test), corners(t), ids)
+                })
+        })
+        .collect()
+}
+
+/// The touching pairs of a right-isosceles cube mesh meet the tolerance
+/// against order 32 at every switch up to phase 16.3, and only those that
+/// the static spread flags (1 of these 39) leave the plain
+/// rule of their order: the others equal it exactly. The former 4-D rules
+/// erred by up to 2.7e-4 on such pairs; plain order 7 errs by up to 1.5e-5
+/// on the flagged ones (kwavers #1921).
+#[test]
+fn right_isosceles_cube_pairs_meet_the_tolerance_and_grade_only_when_flagged() {
+    use crate::forward::bem::sauter_schwab_graded::{spread_exceeds, MODERATE_SPREAD_TOLERANCE};
+    let cases = cube_pairs();
+    let reference = SauterSchwab::new(32).unwrap();
+    assert_cases(&cases, &switch_phases(16.3), &reference);
+    let ladder = SauterSchwabLadder::new(1.0).unwrap();
+    let mut flagged = 0;
+    for &(_, xa, ya, nodes) in &cases {
+        let (x, y) = (FlatTriangle::new(xa), FlatTriangle::new(ya));
+        let relation = PairRelation::of([0, 1, 2], nodes);
+        let (touch, orders) = match relation {
+            PairRelation::Coincident { x, y } => (Touch::Coincident, (x, y)),
+            PairRelation::Edge { x, y } => (Touch::Edge, (x, y)),
+            PairRelation::Vertex { x, y } => (Touch::Vertex, (x, y)),
+            PairRelation::Disjoint => unreachable!("touching cases only"),
+        };
+        let rules = ladder.base();
+        let flat_self = touch == Touch::Coincident;
+        let (plain, statics) =
+            singular_moments(1.0, &x, &y, orders, rules.order.points(touch), flat_self);
+        let (tx, ty) = (Ordered::new(&x, orders.0), Ordered::new(&y, orders.1));
+        let chord = |a, b| sub(ty.offset(b), tx.offset(a));
+        let flag = !flat_self
+            && spread_exceeds(
+                touch,
+                rules.grading,
+                &chord,
+                [x.normal, y.normal],
+                statics,
+                MODERATE_SPREAD_TOLERANCE,
+            );
+        let got = pair_moments(1.0, &x, &y, relation, rules);
+        if flag {
+            flagged += 1;
+        } else {
+            assert_eq!(got, plain, "{nodes:?} left the plain rule unflagged");
+        }
+    }
+    assert_eq!((flagged, cases.len()), (1, 39));
 }
