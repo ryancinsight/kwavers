@@ -351,3 +351,7 @@ impl FwiProcessor {
         Ok(0.0)
     }
 }
+
+#[cfg(test)]
+#[path = "search_tests.rs"]
+mod tests;
