@@ -50,7 +50,7 @@ fn invalid(message: &str) -> KwaversError {
 }
 
 /// Measure a field without materializing a squared or normalized copy.
-/// Uses one bit per voxel plus a queue of linear indices on the active front.
+/// Uses one bit per voxel plus a queue of active z runs.
 /// Equal disconnected maxima yield 0 dB. FWHM uses half pressure for pressure
 /// and half intensity for intensity, while the volume contour is equivalent.
 ///
@@ -148,28 +148,47 @@ fn component(
     let n = shape.iter().product::<usize>();
     let mut bits = vec![0_u64; n.div_ceil(64)];
     let mask = |i: usize| 1_u64 << (i % 64);
-    bits[seed / 64] |= mask(seed);
-    let mut queue = VecDeque::from([seed]);
+    // Discover whole z runs, marking each before enqueueing. Two runs on
+    // adjacent rows are face-connected exactly when their z intervals overlap.
+    let inside = |i: usize| raw(i).abs() / peak >= threshold;
+    let mut queue = VecDeque::new();
+    let mut discover = |first: usize, end: usize, pending: &mut VecDeque<(usize, usize)>| {
+        let row = first - first % nz;
+        let mut i = first;
+        while i < end {
+            if bits[i / 64] & mask(i) != 0 || !inside(i) {
+                i += 1;
+                continue;
+            }
+            let mut lo = i;
+            while lo > row && inside(lo - 1) {
+                lo -= 1;
+            }
+            i += 1;
+            while i < row + nz && inside(i) {
+                i += 1;
+            }
+            for j in lo..i {
+                bits[j / 64] |= mask(j);
+            }
+            pending.push_back((lo, i));
+        }
+    };
+    discover(seed, seed + 1, &mut queue);
     let mut count = 0_usize;
     let mut touches_boundary = false;
-    while let Some(i) = queue.pop_front() {
-        count += 1;
-        let mut visit = |j: usize| {
-            let word = &mut bits[j / 64];
-            if *word & mask(j) == 0 && raw(j).abs() / peak >= threshold {
-                *word |= mask(j);
-                queue.push_back(j);
-            }
-        };
-        let p = [i / strides[0], i / nz % ny, i % nz];
-        for a in 0..3 {
+    while let Some((lo, end)) = queue.pop_front() {
+        count += end - lo;
+        touches_boundary |= lo.is_multiple_of(nz) || end.is_multiple_of(nz);
+        let p = [lo / strides[0], lo / nz % ny];
+        for a in 0..2 {
             if p[a] > 0 {
-                visit(i - strides[a]);
+                discover(lo - strides[a], end - strides[a], &mut queue);
             } else {
                 touches_boundary = true;
             }
             if p[a] + 1 < shape[a] {
-                visit(i + strides[a]);
+                discover(lo + strides[a], end + strides[a], &mut queue);
             } else {
                 touches_boundary = true;
             }
@@ -252,6 +271,37 @@ mod tests {
         assert_eq!(m.volume_m3, 2.);
         assert_eq!(m.fwhm_m[2], Some(1.5));
         assert!((m.sidelobe_db + 0.9151498112).abs() < 1e-9);
+    }
+
+    #[test]
+    fn runs_match_independent_voxel_search() {
+        let mut state = 1960_u32;
+        for nz in [1, 7, 64, 65] {
+            for _ in 0..12 {
+                let mut f = Array3::zeros([4, 5, nz]);
+                for v in f.as_slice_mut().unwrap() {
+                    state = state.wrapping_mul(1664525).wrapping_add(1013904223);
+                    *v = f64::from(state >> 29) / 8.;
+                }
+                let seed = [2, 2, nz / 2];
+                f[seed] = 1.;
+                let m = measure(&f, FieldKind::Pressure, [1.; 3], [0.; 3]).unwrap();
+                let mut seen = std::collections::HashSet::from([seed]);
+                let mut stack = vec![seed];
+                while let Some(p) = stack.pop() {
+                    for a in 0..3 {
+                        for step in [-1, 1] {
+                            let mut q = p;
+                            q[a] = p[a].wrapping_add_signed(step);
+                            if q[a] < f.shape()[a] && f[q] >= 0.5 && seen.insert(q) {
+                                stack.push(q);
+                            }
+                        }
+                    }
+                }
+                assert_eq!(m.volume_m3, seen.len() as f64);
+            }
+        }
     }
 
     #[test]
