@@ -37,7 +37,10 @@
 //! order whose gap meets [`ESCALATED_TOLERANCE`] while at least halving
 //! the gap before it gives the oscillatory moments; gaps that shrink more
 //! slowly mean that convergence in the order has stalled and the gap no
-//! longer bounds the error.
+//! longer bounds the error. Past [`OSCILLATION_PHASE`] the moments by the
+//! settled order are checked against the next order's, which are returned
+//! when they agree within [`ESCALATED_TOLERANCE`]: the oscillatory error
+//! is then controlled too.
 //!
 //! A pair that no order settles, a coincident pair past
 //! [`COINCIDENT_ASPECT`] or a pair with an element past
@@ -94,12 +97,20 @@ pub(crate) const STATIC_TOLERANCE: f64 = 1.5 * PHASE_TOLERANCE;
 /// Largest gap at which an order above a pair's own is accepted: the
 /// static gap of an escalated order (errors up to 0.76 of it over the
 /// families of the module docs, 1.36 where the gaps stagnate, which the
-/// halving condition and [`COINCIDENT_ASPECT`] exclude).
+/// halving condition and [`COINCIDENT_ASPECT`] exclude), or the gap of the
+/// oscillatory moments by the next order past [`OSCILLATION_PHASE`].
 pub(crate) const ESCALATED_TOLERANCE: f64 = PHASE_TOLERANCE;
 /// Aspect past which a coincident pair is integrated on graded boxes
 /// without a probe: at aspect 3.92 the static gaps stagnated (order 8
 /// erred by 1.9e-5 with a gap of 1.4e-5; kwavers #1921).
 pub(crate) const COINCIDENT_ASPECT: f64 = 3.0;
+/// Phase k·(D_x + D_y) past which a pair's moments by its order are checked
+/// against the next order's, which are returned: the ladder's limits come
+/// from shape-regular pairs, and at the top of each band from order 11 on a
+/// jittered-cube edge pair of aspects 1.54 and 1.71 erred by 1.1e-5 to
+/// 1.3e-5 (9.5e-6 at 13.0), and a vertex pair (aspects 2.07 and 1.31) by
+/// up to 2.0e-5 at 34.6 (kwavers #1921).
+pub(crate) const OSCILLATION_PHASE: f64 = 12.0;
 /// Summed halving differences, against the pair's moments, at which the
 /// partition stops. A box's difference estimates the error of its own rule;
 /// the sums over its halves are returned, which err by far less.
@@ -218,7 +229,18 @@ pub(crate) fn touching_moments(
                 Some(maps) => maps.iter().fold(Sums::zero(), |t, m| t.plus(m)),
                 None => on_maps(frame, touch, wave, &orders[at]).0,
             };
-            return frame.permute(&total);
+            // Past the phase where the ladder's limits are tight, the next
+            // order's moments are checked against these, and returned.
+            let next = orders.get(at + 1);
+            let Some(next) = next.filter(|_| k * frame.span() > OSCILLATION_PHASE) else {
+                return frame.permute(&total);
+            };
+            let (higher, maps) = on_maps(frame, touch, wave, next);
+            let scales = frame.block_scales(&higher.moments());
+            if gap(&higher.moments(), &total.moments(), scales) <= ESCALATED_TOLERANCE {
+                return frame.permute(&higher);
+            }
+            (at + 1, maps)
         }
         Settled::Partition(at, Some(maps)) => (at, maps),
         Settled::Partition(at, None) => (at, on_maps(frame, touch, wave, &orders[at]).1),

@@ -313,6 +313,12 @@ impl PairFrame {
         }
     }
 
+    /// `D_x + D_y`, the largest chord.
+    #[must_use]
+    pub(crate) fn span(&self) -> f64 {
+        self.span
+    }
+
     /// `d = (y − x)/ξ` at the reference directions `alpha`, `beta`.
     #[inline]
     pub(crate) fn chord(&self, alpha: [f64; 2], beta: [f64; 2]) -> [f64; 3] {
