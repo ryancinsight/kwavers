@@ -254,6 +254,9 @@ fn separation_lower_bound(corners: [[f64; 3]; 3], other: [[f64; 3]; 3]) -> f64 {
 #[path = "tests_jittered_pairs.rs"]
 mod jittered_tests;
 #[cfg(test)]
+#[path = "tests_settled_pairs.rs"]
+mod settled_tests;
+#[cfg(test)]
 #[path = "tests_element_pairs.rs"]
 mod tests;
 #[cfg(test)]
