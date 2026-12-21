@@ -45,23 +45,13 @@
 
 use super::priors::Priors;
 use super::{geometry::FwiGeometry, FwiProcessor};
+use crate::inverse::reconstruction::seismic::constants::{ARMIJO_C1, MAX_LINE_SEARCH_ITERATIONS};
 use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_grid::Grid;
 use leto::{Array2, Array3};
 use moirai_parallel::{for_each_chunk_mut_enumerated_with, map_collect_with, Adaptive};
 
 const TRIAL_MODEL_CHUNK_LEN: usize = 4096;
-
-/// Armijo sufficient-decrease constant `c₁ ∈ (0, 1)` (Nocedal & Wright
-/// 2006, §3.1: `c₁ = 1e-4` is the usual choice).
-pub(super) const ARMIJO_C1: f64 = 1e-4;
-
-/// Trials (one halving each) per direction in the single-source search.
-const SINGLE_SOURCE_TRIALS: usize = 10;
-
-/// Trials per direction in the multi-source search (each costs one
-/// forward solve per shot).
-const MULTI_SOURCE_TRIALS: usize = 5;
 
 /// The iterate a line search starts from.
 pub(super) struct SearchStart<'a> {
@@ -144,9 +134,12 @@ pub(super) fn armijo_backtrack(
         write_trial_model(&mut trial, start.model, direction, -step);
         project(&mut trial);
         let slope = projected_slope(start.gradient, &trial, start.model);
-        if slope < 0.0 {
+        if slope.is_finite() && slope < 0.0 {
             if let Some(value) = objective(&trial)? {
-                if value <= ARMIJO_C1.mul_add(slope, start.objective) {
+                if value.is_finite()
+                    && value < start.objective
+                    && value <= ARMIJO_C1.mul_add(slope, start.objective)
+                {
                     return Ok(Some(AcceptedStep {
                         model: trial,
                         objective: value,
@@ -181,6 +174,18 @@ fn steepest_descent_search(
     if accepted.is_some() {
         return Ok(accepted);
     }
+    full_gradient_search(start, initial_step, max_trials, project, objective)
+}
+
+/// One normalized retry along the negative full gradient. A failed unit
+/// quasi-Newton step must not set the physical scale of this retry.
+pub(super) fn full_gradient_search(
+    start: &SearchStart<'_>,
+    initial_step: f64,
+    max_trials: usize,
+    project: &dyn Fn(&mut Array3<f64>),
+    objective: &mut TrialObjective<'_>,
+) -> KwaversResult<Option<AcceptedStep>> {
     let g_max = start.gradient.iter().fold(0.0_f64, |a, &g| a.max(g.abs()));
     if !(g_max > f64::MIN_POSITIVE && g_max.is_finite()) {
         return Ok(None);
@@ -196,7 +201,7 @@ fn steepest_descent_search(
     )?;
     if accepted.is_some() {
         log::info!(
-            "FWI line search: the smoothed direction gave no sufficient decrease of the \
+            "FWI line search: the initial direction gave no sufficient decrease of the \
              full objective; took a steepest-descent step along −∇Φ"
         );
     }
@@ -283,7 +288,7 @@ impl FwiProcessor {
             start,
             preconditioned,
             self.parameters.step_size,
-            SINGLE_SOURCE_TRIALS,
+            MAX_LINE_SEARCH_ITERATIONS,
             &Self::apply_model_constraints,
             &mut objective,
         )
@@ -311,7 +316,7 @@ impl FwiProcessor {
             start,
             preconditioned,
             self.parameters.step_size,
-            MULTI_SOURCE_TRIALS,
+            MAX_LINE_SEARCH_ITERATIONS,
             project,
             &mut objective,
         )

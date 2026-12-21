@@ -174,9 +174,8 @@ fn single_source_step_lowers_the_full_objective() {
 fn masked_multi_source_step_lowers_the_full_objective() {
     let case = case();
     let w = dominant_weight(&case);
-    // The multi-source search halves 5 times (not 10): start it at STEP/8.
-    let mut fwi = processor(w, 1);
-    fwi.parameters.step_size = STEP / 8.0;
+    // Start at the configured step. The strong prior needs more than five trials.
+    let fwi = processor(w, 1);
     let frozen = Array3::from_shape_fn((N, N, N), |[i, _, _]| i >= N - 2);
     let phi0 = full_objective(&fwi, &case, &case.start, w, Some(&frozen));
     let shots = vec![(case.geometry.clone(), case.observed.clone())];
@@ -358,4 +357,16 @@ fn full_objective_gradient_matches_finite_difference() {
         (smoothed / fd - 1.0).abs() > 5e-3,
         "the smoothed search gradient ({smoothed:e}) must not pass for ∇Φ here"
     );
+}
+
+#[test]
+fn default_priors_do_not_pull_a_constant_background_toward_zero() {
+    let case = case();
+    let fwi = FwiProcessor::new(parameters(RegularizationParameters::default(), 1));
+    let priors = fwi
+        .priors(case.start.shape(), 1.0, None, [DX; 3])
+        .expect("valid prior graph");
+    let mut gradient = Array3::zeros(case.start.shape());
+    priors.add_gradient(&mut gradient, &case.start);
+    assert!(gradient.iter().all(|g| *g == 0.0));
 }

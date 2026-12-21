@@ -84,7 +84,8 @@ pub struct FwiParameters {
 /// whose smoothing `ε`, added to `|∇c|²`, is then in ((m/s)/m)²) or `w·h²` (smoothness).
 #[derive(Debug, Clone)]
 pub struct RegularizationParameters {
-    /// Tikhonov regularization weight
+    /// Opt-in zero-reference penalty (w/2)‖c‖². Disabled by default because
+    /// zero is not a physical background velocity.
     pub tikhonov_weight: f64,
     /// Weight `w` of the axis-aligned (isotropic ROF) total variation
     /// `w·Σ_c √(|∇c|²_c + ε)`, `∇c` the forward differences per cell or, for
@@ -228,7 +229,7 @@ impl Default for FwiParameters {
 impl Default for RegularizationParameters {
     fn default() -> Self {
         Self {
-            tikhonov_weight: 1e-3,
+            tikhonov_weight: 0.0,
             tv_weight: RegularizationWeight::PerCell(1e-4),
             directional_tv_weight: RegularizationWeight::OFF,
             directional_tv_adaptive: false,

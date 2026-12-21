@@ -92,7 +92,7 @@ pub const MIN_GRADIENT_NORM: f64 = 1e-12;
 pub const MAX_LINE_SEARCH_ITERATIONS: usize = 20;
 
 /// Armijo condition constant c1 for line search
-pub const ARMIJO_C1: f64 = 1e-4;
+pub const ARMIJO_C1: f64 = ARMIJO_CONSTANT;
 
 /// Line search backtracking factor
 pub const LINE_SEARCH_BACKTRACK: f64 = 0.5;

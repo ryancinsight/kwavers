@@ -72,7 +72,7 @@ fn build_problem(anomaly: f64) -> (Grid, FwiGeometry, FwiParameters, Array3<f64>
     let geometry = FwiGeometry::new(source, sensor_mask);
 
     // Pure data-misfit inversion: disable regularization so the test exercises
-    // the optimizer rather than the prior. (With the default Tikhonov weight,
+    // the optimizer rather than the prior. (With a zero-reference weight of 1e-3,
     // the `λ·c` term — O(1) — swamps the small physical gradient of this
     // few-voxel problem by >10 orders of magnitude.) Mute the near-source
     // artefact per the `source_mute_radius` recommendation.

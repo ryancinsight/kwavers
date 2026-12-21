@@ -114,7 +114,6 @@ impl FwiProcessor {
 
         let mut current_model = initial_model.clone();
         Self::apply_model_constraints(&mut current_model);
-        let mut prev_objective: Option<f64> = None;
         let max_iterations = self.parameters.max_iterations;
 
         // Adaptive FDTV schedule state: the scale used for the *current*
@@ -130,18 +129,8 @@ impl FwiProcessor {
         let mut max_rel_change = 0.0_f64;
 
         for iteration in 0..max_iterations {
-            let (objective, updated_model, step_size) =
+            let (objective, accepted, updated_model, step_size) =
                 self.descent_update(&current_model, observed_data, geometry, grid, dtv_scale)?;
-
-            if let Some(previous) = prev_objective {
-                let relative_change = (previous - objective).abs() / previous.max(f64::EPSILON);
-                if relative_change < self.parameters.tolerance {
-                    log::info!(
-                        "FWI converged after {iteration} iterations with objective: {objective:.6e}"
-                    );
-                    break;
-                }
-            }
 
             if step_size == 0.0 {
                 log::info!(
@@ -167,7 +156,13 @@ impl FwiProcessor {
                 log::info!("FWI iter {iteration}: Φ={objective:.6e} step={step_size:.6e}");
             }
             current_model = updated_model;
-            prev_objective = Some(objective);
+            // Compare both ends of this step at the same FDTV scale, before
+            // the next pass rebuilds the prior with the updated schedule.
+            let reduction = (objective - accepted) / objective.abs().max(f64::MIN_POSITIVE);
+            if reduction < self.parameters.tolerance {
+                log::info!("FWI converged at iter {iteration} with Φ={accepted:.6e}");
+                break;
+            }
         }
 
         Ok(current_model)
@@ -180,7 +175,7 @@ impl FwiProcessor {
     /// back-propagates the misfit-specific adjoint source to form the
     /// smoothed and regularized search direction, normalizes it by its
     /// max-norm, and takes a projected Armijo step on `Φ` (see `search`).
-    /// Returns `(Φ(current_model), updated_model, step_size)`; when the line
+    /// Returns `(Φ(current_model), Φ(updated_model), updated_model, step_size)`; when the line
     /// search finds no step (`step_size == 0`), `updated_model` equals the
     /// input model.
     ///
@@ -197,7 +192,7 @@ impl FwiProcessor {
         geometry: &FwiGeometry,
         grid: &Grid,
         dtv_scale: f64,
-    ) -> KwaversResult<(f64, Array3<f64>, f64)> {
+    ) -> KwaversResult<(f64, f64, Array3<f64>, f64)> {
         let priors = self.priors(
             current_model.shape(),
             dtv_scale,
@@ -214,8 +209,13 @@ impl FwiProcessor {
         };
         Ok(
             match self.line_search(&start, &direction, &priors, observed_data, geometry, grid)? {
-                Some(accepted) => (pass.objective, accepted.model, accepted.step),
-                None => (pass.objective, current_model.clone(), 0.0),
+                Some(accepted) => (
+                    pass.objective,
+                    accepted.objective,
+                    accepted.model,
+                    accepted.step,
+                ),
+                None => (pass.objective, pass.objective, current_model.clone(), 0.0),
             },
         )
     }
