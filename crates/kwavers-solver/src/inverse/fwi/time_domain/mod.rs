@@ -58,7 +58,8 @@
 //! - `gradient`: gradient smoothing, regularization, near-source mute, TV/Laplacian helpers.
 //! - `constraints`: CFL validation, model clamping, pressure second-derivative.
 //! - `inversion`: `invert`, `invert_multi_source`, `invert_multi_source_masked`, shot-gradient dispatch.
-//! - `search`: line-search and joint-objective helpers.
+//! - `priors`: the active priors' energy and gradient (one term list).
+//! - `search`: projected Armijo line search on the full objective, joint-objective helpers.
 
 mod adjoint;
 pub mod adjoint_state;
@@ -71,6 +72,7 @@ mod gradient;
 mod inversion;
 pub mod mofi;
 mod prior_graphs;
+mod priors;
 mod search;
 mod self_adjoint;
 

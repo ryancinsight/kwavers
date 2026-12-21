@@ -126,41 +126,6 @@ pub(in crate::inverse::fwi::time_domain) fn divide_field_in_place(
     }
 }
 
-pub(in crate::inverse::fwi::time_domain) fn subtract_scaled_field(
-    dst: &mut Array3<f64>,
-    gradient: &Array3<f64>,
-    scale: f64,
-) {
-    if dst.shape() == gradient.shape()
-        && dst.view().is_c_contiguous()
-        && gradient.view().is_c_contiguous()
-    {
-        let gradient = gradient
-            .as_slice()
-            .expect("invariant: standard-layout gradient exposes memory-order slice");
-        let dst = dst
-            .as_slice_mut()
-            .expect("invariant: standard-layout destination exposes memory-order slice");
-        for_each_chunk_mut_enumerated_with::<Adaptive, _, _>(
-            dst,
-            FWI_FIELD_CHUNK,
-            |chunk_index, chunk| {
-                let start = chunk_index * FWI_FIELD_CHUNK;
-                for (offset, value) in chunk.iter_mut().enumerate() {
-                    *value -= gradient[start + offset] * scale;
-                }
-            },
-        );
-    } else {
-        for ([i, j, k], value) in dst
-            .indexed_iter_mut()
-            .expect("invariant: destination array yields indexed iterator")
-        {
-            *value -= gradient[[i, j, k]] * scale;
-        }
-    }
-}
-
 pub(in crate::inverse::fwi::time_domain) fn zero_masked_field(
     field: &mut Array3<f64>,
     frozen_mask: &Array3<bool>,

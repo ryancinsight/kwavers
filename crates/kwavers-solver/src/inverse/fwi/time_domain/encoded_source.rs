@@ -269,7 +269,7 @@ impl FwiProcessor {
             let (geometry, encoded_data) = encode_shots(shots, codes)?;
             let (objective, updated, step_size) =
                 self.descent_update(&model, &encoded_data, &geometry, grid, 1.0)?;
-            log::info!("FWI encoded iter {iteration}: J={objective:.6e} step={step_size:.6e}");
+            log::info!("FWI encoded iter {iteration}: Φ={objective:.6e} step={step_size:.6e}");
             if step_size == 0.0 {
                 log::info!(
                     "FWI encoded iter {iteration}: no descent for this code; retaining model"

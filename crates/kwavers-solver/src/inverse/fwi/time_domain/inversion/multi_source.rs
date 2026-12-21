@@ -1,13 +1,12 @@
 //! Multi-source FWI inversion variants: standard and skull-masked brain imaging.
 
 use super::super::{
-    field_ops::{
-        add_assign_field, apply_frozen_reference_or_clamp, divide_field_in_place,
-        subtract_scaled_field, zero_masked_field,
-    },
+    field_ops::{add_assign_field, apply_frozen_reference_or_clamp},
     geometry::FwiGeometry,
+    search::SearchStart,
     FwiProcessor,
 };
+use super::{normalized, ObjectivePass};
 use kwavers_core::error::{KwaversError, KwaversResult, ValidationError};
 use kwavers_grid::Grid;
 use leto::{Array2, Array3};
@@ -15,9 +14,10 @@ use leto::{Array2, Array3};
 impl FwiProcessor {
     /// Multi-source FWI inversion.
     ///
-    /// Joint objective: `J(c) = Σᵢ Jᵢ(c)` where each `Jᵢ` is the per-shot
-    /// acoustic L2 misfit.  The reduced gradient is the sum of per-shot
-    /// adjoint-state gradients.
+    /// Joint objective: `Φ(c) = Σᵢ Jᵢ(c) + R(c)` where each `Jᵢ` is the
+    /// per-shot misfit and `R` the configured priors. The reduced gradient is
+    /// the sum of per-shot adjoint-state gradients plus `∇R`, and the line
+    /// search accepts a step only on sufficient decrease of `Φ` itself.
     ///
     /// # References
     /// - Marquet et al. (2013). *Phys. Med. Biol.* 58, 2937.
@@ -43,78 +43,7 @@ impl FwiProcessor {
             geometry.validate(grid, self.parameters.nt)?;
         }
 
-        let (nx, ny, nz) = grid.dimensions();
-        let mut current_model = initial_model.clone();
-        Self::apply_model_constraints(&mut current_model);
-
-        for iteration in 0..self.parameters.max_iterations {
-            let mut total_objective = 0.0_f64;
-            let mut total_gradient = Array3::<f64>::zeros((nx, ny, nz));
-            for (geometry, observed_data) in shots {
-                let (obj, grad) =
-                    self.compute_shot_gradient(&current_model, geometry, observed_data, grid)?;
-                total_objective += obj;
-                add_assign_field(&mut total_gradient, &grad);
-            }
-
-            let smoothed = Self::smooth_gradient(&total_gradient);
-            let regularized = self.apply_regularization(
-                &smoothed,
-                &current_model,
-                1.0,
-                None,
-                [grid.dx, grid.dy, grid.dz],
-            )?;
-
-            let grad_max = regularized
-                .iter()
-                .copied()
-                .fold(0.0_f64, |a, x| a.max(x.abs()));
-            log::info!(
-                "FWI multi-source iter {} joint_J={:.6e} grad_max={:.6e}",
-                iteration,
-                total_objective,
-                grad_max
-            );
-
-            let mut normalized = regularized;
-            if grad_max > f64::EPSILON {
-                divide_field_in_place(&mut normalized, grad_max);
-            }
-
-            let step_size = self.line_search_multi(&current_model, &normalized, shots, grid)?;
-            log::info!(
-                "FWI multi-source iter {} step_size={:.6e}",
-                iteration,
-                step_size
-            );
-
-            if step_size == 0.0 {
-                log::info!(
-                    "FWI multi-source stalled at iter {}: J={:.6e}",
-                    iteration,
-                    total_objective
-                );
-                break;
-            }
-
-            subtract_scaled_field(&mut current_model, &normalized, step_size);
-            Self::apply_model_constraints(&mut current_model);
-
-            let c_max = current_model
-                .iter()
-                .copied()
-                .fold(f64::NEG_INFINITY, f64::max);
-            let c_min = current_model.iter().copied().fold(f64::INFINITY, f64::min);
-            log::info!(
-                "FWI multi-source iter {} model_range=[{:.1},{:.1}]",
-                iteration,
-                c_min,
-                c_max
-            );
-        }
-
-        Ok(current_model)
+        self.multi_source_descent(shots, initial_model, grid, None)
     }
 
     /// Multi-source FWI with a frozen (skull) mask for brain tissue imaging.
@@ -150,16 +79,47 @@ impl FwiProcessor {
             geometry.validate(grid, self.parameters.nt)?;
         }
 
-        let (nx, ny, nz) = grid.dimensions();
-        let mut current_model = initial_model.clone();
-
-        apply_frozen_reference_or_clamp(
-            &mut current_model,
-            frozen_mask,
-            reference_model,
+        let frozen = FrozenProjection {
+            mask: frozen_mask,
+            reference: reference_model,
             c_min,
             c_max,
-        );
+        };
+        self.multi_source_descent(shots, initial_model, grid, Some(&frozen))
+    }
+
+    /// The steepest-descent loop shared by [`Self::invert_multi_source`]
+    /// and [`Self::invert_multi_source_masked`]: summed per-shot gradients,
+    /// the priors on the (masked) graph, and a projected Armijo step on
+    /// `Φ = Σᵢ Jᵢ + R` with the run's projection (see `search`).
+    fn multi_source_descent(
+        &self,
+        shots: &[(FwiGeometry, Array2<f64>)],
+        initial_model: &Array3<f64>,
+        grid: &Grid,
+        frozen: Option<&FrozenProjection<'_>>,
+    ) -> KwaversResult<Array3<f64>> {
+        let label = if frozen.is_some() {
+            "FWI masked"
+        } else {
+            "FWI multi-source"
+        };
+        let project = |model: &mut Array3<f64>| match frozen {
+            Some(f) => {
+                apply_frozen_reference_or_clamp(model, f.mask, f.reference, f.c_min, f.c_max)
+            }
+            None => Self::apply_model_constraints(model),
+        };
+        let mask = frozen.map(|f| f.mask);
+        let (nx, ny, nz) = grid.dimensions();
+        let mut current_model = initial_model.clone();
+        project(&mut current_model);
+        let priors = self.priors(
+            current_model.shape(),
+            1.0,
+            mask,
+            [grid.dx, grid.dy, grid.dz],
+        )?;
 
         for iteration in 0..self.parameters.max_iterations {
             let mut total_objective = 0.0_f64;
@@ -170,73 +130,61 @@ impl FwiProcessor {
                 total_objective += obj;
                 add_assign_field(&mut total_gradient, &grad);
             }
-
-            zero_masked_field(&mut total_gradient, frozen_mask);
-
-            let smoothed = Self::smooth_gradient(&total_gradient);
-            let mut regularized = self.apply_regularization(
-                &smoothed,
+            let pass = ObjectivePass::assemble(
+                total_objective,
+                total_gradient,
                 &current_model,
-                1.0,
-                Some(frozen_mask),
-                [grid.dx, grid.dy, grid.dz],
-            )?;
-
-            // Re-zero skull voxels after smoothing to prevent smooth-gradient leakage
-            // from triggering spurious CFL violations in the line search.
-            zero_masked_field(&mut regularized, frozen_mask);
-
-            let grad_max = regularized
+                &priors,
+                mask,
+            );
+            let grad_max = pass
+                .preconditioned
                 .iter()
-                .copied()
                 .fold(0.0_f64, |a, x| a.max(x.abs()));
             log::info!(
-                "FWI masked iter {} joint_J={:.6e} grad_max={:.6e}",
-                iteration,
-                total_objective,
-                grad_max
+                "{label} iter {iteration} joint_J={total_objective:.6e} Φ={:.6e} \
+                 grad_max={grad_max:.6e}",
+                pass.objective
             );
-
-            let mut normalized = regularized;
-            if grad_max > f64::EPSILON {
-                divide_field_in_place(&mut normalized, grad_max);
-            }
-
-            let step_size = self.line_search_multi(&current_model, &normalized, shots, grid)?;
-            log::info!("FWI masked iter {} step_size={:.6e}", iteration, step_size);
-
-            if step_size == 0.0 {
+            let direction = normalized(pass.preconditioned);
+            let start = SearchStart {
+                model: &current_model,
+                objective: pass.objective,
+                gradient: &pass.gradient,
+            };
+            let Some(accepted) =
+                self.line_search_multi(&start, &direction, &priors, shots, grid, &project)?
+            else {
                 log::info!(
-                    "FWI masked stalled at iter {}: J={:.6e}",
-                    iteration,
-                    total_objective
+                    "{label} stalled at iter {iteration}: Φ={:.6e}",
+                    pass.objective
                 );
                 break;
-            }
-
-            subtract_scaled_field(&mut current_model, &normalized, step_size);
-
-            apply_frozen_reference_or_clamp(
-                &mut current_model,
-                frozen_mask,
-                reference_model,
-                c_min,
-                c_max,
+            };
+            log::info!(
+                "{label} iter {iteration} step_size={:.6e} Φ={:.6e}",
+                accepted.step,
+                accepted.objective
             );
+            current_model = accepted.model;
 
-            let c_max_model = current_model
+            let c_max = current_model
                 .iter()
                 .copied()
                 .fold(f64::NEG_INFINITY, f64::max);
-            let c_min_model = current_model.iter().copied().fold(f64::INFINITY, f64::min);
-            log::info!(
-                "FWI masked iter {} model_range=[{:.1},{:.1}]",
-                iteration,
-                c_min_model,
-                c_max_model
-            );
+            let c_min = current_model.iter().copied().fold(f64::INFINITY, f64::min);
+            log::info!("{label} iter {iteration} model_range=[{c_min:.1},{c_max:.1}]");
         }
 
         Ok(current_model)
     }
+}
+
+/// The projection of a masked run: frozen voxels at the reference, brain
+/// voxels clamped to `[c_min, c_max]`.
+struct FrozenProjection<'a> {
+    mask: &'a Array3<bool>,
+    reference: &'a Array3<f64>,
+    c_min: f64,
+    c_max: f64,
 }

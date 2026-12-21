@@ -4,10 +4,77 @@ mod multi_source;
 mod quasi_newton;
 mod shot_gradient;
 
+use super::field_ops::{add_assign_field, divide_field_in_place, zero_masked_field};
+use super::priors::Priors;
+use super::search::SearchStart;
 use super::{geometry::FwiGeometry, FwiEngine, FwiProcessor};
 use kwavers_core::error::{KwaversError, KwaversResult, ValidationError};
 use kwavers_grid::Grid;
 use leto::Array3;
+
+/// One objective-and-gradient pass at a model `m`.
+pub(in crate::inverse::fwi::time_domain) struct ObjectivePass {
+    /// `Φ(m) = J(m) + R(m)`, the misfit (summed over shots) plus the priors.
+    pub objective: f64,
+    /// The search gradient `S·∇J + ∇R`: the misfit gradient through the
+    /// 3×3 smoother `S`, plus the prior gradient; un-normalized.
+    pub preconditioned: Array3<f64>,
+    /// `∇Φ = ∇J + ∇R` with the unsmoothed adjoint `∇J` (exact for the
+    /// self-adjoint engine): the line search's directional derivative.
+    pub gradient: Array3<f64>,
+}
+
+impl ObjectivePass {
+    /// Assemble the pass from the misfit and its raw adjoint gradient. With
+    /// `frozen`, both gradients vanish on frozen voxels, which the update's
+    /// projection holds at their reference (the masked drivers).
+    pub(in crate::inverse::fwi::time_domain) fn assemble(
+        misfit: f64,
+        mut gradient: Array3<f64>,
+        model: &Array3<f64>,
+        priors: &Priors,
+        frozen: Option<&Array3<bool>>,
+    ) -> Self {
+        if let Some(mask) = frozen {
+            zero_masked_field(&mut gradient, mask);
+        }
+        let mut preconditioned = FwiProcessor::smooth_gradient(&gradient);
+        if !priors.is_empty() {
+            let mut prior = Array3::<f64>::zeros(model.shape());
+            priors.add_gradient(&mut prior, model);
+            add_assign_field(&mut preconditioned, &prior);
+            add_assign_field(&mut gradient, &prior);
+        }
+        if let Some(mask) = frozen {
+            // Re-zero after smoothing: the smoother leaks free-voxel
+            // gradient into frozen voxels.
+            zero_masked_field(&mut preconditioned, mask);
+            zero_masked_field(&mut gradient, mask);
+        }
+        Self {
+            objective: misfit + priors.energy(model),
+            preconditioned,
+            gradient,
+        }
+    }
+}
+
+/// `direction / ‖direction‖∞`, unchanged when it is zero or not finite.
+///
+/// The norm is tested against the smallest normal `f64`, not `ε`: the exact
+/// self-adjoint engine's gradients are ~1e-18 for unit-amplitude data (its
+/// `dt²·ρc²` source scaling), and an `ε` floor left them unnormalized, so a
+/// step of `step_size` along them changed nothing and the drivers stalled.
+pub(in crate::inverse::fwi::time_domain) fn normalized(mut direction: Array3<f64>) -> Array3<f64> {
+    let max = direction
+        .iter()
+        .copied()
+        .fold(0.0_f64, |a, x| a.max(x.abs()));
+    if max >= f64::MIN_POSITIVE && max.is_finite() {
+        divide_field_in_place(&mut direction, max);
+    }
+    direction
+}
 
 fn clone_array3(field: &leto::Array3<f64>) -> Array3<f64> {
     field.to_contiguous()
@@ -16,13 +83,14 @@ fn clone_array3(field: &leto::Array3<f64>) -> Array3<f64> {
 impl FwiProcessor {
     /// Perform Full Waveform Inversion (single-source).
     ///
-    /// Minimizes the configured data misfit `J(d_syn, d_obs)` (default L2
-    /// least-squares `J = (dt/2) Σ_{r,t} (d_syn − d_obs)²`; see
+    /// Minimizes `Φ = J + R`: the configured data misfit `J(d_syn, d_obs)`
+    /// (default L2 least-squares `J = (dt/2) Σ_{r,t} (d_syn − d_obs)²`; see
     /// [`Self::with_misfit`] for
-    /// the cycle-skipping-robust envelope / phase / Wasserstein alternatives) by
-    /// gradient descent with max-norm normalization and Armijo line search. The
-    /// objective, convergence test, line search, and adjoint source all use the
-    /// same selected functional.
+    /// the cycle-skipping-robust envelope / phase / Wasserstein alternatives)
+    /// plus the configured priors `R`, by gradient descent with max-norm
+    /// normalization and a projected Armijo line search. The objective,
+    /// convergence test and line search use the same `Φ`, and the adjoint
+    /// source the selected misfit.
     /// # Errors
     /// - Returns [`crate::KwaversError::Validation`] if the precondition for a Validation-class constraint is violated.
     /// - Propagates any [`crate::KwaversError`] returned by called functions.
@@ -78,7 +146,7 @@ impl FwiProcessor {
             if step_size == 0.0 {
                 log::info!(
                     "FWI stalled at iter {iteration}: line search returned no descent step \
-                     (J={objective:.6e})"
+                     (Φ={objective:.6e})"
                 );
                 break;
             }
@@ -92,11 +160,11 @@ impl FwiProcessor {
                     super::gradient::DIRECTIONAL_TV_MIN_SCALE,
                 );
                 log::info!(
-                    "FWI iter {iteration}: J={objective:.6e} step={step_size:.6e} \
+                    "FWI iter {iteration}: Φ={objective:.6e} step={step_size:.6e} \
                      fdtv_scale={dtv_scale:.4}"
                 );
             } else {
-                log::info!("FWI iter {iteration}: J={objective:.6e} step={step_size:.6e}");
+                log::info!("FWI iter {iteration}: Φ={objective:.6e} step={step_size:.6e}");
             }
             current_model = updated_model;
             prev_objective = Some(objective);
@@ -107,12 +175,13 @@ impl FwiProcessor {
 
     /// One gradient-descent step shared by every time-domain FWI driver.
     ///
-    /// Runs the forward model at `current_model`, evaluates the configured
-    /// misfit objective, back-propagates the misfit-specific adjoint source to
-    /// form the smoothed and regularized gradient, normalizes by its max-norm,
-    /// and takes an Armijo line-search step. Returns
-    /// `(objective_at_current_model, updated_model, step_size)`; when the line
-    /// search finds no descent (`step_size == 0`), `updated_model` equals the
+    /// Runs the forward model at `current_model`, evaluates the full
+    /// objective `Φ = J + R` (configured misfit plus active priors),
+    /// back-propagates the misfit-specific adjoint source to form the
+    /// smoothed and regularized search direction, normalizes it by its
+    /// max-norm, and takes a projected Armijo step on `Φ` (see `search`).
+    /// Returns `(Φ(current_model), updated_model, step_size)`; when the line
+    /// search finds no step (`step_size == 0`), `updated_model` equals the
     /// input model.
     ///
     /// This is the single source of truth for the per-iteration update used by
@@ -129,71 +198,61 @@ impl FwiProcessor {
         grid: &Grid,
         dtv_scale: f64,
     ) -> KwaversResult<(f64, Array3<f64>, f64)> {
-        let (objective, regularized_gradient) =
-            self.misfit_and_gradient(current_model, observed_data, geometry, grid, dtv_scale)?;
-
-        let grad_max = regularized_gradient
-            .iter()
-            .copied()
-            .fold(0.0_f64, |a, x| a.max(x.abs()));
-        let normalized_gradient = if grad_max > f64::EPSILON {
-            &regularized_gradient / grad_max
-        } else {
-            regularized_gradient
-        };
-
-        let step_size = self.line_search(
-            current_model,
-            &normalized_gradient,
-            observed_data,
-            geometry,
-            grid,
+        let priors = self.priors(
+            current_model.shape(),
+            dtv_scale,
+            None,
+            [grid.dx, grid.dy, grid.dz],
         )?;
-
-        if step_size == 0.0 {
-            return Ok((objective, current_model.clone(), 0.0));
-        }
-
-        let mut updated_model = current_model - &(&normalized_gradient * step_size);
-        Self::apply_model_constraints(&mut updated_model);
-        Ok((objective, updated_model, step_size))
+        let pass =
+            self.objective_and_gradient(current_model, observed_data, geometry, grid, &priors)?;
+        let direction = normalized(pass.preconditioned);
+        let start = SearchStart {
+            model: current_model,
+            objective: pass.objective,
+            gradient: &pass.gradient,
+        };
+        Ok(
+            match self.line_search(&start, &direction, &priors, observed_data, geometry, grid)? {
+                Some(accepted) => (pass.objective, accepted.model, accepted.step),
+                None => (pass.objective, current_model.clone(), 0.0),
+            },
+        )
     }
 
-    /// Evaluate the misfit objective and the smoothed, regularized reduced
-    /// gradient `g = +∂J/∂c` at `current_model`.
+    /// Evaluate `Φ = J + R`, the smoothed search gradient and `∇Φ` at
+    /// `current_model` (see [`ObjectivePass`]).
     ///
     /// This is the single forward+adjoint+regularization pass shared by the
     /// steepest-descent driver ([`Self::descent_update`]) and the quasi-Newton
-    /// driver ([`Self::invert_lbfgs`](super::FwiProcessor::invert_lbfgs)). Unlike
-    /// `descent_update`, the gradient is returned **un-normalized**: L-BFGS
-    /// requires the true gradient so the stored curvature pairs
-    /// `(s, y = Δg)` retain their physical scaling.
+    /// driver ([`Self::invert_lbfgs`](super::FwiProcessor::invert_lbfgs)). The
+    /// gradients are returned **un-normalized**: L-BFGS requires the true
+    /// gradient so the stored curvature pairs `(s, y = Δg)` retain their
+    /// physical scaling.
     /// # Errors
-    /// - Propagates any [`crate::KwaversError`] from the forward/adjoint solve, the
-    ///   misfit evaluation, or regularization.
-    pub(in crate::inverse::fwi::time_domain) fn misfit_and_gradient(
+    /// - Propagates any [`crate::KwaversError`] from the forward/adjoint solve or
+    ///   the misfit evaluation.
+    pub(in crate::inverse::fwi::time_domain) fn objective_and_gradient(
         &self,
         current_model: &Array3<f64>,
         observed_data: &leto::Array2<f64>,
         geometry: &FwiGeometry,
         grid: &Grid,
-        dtv_scale: f64,
-    ) -> KwaversResult<(f64, Array3<f64>)> {
-        let (objective, gradient) =
+        priors: &Priors,
+    ) -> KwaversResult<ObjectivePass> {
+        let (misfit, gradient) =
             self.forward_misfit_raw_gradient(current_model, observed_data, geometry, grid)?;
-        let smoothed_gradient = Self::smooth_gradient(&gradient);
-        let regularized_gradient = self.apply_regularization(
-            &smoothed_gradient,
+        Ok(ObjectivePass::assemble(
+            misfit,
+            gradient,
             current_model,
-            dtv_scale,
+            priors,
             None,
-            [grid.dx, grid.dy, grid.dz],
-        )?;
-        Ok((objective, regularized_gradient))
+        ))
     }
 
     /// Shared forward + misfit + raw (unsmoothed, unregularized) physics gradient
-    /// pass used by [`Self::misfit_and_gradient`] and
+    /// pass used by [`Self::objective_and_gradient`] and
     /// [`Self::compute_shot_gradient`](super::FwiProcessor::compute_shot_gradient).
     ///
     /// For the exact self-adjoint engine **without** a sponge it takes the

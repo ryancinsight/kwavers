@@ -1,13 +1,9 @@
 //! Gradient processing: smoothing, regularization, near-source mute; the TV,
 //! four-direction TV and smoothness priors on the shared kwavers-math grid graph.
 
-use super::prior_graphs::Stencil;
 use super::FwiProcessor;
-use crate::inverse::fwi::time_domain::field_ops::{add_scaled_field, write_negative_product};
-use kwavers_core::error::KwaversResult;
-use kwavers_math::inverse_problems::{
-    add_smoothness_gradient, add_tv_gradient, RegularizationWeight,
-};
+use crate::inverse::fwi::time_domain::field_ops::write_negative_product;
+
 use leto::Array3;
 
 /// Zero the gradient within `radius` voxels (L2 norm) of every active source voxel.
@@ -174,24 +170,14 @@ impl FwiProcessor {
         smoothed
     }
 
-    /// Apply regularization to gradient.
-    ///
-    /// `dtv_scale` multiplies the four-direction-TV (FDTV) weight only; it is the
-    /// adaptive schedule factor (see [`adaptive_dtv_scale`]). Pass `1.0` for the
-    /// constant-weight (non-adaptive) behavior used by every driver except the
-    /// steepest-descent [`FwiProcessor::invert`] loop. `frozen` marks voxels
-    /// held at known values (a masked inversion's skull): the TV, FDTV and
-    /// smoothness priors then couple only free voxels, so none of them pulls
-    /// the brain beside the skull toward skull speed (kwavers#1876, #1926).
-    /// `spacing` is the grid spacing `[dx, dy, dz]` in metres: a physical
-    /// weight differentiates on it, a per-cell weight in grid cells (see
-    /// [`crate::inverse::seismic::parameters::RegularizationParameters`]).
-    /// The difference graphs are built on the first call for a grid and mask
-    /// and reused by every later one (the processor's prior-graph cache).
+    /// `gradient + ∇R(model)` for the priors of
+    /// [`Self::priors`](super::FwiProcessor) with these arguments: the
+    /// regularized gradient the drivers form, as the prior tests check it.
     ///
     /// # Errors
     /// Returns [`Err`] if a spacing is not finite and positive or `frozen`
     /// does not have the model's shape.
+    #[cfg(test)]
     pub(super) fn apply_regularization(
         &self,
         gradient: &Array3<f64>,
@@ -199,47 +185,10 @@ impl FwiProcessor {
         dtv_scale: f64,
         frozen: Option<&Array3<bool>>,
         spacing: [f64; 3],
-    ) -> KwaversResult<Array3<f64>> {
+    ) -> kwavers_core::error::KwaversResult<Array3<f64>> {
         let mut regularized = gradient.clone();
-        let reg_params = &self.parameters.regularization;
-
-        if reg_params.tikhonov_weight > 0.0 {
-            let w = reg_params.tikhonov_weight;
-            add_scaled_field(&mut regularized, model, w);
-        }
-        let tv = reg_params.tv_weight;
-        let dtv = reg_params.directional_tv_weight.scaled(dtv_scale);
-        let smoothness = reg_params.smoothness_weight;
-        let graph = |weight: RegularizationWeight, stencil| {
-            self.prior_graphs
-                .graph(model.shape(), spacing, frozen, weight, stencil)
-        };
-        if tv.is_active() {
-            add_tv_gradient(
-                &*graph(tv, Stencil::Axis)?,
-                regularized.view_mut(),
-                model.view(),
-                tv.value(),
-                TV_EPSILON,
-            );
-        }
-        if dtv.is_active() {
-            add_tv_gradient(
-                &*graph(dtv, Stencil::FaceDiagonals)?,
-                regularized.view_mut(),
-                model.view(),
-                dtv.value(),
-                TV_EPSILON,
-            );
-        }
-        if smoothness.is_active() {
-            add_smoothness_gradient(
-                &*graph(smoothness, Stencil::Axis)?,
-                regularized.view_mut(),
-                model.view(),
-                smoothness.value(),
-            );
-        }
+        self.priors(model.shape(), dtv_scale, frozen, spacing)?
+            .add_gradient(&mut regularized, model);
         Ok(regularized)
     }
 }
