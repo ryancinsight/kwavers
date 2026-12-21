@@ -11,7 +11,7 @@ use crate::forward::bem::triangle_rules::PHASE_TOLERANCE;
 
 /// Largest relative error of S, K and K' (each against its own largest
 /// reference entry).
-fn pair_error(got: &PairMoments, reference: &PairMoments) -> f64 {
+pub(super) fn pair_error(got: &PairMoments, reference: &PairMoments) -> f64 {
     let mut worst = 0.0f64;
     for (block, best) in got.iter().zip(reference) {
         let scale = best.iter().flatten().map(|v| v.norm()).fold(0.0, f64::max);
@@ -26,7 +26,7 @@ fn pair_error(got: &PairMoments, reference: &PairMoments) -> f64 {
 
 /// A pair `(name, test, trial, trial vertex ids)`; the test element has ids
 /// `[0, 1, 2]`.
-type Case = (&'static str, [[f64; 3]; 3], [[f64; 3]; 3], [usize; 3]);
+pub(super) type Case = (&'static str, [[f64; 3]; 3], [[f64; 3]; 3], [usize; 3]);
 
 /// Shape-regular touching pairs: a skewed triangle with a kinked edge and
 /// vertex partner, and equilateral triangles (flat and kinked edge pairs).
@@ -91,7 +91,7 @@ fn icosphere_pairs() -> Vec<Case> {
 /// The assembly's moments of the pair at the phase k·(D_x + D_y) =
 /// `phase` against the plain (ungraded) tensor rule `reference` on the whole
 /// cube.
-fn ladder_error(case: &Case, phase: f64, reference: &SauterSchwab) -> f64 {
+pub(super) fn ladder_error(case: &Case, phase: f64, reference: &SauterSchwab) -> f64 {
     let (_, xa, ya, nodes) = *case;
     let (x, y) = (FlatTriangle::new(xa), FlatTriangle::new(ya));
     let relation = PairRelation::of([0, 1, 2], nodes);
@@ -113,7 +113,7 @@ fn ladder_error(case: &Case, phase: f64, reference: &SauterSchwab) -> f64 {
 /// order is used at its limit) up to `max`, k = 0, and the bands where the
 /// former radial orders 3–5 failed just below their switches (0.05–0.73,
 /// 1.2–1.99 and 3.35–3.68, up to 6.4e-4; kwavers #1921).
-fn switch_phases(max: f64) -> Vec<f64> {
+pub(super) fn switch_phases(max: f64) -> Vec<f64> {
     let mut phases = vec![0.0, 0.1, 0.7, 1.95, 3.6];
     phases.extend(
         ANGULAR_LADDER
@@ -124,7 +124,7 @@ fn switch_phases(max: f64) -> Vec<f64> {
     phases
 }
 
-fn assert_cases(cases: &[Case], phases: &[f64], reference: &SauterSchwab) {
+pub(super) fn assert_cases(cases: &[Case], phases: &[f64], reference: &SauterSchwab) {
     for case in cases {
         for &phase in phases {
             let err = ladder_error(case, phase, reference);
@@ -280,86 +280,6 @@ fn folded_vertex_pairs() -> [Case; 3] {
 fn folded_vertex_pairs_meet_the_tolerance_below_every_switch() {
     let reference = SauterSchwab::new(32).unwrap();
     assert_cases(&folded_vertex_pairs(), &switch_phases(24.0), &reference);
-}
-
-/// A vertex pair of a jittered cube mesh (8 × 8 squares per face, split
-/// and jittered by 0.15 of their side; aspects 2.06 and 2.66, folded by
-/// about 15°) meets the tolerance on graded boxes at phases 3.4 to 9.2 and
-/// at every switch up to 13. Its static spread at order 7 is 1.66e-5; the
-/// oscillatory indicator alone stopped the partition at 3 boxes there
-/// (4 at phase 0), leaving errors of 1.0e-5 to 1.21e-5, about those of
-/// plain order 7 (kwavers #1921). Order 32 agrees with composite references
-/// to 1e-12 here.
-#[test]
-fn jittered_cube_vertex_pair_meets_the_tolerance() {
-    let case: Case = (
-        "jittered cube, vertex",
-        [
-            [
-                -0.3212523381708884,
-                0.47856471278734614,
-                -0.5212450482606894,
-            ],
-            [
-                -0.17126763851599852,
-                0.5103849205248931,
-                -0.32354007384137495,
-            ],
-            [
-                -0.15831328823713123,
-                0.48865015719396176,
-                -0.5073962648721384,
-            ],
-        ],
-        [
-            [
-                -0.31543583226146693,
-                0.5110189260193974,
-                -0.34440608198088307,
-            ],
-            [
-                -0.15014987722372317,
-                0.48940560325982113,
-                -0.17295119962592556,
-            ],
-            [
-                -0.17126763851599852,
-                0.5103849205248931,
-                -0.32354007384137495,
-            ],
-        ],
-        [5, 6, 1],
-    );
-    let mut phases = vec![3.4, 4.5, 6.0, 9.2];
-    phases.extend(switch_phases(13.0));
-    assert_cases(&[case], &phases, &SauterSchwab::new(32).unwrap());
-}
-
-/// A checked vertex pair of the same jittered cube (aspects 2.18 and 1.91)
-/// stays within half the tolerance: its static spread, 3.9e-6, passed the
-/// former moderate tolerance of 5e-6 while plain order 7 erred by 8.2e-6
-/// (a margin of 1.2×); at 3.5e-6 it is flagged and graded (kwavers #1921).
-#[test]
-fn checked_jittered_cube_vertex_pair_keeps_a_margin() {
-    let case: Case = (
-        "jittered cube, checked vertex",
-        [
-            [0.3297050035222522, 0.30868507491575986, 0.475557065858432],
-            [0.4963297234882004, 0.32659017746458935, 0.5125671388284717],
-            [0.49567946201201585, 0.4868681694348318, 0.49928555860824125],
-        ],
-        [
-            [0.4769489139326136, 0.18498061810762845, 0.35229888803244863],
-            [0.48421356700907453, 0.31495143893678446, 0.3293625922261288],
-            [0.4963297234882004, 0.32659017746458935, 0.5125671388284717],
-        ],
-        [5, 6, 1],
-    );
-    let reference = SauterSchwab::new(32).unwrap();
-    for phase in [0.0, 0.7, 4.5, 12.99] {
-        let err = ladder_error(&case, phase, &reference);
-        assert!(err <= 0.5 * PHASE_TOLERANCE, "phase {phase}: {err:.2e}");
-    }
 }
 
 /// Every touching pair of the triangles at a corner, on an edge and in the
