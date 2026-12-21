@@ -112,6 +112,10 @@ pub(crate) fn order_for_phase(phase: f64) -> usize {
 /// (`sauter_schwab_graded.rs`) before it is integrated on graded boxes.
 pub(crate) const ESCALATION: usize = 3;
 
+/// Orders below a pair's own whose static moments open its probe: an order
+/// is accepted on the two gaps that end at it (`sauter_schwab_graded.rs`).
+pub(crate) const BELOW: usize = 2;
+
 /// Factor on the phase of a probed pair with an element past
 /// `sauter_schwab_graded::REGULAR_ASPECT`: the ladder was calibrated on
 /// shape-regular pairs, and at the top of the order-7 band such pairs err
@@ -120,12 +124,12 @@ pub(crate) const ESCALATION: usize = 3;
 /// so they take the next order 5 % earlier.
 pub(crate) const SHAPED_PHASE: f64 = 1.05;
 
-/// The Sauter–Schwab rules of every angular order from the one below the
-/// ladder up to [`ESCALATION`] orders past the one that the largest phase
-/// of a mesh needs.
+/// The Sauter–Schwab rules of every angular order from [`BELOW`] below the
+/// ladder up to [`ESCALATION`] + 1 orders past the one that the largest
+/// phase of a mesh needs (the last one only checks the one below it).
 #[derive(Debug, Clone)]
 pub(crate) struct SauterSchwabLadder {
-    /// `rules[i]` has the order `ANGULAR_LADDER[0].0 − 1 + i`, or the
+    /// `rules[i]` has the order `ANGULAR_LADDER[0].0 − BELOW + i`, or the
     /// single order of a [`SauterSchwabLadder::fixed`] ladder.
     rules: Vec<SauterSchwab>,
     /// Whether pairs may be probed, escalated and graded (not for a fixed
@@ -152,12 +156,13 @@ impl<'a> PairRules<'a> {
         &self.rules[self.position(shaped)]
     }
 
-    /// The orders from the one below the pair's own (`shaped`: for a pair
-    /// past the regular aspect) up to [`ESCALATION`] above it.
+    /// The orders from [`BELOW`] below the pair's own (`shaped`: for a
+    /// pair past the regular aspect, which is then at position [`BELOW`])
+    /// up to [`ESCALATION`] + 1 above it.
     #[must_use]
     pub(crate) fn orders_from(&self, shaped: bool) -> &'a [SauterSchwab] {
         let at = self.position(shaped);
-        &self.rules[at.saturating_sub(1)..(at + ESCALATION + 1).min(self.rules.len())]
+        &self.rules[at.saturating_sub(BELOW)..(at + ESCALATION + 2).min(self.rules.len())]
     }
 
     /// Whether the pair may leave the plain rule of its order.
@@ -192,8 +197,8 @@ impl SauterSchwabLadder {
             }
             ANGULAR_LADDER.len() - 1
         });
-        let first = ANGULAR_LADDER[0].0 - 1;
-        let rules = (first..=ANGULAR_LADDER[top].0 + ESCALATION)
+        let first = ANGULAR_LADDER[0].0 - BELOW;
+        let rules = (first..=ANGULAR_LADDER[top].0 + ESCALATION + 1)
             .map(SauterSchwab::new)
             .collect::<KwaversResult<_>>()?;
         Ok(Self {
@@ -230,8 +235,9 @@ impl SauterSchwabLadder {
     }
 
     fn pair(&self, at: usize, shaped: usize) -> PairRules<'_> {
-        // Position 0 of an adaptive ladder is the order below the first rung.
-        let offset = usize::from(self.adaptive);
+        // Positions below BELOW of an adaptive ladder are the orders below
+        // the first rung.
+        let offset = if self.adaptive { BELOW } else { 0 };
         let last = self.rules.len() - 1;
         PairRules {
             rules: &self.rules,

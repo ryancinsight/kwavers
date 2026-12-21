@@ -109,3 +109,21 @@ fn right_isosceles_cube_pairs_are_not_partitioned_outright() {
     }
     assert!(count > 1000, "{count} pairs");
 }
+
+/// Two consecutive static gaps settle an order only when the first meets
+/// the tolerance and the second contracts to at most half of it. The gaps
+/// of an edge pair folded to 65° (aspects 2.66 and 4.52) grow from 8.9e-6
+/// to 9.4e-6 at orders 15 and 16, where the orders err by 1.7e-5 and
+/// 7.3e-6; the coincident pair of aspect 3.92 of `tests_jittered_pairs.rs`
+/// has a first gap of 1.4e-5 at order 8 (erring by 1.9e-5) before a second
+/// of 2.7e-5; one gap alone never settles an order; and gaps at rounding
+/// settle whatever their ratio (kwavers #1921).
+#[test]
+fn consecutive_static_gaps_settle_an_order_only_when_they_contract() {
+    assert!(settles(8.9e-6, 4.4e-6));
+    assert!(!settles(8.86e-6, 9.43e-6));
+    assert!(!settles(8.9e-6, 4.5e-6));
+    assert!(!settles(1.37e-5, 2.7e-6));
+    assert!(!settles(f64::INFINITY, 1e-9));
+    assert!(settles(3e-13, 5e-13));
+}
