@@ -39,9 +39,12 @@
 //! former fallback, `m + α·g`, moved *up* the gradient (`g = +∂Φ/∂m`, sign
 //! checked by `tests::gradient`) and undid the smoothing prior.
 //!
-//! Only backtracking Armijo is offered: the strong Wolfe curvature
+//! L-BFGS also offers strong Wolfe. Its curvature
 //! condition needs `∇Φ` at every trial, one adjoint solve per trial on top
 //! of the forward solve that Armijo needs.
+
+mod wolfe;
+pub(super) use wolfe::strong_wolfe;
 
 use super::priors::Priors;
 use super::{geometry::FwiGeometry, FwiProcessor};
@@ -202,7 +205,7 @@ pub(super) fn full_gradient_search(
 
 /// `Some(value)`, or `None` for a trial the forward solver rejects as
 /// inadmissible (a validation error, e.g. CFL): an infinite objective.
-pub(super) fn admissible(result: KwaversResult<f64>) -> KwaversResult<Option<f64>> {
+pub(super) fn admissible<T>(result: KwaversResult<T>) -> KwaversResult<Option<T>> {
     match result {
         Ok(value) => Ok(Some(value)),
         Err(KwaversError::Validation(reason)) => {

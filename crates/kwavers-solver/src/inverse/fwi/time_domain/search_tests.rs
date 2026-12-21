@@ -174,3 +174,33 @@ fn ascent_direction_falls_back_to_the_full_gradient() {
         assert!((x - y).abs() <= 1e-12, "fallback step is not along −∇Φ");
     }
 }
+
+#[test]
+fn wolfe_brackets_both_sides_and_rejects_armijo_only_steps() {
+    let model = Array3::from_elem((1, 1, 1), 1501.0);
+    let gradient = Array3::from_elem(model.shape(), 1.0);
+    let start = SearchStart {
+        model: &model,
+        gradient: &gradient,
+        objective: 0.5,
+    };
+    let evaluate = |trial: &Array3<f64>| {
+        let offset = trial[[0, 0, 0]] - 1500.0;
+        let g = Array3::from_elem(model.shape(), offset);
+        Ok(Some(super::super::inversion::ObjectivePass {
+            objective: 0.5 * offset * offset,
+            preconditioned: g.clone(),
+            gradient: g,
+        }))
+    };
+    let short = super::strong_wolfe(&start, &gradient, 0.01, 1, evaluate).expect("trial");
+    assert!(short.is_none(), "small Armijo step fails curvature");
+    for step in [0.01, 8.0] {
+        let (accepted, pass) = super::strong_wolfe(&start, &gradient, step, 12, evaluate)
+            .expect("search")
+            .expect("bracketed minimum");
+        assert!(accepted.objective <= 0.5 - ARMIJO_C1 * accepted.step);
+        assert!(pass.gradient[[0, 0, 0]].abs() <= 0.9);
+        assert_eq!(accepted.objective, pass.objective);
+    }
+}

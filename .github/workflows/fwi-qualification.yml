@@ -16,6 +16,20 @@ concurrency:
   group: fwi-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
 jobs:
+  formatting:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: 1.97.0
+          components: rustfmt
+      - run: cargo fmt -p kwavers-solver -- --check
+
   numerical-release:
     runs-on: ubuntu-latest
     timeout-minutes: 75
@@ -27,9 +41,13 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          fetch-depth: 0
           persist-credentials: false
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: ${{ env.BASE }}
+          path: predecessor
       - uses: ./.github/actions/install-system-dependencies
         with:
           packages: libfontconfig1-dev
@@ -42,14 +60,12 @@ jobs:
           shared-key: kwavers-fwi-release
       - name: Identify runner and revisions
         run: |
-          git rev-parse HEAD "$BASE"
+          git rev-parse HEAD
+          git -C predecessor rev-parse HEAD
+          test "$(git -C predecessor rev-parse HEAD)" = "$BASE"
           lscpu
           rustc -vV
           sha256sum Cargo.lock
-      - name: Check formatting
-        id: format
-        continue-on-error: true
-        run: cargo fmt -p kwavers-solver -- --check
       - name: Build candidate and run numerical regressions
         run: |
           export CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target"
@@ -62,12 +78,8 @@ jobs:
         shell: bash
       - name: Build predecessor and compare identical release workloads
         run: |
-          git worktree add --detach "$RUNNER_TEMP/base" "$BASE"
-          cd "$RUNNER_TEMP/base"
+          cd predecessor
           cargo test -p kwavers-solver --locked --release --lib --no-run --message-format=json-render-diagnostics > "$RUNNER_TEMP/base.json"
           bin=$(jq -r 'select(.profile.test and .target.name=="kwavers_solver" and .executable!=null).executable' "$RUNNER_TEMP/base.json")
           python3 "$GITHUB_WORKSPACE/scripts/compare_fwi.py" "$bin" "$RUNNER_TEMP/candidate"
       - run: cargo clippy --locked -p kwavers-solver --release --lib --tests -- -D warnings
-      - name: Require formatting
-        if: always()
-        run: test "${{ steps.format.outcome }}" = success

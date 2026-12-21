@@ -21,9 +21,10 @@
 //!   *Geophysics*, 81(2), F1–F15.
 
 use super::super::search::{
-    admissible, armijo_backtrack, full_gradient_search, AcceptedStep, SearchStart,
+    admissible, armijo_backtrack, full_gradient_search, strong_wolfe, AcceptedStep, SearchStart,
 };
-use super::super::{geometry::FwiGeometry, FwiProcessor};
+use super::super::{geometry::FwiGeometry, FwiEngine, FwiProcessor, LbfgsSearch, MisfitType};
+use super::ObjectivePass;
 use kwavers_core::error::{KwaversError, KwaversResult, ValidationError};
 use kwavers_grid::Grid;
 use leto::Array3;
@@ -68,6 +69,45 @@ impl FwiProcessor {
         grid: &Grid,
         memory: usize,
     ) -> KwaversResult<Array3<f64>> {
+        self.invert_lbfgs_with_search(
+            observed_data,
+            initial_model,
+            geometry,
+            grid,
+            memory,
+            LbfgsSearch::Armijo,
+        )
+    }
+
+    /// Run [`Self::invert_lbfgs`] with an explicit line search. Strong Wolfe
+    /// uses exact reduced gradients for both secants and trial derivatives.
+    /// If a velocity bound prevents curvature satisfaction, the search can
+    /// stall. It never silently substitutes an Armijo-only step.
+    ///
+    /// # Errors
+    /// Returns the errors of [`Self::invert_lbfgs`] and rejects strong Wolfe
+    /// with an approximate adjoint, a band filter or a non-L2 misfit.
+    pub fn invert_lbfgs_with_search(
+        &self,
+        observed_data: &leto::Array2<f64>,
+        initial_model: &Array3<f64>,
+        geometry: &FwiGeometry,
+        grid: &Grid,
+        memory: usize,
+        policy: LbfgsSearch,
+    ) -> KwaversResult<Array3<f64>> {
+        let wolfe = policy == LbfgsSearch::StrongWolfe;
+        if wolfe
+            && (!matches!(self.engine, FwiEngine::SecondOrderSelfAdjoint)
+                || !matches!(self.misfit_type, MisfitType::L2Norm)
+                || self.band_limit_hz.is_some())
+        {
+            return Err(KwaversError::Validation(
+                ValidationError::ConstraintViolation {
+                    message: "strong Wolfe requires full-band self-adjoint L2 or PWLS".to_owned(),
+                },
+            ));
+        }
         geometry.validate(grid, self.parameters.nt)?;
         if self.parameters.nt < 3 {
             return Err(KwaversError::Validation(
@@ -87,13 +127,33 @@ impl FwiProcessor {
 
         let mut mem = LbfgsMemory::new(memory);
 
-        // Initial objective Φ = J + R and gradients at the (constrained)
-        // starting model. `g` (smoothed misfit gradient + ∇R) drives the
-        // two-loop recursion; `pass.gradient` (∇Φ) gives the line search's
-        // directional derivative.
-        let mut pass =
-            self.objective_and_gradient(&model, observed_data, geometry, grid, &priors)?;
-        let mut g: Vec<f64> = pass.preconditioned.iter().copied().collect();
+        let evaluate = |trial: &Array3<f64>| -> KwaversResult<ObjectivePass> {
+            let mut pass =
+                self.objective_and_gradient(trial, observed_data, geometry, grid, &priors)?;
+            if wolfe {
+                // The exact adjoint mutes pressure sources. Restrict the
+                // prior to the same free variables so all secants and
+                // trial derivatives belong to that reduced space.
+                if let Some(mask) = &geometry.source.p_mask {
+                    for (g, &source) in pass.gradient.iter_mut().zip(mask.iter()) {
+                        if source > 0.5 {
+                            *g = 0.0;
+                        }
+                    }
+                }
+            }
+            Ok(pass)
+        };
+        let vector = |pass: &ObjectivePass| -> Vec<f64> {
+            let field = if wolfe {
+                &pass.gradient
+            } else {
+                &pass.preconditioned
+            };
+            field.iter().copied().collect()
+        };
+        let mut pass = evaluate(&model)?;
+        let mut g = vector(&pass);
 
         // The smoother can annihilate a nonstationary mode. Only the
         // full gradient can establish relative stationarity, even when
@@ -117,6 +177,7 @@ impl FwiProcessor {
                     admissible(self.compute_objective(trial, observed_data, geometry, grid))?;
                 Ok(misfit.map(|j| j + priors.energy(trial)))
             };
+            let mut accepted_pass = None;
             let accepted = search_with_restart(
                 &start,
                 &mut mem,
@@ -124,6 +185,15 @@ impl FwiProcessor {
                 &g,
                 self.parameters.step_size,
                 |direction, step| {
+                    if wolfe {
+                        let result = strong_wolfe(&start, direction, step, MAX_LINE_SEARCH, |m| {
+                            admissible(evaluate(m))
+                        })?;
+                        return Ok(result.map(|(trial, next)| {
+                            accepted_pass = Some(next);
+                            trial
+                        }));
+                    }
                     armijo_backtrack(
                         &start,
                         direction,
@@ -143,16 +213,12 @@ impl FwiProcessor {
                 break;
             };
 
-            // Recompute the gradient at the accepted model to form the curvature
-            // pair and to drive the next iteration.
-            let new_pass = self.objective_and_gradient(
-                &accepted.model,
-                observed_data,
-                geometry,
-                grid,
-                &priors,
-            )?;
-            let g_new: Vec<f64> = new_pass.preconditioned.iter().copied().collect();
+            // Wolfe already paid for the accepted gradient.
+            let new_pass = match accepted_pass {
+                Some(next) => next,
+                None => evaluate(&accepted.model)?,
+            };
+            let g_new = vector(&new_pass);
 
             // s = xₖ₊₁ − xₖ,  y = gₖ₊₁ − gₖ.
             let s: Vec<f64> = accepted
@@ -164,8 +230,8 @@ impl FwiProcessor {
             let y: Vec<f64> = g_new.iter().zip(&g).map(|(&a, &b)| a - b).collect();
             mem.push(s, y);
 
-            let relative_change =
-                (pass.objective - new_pass.objective).abs() / pass.objective.abs().max(f64::MIN_POSITIVE);
+            let relative_change = (pass.objective - new_pass.objective).abs()
+                / pass.objective.abs().max(f64::MIN_POSITIVE);
             log::info!(
                 "FWI(L-BFGS) iter {iteration}: Φ={:.6e} step={:.6e} ‖g‖∞={g_inf:.3e}",
                 pass.objective,

@@ -118,6 +118,18 @@ pub(super) const RHO_SEISMIC_REF: f64 = 2000.0; // kg/m³
 
 pub(super) const FWI_FIELD_CHUNK: usize = 16 * 1024;
 
+/// Trial acceptance policy for [`FwiProcessor::invert_lbfgs_with_search`].
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum LbfgsSearch {
+    /// Projected sufficient decrease with sensor-only forward trials.
+    #[default]
+    Armijo,
+    /// Require sufficient decrease and strong curvature on the smooth,
+    /// feasible ray. Each trial costs a forward and an adjoint solve.
+    /// Requires full-band self-adjoint L2 or PWLS. Source voxels stay fixed.
+    StrongWolfe,
+}
+
 /// Forward/adjoint engine backing a [`FwiProcessor`].
 ///
 /// The default [`FwiEngine::Solver`] drives the shared FDTD/PSTD

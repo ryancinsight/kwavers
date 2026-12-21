@@ -17,7 +17,9 @@ use leto_ops::application::optimization::LbfgsMemory;
 /// Build the shared small-grid FWI problem: grid, geometry, true model, and a
 /// homogeneous initial model. The anomaly is a `+anomaly` m/s Gaussian bump at
 /// the grid centre.
-fn build_problem(anomaly: f64) -> (Grid, FwiGeometry, FwiParameters, Array3<f64>, Array3<f64>) {
+pub(super) fn build_problem(
+    anomaly: f64,
+) -> (Grid, FwiGeometry, FwiParameters, Array3<f64>, Array3<f64>) {
     let (nx, ny, nz) = (8usize, 8, 8);
     let dx = 1e-3;
     let grid = Grid::new(nx, ny, nz, dx, dx, dx).expect("grid");

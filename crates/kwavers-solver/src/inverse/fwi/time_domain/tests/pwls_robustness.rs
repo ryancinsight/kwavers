@@ -1,8 +1,8 @@
 //! The original #1976 FDTD case is a solver progress check only. The
 //! approximate adjoint and short budget cannot establish an estimator ranking.
 
-use super::super::{FwiGeometry, FwiProcessor};
-use crate::inverse::reconstruction::seismic::DataWeighting;
+use super::super::{FwiEngine, FwiGeometry, FwiProcessor, LbfgsSearch};
+use crate::inverse::reconstruction::seismic::{trace_weights, DataWeighting};
 use crate::inverse::seismic::parameters::{
     FwiParameters, RegularizationParameters, RegularizationWeight,
 };
@@ -135,22 +135,6 @@ fn both_estimators_make_progress_on_the_original_fdtd_draw() {
         .invert_lbfgs(&observed, &initial, &geometry, &grid, 6)
         .expect("PWLS inversion");
 
-    // Quantity of interest: mean absolute model error over the **anomaly core**
-    // (voxels where the true anomaly contrast exceeds 20 m/s). Averaging over the
-    // core rather than a single voxel makes the metric robust to the noise
-    // realisation. This is the recovered-contrast accuracy PWLS is designed to
-    // protect from the corrupting bad channels.
-    let core_mae = |a: &Array3<f64>| -> f64 {
-        let c0 = SOUND_SPEED_WATER_SIM;
-        let (mut sum, mut n) = (0.0_f64, 0usize);
-        for ([ix, iy, iz], &t) in truth.indexed_iter() {
-            if t - c0 > 20.0 {
-                sum += (a[[ix, iy, iz]] - t).abs();
-                n += 1;
-            }
-        }
-        sum / n as f64
-    };
     for (processor, model) in [(&plain, &rec_plain), (&pwls, &rec_pwls)] {
         let objective = |m| {
             processor
@@ -158,7 +142,7 @@ fn both_estimators_make_progress_on_the_original_fdtd_draw() {
                 .expect("FDTD objective")
         };
         assert!(objective(model) < objective(&initial));
-        assert!(core_mae(model) < core_mae(&initial));
+        assert!(core_mae(model, &truth) < core_mae(&initial, &truth));
     }
 }
 
@@ -188,4 +172,99 @@ fn noisy(clean: &Array2<f64>, seed: u64, good: f64, bad: f64) -> Array2<f64> {
         }
     }
     observed
+}
+
+fn core_mae(model: &Array3<f64>, truth: &Array3<f64>) -> f64 {
+    let mut sum = 0.0;
+    let mut count = 0;
+    for (&x, &t) in model.iter().zip(truth.iter()) {
+        if t - SOUND_SPEED_WATER_SIM > 20.0 {
+            sum += (x - t).abs();
+            count += 1;
+        }
+    }
+    assert!(count > 0);
+    sum / f64::from(count)
+}
+
+#[test]
+fn estimated_precision_uses_only_the_centered_quiet_window() {
+    // Variances 1 and 9, with distinct DC offsets and a loud late arrival.
+    let data = Array2::from_shape_fn((2, 5), |[r, t]| {
+        if t == 4 {
+            1e6
+        } else {
+            let sign = if t % 2 == 0 { -1.0 } else { 1.0 };
+            [10.0 + sign, 20.0 + 3.0 * sign][r]
+        }
+    });
+    let w = trace_weights(&data, DataWeighting::InverseNoiseVariance { noise_window: 4 });
+    for t in 0..5 {
+        assert!((w[[0, t]] - 1.8).abs() < 1e-12);
+        assert!((w[[1, t]] - 0.2).abs() < 1e-12);
+    }
+}
+
+/// Paired, full-grid solves with the exact adjoint. A quarter of the
+/// receivers are severely faulty (noise RMS twice the signal RMS, versus
+/// 1% on good channels). No inference about milder corruption or global
+/// RMS follows from this core-error comparison.
+#[test]
+fn pwls_reduces_mean_core_error_after_gradient_qualification() {
+    let (grid, mut geometry, mut params, truth, initial) = super::lbfgs::build_problem(60.0);
+    // Keep sᵀy clear of the provider's absolute curvature floor. Set the
+    // prior once, approximately 5% of the clean starting misfit at truth.
+    let signal = geometry.source.p_signal.as_mut().expect("pressure source");
+    signal.iter_mut().for_each(|x| *x *= 5e7);
+    params.regularization.smoothness_weight = RegularizationWeight::PerCell(3.4e-9);
+    params.max_iterations = 96;
+    params.tolerance = 0.0; // Disable objective-change stopping on noisy data.
+    let plain = FwiProcessor::new(params).with_engine(FwiEngine::SecondOrderSelfAdjoint);
+    let clean = plain
+        .generate_synthetic_data(&truth, &geometry, &grid)
+        .expect("clean transmission");
+    let weighted = plain
+        .clone()
+        .with_data_weighting(DataWeighting::InverseNoiseVariance { noise_window: 16 });
+    let priors = plain
+        .priors(initial.shape(), 1.0, None, [grid.dx, grid.dy, grid.dz])
+        .expect("weak prior");
+    let mut means = [0.0; 2];
+    for seed in 10..16 {
+        let observed = noisy(&clean, 0x2545_F491_4F6C_DD1D + seed, 0.01, 2.0);
+        for (side, fwi) in [&plain, &weighted].into_iter().enumerate() {
+            let measure = |model| {
+                let pass = fwi
+                    .objective_and_gradient(model, &observed, &geometry, &grid, &priors)
+                    .expect("objective and gradient");
+                let mut norm = 0.0_f64;
+                for (index, &value) in pass.gradient.indexed_iter() {
+                    assert!(value.is_finite());
+                    if index != [1, 4, 4] {
+                        norm = norm.max(value.abs());
+                    }
+                }
+                (pass.objective, norm)
+            };
+            let (before, g0) = measure(&initial);
+            let model = fwi
+                .invert_lbfgs_with_search(
+                    &observed,
+                    &initial,
+                    &geometry,
+                    &grid,
+                    6,
+                    LbfgsSearch::StrongWolfe,
+                )
+                .expect("paired inversion");
+            let (after, g1) = measure(&model);
+            let mae = core_mae(&model, &truth);
+            eprintln!("seed={seed} side={side} Φ={before:e}->{after:e} g={g0:e}->{g1:e} MAE={mae}");
+            assert_eq!(model[[1, 4, 4]], initial[[1, 4, 4]]);
+            assert!(after < before && g0 > 0.0 && g1 <= 1e-3 * g0);
+            means[side] += mae / 6.0;
+        }
+    }
+    eprintln!("six-seed mean core MAE [L2, PWLS] = {means:?} m/s");
+    assert!(means[1] < means[0] && means[1] < core_mae(&initial, &truth));
 }
