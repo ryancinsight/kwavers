@@ -20,13 +20,13 @@
 //! Shape-regular elements can meet the same way: a vertex partner that
 //! folds back over the test element, or an edge pair folded close to a
 //! right angle, erred by up to 5.6e-5 at order 7 over 2,400 random pairs of
-//! aspect ≤ 1.75. Such pairs are found without kernel evaluations: the
-//! static totals of S, K and K' by the angular orders 6 and 7 differ by
-//! more than [`SPREAD_TOLERANCE`] (1.3 % of those random pairs, no
-//! level-3 icosphere pair). Elements of moderate aspect, up to
-//! [`NEEDLE_ASPECT`] (right-angled isosceles triangles from split squares
-//! among them), are checked the same way at [`MODERATE_SPREAD_TOLERANCE`];
-//! only needles past it are graded whatever their spread.
+//! aspect ≤ 1.75. Such pairs are found by the static (k = 0) moments,
+//! which are real and cost 0.36 of the oscillatory ones per point: the
+//! static gap of the orders 6 and 7 (all 27 static moments) bounds the
+//! error by order 7 ([`STATIC_TOLERANCE`]). Elements of moderate aspect, up
+//! to [`NEEDLE_ASPECT`] (right-angled isosceles triangles from split
+//! squares among them), are checked the same way; only needles past it
+//! are graded whatever their gap.
 //!
 //! The angular cube of each sub-map is therefore partitioned adaptively
 //! on every assembled output, the 27 barycentric moments of S, K and K'
@@ -58,9 +58,12 @@ use kwavers_core::error::KwaversResult;
 use kwavers_math::fft::Complex64;
 
 use super::geometry::{dot, norm_sq, scale, sub, FlatTriangle};
-use super::sauter_schwab::{AngularRule, PairPoint, Touch, ANGULAR_LADDER};
-use super::touching_moments::{gap, PairFrame, Sums, Wave};
+use super::sauter_schwab::{AngularRule, PairPoint, PairRules, Touch, ANGULAR_LADDER};
+use super::touching_moments::{gap, Moments, PairFrame, Static, Sums, Wave};
 use super::triangle_rules::PHASE_TOLERANCE;
+
+/// `[S, K, K']` pair moments, `[kernel][test node][trial node]`.
+pub(crate) type PairMoments = Moments<Complex64>;
 
 /// Aspect (longest edge over its altitude) up to which the angular ladder
 /// is calibrated (`sauter_schwab.rs`) and coincident and flat edge pairs
@@ -72,15 +75,15 @@ pub(crate) const REGULAR_ASPECT: f64 = 1.75;
 /// Aspect above which a touching pair is a needle and integrated on graded
 /// angular boxes whatever its spread. Up to it, edge and vertex pairs are
 /// checked: the pair's own order meets [`PHASE_TOLERANCE`] unless the
-/// static spread flags it. Over 795 touching pairs (box meshes of right
+/// static gap flags it. Over 795 touching pairs (box meshes of right
 /// triangles of aspect 2 to 6.2, a jittered cube mesh, random pairs of
 /// aspect 1.75 to 6, folded right triangles and needles) at the ladder's
 /// switch phases, the pairs of aspect 1.75 to 2.2 that the spread passes
 /// err by at most 3.9e-6 (7.1e-6 for one edge pair of aspect 1.78 at phase
 /// 30.9, from the oscillation); over eleven jittered cube meshes, six
 /// random families of aspect 1.75 to 2.2, split-quad cylinders and cube
-/// meshes at phases 0 to 46.4, those passed at [`MODERATE_SPREAD_TOLERANCE`]
-/// err by at most 5.2e-6. Past 2.2 the passed pairs reach 1.0e-5 (an
+/// meshes at phases 0 to 46.4, those passed by a former check on the
+/// static totals of S, K and K' erred by at most 5.2e-6. Past 2.2 the passed pairs reach 1.0e-5 (an
 /// edge pair of aspect 2.35 at phase 13) and coincident pairs 1.5e-5 (aspect
 /// 2.73), errors of the oscillation that the static spread does not see
 /// (kwavers #1921). Right-angled isosceles triangles (aspect 2, from split
@@ -92,27 +95,13 @@ pub(crate) const NEEDLE_ASPECT: f64 = 2.2;
 /// cosine lies in it (a cube's edges, where rounding leaves |cos| ~ 1e-16)
 /// is checked, never graded, so equal geometries take one path.
 const RIGHT_ANGLE_BAND: f64 = 1e-9;
-/// Largest difference between the static totals of S, K and K' by the
-/// angular order 6 and the pair's own order (7 or more; relative to the
-/// latter's totals) of a touching pair integrated on the whole cube. Over 2,400 random coincident, edge and
-/// vertex pairs of aspect ≤ 1.75 (edges folded by up to 90°) the pairs
-/// within it err by at most 6.2e-6 at order 7 at phases 0, 6.5 and 13
-/// against order 28; the 33 past it (1.3 %, vertex pairs whose partner
-/// folds over the test element and edge pairs folded close to a right
-/// angle) by up to 5.6e-5. Level-3 icosphere pairs stay below 6.7e-7.
-pub(crate) const SPREAD_TOLERANCE: f64 = PHASE_TOLERANCE;
-/// [`SPREAD_TOLERANCE`] for checked pairs with an element past
-/// [`REGULAR_ASPECT`]. Their error reaches about twice their spread (2.1×
-/// to 2.7× on the worst pairs of aspect 1.75 to 2.2): at
-/// [`SPREAD_TOLERANCE`] a vertex pair of aspects 2.13 and 2.09 passed with
-/// an error of 1.4e-5 at order 7, and at half of it a jittered-cube vertex
-/// pair of aspects 2.18 and 1.91 (spread 3.9e-6) with 8.2e-6, a margin of
-/// only 1.2×. At 0.35 of it the passed pairs of 970 jittered-cube pairs
-/// err by at most 5.3e-6 (phases 0 to 19.6 against composite order-16
-/// references), the regular cube meshes' flagged pairs stay the same 5 of
-/// 46 (their aspect-2 vertex pairs spread by 2.75e-6), and 410 instead of
-/// 338 of the 970 are graded.
-pub(crate) const MODERATE_SPREAD_TOLERANCE: f64 = 0.35 * PHASE_TOLERANCE;
+/// Largest static gap ([`static_gap`]) at which a checked pair's own
+/// order is accepted: over 48,000 checked and graded pairs and phases
+/// below 13 (jittered cubes at 0.15 to 0.3 of the side, cubes, cylinders,
+/// random pairs of aspect up to 6, folded pairs) the error of the moments
+/// by order m stays below 0.54 of the static gap of the orders m − 1 and
+/// m wherever the static error dominates, so within 8.1e-6.
+pub(crate) const STATIC_TOLERANCE: f64 = 1.5 * PHASE_TOLERANCE;
 /// Summed halving differences, against the pair's moments, at which the
 /// partition stops. A box's difference estimates the error of its own rule;
 /// the sums over its halves are returned, which err by far less.
@@ -125,9 +114,10 @@ const MAX_BOXES: usize = 512;
 /// the ladder.
 #[derive(Debug, Clone)]
 pub(crate) struct GradingRules {
-    /// Edge and vertex points of the order below [`ANGULAR_LADDER`], whose
-    /// static spread from a pair's own rule flags it for graded boxes.
-    spread: [Vec<PairPoint>; 2],
+    /// Points of the order below [`ANGULAR_LADDER`] for each relation, whose
+    /// static moments against those of a pair's own rule flag it for graded
+    /// boxes.
+    spread: [Vec<PairPoint>; 3],
 }
 
 impl GradingRules {
@@ -136,7 +126,7 @@ impl GradingRules {
     pub(crate) fn new() -> KwaversResult<Self> {
         let below = AngularRule::new(ANGULAR_LADDER[0].0 - 1)?;
         Ok(Self {
-            spread: [below.whole(Touch::Edge), below.whole(Touch::Vertex)],
+            spread: [Touch::Coincident, Touch::Edge, Touch::Vertex].map(|t| below.whole(t)),
         })
     }
 }
@@ -148,13 +138,13 @@ pub(crate) fn aspect(triangle: &FlatTriangle) -> f64 {
 }
 
 /// How a touching pair is integrated.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Grading {
     /// On graded angular boxes.
     Graded,
-    /// On the whole cube, then on graded boxes if [`spread_exceeds`] the
-    /// tolerance.
-    Checked(f64),
+    /// On the whole cube, then on graded boxes if its static gap exceeds
+    /// [`STATIC_TOLERANCE`].
+    Checked,
     /// On the whole cube.
     Plain,
 }
@@ -181,11 +171,7 @@ pub(crate) fn grading(
     if shape > NEEDLE_ASPECT {
         return Grading::Graded;
     }
-    let checked = Grading::Checked(if shape > REGULAR_ASPECT {
-        MODERATE_SPREAD_TOLERANCE
-    } else {
-        SPREAD_TOLERANCE
-    });
+    let checked = Grading::Checked;
     match touch {
         Touch::Coincident => Grading::Plain,
         Touch::Vertex => checked,
@@ -214,84 +200,52 @@ pub(crate) fn grading(
     }
 }
 
-/// Static totals `(Σ v, Σ |v|)` of the integrands `v = [J/ρ, J (d·n_y)/ρ³,
-/// J (d·n_x)/ρ³]` (radial factors at k = 0 dropped) over a rule's points.
-pub(crate) type Statics = ([f64; 3], [f64; 3]);
-
-/// Add one point's static integrands, `w` its weight, `inverse` = 1/ρ and
-/// `[d·n_y, d·n_x]` the chord's normal parts.
-#[inline]
-pub(crate) fn add_statics(statics: &mut Statics, w: f64, inverse: f64, [dy, dx]: [f64; 2]) {
-    let single = w * inverse;
-    let layer = single * inverse * inverse;
-    for (c, v) in [single, layer * dy, layer * dx].into_iter().enumerate() {
-        statics.0[c] += v;
-        statics.1[c] += v.abs();
-    }
+/// The static gap of the angular points `coarse` and `fine` (two orders) of
+/// the pair `frame`:
+/// the largest difference of their static (k = 0) moments in the norm of
+/// [`gap`], against the blocks of `fine`'s.
+#[cfg(test)]
+#[must_use]
+pub(crate) fn static_gap(frame: &PairFrame, coarse: &[PairPoint], fine: &[PairPoint]) -> f64 {
+    let fine = frame.moments(Static, fine).moments();
+    let coarse = frame.moments(Static, coarse).moments();
+    gap(&fine, &coarse, frame.block_scales(&fine))
 }
 
-/// Whether the static totals `high` of a pair's rule (from
-/// `element_pairs::singular_moments`) and those of the order below the
-/// ladder differ by more than `tolerance` relative to `high`;
-/// `touch` is an edge or a vertex relation and `chord` as in
-/// [`graded_points`].
-pub(crate) fn spread_exceeds<C>(
+/// The moments of the touching pair `frame` (relation `touch`) at the
+/// wavenumber `k`, integrated as `grading` says with the pair's rules
+/// `rules`, in the elements' own vertex orders.
+#[must_use]
+pub(crate) fn touching_moments(
+    frame: &PairFrame,
     touch: Touch,
-    rules: &GradingRules,
-    chord: &C,
-    normals: [[f64; 3]; 2],
-    high: Statics,
-    tolerance: f64,
-) -> bool
-where
-    C: Fn([f64; 2], [f64; 2]) -> [f64; 3],
-{
-    let mut low: Statics = ([0.0; 3], [0.0; 3]);
-    for &(x, y, w) in &rules.spread[usize::from(touch == Touch::Vertex)] {
-        let d = chord(x, y);
-        let rho = norm_sq(d).sqrt();
-        // A point where the elements meet away from the shared entity (a
-        // degenerate element) carries no integrand.
-        if rho == 0.0 {
-            continue;
+    k: f64,
+    rules: PairRules<'_>,
+    grading: Grading,
+) -> PairMoments {
+    let (wave, order) = (Wave::new(k), rules.order);
+    let points = order.points(touch);
+    let chunks = points.chunks(order.cube.len());
+    let maps: Vec<Sums<Complex64>> = match grading {
+        Grading::Plain => return frame.permute(&frame.moments(wave, points)),
+        Grading::Graded => chunks.map(|map| frame.moments(wave, map)).collect(),
+        Grading::Checked => {
+            let maps: Vec<_> = chunks.map(|map| frame.moments(wave, map)).collect();
+            let fine = frame.moments(Static, points).moments();
+            let coarse = frame
+                .moments(Static, &rules.grading.spread[touch as usize])
+                .moments();
+            if gap(&fine, &coarse, frame.block_scales(&fine)) <= STATIC_TOLERANCE {
+                let total = maps.iter().fold(Sums::zero(), |t, m| t.plus(m));
+                return frame.permute(&total);
+            }
+            maps
         }
-        let inverse = 1.0 / rho;
-        add_statics(
-            &mut low,
-            w,
-            inverse,
-            [dot(d, normals[1]), dot(d, normals[0])],
-        );
-    }
-    let gap = [0, 1, 2].map(|c| (low.0[c] - high.0[c]).abs());
-    Scale::new(high.0.map(f64::abs), high.1).relative(gap) > tolerance
-}
-
-/// Kernel totals as the scale of their differences: each kernel against
-/// its total, but at least 1 % of the integral of its magnitude where it
-/// cancels; the double layers count only off the plane (they vanish on
-/// coplanar panels).
-struct Scale {
-    scale: [f64; 3],
-    components: usize,
-}
-
-impl Scale {
-    fn new(total: [f64; 3], size: [f64; 3]) -> Self {
-        let scale = [0, 1, 2].map(|c| total[c].max(0.01 * size[c]));
-        let components = if size[1] + size[2] > 1e-9 * scale[0] {
-            3
-        } else {
-            1
-        };
-        Self { scale, components }
-    }
-
-    fn relative(&self, gap: [f64; 3]) -> f64 {
-        (0..self.components)
-            .map(|c| gap[c] / self.scale[c])
-            .fold(0.0, f64::max)
-    }
+    };
+    let total = maps.iter().fold(Sums::zero(), |t, m| t.plus(m));
+    let scales = frame.block_scales(&total.moments());
+    let (local, _) = partition(frame, touch, wave, &order.cube, &maps, scales);
+    frame.permute(&local)
 }
 
 /// A box with its moment sums.

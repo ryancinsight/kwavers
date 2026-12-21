@@ -12,9 +12,9 @@
 //!   K': −w J (d·n_x)/ρ³    · m_j (as K)
 //! ```
 //! with `I_m(κ) = ∫₀¹ ξ^m e^{iκξ} dξ`. At k = 0, `I_m = 1/(m + 1)`, so the
-//! static moments are real and need no exponential. Both go through one
-//! accumulator, [`PairFrame::add`], monomorphised over the [`Radial`]
-//! factor.
+//! static moments are real and need no exponential: [`Static`] gives them
+//! at a third of the cost of [`Wave`]. Both go through one accumulator,
+//! [`PairFrame::add`], monomorphised over the [`Radial`] factor.
 
 use std::ops::{Add, AddAssign, Mul, Sub};
 
@@ -145,6 +145,20 @@ impl Radial for Wave {
         let i = radial_moments(kappa, inverse * self.inverse_k);
         let ik = Complex64::new(0.0, kappa);
         ([i[1], i[2], i[3]], [0, 1, 2].map(|j| ik * i[j + 1] - i[j]))
+    }
+}
+
+/// The static kernels (k = 0), where `I_m = 1/(m + 1)`.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Static;
+
+impl Radial for Static {
+    type Value = f64;
+    #[inline]
+    fn factors(self, _: f64, _: f64) -> ([f64; 3], [f64; 3]) {
+        const SINGLE: [f64; 3] = [1.0 / 3.0, 0.25, 0.2];
+        const LAYER: [f64; 3] = [-0.5, -1.0 / 3.0, -0.25];
+        (SINGLE, LAYER)
     }
 }
 

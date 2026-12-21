@@ -105,7 +105,7 @@ pub(super) fn ladder_error(case: &Case, phase: f64, reference: &SauterSchwab) ->
         PairRelation::Disjoint => unreachable!("touching cases only"),
     };
     let flat_self = touch == Touch::Coincident;
-    let best = singular_moments(k, &x, &y, orders, reference.points(touch), flat_self).0;
+    let best = singular_moments(k, &x, &y, orders, reference.points(touch), flat_self);
     pair_error(&got, &best)
 }
 
@@ -310,18 +310,19 @@ fn cube_pairs() -> Vec<Case> {
 }
 
 /// The touching pairs of a right-isosceles cube mesh meet the tolerance
-/// against order 32 at every switch up to phase 16.3, and only those that
-/// the static spread flags (1 of these 39) leave the plain
-/// rule of their order: the others equal it exactly. The former 4-D rules
-/// erred by up to 2.7e-4 on such pairs; plain order 7 errs by up to 1.5e-5
-/// on the flagged ones (kwavers #1921).
+/// against order 32 at every switch up to phase 16.3, and only those whose
+/// static gap exceeds the tolerance leave the plain rule of their order:
+/// the others equal it to rounding. The former 4-D rules erred by up to
+/// 2.7e-4 on such pairs (kwavers #1921).
 #[test]
-fn right_isosceles_cube_pairs_meet_the_tolerance_and_grade_only_when_flagged() {
-    use crate::forward::bem::sauter_schwab_graded::{spread_exceeds, MODERATE_SPREAD_TOLERANCE};
+fn right_isosceles_cube_pairs_meet_the_tolerance_and_leave_the_ladder_only_when_flagged() {
+    use crate::forward::bem::sauter_schwab_graded::{static_gap, STATIC_TOLERANCE};
+    use crate::forward::bem::touching_moments::PairFrame;
     let cases = cube_pairs();
     let reference = SauterSchwab::new(32).unwrap();
     assert_cases(&cases, &switch_phases(16.3), &reference);
     let ladder = SauterSchwabLadder::new(1.0).unwrap();
+    let below = SauterSchwab::new(ANGULAR_LADDER[0].0 - 1).unwrap();
     let mut flagged = 0;
     for &(_, xa, ya, nodes) in &cases {
         let (x, y) = (FlatTriangle::new(xa), FlatTriangle::new(ya));
@@ -334,26 +335,21 @@ fn right_isosceles_cube_pairs_meet_the_tolerance_and_grade_only_when_flagged() {
         };
         let rules = ladder.base();
         let flat_self = touch == Touch::Coincident;
-        let (plain, statics) =
-            singular_moments(1.0, &x, &y, orders, rules.order.points(touch), flat_self);
-        let frame =
-            crate::forward::bem::touching_moments::PairFrame::new(&x, &y, orders, flat_self);
-        let chord = |a, b| frame.chord(a, b);
-        let flag = !flat_self
-            && spread_exceeds(
-                touch,
-                rules.grading,
-                &chord,
-                [x.normal, y.normal],
-                statics,
-                MODERATE_SPREAD_TOLERANCE,
-            );
+        let points = rules.order.points(touch);
+        let plain = singular_moments(1.0, &x, &y, orders, points, flat_self);
+        let frame = PairFrame::new(&x, &y, orders, flat_self);
+        let flag = !flat_self && static_gap(&frame, below.points(touch), points) > STATIC_TOLERANCE;
         let got = pair_moments(1.0, &x, &y, relation, rules);
         if flag {
             flagged += 1;
         } else {
-            assert_eq!(got, plain, "{nodes:?} left the plain rule unflagged");
+            // The same points, summed per sub-map.
+            let err = pair_error(&got, &plain);
+            assert!(
+                err < 1e-13,
+                "{nodes:?} left the plain rule unflagged: {err:.1e}"
+            );
         }
     }
-    assert_eq!((flagged, cases.len()), (1, 39));
+    assert_eq!((flagged, cases.len()), (3, 39));
 }

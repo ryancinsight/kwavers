@@ -28,19 +28,19 @@
 
 use kwavers_math::fft::Complex64;
 
-use super::geometry::{add, dot, norm_sq, point_to_triangle_distance, scale, sub, FlatTriangle};
+use super::geometry::{add, norm_sq, point_to_triangle_distance, scale, sub, FlatTriangle};
 use super::integrals::{element_moments, panel_moments, Admissibility};
 use super::kernels::{layer_kernels, ADJOINT, DOUBLE, SINGLE};
 use super::quadrature::{map_to_triangle, QuadPoint};
-use super::sauter_schwab::{PairPoint, PairRules, Touch};
-use super::sauter_schwab_graded::{
-    add_statics, grading, partition, spread_exceeds, Grading, Statics,
-};
-use super::touching_moments::{PairFrame, Sums, Wave};
+#[cfg(test)]
+use super::sauter_schwab::PairPoint;
+use super::sauter_schwab::{PairRules, Touch};
+pub(crate) use super::sauter_schwab_graded::PairMoments;
+use super::sauter_schwab_graded::{grading, touching_moments};
+use super::touching_moments::PairFrame;
+#[cfg(test)]
+use super::touching_moments::Wave;
 use super::triangle_rules::MAX_RULE_POINTS;
-
-/// Pair moments of `[S, K, K']`, indexed `[kernel][test node][trial node]`.
-pub(crate) type PairMoments = [[[Complex64; 3]; 3]; 3];
 
 /// Admissibility of a test sub-triangle for the outer rule.
 const OUTER: Admissibility = Admissibility {
@@ -127,41 +127,15 @@ pub(crate) fn pair_moments(
         PairRelation::Vertex { x, y } => (Touch::Vertex, (x, y)),
         PairRelation::Disjoint => return disjoint_moments(k, test, trial),
     };
-    let flat_self = touch == Touch::Coincident;
-    let frame = PairFrame::new(test, trial, orders, flat_self);
-    let chord = |x, y| frame.chord(x, y);
-    let normals = [test.normal, trial.normal];
-    match grading(test, trial, touch, orders) {
-        Grading::Plain => {
-            return singular_moments(k, test, trial, orders, rules.order.points(touch), flat_self).0
-        }
-        Grading::Checked(tolerance) => {
-            let (moments, statics) =
-                singular_moments(k, test, trial, orders, rules.order.points(touch), flat_self);
-            if !spread_exceeds(touch, rules.grading, &chord, normals, statics, tolerance) {
-                return moments;
-            }
-        }
-        Grading::Graded => {}
-    }
-    // Graded boxes on the moments by the pair's order.
-    let (wave, order) = (Wave::new(k), rules.order);
-    let maps: Vec<_> = order
-        .points(touch)
-        .chunks(order.cube.len())
-        .map(|map| frame.moments(wave, map))
-        .collect();
-    let total = maps.iter().fold(Sums::zero(), |t, m| t.plus(m));
-    let scales = frame.block_scales(&total.moments());
-    let (local, _) = partition(&frame, touch, wave, &order.cube, &maps, scales);
-    frame.permute(&local)
+    let frame = PairFrame::new(test, trial, orders, touch == Touch::Coincident);
+    touching_moments(&frame, touch, k, rules, grading(test, trial, touch, orders))
 }
 
 /// Sauter–Schwab pair moments on the angular points `rule`, the radial
-/// direction integrated in closed form (`sauter_schwab.rs`), and the rule's
-/// static totals (`sauter_schwab_graded.rs`; empty on one flat triangle).
-/// `flat_self`: the pair is one flat triangle, on which K and K' vanish
-/// identically and are not evaluated.
+/// direction integrated in closed form (`sauter_schwab.rs`); `flat_self`:
+/// the pair is one flat triangle, on which K and K' vanish identically and
+/// are not evaluated.
+#[cfg(test)]
 fn singular_moments(
     k: f64,
     test: &FlatTriangle,
@@ -169,20 +143,9 @@ fn singular_moments(
     orders: ([usize; 3], [usize; 3]),
     rule: &[PairPoint],
     flat_self: bool,
-) -> (PairMoments, Statics) {
+) -> PairMoments {
     let frame = PairFrame::new(test, trial, orders, flat_self);
-    let mut statics: Statics = ([0.0; 3], [0.0; 3]);
-    if !flat_self {
-        for &(alpha, beta, w) in rule {
-            let d = frame.chord(alpha, beta);
-            let rho = norm_sq(d).sqrt();
-            if rho > 0.0 {
-                let normal_parts = [dot(d, trial.normal), dot(d, test.normal)];
-                add_statics(&mut statics, w, 1.0 / rho, normal_parts);
-            }
-        }
-    }
-    (frame.permute(&frame.moments(Wave::new(k), rule)), statics)
+    frame.permute(&frame.moments(Wave::new(k), rule))
 }
 
 /// Pair moments of disjoint triangles: adaptive outer rule over the test

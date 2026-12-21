@@ -57,17 +57,9 @@ fn right_angled_folds_take_one_path() {
             theta.cos(),
         ];
         let angle = 0.113 * t;
-        assert_eq!(
-            fold(90.0, axis, angle),
-            Grading::Checked(SPREAD_TOLERANCE),
-            "rotation {i}"
-        );
+        assert_eq!(fold(90.0, axis, angle), Grading::Checked, "rotation {i}");
         assert_eq!(fold(89.9, axis, angle), Grading::Graded, "rotation {i}");
-        assert_eq!(
-            fold(90.1, axis, angle),
-            Grading::Checked(SPREAD_TOLERANCE),
-            "rotation {i}"
-        );
+        assert_eq!(fold(90.1, axis, angle), Grading::Checked, "rotation {i}");
         // The rounded cosine of the right angle takes both signs.
         let turn = |p: [f64; 3]| rotate(p, axis, angle);
         let (a, b) = (turn(x[0]), turn(x[1]));
@@ -84,7 +76,7 @@ fn right_angled_folds_take_one_path() {
 
 /// Every touching pair on a cube's surface mesh of right-angled isosceles
 /// triangles (aspect 2, from split squares) is checked or plain, never
-/// graded outright: the static spread picks the few that need graded boxes
+/// graded outright: the static gap picks the few that need graded boxes
 /// (`tests_touching_pairs.rs`). Before, every such pair was graded, which
 /// made Galerkin assembly on a 1,728-triangle cube 13–28 % slower than
 /// with the former 4-D rules.
