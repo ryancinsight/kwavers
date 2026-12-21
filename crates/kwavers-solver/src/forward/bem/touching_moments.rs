@@ -110,6 +110,12 @@ impl<T: Scalar> Sums<T> {
     }
 }
 
+impl<T: Scalar> std::iter::Sum for Sums<T> {
+    fn sum<I: Iterator<Item = Self>>(iter: I) -> Self {
+        iter.fold(Self::zero(), |total, sums| total.plus(&sums))
+    }
+}
+
 /// The radial moments `m_j` of the single and the double layer at the
 /// chord length ρ (`inverse` = 1/ρ).
 pub(crate) trait Radial: Copy {

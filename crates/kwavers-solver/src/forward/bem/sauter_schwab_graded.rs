@@ -67,7 +67,7 @@ use kwavers_math::fft::Complex64;
 
 use super::geometry::{dot, norm_sq, scale, sub, FlatTriangle};
 use super::sauter_schwab::{AngularRule, PairRules, SauterSchwab, Touch};
-use super::touching_moments::{gap, Both, Moments, PairFrame, Static, Sums, Wave};
+use super::touching_moments::{gap, Both, Moments, PairFrame, Radial, Static, Sums, Wave};
 use super::triangle_rules::PHASE_TOLERANCE;
 
 /// `[S, K, K']` pair moments, `[kernel][test node][trial node]`.
@@ -182,20 +182,12 @@ pub(crate) fn grading(
     }
 }
 
-/// The static gap of the orders `coarse` and `fine` of the pair `frame`:
-/// the largest difference of their static (k = 0) moments in the norm of
-/// [`gap`], against the blocks of `fine`'s.
-#[cfg(test)]
+/// The static gap of the static moments `fine` and `coarse` of the pair
+/// `frame`: their largest difference in the norm of [`gap`], against the
+/// blocks of `fine`.
 #[must_use]
-pub(crate) fn static_gap(
-    frame: &PairFrame,
-    touch: Touch,
-    coarse: &SauterSchwab,
-    fine: &SauterSchwab,
-) -> f64 {
-    let fine = frame.moments(Static, fine.points(touch)).moments();
-    let coarse = frame.moments(Static, coarse.points(touch)).moments();
-    gap(&fine, &coarse, frame.block_scales(&fine))
+pub(crate) fn static_gap(frame: &PairFrame, fine: &Moments<f64>, coarse: &Moments<f64>) -> f64 {
+    gap(fine, coarse, frame.block_scales(fine))
 }
 
 /// The moments of the touching pair `frame` (relation `touch`) at the
@@ -217,7 +209,7 @@ pub(crate) fn touching_moments(
     if !rules.adaptive() {
         return frame.permute(&frame.moments(wave, rules.order(false).points(touch)));
     }
-    let orders = rules.from(shaped);
+    let orders = rules.orders_from(shaped);
     let settled = match grading {
         Grading::Plain => Settled::Order(1, None),
         Grading::Probed { .. } => settle_statics(frame, touch, wave, orders),
@@ -226,7 +218,7 @@ pub(crate) fn touching_moments(
     let (at, maps) = match settled {
         Settled::Order(at, maps) => {
             let total = match maps {
-                Some(maps) => maps.iter().fold(Sums::zero(), |t, m| t.plus(m)),
+                Some(maps) => maps.into_iter().sum(),
                 None => on_maps(frame, touch, wave, &orders[at]).0,
             };
             // Past the phase where the ladder's limits are tight, the next
@@ -236,8 +228,9 @@ pub(crate) fn touching_moments(
                 return frame.permute(&total);
             };
             let (higher, maps) = on_maps(frame, touch, wave, next);
-            let scales = frame.block_scales(&higher.moments());
-            if gap(&higher.moments(), &total.moments(), scales) <= ESCALATED_TOLERANCE {
+            let higher_moments = higher.moments();
+            let scales = frame.block_scales(&higher_moments);
+            if gap(&higher_moments, &total.moments(), scales) <= ESCALATED_TOLERANCE {
                 return frame.permute(&higher);
             }
             (at + 1, maps)
@@ -245,9 +238,12 @@ pub(crate) fn touching_moments(
         Settled::Partition(at, Some(maps)) => (at, maps),
         Settled::Partition(at, None) => (at, on_maps(frame, touch, wave, &orders[at]).1),
     };
-    let total = maps.iter().fold(Sums::zero(), |t, m| t.plus(m));
+    let total: Sums<Complex64> = maps.iter().copied().sum();
     let scales = frame.block_scales(&total.moments());
-    let (local, _) = partition(frame, touch, wave, &orders[at].cube, &maps, scales);
+    let local: Sums<Complex64> = partition(frame, touch, wave, &orders[at].cube, &maps, scales)
+        .iter()
+        .flat_map(|b| [b.halves[0].1, b.halves[1].1])
+        .sum();
     frame.permute(&local)
 }
 
@@ -272,7 +268,7 @@ fn on_maps(
         .chunks(order.cube.len())
         .map(|map| frame.moments(wave, map))
         .collect();
-    (maps.iter().fold(Sums::zero(), |t, m| t.plus(m)), maps)
+    (maps.iter().copied().sum(), maps)
 }
 
 /// The order of a probed pair at the wavenumber of `wave`: its own
@@ -289,16 +285,16 @@ fn settle_statics(frame: &PairFrame, touch: Touch, wave: Wave, orders: &[SauterS
         .map(|map| frame.moments(Both(wave), map).split())
         .collect();
     let static_moments = |sums: Sums<f64>| sums.moments();
-    let mut previous = static_moments(both.iter().fold(Sums::zero(), |t, (_, s)| t.plus(s)));
+    let mut previous = static_moments(both.iter().map(|(_, s)| *s).sum());
     let coarse = frame.moments(Static, orders[0].points(touch)).moments();
-    let mut last_gap = gap(&previous, &coarse, frame.block_scales(&previous));
+    let mut last_gap = static_gap(frame, &previous, &coarse);
     let waves = || both.iter().map(|(w, _)| *w).collect();
     if last_gap <= STATIC_TOLERANCE {
         return Settled::Order(1, Some(waves()));
     }
     for (at, higher) in orders.iter().enumerate().skip(2) {
         let fine = frame.moments(Static, higher.points(touch)).moments();
-        let next_gap = gap(&fine, &previous, frame.block_scales(&fine));
+        let next_gap = static_gap(frame, &fine, &previous);
         if next_gap <= ESCALATED_TOLERANCE && next_gap <= 0.5 * last_gap {
             return Settled::Order(at, None);
         }
@@ -307,40 +303,43 @@ fn settle_statics(frame: &PairFrame, touch: Touch, wave: Wave, orders: &[SauterS
     Settled::Partition(1, Some(waves()))
 }
 
-/// A box with its moment sums.
-type Integrated = ([[f64; 2]; 3], Sums<Complex64>);
+/// A box of one sub-map with its moment sums.
+type Integrated<T> = ([[f64; 2]; 3], Sums<T>);
 
 /// One angular box of one sub-map.
-struct AngularBox {
-    map: usize,
+pub(crate) struct AngularBox<T> {
+    pub(crate) map: usize,
     /// Both halves along the direction where halving changes the moments
     /// most.
-    halves: [Integrated; 2],
+    pub(crate) halves: [Integrated<T>; 2],
     /// That change against the pair's block scales.
     error: f64,
 }
 
-/// Graded angular boxes for the sub-maps of `touch`, whose moments on the
-/// whole cube by `rule` are `maps`: the local sums over the halves of
-/// every final box, and the number of boxes.
-pub(crate) fn partition(
+/// Graded angular boxes for the sub-maps of `touch`, whose moments by
+/// `radial` on the whole cube by `rule` are `maps`: a box's moments are
+/// compared with the sums over its halves along each direction, and the
+/// box with the largest difference against `scales` is halved along the
+/// direction where it is largest until the differences sum to
+/// [`PARTITION_TOLERANCE`]. Returns the final boxes with their halves.
+pub(crate) fn partition<R: Radial>(
     frame: &PairFrame,
     touch: Touch,
-    wave: Wave,
+    radial: R,
     rule: &AngularRule,
-    maps: &[Sums<Complex64>],
+    maps: &[Sums<R::Value>],
     scales: [f64; 3],
-) -> (Sums<Complex64>, usize) {
+) -> Vec<AngularBox<R::Value>> {
     let on_box = |map: usize, bounds: [[f64; 2]; 3]| {
         let mut local = Sums::zero();
-        rule.for_each(touch, map, bounds, |p| frame.add(wave, &mut local, p));
+        rule.for_each(touch, map, bounds, |p| frame.add(radial, &mut local, p));
         local
     };
     // The halves of a box along the direction where halving changes the
     // moments most, with that change against the scales.
-    let split = |map: usize, (bounds, value): Integrated| {
+    let split = |map: usize, (bounds, value): Integrated<R::Value>| {
         let value = value.moments();
-        let mut best: Option<AngularBox> = None;
+        let mut best: Option<AngularBox<R::Value>> = None;
         for d in 0..3 {
             let mid = 0.5 * (bounds[d][0] + bounds[d][1]);
             let (mut lower, mut upper) = (bounds, bounds);
@@ -354,7 +353,7 @@ pub(crate) fn partition(
         }
         best
     };
-    let mut boxes: Vec<AngularBox> = maps
+    let mut boxes: Vec<_> = maps
         .iter()
         .enumerate()
         .filter_map(|(map, &value)| split(map, ([[0.0, 1.0]; 3], value)))
@@ -386,10 +385,7 @@ pub(crate) fn partition(
              improve the mesh quality"
         );
     }
-    let local = boxes.iter().fold(Sums::zero(), |t, b| {
-        t.plus(&b.halves[0].1).plus(&b.halves[1].1)
-    });
-    (local, boxes.len())
+    boxes
 }
 
 #[cfg(test)]

@@ -319,7 +319,7 @@ fn right_isosceles_cube_pairs_meet_the_tolerance_and_leave_the_ladder_only_when_
     use crate::forward::bem::sauter_schwab_graded::{
         grading, static_gap, Grading, STATIC_TOLERANCE,
     };
-    use crate::forward::bem::touching_moments::PairFrame;
+    use crate::forward::bem::touching_moments::{PairFrame, Static};
     let cases = cube_pairs();
     let reference = SauterSchwab::new(32).unwrap();
     assert_cases(&cases, &switch_phases(16.3), &reference);
@@ -341,8 +341,9 @@ fn right_isosceles_cube_pairs_meet_the_tolerance_and_leave_the_ladder_only_when_
         let plain = singular_moments(1.0, &x, &y, orders, order.points(touch), flat_self);
         let frame = PairFrame::new(&x, &y, orders, flat_self);
         let probed = matches!(grading(&x, &y, touch, orders), Grading::Probed { .. });
-        let flag =
-            probed && static_gap(&frame, touch, &rules.from(shaped)[0], order) > STATIC_TOLERANCE;
+        let statics = |rule: &SauterSchwab| frame.moments(Static, rule.points(touch)).moments();
+        let coarse = statics(&rules.orders_from(shaped)[0]);
+        let flag = probed && static_gap(&frame, &statics(order), &coarse) > STATIC_TOLERANCE;
         let got = pair_moments(1.0, &x, &y, relation, rules);
         if flag {
             flagged += 1;

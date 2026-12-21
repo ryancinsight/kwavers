@@ -155,7 +155,7 @@ impl<'a> PairRules<'a> {
     /// The orders from the one below the pair's own (`shaped`: for a pair
     /// past the regular aspect) up to [`ESCALATION`] above it.
     #[must_use]
-    pub(crate) fn from(&self, shaped: bool) -> &'a [SauterSchwab] {
+    pub(crate) fn orders_from(&self, shaped: bool) -> &'a [SauterSchwab] {
         let at = self.position(shaped);
         &self.rules[at.saturating_sub(1)..(at + ESCALATION + 1).min(self.rules.len())]
     }
