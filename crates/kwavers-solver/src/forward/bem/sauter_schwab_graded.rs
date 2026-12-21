@@ -59,7 +59,7 @@ use kwavers_math::fft::Complex64;
 
 use super::geometry::{dot, norm_sq, scale, sub, FlatTriangle};
 use super::sauter_schwab::{AngularRule, PairPoint, PairRules, Touch, ANGULAR_LADDER};
-use super::touching_moments::{gap, Moments, PairFrame, Static, Sums, Wave};
+use super::touching_moments::{gap, Both, Moments, PairFrame, Static, Sums, Wave};
 use super::triangle_rules::PHASE_TOLERANCE;
 
 /// `[S, K, K']` pair moments, `[kernel][test node][trial node]`.
@@ -214,7 +214,8 @@ pub(crate) fn static_gap(frame: &PairFrame, coarse: &[PairPoint], fine: &[PairPo
 
 /// The moments of the touching pair `frame` (relation `touch`) at the
 /// wavenumber `k`, integrated as `grading` says with the pair's rules
-/// `rules`, in the elements' own vertex orders.
+/// `rules`, in the elements' own vertex orders. A checked pair's static
+/// moments by its order come from the same pass as the oscillatory ones.
 #[must_use]
 pub(crate) fn touching_moments(
     frame: &PairFrame,
@@ -230,11 +231,17 @@ pub(crate) fn touching_moments(
         Grading::Plain => return frame.permute(&frame.moments(wave, points)),
         Grading::Graded => chunks.map(|map| frame.moments(wave, map)).collect(),
         Grading::Checked => {
-            let maps: Vec<_> = chunks.map(|map| frame.moments(wave, map)).collect();
-            let fine = frame.moments(Static, points).moments();
+            let both: Vec<_> = chunks
+                .map(|map| frame.moments(Both(wave), map).split())
+                .collect();
+            let fine = both
+                .iter()
+                .fold(Sums::zero(), |t, (_, s)| t.plus(s))
+                .moments();
             let coarse = frame
                 .moments(Static, &rules.grading.spread[touch as usize])
                 .moments();
+            let maps = both.into_iter().map(|(w, _)| w).collect::<Vec<_>>();
             if gap(&fine, &coarse, frame.block_scales(&fine)) <= STATIC_TOLERANCE {
                 let total = maps.iter().fold(Sums::zero(), |t, m| t.plus(m));
                 return frame.permute(&total);
