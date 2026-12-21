@@ -322,7 +322,6 @@ fn right_isosceles_cube_pairs_meet_the_tolerance_and_leave_the_ladder_only_when_
     let reference = SauterSchwab::new(32).unwrap();
     assert_cases(&cases, &switch_phases(16.3), &reference);
     let ladder = SauterSchwabLadder::new(1.0).unwrap();
-    let below = SauterSchwab::new(ANGULAR_LADDER[0].0 - 1).unwrap();
     let mut flagged = 0;
     for &(_, xa, ya, nodes) in &cases {
         let (x, y) = (FlatTriangle::new(xa), FlatTriangle::new(ya));
@@ -333,12 +332,13 @@ fn right_isosceles_cube_pairs_meet_the_tolerance_and_leave_the_ladder_only_when_
             PairRelation::Vertex { x, y } => (Touch::Vertex, (x, y)),
             PairRelation::Disjoint => unreachable!("touching cases only"),
         };
-        let rules = ladder.base();
+        let rules = ladder.for_phase(1.0);
         let flat_self = touch == Touch::Coincident;
-        let points = rules.order.points(touch);
+        let points = rules.order().points(touch);
         let plain = singular_moments(1.0, &x, &y, orders, points, flat_self);
         let frame = PairFrame::new(&x, &y, orders, flat_self);
-        let flag = !flat_self && static_gap(&frame, below.points(touch), points) > STATIC_TOLERANCE;
+        let flag = !flat_self
+            && static_gap(&frame, rules.from()[0].points(touch), points) > STATIC_TOLERANCE;
         let got = pair_moments(1.0, &x, &y, relation, rules);
         if flag {
             flagged += 1;

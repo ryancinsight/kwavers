@@ -49,9 +49,8 @@
 //! order 32 on shape-regular pairs (see its docs); [`SauterSchwabLadder`]
 //! gives each touching pair the lowest order whose limit covers its phase.
 //! Past the last limit the order stays at [`MAX_ORDER`] and assembly logs a
-//! warning. Needle-shaped elements and sharp folds put a near-singularity
-//! of width ~1/aspect into the angular integrand; `sauter_schwab_graded.rs`
-//! refines the angular cube for such pairs.
+//! warning. Pairs of irregular shape are probed, escalated to higher
+//! orders or graded by `sauter_schwab_graded.rs`.
 //!
 //! # References
 //!
@@ -65,7 +64,6 @@
 use kwavers_core::error::KwaversResult;
 use kwavers_math::fft::Complex64;
 
-use super::sauter_schwab_graded::GradingRules;
 use super::singular::UnitGaussLegendre;
 #[cfg(doc)]
 use super::triangle_rules::PHASE_TOLERANCE;
@@ -80,10 +78,7 @@ use super::triangle_rules::PHASE_TOLERANCE;
 /// 17.2, 20.7, 24.55, 28.65, 32.55, 36.45, 40.6, 44.8 and 48.85; the
 /// limiting pair is the flat equilateral edge pair from order 8 on. Order 6
 /// errs by 1.0e-5 on a random vertex pair (aspects 1.50 and 1.64) at k = 0
-/// and order 7 by at most 8.9e-7 there, so the ladder starts at 7. With the
-/// pairs that `sauter_schwab_graded.rs` grades, the ladder keeps 2,400
-/// further random pairs of aspect ≤ 1.75 within 6.2e-6 at every phase up
-/// to 46.4 (steps of 0.4, against order 32).
+/// and order 7 by at most 8.9e-7 there, so the ladder starts at 7.
 pub(crate) const ANGULAR_LADDER: [(usize, f64); 10] = [
     (7, 13.0),
     (8, 16.3),
@@ -113,23 +108,53 @@ pub(crate) fn order_for_phase(phase: f64) -> usize {
     ANGULAR_LADDER[rung(phase).unwrap_or(ANGULAR_LADDER.len() - 1)].0
 }
 
-/// The Sauter–Schwab rules of every angular order up to the one that the
-/// largest phase of a mesh needs, and the rules that grade needle-shaped
-/// and folded pairs, held once for every order.
+/// Orders above a pair's own that a probed pair may escalate to
+/// (`sauter_schwab_graded.rs`) before it is integrated on graded boxes.
+pub(crate) const ESCALATION: usize = 3;
+
+/// The Sauter–Schwab rules of every angular order from the one below the
+/// ladder up to [`ESCALATION`] orders past the one that the largest phase
+/// of a mesh needs.
 #[derive(Debug, Clone)]
 pub(crate) struct SauterSchwabLadder {
+    /// `rules[i]` has the order `ANGULAR_LADDER[0].0 − 1 + i`, or the
+    /// single order of a [`SauterSchwabLadder::fixed`] ladder.
     rules: Vec<SauterSchwab>,
-    grading: GradingRules,
+    /// Whether pairs may be probed, escalated and graded (not for a fixed
+    /// order).
+    adaptive: bool,
 }
 
-/// The rules for one touching pair: its angular order's Sauter–Schwab
-/// rules and the ladder's grading rules.
+/// The rules for one touching pair: every order of its ladder and the
+/// positions of its own order.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct PairRules<'a> {
-    /// The pair's angular order.
-    pub(crate) order: &'a SauterSchwab,
-    /// Shared by every order (`sauter_schwab_graded.rs`).
-    pub(crate) grading: &'a GradingRules,
+    rules: &'a [SauterSchwab],
+    /// The position of the pair's order.
+    at: usize,
+    adaptive: bool,
+}
+
+impl<'a> PairRules<'a> {
+    /// The pair's own order.
+    #[must_use]
+    pub(crate) fn order(&self) -> &'a SauterSchwab {
+        &self.rules[self.at]
+    }
+
+    /// The orders from the one below the pair's own up to [`ESCALATION`]
+    /// above it.
+    #[must_use]
+    pub(crate) fn from(&self) -> &'a [SauterSchwab] {
+        let at = self.at;
+        &self.rules[at.saturating_sub(1)..(at + ESCALATION + 1).min(self.rules.len())]
+    }
+
+    /// Whether the pair may leave the plain rule of its order.
+    #[must_use]
+    pub(crate) fn adaptive(&self) -> bool {
+        self.adaptive
+    }
 }
 
 impl SauterSchwabLadder {
@@ -147,43 +172,47 @@ impl SauterSchwabLadder {
             );
             ANGULAR_LADDER.len() - 1
         });
-        let rules = ANGULAR_LADDER[..=top]
-            .iter()
-            .map(|&(order, _)| SauterSchwab::new(order))
+        let first = ANGULAR_LADDER[0].0 - 1;
+        let rules = (first..=ANGULAR_LADDER[top].0 + ESCALATION)
+            .map(SauterSchwab::new)
             .collect::<KwaversResult<_>>()?;
         Ok(Self {
             rules,
-            grading: GradingRules::new()?,
+            adaptive: true,
         })
     }
 
-    /// A ladder of the single angular order `order`, for tests against
-    /// fixed orders.
+    /// A ladder of the single angular order `order` on the whole cube, for
+    /// tests against fixed orders.
     #[cfg(test)]
     pub(crate) fn fixed(order: usize) -> KwaversResult<Self> {
         Ok(Self {
             rules: vec![SauterSchwab::new(order)?],
-            grading: GradingRules::new()?,
+            adaptive: false,
         })
     }
 
     /// The rules of the lowest order (for pairs that use none).
     #[must_use]
     pub(crate) fn base(&self) -> PairRules<'_> {
-        self.rung(0)
+        self.pair(0)
     }
 
     /// The rules for a touching pair with the phase spread `phase`; the
     /// highest of the ladder past its largest phase.
     #[must_use]
     pub(crate) fn for_phase(&self, phase: f64) -> PairRules<'_> {
-        self.rung(rung(phase).unwrap_or(ANGULAR_LADDER.len() - 1))
+        self.pair(rung(phase).unwrap_or(ANGULAR_LADDER.len() - 1))
     }
 
-    fn rung(&self, index: usize) -> PairRules<'_> {
+    fn pair(&self, at: usize) -> PairRules<'_> {
+        // Position 0 of an adaptive ladder is the order below the first rung.
+        let offset = usize::from(self.adaptive);
+        let last = self.rules.len() - 1;
         PairRules {
-            order: &self.rules[index.min(self.rules.len() - 1)],
-            grading: &self.grading,
+            rules: &self.rules,
+            at: (at + offset).min(last),
+            adaptive: self.adaptive,
         }
     }
 }

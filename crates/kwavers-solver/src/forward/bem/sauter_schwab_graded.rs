@@ -23,7 +23,11 @@
 //! aspect ≤ 1.75. Such pairs are found by the static (k = 0) moments,
 //! which are real and cost 0.36 of the oscillatory ones per point: the
 //! static gap of the orders 6 and 7 (all 27 static moments) bounds the
-//! error by order 7 ([`STATIC_TOLERANCE`]). Elements of moderate aspect, up
+//! error by order 7 ([`STATIC_TOLERANCE`]). A flagged pair escalates to
+//! the first of the next orders whose gap meets [`ESCALATED_TOLERANCE`]
+//! while at least halving the gap before it (gaps that shrink more slowly
+//! mean that convergence in the order has stalled and the gap no longer
+//! bounds the error), and is graded only when none does. Elements of moderate aspect, up
 //! to [`NEEDLE_ASPECT`] (right-angled isosceles triangles from split
 //! squares among them), are checked the same way; only needles past it
 //! are graded whatever their gap.
@@ -54,11 +58,10 @@
 //!   integration over an n-dimensional rectangular region. *J. Comput. Appl.
 //!   Math.* 6(4):295–302.
 
-use kwavers_core::error::KwaversResult;
 use kwavers_math::fft::Complex64;
 
 use super::geometry::{dot, norm_sq, scale, sub, FlatTriangle};
-use super::sauter_schwab::{AngularRule, PairPoint, PairRules, Touch, ANGULAR_LADDER};
+use super::sauter_schwab::{AngularRule, PairRules, SauterSchwab, Touch};
 use super::touching_moments::{gap, Both, Moments, PairFrame, Static, Sums, Wave};
 use super::triangle_rules::PHASE_TOLERANCE;
 
@@ -102,6 +105,11 @@ const RIGHT_ANGLE_BAND: f64 = 1e-9;
 /// by order m stays below 0.54 of the static gap of the orders m − 1 and
 /// m wherever the static error dominates, so within 8.1e-6.
 pub(crate) const STATIC_TOLERANCE: f64 = 1.5 * PHASE_TOLERANCE;
+/// Largest static gap at which an order above a checked pair's own is
+/// accepted, while the gap at least halves from the order before: errors
+/// reach 0.76 of it over the families of [`STATIC_TOLERANCE`] (1.36 where
+/// the gaps stagnate, as on a coincident pair of aspect 3.92 at order 8).
+pub(crate) const ESCALATED_TOLERANCE: f64 = PHASE_TOLERANCE;
 /// Summed halving differences, against the pair's moments, at which the
 /// partition stops. A box's difference estimates the error of its own rule;
 /// the sums over its halves are returned, which err by far less.
@@ -109,27 +117,6 @@ pub(crate) const PARTITION_TOLERANCE: f64 = 0.1 * PHASE_TOLERANCE;
 /// Most angular boxes of one pair; a pair that needs more (aspect far past
 /// 10⁴) is integrated on these and a warning is logged.
 const MAX_BOXES: usize = 512;
-
-/// The rules that grade touching pairs, the same for every angular order of
-/// the ladder.
-#[derive(Debug, Clone)]
-pub(crate) struct GradingRules {
-    /// Points of the order below [`ANGULAR_LADDER`] for each relation, whose
-    /// static moments against those of a pair's own rule flag it for graded
-    /// boxes.
-    spread: [Vec<PairPoint>; 3],
-}
-
-impl GradingRules {
-    /// # Errors
-    /// Returns a numerical error if a Gauss–Legendre rule cannot be built.
-    pub(crate) fn new() -> KwaversResult<Self> {
-        let below = AngularRule::new(ANGULAR_LADDER[0].0 - 1)?;
-        Ok(Self {
-            spread: [Touch::Coincident, Touch::Edge, Touch::Vertex].map(|t| below.whole(t)),
-        })
-    }
-}
 
 /// The longest edge of `triangle` over the altitude onto it, D²/(2A).
 #[must_use]
@@ -206,16 +193,19 @@ pub(crate) fn grading(
 /// [`gap`], against the blocks of `fine`'s.
 #[cfg(test)]
 #[must_use]
-pub(crate) fn static_gap(frame: &PairFrame, coarse: &[PairPoint], fine: &[PairPoint]) -> f64 {
+pub(crate) fn static_gap(
+    frame: &PairFrame,
+    coarse: &[super::sauter_schwab::PairPoint],
+    fine: &[super::sauter_schwab::PairPoint],
+) -> f64 {
     let fine = frame.moments(Static, fine).moments();
     let coarse = frame.moments(Static, coarse).moments();
     gap(&fine, &coarse, frame.block_scales(&fine))
 }
 
 /// The moments of the touching pair `frame` (relation `touch`) at the
-/// wavenumber `k`, integrated as `grading` says with the pair's rules
-/// `rules`, in the elements' own vertex orders. A checked pair's static
-/// moments by its order come from the same pass as the oscillatory ones.
+/// wavenumber `k`, integrated as `grading` says with the pair's orders
+/// `rules`, in the elements' own vertex orders.
 #[must_use]
 pub(crate) fn touching_moments(
     frame: &PairFrame,
@@ -224,35 +214,87 @@ pub(crate) fn touching_moments(
     rules: PairRules<'_>,
     grading: Grading,
 ) -> PairMoments {
-    let (wave, order) = (Wave::new(k), rules.order);
-    let points = order.points(touch);
-    let chunks = points.chunks(order.cube.len());
-    let maps: Vec<Sums<Complex64>> = match grading {
-        Grading::Plain => return frame.permute(&frame.moments(wave, points)),
-        Grading::Graded => chunks.map(|map| frame.moments(wave, map)).collect(),
-        Grading::Checked => {
-            let both: Vec<_> = chunks
-                .map(|map| frame.moments(Both(wave), map).split())
-                .collect();
-            let fine = both
-                .iter()
-                .fold(Sums::zero(), |t, (_, s)| t.plus(s))
-                .moments();
-            let coarse = frame
-                .moments(Static, &rules.grading.spread[touch as usize])
-                .moments();
-            let maps = both.into_iter().map(|(w, _)| w).collect::<Vec<_>>();
-            if gap(&fine, &coarse, frame.block_scales(&fine)) <= STATIC_TOLERANCE {
-                let total = maps.iter().fold(Sums::zero(), |t, m| t.plus(m));
-                return frame.permute(&total);
-            }
-            maps
+    let wave = Wave::new(k);
+    if !rules.adaptive() {
+        return frame.permute(&frame.moments(wave, rules.order().points(touch)));
+    }
+    let orders = rules.from();
+    let settled = match grading {
+        Grading::Plain => Settled::Order(1, None),
+        Grading::Checked => settle_statics(frame, touch, wave, orders),
+        Grading::Graded => Settled::Partition(1, None),
+    };
+    let (at, maps) = match settled {
+        Settled::Order(at, maps) => {
+            let total = match maps {
+                Some(maps) => maps.iter().fold(Sums::zero(), |t, m| t.plus(m)),
+                None => on_maps(frame, touch, wave, &orders[at]).0,
+            };
+            return frame.permute(&total);
         }
+        Settled::Partition(at, Some(maps)) => (at, maps),
+        Settled::Partition(at, None) => (at, on_maps(frame, touch, wave, &orders[at]).1),
     };
     let total = maps.iter().fold(Sums::zero(), |t, m| t.plus(m));
     let scales = frame.block_scales(&total.moments());
-    let (local, _) = partition(frame, touch, wave, &order.cube, &maps, scales);
+    let (local, _) = partition(frame, touch, wave, &orders[at].cube, &maps, scales);
     frame.permute(&local)
+}
+
+/// What the static gaps settle for a pair: the position of its order in
+/// `orders`, or graded boxes on the moments by an order; each with the
+/// sub-maps' oscillatory moments by that order when they are at hand.
+enum Settled {
+    Order(usize, Option<Vec<Sums<Complex64>>>),
+    Partition(usize, Option<Vec<Sums<Complex64>>>),
+}
+
+/// The oscillatory moments by `order` on every sub-map of `touch`, and
+/// their total.
+fn on_maps(
+    frame: &PairFrame,
+    touch: Touch,
+    wave: Wave,
+    order: &SauterSchwab,
+) -> (Sums<Complex64>, Vec<Sums<Complex64>>) {
+    let maps: Vec<_> = order
+        .points(touch)
+        .chunks(order.cube.len())
+        .map(|map| frame.moments(wave, map))
+        .collect();
+    (maps.iter().fold(Sums::zero(), |t, m| t.plus(m)), maps)
+}
+
+/// The order of a checked pair at the wavenumber of `wave`: its own
+/// (`orders[1]`, `orders[0]` the order below) if its static gap meets
+/// [`STATIC_TOLERANCE`], else the first of the higher orders whose gap
+/// meets [`ESCALATED_TOLERANCE`] and is at most half the gap before it;
+/// graded boxes otherwise.
+fn settle_statics(frame: &PairFrame, touch: Touch, wave: Wave, orders: &[SauterSchwab]) -> Settled {
+    let order = &orders[1];
+    // The oscillatory and the static moments in one pass per sub-map.
+    let both: Vec<_> = order
+        .points(touch)
+        .chunks(order.cube.len())
+        .map(|map| frame.moments(Both(wave), map).split())
+        .collect();
+    let static_moments = |sums: Sums<f64>| sums.moments();
+    let mut previous = static_moments(both.iter().fold(Sums::zero(), |t, (_, s)| t.plus(s)));
+    let coarse = frame.moments(Static, orders[0].points(touch)).moments();
+    let mut last_gap = gap(&previous, &coarse, frame.block_scales(&previous));
+    let waves = || both.iter().map(|(w, _)| *w).collect();
+    if last_gap <= STATIC_TOLERANCE {
+        return Settled::Order(1, Some(waves()));
+    }
+    for (at, higher) in orders.iter().enumerate().skip(2) {
+        let fine = frame.moments(Static, higher.points(touch)).moments();
+        let next_gap = gap(&fine, &previous, frame.block_scales(&fine));
+        if next_gap <= ESCALATED_TOLERANCE && next_gap <= 0.5 * last_gap {
+            return Settled::Order(at, None);
+        }
+        (previous, last_gap) = (fine, next_gap);
+    }
+    Settled::Partition(1, Some(waves()))
 }
 
 /// A box with its moment sums.
