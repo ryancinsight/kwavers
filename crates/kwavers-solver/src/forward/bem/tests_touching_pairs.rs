@@ -335,6 +335,33 @@ fn jittered_cube_vertex_pair_meets_the_tolerance() {
     assert_cases(&[case], &phases, &SauterSchwab::new(32).unwrap());
 }
 
+/// A checked vertex pair of the same jittered cube (aspects 2.18 and 1.91)
+/// stays within half the tolerance: its static spread, 3.9e-6, passed the
+/// former moderate tolerance of 5e-6 while plain order 7 erred by 8.2e-6
+/// (a margin of 1.2×); at 3.5e-6 it is flagged and graded (kwavers #1921).
+#[test]
+fn checked_jittered_cube_vertex_pair_keeps_a_margin() {
+    let case: Case = (
+        "jittered cube, checked vertex",
+        [
+            [0.3297050035222522, 0.30868507491575986, 0.475557065858432],
+            [0.4963297234882004, 0.32659017746458935, 0.5125671388284717],
+            [0.49567946201201585, 0.4868681694348318, 0.49928555860824125],
+        ],
+        [
+            [0.4769489139326136, 0.18498061810762845, 0.35229888803244863],
+            [0.48421356700907453, 0.31495143893678446, 0.3293625922261288],
+            [0.4963297234882004, 0.32659017746458935, 0.5125671388284717],
+        ],
+        [5, 6, 1],
+    );
+    let reference = SauterSchwab::new(32).unwrap();
+    for phase in [0.0, 0.7, 4.5, 12.99] {
+        let err = ladder_error(&case, phase, &reference);
+        assert!(err <= 0.5 * PHASE_TOLERANCE, "phase {phase}: {err:.2e}");
+    }
+}
+
 /// Every touching pair of the triangles at a corner, on an edge and in the
 /// middle of a face of a cube's surface mesh of right-angled isosceles
 /// triangles (aspect 2, from split squares).

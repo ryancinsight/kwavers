@@ -89,7 +89,10 @@ pub(crate) const REGULAR_ASPECT: f64 = 1.75;
 /// aspect 1.75 to 6, folded right triangles and needles) at the ladder's
 /// switch phases, the pairs of aspect 1.75 to 2.2 that the spread passes
 /// err by at most 3.9e-6 (7.1e-6 for one edge pair of aspect 1.78 at phase
-/// 30.9, from the oscillation). Past 2.2 the passed pairs reach 1.0e-5 (an
+/// 30.9, from the oscillation); over eleven jittered cube meshes, six
+/// random families of aspect 1.75 to 2.2, split-quad cylinders and cube
+/// meshes at phases 0 to 46.4, those passed at [`MODERATE_SPREAD_TOLERANCE`]
+/// err by at most 5.2e-6. Past 2.2 the passed pairs reach 1.0e-5 (an
 /// edge pair of aspect 2.35 at phase 13) and coincident pairs 1.5e-5 (aspect
 /// 2.73), errors of the oscillation that the static spread does not see
 /// (kwavers #1921). Right-angled isosceles triangles (aspect 2, from split
@@ -111,11 +114,17 @@ const RIGHT_ANGLE_BAND: f64 = 1e-9;
 /// angle) by up to 5.6e-5. Level-3 icosphere pairs stay below 6.7e-7.
 pub(crate) const SPREAD_TOLERANCE: f64 = PHASE_TOLERANCE;
 /// [`SPREAD_TOLERANCE`] for checked pairs with an element past
-/// [`REGULAR_ASPECT`]. At [`SPREAD_TOLERANCE`] a vertex pair of aspects
-/// 2.13 and 2.09 passed with an error of 1.4e-5 at order 7; at half of it
-/// the passed pairs keep the bounds given at [`NEEDLE_ASPECT`], and the
-/// cube mesh's flagged pairs stay the same 5 of 46.
-pub(crate) const MODERATE_SPREAD_TOLERANCE: f64 = 0.5 * PHASE_TOLERANCE;
+/// [`REGULAR_ASPECT`]. Their error reaches about twice their spread (2.1×
+/// to 2.7× on the worst pairs of aspect 1.75 to 2.2): at
+/// [`SPREAD_TOLERANCE`] a vertex pair of aspects 2.13 and 2.09 passed with
+/// an error of 1.4e-5 at order 7, and at half of it a jittered-cube vertex
+/// pair of aspects 2.18 and 1.91 (spread 3.9e-6) with 8.2e-6, a margin of
+/// only 1.2×. At 0.35 of it the passed pairs of 970 jittered-cube pairs
+/// err by at most 5.3e-6 (phases 0 to 19.6 against composite order-16
+/// references), the regular cube meshes' flagged pairs stay the same 5 of
+/// 46 (their aspect-2 vertex pairs spread by 2.75e-6), and 410 instead of
+/// 338 of the 970 are graded.
+pub(crate) const MODERATE_SPREAD_TOLERANCE: f64 = 0.35 * PHASE_TOLERANCE;
 /// Summed indicator differences, relative to the pair's totals (the
 /// larger of the oscillatory and the static ones per box), at which the
 /// partition stops (graded needle and folded pairs then meet
