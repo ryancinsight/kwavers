@@ -1,13 +1,14 @@
 //! Parallel Monte Carlo launch and result assembly.
 
 use super::{tally::Fields, MonteCarloSolver};
+use aequitas_photon::systems::si::quantities::Dimensionless;
 use anyhow::Result;
 use moirai_parallel::{for_each_index_with, Adaptive};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use crate::optics::monte_carlo::config::SimulationConfig;
-use crate::optics::monte_carlo::interfaces::fresnel_reflectance;
+use crate::optics::monte_carlo::interfaces::{fresnel_reflectance, RefractivePair};
 use crate::optics::monte_carlo::result::MCResult;
 use crate::optics::monte_carlo::source::PhotonSource;
 use kwavers_grid::{Grid3D, GridDimensions};
@@ -50,7 +51,13 @@ impl MonteCarloSolver {
                 {
                     let n = sp.refractive_index();
                     if n > 1.0 + 1e-9 {
-                        photon.weight *= 1.0 - fresnel_reflectance(1.0, n, 1.0);
+                        let normal = RefractivePair {
+                            incident: Dimensionless::from_base(1.0),
+                            transmitted: Dimensionless::from_base(n),
+                        };
+                        let reflectance =
+                            fresnel_reflectance(normal, Dimensionless::from_base(1.0));
+                        photon.weight *= 1.0 - reflectance.into_base();
                     }
                 }
                 self.trace_photon(

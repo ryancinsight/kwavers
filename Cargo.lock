@@ -1971,10 +1971,12 @@ dependencies = [
 
 [[package]]
 name = "hyperion-photon-mc"
-version = "0.5.0"
-source = "git+https://github.com/ryancinsight/hyperion#763ff66a9f5e2af2a52b2a64f1032212c7105bb1"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3acd70c6dd023b287318b6b8017bff7d26c9927ca480fc292856a3d33c30ab27"
 dependencies = [
  "aequitas 0.11.0",
+ "eunomia 0.13.6",
  "gaia-cartesian 0.3.0",
  "rand 0.8.8",
 ]
@@ -2149,11 +2151,11 @@ checksum = "791930b43c0d5973160d90a8f3894509f2b273430f5c5c73b668636d0287c5c0"
 
 [[package]]
 name = "iris-plot-html"
-version = "0.2.0"
+version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "51135dea2f4ebdbb0b09173619a13a29b745caf02bbb530e41c6c365ab597626"
+checksum = "4ec18fe7e96d6ff06b30ce9806c805d88e8f35d124ee1bf6ed960091a8c3fd3b"
 dependencies = [
- "iris-viz 0.2.6",
+ "iris-viz 0.2.7",
  "serde",
  "serde_json",
 ]
@@ -2166,9 +2168,9 @@ checksum = "da27a501d3867d51bd062c239002d39f5fdb5f43b6840b1dae88cebfdfecebe1"
 
 [[package]]
 name = "iris-viz"
-version = "0.2.6"
+version = "0.2.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "60514a6c45b564bb3aaaa795ead64162fa9f79a37f179c81b9277b125eb10620"
+checksum = "17574b80f137aa4bcdf15bff67bed3ec3ac6bbfdc70c8d46e582897807ea73ee"
 dependencies = [
  "aequitas 0.11.0",
  "eunomia 0.13.6",
@@ -2580,7 +2582,7 @@ dependencies = [
  "gaia-cartesian 0.1.8",
  "horae-civil-time",
  "iris-plot-html",
- "iris-viz 0.2.6",
+ "iris-viz 0.2.7",
  "kwavers-core",
  "kwavers-field",
  "kwavers-grid",

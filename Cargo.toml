@@ -7,9 +7,9 @@ aequitas = { version = "0.5.0", default-features = false, features = ["std", "se
 # The published quantity protocol reader and `Dimensioned<D>` adapter.
 aequitas_python = { package = "aequitas-python", version = "0.1.0" }
 asclepius = { version = "0.5.0", default-features = false, features = ["std"] }
-# Hyperion 0.5 exposes Aequitas 0.11 in its packet and observer API.
+# Hyperion photon MC 0.6 exposes Aequitas 0.11 in its packet and observer API.
 aequitas-photon = { package = "aequitas", version = "0.11.0", default-features = false }
-hyperion-photon-mc = { version = "0.5.0", git = "https://github.com/ryancinsight/hyperion" }
+hyperion-photon-mc = "0.6.0"
 hyperion = { package = "hyperion-transport", version = "0.3.0" }
 proteus = { package = "proteus-mat", version = "0.3.0" }
 tyche-core = "0.6.0"
@@ -60,8 +60,8 @@ mnemosyne-heap = { version = "0.7.0" }
 mnemosyne = { version = "0.10.2", package = "mnemosyne-memory" }
 eunomia = { version = "0.12.1", default-features = false, features = ["std"] }
 numpy = "0.30"
-iris = { package = "iris-viz", version = "0.2.6" }
-iris-plot-html = "0.2.0"
+iris = { package = "iris-viz", version = "0.2.7" }
+iris-plot-html = "0.2.1"
 horae-civil-time = "0.1.0"
 horae-time = "0.4.0"
 

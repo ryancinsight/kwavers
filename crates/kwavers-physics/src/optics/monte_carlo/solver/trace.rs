@@ -8,7 +8,9 @@ use aequitas_photon::systems::si::quantities::{Dimensionless, Length};
 
 use hyperion_photon_mc::{
     photon::Photon,
-    transport::{Boundary, Cell, End, Estimator, Grid, Material, Medium, PreparedGrid},
+    transport::{
+        Boundary, Cell, End, Estimator, Grid, Material, Medium, PreparedGrid, TraceLimits,
+    },
 };
 use rand::Rng;
 use std::sync::atomic::AtomicU64;
@@ -86,10 +88,10 @@ impl MonteCarloSolver {
                 &medium,
                 fields,
                 mode,
-                [
-                    config.max_steps,
-                    config.max_steps.saturating_mul(fields.shape.iter().sum()),
-                ],
+                TraceLimits {
+                    collisions: config.max_steps,
+                    faces: config.max_steps.saturating_mul(fields.shape.iter().sum()),
+                },
                 rng,
             )
             .expect("valid optical transport")

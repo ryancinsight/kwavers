@@ -1,6 +1,8 @@
 use aequitas_photon::systems::si::quantities::{Dimensionless, Length};
 use hyperion_photon_mc::photon::Photon;
-use hyperion_photon_mc::scatter::{get_perpendicular, normalize, sample_isotropic_direction};
+use hyperion_photon_mc::scatter::{
+    cross, get_perpendicular, normalize, sample_isotropic_direction,
+};
 use kwavers_core::constants::numerical::TWO_PI;
 use rand::Rng;
 
@@ -52,7 +54,7 @@ impl PhotonSource {
         match self {
             Self::PencilBeam { origin, direction } => Photon {
                 position: origin.map(Length::from_base),
-                direction: normalize(*direction).map(Dimensionless::from_base),
+                direction: normalize(direction.map(Dimensionless::from_base)),
                 weight: Dimensionless::from_base(1.),
             },
 
@@ -66,9 +68,10 @@ impl PhotonSource {
                 let theta = TWO_PI * rng.gen::<f64>();
 
                 // Perpendicular directions to beam
-                let dir_norm = normalize(*direction);
+                let dir_norm = normalize(direction.map(Dimensionless::from_base));
                 let perp1 = get_perpendicular(dir_norm);
-                let perp2 = hyperion_photon_mc::scatter::cross(dir_norm, perp1);
+                let perp2 = cross(dir_norm, perp1).map(Dimensionless::into_base);
+                let perp1 = perp1.map(Dimensionless::into_base);
 
                 let offset = [
                     (r * theta.cos()).mul_add(perp1[0], r * theta.sin() * perp2[0]),
@@ -83,17 +86,16 @@ impl PhotonSource {
                         origin[2] + offset[2],
                     ]
                     .map(Length::from_base),
-                    direction: dir_norm.map(Dimensionless::from_base),
+                    direction: dir_norm,
                     weight: Dimensionless::from_base(1.),
                 }
             }
 
             Self::Isotropic { origin } => {
                 // Sample uniformly on unit sphere
-                let dir = sample_isotropic_direction(rng);
                 Photon {
                     position: origin.map(Length::from_base),
-                    direction: dir.map(Dimensionless::from_base),
+                    direction: sample_isotropic_direction(rng),
                     weight: Dimensionless::from_base(1.),
                 }
             }
