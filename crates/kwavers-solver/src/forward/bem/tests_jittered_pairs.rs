@@ -190,3 +190,112 @@ fn jittered_cube_vertex_pair_of_aspects_two_and_a_half_meets_the_tolerance() {
     phases.extend(switch_phases(16.3));
     assert_cases(&[case], &phases, &SauterSchwab::new(32).unwrap());
 }
+
+/// An edge pair of a cube mesh jittered by 0.2 of the side (seed 65;
+/// aspects 1.54 and 1.71, so plain on the ladder) meets the tolerance at
+/// the top of every band from order 11 on, where the ladder's own order
+/// errs by 1.1e-5 to 1.3e-5 from the oscillation (kwavers #1921).
+#[test]
+fn jittered_cube_edge_pair_meets_the_tolerance_at_the_top_of_every_band() {
+    let case: Case = (
+        "jittered cube, regular edge pair",
+        [
+            [
+                -0.48223653299110614,
+                -0.4783764364687035,
+                -0.4993695307406077,
+            ],
+            [
+                -0.4964563281966046,
+                -0.4796999113380516,
+                -0.31631094178126784,
+            ],
+            [
+                -0.4914612364414171,
+                -0.35997069559444395,
+                -0.3597037462080338,
+            ],
+        ],
+        [
+            [
+                -0.4964563281966046,
+                -0.4796999113380516,
+                -0.31631094178126784,
+            ],
+            [
+                -0.5048029538113895,
+                -0.3507347373728213,
+                -0.15627093845820833,
+            ],
+            [
+                -0.4914612364414171,
+                -0.35997069559444395,
+                -0.3597037462080338,
+            ],
+        ],
+        [1, 5, 2],
+    );
+    let phases = [27.19, 30.89, 34.59, 38.49, 42.49, 46.39];
+    assert_cases(&[case], &phases, &SauterSchwab::new(32).unwrap());
+}
+
+/// A vertex pair of a cube mesh jittered by 0.25 of the side (seed 70;
+/// aspects 2.07 and 1.31) meets the tolerance at high phases: its static
+/// gaps shrink slowly from order to order (2.3e-5 at order 13, 1.2e-5 at
+/// 14), while the errors stall (1.0e-5 and 1.2e-5 at phase 27.2), so an
+/// escalation that accepted a gap below 1.5e-5 erred by 2.0e-5 at phase
+/// 34.6 (kwavers #1921).
+#[test]
+fn jittered_cube_vertex_pair_with_stalling_gaps_meets_the_tolerance() {
+    let case: Case = (
+        "jittered cube, stalling vertex pair",
+        [
+            [-0.3009230655745992, 0.45878637928896643, -0.529470098408952],
+            [
+                -0.20176746023604908,
+                0.47624967496300435,
+                -0.3123968554927869,
+            ],
+            [
+                -0.15770549536137457,
+                0.5217241784616942,
+                -0.4620563216862967,
+            ],
+        ],
+        [
+            [
+                -0.33004805269357046,
+                0.37195546965677356,
+                -0.5225735854648093,
+            ],
+            [
+                -0.15770549536137457,
+                0.5217241784616942,
+                -0.4620563216862967,
+            ],
+            [-0.1351678095911195, 0.30866289962510285, -0.534520473216768],
+        ],
+        [5, 2, 6],
+    );
+    let phases = [0.0, 3.6, 27.2, 30.9, 34.6];
+    assert_cases(&[case], &phases, &SauterSchwab::new(32).unwrap());
+}
+
+/// A coincident pair of a cube mesh jittered by 0.25 of the side (seed 74;
+/// aspect 3.92) meets the tolerance: its static gap at order 8, 1.4e-5,
+/// passed a tolerance of 1.5e-5 while order 8 erred by 1.9e-5 (the gaps
+/// stagnate: 2.7e-5 at order 9) (kwavers #1921).
+#[test]
+fn jittered_cube_coincident_pair_of_aspect_four_meets_the_tolerance() {
+    let x = [
+        [0.3014920586888593, 0.30642957424381445, 0.4867914323226452],
+        [0.5273872374188108, 0.37114243940902664, 0.4838295232276677],
+        [0.5374210709332302, 0.46365661345267617, 0.4677753915699594],
+    ];
+    let case: Case = ("jittered cube, coincident of aspect 3.92", x, x, [0, 1, 2]);
+    assert_cases(
+        &[case],
+        &[0.0, 3.6, 12.99, 13.0],
+        &SauterSchwab::new(32).unwrap(),
+    );
+}
