@@ -28,13 +28,12 @@ fn rotate(p: [f64; 3], axis: [f64; 3], angle: f64) -> [f64; 3] {
     [0, 1, 2].map(|c| p[c] * cos + cross[c] * sin + axis[c] * along)
 }
 
-/// An edge pair folded to a wedge of exactly 90° takes one path however
-/// the pair sits in space: rounding leaves the fold's cosine at ~1e-16 of
-/// either sign, which before decided between graded and checked boxes at
-/// cube edges. Folds sharper than a right angle by 0.1° are still graded,
-/// and flatter ones checked.
+/// An edge pair of shape-regular elements is probed when folded to a
+/// wedge of 120° or less, whichever way rounding leaves the cosine of a
+/// right-angled fold (~1e-16 of either sign, which before decided between
+/// graded and checked boxes at cube edges), and plain when flatter.
 #[test]
-fn right_angled_folds_take_one_path() {
+fn folds_take_one_path_in_any_orientation() {
     let x = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.3, 0.8, 0.0]];
     let fold = |degrees: f64, axis: [f64; 3], angle: f64| {
         // Exactly perpendicular before the rotation at 90°.
@@ -47,6 +46,7 @@ fn right_angled_folds_take_one_path() {
         let turn = |p: [f64; 3]| rotate(p, axis, angle);
         grade(x.map(turn), y.map(turn), [1, 0, 5])
     };
+    let probed = Grading::Probed { shaped: false };
     let mut signs = [0usize; 2];
     for i in 0..200 {
         let t = f64::from(i);
@@ -57,9 +57,14 @@ fn right_angled_folds_take_one_path() {
             theta.cos(),
         ];
         let angle = 0.113 * t;
-        assert_eq!(fold(90.0, axis, angle), Grading::Checked, "rotation {i}");
-        assert_eq!(fold(89.9, axis, angle), Grading::Graded, "rotation {i}");
-        assert_eq!(fold(90.1, axis, angle), Grading::Checked, "rotation {i}");
+        for degrees in [30.0, 89.9, 90.0, 90.1, 119.9] {
+            assert_eq!(
+                fold(degrees, axis, angle),
+                probed,
+                "{degrees}° rotation {i}"
+            );
+        }
+        assert_eq!(fold(120.1, axis, angle), Grading::Plain, "rotation {i}");
         // The rounded cosine of the right angle takes both signs.
         let turn = |p: [f64; 3]| rotate(p, axis, angle);
         let (a, b) = (turn(x[0]), turn(x[1]));
@@ -75,13 +80,11 @@ fn right_angled_folds_take_one_path() {
 }
 
 /// Every touching pair on a cube's surface mesh of right-angled isosceles
-/// triangles (aspect 2, from split squares) is checked or plain, never
-/// graded outright: the static gap picks the few that need graded boxes
-/// (`tests_touching_pairs.rs`). Before, every such pair was graded, which
-/// made Galerkin assembly on a 1,728-triangle cube 13–28 % slower than
-/// with the former 4-D rules.
+/// triangles (aspect 2, from split squares) is probed or plain, never
+/// partitioned outright: the static gaps pick the few that need more than
+/// the ladder's order (`tests_touching_pairs.rs`).
 #[test]
-fn right_isosceles_cube_pairs_are_not_graded_outright() {
+fn right_isosceles_cube_pairs_are_not_partitioned_outright() {
     let (v, f) = cube(3);
     let corners = |t: [usize; 3]| t.map(|i| v[i]);
     let mut count = 0;
@@ -98,7 +101,7 @@ fn right_isosceles_cube_pairs_are_not_graded_outright() {
             }
             assert_ne!(
                 grade(corners(*test), corners(*t), ids),
-                Grading::Graded,
+                Grading::Partitioned,
                 "{test:?} with {t:?}"
             );
             count += 1;

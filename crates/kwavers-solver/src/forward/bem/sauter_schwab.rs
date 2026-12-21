@@ -112,6 +112,14 @@ pub(crate) fn order_for_phase(phase: f64) -> usize {
 /// (`sauter_schwab_graded.rs`) before it is integrated on graded boxes.
 pub(crate) const ESCALATION: usize = 3;
 
+/// Factor on the phase of a probed pair with an element past
+/// `sauter_schwab_graded::REGULAR_ASPECT`: the ladder was calibrated on
+/// shape-regular pairs, and at the top of the order-7 band such pairs err
+/// by up to 8.2e-6 from the oscillation alone (an edge pair of aspects
+/// 1.94 and 1.82 at phase 12.99, against 3.3e-6 at 12.0; kwavers #1921),
+/// so they take the next order 5 % earlier.
+pub(crate) const SHAPED_PHASE: f64 = 1.05;
+
 /// The Sauter–Schwab rules of every angular order from the one below the
 /// ladder up to [`ESCALATION`] orders past the one that the largest phase
 /// of a mesh needs.
@@ -132,21 +140,23 @@ pub(crate) struct PairRules<'a> {
     rules: &'a [SauterSchwab],
     /// The position of the pair's order.
     at: usize,
+    /// The position for the phase times [`SHAPED_PHASE`].
+    shaped: usize,
     adaptive: bool,
 }
 
 impl<'a> PairRules<'a> {
-    /// The pair's own order.
+    /// The pair's own order (`shaped`: for a pair past the regular aspect).
     #[must_use]
-    pub(crate) fn order(&self) -> &'a SauterSchwab {
-        &self.rules[self.at]
+    pub(crate) fn order(&self, shaped: bool) -> &'a SauterSchwab {
+        &self.rules[self.position(shaped)]
     }
 
-    /// The orders from the one below the pair's own up to [`ESCALATION`]
-    /// above it.
+    /// The orders from the one below the pair's own (`shaped`: for a pair
+    /// past the regular aspect) up to [`ESCALATION`] above it.
     #[must_use]
-    pub(crate) fn from(&self) -> &'a [SauterSchwab] {
-        let at = self.at;
+    pub(crate) fn from(&self, shaped: bool) -> &'a [SauterSchwab] {
+        let at = self.position(shaped);
         &self.rules[at.saturating_sub(1)..(at + ESCALATION + 1).min(self.rules.len())]
     }
 
@@ -154,6 +164,14 @@ impl<'a> PairRules<'a> {
     #[must_use]
     pub(crate) fn adaptive(&self) -> bool {
         self.adaptive
+    }
+
+    fn position(&self, shaped: bool) -> usize {
+        if shaped {
+            self.shaped
+        } else {
+            self.at
+        }
     }
 }
 
@@ -163,13 +181,15 @@ impl SauterSchwabLadder {
     /// # Errors
     /// Returns a numerical error if a Gauss–Legendre rule cannot be built.
     pub(crate) fn new(max_phase: f64) -> KwaversResult<Self> {
-        let top = rung(max_phase).unwrap_or_else(|| {
-            tracing::warn!(
-                max_phase,
-                max_order = MAX_ORDER,
-                "BEM: touching element pairs with phase k·(D_x + D_y) up to {max_phase:.1} exceed \
-                 the Sauter–Schwab rules' accuracy limit; refine the mesh"
-            );
+        let top = rung(max_phase * SHAPED_PHASE).unwrap_or_else(|| {
+            if rung(max_phase).is_none() {
+                tracing::warn!(
+                    max_phase,
+                    max_order = MAX_ORDER,
+                    "BEM: touching element pairs with phase k·(D_x + D_y) up to {max_phase:.1} \
+                     exceed the Sauter–Schwab rules' accuracy limit; refine the mesh"
+                );
+            }
             ANGULAR_LADDER.len() - 1
         });
         let first = ANGULAR_LADDER[0].0 - 1;
@@ -195,23 +215,28 @@ impl SauterSchwabLadder {
     /// The rules of the lowest order (for pairs that use none).
     #[must_use]
     pub(crate) fn base(&self) -> PairRules<'_> {
-        self.pair(0)
+        self.pair(0, 0)
     }
 
     /// The rules for a touching pair with the phase spread `phase`; the
     /// highest of the ladder past its largest phase.
     #[must_use]
     pub(crate) fn for_phase(&self, phase: f64) -> PairRules<'_> {
-        self.pair(rung(phase).unwrap_or(ANGULAR_LADDER.len() - 1))
+        let last = ANGULAR_LADDER.len() - 1;
+        self.pair(
+            rung(phase).unwrap_or(last),
+            rung(phase * SHAPED_PHASE).unwrap_or(last),
+        )
     }
 
-    fn pair(&self, at: usize) -> PairRules<'_> {
+    fn pair(&self, at: usize, shaped: usize) -> PairRules<'_> {
         // Position 0 of an adaptive ladder is the order below the first rung.
         let offset = usize::from(self.adaptive);
         let last = self.rules.len() - 1;
         PairRules {
             rules: &self.rules,
             at: (at + offset).min(last),
+            shaped: (shaped + offset).min(last),
             adaptive: self.adaptive,
         }
     }

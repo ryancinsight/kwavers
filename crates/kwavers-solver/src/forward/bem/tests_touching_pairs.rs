@@ -312,11 +312,13 @@ fn cube_pairs() -> Vec<Case> {
 /// The touching pairs of a right-isosceles cube mesh meet the tolerance
 /// against order 32 at every switch up to phase 16.3, and only those whose
 /// static gap exceeds the tolerance leave the plain rule of their order:
-/// the others equal it to rounding. The former 4-D rules erred by up to
-/// 2.7e-4 on such pairs (kwavers #1921).
+/// the others equal it to rounding. The former 4-D rules erred by up to 2.7e-4
+/// on such pairs (kwavers #1921).
 #[test]
 fn right_isosceles_cube_pairs_meet_the_tolerance_and_leave_the_ladder_only_when_flagged() {
-    use crate::forward::bem::sauter_schwab_graded::{static_gap, STATIC_TOLERANCE};
+    use crate::forward::bem::sauter_schwab_graded::{
+        grading, static_gap, Grading, STATIC_TOLERANCE,
+    };
     use crate::forward::bem::touching_moments::PairFrame;
     let cases = cube_pairs();
     let reference = SauterSchwab::new(32).unwrap();
@@ -334,11 +336,13 @@ fn right_isosceles_cube_pairs_meet_the_tolerance_and_leave_the_ladder_only_when_
         };
         let rules = ladder.for_phase(1.0);
         let flat_self = touch == Touch::Coincident;
-        let points = rules.order().points(touch);
-        let plain = singular_moments(1.0, &x, &y, orders, points, flat_self);
+        let shaped = grading(&x, &y, touch, orders) == Grading::Probed { shaped: true };
+        let order = rules.order(shaped);
+        let plain = singular_moments(1.0, &x, &y, orders, order.points(touch), flat_self);
         let frame = PairFrame::new(&x, &y, orders, flat_self);
-        let flag = !flat_self
-            && static_gap(&frame, rules.from()[0].points(touch), points) > STATIC_TOLERANCE;
+        let probed = matches!(grading(&x, &y, touch, orders), Grading::Probed { .. });
+        let flag =
+            probed && static_gap(&frame, touch, &rules.from(shaped)[0], order) > STATIC_TOLERANCE;
         let got = pair_moments(1.0, &x, &y, relation, rules);
         if flag {
             flagged += 1;
