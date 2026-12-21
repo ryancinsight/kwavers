@@ -174,31 +174,23 @@ fn steepest_descent_search(
     if accepted.is_some() {
         return Ok(accepted);
     }
-    full_gradient_search(start, initial_step, max_trials, project, objective)
+    full_gradient_search(start, |direction| {
+        armijo_backtrack(start, direction, initial_step, max_trials, project, objective)
+    })
 }
 
 /// One normalized retry along the negative full gradient. A failed unit
 /// quasi-Newton step must not set the physical scale of this retry.
 pub(super) fn full_gradient_search(
     start: &SearchStart<'_>,
-    initial_step: f64,
-    max_trials: usize,
-    project: &dyn Fn(&mut Array3<f64>),
-    objective: &mut TrialObjective<'_>,
+    retry: impl FnOnce(&Array3<f64>) -> KwaversResult<Option<AcceptedStep>>,
 ) -> KwaversResult<Option<AcceptedStep>> {
     let g_max = start.gradient.iter().fold(0.0_f64, |a, &g| a.max(g.abs()));
     if !(g_max > f64::MIN_POSITIVE && g_max.is_finite()) {
         return Ok(None);
     }
     let steepest = start.gradient / g_max;
-    let accepted = armijo_backtrack(
-        start,
-        &steepest,
-        initial_step,
-        max_trials,
-        project,
-        objective,
-    )?;
+    let accepted = retry(&steepest)?;
     if accepted.is_some() {
         log::info!(
             "FWI line search: the initial direction gave no sufficient decrease of the \

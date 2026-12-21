@@ -20,15 +20,16 @@
 //! - Métivier, L., & Brossier, R. (2016). "The SEISCOPE optimization toolbox."
 //!   *Geophysics*, 81(2), F1–F15.
 
-use super::super::search::{admissible, armijo_backtrack, SearchStart};
+use super::super::search::{
+    admissible, armijo_backtrack, full_gradient_search, AcceptedStep, SearchStart,
+};
 use super::super::{geometry::FwiGeometry, FwiProcessor};
 use kwavers_core::error::{KwaversError, KwaversResult, ValidationError};
 use kwavers_grid::Grid;
-use kwavers_math::linear_algebra::NumericOps;
 use leto::Array3;
 use leto_ops::application::optimization::LbfgsMemory;
 
-/// Maximum Armijo backtracking halvings per outer L-BFGS iteration.
+/// Trials per L-BFGS direction, including the initial candidate.
 const MAX_LINE_SEARCH: usize = 12;
 
 impl FwiProcessor {
@@ -94,56 +95,18 @@ impl FwiProcessor {
             self.objective_and_gradient(&model, observed_data, geometry, grid, &priors)?;
         let mut g: Vec<f64> = pass.preconditioned.iter().copied().collect();
 
-        // Convergence is judged RELATIVE to the initial gradient norm: the FWI
-        // gradient magnitude is problem-scale-dependent (e.g. the self-adjoint
-        // engine's dt²·ρc² source injection yields ‖g‖∞ ~ 1e-18 for unit-amplitude
-        // data), so an absolute floor would falsely report "zero gradient" and
-        // stall immediately. A finite, strictly-positive `g0_inf` is guaranteed by
-        // the non-stationary-start check below.
-        let g0_inf = inf_norm(&g);
+        // The smoother can annihilate a nonstationary mode. Only the
+        // full gradient can establish relative stationarity, even when
+        // the self-adjoint source scaling makes its magnitude tiny.
+        let g0_inf = gradient_norm(&pass.gradient)?;
         const GRAD_REL_TOL: f64 = 1e-8;
-        if g0_inf <= f64::MIN_POSITIVE {
-            log::info!("FWI(L-BFGS): initial gradient is identically zero, stopping");
-            return Ok(model);
-        }
-
         for iteration in 0..self.parameters.max_iterations {
-            let g_inf = inf_norm(&g);
+            let g_inf = gradient_norm(&pass.gradient)?;
             if g_inf <= GRAD_REL_TOL * g0_inf {
-                log::info!(
-                    "FWI(L-BFGS) iter {iteration}: gradient reduced below {GRAD_REL_TOL:e}·‖g₀‖∞, stopping"
-                );
+                log::info!("FWI(L-BFGS) iter {iteration}: gradient tolerance met");
                 break;
             }
 
-            // Search direction d = −H·g (steepest descent on the first step).
-            let dir = mem.direction(&g);
-            let gd = f64::dot_product(&g, &dir)
-                .expect("invariant: a direction has the gradient's length");
-            // directional derivative; < 0 for a descent dir
-            if gd >= 0.0 {
-                log::info!(
-                    "FWI(L-BFGS) iter {iteration}: non-descent direction (gᵀd={gd:.3e}); stopping"
-                );
-                break;
-            }
-
-            // First iteration: scale the steepest step to the configured step
-            // size; afterwards the L-BFGS scaling carries the units → try α = 1.
-            let step = if mem.is_empty() {
-                (self.parameters.step_size / g_inf).max(f64::MIN_POSITIVE)
-            } else {
-                1.0
-            };
-
-            // Projected Armijo on Φ along P(m + α·d) (see `search`). A trial the
-            // forward solver cannot integrate is a *bad step*, not a failed
-            // inversion: `apply_model_constraints` clamps to a broad physical
-            // range (750–6000 m/s), far wider than the range any single `dt` is
-            // CFL-stable for, so a large first step can outrun the time step.
-            // Such a trial has an infinite objective and is halved (KW-FWI-082);
-            // a shape mismatch or a numerical fault still propagates.
-            let ascent = reshape(dim, dir.iter().map(|d| -d).collect())?;
             let start = SearchStart {
                 model: &model,
                 objective: pass.objective,
@@ -154,13 +117,22 @@ impl FwiProcessor {
                     admissible(self.compute_objective(trial, observed_data, geometry, grid))?;
                 Ok(misfit.map(|j| j + priors.energy(trial)))
             };
-            let accepted = armijo_backtrack(
+            let accepted = search_with_restart(
                 &start,
-                &ascent,
-                step,
-                MAX_LINE_SEARCH,
-                &Self::apply_model_constraints,
-                &mut objective,
+                &mut mem,
+                memory,
+                &g,
+                self.parameters.step_size,
+                |direction, step| {
+                    armijo_backtrack(
+                        &start,
+                        direction,
+                        step,
+                        MAX_LINE_SEARCH,
+                        &Self::apply_model_constraints,
+                        &mut objective,
+                    )
+                },
             )?;
             let Some(accepted) = accepted else {
                 log::info!(
@@ -182,7 +154,7 @@ impl FwiProcessor {
             )?;
             let g_new: Vec<f64> = new_pass.preconditioned.iter().copied().collect();
 
-            // s = xₖ₊₁ − xₖ,  y = ∇Jₖ₊₁ − ∇Jₖ.
+            // s = xₖ₊₁ − xₖ,  y = gₖ₊₁ − gₖ.
             let s: Vec<f64> = accepted
                 .model
                 .iter()
@@ -193,7 +165,7 @@ impl FwiProcessor {
             mem.push(s, y);
 
             let relative_change =
-                (pass.objective - new_pass.objective).abs() / pass.objective.max(f64::EPSILON);
+                (pass.objective - new_pass.objective).abs() / pass.objective.abs().max(f64::MIN_POSITIVE);
             log::info!(
                 "FWI(L-BFGS) iter {iteration}: Φ={:.6e} step={:.6e} ‖g‖∞={g_inf:.3e}",
                 pass.objective,
@@ -218,6 +190,42 @@ impl FwiProcessor {
     }
 }
 
+/// Try Leto's proposal only if it descends the *full* objective. A
+/// rejected proposal retires every old secant before the one allowed
+/// steepest retry. Only an accepted displacement can start a new history.
+fn search_with_restart(
+    start: &SearchStart<'_>,
+    history: &mut LbfgsMemory,
+    capacity: usize,
+    g: &[f64],
+    initial_step: f64,
+    mut search: impl FnMut(&Array3<f64>, f64) -> KwaversResult<Option<AcceptedStep>>,
+) -> KwaversResult<Option<AcceptedStep>> {
+    let mut direction = history.direction(g);
+    let slope = start
+        .gradient
+        .iter()
+        .zip(&direction)
+        .map(|(a, b)| a * b)
+        .sum::<f64>();
+    if slope.is_finite() && slope < 0.0 {
+        let step = if history.is_empty() {
+            initial_step / g.iter().fold(0.0_f64, |a, x| a.max(x.abs()))
+        } else {
+            1.0
+        };
+        // Leto returns d for m + αd. The projected search subtracts αp.
+        direction.iter_mut().for_each(|x| *x = -*x);
+        let ascent = reshape(start.model.shape(), direction)?;
+        if let Some(accepted) = search(&ascent, step)? {
+            return Ok(Some(accepted));
+        }
+    }
+    // leto-ops 0.52 has no in-place reset. Rebuild only on failure.
+    *history = LbfgsMemory::new(capacity);
+    full_gradient_search(start, |gradient| search(gradient, initial_step))
+}
+
 /// `values` as a model of shape `dim`.
 fn reshape(dim: [usize; 3], values: Vec<f64>) -> KwaversResult<Array3<f64>> {
     Array3::from_shape_vec(dim, values).map_err(|e| {
@@ -227,7 +235,21 @@ fn reshape(dim: [usize; 3], values: Vec<f64>) -> KwaversResult<Array3<f64>> {
     })
 }
 
-#[inline]
-fn inf_norm(a: &[f64]) -> f64 {
-    a.iter().fold(0.0_f64, |m, &x| m.max(x.abs()))
+fn gradient_norm(gradient: &Array3<f64>) -> KwaversResult<f64> {
+    let mut norm = 0.0_f64;
+    for &value in gradient.iter() {
+        if !value.is_finite() {
+            return Err(KwaversError::Validation(
+                ValidationError::ConstraintViolation {
+                    message: "non-finite L-BFGS objective gradient".to_owned(),
+                },
+            ));
+        }
+        norm = norm.max(value.abs());
+    }
+    Ok(norm)
 }
+
+#[cfg(test)]
+#[path = "restart_tests.rs"]
+mod tests;
