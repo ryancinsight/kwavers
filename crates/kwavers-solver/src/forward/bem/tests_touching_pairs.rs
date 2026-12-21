@@ -416,8 +416,9 @@ fn right_isosceles_cube_pairs_meet_the_tolerance_and_grade_only_when_flagged() {
         let flat_self = touch == Touch::Coincident;
         let (plain, statics) =
             singular_moments(1.0, &x, &y, orders, rules.order.points(touch), flat_self);
-        let (tx, ty) = (Ordered::new(&x, orders.0), Ordered::new(&y, orders.1));
-        let chord = |a, b| sub(ty.offset(b), tx.offset(a));
+        let frame =
+            crate::forward::bem::touching_moments::PairFrame::new(&x, &y, orders, flat_self);
+        let chord = |a, b| frame.chord(a, b);
         let flag = !flat_self
             && spread_exceeds(
                 touch,

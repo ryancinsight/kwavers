@@ -26,17 +26,17 @@
 //! elements are admissible whole (most of them) is integrated by the tensor
 //! product of the two rules directly.
 
-use kwavers_core::constants::numerical::FOUR_PI;
 use kwavers_math::fft::Complex64;
 
 use super::geometry::{add, dot, norm_sq, point_to_triangle_distance, scale, sub, FlatTriangle};
 use super::integrals::{element_moments, panel_moments, Admissibility};
 use super::kernels::{layer_kernels, ADJOINT, DOUBLE, SINGLE};
 use super::quadrature::{map_to_triangle, QuadPoint};
-use super::sauter_schwab::{radial_moments, PairPoint, PairRules, Touch};
+use super::sauter_schwab::{PairPoint, PairRules, Touch};
 use super::sauter_schwab_graded::{
     add_statics, graded_points, grading, spread_exceeds, Grading, Statics,
 };
+use super::touching_moments::{PairFrame, Wave};
 use super::triangle_rules::MAX_RULE_POINTS;
 
 /// Pair moments of `[S, K, K']`, indexed `[kernel][test node][trial node]`.
@@ -128,8 +128,8 @@ pub(crate) fn pair_moments(
         PairRelation::Disjoint => return disjoint_moments(k, test, trial),
     };
     let flat_self = touch == Touch::Coincident;
-    let (tx, ty) = (Ordered::new(test, orders.0), Ordered::new(trial, orders.1));
-    let chord = |x, y| sub(ty.offset(y), tx.offset(x));
+    let frame = PairFrame::new(test, trial, orders, flat_self);
+    let chord = |x, y| frame.chord(x, y);
     let normals = [test.normal, trial.normal];
     match grading(test, trial, touch, orders) {
         Grading::Plain => {
@@ -148,30 +148,6 @@ pub(crate) fn pair_moments(
     singular_moments(k, test, trial, orders, &points, flat_self).0
 }
 
-/// A flat triangle with its vertices reordered for a reference pair rule.
-struct Ordered {
-    first: [f64; 3],
-    second: [f64; 3],
-    twice_area: f64,
-}
-
-impl Ordered {
-    fn new(triangle: &FlatTriangle, order: [usize; 3]) -> Self {
-        let q = order.map(|i| triangle.corners[i]);
-        Self {
-            first: sub(q[1], q[0]),
-            second: sub(q[2], q[1]),
-            twice_area: 2.0 * triangle.area,
-        }
-    }
-
-    /// `x − Q₀` at the reference point `p`.
-    #[inline]
-    fn offset(&self, p: [f64; 2]) -> [f64; 3] {
-        add(scale(self.first, p[0]), scale(self.second, p[1]))
-    }
-}
-
 /// Sauter–Schwab pair moments on the angular points `rule`, the radial
 /// direction integrated in closed form (`sauter_schwab.rs`), and the rule's
 /// static totals (`sauter_schwab_graded.rs`; empty on one flat triangle).
@@ -181,84 +157,23 @@ fn singular_moments(
     k: f64,
     test: &FlatTriangle,
     trial: &FlatTriangle,
-    (x_order, y_order): ([usize; 3], [usize; 3]),
+    orders: ([usize; 3], [usize; 3]),
     rule: &[PairPoint],
     flat_self: bool,
 ) -> (PairMoments, Statics) {
-    let tx = Ordered::new(test, x_order);
-    let ty = Ordered::new(trial, y_order);
-    let scale_area = tx.twice_area * ty.twice_area / FOUR_PI;
-    let (n_x, n_y) = (test.normal, trial.normal);
-    // Moments in the local vertex orders, permuted once at the end.
-    let mut local = [[[Complex64::ZERO; 3]; 3]; 3];
+    let frame = PairFrame::new(test, trial, orders, flat_self);
     let mut statics: Statics = ([0.0; 3], [0.0; 3]);
-    // 1/κ = 1/(kρ); infinite at k = 0, where κ stays below the series limit.
-    let inverse_k = 1.0 / k;
-    for &(alpha, beta, w) in rule {
-        let d = sub(ty.offset(beta), tx.offset(alpha));
-        let rho = norm_sq(d).sqrt();
-        if rho == 0.0 {
-            continue;
-        }
-        let kappa = k * rho;
-        let inverse = 1.0 / rho;
-        let i = radial_moments(kappa, inverse * inverse_k);
-        // λ_a(ξα) = δ_{a0} + ξ q_a(α).
-        let (qx, qy) = (slope(alpha), slope(beta));
-        let weight = w * scale_area * inverse;
-        let single = [i[1], i[2], i[3]].map(|m| m * weight);
-        add_shape_moments(&mut local[SINGLE], single, qx, qy);
-        if !flat_self {
-            let ik = Complex64::new(0.0, kappa);
-            let layer = weight * inverse * inverse;
-            let m = [0, 1, 2].map(|j| ik * i[j + 1] - i[j]);
-            let (dy, dx) = (dot(d, n_y), dot(d, n_x));
-            add_statics(&mut statics, w, inverse, [dy, dx]);
-            let (cy, cx) = (layer * dy, -layer * dx);
-            add_shape_moments(&mut local[DOUBLE], m.map(|v| v * cy), qx, qy);
-            add_shape_moments(&mut local[ADJOINT], m.map(|v| v * cx), qx, qy);
-        }
-    }
-    let mut out = [[[Complex64::ZERO; 3]; 3]; 3];
-    for (block, part) in out.iter_mut().zip(&local) {
-        for (a, row) in part.iter().enumerate() {
-            for (b, &v) in row.iter().enumerate() {
-                block[x_order[a]][y_order[b]] = v;
+    if !flat_self {
+        for &(alpha, beta, w) in rule {
+            let d = frame.chord(alpha, beta);
+            let rho = norm_sq(d).sqrt();
+            if rho > 0.0 {
+                let normal_parts = [dot(d, trial.normal), dot(d, test.normal)];
+                add_statics(&mut statics, w, 1.0 / rho, normal_parts);
             }
         }
     }
-    (out, statics)
-}
-
-/// The slopes `q` of the barycentric coordinates along a reference
-/// direction `p`: `λ(ξp) = (1, 0, 0) + ξ q`.
-#[inline]
-fn slope(p: [f64; 2]) -> [f64; 3] {
-    [-p[0], p[0] - p[1], p[1]]
-}
-
-/// Add `∫₀¹ λ_a(ξα) λ_b(ξβ) f(ξ) dξ` for every a, b, given the moments
-/// `m_j = ∫₀¹ ξ^j f(ξ) dξ` (j = 0, 1, 2) and the slopes `qx`, `qy`:
-/// `δ_{a0}δ_{b0} m₀ + (δ_{a0} qy_b + δ_{b0} qx_a) m₁ + qx_a qy_b m₂`.
-#[inline]
-fn add_shape_moments(
-    block: &mut [[Complex64; 3]; 3],
-    m: [Complex64; 3],
-    qx: [f64; 3],
-    qy: [f64; 3],
-) {
-    for (a, row) in block.iter_mut().enumerate() {
-        let mut along = m[2] * qx[a];
-        let mut first = m[1] * qx[a];
-        if a == 0 {
-            along += m[1];
-            first += m[0];
-        }
-        for (entry, &q) in row.iter_mut().zip(&qy) {
-            *entry += along * q;
-        }
-        row[0] += first;
-    }
+    (frame.permute(&frame.moments(Wave::new(k), rule)), statics)
 }
 
 /// Pair moments of disjoint triangles: adaptive outer rule over the test
