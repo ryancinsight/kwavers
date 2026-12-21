@@ -141,6 +141,12 @@ impl Wave {
             inverse_k: 1.0 / k,
         }
     }
+
+    /// The wavenumber.
+    #[must_use]
+    pub(crate) fn k(self) -> f64 {
+        self.k
+    }
 }
 
 impl Radial for Wave {

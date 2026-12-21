@@ -50,8 +50,9 @@
 //! past the highest that a pair can settle, so every order is checked.
 //!
 //! A pair that no order settles, whose check fails, a coincident pair past
-//! [`COINCIDENT_ASPECT`] or a pair with an element past
-//! [`PARTITION_ASPECT`] is integrated on graded boxes: a box's
+//! [`COINCIDENT_ASPECT`], an edge pair past [`EDGE_ASPECT`] or folded to
+//! a wedge sharper than 60° ([`WEDGE_COSINE`]), or a pair with an element
+//! past [`PARTITION_ASPECT`], is integrated on graded boxes: a box's
 //! moments by the pair's order are compared with the sums over its halves
 //! along each direction, the box with the largest difference (the same
 //! norm, against the pair's moments) is halved along the direction where
@@ -60,7 +61,9 @@
 //! are returned (global adaptive cubature, Genz & Malik 1980; geometric
 //! grading as in Sauter & Schwab 2011, §5.3.2). Halving along one
 //! direction at a time grades the boxes towards the near-singular faces
-//! only, so the box count grows like log A.
+//! only, so the box count grows like log A. Up to [`OSCILLATION_PHASE`]
+//! the boxes are graded on the static moments, and the oscillatory ones
+//! summed over the final halves.
 //!
 //! # References
 //!
@@ -97,6 +100,14 @@ pub(crate) const PARTITION_ASPECT: f64 = 6.0;
 /// without a probe: at aspect 3.92 the static gaps stagnate (order 8 errs
 /// by 1.9e-5 with a gap of 1.4e-5, 2.7e-5 at order 9; kwavers #1921).
 pub(crate) const COINCIDENT_ASPECT: f64 = 3.0;
+/// Aspect past which an edge pair is integrated on graded boxes without a
+/// probe: past it 89 % to 100 % of the probed edge pairs (aspects 3 to 6
+/// of jittered meshes and random pairs) reach graded boxes after the probe.
+pub(crate) const EDGE_ASPECT: f64 = 3.0;
+/// Cosine of the fold of an edge pair past which (a wedge sharper than
+/// 60°) it is integrated on graded boxes without a probe: 89 % to 100 % of
+/// such probed pairs reach graded boxes after the probe.
+pub(crate) const WEDGE_COSINE: f64 = 0.5;
 /// Largest static gap ([`static_gap`]) of the orders m − 2 and m − 1 at
 /// which a probed pair may take order m ([`settles`]).
 pub(crate) const GAP_TOLERANCE: f64 = PHASE_TOLERANCE;
@@ -144,9 +155,10 @@ pub(crate) enum Grading {
 /// How a touching pair of `test` and `trial` (vertices ordered for `touch`,
 /// `orders` as in `element_pairs::PairRelation`) is integrated:
 /// partitioned past [`PARTITION_ASPECT`] (coincident pairs past
-/// [`COINCIDENT_ASPECT`]); plain for coincident pairs up to
-/// [`NEEDLE_ASPECT`] and for edge pairs of shape-regular elements folded by
-/// less than 60° from flat (within 5.8e-6); probed otherwise.
+/// [`COINCIDENT_ASPECT`], edge pairs past [`EDGE_ASPECT`] or folded past
+/// [`WEDGE_COSINE`]); plain for coincident pairs up to [`NEEDLE_ASPECT`]
+/// and for edge pairs of shape-regular elements folded by less than 60°
+/// from flat (within 5.8e-6); probed otherwise.
 #[must_use]
 pub(crate) fn grading(
     test: &FlatTriangle,
@@ -155,17 +167,16 @@ pub(crate) fn grading(
     (x, y): ([usize; 3], [usize; 3]),
 ) -> Grading {
     let shape = aspect(test).max(aspect(trial));
-    if shape > PARTITION_ASPECT || (touch == Touch::Coincident && shape > COINCIDENT_ASPECT) {
-        return Grading::Partitioned;
-    }
     let probed = Grading::Probed {
         shaped: shape > REGULAR_ASPECT,
     };
     match touch {
+        _ if shape > PARTITION_ASPECT => Grading::Partitioned,
+        Touch::Coincident if shape > COINCIDENT_ASPECT => Grading::Partitioned,
         Touch::Coincident if shape <= NEEDLE_ASPECT => Grading::Plain,
-        Touch::Edge if shape <= REGULAR_ASPECT => {
+        Touch::Edge => {
             // The cosine of the fold between the two panels, from the parts
-            // of the third vertices normal to the shared edge.
+            // of the third vertices normal to the shared edge: −1 when flat.
             let [a, b] = [test.corners[x[0]], test.corners[x[1]]];
             let edge = sub(b, a);
             let normal_part = |p: [f64; 3]| {
@@ -176,7 +187,10 @@ pub(crate) fn grading(
                 normal_part(test.corners[x[2]]),
                 normal_part(trial.corners[y[2]]),
             );
-            if dot(p, q) <= -0.5 * (norm_sq(p) * norm_sq(q)).sqrt() {
+            let fold = dot(p, q) / (norm_sq(p) * norm_sq(q)).sqrt();
+            if shape > EDGE_ASPECT || fold > WEDGE_COSINE {
+                Grading::Partitioned
+            } else if shape <= REGULAR_ASPECT && fold <= -0.5 {
                 Grading::Plain
             } else {
                 probed
@@ -264,8 +278,13 @@ pub(crate) enum Settled {
     Partition(Option<Vec<Sums<Complex64>>>),
 }
 
-/// The moments of the pair on graded boxes of `order`, whose oscillatory
-/// moments on the whole sub-maps are `maps` (formed when `None`).
+/// The moments of the pair on graded boxes of `order`. Up to
+/// [`OSCILLATION_PHASE`], where the ladder's order resolves the
+/// oscillation on the whole sub-maps and so on any box of them, the boxes
+/// are graded on the static moments (0.36 of the cost per point) and the
+/// oscillatory moments are summed over the halves of the final boxes;
+/// past it they are graded on the oscillatory moments `maps` (formed when
+/// `None`) themselves.
 fn graded(
     frame: &PairFrame,
     touch: Touch,
@@ -273,13 +292,33 @@ fn graded(
     order: &SauterSchwab,
     maps: Option<Vec<Sums<Complex64>>>,
 ) -> PairMoments {
-    let maps = maps.unwrap_or_else(|| on_maps(frame, touch, wave, order).1);
-    let total: Sums<Complex64> = maps.iter().copied().sum();
-    let scales = frame.block_scales(&total.moments());
-    let local: Sums<Complex64> = partition(frame, touch, wave, &order.cube, &maps, scales)
-        .iter()
-        .flat_map(|b| [b.halves[0].1, b.halves[1].1])
-        .sum();
+    let rule = &order.cube;
+    let local: Sums<Complex64> = if wave.k() * frame.span() <= OSCILLATION_PHASE {
+        let statics: Vec<_> = order
+            .points(touch)
+            .chunks(rule.len())
+            .map(|map| frame.moments(Static, map))
+            .collect();
+        let total: Sums<f64> = statics.iter().copied().sum();
+        let scales = frame.block_scales(&total.moments());
+        partition(frame, touch, Static, rule, &statics, scales)
+            .iter()
+            .flat_map(|b| b.halves.map(|(bounds, _)| (b.map, bounds)))
+            .map(|(map, bounds)| {
+                let mut sums = Sums::zero();
+                rule.for_each(touch, map, bounds, |p| frame.add(wave, &mut sums, p));
+                sums
+            })
+            .sum()
+    } else {
+        let maps = maps.unwrap_or_else(|| on_maps(frame, touch, wave, order).1);
+        let total: Sums<Complex64> = maps.iter().copied().sum();
+        let scales = frame.block_scales(&total.moments());
+        partition(frame, touch, wave, rule, &maps, scales)
+            .iter()
+            .flat_map(|b| [b.halves[0].1, b.halves[1].1])
+            .sum()
+    };
     frame.permute(&local)
 }
 

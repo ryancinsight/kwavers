@@ -28,10 +28,11 @@ fn rotate(p: [f64; 3], axis: [f64; 3], angle: f64) -> [f64; 3] {
     [0, 1, 2].map(|c| p[c] * cos + cross[c] * sin + axis[c] * along)
 }
 
-/// An edge pair of shape-regular elements is probed when folded to a
-/// wedge of 120° or less, whichever way rounding leaves the cosine of a
-/// right-angled fold (~1e-16 of either sign, which before decided between
-/// graded and checked boxes at cube edges), and plain when flatter.
+/// An edge pair of shape-regular elements is partitioned outright when
+/// folded to a wedge sharper than 60°, probed up to 120°, whichever way
+/// rounding leaves the cosine of a right-angled fold (~1e-16 of either
+/// sign, which before decided between graded and checked boxes at cube
+/// edges), and plain when flatter.
 #[test]
 fn folds_take_one_path_in_any_orientation() {
     let x = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.3, 0.8, 0.0]];
@@ -57,7 +58,14 @@ fn folds_take_one_path_in_any_orientation() {
             theta.cos(),
         ];
         let angle = 0.113 * t;
-        for degrees in [30.0, 89.9, 90.0, 90.1, 119.9] {
+        for degrees in [30.0, 59.9] {
+            assert_eq!(
+                fold(degrees, axis, angle),
+                Grading::Partitioned,
+                "{degrees}° rotation {i}"
+            );
+        }
+        for degrees in [60.1, 89.9, 90.0, 90.1, 119.9] {
             assert_eq!(
                 fold(degrees, axis, angle),
                 probed,
