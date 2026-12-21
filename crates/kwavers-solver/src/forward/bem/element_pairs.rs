@@ -34,9 +34,9 @@ use super::kernels::{layer_kernels, ADJOINT, DOUBLE, SINGLE};
 use super::quadrature::{map_to_triangle, QuadPoint};
 use super::sauter_schwab::{PairPoint, PairRules, Touch};
 use super::sauter_schwab_graded::{
-    add_statics, graded_points, grading, spread_exceeds, Grading, Statics,
+    add_statics, grading, partition, spread_exceeds, Grading, Statics,
 };
-use super::touching_moments::{PairFrame, Wave};
+use super::touching_moments::{PairFrame, Sums, Wave};
 use super::triangle_rules::MAX_RULE_POINTS;
 
 /// Pair moments of `[S, K, K']`, indexed `[kernel][test node][trial node]`.
@@ -144,8 +144,17 @@ pub(crate) fn pair_moments(
         }
         Grading::Graded => {}
     }
-    let points = graded_points(touch, k, rules, chord, normals);
-    singular_moments(k, test, trial, orders, &points, flat_self).0
+    // Graded boxes on the moments by the pair's order.
+    let (wave, order) = (Wave::new(k), rules.order);
+    let maps: Vec<_> = order
+        .points(touch)
+        .chunks(order.cube.len())
+        .map(|map| frame.moments(wave, map))
+        .collect();
+    let total = maps.iter().fold(Sums::zero(), |t, m| t.plus(m));
+    let scales = frame.block_scales(&total.moments());
+    let (local, _) = partition(&frame, touch, wave, &order.cube, &maps, scales);
+    frame.permute(&local)
 }
 
 /// Sauter–Schwab pair moments on the angular points `rule`, the radial

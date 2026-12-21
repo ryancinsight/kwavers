@@ -33,14 +33,24 @@ pub(crate) trait Scalar:
 {
     /// Zero.
     const ZERO: Self;
+    /// Absolute value.
+    fn magnitude(self) -> f64;
 }
 
 impl Scalar for f64 {
     const ZERO: Self = 0.0;
+    #[inline]
+    fn magnitude(self) -> f64 {
+        self.abs()
+    }
 }
 
 impl Scalar for Complex64 {
     const ZERO: Self = Complex64::ZERO;
+    #[inline]
+    fn magnitude(self) -> f64 {
+        self.norm()
+    }
 }
 
 /// Zero moments.
@@ -64,6 +74,16 @@ impl<T: Scalar> Sums<T> {
     #[must_use]
     pub(crate) fn zero() -> Self {
         Self([[T::ZERO; 9]; 3])
+    }
+
+    /// `self + other`.
+    #[must_use]
+    pub(crate) fn plus(&self, other: &Self) -> Self {
+        let mut out = *self;
+        for (o, v) in out.0.iter_mut().flatten().zip(other.0.iter().flatten()) {
+            *o += *v;
+        }
+        out
     }
 
     /// The moments `M[kernel][a][b]` in the local vertex orders:
@@ -163,6 +183,8 @@ pub(crate) struct PairFrame {
     /// One flat triangle twice: K and K' vanish and are not evaluated.
     flat_self: bool,
     orders: ([usize; 3], [usize; 3]),
+    /// `D_x + D_y`, the largest chord.
+    span: f64,
 }
 
 impl PairFrame {
@@ -181,6 +203,7 @@ impl PairFrame {
             area: 4.0 * test.area * trial.area / FOUR_PI,
             flat_self,
             orders,
+            span: test.diameter + trial.diameter,
         }
     }
 
@@ -253,6 +276,39 @@ impl PairFrame {
         }
         out
     }
+
+    /// The scale of each block of `moments` for [`gap`]: its largest entry,
+    /// but at least 1e-9 of the single layer's over `D_x + D_y` (a fold of
+    /// 1e-9 rad) for the double layers, which vanish on coplanar panels and
+    /// there hold only rounding.
+    #[must_use]
+    pub(crate) fn block_scales<T: Scalar>(&self, moments: &Moments<T>) -> [f64; 3] {
+        let largest = moments.map(|block| {
+            block
+                .iter()
+                .flatten()
+                .map(|v| v.magnitude())
+                .fold(0.0, f64::max)
+        });
+        let floor = 1e-9 * largest[0] / self.span;
+        [largest[0], largest[1].max(floor), largest[2].max(floor)]
+    }
+}
+
+/// The largest difference of an entry of `a` and `b`, each block against its
+/// scale `scales` (the norm of the BEM tests' pair error); blocks of zero
+/// scale are skipped.
+#[must_use]
+pub(crate) fn gap<T: Scalar>(a: &Moments<T>, b: &Moments<T>, scales: [f64; 3]) -> f64 {
+    let mut worst = 0.0f64;
+    for ((block, other), scale) in a.iter().zip(b).zip(scales) {
+        if scale > 0.0 {
+            for (u, v) in block.iter().flatten().zip(other.iter().flatten()) {
+                worst = worst.max((*u - *v).magnitude() / scale);
+            }
+        }
+    }
+    worst
 }
 
 /// Add one point's terms to a kernel's sums: `m` its radial moments,
