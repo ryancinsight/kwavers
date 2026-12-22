@@ -57,7 +57,9 @@ impl SensorRecorder {
     fn check_pressure_size(rows: usize, steps: usize) -> KwaversResult<()> {
         rows.checked_mul(steps)
             .and_then(|len| std::alloc::Layout::array::<f64>(len).ok())
-            .ok_or_else(|| KwaversError::InvalidInput("Sensor recording size overflow".to_owned()))?;
+            .ok_or_else(|| {
+                KwaversError::InvalidInput("Sensor recording size overflow".to_owned())
+            })?;
         Ok(())
     }
 

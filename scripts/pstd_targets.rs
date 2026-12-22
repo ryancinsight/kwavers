@@ -34,7 +34,9 @@ fn main() {
                 let pos = [x, y, z];
                 medium.sound_speed[pos] = 2450.0;
                 medium.density[pos] = 1800.0;
-                medium.absorption.set(pos, ReciprocalLength::from_base(45.0));
+                medium
+                    .absorption
+                    .set(pos, ReciprocalLength::from_base(45.0));
                 medium.alpha_power.set(pos, Dimensionless::from_base(1.5));
             }
         }

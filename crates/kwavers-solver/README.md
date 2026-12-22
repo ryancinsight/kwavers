@@ -60,6 +60,23 @@ and output serialization are excluded. The calling thread's cumulative setup
 allocation volume and the process peak resident set measure different costs.
 These short CPU runs do not measure full OpenSDT application latency or memory.
 
+The [hosted release comparison](https://github.com/ryancinsight/kwavers/actions/runs/50988924789/job/157414542734)
+at `6ef8e61e` used Rust 1.97.0 on an AMD EPYC 9V74. Each value is the median
+of five runs per mode after a warm-up pair, alternating the order. Every pair
+produced identical outputs. The benchmark and tests passed in that run.
+The separate formatting check required a follow-up.
+
+| Grid | Mode | Setup (ms) | Total (ms) | Setup bytes allocated | Peak RSS (KiB) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 32³ | Fresh | 131.39 | 1,354.63 | 103,170,744 | 215,012 |
+| 32³ | Reused | 24.87 | 1,191.16 | 14,852,480 | 194,276 |
+| 48³ | Fresh | 420.60 | 5,606.66 | 338,055,940 | 209,940 |
+| 48³ | Reused | 64.54 | 5,271.00 | 44,256,844 | 196,536 |
+
+Both modes use the optimized FFT paths. The differences isolate solver
+reuse. The workflow requires lower setup time and allocation volume and
+allows up to 5% variation in total time and 10% in peak RSS.
+
 ### Spectral Westervelt pressure update
 
 The spectral Westervelt and Kuznetsov solvers apply the periodic Laplacian

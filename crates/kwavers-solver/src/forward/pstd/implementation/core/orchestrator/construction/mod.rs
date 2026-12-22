@@ -383,8 +383,11 @@ impl PSTDSolver {
             prepare_target(&self.config, &self.grid, &self.materials.c0, source, nt)?;
         let shape = (self.grid.nx, self.grid.ny, self.grid.nz);
         // Last fallible operation. The recorder validates before clearing.
-        self.sensor_recorder
-            .reset_pressure_mask(self.config.sensor_mask.as_ref(), shape, states)?;
+        self.sensor_recorder.reset_pressure_mask(
+            self.config.sensor_mask.as_ref(),
+            shape,
+            states,
+        )?;
 
         self.config.nt = nt;
         self.source_handler = handler;
@@ -440,9 +443,10 @@ fn prepare_target(
     })?;
     let shape = [grid.nx, grid.ny, grid.nz];
     if source.p0.as_ref().is_some_and(|p| p.shape() != shape)
-        || source.u0.as_ref().is_some_and(|(x, y, z)| {
-            x.shape() != shape || y.shape() != shape || z.shape() != shape
-        })
+        || source
+            .u0
+            .as_ref()
+            .is_some_and(|(x, y, z)| x.shape() != shape || y.shape() != shape || z.shape() != shape)
     {
         return Err(KwaversError::InvalidInput(format!(
             "Initial pressure and velocity fields must match grid shape {shape:?}"
