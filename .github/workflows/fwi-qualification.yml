@@ -8,6 +8,7 @@ on:
       - 'crates/kwavers-solver/src/inverse/fwi/time_domain/**'
       - '.github/workflows/fwi-qualification.yml'
       - 'scripts/compare_fwi.py'
+      - 'scripts/fwi_budget.rs'
   workflow_dispatch:
 
 permissions:
@@ -86,6 +87,11 @@ jobs:
           lscpu
           rustc -vV
           sha256sum Cargo.lock
+      - name: Install identical test-only probes
+        run: |
+          fixture=crates/kwavers-solver/src/inverse/fwi/time_domain/tests/lbfgs.rs
+          cat scripts/fwi_budget.rs >> "$fixture"
+          cat scripts/fwi_budget.rs >> "predecessor/$fixture"
       - name: Build candidate and run numerical regressions
         run: |
           export CARGO_TARGET_DIR="$GITHUB_WORKSPACE/target"
@@ -98,7 +104,11 @@ jobs:
         shell: bash
       - name: Build predecessor and compare identical release workloads
         run: |
+          # Keep dependency artifacts, but force a fresh solver binary
+          # when the two checkouts have the same package name and version.
+          cargo clean --release -p kwavers-solver
           cd predecessor
           cargo test -p kwavers-solver --locked --release --lib --no-run --message-format=json-render-diagnostics > "$RUNNER_TEMP/base.json"
           bin=$(jq -r 'select(.profile.test and .target.name=="kwavers_solver" and .executable!=null).executable' "$RUNNER_TEMP/base.json")
+          sha256sum "$bin" "$RUNNER_TEMP/candidate"
           python3 "$GITHUB_WORKSPACE/scripts/compare_fwi.py" "$bin" "$RUNNER_TEMP/candidate"

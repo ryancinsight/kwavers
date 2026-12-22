@@ -317,7 +317,9 @@ fn search_with_restart(
             1.0
         };
         // Leto returns d for m + αd. The projected search subtracts αp.
-        direction.iter_mut().for_each(|x| *x = -*x);
+        for x in &mut direction {
+            *x = -*x;
+        }
         let ascent = reshape(start.model.shape(), direction)?;
         if let Some(accepted) = search(&ascent, step)? {
             return Ok(Some(accepted));

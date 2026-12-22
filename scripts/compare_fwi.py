@@ -1,37 +1,69 @@
-"""Alternate warmed release binaries on the same host, checking every solve."""
+"""Compare release binaries on one host at equal objective and at full budget."""
 
+import math
+import os
+import re
 import statistics
 import subprocess
 import sys
-import time
 
-CASES = [
-    "lbfgs_reduces_misfit_and_recovers_anomaly",
-    "self_adjoint_engine_lbfgs_reduces_misfit_and_recovers_anomaly",
-]
+TEST = "inverse::fwi::time_domain::tests::lbfgs::fwi_budget_probe"
+BUDGET = 8
+LIMIT = 1.25
 
 
-def sample(binary, case):
-    name = "inverse::fwi::time_domain::tests::lbfgs::" + case
-    start = time.perf_counter()
+def sample(side, engine, budget):
     result = subprocess.run(
-        [binary, name, "--exact", "--test-threads=1"],
-        check=True, stdout=subprocess.PIPE, text=True,
+        [sys.argv[side + 1], TEST, "--exact", "--ignored", "--nocapture"],
+        env=dict(os.environ, FWI_ENGINE=engine, FWI_BUDGET=str(budget)),
+        capture_output=True, text=True,
     )
-    elapsed = time.perf_counter() - start
-    if "1 passed" not in result.stdout:
-        raise RuntimeError(result.stdout)
-    return elapsed
+    match = re.search(r"FWI_SAMPLE (\S+) (\S+)", result.stderr)
+    if result.returncode or not match or "1 passed" not in result.stdout:
+        raise RuntimeError(result.stdout + result.stderr)
+    return tuple(map(float, match.groups()))
 
 
-for workload in CASES:
-    timings = [[], []]
-    for index in range(8):
-        for side in (index % 2, 1 - index % 2):
-            seconds = sample(sys.argv[side + 1], workload)
-            if index:
-                timings[side].append(seconds)
-    before, after = map(statistics.median, timings)
-    print(workload, "seconds", timings, "medians", before, after, "ratio", after / before)
-    if after > 1.25 * before:
-        raise SystemExit("FWI median runtime regression exceeds 25%")
+def compare(engine):
+    # Each successive budget adds at most one accepted update. Check the
+    # whole curve, including flat tails, before attributing extra work to
+    # recovery. Initial problem, memory and convergence settings are fixed.
+    curves = [[sample(side, engine, n)[0] for n in range(1, BUDGET + 1)]
+              for side in (0, 1)]
+    print(engine, "relative objective by iteration budget", curves, flush=True)
+    target = curves[0][-1] * (1 + 1e-9)
+    steps = []
+    for curve in curves:
+        if curve[-1] > target or any(b > a * (1 + 1e-9) for a, b in zip(curve, curve[1:])):
+            raise RuntimeError("objective regression")
+        steps.append(next(i for i, value in enumerate(curve, 1) if value <= target))
+
+    def benchmark(label, budgets):
+        samples = [[], []]
+        for index in range(8):
+            for side in (index % 2, 1 - index % 2):
+                budget = budgets[side]
+                value, seconds = sample(side, engine, budget)
+                if not math.isclose(value, curves[side][budget - 1], rel_tol=1e-9):
+                    raise RuntimeError("non-reproducible objective")
+                if index:
+                    samples[side].append(seconds)
+        before, after = map(statistics.median, samples)
+        print(engine, label, budgets, "seconds", samples, "medians", before, after,
+              "ratio", after / before, flush=True)
+        return after / before
+
+    ratio = benchmark("full", [BUDGET, BUDGET])
+    matched = benchmark("matched", steps) if steps != [BUDGET, BUDGET] else ratio
+    # Retain the 25% limit at equal accuracy. Longer full runs must show
+    # both a materially lower objective and additional accepted updates.
+    counts = [1 + sum(b < a for a, b in zip(c, c[1:])) for c in curves]
+    print(engine, "accepted updates", counts, flush=True)
+    if matched > LIMIT:
+        raise RuntimeError("time to predecessor accuracy regressed by over 25%")
+    if ratio > LIMIT and (counts[1] <= counts[0] or curves[1][-1] >= 0.99 * curves[0][-1]):
+        raise RuntimeError("full runtime regressed without measurable recovery")
+
+
+for workload in ("solver", "exact"):
+    compare(workload)
