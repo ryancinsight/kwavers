@@ -36,11 +36,11 @@ jobs:
         with:
           toolchain: 1.97.0
           components: rustfmt
-      - name: Verify signed spectra and the saved Case B pressure plane
+      - name: Verify signed spectra and dynamic range
         run: |
           rustfmt --check --edition 2021 scripts/vortex_consumer.rs
           cargo test --locked -p kwavers-analysis --test azimuthal
-      - name: Compare direct and modal drives using the reviewed Athena source
+      - name: Check the saved Case B plane and compare drives using Athena
         run: |
           bash scripts/qualify_vortex.sh provider
           git diff --exit-code -- Cargo.toml Cargo.lock

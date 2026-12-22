@@ -86,7 +86,7 @@ pub fn ring_spectrum(samples: &[Complex64], core: Complex64) -> KwaversResult<Ri
         if !a.is_finite() {
             return Err(invalid());
         }
-        scale = scale.max(a);
+        scale = scale.max(p.re.abs()).max(p.im.abs());
     }
     if scale == 0.0 {
         return Err(invalid());
@@ -95,6 +95,21 @@ pub fn ring_spectrum(samples: &[Complex64], core: Complex64) -> KwaversResult<Ri
         Complex64::new(samples[i].re / scale, samples[i].im / scale)
     });
     let mean = data.iter().map(|z| z.re.hypot(z.im)).sum::<f64>() / n as f64;
+    let mean_amplitude = scale * mean;
+    if mean_amplitude == 0.0 || !mean_amplitude.is_finite() {
+        return Err(KwaversError::InvalidInput(
+            "mean ring amplitude is outside the representable range".to_owned(),
+        ));
+    }
+    // Scaling before hypot preserves the component ratio even when the
+    // unscaled magnitude has only a single bit of precision.
+    let core_scale = core.re.abs().max(core.im.abs());
+    let null_depth_db = if core_scale == 0.0 {
+        f64::NEG_INFINITY
+    } else {
+        let scaled_core = (core.re / core_scale).hypot(core.im / core_scale);
+        20.0 * (core_scale.log10() - scale.log10() + (scaled_core / mean).log10())
+    };
     fft_1d_complex_inplace(&mut data);
     let total = data.iter().map(|x| x.norm_sqr()).sum::<f64>();
     if !total.is_finite() || total <= 0.0 {
@@ -102,8 +117,8 @@ pub fn ring_spectrum(samples: &[Complex64], core: Complex64) -> KwaversResult<Ri
     }
     Ok(RingSpectrum {
         fractions: data.iter().map(|x| x.norm_sqr() / total).collect(),
-        mean_amplitude: scale * mean,
-        null_depth_db: 20.0 * (center.log10() - scale.log10() - mean.log10()),
+        mean_amplitude,
+        null_depth_db,
         winding: winding(samples),
     })
 }

@@ -1,4 +1,4 @@
-//! Independent signed-mode, dynamic-range and archived PSTD plane checks.
+//! Independent signed-mode and dynamic-range checks.
 use apollo::Complex64 as C;
 use kwavers_analysis::signal_processing::azimuthal::ring_spectrum;
 use std::f64::consts::TAU;
@@ -50,40 +50,14 @@ fn invalid_and_ambiguous_rings() {
 }
 
 #[test]
-fn archived_steered_vortex_case_b() {
-    // Kwavers' 1 MHz direct phase-law audit. Interpolate real and imaginary
-    // pressure separately, so a branch cut never enters the interpolation.
-    let csv =
-        include_str!("../../kwavers-physics/tests/fixtures/steered_vortex_caseB_plane_focal.csv");
-    let mut grid = vec![ZERO; 140 * 140];
-    for line in csv.lines().skip(1) {
-        let mut fields = line
-            .split(',')
-            .map(|s| s.parse::<f64>().expect("numeric CSV"));
-        let mut next = || fields.next().expect("four columns");
-        let index = |mm: f64| ((mm + 21.0) / 0.3).round() as usize;
-        let (ix, iy) = (index(next()), index(next()));
-        let amplitude = next();
-        grid[iy * 140 + ix] = wave(1, next().to_radians(), amplitude);
+fn core_and_ring_use_the_same_magnitude_scale() {
+    let eta = f64::from_bits(1);
+    for a in [eta, 1e-300, 1.0, 1e300] {
+        let p = C::new(a, a);
+        let result = ring_spectrum(&[p; 8], p).expect("constant ring");
+        assert!(result.null_depth_db.abs() < 1e-12);
+        assert!((result.purity(0).expect("DC") - 1.0).abs() < 1e-12);
+        assert!(result.mean_amplitude > 0.0);
     }
-    let sample = |x: f64, y: f64| {
-        let (u, v) = ((x + 21.0) / 0.3, (y + 21.0) / 0.3);
-        let j = v.floor() as usize * 140 + u.floor() as usize;
-        let (s, t) = (u.fract(), v.fract());
-        let row = |k: usize| grid[k] * (1.0 - s) + grid[k + 1] * s;
-        row(j) * (1.0 - t) + row(j + 140) * t
-    };
-    let ring: Vec<_> = (0..256)
-        .map(|i| {
-            let theta = TAU * f64::from(i) / 256.0;
-            sample(4.0 + 1.63 * theta.cos(), 0.1 + 1.63 * theta.sin())
-        })
-        .collect();
-    let result = ring_spectrum(&ring, sample(4.0, 0.1)).expect("case B");
-    // Independent NumPy FFT of the CSV, in the lab frame about (4,0.1) mm.
-    assert!((result.purity(1).expect("m=1") - 0.729_602_488_002_467_5).abs() < 1e-10);
-    assert!((result.purity(-1).expect("m=-1") - 0.006_998_172_451_196_954).abs() < 1e-10);
-    assert!((result.winding.expect("winding") - 1.0).abs() < 1e-12);
-    assert!((result.null_depth_db + 31.439_601_033_716_52).abs() < 1e-8);
-    assert!((result.mean_amplitude - 5148.594_741_729_246).abs() < 1e-6);
+    assert!(ring_spectrum(&[C::new(eta, 0.0), ZERO, ZERO], ZERO).is_err());
 }
