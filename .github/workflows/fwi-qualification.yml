@@ -30,6 +30,26 @@ jobs:
           components: rustfmt
       - run: cargo fmt -p kwavers-solver -- --check
 
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: ./.github/actions/install-system-dependencies
+        with:
+          packages: libfontconfig1-dev
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: 1.97.0
+          components: clippy
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+        with:
+          shared-key: kwavers-fwi-lint
+      - run: cargo clippy --locked -p kwavers-solver --lib --tests -- -D warnings
+
   numerical-release:
     runs-on: ubuntu-latest
     timeout-minutes: 75
@@ -82,4 +102,3 @@ jobs:
           cargo test -p kwavers-solver --locked --release --lib --no-run --message-format=json-render-diagnostics > "$RUNNER_TEMP/base.json"
           bin=$(jq -r 'select(.profile.test and .target.name=="kwavers_solver" and .executable!=null).executable' "$RUNNER_TEMP/base.json")
           python3 "$GITHUB_WORKSPACE/scripts/compare_fwi.py" "$bin" "$RUNNER_TEMP/candidate"
-      - run: cargo clippy --locked -p kwavers-solver --release --lib --tests -- -D warnings

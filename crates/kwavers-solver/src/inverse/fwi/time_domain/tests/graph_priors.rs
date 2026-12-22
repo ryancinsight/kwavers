@@ -248,9 +248,9 @@ fn per_cell_laplacian(model: &Array3<f64>) -> Array3<f64> {
 }
 
 /// kwavers#1926: the default weights are per cell, so on a non-unit,
-/// anisotropic grid the default regularization gradient is main's
-/// `1e-3·m + 1e-4·∇TV + 1e-2·L·m` with per-cell differences, to round-off;
-/// before this fix the defaults were read as physical, and on this 0.5 mm
+/// anisotropic grid the default gradient is `1e-4·∇TV + 1e-2·L·m`. An
+/// explicit zero-reference penalty recovers the pre-#1976 formula.
+/// Before #1926 the defaults were read as physical, and on this 0.5 mm
 /// grid the smoothness term was up to `1/dz² = 1.6e7` times stronger.
 #[test]
 fn default_priors_reproduce_the_per_cell_regularization_on_any_grid() {
@@ -258,10 +258,15 @@ fn default_priors_reproduce_the_per_cell_regularization_on_any_grid() {
     let defaults = FwiProcessor::new(FwiParameters::default());
     let spacing = [5e-4, 1e-3, 2.5e-4];
     let got = regularize(&defaults, &model, None, spacing);
+    let mut legacy = FwiParameters::default();
+    legacy.regularization.tikhonov_weight = 1e-3;
+    let explicit = regularize(&FwiProcessor::new(legacy), &model, None, spacing);
     let tv = previous::gradient(&model, &previous::AXIS);
     let laplacian = per_cell_laplacian(&model);
     for (index, &g) in got.indexed_iter() {
-        let want = 1e-3 * model[index] + 1e-4 * tv[index] + 1e-2 * laplacian[index];
+        let want = 1e-4 * tv[index] + 1e-2 * laplacian[index];
+        let old = 1e-3 * model[index] + want;
+        assert!((explicit[index] - old).abs() <= 1e-12 * (1.0 + old.abs()));
         assert!(
             (g - want).abs() <= 1e-12 * (1.0 + want.abs()),
             "{index:?}: {g} vs {want}"
@@ -278,8 +283,7 @@ fn default_priors_reproduce_the_per_cell_regularization_on_any_grid() {
     let stronger = regularize(&physical, &model, None, spacing);
     let interior = [2, 2, 3];
     assert!(
-        (stronger[interior] - 1e-3 * model[interior]).abs()
-            > 1e6 * (got[interior] - 1e-3 * model[interior]).abs(),
+        stronger[interior].abs() > 1e6 * got[interior].abs(),
         "the same numbers as physical weights act per metre"
     );
 }

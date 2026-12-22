@@ -135,6 +135,9 @@ fn both_estimators_make_progress_on_the_original_fdtd_draw() {
         .invert_lbfgs(&observed, &initial, &geometry, &grid, 6)
         .expect("PWLS inversion");
 
+    // The pre-restart stall only improves 31.17 to 30.25 m/s. Require
+    // meaningful progress on this draw without ranking the estimators.
+    assert!(core_mae(&rec_plain, &truth) < 0.9 * core_mae(&initial, &truth));
     for (processor, model) in [(&plain, &rec_plain), (&pwls, &rec_pwls)] {
         let objective = |m| {
             processor
@@ -198,7 +201,10 @@ fn estimated_precision_uses_only_the_centered_quiet_window() {
             [10.0 + sign, 20.0 + 3.0 * sign][r]
         }
     });
-    let w = trace_weights(&data, DataWeighting::InverseNoiseVariance { noise_window: 4 });
+    let w = trace_weights(
+        &data,
+        DataWeighting::InverseNoiseVariance { noise_window: 4 },
+    );
     for t in 0..5 {
         assert!((w[[0, t]] - 1.8).abs() < 1e-12);
         assert!((w[[1, t]] - 0.2).abs() < 1e-12);

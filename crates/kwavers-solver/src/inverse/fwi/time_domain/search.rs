@@ -178,7 +178,14 @@ fn steepest_descent_search(
         return Ok(accepted);
     }
     full_gradient_search(start, |direction| {
-        armijo_backtrack(start, direction, initial_step, max_trials, project, objective)
+        armijo_backtrack(
+            start,
+            direction,
+            initial_step,
+            max_trials,
+            project,
+            objective,
+        )
     })
 }
 
