@@ -173,3 +173,39 @@ fn reset_starts_a_new_record_without_reallocating_or_retaining_samples() {
     assert_eq!(recorder.extract_i_avg_y().unwrap()[0], 6.0);
     assert_eq!(recorder.extract_i_avg_z().unwrap()[0], 6.0);
 }
+
+#[test]
+fn pressure_mask_reset_is_atomic_and_restores_the_requested_layout() {
+    use crate::recorder::fields::{SensorRecordField as F, SensorRecordSpec};
+
+    let mask = Array3::from_elem([2, 1, 1], true);
+    let shape = (2, 1, 1);
+    let spec = SensorRecordSpec::from_fields(&[F::Pressure, F::VelocityX, F::PressureMax]);
+    let mut recorder = SensorRecorder::with_spec(Some(&mask), shape, 3, spec).unwrap();
+    let field = Array3::from_elem([2, 1, 1], 4.0);
+    recorder.record_step(&field).unwrap();
+    let before = recorder.checkpoint_state();
+    assert!(recorder
+        .reset_pressure_mask(Some(&mask), (3, 1, 1), 3)
+        .is_err());
+    assert!(recorder
+        .reset_pressure_mask(Some(&mask), shape, usize::MAX)
+        .is_err());
+    assert_eq!(before, recorder.checkpoint_state());
+    recorder
+        .record_velocity_step(&field, &field, &field)
+        .unwrap();
+    recorder.reset_pressure_mask(Some(&mask), shape, 3).unwrap();
+    assert!(!recorder.needs_velocity());
+    assert!(recorder.full_pressure_statistics().is_none());
+    recorder.record_step(&field).unwrap();
+    let data_ptr = |r: &SensorRecorder| r.pressure.as_ref().unwrap().as_slice().unwrap().as_ptr();
+    let original = data_ptr(&recorder);
+    recorder.reset_pressure_mask(Some(&mask), shape, 3).unwrap();
+    assert_eq!(data_ptr(&recorder), original);
+    assert_eq!(recorder.recorded_sample_count(), 0);
+    assert_eq!(
+        recorder.extract_pressure_data(),
+        Some(leto::Array2::zeros([2, 3]))
+    );
+}

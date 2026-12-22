@@ -29,7 +29,7 @@ fn config(boundary: BoundaryConfig) -> PSTDConfig {
 }
 
 fn cpml() -> BoundaryConfig {
-    BoundaryConfig::CPML(CPMLConfig::with_thickness(3))
+    BoundaryConfig::CPML(CPMLConfig::with_thickness(3).with_alpha(3.0))
 }
 
 fn pulse(mode: SourceMode) -> GridSource {
@@ -237,4 +237,99 @@ fn second_order_rejects_forcing_and_restarts_the_half_coefficient_step() {
         same(&solver, &fresh);
         assert!(solver.fields.p.iter().all(|p| (p - 5.0).abs() < 1e-12));
     }
+}
+
+#[test]
+fn cpml_history_and_edge_damping_are_independent_of_the_previous_target() {
+    use kwavers_boundary::CPMLBoundary;
+
+    fn memory_response(solver: &mut PSTDSolver, seed: bool) {
+        let layer = solver
+            .boundary
+            .as_mut()
+            .unwrap()
+            .as_any_mut()
+            .downcast_mut::<CPMLBoundary>()
+            .unwrap();
+        for axis in 0..3 {
+            for pressure in [true, false] {
+                let mut field = Array3::zeros([N; 3]);
+                let mut apply = |gradient: &mut Array3<f64>| {
+                    if pressure {
+                        layer.update_and_apply_p_gradient_correction(gradient, axis);
+                    } else {
+                        layer.update_and_apply_v_gradient_correction(gradient, axis);
+                    }
+                };
+                if seed {
+                    field.fill(1.0);
+                    apply(&mut field);
+                    field.fill(0.0);
+                }
+                apply(&mut field);
+                assert_eq!(field.iter().any(|v| v.abs() > 0.0), seed);
+            }
+        }
+    }
+
+    // The fused PSTD path uses split damping. Exercise the boundary's own
+    // six convolution histories explicitly so the test detects a missing reset.
+    let mut solver = layered(config(cpml()), GridSource::default());
+    memory_response(&mut solver, true);
+    solver.set_dirichlet_pml_bypass_x(vec![0]);
+    solver.rhox.fill(1.0);
+    solver.apply_pml_to_density().unwrap();
+    assert_eq!(solver.rhox[PROBE].to_bits(), 1.0_f64.to_bits());
+    solver.reset_for_source(GridSource::default(), 6).unwrap();
+    memory_response(&mut solver, false);
+    solver.rhox.fill(1.0);
+    solver.apply_pml_to_density().unwrap();
+    let outer = (-0.5_f64 * 3.0 * 2400.0 / 1e-3 * 1e-7).exp();
+    assert!((solver.rhox[PROBE] - outer).abs() < 1e-14);
+    assert_eq!(solver.rhox[[6, 5, 6]].to_bits(), 1.0_f64.to_bits());
+}
+
+#[test]
+fn velocity_scaling_uses_the_new_mask_and_explicit_ivp_velocity_wins() {
+    let cfg = config(BoundaryConfig::None);
+    let mut solver = layered(cfg.clone(), ivp());
+    solver.run_orchestrated(2).unwrap();
+    let mut mask = Array3::zeros([N; 3]);
+    mask[PROBE] = 1.0;
+    mask[[2, 5, 6]] = -0.5;
+    let source = GridSource {
+        u_mask: Some(mask),
+        u_mode: SourceMode::AdditiveNoCorrection,
+        u_signal: Some(Array3::from_vec([3, 1, 1], vec![1.0, 0.0, 0.0]).unwrap()),
+        ..Default::default()
+    };
+    solver.reset_for_source(source.clone(), 6).unwrap();
+    let mut fresh = layered(cfg.clone(), source);
+    for step in 0..6 {
+        solver.step_forward().unwrap();
+        fresh.step_forward().unwrap();
+        same(&solver, &fresh);
+        if step == 0 {
+            // 2 c dt / dx, weighted separately on each side of the interface.
+            assert!((solver.fields.ux[PROBE] - 0.30).abs() < 1e-14);
+            assert!((solver.fields.ux[[2, 5, 6]] + 0.24).abs() < 1e-14);
+        }
+    }
+    let explicit = GridSource {
+        u0: Some((
+            Array3::from_elem([N; 3], 0.25),
+            Array3::zeros([N; 3]),
+            Array3::zeros([N; 3]),
+        )),
+        ..ivp()
+    };
+    solver.reset_for_source(explicit.clone(), 6).unwrap();
+    same(&solver, &layered(cfg, explicit));
+    assert!(solver
+        .fields
+        .ux
+        .iter()
+        .all(|v| v.to_bits() == 0.25_f64.to_bits()));
+    assert!(solver.fields.uy.iter().all(|v| v.abs() < f64::EPSILON));
+    assert!(solver.fields.uz.iter().all(|v| v.abs() < f64::EPSILON));
 }
