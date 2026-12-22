@@ -179,6 +179,9 @@ pub trait Boundary: ComponentBase {
 
     /// Applies boundary conditions to the light fluence rate field (spatial domain).
     fn apply_light(&mut self, field: ArrayViewMut3<f64>, grid: &Grid, time_step: usize);
+
+    /// Reset any accumulated boundary-layer memory so a solver can be reused cleanly.
+    fn reset(&mut self) {}
 }
 
 // Time-domain boundary conditions (FDTD, PSTD)

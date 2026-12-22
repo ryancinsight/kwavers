@@ -11,6 +11,10 @@ impl Boundary for CPMLBoundary {
         self
     }
 
+    fn reset(&mut self) {
+        self.memory.reset();
+    }
+
     fn apply_acoustic(
         &mut self,
         mut field: ArrayViewMut3<f64>,

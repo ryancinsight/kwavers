@@ -200,6 +200,15 @@ impl PSTDKSOperators {
         Ok((fft_processor, state))
     }
 
+    /// Clear cached `pⁿ⁻¹` leapfrog history so a second-order solver can be reused cleanly.
+    pub(crate) fn reset_leapfrog(&mut self) {
+        if let Some(state) = self.leapfrog.as_mut() {
+            state.spectrum.fill(Complex64::new(0.0, 0.0));
+            state.previous = None;
+            state.next.fill(0.0);
+        }
+    }
+
     /// `pⁿ⁻¹` of the second-order recurrence, if a step has already stored it.
     pub(crate) fn previous_pressure(&self) -> Option<&Array3<f64>> {
         self.leapfrog

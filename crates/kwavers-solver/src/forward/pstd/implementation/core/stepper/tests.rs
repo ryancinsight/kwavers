@@ -626,5 +626,114 @@ fn first_order_checkpoint_matches_an_uninterrupted_run() {
     let _ = std::fs::remove_file(&path);
 }
 
+#[test]
+fn reset_fields_reproduces_fresh_first_order_and_second_order_solves_bit_exact() {
+    let n = 8usize;
+    let dx = 1.0e-3;
+    let c0 = SOUND_SPEED_WATER_SIM;
+    let dt = 8.0 * dx / (36.0 * c0);
+    let grid = Grid::new(n, n, n, dx, dx, dx).unwrap();
+    let medium = HomogeneousMedium::new(DENSITY_WATER_NOMINAL, c0, 0.0, 0.0, &grid);
+    let wave = core::f64::consts::TAU * 3.0 / n as f64;
+    let mut p0 = leto::Array3::<f64>::zeros((n, n, n));
+    for i in 0..n {
+        let sample = (wave * i as f64).cos();
+        for j in 0..n {
+            for k in 0..n {
+                p0[[i, j, k]] = sample;
+            }
+        }
+    }
+    let make_src = || GridSource {
+        p0: Some(p0.clone()),
+        ..GridSource::new_empty()
+    };
+
+    for (method, boundary) in [
+        (KSpaceMethod::KSpaceFirstOrder, BoundaryConfig::None),
+        (KSpaceMethod::KSpaceSecondOrder, BoundaryConfig::None),
+        (
+            KSpaceMethod::KSpaceFirstOrder,
+            BoundaryConfig::CPML(kwavers_boundary::CPMLConfig::with_thickness(2)),
+        ),
+    ] {
+        let config = PSTDConfig {
+            dt,
+            nt: 3,
+            boundary,
+            kspace_method: method,
+            smooth_sources: false,
+            ..Default::default()
+        };
+        let mut fresh = PSTDSolver::new(config.clone(), grid.clone(), &medium, make_src())
+            .expect("fresh solver");
+        let mut reused =
+            PSTDSolver::new(config, grid.clone(), &medium, make_src()).expect("reused solver");
+        let sensor =
+            kwavers_receiver::GridSensorSet::from_points(vec![kwavers_receiver::GridPoint::new(
+                n / 2,
+                n / 2,
+                n / 2,
+            )]);
+        crate::interface::Solver::add_sensor(&mut fresh, &sensor).unwrap();
+        crate::interface::Solver::add_sensor(&mut reused, &sensor).unwrap();
+
+        fresh.step_forward().unwrap();
+        fresh.step_forward().unwrap();
+
+        reused.step_forward().unwrap();
+        reused.step_forward().unwrap();
+        reused.step_forward().unwrap();
+        reused.reset_fields();
+        assert_eq!(reused.time_step_index, 0);
+        assert_eq!(reused.sensor_recorder.recorded_sample_count(), 0);
+        reused.fields.p.assign(&p0);
+        if method == KSpaceMethod::KSpaceFirstOrder {
+            reused.seed_ivp_from_pressure().unwrap();
+        }
+        reused.step_forward().unwrap();
+        reused.step_forward().unwrap();
+
+        assert_eq!(reused.time_step_index, fresh.time_step_index);
+        for i in 0..n {
+            for j in 0..n {
+                for k in 0..n {
+                    assert_eq!(
+                        reused.fields.p[[i, j, k]].to_bits(),
+                        fresh.fields.p[[i, j, k]].to_bits(),
+                        "method={method:?} p mismatch at ({i},{j},{k})"
+                    );
+                    if method == KSpaceMethod::KSpaceFirstOrder {
+                        assert_eq!(
+                            reused.fields.ux[[i, j, k]].to_bits(),
+                            fresh.fields.ux[[i, j, k]].to_bits()
+                        );
+                        assert_eq!(
+                            reused.fields.uy[[i, j, k]].to_bits(),
+                            fresh.fields.uy[[i, j, k]].to_bits()
+                        );
+                        assert_eq!(
+                            reused.fields.uz[[i, j, k]].to_bits(),
+                            fresh.fields.uz[[i, j, k]].to_bits()
+                        );
+                        assert_eq!(
+                            reused.rhox[[i, j, k]].to_bits(),
+                            fresh.rhox[[i, j, k]].to_bits()
+                        );
+                        assert_eq!(
+                            reused.rhoy[[i, j, k]].to_bits(),
+                            fresh.rhoy[[i, j, k]].to_bits()
+                        );
+                        assert_eq!(
+                            reused.rhoz[[i, j, k]].to_bits(),
+                            fresh.rhoz[[i, j, k]].to_bits()
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
 mod dynamic_source_amplitude_call_count;
 mod velocity_source_kappa;
