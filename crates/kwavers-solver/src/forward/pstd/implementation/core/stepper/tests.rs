@@ -669,9 +669,12 @@ fn reset_fields_reproduces_fresh_first_order_and_second_order_solves_bit_exact()
             .expect("fresh solver");
         let mut reused =
             PSTDSolver::new(config, grid.clone(), &medium, make_src()).expect("reused solver");
-        let sensor = kwavers_receiver::GridSensorSet::from_points(vec![
-            kwavers_receiver::GridPoint::new(n / 2, n / 2, n / 2),
-        ]);
+        let sensor =
+            kwavers_receiver::GridSensorSet::from_points(vec![kwavers_receiver::GridPoint::new(
+                n / 2,
+                n / 2,
+                n / 2,
+            )]);
         crate::interface::Solver::add_sensor(&mut fresh, &sensor).unwrap();
         crate::interface::Solver::add_sensor(&mut reused, &sensor).unwrap();
 
@@ -701,12 +704,30 @@ fn reset_fields_reproduces_fresh_first_order_and_second_order_solves_bit_exact()
                         "method={method:?} p mismatch at ({i},{j},{k})"
                     );
                     if method == KSpaceMethod::KSpaceFirstOrder {
-                        assert_eq!(reused.fields.ux[[i, j, k]].to_bits(), fresh.fields.ux[[i, j, k]].to_bits());
-                        assert_eq!(reused.fields.uy[[i, j, k]].to_bits(), fresh.fields.uy[[i, j, k]].to_bits());
-                        assert_eq!(reused.fields.uz[[i, j, k]].to_bits(), fresh.fields.uz[[i, j, k]].to_bits());
-                        assert_eq!(reused.rhox[[i, j, k]].to_bits(), fresh.rhox[[i, j, k]].to_bits());
-                        assert_eq!(reused.rhoy[[i, j, k]].to_bits(), fresh.rhoy[[i, j, k]].to_bits());
-                        assert_eq!(reused.rhoz[[i, j, k]].to_bits(), fresh.rhoz[[i, j, k]].to_bits());
+                        assert_eq!(
+                            reused.fields.ux[[i, j, k]].to_bits(),
+                            fresh.fields.ux[[i, j, k]].to_bits()
+                        );
+                        assert_eq!(
+                            reused.fields.uy[[i, j, k]].to_bits(),
+                            fresh.fields.uy[[i, j, k]].to_bits()
+                        );
+                        assert_eq!(
+                            reused.fields.uz[[i, j, k]].to_bits(),
+                            fresh.fields.uz[[i, j, k]].to_bits()
+                        );
+                        assert_eq!(
+                            reused.rhox[[i, j, k]].to_bits(),
+                            fresh.rhox[[i, j, k]].to_bits()
+                        );
+                        assert_eq!(
+                            reused.rhoy[[i, j, k]].to_bits(),
+                            fresh.rhoy[[i, j, k]].to_bits()
+                        );
+                        assert_eq!(
+                            reused.rhoz[[i, j, k]].to_bits(),
+                            fresh.rhoz[[i, j, k]].to_bits()
+                        );
                     }
                 }
             }
