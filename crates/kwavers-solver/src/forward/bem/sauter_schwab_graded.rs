@@ -63,7 +63,9 @@
 //! direction at a time grades the boxes towards the near-singular faces
 //! only, so the box count grows like log A. Up to [`OSCILLATION_PHASE`]
 //! the boxes are graded on the static moments, and the oscillatory ones
-//! summed over the final halves.
+//! are those sums plus the remainder (oscillatory less static kernels,
+//! bounded where the static ones are near-singular) by the pair's order
+//! on the final boxes, once per box instead of on both halves.
 //!
 //! # References
 //!
@@ -77,7 +79,9 @@ use kwavers_math::fft::Complex64;
 
 use super::geometry::{dot, norm_sq, scale, sub, FlatTriangle};
 use super::sauter_schwab::{AngularRule, PairRules, SauterSchwab, Touch, BELOW, ESCALATION};
-use super::touching_moments::{gap, Both, Moments, PairFrame, Radial, Static, Sums, Wave};
+use super::touching_moments::{
+    gap, Both, Moments, PairFrame, Radial, Remainder, Static, Sums, Wave,
+};
 use super::triangle_rules::PHASE_TOLERANCE;
 
 /// `[S, K, K']` pair moments, `[kernel][test node][trial node]`.
@@ -283,10 +287,12 @@ pub(crate) enum Settled {
 /// The moments of the pair on graded boxes of `order`. Up to
 /// [`OSCILLATION_PHASE`], where the ladder's order resolves the
 /// oscillation on the whole sub-maps and so on any box of them, the boxes
-/// are graded on the static moments (0.36 of the cost per point) and the
-/// oscillatory moments are summed over the halves of the final boxes;
-/// past it they are graded on the oscillatory moments `maps` (formed when
-/// `None`) themselves.
+/// are graded on the static moments (0.36 of the cost per point), which
+/// the sums over the halves of the final boxes give, and the rest of the
+/// oscillatory moments ([`Remainder`], bounded where the static kernels
+/// are near-singular) is summed over the final boxes; past it they are
+/// graded on the oscillatory moments `maps` (formed when `None`)
+/// themselves.
 fn graded(
     frame: &PairFrame,
     touch: Touch,
@@ -305,10 +311,10 @@ fn graded(
         let scales = frame.block_scales(&total.moments());
         partition(frame, touch, Static, rule, &statics, scales)
             .iter()
-            .flat_map(|b| b.halves.map(|(bounds, _)| (b.map, bounds)))
-            .map(|(map, bounds)| {
-                let mut sums = Sums::zero();
-                rule.for_each(touch, map, bounds, |p| frame.add(wave, &mut sums, p));
+            .map(|b| {
+                let mut sums = b.halves[0].1.plus(&b.halves[1].1).complex();
+                let rest = Remainder(wave);
+                rule.for_each(touch, b.map, b.bounds, |p| frame.add(rest, &mut sums, p));
                 sums
             })
             .sum()
@@ -388,6 +394,7 @@ type Integrated<T> = ([[f64; 2]; 3], Sums<T>);
 /// One angular box of one sub-map.
 pub(crate) struct AngularBox<T> {
     pub(crate) map: usize,
+    pub(crate) bounds: [[f64; 2]; 3],
     /// Both halves along the direction where halving changes the moments
     /// most.
     pub(crate) halves: [Integrated<T>; 2],
@@ -427,7 +434,12 @@ pub(crate) fn partition<R: Radial>(
             let halves = [(lower, on_box(map, lower)), (upper, on_box(map, upper))];
             let error = gap(&halves[0].1.plus(&halves[1].1).moments(), &value, scales);
             if best.as_ref().is_none_or(|b| error > b.error) {
-                best = Some(AngularBox { map, halves, error });
+                best = Some(AngularBox {
+                    map,
+                    bounds,
+                    halves,
+                    error,
+                });
             }
         }
         best
