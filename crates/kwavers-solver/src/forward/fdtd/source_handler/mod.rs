@@ -201,6 +201,14 @@ impl SourceHandler {
     }
 
     #[must_use]
+    pub(crate) fn has_pressure_source_at(&self, time_index: usize) -> bool {
+        self.source
+            .p_signal
+            .as_ref()
+            .is_some_and(|signal| !self.p_indices.is_empty() && time_index < signal.shape()[1])
+    }
+
+    #[must_use]
     pub fn has_velocity_source(&self) -> bool {
         (self.source.u_signal.is_some() || self.source.u_tone.is_some())
             && !self.u_indices.is_empty()
