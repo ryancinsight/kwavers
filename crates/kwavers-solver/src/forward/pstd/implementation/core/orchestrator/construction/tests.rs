@@ -197,3 +197,118 @@ fn reset_for_source_matches_fresh_solver_across_sources_and_nt() {
     );
     assert_eq!(reused.config.nt, second_nt);
 }
+
+#[test]
+fn reset_for_source_rejects_invalid_source_without_mutating_solver() {
+    use leto::Array2;
+
+    let grid = Grid::new(8, 8, 8, 1e-3, 1e-3, 1e-3).expect("valid 8^3 grid");
+    let medium = HomogeneousMedium::new(
+        DENSITY_WATER_NOMINAL,
+        SOUND_SPEED_WATER_SIM,
+        0.0,
+        0.0,
+        &grid,
+    );
+    let config = PSTDConfig {
+        dt: 2e-7,
+        nt: 6,
+        ..Default::default()
+    };
+    let mut solver = PSTDSolver::new(config, grid, &medium, GridSource::new_empty())
+        .expect("initial solver builds");
+    solver.set_dirichlet_pml_bypass_x(vec![1, 2]);
+    solver.fields.p[[2, 3, 4]] = 42.0;
+    solver.time_step_index = 3;
+
+    let invalid = GridSource {
+        p_signal: Some(Array2::zeros([1, 4])),
+        p_mask: None,
+        ..Default::default()
+    };
+    let err = solver
+        .reset_for_source(invalid, 10)
+        .expect_err("p_signal without p_mask must fail");
+    assert!(
+        matches!(err, KwaversError::Validation(_)),
+        "expected validation error, got {err:?}"
+    );
+    assert_eq!(solver.config.nt, 6);
+    assert_eq!(solver.time_step_index, 3);
+    assert_eq!(solver.fields.p[[2, 3, 4]], 42.0);
+    assert_eq!(solver.dirichlet_pml_bypass_x, vec![1, 2]);
+    assert_eq!(solver.pml_bypass_plane_scratch.shape(), [2, 8, 8]);
+}
+
+#[test]
+fn reset_for_source_clears_pml_bypass_and_second_order_leapfrog_state() {
+    use crate::forward::pstd::config::{BoundaryConfig, KSpaceMethod};
+    use leto::Array3;
+
+    let n = 8usize;
+    let dx = 1e-3;
+    let dt = 8.0 * dx / (36.0 * SOUND_SPEED_WATER_SIM);
+    let grid = Grid::new(n, n, n, dx, dx, dx).expect("valid 8^3 grid");
+    let medium = HomogeneousMedium::new(
+        DENSITY_WATER_NOMINAL,
+        SOUND_SPEED_WATER_SIM,
+        0.0,
+        0.0,
+        &grid,
+    );
+    let make_ivp = |amp: f64| {
+        let wave = core::f64::consts::TAU * 2.0 / n as f64;
+        let p0 = Array3::from_shape_fn([n, n, n], |[i, _, _]| amp * (wave * i as f64).cos());
+        GridSource {
+            p0: Some(p0),
+            ..GridSource::new_empty()
+        }
+    };
+    let config = PSTDConfig {
+        dt,
+        nt: 3,
+        boundary: BoundaryConfig::None,
+        kspace_method: KSpaceMethod::KSpaceSecondOrder,
+        smooth_sources: false,
+        ..Default::default()
+    };
+
+    let mut reused =
+        PSTDSolver::new(config.clone(), grid.clone(), &medium, make_ivp(1.0)).expect("reused");
+    reused.set_dirichlet_pml_bypass_x(vec![0, n - 1]);
+    reused.step_forward().expect("step 1");
+    reused.step_forward().expect("step 2");
+    assert!(reused
+        .kspace_operators
+        .as_ref()
+        .is_some_and(|ops| ops.previous_pressure().is_some()));
+
+    let second = make_ivp(2.5);
+    reused
+        .reset_for_source(second.clone(), 4)
+        .expect("reset_for_source succeeds");
+    assert!(reused.dirichlet_pml_bypass_x.is_empty());
+    assert_eq!(reused.pml_bypass_plane_scratch.shape(), [0, n, n]);
+    assert!(reused
+        .kspace_operators
+        .as_ref()
+        .is_some_and(|ops| ops.previous_pressure().is_none()));
+
+    let mut fresh =
+        PSTDSolver::new(PSTDConfig { nt: 4, ..config }, grid, &medium, second).expect("fresh");
+    for _ in 0..3 {
+        reused.step_forward().expect("reused step");
+        fresh.step_forward().expect("fresh step");
+    }
+    for i in 0..n {
+        for j in 0..n {
+            for k in 0..n {
+                assert_eq!(
+                    reused.fields.p[[i, j, k]].to_bits(),
+                    fresh.fields.p[[i, j, k]].to_bits(),
+                    "second-order mismatch at ({i},{j},{k})"
+                );
+            }
+        }
+    }
+}

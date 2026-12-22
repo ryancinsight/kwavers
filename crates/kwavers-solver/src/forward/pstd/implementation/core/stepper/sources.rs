@@ -32,17 +32,22 @@ impl PSTDSolver {
             }
         };
 
-        self.dpx.fill(0.0);
-
-        if self.source_handler.has_pressure_source()
-            && self
+        let mut dpx_zeroed = false;
+        if self
+            .source_handler
+            .has_pressure_source_at(shifted_time_index)
+        {
+            self.dpx.fill(0.0);
+            dpx_zeroed = true;
+            if self
                 .source_handler
                 .add_pressure_source_into_density(shifted_time_index, &mut self.dpx)
-        {
-            if source_gain != 1.0 {
-                scale_real_field(&mut self.dpx, source_gain);
+            {
+                if source_gain != 1.0 {
+                    scale_real_field(&mut self.dpx, source_gain);
+                }
+                has_sources = true;
             }
-            has_sources = true;
         }
 
         // mass_source_scale = 2·Δt / (N·c₀·Δx_min) converts Pa → density source rate.
@@ -70,6 +75,10 @@ impl PSTDSolver {
                     SourceInjectionMode::Boundary => 1.0,
                 };
                 if temporal.sample(source.as_ref(), Time::from_unit::<Second>(t))? {
+                    if !dpx_zeroed {
+                        self.dpx.fill(0.0);
+                        dpx_zeroed = true;
+                    }
                     temporal.add_into(&mut self.dpx, scale * mass_source_scale * source_gain);
                     has_sources = true;
                 }
@@ -85,6 +94,10 @@ impl PSTDSolver {
                 SourceInjectionMode::Boundary => 1.0,
             };
 
+            if !dpx_zeroed {
+                self.dpx.fill(0.0);
+                dpx_zeroed = true;
+            }
             add_masked_source_term(
                 &mut self.dpx,
                 mask,

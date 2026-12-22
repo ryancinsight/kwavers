@@ -735,5 +735,58 @@ fn reset_fields_reproduces_fresh_first_order_and_second_order_solves_bit_exact()
     }
 }
 
+#[test]
+fn apply_pressure_sources_skips_dpx_zero_when_inactive() {
+    let n = 8usize;
+    let dx = 1e-3;
+    let dt = 2e-7;
+    let grid = Grid::new(n, n, n, dx, dx, dx).unwrap();
+    let medium = HomogeneousMedium::new(
+        DENSITY_WATER_NOMINAL,
+        SOUND_SPEED_WATER_SIM,
+        0.0,
+        0.0,
+        &grid,
+    );
+    let mut p_mask = leto::Array3::<f64>::zeros((n, n, n));
+    p_mask[[2, 2, 2]] = 1.0;
+    let p_signal = leto::Array2::from_shape_fn([1, 2], |[_, t]| (t + 1) as f64);
+    let src = GridSource {
+        p_mask: Some(p_mask),
+        p_signal: Some(p_signal),
+        p_mode: kwavers_source::SourceMode::Additive,
+        ..Default::default()
+    };
+    let mut solver = PSTDSolver::new(
+        PSTDConfig {
+            dt,
+            nt: 4,
+            boundary: BoundaryConfig::None,
+            ..Default::default()
+        },
+        grid,
+        &medium,
+        src,
+    )
+    .unwrap();
+    solver.source_time_shift_samples = 0;
+
+    // Step past the end of `p_signal` (len = 2): sentinel must stay untouched.
+    const SENTINEL: f64 = 123.5;
+    solver.dpx.fill(SENTINEL);
+    solver.apply_pressure_sources(2, dt).unwrap();
+    assert!(
+        solver.dpx.iter().all(|&v| v == SENTINEL),
+        "dpx must not be zeroed when no pressure source is active"
+    );
+
+    // Active step must zero the sentinel before accumulating source values.
+    solver.apply_pressure_sources(0, dt).unwrap();
+    assert!(
+        solver.dpx.iter().all(|&v| v != SENTINEL),
+        "dpx must be cleared before injecting an active pressure source"
+    );
+}
+
 mod dynamic_source_amplitude_call_count;
 mod velocity_source_kappa;

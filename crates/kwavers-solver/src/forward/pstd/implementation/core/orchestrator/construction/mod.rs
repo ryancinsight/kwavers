@@ -410,6 +410,17 @@ impl PSTDSolver {
                 nt,
             )?;
         }
+        let mut source_handler = SourceHandler::new(source, &self.grid)?;
+        source_handler.prepare_pressure_source_scaling(
+            &self.grid,
+            &self.materials.c0,
+            self.config.dt,
+        );
+        source_handler.prepare_velocity_source_scaling(
+            &self.grid,
+            &self.materials.c0,
+            self.config.dt,
+        )?;
 
         if self.config.nt != nt {
             let shape = (self.grid.nx, self.grid.ny, self.grid.nz);
@@ -436,6 +447,11 @@ impl PSTDSolver {
         self.div_ux.fill(0.0);
         self.div_uy.fill(0.0);
         self.div_uz.fill(0.0);
+        self.dirichlet_pml_bypass_x.clear();
+        self.resize_pml_bypass_scratch();
+        if let Some(operators) = self.kspace_operators.as_mut() {
+            operators.reset_leapfrog();
+        }
         if let Some(boundary) = self.boundary.as_mut() {
             if let Some(cpml) = boundary.as_any_mut().downcast_mut::<CPMLBoundary>() {
                 cpml.reset();
@@ -457,17 +473,7 @@ impl PSTDSolver {
             }
         }
 
-        self.source_handler = SourceHandler::new(source, &self.grid)?;
-        self.source_handler.prepare_pressure_source_scaling(
-            &self.grid,
-            &self.materials.c0,
-            self.config.dt,
-        );
-        self.source_handler.prepare_velocity_source_scaling(
-            &self.grid,
-            &self.materials.c0,
-            self.config.dt,
-        )?;
+        self.source_handler = source_handler;
         self.source_handler.apply_initial_conditions(
             &mut self.fields.p,
             &mut self.div_u,
