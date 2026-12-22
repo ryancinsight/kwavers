@@ -444,12 +444,14 @@ impl PSTDSolver {
                     BoundaryConfig::PML(pml_config) => {
                         Box::new(DomainPMLBoundary::new(pml_config.clone())?)
                     }
-                    BoundaryConfig::CPML(cpml_config) => Box::new(CPMLBoundary::new_with_time_step(
-                        cpml_config.clone(),
-                        &self.grid,
-                        self.c_ref,
-                        Some(self.config.dt),
-                    )?),
+                    BoundaryConfig::CPML(cpml_config) => {
+                        Box::new(CPMLBoundary::new_with_time_step(
+                            cpml_config.clone(),
+                            &self.grid,
+                            self.c_ref,
+                            Some(self.config.dt),
+                        )?)
+                    }
                     BoundaryConfig::None => unreachable!(),
                 };
             }
@@ -488,8 +490,7 @@ impl PSTDSolver {
             has_z_dim,
         );
 
-        if self.source_handler.has_initial_pressure()
-            && !self.source_handler.has_initial_velocity()
+        if self.source_handler.has_initial_pressure() && !self.source_handler.has_initial_velocity()
         {
             self.initialize_ivp_velocity()?;
         }

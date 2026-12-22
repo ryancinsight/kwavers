@@ -125,13 +125,16 @@ fn reset_for_source_matches_fresh_solver_across_sources_and_nt() {
     let make_source = |pos: [usize; 3], nt: usize| {
         let mut p_mask = Array3::from_elem([12, 12, 12], 0.0);
         p_mask[pos] = 1.0;
-        let sig = Array2::from_shape_fn([1, nt], |[_, t]| {
-            if t < 6 {
-                (t as f64 * 0.5).sin()
-            } else {
-                0.0
-            }
-        });
+        let sig = Array2::from_shape_fn(
+            [1, nt],
+            |[_, t]| {
+                if t < 6 {
+                    (t as f64 * 0.5).sin()
+                } else {
+                    0.0
+                }
+            },
+        );
         GridSource {
             p_mask: Some(p_mask),
             p_signal: Some(sig),
@@ -150,9 +153,13 @@ fn reset_for_source_matches_fresh_solver_across_sources_and_nt() {
         ..Default::default()
     };
 
-    let mut reused =
-        PSTDSolver::new(config.clone(), grid.clone(), &medium, make_source([4, 5, 6], 10))
-            .expect("initial solver builds");
+    let mut reused = PSTDSolver::new(
+        config.clone(),
+        grid.clone(),
+        &medium,
+        make_source([4, 5, 6], 10),
+    )
+    .expect("initial solver builds");
     for _ in 0..10 {
         reused.step_forward().expect("first run step succeeds");
     }
