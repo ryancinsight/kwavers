@@ -302,6 +302,79 @@ fn apply_pressure_absorption(
     }
 }
 
+fn copy_complex_spectrum(dst: &mut LetoArray3<Complex64>, src: &LetoArray3<Complex64>) {
+    if let (Some(d), Some(s)) = (dst.as_slice_mut(), src.as_slice()) {
+        d.copy_from_slice(s);
+        return;
+    }
+    let [nx, ny, nz] = dst.shape();
+    for i in 0..nx {
+        for j in 0..ny {
+            for k in 0..nz {
+                dst[[i, j, k]] = src[[i, j, k]];
+            }
+        }
+    }
+}
+
+fn apply_pressure_absorption_nondispersive(
+    pressure: &mut LetoArray3<f64>,
+    c0: &LetoArray3<f64>,
+    tau: &Array3<f64>,
+    l1: &LetoArray3<f64>,
+) {
+    assert_eq!(
+        pressure.shape(),
+        c0.shape(),
+        "invariant: absorption pressure shape matches sound speed"
+    );
+    assert_eq!(
+        pressure.shape(),
+        tau.shape(),
+        "invariant: absorption pressure shape matches tau"
+    );
+    assert_eq!(
+        pressure.shape(),
+        l1.shape(),
+        "invariant: absorption pressure shape matches L1"
+    );
+
+    let [_nx, ny, nz] = pressure.shape();
+    if let (Some(pressure_values), Some(c0_values), Some(tau_values), Some(l1_values)) = (
+        pressure.as_slice_mut(),
+        c0.as_slice(),
+        tau.as_slice(),
+        l1.as_slice(),
+    ) {
+        for_each_z_lane(
+            pressure_values,
+            [ny, nz],
+            4 * size_of::<f64>(),
+            |start, _, _, lane| {
+                let end = start + nz;
+                let inputs = c0_values[start..end]
+                    .iter()
+                    .zip(&tau_values[start..end])
+                    .zip(&l1_values[start..end]);
+                for (pressure, ((&c, &tau), &l1)) in lane.iter_mut().zip(inputs) {
+                    *pressure += c * c * (tau * l1);
+                }
+            },
+        );
+        return;
+    }
+
+    let [nx, ny, nz] = pressure.shape();
+    for k in 0..nz {
+        for j in 0..ny {
+            for i in 0..nx {
+                let c = c0[[i, j, k]];
+                pressure[[i, j, k]] += c * c * (tau[[i, j, k]] * l1[[i, j, k]]);
+            }
+        }
+    }
+}
+
 impl PSTDSolver {
     /// Apply pressure-side power-law absorption correction.
     ///
@@ -339,22 +412,20 @@ impl PSTDSolver {
         match &abs.spectrum {
             ExponentSpectrum::Stratified(strata) => {
                 // ── Stratified path: spatially-varying exponent y(x) (beyond k-Wave).
-                // For each Laplacian, accumulate the per-stratum operator weighted by
-                // the per-voxel bracket weights, reproducing each tissue's own power
-                // law. One forward FFT is re-formed per stratum (no extra buffers);
-                // strata exist only when y(x) does not collapse to one exponent.
-                // L1 = Σ_m w_m(x) · IFFT( |k|^(y_m−2) · FFT(ρ₀·∇·u) ) → dpx.
+                // Hoist the forward FFT into `ux_k` once per Laplacian so each stratum
+                // only copies the cached spectrum, scales by its symbol, and runs the
+                // inverse FFT (eliminating `strata.len() - 1` redundant 3D forward FFTs).
+                build_weighted_divergence(
+                    &mut self.dpy,
+                    &self.div_ux,
+                    &self.div_uy,
+                    &self.div_uz,
+                    &self.materials.rho0,
+                );
+                self.fft.forward_r2c_into(&self.dpy, &mut self.ux_k);
                 self.dpx.fill(0.0);
                 for (m, nabla1) in (0_u32..).zip(&strata.nabla1) {
-                    // Rebuild ρ₀·∇·u into dpy from the divergence cache (cheap, no FFT).
-                    build_weighted_divergence(
-                        &mut self.dpy,
-                        &self.div_ux,
-                        &self.div_uy,
-                        &self.div_uz,
-                        &self.materials.rho0,
-                    );
-                    self.fft.forward_r2c_into(&self.dpy, &mut self.grad_k);
+                    copy_complex_spectrum(&mut self.grad_k, &self.ux_k);
                     multiply_spectral_operator(&mut self.grad_k, nabla1);
                     self.fft.inverse_c2r_into(&mut self.grad_k, &mut self.dpy);
                     accumulate_stratum(
@@ -367,21 +438,23 @@ impl PSTDSolver {
                 }
 
                 // L2 = Σ_m w_m(x) · IFFT( |k|^(y_m−1) · FFT(ρ_total) ) → dpy.
-                // div_u holds ρ_total; div_ux is reused as the per-stratum scratch
-                // (the divergence cache is no longer needed this step).
-                self.dpy.fill(0.0);
-                for (m, nabla2) in (0_u32..).zip(&strata.nabla2) {
-                    self.fft.forward_r2c_into(&self.div_u, &mut self.grad_k);
-                    multiply_spectral_operator(&mut self.grad_k, nabla2);
-                    self.fft
-                        .inverse_c2r_into(&mut self.grad_k, &mut self.div_ux);
-                    accumulate_stratum(
-                        &mut self.dpy,
-                        &self.div_ux,
-                        &strata.bracket_lo,
-                        &strata.weight_hi,
-                        m,
-                    );
+                // Skip completely when η == 0 everywhere (Stokes / Omitted dispersion).
+                if abs.has_dispersion {
+                    self.fft.forward_r2c_into(&self.div_u, &mut self.ux_k);
+                    self.dpy.fill(0.0);
+                    for (m, nabla2) in (0_u32..).zip(&strata.nabla2) {
+                        copy_complex_spectrum(&mut self.grad_k, &self.ux_k);
+                        multiply_spectral_operator(&mut self.grad_k, nabla2);
+                        self.fft
+                            .inverse_c2r_into(&mut self.grad_k, &mut self.div_ux);
+                        accumulate_stratum(
+                            &mut self.dpy,
+                            &self.div_ux,
+                            &strata.bracket_lo,
+                            &strata.weight_hi,
+                            m,
+                        );
+                    }
                 }
             }
             ExponentSpectrum::Uniform { nabla1, nabla2, .. } => {
@@ -408,23 +481,34 @@ impl PSTDSolver {
                 // dpx now holds L1.
 
                 // Step 4: L2 = IFFT( |k|^(y−1) · FFT(ρ_total) ) → dpy (clobbered).
-                // div_u still holds ρ_total from the EOS step in update_pressure.
-                self.fft.forward_r2c_into(&self.div_u, &mut self.grad_k);
-                multiply_spectral_operator(&mut self.grad_k, nabla2);
-                self.fft.inverse_c2r_into(&mut self.grad_k, &mut self.dpy);
-                // dpy now holds L2.
+                // Skip completely when η == 0 everywhere (Stokes / Omitted dispersion).
+                if abs.has_dispersion {
+                    self.fft.forward_r2c_into(&self.div_u, &mut self.grad_k);
+                    multiply_spectral_operator(&mut self.grad_k, nabla2);
+                    self.fft.inverse_c2r_into(&mut self.grad_k, &mut self.dpy);
+                    // dpy now holds L2.
+                }
             }
         }
 
         // ── Step 5: p += c₀² · (τ · L1 − η · L2).
-        apply_pressure_absorption(
-            &mut self.fields.p,
-            &self.materials.c0,
-            &abs.tau,
-            &abs.eta,
-            &self.dpx,
-            &self.dpy,
-        );
+        if abs.has_dispersion {
+            apply_pressure_absorption(
+                &mut self.fields.p,
+                &self.materials.c0,
+                &abs.tau,
+                &abs.eta,
+                &self.dpx,
+                &self.dpy,
+            );
+        } else {
+            apply_pressure_absorption_nondispersive(
+                &mut self.fields.p,
+                &self.materials.c0,
+                &abs.tau,
+                &self.dpx,
+            );
+        }
 
         Ok(())
     }

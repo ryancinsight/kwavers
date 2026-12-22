@@ -442,14 +442,6 @@ impl PSTDSolver {
             // simultaneous `&self.pml_exp` and `&mut self.fields.ux` / `&self.dpx`.
             //
             // X-direction — PML factor indexed by i (row-major outer index).
-            apply_shifted_kappa(
-                &mut self.grad_k,
-                &self.p_k,
-                &self.kappa,
-                &self.ddx_k_shift_pos,
-                LaneAxis::X,
-            );
-            self.fft.inverse_c2r_into(&mut self.grad_k, &mut self.dpx);
             // Fused: u = pml * (pml * u - (dt/rho) * dp)
             // pml_vel_x[i] = exp(-sigma_x_sgx[i] * dt/2)
             let pml_exp = self.pml_exp.as_ref().ok_or_else(|| {

@@ -390,6 +390,113 @@ impl PSTDSolver {
 
         Ok(solver)
     }
+
+    /// Reset wave fields, boundary memory, recorder, and source handler in place
+    /// to solve a new source configuration sharing the same `(Grid, Medium, dt)`
+    /// without reallocating FFT plans, spectral operators, or material arrays.
+    ///
+    /// # Errors
+    /// - Returns [`KwaversError::InvalidInput`] if `nt + 1` overflows `usize`.
+    /// - Propagates any [`KwaversError`] returned by source validation or setup.
+    pub fn reset_for_source(&mut self, source: GridSource, nt: usize) -> KwaversResult<()> {
+        let recorded_states = nt.checked_add(1).ok_or_else(|| {
+            KwaversError::InvalidInput(format!(
+                "PSTDConfig.nt = {nt} leaves no room for the initial record (nt + 1 overflows usize)"
+            ))
+        })?;
+        if let Some(tone) = &source.u_tone {
+            tone.validate_clock(
+                aequitas::systems::si::quantities::Time::from_base(self.config.dt),
+                nt,
+            )?;
+        }
+
+        if self.config.nt != nt {
+            let shape = (self.grid.nx, self.grid.ny, self.grid.nz);
+            self.sensor_recorder =
+                SensorRecorder::new(self.config.sensor_mask.as_ref(), shape, recorded_states)?;
+            self.config.nt = nt;
+        } else {
+            self.sensor_recorder.reset();
+        }
+
+        self.dynamic_sources.clear();
+        self.source_injection_modes.clear();
+        self.temporal_sources.clear();
+        self.time_step_index = 0;
+
+        self.fields.p.fill(0.0);
+        self.fields.ux.fill(0.0);
+        self.fields.uy.fill(0.0);
+        self.fields.uz.fill(0.0);
+        self.rhox.fill(0.0);
+        self.rhoy.fill(0.0);
+        self.rhoz.fill(0.0);
+        self.div_u.fill(0.0);
+        self.div_ux.fill(0.0);
+        self.div_uy.fill(0.0);
+        self.div_uz.fill(0.0);
+        if let Some(boundary) = self.boundary.as_mut() {
+            if let Some(cpml) = boundary.as_any_mut().downcast_mut::<CPMLBoundary>() {
+                cpml.reset();
+            } else {
+                *boundary = match &self.config.boundary {
+                    BoundaryConfig::PML(pml_config) => {
+                        Box::new(DomainPMLBoundary::new(pml_config.clone())?)
+                    }
+                    BoundaryConfig::CPML(cpml_config) => {
+                        Box::new(CPMLBoundary::new_with_time_step(
+                            cpml_config.clone(),
+                            &self.grid,
+                            self.c_ref,
+                            Some(self.config.dt),
+                        )?)
+                    }
+                    BoundaryConfig::None => unreachable!(),
+                };
+            }
+        }
+
+        self.source_handler = SourceHandler::new(source, &self.grid)?;
+        self.source_handler.prepare_pressure_source_scaling(
+            &self.grid,
+            &self.materials.c0,
+            self.config.dt,
+        );
+        self.source_handler.prepare_velocity_source_scaling(
+            &self.grid,
+            &self.materials.c0,
+            self.config.dt,
+        )?;
+        self.source_handler.apply_initial_conditions(
+            &mut self.fields.p,
+            &mut self.div_u,
+            &self.materials.c0,
+            &mut self.fields.ux,
+            &mut self.fields.uy,
+            &mut self.fields.uz,
+        );
+
+        let has_y_dim = self.grid.ny > 1;
+        let has_z_dim = self.grid.nz > 1;
+        let n_active = 1 + has_y_dim as usize + has_z_dim as usize;
+        split_initial_density_components(
+            &mut self.rhox,
+            &mut self.rhoy,
+            &mut self.rhoz,
+            &self.div_u,
+            n_active as f64,
+            has_y_dim,
+            has_z_dim,
+        );
+
+        if self.source_handler.has_initial_pressure() && !self.source_handler.has_initial_velocity()
+        {
+            self.initialize_ivp_velocity()?;
+        }
+
+        Ok(())
+    }
 }
 
 #[cfg(test)]
