@@ -187,9 +187,9 @@ fn wolfe_brackets_both_sides_and_rejects_armijo_only_steps() {
     let evaluate = |trial: &Array3<f64>| {
         let offset = trial[[0, 0, 0]] - 1500.0;
         let g = Array3::from_elem(model.shape(), offset);
-        Ok(Some(super::super::inversion::ObjectivePass {
+        Ok(Some(super::super::inversion::Iteration {
             objective: 0.5 * offset * offset,
-            preconditioned: g.clone(),
+            smoothed: None,
             gradient: g,
         }))
     };
@@ -203,4 +203,20 @@ fn wolfe_brackets_both_sides_and_rejects_armijo_only_steps() {
         assert!(pass.gradient[[0, 0, 0]].abs() <= 0.9);
         assert_eq!(accepted.objective, pass.objective);
     }
+}
+
+#[test]
+fn wolfe_does_not_claim_curvature_on_a_clipped_ray() {
+    let model = Array3::from_elem((1, 1, 1), super::super::constraints::MIN_VELOCITY);
+    let gradient = Array3::from_elem(model.shape(), 1.0);
+    let start = SearchStart {
+        model: &model,
+        gradient: &gradient,
+        objective: 1.0,
+    };
+    let step = super::strong_wolfe(&start, &gradient, 1.0, 12, |_| {
+        panic!("an infeasible trial must not run the adjoint")
+    })
+    .expect("search");
+    assert!(step.is_none());
 }

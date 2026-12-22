@@ -218,7 +218,7 @@ fn pwls_reduces_mean_core_error_after_gradient_qualification() {
     signal.iter_mut().for_each(|x| *x *= 5e7);
     params.regularization.smoothness_weight = RegularizationWeight::PerCell(3.4e-9);
     params.max_iterations = 96;
-    params.tolerance = 0.0; // Disable objective-change stopping on noisy data.
+    params.tolerance = 1e-3; // Relative free-gradient norm in Wolfe mode.
     let plain = FwiProcessor::new(params).with_engine(FwiEngine::SecondOrderSelfAdjoint);
     let clean = plain
         .generate_synthetic_data(&truth, &geometry, &grid)
@@ -259,7 +259,7 @@ fn pwls_reduces_mean_core_error_after_gradient_qualification() {
                 .expect("paired inversion");
             let (after, g1) = measure(&model);
             let mae = core_mae(&model, &truth);
-            eprintln!("seed={seed} side={side} Φ={before:e}->{after:e} g={g0:e}->{g1:e} MAE={mae}");
+            eprintln!("seed={seed} i={side} Φ={before:e}->{after:e} g={g0:e}->{g1:e} MAE={mae}");
             assert_eq!(model[[1, 4, 4]], initial[[1, 4, 4]]);
             assert!(after < before && g0 > 0.0 && g1 <= 1e-3 * g0);
             means[side] += mae / 6.0;

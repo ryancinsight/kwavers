@@ -24,7 +24,6 @@ use super::super::search::{
     admissible, armijo_backtrack, full_gradient_search, strong_wolfe, AcceptedStep, SearchStart,
 };
 use super::super::{geometry::FwiGeometry, FwiEngine, FwiProcessor, LbfgsSearch, MisfitType};
-use super::ObjectivePass;
 use kwavers_core::error::{KwaversError, KwaversResult, ValidationError};
 use kwavers_grid::Grid;
 use leto::Array3;
@@ -81,6 +80,8 @@ impl FwiProcessor {
 
     /// Run [`Self::invert_lbfgs`] with an explicit line search. Strong Wolfe
     /// uses exact reduced gradients for both secants and trial derivatives.
+    /// In that mode `tolerance` is the relative infinity-norm tolerance on
+    /// the free gradient. A small change of objective cannot stop the run.
     /// If a velocity bound prevents curvature satisfaction, the search can
     /// stall. It never silently substitutes an Armijo-only step.
     ///
@@ -108,6 +109,13 @@ impl FwiProcessor {
                 },
             ));
         }
+        if wolfe && !(0.0..1.0).contains(&self.parameters.tolerance) {
+            return Err(KwaversError::Validation(
+                ValidationError::ConstraintViolation {
+                    message: "strong Wolfe gradient tolerance must be in [0, 1)".to_owned(),
+                },
+            ));
+        }
         geometry.validate(grid, self.parameters.nt)?;
         if self.parameters.nt < 3 {
             return Err(KwaversError::Validation(
@@ -127,42 +135,51 @@ impl FwiProcessor {
 
         let mut mem = LbfgsMemory::new(memory);
 
-        let evaluate = |trial: &Array3<f64>| -> KwaversResult<ObjectivePass> {
-            let mut pass =
-                self.objective_and_gradient(trial, observed_data, geometry, grid, &priors)?;
-            if wolfe {
-                // The exact adjoint mutes pressure sources. Restrict the
-                // prior to the same free variables so all secants and
-                // trial derivatives belong to that reduced space.
-                if let Some(mask) = &geometry.source.p_mask {
-                    for (g, &source) in pass.gradient.iter_mut().zip(mask.iter()) {
-                        if source > 0.5 {
-                            *g = 0.0;
-                        }
+        let evaluate = |trial: &Array3<f64>| -> KwaversResult<Iteration> {
+            if !wolfe {
+                let pass =
+                    self.objective_and_gradient(trial, observed_data, geometry, grid, &priors)?;
+                return Ok(Iteration {
+                    objective: pass.objective,
+                    gradient: pass.gradient,
+                    smoothed: Some(pass.preconditioned),
+                });
+            }
+            // Avoid allocating a smoothed field at each Wolfe trial. Only
+            // the exact gradient is used for the secants and derivatives.
+            let (misfit, mut gradient) =
+                self.forward_misfit_raw_gradient(trial, observed_data, geometry, grid)?;
+            priors.add_gradient(&mut gradient, trial);
+            // The exact adjoint mutes pressure sources. Restrict the
+            // prior to the same free variables.
+            if let Some(mask) = &geometry.source.p_mask {
+                for (g, &source) in gradient.iter_mut().zip(mask.iter()) {
+                    if source > 0.5 {
+                        *g = 0.0;
                     }
                 }
             }
-            Ok(pass)
-        };
-        let vector = |pass: &ObjectivePass| -> Vec<f64> {
-            let field = if wolfe {
-                &pass.gradient
-            } else {
-                &pass.preconditioned
-            };
-            field.iter().copied().collect()
+            Ok(Iteration {
+                objective: misfit + priors.energy(trial),
+                gradient,
+                smoothed: None,
+            })
         };
         let mut pass = evaluate(&model)?;
-        let mut g = vector(&pass);
+        let mut g = pass.vector();
 
         // The smoother can annihilate a nonstationary mode. Only the
         // full gradient can establish relative stationarity, even when
         // the self-adjoint source scaling makes its magnitude tiny.
         let g0_inf = gradient_norm(&pass.gradient)?;
-        const GRAD_REL_TOL: f64 = 1e-8;
+        let gradient_tolerance = if wolfe {
+            self.parameters.tolerance
+        } else {
+            1e-8
+        };
         for iteration in 0..self.parameters.max_iterations {
             let g_inf = gradient_norm(&pass.gradient)?;
-            if g_inf <= GRAD_REL_TOL * g0_inf {
+            if g_inf <= gradient_tolerance * g0_inf {
                 log::info!("FWI(L-BFGS) iter {iteration}: gradient tolerance met");
                 break;
             }
@@ -218,7 +235,7 @@ impl FwiProcessor {
                 Some(next) => next,
                 None => evaluate(&accepted.model)?,
             };
-            let g_new = vector(&new_pass);
+            let g_new = new_pass.vector();
 
             // s = xₖ₊₁ − xₖ,  y = gₖ₊₁ − gₖ.
             let s: Vec<f64> = accepted
@@ -242,7 +259,7 @@ impl FwiProcessor {
             g = g_new;
             pass = new_pass;
 
-            if relative_change < self.parameters.tolerance {
+            if !wolfe && relative_change < self.parameters.tolerance {
                 log::info!(
                     "FWI(L-BFGS) converged after {iteration} iterations with objective: \
                      {:.6e}",
@@ -253,6 +270,25 @@ impl FwiProcessor {
         }
 
         Ok(model)
+    }
+}
+
+/// Wolfe trials need only the exact gradient. Armijo can additionally
+/// supply a smoothed proposal without changing the acceptance slope.
+pub(in crate::inverse::fwi::time_domain) struct Iteration {
+    pub objective: f64,
+    pub gradient: Array3<f64>,
+    pub smoothed: Option<Array3<f64>>,
+}
+
+impl Iteration {
+    fn vector(&self) -> Vec<f64> {
+        self.smoothed
+            .as_ref()
+            .unwrap_or(&self.gradient)
+            .iter()
+            .copied()
+            .collect()
     }
 }
 

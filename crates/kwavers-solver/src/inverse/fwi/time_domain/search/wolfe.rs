@@ -3,9 +3,9 @@
 //! interval. A projected chord is not the derivative at a kink.
 
 use super::{write_trial_model, AcceptedStep, SearchStart, ARMIJO_C1};
-use crate::inverse::fwi::time_domain::inversion::ObjectivePass;
+use crate::inverse::fwi::time_domain::constraints::{MAX_VELOCITY, MIN_VELOCITY};
+use crate::inverse::fwi::time_domain::inversion::Iteration;
 use crate::inverse::reconstruction::seismic::constants::WOLFE_CONSTANT;
-use kwavers_core::constants::SOUND_SPEED_WATER;
 use kwavers_core::error::KwaversResult;
 use leto::Array3;
 
@@ -14,8 +14,8 @@ pub(in crate::inverse::fwi::time_domain) fn strong_wolfe(
     direction: &Array3<f64>,
     initial_step: f64,
     trials: usize,
-    mut evaluate: impl FnMut(&Array3<f64>) -> KwaversResult<Option<ObjectivePass>>,
-) -> KwaversResult<Option<(AcceptedStep, ObjectivePass)>> {
+    mut evaluate: impl FnMut(&Array3<f64>) -> KwaversResult<Option<Iteration>>,
+) -> KwaversResult<Option<(AcceptedStep, Iteration)>> {
     let derivative = |g: &Array3<f64>| {
         -g.iter()
             .zip(direction.iter())
@@ -37,9 +37,10 @@ pub(in crate::inverse::fwi::time_domain) fn strong_wolfe(
             break;
         }
         write_trial_model(&mut trial, start.model, direction, -step);
-        let feasible = trial
-            .iter()
-            .all(|&x| x > 0.5 * SOUND_SPEED_WATER && x < 4.0 * SOUND_SPEED_WATER);
+        let feasible = trial.iter().zip(direction.iter()).all(|(&x, &p)| {
+            (x > MIN_VELOCITY && x < MAX_VELOCITY)
+                || (p == 0.0 && (MIN_VELOCITY..=MAX_VELOCITY).contains(&x))
+        });
         let pass = if feasible { evaluate(&trial)? } else { None };
         if let Some(next) = pass {
             let value = next.objective;

@@ -4,6 +4,8 @@ mod multi_source;
 mod quasi_newton;
 mod shot_gradient;
 
+pub(super) use quasi_newton::Iteration;
+
 use super::field_ops::{add_assign_field, divide_field_in_place, zero_masked_field};
 use super::priors::Priors;
 use super::search::SearchStart;

@@ -1,10 +1,14 @@
 //! Physical constraints: CFL validation, model clamping, pressure second-derivative.
 
 use super::FwiProcessor;
+use kwavers_core::constants::SOUND_SPEED_WATER;
 use kwavers_core::error::{KwaversError, KwaversResult, ValidationError};
 use kwavers_grid::Grid;
 use leto::{Array3, Array4, ArrayView3};
 use moirai_parallel::{for_each_chunk_mut_enumerated_with, for_each_chunk_mut_with, Adaptive};
+
+pub(super) const MIN_VELOCITY: f64 = SOUND_SPEED_WATER * 0.5;
+pub(super) const MAX_VELOCITY: f64 = SOUND_SPEED_WATER * 4.0;
 
 fn pressure_second_derivative_views_into(
     dst: &mut Array3<f64>,
@@ -53,19 +57,16 @@ fn pressure_second_derivative_views_into(
 impl FwiProcessor {
     /// Apply physical constraints to velocity model.
     pub(super) fn apply_model_constraints(model: &mut Array3<f64>) {
-        use kwavers_core::constants::SOUND_SPEED_WATER;
-        let min_velocity = SOUND_SPEED_WATER * 0.5; // 750 m/s
-        let max_velocity = SOUND_SPEED_WATER * 4.0; // 6000 m/s
         if let Some(values) = model.as_slice_mut() {
             for_each_chunk_mut_with::<Adaptive, _, _>(values, super::FWI_FIELD_CHUNK, |chunk| {
                 for value in chunk {
-                    *value = value.clamp(min_velocity, max_velocity);
+                    *value = value.clamp(MIN_VELOCITY, MAX_VELOCITY);
                 }
             });
         } else {
             model
                 .iter_mut()
-                .for_each(|value| *value = value.clamp(min_velocity, max_velocity));
+                .for_each(|value| *value = value.clamp(MIN_VELOCITY, MAX_VELOCITY));
         }
     }
 
