@@ -17,12 +17,15 @@ def trial(binary, n, mode, tmp):
     )
     line, = [s for s in output.splitlines() if s.startswith("PSTD ")]
     setup, total, allocated, calls = map(int, line.split()[1:])
-    assert fields.stat().st_size == 8 * (8 * n**3 + (n - 10) * 104)
+    expected_bytes = 8 * (8 * n**3 + (n - 10) * 600)
+    if fields.stat().st_size != expected_bytes:
+        raise RuntimeError("Incomplete pressure field or sensor trace")
     with fields.open("rb") as stream:
         digest = hashlib.file_digest(stream, "sha256").hexdigest()
     result = dict(setup_ms=setup/1e6, solve_ms=total/1e6, setup_bytes=allocated,
                   setup_allocations=calls, peak_rss_kib=int(rss.read_text()))
-    assert min(result.values()) > 0
+    if min(result.values()) <= 0:
+        raise RuntimeError("Invalid process or allocator measurement")
     return result, digest
 
 
@@ -57,7 +60,7 @@ if __name__ == "__main__":
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
             print("Eight synthetic targets, five paired release trials after warm-up. "
                   "Solve time includes setup, stepping and teardown. Positive values indicate savings. "
-                  "Setup bytes count allocation traffic, RSS covers the process.\n", file=summary)
+                  "Setup bytes count calling-thread allocation traffic. RSS covers the process.\n", file=summary)
             print("| Grid | Metric | Fresh | Reused | Reduction |\n|---|---|---:|---:|---:|", file=summary)
             for report in reports:
                 for key, value in report["reduction_percent"].items():

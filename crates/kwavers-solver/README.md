@@ -29,6 +29,37 @@ far-field pressure at each step midpoint, including the ambient pressure during
 quiet intervals. The [coupling design and verification](src/forward/bubble_dynamics/gas_transfer/DESIGN.md)
 specify the physical inputs and benchmark range.
 
+### Reusing a PSTD solver across targets
+
+Use `PSTDSolver::reset_for_source(source, nt)` when the grid, material
+samples, time step, boundary configuration and propagation options are
+unchanged. Save any results you need before resetting. On error the
+original simulation can continue from its next step, including its
+recorder and second-order pressure history.
+
+| State | After a successful reset |
+| --- | --- |
+| FFT plan, spectral operators, material and damping profiles | Retained |
+| Pressure, staggered velocities and split densities | Initialized from the new source, including half-step seeding when only initial pressure is supplied |
+| CPML history, second-order previous pressure and time index | Cleared |
+| Sensors | Original configuration mask in x-fastest order, with room for the initial state and `nt` steps |
+| Runtime sources, custom recording modes, bypass planes, thermal and residual-gas overrides | Reapply if needed for the new target |
+
+For pressure initial conditions, `run_orchestrated` records the initial
+sample before the first positive-length run. Calling `step_forward`
+directly records only the resulting step. The second-order solver accepts
+the same pressure-only initial conditions on construction and reset.
+
+The hosted PSTD qualification compares a fresh solver per target with one
+solver and seven resets on synthetic 32³ and 48³ layered grids. A 220 kHz
+aperture drives 46 samples per target, followed by free propagation. Each
+target must register pressure beyond the layer. The job checks
+every target's final pressure field and recorded traces for identical bytes.
+The timing includes setup, propagation and solver teardown. Source generation
+and output serialization are excluded. The calling thread's cumulative setup
+allocation volume and the process peak resident set measure different costs.
+These short CPU runs do not measure full OpenSDT application latency or memory.
+
 ### Spectral Westervelt pressure update
 
 The spectral Westervelt and Kuznetsov solvers apply the periodic Laplacian

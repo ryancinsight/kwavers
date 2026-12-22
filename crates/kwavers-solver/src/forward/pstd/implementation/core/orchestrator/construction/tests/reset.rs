@@ -333,3 +333,32 @@ fn velocity_scaling_uses_the_new_mask_and_explicit_ivp_velocity_wins() {
     assert!(solver.fields.uy.iter().all(|v| v.abs() < f64::EPSILON));
     assert!(solver.fields.uz.iter().all(|v| v.abs() < f64::EPSILON));
 }
+
+#[test]
+fn quiescent_additive_samples_skip_injection_but_dirichlet_zero_overrides() {
+    use crate::fdtd::SourceHandler;
+
+    let grid = grid();
+    let speed = Array3::from_elem([N; 3], 1500.0);
+    for mode in [
+        SourceMode::Additive,
+        SourceMode::AdditiveNoCorrection,
+        SourceMode::Dirichlet,
+    ] {
+        let mut handler = SourceHandler::new(pulse(mode), &grid).unwrap();
+        handler.prepare_pressure_source_scaling(&grid, &speed, 1e-7);
+        let mut dest = Array3::from_elem([N; 3], 1.0);
+        let override_zero = mode == SourceMode::Dirichlet;
+        assert_eq!(
+            handler.add_pressure_source_into_density(1, &mut dest),
+            override_zero
+        );
+        let expected = if override_zero { 0.0_f64 } else { 1.0_f64 };
+        assert_eq!(dest[PROBE].to_bits(), expected.to_bits());
+        assert!(handler.add_pressure_source_into_density(2, &mut dest));
+        let last = dest[PROBE];
+        assert!(last < expected);
+        assert!(!handler.add_pressure_source_into_density(3, &mut dest));
+        assert_eq!(dest[PROBE].to_bits(), last.to_bits());
+    }
+}

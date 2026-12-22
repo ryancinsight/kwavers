@@ -58,14 +58,14 @@ fn main() {
     let mut live: Option<PSTDSolver> = None;
     let mut setup = Duration::ZERO;
     let mut total = Duration::ZERO;
-    let mut bytes = 0;
-    let mut allocations = 0;
+    let mut bytes = 0_u128;
+    let mut allocations = 0_u128;
     for target in 0..8 {
-        cfg.nt = [12, 12, 16, 12][target % 4];
+        cfg.nt = [72, 72, 84, 72][target % 4];
         // Same planar aperture, different phase delays per target. The short
         // pulse includes a zero then ends, so the tail must propagate freely.
         let mut mask = Array3::zeros([n; 3]);
-        let mut signal = Array2::zeros([25, 6]);
+        let mut signal = Array2::zeros([25, 47]);
         let mut row = 0;
         for z in n / 2 - 2..=n / 2 + 2 {
             for y in n / 2 - 2..=n / 2 + 2 {
@@ -73,7 +73,7 @@ fn main() {
                 let dy = y as f64 - (n / 2 + target % 4) as f64;
                 let dz = z as f64 - (n / 2 + target / 4) as f64;
                 let distance = (dy * dy + dz * dz + 100.0).sqrt();
-                for t in 0..5 {
+                for t in 0..46 {
                     let phase =
                         std::f64::consts::TAU * 220e3 * (t as f64 * cfg.dt + distance / 1.5e6);
                     signal[[row, t]] = phase.sin();
@@ -96,8 +96,8 @@ fn main() {
             }
         });
         setup += start.elapsed();
-        bytes += delta.bytes_allocated;
-        allocations += delta.allocations;
+        bytes += delta.bytes_allocated as u128;
+        allocations += delta.allocations as u128;
         let solver = live.as_mut().unwrap();
         for _ in 0..cfg.nt {
             solver.step_forward().unwrap();
@@ -105,7 +105,8 @@ fn main() {
         total += start.elapsed();
         let trace = solver.recorded_pressure_view().unwrap();
         assert_eq!(trace.shape(), [n - 10, cfg.nt]);
-        assert!(trace.iter().any(|v| v.abs() > 1e-12));
+        // Row 10 is x=15 mm, across the layer from the x=5 mm aperture.
+        assert!((0..cfg.nt).any(|t| trace[[10, t]].abs() > 1e-8));
         for value in solver.fields.p.iter().chain(trace.iter()) {
             assert!(value.is_finite());
             out.write_all(&value.to_le_bytes()).unwrap();
