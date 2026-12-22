@@ -14,9 +14,11 @@
 //! | common vertex | Sauter–Schwab, common vertex |
 //! | disjoint | adaptive outer rule on τ_x around the adaptive inner rule of `integrals.rs` |
 //!
-//! Touching pairs with a needle-shaped element, and edge pairs folded to a
-//! wedge sharper than a right angle, take graded angular boxes
-//! (`sauter_schwab_graded.rs`).
+//! Touching pairs take the angular order their phase needs; pairs of
+//! irregular shape are checked by the static gaps of consecutive orders,
+//! which settle that order or a higher one, or send them to graded angular
+//! boxes, as do edge pairs past aspect 3 or folded to a wedge sharper than
+//! 60° and any element past aspect 6 (`sauter_schwab_graded.rs`).
 //!
 //! The outer rule splits a test sub-triangle whose diameter exceeds η times
 //! a lower bound of its distance from τ_y (Sauter & Schwab 2011, §5.3), so

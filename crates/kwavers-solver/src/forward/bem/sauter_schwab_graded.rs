@@ -101,12 +101,14 @@ pub(crate) const PARTITION_ASPECT: f64 = 6.0;
 /// by 1.9e-5 with a gap of 1.4e-5, 2.7e-5 at order 9; kwavers #1921).
 pub(crate) const COINCIDENT_ASPECT: f64 = 3.0;
 /// Aspect past which an edge pair is integrated on graded boxes without a
-/// probe: past it 89 % to 100 % of the probed edge pairs (aspects 3 to 6
-/// of jittered meshes and random pairs) reach graded boxes after the probe.
+/// probe: past it 88 % to 100 % of the probed edge pairs of jittered
+/// cubes, cylinders, tori and cubed spheres reach graded boxes after the
+/// probe (89 % to 100 % of random edge pairs; kwavers #1921).
 pub(crate) const EDGE_ASPECT: f64 = 3.0;
 /// Cosine of the fold of an edge pair past which (a wedge sharper than
-/// 60°) it is integrated on graded boxes without a probe: 89 % to 100 % of
-/// such probed pairs reach graded boxes after the probe.
+/// 60°) it is integrated on graded boxes without a probe: 77 % to 100 % of
+/// such probed mesh pairs (89 % to 100 % of random ones) reach graded
+/// boxes after the probe (kwavers #1921).
 pub(crate) const WEDGE_COSINE: f64 = 0.5;
 /// Largest static gap ([`static_gap`]) of the orders m − 2 and m − 1 at
 /// which a probed pair may take order m ([`settles`]).
