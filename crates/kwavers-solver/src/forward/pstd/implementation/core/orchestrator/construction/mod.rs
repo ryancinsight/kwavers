@@ -136,7 +136,7 @@ impl PSTDSolver {
         source: GridSource,
     ) -> KwaversResult<Self> {
         config.validate_time_step()?;
-        second_order_contract::validate(&config, medium, &source)?;
+        second_order_contract::validate(&config, medium)?;
         let grid = Arc::new(grid);
         let nz_c = grid.nz / 2 + 1; // half-spectrum length for r2c z-axis
         if config.compatibility_mode == CompatibilityMode::Reference {
@@ -212,25 +212,10 @@ impl PSTDSolver {
         let shape3 = [grid.nx, grid.ny, grid.nz];
         stability::validate(&config, &grid, c_ref, &materials.c0, absorption.as_ref())?;
 
-        // The recorder holds the initial state plus one record per step, so
-        // `nt` must leave room for that extra record. `nt` is caller input:
-        // `usize::MAX` overflowed here, a panic under overflow checks and a
-        // silent zero-length record buffer without them.
-        let recorded_states = config.nt.checked_add(1).ok_or_else(|| {
-            KwaversError::InvalidInput(format!(
-                "PSTDConfig.nt = {} leaves no room for the initial record (nt + 1 overflows usize)",
-                config.nt
-            ))
-        })?;
+        let (source_handler, recorded_states) =
+            prepare_target(&config, &grid, &materials.c0, source, config.nt)?;
         let sensor_recorder =
             SensorRecorder::new(config.sensor_mask.as_ref(), shape, recorded_states)?;
-        if let Some(tone) = &source.u_tone {
-            tone.validate_clock(
-                aequitas::systems::si::quantities::Time::from_base(config.dt),
-                config.nt,
-            )?;
-        }
-        let source_handler = SourceHandler::new(source, &grid)?;
 
         // Truncate kappa and source_kappa to the r2c half-spectrum. Every solver use,
         // the pressure and velocity source filters included, operates on the
@@ -334,24 +319,18 @@ impl PSTDSolver {
             )?);
         }
 
-        solver.source_handler.prepare_pressure_source_scaling(
-            &grid,
-            &solver.materials.c0,
-            solver.config.dt,
-        );
-        solver.source_handler.prepare_velocity_source_scaling(
-            &grid,
-            &solver.materials.c0,
-            solver.config.dt,
-        )?;
+        solver.initialize_target();
+        Ok(solver)
+    }
 
-        solver.source_handler.apply_initial_conditions(
-            &mut solver.fields.p,
-            &mut solver.div_u,
-            &solver.materials.c0,
-            &mut solver.fields.ux,
-            &mut solver.fields.uy,
-            &mut solver.fields.uz,
+    fn initialize_target(&mut self) {
+        self.source_handler.apply_initial_conditions(
+            &mut self.fields.p,
+            &mut self.div_u,
+            &self.materials.c0,
+            &mut self.fields.ux,
+            &mut self.fields.uy,
+            &mut self.fields.uz,
         );
 
         // Split the total density perturbation (rho = p0/c²) equally among the active
@@ -368,135 +347,114 @@ impl PSTDSolver {
         //   3-D (nz > 1): ρx = ρy = ρz = ρ/3
         //   2-D (ny > 1, nz = 1): ρx = ρy = ρ/2, ρz = 0
         //   1-D (ny = 1, nz = 1): ρx = ρ,    ρy = ρz = 0
-        let has_y_dim = solver.grid.ny > 1;
-        let has_z_dim = solver.grid.nz > 1;
-        let n_active = 1 + has_y_dim as usize + has_z_dim as usize;
-        let divisor = n_active as f64;
-        split_initial_density_components(
-            &mut solver.rhox,
-            &mut solver.rhoy,
-            &mut solver.rhoz,
-            &solver.div_u,
-            divisor,
-            has_y_dim,
-            has_z_dim,
-        );
-
-        if solver.source_handler.has_initial_pressure()
-            && !solver.source_handler.has_initial_velocity()
-        {
-            solver.initialize_ivp_velocity()?;
-        }
-
-        Ok(solver)
-    }
-
-    /// Reset wave fields, boundary memory, recorder, and source handler in place
-    /// to solve a new source configuration sharing the same `(Grid, Medium, dt)`
-    /// without reallocating FFT plans, spectral operators, or material arrays.
-    ///
-    /// # Errors
-    /// - Returns [`KwaversError::InvalidInput`] if `nt + 1` overflows `usize`.
-    /// - Propagates any [`KwaversError`] returned by source validation or setup.
-    pub fn reset_for_source(&mut self, source: GridSource, nt: usize) -> KwaversResult<()> {
-        let recorded_states = nt.checked_add(1).ok_or_else(|| {
-            KwaversError::InvalidInput(format!(
-                "PSTDConfig.nt = {nt} leaves no room for the initial record (nt + 1 overflows usize)"
-            ))
-        })?;
-        if let Some(tone) = &source.u_tone {
-            tone.validate_clock(
-                aequitas::systems::si::quantities::Time::from_base(self.config.dt),
-                nt,
-            )?;
-        }
-
-        if self.config.nt != nt {
-            let shape = (self.grid.nx, self.grid.ny, self.grid.nz);
-            self.sensor_recorder =
-                SensorRecorder::new(self.config.sensor_mask.as_ref(), shape, recorded_states)?;
-            self.config.nt = nt;
-        } else {
-            self.sensor_recorder.reset();
-        }
-
-        self.dynamic_sources.clear();
-        self.source_injection_modes.clear();
-        self.temporal_sources.clear();
-        self.time_step_index = 0;
-
-        self.fields.p.fill(0.0);
-        self.fields.ux.fill(0.0);
-        self.fields.uy.fill(0.0);
-        self.fields.uz.fill(0.0);
-        self.rhox.fill(0.0);
-        self.rhoy.fill(0.0);
-        self.rhoz.fill(0.0);
-        self.div_u.fill(0.0);
-        self.div_ux.fill(0.0);
-        self.div_uy.fill(0.0);
-        self.div_uz.fill(0.0);
-        if let Some(boundary) = self.boundary.as_mut() {
-            if let Some(cpml) = boundary.as_any_mut().downcast_mut::<CPMLBoundary>() {
-                cpml.reset();
-            } else {
-                *boundary = match &self.config.boundary {
-                    BoundaryConfig::PML(pml_config) => {
-                        Box::new(DomainPMLBoundary::new(pml_config.clone())?)
-                    }
-                    BoundaryConfig::CPML(cpml_config) => {
-                        Box::new(CPMLBoundary::new_with_time_step(
-                            cpml_config.clone(),
-                            &self.grid,
-                            self.c_ref,
-                            Some(self.config.dt),
-                        )?)
-                    }
-                    BoundaryConfig::None => unreachable!(),
-                };
-            }
-        }
-
-        self.source_handler = SourceHandler::new(source, &self.grid)?;
-        self.source_handler.prepare_pressure_source_scaling(
-            &self.grid,
-            &self.materials.c0,
-            self.config.dt,
-        );
-        self.source_handler.prepare_velocity_source_scaling(
-            &self.grid,
-            &self.materials.c0,
-            self.config.dt,
-        )?;
-        self.source_handler.apply_initial_conditions(
-            &mut self.fields.p,
-            &mut self.div_u,
-            &self.materials.c0,
-            &mut self.fields.ux,
-            &mut self.fields.uy,
-            &mut self.fields.uz,
-        );
-
         let has_y_dim = self.grid.ny > 1;
         let has_z_dim = self.grid.nz > 1;
         let n_active = 1 + has_y_dim as usize + has_z_dim as usize;
+        let divisor = n_active as f64;
         split_initial_density_components(
             &mut self.rhox,
             &mut self.rhoy,
             &mut self.rhoz,
             &self.div_u,
-            n_active as f64,
+            divisor,
             has_y_dim,
             has_z_dim,
         );
 
         if self.source_handler.has_initial_pressure() && !self.source_handler.has_initial_velocity()
         {
-            self.initialize_ivp_velocity()?;
+            self.initialize_ivp_velocity();
+        }
+    }
+
+    /// Start a new target as if constructed with the original configuration
+    /// and medium, replacing only the grid source and step count.
+    ///
+    /// Reuses plans, operators, material fields and compatible trace storage.
+    /// Reapply runtime sources, custom sensors, PML bypass rows, thermal and
+    /// residual-gas overrides after a successful reset if needed.
+    ///
+    /// # Errors
+    /// Invalid sources, clocks or recording dimensions leave the original
+    /// run intact, including its samples and the next step to execute.
+    pub fn reset_for_source(&mut self, source: GridSource, nt: usize) -> KwaversResult<()> {
+        self.config.validate_time_step()?;
+        let (handler, states) =
+            prepare_target(&self.config, &self.grid, &self.materials.c0, source, nt)?;
+        let shape = (self.grid.nx, self.grid.ny, self.grid.nz);
+        // Last fallible operation. The recorder validates before clearing.
+        self.sensor_recorder
+            .reset_pressure_mask(self.config.sensor_mask.as_ref(), shape, states)?;
+
+        self.config.nt = nt;
+        self.source_handler = handler;
+        self.source_gain = pstd_source_gain();
+        self.source_time_shift_samples = pstd_source_time_shift_samples();
+        self.dynamic_sources.clear();
+        self.source_injection_modes.clear();
+        self.temporal_sources.clear();
+        self.time_step_index = 0;
+        self.set_dirichlet_pml_bypass_x(Vec::new());
+        self.alpha_np_m = None;
+        self.residual_gas_absorption = None;
+        if let Some(ops) = &mut self.kspace_operators {
+            ops.clear_pressure_history();
+        }
+        // DomainPMLBoundary contains only fixed damping profiles. Only
+        // convolutional PML has mutable history.
+        if let Some(cpml) = self
+            .boundary
+            .as_mut()
+            .and_then(|b| b.as_any_mut().downcast_mut::<CPMLBoundary>())
+        {
+            cpml.reset();
         }
 
+        self.fields.p.fill(0.0);
+        self.fields.ux.fill(0.0);
+        self.fields.uy.fill(0.0);
+        self.fields.uz.fill(0.0);
+        self.div_u.fill(0.0);
+        self.div_ux.fill(0.0);
+        self.div_uy.fill(0.0);
+        self.div_uz.fill(0.0);
+        // All three split densities are assigned in full. Gradient and
+        // transform scratch is overwritten before use, including on step 0.
+        self.initialize_target();
         Ok(())
     }
+}
+
+fn prepare_target(
+    config: &PSTDConfig,
+    grid: &Grid,
+    c0: &Array3<f64>,
+    source: GridSource,
+    nt: usize,
+) -> KwaversResult<(SourceHandler, usize)> {
+    second_order_contract::validate_source(config, &source)?;
+    let states = nt.checked_add(1).ok_or_else(|| {
+        KwaversError::InvalidInput(format!(
+            "PSTDConfig.nt = {nt} leaves no room for the initial record (nt + 1 overflows usize)"
+        ))
+    })?;
+    let shape = [grid.nx, grid.ny, grid.nz];
+    if source.p0.as_ref().is_some_and(|p| p.shape() != shape)
+        || source.u0.as_ref().is_some_and(|(x, y, z)| {
+            x.shape() != shape || y.shape() != shape || z.shape() != shape
+        })
+    {
+        return Err(KwaversError::InvalidInput(format!(
+            "Initial pressure and velocity fields must match grid shape {shape:?}"
+        )));
+    }
+    if let Some(tone) = &source.u_tone {
+        tone.validate_clock(aequitas::systems::si::quantities::Time::from_base(config.dt), nt)?;
+    }
+    let mut handler = SourceHandler::new(source, grid)?;
+    handler.prepare_pressure_source_scaling(grid, c0, config.dt);
+    handler.prepare_velocity_source_scaling(grid, c0, config.dt)?;
+    Ok((handler, states))
 }
 
 #[cfg(test)]

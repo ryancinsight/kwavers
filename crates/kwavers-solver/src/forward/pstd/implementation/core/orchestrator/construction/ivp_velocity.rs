@@ -150,8 +150,9 @@ impl PSTDSolver {
     /// [`Self::initialize_ivp_velocity`].
     ///
     /// # Errors
-    /// Propagates [`Self::initialize_ivp_velocity`] failures.
+    /// Rejects a non-finite or non-positive time step before changing the fields.
     pub(crate) fn seed_ivp_from_pressure(&mut self) -> KwaversResult<()> {
+        self.config.validate_time_step()?;
         let active = self.active_density_axes();
         split_pressure_into_density(
             SplitDensity {
@@ -164,7 +165,8 @@ impl PSTDSolver {
             active,
             |rho, share| *rho = share,
         );
-        self.initialize_ivp_velocity()
+        self.initialize_ivp_velocity();
+        Ok(())
     }
 
     /// Initialize velocity fields at t = −dt/2 for exact IVP staggered leapfrog start.
@@ -187,11 +189,8 @@ impl PSTDSolver {
     /// the N-element write to `div_u` used before Opt-10 and eliminates a factor-of-2
     /// mismatch in element count (`div_u` has nz elements vs the half-spectrum nz_c).
     ///
-    /// # Errors
-    /// - Returns [`crate::KwaversError::InvalidInput`] if the precondition for invalid or out-of-range input parameters is violated.
-    ///
-    pub(super) fn initialize_ivp_velocity(&mut self) -> KwaversResult<()> {
-        self.config.validate_time_step()?;
+    /// Callers validate the time step before mutating any field.
+    pub(super) fn initialize_ivp_velocity(&mut self) {
         let dt = self.config.dt;
         let has_y = self.grid.ny > 1;
         let has_z = self.grid.nz > 1;
@@ -265,7 +264,5 @@ impl PSTDSolver {
         } else {
             self.fields.uz.fill(0.0);
         }
-
-        Ok(())
     }
 }

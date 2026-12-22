@@ -29,6 +29,38 @@ impl SensorMask3 for LetoArray3<bool> {
 }
 
 impl SensorRecorder {
+    /// Restore the pressure-only configuration of [`Self::new`], reusing
+    /// trace storage when the mask and capacity still match.
+    ///
+    /// # Errors
+    /// Invalid masks and unrepresentable trace dimensions leave all samples intact.
+    pub fn reset_pressure_mask<M: SensorMask3>(
+        &mut self,
+        sensor_mask: Option<&M>,
+        shape: (usize, usize, usize),
+        expected_steps: usize,
+    ) -> KwaversResult<()> {
+        let indices = Self::build_sensor_indices(sensor_mask, shape)?;
+        if self.expected_steps == expected_steps
+            && self.sensor_indices == indices
+            && self.stats.is_none()
+            && self.record_spec.records_pressure()
+            && self.record_spec.iter().count() == 1
+        {
+            self.reset();
+        } else {
+            *self = Self::from_ordered_indices(indices, expected_steps)?;
+        }
+        Ok(())
+    }
+
+    fn check_pressure_size(rows: usize, steps: usize) -> KwaversResult<()> {
+        rows.checked_mul(steps)
+            .and_then(|len| std::alloc::Layout::array::<f64>(len).ok())
+            .ok_or_else(|| KwaversError::InvalidInput("Sensor recording size overflow".to_owned()))?;
+        Ok(())
+    }
+
     /// Create a basic pressure-only recorder.
     /// # Errors
     /// - Returns [`Err`] if an internal constraint is violated.
@@ -63,6 +95,7 @@ impl SensorRecorder {
         M: SensorMask3,
     {
         let indices = Self::build_sensor_indices(sensor_mask, shape)?;
+        Self::check_pressure_size(indices.len(), expected_steps)?;
         Ok(Self::pressure_with_modes(
             indices,
             shape,
@@ -96,6 +129,7 @@ impl SensorRecorder {
             ));
         }
 
+        Self::check_pressure_size(indices.len(), expected_steps)?;
         Ok(Self::pressure_with_modes(
             indices.to_vec(),
             shape,
@@ -255,6 +289,7 @@ impl SensorRecorder {
         indices: Vec<(usize, usize, usize)>,
         expected_steps: usize,
     ) -> KwaversResult<Self> {
+        Self::check_pressure_size(indices.len(), expected_steps)?;
         Ok(Self::pressure_only(indices, expected_steps, None))
     }
 
@@ -301,9 +336,7 @@ impl SensorRecorder {
             .len()
             .checked_add(indices.len())
             .ok_or_else(|| KwaversError::InvalidInput("Sensor count overflow".to_owned()))?;
-        rows.checked_mul(self.expected_steps).ok_or_else(|| {
-            KwaversError::InvalidInput("Sensor recording size overflow".to_owned())
-        })?;
+        Self::check_pressure_size(rows, self.expected_steps)?;
         let pressure = Array2::zeros([rows, self.expected_steps]);
         self.sensor_indices.extend_from_slice(indices);
         self.pressure = Some(pressure);

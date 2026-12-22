@@ -197,3 +197,5 @@ fn reset_for_source_matches_fresh_solver_across_sources_and_nt() {
     );
     assert_eq!(reused.config.nt, second_nt);
 }
+
+mod reset;

@@ -200,6 +200,14 @@ impl PSTDKSOperators {
         Ok((fft_processor, state))
     }
 
+    /// Restart at the half-coefficient IVP step while retaining the plan,
+    /// spectral coefficients and overwrite-only transform buffers.
+    pub(crate) fn clear_pressure_history(&mut self) {
+        if let Some(state) = &mut self.leapfrog {
+            state.previous = None;
+        }
+    }
+
     /// `pⁿ⁻¹` of the second-order recurrence, if a step has already stored it.
     pub(crate) fn previous_pressure(&self) -> Option<&Array3<f64>> {
         self.leapfrog

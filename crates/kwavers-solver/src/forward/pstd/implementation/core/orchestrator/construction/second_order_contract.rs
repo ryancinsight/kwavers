@@ -7,11 +7,7 @@ use kwavers_medium::Medium;
 use kwavers_physics::acoustics::mechanics::absorption::AbsorptionMode;
 use kwavers_source::GridSource;
 
-pub(super) fn validate(
-    config: &PSTDConfig,
-    medium: &dyn Medium,
-    source: &GridSource,
-) -> KwaversResult<()> {
+pub(super) fn validate(config: &PSTDConfig, medium: &dyn Medium) -> KwaversResult<()> {
     if config.kspace_method != KSpaceMethod::KSpaceSecondOrder {
         return Ok(());
     }
@@ -27,7 +23,17 @@ pub(super) fn validate(
         Some("non-Cartesian geometry")
     } else if config.anti_aliasing.enabled {
         Some("anti-aliasing filters")
-    } else if source.u0.is_some() {
+    } else {
+        None
+    };
+    reject(unsupported)
+}
+
+pub(super) fn validate_source(config: &PSTDConfig, source: &GridSource) -> KwaversResult<()> {
+    if config.kspace_method != KSpaceMethod::KSpaceSecondOrder {
+        return Ok(());
+    }
+    let unsupported = if source.u0.is_some() {
         Some("initial particle velocity")
     } else if source.u_tone.is_some() {
         Some("grid velocity tones")
@@ -40,6 +46,10 @@ pub(super) fn validate(
     } else {
         None
     };
+    reject(unsupported)
+}
+
+fn reject(unsupported: Option<&str>) -> KwaversResult<()> {
     if let Some(feature) = unsupported {
         return Err(KwaversError::FeatureNotAvailable(format!(
             "KSpaceSecondOrder does not support {feature}; select KSpaceFirstOrder"
