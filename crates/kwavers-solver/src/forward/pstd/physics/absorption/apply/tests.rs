@@ -1,6 +1,6 @@
 use super::{
-    accumulate_stratum, apply_pressure_absorption, build_weighted_divergence,
-    multiply_spectral_operator,
+    accumulate_stratum, apply_pressure_absorption, apply_pressure_absorption_nondispersive,
+    build_weighted_divergence, multiply_spectral_operator,
 };
 use kwavers_math::fft::Complex64;
 use leto::Array3;
@@ -119,6 +119,23 @@ fn pressure_absorption_is_the_per_element_correction_to_the_bit() {
         assert!(
             same_bits(&pressure, &expected),
             "pressure absorption diverges at {shape:?}"
+        );
+    }
+}
+
+#[test]
+fn nondispersive_pressure_absorption_matches_zero_eta_formula() {
+    for shape in SHAPES {
+        let [c0, tau, l1, l2] = [1.0, 2.0, 4.0, 5.0].map(|seed| real_field(shape, seed));
+        let eta = Array3::zeros(shape);
+        let initial = real_field(shape, 6.0);
+        let mut p_full = initial.clone();
+        let mut p_fast = initial;
+        apply_pressure_absorption(&mut p_full, &c0, &tau, &eta, &l1, &l2);
+        apply_pressure_absorption_nondispersive(&mut p_fast, &c0, &tau, &l1);
+        assert!(
+            same_bits(&p_fast, p_full.as_slice().expect("owned")),
+            "nondispersive pressure absorption diverges at {shape:?}"
         );
     }
 }

@@ -154,11 +154,16 @@ impl SourceHandler {
     }
 
     /// Add pressure source into a density/mass destination array (rho).
+    ///
+    /// Returns `true` when at least one non-zero value was written (or a
+    /// Dirichlet override was applied), letting callers skip spectral filtering
+    /// and split-density accumulation on quiescent timesteps.
     pub(crate) fn add_pressure_source_into_density(
         &self,
         time_index: usize,
         dest: &mut impl Array3Write,
-    ) {
+    ) -> bool {
+        let mut wrote = false;
         if let Some(signal) = &self.source.p_signal {
             if time_index < signal.shape()[1] {
                 let mode = self.source.p_mode;
@@ -173,10 +178,14 @@ impl SourceHandler {
                     let scale = self.p_scale_rho.get(idx).copied().unwrap_or(0.0);
                     let rho_val = weight * val * scale;
 
-                    dest.add_or_set(i, j, k, rho_val, mode);
+                    if rho_val != 0.0 || mode == SourceMode::Dirichlet {
+                        dest.add_or_set(i, j, k, rho_val, mode);
+                        wrote = true;
+                    }
                 }
             }
         }
+        wrote
     }
 
     /// Enforce Dirichlet pressure source after field updates.

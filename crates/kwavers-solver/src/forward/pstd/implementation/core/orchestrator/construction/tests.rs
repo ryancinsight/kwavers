@@ -106,3 +106,87 @@ fn seeding_the_initial_velocity_refuses_a_time_step_that_is_not_finite_and_posit
 
     assert_eq!(message, "PSTDConfig.dt must be finite and positive; got 0");
 }
+
+#[test]
+fn reset_for_source_matches_fresh_solver_across_sources_and_nt() {
+    use crate::forward::pstd::config::PowerLawDispersion;
+    use kwavers_physics::acoustics::mechanics::absorption::AbsorptionMode;
+    use kwavers_source::SourceMode;
+    use leto::{Array2, Array3};
+
+    let grid = Grid::new(12, 12, 12, 1e-3, 1e-3, 1e-3).expect("valid 12^3 grid");
+    let medium = HomogeneousMedium::new(
+        DENSITY_WATER_NOMINAL,
+        SOUND_SPEED_WATER_SIM,
+        0.5,
+        1.1,
+        &grid,
+    );
+    let make_source = |pos: [usize; 3], nt: usize| {
+        let mut p_mask = Array3::from_elem([12, 12, 12], 0.0);
+        p_mask[pos] = 1.0;
+        let sig = Array2::from_shape_fn([1, nt], |[_, t]| {
+            if t < 6 {
+                (t as f64 * 0.5).sin()
+            } else {
+                0.0
+            }
+        });
+        GridSource {
+            p_mask: Some(p_mask),
+            p_signal: Some(sig),
+            p_mode: SourceMode::Additive,
+            ..Default::default()
+        }
+    };
+    let config = PSTDConfig {
+        dt: 2e-7,
+        nt: 10,
+        absorption_mode: AbsorptionMode::PowerLaw {
+            alpha_coeff: Some(0.5),
+            alpha_power: 1.1,
+        },
+        power_law_dispersion: PowerLawDispersion::Omitted,
+        ..Default::default()
+    };
+
+    let mut reused =
+        PSTDSolver::new(config.clone(), grid.clone(), &medium, make_source([4, 5, 6], 10))
+            .expect("initial solver builds");
+    for _ in 0..10 {
+        reused.step_forward().expect("first run step succeeds");
+    }
+
+    let second_nt = 14;
+    let second_src = make_source([7, 4, 5], second_nt);
+    reused
+        .reset_for_source(second_src.clone(), second_nt)
+        .expect("reset_for_source succeeds");
+    let mut fresh = PSTDSolver::new(
+        PSTDConfig {
+            nt: second_nt,
+            ..config
+        },
+        grid,
+        &medium,
+        second_src,
+    )
+    .expect("fresh solver builds");
+
+    for _ in 0..second_nt {
+        reused.step_forward().expect("reused step succeeds");
+        fresh.step_forward().expect("fresh step succeeds");
+    }
+
+    let max_diff = reused
+        .fields
+        .p
+        .iter()
+        .zip(fresh.fields.p.iter())
+        .fold(0.0f64, |m, (&a, &b)| m.max((a - b).abs()));
+    assert!(
+        max_diff < 1e-13,
+        "reset_for_source diverged from fresh solver: max_diff={max_diff:e}"
+    );
+    assert_eq!(reused.config.nt, second_nt);
+}

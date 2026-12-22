@@ -11,6 +11,10 @@ pub(crate) struct AbsorptionKernel {
     /// Dispersion coefficient field η = 2 α₀ c₀^y tan(πy/2) [Eq. 20]; zero
     /// when the power law omits dispersion.
     pub eta: Array3<f64>,
+    /// `true` when at least one voxel has a non-zero dispersion coefficient η.
+    /// When `false`, the dispersive fractional Laplacian `L2` and its FFTs are
+    /// skipped entirely.
+    pub has_dispersion: bool,
     /// Per-cell α_SI coefficient [Np/((rad/s)^y·m)].
     ///
     /// Converts to physical absorption at center angular frequency ω_c via

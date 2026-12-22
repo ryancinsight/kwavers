@@ -151,6 +151,7 @@ pub(crate) fn initialize_absorption_operators(
             Ok(Some(AbsorptionKernel {
                 tau,
                 eta,
+                has_dispersion: false,
                 alpha_si: alpha_si_stokes,
                 absorption_fraction: absorbed_fraction_field(grid, medium),
                 // Stokes ⇒ y = 2 everywhere: |k|^0 = 1 and |k|^1 = |k| exactly.
@@ -294,9 +295,11 @@ pub(crate) fn initialize_absorption_operators(
                 }
             }
 
+            let has_dispersion = dispersive && eta.iter().any(|&v| v != 0.0);
             Ok(Some(AbsorptionKernel {
                 tau,
                 eta,
+                has_dispersion,
                 alpha_si: alpha_si_field,
                 absorption_fraction: absorbed_fraction_field(grid, medium),
                 spectrum,
@@ -410,9 +413,11 @@ fn build_relaxation_kernel(
         }
     }
 
+    let has_dispersion = eta.iter().any(|&v| v != 0.0);
     Ok(Some(AbsorptionKernel {
         tau,
         eta,
+        has_dispersion,
         alpha_si: alpha_si_field,
         absorption_fraction: absorbed_fraction_field(grid, medium),
         // y_eff is c₀-independent ⇒ spatially uniform exponent

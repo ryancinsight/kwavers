@@ -35,12 +35,15 @@ impl PSTDSolver {
         self.dpx.fill(0.0);
 
         if self.source_handler.has_pressure_source() {
-            self.source_handler
-                .add_pressure_source_into_density(shifted_time_index, &mut self.dpx);
-            if source_gain != 1.0 {
-                scale_real_field(&mut self.dpx, source_gain);
+            if self
+                .source_handler
+                .add_pressure_source_into_density(shifted_time_index, &mut self.dpx)
+            {
+                if source_gain != 1.0 {
+                    scale_real_field(&mut self.dpx, source_gain);
+                }
+                has_sources = true;
             }
-            has_sources = true;
         }
 
         // mass_source_scale = 2·Δt / (N·c₀·Δx_min) converts Pa → density source rate.
