@@ -105,7 +105,11 @@ fn rejected_targets_preserve_a_running_solver_and_its_continuation() {
         ..Default::default()
     };
     let bad_velocity = GridSource {
-        u0: Some((Array3::zeros([N; 3]), Array3::zeros([1; 3]), Array3::zeros([N; 3]))),
+        u0: Some((
+            Array3::zeros([N; 3]),
+            Array3::zeros([1; 3]),
+            Array3::zeros([N; 3]),
+        )),
         ..Default::default()
     };
     // Finite input coefficients, but their product overflows during scaling.
@@ -181,7 +185,10 @@ fn boundary_and_recorder_restart_at_the_initial_sample() {
             assert!(solver.residual_gas_absorption.is_none());
             assert_eq!(solver.sensor_indices(), &[(0, 5, 6), (8, 5, 6)]);
             assert_eq!(solver.sensor_recorder.recorded_sample_count(), 0);
-            assert_eq!(solver.extract_pressure_data(), Some(Array2::zeros([2, nt + 1])));
+            assert_eq!(
+                solver.extract_pressure_data(),
+                Some(Array2::zeros([2, nt + 1]))
+            );
             let share = 12.0 / (1500.0 * 1500.0) / 3.0;
             assert!((solver.rhox[PROBE] - share).abs() < 1e-20);
             same(&solver, &fresh);

@@ -449,7 +449,10 @@ fn prepare_target(
         )));
     }
     if let Some(tone) = &source.u_tone {
-        tone.validate_clock(aequitas::systems::si::quantities::Time::from_base(config.dt), nt)?;
+        tone.validate_clock(
+            aequitas::systems::si::quantities::Time::from_base(config.dt),
+            nt,
+        )?;
     }
     let mut handler = SourceHandler::new(source, grid)?;
     handler.prepare_pressure_source_scaling(grid, c0, config.dt);
