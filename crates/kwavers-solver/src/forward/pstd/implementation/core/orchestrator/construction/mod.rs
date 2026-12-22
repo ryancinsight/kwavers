@@ -396,31 +396,10 @@ impl PSTDSolver {
         self.dynamic_sources.clear();
         self.source_injection_modes.clear();
         self.temporal_sources.clear();
-        self.time_step_index = 0;
         self.set_dirichlet_pml_bypass_x(Vec::new());
         self.alpha_np_m = None;
-        self.residual_gas_absorption = None;
-        if let Some(ops) = &mut self.kspace_operators {
-            ops.clear_pressure_history();
-        }
-        // DomainPMLBoundary contains only fixed damping profiles. Only
-        // convolutional PML has mutable history.
-        if let Some(cpml) = self
-            .boundary
-            .as_mut()
-            .and_then(|b| b.as_any_mut().downcast_mut::<CPMLBoundary>())
-        {
-            cpml.reset();
-        }
-
-        self.fields.p.fill(0.0);
-        self.fields.ux.fill(0.0);
-        self.fields.uy.fill(0.0);
-        self.fields.uz.fill(0.0);
-        self.div_u.fill(0.0);
-        self.div_ux.fill(0.0);
-        self.div_uy.fill(0.0);
-        self.div_uz.fill(0.0);
+        self.clear_residual_gas_absorption();
+        self.reset_wave_history();
         // All three split densities are assigned in full. Gradient and
         // transform scratch is overwritten before use, including on step 0.
         self.initialize_target();

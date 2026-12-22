@@ -45,6 +45,9 @@ recorder and second-order pressure history.
 | Sensors | Original configuration mask in x-fastest order, with room for the initial state and `nt` steps |
 | Runtime sources, custom recording modes, bypass planes, thermal and residual-gas overrides | Reapply if needed for the new target |
 
+Use `reset_fields()` to keep the installed source, sensor setup and overrides
+while starting from zero. It does not restore initial pressure or velocity.
+
 For pressure initial conditions, `run_orchestrated` records the initial
 sample before the first positive-length run. Calling `step_forward`
 directly records only the resulting step. The second-order solver accepts

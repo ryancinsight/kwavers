@@ -200,11 +200,12 @@ impl PSTDKSOperators {
         Ok((fft_processor, state))
     }
 
-    /// Restart at the half-coefficient IVP step while retaining the plan,
-    /// spectral coefficients and overwrite-only transform buffers.
-    pub(crate) fn clear_pressure_history(&mut self) {
-        if let Some(state) = &mut self.leapfrog {
+    /// Clear cached `pⁿ⁻¹` leapfrog history so a second-order solver can be reused cleanly.
+    pub(crate) fn reset_leapfrog(&mut self) {
+        if let Some(state) = self.leapfrog.as_mut() {
+            state.spectrum.fill(Complex64::new(0.0, 0.0));
             state.previous = None;
+            state.next.fill(0.0);
         }
     }
 

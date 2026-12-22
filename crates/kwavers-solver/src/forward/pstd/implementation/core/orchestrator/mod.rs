@@ -208,6 +208,52 @@ pub struct PSTDSolver {
 }
 
 impl PSTDSolver {
+    /// Reset all dynamic wavefield, PML, sensor, k-space scratch, and step state
+    /// to zero while preserving precomputed FFT plans, `kappa`, `materials`, grid
+    /// geometry, installed sources (`source_handler`, `dynamic_sources`,
+    /// `temporal_sources`), `dirichlet_pml_bypass_x`, `residual_gas_absorption`,
+    /// `alpha_np_m`, and `as_ctx` scratch buffers.
+    ///
+    /// Note: this leaves the solver in the zero state and does **not** re-apply
+    /// construction-time initial conditions (`source.p0` / `source.u0`) or re-seed
+    /// split densities and half-step velocities. Calling `run_orchestrated()` on an
+    /// IVP solver immediately after `reset_fields()` will record the zeroed
+    /// `fields.p` unless initial conditions are re-seeded first.
+    pub fn reset_fields(&mut self) {
+        self.reset_wave_history();
+        self.rhox.fill(0.0);
+        self.rhoy.fill(0.0);
+        self.rhoz.fill(0.0);
+        let zero_c = Complex64::new(0.0, 0.0);
+        self.p_k.fill(zero_c);
+        self.ux_k.fill(zero_c);
+        self.grad_k.fill(zero_c);
+        self.dpx.fill(0.0);
+        self.dpy.fill(0.0);
+        self.pml_bypass_plane_scratch.fill(0.0);
+        self.sensor_recorder.reset();
+    }
+
+    // Shared by the zero-state and replacement-source APIs. Their policies
+    // for recording, split-density seeding and runtime overrides differ.
+    fn reset_wave_history(&mut self) {
+        self.time_step_index = 0;
+        self.fields.p.fill(0.0);
+        self.fields.ux.fill(0.0);
+        self.fields.uy.fill(0.0);
+        self.fields.uz.fill(0.0);
+        self.div_u.fill(0.0);
+        self.div_ux.fill(0.0);
+        self.div_uy.fill(0.0);
+        self.div_uz.fill(0.0);
+        if let Some(boundary) = self.boundary.as_mut() {
+            boundary.reset();
+        }
+        if let Some(operators) = self.kspace_operators.as_mut() {
+            operators.reset_leapfrog();
+        }
+    }
+
     /// Compute total density (rhox + rhoy + rhoz) into the provided buffer
     pub fn fill_rho_sum(&self, dest: &mut LetoArray3<f64>) {
         fill_rho_sum_dense(dest, &self.rhox, &self.rhoy, &self.rhoz);
