@@ -1,0 +1,47 @@
+name: Vortex mode qualification
+on:
+  push:
+    branches: [codex/1979-vortex-athena-consumer]
+  pull_request:
+    paths:
+      - 'crates/kwavers-analysis/src/signal_processing/azimuthal.rs'
+      - 'crates/kwavers-analysis/tests/azimuthal.rs'
+      - 'crates/kwavers-source/src/phased_array/**'
+      - 'crates/kwavers-physics/tests/fixtures/steered_vortex_caseB_plane_focal.csv'
+      - 'scripts/qualify_vortex.sh'
+      - 'scripts/vortex_consumer.rs'
+      - '.github/workflows/vortex-qualification.yml'
+permissions:
+  contents: read
+jobs:
+  consumer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_PROFILE_TEST_OPT_LEVEL: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: ryancinsight/athena
+          ref: c4f8e5935cb67252a8f4bcb5086866f114e31e04
+          path: provider
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: 1.97.0
+          components: rustfmt
+      - name: Verify signed spectra and the saved Case B pressure plane
+        run: |
+          rustfmt --check --edition 2021 scripts/vortex_consumer.rs
+          cargo test --locked -p kwavers-analysis --test azimuthal
+      - name: Compare direct and modal drives using the reviewed Athena source
+        run: |
+          bash scripts/qualify_vortex.sh provider
+          git diff --exit-code -- Cargo.toml Cargo.lock
+          git -C provider diff --exit-code -- Cargo.toml Cargo.lock

@@ -160,6 +160,7 @@
 //! - `deconvolution`: Point spread function deconvolution for resolution enhancement
 //! - `reconstruction`: Advanced image reconstruction algorithms
 
+pub mod azimuthal;
 pub mod b_mode;
 pub mod baseband;
 pub mod beamforming;

@@ -23,6 +23,26 @@ budget, an uncertainty interval, a performance profile, or a figure.
 Figures are generated from the data by committed plotting code, so a chapter figure or a
 validation plot can always be regenerated from the run that produced it.
 
+## Vortex rings
+
+`signal_processing::azimuthal::ring_spectrum` takes uniformly spaced complex
+pressure samples around one circle and a core phasor. Use counterclockwise
+order with no duplicate endpoint. The signed target fraction includes every
+angular bin in its denominator. A phase winding of +1 can coexist with
+substantial power outside the +1 mode. The archived steered Case B plane
+at radius 1.63 mm gives +1 turn, −31.44 dB null depth and 72.96% +1 power
+in the laboratory frame. These values describe one ring, not an integrated
+aperture or a steering-corrected spectrum.
+
+For [#1980](https://github.com/ryancinsight/kwavers/issues/1980), run
+`bash scripts/qualify_vortex.sh /path/to/athena` from the repository root
+with the Athena #259 checkout. The isolated consumer compares direct
+phase assignment with least-squares and sparse superpositions of focused
+helical laws. It fits 64 angles and evaluates 128 disjoint angles at equal
+RMS drive, using a free-space monopole model. The synthetic disc has its own
+seed. It cannot reproduce the December 21 RAND64 study. The existing direct
+phase law remains the default for focused arrays.
+
 ## Features
 
 - `gpu-visualization` — enables provider-neutral visualization transfer. The
