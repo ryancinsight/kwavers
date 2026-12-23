@@ -135,3 +135,24 @@ fn consecutive_gaps_settle_an_order_only_when_they_contract() {
     assert!(!settles(f64::INFINITY, 1e-9));
     assert!(settles(3e-13, 5e-13));
 }
+
+/// A vertex pair of shape-regular elements is probed up to a size ratio of
+/// [`VERTEX_RATIO`] and partitioned outright past it, whichever element is
+/// the larger (kwavers #1921).
+#[test]
+fn vertex_pairs_of_disparate_size_are_partitioned_outright() {
+    let h = 3f64.sqrt();
+    let x = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.5, 0.5 * h, 0.0]];
+    // A second equilateral element on x's first vertex, scaled by `s` and
+    // tilted out of plane.
+    let trial = |s: f64| [x[0], [-s, 0.0, 0.1 * s], [-0.5 * s, -0.5 * h * s, 0.0]];
+    for s in [1.0, 0.98 * VERTEX_RATIO, 1.0 / (0.98 * VERTEX_RATIO)] {
+        assert!(matches!(
+            grade(x, trial(s), [0, 6, 7]),
+            Grading::Probed { .. }
+        ));
+    }
+    for s in [1.02 * VERTEX_RATIO, 1.0 / (1.02 * VERTEX_RATIO), 100.0] {
+        assert_eq!(grade(x, trial(s), [0, 6, 7]), Grading::Partitioned, "{s}");
+    }
+}

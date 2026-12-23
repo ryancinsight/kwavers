@@ -5,8 +5,9 @@
 //! erred by more than 1e-5 against composite references (orders 24 and 32
 //! on 4³ and 6³ boxes, which agree to 3e-12 here).
 
-use super::touching_tests::{assert_cases, Case};
+use super::touching_tests::{assert_cases, assert_composite, Case};
 use crate::forward::bem::sauter_schwab::SauterSchwab;
+use crate::forward::bem::triangle_rules::PHASE_TOLERANCE;
 
 /// An edge pair of a cube mesh (6 × 6 squares per face) jittered by 0.2 of
 /// the side (seed 109; aspects 2.59 and 2.26): order 7 errs by 9.6e-5,
@@ -123,4 +124,126 @@ fn obtuse_wedge_edge_pair_of_aspect_five_meets_the_tolerance() {
     );
     let phases = [0.0, 12.5, 14.0, 15.5];
     assert_cases(&[case], &phases, &SauterSchwab::new(32).unwrap());
+}
+
+/// A vertex pair of disparate size sharing the test's second vertex: the
+/// test element `x` and a trial element whose other corners are `far`.
+fn disparate(name: &'static str, x: [[f64; 3]; 3], far: [[f64; 3]; 2]) -> Case {
+    (name, x, [x[1], far[0], far[1]], [1, 6, 7])
+}
+
+/// Vertex pairs of ordinary aspects and size ratios 7.8 to 9.6, back to
+/// back with normals about 8° apart: past phase 12 the static gaps
+/// contract while the errors rise from one order to the next
+/// (pseudo-convergence), order 15 or 18 was settled up to 1.88e-5 off in
+/// the static moments, and the next order, accepted on one oscillatory
+/// gap, erred by 1.53e-5 at phase 27.19 (aspects 2.99 and 1.68, ratio
+/// 9.6), 1.34e-5 at 40.476 (3.10 and 1.60, ratio 9.0) and 1.94e-5 at 46.4
+/// (5.57 and 1.69, ratio 7.75). On graded boxes they err by at most 6.5e-8
+/// (kwavers #1921). The composite rules of orders 24 and 32 on 4³ and 6³
+/// boxes and an adaptive reference agree to 1.5e-12 on them.
+#[test]
+fn vertex_pairs_of_disparate_size_meet_the_tolerance_at_high_phases() {
+    let pairs = [
+        (
+            disparate(
+                "vertex pair of size ratio 9.6",
+                [
+                    [-0.018_440_300_591_238, 0.0, 0.004_138_121_738_342_3],
+                    [
+                        -0.715_068_759_398_695,
+                        0.305_580_261_431_828_5,
+                        0.501_802_620_740_664_3,
+                    ],
+                    [
+                        -0.767_401_883_762_760_9,
+                        0.379_549_384_650_884_4,
+                        0.194_069_119_581_044,
+                    ],
+                ],
+                [
+                    [
+                        -0.330_745_591_800_195,
+                        0.135_882_883_348_804_86,
+                        7.116_829_578_628_281,
+                    ],
+                    [
+                        -6.262_590_428_511_782,
+                        4.033_111_528_668_135,
+                        2.107_071_880_164_426_6,
+                    ],
+                ],
+            ),
+            27.19,
+        ),
+        (
+            disparate(
+                "vertex pair of size ratio 9.0",
+                [
+                    [0.0, 0.0, 0.0],
+                    [
+                        -0.722_732_726_049_535_1,
+                        0.305_580_261_431_828_5,
+                        0.501_802_620_740_664_3,
+                    ],
+                    [
+                        -0.766_241_393_668_265_5,
+                        0.379_549_384_650_884_4,
+                        0.194_069_119_581_044,
+                    ],
+                ],
+                [
+                    [
+                        -0.419_790_593_427_279,
+                        0.128_952_799_520_368_14,
+                        6.904_678_575_811_972,
+                    ],
+                    [
+                        -6.262_590_428_511_782,
+                        4.083_713_457_250_766,
+                        2.416_501_988_422_386,
+                    ],
+                ],
+            ),
+            40.476,
+        ),
+        (
+            disparate(
+                "vertex pair of size ratio 7.75",
+                [
+                    [
+                        0.070_173_274_518_992_19,
+                        -0.083_145_452_350_032_83,
+                        0.009_773_590_246_540_132,
+                    ],
+                    [
+                        -0.864_514_380_529_5,
+                        0.391_100_840_746_576_1,
+                        0.399_043_343_110_682_7,
+                    ],
+                    [
+                        -0.886_306_217_106_683,
+                        0.401_970_234_318_287_1,
+                        0.194_069_119_581_044,
+                    ],
+                ],
+                [
+                    [
+                        -0.419_790_593_427_279,
+                        -0.071_941_837_302_728_88,
+                        6.733_244_550_205_226,
+                    ],
+                    [
+                        -6.459_976_718_407_616,
+                        4.287_462_039_715_953,
+                        2.299_074_104_761_437,
+                    ],
+                ],
+            ),
+            46.4,
+        ),
+    ];
+    for (case, phase) in pairs {
+        assert_composite(&[case], &[phase], (24, 4), 0.1 * PHASE_TOLERANCE);
+    }
 }

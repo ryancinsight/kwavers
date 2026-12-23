@@ -32,6 +32,9 @@
 //! the static gaps contract (4.2e-5, 9.0e-6, 3.0e-6), so order 15 was
 //! settled 1.88e-5 off, and the next order, accepted on one oscillatory
 //! gap past phase 12, erred by 1.53e-5 at phase 27.19 (kwavers #1921).
+//! Order gaps cannot see such pseudo-convergence at all where the error
+//! stalls on a plateau, which vertex pairs of disparate size reach at high
+//! orders; those go to graded boxes ([`VERTEX_RATIO`]).
 //!
 //! # The integration
 //!
@@ -43,8 +46,9 @@
 //!
 //! A pair that no order settles, a coincident pair past
 //! [`COINCIDENT_ASPECT`], an edge pair past [`EDGE_ASPECT`] or folded to
-//! a wedge sharper than 60° ([`WEDGE_COSINE`]), or a pair with an element
-//! past [`PARTITION_ASPECT`], is integrated on graded boxes: a box's
+//! a wedge sharper than 60° ([`WEDGE_COSINE`]), a vertex pair of
+//! disparate size ([`VERTEX_RATIO`]), or a pair with an element past
+//! [`PARTITION_ASPECT`], is integrated on graded boxes: a box's
 //! moments by the pair's order are compared with the sums over its halves
 //! along each direction, the box with the largest difference (the same
 //! norm, against the pair's moments) is halved along the direction where
@@ -105,6 +109,17 @@ pub(crate) const EDGE_ASPECT: f64 = 3.0;
 /// such probed mesh pairs (89 % to 100 % of random ones) reach graded
 /// boxes after the probe (kwavers #1921).
 pub(crate) const WEDGE_COSINE: f64 = 0.5;
+/// Ratio of the larger diameter of a vertex pair to the smaller past which
+/// it is integrated on graded boxes without a probe. Such pairs reach a
+/// plateau of the error at high orders that order gaps do not see: on
+/// vertex pairs of ratios 7.75 to 9.6 the static gaps contracted while the
+/// errors rose to 1.9e-5 (kwavers #1921). Over 280 random vertex pairs
+/// (ratios 1e-2 to 1e2, aspects up to 6) at ten phases from 0.5 to 46.39,
+/// 90 % to 100 % of the probes of the pairs past ratio 4 end on graded
+/// boxes below phase 12, where the boxes alone cost 0.80 to 0.95 of the
+/// probe; past phase 12 33 % to 97 % do, at 0.89 to 1.46 of the probe's
+/// cost (kwavers #1921).
+pub(crate) const VERTEX_RATIO: f64 = 4.0;
 /// Largest gap of the orders m − 2 and m − 1 at which a probed pair may
 /// take order m ([`settles`]).
 pub(crate) const GAP_TOLERANCE: f64 = PHASE_TOLERANCE;
@@ -152,7 +167,7 @@ pub(crate) enum Grading {
 /// `orders` as in `element_pairs::PairRelation`) is integrated:
 /// partitioned past [`PARTITION_ASPECT`] (coincident pairs past
 /// [`COINCIDENT_ASPECT`], edge pairs past [`EDGE_ASPECT`] or folded past
-/// [`WEDGE_COSINE`]); plain for coincident pairs up to [`NEEDLE_ASPECT`]
+/// [`WEDGE_COSINE`], vertex pairs past [`VERTEX_RATIO`]); plain for coincident pairs up to [`NEEDLE_ASPECT`]
 /// and for edge pairs of shape-regular elements folded by less than 60°
 /// from flat (within 5.8e-6); probed otherwise.
 #[must_use]
@@ -169,6 +184,12 @@ pub(crate) fn grading(
     match touch {
         _ if shape > PARTITION_ASPECT => Grading::Partitioned,
         Touch::Coincident if shape > COINCIDENT_ASPECT => Grading::Partitioned,
+        Touch::Vertex
+            if test.diameter.max(trial.diameter)
+                > VERTEX_RATIO * test.diameter.min(trial.diameter) =>
+        {
+            Grading::Partitioned
+        }
         Touch::Coincident if shape <= NEEDLE_ASPECT => Grading::Plain,
         Touch::Edge => {
             // The cosine of the fold between the two panels, from the parts
