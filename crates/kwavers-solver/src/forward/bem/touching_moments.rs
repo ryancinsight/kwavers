@@ -12,9 +12,7 @@
 //!   K': −w J (d·n_x)/ρ³    · m_j (as K)
 //! ```
 //! with `I_m(κ) = ∫₀¹ ξ^m e^{iκξ} dξ` ([`Wave`]), summed by one
-//! accumulator, [`PairFrame::add`], generic over the [`Radial`] factor.
-
-use std::ops::{Add, AddAssign, Mul, Sub};
+//! accumulator, [`PairFrame::add`].
 
 use kwavers_core::constants::numerical::FOUR_PI;
 use kwavers_math::fft::Complex64;
@@ -23,39 +21,7 @@ use super::geometry::{add, dot, norm_sq, scale, sub, FlatTriangle};
 use super::sauter_schwab::{radial_moments, PairPoint};
 
 /// Moments indexed `[kernel][test node][trial node]` of `[S, K, K']`.
-pub(crate) type Moments<T> = [[[T; 3]; 3]; 3];
-
-/// A value the moments are summed in: `f64` (static) or `Complex64`.
-pub(crate) trait Scalar:
-    Copy + Add<Output = Self> + Sub<Output = Self> + AddAssign + Mul<f64, Output = Self>
-{
-    /// Zero.
-    const ZERO: Self;
-    /// Absolute value.
-    fn magnitude(self) -> f64;
-}
-
-impl Scalar for f64 {
-    const ZERO: Self = 0.0;
-    #[inline]
-    fn magnitude(self) -> f64 {
-        self.abs()
-    }
-}
-
-impl Scalar for Complex64 {
-    const ZERO: Self = Complex64::ZERO;
-    #[inline]
-    fn magnitude(self) -> f64 {
-        self.norm()
-    }
-}
-
-/// Zero moments.
-#[must_use]
-pub(crate) fn zero<T: Scalar>() -> Moments<T> {
-    [[[T::ZERO; 3]; 3]; 3]
-}
+pub(crate) type Moments = [[[Complex64; 3]; 3]; 3];
 
 /// Moments as they are summed over angular points: per kernel, with `s_j`
 /// the kernel's static factor times its radial moment `m_j`,
@@ -65,13 +31,13 @@ pub(crate) fn zero<T: Scalar>() -> Moments<T> {
 /// these nine sums give the nine moments of a kernel ([`Sums::moments`])
 /// at a third fewer operations per point than the moments themselves.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct Sums<T>([[T; 9]; 3]);
+pub(crate) struct Sums([[Complex64; 9]; 3]);
 
-impl<T: Scalar> Sums<T> {
+impl Sums {
     /// Zero sums.
     #[must_use]
     pub(crate) fn zero() -> Self {
-        Self([[T::ZERO; 9]; 3])
+        Self([[Complex64::ZERO; 9]; 3])
     }
 
     /// `self + other`.
@@ -88,13 +54,13 @@ impl<T: Scalar> Sums<T> {
     /// `δ_{a0}δ_{b0} Σ s₀ + δ_{a0} (L Σ s₁β)_b + δ_{b0} (L Σ s₁α)_a +
     /// (L Σ s₂αβᵀ Lᵀ)_{ab}`.
     #[must_use]
-    pub(crate) fn moments(&self) -> Moments<T> {
-        let lift = |v0: T, v1: T| [T::ZERO - v0, v0 - v1, v1];
+    pub(crate) fn moments(&self) -> Moments {
+        let lift = |v0: Complex64, v1: Complex64| [-v0, v0 - v1, v1];
         self.0.map(|[s0, b0, b1, a0, a1, d00, d01, d10, d11]| {
             let (beta, alpha) = (lift(b0, b1), lift(a0, a1));
             // L D, then (L D) Lᵀ row by row.
             let rows = [lift(d00, d10), lift(d01, d11)];
-            let mut block = [[T::ZERO; 3]; 3];
+            let mut block = [[Complex64::ZERO; 3]; 3];
             for (a, row) in block.iter_mut().enumerate() {
                 *row = lift(rows[0][a], rows[1][a]);
                 row[0] += alpha[a];
@@ -108,19 +74,10 @@ impl<T: Scalar> Sums<T> {
     }
 }
 
-impl<T: Scalar> std::iter::Sum for Sums<T> {
+impl std::iter::Sum for Sums {
     fn sum<I: Iterator<Item = Self>>(iter: I) -> Self {
         iter.fold(Self::zero(), |total, sums| total.plus(&sums))
     }
-}
-
-/// The radial moments `m_j` of the single and the double layer at the
-/// chord length ρ (`inverse` = 1/ρ).
-pub(crate) trait Radial: Copy {
-    /// The value type of the moments.
-    type Value: Scalar;
-    /// `([m_0, m_1, m_2] of S, [m_0, m_1, m_2] of K and K')`.
-    fn factors(self, rho: f64, inverse: f64) -> ([Self::Value; 3], [Self::Value; 3]);
 }
 
 /// The oscillatory kernels at the wavenumber k.
@@ -141,8 +98,9 @@ impl Wave {
     }
 }
 
-impl Radial for Wave {
-    type Value = Complex64;
+impl Wave {
+    /// The radial moments `([m_0, m_1, m_2] of S, [m_0, m_1, m_2] of K
+    /// and K')` at the chord length ρ (`inverse` = 1/ρ).
     #[inline]
     fn factors(self, rho: f64, inverse: f64) -> ([Complex64; 3], [Complex64; 3]) {
         let kappa = self.k * rho;
@@ -226,12 +184,7 @@ impl PairFrame {
     /// Add the angular point `(α, β, w)` to the sums `local` (in the
     /// local vertex orders).
     #[inline]
-    pub(crate) fn add<R: Radial>(
-        &self,
-        radial: R,
-        local: &mut Sums<R::Value>,
-        (alpha, beta, w): PairPoint,
-    ) {
+    pub(crate) fn add(&self, wave: Wave, local: &mut Sums, (alpha, beta, w): PairPoint) {
         let d = self.chord(alpha, beta);
         let rho = norm_sq(d).sqrt();
         // A point where the elements meet away from the shared entity (a
@@ -240,7 +193,7 @@ impl PairFrame {
             return;
         }
         let inverse = 1.0 / rho;
-        let (single, layer) = radial.factors(rho, inverse);
+        let (single, layer) = wave.factors(rho, inverse);
         let weight = w * self.area * inverse;
         let products = [
             beta[0],
@@ -264,19 +217,19 @@ impl PairFrame {
 
     /// The sums (local vertex orders) over the angular points `rule`.
     #[must_use]
-    pub(crate) fn moments<R: Radial>(&self, radial: R, rule: &[PairPoint]) -> Sums<R::Value> {
+    pub(crate) fn moments(&self, wave: Wave, rule: &[PairPoint]) -> Sums {
         let mut local = Sums::zero();
         for &p in rule {
-            self.add(radial, &mut local, p);
+            self.add(wave, &mut local, p);
         }
         local
     }
 
     /// The moments of the sums `local` in the elements' own vertex orders.
     #[must_use]
-    pub(crate) fn permute<T: Scalar>(&self, local: &Sums<T>) -> Moments<T> {
+    pub(crate) fn permute(&self, local: &Sums) -> Moments {
         let (x, y) = self.orders;
-        let mut out = zero();
+        let mut out = [[[Complex64::ZERO; 3]; 3]; 3];
         for (block, part) in out.iter_mut().zip(&local.moments()) {
             for (a, row) in part.iter().enumerate() {
                 for (b, &v) in row.iter().enumerate() {
@@ -292,14 +245,9 @@ impl PairFrame {
     /// 1e-9 rad) for the double layers, which vanish on coplanar panels and
     /// there hold only rounding.
     #[must_use]
-    pub(crate) fn block_scales<T: Scalar>(&self, moments: &Moments<T>) -> [f64; 3] {
-        let largest = moments.map(|block| {
-            block
-                .iter()
-                .flatten()
-                .map(|v| v.magnitude())
-                .fold(0.0, f64::max)
-        });
+    pub(crate) fn block_scales(&self, moments: &Moments) -> [f64; 3] {
+        let largest =
+            moments.map(|block| block.iter().flatten().map(|v| v.norm()).fold(0.0, f64::max));
         let floor = 1e-9 * largest[0] / self.span;
         [largest[0], largest[1].max(floor), largest[2].max(floor)]
     }
@@ -309,12 +257,12 @@ impl PairFrame {
 /// scale `scales` (the norm of the BEM tests' pair error); blocks of zero
 /// scale are skipped.
 #[must_use]
-pub(crate) fn gap<T: Scalar>(a: &Moments<T>, b: &Moments<T>, scales: [f64; 3]) -> f64 {
+pub(crate) fn gap(a: &Moments, b: &Moments, scales: [f64; 3]) -> f64 {
     let mut worst = 0.0f64;
     for ((block, other), scale) in a.iter().zip(b).zip(scales) {
         if scale > 0.0 {
             for (u, v) in block.iter().flatten().zip(other.iter().flatten()) {
-                worst = worst.max((*u - *v).magnitude() / scale);
+                worst = worst.max((*u - *v).norm() / scale);
             }
         }
     }
@@ -325,7 +273,7 @@ pub(crate) fn gap<T: Scalar>(a: &Moments<T>, b: &Moments<T>, scales: [f64; 3]) -
 /// `c` its static factor and `products` `[β₀, β₁, α₀, α₁, α₀β₀, α₀β₁,
 /// α₁β₀, α₁β₁]`.
 #[inline]
-fn add_sums<T: Scalar>(sums: &mut [T; 9], m: [T; 3], c: f64, products: [f64; 8]) {
+fn add_sums(sums: &mut [Complex64; 9], m: [Complex64; 3], c: f64, products: [f64; 8]) {
     let (s0, s1, s2) = (m[0] * c, m[1] * c, m[2] * c);
     sums[0] += s0;
     for (sum, &p) in sums[1..5].iter_mut().zip(&products[..4]) {

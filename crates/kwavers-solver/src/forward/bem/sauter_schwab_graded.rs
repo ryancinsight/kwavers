@@ -75,15 +75,13 @@
 //!   integration over an n-dimensional rectangular region. *J. Comput. Appl.
 //!   Math.* 6(4):295–302.
 
-use kwavers_math::fft::Complex64;
-
 use super::geometry::{dot, norm_sq, scale, sub, FlatTriangle};
 use super::sauter_schwab::{AngularRule, PairRules, SauterSchwab, Touch, BELOW, ESCALATION};
-use super::touching_moments::{gap, Moments, PairFrame, Radial, Sums, Wave};
+use super::touching_moments::{gap, Moments, PairFrame, Sums, Wave};
 use super::triangle_rules::PHASE_TOLERANCE;
 
 /// `[S, K, K']` pair moments, `[kernel][test node][trial node]`.
-pub(crate) type PairMoments = Moments<Complex64>;
+pub(crate) type PairMoments = Moments;
 
 /// Aspect (longest edge over its altitude) up to which the angular ladder
 /// is calibrated (`sauter_schwab.rs`) and flat edge pairs are integrated
@@ -276,10 +274,10 @@ pub(crate) fn touching_moments(
 pub(crate) enum Settled {
     /// The position of its order in `PairRules::orders_from`, with the
     /// pair's moments by that order.
-    Order(usize, Box<Sums<Complex64>>),
+    Order(usize, Box<Sums>),
     /// Graded boxes, with the sub-maps' moments by the pair's own order
     /// when they are at hand.
-    Partition(Option<Vec<Sums<Complex64>>>),
+    Partition(Option<Vec<Sums>>),
 }
 
 /// The moments of the pair on graded boxes of `order`, graded on its
@@ -293,29 +291,24 @@ fn graded(
     touch: Touch,
     wave: Wave,
     order: &SauterSchwab,
-    maps: Option<Vec<Sums<Complex64>>>,
+    maps: Option<Vec<Sums>>,
 ) -> PairMoments {
     let maps = maps.unwrap_or_else(|| per_map(frame, touch, wave, order));
-    let total: Sums<Complex64> = maps.iter().copied().sum();
+    let total: Sums = maps.iter().copied().sum();
     let scales = frame.block_scales(&total.moments());
-    let local: Sums<Complex64> = partition(frame, touch, wave, &order.cube, &maps, scales)
+    let local: Sums = partition(frame, touch, wave, &order.cube, &maps, scales)
         .iter()
         .flat_map(|b| [b.halves[0].1, b.halves[1].1])
         .sum();
     frame.permute(&local)
 }
 
-/// The moments by `radial` and `order` on every sub-map of `touch`.
-fn per_map<R: Radial>(
-    frame: &PairFrame,
-    touch: Touch,
-    radial: R,
-    order: &SauterSchwab,
-) -> Vec<Sums<R::Value>> {
+/// The moments by `wave` and `order` on every sub-map of `touch`.
+fn per_map(frame: &PairFrame, touch: Touch, wave: Wave, order: &SauterSchwab) -> Vec<Sums> {
     order
         .points(touch)
         .chunks(order.cube.len())
-        .map(|map| frame.moments(radial, map))
+        .map(|map| frame.moments(wave, map))
         .collect()
 }
 
@@ -333,7 +326,7 @@ pub(crate) fn settle(
     wave: Wave,
     orders: &[SauterSchwab],
 ) -> Settled {
-    let mut coarse: Option<Moments<Complex64>> = None;
+    let mut coarse: Option<Moments> = None;
     let mut coarse_gap = f64::INFINITY;
     let mut own = None;
     for (at, rule) in orders.iter().enumerate().take(OWN + ESCALATION + 1) {
@@ -359,42 +352,42 @@ pub(crate) fn settle(
 }
 
 /// A box of one sub-map with its moment sums.
-type Integrated<T> = ([[f64; 2]; 3], Sums<T>);
+type Integrated = ([[f64; 2]; 3], Sums);
 
 /// One angular box of one sub-map.
-pub(crate) struct AngularBox<T> {
+pub(crate) struct AngularBox {
     pub(crate) map: usize,
     /// Both halves along the direction where halving changes the moments
     /// most.
-    pub(crate) halves: [Integrated<T>; 2],
+    pub(crate) halves: [Integrated; 2],
     /// That change against the pair's block scales.
     error: f64,
 }
 
 /// Graded angular boxes for the sub-maps of `touch`, whose moments by
-/// `radial` on the whole cube by `rule` are `maps`: a box's moments are
+/// `wave` on the whole cube by `rule` are `maps`: a box's moments are
 /// compared with the sums over its halves along each direction, and the
 /// box with the largest difference against `scales` is halved along the
 /// direction where it is largest until the differences sum to
 /// [`PARTITION_TOLERANCE`]. Returns the final boxes with their halves.
-pub(crate) fn partition<R: Radial>(
+pub(crate) fn partition(
     frame: &PairFrame,
     touch: Touch,
-    radial: R,
+    wave: Wave,
     rule: &AngularRule,
-    maps: &[Sums<R::Value>],
+    maps: &[Sums],
     scales: [f64; 3],
-) -> Vec<AngularBox<R::Value>> {
+) -> Vec<AngularBox> {
     let on_box = |map: usize, bounds: [[f64; 2]; 3]| {
         let mut local = Sums::zero();
-        rule.for_each(touch, map, bounds, |p| frame.add(radial, &mut local, p));
+        rule.for_each(touch, map, bounds, |p| frame.add(wave, &mut local, p));
         local
     };
     // The halves of a box along the direction where halving changes the
     // moments most, with that change against the scales.
-    let split = |map: usize, (bounds, value): Integrated<R::Value>| {
+    let split = |map: usize, (bounds, value): Integrated| {
         let value = value.moments();
-        let mut best: Option<AngularBox<R::Value>> = None;
+        let mut best: Option<AngularBox> = None;
         for d in 0..3 {
             let mid = 0.5 * (bounds[d][0] + bounds[d][1]);
             let (mut lower, mut upper) = (bounds, bounds);

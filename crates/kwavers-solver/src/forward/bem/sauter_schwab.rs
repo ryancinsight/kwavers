@@ -112,8 +112,8 @@ pub(crate) fn order_for_phase(phase: f64) -> usize {
 /// (`sauter_schwab_graded.rs`) before it is integrated on graded boxes.
 pub(crate) const ESCALATION: usize = 3;
 
-/// Orders below a pair's own whose static moments open its probe: an order
-/// is accepted on the two gaps that end at it (`sauter_schwab_graded.rs`).
+/// Orders below a pair's own whose moments open its probe: an order is
+/// accepted on the two gaps that end at it (`sauter_schwab_graded.rs`).
 pub(crate) const BELOW: usize = 2;
 
 /// Factor on the phase of a probed pair with an element past
