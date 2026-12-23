@@ -236,8 +236,12 @@ impl BurtonMillerAssembler {
 
         let free_term = if discontinuous {
             Complex64::new(0.5, 0.0)
+        } else if sigma < 0.0 {
+            // Exterior side: 1 - Ω_int/(4π) = 1 + static_double (since static_double = -Ω_int/(4π)).
+            Complex64::new(1.0, 0.0) + static_double
         } else {
-            -static_double * sigma
+            // Interior side: +Ω_int/(4π) = -static_double.
+            -static_double
         };
         h_row[i] += free_term;
         g_row[i] -= alpha * (0.5 * sigma);

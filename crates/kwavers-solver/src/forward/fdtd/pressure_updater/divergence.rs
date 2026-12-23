@@ -58,8 +58,10 @@ impl FdtdSolver {
             let dz = self.grid.dz;
             let [nx, _ny, nz] = self.divergence_scratch.shape();
             let uz_view = self.fields.uz.view();
+            // At r = 0, odd radial-velocity symmetry (u_r[-1] = -u_r[0]) yields
+            // (1/r) ∂(r u_r)/∂r = 2 ∂u_r/∂r = 2 (u_r[0] - (-u_r[0])) / dz = 4 u_r[0] / dz.
             for i in 0..nx {
-                self.divergence_scratch[[i, 0, 0]] += uz_view[[i, 0, 0]] / (0.5 * dz);
+                self.divergence_scratch[[i, 0, 0]] = 4.0 * uz_view[[i, 0, 0]] / dz;
             }
             for k in 1..nz {
                 let r_center = k as f64 * dz;

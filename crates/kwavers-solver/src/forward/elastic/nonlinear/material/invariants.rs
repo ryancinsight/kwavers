@@ -141,7 +141,7 @@ pub fn matrix_eigenvalues(m: &[[f64; 3]; 3]) -> [f64; 3] {
         let theta = if app == aqq {
             PI / 4.0
         } else {
-            0.5 * ((2.0 * apq) / (app - aqq)).atan()
+            0.5 * ((2.0 * apq) / (aqq - app)).atan()
         };
 
         let cos_theta = theta.cos();

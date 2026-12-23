@@ -75,9 +75,9 @@ impl AmplitudeCorrector {
                 // Apply both corrections
                 let corrected_val = val * geometric_correction * absorption_correction;
 
-                // Prevent excessive amplification
+                // Prevent excessive amplification while preserving sample sign.
                 if corrected_val.abs() > val.abs() * self.max_amplification {
-                    val * self.max_amplification * corrected_val.signum()
+                    val * self.max_amplification
                 } else {
                     corrected_val
                 }

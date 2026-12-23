@@ -270,14 +270,12 @@ impl GenericFdtdSolver<Array3<f64>> {
             }
         }
 
-        // If all non-zero elements are on a single boundary plane, use Boundary mode
+        // If all non-zero elements are on a single boundary plane of a non-singleton axis,
+        // use Boundary mode; singleton axes (nx/ny/nz == 1) span the entire domain.
         if nonzero_count > 0
-            && (x0_count == nonzero_count
-                || xn_count == nonzero_count
-                || y0_count == nonzero_count
-                || yn_count == nonzero_count
-                || z0_count == nonzero_count
-                || zn_count == nonzero_count)
+            && ((nx > 1 && (x0_count == nonzero_count || xn_count == nonzero_count))
+                || (ny > 1 && (y0_count == nonzero_count || yn_count == nonzero_count))
+                || (nz > 1 && (z0_count == nonzero_count || zn_count == nonzero_count)))
         {
             is_boundary_plane = true;
         }
