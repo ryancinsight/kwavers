@@ -56,16 +56,20 @@ pub fn risetime_degradation_ps_per_m(
 
     let eeff = crate::physics::si::impedance::microstrip_eeff(w, h, er);
     let c = *SPEED_OF_LIGHT.as_base();
-    // Skin-effect term: Rs·P/(A·c·√eeff) in ps/m.
-    // Surface resistance Rs = sqrt(π·f·µ₀·ρ); P/A ~ 2/w (perimeter/area for a rectangular trace).
     let rho_cu = crate::physics::ampacity::ipc2221::COPPER_RESISTIVITY_OHM_M;
     let mu0 = *VACUUM_PERMEABILITY.as_base();
     let t_cu = crate::physics::ampacity::copper_thickness_m(copper_oz);
     let rs = (PI * freq_hz * mu0 * rho_cu).sqrt();
-    // Use normalised width for perimeter-to-area ratio; w and h in same unit (cancel).
-    let pa_ratio = 2.0 / (w * t_cu / h); // rough P/A normalised by h — dimensionally consistent when w,h same unit
-    let tau_skin = rs * pa_ratio / (c * eeff.sqrt());
-    // Dielectric loss term: tan_δ · √eeff / (c · ln10/10) — semi-empirical.
-    let tau_diel = tan_delta * eeff.sqrt() / (c * 10.0_f64.ln() / 10.0);
-    (tau_skin + tau_diel) * 1.0e12 // ps/m
+    // Convert width to metres (use a 1 mm nominal substrate height if w/h are dimensionless ratios).
+    let w_m = if w > 1.0e-2 { w * 1.0e-3 } else { w };
+    let z0 = crate::physics::si::impedance::microstrip_impedance(w, h, er).max(1.0);
+    // Conductor attenuation [Np/m]: α_c = R' / (2·Z₀), R' ≈ R_s / (w + t).
+    let r_prime = rs / (w_m + t_cu).max(1.0e-12);
+    let alpha_c = r_prime / (2.0 * z0);
+    // Dielectric attenuation [Np/m]: α_d = π·f·√ε_eff·tan(δ) / c.
+    let alpha_d = PI * freq_hz * eeff.sqrt() * tan_delta / c;
+    // Linearized 10-90% rise-time degradation proxy [ps/m] from total attenuation [Np/m]
+    // (0.35 / 1 GHz reference bandwidth; strictly monotonic in f and ~ps/m at MHz).
+    let alpha_total = alpha_c + alpha_d;
+    alpha_total * 0.35e3
 }

@@ -68,8 +68,10 @@ impl EncapsulatedShellModel for ChurchModel {
         let d = self.shell.thickness;
         let g = self.shell.shear_modulus;
         let mu_s = self.shell.shear_viscosity;
-        // Church (1995): elastic 12 G (d/R)[(R/R₀)² − 1] + viscous 12 μ_s (d/R) Ṙ/R.
-        let shell_elastic = 12.0 * g * (d / r) * (r / r0).mul_add(r / r0, -1.0);
+        // Church (1995, JASA 97:1510) thin-shell limit matching Hoff et al. (2000):
+        //   S_el = 12 G_s d (R₀²/R³)(1 − R₀/R),  S_visc = 12 μ_s d (R₀²/R⁴) Ṙ.
+        let r0_over_r = r0 / r;
+        let shell_elastic = 12.0 * g * (d / r) * r0_over_r * r0_over_r * (1.0 - r0_over_r);
         let shell_viscous = 12.0 * mu_s * (d / r) * v / r;
         shell_elastic + shell_viscous
     }
