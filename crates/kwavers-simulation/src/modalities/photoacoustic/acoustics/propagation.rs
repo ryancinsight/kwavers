@@ -82,8 +82,22 @@ pub fn propagate_acoustic_wave_typed(
         ));
     }
 
-    let min_h = grid.dx.min(grid.dy).min(grid.dz);
-    let dt = cfl_factor * min_h / speed_of_sound;
+    // Exact leapfrog CFL over non-singleton axes: c * dt * sqrt(Σ 1/h_i²) <= 1.
+    let mut inv_h2_sum = 0.0_f64;
+    if nx > 1 {
+        inv_h2_sum += 1.0 / (grid.dx * grid.dx);
+    }
+    if ny > 1 {
+        inv_h2_sum += 1.0 / (grid.dy * grid.dy);
+    }
+    if nz > 1 {
+        inv_h2_sum += 1.0 / (grid.dz * grid.dz);
+    }
+    let dt = if inv_h2_sum > 0.0 {
+        cfl_factor / (speed_of_sound * inv_h2_sum.sqrt())
+    } else {
+        cfl_factor * grid.dx.min(grid.dy).min(grid.dz) / speed_of_sound
+    };
 
     let p_curr = pressure.clone();
     let p_prev = p_curr.clone();

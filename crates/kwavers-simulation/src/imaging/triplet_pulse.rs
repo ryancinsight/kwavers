@@ -372,6 +372,9 @@ pub fn radiate(
     dt: f64,
     out_len: usize,
 ) -> Vec<f64> {
+    if !distance_m.is_finite() || distance_m <= 0.0 {
+        return vec![0.0; out_len];
+    }
     let delay_s = distance_m / sound_speed;
     let delay_samples = delay_s / dt;
     let whole = delay_samples.floor() as usize;
@@ -383,17 +386,14 @@ pub fn radiate(
                 0.0
             } else {
                 let j = i - whole;
-                if j >= source.len() {
-                    0.0
+                // Retarded sample is source(i - (whole + frac)) = source(j - frac).
+                let s0 = if j < source.len() { source[j] } else { 0.0 };
+                let s_prev = if j > 0 && j - 1 < source.len() {
+                    source[j - 1]
                 } else {
-                    let s0 = source[j];
-                    let s1 = if j + 1 < source.len() {
-                        source[j + 1]
-                    } else {
-                        0.0
-                    };
-                    scale * (s0 * (1.0 - frac) + s1 * frac)
-                }
+                    0.0
+                };
+                scale * (s0 * (1.0 - frac) + s_prev * frac)
             }
         })
         .collect()
@@ -560,9 +560,8 @@ impl TripletPulseCloud {
             let lo = (start as f64 + delay_samples).ceil() as usize;
             let hi = (end as f64 + delay_samples).ceil() as usize;
             if hi > lo {
-                // Mirror radiate's interpolation support at the final retained sample.
-                let last_source = (hi - 1).saturating_sub(delay_samples.floor() as usize)
-                    + usize::from(delay_samples.fract() != 0.0);
+                // Mirror radiate's backward interpolation support (j and j - 1).
+                let last_source = (hi - 1).saturating_sub(delay_samples.floor() as usize);
                 regime = regime.max(history[last_source.min(history.len() - 1)].km_regime);
             }
             for (acc, val) in trace[lo..hi].iter_mut().zip(radiated[lo..hi].iter()) {
