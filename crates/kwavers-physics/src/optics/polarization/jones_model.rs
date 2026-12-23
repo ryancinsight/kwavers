@@ -35,7 +35,7 @@ impl JonesPolarizationModel {
         self.optical_elements.push(element);
     }
 
-    /// Create a linear polarizer model
+    /// Create a linear polarizer model oriented at `axis_angle` [rad].
     #[must_use]
     pub fn linear_polarizer(axis_angle: f64, _extinction_ratio: f64) -> Self {
         let mut model = Self::new(500e-9);
@@ -44,27 +44,28 @@ impl JonesPolarizationModel {
         let polarizer = JonesMatrix::horizontal_polarizer();
         let inverse_rotation = JonesMatrix::rotation(-axis_angle);
 
-        let combined = inverse_rotation.multiply(&polarizer).multiply(&rotation);
+        // R(θ) · M · R(−θ) aligns the transmission axis at +θ.
+        let combined = rotation.multiply(&polarizer).multiply(&inverse_rotation);
 
         model.add_element(combined);
         model
     }
 
-    /// Create a waveplate model
+    /// Create a unitary linear waveplate (retarder) with fast axis at `axis_angle` [rad].
     #[must_use]
     pub fn waveplate(retardance: f64, axis_angle: f64) -> Self {
         let mut model = Self::new(500e-9);
 
         let rotation = JonesMatrix::rotation(axis_angle);
-
-        let phase = retardance;
-        let cos = Complex64::new(phase.cos(), 0.0);
-        let sin = Complex64::new(0.0, phase.sin());
-        let waveplate = JonesMatrix::new(cos, sin, sin, -cos);
-
+        let half = 0.5 * retardance;
+        // Unitary retarder: diag(e^{-iδ/2}, e^{+iδ/2}), reducing to identity at δ = 0.
+        let fast = Complex64::new(half.cos(), -half.sin());
+        let slow = Complex64::new(half.cos(), half.sin());
+        let zero = Complex64::new(0.0, 0.0);
+        let waveplate = JonesMatrix::new(fast, zero, zero, slow);
         let inverse_rotation = JonesMatrix::rotation(-axis_angle);
 
-        let combined = inverse_rotation.multiply(&waveplate).multiply(&rotation);
+        let combined = rotation.multiply(&waveplate).multiply(&inverse_rotation);
 
         model.add_element(combined);
         model
