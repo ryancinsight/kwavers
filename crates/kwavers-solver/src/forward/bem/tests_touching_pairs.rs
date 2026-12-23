@@ -6,7 +6,9 @@
 use super::*;
 use crate::forward::bem::burton_miller::test_mesh::{cube, icosphere};
 use crate::forward::bem::geometry::FlatTriangle;
-use crate::forward::bem::sauter_schwab::{SauterSchwab, SauterSchwabLadder, Touch, ANGULAR_LADDER};
+use crate::forward::bem::sauter_schwab::{
+    AngularRule, PairPoint, SauterSchwab, SauterSchwabLadder, Touch, ANGULAR_LADDER,
+};
 use crate::forward::bem::triangle_rules::PHASE_TOLERANCE;
 
 /// Largest relative error of S, K and K' (each against its own largest
@@ -88,25 +90,69 @@ fn icosphere_pairs() -> Vec<Case> {
         .collect()
 }
 
-/// The assembly's moments of the pair at the phase k·(D_x + D_y) =
-/// `phase` against the plain (ungraded) tensor rule `reference` on the whole
-/// cube.
-pub(super) fn ladder_error(case: &Case, phase: f64, reference: &SauterSchwab) -> f64 {
-    let (_, xa, ya, nodes) = *case;
-    let (x, y) = (FlatTriangle::new(xa), FlatTriangle::new(ya));
-    let relation = PairRelation::of([0, 1, 2], nodes);
-    let k = phase / (x.diameter + y.diameter);
-    let ladder = SauterSchwabLadder::new(phase).unwrap();
-    let got = pair_moments(k, &x, &y, relation, ladder.for_phase(phase));
-    let (touch, orders) = match relation {
+/// The touch of `case`'s elements and the vertex orders of its reference
+/// pair rule.
+pub(super) fn touch_of(case: &Case) -> (Touch, ([usize; 3], [usize; 3])) {
+    match PairRelation::of([0, 1, 2], case.3) {
         PairRelation::Coincident { x, y } => (Touch::Coincident, (x, y)),
         PairRelation::Edge { x, y } => (Touch::Edge, (x, y)),
         PairRelation::Vertex { x, y } => (Touch::Vertex, (x, y)),
         PairRelation::Disjoint => unreachable!("touching cases only"),
-    };
+    }
+}
+
+/// The error of the assembly's moments of the pair at the phase
+/// k·(D_x + D_y) = `phase` against those on the angular points `reference`
+/// of its touch ([`touch_of`]).
+pub(super) fn ladder_error(case: &Case, phase: f64, reference: &[PairPoint]) -> f64 {
+    let (_, xa, ya, nodes) = *case;
+    let (x, y) = (FlatTriangle::new(xa), FlatTriangle::new(ya));
+    let k = phase / (x.diameter + y.diameter);
+    let ladder = SauterSchwabLadder::new(phase).unwrap();
+    let relation = PairRelation::of([0, 1, 2], nodes);
+    let got = pair_moments(k, &x, &y, relation, ladder.for_phase(phase));
+    let (touch, orders) = touch_of(case);
     let flat_self = touch == Touch::Coincident;
-    let best = singular_moments(k, &x, &y, orders, reference.points(touch), flat_self);
+    let best = singular_moments(k, &x, &y, orders, reference, flat_self);
     pair_error(&got, &best)
+}
+
+/// The angular points of `order` on `boxes`³ equal boxes of every sub-map
+/// of `touch`: a composite reference.
+pub(super) fn composite(touch: Touch, order: usize, boxes: u32) -> Vec<PairPoint> {
+    let rule = AngularRule::new(order).unwrap();
+    let side = 1.0 / f64::from(boxes);
+    let span = |i: u32| [f64::from(i) * side, f64::from(i + 1) * side];
+    let mut points = Vec::new();
+    for map in 0..touch.maps() {
+        for n in 0..boxes.pow(3) {
+            let (i, j, l) = (n / boxes / boxes, n / boxes % boxes, n % boxes);
+            rule.for_each(touch, map, [span(i), span(j), span(l)], |p| points.push(p));
+        }
+    }
+    points
+}
+
+/// Asserts that every pair of `cases` errs by at most `bound` at every
+/// phase of `phases` against the composite reference of `order` on
+/// `boxes`³ boxes.
+pub(super) fn assert_composite(
+    cases: &[Case],
+    phases: &[f64],
+    (order, boxes): (usize, u32),
+    bound: f64,
+) {
+    for case in cases {
+        let points = composite(touch_of(case).0, order, boxes);
+        for &phase in phases {
+            let err = ladder_error(case, phase, &points);
+            assert!(
+                err <= bound,
+                "{} against {order},{boxes} at phase {phase}: {err:.3e}",
+                case.0
+            );
+        }
+    }
 }
 
 /// The phases just below every switch of the angular order (where each
@@ -127,7 +173,7 @@ pub(super) fn switch_phases(max: f64) -> Vec<f64> {
 pub(super) fn assert_cases(cases: &[Case], phases: &[f64], reference: &SauterSchwab) {
     for case in cases {
         for &phase in phases {
-            let err = ladder_error(case, phase, reference);
+            let err = ladder_error(case, phase, reference.points(touch_of(case).0));
             assert!(
                 err <= PHASE_TOLERANCE,
                 "{} {:?} at phase {phase}: {err:.2e}",
@@ -327,12 +373,7 @@ fn right_isosceles_cube_pairs_meet_the_tolerance_and_leave_the_ladder_only_when_
     for &(_, xa, ya, nodes) in &cases {
         let (x, y) = (FlatTriangle::new(xa), FlatTriangle::new(ya));
         let relation = PairRelation::of([0, 1, 2], nodes);
-        let (touch, orders) = match relation {
-            PairRelation::Coincident { x, y } => (Touch::Coincident, (x, y)),
-            PairRelation::Edge { x, y } => (Touch::Edge, (x, y)),
-            PairRelation::Vertex { x, y } => (Touch::Vertex, (x, y)),
-            PairRelation::Disjoint => unreachable!("touching cases only"),
-        };
+        let (touch, orders) = touch_of(&("cube", xa, ya, nodes));
         let rules = ladder.for_phase(1.0);
         let flat_self = touch == Touch::Coincident;
         let shaped = grading(&x, &y, touch, orders) == Grading::Probed { shaped: true };

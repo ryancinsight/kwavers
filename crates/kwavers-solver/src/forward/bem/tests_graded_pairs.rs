@@ -4,57 +4,13 @@
 //! 1.016e-5. The references are composite rules (orders 24 and 32 on 4³
 //! and 6³ equal boxes per sub-map), which agree to 3e-12 on these pairs.
 
-use super::touching_tests::Case;
-use super::*;
-use crate::forward::bem::geometry::FlatTriangle;
-use crate::forward::bem::sauter_schwab::{AngularRule, PairPoint, SauterSchwabLadder, Touch};
-use crate::forward::bem::triangle_rules::PHASE_TOLERANCE;
+use super::touching_tests::{assert_composite, Case};
 
-/// The angular points of `order` on `boxes`³ equal boxes of every sub-map.
-fn composite(touch: Touch, order: usize, boxes: u32) -> Vec<PairPoint> {
-    let Ok(rule) = AngularRule::new(order) else {
-        unreachable!("order {order} is tabulated")
-    };
-    let side = 1.0 / f64::from(boxes);
-    let span = |i: u32| [f64::from(i) * side, f64::from(i + 1) * side];
-    let mut points = Vec::new();
-    for map in 0..touch.maps() {
-        for (i, j, l) in
-            (0..boxes.pow(3)).map(|n| (n / boxes / boxes, n / boxes % boxes, n % boxes))
-        {
-            rule.for_each(touch, map, [span(i), span(j), span(l)], |p| points.push(p));
-        }
-    }
-    points
-}
-
-/// The assembly's error on the pair at each of `phases` against the
-/// composite rule of `order` on `boxes`³ boxes.
-fn composite_errors(case: &Case, phases: &[f64], order: usize, boxes: u32) -> Vec<f64> {
-    let (_, xa, ya, nodes) = *case;
-    let (x, y) = (FlatTriangle::new(xa), FlatTriangle::new(ya));
-    let relation = PairRelation::of([0, 1, 2], nodes);
-    let (touch, orders) = match relation {
-        PairRelation::Coincident { x, y } => (Touch::Coincident, (x, y)),
-        PairRelation::Edge { x, y } => (Touch::Edge, (x, y)),
-        PairRelation::Vertex { x, y } => (Touch::Vertex, (x, y)),
-        PairRelation::Disjoint => unreachable!("touching cases only"),
-    };
-    let points = composite(touch, order, boxes);
-    phases
-        .iter()
-        .map(|&phase| {
-            let k = phase / (x.diameter + y.diameter);
-            let Ok(ladder) = SauterSchwabLadder::new(phase) else {
-                unreachable!("phase {phase} is within the ladder")
-            };
-            let got = pair_moments(k, &x, &y, relation, ladder.for_phase(phase));
-            let flat_self = touch == Touch::Coincident;
-            let best = singular_moments(k, &x, &y, orders, &points, flat_self);
-            super::touching_tests::pair_error(&got, &best)
-        })
-        .collect()
-}
+/// The bound asserted here, a tenth of the tolerance: on boxes graded on
+/// the oscillatory moments these pairs err by at most 6.4e-8, against
+/// 1.007e-5 to 1.016e-5 on boxes graded on the static moments, so a
+/// partial return to static grading fails too (kwavers #1921).
+const BOUND: f64 = 1e-6;
 
 /// The phases just below 12, where boxes were graded on static moments.
 const BELOW_TWELVE: [f64; 2] = [11.99, 12.0 - 1e-9];
@@ -85,16 +41,8 @@ fn needle(height: f64, apex: f64) -> Case {
 #[test]
 fn needle_edge_pair_below_phase_twelve_meets_the_tolerance() {
     let case = needle(15.119_238_601_916_94, 0.492_720_091_691_247_6);
-    for (order, boxes) in [(24, 4), (32, 6)] {
-        for (err, phase) in composite_errors(&case, &BELOW_TWELVE, order, boxes)
-            .into_iter()
-            .zip(BELOW_TWELVE)
-        {
-            assert!(
-                err <= PHASE_TOLERANCE,
-                "{order},{boxes} at {phase}: {err:.3e}"
-            );
-        }
+    for reference in [(24, 4), (32, 6)] {
+        assert_composite(&[case], &BELOW_TWELVE, reference, BOUND);
     }
 }
 
@@ -102,16 +50,6 @@ fn needle_edge_pair_below_phase_twelve_meets_the_tolerance() {
 /// erred by 1.007e-5 on both (kwavers #1921).
 #[test]
 fn needles_of_aspect_twelve_and_twenty_below_phase_twelve_meet_the_tolerance() {
-    for height in [12.0, 20.0] {
-        let case = needle(height, 0.492_720_091_691_247_6);
-        for (err, phase) in composite_errors(&case, &BELOW_TWELVE, 24, 4)
-            .into_iter()
-            .zip(BELOW_TWELVE)
-        {
-            assert!(
-                err <= PHASE_TOLERANCE,
-                "aspect {height} at {phase}: {err:.3e}"
-            );
-        }
-    }
+    let cases = [12.0, 20.0].map(|height| needle(height, 0.492_720_091_691_247_6));
+    assert_composite(&cases, &BELOW_TWELVE, (24, 4), BOUND);
 }

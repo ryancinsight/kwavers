@@ -4,7 +4,7 @@
 //! whole cube agrees with composite references (orders 24 and 32 on 4³ and
 //! 6³ boxes) to 1e-11 on each.
 
-use super::touching_tests::{assert_cases, ladder_error, switch_phases, Case};
+use super::touching_tests::{assert_cases, ladder_error, switch_phases, touch_of, Case};
 use super::PairRelation;
 use crate::forward::bem::geometry::FlatTriangle;
 use crate::forward::bem::sauter_schwab::{SauterSchwab, SauterSchwabLadder, Touch};
@@ -132,7 +132,7 @@ fn checked_jittered_cube_vertex_pair_keeps_a_margin() {
     );
     let reference = SauterSchwab::new(32).unwrap();
     for phase in [0.0, 0.7, 4.5, 12.99] {
-        let err = ladder_error(&case, phase, &reference);
+        let err = ladder_error(&case, phase, reference.points(touch_of(&case).0));
         assert!(err <= 0.5 * PHASE_TOLERANCE, "phase {phase}: {err:.2e}");
     }
 }
