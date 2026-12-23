@@ -59,9 +59,12 @@ impl MisfitFunction {
         Ok(total_distance / ntraces as f64)
     }
 
-    /// Wasserstein adjoint source (optimal transport gradient).
-    ///
-    /// For the 1D case: adjoint = sign(F_syn − F_obs) weighted by probability mass.
+    /// Exact adjoint source (gradient) of `wasserstein_misfit` with respect to
+    /// the raw synthetic trace:
+    /// 1. Reverse cumulative sum `g[m] = (1 / (N * n)) * Σ_{j >= m} sign(F_s[j] - F_o[j])`
+    /// 2. Quotient rule through probability normalization `p = q / S`:
+    ///    `dq[m] = (g[m] - Σ_k p[k] * g[k]) / S`
+    /// 3. Chain rule through `q[m] = max(x[m] - x_min, 0)` (argmin shift).
     /// # Errors
     /// - Returns [`Err`] if an internal constraint is violated.
     ///
@@ -71,13 +74,24 @@ impl MisfitFunction {
     ) -> KwaversResult<Array2<f64>> {
         let [ntraces, nsamples] = observed.shape();
         let mut adjoint = Array2::zeros((ntraces, nsamples));
+        if ntraces == 0 || nsamples == 0 {
+            return Ok(adjoint);
+        }
+        let inv_scale = 1.0 / (ntraces as f64 * nsamples as f64);
 
         for i in 0..ntraces {
             let obs_trace = observed.index_axis(0, i).unwrap().to_contiguous();
             let syn_trace = synthetic.index_axis(0, i).unwrap().to_contiguous();
 
             let obs_min = obs_trace.iter().fold(f64::INFINITY, |min, &x| min.min(x));
-            let syn_min = syn_trace.iter().fold(f64::INFINITY, |min, &x| min.min(x));
+            let mut syn_min = f64::INFINITY;
+            let mut syn_min_idx = 0usize;
+            for (j, &x) in syn_trace.iter().enumerate() {
+                if x < syn_min {
+                    syn_min = x;
+                    syn_min_idx = j;
+                }
+            }
 
             let obs_shifted = obs_trace.mapv(|x| (x - obs_min).max(0.0));
             let syn_shifted = syn_trace.mapv(|x| (x - syn_min).max(0.0));
@@ -94,11 +108,28 @@ impl MisfitFunction {
 
             let (obs_cdf, syn_cdf) = cumulative_distributions(&obs_prob, &syn_prob, nsamples);
 
-            for j in 0..nsamples {
-                let cdf_diff = syn_cdf[j] - obs_cdf[j];
-                let weight = syn_prob[j].max(1e-10);
-                adjoint[[i, j]] = cdf_diff.signum() * weight;
+            // Reverse cumulative sum: dJ/dp_s[m] = (1/(N*n)) * Σ_{j >= m} sign(F_s[j] - F_o[j])
+            let mut rev_cumsum = 0.0;
+            let mut g = vec![0.0; nsamples];
+            let mut p_dot_g = 0.0;
+            for j in (0..nsamples).rev() {
+                rev_cumsum += (syn_cdf[j] - obs_cdf[j]).signum() * inv_scale;
+                g[j] = rev_cumsum;
+                p_dot_g += syn_prob[j] * rev_cumsum;
             }
+
+            // Chain rule through p = q / S and q = x - x_min
+            let inv_sum = 1.0 / syn_sum;
+            let mut non_min_sum = 0.0;
+            for j in 0..nsamples {
+                if j == syn_min_idx {
+                    continue;
+                }
+                let dq = (g[j] - p_dot_g) * inv_sum;
+                adjoint[[i, j]] = dq;
+                non_min_sum += dq;
+            }
+            adjoint[[i, syn_min_idx]] = -non_min_sum;
         }
 
         Ok(adjoint)
