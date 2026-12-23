@@ -101,14 +101,7 @@ impl DomainEMSource for PointEMSource {
                                                           // interfaces; and quantum optical effects for high-intensity sources.
         let omega = TWO_PI * self.frequency;
         let phase = k * distance - omega * time + self.phase;
-
-        let field_magnitude = self.amplitude / distance * phase.sin();
-
-        match self.polarization {
-            SourcePolarization::LinearX => [field_magnitude, 0.0, 0.0],
-            SourcePolarization::LinearY => [0.0, field_magnitude, 0.0],
-            _ => [field_magnitude, 0.0, 0.0], // Default to X-polarized
-        }
+        polarized_field(self.polarization, self.amplitude / distance, phase)
     }
 
     fn electric_field_at_frequency(&self, frequency: f64, position: &[f64]) -> Complex<f64> {
@@ -215,14 +208,7 @@ impl DomainEMSource for PlaneWaveEMSource {
         let k = omega / SPEED_OF_LIGHT;
 
         let phase = k * k_dot_r - omega * time + self.phase;
-        let field_magnitude = self.amplitude * phase.sin();
-
-        match self.polarization {
-            SourcePolarization::LinearX => [field_magnitude, 0.0, 0.0],
-            SourcePolarization::LinearY => [0.0, field_magnitude, 0.0],
-            SourcePolarization::LinearZ => [0.0, 0.0, field_magnitude],
-            _ => [field_magnitude, 0.0, 0.0], // Default to X-polarized
-        }
+        polarized_field(self.polarization, self.amplitude, phase)
     }
 
     fn electric_field_at_frequency(&self, frequency: f64, position: &[f64]) -> Complex<f64> {
@@ -255,6 +241,32 @@ impl DomainEMSource for PlaneWaveEMSource {
 
         // Simplified: higher directivity in propagation direction
         (cos_theta + 1.0) / 2.0
+    }
+}
+
+/// Evaluate the polarized electric field vector `[Ex, Ey, Ez]` for a given
+/// amplitude and instantaneous phase (radians).
+#[inline]
+fn polarized_field(polarization: SourcePolarization, amplitude: f64, phase: f64) -> [f64; 3] {
+    let (s, c) = phase.sin_cos();
+    match polarization {
+        SourcePolarization::LinearX => [amplitude * s, 0.0, 0.0],
+        SourcePolarization::LinearY => [0.0, amplitude * s, 0.0],
+        SourcePolarization::LinearZ => [0.0, 0.0, amplitude * s],
+        SourcePolarization::RightCircular => {
+            let mag = amplitude * std::f64::consts::FRAC_1_SQRT_2;
+            [mag * s, mag * c, 0.0]
+        }
+        SourcePolarization::LeftCircular => {
+            let mag = amplitude * std::f64::consts::FRAC_1_SQRT_2;
+            [mag * s, -mag * c, 0.0]
+        }
+        SourcePolarization::Elliptical { ratio, phase_diff } => {
+            let norm = (1.0 + ratio * ratio).sqrt();
+            let ax = amplitude / norm;
+            let ay = ax * ratio;
+            [ax * s, ay * (phase + phase_diff).sin(), 0.0]
+        }
     }
 }
 

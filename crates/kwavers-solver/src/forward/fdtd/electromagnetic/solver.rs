@@ -30,6 +30,22 @@ impl ElectromagneticFdtdSolver {
             )));
         }
 
+        // Validate positive, finite dt against the vacuum/grid Yee CFL limit (#1752)
+        if !dt.is_finite() || dt <= 0.0 {
+            return Err(KwaversError::InvalidInput(format!(
+                "dt must be positive and finite, got {dt}"
+            )));
+        }
+        let expected_shape = [grid.nx, grid.ny, grid.nz];
+        if materials.permittivity.shape() != expected_shape
+            || materials.permeability.shape() != expected_shape
+            || materials.conductivity.shape() != expected_shape
+        {
+            return Err(KwaversError::DimensionMismatch(format!(
+                "EMMaterialDistribution arrays must match grid shape {expected_shape:?}"
+            )));
+        }
+
         // Initialize field arrays with Yee staggering
         // E fields are at integer grid points, H fields at half-points
         let ex = Array3::<f64>::zeros([grid.nx, grid.ny + 1, grid.nz + 1]);
