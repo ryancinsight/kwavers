@@ -154,8 +154,9 @@ impl MicrobubblePopulation {
                 }));
             }
 
-            let ka = omega * radius_eq / sound_speed;
-            let sigma = FOUR_PI * radius_eq * radius_eq * ka * ka / denom;
+            let omega2 = big_omega * big_omega;
+            let omega4 = omega2 * omega2;
+            let sigma = FOUR_PI * radius_eq * radius_eq * omega4 / denom;
             if !sigma.is_finite() || sigma < 0.0 {
                 return Err(KwaversError::Validation(ValidationError::InvalidValue {
                     parameter: "scattering_cross_section".to_owned(),
