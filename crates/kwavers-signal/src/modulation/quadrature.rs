@@ -77,6 +77,15 @@ impl Modulation for QuadratureAmplitudeModulation {
         let omega_c = TWO_PI * self.params.carrier_freq;
         let mut demodulated = Vec::with_capacity(signal.len());
 
+        // Low-pass filter I and Q with cutoff well below 2*f_c before taking
+        // the envelope so the double-frequency mixing term cancels out.
+        let dt = 1.0 / self.params.sample_rate;
+        let fc_lp = (0.5 * self.params.carrier_freq).max(1.0);
+        let rc = 1.0 / (TWO_PI * fc_lp);
+        let alpha = dt / (rc + dt);
+        let mut i_lp = 0.0_f64;
+        let mut q_lp = 0.0_f64;
+
         for (i, &sample) in signal.iter().enumerate() {
             let ti = if i < t.len() {
                 t[i]
@@ -84,16 +93,13 @@ impl Modulation for QuadratureAmplitudeModulation {
                 i as f64 / self.params.sample_rate
             };
 
-            // Extract I component
-            let i_component = 2.0 * sample * (omega_c * ti).cos();
+            let i_raw = 2.0 * sample * (omega_c * ti).cos();
+            let q_raw = -2.0 * sample * (omega_c * ti).sin();
 
-            // Extract Q component
-            let q_component = -2.0 * sample * (omega_c * ti).sin();
+            i_lp += alpha * (i_raw - i_lp);
+            q_lp += alpha * (q_raw - q_lp);
 
-            // Combine I/Q components (envelope detection per Lyons 2010 §13.3)
-            // Full QAM demodulation requires constellation mapping and symbol decision
-            // Current: Envelope magnitude suitable for analog QAM signals
-            demodulated.push(i_component.hypot(q_component));
+            demodulated.push(i_lp.hypot(q_lp));
         }
 
         Ok(demodulated)

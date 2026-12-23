@@ -123,13 +123,9 @@ impl Recorder {
             let pressure_field = fields.index_axis::<3>(0, PRESSURE_IDX).map_err(|e| {
                 KwaversError::InternalError(format!("pressure axis slice failed: {e}"))
             })?;
-            let max_p = pressure_field
-                .iter()
-                .copied()
-                .fold(f64::NEG_INFINITY, f64::max);
-            let min_p = pressure_field.iter().copied().fold(f64::INFINITY, f64::min);
-            self.statistics.update_pressure(max_p);
-            self.statistics.update_pressure(min_p);
+            for &p in pressure_field.iter() {
+                self.statistics.update_pressure(p);
+            }
         }
 
         if self.channels.contains(RecorderChannel::Temperature) {
