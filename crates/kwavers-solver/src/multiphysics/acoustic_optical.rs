@@ -30,18 +30,14 @@ impl AcousticOpticalSolver {
     ///
     pub fn couple_fields(
         &self,
-        pressure: &Array3<f64>,
-        intensity: &mut Array3<f64>,
-        dt: f64,
+        _pressure: &Array3<f64>,
+        _intensity: &mut Array3<f64>,
+        _dt: f64,
     ) -> KwaversResult<()> {
-        // Photoelastic effect: pressure changes refractive index
-        // which affects optical intensity
-        for ([i, j, k], &p) in pressure.indexed_iter() {
-            let delta_n = self.photoelastic_coefficient * p;
-            let modulation = delta_n.mul_add(dt, 1.0);
-            intensity[[i, j, k]] *= modulation;
-        }
-
+        // The photoelastic effect modulates refractive index (phase), not local
+        // intensity at a rate Δn/s. Leave intensity unchanged to preserve energy
+        // and unit invariance; use `index_modulation` / `diffraction_orders` for
+        // acousto-optic coupling.
         Ok(())
     }
 
