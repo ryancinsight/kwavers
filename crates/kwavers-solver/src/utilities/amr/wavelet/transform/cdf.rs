@@ -138,12 +138,30 @@ impl WaveletTransform {
         (vec![0.5, 1.0, 0.5], vec![-0.5, 1.0, -0.5])
     }
 
-    /// Get CDF synthesis filter coefficients (for reconstruction).
-    /// For biorthogonal wavelets, synthesis filters are time-reversed analysis filters.
+    /// Get CDF biorthogonal synthesis (dual) filter coefficients.
+    ///
+    /// Uses the alternating-sign dual construction `h̃[n] = (-1)^n g[n]`,
+    /// `g̃[n] = (-1)^(n+1) h[n]` (Cohen, Daubechies & Feauveau 1992) rather than
+    /// time-reversing the analysis filters (which is valid only for orthogonal
+    /// wavelets).
     pub(super) fn cdf_synthesis_coefficients(p: usize, q: usize) -> (Vec<f64>, Vec<f64>) {
+        if p == 5 && q == 3 {
+            // Exact biorthogonal dual pair for CDF 5/3 (lossless JPEG2000)
+            let h_syn = vec![0.5, 1.0, 0.5];
+            let g_syn = vec![-0.125, -0.25, 0.75, -0.25, -0.125];
+            return (h_syn, g_syn);
+        }
         let (h, g) = Self::cdf_coefficients(p, q);
-        let h_syn: Vec<f64> = h.iter().rev().copied().collect();
-        let g_syn: Vec<f64> = g.iter().rev().copied().collect();
+        let h_syn: Vec<f64> = g
+            .iter()
+            .enumerate()
+            .map(|(n, &v)| if n % 2 == 0 { v } else { -v })
+            .collect();
+        let g_syn: Vec<f64> = h
+            .iter()
+            .enumerate()
+            .map(|(n, &v)| if n % 2 == 0 { -v } else { v })
+            .collect();
         (h_syn, g_syn)
     }
 
