@@ -189,16 +189,19 @@ impl BiotTheory {
         let kappa = self.material.permeability;
         let eta = self.material.fluid_viscosity;
 
-        // Darcy drag coefficient b = φ²η/κ (Biot 1956 eq. 6.7)
+        // Darcy drag coefficient b = φ²η/κ [kg/(m³·s)] (Biot 1956 Eq. 6.7).
         let b = (phi * phi * eta) / kappa;
+        let rho_f = self.material.fluid_density;
+        let rho_b = self.material.bulk_density();
+        let omega_c = b / (rho_f * self.material.tortuosity.max(1.0));
+        let freq_factor = (omega * omega) / (omega * omega + omega_c * omega_c);
 
         let speeds = self.compute_wave_speeds(frequency)?;
 
-        // High-frequency attenuation: α = b·ω² / (2·ρ·c³)
-        let alpha_fast =
-            (b * omega * omega) / (2.0 * self.material.bulk_density() * speeds.fast_wave.powi(3));
-        let alpha_slow =
-            (b * omega * omega) / (2.0 * self.material.fluid_density * speeds.slow_wave.powi(3));
+        // Dimensionally consistent Biot attenuation [Np/m]:
+        //   α = (b / (2·ρ·c)) · (ω² / (ω² + ω_c²))
+        let alpha_fast = (b / (2.0 * rho_b * speeds.fast_wave)) * freq_factor;
+        let alpha_slow = (b / (2.0 * rho_f * speeds.slow_wave)) * freq_factor;
 
         Ok((alpha_fast, alpha_slow))
     }

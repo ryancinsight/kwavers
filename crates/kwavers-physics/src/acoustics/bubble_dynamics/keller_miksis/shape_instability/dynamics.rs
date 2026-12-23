@@ -47,19 +47,22 @@ pub fn advance_shape_modes(
 }
 
 fn damping_coefficient(n: f64, r_dot_over_r: f64, r2_inv: f64, nu: f64) -> f64 {
-    let viscous = 4.0 * nu * (n + 2.0) * 2.0f64.mul_add(n, 1.0) * r2_inv;
+    // Plesset (1954) / Prosperetti (1977) / Lamb §275 gas-bubble damping:
+    //   D_n = 3 Ṙ/R + 2ν(n+2)(2n+1)/R²
+    let viscous = 2.0 * nu * (n + 2.0) * 2.0f64.mul_add(n, 1.0) * r2_inv;
     3.0f64.mul_add(r_dot_over_r, viscous)
 }
 
 fn driving_term(
     n: f64,
     r_ddot_over_r: f64,
-    r_dot_sq_over_r_sq: f64,
+    _r_dot_sq_over_r_sq: f64,
     sigma: f64,
     rho_l: f64,
     r3_inv: f64,
 ) -> f64 {
-    let inertial = (n - 1.0) * (n + 2.0).mul_add(-r_dot_sq_over_r_sq, r_ddot_over_r);
-    let capillary = n * (n - 1.0) * (n + 2.0) * sigma * r3_inv / rho_l;
+    // Gas-bubble capillary restoring (Lamb §275): β_n = (n-1)(n+1)(n+2).
+    let inertial = (n - 1.0) * r_ddot_over_r;
+    let capillary = (n - 1.0) * (n + 1.0) * (n + 2.0) * sigma * r3_inv / rho_l;
     inertial - capillary
 }
