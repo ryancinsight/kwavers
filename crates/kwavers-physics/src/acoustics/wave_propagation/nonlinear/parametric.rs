@@ -93,20 +93,16 @@ pub fn difference_frequency_amplitude(
     let f_diff = (f1 - f2).abs();
     let omega_diff = TWO_PI * f_diff;
 
-    // Primary attenuation (Np/m) approximated by the value at the mean primary
-    // frequency. VALID REGIME: closely-spaced primaries, Δf/f̄ = |f1−f2|/f_avg ≪ 1
-    // — the defining parametric-array condition (f_diff ≪ f1,f2). For widely
-    // separated primaries α(f1) and α(f2) differ at O(1) and a single average is
-    // not meaningful; that case is outside the parametric-array model. gap_audit PHY-8.
+    // Primary total attenuation α_T = α(f₁) + α(f₂) [Np/m].
     let f_avg = (f1 + f2) / 2.0;
-    let alpha_t = params.attenuation_at_frequency(f_avg);
+    let alpha_t = params.attenuation_at_frequency(f1) + params.attenuation_at_frequency(f2);
 
     let rho_0 = params.density;
     let c_0 = params.sound_speed;
     let beta = params.beta;
 
     // Far-field DFC amplitude: Westervelt (1963) eq. 25
-    // P_d(R) = (β ω_d² P₁ P₂) / (8π ρ₀ c₀⁴ α_T R)
+    // P_d(R) = (β ω_d² P₁ P₂) / (8π ρ₀ c₀⁴ α_T R)  [unit beam area]
     let p_diff = (p1 * p2 * beta * omega_diff.powi(2))
         / (8.0 * PI * rho_0 * c_0.powi(4) * distance * alpha_t);
 
@@ -115,6 +111,27 @@ pub fn difference_frequency_amplitude(
 
     // Real parametric arrays are often bounded by self-demodulation
     p_diff.min(self_demod * 2.0)
+}
+
+/// Westervelt (1963) far-field difference-frequency pressure [Pa] with explicit
+/// primary beam cross-sectional area `beam_area` [m²]:
+///
+/// `P_d(R) = (β · ω_d² · P₁ · P₂ · S) / (8π · ρ₀ · c₀⁴ · (α(f₁) + α(f₂)) · R)`
+#[must_use]
+pub fn difference_frequency_amplitude_with_area(
+    p1: f64,
+    p2: f64,
+    f1: f64,
+    f2: f64,
+    distance: f64,
+    beam_area: f64,
+    params: &NonlinearParameters,
+) -> f64 {
+    let f_diff = (f1 - f2).abs();
+    let omega_diff = TWO_PI * f_diff;
+    let alpha_t = params.attenuation_at_frequency(f1) + params.attenuation_at_frequency(f2);
+    (p1 * p2 * beam_area * params.beta * omega_diff.powi(2))
+        / (8.0 * PI * params.density * params.sound_speed.powi(4) * distance * alpha_t)
 }
 
 /// Calculates the amplitude of the sum frequency

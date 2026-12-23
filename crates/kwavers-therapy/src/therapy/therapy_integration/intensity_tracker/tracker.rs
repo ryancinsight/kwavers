@@ -88,16 +88,22 @@ impl IntensityTracker {
         impedance_field: &Array3<f64>,
         timestamp: f64,
     ) -> KwaversResult<TemporalIntensityMetrics> {
-        // Compute intensity field: I = p²/Z
-        let p_squared = pressure_field.mapv(|p| p * p);
-        let intensity_field = &p_squared / impedance_field;
-
-        // Find spatial peak (maximum intensity)
-        let spatial_peak = intensity_field.iter().cloned().fold(0.0_f64, f64::max);
-
-        // Compute spatial averages
-        let total_intensity: f64 = intensity_field.iter().sum();
-        let spatial_average = total_intensity / intensity_field.len() as f64;
+        // Single fused zero-allocation pass: I = p²/Z.
+        let mut spatial_peak = 0.0_f64;
+        let mut total_intensity = 0.0_f64;
+        let n_cells = pressure_field.len();
+        for (&p, &z) in pressure_field.iter().zip(impedance_field.iter()) {
+            let intensity = (p * p) / z;
+            if intensity > spatial_peak {
+                spatial_peak = intensity;
+            }
+            total_intensity += intensity;
+        }
+        let spatial_average = if n_cells > 0 {
+            total_intensity / n_cells as f64
+        } else {
+            0.0
+        };
 
         // Create measurement
         let measurement = InstantaneousIntensity {
@@ -130,51 +136,39 @@ impl IntensityTracker {
             return;
         }
 
-        // Get window bounds
+        // Single zero-allocation fold over the active window.
         let window_start = self.current_time - self.max_window_duration;
+        let mut sample_count = 0usize;
+        let mut total_spta = 0.0_f64;
+        let mut total_tas = 0.0_f64;
+        let mut peak_spta = 0.0_f64;
+        let mut min_spta = f64::MAX;
 
-        // Find measurements within window
-        let window_measurements: Vec<_> = self
+        for m in self
             .intensity_history
             .iter()
             .filter(|m| m.timestamp >= window_start)
-            .collect();
+        {
+            sample_count += 1;
+            total_spta += m.isppa;
+            total_tas += m.spatial_average;
+            peak_spta = peak_spta.max(m.isppa);
+            min_spta = min_spta.min(m.isppa);
+        }
 
-        if window_measurements.is_empty() {
+        if sample_count == 0 {
             self.current_metrics = TemporalIntensityMetrics::default();
             return;
         }
 
-        // Compute SPTA (Spatial Peak Temporal Average) in W/m².
-        //
-        // SPTA = (1/T) × ∫ I_sp dt ≈ (Σ I_sp_n × Δt) / T = avg(I_sp_n)
-        // (assumes uniform Δt so the per-sample dt cancels with the sum length).
-        // Ref: IEC 62359:2010 §5.2, FDA 510(k) Guidance §IV.
-        let n = window_measurements.len() as f64;
-        let total_spta: f64 = window_measurements.iter().map(|m| m.isppa).sum();
-        let spta = total_spta / n;
-
-        // Compute TAS (Temporal Average Spatial) in W/m².
-        let total_tas: f64 = window_measurements.iter().map(|m| m.spatial_average).sum();
-        let tas = total_tas / n;
-
-        // Track peak SPTA
-        let peak_spta = window_measurements
-            .iter()
-            .map(|m| m.isppa)
-            .fold(0.0_f64, f64::max);
-
-        let min_spta = window_measurements
-            .iter()
-            .map(|m| m.isppa)
-            .fold(f64::MAX, f64::min);
-
+        let n = sample_count as f64;
         self.current_metrics = TemporalIntensityMetrics {
-            spta,
-            tas,
+            spta: total_spta / n,
+            tas: total_tas / n,
             peak_spta,
-            min_spta: min_spta.min(self.current_metrics.min_spta),
-            sample_count: window_measurements.len(),
+            // Window-scoped minimum matching `peak_spta`.
+            min_spta,
+            sample_count,
         };
     }
 
