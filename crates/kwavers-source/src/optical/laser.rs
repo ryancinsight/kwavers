@@ -45,13 +45,28 @@ impl GaussianLaser {
     /// Create a new Gaussian laser source
     #[must_use]
     pub fn new(config: LaserConfig, position: (f64, f64, f64), direction: (f64, f64, f64)) -> Self {
-        // Create pulse signal
-        let pulse_signal = vec![
-            1.0; // Simple square pulse for now
-            (config.pulse_duration / 1e-12) as usize // Convert to timesteps
-        ];
+        // Bound pulse buffer size (avoid multi-GB allocations for long pulses).
+        const MAX_PULSE_SAMPLES: usize = 16_384;
+        let ideal_samples = (config.pulse_duration / 1e-12).round() as usize;
+        let n_samples = ideal_samples.clamp(1, MAX_PULSE_SAMPLES);
+        let sample_dt = if config.pulse_duration > 0.0 {
+            config.pulse_duration / n_samples as f64
+        } else {
+            1e-12
+        };
+        let pulse_signal = vec![1.0; n_samples];
+        let signal = TimeVaryingSignal::new(pulse_signal, sample_dt);
 
-        let signal = TimeVaryingSignal::new(pulse_signal, 1e-12); // 1 ps timestep
+        // Normalize beam direction once at construction.
+        let dir_norm = direction
+            .2
+            .mul_add(direction.2, direction.0.mul_add(direction.0, direction.1 * direction.1))
+            .sqrt();
+        let direction = if dir_norm > 0.0 {
+            (direction.0 / dir_norm, direction.1 / dir_norm, direction.2 / dir_norm)
+        } else {
+            (0.0, 0.0, 1.0)
+        };
 
         Self {
             config,
@@ -61,15 +76,15 @@ impl GaussianLaser {
         }
     }
 
-    /// Get beam profile at a point
+    /// Get beam profile at a point using the 1/e² beam waist convention:
+    /// `I(r) = exp(-2 r² / w²)`.
     #[must_use]
     pub fn beam_profile(&self, x: f64, y: f64, z: f64) -> f64 {
-        // Calculate distance from beam axis
         let dx = x - self.position.0;
         let dy = y - self.position.1;
         let dz = z - self.position.2;
 
-        // Project onto plane perpendicular to beam direction
+        // Project onto plane perpendicular to unit beam direction
         let dot = dz.mul_add(
             self.direction.2,
             dx.mul_add(self.direction.0, dy * self.direction.1),
@@ -78,13 +93,13 @@ impl GaussianLaser {
         let proj_y = dot.mul_add(-self.direction.1, dy);
         let proj_z = dot.mul_add(-self.direction.2, dz);
 
-        let r = proj_z
-            .mul_add(proj_z, proj_x.mul_add(proj_x, proj_y * proj_y))
-            .sqrt();
-
-        // Gaussian beam profile
+        let r_sq = proj_z.mul_add(proj_z, proj_x.mul_add(proj_x, proj_y * proj_y));
         let waist_squared = self.config.beam_waist * self.config.beam_waist;
-        (-r * r / (2.0 * waist_squared)).exp()
+        if waist_squared > 0.0 {
+            (-2.0 * r_sq / waist_squared).exp()
+        } else {
+            0.0
+        }
     }
 }
 

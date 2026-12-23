@@ -74,22 +74,29 @@ impl MuscleFiberModel {
         }
     }
 
-    /// Create helical fiber arrangement (e.g., cardiac muscle)
-    pub fn helical(grid: &Grid, pitch: f64, radius: f64) -> Self {
+    /// Create helical fiber arrangement (e.g., cardiac muscle) on a cylinder
+    /// aligned with the z-axis.
+    ///
+    /// Fibers are tangent to the cylindrical surface (`e_θ = (-sin φ, cos φ, 0)`)
+    /// with helix angle `α` varying linearly from `-60°` to `+60°` with normalized
+    /// radius `r / radius`: `f = cos(α) e_θ + sin(α) ẑ`, independent of `z`.
+    pub fn helical(grid: &Grid, _pitch: f64, radius: f64) -> Self {
         let mut fiber_field =
             Array3::from_elem([grid.nx, grid.ny, grid.nz], FiberOrientation::default());
+        let inv_radius = if radius > 0.0 { 1.0 / radius } else { 0.0 };
 
         for i in 0..grid.nx {
             for j in 0..grid.ny {
                 for k in 0..grid.nz {
-                    let (x, y, z) = grid.coords(i, j, k);
+                    let (x, y, _z) = grid.coords(i, j, k);
 
-                    // Helical angle varies with radius
-                    let r = (x.hypot(y) / radius).min(1.0);
-                    let helix_angle = -PI / 3.0 + r * TWO_PI / 3.0; // -60° to +60°
+                    // Helical angle varies with normalized radius: -60° to +60°
+                    let r = (x.hypot(y) * inv_radius).min(1.0);
+                    let helix_angle = -PI / 3.0 + r * TWO_PI / 3.0;
 
-                    let azimuth = y.atan2(x) + helix_angle;
-                    let elevation = (z / pitch).atan();
+                    // Circumferential tangent is φ + π/2; polar angle from +z is π/2 - α
+                    let azimuth = y.atan2(x) + std::f64::consts::FRAC_PI_2;
+                    let elevation = std::f64::consts::FRAC_PI_2 - helix_angle;
 
                     fiber_field[[i, j, k]] = FiberOrientation::from_angles(azimuth, elevation);
                 }

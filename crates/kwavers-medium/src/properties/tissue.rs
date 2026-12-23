@@ -94,9 +94,9 @@ pub const BRAIN_WHITE_MATTER: TissueProperties = TissueProperties {
     thermal_conductivity: THERMAL_CONDUCTIVITY_BRAIN,
     // α = k/(ρ·cp) = 0.50 / (1040 × 3650) = 1.317e-7 m²/s
     thermal_diffusivity: 1.317e-7,
-    perfusion_rate: 75.0, // mL/100g/min
+    perfusion_rate: 25.0, // mL/100g/min (IT'IS v4.0 white matter)
     arterial_temperature: BODY_TEMPERATURE_C,
-    metabolic_heat: 0.7,       // W/kg
+    metabolic_heat: 5.0,       // W/kg (IT'IS v4.0 white matter)
     optical_absorption: 2.0,   // 1/m (near-IR)
     optical_scattering: 100.0, // 1/m
     refractive_index: REFRACTIVE_INDEX_BRAIN_TISSUE,
@@ -120,9 +120,9 @@ pub const BRAIN_GRAY_MATTER: TissueProperties = TissueProperties {
     thermal_conductivity: THERMAL_CONDUCTIVITY_BRAIN_GRAY,
     // α = k/(ρ·cp) = 0.52 / (1050 × 3680) = 1.346e-7 m²/s
     thermal_diffusivity: 1.346e-7,
-    perfusion_rate: 150.0, // mL/100g/min (higher than white matter)
+    perfusion_rate: 70.0, // mL/100g/min (IT'IS v4.0 cortical gray matter ~67–76)
     arterial_temperature: BODY_TEMPERATURE_C,
-    metabolic_heat: 1.2, // W/kg (higher metabolic rate)
+    metabolic_heat: 11.0, // W/kg (IT'IS v4.0 gray matter ~11.4)
     optical_absorption: 2.5,
     optical_scattering: 110.0,
     refractive_index: REFRACTIVE_INDEX_BRAIN_TISSUE,
@@ -185,9 +185,9 @@ pub const LIVER: TissueProperties = TissueProperties {
     thermal_conductivity: THERMAL_CONDUCTIVITY_LIVER,
     // α = k/(ρ·cp) = 0.56 / (1060 × 3540) = 1.492e-7 m²/s
     thermal_diffusivity: 1.492e-7,
-    perfusion_rate: 100.0, // mL/100g/min
+    perfusion_rate: 86.0, // mL/100g/min (IT'IS v4.0 liver)
     arterial_temperature: BODY_TEMPERATURE_C,
-    metabolic_heat: 0.8, // W/kg
+    metabolic_heat: 9.9, // W/kg (IT'IS v4.0 liver)
     optical_absorption: 3.0,
     optical_scattering: 120.0,
     refractive_index: REFRACTIVE_INDEX_SOFT_TISSUE_NIR,
@@ -214,9 +214,9 @@ pub const KIDNEY_CORTEX: TissueProperties = TissueProperties {
     thermal_conductivity: THERMAL_CONDUCTIVITY_KIDNEY,
     // α = k/(ρ·cp) = 0.50 / (1050 × 3600) = 1.323e-7 m²/s
     thermal_diffusivity: 1.323e-7,
-    perfusion_rate: 120.0, // Very high perfusion
+    perfusion_rate: 380.0, // mL/100g/min (IT'IS v4.0 renal cortex)
     arterial_temperature: BODY_TEMPERATURE_C,
-    metabolic_heat: 1.0,
+    metabolic_heat: 18.0, // W/kg (IT'IS v4.0 renal cortex)
     optical_absorption: 2.5,
     optical_scattering: 110.0,
     refractive_index: REFRACTIVE_INDEX_BRAIN_TISSUE,
@@ -239,9 +239,9 @@ pub const KIDNEY_MEDULLA: TissueProperties = TissueProperties {
     thermal_conductivity: THERMAL_CONDUCTIVITY_KIDNEY,
     // α = k/(ρ·cp) = 0.50 / (1055 × 3600) = 1.317e-7 m²/s
     thermal_diffusivity: 1.317e-7,
-    perfusion_rate: 130.0,
+    perfusion_rate: 80.0, // mL/100g/min (IT'IS v4.0 renal medulla)
     arterial_temperature: BODY_TEMPERATURE_C,
-    metabolic_heat: 1.1,
+    metabolic_heat: 12.0, // W/kg (IT'IS v4.0 renal medulla)
     optical_absorption: 2.5,
     optical_scattering: 110.0,
     refractive_index: REFRACTIVE_INDEX_BRAIN_TISSUE,
@@ -295,9 +295,9 @@ pub const MUSCLE: TissueProperties = TissueProperties {
     thermal_conductivity: THERMAL_CONDUCTIVITY_MUSCLE,
     // α = k/(ρ·cp) = 0.49 / (1090 × 3421) = 1.314e-7 m²/s
     thermal_diffusivity: 1.314e-7,
-    perfusion_rate: 80.0,
+    perfusion_rate: 3.9, // mL/100g/min (IT'IS v4.0 resting skeletal muscle)
     arterial_temperature: BODY_TEMPERATURE_C,
-    metabolic_heat: 1.2, // Active metabolism
+    metabolic_heat: 0.9, // W/kg (IT'IS v4.0 resting muscle)
     optical_absorption: 0.1,
     optical_scattering: 50.0,
     refractive_index: REFRACTIVE_INDEX_SOFT_TISSUE_NIR,
@@ -320,9 +320,9 @@ pub const FAT: TissueProperties = TissueProperties {
     thermal_conductivity: THERMAL_CONDUCTIVITY_FAT,
     // α = k/(ρ·cp) = 0.21 / (928 × 2348) = 9.637e-8 m²/s
     thermal_diffusivity: 9.637e-8,
-    perfusion_rate: 30.0, // Lower perfusion
+    perfusion_rate: 2.8, // mL/100g/min (IT'IS v4.0 adipose tissue)
     arterial_temperature: BODY_TEMPERATURE_C,
-    metabolic_heat: 0.2,      // Lower metabolic rate
+    metabolic_heat: 0.5,      // W/kg (IT'IS v4.0 adipose tissue)
     optical_absorption: 0.01, // Transparent
     optical_scattering: 10.0,
     refractive_index: 1.46,
