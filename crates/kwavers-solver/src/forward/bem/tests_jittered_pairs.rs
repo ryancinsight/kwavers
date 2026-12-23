@@ -275,10 +275,9 @@ fn jittered_cube_edge_pair_meets_the_tolerance_at_the_top_of_every_band() {
 /// gaps shrink slowly from order to order (2.3e-5 at order 13, 1.2e-5 at
 /// 14), while the errors stall (1.0e-5 and 1.2e-5 at phase 27.2), so an
 /// escalation that accepted a gap below 1.5e-5 erred by 2.0e-5 at phase
-/// 34.6. The order that two consecutive gaps settle errs by less than half
-/// the tolerance in its static moments, which the next order's check past
-/// phase 12 does not see: a single gap within 1.5e-5 settles order 14 at
-/// phase 27.2, whose static moments err by 7.1e-6 (kwavers #1921).
+/// 34.6. The order that two consecutive gaps of its moments settle errs by
+/// less than half the tolerance; settled on the static gaps, order 14 erred
+/// by 7.1e-6 in its static moments at phase 27.2 (kwavers #1921).
 #[test]
 fn jittered_cube_vertex_pair_with_stalling_gaps_meets_the_tolerance() {
     let case: Case = (

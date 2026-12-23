@@ -1,4 +1,4 @@
-//! A-posteriori error control for touching pairs: static probes, higher
+//! A-posteriori error control for touching pairs: probes over consecutive
 //! angular orders and graded angular boxes.
 //!
 //! The angular ladder (`sauter_schwab.rs`) is calibrated on shape-regular
@@ -26,14 +26,17 @@
 //! therefore taken only on two consecutive gaps ([`settles`]): G(m − 1)
 //! meets [`GAP_TOLERANCE`] and G(m) is at most [`CONTRACTION`] of it. If
 //! the gaps go on contracting by half, the error of order m is below
-//! G(m) ≤ ½·[`GAP_TOLERANCE`]. Gaps of the static moments alone do not
-//! do: on a vertex pair of aspects 2.99 and 1.68 and size ratio 9.6 the
+//! G(m) ≤ ½·[`GAP_TOLERANCE`]; in hill-climbs at phases 11.99 to 46.39
+//! the settled orders erred by at most 4.1e-6 (probed vertex pairs of size
+//! ratio 1.8 to 3.1 at phases 38.5 to 46.4; kwavers #1921). Gaps of the
+//! static moments alone, which settled the order before, do not do: on a
+//! vertex pair of aspects 2.99 and 1.68 and size ratio 9.6 the
 //! static errors rise from 9.4e-6 to 1.9e-5 over orders 13 to 15 while
 //! the static gaps contract (4.2e-5, 9.0e-6, 3.0e-6), so order 15 was
 //! settled 1.88e-5 off, and the next order, accepted on one oscillatory
 //! gap past phase 12, erred by 1.53e-5 at phase 27.19 (kwavers #1921).
-//! Order gaps cannot see such pseudo-convergence at all where the error
-//! stalls on a plateau, which vertex pairs of disparate size reach at high
+//! Order gaps cannot see such pseudo-convergence where the error stalls
+//! on a plateau, which vertex pairs of disparate size reach at high
 //! orders; those go to graded boxes ([`VERTEX_RATIO`]).
 //!
 //! # The integration
@@ -113,7 +116,9 @@ pub(crate) const WEDGE_COSINE: f64 = 0.5;
 /// it is integrated on graded boxes without a probe. Such pairs reach a
 /// plateau of the error at high orders that order gaps do not see: on
 /// vertex pairs of ratios 7.75 to 9.6 the static gaps contracted while the
-/// errors rose to 1.9e-5 (kwavers #1921). Over 280 random vertex pairs
+/// errors rose to 1.9e-5, and with the probe settling on the oscillatory
+/// gaps, hill-climbs from those pairs still reached 9.4e-6 at ratios 6.2
+/// to 10.5 (kwavers #1921). Over 280 random vertex pairs
 /// (ratios 1e-2 to 1e2, aspects up to 6) at ten phases from 0.5 to 46.39,
 /// 90 % to 100 % of the probes of the pairs past ratio 4 end on graded
 /// boxes below phase 12, where the boxes alone cost 0.80 to 0.95 of the
