@@ -52,11 +52,12 @@ fn weighted_ls(samples: &[(Vec<f64>, f64)], weights: &[f64]) -> Option<Vec<f64>>
     let mut atb = vec![0.0; k];
     for (idx, (basis, m)) in samples.iter().enumerate() {
         let t2 = (-2.0 * m).exp();
-        let scale = weights[idx] / (2.0 * m * t2);
+        let inv_denom = 1.0 / (2.0 * m * t2);
+        let w = weights[idx] * inv_denom * inv_denom;
         for i in 0..k {
-            atb[i] += scale * basis[i];
+            atb[i] += w * basis[i] * t2;
             for j in 0..k {
-                ata.add(i, j, scale * basis[i] * basis[j] * t2);
+                ata.add(i, j, w * basis[i] * basis[j]);
             }
         }
     }

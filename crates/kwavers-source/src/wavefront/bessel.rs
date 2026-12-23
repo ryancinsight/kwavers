@@ -98,28 +98,20 @@ impl BesselSource {
         let dy = y - self.config.center.1;
         let dz = z - self.config.center.2;
 
-        // Project onto the propagation plane (perpendicular to direction)
-        let radial_distance = match self.config.direction {
-            (_nx, _ny, nz) if nz.abs() > 0.5 => {
-                // Mainly z-propagation: use x-y plane
-                dx.hypot(dy)
-            }
-            (_nx, ny, _nz) if ny.abs() > 0.5 => {
-                // Mainly y-propagation: use x-z plane
-                dx.hypot(dz)
-            }
-            _ => {
-                // Mainly x-propagation: use y-z plane
-                dy.hypot(dz)
-            }
+        // Project displacement onto unit propagation direction d̂:
+        // axial distance z_dist = d̂ · Δr, radial distance = ||Δr - z_dist * d̂||.
+        let (dx_dir, dy_dir, dz_dir) = self.config.direction;
+        let dir_norm = (dx_dir * dx_dir + dy_dir * dy_dir + dz_dir * dz_dir).sqrt();
+        let (ux, uy, uz) = if dir_norm > 1e-12 {
+            (dx_dir / dir_norm, dy_dir / dir_norm, dz_dir / dir_norm)
+        } else {
+            (0.0, 0.0, 1.0)
         };
-
-        // Distance along propagation direction
-        let z_dist = match self.config.direction {
-            (_nx, _ny, nz) if nz.abs() > 0.5 => dz,
-            (_nx, ny, _nz) if ny.abs() > 0.5 => dy,
-            _ => dx,
-        };
+        let z_dist = dx * ux + dy * uy + dz * uz;
+        let px = dx - z_dist * ux;
+        let py = dy - z_dist * uy;
+        let pz = dz - z_dist * uz;
+        let radial_distance = (px * px + py * py + pz * pz).sqrt();
 
         // Bessel function value (argument k_r·r), via the kwavers-math SSOT.
         let bessel_value = jn(

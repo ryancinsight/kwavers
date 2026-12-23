@@ -229,12 +229,12 @@ impl CylindricalTopology {
 
     /// Calculate area element for integration: r * dr * dz
     ///
-    /// At r = 0, uses half-cell width to avoid singularity: 0.5 * dr² * dz
+    /// At r = 0, the axis half-cell spans [0, dr/2], giving ∫₀^{dr/2} r dr = 0.125 * dr² * dz.
     #[must_use]
     pub fn area_element(&self, j: usize) -> f64 {
         let r = self.r_coords[j];
         if j == 0 && self.r0.abs() < 1e-15 {
-            0.5 * self.dr * self.dr * self.dz
+            0.125 * self.dr * self.dr * self.dz
         } else {
             r * self.dr * self.dz
         }

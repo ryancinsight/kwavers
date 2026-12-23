@@ -178,19 +178,19 @@ impl DispersionModel {
         self.c0 / denom
     }
 
-    /// Calculate group velocity
+    /// Calculate group velocity: v_g = dω/dk = v_p² / (v_p - f · dv_p/df).
     #[must_use]
     pub fn group_velocity(&self, frequency: f64) -> f64 {
-        // Group velocity: vg = c²/vp + ω * d(vp)/dω
         let vp = self.phase_velocity(frequency);
-
-        // For small frequency changes, use numerical derivative
-        let df = frequency * 1e-6; // Small perturbation
+        let df = frequency * 1e-6;
         let vp_plus = self.phase_velocity(frequency + df);
         let dvp_df = (vp_plus - vp) / df;
-
-        let omega = TWO_PI * frequency;
-        vp + omega * dvp_df
+        let denom = vp - frequency * dvp_df;
+        if denom.abs() > 1e-12 * vp.abs().max(1.0) {
+            (vp * vp) / denom
+        } else {
+            vp
+        }
     }
 }
 
