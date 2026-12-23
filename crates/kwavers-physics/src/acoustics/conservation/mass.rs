@@ -54,6 +54,54 @@ pub fn validate_mass_conservation(
     max_error
 }
 
+/// Compute the maximum normalized linearised acoustic mass continuity residual.
+///
+/// Checks `(1/c^2) * partial_t p + rho_0 * div(v) = 0` on interior cells using
+/// centered spatial differences, normalized by the characteristic scale
+/// `max(|partial_t p|/c^2, |rho_0 * div(v)|)` so the result is dimensionless.
+#[allow(clippy::too_many_arguments)]
+#[must_use]
+pub fn validate_linear_mass_conservation(
+    pressure: &Array3<f64>,
+    pressure_previous: &Array3<f64>,
+    sound_speed: &Array3<f64>,
+    density_ambient: &Array3<f64>,
+    velocity_x: &Array3<f64>,
+    velocity_y: &Array3<f64>,
+    velocity_z: &Array3<f64>,
+    dt: f64,
+    grid: &Grid,
+) -> f64 {
+    let mut max_residual = 0.0_f64;
+    let mut max_scale = 0.0_f64;
+    let half_dx_inv = 0.5 / grid.dx;
+    let half_dy_inv = 0.5 / grid.dy;
+    let half_dz_inv = 0.5 / grid.dz;
+    let dt_inv = 1.0 / dt;
+
+    for i in 1..grid.nx - 1 {
+        for j in 1..grid.ny - 1 {
+            for k in 1..grid.nz - 1 {
+                let c = sound_speed[[i, j, k]];
+                let inv_c2 = 1.0 / (c * c);
+                let drho_dt = (pressure[[i, j, k]] - pressure_previous[[i, j, k]]) * dt_inv * inv_c2;
+                let dvx_dx = (velocity_x[[i + 1, j, k]] - velocity_x[[i - 1, j, k]]) * half_dx_inv;
+                let dvy_dy = (velocity_y[[i, j + 1, k]] - velocity_y[[i, j - 1, k]]) * half_dy_inv;
+                let dvz_dz = (velocity_z[[i, j, k + 1]] - velocity_z[[i, j, k - 1]]) * half_dz_inv;
+                let rho_div_v = density_ambient[[i, j, k]] * (dvx_dx + dvy_dy + dvz_dz);
+                max_residual = max_residual.max((drho_dt + rho_div_v).abs());
+                max_scale = max_scale.max(drho_dt.abs().max(rho_div_v.abs()));
+            }
+        }
+    }
+
+    if max_scale > 0.0 {
+        max_residual / max_scale
+    } else {
+        0.0
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

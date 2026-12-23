@@ -58,22 +58,27 @@ pub(super) fn direct_inversion(
     let lambda = mean_sq_disp.max(1e-18) * 1.0;
 
     // 4. Iterative Optimization (Gauss-Seidel)
+    // Support 2-D plane-strain input (nz < 3) using the 4-neighbor in-plane stencil.
+    let has_z_interior = nz >= 3;
+    let (k_lo, k_hi) = if has_z_interior { (1, nz - 1) } else { (0, nz) };
+    let neighbor_count = if has_z_interior { 6.0 } else { 4.0 };
     for _ in 0..max_iterations {
-        for i in 1..nx - 1 {
-            for j in 1..ny - 1 {
-                for k in 1..nz - 1 {
+        for i in 1..nx.saturating_sub(1) {
+            for j in 1..ny.saturating_sub(1) {
+                for k in k_lo..k_hi {
                     let u_val = displacement.uz[[i, j, k]];
                     let lap_val = laplacian[[i, j, k]];
 
-                    let sum_theta = theta[[i + 1, j, k]]
+                    let mut sum_theta = theta[[i + 1, j, k]]
                         + theta[[i - 1, j, k]]
                         + theta[[i, j + 1, k]]
-                        + theta[[i, j - 1, k]]
-                        + theta[[i, j, k + 1]]
-                        + theta[[i, j, k - 1]];
+                        + theta[[i, j - 1, k]];
+                    if has_z_interior {
+                        sum_theta += theta[[i, j, k + 1]] + theta[[i, j, k - 1]];
+                    }
 
                     let numerator = lambda * sum_theta - u_val * lap_val;
-                    let denominator = u_val.mul_add(u_val, 6.0 * lambda);
+                    let denominator = u_val.mul_add(u_val, neighbor_count * lambda);
 
                     theta[[i, j, k]] = numerator / denominator;
                 }
@@ -81,21 +86,15 @@ pub(super) fn direct_inversion(
         }
     }
 
-    // 5. Convert back to speed
+    // 5. Convert back to speed (hoist loop invariants)
+    let w2 = omega * omega;
+    let k2_max = w2 / (0.5 * 0.5);
+    let k2_min = w2 / (20.0 * 20.0);
     for i in 0..nx {
         for j in 0..ny {
             for k in 0..nz {
-                let k_squared = theta[[i, j, k]];
-
-                // Clamp k^2 to correspond to speed range [0.5, 20.0] m/s
-                let w2 = omega * omega;
-                let k2_max = w2 / (0.5 * 0.5);
-                let k2_min = w2 / (20.0 * 20.0);
-
-                let valid_k2 = k_squared.clamp(k2_min, k2_max);
-
-                let cs = omega / valid_k2.sqrt();
-                shear_wave_speed[[i, j, k]] = cs;
+                let valid_k2 = theta[[i, j, k]].clamp(k2_min, k2_max);
+                shear_wave_speed[[i, j, k]] = omega / valid_k2.sqrt();
             }
         }
     }

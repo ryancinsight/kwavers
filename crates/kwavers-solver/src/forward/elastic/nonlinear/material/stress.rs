@@ -2,7 +2,7 @@ use super::energy::{
     compute_strain_energy_derivative_wrt_i1, compute_strain_energy_derivative_wrt_i2,
     compute_strain_energy_derivative_wrt_j,
 };
-use super::invariants::{compute_invariants, left_cauchy_green, principal_stretches};
+use super::invariants::{compute_invariants, left_cauchy_green, matrix_eigen_decomp};
 use super::models::HyperelasticModel;
 
 /// Compute Cauchy stress tensor from deformation gradient
@@ -37,39 +37,37 @@ fn cauchy_stress_invariant_based(model: &HyperelasticModel, f: &[[f64; 3]; 3]) -
     // Compute derivatives of strain energy
     let strain_energy_derivative_i1 =
         compute_strain_energy_derivative_wrt_i1(model, i1, i2, j, Some(f));
-    let _strain_energy_derivative_i2 = compute_strain_energy_derivative_wrt_i2(model, i1, i2, j);
+    let strain_energy_derivative_i2 = compute_strain_energy_derivative_wrt_i2(model, i1, i2, j);
     let strain_energy_derivative_j = compute_strain_energy_derivative_wrt_j(model, i1, i2, j);
-
-    // Compute stress using hyperelastic relations
-    // σ = (1/J) F · S · F^T
-    // where S = 2(dW/dI₁)B + 2(dW/dI₂)(I₁B - B²) + (dW/dJ)J C^{-1}
-    // and B = F·F^T, C = F^T·F
 
     let mut stress = [[0.0; 3]; 3];
 
-    // Check if we're at the reference state (identity deformation)
-    // Use more lenient check for floating point precision
     let is_reference_state = (i1 - 3.0).abs() < 1e-6 && (j - 1.0).abs() < 1e-6;
     if is_reference_state {
-        // At reference state, stress must be zero by definition for hyperelastic materials
         return stress;
     }
 
-    // Hyperelastic constitutive relations consistent with the implemented
-    // volumetric energy term W_vol = D₁ (J - 1)²:
-    // σ = (μ/J) (B - I) + (∂W_vol/∂J) I
-    // with ∂W_vol/∂J = 2 D₁ (J - 1).
+    // σ = (2/J) * (∂W/∂I₁) * (B - I) + (2/J) * (∂W/∂I₂) * (I₁*B - B² - 2*I) + (∂W/∂J) * I
+    let b = left_cauchy_green(model, f);
+    let inv_j = 1.0 / j;
+    let coeff1 = 2.0 * strain_energy_derivative_i1 * inv_j;
+    let coeff2 = 2.0 * strain_energy_derivative_i2 * inv_j;
 
-    let b = left_cauchy_green(model, f); // B = F·F^T
-    let volume_ratio_j = j; // Volume ratio J = det(F)
-
-    // For Neo-Hookean, μ = 2*c1, K = 2*c1 / (d1 * J^2) or similar
-    let mu = 2.0 * strain_energy_derivative_i1; // Effective shear modulus
+    let mut b_sq = [[0.0; 3]; 3];
+    if strain_energy_derivative_i2 != 0.0 {
+        for i in 0..3 {
+            for k in 0..3 {
+                b_sq[i][k] = b[i][0] * b[0][k] + b[i][1] * b[1][k] + b[i][2] * b[2][k];
+            }
+        }
+    }
 
     for i in 0..3 {
         for k in 0..3 {
-            // Deviatoric part: (μ/J) (B - I)
-            stress[i][k] = (mu / volume_ratio_j) * (b[i][k] - if i == k { 1.0 } else { 0.0 });
+            let delta = if i == k { 1.0 } else { 0.0 };
+            let term1 = coeff1 * (b[i][k] - delta);
+            let term2 = coeff2 * (i1 * b[i][k] - b_sq[i][k] - 2.0 * delta);
+            stress[i][k] = term1 + term2;
             if i == k {
                 stress[i][k] += strain_energy_derivative_j;
             }
@@ -93,34 +91,37 @@ fn cauchy_stress_invariant_based(model: &HyperelasticModel, f: &[[f64; 3]; 3]) -
 ///
 fn cauchy_stress_ogden(model: &HyperelasticModel, f: &[[f64; 3]; 3]) -> [[f64; 3]; 3] {
     if let HyperelasticModel::Ogden { mu, alpha } = model {
-        let lambda = principal_stretches(model, f);
-        let (i1, _i2, j) = compute_invariants(model, f);
+        let b = left_cauchy_green(model, f);
+        let (lambda_sq, eigvecs) = matrix_eigen_decomp(&b);
+        let lambda = lambda_sq.map(|x| x.max(0.0).sqrt());
+        let i1 = lambda_sq[0] + lambda_sq[1] + lambda_sq[2];
+        let j = lambda[0] * lambda[1] * lambda[2];
 
-        // Check if we're at the reference state (identity deformation)
         let is_reference_state = (i1 - 3.0).abs() < 1e-6 && (j - 1.0).abs() < 1e-6;
         if is_reference_state {
-            // At reference state, stress must be zero by definition for hyperelastic materials
             return [[0.0; 3]; 3];
         }
 
-        let mut stress = [[0.0; 3]; 3];
-
-        // Ogden stress computation in principal coordinate system
-        // For incompressible materials: σᵢ = Σⱼ μⱼ (λᵢ^αⱼ - 1)
-        // Off-diagonal terms are zero in principal coordinates
-        // Reference: Ogden (1984), Nonlinear Elastic Deformations
-
+        // Principal Cauchy stresses: σᵢ = Σⱼ μⱼ (λᵢ^αⱼ - 1),
+        // rotated back to the spatial frame via σ = Σᵢ σᵢ (nᵢ ⊗ nᵢ).
+        let mut principal_sigma = [0.0; 3];
         for i in 0..3 {
             let mut sigma_ii = 0.0;
             for (&mui, &alphai) in mu.iter().zip(alpha.iter()) {
                 sigma_ii += mui * (lambda[i].powf(alphai) - 1.0);
             }
-            stress[i][i] = sigma_ii; // For incompressible materials, J ≈ 1
+            principal_sigma[i] = sigma_ii;
         }
 
-        // Transform back to original coordinate system
-        // For simplicity, assume principal directions align with coordinate axes
-        // In full implementation, would need rotation matrices
+        let mut stress = [[0.0; 3]; 3];
+        for (p, &sigma_p) in principal_sigma.iter().enumerate() {
+            let n = eigvecs[p];
+            for r in 0..3 {
+                for c in 0..3 {
+                    stress[r][c] += sigma_p * n[r] * n[c];
+                }
+            }
+        }
 
         stress
     } else {
