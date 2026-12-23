@@ -209,7 +209,8 @@ impl BioeffectsModel {
             f_mhz * MHZ_TO_HZ,
         );
         let depth_m = 0.01; // reference depth 1 cm
-        let delta_t = 2.0 * alpha_np_per_m * i_spta * depth_m / THERMAL_CONDUCTIVITY_WATER;
+        // 1D steady conduction: Q = 2·α·I [W/m³], ΔT = Q·d² / (2k) = α·I·d² / k [K]
+        let delta_t = alpha_np_per_m * i_spta * depth_m * depth_m / THERMAL_CONDUCTIVITY_WATER;
         let ti = delta_t; // TI ≈ ΔT / 1°C
 
         // ── Cavitation dose ────────────────────────────────────────────

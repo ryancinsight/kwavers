@@ -147,10 +147,17 @@ pub(super) fn skull_path_phase_correction(
                     4.0 * prev_impedance * impedance / (prev_impedance + impedance).powi(2);
                 transmission *= intensity_t.clamp(0.0, 1.0).sqrt();
             }
-            delay_s += seg / sound_speed;
-            attenuation_np += alpha * seg;
+            // Trapezoidal quadrature over `samples` endpoints spanning `samples - 1` segments.
+            let w = if sample_idx == 0 || sample_idx == samples - 1 {
+                0.5
+            } else {
+                1.0
+            };
+            let ds = seg * w;
+            delay_s += ds / sound_speed;
+            attenuation_np += alpha * ds;
             if in_skull {
-                skull_len += seg;
+                skull_len += ds;
             }
             prev_impedance = impedance;
         }

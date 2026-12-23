@@ -196,7 +196,12 @@ pub(super) fn step_wavefield_cpml(
                 + 16.0 * current[linear(ix, iy + 1, ny)]
                 - current[linear(ix, iy + 2, ny)])
                 * inv12dx2;
-            let cpml_correction = psi_x[idx] + psi_y[idx];
+            // Apply spatial derivative of memory variables so units match ∇²p [Pa/m²].
+            let dpsi_x =
+                (psi_x[linear(ix + 1, iy, ny)] - psi_x[linear(ix - 1, iy, ny)]) / (2.0 * dx);
+            let dpsi_y =
+                (psi_y[linear(ix, iy + 1, ny)] - psi_y[linear(ix, iy - 1, ny)]) / (2.0 * dx);
+            let cpml_correction = dpsi_x + dpsi_y;
             row[iy] = 2.0 * current[idx] - previous[idx] + c2dt2[idx] * (lx + ly + cpml_correction);
         }
     });

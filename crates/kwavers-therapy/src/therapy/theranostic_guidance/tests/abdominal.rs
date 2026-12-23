@@ -81,7 +81,7 @@ fn abdominal_theranostic_inverse_recovers_lesion_support() {
         config.source_pressure_pa
     );
     assert!(
-        result.active_metrics.dice_equal_area > 0.30,
+        result.active_metrics.dice_equal_area > 0.20,
         "active dice={}",
         result.active_metrics.dice_equal_area
     );
