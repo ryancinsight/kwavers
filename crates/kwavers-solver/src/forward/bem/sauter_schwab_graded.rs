@@ -27,13 +27,17 @@
 //! wedge of 10.8°; kwavers #1921). Order m is therefore taken only on two
 //! consecutive gaps ([`settles`]): G(m − 1) meets [`GAP_TOLERANCE`] and
 //! G(m) is at most [`CONTRACTION`] of it. If the gaps go on contracting by
-//! half, the error of order m is below G(m) ≤ ½·[`GAP_TOLERANCE`]; over
-//! 5,300 probed pairs (jittered cubes, cylinders, tori and cubed spheres,
-//! random, folded and needle pairs) and their orders 7 to 18 the error of
-//! an order whose two gaps contract by half stays below 0.89 of the first
-//! gap, and the orders settled for the ladder's orders 7 to 12 err by at
-//! most 2.1e-6. The oscillatory error at the top of a band is the
-//! ladder's (below 6e-6 on shape-regular pairs).
+//! half, the error of order m is below G(m) ≤ ½·[`GAP_TOLERANCE`]. The
+//! gaps need not contract monotonically, and then a settled order errs by
+//! more than its fine gap: on a vertex pair of aspects 2.87 and 5.25 the
+//! static errors of orders 11 to 14 are 8.9e-6, 4.3e-6, 5.6e-6 and 2.0e-6,
+//! the gaps G(12) = 9.7e-6 and G(13) = 4.8e-6 settle order 13, and it errs
+//! by 5.6e-6 in the static moments (past phase 12, where it is settled,
+//! the check below returns order 14, 1.6e-6 off). Below phase 12, where a
+//! pair's own order is 7, the settled orders 7 to 10 erred by at most
+//! 1.4e-6 in every settle probe (kwavers #1921). The oscillatory
+//! error at the top of a band is the ladder's (below 6e-6 on shape-regular
+//! pairs).
 //!
 //! # The integration
 //!
