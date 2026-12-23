@@ -54,7 +54,7 @@ fn test_capillary_oscillation_bounded() {
     let mut modes = ShapeModeState::default();
     modes.seed(2, a0);
 
-    let omega2 = (8.0 * sigma / (rho_l * r0.powi(3))).sqrt();
+    let omega2 = (12.0 * sigma / (rho_l * r0.powi(3))).sqrt();
     let period = TWO_PI / omega2;
     let dt = period / 100.0;
 
