@@ -10,7 +10,6 @@
 use super::types::MisfitFunction;
 use apollo::{fft_1d_leto, ifft_1d_complex, Complex64 as ApolloComplex64};
 use kwavers_core::error::KwaversResult;
-use kwavers_math::fft::Complex64;
 use kwavers_signal::analytic::hilbert_transform;
 use leto::Array1 as LetoArray1;
 use leto::Array2;
@@ -29,7 +28,7 @@ impl MisfitFunction {
         Self::l2_misfit_arrays(&env_obs, &env_syn)
     }
 
-    /// Instantaneous phase misfit.
+    /// Instantaneous phase misfit using wrapped phase difference `wrap_to_pi(φ_syn - φ_obs)`.
     /// # Errors
     /// - Propagates any [`crate::KwaversError`] returned by called functions.
     ///
@@ -39,14 +38,21 @@ impl MisfitFunction {
     ) -> KwaversResult<f64> {
         let phase_obs = Self::compute_instantaneous_phase(observed)?;
         let phase_syn = Self::compute_instantaneous_phase(synthetic)?;
-        Self::l2_misfit_arrays(&phase_obs, &phase_syn)
+        let sum_sq: f64 = phase_obs
+            .iter()
+            .zip(phase_syn.iter())
+            .map(|(&po, &ps)| {
+                let d = kwavers_math::wrap_to_pi(ps - po);
+                d * d
+            })
+            .sum();
+        Ok(0.5 * sum_sq)
     }
 
-    /// Envelope adjoint source per Bozdağ et al. (2011), Eq. 11–13.
+    /// Envelope adjoint source per Bozdağ et al. (2011), Eq. 11–13:
     ///
     /// ```text
-    /// δE = (E_syn − E_obs) · Re[analytic / E_syn]
-    ///    = (E_syn − E_obs) · s / E_syn
+    /// f(t) = (E_syn − E_obs) / E_syn · s(t) − H[(E_syn − E_obs) / E_syn · H[s](t)]
     /// ```
     /// # Errors
     /// - Returns [`Err`] if an internal constraint is violated.
@@ -68,25 +74,34 @@ impl MisfitFunction {
                     .expect("envelope trace length must match its Leto shape"),
             );
 
+            let mut hilbert_input = vec![0.0_f64; nsamples];
             for j in 0..nsamples {
                 let env_diff = env_syn[[i, j]] - env_obs[[i, j]];
-                let envelope_syn = env_syn[[i, j]];
-
-                adjoint[[i, j]] = if envelope_syn > 1e-12 {
-                    env_diff * analytic[j].re / envelope_syn
+                let e = env_syn[[i, j]];
+                if e > 1e-12 {
+                    let ratio = env_diff / e;
+                    adjoint[[i, j]] = ratio * analytic[j].re;
+                    hilbert_input[j] = ratio * analytic[j].im;
                 } else {
-                    env_diff
-                };
+                    adjoint[[i, j]] = env_diff;
+                }
+            }
+            let h_term = hilbert_transform(
+                &LetoArray1::from_vec([nsamples], hilbert_input)
+                    .expect("envelope hilbert buffer length must match its Leto shape"),
+            );
+            for j in 0..nsamples {
+                adjoint[[i, j]] -= h_term[j].im;
             }
         }
 
         Ok(adjoint)
     }
 
-    /// Phase adjoint source per Fichtner et al. (2008) §2.3.2 and Bozdağ et al. (2011) Eq. 18–20.
+    /// Exact instantaneous-phase adjoint source (Bozdağ et al. 2011, Eq. 18–20):
     ///
     /// ```text
-    /// δφ = (φ_syn − φ_obs) · [−Im(dz/dt) / |z|²]
+    /// f(t) = (Δφ / E²) · (−H[s](t)) − H[(Δφ / E²) · s(t)]
     /// ```
     /// # Errors
     /// - Returns [`Err`] if an internal constraint is violated.
@@ -108,25 +123,22 @@ impl MisfitFunction {
                     .expect("phase trace length must match its Leto shape"),
             );
 
-            // Time derivative of analytic signal (central differences)
-            let mut dz_dt = vec![Complex64::new(0.0, 0.0); nsamples];
-            if nsamples >= 3 {
-                dz_dt[0] = analytic[1] - analytic[0];
-                for j in 1..nsamples - 1 {
-                    dz_dt[j] = (analytic[j + 1] - analytic[j - 1]) * 0.5;
-                }
-                dz_dt[nsamples - 1] = analytic[nsamples - 1] - analytic[nsamples - 2];
-            }
-
+            let mut hilbert_input = vec![0.0_f64; nsamples];
             for j in 0..nsamples {
                 let phase_diff = kwavers_math::wrap_to_pi(phase_syn[[i, j]] - phase_obs[[i, j]]);
-
                 let envelope_sq = analytic[j].norm_sqr();
-                adjoint[[i, j]] = if envelope_sq > 1e-12 {
-                    phase_diff * (-dz_dt[j].im / envelope_sq)
-                } else {
-                    0.0
-                };
+                if envelope_sq > 1e-12 {
+                    let w = phase_diff / envelope_sq;
+                    adjoint[[i, j]] = -w * analytic[j].im;
+                    hilbert_input[j] = w * analytic[j].re;
+                }
+            }
+            let h_term = hilbert_transform(
+                &LetoArray1::from_vec([nsamples], hilbert_input)
+                    .expect("phase hilbert buffer length must match its Leto shape"),
+            );
+            for j in 0..nsamples {
+                adjoint[[i, j]] -= h_term[j].im;
             }
         }
 
@@ -217,7 +229,14 @@ impl MisfitFunction {
     /// - Returns [`Err`] if an internal constraint is violated.
     ///
     fn l2_misfit_arrays(a: &Array2<f64>, b: &Array2<f64>) -> KwaversResult<f64> {
-        let diff = b - a;
-        Ok(0.5 * diff.mapv(|x| x * x).iter().sum::<f64>())
+        let sum_sq: f64 = a
+            .iter()
+            .zip(b.iter())
+            .map(|(&va, &vb)| {
+                let d = vb - va;
+                d * d
+            })
+            .sum();
+        Ok(0.5 * sum_sq)
     }
 }
