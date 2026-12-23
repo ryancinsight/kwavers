@@ -69,12 +69,22 @@ impl GenericFdtdSolver<Array3<f64>> {
         Ok(())
     }
 
-    /// Reference sound speed `c_ref = max(c0)` of the sampled medium: the
-    /// `c_max` of the stability gate and, on the k-space path, the speed the
-    /// κ operators are built with. PSTD takes the same value from the same
-    /// `kwavers_math::fft::kspace_reference_speed` (#1865).
+    /// Reference sound speed `c_ref`: on the k-space path the speed the κ
+    /// operators are built with, from `FdtdConfig::reference_sound_speed`
+    /// (default `max(c0)`, as in PSTD; #1865); on the stencil path, which
+    /// builds no κ, the sampled maximum [`Self::max_sound_speed`].
     #[must_use]
     pub fn reference_sound_speed(&self) -> f64 {
+        self.kspace_ops
+            .as_ref()
+            .map_or_else(|| self.max_sound_speed(), |ops| ops.reference_speed())
+    }
+
+    /// Maximum `c_max` of the sampled sound speed: the speed the stability
+    /// gate checked at construction. It equals [`Self::reference_sound_speed`]
+    /// under the default policy.
+    #[must_use]
+    pub fn max_sound_speed(&self) -> f64 {
         self.time_contract.sampled_max_speed()
     }
 

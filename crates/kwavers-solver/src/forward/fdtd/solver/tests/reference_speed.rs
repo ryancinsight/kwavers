@@ -139,3 +139,83 @@ fn fdtd_and_pstd_refuse_a_non_physical_density() {
         }
     }
 }
+
+/// Each reference-speed policy (k-Wave `medium.sound_speed_ref`) gives FDTD
+/// and PSTD one `c_ref` and one κ, while the gate's `c_max` stays the
+/// sampled maximum (#1865).
+#[test]
+fn fdtd_and_pstd_share_each_reference_policy() {
+    use kwavers_math::fft::ReferenceSoundSpeed;
+
+    let medium = layered_medium();
+    let grid = Grid::new(N, N, N, DX, DX, DX).unwrap();
+    // 256 cells at 1480, 255 at 1540 and one at 3100: 774 680 / 512.
+    let mean = 1_513.046_875;
+    for (policy, expected) in [
+        (ReferenceSoundSpeed::Min, 1480.0),
+        (ReferenceSoundSpeed::Mean, mean),
+        (ReferenceSoundSpeed::Max, 3100.0),
+        (ReferenceSoundSpeed::Value(2000.0), 2000.0),
+    ] {
+        let label = format!("{policy:?}");
+        let pstd = PSTDSolver::new(
+            PSTDConfig {
+                dt: DT,
+                nt: 4,
+                boundary: BoundaryConfig::None,
+                reference_sound_speed: policy,
+                ..Default::default()
+            },
+            grid.clone(),
+            &medium,
+            GridSource::new_empty(),
+        )
+        .unwrap();
+        let config = FdtdConfig {
+            spatial_order: 2,
+            kspace_correction: KSpaceCorrectionMode::Spectral,
+            reference_sound_speed: policy,
+            dt: DT,
+            nt: 4,
+            ..Default::default()
+        };
+        let fdtd = FdtdSolver::new(config, &grid, &medium, GridSource::new_empty()).unwrap();
+        assert_eq!(pstd.c_ref, expected, "{label}");
+        assert_eq!(fdtd.reference_sound_speed(), expected, "{label}");
+        assert_eq!(fdtd.max_sound_speed(), 3100.0, "{label}");
+        let built = KSpaceFdtdOperators::new(N, N, N, DX, DX, DX, expected, DT);
+        let kappa = &fdtd.kspace_ops.as_ref().unwrap().kappa;
+        assert!(kappa.iter().eq(built.kappa.iter()), "{label}: κ");
+    }
+}
+
+/// FDTD's spectral gate takes the bound of the `c_ref` the policy selects:
+/// k-Wave `checkStability.m`, `2/(c_ref·k_max)·asin(c_ref/c_max)`, here with
+/// `c_ref = min(c0) = 1480` and `k_max = √3·π/dx` on the even `N³` grid.
+#[test]
+fn fdtd_gate_bounds_the_step_on_the_selected_reference_speed() {
+    use kwavers_math::fft::ReferenceSoundSpeed;
+
+    let medium = layered_medium();
+    let grid = Grid::new(N, N, N, DX, DX, DX).unwrap();
+    let k_max = 3.0_f64.sqrt() * std::f64::consts::PI / DX;
+    let bound = 2.0 / (1480.0 * k_max) * (1480.0_f64 / 3100.0).asin();
+    let build = |dt: f64, policy| {
+        let config = FdtdConfig {
+            spatial_order: 2,
+            kspace_correction: KSpaceCorrectionMode::Spectral,
+            reference_sound_speed: policy,
+            dt,
+            nt: 4,
+            ..Default::default()
+        };
+        FdtdSolver::new(config, &grid, &medium, GridSource::new_empty())
+    };
+    let Err(err) = build(1.01 * bound, ReferenceSoundSpeed::Min) else {
+        panic!("1.01x the c_ref = min(c0) bound must be refused");
+    };
+    assert!(err.to_string().contains("stability limit"), "{err}");
+    assert!(build(0.99 * bound, ReferenceSoundSpeed::Min).is_ok());
+    // κ on c_max admits the same step.
+    assert!(build(1.01 * bound, ReferenceSoundSpeed::Max).is_ok());
+}
