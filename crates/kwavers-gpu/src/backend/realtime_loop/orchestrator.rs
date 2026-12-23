@@ -133,11 +133,13 @@ impl RealtimeSimulationOrchestrator {
         let mut step = 0u64;
 
         while t < t_end {
-            if self.config.adaptive_timestepping {
-                dt = self.adjust_timestep(dt, t, t_end);
-            }
+            let step_dt = if self.config.adaptive_timestepping {
+                self.adjust_timestep(dt, t, t_end)
+            } else {
+                dt
+            };
 
-            let result = self.step(fields, dt, t, grid)?;
+            let result = self.step(fields, step_dt, t, grid)?;
 
             t += result.dt;
             step += 1;
@@ -178,9 +180,9 @@ impl RealtimeSimulationOrchestrator {
     }
 
     /// Adjust timestep for CFL stability and end-time constraint.
-    pub(crate) fn adjust_timestep(&self, current_dt: f64, _t: f64, t_end: f64) -> f64 {
-        let max_dt = (t_end - _t).max(current_dt);
+    pub(crate) fn adjust_timestep(&self, current_dt: f64, t: f64, t_end: f64) -> f64 {
+        let remaining = (t_end - t).max(0.0);
         let safe_dt = current_dt * self.config.cfl_safety_factor;
-        safe_dt.min(max_dt)
+        safe_dt.min(remaining)
     }
 }

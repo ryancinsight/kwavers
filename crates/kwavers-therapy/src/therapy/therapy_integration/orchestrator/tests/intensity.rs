@@ -57,7 +57,7 @@ fn test_intensity_tracker_integration() {
     const PNP: f64 = 2.0 * MPA_TO_PA;
     const BEAM_W_SQ: f64 = 0.005 * 0.005; // (5 mm)²
     const L_FOCAL: f64 = 0.01;
-    const ALPHA: f64 = 0.5;
+    const ALPHA: f64 = 0.5 * 100.0 * std::f64::consts::LN_10 / 20.0;
     const RHO: f64 = kwavers_core::constants::fundamental::DENSITY_WATER_NOMINAL;
     const C0: f64 = kwavers_core::constants::fundamental::SOUND_SPEED_TISSUE;
     let cp = SPECIFIC_HEAT_TISSUE;

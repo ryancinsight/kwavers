@@ -59,7 +59,7 @@ fn test_therapy_step_execution() {
     const DX: f64 = 0.002;
     const FOCAL: f64 = 0.03;
     const F_HZ: f64 = 2.0 * MHZ_TO_HZ;
-    const ALPHA: f64 = 0.5;
+    const ALPHA: f64 = 0.5 * 100.0 * std::f64::consts::LN_10 / 20.0;
     const RHO: f64 = kwavers_core::constants::fundamental::DENSITY_WATER_NOMINAL;
     const C0: f64 = kwavers_core::constants::fundamental::SOUND_SPEED_TISSUE;
     let cp = SPECIFIC_HEAT_TISSUE;

@@ -58,7 +58,7 @@ impl TargetSelection {
         }
         let mut best: Option<((usize, usize, usize), f64)> = None;
         for ([i, j, k], &s) in score.indexed_iter() {
-            if !mask[[i, j, k]] {
+            if !mask[[i, j, k]] || s.is_nan() {
                 continue;
             }
             match best {

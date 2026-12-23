@@ -127,7 +127,8 @@ fn properties_air_cell_has_default_values() {
     assert!(!organ[[0, 0]]);
     assert!(!target[[0, 0]]);
     assert_eq!(speed[[0, 0]], SOUND_SPEED_AIR);
-    assert_eq!(att[[0, 0]], 0.05);
+    let db_cm_to_np_m = 100.0 * std::f64::consts::LN_10 / 20.0;
+    assert_eq!(att[[0, 0]], 0.05 * db_cm_to_np_m);
 }
 
 #[test]
@@ -140,7 +141,8 @@ fn properties_soft_tissue_speed_matches_formula() {
     assert!(body[[0, 0]]);
     // c = 1480 + 0.18 × clamp(0, −150, 250) = 1480
     assert!((speed[[0, 0]] - 1480.0).abs() < 1.0e-10);
-    assert_eq!(att[[0, 0]], 0.55);
+    let db_cm_to_np_m = 100.0 * std::f64::consts::LN_10 / 20.0;
+    assert_eq!(att[[0, 0]], 0.55 * db_cm_to_np_m);
 }
 
 #[test]
@@ -157,7 +159,8 @@ fn properties_liver_organ_speed_at_hu_100() {
     // SOUND_SPEED_LIVER = 1578 m/s (Duck FA, Physical Properties of Tissue, 1990, Table 4.6).
     use kwavers_core::constants::tissue_acoustics::SOUND_SPEED_LIVER;
     assert!((speed[[0, 0]] - (SOUND_SPEED_LIVER + 10.0)).abs() < 1.0e-10);
-    assert_eq!(att[[0, 0]], 0.8);
+    let db_cm_to_np_m = 100.0 * std::f64::consts::LN_10 / 20.0;
+    assert_eq!(att[[0, 0]], 0.8 * db_cm_to_np_m);
 }
 
 #[test]
@@ -175,7 +178,8 @@ fn properties_tumour_speed_offset_below_organ() {
     // SOUND_SPEED_LIVER = 1578 m/s (Duck 1990 Table 4.6).
     use kwavers_core::constants::tissue_acoustics::SOUND_SPEED_LIVER;
     assert!((speed[[0, 0]] - (SOUND_SPEED_LIVER - 22.0 + 0.12 * 50.0)).abs() < 1.0e-10);
-    assert_eq!(att[[0, 0]], 1.05);
+    let db_cm_to_np_m = 100.0 * std::f64::consts::LN_10 / 20.0;
+    assert_eq!(att[[0, 0]], 1.05 * db_cm_to_np_m);
 }
 
 #[test]
@@ -188,7 +192,8 @@ fn properties_bone_overrides_organ_label() {
     let (speed, att, _, _, _) = abdominal_properties(AnatomyKind::Liver, &ct, &label, &support);
     // c = 2450 + 0.42 × clamp(700 − 250, 0, 1400) = 2450 + 0.42 × 450 = 2639
     assert!((speed[[0, 0]] - 2639.0).abs() < 1.0e-10);
-    assert_eq!(att[[0, 0]], 18.0);
+    let db_cm_to_np_m = 100.0 * std::f64::consts::LN_10 / 20.0;
+    assert_eq!(att[[0, 0]], 18.0 * db_cm_to_np_m);
 }
 
 #[test]
@@ -219,7 +224,8 @@ fn properties_rejects_bed_hu_when_body_support_excludes_cell() {
     assert!(!organ[[0, 0]]);
     assert!(!target[[0, 0]]);
     assert_eq!(speed[[0, 0]], SOUND_SPEED_AIR);
-    assert_eq!(att[[0, 0]], 0.05);
+    let db_cm_to_np_m = 100.0 * std::f64::consts::LN_10 / 20.0;
+    assert_eq!(att[[0, 0]], 0.05 * db_cm_to_np_m);
 }
 
 // ── connected_body_component ──────────────────────────────────────────────

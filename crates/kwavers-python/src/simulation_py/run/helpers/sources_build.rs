@@ -60,12 +60,9 @@ impl Simulation {
                     ));
                 }
                 let p_mode = parse_source_mode(&src.source_mode);
-                grid_source = GridSource {
-                    p_mask: Some(float_mask),
-                    p_signal: Some(signal.clone()),
-                    p_mode,
-                    ..GridSource::new_empty()
-                };
+                grid_source.p_mask = Some(float_mask);
+                grid_source.p_signal = Some(signal.clone());
+                grid_source.p_mode = p_mode;
                 continue;
             }
 
@@ -109,12 +106,9 @@ impl Simulation {
                     ));
                 }
                 let p_mode = parse_source_mode(&src.source_mode);
-                grid_source = GridSource {
-                    p_mask: Some(mask),
-                    p_signal: Some(per_cell_signal),
-                    p_mode,
-                    ..GridSource::new_empty()
-                };
+                grid_source.p_mask = Some(mask);
+                grid_source.p_signal = Some(per_cell_signal);
+                grid_source.p_mode = p_mode;
                 continue;
             }
 
@@ -154,12 +148,9 @@ impl Simulation {
                     )));
                 }
                 let p_mode = parse_source_mode(&src.source_mode);
-                grid_source = GridSource {
-                    p_mask: Some(mask.clone()),
-                    p_signal: Some(signal.clone()),
-                    p_mode,
-                    ..GridSource::new_empty()
-                };
+                grid_source.p_mask = Some(mask.clone());
+                grid_source.p_signal = Some(signal.clone());
+                grid_source.p_mode = p_mode;
                 continue;
             }
 

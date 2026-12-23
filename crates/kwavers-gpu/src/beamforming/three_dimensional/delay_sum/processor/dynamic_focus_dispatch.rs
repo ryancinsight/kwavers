@@ -79,9 +79,11 @@ impl<'a> DynamicFocusGPU<'a> {
             self.config.volume_dims.2,
         );
 
-        // Derive focus range from volume geometry.
-        let min_depth = 0.0f32;
-        let max_depth = vol_z as f32 * self.config.voxel_spacing.2 as f32;
+        // Derive focus range in the same centered coordinate frame as `dynamic_focus_3d.wgsl`
+        // where `pv.z = (gid.z - (vol_z - 1) * 0.5) * dz`.
+        let half_z = (vol_z as f32 - 1.0) * 0.5 * self.config.voxel_spacing.2 as f32;
+        let min_depth = -half_z;
+        let max_depth = half_z;
         let num_focus_zones = DEFAULT_NUM_FOCUS_ZONES;
         let total_elements = self.config.num_elements_3d.0
             * self.config.num_elements_3d.1
@@ -115,7 +117,10 @@ impl<'a> DynamicFocusGPU<'a> {
                 let dy = focus[1] - ep[1];
                 let dz = focus[2] - ep[2];
                 let dist = (dx * dx + dy * dy + dz * dz).sqrt();
-                focus_delays[zone * total_elements + elem_idx] = dist / c * fs;
+                // Transmit focusing delay relative to array center so all channels
+                // arrive simultaneously at `focus = [0, 0, depth]`:
+                //   t_tx(ch) + t_rx(ch) = |depth|/c + (|pv - ep| - |focus - ep|)/c
+                focus_delays[zone * total_elements + elem_idx] = (depth.abs() - dist) / c * fs;
             }
         }
 

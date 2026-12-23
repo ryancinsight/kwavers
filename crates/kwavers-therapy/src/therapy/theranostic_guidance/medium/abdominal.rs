@@ -336,7 +336,9 @@ fn abdominal_properties(
     let [nx, ny] = ct.shape();
     let c_organ = organ_reference_speed(anatomy);
     let mut speed = Array2::<f64>::from_elem((nx, ny), SOUND_SPEED_AIR);
-    let mut attenuation = Array2::<f64>::from_elem((nx, ny), ABDOM_DEFAULT_ATTENUATION_DB_CM_MHZ);
+    let db_cm_to_np_m = 100.0 * std::f64::consts::LN_10 / 20.0;
+    let mut attenuation =
+        Array2::<f64>::from_elem((nx, ny), ABDOM_DEFAULT_ATTENUATION_DB_CM_MHZ * db_cm_to_np_m);
     let mut body = Array2::<bool>::from_elem((nx, ny), false);
     let mut organ = Array2::<bool>::from_elem((nx, ny), false);
     let mut target = Array2::<bool>::from_elem((nx, ny), false);
@@ -362,26 +364,26 @@ fn abdominal_properties(
                 *spd = SOFT_TISSUE_HU_BASE_SPEED_M_S
                     + ABDOM_BG_SPEED_SLOPE_M_S_PER_HU
                         * hu.clamp(ABDOM_BG_HU_LOWER, ABDOM_BG_HU_UPPER);
-                *att = ABDOM_BG_ATTENUATION_DB_CM_MHZ;
+                *att = ABDOM_BG_ATTENUATION_DB_CM_MHZ * db_cm_to_np_m;
             }
             if org {
                 *spd = c_organ
                     + ABDOM_ORGAN_SPEED_SLOPE_M_S_PER_HU
                         * hu.clamp(ABDOM_ORGAN_HU_LOWER, ABDOM_ORGAN_HU_UPPER);
-                *att = ABDOM_ORGAN_ATTENUATION_DB_CM_MHZ;
+                *att = ABDOM_ORGAN_ATTENUATION_DB_CM_MHZ * db_cm_to_np_m;
             }
             if tgt {
                 *spd = c_organ
                     + ABDOM_TARGET_SPEED_OFFSET_M_S
                     + ABDOM_TARGET_SPEED_SLOPE_M_S_PER_HU
                         * hu.clamp(ABDOM_TARGET_HU_LOWER, ABDOM_TARGET_HU_UPPER);
-                *att = ABDOM_TARGET_ATTENUATION_DB_CM_MHZ;
+                *att = ABDOM_TARGET_ATTENUATION_DB_CM_MHZ * db_cm_to_np_m;
             }
             if hu > ABDOM_CALCIFICATION_HU_THRESHOLD {
                 *spd = ABDOM_CALC_SPEED_BASE_M_S
                     + ABDOM_CALC_SPEED_SLOPE_M_S_PER_HU
                         * (hu - ABDOM_CALCIFICATION_HU_THRESHOLD).clamp(0.0, ABDOM_CALC_HU_RANGE);
-                *att = ABDOM_CALC_ATTENUATION_DB_CM_MHZ;
+                *att = ABDOM_CALC_ATTENUATION_DB_CM_MHZ * db_cm_to_np_m;
             }
         },
     );

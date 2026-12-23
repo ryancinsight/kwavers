@@ -602,7 +602,7 @@ fn build_cpml_coeffs(nx: usize, ny: usize, dx_m: f64, dt_s: f64, c_max: f64) -> 
             a[i] = (b_val - 1.0) as f32;
         }
         for i in len.saturating_sub(PML_CELLS)..len {
-            let d_norm = (i - (len - PML_CELLS)) as f64 / pml_cells_f;
+            let d_norm = (i - (len - PML_CELLS) + 1) as f64 / pml_cells_f;
             let sigma = sigma_max * d_norm.powf(PML_ORDER);
             let b_val = (-sigma * dt_s).exp();
             b[i] = b_val as f32;

@@ -161,14 +161,14 @@ impl NeuralClinicalDecisionSupport {
         z: usize,
     ) -> f32 {
         let [nx, ny, nz] = volume.shape();
-        let window_size = 5;
+        let half = 2isize; // 5×5×5 window: -2..=2
 
         let mut sum = 0.0;
         let mut count = 0;
 
-        for dx in -(window_size as isize)..=(window_size as isize) {
-            for dy in -(window_size as isize)..=(window_size as isize) {
-                for dz in -(window_size as isize)..=(window_size as isize) {
+        for dx in -half..=half {
+            for dy in -half..=half {
+                for dz in -half..=half {
                     let neighbor_x = x as isize + dx;
                     let neighbor_y = y as isize + dy;
                     let neighbor_z = z as isize + dz;

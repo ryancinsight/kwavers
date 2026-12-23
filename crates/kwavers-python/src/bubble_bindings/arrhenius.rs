@@ -66,16 +66,31 @@ pub fn compute_arrhenius_damage(
             "temperatures_k and times_s must contain at least two samples",
         ));
     }
-    let dt_s = (times[n - 1] - times[0]) / (n - 1) as f64; // uniform step
     let temperatures = temps.to_vec();
+    let time_pts = times.to_vec();
     let omega = py
-        .detach(move || {
-            crate::response::thermal::arrhenius_cumulative_kelvin(
-                &temperatures,
-                dt_s,
-                a_hz,
-                ea_j_per_mol,
-            )
+        .detach(move || -> Result<Vec<f64>, String> {
+            let mut out = vec![0.0_f64; n];
+            let mut acc = 0.0_f64;
+            for k in 1..n {
+                let dt_s = time_pts[k] - time_pts[k - 1];
+                if !dt_s.is_finite() || dt_s < 0.0 {
+                    return Err("times_s must be finite and non-decreasing".to_owned());
+                }
+                let r_prev = crate::response::thermal::arrhenius_rate_kelvin(
+                    temperatures[k - 1],
+                    a_hz,
+                    ea_j_per_mol,
+                )?;
+                let r_curr = crate::response::thermal::arrhenius_rate_kelvin(
+                    temperatures[k],
+                    a_hz,
+                    ea_j_per_mol,
+                )?;
+                acc += 0.5 * (r_prev + r_curr) * dt_s;
+                out[k] = acc;
+            }
+            Ok(out)
         })
         .map_err(PyValueError::new_err)?;
     Ok(omega.to_pyarray(py).into())
