@@ -68,7 +68,8 @@ impl NonlinearHeating {
     pub fn shock_parameter(&self) -> Dimensionless<f64> {
         let sound_speed_squared = self.sound_speed * self.sound_speed;
         let denominator = self.density * sound_speed_squared;
-        self.nonlinearity_parameter * self.pressure / denominator / 2.0
+        let beta = Dimensionless::from_base(1.0) + self.nonlinearity_parameter / 2.0;
+        beta * self.pressure / denominator
     }
 
     /// Is nonlinear regime significant?

@@ -60,7 +60,7 @@ impl AblationKinetics {
     /// Protein denaturation kinetics from Henriques (1947).
     #[must_use]
     pub fn protein_denaturation() -> Self {
-        Self::from_validated_constants(1.0e44, 284_000.0, 1.0, 45.0)
+        Self::from_validated_constants(3.1e98, 628_000.0, 1.0, 45.0)
     }
 
     /// Collagen denaturation kinetics from Lepock et al. (1993).

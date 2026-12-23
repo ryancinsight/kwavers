@@ -120,7 +120,7 @@ impl MieCalculator {
             extinction_cross_section: q_ext * geometric_cs,
             absorption_cross_section: q_abs * geometric_cs,
             asymmetry_parameter: 0.0,
-            phase_function_180: q_sca,
+            phase_function_180: 0.375 * x * x * q_sca,
         }
     }
 

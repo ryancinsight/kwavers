@@ -147,7 +147,12 @@ impl TranscranialAberrationCorrection {
         let amplitudes = vec![1.0_f64; transducer_positions.len()];
 
         let focal_gain_db = Self::focal_gain_improvement_db(&aberration_phases);
-        let quality_metric = Self::circular_coherence(&phases);
+        let residuals: Vec<f64> = aberration_phases
+            .iter()
+            .zip(phases.iter())
+            .map(|(&ab, &corr)| ab + corr)
+            .collect();
+        let quality_metric = Self::circular_coherence(&residuals);
 
         Ok(PhaseCorrection {
             phases,
