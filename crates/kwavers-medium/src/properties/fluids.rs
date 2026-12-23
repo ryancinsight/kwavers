@@ -88,8 +88,8 @@ pub const WHOLE_BLOOD: FluidProperties = FluidProperties {
     sound_speed: SOUND_SPEED_BLOOD,
     density: DENSITY_BLOOD,
     impedance: 1_679_040.0, // DENSITY_BLOOD * SOUND_SPEED_BLOOD = 1060.0 × 1584.0
-    absorption_coefficient: ACOUSTIC_ABSORPTION_WHOLE_BLOOD, // 0.025 dB/(cm·MHz^y) — Duck (1990)
-    absorption_exponent: 1.3,
+    absorption_coefficient: ACOUSTIC_ABSORPTION_WHOLE_BLOOD, // 0.15 dB/(cm·MHz^y) — Duck (1990)
+    absorption_exponent: 1.21,
     nonlinearity_parameter: B_OVER_A_BLOOD, // 6.1 (Duck 1990 Table 4.16)
     shear_viscosity: BLOOD_VISCOSITY_37C,   // Non-Newtonian: shear-thinning
     bulk_viscosity: 0.0,
