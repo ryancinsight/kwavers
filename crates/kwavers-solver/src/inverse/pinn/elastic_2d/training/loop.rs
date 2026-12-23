@@ -73,11 +73,12 @@ where
     use super::super::loss::LossComputer;
     use crate::inverse::pinn::elastic_2d::config::LossWeights;
 
-    // Fixed material parameters for the elastic wave forward problem.
-    // ρ = water-equivalent density (fluid limit μ=0); λ gives c_p ≈ 1500 m/s.
-    let rho = kwavers_core::constants::fundamental::DENSITY_WATER_NOMINAL;
-    let lambda = 2.25e9_f64;
-    let mu = 0.0_f64;
+    // Use the model's learnable material parameters when present, falling back
+    // to water-equivalent defaults (fluid limit μ=0; c_p ≈ 1500 m/s).
+    let (lambda_est, mu_est, rho_est) = model.estimated_parameters();
+    let rho = rho_est.unwrap_or(kwavers_core::constants::fundamental::DENSITY_WATER_NOMINAL);
+    let lambda = lambda_est.unwrap_or(2.25e9_f64);
+    let mu = mu_est.unwrap_or(0.0_f64);
 
     let loss_computer = LossComputer::new(LossWeights::default());
     let mut metrics = ElasticPinnTrainingMetrics::new();

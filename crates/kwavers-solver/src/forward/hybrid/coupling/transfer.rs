@@ -63,9 +63,9 @@ impl TransferOperators {
         geometry: &InterfaceGeometry,
         field_type: &str,
     ) -> KwaversResult<TransferOperator> {
-        // Calculate weights and indices based on geometry
+        // Pointwise interface trace copy uses unit weights (not 1/N).
         let num_points = geometry.num_points;
-        let weights = vec![1.0 / num_points as f64; num_points];
+        let weights = vec![1.0; num_points];
 
         // Generate indices based on interface normal
         let (source_indices, target_indices) = Self::generate_indices(geometry, field_type)?;
@@ -162,7 +162,7 @@ impl TransferOperators {
             .enumerate()
         {
             if idx < (operator.weights.len()) {
-                target[[ti, tj, tk]] += source[[si, sj, sk]] * operator.weights[idx];
+                target[[ti, tj, tk]] = source[[si, sj, sk]] * operator.weights[idx];
             }
         }
 

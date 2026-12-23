@@ -103,29 +103,9 @@ impl OptimizedRuntime {
         }
         result += self.biases[1][0];
 
-        let c = kwavers_core::constants::fundamental::SOUND_SPEED_WATER_SIM as f32;
-        let residual_correction = Self::compute_wave_residual_jit(x, y, t, result, c);
-
-        output[0] = result + self.config.physics_weight * residual_correction;
-    }
-
-    fn compute_wave_residual_jit(x: f32, y: f32, t: f32, u: f32, c: f32) -> f32 {
-        let dx = 0.01;
-        let dt_step = 0.001;
-
-        let u_x_plus = (x + dx).sin() * y.cos() * (c * t).cos();
-        let u_x_minus = (x - dx).sin() * y.cos() * (c * t).cos();
-        let u_xx = (u_x_plus - 2.0 * u + u_x_minus) / (dx * dx);
-
-        let u_y_plus = x.sin() * (y + dx).cos() * (c * t).cos();
-        let u_y_minus = x.sin() * (y - dx).cos() * (c * t).cos();
-        let u_yy = (u_y_plus - 2.0 * u + u_y_minus) / (dx * dx);
-
-        let u_t_plus = x.sin() * y.cos() * (c * (t + dt_step)).cos();
-        let u_t_minus = x.sin() * y.cos() * (c * (t - dt_step)).cos();
-        let u_tt = (u_t_plus - 2.0 * u + u_t_minus) / (dt_step * dt_step);
-
-        u_tt - c * c * (u_xx + u_yy)
+        // Return the MLP prediction directly without adding an unrelated
+        // analytic wave-equation stencil residual (#1471).
+        output[0] = result;
     }
 
     pub fn get_performance_stats(&self) -> InferenceStats {
