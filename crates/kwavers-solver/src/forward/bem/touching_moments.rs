@@ -141,12 +141,6 @@ impl Wave {
             inverse_k: 1.0 / k,
         }
     }
-
-    /// The wavenumber.
-    #[must_use]
-    pub(crate) fn k(self) -> f64 {
-        self.k
-    }
 }
 
 impl Radial for Wave {
@@ -171,27 +165,6 @@ impl Radial for Static {
         const SINGLE: [f64; 3] = [1.0 / 3.0, 0.25, 0.2];
         const LAYER: [f64; 3] = [-0.5, -1.0 / 3.0, -0.25];
         (SINGLE, LAYER)
-    }
-}
-
-/// The oscillatory kernels less their static limit, which stays bounded
-/// where the static kernels are near-singular: as κ → 0 the factor of S
-/// tends to ik/(j + 4) and that of K and K' to −k²(d·n)/(2(j + 4)ρ). A rule
-/// that resolves the static moments on a box resolves these there too
-/// (singularity subtraction).
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct Remainder(pub(crate) Wave);
-
-impl Radial for Remainder {
-    type Value = Complex64;
-    #[inline]
-    fn factors(self, rho: f64, inverse: f64) -> ([Complex64; 3], [Complex64; 3]) {
-        let (single, layer) = self.0.factors(rho, inverse);
-        let (rest, rest_layer) = Static.factors(rho, inverse);
-        (
-            [0, 1, 2].map(|j| single[j] - rest[j]),
-            [0, 1, 2].map(|j| layer[j] - rest_layer[j]),
-        )
     }
 }
 
@@ -273,14 +246,6 @@ impl Radial for Both {
             })
         };
         (join(wave, rest), join(layer, rest_layer))
-    }
-}
-
-impl Sums<f64> {
-    /// The static sums as oscillatory ones.
-    #[must_use]
-    pub(crate) fn complex(&self) -> Sums<Complex64> {
-        Sums(self.0.map(|k| k.map(|v| Complex64::new(v, 0.0))))
     }
 }
 

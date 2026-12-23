@@ -61,11 +61,12 @@
 //! are returned (global adaptive cubature, Genz & Malik 1980; geometric
 //! grading as in Sauter & Schwab 2011, §5.3.2). Halving along one
 //! direction at a time grades the boxes towards the near-singular faces
-//! only, so the box count grows like log A. Up to [`OSCILLATION_PHASE`]
-//! the boxes are graded on the static moments, and the oscillatory ones
-//! are those sums plus the remainder (oscillatory less static kernels,
-//! bounded where the static ones are near-singular) by the pair's order
-//! on the final boxes, once per box instead of on both halves.
+//! only, so the box count grows like log A. The boxes are graded on the
+//! oscillatory moments at every phase, which hold the static
+//! near-singularity and the oscillation both: graded on the static
+//! moments alone, the boxes of a flat edge pair of aspect 15 stayed coarse
+//! along the needle, where order 7 left the oscillation 1.016e-5 off
+//! just below phase 12 (kwavers #1921).
 //!
 //! # References
 //!
@@ -79,9 +80,7 @@ use kwavers_math::fft::Complex64;
 
 use super::geometry::{dot, norm_sq, scale, sub, FlatTriangle};
 use super::sauter_schwab::{AngularRule, PairRules, SauterSchwab, Touch, BELOW, ESCALATION};
-use super::touching_moments::{
-    gap, Both, Moments, PairFrame, Radial, Remainder, Static, Sums, Wave,
-};
+use super::touching_moments::{gap, Both, Moments, PairFrame, Radial, Static, Sums, Wave};
 use super::triangle_rules::PHASE_TOLERANCE;
 
 /// `[S, K, K']` pair moments, `[kernel][test node][trial node]`.
@@ -264,7 +263,8 @@ pub(crate) fn touching_moments(
     let Some(next) = orders.get(at + 1) else {
         return graded(frame, touch, wave, &orders[at], None);
     };
-    let (higher, maps) = on_maps(frame, touch, wave, next);
+    let maps = per_map(frame, touch, wave, next);
+    let higher: Sums<Complex64> = maps.iter().copied().sum();
     let higher_moments = higher.moments();
     let scales = frame.block_scales(&higher_moments);
     if gap(&higher_moments, &total.moments(), scales) <= GAP_TOLERANCE {
@@ -284,15 +284,12 @@ pub(crate) enum Settled {
     Partition(Option<Vec<Sums<Complex64>>>),
 }
 
-/// The moments of the pair on graded boxes of `order`. Up to
-/// [`OSCILLATION_PHASE`], where the ladder's order resolves the
-/// oscillation on the whole sub-maps and so on any box of them, the boxes
-/// are graded on the static moments (0.36 of the cost per point), which
-/// the sums over the halves of the final boxes give, and the rest of the
-/// oscillatory moments ([`Remainder`], bounded where the static kernels
-/// are near-singular) is summed over the final boxes; past it they are
-/// graded on the oscillatory moments `maps` (formed when `None`)
-/// themselves.
+/// The moments of the pair on graded boxes of `order`, graded on its
+/// oscillatory moments `maps` by that order on the whole sub-maps (formed
+/// when `None`) at every phase. Boxes graded on the static moments alone
+/// leave the oscillation along a needle unchecked: below phase 12 order 7
+/// on them erred by 1.016e-5 on a flat edge pair of aspect 15 (kwavers
+/// #1921), where the oscillatory grading errs by 6.4e-8.
 fn graded(
     frame: &PairFrame,
     touch: Touch,
@@ -300,50 +297,28 @@ fn graded(
     order: &SauterSchwab,
     maps: Option<Vec<Sums<Complex64>>>,
 ) -> PairMoments {
-    let rule = &order.cube;
-    let local: Sums<Complex64> = if wave.k() * frame.span() <= OSCILLATION_PHASE {
-        let statics: Vec<_> = order
-            .points(touch)
-            .chunks(rule.len())
-            .map(|map| frame.moments(Static, map))
-            .collect();
-        let total: Sums<f64> = statics.iter().copied().sum();
-        let scales = frame.block_scales(&total.moments());
-        partition(frame, touch, Static, rule, &statics, scales)
-            .iter()
-            .map(|b| {
-                let mut sums = b.halves[0].1.plus(&b.halves[1].1).complex();
-                let rest = Remainder(wave);
-                rule.for_each(touch, b.map, b.bounds, |p| frame.add(rest, &mut sums, p));
-                sums
-            })
-            .sum()
-    } else {
-        let maps = maps.unwrap_or_else(|| on_maps(frame, touch, wave, order).1);
-        let total: Sums<Complex64> = maps.iter().copied().sum();
-        let scales = frame.block_scales(&total.moments());
-        partition(frame, touch, wave, rule, &maps, scales)
-            .iter()
-            .flat_map(|b| [b.halves[0].1, b.halves[1].1])
-            .sum()
-    };
+    let maps = maps.unwrap_or_else(|| per_map(frame, touch, wave, order));
+    let total: Sums<Complex64> = maps.iter().copied().sum();
+    let scales = frame.block_scales(&total.moments());
+    let local: Sums<Complex64> = partition(frame, touch, wave, &order.cube, &maps, scales)
+        .iter()
+        .flat_map(|b| [b.halves[0].1, b.halves[1].1])
+        .sum();
     frame.permute(&local)
 }
 
-/// The oscillatory moments by `order` on every sub-map of `touch`, and
-/// their total.
-fn on_maps(
+/// The moments by `radial` and `order` on every sub-map of `touch`.
+fn per_map<R: Radial>(
     frame: &PairFrame,
     touch: Touch,
-    wave: Wave,
+    radial: R,
     order: &SauterSchwab,
-) -> (Sums<Complex64>, Vec<Sums<Complex64>>) {
-    let maps: Vec<_> = order
+) -> Vec<Sums<R::Value>> {
+    order
         .points(touch)
         .chunks(order.cube.len())
-        .map(|map| frame.moments(wave, map))
-        .collect();
-    (maps.iter().copied().sum(), maps)
+        .map(|map| frame.moments(radial, map))
+        .collect()
 }
 
 /// The order of a probed pair (`orders` from `PairRules::orders_from`) at
@@ -369,10 +344,9 @@ pub(crate) fn settle_statics(
             coarse = fine;
             continue;
         }
-        let both: Vec<_> = rule
-            .points(touch)
-            .chunks(rule.cube.len())
-            .map(|map| frame.moments(Both(wave), map).split())
+        let both: Vec<_> = per_map(frame, touch, Both(wave), rule)
+            .iter()
+            .map(Sums::split)
             .collect();
         let fine = both.iter().map(|(_, s)| *s).sum::<Sums<f64>>().moments();
         let waves = both.into_iter().map(|(w, _)| w).collect();
@@ -394,7 +368,6 @@ type Integrated<T> = ([[f64; 2]; 3], Sums<T>);
 /// One angular box of one sub-map.
 pub(crate) struct AngularBox<T> {
     pub(crate) map: usize,
-    pub(crate) bounds: [[f64; 2]; 3],
     /// Both halves along the direction where halving changes the moments
     /// most.
     pub(crate) halves: [Integrated<T>; 2],
@@ -434,12 +407,7 @@ pub(crate) fn partition<R: Radial>(
             let halves = [(lower, on_box(map, lower)), (upper, on_box(map, upper))];
             let error = gap(&halves[0].1.plus(&halves[1].1).moments(), &value, scales);
             if best.as_ref().is_none_or(|b| error > b.error) {
-                best = Some(AngularBox {
-                    map,
-                    bounds,
-                    halves,
-                    error,
-                });
+                best = Some(AngularBox { map, halves, error });
             }
         }
         best
