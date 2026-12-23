@@ -45,9 +45,18 @@ impl GilmoreSolver {
     /// Derived from the Tait EOS ρ(p) = ρ₀·[(p+B)/(p₀+B)]^(1/n):
     ///   h = ∫_{p₀}^{p} dp'/ρ(p') = (p₀+B)/ρ₀ · n/(n-1) · {[(p+B)/(p₀+B)]^((n-1)/n) − 1}
     /// The constant −1 drops out when taking the difference H = h(p_wall) − h(p_inf).
-    pub(super) fn calculate_enthalpy(pressure: f64, rho_0: f64, b: f64, n: f64) -> f64 {
-        let p0 = ATMOSPHERIC_PRESSURE;
+    pub(super) fn calculate_enthalpy_with_p0(
+        pressure: f64,
+        p0: f64,
+        rho_0: f64,
+        b: f64,
+        n: f64,
+    ) -> f64 {
         (n / (n - 1.0)) * (p0 + b) / rho_0 * ((pressure + b) / (p0 + b)).powf((n - 1.0) / n)
+    }
+
+    pub(super) fn calculate_enthalpy(pressure: f64, rho_0: f64, b: f64, n: f64) -> f64 {
+        Self::calculate_enthalpy_with_p0(pressure, ATMOSPHERIC_PRESSURE, rho_0, b, n)
     }
 
     /// Calculate sound speed from Tait equation
@@ -170,11 +179,21 @@ impl GilmoreSolver {
         let p_wall =
             p_gas - self.params.surface_tension_pressure(r) - self.params.viscous_wall_stress(u, r);
 
-        // Enthalpy at bubble wall and infinity
-        let h_wall =
-            Self::calculate_enthalpy(p_wall, self.params.rho_liquid, self.tait_b, self.tait_n);
-        let h_inf =
-            Self::calculate_enthalpy(p_inf, self.params.rho_liquid, self.tait_b, self.tait_n);
+        // Enthalpy at bubble wall and infinity (using consistent Tait reference self.params.p0)
+        let h_wall = Self::calculate_enthalpy_with_p0(
+            p_wall,
+            self.params.p0,
+            self.params.rho_liquid,
+            self.tait_b,
+            self.tait_n,
+        );
+        let h_inf = Self::calculate_enthalpy_with_p0(
+            p_inf,
+            self.params.p0,
+            self.params.rho_liquid,
+            self.tait_b,
+            self.tait_n,
+        );
         let h = h_wall - h_inf;
 
         // Sound speed at bubble wall
