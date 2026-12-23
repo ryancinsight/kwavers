@@ -103,7 +103,7 @@ impl AngularSpectrumSplitStepOperator {
                     iz,
                     omega,
                     reference_slowness,
-                    dz,
+                    -dz,
                 )?;
             }
             *slot = Some(field.clone());
@@ -129,7 +129,7 @@ impl AngularSpectrumSplitStepOperator {
                     iz,
                     omega,
                     reference_slowness,
-                    dz,
+                    -dz,
                 )?;
             }
             if planes[iz].is_none() {
@@ -250,9 +250,9 @@ fn propagate_plane(
                 let phase = Complex64::from_polar(1.0, kz * dz);
                 spectrum[[ix, iy]] *= phase;
             } else {
-                // Evanescent waves decay.
+                // Evanescent waves decay away from the source plane regardless of dz sign.
                 let kz = (-kz_sq).sqrt();
-                spectrum[[ix, iy]] *= Complex64::new((-kz * dz).exp(), 0.0);
+                spectrum[[ix, iy]] *= Complex64::new((-kz * dz.abs()).exp(), 0.0);
             }
         }
     }
@@ -287,7 +287,7 @@ fn apply_phase_screen(
                 )));
             }
             let contrast = slowness - reference_slowness;
-            let phase = Complex64::from_polar(1.0, -omega * contrast * dz);
+            let phase = Complex64::from_polar(1.0, omega * contrast * dz);
             field[[ix, iy]] *= phase;
         }
     }

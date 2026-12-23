@@ -191,41 +191,41 @@ impl BasisFunction {
 
         let mut derivatives = Array2::<f64>::zeros((10, 3));
 
-        // Derivatives with respect to ξ (lambda2 direction)
-        derivatives[[0, 0]] = 4.0f64.mul_add(lambda1, -1.0); // φ₁
+        // Derivatives with respect to ξ (lambda2 direction, dλ1/dξ = -1)
+        derivatives[[0, 0]] = 1.0 - 4.0 * lambda1; // φ₁
         derivatives[[1, 0]] = 4.0f64.mul_add(lambda2, -1.0); // φ₂
         derivatives[[2, 0]] = 0.0; // φ₃
         derivatives[[3, 0]] = 0.0; // φ₄
         derivatives[[4, 0]] = 4.0 * (lambda1 - lambda2); // φ₅
         derivatives[[5, 0]] = 4.0 * lambda3; // φ₆
-        derivatives[[6, 0]] = 4.0 * (lambda3 - lambda1); // φ₇
-        derivatives[[7, 0]] = 4.0 * (lambda4 - lambda1); // φ₈
+        derivatives[[6, 0]] = -4.0 * lambda3; // φ₇
+        derivatives[[7, 0]] = -4.0 * lambda4; // φ₈
         derivatives[[8, 0]] = 4.0 * lambda4; // φ₉
         derivatives[[9, 0]] = 0.0; // φ₁₀
 
-        // Derivatives with respect to η (lambda3 direction)
-        derivatives[[0, 1]] = 4.0f64.mul_add(lambda1, -1.0); // φ₁
+        // Derivatives with respect to η (lambda3 direction, dλ1/dη = -1)
+        derivatives[[0, 1]] = 1.0 - 4.0 * lambda1; // φ₁
         derivatives[[1, 1]] = 0.0; // φ₂
         derivatives[[2, 1]] = 4.0f64.mul_add(lambda3, -1.0); // φ₃
         derivatives[[3, 1]] = 0.0; // φ₄
         derivatives[[4, 1]] = -4.0 * lambda2; // φ₅
-        derivatives[[5, 1]] = 4.0 * (lambda2 - lambda3); // φ₆
-        derivatives[[6, 1]] = 4.0 * lambda1; // φ₇
-        derivatives[[7, 1]] = -4.0 * lambda1; // φ₈
+        derivatives[[5, 1]] = 4.0 * lambda2; // φ₆
+        derivatives[[6, 1]] = 4.0 * (lambda1 - lambda3); // φ₇
+        derivatives[[7, 1]] = -4.0 * lambda4; // φ₈
         derivatives[[8, 1]] = 0.0; // φ₉
         derivatives[[9, 1]] = 4.0 * lambda4; // φ₁₀
 
-        // Derivatives with respect to ζ (lambda4 direction)
-        derivatives[[0, 2]] = 4.0f64.mul_add(lambda1, -1.0); // φ₁
+        // Derivatives with respect to ζ (lambda4 direction, dλ1/dζ = -1)
+        derivatives[[0, 2]] = 1.0 - 4.0 * lambda1; // φ₁
         derivatives[[1, 2]] = 0.0; // φ₂
         derivatives[[2, 2]] = 0.0; // φ₃
         derivatives[[3, 2]] = 4.0f64.mul_add(lambda4, -1.0); // φ₄
-        derivatives[[4, 2]] = 0.0; // φ₅
+        derivatives[[4, 2]] = -4.0 * lambda2; // φ₅
         derivatives[[5, 2]] = 0.0; // φ₆
         derivatives[[6, 2]] = -4.0 * lambda3; // φ₇
-        derivatives[[7, 2]] = 4.0 * lambda1; // φ₈
+        derivatives[[7, 2]] = 4.0 * (lambda1 - lambda4); // φ₈
         derivatives[[8, 2]] = 4.0 * lambda2; // φ₉
-        derivatives[[9, 2]] = 4.0 * (lambda3 - lambda4); // φ₁₀
+        derivatives[[9, 2]] = 4.0 * lambda3; // φ₁₀
 
         Ok(derivatives)
     }
@@ -262,9 +262,9 @@ impl GaussQuadrature {
 
     /// 4-point Gauss quadrature for quadratic elements
     fn gauss_points_quadratic() -> Vec<GaussPoint> {
-        let a = (5.0 - 3.0_f64.sqrt()) / 20.0;
-        let b = (5.0 + 3.0_f64.sqrt()) / 20.0;
-        let w_a = (1.0 / 6.0) * (5.0 / 12.0);
+        let a = (5.0 - 5.0_f64.sqrt()) / 20.0;
+        let b = (5.0 + 3.0 * 5.0_f64.sqrt()) / 20.0;
+        let w_a = 1.0 / 24.0;
 
         vec![
             // Point 1

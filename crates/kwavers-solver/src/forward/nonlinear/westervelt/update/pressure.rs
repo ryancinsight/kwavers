@@ -131,7 +131,9 @@ impl WesterveltFdtd {
             // Stable for all α ≥ 0.  See module-level doc for derivation.
             *p_next = if enable_absorption {
                 let alpha = medium.absorption(i, j, k).into_base();
-                p_propagated * (-alpha * c * dt).exp()
+                // Damping only `p_next` in leapfrog yields half-rate decay per step,
+                // so apply `exp(-2·α·c·Δt)` to match the prescribed attenuation α.
+                p_propagated * (-2.0 * alpha * c * dt).exp()
             } else {
                 p_propagated
             };

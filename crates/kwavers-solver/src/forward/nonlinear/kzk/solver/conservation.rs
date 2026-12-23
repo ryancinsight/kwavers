@@ -40,7 +40,7 @@ impl ConservationDiagnostics for KZKSolver {
             for j in 0..self.config.ny {
                 for t in 0..self.config.nt {
                     let p = self.pressure[[i, j, t]].re;
-                    pz += (rho0 * p / c0) * dv;
+                    pz += (p / c0) * dv;
                 }
             }
         }
