@@ -102,24 +102,25 @@ impl FractionalAbsorptionOperator {
         let mut h_abs = Array3::<f64>::zeros((nx, ny, nz));
         let mut h_disp = Array3::<f64>::zeros((nx, ny, nz));
 
+        let scale_c0_alpha0_dt = c0 * alpha0_np_m * dt;
+        let disp_scale = dispersion_factor * scale_c0_alpha0_dt;
         for i in 0..nx {
+            let kx2 = kx[i] * kx[i];
             for j in 0..ny {
+                let kxy2 = ky[j].mul_add(ky[j], kx2);
                 for k in 0..nz {
-                    let k_mag = kx[i]
-                        .mul_add(kx[i], ky[j].mul_add(ky[j], kz[k] * kz[k]))
-                        .sqrt();
+                    let k_mag = kz[k].mul_add(kz[k], kxy2).sqrt();
                     if k_mag == 0.0 {
                         h_abs[[i, j, k]] = 1.0;
                         h_disp[[i, j, k]] = 0.0;
                         continue;
                     }
 
-                    let absorption_argument = alpha0_np_m * k_mag.powf(y - 1.0) * c0 * dt;
-                    h_abs[[i, j, k]] = (-absorption_argument).exp();
-
-                    let omega_ref = c0 * k_mag;
-                    h_disp[[i, j, k]] =
-                        dispersion_factor * alpha0_np_m * k_mag.powf(y - 1.0) * omega_ref * dt;
+                    // Treeby & Cox (2010): α(ω) = α₀·ω^y with ω = c₀·|k|,
+                    // per-step attenuation = exp(-c₀·α₀·(c₀|k|)^y·Δt).
+                    let omega_y = (c0 * k_mag).powf(y);
+                    h_abs[[i, j, k]] = (-scale_c0_alpha0_dt * omega_y).exp();
+                    h_disp[[i, j, k]] = disp_scale * omega_y;
                 }
             }
         }
