@@ -289,19 +289,73 @@ where
     /// its configuration rather than from whatever the global RNG happened to
     /// draw that epoch.
     pub(crate) fn compute_bc_loss_internal(&self, epoch: usize) -> KwaversResult<Var<f32, B>> {
-        let (x_min, x_max, y_min, y_max, z_min, z_max) = self.geometry.bounding_box();
+        use crate::inverse::pinn::ml::wave_equation_3d::geometry::Geometry3D;
+        use rand::Rng;
 
         let n_bc_per_face = 100;
         let t_samples = 5;
 
         let mut rng =
             ChaCha8Rng::seed_from_u64(per_epoch_boundary_seed(self.config.boundary_seed, epoch));
-        let (bc_points_x, bc_points_y, bc_points_z, bc_points_t) = sample_boundary_points(
-            (x_min, x_max, y_min, y_max, z_min, z_max),
-            n_bc_per_face,
-            t_samples,
-            &mut rng,
-        );
+        let (bc_points_x, bc_points_y, bc_points_z, bc_points_t) = match &self.geometry {
+            Geometry3D::Spherical {
+                x_center,
+                y_center,
+                z_center,
+                radius,
+            } => {
+                let total = n_bc_per_face * 6;
+                let mut bx = Vec::with_capacity(total);
+                let mut by = Vec::with_capacity(total);
+                let mut bz = Vec::with_capacity(total);
+                let mut bt = Vec::with_capacity(total);
+                for _ in 0..total {
+                    let u: f64 = rng.gen_range(-1.0..=1.0);
+                    let phi: f64 = rng.gen_range(0.0..std::f64::consts::TAU);
+                    let s = (1.0 - u * u).max(0.0).sqrt();
+                    let (sin_p, cos_p) = phi.sin_cos();
+                    bx.push((x_center + radius * s * cos_p) as f32);
+                    by.push((y_center + radius * s * sin_p) as f32);
+                    bz.push((z_center + radius * u) as f32);
+                    bt.push(rng.gen::<f32>());
+                }
+                (bx, by, bz, bt)
+            }
+            Geometry3D::Cylindrical {
+                x_center,
+                y_center,
+                z_min,
+                z_max,
+                radius,
+            } => {
+                let total = n_bc_per_face * 6;
+                let mut bx = Vec::with_capacity(total);
+                let mut by = Vec::with_capacity(total);
+                let mut bz = Vec::with_capacity(total);
+                let mut bt = Vec::with_capacity(total);
+                let n_side = total * 2 / 3;
+                for idx in 0..total {
+                    let phi: f64 = rng.gen_range(0.0..std::f64::consts::TAU);
+                    let (sin_p, cos_p) = phi.sin_cos();
+                    if idx < n_side {
+                        bx.push((x_center + radius * cos_p) as f32);
+                        by.push((y_center + radius * sin_p) as f32);
+                        bz.push(rng.gen_range(*z_min..=*z_max) as f32);
+                    } else {
+                        let r = radius * rng.gen::<f64>().sqrt();
+                        bx.push((x_center + r * cos_p) as f32);
+                        by.push((y_center + r * sin_p) as f32);
+                        bz.push((if idx % 2 == 0 { *z_min } else { *z_max }) as f32);
+                    }
+                    bt.push(rng.gen::<f32>());
+                }
+                (bx, by, bz, bt)
+            }
+            Geometry3D::Rectangular { .. } | Geometry3D::MultiRegion { .. } => {
+                let bbox = self.geometry.bounding_box();
+                sample_boundary_points(bbox, n_bc_per_face, t_samples, &mut rng)
+            }
+        };
 
         let backend = B::default();
         let n = bc_points_x.len();

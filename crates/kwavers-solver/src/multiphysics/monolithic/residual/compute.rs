@@ -56,9 +56,11 @@ impl MonolithicCoupler {
 
             match ft {
                 UnifiedFieldType::Pressure => {
-                    let c2 = coeff.sound_speed * coeff.sound_speed;
+                    // Dimensionally consistent pressure rate [Pa/s] from ∂²p/∂t² = c²∇²p
+                    // over a single implicit step Δt: R = dt·c²·∇²p + Γ·μ_a·I.
+                    let c2_dt = coeff.sound_speed * coeff.sound_speed * dt;
                     laplacian_3d_into(&field_block, grid_dims, dx, dy, dz, &mut rate);
-                    scale_inplace(&mut rate, c2);
+                    scale_inplace(&mut rate, c2_dt);
 
                     if let Some(light_f) = light.as_ref() {
                         let gamma_mu_a = coeff.gruneisen * coeff.optical_absorption;
@@ -70,12 +72,15 @@ impl MonolithicCoupler {
                     }
                 }
                 UnifiedFieldType::LightFluence => {
+                    // Diffusion equation: ∂Φ/∂t = c_light · (D·∇²Φ − μ_a·Φ)
+                    let c_light = aequitas::systems::si::constants::SPEED_OF_LIGHT.into_base();
                     let d = coeff.optical_diffusion()?;
                     laplacian_3d_into(&field_block, grid_dims, dx, dy, dz, &mut rate);
-                    scale_inplace(&mut rate, d);
+                    scale_inplace(&mut rate, c_light * d);
+                    let c_mu_a = c_light * coeff.optical_absorption;
                     for (r_val, i_val) in rate.iter_mut().zip(field_block.iter()) {
                         {
-                            *r_val -= coeff.optical_absorption * i_val;
+                            *r_val -= c_mu_a * i_val;
                         };
                     }
                 }
