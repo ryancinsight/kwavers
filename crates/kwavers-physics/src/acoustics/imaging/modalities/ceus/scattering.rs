@@ -63,8 +63,8 @@ impl NonlinearScattering {
             VISCOSITY_WATER,
         )?;
 
-        // Nonlinear enhancement based on acoustic pressure
-        let pressure_factor = (acoustic_pressure / 100_000.0).min(1.0); // Normalize to 100 kPa
+        // Nonlinear enhancement based on acoustic pressure amplitude (handles signed instantaneous p).
+        let pressure_factor = (acoustic_pressure.abs() / 100_000.0).min(1.0); // Normalize to 100 kPa
 
         // Resonance enhancement
         let resonance_freq = population
@@ -141,13 +141,14 @@ impl HarmonicImaging {
             return 0.0;
         }
 
+        let d_phase = TWO_PI * frequency / sample_rate;
         let mut real = 0.0;
         let mut imag = 0.0;
 
         for (i, &sample) in signal.iter().enumerate() {
-            let phase = TWO_PI * frequency * i as f64 / sample_rate;
-            real += sample * phase.cos();
-            imag += sample * phase.sin();
+            let (s, c) = (d_phase * i as f64).sin_cos();
+            real += sample * c;
+            imag += sample * s;
         }
 
         real.hypot(imag) / n as f64
