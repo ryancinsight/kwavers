@@ -16,7 +16,7 @@ impl AcousticWaveModel for NonlinearWave {
     fn update_wave(
         &mut self,
         fields: &mut Array4<f64>,
-        _prev_pressure: &Array3<f64>,
+        prev_pressure: &Array3<f64>,
         source: &dyn Source,
         grid: &Grid,
         medium: &dyn Medium,
@@ -39,11 +39,11 @@ impl AcousticWaveModel for NonlinearWave {
             *dst = src * amplitude;
         }
 
-        // Update using the nonlinear wave equation
-        // Note: We pass a reference to avoid cloning, and the inner method is renamed
+        // Update using the 3-level k-space nonlinear wave equation
         let pressure_owned = pressure_view.to_contiguous();
-        let updated_pressure = self.update_wave_inner(
+        let updated_pressure = self.update_wave_with_prev(
             &pressure_owned,
+            prev_pressure,
             &source_term,
             medium,
             grid,
