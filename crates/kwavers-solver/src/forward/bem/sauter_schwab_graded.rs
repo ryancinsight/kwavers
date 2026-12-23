@@ -26,26 +26,37 @@
 //! therefore taken only on two consecutive gaps ([`settles`]): G(m − 1)
 //! meets [`GAP_TOLERANCE`] and G(m) is at most [`CONTRACTION`] of it. If
 //! the gaps go on contracting by half, the error of order m is below
-//! G(m) ≤ ½·[`GAP_TOLERANCE`]; in hill-climbs at phases 11.99 to 46.39
-//! the settled orders erred by at most 4.1e-6 (probed vertex pairs of size
-//! ratio 1.8 to 3.1 at phases 38.5 to 46.4; kwavers #1921). Gaps of the
-//! static moments alone, which settled the order before, do not do: on a
-//! vertex pair of aspects 2.99 and 1.68 and size ratio 9.6 the
-//! static errors rise from 9.4e-6 to 1.9e-5 over orders 13 to 15 while
-//! the static gaps contract (4.2e-5, 9.0e-6, 3.0e-6), so order 15 was
-//! settled 1.88e-5 off, and the next order, accepted on one oscillatory
-//! gap past phase 12, erred by 1.53e-5 at phase 27.19 (kwavers #1921).
-//! Order gaps cannot see such pseudo-convergence where the error stalls
-//! on a plateau, which vertex pairs of disparate size reach at high
-//! orders; those go to graded boxes ([`VERTEX_RATIO`]).
+//! G(m) ≤ ½·[`GAP_TOLERANCE`]. Past [`OSCILLATION_PHASE`] they need not:
+//! where a rule only just resolves the oscillation, the error can rise
+//! with the order while two gaps contract (pseudo-convergence). On a
+//! vertex pair of aspects 5.22 and 1.66 and size ratio 3.85 at phase
+//! 34.59 orders 12 to 17 err by 9.7e-6, 1.7e-5, 1.4e-5, 7.1e-6, 2.6e-6
+//! and 6.6e-7 while the gaps run 6.5e-5, 9.4e-6, 3.6e-6, 6.4e-6, 4.5e-6
+//! and 2.1e-6, so the two gaps ending at order 14 settled it 1.36e-5 off,
+//! 3.8 times its last gap; such pairs erred by up to 1.58e-5 from phase
+//! 23.3 on (kwavers #1921). Past that phase an order that two gaps settle
+//! is therefore confirmed by the next: it stands only if the gap to the
+//! next order does not grow, and the next order's moments are returned.
+//! Hill-climbs from those two pairs, and from them scaled to size ratios
+//! 2.5 and 3, at phases 12.38 to 46.39 then reach at most 5.7e-6, and
+//! random-start vertex climbs at 29.4 to 46.4 1.3e-6 (kwavers #1921).
+//! Gaps of the static moments alone, which settled the order
+//! before, do not do: on a vertex pair of aspects 2.99 and 1.68 and size
+//! ratio 9.6 the static errors rise from 9.4e-6 to 1.9e-5 over orders 13
+//! to 15 while the static gaps contract (4.2e-5, 9.0e-6, 3.0e-6), so order
+//! 15 was settled 1.88e-5 off, and the next order, accepted on one
+//! oscillatory gap past phase 12, erred by 1.53e-5 at phase 27.19
+//! (kwavers #1921).
 //!
 //! # The integration
 //!
 //! A probed pair ([`grading`]) forms the moments of the orders two and one
 //! below its own, m − 2 and m − 1, then of its own and up to
 //! `sauter_schwab::ESCALATION` higher orders in turn, and takes the first
-//! order m that the two gaps ending at it settle. Plain pairs keep the
-//! ladder's order up to [`OSCILLATION_PHASE`] and are probed past it.
+//! order m that the two gaps ending at it settle (past
+//! [`OSCILLATION_PHASE`], once the next order confirms it, and then the
+//! next order). Plain pairs keep the ladder's order up to
+//! [`OSCILLATION_PHASE`] and are probed past it.
 //!
 //! A pair that no order settles, a coincident pair past
 //! [`COINCIDENT_ASPECT`], an edge pair past [`EDGE_ASPECT`] or folded to
@@ -111,17 +122,14 @@ pub(crate) const EDGE_ASPECT: f64 = 3.0;
 /// boxes after the probe (kwavers #1921).
 pub(crate) const WEDGE_COSINE: f64 = 0.5;
 /// Ratio of the larger diameter of a vertex pair to the smaller past which
-/// it is integrated on graded boxes without a probe. Such pairs reach a
-/// plateau of the error at high orders that order gaps do not see: on
-/// vertex pairs of ratios 7.75 to 9.6 the static gaps contracted while the
-/// errors rose to 1.9e-5, and with the probe settling on the oscillatory
-/// gaps, hill-climbs from those pairs still reached 9.4e-6 at ratios 6.2
-/// to 10.5 (kwavers #1921). Over 280 random vertex pairs
-/// (ratios 1e-2 to 1e2, aspects up to 6) at ten phases from 0.5 to 46.39,
-/// 90 % to 100 % of the probes of the pairs past ratio 4 end on graded
-/// boxes below phase 12, where the boxes alone cost 0.80 to 0.95 of the
-/// probe; past phase 12 33 % to 97 % do, at 0.89 to 1.46 of the probe's
-/// cost (kwavers #1921).
+/// it is integrated on graded boxes without a probe, which then costs
+/// less: over 280 random vertex pairs (ratios 1e-2 to 1e2, aspects up to
+/// 6) at ten phases from 0.5 to 46.39, 90 % to 100 % of the probes of the
+/// pairs past ratio 4 end on graded boxes below phase 12, where the boxes
+/// alone cost 0.80 to 0.95 of the probe; past phase 12 33 % to 97 % do, at
+/// 0.89 to 1.46 of the probe's cost (kwavers #1921). Accuracy does not
+/// rest on the limit: the probe's gaps grade pairs that pseudo-converge
+/// below it too ([`settle`]).
 pub(crate) const VERTEX_RATIO: f64 = 4.0;
 /// Largest gap of the orders m − 2 and m − 1 at which a probed pair may
 /// take order m ([`settles`]).
@@ -132,7 +140,8 @@ pub(crate) const CONTRACTION: f64 = 0.5;
 /// Gap below which two orders agree to rounding whatever the gap
 /// before it ([`settles`]).
 pub(crate) const GAP_FLOOR: f64 = 1e-2 * PHASE_TOLERANCE;
-/// Phase k·(D_x + D_y) past which a plain pair is probed: the ladder's
+/// Phase k·(D_x + D_y) past which a plain pair is probed and a settled
+/// order is confirmed by the next ([`settle`]): the ladder's
 /// limits come from shape-regular pairs, and at the top of each band from
 /// order 11 on a jittered-cube edge pair of aspects 1.54 and 1.71 erred by
 /// 1.1e-5 to 1.3e-5 (9.5e-6 at 13.0), and a vertex pair (aspects 2.07 and
@@ -315,8 +324,12 @@ fn per_map(frame: &PairFrame, touch: Touch, wave: Wave, order: &SauterSchwab) ->
 /// The order of a probed pair (`orders` from `PairRules::orders_from`) at
 /// the wavenumber of `wave`: the first from its own (position [`BELOW`])
 /// up to `ESCALATION` above it that the gaps of its moments to the two
-/// orders below it [`settles`]; graded boxes otherwise. The gaps are those
-/// of the moments returned, at the pair's wavenumber: an order settled on
+/// orders below it [`settles`]; graded boxes otherwise. Past
+/// [`OSCILLATION_PHASE`] a settled order stands only if the gap to the
+/// next order does not grow, and that next order is returned: a vertex
+/// pair of size ratio 3.85 settled 1.36e-5 off on two contracting gaps
+/// at phase 34.59, where the next gap grew (kwavers #1921). The gaps are
+/// those of the moments returned, at the pair's wavenumber: an order settled on
 /// the static gaps erred by 1.88e-5 in the static moments on a vertex
 /// pair of size ratio 9.6, and the next order, accepted on one
 /// oscillatory gap, by 1.53e-5 at phase 27.19 (kwavers #1921).
@@ -326,8 +339,11 @@ pub(crate) fn settle(
     wave: Wave,
     orders: &[SauterSchwab],
 ) -> Settled {
+    let look_ahead = wave.k() * frame.span() > OSCILLATION_PHASE;
     let mut coarse: Option<Moments> = None;
     let mut coarse_gap = f64::INFINITY;
+    // The gap that settled the order before, awaiting the next order's.
+    let mut pending: Option<f64> = None;
     let mut own = None;
     for (at, rule) in orders.iter().enumerate().take(OWN + ESCALATION + 1) {
         // Only the own order's sub-maps are kept, for graded boxes.
@@ -340,8 +356,15 @@ pub(crate) fn settle(
         let fine = total.moments();
         if let Some(coarse) = &coarse {
             let fine_gap = gap(&fine, coarse, frame.block_scales(&fine));
-            if at >= OWN && settles(coarse_gap, fine_gap) {
+            if pending.is_some_and(|settled| fine_gap <= settled) {
                 return Settled::Order(at, Box::new(total));
+            }
+            pending = None;
+            if at >= OWN && settles(coarse_gap, fine_gap) {
+                if !look_ahead {
+                    return Settled::Order(at, Box::new(total));
+                }
+                pending = Some(fine_gap);
             }
             coarse_gap = fine_gap;
         }

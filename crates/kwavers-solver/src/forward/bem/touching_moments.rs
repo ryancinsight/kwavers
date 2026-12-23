@@ -96,6 +96,11 @@ impl Wave {
             inverse_k: 1.0 / k,
         }
     }
+
+    /// The wavenumber.
+    pub(crate) fn k(self) -> f64 {
+        self.k
+    }
 }
 
 impl Wave {

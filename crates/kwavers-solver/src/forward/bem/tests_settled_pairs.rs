@@ -247,3 +247,63 @@ fn vertex_pairs_of_disparate_size_meet_the_tolerance_at_high_phases() {
         assert_composite(&[case], &[phase], (24, 4), 0.1 * PHASE_TOLERANCE);
     }
 }
+
+/// Vertex pairs of size ratio 3.85 and 3.76 (aspects 5.22 and 1.66, and
+/// 5.23 and 1.60; normals about 14° apart), below the size-ratio limit,
+/// so probed: past phase 27 the error need not fall with the order, and
+/// at phase 34.59 orders 12 to 17 of the first err by 9.7e-6, 1.7e-5,
+/// 1.4e-5, 7.1e-6, 2.6e-6 and 6.6e-7 while their gaps run 6.5e-5, 9.4e-6,
+/// 3.6e-6, 6.4e-6, 4.5e-6 and 2.1e-6. The two gaps ending at order 14
+/// settled it 1.36e-5 off at 34.59 and 1.41e-5 at 36.0, and the second
+/// pair 1.58e-5 at 36.666 (kwavers #1921), where the next gap grew; with
+/// the next order's gap checked they reach graded boxes and err by 3e-9.
+/// The composite rules of orders 24 and 32 on 4³ and 6³ boxes and an
+/// adaptive reference agree to 1e-12 on them.
+#[test]
+fn probed_vertex_pairs_settle_no_order_whose_next_gap_grows() {
+    let x = |z: f64, x1: f64| {
+        [
+            [0.081_651_540_213_992_35, -0.083_145_452_350_032_83, z],
+            [x1, 0.391_100_840_746_576_1, 0.399_043_343_110_682_7],
+            [
+                -0.886_306_217_106_683,
+                0.459_644_788_011_571_94,
+                0.194_069_119_581_044,
+            ],
+        ]
+    };
+    let first = disparate(
+        "vertex pair of size ratio 3.85",
+        x(0.009_773_590_246_540_132, -0.864_514_380_529_5),
+        [
+            [
+                -0.608_684_609_211_753,
+                0.299_996_103_133_945_1,
+                3.648_374_656_693_466,
+            ],
+            [
+                -3.716_702_263_621_163_3,
+                2.274_170_426_845_295,
+                1.354_760_911_513_799_3,
+            ],
+        ],
+    );
+    let second = disparate(
+        "vertex pair of size ratio 3.76",
+        x(0.005_371_097_662_666_858, -0.863_848_752_221_004_9),
+        [
+            [
+                -0.770_701_250_472_626_9,
+                0.280_668_201_458_113_3,
+                3.648_374_656_693_466,
+            ],
+            [
+                -3.727_376_492_514_933,
+                2.274_170_426_845_295,
+                1.343_166_224_559_752_9,
+            ],
+        ],
+    );
+    assert_composite(&[first], &[34.59, 36.0], (24, 4), 0.1 * PHASE_TOLERANCE);
+    assert_composite(&[second], &[36.666], (24, 4), 0.1 * PHASE_TOLERANCE);
+}
