@@ -69,7 +69,7 @@ pub use core::{
     try_max_sound_speed_pointwise,
 };
 pub use interface::{find_interfaces, MediumInterfacePoint};
-pub use reference_speed::reference_sound_speed;
+pub use reference_speed::{reference_sound_speed, reference_sound_speed_with};
 pub use wrapper::{absorption_at, density_at, nonlinearity_at, sound_speed_at};
 
 /// Custom iterators for medium property traversal
