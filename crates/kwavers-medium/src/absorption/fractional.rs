@@ -27,33 +27,57 @@ impl FractionalLaplacian {
         Self { y, tau, c0 }
     }
 
-    /// Calculate absorption coefficient
+    /// Calculate absorption coefficient [Np/m]
+    ///
+    /// Under Stokes/thermoviscous scaling (`y = 1`, `τ = δ` [m²/s]):
+    /// `α(ω) = τ · ω^(y+1) / (2 · c₀³)`.
     #[must_use]
     pub fn absorption_at_frequency(&self, frequency: f64) -> f64 {
-        // α(ω) = τ * ω^y / (2 * c₀^3)
         let omega = TWO_PI * frequency;
-        self.tau * omega.powf(self.y) / (2.0 * self.c0.powi(3))
+        self.tau * omega.powf(self.y + 1.0) / (2.0 * self.c0.powi(3))
     }
 
-    /// Apply fractional Laplacian in k-space
+    /// Apply fractional Laplacian absorption in k-space over time step `dt` [s].
+    ///
+    /// Evaluates dimensionless attenuation `exp(-α(ω_k) · c₀ · dt)` where
+    /// `ω_k = c₀ · |k|`, matching [`Self::absorption_at_frequency`] on the
+    /// acoustic dispersion shell `|k| = ω/c₀`.
+    pub fn apply_k_space_step(
+        &self,
+        spectrum: &mut Array3<Complex<f64>>,
+        k_squared: &Array3<f64>,
+        dt: f64,
+    ) {
+        let c0 = self.c0;
+        let coeff = -0.5 * self.tau * c0.powf(self.y - 1.0) * dt;
+        let exponent = 0.5 * (self.y + 1.0);
+
+        zip_mut(spectrum.view_mut(), k_squared.view(), |s, &k2| {
+            if k2 > 0.0 {
+                let absorption = coeff * k2.powf(exponent);
+                *s *= absorption.exp();
+            }
+        });
+    }
+
+    /// Apply fractional Laplacian absorption in k-space at the given frequency.
+    ///
+    /// For time-stepping solvers, prefer [`Self::apply_k_space_step`] with explicit `dt`.
     pub fn apply_k_space(
         &self,
         spectrum: &mut Array3<Complex<f64>>,
         k_squared: &Array3<f64>,
         frequency: f64,
     ) {
-        let omega = TWO_PI * frequency;
+        let alpha = self.absorption_at_frequency(frequency);
+        let k0 = TWO_PI * frequency / self.c0;
+        let k0_sq = k0 * k0;
 
         zip_mut(spectrum.view_mut(), k_squared.view(), |s, &k2| {
-            if k2 > 0.0 {
-                // Fractional Laplacian operator: (-k²)^(y/2)
-                let fractional_term = k2.powf(self.y / 2.0);
-
-                // Absorption factor
-                let absorption = -self.tau * omega.powf(self.y + 1.0) * fractional_term;
-
-                // Apply as exponential decay
-                *s *= absorption.exp();
+            if k2 > 0.0 && k0_sq > 0.0 {
+                let scale = (k2 / k0_sq).powf(0.5 * (self.y + 1.0));
+                let attenuation = (-alpha * scale).exp();
+                *s *= attenuation;
             }
         });
     }
