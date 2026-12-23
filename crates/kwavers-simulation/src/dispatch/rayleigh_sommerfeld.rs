@@ -93,25 +93,38 @@ pub fn run(req: &SimulationRunRequest<'_>) -> KwaversResult<SimulationRunResult>
         .collect();
 
     let n_sensors = sensor_indices.len().max(1);
-    let z_eval = if let Some(&(_, _, k)) = sensor_indices.first() {
-        req.grid.origin[2] + k as f64 * req.grid.dz
-    } else {
-        req.grid.origin[2] + (req.grid.nz as f64 - 1.0) * req.grid.dz
-    };
+    let mut planes_by_k: std::collections::HashMap<usize, Array2<Complex64>> =
+        std::collections::HashMap::new();
+    for &(_, _, k) in &sensor_indices {
+        if planes_by_k.contains_key(&k) {
+            continue;
+        }
+        let z_eval = req.grid.origin[2] + k as f64 * req.grid.dz;
+        solver
+            .precompute_factors(z_eval)
+            .map_err(kwavers_core::error::KwaversError::InvalidInput)?;
+        let pressure_field = solver
+            .compute_field(&velocity, z_eval)
+            .map_err(kwavers_core::error::KwaversError::InvalidInput)?;
+        planes_by_k.insert(k, pressure_field);
+    }
 
-    solver
-        .precompute_factors(z_eval)
-        .map_err(kwavers_core::error::KwaversError::InvalidInput)?;
-    let pressure_field = solver
-        .compute_field(&velocity, z_eval)
-        .map_err(kwavers_core::error::KwaversError::InvalidInput)?;
-
+    let x_center = req.grid.origin[0] + 0.5 * (req.grid.nx as f64 - 1.0) * req.grid.dx;
+    let y_center = req.grid.origin[1] + 0.5 * (req.grid.ny as f64 - 1.0) * req.grid.dy;
+    let elem_width = aperture_width / n_elem_x as f64;
     let mut sensor_data = Array2::<f64>::zeros((n_sensors, 1));
-    for (idx, &(i, _j, _k)) in sensor_indices.iter().enumerate() {
+    for (idx, &(i, j, k)) in sensor_indices.iter().enumerate() {
+        let pressure_field = &planes_by_k[&k];
+        let [pf_nx, pf_ny] = pressure_field.shape();
         let x_phys = req.grid.origin[0] + i as f64 * req.grid.dx;
-        let elem_width = aperture_width / n_elem_x as f64;
-        let col = ((x_phys / elem_width) as usize).min(n_elem_x.saturating_sub(1));
-        sensor_data[[idx, 0]] = pressure_field[[col, 0]].norm();
+        let y_phys = req.grid.origin[1] + j as f64 * req.grid.dy;
+        let col = (((x_phys - x_center) / elem_width + 0.5 * (pf_nx as f64 - 1.0)).round()
+            as isize)
+            .clamp(0, pf_nx.saturating_sub(1) as isize) as usize;
+        let row = (((y_phys - y_center) / req.grid.dy + 0.5 * (pf_ny as f64 - 1.0)).round()
+            as isize)
+            .clamp(0, pf_ny.saturating_sub(1) as isize) as usize;
+        sensor_data[[idx, 0]] = pressure_field[[col, row]].norm();
     }
 
     let sensor_data = trim_initial_recorder_sample(sensor_data, 1, req.record_start_index);
