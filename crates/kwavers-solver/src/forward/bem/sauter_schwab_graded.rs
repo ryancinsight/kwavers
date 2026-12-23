@@ -78,6 +78,15 @@
 //! along the needle, where order 7 left the oscillation 1.016e-5 off
 //! just below phase 12 (kwavers #1921).
 //!
+//! Elements that cross each other away from their shared vertex or edge
+//! (a self-intersecting surface, which a closed boundary is not) are
+//! outside these rules: the kernel is then singular along the crossing,
+//! inside the angular cube, where no sub-map regularises it. A vertex pair
+//! of two obtuse slivers (aspects 13.2 and 11.0) whose trial edge pierces
+//! the test element 0.055 from the shared vertex errs by 3.3e-5 on graded
+//! boxes below phase 12, while such pairs that do not cross err by at most
+//! 3.7e-7 (kwavers #1921).
+//!
 //! # References
 //!
 //! - Sauter, S.A. & Schwab, C. (2011). *Boundary Element Methods*. Springer,
