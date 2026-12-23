@@ -106,19 +106,19 @@ impl SubgridAveraging {
                                     .min((nz - 1) as isize)
                                     as usize;
 
-                                let geom_weight = geometry[[ii, jj, kk]];
                                 let prop_val = property[[ii, jj, kk]];
+                                let weight = 1.0;
 
                                 if self.config.harmonic_average {
                                     // Harmonic averaging (better for impedance)
                                     if prop_val.abs() > 1e-10 {
-                                        sum += geom_weight / prop_val;
-                                        weight_sum += geom_weight;
+                                        sum += weight / prop_val;
+                                        weight_sum += weight;
                                     }
                                 } else {
                                     // Arithmetic averaging
-                                    sum += geom_weight * prop_val;
-                                    weight_sum += geom_weight;
+                                    sum += weight * prop_val;
+                                    weight_sum += weight;
                                 }
                             }
                         }

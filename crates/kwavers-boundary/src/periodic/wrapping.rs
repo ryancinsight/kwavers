@@ -38,6 +38,9 @@ impl PeriodicBoundaryCondition {
         }
 
         let nx = field.shape()[0];
+        if nx < 2 {
+            return;
+        }
         let phase = self.config.bloch_phase[0];
         let scale = if phase.abs() < 1e-12 {
             1.0
@@ -59,6 +62,9 @@ impl PeriodicBoundaryCondition {
         }
 
         let ny = field.shape()[1];
+        if ny < 2 {
+            return;
+        }
         let phase = self.config.bloch_phase[1];
         let scale = if phase.abs() < 1e-12 {
             1.0
@@ -80,6 +86,9 @@ impl PeriodicBoundaryCondition {
         }
 
         let nz = field.shape()[2];
+        if nz < 2 {
+            return;
+        }
         let phase = self.config.bloch_phase[2];
         let scale = if phase.abs() < 1e-12 {
             1.0

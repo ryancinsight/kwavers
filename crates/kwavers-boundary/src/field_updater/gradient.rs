@@ -48,54 +48,60 @@ impl GradientFieldUpdater {
         let (nx, ny, nz) = (dims[0], dims[1], dims[2]);
         let (dx, dy, dz) = (spacing[0], spacing[1], spacing[2]);
 
-        // X-gradient — interior
-        for i in 1..nx - 1 {
-            for j in 0..ny {
-                for k in 0..nz {
-                    self.grad_x[[i, j, k]] =
-                        (field[[i + 1, j, k]] - field[[i - 1, j, k]]) / (2.0 * dx);
+        // X-gradient
+        if nx >= 2 {
+            for i in 1..nx - 1 {
+                for j in 0..ny {
+                    for k in 0..nz {
+                        self.grad_x[[i, j, k]] =
+                            (field[[i + 1, j, k]] - field[[i - 1, j, k]]) / (2.0 * dx);
+                    }
                 }
             }
-        }
-        // X boundaries (one-sided)
-        for j in 0..ny {
-            for k in 0..nz {
-                self.grad_x[[0, j, k]] = (field[[1, j, k]] - field[[0, j, k]]) / dx;
-                self.grad_x[[nx - 1, j, k]] = (field[[nx - 1, j, k]] - field[[nx - 2, j, k]]) / dx;
+            for j in 0..ny {
+                for k in 0..nz {
+                    self.grad_x[[0, j, k]] = (field[[1, j, k]] - field[[0, j, k]]) / dx;
+                    self.grad_x[[nx - 1, j, k]] =
+                        (field[[nx - 1, j, k]] - field[[nx - 2, j, k]]) / dx;
+                }
             }
         }
 
-        // Y-gradient — interior
-        for i in 0..nx {
-            for j in 1..ny - 1 {
-                for k in 0..nz {
-                    self.grad_y[[i, j, k]] =
-                        (field[[i, j + 1, k]] - field[[i, j - 1, k]]) / (2.0 * dy);
+        // Y-gradient
+        if ny >= 2 {
+            for i in 0..nx {
+                for j in 1..ny - 1 {
+                    for k in 0..nz {
+                        self.grad_y[[i, j, k]] =
+                            (field[[i, j + 1, k]] - field[[i, j - 1, k]]) / (2.0 * dy);
+                    }
                 }
             }
-        }
-        // Y boundaries
-        for i in 0..nx {
-            for k in 0..nz {
-                self.grad_y[[i, 0, k]] = (field[[i, 1, k]] - field[[i, 0, k]]) / dy;
-                self.grad_y[[i, ny - 1, k]] = (field[[i, ny - 1, k]] - field[[i, ny - 2, k]]) / dy;
+            for i in 0..nx {
+                for k in 0..nz {
+                    self.grad_y[[i, 0, k]] = (field[[i, 1, k]] - field[[i, 0, k]]) / dy;
+                    self.grad_y[[i, ny - 1, k]] =
+                        (field[[i, ny - 1, k]] - field[[i, ny - 2, k]]) / dy;
+                }
             }
         }
 
-        // Z-gradient — interior
-        for i in 0..nx {
-            for j in 0..ny {
-                for k in 1..nz - 1 {
-                    self.grad_z[[i, j, k]] =
-                        (field[[i, j, k + 1]] - field[[i, j, k - 1]]) / (2.0 * dz);
+        // Z-gradient
+        if nz >= 2 {
+            for i in 0..nx {
+                for j in 0..ny {
+                    for k in 1..nz - 1 {
+                        self.grad_z[[i, j, k]] =
+                            (field[[i, j, k + 1]] - field[[i, j, k - 1]]) / (2.0 * dz);
+                    }
                 }
             }
-        }
-        // Z boundaries
-        for i in 0..nx {
-            for j in 0..ny {
-                self.grad_z[[i, j, 0]] = (field[[i, j, 1]] - field[[i, j, 0]]) / dz;
-                self.grad_z[[i, j, nz - 1]] = (field[[i, j, nz - 1]] - field[[i, j, nz - 2]]) / dz;
+            for i in 0..nx {
+                for j in 0..ny {
+                    self.grad_z[[i, j, 0]] = (field[[i, j, 1]] - field[[i, j, 0]]) / dz;
+                    self.grad_z[[i, j, nz - 1]] =
+                        (field[[i, j, nz - 1]] - field[[i, j, nz - 2]]) / dz;
+                }
             }
         }
     }
@@ -154,12 +160,24 @@ impl GradientFieldUpdater {
 
         let mut div = Array3::zeros([nx, ny, nz]);
 
-        for i in 1..nx - 1 {
-            for j in 1..ny - 1 {
-                for k in 1..nz - 1 {
-                    let dvx_dx = (vx[[i + 1, j, k]] - vx[[i - 1, j, k]]) / (2.0 * dx);
-                    let dvy_dy = (vy[[i, j + 1, k]] - vy[[i, j - 1, k]]) / (2.0 * dy);
-                    let dvz_dz = (vz[[i, j, k + 1]] - vz[[i, j, k - 1]]) / (2.0 * dz);
+        for i in 0..nx {
+            for j in 0..ny {
+                for k in 0..nz {
+                    let dvx_dx = if nx >= 3 && i > 0 && i + 1 < nx {
+                        (vx[[i + 1, j, k]] - vx[[i - 1, j, k]]) / (2.0 * dx)
+                    } else {
+                        0.0
+                    };
+                    let dvy_dy = if ny >= 3 && j > 0 && j + 1 < ny {
+                        (vy[[i, j + 1, k]] - vy[[i, j - 1, k]]) / (2.0 * dy)
+                    } else {
+                        0.0
+                    };
+                    let dvz_dz = if nz >= 3 && k > 0 && k + 1 < nz {
+                        (vz[[i, j, k + 1]] - vz[[i, j, k - 1]]) / (2.0 * dz)
+                    } else {
+                        0.0
+                    };
 
                     div[[i, j, k]] = dvx_dx + dvy_dy + dvz_dz;
                 }
