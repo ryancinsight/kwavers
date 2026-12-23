@@ -98,14 +98,14 @@ fn test_conformity_score_computation() {
 }
 
 #[test]
-fn even_conformity_median_preserves_prediction_precision() {
+fn even_conformity_linf_preserves_prediction_precision() {
     let lower = 1.0_f32;
     let upper = f32::from_bits(lower.to_bits() + 1);
     let prediction = Array2::from_elem((1, 2), 0.0_f32);
     let target = Array2::from_shape_vec((1, 2), vec![lower, upper]).unwrap();
 
     let score = MlConformalPredictor::compute_conformity_score(&prediction, &target).unwrap();
-    let expected = (lower + upper) / 2.0_f32;
+    let expected = upper;
 
     assert_eq!(
         score.to_bits(),

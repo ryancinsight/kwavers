@@ -152,7 +152,7 @@ impl PhysicsInformedLoss {
             }
         }
 
-        loss / (2.0 * ((nx - 1) * ny + nx * (ny - 1)) as f64)
+        loss / ((nx - 1) * ny + nx * (ny - 1)) as f64
     }
 
     /// Compute total loss: `L_total = λ_data(t)·L_data + λ_physics(t)·L_physics`.
@@ -203,8 +203,10 @@ impl PhysicsInformedLoss {
             WeightSchedule::Exponential { decay_rate } => {
                 let decay_factor = (-decay_rate * self.current_epoch as f64).exp();
                 lambda_physics = self.config.lambda_physics_init * decay_factor;
-                lambda_data =
-                    lambda_physics.mul_add(1.0 - decay_factor, self.config.lambda_data_init);
+                lambda_data = self
+                    .config
+                    .lambda_physics_init
+                    .mul_add(1.0 - decay_factor, self.config.lambda_data_init);
             }
             WeightSchedule::Linear { total_epochs } => {
                 let epoch_frac = (self.current_epoch as f64) / (total_epochs as f64);

@@ -187,10 +187,18 @@ impl SaftProcessor {
                             let sample =
                                 Self::extract_rf_sample(&rf_data_f64, element_idx, sample_idx);
 
-                            let apod =
-                                Self::compute_apodization_weight(tx_idx, rx_idx, num_tx * num_rx);
+                            let apod = Self::compute_apodization_weight(
+                                tx_idx,
+                                rx_idx,
+                                (num_tx + num_rx).div_ceil(2),
+                            );
 
-                            let (i_comp, q_comp) = Self::demodulate(sample, center_frequency, tof);
+                            // Real RF sampled at round(tof * fs) is already aligned
+                            // to the scatterer carrier phase; only rotate by any
+                            // sub-sample rounding residual to avoid de-phasing pairs.
+                            let residual_tof = sample_idx as f64 / sampling_frequency - tof;
+                            let (i_comp, q_comp) =
+                                Self::demodulate(sample, center_frequency, residual_tof);
 
                             sum_i += apod * i_comp;
                             sum_q += apod * q_comp;

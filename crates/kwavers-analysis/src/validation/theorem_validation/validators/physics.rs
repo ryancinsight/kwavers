@@ -29,10 +29,15 @@ impl TheoremValidator {
         let mut max_error: f64 = 0.0;
         let mut total_error = 0.0;
 
+        let omega0 = frequencies[0];
+        let tan_factor = (alpha_power * PI / 2.0).tan();
+
         for (i, (&omega, &measured_disp)) in frequencies.iter().zip(dispersion.iter()).enumerate() {
-            let tan_factor = (alpha_power * PI / 2.0).tan();
-            let theoretical_disp =
-                ((2.0 * alpha_0 / PI) * omega.powf(alpha_power)).mul_add(tan_factor, sound_speed);
+            // Waters et al. (2000) / Treeby & Cox (2010) Eq. 12:
+            //   1/c(ω) - 1/c(ω₀) = α₀ tan(πy/2) (ω^{y-1} - ω₀^{y-1})
+            let inv_c = 1.0 / sound_speed
+                + alpha_0 * tan_factor * (omega.powf(alpha_power - 1.0) - omega0.powf(alpha_power - 1.0));
+            let theoretical_disp = 1.0 / inv_c;
 
             let error = (theoretical_disp - measured_disp).abs() / sound_speed.abs().max(1e-10);
             max_error = max_error.max(error);
@@ -50,7 +55,7 @@ impl TheoremValidator {
         } else {
             total_error / frequencies.len() as f64
         };
-        let passed = max_error < 0.1;
+        let passed = max_error < 0.05;
 
         TheoremValidation {
             theorem: "Kramers-Kronig Relations".to_owned(),
