@@ -357,13 +357,13 @@ fn cube_pairs() -> Vec<Case> {
 
 /// The touching pairs of a right-isosceles cube mesh meet the tolerance
 /// against order 32 at every switch up to phase 16.3, and only those whose
-/// static gaps do not settle their own order (7 of 39) leave the plain
+/// gaps do not settle their own order (7 of 39) leave the plain
 /// rule of that order: the others equal it to rounding. The former 4-D
 /// rules erred by up to 2.7e-4 on such pairs (kwavers #1921).
 #[test]
 fn right_isosceles_cube_pairs_meet_the_tolerance_and_leave_the_ladder_only_when_flagged() {
     use crate::forward::bem::sauter_schwab::BELOW;
-    use crate::forward::bem::sauter_schwab_graded::{grading, settle_statics, Grading, Settled};
+    use crate::forward::bem::sauter_schwab_graded::{grading, settle, Grading, Settled};
     use crate::forward::bem::touching_moments::{PairFrame, Wave};
     let cases = cube_pairs();
     let reference = SauterSchwab::new(32).unwrap();
@@ -381,7 +381,7 @@ fn right_isosceles_cube_pairs_meet_the_tolerance_and_leave_the_ladder_only_when_
         let plain = singular_moments(1.0, &x, &y, orders, order.points(touch), flat_self);
         let frame = PairFrame::new(&x, &y, orders, flat_self);
         let probed = matches!(grading(&x, &y, touch, orders), Grading::Probed { .. });
-        let settled = settle_statics(&frame, touch, Wave::new(1.0), rules.orders_from(shaped));
+        let settled = settle(&frame, touch, Wave::new(1.0), rules.orders_from(shaped));
         let flag = probed && !matches!(settled, Settled::Order(BELOW, _));
         let got = pair_moments(1.0, &x, &y, relation, rules);
         if flag {

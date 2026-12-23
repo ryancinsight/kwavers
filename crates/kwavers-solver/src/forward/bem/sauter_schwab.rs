@@ -125,8 +125,8 @@ pub(crate) const BELOW: usize = 2;
 pub(crate) const SHAPED_PHASE: f64 = 1.05;
 
 /// The Sauter–Schwab rules of every angular order from [`BELOW`] below the
-/// ladder up to [`ESCALATION`] + 1 orders past the one that the largest
-/// phase of a mesh needs (the last one only checks the one below it).
+/// ladder up to [`ESCALATION`] orders past the one that the largest phase
+/// of a mesh needs.
 #[derive(Debug, Clone)]
 pub(crate) struct SauterSchwabLadder {
     /// `rules[i]` has the order `ANGULAR_LADDER[0].0 − BELOW + i`, or the
@@ -158,11 +158,11 @@ impl<'a> PairRules<'a> {
 
     /// The orders from [`BELOW`] below the pair's own (`shaped`: for a
     /// pair past the regular aspect, which is then at position [`BELOW`])
-    /// up to [`ESCALATION`] + 1 above it.
+    /// up to [`ESCALATION`] above it.
     #[must_use]
     pub(crate) fn orders_from(&self, shaped: bool) -> &'a [SauterSchwab] {
         let at = self.position(shaped);
-        &self.rules[at.saturating_sub(BELOW)..(at + ESCALATION + 2).min(self.rules.len())]
+        &self.rules[at.saturating_sub(BELOW)..(at + ESCALATION + 1).min(self.rules.len())]
     }
 
     /// Whether the pair may leave the plain rule of its order.
@@ -198,7 +198,7 @@ impl SauterSchwabLadder {
             ANGULAR_LADDER.len() - 1
         });
         let first = ANGULAR_LADDER[0].0 - BELOW;
-        let rules = (first..=ANGULAR_LADDER[top].0 + ESCALATION + 1)
+        let rules = (first..=ANGULAR_LADDER[top].0 + ESCALATION)
             .map(SauterSchwab::new)
             .collect::<KwaversResult<_>>()?;
         Ok(Self {

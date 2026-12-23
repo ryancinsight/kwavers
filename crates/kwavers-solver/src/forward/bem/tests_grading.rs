@@ -89,7 +89,7 @@ fn folds_take_one_path_in_any_orientation() {
 
 /// Every touching pair on a cube's surface mesh of right-angled isosceles
 /// triangles (aspect 2, from split squares) is probed or plain, never
-/// partitioned outright: the static gaps pick the few that need more than
+/// partitioned outright: the gaps pick the few that need more than
 /// the ladder's order (`tests_touching_pairs.rs`).
 #[test]
 fn right_isosceles_cube_pairs_are_not_partitioned_outright() {
@@ -118,7 +118,7 @@ fn right_isosceles_cube_pairs_are_not_partitioned_outright() {
     assert!(count > 1000, "{count} pairs");
 }
 
-/// Two consecutive static gaps settle an order only when the first meets
+/// Two consecutive gaps settle an order only when the first meets
 /// the tolerance and the second contracts to at most half of it. The gaps
 /// of an edge pair folded to 65° (aspects 2.66 and 4.52) grow from 8.9e-6
 /// to 9.4e-6 at orders 15 and 16, where the orders err by 1.7e-5 and
@@ -127,7 +127,7 @@ fn right_isosceles_cube_pairs_are_not_partitioned_outright() {
 /// of 2.7e-5; one gap alone never settles an order; and gaps at rounding
 /// settle whatever their ratio (kwavers #1921).
 #[test]
-fn consecutive_static_gaps_settle_an_order_only_when_they_contract() {
+fn consecutive_gaps_settle_an_order_only_when_they_contract() {
     assert!(settles(8.9e-6, 4.4e-6));
     assert!(!settles(8.86e-6, 9.43e-6));
     assert!(!settles(8.9e-6, 4.5e-6));

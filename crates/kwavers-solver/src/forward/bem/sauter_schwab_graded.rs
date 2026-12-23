@@ -17,43 +17,31 @@
 //! Every assembled output of a pair, the 27 barycentric moments of S, K
 //! and K' (`touching_moments.rs`), is controlled in the norm of the BEM
 //! tests' pair error: the largest entry error of a kernel's block against
-//! its largest entry. The near-singularity is static (k = 0) in origin, and
-//! its error shows in the static moments, which are real and cost 0.36 of
-//! the oscillatory ones per point. The static gap G(m) of the orders m − 1
-//! and m (all 27 static moments, [`static_gap`]) alone does not bound the
-//! error of order m: where the convergence in the order stalls, two
-//! consecutive orders agree while both err, and an order accepted on one
-//! gap erred by up to 3.1 times it (2.3e-5 on an edge pair folded to a
-//! wedge of 10.8°; kwavers #1921). Order m is therefore taken only on two
-//! consecutive gaps ([`settles`]): G(m − 1) meets [`GAP_TOLERANCE`] and
-//! G(m) is at most [`CONTRACTION`] of it. If the gaps go on contracting by
-//! half, the error of order m is below G(m) ≤ ½·[`GAP_TOLERANCE`]. The
-//! gaps need not contract monotonically, and then a settled order errs by
-//! more than its fine gap: on a vertex pair of aspects 2.87 and 5.25 the
-//! static errors of orders 11 to 14 are 8.9e-6, 4.3e-6, 5.6e-6 and 2.0e-6,
-//! the gaps G(12) = 9.7e-6 and G(13) = 4.8e-6 settle order 13, and it errs
-//! by 5.6e-6 in the static moments (past phase 12, where it is settled,
-//! the check below returns order 14, 1.6e-6 off). Below phase 12, where a
-//! pair's own order is 7, the settled orders 7 to 10 erred by at most
-//! 1.4e-6 in every settle probe (kwavers #1921). The oscillatory
-//! error at the top of a band is the ladder's (below 6e-6 on shape-regular
-//! pairs).
+//! its largest entry. An order is accepted only on gaps of the moments it
+//! returns, at the pair's wavenumber. The gap G(m) of the orders m − 1 and
+//! m alone does not bound the error of order m: where the convergence in
+//! the order stalls, two consecutive orders agree while both err, and an
+//! order accepted on one gap erred by up to 3.1 times it (2.3e-5 on an
+//! edge pair folded to a wedge of 10.8°; kwavers #1921). Order m is
+//! therefore taken only on two consecutive gaps ([`settles`]): G(m − 1)
+//! meets [`GAP_TOLERANCE`] and G(m) is at most [`CONTRACTION`] of it. If
+//! the gaps go on contracting by half, the error of order m is below
+//! G(m) ≤ ½·[`GAP_TOLERANCE`]. Gaps of the static moments alone do not
+//! do: on a vertex pair of aspects 2.99 and 1.68 and size ratio 9.6 the
+//! static errors rise from 9.4e-6 to 1.9e-5 over orders 13 to 15 while
+//! the static gaps contract (4.2e-5, 9.0e-6, 3.0e-6), so order 15 was
+//! settled 1.88e-5 off, and the next order, accepted on one oscillatory
+//! gap past phase 12, erred by 1.53e-5 at phase 27.19 (kwavers #1921).
 //!
 //! # The integration
 //!
-//! A probed pair ([`grading`]) forms the static moments of the orders two
-//! and one below its own, m − 2 and m − 1, then of its own and up to
+//! A probed pair ([`grading`]) forms the moments of the orders two and one
+//! below its own, m − 2 and m − 1, then of its own and up to
 //! `sauter_schwab::ESCALATION` higher orders in turn, and takes the first
-//! order m that the two gaps ending at it settle. An order can be settled
-//! only when the gap before it meets the tolerance, so only then are its
-//! oscillatory moments formed, in the same pass as its static ones. Past
-//! [`OSCILLATION_PHASE`] the moments by the settled order (or by the
-//! ladder's, for a plain pair) are checked against the next order's,
-//! which are returned when they agree within [`GAP_TOLERANCE`]: the
-//! oscillatory error is then controlled too. The ladder holds one order
-//! past the highest that a pair can settle, so every order is checked.
+//! order m that the two gaps ending at it settle. Plain pairs keep the
+//! ladder's order up to [`OSCILLATION_PHASE`] and are probed past it.
 //!
-//! A pair that no order settles, whose check fails, a coincident pair past
+//! A pair that no order settles, a coincident pair past
 //! [`COINCIDENT_ASPECT`], an edge pair past [`EDGE_ASPECT`] or folded to
 //! a wedge sharper than 60° ([`WEDGE_COSINE`]), or a pair with an element
 //! past [`PARTITION_ASPECT`], is integrated on graded boxes: a box's
@@ -84,7 +72,7 @@ use kwavers_math::fft::Complex64;
 
 use super::geometry::{dot, norm_sq, scale, sub, FlatTriangle};
 use super::sauter_schwab::{AngularRule, PairRules, SauterSchwab, Touch, BELOW, ESCALATION};
-use super::touching_moments::{gap, Both, Moments, PairFrame, Radial, Static, Sums, Wave};
+use super::touching_moments::{gap, Moments, PairFrame, Radial, Sums, Wave};
 use super::triangle_rules::PHASE_TOLERANCE;
 
 /// `[S, K, K']` pair moments, `[kernel][test node][trial node]`.
@@ -117,21 +105,20 @@ pub(crate) const EDGE_ASPECT: f64 = 3.0;
 /// such probed mesh pairs (89 % to 100 % of random ones) reach graded
 /// boxes after the probe (kwavers #1921).
 pub(crate) const WEDGE_COSINE: f64 = 0.5;
-/// Largest static gap ([`static_gap`]) of the orders m − 2 and m − 1 at
-/// which a probed pair may take order m ([`settles`]).
+/// Largest gap of the orders m − 2 and m − 1 at which a probed pair may
+/// take order m ([`settles`]).
 pub(crate) const GAP_TOLERANCE: f64 = PHASE_TOLERANCE;
-/// Largest ratio of the static gap of the orders m − 1 and m to the gap
-/// before it at which a probed pair takes order m ([`settles`]).
+/// Largest ratio of the gap of the orders m − 1 and m to the gap before
+/// it at which a probed pair takes order m ([`settles`]).
 pub(crate) const CONTRACTION: f64 = 0.5;
-/// Static gap below which two orders agree to rounding whatever the gap
+/// Gap below which two orders agree to rounding whatever the gap
 /// before it ([`settles`]).
 pub(crate) const GAP_FLOOR: f64 = 1e-2 * PHASE_TOLERANCE;
-/// Phase k·(D_x + D_y) past which a pair's moments by its order are checked
-/// against the next order's, which are returned: the ladder's limits come
-/// from shape-regular pairs, and at the top of each band from order 11 on a
-/// jittered-cube edge pair of aspects 1.54 and 1.71 erred by 1.1e-5 to
-/// 1.3e-5 (9.5e-6 at 13.0), and a vertex pair (aspects 2.07 and 1.31) by
-/// up to 2.0e-5 at 34.6 (kwavers #1921).
+/// Phase k·(D_x + D_y) past which a plain pair is probed: the ladder's
+/// limits come from shape-regular pairs, and at the top of each band from
+/// order 11 on a jittered-cube edge pair of aspects 1.54 and 1.71 erred by
+/// 1.1e-5 to 1.3e-5 (9.5e-6 at 13.0), and a vertex pair (aspects 2.07 and
+/// 1.31) by up to 2.0e-5 at 34.6 (kwavers #1921).
 pub(crate) const OSCILLATION_PHASE: f64 = 12.0;
 /// Summed halving differences, against the pair's moments, at which the
 /// partition stops. A box's difference estimates the error of its own rule;
@@ -155,7 +142,7 @@ pub(crate) enum Grading {
     /// By the ladder's order for its phase.
     Plain,
     /// By its order (shaped: for its phase times `SHAPED_PHASE`) or a
-    /// higher one, or on graded boxes, as the static gaps say.
+    /// higher one, or on graded boxes, as the gaps of its moments say.
     Probed { shaped: bool },
     /// On graded boxes.
     Partitioned,
@@ -209,22 +196,14 @@ pub(crate) fn grading(
     }
 }
 
-/// The static gap of the static moments `fine` and `coarse` of the pair
-/// `frame`: their largest difference in the norm of [`gap`], against the
-/// blocks of `fine`.
-#[must_use]
-pub(crate) fn static_gap(frame: &PairFrame, fine: &Moments<f64>, coarse: &Moments<f64>) -> f64 {
-    gap(fine, coarse, frame.block_scales(fine))
-}
-
-/// Whether the static gaps `coarse`, of the orders m − 2 and m − 1, and
-/// `fine`, of m − 1 and m, settle order m: `coarse` meets
-/// [`GAP_TOLERANCE`] and `fine` is at most [`CONTRACTION`] of it (or below
-/// [`GAP_FLOOR`]). One gap alone does not bound the error: where the
-/// convergence in the order stalls, consecutive orders agree while both
-/// err (an escalation accepted on one gap erred by 3.1 times it, 2.3e-5;
-/// kwavers #1921). Where the gaps contract by at least half from order to
-/// order, the error of order m is below `fine` ≤ ½·[`GAP_TOLERANCE`].
+/// Whether the gaps `coarse`, of the orders m − 2 and m − 1, and `fine`,
+/// of m − 1 and m, settle order m: `coarse` meets [`GAP_TOLERANCE`] and
+/// `fine` is at most [`CONTRACTION`] of it (or below [`GAP_FLOOR`]). One
+/// gap alone does not bound the error: where the convergence in the order
+/// stalls, consecutive orders agree while both err (an escalation accepted
+/// on one gap erred by 3.1 times it, 2.3e-5; kwavers #1921). Where the
+/// gaps contract by at least half from order to order, the error of order
+/// m is below `fine` ≤ ½·[`GAP_TOLERANCE`].
 #[must_use]
 pub(crate) fn settles(coarse: f64, fine: f64) -> bool {
     coarse <= GAP_TOLERANCE && fine <= (CONTRACTION * coarse).max(GAP_FLOOR)
@@ -232,7 +211,8 @@ pub(crate) fn settles(coarse: f64, fine: f64) -> bool {
 
 /// The moments of the touching pair `frame` (relation `touch`) at the
 /// wavenumber `k`, integrated as `grading` says with the pair's orders
-/// `rules`, in the elements' own vertex orders.
+/// `rules`, in the elements' own vertex orders. Past
+/// [`OSCILLATION_PHASE`] a plain pair is probed.
 #[must_use]
 pub(crate) fn touching_moments(
     frame: &PairFrame,
@@ -250,41 +230,29 @@ pub(crate) fn touching_moments(
         Grading::Probed { shaped: true } | Grading::Partitioned
     );
     let orders = rules.orders_from(shaped);
-    let (at, total) = match grading {
-        Grading::Plain => (OWN, frame.moments(wave, orders[OWN].points(touch))),
-        Grading::Probed { .. } => match settle_statics(frame, touch, wave, orders) {
-            Settled::Order(at, maps) => (at, maps.into_iter().sum()),
-            Settled::Partition(maps) => return graded(frame, touch, wave, &orders[OWN], maps),
+    match grading {
+        Grading::Plain if k * frame.span() <= OSCILLATION_PHASE => {
+            frame.permute(&frame.moments(wave, orders[OWN].points(touch)))
+        }
+        Grading::Plain | Grading::Probed { .. } => match settle(frame, touch, wave, orders) {
+            Settled::Order(at, total) => {
+                debug_assert!(at >= OWN, "an order below the pair's own settled");
+                frame.permute(&total)
+            }
+            Settled::Partition(maps) => graded(frame, touch, wave, &orders[OWN], maps),
         },
-        Grading::Partitioned => return graded(frame, touch, wave, &orders[OWN], None),
-    };
-    if k * frame.span() <= OSCILLATION_PHASE {
-        return frame.permute(&total);
+        Grading::Partitioned => graded(frame, touch, wave, &orders[OWN], None),
     }
-    // Past the phase where the ladder's limits are tight, the next order's
-    // moments are checked against these and returned; graded boxes when
-    // they differ, or when no higher order is at hand.
-    let Some(next) = orders.get(at + 1) else {
-        return graded(frame, touch, wave, &orders[at], None);
-    };
-    let maps = per_map(frame, touch, wave, next);
-    let higher: Sums<Complex64> = maps.iter().copied().sum();
-    let higher_moments = higher.moments();
-    let scales = frame.block_scales(&higher_moments);
-    if gap(&higher_moments, &total.moments(), scales) <= GAP_TOLERANCE {
-        return frame.permute(&higher);
-    }
-    graded(frame, touch, wave, next, Some(maps))
 }
 
-/// What the static gaps settle for a probed pair.
+/// What the gaps settle for a probed pair.
 #[derive(Debug)]
 pub(crate) enum Settled {
     /// The position of its order in `PairRules::orders_from`, with the
-    /// sub-maps' oscillatory moments by that order.
-    Order(usize, Vec<Sums<Complex64>>),
-    /// Graded boxes, with the sub-maps' oscillatory moments by the pair's
-    /// own order when they are at hand.
+    /// pair's moments by that order.
+    Order(usize, Box<Sums<Complex64>>),
+    /// Graded boxes, with the sub-maps' moments by the pair's own order
+    /// when they are at hand.
     Partition(Option<Vec<Sums<Complex64>>>),
 }
 
@@ -327,41 +295,39 @@ fn per_map<R: Radial>(
 
 /// The order of a probed pair (`orders` from `PairRules::orders_from`) at
 /// the wavenumber of `wave`: the first from its own (position [`BELOW`])
-/// up to `ESCALATION` above it that the static gaps of the two orders
-/// below it [`settles`]; graded boxes otherwise. Only an order whose
-/// coarser gap meets [`GAP_TOLERANCE`] can be settled, so its oscillatory
-/// moments are formed in the same pass as its static ones only then.
-pub(crate) fn settle_statics(
+/// up to `ESCALATION` above it that the gaps of its moments to the two
+/// orders below it [`settles`]; graded boxes otherwise. The gaps are those
+/// of the moments returned, at the pair's wavenumber: an order settled on
+/// the static gaps erred by 1.88e-5 in the static moments on a vertex
+/// pair of size ratio 9.6, and the next order, accepted on one
+/// oscillatory gap, by 1.53e-5 at phase 27.19 (kwavers #1921).
+pub(crate) fn settle(
     frame: &PairFrame,
     touch: Touch,
     wave: Wave,
     orders: &[SauterSchwab],
 ) -> Settled {
-    let statics = |rule: &SauterSchwab| frame.moments(Static, rule.points(touch)).moments();
-    let mut coarse = statics(&orders[0]);
+    let mut coarse: Option<Moments<Complex64>> = None;
     let mut coarse_gap = f64::INFINITY;
     let mut own = None;
-    for (at, rule) in orders.iter().enumerate().take(OWN + ESCALATION + 1).skip(1) {
-        if at < OWN || coarse_gap > GAP_TOLERANCE {
-            let fine = statics(rule);
-            coarse_gap = static_gap(frame, &fine, &coarse);
-            coarse = fine;
-            continue;
+    for (at, rule) in orders.iter().enumerate().take(OWN + ESCALATION + 1) {
+        // Only the own order's sub-maps are kept, for graded boxes.
+        let (total, maps) = if at == OWN {
+            let maps = per_map(frame, touch, wave, rule);
+            (maps.iter().copied().sum(), Some(maps))
+        } else {
+            (frame.moments(wave, rule.points(touch)), None)
+        };
+        let fine = total.moments();
+        if let Some(coarse) = &coarse {
+            let fine_gap = gap(&fine, coarse, frame.block_scales(&fine));
+            if at >= OWN && settles(coarse_gap, fine_gap) {
+                return Settled::Order(at, Box::new(total));
+            }
+            coarse_gap = fine_gap;
         }
-        let both: Vec<_> = per_map(frame, touch, Both(wave), rule)
-            .iter()
-            .map(Sums::split)
-            .collect();
-        let fine = both.iter().map(|(_, s)| *s).sum::<Sums<f64>>().moments();
-        let waves = both.into_iter().map(|(w, _)| w).collect();
-        let fine_gap = static_gap(frame, &fine, &coarse);
-        if settles(coarse_gap, fine_gap) {
-            return Settled::Order(at, waves);
-        }
-        if at == OWN {
-            own = Some(waves);
-        }
-        (coarse, coarse_gap) = (fine, fine_gap);
+        own = own.or(maps);
+        coarse = Some(fine);
     }
     Settled::Partition(own)
 }

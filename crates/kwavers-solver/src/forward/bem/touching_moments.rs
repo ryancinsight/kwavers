@@ -1,5 +1,5 @@
 //! Barycentric pair moments of a touching pair on Sauter–Schwab angular
-//! points, for the oscillatory kernels and their static (k = 0) limit.
+//! points, for the oscillatory kernels at any wavenumber k ≥ 0.
 //!
 //! On the angular point `(α, β, w)` of a sub-map, `y − x = ξ·d` with
 //! `d = (y − Q₀) − (x − Q₀)` at `x̂ = α`, `ŷ = β`, ρ = |d|, and the
@@ -11,10 +11,8 @@
 //!   K:  w J (d·n_y)/ρ³     · m_j = ikρ I_{j+2} − I_{j+1}
 //!   K': −w J (d·n_x)/ρ³    · m_j (as K)
 //! ```
-//! with `I_m(κ) = ∫₀¹ ξ^m e^{iκξ} dξ`. At k = 0, `I_m = 1/(m + 1)`, so the
-//! static moments are real and need no exponential: [`Static`] gives them
-//! at a third of the cost of [`Wave`]. Both go through one accumulator,
-//! [`PairFrame::add`], monomorphised over the [`Radial`] factor.
+//! with `I_m(κ) = ∫₀¹ ξ^m e^{iκξ} dξ` ([`Wave`]), summed by one
+//! accumulator, [`PairFrame::add`], generic over the [`Radial`] factor.
 
 use std::ops::{Add, AddAssign, Mul, Sub};
 
@@ -151,112 +149,6 @@ impl Radial for Wave {
         let i = radial_moments(kappa, inverse * self.inverse_k);
         let ik = Complex64::new(0.0, kappa);
         ([i[1], i[2], i[3]], [0, 1, 2].map(|j| ik * i[j + 1] - i[j]))
-    }
-}
-
-/// The static kernels (k = 0), where `I_m = 1/(m + 1)`.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct Static;
-
-impl Radial for Static {
-    type Value = f64;
-    #[inline]
-    fn factors(self, _: f64, _: f64) -> ([f64; 3], [f64; 3]) {
-        const SINGLE: [f64; 3] = [1.0 / 3.0, 0.25, 0.2];
-        const LAYER: [f64; 3] = [-0.5, -1.0 / 3.0, -0.25];
-        (SINGLE, LAYER)
-    }
-}
-
-/// The oscillatory and the static moments in one pass, which share the
-/// chord, its length and the shape products of every point.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct Both(pub(crate) Wave);
-
-/// A value of [`Both`]: oscillatory and static.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) struct Pair {
-    pub(crate) wave: Complex64,
-    pub(crate) rest: f64,
-}
-
-impl Add for Pair {
-    type Output = Self;
-    #[inline]
-    fn add(self, o: Self) -> Self {
-        Self {
-            wave: self.wave + o.wave,
-            rest: self.rest + o.rest,
-        }
-    }
-}
-
-impl Sub for Pair {
-    type Output = Self;
-    #[inline]
-    fn sub(self, o: Self) -> Self {
-        Self {
-            wave: self.wave - o.wave,
-            rest: self.rest - o.rest,
-        }
-    }
-}
-
-impl AddAssign for Pair {
-    #[inline]
-    fn add_assign(&mut self, o: Self) {
-        self.wave += o.wave;
-        self.rest += o.rest;
-    }
-}
-
-impl Mul<f64> for Pair {
-    type Output = Self;
-    #[inline]
-    fn mul(self, s: f64) -> Self {
-        Self {
-            wave: self.wave * s,
-            rest: self.rest * s,
-        }
-    }
-}
-
-impl Scalar for Pair {
-    const ZERO: Self = Self {
-        wave: Complex64::ZERO,
-        rest: 0.0,
-    };
-    /// The oscillatory value's.
-    #[inline]
-    fn magnitude(self) -> f64 {
-        self.wave.norm()
-    }
-}
-
-impl Radial for Both {
-    type Value = Pair;
-    #[inline]
-    fn factors(self, rho: f64, inverse: f64) -> ([Pair; 3], [Pair; 3]) {
-        let (wave, layer) = self.0.factors(rho, inverse);
-        let (rest, rest_layer) = Static.factors(rho, inverse);
-        let join = |w: [Complex64; 3], r: [f64; 3]| {
-            [0, 1, 2].map(|j| Pair {
-                wave: w[j],
-                rest: r[j],
-            })
-        };
-        (join(wave, rest), join(layer, rest_layer))
-    }
-}
-
-impl Sums<Pair> {
-    /// The oscillatory and the static sums.
-    #[must_use]
-    pub(crate) fn split(&self) -> (Sums<Complex64>, Sums<f64>) {
-        (
-            Sums(self.0.map(|k| k.map(|v| v.wave))),
-            Sums(self.0.map(|k| k.map(|v| v.rest))),
-        )
     }
 }
 

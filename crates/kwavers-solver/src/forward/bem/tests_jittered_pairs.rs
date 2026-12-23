@@ -5,49 +5,38 @@
 //! 6³ boxes) to 1e-11 on each.
 
 use super::touching_tests::{assert_cases, ladder_error, switch_phases, touch_of, Case};
-use super::PairRelation;
 use crate::forward::bem::geometry::FlatTriangle;
 use crate::forward::bem::sauter_schwab::{SauterSchwab, SauterSchwabLadder, Touch};
-use crate::forward::bem::sauter_schwab_graded::{
-    grading, settle_statics, static_gap, Grading, Settled,
-};
-use crate::forward::bem::touching_moments::{PairFrame, Static, Wave};
+use crate::forward::bem::sauter_schwab_graded::{grading, settle, Grading, Settled};
+use crate::forward::bem::touching_moments::{gap, PairFrame, Wave};
 use crate::forward::bem::triangle_rules::PHASE_TOLERANCE;
 
-/// The grading of `case`; the static gaps of its ladder's orders at the
-/// phase `phase` from two below its own up, each (the gap of the orders
-/// m − 1 and m, the static error of m against order 32); and what the
-/// static gaps settle, as if the pair were probed.
-fn statics(case: &Case, phase: f64) -> (Grading, Vec<(f64, f64)>, Settled) {
-    let (_, xa, ya, nodes) = *case;
-    let (x, y) = (FlatTriangle::new(xa), FlatTriangle::new(ya));
-    let (touch, orders) = match PairRelation::of([0, 1, 2], nodes) {
-        PairRelation::Coincident { x, y } => (Touch::Coincident, (x, y)),
-        PairRelation::Edge { x, y } => (Touch::Edge, (x, y)),
-        PairRelation::Vertex { x, y } => (Touch::Vertex, (x, y)),
-        PairRelation::Disjoint => unreachable!("touching cases only"),
-    };
+/// The grading of `case`; the gaps of its ladder's orders at the phase
+/// `phase` from two below its own up, each (the gap of the orders m − 1
+/// and m, the error of m against order 32, both of the moments at the
+/// pair's wavenumber); and what the gaps settle, as if the pair were
+/// probed.
+fn probe(case: &Case, phase: f64) -> (Grading, Vec<(f64, f64)>, Settled) {
+    let (x, y) = (FlatTriangle::new(case.1), FlatTriangle::new(case.2));
+    let (touch, orders) = touch_of(case);
     let graded = grading(&x, &y, touch, orders);
     let frame = PairFrame::new(&x, &y, orders, touch == Touch::Coincident);
     let ladder = SauterSchwabLadder::new(phase).unwrap();
     let rules = ladder
         .for_phase(phase)
         .orders_from(graded != Grading::Probed { shaped: false });
-    let moments = |rule: &SauterSchwab| frame.moments(Static, rule.points(touch)).moments();
+    let wave = Wave::new(phase / (x.diameter + y.diameter));
+    let moments = |rule: &SauterSchwab| frame.moments(wave, rule.points(touch)).moments();
     let best = moments(&SauterSchwab::new(32).unwrap());
     let all: Vec<_> = rules.iter().map(moments).collect();
     let steps = all
         .windows(2)
         .map(|w| {
-            (
-                static_gap(&frame, &w[1], &w[0]),
-                static_gap(&frame, &w[1], &best),
-            )
+            let scales = frame.block_scales(&w[1]);
+            (gap(&w[1], &w[0], scales), gap(&w[1], &best, scales))
         })
         .collect();
-    let k = phase / (x.diameter + y.diameter);
-    let settled = settle_statics(&frame, touch, Wave::new(k), rules);
-    (graded, steps, settled)
+    (graded, steps, settle(&frame, touch, wave, rules))
 }
 
 /// The phases where these pairs erred most: the static band (0 to 9.2),
@@ -325,7 +314,7 @@ fn jittered_cube_vertex_pair_with_stalling_gaps_meets_the_tolerance() {
     let phases = [0.0, 3.6, 27.2, 30.9, 34.6];
     assert_cases(&[case], &phases, &SauterSchwab::new(32).unwrap());
     for phase in phases {
-        let (_, steps, settled) = statics(&case, phase);
+        let (_, steps, settled) = probe(&case, phase);
         if let Settled::Order(at, _) = settled {
             let error = steps[at - 1].1;
             assert!(
@@ -340,10 +329,10 @@ fn jittered_cube_vertex_pair_with_stalling_gaps_meets_the_tolerance() {
 /// aspect 3.92) meets the tolerance on graded boxes, where it is sent
 /// outright: its static gap at order 8, 1.4e-5, passed a tolerance of
 /// 1.5e-5 on its own while order 8 erred by 1.9e-5, and the gaps stagnate
-/// (2.7e-5 at order 9, 8.4e-6 at 10), so below phase 12.38 no two
-/// consecutive gaps settle an order up to its own plus three either (a
-/// single gap below 1e-5 would take order 10), and past it they settle
-/// order 11 (kwavers #1921).
+/// (at phase 12.99 those of its moments are 1.8e-5, 3.3e-5, 1.0e-5 and
+/// 6.0e-7 at orders 8 to 11), so no two consecutive gaps settle an order
+/// up to its own plus three, and a probe would end on graded boxes too
+/// (kwavers #1921).
 #[test]
 fn jittered_cube_coincident_pair_of_aspect_four_meets_the_tolerance() {
     let x = [
@@ -353,13 +342,12 @@ fn jittered_cube_coincident_pair_of_aspect_four_meets_the_tolerance() {
     ];
     let case: Case = ("jittered cube, coincident of aspect 3.92", x, x, [0, 1, 2]);
     for phase in [0.0, 12.99, 13.0] {
-        let (graded, steps, settled) = statics(&case, phase);
+        let (graded, steps, settled) = probe(&case, phase);
         assert_eq!(graded, Grading::Partitioned, "phase {phase}");
-        match settled {
-            // Order 11, from its own order 8 past phase 12.38.
-            Settled::Order(at, _) => assert!(phase > 12.38 && steps[at - 1].1 < 1e-6),
-            Settled::Partition(_) => assert!(phase < 12.38, "phase {phase}: {steps:?}"),
-        }
+        assert!(
+            matches!(settled, Settled::Partition(_)),
+            "phase {phase}: {steps:?}"
+        );
     }
     assert_cases(
         &[case],
