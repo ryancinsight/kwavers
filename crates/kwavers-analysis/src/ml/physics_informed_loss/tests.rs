@@ -351,15 +351,15 @@ fn reciprocity_loss_mismatched_dims_is_infinity() {
 /// First loop (x-adjacent pairs, 1×2 = 2 pairs): diff=1.0 (< π) → each sq = 1.0 → sum = 2.0.
 /// Second loop (y-adjacent pairs, 2×1 = 2 pairs):
 ///   (i=0,j=0): diff=|0-0|=0 → 0; (i=1,j=0): diff=|1-1|=0 → 0 → sum = 0.
-/// Total = 2.0; N = 2·((2-1)·2 + 2·(2-1)) = 2·(2+2) = 8 → result = 2.0/8 = 0.25.
+/// Total = 2.0; N_edges = (2-1)·2 + 2·(2-1) = 2+2 = 4 → result = 2.0/4 = 0.5.
 #[test]
 fn coherence_loss_row_jump_exact() {
     let amplitudes = Array2::<f64>::ones((2, 2));
     let phases = Array2::<f64>::from_shape_vec((2, 2), vec![0.0, 0.0, 1.0, 1.0]).unwrap();
     let loss = PhysicsInformedLoss::coherence_loss(&amplitudes, &phases);
     assert!(
-        (loss - 0.25).abs() < 1e-14,
-        "coherence_loss = {loss} (expected 0.25)"
+        (loss - 0.5).abs() < 1e-14,
+        "coherence_loss = {loss} (expected 0.5)"
     );
 }
 

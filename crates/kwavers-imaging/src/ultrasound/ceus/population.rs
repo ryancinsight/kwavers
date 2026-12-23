@@ -136,7 +136,8 @@ impl MicrobubblePopulation {
             let omega = TWO_PI * frequency;
             let omega0 = TWO_PI * f0_hz;
 
-            let effective_viscosity = liquid_viscosity + shell_viscosity;
+            let shell_thickness = self.reference_bubble.shell_thickness;
+            let effective_viscosity = liquid_viscosity + (shell_thickness / radius_eq) * shell_viscosity;
             let delta_visc =
                 4.0 * effective_viscosity / (omega0 * liquid_density * radius_eq * radius_eq);
             let delta_rad = omega0 * radius_eq / sound_speed;
