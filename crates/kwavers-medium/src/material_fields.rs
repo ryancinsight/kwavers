@@ -14,6 +14,7 @@
 
 use kwavers_core::error::KwaversResult;
 use kwavers_grid::Grid;
+use kwavers_math::fft::ReferenceSoundSpeed;
 use leto::Array3;
 
 use crate::{acoustic::AcousticProperties, CoreMedium};
@@ -119,7 +120,21 @@ impl MaterialFields {
     /// [`kwavers_core::error::KwaversError::Config`] naming `density` or
     /// `sound_speed` for an empty field or a non-finite or non-positive cell.
     pub fn reference_speed(&self) -> KwaversResult<f64> {
+        self.reference_speed_with(ReferenceSoundSpeed::Max)
+    }
+
+    /// [`Self::reference_speed`] under the reference-speed policy `policy`:
+    /// the same density and sound-speed check, then `c_ref` of `c0` by
+    /// [`ReferenceSoundSpeed::resolve`] (minimum, mean, maximum or a fixed
+    /// speed).
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::reference_speed`], and naming `reference_sound_speed` for a
+    /// fixed speed that is not finite and positive.
+    pub fn reference_speed_with(&self, policy: ReferenceSoundSpeed) -> KwaversResult<f64> {
         crate::reference_speed::material_reference_speed(
+            policy,
             self.c0.iter().copied(),
             self.rho0.iter().copied(),
         )

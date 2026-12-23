@@ -160,14 +160,15 @@ impl GenericFdtdSolver<Array3<f64>> {
         // identically zero), so a (64, 1, 1) line grid has the 1D limit on
         // `dx`, whatever `dy` and `dz` are.
         //
-        // One fold gives both the stability gate's `c_max` and the κ
-        // operators' `c_ref`: the maximum of the sampled `c0`, the same value
-        // PSTD (CPU, GPU, axisymmetric) uses (#1865). It refuses a NaN,
-        // infinite or non-positive cell, which `f64::max` would drop, and so
-        // does the density field.
+        // The stability gate's `c_max` is the maximum of the sampled `c0`;
+        // the κ operators' `c_ref` follows the reference-speed policy PSTD
+        // shares (default the maximum, so both coincide; #1865). Both folds
+        // refuse a NaN, infinite or non-positive cell, which `f64::max` would
+        // drop, and so does the density field's.
         let c_max = materials.reference_speed()?;
-        let kspace_reference_speed =
-            (config.kspace_correction == KSpaceCorrectionMode::Spectral).then_some(c_max);
+        let kspace_reference_speed = (config.kspace_correction == KSpaceCorrectionMode::Spectral)
+            .then(|| materials.reference_speed_with(config.reference_sound_speed))
+            .transpose()?;
         let spatial_limit = if let Some(c_ref) = kspace_reference_speed {
             SpatialLimit::kspace(c_ref, grid)
         } else if config.staggered_grid {

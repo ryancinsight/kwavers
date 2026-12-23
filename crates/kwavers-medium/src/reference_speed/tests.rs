@@ -189,3 +189,47 @@ fn homogeneous_reference_refuses_nan_density() {
     let medium = HomogeneousMedium::new(f64::NAN, 1500.0, 0.0, 0.0, &grid);
     assert!(reference_sound_speed(&medium, &grid).is_err());
 }
+
+/// The sampling path and the sampled-array path resolve one policy to one
+/// `c_ref`, and both still refuse a NaN density whatever the policy (#1865).
+#[test]
+fn every_reference_policy_agrees_on_both_paths() {
+    use super::reference_sound_speed_with;
+    use crate::MaterialFields;
+    use kwavers_math::fft::ReferenceSoundSpeed;
+
+    let grid = Grid::new(2, 2, 1, 1e-3, 1e-3, 1e-3).unwrap();
+    let mut medium = HeterogeneousMedium::new(2, 2, 1, false);
+    medium.density.fill(1000.0);
+    for (cell, speed) in [[0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0]]
+        .into_iter()
+        .zip([1480.0, 1540.0, 1500.0, 3000.0])
+    {
+        medium.sound_speed[cell] = speed;
+    }
+    let sampled = MaterialFields::sample(&medium, &grid);
+    // mean = (1480 + 1540 + 1500 + 3000) / 4 = 1880.
+    for (policy, expected) in [
+        (ReferenceSoundSpeed::Min, 1480.0),
+        (ReferenceSoundSpeed::Mean, 1880.0),
+        (ReferenceSoundSpeed::Max, 3000.0),
+        (ReferenceSoundSpeed::Value(1600.0), 1600.0),
+    ] {
+        let label = format!("{policy:?}");
+        let sampling = reference_sound_speed_with(&medium, &grid, policy).unwrap();
+        assert_eq!(sampling, expected, "{label}");
+        assert_eq!(
+            sampled.reference_speed_with(policy).unwrap(),
+            expected,
+            "{label}"
+        );
+    }
+    medium.density[[1, 1, 0]] = f64::NAN;
+    let sampled = MaterialFields::sample(&medium, &grid);
+    let err =
+        reference_sound_speed_with(&medium, &grid, ReferenceSoundSpeed::Value(1500.0)).unwrap_err();
+    assert!(err.to_string().contains("density"), "{err}");
+    assert!(sampled
+        .reference_speed_with(ReferenceSoundSpeed::Min)
+        .is_err());
+}
