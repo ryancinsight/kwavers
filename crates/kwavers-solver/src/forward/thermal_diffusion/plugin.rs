@@ -61,15 +61,9 @@ impl crate::plugin::Plugin for ThermalDiffusionPlugin {
         _context: &mut PluginContext<'_>,
     ) -> KwaversResult<()> {
         if let Some(ref mut solver) = self.solver {
-            let heat_source = if fields.shape()[0] > UnifiedFieldType::Temperature as usize + 1 {
-                Some(
-                    fields
-                        .index_axis::<3>(0, UnifiedFieldType::Temperature as usize + 1)
-                        .expect("invariant: heat source field axis index in range"),
-                )
-            } else {
-                None
-            };
+            // Do not read `Temperature + 1` (which is `UnifiedFieldType::BubbleRadius` [m]).
+            // Pass `None` until a dedicated volumetric heat-source field variant is added.
+            let heat_source = None;
 
             solver.update(medium, grid, Time::from_base(dt), heat_source)?;
 
