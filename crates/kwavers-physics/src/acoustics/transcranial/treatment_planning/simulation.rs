@@ -21,7 +21,6 @@ const BRAIN_ABSORPTION_NP_PER_M: f64 =
     kwavers_medium::absorption::power_law::db_per_cm_mhz_to_np_per_m_mhz(
         ACOUSTIC_ABSORPTION_TISSUE,
     );
-const ABSORPTION_RATE_PER_INTENSITY: f64 = 0.5;
 
 impl TreatmentPlanner {
     /// Simulate acoustic intensity field from a phased-array transducer using coherent
@@ -255,12 +254,16 @@ fn estimate_treatment_time_from_intensity_field(acoustic_field: &Array3<f64>) ->
     let Some(max_intensity) = max_nonnegative_finite_intensity(acoustic_field) else {
         return f64::INFINITY;
     };
-
-    if max_intensity > 0.0 {
-        THERMAL_DOSE_THRESHOLD / (ABSORPTION_RATE_PER_INTENSITY * max_intensity)
-    } else {
-        f64::INFINITY
+    if max_intensity <= 0.0 {
+        return f64::INFINITY;
     }
+    let Some(t_max) = steady_state_temperature_from_intensity(max_intensity) else {
+        return f64::INFINITY;
+    };
+    // Sapareto–Dewey (1984) time-to-CEM43 threshold in seconds:
+    // CEM43 [min] = (t_s / 60) * R^(43 - T)  =>  t_s = 60 * CEM43_target * R^(T - 43)
+    let r = if t_max >= 43.0 { 0.5_f64 } else { 0.25_f64 };
+    THERMAL_DOSE_THRESHOLD * 60.0 * r.powf(t_max - 43.0)
 }
 
 #[cfg(test)]
@@ -349,12 +352,15 @@ mod tests {
     }
 
     #[test]
-    fn treatment_time_matches_peak_intensity_contract() {
+    fn treatment_time_matches_sapareto_dewey_time_to_cem43() {
         let field = Array3::from_shape_vec([2, 1, 1], vec![5.0, 10.0]).expect("shape matches");
         let time = estimate_treatment_time_from_intensity_field(&field);
-        let expected = THERMAL_DOSE_THRESHOLD / (ABSORPTION_RATE_PER_INTENSITY * 10.0);
+        let t_max = steady_state_temperature_from_intensity(10.0).unwrap();
+        let r = if t_max >= 43.0 { 0.5_f64 } else { 0.25_f64 };
+        let expected = THERMAL_DOSE_THRESHOLD * 60.0 * r.powf(t_max - 43.0);
 
-        assert!((time - expected).abs() < 1.0e-12);
+        assert!((time - expected).abs() <= 1.0e-12 * expected.max(1.0));
+        assert!(time > 0.0 && time.is_finite());
     }
 
     #[test]

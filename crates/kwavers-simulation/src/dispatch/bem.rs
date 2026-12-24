@@ -25,11 +25,14 @@ use kwavers_solver::forward::bem::{BemConfig, BemSolution, BemSolver};
 /// shape invariant during dispatch.
 pub fn run(req: &SimulationRunRequest<'_>) -> KwaversResult<SimulationRunResult> {
     let c_max = kwavers_medium::reference_sound_speed(req.medium, req.grid)?;
-    let (wavenumber, frequency) = if let Some(freq) = req.helmholtz.and_then(|h| h.frequency) {
-        (TAU * freq / c_max, freq)
-    } else {
-        (TAU / (c_max * req.dt), 1.0 / req.dt)
-    };
+    let frequency = req.helmholtz.and_then(|h| h.frequency).ok_or_else(|| {
+        kwavers_core::error::KwaversError::InvalidInput(
+            "BEM dispatch requires an explicit HelmholtzConfig.frequency; \
+             refusing to default acoustic frequency to the sampling rate 1/dt."
+                .to_string(),
+        )
+    })?;
+    let wavenumber = TAU * frequency / c_max;
 
     let mesh = TetrahedralMesh::from_grid_vertices(req.grid)?;
     let config = BemConfig {
