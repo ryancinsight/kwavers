@@ -93,12 +93,46 @@ fn rate_is_clamped_at_the_per_march_budget() {
     // Flat absorption (y = 0): no band limit, but the rate stops at the cap.
     let cutoff = compensation.cutoff_hz(40.0, 0.0, length);
     assert!(cutoff.is_infinite());
-    assert_eq!(compensation.rate(5.0e6, 40.0, cutoff, cap), cap);
-    assert_eq!(compensation.rate(5.0e6, 1.0, cutoff, cap), 1.0);
+    assert_eq!(compensation.rate(5.0e6, 40.0, cutoff, length), cap);
+    assert_eq!(compensation.rate(5.0e6, 1.0, cutoff, length), 1.0);
     assert!(compensation.rate_cap(0.0).is_infinite());
     let explicit = AbsorptionCompensation {
         cutoff: CompensationCutoff::FrequencyHz(1.0e6),
         ..compensation
     };
     assert!(explicit.rate_cap(length).is_infinite());
+}
+
+/// `Zero` keeps Unity's in-band gain and adds the per-march low-pass
+/// `ln W(f) / L`: unchanged in the flat band, `ln(0.5)/L` mid-taper, and a
+/// zero mask (`-∞`) at and above the cutoff.
+#[test]
+fn zero_beyond_band_spreads_the_low_pass_over_the_march() {
+    let (cutoff, length, alpha) = (2.0e6, 0.2, 3.0);
+    let unity = AbsorptionCompensation {
+        cutoff: CompensationCutoff::FrequencyHz(cutoff),
+        ..AbsorptionCompensation::default()
+    };
+    let zero = AbsorptionCompensation {
+        beyond_band: BeyondBand::Zero,
+        ..unity
+    };
+    for f in [0.0, 0.5e6, 1.0e6] {
+        assert_eq!(
+            zero.rate(f, alpha, cutoff, length),
+            unity.rate(f, alpha, cutoff, length)
+        );
+    }
+    let mid = zero.rate(1.5e6, alpha, cutoff, length);
+    let expected = unity.rate(1.5e6, alpha, cutoff, length) + 0.5f64.ln() / length;
+    assert!((mid - expected).abs() < 1e-12, "{mid} vs {expected}");
+    // A whole march multiplies the mid-taper bin by exp(0.5·α·L)·0.5.
+    let whole = (mid * length).exp();
+    assert!((whole - (0.5 * alpha * length).exp() * 0.5).abs() < 1e-12);
+    for f in [2.0e6, 3.0e6] {
+        let rate = zero.rate(f, alpha, cutoff, length);
+        assert_eq!(rate, f64::NEG_INFINITY);
+        assert_eq!((rate * 1.0e-4).exp(), 0.0);
+    }
+    assert_eq!(zero.weight(1.5e6, cutoff), unity.weight(1.5e6, cutoff));
 }

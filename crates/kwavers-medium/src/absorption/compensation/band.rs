@@ -52,15 +52,13 @@ impl AbsorptionCompensation {
         }
     }
 
-    /// Signed absorption weight `s(f)` at `frequency` for cutoff `cutoff_hz`:
-    /// the backward sub-step gain is `exp(+s(f)·α(f)·|Δz|)`.
-    #[must_use]
-    pub fn weight(&self, frequency: f64, cutoff_hz: f64) -> f64 {
-        // Upper half of the symmetric Tukey window over [−f_c, f_c]; zero at
-        // and beyond f_c (shared FBP-apodization SSOT over `leto_ops::tukey`).
-        // The explicit `f ≥ f_c` branch keeps a hard cut (`r = 0`, whose
-        // rectangular window is 1 at its edge) at zero on the cutoff bin.
-        let window = if frequency >= cutoff_hz {
+    /// Upper half of the symmetric Tukey window `W(f)` over `[−f_c, f_c]`:
+    /// 1 in the flat band, tapering to 0 at `f_c`, and 0 at and beyond `f_c`
+    /// (shared FBP-apodization SSOT over `leto_ops::tukey`). The explicit
+    /// `f ≥ f_c` branch keeps a hard cut (`r = 0`, whose rectangular window
+    /// is 1 at its edge) at zero on the cutoff bin.
+    fn window(&self, frequency: f64, cutoff_hz: f64) -> f64 {
+        if frequency >= cutoff_hz {
             0.0
         } else {
             apodization_value(
@@ -69,9 +67,17 @@ impl AbsorptionCompensation {
                 },
                 frequency / cutoff_hz,
             )
-        };
+        }
+    }
+
+    /// Signed absorption weight `s(f)` at `frequency` for cutoff `cutoff_hz`:
+    /// the compensating log-gain rate is `s(f)·α(f)` before the cap and, for
+    /// [`BeyondBand::Zero`], the low-pass (see [`Self::rate`]).
+    #[must_use]
+    pub fn weight(&self, frequency: f64, cutoff_hz: f64) -> f64 {
+        let window = self.window(frequency, cutoff_hz);
         match self.beyond_band {
-            BeyondBand::Unity => window,
+            BeyondBand::Unity | BeyondBand::Zero => window,
             BeyondBand::Attenuate => window.mul_add(2.0, -1.0),
         }
     }
@@ -91,17 +97,34 @@ impl AbsorptionCompensation {
         }
     }
 
-    /// Signed compensation rate `min(s(f)·α(f), rate_cap)` (Np/m) of a bin at
-    /// `frequency` with forward absorption `alpha` (Np/m): the backward
-    /// sub-step gain is `exp(rate·|Δz|)`.
+    /// Log-gain rate (Np/m) of a bin at `frequency` with forward absorption
+    /// `alpha` (Np/m) in a march of `path_length` (m): a backward sub-step of
+    /// length `|Δz|` multiplies the bin by `exp(rate·|Δz|)`.
+    ///
+    /// ```text
+    /// rate = min(s(f)·α(f), rate_cap)               Unity, Attenuate
+    /// rate = min(W(f)·α(f), rate_cap) + ln W(f) / L  Zero
+    /// ```
     ///
     /// For a nondecreasing power law (`y > 0`) the cutoff alone already holds
     /// `s(f)·α(f) ≤ α(f_c) = rate_cap`; the clamp makes the cap hold for any
     /// absorption law, including `y ≤ 0` where `α` does not grow with `f`
-    /// and [`Self::cutoff_hz`] imposes no band limit.
+    /// and [`Self::cutoff_hz`] imposes no band limit. The [`BeyondBand::Zero`]
+    /// term spreads the low-pass `W(f)` evenly over the march, so a whole
+    /// march applies it exactly once (`-∞`, a zero mask, at and above `f_c`).
     #[must_use]
-    pub fn rate(&self, frequency: f64, alpha: f64, cutoff_hz: f64, rate_cap: f64) -> f64 {
-        (self.weight(frequency, cutoff_hz) * alpha).min(rate_cap)
+    pub fn rate(&self, frequency: f64, alpha: f64, cutoff_hz: f64, path_length: f64) -> f64 {
+        let window = self.window(frequency, cutoff_hz);
+        let signed = match self.beyond_band {
+            BeyondBand::Unity | BeyondBand::Zero => window,
+            BeyondBand::Attenuate => window.mul_add(2.0, -1.0),
+        };
+        let rate = (signed * alpha).min(self.rate_cap(path_length));
+        if self.beyond_band == BeyondBand::Zero && window < 1.0 && path_length > 0.0 {
+            rate + window.ln() / path_length
+        } else {
+            rate
+        }
     }
 
     /// Check that the band parameters are finite and in range.
@@ -160,10 +183,18 @@ pub enum CompensationCutoff {
 /// Treatment of frequency bins at and above the compensation cutoff.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BeyondBand {
-    /// No gain and no loss above `f_c` (k-Wave `alpha_filter`): the window
-    /// scales the compensating absorption to zero.
+    /// No gain and no loss above `f_c` (k-Wave `alpha_filter`, default): the
+    /// window scales the compensating absorption to zero.
     Unity,
     /// Keep the forward-style loss `exp(−α(f)·|Δz|)` above `f_c`, tapering
     /// from full gain to full loss across the window's taper.
     Attenuate,
+    /// Low-pass: the in-band gain of [`BeyondBand::Unity`], and the field is
+    /// additionally multiplied once per march by the Tukey window `W(f)`, so
+    /// bins at and above `f_c` are removed and the taper rolls off smoothly
+    /// instead of ringing like a hard cut. The window is spread over the march
+    /// as `W(f)^(|Δz|/L)` per sub-step: a linear march applies exactly `W(f)`,
+    /// and harmonics a nonlinear backward march generates above `f_c` are
+    /// suppressed as they arise.
+    Zero,
 }

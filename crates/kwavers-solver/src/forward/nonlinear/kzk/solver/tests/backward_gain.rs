@@ -85,8 +85,8 @@ fn forward_then_backward_recovers_the_source() {
 }
 
 /// Band-limited gain: the in-band tone is restored exactly; the tone above
-/// the cutoff keeps its forward loss (Unity) or loses it twice (Attenuate),
-/// and is never amplified.
+/// the cutoff keeps its forward loss (Unity), loses it twice (Attenuate) or
+/// is removed (Zero), and is never amplified.
 #[test]
 fn bins_beyond_the_band_are_not_amplified() {
     let (low, high, config) = round_trip(band_limited(BeyondBand::Unity), true);
@@ -97,6 +97,11 @@ fn bins_beyond_the_band_are_not_amplified() {
     assert!((low - 1.0).abs() < 1e-10, "1 MHz recovered as {low}");
     let twice = loss(&config, HIGH).powi(2);
     assert!((high - twice).abs() < 1e-10, "3 MHz: {high} vs {twice}");
+
+    // Low-pass: in-band tone restored, the tone above the cutoff removed.
+    let (low, high, _) = round_trip(band_limited(BeyondBand::Zero), true);
+    assert!((low - 1.0).abs() < 1e-10, "1 MHz recovered as {low}");
+    assert!(high < 1e-10, "3 MHz not removed: {high}");
 
     // Backward march alone: in-band gain exp(+αL), unit gain beyond.
     let (low, high, _) = round_trip(band_limited(BeyondBand::Unity), false);
@@ -136,6 +141,7 @@ fn forward_march_is_independent_of_the_backward_policy() {
     let attenuate = run(BackwardAbsorption::Attenuate);
     assert_eq!(attenuate, run(BackwardAbsorption::default()));
     assert_eq!(attenuate, run(band_limited(BeyondBand::Attenuate)));
+    assert_eq!(attenuate, run(band_limited(BeyondBand::Zero)));
 }
 
 /// Absorption parameters that would void the backward gain cap (a negative

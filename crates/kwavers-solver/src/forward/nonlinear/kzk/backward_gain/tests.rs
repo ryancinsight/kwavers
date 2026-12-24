@@ -23,7 +23,7 @@ fn cumulative_gain_never_exceeds_the_cap() {
     assert!(unlimited_nyquist_db > 400.0, "{unlimited_nyquist_db}");
 
     let cap = 10f64.powf(AbsorptionCompensation::DEFAULT_MAX_GAIN_DB / 20.0);
-    for beyond_band in [BeyondBand::Unity, BeyondBand::Attenuate] {
+    for beyond_band in [BeyondBand::Unity, BeyondBand::Attenuate, BeyondBand::Zero] {
         let compensation = AbsorptionCompensation {
             beyond_band,
             ..AbsorptionCompensation::default()
@@ -38,6 +38,9 @@ fn cumulative_gain_never_exceeds_the_cap() {
             let pos_k = if k <= nt / 2 { k } else { nt - k };
             if pos_k as f64 * df >= gain.cutoff_hz {
                 assert!(half <= 1.0, "bin {k} above f_c amplified: {half}");
+                if beyond_band == BeyondBand::Zero {
+                    assert_eq!(half, 0.0, "bin {k} above f_c not removed");
+                }
             }
         }
     }

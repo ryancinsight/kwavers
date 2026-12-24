@@ -29,10 +29,12 @@
 //! G(f) = exp(+s(f) · α(f) · |Δz|)
 //! s(f) = W(f)            beyond-band Unity      (k-Wave: lossless above f_c)
 //! s(f) = 2·W(f) − 1      beyond-band Attenuate  (gain in band, loss above f_c)
+//! s(f) = W(f)            beyond-band Zero       (and × W(f)^(|Δz|/L): the
+//!                                               low-pass W once per march)
 //! ```
 //!
 //! **Theorem (gain cap).** For `f ≤ f_c`, `W(f) ≤ 1` and `α(f) ≤ α(f_c)`; for
-//! `f > f_c`, `s(f) ≤ 0`. Hence every bin's cumulative gain over a march of
+//! `f > f_c`, `s(f) ≤ 0`; the `Zero` low-pass factor is at most 1. Hence every bin's cumulative gain over a march of
 //! length `L` is at most `exp(α(f_c)·L)`. With the cutoff chosen from a
 //! maximum gain `G_max` (dB) over the march length `L` (the KZK axial grid
 //! `nz·dz`), `α₀·f_c^y·L = G_max·ln(10)/20`, so no bin is ever amplified by
