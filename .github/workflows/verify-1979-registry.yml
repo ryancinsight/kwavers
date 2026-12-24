@@ -9,56 +9,21 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     env:
-      CARGO_PROFILE_TEST_OPT_LEVEL: '1'
+      CARGO_PROFILE_TEST_OPT_LEVEL: '0'
       CARGO_PROFILE_TEST_DEBUG: '0'
       CARGO_INCREMENTAL: '0'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          ref: 4edd0fabe043a655d1f0bd5fc53ae8373661377e
+
       - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
         with:
           toolchain: '1.97.0'
-      - name: Check trace completeness, resolution and an independent Hann projection
+          components: rustfmt
+      - name: Test the matched-grid regression
         shell: bash
         run: |
           set -euo pipefail
-          cat >> crates/kwavers-physics/src/analytical/cavitation/passive_dose/tests.rs <<'RS'
-          #[test]
-          fn emission_resolution_diagnostic_1979() {
-              fn inspect(label:&str, steps:usize, trace:&BubbleEmissionTrace) {
-                  let n=trace.emission.len();
-                  let dt=trace.time[1]-trace.time[0];
-                  let (freq,psd)=hann_windowed_power_spectrum(&trace.emission,dt,n);
-                  let b=decompose_emission_spectrum(&freq,&psd,1e6,0.1,0.0);
-                  let total=b.fundamental+b.subharmonic+b.ultraharmonic+b.broadband;
-                  let line=|hz:f64| {
-                      let (mut x,mut y)=(0.,0.);
-                      for (i,(&t,&v)) in trace.time.iter().zip(&trace.emission).enumerate() {
-                          let w=0.5-0.5*(std::f64::consts::TAU*i as f64/(n-1) as f64).cos();
-                          let (s,c)=(std::f64::consts::TAU*hz*t).sin_cos();
-                          x+=v*w*c; y+=v*w*s;
-                      }
-                      x*x+y*y
-                  };
-                  println!("PROBE {label} steps={steps} n={n} cycles={} converged={} max_compression={} max_mach={} bins={} band_fraction={} direct_half_over_fund={}",trace.time[n-1]*1e6, trace.converged,trace.max_compression,trace.max_mach,freq.iter().filter(|&&v|(v-5e5).abs()<=1e5).count(),b.subharmonic/total,line(5e5)/line(1e6));
-              }
-              let amp=PressureAmplitude::from_pascals(300.0e3);
-              let mut fc=base_drive(amp,2e-6);
-              inspect("free-original",0,&simulate_bubble_emission(&fc));
-              fc.n_cycles=10.;fc.n_out=5001;
-              inspect("free-matched",0,&simulate_bubble_emission(&fc));
-              fc.n_out=10001;
-              inspect("free-fine",0,&simulate_bubble_emission(&fc));
-              for steps in [256000,512000,1024000]{
-                  let mut sc=base_shell(amp,2e-6);
-                  sc.chi=0.25; sc.steps_per_cycle=steps;
-                  sc.n_out=5000;
-                  inspect("coated",steps,&simulate_coated_bubble_emission(&sc));
-                  sc.n_out=10000;
-                  inspect("coated-fine",steps,&simulate_coated_bubble_emission(&sc));
-              }
-          }
-          RS
-          cargo test --locked -p kwavers-physics --lib emission_resolution_diagnostic_1979 -- --nocapture
+          rustfmt --edition 2021 --check crates/kwavers-physics/src/analytical/cavitation/passive_dose/tests.rs
+          cargo test --locked -p kwavers-physics --lib analytical::cavitation::passive_dose::tests -- --test-threads=2

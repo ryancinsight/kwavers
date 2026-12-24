@@ -854,37 +854,47 @@ fn coated_bubble_emission_is_finite() {
 
 #[test]
 fn coated_bubble_emits_subharmonic_above_free_bubble() {
-    // The shell buckling/rupture nonlinearity produces a subharmonic (f0/2) that
-    // a free bubble at the same drive does not. Compare the f0/2-band energy
-    // fraction of the coated vs free bubble emission spectra.
-    let f0 = 1.0e6;
-    let band_sub_frac = |emit: &[f64], dt: f64| -> f64 {
-        if emit.len() < 16 {
-            return 0.0;
-        }
-        let (fr, psd) = hann_windowed_power_spectrum(emit, dt, emit.len());
-        let b = decompose_emission_spectrum(&fr, &psd, f0, 0.1, 0.0);
-        b.subharmonic / (b.fundamental + b.subharmonic + b.ultraharmonic + b.broadband + 1e-30)
-    };
-    // Coated 2 µm bubble in the subharmonic regime (soft shell, 300 kPa): the
-    // Marmottant buckling nonlinearity period-doubles where a free bubble at the
-    // same drive does not.
-    let mut sc = base_shell(PressureAmplitude::from_pascals(300.0e3), 2.0e-6);
-    sc.chi = 0.25;
-    let shell = simulate_coated_bubble_emission(&sc);
-    let dt_s =
-        shell.time.get(1).copied().unwrap_or(1.0) - shell.time.first().copied().unwrap_or(0.0);
-    let free = simulate_bubble_emission(&base_drive(
-        PressureAmplitude::from_pascals(300.0e3),
-        2.0e-6,
-    ));
-    let dt_f = free.time.get(1).copied().unwrap_or(1.0) - free.time.first().copied().unwrap_or(0.0);
-    let sub_shell = band_sub_frac(&shell.emission, dt_s.max(1e-12));
-    let sub_free = band_sub_frac(&free.emission, dt_f.max(1e-12));
-    assert!(
-        sub_shell >= sub_free,
-        "coated bubble subharmonic fraction {sub_shell} should be >= free {sub_free}"
-    );
+    // Compare the simulated band fractions at matched output times. A truncated
+    // trace can leave no bins at f0/2 and cannot establish a physical zero.
+    const CYCLES: usize = 10;
+    const F0: f64 = 1.0e6;
+    fn band_fraction(trace: &BubbleEmissionTrace, intervals: usize) -> f64 {
+        assert!(trace.converged, "incomplete bubble trajectory");
+        assert_eq!(trace.time.len(), intervals + 1);
+        assert_eq!(trace.emission.len(), intervals + 1);
+        assert!(trace.emission.iter().all(|v| v.is_finite()));
+        let dt = trace.time[1] - trace.time[0];
+        assert!(dt.is_finite() && dt > 0.0);
+        assert!((trace.time[intervals] * F0 - CYCLES as f64).abs() < 1e-7);
+        let (freq, psd) = hann_windowed_power_spectrum(&trace.emission, dt, intervals + 1);
+        assert!(freq.iter().any(|&f| (f - 0.5 * F0).abs() <= 0.1 * F0));
+        let b = decompose_emission_spectrum(&freq, &psd, F0, 0.1, 0.0);
+        let total = b.fundamental + b.subharmonic + b.ultraharmonic + b.broadband;
+        assert!(total.is_finite() && total > 0.0);
+        b.subharmonic / total
+    }
+
+    // The shell integrates on a fine fixed grid and records the initial point
+    // plus one sample per stride. The free solver counts both endpoints.
+    let drive = PressureAmplitude::from_pascals(300.0e3);
+    for (steps, intervals) in [(256_000, 5_000), (512_000, 10_000)] {
+        let mut sc = base_shell(drive, 2.0e-6);
+        sc.chi = 0.25;
+        sc.n_cycles = CYCLES as f64;
+        sc.steps_per_cycle = steps;
+        sc.n_out = intervals;
+        let mut fc = base_drive(drive, 2.0e-6);
+        fc.n_cycles = sc.n_cycles;
+        fc.n_out = intervals + 1;
+        let shell = simulate_coated_bubble_emission(&sc);
+        let free = simulate_bubble_emission(&fc);
+        let sub_shell = band_fraction(&shell, intervals);
+        let sub_free = band_fraction(&free, intervals);
+        assert!(
+            sub_shell > sub_free,
+            "at {steps} steps/cycle: coated {sub_shell} vs free {sub_free}"
+        );
+    }
 }
 
 #[test]
