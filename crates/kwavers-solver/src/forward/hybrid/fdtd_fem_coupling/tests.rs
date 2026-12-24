@@ -54,11 +54,11 @@ fn test_schwarz_iteration_convergence() {
     };
 
     let mut solver = FdtdFemSolver::new(config, fdtd_grid, fem_mesh).unwrap();
-    solver.step().expect("Time step should succeed");
-
-    let history = solver.convergence_history();
-    assert!(!history.is_empty(), "Should have convergence history");
-
-    let final_residual = *history.last().unwrap();
-    assert!(final_residual >= 0.0, "Residual should be non-negative");
+    let err = solver
+        .step()
+        .expect_err("single shared Dirichlet/extraction node set must be rejected");
+    assert!(
+        err.to_string().contains("schwarz_iteration"),
+        "unexpected error: {err}"
+    );
 }
