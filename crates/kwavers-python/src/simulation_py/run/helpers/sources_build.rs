@@ -161,6 +161,13 @@ impl Simulation {
                 continue;
             }
 
+            if src.source_type == "u0" {
+                if let Some(ref u0) = src.initial_velocity {
+                    grid_source.u0 = Some(u0.clone());
+                }
+                continue;
+            }
+
             if src.source_type == "velocity" {
                 let mask = src
                     .mask

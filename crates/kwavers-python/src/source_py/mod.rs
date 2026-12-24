@@ -40,6 +40,7 @@ pub struct Source {
     pub(crate) source_mode: String,
     /// Initial pressure distribution (for p0 / IVP sources)
     pub(crate) initial_pressure: Option<Array3<f64>>,
+    pub(crate) initial_velocity: Option<(Array3<f64>, Array3<f64>, Array3<f64>)>,
     /// Velocity signal [3, num_sources, time_steps] for velocity sources
     pub(crate) velocity_signal: Option<leto::Array3<f64>>,
     /// Propagation direction for plane wave sources
@@ -111,6 +112,7 @@ impl Source {
             signal: None,
             source_mode: "additive".to_string(),
             initial_pressure: None,
+            initial_velocity: None,
             velocity_signal: None,
             direction: Some(norm_dir),
             kwave_array: None,
@@ -158,6 +160,7 @@ impl Source {
             signal: None,
             source_mode: "additive".to_string(),
             initial_pressure: None,
+            initial_velocity: None,
             velocity_signal: None,
             direction: None,
             kwave_array: None,
@@ -236,6 +239,7 @@ impl Source {
             signal: Some(signal_arr),
             source_mode,
             initial_pressure: None,
+            initial_velocity: None,
             velocity_signal: None,
             direction: None,
             kwave_array: None,
@@ -256,15 +260,7 @@ impl Source {
     ///     to a single-slice 3D volume with `nz=1` to match the solver layout.
     #[staticmethod]
     fn from_initial_pressure(p0: &Bound<'_, PyAny>) -> PyResult<Self> {
-        let p0_arr: Array3<f64> = if let Ok(p0_3d) = p0.extract::<PyReadonlyArray3<f64>>() {
-            into_leto(p0_3d.as_array().to_owned())
-        } else if let Ok(p0_2d) = p0.extract::<PyReadonlyArray2<f64>>() {
-            into_leto(p0_2d.as_array().insert_axis(Axis(2)).to_owned())
-        } else {
-            return Err(PyValueError::new_err(
-                "Initial pressure must be a 2D or 3D ndarray of float64 values",
-            ));
-        };
+        let p0_arr = extract_2d_or_3d_f64(p0, "Initial pressure")?;
         if p0_arr.iter().all(|&v| v == 0.0) {
             return Err(PyValueError::new_err("Initial pressure is all zeros"));
         }
@@ -278,6 +274,7 @@ impl Source {
             signal: None,
             source_mode: "additive".to_string(),
             initial_pressure: Some(p0_arr),
+            initial_velocity: None,
             velocity_signal: None,
             direction: None,
             kwave_array: None,
@@ -285,5 +282,65 @@ impl Source {
             elastic_uy_signal_1d: None,
             elastic_uz_signal_1d: None,
         })
+    }
+
+    /// Create an initial particle velocity source (`GridSource.u0`).
+    ///
+    /// Parameters
+    /// ----------
+    /// ux0, uy0, uz0 : ndarray
+    ///     Matching 2D or 3D initial particle velocity components [m/s].
+    ///     2D fields are lifted to `(nx, ny, 1)` to match the solver layout.
+    #[staticmethod]
+    fn from_initial_velocity(
+        ux0: &Bound<'_, PyAny>,
+        uy0: &Bound<'_, PyAny>,
+        uz0: &Bound<'_, PyAny>,
+    ) -> PyResult<Self> {
+        let ux = extract_2d_or_3d_f64(ux0, "Initial velocity ux0")?;
+        let uy = extract_2d_or_3d_f64(uy0, "Initial velocity uy0")?;
+        let uz = extract_2d_or_3d_f64(uz0, "Initial velocity uz0")?;
+        if uy.shape() != ux.shape() || uz.shape() != ux.shape() {
+            return Err(PyValueError::new_err(format!(
+                "Initial velocity component shapes must match: ux0={:?}, uy0={:?}, uz0={:?}",
+                ux.shape(),
+                uy.shape(),
+                uz.shape()
+            )));
+        }
+        let amp = |a: &Array3<f64>| a.iter().fold(0.0_f64, |acc, v| acc.max(v.abs()));
+        let amplitude = amp(&ux).max(amp(&uy)).max(amp(&uz));
+        if amplitude == 0.0 {
+            return Err(PyValueError::new_err("Initial velocity is all zeros"));
+        }
+        Ok(Source {
+            source_type: "u0".to_string(),
+            frequency: 0.0,
+            amplitude,
+            position: None,
+            mask: None,
+            signal: None,
+            source_mode: "additive".to_string(),
+            initial_pressure: None,
+            initial_velocity: Some((ux, uy, uz)),
+            velocity_signal: None,
+            direction: None,
+            kwave_array: None,
+            elastic_ux_signal_1d: None,
+            elastic_uy_signal_1d: None,
+            elastic_uz_signal_1d: None,
+        })
+    }
+}
+
+fn extract_2d_or_3d_f64(obj: &Bound<'_, PyAny>, label: &str) -> PyResult<Array3<f64>> {
+    if let Ok(arr_3d) = obj.extract::<PyReadonlyArray3<f64>>() {
+        Ok(into_leto(arr_3d.as_array().to_owned()))
+    } else if let Ok(arr_2d) = obj.extract::<PyReadonlyArray2<f64>>() {
+        Ok(into_leto(arr_2d.as_array().insert_axis(Axis(2)).to_owned()))
+    } else {
+        Err(PyValueError::new_err(format!(
+            "{label} must be a 2D or 3D ndarray of float64 values"
+        )))
     }
 }
