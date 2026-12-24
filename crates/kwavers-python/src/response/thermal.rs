@@ -87,27 +87,6 @@ pub(crate) fn arrhenius_cumulative(
     .collect())
 }
 
-pub(crate) fn arrhenius_cumulative_kelvin(
-    temperatures_k: &[f64],
-    step_s: f64,
-    frequency_factor_per_s: f64,
-    activation_energy_j_per_mol: f64,
-) -> Result<Vec<f64>, String> {
-    Ok(arrhenius_damage_history_from(
-        temperatures_k
-            .iter()
-            .copied()
-            .map(ThermodynamicTemperature::from_base),
-        temperatures_k.len(),
-        step_s,
-        frequency_factor_per_s,
-        activation_energy_j_per_mol,
-    )?
-    .into_iter()
-    .map(DamageIntegral::get)
-    .collect())
-}
-
 pub(crate) fn arrhenius_rate_kelvin(
     temperature_k: f64,
     frequency_factor_per_s: f64,
