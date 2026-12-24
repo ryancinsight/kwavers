@@ -27,7 +27,7 @@ pub struct ClinicalAnalysis {
     /// Clinical recommendations.
     pub recommendations: Vec<String>,
 
-    /// Overall diagnostic confidence [0, 1].
+    /// Heuristic aggregate in [0, 1], without clinical calibration.
     pub diagnostic_confidence: f32,
 }
 
@@ -95,17 +95,17 @@ impl LesionDetection {
     }
 }
 
-/// Tissue type probabilities, dominant tissue per region, and boundary confidence.
+/// Synthetic intensity/texture rules produce heuristic labels only.
 #[derive(Debug)]
 pub struct TissueClassification {
-    /// Tissue type probabilities per voxel.
-    pub probabilities: HashMap<String, Array3<f32>>,
+    /// Reserved for validated probabilities. None for rule outputs.
+    pub probabilities: Option<HashMap<String, Array3<f32>>>,
 
-    /// Dominant tissue type per region [x, y, z].
-    pub dominant_tissue: Array3<String>,
+    /// Heuristic label (Unknown for missing features) per region [x, y, z].
+    pub dominant_tissue: Array3<&'static str>,
 
-    /// Tissue boundary confidence [x, y, z].
-    pub boundary_confidence: Array3<f32>,
+    /// Gradient-derived smoothness score [x, y, z].
+    pub boundary_smoothness: Array3<f32>,
 }
 
 impl TissueClassification {
@@ -113,21 +113,29 @@ impl TissueClassification {
     #[must_use]
     pub fn empty() -> Self {
         Self {
-            probabilities: HashMap::new(),
-            dominant_tissue: Array3::from_elem((1, 1, 1), String::new()),
-            boundary_confidence: Array3::zeros((1, 1, 1)),
+            probabilities: None,
+            dominant_tissue: Array3::from_elem((1, 1, 1), "Unknown"),
+            boundary_smoothness: Array3::zeros((1, 1, 1)),
         }
     }
 
     /// List of detected tissue types.
     #[must_use]
     pub fn tissue_types(&self) -> Vec<String> {
-        self.probabilities.keys().cloned().collect()
+        let labels: std::collections::BTreeSet<_> = self
+            .dominant_tissue
+            .iter()
+            .copied()
+            .filter(|&x| x != "Unknown")
+            .collect();
+        labels.into_iter().map(str::to_owned).collect()
     }
 
     /// Return true if suspicious tissue was detected.
     #[must_use]
     pub fn has_suspicious_tissue(&self) -> bool {
-        self.probabilities.contains_key("suspicious")
+        self.dominant_tissue
+            .iter()
+            .any(|&label| label == "suspicious")
     }
 }

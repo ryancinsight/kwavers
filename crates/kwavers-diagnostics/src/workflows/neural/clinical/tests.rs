@@ -74,7 +74,7 @@ fn test_diagnostic_confidence_no_lesions() {
 
     let diag_conf =
         NeuralClinicalDecisionSupport::compute_diagnostic_confidence(&lesions, confidence.view());
-    assert!(diag_conf > 0.8);
+    assert!((diag_conf - 0.8).abs() < 1e-6);
 }
 
 #[test]
@@ -123,4 +123,55 @@ fn test_lesion_size_estimation() {
     let features = FeatureMap::new();
     let size_mm = support.estimate_lesion_size(volume.view(), &features, 15, 15, 15);
     assert!(size_mm > 0.0);
+}
+
+#[test]
+fn window_excludes_radius_three_and_clips_at_edges() {
+    let mut v = Array3::<f32>::zeros([13, 13, 13]);
+    v[[6, 6, 6]] = 125.;
+    v[[9, 6, 6]] = 1000.;
+    v[[0, 0, 0]] = 27.;
+    for p in [0, 6] {
+        let m = NeuralClinicalDecisionSupport::compute_local_statistics(&v.view(), p, p, p);
+        assert!((m - 1.).abs() < 1e-6);
+    }
+}
+
+#[test]
+fn labels_are_feature_dependent_without_probability_claims() {
+    let mut v = Array3::from_elem([1, 1, 3], 0.5);
+    v[[0, 0, 1]] = 1.5;
+    v[[0, 0, 2]] = 0.7;
+    let mut f = FeatureMap::new();
+    let classify = |f: &FeatureMap| NeuralClinicalDecisionSupport::classify_tissues(v.view(), f);
+    assert!(classify(&f).unwrap().tissue_types().is_empty());
+    let mut variance = Array3::from_elem([1, 1, 3], 0.9);
+    variance[[0, 0, 1]] = 0.1;
+    f.texture.insert("speckle_variance".to_owned(), variance);
+    let labels = classify(&f).unwrap();
+    assert!(labels.probabilities.is_none());
+    assert_eq!(labels.tissue_types(), ["Blood", "Fat", "Muscle"]);
+    for (z, label) in ["Blood", "Fat", "Muscle"].into_iter().enumerate() {
+        assert_eq!(labels.dominant_tissue[[0, 0, z]], label);
+    }
+    for bad in [
+        Array3::zeros([1, 1, 2]),
+        Array3::from_elem([1, 1, 3], f32::NAN),
+        Array3::from_elem([1, 1, 3], -1.),
+    ] {
+        f.texture.insert("speckle_variance".to_owned(), bad);
+        assert!(classify(&f).is_err());
+    }
+}
+
+#[test]
+fn invalid_confidence_never_produces_a_finding() {
+    let support = NeuralClinicalDecisionSupport::new(ClinicalThresholds::default());
+    let v = Array3::from_elem([2, 2, 2], 0.5);
+    for bad in [f32::NAN, f32::INFINITY, -0.1, 1.1] {
+        let confidence = Array3::from_elem([2, 2, 2], bad);
+        assert!(support
+            .analyze_clinical(v.view(), &FeatureMap::new(), v.view(), confidence.view())
+            .is_err());
+    }
 }
