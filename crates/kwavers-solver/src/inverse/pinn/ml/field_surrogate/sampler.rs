@@ -173,15 +173,20 @@ impl KernelCubeSampler {
             )?,
         };
 
-        // Spatial halves: largest extent across all kernels (in m).
+        // Spatial halves: largest focus-to-edge distance across all kernels (in m)
+        // so off-centre foci do not clamp interior voxels onto ±1.
         let coord_halves = coord_halves_override.unwrap_or_else(|| {
             let (mut hx, mut hy, mut hz) = (0.0_f32, 0.0_f32, 0.0_f32);
             for k in kernels {
                 let [nx, ny, nz] = k.shape();
+                let (fx, fy, fz) = k.focus_idx;
                 let dx = k.dx_m as f32;
-                hx = hx.max((nx as f32) * dx * 0.5);
-                hy = hy.max((ny as f32) * dx * 0.5);
-                hz = hz.max((nz as f32) * dx * 0.5);
+                let max_x = fx.max(nx.saturating_sub(1).saturating_sub(fx)) as f32 * dx;
+                let max_y = fy.max(ny.saturating_sub(1).saturating_sub(fy)) as f32 * dx;
+                let max_z = fz.max(nz.saturating_sub(1).saturating_sub(fz)) as f32 * dx;
+                hx = hx.max(max_x);
+                hy = hy.max(max_y);
+                hz = hz.max(max_z);
             }
             CoordHalves {
                 hx_m: hx,
