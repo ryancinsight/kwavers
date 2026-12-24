@@ -147,3 +147,54 @@ fn small_variations_on_the_face_planes_survive_a_coupling_step() {
         }
     }
 }
+
+/// Regression test for #1852: `TransferOperators::from_grids` must cover the
+/// full rectangular face (not `⌊√N⌋²`), write to the interface plane index
+/// (not always 0), use unit weights (not `1/N`), and assign instead of
+/// accumulating across repeated calls.
+#[test]
+fn transfer_operators_from_grids_covers_non_square_face_without_accumulation() {
+    let source_grid = Grid::new(4, 6, 3, 1.0, 1.0, 1.0).unwrap();
+    let target_grid = Grid::new(4, 6, 5, 1.0, 1.0, 1.0).unwrap();
+    let geometry = InterfaceGeometry::from_grids(&source_grid, &target_grid).unwrap();
+    assert_eq!(geometry.normal_direction, 2);
+
+    let transfer = TransferOperators::from_grids(&geometry, &source_grid, &target_grid).unwrap();
+    let mut source = Array3::<f64>::zeros((4, 6, 3));
+    for i in 0..4 {
+        for j in 0..6 {
+            source[[i, j, 2]] = 10.0 + (i * 6 + j) as f64;
+        }
+    }
+    let mut target = Array3::<f64>::zeros((4, 6, 5));
+
+    // Apply twice to verify assignment (no accumulation).
+    transfer.apply(&source, &mut target).unwrap();
+    transfer.apply(&source, &mut target).unwrap();
+
+    for i in 0..4 {
+        for j in 0..6 {
+            assert_eq!(
+                target[[i, j, 2]],
+                source[[i, j, 2]],
+                "non-square face point ({i}, {j}, 2) mismatch"
+            );
+            assert_eq!(
+                target[[i, j, 0]],
+                0.0,
+                "plane 0 must not be overwritten when interface is at plane 2"
+            );
+        }
+    }
+}
+
+#[test]
+fn get_interface_coords_matches_full_non_square_face() {
+    let source_grid = Grid::new(4, 6, 3, 1.0, 1.0, 1.0).unwrap();
+    let target_grid = Grid::new(4, 6, 3, 1.0, 1.0, 1.0).unwrap();
+    let interface =
+        CouplingInterface::new(&source_grid, &target_grid, HybridInterpolationScheme::Linear)
+            .unwrap();
+    let coords = interface.get_interface_coords(true).unwrap();
+    assert_eq!(coords.len(), 4 * 6);
+}
