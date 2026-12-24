@@ -87,22 +87,24 @@ impl ClinicalWorkflowOrchestrator {
         self.state = WorkflowState::Acquiring;
         let acquisition_result = self.acquire_multimodal_data()?;
         self.performance_monitor
-            .record_stage("acquisition", start_time.elapsed());
+            .record_stage("acquisition", acquisition_result.acquisition_time);
 
         self.state = WorkflowState::Processing;
-        let _processing_result = self.process_realtime_data(acquisition_result)?;
+        let processing_result = self.process_realtime_data(acquisition_result)?;
         self.performance_monitor
-            .record_stage("processing", start_time.elapsed());
+            .record_stage("processing", processing_result.processing_time);
 
         self.state = WorkflowState::Fusing;
+        let fusion_start = Instant::now();
         let fused_result = self.fusion_processor.fuse()?;
         self.performance_monitor
-            .record_stage("fusion", start_time.elapsed());
+            .record_stage("fusion", fusion_start.elapsed());
 
         self.state = WorkflowState::Analyzing;
+        let analysis_start = Instant::now();
         let analysis_result = self.perform_ai_analysis(&fused_result)?;
         self.performance_monitor
-            .record_stage("analysis", start_time.elapsed());
+            .record_stage("analysis", analysis_start.elapsed());
 
         self.state = WorkflowState::Reporting;
         let clinical_result = self.generate_clinical_report(
@@ -239,20 +241,12 @@ impl ClinicalWorkflowOrchestrator {
     /// photoacoustic and elastography generators must run on the same grid
     /// the ultrasound acquisition uses.
     fn acquisition_grid(&self) -> [usize; 3] {
-        #[cfg(feature = "gpu")]
-        {
-            let _ = self;
-            [256, 256, 128]
-        }
-        #[cfg(not(feature = "gpu"))]
-        {
-            use super::super::config::QualityPreference;
+        use super::super::config::QualityPreference;
 
-            match self.config.quality_preference {
-                QualityPreference::Quality => [256, 256, 128],
-                QualityPreference::Balanced => [128, 128, 64],
-                QualityPreference::Speed => [64, 64, 32],
-            }
+        match self.config.quality_preference {
+            QualityPreference::Quality => [256, 256, 128],
+            QualityPreference::Balanced => [128, 128, 64],
+            QualityPreference::Speed => [64, 64, 32],
         }
     }
 
@@ -329,5 +323,22 @@ impl ClinicalWorkflowOrchestrator {
         }
         let total_time = self.performance_monitor.get_total_time();
         total_time < Duration::from_millis(self.config.max_latency_ms)
+    }
+}
+
+#[test]
+fn modality_grids_follow_preference_on_every_backend() {
+    use super::super::config::QualityPreference::*;
+    for (quality_preference, expected) in [
+        (Speed, [64, 64, 32]),
+        (Balanced, [128, 128, 64]),
+        (Quality, [256, 256, 128]),
+    ] {
+        let workflow = ClinicalWorkflowOrchestrator::new(ClinicalWorkflowConfig {
+            quality_preference,
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(workflow.acquisition_grid(), expected);
     }
 }

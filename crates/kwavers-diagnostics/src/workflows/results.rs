@@ -57,14 +57,14 @@ pub enum DiagnosticUrgency {
 /// Performance metrics for clinical workflows
 #[derive(Debug, Clone)]
 pub struct WorkflowTimingMetrics {
-    /// Total examination time
+    /// Elapsed through analysis, excluding report assembly
     pub total_time: Duration,
     /// Time per processing stage
     pub stage_times: HashMap<String, Duration>,
     /// GPU utilization percentage
-    pub gpu_utilization: f64,
+    pub gpu_utilization: Option<f64>,
     /// Memory usage (MB)
-    pub memory_usage_mb: f64,
+    pub memory_usage_mb: Option<f64>,
     /// Real-time constraint satisfaction
     pub real_time_satisfied: bool,
 }
