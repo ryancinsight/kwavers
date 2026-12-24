@@ -81,7 +81,7 @@ impl NonlinearElasticWaveSolver {
         dt: f64,
     ) {
         let (nx, ny, nz) = self.grid.dimensions();
-        let c = self.config.sound_speed();
+        let c = self.shear_wave_speed;
         let beta = self.config.nonlinearity_parameter;
         let dissipation = self.config.dissipation_coeff.max(0.0);
         let u_ref = 1e-3;

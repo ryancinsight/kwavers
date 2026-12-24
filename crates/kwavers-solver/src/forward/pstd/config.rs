@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use kwavers_boundary::{CPMLConfig, DomainPmlConfig};
 use kwavers_core::error::{KwaversError, KwaversResult};
+pub use kwavers_math::fft::ReferenceSoundSpeed;
 
 /// Whether a power-law absorption carries its causal dispersion term.
 ///
@@ -102,6 +103,11 @@ pub struct PSTDConfig {
     pub kspace_method: KSpaceMethod,
     /// Spatial coordinate geometry (Cartesian 3-D or axisymmetric cylindrical).
     pub geometry: SolverGeometry,
+    /// Reference sound speed `c_ref` of the κ correction, the C-PML profile
+    /// and the source scaling (k-Wave `medium.sound_speed_ref`); the default
+    /// is the maximum of `c0`, the same policy FDTD defaults to (#1865).
+    #[serde(default)]
+    pub reference_sound_speed: ReferenceSoundSpeed,
 }
 
 impl PSTDConfig {
@@ -142,6 +148,7 @@ impl Default for PSTDConfig {
             anti_aliasing: AntiAliasingConfig::default(),
             kspace_method: KSpaceMethod::KSpaceFirstOrder,
             geometry: SolverGeometry::Cartesian3D,
+            reference_sound_speed: ReferenceSoundSpeed::Max,
         }
     }
 }

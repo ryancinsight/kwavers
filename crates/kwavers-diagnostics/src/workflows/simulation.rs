@@ -17,34 +17,28 @@ pub fn generate_realistic_rf_volume(
     let (num_depth, num_lat, num_elev) = volume_dims;
     let mut rf_data = Array3::zeros([num_depth, num_lat, num_elev]);
 
+    let half_c_dt = 0.5 * sound_speed / sampling_frequency;
+    let inv_fs = 1.0 / sampling_frequency;
+    let omega = TWO_PI * center_frequency;
+    let elev_center = num_elev as f64 * 0.5;
+    let lat_center = num_lat as f64 * 0.5;
+
     for elev in 0..num_elev {
+        let de_sq = (elev as f64 - elev_center).powi(2) * 0.0001;
         for lat in 0..num_lat {
+            let lateral_sq = (lat as f64 - lat_center).powi(2).mul_add(0.0001, de_sq);
             for depth in 0..num_depth {
-                let distance = (elev as f64 - num_elev as f64 / 2.0)
-                    .powi(2)
-                    .mul_add(
-                        0.0001,
-                        (lat as f64 - num_lat as f64 / 2.0)
-                            .powi(2)
-                            .mul_add(0.0001, depth as f64 * sound_speed / sampling_frequency),
-                    )
-                    .sqrt();
+                // Pulse-echo depth z = c * t / 2, squared for 3D Euclidean path length
+                let z = depth as f64 * half_c_dt;
+                let distance = z.mul_add(z, lateral_sq).sqrt();
 
                 let attenuation = (-0.5 * distance * 100.0).exp();
                 let scattering = (rand::random::<f64>() - 0.5) * 0.1;
 
-                let t = depth as f64 / sampling_frequency;
-                let envelope = (-((t - distance / sound_speed)
-                    * center_frequency
-                    * 2.0
-                    * std::f64::consts::PI)
-                    .powi(2)
-                    * 0.5)
-                    .exp();
-                let rf_signal = envelope
-                    * (TWO_PI * center_frequency * t).sin()
-                    * attenuation
-                    * (1.0 + scattering);
+                let t = depth as f64 * inv_fs;
+                let two_way_time = 2.0 * distance / sound_speed;
+                let envelope = (-((t - two_way_time) * omega).powi(2) * 0.5).exp();
+                let rf_signal = envelope * (omega * t).sin() * attenuation * (1.0 + scattering);
 
                 rf_data[[depth, lat, elev]] = rf_signal;
             }
@@ -193,9 +187,9 @@ pub fn generate_realistic_elastography_data(
                 // Create layered tissue structure
                 let depth = z as f64 * 0.001; // depth in meters
 
-                // Base properties (soft tissue)
+                // Base properties (incompressible soft tissue: ν ≈ 0.5 ⇒ G = E / 3)
                 let mut e_mod = 10e3; // 10 kPa
-                let mut g_mod = 5e3; // 5 kPa
+                let mut g_mod = e_mod / 3.0;
 
                 // Add inclusions (harder regions), centred on the grid
                 if (y as f64 - cy).mul_add(y as f64 - cy, (x as f64 - cx).powi(2)) < 100.0
@@ -203,7 +197,7 @@ pub fn generate_realistic_elastography_data(
                     && depth < 0.04
                 {
                     e_mod = 50e3; // 50 kPa inclusion
-                    g_mod = 25e3;
+                    g_mod = e_mod / 3.0;
                 }
 
                 // Add some spatial variation

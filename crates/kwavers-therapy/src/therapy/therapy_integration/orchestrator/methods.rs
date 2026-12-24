@@ -111,6 +111,7 @@ impl TherapyIntegrationOrchestrator {
 
         // 0.1 s averaging window; 10 µs acoustic time step.
         let intensity_tracker = IntensityTracker::new(0.1, 1e-5)?;
+        let temperature_field = Array3::from_elem(grid.dimensions(), BODY_TEMPERATURE_C);
 
         Ok(Self {
             config,
@@ -124,6 +125,7 @@ impl TherapyIntegrationOrchestrator {
             lithotripsy_simulator,
             safety_controller,
             intensity_tracker,
+            temperature_field,
             session_state,
         })
     }
@@ -210,21 +212,16 @@ impl TherapyIntegrationOrchestrator {
             self.session_state.current_time,
         )?;
 
-        let temperature_field = execution::calculate_acoustic_heating(
-            &corrected_field,
-            &self.grid,
-            dt,
-            self.config.acoustic_params.focal_depth,
-        );
+        execution::accumulate_acoustic_heating(&mut self.temperature_field, &corrected_field, dt);
 
         self.intensity_tracker
-            .update_thermal_dose(&temperature_field, dt)?;
+            .update_thermal_dose(&self.temperature_field, dt)?;
 
         // Thermal Index (IEC 62359): TI ≈ ΔT_max (°C) — ratio of acoustic power to power
-        // required for a 1 °C rise. The computed temperature field (in °C, baseline 37 °C)
-        // gives the best available proxy in the Gaussian heating model.
-        // TI = T_max - T_ambient; T_ambient = 37 °C per CEM43 convention.
-        let t_max = temperature_field
+        // required for a 1 °C rise. Uses the accumulated temperature field (°C, baseline 37 °C)
+        // so both TI and CEM43 are independent of the solver time step dt.
+        let t_max = self
+            .temperature_field
             .iter()
             .cloned()
             .fold(f64::NEG_INFINITY, f64::max);
@@ -236,14 +233,14 @@ impl TherapyIntegrationOrchestrator {
         //    = pnp_Pa / (1e3 × sqrt(f_Hz))
         self.session_state.safety_metrics.mechanical_index = self.config.acoustic_params.pnp
             / (1e3 * (self.config.acoustic_params.frequency).sqrt());
-        self.session_state.safety_metrics.temperature_rise = temperature_field.clone();
+        self.session_state.safety_metrics.temperature_rise = self.temperature_field.clone();
 
         let safety_action = self.safety_controller.evaluate_safety(
             SafetyMetrics {
                 thermal_index: self.session_state.safety_metrics.thermal_index,
                 mechanical_index: self.session_state.safety_metrics.mechanical_index,
                 cavitation_dose: self.session_state.safety_metrics.cavitation_dose,
-                temperature_rise: temperature_field.clone(),
+                temperature_rise: self.temperature_field.clone(),
             },
             self.session_state.current_time,
         )?;

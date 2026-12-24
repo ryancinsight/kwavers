@@ -128,10 +128,9 @@ impl BiotTheory {
         let rho_f = self.material.fluid_density;
         let alpha = self.material.tortuosity;
 
-        // Step 1: effective density components (Biot 1956 eq. 2.1 and 2.2)
-        // ρ₁₁ = (1−φ)ρ_s + φρ_f(α−1): solid frame inertia including induced fluid mass
-        // ρ₂₂ = φρ_f·α: fluid inertia including tortuosity correction
-        let rho_11 = (1.0 - phi).mul_add(rho_s, phi * rho_f * (alpha - 1.0));
+        // Step 1: effective density components (Biot 1956 eq. 2.1–2.3)
+        let rho_12 = -phi * rho_f * (alpha - 1.0);
+        let rho_11 = (1.0 - phi).mul_add(rho_s, -rho_12);
         let rho_22 = phi * rho_f * alpha;
 
         // Step 2: Biot elastic coefficients (Biot 1956 §3)
@@ -139,16 +138,22 @@ impl BiotTheory {
         let k_f = self.material.fluid_bulk_modulus;
         let g = self.material.shear_modulus;
 
-        // P = K_s + 4G/3 (undrained uniaxial modulus of drained frame)
+        // P = K_s + 4G/3 (undrained uniaxial modulus), Q = R = K_f·φ
         let p_coeff = (4.0_f64 / 3.0).mul_add(g, k_s);
-        // Q = R = K_f·φ (fluid–frame coupling and fluid modulus)
         let q_coeff = k_f * phi;
         let r_coeff = k_f * phi;
 
-        // Step 3: high-frequency wave speeds (Biot 1956, eq. 5.7–5.9)
-        let fast_wave = ((2.0f64.mul_add(q_coeff, p_coeff) + r_coeff) / rho_11).sqrt();
-        let slow_wave = (r_coeff / rho_22).sqrt();
-        let shear_wave = (g / rho_11).sqrt();
+        // Step 3: Exact high-frequency Biot longitudinal dispersion quadratic
+        // (ρ₁₁ρ₂₂ − ρ₁₂²) c⁴ − (Pρ₂₂ + Rρ₁₁ − 2Qρ₁₂) c² + (PR − Q²) = 0
+        let a = rho_11 * rho_22 - rho_12 * rho_12;
+        let b = p_coeff * rho_22 + r_coeff * rho_11 - 2.0 * q_coeff * rho_12;
+        let c_term = p_coeff * r_coeff - q_coeff * q_coeff;
+        let disc = (b * b - 4.0 * a * c_term).max(0.0).sqrt();
+        let fast_wave = ((b + disc) / (2.0 * a)).max(0.0).sqrt();
+        let slow_wave = ((b - disc) / (2.0 * a)).max(0.0).sqrt();
+        // Exact high-frequency Biot shear wave speed
+        let rho_eff_shear = rho_11 - (rho_12 * rho_12) / rho_22;
+        let shear_wave = (g / rho_eff_shear).max(0.0).sqrt();
 
         Ok(WaveSpeeds {
             fast_wave,
@@ -189,16 +194,19 @@ impl BiotTheory {
         let kappa = self.material.permeability;
         let eta = self.material.fluid_viscosity;
 
-        // Darcy drag coefficient b = φ²η/κ (Biot 1956 eq. 6.7)
+        // Darcy drag coefficient b = φ²η/κ [kg/(m³·s)] (Biot 1956 Eq. 6.7).
         let b = (phi * phi * eta) / kappa;
+        let rho_f = self.material.fluid_density;
+        let rho_b = self.material.bulk_density();
+        let omega_c = b / (rho_f * self.material.tortuosity.max(1.0));
+        let freq_factor = (omega * omega) / (omega * omega + omega_c * omega_c);
 
         let speeds = self.compute_wave_speeds(frequency)?;
 
-        // High-frequency attenuation: α = b·ω² / (2·ρ·c³)
-        let alpha_fast =
-            (b * omega * omega) / (2.0 * self.material.bulk_density() * speeds.fast_wave.powi(3));
-        let alpha_slow =
-            (b * omega * omega) / (2.0 * self.material.fluid_density * speeds.slow_wave.powi(3));
+        // Dimensionally consistent Biot attenuation [Np/m]:
+        //   α = (b / (2·ρ·c)) · (ω² / (ω² + ω_c²))
+        let alpha_fast = (b / (2.0 * rho_b * speeds.fast_wave)) * freq_factor;
+        let alpha_slow = (b / (2.0 * rho_f * speeds.slow_wave)) * freq_factor;
 
         Ok((alpha_fast, alpha_slow))
     }
@@ -240,8 +248,10 @@ mod tests {
     fn compute_wave_speeds_shear_wave_consistent_with_analytical() {
         let m = bone();
         let phi = m.porosity;
-        let rho_11 = (1.0 - phi) * m.solid_density + phi * m.fluid_density * (m.tortuosity - 1.0);
-        let expected_shear = (m.shear_modulus / rho_11).sqrt();
+        let rho_12 = -phi * m.fluid_density * (m.tortuosity - 1.0);
+        let rho_11 = (1.0 - phi) * m.solid_density - rho_12;
+        let rho_22 = phi * m.fluid_density * m.tortuosity;
+        let expected_shear = (m.shear_modulus / (rho_11 - rho_12 * rho_12 / rho_22)).sqrt();
 
         let biot = BiotTheory::new(&m);
         let speeds = biot.compute_wave_speeds(MHZ_TO_HZ).unwrap();

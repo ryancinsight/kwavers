@@ -35,15 +35,19 @@ impl SchwarzBoundary {
         i: usize,
         j: usize,
         k: usize,
+        dx: f64,
     ) -> f64 {
         let [nx, _ny, _nz] = field.shape();
+        if nx < 2 || dx <= 0.0 {
+            return 0.0;
+        }
 
         if i > 0 && i < nx - 1 {
-            (field[[i + 1, j, k]] - field[[i - 1, j, k]]) / 2.0
+            (field[[i + 1, j, k]] - field[[i - 1, j, k]]) / (2.0 * dx)
         } else if i == 0 {
-            field[[i + 1, j, k]] - field[[i, j, k]]
+            (field[[i + 1, j, k]] - field[[i, j, k]]) / dx
         } else {
-            field[[i, j, k]] - field[[i - 1, j, k]]
+            (field[[i, j, k]] - field[[i - 1, j, k]]) / dx
         }
     }
 }

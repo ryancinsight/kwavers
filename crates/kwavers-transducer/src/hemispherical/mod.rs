@@ -70,7 +70,7 @@ impl HemisphericalArray {
         })
     }
 
-    /// Enable sparse array optimization
+    /// Enable sparse array optimization and immediately apply element selection.
     /// # Errors
     /// - Propagates any [`kwavers_core::error::KwaversError`] returned by called functions.
     ///
@@ -78,7 +78,19 @@ impl HemisphericalArray {
         mut self,
         density_factor: Dimensionless<f64>,
     ) -> KwaversResult<Self> {
-        self.sparse_optimizer = Some(SparseArrayOptimizer::new(density_factor)?);
+        let optimizer = SparseArrayOptimizer::new(density_factor)?;
+        let mut selections: Vec<ElementSelection> = (0..self.elements.len())
+            .map(ElementSelection::new)
+            .collect();
+        optimizer.optimize(&mut selections)?;
+        for (elem, sel) in self.elements.iter_mut().zip(selections.iter()) {
+            elem.state = if sel.is_selected {
+                ElementState::Active
+            } else {
+                ElementState::Disabled
+            };
+        }
+        self.sparse_optimizer = Some(optimizer);
         Ok(self)
     }
 
@@ -88,6 +100,29 @@ impl HemisphericalArray {
     ///
     pub fn set_focus(&mut self, focal_point: FocalPoint) -> KwaversResult<()> {
         self.steering.set_focus(focal_point, &mut self.elements)
+    }
+
+    /// Return the per-element steering phase offset in radians, if configured.
+    #[must_use]
+    pub fn element_phases(&self) -> Vec<f64> {
+        self.elements
+            .iter()
+            .filter(|e| e.is_active())
+            .map(|e| e.phase_offset.into_base())
+            .collect()
+    }
+
+    /// Apply stored steering phase delays directly to a pressure field buffer at `time` [s].
+    /// # Errors
+    /// - Propagates any [`kwavers_core::error::KwaversError`] returned by [`SteeringController::apply_to_field`].
+    pub fn apply_steering_to_field(
+        &self,
+        field: &mut Array3<f64>,
+        time: f64,
+        grid: &Grid,
+    ) -> KwaversResult<()> {
+        self.steering
+            .apply_to_field(field, time, grid, Arc::clone(&self.signal), &self.elements)
     }
 
     /// Get active elements for current configuration

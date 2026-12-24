@@ -90,14 +90,22 @@ impl PlasmaChemistry {
             temperature_exponent: 0.0,
         });
 
-        // NO formation (Zeldovich mechanism)
+        // NO formation (Extended Zeldovich mechanism, SI A-factors in m³/(mol·s))
         self.reactions.push(PlasmaReaction {
             name: "NO formation".to_owned(),
+            reactants: vec![("N2".to_owned(), 1.0), ("O".to_owned(), 1.0)],
+            products: vec![("NO".to_owned(), 1.0), ("N".to_owned(), 1.0)],
+            activation_energy: 318e3, // J/mol (N₂ + O → NO + N)
+            pre_exponential: 1.8e8,   // m³/(mol·s) (1.8e14 cm³/(mol·s))
+            temperature_exponent: 0.0,
+        });
+        self.reactions.push(PlasmaReaction {
+            name: "NO formation (step 2)".to_owned(),
             reactants: vec![("N".to_owned(), 1.0), ("O2".to_owned(), 1.0)],
             products: vec![("NO".to_owned(), 1.0), ("O".to_owned(), 1.0)],
-            activation_energy: 315e3, // J/mol
-            pre_exponential: 1.8e14,
-            temperature_exponent: 0.0,
+            activation_energy: 27.1e3, // J/mol (N + O₂ → NO + O)
+            pre_exponential: 9.0e3,    // m³/(mol·s) (9.0e9 cm³/(mol·s))
+            temperature_exponent: 1.0,
         });
 
         // Ozone formation

@@ -18,7 +18,8 @@ use wgpu::util::DeviceExt;
 /// shader is WGSL; CUDA must implement this trait only when it owns equivalent
 /// kernels and value-semantic differential tests.
 pub trait AcousticFieldProvider: GpuKernelProvider<Scalar = f32> {
-    /// Compute one acoustic-field propagation step.
+    /// Compute one acoustic-field propagation step using the zero-initial-velocity
+    /// leapfrog starter (`p¹ = p⁰ + ½ c² dt² ∇²p⁰`).
     ///
     /// # Errors
     ///
@@ -31,6 +32,27 @@ pub trait AcousticFieldProvider: GpuKernelProvider<Scalar = f32> {
         dt: f32,
         sound_speed: f32,
     ) -> KwaversResult<LetoArray3<f32>>;
+
+    /// Compute one second-order 3-level wave-equation leapfrog step:
+    /// `p^{n+1} = 2 p^n - p^{n-1} + c² dt² ∇²p^n`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a GPU or input error when transfer, dispatch, readback, or
+    /// shape validation fails.
+    fn compute_wave_step(
+        &self,
+        pressure: &LetoArray3<f32>,
+        pressure_prev: &LetoArray3<f32>,
+        grid: &kwavers_grid::Grid,
+        dt: f32,
+        sound_speed: f32,
+    ) -> KwaversResult<LetoArray3<f32>> {
+        let _ = (pressure, pressure_prev, grid, dt, sound_speed);
+        Err(KwaversError::FeatureNotAvailable(
+            "3-level wave leapfrog is not implemented for this provider".to_string(),
+        ))
+    }
 }
 
 /// Acoustic field compute kernel.
@@ -76,7 +98,7 @@ where
         &self.provider
     }
 
-    /// Compute acoustic field propagation on GPU.
+    /// Compute acoustic field propagation on GPU (zero-initial-velocity starter).
     ///
     /// # Errors
     /// - Propagates any `KwaversError` returned by called functions.
@@ -89,6 +111,23 @@ where
     ) -> KwaversResult<LetoArray3<f32>> {
         self.provider
             .compute_propagation(pressure, grid, dt, sound_speed)
+    }
+
+    /// Compute one second-order 3-level wave-equation leapfrog step on GPU:
+    /// `p^{n+1} = 2 p^n - p^{n-1} + c² dt² ∇²p^n`.
+    ///
+    /// # Errors
+    /// - Propagates any `KwaversError` returned by called functions.
+    pub fn compute_wave_step(
+        &self,
+        pressure: &LetoArray3<f32>,
+        pressure_prev: &LetoArray3<f32>,
+        grid: &kwavers_grid::Grid,
+        dt: f32,
+        sound_speed: f32,
+    ) -> KwaversResult<LetoArray3<f32>> {
+        self.provider
+            .compute_wave_step(pressure, pressure_prev, grid, dt, sound_speed)
     }
 }
 
@@ -153,6 +192,17 @@ impl WgpuAcousticFieldProvider {
                     visibility: wgpu::ShaderStages::COMPUTE,
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
+                },
+                // Previous pressure field (p^{n-1}) for 3-level wave leapfrog
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Storage { read_only: true },
                         has_dynamic_offset: false,
                         min_binding_size: None,
                     },
@@ -236,10 +286,11 @@ impl GpuKernelProvider for WgpuAcousticFieldProvider {
     }
 }
 
-impl AcousticFieldProvider for WgpuAcousticFieldProvider {
-    fn compute_propagation(
+impl WgpuAcousticFieldProvider {
+    fn dispatch_wave_kernel(
         &self,
         pressure: &LetoArray3<f32>,
+        pressure_prev: Option<&LetoArray3<f32>>,
         grid: &kwavers_grid::Grid,
         dt: f32,
         sound_speed: f32,
@@ -252,11 +303,32 @@ impl AcousticFieldProvider for WgpuAcousticFieldProvider {
         let pressure_values = pressure.as_slice().ok_or_else(|| {
             KwaversError::InvalidInput("Pressure field must be contiguous".to_string())
         })?;
+        let first_step = u32::from(pressure_prev.is_none());
+        let prev_values = if let Some(prev) = pressure_prev {
+            if prev.shape() != [nx, ny, nz] {
+                return Err(KwaversError::InvalidInput(
+                    "Previous pressure field shape must match current pressure field".to_string(),
+                ));
+            }
+            Some(prev.as_slice().ok_or_else(|| {
+                KwaversError::InvalidInput("Previous pressure field must be contiguous".to_string())
+            })?)
+        } else {
+            None
+        };
 
         let input_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Input Pressure Buffer"),
             contents: bytemuck::cast_slice(pressure_values),
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+        });
+
+        let prev_buffer = prev_values.map(|values| {
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("Previous Pressure Buffer"),
+                contents: bytemuck::cast_slice(values),
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            })
         });
 
         let output_buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -272,7 +344,7 @@ impl AcousticFieldProvider for WgpuAcousticFieldProvider {
             nx: u32,
             ny: u32,
             nz: u32,
-            _padding: u32,
+            first_step: u32,
             dt: f32,
             dx: f32,
             dy: f32,
@@ -286,7 +358,7 @@ impl AcousticFieldProvider for WgpuAcousticFieldProvider {
             nx: nx as u32,
             ny: ny as u32,
             nz: nz as u32,
-            _padding: 0,
+            first_step,
             dt,
             dx: grid.dx as f32,
             dy: grid.dy as f32,
@@ -301,6 +373,7 @@ impl AcousticFieldProvider for WgpuAcousticFieldProvider {
             usage: wgpu::BufferUsages::UNIFORM,
         });
 
+        let prev_binding_buffer = prev_buffer.as_ref().unwrap_or(&input_buffer);
         let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("Acoustic Field Bind Group"),
             layout: &self.bind_group_layout,
@@ -316,6 +389,10 @@ impl AcousticFieldProvider for WgpuAcousticFieldProvider {
                 wgpu::BindGroupEntry {
                     binding: 2,
                     resource: params_buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 3,
+                    resource: prev_binding_buffer.as_entire_binding(),
                 },
             ],
         });
@@ -397,6 +474,29 @@ impl AcousticFieldProvider for WgpuAcousticFieldProvider {
 
         LetoArray3::from_shape_vec([nx, ny, nz], result_values)
             .map_err(|e| KwaversError::InvalidInput(format!("Invalid acoustic output shape: {e}")))
+    }
+}
+
+impl AcousticFieldProvider for WgpuAcousticFieldProvider {
+    fn compute_propagation(
+        &self,
+        pressure: &LetoArray3<f32>,
+        grid: &kwavers_grid::Grid,
+        dt: f32,
+        sound_speed: f32,
+    ) -> KwaversResult<LetoArray3<f32>> {
+        self.dispatch_wave_kernel(pressure, None, grid, dt, sound_speed)
+    }
+
+    fn compute_wave_step(
+        &self,
+        pressure: &LetoArray3<f32>,
+        pressure_prev: &LetoArray3<f32>,
+        grid: &kwavers_grid::Grid,
+        dt: f32,
+        sound_speed: f32,
+    ) -> KwaversResult<LetoArray3<f32>> {
+        self.dispatch_wave_kernel(pressure, Some(pressure_prev), grid, dt, sound_speed)
     }
 }
 

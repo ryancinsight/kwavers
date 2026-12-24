@@ -214,6 +214,22 @@ impl HelmholtzConfig {
         self.frequency = Some(frequency_hz);
         self
     }
+
+    /// Builder: set the Helmholtz frequency from a typed SI [`aequitas::systems::si::quantities::Frequency`].
+    #[must_use]
+    pub fn with_frequency_typed(
+        self,
+        frequency: aequitas::systems::si::quantities::Frequency<f64>,
+    ) -> Self {
+        self.with_frequency(frequency.into_base())
+    }
+
+    /// Return the configured Helmholtz frequency as a typed SI [`aequitas::systems::si::quantities::Frequency`].
+    #[must_use]
+    pub fn frequency_typed(&self) -> Option<aequitas::systems::si::quantities::Frequency<f64>> {
+        self.frequency
+            .map(aequitas::systems::si::quantities::Frequency::from_base)
+    }
 }
 
 // ============================================================================
@@ -454,6 +470,48 @@ impl ThermalConfig {
     pub fn with_center_frequency(mut self, freq_hz: f64) -> Self {
         self.center_frequency_hz = freq_hz;
         self
+    }
+
+    /// Builder: set the center frequency from a typed SI [`aequitas::systems::si::quantities::Frequency`].
+    #[must_use]
+    pub fn with_center_frequency_typed(
+        self,
+        freq: aequitas::systems::si::quantities::Frequency<f64>,
+    ) -> Self {
+        self.with_center_frequency(freq.into_base())
+    }
+
+    /// Arterial blood temperature as a typed SI [`aequitas::systems::si::quantities::ThermodynamicTemperature`].
+    #[must_use]
+    pub fn arterial_temperature_typed(
+        &self,
+    ) -> aequitas::systems::si::quantities::ThermodynamicTemperature<f64> {
+        aequitas::systems::si::quantities::ThermodynamicTemperature::from_affine_unit::<
+            aequitas::systems::si::units::DegreeCelsius,
+        >(self.arterial_temperature_c)
+    }
+
+    /// Initial tissue temperature as a typed SI [`aequitas::systems::si::quantities::ThermodynamicTemperature`].
+    #[must_use]
+    pub fn initial_temperature_typed(
+        &self,
+    ) -> aequitas::systems::si::quantities::ThermodynamicTemperature<f64> {
+        aequitas::systems::si::quantities::ThermodynamicTemperature::from_affine_unit::<
+            aequitas::systems::si::units::DegreeCelsius,
+        >(self.initial_temperature_c)
+    }
+
+    /// Center frequency as a typed SI [`aequitas::systems::si::quantities::Frequency`].
+    #[must_use]
+    pub fn center_frequency_typed(&self) -> aequitas::systems::si::quantities::Frequency<f64> {
+        aequitas::systems::si::quantities::Frequency::from_base(self.center_frequency_hz)
+    }
+
+    /// Thermal time step as a typed SI [`aequitas::systems::si::quantities::Time`], if explicitly set.
+    #[must_use]
+    pub fn dt_thermal_typed(&self) -> Option<aequitas::systems::si::quantities::Time<f64>> {
+        self.dt_thermal
+            .map(aequitas::systems::si::quantities::Time::from_base)
     }
 
     /// Builder: enable bioheat (Pennes perfusion) terms.

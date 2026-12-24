@@ -253,6 +253,12 @@ impl KSpaceFdtdOperators {
         }
     }
 
+    /// Reference sound speed `c_ref` the κ factors are built with.
+    #[must_use]
+    pub fn reference_speed(&self) -> f64 {
+        self.c_ref
+    }
+
     /// Initialize the exact staggered-grid velocity state for a given initial pressure.
     ///
     /// When the medium is homogeneous and no explicit initial velocity is

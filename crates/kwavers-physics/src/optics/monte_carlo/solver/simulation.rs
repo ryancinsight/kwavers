@@ -71,8 +71,14 @@ impl MonteCarloSolver {
             }
         });
 
-        let absorbed_energy = collect_atomic_vec(&absorbed_energy);
-        let fluence = collect_atomic_vec(&fluence);
+        let voxel_volume = self.grid.dx * self.grid.dy * self.grid.dz;
+        let inv_voxel_volume = if voxel_volume > 0.0 {
+            1.0 / voxel_volume
+        } else {
+            1.0
+        };
+        let absorbed_energy = collect_atomic_vec_scaled(&absorbed_energy, inv_voxel_volume);
+        let fluence = collect_atomic_vec_scaled(&fluence, inv_voxel_volume);
         let reflected = f64::from_bits(reflected_weight.load(Ordering::Relaxed));
         let diffuse_reflectance = reflected / num_photons as f64;
 
@@ -94,9 +100,9 @@ fn new_atomic_vec(len: usize) -> Vec<AtomicU64> {
     (0..len).map(|_| AtomicU64::new(0)).collect()
 }
 
-fn collect_atomic_vec(values: &[AtomicU64]) -> Vec<f64> {
+fn collect_atomic_vec_scaled(values: &[AtomicU64], scale: f64) -> Vec<f64> {
     values
         .iter()
-        .map(|value| f64::from_bits(value.load(Ordering::Relaxed)))
+        .map(|value| f64::from_bits(value.load(Ordering::Relaxed)) * scale)
         .collect()
 }

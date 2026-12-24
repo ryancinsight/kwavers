@@ -372,7 +372,8 @@ impl ThermalSimulation {
                 // Convert final temperature field K → °C.
                 let temp_celsius: Array3<f64> =
                     owned_solver.temperature().mapv(|t| t - KELVIN_OFFSET_C);
-                let time_vec: Vec<f64> = (1..=time_steps_c).map(|i| i as f64 * dt_c).collect();
+                // Matches pre-step sensor recording: t = 0, dt, ..., (nt-1)*dt.
+                let time_vec: Vec<f64> = (0..time_steps_c).map(|i| i as f64 * dt_c).collect();
                 let dose = owned_solver.thermal_dose().map(|d| d.to_owned());
                 Ok((sensor_data, temp_celsius, dose, time_vec))
             },

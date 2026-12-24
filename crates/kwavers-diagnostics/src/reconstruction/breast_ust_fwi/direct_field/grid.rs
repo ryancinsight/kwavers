@@ -74,6 +74,8 @@ pub(super) fn wavenumber_magnitude(grid: &BreastUstGrid, ix: usize, iy: usize, i
     (kx * kx + ky * ky + kz * kz).sqrt()
 }
 
+/// Free-space outgoing Helmholtz Green's function `e^{-ikr} / (4πr)` matching
+/// the `e^{-iωt}` DFT demodulation convention used by PSTD frequency bins.
 #[inline]
 pub(super) fn outgoing_green(
     source: ElementPosition,
@@ -82,7 +84,7 @@ pub(super) fn outgoing_green(
     min_distance_m: f64,
 ) -> Complex64 {
     let distance = distance_m(source, receiver).max(min_distance_m);
-    let phase = wavenumber_rad_per_m * distance;
+    let phase = -wavenumber_rad_per_m * distance;
     Complex64::new(phase.cos(), phase.sin()) / (FOUR_PI * distance)
 }
 

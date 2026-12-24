@@ -89,15 +89,16 @@ pub fn principal_stretches(_model: &HyperelasticModel, f: &[[f64; 3]; 3]) -> [f6
 /// # Panics
 /// - Panics if an internal invariant assumed to hold at this call site is violated.
 ///
+/// Compute eigenvalues and orthonormal eigenvectors of a 3×3 symmetric matrix
+/// using the Jacobi eigenvalue algorithm (Golub & Van Loan, Algorithm 8.4.2).
+///
+/// Returns `(eigenvalues, eigenvectors)` where `eigenvalues` are sorted in
+/// ascending order and `eigenvectors[i]` is the unit eigenvector for `eigenvalues[i]`.
 #[must_use]
-pub fn matrix_eigenvalues(m: &[[f64; 3]; 3]) -> [f64; 3] {
-    // Jacobi eigenvalue algorithm for 3x3 symmetric matrices
-    // Based on Golub & Van Loan, Matrix Computations (3rd ed.), Algorithm 8.4.2
+pub fn matrix_eigen_decomp(m: &[[f64; 3]; 3]) -> ([f64; 3], [[f64; 3]; 3]) {
+    let mut a = *m;
+    let mut v: [[f64; 3]; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
 
-    let mut a = *m; // Copy matrix to avoid modifying input
-    let mut eigenvalues = [0.0; 3];
-
-    // Compute Frobenius norm for convergence criterion
     let mut frobenius_norm = 0.0;
     for row in &a {
         for val in row {
@@ -105,14 +106,9 @@ pub fn matrix_eigenvalues(m: &[[f64; 3]; 3]) -> [f64; 3] {
         }
     }
     frobenius_norm = frobenius_norm.sqrt();
+    let tolerance = frobenius_norm * f64::EPSILON.sqrt();
 
-    // Convergence tolerance: relative to matrix norm
-    let tolerance = frobenius_norm * f64::EPSILON.sqrt(); // ~1e-8 for typical matrices
-
-    // Jacobi iterations (typically converges in 5-15 iterations for 3x3)
     for iteration in 0..100 {
-        // Maximum iterations with safety limit
-        // Find largest off-diagonal element in absolute value
         let mut max_off_diag = 0.0;
         let mut p = 0;
         let mut q = 1;
@@ -128,12 +124,10 @@ pub fn matrix_eigenvalues(m: &[[f64; 3]; 3]) -> [f64; 3] {
             }
         }
 
-        // Check convergence: all off-diagonal elements small relative to matrix norm
         if max_off_diag < tolerance || iteration >= 99 {
             break;
         }
 
-        // Compute rotation parameters
         let app = a[p][p];
         let aqq = a[q][q];
         let apq = a[p][q];
@@ -141,14 +135,10 @@ pub fn matrix_eigenvalues(m: &[[f64; 3]; 3]) -> [f64; 3] {
         let theta = if app == aqq {
             PI / 4.0
         } else {
-            0.5 * ((2.0 * apq) / (app - aqq)).atan()
+            0.5 * ((2.0 * apq) / (aqq - app)).atan()
         };
 
-        let cos_theta = theta.cos();
-        let sin_theta = theta.sin();
-
-        // Apply Jacobi rotation to the remaining rows/columns
-        // There is exactly one index k != p and k != q in {0, 1, 2}
+        let (sin_theta, cos_theta) = theta.sin_cos();
         let k = 3 - p - q;
 
         let akp = a[k][p];
@@ -158,7 +148,6 @@ pub fn matrix_eigenvalues(m: &[[f64; 3]; 3]) -> [f64; 3] {
         a[p][k] = a[k][p];
         a[q][k] = a[k][q];
 
-        // Update diagonal and off-diagonal elements
         a[p][p] = (2.0 * apq * sin_theta).mul_add(
             -cos_theta,
             (app * cos_theta).mul_add(cos_theta, aqq * sin_theta * sin_theta),
@@ -169,15 +158,30 @@ pub fn matrix_eigenvalues(m: &[[f64; 3]; 3]) -> [f64; 3] {
         );
         a[p][q] = 0.0;
         a[q][p] = 0.0;
+
+        // Accumulate Givens rotation into eigenvector rows v[p], v[q]
+        for row in 0..3 {
+            let vip = v[row][p];
+            let viq = v[row][q];
+            v[row][p] = vip.mul_add(cos_theta, -(viq * sin_theta));
+            v[row][q] = vip.mul_add(sin_theta, viq * cos_theta);
+        }
     }
 
-    // Extract eigenvalues from diagonal
-    eigenvalues[0] = a[0][0];
-    eigenvalues[1] = a[1][1];
-    eigenvalues[2] = a[2][2];
+    let mut pairs = [
+        (a[0][0], [v[0][0], v[1][0], v[2][0]]),
+        (a[1][1], [v[0][1], v[1][1], v[2][1]]),
+        (a[2][2], [v[0][2], v[1][2], v[2][2]]),
+    ];
+    pairs.sort_by(|a, b| a.0.total_cmp(&b.0));
 
-    // Sort eigenvalues in ascending order
-    eigenvalues.sort_by(|a, b| a.total_cmp(b));
+    (
+        [pairs[0].0, pairs[1].0, pairs[2].0],
+        [pairs[0].1, pairs[1].1, pairs[2].1],
+    )
+}
 
-    eigenvalues
+#[must_use]
+pub fn matrix_eigenvalues(m: &[[f64; 3]; 3]) -> [f64; 3] {
+    matrix_eigen_decomp(m).0
 }

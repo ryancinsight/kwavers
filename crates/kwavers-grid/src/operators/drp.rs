@@ -172,14 +172,16 @@ pub fn table_entry(
     // table order: an r in a zone with no shipped set must NOT fall
     // through to the next zone's set — that set was optimized for a
     // different temporal dispersion and certifies nothing here.
-    let mut prev_hi = 0.0;
     for entry in drp_tables::DRP_TABLES {
         if entry.dimension == dimension && entry.classes == classes {
             pair_exists = true;
-            if r > prev_hi && r <= entry.r_zone_hi {
+            // Each zone covers (r_zone_center - 0.05, r_zone_hi] so missing
+            // interior zones (e.g. r = 0.3) are rejected rather than falling
+            // through to the next entry.
+            let lo = (entry.r_zone_center - 0.05).max(0.0);
+            if r > lo && r <= entry.r_zone_hi {
                 return Ok(entry);
             }
-            prev_hi = entry.r_zone_hi;
         }
     }
     if !pair_exists {

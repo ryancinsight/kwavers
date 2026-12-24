@@ -91,10 +91,15 @@ pub(super) fn compute_frangi_response(image: &Array3<f64>) -> KwaversResult<Arra
                 let h = hessian_at(image, i, j, k);
                 let (e1, e2, e3) = symmetric_3x3_eigenvalues(h);
 
-                // Sort by absolute value so |a1| ≤ |a2| ≤ |a3|.
-                let mut sorted = [e1.abs(), e2.abs(), e3.abs()];
-                sorted.sort_by(|a, b| a.total_cmp(b));
-                let (a1, a2, a3) = (sorted[0], sorted[1], sorted[2]);
+                // Sort by absolute value so |λ1| ≤ |λ2| ≤ |λ3|, retaining signs.
+                let mut sorted = [e1, e2, e3];
+                sorted.sort_by(|a, b| a.abs().total_cmp(&b.abs()));
+                let (l1, l2, l3) = (sorted[0], sorted[1], sorted[2]);
+                // Frangi (1998) Eq. 15: bright tubes require λ2 < 0 and λ3 < 0.
+                if l2 >= 0.0 || l3 >= 0.0 {
+                    continue;
+                }
+                let (a1, a2, a3) = (l1.abs(), l2.abs(), l3.abs());
 
                 if a3 < 1e-30 {
                     continue;

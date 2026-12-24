@@ -130,12 +130,14 @@ pub fn generate_acoustic_field(
     let dx = grid.dx;
     let dy = grid.dy;
     let dz = grid.dz;
+    let y0 = (ny / 2) as f64 * dy;
+    let z0 = (nz / 2) as f64 * dz;
     let pnp = acoustic_params.pnp;
 
     zip_mut_indexed(pressure.view_mut(), (), |[i, j, k], p, ()| {
         let x = i as f64 * dx - focal_x;
-        let y = j as f64 * dy;
-        let z = k as f64 * dz;
+        let y = j as f64 * dy - y0;
+        let z = k as f64 * dz - z0;
         let r_sq = x * x + y * y + z * z;
         let beam_profile = (-r_sq / beam_width_sq).exp();
         *p = pnp * beam_profile;
@@ -460,8 +462,8 @@ pub fn calculate_acoustic_heating(
     dt: f64,
     focal_depth: f64,
 ) -> Array3<f64> {
-    // Tissue constants for soft tissue (Nyborg 1981).
-    const ALPHA_NP_M: f64 = 0.5; // absorption coefficient (Np/m)
+    // Tissue constants for soft tissue (Nyborg 1981): 0.5 dB/(cm·MHz) at 1 MHz in Np/m.
+    const ALPHA_NP_M: f64 = 0.5 * 100.0 * std::f64::consts::LN_10 / 20.0;
     const RHO: f64 = DENSITY_WATER_NOMINAL;
     const C0: f64 = SOUND_SPEED_TISSUE;
     let c_p = SPECIFIC_HEAT_TISSUE; // J/(kg·K) — Duck (1990) / ICRP 2002 soft tissue
@@ -474,6 +476,9 @@ pub fn calculate_acoustic_heating(
     let dx = grid.dx;
     let dy = grid.dy;
     let dz = grid.dz;
+    let [_, ny, nz] = acoustic_field.pressure.shape();
+    let y0 = (ny / 2) as f64 * dy;
+    let z0 = (nz / 2) as f64 * dz;
 
     let mut temperature =
         Array3::<f64>::from_elem(acoustic_field.pressure.shape(), BODY_TEMPERATURE_C);
@@ -482,10 +487,10 @@ pub fn calculate_acoustic_heating(
         temperature.view_mut(),
         acoustic_field.pressure.view(),
         |[i, j, k], t, &p| {
-            // Radial distance from focal point (on the x-axis).
+            // Radial distance from focal point centered on the beam axis (ny/2, nz/2).
             let x = i as f64 * dx - focal_depth;
-            let y = j as f64 * dy;
-            let z = k as f64 * dz;
+            let y = j as f64 * dy - y0;
+            let z = k as f64 * dz - z0;
             let r = (x * x + y * y + z * z).sqrt();
             let distance_factor = (-r / L_FOCAL).exp();
             *t = BODY_TEMPERATURE_C + heating_scale * p * p * distance_factor;
@@ -493,4 +498,31 @@ pub fn calculate_acoustic_heating(
     );
 
     temperature
+}
+
+/// Accumulate one step of acoustic absorption heating into a persistent
+/// tissue temperature field (°C).
+///
+/// Updates in place with `T ← T + α · p² · dt / (ρ₀² · c₀ · c_p)`, where
+/// `α = 0.5 dB/(cm·MHz)` at 1 MHz converted to Np/m (Nyborg 1981).
+/// Unlike [`calculate_acoustic_heating`], this does not reset to 37 °C each
+/// step and does not apply an extra `exp(−r/L)` envelope (the acoustic
+/// pressure field already carries the beam profile).
+pub fn accumulate_acoustic_heating(
+    temperature_c: &mut Array3<f64>,
+    acoustic_field: &AcousticField,
+    dt: f64,
+) {
+    const ALPHA_NP_M: f64 = 0.5 * 100.0 * std::f64::consts::LN_10 / 20.0;
+    const RHO: f64 = DENSITY_WATER_NOMINAL;
+    const C0: f64 = SOUND_SPEED_TISSUE;
+    let c_p = SPECIFIC_HEAT_TISSUE;
+    let heating_scale = ALPHA_NP_M * dt / (RHO * RHO * C0 * c_p);
+
+    for (t, &p) in temperature_c
+        .iter_mut()
+        .zip(acoustic_field.pressure.iter())
+    {
+        *t += heating_scale * p * p;
+    }
 }

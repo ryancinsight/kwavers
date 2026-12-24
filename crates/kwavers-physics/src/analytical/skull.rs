@@ -35,6 +35,26 @@ pub fn skull_insertion_loss_two_way_db(f_mhz: &[f64], thickness_cm: f64, alpha0:
         .collect()
 }
 
+/// Typed [`aequitas`] wrapper for [`skull_insertion_loss_two_way_db`].
+///
+/// Accepts frequencies as SI [`aequitas::systems::si::quantities::Frequency`]
+/// and skull thickness as SI [`aequitas::systems::si::quantities::Length`],
+/// preventing Hz/MHz and m/cm unit mismatches at compile time.
+/// `alpha0` is in `dB / (cm · MHz^1.2)`.
+#[must_use]
+pub fn skull_insertion_loss_two_way_db_typed(
+    frequencies: &[aequitas::systems::si::quantities::Frequency<f64>],
+    thickness: aequitas::systems::si::quantities::Length<f64>,
+    alpha0_db_per_cm_mhz12: f64,
+) -> Vec<f64> {
+    let two_d_cm = 2.0 * thickness.into_base() * 100.0;
+    let coeff = alpha0_db_per_cm_mhz12 * two_d_cm;
+    frequencies
+        .iter()
+        .map(|f| coeff * (f.into_base() * 1.0e-6).powf(1.2))
+        .collect()
+}
+
 // ─── Phase screen ─────────────────────────────────────────────────────────────
 
 /// Generate a reproducible random Gaussian phase screen.
@@ -101,6 +121,14 @@ pub fn hu_to_density_schneider(hu: &[f64]) -> Vec<f64> {
 #[inline]
 pub fn strehl_ratio(sigma_phi_rad: f64) -> f64 {
     (-sigma_phi_rad * sigma_phi_rad).exp()
+}
+
+/// Typed [`aequitas`] wrapper for [`strehl_ratio`], taking RMS phase aberration
+/// as an SI [`aequitas::systems::si::quantities::Angle`] (radians).
+#[must_use]
+#[inline]
+pub fn strehl_ratio_typed(sigma_phi: aequitas::systems::si::quantities::Angle<f64>) -> f64 {
+    strehl_ratio(sigma_phi.into_base())
 }
 
 // ─── Surface temperature rise ─────────────────────────────────────────────────

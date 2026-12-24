@@ -200,8 +200,11 @@ impl RealTimeSirtPipeline {
                 let bp_slice = backproj
                     .as_slice()
                     .expect("invariant: backprojection scratch is C-contiguous");
+                // Cimmino scaling (1 / usable) guarantees spectral radius <= 1
+                // so default relaxation in (0, 2) converges.
+                let cimmino_scale = relaxation / usable.max(1) as f64;
                 for (dst, &src) in image_slice.iter_mut().zip(bp_slice.iter()) {
-                    *dst += relaxation * src;
+                    *dst += cimmino_scale * src;
                 }
             }
             // Return the row-norm cache to the pipeline for reuse by later

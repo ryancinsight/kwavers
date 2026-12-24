@@ -221,46 +221,42 @@ impl BoundaryCondition for ImpedanceBoundary {
             self.reflection_coefficient(self.representative_frequency_hz, self.medium_impedance);
         let dims = grid.dimensions();
         let (nx, ny, nz) = (dims[0], dims[1], dims[2]);
-        if nx < 2 || ny < 2 || nz < 2 {
-            return Ok(());
-        }
-
-        if self.directions.x_min {
+        if self.directions.x_min && nx >= 2 {
             for j in 0..ny {
                 for k in 0..nz {
                     field[[0, j, k]] = r * field[[1, j, k]];
                 }
             }
         }
-        if self.directions.x_max {
+        if self.directions.x_max && nx >= 2 {
             for j in 0..ny {
                 for k in 0..nz {
                     field[[nx - 1, j, k]] = r * field[[nx - 2, j, k]];
                 }
             }
         }
-        if self.directions.y_min {
+        if self.directions.y_min && ny >= 2 {
             for i in 0..nx {
                 for k in 0..nz {
                     field[[i, 0, k]] = r * field[[i, 1, k]];
                 }
             }
         }
-        if self.directions.y_max {
+        if self.directions.y_max && ny >= 2 {
             for i in 0..nx {
                 for k in 0..nz {
                     field[[i, ny - 1, k]] = r * field[[i, ny - 2, k]];
                 }
             }
         }
-        if self.directions.z_min {
+        if self.directions.z_min && nz >= 2 {
             for i in 0..nx {
                 for j in 0..ny {
                     field[[i, j, 0]] = r * field[[i, j, 1]];
                 }
             }
         }
-        if self.directions.z_max {
+        if self.directions.z_max && nz >= 2 {
             for i in 0..nx {
                 for j in 0..ny {
                     field[[i, j, nz - 1]] = r * field[[i, j, nz - 2]];
@@ -290,46 +286,42 @@ impl BoundaryCondition for ImpedanceBoundary {
         let r_complex = kwavers_math::fft::Complex64::new(r, 0.0);
         let dims = grid.dimensions();
         let (nx, ny, nz) = (dims[0], dims[1], dims[2]);
-        if nx < 2 || ny < 2 || nz < 2 {
-            return Ok(());
-        }
-
-        if self.directions.x_min {
+        if self.directions.x_min && nx >= 2 {
             for j in 0..ny {
                 for k in 0..nz {
                     field[[0, j, k]] = r_complex * field[[1, j, k]];
                 }
             }
         }
-        if self.directions.x_max {
+        if self.directions.x_max && nx >= 2 {
             for j in 0..ny {
                 for k in 0..nz {
                     field[[nx - 1, j, k]] = r_complex * field[[nx - 2, j, k]];
                 }
             }
         }
-        if self.directions.y_min {
+        if self.directions.y_min && ny >= 2 {
             for i in 0..nx {
                 for k in 0..nz {
                     field[[i, 0, k]] = r_complex * field[[i, 1, k]];
                 }
             }
         }
-        if self.directions.y_max {
+        if self.directions.y_max && ny >= 2 {
             for i in 0..nx {
                 for k in 0..nz {
                     field[[i, ny - 1, k]] = r_complex * field[[i, ny - 2, k]];
                 }
             }
         }
-        if self.directions.z_min {
+        if self.directions.z_min && nz >= 2 {
             for i in 0..nx {
                 for j in 0..ny {
                     field[[i, j, 0]] = r_complex * field[[i, j, 1]];
                 }
             }
         }
-        if self.directions.z_max {
+        if self.directions.z_max && nz >= 2 {
             for i in 0..nx {
                 for j in 0..ny {
                     field[[i, j, nz - 1]] = r_complex * field[[i, j, nz - 2]];

@@ -187,22 +187,22 @@ impl DrugPayload {
         let k_effective = self.release_rate_constant * permeability;
 
         let decay_factor = (-k_effective * dt).exp();
-        let new_concentration = self.concentration * decay_factor;
-
-        let current_mass = self.concentration * bubble_volume;
-        let new_mass = new_concentration * bubble_volume;
+        // Conserve total drug mass M(t) = initial_mass - released_mass across
+        // oscillating bubble volumes; concentration is a derived state C = M / V.
+        let current_mass = (self.initial_mass - self.released_mass).max(0.0);
+        let new_mass = current_mass * decay_factor;
         let released_this_step = current_mass - new_mass;
 
-        self.concentration = new_concentration;
         self.released_mass += released_this_step;
+        self.concentration = new_mass / bubble_volume;
 
         Ok(released_this_step)
     }
 
     /// Remaining drug mass (kg)
     #[must_use]
-    pub fn remaining_mass(&self, bubble_volume: f64) -> f64 {
-        self.concentration * bubble_volume
+    pub fn remaining_mass(&self, _bubble_volume: f64) -> f64 {
+        (self.initial_mass - self.released_mass).max(0.0)
     }
 
     /// Fraction of drug released [0-1]

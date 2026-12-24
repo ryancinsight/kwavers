@@ -73,13 +73,22 @@ impl MatrixArray {
             .map(|idx| {
                 let ix = idx % num_x;
                 let iy = idx / num_x;
-                let x_norm = (ix as f64 - (num_x - 1) as f64 / 2.0) / ((num_x - 1) as f64 / 2.0);
-                let y_norm = (iy as f64 - (num_y - 1) as f64 / 2.0) / ((num_y - 1) as f64 / 2.0);
-                let r = x_norm.hypot(y_norm);
-                apodization.weight(
-                    (r.min(1.0) * num_x.max(num_y) as f64 / 2.0) as usize,
-                    num_x.max(num_y),
-                )
+                let x_norm = if num_x > 1 {
+                    (ix as f64 - (num_x - 1) as f64 / 2.0) / ((num_x - 1) as f64 / 2.0)
+                } else {
+                    0.0
+                };
+                let y_norm = if num_y > 1 {
+                    (iy as f64 - (num_y - 1) as f64 / 2.0) / ((num_y - 1) as f64 / 2.0)
+                } else {
+                    0.0
+                };
+                let r = x_norm.hypot(y_norm).min(1.0);
+                let n = num_x.max(num_y);
+                let half = (n.saturating_sub(1)) as f64 / 2.0;
+                // Map r = 0 (center) -> window center (half), r = 1 (edge) -> 0.
+                let w_idx = ((1.0 - r) * half).round() as usize;
+                apodization.weight(w_idx, n)
             })
             .collect();
         debug!(

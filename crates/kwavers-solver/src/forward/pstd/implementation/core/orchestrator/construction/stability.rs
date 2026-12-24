@@ -2,14 +2,14 @@
 //!
 //! The first-order system multiplies both spectral derivatives by
 //! `κ = sinc(c_ref·Δt·|k|/2)` (Treeby & Cox 2010, J. Biomed. Opt. 15(2)
-//! 021314, Eq. 11) with `c_ref` the medium's maximum sound speed
-//! (`kwavers_math::fft::kspace_reference_speed`, shared with FDTD), or by
-//! `κ = 1` when the correction is disabled. Its leapfrog step is stable up to
+//! 021314, Eq. 11) with `c_ref` from `PSTDConfig::reference_sound_speed`
+//! (`kwavers_math::fft::ReferenceSoundSpeed`, shared with FDTD; default the
+//! maximum sound speed), or by `κ = 1` when the correction is disabled. Its leapfrog step is stable up to
 //! `2/(c_ref·k_max)·asin(c_ref/c_max)` (k-Wave `checkStability.m`), the bound
 //! spectral FDTD applies too, through the same `kwavers_math` functions.
 //! With `c_ref = c_max` that bound is infinite; it is finite when the
 //! correction is off (`2/(c_max·k_max)`) or when `c_ref` falls below the
-//! sampled `c_max`.
+//! sampled `c_max` (the `Min` and `Mean` policies, or a small fixed value).
 //!
 //! Power-law absorption makes even the `c_ref = c_max` operator conditionally
 //! stable (#1864): the gate then takes the absorbing branch of
@@ -29,9 +29,9 @@ use leto::Array3;
 
 /// Refuse `config.dt` past the k-space bound of the operator built with
 /// reference speed `c_ref` for the sampled sound speed `c0`, and any
-/// non-finite or non-positive speed: `f64::max` drops a NaN from a plain
-/// `c_max` fold and `dt > NaN` is false, so a NaN would otherwise pass the
-/// gate. `c_max` comes from the fold every solver shares (#1865). With an
+/// non-finite or non-positive speed, `c_ref` included: `f64::max` drops a
+/// NaN from a plain `c_max` fold and `dt > NaN` is false, so a NaN would
+/// otherwise pass the gate. `c_max` comes from the fold every solver shares (#1865). With an
 /// absorption kernel the bound is the absorbing one (#1864).
 pub(super) fn validate(
     config: &PSTDConfig,
@@ -41,11 +41,13 @@ pub(super) fn validate(
     absorption: Option<&AbsorptionKernel>,
 ) -> KwaversResult<()> {
     let c_max = kspace_reference_speed(c0.iter().copied())?;
-    if !c_ref.is_finite() {
+    // `c_ref ≤ 0` would build `κ = sinc(c_ref·Δt·|k|/2)` on a meaningless
+    // speed and, at zero, silently fall back to the uncorrected bound (#1865).
+    if !(c_ref.is_finite() && c_ref > 0.0) {
         return Err(KwaversError::Config(ConfigError::InvalidValue {
             parameter: "reference_sound_speed".to_owned(),
             value: c_ref.to_string(),
-            constraint: "sound speed must be finite".to_owned(),
+            constraint: "sound speed must be finite and positive".to_owned(),
         }));
     }
     // The second-order cosine recurrence is exact per mode, hence

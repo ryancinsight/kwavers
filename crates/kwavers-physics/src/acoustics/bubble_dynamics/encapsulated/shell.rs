@@ -82,14 +82,17 @@ impl ShellProperties {
     /// # References
     /// - Marmottant et al. (2005), Equations 12-13
     pub fn compute_critical_radii(&mut self, r0: f64, _p0: f64) {
-        // Buckling radius: shell buckles when compressed beyond this
-        // Typically 0.8-0.9 × R₀
-        self.r_buckling = 0.85 * r0;
-
-        // Rupture radius: shell ruptures when stretched beyond this
-        // Based on shell strain limit (~10-20% strain)
-        let max_strain = 0.15; // 15% maximum strain
-        self.r_rupture = r0 * (1.0 + max_strain);
+        if self.elastic_modulus > 0.0 && r0 > 0.0 {
+            let sigma_init = self.sigma_initial.max(0.0);
+            // Marmottant et al. (2005): R_b chosen so σ(R₀) = χ(R₀²/R_b² - 1) = σ_initial.
+            self.r_buckling = r0 / (1.0 + sigma_init / self.elastic_modulus).sqrt();
+            // Rupture occurs once surface tension reaches break threshold (≥ water surface tension).
+            let sigma_break = sigma_init.max(kwavers_core::constants::cavitation::SURFACE_TENSION_WATER);
+            self.r_rupture = self.r_buckling * (1.0 + sigma_break / self.elastic_modulus).sqrt();
+        } else {
+            self.r_buckling = 0.85 * r0;
+            self.r_rupture = 1.15 * r0;
+        }
     }
 }
 

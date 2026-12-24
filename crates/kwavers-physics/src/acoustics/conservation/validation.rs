@@ -25,7 +25,19 @@ pub fn validate_conservation(
         params.initial_energy,
         grid,
     );
-    let mass_error = if let Some(rho_prev) = prev.density {
+    let mass_error = if let Some(p_prev) = prev.pressure {
+        super::mass::validate_linear_mass_conservation(
+            state.pressure,
+            p_prev,
+            state.sound_speed,
+            state.density,
+            state.velocity_x,
+            state.velocity_y,
+            state.velocity_z,
+            params.dt,
+            grid,
+        )
+    } else if let Some(rho_prev) = prev.density {
         validate_mass_conservation(
             state.density,
             rho_prev,

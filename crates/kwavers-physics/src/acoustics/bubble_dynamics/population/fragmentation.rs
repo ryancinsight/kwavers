@@ -162,9 +162,8 @@ impl LognormalKernel {
             let frac = (i as f64 + 0.5) / n as f64;
             let ratio = (lo.ln() + frac * (hi.ln() - lo.ln())).exp();
             let z = (ratio.ln() - self.median_ratio.ln()) / self.sigma;
-            // Lognormal pdf in ratio space (the 1/ratio Jacobian is
-            // part of the density over radius).
-            let w = (-0.5 * z * z).exp() / ratio;
+            // For log-spaced bins (Δr ∝ r), the bin-width factor cancels the 1/ratio Jacobian.
+            let w = (-0.5 * z * z).exp();
             out.push((ratio, w));
             total += w;
         }

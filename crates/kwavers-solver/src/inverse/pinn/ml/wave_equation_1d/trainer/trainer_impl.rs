@@ -123,11 +123,54 @@ where
             false,
         ))?;
 
+        // Derive domain bounds directly from the caller's data rather than hard-coding [-1, 1)×[0, 1).
+        let (x_min, x_max) = x_data_vec
+            .iter()
+            .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), &v| {
+                (lo.min(v), hi.max(v))
+            });
+        let (t_min, t_max) = t_data_vec
+            .iter()
+            .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), &v| {
+                (lo.min(v), hi.max(v))
+            });
+        let (x_min, x_max) = if x_min.is_finite() && x_max > x_min {
+            (x_min, x_max)
+        } else {
+            (-1.0, 1.0)
+        };
+        let (t_min, t_max) = if t_min.is_finite() && t_max > t_min {
+            (t_min, t_max)
+        } else {
+            (0.0, 1.0)
+        };
+
+        // Cover the full (x, t) rectangle with a 2-D stratified grid instead of a single diagonal.
         let n_colloc = self.config.num_collocation_points;
+        let nx_c = (n_colloc as f32).sqrt().ceil().max(1.0) as usize;
+        let nt_c = n_colloc.div_ceil(nx_c).max(1);
         let x_colloc_vec: Vec<f32> = (0..n_colloc)
-            .map(|i| (i as f32 / n_colloc as f32) * 2.0 - 1.0)
+            .map(|i| {
+                let ix = i % nx_c;
+                let fx = if nx_c > 1 {
+                    ix as f32 / (nx_c - 1) as f32
+                } else {
+                    0.5
+                };
+                x_min + fx * (x_max - x_min)
+            })
             .collect();
-        let t_colloc_vec: Vec<f32> = (0..n_colloc).map(|i| i as f32 / n_colloc as f32).collect();
+        let t_colloc_vec: Vec<f32> = (0..n_colloc)
+            .map(|i| {
+                let it = i / nx_c;
+                let ft = if nt_c > 1 {
+                    it as f32 / (nt_c - 1) as f32
+                } else {
+                    0.5
+                };
+                t_min + ft * (t_max - t_min)
+            })
+            .collect();
 
         let x_colloc_var = be(Var::new(
             be(coeus_tensor::Tensor::from_slice_on(
@@ -147,11 +190,22 @@ where
         ))?;
 
         let n_bc = 10;
-        let x_bc_vec: Vec<f32> = vec![-1.0; n_bc / 2]
+        let half_bc = n_bc / 2;
+        let x_bc_vec: Vec<f32> = vec![x_min; half_bc]
             .into_iter()
-            .chain(vec![1.0; n_bc / 2])
+            .chain(vec![x_max; half_bc])
             .collect();
-        let t_bc_vec: Vec<f32> = vec![0.0; n_bc];
+        let t_bc_vec: Vec<f32> = (0..half_bc)
+            .chain(0..half_bc)
+            .map(|k| {
+                let ft = if half_bc > 1 {
+                    k as f32 / (half_bc - 1) as f32
+                } else {
+                    0.5
+                };
+                t_min + ft * (t_max - t_min)
+            })
+            .collect();
         let u_bc_vec: Vec<f32> = vec![0.0; n_bc];
 
         let x_bc_var = be(Var::new(

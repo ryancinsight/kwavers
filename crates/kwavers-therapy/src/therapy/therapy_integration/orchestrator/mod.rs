@@ -81,6 +81,8 @@ pub struct TherapyIntegrationOrchestrator {
     pub(super) safety_controller: SafetyController,
     /// Real-time intensity tracker for acoustic monitoring
     pub(super) intensity_tracker: IntensityTracker,
+    /// Persistent tissue temperature field (°C) accumulated across therapy steps
+    pub(super) temperature_field: leto::Array3<f64>,
     /// Current session state
     pub(super) session_state: TherapySessionState,
 }

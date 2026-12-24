@@ -136,7 +136,8 @@ impl MicrobubblePopulation {
             let omega = TWO_PI * frequency;
             let omega0 = TWO_PI * f0_hz;
 
-            let effective_viscosity = liquid_viscosity + shell_viscosity;
+            let shell_thickness = self.reference_bubble.shell_thickness;
+            let effective_viscosity = liquid_viscosity + (shell_thickness / radius_eq) * shell_viscosity;
             let delta_visc =
                 4.0 * effective_viscosity / (omega0 * liquid_density * radius_eq * radius_eq);
             let delta_rad = omega0 * radius_eq / sound_speed;
@@ -153,8 +154,9 @@ impl MicrobubblePopulation {
                 }));
             }
 
-            let ka = omega * radius_eq / sound_speed;
-            let sigma = FOUR_PI * radius_eq * radius_eq * ka * ka / denom;
+            let omega2 = big_omega * big_omega;
+            let omega4 = omega2 * omega2;
+            let sigma = FOUR_PI * radius_eq * radius_eq * omega4 / denom;
             if !sigma.is_finite() || sigma < 0.0 {
                 return Err(KwaversError::Validation(ValidationError::InvalidValue {
                     parameter: "scattering_cross_section".to_owned(),

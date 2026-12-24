@@ -173,15 +173,20 @@ impl KernelCubeSampler {
             )?,
         };
 
-        // Spatial halves: largest extent across all kernels (in m).
+        // Spatial halves: largest focus-to-edge distance across all kernels (in m)
+        // so off-centre foci do not clamp interior voxels onto ±1.
         let coord_halves = coord_halves_override.unwrap_or_else(|| {
             let (mut hx, mut hy, mut hz) = (0.0_f32, 0.0_f32, 0.0_f32);
             for k in kernels {
                 let [nx, ny, nz] = k.shape();
+                let (fx, fy, fz) = k.focus_idx;
                 let dx = k.dx_m as f32;
-                hx = hx.max((nx as f32) * dx * 0.5);
-                hy = hy.max((ny as f32) * dx * 0.5);
-                hz = hz.max((nz as f32) * dx * 0.5);
+                let max_x = fx.max(nx.saturating_sub(1).saturating_sub(fx)) as f32 * dx;
+                let max_y = fy.max(ny.saturating_sub(1).saturating_sub(fy)) as f32 * dx;
+                let max_z = fz.max(nz.saturating_sub(1).saturating_sub(fz)) as f32 * dx;
+                hx = hx.max(max_x);
+                hy = hy.max(max_y);
+                hz = hz.max(max_z);
             }
             CoordHalves {
                 hx_m: hx,
@@ -241,17 +246,21 @@ impl KernelCubeSampler {
                         inputs.push(f0_norm);
                         inputs.push(pnp_norm);
 
-                        // The cached PSTD kernel field stores peak
-                        // rarefactional pressure as positive Pa. Map
-                        // it onto all three target channels through
-                        // the per-channel forward transform — the
-                        // sign convention matches the inference path
-                        // (`p_min` is the negative envelope, `p_max`
-                        // the positive envelope, `p_rms ≈ |p|/√2`).
+                        // Use true per-voxel p_max / p_rms arrays when present in
+                        // the kernel; fall back to symmetric/CW estimates only when
+                        // a legacy fixture lacks them.
                         let p_pa = kernel.field[[i, j, kk]] as f32;
+                        let p_max_pa = kernel
+                            .p_max_field
+                            .as_ref()
+                            .map_or(p_pa, |a| a[[i, j, kk]] as f32);
+                        let p_rms_pa = kernel
+                            .p_rms_field
+                            .as_ref()
+                            .map_or(p_pa * 0.7, |a| a[[i, j, kk]] as f32);
                         let p_min_n = output_transforms.p_min.forward(-p_pa);
-                        let p_max_n = output_transforms.p_max.forward(p_pa);
-                        let p_rms_n = output_transforms.p_rms.forward(p_pa * 0.7);
+                        let p_max_n = output_transforms.p_max.forward(p_max_pa);
+                        let p_rms_n = output_transforms.p_rms.forward(p_rms_pa);
                         targets.push(p_min_n);
                         targets.push(p_max_n);
                         targets.push(p_rms_n);

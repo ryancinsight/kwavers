@@ -6,7 +6,9 @@ use crate::absorption::AbsorptionTissueType;
 use crate::heterogeneous::AbsorptionField;
 use crate::{
     absorption::{tissue::AbsorptionTissueProperties, TISSUE_PROPERTIES},
-    core::{ArrayAccess, CoreMedium, MIN_PHYSICAL_DENSITY, MIN_PHYSICAL_SOUND_SPEED},
+    core::{
+        floor_physical, ArrayAccess, CoreMedium, MIN_PHYSICAL_DENSITY, MIN_PHYSICAL_SOUND_SPEED,
+    },
 };
 use aequitas::systems::si::dimensions;
 use aequitas::systems::si::quantities::{Dimensionless, MassDensity, ReciprocalLength, Velocity};
@@ -76,8 +78,11 @@ impl HeterogeneousTissueMedium {
             .get(&default_tissue)
             .expect("Default tissue properties not found");
 
-        let density = Array3::from_elem(shape, props.density.max(MIN_PHYSICAL_DENSITY));
-        let sound_speed = Array3::from_elem(shape, props.sound_speed.max(MIN_PHYSICAL_SOUND_SPEED));
+        let density = Array3::from_elem(shape, floor_physical(props.density, MIN_PHYSICAL_DENSITY));
+        let sound_speed = Array3::from_elem(
+            shape,
+            floor_physical(props.sound_speed, MIN_PHYSICAL_SOUND_SPEED),
+        );
         // Np/m at the 1 MHz reference: the dB α₀ prefactor converted once here
         // (storage convention in `crate::core`).
         let absorption = AbsorptionField::from_base(Array3::from_elem(
@@ -133,8 +138,9 @@ impl HeterogeneousTissueMedium {
     pub(super) fn update_properties(&mut self) {
         for ([i, j, k], tissue_type) in self.tissue_map.indexed_iter() {
             if let Some(props) = TISSUE_PROPERTIES.get(tissue_type) {
-                self.density[[i, j, k]] = props.density.max(MIN_PHYSICAL_DENSITY);
-                self.sound_speed[[i, j, k]] = props.sound_speed.max(MIN_PHYSICAL_SOUND_SPEED);
+                self.density[[i, j, k]] = floor_physical(props.density, MIN_PHYSICAL_DENSITY);
+                self.sound_speed[[i, j, k]] =
+                    floor_physical(props.sound_speed, MIN_PHYSICAL_SOUND_SPEED);
                 self.absorption.set(
                     [i, j, k],
                     reference_loss_from_decibels_per_centimetre(props.alpha_0),

@@ -70,7 +70,7 @@ fn test_cylindrical_metric() {
     let topo = CylindricalTopology::new(10, 10, 0.1, 0.1).unwrap();
 
     let metric_0 = topo.metric_coefficient([5, 0, 0]);
-    assert!((metric_0 - 0.5 * 0.1 * 0.1 * 0.1).abs() < 1e-10);
+    assert!((metric_0 - 0.125 * 0.1 * 0.1 * 0.1).abs() < 1e-10);
 
     let metric_3 = topo.metric_coefficient([5, 3, 0]);
     assert!((metric_3 - 0.3 * 0.1 * 0.1).abs() < 1e-10);

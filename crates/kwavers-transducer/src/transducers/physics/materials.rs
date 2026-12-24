@@ -200,6 +200,51 @@ pub struct MatchingLayer {
 }
 
 impl MatchingLayer {
+    /// Design quarter-wave matching layer using typed SI [`aequitas`] quantities.
+    ///
+    /// Eliminates the MRayl vs Rayl ambiguity at compile time while keeping
+    /// [`MatchingLayer`] storage backwards-compatible (impedance in MRayl,
+    /// thickness in metres).
+    #[must_use]
+    pub fn quarter_wave_typed(
+        frequency: aequitas::systems::si::quantities::Frequency<f64>,
+        piezo_impedance: aequitas::systems::si::quantities::AcousticImpedance<f64>,
+        medium_impedance: aequitas::systems::si::quantities::AcousticImpedance<f64>,
+    ) -> Self {
+        Self::quarter_wave(
+            frequency.into_base(),
+            piezo_impedance.into_base() * 1.0e-6,
+            medium_impedance.into_base() * 1.0e-6,
+        )
+    }
+
+    /// Acoustic impedance as a typed SI [`aequitas::systems::si::quantities::AcousticImpedance`] (Rayl).
+    #[must_use]
+    pub fn impedance_typed(&self) -> aequitas::systems::si::quantities::AcousticImpedance<f64> {
+        aequitas::systems::si::quantities::AcousticImpedance::from_base(
+            self.acoustic_impedance * 1.0e6,
+        )
+    }
+
+    /// Layer thickness as a typed SI [`aequitas::systems::si::quantities::Length`] (m).
+    #[must_use]
+    pub fn thickness_typed(&self) -> aequitas::systems::si::quantities::Length<f64> {
+        aequitas::systems::si::quantities::Length::from_base(self.thickness)
+    }
+
+    /// Intensity transmission coefficient using typed SI [`aequitas::systems::si::quantities::AcousticImpedance`] values.
+    #[must_use]
+    pub fn transmission_coefficient_typed(
+        &self,
+        piezo_impedance: aequitas::systems::si::quantities::AcousticImpedance<f64>,
+        medium_impedance: aequitas::systems::si::quantities::AcousticImpedance<f64>,
+    ) -> f64 {
+        self.transmission_coefficient(
+            piezo_impedance.into_base() * 1.0e-6,
+            medium_impedance.into_base() * 1.0e-6,
+        )
+    }
+
     /// Design quarter-wave matching layer
     ///
     /// Optimal impedance: `Z_match` = `sqrt(Z_piezo` * `Z_medium`)

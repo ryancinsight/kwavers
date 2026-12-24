@@ -166,6 +166,15 @@ impl<B: coeus_ops::BackendOps<f32> + coeus_ops::CpuBackend + Default> Electromag
             ));
         }
 
+        if !self.current_sources.is_empty() {
+            return Err(KwaversError::System(
+                kwavers_core::error::SystemError::FeatureNotAvailable {
+                    feature: "ElectromagneticDomain::current_sources".to_string(),
+                    reason: "EM PINN residuals do not yet consume PinnEMSource entries from current_sources; pass impressed current parameters through domain_params instead.".to_string(),
+                },
+            ));
+        }
+
         Ok(())
     }
 }

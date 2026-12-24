@@ -26,6 +26,56 @@ pub struct NumericsTrilinearInterpolator {
     dz: f64,
 }
 
+/// Map a physical coordinate onto `(cell_index, local_fraction)` inside `[0, (n - 1) * spacing]`.
+///
+/// Rejects negative, `NaN`, and infinite coordinates rather than letting
+/// `f64::floor() as usize` saturate them to index `0`. Accepts the exact upper
+/// endpoint `coord == (n - 1) * spacing` as `(n - 2, 1.0)`.
+#[inline]
+pub(super) fn validated_cell_index(coord: f64, spacing: f64, n: usize) -> Option<(usize, f64)> {
+    if n < 2 || !coord.is_finite() || !spacing.is_finite() || spacing <= 0.0 {
+        return None;
+    }
+    let max_idx = (n - 1) as f64;
+    let u = coord / spacing;
+    if u < 0.0 || u > max_idx {
+        return None;
+    }
+    if u == max_idx {
+        return Some((n - 2, 1.0));
+    }
+    let i = u.floor() as usize;
+    if i >= n - 1 {
+        return Some((n - 2, 1.0));
+    }
+    Some((i, u - i as f64))
+}
+
+/// Shared 1D piecewise-linear interpolation kernel.
+pub(super) fn interpolate_1d_linear(
+    data: ArrayView1<f64>,
+    target_points: ArrayView1<f64>,
+    dx: f64,
+) -> KwaversResult<Array1<f64>> {
+    let n = data.shape()[0];
+    let max_coord = ((n.saturating_sub(1)) as f64) * dx;
+    let mut result = Array1::zeros([target_points.shape()[0]]);
+
+    for (idx, &x) in target_points.iter().enumerate() {
+        let Some((i, t)) = validated_cell_index(x, dx, n) else {
+            return Err(NumericalError::InterpolationOutOfBounds {
+                point: x,
+                min: 0.0,
+                max: max_coord,
+            }
+            .into());
+        };
+        result[idx] = data[i].mul_add(1.0 - t, data[i + 1] * t);
+    }
+
+    Ok(result)
+}
+
 impl NumericsTrilinearInterpolator {
     /// Create a new trilinear interpolator with grid spacings `dx`, `dy`, `dz` (meters).
     #[must_use]
@@ -46,28 +96,20 @@ impl NumericsTrilinearInterpolator {
     ) -> KwaversResult<f64> {
         let [nx, ny, nz] = data.shape();
 
-        let i_float = x / self.dx;
-        let j_float = y / self.dy;
-        let k_float = z / self.dz;
-
-        let i = i_float.floor() as usize;
-        let j = j_float.floor() as usize;
-        let k = k_float.floor() as usize;
-
-        if i >= nx - 1 || j >= ny - 1 || k >= nz - 1 {
+        let (Some((i, tx)), Some((j, ty)), Some((k, tz))) = (
+            validated_cell_index(x, self.dx, nx),
+            validated_cell_index(y, self.dy, ny),
+            validated_cell_index(z, self.dz, nz),
+        ) else {
             return Err(NumericalError::InterpolationOutOfBounds {
                 point: z.mul_add(z, y.mul_add(y, x.powi(2))).sqrt(),
                 min: 0.0,
-                max: ((nx - 1) as f64 * self.dx)
-                    .max((ny - 1) as f64 * self.dy)
-                    .max((nz - 1) as f64 * self.dz),
+                max: ((nx.saturating_sub(1)) as f64 * self.dx)
+                    .max((ny.saturating_sub(1)) as f64 * self.dy)
+                    .max((nz.saturating_sub(1)) as f64 * self.dz),
             }
             .into());
-        }
-
-        let tx = i_float - (i as f64);
-        let ty = j_float - (j as f64);
-        let tz = k_float - (k as f64);
+        };
 
         let w000 = (1.0 - tx) * (1.0 - ty) * (1.0 - tz);
         let w100 = tx * (1.0 - ty) * (1.0 - tz);
@@ -131,27 +173,7 @@ impl Interpolator for NumericsTrilinearInterpolator {
         data: ArrayView1<f64>,
         target_points: ArrayView1<f64>,
     ) -> KwaversResult<Array1<f64>> {
-        let n = data.shape()[0];
-        let mut result = Array1::zeros([target_points.shape()[0]]);
-
-        for (idx, &x) in target_points.iter().enumerate() {
-            let i_float = x / self.dx;
-            let i = i_float.floor() as usize;
-
-            if i >= n - 1 {
-                return Err(NumericalError::InterpolationOutOfBounds {
-                    point: x,
-                    min: 0.0,
-                    max: ((n - 1) as f64) * self.dx,
-                }
-                .into());
-            }
-
-            let t = i_float - (i as f64);
-            result[idx] = data[i].mul_add(1.0 - t, data[i + 1] * t);
-        }
-
-        Ok(result)
+        interpolate_1d_linear(data, target_points, self.dx)
     }
 
     fn interpolate_3d(

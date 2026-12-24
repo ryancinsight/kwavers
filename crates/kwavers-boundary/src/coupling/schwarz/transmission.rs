@@ -22,10 +22,21 @@ impl SchwarzBoundary {
     /// - **Neumann**: Match normal gradients via correction.
     /// - **Robin**: Blend values and gradients with Robin parameters.
     /// - **Optimized**: Apply relaxation-weighted update.
+    /// Apply transmission condition with explicit unit spacing (`dx = 1.0`).
     pub fn apply_transmission(
         &self,
         interface_field: &mut ArrayViewMut3<f64>,
         neighbor_field: &Array3<f64>,
+    ) {
+        self.apply_transmission_with_spacing(interface_field, neighbor_field, 1.0);
+    }
+
+    /// Apply transmission condition using the physical normal grid spacing `dx` [m].
+    pub fn apply_transmission_with_spacing(
+        &self,
+        interface_field: &mut ArrayViewMut3<f64>,
+        neighbor_field: &Array3<f64>,
+        dx: f64,
     ) {
         match self.transmission_condition {
             BoundaryTransmissionCondition::Dirichlet => {
@@ -41,12 +52,7 @@ impl SchwarzBoundary {
             }
             BoundaryTransmissionCondition::Neumann => {
                 // Neumann flux continuity: ∂u₁/∂n = ∂u₂/∂n
-                //
-                // Algorithm:
-                // 1. Compute ∂u/∂n on interface side using centered differences.
-                // 2. Compute ∂u/∂n on neighbor side using centered differences.
-                // 3. Apply correction: Δu = Δx * (grad_neighbor - grad_interface) / 2
-                // 4. Update interface field: u_new = u_old + Δu
+                // Δu = Δx * (grad_neighbor - grad_interface) / 2
                 let [nx, ny, nz] = interface_field.shape();
                 let interface_snapshot = interface_field.as_view().to_contiguous();
 
@@ -54,12 +60,11 @@ impl SchwarzBoundary {
                     for j in 0..ny {
                         for k in 0..nz {
                             let grad_interface =
-                                Self::compute_normal_gradient(&interface_snapshot, i, j, k);
+                                Self::compute_normal_gradient(&interface_snapshot, i, j, k, dx);
                             let grad_neighbor =
-                                Self::compute_normal_gradient(neighbor_field, i, j, k);
+                                Self::compute_normal_gradient(neighbor_field, i, j, k, dx);
 
-                            // Δu = (grad_neighbor - grad_interface) * 0.5
-                            let correction = (grad_neighbor - grad_interface) * 0.5;
+                            let correction = (grad_neighbor - grad_interface) * (0.5 * dx);
                             interface_field[[i, j, k]] += correction;
                         }
                     }
@@ -67,39 +72,27 @@ impl SchwarzBoundary {
             }
             BoundaryTransmissionCondition::Robin { alpha, beta } => {
                 // Robin transmission condition: ∂u/∂n + α·u = β
-                //
-                // Physical Interpretation:
-                // - Heat transfer: Convective boundary condition (Newton's law of cooling).
-                // - Acoustics: Impedance boundary condition.
-                // - Electromagnetics: Surface impedance condition.
-                //
-                // Algorithm:
-                // 1. Check α ≠ 0 to avoid division by zero (degenerate Neumann case).
-                // 2. Compute normal gradient from neighbor domain.
-                // 3. Calculate Robin-corrected value: (β - ∂u/∂n) / α.
-                // 4. Blend interface, neighbor, and Robin values for stability.
-                // 5. Update: u_new = (u_interface + α·u_neighbor + robin_value) / (2 + α).
+                // Fixed point: u_target = (β - ∂u_neighbor/∂n) / α
+                // Relaxed update: u_new = (1 - θ)·u_interface + θ·u_target
                 let [nx, ny, nz] = interface_field.shape();
 
                 if alpha.abs() < 1e-12 {
-                    // α ≈ 0: degenerate case → reduces to Neumann condition.
+                    // α ≈ 0: degenerate case → leaves field unchanged (avoids division by zero).
                     return;
                 }
 
+                let theta = self.relaxation_parameter;
                 for i in 0..nx {
                     for j in 0..ny {
                         for k in 0..nz {
                             let grad_neighbor =
-                                Self::compute_normal_gradient(neighbor_field, i, j, k);
+                                Self::compute_normal_gradient(neighbor_field, i, j, k, dx);
 
                             let u_interface = interface_field[[i, j, k]];
-                            let u_neighbor = neighbor_field[[i, j, k]];
+                            let u_target = (beta - grad_neighbor) / alpha;
 
-                            let robin_value = (beta - grad_neighbor) / alpha;
-
-                            interface_field[[i, j, k]] = (alpha.mul_add(u_neighbor, u_interface)
-                                + robin_value)
-                                / (2.0 + alpha);
+                            interface_field[[i, j, k]] =
+                                (1.0 - theta).mul_add(u_interface, theta * u_target);
                         }
                     }
                 }

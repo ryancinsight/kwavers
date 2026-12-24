@@ -4,6 +4,7 @@ use crate::geometry::SolverGeometry;
 use kwavers_core::constants::numerical::CFL_SAFETY_FACTOR;
 use kwavers_core::constants::REFERENCE_FREQUENCY_HZ;
 use kwavers_core::error::{KwaversResult, MultiError, ValidationError};
+use kwavers_math::fft::ReferenceSoundSpeed;
 use kwavers_medium::absorption::power_law::power_law_db_cm_to_np_m;
 use leto::Array3;
 use serde::{Deserialize, Serialize};
@@ -209,6 +210,12 @@ pub struct FdtdConfig {
     /// Time-integration scheme.
     #[serde(default)]
     pub temporal_scheme: TemporalScheme,
+
+    /// Reference sound speed `c_ref` of the spectral κ operators (k-Wave
+    /// `medium.sound_speed_ref`), read when `kspace_correction` is
+    /// `Spectral`; the default is the maximum of `c0`, as in PSTD (#1865).
+    #[serde(default)]
+    pub reference_sound_speed: ReferenceSoundSpeed,
 }
 
 /// How the solver advances in time.
@@ -268,6 +275,7 @@ impl Default for FdtdConfig {
             absorption: FdtdAbsorption::Lossless,
             derivative: FdtdDerivative::Taylor,
             temporal_scheme: TemporalScheme::Leapfrog,
+            reference_sound_speed: ReferenceSoundSpeed::Max,
         }
     }
 }

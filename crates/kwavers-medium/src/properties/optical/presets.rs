@@ -54,7 +54,7 @@ impl OpticalPropertyData {
     /// property contract.
     #[must_use]
     pub fn soft_tissue() -> Self {
-        Self::from_si(0.5, 100.0, 0.9, REFRACTIVE_INDEX_SOFT_TISSUE)
+        Self::from_si(50.0, 10_000.0, 0.9, REFRACTIVE_INDEX_SOFT_TISSUE)
             .expect("invariant: soft-tissue preset satisfies optical constraints")
     }
 
@@ -66,7 +66,7 @@ impl OpticalPropertyData {
     /// optical property contract.
     #[must_use]
     pub fn blood_oxygenated() -> Self {
-        Self::from_si(50.0, 200.0, 0.95, REFRACTIVE_INDEX_SOFT_TISSUE)
+        Self::from_si(5_000.0, 20_000.0, 0.95, REFRACTIVE_INDEX_SOFT_TISSUE)
             .expect("invariant: oxygenated-blood preset satisfies optical constraints")
     }
 
@@ -78,7 +78,7 @@ impl OpticalPropertyData {
     /// optical property contract.
     #[must_use]
     pub fn blood_deoxygenated() -> Self {
-        Self::from_si(80.0, 200.0, 0.95, REFRACTIVE_INDEX_SOFT_TISSUE)
+        Self::from_si(8_000.0, 20_000.0, 0.95, REFRACTIVE_INDEX_SOFT_TISSUE)
             .expect("invariant: deoxygenated-blood preset satisfies optical constraints")
     }
 
@@ -90,7 +90,7 @@ impl OpticalPropertyData {
     /// property contract.
     #[must_use]
     pub fn tumor() -> Self {
-        Self::from_si(10.0, 120.0, 0.85, REFRACTIVE_INDEX_SOFT_TISSUE)
+        Self::from_si(1_000.0, 12_000.0, 0.85, REFRACTIVE_INDEX_SOFT_TISSUE)
             .expect("invariant: tumor preset satisfies optical constraints")
     }
 
@@ -102,7 +102,7 @@ impl OpticalPropertyData {
     /// property contract.
     #[must_use]
     pub fn brain_gray_matter() -> Self {
-        Self::from_si(0.8, 150.0, 0.9, REFRACTIVE_INDEX_SOFT_TISSUE_NIR)
+        Self::from_si(80.0, 15_000.0, 0.9, REFRACTIVE_INDEX_SOFT_TISSUE_NIR)
             .expect("invariant: gray-matter preset satisfies optical constraints")
     }
 
@@ -114,7 +114,7 @@ impl OpticalPropertyData {
     /// property contract.
     #[must_use]
     pub fn brain_white_matter() -> Self {
-        Self::from_si(1.0, 250.0, 0.92, REFRACTIVE_INDEX_SOFT_TISSUE_NIR)
+        Self::from_si(100.0, 25_000.0, 0.92, REFRACTIVE_INDEX_SOFT_TISSUE_NIR)
             .expect("invariant: white-matter preset satisfies optical constraints")
     }
 
@@ -126,7 +126,7 @@ impl OpticalPropertyData {
     /// property contract.
     #[must_use]
     pub fn liver() -> Self {
-        Self::from_si(2.0, 120.0, 0.88, 1.39)
+        Self::from_si(200.0, 12_000.0, 0.88, 1.39)
             .expect("invariant: liver preset satisfies optical constraints")
     }
 
@@ -138,7 +138,7 @@ impl OpticalPropertyData {
     /// property contract.
     #[must_use]
     pub fn muscle() -> Self {
-        Self::from_si(0.8, 100.0, 0.85, 1.37)
+        Self::from_si(80.0, 10_000.0, 0.85, 1.37)
             .expect("invariant: muscle preset satisfies optical constraints")
     }
 
@@ -150,7 +150,7 @@ impl OpticalPropertyData {
     /// property contract.
     #[must_use]
     pub fn skin_epidermis() -> Self {
-        Self::from_si(5.0, 300.0, 0.8, REFRACTIVE_INDEX_SOFT_TISSUE)
+        Self::from_si(500.0, 30_000.0, 0.8, REFRACTIVE_INDEX_SOFT_TISSUE)
             .expect("invariant: epidermis preset satisfies optical constraints")
     }
 
@@ -162,7 +162,7 @@ impl OpticalPropertyData {
     /// property contract.
     #[must_use]
     pub fn skin_dermis() -> Self {
-        Self::from_si(1.0, 200.0, 0.85, REFRACTIVE_INDEX_SOFT_TISSUE)
+        Self::from_si(100.0, 20_000.0, 0.85, REFRACTIVE_INDEX_SOFT_TISSUE)
             .expect("invariant: dermis preset satisfies optical constraints")
     }
 
@@ -174,7 +174,7 @@ impl OpticalPropertyData {
     /// optical property contract.
     #[must_use]
     pub fn bone_cortical() -> Self {
-        Self::from_si(5.0, 500.0, 0.9, 1.55)
+        Self::from_si(500.0, 50_000.0, 0.9, 1.55)
             .expect("invariant: cortical-bone preset satisfies optical constraints")
     }
 
@@ -186,7 +186,7 @@ impl OpticalPropertyData {
     /// property contract.
     #[must_use]
     pub fn fat() -> Self {
-        Self::from_si(0.3, 100.0, 0.9, 1.46)
+        Self::from_si(30.0, 10_000.0, 0.9, 1.46)
             .expect("invariant: fat preset satisfies optical constraints")
     }
 }

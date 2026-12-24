@@ -65,41 +65,40 @@ pub fn create_apodization_weights(
             // Uniform weights (already initialized to 1.0)
         }
         Beamforming3dApodizationWindow::Hamming => {
-            // Hamming window: w(r) = 0.54 - 0.46·cos(πr)
-            // Provides -43 dB sidelobe suppression
+            // Radial Hamming window: w(r) = 0.54 + 0.46·cos(πr) (peak 1.0 at r=0)
             for i in 0..nx {
                 for j in 0..ny {
                     for k in 0..nz {
                         let r = compute_normalized_radius(i, j, k, nx, ny, nz);
                         weights[[i, j, k]] =
-                            0.46f32.mul_add(-(std::f32::consts::PI * r).cos(), 0.54);
+                            0.46f32.mul_add((std::f32::consts::PI * r).cos(), 0.54);
                     }
                 }
             }
         }
         Beamforming3dApodizationWindow::Hann => {
-            // Hann (Hanning) window: w(r) = 0.5·(1 - cos(πr))
-            // Provides -31 dB sidelobe suppression with smooth rolloff
+            // Radial Hann window: w(r) = 0.5·(1 + cos(πr)) (peak 1.0 at r=0)
             for i in 0..nx {
                 for j in 0..ny {
                     for k in 0..nz {
                         let r = compute_normalized_radius(i, j, k, nx, ny, nz);
-                        weights[[i, j, k]] = 0.5 * (1.0 - (std::f32::consts::PI * r).cos());
+                        weights[[i, j, k]] = 0.5 * (1.0 + (std::f32::consts::PI * r).cos());
                     }
                 }
             }
         }
         Beamforming3dApodizationWindow::Blackman => {
-            // Blackman window: w(r) = 0.42 - 0.5·cos(πr) + 0.08·cos(2πr)
-            // Three-term cosine provides excellent -58 dB sidelobe rejection
+            // Radial Blackman window: w(r) = 0.42 + 0.5·cos(πr) + 0.08·cos(2πr) (peak 1.0 at r=0)
             for i in 0..nx {
                 for j in 0..ny {
                     for k in 0..nz {
                         let r = compute_normalized_radius(i, j, k, nx, ny, nz);
-                        weights[[i, j, k]] = 0.08f32.mul_add(
-                            (2.0 * std::f32::consts::PI * r).cos(),
-                            0.5f32.mul_add(-(std::f32::consts::PI * r).cos(), 0.42),
-                        );
+                        weights[[i, j, k]] = 0.08f32
+                            .mul_add(
+                                (2.0 * std::f32::consts::PI * r).cos(),
+                                0.5f32.mul_add((std::f32::consts::PI * r).cos(), 0.42),
+                            )
+                            .clamp(0.0, 1.0);
                     }
                 }
             }
@@ -154,9 +153,9 @@ pub fn create_apodization_weights(
 /// (corner elements), but we clamp to 1.0 for standard window functions.
 #[inline]
 fn compute_normalized_radius(i: usize, j: usize, k: usize, nx: usize, ny: usize, nz: usize) -> f32 {
-    let x = 2.0 * i as f32 / (nx - 1) as f32 - 1.0;
-    let y = 2.0 * j as f32 / (ny - 1) as f32 - 1.0;
-    let z = 2.0 * k as f32 / (nz - 1) as f32 - 1.0;
+    let x = if nx > 1 { 2.0 * i as f32 / (nx - 1) as f32 - 1.0 } else { 0.0 };
+    let y = if ny > 1 { 2.0 * j as f32 / (ny - 1) as f32 - 1.0 } else { 0.0 };
+    let z = if nz > 1 { 2.0 * k as f32 / (nz - 1) as f32 - 1.0 } else { 0.0 };
     (x * x + y * y + z * z).sqrt().min(1.0)
 }
 

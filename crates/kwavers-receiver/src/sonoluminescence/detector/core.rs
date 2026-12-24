@@ -24,6 +24,8 @@ pub struct SonoluminescenceDetector {
     event_history: HashMap<(usize, usize, usize), Vec<f64>>,
     /// Grid spacing for position calculation
     grid_spacing: (f64, f64, f64),
+    /// Grid origin offset for physical coordinates (matches `Grid::indices_to_coordinates`)
+    grid_origin: (f64, f64, f64),
     /// Current simulation time
     current_time: f64,
 }
@@ -43,8 +45,15 @@ impl SonoluminescenceDetector {
             events: Vec::new(),
             event_history: HashMap::new(),
             grid_spacing,
+            grid_origin: (0.0, 0.0, 0.0),
             current_time: 0.0,
         }
+    }
+
+    /// Set the physical grid origin offset so reported `physical_position`
+    /// coordinates match `Grid::indices_to_coordinates`.
+    pub fn set_grid_origin(&mut self, origin: (f64, f64, f64)) {
+        self.grid_origin = origin;
     }
 
     /// Detect sonoluminescence events from bubble state fields
@@ -55,7 +64,6 @@ impl SonoluminescenceDetector {
         initial_radius: &Array3<f64>,
         dt: f64,
     ) -> Vec<SonoluminescenceEvent> {
-        self.current_time += dt;
         let mut new_events = Vec::new();
 
         let [nx, ny, nz] = bubble_states.radius.shape();
@@ -92,9 +100,9 @@ impl SonoluminescenceDetector {
                                     time: self.current_time,
                                     position,
                                     physical_position: (
-                                        i as f64 * self.grid_spacing.0,
-                                        j as f64 * self.grid_spacing.1,
-                                        k as f64 * self.grid_spacing.2,
+                                        self.grid_origin.0 + i as f64 * self.grid_spacing.0,
+                                        self.grid_origin.1 + j as f64 * self.grid_spacing.1,
+                                        self.grid_origin.2 + k as f64 * self.grid_spacing.2,
                                     ),
                                     peak_temperature: temperature,
                                     peak_pressure: pressure,
@@ -119,6 +127,8 @@ impl SonoluminescenceDetector {
         if self.config.time_resolved {
             self.cluster_events(&mut new_events);
         }
+
+        self.current_time += dt;
 
         new_events
     }

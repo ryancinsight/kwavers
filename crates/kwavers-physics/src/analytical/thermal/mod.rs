@@ -55,13 +55,13 @@ pub fn bioheat_focal_temperature_rise(
     rho_tissue: f64,
     cp_tissue: f64,
     wb_perfusion: f64,
-    rho_blood: f64,
+    _rho_blood: f64,
     cb_blood: f64,
     t_body_c: f64,
 ) -> Vec<f64> {
     // Effective half-dimension for spherical focal volume
     let l = (3.0 * focal_volume_m3 / (FOUR_PI)).cbrt();
-    let perfusion_term = wb_perfusion * rho_blood * cb_blood; // [W/(m³·K)]
+    let perfusion_term = wb_perfusion * cb_blood; // [W/(m³·K)] (w_b in kg/(m³·s))
     let conduction_term = k_tissue / (l * l); // [W/(m³·K)]
     let loss = perfusion_term + conduction_term;
     let q_density = acoustic_power_w / focal_volume_m3; // [W/m³]

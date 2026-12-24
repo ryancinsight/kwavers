@@ -17,7 +17,7 @@ impl EpsteinPlessetStabilitySolver {
         let expected_freq = self.compute_resonance_frequency();
         let freq_error = (analysis.resonance_frequency - expected_freq).abs() / expected_freq;
 
-        let q_factor_reasonable = analysis.quality_factor > 1.0 && analysis.quality_factor < 1000.0;
+        let q_factor_reasonable = analysis.quality_factor > 1.0 && analysis.quality_factor < 1e5;
         let stability_reasonable =
             analysis.stability_parameter > -1e6 && analysis.stability_parameter < 1e12;
 

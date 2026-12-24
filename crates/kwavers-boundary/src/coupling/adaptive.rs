@@ -171,20 +171,59 @@ impl BoundaryCondition for AdaptiveBoundary {
         _time_step: usize,
         _dt: f64,
     ) -> KwaversResult<()> {
-        // Apply adaptive absorption based on current field energy
+        let d = self.directions;
+        if !(d.x_min || d.x_max || d.y_min || d.y_max || d.z_min || d.z_max) {
+            return Ok(());
+        }
+        let [nx, ny, nz] = field.shape();
+        if nx == 0 || ny == 0 || nz == 0 {
+            return Ok(());
+        }
 
-        // Compute field energy in boundary region
-        let field_energy =
-            field.as_view().iter().map(|&x| x * x).sum::<f64>() / field.size() as f64;
+        // Compute mean-square energy strictly over active boundary faces.
+        let mut energy_sum = 0.0;
+        let mut count = 0usize;
+        for i in 0..nx {
+            for j in 0..ny {
+                for k in 0..nz {
+                    let on_boundary = (d.x_min && i == 0)
+                        || (d.x_max && i + 1 == nx)
+                        || (d.y_min && j == 0)
+                        || (d.y_max && j + 1 == ny)
+                        || (d.z_min && k == 0)
+                        || (d.z_max && k + 1 == nz);
+                    if on_boundary {
+                        let v = field[[i, j, k]];
+                        energy_sum += v * v;
+                        count += 1;
+                    }
+                }
+            }
+        }
+        if count == 0 {
+            return Ok(());
+        }
 
-        // Adapt absorption coefficient
+        let field_energy = energy_sum / count as f64;
         self.adapt_to_energy(field_energy, _dt);
 
-        // Apply absorption: u(t+Δt) = u(t) × exp(-α·Δt)
-        let absorption = self.current_absorption();
-        let decay = (-absorption * _dt).exp();
-        leto_ops::indexed_map_inplace(&mut field, |_, value| *value *= decay)
-            .expect("invariant: valid adaptive-coupling field layout");
+        // Apply absorption only on active boundary faces: u(t+Δt) = u(t) × exp(-α·Δt)
+        let decay = (-self.current_absorption() * _dt).exp();
+        for i in 0..nx {
+            for j in 0..ny {
+                for k in 0..nz {
+                    let on_boundary = (d.x_min && i == 0)
+                        || (d.x_max && i + 1 == nx)
+                        || (d.y_min && j == 0)
+                        || (d.y_max && j + 1 == ny)
+                        || (d.z_min && k == 0)
+                        || (d.z_max && k + 1 == nz);
+                    if on_boundary {
+                        field[[i, j, k]] *= decay;
+                    }
+                }
+            }
+        }
 
         Ok(())
     }

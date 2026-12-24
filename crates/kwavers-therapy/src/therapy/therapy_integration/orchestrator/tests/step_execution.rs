@@ -59,7 +59,7 @@ fn test_therapy_step_execution() {
     const DX: f64 = 0.002;
     const FOCAL: f64 = 0.03;
     const F_HZ: f64 = 2.0 * MHZ_TO_HZ;
-    const ALPHA: f64 = 0.5;
+    const ALPHA: f64 = 0.5 * 100.0 * std::f64::consts::LN_10 / 20.0;
     const RHO: f64 = kwavers_core::constants::fundamental::DENSITY_WATER_NOMINAL;
     const C0: f64 = kwavers_core::constants::fundamental::SOUND_SPEED_TISSUE;
     let cp = SPECIFIC_HEAT_TISSUE;
@@ -82,9 +82,10 @@ fn test_therapy_step_execution() {
         let state = orchestrator.session_state();
 
         let ti = state.safety_metrics.thermal_index;
+        let expected_ti = (step + 1) as f64 * expected_delta_t;
         assert!(
-            (ti - expected_delta_t).abs() < 1e-6,
-            "step {step}: TI={ti:.6e} expected≈{expected_delta_t:.6e}"
+            (ti - expected_ti).abs() < 1e-6,
+            "step {step}: TI={ti:.6e} expected≈{expected_ti:.6e}"
         );
 
         let mi = state.safety_metrics.mechanical_index;

@@ -73,7 +73,7 @@ impl NonlinearElasticWaveSolver {
         // Each element of `u_second` depends only on the collocated value of
         // `u_fundamental` → pure Jacobi, no temporary buffer needed.
         // Theorem (race-freedom, Loop 1): see module doc.
-        let harmonic_factor = (beta * 1e-6).min(1e-8);
+        let harmonic_factor = beta * 1e-6;
         {
             let u_fund_v = field.u_fundamental.view();
             zip_mut_indexed(field.u_second.view_mut(), (), |[i, j, k], u2, ()| {
@@ -139,7 +139,7 @@ impl NonlinearElasticWaveSolver {
         // Theorem (race-freedom, Loop 3): see module doc.
         for harmonic_idx in 1..(field.u_harmonics.len()) {
             let harmonic_order = harmonic_idx + 3;
-            let amplitude_factor = beta.powi(harmonic_order as i32 - 1) / harmonic_order as f64;
+            let amplitude_factor = beta.powi(harmonic_order as i32 - 2) / harmonic_order as f64;
 
             let delta_n = {
                 // All immutable borrows scoped here; released before the += below.

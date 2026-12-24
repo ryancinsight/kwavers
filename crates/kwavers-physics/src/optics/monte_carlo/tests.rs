@@ -445,7 +445,8 @@ fn prepared_transport_preserves_equal_index_paths_and_blocks_a_layer_at_tir() {
             .simulate(&source, &config)
             .unwrap();
 
-        let upper_layer_track: f64 = result.fluence()[4..].iter().sum();
+        let voxel_volume = width * width * width;
+        let upper_layer_track: f64 = result.fluence()[4..].iter().sum::<f64>() * voxel_volume;
         if transmits {
             // Normal-entry coupling is 1 − ((1.5 − 1)/(1.5 + 1))² = 0.96.
             let expected = 64.0 * 0.96 * width / 0.6;

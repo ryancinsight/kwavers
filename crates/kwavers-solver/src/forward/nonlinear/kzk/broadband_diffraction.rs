@@ -145,6 +145,9 @@ impl BroadbandDiffractionOperator {
 
             let kn = omega_k / self.config.c0;
             let kn2 = kn * kn;
+            // Preserve Hermitian symmetry H(k_T, -ω) = conj(H(k_T, +ω)) for real fields.
+            let is_nyquist = nt % 2 == 0 && k == nt / 2;
+            let freq_sign = if k > nt / 2 { -1.0 } else { 1.0 };
             {
                 let scratch = self
                     .scratch
@@ -154,8 +157,12 @@ impl BroadbandDiffractionOperator {
                     let mode_kt2 = kt2[idx];
                     if mode_kt2 <= kn2 {
                         let kz = (kn2 - mode_kt2).sqrt();
-                        let phase = (kz - kn) * step_size;
-                        *value *= ApolloComplex64::from_polar(1.0, phase);
+                        let phase = freq_sign * (kz - kn) * step_size;
+                        if is_nyquist {
+                            *value *= ApolloComplex64::new(phase.cos(), 0.0);
+                        } else {
+                            *value *= ApolloComplex64::from_polar(1.0, phase);
+                        }
                     } else {
                         let decay = (-(mode_kt2 - kn2).sqrt() * step_size).exp();
                         *value *= ApolloComplex64::new(decay, 0.0);

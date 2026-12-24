@@ -13,7 +13,6 @@
 
 use super::integrator::BubbleIMEXIntegrator;
 use crate::acoustics::bubble_dynamics::BubbleState;
-use kwavers_core::constants::fundamental::GAS_CONSTANT as R_GAS;
 use kwavers_core::constants::numerical::MMHG_TO_PA;
 use kwavers_core::constants::thermodynamic::{
     NUSSELT_CONSTANT, NUSSELT_PECLET_COEFF, SHERWOOD_PECLET_EXPONENT, T_AMBIENT,
@@ -37,22 +36,26 @@ impl BubbleIMEXIntegrator {
         let n_gas = state.n_gas;
 
         let params = self.solver.params();
+        let thermal_diffusivity =
+            params.thermal_conductivity / (params.rho_liquid * params.specific_heat_liquid);
+        let peclet = (2.0 * r * v.abs()) / thermal_diffusivity;
+        let k_b = *aequitas::systems::si::constants::BOLTZMANN_CONSTANT.as_base();
+        let area = state.surface_area();
         let dt_dt = if params.use_thermal_effects {
             let gamma = self.calculate_effective_polytropic_index(state);
 
-            let thermal_diffusivity =
-                params.thermal_conductivity / (params.rho_liquid * params.specific_heat_liquid);
-            let peclet = (2.0 * r * v.abs()) / thermal_diffusivity;
             let nusselt = NUSSELT_PECLET_COEFF.mul_add(peclet.sqrt(), NUSSELT_CONSTANT);
             let h = nusselt * params.thermal_conductivity / (2.0 * r);
 
-            // Adiabatic compression heating: T·V^{γ-1}=const, V=(4/3)πR³ ⟹
-            // dT/dt = -3(γ-1)·T·Ṙ/R. The factor of 3 comes from dV/V = 3·dR/R
-            // for a sphere (Brennen 1995 §2.22), matching the canonical SSOT in
-            // keller_miksis::thermodynamics::temperature. (Previously missing the
-            // 3, making IMEX adiabatic heating 3× too small.)
+            // Adiabatic compression heating: dT/dt = -3(γ-1)·T·Ṙ/R (Brennen 1995 §2.22).
             let compression_heating = -3.0 * (gamma - 1.0) * temperature * v / r;
-            let heat_transfer = -h * (temperature - T_AMBIENT) / (n_gas + n_vapor);
+            // Conduction cooling rate using total molecule count N and c_v ≈ 2.5·k_B.
+            let heat_capacity = (n_gas + n_vapor) * 2.5 * k_b;
+            let heat_transfer = if heat_capacity > 0.0 {
+                -h * area * (temperature - T_AMBIENT) / heat_capacity
+            } else {
+                0.0
+            };
 
             compression_heating + heat_transfer
         } else {
@@ -61,18 +64,17 @@ impl BubbleIMEXIntegrator {
 
         let dn_vapor_dt = if params.use_mass_transfer {
             let p_vapor_eq = Self::calculate_equilibrium_vapor_pressure(temperature);
-            let p_vapor_actual = n_vapor * R_GAS * temperature / state.volume();
+            // Ideal-gas vapor pressure for molecule count n_vapor: p_v = n_vapor·k_B·T / V.
+            let p_vapor_actual = n_vapor * k_b * temperature / state.volume();
 
             let d_vapor = VAPOR_DIFFUSION_COEFFICIENT;
-            let thermal_diffusivity =
-                params.thermal_conductivity / (params.rho_liquid * params.specific_heat_liquid);
-            let peclet = (2.0 * r * v.abs()) / thermal_diffusivity;
             let sherwood = NUSSELT_PECLET_COEFF
                 .mul_add(peclet.powf(SHERWOOD_PECLET_EXPONENT), NUSSELT_CONSTANT);
             let k_mass = sherwood * d_vapor / (2.0 * r);
 
             let driving_force = p_vapor_eq - p_vapor_actual;
-            k_mass * driving_force * state.surface_area() / (R_GAS * temperature)
+            // Return molecular rate [molecules/s] matching BubbleState.n_vapor.
+            k_mass * driving_force * area / (k_b * temperature)
         } else {
             0.0
         };

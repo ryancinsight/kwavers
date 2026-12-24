@@ -5,8 +5,6 @@ use crate::{GridSensorSet, SensorTraces};
 use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_core::time::Time;
 use kwavers_field::indices::{BUBBLE_RADIUS_IDX, LIGHT_IDX, PRESSURE_IDX, TEMPERATURE_IDX};
-use kwavers_field::Array3 as FieldArray3;
-use kwavers_field::BubbleStateFields;
 use kwavers_grid::Grid;
 use leto::{Array2, Array3, Array4};
 use log::info;
@@ -123,13 +121,9 @@ impl Recorder {
             let pressure_field = fields.index_axis::<3>(0, PRESSURE_IDX).map_err(|e| {
                 KwaversError::InternalError(format!("pressure axis slice failed: {e}"))
             })?;
-            let max_p = pressure_field
-                .iter()
-                .copied()
-                .fold(f64::NEG_INFINITY, f64::max);
-            let min_p = pressure_field.iter().copied().fold(f64::INFINITY, f64::min);
-            self.statistics.update_pressure(max_p);
-            self.statistics.update_pressure(min_p);
+            for &p in pressure_field.iter() {
+                self.statistics.update_pressure(p);
+            }
         }
 
         if self.channels.contains(RecorderChannel::Temperature) {
@@ -208,45 +202,17 @@ impl Recorder {
     pub(super) fn detect_sonoluminescence_events(
         &mut self,
         fields: &Array4<f64>,
-        _step: usize,
-        _time: f64,
+        step: usize,
+        time: f64,
     ) -> KwaversResult<()> {
-        if let Some(ref mut detector) = self.sl_detector {
-            let pressure_field = fields
-                .index_axis::<3>(0, PRESSURE_IDX)
-                .map_err(|e| {
-                    KwaversError::InternalError(format!("pressure axis slice failed: {e}"))
-                })?
-                .to_contiguous();
-            let bubble_radius = fields
-                .index_axis::<3>(0, BUBBLE_RADIUS_IDX)
-                .map_err(|e| KwaversError::InternalError(format!("bubble axis slice failed: {e}")))?
-                .to_contiguous();
-            let field_shape = pressure_field.shape();
-
-            let bubble_states = BubbleStateFields {
-                radius: bubble_radius.clone(),
-                velocity: FieldArray3::zeros(field_shape),
-                temperature: FieldArray3::zeros(field_shape),
-                pressure: pressure_field.clone(),
-                is_collapsing: FieldArray3::zeros(field_shape),
-                compression_ratio: FieldArray3::from_elem(field_shape, 1.0),
-            };
-
-            let initial_radius = bubble_states.radius.clone();
-            let dt = self.time.dt;
-            let events = detector.detect_events(
-                &bubble_states,
-                &bubble_states.pressure,
-                &initial_radius,
-                dt,
-            );
-            for event in events {
-                self.sl_events.push(event.clone());
-                let (i, j, k) = event.position;
-                self.sl_intensity_map[[i, j, k]] += event.photon_count;
-                self.statistics.total_sl_events += 1;
-            }
+        if self.sl_detector.is_some() {
+            let _ = (fields, step, time);
+            return Err(KwaversError::System(
+                kwavers_core::error::SystemError::FeatureNotAvailable {
+                    feature: "ComplexRecorder::detect_sonoluminescence_events".to_string(),
+                    reason: "Recorder field buffer does not carry bubble temperature, absolute bubble pressure, or initial radius R0; refusing to fabricate zero temperature and R0 = R (which suppresses all SL events). Pass real BubbleStateFields directly to SonoluminescenceDetector::detect_events.".to_string(),
+                },
+            ));
         }
         Ok(())
     }

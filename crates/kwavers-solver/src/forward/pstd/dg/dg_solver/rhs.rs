@@ -74,7 +74,7 @@ fn compute_line_rhs(operator: &RhsOperator<'_>, coeffs: &Array3<f64>, rhs: &mut 
             let flux_left = lax_friedrichs_flux(operator.wave_speed, u_minus_left, u_plus_left);
             let flux_right = lax_friedrichs_flux(operator.wave_speed, u_minus_right, u_plus_right);
             let face_res_left = flux_left - operator.wave_speed * u_plus_left;
-            let face_res_right = flux_right - operator.wave_speed * u_minus_right;
+            let face_res_right = operator.wave_speed * u_minus_right - flux_right;
 
             for i in 0..operator.n_nodes {
                 if n_face > 0 {
@@ -158,7 +158,7 @@ fn add_axis_surface_flux(
         let flux_left = lax_friedrichs_flux(operator.wave_speed, u_minus_left, u_plus_left);
         let flux_right = lax_friedrichs_flux(operator.wave_speed, u_minus_right, u_plus_right);
         let face_res_left = flux_left - operator.wave_speed * u_plus_left;
-        let face_res_right = flux_right - operator.wave_speed * u_minus_right;
+        let face_res_right = operator.wave_speed * u_minus_right - flux_right;
 
         for i in 0..operator.n_nodes {
             let lifted_node = topology.node_with_axis(transverse, axis, i);
@@ -170,5 +170,5 @@ fn add_axis_surface_flux(
 
 #[inline]
 fn lax_friedrichs_flux(wave_speed: f64, left: f64, right: f64) -> f64 {
-    (0.5 * wave_speed).mul_add(left + right, -(0.5 * wave_speed * (right - left)))
+    (0.5 * wave_speed).mul_add(left + right, -(0.5 * wave_speed.abs() * (right - left)))
 }

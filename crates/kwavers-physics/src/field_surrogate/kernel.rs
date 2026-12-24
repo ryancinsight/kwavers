@@ -14,6 +14,10 @@ use leto::Array3;
 pub struct FocalKernel {
     /// Peak rarefactional pressure per voxel (Pa, positive).
     pub field: Array3<f64>,
+    /// Optional peak compressional pressure per voxel (Pa, ≥ 0) when stored in `.npz`.
+    pub p_max_field: Option<Array3<f64>>,
+    /// Optional RMS pressure per voxel (Pa, ≥ 0) when stored in `.npz`.
+    pub p_rms_field: Option<Array3<f64>>,
     /// Grid spacing of the field array (m), isotropic.
     pub dx_m: f64,
     /// Grid index of the focal voxel within `field`.
@@ -60,6 +64,8 @@ impl FocalKernel {
         );
         Self {
             field,
+            p_max_field: None,
+            p_rms_field: None,
             dx_m,
             focus_idx,
             f0,
@@ -90,6 +96,16 @@ impl FocalKernel {
     pub fn scale_in_place(&mut self, factor: f64) {
         for p in self.field.iter_mut() {
             *p *= factor;
+        }
+        if let Some(ref mut p_max) = self.p_max_field {
+            for p in p_max.iter_mut() {
+                *p *= factor;
+            }
+        }
+        if let Some(ref mut p_rms) = self.p_rms_field {
+            for p in p_rms.iter_mut() {
+                *p *= factor;
+            }
         }
         self.pnp_realised *= factor;
         self.source_pa *= factor;

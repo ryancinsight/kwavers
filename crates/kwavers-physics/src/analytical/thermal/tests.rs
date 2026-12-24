@@ -64,8 +64,8 @@ fn bioheat_approaches_steady_state() {
         SPECIFIC_HEAT_BLOOD,
         BODY_TEMPERATURE_C,
     );
-    // Should saturate: T(∞) < T_body + some bound
-    assert!(t[1] > BODY_TEMPERATURE_C && t[1] < 200.0);
+    // Should saturate at steady state T_body + Q / (w_b * c_b + k / L²) (~359 °C for 10 MW/m³).
+    assert!(t[1] > BODY_TEMPERATURE_C && t[1] < 500.0);
     // Verify saturation: T(t_long) ≈ T(t_long/2)
     let t_half = bioheat_focal_temperature_rise(
         &[t_long / 2.0],

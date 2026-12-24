@@ -100,7 +100,6 @@ impl SensorBeamformer {
             )));
         }
 
-        let origin = image_grid.origin;
         let mut delays = Array2::zeros([self.sensor_positions.len(), image_grid.size()]);
         let x_coords: Vec<f64> = image_grid
             .coordinates(kwavers_grid::GridDimension::X)
@@ -119,12 +118,9 @@ impl SensorBeamformer {
                 sensor_pos[2].in_unit::<Meter>(),
             ];
             let mut grid_idx = 0;
-            for &x_rel in &x_coords {
-                let x = origin[0] + x_rel;
-                for &y_rel in &y_coords {
-                    let y = origin[1] + y_rel;
-                    for &z_rel in &z_coords {
-                        let z = origin[2] + z_rel;
+            for &x in &x_coords {
+                for &y in &y_coords {
+                    for &z in &z_coords {
                         let dist = (z - sensor_pos[2])
                             .mul_add(
                                 z - sensor_pos[2],

@@ -71,22 +71,54 @@ where
             Ok((mk(xv)?, mk(yv)?, mk(tv)?))
         }
 
-        let n_colloc = (collocation_points.len()).max(1);
         let n_bc = (boundary_points.len()).max(1);
         let n_ic = (initial_points.len()).max(1);
 
         let mut results: Vec<(TrainingMetrics2D, Vec<f32>)> = Vec::new();
+        let backend = B::default();
 
-        let n_replicas = self.coordinator.model_replicas.len();
-        for replica_idx in 0..n_replicas {
-            let backend = B::default();
+        // Hoist shared BC/IC tensors out of the per-replica loop.
+        let (x_bc, y_bc, t_bc) = to_xyz_vars::<B>(boundary_points, &backend)?;
+        let (x_ic, y_ic, t_ic) = to_xyz_vars::<B>(initial_points, &backend)?;
+        let u_bc = be(Var::new(
+            be(coeus_tensor::Tensor::zeros_on(vec![n_bc, 1], &backend))?,
+            false,
+        ))?;
+        let u_ic = be(Var::new(
+            be(coeus_tensor::Tensor::zeros_on(vec![n_ic, 1], &backend))?,
+            false,
+        ))?;
+        let loss_weights = LossWeights2D::default();
+        let wave_speed = kwavers_core::constants::fundamental::SOUND_SPEED_WATER_SIM;
 
-            let (x_colloc, y_colloc, t_colloc) = to_xyz_vars::<B>(collocation_points, &backend)?;
-            let (x_bc, y_bc, t_bc) = to_xyz_vars::<B>(boundary_points, &backend)?;
-            let (x_ic, y_ic, t_ic) = to_xyz_vars::<B>(initial_points, &backend)?;
+        let n_replicas = self.coordinator.model_replicas.len().max(1);
+        let total_colloc = collocation_points.len();
+        let shard_data = total_colloc >= n_replicas;
+        let base_shard = if shard_data {
+            total_colloc / n_replicas
+        } else {
+            total_colloc
+        };
+
+        for replica_idx in 0..self.coordinator.model_replicas.len() {
+            let (colloc_slice, target_slice) = if shard_data {
+                let start = replica_idx * base_shard;
+                let end = if replica_idx + 1 == n_replicas {
+                    total_colloc
+                } else {
+                    start + base_shard
+                };
+                let t_end = end.min(target_values.len());
+                let t_start = start.min(t_end);
+                (&collocation_points[start..end], &target_values[t_start..t_end])
+            } else {
+                (collocation_points, target_values)
+            };
+            let n_colloc = colloc_slice.len().max(1);
+            let (x_colloc, y_colloc, t_colloc) = to_xyz_vars::<B>(colloc_slice, &backend)?;
 
             let u_colloc_vals: Vec<f32> = (0..n_colloc)
-                .map(|i| target_values.get(i).copied().unwrap_or(0.0) as f32)
+                .map(|i| target_slice.get(i).copied().unwrap_or(0.0) as f32)
                 .collect();
             let u_colloc = be(Var::new(
                 be(coeus_tensor::Tensor::from_slice_on(
@@ -96,18 +128,6 @@ where
                 ))?,
                 false,
             ))?;
-
-            let u_bc = be(Var::new(
-                be(coeus_tensor::Tensor::zeros_on(vec![n_bc, 1], &backend))?,
-                false,
-            ))?;
-            let u_ic = be(Var::new(
-                be(coeus_tensor::Tensor::zeros_on(vec![n_ic, 1], &backend))?,
-                false,
-            ))?;
-
-            let loss_weights = LossWeights2D::default();
-            let wave_speed = kwavers_core::constants::fundamental::SOUND_SPEED_WATER_SIM;
 
             for p in self.coordinator.model_replicas[replica_idx].parameters() {
                 be(p.zero_grad())?;
@@ -198,13 +218,52 @@ where
             }
         }
 
-        let n = n_gpus as f64;
+        let n = n_gpus.max(1) as f64;
         let g = &mut self.coordinator.training_state.global_metrics;
         g.total_loss.push(total_loss / n);
         g.data_loss.push(data_loss / n);
         g.pde_loss.push(pde_loss / n);
         g.bc_loss.push(bc_loss / n);
         g.ic_loss.push(ic_loss / n);
+
+        // Synchronize replica parameters by averaging (FedAvg) so replicas remain
+        // identical instead of diverging as independent models.
+        let n_replicas = self.coordinator.model_replicas.len();
+        if n_replicas > 1 {
+            let backend = B::default();
+            let all_params: Vec<Vec<Var<f32, B>>> = self
+                .coordinator
+                .model_replicas
+                .iter()
+                .map(crate::inverse::pinn::ml::PinnWave2D::parameters)
+                .collect();
+            let n_params = all_params[0].len();
+            let inv_n = 1.0 / n_replicas as f32;
+            let mut mean_buf = Vec::<f32>::new();
+            let mut synced_params = Vec::with_capacity(n_params);
+            for p_idx in 0..n_params {
+                let shape = all_params[0][p_idx].tensor.shape();
+                let len = all_params[0][p_idx].tensor.as_slice().len();
+                mean_buf.clear();
+                mean_buf.resize(len, 0.0_f32);
+                for replica_params in &all_params {
+                    let src = replica_params[p_idx].tensor.as_slice();
+                    for (dst, &v) in mean_buf.iter_mut().zip(src.iter()) {
+                        *dst += v;
+                    }
+                }
+                for v in &mut mean_buf {
+                    *v *= inv_n;
+                }
+                let tensor = be(coeus_tensor::Tensor::from_slice_on(
+                    shape, &mean_buf, &backend,
+                ))?;
+                synced_params.push(be(Var::new(tensor, true))?);
+            }
+            for replica in &mut self.coordinator.model_replicas {
+                replica.load_parameters(&synced_params);
+            }
+        }
 
         Ok(())
     }

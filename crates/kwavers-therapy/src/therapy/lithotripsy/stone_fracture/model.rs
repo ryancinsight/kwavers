@@ -57,7 +57,7 @@ impl StoneFractureModel {
         for ([i, j, k], &stress) in stress_field.indexed_iter() {
             if stress < -threshold {
                 let overstress_ratio = (-stress / threshold) - 1.0;
-                self.damage_field[[i, j, k]] += DAMAGE_RATE * (1.0 + overstress_ratio);
+                self.damage_field[[i, j, k]] += DAMAGE_RATE * overstress_ratio;
                 if self.damage_field[[i, j, k]] > 1.0 {
                     self.damage_field[[i, j, k]] = 1.0;
                 }

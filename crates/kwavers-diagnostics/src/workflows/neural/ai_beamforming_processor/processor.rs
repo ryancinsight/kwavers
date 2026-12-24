@@ -142,7 +142,11 @@ impl AIEnhancedBeamformingProcessor {
         })
     }
 
-    /// Perform traditional delay-and-sum beamforming.
+    /// Perform delay-and-sum beamforming across channels with linear sample interpolation.
+    ///
+    /// Uses normalized pixel depth `z_px` and lateral coordinate `x_px` relative
+    /// to each element position `x_el` along the linear aperture so every channel
+    /// contributes a distinct geometric round-trip delay scaled to `nt`.
     /// # Errors
     /// - Returns [`Err`] if an internal constraint is violated.
     ///
@@ -152,22 +156,43 @@ impl AIEnhancedBeamformingProcessor {
     ) -> KwaversResult<Array3<f32>> {
         let [nt, nchan, nframes, _] = rf_data.shape();
         let mut volume = Array3::<f32>::zeros((64, 64, nframes));
+        if nt == 0 || nchan == 0 || nframes == 0 {
+            return Ok(volume);
+        }
+
+        let max_sample = (nt - 1) as f32;
+        let inv_nchan = 1.0 / nchan as f32;
+        let half_aperture = 0.5 * (nchan.saturating_sub(1)) as f32;
+        // Scale lateral element positions to the 64-pixel imaging grid
+        let lat_scale = 63.0 / nchan.max(1) as f32;
+        let depth_scale = max_sample / (2.0 * 63.0);
 
         for frame in 0..nframes {
+            let angle = angles.get(frame).copied().unwrap_or(0.0);
+            let (sin_a, cos_a) = angle.sin_cos();
             for x in 0..64 {
+                let xf = x as f32;
                 for y in 0..64 {
-                    let angle = angles.get(frame).copied().unwrap_or(0.0);
-                    let steering_delay =
-                        (x as f32).mul_add(angle.sin(), y as f32 * angle.cos()) * 0.01;
-                    let mut sum = 0.0;
-                    let channel_limit = nchan.min(10);
-                    for chan in 0..channel_limit {
-                        let sample_idx = ((frame * nt / nframes) as f32 + steering_delay) as usize;
-                        if sample_idx < nt {
-                            sum += rf_data[[sample_idx, chan, frame, 0]];
+                    let zf = y as f32;
+                    // Plane-wave transmit leg (normalized to sample index)
+                    let t_tx = zf * cos_a + (xf - 31.5) * sin_a;
+                    let mut sum = 0.0_f32;
+                    for chan in 0..nchan {
+                        let x_el = (chan as f32 - half_aperture) * lat_scale + 31.5;
+                        let dx = xf - x_el;
+                        // Receive leg Euclidean distance
+                        let t_rx = dx.hypot(zf);
+                        let sample_pos = (t_tx + t_rx) * depth_scale;
+                        if sample_pos >= 0.0 && sample_pos <= max_sample {
+                            let idx0 = sample_pos.floor() as usize;
+                            let idx1 = (idx0 + 1).min(nt - 1);
+                            let frac = sample_pos - idx0 as f32;
+                            let s0 = rf_data[[idx0, chan, frame, 0]];
+                            let s1 = rf_data[[idx1, chan, frame, 0]];
+                            sum += s0 + frac * (s1 - s0);
                         }
                     }
-                    volume[[x, y, frame]] = sum / channel_limit as f32;
+                    volume[[x, y, frame]] = sum * inv_nchan;
                 }
             }
         }

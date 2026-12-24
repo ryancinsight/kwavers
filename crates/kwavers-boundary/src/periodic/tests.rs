@@ -75,7 +75,7 @@ fn test_periodic_wrapping_x() {
         }
     }
 
-    boundary.wrap_x(field.view_mut());
+    boundary.wrap_x(field.view_mut()).unwrap();
 
     assert_abs_diff_eq!(field[[0, 2, 2]], 8.0, epsilon = 1e-12);
     assert_abs_diff_eq!(field[[9, 2, 2]], 1.0, epsilon = 1e-12);
@@ -131,13 +131,35 @@ fn test_bloch_periodic() {
     assert!(boundary.is_bloch());
     assert_abs_diff_eq!(boundary.bloch_phase()[0], phase_x, epsilon = 1e-12);
 
+    // Real-valued wrapping rejects non-0/π Bloch phases to prevent non-unitary loss.
+    let mut real_field = Array3::<f64>::zeros((10, 5, 5));
+    real_field[[1, 2, 2]] = 1.0;
+    assert!(boundary.wrap_x(real_field.view_mut()).is_err());
+
+    // Complex Bloch–Floquet wrapping is unitary: ghost_right = p[1]*exp(+iφ), ghost_left = p[n-2]*exp(-iφ).
+    let mut complex_field = Array3::from_elem((10, 5, 5), kwavers_math::fft::Complex64::new(0.0, 0.0));
+    complex_field[[1, 2, 2]] = kwavers_math::fft::Complex64::new(1.0, 0.0);
+    complex_field[[8, 2, 2]] = kwavers_math::fft::Complex64::new(1.0, 0.0);
+    boundary.apply_complex_spatial(&mut complex_field);
+    let (s, c) = phase_x.sin_cos();
+    assert_abs_diff_eq!(complex_field[[9, 2, 2]].re, c, epsilon = 1e-12);
+    assert_abs_diff_eq!(complex_field[[9, 2, 2]].im, s, epsilon = 1e-12);
+    assert_abs_diff_eq!(complex_field[[0, 2, 2]].re, c, epsilon = 1e-12);
+    assert_abs_diff_eq!(complex_field[[0, 2, 2]].im, -s, epsilon = 1e-12);
+    assert_abs_diff_eq!(complex_field[[9, 2, 2]].norm(), 1.0, epsilon = 1e-12);
+    assert_abs_diff_eq!(complex_field[[0, 2, 2]].norm(), 1.0, epsilon = 1e-12);
+}
+
+#[test]
+fn test_antiperiodic_real_bloch() {
+    let config = PeriodicConfig::new(true, false, false).with_bloch_phase([std::f64::consts::PI, 0.0, 0.0]);
+    let boundary = PeriodicBoundaryCondition::new(config).unwrap();
     let mut field = Array3::<f64>::zeros((10, 5, 5));
-    field[[1, 2, 2]] = 1.0;
-
-    boundary.wrap_x(field.view_mut());
-
-    let expected = phase_x.cos();
-    assert_abs_diff_eq!(field[[9, 2, 2]], expected, epsilon = 1e-12);
+    field[[1, 2, 2]] = 2.5;
+    field[[8, 2, 2]] = -1.5;
+    boundary.wrap_x(field.view_mut()).unwrap();
+    assert_abs_diff_eq!(field[[9, 2, 2]], -2.5, epsilon = 1e-12);
+    assert_abs_diff_eq!(field[[0, 2, 2]], 1.5, epsilon = 1e-12);
 }
 
 #[test]

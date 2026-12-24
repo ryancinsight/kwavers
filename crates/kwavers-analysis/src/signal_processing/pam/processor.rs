@@ -79,7 +79,7 @@ impl PAMProcessor {
                 .expect("processor fft array"),
         )
         .iter()
-        .map(|c| c.re.hypot(c.im))
+        .map(|c| c.re * c.re + c.im * c.im)
         .collect();
         Ok(spectrum)
     }
@@ -107,8 +107,12 @@ impl PAMProcessor {
         let idx_min = ((f_min * n as f64) / f_s).floor().max(0.0) as usize;
         let idx_max = ((f_max * n as f64) / f_s).ceil().max(0.0) as usize;
 
-        let lo = idx_min.min(n - 1);
-        let hi = idx_max.min(n);
+        let nyquist_end = (n / 2) + 1;
+        if idx_min >= nyquist_end {
+            return 0.0;
+        }
+        let lo = idx_min;
+        let hi = idx_max.min(nyquist_end);
         if lo >= hi {
             return 0.0;
         }

@@ -333,7 +333,15 @@ impl Grid {
     /// PathFinder loop to identify which nets must be re-routed each iteration.
     #[must_use]
     pub fn overuse_bitset(&self) -> Vec<bool> {
-        self.occ.iter().map(|&o| o > CAPACITY).collect()
+        (0..self.occ.len())
+            .map(|i| {
+                let overuse = self.occ[i] > CAPACITY;
+                let clearance_bad = self.clearance_radius > 0
+                    && self.occ[i] > 0
+                    && self.foreign_halo_load(NodeId(i), self.owner[i]) > 0;
+                overuse || clearance_bad
+            })
+            .collect()
     }
 
     /// The per-iteration PathFinder history update, extended for width-aware clearance. Charges

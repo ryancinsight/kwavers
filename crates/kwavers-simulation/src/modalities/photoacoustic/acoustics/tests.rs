@@ -172,8 +172,11 @@ fn test_cfl_condition() {
 
     let speed_of_sound = SOUND_SPEED_WATER_SIM;
     let cfl_factor = 0.3;
-    let min_h = grid.dx.min(grid.dy).min(grid.dz);
-    let expected_dt = cfl_factor * min_h / speed_of_sound;
+    let inv_h_norm = (1.0 / (grid.dx * grid.dx)
+        + 1.0 / (grid.dy * grid.dy)
+        + 1.0 / (grid.dz * grid.dz))
+        .sqrt();
+    let expected_dt = cfl_factor / (speed_of_sound * inv_h_norm);
 
     let (_, time_points) =
         propagate_acoustic_wave(&grid, &initial_pressure, speed_of_sound, cfl_factor, 20, 10)

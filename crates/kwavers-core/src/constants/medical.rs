@@ -24,8 +24,8 @@ pub const HIFU_FREQUENCY_MIN: f64 = 0.5e6;
 /// HIFU frequency range maximum (Hz)
 pub const HIFU_FREQUENCY_MAX: f64 = 5e6;
 
-/// Spatial peak temporal average intensity limit (W/cm²)
-pub const ISPTA_LIMIT: f64 = 720.0;
+/// Spatial peak temporal average intensity limit (W/cm²; FDA Track 3: 720 mW/cm²)
+pub const ISPTA_LIMIT: f64 = 0.72;
 
 /// Spatial peak pulse average intensity limit (W/cm²)
 pub const ISPPA_LIMIT: f64 = 190.0;

@@ -19,7 +19,7 @@
 //!
 //! ```text
 //! p(x, t) = 2A sin(kx) cos(ωt)         (4)
-//! with resonance condition: k = nπ/L, n ∈ ℕ  (5)
+//! with resonance condition: k = 2πn/L, n ∈ ℕ  (5)
 //! ```
 //!
 //! ## Bloch Periodic Boundaries
