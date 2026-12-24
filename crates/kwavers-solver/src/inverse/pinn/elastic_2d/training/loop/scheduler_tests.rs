@@ -320,3 +320,95 @@ fn manually_advanced_cosine_rejects_an_unbound_optimizer_without_mutating_state(
         assert_output_bias(&model, &data, 0.15);
     }
 }
+
+/// End-to-end `train_pinn` regression test for #1465:
+/// - Forward problem with non-water material config and microsecond ultrasound
+///   time window `t ∈ [0, 1e-6]` must stay finite and not clamp `dt_ic` to `1e-5`.
+/// - Inverse problem must backpropagate non-zero finite gradients into
+///   `model.lambda`, `model.mu`, and `model.rho`.
+#[test]
+fn train_pinn_forward_microsecond_and_inverse_material_gradients() {
+    use super::super::super::loss::data::{BoundaryData, CollocationData, InitialData};
+    use super::{train_pinn, ElasticPINN2D, LRScheduler, PINNOptimizer};
+    use crate::inverse::pinn::elastic_2d::Config;
+    use coeus_autograd::Var;
+    use coeus_tensor::Tensor;
+
+    let backend = coeus_core::MoiraiBackend::default();
+    let make = |rows: usize, cols: usize, values: &[f32]| {
+        Var::new(
+            Tensor::from_slice_on([rows, cols], values, &backend).unwrap(),
+            false,
+        )
+        .unwrap()
+    };
+
+    let data = super::TrainingData {
+        collocation: CollocationData {
+            x: make(3, 1, &[0.001, 0.002, 0.003]),
+            y: make(3, 1, &[0.001, 0.003, 0.002]),
+            t: make(3, 1, &[0.0, 5.0e-7, 1.0e-6]),
+            source_x: None,
+            source_y: None,
+        },
+        boundary: BoundaryData {
+            x: make(2, 1, &[0.0, 0.004]),
+            y: make(2, 1, &[0.0, 0.004]),
+            t: make(2, 1, &[0.0, 1.0e-6]),
+            boundary_type: vec![],
+            values: make(2, 2, &[0.0, 0.0, 0.0, 0.0]),
+        },
+        initial: InitialData {
+            x: make(2, 1, &[0.001, 0.003]),
+            y: make(2, 1, &[0.002, 0.002]),
+            displacement: make(2, 2, &[0.0, 0.0, 0.0, 0.0]),
+            velocity: make(2, 2, &[1.0, -0.5, 0.5, 0.0]),
+        },
+        observations: None,
+    };
+
+    let loop_cfg = ElasticPinnLoopConfig {
+        max_epochs: 2,
+        convergence_tolerance: 0.0,
+        convergence_window: 2,
+        log_every: 1,
+        checkpoint_every: 1,
+    };
+
+    // Forward problem with non-water solid parameters (steel-like).
+    let fwd_cfg = Config {
+        hidden_layers: vec![8],
+        ..Config::forward_problem(1.15e11, 7.7e10, 7850.0)
+    };
+    let mut fwd_model = ElasticPINN2D::new(&fwd_cfg).unwrap();
+    let mut fwd_opt = PINNOptimizer::adam(&fwd_model, 1e-3, 0.0, 0.9, 0.999, 1e-8).unwrap();
+    let mut fwd_sched = LRScheduler::constant(1e-3);
+    let fwd_metrics =
+        train_pinn(&mut fwd_model, &data, &mut fwd_opt, &mut fwd_sched, &loop_cfg).unwrap();
+    assert_eq!(fwd_metrics.epochs_completed, 2);
+    assert!(fwd_metrics.total_loss.iter().all(|v| v.is_finite()));
+
+    // Inverse problem with trainable λ, μ, ρ.
+    let inv_cfg = Config {
+        hidden_layers: vec![8],
+        ..Config::inverse_problem(2.25e9, 5.0e8, 1000.0)
+    };
+    let mut inv_model = ElasticPINN2D::new(&inv_cfg).unwrap();
+    let mut inv_opt = PINNOptimizer::adam(&inv_model, 1e-3, 0.0, 0.9, 0.999, 1e-8).unwrap();
+    let mut inv_sched = LRScheduler::constant(1e-3);
+    let inv_metrics =
+        train_pinn(&mut inv_model, &data, &mut inv_opt, &mut inv_sched, &loop_cfg).unwrap();
+    assert_eq!(inv_metrics.epochs_completed, 2);
+    assert!(inv_metrics.total_loss.iter().all(|v| v.is_finite()));
+    for (name, param) in [
+        ("lambda", inv_model.lambda.as_ref()),
+        ("mu", inv_model.mu.as_ref()),
+        ("rho", inv_model.rho.as_ref()),
+    ] {
+        let g = param.unwrap().grad().unwrap().as_slice()[0];
+        assert!(
+            g.is_finite() && g != 0.0,
+            "inverse parameter {name} expected finite non-zero grad after train_pinn, got {g}"
+        );
+    }
+}

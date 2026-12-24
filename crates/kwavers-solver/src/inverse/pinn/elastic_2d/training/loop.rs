@@ -92,10 +92,31 @@ where
             (lo.min(v), hi.max(v))
         });
     let dt_ic = if t_lo.is_finite() && t_hi > t_lo {
-        ((t_hi - t_lo) * 1.0e-3_f32).max(1.0e-5_f32)
+        ((t_hi - t_lo) * 1.0e-3_f32).max(1.0e-30_f32)
     } else {
         1.0e-4_f32
     };
+
+    // Precompute constant IC time tensors once outside the epoch loop (#1465).
+    let backend = B::default();
+    let zero_t = be(Var::new(
+        be(coeus_tensor::Tensor::zeros_on(
+            training_data.initial.x.tensor.shape(),
+            &backend,
+        ))?,
+        false,
+    ))?;
+    let ic_shape = training_data.initial.x.tensor.shape();
+    let n_ic = training_data.initial.x.tensor.as_slice().len();
+    let eps_t = be(Var::new(
+        be(coeus_tensor::Tensor::from_slice_on(
+            ic_shape,
+            &vec![dt_ic; n_ic],
+            &backend,
+        ))?,
+        false,
+    ))?;
+    let inv_dt_ic = 1.0 / dt_ic;
 
     let cosine = matches!(
         scheduler.scheduler,
@@ -149,32 +170,14 @@ where
         let bc_loss = loss_computer.boundary_loss::<B>(&out_bc, &training_data.boundary.values)?;
 
         // ── Initial condition loss ────────────────────────────────────────────
-        let backend = B::default();
-        let zero_t = be(Var::new(
-            be(coeus_tensor::Tensor::zeros_on(
-                training_data.initial.x.tensor.shape(),
-                &backend,
-            ))?,
-            false,
-        ))?;
         let out_ic = model.forward(&training_data.initial.x, &training_data.initial.y, &zero_t)?;
         // Predict ∂u/∂t at t=0 via a differentiable forward difference (#1465)
         // instead of feeding a constant zero tensor.
-        let ic_shape = training_data.initial.x.tensor.shape();
-        let n_ic = training_data.initial.x.tensor.as_slice().len();
-        let eps_t = be(Var::new(
-            be(coeus_tensor::Tensor::from_slice_on(
-                ic_shape,
-                &vec![dt_ic; n_ic],
-                &backend,
-            ))?,
-            false,
-        ))?;
         let out_ic_plus =
             model.forward(&training_data.initial.x, &training_data.initial.y, &eps_t)?;
         let pred_vel = be(coeus_autograd::scalar_mul(
             &be(coeus_autograd::sub(&out_ic_plus, &out_ic))?,
-            1.0 / dt_ic,
+            inv_dt_ic,
         ))?;
         let ic_loss = loss_computer.initial_loss::<B>(
             &out_ic,
