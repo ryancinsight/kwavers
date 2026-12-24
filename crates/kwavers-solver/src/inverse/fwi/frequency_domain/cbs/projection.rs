@@ -40,6 +40,15 @@ pub fn source_density_from_bli(
 /// Every operator discretizes sources through the same BLI stencil; the PSTD
 /// spectral operator applies its k-space source correction on top.
 ///
+/// The CBS solve inverts `(∇² + k(x)²)u = q` (see `solve_volume_field`),
+/// whereas the FWI forward model uses the outgoing monopole
+/// `p = e^{ikr} / (4πr)` of `(∇² + k²)p = -S` (Osnabrugge, Leedumrongwatthanakun
+/// & Vellekoop 2016, J. Comput. Phys. 322, 113, Eq. 1), the convention of the
+/// single-scatter Born operator. The continuous operators therefore return
+/// `q = -S`, so a homogeneous solve reproduces `+e^{ikr} / (4πr)`. The PSTD
+/// operator instead returns the PSTD solver's own source transfer, whose sign
+/// is pinned by the generated PSTD dataset it reproduces.
+///
 /// # Errors
 /// Returns an error when source support or operator parameters are invalid.
 pub fn source_density_for_operator(
@@ -50,7 +59,11 @@ pub fn source_density_for_operator(
 ) -> KwaversResult<Vec<Complex64>> {
     match operator {
         GreenOperatorKind::DenseFreeSpace | GreenOperatorKind::SpectralPeriodic { .. } => {
-            source_density_from_bli(grid, sources)
+            let mut density = source_density_from_bli(grid, sources)?;
+            for value in &mut density {
+                *value = -*value;
+            }
+            Ok(density)
         }
         GreenOperatorKind::SpectralPstdPeriodic {
             time_step_s,
