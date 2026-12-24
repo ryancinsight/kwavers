@@ -113,8 +113,29 @@ impl PinnAcousticSource {
         let frequency = signal.frequency(time_sample);
         let phase = signal.phase(time_sample);
 
-        let t_peak = (std::f64::consts::PI / 2.0 - phase) / (TWO_PI * frequency);
-        let amplitude = signal.amplitude(t_peak).abs();
+        // Estimate peak amplitude by sampling over the signal duration (or one period
+        // for continuous waves) so delayed/windowed tone bursts and sweeps are not
+        // sampled outside their support by solving sin(2πf·t + φ) = 1.
+        let window_s = signal
+            .duration()
+            .filter(|d| d.is_finite() && *d > 0.0)
+            .unwrap_or_else(|| {
+                if frequency.is_finite() && frequency > 0.0 {
+                    1.0 / frequency
+                } else {
+                    0.0
+                }
+            });
+        let amplitude = if window_s > 0.0 {
+            const SAMPLES: usize = 256;
+            let dt = window_s / SAMPLES as f64;
+            (0..=SAMPLES)
+                .map(|i| signal.amplitude(i as f64 * dt).abs())
+                .fold(0.0_f64, f64::max)
+                .max(signal.amplitude(time_sample).abs())
+        } else {
+            signal.amplitude(time_sample).abs()
+        };
 
         let focal_properties = Self::extract_focal_properties(source);
 
