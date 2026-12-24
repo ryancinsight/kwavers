@@ -45,22 +45,51 @@ fn map_read_err<E: std::fmt::Debug>(name: &str, path: &Path, err: E) -> KwaversE
     ))
 }
 
-fn read_field<R: std::io::Read + std::io::Seek>(
+fn read_field_by_name<R: std::io::Read + std::io::Seek>(
     npz: &mut NpzReader<R>,
+    name: &str,
     path: &Path,
 ) -> KwaversResult<Array3<f64>> {
     let arr = npz
-        .by_name::<f64>("p_min")
-        .map_err(|e| map_read_err("p_min", path, e))?;
+        .by_name::<f64>(name)
+        .map_err(|e| map_read_err(name, path, e))?;
     let shape: [usize; 3] = arr.shape().try_into().map_err(|_| {
         map_read_err(
-            "p_min",
+            name,
             path,
             format!("expected rank 3, got shape {:?}", arr.shape()),
         )
     })?;
     Array3::from_vec(shape, arr.into_values().into_vec())
-        .map_err(|e| map_read_err("p_min", path, e))
+        .map_err(|e| map_read_err(name, path, e))
+}
+
+fn read_optional_field<R: std::io::Read + std::io::Seek>(
+    npz: &mut NpzReader<R>,
+    name: &str,
+    expected_shape: [usize; 3],
+    path: &Path,
+) -> KwaversResult<Option<Array3<f64>>> {
+    let arr = match npz.by_name::<f64>(name) {
+        Ok(arr) => arr,
+        Err(_) => return Ok(None),
+    };
+    let shape: [usize; 3] = arr.shape().try_into().map_err(|_| {
+        map_read_err(
+            name,
+            path,
+            format!("expected rank 3, got shape {:?}", arr.shape()),
+        )
+    })?;
+    if shape != expected_shape {
+        return Err(KwaversError::InvalidInput(format!(
+            "FocalKernel npz `{}`: `{name}` shape {shape:?} does not match `p_min` shape {expected_shape:?}",
+            path.display()
+        )));
+    }
+    Array3::from_vec(shape, arr.into_values().into_vec())
+        .map(Some)
+        .map_err(|e| map_read_err(name, path, e))
 }
 
 fn read_scalar<R: std::io::Read + std::io::Seek>(
@@ -148,13 +177,16 @@ pub fn load_focal_kernel(path: &Path, target_pnp_pa: Option<f64>) -> KwaversResu
     // `p_min` is non-positive on disk (peak rarefactional is the
     // *minimum* of the signed pressure record). Negate to recover the
     // non-negative magnitude FocalKernel expects.
-    let p_min: Array3<f64> = read_field(&mut npz, path)?;
+    let p_min: Array3<f64> = read_field_by_name(&mut npz, "p_min", path)?;
+    let field_shape = p_min.shape();
     let field: Array3<f64> = p_min.mapv(|v| -v);
+    let p_max_field = read_optional_field(&mut npz, "p_max", field_shape, path)?;
+    let p_rms_field = read_optional_field(&mut npz, "p_rms", field_shape, path)?;
 
     let dx_m = read_scalar(&mut npz, "dx", path)?;
     let f0 = read_scalar(&mut npz, "f0", path)?;
-    let mut pnp_realised = read_scalar(&mut npz, "pnp_realised", path)?;
-    let mut source_pa = read_scalar(&mut npz, "source_pa", path)?;
+    let pnp_realised = read_scalar(&mut npz, "pnp_realised", path)?;
+    let source_pa = read_scalar(&mut npz, "source_pa", path)?;
     let fwhm_lat_m = read_scalar(&mut npz, "fwhm_lat_m", path)?;
     let fwhm_ax_m = read_scalar(&mut npz, "fwhm_ax_m", path)?;
     let focus_idx = read_focus_idx(&mut npz, path)?;
@@ -180,23 +212,7 @@ pub fn load_focal_kernel(path: &Path, target_pnp_pa: Option<f64>) -> KwaversResu
         )));
     }
 
-    let mut field = field;
-    if let Some(target) = target_pnp_pa {
-        if pnp_realised <= 0.0 {
-            return Err(KwaversError::InvalidInput(format!(
-                "FocalKernel npz `{}`: cannot rescale to {target} Pa from pnp_realised={pnp_realised}",
-                path.display()
-            )));
-        }
-        let scale = target / pnp_realised;
-        for p in field.iter_mut() {
-            *p *= scale;
-        }
-        source_pa *= scale;
-        pnp_realised = target;
-    }
-
-    Ok(FocalKernel::new(
+    let mut kernel = FocalKernel::new(
         field,
         dx_m,
         focus_idx,
@@ -205,7 +221,24 @@ pub fn load_focal_kernel(path: &Path, target_pnp_pa: Option<f64>) -> KwaversResu
         source_pa,
         fwhm_lat_m,
         fwhm_ax_m,
-    ))
+    );
+    kernel.p_max_field = p_max_field;
+    kernel.p_rms_field = p_rms_field;
+
+    if let Some(target) = target_pnp_pa {
+        if kernel.pnp_realised <= 0.0 {
+            return Err(KwaversError::InvalidInput(format!(
+                "FocalKernel npz `{}`: cannot rescale to {target} Pa from pnp_realised={}",
+                path.display(),
+                kernel.pnp_realised
+            )));
+        }
+        let scale = target / kernel.pnp_realised;
+        kernel.scale_in_place(scale);
+        kernel.pnp_realised = target;
+    }
+
+    Ok(kernel)
 }
 
 /// Scan `dir` for files matching `kernel_*.npz` and load each one.
