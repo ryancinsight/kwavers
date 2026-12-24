@@ -107,60 +107,71 @@ pub fn generate_realistic_pa_data(
     (pressure_fields, time_points)
 }
 
-/// Reconstruct photoacoustic image using time-reversal
-/// # Errors
-/// - Returns [`Err`] if an internal constraint is violated.
+/// Normalized voxelwise max |pressure| for synthetic fusion only.
+/// Full-volume snapshots are not detector traces. This does no time reversal.
+/// Reuse one snapshot and release the others before registration.
 ///
-pub fn reconstruct_pa_image(
-    pressure_fields: &[Array3<f64>],
-    _config: &ClinicalPhotoacousticConfig,
+/// # Errors
+/// Reject zero extents and nonfinite pressure. The series enforces a common grid.
+pub fn synthetic_pa_peak_projection(
+    series: crate::photoacoustic::PressureFieldSeries,
 ) -> KwaversResult<Array3<f64>> {
-    // Simple back-projection reconstruction
-    // In practice, this would use proper time-reversal algorithms
-    let mut reconstructed = Array3::zeros(pressure_fields[0].shape());
-
-    let [nx, ny, nz] = reconstructed.shape();
-    for field in pressure_fields {
-        for x in 0..nx {
-            for y in 0..ny {
-                for z in 0..nz {
-                    reconstructed[[x, y, z]] += field[[x, y, z]];
-                }
+    use kwavers_core::error::KwaversError;
+    let mut frames = series.into_inner();
+    let mut peak = frames
+        .pop()
+        .ok_or_else(|| KwaversError::InvalidInput("missing PA snapshots".to_owned()))?;
+    if peak.size() == 0 {
+        return Err(KwaversError::InvalidInput("empty PA grid".to_owned()));
+    }
+    let mut scale = 0.0_f64;
+    for x in peak.iter_mut() {
+        if !x.is_finite() {
+            return Err(KwaversError::InvalidInput(
+                "nonfinite PA pressure".to_owned(),
+            ));
+        }
+        *x = x.abs();
+        scale = scale.max(*x);
+    }
+    for frame in frames {
+        for (x, &v) in peak.iter_mut().zip(frame.iter()) {
+            if !v.is_finite() {
+                return Err(KwaversError::InvalidInput(
+                    "nonfinite PA pressure".to_owned(),
+                ));
             }
+            *x = x.max(v.abs());
+            scale = scale.max(*x);
         }
     }
-
-    // Normalize
-    let max_val = reconstructed.iter().copied().fold(0.0f64, f64::max);
-    if max_val > 0.0 {
-        for x in 0..nx {
-            for y in 0..ny {
-                for z in 0..nz {
-                    reconstructed[[x, y, z]] /= max_val;
-                }
-            }
+    if scale > 0. {
+        for x in peak.iter_mut() {
+            *x /= scale;
         }
     }
-
-    Ok(reconstructed)
+    Ok(peak)
 }
 
-/// Compute photoacoustic SNR
-#[must_use]
-pub fn compute_pa_snr(image: &Array3<f64>) -> f64 {
-    let voxel_count = image.size();
-    if voxel_count == 0 {
-        return 0.0;
+#[test]
+fn synthetic_peak_handles_polarity_repetition_and_invalid_inputs() {
+    use crate::photoacoustic::PressureFieldSeries;
+    let mut a = Array3::from_elem([1, 1, 2], 2.);
+    a[[0, 0, 0]] = -4.;
+    let b = Array3::from_elem([1, 1, 2], 1.);
+    assert!(PressureFieldSeries::new(vec![]).is_err());
+    assert!(PressureFieldSeries::new(vec![a.clone(), Array3::zeros([1, 1, 1])]).is_err());
+    for frames in [vec![a.clone(), b.clone()], vec![b.clone(), a, b]] {
+        let p = synthetic_pa_peak_projection(PressureFieldSeries::new(frames).unwrap()).unwrap();
+        assert_eq!(p[[0, 0, 0]], 1.);
+        assert_eq!(p[[0, 0, 1]], 0.5);
     }
-    let mean = image.iter().sum::<f64>() / voxel_count as f64;
-    let variance = image.iter().map(|&x| (x - mean).powi(2)).sum::<f64>() / voxel_count as f64;
-    let std = variance.sqrt();
-
-    if std > 0.0 {
-        20.0 * (mean / std).log10() // SNR in dB
-    } else {
-        0.0
+    for bad in [f64::NAN, f64::INFINITY] {
+        let s = PressureFieldSeries::new(vec![Array3::from_elem([1, 1, 1], bad)]).unwrap();
+        assert!(synthetic_pa_peak_projection(s).is_err());
     }
+    let z = PressureFieldSeries::new(vec![Array3::zeros([1, 1, 1])]).unwrap();
+    assert_eq!(synthetic_pa_peak_projection(z).unwrap()[[0, 0, 0]], 0.);
 }
 
 /// Generate realistic elastography data on the requested acquisition grid.

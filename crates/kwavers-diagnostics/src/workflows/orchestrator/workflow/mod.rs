@@ -5,26 +5,25 @@ mod acquisition;
 use kwavers_core::constants::fundamental::SOUND_SPEED_TISSUE;
 use kwavers_core::constants::numerical::MHZ_TO_HZ;
 
-use super::super::analysis::{calculate_confidence_score, generate_diagnostic_recommendations};
+use super::super::analysis::generate_diagnostic_recommendations;
 use super::super::config::{
     ClinicalApplication, ClinicalPhotoacousticConfig, ClinicalWorkflowConfig, ElastographyConfig,
 };
+use super::super::quality::QualityMetrics;
 use super::super::results::{
     AcquisitionResult, AnalysisResult, ClinicalExaminationResult, ProcessingResult,
     WorkflowTimingMetrics,
 };
 use super::super::simulation::{
-    compute_pa_snr, generate_realistic_elastography_data, generate_realistic_pa_data,
-    reconstruct_pa_image,
+    generate_realistic_elastography_data, generate_realistic_pa_data, synthetic_pa_peak_projection,
 };
 use super::super::state::WorkflowState;
 use super::monitor::WorkflowPerformanceMonitor;
-use crate::photoacoustic::{PhotoacousticResult, PressureFieldSeries};
+use crate::photoacoustic::PressureFieldSeries;
 use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_imaging::fusion::{FusedImageResult, FusionConfig};
 use kwavers_imaging::ultrasound::elastography::ElasticityMap;
 use kwavers_physics::acoustics::imaging::fusion::MultiModalFusion;
-use std::collections::HashMap;
 use std::time::{Duration, Instant, SystemTime};
 
 /// Real-time clinical workflow orchestrator.
@@ -111,6 +110,7 @@ impl ClinicalWorkflowOrchestrator {
             patient_id,
             fused_result,
             analysis_result,
+            processing_result,
             start_time.elapsed(),
         )?;
 
@@ -142,7 +142,7 @@ impl ClinicalWorkflowOrchestrator {
 
         Ok(AcquisitionResult {
             ultrasound_data,
-            photoacoustic_result: pa_result,
+            pa_peak_projection: pa_result,
             elastography_result,
             acquisition_time,
         })
@@ -157,11 +157,15 @@ impl ClinicalWorkflowOrchestrator {
         self.fusion_processor
             .register_ultrasound(&acquisition.ultrasound_data)?;
         self.fusion_processor
-            .register_photoacoustic(&acquisition.photoacoustic_result.reconstructed_image)?;
+            .register_photoacoustic(&acquisition.pa_peak_projection)?;
         self.fusion_processor
             .register_elastography(&acquisition.elastography_result)?;
 
-        let quality_metrics = Self::perform_quality_assessment(&acquisition)?;
+        let quality_metrics = QualityMetrics::measure(
+            acquisition.ultrasound_data.iter(),
+            acquisition.pa_peak_projection.iter(),
+            acquisition.elastography_result.youngs_modulus.iter(),
+        );
 
         let processing_time = processing_start.elapsed();
         if self.config.real_time_enabled
@@ -193,17 +197,10 @@ impl ClinicalWorkflowOrchestrator {
 
         let recommendations = generate_diagnostic_recommendations(&tissue_properties)?;
 
-        let confidence_score = calculate_confidence_score(fused_result, &tissue_properties);
-        let confidence_score = if confidence_score.is_nan() || confidence_score.is_infinite() {
-            75.0
-        } else {
-            confidence_score
-        };
-
         Ok(AnalysisResult {
             tissue_properties,
             recommendations,
-            confidence_score,
+            confidence_score: None,
         })
     }
 
@@ -212,6 +209,7 @@ impl ClinicalWorkflowOrchestrator {
         patient_id: &str,
         fused_result: FusedImageResult,
         analysis: AnalysisResult,
+        processing: ProcessingResult,
         total_time: Duration,
     ) -> KwaversResult<ClinicalExaminationResult> {
         let performance_metrics = WorkflowTimingMetrics {
@@ -223,12 +221,13 @@ impl ClinicalWorkflowOrchestrator {
         };
 
         Ok(ClinicalExaminationResult {
+            source: super::super::results::WorkflowSource::SyntheticPaPeakProjection,
             patient_id: patient_id.to_owned(),
             timestamp: SystemTime::now(),
             fused_image: fused_result,
             tissue_classification: analysis.tissue_properties,
             diagnostic_recommendations: analysis.recommendations,
-            quality_metrics: HashMap::new(),
+            quality_metrics: processing.quality_metrics,
             performance_metrics,
             confidence_score: analysis.confidence_score,
         })
@@ -250,7 +249,7 @@ impl ClinicalWorkflowOrchestrator {
         }
     }
 
-    fn acquire_photoacoustic_data(grid: [usize; 3]) -> KwaversResult<PhotoacousticResult> {
+    fn acquire_photoacoustic_data(grid: [usize; 3]) -> KwaversResult<leto::Array3<f64>> {
         let pa_config = ClinicalPhotoacousticConfig {
             _wavelength: 800e-9,
             _optical_energy: 10e-3,
@@ -262,16 +261,8 @@ impl ClinicalWorkflowOrchestrator {
             _center_frequency: 5.0 * MHZ_TO_HZ,
         };
 
-        let (pressure_fields, time_points) = generate_realistic_pa_data(&pa_config, grid);
-        let reconstructed_image = reconstruct_pa_image(&pressure_fields, &pa_config)?;
-        let snr = compute_pa_snr(&reconstructed_image);
-
-        Ok(PhotoacousticResult {
-            pressure_fields: PressureFieldSeries::new(pressure_fields)?,
-            time: time_points,
-            reconstructed_image,
-            snr,
-        })
+        let (pressure_fields, _) = generate_realistic_pa_data(&pa_config, grid);
+        synthetic_pa_peak_projection(PressureFieldSeries::new(pressure_fields)?)
     }
 
     fn acquire_elastography_data(grid: [usize; 3]) -> KwaversResult<ElasticityMap> {
@@ -293,20 +284,6 @@ impl ClinicalWorkflowOrchestrator {
             shear_modulus,
             shear_wave_speed,
         })
-    }
-
-    fn perform_quality_assessment(
-        acquisition: &AcquisitionResult,
-    ) -> KwaversResult<HashMap<String, f64>> {
-        let mut metrics = HashMap::new();
-        metrics.insert("ultrasound_snr".to_owned(), 25.0);
-        metrics.insert("ultrasound_cnr".to_owned(), 12.0);
-        metrics.insert(
-            "photoacoustic_snr".to_owned(),
-            acquisition.photoacoustic_result.snr,
-        );
-        metrics.insert("elastography_snr".to_owned(), 18.0);
-        Ok(metrics)
     }
 
     /// Get current workflow state.

@@ -1,13 +1,21 @@
-use crate::photoacoustic::PhotoacousticResult;
+use super::quality::QualityMetrics;
 use kwavers_imaging::fusion::FusedImageResult;
 use kwavers_imaging::ultrasound::elastography::ElasticityMap;
 use leto::Array3;
 use std::collections::HashMap;
 use std::time::{Duration, SystemTime};
 
-/// Clinical examination result
+/// Origin of the fused workflow data.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorkflowSource {
+    SyntheticPaPeakProjection,
+}
+
+/// Synthetic workflow output. Recommendations are unvalidated rule outputs.
 #[derive(Debug)]
 pub struct ClinicalExaminationResult {
+    /// Synthetic source and projection method for downstream consumers.
+    pub source: WorkflowSource,
     /// Patient identifier
     pub patient_id: String,
     /// Examination timestamp
@@ -19,11 +27,11 @@ pub struct ClinicalExaminationResult {
     /// Diagnostic recommendations
     pub diagnostic_recommendations: Vec<DiagnosticRecommendation>,
     /// Quality metrics for each modality
-    pub quality_metrics: HashMap<String, f64>,
+    pub quality_metrics: QualityMetrics,
     /// Processing performance metrics
     pub performance_metrics: WorkflowTimingMetrics,
-    /// Clinical confidence score (0-100)
-    pub confidence_score: f64,
+    /// None until a calibrated confidence provider exists.
+    pub confidence_score: Option<f64>,
 }
 
 /// Diagnostic recommendation
@@ -32,7 +40,7 @@ pub struct DiagnosticRecommendation {
     /// Finding description
     pub finding: String,
     /// Confidence level (0-100)
-    pub confidence: f64,
+    pub confidence: Option<f64>,
     /// Recommended follow-up actions
     pub recommendations: Vec<String>,
     /// Urgency level
@@ -73,7 +81,8 @@ pub struct WorkflowTimingMetrics {
 #[derive(Debug)]
 pub struct AcquisitionResult {
     pub ultrasound_data: Array3<f64>,
-    pub photoacoustic_result: PhotoacousticResult,
+    /// Normalized synthetic temporal peak projection. No inverse reconstruction.
+    pub pa_peak_projection: Array3<f64>,
     pub elastography_result: ElasticityMap,
     pub acquisition_time: Duration,
 }
@@ -81,7 +90,7 @@ pub struct AcquisitionResult {
 /// Processing result after real-time processing
 #[derive(Debug)]
 pub struct ProcessingResult {
-    pub quality_metrics: HashMap<String, f64>,
+    pub quality_metrics: QualityMetrics,
     pub processing_time: Duration,
 }
 
@@ -90,5 +99,5 @@ pub struct ProcessingResult {
 pub struct AnalysisResult {
     pub tissue_properties: HashMap<String, Array3<f64>>,
     pub recommendations: Vec<DiagnosticRecommendation>,
-    pub confidence_score: f64,
+    pub confidence_score: Option<f64>,
 }
