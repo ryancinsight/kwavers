@@ -75,7 +75,13 @@ impl CwDopplerConfig {
     }
 
     /// Convert a signed Doppler frequency `Hz` to a signed velocity [m/s].
-    #[must_use]
+    ///
+    /// # Errors
+    ///
+    /// Returns `KwaversError::InvalidInput` when the sampling rate is not finite or not above twice
+    /// the carrier, the beam angle is
+    /// perpendicular to flow, or the carrier, sound speed or baseband rate is not
+    /// finite and positive.
     pub fn velocity_from_frequency(&self, shift: Frequency) -> KwaversResult<Velocity> {
         Ok(self.scale()?.velocity(shift))
     }

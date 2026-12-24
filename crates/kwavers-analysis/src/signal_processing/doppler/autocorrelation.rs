@@ -87,7 +87,13 @@ impl AutocorrelationConfig {
     }
 
     /// Calculate Nyquist velocity limit (maximum unambiguous velocity)
-    #[must_use]
+    ///
+    /// # Errors
+    ///
+    /// Returns `KwaversError::InvalidInput` when the variance threshold lies outside `[0, 1]`, the
+    /// ensemble size is below two, the beam angle is
+    /// perpendicular to flow, or the carrier, sound speed or PRF is not
+    /// finite and positive.
     pub fn nyquist_velocity(&self) -> KwaversResult<Velocity> {
         Ok(Velocity::from_base(
             self.scale()?
@@ -118,7 +124,10 @@ impl AutocorrelationConfig {
     /// is `Δv = 2·v_nyq / N = c·PRF / (2·f₀·N·cosθ)`. (Velocity resolution
     /// *improves* — gets smaller — with a larger ensemble, not with PRF in the
     /// denominator.)
-    #[must_use]
+    ///
+    /// # Errors
+    ///
+    /// Propagates the configuration errors of [`Self::nyquist_velocity`].
     pub fn velocity_resolution(&self) -> KwaversResult<Velocity> {
         Ok(Velocity::from_base(
             2.0 * self.nyquist_velocity()?.into_base() / (self.ensemble_size as f64),
