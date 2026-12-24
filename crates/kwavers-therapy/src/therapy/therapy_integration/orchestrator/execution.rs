@@ -499,3 +499,30 @@ pub fn calculate_acoustic_heating(
 
     temperature
 }
+
+/// Accumulate one step of acoustic absorption heating into a persistent
+/// tissue temperature field (°C).
+///
+/// Updates in place with `T ← T + α · p² · dt / (ρ₀² · c₀ · c_p)`, where
+/// `α = 0.5 dB/(cm·MHz)` at 1 MHz converted to Np/m (Nyborg 1981).
+/// Unlike [`calculate_acoustic_heating`], this does not reset to 37 °C each
+/// step and does not apply an extra `exp(−r/L)` envelope (the acoustic
+/// pressure field already carries the beam profile).
+pub fn accumulate_acoustic_heating(
+    temperature_c: &mut Array3<f64>,
+    acoustic_field: &AcousticField,
+    dt: f64,
+) {
+    const ALPHA_NP_M: f64 = 0.5 * 100.0 * std::f64::consts::LN_10 / 20.0;
+    const RHO: f64 = DENSITY_WATER_NOMINAL;
+    const C0: f64 = SOUND_SPEED_TISSUE;
+    let c_p = SPECIFIC_HEAT_TISSUE;
+    let heating_scale = ALPHA_NP_M * dt / (RHO * RHO * C0 * c_p);
+
+    for (t, &p) in temperature_c
+        .iter_mut()
+        .zip(acoustic_field.pressure.iter())
+    {
+        *t += heating_scale * p * p;
+    }
+}

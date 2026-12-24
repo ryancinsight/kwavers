@@ -82,9 +82,10 @@ fn test_therapy_step_execution() {
         let state = orchestrator.session_state();
 
         let ti = state.safety_metrics.thermal_index;
+        let expected_ti = (step + 1) as f64 * expected_delta_t;
         assert!(
-            (ti - expected_delta_t).abs() < 1e-6,
-            "step {step}: TI={ti:.6e} expected≈{expected_delta_t:.6e}"
+            (ti - expected_ti).abs() < 1e-6,
+            "step {step}: TI={ti:.6e} expected≈{expected_ti:.6e}"
         );
 
         let mi = state.safety_metrics.mechanical_index;
