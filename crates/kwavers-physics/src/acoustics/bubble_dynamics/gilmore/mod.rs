@@ -10,7 +10,7 @@
 
 use super::{acoustic_pressure::InstantaneousPressure, BubbleParameters, BubbleState};
 use aequitas::systems::si::quantities::PressureRate;
-use kwavers_core::constants::{ATMOSPHERIC_PRESSURE, WATER_TAIT_B, WATER_TAIT_N};
+use kwavers_core::constants::{WATER_TAIT_B, WATER_TAIT_N};
 use kwavers_core::error::KwaversResult;
 
 mod wall_mach;
@@ -53,10 +53,6 @@ impl GilmoreSolver {
         n: f64,
     ) -> f64 {
         (n / (n - 1.0)) * (p0 + b) / rho_0 * ((pressure + b) / (p0 + b)).powf((n - 1.0) / n)
-    }
-
-    pub(super) fn calculate_enthalpy(pressure: f64, rho_0: f64, b: f64, n: f64) -> f64 {
-        Self::calculate_enthalpy_with_p0(pressure, ATMOSPHERIC_PRESSURE, rho_0, b, n)
     }
 
     /// Calculate sound speed from Tait equation

@@ -55,7 +55,7 @@ pub fn bioheat_focal_temperature_rise(
     rho_tissue: f64,
     cp_tissue: f64,
     wb_perfusion: f64,
-    rho_blood: f64,
+    _rho_blood: f64,
     cb_blood: f64,
     t_body_c: f64,
 ) -> Vec<f64> {

@@ -114,11 +114,52 @@ impl MultimodalityFusionManager {
                 KwaversError::InvalidInput(format!("RITK Registration failed: {:?}", e))
             })?;
 
-        let matrix =
-            leto::Array2::from_shape_vec([4, 4], transform_result.transform.as_array().to_vec())
-                .map_err(|e| {
-                    KwaversError::InvalidInput(format!("RITK Transform generation failed: {:?}", e))
-                })?;
+        // ritk returns an index-space transform in [col, row, slice] (= [z, y, x]) order.
+        // Convert once to kwavers physical [x, y, z] mm space:
+        //   T_phys = D_fixed * P * T_idx * P^-1 * D_moving^-1
+        // where P swaps axes 0 <-> 2 and D = diag(spacing_mm) + origin_mm.
+        let t_idx = transform_result.transform.as_array();
+        let idx_mat = |r: usize, c: usize| t_idx[r * 4 + c];
+        let perm = [2_usize, 1, 0];
+        let sf = [
+            reference.voxel_spacing_mm.0,
+            reference.voxel_spacing_mm.1,
+            reference.voxel_spacing_mm.2,
+        ];
+        let of = [
+            reference.origin_mm.0,
+            reference.origin_mm.1,
+            reference.origin_mm.2,
+        ];
+        let sm = [
+            floating.voxel_spacing_mm.0,
+            floating.voxel_spacing_mm.1,
+            floating.voxel_spacing_mm.2,
+        ];
+        let om = [
+            floating.origin_mm.0,
+            floating.origin_mm.1,
+            floating.origin_mm.2,
+        ];
+
+        let mut phys = [0.0_f64; 16];
+        phys[15] = 1.0;
+        for r in 0..3 {
+            let mut lin_om = 0.0_f64;
+            for c in 0..3 {
+                let a = if sm[c] != 0.0 {
+                    sf[r] * idx_mat(perm[r], perm[c]) / sm[c]
+                } else {
+                    0.0
+                };
+                phys[r * 4 + c] = a;
+                lin_om += a * om[c];
+            }
+            phys[r * 4 + 3] = of[r] + sf[r] * idx_mat(perm[r], 3) - lin_om;
+        }
+        let matrix = leto::Array2::from_shape_vec([4, 4], phys.to_vec()).map_err(|e| {
+            KwaversError::InvalidInput(format!("RITK Transform generation failed: {:?}", e))
+        })?;
 
         let transform = RegistrationTransform {
             transform_type: TransformationType::Rigid,
