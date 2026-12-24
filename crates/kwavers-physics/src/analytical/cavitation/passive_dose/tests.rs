@@ -808,6 +808,59 @@ fn base_shell(drive_amp_pa: PressureAmplitude, r0_m: f64) -> ShellDriveConfig {
     }
 }
 
+#[test]
+fn undriven_coated_bubble_stays_at_rest() {
+    // The gas pressure balances ambient and capillary pressure at R0, so
+    // nothing may move the wall, integration error included.
+    for sigma_initial in [0.0, 0.04, 0.07] {
+        let mut cfg = base_shell(PressureAmplitude::from_pascals(0.0), 2.0e-6);
+        cfg.sigma_initial = sigma_initial;
+        let tr = simulate_coated_bubble_emission(&cfg);
+        assert!(tr.converged);
+        let drift = tr
+            .radius
+            .iter()
+            .map(|r| (r / cfg.r0_m - 1.0).abs())
+            .fold(0.0_f64, f64::max);
+        assert!(
+            drift < 1e-12,
+            "sigma_initial={sigma_initial}: |R/R0 - 1| reached {drift:e}"
+        );
+    }
+}
+
+#[test]
+fn coated_bubble_trajectory_matches_reference_through_collapse() {
+    // Reference R/R0 for the same balance (R0 = 2 µm, 300 kPa at 1 MHz,
+    // χ = 0.5, σ_initial = 0.04, κ_s = 3μ_s·d): scipy
+    // `solve_ivp(method="Radau", rtol=1e-10)` and a separate adaptive code at
+    // rtol = 1e-12 agree to 1e-8. The first collapse reaches 0.068·R0 at
+    // 1.384 µs. There a fixed T/2000 RK4 step lost stability, which needs
+    // R > 0.074·R0 for the shell damping alone, and used to end the trace.
+    let cfg = base_shell(PressureAmplitude::from_pascals(300.0e3), 2.0e-6);
+    let tr = simulate_coated_bubble_emission(&cfg);
+    assert!(tr.converged, "trace ended at {:?} s", tr.time.last());
+    // 10 cycles × 2000 grid points at stride 4: a 2 ns sample spacing.
+    assert_eq!(tr.time.len(), 5001);
+    for (index, expected) in [
+        (125, 0.738_403_72),
+        (250, 0.910_212_19),
+        (500, 2.616_730_80),
+        (690, 0.649_751_64),
+        (750, 1.814_414_39),
+        (1000, 3.627_130_16),
+        (1500, 4.270_272_29),
+        (2500, 3.444_953_11),
+    ] {
+        let ratio = tr.radius[index] / cfg.r0_m;
+        assert!(
+            (ratio - expected).abs() < 1e-4 * expected,
+            "R/R0 at {:.3} µs: {ratio}, reference {expected}",
+            tr.time[index] * 1e6
+        );
+    }
+}
+
 // Measured 2026-08-22: 3.7 s — fits the default suite; the previous bare
 // ignore predates the nextest budget. Re-enabled.
 #[test]
