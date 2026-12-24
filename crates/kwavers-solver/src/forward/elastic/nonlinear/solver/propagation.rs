@@ -24,7 +24,7 @@ impl NonlinearElasticWaveSolver {
             .iter()
             .fold(0.0f64, |m, &x| m.max(x.abs()));
         let dt = self.calculate_time_step_for_amplitude(max_abs_u);
-        let domain_time = (self.grid.nx as f64 * self.grid.dx) / self.config.sound_speed();
+        let domain_time = (self.grid.nx as f64 * self.grid.dx) / self.shear_wave_speed;
 
         let mut max_grad_init = 0.0f64;
         if self.grid.nx >= 3 {
@@ -47,7 +47,7 @@ impl NonlinearElasticWaveSolver {
         let beta = self.config.nonlinearity_parameter.abs();
         let u_ref = 1e-3;
         let t_shock = if beta > 0.0 && max_grad_init > 0.0 {
-            (u_ref / (self.config.sound_speed() * beta * max_grad_init)).max(dt)
+            (u_ref / (self.shear_wave_speed * beta * max_grad_init)).max(dt)
         } else {
             f64::INFINITY
         };
@@ -82,22 +82,11 @@ impl NonlinearElasticWaveSolver {
         field.u_fundamental.assign(initial_displacement);
         field.u_fundamental_prev.assign(initial_displacement);
 
-        let mut target_rms = vec![0.0f64; ny * nz];
-        for k in 0..nz {
-            for j in 0..ny {
-                let mut max_line = 0.0f64;
-                for i in 0..nx {
-                    max_line = max_line.max(initial_displacement[[i, j, k]].abs());
-                }
-                target_rms[j + ny * k] = max_line;
-            }
-        }
-
         let mut history = vec![field.clone()];
         let save_stride = (n_steps / 50).max(1);
 
         for step in 0..n_steps {
-            self.time_step(&mut field, dt, Some(&target_rms));
+            self.time_step(&mut field, dt);
             field.time = (step as f64 + 1.0) * dt;
 
             if (step + 1) % save_stride == 0 {
@@ -120,48 +109,15 @@ impl NonlinearElasticWaveSolver {
     }
 
     /// Single time step of nonlinear wave propagation.
-    fn time_step(
-        &self,
-        field: &mut NonlinearElasticWaveField,
-        dt: f64,
-        target_rms: Option<&[f64]>,
-    ) {
-        let (nx, ny, nz) = self.grid.dimensions();
-
+    fn time_step(&self, field: &mut NonlinearElasticWaveField, dt: f64) {
         self.update_fundamental_frequency(field, dt);
-
-        if self.config.nonlinearity_parameter.abs() >= 0.01 && self.attenuation_np_per_m < 1.0 {
-            if let Some(target_rms) = target_rms {
-                for k in 0..nz {
-                    for j in 0..ny {
-                        let target = target_rms[j + ny * k];
-                        if target <= 0.0 {
-                            continue;
-                        }
-                        let mut sum_sq = 0.0f64;
-                        for i in 0..nx {
-                            let u = field.u_fundamental[[i, j, k]];
-                            sum_sq += u * u;
-                        }
-                        let rms = (sum_sq / nx as f64).sqrt();
-                        if rms > 0.0 {
-                            let scale = target / rms;
-                            for i in 0..nx {
-                                field.u_fundamental[[i, j, k]] *= scale;
-                                field.u_fundamental_prev[[i, j, k]] *= scale;
-                            }
-                        }
-                    }
-                }
-            }
-        }
 
         if self.config.enable_harmonics {
             self.generate_harmonics(field, dt);
         }
 
         if self.attenuation_np_per_m > 0.0 {
-            let decay = (-self.attenuation_np_per_m * self.config.sound_speed() * dt).exp();
+            let decay = (-self.attenuation_np_per_m * self.shear_wave_speed * dt).exp();
             zip_mut(field.u_fundamental.view_mut(), (), |x, ()| *x *= decay);
             zip_mut(field.u_fundamental_prev.view_mut(), (), |x, ()| *x *= decay);
             zip_mut(field.u_second.view_mut(), (), |x, ()| *x *= decay);
