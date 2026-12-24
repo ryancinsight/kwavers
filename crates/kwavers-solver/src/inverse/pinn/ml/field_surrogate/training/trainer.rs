@@ -4,7 +4,6 @@ use coeus_optim::scheduler::{CosineAnneal, SchedulerStrategy};
 use coeus_optim::{Adam, Optimizer as CoeusOptimizer};
 
 use super::super::network::ParamFieldPINNNetwork;
-use super::helmholtz::helmholtz_residual_tensor;
 use super::types::{
     FieldSurrogateTrainingConfig, StepMetrics, SurrogateTrainingMetrics, TrainingBatch,
 };
@@ -177,19 +176,12 @@ where
         };
 
         let helm_value: f32 = if self.config.helmholtz_weight > 0.0 {
-            let r = helmholtz_residual_tensor(
-                &self.network,
-                &batch,
-                self.config.helmholtz_eps_m,
-                self.config.c0_m_per_s,
-            )?;
-            let helm = be(coeus_autograd::mean(&be(coeus_autograd::mul(&r, &r))?))?;
-            let helm_w = be(coeus_autograd::scalar_mul(
-                &helm,
-                self.config.helmholtz_weight,
-            ))?;
-            total = be(coeus_autograd::add(&total, &helm_w))?;
-            helm.tensor.as_slice()[0] * self.config.helmholtz_weight
+            return Err(kwavers_core::error::KwaversError::System(
+                kwavers_core::error::SystemError::FeatureNotAvailable {
+                    feature: "field_surrogate Helmholtz physics loss".to_string(),
+                    reason: "Helmholtz equation ∇²p + k²p = 0 applies only to complex harmonic pressure p(x)e^{iωt}, not normalized peak-pressure envelope (p_max_norm) or SignedLog1p targets. Set helmholtz_weight = 0.0.".to_string(),
+                },
+            ));
         } else {
             0.0
         };

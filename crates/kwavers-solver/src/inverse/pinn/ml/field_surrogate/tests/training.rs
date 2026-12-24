@@ -221,33 +221,25 @@ fn test_trainer_with_peak_prominence_weight_runs_finite_and_propagates_gradient(
 }
 
 #[test]
-fn test_trainer_with_helmholtz_weight_runs_finite() {
-    // The Helmholtz loss path executes 7 forward passes per step.
-    // This test exercises that path on a tiny network and verifies
-    // both loss components stay finite over 5 steps.
+fn test_trainer_rejects_helmholtz_weight_on_envelope_targets() {
     let backend = B::default();
     let cfg = ParamFieldPINNConfig {
         hidden_layers: vec![16, 16],
         ..ParamFieldPINNConfig::default()
     };
     let net = ParamFieldPINNNetwork::<B>::new(&cfg).unwrap();
-    // The Helmholtz residual is dimensionless O(1); weight 1.0
-    // makes it co-dominant with the data loss. Smaller weights
-    // (0.01–0.1) are typical when both must coexist.
     let train_cfg = FieldSurrogateTrainingConfig {
         learning_rate: 1.0e-3,
         helmholtz_weight: 0.1,
         ..FieldSurrogateTrainingConfig::default()
     };
     let mut trainer = ParamFieldPINNTrainer::<B>::new(net, train_cfg).unwrap();
-    for step in 0..5 {
-        let batch = make_synthetic_batch(backend, step as u64, 32);
-        let m = trainer.step(batch).expect("field surrogate training step");
-        assert!(m.data.is_finite(), "data loss not finite at step {step}");
-        assert!(
-            m.helmholtz.is_finite(),
-            "helm loss not finite at step {step}"
-        );
-        assert!(m.total.is_finite(), "total loss not finite at step {step}");
-    }
+    let batch = make_synthetic_batch(backend, 0, 32);
+    let err = trainer
+        .step(batch)
+        .expect_err("Helmholtz loss on peak-pressure envelope target must be rejected");
+    assert!(
+        err.to_string().contains("Helmholtz"),
+        "unexpected error: {err}"
+    );
 }
