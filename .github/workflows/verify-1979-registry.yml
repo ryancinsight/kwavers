@@ -9,7 +9,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     env:
-      CARGO_PROFILE_TEST_OPT_LEVEL: '0'
+      CARGO_PROFILE_TEST_OPT_LEVEL: '1'
       CARGO_PROFILE_TEST_DEBUG: '0'
       CARGO_INCREMENTAL: '0'
     steps:
@@ -49,11 +49,15 @@ jobs:
               inspect("free-original",0,&simulate_bubble_emission(&fc));
               fc.n_cycles=10.;fc.n_out=5001;
               inspect("free-matched",0,&simulate_bubble_emission(&fc));
-              for steps in [2000,4000,8000,16000,32000,64000,128000]{
+              fc.n_out=10001;
+              inspect("free-fine",0,&simulate_bubble_emission(&fc));
+              for steps in [256000,512000,1024000]{
                   let mut sc=base_shell(amp,2e-6);
                   sc.chi=0.25; sc.steps_per_cycle=steps;
-                  sc.n_out=if steps==2000 {4096} else {5000};
+                  sc.n_out=5000;
                   inspect("coated",steps,&simulate_coated_bubble_emission(&sc));
+                  sc.n_out=10000;
+                  inspect("coated-fine",steps,&simulate_coated_bubble_emission(&sc));
               }
           }
           RS
