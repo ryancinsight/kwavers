@@ -18,9 +18,8 @@ where
     B::DeviceBuffer<f32>:
         coeus_core::CpuAddressableStorage<f32> + coeus_core::CpuAddressableStorageMut<f32>,
 {
-    /// Compute temporal derivative ∂u/∂t at t=0 via forward finite difference
-    ///
-    /// Uses forward difference: ∂u/∂t(0) ≈ (u(ε) - u(0)) / ε
+    /// Compute temporal derivative ∂u/∂t at `t` via central finite difference
+    /// with scale-aware step `eps` derived from the coordinate magnitude (#1463).
     pub(crate) fn compute_temporal_derivative_at_t0(
         &self,
         x: &Var<f32, B>,
@@ -28,16 +27,21 @@ where
         z: &Var<f32, B>,
         t: &Var<f32, B>,
     ) -> KwaversResult<Var<f32, B>> {
-        let eps = 1e-3_f32;
+        let t_scale = t
+            .tensor
+            .as_slice()
+            .iter()
+            .fold(0.0_f32, |acc, &v| acc.max(v.abs()));
+        let eps = f32::EPSILON.sqrt() * t_scale.max(1e-3_f32);
 
-        let u_t0 = self.pinn.forward(x, y, z, t)?;
-
-        let t_eps = be(coeus_autograd::scalar_add(t, eps))?;
-        let u_t_eps = self.pinn.forward(x, y, z, &t_eps)?;
+        let t_plus = be(coeus_autograd::scalar_add(t, eps))?;
+        let t_minus = be(coeus_autograd::scalar_add(t, -eps))?;
+        let u_plus = self.pinn.forward(x, y, z, &t_plus)?;
+        let u_minus = self.pinn.forward(x, y, z, &t_minus)?;
 
         be(coeus_autograd::scalar_mul(
-            &be(coeus_autograd::sub(&u_t_eps, &u_t0))?,
-            1.0 / eps,
+            &be(coeus_autograd::sub(&u_plus, &u_minus))?,
+            0.5 / eps,
         ))
     }
 

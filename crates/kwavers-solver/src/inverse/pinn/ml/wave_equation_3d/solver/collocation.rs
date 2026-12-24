@@ -21,6 +21,16 @@ where
         &self,
         config: &PinnConfig3D,
     ) -> KwaversResult<CollocationTensors<B>> {
+        self.generate_collocation_points_in_time(config, 0.0, 1.0)
+    }
+
+    /// Generate collocation points spanning the physical time interval `[t_min, t_max]`.
+    pub(crate) fn generate_collocation_points_in_time(
+        &self,
+        config: &PinnConfig3D,
+        t_min: f64,
+        t_max: f64,
+    ) -> KwaversResult<CollocationTensors<B>> {
         let n_points = config.num_collocation_points;
         let mut x_points = Vec::with_capacity(n_points);
         let mut y_points = Vec::with_capacity(n_points);
@@ -28,7 +38,7 @@ where
         let mut t_points = Vec::with_capacity(n_points);
 
         let (x_min, x_max, y_min, y_max, z_min, z_max) = self.geometry.bounding_box();
-        let t_max = 1.0; // Normalized time
+        let t_span = (t_max - t_min).max(0.0);
 
         // Seeded rather than drawn from the global generator, so a run is
         // reproducible from its configuration. ChaCha rather than `StdRng` because
@@ -41,7 +51,7 @@ where
             let x = x_min + (x_max - x_min) * rng.gen::<f64>();
             let y = y_min + (y_max - y_min) * rng.gen::<f64>();
             let z = z_min + (z_max - z_min) * rng.gen::<f64>();
-            let t = t_max * rng.gen::<f64>();
+            let t = t_min + t_span * rng.gen::<f64>();
 
             if self.geometry.contains(x, y, z) {
                 x_points.push(x as f32);
