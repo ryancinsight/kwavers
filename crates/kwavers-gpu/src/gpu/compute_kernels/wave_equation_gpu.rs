@@ -54,7 +54,45 @@ where
         &self.kernel
     }
 
+    /// Advance one second-order 3-level homogeneous wave-equation leapfrog step:
+    /// `p^{n+1} = 2 p^n - p^{n-1} + c² dt² ∇²p^n`.
+    ///
+    /// Prefer this over [`Self::step`] for multi-step propagation; for
+    /// heterogeneous media or staggered pressure–velocity updates, use
+    /// `pstd_gpu`.
+    ///
+    /// # Errors
+    /// - Returns `KwaversError::InvalidInput` if field shapes disagree or grid dimensions < 3.
+    /// - Propagates any `KwaversError` returned by the GPU provider.
+    pub fn step_leapfrog(
+        &self,
+        pressure: &LetoArray3<f32>,
+        pressure_prev: &LetoArray3<f32>,
+        grid: &kwavers_grid::Grid,
+        dt: f32,
+        sound_speed: f32,
+    ) -> KwaversResult<LetoArray3<f32>> {
+        let [nx, ny, nz] = pressure.shape();
+        if pressure_prev.shape() != [nx, ny, nz] {
+            return Err(KwaversError::InvalidInput(
+                "WaveEquationGpu::step_leapfrog requires matching field dimensions".to_string(),
+            ));
+        }
+        if nx < 3 || ny < 3 || nz < 3 {
+            return Err(KwaversError::InvalidInput(
+                "WaveEquationGpu::step_leapfrog requires grid dimensions >= 3".to_string(),
+            ));
+        }
+        self.kernel
+            .compute_wave_step(pressure, pressure_prev, grid, dt, sound_speed)
+    }
+
     /// Solve one coupled pressure/velocity step.
+    ///
+    /// Note: pressure uses the zero-initial-velocity wave-equation leapfrog
+    /// starter (`p¹ = p⁰ + ½ c² dt² ∇²p⁰`) with domain-mean sound speed. For
+    /// multi-step propagation use [`Self::step_leapfrog`], or `pstd_gpu` for
+    /// full heterogeneous pressure–velocity propagation.
     ///
     /// ## Theorem
     /// Fusing the central-difference pressure-gradient computation with the
