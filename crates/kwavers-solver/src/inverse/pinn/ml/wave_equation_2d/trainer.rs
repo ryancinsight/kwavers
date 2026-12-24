@@ -259,7 +259,9 @@ where
         t_hi: f32,
         backend: &B,
     ) -> KwaversResult<(Var<f32, B>, Var<f32, B>, Var<f32, B>, Var<f32, B>)> {
-        let n_bc = 50;
+        let n_space = 10usize;
+        let n_time = 5usize;
+        let n_bc = n_space * n_time;
         let mut x_bc = Vec::with_capacity(4 * n_bc);
         let mut y_bc = Vec::with_capacity(4 * n_bc);
         let mut t_bc = Vec::with_capacity(4 * n_bc);
@@ -267,21 +269,27 @@ where
 
         let (x_min, x_max, y_min, y_max) = self.geometry.bounding_box();
         let t_span = t_hi - t_lo;
-        let denom = (n_bc - 1) as f64;
+        let s_denom = (n_space - 1) as f64;
+        let t_denom = (n_time - 1) as f32;
 
+        // Tensor-product sampling over (edge position × time) so BCs cover the full
+        // boundary-time surface rather than a single diagonal line (#1461).
         for edge in 0..4 {
-            for i in 0..n_bc {
-                let s = i as f64 / denom;
+            for i in 0..n_space {
+                let s = i as f64 / s_denom;
                 let (x, y) = match edge {
                     0 => (x_min + (x_max - x_min) * s, y_min), // Bottom
                     1 => (x_min + (x_max - x_min) * s, y_max), // Top
                     2 => (x_min, y_min + (y_max - y_min) * s), // Left
                     _ => (x_max, y_min + (y_max - y_min) * s), // Right
                 };
-                x_bc.push(x as f32);
-                y_bc.push(y as f32);
-                t_bc.push(t_lo + t_span * s as f32);
-                u_bc.push(0.0);
+                for j in 0..n_time {
+                    let ft = j as f32 / t_denom;
+                    x_bc.push(x as f32);
+                    y_bc.push(y as f32);
+                    t_bc.push(t_lo + t_span * ft);
+                    u_bc.push(0.0);
+                }
             }
         }
 

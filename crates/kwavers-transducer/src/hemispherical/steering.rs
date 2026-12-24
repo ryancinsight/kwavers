@@ -93,15 +93,19 @@ impl SteeringController {
         signal: Arc<dyn Signal>,
         elements: &[ElementConfiguration],
     ) -> KwaversResult<()> {
+        let omega = TWO_PI * self.frequency.in_unit::<Hertz>();
+        let inv_omega = if omega > 0.0 { 1.0 / omega } else { 0.0 };
+
         for element in elements {
             if !element.is_active() {
                 continue;
             }
 
-            // Apply element contribution with phase delay
-            let phase = (TWO_PI * self.frequency.in_unit::<Hertz>())
-                .mul_add(time, element.phase_offset.in_unit::<Radian>());
-            let amplitude = element.amplitude.into_base() * phase.sin();
+            // Apply element phase offset directly to the drive signal time argument
+            // (so sin(ωt + φᵢ) is evaluated as signal(t + φᵢ/ω) without multiplying
+            // two carriers together).
+            let delay = element.phase_offset.in_unit::<Radian>() * inv_omega;
+            let amplitude = element.amplitude.into_base() * signal.amplitude(time + delay);
 
             // Point source approximation: Adds field at discrete grid point
             // Full implementation: Spatial distribution via apodization function
@@ -112,7 +116,7 @@ impl SteeringController {
                 element.position[2].in_unit::<Meter>(),
             ) {
                 if ix < grid.nx && iy < grid.ny && iz < grid.nz {
-                    field[[ix, iy, iz]] += amplitude * signal.amplitude(time);
+                    field[[ix, iy, iz]] += amplitude;
                 }
             }
         }

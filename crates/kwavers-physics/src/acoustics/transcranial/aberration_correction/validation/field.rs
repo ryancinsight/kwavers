@@ -20,12 +20,13 @@ impl TranscranialAberrationCorrection {
         let mut field = Array3::zeros([nx, ny, nz]);
         let k_wave = TWO_PI * self.frequency / self.reference_speed;
 
+        let (ox, oy, oz) = self.grid.coords(0, 0, 0);
         for k in 0..nz {
-            let z = k as f64 * self.grid.dz;
+            let z = (k as f64).mul_add(self.grid.dz, oz);
             for j in 0..ny {
-                let y = j as f64 * self.grid.dy;
+                let y = (j as f64).mul_add(self.grid.dy, oy);
                 for i in 0..nx {
-                    let x = i as f64 * self.grid.dx;
+                    let x = (i as f64).mul_add(self.grid.dx, ox);
                     let mut total_field = Complex::new(0.0, 0.0);
 
                     for (elem_idx, &elem_pos) in transducer_positions.iter().enumerate() {
