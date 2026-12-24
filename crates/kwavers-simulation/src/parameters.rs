@@ -78,6 +78,33 @@ pub struct PerformanceParameters {
 }
 
 impl SimulationParameters {
+    /// Simulation duration as a typed SI [`aequitas::systems::si::quantities::Time`].
+    #[must_use]
+    pub fn duration_typed(&self) -> aequitas::systems::si::quantities::Time<f64> {
+        aequitas::systems::si::quantities::Time::from_base(self.duration)
+    }
+
+    /// Time step as a typed SI [`aequitas::systems::si::quantities::Time`], if explicitly configured.
+    #[must_use]
+    pub fn dt_typed(&self) -> Option<aequitas::systems::si::quantities::Time<f64>> {
+        self.dt
+            .map(aequitas::systems::si::quantities::Time::from_base)
+    }
+
+    /// Reference frequency as a typed SI [`aequitas::systems::si::quantities::Frequency`].
+    #[must_use]
+    pub fn frequency_typed(&self) -> aequitas::systems::si::quantities::Frequency<f64> {
+        aequitas::systems::si::quantities::Frequency::from_base(self.frequency)
+    }
+
+    /// Temperature as a typed SI [`aequitas::systems::si::quantities::ThermodynamicTemperature`] (Kelvin).
+    #[must_use]
+    pub fn temperature_typed(
+        &self,
+    ) -> aequitas::systems::si::quantities::ThermodynamicTemperature<f64> {
+        aequitas::systems::si::quantities::ThermodynamicTemperature::from_base(self.temperature)
+    }
+
     /// Validate simulation parameters
     /// # Errors
     /// - Returns [`Err`] if an internal constraint is violated.
