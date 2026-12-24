@@ -58,16 +58,50 @@ impl AbsorptionCompensation {
     pub fn weight(&self, frequency: f64, cutoff_hz: f64) -> f64 {
         // Upper half of the symmetric Tukey window over [−f_c, f_c]; zero at
         // and beyond f_c (shared FBP-apodization SSOT over `leto_ops::tukey`).
-        let window = apodization_value(
-            SignalWindowType::Tukey {
-                alpha: self.taper_ratio,
-            },
-            frequency / cutoff_hz,
-        );
+        // The explicit `f ≥ f_c` branch keeps a hard cut (`r = 0`, whose
+        // rectangular window is 1 at its edge) at zero on the cutoff bin.
+        let window = if frequency >= cutoff_hz {
+            0.0
+        } else {
+            apodization_value(
+                SignalWindowType::Tukey {
+                    alpha: self.taper_ratio,
+                },
+                frequency / cutoff_hz,
+            )
+        };
         match self.beyond_band {
             BeyondBand::Unity => window,
             BeyondBand::Attenuate => window.mul_add(2.0, -1.0),
         }
+    }
+
+    /// Largest log-gain rate (Np/m) a bin may receive so that its cumulative
+    /// gain over one march of `path_length` (m) stays within the
+    /// [`CompensationCutoff::MaxGainDb`] cap: `G·ln(10)/20 / L`. Infinite for
+    /// an explicit [`CompensationCutoff::FrequencyHz`] cutoff (no dB budget)
+    /// or an empty path.
+    #[must_use]
+    pub fn rate_cap(&self, path_length: f64) -> f64 {
+        match self.cutoff {
+            CompensationCutoff::MaxGainDb(gain_db) if path_length > 0.0 => {
+                gain_db * DB_TO_NP / path_length
+            }
+            _ => f64::INFINITY,
+        }
+    }
+
+    /// Signed compensation rate `min(s(f)·α(f), rate_cap)` (Np/m) of a bin at
+    /// `frequency` with forward absorption `alpha` (Np/m): the backward
+    /// sub-step gain is `exp(rate·|Δz|)`.
+    ///
+    /// For a nondecreasing power law (`y > 0`) the cutoff alone already holds
+    /// `s(f)·α(f) ≤ α(f_c) = rate_cap`; the clamp makes the cap hold for any
+    /// absorption law, including `y ≤ 0` where `α` does not grow with `f`
+    /// and [`Self::cutoff_hz`] imposes no band limit.
+    #[must_use]
+    pub fn rate(&self, frequency: f64, alpha: f64, cutoff_hz: f64, rate_cap: f64) -> f64 {
+        (self.weight(frequency, cutoff_hz) * alpha).min(rate_cap)
     }
 
     /// Check that the band parameters are finite and in range.
@@ -112,6 +146,11 @@ pub enum CompensationCutoff {
     /// `f_c` where the cumulative inverse gain over the whole march of length
     /// `L` (KZK: `nz·dz`) reaches this many dB: `α(f_c)·L = G·ln(10)/20`. Set it to
     /// the data's signal-to-noise ratio (Treeby et al. 2010, §3).
+    ///
+    /// The cap is a budget **per march of length `L`**: a solver that marches
+    /// further (KZK: more than `nz` backward steps, e.g. repeated `solve` or
+    /// `step` calls on one solver) compounds the gain, by up to `G` dB per
+    /// further `L`.
     MaxGainDb(f64),
     /// Explicit cutoff frequency in Hz, e.g. the upper edge of the source or
     /// receiver bandwidth.

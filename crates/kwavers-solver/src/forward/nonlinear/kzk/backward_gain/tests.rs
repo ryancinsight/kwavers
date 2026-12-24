@@ -42,3 +42,29 @@ fn cumulative_gain_never_exceeds_the_cap() {
         }
     }
 }
+
+/// Frequency-flat (`y = 0`) and decreasing (`y < 0`) absorption: the cutoff
+/// imposes no band limit (`f_c = ∞`), so before the per-bin rate clamp every
+/// bin gained the uncapped `exp(α·L)` (≈ 70 dB here for `y = 0`). The clamp
+/// at `G·ln(10)/20 / L` must hold every bin within the 40 dB cap.
+#[test]
+fn cap_holds_for_flat_and_decreasing_absorption() {
+    let (nt, dt, dz, nz) = (256, 1.0 / 64.0e6, 0.5e-3, 400);
+    let cap = 10f64.powf(AbsorptionCompensation::DEFAULT_MAX_GAIN_DB / 20.0);
+    for power in [0.0, -0.5] {
+        // 0.04 Np/m·Hz^-y at y = 0 → 8 Np = 69.5 dB over L = 0.2 m.
+        let alpha0 = 40.0 * 1.0e6_f64.powf(-power);
+        let compensation = AbsorptionCompensation::default();
+        let rates = power_law_bin_rates(alpha0, power, nt, dt);
+        assert!(rates[1] * nz as f64 * dz / DB_TO_NP > 60.0, "y = {power}");
+        let gain = BackwardGain::new(&compensation, &rates, alpha0, power, dt, dz, nz);
+        assert!(gain.cutoff_hz.is_infinite());
+        for (k, &half) in gain.half.iter().enumerate() {
+            let cumulative = half.powi(2 * nz as i32);
+            assert!(
+                cumulative <= cap * (1.0 + 1e-9),
+                "y = {power}, bin {k}: {cumulative}"
+            );
+        }
+    }
+}

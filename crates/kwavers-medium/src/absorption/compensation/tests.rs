@@ -68,3 +68,37 @@ fn validate_rejects_out_of_range_parameters() {
         assert!(bad.validate().is_err(), "{bad:?}");
     }
 }
+
+#[test]
+fn hard_cut_is_zero_on_the_cutoff_bin() {
+    let cutoff = 2.0e6;
+    let hard = AbsorptionCompensation {
+        cutoff: CompensationCutoff::FrequencyHz(cutoff),
+        taper_ratio: 0.0,
+        ..AbsorptionCompensation::default()
+    };
+    assert_eq!(hard.weight(1.999_999e6, cutoff), 1.0);
+    assert_eq!(hard.weight(cutoff, cutoff), 0.0);
+}
+
+/// The rate clamp is the gain budget per march: `G·ln(10)/20 / L` for a dB
+/// cap, none for an explicit cutoff frequency or an empty path.
+#[test]
+fn rate_is_clamped_at_the_per_march_budget() {
+    let compensation = AbsorptionCompensation::default();
+    let length = 0.2;
+    let cap = compensation.rate_cap(length);
+    let budget_db = cap * length / DB_TO_NP;
+    assert!((budget_db - AbsorptionCompensation::DEFAULT_MAX_GAIN_DB).abs() < 1e-12);
+    // Flat absorption (y = 0): no band limit, but the rate stops at the cap.
+    let cutoff = compensation.cutoff_hz(40.0, 0.0, length);
+    assert!(cutoff.is_infinite());
+    assert_eq!(compensation.rate(5.0e6, 40.0, cutoff, cap), cap);
+    assert_eq!(compensation.rate(5.0e6, 1.0, cutoff, cap), 1.0);
+    assert!(compensation.rate_cap(0.0).is_infinite());
+    let explicit = AbsorptionCompensation {
+        cutoff: CompensationCutoff::FrequencyHz(1.0e6),
+        ..compensation
+    };
+    assert!(explicit.rate_cap(length).is_infinite());
+}

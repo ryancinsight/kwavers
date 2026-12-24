@@ -32,13 +32,15 @@ impl BackwardGain {
         dz: f64,
         nz: usize,
     ) -> Self {
-        let cutoff_hz = compensation.cutoff_hz(alpha0_np, power, nz as f64 * dz);
+        let path_length = nz as f64 * dz;
+        let cutoff_hz = compensation.cutoff_hz(alpha0_np, power, path_length);
+        let rate_cap = compensation.rate_cap(path_length);
         let nt = rates.len();
         let rate: Vec<f64> = rates
             .iter()
             .enumerate()
             .map(|(k, &alpha)| {
-                compensation.weight(folded_frequency_hz(k, nt, dt), cutoff_hz) * alpha
+                compensation.rate(folded_frequency_hz(k, nt, dt), alpha, cutoff_hz, rate_cap)
             })
             .collect();
         let half = Self::mask(&rate, 0.5 * dz);

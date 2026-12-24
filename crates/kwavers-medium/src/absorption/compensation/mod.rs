@@ -34,10 +34,15 @@
 //! **Theorem (gain cap).** For `f ≤ f_c`, `W(f) ≤ 1` and `α(f) ≤ α(f_c)`; for
 //! `f > f_c`, `s(f) ≤ 0`. Hence every bin's cumulative gain over a march of
 //! length `L` is at most `exp(α(f_c)·L)`. With the cutoff chosen from a
-//! maximum gain `G_max` (dB) over the march length `L` (the KZK axial grid `nz·dz`),
-//! `α₀·f_c^y·L = G_max·ln(10)/20`, so no bin is ever amplified by more than
-//! `G_max`. Inside the flat band (`f ≤ (1 − r)·f_c`) the gain is the exact
-//! inverse `exp(+α(f)·|Δz|)`. ∎
+//! maximum gain `G_max` (dB) over the march length `L` (the KZK axial grid
+//! `nz·dz`), `α₀·f_c^y·L = G_max·ln(10)/20`, so no bin is ever amplified by
+//! more than `G_max`. Inside the flat band (`f ≤ (1 − r)·f_c`) the gain is the
+//! exact inverse `exp(+α(f)·|Δz|)`. ∎
+//!
+//! The argument needs `α` nondecreasing in `f` (`y > 0`); for `y ≤ 0` the
+//! per-bin rate is additionally clamped at `G_max·ln(10)/20 / L`
+//! ([`AbsorptionCompensation::rate`]), so the cap holds for any exponent.
+//! It is a cap per march of length `L`: marching further compounds it.
 //!
 //! The Tukey taper avoids the Gibbs ringing a hard spectral cut would add to
 //! the time waveform.

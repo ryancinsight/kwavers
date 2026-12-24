@@ -176,6 +176,10 @@ pub struct KZKConfig {
     /// Default: band-limited inverse gain
     /// ([`BackwardAbsorption::Compensate`] with a 40 dB cap over `nz·dz`,
     /// Tukey taper 0.5). Forward marches always attenuate.
+    ///
+    /// The cap is a budget per backward march of `nz` steps: marching further
+    /// on one solver (repeated `solve`/`step` calls past `nz` backward steps)
+    /// compounds it, by up to the cap again per further `nz·dz`.
     pub backward_absorption: BackwardAbsorption,
     /// Enable nonlinearity
     pub include_nonlinearity: bool,
@@ -239,6 +243,20 @@ pub fn validate_config(config: &KZKConfig) -> Result<(), String> {
                 "Sponge fraction must lie in (0, 0.5], got {fraction}"
             ));
         }
+    }
+    // A negative α₀ is a forward gain, and non-finite parameters poison the
+    // masks; either would void the backward compensation's gain cap.
+    if !(config.alpha0.is_finite() && config.alpha0 >= 0.0) {
+        return Err(format!(
+            "Absorption coefficient alpha0 must be finite and non-negative, got {}",
+            config.alpha0
+        ));
+    }
+    if !config.alpha_power.is_finite() {
+        return Err(format!(
+            "Absorption power-law exponent must be finite, got {}",
+            config.alpha_power
+        ));
     }
     if let BackwardAbsorption::Compensate(compensation) = &config.backward_absorption {
         compensation.validate().map_err(|error| error.to_string())?;

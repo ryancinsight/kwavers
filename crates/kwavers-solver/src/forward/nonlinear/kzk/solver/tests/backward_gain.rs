@@ -137,3 +137,31 @@ fn forward_march_is_independent_of_the_backward_policy() {
     assert_eq!(attenuate, run(BackwardAbsorption::default()));
     assert_eq!(attenuate, run(band_limited(BeyondBand::Attenuate)));
 }
+
+/// Absorption parameters that would void the backward gain cap (a negative
+/// α₀ is a forward gain; NaN/∞ poison every mask) are rejected up front.
+#[test]
+fn invalid_absorption_parameters_are_rejected() {
+    let valid = plane_wave_config(
+        PropagationDirection::Backward,
+        STEPS,
+        BackwardAbsorption::default(),
+    );
+    assert!(crate::forward::nonlinear::kzk::validate_config(&valid).is_ok());
+    for (alpha0, alpha_power) in [
+        (-0.1, 1.1),
+        (f64::NAN, 1.1),
+        (0.5, f64::INFINITY),
+        (0.5, f64::NAN),
+    ] {
+        let config = KZKConfig {
+            alpha0,
+            alpha_power,
+            ..valid.clone()
+        };
+        assert!(
+            crate::forward::nonlinear::kzk::validate_config(&config).is_err(),
+            "alpha0 = {alpha0}, y = {alpha_power}"
+        );
+    }
+}
