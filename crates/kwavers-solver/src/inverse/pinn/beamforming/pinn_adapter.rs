@@ -20,12 +20,12 @@ use crate::interface::pinn_beamforming::{
     PinnBeamformingProvider, PinnBeamformingUncertaintyConfig,
 };
 use kwavers_core::error::{KwaversError, KwaversResult, SystemError};
-use leto::{Array1, Array2, Array3};
+use leto::Array3;
 use std::sync::{Arc, Mutex};
 
 #[cfg(test)]
 use crate::inverse::pinn::ml::LossWeights;
-use crate::inverse::pinn::ml::{PinnConfig, PinnTrainer, PinnWave1D};
+use crate::inverse::pinn::ml::{PinnConfig, PinnWave1D};
 
 /// Adapter that implements PinnBeamformingProvider using coeus-backed PINNs.
 ///
@@ -144,70 +144,17 @@ where
         rf_data: &Array3<f32>,
         _config: &PinnBeamformingConfig,
     ) -> KwaversResult<InterfacePinnBeamformingResult> {
-        use std::time::Instant;
-        let t_start = Instant::now();
-
-        self.ensure_model_initialized()?;
-
-        let [n_channels, n_samples, n_frames] = rf_data.shape();
-        if n_channels == 0 || n_samples == 0 {
+        if !self.is_trained {
             return Err(KwaversError::InvalidInput(
-                "RF data must have non-zero channel and sample dimensions".into(),
+                "PinnBeamformingAdapter::beamform requires a trained adapter".into(),
             ));
         }
-
-        // Build (x, t) coordinate grid: channel → x ∈ [-1, 1], sample → t ∈ [0, 1].
-        let n_points = n_channels * n_samples;
-        let x_scale = 1.0 / (n_channels.saturating_sub(1).max(1)) as f64;
-        let t_scale = 1.0 / (n_samples.saturating_sub(1).max(1)) as f64;
-        let mut x_flat = Array1::<f64>::zeros(n_points);
-        let mut t_flat = Array1::<f64>::zeros(n_points);
-        for si in 0..n_samples {
-            for ci in 0..n_channels {
-                let idx = si * n_channels + ci;
-                x_flat[idx] = ci as f64 * x_scale * 2.0 - 1.0;
-                t_flat[idx] = si as f64 * t_scale;
-            }
-        }
-
-        let predictions = {
-            let model_lock = self
-                .model
-                .lock()
-                .map_err(|e| KwaversError::InternalError(format!("Failed to lock model: {e}")))?;
-            match model_lock.as_ref() {
-                Some(model) => model.predict(&x_flat, &t_flat)?,
-                None => return Err(KwaversError::InternalError("Model not initialized".into())),
-            }
-        };
-
-        // Map predictions [n_points, 1] → [n_channels, n_samples, n_frames].
-        // All frames receive the same PINN prediction (time-independent inference
-        // over the frame dimension — the frame axis is a recording repetition axis,
-        // not a new coordinate).
-        let mut image = Array3::<f32>::zeros((n_channels, n_samples, n_frames));
-        for si in 0..n_samples {
-            for ci in 0..n_channels {
-                let val = predictions[[si * n_channels + ci, 0]] as f32;
-                for fi in 0..n_frames {
-                    image[[ci, si, fi]] = val;
-                }
-            }
-        }
-
-        Ok(InterfacePinnBeamformingResult {
-            image,
-            uncertainty: None,
-            confidence: None,
-            inference_time: t_start.elapsed().as_secs_f64(),
-            metrics: BeamformingTrainingMetrics {
-                total_loss: 0.0,
-                physics_loss: 0.0,
-                data_loss: 0.0,
-                iterations: 0,
-                training_time: 0.0,
-            },
-        })
+        let _ = rf_data;
+        Err(KwaversError::System(SystemError::FeatureNotAvailable {
+            feature: "PinnBeamformingAdapter::beamform".to_string(),
+            reason: "Not yet conditioned on rf_data; use an RF-driven beamformer (e.g. DAS/MVDR)."
+                .to_string(),
+        }))
     }
 
     fn train(
@@ -215,70 +162,11 @@ where
         training_data: &[(Array3<f32>, Array3<f32>)],
         _config: &PinnBeamformingConfig,
     ) -> KwaversResult<BeamformingTrainingMetrics> {
-        self.ensure_model_initialized()?;
-
-        if training_data.is_empty() {
-            return Err(KwaversError::InvalidInput(
-                "Training data must be non-empty".into(),
-            ));
-        }
-
-        // Flatten all target frames into a combined (x, t, u) dataset.
-        // RF layout: (n_channels, n_samples, n_frames).
-        // x ∈ [-1, 1]: normalised channel index; t ∈ [0, 1]: normalised sample index.
-        let mut x_vals: Vec<f64> = Vec::new();
-        let mut t_vals: Vec<f64> = Vec::new();
-        let mut u_vals: Vec<f64> = Vec::new();
-
-        for (_, target) in training_data {
-            let [n_ch, n_sa, n_fr] = target.shape();
-            let x_scale = 1.0 / (n_ch.saturating_sub(1).max(1)) as f64;
-            let t_scale = 1.0 / (n_sa.saturating_sub(1).max(1)) as f64;
-            for fi in 0..n_fr {
-                for si in 0..n_sa {
-                    for ci in 0..n_ch {
-                        x_vals.push(ci as f64 * x_scale * 2.0 - 1.0);
-                        t_vals.push(si as f64 * t_scale);
-                        u_vals.push(target[[ci, si, fi]] as f64);
-                    }
-                }
-            }
-        }
-
-        let n = x_vals.len();
-        let x_data = Array1::from_vec([x_vals.len()], x_vals)
-            .map_err(|e| KwaversError::InvalidInput(format!("x_data reshape: {e}")))?;
-        let t_data = Array1::from_vec([t_vals.len()], t_vals)
-            .map_err(|e| KwaversError::InvalidInput(format!("t_data reshape: {e}")))?;
-        let u_data = Array2::from_shape_vec([n, 1], u_vals)
-            .map_err(|e| KwaversError::InvalidInput(format!("u_data reshape: {e}")))?;
-
-        // 1000 epochs by default; wave speed 1500 m/s (soft tissue).
-        let epochs = 1000_usize;
-        let wave_speed = kwavers_core::constants::fundamental::SOUND_SPEED_WATER_SIM;
-
-        let mut trainer = PinnTrainer::<B>::new(self.config.clone())?;
-        let training_metrics = trainer.train(&x_data, &t_data, &u_data, wave_speed, epochs)?;
-
-        // Store trained model; release lock before mutating self.
-        {
-            let mut model_lock = self
-                .model
-                .lock()
-                .map_err(|e| KwaversError::InternalError(format!("Failed to lock model: {e}")))?;
-            *model_lock = Some(trainer.pinn().clone());
-        }
-
-        self.is_trained = true;
-        self.metadata.is_trained = true;
-
-        Ok(BeamformingTrainingMetrics {
-            total_loss: training_metrics.total_loss.last().copied().unwrap_or(0.0),
-            physics_loss: training_metrics.pde_loss.last().copied().unwrap_or(0.0),
-            data_loss: training_metrics.data_loss.last().copied().unwrap_or(0.0),
-            iterations: training_metrics.epochs_completed,
-            training_time: training_metrics.training_time_secs,
-        })
+        let _ = training_data;
+        Err(KwaversError::System(SystemError::FeatureNotAvailable {
+            feature: "PinnBeamformingAdapter::train".to_string(),
+            reason: "Does not yet condition on RF inputs or rescale wave speed c*T/L into normalized (x, t) coordinates.".to_string(),
+        }))
     }
 
     fn estimate_uncertainty(
