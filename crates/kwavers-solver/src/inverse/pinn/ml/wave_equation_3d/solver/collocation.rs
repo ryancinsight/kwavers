@@ -14,16 +14,6 @@ impl<B: coeus_ops::BackendOps<f32> + coeus_ops::CpuBackend + Default> PinnWave3D
 where
     B::DeviceBuffer<f32>: coeus_core::CpuAddressableStorage<f32>,
 {
-    /// Generate collocation points for PDE residual computation
-    ///
-    /// Returns `(x_colloc, y_colloc, z_colloc, t_colloc)` as leaf `Var`s `[n_points, 1]`.
-    pub(crate) fn generate_collocation_points(
-        &self,
-        config: &PinnConfig3D,
-    ) -> KwaversResult<CollocationTensors<B>> {
-        self.generate_collocation_points_in_time(config, 0.0, 1.0)
-    }
-
     /// Generate collocation points spanning the physical time interval `[t_min, t_max]`.
     pub(crate) fn generate_collocation_points_in_time(
         &self,
