@@ -1,6 +1,9 @@
-//! Absorption per axial step must not depend on the march direction (#1412).
+//! Absorption per axial step under the backward `Attenuate` policy must not
+//! depend on the march direction (#1412, #1841).
 
-use crate::forward::nonlinear::kzk::{KZKConfig, KZKSolver, PropagationDirection};
+use crate::forward::nonlinear::kzk::{
+    BackwardAbsorption, KZKConfig, KZKSolver, PropagationDirection,
+};
 use kwavers_core::constants::numerical::{MHZ_TO_HZ, TWO_PI};
 use kwavers_medium::absorption::power_law::power_law_db_cm_to_np_m;
 use leto::Array2;
@@ -24,6 +27,7 @@ fn fundamental_after(direction: PropagationDirection, steps: usize) -> (f64, KZK
         include_nonlinearity: false,
         include_absorption: true,
         propagation_direction: direction,
+        backward_absorption: BackwardAbsorption::Attenuate,
         frequency,
         ..Default::default()
     };

@@ -52,6 +52,7 @@
 //! - Hamilton MF, Blackstock DT (1998). Nonlinear Acoustics. Academic Press. §3.5.
 //! - Aanonsen SI et al. (1984). J. Acoust. Soc. Am. 75(3), 749–768.
 
+use super::absorption_compensation::{BackwardAbsorption, BackwardGain};
 use super::KZKConfig;
 use apollo::{fft_1d_complex_inplace, ifft_1d_complex_inplace};
 use kwavers_math::fft::Complex64;
@@ -93,6 +94,10 @@ pub struct KzkAbsorptionOperator {
     ///
     /// Length nt.  Applied when `step_size ≈ config.dz`.
     h_mask_full: Vec<f64>,
+    /// Backward-march gains for [`BackwardAbsorption::Compensate`] (#1841);
+    /// `None` under [`BackwardAbsorption::Attenuate`], where backward steps
+    /// reuse the forward masks.
+    backward_gain: Option<BackwardGain>,
 }
 
 impl KzkAbsorptionOperator {
@@ -139,11 +144,25 @@ impl KzkAbsorptionOperator {
             config.dz,
         );
 
+        let backward_gain = match &config.backward_absorption {
+            BackwardAbsorption::Attenuate => None,
+            BackwardAbsorption::Compensate(compensation) => Some(BackwardGain::new(
+                compensation,
+                alpha0_np,
+                config.alpha_power,
+                config.nt,
+                config.dt,
+                config.dz,
+                config.nz,
+            )),
+        };
+
         Self {
             alpha0_np_per_m_per_hz_y: alpha0_np,
             power: config.alpha_power,
             h_mask_half,
             h_mask_full,
+            backward_gain,
             config: config.clone(),
         }
     }
@@ -191,12 +210,15 @@ impl KzkAbsorptionOperator {
     /// The pre-computed mask is selected by comparing the step **length**
     /// `|step_size|` against `config.dz / 2` and `config.dz` with a relative
     /// tolerance of 1e-10; any other length gets an exact mask
-    /// `exp(−α(f_k)·|step_size|)` built for that call. The sign of
-    /// `step_size` (the backward time-reversal march passes `−dz/2`) does
-    /// not change the attenuation: each sub-step of length `|Δz|` is
-    /// attenuated by `exp(−α|Δz|)` in either direction, so a backward step
-    /// attenuates exactly as much as a forward one. Absorption is not
-    /// compensated (no `exp(+α|Δz|)` gain) in the backward march.
+    /// `exp(−α(f_k)·|step_size|)` built for that call.
+    ///
+    /// A negative `step_size` (the backward time-reversal march passes
+    /// `−dz/2`) follows `config.backward_absorption` (#1841):
+    /// [`BackwardAbsorption::Attenuate`] attenuates by `exp(−α|Δz|)` exactly
+    /// as a forward step does, while [`BackwardAbsorption::Compensate`]
+    /// applies the pre-computed band-limited inverse gain
+    /// `exp(+s(f)·α(f)·|Δz|)` (Treeby, Zhang & Cox 2010, §3), undoing the
+    /// forward loss inside the band without amplifying bins above the cutoff.
     ///
     /// ## Complex-field convention
     ///
@@ -236,10 +258,22 @@ impl KzkAbsorptionOperator {
         // literal that the solver passes.
         let step_length = step_size.abs();
         let tolerance = self.config.dz * 1e-10;
+        let is_half = self.config.dz.mul_add(-0.5, step_length).abs() <= tolerance;
+        let is_full = (step_length - self.config.dz).abs() <= tolerance;
         let exact_mask;
-        let h_mask: &[f64] = if self.config.dz.mul_add(-0.5, step_length).abs() <= tolerance {
+        let backward_gain = self.backward_gain.as_ref().filter(|_| step_size < 0.0);
+        let h_mask: &[f64] = if let Some(gain) = backward_gain {
+            if is_half {
+                &gain.half
+            } else if is_full {
+                &gain.full
+            } else {
+                exact_mask = gain.exact(step_length);
+                &exact_mask
+            }
+        } else if is_half {
             &self.h_mask_half
-        } else if (step_length - self.config.dz).abs() <= tolerance {
+        } else if is_full {
             &self.h_mask_full
         } else {
             exact_mask = Self::build_mask(
@@ -320,5 +354,13 @@ impl KzkAbsorptionOperator {
         } else {
             f64::INFINITY
         }
+    }
+
+    /// Resolved cutoff `f_c` (Hz) of the backward absorption compensation, or
+    /// `None` under [`BackwardAbsorption::Attenuate`]. Infinite when the
+    /// medium is lossless (no band limit needed).
+    #[must_use]
+    pub fn compensation_cutoff_hz(&self) -> Option<f64> {
+        self.backward_gain.as_ref().map(|gain| gain.cutoff_hz)
     }
 }

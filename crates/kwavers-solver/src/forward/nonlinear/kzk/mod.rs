@@ -41,6 +41,7 @@ use kwavers_core::constants::{
 use std::sync::Arc;
 
 pub mod absorption;
+pub mod absorption_compensation;
 pub mod angular_spectrum_2d;
 pub mod beam_debug;
 pub mod broadband_diffraction;
@@ -63,6 +64,9 @@ pub mod sponge;
 pub mod validation;
 pub mod wide_angle_diffraction;
 
+pub use absorption_compensation::{
+    AbsorptionCompensation, BackwardAbsorption, BeyondBand, CompensationCutoff,
+};
 pub use cylindrical_solver::{CylindricalKZKConfig, CylindricalKZKSolver};
 pub use harmonic_tracking::{HarmonicAnalysis, HarmonicConfig, HarmonicTracker, PredictionModel};
 pub use plugin::KzkPlugin;
@@ -165,6 +169,12 @@ pub struct KZKConfig {
     pub sponge_fraction: Option<f64>,
     /// Enable absorption
     pub include_absorption: bool,
+    /// Absorption policy for backward (time-reversal) marches (#1841).
+    ///
+    /// Default: band-limited inverse gain
+    /// ([`BackwardAbsorption::Compensate`] with a 40 dB cap over `nz·dz`,
+    /// Tukey taper 0.5). Forward marches always attenuate.
+    pub backward_absorption: BackwardAbsorption,
     /// Enable nonlinearity
     pub include_nonlinearity: bool,
     /// Operating frequency (Hz)
@@ -196,6 +206,7 @@ impl Default for KZKConfig {
             diffraction_scheme: DiffractionScheme::Parabolic,
             sponge_fraction: None,
             include_absorption: true,
+            backward_absorption: BackwardAbsorption::default(),
             include_nonlinearity: true,
             frequency: REFERENCE_FREQUENCY_HZ, // Default 1 MHz
             speed_map: None,
@@ -226,6 +237,9 @@ pub fn validate_config(config: &KZKConfig) -> Result<(), String> {
                 "Sponge fraction must lie in (0, 0.5], got {fraction}"
             ));
         }
+    }
+    if let BackwardAbsorption::Compensate(compensation) = &config.backward_absorption {
+        compensation.validate()?;
     }
     if let Some(speed_map) = &config.speed_map {
         if speed_map.shape() != [config.nx, config.ny, config.nz] {
