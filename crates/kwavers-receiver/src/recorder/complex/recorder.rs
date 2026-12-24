@@ -5,8 +5,6 @@ use crate::{GridSensorSet, SensorTraces};
 use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_core::time::Time;
 use kwavers_field::indices::{BUBBLE_RADIUS_IDX, LIGHT_IDX, PRESSURE_IDX, TEMPERATURE_IDX};
-use kwavers_field::Array3 as FieldArray3;
-use kwavers_field::BubbleStateFields;
 use kwavers_grid::Grid;
 use leto::{Array2, Array3, Array4};
 use log::info;
