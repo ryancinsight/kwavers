@@ -6,22 +6,29 @@ use leto::Array3;
 
 use crate::dispatch::shared::trim_initial_recorder_sample;
 use crate::types::{SimulationRunRequest, SimulationRunResult};
-use kwavers_core::error::KwaversResult;
+use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_receiver::recorder::pressure_statistics::SampledStatistics;
 use kwavers_solver::forward::pstd::dg::{HybridSpectralDGConfig, HybridSpectralDGSolver};
 
 /// Run a discontinuous Galerkin (hybrid spectral) simulation.
 ///
+/// The current hybrid spectral-DG dispatcher supports homogeneous, lossless,
+/// periodic initial-pressure (`p0`) problems only. Unsupported excitations,
+/// heterogeneous media, PML boundaries, and absorption are explicitly refused
+/// rather than silently dropped (#1294).
+///
 /// # Errors
 ///
-/// Returns an error when a DG time step or result extraction fails for the
-/// supplied grid and medium.
+/// Returns [`KwaversError::FeatureNotAvailable`] when the request specifies
+/// unsupported DG features, or propagates an error when a DG time step or
+/// result extraction fails.
 ///
 /// # Panics
 ///
 /// Panics if the requested simulation violates an internal solver or field
 /// shape invariant during dispatch.
 pub fn run(req: &SimulationRunRequest<'_>) -> KwaversResult<SimulationRunResult> {
+    reject_unsupported_dg_features(req)?;
     let sensor_mask = req
         .sensor_mask
         .clone()
@@ -109,4 +116,47 @@ pub fn run(req: &SimulationRunRequest<'_>) -> KwaversResult<SimulationRunResult>
         thermal_temperature: None,
         thermal_dose: None,
     })
+}
+
+/// Refuse features that the current homogeneous periodic DG dispatcher cannot apply (#1294).
+fn reject_unsupported_dg_features(req: &SimulationRunRequest<'_>) -> KwaversResult<()> {
+    let gs = &req.grid_source;
+    let mut unsupported = Vec::new();
+    if !req.medium.is_homogeneous() {
+        unsupported.push("heterogeneous media");
+    }
+    if req.pml.is_some() {
+        unsupported.push("PML boundaries");
+    }
+    if req.nonlinear.as_ref().is_some_and(|n| n.alpha_coeff > 0.0) {
+        unsupported.push("absorption");
+    }
+    if gs.p_mask.is_some() {
+        unsupported.push("p_mask");
+    }
+    if gs.p_signal.is_some() {
+        unsupported.push("p_signal");
+    }
+    if gs.u_mask.is_some() {
+        unsupported.push("u_mask");
+    }
+    if gs.u_signal.is_some() {
+        unsupported.push("u_signal");
+    }
+    if gs.u_tone.is_some() {
+        unsupported.push("u_tone");
+    }
+    if gs.u0.is_some() {
+        unsupported.push("u0");
+    }
+    if unsupported.is_empty() {
+        Ok(())
+    } else {
+        Err(KwaversError::FeatureNotAvailable(format!(
+            "SolverType::DiscontinuousGalerkin currently supports homogeneous lossless periodic \
+             initial-pressure (p0) problems only; the request also sets {}. Select \
+             SolverType::PSTD or SolverType::FDTD instead",
+            unsupported.join(", ")
+        )))
+    }
 }
