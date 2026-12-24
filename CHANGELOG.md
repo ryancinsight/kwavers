@@ -23,7 +23,7 @@
 
 ### Changed
 
-- [patch] `kwavers-physics`: `MarmottantModel::new` derives the buckling and rupture radii from its own `chi` instead of the shell preset's `elastic_modulus`, so the bubble rests at `σ(R₀) = σ_initial` for every elasticity. Results change where the two differed: with a lipid shell, every `chi` other than 0.5 N/m (#1368).
+- [patch] `kwavers-physics`: `MarmottantModel::new` derives the buckling and rupture radii from its own `chi` instead of the shell preset's `elastic_modulus`, so the bubble rests at `σ(R₀) = σ_initial` for every positive elasticity. Results change where the two differed: with a lipid shell, every `chi` other than 0.5 N/m (#1368).
 - `kwavers-core` / `kwavers-physics`: derived all 14 universal physical constants in `constants::fundamental` from `aequitas::systems::si::constants` — shifting `ε₀`, `μ₀`, `Z₀`, and `mₑ` from CODATA 2018 to CODATA 2022 central values, `R` (`GAS_CONSTANT`) from 10-digit truncation (`8.314_462_618`) to the exact SI 2019 `MOLAR_GAS_CONSTANT` (`8.314_462_618_153_24`), and `ℏ` (`REDUCED_PLANCK`) and `σ` (`STEFAN_BOLTZMANN`) to the `aequitas` binary64 values — and deduplicated `optical::VACUUM_IMPEDANCE`, `transport::viscosity_arrhenius`'s local `GAS_CONSTANT`, and `kreider_convolution::thermo::R_GAS` (`Refs ryancinsight/aequitas#249`).
 
 ### Breaking

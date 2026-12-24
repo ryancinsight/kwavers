@@ -122,19 +122,70 @@ where
     F: Fn(&Var<f32, B>) -> O,
     O: ForwardOutput<B>,
 {
-    let p_wave_speed = ((lambda + 2.0 * mu) / rho).sqrt();
+    compute_elastic_wave_residual_2d_with_vars(
+        forward_fn,
+        input,
+        (rho, None),
+        (lambda, None),
+        (mu, None),
+    )
+}
+
+/// Like [`compute_elastic_wave_residual_2d`], but when a material parameter
+/// carries an optional trainable `[1]` `Var<f32, B>`, multiplies with
+/// `coeus_autograd::mul` so gradients flow through the PDE residual into the
+/// inverse material parameters (#1465).
+/// # Errors
+/// - [`crate::KwaversError::InvalidInput`] if `c_p` is not finite and
+///   positive or the input is not `[batch, 3]`; forward and backend errors.
+pub fn compute_elastic_wave_residual_2d_with_vars<B, F, O>(
+    forward_fn: F,
+    input: &coeus_tensor::Tensor<f32, B>,
+    rho: (f64, Option<&Var<f32, B>>),
+    lambda: (f64, Option<&Var<f32, B>>),
+    mu: (f64, Option<&Var<f32, B>>),
+) -> Result<ElasticResidual2D<B>, kwavers_core::error::KwaversError>
+where
+    B: coeus_ops::BackendOps<f32> + coeus_ops::CpuBackend + Default,
+    B::DeviceBuffer<f32>: coeus_core::CpuAddressableStorage<f32>,
+    F: Fn(&Var<f32, B>) -> O,
+    O: ForwardOutput<B>,
+{
+    let (rho_val, rho_var) = rho;
+    let (lambda_val, lambda_var) = lambda;
+    let (mu_val, mu_var) = mu;
+
+    let p_wave_speed = ((lambda_val + 2.0 * mu_val) / rho_val).sqrt();
     let stencil = CentralStencil::<B, _, 3>::physical(forward_fn, input, 0, p_wave_speed)?;
 
-    let accel = be(coeus_autograd::scalar_mul(&stencil.second(0)?, rho as f32))?;
+    let second_t = stencil.second(0)?;
+    let accel = match rho_var {
+        Some(v) => be(coeus_autograd::mul(&second_t, v))?,
+        None => be(coeus_autograd::scalar_mul(&second_t, rho_val as f32))?,
+    };
     let hessian = SpatialHessian::of(&stencil)?;
     let (d_div_dx, d_div_dy) = hessian.gradient_of_divergence()?;
 
+    let lambda_plus_mu_var = match (lambda_var, mu_var) {
+        (Some(lv), Some(mv)) => Some(be(coeus_autograd::add(lv, mv))?),
+        (Some(lv), None) => Some(be(coeus_autograd::scalar_add(lv, mu_val as f32))?),
+        (None, Some(mv)) => Some(be(coeus_autograd::scalar_add(mv, lambda_val as f32))?),
+        (None, None) => None,
+    };
+
     let residual = |component: usize, d_div: &Var<f32, B>| -> KwaversResult<Var<f32, B>> {
-        let p_term = be(coeus_autograd::scalar_mul(d_div, (lambda + mu) as f32))?;
-        let s_term = be(coeus_autograd::scalar_mul(
-            &hessian.laplacian(component)?,
-            mu as f32,
-        ))?;
+        let p_term = match &lambda_plus_mu_var {
+            Some(v) => be(coeus_autograd::mul(d_div, v))?,
+            None => be(coeus_autograd::scalar_mul(
+                d_div,
+                (lambda_val + mu_val) as f32,
+            ))?,
+        };
+        let lap = hessian.laplacian(component)?;
+        let s_term = match mu_var {
+            Some(v) => be(coeus_autograd::mul(&lap, v))?,
+            None => be(coeus_autograd::scalar_mul(&lap, mu_val as f32))?,
+        };
         let inertia = output_component(&accel, component)?;
         be(coeus_autograd::sub(
             &be(coeus_autograd::sub(&inertia, &p_term))?,

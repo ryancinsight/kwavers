@@ -165,3 +165,17 @@ fn test_get_material_parameters() -> KwaversResult<()> {
     assert!((rho_val - 2000.0).abs() < 1e-3);
     Ok(())
 }
+
+#[test]
+fn test_material_parameters_uses_forward_config_and_inverse_vars() {
+    let fwd = crate::inverse::pinn::elastic_2d::Config::forward_problem(5.0e10, 3.0e10, 2700.0);
+    let fwd_model = ElasticPINN2D::<TestBackend>::new(&fwd).unwrap();
+    assert_eq!(fwd_model.material_parameters(), (5.0e10, 3.0e10, 2700.0));
+
+    let inv = crate::inverse::pinn::elastic_2d::Config::inverse_problem(4.0e9, 1.5e9, 1800.0);
+    let inv_model = ElasticPINN2D::<TestBackend>::new(&inv).unwrap();
+    let (lam, mu, rho) = inv_model.material_parameters();
+    assert!((lam - 4.0e9).abs() < 1e3);
+    assert!((mu - 1.5e9).abs() < 1e3);
+    assert!((rho - 1800.0).abs() < 1e-3);
+}
