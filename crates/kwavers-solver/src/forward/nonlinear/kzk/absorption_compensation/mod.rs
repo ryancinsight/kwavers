@@ -252,3 +252,6 @@ impl BackwardGain {
         rate.iter().map(|&r| (r * step_length).exp()).collect()
     }
 }
+
+#[cfg(test)]
+mod tests;
