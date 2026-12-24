@@ -42,11 +42,13 @@ where
             None
         };
 
-        let mut model_replicas = Vec::new();
+        let mut model_replicas = Vec::with_capacity(config.num_gpus);
 
-        for _gpu_id in 0..config.num_gpus {
-            let model = PinnWave2D::new(base_config.clone())?;
-            model_replicas.push(model);
+        if config.num_gpus > 0 {
+            let initial_model = PinnWave2D::new(base_config)?;
+            for _gpu_id in 0..config.num_gpus {
+                model_replicas.push(initial_model.clone());
+            }
         }
 
         let coordinator = TrainingCoordinator {
@@ -133,8 +135,8 @@ where
                     gpu_id,
                     epoch_time,
                     memory_usage: 0,
-                    gpu_utilization: 0.8,
-                    communication_time: 0.01,
+                    gpu_utilization: 0.0,
+                    communication_time: 0.0,
                 };
                 self.coordinator.performance_stats.push(stats);
             }
