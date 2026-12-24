@@ -1,4 +1,3 @@
-use kwavers_core::constants::numerical;
 use kwavers_core::error::KwaversResult;
 use kwavers_grid::Grid;
 use kwavers_math::fft::Complex64 as Complex;
