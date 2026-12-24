@@ -39,8 +39,10 @@ pub struct ElasticPinnLoopConfig {
 /// 6. LR scheduler update.
 /// 7. Convergence check: max−min of last `convergence_window` total losses < tolerance.
 ///
-/// Material parameters are fixed at typical soft-tissue values
-/// (ρ = 1000 kg/m³, λ = 2.25 GPa, μ = 0 Pa) for the forward problem.
+/// Material parameters are read from `model.material_parameters()` each epoch:
+/// trainable `Var`s are used for inverse problems, and `Config` values
+/// (`lambda_init`, `mu_init`, `rho_init`, falling back to water-equivalent
+/// defaults when unset) are used for forward problems.
 ///
 /// A cosine schedule binds its horizon to `max_epochs` on the first
 /// successful update. Keep the optimizer and scheduler together when resuming;
@@ -73,16 +75,27 @@ where
     use super::super::loss::LossComputer;
     use crate::inverse::pinn::elastic_2d::config::LossWeights;
 
-    // Use the model's learnable material parameters when present, falling back
-    // to water-equivalent defaults (fluid limit μ=0; c_p ≈ 1500 m/s).
-    let (lambda_est, mu_est, rho_est) = model.estimated_parameters();
-    let rho = rho_est.unwrap_or(kwavers_core::constants::fundamental::DENSITY_WATER_NOMINAL);
-    let lambda = lambda_est.unwrap_or(2.25e9_f64);
-    let mu = mu_est.unwrap_or(0.0_f64);
-
     let loss_computer = LossComputer::new(LossWeights::default());
     let mut metrics = ElasticPinnTrainingMetrics::new();
     let training_start = Instant::now();
+
+    // Scale the t=0 forward-difference step for initial velocity to the
+    // collocation time span so it stays accurate across physical scales.
+    let (t_lo, t_hi) = training_data
+        .collocation
+        .t
+        .tensor
+        .as_slice()
+        .iter()
+        .copied()
+        .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), v| {
+            (lo.min(v), hi.max(v))
+        });
+    let dt_ic = if t_lo.is_finite() && t_hi > t_lo {
+        ((t_hi - t_lo) * 1.0e-3_f32).max(1.0e-5_f32)
+    } else {
+        1.0e-4_f32
+    };
 
     let cosine = matches!(
         scheduler.scheduler,
@@ -113,6 +126,9 @@ where
         }
 
         // ── PDE residual: ρ ∂²u/∂t² − ∇·σ ───────────────────────────────────
+        // Read active material parameters inside the epoch loop so both
+        // forward-problem configs and updated inverse parameters are used (#1465).
+        let (lambda, mu, rho) = model.material_parameters();
         let (residual_x, residual_y) = compute_elastic_wave_pde_residual(
             model,
             &training_data.collocation.x,
@@ -142,17 +158,27 @@ where
             false,
         ))?;
         let out_ic = model.forward(&training_data.initial.x, &training_data.initial.y, &zero_t)?;
-        // velocity target: zero (quiescent start assumed when none provided)
-        let zero_vel = be(Var::new(
-            be(coeus_tensor::Tensor::zeros_on(
-                training_data.initial.displacement.tensor.shape(),
+        // Predict ∂u/∂t at t=0 via a differentiable forward difference (#1465)
+        // instead of feeding a constant zero tensor.
+        let ic_shape = training_data.initial.x.tensor.shape();
+        let n_ic = training_data.initial.x.tensor.as_slice().len();
+        let eps_t = be(Var::new(
+            be(coeus_tensor::Tensor::from_slice_on(
+                ic_shape,
+                &vec![dt_ic; n_ic],
                 &backend,
             ))?,
             false,
         ))?;
+        let out_ic_plus =
+            model.forward(&training_data.initial.x, &training_data.initial.y, &eps_t)?;
+        let pred_vel = be(coeus_autograd::scalar_mul(
+            &be(coeus_autograd::sub(&out_ic_plus, &out_ic))?,
+            1.0 / dt_ic,
+        ))?;
         let ic_loss = loss_computer.initial_loss::<B>(
             &out_ic,
-            &zero_vel,
+            &pred_vel,
             &training_data.initial.displacement,
             &training_data.initial.velocity,
         )?;
