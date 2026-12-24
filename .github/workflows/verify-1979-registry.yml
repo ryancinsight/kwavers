@@ -1,11 +1,11 @@
-name: Validate the 1979 consumer alongside the pending main repairs
+name: Check shared test fix independently of Apollo SHT
 on:
   push:
     branches: ['verify/1979-sht-registry-767c4fa']
 permissions:
   contents: read
 jobs:
-  combined:
+  baseline:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -21,29 +21,25 @@ jobs:
           persist-credentials: false
           path: candidate
           ref: 6224ddc01c9abc9e6ae85e1d0382dc7632037c72
-      - name: Prepare disposable combined tree
+      - name: Verify only the regression changes on the main repair branch
         run: |
           cd probe
-          cp --parents Cargo.lock Cargo.toml crates/kwavers-analysis/src/lib.rs crates/kwavers-analysis/src/vortex/mod.rs crates/kwavers-analysis/src/vortex/tests.rs crates/kwavers-math/Cargo.toml crates/kwavers-math/src/harmonics.rs crates/kwavers-math/src/lib.rs crates/kwavers-physics/src/analytical/cavitation/passive_dose/tests.rs ../candidate/
+          cp --parents crates/kwavers-physics/src/analytical/cavitation/passive_dose/tests.rs ../candidate/
           cd ../candidate
-          test "$(git hash-object Cargo.lock)" = 948e7dc20373dae36be28386aa185d90b0627f00
+          test "$(git diff --name-only)" = crates/kwavers-physics/src/analytical/cavitation/passive_dose/tests.rs
+          git rev-parse HEAD HEAD^{tree}
+          git hash-object Cargo.lock crates/kwavers-physics/src/analytical/cavitation/passive_dose/tests.rs
+          git diff --check
+          git diff --stat
           git status --short
       - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
         with:
           toolchain: '1.97.0'
           components: clippy,rustfmt
-      - uses: taiki-e/install-action@ea4c0b50b0d394ee91c5bb68a6a295b0556feb8e
-        with:
-          tool: nextest
-      - name: Verify workspace formatting and lock
+      - name: Check the original lock, formatting and all passive dose tests
         working-directory: candidate
         run: |
-          cargo fmt --all -- --check
           python3 scripts/lockfile.py --check
-      - name: Run all three library partitions together
-        working-directory: candidate
-        run: cargo nextest run --locked --workspace --exclude kwavers-python --exclude kwavers-gpu --lib --test-threads=2 --no-fail-fast --status-level fail
-      - name: Strict solver lint
-        if: always()
-        working-directory: candidate
-        run: cargo clippy --locked -p kwavers-solver --all-targets -- -D warnings
+          cargo fmt --all -- --check
+          cargo test --locked -p kwavers-physics --lib analytical::cavitation::passive_dose::tests -- --test-threads=2
+          git diff --exit-code -- Cargo.lock Cargo.toml
