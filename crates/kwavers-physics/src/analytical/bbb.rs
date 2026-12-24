@@ -130,6 +130,15 @@ pub fn volume_fraction_to_number_density(volume_fraction: f64, bubble_radius_m: 
     volume_fraction / bubble_volume_m3
 }
 
+/// Typed [`aequitas`] wrapper for [`volume_fraction_to_number_density`].
+#[must_use]
+pub fn volume_fraction_to_number_density_typed(
+    volume_fraction: f64,
+    bubble_radius: aequitas::systems::si::quantities::Length<f64>,
+) -> f64 {
+    volume_fraction_to_number_density(volume_fraction, bubble_radius.into_base())
+}
+
 /// CEUS single-scatter backscatter signal directly from microbubble number
 /// density `n_v` (m⁻³), avoiding any hidden bubble-radius assumption.
 #[must_use]
@@ -143,6 +152,16 @@ pub fn ceus_backscatter_signal_from_number_density(
         .iter()
         .map(|&n_v| sigma_bs_m2 * n_v * (neg_two_sigma_ext_d * n_v).exp())
         .collect()
+}
+
+/// Typed [`aequitas`] wrapper for [`ceus_backscatter_signal_from_number_density`].
+#[must_use]
+pub fn ceus_backscatter_signal_from_number_density_typed(
+    number_density_m3: &[f64],
+    sigma_bs_m2: f64,
+    thickness: aequitas::systems::si::quantities::Length<f64>,
+) -> Vec<f64> {
+    ceus_backscatter_signal_from_number_density(number_density_m3, sigma_bs_m2, thickness.into_base())
 }
 
 /// # Reference
