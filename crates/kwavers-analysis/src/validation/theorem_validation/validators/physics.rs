@@ -36,7 +36,9 @@ impl TheoremValidator {
             // Waters et al. (2000) / Treeby & Cox (2010) Eq. 12:
             //   1/c(ω) - 1/c(ω₀) = α₀ tan(πy/2) (ω^{y-1} - ω₀^{y-1})
             let inv_c = 1.0 / sound_speed
-                + alpha_0 * tan_factor * (omega.powf(alpha_power - 1.0) - omega0.powf(alpha_power - 1.0));
+                + alpha_0
+                    * tan_factor
+                    * (omega.powf(alpha_power - 1.0) - omega0.powf(alpha_power - 1.0));
             let theoretical_disp = 1.0 / inv_c;
 
             let error = (theoretical_disp - measured_disp).abs() / sound_speed.abs().max(1e-10);

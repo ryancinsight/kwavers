@@ -110,7 +110,10 @@ where
                 };
                 let t_end = end.min(target_values.len());
                 let t_start = start.min(t_end);
-                (&collocation_points[start..end], &target_values[t_start..t_end])
+                (
+                    &collocation_points[start..end],
+                    &target_values[t_start..t_end],
+                )
             } else {
                 (collocation_points, target_values)
             };

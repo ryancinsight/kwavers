@@ -30,8 +30,14 @@ fn test_scattering_peak_near_resonance() {
     let sigma_low = mb.scattering_cross_section(f_r * 0.1);
     let sigma_far = mb.scattering_cross_section(f_r * 10.0);
     let geo = FOUR_PI * mb.radius_eq * mb.radius_eq;
-    assert!(sigma_res > sigma_low, "σ_s(f_r)={sigma_res:.3e} must exceed σ_s(0.1·f_r)={sigma_low:.3e}");
-    assert!(sigma_far <= geo * 1.05, "high-frequency σ_s(10·f_r)={sigma_far:.3e} must be bounded by geometric 4πR²={geo:.3e}");
+    assert!(
+        sigma_res > sigma_low,
+        "σ_s(f_r)={sigma_res:.3e} must exceed σ_s(0.1·f_r)={sigma_low:.3e}"
+    );
+    assert!(
+        sigma_far <= geo * 1.05,
+        "high-frequency σ_s(10·f_r)={sigma_far:.3e} must be bounded by geometric 4πR²={geo:.3e}"
+    );
 }
 
 /// σ_s must use c_L=1480 m/s (water), not 343 m/s (air).

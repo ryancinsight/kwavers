@@ -118,8 +118,7 @@ pub fn run(req: &SimulationRunRequest<'_>) -> KwaversResult<SimulationRunResult>
         let [pf_nx, pf_ny] = pressure_field.shape();
         let x_phys = req.grid.origin[0] + i as f64 * req.grid.dx;
         let y_phys = req.grid.origin[1] + j as f64 * req.grid.dy;
-        let col = (((x_phys - x_center) / elem_width + 0.5 * (pf_nx as f64 - 1.0)).round()
-            as isize)
+        let col = (((x_phys - x_center) / elem_width + 0.5 * (pf_nx as f64 - 1.0)).round() as isize)
             .clamp(0, pf_nx.saturating_sub(1) as isize) as usize;
         let row = (((y_phys - y_center) / req.grid.dy + 0.5 * (pf_ny as f64 - 1.0)).round()
             as isize)
