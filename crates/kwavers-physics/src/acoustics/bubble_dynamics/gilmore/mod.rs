@@ -55,6 +55,17 @@ impl GilmoreSolver {
         (n / (n - 1.0)) * (p0 + b) / rho_0 * ((pressure + b) / (p0 + b)).powf((n - 1.0) / n)
     }
 
+    #[cfg(test)]
+    pub(super) fn calculate_enthalpy(pressure: f64, rho_0: f64, b: f64, n: f64) -> f64 {
+        Self::calculate_enthalpy_with_p0(
+            pressure,
+            kwavers_core::constants::fundamental::ATMOSPHERIC_PRESSURE,
+            rho_0,
+            b,
+            n,
+        )
+    }
+
     /// Calculate sound speed from Tait equation
     /// c² = (∂p/∂ρ)_s = n(p+B)/ρ(p)
     ///
