@@ -41,8 +41,8 @@ use kwavers_core::constants::{
 use std::sync::Arc;
 
 pub mod absorption;
-pub mod absorption_compensation;
 pub mod angular_spectrum_2d;
+mod backward_gain;
 pub mod beam_debug;
 pub mod broadband_diffraction;
 pub mod complex_parabolic_diffraction;
@@ -64,11 +64,13 @@ pub mod sponge;
 pub mod validation;
 pub mod wide_angle_diffraction;
 
-pub use absorption_compensation::{
-    AbsorptionCompensation, BackwardAbsorption, BeyondBand, CompensationCutoff,
-};
 pub use cylindrical_solver::{CylindricalKZKConfig, CylindricalKZKSolver};
 pub use harmonic_tracking::{HarmonicAnalysis, HarmonicConfig, HarmonicTracker, PredictionModel};
+/// Backward-march absorption compensation, owned by `kwavers-medium` beside
+/// the power-law model (solver-neutral) and re-exported here for KZK users.
+pub use kwavers_medium::absorption::compensation::{
+    AbsorptionCompensation, BackwardAbsorption, BeyondBand, CompensationCutoff,
+};
 pub use plugin::KzkPlugin;
 pub use shock_capturing::{ShockCapture, ShockCapturingConfig, ShockDetectionResult};
 pub use solver::KZKSolver;
@@ -239,7 +241,7 @@ pub fn validate_config(config: &KZKConfig) -> Result<(), String> {
         }
     }
     if let BackwardAbsorption::Compensate(compensation) = &config.backward_absorption {
-        compensation.validate()?;
+        compensation.validate().map_err(|error| error.to_string())?;
     }
     if let Some(speed_map) = &config.speed_map {
         if speed_map.shape() != [config.nx, config.ny, config.nz] {

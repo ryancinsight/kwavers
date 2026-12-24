@@ -52,8 +52,9 @@
 //! - Hamilton MF, Blackstock DT (1998). Nonlinear Acoustics. Academic Press. §3.5.
 //! - Aanonsen SI et al. (1984). J. Acoust. Soc. Am. 75(3), 749–768.
 
-use super::absorption_compensation::{BackwardAbsorption, BackwardGain};
+use super::backward_gain::BackwardGain;
 use super::spectral_helpers::{attenuation_mask, power_law_bin_rates};
+use super::BackwardAbsorption;
 use super::KZKConfig;
 use apollo::{fft_1d_complex_inplace, ifft_1d_complex_inplace};
 use kwavers_math::fft::Complex64;
