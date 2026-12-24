@@ -8,10 +8,10 @@ use pyo3::prelude::*;
 /// Sensor for recording acoustic fields.
 ///
 /// Mathematical Specification:
-/// - Point sensor: p(t) at fixed location (x₀, y₀, z₀)
+/// - Point sensor: p(t) at nearest grid voxel to (x₀, y₀, z₀)
 /// - Mask sensor: p(t) at multiple positions defined by binary mask
 /// - Grid sensor: p(x, y, z, t) on entire grid
-/// - Interpolation: trilinear for arbitrary positions
+/// - Snapping: nearest-voxel rounding (clamped to grid bounds)
 ///
 /// Equivalent to k-Wave sensor struct.
 ///
