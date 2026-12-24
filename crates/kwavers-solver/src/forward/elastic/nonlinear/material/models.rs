@@ -82,6 +82,18 @@ impl HyperelasticModel {
         }
     }
 
+    /// Small-strain shear modulus `μ` (Pa) derived from the constitutive parameters.
+    #[must_use]
+    pub fn shear_modulus(&self) -> f64 {
+        match self {
+            Self::NeoHookean { c1, .. } => 2.0 * c1,
+            Self::MooneyRivlin { c1, c2, .. } => 2.0 * (c1 + c2),
+            Self::Ogden { mu, alpha } => {
+                0.5 * mu.iter().zip(alpha.iter()).map(|(m, a)| m * a).sum::<f64>()
+            }
+        }
+    }
+
     #[must_use]
     pub fn strain_energy(&self, i1: f64, i2: f64, j: f64) -> f64 {
         strain_energy(self, i1, i2, j)

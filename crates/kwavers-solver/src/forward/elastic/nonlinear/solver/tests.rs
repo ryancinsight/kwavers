@@ -88,22 +88,23 @@ fn cfl_time_step_matches_analytical_formula() {
     let grid = Grid::new(16, 16, 16, 0.001, 0.001, 0.001).unwrap();
     let medium = HomogeneousMedium::soft_tissue(1000.0, 0.49, &grid);
     let material = HyperelasticModel::neo_hookean_soft_tissue();
-    let config = NonlinearSWEConfig::default(); // β=0.1, max_strain=1.0, max_dt=9.0e-7
+    let config = NonlinearSWEConfig {
+        max_dt: 1.0, // let the CFL limit govern dt
+        ..Default::default()
+    };
 
     let solver = NonlinearElasticWaveSolver::new(&grid, &medium, material, config).unwrap();
     let dt = solver.calculate_time_step();
 
-    const C0: f64 = SOUND_SPEED_WATER_SIM; // config.sound_speed()
+    let c0 = solver.shear_wave_speed;
     const BETA: f64 = 0.1; // default nonlinearity_parameter
     const MAX_STRAIN: f64 = 1.0; // default max_strain
     const DX: f64 = 0.001; // grid spacing [m]
-    const MAX_DT: f64 = 9.0e-7; // default max_dt [s]
 
     let max_abs_u = MAX_STRAIN * U_REF; // = 1e-3
     let max_u_over_ref = max_abs_u / U_REF; // = 1.0
-    let c_max = C0 * BETA.mul_add(max_u_over_ref, 1.0); // 1500 * 1.1 = 1650
-    let dt_cfl = CFL * DX / c_max; // 0.45 * 0.001 / 1650
-    let expected = dt_cfl.min(MAX_DT); // dt_cfl < MAX_DT, so expected = dt_cfl
+    let c_max = c0 * BETA.mul_add(max_u_over_ref, 1.0);
+    let expected = CFL * DX / c_max;
 
     assert!(
         (dt - expected).abs() < 1e-20,
@@ -212,7 +213,7 @@ fn wave_propagation_final_time_matches_domain_crossing_time() {
     let grid = Grid::new(nx, 8, 8, dx, dx, dx).unwrap();
     let medium = HomogeneousMedium::soft_tissue(1000.0, 0.49, &grid);
     let material = HyperelasticModel::neo_hookean_soft_tissue();
-    let max_dt = 1e-7_f64;
+    let max_dt = 1e-4_f64;
     let beta = 0.05_f64;
     let config = NonlinearSWEConfig {
         nonlinearity_parameter: beta,
@@ -228,12 +229,7 @@ fn wave_propagation_final_time_matches_domain_crossing_time() {
     let history = solver.propagate_waves(&initial).unwrap();
     let final_time = history.last().unwrap().time;
 
-    // Compute expected final_time from the algorithm:
-    //   max_abs_u = 1e-6, beta=0.05, c=1500, u_ref=1e-3, dx=0.001
-    //   max_u_over_ref = 1e-6/1e-3 = 1e-3
-    //   c_max = 1500*(1+0.05*1e-3)
-    //   dt_cfl = 0.45 * 0.001 / c_max; dt = min(dt_cfl, 1e-7) = 1e-7
-    let c = SOUND_SPEED_WATER_SIM;
+    let c = solver.shear_wave_speed;
     let max_abs_u = 1e-6_f64;
     let max_u_over_ref = (max_abs_u / U_REF).max(0.0);
     let c_max = c * beta.mul_add(max_u_over_ref, 1.0);
@@ -274,31 +270,26 @@ fn wave_propagation_final_time_matches_domain_crossing_time() {
 fn a_whole_multiple_crossing_time_takes_exactly_its_step_count() {
     let nx = 16_usize;
     let dx = 0.001_f64;
-    let c = SOUND_SPEED_WATER_SIM;
+    let grid = Grid::new(nx, 8, 8, dx, dx, dx).unwrap();
+    let medium = HomogeneousMedium::soft_tissue(1000.0, 0.49, &grid);
+    let material = HyperelasticModel::neo_hookean_soft_tissue();
+    let rho0 = kwavers_medium::density_at(&medium, 0.0, 0.0, 0.0, &grid).into_base();
+    let c = (material.shear_modulus() / rho0).sqrt();
     let domain_time = (nx as f64 * dx) / c;
     // The first step count whose quotient lands above the integer, so a bare
-    // `ceil` takes one step too many. `dt = max_dt` because the CFL step
-    // (~3e-7 s) is longer than every candidate.
+    // `ceil` takes one step too many.
     let (k, max_dt) = (40..400_usize)
         .map(|k| (k, domain_time / k as f64))
         .find(|&(k, dt)| (domain_time / dt).ceil() as usize != k)
         .expect("a step count whose quotient rounds up exists in range");
 
-    let grid = Grid::new(nx, 8, 8, dx, dx, dx).unwrap();
-    let medium = HomogeneousMedium::soft_tissue(1000.0, 0.49, &grid);
     let config = NonlinearSWEConfig {
         nonlinearity_parameter: 0.05,
         enable_harmonics: false,
         max_dt,
         ..Default::default()
     };
-    let solver = NonlinearElasticWaveSolver::new(
-        &grid,
-        &medium,
-        HyperelasticModel::neo_hookean_soft_tissue(),
-        config,
-    )
-    .unwrap();
+    let solver = NonlinearElasticWaveSolver::new(&grid, &medium, material, config).unwrap();
     let mut initial = Array3::zeros((nx, 8, 8));
     initial[[8, 4, 4]] = 1e-6;
 

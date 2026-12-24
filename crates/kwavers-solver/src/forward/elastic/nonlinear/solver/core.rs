@@ -11,6 +11,7 @@ pub struct NonlinearElasticWaveSolver {
     pub(super) grid: Grid,
     pub(super) _material: HyperelasticModel,
     pub(super) config: NonlinearSWEConfig,
+    pub(super) shear_wave_speed: f64,
     pub(super) attenuation_np_per_m: f64,
     pub(super) numerics: NumericsOperators,
 }
@@ -37,6 +38,13 @@ impl NonlinearElasticWaveSolver {
             .absorption_coefficient(0.0, 0.0, 0.0, grid, f_ref)
             .into_base()
             .max(0.0);
+        let rho0 = kwavers_medium::density_at(medium, 0.0, 0.0, 0.0, grid).into_base();
+        let mu = material.shear_modulus();
+        let shear_wave_speed = if mu.is_finite() && mu > 0.0 && rho0.is_finite() && rho0 > 0.0 {
+            (mu / rho0).sqrt()
+        } else {
+            config.sound_speed()
+        };
 
         let numerics = NumericsOperators::new(grid.clone());
 
@@ -44,6 +52,7 @@ impl NonlinearElasticWaveSolver {
             grid: grid.clone(),
             _material: material,
             config,
+            shear_wave_speed,
             attenuation_np_per_m,
             numerics,
         })

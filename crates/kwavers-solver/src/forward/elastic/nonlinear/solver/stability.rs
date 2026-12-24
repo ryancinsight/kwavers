@@ -13,7 +13,7 @@ impl NonlinearElasticWaveSolver {
     /// ## CFL condition for nonlinear waves
     /// `dt ≤ CFL * Δx / c_max`,  where `c_max = c(1 + β |u| / u_ref)`.
     pub(super) fn calculate_time_step_for_amplitude(&self, max_abs_u: f64) -> f64 {
-        let c = self.config.sound_speed();
+        let c = self.shear_wave_speed;
         let beta = self.config.nonlinearity_parameter.abs();
         let u_ref = 1e-3;
         let cfl = 0.45;
