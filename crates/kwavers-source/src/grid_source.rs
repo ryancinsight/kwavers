@@ -70,6 +70,112 @@ impl GridSource {
     pub fn new_empty() -> Self {
         Self::default()
     }
+
+    /// Construct a [`GridSource`] carrying an irrotational initial particle velocity
+    /// `u0` derived spectrally from an initial pressure time-derivative `dp0dt` [Pa/s].
+    ///
+    /// Solves `∇·u₀ = −dp0dt / (ρ₀ c₀²)` in Fourier space (setting the DC mode to zero).
+    /// When `stagger_half_step` is `true`, each component `u_m` is shifted by `+d_m/2`
+    /// onto k-Wave's staggered velocity grid.
+    #[must_use]
+    pub fn from_dp0dt(
+        dp0dt: &Array3<f64>,
+        spacing: [f64; 3],
+        rho0: f64,
+        c0: f64,
+        stagger_half_step: bool,
+    ) -> Self {
+        let u0 = dp0dt_to_initial_velocity(dp0dt, spacing, rho0, c0, stagger_half_step);
+        Self {
+            u0: Some(u0),
+            ..Self::default()
+        }
+    }
+
+    /// Typed [`aequitas`] wrapper for [`Self::from_dp0dt`].
+    #[must_use]
+    pub fn from_dp0dt_typed(
+        dp0dt: &Array3<f64>,
+        spacing: [aequitas::systems::si::quantities::Length<f64>; 3],
+        rho0: aequitas::systems::si::quantities::MassDensity<f64>,
+        c0: aequitas::systems::si::quantities::Velocity<f64>,
+        stagger_half_step: bool,
+    ) -> Self {
+        Self::from_dp0dt(
+            dp0dt,
+            spacing.map(|d| d.into_base()),
+            rho0.into_base(),
+            c0.into_base(),
+            stagger_half_step,
+        )
+    }
+}
+
+/// Convert an initial pressure time-derivative `dp0dt` [Pa/s] into an irrotational
+/// initial particle velocity `(ux0, uy0, uz0)` [m/s] satisfying
+/// `∇·u₀ = −dp0dt / (ρ₀ c₀²)`.
+///
+/// Reuses a single complex scratch volume across all three inverse FFTs (1 forward
+/// FFT + 3 in-place-buffer inverse FFTs).
+#[must_use]
+pub fn dp0dt_to_initial_velocity(
+    dp0dt: &Array3<f64>,
+    spacing: [f64; 3],
+    rho0: f64,
+    c0: f64,
+    stagger_half_step: bool,
+) -> (Array3<f64>, Array3<f64>, Array3<f64>) {
+    use eunomia::Complex64;
+    use kwavers_math::fft::{fft_3d_array, ifft_3d_array_into, KSpaceCalculator};
+
+    let shape = dp0dt.shape();
+    let [nx, ny, nz] = shape;
+    let inv_bulk = 1.0 / (rho0 * c0 * c0);
+
+    let kx = KSpaceCalculator::generate_k_vector(nx, spacing[0]);
+    let ky = KSpaceCalculator::generate_k_vector(ny, spacing[1]);
+    let kz = KSpaceCalculator::generate_k_vector(nz, spacing[2]);
+
+    let dp0dt_hat = fft_3d_array(dp0dt);
+    let mut work = Array3::<Complex64>::zeros(shape);
+
+    let mut compute_axis = |axis: usize| -> Array3<f64> {
+        let mut out = Array3::<f64>::zeros(shape);
+        let d_axis = spacing[axis];
+        for i in 0..nx {
+            let kxi = kx[i];
+            for j in 0..ny {
+                let kyj = ky[j];
+                let kxy2 = kxi * kxi + kyj * kyj;
+                for k in 0..nz {
+                    let kzk = kz[k];
+                    let k2 = kxy2 + kzk * kzk;
+                    if k2 <= 0.0 {
+                        work[[i, j, k]] = Complex64::new(0.0, 0.0);
+                        continue;
+                    }
+                    let km = match axis {
+                        0 => kxi,
+                        1 => kyj,
+                        _ => kzk,
+                    };
+                    let mut factor = Complex64::new(0.0, km * inv_bulk / k2);
+                    if stagger_half_step {
+                        let phase = 0.5 * km * d_axis;
+                        factor *= Complex64::new(phase.cos(), phase.sin());
+                    }
+                    work[[i, j, k]] = dp0dt_hat[[i, j, k]] * factor;
+                }
+            }
+        }
+        ifft_3d_array_into(&mut work, &mut out);
+        out
+    };
+
+    let ux = compute_axis(0);
+    let uy = compute_axis(1);
+    let uz = compute_axis(2);
+    (ux, uy, uz)
 }
 
 /// Collect active mask voxels with weights in k-Wave order (first axis fastest).
@@ -136,6 +242,61 @@ mod tests {
         assert_eq!(
             velocity_source_scale(0.0, 0.0, 1.0, SourceMode::Dirichlet),
             1.0
+        );
+    }
+
+    #[test]
+    fn dp0dt_to_initial_velocity_satisfies_spectral_divergence() {
+        use super::dp0dt_to_initial_velocity;
+        use eunomia::Complex64;
+        use kwavers_math::fft::{fft_3d_array, KSpaceCalculator};
+        use leto::Array3;
+        use std::f64::consts::PI;
+
+        let [nx, ny, nz] = [16usize, 8, 8];
+        let spacing = [1e-3_f64, 1e-3, 1e-3];
+        let rho0 = 1000.0;
+        let c0 = 1500.0;
+        let amp = 5e6;
+
+        let mut dp0dt = Array3::<f64>::zeros([nx, ny, nz]);
+        for i in 0..nx {
+            let x = 2.0 * PI * (i as f64) / (nx as f64);
+            for j in 0..ny {
+                let y = 2.0 * PI * (j as f64) / (ny as f64);
+                for k in 0..nz {
+                    dp0dt[[i, j, k]] = amp * x.sin() * y.cos();
+                }
+            }
+        }
+
+        let (ux, uy, uz) = dp0dt_to_initial_velocity(&dp0dt, spacing, rho0, c0, false);
+        let kx = KSpaceCalculator::generate_k_vector(nx, spacing[0]);
+        let ky = KSpaceCalculator::generate_k_vector(ny, spacing[1]);
+        let kz = KSpaceCalculator::generate_k_vector(nz, spacing[2]);
+
+        let ux_hat = fft_3d_array(&ux);
+        let uy_hat = fft_3d_array(&uy);
+        let uz_hat = fft_3d_array(&uz);
+        let dp_hat = fft_3d_array(&dp0dt);
+
+        let inv_bulk = 1.0 / (rho0 * c0 * c0);
+        let mut max_err = 0.0_f64;
+        for i in 0..nx {
+            for j in 0..ny {
+                for k in 0..nz {
+                    let div_hat = Complex64::new(0.0, kx[i]) * ux_hat[[i, j, k]]
+                        + Complex64::new(0.0, ky[j]) * uy_hat[[i, j, k]]
+                        + Complex64::new(0.0, kz[k]) * uz_hat[[i, j, k]];
+                    let expected = -dp_hat[[i, j, k]] * inv_bulk;
+                    max_err = max_err.max((div_hat - expected).norm());
+                }
+            }
+        }
+        let scale = amp * inv_bulk * ((nx * ny * nz) as f64);
+        assert!(
+            max_err < 1e-11 * scale,
+            "spectral divergence mismatch: max_err={max_err}, scale={scale}"
         );
     }
 }
