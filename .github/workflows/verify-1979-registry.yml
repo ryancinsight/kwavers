@@ -23,7 +23,7 @@ jobs:
         run: |
           set -euo pipefail
           df -h .
-          taskset -cp $
+          grep Cpus_allowed_list /proc/self/status
           test "$(git hash-object Cargo.lock)" = 948e7dc20373dae36be28386aa185d90b0627f00
           cd "$RUNNER_TEMP"
           curl -fsSL --retry 3 https://index.crates.io/ap/ol/apollo-sht -o sht.jsonl
