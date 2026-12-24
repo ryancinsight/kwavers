@@ -142,10 +142,20 @@ where
         let t_data_var = var_col(&t_data_vec, &backend)?;
         let u_data_var = var_col(&u_data_vec, &backend)?;
 
+        let (t_min, t_max) = t_data_vec
+            .iter()
+            .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), &v| {
+                (lo.min(v), hi.max(v))
+            });
+        let (t_lo, t_hi) = if t_min.is_finite() && t_max.is_finite() && t_max > t_min {
+            (t_min, t_max)
+        } else {
+            (0.0_f32, 1.0_f32)
+        };
         let n_colloc = config.num_collocation_points;
         let (x_colloc, y_colloc) = self.geometry.sample_points(n_colloc);
         let t_colloc_vec: Vec<f32> = (0..n_colloc)
-            .map(|i| (i as f32 / n_colloc as f32) * 2.0 - 1.0)
+            .map(|i| t_lo + (t_hi - t_lo) * (i as f32 / n_colloc.max(1) as f32))
             .collect();
         let x_colloc_vec: Vec<f32> = x_colloc.iter().map(|&v| v as f32).collect();
         let y_colloc_vec: Vec<f32> = y_colloc.iter().map(|&v| v as f32).collect();
@@ -154,8 +164,16 @@ where
         let y_colloc_var = var_col(&y_colloc_vec, &backend)?;
         let t_colloc_var = var_col(&t_colloc_vec, &backend)?;
 
-        let (x_bc, y_bc, t_bc, u_bc) = self.generate_boundary_conditions(config, &backend)?;
-        let (x_ic, y_ic, t_ic, u_ic) = self.generate_initial_conditions(config, &backend)?;
+        let (x_bc, y_bc, t_bc, u_bc) =
+            self.generate_boundary_conditions(config, t_lo, t_hi, &backend)?;
+        let (x_ic, y_ic, t_ic, u_ic) = self.generate_initial_conditions(
+            &x_data_vec,
+            &y_data_vec,
+            &t_data_vec,
+            &u_data_vec,
+            t_lo,
+            &backend,
+        )?;
 
         for epoch in 0..epochs {
             // Var gradients accumulate across `backward()` calls (unlike the previous autograd path's
@@ -238,62 +256,34 @@ where
     fn generate_boundary_conditions(
         &self,
         _config: &PinnConfig2D,
+        t_lo: f32,
+        t_hi: f32,
         backend: &B,
     ) -> KwaversResult<(Var<f32, B>, Var<f32, B>, Var<f32, B>, Var<f32, B>)> {
         let n_bc = 50;
-        let mut x_bc = Vec::new();
-        let mut y_bc = Vec::new();
-        let mut t_bc = Vec::new();
-        let mut u_bc = Vec::new();
+        let mut x_bc = Vec::with_capacity(4 * n_bc);
+        let mut y_bc = Vec::with_capacity(4 * n_bc);
+        let mut t_bc = Vec::with_capacity(4 * n_bc);
+        let mut u_bc = Vec::with_capacity(4 * n_bc);
 
         let (x_min, x_max, y_min, y_max) = self.geometry.bounding_box();
+        let t_span = t_hi - t_lo;
+        let denom = (n_bc - 1) as f64;
 
-        // Bottom
-        for i in 0..n_bc {
-            let x = x_min + (x_max - x_min) * (i as f64) / (n_bc - 1) as f64;
-            let y = y_min;
-            let t = (i as f64) / (n_bc - 1) as f64;
-            let u = 0.0;
-            x_bc.push(x as f32);
-            y_bc.push(y as f32);
-            t_bc.push(t as f32);
-            u_bc.push(u as f32);
-        }
-
-        // Top
-        for i in 0..n_bc {
-            let x = x_min + (x_max - x_min) * (i as f64) / (n_bc - 1) as f64;
-            let y = y_max;
-            let t = (i as f64) / (n_bc - 1) as f64;
-            let u = 0.0;
-            x_bc.push(x as f32);
-            y_bc.push(y as f32);
-            t_bc.push(t as f32);
-            u_bc.push(u as f32);
-        }
-
-        // Left
-        for i in 0..n_bc {
-            let x = x_min;
-            let y = y_min + (y_max - y_min) * (i as f64) / (n_bc - 1) as f64;
-            let t = (i as f64) / (n_bc - 1) as f64;
-            let u = 0.0;
-            x_bc.push(x as f32);
-            y_bc.push(y as f32);
-            t_bc.push(t as f32);
-            u_bc.push(u as f32);
-        }
-
-        // Right
-        for i in 0..n_bc {
-            let x = x_max;
-            let y = y_min + (y_max - y_min) * (i as f64) / (n_bc - 1) as f64;
-            let t = (i as f64) / (n_bc - 1) as f64;
-            let u = 0.0;
-            x_bc.push(x as f32);
-            y_bc.push(y as f32);
-            t_bc.push(t as f32);
-            u_bc.push(u as f32);
+        for edge in 0..4 {
+            for i in 0..n_bc {
+                let s = i as f64 / denom;
+                let (x, y) = match edge {
+                    0 => (x_min + (x_max - x_min) * s, y_min), // Bottom
+                    1 => (x_min + (x_max - x_min) * s, y_max), // Top
+                    2 => (x_min, y_min + (y_max - y_min) * s), // Left
+                    _ => (x_max, y_min + (y_max - y_min) * s), // Right
+                };
+                x_bc.push(x as f32);
+                y_bc.push(y as f32);
+                t_bc.push(t_lo + t_span * s as f32);
+                u_bc.push(0.0);
+            }
         }
 
         Ok((
@@ -307,22 +297,37 @@ where
     #[allow(clippy::type_complexity)] // (x, y, t, u) initial-condition tensors, no cohesive grouping
     fn generate_initial_conditions(
         &self,
-        _config: &PinnConfig2D,
+        x_data: &[f32],
+        y_data: &[f32],
+        t_data: &[f32],
+        u_data: &[f32],
+        t_lo: f32,
         backend: &B,
     ) -> KwaversResult<(Var<f32, B>, Var<f32, B>, Var<f32, B>, Var<f32, B>)> {
-        let n_ic = 200;
-        let (x_ic, y_ic) = self.geometry.sample_points(n_ic);
-
-        let x_ic_vec: Vec<f32> = x_ic.iter().map(|&v| v as f32).collect();
-        let y_ic_vec: Vec<f32> = y_ic.iter().map(|&v| v as f32).collect();
-        let t_ic_vec: Vec<f32> = vec![0.0; n_ic];
-
-        let u_ic_vec: Vec<f32> = x_ic_vec
+        let tol = (t_data
             .iter()
-            .zip(y_ic_vec.iter())
-            .map(|(&x, &y)| (x as f64 * PI).sin() * (y as f64 * PI).sin())
-            .map(|v| v as f32)
-            .collect();
+            .fold(0.0_f32, |m, &t| m.max((t - t_lo).abs()))
+            * 1e-4)
+            .max(1e-12);
+        let mut x_ic_vec = Vec::new();
+        let mut y_ic_vec = Vec::new();
+        let mut t_ic_vec = Vec::new();
+        let mut u_ic_vec = Vec::new();
+        for i in 0..t_data.len() {
+            if (t_data[i] - t_lo).abs() <= tol {
+                x_ic_vec.push(x_data[i]);
+                y_ic_vec.push(y_data[i]);
+                t_ic_vec.push(t_data[i]);
+                u_ic_vec.push(u_data[i]);
+            }
+        }
+        if x_ic_vec.is_empty() && !x_data.is_empty() {
+            // Fall back to the earliest data slice rather than imposing an invented IC.
+            x_ic_vec.push(x_data[0]);
+            y_ic_vec.push(y_data[0]);
+            t_ic_vec.push(t_data[0]);
+            u_ic_vec.push(u_data[0]);
+        }
 
         Ok((
             var_col(&x_ic_vec, backend)?,
