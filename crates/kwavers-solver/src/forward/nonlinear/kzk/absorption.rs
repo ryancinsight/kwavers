@@ -53,6 +53,7 @@
 //! - Aanonsen SI et al. (1984). J. Acoust. Soc. Am. 75(3), 749–768.
 
 use super::absorption_compensation::{BackwardAbsorption, BackwardGain};
+use super::spectral_helpers::{attenuation_mask, power_law_bin_rates};
 use super::KZKConfig;
 use apollo::{fft_1d_complex_inplace, ifft_1d_complex_inplace};
 use kwavers_math::fft::Complex64;
@@ -86,6 +87,9 @@ pub struct KzkAbsorptionOperator {
     power: f64,
     /// Grid/medium configuration
     config: KZKConfig,
+    /// Per-bin power-law rates `α(f_k)` (Np/m) from
+    /// [`power_law_bin_rates`]; every mask is `exp(∓rate·|Δz|)`.
+    rates: Vec<f64>,
     /// Pre-computed attenuation mask `H`K` = exp(−α(f_k) · dz/2)`.
     ///
     /// Length nt.  Applied when `step_size ≈ config.dz / 2`.
@@ -126,31 +130,20 @@ impl KzkAbsorptionOperator {
 
         // Pre-compute h_mask for both step-size variants used in Strang splitting.
         // Theorem (mask independence): H[k] = exp(-α(f_k) · Δz) depends only on
-        // the attenuation profile and step_size, not on the field values.  Pre-
-        // computing both variants (dz/2 and dz) eliminates nt powf+exp evaluations
-        // per call and a Vec<f64> allocation per call.
-        let h_mask_half = Self::build_mask(
-            alpha0_np,
-            config.alpha_power,
-            config.nt,
-            config.dt,
-            config.dz * 0.5,
-        );
-        let h_mask_full = Self::build_mask(
-            alpha0_np,
-            config.alpha_power,
-            config.nt,
-            config.dt,
-            config.dz,
-        );
+        // the attenuation profile and step_size, not on the field values.  The
+        // per-bin rates α(f_k) are computed once (one powf per bin) and shared
+        // by both forward masks, any exact-length mask and the backward gain.
+        let rates = power_law_bin_rates(alpha0_np, config.alpha_power, config.nt, config.dt);
+        let h_mask_half = attenuation_mask(&rates, config.dz * 0.5);
+        let h_mask_full = attenuation_mask(&rates, config.dz);
 
         let backward_gain = match &config.backward_absorption {
             BackwardAbsorption::Attenuate => None,
             BackwardAbsorption::Compensate(compensation) => Some(BackwardGain::new(
                 compensation,
+                &rates,
                 alpha0_np,
                 config.alpha_power,
-                config.nt,
                 config.dt,
                 config.dz,
                 config.nz,
@@ -160,35 +153,12 @@ impl KzkAbsorptionOperator {
         Self {
             alpha0_np_per_m_per_hz_y: alpha0_np,
             power: config.alpha_power,
+            rates,
             h_mask_half,
             h_mask_full,
             backward_gain,
             config: config.clone(),
         }
-    }
-
-    /// Build the per-frequency attenuation mask H`K` = exp(−α(f_k) · step_size).
-    ///
-    /// ## Algorithm
-    ///
-    /// For each DFT bin k = 0..nt:
-    /// ```text
-    /// pos_k = k  if k ≤ nt/2,  else  nt − k      (fold negative freqs)
-    /// f_k   = pos_k / (nt · Δτ)                    (Hz)
-    /// H_k   = exp(−α₀ · f_k^y · step_size)         (dimensionless)
-    /// ```
-    /// DC bin (k=0) stays 1.0 (no attenuation at zero frequency).
-    fn build_mask(alpha0_np: f64, power: f64, nt: usize, dt: f64, step_size: f64) -> Vec<f64> {
-        let df = 1.0 / (nt as f64 * dt); // Δf = 1/(nt·Δτ)
-        let mut mask = vec![1.0_f64; nt];
-        for (k, elem) in mask.iter_mut().enumerate().skip(1) {
-            let pos_k = if k <= nt / 2 { k } else { nt - k };
-            let freq_hz = pos_k as f64 * df;
-            let alpha = alpha0_np * freq_hz.powf(power);
-            *elem = (-alpha * step_size).exp();
-        }
-        // k = 0 (DC) stays 1.0.
-        mask
     }
 
     /// Apply spectrally-resolved power-law absorption for one axial step `step_size` (m).
@@ -276,13 +246,7 @@ impl KzkAbsorptionOperator {
         } else if is_full {
             &self.h_mask_full
         } else {
-            exact_mask = Self::build_mask(
-                self.alpha0_np_per_m_per_hz_y,
-                self.power,
-                self.config.nt,
-                self.config.dt,
-                step_length,
-            );
+            exact_mask = attenuation_mask(&self.rates, step_length);
             &exact_mask
         };
 

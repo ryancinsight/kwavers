@@ -2,6 +2,7 @@
 //! compensation (#1841; Treeby, Zhang & Cox 2010, §3).
 
 use super::{AbsorptionCompensation, BackwardGain, BeyondBand, CompensationCutoff};
+use crate::forward::nonlinear::kzk::spectral_helpers::power_law_bin_rates;
 use kwavers_core::constants::DB_TO_NP;
 
 /// 0.5 dB/(cm·MHz^1.1) in Np/(m·Hz^1.1).
@@ -64,7 +65,8 @@ fn cumulative_gain_never_exceeds_the_cap() {
             beyond_band,
             ..AbsorptionCompensation::default()
         };
-        let gain = BackwardGain::new(&compensation, alpha0, power, nt, dt, dz, nz);
+        let rates = power_law_bin_rates(alpha0, power, nt, dt);
+        let gain = BackwardGain::new(&compensation, &rates, alpha0, power, dt, dz, nz);
         let df = 1.0 / (nt as f64 * dt);
         for (k, (&half, &full)) in gain.half.iter().zip(&gain.full).enumerate() {
             let cumulative = half.powi(2 * nz as i32);

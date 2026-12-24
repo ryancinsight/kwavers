@@ -51,6 +51,8 @@
 use kwavers_core::constants::DB_TO_NP;
 use kwavers_signal::{apodization_value, SignalWindowType};
 
+use super::spectral_helpers::folded_frequency_hz;
+
 /// How the KZK absorption sub-step acts during a backward (time-reversal)
 /// axial march (`PropagationDirection::Backward`, negative step).
 ///
@@ -210,27 +212,25 @@ pub(super) struct BackwardGain {
 }
 
 impl BackwardGain {
-    /// Build the gains for `nt` bins of spacing `1/(nt·dt)` over a grid of
-    /// `nz` steps of `dz`, with `α(f) = alpha0_np·f^power`.
+    /// Build the gains from the per-bin forward rates `α(f_k)`
+    /// ([`power_law_bin_rates`](super::spectral_helpers::power_law_bin_rates) for `α(f) = alpha0_np·f^power`, bin spacing
+    /// `1/(nt·dt)` with `nt = rates.len()`) over a grid of `nz` steps of `dz`.
     pub(super) fn new(
         compensation: &AbsorptionCompensation,
+        rates: &[f64],
         alpha0_np: f64,
         power: f64,
-        nt: usize,
         dt: f64,
         dz: f64,
         nz: usize,
     ) -> Self {
         let cutoff_hz = compensation.cutoff_hz(alpha0_np, power, nz as f64 * dz);
-        let df = 1.0 / (nt as f64 * dt);
-        let rate: Vec<f64> = (0..nt)
-            .map(|k| {
-                let pos_k = if k <= nt / 2 { k } else { nt - k };
-                if pos_k == 0 {
-                    return 0.0;
-                }
-                let frequency = pos_k as f64 * df;
-                compensation.weight(frequency, cutoff_hz) * alpha0_np * frequency.powf(power)
+        let nt = rates.len();
+        let rate: Vec<f64> = rates
+            .iter()
+            .enumerate()
+            .map(|(k, &alpha)| {
+                compensation.weight(folded_frequency_hz(k, nt, dt), cutoff_hz) * alpha
             })
             .collect();
         let half = Self::mask(&rate, 0.5 * dz);
