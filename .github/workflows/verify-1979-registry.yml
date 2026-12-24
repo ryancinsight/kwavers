@@ -1,196 +1,60 @@
-name: Compare staged and registry builds for Kwavers 1979
+name: Diagnose shared physics test failure for Kwavers 1979
 on:
   push:
     branches: ['verify/1979-sht-registry-767c4fa']
 permissions:
   contents: read
 jobs:
-  registry:
+  measure:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 35
     env:
-      CARGO_INCREMENTAL: '0'
       CARGO_PROFILE_TEST_OPT_LEVEL: '0'
       CARGO_PROFILE_TEST_DEBUG: '0'
-      CARGO_PROFILE_DEV_DEBUG: '0'
-      SHT_SHA256: 9c2b91c21fa14ca647f7ecdb142fbe518dd66ad05ee37e060eaac78530ae6da1
+      CARGO_INCREMENTAL: '0'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Check the crate against Apollo aa8edd5 and the live index
-        shell: bash
-        run: |
-          set -euo pipefail
-          df -h .
-          grep Cpus_allowed_list /proc/self/status
-          test "$(git hash-object Cargo.lock)" = 948e7dc20373dae36be28386aa185d90b0627f00
-          cd "$RUNNER_TEMP"
-          curl -fsSL --retry 3 https://index.crates.io/ap/ol/apollo-sht -o sht.jsonl
-          python3 - <<'PY'
-          import json, os
-          rec, = [r for r in map(json.loads,open('sht.jsonl')) if r['vers']=='0.14.0']
-          assert rec['yanked'] is False and rec['cksum']==os.environ['SHT_SHA256']
-          print(rec['name'],rec['vers'],rec['cksum'],rec['yanked'])
-          PY
-          curl -fsSL --retry 3 https://static.crates.io/crates/apollo-sht/apollo-sht-0.14.0.crate -o provider.crate
-          echo "$SHT_SHA256  provider.crate" | sha256sum -c -
-          tar -xzf provider.crate
-          cd apollo-sht-0.14.0
-          test "$(git hash-object src/lib.rs)" = 2bb3054afa71f90cdd0b13263355d6b778f19092
-          test "$(git hash-object src/infrastructure/kernel/spherical_harmonic.rs)" = 24b4950b388c3bcf5eddceccb4143f7a68d94a56
-          git hash-object src/lib.rs src/infrastructure/kernel/spherical_harmonic.rs
+          ref: 4edd0fabe043a655d1f0bd5fc53ae8373661377e
       - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
         with:
           toolchain: '1.97.0'
-          components: clippy
-      - name: Compare release-mode consumers
+      - name: Check trace completeness, resolution and an independent Hann projection
         shell: bash
-        env:
-          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
-          CARGO_PROFILE_RELEASE_LTO: 'false'
         run: |
           set -euo pipefail
-          rustc -Vv
-          cat > consumer.rs <<'RS'
-          #![allow(dead_code)]
-          use std::alloc::{GlobalAlloc, Layout, System};
-          use std::sync::atomic::{AtomicUsize,Ordering::Relaxed};
-          use std::hint::black_box;
-          static CALLS: AtomicUsize=AtomicUsize::new(0);
-          static BYTES: AtomicUsize=AtomicUsize::new(0);
-          struct Meter;
-          #[global_allocator]
-          static ALLOC:Meter=Meter;
-          fn record(n:usize){CALLS.fetch_add(1,Relaxed);BYTES.fetch_add(n,Relaxed);}
-          unsafe impl GlobalAlloc for Meter{
-              unsafe fn alloc(&self,l:Layout)->*mut u8{record(l.size());unsafe{System.alloc(l)}}
-              unsafe fn dealloc(&self,p:*mut u8,l:Layout){unsafe{System.dealloc(p,l)}}
-              unsafe fn alloc_zeroed(&self,l:Layout)->*mut u8{record(l.size());unsafe{System.alloc_zeroed(l)}}
-              unsafe fn realloc(&self,p:*mut u8,l:Layout,n:usize)->*mut u8{record(n);unsafe{System.realloc(p,l,n)}}
-          }
-          fn count<R>(f: impl FnOnce() -> R) -> (usize, usize) {
-              CALLS.store(0, Relaxed);
-              BYTES.store(0, Relaxed);
-              std::hint::black_box(f());
-              (CALLS.load(Relaxed), BYTES.load(Relaxed))
-          }
-          fn time<R>(n: usize, mut f: impl FnMut() -> R) -> f64 {
-              let t = std::time::Instant::now();
-              for _ in 0..n {black_box(f());}
-              t.elapsed().as_secs_f64() * 1e9 / n as f64
-          }
-          #[path = "crates/kwavers-physics/src/acoustics/mechanics/radiation_force/special.rs"]
-          mod physics;
-          #[path = "crates/kwavers-analysis/src/vortex/mod.rs"]
-          mod vortex;
-          use kwavers_math::fft::Complex64;
-          use kwavers_math::harmonics::{spherical_harmonic, Azimuth, PolarAngle};
-          use std::f64::consts::TAU;
-          fn main() {
-              let mut worst = 0.0_f64;
-              let mut seen = 0;
-              for l in 0..=85 {
-                  for m in -(l as isize)..=l as isize {
-                      for (t, p) in [(0.02,0.4),(0.73,-1.1),(1.57,2.9),(2.2,0.03),(3.1,-2.1)] {
-                          let a=spherical_harmonic(l,m,PolarAngle::from_radians(t),Azimuth::from_radians(p));
-                          let b=physics::spherical_harmonic(l,m as i32,t,p);
-                          let delta=(a-b).norm();
-                          assert!(delta.is_finite() && delta<1e-11);
-                          worst=worst.max(delta);
-                          seen+=1;
+          cat >> crates/kwavers-physics/src/analytical/cavitation/passive_dose/tests.rs <<'RS'
+          #[test]
+          fn emission_resolution_diagnostic_1979() {
+              fn inspect(label:&str, steps:usize, trace:&BubbleEmissionTrace) {
+                  let n=trace.emission.len();
+                  let dt=trace.time[1]-trace.time[0];
+                  let (freq,psd)=hann_windowed_power_spectrum(&trace.emission,dt,n);
+                  let b=decompose_emission_spectrum(&freq,&psd,1e6,0.1,0.0);
+                  let total=b.fundamental+b.subharmonic+b.ultraharmonic+b.broadband;
+                  let line=|hz:f64| {
+                      let (mut x,mut y)=(0.,0.);
+                      for (i,(&t,&v)) in trace.time.iter().zip(&trace.emission).enumerate() {
+                          let w=0.5-0.5*(std::f64::consts::TAU*i as f64/(n-1) as f64).cos();
+                          let (s,c)=(std::f64::consts::TAU*hz*t).sin_cos();
+                          x+=v*w*c; y+=v*w*s;
                       }
-                  }
-              }
-              assert_eq!(seen,36980);
-              eprintln!("Overlap {seen} signed complex cases, worst absolute difference {worst:e}");
-              println!("rings,angles,stage,allocations,bytes,trial,ns");
-              for (r,n) in [(1,64),(32,256),(80,360),(80,720)] {
-                  let field: Vec<_> = (0..r*n).map(|i| {
-                      let a=TAU*(i%n) as f64 / n as f64;
-                      let mag=(1+i/n) as f64/r as f64;
-                      Complex64::from_polar(0.9125_f64.sqrt()*mag,-2.0*a)
-                          + Complex64::from_polar(0.0875_f64.sqrt()*mag,3.0*a)
-                  }).collect();
-                  let (c,b)=count(||vortex::VortexWorkspace::new(n).unwrap());
-                  println!("{r},{n},create,{c},{b},0,");
-                  let mut ws=vortex::VortexWorkspace::new(n).unwrap();
-                  let mut run=|| {
-                      let out=ws.analyze(black_box(&field),Complex64::new(0.01,0.),-2).unwrap();
-                      assert!((out.purity-0.9125).abs()<1e-12);
-                      black_box(out.modal_fractions);
-                      black_box((out.winding,out.peak_ring,out.null_depth_db,out.purity))
+                      x*x+y*y
                   };
-                  let (c,b)=count(&mut run);
-                  let v=run();
-                  assert!((v.0.unwrap()+2.0).abs()<1e-12 && v.1==r-1 && v.2.is_finite());
-                  eprintln!("{r} x {n}: {v:?}");
-                  println!("{r},{n},first,{c},{b},0,");
-                  for k in 1..=21 {
-                      let (c,b)=count(&mut run);
-                      assert_eq!((c,b),(0,0));
-                      let ns=time((500000/(r*n)).max(5),&mut run);
-                      println!("{r},{n},warm,{c},{b},{k},{ns:.3}");
-                  }
+                  println!("PROBE {label} steps={steps} n={n} cycles={} converged={} max_compression={} max_mach={} bins={} band_fraction={} direct_half_over_fund={}",trace.time[n-1]*1e6, trace.converged,trace.max_compression,trace.max_mach,freq.iter().filter(|&&v|(v-5e5).abs()<=1e5).count(),b.subharmonic/total,line(5e5)/line(1e6));
+              }
+              let amp=PressureAmplitude::from_pascals(300.0e3);
+              let mut fc=base_drive(amp,2e-6);
+              inspect("free-original",0,&simulate_bubble_emission(&fc));
+              fc.n_cycles=10.;fc.n_out=5001;
+              inspect("free-matched",0,&simulate_bubble_emission(&fc));
+              for steps in [2000,4000,8000,16000,32000,64000,128000]{
+                  let mut sc=base_shell(amp,2e-6);
+                  sc.chi=0.25; sc.steps_per_cycle=steps;
+                  sc.n_out=if steps==2000 {4096} else {5000};
+                  inspect("coated",steps,&simulate_coated_bubble_emission(&sc));
               }
           }
           RS
-          compile_consumer() {
-            cargo build --locked --release -p kwavers-math -j 3
-            rustc --edition=2021 -C opt-level=3 -L dependency=target/release/deps --extern kwavers_math=target/release/libkwavers_math.rlib consumer.rs -o "$RUNNER_TEMP/$1"
-          }
-          cargo metadata --locked --format-version 1 --filter-platform x86_64-unknown-linux-gnu > "$RUNNER_TEMP/metadata.json"
-          python3 - <<'PY'
-          import os, pathlib, json, subprocess
-          tmp=pathlib.Path(os.environ["RUNNER_TEMP"])
-          pkg,=[p for p in json.load(open(tmp/'metadata.json'))['packages'] if p['name']=='apollo-sht']
-          assert pkg['source']=='registry+https://github.com/rust-lang/crates.io-index' and pkg['version']=='0.14.0'
-          subprocess.run(['diff','-rq',tmp/'apollo-sht-0.14.0/src',pathlib.Path(pkg['manifest_path']).parent/'src'],check=True)
-          PY
-          compile_consumer registry
-          git diff --exit-code -- Cargo.toml Cargo.lock
-          mkdir "$RUNNER_TEMP/reference"
-          git archive HEAD | tar -x -C "$RUNNER_TEMP/reference"
-          cp consumer.rs "$RUNNER_TEMP/reference/"
-          (
-            cd "$RUNNER_TEMP/reference"
-            # Rebuild only the reference with the prepublication combination.
-            python3 - <<'PY'
-          from pathlib import Path
-          p=Path("Cargo.toml")
-          s=p.read_text()
-          key='apollo-sht = { version = "0.14.0",'
-          assert s.count(key)==1
-          p.write_text(s.replace(key,'apollo-sht = { path = "../apollo-sht-0.14.0",'))
-          PY
-            cargo update -p apollo-fft@0.34.1 --precise 0.34.0
-            cargo tree --locked -p apollo-sht --depth 1
-            compile_consumer staged
-          )
-          python3 - <<'PY'
-          import csv,os,statistics as stats,subprocess
-          cpu=min(os.sched_getaffinity(0))
-          print('CPU',cpu)
-          arms=['staged','registry']
-          series={}
-          for i in range(-1,15):
-              for arm in (arms if i%2==0 else arms[::-1]):
-                  p=subprocess.run(['taskset','-c',str(cpu),os.environ['RUNNER_TEMP']+'/'+arm],check=True,capture_output=True,text=True)
-                  rows=list(csv.DictReader(p.stdout.splitlines()))
-                  if i==-1:
-                      print(arm,p.stderr)
-                      print([r for r in rows if r['stage']!='warm'])
-                      continue
-                  assert len(rows)==92
-                  for shape in dict.fromkeys((r['rings'],r['angles']) for r in rows):
-                      warm=[r for r in rows if r['stage']=='warm' and (r['rings'],r['angles'])==shape]
-                      assert len(warm)==21 and all(int(r['allocations'])==int(r['bytes'])==0 for r in warm)
-                      t=stats.median(float(r['ns']) for r in warm)
-                      series.setdefault(shape,[[],[]])[arms.index(arm)].append(t)
-          assert len(series)==4
-          for key,(base,new) in series.items():
-              assert len(base)==len(new)==15
-              delta=[100*(b/a-1) for a,b in zip(base,new)]
-              print('RESULT',key,'warm median ns',stats.median(base),stats.median(new),'paired percent quartiles',stats.quantiles(delta,method='inclusive'),'warm calls/bytes 0/0')
-              print('PAIRS',key,list(zip(base,new)))
-          PY
+          cargo test --locked -p kwavers-physics --lib emission_resolution_diagnostic_1979 -- --nocapture
