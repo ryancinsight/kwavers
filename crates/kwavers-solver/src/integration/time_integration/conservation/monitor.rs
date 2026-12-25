@@ -29,6 +29,30 @@ pub struct ConservationMonitor {
     tolerance: f64,
 }
 
+/// Per-cell total energy density used by [`ConservationMonitor::compute_total_energy`].
+///
+/// For non-isothermal media (`γ ≠ 1`), uses acoustic potential energy density
+/// `p² / (2ρc²)` rather than the broken ideal-gas formula `p / (γ - 1)`, which
+/// treated gauge acoustic pressure as absolute pressure (kwavers#1812).
+#[inline]
+pub(super) fn cell_total_energy_density(
+    p: f64,
+    vx: f64,
+    vy: f64,
+    vz: f64,
+    density: f64,
+    sound_speed: f64,
+    gamma: f64,
+) -> f64 {
+    let kinetic = 0.5 * density * vz.mul_add(vz, vx.mul_add(vx, vy * vy));
+    if (gamma - 1.0).abs() > 1e-9 {
+        let potential = p * p / (2.0 * density * sound_speed * sound_speed);
+        kinetic + potential
+    } else {
+        kinetic
+    }
+}
+
 impl ConservationMonitor {
     /// Create a new conservation monitor
     pub fn new(grid: &Grid) -> Self {
@@ -182,19 +206,15 @@ impl ConservationMonitor {
             let density = kwavers_medium::density_at(medium, x, y, z, &self.grid).into_base();
             let gamma = medium.gamma(x, y, z, &self.grid).into_base();
 
-            // Kinetic energy density
-            let kinetic = 0.5 * density * vz.mul_add(vz, vx.mul_add(vx, vy * vy));
-
-            // Internal energy density (ideal gas)
-            let gamma_minus_one = gamma - 1.0;
-            if gamma_minus_one.abs() > 1e-9 {
-                // Avoid division by zero for gamma = 1
-                let internal = p / gamma_minus_one;
-                total_energy += (kinetic + internal) * dv;
+            // Kinetic energy density + acoustic potential energy density for γ ≠ 1
+            // (see `cell_total_energy_density` for the kwavers#1812 rationale).
+            let sound_speed = if (gamma - 1.0).abs() > 1e-9 {
+                kwavers_medium::sound_speed_at(medium, x, y, z, &self.grid).into_base()
             } else {
-                // For gamma = 1 (isothermal), only kinetic energy
-                total_energy += kinetic * dv;
-            }
+                0.0
+            };
+            total_energy +=
+                cell_total_energy_density(p, vx, vy, vz, density, sound_speed, gamma) * dv;
         });
 
         total_energy

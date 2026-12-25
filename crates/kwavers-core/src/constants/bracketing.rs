@@ -26,6 +26,17 @@
 //! attenuation with absorption fraction 1.00 and the lowest specific heat,
 //! maximising skull temperature rise per unit incident energy).
 
+use aequitas::systems::si::quantities::{
+    Dimensionless, MassDensity, ReciprocalTime, SpecificHeatCapacity, ThermalConductivity,
+    Velocity,
+};
+use aequitas::systems::si::units::{
+    JoulePerKilogramKelvin, KilogramPerCubicMeter, MeterPerSecond, PerSecond, WattPerMeterKelvin,
+};
+
+/// Conversion factor from `mL/(min·kg)` to `m³/(s·kg)`: `1e-6 m³/mL / 60 s/min`.
+const ML_PER_MIN_KG_TO_M3_PER_S_KG: f64 = 1.0e-6 / 60.0;
+
 /// A named medium-property bracket variant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PropertyBracket {
@@ -90,6 +101,54 @@ pub struct TissuePropertySet {
     pub perfusion: f64,
     /// Absorbed share of total attenuation (dimensionless, [0, 1]).
     pub absorption_fraction: f64,
+}
+
+impl TissuePropertySet {
+    /// Sound speed as a typed SI [`Velocity`].
+    #[must_use]
+    pub fn sound_speed_typed(&self) -> Velocity<f64> {
+        Velocity::from_unit::<MeterPerSecond>(self.sound_speed)
+    }
+
+    /// Density as a typed SI [`MassDensity`].
+    #[must_use]
+    pub fn density_typed(&self) -> MassDensity<f64> {
+        MassDensity::from_unit::<KilogramPerCubicMeter>(self.density)
+    }
+
+    /// Attenuation power-law exponent `y` as a typed [`Dimensionless`] value.
+    #[must_use]
+    pub fn attenuation_power_typed(&self) -> Dimensionless<f64> {
+        Dimensionless::from_base(self.attenuation_power)
+    }
+
+    /// Thermal conductivity as a typed SI [`ThermalConductivity`].
+    #[must_use]
+    pub fn thermal_conductivity_typed(&self) -> ThermalConductivity<f64> {
+        ThermalConductivity::from_unit::<WattPerMeterKelvin>(self.thermal_conductivity)
+    }
+
+    /// Specific heat capacity as a typed SI [`SpecificHeatCapacity`].
+    #[must_use]
+    pub fn specific_heat_typed(&self) -> SpecificHeatCapacity<f64> {
+        SpecificHeatCapacity::from_unit::<JoulePerKilogramKelvin>(self.specific_heat)
+    }
+
+    /// Blood perfusion rate converted from `mL/(min·kg)` to SI volumetric rate `s⁻¹`.
+    ///
+    /// Uses `ω = perfusion [mL/(min·kg)] × ρ_tissue [kg/m³] × (10⁻⁶ m³/mL) / (60 s/min)`.
+    #[must_use]
+    pub fn perfusion_rate_typed(&self) -> ReciprocalTime<f64> {
+        ReciprocalTime::from_unit::<PerSecond>(
+            self.perfusion * self.density * ML_PER_MIN_KG_TO_M3_PER_S_KG,
+        )
+    }
+
+    /// Absorbed share of total attenuation as a typed [`Dimensionless`] value.
+    #[must_use]
+    pub fn absorption_fraction_typed(&self) -> Dimensionless<f64> {
+        Dimensionless::from_base(self.absorption_fraction)
+    }
 }
 
 /// Skull, liberal: low attenuation and low impedance (fast transmission),
@@ -218,5 +277,42 @@ mod tests {
         assert_eq!(d.attenuation, 13.3);
         assert_eq!(d.specific_heat, 1793.0);
         assert_eq!(d.density, 1850.0);
+    }
+
+    #[test]
+    fn typed_accessors_preserve_values_and_convert_perfusion_to_per_second() {
+        let brain = PropertyBracket::Default.brain();
+        assert_eq!(brain.sound_speed_typed().into_base(), brain.sound_speed);
+        assert_eq!(brain.density_typed().into_base(), brain.density);
+        assert_eq!(
+            brain.attenuation_power_typed().into_base(),
+            brain.attenuation_power
+        );
+        assert_eq!(
+            brain.thermal_conductivity_typed().into_base(),
+            brain.thermal_conductivity
+        );
+        assert_eq!(brain.specific_heat_typed().into_base(), brain.specific_heat);
+        assert_eq!(
+            brain.absorption_fraction_typed().into_base(),
+            brain.absorption_fraction
+        );
+
+        // 559 mL/(min·kg) * 1046 kg/m³ * 1e-6 m³/mL / 60 s/min ≈ 0.0097452333 s⁻¹
+        let expected_brain_w = 559.0 * 1046.0 * 1.0e-6 / 60.0;
+        assert!(
+            (brain.perfusion_rate_typed().into_base() - expected_brain_w).abs() < 1e-12,
+            "brain perfusion conversion mismatch"
+        );
+
+        let skull = PropertyBracket::Default.skull();
+        let expected_skull_w = 20.0 * 1850.0 * 1.0e-6 / 60.0;
+        assert!(
+            (skull.perfusion_rate_typed().into_base() - expected_skull_w).abs() < 1e-12,
+            "skull perfusion conversion mismatch"
+        );
+        assert!(
+            brain.perfusion_rate_typed().into_base() > skull.perfusion_rate_typed().into_base()
+        );
     }
 }

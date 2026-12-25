@@ -174,3 +174,33 @@ fn acoustic_energy_uses_each_cells_own_density_on_shifted_grid() {
     let expected = 1e6 / (2.0 * 4000.0 * 1500.0_f64.powi(2)) * dv;
     assert_relative_roundoff_eq(energy, expected, 8);
 }
+
+/// Regression test for kwavers#1812: for a gas medium (γ ≠ 1),
+/// `compute_total_energy` must treat `pressure` as gauge acoustic pressure
+/// (`p² / (2ρc²)`), not absolute ideal-gas pressure (`p / (γ - 1)`), so
+/// rarefaction (`p < 0`) stays positive and symmetric under `p → -p`.
+#[test]
+fn total_energy_for_gas_uses_acoustic_potential_energy_not_gauge_ideal_gas() {
+    let rho = 1.225_f64;
+    let c = 343.0_f64;
+    let gamma = 1.4_f64;
+    let p = 100.0_f64;
+
+    let e_pos = super::monitor::cell_total_energy_density(p, 0.0, 0.0, 0.0, rho, c, gamma);
+    let e_neg = super::monitor::cell_total_energy_density(-p, 0.0, 0.0, 0.0, rho, c, gamma);
+    let expected = p * p / (2.0 * rho * c * c);
+
+    assert!(e_pos > 0.0, "positive pressure energy must be positive");
+    assert_eq!(e_pos, e_neg);
+    assert!((e_pos - expected).abs() <= 1e-15 * expected);
+
+    // Kinetic energy is added cleanly.
+    let e_kin = super::monitor::cell_total_energy_density(p, 2.0, 0.0, 0.0, rho, c, gamma);
+    assert!((e_kin - (expected + 0.5 * rho * 4.0)).abs() <= 1e-14 * e_kin);
+
+    // Isothermal branch (γ = 1) remains kinetic-only.
+    assert_eq!(
+        super::monitor::cell_total_energy_density(p, 0.0, 0.0, 0.0, rho, c, 1.0),
+        0.0
+    );
+}
