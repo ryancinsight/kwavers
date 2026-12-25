@@ -400,6 +400,15 @@ mod tests {
         let err = ceus.update(&pressure, 0.0).unwrap_err();
         assert!(err.to_string().contains("transmit frequency"), "{err}");
 
+        for invalid in [0.0, -2.5e6, f64::NAN, f64::INFINITY] {
+            ceus.set_transmit_frequency(invalid);
+            let err = ceus.update(&pressure, 0.0).unwrap_err();
+            assert!(
+                err.to_string().contains("finite and > 0"),
+                "expected invalid frequency error for {invalid}, got {err}"
+            );
+        }
+
         ceus.set_transmit_frequency_typed(
             aequitas::systems::si::quantities::Frequency::from_base(2.5e6),
         );

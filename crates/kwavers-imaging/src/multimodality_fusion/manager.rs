@@ -318,14 +318,22 @@ mod tests {
             .register("aniso")
             .expect("anisotropic volumes with distinct origins must register cleanly");
 
-        let transform = &manager
+        let registration = manager
             .get_session("aniso")
             .unwrap()
             .transformation
             .as_ref()
-            .unwrap()
-            .matrix;
-        assert!(transform.iter().all(|v| v.is_finite()));
+            .unwrap();
+        assert!(registration.matrix.iter().all(|v| v.is_finite()));
+        assert_eq!(registration.registration_error_mm, None);
+        assert!(registration.registration_error_typed().is_none());
+        let ncc_deficit = registration
+            .ncc_deficit
+            .expect("ritk registration must populate ncc_deficit");
+        assert!(
+            ncc_deficit.is_finite() && (0.0..=2.0).contains(&ncc_deficit),
+            "unexpected ncc_deficit: {ncc_deficit}"
+        );
 
         let fused = manager.fuse("aniso").expect("fuse must succeed");
         assert_eq!(fused.shape(), [10, 8, 6]);
