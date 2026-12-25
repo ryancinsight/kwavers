@@ -21,12 +21,15 @@ use std::sync::Arc;
 
 mod checkpoint;
 mod construction;
+mod directivity;
 mod interface;
 mod source;
 mod staggered_density;
 pub mod thermal;
 #[cfg(test)]
 mod thermal_tests;
+
+pub use directivity::DirectionalSensorFilter;
 
 fn fill_rho_sum_dense(
     dest: &mut LetoArray3<f64>,
@@ -205,6 +208,9 @@ pub struct PSTDSolver {
     /// components reuse the same buffer sequentially, eliminating per-step
     /// `Array2` allocations in the bypass path.
     pub(crate) pml_bypass_plane_scratch: Array3<f64>,
+    /// Optional 2D k-space directional sensor filter (`None` when directivity
+    /// is unset or all sensors are omnidirectional — zero runtime overhead).
+    pub(crate) directional_filter: Option<DirectionalSensorFilter>,
 }
 
 impl PSTDSolver {
@@ -290,6 +296,48 @@ impl PSTDSolver {
         self.resize_pml_bypass_scratch();
     }
 
+    /// Configure per-sensor 2D k-space directional filtering (`kSensorDirectivity`).
+    ///
+    /// Sensors sharing the same `(angle, pattern, size)` profile are grouped so
+    /// each unique profile requires only one 2D inverse FFT per step. If all
+    /// sensors are omnidirectional, the filter is cleared (`None`) so the
+    /// zero-overhead unfiltered recording path remains active.
+    ///
+    /// # Errors
+    /// - Returns [`kwavers_core::error::KwaversError::FeatureNotAvailable`] if `grid.nz != 1`.
+    /// - Returns [`kwavers_core::error::KwaversError::InvalidInput`] if
+    ///   `directivities.len() != self.sensor_indices().len()`.
+    pub fn set_sensor_directivity(
+        &mut self,
+        directivities: &[kwavers_receiver::SensorDirectivity],
+    ) -> KwaversResult<()> {
+        let shape = (self.grid.nx, self.grid.ny, self.grid.nz);
+        let spacing = (self.grid.dx, self.grid.dy);
+        let indices = self.sensor_recorder.sensor_indices();
+        self.directional_filter =
+            DirectionalSensorFilter::try_new(shape, spacing, indices, directivities)?;
+        Ok(())
+    }
+
+    /// Clear any configured directional sensor filter and revert to
+    /// omnidirectional recording.
+    pub fn clear_sensor_directivity(&mut self) {
+        self.directional_filter = None;
+    }
+
+    /// Record the current pressure field, applying 2D k-space directional
+    /// filtering only when configured.
+    #[inline]
+    pub(crate) fn record_pressure_step(&mut self) -> KwaversResult<()> {
+        if let Some(ref mut filter) = self.directional_filter {
+            let values = filter.apply(&self.fields.p);
+            self.sensor_recorder
+                .record_step_values(&self.fields.p, values)
+        } else {
+            self.sensor_recorder.record_step(&self.fields.p)
+        }
+    }
+
     /// Pressure field.
     #[must_use]
     pub fn pressure_field(&self) -> &leto::Array3<f64> {
@@ -315,7 +363,7 @@ impl PSTDSolver {
             && self.source_handler.has_initial_pressure()
             && self.sensor_recorder.recorded_sample_count() == 0
         {
-            self.sensor_recorder.record_step(&self.fields.p)?;
+            self.record_pressure_step()?;
             if self.sensor_recorder.needs_velocity() {
                 self.sensor_recorder.record_velocity_step(
                     &self.fields.ux,
@@ -420,6 +468,7 @@ impl std::fmt::Debug for PSTDSolver {
                 "pml_bypass_plane_scratch",
                 &self.pml_bypass_plane_scratch.shape(),
             )
+            .field("directional_filter", &self.directional_filter.is_some())
             .finish()
     }
 }

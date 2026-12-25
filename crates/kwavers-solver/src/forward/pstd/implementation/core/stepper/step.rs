@@ -81,7 +81,7 @@ impl PSTDSolver {
         // from the already-damped density, so no additional boundary
         // application is needed here.
 
-        self.sensor_recorder.record_step(&self.fields.p)?;
+        self.record_pressure_step()?;
         if self.sensor_recorder.needs_velocity() {
             self.sensor_recorder.record_velocity_step(
                 &self.fields.ux,
@@ -114,7 +114,7 @@ impl PSTDSolver {
         let result = self.propagate_second_order(dt, &mut ops);
         self.kspace_operators = Some(ops);
         result?;
-        self.sensor_recorder.record_step(&self.fields.p)?;
+        self.record_pressure_step()?;
         self.time_step_index += 1;
         Ok(())
     }

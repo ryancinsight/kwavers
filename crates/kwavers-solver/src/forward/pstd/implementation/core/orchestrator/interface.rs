@@ -27,6 +27,11 @@ impl crate::interface::Solver for PSTDSolver {
                 "Cannot add pressure sensors after recording starts".to_owned(),
             ));
         }
+        if self.directional_filter.is_some() {
+            return Err(KwaversError::InvalidInput(
+                "Cannot add pressure sensors after configuring sensor directivity; call clear_sensor_directivity() first".to_owned(),
+            ));
+        }
         let indices: Vec<_> = sensor
             .points()
             .iter()
