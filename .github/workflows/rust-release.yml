@@ -77,6 +77,12 @@ jobs:
       semver-baseline-source: locked-registry
       cohort-json: >-
         {
+          "kwavers-core": "6.1.0",
+          "kwavers-signal": "6.1.0",
+          "kwavers-receiver": "6.1.0",
+          "kwavers-transducer": "7.1.0",
+          "kwavers-physics": "7.1.0",
+          "kwavers-solver": "7.1.0",
           "kwavers-driver": "0.7.0",
           "kwavers-phantom": "6.0.0",
           "kwavers-analysis": "8.0.0",
