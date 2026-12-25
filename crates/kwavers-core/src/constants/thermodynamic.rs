@@ -277,6 +277,15 @@ pub const WATER_ANTOINE_B: f64 = 1730.63;
 /// Antoine C coefficient for water vapor pressure (°C).
 pub const WATER_ANTOINE_C: f64 = 233.426;
 
+/// Water saturation pressure in pascals from the 1–100 °C Antoine fit.
+/// Callers own the choice of model outside that temperature range.
+#[inline]
+#[must_use]
+pub fn water_antoine_pressure_pa(t_celsius: f64) -> f64 {
+    let log_p_mmhg = WATER_ANTOINE_A - WATER_ANTOINE_B / (WATER_ANTOINE_C + t_celsius);
+    10.0_f64.powf(log_p_mmhg) * super::numerical::MMHG_TO_PA
+}
+
 /// Emissivity of water vapor in collapsing acoustic cavitation bubbles (dimensionless).
 ///
 /// Value: 0.1 — lower bound per single-bubble sonoluminescence observations.
@@ -305,6 +314,20 @@ mod tests {
     use crate::constants::tissue_thermal::{
         DC_DT_SOFT_TISSUE, DRHO_DT_SOFT_TISSUE, RHO_C_SOFT_TISSUE, SPECIFIC_HEAT_TISSUE,
     };
+
+    #[test]
+    fn antoine_matches_high_precision_references() {
+        // Decimal evaluation of the published coefficients and exact mmHg fraction.
+        for (temperature, expected) in [
+            (1.0, 651.325_620_905_549_6),
+            (20.0, 2_329.575_683_822_607_5),
+            (37.0, 6_259.931_149_509_713),
+            (100.0, 101_336.529_378_667_59),
+        ] {
+            let actual = super::water_antoine_pressure_pa(temperature);
+            assert!((actual - expected).abs() <= 1e-12 * expected);
+        }
+    }
 
     #[test]
     fn test_rho_c_is_density_times_specific_heat() {

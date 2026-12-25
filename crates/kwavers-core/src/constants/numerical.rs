@@ -227,8 +227,11 @@ pub const MPA_TO_PA: f64 = 1e6;
 /// Conversion from cm to m
 pub const CM_TO_M: f64 = 0.01;
 
-/// Conversion from mmHg to Pa (1 mmHg = 133.322 Pa, NIST definition).
-pub const MMHG_TO_PA: f64 = 133.322;
+use aequitas::systems::si::{dimensions::Pressure, units::MillimeterOfMercury};
+use aequitas::unit::LinearUnit;
+
+/// Conventional millimetres of mercury to pascals, distinct from Torr.
+pub const MMHG_TO_PA: f64 = <MillimeterOfMercury as LinearUnit<Pressure>>::SCALE;
 
 /// Conversion factor from joules to electronvolts [eV/J].
 ///
@@ -401,6 +404,13 @@ pub const DEFAULT_DIAGONAL_LOADING: f64 = 1e-6;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn conventional_mercury_scale_matches_the_exact_fraction() {
+        let expected = 26_664_477_483.0_f64 / 200_000_000.0;
+        assert_eq!(MMHG_TO_PA.to_bits(), expected.to_bits());
+        assert_ne!(MMHG_TO_PA.to_bits(), (101_325.0_f64 / 760.0).to_bits());
+    }
 
     #[test]
     fn test_cfl_3d_below_theoretical_limit() {
