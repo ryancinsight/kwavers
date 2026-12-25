@@ -17,7 +17,9 @@ fn blood_and_tumor_apply_absorption_once() {
             let blood = compute_blood_properties(nm, saturation).unwrap();
             let tumor = compute_tumor_properties(nm, saturation).unwrap();
             assert!((blood.absorption_coefficient() - expected).abs() < 1e-10);
-            assert!((tumor.absorption_coefficient() - (0.1 * expected + 0.5)).abs() < 1e-10);
+            assert!((tumor.absorption_coefficient() - (0.1 * expected + 50.0)).abs() < 1e-10);
+            assert!((blood.scattering_coefficient() - 20_000.0).abs() < 1e-10);
+            assert!((tumor.scattering_coefficient() - 12_000.0).abs() < 1e-10);
         }
     }
 }

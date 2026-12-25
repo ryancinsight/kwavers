@@ -100,14 +100,16 @@ impl PhotoacousticOpticalProperties {
     /// physically valid.
     pub fn blood(wavelength: f64) -> Result<OpticalPropertyData, String> {
         Self::validate_wavelength(wavelength)?;
-        let absorption = if wavelength < 600.0 {
+        // Empirical absorption in cm⁻¹, converted to SI m⁻¹ (×100).
+        let absorption_cm = if wavelength < 600.0 {
             (wavelength - 400.0).mul_add(0.5, 100.0)
         } else {
             (wavelength - 600.0).mul_add(-0.1, 50.0)
         };
-        let absorption = absorption.max(0.0_f64);
+        let absorption = absorption_cm.max(0.0_f64) * 100.0;
 
-        OpticalPropertyData::new(absorption, 150.0, 0.95, REFRACTIVE_INDEX_SOFT_TISSUE)
+        // Blood scattering in SI m⁻¹ (150 cm⁻¹ = 15_000 m⁻¹).
+        OpticalPropertyData::new(absorption, 15_000.0, 0.95, REFRACTIVE_INDEX_SOFT_TISSUE)
     }
 
     /// Evaluate the soft-tissue optical-property model at `wavelength_nm`.
@@ -118,12 +120,11 @@ impl PhotoacousticOpticalProperties {
     /// physically valid.
     pub fn soft_tissue(wavelength: f64) -> Result<OpticalPropertyData, String> {
         Self::validate_wavelength(wavelength)?;
-        OpticalPropertyData::new(
-            wavelength.mul_add(0.001, 0.1),
-            wavelength.mul_add(0.1, 100.0),
-            0.8,
-            REFRACTIVE_INDEX_SOFT_TISSUE,
-        )
+        // Convert cm⁻¹ empirical model to SI m⁻¹ (×100); scattering decreases
+        // with wavelength as λ^-1.2 (Jacques 2013, Phys. Med. Biol. 58 R37).
+        let mu_a = wavelength.mul_add(0.001, 0.1) * 100.0;
+        let mu_s = 15_000.0 * (600.0 / wavelength).powf(1.2);
+        OpticalPropertyData::new(mu_a, mu_s, 0.8, REFRACTIVE_INDEX_SOFT_TISSUE)
     }
 
     /// Evaluate the tumor optical-property model at `wavelength_nm`.
@@ -134,12 +135,11 @@ impl PhotoacousticOpticalProperties {
     /// physically valid.
     pub fn tumor(wavelength: f64) -> Result<OpticalPropertyData, String> {
         Self::validate_wavelength(wavelength)?;
-        OpticalPropertyData::new(
-            wavelength.mul_add(0.01, 5.0),
-            wavelength.mul_add(0.15, 120.0),
-            0.85,
-            REFRACTIVE_INDEX_SOFT_TISSUE,
-        )
+        // Convert cm⁻¹ empirical model to SI m⁻¹ (×100); scattering decreases
+        // with wavelength as λ^-1.2 (Jacques 2013).
+        let mu_a = wavelength.mul_add(0.01, 5.0) * 100.0;
+        let mu_s = 18_000.0 * (600.0 / wavelength).powf(1.2);
+        OpticalPropertyData::new(mu_a, mu_s, 0.85, REFRACTIVE_INDEX_SOFT_TISSUE)
     }
 }
 
@@ -259,6 +259,16 @@ mod tests {
 
         assert!(blood.absorption_coefficient() > tissue.absorption_coefficient());
         assert!(tumor.absorption_coefficient() > tissue.absorption_coefficient());
+        // SI unit checks (m⁻¹, not cm⁻¹)
+        assert!(blood.scattering_coefficient() >= 10_000.0);
+        assert!(tissue.scattering_coefficient() >= 10_000.0);
+        assert!(tumor.scattering_coefficient() >= 10_000.0);
+        assert!(tissue.absorption_coefficient() > 50.0);
+        // Scattering decreases with wavelength (Jacques 2013).
+        let tissue_532 = PhotoacousticOpticalProperties::soft_tissue(532.0).unwrap();
+        let tumor_532 = PhotoacousticOpticalProperties::tumor(532.0).unwrap();
+        assert!(tissue.scattering_coefficient() < tissue_532.scattering_coefficient());
+        assert!(tumor.scattering_coefficient() < tumor_532.scattering_coefficient());
         assert_eq!(blood.anisotropy(), 0.95);
         assert_eq!(tissue.anisotropy(), 0.8);
         assert_eq!(tumor.anisotropy(), 0.85);
