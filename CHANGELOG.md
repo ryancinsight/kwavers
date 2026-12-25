@@ -15,9 +15,10 @@
   [source changes](https://github.com/ryancinsight/kwavers/compare/ebc3d44fa63a78cc073f4eedec2b7773798ca747...main)
   and recompute stored results.
   - **Therapy stops.** `SafetyController` reports `Stop` as soon as any hard
-    limit is exceeded and keeps reporting it until monitoring restarts. From the
-    next step on, the session applies no acoustic pressure; the caller checks
-    `should_stop()` to end it. Before, a margin on another limit could turn that
+    limit is exceeded and keeps reporting it until monitoring restarts. The
+    session then delivers no more lithotripsy shock waves, which used to continue
+    after a stop, and its acoustic field is zero from the next step on. The caller
+    checks `should_stop()` to end the session. Before, a margin on another limit could turn that
     stop into `ReducePower` or `Warning`, and a stop that followed a warning was
     not kept. The warning margins are the same.
   - **Therapy heating.** Session heating uses an absorption of 5.76 Np/m

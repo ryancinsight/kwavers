@@ -150,6 +150,14 @@ impl TherapyIntegrationOrchestrator {
     /// approximation); otherwise the solver falls back to a collimated KZK
     /// beam.
     ///
+    /// ## Safety stop
+    ///
+    /// The step that first exceeds a hard limit has already applied its acoustic field. From the
+    /// next step on the field is zero. Lithotripsy delivers no further shock waves, beginning
+    /// with the step that detects the stop. A power reduction halves the acoustic field but does
+    /// not change the shock waves. Time still advances, so end the session when
+    /// [`Self::should_stop`] returns true.
+    ///
     /// # Errors
     ///
     /// Returns error if any physics subsystem fails
@@ -288,8 +296,13 @@ impl TherapyIntegrationOrchestrator {
         }
 
         if let Some(ref mut simulator) = self.lithotripsy_simulator {
-            let progress = lithotripsy::execute_lithotripsy_step(simulator, &corrected_field, dt)?;
-            self.session_state.progress = progress;
+            // The simulator generates its own shock waves, so the power factor applied to the
+            // acoustic field above does not reach them. A stop holds them back here.
+            self.session_state.progress = if self.safety_controller.should_stop() {
+                lithotripsy::treatment_progress(simulator)
+            } else {
+                lithotripsy::execute_lithotripsy_step(simulator, &corrected_field, dt)?
+            };
         }
 
         // NOTE: safety_metrics.{thermal_index, mechanical_index, temperature_rise} are set
