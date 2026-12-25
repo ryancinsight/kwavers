@@ -156,3 +156,30 @@ fn test_stability_uses_configured_medium_sound_speed() {
     assert_eq!(water.test_stability_pstd(dt_pstd).unwrap(), 0.0);
     assert!(bone.test_stability_pstd(dt_pstd).unwrap() > 0.0);
 }
+
+#[test]
+fn test_pstd_kappa_sinc_eliminates_homogeneous_phase_error() {
+    let v = default_validator();
+    let c0 = SOUND_SPEED_WATER_SIM;
+    let dx = v.grid.dx;
+    let dt = 0.3 * dx / c0;
+    let k = std::f64::consts::PI / (10.0 * dx);
+    let omega = c0 * k;
+    let err = v.compute_phase_error(&(), k, omega, dt).unwrap();
+    assert!(
+        err < 1e-12,
+        "PSTD κ=sinc dispersion error in homogeneous medium must be ~0, got {err:.3e}"
+    );
+}
+
+#[test]
+fn test_validate_conservation_returns_feature_not_available() {
+    let v = default_validator();
+    let err = v
+        .validate_conservation()
+        .expect_err("validate_conservation must not return fabricated literals");
+    assert!(
+        err.to_string().contains("not wired") || err.to_string().contains("Feature"),
+        "unexpected error: {err}"
+    );
+}
