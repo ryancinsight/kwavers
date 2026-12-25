@@ -159,11 +159,6 @@ def build_phased_source_mask_and_signals(kgrid, transducer, not_transducer, inpu
     the returned signal rows are reordered into C-order so each voxel gets the
     correct delayed drive waveform inside pykwavers.
     """
-    fnx = int(GRID_SIZE_POINTS.x) + 2 * int(PML_SIZE.x)
-    fny = int(GRID_SIZE_POINTS.y) + 2 * int(PML_SIZE.y)
-    fnz = int(GRID_SIZE_POINTS.z) + 2 * int(PML_SIZE.z)
-    nt = int(kgrid.Nt)
-
     active_coords = c_order_active_voxel_coords(not_transducer)
     mask = build_phased_source_mask(active_coords)
     ux_signals = build_phased_velocity_signals(kgrid, not_transducer, input_signal, active_coords)
@@ -591,6 +586,9 @@ def run_debug_probe(kgrid, medium, transducer, not_transducer, input_signal, arg
     active_coords = c_order_active_voxel_coords(not_transducer)
     mask = build_phased_source_mask(active_coords)
     ux_signals = build_phased_velocity_signals(kgrid, not_transducer, input_signal, active_coords)
+    # kwavers applies 2*c0*dt/dx internally for additive velocity sources
+    # (commit caabc640), so no Python-side transducer scale is applied.
+    transducer_scale = 1.0
     expected_sensor_points = int(not_transducer.number_active_elements * transducer.element_width * transducer.element_length)
     print(
         f"[debug_probe] drive stats: n_voxels={ux_signals.shape[0]}, nt={ux_signals.shape[1]}, "
