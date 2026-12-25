@@ -25,6 +25,9 @@ use std::collections::HashMap;
 use std::f64::consts::PI;
 use std::sync::Arc;
 
+/// A recorded grid point: `(recorder_row, i, j)`.
+type RecordedPoint = (usize, usize, usize);
+
 /// Canonical hashable key for grouping identical directivity profiles.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct DirectivityKey {
@@ -63,7 +66,7 @@ impl DirectivityKey {
 #[derive(Debug)]
 struct DirectivityGroup {
     /// `(recorder_row, i, j)` triples sharing this directivity profile.
-    sensors: Vec<(usize, usize, usize)>,
+    sensors: Vec<RecordedPoint>,
     /// Precomputed even real filter `H(kx, ky)` of shape `[nx, ny]`.
     filter: Array2<f64>,
 }
@@ -75,7 +78,7 @@ pub struct DirectionalSensorFilter {
     fft: Arc<Fft2d>,
     groups: Vec<DirectivityGroup>,
     /// Omnidirectional sensors `(recorder_row, i, j)` sampled directly (no FFT).
-    omni_sensors: Vec<(usize, usize, usize)>,
+    omni_sensors: Vec<RecordedPoint>,
     // Reusable scratch buffers (zero per-step allocations).
     slice_buf: Array2<f64>,
     p_hat: Array2<Complex64>,
@@ -93,7 +96,7 @@ impl std::fmt::Debug for DirectionalSensorFilter {
             .field("num_groups", &self.groups.len())
             .field("num_omni_sensors", &self.omni_sensors.len())
             .field("num_sensors", &self.sample_buf.len())
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
@@ -141,7 +144,7 @@ impl DirectionalSensorFilter {
 
         let mut omni_sensors = Vec::new();
         let mut group_map: HashMap<DirectivityKey, usize> = HashMap::new();
-        let mut group_specs: Vec<(SensorDirectivity, Vec<(usize, usize, usize)>)> = Vec::new();
+        let mut group_specs: Vec<(SensorDirectivity, Vec<RecordedPoint>)> = Vec::new();
 
         for (row, (&(i, j, k), &profile)) in
             sensor_indices.iter().zip(directivities.iter()).enumerate()

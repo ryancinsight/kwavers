@@ -9,29 +9,43 @@
   source, receiver and imaging 6, and medium, transducer, physics and solver 7.
   Facade 6.0.0 still resolved the previous versions. Upgrade all kwavers crates
   together, because grid, medium and solver types from two majors do not mix.
-- [major] Optical coefficients that were still in cm⁻¹ are now in m⁻¹ (#1296),
-  so some results change by a factor of 100 without a compile error.
-  `kwavers-phantom` blood scattering is 20,000 m⁻¹ instead of 200, tumour
-  scattering 12,000 instead of 120 and the tumour background absorption 50
-  instead of 0.5. Photoacoustic pressures that `kwavers-simulation` computes from
-  the built-in tissue models are 100 times larger, because they were 100 times
-  too small. Remove any correction for this.
-- [major] `kwavers-analysis`: Doppler settings take Aequitas quantities
-  (`Frequency`, `Angle`, `Length`, `Velocity`) instead of bare `f64`, and the
-  velocity helpers return `KwaversResult`. `classify_liver_fibrosis` returns an
-  `Option`. The ultrasound localization microscopy `accumulate` methods take
-  `PhysicalTrack` values, made with `BubbleTrack::to_physical`.
-  `time_delay_crlb_std` takes the bandwidth as a fourth argument.
+- **Results that change:**
+  - Optical coefficients that were still in cm⁻¹ are now in m⁻¹ (#1296). Existing
+    code still compiles. `kwavers-phantom` blood scattering is 20,000 m⁻¹ instead
+    of 200, tumour scattering 12,000 instead of 120 and the tumour background
+    absorption 50 instead of 0.5. With the built-in tissue models, photoacoustic pressures from
+    a supplied fluence are 100 times larger. Where `kwavers-simulation` computes
+    the fluence, light also falls off faster with depth. Recompute stored results
+    and remove any correction for the old units.
+  - Liver fibrosis staging uses other cut-offs, from preliminary supersonic
+    shear imaging data (Bavu), and no longer separates F0 from F1.
+    `kwavers-analysis` stages at shear moduli of 3.04, 3.36 and 4.43 kPa instead
+    of 1.7, 2.9, 4.8 and 9.0. `kwavers-therapy` stages at the equal Young's moduli
+    of 9.12, 10.08 and 13.30 kPa instead of 6.5, 8.5 and 11.0, and compares the
+    median instead of the mean. The same measurement can get another stage: a
+    shear modulus of 4.5 kPa was F2 and is now F4.
+- [major] `kwavers-analysis`: Doppler and ultrasound localization microscopy
+  settings (`SuperResConfig`, `VelocityMapConfig`) take Aequitas quantities
+  instead of bare `f64`, and the Doppler velocity helpers return `KwaversResult`.
+  `WallFilter::new` takes the pulse repetition frequency. The microscopy
+  `accumulate` methods take `PhysicalTrack` values, made with
+  `BubbleTrack::to_physical`. `classify_liver_fibrosis` returns an `Option`, with
+  `FibrosisStage::F0F1` in place of `F0` and `F1`. `time_delay_crlb_std`,
+  `time_delay_crlb_variance` and `strain_crlb_std` also take the bandwidth.
 - [major] `kwavers-diagnostics`: workflow results report confidence, GPU use and
   memory as `Option` and use a `QualityMetrics` struct instead of a string map.
+  `pa_peak_projection` replaces `photoacoustic_result`. `reconstruct_pa_image`,
+  `compute_pa_snr` and `calculate_confidence_score` are removed.
 - [major] `kwavers-therapy`: the fibrosis `stage` is an `Option`, and
-  `VolumeGeometry` replaces the scalar `spacing_m`.
+  `LiverFibrosisStage` gains `median_stiffness_kpa`. `calculate_max_mi` and
+  `calculate_depth_profile` take the depth axis and typed plane depths.
 - [major] `kwavers-gpu`: `GpuThermalAcousticConfig` gains `c_p` and `c_b`, and
   `PstdRunInputs` gains `velocity_drive`. Struct literals must supply them.
 - [major] `kwavers-simulation`: `universal_back_projection` replaces
-  `time_reversal_reconstruction`. `CEUSOrchestrator::update` needs a transmit
-  frequency from `with_transmit_frequency` or `set_transmit_frequency`. It no
-  longer assumes 1 MHz.
+  `time_reversal_reconstruction`, and `TherapyCalculator::new` returns a
+  `KwaversResult`. The BEM solver and `CEUSOrchestrator::update` refuse to run
+  without a frequency. For the latter, set it with `with_transmit_frequency` or
+  `set_transmit_frequency`; it no longer assumes 1 MHz.
 - Provider changes merged after the solver 7.0.0 release, such as
   `SensorDirectivity`, are not in this release. They ship with the next provider
   versions.
