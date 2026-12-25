@@ -23,8 +23,8 @@
 //! attention principle discussed in multimodal medical-image fusion reviews
 //! while keeping all weights derived from input data and quality metadata.
 
-use super::MultiModalFusion;
 use super::registration::fused_coordinates;
+use super::MultiModalFusion;
 use crate::acoustics::imaging::fusion::types::{FusedImageResult, RegisteredModality};
 use kwavers_core::error::{KwaversError, KwaversResult};
 use leto::Array3;

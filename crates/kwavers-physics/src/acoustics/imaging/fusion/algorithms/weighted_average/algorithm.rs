@@ -1,5 +1,5 @@
-use crate::acoustics::imaging::fusion::algorithms::MultiModalFusion;
 use crate::acoustics::imaging::fusion::algorithms::registration::fused_coordinates_from_modality;
+use crate::acoustics::imaging::fusion::algorithms::MultiModalFusion;
 use crate::acoustics::imaging::fusion::registration::{
     FusionBenchmarkCase, FusionValidationCase, RitkRegistrationEngine,
 };
