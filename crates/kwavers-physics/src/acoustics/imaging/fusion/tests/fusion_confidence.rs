@@ -18,6 +18,8 @@ fn test_confidence_map_generation() {
         types::RegisteredModality {
             data: Array3::from_elem(shape, 2.0),
             quality_score: 0.9,
+            spacing: None,
+            origin: None,
         },
     );
 
@@ -61,6 +63,8 @@ fn test_uncertainty_quantification_enabled() {
         types::RegisteredModality {
             data: Array3::from_elem(shape, 2.0),
             quality_score: 0.8,
+            spacing: None,
+            origin: None,
         },
     );
 
@@ -93,6 +97,8 @@ fn test_uncertainty_quantification_disabled() {
         types::RegisteredModality {
             data: Array3::from_elem(shape, 2.0),
             quality_score: 0.8,
+            spacing: None,
+            origin: None,
         },
     );
 

@@ -231,10 +231,19 @@ def build_full_medium_arrays(sound_speed_map: np.ndarray, density_map: np.ndarra
     return ss_full, rho_full
 
 
-def run_kwave_phased_array(medium, kgrid, not_transducer, steering_angles, use_gpu: bool, cache_tag: str):
+def run_kwave_phased_array(
+    medium,
+    kgrid,
+    not_transducer,
+    steering_angles,
+    use_gpu: bool,
+    cache_tag: str,
+    *,
+    use_cache: bool = True,
+):
     """Run the k-wave-python reference phased-array scan-line loop."""
     cache_path = DEFAULT_OUTPUT_DIR / f"us_bmode_phased_array_kwave_{cache_tag}.npz"
-    if cache_path.exists():
+    if use_cache and cache_path.exists():
         cached = np.load(cache_path)
         return cached["scan_lines"], float(cached["runtime_s"])
 
@@ -274,10 +283,12 @@ def run_pykwavers_phased_array(
     steering_angles,
     use_gpu: bool,
     cache_tag: str,
+    *,
+    use_cache: bool = True,
 ):
     """Run the pykwavers phased-array scan-line loop with identical beamforming/post-beamforming."""
     cache_path = DEFAULT_OUTPUT_DIR / f"us_bmode_phased_array_pykwavers_{cache_tag}.npz"
-    if cache_path.exists():
+    if use_cache and cache_path.exists():
         cached = np.load(cache_path)
         profile = None
         if "profile_total_ns" in cached.files:

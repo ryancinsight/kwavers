@@ -95,4 +95,48 @@ impl SensorRecorder {
         self.next_step += 1;
         Ok(())
     }
+
+    /// Record one pressure time step using pre-filtered per-sensor values.
+    ///
+    /// Full-grid pressure statistics (when enabled) are still updated from
+    /// `pressure_field`, while the per-sensor time series stores `values[row]`.
+    ///
+    /// # Errors
+    /// - Returns [`Err`] if `values.len()` does not match the number of
+    ///   registered sensors.
+    pub fn record_step_values<P>(&mut self, pressure_field: &P, values: &[f64]) -> KwaversResult<()>
+    where
+        P: PressureSamples3 + crate::recorder::pressure_statistics::PressureArray3Access,
+    {
+        if values.len() != self.sensor_indices.len() {
+            return Err(kwavers_core::error::KwaversError::InvalidInput(format!(
+                "Expected {} pre-filtered sensor values, got {}",
+                self.sensor_indices.len(),
+                values.len()
+            )));
+        }
+
+        self.pending_velocity_step = self.needs_velocity().then_some(self.next_step);
+        if let Some(ref mut stats) = self.stats {
+            stats.update(pressure_field);
+        }
+
+        if self.sensor_indices.is_empty() {
+            self.next_step = self.next_step.saturating_add(1);
+            return Ok(());
+        }
+
+        if self.next_step >= self.expected_steps {
+            return Ok(());
+        }
+
+        if let Some(ref mut pressure) = self.pressure {
+            for (row, &val) in values.iter().enumerate() {
+                pressure[[row, self.next_step]] = val;
+            }
+        }
+
+        self.next_step += 1;
+        Ok(())
+    }
 }

@@ -65,6 +65,8 @@ fn test_extract_tissue_properties_generates_composite() {
         RegisteredModality {
             data: Array3::from_elem(shape, 2.0),
             quality_score: 0.8,
+            spacing: None,
+            origin: None,
         },
     );
 

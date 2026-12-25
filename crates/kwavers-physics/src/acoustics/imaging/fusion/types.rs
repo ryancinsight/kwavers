@@ -21,6 +21,12 @@ pub(crate) struct RegisteredModality {
     ///
     /// Overall quality metric [0, 1] for this modality's data.
     pub quality_score: f64,
+
+    /// Physical voxel spacing `[dx, dy, dz]` in metres, when known.
+    pub spacing: Option<[f64; 3]>,
+
+    /// Physical origin `[x0, y0, z0]` in metres, when known.
+    pub origin: Option<[f64; 3]>,
 }
 
 #[cfg(test)]
@@ -90,6 +96,8 @@ mod tests {
         let modality = RegisteredModality {
             data: data.clone(),
             quality_score: 0.85,
+            spacing: None,
+            origin: None,
         };
 
         assert_eq!(modality.data.shape(), [8, 8, 4]);
