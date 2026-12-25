@@ -101,26 +101,11 @@ pub fn bbb_closure_kinetics(t_h: &[f64], tau_close: f64, perm_peak: f64) -> Vec<
 
 // ─── CEUS backscatter signal ──────────────────────────────────────────────────
 
-/// Contrast-enhanced ultrasound (CEUS) backscatter signal vs MB concentration.
-///
-/// Single-scattering model with MB-layer self-attenuation:
-/// ```text
-/// N_V       = c_mb × 10⁹   [m⁻³]   (µL gas/mL → approximate number density)
-/// σ_ext     = 2 · σ_bs      `m²`    (extinction ≈ 2× backscatter, resonant MBs)
-/// I_bs(c)   = σ_bs · N_V · exp(−2 · σ_ext · N_V · thickness)
-/// ```
-///
-/// At low concentrations I_bs is linear in c_mb; self-attenuation causes a
-/// peak followed by roll-off at high concentrations.
-///
-/// # Arguments
-/// * `c_mb_ul_ml`  – MB gas concentration [µL gas / mL tissue]
-/// * `sigma_bs_m2` – backscatter cross-section per bubble `m²`
-/// * `thickness_m` – tissue layer thickness `m`
-///
 /// Convert a monodisperse microbubble gas volume fraction `φ` (dimensionless,
 /// e.g. `1e-3` for `1 µL/mL`) and bubble radius `R` (m) into number density
 /// `n_v = φ / (4/3 · π · R³)` (m⁻³).
+///
+/// Returns `0.0` when `bubble_radius_m` is non-positive or non-finite.
 #[must_use]
 pub fn volume_fraction_to_number_density(volume_fraction: f64, bubble_radius_m: f64) -> f64 {
     if bubble_radius_m <= 0.0 || !bubble_radius_m.is_finite() {
@@ -168,6 +153,23 @@ pub fn ceus_backscatter_signal_from_number_density_typed(
     )
 }
 
+/// Contrast-enhanced ultrasound (CEUS) backscatter signal vs MB concentration.
+///
+/// Single-scattering model with MB-layer self-attenuation:
+/// ```text
+/// N_V       = c_mb × 10⁹   [m⁻³]   (µL gas/mL → approximate number density)
+/// σ_ext     = 2 · σ_bs      `m²`    (extinction ≈ 2× backscatter, resonant MBs)
+/// I_bs(c)   = σ_bs · N_V · exp(−2 · σ_ext · N_V · thickness)
+/// ```
+///
+/// At low concentrations I_bs is linear in c_mb; self-attenuation causes a
+/// peak followed by roll-off at high concentrations.
+///
+/// # Arguments
+/// * `c_mb_ul_ml`  – MB gas concentration [µL gas / mL tissue]
+/// * `sigma_bs_m2` – backscatter cross-section per bubble `m²`
+/// * `thickness_m` – tissue layer thickness `m`
+///
 /// # Reference
 /// de Jong et al. (1991) *Ultrasound Med. Biol.* 17(2), 157–169.
 ///
@@ -525,7 +527,31 @@ mod tests {
         assert!(s[1] > s[0] && s[2] > s[1] && s[3] > s[2]);
         // Rolls off monotonically above peak toward zero
         assert!(s[4] < s[3] && s[5] < s[4] && s[6] < s[5]);
-        assert!(s[6] < 1e-30 * expected_peak, "expected strong attenuation roll-off, got {}", s[6]);
+        assert!(
+            s[6] < 1e-30 * expected_peak,
+            "expected strong attenuation roll-off, got {}",
+            s[6]
+        );
+    }
+
+    #[test]
+    fn ceus_backscatter_from_number_density_clinical_resonant_scale() {
+        // Representative clinical resonant microbubble: R = 2 µm, sigma_bs = 1e-11 m²
+        let r_m = 2.0e-6_f64;
+        let sigma_bs = 1.0e-11_f64;
+        let thickness = 10.0e-3_f64;
+        let n_peak = 1.0 / (4.0 * sigma_bs * thickness); // 2.5e12 m⁻³
+        let phi_peak = n_peak * ((4.0 / 3.0) * std::f64::consts::PI * r_m.powi(3));
+
+        let n_from_phi = volume_fraction_to_number_density(phi_peak, r_m);
+        let s = ceus_backscatter_signal_from_number_density(
+            &[0.25 * n_from_phi, n_from_phi, 4.0 * n_from_phi],
+            sigma_bs,
+            thickness,
+        );
+        let expected_peak = sigma_bs * n_peak * (-1.0_f64).exp();
+        assert!((s[1] - expected_peak).abs() / expected_peak < 1e-12);
+        assert!(s[1] > s[0] && s[1] > s[2]);
     }
 
     #[test]
