@@ -132,9 +132,13 @@ pub fn helmholtz_residual_complex_field(
 
 /// Convenience wrapper: residual on a [`FocalKernel`]'s real envelope field array.
 ///
-/// Note: a peak-rarefaction envelope `|p(x)|` does **not** satisfy `∇²|p| + k²|p| = 0`
-/// for arbitrary propagating fields; use [`helmholtz_residual_complex_field`] when
-/// checking a complex pressure phasor.
+/// Deprecated: a peak-rarefaction envelope `|p(x)|` does **not** satisfy
+/// `∇²|p| + k²|p| = 0` — slowly varying envelopes yield `normalised_ratio ≈ 1`
+/// even for exact wave fields (#1397). Use [`helmholtz_residual_complex_field`]
+/// on a complex pressure phasor instead.
+#[deprecated(
+    note = "Applying ∇² + k² to a real peak-rarefaction envelope (FocalKernel::field) yields normalised_ratio ≈ 1 even for exact fields (#1397); use `helmholtz_residual_complex_field` on a complex pressure phasor instead."
+)]
 #[must_use]
 pub fn helmholtz_residual_kernel(kernel: &FocalKernel, c0: f64) -> Array3<f64> {
     helmholtz_residual_field(&kernel.field, kernel.dx_m, kernel.f0, c0)

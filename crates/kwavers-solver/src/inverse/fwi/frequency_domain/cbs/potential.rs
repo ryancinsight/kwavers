@@ -12,7 +12,7 @@
 //! `omega^2` contrast with the PSTD denominator mixes two different discrete
 //! equations and breaks the adjoint theorem.
 //!
-//! The shifted CBS potential is `V_s = V - i epsilon`, with
+//! The shifted CBS potential is `V_s = V + i epsilon`, with
 //! `epsilon >= ||V||_infinity`. This gives every voxel a nonzero imaginary
 //! component, so pointwise CBS preconditioners remain finite.
 
@@ -187,7 +187,7 @@ pub fn convergence_epsilon(real_potential: &[f64]) -> KwaversResult<f64> {
     Ok(max_abs.max(f64::EPSILON))
 }
 
-/// Compute the shifted CBS potential `V_s = V - i epsilon`.
+/// Compute the shifted CBS potential `V_s = V + i epsilon`.
 ///
 /// # Errors
 /// Returns an error if `epsilon` is invalid or the potential is invalid.
@@ -200,11 +200,11 @@ pub fn shifted_potential(real_potential: &[f64], epsilon: f64) -> KwaversResult<
     convergence_epsilon(real_potential)?;
     Ok(real_potential
         .iter()
-        .map(|&value| Complex64::new(value, -epsilon))
+        .map(|&value| Complex64::new(value, epsilon))
         .collect())
 }
 
-/// Compute the pointwise CBS preconditioner `gamma = i epsilon / V_s`.
+/// Compute the pointwise CBS preconditioner `gamma = -i epsilon / V_s`.
 ///
 /// # Errors
 /// Returns an error if inputs violate the shifted-potential contract.
@@ -222,7 +222,7 @@ pub fn pointwise_preconditioner(
             "CBS epsilon must be positive and finite, got {epsilon}"
         )));
     }
-    let numerator = Complex64::new(0.0, epsilon);
+    let numerator = Complex64::new(0.0, -epsilon);
     shifted_potential
         .iter()
         .map(|&value| {

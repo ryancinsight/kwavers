@@ -53,6 +53,10 @@ impl ConservationDiagnostics for WesterveltFdtd {
         )
     }
 
+    fn tracks_kinetic_energy(&self) -> bool {
+        false
+    }
+
     /// Acoustic momentum is unavailable in pressure-only Westervelt FDTD
     /// (the former `∫ ρ₀·∇p dV` proxy telescoped to ≈0 and was not momentum; #1429).
     fn calculate_total_momentum(&self) -> (f64, f64, f64) {

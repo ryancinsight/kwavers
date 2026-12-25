@@ -65,8 +65,10 @@ mod integrals;
 pub mod kernels;
 pub mod quadrature;
 mod sauter_schwab;
+mod sauter_schwab_graded;
 mod singular;
 pub mod solver;
+mod touching_moments;
 mod triangle_rules;
 
 pub use burton_miller::{

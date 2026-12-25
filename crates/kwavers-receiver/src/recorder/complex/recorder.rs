@@ -79,7 +79,9 @@ impl Recorder {
         let sl_detector = config.sl_detector_config.as_ref().map(|cfg| {
             let grid_shape = (grid.nx, grid.ny, grid.nz);
             let grid_spacing = (grid.dx, grid.dy, grid.dz);
-            SonoluminescenceDetector::new(grid_shape, grid_spacing, cfg.clone())
+            let mut detector = SonoluminescenceDetector::new(grid_shape, grid_spacing, cfg.clone());
+            detector.set_grid_origin((grid.origin[0], grid.origin[1], grid.origin[2]));
+            detector
         });
 
         let n_sensors = sensor.len();

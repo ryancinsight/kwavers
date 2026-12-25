@@ -69,6 +69,48 @@ fn test_conservation_tracker() {
 }
 
 #[test]
+fn test_pressure_only_solver_skips_energy_and_momentum_checks() {
+    let tolerances = ConservationTolerances {
+        absolute_tolerance: 1e-6,
+        relative_tolerance: 1e-6,
+        check_interval: 1,
+    };
+
+    let mut tracker = ConservationTracker::new(1000.0, (0.0, 0.0, 0.0), 100.0, tolerances);
+
+    struct PressureOnlyMock {
+        potential_energy: f64,
+        mass: f64,
+    }
+
+    impl ConservationDiagnostics for PressureOnlyMock {
+        fn calculate_total_energy(&self) -> f64 {
+            self.potential_energy
+        }
+        fn tracks_kinetic_energy(&self) -> bool {
+            false
+        }
+        fn calculate_total_momentum(&self) -> (f64, f64, f64) {
+            (0.0, 0.0, 0.0)
+        }
+        fn calculate_total_mass(&self) -> f64 {
+            self.mass
+        }
+    }
+
+    // Even when potential energy drops by 50% (lossless pulse released from rest),
+    // only the valid mass check is emitted (#1429).
+    let solver = PressureOnlyMock {
+        potential_energy: 500.0,
+        mass: 100.0,
+    };
+    let diagnostics = tracker.update(&solver, 1, 0.001);
+    assert_eq!(diagnostics.len(), 1);
+    assert_eq!(diagnostics[0].law, NonlinearConservationLaw::Mass);
+    assert!(diagnostics[0].is_acceptable());
+}
+
+#[test]
 fn test_energy_density_calculation() {
     let density = DENSITY_WATER_NOMINAL;
     let sound_speed = SOUND_SPEED_WATER_SIM;

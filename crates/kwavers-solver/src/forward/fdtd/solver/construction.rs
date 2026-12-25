@@ -421,6 +421,54 @@ impl GenericFdtdSolver<Array3<f64>> {
             )?;
         }
 
+        if !source_handler.has_initial_velocity() {
+            if let Some(rate) = source_handler.initial_pressure_rate() {
+                let expected_shape = [grid.nx, grid.ny, grid.nz];
+                if rate.dp0dt.shape() != expected_shape {
+                    return Err(KwaversError::Config(ConfigError::InvalidValue {
+                        parameter: "dp0dt".to_owned(),
+                        value: format!("{:?}", rate.dp0dt.shape()),
+                        constraint: format!("must match grid shape {expected_shape:?}"),
+                    }));
+                }
+                let (ux, uy, uz) = kwavers_source::dp0dt_to_initial_velocity_with_dt(
+                    &rate.dp0dt,
+                    [grid.dx, grid.dy, grid.dz],
+                    rate.rho0,
+                    rate.c0,
+                    rate.stagger_half_step,
+                    Some(config.dt),
+                );
+                for (dst, src) in fields
+                    .ux
+                    .as_slice_mut()
+                    .expect("FDTD velocity-x field must be contiguous")
+                    .iter_mut()
+                    .zip(ux.iter())
+                {
+                    *dst += *src;
+                }
+                for (dst, src) in fields
+                    .uy
+                    .as_slice_mut()
+                    .expect("FDTD velocity-y field must be contiguous")
+                    .iter_mut()
+                    .zip(uy.iter())
+                {
+                    *dst += *src;
+                }
+                for (dst, src) in fields
+                    .uz
+                    .as_slice_mut()
+                    .expect("FDTD velocity-z field must be contiguous")
+                    .iter_mut()
+                    .zip(uz.iter())
+                {
+                    *dst += *src;
+                }
+            }
+        }
+
         // Precompute nonlinear medium property arrays (only when nonlinear mode is on)
         let (p_prev, nl_scratch, nl_coeff) = if config.enable_nonlinear {
             // β = 1 + B/(2A), from the sampled B/A field; c² likewise from the

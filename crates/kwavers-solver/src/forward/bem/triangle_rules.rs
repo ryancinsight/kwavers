@@ -223,9 +223,7 @@ pub(crate) fn phase_error(degree: usize, phase: f64) -> f64 {
 /// The lowest Gauss–Legendre order n in `orders` whose degree 2n − 1 meets
 /// [`PHASE_TOLERANCE`] on the phase spread `phase` under ε(2n − 1, phase),
 /// or `None` when even the highest order does not (or `phase` is NaN).
-/// The one order model of the tensor Gauss–Legendre rules: Duffy and
-/// finite-part rules (`singular.rs`) and Sauter–Schwab rules
-/// (`sauter_schwab.rs`).
+/// The order model of the Duffy and finite-part rules (`singular.rs`).
 #[must_use]
 pub(crate) fn gauss_legendre_order(phase: f64, orders: RangeInclusive<usize>) -> Option<usize> {
     orders

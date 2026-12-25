@@ -231,6 +231,7 @@ impl KzkPlugin {
             include_nonlinearity: true,
             frequency,
             speed_map: None,
+            ..KZKConfig::default()
         })
     }
 
