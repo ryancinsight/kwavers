@@ -17,6 +17,7 @@ use kwavers_physics::acoustics::imaging::modalities::ultrasound::frequency_domai
 use leto::{Array2, Array3};
 
 mod acquisition;
+mod convention;
 mod forward;
 mod gradient_fd;
 mod inversion;

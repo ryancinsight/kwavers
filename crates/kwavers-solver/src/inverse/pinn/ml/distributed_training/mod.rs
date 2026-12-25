@@ -84,6 +84,8 @@ pub struct DistributedPinnTrainer<B: coeus_ops::BackendOps<f32> + coeus_ops::Cpu
     coordinator: TrainingCoordinator<B>,
     multi_gpu_manager: Option<crate::inverse::pinn::ml::MultiGpuManager>,
     config: DistributedTrainingConfig,
+    base_config: crate::inverse::pinn::ml::PinnConfig2D,
+    wave_speed: f64,
 }
 
 impl<B: coeus_ops::BackendOps<f32> + coeus_ops::CpuBackend + Default> std::fmt::Debug

@@ -1,8 +1,8 @@
 //! Internal absorption and nonlinear sub-operators for the cylindrical KZK solver.
 
-use apollo::{fft_1d_complex_inplace, ifft_1d_complex_inplace, Complex64 as ApolloComplex64};
-use kwavers_math::fft::Complex64;
-use leto::{Array1 as LetoArray1, Array2};
+use kwavers_math::fft::{fft_1d_complex_slice_inplace, ifft_1d_complex_slice_inplace, Complex64};
+use leto::Array2;
+use moirai_parallel::{for_each_chunk_mut_enumerated_with, Adaptive};
 
 use super::CylindricalKZKConfig;
 use crate::forward::nonlinear::kzk::spectral_helpers::{attenuation_mask, power_law_bin_rates};
@@ -40,24 +40,20 @@ impl CylindricalAbsorption {
             &self.h_mask_full
         };
 
-        let mut waveform = LetoArray1::<ApolloComplex64>::zeros([self.config.nt]);
-        for i in 0..self.config.nr {
-            for t in 0..self.config.nt {
-                let value = pressure[[i, t]];
-                waveform[t] = ApolloComplex64::new(value.re, value.im);
-            }
-
-            fft_1d_complex_inplace(&mut waveform);
-            for (w, &h) in waveform.iter_mut().zip(h_mask.iter()) {
-                *w *= h;
-            }
-            ifft_1d_complex_inplace(&mut waveform);
-
-            for t in 0..self.config.nt {
-                let value = waveform[t];
-                pressure[[i, t]] = Complex64::new(value.re, value.im);
-            }
-        }
+        let series = pressure
+            .as_slice_mut()
+            .expect("invariant: cylindrical KZK pressure is standard-layout");
+        for_each_chunk_mut_enumerated_with::<Adaptive, _, _>(
+            series,
+            self.config.nt,
+            |_, series| {
+                fft_1d_complex_slice_inplace(series);
+                for (mode, &factor) in series.iter_mut().zip(h_mask) {
+                    *mode *= factor;
+                }
+                ifft_1d_complex_slice_inplace(series);
+            },
+        );
     }
 }
 
@@ -65,7 +61,6 @@ impl CylindricalAbsorption {
 pub(super) struct CylindricalNonlinear {
     beta: f64,
     config: CylindricalKZKConfig,
-    delta: Array2<f64>,
 }
 
 impl CylindricalNonlinear {
@@ -74,34 +69,28 @@ impl CylindricalNonlinear {
         Self {
             beta: 1.0 + config.b_over_a / 2.0,
             config: config.clone(),
-            delta: Array2::zeros((config.nr, config.nt)),
         }
     }
 
-    pub(super) fn apply(
-        &mut self,
-        pressure: &mut Array2<Complex64>,
-        _pressure_prev: &Array2<Complex64>,
-        step_size: f64,
-    ) {
-        let coeff = self.beta * step_size / (2.0 * self.config.rho0 * self.config.c0.powi(3));
-        self.delta.fill(0.0);
-
-        for i in 0..self.config.nr {
-            for t in 0..self.config.nt {
-                let prev_t = if t == 0 { self.config.nt - 1 } else { t - 1 };
-                let next_t = if t + 1 == self.config.nt { 0 } else { t + 1 };
-                let p_prev = pressure[[i, prev_t]].re;
-                let p_next = pressure[[i, next_t]].re;
-                let dp2_dt = (p_next * p_next - p_prev * p_prev) / (2.0 * self.config.dt);
-                self.delta[[i, t]] = coeff * dp2_dt;
+    /// Advance each waveform by `β/(2ρ₀c₀³) ∂(Re p)²/∂τ · step_size`, with a
+    /// periodic central difference of the waveform before the step.
+    pub(super) fn apply(&self, pressure: &mut Array2<Complex64>, step_size: f64) {
+        let config = &self.config;
+        let coeff = self.beta * step_size / (2.0 * config.rho0 * config.c0.powi(3));
+        let values = pressure
+            .as_slice_mut()
+            .expect("invariant: cylindrical KZK pressure is standard-layout");
+        for_each_chunk_mut_enumerated_with::<Adaptive, _, _>(values, config.nt, |_, series| {
+            let last = series.len() - 1;
+            let first = series[0].re;
+            let mut previous = series[last].re;
+            for t in 0..=last {
+                let own = series[t].re;
+                let next = if t == last { first } else { series[t + 1].re };
+                let dp2_dt = (next * next - previous * previous) / (2.0 * config.dt);
+                series[t].re = own + coeff * dp2_dt;
+                previous = own;
             }
-        }
-
-        for i in 0..self.config.nr {
-            for t in 0..self.config.nt {
-                pressure[[i, t]].re += self.delta[[i, t]];
-            }
-        }
+        });
     }
 }

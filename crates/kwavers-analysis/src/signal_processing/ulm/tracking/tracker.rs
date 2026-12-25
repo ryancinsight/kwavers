@@ -216,7 +216,8 @@ pub(super) fn hungarian(cost: &[f64], m: usize, n: usize, big_m: f64) -> Vec<Opt
                 if !visited[j] && c[i * sz + j].abs() < 1e-9 {
                     visited[j] = true;
                     let owner = col_assignment[j];
-                    if owner == usize::MAX || augment(owner, sz, c, visited, col_assignment, assignment)
+                    if owner == usize::MAX
+                        || augment(owner, sz, c, visited, col_assignment, assignment)
                     {
                         col_assignment[j] = i;
                         assignment[i] = j;
@@ -229,7 +230,14 @@ pub(super) fn hungarian(cost: &[f64], m: usize, n: usize, big_m: f64) -> Vec<Opt
         let mut visited = vec![false; sz];
         for i in 0..sz {
             visited.fill(false);
-            let _ = augment(i, sz, &c, &mut visited, &mut col_assignment, &mut assignment);
+            let _ = augment(
+                i,
+                sz,
+                &c,
+                &mut visited,
+                &mut col_assignment,
+                &mut assignment,
+            );
         }
 
         let n_assigned = assignment.iter().filter(|&&a| a != usize::MAX).count();

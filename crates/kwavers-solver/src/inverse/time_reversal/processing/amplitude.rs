@@ -61,8 +61,11 @@ impl AmplitudeCorrector {
                 // Estimate propagation distance (assuming spherical spreading)
                 let distance = c0 * t;
 
-                // Geometric spreading correction (1/r for 3D spherical waves)
-                let geometric_correction = if distance > 0.0 { distance } else { 1.0 };
+                // Geometric spreading correction (r for 3D spherical waves),
+                // clamped to at least one sample step c₀·dt so r = 0 is continuous
+                // (g[1] / g[0] = 1 instead of jumping from 1 to c₀·dt).
+                let min_distance = (c0 * dt).max(f64::MIN_POSITIVE);
+                let geometric_correction = distance.max(min_distance);
 
                 let absorption_correction =
                     if absorption_compensation && alpha > 0.0 && distance > 0.0 {

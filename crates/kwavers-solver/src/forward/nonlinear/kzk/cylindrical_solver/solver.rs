@@ -1,4 +1,4 @@
-//! CylindricalKZKConfig, CylindricalKZKSolver, and thomas_solve.
+//! CylindricalKZKConfig and CylindricalKZKSolver.
 
 use kwavers_core::constants::numerical::TWO_PI;
 use kwavers_core::constants::{
@@ -75,16 +75,18 @@ impl Default for CylindricalKZKConfig {
 }
 
 use super::operators::{CylindricalAbsorption, CylindricalNonlinear};
+use super::radial_diffraction::RadialCrankNicolson;
 
 /// Axisymmetric KZK solver with radial Crank-Nicolson diffraction.
 #[derive(Debug)]
 pub struct CylindricalKZKSolver {
     pub(crate) config: CylindricalKZKConfig,
     pub(crate) pressure: Array2<Complex64>,
-    pub(crate) pressure_prev: Array2<Complex64>,
     pub(crate) r: Vec<f64>,
     absorption: CylindricalAbsorption,
     nonlinear: CylindricalNonlinear,
+    /// Factors for the last step size.
+    diffraction: Option<RadialCrankNicolson>,
     current_z_step: usize,
     current_time: f64,
 }
@@ -135,7 +137,6 @@ impl CylindricalKZKSolver {
         }
 
         let pressure = Array2::<Complex64>::zeros((config.nr, config.nt));
-        let pressure_prev = Array2::<Complex64>::zeros((config.nr, config.nt));
         let r = (0..config.nr)
             .map(|i| (i as f64 + 0.5) * config.dr)
             .collect::<Vec<_>>();
@@ -145,10 +146,10 @@ impl CylindricalKZKSolver {
         Ok(Self {
             config,
             pressure,
-            pressure_prev,
             r,
             absorption,
             nonlinear,
+            diffraction: None,
             current_z_step: 0,
             current_time: 0.0,
         })
@@ -174,7 +175,6 @@ impl CylindricalKZKSolver {
             self.apply_diffraction(dz * 0.5);
         }
 
-        self.pressure_prev.assign(&self.pressure);
         self.current_z_step += 1;
         self.current_time += dz / self.config.c0;
     }
@@ -222,8 +222,6 @@ impl CylindricalKZKSolver {
                 self.pressure[[i, t]] = Complex64::new(source[i] * temporal, 0.0);
             }
         }
-
-        self.pressure_prev.assign(&self.pressure);
     }
 
     /// Return the RMS pressure profile versus radius.
@@ -253,67 +251,12 @@ impl CylindricalKZKSolver {
     }
 
     pub(crate) fn apply_diffraction(&mut self, step_size: f64) {
-        let nr = self.config.nr;
-        let dr2 = self.config.dr * self.config.dr;
-        let k0 = TWO_PI * self.config.frequency / self.config.c0;
-        let sigma = Complex64::new(0.0, step_size / (4.0 * k0));
-
-        let mut lower_d = vec![0.0_f64; nr - 1];
-        let diag_d = vec![-2.0 / dr2; nr];
-        let mut upper_d = vec![0.0_f64; nr];
-
-        upper_d[0] = 2.0 / dr2;
-        for i in 1..nr - 1 {
-            let ratio = self.config.dr / (2.0 * self.r[i]);
-            lower_d[i - 1] = (1.0 - ratio) / dr2;
-            upper_d[i] = (1.0 + ratio) / dr2;
-        }
-        let last_ratio = self.config.dr / (2.0 * self.r[nr - 1]);
-        lower_d[nr - 2] = (1.0 - last_ratio) / dr2;
-
-        let identity = Complex64::new(1.0, 0.0);
-        let mut lower_a = vec![Complex64::new(0.0, 0.0); nr - 1];
-        let mut diag_a = vec![identity; nr];
-        let mut upper_a = vec![Complex64::new(0.0, 0.0); nr];
-        let mut lower_b = vec![Complex64::new(0.0, 0.0); nr - 1];
-        let mut diag_b = vec![identity; nr];
-        let mut upper_b = vec![Complex64::new(0.0, 0.0); nr];
-
-        diag_a[0] = identity - sigma * diag_d[0];
-        diag_b[0] = identity + sigma * diag_d[0];
-        upper_a[0] = -sigma * upper_d[0];
-        upper_b[0] = sigma * upper_d[0];
-
-        for i in 1..nr {
-            diag_a[i] = identity - sigma * diag_d[i];
-            diag_b[i] = identity + sigma * diag_d[i];
-            lower_a[i - 1] = -sigma * lower_d[i - 1];
-            lower_b[i - 1] = sigma * lower_d[i - 1];
-            if i < nr - 1 {
-                upper_a[i] = -sigma * upper_d[i];
-                upper_b[i] = sigma * upper_d[i];
-            }
-        }
-
-        let mut rhs = vec![Complex64::new(0.0, 0.0); nr];
-        for t in 0..self.config.nt {
-            for i in 0..nr {
-                let mut value = diag_b[i] * self.pressure[[i, t]];
-                if i > 0 {
-                    value += lower_b[i - 1] * self.pressure[[i - 1, t]];
-                }
-                if i + 1 < nr {
-                    value += upper_b[i] * self.pressure[[i + 1, t]];
-                }
-                rhs[i] = value;
-            }
-
-            thomas_solve(&lower_a, &diag_a, &upper_a, &mut rhs);
-
-            for i in 0..nr {
-                self.pressure[[i, t]] = rhs[i];
-            }
-        }
+        let config = &self.config;
+        self.diffraction
+            .take_if(|operator| !operator.matches(config, step_size));
+        self.diffraction
+            .get_or_insert_with(|| RadialCrankNicolson::new(config, &self.r, step_size))
+            .apply(&mut self.pressure);
     }
 
     fn apply_absorption(&mut self, step_size: f64) {
@@ -321,38 +264,8 @@ impl CylindricalKZKSolver {
     }
 
     fn apply_nonlinearity(&mut self, step_size: f64) {
-        self.nonlinear
-            .apply(&mut self.pressure, &self.pressure_prev, step_size);
+        self.nonlinear.apply(&mut self.pressure, step_size);
     }
 }
 
 impl CylindricalKZKSolverTrait for CylindricalKZKSolver {}
-
-fn thomas_solve(
-    lower: &[Complex64],
-    diag: &[Complex64],
-    upper: &[Complex64],
-    rhs: &mut [Complex64],
-) {
-    let n = diag.len();
-    let mut c_prime = vec![Complex64::new(0.0, 0.0); n];
-    let mut d_prime = vec![Complex64::new(0.0, 0.0); n];
-
-    c_prime[0] = upper[0] / diag[0];
-    d_prime[0] = rhs[0] / diag[0];
-
-    for i in 1..n {
-        let m = diag[i] - lower[i - 1] * c_prime[i - 1];
-        c_prime[i] = if i < n - 1 {
-            upper[i] / m
-        } else {
-            Complex64::new(0.0, 0.0)
-        };
-        d_prime[i] = (rhs[i] - lower[i - 1] * d_prime[i - 1]) / m;
-    }
-
-    rhs[n - 1] = d_prime[n - 1];
-    for i in (0..n - 1).rev() {
-        rhs[i] = d_prime[i] - c_prime[i] * rhs[i + 1];
-    }
-}

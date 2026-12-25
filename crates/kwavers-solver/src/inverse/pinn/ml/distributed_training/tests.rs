@@ -117,3 +117,79 @@ fn test_gradient_aggregation_config() {
         _ => panic!("Expected weighted aggregation"),
     }
 }
+
+/// Regression test for #1470: `DistributedPinnTrainer` must honor configured
+/// `learning_rate`, `loss_weights`, and `with_wave_speed`, and keep replicas
+/// synchronized after each epoch via FedAvg.
+#[test]
+fn test_distributed_trainer_honors_config_and_syncs_replicas() {
+    use crate::inverse::pinn::ml::{LossWeights2D, PinnConfig2D, WaveGeometry2D};
+
+    let config = DistributedTrainingConfig {
+        num_gpus: 1,
+        ..Default::default()
+    };
+    let base_config = PinnConfig2D {
+        hidden_layers: vec![8],
+        learning_rate: 0.0,
+        loss_weights: LossWeights2D {
+            data: 2.0,
+            pde: 0.0,
+            boundary: 0.0,
+            initial: 0.0,
+        },
+        ..Default::default()
+    };
+    let geometry = WaveGeometry2D::rectangular(0.0, 1.0, 0.0, 1.0);
+    let mut trainer = DistributedPinnTrainer::<TestBackend>::new(config, base_config, geometry)
+        .unwrap()
+        .with_wave_speed(343.0);
+    // Add a second CPU replica directly to exercise sharding + FedAvg sync
+    // without requiring multi-GPU hardware discovery.
+    let second_replica = trainer.coordinator.model_replicas[0].clone();
+    trainer.coordinator.model_replicas.push(second_replica);
+    trainer
+        .coordinator
+        .training_state
+        .gpu_metrics
+        .push(trainer.coordinator.training_state.gpu_metrics[0].clone());
+
+    let initial_p0 = trainer.coordinator.model_replicas[0].parameters()[0]
+        .tensor
+        .as_slice()
+        .to_vec();
+
+    let colloc = vec![
+        (0.1, 0.2, 0.0),
+        (0.3, 0.4, 0.1),
+        (0.5, 0.6, 0.2),
+        (0.7, 0.8, 0.3),
+    ];
+    let bc = vec![(0.0, 0.0, 0.0)];
+    let ic = vec![(0.5, 0.5, 0.0)];
+    let targets = vec![1.0, 0.5, -0.5, -1.0];
+
+    let state = trainer.train(1, &colloc, &bc, &ic, &targets).unwrap();
+    assert_eq!(state.current_epoch, 1);
+    assert_eq!(state.global_metrics.total_loss.len(), 1);
+    // With only data_weight=2.0, total_loss should equal 2.0 * data_loss.
+    let tl = state.global_metrics.total_loss[0];
+    let dl = state.global_metrics.data_loss[0];
+    assert!(
+        (tl - 2.0 * dl).abs() < 1e-5 * (tl.abs() + 1.0),
+        "expected total_loss={tl} ≈ 2.0 * data_loss={dl}"
+    );
+    // With learning_rate=0.0, weights must not move.
+    let after_p0 = trainer.coordinator.model_replicas[0].parameters()[0]
+        .tensor
+        .as_slice()
+        .to_vec();
+    assert_eq!(initial_p0, after_p0);
+    // Both replicas must stay synchronized after training.
+    let after_p1 = trainer.coordinator.model_replicas[1].parameters()[0]
+        .tensor
+        .as_slice()
+        .to_vec();
+    assert_eq!(after_p0, after_p1);
+    assert_eq!(trainer.wave_speed, 343.0);
+}

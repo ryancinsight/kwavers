@@ -84,100 +84,83 @@ impl NonlinearElasticWaveSolver {
             });
         }
 
-        // --- Loop 2: third harmonic via cascading ---
+        // --- Loop 2: third harmonic via cascading (3-level leapfrog, zero-alloc swap) ---
         //
         // Source term: β(u₁∇²u₂ + u₂∇²u₁ + 2∇u₁·∇u₂)
-        // Explicit update: u₃ += dt² · (c²∇²u₃ + source)
+        // Leapfrog: u₃^{n+1} = 2·u₃^n − u₃^{n−1} + dt²·(c²∇²u₃^n + source)
         //
-        // Theorem (race-freedom, Loop 2): see module doc.
+        // Reuses `u_harmonics_prev[0]` as the output buffer and swaps in place.
         if !field.u_harmonics.is_empty() {
-            let delta3 = {
-                // Immutable borrows of source fields — all released at block exit
-                let u_fund = &field.u_fundamental;
-                let u_second = &field.u_second;
-                let u3 = &field.u_harmonics[0];
-                let numerics = &self.numerics;
-                let sound_speed_sq = self.config.sound_speed().powi(2);
+            let dt2 = dt * dt;
+            let sound_speed_sq = self.config.sound_speed().powi(2);
+            let numerics = &self.numerics;
+            let u_fund = &field.u_fundamental;
+            let u_second = &field.u_second;
+            let u3 = &field.u_harmonics[0];
+            let u3_prev = &mut field.u_harmonics_prev[0];
+            zip_mut_indexed(u3_prev.view_mut(), (), |[i, j, k], out, ()| {
+                if i >= 1 && i < nx - 1 && j >= 1 && j < ny - 1 && k >= 1 && k < nz - 1 {
+                    let u1 = u_fund[[i, j, k]];
+                    let u2 = u_second[[i, j, k]];
 
-                let mut d = Array3::<f64>::zeros((nx, ny, nz));
-                zip_mut_indexed(d.view_mut(), (), |[i, j, k], di, ()| {
-                    if i >= 1 && i < nx - 1 && j >= 1 && j < ny - 1 && k >= 1 && k < nz - 1 {
-                        let u1 = u_fund[[i, j, k]];
-                        let u2 = u_second[[i, j, k]];
+                    let laplacian_u1 = numerics.laplacian(i, j, k, u_fund);
+                    let laplacian_u2 = numerics.laplacian(i, j, k, u_second);
 
-                        let laplacian_u1 = numerics.laplacian(i, j, k, u_fund);
-                        let laplacian_u2 = numerics.laplacian(i, j, k, u_second);
+                    let term1 = u1 * laplacian_u2;
+                    let term2 = u2 * laplacian_u1;
+                    let term3 = 2.0 * numerics.divergence_product(i, j, k, u_fund, u_second);
 
-                        let term1 = u1 * laplacian_u2;
-                        let term2 = u2 * laplacian_u1;
-                        let term3 = 2.0 * numerics.divergence_product(i, j, k, u_fund, u_second);
-
-                        let third_harmonic_source = beta * (term1 + term2 + term3);
-                        let laplacian_u3 = numerics.laplacian(i, j, k, u3);
-                        let acceleration_u3 =
-                            sound_speed_sq.mul_add(laplacian_u3, third_harmonic_source);
-                        *di = dt * dt * acceleration_u3;
-                    }
-                });
-                d
-            };
-            // Apply delta after all RHS evaluations complete (Jacobi apply pass).
-            leto_ops::zip_mut_with(field.u_harmonics[0].view_mut(), &delta3.view(), |a, &b| {
-                *a += b
-            })
-            .expect("invariant: harmonic-3 field and delta share grid shape");
+                    let third_harmonic_source = beta * (term1 + term2 + term3);
+                    let laplacian_u3 = numerics.laplacian(i, j, k, u3);
+                    let acceleration_u3 =
+                        sound_speed_sq.mul_add(laplacian_u3, third_harmonic_source);
+                    *out = 2.0f64.mul_add(u3[[i, j, k]], -*out) + dt2 * acceleration_u3;
+                }
+            });
+            std::mem::swap(&mut field.u_harmonics[0], &mut field.u_harmonics_prev[0]);
         }
 
-        // --- Loop 3: fourth and higher harmonics via continued cascading ---
+        // --- Loop 3: fourth and higher harmonics via continued cascading (3-level leapfrog) ---
         //
         // Source term: amplitude_factor · β (u₁∇²uₙ₋₁ + uₙ₋₁∇²u₁)
-        // Explicit update: uₙ += dt² · (c²∇²uₙ + source)
+        // Leapfrog: uₙ^{n+1} = 2·uₙ^n − uₙ^{n−1} + dt²·(c²∇²uₙ^n + source)
         //
         // For each harmonic order n = harmonic_idx + 3:
         //   amplitude_factor = β^(n-2) / n  [Chen 2013, Eq. 12]
-        //
-        // Theorem (race-freedom, Loop 3): see module doc.
+        let dt2 = dt * dt;
+        let sound_speed_sq = self.config.sound_speed().powi(2);
+        let numerics = &self.numerics;
         for harmonic_idx in 1..(field.u_harmonics.len()) {
             let harmonic_order = harmonic_idx + 3;
             let amplitude_factor = beta.powi(harmonic_order as i32 - 2) / harmonic_order as f64;
 
-            let delta_n = {
-                // All immutable borrows scoped here; released before the += below.
-                // Rust NLL field-split borrow: different elements of u_harmonics
-                // slice can be simultaneously borrowed immutably.
+            {
                 let u_fund = &field.u_fundamental;
-                let u_prev: &Array3<f64> = if harmonic_idx == 1 {
+                let u_prev_order: &Array3<f64> = if harmonic_idx == 1 {
                     &field.u_second
                 } else {
                     &field.u_harmonics[harmonic_idx - 1]
                 };
                 let u_n = &field.u_harmonics[harmonic_idx];
-                let numerics = &self.numerics;
-                let sound_speed_sq = self.config.sound_speed().powi(2);
-
-                let mut d = Array3::<f64>::zeros((nx, ny, nz));
-                zip_mut_indexed(d.view_mut(), (), |[i, j, k], di, ()| {
+                let u_n_prev = &mut field.u_harmonics_prev[harmonic_idx];
+                zip_mut_indexed(u_n_prev.view_mut(), (), |[i, j, k], out, ()| {
                     if i >= 1 && i < nx - 1 && j >= 1 && j < ny - 1 && k >= 1 && k < nz - 1 {
                         let u1 = u_fund[[i, j, k]];
-                        let u_pv = u_prev[[i, j, k]];
+                        let u_pv = u_prev_order[[i, j, k]];
                         let lap_u1 = numerics.laplacian(i, j, k, u_fund);
-                        let lap_u_prev = numerics.laplacian(i, j, k, u_prev);
+                        let lap_u_prev = numerics.laplacian(i, j, k, u_prev_order);
                         let source =
                             amplitude_factor * beta * u1.mul_add(lap_u_prev, u_pv * lap_u1);
                         let lap_u_n = numerics.laplacian(i, j, k, u_n);
                         let accel = sound_speed_sq.mul_add(lap_u_n, source);
-                        *di = dt * dt * accel;
+                        *out = 2.0f64.mul_add(u_n[[i, j, k]], -*out) + dt2 * accel;
                     }
                 });
-                d
-            };
-            // Jacobi apply: uₙ updated using only its pre-step values.
-            leto_ops::zip_mut_with(
-                field.u_harmonics[harmonic_idx].view_mut(),
-                &delta_n.view(),
-                |a, &b| *a += b,
-            )
-            .expect("invariant: harmonic-n field and delta share grid shape");
+            }
+            std::mem::swap(
+                &mut field.u_harmonics[harmonic_idx],
+                &mut field.u_harmonics_prev[harmonic_idx],
+            );
         }
     }
 }

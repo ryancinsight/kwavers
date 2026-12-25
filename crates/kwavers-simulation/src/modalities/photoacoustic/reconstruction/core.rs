@@ -99,10 +99,18 @@ pub fn universal_back_projection(
         0.0
     };
 
-    // Convert detector grid-index positions to physical coordinates (m).
+    // Convert detector grid-index positions to physical coordinates (m),
+    // including the grid origin so detector and voxel frames match (#1729).
+    let (ox, oy, oz) = grid.coords(0, 0, 0);
     let detector_positions_m: Vec<(f64, f64, f64)> = detectors
         .iter()
-        .map(|&(dx_idx, dy_idx, dz_idx)| (dx_idx * grid.dx, dy_idx * grid.dy, dz_idx * grid.dz))
+        .map(|&(dx_idx, dy_idx, dz_idx)| {
+            (
+                dx_idx.mul_add(grid.dx, ox),
+                dy_idx.mul_add(grid.dy, oy),
+                dz_idx.mul_add(grid.dz, oz),
+            )
+        })
         .collect();
 
     // Ring centre in physical coordinates, matching the placement in
@@ -110,8 +118,8 @@ pub fn universal_back_projection(
     // detector's inward surface normal points from the detector toward
     // the ring centre, in the detector plane.
     let ring_center_m = (
-        F64::from_count(nx).0 / 2.0 * grid.dx,
-        F64::from_count(ny).0 / 2.0 * grid.dy,
+        (F64::from_count(nx).0 / 2.0).mul_add(grid.dx, ox),
+        (F64::from_count(ny).0 / 2.0).mul_add(grid.dy, oy),
     );
     let detector_normals: Vec<(f64, f64)> = detector_positions_m
         .iter()

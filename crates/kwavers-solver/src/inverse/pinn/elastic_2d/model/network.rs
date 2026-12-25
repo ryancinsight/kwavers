@@ -39,6 +39,12 @@ pub struct ElasticPINN2D<B: coeus_ops::BackendOps<f32> + coeus_ops::CpuBackend +
     pub mu: Option<Var<f32, B>>,
     /// Trainable density ρ (kg/m³) — Some only for inverse problems.
     pub rho: Option<Var<f32, B>>,
+    /// Fixed Lamé parameter λ (Pa) used when `optimize_lambda` is false.
+    fixed_lambda: f64,
+    /// Fixed shear modulus μ (Pa) used when `optimize_mu` is false.
+    fixed_mu: f64,
+    /// Fixed density ρ (kg/m³) used when `optimize_rho` is false.
+    fixed_rho: f64,
 }
 
 impl<B: coeus_ops::BackendOps<f32> + coeus_ops::CpuBackend + Default> Clone for ElasticPINN2D<B> {
@@ -50,6 +56,9 @@ impl<B: coeus_ops::BackendOps<f32> + coeus_ops::CpuBackend + Default> Clone for 
             lambda: self.lambda.clone(),
             mu: self.mu.clone(),
             rho: self.rho.clone(),
+            fixed_lambda: self.fixed_lambda,
+            fixed_mu: self.fixed_mu,
+            fixed_rho: self.fixed_rho,
         }
     }
 }
@@ -127,6 +136,12 @@ where
             None
         };
 
+        let fixed_lambda = config.lambda_init.unwrap_or(2.25e9_f64);
+        let fixed_mu = config.mu_init.unwrap_or(0.0_f64);
+        let fixed_rho = config
+            .rho_init
+            .unwrap_or(kwavers_core::constants::fundamental::DENSITY_WATER_NOMINAL);
+
         Ok(Self {
             input_layer,
             hidden_layers,
@@ -134,6 +149,9 @@ where
             lambda,
             mu,
             rho,
+            fixed_lambda,
+            fixed_mu,
+            fixed_rho,
         })
     }
 
@@ -291,6 +309,21 @@ where
         let extract =
             |p: &Option<Var<f32, B>>| p.as_ref().map(|param| param.tensor.as_slice()[0] as f64);
         (extract(&self.lambda), extract(&self.mu), extract(&self.rho))
+    }
+
+    /// Active material parameters `(lambda, mu, rho)` for the PDE residual.
+    ///
+    /// Uses the current trainable `Var` value when optimizing a parameter, and
+    /// otherwise the fixed value configured in [`Config`] (falling back to
+    /// water-equivalent defaults when unset).
+    #[must_use]
+    pub fn material_parameters(&self) -> (f64, f64, f64) {
+        let (lambda_est, mu_est, rho_est) = self.estimated_parameters();
+        (
+            lambda_est.unwrap_or(self.fixed_lambda),
+            mu_est.unwrap_or(self.fixed_mu),
+            rho_est.unwrap_or(self.fixed_rho),
+        )
     }
 
     /// Total trainable parameter count (weights + biases + material scalars).

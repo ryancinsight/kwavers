@@ -27,9 +27,10 @@ impl TranscranialAberrationCorrection {
         field: &Array3<f64>,
         target_point: &[f64; 3],
     ) -> f64 {
-        let xi = target_point[0] / self.grid.dx;
-        let yj = target_point[1] / self.grid.dy;
-        let zk = target_point[2] / self.grid.dz;
+        let (ox, oy, oz) = self.grid.coords(0, 0, 0);
+        let xi = (target_point[0] - ox) / self.grid.dx;
+        let yj = (target_point[1] - oy) / self.grid.dy;
+        let zk = (target_point[2] - oz) / self.grid.dz;
         let p2_interp = trilinear_index_space(field, xi, yj, zk);
         let rho0 = DENSITY_WATER_NOMINAL;
         p2_interp / (2.0 * rho0 * self.reference_speed)

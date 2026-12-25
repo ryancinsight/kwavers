@@ -87,15 +87,22 @@ impl VolumetricROI {
 
     /// Get ROI bounds as grid indices
     pub fn grid_bounds(&self, grid: &Grid) -> ([usize; 3], [usize; 3]) {
-        let min_x = ((self.center[0] - self.size[0] / 2.0) / grid.dx).max(0.0) as usize;
+        let (ox, oy, oz) = grid.coords(0, 0, 0);
+        let max_nx = grid.nx.saturating_sub(1) as f64;
+        let max_ny = grid.ny.saturating_sub(1) as f64;
+        let max_nz = grid.nz.saturating_sub(1) as f64;
+        let min_x =
+            ((self.center[0] - self.size[0] / 2.0 - ox) / grid.dx).clamp(0.0, max_nx) as usize;
         let max_x =
-            ((self.center[0] + self.size[0] / 2.0) / grid.dx).min(grid.nx as f64 - 1.0) as usize;
-        let min_y = ((self.center[1] - self.size[1] / 2.0) / grid.dy).max(0.0) as usize;
+            ((self.center[0] + self.size[0] / 2.0 - ox) / grid.dx).clamp(0.0, max_nx) as usize;
+        let min_y =
+            ((self.center[1] - self.size[1] / 2.0 - oy) / grid.dy).clamp(0.0, max_ny) as usize;
         let max_y =
-            ((self.center[1] + self.size[1] / 2.0) / grid.dy).min(grid.ny as f64 - 1.0) as usize;
-        let min_z = ((self.center[2] - self.size[2] / 2.0) / grid.dz).max(0.0) as usize;
+            ((self.center[1] + self.size[1] / 2.0 - oy) / grid.dy).clamp(0.0, max_ny) as usize;
+        let min_z =
+            ((self.center[2] - self.size[2] / 2.0 - oz) / grid.dz).clamp(0.0, max_nz) as usize;
         let max_z =
-            ((self.center[2] + self.size[2] / 2.0) / grid.dz).min(grid.nz as f64 - 1.0) as usize;
+            ((self.center[2] + self.size[2] / 2.0 - oz) / grid.dz).clamp(0.0, max_nz) as usize;
 
         ([min_x, min_y, min_z], [max_x, max_y, max_z])
     }

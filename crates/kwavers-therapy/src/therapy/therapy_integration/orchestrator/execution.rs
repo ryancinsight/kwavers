@@ -521,10 +521,7 @@ pub fn accumulate_acoustic_heating(
     let c_p = SPECIFIC_HEAT_TISSUE;
     let heating_scale = ALPHA_NP_M * dt / (RHO * RHO * C0 * c_p);
 
-    for (t, &p) in temperature_c
-        .iter_mut()
-        .zip(acoustic_field.pressure.iter())
-    {
+    for (t, &p) in temperature_c.iter_mut().zip(acoustic_field.pressure.iter()) {
         *t += heating_scale * p * p;
     }
 }

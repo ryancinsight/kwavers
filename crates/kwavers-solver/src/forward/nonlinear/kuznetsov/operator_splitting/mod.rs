@@ -105,9 +105,21 @@ impl OperatorSplittingSolver {
             }
         } else {
             // 2D/3D case (handle singleton y/z axes cleanly)
-            let (k_lo, k_hi) = if self.nz >= 3 { (1, self.nz - 1) } else { (0, self.nz) };
-            let (j_lo, j_hi) = if self.ny >= 3 { (1, self.ny - 1) } else { (0, self.ny) };
-            let (i_lo, i_hi) = if self.nx >= 3 { (1, self.nx - 1) } else { (0, self.nx) };
+            let (k_lo, k_hi) = if self.nz >= 3 {
+                (1, self.nz - 1)
+            } else {
+                (0, self.nz)
+            };
+            let (j_lo, j_hi) = if self.ny >= 3 {
+                (1, self.ny - 1)
+            } else {
+                (0, self.ny)
+            };
+            let (i_lo, i_hi) = if self.nx >= 3 {
+                (1, self.nx - 1)
+            } else {
+                (0, self.nx)
+            };
             let inv_dx2 = 1.0 / (self.dx * self.dx);
             let inv_dy2 = 1.0 / (self.dy * self.dy);
             let inv_dz2 = 1.0 / (self.dz * self.dz);
@@ -143,10 +155,8 @@ impl OperatorSplittingSolver {
 
                         let laplacian = laplacian_x + laplacian_y + laplacian_z;
 
-                        pressure_next[[i, j, k]] = dt2_c2.mul_add(
-                            laplacian,
-                            2.0f64.mul_add(center, -pressure_prev[[i, j, k]]),
-                        );
+                        pressure_next[[i, j, k]] = dt2_c2
+                            .mul_add(laplacian, 2.0f64.mul_add(center, -pressure_prev[[i, j, k]]));
                     }
                 }
             }

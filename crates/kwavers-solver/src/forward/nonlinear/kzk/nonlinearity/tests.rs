@@ -7,9 +7,7 @@ use kwavers_core::constants::numerical::MHZ_TO_HZ;
 use kwavers_core::constants::tissue_acoustics::B_OVER_A_WATER;
 
 /// Helper: minimal `KZKConfig` for unit tests of `KzkNonlinearOperator`.
-/// Grid dimensions are kept small (1×1×1, nt=4) because `KzkNonlinearOperator::new`
-/// allocates a `(nx, ny, nt)` scratch buffer; the nonlinear sub-step math is
-/// independent of the grid size for the pure formula tests below.
+/// The formula tests below do not depend on the grid, so it is 1×1×1 with nt = 4.
 fn minimal_config(c0: f64, rho0: f64, b_over_a: f64, frequency: f64) -> KZKConfig {
     KZKConfig {
         nx: 1,

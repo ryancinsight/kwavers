@@ -28,7 +28,7 @@
 
 use kwavers_math::fft::Complex64;
 use leto::{Array2, Array3, ArrayView2};
-use moirai_parallel::{enumerate_mut_with, Adaptive};
+use moirai_parallel::{for_each_chunk_mut_enumerated_with, Adaptive};
 
 /// Phase-screen corrector for axial sound-speed perturbations.
 #[derive(Debug)]
@@ -60,25 +60,21 @@ impl PhaseScreenOperator {
         self.dz = dz;
     }
 
-    /// Precompute the phase screen for the supplied z-plane.
+    /// Precompute the phase screen for the supplied z-plane, in any layout.
     ///
     /// # Panics
     ///
-    /// Panics when the stored correction or the input slice is not
-    /// standard-layout, which violates the operator's layout invariant.
+    /// Panics if the plane does not have the operator's shape.
     pub fn update(&mut self, delta_slice: ArrayView2<f64>) {
-        debug_assert_eq!(delta_slice.shape(), [self.nx, self.ny]);
-        let screen = self
-            .phase_correction
-            .as_slice_mut()
-            .expect("invariant: phase-screen correction is standard-layout");
-        let delta = delta_slice
-            .as_slice()
-            .expect("invariant: phase-screen input slice is standard-layout");
-        enumerate_mut_with::<Adaptive, _, _>(screen, |idx, value| {
-            let phase = self.k0 * delta[idx] * self.dz;
-            *value = Complex64::from_polar(1.0, phase);
-        });
+        assert_eq!(
+            delta_slice.shape(),
+            [self.nx, self.ny],
+            "KZK phase-screen plane shape"
+        );
+        let wavenumber_step = self.k0 * self.dz;
+        for (value, &delta) in self.phase_correction.iter_mut().zip(delta_slice.iter()) {
+            *value = Complex64::from_polar(1.0, wavenumber_step * delta);
+        }
     }
 
     /// Apply the current phase screen to every retarded-time sample.
@@ -96,8 +92,10 @@ impl PhaseScreenOperator {
         let field_values = field
             .as_slice_mut()
             .expect("invariant: phase-screen field is standard-layout");
-        enumerate_mut_with::<Adaptive, _, _>(field_values, |idx, value| {
-            *value *= screen[idx / nt];
+        for_each_chunk_mut_enumerated_with::<Adaptive, _, _>(field_values, nt, |mode, series| {
+            for value in series {
+                *value *= screen[mode];
+            }
         });
     }
 }
