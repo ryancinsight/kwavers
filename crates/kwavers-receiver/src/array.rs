@@ -165,10 +165,29 @@ impl SensorArray {
         }
     }
 
+    /// Create a sensor array using a typed SI [`Velocity`] for sound speed.
+    ///
+    /// # Panics
+    /// If `sensors` is empty or `sound_speed <= 0`.
+    #[must_use]
+    pub fn new_typed(
+        sensors: Vec<Sensor>,
+        sound_speed: Velocity<f64>,
+        geometry: SensorArrayGeometry,
+    ) -> Self {
+        Self::new(sensors, sound_speed.into_base(), geometry)
+    }
+
     /// Get sound speed
     #[must_use]
     pub fn sound_speed(&self) -> f64 {
         self.sound_speed
+    }
+
+    /// Get sound speed as a typed SI [`Velocity`].
+    #[must_use]
+    pub fn sound_speed_typed(&self) -> Velocity<f64> {
+        Velocity::from_base(self.sound_speed)
     }
 
     /// Get sensor positions
@@ -220,6 +239,14 @@ impl SensorArray {
         assert!(sound_speed > 0.0, "Sound speed must be positive");
         self.sound_speed = sound_speed;
     }
+
+    /// Set sound speed using a typed SI [`Velocity`].
+    ///
+    /// # Panics
+    /// - Panics if `sound_speed <= 0`.
+    pub fn set_sound_speed_typed(&mut self, sound_speed: Velocity<f64>) {
+        self.set_sound_speed(sound_speed.into_base());
+    }
 }
 
 #[cfg(test)]
@@ -252,5 +279,22 @@ mod tests {
         let point = Position::new(0.0, 0.0, 1.5);
         let tof = sensor.time_of_flight(&point, SOUND_SPEED_WATER_SIM);
         assert!((tof - 0.001).abs() < 1e-10);
+    }
+
+    #[test]
+    fn test_typed_sensor_array_and_position_apis() {
+        let p = Position::from_lengths([
+            Length::from_base(0.0),
+            Length::from_base(0.0),
+            Length::from_base(1.5),
+        ]);
+        let sensor = Sensor::new(0, Position::new(0.0, 0.0, 0.0));
+        let c = Velocity::from_base(SOUND_SPEED_WATER_SIM);
+        let mut array = SensorArray::new_typed(vec![sensor], c, SensorArrayGeometry::Linear);
+        assert!((array.sound_speed_typed().into_base() - SOUND_SPEED_WATER_SIM).abs() < 1e-10);
+        array.set_sound_speed_typed(Velocity::from_base(1540.0));
+        assert!((array.sound_speed() - 1540.0).abs() < 1e-10);
+        let tof = array.sensors[0].time_of_flight_typed(&p, c);
+        assert!((tof.into_base() - 0.001).abs() < 1e-10);
     }
 }

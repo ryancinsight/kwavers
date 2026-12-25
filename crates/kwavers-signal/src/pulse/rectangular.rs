@@ -48,6 +48,22 @@ impl RectangularPulse {
         }
     }
 
+    /// Construct a rectangular pulse using typed SI [`aequitas`] quantities.
+    #[must_use]
+    pub fn from_typed(
+        center_frequency: aequitas::systems::si::quantities::Frequency<f64>,
+        start_time: aequitas::systems::si::quantities::Time<f64>,
+        pulse_width: aequitas::systems::si::quantities::Time<f64>,
+        amplitude: f64,
+    ) -> Self {
+        Self::new(
+            center_frequency.into_base(),
+            start_time.into_base(),
+            pulse_width.into_base(),
+            amplitude,
+        )
+    }
+
     /// With rise fall times.
     /// # Panics
     /// - Panics if an internal precondition is violated.

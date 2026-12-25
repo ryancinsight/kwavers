@@ -59,6 +59,48 @@ impl TransducerSensitivity {
         }
     }
 
+    /// Calculate sensitivity from typed SI [`aequitas`] transducer parameters.
+    ///
+    /// Eliminates the Rayl vs MRayl ambiguity at compile time (`impedance` is SI Rayl).
+    #[must_use]
+    pub fn from_parameters_typed(
+        coupling: f64,
+        area: aequitas::systems::si::quantities::Area<f64>,
+        impedance: aequitas::systems::si::quantities::AcousticImpedance<f64>,
+        frequency: aequitas::systems::si::quantities::Frequency<f64>,
+    ) -> Self {
+        Self::from_parameters(
+            coupling,
+            area.into_base(),
+            impedance.into_base(),
+            frequency.into_base(),
+        )
+    }
+
+    /// Maximum acoustic pressure as a typed SI [`aequitas::systems::si::quantities::Pressure`] (Pa).
+    #[must_use]
+    pub fn max_pressure_typed(&self) -> aequitas::systems::si::quantities::Pressure<f64> {
+        aequitas::systems::si::quantities::Pressure::from_base(self.max_pressure * 1.0e6)
+    }
+
+    /// Calculate SNR using typed SI [`aequitas::systems::si::quantities::Length`] and
+    /// [`aequitas::systems::si::quantities::Frequency`].
+    #[must_use]
+    pub fn calculate_snr_typed(
+        &self,
+        target_distance: aequitas::systems::si::quantities::Length<f64>,
+        reflection_coeff: f64,
+        attenuation_db_per_cm_mhz: f64,
+        frequency: aequitas::systems::si::quantities::Frequency<f64>,
+    ) -> f64 {
+        self.calculate_snr(
+            target_distance.into_base(),
+            reflection_coeff,
+            attenuation_db_per_cm_mhz,
+            frequency.into_base(),
+        )
+    }
+
     /// Calculate pressure at a given distance and voltage
     #[must_use]
     pub fn pressure_at_distance(&self, voltage: f64, distance: f64) -> f64 {

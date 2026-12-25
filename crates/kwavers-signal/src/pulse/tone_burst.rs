@@ -84,13 +84,30 @@ impl ToneBurst {
         })
     }
 
+    /// Construct a tone burst using typed SI [`aequitas`] quantities so
+    /// `num_cycles` (dimensionless) and `start_time` (seconds) cannot be swapped.
+    #[must_use]
+    pub fn from_typed(
+        center_frequency: aequitas::systems::si::quantities::Frequency<f64>,
+        num_cycles: f64,
+        start_time: aequitas::systems::si::quantities::Time<f64>,
+        amplitude: f64,
+    ) -> Self {
+        Self::new(
+            center_frequency.into_base(),
+            num_cycles,
+            start_time.into_base(),
+            amplitude,
+        )
+    }
+
     #[must_use]
     pub fn with_window(mut self, window_type: SignalWindowType) -> Self {
         self.window_type = window_type;
         self
     }
 
-    /// With phase.
+    /// With phase (radians).
     /// # Panics
     /// - Panics if an internal precondition is violated.
     ///
@@ -99,6 +116,12 @@ impl ToneBurst {
         assert!(phase.is_finite(), "Phase must be finite");
         self.phase = phase;
         self
+    }
+
+    /// Set carrier phase offset using a typed SI [`aequitas::systems::si::quantities::Angle`].
+    #[must_use]
+    pub fn with_phase_typed(self, phase: aequitas::systems::si::quantities::Angle<f64>) -> Self {
+        self.with_phase(phase.into_base())
     }
 
     fn duration_seconds(&self) -> f64 {

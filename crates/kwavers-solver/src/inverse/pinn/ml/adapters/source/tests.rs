@@ -156,3 +156,32 @@ fn test_unfocused_source_no_focal_properties() {
         "Point source should not have focal properties"
     );
 }
+
+#[test]
+fn test_tone_burst_peak_amplitude_windowed_and_delayed() {
+    use kwavers_signal::pulse::ToneBurst;
+
+    // Hann-windowed 5-cycle 1 MHz tone burst starting at t = 0:
+    // Old t_peak = 1/(4f) sampled at sin^2(pi/(4N)) ~= 0.024 instead of ~1.0.
+    let burst = Arc::new(ToneBurst::new(MHZ_TO_HZ, 5.0, 0.0, 1.0));
+    let source = PointSource::new((0.0, 0.0, 0.0), burst);
+    let pinn = PinnAcousticSource::from_domain_source(&source, 0.0).expect("adapt tone burst");
+    assert!(
+        pinn.amplitude > 0.9,
+        "expected peak amplitude near 1.0 for Hann tone burst, got {}",
+        pinn.amplitude
+    );
+
+    // Delayed burst starting at t = 10 us, sampled at t = 10 us:
+    // Sampling only [0, duration] would miss the burst entirely and return 0.0.
+    let start_time = 10.0e-6;
+    let delayed = Arc::new(ToneBurst::new(MHZ_TO_HZ, 5.0, start_time, 2.5));
+    let delayed_source = PointSource::new((0.0, 0.0, 0.0), delayed);
+    let pinn_delayed = PinnAcousticSource::from_domain_source(&delayed_source, start_time)
+        .expect("adapt delayed tone burst");
+    assert!(
+        pinn_delayed.amplitude > 2.25,
+        "expected peak amplitude near 2.5 for delayed tone burst, got {}",
+        pinn_delayed.amplitude
+    );
+}
