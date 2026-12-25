@@ -57,11 +57,8 @@ impl NumericalValidator {
     ///
     /// PSTD uses spectral spatial derivatives (exact at all k), so spatial phase
     /// error is zero. The only error is temporal, introduced by the leapfrog scheme.
-    /// With the κ correction κ(k) = sinc(c·dt·|k|/2) = sin(x)/x, the temporal update is:
-    ///   sin(ω·dt/2) = c₀·|k|·dt/2 · κ(k) = sin(c₀·|k|·dt/2)
-    ///
-    /// For a homogeneous medium with c_ref = c₀ below temporal Nyquist (c₀·|k|·dt/2 ≤ π/2),
-    /// this eliminates temporal phase dispersion identically.
+    /// With the κ correction κ(k) = cos(c·dt·|k|/2), the temporal update is:
+    ///   sin(ω·dt/2) = c₀·|k|·dt/2 · κ(k) = c₀·|k|·dt/2 · cos(c_ref·dt·|k|/2)
     ///
     /// This is solved numerically for ω_num(k), and the phase error is
     ///   ε(k) = |c_num(k)/c₀ − 1|  where  c_num = ω_num / |k|.
@@ -90,9 +87,8 @@ impl NumericalValidator {
         let mut max_err: f64 = 0.0;
         for i in 1..=n_samples {
             let k_val = (i as f64 / n_samples as f64) * k_max;
-            let x = 0.5 * c0 * dt * k_val;
-            let kappa = if x.abs() < 1e-12 { 1.0 } else { x.sin() / x };
-            let arg = x * kappa;
+            let kappa = (0.5 * c0 * dt * k_val).cos();
+            let arg = c0 * k_val * dt * 0.5 * kappa;
             if arg.abs() <= 1.0 {
                 let omega_num = 2.0 * arg.asin() / dt;
                 let c_num = omega_num / k_val;

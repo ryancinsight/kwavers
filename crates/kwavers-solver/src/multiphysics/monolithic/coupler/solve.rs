@@ -224,25 +224,6 @@ impl MonolithicCoupler {
             }
         }
 
-        // Record p^n as p^{n-1} for the next second-order wave step (#1402),
-        // only after the current step succeeds.
-        if let Some(p_idx) = field_order
-            .iter()
-            .position(|&ft| ft == UnifiedFieldType::Pressure)
-        {
-            let nx = dims.0;
-            let p_n = u_prev
-                .slice_with::<3>(&s![p_idx * nx..(p_idx + 1) * nx, .., ..])
-                .expect("invariant: pressure block slice within bounds");
-            let prev2 = self
-                .pressure_prev2
-                .get_or_insert_with(|| Array3::zeros([dims.0, dims.1, dims.2]));
-            if prev2.shape() != [dims.0, dims.1, dims.2] {
-                *prev2 = Array3::zeros([dims.0, dims.1, dims.2]);
-            }
-            prev2.assign(&p_n);
-        }
-
         self.du_scratch = Some(du);
         self.u_prev_scratch = Some(u_prev);
         self.rhs_scratch = rhs_scratch;

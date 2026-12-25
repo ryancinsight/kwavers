@@ -22,41 +22,26 @@ impl StabilityAnalyzer {
         Self { safety_factor }
     }
 
-    /// Compute stable time step based on the plugin's [`StabilityConstraints`]
-    /// and the CFL condition (#1398).
+    /// Compute stable time step based on CFL condition
     /// # Errors
     /// - Returns [`Err`] if an internal constraint is violated.
     ///
     pub fn compute_stable_dt(
         &self,
-        physics: &dyn crate::plugin::Plugin,
+        _physics: &dyn crate::plugin::Plugin,
         _field: &Array3<f64>,
         grid: &Grid,
     ) -> KwaversResult<f64> {
-        let constraints = physics.stability_constraints();
-        let max_speed = constraints
-            .max_wave_speed
-            .unwrap_or(SOUND_SPEED_WATER_SIM)
-            .max(1e-10_f64);
-        let cfl_limit = constraints.cfl_number.unwrap_or(self.safety_factor);
-        let safety = self.safety_factor.min(cfl_limit);
+        // Get maximum wave speed - using water as default medium
+        // This is a reasonable default as most acoustic simulations use water
+        // For other media, this should be passed as a parameter
+        let max_speed = SOUND_SPEED_WATER_SIM;
 
+        // Compute CFL-limited time step
         let dx_min = grid.dx.min(grid.dy).min(grid.dz);
-        let mut dt = safety * dx_min / max_speed;
+        let cfl_dt = self.safety_factor * dx_min / max_speed.max(1e-10_f64);
 
-        if let Some(d) = constraints.diffusion_coefficient {
-            if d > 0.0 {
-                let diffusion_dt = safety * dx_min * dx_min / (2.0 * d);
-                dt = dt.min(diffusion_dt);
-            }
-        }
-        if let Some(max_dt) = constraints.max_dt {
-            if max_dt > 0.0 {
-                dt = dt.min(max_dt);
-            }
-        }
-
-        Ok(dt)
+        Ok(cfl_dt)
     }
 
     /// Compute stable time step based on stability constraints

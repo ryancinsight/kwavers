@@ -84,10 +84,7 @@ fn test_previous_state_snapshot_workspace_reuses_buffer() {
         .solve_coupled_step(&mut fields, 1e-6, &grid)
         .unwrap();
     assert!(second.converged);
-    // Changing Pressure from 1.0 to 2.0 between calls gives a non-zero initial
-    // velocity (p^n - p^{n-1} = 1.0) under the second-order wave equation (#1402),
-    // so Newton-Krylov iterates and converges within tolerance instead of 0.0.
-    assert!(second.final_residual < coupler.newton_config.newton_tolerance);
+    assert_eq!(second.final_residual, 0.0);
 
     let snapshot = coupler.u_prev_scratch.as_ref().unwrap();
     assert_eq!(snapshot.as_ptr(), first_ptr);

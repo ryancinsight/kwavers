@@ -54,63 +54,6 @@ pub fn validate_mass_conservation(
     max_error
 }
 
-/// Compute the maximum normalized mass continuity residual.
-///
-/// Checks `partial_t rho + div(rho v) = 0` on interior cells using centered
-/// spatial differences, normalized by `max(|partial_t rho|, |div(rho v)|)` so
-/// the result is dimensionless and comparable to a relative tolerance.
-#[must_use]
-pub fn validate_normalized_mass_conservation(
-    density: &Array3<f64>,
-    density_previous: &Array3<f64>,
-    velocity_x: &Array3<f64>,
-    velocity_y: &Array3<f64>,
-    velocity_z: &Array3<f64>,
-    dt: f64,
-    grid: &Grid,
-) -> f64 {
-    let mut max_residual = 0.0_f64;
-    let mut max_scale = 0.0_f64;
-    let half_dx_inv = 0.5 / grid.dx;
-    let half_dy_inv = 0.5 / grid.dy;
-    let half_dz_inv = 0.5 / grid.dz;
-    let dt_inv = 1.0 / dt;
-
-    for i in 1..grid.nx - 1 {
-        for j in 1..grid.ny - 1 {
-            for k in 1..grid.nz - 1 {
-                let drho_dt = (density[[i, j, k]] - density_previous[[i, j, k]]) * dt_inv;
-                let div_flux = (density[[i + 1, j, k]].mul_add(
-                    velocity_x[[i + 1, j, k]],
-                    -(density[[i - 1, j, k]] * velocity_x[[i - 1, j, k]]),
-                ))
-                .mul_add(
-                    half_dx_inv,
-                    (density[[i, j + 1, k]].mul_add(
-                        velocity_y[[i, j + 1, k]],
-                        -(density[[i, j - 1, k]] * velocity_y[[i, j - 1, k]]),
-                    ))
-                    .mul_add(
-                        half_dy_inv,
-                        density[[i, j, k + 1]].mul_add(
-                            velocity_z[[i, j, k + 1]],
-                            -(density[[i, j, k - 1]] * velocity_z[[i, j, k - 1]]),
-                        ) * half_dz_inv,
-                    ),
-                );
-                max_residual = max_residual.max((drho_dt + div_flux).abs());
-                max_scale = max_scale.max(drho_dt.abs().max(div_flux.abs()));
-            }
-        }
-    }
-
-    if max_scale > 0.0 {
-        max_residual / max_scale
-    } else {
-        0.0
-    }
-}
-
 /// Compute the maximum normalized linearised acoustic mass continuity residual.
 ///
 /// Checks `(1/c^2) * partial_t p + rho_0 * div(v) = 0` on interior cells using

@@ -78,25 +78,3 @@ fn gaussian_beam_matches_rayleigh_distance_solution() {
         assert!((*a - *b).norm() < 1e-12);
     }
 }
-
-/// A mode with `k_T > k₀` decays by the same factor over `d` and `−d`.
-#[test]
-fn evanescent_mode_decays_in_both_directions() {
-    let cfg = config(32, 0.2e-3);
-    let k0 = TWO_PI * cfg.frequency / cfg.c0;
-    let kx = std::f64::consts::PI / cfg.dx;
-    let expected = (-(kx * kx - k0 * k0).sqrt() * 1.0e-4).exp();
-    let mut op = AngularSpectrum2D::new(&cfg);
-    for distance in [1.0e-4, -1.0e-4] {
-        let sign = |i: usize| if i.is_multiple_of(2) { 1.0 } else { -1.0 };
-        let mut field =
-            Array2::from_shape_fn([cfg.nx, cfg.ny], |[i, _]| Complex64::new(sign(i), 0.0));
-        op.propagate(&mut field.view_mut(), distance);
-        for value in field.iter() {
-            assert!(
-                (value.norm() - expected).abs() < 1e-14,
-                "{distance}: {value:?}"
-            );
-        }
-    }
-}

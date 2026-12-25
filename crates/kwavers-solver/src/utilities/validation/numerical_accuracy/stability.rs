@@ -1,11 +1,8 @@
 use super::{NumericalValidator, StabilityResults};
 use kwavers_core::constants::numerical::TWO_PI;
+use kwavers_core::constants::SOUND_SPEED_TISSUE;
 
 impl NumericalValidator {
-    fn medium_sound_speed(&self) -> f64 {
-        kwavers_medium::sound_speed_at(&self.medium, 0.0, 0.0, 0.0, &self.grid).into_base()
-    }
-
     /// Validate stability.
     /// # Errors
     /// - Propagates any [`crate::KwaversError`] returned by called functions.
@@ -13,9 +10,9 @@ impl NumericalValidator {
     pub(super) fn validate_stability(
         &self,
     ) -> Result<StabilityResults, Box<dyn std::error::Error>> {
-        let sound_speed = self.medium_sound_speed();
-        let dx_min = self.grid.dx.min(self.grid.dy).min(self.grid.dz);
-        let dt_max = dx_min / (sound_speed * (3.0_f64).sqrt());
+        let sound_speed =
+            kwavers_medium::sound_speed_at(&self.medium, 0.0, 0.0, 0.0, &self.grid).into_base();
+        let dt_max = self.grid.dx / (sound_speed * (3.0_f64).sqrt());
 
         let cfl_numbers = vec![0.1, 0.5, 0.9, 1.0, 1.1];
         let mut pstd_stable = true;
@@ -68,7 +65,7 @@ impl NumericalValidator {
         let f_max = 1.0 / (2.0 * self.grid.dx.min(self.grid.dy).min(self.grid.dz));
         let omega_max = TWO_PI * f_max;
 
-        let c_max = self.medium_sound_speed();
+        let c_max = SOUND_SPEED_TISSUE;
         let cfl = c_max * dt / self.grid.dx.min(self.grid.dy).min(self.grid.dz);
 
         if cfl <= 1.0 {
@@ -82,7 +79,7 @@ impl NumericalValidator {
     /// - Returns [`Err`] if an internal constraint is violated.
     ///
     pub(super) fn test_stability_fdtd(&self, dt: f64) -> Result<f64, Box<dyn std::error::Error>> {
-        let c_max = self.medium_sound_speed();
+        let c_max = SOUND_SPEED_TISSUE;
         let dx_min = self.grid.dx.min(self.grid.dy).min(self.grid.dz);
         let cfl_limit = dx_min / (3.0_f64.sqrt());
         let actual_cfl = c_max * dt;
@@ -91,7 +88,7 @@ impl NumericalValidator {
             Ok(0.0)
         } else {
             let violation_ratio = actual_cfl / cfl_limit;
-            Ok(violation_ratio.ln())
+            Ok((violation_ratio - 1.0).ln())
         }
     }
     /// Test stability kuznetsov.
@@ -104,7 +101,7 @@ impl NumericalValidator {
     ) -> Result<f64, Box<dyn std::error::Error>> {
         const NONLINEAR_SAFETY_FACTOR: f64 = 1.5;
 
-        let c_max = self.medium_sound_speed();
+        let c_max = SOUND_SPEED_TISSUE;
         let dx_min = self.grid.dx.min(self.grid.dy).min(self.grid.dz);
         let cfl_limit = dx_min / (3.0_f64.sqrt() * NONLINEAR_SAFETY_FACTOR);
         let actual_cfl = c_max * dt;
