@@ -53,8 +53,12 @@ impl TransferOperators {
         source: &Grid,
         target: &Grid,
     ) -> KwaversResult<Self> {
-        let (src_plane, tgt_plane, face_shape) =
-            Self::face_from_grids(geometry.normal_direction, geometry.plane_position, source, target)?;
+        let (src_plane, tgt_plane, face_shape) = Self::face_from_grids(
+            geometry.normal_direction,
+            geometry.plane_position,
+            source,
+            target,
+        )?;
         Self::with_face(geometry.normal_direction, src_plane, tgt_plane, face_shape)
     }
 
@@ -136,8 +140,12 @@ impl TransferOperators {
         target_plane: usize,
         face_shape: (usize, usize),
     ) -> KwaversResult<TransferOperator> {
-        let (source_indices, target_indices) =
-            Self::generate_indices_for_face(normal_direction, source_plane, target_plane, face_shape)?;
+        let (source_indices, target_indices) = Self::generate_indices_for_face(
+            normal_direction,
+            source_plane,
+            target_plane,
+            face_shape,
+        )?;
         // Pointwise interface trace copy uses unit weights (not 1/N).
         let weights = vec![1.0; source_indices.len()];
 

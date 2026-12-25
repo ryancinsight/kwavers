@@ -383,8 +383,14 @@ fn train_pinn_forward_microsecond_and_inverse_material_gradients() {
     let mut fwd_model = ElasticPINN2D::new(&fwd_cfg).unwrap();
     let mut fwd_opt = PINNOptimizer::adam(&fwd_model, 1e-3, 0.0, 0.9, 0.999, 1e-8).unwrap();
     let mut fwd_sched = LRScheduler::constant(1e-3);
-    let fwd_metrics =
-        train_pinn(&mut fwd_model, &data, &mut fwd_opt, &mut fwd_sched, &loop_cfg).unwrap();
+    let fwd_metrics = train_pinn(
+        &mut fwd_model,
+        &data,
+        &mut fwd_opt,
+        &mut fwd_sched,
+        &loop_cfg,
+    )
+    .unwrap();
     assert_eq!(fwd_metrics.epochs_completed, 2);
     assert!(fwd_metrics.total_loss.iter().all(|v| v.is_finite()));
 
@@ -396,8 +402,14 @@ fn train_pinn_forward_microsecond_and_inverse_material_gradients() {
     let mut inv_model = ElasticPINN2D::new(&inv_cfg).unwrap();
     let mut inv_opt = PINNOptimizer::adam(&inv_model, 1e-3, 0.0, 0.9, 0.999, 1e-8).unwrap();
     let mut inv_sched = LRScheduler::constant(1e-3);
-    let inv_metrics =
-        train_pinn(&mut inv_model, &data, &mut inv_opt, &mut inv_sched, &loop_cfg).unwrap();
+    let inv_metrics = train_pinn(
+        &mut inv_model,
+        &data,
+        &mut inv_opt,
+        &mut inv_sched,
+        &loop_cfg,
+    )
+    .unwrap();
     assert_eq!(inv_metrics.epochs_completed, 2);
     assert!(inv_metrics.total_loss.iter().all(|v| v.is_finite()));
     for (name, param) in [
