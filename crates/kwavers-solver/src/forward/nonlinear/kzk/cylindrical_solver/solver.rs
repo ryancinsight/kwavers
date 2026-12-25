@@ -82,7 +82,6 @@ use super::radial_diffraction::RadialCrankNicolson;
 pub struct CylindricalKZKSolver {
     pub(crate) config: CylindricalKZKConfig,
     pub(crate) pressure: Array2<Complex64>,
-    pub(crate) pressure_prev: Array2<Complex64>,
     pub(crate) r: Vec<f64>,
     absorption: CylindricalAbsorption,
     nonlinear: CylindricalNonlinear,
@@ -138,7 +137,6 @@ impl CylindricalKZKSolver {
         }
 
         let pressure = Array2::<Complex64>::zeros((config.nr, config.nt));
-        let pressure_prev = Array2::<Complex64>::zeros((config.nr, config.nt));
         let r = (0..config.nr)
             .map(|i| (i as f64 + 0.5) * config.dr)
             .collect::<Vec<_>>();
@@ -148,7 +146,6 @@ impl CylindricalKZKSolver {
         Ok(Self {
             config,
             pressure,
-            pressure_prev,
             r,
             absorption,
             nonlinear,
@@ -178,7 +175,6 @@ impl CylindricalKZKSolver {
             self.apply_diffraction(dz * 0.5);
         }
 
-        self.pressure_prev.assign(&self.pressure);
         self.current_z_step += 1;
         self.current_time += dz / self.config.c0;
     }
@@ -226,8 +222,6 @@ impl CylindricalKZKSolver {
                 self.pressure[[i, t]] = Complex64::new(source[i] * temporal, 0.0);
             }
         }
-
-        self.pressure_prev.assign(&self.pressure);
     }
 
     /// Return the RMS pressure profile versus radius.
@@ -270,8 +264,7 @@ impl CylindricalKZKSolver {
     }
 
     fn apply_nonlinearity(&mut self, step_size: f64) {
-        self.nonlinear
-            .apply(&mut self.pressure, &self.pressure_prev, step_size);
+        self.nonlinear.apply(&mut self.pressure, step_size);
     }
 }
 

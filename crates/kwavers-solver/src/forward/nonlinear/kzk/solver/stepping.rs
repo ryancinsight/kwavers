@@ -22,7 +22,6 @@ impl KZKSolver {
         };
 
         if self.pressure_is_exact_zero() {
-            self.pressure_prev.assign(&self.pressure);
             self.current_z_step += 1;
             self.current_time += dz / self.config.c0;
             self.check_conservation_laws();
@@ -55,8 +54,6 @@ impl KZKSolver {
             phase_screen.update(delta_slice);
             phase_screen.apply(&mut self.pressure);
         }
-
-        self.pressure_prev.assign(&self.pressure);
 
         self.current_z_step += 1;
         self.current_time += dz / self.config.c0;
@@ -141,8 +138,7 @@ impl KZKSolver {
 
     /// Apply nonlinear operator
     pub(super) fn apply_nonlinearity(&mut self, step_size: f64) {
-        self.nonlinear
-            .apply(&mut self.pressure, &self.pressure_prev, step_size);
+        self.nonlinear.apply(&mut self.pressure, step_size);
     }
 
     /// Check conservation laws and log diagnostics.

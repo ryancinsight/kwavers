@@ -3,13 +3,21 @@
 //! One step of `Δz` solves `(I − σL) p⁺ = (I + σL) p` with `σ = i Δz/(4 k₀)` and
 //! the radial Laplacian `L` on cell centres `r = (i + ½) Δr`. The matrices depend
 //! on neither the field nor the retarded time, so they are factored once per
-//! step size, and the elimination runs over whole rows of time samples.
+//! step size. Every time sample is then its own tridiagonal solve, so blocks of
+//! [`SAMPLES`] of them march in parallel.
 
 use kwavers_core::constants::numerical::TWO_PI;
 use kwavers_math::fft::Complex64;
 use leto::Array2;
+use moirai_parallel::{for_each_chunk_mut_enumerated_with, Adaptive};
 
 use super::CylindricalKZKConfig;
+
+/// Time samples in a block. One radius of a block is 1 KiB.
+const SAMPLES: usize = 64;
+
+/// The zero field beyond both ends of the radius.
+const BEYOND: [Complex64; SAMPLES] = [Complex64::new(0.0, 0.0); SAMPLES];
 
 /// One radial row of `I + σL` and of the factored `I − σL`.
 #[derive(Debug)]
@@ -29,11 +37,8 @@ pub(super) struct RadialCrankNicolson {
     step_size: f64,
     k0: f64,
     rows: Vec<Row>,
-    /// The inner neighbour and the own row before the step, and a row of zeros
-    /// beyond both ends of the radius.
-    inner: Vec<Complex64>,
-    own: Vec<Complex64>,
-    beyond: Vec<Complex64>,
+    /// The advanced field as `[block][radius][sample]`.
+    advanced: Vec<Complex64>,
 }
 
 impl RadialCrankNicolson {
@@ -65,14 +70,11 @@ impl RadialCrankNicolson {
                 }
             })
             .collect();
-        let row = || vec![zero; config.nt];
         Self {
             step_size,
             k0,
             rows,
-            inner: row(),
-            own: row(),
-            beyond: row(),
+            advanced: vec![zero; radii.len() * config.nt],
         }
     }
 
@@ -83,38 +85,55 @@ impl RadialCrankNicolson {
 
     /// Advance the field `[nr, nt]` by one step.
     pub(super) fn apply(&mut self, field: &mut Array2<Complex64>) {
-        let nt = self.own.len();
+        let [nr, nt] = field.shape();
+        let rows = &self.rows;
         let values = field
             .as_slice_mut()
             .expect("invariant: cylindrical KZK pressure is standard-layout");
-
-        self.inner.fill(Complex64::default());
-        for (i, row) in self.rows.iter().enumerate() {
-            let (solved, rest) = values.split_at_mut(i * nt);
-            let (current, outer) = rest.split_at_mut(nt);
-            let solved = solved.rchunks_exact(nt).next().unwrap_or(&self.beyond);
-            let outer = outer.chunks_exact(nt).next().unwrap_or(&self.beyond);
-            self.own.copy_from_slice(current);
-            let [to_inner, to_own, to_outer] = row.explicit;
-            for ((((value, &own), &inner), &outer), &solved) in current
-                .iter_mut()
-                .zip(&self.own)
-                .zip(&self.inner)
-                .zip(outer)
-                .zip(solved)
-            {
-                let explicit = to_own * own + to_inner * inner + to_outer * outer;
-                *value = (explicit - row.lower * solved) * row.inverse_pivot;
+        let source: &[Complex64] = values;
+        for_each_chunk_mut_enumerated_with::<Adaptive, _, _>(
+            &mut self.advanced,
+            nr * SAMPLES,
+            |index, block| {
+                let width = block.len() / nr;
+                // The samples of this block at radius `i`, before the step.
+                let before = |i: usize| match source.chunks_exact(nt).nth(i) {
+                    Some(series) => &series[index * SAMPLES..][..width],
+                    None => &BEYOND[..width],
+                };
+                let mut inner = &BEYOND[..width];
+                for (i, row) in rows.iter().enumerate() {
+                    let (solved, rest) = block.split_at_mut(i * width);
+                    let solved = solved.rchunks_exact(width).next().unwrap_or(&BEYOND);
+                    let (own, outer) = (before(i), before(i + 1));
+                    let [to_inner, to_own, to_outer] = row.explicit;
+                    for ((((value, &own), &inner), &outer), &solved) in rest[..width]
+                        .iter_mut()
+                        .zip(own)
+                        .zip(inner)
+                        .zip(outer)
+                        .zip(solved)
+                    {
+                        let explicit = to_own * own + to_inner * inner + to_outer * outer;
+                        *value = (explicit - row.lower * solved) * row.inverse_pivot;
+                    }
+                    inner = own;
+                }
+                for (i, row) in rows.iter().enumerate().rev().skip(1) {
+                    let (current, solved) = block[i * width..].split_at_mut(width);
+                    for (value, &solved) in current.iter_mut().zip(&solved[..width]) {
+                        *value -= row.upper * solved;
+                    }
+                }
+            },
+        );
+        let advanced = &self.advanced;
+        for_each_chunk_mut_enumerated_with::<Adaptive, _, _>(values, nt, |i, series| {
+            for (index, samples) in series.chunks_mut(SAMPLES).enumerate() {
+                let start = index * SAMPLES * nr + i * samples.len();
+                samples.copy_from_slice(&advanced[start..][..samples.len()]);
             }
-            std::mem::swap(&mut self.inner, &mut self.own);
-        }
-
-        for (i, row) in self.rows.iter().enumerate().rev().skip(1) {
-            let (current, solved) = values[i * nt..].split_at_mut(nt);
-            for (value, &solved) in current.iter_mut().zip(&solved[..nt]) {
-                *value -= row.upper * solved;
-            }
-        }
+        });
     }
 }
 
@@ -152,7 +171,7 @@ mod tests {
     fn a_step_solves_the_crank_nicolson_equation() {
         let config = CylindricalKZKConfig {
             nr: 40,
-            nt: 9,
+            nt: 2 * SAMPLES + 9,
             dr: 3.0e-4,
             ..CylindricalKZKConfig::default()
         };
