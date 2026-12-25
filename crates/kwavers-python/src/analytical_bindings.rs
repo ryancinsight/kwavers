@@ -582,6 +582,14 @@ pub fn register_book(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(bbb::bbb_closure_kinetics, m)?)?;
     m.add_function(wrap_pyfunction!(bbb::bbb_closure_permeability, m)?)?;
     m.add_function(wrap_pyfunction!(bbb::ceus_backscatter_signal, m)?)?;
+    m.add_function(wrap_pyfunction!(
+        bbb::ceus_backscatter_signal_from_number_density,
+        m
+    )?)?;
+    m.add_function(wrap_pyfunction!(
+        bbb::volume_fraction_to_number_density,
+        m
+    )?)?;
     m.add_function(wrap_pyfunction!(bbb::ceus_backscatter_display, m)?)?;
     // inverse
     m.add_function(wrap_pyfunction!(inverse::helmholtz_1d_fd_matrix, m)?)?;
