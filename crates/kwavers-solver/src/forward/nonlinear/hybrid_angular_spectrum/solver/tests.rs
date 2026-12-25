@@ -244,8 +244,8 @@ fn test_strang_splitting_second_order_convergence() {
 #[test]
 fn test_harmonic_generation_by_nonlinearity() {
     let nz = 32;
-    let grid = make_grid(4, 4, nz);
     let dz = 1e-5;
+    let grid = Grid::new(4, 4, nz, 1e-3, 1e-3, dz).unwrap();
 
     // High nonlinearity, zero absorption (isolate nonlinear effect)
     let config = HASConfig {
@@ -319,4 +319,52 @@ fn test_harmonic_generation_by_nonlinearity() {
              Hamilton & Blackstock 2008 §4.2)"
         );
     }
+}
+
+/// Regression test for #1415: lossless plane wave preserves unit phasor amplitude
+/// across 100 steps (10 mm at 1 MHz, c = 1540 m/s) instead of decaying to ~0.0151.
+#[test]
+fn test_plane_wave_preserves_unit_amplitude_and_exact_phase() {
+    let grid = Grid::new(32, 32, 1, 2e-4, 2e-4, 1e-4).unwrap();
+    let dz = 1e-4;
+    let c = 1540.0;
+    let f = 1e6;
+    let n_steps = 100;
+    let config = HASConfig {
+        sound_speed: c,
+        reference_frequency: f,
+        attenuation_coeff: 0.0,
+        nonlinearity: 0.0,
+        dz,
+        ..HASConfig::default()
+    };
+    let solver = HybridAngularSpectrumSolver::new(&grid, &config).unwrap();
+
+    let initial = Array3::from_elem([32, 32, 1], apollo::Complex64::new(1.0, 0.0));
+    let propagated = solver
+        .propagate_steps_complex(&initial, n_steps, dz)
+        .unwrap();
+
+    let k = TWO_PI * f / c;
+    let expected = apollo::Complex64::from_polar(1.0, k * dz * n_steps as f64);
+    let sample = propagated[[16, 16, 0]];
+    assert!(
+        (sample.norm() - 1.0).abs() < 1e-12,
+        "plane wave amplitude decayed to {} (expected 1.0)",
+        sample.norm()
+    );
+    assert!(
+        (sample - expected).norm() < 1e-10,
+        "plane wave phasor {sample:?} != expected {expected:?}"
+    );
+
+    let real_out = solver
+        .propagate_steps(&Array3::from_elem([32, 32, 1], 1.0), n_steps, dz)
+        .unwrap();
+    assert!(
+        (real_out[[16, 16, 0]] - expected.re).abs() < 1e-10,
+        "real output {} != cos(kZ) = {}",
+        real_out[[16, 16, 0]],
+        expected.re
+    );
 }

@@ -120,9 +120,16 @@ impl NonlinearElasticWaveSolver {
             let decay = (-self.attenuation_np_per_m * self.shear_wave_speed * dt).exp();
             zip_mut(field.u_fundamental.view_mut(), (), |x, ()| *x *= decay);
             zip_mut(field.u_fundamental_prev.view_mut(), (), |x, ()| *x *= decay);
+            if !self.config.enable_harmonics {
+                return;
+            }
             zip_mut(field.u_second.view_mut(), (), |x, ()| *x *= decay);
+            zip_mut(field.u_second_prev.view_mut(), (), |x, ()| *x *= decay);
             for h in &mut field.u_harmonics {
                 zip_mut(h.view_mut(), (), |x, ()| *x *= decay);
+            }
+            for h_prev in &mut field.u_harmonics_prev {
+                zip_mut(h_prev.view_mut(), (), |x, ()| *x *= decay);
             }
         }
     }

@@ -297,3 +297,187 @@ fn a_whole_multiple_crossing_time_takes_exactly_its_step_count() {
     let final_time = history.last().unwrap().time;
     assert_eq!(final_time, k as f64 * max_dt, "K = {k}");
 }
+
+/// Regression tests for #1433:
+/// - `u_second` uses 3-level leapfrog driven by `β u₁ ∇²u₁` (propagates & scales linearly with β).
+/// - `u₃` uses `2 ∇u₁·∇u₂` (not `divergence_product`).
+/// - `u₄` cascades from `u₃` (`u_harmonics[0]`), not `u₂` (`u_second`).
+#[test]
+fn harmonics_use_leapfrog_grad_dot_and_correct_cascade_1433() {
+    let nx = 12_usize;
+    let dx = 1.0e-3_f64;
+    let grid = Grid::new(nx, nx, nx, dx, dx, dx).unwrap();
+    let medium = HomogeneousMedium::new(1000.0, 1500.0, 0.0, 1.0, &grid);
+    let material = HyperelasticModel::neo_hookean_soft_tissue();
+
+    let dt = 1.0e-5_f64;
+    let beta = 2.0_f64;
+    let config = NonlinearSWEConfig {
+        nonlinearity_parameter: beta,
+        enable_harmonics: true,
+        n_harmonics: 4,
+        ..Default::default()
+    };
+    let solver = NonlinearElasticWaveSolver::new(&grid, &medium, material, config).unwrap();
+
+    // 1. Free-mode oscillation test for u_second with u_fundamental = 0:
+    //    leapfrog must preserve amplitude and oscillate rather than monotonically decay.
+    let mut field = super::super::wave_field::NonlinearElasticWaveField::new(nx, nx, nx, 4);
+    field.u_second[[6, 6, 6]] = 1.0;
+    field.u_second_prev[[6, 6, 6]] = 1.0;
+    let c2 = 2000.0 / 1000.0; // μ/ρ for the Neo-Hookean fixture
+    let expected_lap = -6.0 / (dx * dx);
+    solver.generate_harmonics(&mut field, dt);
+    let expected_u2 = 2.0 * 1.0 - 1.0 + dt * dt * c2 * expected_lap;
+    assert!(
+        (field.u_second[[6, 6, 6]] - expected_u2).abs() < 1e-12,
+        "u_second leapfrog mismatch: {} vs {}",
+        field.u_second[[6, 6, 6]],
+        expected_u2
+    );
+
+    // 2. Second-harmonic source uses β · u₁ · ∇²u₁ (zero when u₁ is spatially constant).
+    field.reset();
+    assert!(field.u_second_prev.iter().all(|&v| v == 0.0));
+    assert!(field.u_harmonics_prev.iter().all(|a| a.iter().all(|&v| v == 0.0)));
+    field.u_fundamental.fill(1.0);
+    solver.generate_harmonics(&mut field, dt);
+    assert!(
+        field.u_second.iter().all(|&v| v.abs() < 1e-15),
+        "spatially constant u₁ has ∇²u₁=0 so u₂ must remain 0"
+    );
+
+    // 3. Third-harmonic source uses 2·∇u₁·∇u₂ (not divergence_product).
+    //    With linear fields u₁ = x and u₂ = x, ∇²u₁ = ∇²u₂ = 0 and divergence_product = 0,
+    //    while 2·∇u₁·∇u₂ = 2.0 everywhere in the interior.
+    field.reset();
+    for i in 0..nx {
+        let x = i as f64 * dx;
+        for j in 0..nx {
+            for k in 0..nx {
+                field.u_fundamental[[i, j, k]] = x;
+                field.u_second[[i, j, k]] = x;
+                field.u_second_prev[[i, j, k]] = x;
+            }
+        }
+    }
+    solver.generate_harmonics(&mut field, dt);
+    let expected_u3 = dt * dt * beta * 2.0;
+    assert!(
+        (field.u_harmonics[0][[6, 6, 6]] - expected_u3).abs() < 1e-12,
+        "u₃ should be driven by 2·∇u₁·∇u₂: {} vs {}",
+        field.u_harmonics[0][[6, 6, 6]],
+        expected_u3
+    );
+
+    // 4. Fourth harmonic (u_harmonics[1]) cascades from u₃ (u_harmonics[0]), NOT u₂ (u_second).
+    field.reset();
+    for i in 0..nx {
+        let x = i as f64 * dx;
+        for j in 0..nx {
+            for k in 0..nx {
+                field.u_fundamental[[i, j, k]] = 1.0;
+                field.u_second[[i, j, k]] = x * x; // non-zero Laplacian in u₂
+                field.u_second_prev[[i, j, k]] = x * x;
+            }
+        }
+    }
+    solver.generate_harmonics(&mut field, dt);
+    // Because u₃ starts at 0 and u₁=1 has ∇u₁=0, u₃ gets only β·1·∇²u₂ = 2β·dt² (constant),
+    // so after swap, ∇²u₃ = 0 at interior point (6,6,6), and u₄ MUST remain 0.
+    // The old buggy code read u₂ (∇²u₂ = 2) directly and gave a huge nonzero u₄.
+    assert!(
+        field.u_harmonics[1][[6, 6, 6]].abs() < 1e-15,
+        "u₄ must cascade from u₃ (not u₂): got {}",
+        field.u_harmonics[1][[6, 6, 6]]
+    );
+}
+
+#[test]
+fn fundamental_line_matches_the_full_harmonic_march() {
+    let run = |width, enable_harmonics| {
+        let grid = Grid::new(32, width, width, 0.001, 0.001, 0.001).unwrap();
+        let medium = HomogeneousMedium::new(1000.0, 1500.0, 0.0, 1.0, &grid);
+        let config = NonlinearSWEConfig {
+            max_dt: 0.0001,
+            enable_harmonics,
+            ..Default::default()
+        };
+        let solver = NonlinearElasticWaveSolver::new(
+            &grid,
+            &medium,
+            HyperelasticModel::neo_hookean_soft_tissue(),
+            config,
+        )
+        .unwrap();
+        let mut initial = Array3::zeros((32, width, width));
+        for i in 0..32 {
+            initial[[i, width / 2, width / 2]] =
+                1e-3 * (std::f64::consts::TAU * i as f64 / 32.0).sin();
+        }
+        solver.propagate_waves(&initial).unwrap()
+    };
+    let line = run(1, false);
+    let volume = run(5, true);
+    assert_eq!(line.len(), volume.len());
+    for (a, b) in line.iter().zip(&volume) {
+        assert_eq!(a.time, b.time);
+        for i in 0..32 {
+            assert_eq!(
+                a.u_fundamental[[i, 0, 0]].to_bits(),
+                b.u_fundamental[[i, 2, 2]].to_bits()
+            );
+            assert_eq!(
+                a.u_fundamental_prev[[i, 0, 0]].to_bits(),
+                b.u_fundamental_prev[[i, 2, 2]].to_bits()
+            );
+        }
+        assert!(b.u_harmonics[0].iter().all(|v| v.is_finite()));
+    }
+    assert!(volume.last().unwrap().u_harmonics[0]
+        .iter()
+        .any(|&v| v != 0.0));
+}
+
+#[test]
+fn higher_orders_use_shear_speed_and_respect_transverse_spacing() {
+    use super::super::NonlinearElasticWaveField;
+
+    let grid = Grid::new(5, 5, 5, 0.001, 0.0001, 0.0002).unwrap();
+    let medium = HomogeneousMedium::new(1000.0, 1500.0, 0.0, 1.0, &grid);
+    let config = NonlinearSWEConfig {
+        n_harmonics: 4,
+        max_dt: 1.0,
+        ..Default::default()
+    };
+    let solver = NonlinearElasticWaveSolver::new(
+        &grid,
+        &medium,
+        HyperelasticModel::neo_hookean_soft_tissue(),
+        config,
+    )
+    .unwrap();
+    let dt = solver.calculate_time_step_for_amplitude(0.0);
+    let c_sq = 2000.0_f64 / 1000.0;
+    assert!((dt * c_sq.sqrt() / grid.dy - CFL).abs() < 1e-14);
+
+    // A unit impulse with zero initial velocity and no fundamental isolates
+    // the homogeneous leapfrog stencil for the second through fourth orders.
+    let mut field = NonlinearElasticWaveField::new(5, 5, 5, 4);
+    field.u_second[[2, 2, 2]] = 1.0;
+    field.u_second_prev[[2, 2, 2]] = 1.0;
+    for order in 0..2 {
+        field.u_harmonics[order][[2, 2, 2]] = 1.0;
+        field.u_harmonics_prev[order][[2, 2, 2]] = 1.0;
+    }
+    solver.generate_harmonics(&mut field, dt);
+    let sum = [grid.dx, grid.dy, grid.dz]
+        .iter()
+        .map(|h| 1.0 / (h * h))
+        .sum::<f64>();
+    let expected = 1.0 - 2.0 * dt * dt * c_sq * sum;
+    assert!((field.u_second[[2, 2, 2]] - expected).abs() < 1e-14);
+    for wave in &field.u_harmonics {
+        assert!((wave[[2, 2, 2]] - expected).abs() < 1e-14);
+    }
+}
