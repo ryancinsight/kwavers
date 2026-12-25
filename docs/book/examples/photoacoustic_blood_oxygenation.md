@@ -6,12 +6,12 @@
 
 ## What This Example Demonstrates
 
-This example shows a full multi-wavelength oxygenation workflow: diffuse-light fluence is computed at several laser wavelengths, hemoglobin species are unmixed, and the recovered concentrations are converted into an sO₂ map for validation against known arterial and venous values.
+The phantom assigns hemoglobin concentrations and computes absorption maps in m⁻¹. The unmixing solver uses these maps directly. The example reports the diffusion solution separately, so the comparison tests synthetic concentration recovery only.
 
 | Component | API | Value |
 |---|---|---|
-| Wavelength set | `wavelengths = vec![532.0, 700.0, 800.0, 850.0]` | Covers strong absorption, isosbestic, and NIR regimes for hemoglobin spectroscopy |
-| Optical solver | `DiffusionSolverConfig` + `DiffusionSolver` | Computes fluence maps used in the photoacoustic forward model |
+| Wavelength set | `wavelengths = vec![532.0, 700.0, 800.0, 850.0]` | Samples the visible band and both sides of the near-infrared crossover |
+| Optical solver | `DiffusionSolverConfig` + `DiffusionSolver` | Reports a separate fluence calculation |
 | Unmixing | `estimate_oxygenation` + `SpectralUnmixingConfig` | Separates HbO₂/Hb and computes blood oxygen saturation |
 
 ## Key Code Snippet
@@ -19,9 +19,9 @@ This example shows a full multi-wavelength oxygenation workflow: diffuse-light f
 ```rust,ignore
 let wavelengths = vec![
     532.0, // Green (Nd:YAG doubled) - strong Hb absorption
-    700.0, // Red edge - near isosbestic point
-    800.0, // NIR window - HbO₂ peak
-    850.0, // NIR window - balanced penetration
+    700.0, // Red, deoxy-dominant
+    800.0, // Near the NIR crossover
+    850.0, // NIR, oxy-dominant
 ];
 println!("Wavelengths: {:?} nm", wavelengths);
 
