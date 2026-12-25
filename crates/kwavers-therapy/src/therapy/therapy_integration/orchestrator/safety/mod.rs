@@ -80,20 +80,23 @@ pub fn update_safety_metrics(
     dt: f64,
     cavitation_activity: Option<&leto::Array3<f64>>,
 ) -> KwaversResult<()> {
-    // Calculate thermal index (IEC 62359 compliant).
-    // RMS pressure: P_rms = sqrt( mean(p²) ) = sqrt( Σp² / N )
-    let n = acoustic_field.pressure.len() as f64;
-    let sum_sq: f64 = acoustic_field.pressure.iter().map(|&p| p * p).sum();
-    let pressure_rms = (sum_sq / n).sqrt();
-
-    // Estimate soft-tissue Thermal Index (IEC 62359): dimensionless ΔT / 1 °C
-    // from absorbed acoustic intensity (Q = 2·α·I, ΔT = α·I·d²/k, d = 1 cm).
+    // Estimate soft-tissue Thermal Index (dimensionless ΔT / 1 °C proxy)
+    // from absorbed Spatial-Peak Temporal-Average intensity:
+    //   I_spta = duty_cycle · p_peak² / (2 · ρ₀ · c₀)
+    //   ΔT     = α · I_spta · d² / k,   with d = 1 cm and α = 0.5 dB/(cm·MHz).
+    // Using spatial-peak |p| makes the estimate invariant to zero-padding the
+    // simulation domain and scales linearly with frequency and duty cycle.
+    let p_peak = acoustic_field
+        .pressure
+        .iter()
+        .fold(0.0_f64, |acc, &p| acc.max(p.abs()));
     let rho0 = kwavers_core::constants::fundamental::DENSITY_WATER_NOMINAL;
     let c0 = kwavers_core::constants::fundamental::SOUND_SPEED_TISSUE;
     let k_thermal = kwavers_core::constants::thermodynamic::THERMAL_CONDUCTIVITY_WATER;
     let alpha_np_m =
         0.5 * 100.0 * std::f64::consts::LN_10 / 20.0 * (acoustic_params.frequency / MHZ_TO_HZ);
-    let i_spta = (pressure_rms * pressure_rms) / (2.0 * rho0 * c0);
+    let duty = acoustic_params.duty_cycle.clamp(0.0, 1.0);
+    let i_spta = duty * (p_peak * p_peak) / (2.0 * rho0 * c0);
     let depth_m = 0.01;
     safety_metrics.thermal_index = alpha_np_m * i_spta * depth_m * depth_m / k_thermal;
 
