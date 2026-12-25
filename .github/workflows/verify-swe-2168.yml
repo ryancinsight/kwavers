@@ -43,7 +43,7 @@ jobs:
                       return tar.extractfile(base + '/' + str(rel)).read()
                   vcs = json.loads(read('.cargo_vcs_info.json'))
                   assert vcs['git']['sha1'] == '7888426c9b7ee1296759081ce203dbfdbe579b60', vcs
-              assert not vcs['git'].get('dirty',False)
+                  assert not vcs['git'].get('dirty',False)
                   assert vcs['path_in_vcs'] == str(source)
                   manifest = tomllib.loads(read('Cargo.toml').decode())['package']
                   assert manifest['name'] == name and manifest['version'] == version
