@@ -1,6 +1,6 @@
 # Changelog
 
-## Facade 7.0.0 and the remaining crates (unreleased)
+## Facade 7.0.0 and the remaining crates
 
 - Move the facade, Simulation and Therapy to 7.0.0, Analysis and Diagnostics
   to 8.0.0, GPU to 9.0.0 and Phantom to 6.0.0. Publish Driver 0.7.0, whose
@@ -9,12 +9,27 @@
   source, receiver and imaging 6, and medium, transducer, physics and solver 7.
   Facade 6.0.0 still resolved the previous versions. Upgrade all kwavers crates
   together, because grid, medium and solver types from two majors do not mix.
+- [major] Optical coefficients that were still in cm⁻¹ are now in m⁻¹ (#1296),
+  so some results change by a factor of 100 without a compile error.
+  `kwavers-phantom` blood scattering is 20,000 m⁻¹ instead of 200, tumour
+  scattering 12,000 instead of 120 and the tumour background absorption 50
+  instead of 0.5. Photoacoustic pressures that `kwavers-simulation` computes from
+  the built-in tissue models are 100 times larger, because they were 100 times
+  too small. Remove any correction for this.
 - [major] `kwavers-analysis`: Doppler settings take Aequitas quantities
   (`Frequency`, `Angle`, `Length`, `Velocity`) instead of bare `f64`, and the
-  velocity helpers return `KwaversResult`.
+  velocity helpers return `KwaversResult`. `classify_liver_fibrosis` returns an
+  `Option`. The ultrasound localization microscopy `accumulate` methods take
+  `PhysicalTrack` values, made with `BubbleTrack::to_physical`.
+  `time_delay_crlb_std` takes the bandwidth as a fourth argument.
 - [major] `kwavers-diagnostics`: workflow results report confidence, GPU use and
   memory as `Option` and use a `QualityMetrics` struct instead of a string map.
-- [major] `kwavers-simulation`: `CEUSOrchestrator::update` needs a transmit
+- [major] `kwavers-therapy`: the fibrosis `stage` is an `Option`, and
+  `VolumeGeometry` replaces the scalar `spacing_m`.
+- [major] `kwavers-gpu`: `GpuThermalAcousticConfig` gains `c_p` and `c_b`, and
+  `PstdRunInputs` gains `velocity_drive`. Struct literals must supply them.
+- [major] `kwavers-simulation`: `universal_back_projection` replaces
+  `time_reversal_reconstruction`. `CEUSOrchestrator::update` needs a transmit
   frequency from `with_transmit_frequency` or `set_transmit_frequency`. It no
   longer assumes 1 MHz.
 - Provider changes merged after the solver 7.0.0 release, such as
