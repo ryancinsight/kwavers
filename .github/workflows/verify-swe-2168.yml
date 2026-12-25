@@ -26,17 +26,16 @@ jobs:
         with:
           shared-key: kwavers-arch
           save-if: 'false'
-      - name: Profile a sample of first steps and record horizon
+      - name: Capture formatting changes
         run: |
-          set -euo pipefail
-          python3 - <<'PY'
-          from pathlib import Path
-          p=Path('crates/kwavers-solver/src/forward/elastic/nonlinear/solver/propagation.rs')
-          s=p.read_text().replace('for step in 0..n_steps {','''let start = std::time::Instant::now();
-                  for step in 0..n_steps {
-                      if step == 100 {
-                          eprintln!("PROFILE grid={nx}x{ny}x{nz} c={} dt={dt} steps={n_steps} sample100={:?} harmonics_finite={}",self.shear_wave_speed,start.elapsed(),field.u_harmonics.iter().all(|a|a.iter().all(|v|v.is_finite())));
-                      }''')
-          p.write_text(s)
-          PY
-          cargo nextest run --locked -p kwavers --no-default-features --features full --test nl_swe_validation --test nl_swe_convergence_tests --profile ci --no-fail-fast --failure-output final --success-output final -E 'test(/test_nonlinear_steepening|test_displacement_convergence_study_runs|test_nonlinear_wave_solver_creation|test_harmonic_ratio_inversion|test_nonlinear_least_squares_inversion/)'
+          cargo fmt --all
+          git diff --check
+          git diff | gzip -n | base64 -w 0 | sed 's/^/FMTDIFF /'
+          echo
+      - name: Run solver regressions
+        run: cargo test --locked -p kwavers-solver --lib forward::elastic::nonlinear
+      - name: Measure both SWE integration suites with CI limits
+        run: |
+          cargo nextest run --locked -p kwavers --no-default-features --features full --test nl_swe_validation --test nl_swe_convergence_tests --profile ci --no-fail-fast --failure-output final --success-output final
+      - name: Check strict solver lint
+        run: cargo clippy --locked -p kwavers-solver --all-targets -- -D warnings
