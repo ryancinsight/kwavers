@@ -1,8 +1,8 @@
 //! Internal absorption and nonlinear sub-operators for the cylindrical KZK solver.
 
-use apollo::{fft_1d_complex_inplace, ifft_1d_complex_inplace, Complex64 as ApolloComplex64};
-use kwavers_math::fft::Complex64;
-use leto::{Array1 as LetoArray1, Array2};
+use kwavers_math::fft::{fft_1d_complex_slice_inplace, ifft_1d_complex_slice_inplace, Complex64};
+use leto::Array2;
+use moirai_parallel::{for_each_chunk_mut_enumerated_with, Adaptive};
 
 use super::CylindricalKZKConfig;
 #[derive(Debug)]
@@ -68,24 +68,20 @@ impl CylindricalAbsorption {
             &self.h_mask_full
         };
 
-        let mut waveform = LetoArray1::<ApolloComplex64>::zeros([self.config.nt]);
-        for i in 0..self.config.nr {
-            for t in 0..self.config.nt {
-                let value = pressure[[i, t]];
-                waveform[t] = ApolloComplex64::new(value.re, value.im);
-            }
-
-            fft_1d_complex_inplace(&mut waveform);
-            for (w, &h) in waveform.iter_mut().zip(h_mask.iter()) {
-                *w *= h;
-            }
-            ifft_1d_complex_inplace(&mut waveform);
-
-            for t in 0..self.config.nt {
-                let value = waveform[t];
-                pressure[[i, t]] = Complex64::new(value.re, value.im);
-            }
-        }
+        let series = pressure
+            .as_slice_mut()
+            .expect("invariant: cylindrical KZK pressure is standard-layout");
+        for_each_chunk_mut_enumerated_with::<Adaptive, _, _>(
+            series,
+            self.config.nt,
+            |_, series| {
+                fft_1d_complex_slice_inplace(series);
+                for (mode, &factor) in series.iter_mut().zip(h_mask) {
+                    *mode *= factor;
+                }
+                ifft_1d_complex_slice_inplace(series);
+            },
+        );
     }
 }
 

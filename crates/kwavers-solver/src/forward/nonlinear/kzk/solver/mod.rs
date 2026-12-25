@@ -67,64 +67,13 @@ pub(super) enum DiffractionOperator {
 
 impl DiffractionOperator {
     #[inline]
-    pub(super) fn apply_complex(
-        &mut self,
-        field: &mut leto::ArrayViewMut2<Complex64>,
-        step_size: f64,
-    ) {
+    pub(super) fn apply(&mut self, field: &mut Array3<Complex64>, step_size: f64) {
         match self {
-            Self::Parabolic(op) => op.apply_complex(field, step_size),
-            Self::Pade11(op) => op.apply_complex(field, step_size),
-            Self::Pade22(op) => op.apply_complex(field, step_size),
-            Self::WideAngle(op) => op.apply_complex(field, step_size),
-            Self::Broadband(_) => {
-                unreachable!("broadband diffraction must be applied through apply_full_field")
-            }
-        }
-    }
-
-    #[inline]
-    #[must_use]
-    pub(super) fn needs_full_field(&self) -> bool {
-        matches!(self, Self::Broadband(_))
-    }
-
-    #[inline]
-    pub(super) fn apply_full_field(&mut self, field: &mut Array3<Complex64>, step_size: f64) {
-        match self {
+            Self::Parabolic(op) => op.apply_full(field, step_size),
+            Self::Pade11(op) => op.apply_full(field, step_size),
+            Self::Pade22(op) => op.apply_full(field, step_size),
+            Self::WideAngle(op) => op.apply_full(field, step_size),
             Self::Broadband(op) => op.apply_complex_full(field, step_size),
-            Self::Parabolic(op) => {
-                for t in 0..field.shape()[2] {
-                    let mut slice = field
-                        .index_axis_mut::<2>(2, t)
-                        .expect("invariant: axis-2 index within retarded-time extent");
-                    op.apply_complex(&mut slice, step_size);
-                }
-            }
-            Self::Pade11(op) => {
-                for t in 0..field.shape()[2] {
-                    let mut slice = field
-                        .index_axis_mut::<2>(2, t)
-                        .expect("invariant: axis-2 index within retarded-time extent");
-                    op.apply_complex(&mut slice, step_size);
-                }
-            }
-            Self::Pade22(op) => {
-                for t in 0..field.shape()[2] {
-                    let mut slice = field
-                        .index_axis_mut::<2>(2, t)
-                        .expect("invariant: axis-2 index within retarded-time extent");
-                    op.apply_complex(&mut slice, step_size);
-                }
-            }
-            Self::WideAngle(op) => {
-                for t in 0..field.shape()[2] {
-                    let mut slice = field
-                        .index_axis_mut::<2>(2, t)
-                        .expect("invariant: axis-2 index within retarded-time extent");
-                    op.apply_complex(&mut slice, step_size);
-                }
-            }
         }
     }
 }

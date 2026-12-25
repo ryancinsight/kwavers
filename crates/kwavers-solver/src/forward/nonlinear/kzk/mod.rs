@@ -60,6 +60,7 @@ pub mod shock_capturing;
 pub mod solver;
 pub mod spectral_helpers;
 pub mod sponge;
+pub mod transverse_diffraction;
 pub mod validation;
 pub mod wide_angle_diffraction;
 
