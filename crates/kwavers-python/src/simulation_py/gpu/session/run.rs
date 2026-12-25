@@ -41,10 +41,21 @@ impl GpuPstdSession {
                 None => Cow::Owned(rho_arr.iter().copied().collect()),
             };
 
+            if c0_flat.len() != self.c0_flat.len() {
+                return Err(PyRuntimeError::new_err(format!(
+                    "sound_speed length {} does not match session grid length {}",
+                    c0_flat.len(),
+                    self.c0_flat.len()
+                )));
+            }
+
             let upload_t0 = std::time::Instant::now();
             self.solver
                 .update_medium_variable(c0_flat.as_ref(), rho0_flat.as_ref());
-            self.c0_flat.copy_from_slice(c0_flat.as_ref());
+            self.c0_flat
+                .iter_mut()
+                .zip(c0_flat.as_ref())
+                .for_each(|(dst, &src)| *dst = src as f32);
             let medium_upload_ns = upload_t0.elapsed().as_nanos() as u64;
 
             let result = self.run_scan_line_cached(_py);
