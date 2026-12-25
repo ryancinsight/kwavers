@@ -217,8 +217,7 @@ impl TherapyIntegrationOrchestrator {
         self.intensity_tracker
             .update_thermal_dose(&self.temperature_field, dt)?;
 
-        // Thermal Index (IEC 62359): TI ≈ ΔT_max (°C) — ratio of acoustic power to power
-        // required for a 1 °C rise. Uses the accumulated temperature field (°C, baseline 37 °C)
+        // Thermal Index estimate: TI ≈ ΔT_max (°C), not the IEC 62359 index. Uses the accumulated temperature field (°C, baseline 37 °C)
         // so both TI and CEM43 are independent of the solver time step dt.
         let t_max = self
             .temperature_field
@@ -294,10 +293,10 @@ impl TherapyIntegrationOrchestrator {
         }
 
         // NOTE: safety_metrics.{thermal_index, mechanical_index, temperature_rise} are set
-        // above from SPTA and PNP before the safety-controller evaluation.
+        // above from the temperature field and PNP before the safety-controller evaluation.
         // safety_metrics.cavitation_dose is accumulated in the cavitation block above.
-        // update_safety_metrics() is NOT called here to avoid overwriting the SPTA-derived
-        // TI with the P_rms formula (wrong for therapy bandwidths) and to avoid
+        // update_safety_metrics() is NOT called here, so that its steady-state estimate does
+        // not overwrite the TI taken from the accumulated temperature, and to avoid
         // double-counting cavitation dose when cavitation_activity is Some.
 
         self.session_state.acoustic_field = Some(corrected_field);

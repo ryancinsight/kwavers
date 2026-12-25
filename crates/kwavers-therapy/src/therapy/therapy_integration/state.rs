@@ -1,12 +1,12 @@
 //! Therapy Session State and Safety Monitoring
 //!
 //! This module provides real-time session state tracking and safety metric monitoring
-//! for clinical therapy applications. All safety calculations comply with IEC 62359:2010
-//! and FDA 510(k) guidance.
+//! for clinical therapy applications. The thermal index is a heating estimate, not the
+//! index defined in IEC 62359.
 //!
 //! ## Safety Standards
 //!
-//! - **Thermal Index (TI)**: IEC 62359:2010 compliant calculation
+//! - **Thermal Index (TI)**: Estimated temperature rise in °C
 //! - **Mechanical Index (MI)**: FDA 510(k) guidance compliant
 //! - **Cavitation Dose**: Based on Apfel & Holland (1991) models
 //!
@@ -66,8 +66,8 @@ pub struct TherapySessionState {
 
 /// Safety metrics during therapy
 ///
-/// Real-time safety monitoring values calculated according to IEC 62359:2010 and
-/// FDA guidance. These metrics must be continuously monitored to ensure patient safety.
+/// Values that the session's limits are checked against. The thermal index is a
+/// heating estimate, not the index defined in IEC 62359.
 ///
 /// ## Clinical Guidelines
 ///
@@ -85,15 +85,16 @@ pub struct SafetyMetrics {
     /// Current thermal index
     ///
     /// Indicates potential for tissue heating.
-    /// Calculated as: TI = P_rms * sqrt(f) / 1e6
-    /// where P_rms is root-mean-square pressure and f is frequency.
+    /// An estimated temperature rise in °C. A therapy session sets it to the peak of
+    /// `temperature_rise` above 37 °C. `update_safety_metrics` instead estimates it from the
+    /// peak pressure, frequency and duty cycle.
     pub thermal_index: f64,
 
     /// Current mechanical index
     ///
     /// Indicates potential for mechanical bioeffects and cavitation.
-    /// Calculated as: MI = PNP / (sqrt(f) * 1e6)
-    /// where PNP is peak negative pressure.
+    /// Calculated as: MI = PNP / sqrt(f)
+    /// where PNP is the peak negative pressure in MPa and f the frequency in MHz.
     pub mechanical_index: f64,
 
     /// Current cavitation dose
@@ -104,7 +105,8 @@ pub struct SafetyMetrics {
 
     /// Temperature rise (°C)
     ///
-    /// 3D map of temperature rise above baseline.
+    /// 3D temperature map. A therapy session stores the temperature itself here,
+    /// with the 37 °C baseline included.
     /// Calculated from acoustic absorption heating and bioheat transfer.
     pub temperature_rise: Array3<f64>,
 }

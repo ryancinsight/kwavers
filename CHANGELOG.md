@@ -9,21 +9,51 @@
   source, receiver and imaging 6, and medium, transducer, physics and solver 7.
   Facade 6.0.0 still resolved the previous versions. Upgrade all kwavers crates
   together, because grid, medium and solver types from two majors do not mix.
-- **Results that change:**
-  - Optical coefficients that were still in cm⁻¹ are now in m⁻¹ (#1296). Existing
-    code still compiles. `kwavers-phantom` blood scattering is 20,000 m⁻¹ instead
-    of 200, tumour scattering 12,000 instead of 120 and the tumour background
-    absorption 50 instead of 0.5. With the built-in tissue models, photoacoustic pressures from
-    a supplied fluence are 100 times larger. Where `kwavers-simulation` computes
-    the fluence, light also falls off faster with depth. Recompute stored results
-    and remove any correction for the old units.
-  - Liver fibrosis staging uses other cut-offs, from preliminary supersonic
-    shear imaging data (Bavu), and no longer separates F0 from F1.
-    `kwavers-analysis` stages at shear moduli of 3.04, 3.36 and 4.43 kPa instead
-    of 1.7, 2.9, 4.8 and 9.0. `kwavers-therapy` stages at the equal Young's moduli
-    of 9.12, 10.08 and 13.30 kPa instead of 6.5, 8.5 and 11.0, and compares the
-    median instead of the mean. The same measurement can get another stage: a
-    shear modulus of 4.5 kPa was F2 and is now F4.
+- **Results that change.** These crates carry many fixes since their last
+  release on 2026-12-01 (Phantom: 2026-11-22). The most important ones follow, but
+  the list is not complete. Compare the full
+  [source changes](https://github.com/ryancinsight/kwavers/compare/ebc3d44fa63a78cc073f4eedec2b7773798ca747...main)
+  and recompute stored results.
+  - **Therapy stops.** `SafetyController` stops the session as soon as any hard
+    limit is exceeded and stays stopped until monitoring restarts. Before, a
+    margin on another limit could turn that stop into `ReducePower`, and a stop
+    that followed a warning was not kept. The default limits are the same.
+  - **Therapy heating.** Session heating uses an absorption of 5.76 Np/m
+    (0.5 dB/cm) instead of 0.5 Np/m, adds up over the steps and no longer falls
+    off with distance from the focus. Thermal index and dose rise, so sessions
+    stop earlier.
+  - **Therapy thermal index.** `update_safety_metrics` estimates it from peak
+    pressure, frequency and duty cycle. For 0.1 MPa continuous at 1 MHz it gives
+    3.1 instead of 71, which is now below the limit of 6. The lithotripsy
+    `BioeffectsModel` index is 200 times lower, because the steady conduction
+    formula lacked a length. Neither is the index defined in IEC 62359, and the
+    documentation no longer says so.
+  - **Therapy attenuation and dates.** Abdominal attenuation maps are in Np/m, so
+    their values are 11.5 times higher. Consent expiry and treatment dates use the
+    real calendar; the old one ran about two weeks ahead.
+  - **Liver fibrosis staging** uses other cut-offs, from preliminary supersonic
+    shear imaging data (Bavu), and no longer separates F0 from F1. Analysis
+    stages at shear moduli of 3.04, 3.36 and 4.43 kPa instead of 1.7, 2.9, 4.8
+    and 9.0. Therapy stages at the equal Young's moduli of 9.12, 10.08 and
+    13.30 kPa instead of 6.5, 8.5 and 11.0, and compares the median instead of the
+    mean. The same measurement can get another stage: a shear modulus of 4.5 kPa
+    was F2 and is now F4.
+  - **Doppler and beamforming.** The autocorrelation velocity has the opposite
+    sign: a positive phase progression now gives a positive velocity. The radial
+    windows of the 3D beamformer weight the centre of the aperture instead of its
+    edge.
+  - **Optical units** (#1296). Coefficients that were still in cm⁻¹ are now in
+    m⁻¹, and existing code still compiles. Phantom blood scattering is 20,000 m⁻¹
+    instead of 200, tumour scattering 12,000 instead of 120 and the tumour
+    background absorption 50 instead of 0.5. Photoacoustic pressures from a
+    supplied fluence are roughly 75 to 150 times larger for background soft
+    tissue between 532 and 900 nm, and each wavelength uses its own coefficients.
+    Where the simulator computes the fluence, light also falls off faster with
+    depth. Remove any correction for the old units.
+  - **Temperature solvers.** `TherapyCalculator` integrates the whole time step
+    and returns the temperature; before, it advanced 1 ms per call. The GPU
+    thermal solver divides heating and perfusion by ρ·c_p and doubles the
+    acoustic heating term.
 - [major] `kwavers-analysis`: Doppler and ultrasound localization microscopy
   settings (`SuperResConfig`, `VelocityMapConfig`) take Aequitas quantities
   instead of bare `f64`, and the Doppler velocity helpers return `KwaversResult`.
