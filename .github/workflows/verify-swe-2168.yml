@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          ref: d7e7028a3c86fdd5de2b25da8f1dc671b8d9ff14
+          ref: b7da57644d8e376366e159f7bea2e94b20ad2dfe
       - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
         with:
           toolchain: '1.97.0'
@@ -29,7 +29,7 @@ jobs:
           save-if: 'false'
       - name: Exercise push-only integration gate on the exact PR commit
         run: |
-          test "$(git rev-parse HEAD)" = d7e7028a3c86fdd5de2b25da8f1dc671b8d9ff14
+          test "$(git rev-parse HEAD^{tree})" = "16a99275af4fc9f3867f71c3dbccc236fe162507"
           git rev-parse HEAD HEAD^{tree}
           python3 scripts/lockfile.py --check
           python3 scripts/integration_tests.py
