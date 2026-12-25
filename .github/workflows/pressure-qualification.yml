@@ -1,0 +1,27 @@
+name: Pressure qualification
+on:
+  push:
+    branches: [qualify/pressure-codegen-f9eaf77]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: f9eaf77da8a26b5fcb0344ab3547a5abf9913a66
+          persist-credentials: false
+      - run: |
+          git rev-parse HEAD
+          rustc -Vv
+          cargo build --locked --release -p kwavers-core
+          cat > /tmp/probe.rs <<'EOF'
+          #[unsafe(no_mangle)]
+          pub extern "C" fn convert_mercury(x:f64)->f64 {x*kwavers_core::constants::MMHG_TO_PA}
+          EOF
+          rustc --edition=2024 -O --crate-type=lib --emit=asm /tmp/probe.rs -L dependency=target/release/deps --extern kwavers_core=target/release/libkwavers_core.rlib -o /tmp/probe.s
+          cat /tmp/probe.s
+      - if: always()
+        run: cargo test --locked -p kwavers-core -p kwavers-physics --lib
