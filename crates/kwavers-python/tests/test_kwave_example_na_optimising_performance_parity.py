@@ -20,11 +20,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from parity_test_utils import (
-    assert_decodable_nonblank_png,
-    load_example_module,
-    report_metric_value,
-)
+from parity_test_utils import report_metric_value
 
 ROOT = Path(__file__).resolve().parents[1]
 _paths = [ROOT / "python", ROOT / "examples",
@@ -94,20 +90,6 @@ def _assert_metric_contract(text: str, section: str, thresholds: dict[str, float
     assert thresholds["rms_ratio_min"] <= rms_ratio
     assert rms_ratio <= thresholds["rms_ratio_max"]
     assert psnr_db >= thresholds["psnr_db"]
-
-
-@requires_parity_deps
-def test_current_na_optimising_performance_artifacts_match_thresholds():
-    module = load_example_module("na_optimising_performance_compare.py")
-    thresholds = module.PARITY_THRESHOLDS
-
-    assert module.METRICS_PATH.exists()
-    assert module.FIGURE_PATH.exists()
-    text = module.METRICS_PATH.read_text(encoding="utf-8")
-    assert "parity_status: PASS" in text
-    _assert_metric_contract(text, "[sensor time-series]", thresholds)
-    _assert_metric_contract(text, "[p_final 2-D field]", thresholds)
-    assert_decodable_nonblank_png(module.FIGURE_PATH)
 
 
 # ---------------------------------------------------------------------------

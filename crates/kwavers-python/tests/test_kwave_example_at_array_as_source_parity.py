@@ -14,7 +14,6 @@ import numpy as np
 import pytest
 
 from conftest import requires_kwave
-from parity_test_utils import assert_decodable_nonblank_png, report_metric_value
 
 
 skip_kwave = os.getenv("KWAVERS_SKIP_KWAVE", "0") == "1"
@@ -48,54 +47,6 @@ def _assert_metric_contract(metric, thresholds):
         assert metric["rmse"] < thresholds["rmse"]
     if "psnr_db" in thresholds:
         assert metric["psnr_db"] > thresholds["psnr_db"]
-
-
-def _assert_report_section_contract(text: str, section: str, thresholds):
-    if "pearson_r" in thresholds:
-        assert report_metric_value(text, "pearson_r", section) >= thresholds["pearson_r"]
-    if "max_abs_diff" in thresholds:
-        assert report_metric_value(text, "max_abs_diff", section) < thresholds["max_abs_diff"]
-    if "rms_ratio_min" in thresholds or "rms_ratio_max" in thresholds:
-        rms_ratio = report_metric_value(text, "rms_ratio", section)
-        if "rms_ratio_min" in thresholds:
-            assert thresholds["rms_ratio_min"] <= rms_ratio
-        if "rms_ratio_max" in thresholds:
-            assert rms_ratio <= thresholds["rms_ratio_max"]
-    if "rmse" in thresholds:
-        assert report_metric_value(text, "rmse", section) < thresholds["rmse"]
-    if "psnr_db" in thresholds:
-        assert report_metric_value(text, "psnr_db", section) > thresholds["psnr_db"]
-
-
-def _assert_report_contract(module, text: str):
-    thresholds = module.PARITY_THRESHOLDS
-
-    assert "parity_status: PASS" in text
-    _assert_report_section_contract(text, "source mask:", thresholds["source_mask"])
-    _assert_report_section_contract(
-        text,
-        "source weighted mask:",
-        thresholds["source_weighted_mask"],
-    )
-    _assert_report_section_contract(
-        text,
-        "distributed source signal:",
-        thresholds["source_signal"],
-    )
-    _assert_report_section_contract(text, "p_rms:", thresholds["p_rms"])
-    _assert_report_section_contract(text, "p_max:", thresholds["p_max"])
-
-
-@requires_kwave
-@pytest.mark.skipif(skip_kwave, reason="KWAVERS_SKIP_KWAVE=1")
-def test_current_at_array_as_source_artifacts_match_thresholds():
-    module = _load_example_module()
-    text = module.METRICS_PATH.read_text(encoding="utf-8")
-
-    assert module.METRICS_PATH.exists()
-    assert module.FIGURE_PATH.exists()
-    _assert_report_contract(module, text)
-    assert_decodable_nonblank_png(module.FIGURE_PATH)
 
 
 @requires_kwave

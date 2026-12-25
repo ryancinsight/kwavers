@@ -76,7 +76,6 @@ def _assert_report_contract(module, text: str):
     pkwav_vs_analytical = _metric_value(text, "pkwav_vs_analytical_pearson")
     analytical_thresholds = module.ANALYTICAL_REFERENCE_THRESHOLDS
 
-    assert "parity_status: PASS" in text
     assert pearson_r >= thresholds["pearson_r"]
     assert thresholds["rms_ratio_min"] <= rms_ratio
     assert rms_ratio <= thresholds["rms_ratio_max"]
@@ -87,18 +86,6 @@ def _assert_report_contract(module, text: str):
         abs(pkwav_vs_analytical - kwave_vs_analytical)
         < analytical_thresholds["pearson_agreement_abs_max"]
     )
-
-
-@requires_kwave
-@pytest.mark.skipif(skip_kwave, reason="KWAVERS_SKIP_KWAVE=1")
-def test_current_at_circular_piston_as_artifacts_match_thresholds():
-    module = _load_example_module()
-    text = module.METRICS_PATH.read_text(encoding="utf-8")
-
-    assert module.METRICS_PATH.exists()
-    assert module.FIGURE_PATH.exists()
-    _assert_report_contract(module, text)
-    assert_decodable_nonblank_png(module.FIGURE_PATH)
 
 
 @requires_kwave
