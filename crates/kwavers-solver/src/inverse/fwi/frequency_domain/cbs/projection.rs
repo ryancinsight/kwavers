@@ -19,7 +19,7 @@ use std::f64::consts::TAU;
 /// stencil of the physical source `S` in `(∇² + k²)p = −S` (Osnabrugge,
 /// Leedumrongwatthanakun & Vellekoop 2016, J. Comput. Phys. 322, 113, Eq. 1).
 /// The CBS solve inverts `(∇² + k²)u = q`, so integrating this density by the
-/// CBS Green operator yields `−e^{ikr} / (4πr)`; the physical sign `q = −S` is
+/// CBS Green operator yields `−e^{-ikr} / (4πr)`; the physical sign `q = −S` is
 /// applied in [`source_density_for_operator`].
 ///
 /// # Errors
@@ -54,12 +54,12 @@ fn bli_source_mask(
 ///
 /// The CBS solve inverts `(∇² + k(x)²)u = q` (see `solve_volume_field`),
 /// whereas the FWI forward model uses the outgoing monopole
-/// `p = e^{ikr} / (4πr)` of `(∇² + k²)p = -S` (Osnabrugge, Leedumrongwatthanakun
+/// `p = e^{-ikr} / (4πr)` of `(∇² + k²)p = -S` (Osnabrugge, Leedumrongwatthanakun
 /// & Vellekoop 2016, J. Comput. Phys. 322, 113, Eq. 1), the convention of the
 /// single-scatter Born operator. The continuous operators and the PSTD operator
 /// without a temporal transfer (whose Green symbol tends to the spectral one as
 /// `Δt → 0`) therefore return `q = -S` (times the PSTD source `κ` symbol), so a
-/// homogeneous solve reproduces `+e^{ikr} / (4πr)`. With a temporal transfer
+/// homogeneous solve reproduces `+e^{-ikr} / (4πr)`. With a temporal transfer
 /// the PSTD operator instead returns the PSTD solver's own source transfer,
 /// whose sign is carried by the modal bin response and pinned by the generated
 /// PSTD dataset it reproduces.

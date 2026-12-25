@@ -176,8 +176,8 @@ pub fn solve_volume_field_with_operator(
 /// Solve the Euclidean adjoint of the dense CBS Lippmann-Schwinger system.
 ///
 /// The forward fixed point solves
-/// `(I + G_epsilon diag(V - i epsilon)) u = G_epsilon q`. This function solves
-/// `(I + G_epsilon diag(V - i epsilon))^H lambda = r` for the receiver-adjoint
+/// `(I + G_epsilon diag(V + i epsilon)) u = G_epsilon q`. This function solves
+/// `(I + G_epsilon diag(V + i epsilon))^H lambda = r` for the receiver-adjoint
 /// source `r`. The supplied `epsilon` must be the shift used by the paired
 /// forward solve, making the returned field the exact discrete adjoint of that
 /// linearized dense operator.
