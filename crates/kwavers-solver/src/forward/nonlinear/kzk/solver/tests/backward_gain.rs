@@ -30,7 +30,6 @@ fn set_two_tone(solver: &mut KZKSolver, config: &KZKConfig) {
             }
         }
     }
-    solver.pressure_prev.assign(&solver.pressure);
 }
 
 /// March `STEPS` forward (if `forward_first`) then `STEPS` backward and return
