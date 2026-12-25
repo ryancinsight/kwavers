@@ -89,24 +89,30 @@ fn test_optical_fluence_attenuation() -> KwaversResult<()> {
         deep_fluence
     );
 
-    // Check exponential decay (approximate)
-    let depth_diff = 19.0 * 0.001; // 19mm depth difference
-    let expected_attenuation = (-depth_diff * 0.1_f64).exp(); // Simple model
+    // Check exponential decay against the diffusion-theory effective attenuation
+    // coefficient μ_eff = sqrt(3 μ_a (μ_a + μ_s (1 - g))) of the actual SI optical map.
+    let props = &simulator.optical_properties()[[5, 5, 10]];
+    let mu_a = props.absorption_coefficient();
+    let mu_s_prime = props.scattering_coefficient() * (1.0 - props.anisotropy());
+    let mu_eff = (3.0 * mu_a * (mu_a + mu_s_prime)).sqrt();
+    let depth_diff = 19.0 * 0.001; // 19 mm depth difference
+    let expected_attenuation = (-depth_diff * mu_eff).exp();
 
     let actual_attenuation = deep_fluence / surface_fluence;
-    let attenuation_error =
-        ((actual_attenuation - expected_attenuation) / expected_attenuation).abs();
+    let actual_mu_eff = -actual_attenuation.ln() / depth_diff;
+    let mu_eff_error = ((actual_mu_eff - mu_eff) / mu_eff).abs();
 
-    eprintln!("Surface fluence: {:.3} mJ/cm²", surface_fluence * 100.0);
-    eprintln!("Deep fluence: {:.3} mJ/cm²", deep_fluence * 100.0);
-    eprintln!("Attenuation ratio: {:.3}", actual_attenuation);
-    eprintln!("Expected attenuation: {:.3}", expected_attenuation);
+    eprintln!("Surface fluence: {:.3} J/m²", surface_fluence);
+    eprintln!("Deep fluence: {:.3} J/m²", deep_fluence);
+    eprintln!("Attenuation ratio: {:.3e}", actual_attenuation);
+    eprintln!("Expected attenuation: {:.3e}", expected_attenuation);
+    eprintln!("Effective attenuation: actual={actual_mu_eff:.1} m⁻¹, expected={mu_eff:.1} m⁻¹");
 
-    // Allow reasonable error margin for simplified model
+    // Allow margin for boundary reflections and discrete diffusion stencil dispersion.
     assert!(
-        attenuation_error < 0.5,
-        "Attenuation error too high: {:.3}%",
-        attenuation_error * 100.0
+        mu_eff_error < 0.25,
+        "Effective attenuation error too high: {:.3}% (actual={actual_mu_eff:.1} m⁻¹, expected={mu_eff:.1} m⁻¹)",
+        mu_eff_error * 100.0
     );
 
     Ok(())
@@ -277,12 +283,21 @@ fn test_reference_toolbox_compatibility() -> KwaversResult<()> {
     let fluence = simulator.compute_fluence()?;
     let initial_pressure = simulator.compute_initial_pressure(&fluence)?;
 
-    // Basic validation: pressure should be positive and reasonable magnitude
+    // Basic validation: pressure should be positive and consistent with SI p₀ = Γ · μ_a · F.
+    // Under SI m⁻¹ optical properties (kwavers#1296), backscattered surface fluence can
+    // amplify the incident fluence ~2–5×.
+    let props = &simulator.optical_properties()[[16, 16, 0]];
+    let max_fluence = fluence.iter().copied().fold(0.0_f64, f64::max);
+    let max_expected_pa = simulator.parameters().gruneisen.into_base()
+        * props.absorption_coefficient()
+        * max_fluence
+        * 1.05;
     assert!(initial_pressure.max_pressure > 0.0);
     assert!(
-        initial_pressure.max_pressure < 100.0,
-        "Pressure too high: {:.3} Pa",
-        initial_pressure.max_pressure
+        initial_pressure.max_pressure <= max_expected_pa,
+        "Pressure too high: {:.3} Pa (expected <= {:.3} Pa)",
+        initial_pressure.max_pressure,
+        max_expected_pa
     );
 
     // Check spatial distribution (should be non-uniform due to depth attenuation)
@@ -303,9 +318,19 @@ fn test_reference_toolbox_compatibility() -> KwaversResult<()> {
         / pressure_values.len() as f64)
         .sqrt();
 
-    let snr = mean_pressure / std_pressure;
-    eprintln!("Signal-to-noise ratio: {:.1}", snr);
-    assert!(snr > 1.0, "SNR should be > 1 for valid simulation");
+    // For a noiseless exponential depth profile exp(-μ_eff z) over depth L ≫ 1/μ_eff,
+    // mean / std ≈ sqrt(2 / (μ_eff L)) (under SI m⁻¹ soft-tissue optics, δ ≈ 1.3 mm vs L = 16 mm).
+    let mu_a = props.absorption_coefficient();
+    let mu_s_prime = props.scattering_coefficient() * (1.0 - props.anisotropy());
+    let mu_eff = (3.0 * mu_a * (mu_a + mu_s_prime)).sqrt();
+    let depth_m = simulator.grid().nz as f64 * simulator.grid().dz;
+    let expected_ratio = (2.0 / (mu_eff * depth_m)).sqrt();
+    let ratio = mean_pressure / std_pressure;
+    eprintln!("mean/std ratio: {ratio:.3} (expected ≈ {expected_ratio:.3})");
+    assert!(
+        std_pressure > 0.0 && ratio.is_finite() && (ratio - expected_ratio).abs() < 0.2,
+        "mean/std ratio {ratio:.3} deviates from exponential-profile expectation {expected_ratio:.3}"
+    );
 
     eprintln!("k-Wave compatibility validation passed");
     eprintln!(
