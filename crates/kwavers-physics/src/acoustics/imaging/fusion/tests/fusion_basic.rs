@@ -186,16 +186,9 @@ fn test_fusion_uses_reference_modality_geometry_all_methods() {
         config.fusion_method = method;
         let mut fusion = MultiModalFusion::new(config);
 
-        let a = Array3::from_shape_vec(
-            shape,
-            (0..12).map(|i| 1.0 + i as f64).collect(),
-        )
-        .unwrap();
-        let b = Array3::from_shape_vec(
-            shape,
-            (0..12).map(|i| 2.0 + 0.5 * i as f64).collect(),
-        )
-        .unwrap();
+        let a = Array3::from_shape_vec(shape, (0..12).map(|i| 1.0 + i as f64).collect()).unwrap();
+        let b =
+            Array3::from_shape_vec(shape, (0..12).map(|i| 2.0 + 0.5 * i as f64).collect()).unwrap();
         fusion.register_photoacoustic(&a).unwrap();
         fusion.register_ultrasound(&b).unwrap();
         // "photoacoustic" sorts before "ultrasound", so it is the reference modality.

@@ -1,6 +1,5 @@
 use super::{ConservationResults, NumericalValidator};
 use kwavers_core::error::{KwaversError, SystemError};
-use std::error::Error;
 
 impl NumericalValidator {
     /// Validate conservation.
@@ -13,7 +12,8 @@ impl NumericalValidator {
     /// # Errors
     /// - Always returns [`KwaversError::System`] with
     ///   [`SystemError::FeatureNotAvailable`] until solver stepping is wired.
-    pub(super) fn validate_conservation() -> Result<ConservationResults, Box<dyn Error>> {
+    pub(super) fn validate_conservation() -> Result<ConservationResults, Box<dyn std::error::Error>>
+    {
         Err(Box::new(KwaversError::System(
             SystemError::FeatureNotAvailable {
                 feature: "NumericalValidator::validate_conservation".to_owned(),

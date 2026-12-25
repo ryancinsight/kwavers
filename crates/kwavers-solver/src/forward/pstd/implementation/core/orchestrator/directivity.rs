@@ -25,6 +25,9 @@ use std::collections::HashMap;
 use std::f64::consts::PI;
 use std::sync::Arc;
 
+/// A recorded grid point: `(recorder_row, i, j)`.
+type RecordedPoint = (usize, usize, usize);
+
 /// Canonical hashable key for grouping identical directivity profiles.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct DirectivityKey {
@@ -63,7 +66,7 @@ impl DirectivityKey {
 #[derive(Debug)]
 struct DirectivityGroup {
     /// `(recorder_row, i, j)` triples sharing this directivity profile.
-    sensors: Vec<(usize, usize, usize)>,
+    sensors: Vec<RecordedPoint>,
     /// Precomputed even real filter `H(kx, ky)` of shape `[nx, ny]`.
     filter: Array2<f64>,
 }
@@ -75,7 +78,7 @@ pub struct DirectionalSensorFilter {
     fft: Arc<Fft2d>,
     groups: Vec<DirectivityGroup>,
     /// Omnidirectional sensors `(recorder_row, i, j)` sampled directly (no FFT).
-    omni_sensors: Vec<(usize, usize, usize)>,
+    omni_sensors: Vec<RecordedPoint>,
     // Reusable scratch buffers (zero per-step allocations).
     slice_buf: Array2<f64>,
     p_hat: Array2<Complex64>,
@@ -93,7 +96,7 @@ impl std::fmt::Debug for DirectionalSensorFilter {
             .field("num_groups", &self.groups.len())
             .field("num_omni_sensors", &self.omni_sensors.len())
             .field("num_sensors", &self.sample_buf.len())
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
@@ -141,7 +144,7 @@ impl DirectionalSensorFilter {
 
         let mut omni_sensors = Vec::new();
         let mut group_map: HashMap<DirectivityKey, usize> = HashMap::new();
-        let mut group_specs: Vec<(SensorDirectivity, Vec<(usize, usize, usize)>)> = Vec::new();
+        let mut group_specs: Vec<(SensorDirectivity, Vec<RecordedPoint>)> = Vec::new();
 
         for (row, (&(i, j, k), &profile)) in
             sensor_indices.iter().zip(directivities.iter()).enumerate()
@@ -326,8 +329,9 @@ mod tests {
         let mut p = Array3::zeros([nx, ny, 1]);
         for i in 0..nx {
             for j in 0..ny {
-                let phase = 2.0 * PI * (mx as f64 * i as f64 / nx as f64
-                    + my as f64 * j as f64 / ny as f64);
+                let phase = 2.0
+                    * PI
+                    * (mx as f64 * i as f64 / nx as f64 + my as f64 * j as f64 / ny as f64);
                 p[[i, j, 0]] = phase.cos();
             }
         }
@@ -430,7 +434,11 @@ mod tests {
         let p = plane_wave(nx, ny, 3, 0);
         let vals = filter.apply(&p);
 
-        assert!((vals[0] - 1.0).abs() < 1e-12, "180 deg even dipole: got {}", vals[0]);
+        assert!(
+            (vals[0] - 1.0).abs() < 1e-12,
+            "180 deg even dipole: got {}",
+            vals[0]
+        );
         assert!(
             (vals[1] - std::f64::consts::FRAC_1_SQRT_2).abs() < 1e-12,
             "45 deg: got {}",
@@ -477,13 +485,10 @@ mod tests {
     #[test]
     fn rejects_3d_grid_and_mismatched_lengths() {
         let dir = SensorDirectivity::gradient(rad(0.0)).unwrap();
-        assert!(DirectionalSensorFilter::try_new(
-            (16, 16, 4),
-            (1e-3, 1e-3),
-            &[(0, 0, 0)],
-            &[dir],
-        )
-        .is_err());
+        assert!(
+            DirectionalSensorFilter::try_new((16, 16, 4), (1e-3, 1e-3), &[(0, 0, 0)], &[dir],)
+                .is_err()
+        );
 
         assert!(DirectionalSensorFilter::try_new(
             (16, 16, 1),
@@ -518,7 +523,11 @@ mod tests {
 
         assert!((vals[0] - 1.0).abs() < 1e-12, "broadside grad: {}", vals[0]);
         assert!(vals[1].abs() < 1e-12, "orthogonal grad: {}", vals[1]);
-        assert!((vals[2] - 1.0).abs() < 1e-12, "broadside press: {}", vals[2]);
+        assert!(
+            (vals[2] - 1.0).abs() < 1e-12,
+            "broadside press: {}",
+            vals[2]
+        );
     }
 
     fn make_2d_pstd_solver(

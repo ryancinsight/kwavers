@@ -8,8 +8,8 @@
 //! `min_m I_m(x) <= F_min(x) <= F_max(x) <= max_m I_m(x)` and the selected
 //! voxel value is always one of the registered input measurements.
 
-use super::MultiModalFusion;
 use super::registration::fused_coordinates;
+use super::MultiModalFusion;
 use crate::acoustics::imaging::fusion::types::FusedImageResult;
 use kwavers_core::error::KwaversResult;
 use leto::Array3;

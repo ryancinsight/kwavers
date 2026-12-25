@@ -95,7 +95,8 @@ impl HasAbsorptionOperator {
     ///   DOI: 10.1121/1.410434
     ///
     /// # Errors
-    /// This implementation is infallible for a validated configuration.
+    ///
+    /// This operation currently always succeeds. The result type matches the complex API.
     pub fn apply(&self, pressure: &Array3<f64>, dz: f64) -> KwaversResult<Array3<f64>> {
         let factor = self.decay_factor(dz);
         Ok(pressure.mapv(|p| p * factor))

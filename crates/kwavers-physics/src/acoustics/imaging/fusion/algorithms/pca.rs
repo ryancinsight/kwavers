@@ -22,8 +22,8 @@
 //! References: Jolliffe (2002) Principal Component Analysis; `A Review of
 //! Multimodal Medical Image Fusion Techniques`, Biomed Res Int. 2020.
 
-use super::MultiModalFusion;
 use super::registration::fused_coordinates;
+use super::MultiModalFusion;
 use crate::acoustics::imaging::fusion::types::{FusedImageResult, RegisteredModality};
 use kwavers_core::error::{KwaversError, KwaversResult};
 use leto::Array3;
