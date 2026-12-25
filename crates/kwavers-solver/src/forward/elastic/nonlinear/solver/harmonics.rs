@@ -84,6 +84,10 @@ impl NonlinearElasticWaveSolver {
             });
         }
 
+        // All displacement orders propagate in the same shear medium.
+        // Using the longitudinal water speed here violates the shear CFL bound.
+        let sound_speed_sq = self.shear_wave_speed.powi(2);
+
         // --- Loop 2: third harmonic via cascading (3-level leapfrog, zero-alloc swap) ---
         //
         // Source term: β(u₁∇²u₂ + u₂∇²u₁ + 2∇u₁·∇u₂)
@@ -92,7 +96,6 @@ impl NonlinearElasticWaveSolver {
         // Reuses `u_harmonics_prev[0]` as the output buffer and swaps in place.
         if !field.u_harmonics.is_empty() {
             let dt2 = dt * dt;
-            let sound_speed_sq = self.config.sound_speed().powi(2);
             let numerics = &self.numerics;
             let u_fund = &field.u_fundamental;
             let u_second = &field.u_second;
@@ -128,7 +131,6 @@ impl NonlinearElasticWaveSolver {
         // For each harmonic order n = harmonic_idx + 3:
         //   amplitude_factor = β^(n-2) / n  [Chen 2013, Eq. 12]
         let dt2 = dt * dt;
-        let sound_speed_sq = self.config.sound_speed().powi(2);
         let numerics = &self.numerics;
         for harmonic_idx in 1..(field.u_harmonics.len()) {
             let harmonic_order = harmonic_idx + 3;

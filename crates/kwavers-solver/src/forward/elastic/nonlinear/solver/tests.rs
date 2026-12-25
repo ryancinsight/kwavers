@@ -297,3 +297,89 @@ fn a_whole_multiple_crossing_time_takes_exactly_its_step_count() {
     let final_time = history.last().unwrap().time;
     assert_eq!(final_time, k as f64 * max_dt, "K = {k}");
 }
+
+#[test]
+fn fundamental_line_matches_the_full_harmonic_march() {
+    let run = |width, enable_harmonics| {
+        let grid = Grid::new(32, width, width, 0.001, 0.001, 0.001).unwrap();
+        let medium = HomogeneousMedium::new(1000.0, 1500.0, 0.0, 1.0, &grid);
+        let config = NonlinearSWEConfig {
+            max_dt: 0.0001,
+            enable_harmonics,
+            ..Default::default()
+        };
+        let solver = NonlinearElasticWaveSolver::new(
+            &grid,
+            &medium,
+            HyperelasticModel::neo_hookean_soft_tissue(),
+            config,
+        )
+        .unwrap();
+        let mut initial = Array3::zeros((32, width, width));
+        for i in 0..32 {
+            initial[[i, width / 2, width / 2]] =
+                1e-3 * (std::f64::consts::TAU * i as f64 / 32.0).sin();
+        }
+        solver.propagate_waves(&initial).unwrap()
+    };
+    let line = run(1, false);
+    let volume = run(5, true);
+    assert_eq!(line.len(), volume.len());
+    for (a, b) in line.iter().zip(&volume) {
+        assert_eq!(a.time, b.time);
+        for i in 0..32 {
+            assert_eq!(
+                a.u_fundamental[[i, 0, 0]].to_bits(),
+                b.u_fundamental[[i, 2, 2]].to_bits()
+            );
+            assert_eq!(
+                a.u_fundamental_prev[[i, 0, 0]].to_bits(),
+                b.u_fundamental_prev[[i, 2, 2]].to_bits()
+            );
+        }
+        assert!(b.u_harmonics[0].iter().all(|v| v.is_finite()));
+    }
+    assert!(volume.last().unwrap().u_harmonics[0]
+        .iter()
+        .any(|&v| v != 0.0));
+}
+
+#[test]
+fn higher_orders_use_shear_speed_and_respect_transverse_spacing() {
+    use super::super::NonlinearElasticWaveField;
+
+    let grid = Grid::new(5, 5, 5, 0.001, 0.0001, 0.0002).unwrap();
+    let medium = HomogeneousMedium::new(1000.0, 1500.0, 0.0, 1.0, &grid);
+    let config = NonlinearSWEConfig {
+        n_harmonics: 4,
+        max_dt: 1.0,
+        ..Default::default()
+    };
+    let solver = NonlinearElasticWaveSolver::new(
+        &grid,
+        &medium,
+        HyperelasticModel::neo_hookean_soft_tissue(),
+        config,
+    )
+    .unwrap();
+    let dt = solver.calculate_time_step_for_amplitude(0.0);
+    let c_sq = 2000.0_f64 / 1000.0;
+    assert!((dt * c_sq.sqrt() / grid.dy - CFL).abs() < 1e-14);
+
+    // A unit impulse with zero initial velocity and no fundamental isolates
+    // the homogeneous leapfrog stencil for both the third and fourth orders.
+    let mut field = NonlinearElasticWaveField::new(5, 5, 5, 4);
+    for order in 0..2 {
+        field.u_harmonics[order][[2, 2, 2]] = 1.0;
+        field.u_harmonics_prev[order][[2, 2, 2]] = 1.0;
+    }
+    solver.generate_harmonics(&mut field, dt);
+    let sum = [grid.dx, grid.dy, grid.dz]
+        .iter()
+        .map(|h| 1.0 / (h * h))
+        .sum::<f64>();
+    let expected = 1.0 - 2.0 * dt * dt * c_sq * sum;
+    for wave in &field.u_harmonics {
+        assert!((wave[[2, 2, 2]] - expected).abs() < 1e-14);
+    }
+}
