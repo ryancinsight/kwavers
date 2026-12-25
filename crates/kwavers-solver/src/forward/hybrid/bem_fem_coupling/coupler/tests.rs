@@ -336,7 +336,7 @@ fn coupler_uses_exterior_side_and_matches_spherical_monopole_radiator() {
 }
 
 #[test]
-fn solve_coupled_single_step_applies_exterior_dtn_flux() {
+fn solve_coupled_single_step_applies_exterior_robin_flux() {
     let mesh = five_tet_cube();
     let nodes: Vec<usize> = (0..8).collect();
     let wavenumber = 0.5_f64;
@@ -347,17 +347,18 @@ fn solve_coupled_single_step_applies_exterior_dtn_flux() {
         ..Default::default()
     };
 
-    // Reference: explicit exterior BEM DtN solve followed by Neumann FEM solve.
+    // Reference: explicit exterior BEM DtN solve followed by Robin-preconditioned FEM solve.
     let mut ref_coupler = BemFemCoupler::new(config.clone(), &mesh, &nodes).unwrap();
     let initial = vec![Complex64::new(1.0, 0.0); 8];
     let q_ext = ref_coupler.solve_bem_system(&initial, wavenumber).unwrap();
     assert!(q_ext.iter().all(|q| q.re < 0.0));
+    let eta = BemFemCoupler::exterior_robin_admittance(&mesh, wavenumber);
     let matrix = ref_coupler
-        .assemble_neumann_system_matrix(&mesh, wavenumber)
+        .assemble_robin_system_matrix(&mesh, wavenumber, eta)
         .unwrap();
     let mut ref_fem = initial.clone();
     ref_coupler
-        .solve_neumann_linear_system(&matrix, &mesh, &q_ext, &mut ref_fem)
+        .solve_robin_linear_system(&matrix, &mesh, &q_ext, &initial, eta, &mut ref_fem)
         .unwrap();
 
     // Compare against solve_coupled with one iteration and unit relaxation.
@@ -373,9 +374,40 @@ fn solve_coupled_single_step_applies_exterior_dtn_flux() {
     for node in 0..8 {
         assert!(
             (fem_field[node] - ref_fem[node]).norm() < 1e-10,
-            "node {node}: solve_coupled {} vs manual exterior DtN {}",
+            "node {node}: solve_coupled {} vs manual exterior Robin DtN {}",
             fem_field[node],
             ref_fem[node]
+        );
+    }
+}
+
+#[test]
+fn solve_coupled_converges_on_unit_cube_across_wavenumbers() {
+    let mesh = five_tet_cube();
+    let nodes: Vec<usize> = (0..8).collect();
+    let config = BemFemCouplingConfig {
+        max_iterations: 40,
+        convergence_tolerance: 1e-6,
+        relaxation_factor: 0.5,
+        ..Default::default()
+    };
+
+    for wavenumber in [0.5_f64, 1.0_f64, 2.0_f64] {
+        let mut coupler = BemFemCoupler::new(config.clone(), &mesh, &nodes).unwrap();
+        let mut fem_field = vec![Complex64::new(1.0, 0.0); 8];
+        let mut bem_boundary_values = vec![Complex64::default(); 8];
+        let initial_norm: f64 = fem_field.iter().map(|p| p.norm_sqr()).sum::<f64>().sqrt();
+
+        let _residual = coupler
+            .solve_coupled(&mut fem_field, &mut bem_boundary_values, &mesh, wavenumber)
+            .unwrap();
+        let final_norm: f64 = fem_field.iter().map(|p| p.norm_sqr()).sum::<f64>().sqrt();
+
+        assert!(
+            final_norm.is_finite() && final_norm < initial_norm * 1e-3,
+            "k={wavenumber}: source-free coupled solve did not decay (initial={initial_norm:.4e}, final={final_norm:.4e}, iters={}, history={:?})",
+            coupler.iterations(),
+            coupler.convergence_history()
         );
     }
 }
