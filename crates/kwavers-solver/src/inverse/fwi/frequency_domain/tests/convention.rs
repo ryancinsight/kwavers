@@ -41,12 +41,12 @@ fn born_correlation(operator: Arc<dyn HelmholtzForwardOperator>) -> Complex64 {
 }
 
 /// Every continuous forward operator must share the outgoing monopole sign
-/// `p = +e^{ikr} / (4πr)` of the single-scatter Born operator. A periodic
+/// `p = +e^{-ikr} / (4πr)` matching the `e^{-iωt}` DFT demodulation convention
+/// used by PSTD frequency bins and `direct_field/grid.rs` (#1302). A periodic
 /// spectral CBS solve differs from free space by its image sources, so the
 /// oracle here is the normalized complex correlation with the Born data: it
 /// is near `+1` when the conventions agree and near `-1` when the CBS source
-/// enters with the opposite sign (the state after #2055 flipped the dense
-/// Green operator into the spectral `(∇² + k₀² + iε)⁻¹` convention).
+/// enters with the opposite sign.
 #[test]
 fn spectral_cbs_prediction_shares_born_monopole_sign() {
     let correlation = born_correlation(Arc::new(SpectralConvergentBornOperator {
@@ -81,5 +81,33 @@ fn pstd_cbs_without_temporal_transfer_shares_born_monopole_sign() {
         correlation.re > 0.5,
         "PSTD CBS without temporal transfer and Born must share the monopole sign, \
          correlation={correlation}"
+    );
+}
+
+/// The free-space outgoing Green kernel must match the `e^{-ikr}` outgoing
+/// convention of `e^{-iωt}` PSTD frequency bins and `direct_field/grid.rs` (#1302).
+#[test]
+fn outgoing_green_matches_exp_minus_ikr_convention() {
+    use super::super::forward::outgoing_green;
+    use kwavers_core::constants::numerical::FOUR_PI;
+    use kwavers_transducer::transducers::ElementPosition;
+
+    let src = ElementPosition {
+        x: Length::from_unit::<Meter>(0.0),
+        y: Length::from_unit::<Meter>(0.0),
+        z: Length::from_unit::<Meter>(0.0),
+    };
+    let r = 0.0025;
+    let dst = ElementPosition {
+        x: Length::from_unit::<Meter>(r),
+        y: Length::from_unit::<Meter>(0.0),
+        z: Length::from_unit::<Meter>(0.0),
+    };
+    let k = 2.0 * std::f64::consts::PI * 250_000.0 / SOUND_SPEED_WATER_SIM;
+    let g = outgoing_green(src, dst, k, 1.0e-6);
+    let expected = Complex64::from_polar(1.0 / (FOUR_PI * r), -k * r);
+    assert!(
+        (g - expected).norm() < 1.0e-12,
+        "expected e^{{-ikr}}/(4πr)={expected}, got {g}"
     );
 }
