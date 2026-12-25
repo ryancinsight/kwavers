@@ -493,4 +493,232 @@ mod tests {
         )
         .is_err());
     }
+
+    #[test]
+    fn non_square_anisotropic_grid_matches_analytic_response() {
+        let (nx, ny) = (32, 48);
+        let (dx, dy) = (1.0e-3, 1.5e-3);
+        let sensors = vec![(0, 0, 0), (0, 0, 0), (0, 0, 0)];
+        // Mode (mx=2, my=3): kx = 2*2π/(32*1e-3), ky = 3*2π/(48*1.5e-3)
+        let kx = 2.0 * 2.0 * PI / (nx as f64 * dx);
+        let ky = 3.0 * 2.0 * PI / (ny as f64 * dy);
+        let theta = ky.atan2(kx);
+
+        let dirs = vec![
+            SensorDirectivity::gradient(rad(theta)).unwrap(),
+            SensorDirectivity::gradient(rad(theta + std::f64::consts::FRAC_PI_2)).unwrap(),
+            SensorDirectivity::pressure(rad(theta), m(5e-3)).unwrap(),
+        ];
+
+        let mut filter = DirectionalSensorFilter::try_new((nx, ny, 1), (dx, dy), &sensors, &dirs)
+            .unwrap()
+            .unwrap();
+        let p = plane_wave(nx, ny, 2, 3);
+        let vals = filter.apply(&p);
+
+        assert!((vals[0] - 1.0).abs() < 1e-12, "broadside grad: {}", vals[0]);
+        assert!(vals[1].abs() < 1e-12, "orthogonal grad: {}", vals[1]);
+        assert!((vals[2] - 1.0).abs() < 1e-12, "broadside press: {}", vals[2]);
+    }
+
+    fn make_2d_pstd_solver(
+        kspace_method: crate::forward::pstd::config::KSpaceMethod,
+        nt: usize,
+        sensor_points: &[(usize, usize, usize)],
+    ) -> crate::forward::pstd::PSTDSolver {
+        use crate::forward::pstd::config::{BoundaryConfig, PSTDConfig};
+        use crate::forward::pstd::PSTDSolver;
+        use crate::interface::Solver;
+        use kwavers_core::constants::fundamental::{DENSITY_WATER_NOMINAL, SOUND_SPEED_WATER_SIM};
+        use kwavers_grid::Grid;
+        use kwavers_medium::HomogeneousMedium;
+        use kwavers_receiver::grid_sampling::{GridPoint, GridSensorSet};
+        use kwavers_source::GridSource;
+
+        let (nx, ny, nz) = (24, 24, 1);
+        let grid = Grid::new(nx, ny, nz, 1e-3, 1e-3, 1e-3).unwrap();
+        let medium = HomogeneousMedium::new(
+            DENSITY_WATER_NOMINAL,
+            SOUND_SPEED_WATER_SIM,
+            0.0,
+            0.0,
+            &grid,
+        );
+        // Pure +x/-x plane wave (ky = 0 everywhere) on a periodic grid so a
+        // 90°-oriented gradient sensor must suppress it to numerical zero.
+        let mut p0 = Array3::zeros([nx, ny, nz]);
+        for i in 0..nx {
+            let val = 1.0e5 * (2.0 * PI * 2.0 * i as f64 / nx as f64).cos();
+            for j in 0..ny {
+                p0[[i, j, 0]] = val;
+            }
+        }
+        let mut source = GridSource::new_empty();
+        source.p0 = Some(p0);
+        let config = PSTDConfig {
+            nt,
+            dt: 1.0e-7,
+            kspace_method,
+            boundary: BoundaryConfig::None,
+            ..PSTDConfig::default()
+        };
+        let mut solver = PSTDSolver::new(config, grid, &medium, source).unwrap();
+        if !sensor_points.is_empty() {
+            let points = sensor_points
+                .iter()
+                .map(|&(i, j, k)| GridPoint::new(i, j, k))
+                .collect();
+            let set = GridSensorSet::from_points(points);
+            solver.add_sensor(&set).unwrap();
+        }
+        solver
+    }
+
+    #[test]
+    fn pstd_solver_first_order_directivity_filters_and_clears() {
+        use crate::forward::pstd::config::KSpaceMethod;
+        use crate::interface::Solver;
+        use kwavers_receiver::grid_sampling::{GridPoint, GridSensorSet};
+
+        let sensors = [(16, 12, 0), (16, 12, 0), (16, 12, 0)];
+        let nt = 8;
+
+        // Baseline unfiltered run.
+        let mut baseline = make_2d_pstd_solver(KSpaceMethod::KSpaceFirstOrder, nt, &sensors);
+        baseline.run(nt).unwrap();
+        let p_base = baseline.recorded_sensor_pressure().unwrap();
+
+        // Filtered run with mixed omni, pressure, and gradient directivities.
+        let mut solver = make_2d_pstd_solver(KSpaceMethod::KSpaceFirstOrder, nt, &sensors);
+        let dirs = [
+            SensorDirectivity::omnidirectional(),
+            SensorDirectivity::pressure(deg(90.0), m(6e-3)).unwrap(),
+            SensorDirectivity::gradient(deg(90.0)).unwrap(),
+        ];
+        solver.set_sensor_directivity(&dirs).unwrap();
+
+        // Adding sensors while directivity is configured must be rejected.
+        let extra = GridSensorSet::from_points(vec![GridPoint::new(10, 10, 0)]);
+        assert!(solver.add_sensor(&extra).is_err());
+
+        // Clearing then re-configuring before recording starts is allowed.
+        solver.clear_sensor_directivity();
+        solver.set_sensor_directivity(&dirs).unwrap();
+
+        solver.run(nt).unwrap();
+        let p_dir = solver.recorded_sensor_pressure().unwrap();
+        assert_eq!(p_dir.shape(), p_base.shape());
+
+        // Omnidirectional row must match the unfiltered baseline exactly.
+        for t in 0..p_base.shape()[1] {
+            assert!(
+                (p_dir[[0, t]] - p_base[[0, t]]).abs() < 1e-12,
+                "omni mismatch at t={t}: {} vs {}",
+                p_dir[[0, t]],
+                p_base[[0, t]]
+            );
+        }
+
+        // For a pure x-propagating plane wave (ky = 0), a 90°-oriented gradient
+        // sensor must suppress the recorded signal to numerical zero.
+        let max_base: f64 = (0..p_base.shape()[1])
+            .map(|t| p_base[[2, t]].abs())
+            .fold(0.0, f64::max);
+        let max_grad: f64 = (0..p_dir.shape()[1])
+            .map(|t| p_dir[[2, t]].abs())
+            .fold(0.0, f64::max);
+        assert!(max_base > 0.0, "baseline wave should reach sensor");
+        assert!(
+            max_grad < max_base * 1e-6,
+            "expected off-axis gradient suppression: max_grad={max_grad}, max_base={max_base}"
+        );
+
+        // Changing directivity after recording starts must be rejected.
+        assert!(solver.set_sensor_directivity(&dirs).is_err());
+    }
+
+    #[test]
+    fn pstd_solver_second_order_directivity_steps_cleanly() {
+        use crate::forward::pstd::config::KSpaceMethod;
+        use crate::interface::Solver;
+
+        let sensors = [(16, 12, 0), (16, 12, 0)];
+        let nt = 6;
+        let mut solver = make_2d_pstd_solver(KSpaceMethod::KSpaceSecondOrder, nt, &sensors);
+        let dirs = [
+            SensorDirectivity::omnidirectional(),
+            SensorDirectivity::gradient(deg(90.0)).unwrap(),
+        ];
+        solver.set_sensor_directivity(&dirs).unwrap();
+        solver.run(nt).unwrap();
+        let p = solver.recorded_sensor_pressure().unwrap();
+        assert_eq!(p.shape()[0], 2);
+        assert!(p.shape()[1] > 0);
+        assert!(p.iter().all(|v| v.is_finite()));
+    }
+
+    #[test]
+    fn pstd_solver_rejects_3d_directivity_and_mismatched_lengths() {
+        use crate::forward::pstd::config::PSTDConfig;
+        use crate::forward::pstd::PSTDSolver;
+        use crate::interface::Solver;
+        use kwavers_core::constants::fundamental::{DENSITY_WATER_NOMINAL, SOUND_SPEED_WATER_SIM};
+        use kwavers_grid::Grid;
+        use kwavers_medium::HomogeneousMedium;
+        use kwavers_receiver::grid_sampling::{GridPoint, GridSensorSet};
+        use kwavers_source::GridSource;
+
+        let grid = Grid::new(8, 8, 8, 1e-3, 1e-3, 1e-3).unwrap();
+        let medium = HomogeneousMedium::new(
+            DENSITY_WATER_NOMINAL,
+            SOUND_SPEED_WATER_SIM,
+            0.0,
+            0.0,
+            &grid,
+        );
+        let config = PSTDConfig {
+            nt: 2,
+            ..PSTDConfig::default()
+        };
+        let mut solver3d = PSTDSolver::new(config, grid, &medium, GridSource::new_empty()).unwrap();
+        let set = GridSensorSet::from_points(vec![GridPoint::new(2, 2, 2)]);
+        solver3d.add_sensor(&set).unwrap();
+        assert!(solver3d
+            .set_sensor_directivity(&[SensorDirectivity::gradient(rad(0.0)).unwrap()])
+            .is_err());
+
+        // Mismatched length on 2D solver.
+        let mut solver2d = make_2d_pstd_solver(
+            crate::forward::pstd::config::KSpaceMethod::KSpaceFirstOrder,
+            2,
+            &[(4, 4, 0), (5, 5, 0)],
+        );
+        assert!(solver2d
+            .set_sensor_directivity(&[SensorDirectivity::gradient(rad(0.0)).unwrap()])
+            .is_err());
+    }
+
+    #[test]
+    fn pstd_solver_stats_only_skips_directivity_fft() {
+        use crate::forward::pstd::config::KSpaceMethod;
+        use crate::interface::Solver;
+        use kwavers_receiver::recorder::fields::{SensorRecordField, SensorRecordSpec};
+        use kwavers_receiver::recorder::simple::SensorRecorder;
+
+        let sensors = [(16, 12, 0)];
+        let nt = 4;
+        let mut solver = make_2d_pstd_solver(KSpaceMethod::KSpaceFirstOrder, nt, &sensors);
+        let mut mask = Array3::from_elem([24, 24, 1], false);
+        mask[[16, 12, 0]] = true;
+        let spec = SensorRecordSpec::from_fields(&[SensorRecordField::PressureMax]);
+        solver.sensor_recorder =
+            SensorRecorder::with_spec(Some(&mask), (24, 24, 1), nt, spec).unwrap();
+        assert!(!solver.sensor_recorder.will_record_pressure());
+        solver
+            .set_sensor_directivity(&[SensorDirectivity::gradient(deg(90.0)).unwrap()])
+            .unwrap();
+        solver.run(nt).unwrap();
+        assert!(solver.sensor_recorder.recorded_sample_count() > 0);
+        assert!(solver.sensor_recorder.extract_p_max().is_some());
+    }
 }
