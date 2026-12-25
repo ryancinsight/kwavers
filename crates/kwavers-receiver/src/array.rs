@@ -4,6 +4,7 @@
 //! Sensor arrays are hardware concepts (domain layer).
 //! Algorithms that use sensor arrays belong in the analysis layer.
 
+use crate::directivity::SensorDirectivity;
 use aequitas::systems::si::quantities::{Length, Time, Velocity};
 use serde::{Deserialize, Serialize};
 
@@ -84,6 +85,9 @@ pub struct Sensor {
     pub sensitivity: f64,
     /// Directivity pattern (0 = omnidirectional)
     pub directivity: f64,
+    /// Optional k-Wave-compatible directional response profile.
+    #[serde(default)]
+    pub directivity_profile: Option<SensorDirectivity>,
 }
 
 impl Sensor {
@@ -95,7 +99,28 @@ impl Sensor {
             position,
             sensitivity: 1.0,
             directivity: 0.0,
+            directivity_profile: None,
         }
+    }
+
+    /// Attach a k-Wave-compatible [`SensorDirectivity`] profile.
+    #[must_use]
+    pub fn with_directivity(mut self, directivity: SensorDirectivity) -> Self {
+        self.directivity_profile = Some(directivity);
+        self
+    }
+
+    /// Set a k-Wave-compatible [`SensorDirectivity`] profile.
+    pub fn set_directivity(&mut self, directivity: SensorDirectivity) {
+        self.directivity_profile = Some(directivity);
+    }
+
+    /// Return the effective [`SensorDirectivity`], falling back to
+    /// [`SensorDirectivity::omnidirectional`] when unset.
+    #[must_use]
+    pub fn effective_directivity(&self) -> SensorDirectivity {
+        self.directivity_profile
+            .unwrap_or_else(SensorDirectivity::omnidirectional)
     }
 
     /// Distance to a point
@@ -296,5 +321,24 @@ mod tests {
         assert!((array.sound_speed() - 1540.0).abs() < 1e-10);
         let tof = array.sensors[0].time_of_flight_typed(&p, c);
         assert!((tof.into_base() - 0.001).abs() < 1e-10);
+    }
+
+    #[test]
+    fn test_sensor_directivity_profile_fallback_and_override() {
+        use aequitas::systems::si::quantities::Angle;
+        use aequitas::systems::si::units::Radian;
+
+        let sensor = Sensor::new(0, Position::new(0.0, 0.0, 0.0));
+        assert!(sensor.effective_directivity().is_omnidirectional());
+
+        let grad = SensorDirectivity::gradient(Angle::from_unit::<Radian>(0.0)).unwrap();
+        let sensor = sensor.with_directivity(grad);
+        assert_eq!(sensor.effective_directivity(), grad);
+        assert!(!sensor.effective_directivity().is_omnidirectional());
+
+        let mut sensor = sensor;
+        let omni = SensorDirectivity::omnidirectional();
+        sensor.set_directivity(omni);
+        assert!(sensor.effective_directivity().is_omnidirectional());
     }
 }
