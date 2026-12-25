@@ -1,11 +1,14 @@
 //! Error-controlled integration of the encapsulated-bubble balance.
 //!
-//! The shell damping rate `4κ_s/(ρR³)` grows as the bubble shrinks, so a fixed
-//! explicit step that resolves the drive leaves its stability region at an
-//! inertial collapse. [`ShellIntegrator`] advances `(R, Ṙ)` with Horae's
-//! Dormand–Prince 5(4) pair, lets the embedded error set the step, and reads
-//! output samples off the steps by interpolation, so a fine output grid does
-//! not shorten them.
+//! At an inertial collapse the compressed gas is a stiff spring: the wall
+//! responds at `ω = √((3γ + 1)·p_gas/(ρR²))`, far above the drive frequency,
+//! so a fixed explicit step that resolves the drive leaves its stability
+//! region. The shell damping rate `4κ_s/(ρR³)` also grows as the bubble
+//! shrinks, but in a 2 µm lipid-coated bubble the gas passes the limit first.
+//!
+//! [`ShellIntegrator`] advances `(R, Ṙ)` with Horae's Dormand–Prince 5(4)
+//! pair, lets the embedded error set the step, and reads output samples off
+//! the steps by interpolation, so a fine output grid does not shorten them.
 
 use super::model::EncapsulatedShellModel;
 use crate::acoustics::bubble_dynamics::acoustic_pressure::InstantaneousPressure;

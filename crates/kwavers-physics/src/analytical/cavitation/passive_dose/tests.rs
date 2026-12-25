@@ -834,9 +834,11 @@ fn coated_bubble_trajectory_matches_reference_through_collapse() {
     // Reference R/R0 for the same balance (R0 = 2 µm, 300 kPa at 1 MHz,
     // χ = 0.5, σ_initial = 0.04, κ_s = 3μ_s·d): scipy
     // `solve_ivp(method="Radau", rtol=1e-10)` and a separate adaptive code at
-    // rtol = 1e-12 agree to 1e-8. The first collapse reaches 0.068·R0 at
-    // 1.384 µs. There a fixed T/2000 RK4 step lost stability, which needs
-    // R > 0.074·R0 for the shell damping alone, and used to end the trace.
+    // rtol = 1e-12 agree to 1e-8. The first collapse reaches 0.112·R0 at
+    // 1.385 µs and the second 0.068·R0 at 2.547 µs. A fixed T/2000 RK4 step
+    // used to blow up at the first and end the trace. The gas stiffness does
+    // that: ω·Δt = √((3γ + 1)·p_gas/(ρR²))·Δt is 6 there, against RK4's limit
+    // of 2√2; the shell damping `12μ_s·d/(ρR³)·Δt` is 0.8, against 2.79.
     let cfg = base_shell(PressureAmplitude::from_pascals(300.0e3), 2.0e-6);
     let tr = simulate_coated_bubble_emission(&cfg);
     assert!(tr.converged, "trace ended at {:?} s", tr.time.last());

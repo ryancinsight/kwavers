@@ -236,8 +236,9 @@ pub struct ShellDriveConfig {
 /// emit a **subharmonic** at low drive pressures, which a free (uncoated) bubble
 /// does not. The shell-damped Rayleigh–Plesset dynamics are integrated with the
 /// error-controlled Dormand–Prince 5(4) pair, because a fixed explicit step
-/// loses stability at an inertial collapse, where the shell damping rate
-/// `4κ_s/(ρR³)` is largest. The emitted far-field pressure
+/// that resolves the drive loses stability at an inertial collapse, where the
+/// compressed gas is stiff: the wall then responds at
+/// `ω = √((3γ + 1)·p_gas/(ρR²))`. The emitted far-field pressure
 /// `p_sc = ρ R/r_obs·(2Ṙ² + R R̈)` is recorded on a uniform output grid.
 /// The harmonic / subharmonic / broadband content is emergent. If a step cannot
 /// meet the error tolerance, the trace ends there with `converged = false`.
