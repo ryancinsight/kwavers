@@ -77,18 +77,12 @@ jobs:
       semver-baseline-source: locked-registry
       cohort-json: >-
         {
-          "kwavers-core": "6.0.0",
-          "kwavers-math": "6.0.0",
-          "kwavers-signal": "6.0.0",
-          "kwavers-grid": "6.0.0",
-          "kwavers-field": "6.0.0",
-          "kwavers-medium": "7.0.0",
-          "kwavers-mesh": "6.0.0",
-          "kwavers-boundary": "6.0.0",
-          "kwavers-source": "6.0.0",
-          "kwavers-receiver": "6.0.0",
-          "kwavers-transducer": "7.0.0",
-          "kwavers-imaging": "6.0.0",
-          "kwavers-physics": "7.0.0",
-          "kwavers-solver": "7.0.0"
+          "kwavers-driver": "0.7.0",
+          "kwavers-phantom": "6.0.0",
+          "kwavers-analysis": "8.0.0",
+          "kwavers-gpu": "9.0.0",
+          "kwavers-simulation": "7.0.0",
+          "kwavers-therapy": "7.0.0",
+          "kwavers-diagnostics": "8.0.0",
+          "kwavers": "7.0.0"
         }

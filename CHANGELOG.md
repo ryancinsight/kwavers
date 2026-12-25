@@ -1,6 +1,27 @@
 # Changelog
 
-## Solver 7.0.0 and its providers (unreleased)
+## Facade 7.0.0 and the remaining crates (unreleased)
+
+- Move the facade, Simulation and Therapy to 7.0.0, Analysis and Diagnostics
+  to 8.0.0, GPU to 9.0.0 and Phantom to 6.0.0. Publish Driver 0.7.0, whose
+  changes are in its own changelog.
+- These crates now require core, math, signal, grid, field, mesh, boundary,
+  source, receiver and imaging 6, and medium, transducer, physics and solver 7.
+  Facade 6.0.0 still resolved the previous versions. Upgrade all kwavers crates
+  together, because grid, medium and solver types from two majors do not mix.
+- [major] `kwavers-analysis`: Doppler settings take Aequitas quantities
+  (`Frequency`, `Angle`, `Length`, `Velocity`) instead of bare `f64`, and the
+  velocity helpers return `KwaversResult`.
+- [major] `kwavers-diagnostics`: workflow results report confidence, GPU use and
+  memory as `Option` and use a `QualityMetrics` struct instead of a string map.
+- [major] `kwavers-simulation`: `CEUSOrchestrator::update` needs a transmit
+  frequency from `with_transmit_frequency` or `set_transmit_frequency`. It no
+  longer assumes 1 MHz.
+- Provider changes merged after the solver 7.0.0 release, such as
+  `SensorDirectivity`, are not in this release. They ship with the next provider
+  versions.
+
+## Solver 7.0.0 and its providers (2026-12-25)
 
 - [major] #2140 changes Rust and Python `hbo2_molar_absorption` and
   `hb_molar_absorption` to natural m⁻¹ per mol/L of haemoglobin tetramers.
