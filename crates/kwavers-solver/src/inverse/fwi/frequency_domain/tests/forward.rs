@@ -253,7 +253,7 @@ fn transmission_ring() -> MultiRowRingArray {
         4,
         2,
         Length::from_unit::<Meter>(0.01),
-        Length::from_unit::<Meter>(0.002),
+        Length::from_unit::<Meter>(0.006),
     )
     .expect("two-row ring array")
 }
@@ -650,23 +650,22 @@ fn asm_phase_screen_and_backward_pass_match_exp_minus_ikr_sign() {
         "homogeneous ASM must be symmetric in ±z: fwd={fwd_homo}, bwd={bwd_homo}"
     );
 
-    // On the forward pass, the phase screen runs on both iz=3 (source) and iz=4 (receiver),
-    // accumulating -2 * omega * delta_s * dz; on the backward pass, iz=2 accumulates
-    // -omega * delta_s * dz. Both phase shifts must be strictly negative (delay).
+    // Both forward (iz=4) and backward (iz=2) passes are one step away from the
+    // unscreened source plane (iz=3), so both must accumulate exactly one phase
+    // screen: -omega * delta_s * dz.
     let fwd_ratio = p_slow[[0, 0]] / fwd_homo;
     let bwd_ratio = p_slow[[0, 1]] / bwd_homo;
-    let expected_fwd_phase = -2.0 * omega * delta_s * spacing_m;
-    let expected_bwd_phase = -omega * delta_s * spacing_m;
+    let expected_phase = -omega * delta_s * spacing_m;
     assert!(
-        (fwd_ratio.arg() - expected_fwd_phase).abs() < 1.0e-12,
+        (fwd_ratio.arg() - expected_phase).abs() < 1.0e-12,
         "forward pass phase shift mismatch: got {}, expected {}",
         fwd_ratio.arg(),
-        expected_fwd_phase
+        expected_phase
     );
     assert!(
-        (bwd_ratio.arg() - expected_bwd_phase).abs() < 1.0e-12,
+        (bwd_ratio.arg() - expected_phase).abs() < 1.0e-12,
         "backward pass phase shift mismatch: got {}, expected {}",
         bwd_ratio.arg(),
-        expected_bwd_phase
+        expected_phase
     );
 }
