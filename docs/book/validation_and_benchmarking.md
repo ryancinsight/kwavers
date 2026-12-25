@@ -375,23 +375,18 @@ dashboard reports 79/79 PASS artifacts, resolves report-declared `figure:` /
 `figure_*:` PNG artifacts, rejects dangling declared figure references, and
 decodes at least one current per-example PNG for every dashboard row.
 
-`test_kwave_example_cached_parity.py` adds fast direct coverage for cache-backed
-example drivers by loading existing k-Wave and pykwavers cache pairs and
-enforcing each example's image/trace metric thresholds. It also requires each
-example metrics report to record PASS and decodes the corresponding comparison
-PNG as a finite nonblank image. The manifest's direct-coverage guard excludes
-the manifest source itself when searching for pytest references, so compare
-drivers must be covered by non-manifest tests unless they are KWave.jl drivers
-validated by the manifest's metric/metadata/PNG checks. The direct
-`us_bmode_linear_transducer` test also binds to the report-owned raw scan-line
-target line emitted by `pykwavers.parity_targets.evaluate_parity` and verifies
-the generated B-mode comparison images are decodable and nonblank. The
-axisymmetric circular-piston and focused-bowl aperture tests similarly verify the
-current reports against each example's `PARITY_THRESHOLDS` and decode the
-generated PNGs by default; their full simulator regeneration remains slow-gated.
-Their analytical-reference thresholds are driver-owned as well, and the
-focused-bowl comparison masks the O'Neil singularity before plotting the dense
-analytical curve.
+The cached-report parity test suite (`test_kwave_example_cached_parity.py`) and
+saved-report `PASS`-string assertions have been removed (#1514). Parity tests
+must execute the solvers live and evaluate numeric thresholds directly rather
+than trusting gitignored `.npz` caches or saved `*_metrics.txt` reports. The
+manifest's direct-coverage guard excludes the manifest source itself when
+searching for pytest references, so compare drivers must be covered by
+non-manifest tests unless they are KWave.jl drivers validated by the manifest's
+metadata/PNG checks. The axisymmetric circular-piston and focused-bowl aperture
+tests regenerate their simulator runs when slow tests are enabled and validate
+numeric parity and analytical-reference thresholds from driver-owned
+`PARITY_THRESHOLDS`; the focused-bowl comparison masks the O'Neil singularity
+before plotting the dense analytical curve.
 The 3-D circular-piston and focused-bowl aperture tests use the same
 script-owned threshold and artifact contract, with simulator regeneration kept
 behind `KWAVERS_RUN_SLOW=1`.

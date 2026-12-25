@@ -43,6 +43,7 @@ class TestKWaveExampleParityUsbmodePhasedArray:
             steering_angles,
             False,
             cache_tag,
+            use_cache=False,
         )
         pkw_scan_lines, pkw_runtime, pkw_profile = module.run_pykwavers_phased_array(
             medium.sound_speed,
@@ -54,6 +55,7 @@ class TestKWaveExampleParityUsbmodePhasedArray:
             steering_angles,
             True,
             cache_tag,
+            use_cache=False,
         )
 
         kw_raw, kw_fund, kw_harm, kw_bmode_fund, kw_bmode_harm = module.post_process(

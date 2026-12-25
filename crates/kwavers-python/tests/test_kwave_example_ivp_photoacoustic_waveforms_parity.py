@@ -58,14 +58,12 @@ class TestKWaveExampleParityIvpPhotoacousticWaveforms:
         kw_trace = np.asarray(kw["trace"], dtype=np.float64)
         pkw_trace = np.asarray(pkw["trace"], dtype=np.float64)
         metrics = module.compute_image_metrics(kw_trace, pkw_trace)
-        report_text = Path(module.METRICS_PATH).read_text(encoding="utf-8")
 
         assert kw_trace.shape == pkw_trace.shape
         assert kw_trace.shape == (module.NT,)
         assert np.max(np.abs(kw_trace)) > 0.0
         assert np.max(np.abs(pkw_trace)) > 0.0
         _assert_metrics_contract(metrics, module.PARITY_THRESHOLDS)
-        _assert_report_contract(module, report_text)
 
 
 if __name__ == "__main__":

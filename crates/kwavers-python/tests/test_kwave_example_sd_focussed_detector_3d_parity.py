@@ -100,7 +100,6 @@ class TestKWaveExampleParitySDFocussedDetector3D:
         pkw2_trace = np.asarray(pkw2["trace"], dtype=np.float64)
         metrics1 = module.compute_image_metrics(kw1_trace, pkw1_trace)
         metrics2 = module.compute_image_metrics(kw2_trace, pkw2_trace)
-        report_text = Path(module.METRICS_PATH).read_text(encoding="utf-8")
 
         assert kw1_trace.shape == pkw1_trace.shape == (nt,)
         assert kw2_trace.shape == pkw2_trace.shape == (nt,)
@@ -116,7 +115,6 @@ class TestKWaveExampleParitySDFocussedDetector3D:
         pkw_dir_ratio = float(np.abs(pkw1_trace).max()) / (float(np.abs(pkw2_trace).max()) + 1e-30)
         assert kw_dir_ratio > module.PARITY_THRESHOLDS["directivity"]["ratio_min"]
         assert pkw_dir_ratio > module.PARITY_THRESHOLDS["directivity"]["ratio_min"]
-        _assert_report_contract(module, report_text)
 
 
 if __name__ == "__main__":
