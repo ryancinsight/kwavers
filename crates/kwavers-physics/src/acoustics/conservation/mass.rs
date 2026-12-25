@@ -84,7 +84,8 @@ pub fn validate_linear_mass_conservation(
             for k in 1..grid.nz - 1 {
                 let c = sound_speed[[i, j, k]];
                 let inv_c2 = 1.0 / (c * c);
-                let drho_dt = (pressure[[i, j, k]] - pressure_previous[[i, j, k]]) * dt_inv * inv_c2;
+                let drho_dt =
+                    (pressure[[i, j, k]] - pressure_previous[[i, j, k]]) * dt_inv * inv_c2;
                 let dvx_dx = (velocity_x[[i + 1, j, k]] - velocity_x[[i - 1, j, k]]) * half_dx_inv;
                 let dvy_dy = (velocity_y[[i, j + 1, k]] - velocity_y[[i, j - 1, k]]) * half_dy_inv;
                 let dvz_dz = (velocity_z[[i, j, k + 1]] - velocity_z[[i, j, k - 1]]) * half_dz_inv;

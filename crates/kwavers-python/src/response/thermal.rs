@@ -206,10 +206,13 @@ mod tests {
 
     #[test]
     fn arrhenius_adapters_preserve_steady_rate_and_cumulative_damage() {
-        let temperature_k = 300.0;
+        // The Celsius adapter shifts by KELVIN_OFFSET_C; build E_a from the
+        // same shifted value so E_a/(RT) is exactly one at the sampled point.
+        let temperature_c = 300.0 - KELVIN_OFFSET_C;
+        let temperature_k = temperature_c + KELVIN_OFFSET_C;
         let activation_energy = GAS_CONSTANT * temperature_k;
-        let cumulative = arrhenius_cumulative_kelvin(
-            &[temperature_k, temperature_k],
+        let cumulative = arrhenius_cumulative(
+            &[temperature_c, temperature_c],
             2.0,
             core::f64::consts::E,
             activation_energy,

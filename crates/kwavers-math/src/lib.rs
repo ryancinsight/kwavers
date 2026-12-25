@@ -3,6 +3,7 @@
 pub mod apodization;
 pub mod fft;
 pub mod geometry;
+pub mod harmonics;
 pub mod inverse_problems;
 pub mod linear_algebra;
 pub mod numerics;

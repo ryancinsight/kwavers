@@ -23,13 +23,10 @@
 //! Corrections `δp` are therefore computed from `Re[p]` and applied to
 //! `Re[p]` only; `Im[p]` is left unchanged by this sub-step.
 //!
-//! # Pre-allocated scratch buffer
+//! # Memory
 //!
-//! `delta` (nx × ny × nt, f64) is allocated once in `KzkNonlinearOperator::new`
-//! and reused across every call to `apply`, eliminating a 128 × 128 × nt × 8 =
-//! 131 MB heap allocation per z-step.  The per-(i,j) spectral work buffer `w`
-//! is created per scheduled slab (one `nt × 16`-byte allocation per slab, not
-//! per spatial point), so no shared `w_scratch` field is needed.
+//! The update of a waveform depends on that waveform alone, so each one is
+//! differentiated into a scratch waveform and then updated in place.
 //!
 //! # References
 //!
@@ -41,42 +38,31 @@
 
 use super::spectral_helpers::wavenumber_vec;
 use super::KZKConfig;
-use apollo::{fft_1d_complex_inplace, ifft_1d_complex_inplace, Complex64 as ApolloComplex64};
 use kwavers_core::constants::numerical::TWO_PI;
-use kwavers_math::fft::Complex64;
-use leto::Array1 as LetoArray1;
+use kwavers_math::fft::{fft_1d_complex_slice_inplace, ifft_1d_complex_slice_inplace, Complex64};
 use leto::Array3;
-use moirai_parallel::{for_each_chunk_mut_enumerated_with, Adaptive};
+use moirai_parallel::{for_each_chunk_mut_with_state, Adaptive};
 
 /// Nonlinear operator for the KZK equation.
 ///
 /// Encapsulates the quadratic pressure self-interaction term that drives
 /// harmonic generation and shock formation.
-///
-/// `delta` is pre-allocated at construction and reused on every `apply` call
-/// to eliminate 131 MB of heap allocation per z-step.  Per-thread spectral
-/// work buffers `w` are allocated inside the Moirai closure (one `nt × 16`-byte
-/// buffer per scheduled slab), giving race-free parallel execution without a shared
-/// mutable field.
 #[derive(Debug)]
 pub struct KzkNonlinearOperator {
     /// Nonlinearity coefficient β = 1 + B/(2A)  (dimensionless)
     beta: f64,
     /// Solver configuration (grid sizes, timestep, medium properties)
     config: KZKConfig,
-    /// Pre-allocated update buffer δp[i,j,t], shape (nx, ny, nt).
-    ///
-    /// Sized at construction to match the pressure array dimensions;
-    /// `fill(0.0)` is called at the start of each `apply` invocation.
-    /// Holding it here eliminates a 131 MB allocation per z-step.
-    delta: Array3<f64>,
+    /// Angular frequency of each temporal bin (rad/s). The Nyquist bin is zero,
+    /// so that the derivative of a real waveform is real.
+    omega: Vec<f64>,
 }
 
 impl KzkNonlinearOperator {
     /// Construct the nonlinear operator from solver configuration.
     ///
     /// Computes β = 1 + B/(2A) from the medium ratio `b_over_a` stored in
-    /// `config` and pre-allocates the two scratch buffers.
+    /// `config`.
     ///
     /// # Theorem (β definition)
     ///
@@ -88,10 +74,13 @@ impl KzkNonlinearOperator {
     /// Reference: Hamilton & Blackstock (1998) §2.3.2, eq. (2.3.10).
     #[must_use]
     pub fn new(config: &KZKConfig) -> Self {
-        let delta = Array3::<f64>::zeros((config.nx, config.ny, config.nt));
+        let mut omega = wavenumber_vec(config.nt, config.dt);
+        if config.nt.is_multiple_of(2) {
+            omega[config.nt / 2] = 0.0;
+        }
         Self {
             beta: 1.0 + config.b_over_a / 2.0, // β = 1 + B/(2A)
-            delta,
+            omega,
             config: config.clone(),
         }
     }
@@ -119,40 +108,18 @@ impl KzkNonlinearOperator {
     /// derivative by the factor sin(ωΔτ)/(ωΔτ); at 8 samples/period this
     /// causes ~10% systematic error in harmonic generation.
     ///
-    /// ## Spectral differentiation algorithm
+    /// ## Spectral differentiation
     ///
-    /// For each spatial point (i,j):
-    /// 1. Fill `w_scratch[t] = Re[pressure[i,j,t]]` as complex input.
-    /// 2. Forward FFT: `W`K` = Σ_t w[t] e^{−2πikt/N}`.
-    /// 3. Multiply: `W`K` ← W`K` · iω`K``, where
-    ///    `ω`K` = 2πk/(NΔτ)` for `k ≤ N/2`, and `2π(k−N)/(NΔτ)` for `k > N/2`.
-    ///    The Nyquist bin (`k=N/2` for even N) is set to zero to preserve
-    ///    real-valued output.
-    /// 4. Inverse FFT (with 1/N normalisation): `∂p/∂τ[t] = Re[IFFT(W)][t]`.
+    /// Two neighbouring waveforms `a` and `b` share one complex transform:
     ///
-    /// All increments `δp` are accumulated into the pre-allocated buffer
-    /// `self.delta` **before** being added back to `pressure`.  This ensures
-    /// that the entire right-hand side is evaluated at the same z-level (the
-    /// input state), satisfying the operator-isolation requirement of Strang
-    /// splitting.
+    /// 1. `w = Re[a] + i·Re[b]`, `W = FFT(w)`.
+    /// 2. `W[k] ← iω[k]·W[k]`, with the Nyquist bin zero. The multiplier maps
+    ///    real waveforms to real ones, so the two stay separate.
+    /// 3. `w = IFFT(W)` holds `∂Re[a]/∂τ + i·∂Re[b]/∂τ`.
     ///
-    /// ## Theorem (operator isolation)
-    ///
-    /// **Statement.** In Strang splitting, each sub-operator must evaluate its
-    /// RHS at a consistent input state.  In-place central-difference updates
-    /// violate this: at step `t=k`, the stencil references `p[k−1]` which has
-    /// already been overwritten at `t=k−1`, introducing an O(Δz·Δτ) consistency
-    /// error that accumulates over the propagation.
-    ///
-    /// **Fix.** Let `δp[i,j,t] = f(p[i,j,t], p[i,j,t±1])` for all (i,j,t)
-    /// simultaneously, storing into a separate array `delta`.  Apply
-    /// `pressure += delta` as a single vectorised pass after all RHS values
-    /// are computed.  The RHS is then evaluated at the consistent input state
-    /// for every grid point.
-    ///
-    /// **Proof of correctness.** Explicit Euler applied to
-    ///   dp/dz = g(p) with g evaluated at pⁿ
-    /// gives pⁿ⁺¹ = pⁿ + Δz·g(pⁿ).  Buffering enforces this invariant.
+    /// Both derivatives are complete before either waveform changes, so the
+    /// right-hand side is evaluated at the input state, as explicit Euler and
+    /// Strang splitting require.
     ///
     /// ## References
     ///
@@ -164,109 +131,39 @@ impl KzkNonlinearOperator {
     ///
     /// Panics if a caller-supplied shape or an internal solver state violates
     /// the precondition required by this operation.
-    pub fn apply(
-        &mut self,
-        pressure: &mut Array3<Complex64>,
-        _pressure_prev: &Array3<Complex64>,
-        step_size: f64,
-    ) {
-        let dt = self.config.dt;
-        // Nonlinearity coefficient in SI: β / (ρ₀c₀³)  [Pa⁻¹·m⁻¹·s]
-        let coeff = self.beta * step_size / (self.config.rho0 * self.config.c0.powi(3));
-
-        // Spectral differentiation for ∂p/∂τ — exact for bandlimited periodic
-        // signals; avoids the sin(ωΔτ)/(ωΔτ) attenuation of central differences.
+    pub fn apply(&mut self, pressure: &mut Array3<Complex64>, step_size: f64) {
         let nt = self.config.nt;
-        let ny = self.config.ny;
-        let slab_len = ny * nt;
-        // Pre-compute the per-bin angular-frequency multiplier ω[k] = 2πk/(N·Δτ).
-        // Using spectral_helpers::wavenumber_vec gives the positive-Nyquist convention;
-        // the Nyquist bin is explicitly zeroed below to guarantee a real derivative.
-        let mut omega_k_vec = wavenumber_vec(nt, dt);
-        if nt.is_multiple_of(2) {
-            omega_k_vec[nt / 2] = 0.0;
-        }
-
-        // Zero the pre-allocated delta buffer (replaces a 131 MB allocation per step).
-        self.delta.fill(0.0);
-
-        // Parallelise the (i,j) spatial loop using disjoint i-slabs.
-        //
-        // Theorem (operator isolation, parallel):
-        //   Each i-slab of `pressure` and `delta` is disjoint. Parallel writes to
-        //   `delta[i, j, t]` for different `i` values are race-free. The full
-        //   delta is computed before any pressure update begins (see below), so
-        //   the Strang-split invariant (RHS evaluated at consistent input state)
-        //   is preserved even with parallel execution.
-        //
-        // Per-thread scratch `w` replaces the shared `self.w_scratch`;
-        // one Array1 allocation of `nt × 16 bytes` per scheduled slab, not per (i,j).
-        let pressure_values = pressure
-            .as_slice()
-            .expect("invariant: KZK nonlinear pressure is standard-layout");
-        let delta_values = self
-            .delta
+        assert_eq!(pressure.shape()[2], nt, "KZK nonlinear field samples");
+        // β·Δz / (ρ₀c₀³)  [Pa⁻¹·s]
+        let coeff = self.beta * step_size / (self.config.rho0 * self.config.c0.powi(3));
+        let omega = &self.omega;
+        let values = pressure
             .as_slice_mut()
-            .expect("invariant: KZK nonlinear delta is standard-layout");
-        for_each_chunk_mut_enumerated_with::<Adaptive, _, _>(
-            delta_values,
-            slab_len,
-            |i, delta_slab| {
-                let mut w = LetoArray1::<ApolloComplex64>::zeros([nt]);
-                let pressure_slab = &pressure_values[i * slab_len..(i + 1) * slab_len];
-                for j in 0..ny {
-                    let row_start = j * nt;
-                    let pressure_row = &pressure_slab[row_start..row_start + nt];
-                    let delta_row = &mut delta_slab[row_start..row_start + nt];
-
-                    // Step 1: fill per-thread scratch with Re[p] as complex input.
-                    for (w_t, p_t) in w.iter_mut().zip(pressure_row.iter()) {
-                        *w_t = ApolloComplex64::new(p_t.re, 0.0);
-                    }
-
-                    // Step 2: forward FFT (no normalisation).
-                    fft_1d_complex_inplace(&mut w);
-
-                    // Step 3: multiply each bin by iω[k]; omega_k_vec is precomputed
-                    // outside all loops, with Nyquist already zeroed.
-                    for (k, w_k) in w.iter_mut().enumerate() {
-                        let omega_k = omega_k_vec[k];
-                        let (re, im) = (w_k.re, w_k.im);
-                        *w_k = ApolloComplex64::new(-im * omega_k, re * omega_k);
-                    }
-
-                    // Step 4: inverse FFT (includes 1/N normalisation).
-                    ifft_1d_complex_inplace(&mut w);
-
-                    // Step 5: δp[j,t] = coeff · p[j,t] · (∂p/∂τ)[j,t]
-                    for ((delta_t, p_t), w_t) in
-                        delta_row.iter_mut().zip(pressure_row.iter()).zip(w.iter())
-                    {
-                        let dp_dt = w_t.re; // exact spectral derivative
-                        *delta_t = coeff * p_t.re * dp_dt;
-                    }
+            .expect("invariant: KZK nonlinear pressure is standard-layout");
+        for_each_chunk_mut_with_state::<Adaptive, _, _, _, _>(
+            values,
+            2 * nt,
+            || vec![Complex64::default(); nt],
+            |w, pair| {
+                let (first, second) = pair.split_at_mut(nt);
+                for (w, p) in w.iter_mut().zip(&*first) {
+                    *w = Complex64::new(p.re, 0.0);
                 }
-            },
-        );
-
-        // Apply corrections to the real (physical) component only.
-        // Im[p] carries the quadrature component for diffraction phase tracking
-        // and does not participate in nonlinear self-coupling.
-        // Parallelise the application pass over i-slabs as well.
-        let pressure_values = pressure
-            .as_slice_mut()
-            .expect("invariant: KZK nonlinear pressure is standard-layout");
-        let delta_values = self
-            .delta
-            .as_slice()
-            .expect("invariant: KZK nonlinear delta is standard-layout");
-        for_each_chunk_mut_enumerated_with::<Adaptive, _, _>(
-            pressure_values,
-            slab_len,
-            |i, pressure_slab| {
-                let delta_slab = &delta_values[i * slab_len..(i + 1) * slab_len];
-                for (p, &delta) in pressure_slab.iter_mut().zip(delta_slab.iter()) {
-                    p.re += delta;
+                for (w, p) in w.iter_mut().zip(&*second) {
+                    w.im = p.re;
+                }
+                fft_1d_complex_slice_inplace(w);
+                for (w, &omega) in w.iter_mut().zip(omega) {
+                    *w = Complex64::new(-w.im * omega, w.re * omega);
+                }
+                ifft_1d_complex_slice_inplace(w);
+                // Im[p] carries the quadrature component for diffraction and
+                // does not take part in the nonlinear interaction.
+                for (p, w) in first.iter_mut().zip(&*w) {
+                    p.re += coeff * p.re * w.re;
+                }
+                for (p, w) in second.iter_mut().zip(&*w) {
+                    p.re += coeff * p.re * w.im;
                 }
             },
         );

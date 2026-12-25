@@ -32,7 +32,10 @@ where
             .as_slice()
             .iter()
             .fold(0.0_f32, |acc, &v| acc.max(v.abs()));
-        let eps = f32::EPSILON.sqrt() * t_scale.max(1e-3_f32);
+        // Floor at 1e-5 s (not 1e-3 s) so at t₀ = 0 the central-difference step
+        // is ~3.45e-9 s (< 0.02 periods at 5 MHz) instead of 3.45e-7 s (~0.35
+        // periods at 1 MHz), while still scaling with |t₀| to preserve f32 ULPs.
+        let eps = f32::EPSILON.sqrt() * t_scale.max(1e-5_f32);
 
         let t_plus = be(coeus_autograd::scalar_add(t, eps))?;
         let t_minus = be(coeus_autograd::scalar_add(t, -eps))?;

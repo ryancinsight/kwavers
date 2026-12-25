@@ -4,7 +4,9 @@ use crate::forward::nonlinear::kzk::complex_parabolic_diffraction::ParabolicDiff
 use crate::forward::nonlinear::kzk::pade11_diffraction::Pade11DiffractionOperator;
 use crate::forward::nonlinear::kzk::pade22_diffraction::Pade22DiffractionOperator;
 use crate::forward::nonlinear::kzk::wide_angle_diffraction::WideAngleDiffractionOperator;
-use crate::forward::nonlinear::kzk::{DiffractionScheme, KZKConfig, KZKSolver};
+use crate::forward::nonlinear::kzk::{
+    DiffractionScheme, KZKConfig, KZKSolver, PropagationDirection,
+};
 use eunomia::assert_relative_eq;
 use kwavers_core::constants::fundamental::SOUND_SPEED_WATER_SIM;
 use kwavers_core::constants::numerical::TWO_PI;
@@ -331,4 +333,48 @@ fn wide_angle_evanescent_decay() {
     let measured_decay = final_amplitude / initial_amplitude;
 
     assert_relative_eq!(measured_decay, expected_decay, epsilon = 1.0e-10);
+}
+
+/// Diffraction alone cannot add energy. The default spacing is finer than half a
+/// wavelength, so the grid carries evanescent modes, which must decay both ways.
+#[test]
+fn no_scheme_gains_energy_in_either_direction() {
+    let energy =
+        |solver: &KZKSolver| -> f64 { solver.pressure.iter().map(|value| value.norm_sqr()).sum() };
+    for diffraction_scheme in [
+        DiffractionScheme::Parabolic,
+        DiffractionScheme::Pade11,
+        DiffractionScheme::Pade22,
+        DiffractionScheme::WideAngle,
+        DiffractionScheme::Broadband,
+    ] {
+        for propagation_direction in [
+            PropagationDirection::Forward,
+            PropagationDirection::Backward,
+        ] {
+            let config = KZKConfig {
+                nx: 24,
+                ny: 18,
+                nt: 32,
+                include_absorption: false,
+                include_nonlinearity: false,
+                diffraction_scheme,
+                propagation_direction,
+                ..KZKConfig::default()
+            };
+            let frequency = config.frequency;
+            let mut solver = KZKSolver::new(config).unwrap();
+            let source = Array2::from_shape_fn([24, 18], |[i, j]| ((i * i + 5 * j) as f64).sin());
+            solver.set_source(source, frequency);
+            let before = energy(&solver);
+            for _ in 0..30 {
+                solver.step();
+            }
+            let after = energy(&solver);
+            assert!(
+                after <= before * (1.0 + 1.0e-12),
+                "{diffraction_scheme:?} {propagation_direction:?}: {before} became {after}"
+            );
+        }
+    }
 }

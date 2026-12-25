@@ -8,26 +8,6 @@ use std::time::Instant;
 use super::super::wave_model::NonlinearWave;
 
 impl NonlinearWave {
-    /// Updates the wave field using the nonlinear acoustic wave equation.
-    ///
-    /// This method implements a pseudo-spectral time-domain (PSTD) solver for the
-    /// nonlinear acoustic wave equation. It uses FFT for spatial derivatives and
-    /// includes nonlinear terms for accurate modeling of high-intensity acoustics.
-    ///
-    /// # Arguments
-    ///
-    /// * `pressure` - Current pressure field \[Pa\]
-    /// * `source` - Source term array [Pa/s²]
-    /// * `medium` - Medium properties
-    /// * `grid` - Computational grid
-    /// * `time_step` - Current time step index
-    ///
-    /// # Returns
-    ///
-    /// Updated pressure field (internal implementation)
-    /// # Errors
-    /// - Propagates any `KwaversError` returned by called functions.
-    ///
     /// Advance the 3-level k-space nonlinear wave equation using `prev_pressure`:
     /// `p^{n+1} = 2 * IFFT[cos(c|k|dt) * p̂^n] - p^{n-1} + nl + dt² * source`.
     /// # Errors
@@ -99,6 +79,27 @@ impl NonlinearWave {
         Ok(updated_pressure)
     }
 
+    /// Updates the wave field using the nonlinear acoustic wave equation.
+    ///
+    /// This method implements a pseudo-spectral time-domain (PSTD) solver for the
+    /// nonlinear acoustic wave equation. It uses FFT for spatial derivatives and
+    /// includes nonlinear terms for accurate modeling of high-intensity acoustics.
+    ///
+    /// # Arguments
+    ///
+    /// * `pressure` - Current pressure field \[Pa\]
+    /// * `source` - Source term array [Pa/s²]
+    /// * `medium` - Medium properties
+    /// * `grid` - Computational grid
+    /// * `time_step` - Current time step index
+    ///
+    /// # Returns
+    ///
+    /// Updated pressure field. The step starts from rest (`p^{n-1} = p^n`);
+    /// see [`Self::update_wave_with_prev`] for the 3-level update.
+    ///
+    /// # Errors
+    /// - Propagates any `KwaversError` returned by called functions.
     pub fn update_wave_inner(
         &mut self,
         pressure: &Array3<f64>,

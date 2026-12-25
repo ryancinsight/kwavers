@@ -10,3 +10,4 @@ pub mod testing;
 pub mod validation;
 #[cfg(feature = "gpu-visualization")]
 pub mod visualization;
+pub mod vortex;

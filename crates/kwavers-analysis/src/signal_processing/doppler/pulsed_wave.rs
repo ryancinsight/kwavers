@@ -213,7 +213,13 @@ impl PulsedWaveDoppler {
     ///
     /// Uses the Doppler equation: `v`K` = k·f_prf/fft_size · c / (2·f₀·cos θ)`.
     /// Maximum alias-free velocity: `v_max = f_prf·c/(4·f₀·cos θ)`.
-    #[must_use]
+    ///
+    /// # Errors
+    ///
+    /// Returns `KwaversError::InvalidInput` when `fft_size` is below two, the sample-volume depth or
+    /// length is not finite and positive, the beam angle is
+    /// perpendicular to flow, or the carrier, sound speed or PRF is not
+    /// finite and positive.
     pub fn velocity_axis(&self) -> KwaversResult<Array1<f64>> {
         let scale = self.scale()?;
         let df = self.config.prf.into_base() / self.config.fft_size as f64;
@@ -235,7 +241,10 @@ impl PulsedWaveDoppler {
     /// ```
     ///
     /// Above this velocity, Doppler aliasing occurs (Evans & McDicken 2000, §3.5).
-    #[must_use]
+    ///
+    /// # Errors
+    ///
+    /// Propagates the configuration errors of [`Self::velocity_axis`].
     pub fn max_velocity(&self) -> KwaversResult<Velocity> {
         Ok(Velocity::from_base(
             self.scale()?

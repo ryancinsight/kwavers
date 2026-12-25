@@ -22,7 +22,6 @@ impl KZKSolver {
         };
 
         if self.pressure_is_exact_zero() {
-            self.pressure_prev.assign(&self.pressure);
             self.current_z_step += 1;
             self.current_time += dz / self.config.c0;
             self.check_conservation_laws();
@@ -55,8 +54,6 @@ impl KZKSolver {
             phase_screen.update(delta_slice);
             phase_screen.apply(&mut self.pressure);
         }
-
-        self.pressure_prev.assign(&self.pressure);
 
         self.current_z_step += 1;
         self.current_time += dz / self.config.c0;
@@ -122,34 +119,15 @@ impl KZKSolver {
         Ok(())
     }
 
-    /// Apply complex-field diffraction to each retarded-time slice.
+    /// Apply complex-field diffraction to each retarded-time slice, then the
+    /// absorbing sponge at the transverse edges.
     ///
-    /// For each τ index, extracts the 2D complex spatial slice `p[:,:,t]` and
-    /// applies the configured spectral propagator in-place. The complex field
-    /// is preserved without discarding the imaginary part, ensuring accurate
-    /// phase accumulation over many axial steps.
+    /// The complex field is preserved without discarding the imaginary part,
+    /// ensuring accurate phase accumulation over many axial steps.
     pub(super) fn apply_diffraction(&mut self, step_size: f64) {
-        if self.diffraction.needs_full_field() {
-            self.diffraction
-                .apply_full_field(&mut self.pressure, step_size);
-        } else {
-            for t in 0..self.config.nt {
-                let mut slice = self
-                    .pressure
-                    .index_axis_mut::<2>(2, t)
-                    .expect("invariant: axis-2 index within retarded-time extent");
-                self.diffraction.apply_complex(&mut slice, step_size);
-            }
-        }
-
+        self.diffraction.apply(&mut self.pressure, step_size);
         if let Some(sponge) = self.sponge.as_ref() {
-            for t in 0..self.config.nt {
-                let mut slice = self
-                    .pressure
-                    .index_axis_mut::<2>(2, t)
-                    .expect("invariant: axis-2 index within retarded-time extent");
-                sponge.apply(&mut slice);
-            }
+            sponge.apply(&mut self.pressure);
         }
     }
 
@@ -160,8 +138,7 @@ impl KZKSolver {
 
     /// Apply nonlinear operator
     pub(super) fn apply_nonlinearity(&mut self, step_size: f64) {
-        self.nonlinear
-            .apply(&mut self.pressure, &self.pressure_prev, step_size);
+        self.nonlinear.apply(&mut self.pressure, step_size);
     }
 
     /// Check conservation laws and log diagnostics.

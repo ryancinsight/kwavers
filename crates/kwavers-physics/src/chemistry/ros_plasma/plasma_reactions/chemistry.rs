@@ -50,43 +50,43 @@ impl PlasmaChemistry {
             temperature_exponent: 1.0,
         });
 
-        // Oxygen dissociation
+        // Oxygen dissociation (SI: m³/(mol·s), converted from CGS 3.6e18 cm³/(mol·s))
         self.reactions.push(PlasmaReaction {
             name: "Oxygen dissociation".to_owned(),
             reactants: vec![("O2".to_owned(), 1.0)],
             products: vec![("O".to_owned(), 2.0)],
             activation_energy: 495e3, // J/mol
-            pre_exponential: 3.6e18,
+            pre_exponential: 3.6e12,
             temperature_exponent: -1.0,
         });
 
-        // Nitrogen dissociation
+        // Nitrogen dissociation (SI: m³/(mol·s), converted from CGS 7.0e21 cm³/(mol·s))
         self.reactions.push(PlasmaReaction {
             name: "Nitrogen dissociation".to_owned(),
             reactants: vec![("N2".to_owned(), 1.0)],
             products: vec![("N".to_owned(), 2.0)],
             activation_energy: 945e3, // J/mol
-            pre_exponential: 7.0e21,
+            pre_exponential: 7.0e15,
             temperature_exponent: -1.5,
         });
 
-        // OH radical recombination
+        // OH radical recombination (SI: m³/(mol·s), converted from CGS 1.5e9 cm³/(mol·s))
         self.reactions.push(PlasmaReaction {
             name: "OH recombination".to_owned(),
             reactants: vec![("OH".to_owned(), 2.0)],
             products: vec![("H2O2".to_owned(), 1.0)],
             activation_energy: 0.0, // No barrier
-            pre_exponential: 1.5e9,
+            pre_exponential: 1.5e3,
             temperature_exponent: 0.0,
         });
 
-        // H atom recombination
+        // H atom recombination (SI: m³/(mol·s), converted from CGS 1.0e10 cm³/(mol·s))
         self.reactions.push(PlasmaReaction {
             name: "H recombination".to_owned(),
             reactants: vec![("H".to_owned(), 2.0)],
             products: vec![("H2".to_owned(), 1.0)],
             activation_energy: 0.0,
-            pre_exponential: 1.0e10,
+            pre_exponential: 1.0e4,
             temperature_exponent: 0.0,
         });
 
@@ -108,13 +108,13 @@ impl PlasmaChemistry {
             temperature_exponent: 1.0,
         });
 
-        // Ozone formation
+        // Ozone formation (SI: m³/(mol·s), converted from CGS 6.0e9 cm³/(mol·s))
         self.reactions.push(PlasmaReaction {
             name: "Ozone formation".to_owned(),
             reactants: vec![("O".to_owned(), 1.0), ("O2".to_owned(), 1.0)],
             products: vec![("O3".to_owned(), 1.0)],
             activation_energy: 0.0,
-            pre_exponential: 6.0e9,
+            pre_exponential: 6.0e3,
             temperature_exponent: 0.0,
         });
 

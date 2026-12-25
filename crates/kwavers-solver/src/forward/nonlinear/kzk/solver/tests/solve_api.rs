@@ -189,17 +189,12 @@ fn test_zero_pressure_step_is_identity() {
     };
     let mut solver = KZKSolver::new(config).unwrap();
     let pressure_before = solver.pressure.clone();
-    let pressure_prev_before = solver.pressure_prev.clone();
 
     solver.step();
 
     assert_eq!(
         solver.pressure, pressure_before,
         "zero-field step must preserve zero pressure"
-    );
-    assert_eq!(
-        solver.pressure_prev, pressure_prev_before,
-        "zero-field step must preserve zero previous pressure"
     );
     assert_eq!(solver.current_z_step, 1, "step counter must advance by 1");
 }
