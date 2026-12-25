@@ -333,6 +333,10 @@ pub(crate) fn prepare_solver(
         SolverTrait::add_source(&mut solver, source)?;
     }
 
+    if let Some(ref directivities) = req.sensor_directivity {
+        solver.set_sensor_directivity(directivities)?;
+    }
+
     Ok((solver, sim_grid))
 }
 
