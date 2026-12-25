@@ -1,0 +1,49 @@
+name: Pressure qualification
+on:
+  push:
+    branches: [qualify/pressure-294-f9eaf77]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: f9eaf77da8a26b5fcb0344ab3547a5abf9913a66
+          persist-credentials: false
+      - run: |
+          git rev-parse HEAD
+          rustc -Vv
+          mkdir -p crates/kwavers-core/examples
+          cat > crates/kwavers-core/examples/pressure_probe.rs <<'EOF'
+          use std::{hint::black_box, time::Instant};
+          use kwavers_core::constants::{MMHG_TO_PA, thermodynamic::water_antoine_pressure_pa};
+          fn measure(f: impl Fn(f64)->f64) -> u128 {
+              let t=Instant::now();
+              for i in 0..1000000 { black_box(f(black_box(f64::from(i%99+1)))); }
+              t.elapsed().as_nanos()
+          }
+          fn compare(name:&str, f:impl Fn(f64)->f64, g:impl Fn(f64)->f64){
+              let _=(measure(&f),measure(&g));
+              let mut ratios=vec![];
+              for i in 0..21 {
+                  let (x,y)=if i%2==0 {(measure(&f),measure(&g))} else {let y=measure(&g);(measure(&f),y)};
+                  println!("{name} ns/1M {x} {y}");
+                  ratios.push(y as f64/x as f64);
+              }
+              ratios.sort_by(f64::total_cmp);
+              println!("{name} ratio median={} p10={} p90={}", ratios[10], ratios[2], ratios[18]);
+          }
+          fn main(){
+              compare("mmHg",|x|x*133.322,|x|x*MMHG_TO_PA);
+              compare("Antoine", |x|10.0_f64.powf(8.07131-1730.63/(233.426+x))*133.322, water_antoine_pressure_pa);
+          }
+          EOF
+          cargo run --locked --release -p kwavers-core --example pressure_probe
+          rm crates/kwavers-core/examples/pressure_probe.rs
+      - if: always()
+        run: cargo test --locked -p kwavers-core -p kwavers-physics --lib antoine
+      - if: always()
+        run: cargo fmt --all -- --check
