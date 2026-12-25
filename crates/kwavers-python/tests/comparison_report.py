@@ -154,12 +154,15 @@ class ComparisonReportGenerator:
         lags = np.arange(-len(kw) + 1, len(kw))
         best_lag = int(lags[np.argmax(xcorr)])
         
-        # Check against tolerances
-        tolerance = self.SOLVER_TOLERANCES.get(solver_type, self.SOLVER_TOLERANCES["fdtd"])
-        passed = (
-            l2_error < tolerance["l2_max"]
-            and linf_error < tolerance["linf_max"]
-            and correlation > tolerance["corr_min"]
+        # Check against the single-source tolerance profile (including rms_ratio)
+        profile = get_solver_tolerance_profile(solver_type)
+        passed = profile.accepts(
+            {
+                "l2_error": float(l2_error),
+                "linf_error": float(linf_error),
+                "correlation": float(correlation),
+                "rms_ratio": float(rms_ratio),
+            }
         )
         
         return MetricResult(
