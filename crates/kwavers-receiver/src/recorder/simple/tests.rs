@@ -173,3 +173,67 @@ fn reset_starts_a_new_record_without_reallocating_or_retaining_samples() {
     assert_eq!(recorder.extract_i_avg_y().unwrap()[0], 6.0);
     assert_eq!(recorder.extract_i_avg_z().unwrap()[0], 6.0);
 }
+
+#[test]
+fn record_step_values_stores_filtered_values_and_updates_full_grid_stats() {
+    let mut mask = Array3::from_elem([2, 1, 1], false);
+    mask[[0, 0, 0]] = true;
+    mask[[1, 0, 0]] = true;
+    let modes = [RecordingMode::TimeSeries, RecordingMode::AllStatistics];
+    let mut recorder = SensorRecorder::with_modes(Some(&mask), (2, 1, 1), 2, &modes).unwrap();
+    assert!(recorder.will_record_pressure());
+
+    let mut field = Array3::from_elem([2, 1, 1], 4.0);
+    field[[1, 0, 0]] = 10.0;
+
+    recorder.record_step_values(&field, &[1.5, -2.5]).unwrap();
+    assert_eq!(recorder.recorded_sample_count(), 1);
+    let view = recorder.recorded_pressure_view().unwrap();
+    assert_eq!(view.shape(), [2, 1]);
+    assert_eq!(view[[0, 0]], 1.5);
+    assert_eq!(view[[1, 0]], -2.5);
+    // Full-grid stats reflect the unfiltered pressure field.
+    assert_eq!(recorder.extract_p_max().unwrap()[0], 4.0);
+    assert_eq!(recorder.extract_p_max().unwrap()[1], 10.0);
+
+    // Second step saturates expected_steps == 2.
+    recorder.record_step_values(&field, &[0.5, 0.25]).unwrap();
+    assert_eq!(recorder.recorded_sample_count(), 2);
+    assert!(!recorder.will_record_pressure());
+}
+
+#[test]
+fn record_step_values_rejects_mismatched_length_without_mutating_state() {
+    let mut mask = Array3::from_elem([2, 1, 1], false);
+    mask[[0, 0, 0]] = true;
+    mask[[1, 0, 0]] = true;
+    let modes = [RecordingMode::TimeSeries, RecordingMode::MaxPressure];
+    let mut recorder = SensorRecorder::with_modes(Some(&mask), (2, 1, 1), 2, &modes).unwrap();
+    let field = Array3::from_elem([2, 1, 1], 7.0);
+
+    let err = recorder.record_step_values(&field, &[1.0]).unwrap_err();
+    assert!(
+        matches!(err, kwavers_core::error::KwaversError::InvalidInput(_)),
+        "expected InvalidInput, got {err:?}"
+    );
+    assert_eq!(recorder.recorded_sample_count(), 0);
+    assert_eq!(recorder.extract_p_max().unwrap()[0], f64::NEG_INFINITY);
+}
+
+#[test]
+fn record_step_values_empty_sensors_and_stats_only_will_not_record_pressure() {
+    let modes = [RecordingMode::TimeSeries, RecordingMode::MaxPressure];
+    let mut empty = SensorRecorder::with_modes::<Array3<bool>>(None, (1, 1, 1), 2, &modes).unwrap();
+    assert!(!empty.will_record_pressure());
+    let field = Array3::from_elem([1, 1, 1], 3.0);
+    empty.record_step_values(&field, &[]).unwrap();
+    assert_eq!(empty.recorded_sample_count(), 1);
+
+    let mut mask = Array3::from_elem([1, 1, 1], false);
+    mask[[0, 0, 0]] = true;
+    let spec = crate::recorder::fields::SensorRecordSpec::from_fields(&[
+        crate::recorder::fields::SensorRecordField::PressureMax,
+    ]);
+    let stats_only = SensorRecorder::with_spec(Some(&mask), (1, 1, 1), 2, spec).unwrap();
+    assert!(!stats_only.will_record_pressure());
+}

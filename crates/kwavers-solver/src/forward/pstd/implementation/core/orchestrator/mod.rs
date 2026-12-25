@@ -304,13 +304,26 @@ impl PSTDSolver {
     /// zero-overhead unfiltered recording path remains active.
     ///
     /// # Errors
-    /// - Returns [`kwavers_core::error::KwaversError::FeatureNotAvailable`] if `grid.nz != 1`.
-    /// - Returns [`kwavers_core::error::KwaversError::InvalidInput`] if
-    ///   `directivities.len() != self.sensor_indices().len()`.
+    /// - Returns [`kwavers_core::error::KwaversError::FeatureNotAvailable`] if
+    ///   `grid.nz != 1` or the solver uses axisymmetric cylindrical geometry.
+    /// - Returns [`kwavers_core::error::KwaversError::InvalidInput`] if called
+    ///   after recording starts, or if
+    ///   `directivities.len() != self.sensor_recorder.sensor_indices().len()`.
     pub fn set_sensor_directivity(
         &mut self,
         directivities: &[kwavers_receiver::SensorDirectivity],
     ) -> KwaversResult<()> {
+        if self.config.geometry == crate::geometry::SolverGeometry::CylindricalAS {
+            return Err(kwavers_core::error::KwaversError::FeatureNotAvailable(
+                "2D k-space sensor directivity is not supported for axisymmetric cylindrical PSTD geometry"
+                    .to_owned(),
+            ));
+        }
+        if self.time_step_index != 0 || self.sensor_recorder.recorded_sample_count() != 0 {
+            return Err(kwavers_core::error::KwaversError::InvalidInput(
+                "Cannot configure sensor directivity after recording starts".to_owned(),
+            ));
+        }
         let shape = (self.grid.nx, self.grid.ny, self.grid.nz);
         let spacing = (self.grid.dx, self.grid.dy);
         let indices = self.sensor_recorder.sensor_indices();
@@ -326,16 +339,19 @@ impl PSTDSolver {
     }
 
     /// Record the current pressure field, applying 2D k-space directional
-    /// filtering only when configured.
+    /// filtering only when configured and the recorder will store pressure
+    /// values on this step.
     #[inline]
     pub(crate) fn record_pressure_step(&mut self) -> KwaversResult<()> {
         if let Some(ref mut filter) = self.directional_filter {
-            let values = filter.apply(&self.fields.p);
-            self.sensor_recorder
-                .record_step_values(&self.fields.p, values)
-        } else {
-            self.sensor_recorder.record_step(&self.fields.p)
+            if self.sensor_recorder.will_record_pressure() {
+                let values = filter.apply(&self.fields.p);
+                return self
+                    .sensor_recorder
+                    .record_step_values(&self.fields.p, values);
+            }
         }
+        self.sensor_recorder.record_step(&self.fields.p)
     }
 
     /// Pressure field.
