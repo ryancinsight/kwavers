@@ -62,6 +62,8 @@ pub struct NonlinearElasticWaveField {
     pub u_fundamental_prev: Array3<f64>,
     /// Second harmonic displacement (m)
     pub u_second: Array3<f64>,
+    /// Previous time-step second harmonic displacement (m) for 3-level leapfrog (#1433)
+    pub u_second_prev: Array3<f64>,
     /// Higher harmonic displacements (m)
     /// Index i corresponds to (i+3)th harmonic
     pub u_harmonics: Vec<Array3<f64>>,
@@ -90,6 +92,7 @@ impl NonlinearElasticWaveField {
             u_fundamental: Array3::zeros((nx, ny, nz)),
             u_fundamental_prev: Array3::zeros((nx, ny, nz)),
             u_second: Array3::zeros((nx, ny, nz)),
+            u_second_prev: Array3::zeros((nx, ny, nz)),
             u_harmonics: vec![Array3::zeros((nx, ny, nz)); n_harmonics.saturating_sub(2)],
             u_harmonics_prev: vec![Array3::zeros((nx, ny, nz)); n_harmonics.saturating_sub(2)],
             time: 0.0,
@@ -255,8 +258,12 @@ impl NonlinearElasticWaveField {
         self.u_fundamental.fill(0.0);
         self.u_fundamental_prev.fill(0.0);
         self.u_second.fill(0.0);
+        self.u_second_prev.fill(0.0);
         for harmonic in &mut self.u_harmonics {
             harmonic.fill(0.0);
+        }
+        for harmonic_prev in &mut self.u_harmonics_prev {
+            harmonic_prev.fill(0.0);
         }
         self.time = 0.0;
     }

@@ -297,3 +297,98 @@ fn a_whole_multiple_crossing_time_takes_exactly_its_step_count() {
     let final_time = history.last().unwrap().time;
     assert_eq!(final_time, k as f64 * max_dt, "K = {k}");
 }
+
+/// Regression tests for #1433:
+/// - `u_second` uses 3-level leapfrog driven by `β u₁ ∇²u₁` (propagates & scales linearly with β).
+/// - `u₃` uses `2 ∇u₁·∇u₂` (not `divergence_product`).
+/// - `u₄` cascades from `u₃` (`u_harmonics[0]`), not `u₂` (`u_second`).
+#[test]
+fn harmonics_use_leapfrog_grad_dot_and_correct_cascade_1433() {
+    let nx = 12_usize;
+    let dx = 1.0e-3_f64;
+    let grid = Grid::new(nx, nx, nx, dx, dx, dx).unwrap();
+    let medium = HomogeneousMedium::soft_tissue(1000.0, 0.49, &grid);
+    let material = HyperelasticModel::neo_hookean_soft_tissue();
+
+    let dt = 1.0e-5_f64;
+    let beta = 2.0_f64;
+    let config = NonlinearSWEConfig {
+        nonlinearity_parameter: beta,
+        enable_harmonics: true,
+        n_harmonics: 4,
+        ..Default::default()
+    };
+    let solver = NonlinearElasticWaveSolver::new(&grid, &medium, material, config).unwrap();
+
+    // 1. Free-mode oscillation test for u_second with u_fundamental = 0:
+    //    leapfrog must preserve amplitude and oscillate rather than monotonically decay.
+    let mut field = super::super::wave_field::NonlinearElasticWaveField::new(nx, nx, nx, 4);
+    field.u_second[[6, 6, 6]] = 1.0;
+    field.u_second_prev[[6, 6, 6]] = 1.0;
+    let c2 = solver.config.sound_speed().powi(2);
+    let expected_lap = -6.0 / (dx * dx);
+    solver.generate_harmonics(&mut field, dt);
+    let expected_u2 = 2.0 * 1.0 - 1.0 + dt * dt * c2 * expected_lap;
+    assert!(
+        (field.u_second[[6, 6, 6]] - expected_u2).abs() < 1e-12,
+        "u_second leapfrog mismatch: {} vs {}",
+        field.u_second[[6, 6, 6]],
+        expected_u2
+    );
+
+    // 2. Second-harmonic source uses β · u₁ · ∇²u₁ (zero when u₁ is spatially constant).
+    field.reset();
+    assert!(field.u_second_prev.iter().all(|&v| v == 0.0));
+    assert!(field.u_harmonics_prev.iter().all(|a| a.iter().all(|&v| v == 0.0)));
+    field.u_fundamental.fill(1.0);
+    solver.generate_harmonics(&mut field, dt);
+    assert!(
+        field.u_second.iter().all(|&v| v.abs() < 1e-15),
+        "spatially constant u₁ has ∇²u₁=0 so u₂ must remain 0"
+    );
+
+    // 3. Third-harmonic source uses 2·∇u₁·∇u₂ (not divergence_product).
+    //    With linear fields u₁ = x and u₂ = x, ∇²u₁ = ∇²u₂ = 0 and divergence_product = 0,
+    //    while 2·∇u₁·∇u₂ = 2.0 everywhere in the interior.
+    field.reset();
+    for i in 0..nx {
+        let x = i as f64 * dx;
+        for j in 0..nx {
+            for k in 0..nx {
+                field.u_fundamental[[i, j, k]] = x;
+                field.u_second[[i, j, k]] = x;
+                field.u_second_prev[[i, j, k]] = x;
+            }
+        }
+    }
+    solver.generate_harmonics(&mut field, dt);
+    let expected_u3 = dt * dt * beta * 2.0;
+    assert!(
+        (field.u_harmonics[0][[6, 6, 6]] - expected_u3).abs() < 1e-12,
+        "u₃ should be driven by 2·∇u₁·∇u₂: {} vs {}",
+        field.u_harmonics[0][[6, 6, 6]],
+        expected_u3
+    );
+
+    // 4. Fourth harmonic (u_harmonics[1]) cascades from u₃ (u_harmonics[0]), NOT u₂ (u_second).
+    field.reset();
+    for i in 0..nx {
+        let x = i as f64 * dx;
+        for j in 0..nx {
+            for k in 0..nx {
+                field.u_fundamental[[i, j, k]] = 1.0;
+                field.u_second[[i, j, k]] = x * x; // non-zero Laplacian in u₂
+                field.u_second_prev[[i, j, k]] = x * x;
+            }
+        }
+    }
+    solver.generate_harmonics(&mut field, dt);
+    // Because u₃ starts at 0 and u₁=1 has ∇u₁=0, u₃ gets only β·1·∇²u₂ = 2β·dt² (constant),
+    // so after swap, ∇²u₃ = 0 at interior point (6,6,6), and u₄ MUST remain 0.
+    // The old buggy code read u₂ (∇²u₂ = 2) directly and gave a huge nonzero u₄.
+    assert!(
+        field.u_harmonics[1][[6, 6, 6]].abs() < 1e-15,
+        "u₄ must cascade from u₃ (not u₂): got {}",
+        field.u_harmonics[1][[6, 6, 6]]
+    );
+}
