@@ -329,7 +329,8 @@ pub fn mvdr_cpu(
                     for dx_ in 0..lx {
                         for dy_ in 0..ly {
                             for dz_ in 0..lz {
-                                let ch = (qx + dx_) * nel_y * nel_z + (qy + dy_) * nel_z + (qz + dz_);
+                                let ch =
+                                    (qx + dx_) * nel_y * nel_z + (qy + dy_) * nel_z + (qz + dz_);
                                 let rx_tau = rx_delays_s[ch];
                                 let mean_sample: f64 = tx_delays_s
                                     .iter()

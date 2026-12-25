@@ -98,12 +98,16 @@ impl TranscranialAberrationCorrection {
         let mut correction_phases = Vec::with_capacity(n);
         let mut forward_phases = Vec::with_capacity(n); // arg(p_i) before correction
 
+        let (ox, oy, oz) = self.grid.coords(0, 0, 0);
+        let [mx, my, mz] = measured_field.shape();
+        let max_x = mx.saturating_sub(2) as f64;
+        let max_y = my.saturating_sub(2) as f64;
+        let max_z = mz.saturating_sub(2) as f64;
         for &pos in transducer_positions {
-            // Convert physical position to fractional grid index.
-            let [mx, my, mz] = measured_field.shape();
-            let xi = (pos[0] / self.grid.dx).clamp(0.0, mx.saturating_sub(2) as f64);
-            let yj = (pos[1] / self.grid.dy).clamp(0.0, my.saturating_sub(2) as f64);
-            let zk = (pos[2] / self.grid.dz).clamp(0.0, mz.saturating_sub(2) as f64);
+            // Convert physical position to fractional grid index (origin-aware, #1729).
+            let xi = ((pos[0] - ox) / self.grid.dx).clamp(0.0, max_x);
+            let yj = ((pos[1] - oy) / self.grid.dy).clamp(0.0, max_y);
+            let zk = ((pos[2] - oz) / self.grid.dz).clamp(0.0, max_z);
 
             // Sample complex field at element position via trilinear interpolation.
             let p = Self::trilinear_interpolate_complex(measured_field, xi, yj, zk);

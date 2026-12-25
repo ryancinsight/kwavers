@@ -195,8 +195,18 @@ where
             &pde_residual,
         ))?))?;
 
-        // Boundary condition loss: sample the 6 domain faces and enforce Dirichlet u=0.
-        let bc_loss_raw = self.compute_bc_loss_internal(epoch)?;
+        // Boundary condition loss: sample domain boundaries over the data time window (#1472).
+        let (t_lo, t_hi) = {
+            let ts = t_data.tensor.as_slice();
+            let lo = ts.iter().copied().fold(f32::INFINITY, f32::min);
+            let hi = ts.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+            if lo.is_finite() && hi.is_finite() && hi >= lo {
+                (lo, hi)
+            } else {
+                (0.0_f32, 1.0_f32)
+            }
+        };
+        let bc_loss_raw = self.compute_bc_loss_internal(epoch, t_lo, t_hi)?;
 
         // Initial condition loss: displacement + optional velocity at t=0.
         let u_ic_pred = self.pinn.forward(x_ic, y_ic, z_ic, t_ic)?;
@@ -288,7 +298,12 @@ where
     /// epoch)` (see [`per_epoch_boundary_seed`]), so a run is reproducible from
     /// its configuration rather than from whatever the global RNG happened to
     /// draw that epoch.
-    pub(crate) fn compute_bc_loss_internal(&self, epoch: usize) -> KwaversResult<Var<f32, B>> {
+    pub(crate) fn compute_bc_loss_internal(
+        &self,
+        epoch: usize,
+        t_lo: f32,
+        t_hi: f32,
+    ) -> KwaversResult<Var<f32, B>> {
         use crate::inverse::pinn::ml::wave_equation_3d::geometry::Geometry3D;
         use rand::Rng;
 
@@ -317,7 +332,7 @@ where
                     bx.push((x_center + radius * s * cos_p) as f32);
                     by.push((y_center + radius * s * sin_p) as f32);
                     bz.push((z_center + radius * u) as f32);
-                    bt.push(rng.gen::<f32>());
+                    bt.push(t_lo + rng.gen::<f32>() * (t_hi - t_lo));
                 }
                 (bx, by, bz, bt)
             }
@@ -347,13 +362,19 @@ where
                         by.push((y_center + r * sin_p) as f32);
                         bz.push((if idx % 2 == 0 { *z_min } else { *z_max }) as f32);
                     }
-                    bt.push(rng.gen::<f32>());
+                    bt.push(t_lo + rng.gen::<f32>() * (t_hi - t_lo));
                 }
                 (bx, by, bz, bt)
             }
             Geometry3D::Rectangular { .. } | Geometry3D::MultiRegion { .. } => {
                 let bbox = self.geometry.bounding_box();
-                sample_boundary_points(bbox, n_bc_per_face, t_samples, &mut rng)
+                let (bx, by, bz, mut bt) =
+                    sample_boundary_points(bbox, n_bc_per_face, t_samples, &mut rng);
+                let span = t_hi - t_lo;
+                for t in &mut bt {
+                    *t = t_lo + (*t) * span;
+                }
+                (bx, by, bz, bt)
             }
         };
 

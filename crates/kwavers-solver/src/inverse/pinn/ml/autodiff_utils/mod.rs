@@ -80,7 +80,10 @@ mod stencil;
 mod steps;
 mod time;
 
-pub use elastic::{compute_elastic_wave_residual_2d, compute_strain_tensor_2d};
+pub use elastic::{
+    compute_elastic_wave_residual_2d, compute_elastic_wave_residual_2d_with_vars,
+    compute_strain_tensor_2d,
+};
 pub use second_order::{
     compute_gradient_of_divergence_2d, compute_laplacian_2d, compute_second_derivative_2d,
 };

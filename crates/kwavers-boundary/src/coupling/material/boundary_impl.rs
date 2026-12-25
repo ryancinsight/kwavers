@@ -102,11 +102,9 @@ impl BoundaryCondition for MaterialInterface {
                     if signed_distance.abs() <= smooth_thickness {
                         let p_current = field[[i, j, k]];
                         let blend = 1.0 - signed_distance.abs() / smooth_thickness;
-                        if signed_distance <= 0.0 {
-                            field[[i, j, k]] = (1.0 - blend) * p_current + blend * p_mid;
-                        } else {
-                            field[[i, j, k]] = (1.0 - blend) * p_current + blend * p_mid;
-                        }
+                        // Both sides of the interface blend toward the same
+                        // continuous interface pressure, so no side branch.
+                        field[[i, j, k]] = (1.0 - blend) * p_current + blend * p_mid;
                     }
                 }
             }

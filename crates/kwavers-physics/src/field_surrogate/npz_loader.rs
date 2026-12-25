@@ -60,8 +60,7 @@ fn read_field_by_name<R: std::io::Read + std::io::Seek>(
             format!("expected rank 3, got shape {:?}", arr.shape()),
         )
     })?;
-    Array3::from_vec(shape, arr.into_values().into_vec())
-        .map_err(|e| map_read_err(name, path, e))
+    Array3::from_vec(shape, arr.into_values().into_vec()).map_err(|e| map_read_err(name, path, e))
 }
 
 fn read_optional_field<R: std::io::Read + std::io::Seek>(

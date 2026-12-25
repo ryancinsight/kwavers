@@ -147,3 +147,101 @@ fn small_variations_on_the_face_planes_survive_a_coupling_step() {
         }
     }
 }
+
+/// Regression test for #1852: `TransferOperators::from_grids` must cover the
+/// full rectangular face (not `⌊√N⌋²`), write to the interface plane index
+/// (not always 0), use unit weights (not `1/N`), and assign instead of
+/// accumulating across repeated calls.
+#[test]
+fn transfer_operators_from_grids_covers_non_square_face_without_accumulation() {
+    let source_grid = Grid::new(4, 6, 3, 1.0, 1.0, 1.0).unwrap();
+    let target_grid = Grid::new(4, 6, 5, 1.0, 1.0, 1.0).unwrap();
+    let geometry = InterfaceGeometry::from_grids(&source_grid, &target_grid).unwrap();
+    assert_eq!(geometry.normal_direction, 2);
+
+    let transfer = TransferOperators::from_grids(&geometry, &source_grid, &target_grid).unwrap();
+    let mut source = Array3::<f64>::zeros((4, 6, 3));
+    for i in 0..4 {
+        for j in 0..6 {
+            source[[i, j, 2]] = 10.0 + (i * 6 + j) as f64;
+        }
+    }
+    let mut target = Array3::<f64>::zeros((4, 6, 5));
+
+    // Apply twice to verify assignment (no accumulation).
+    transfer.apply(&source, &mut target).unwrap();
+    transfer.apply(&source, &mut target).unwrap();
+
+    for i in 0..4 {
+        for j in 0..6 {
+            assert_eq!(
+                target[[i, j, 2]],
+                source[[i, j, 2]],
+                "non-square face point ({i}, {j}, 2) mismatch"
+            );
+            assert_eq!(
+                target[[i, j, 0]],
+                0.0,
+                "plane 0 must not be overwritten when interface is at plane 2"
+            );
+        }
+    }
+}
+
+#[test]
+fn get_interface_coords_matches_full_non_square_face() {
+    let source_grid = Grid::new(4, 6, 3, 1.0, 1.0, 1.0).unwrap();
+    let target_grid = Grid::new(4, 6, 3, 1.0, 1.0, 1.0).unwrap();
+    let interface = CouplingInterface::new(
+        &source_grid,
+        &target_grid,
+        HybridInterpolationScheme::Linear,
+    )
+    .unwrap();
+    let coords = interface.get_interface_coords(true).unwrap();
+    assert_eq!(coords.len(), 4 * 6);
+}
+
+#[test]
+fn transfer_operators_from_grids_handles_x_and_y_normals_and_mismatched_spacing() {
+    // X-normal face (normal_direction = 0) with non-square (ny=5, nz=3)
+    let src_x = Grid::new(3, 5, 3, 1.0, 1.0, 1.0).unwrap();
+    let tgt_x = Grid::new(6, 5, 3, 0.5, 1.0, 1.0).unwrap();
+    let geom_x = InterfaceGeometry::from_grids(&src_x, &tgt_x).unwrap();
+    assert_eq!(geom_x.normal_direction, 0);
+    let tx = TransferOperators::from_grids(&geom_x, &src_x, &tgt_x).unwrap();
+    let mut sx = Array3::<f64>::zeros((3, 5, 3));
+    for j in 0..5 {
+        for k in 0..3 {
+            sx[[2, j, k]] = 1.0 + (j * 3 + k) as f64;
+        }
+    }
+    let mut dx = Array3::<f64>::zeros((6, 5, 3));
+    tx.apply(&sx, &mut dx).unwrap();
+    for j in 0..5 {
+        for k in 0..3 {
+            assert_eq!(dx[[5, j, k]], sx[[2, j, k]]);
+        }
+    }
+
+    // Y-normal face (normal_direction = 1) with plane_position = 0.0
+    let src_y = Grid::new(4, 3, 5, 1.0, 1.0, 1.0).unwrap();
+    let tgt_y = Grid::new(4, 3, 5, 1.0, 1.0, 1.0).unwrap();
+    let mut geom_y = InterfaceGeometry::from_grids(&src_y, &tgt_y).unwrap();
+    geom_y.normal_direction = 1;
+    geom_y.plane_position = 0.0;
+    let ty = TransferOperators::from_grids(&geom_y, &src_y, &tgt_y).unwrap();
+    let mut sy = Array3::<f64>::zeros((4, 3, 5));
+    for i in 0..4 {
+        for k in 0..5 {
+            sy[[i, 0, k]] = 20.0 + (i * 5 + k) as f64;
+        }
+    }
+    let mut dy = Array3::<f64>::zeros((4, 3, 5));
+    ty.apply(&sy, &mut dy).unwrap();
+    for i in 0..4 {
+        for k in 0..5 {
+            assert_eq!(dy[[i, 0, k]], sy[[i, 0, k]]);
+        }
+    }
+}

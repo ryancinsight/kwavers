@@ -65,9 +65,7 @@ impl EnergyBalanceCalculator {
 
         // Total energy rate: outward conduction and evaporative latent heat are
         // positive-outward by convention, so subtract them from dU/dt.
-        work_rate
-            - heat_transfer_rate
-            - latent_heat_rate
+        work_rate - heat_transfer_rate - latent_heat_rate
             + chemical_rate
             + plasma_rate
             + radiation_rate

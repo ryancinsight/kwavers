@@ -53,11 +53,11 @@ pub fn gbm_subspot_raster(
             hi[2] = hi[2].max(iz);
         }
     }
-    if count == 0 {
+    let Some(first_active) = first_active else {
         return Err(KwaversError::InvalidInput(
             "tumor mask contains no active voxels".to_owned(),
         ));
-    }
+    };
     let centroid = [
         (cx / count as f64).round() as usize,
         (cy / count as f64).round() as usize,
@@ -89,7 +89,7 @@ pub fn gbm_subspot_raster(
         candidates.push(centroid);
     }
     if candidates.is_empty() {
-        candidates.push(first_active.expect("nonempty mask validated"));
+        candidates.push(first_active);
     }
 
     candidates.sort_unstable();

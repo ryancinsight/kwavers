@@ -66,13 +66,20 @@ mod tests {
 
         assert_eq!(phantom.properties().len(), 16000);
 
+        // `absorption_coefficient()` is in SI m⁻¹ since the optical presets were
+        // converted from cm⁻¹ in #1296 (commit 378fedd8a): epidermis 5 cm⁻¹ =
+        // 500 m⁻¹, fat 0.3 cm⁻¹ = 30 m⁻¹ (literature scale per Jacques 2013,
+        // Phys. Med. Biol. 58 R37). The bounds keep their original physical
+        // meaning, 3 cm⁻¹ = 300 m⁻¹ and 1 cm⁻¹ = 100 m⁻¹.
+        const PER_CM_IN_PER_M: f64 = 100.0;
+
         // Check first layer is skin (high absorption)
         let skin_props = phantom.get_properties(10, 10, 1).unwrap();
-        assert!(skin_props.absorption_coefficient() > 3.0);
+        assert!(skin_props.absorption_coefficient() > 3.0 * PER_CM_IN_PER_M);
 
         // Check second layer is fat (low absorption)
         let fat_props = phantom.get_properties(10, 10, 6).unwrap();
-        assert!(fat_props.absorption_coefficient() < 1.0);
+        assert!(fat_props.absorption_coefficient() < 1.0 * PER_CM_IN_PER_M);
     }
 
     #[test]
