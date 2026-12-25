@@ -57,9 +57,11 @@ mod tests;
 
 pub use cube::KernelCube;
 pub use helmholtz::{
-    helmholtz_residual_field, helmholtz_residual_kernel, helmholtz_residual_stats,
+    helmholtz_residual_complex_field, helmholtz_residual_field, helmholtz_residual_stats,
     HelmholtzResidualStats, HELMHOLTZ_C0_WATER,
 };
+#[allow(deprecated)]
+pub use helmholtz::helmholtz_residual_kernel;
 pub use kernel::FocalKernel;
 pub use npz_loader::{discover_focal_kernels, load_focal_kernel};
 pub use placement::place_kernel_at_focus;

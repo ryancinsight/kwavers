@@ -81,15 +81,26 @@ fn differential_pair_impedance_is_below_single_ended() {
 
 #[test]
 fn risetime_degradation_is_positive_and_small_at_2mhz() {
-    // At 2 MHz on FR4 (er=4.3, tan_δ=0.02), 1 oz copper — skin effect is negligible
-    // (δ≈46µm > 35µm foil), so degradation is dominated by dielectric loss, ~ps/m range.
+    // At 2 MHz on FR4 (er=4.3, tan_δ=0.02), 1 oz copper — degradation must be in the
+    // ~ps/m range (not the old 1.37e5 ps/m dimensional blow-up).
+    let deg_dc = risetime_degradation_ps_per_m(0.3, 1.0, 4.3, 0.02, 0.0, 1.0);
+    assert_eq!(deg_dc, 0.0, "DC has zero AC skin/dielectric loss");
+
     let deg = risetime_degradation_ps_per_m(0.3, 1.0, 4.3, 0.02, 2.0e6, 1.0);
-    assert!(deg > 0.0, "degradation must be positive");
-    // Higher frequency ⇒ more skin effect loss ⇒ more degradation.
+    assert!(
+        deg > 0.0 && deg < 50.0,
+        "2 MHz degradation must be positive and ~ps/m, got {deg:.3} ps/m"
+    );
+    // Higher frequency ⇒ higher skin-effect and dielectric loss ⇒ more degradation.
     let deg_100mhz = risetime_degradation_ps_per_m(0.3, 1.0, 4.3, 0.02, 100.0e6, 1.0);
     assert!(
-        deg_100mhz > deg,
-        "higher frequency must degrade more: {deg_100mhz:.1} > {deg:.1} ps/m"
+        deg_100mhz > deg && deg_100mhz < 100.0,
+        "100 MHz degradation must exceed 2 MHz and remain reasonable: {deg_100mhz:.2} > {deg:.2} ps/m"
+    );
+    let deg_1ghz = risetime_degradation_ps_per_m(0.3, 1.0, 4.3, 0.02, 1.0e9, 1.0);
+    assert!(
+        deg_1ghz > deg_100mhz && deg_1ghz < 1000.0,
+        "1 GHz degradation must exceed 100 MHz and remain < 1 ns/m: {deg_1ghz:.2} > {deg_100mhz:.2} ps/m"
     );
 }
 

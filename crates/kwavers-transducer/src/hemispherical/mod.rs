@@ -297,12 +297,8 @@ mod tests {
         use kwavers_source::PreparedChannels;
 
         let frequency = Frequency::from_unit::<Hertz>(1.0e6);
-        let mut array = HemisphericalArray::new(
-            Length::from_unit::<Meter>(50.0e-3),
-            16,
-            frequency,
-        )
-        .unwrap();
+        let mut array =
+            HemisphericalArray::new(Length::from_unit::<Meter>(50.0e-3), 16, frequency).unwrap();
         let grid = Grid::new(64, 64, 64, 2.0e-3, 2.0e-3, 2.0e-3).unwrap();
 
         // Before steering, all phases are zero so temporal_channels returns None.
@@ -330,7 +326,9 @@ mod tests {
 
         // Must agree identically with the logical mask contract.
         let mut prepared = PreparedChannels::new(channels, &mask, false).unwrap();
-        assert!(prepared.sample(&array, Time::from_unit::<Second>(0.0)).unwrap());
+        assert!(prepared
+            .sample(&array, Time::from_unit::<Second>(0.0))
+            .unwrap());
 
         // At t = 0, get_source_term must reflect the per-element phase shift (sin(phi_i)).
         let omega = TWO_PI * frequency.in_unit::<Hertz>();
@@ -358,6 +356,9 @@ mod tests {
             }
             checked += 1;
         }
-        assert!(checked > 0 && saw_nonzero, "expected nonzero phased source terms at t=0");
+        assert!(
+            checked > 0 && saw_nonzero,
+            "expected nonzero phased source terms at t=0"
+        );
     }
 }

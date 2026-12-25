@@ -11,7 +11,9 @@ use pyo3::prelude::*;
 ///     wavelength_nm: Wavelength array [nm].
 ///
 /// Returns:
-///     Molar absorption coefficient array [cm⁻¹/M].
+///     Natural molar absorption [m⁻¹/M] for tetramers, linearly interpolated
+///     on the 2 nm Prahl grid. Finite inputs clamp to 650–1000 nm. Non-finite
+///     inputs give NaN. Divide by 100 ln(10) for decadic cm⁻¹/M.
 #[pyfunction]
 #[pyo3(signature = (wavelength_nm,))]
 pub fn hbo2_molar_absorption(
@@ -31,7 +33,9 @@ pub fn hbo2_molar_absorption(
 ///     wavelength_nm: Wavelength array [nm].
 ///
 /// Returns:
-///     Molar absorption coefficient array [cm⁻¹/M].
+///     Natural molar absorption [m⁻¹/M] for tetramers, linearly interpolated
+///     on the 2 nm Prahl grid. Finite inputs clamp to 650–1000 nm. Non-finite
+///     inputs give NaN. Divide by 100 ln(10) for decadic cm⁻¹/M.
 #[pyfunction]
 #[pyo3(signature = (wavelength_nm,))]
 pub fn hb_molar_absorption(

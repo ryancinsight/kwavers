@@ -63,6 +63,17 @@ impl HasAbsorptionOperator {
         })
     }
 
+    fn decay_factor(&self, dz: f64) -> f64 {
+        // dB/(cm·MHz^y) → Np/m through the single owner beside
+        // `PowerLawAbsorption` (KW-POWER-LAW-INVERSE-FORMS).
+        let alpha_np_m = kwavers_medium::absorption::power_law::power_law_db_cm_to_np_m(
+            self.attenuation_coeff,
+            self.power_law_exp,
+            self.reference_freq,
+        );
+        (-alpha_np_m * dz).exp()
+    }
+
     /// Apply CW absorption over propagation step `dz`.
     ///
     /// ## Theorem (Szabo 1994, Eq. 1)
@@ -82,20 +93,9 @@ impl HasAbsorptionOperator {
     /// ## References
     /// - Szabo TL (1994). J. Acoust. Soc. Am. 96(1), 491–500.
     ///   DOI: 10.1121/1.410434
-    /// # Errors
-    /// - Returns [`Err`] if an internal constraint is violated.
     ///
-    fn decay_factor(&self, dz: f64) -> f64 {
-        // dB/(cm·MHz^y) → Np/m through the single owner beside
-        // `PowerLawAbsorption` (KW-POWER-LAW-INVERSE-FORMS).
-        let alpha_np_m = kwavers_medium::absorption::power_law::power_law_db_cm_to_np_m(
-            self.attenuation_coeff,
-            self.power_law_exp,
-            self.reference_freq,
-        );
-        (-alpha_np_m * dz).exp()
-    }
-
+    /// # Errors
+    /// This implementation is infallible for a validated configuration.
     pub fn apply(&self, pressure: &Array3<f64>, dz: f64) -> KwaversResult<Array3<f64>> {
         let factor = self.decay_factor(dz);
         Ok(pressure.mapv(|p| p * factor))

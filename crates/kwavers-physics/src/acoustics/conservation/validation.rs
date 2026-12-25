@@ -1,9 +1,8 @@
 //! Aggregated conservation validation.
 
 use super::{
-    entropy_production_rate, validate_energy_conservation, validate_mass_conservation,
-    validate_momentum_conservation, AcousticConservationMetrics, AcousticStateRefs,
-    ConservationParams, PreviousFields,
+    entropy_production_rate, validate_energy_conservation, AcousticConservationMetrics,
+    AcousticStateRefs, ConservationParams, PreviousFields,
 };
 use kwavers_grid::Grid;
 
@@ -38,7 +37,7 @@ pub fn validate_conservation(
             grid,
         )
     } else if let Some(rho_prev) = prev.density {
-        validate_mass_conservation(
+        super::mass::validate_normalized_mass_conservation(
             state.density,
             rho_prev,
             state.velocity_x,
@@ -51,7 +50,7 @@ pub fn validate_conservation(
         0.0
     };
     let momentum_error = if let Some(v_prev) = prev.velocity {
-        validate_momentum_conservation(
+        super::momentum::validate_normalized_momentum_conservation(
             state.velocity_x,
             state.velocity_y,
             state.velocity_z,
@@ -215,6 +214,105 @@ mod tests {
         assert!(
             m.is_conserved,
             "lossless matched field must satisfy is_conserved"
+        );
+    }
+
+    /// Exact plane wave (p = P sin(kx - ωt), v = p/(ρc)) from #1395:
+    /// mass and momentum residuals must be dimensionless discretization errors
+    /// (~O(0.05) at 20 ppw, CFL 0.3), not dimensional 2e8 Pa/m.
+    #[test]
+    fn validate_conservation_exact_plane_wave_uses_dimensionless_residuals() {
+        let p_amp = 1.0e6_f64;
+        let f = 1.0e6_f64;
+        let rho0 = 1000.0_f64;
+        let c0 = 1500.0_f64;
+        let wavelength = c0 / f;
+        let dx = wavelength / 20.0;
+        let dt = 0.3 * dx / c0;
+        let omega = 2.0 * std::f64::consts::PI * f;
+        let k = omega / c0;
+
+        let nx = 40;
+        let ny = 4;
+        let nz = 4;
+        let grid = Grid::new(nx, ny, nz, dx, dx, dx).unwrap();
+        let s = (nx, ny, nz);
+
+        let mut p = Array3::<f64>::zeros(s);
+        let mut p_prev = Array3::<f64>::zeros(s);
+        let mut vx = Array3::<f64>::zeros(s);
+        let mut vx_prev = Array3::<f64>::zeros(s);
+        for i in 0..nx {
+            let x = i as f64 * dx;
+            let p_now = p_amp * (k * x - omega * dt).sin();
+            let p_old = p_amp * (k * x).sin();
+            for j in 0..ny {
+                for kk in 0..nz {
+                    p[[i, j, kk]] = p_now;
+                    p_prev[[i, j, kk]] = p_old;
+                    vx[[i, j, kk]] = p_now / (rho0 * c0);
+                    vx_prev[[i, j, kk]] = p_old / (rho0 * c0);
+                }
+            }
+        }
+        let zero = uniform(s, 0.0);
+        let rho = uniform(s, rho0);
+        let c = uniform(s, c0);
+        let alpha = uniform(s, 0.0);
+
+        let dv = dx * dx * dx;
+        let mut init_e = 0.0_f64;
+        for i in 0..nx {
+            for j in 0..ny {
+                for kk in 0..nz {
+                    let pv = p[[i, j, kk]];
+                    let vv = vx[[i, j, kk]];
+                    init_e += (pv * pv / (2.0 * rho0 * c0 * c0) + 0.5 * rho0 * vv * vv) * dv;
+                }
+            }
+        }
+
+        let state = AcousticStateRefs {
+            pressure: &p,
+            velocity_x: &vx,
+            velocity_y: &zero,
+            velocity_z: &zero,
+            density: &rho,
+            sound_speed: &c,
+            absorption: &alpha,
+        };
+        let prev = PreviousFields {
+            pressure: Some(&p_prev),
+            velocity: Some(super::super::VelocityFieldRefs {
+                x: &vx_prev,
+                y: &zero,
+                z: &zero,
+            }),
+            density: None,
+        };
+        let params = ConservationParams {
+            initial_energy: init_e,
+            dt,
+            temperature: BODY_TEMPERATURE_K,
+            tolerance: 0.1,
+        };
+
+        let m = validate_conservation(state, prev, params, &grid);
+        assert!(
+            m.mass_error < 0.1,
+            "mass residual must be dimensionless O(0.05), got {:.3e}",
+            m.mass_error
+        );
+        assert!(
+            m.momentum_error.0 < 0.1,
+            "momentum residual must be dimensionless O(0.05), got {:.3e}",
+            m.momentum_error.0
+        );
+        assert_eq!(m.momentum_error.1, 0.0);
+        assert_eq!(m.momentum_error.2, 0.0);
+        assert!(
+            m.is_conserved,
+            "exact plane wave at 20 ppw must satisfy tolerance=0.1: {m:?}"
         );
     }
 }

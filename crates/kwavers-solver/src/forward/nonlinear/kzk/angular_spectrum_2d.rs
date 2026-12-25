@@ -34,6 +34,7 @@ use leto::{Array2, ArrayViewMut2};
 use moirai_parallel::{enumerate_mut_with, Adaptive};
 
 use super::spectral_helpers::wavenumber_vec;
+use super::transverse_diffraction::evanescent;
 use super::KZKConfig;
 use kwavers_core::constants::numerical::TWO_PI;
 
@@ -111,7 +112,7 @@ impl AngularSpectrum2D {
     /// wavenumber space, so a single complex scratch buffer holds the field,
     /// its spectrum and the inverse-transformed result with no allocation.
     /// Propagating modes keep their magnitude (|H| = 1); evanescent modes
-    /// decay as `exp(−√(k_T² − k₀²)·d)`.
+    /// decay as `exp(−√(k_T² − k₀²)·|d|)`, also when `distance` is negative.
     ///
     /// # Panics
     ///
@@ -155,8 +156,7 @@ impl AngularSpectrum2D {
                 let kz = (k0 * k0 - kt2).sqrt();
                 *value *= Complex64::from_polar(1.0, kz * distance);
             } else {
-                let alpha = (kt2 - k0 * k0).sqrt();
-                *value *= (-alpha * distance).exp();
+                *value *= evanescent(kt2, k0, distance);
             }
         });
 

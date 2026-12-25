@@ -19,29 +19,13 @@
 //!
 //! Harmonic amplitudes satisfy `Aₙ ∝ β^(n-1) / n` (Chen 2013, §III).
 //!
-//! ## Theorem (Jacobi correctness, operator-isolation)
+//! ## Time levels and spatial updates
 //!
-//! Each harmonic update computes the full right-hand side evaluated at the
-//! input state before applying any update.  Specifically, the Laplacian of
-//! `uₙ` reads the array values from before the current time step (stored in
-//! a temporary `delta` buffer), then applies `uₙ += delta` in a separate
-//! pass.  This preserves the Jacobi invariant: every RHS evaluation uses a
-//! consistent input state.
-//!
-//! The serial formulation in the original code used Gauss-Seidel ordering
-//! (reading partially-updated values from within the same pass), which
-//! introduces an O(Δt · Δx) order-dependent inconsistency across spatial
-//! neighbours.  The Jacobi formulation here eliminates this inconsistency
-//! and enables race-free parallel execution.
-//!
-//! ## Theorem (race-freedom)
-//!
-//! - Loop 1 writes to `u_second[[i,j,k]]` using only `u_fundamental[[i,j,k]]`
-//!   (immutable view). No cross-cell dependency → race-free.
-//! - Loops 2 and 3 compute `delta[[i,j,k]]` using immutable views of all
-//!   source arrays (including the Laplacian of `uₙ` read from its pre-update
-//!   state). Writes are to `delta` only; `uₙ` is not mutated until after the
-//!   parallel section ends → race-free.
+//! Orders advance in ascending sequence, so each source reads the newly
+//! updated lower orders. Within an order, every stencil reads the same
+//! immutable current field. Each cell replaces its own previous value
+//! with the leapfrog result. Swapping the two buffers after the traversal
+//! keeps adjacent cells independent without an extra allocation.
 //!
 //! ## Reference
 //!
@@ -58,16 +42,15 @@ use super::NonlinearElasticWaveSolver;
 impl NonlinearElasticWaveSolver {
     /// Generate harmonic components using Chen (2013) harmonic motion detection.
     ///
-    /// All three passes (second, third, higher) use Jacobi updates:
-    /// the RHS is evaluated at the **input** state for all grid points, then
-    /// `uₙ += delta` is applied as a single vectorised pass.  See module-level
-    /// theorem documentation.
+    /// Advance the second and higher shear harmonics by one leapfrog step.
     pub(super) fn generate_harmonics(&self, field: &mut NonlinearElasticWaveField, dt: f64) {
         let beta = self.config.nonlinearity_parameter;
         let (nx, ny, nz) = self.grid.dimensions();
 
         let dt2 = dt * dt;
-        let sound_speed_sq = self.config.sound_speed().powi(2);
+        // All orders propagate at the material shear speed. The longitudinal
+        // water speed here would violate the shear CFL bound.
+        let sound_speed_sq = self.shear_wave_speed.powi(2);
         let numerics = &self.numerics;
 
         // --- Loop 1: second harmonic generation (3-level leapfrog, zero-alloc swap) ---

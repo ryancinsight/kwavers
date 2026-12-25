@@ -206,11 +206,11 @@ fn build_source_plane(
                 let sy = source.y.in_unit::<Meter>();
                 let sz = source.z.in_unit::<Meter>();
                 let distance = ((x_m - sx).powi(2) + (y_m - sy).powi(2) + sz.powi(2)).sqrt();
-                // Cylindrical-wave Green function: exp(ikr)/r (outward wave,
-                // unit amplitude at unit distance).
+                // Cylindrical-wave Green function: exp(-ikr)/r (outgoing wave
+                // matching the e^{-iωt} DFT demodulation convention).
                 let min_distance = 0.5 * spacing_m;
                 let r = distance.max(min_distance);
-                value += Complex64::from_polar(1.0 / r, wavenumber * r);
+                value += Complex64::from_polar(1.0 / r, -wavenumber * r);
             }
             // Radial taper to suppress FFT wraparound.
             if taper_cells > 0 {
@@ -247,7 +247,7 @@ fn propagate_plane(
             let kz_sq = wavenumber.mul_add(wavenumber, -(kx * kx)) - ky * ky;
             if kz_sq >= 0.0 {
                 let kz = kz_sq.sqrt();
-                let phase = Complex64::from_polar(1.0, kz * dz);
+                let phase = Complex64::from_polar(1.0, -kz * dz);
                 spectrum[[ix, iy]] *= phase;
             } else {
                 // Evanescent waves decay away from the source plane regardless of dz sign.
@@ -287,7 +287,7 @@ fn apply_phase_screen(
                 )));
             }
             let contrast = slowness - reference_slowness;
-            let phase = Complex64::from_polar(1.0, omega * contrast * dz);
+            let phase = Complex64::from_polar(1.0, -omega * contrast * dz);
             field[[ix, iy]] *= phase;
         }
     }

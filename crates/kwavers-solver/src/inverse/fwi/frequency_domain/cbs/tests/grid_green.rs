@@ -79,6 +79,25 @@ fn dense_green_matches_shifted_outgoing_green_for_unit_point_source() {
 }
 
 #[test]
+fn shifted_wavenumber_and_green_match_exp_minus_ikr_attenuation() {
+    let grid = GridSpec::new((4, 1, 1), 0.01).unwrap();
+    let shifted = super::super::green::shifted_wavenumber(10.0, 20.0);
+    assert!(
+        shifted.re > 0.0 && shifted.im < 0.0,
+        "shifted wavenumber must lie in the 4th quadrant for e^{{-i k_s r}} decay, got {shifted}"
+    );
+    let src = grid.center_at(0, 0, 0);
+    let near = grid.center_at(1, 0, 0);
+    let far = grid.center_at(3, 0, 0);
+    let g_near = shifted_outgoing_green(src, near, shifted, grid.min_distance_m());
+    let g_far = shifted_outgoing_green(src, far, shifted, grid.min_distance_m());
+    assert!(
+        g_far.norm() * 0.03 < g_near.norm() * 0.01,
+        "shifted outgoing Green must attenuate exponentially with distance"
+    );
+}
+
+#[test]
 fn shifted_green_adjoint_satisfies_inner_product_identity() {
     let grid = GridSpec::new((2, 2, 1), 0.01).unwrap();
     let x = [

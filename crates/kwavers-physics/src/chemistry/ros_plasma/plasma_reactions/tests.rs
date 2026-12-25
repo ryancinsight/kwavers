@@ -48,8 +48,37 @@ fn test_plasma_chemistry() {
 #[test]
 fn test_zeldovich_no() {
     let rate = zeldovich_no_rate(2000.0, 0.01, 0.04); // mol/m³
-    assert!(rate > 0.0);
+    assert!(
+        rate > 1e-7 && rate < 1e-4,
+        "SI Zeldovich NO rate at 2000 K should be ~6e-6 mol/(m³·s), got {rate:.3e}"
+    );
 
     let rate_cold = zeldovich_no_rate(1000.0, 0.01, 0.04);
     assert_eq!(rate_cold, 0.0); // Too cold
+}
+
+#[test]
+fn test_third_body_dissociation_scales_with_m() {
+    let mut low_p = PlasmaChemistry::new(4000.0, ATMOSPHERIC_PRESSURE);
+    let mut high_p = PlasmaChemistry::new(4000.0, 10.0 * ATMOSPHERIC_PRESSURE);
+
+    // Isolate O2 + M -> 2O + M
+    low_p.reactions.retain(|r| r.name == "Oxygen dissociation");
+    high_p.reactions.retain(|r| r.name == "Oxygen dissociation");
+    // Keep [O2] identical so any rate difference comes purely from [M].
+    let o2 = *low_p.concentrations.get("O2").unwrap();
+    high_p.concentrations.insert("O2".to_owned(), o2);
+    let o_low_0 = *low_p.concentrations.get("O").unwrap();
+    let o_high_0 = *high_p.concentrations.get("O").unwrap();
+
+    let dt = 1e-9;
+    low_p.update(dt);
+    high_p.update(dt);
+
+    let d_low = *low_p.concentrations.get("O").unwrap() - o_low_0;
+    let d_high = *high_p.concentrations.get("O").unwrap() - o_high_0;
+    assert!(
+        d_high > 5.0 * d_low,
+        "O2 + M dissociation must scale with [M]: d_high={d_high:.3e}, d_low={d_low:.3e}"
+    );
 }
