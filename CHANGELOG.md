@@ -14,20 +14,22 @@
   the list is not complete. Compare the full
   [source changes](https://github.com/ryancinsight/kwavers/compare/ebc3d44fa63a78cc073f4eedec2b7773798ca747...main)
   and recompute stored results.
-  - **Therapy stops.** `SafetyController` stops the session as soon as any hard
-    limit is exceeded and stays stopped until monitoring restarts. Before, a
-    margin on another limit could turn that stop into `ReducePower`, and a stop
-    that followed a warning was not kept. The default limits are the same.
+  - **Therapy stops.** `SafetyController` reports `Stop` as soon as any hard
+    limit is exceeded and keeps reporting it until monitoring restarts. From the
+    next step on, the session applies no acoustic pressure; the caller checks
+    `should_stop()` to end it. Before, a margin on another limit could turn that
+    stop into `ReducePower` or `Warning`, and a stop that followed a warning was
+    not kept. The warning margins are the same.
   - **Therapy heating.** Session heating uses an absorption of 5.76 Np/m
     (0.5 dB/cm) instead of 0.5 Np/m, adds up over the steps and no longer falls
-    off with distance from the focus. Thermal index and dose rise, so sessions
-    stop earlier.
+    off with distance from the focus. Thermal index and dose rise, so the stop
+    comes earlier.
   - **Therapy thermal index.** `update_safety_metrics` estimates it from peak
     pressure, frequency and duty cycle. For 0.1 MPa continuous at 1 MHz it gives
-    3.1 instead of 71, which is now below the limit of 6. The lithotripsy
-    `BioeffectsModel` index is 200 times lower, because the steady conduction
-    formula lacked a length. Neither is the index defined in IEC 62359, and the
-    documentation no longer says so.
+    3.1, below the limit of 6. The old value was 71 for a sine wave that fills the
+    grid. The lithotripsy `BioeffectsModel` index is 200 times lower, because the
+    steady conduction formula lacked a length. Neither is the index defined in
+    IEC 62359, and their documentation no longer says so.
   - **Therapy attenuation and dates.** Abdominal attenuation maps are in Np/m, so
     their values are 11.5 times higher. Consent expiry and treatment dates use the
     real calendar; the old one ran about two weeks ahead.
@@ -52,8 +54,8 @@
     depth. Remove any correction for the old units.
   - **Temperature solvers.** `TherapyCalculator` integrates the whole time step
     and returns the temperature; before, it advanced 1 ms per call. The GPU
-    thermal solver divides heating and perfusion by ρ·c_p and doubles the
-    acoustic heating term.
+    thermal solver divides heating by ρ·c_p, scales perfusion by c_b/(ρ·c_p) and
+    doubles the acoustic heating term.
 - [major] `kwavers-analysis`: Doppler and ultrasound localization microscopy
   settings (`SuperResConfig`, `VelocityMapConfig`) take Aequitas quantities
   instead of bare `f64`, and the Doppler velocity helpers return `KwaversResult`.

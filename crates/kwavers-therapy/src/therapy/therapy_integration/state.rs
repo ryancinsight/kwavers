@@ -107,15 +107,16 @@ pub struct SafetyMetrics {
     ///
     /// 3D temperature map. A therapy session stores the temperature itself here,
     /// with the 37 °C baseline included.
-    /// Calculated from acoustic absorption heating and bioheat transfer.
+    /// The session adds up acoustic absorption heating only; it does not model
+    /// conduction or perfusion.
     pub temperature_rise: Array3<f64>,
 }
 
 impl Default for SafetyMetrics {
     /// Returns zeroed metrics with an empty (0×0×0) temperature field.
     ///
-    /// The temperature field is a placeholder; it is replaced on the first
-    /// call to `update_safety_metrics` which provides the grid dimensions.
+    /// The temperature field is a placeholder until a session stores its
+    /// temperature map. `update_safety_metrics` does not write it.
     fn default() -> Self {
         Self {
             thermal_index: 0.0,
