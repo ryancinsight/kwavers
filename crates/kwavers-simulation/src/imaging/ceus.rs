@@ -28,6 +28,8 @@ pub struct ContrastEnhancedUltrasound {
     reconstruction: CEUSReconstruction,
     /// Computational grid
     grid: Grid,
+    /// Configured transmit frequency [Hz] used by [`kwavers_imaging::CEUSOrchestrator::update`].
+    transmit_frequency_hz: Option<f64>,
 }
 
 impl ContrastEnhancedUltrasound {
@@ -52,7 +54,56 @@ impl ContrastEnhancedUltrasound {
             perfusion,
             reconstruction,
             grid: grid.clone(),
+            transmit_frequency_hz: None,
         })
+    }
+
+    /// Builder: configure the transmit frequency [Hz] for orchestrator updates.
+    #[must_use]
+    pub fn with_transmit_frequency(mut self, frequency_hz: f64) -> Self {
+        self.transmit_frequency_hz = Some(frequency_hz);
+        self
+    }
+
+    /// Set the transmit frequency [Hz] for orchestrator updates.
+    pub fn set_transmit_frequency(&mut self, frequency_hz: f64) {
+        self.transmit_frequency_hz = Some(frequency_hz);
+    }
+
+    /// Configured transmit frequency [Hz], if set.
+    #[must_use]
+    pub fn transmit_frequency(&self) -> Option<f64> {
+        self.transmit_frequency_hz
+    }
+
+    /// Builder: configure the transmit frequency using a typed SI
+    /// [`aequitas::systems::si::quantities::Frequency`].
+    #[must_use]
+    pub fn with_transmit_frequency_typed(
+        mut self,
+        frequency: aequitas::systems::si::quantities::Frequency<f64>,
+    ) -> Self {
+        self.transmit_frequency_hz = Some(frequency.into_base());
+        self
+    }
+
+    /// Set the transmit frequency using a typed SI
+    /// [`aequitas::systems::si::quantities::Frequency`].
+    pub fn set_transmit_frequency_typed(
+        &mut self,
+        frequency: aequitas::systems::si::quantities::Frequency<f64>,
+    ) {
+        self.transmit_frequency_hz = Some(frequency.into_base());
+    }
+
+    /// Configured transmit frequency as a typed SI
+    /// [`aequitas::systems::si::quantities::Frequency`], if set.
+    #[must_use]
+    pub fn transmit_frequency_typed(
+        &self,
+    ) -> Option<aequitas::systems::si::quantities::Frequency<f64>> {
+        self.transmit_frequency_hz
+            .map(aequitas::systems::si::quantities::Frequency::from_base)
     }
 
     /// Get microbubble concentration
@@ -290,7 +341,18 @@ impl kwavers_imaging::CEUSOrchestrator for ContrastEnhancedUltrasound {
             .copied()
             .unwrap_or(1.0);
 
-        let frequency = kwavers_core::constants::numerical::MHZ_TO_HZ; // Default 1 MHz
+        let frequency = self.transmit_frequency_hz.ok_or_else(|| {
+            kwavers_core::error::KwaversError::InvalidInput(
+                "CEUSOrchestrator::update requires an explicit transmit frequency; \
+                 call with_transmit_frequency/set_transmit_frequency instead of defaulting to 1 MHz."
+                    .to_owned(),
+            )
+        })?;
+        if !frequency.is_finite() || frequency <= 0.0 {
+            return Err(kwavers_core::error::KwaversError::InvalidInput(format!(
+                "CEUSOrchestrator::update transmit frequency must be finite and > 0 Hz, got {frequency}"
+            )));
+        }
         self.simulate_acoustic_response(max_pressure, frequency, _time)
     }
 
@@ -319,5 +381,35 @@ impl kwavers_imaging::CEUSOrchestrator for ContrastEnhancedUltrasound {
 
     fn name(&self) -> &'static str {
         "SimulationCEUSOrchestrator"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kwavers_imaging::CEUSOrchestrator;
+    use kwavers_medium::HomogeneousMedium;
+
+    #[test]
+    fn ceus_orchestrator_update_requires_explicit_transmit_frequency() {
+        let grid = Grid::new(2, 2, 2, 1e-3, 1e-3, 1e-3).unwrap();
+        let medium = HomogeneousMedium::water(&grid);
+        let mut ceus = ContrastEnhancedUltrasound::new(&grid, &medium, 1.0e6, 2.5).unwrap();
+        let pressure = Array3::from_elem([2, 2, 2], 1.0e5);
+
+        let err = ceus.update(&pressure, 0.0).unwrap_err();
+        assert!(err.to_string().contains("transmit frequency"), "{err}");
+
+        ceus.set_transmit_frequency_typed(
+            aequitas::systems::si::quantities::Frequency::from_base(2.5e6),
+        );
+        assert_eq!(ceus.transmit_frequency(), Some(2.5e6));
+        assert_eq!(
+            ceus.transmit_frequency_typed().map(|f| f.into_base()),
+            Some(2.5e6)
+        );
+        let out = ceus.update(&pressure, 0.0).unwrap();
+        assert_eq!(out.shape(), [2, 2, 2]);
+        assert!(out.iter().all(|v| v.is_finite()));
     }
 }

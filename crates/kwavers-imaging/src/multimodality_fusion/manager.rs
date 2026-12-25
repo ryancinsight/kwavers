@@ -174,7 +174,10 @@ impl MultimodalityFusionManager {
         let transform = RegistrationTransform {
             transform_type: TransformationType::Rigid,
             matrix,
-            registration_error_mm: 1.0 - transform_result.quality.normalized_cross_correlation,
+            // ritk only reports dimensionless normalized cross-correlation,
+            // not a geometric distance error in mm.
+            registration_error_mm: None,
+            ncc_deficit: Some(1.0 - transform_result.quality.normalized_cross_correlation),
             iterations: transform_result.quality.iterations,
         };
         session.transformation = Some(transform);
