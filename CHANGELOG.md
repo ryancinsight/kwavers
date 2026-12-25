@@ -2,6 +2,13 @@
 
 ## Solver 7.0.0 and its providers (unreleased)
 
+- [major] #2140 changes Rust and Python `hbo2_molar_absorption` and
+  `hb_molar_absorption` to natural m⁻¹ per mol/L of haemoglobin tetramers.
+  Remove any external 100·ln(10) correction. Divide by 100·ln(10) to obtain
+  decadic cm⁻¹/M. Recompute stored spectra and fitted concentrations because
+  Hyperion now uses the 2 nm Prahl grid from 650 to 1000 nm, also for
+  blood phantoms and oxygenation. A scale change alone cancels in sO₂,
+  but corrected spectral shape can affect the result.
 - The published solver requires the updated core, math, signal, grid, field,
   mesh, boundary, source, receiver and imaging crates at 6.0.0, and medium,
   transducer and physics at 7.0.0. Upgrade these together to keep grid and
