@@ -85,7 +85,7 @@ impl HasAbsorptionOperator {
     /// # Errors
     /// - Returns [`Err`] if an internal constraint is violated.
     ///
-    pub fn apply(&self, pressure: &Array3<f64>, dz: f64) -> KwaversResult<Array3<f64>> {
+    fn decay_factor(&self, dz: f64) -> f64 {
         // dB/(cm·MHz^y) → Np/m through the single owner beside
         // `PowerLawAbsorption` (KW-POWER-LAW-INVERSE-FORMS).
         let alpha_np_m = kwavers_medium::absorption::power_law::power_law_db_cm_to_np_m(
@@ -93,7 +93,24 @@ impl HasAbsorptionOperator {
             self.power_law_exp,
             self.reference_freq,
         );
-        let factor = (-alpha_np_m * dz).exp();
+        (-alpha_np_m * dz).exp()
+    }
+
+    pub fn apply(&self, pressure: &Array3<f64>, dz: f64) -> KwaversResult<Array3<f64>> {
+        let factor = self.decay_factor(dz);
+        Ok(pressure.mapv(|p| p * factor))
+    }
+
+    /// Apply CW absorption to a complex phasor field over propagation step `dz`,
+    /// preserving phase.
+    /// # Errors
+    /// - Returns [`Err`] if an internal constraint is violated.
+    pub fn apply_complex(
+        &self,
+        pressure: &Array3<apollo::Complex64>,
+        dz: f64,
+    ) -> KwaversResult<Array3<apollo::Complex64>> {
+        let factor = self.decay_factor(dz);
         Ok(pressure.mapv(|p| p * factor))
     }
 
