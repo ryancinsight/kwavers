@@ -6,7 +6,7 @@ use kwavers_core::test_support::assert_invalid_input;
 use leto::Array3;
 
 use super::{
-    helmholtz_residual_field, helmholtz_residual_kernel, helmholtz_residual_stats,
+    helmholtz_residual_complex_field, helmholtz_residual_field, helmholtz_residual_stats,
     place_kernel_at_focus, resample_trilinear, FocalKernel, KernelCube, HELMHOLTZ_C0_WATER,
 };
 use kwavers_core::constants::numerical::{MHZ_TO_HZ, MPA_TO_PA, TWO_PI};
@@ -380,7 +380,9 @@ fn test_helmholtz_residual_boundary_shell_zero() {
 }
 
 #[test]
+#[allow(deprecated)]
 fn test_helmholtz_residual_kernel_wrapper_matches_field() {
+    use super::helmholtz_residual_kernel;
     let n = 16usize;
     let dx = 1.0e-3;
     let f0 = MHZ_TO_HZ;
@@ -393,6 +395,45 @@ fn test_helmholtz_residual_kernel_wrapper_matches_field() {
         .map(|(a, b)| (a - b).abs())
         .fold(0.0_f64, f64::max);
     assert_eq!(max_diff, 0.0);
+}
+
+#[test]
+fn test_helmholtz_residual_complex_field_on_plane_wave_phasor() {
+    use kwavers_math::fft::Complex64;
+
+    let f0 = MHZ_TO_HZ;
+    let c0 = HELMHOLTZ_C0_WATER;
+    let k = TWO_PI * f0 / c0;
+    let lam = TWO_PI / k;
+    let dx = lam / 16.0;
+    let n = 32usize;
+    let mut p = Array3::from_elem((n, n, n), Complex64::new(0.0, 0.0));
+    for i in 0..n {
+        let phase = -k * (i as f64) * dx;
+        let val = Complex64::new(phase.cos(), phase.sin());
+        for j in 0..n {
+            for kk in 0..n {
+                p[[i, j, kk]] = val;
+            }
+        }
+    }
+    let r = helmholtz_residual_complex_field(&p, dx, f0, c0);
+    let mut sum_sq = 0.0_f64;
+    let mut count = 0usize;
+    for i in 1..(n - 1) {
+        for j in 1..(n - 1) {
+            for kk in 1..(n - 1) {
+                sum_sq += r[[i, j, kk]].norm_sqr();
+                count += 1;
+            }
+        }
+    }
+    let ratio = (sum_sq / count as f64).sqrt() / (k * k);
+    let expected_fd_error = (k * dx).powi(2) / 12.0; // ~0.01285 at 16 PPW
+    assert!(
+        (ratio - expected_fd_error).abs() < 1.0e-3,
+        "complex phasor residual ratio {ratio} must match 2nd-order FD truncation error {expected_fd_error}"
+    );
 }
 
 #[test]
