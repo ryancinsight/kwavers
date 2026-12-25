@@ -44,7 +44,7 @@ impl Simulation {
     ) -> KwaversResult<(PSTDSolver, KwaversGrid, leto::Array3<bool>)> {
         use kwavers_core::error::ValidationError;
 
-        let sensor_mask = Self::create_sensor_mask(grid, sensor, transducer_sensor);
+        let sensor_mask = Self::create_sensor_mask(grid, sensor, transducer_sensor)?;
         let transducer_ordered_indices = transducer_sensor
             .map(|trans| Self::create_transducer_ordered_indices(grid, &trans.inner));
 
