@@ -354,23 +354,84 @@ fn sensor_directivity_rejects_unsupported_solvers_and_3d_but_runs_2d_pstd() {
         "unexpected error for Hephaestus: {err:?}"
     );
 
-    // 2D Leto PSTD succeeds
+    // 2D Leto PSTD baseline (omnidirectional), gradient, and pressure runs
     let grid_2d = Grid::new(16, 16, 1, 1.0e-3, 1.0e-3, 1.0e-3).expect("2D grid");
     let medium_2d = HomogeneousMedium::from_minimal(1000.0, 1500.0, &grid_2d);
     let mut mask_2d = leto::Array3::from_elem([16, 16, 1], false);
     mask_2d[[10, 8, 0]] = true;
     let mut p0 = leto::Array3::zeros([16, 16, 1]);
     p0[[6, 8, 0]] = 1.0;
-    let mut req_2d = gpu_request(&grid_2d, &medium_2d);
-    req_2d.fft_backend = FftBackend::Leto;
-    req_2d.time_steps = 4;
-    req_2d.sensor_mask = Some(mask_2d);
-    req_2d.grid_source = GridSource {
+
+    let mut req_omni = gpu_request(&grid_2d, &medium_2d);
+    req_omni.fft_backend = FftBackend::Leto;
+    req_omni.time_steps = 8;
+    req_omni.sensor_mask = Some(mask_2d.clone());
+    req_omni.grid_source = GridSource {
+        p0: Some(p0.clone()),
+        ..GridSource::new_empty()
+    };
+    let res_omni = SimulationRunner::run(&req_omni, Vec::new()).expect("2D omni must succeed");
+
+    // Axisymmetric 2D Leto PSTD rejected
+    let mut req_axi = gpu_request(&grid_2d, &medium_2d);
+    req_axi.fft_backend = FftBackend::Leto;
+    req_axi.axisymmetric = true;
+    req_axi.time_steps = 4;
+    req_axi.sensor_mask = Some(mask_2d.clone());
+    req_axi.sensor_directivity = Some(dir.clone());
+    let err = SimulationRunner::run(&req_axi, Vec::new()).expect_err("axisymmetric must reject");
+    assert!(
+        matches!(err, KwaversError::FeatureNotAvailable(ref m) if m.contains("Cartesian Leto PSTD")),
+        "unexpected error for axisymmetric: {err:?}"
+    );
+
+    // 2D Leto PSTD with gradient directivity succeeds and differs from omni
+    let mut req_grad = gpu_request(&grid_2d, &medium_2d);
+    req_grad.fft_backend = FftBackend::Leto;
+    req_grad.time_steps = 8;
+    req_grad.sensor_mask = Some(mask_2d.clone());
+    req_grad.grid_source = GridSource {
+        p0: Some(p0.clone()),
+        ..GridSource::new_empty()
+    };
+    req_grad.sensor_directivity = Some(dir);
+    let res_grad = SimulationRunner::run(&req_grad, Vec::new()).expect("2D gradient must succeed");
+    assert_eq!(res_grad.sensor_data.shape()[0], 1);
+    assert!(res_grad.sensor_data.iter().all(|v| v.is_finite()));
+    assert!(
+        res_grad
+            .sensor_data
+            .iter()
+            .zip(res_omni.sensor_data.iter())
+            .any(|(a, b)| (a - b).abs() > 1e-8),
+        "gradient directivity must alter recorded pressure relative to omnidirectional"
+    );
+
+    // 2D Leto PSTD with pressure directivity succeeds and differs from omni
+    let pressure_dir = vec![SensorDirectivity::pressure(
+        Angle::from_base(0.0),
+        aequitas::systems::si::quantities::Length::from_base(4.0e-3),
+    )
+    .expect("valid pressure directivity")];
+    let mut req_press = gpu_request(&grid_2d, &medium_2d);
+    req_press.fft_backend = FftBackend::Leto;
+    req_press.time_steps = 8;
+    req_press.sensor_mask = Some(mask_2d);
+    req_press.grid_source = GridSource {
         p0: Some(p0),
         ..GridSource::new_empty()
     };
-    req_2d.sensor_directivity = Some(dir);
-    let res = SimulationRunner::run(&req_2d, Vec::new()).expect("2D Leto PSTD must succeed");
-    assert_eq!(res.sensor_data.shape()[0], 1);
-    assert!(res.sensor_data.iter().all(|v| v.is_finite()));
+    req_press.sensor_directivity = Some(pressure_dir);
+    let res_press =
+        SimulationRunner::run(&req_press, Vec::new()).expect("2D pressure must succeed");
+    assert_eq!(res_press.sensor_data.shape()[0], 1);
+    assert!(res_press.sensor_data.iter().all(|v| v.is_finite()));
+    assert!(
+        res_press
+            .sensor_data
+            .iter()
+            .zip(res_omni.sensor_data.iter())
+            .any(|(a, b)| (a - b).abs() > 1e-8),
+        "pressure directivity must alter recorded pressure relative to omnidirectional"
+    );
 }

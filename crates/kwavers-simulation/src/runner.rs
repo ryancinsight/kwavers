@@ -85,10 +85,12 @@ impl SimulationRunner {
         sources: Vec<Box<dyn KwaversSource>>,
     ) -> KwaversResult<SimulationRunResult> {
         if req.sensor_directivity.is_some()
-            && !(matches!(req.solver_type, SolverType::PSTD) && req.fft_backend == FftBackend::Leto)
+            && (!matches!(req.solver_type, SolverType::PSTD)
+                || req.fft_backend != FftBackend::Leto
+                || req.axisymmetric)
         {
             return Err(KwaversError::FeatureNotAvailable(
-                "sensor directivity is currently supported only by the Leto PSTD solver on 2D grids (nz == 1)"
+                "sensor directivity is currently supported only by the Cartesian Leto PSTD solver on 2D grids (nz == 1)"
                     .to_owned(),
             ));
         }

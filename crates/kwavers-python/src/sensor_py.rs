@@ -277,7 +277,8 @@ impl Sensor {
     /// ----------
     /// angles : list[float]
     ///     Orientation angle of maximum sensitivity (radians, measured from +x)
-    ///     for each active sensor point.
+    ///     for each active sensor point, ordered x-fastest (Fortran order,
+    ///     matching k-Wave's `sensor.mask` and `SensorRecorder`).
     fn set_directivity_angle(&mut self, angles: Vec<f64>) -> PyResult<()> {
         if angles.is_empty() {
             return Err(PyValueError::new_err(
