@@ -16,6 +16,7 @@ use super::face::SharedFace;
 #[derive(Debug)]
 pub struct CouplingInterface {
     geometry: InterfaceGeometry,
+    source_face_shape: (usize, usize),
     interpolation: InterpolationManager,
     conservation: HybridCouplingConservationEnforcer,
     quality: QualityMonitor,
@@ -33,13 +34,26 @@ impl CouplingInterface {
         scheme: HybridInterpolationScheme,
     ) -> KwaversResult<Self> {
         let geometry = InterfaceGeometry::from_grids(source_grid, target_grid)?;
+        let source_face_shape = match geometry.normal_direction {
+            0 => (source_grid.ny, source_grid.nz),
+            1 => (source_grid.nx, source_grid.nz),
+            2 => (source_grid.nx, source_grid.ny),
+            _ => {
+                return Err(KwaversError::Config(ConfigError::InvalidValue {
+                    parameter: "normal_direction".to_owned(),
+                    value: geometry.normal_direction.to_string(),
+                    constraint: "Must be 0, 1, or 2".to_owned(),
+                }))
+            }
+        };
         let interpolation = InterpolationManager::new(scheme);
         let conservation = HybridCouplingConservationEnforcer::new(&geometry);
         let quality = QualityMonitor::new();
-        let transfer = TransferOperators::new(&geometry)?;
+        let transfer = TransferOperators::from_grids(&geometry, source_grid, target_grid)?;
 
         Ok(Self {
             geometry,
+            source_face_shape,
             interpolation,
             conservation,
             quality,
@@ -167,32 +181,32 @@ impl CouplingInterface {
     }
 
     fn get_interface_coords(&self, _source: bool) -> KwaversResult<Vec<(f64, f64, f64)>> {
-        let mut coords = Vec::with_capacity(self.geometry.num_points);
+        let (n1, n2) = self.source_face_shape;
+        let mut coords = Vec::with_capacity(n1.saturating_mul(n2));
         let plane_pos = self.geometry.plane_position;
         let (extent_1, extent_2) = self.geometry.extent;
 
-        let grid_size = (self.geometry.num_points as f64).sqrt() as usize;
-        let step_1 = extent_1 / grid_size as f64;
-        let step_2 = extent_2 / grid_size as f64;
+        let step_1 = if n1 > 0 { extent_1 / n1 as f64 } else { 0.0 };
+        let step_2 = if n2 > 0 { extent_2 / n2 as f64 } else { 0.0 };
 
         match self.geometry.normal_direction {
             0 => {
-                for j in 0..grid_size {
-                    for k in 0..grid_size {
+                for j in 0..n1 {
+                    for k in 0..n2 {
                         coords.push((plane_pos, j as f64 * step_1, k as f64 * step_2));
                     }
                 }
             }
             1 => {
-                for i in 0..grid_size {
-                    for k in 0..grid_size {
+                for i in 0..n1 {
+                    for k in 0..n2 {
                         coords.push((i as f64 * step_1, plane_pos, k as f64 * step_2));
                     }
                 }
             }
             2 => {
-                for i in 0..grid_size {
-                    for j in 0..grid_size {
+                for i in 0..n1 {
+                    for j in 0..n2 {
                         coords.push((i as f64 * step_1, j as f64 * step_2, plane_pos));
                     }
                 }

@@ -22,10 +22,10 @@ where
     /// 4. `SimpleOptimizer2D::step` updates replica parameters.
     /// 5. Return per-replica `TrainingMetrics2D` and serialised gradients.
     ///
-    /// True multi-GPU collective gradient aggregation (NCCL/MPI) is not yet
-    /// available; `aggregate_gradients_and_update` averages loss scalars from
-    /// each replica instead.  The gradient vectors returned are empty because
-    /// no cross-device parameter synchronisation occurs in this fallback.
+    /// Collocation points are sharded across replicas when
+    /// `collocation_points.len() >= num_replicas`, and
+    /// `aggregate_gradients_and_update` averages replica parameters (FedAvg)
+    /// after each epoch so replicas remain synchronized (#1470).
     /// # Errors
     /// - Returns [`Err`] if an internal constraint is violated.
     ///
@@ -40,7 +40,6 @@ where
         target_values: &[f64],
     ) -> KwaversResult<Vec<(TrainingMetrics2D, Vec<f32>)>> {
         use crate::inverse::pinn::ml::wave_equation_2d::SimpleOptimizer2D;
-        use crate::inverse::pinn::ml::LossWeights2D;
 
         // Build Var helper: &[(f64,f64,f64)] → three [N,1] leaf Vars.
         fn to_xyz_vars<B: coeus_ops::BackendOps<f32> + coeus_ops::CpuBackend + Default>(
@@ -88,8 +87,9 @@ where
             be(coeus_tensor::Tensor::zeros_on(vec![n_ic, 1], &backend))?,
             false,
         ))?;
-        let loss_weights = LossWeights2D::default();
-        let wave_speed = kwavers_core::constants::fundamental::SOUND_SPEED_WATER_SIM;
+        let loss_weights = self.base_config.loss_weights;
+        let wave_speed = self.wave_speed;
+        let learning_rate = self.base_config.learning_rate as f32;
 
         let n_replicas = self.coordinator.model_replicas.len().max(1);
         let total_colloc = collocation_points.len();
@@ -169,7 +169,7 @@ where
                         "distributed PINN backward: {error}"
                     ))
                 })?;
-                let optimizer = SimpleOptimizer2D::new(1e-3_f32);
+                let optimizer = SimpleOptimizer2D::new(learning_rate);
                 self.coordinator.model_replicas[replica_idx] =
                     optimizer.step(self.coordinator.model_replicas[replica_idx].clone())?;
             }

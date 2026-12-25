@@ -119,3 +119,57 @@ fn test_exact_plane_waves_satisfy_navier_equation() -> KwaversResult<()> {
     }
     Ok(())
 }
+
+/// Regression test for #1465: for inverse problems, the PDE residual must
+/// backpropagate finite non-zero gradients into `model.lambda`, `model.mu`,
+/// and `model.rho` (not detach them as `f64` constants).
+#[test]
+fn test_residual_gradient_reaches_inverse_material_parameters() -> KwaversResult<()> {
+    let backend = B::default();
+    let config = Config {
+        hidden_layers: vec![8],
+        ..Config::inverse_problem(2.25e9, 5.0e8, 1000.0)
+    };
+    let model = ElasticPINN2D::<B>::new(&config)?;
+
+    for p in model.parameters() {
+        be(p.zero_grad())?;
+    }
+
+    let x = var_col(backend, &[0.1, 0.3, 0.5])?;
+    let y = var_col(backend, &[0.2, 0.4, 0.6])?;
+    let t = var_col(backend, &[0.05, 0.1, 0.15])?;
+
+    let (lambda, mu, rho) = model.material_parameters();
+    let (residual_x, residual_y) =
+        compute_elastic_wave_pde_residual(&model, &x, &y, &t, rho, lambda, mu)?;
+
+    let loss = be(coeus_autograd::add(
+        &be(coeus_autograd::sum(&be(coeus_autograd::mul(
+            &residual_x,
+            &residual_x,
+        ))?))?,
+        &be(coeus_autograd::sum(&be(coeus_autograd::mul(
+            &residual_y,
+            &residual_y,
+        ))?))?,
+    ))?;
+    loss.backward().expect("elastic inverse residual backward");
+
+    for (name, param) in [
+        ("lambda", model.lambda.as_ref()),
+        ("mu", model.mu.as_ref()),
+        ("rho", model.rho.as_ref()),
+    ] {
+        let p = param.unwrap_or_else(|| panic!("inverse model missing {name}"));
+        let grad = p
+            .grad()
+            .unwrap_or_else(|| panic!("inverse parameter {name} has no gradient"));
+        let g = grad.as_slice()[0];
+        assert!(
+            g.is_finite() && g != 0.0,
+            "inverse parameter {name} expected finite non-zero grad, got {g}"
+        );
+    }
+    Ok(())
+}
