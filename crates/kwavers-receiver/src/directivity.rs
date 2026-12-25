@@ -313,7 +313,10 @@ mod tests {
         let dir = SensorDirectivity::pressure(deg(30.0), mm(2.0)).unwrap();
         let k = 2.0 * PI / 1e-3; // λ = 1 mm
         let r = dir.response_at_angle(deg(30.0), k);
-        assert!((r - 1.0).abs() < 1e-12, "expected 1.0 at broadside, got {r}");
+        assert!(
+            (r - 1.0).abs() < 1e-12,
+            "expected 1.0 at broadside, got {r}"
+        );
 
         let (sin_a, cos_a) = (30.0_f64.to_radians()).sin_cos();
         let rk = dir.response_at_wavevector(k * cos_a, k * sin_a);
@@ -333,8 +336,14 @@ mod tests {
 
         let null_pos = dir.response_at_angle(rad(FRAC_PI_6), k);
         let null_neg = dir.response_at_angle(rad(-FRAC_PI_6), k);
-        assert!(null_pos.abs() < 1e-12, "expected null at +30°, got {null_pos}");
-        assert!(null_neg.abs() < 1e-12, "expected null at -30°, got {null_neg}");
+        assert!(
+            null_pos.abs() < 1e-12,
+            "expected null at +30°, got {null_pos}"
+        );
+        assert!(
+            null_neg.abs() < 1e-12,
+            "expected null at -30°, got {null_neg}"
+        );
 
         // Grazing (Δθ = 90°): sin(90°) = 1 => L sin(θ) = 2λ => second null
         let null_grazing = dir.response_at_angle(rad(FRAC_PI_2), k);
@@ -406,7 +415,10 @@ mod tests {
         for angle_deg in [-180.0, -90.0, -30.0, 0.0, 45.0, 90.0, 135.0] {
             assert_eq!(omni.response_at_angle(deg(angle_deg), k), 1.0);
             let theta = angle_deg * PI / 180.0;
-            assert_eq!(omni.response_at_wavevector(k * theta.cos(), k * theta.sin()), 1.0);
+            assert_eq!(
+                omni.response_at_wavevector(k * theta.cos(), k * theta.sin()),
+                1.0
+            );
         }
         assert_eq!(omni.response_at_wavevector(0.0, 0.0), 1.0);
 
