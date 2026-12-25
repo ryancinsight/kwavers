@@ -25,14 +25,14 @@
 //! ρ = (1 − φ) ρ_s + φ ρ_f
 //! ```
 //!
-//! **Effective bulk modulus** (Gassmann's equation, Gassmann 1951):
+//! **Effective bulk modulus** (Reuss / Wood isostress average):
 //! ```text
 //! K_eff = 1 / ((1 − φ)/K_s + φ/K_f)
 //! ```
-//! This is the harmonic mean weighted by phase volume fractions.  It reduces
-//! to the Reuss lower bound for the undrained bulk modulus when frame stiffness
-//! effects dominate, and matches the Wood (1955) acoustic formula for
-//! soft-tissue limits.
+//! This is the harmonic mean weighted by phase volume fractions (Wood 1955).
+//! The full Gassmann (1951) undrained bulk modulus incorporates the drained
+//! frame bulk modulus `K_b`:
+//! `K_sat = K_b + (1 − K_b/K_s)² / (φ/K_f + (1 − φ − K_b/K_s)/K_s)`.
 //!
 //! **Biot critical frequency** (Biot 1956 §6):
 //! ```text
@@ -64,8 +64,10 @@ pub struct PoroelasticMaterial {
     pub solid_density: f64,
     /// Fluid density (kg/m³)
     pub fluid_density: f64,
-    /// Solid bulk modulus (Pa)
+    /// Solid grain bulk modulus (Pa)
     pub solid_bulk_modulus: f64,
+    /// Drained frame bulk modulus K_b (Pa), 0 ≤ K_b ≤ K_s
+    pub frame_bulk_modulus: f64,
     /// Fluid bulk modulus (Pa)
     pub fluid_bulk_modulus: f64,
     /// Shear modulus of drained frame (Pa)
@@ -85,7 +87,8 @@ impl Default for PoroelasticMaterial {
             porosity: 0.3,                        // 30% porosity
             solid_density: 2000.0,                // kg/m³
             fluid_density: DENSITY_WATER_NOMINAL, // SSOT: fundamental::DENSITY_WATER_NOMINAL
-            solid_bulk_modulus: 10e9,             // 10 GPa
+            solid_bulk_modulus: 10e9,             // 10 GPa (grain)
+            frame_bulk_modulus: 5e9,              // 5 GPa (drained frame)
             fluid_bulk_modulus: 2.25e9,           // 2.25 GPa
             shear_modulus: 3.5e9,                 // 3.5 GPa
             permeability: 1e-9,                   // 1 nm² (Darcy)
@@ -138,17 +141,35 @@ impl PoroelasticMaterial {
             ));
         }
 
+        let frame_bulk_modulus = (2.0 * shear_modulus).min(solid_bulk_modulus);
+
         Ok(Self {
             porosity,
             solid_density,
             fluid_density,
             solid_bulk_modulus,
+            frame_bulk_modulus,
             fluid_bulk_modulus,
             shear_modulus,
             permeability,
             fluid_viscosity,
             tortuosity,
         })
+    }
+
+    /// Override the drained frame bulk modulus `K_b` `[Pa]`.
+    ///
+    /// # Errors
+    /// - Returns `KwaversError::InvalidInput` if `k_b` is negative, non-finite,
+    ///   or exceeds `solid_bulk_modulus`.
+    pub fn with_frame_bulk_modulus(mut self, k_b: f64) -> KwaversResult<Self> {
+        if !k_b.is_finite() || k_b < 0.0 || k_b > self.solid_bulk_modulus {
+            return Err(KwaversError::InvalidInput(
+                "Frame bulk modulus K_b must satisfy 0 <= K_b <= K_s".to_owned(),
+            ));
+        }
+        self.frame_bulk_modulus = k_b;
+        Ok(self)
     }
 
     /// Create from tissue type
@@ -162,7 +183,8 @@ impl PoroelasticMaterial {
                 porosity: 0.05, // 5% porosity
                 solid_density: 2000.0,
                 fluid_density: DENSITY_WATER_NOMINAL,
-                solid_bulk_modulus: 20e9, // 20 GPa
+                solid_bulk_modulus: 20e9, // 20 GPa (grain)
+                frame_bulk_modulus: 14e9, // 14 GPa (drained frame)
                 fluid_bulk_modulus: 2.25e9,
                 shear_modulus: 7e9,  // 7 GPa
                 permeability: 1e-12, // Very low
@@ -173,7 +195,8 @@ impl PoroelasticMaterial {
                 porosity: 0.15,                // 15% vascular space
                 solid_density: DENSITY_TISSUE, // SSOT: fundamental::DENSITY_TISSUE
                 fluid_density: DENSITY_WATER_NOMINAL,
-                solid_bulk_modulus: 2.5e9, // 2.5 GPa
+                solid_bulk_modulus: 2.5e9, // 2.5 GPa (grain)
+                frame_bulk_modulus: 10e3,  // 10 kPa (soft drained frame)
                 fluid_bulk_modulus: 2.25e9,
                 shear_modulus: 5e3, // 5 kPa (soft)
                 permeability: 1e-11,
@@ -184,7 +207,8 @@ impl PoroelasticMaterial {
                 porosity: 0.8,                  // 80% air-filled
                 solid_density: 300.0,           // Low density
                 fluid_density: DENSITY_AIR,     // SSOT: tissue_acoustics::DENSITY_AIR
-                solid_bulk_modulus: 1e6,        // Very soft
+                solid_bulk_modulus: 1e6,        // Grain
+                frame_bulk_modulus: 2e3,        // 2 kPa (very soft drained frame)
                 fluid_bulk_modulus: 1.4e5,      // Air at 1 atm
                 shear_modulus: 1e3,             // 1 kPa
                 permeability: 1e-8,             // High permeability
