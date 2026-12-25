@@ -326,8 +326,9 @@ mod tests {
         let mut p = Array3::zeros([nx, ny, 1]);
         for i in 0..nx {
             for j in 0..ny {
-                let phase = 2.0 * PI * (mx as f64 * i as f64 / nx as f64
-                    + my as f64 * j as f64 / ny as f64);
+                let phase = 2.0
+                    * PI
+                    * (mx as f64 * i as f64 / nx as f64 + my as f64 * j as f64 / ny as f64);
                 p[[i, j, 0]] = phase.cos();
             }
         }
@@ -430,7 +431,11 @@ mod tests {
         let p = plane_wave(nx, ny, 3, 0);
         let vals = filter.apply(&p);
 
-        assert!((vals[0] - 1.0).abs() < 1e-12, "180 deg even dipole: got {}", vals[0]);
+        assert!(
+            (vals[0] - 1.0).abs() < 1e-12,
+            "180 deg even dipole: got {}",
+            vals[0]
+        );
         assert!(
             (vals[1] - std::f64::consts::FRAC_1_SQRT_2).abs() < 1e-12,
             "45 deg: got {}",
@@ -477,13 +482,10 @@ mod tests {
     #[test]
     fn rejects_3d_grid_and_mismatched_lengths() {
         let dir = SensorDirectivity::gradient(rad(0.0)).unwrap();
-        assert!(DirectionalSensorFilter::try_new(
-            (16, 16, 4),
-            (1e-3, 1e-3),
-            &[(0, 0, 0)],
-            &[dir],
-        )
-        .is_err());
+        assert!(
+            DirectionalSensorFilter::try_new((16, 16, 4), (1e-3, 1e-3), &[(0, 0, 0)], &[dir],)
+                .is_err()
+        );
 
         assert!(DirectionalSensorFilter::try_new(
             (16, 16, 1),
@@ -518,7 +520,11 @@ mod tests {
 
         assert!((vals[0] - 1.0).abs() < 1e-12, "broadside grad: {}", vals[0]);
         assert!(vals[1].abs() < 1e-12, "orthogonal grad: {}", vals[1]);
-        assert!((vals[2] - 1.0).abs() < 1e-12, "broadside press: {}", vals[2]);
+        assert!(
+            (vals[2] - 1.0).abs() < 1e-12,
+            "broadside press: {}",
+            vals[2]
+        );
     }
 
     fn make_2d_pstd_solver(
