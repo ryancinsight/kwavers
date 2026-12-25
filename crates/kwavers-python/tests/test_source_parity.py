@@ -18,7 +18,7 @@ import numpy as np
 import pytest
 
 import pykwavers as kw
-from conftest import requires_kwave, compute_cfl_dt, HAS_KWAVE
+from conftest import requires_kwave, compute_cfl_dt, compute_error_metrics, HAS_KWAVE
 
 if HAS_KWAVE:
     from kwave.ksource import kSource
@@ -587,7 +587,6 @@ class TestTransducerArraySource:
         """Create linear transducer array source."""
         num_elements = 32
         pitch = 0.3e-3  # Element spacing
-        element_width = 0.25e-3
         
         # Element positions
         positions = []
