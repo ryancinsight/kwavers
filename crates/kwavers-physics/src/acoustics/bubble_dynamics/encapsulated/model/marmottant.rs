@@ -29,7 +29,9 @@ impl MarmottantModel {
     /// * `chi` - Elastic compression modulus χ [N/m]
     #[must_use]
     pub fn new(params: BubbleParameters, mut shell: ShellProperties, chi: f64) -> Self {
-        // Compute critical radii for the shell
+        // One elasticity sets both σ(R) and the radii it joins, so that the
+        // shell rests at σ(R₀) = σ_initial.
+        shell.elastic_modulus = chi;
         shell.compute_critical_radii(params.r0, params.p0);
 
         Self { params, shell, chi }

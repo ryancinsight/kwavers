@@ -192,9 +192,12 @@ fn transfer_operators_from_grids_covers_non_square_face_without_accumulation() {
 fn get_interface_coords_matches_full_non_square_face() {
     let source_grid = Grid::new(4, 6, 3, 1.0, 1.0, 1.0).unwrap();
     let target_grid = Grid::new(4, 6, 3, 1.0, 1.0, 1.0).unwrap();
-    let interface =
-        CouplingInterface::new(&source_grid, &target_grid, HybridInterpolationScheme::Linear)
-            .unwrap();
+    let interface = CouplingInterface::new(
+        &source_grid,
+        &target_grid,
+        HybridInterpolationScheme::Linear,
+    )
+    .unwrap();
     let coords = interface.get_interface_coords(true).unwrap();
     assert_eq!(coords.len(), 4 * 6);
 }

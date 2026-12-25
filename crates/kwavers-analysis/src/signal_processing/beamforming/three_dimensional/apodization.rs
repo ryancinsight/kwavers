@@ -153,9 +153,21 @@ pub fn create_apodization_weights(
 /// (corner elements), but we clamp to 1.0 for standard window functions.
 #[inline]
 fn compute_normalized_radius(i: usize, j: usize, k: usize, nx: usize, ny: usize, nz: usize) -> f32 {
-    let x = if nx > 1 { 2.0 * i as f32 / (nx - 1) as f32 - 1.0 } else { 0.0 };
-    let y = if ny > 1 { 2.0 * j as f32 / (ny - 1) as f32 - 1.0 } else { 0.0 };
-    let z = if nz > 1 { 2.0 * k as f32 / (nz - 1) as f32 - 1.0 } else { 0.0 };
+    let x = if nx > 1 {
+        2.0 * i as f32 / (nx - 1) as f32 - 1.0
+    } else {
+        0.0
+    };
+    let y = if ny > 1 {
+        2.0 * j as f32 / (ny - 1) as f32 - 1.0
+    } else {
+        0.0
+    };
+    let z = if nz > 1 {
+        2.0 * k as f32 / (nz - 1) as f32 - 1.0
+    } else {
+        0.0
+    };
     (x * x + y * y + z * z).sqrt().min(1.0)
 }
 

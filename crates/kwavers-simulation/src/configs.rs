@@ -167,7 +167,7 @@ impl PmlConfig {
         padded
             .iter()
             .try_fold(8_usize, |bytes, &n| bytes.checked_mul(n))
-            .filter(|&bytes| bytes <= isize::MAX as usize)
+            .filter(|&bytes| isize::try_from(bytes).is_ok())
             .ok_or_else(overflow)?;
         // A transparent padded domain is useful as a reference run.
         if self.alpha_is_zero() {

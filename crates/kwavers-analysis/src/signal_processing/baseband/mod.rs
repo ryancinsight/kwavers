@@ -22,6 +22,11 @@ pub struct IqDemodulationConfig {
 
 impl IqDemodulationConfig {
     /// Resolve typed sampling and carrier frequencies through the same Nyquist checks.
+    ///
+    /// # Errors
+    ///
+    /// Returns `KwaversError::InvalidInput` under the same conditions as
+    /// [`Self::new`].
     pub fn from_frequencies(sampling: Frequency, carrier: Frequency) -> KwaversResult<Self> {
         Self::new(sampling.into_base(), carrier.into_base())
     }

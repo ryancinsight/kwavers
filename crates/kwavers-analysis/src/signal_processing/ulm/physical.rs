@@ -17,6 +17,12 @@ pub(super) struct PhysicalSample {
 impl BubbleTrack {
     /// Apply lateral and axial pitches after association in pixel space.
     /// Reject invalid spacing, nonfinite positions and non-increasing frames.
+    ///
+    /// # Errors
+    ///
+    /// Returns `KwaversError::InvalidInput` when a pitch is not finite and
+    /// positive, a scaled position is not finite, or frames do not strictly
+    /// increase.
     pub fn to_physical(&self, spacing: [Length; 2]) -> KwaversResult<PhysicalTrack> {
         if !spacing
             .iter()
