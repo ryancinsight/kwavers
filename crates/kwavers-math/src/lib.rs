@@ -29,7 +29,10 @@ pub use leto_ops::application::statistics::{
 };
 
 // Special functions (from leto-ops::application::special)
-pub use leto_ops::application::special::{erf, j0, j1, jn, sinc};
+pub use leto_ops::application::special::{erf, sinc};
+pub use leto_special::{
+    j0, j1, jn, spherical_bessel_j, spherical_bessel_j_sequence, spherical_bessel_y,
+};
 
 /// Normalized jinc function, `2 J₁(x)/x`, with unit value at zero.
 ///
@@ -96,20 +99,56 @@ pub use simd_safe::SimdOps;
 mod tests {
     #[test]
     fn normalized_jinc_includes_axis_null_and_signed_lobes() {
-        // Independent 80-digit J1 power series. The large-argument
-        // allowance accounts for leto-ops 0.52's asymptotic approximation.
+        // Independent high-precision references for 2 J₁(x) / x.
         for (x, expected, tolerance) in [
             (0.0, 1.0, 0.0),
             (1e-4, 0.999_999_998_75, 1e-15),
-            (1.0, 0.880_101_171_489_867, 1e-9),
-            (3.831_705_970_207_512_5, 0.0, 1e-9),
-            (5.135_622_301_840_683, -0.132_279_487_396_1, 1e-9),
-            (8.5, 0.064_263_991_452_718_52, 1e-6),
-            (40.0, 0.006_301_915_901_879_25, 1e-9),
+            (1.0, 0.880_101_171_489_867, 1e-15),
+            (3.831_705_970_207_512_5, 0.0, 1e-15),
+            (5.135_622_301_840_683, -0.132_279_487_396_1, 1e-15),
+            (8.5, 0.064_263_991_452_718_52, 1e-15),
+            (40.0, 0.006_301_915_901_879_25, 1e-15),
         ] {
             let actual = super::jinc(x);
             assert!((actual - expected).abs() <= tolerance, "x={x} got {actual}");
             assert_eq!(actual, super::jinc(-x));
+        }
+    }
+
+    #[test]
+    fn spherical_orders_match_half_integer_references() {
+        // mpmath, 100 decimal digits, sqrt(pi/(2x)) times J or Y of order n+1/2.
+        for (n, x, j, y) in [
+            (
+                26,
+                1e-6,
+                6.331_034_093_497_455e-192,
+                -2.980_227_913_743_344e195,
+            ),
+            (
+                40,
+                40.0,
+                0.022_425_190_568_663_447,
+                -0.050_888_168_299_639_72,
+            ),
+            (
+                4,
+                12.0,
+                0.023_360_406_794_505_035,
+                -0.083_246_868_761_752_05,
+            ),
+            (
+                39,
+                42.75,
+                0.036_901_266_196_143_104,
+                9.578_290_462_436_227e-6,
+            ),
+        ] {
+            let mut orders = [0.0; 41];
+            super::spherical_bessel_j_sequence(x, &mut orders);
+            assert!((super::spherical_bessel_j(n, x) / j - 1.0).abs() <= 1e-12);
+            assert!((orders[n] / j - 1.0).abs() <= 1e-12);
+            assert!((super::spherical_bessel_y(n, x) / y - 1.0).abs() <= 1e-12);
         }
     }
 }
