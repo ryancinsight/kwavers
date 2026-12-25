@@ -173,6 +173,22 @@ fn test_pstd_kappa_sinc_eliminates_homogeneous_phase_error() {
 }
 
 #[test]
+fn test_pstd_kappa_sinc_guards_above_temporal_nyquist() {
+    let v = default_validator();
+    let c0 = SOUND_SPEED_WATER_SIM;
+    let dx = v.grid.dx;
+    // Choose dt so x = 0.5 * c0 * dt * k > pi/2 at k_max = pi / dx (CFL = 1.5 > 1.0).
+    let dt = 1.5 * dx / c0;
+    let k = std::f64::consts::PI / dx;
+    let omega = c0 * k;
+    let err = v.compute_phase_error(&(), k, omega, dt).unwrap();
+    assert!(
+        err < 1e-12,
+        "modes above temporal Nyquist must be skipped instead of aliasing asin(sin(x)), got {err:.3e}"
+    );
+}
+
+#[test]
 fn test_validate_conservation_returns_feature_not_available() {
     let v = default_validator();
     let err = v

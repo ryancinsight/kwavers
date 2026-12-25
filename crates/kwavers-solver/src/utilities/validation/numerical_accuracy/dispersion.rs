@@ -91,6 +91,10 @@ impl NumericalValidator {
         for i in 1..=n_samples {
             let k_val = (i as f64 / n_samples as f64) * k_max;
             let x = 0.5 * c0 * dt * k_val;
+            if x.abs() > std::f64::consts::FRAC_PI_2 {
+                // Above temporal Nyquist: asin(sin(x)) aliases rather than inverting x.
+                continue;
+            }
             let kappa = if x.abs() < 1e-12 { 1.0 } else { x.sin() / x };
             let arg = x * kappa;
             if arg.abs() <= 1.0 {
