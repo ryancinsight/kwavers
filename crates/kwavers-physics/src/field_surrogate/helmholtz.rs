@@ -1,25 +1,28 @@
-//! Finite-difference Helmholtz residual for the focal-envelope field.
+//! Finite-difference Helmholtz residual for time-harmonic acoustic fields.
 //!
 //! In a homogeneous medium with sound speed `c0`, a time-harmonic
-//! pressure phasor `p(x, y, z)` at angular frequency `ω = 2π·f0`
-//! satisfies the homogeneous Helmholtz equation in source-free regions:
+//! pressure phasor `p(x, y, z)` (or an instantaneous harmonic snapshot)
+//! at angular frequency `ω = 2π·f0` satisfies the homogeneous Helmholtz
+//! equation in source-free regions:
 //!
 //!   ∇²p + k²p = 0,   k = ω / c0.
 //!
-//! For the focal-envelope statistics produced by a focused-bowl PSTD
-//! pulse (`p_max`, `p_min`, `p_rms`) the *envelope* approximately
-//! satisfies the same equation in the source-free interior of the
-//! grid — exactly in the linear regime, approximately under weak
-//! nonlinearity. This module computes the finite-difference Helmholtz
-//! residual `R(x, y, z) = ∇²p + k²p` so it can be:
+//! **Important (#1397):** A real peak-rarefaction *envelope* field
+//! (`|p(x)|`, such as `FocalKernel::field`) does **not** satisfy the
+//! homogeneous Helmholtz equation — for a slowly varying envelope `A`
+//! with `|∇²A| ≪ k²|A|`, the residual `R = ∇²A + k²A ≈ k²A` yields
+//! `normalised_ratio ≈ 1` even for an exact wave field. Use
+//! [`helmholtz_residual_complex_field`] on a complex pressure phasor
+//! when checking Helmholtz consistency.
+//!
+//! This module computes the finite-difference Helmholtz residual
+//! `R(x, y, z) = ∇²p + k²p` so it can be:
 //!
 //! 1. used as a soft physics-residual loss term during training of
 //!    the parameterised field-surrogate PINN
 //!    (`solver::inverse::pinn::ml::field_surrogate`), and
-//! 2. measured *on cached PSTD kernels* as a sanity check that the
-//!    cube data is Helmholtz-consistent — small residual in the
-//!    interior validates both the wave solver and the residual
-//!    formulation.
+//! 2. measured on complex/instantaneous harmonic fields as a
+//!    Helmholtz-consistency check.
 //!
 //! ## Numerical method
 //!
@@ -43,12 +46,14 @@ use kwavers_core::constants::numerical::TWO_PI;
 /// for tissue or layered media.
 pub const HELMHOLTZ_C0_WATER: f64 = kwavers_core::constants::fundamental::SOUND_SPEED_WATER_SIM;
 
-/// Compute the Helmholtz residual `R = ∇²p + k²p` at every voxel.
+/// Compute the real Helmholtz residual `R = ∇²p + k²p` at every voxel.
 ///
-/// `p` is the envelope field (e.g. the per-voxel peak rarefactional
-/// pressure stored in `FocalKernel::field`). `dx_m` is the isotropic
-/// grid spacing. `f0` is the source centre frequency in Hz; `c0` is
-/// the medium sound speed in m/s.
+/// `p` should be a real instantaneous harmonic pressure field (e.g.
+/// `cos(k·x)`). A peak-rarefaction envelope `|p(x)|` such as
+/// `FocalKernel::field` does **not** satisfy `∇²p + k²p = 0` (#1397);
+/// use [`helmholtz_residual_complex_field`] for complex phasors. `dx_m`
+/// is the isotropic grid spacing. `f0` is the source centre frequency
+/// in Hz; `c0` is the medium sound speed in m/s.
 ///
 /// The output array has the same shape as `p`. Boundary voxels (the
 /// one-cell shell on every face) are zero.
@@ -145,7 +150,9 @@ pub struct HelmholtzResidualStats {
     /// Maximum absolute envelope value (Pa) — useful for normalisation.
     pub p_max_abs: f64,
     /// Dimensionless residual ratio `rms / (k² · p_max_abs)`. Values
-    /// `≪ 1` indicate the envelope is Helmholtz-consistent.
+    /// `≪ 1` indicate that a harmonic (phasor or instantaneous) field is
+    /// Helmholtz-consistent; for a slowly varying envelope `|p|`, this
+    /// ratio approaches `1.0` even for an exact wave field (#1397).
     pub normalised_ratio: f64,
 }
 
