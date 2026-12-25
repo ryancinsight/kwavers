@@ -241,6 +241,10 @@ pub struct ShellDriveConfig {
 /// `p_sc = ρ R/r_obs·(2Ṙ² + R R̈)` is recorded on a uniform output grid.
 /// The harmonic / subharmonic / broadband content is emergent. If a step cannot
 /// meet the error tolerance, the trace ends there with `converged = false`.
+///
+/// The trace is empty, with `converged = false`, unless the drive frequency,
+/// radius, cycle count and observation distance are positive and finite, the
+/// drive amplitude is finite and `steps_per_cycle` is not zero.
 #[must_use]
 pub fn simulate_coated_bubble_emission(cfg: &ShellDriveConfig) -> BubbleEmissionTrace {
     let n_out = cfg.n_out.max(2);
@@ -255,7 +259,9 @@ pub fn simulate_coated_bubble_emission(cfg: &ShellDriveConfig) -> BubbleEmission
         collapse_count: 0,
         converged: true,
     };
-    if !(cfg.drive_freq_hz > 0.0 && cfg.r0_m > 0.0 && cfg.n_cycles > 0.0 && cfg.r_obs_m > 0.0)
+    let positive = [cfg.drive_freq_hz, cfg.r0_m, cfg.n_cycles, cfg.r_obs_m];
+    if !positive.iter().all(|x| x.is_finite() && *x > 0.0)
+        || !cfg.drive_amp_pa.as_pascals().is_finite()
         || cfg.steps_per_cycle == 0
     {
         trace.converged = false;

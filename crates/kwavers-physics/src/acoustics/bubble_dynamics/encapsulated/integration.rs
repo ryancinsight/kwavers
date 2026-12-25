@@ -22,8 +22,10 @@ use kwavers_core::error::{KwaversError, KwaversResult, PhysicsError};
 const TOLERANCE: f64 = 1e-8;
 /// Step factor after a trial that left the model domain (`R ≤ 0`, overflow).
 const FAILED_TRIAL_SCALE: f64 = 0.1;
-/// Trial steps allowed per [`ShellIntegrator::state_at`] call.
-const MAX_ATTEMPTS: usize = 100_000;
+/// Trial steps allowed while time advances by less than the longest step. The
+/// count restarts with every such advance, so it limits the work per unit of
+/// simulated time however far apart the output samples are.
+const MAX_STALLED_ATTEMPTS: usize = 1_000_000;
 
 /// Integrates one shelled bubble from rest at `t = 0` under the drive
 /// `p_ac(t)`, which is sampled at the stage times.
@@ -37,6 +39,10 @@ pub(crate) struct ShellIntegrator<'a, Model, Drive> {
     max_step: f64,
     /// Proposed next step `s`.
     step: f64,
+    /// Trials since time reached `progress_mark`.
+    stalled_attempts: usize,
+    /// Time `s` at which the trial count last restarted.
+    progress_mark: f64,
     /// Ends of the last accepted step.
     previous: Knot,
     current: Knot,
@@ -64,6 +70,8 @@ where
             velocity_scale: (params.p0 / params.rho_liquid).sqrt(),
             max_step: period / 20.0,
             step: period / 1000.0,
+            stalled_attempts: 0,
+            progress_mark: start.time,
             previous: start,
             current: start,
             system,
@@ -74,23 +82,22 @@ where
     /// back past the start of the last step.
     ///
     /// # Errors
-    /// Returns a convergence failure if the tolerance cannot be met.
+    /// Returns a convergence failure if the tolerance needs a step too short to
+    /// advance time, or so short that time has stalled.
     pub(crate) fn state_at(&mut self, t: f64) -> KwaversResult<(f64, f64)> {
-        for attempt in 0..MAX_ATTEMPTS {
-            if t <= self.current.time {
-                return Ok(self.previous.interpolate(&self.current, t));
-            }
+        while self.current.time < t {
             let start = self.current.time;
-            if start + self.step <= start {
-                return Err(convergence_failure(attempt, t - start));
+            if start + self.step <= start || self.stalled_attempts >= MAX_STALLED_ATTEMPTS {
+                return Err(convergence_failure(self.stalled_attempts, t - start));
             }
             self.try_step();
         }
-        Err(convergence_failure(MAX_ATTEMPTS, t - self.current.time))
+        Ok(self.previous.interpolate(&self.current, t))
     }
 
     /// Try one step of the proposed length and update the proposal.
     fn try_step(&mut self) {
+        self.stalled_attempts += 1;
         let Some((report, knot)) = self.trial() else {
             self.step *= FAILED_TRIAL_SCALE;
             return;
@@ -100,6 +107,10 @@ where
         if report.decision() == StepDecision::Accept {
             self.previous = self.current;
             self.current = knot;
+            if knot.time - self.progress_mark >= self.max_step {
+                self.progress_mark = knot.time;
+                self.stalled_attempts = 0;
+            }
         }
     }
 
@@ -269,6 +280,33 @@ mod tests {
             fine.state_at(end * f64::from(k) / 1000.0).unwrap();
         }
         assert_eq!(coarse.state_at(end).unwrap(), fine.state_at(end).unwrap());
+    }
+
+    #[test]
+    fn only_trials_without_progress_count_towards_the_limit() {
+        let model = ChurchModel::new(BubbleParameters::default(), ShellProperties::lipid_shell());
+        let drive = |t: f64| InstantaneousPressure::from_pascals(1.0e5 * (4.0e6 * t).sin());
+        let period = std::f64::consts::TAU / 4.0e6;
+        let with_trials_left = |trials: usize| {
+            let mut integrator = ShellIntegrator::new(&model, drive, period).unwrap();
+            integrator.stalled_attempts = MAX_STALLED_ATTEMPTS - trials;
+            integrator
+        };
+
+        // The step starts at 1/1000 period and grows at most fivefold a time,
+        // so three trials cover at most 31/1000, short of the 1/20 that
+        // restarts the count.
+        let mut stalled = with_trials_left(3);
+        assert!(stalled.state_at(period).is_err());
+        assert!(stalled.current.time < period / 20.0);
+
+        // 100 periods take at least 2000 steps, 20 times what is left here.
+        let end = 100.0 * period;
+        let mut fresh = ShellIntegrator::new(&model, drive, period).unwrap();
+        assert_eq!(
+            with_trials_left(100).state_at(end).unwrap(),
+            fresh.state_at(end).unwrap()
+        );
     }
 
     #[test]
