@@ -136,7 +136,7 @@ impl BemSolver {
                             },
                             nodes,
                             r_eval,
-                            Admissibility::STANDARD.at_wavenumber(k),
+                            Admissibility::STANDARD.at_wavenumber(k).for_element(shape),
                         );
                         (0..3)
                             .map(|m| {

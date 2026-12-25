@@ -30,6 +30,10 @@
 //! degree resolves its phase spread k·D ([`Admissibility::at_wavenumber`]);
 //! the panel is split for the wavelength only past the highest rule
 //! (k·D > `MAX_RULE_PHASE` ≈ 10, about 0.6 elements per wavelength). The
+//! 7-point rule's limit depends on the element's shape (1.155 on needles,
+//! up to 1.296 on well-shaped triangles, `triangle_rules::seven_point_phase`);
+//! callers that hold the element's `FlatTriangle` pass it
+//! ([`Admissibility::for_element`]), others get it computed per integral. The
 //! number of points of an element then grows like the rule size, about
 //! (k·D)², instead of the 7·(k·D)² of splitting at a fixed k·D, and meshes
 //! at Marburg's six elements per wavelength (k·h ≈ 1.05; Marburg 2002,
@@ -43,9 +47,13 @@
 
 use kwavers_math::fft::Complex64;
 
-use super::geometry::{add, point_to_triangle_distance, scale, triangle_characteristic_length};
+use super::geometry::{
+    add, point_to_triangle_distance, scale, triangle_characteristic_length, FlatTriangle,
+};
 use super::quadrature::{integrate_shape_weighted, QuadPoint};
-use super::triangle_rules::{rule_for_phase, MAX_RULE_PHASE};
+use super::triangle_rules::{
+    rule_for_phase, seven_point_phase, MAX_RULE_PHASE, SEVEN_POINT_NEEDLE_PHASE,
+};
 
 /// Admissibility of a sub-triangle for a smooth rule, and the rule's degree.
 #[derive(Debug, Clone, Copy)]
@@ -58,6 +66,10 @@ pub(crate) struct Admissibility {
     /// kernel: the rule of a panel of diameter D resolves k·D
     /// (`triangle_rules.rs`).
     pub(crate) wavenumber: f64,
+    /// Largest k·D of the 7-point rule on the element's shape
+    /// (`FlatTriangle::seven_point_phase`); `None` computes it from the
+    /// corners where it matters.
+    pub(crate) seven_point_phase: Option<f64>,
 }
 
 impl Admissibility {
@@ -66,6 +78,7 @@ impl Admissibility {
         ratio: 0.5,
         max_depth: 12,
         wavenumber: 0.0,
+        seven_point_phase: None,
     };
 
     /// This admissibility for a kernel with the phase e^{ikR}.
@@ -73,6 +86,16 @@ impl Admissibility {
     pub(crate) const fn at_wavenumber(self, k: f64) -> Self {
         Self {
             wavenumber: k,
+            ..self
+        }
+    }
+
+    /// This admissibility for the element `shape`, whose 7-point limit is
+    /// then not recomputed per integral.
+    #[must_use]
+    pub(crate) const fn for_element(self, shape: &FlatTriangle) -> Self {
+        Self {
+            seven_point_phase: Some(shape.seven_point_phase),
             ..self
         }
     }
@@ -85,10 +108,26 @@ impl Admissibility {
             && depth < self.max_depth
     }
 
-    /// The rule for an admissible panel of `diameter`.
+    /// The rule for an admissible panel of `diameter`; a shape left unknown
+    /// takes the 7-point rule only up to the needle limit.
     #[inline]
     pub(crate) fn rule(&self, diameter: f64) -> &'static [QuadPoint] {
-        rule_for_phase(self.wavenumber * diameter)
+        let seven_point = self.seven_point_phase.unwrap_or(SEVEN_POINT_NEEDLE_PHASE);
+        rule_for_phase(self.wavenumber * diameter, seven_point)
+    }
+
+    /// This admissibility with the 7-point limit of the element with
+    /// corners `nodes` and diameter `diameter` filled in where it is unknown
+    /// and can matter (an element no wider than the needle limit has no
+    /// panel past it).
+    fn with_shape_of(self, nodes: [[f64; 3]; 3], diameter: f64) -> Self {
+        match self.seven_point_phase {
+            None if self.wavenumber * diameter > SEVEN_POINT_NEEDLE_PHASE => Self {
+                seven_point_phase: Some(seven_point_phase(nodes)),
+                ..self
+            },
+            _ => self,
+        }
     }
 }
 
@@ -134,9 +173,12 @@ where
     D: FnMut([[f64; 3]; 3]) -> f64,
 {
     let root_diameter = triangle_characteristic_length(nodes[0], nodes[1], nodes[2]);
+    // Midpoint children are similar to the element, so they share its limit.
+    let admissibility = admissibility.with_shape_of(nodes, root_diameter);
     if !admissibility.splits(root_diameter, distance_to(nodes), 0) {
         // The whole element is admissible: one rule, no panel stack.
-        return integrate_shape_weighted(&mut kernel, nodes, admissibility.rule(root_diameter));
+        let rule = admissibility.rule(root_diameter);
+        return integrate_shape_weighted(&mut kernel, nodes, rule);
     }
     let mut out = [[Complex64::ZERO; 3]; K];
     let mut stack = Vec::with_capacity(16);

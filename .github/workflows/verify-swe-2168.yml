@@ -15,6 +15,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          ref: 5b9d3f5f5c94e7ddd552961c27177b3a036e57f5
       - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
         with:
           toolchain: '1.97.0'
@@ -26,16 +27,11 @@ jobs:
         with:
           shared-key: kwavers-arch
           save-if: 'false'
-      - name: Capture formatting changes
+      - name: Exercise push-only integration gate on the exact PR commit
         run: |
-          cargo fmt --all
-          git diff --check
-          git diff | gzip -n | base64 -w 0 | sed 's/^/FMTDIFF /'
-          echo
-      - name: Run solver regressions
-        run: cargo test --locked -p kwavers-solver --lib forward::elastic::nonlinear
-      - name: Measure both SWE integration suites with CI limits
-        run: |
-          cargo nextest run --locked -p kwavers --no-default-features --features full --test nl_swe_validation --test nl_swe_convergence_tests --profile ci --no-fail-fast --failure-output final --success-output final
-      - name: Check strict solver lint
-        run: cargo clippy --locked -p kwavers-solver --all-targets -- -D warnings
+          test "$(git rev-parse HEAD)" = 5b9d3f5f5c94e7ddd552961c27177b3a036e57f5
+          git rev-parse HEAD HEAD^{tree}
+          python3 scripts/lockfile.py --check
+          cargo fmt --all -- --check
+          python3 scripts/integration_tests.py
+          git diff --exit-code

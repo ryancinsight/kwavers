@@ -47,7 +47,7 @@ impl NonlinearElasticWaveSolver {
     /// Solves the nonlinear Burgers-like equation per x-aligned line (j, k fixed):
     ///
     /// ```text
-    /// ∂u/∂t + c(1 + β·u/u_ref) · ∂u/∂x = ν · ∂²u/∂x²
+    /// ∂u/∂t + (c + β·u/u_ref) · ∂u/∂x = ν · ∂²u/∂x²
     /// ```
     ///
     /// using Heun's method (TVD-RK2) with a **minmod** flux limiter for shock
@@ -112,7 +112,15 @@ impl NonlinearElasticWaveSolver {
         // full-field copies per timestep for the same result.
         core::mem::swap(&mut field.u_fundamental, &mut field.u_fundamental_prev);
 
-        let advance = |u_line: &mut [f64]| {
+        let line_updates = map_collect_index_with::<Adaptive, _, _>(ny * nz, |line_index| {
+            let j = line_index / nz;
+            let k = line_index % nz;
+
+            // The result line is the one buffer this design still allocates: it
+            // is returned for the write-back pass, which deliberately keeps the
+            // strided field writes out of the parallel closure.
+            let mut u_line = vec![0.0f64; nx];
+
             LINE_SCRATCH.with(|cell| {
                 let scratch = &mut *cell.borrow_mut();
                 let rhs0 = scratch_buf(&mut scratch.rhs0, nx);
@@ -120,6 +128,11 @@ impl NonlinearElasticWaveSolver {
                 let u_stage = scratch_buf(&mut scratch.u_stage, nx);
                 let slopes = scratch_buf(&mut scratch.slopes, nx);
                 let f_iface = scratch_buf(&mut scratch.f_iface, nx);
+
+                // Load x-line from previous state.
+                for i in 0..nx {
+                    u_line[i] = field.u_fundamental_prev[[i, j, k]];
+                }
 
                 // Stage 1: piecewise-linear reconstruction + minmod slopes.
                 for i in 0..nx {
@@ -187,31 +200,9 @@ impl NonlinearElasticWaveSolver {
                         u_line[i] += nu * dt * lap;
                     }
                 }
-            });
-        };
 
-        // A single x-line is already contiguous. March in the destination
-        // buffer using the same RK stages and scratch as the strided path.
-        if ny == 1 && nz == 1 {
-            if let (Some(line), Some(prev)) = (
-                field.u_fundamental.as_slice_mut(),
-                field.u_fundamental_prev.as_slice(),
-            ) {
-                line.copy_from_slice(prev);
-                advance(line);
-                return;
-            }
-        }
-
-        let line_updates = map_collect_index_with::<Adaptive, _, _>(ny * nz, |line_index| {
-            let j = line_index / nz;
-            let k = line_index % nz;
-            let mut u_line = vec![0.0f64; nx];
-            for i in 0..nx {
-                u_line[i] = field.u_fundamental_prev[[i, j, k]];
-            }
-            advance(&mut u_line);
-            (j, k, u_line)
+                (j, k, u_line)
+            })
         });
 
         for (j, k, u_line) in line_updates {

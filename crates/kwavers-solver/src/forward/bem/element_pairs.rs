@@ -39,7 +39,7 @@ pub(crate) type PairMoments = [[[Complex64; 3]; 3]; 3];
 const OUTER: Admissibility = Admissibility {
     ratio: 0.5,
     max_depth: 6,
-    wavenumber: 0.0,
+    ..Admissibility::STANDARD
 };
 
 /// How two triangles of a mesh touch, with the local vertex orders that put
@@ -199,8 +199,8 @@ fn singular_moments(
 /// element, adaptive inner rule over the trial element at every outer point.
 fn disjoint_moments(k: f64, test: &FlatTriangle, trial: &FlatTriangle) -> PairMoments {
     let (outer_rule, inner_rule) = (
-        OUTER.at_wavenumber(k),
-        Admissibility::STANDARD.at_wavenumber(k),
+        OUTER.at_wavenumber(k).for_element(test),
+        Admissibility::STANDARD.at_wavenumber(k).for_element(trial),
     );
     let separation = separation_lower_bound(test.corners, trial.corners);
     // Every outer point is at least `separation` from the trial element, so
