@@ -13,51 +13,64 @@ use crate::forward::tetrahedron::LinearTetrahedron;
 use kwavers_core::constants::numerical::TWO_PI;
 
 impl BemFemCoupler {
-    /// Solve the BEM system via rigid-scattering CFIE for the given `wavenumber`.
+    /// Solve the exterior BEM system driven by the FEM interface trace in
+    /// `bem_boundary_values` (#1421).
     ///
-    /// Updates `bem_boundary_values` at interface element indices with the
-    /// BEM surface pressure. The BEM vertices are the FEM nodes in node
-    /// order, so the pressure of interface node `g` is `p_surface[g]`
-    /// whatever order the caller listed the boundary nodes in (#1421).
+    /// Interface nodes receive Dirichlet boundary data from
+    /// `bem_boundary_values[node]`; any remaining BEM vertices receive the
+    /// Sommerfeld radiation condition. The solved surface pressure is written
+    /// back by global node index, independent of the caller's listing order.
     ///
     /// # Errors
-    /// Propagates errors from `BemSolver::solve_rigid`.
+    /// Propagates errors from `BemSolver::solve`.
     pub(crate) fn solve_bem_system(
         &mut self,
         bem_boundary_values: &mut [Complex64],
         wavenumber: f64,
     ) -> KwaversResult<()> {
-        use crate::forward::bem::field::{compute_vertex_normals, plane_wave_incident};
-
         let nv = self.bem_solver.vertices.len();
         if nv == 0 {
             return Ok(());
         }
 
         let c = self.bem_solver.config.sound_speed;
-        let f = wavenumber * c / (TWO_PI);
-        self.bem_solver.config.frequency = f;
+        self.bem_solver.config.frequency = wavenumber * c / TWO_PI;
         self.bem_solver.config.wavenumber = wavenumber;
-        self.bem_solver.config.coupling = crate::forward::bem::Coupling::Optimal;
-        // The rigid system is cached per configuration (wavenumber included),
-        // so repeated coupling iterations at one wavenumber reuse it and a new
-        // wavenumber reassembles it (kwavers #1910).
 
-        let normals = compute_vertex_normals(&self.bem_solver.vertices, &self.bem_solver.triangles);
-        let (p_inc, dp_inc_dn) = plane_wave_incident(
-            &self.bem_solver.vertices,
-            &normals,
-            [1.0, 0.0, 0.0],
-            wavenumber,
-            kwavers_math::fft::Complex64::new(1.0, 0.0),
-        );
+        let mut is_interface = vec![false; nv];
+        let mut dirichlet_bcs = Vec::with_capacity(self.interface.bem_interface_elements.len());
+        for &node in &self.interface.bem_interface_elements {
+            if node < nv && !is_interface[node] {
+                if let Some(&value) = bem_boundary_values.get(node) {
+                    is_interface[node] = true;
+                    dirichlet_bcs.push((node, value));
+                }
+            }
+        }
+        let radiation_nodes: Vec<usize> = is_interface
+            .iter()
+            .enumerate()
+            .filter_map(|(node, &used)| (!used).then_some(node))
+            .collect();
 
-        let p_surface = self.bem_solver.solve_rigid(p_inc, dp_inc_dn)?;
+        {
+            let bm = self.bem_solver.boundary_manager();
+            bm.clear();
+            if !dirichlet_bcs.is_empty() {
+                bm.add_dirichlet(dirichlet_bcs);
+            }
+            if !radiation_nodes.is_empty() {
+                bm.add_radiation(radiation_nodes);
+            }
+        }
+
+        let solution = self.bem_solver.solve(wavenumber, None)?;
 
         for &node in &self.interface.bem_interface_elements {
-            if let (Some(value), Some(&pressure)) =
-                (bem_boundary_values.get_mut(node), p_surface.get(node))
-            {
+            if let (Some(value), Ok(&pressure)) = (
+                bem_boundary_values.get_mut(node),
+                solution.boundary_pressure.get([node]),
+            ) {
                 *value = pressure;
             }
         }
