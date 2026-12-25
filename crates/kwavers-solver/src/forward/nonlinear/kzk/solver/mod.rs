@@ -67,64 +67,13 @@ pub(super) enum DiffractionOperator {
 
 impl DiffractionOperator {
     #[inline]
-    pub(super) fn apply_complex(
-        &mut self,
-        field: &mut leto::ArrayViewMut2<Complex64>,
-        step_size: f64,
-    ) {
+    pub(super) fn apply(&mut self, field: &mut Array3<Complex64>, step_size: f64) {
         match self {
-            Self::Parabolic(op) => op.apply_complex(field, step_size),
-            Self::Pade11(op) => op.apply_complex(field, step_size),
-            Self::Pade22(op) => op.apply_complex(field, step_size),
-            Self::WideAngle(op) => op.apply_complex(field, step_size),
-            Self::Broadband(_) => {
-                unreachable!("broadband diffraction must be applied through apply_full_field")
-            }
-        }
-    }
-
-    #[inline]
-    #[must_use]
-    pub(super) fn needs_full_field(&self) -> bool {
-        matches!(self, Self::Broadband(_))
-    }
-
-    #[inline]
-    pub(super) fn apply_full_field(&mut self, field: &mut Array3<Complex64>, step_size: f64) {
-        match self {
+            Self::Parabolic(op) => op.apply_full(field, step_size),
+            Self::Pade11(op) => op.apply_full(field, step_size),
+            Self::Pade22(op) => op.apply_full(field, step_size),
+            Self::WideAngle(op) => op.apply_full(field, step_size),
             Self::Broadband(op) => op.apply_complex_full(field, step_size),
-            Self::Parabolic(op) => {
-                for t in 0..field.shape()[2] {
-                    let mut slice = field
-                        .index_axis_mut::<2>(2, t)
-                        .expect("invariant: axis-2 index within retarded-time extent");
-                    op.apply_complex(&mut slice, step_size);
-                }
-            }
-            Self::Pade11(op) => {
-                for t in 0..field.shape()[2] {
-                    let mut slice = field
-                        .index_axis_mut::<2>(2, t)
-                        .expect("invariant: axis-2 index within retarded-time extent");
-                    op.apply_complex(&mut slice, step_size);
-                }
-            }
-            Self::Pade22(op) => {
-                for t in 0..field.shape()[2] {
-                    let mut slice = field
-                        .index_axis_mut::<2>(2, t)
-                        .expect("invariant: axis-2 index within retarded-time extent");
-                    op.apply_complex(&mut slice, step_size);
-                }
-            }
-            Self::WideAngle(op) => {
-                for t in 0..field.shape()[2] {
-                    let mut slice = field
-                        .index_axis_mut::<2>(2, t)
-                        .expect("invariant: axis-2 index within retarded-time extent");
-                    op.apply_complex(&mut slice, step_size);
-                }
-            }
         }
     }
 }
@@ -151,8 +100,6 @@ pub struct KZKSolver {
     /// Complex pressure field p(x,y,τ) = Re[p] + i·Im[p] at current z-plane.
     /// Re[p] is the physical pressure; Im[p] tracks diffraction phase.
     pub(super) pressure: Array3<Complex64>,
-    /// Previous complex pressure (for time derivatives in nonlinear operator)
-    pub(super) pressure_prev: Array3<Complex64>,
     /// Complex-field diffraction operator selected from the configured scheme.
     pub(super) diffraction: DiffractionOperator,
     /// Absorption operator (spectral, operates on complex waveform)
@@ -188,7 +135,6 @@ impl std::fmt::Debug for KZKSolver {
             )
             .field("absorption", &self.absorption)
             .field("nonlinear", &self.nonlinear)
-            .field("pressure_prev", &self.pressure_prev.shape())
             .field("diffraction", &self.diffraction)
             .field("sponge", &self.sponge.is_some())
             .field("phase_screen", &self.phase_screen.is_some())
@@ -246,7 +192,6 @@ impl KZKSolver {
         super::validate_config(&config)?;
 
         let pressure = Array3::<Complex64>::zeros((config.nx, config.ny, config.nt));
-        let pressure_prev = Array3::<Complex64>::zeros((config.nx, config.ny, config.nt));
 
         let diffraction = Self::build_diffraction_operator(&config);
         let absorption = KzkAbsorptionOperator::new(&config);
@@ -260,7 +205,6 @@ impl KZKSolver {
         Ok(Self {
             config,
             pressure,
-            pressure_prev,
             diffraction,
             absorption,
             nonlinear,
@@ -372,8 +316,6 @@ impl KZKSolver {
                 }
             }
         }
-
-        self.pressure_prev.assign(&self.pressure);
     }
 
     /// Set focused source plane with quadratic focusing phase.
@@ -424,7 +366,5 @@ impl KZKSolver {
                 }
             }
         }
-
-        self.pressure_prev.assign(&self.pressure);
     }
 }

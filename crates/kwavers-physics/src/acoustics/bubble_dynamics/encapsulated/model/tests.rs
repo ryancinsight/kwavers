@@ -328,3 +328,31 @@ fn test_sarkar_higher_elasticity_increases_restoring_stiffness() {
         "Higher E_s must give stronger inward restoring at R>R0: stiff={a_stiff}, soft={a_soft}"
     );
 }
+
+/// Marmottant et al. (2005): the buckling radius places σ(R₀) at the initial
+/// tension and the rupture radius ends the elastic branch at the tension of
+/// water, for whatever elasticity the model is given.
+#[test]
+fn marmottant_shell_rests_at_its_initial_tension_for_every_elasticity() {
+    let params = BubbleParameters::default();
+    for chi in [0.25, 0.5, 2.5] {
+        for sigma_initial in [0.0, 0.01, 0.036] {
+            let shell = ShellProperties {
+                sigma_initial,
+                ..ShellProperties::lipid_shell()
+            };
+            let model = MarmottantModel::new(params.clone(), shell, chi);
+            let at_rest = model.surface_tension(params.r0);
+            assert!(
+                (at_rest - sigma_initial).abs() < 1.0e-14,
+                "chi {chi}: sigma(R0) {at_rest} against {sigma_initial}"
+            );
+            let water = kwavers_core::constants::cavitation::SURFACE_TENSION_WATER;
+            let at_rupture = model.surface_tension(model.shell_properties().r_rupture);
+            assert!(
+                (at_rupture - water).abs() < 1.0e-14,
+                "chi {chi}: sigma(R_r) {at_rupture} against {water}"
+            );
+        }
+    }
+}

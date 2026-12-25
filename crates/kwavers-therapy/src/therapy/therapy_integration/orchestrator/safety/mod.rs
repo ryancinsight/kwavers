@@ -91,7 +91,8 @@ pub fn update_safety_metrics(
     let rho0 = kwavers_core::constants::fundamental::DENSITY_WATER_NOMINAL;
     let c0 = kwavers_core::constants::fundamental::SOUND_SPEED_TISSUE;
     let k_thermal = kwavers_core::constants::thermodynamic::THERMAL_CONDUCTIVITY_WATER;
-    let alpha_np_m = 0.5 * 100.0 * std::f64::consts::LN_10 / 20.0 * (acoustic_params.frequency / MHZ_TO_HZ);
+    let alpha_np_m =
+        0.5 * 100.0 * std::f64::consts::LN_10 / 20.0 * (acoustic_params.frequency / MHZ_TO_HZ);
     let i_spta = (pressure_rms * pressure_rms) / (2.0 * rho0 * c0);
     let depth_m = 0.01;
     safety_metrics.thermal_index = alpha_np_m * i_spta * depth_m * depth_m / k_thermal;

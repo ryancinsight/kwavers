@@ -21,6 +21,7 @@ serde = { version = "1.0", features = ["derive"] }
 log = "0.4"
 rand = "0.8"
 apollo = { workspace = true }
+apollo-sht = { workspace = true }
 
 [dev-dependencies]
 # Rejection assertions shared across the workspace's test modules.

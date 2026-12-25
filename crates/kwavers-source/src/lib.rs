@@ -20,7 +20,10 @@ pub use config::{
     DomainSourceParameters, EnvelopeType, FocusedBowlAperture, PulseParameters, PulseType,
     SourceModel,
 };
-pub use grid_source::{collect_grid_source_points, velocity_source_scale, GridSource, SourceMode};
+pub use grid_source::{
+    collect_grid_source_points, dp0dt_to_initial_velocity, velocity_source_scale, GridSource,
+    SourceMode,
+};
 pub use injection::SourceInjectionMode;
 pub use structs::{CompositeSource, NullSource, PointSource, TimeVaryingSource};
 pub use types::{Source, SourceEMWaveType, SourceField, SourcePolarization, SourceType};

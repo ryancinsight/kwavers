@@ -300,6 +300,49 @@ impl Source {
         let ux = extract_2d_or_3d_f64(ux0, "Initial velocity ux0")?;
         let uy = extract_2d_or_3d_f64(uy0, "Initial velocity uy0")?;
         let uz = extract_2d_or_3d_f64(uz0, "Initial velocity uz0")?;
+        Self::from_velocity_tuple(ux, uy, uz)
+    }
+
+    /// Create an irrotational initial velocity source from `dp0dt` [Pa/s].
+    ///
+    /// Uses `kwavers_source::dp0dt_to_initial_velocity` to solve
+    /// `∇·u₀ = −dp0dt / (ρ₀ c₀²)` spectrally with optional half-step grid
+    /// staggering onto k-Wave's velocity grid.
+    #[staticmethod]
+    #[pyo3(signature = (dp0dt, spacing, rho0, c0, stagger_half_step=true))]
+    fn from_dp0dt(
+        dp0dt: &Bound<'_, PyAny>,
+        spacing: (f64, f64, f64),
+        rho0: f64,
+        c0: f64,
+        stagger_half_step: bool,
+    ) -> PyResult<Self> {
+        if rho0 <= 0.0 || !rho0.is_finite() {
+            return Err(PyValueError::new_err("rho0 must be finite and positive"));
+        }
+        if c0 <= 0.0 || !c0.is_finite() {
+            return Err(PyValueError::new_err("c0 must be finite and positive"));
+        }
+        if spacing.0 <= 0.0 || spacing.1 <= 0.0 || spacing.2 <= 0.0 {
+            return Err(PyValueError::new_err("grid spacing must be positive"));
+        }
+        let dp0dt_arr = extract_2d_or_3d_f64(dp0dt, "Initial pressure derivative dp0dt")?;
+        if dp0dt_arr.iter().all(|&v| v == 0.0) {
+            return Err(PyValueError::new_err("dp0dt is all zeros"));
+        }
+        let (ux, uy, uz) = kwavers_source::dp0dt_to_initial_velocity(
+            &dp0dt_arr,
+            [spacing.0, spacing.1, spacing.2],
+            rho0,
+            c0,
+            stagger_half_step,
+        );
+        Self::from_velocity_tuple(ux, uy, uz)
+    }
+}
+
+impl Source {
+    fn from_velocity_tuple(ux: Array3<f64>, uy: Array3<f64>, uz: Array3<f64>) -> PyResult<Self> {
         if uy.shape() != ux.shape() || uz.shape() != ux.shape() {
             return Err(PyValueError::new_err(format!(
                 "Initial velocity component shapes must match: ux0={:?}, uy0={:?}, uz0={:?}",

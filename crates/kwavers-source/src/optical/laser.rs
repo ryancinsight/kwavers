@@ -60,10 +60,17 @@ impl GaussianLaser {
         // Normalize beam direction once at construction.
         let dir_norm = direction
             .2
-            .mul_add(direction.2, direction.0.mul_add(direction.0, direction.1 * direction.1))
+            .mul_add(
+                direction.2,
+                direction.0.mul_add(direction.0, direction.1 * direction.1),
+            )
             .sqrt();
         let direction = if dir_norm > 0.0 {
-            (direction.0 / dir_norm, direction.1 / dir_norm, direction.2 / dir_norm)
+            (
+                direction.0 / dir_norm,
+                direction.1 / dir_norm,
+                direction.2 / dir_norm,
+            )
         } else {
             (0.0, 0.0, 1.0)
         };

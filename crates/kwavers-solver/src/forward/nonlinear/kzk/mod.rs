@@ -60,6 +60,8 @@ pub mod shock_capturing;
 pub mod solver;
 pub mod spectral_helpers;
 pub mod sponge;
+pub mod transverse_diffraction;
+mod transverse_lanes;
 pub mod validation;
 pub mod wide_angle_diffraction;
 
@@ -94,7 +96,8 @@ pub enum DiffractionScheme {
     /// Exact dispersive diffraction using per-harmonic angular spectrum.
     /// Applies H(k_T, ω_k) = exp(i(kz(ω_k)−k(ω_k))Δz) for each temporal
     /// Fourier mode independently. Eliminates harmonic phase-velocity errors
-    /// at the cost of O(nt/2) extra 2-D FFTs per diffraction step.
+    /// at the cost of a temporal transform pair per waveform and a factor per
+    /// mode and bin in each diffraction step.
     /// Required for broadband pulses (bandwidth > ~20% of centre frequency)
     /// or when 3rd-harmonic accuracy matters.
     Broadband,

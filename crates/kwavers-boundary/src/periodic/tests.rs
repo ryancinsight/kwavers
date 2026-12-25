@@ -137,7 +137,8 @@ fn test_bloch_periodic() {
     assert!(boundary.wrap_x(real_field.view_mut()).is_err());
 
     // Complex Bloch–Floquet wrapping is unitary: ghost_right = p[1]*exp(+iφ), ghost_left = p[n-2]*exp(-iφ).
-    let mut complex_field = Array3::from_elem((10, 5, 5), kwavers_math::fft::Complex64::new(0.0, 0.0));
+    let mut complex_field =
+        Array3::from_elem((10, 5, 5), kwavers_math::fft::Complex64::new(0.0, 0.0));
     complex_field[[1, 2, 2]] = kwavers_math::fft::Complex64::new(1.0, 0.0);
     complex_field[[8, 2, 2]] = kwavers_math::fft::Complex64::new(1.0, 0.0);
     boundary.apply_complex_spatial(&mut complex_field);
@@ -152,7 +153,8 @@ fn test_bloch_periodic() {
 
 #[test]
 fn test_antiperiodic_real_bloch() {
-    let config = PeriodicConfig::new(true, false, false).with_bloch_phase([std::f64::consts::PI, 0.0, 0.0]);
+    let config =
+        PeriodicConfig::new(true, false, false).with_bloch_phase([std::f64::consts::PI, 0.0, 0.0]);
     let boundary = PeriodicBoundaryCondition::new(config).unwrap();
     let mut field = Array3::<f64>::zeros((10, 5, 5));
     field[[1, 2, 2]] = 2.5;

@@ -26,8 +26,8 @@
 use std::f64::consts::PI;
 
 use kwavers_math::fft::Complex64;
-use leto::{Array2, ArrayViewMut2};
-use moirai_parallel::{enumerate_mut_with, Adaptive};
+use leto::{Array2, Array3};
+use moirai_parallel::{for_each_chunk_mut_enumerated_with, Adaptive};
 
 /// Raised-cosine sponge window applied at each transverse boundary.
 #[derive(Debug)]
@@ -68,31 +68,26 @@ impl SpongeLayer {
         taper
     }
 
-    /// Apply the sponge layer in place with no hot-path allocation.
+    /// Taper every retarded-time sample of the field in place.
     ///
     /// # Panics
     ///
-    /// Panics when the sponge window is not standard-layout, the field
-    /// view yields no indexed iterator, or the field outruns the window,
-    /// which violates the operator's layout invariant.
-    pub fn apply(&self, field: &mut ArrayViewMut2<Complex64>) {
+    /// Panics when the transverse shapes differ or the field is not
+    /// standard-layout.
+    pub fn apply(&self, field: &mut Array3<Complex64>) {
+        let [nx, ny, nt] = field.shape();
+        assert_eq!([nx, ny], self.window.shape(), "KZK sponge field shape");
         let window = self
             .window
             .as_slice()
             .expect("invariant: sponge window is standard-layout");
-        if let Some(field_values) = field.as_mut_slice() {
-            enumerate_mut_with::<Adaptive, _, _>(field_values, |idx, value| {
-                *value *= window[idx];
-            });
-        } else {
-            for (([_, _], value), &weight) in field
-                .reborrow()
-                .indexed_iter_mut()
-                .expect("invariant: 2-D field view yields indexed iterator")
-                .zip(window.iter())
-            {
-                *value *= weight;
+        let values = field
+            .as_slice_mut()
+            .expect("invariant: KZK field is standard-layout");
+        for_each_chunk_mut_enumerated_with::<Adaptive, _, _>(values, nt, |mode, series| {
+            for value in series {
+                *value *= window[mode];
             }
-        }
+        });
     }
 }

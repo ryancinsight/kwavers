@@ -286,7 +286,11 @@ impl MechanicalIndexCalculator {
         let mut results = self
             .calculate_depth_profile(pressure_field, depth_axis, plane_depths)?
             .into_iter();
-        let first = results.next().expect("nonempty profile validated");
+        let Some(first) = results.next() else {
+            return Err(KwaversError::InvalidInput(
+                "Mechanical index depth profile is empty".to_owned(),
+            ));
+        };
         Ok(results.fold(first, |best, candidate| {
             if candidate.mi > best.mi {
                 candidate

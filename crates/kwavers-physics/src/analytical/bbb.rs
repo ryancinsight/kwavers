@@ -161,7 +161,11 @@ pub fn ceus_backscatter_signal_from_number_density_typed(
     sigma_bs_m2: f64,
     thickness: aequitas::systems::si::quantities::Length<f64>,
 ) -> Vec<f64> {
-    ceus_backscatter_signal_from_number_density(number_density_m3, sigma_bs_m2, thickness.into_base())
+    ceus_backscatter_signal_from_number_density(
+        number_density_m3,
+        sigma_bs_m2,
+        thickness.into_base(),
+    )
 }
 
 /// # Reference

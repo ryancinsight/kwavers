@@ -337,8 +337,10 @@ fn abdominal_properties(
     let c_organ = organ_reference_speed(anatomy);
     let mut speed = Array2::<f64>::from_elem((nx, ny), SOUND_SPEED_AIR);
     let db_cm_to_np_m = 100.0 * std::f64::consts::LN_10 / 20.0;
-    let mut attenuation =
-        Array2::<f64>::from_elem((nx, ny), ABDOM_DEFAULT_ATTENUATION_DB_CM_MHZ * db_cm_to_np_m);
+    let mut attenuation = Array2::<f64>::from_elem(
+        (nx, ny),
+        ABDOM_DEFAULT_ATTENUATION_DB_CM_MHZ * db_cm_to_np_m,
+    );
     let mut body = Array2::<bool>::from_elem((nx, ny), false);
     let mut organ = Array2::<bool>::from_elem((nx, ny), false);
     let mut target = Array2::<bool>::from_elem((nx, ny), false);

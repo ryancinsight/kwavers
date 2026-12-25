@@ -454,6 +454,13 @@ DUCK_TYPES: dict[tuple[str, str, str], str] = {
     ("Source", "from_initial_pressure", "p0"): "Float64Array",
     ("Source", "from_initial_displacement", "field"): "Float64Array",
     ("Source", "from_mask", "signal"): "Float64Array",
+    # from_initial_velocity / from_dp0dt read every PyAny argument through
+    # extract_2d_or_3d_f64, which accepts only 2D or 3D float64 ndarrays
+    # (src/source_py/mod.rs).
+    ("Source", "from_initial_velocity", "ux0"): "Float64Array",
+    ("Source", "from_initial_velocity", "uy0"): "Float64Array",
+    ("Source", "from_initial_velocity", "uz0"): "Float64Array",
+    ("Source", "from_dp0dt", "dp0dt"): "Float64Array",
     # Medium heterogeneous constructor: alpha_power accepts a scalar float
     # (broadcast to the grid) or a 3D f64 array matching sound_speed shape;
     # anything else errors (src/medium_py/mod.rs).

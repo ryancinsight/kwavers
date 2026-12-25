@@ -93,6 +93,10 @@ proteus = { workspace = true }
 tracing-subscriber.workspace = true
 
 [[bench]]
+name = "kzk_step"
+harness = false
+
+[[bench]]
 name = "westervelt_step"
 harness = false
 

@@ -1,205 +1,234 @@
 //! CDF (Cohen-Daubechies-Feauveau) biorthogonal wavelet transform and filter bank.
 //!
 //! CDF wavelets are symmetric and biorthogonal, commonly used in image
-//! compression (e.g., JPEG2000 uses CDF 9/7).
+//! compression (e.g., JPEG2000 uses CDF 5/3 lossless and CDF 9/7 lossy).
+//!
+//! Uses exact lifting factorizations (Daubechies & Sweldens 1998) for
+//! machine-precision invertibility on all lengths `n >= 2` (trailing sample
+//! passed through on odd lengths to match Haar and Daubechies).
 //!
 //! References:
 //! - Cohen, Daubechies & Feauveau (1992): "Biorthogonal bases of compactly supported wavelets"
+//! - Daubechies & Sweldens (1998): "Factoring wavelet transforms into lifting steps"
 
 use kwavers_core::error::KwaversResult;
 use leto::Array3;
 
 use super::core::WaveletTransform;
 
+// CDF 9/7 lifting constants (JPEG2000 Part 1, Daubechies & Sweldens 1998).
+const CDF97_ALPHA: f64 = -1.586134342059924;
+const CDF97_BETA: f64 = -0.052980118572961;
+const CDF97_GAMMA: f64 = 0.882911075530934;
+const CDF97_DELTA: f64 = 0.443506852043971;
+const CDF97_K: f64 = 1.230174104914001;
+
 impl WaveletTransform {
-    /// CDF biorthogonal wavelet forward transform.
+    /// CDF biorthogonal wavelet forward transform (multi-level separable 3D).
     /// # Errors
     /// - Returns [`Err`] if an internal constraint is violated.
     ///
-    pub(super) fn cdf_forward(data: &mut Array3<f64>, p: usize, q: usize) -> KwaversResult<()> {
-        // Get CDF filter coefficients
-        let (h_analysis, g_analysis) = Self::cdf_coefficients(p, q);
-
-        let [nx, ny, nz] = data.shape();
-
-        // Apply 3D separable transform
-        for j in 0..ny {
-            for k in 0..nz {
-                let mut row: Vec<f64> = (0..nx).map(|i| data[[i, j, k]]).collect();
-                Self::apply_wavelet_1d(&mut row, &h_analysis, &g_analysis);
-                for (i, val) in row.iter().enumerate() {
-                    data[[i, j, k]] = *val;
-                }
+    pub(super) fn cdf_forward(
+        data: &mut Array3<f64>,
+        p: usize,
+        q: usize,
+        levels: usize,
+    ) -> KwaversResult<()> {
+        Self::apply_separable_3d_forward(data, levels, |line| {
+            if p == 9 && q == 7 {
+                Self::cdf97_forward_1d(line);
+            } else {
+                // Exact Le Gall 5/3 lifting for CDF(5, 3) and invertible fallback
+                Self::cdf53_forward_1d(line);
             }
-        }
-
-        for i in 0..nx {
-            for k in 0..nz {
-                let mut col: Vec<f64> = (0..ny).map(|j| data[[i, j, k]]).collect();
-                Self::apply_wavelet_1d(&mut col, &h_analysis, &g_analysis);
-                for (j, val) in col.iter().enumerate() {
-                    data[[i, j, k]] = *val;
-                }
-            }
-        }
-
-        for i in 0..nx {
-            for j in 0..ny {
-                let mut depth: Vec<f64> = (0..nz).map(|k| data[[i, j, k]]).collect();
-                Self::apply_wavelet_1d(&mut depth, &h_analysis, &g_analysis);
-                for (k, val) in depth.iter().enumerate() {
-                    data[[i, j, k]] = *val;
-                }
-            }
-        }
-
+        });
         Ok(())
     }
 
-    /// CDF wavelet inverse transform.
+    /// CDF wavelet inverse transform (multi-level separable 3D).
     /// # Errors
     /// - Returns [`Err`] if an internal constraint is violated.
     ///
-    pub(super) fn cdf_inverse(coeffs: &mut Array3<f64>, p: usize, q: usize) -> KwaversResult<()> {
-        // Get CDF synthesis filters
-        let (h_synthesis, g_synthesis) = Self::cdf_synthesis_coefficients(p, q);
-
-        let [nx, ny, nz] = coeffs.shape();
-
-        // Inverse transform (reverse order)
-        for i in 0..nx {
-            for j in 0..ny {
-                let mut depth: Vec<f64> = (0..nz).map(|k| coeffs[[i, j, k]]).collect();
-                Self::apply_inverse_wavelet_1d(&mut depth, &h_synthesis, &g_synthesis);
-                for (k, val) in depth.iter().enumerate() {
-                    coeffs[[i, j, k]] = *val;
-                }
+    pub(super) fn cdf_inverse(
+        coeffs: &mut Array3<f64>,
+        p: usize,
+        q: usize,
+        levels: usize,
+    ) -> KwaversResult<()> {
+        Self::apply_separable_3d_inverse(coeffs, levels, |line| {
+            if p == 9 && q == 7 {
+                Self::cdf97_inverse_1d(line);
+            } else {
+                Self::cdf53_inverse_1d(line);
             }
-        }
-
-        for i in 0..nx {
-            for k in 0..nz {
-                let mut col: Vec<f64> = (0..ny).map(|j| coeffs[[i, j, k]]).collect();
-                Self::apply_inverse_wavelet_1d(&mut col, &h_synthesis, &g_synthesis);
-                for (j, val) in col.iter().enumerate() {
-                    coeffs[[i, j, k]] = *val;
-                }
-            }
-        }
-
-        for j in 0..ny {
-            for k in 0..nz {
-                let mut row: Vec<f64> = (0..nx).map(|i| coeffs[[i, j, k]]).collect();
-                Self::apply_inverse_wavelet_1d(&mut row, &h_synthesis, &g_synthesis);
-                for (i, val) in row.iter().enumerate() {
-                    coeffs[[i, j, k]] = *val;
-                }
-            }
-        }
-
+        });
         Ok(())
     }
 
-    /// Get CDF p/q analysis filter coefficients.
-    pub(super) fn cdf_coefficients(p: usize, q: usize) -> (Vec<f64>, Vec<f64>) {
-        // CDF 5/3 (used in lossless JPEG2000)
-        if p == 5 && q == 3 {
-            let h = vec![-0.125, 0.25, 0.75, 0.25, -0.125];
-            let g = vec![-0.5, 1.0, -0.5];
-            return (h, g);
+    /// Forward Le Gall 5/3 lifting on the leading even prefix of `signal`.
+    /// Trailing sample (for odd lengths) is passed through untouched.
+    fn cdf53_forward_1d(signal: &mut [f64]) {
+        let half = signal.len() / 2;
+        if half == 0 {
+            return;
+        }
+        let mut even: Vec<f64> = (0..half).map(|i| signal[2 * i]).collect();
+        let mut odd: Vec<f64> = (0..half).map(|i| signal[2 * i + 1]).collect();
+
+        // Predict: d[i] = odd[i] - 0.5 * (even[i] + even[i+1]) with symmetric reflection
+        for i in 0..half {
+            let next = even[(i + 1).min(half - 1)];
+            odd[i] -= 0.5 * (even[i] + next);
+        }
+        // Update: s[i] = even[i] + 0.25 * (d[i-1] + d[i]) with symmetric reflection
+        for i in 0..half {
+            let prev = odd[i.saturating_sub(1)];
+            even[i] += 0.25 * (prev + odd[i]);
         }
 
-        // CDF 9/7 (used in lossy JPEG2000)
-        if p == 9 && q == 7 {
-            let h = vec![
-                0.026748757411,
-                -0.016864118443,
-                -0.078223266529,
-                0.266864118443,
-                0.602949018236,
-                0.266864118443,
-                -0.078223266529,
-                -0.016864118443,
-                0.026748757411,
-            ];
-            let g = vec![
-                0.045635881557,
-                -0.028771763114,
-                -0.295635881557,
-                0.557543526229,
-                -0.295635881557,
-                -0.028771763114,
-                0.045635881557,
-            ];
-            return (h, g);
-        }
-
-        // Default to simple coefficients
-        (vec![0.5, 1.0, 0.5], vec![-0.5, 1.0, -0.5])
+        signal[0..half].copy_from_slice(&even);
+        signal[half..2 * half].copy_from_slice(&odd);
     }
 
-    /// Get CDF biorthogonal synthesis (dual) filter coefficients.
+    /// Inverse Le Gall 5/3 lifting on the leading even prefix of `coeffs`.
+    fn cdf53_inverse_1d(coeffs: &mut [f64]) {
+        let half = coeffs.len() / 2;
+        if half == 0 {
+            return;
+        }
+        let mut even: Vec<f64> = coeffs[0..half].to_vec();
+        let mut odd: Vec<f64> = coeffs[half..2 * half].to_vec();
+
+        // Undo update
+        for i in 0..half {
+            let prev = odd[i.saturating_sub(1)];
+            even[i] -= 0.25 * (prev + odd[i]);
+        }
+        // Undo predict
+        for i in 0..half {
+            let next = even[(i + 1).min(half - 1)];
+            odd[i] += 0.5 * (even[i] + next);
+        }
+
+        for i in 0..half {
+            coeffs[2 * i] = even[i];
+            coeffs[2 * i + 1] = odd[i];
+        }
+    }
+
+    /// Forward CDF 9/7 lifting on the leading even prefix of `signal`.
+    /// Trailing sample (for odd lengths) is passed through untouched.
+    fn cdf97_forward_1d(signal: &mut [f64]) {
+        let half = signal.len() / 2;
+        if half == 0 {
+            return;
+        }
+        let mut even: Vec<f64> = (0..half).map(|i| signal[2 * i]).collect();
+        let mut odd: Vec<f64> = (0..half).map(|i| signal[2 * i + 1]).collect();
+
+        for i in 0..half {
+            let next = even[(i + 1).min(half - 1)];
+            odd[i] += CDF97_ALPHA * (even[i] + next);
+        }
+        for i in 0..half {
+            let prev = odd[i.saturating_sub(1)];
+            even[i] += CDF97_BETA * (prev + odd[i]);
+        }
+        for i in 0..half {
+            let next = even[(i + 1).min(half - 1)];
+            odd[i] += CDF97_GAMMA * (even[i] + next);
+        }
+        for i in 0..half {
+            let prev = odd[i.saturating_sub(1)];
+            even[i] += CDF97_DELTA * (prev + odd[i]);
+        }
+        let inv_k = CDF97_K.recip();
+        for i in 0..half {
+            even[i] *= CDF97_K;
+            odd[i] *= inv_k;
+        }
+
+        signal[0..half].copy_from_slice(&even);
+        signal[half..2 * half].copy_from_slice(&odd);
+    }
+
+    /// Inverse CDF 9/7 lifting on the leading even prefix of `coeffs`.
+    fn cdf97_inverse_1d(coeffs: &mut [f64]) {
+        let half = coeffs.len() / 2;
+        if half == 0 {
+            return;
+        }
+        let mut even: Vec<f64> = coeffs[0..half].to_vec();
+        let mut odd: Vec<f64> = coeffs[half..2 * half].to_vec();
+
+        let inv_k = CDF97_K.recip();
+        for i in 0..half {
+            even[i] *= inv_k;
+            odd[i] *= CDF97_K;
+        }
+        for i in 0..half {
+            let prev = odd[i.saturating_sub(1)];
+            even[i] -= CDF97_DELTA * (prev + odd[i]);
+        }
+        for i in 0..half {
+            let next = even[(i + 1).min(half - 1)];
+            odd[i] -= CDF97_GAMMA * (even[i] + next);
+        }
+        for i in 0..half {
+            let prev = odd[i.saturating_sub(1)];
+            even[i] -= CDF97_BETA * (prev + odd[i]);
+        }
+        for i in 0..half {
+            let next = even[(i + 1).min(half - 1)];
+            odd[i] -= CDF97_ALPHA * (even[i] + next);
+        }
+
+        for i in 0..half {
+            coeffs[2 * i] = even[i];
+            coeffs[2 * i + 1] = odd[i];
+        }
+    }
+
+    /// Apply 1D orthogonal wavelet transform using circular filter bank.
     ///
-    /// Uses the alternating-sign dual construction `h̃[n] = (-1)^n g[n]`,
-    /// `g̃[n] = (-1)^(n+1) h[n]` (Cohen, Daubechies & Feauveau 1992) rather than
-    /// time-reversing the analysis filters (which is valid only for orthogonal
-    /// wavelets).
-    pub(super) fn cdf_synthesis_coefficients(p: usize, q: usize) -> (Vec<f64>, Vec<f64>) {
-        if p == 5 && q == 3 {
-            // Exact biorthogonal dual pair for CDF 5/3 (lossless JPEG2000)
-            let h_syn = vec![0.5, 1.0, 0.5];
-            let g_syn = vec![-0.125, -0.25, 0.75, -0.25, -0.125];
-            return (h_syn, g_syn);
-        }
-        let (h, g) = Self::cdf_coefficients(p, q);
-        let h_syn: Vec<f64> = g
-            .iter()
-            .enumerate()
-            .map(|(n, &v)| if n % 2 == 0 { v } else { -v })
-            .collect();
-        let g_syn: Vec<f64> = h
-            .iter()
-            .enumerate()
-            .map(|(n, &v)| if n % 2 == 0 { -v } else { v })
-            .collect();
-        (h_syn, g_syn)
-    }
-
-    /// Apply 1D wavelet transform using filter bank.
+    /// Transforms the leading even prefix `0..2*(n/2)` and leaves any trailing
+    /// sample untouched for odd lengths (matching Haar).
     pub(super) fn apply_wavelet_1d(signal: &mut [f64], h: &[f64], g: &[f64]) {
         let n = signal.len();
         if n < 2 {
             return;
         }
 
-        let mut approx = vec![0.0; n / 2];
-        let mut detail = vec![0.0; n / 2];
+        let half = n / 2;
+        let m = 2 * half;
+        let mut approx = vec![0.0; half];
+        let mut detail = vec![0.0; half];
 
-        // Convolve with lowpass and highpass filters, then downsample
-        for i in 0..n / 2 {
+        for i in 0..half {
             let mut sum_h = 0.0;
             let mut sum_g = 0.0;
 
             for (k, &h_k) in h.iter().enumerate() {
-                let idx = (2 * i + k) % n;
-                sum_h += h_k * signal[idx];
+                sum_h += h_k * signal[(2 * i + k) % m];
             }
 
             for (k, &g_k) in g.iter().enumerate() {
-                let idx = (2 * i + k) % n;
-                sum_g += g_k * signal[idx];
+                sum_g += g_k * signal[(2 * i + k) % m];
             }
 
             approx[i] = sum_h;
             detail[i] = sum_g;
         }
 
-        // Store results: approximation in first half, details in second half
-        signal[0..n / 2].copy_from_slice(&approx);
-        signal[n / 2..].copy_from_slice(&detail);
+        signal[0..half].copy_from_slice(&approx);
+        signal[half..m].copy_from_slice(&detail);
     }
 
-    /// Apply 1D inverse wavelet transform.
+    /// Apply 1D inverse orthogonal wavelet transform (exact transpose of
+    /// [`Self::apply_wavelet_1d`]).
+    ///
+    /// Transforms the leading even prefix `0..2*(n/2)` and leaves any trailing
+    /// sample untouched for odd lengths (matching Haar).
     pub(super) fn apply_inverse_wavelet_1d(coeffs: &mut [f64], h: &[f64], g: &[f64]) {
         let n = coeffs.len();
         if n < 2 {
@@ -207,31 +236,22 @@ impl WaveletTransform {
         }
 
         let half = n / 2;
-        let mut reconstructed = vec![0.0; n];
+        let m = 2 * half;
+        let mut reconstructed = vec![0.0; m];
 
-        // Upsample and convolve
-        for (i, recon_val) in reconstructed.iter_mut().enumerate().take(n) {
-            let mut sum = 0.0;
+        for i in 0..half {
+            let a = coeffs[i];
+            let d = coeffs[half + i];
 
-            // Contribution from approximation coefficients
             for (k, &h_k) in h.iter().enumerate() {
-                let idx = if i >= k { (i - k) / 2 } else { (n + i - k) / 2 } % half;
-                if (i + (h.len()) - k).is_multiple_of(2) {
-                    sum += h_k * coeffs[idx];
-                }
+                reconstructed[(2 * i + k) % m] += h_k * a;
             }
 
-            // Contribution from detail coefficients
             for (k, &g_k) in g.iter().enumerate() {
-                let idx = if i >= k { (i - k) / 2 } else { (n + i - k) / 2 } % half;
-                if (i + (g.len()) - k).is_multiple_of(2) {
-                    sum += g_k * coeffs[half + idx];
-                }
+                reconstructed[(2 * i + k) % m] += g_k * d;
             }
-
-            *recon_val = sum;
         }
 
-        coeffs.copy_from_slice(&reconstructed);
+        coeffs[0..m].copy_from_slice(&reconstructed);
     }
 }
