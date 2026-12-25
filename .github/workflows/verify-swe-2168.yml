@@ -1,49 +1,57 @@
-name: Check nonlinear SWE on the hosted test profile
+name: Verify Kwavers registry checksums and package sources
 on:
   push:
     branches: ['verify/swe-2168-march']
 permissions:
   contents: read
 jobs:
-  swe:
+  audit:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    env:
-      CARGO_INCREMENTAL: '0'
-      CARGO_BUILD_JOBS: '3'
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          ref: 84600e6a24ac9077a177e988de39a68e8fef2c3b
-      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
-        with:
-          toolchain: '1.97.0'
-          components: rustfmt, clippy
-      - uses: taiki-e/install-action@ea4c0b50b0d394ee91c5bb68a6a295b0556feb8e
-        with:
-          tool: nextest
-      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
-        with:
-          shared-key: kwavers-arch
-          save-if: 'false'
-      - name: Exercise push-only integration gate on the exact PR commit
+          ref: 7888426c9b7ee1296759081ce203dbfdbe579b60
+      - name: Compare each indexed tarball to the reviewed commit
         run: |
-          test "$(git rev-parse HEAD)" = 84600e6a24ac9077a177e988de39a68e8fef2c3b
-          git rev-parse HEAD HEAD^{tree}
-          python3 scripts/lockfile.py --check
-          python3 scripts/integration_tests.py
-          git diff --exit-code
-      - name: Run affected solver tests
-        if: always()
-        run: cargo test --locked -p kwavers-solver --lib -- forward::elastic::nonlinear forward::hybrid::bem_fem_coupling utilities::validation::numerical_accuracy dp0dt
-      - name: Check strict solver Clippy
-        if: always()
-        run: cargo clippy --locked -p kwavers-solver --all-targets -- -D warnings
-      - name: Check formatting and report any inherited drift
-        if: always()
-        run: |
-          cargo fmt --all
-          git diff | gzip -n | base64 -w 0 | sed 's/^/FMTDIFF /'
-          echo
-          git diff --exit-code
+          test "$(git rev-parse HEAD)" = 7888426c9b7ee1296759081ce203dbfdbe579b60
+          python3 - <<'PY'
+          import hashlib, io, tarfile, json, time, tomllib, urllib.request
+          import subprocess, pathlib
+          cohort = {"kwavers-core":"6.0.0","kwavers-math":"6.0.0","kwavers-signal":"6.0.0","kwavers-grid":"6.0.0","kwavers-field":"6.0.0","kwavers-medium":"7.0.0","kwavers-mesh":"6.0.0","kwavers-boundary":"6.0.0","kwavers-source":"6.0.0","kwavers-receiver":"6.0.0","kwavers-transducer":"7.0.0","kwavers-imaging":"6.0.0","kwavers-physics":"7.0.0","kwavers-solver":"7.0.0"}
+          def fetch(url):
+              for attempt in range(4):
+                  try:
+                      with urllib.request.urlopen(url, timeout=25) as r:
+                          return r.read()
+                  except OSError:
+                      if attempt == 3:
+                          raise
+                      time.sleep(3 * 2**attempt)
+          for name, version in cohort.items():
+              base = name + '-' + version
+              source = pathlib.Path('crates') / name
+              data = fetch('https://index.crates.io/kw/av/' + name)
+              row, = [j for line in data.splitlines() if (j := json.loads(line))['vers'] == version]
+              assert not row['yanked'] and row['name'] == name, row
+              blob = fetch('https://static.crates.io/crates/' + name + '/' + base + '.crate')
+              digest = hashlib.sha256(blob).hexdigest()
+              assert digest == row['cksum']
+              with tarfile.open(fileobj=io.BytesIO(blob),mode='r:gz') as tar:
+                  def read(rel):
+                      return tar.extractfile(base + '/' + str(rel)).read()
+                  vcs = json.loads(read('.cargo_vcs_info.json'))
+                  assert vcs['git']['sha1'] == '7888426c9b7ee1296759081ce203dbfdbe579b60', vcs
+              assert not vcs['git'].get('dirty',False)
+                  assert vcs['path_in_vcs'] == str(source)
+                  manifest = tomllib.loads(read('Cargo.toml').decode())['package']
+                  assert manifest['name'] == name and manifest['version'] == version
+                  assert read('Cargo.toml.orig') == (source/'Cargo.toml').read_bytes()
+                  files = subprocess.check_output(['git','ls-files',str(source/'src')],text=True).splitlines()
+                  assert files
+                  for f in files:
+                      p = pathlib.Path(f)
+                      assert read(p.relative_to(source)) == p.read_bytes(), f
+                  print(base, digest, 'unyanked, verified', len(files), 'files at',vcs['git']['sha1'],flush=True)
+          PY
