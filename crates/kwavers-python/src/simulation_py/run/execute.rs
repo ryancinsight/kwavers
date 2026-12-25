@@ -89,7 +89,8 @@ impl Simulation {
             &self.grid.inner,
             self.sensor.as_ref(),
             self.transducer_sensor.as_ref(),
-        );
+        )
+        .map_err(kwavers_error_to_py)?;
 
         let transducer_ordered_indices = self
             .transducer_sensor

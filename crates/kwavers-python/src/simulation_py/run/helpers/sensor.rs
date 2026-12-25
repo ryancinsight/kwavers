@@ -1,4 +1,5 @@
 use aequitas::systems::si::units::Meter;
+use kwavers_core::error::{KwaversError, KwaversResult, ValidationError};
 use kwavers_grid::Grid as KwaversGrid;
 
 use super::super::super::Simulation;
@@ -7,11 +8,17 @@ use crate::transducer_array_py::TransducerArray2D;
 
 impl Simulation {
     /// Build a 3D sensor mask from sensor or transducer array settings.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`KwaversError::Validation`] when a point sensor position is
+    /// non-finite or maps outside the grid bounds `[0, n-1]` after subtracting
+    /// `grid.origin`.
     pub(crate) fn create_sensor_mask(
         grid: &KwaversGrid,
         sensor: Option<&Sensor>,
         transducer: Option<&TransducerArray2D>,
-    ) -> leto::Array3<bool> {
+    ) -> KwaversResult<leto::Array3<bool>> {
         let nx = grid.nx;
         let ny = grid.ny;
         let nz = grid.nz;
@@ -48,36 +55,60 @@ impl Simulation {
                     }
                 }
             }
-            return mask;
+            return Ok(mask);
         }
 
         let sensor =
             sensor.expect("Simulation must have either a Sensor or TransducerArray2D sensor");
 
         if let Some(ref mask) = sensor.mask {
-            return mask.clone();
+            return Ok(mask.clone());
         }
 
         let mut mask = leto::Array3::<bool>::from_elem((nx, ny, nz), false);
 
         if sensor.sensor_type == "grid" {
             mask.fill(true);
-            return mask;
+            return Ok(mask);
         }
 
         let (lx, ly, lz) = grid.physical_size();
-        let pos = sensor.position.unwrap_or([lx * 0.5, ly * 0.5, lz * 0.5]);
+        let pos = sensor.position.unwrap_or([
+            grid.origin[0] + lx * 0.5,
+            grid.origin[1] + ly * 0.5,
+            grid.origin[2] + lz * 0.5,
+        ]);
 
-        let ix = (pos[0] / grid.dx).round() as isize;
-        let iy = (pos[1] / grid.dy).round() as isize;
-        let iz = (pos[2] / grid.dz).round() as isize;
+        if !pos.iter().all(|c| c.is_finite()) {
+            return Err(KwaversError::Validation(ValidationError::FieldValidation {
+                field: "sensor.position".to_string(),
+                value: format!("{pos:?}"),
+                constraint: "sensor position coordinates must be finite".to_string(),
+            }));
+        }
 
-        let ix = ix.clamp(0, (nx - 1) as isize) as usize;
-        let iy = iy.clamp(0, (ny - 1) as isize) as usize;
-        let iz = iz.clamp(0, (nz - 1) as isize) as usize;
+        let ix = ((pos[0] - grid.origin[0]) / grid.dx).round() as isize;
+        let iy = ((pos[1] - grid.origin[1]) / grid.dy).round() as isize;
+        let iz = ((pos[2] - grid.origin[2]) / grid.dz).round() as isize;
 
-        mask[[ix, iy, iz]] = true;
-        mask
+        if ix < 0
+            || iy < 0
+            || iz < 0
+            || ix >= nx as isize
+            || iy >= ny as isize
+            || iz >= nz as isize
+        {
+            return Err(KwaversError::Validation(ValidationError::FieldValidation {
+                field: "sensor.position".to_string(),
+                value: format!("{pos:?}"),
+                constraint: format!(
+                    "must map to a grid node inside [0..{nx}, 0..{ny}, 0..{nz}]"
+                ),
+            }));
+        }
+
+        mask[[ix as usize, iy as usize, iz as usize]] = true;
+        Ok(mask)
     }
 
     /// Build an ordered list of sensor grid indices for a transducer, element by element.
@@ -118,5 +149,49 @@ impl Simulation {
             }
         }
         indices
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn point_sensor(pos: [f64; 3]) -> Sensor {
+        Sensor {
+            sensor_type: "point".to_string(),
+            position: Some(pos),
+            mask: None,
+            record_modes: Vec::new(),
+            record_start_index: 0,
+        }
+    }
+
+    #[test]
+    fn create_sensor_mask_rejects_out_of_domain_and_non_finite_positions() {
+        let grid = KwaversGrid::new(64, 16, 16, 1e-4, 1e-4, 1e-4).expect("grid");
+        for bad in [
+            [30.0, 8e-4, 8e-4],
+            [-1e-3, 8e-4, 8e-4],
+            [6.45e-3, 8e-4, 8e-4],
+            [f64::NAN, 8e-4, 8e-4],
+        ] {
+            let err = Simulation::create_sensor_mask(&grid, Some(&point_sensor(bad)), None)
+                .expect_err("out-of-domain position must error");
+            assert!(
+                matches!(err, KwaversError::Validation(_)),
+                "expected Validation error for {bad:?}, got {err:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn create_sensor_mask_honors_grid_origin() {
+        let mut grid = KwaversGrid::new(16, 16, 16, 1e-3, 1e-3, 1e-3).expect("grid");
+        grid.origin = [0.01, 0.02, 0.03];
+        let sensor = point_sensor([0.012, 0.023, 0.034]);
+        let mask =
+            Simulation::create_sensor_mask(&grid, Some(&sensor), None).expect("valid position");
+        assert!(mask[[2, 3, 4]]);
+        assert_eq!(mask.iter().filter(|&&v| v).count(), 1);
     }
 }
