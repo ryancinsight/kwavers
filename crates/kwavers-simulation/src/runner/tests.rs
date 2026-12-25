@@ -40,6 +40,7 @@ fn gpu_request<'a>(grid: &'a Grid, medium: &'a HomogeneousMedium) -> SimulationR
         grid_source: GridSource::default(),
         sensor_mask: None,
         transducer_ordered_indices: None,
+        sensor_directivity: None,
         record_modes: Vec::new(),
         record_start_index: 0,
         transducers_for_rs: &[],
@@ -310,4 +311,66 @@ fn prepared_ct_acoustic_run_consumes_heterogeneous_material() {
         a.iter().zip(b.iter()).any(|(x, y)| (x - y).abs() > 1e-8),
         "the prepared CT must affect the actual recorded pressure field"
     );
+}
+
+#[test]
+fn sensor_directivity_rejects_unsupported_solvers_and_3d_but_runs_2d_pstd() {
+    use aequitas::systems::si::quantities::Angle;
+    use kwavers_core::error::KwaversError;
+    use kwavers_receiver::SensorDirectivity;
+
+    let dir = vec![SensorDirectivity::gradient(Angle::from_base(0.0)).expect("valid angle")];
+
+    // 3D grid rejected by Leto PSTD
+    let grid_3d = Grid::new(8, 8, 8, 1.0e-3, 1.0e-3, 1.0e-3).expect("3D grid");
+    let medium_3d = HomogeneousMedium::from_minimal(1000.0, 1500.0, &grid_3d);
+    let mut mask_3d = leto::Array3::from_elem([8, 8, 8], false);
+    mask_3d[[4, 4, 4]] = true;
+    let mut req_3d = leto_request(&grid_3d, &medium_3d);
+    req_3d.sensor_mask = Some(mask_3d.clone());
+    req_3d.sensor_directivity = Some(dir.clone());
+    let err = SimulationRunner::run(&req_3d, Vec::new()).expect_err("3D PSTD must reject");
+    assert!(
+        matches!(err, KwaversError::FeatureNotAvailable(ref m) if m.contains("nz == 1")),
+        "unexpected error for 3D PSTD: {err:?}"
+    );
+
+    // Unsupported solver (FDTD) rejected
+    let mut req_fdtd = req_3d;
+    req_fdtd.solver_type = SolverType::FDTD;
+    let err = SimulationRunner::run(&req_fdtd, Vec::new()).expect_err("FDTD must reject");
+    assert!(
+        matches!(err, KwaversError::FeatureNotAvailable(ref m) if m.contains("Leto PSTD")),
+        "unexpected error for FDTD: {err:?}"
+    );
+
+    // Unsupported backend (Hephaestus) rejected
+    let mut req_gpu = gpu_request(&grid_3d, &medium_3d);
+    req_gpu.sensor_mask = Some(mask_3d);
+    req_gpu.sensor_directivity = Some(dir.clone());
+    let err = SimulationRunner::run(&req_gpu, Vec::new()).expect_err("Hephaestus must reject");
+    assert!(
+        matches!(err, KwaversError::FeatureNotAvailable(ref m) if m.contains("Leto PSTD")),
+        "unexpected error for Hephaestus: {err:?}"
+    );
+
+    // 2D Leto PSTD succeeds
+    let grid_2d = Grid::new(16, 16, 1, 1.0e-3, 1.0e-3, 1.0e-3).expect("2D grid");
+    let medium_2d = HomogeneousMedium::from_minimal(1000.0, 1500.0, &grid_2d);
+    let mut mask_2d = leto::Array3::from_elem([16, 16, 1], false);
+    mask_2d[[10, 8, 0]] = true;
+    let mut p0 = leto::Array3::zeros([16, 16, 1]);
+    p0[[6, 8, 0]] = 1.0;
+    let mut req_2d = gpu_request(&grid_2d, &medium_2d);
+    req_2d.fft_backend = FftBackend::Leto;
+    req_2d.time_steps = 4;
+    req_2d.sensor_mask = Some(mask_2d);
+    req_2d.grid_source = GridSource {
+        p0: Some(p0),
+        ..GridSource::new_empty()
+    };
+    req_2d.sensor_directivity = Some(dir);
+    let res = SimulationRunner::run(&req_2d, Vec::new()).expect("2D Leto PSTD must succeed");
+    assert_eq!(res.sensor_data.shape()[0], 1);
+    assert!(res.sensor_data.iter().all(|v| v.is_finite()));
 }
