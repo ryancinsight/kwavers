@@ -292,7 +292,9 @@ mod tests {
     #[test]
     fn liver_preset_matches_exact_biot_willis_wave_speeds() {
         let liver = PoroelasticMaterial::from_tissue_type("liver").unwrap();
-        let speeds = BiotTheory::new(&liver).compute_wave_speeds(MHZ_TO_HZ).unwrap();
+        let speeds = BiotTheory::new(&liver)
+            .compute_wave_speeds(MHZ_TO_HZ)
+            .unwrap();
         assert!(
             (speeds.fast_wave - 1536.0).abs() < 20.0,
             "liver fast_wave {:.2} m/s should be ~1536 m/s",

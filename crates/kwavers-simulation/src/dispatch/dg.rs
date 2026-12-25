@@ -164,6 +164,9 @@ fn reject_unsupported_dg_features(req: &SimulationRunRequest<'_>) -> KwaversResu
     if gs.u0.is_some() {
         unsupported.push("u0");
     }
+    if gs.dp0dt.is_some() {
+        unsupported.push("dp0dt");
+    }
     if unsupported.is_empty() {
         Ok(())
     } else {
@@ -186,7 +189,10 @@ mod tests {
     use kwavers_solver::forward::pstd::config::CompatibilityMode;
     use kwavers_source::GridSource;
 
-    fn make_req<'a>(grid: &'a Grid, medium: &'a dyn kwavers_medium::Medium) -> SimulationRunRequest<'a> {
+    fn make_req<'a>(
+        grid: &'a Grid,
+        medium: &'a dyn kwavers_medium::Medium,
+    ) -> SimulationRunRequest<'a> {
         SimulationRunRequest {
             grid,
             medium,

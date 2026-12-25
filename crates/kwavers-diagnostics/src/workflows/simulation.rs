@@ -134,9 +134,7 @@ pub fn generate_realistic_pa_data_with_spacing(
                 let dy_m = (y as f64 - cy) * dy;
                 for x in 0..nx {
                     let dx_m = (x as f64 - cx) * dx;
-                    let r = dz_m
-                        .mul_add(dz_m, dy_m.mul_add(dy_m, dx_m * dx_m))
-                        .sqrt();
+                    let r = dz_m.mul_add(dz_m, dy_m.mul_add(dy_m, dx_m * dx_m)).sqrt();
                     let propagation_time = r / SOUND_SPEED_TISSUE; // speed of sound
 
                     if t >= propagation_time {
@@ -312,12 +310,8 @@ mod tests {
             40e6,
             10e6,
         );
-        let max_abs = |arr: &Array3<f64>| {
-            arr.iter()
-                .skip(20)
-                .map(|v| v.abs())
-                .fold(0.0_f64, f64::max)
-        };
+        let max_abs =
+            |arr: &Array3<f64>| arr.iter().skip(20).map(|v| v.abs()).fold(0.0_f64, f64::max);
         assert!(max_abs(&high) < max_abs(&low));
     }
 }

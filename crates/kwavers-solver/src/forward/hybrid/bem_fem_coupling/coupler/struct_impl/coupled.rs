@@ -45,17 +45,14 @@ impl BemFemCoupler {
         let mut residual = f64::INFINITY;
 
         let eta = Self::exterior_robin_admittance(fem_mesh, wavenumber);
-        let fem_matrix = self.assemble_robin_system_matrix(fem_mesh, wavenumber, eta)?;
+        let fem_matrix = Self::assemble_robin_system_matrix(fem_mesh, wavenumber, eta)?;
 
         for iteration in 0..self.config.max_iterations {
             let fem_interface_before = self.extract_fem_interface(fem_field.as_slice())?;
-            self.apply_to_bem_boundary(
-                &fem_interface_before,
-                bem_boundary_values.as_mut_slice(),
-            )?;
+            self.apply_to_bem_boundary(&fem_interface_before, bem_boundary_values.as_mut_slice())?;
             let boundary_flux =
                 self.solve_bem_system(bem_boundary_values.as_slice(), wavenumber)?;
-            self.solve_robin_linear_system(
+            Self::solve_robin_linear_system(
                 &fem_matrix,
                 fem_mesh,
                 &boundary_flux,

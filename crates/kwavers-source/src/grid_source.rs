@@ -45,11 +45,26 @@ pub enum SourceMode {
 /// # Ok(())
 /// # }
 /// ```
+/// Initial pressure time-derivative `dp0dt` [Pa/s] evaluated at solver
+/// construction time (where `dt` is known) so PSTD can apply the exact
+/// half-step time-staggering factor `cos(c₀|k|Δt/2)` and combine `dp0dt`
+/// additively with an initial pressure `p0` seed.
+#[derive(Clone, Debug)]
+pub struct InitialPressureRate {
+    pub dp0dt: Array3<f64>,
+    pub rho0: f64,
+    pub c0: f64,
+    pub stagger_half_step: bool,
+}
+
 #[derive(Default, Clone, Debug)]
 pub struct GridSource {
     // Initial conditions
     pub p0: Option<Array3<f64>>,
     pub u0: Option<(Array3<f64>, Array3<f64>, Array3<f64>)>,
+    /// Deferred initial pressure time-derivative (`dp/dt|_{t=0}`), evaluated
+    /// inside solver construction with exact `cos(c₀|k|Δt/2)` time staggering.
+    pub dp0dt: Option<InitialPressureRate>,
 
     // Time varying pressure source
     // If p_mask is defined, p_signal must be defined
@@ -125,12 +140,28 @@ pub fn dp0dt_to_initial_velocity(
     c0: f64,
     stagger_half_step: bool,
 ) -> (Array3<f64>, Array3<f64>, Array3<f64>) {
+    dp0dt_to_initial_velocity_with_dt(dp0dt, spacing, rho0, c0, stagger_half_step, None)
+}
+
+/// Variant of [`dp0dt_to_initial_velocity`] that additionally applies the
+/// half-step time-staggering factor `cos(c₀|k|Δt/2)` when `dt` is `Some(dt)`,
+/// placing `u` at `t = −Δt/2` for PSTD's staggered leapfrog start (kwavers#1579).
+#[must_use]
+pub fn dp0dt_to_initial_velocity_with_dt(
+    dp0dt: &Array3<f64>,
+    spacing: [f64; 3],
+    rho0: f64,
+    c0: f64,
+    stagger_half_step: bool,
+    dt: Option<f64>,
+) -> (Array3<f64>, Array3<f64>, Array3<f64>) {
     use eunomia::Complex64;
     use kwavers_math::fft::{fft_3d_array, ifft_3d_array_into, KSpaceCalculator};
 
     let shape = dp0dt.shape();
     let [nx, ny, nz] = shape;
     let inv_bulk = 1.0 / (rho0 * c0 * c0);
+    let half_c_dt = dt.map(|step| 0.5 * c0 * step);
 
     let kx = KSpaceCalculator::generate_k_vector(nx, spacing[0]);
     let ky = KSpaceCalculator::generate_k_vector(ny, spacing[1]);
@@ -163,6 +194,9 @@ pub fn dp0dt_to_initial_velocity(
                     if stagger_half_step {
                         let phase = 0.5 * km * d_axis;
                         factor *= Complex64::new(phase.cos(), phase.sin());
+                    }
+                    if let Some(hcdt) = half_c_dt {
+                        factor *= (hcdt * k2.sqrt()).cos();
                     }
                     work[[i, j, k]] = dp0dt_hat[[i, j, k]] * factor;
                 }

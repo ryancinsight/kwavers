@@ -35,3 +35,6 @@ jobs:
       - name: Check strict solver lint
         run: |
           cargo clippy --locked -p kwavers-solver --all-targets -- -D warnings
+      - name: Test solver regressions and numerical validation
+        run: |
+          cargo test --locked -p kwavers-solver --lib -- forward::elastic::nonlinear forward::hybrid::bem_fem_coupling utilities::validation::numerical_accuracy

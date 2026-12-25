@@ -96,18 +96,18 @@ impl AngularSpectrumSplitStepOperator {
         // Forward pass: source plane → deeper z.
         let mut field = source_plane.clone();
         for (iz, slot) in planes.iter_mut().enumerate().skip(source_z_index) {
-            if self.phase_screen {
-                apply_phase_screen(
-                    &mut field,
-                    slowness_s_per_m,
-                    iz,
-                    omega,
-                    reference_slowness,
-                    -dz,
-                )?;
-            }
             *slot = Some(field.clone());
             if iz + 1 < nz {
+                if self.phase_screen {
+                    apply_phase_screen(
+                        &mut field,
+                        slowness_s_per_m,
+                        iz,
+                        omega,
+                        reference_slowness,
+                        dz,
+                    )?;
+                }
                 propagate_plane(
                     &mut field,
                     &mut spectrum,
@@ -119,30 +119,31 @@ impl AngularSpectrumSplitStepOperator {
             }
         }
 
-        // Backward pass: source plane → shallower z.
+        // Backward pass: source plane → shallower z (outgoing in -z, so
+        // distance from the source plane still increases by +dz per step).
         let mut field = source_plane;
         for iz in (0..=source_z_index).rev() {
-            if iz < source_z_index && self.phase_screen {
-                apply_phase_screen(
-                    &mut field,
-                    slowness_s_per_m,
-                    iz,
-                    omega,
-                    reference_slowness,
-                    -dz,
-                )?;
-            }
             if planes[iz].is_none() {
                 planes[iz] = Some(field.clone());
             }
             if iz > 0 {
-                // Propagate upward by dz (negative z direction).
+                if self.phase_screen {
+                    apply_phase_screen(
+                        &mut field,
+                        slowness_s_per_m,
+                        iz,
+                        omega,
+                        reference_slowness,
+                        dz,
+                    )?;
+                }
+                // Propagate away from the source plane toward smaller z (+dz distance).
                 propagate_plane(
                     &mut field,
                     &mut spectrum,
                     &kx_axis,
                     &ky_axis,
-                    -dz,
+                    dz,
                     reference_wavenumber,
                 )?;
             }
