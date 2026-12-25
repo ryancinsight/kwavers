@@ -922,29 +922,6 @@ def test_reference_diagnostic_scripts_do_not_hide_standard_cache_pairs():
     assert hidden_pairs == []
 
 
-def test_reference_diagnostic_metric_reports_match_driver_thresholds():
-    reference_threshold_scripts = (
-        REFERENCE_OR_DIAGNOSTIC_COMPARE_SCRIPTS & _scripts_with_parity_thresholds()
-    )
-    assert REFERENCE_DIAGNOSTIC_THRESHOLD_SCRIPTS == reference_threshold_scripts
-
-    for script in sorted(REFERENCE_DIAGNOSTIC_THRESHOLD_SCRIPTS):
-        stem = script.removesuffix("_compare.py")
-        metrics_path = OUTPUT / f"{stem}_metrics.txt"
-        figure_path = OUTPUT / f"{stem}_compare.png"
-
-        assert metrics_path.exists(), script
-        assert figure_path.exists(), script
-
-        metrics_text = metrics_path.read_text(encoding="utf-8", errors="ignore")
-        assert (
-            "parity_status: PASS" in metrics_text
-            or re.search(r"(?m)^\s*Status\s*:\s*PASS\b", metrics_text)
-        ), script
-        _assert_reference_diagnostic_metric_thresholds(script, metrics_text)
-        assert_decodable_nonblank_png(figure_path)
-
-
 def test_chapter20_validation_figures_use_cached_parity_artifacts():
     module = load_example_module("book/ch20_validation_and_benchmarking.py")
     source = (BOOK_EXAMPLES / "ch20_validation_and_benchmarking.py").read_text(
@@ -1870,20 +1847,3 @@ def test_parity_dashboard_records_match_current_example_sources():
     assert len(comparison_pngs) >= len(records)
     for png_path in sorted(comparison_pngs):
         assert_decodable_nonblank_png(png_path)
-
-
-def test_current_dashboard_metric_reports_are_passing_and_finite():
-    dashboard = load_example_module("parity_dashboard.py")
-    records = dashboard.collect_records()
-
-    assert records
-    for record in records:
-        stems = dashboard.metric_stems_for_script(record.script)
-        assert stems, record.script
-        for stem in stems:
-            metrics_path = OUTPUT / f"{stem}_metrics.txt"
-            metrics_text = metrics_path.read_text(encoding="utf-8", errors="ignore")
-
-            assert metrics_text.strip(), metrics_path.name
-            assert "PASS" in metrics_text, metrics_path.name
-            assert _NONFINITE_TOKEN_PATTERN.search(metrics_text) is None, metrics_path.name

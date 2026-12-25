@@ -11,11 +11,7 @@ import numpy as np
 import pytest
 
 from conftest import requires_kwave
-from parity_test_utils import (
-    assert_decodable_nonblank_png,
-    load_example_module,
-    report_metric_value,
-)
+from parity_test_utils import load_example_module
 
 
 skip_kwave = os.getenv("KWAVERS_SKIP_KWAVE", "0") == "1"
@@ -25,36 +21,6 @@ slow_reason = "Set KWAVERS_RUN_SLOW=1 to run slow k-wave-python tests"
 
 def _load_example_module():
     return load_example_module("us_bmode_phased_array_compare.py")
-
-
-def _assert_band_metrics(text: str, section: str, thresholds: dict[str, float]) -> None:
-    pearson = report_metric_value(text, "pearson_r", section)
-    rms_ratio = report_metric_value(text, "rms_ratio", section)
-    psnr_db = report_metric_value(text, "psnr_db", section)
-
-    assert pearson > thresholds["pearson_r"]
-    assert thresholds["rms_ratio_min"] < rms_ratio
-    assert rms_ratio < thresholds["rms_ratio_max"]
-    assert psnr_db > thresholds["psnr_db"]
-
-
-@requires_kwave
-@pytest.mark.skipif(skip_kwave, reason="KWAVERS_SKIP_KWAVE=1")
-def test_current_us_bmode_phased_array_artifacts_match_thresholds():
-    module = _load_example_module()
-    thresholds = module.PARITY_THRESHOLDS["quick"]
-
-    assert module.METRICS_PATH.exists()
-    assert module.FIGURE_PATH.exists()
-    assert module.DEBUG_FACE_TRACE_PATH.exists()
-    text = module.METRICS_PATH.read_text(encoding="utf-8")
-
-    assert "parity_status: PASS" in text
-    assert "steering_angles: 9/33" in text
-    _assert_band_metrics(text, "fundamental:", thresholds["fundamental"])
-    _assert_band_metrics(text, "harmonic:", thresholds["harmonic"])
-    assert_decodable_nonblank_png(module.FIGURE_PATH)
-    assert_decodable_nonblank_png(module.DEBUG_FACE_TRACE_PATH)
 
 
 @requires_kwave

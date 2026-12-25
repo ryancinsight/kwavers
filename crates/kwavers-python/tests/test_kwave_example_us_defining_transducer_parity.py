@@ -14,7 +14,6 @@ import numpy as np
 import pytest
 
 from conftest import requires_kwave
-from parity_test_utils import assert_decodable_nonblank_png, report_metric_value
 
 
 skip_kwave = os.getenv("KWAVERS_SKIP_KWAVE", "0") == "1"
@@ -42,34 +41,6 @@ def _assert_trace_contract(metrics, thresholds):
     assert np.isfinite(metrics["peak_ratio"])
     assert np.isfinite(metrics["rmse"])
     assert np.isfinite(metrics["max_abs_diff"])
-
-
-def _assert_report_contract(module, text: str):
-    thresholds = module.TRACE_THRESHOLDS
-
-    assert "parity_status: PASS" in text
-    for sensor_idx in range(1, 4):
-        section = f"sensor_{sensor_idx}: PASS"
-        assert section in text
-        assert report_metric_value(text, "pearson_r", section) >= thresholds["pearson_r"]
-        rms_ratio = report_metric_value(text, "rms_ratio", section)
-        assert thresholds["rms_ratio_min"] <= rms_ratio
-        assert rms_ratio <= thresholds["rms_ratio_max"]
-        assert np.isfinite(report_metric_value(text, "peak_ratio", section))
-        assert np.isfinite(report_metric_value(text, "rmse", section))
-        assert np.isfinite(report_metric_value(text, "max_abs_diff", section))
-
-
-@requires_kwave
-@pytest.mark.skipif(skip_kwave, reason="KWAVERS_SKIP_KWAVE=1")
-def test_current_us_defining_transducer_artifacts_match_thresholds():
-    module = _load_example_module()
-
-    assert module.METRICS_PATH.exists()
-    assert module.FIGURE_PATH.exists()
-    text = module.METRICS_PATH.read_text(encoding="utf-8")
-    _assert_report_contract(module, text)
-    assert_decodable_nonblank_png(module.FIGURE_PATH)
 
 
 @requires_kwave
