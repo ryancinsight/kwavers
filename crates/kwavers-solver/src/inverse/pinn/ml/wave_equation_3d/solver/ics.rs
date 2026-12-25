@@ -25,7 +25,7 @@ pub(crate) fn temporal_derivative_step(t_scale: f32, t_span: f32) -> f32 {
         1e-5_f32
     };
     let window_step = f32::EPSILON.sqrt() * base_scale;
-    let ulp_floor = 4.0_f32 * f32::EPSILON * t_scale.max(1e-5_f32);
+    let ulp_floor = 4.0_f32 * f32::EPSILON * t_scale.abs().max(1e-5_f32);
     window_step.max(ulp_floor)
 }
 
@@ -189,6 +189,13 @@ mod tests {
             "eps at t0=1.0 should be O(ulp), got {eps_large_t0:e}"
         );
         assert!(t0 + eps_large_t0 > t0 && t0 - eps_large_t0 < t0);
+
+        // Negative t_scale must obey the same |t_scale| ULP floor.
+        assert_eq!(
+            temporal_derivative_step(-t0, 1e-4_f32),
+            eps_large_t0,
+            "negative t_scale must use |t_scale| for the f32 ULP floor"
+        );
 
         let omega = std::f32::consts::TAU * 1e5_f32; // 100 kHz
         let du_dt_fd = ((omega * (t0 + eps_large_t0)).sin() - (omega * (t0 - eps_large_t0)).sin())
