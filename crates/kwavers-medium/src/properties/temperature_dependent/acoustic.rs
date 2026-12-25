@@ -46,9 +46,9 @@ impl TemperatureDependentAcoustic {
                 reference_temperature
             ));
         }
-        if sound_speed_coefficient <= 0.0 || sound_speed_coefficient > 0.01 {
+        if !(-0.01..=0.01).contains(&sound_speed_coefficient) || sound_speed_coefficient == 0.0 {
             return Err(format!(
-                "Sound speed coefficient {} K⁻¹ is outside valid range (0, 0.01] K⁻¹",
+                "Sound speed coefficient {} K⁻¹ is outside valid range [-0.01, 0.01] \\ {{0}} K⁻¹",
                 sound_speed_coefficient
             ));
         }
@@ -58,9 +58,9 @@ impl TemperatureDependentAcoustic {
                 density_coefficient
             ));
         }
-        if !(0.0..0.1).contains(&absorption_coefficient) {
+        if !(-0.1..0.1).contains(&absorption_coefficient) {
             return Err(format!(
-                "Absorption coefficient {} K⁻¹ is outside valid range [0, 0.1) K⁻¹",
+                "Absorption coefficient {} K⁻¹ is outside valid range (-0.1, 0.1) K⁻¹",
                 absorption_coefficient
             ));
         }
@@ -103,7 +103,7 @@ impl TemperatureDependentAcoustic {
         let delta_t = temperature_k - self.reference_temperature;
         let frequency_mhz = frequency_hz / MHZ_TO_HZ;
         self.base_properties.absorption_at_frequency(frequency_mhz)
-            * self.absorption_coefficient.mul_add(delta_t, 1.0)
+            * self.absorption_coefficient.mul_add(delta_t, 1.0).max(0.0)
     }
 
     /// Water properties — Duck (1990) Table 2.1
@@ -114,7 +114,8 @@ impl TemperatureDependentAcoustic {
             reference_temperature: ROOM_TEMPERATURE_K,
             sound_speed_coefficient: 0.0020,
             density_coefficient: 2.1e-4,
-            absorption_coefficient: 0.02,
+            // Pinkerton (1949): water absorption decreases with temperature (~ -3.1 %/K at 20 °C).
+            absorption_coefficient: -0.0306,
         }
     }
 
@@ -160,7 +161,8 @@ impl TemperatureDependentAcoustic {
         Self {
             base_properties: AcousticPropertyData::fat(),
             reference_temperature: BODY_TEMPERATURE_K,
-            sound_speed_coefficient: 0.0014,
+            // Bamber & Hill (1979) / Duck (1990): fat has negative dc/dT.
+            sound_speed_coefficient: -0.0014,
             density_coefficient: 7.0e-4,
             absorption_coefficient: 0.020,
         }

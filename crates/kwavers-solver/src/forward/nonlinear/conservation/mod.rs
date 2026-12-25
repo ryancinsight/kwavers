@@ -283,6 +283,41 @@ impl fmt::Display for ConservationSummary {
     }
 }
 
+/// Compute the linear acoustic potential-energy integral
+/// `E_pot = ∫∫∫ p² / (2 ρ₀ c₀²) dV` using a single contiguous pass.
+///
+/// Note: pressure-only formulations (Westervelt, Kuznetsov) do not track the
+/// vector particle velocity `u`, so this is the potential-energy component
+/// only (not total kinetic + potential energy).
+#[inline]
+pub(crate) fn potential_energy_integral(
+    pressure: &leto::Array3<f64>,
+    rho0: f64,
+    c0: f64,
+    dv: f64,
+) -> f64 {
+    let scale = dv / (2.0 * rho0 * c0 * c0);
+    pressure.iter().map(|&p| p * p).sum::<f64>() * scale
+}
+
+/// Compute the linearized acoustic mass integral
+/// `M = ∫∫∫ ρ₀ (1 + p / (ρ₀ c₀²)) dV` using a single contiguous pass.
+#[inline]
+pub(crate) fn acoustic_mass_integral(
+    pressure: &leto::Array3<f64>,
+    rho0: f64,
+    c0: f64,
+    dv: f64,
+) -> f64 {
+    let inv_bulk = 1.0 / (rho0 * c0 * c0);
+    let mass_scale = rho0 * dv;
+    pressure
+        .iter()
+        .map(|&p| p.mul_add(inv_bulk, 1.0))
+        .sum::<f64>()
+        * mass_scale
+}
+
 mod diagnostic;
 pub mod energy;
 #[cfg(test)]

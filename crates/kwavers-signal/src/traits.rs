@@ -58,6 +58,34 @@ pub trait Signal: kwavers_core::ComponentBase {
     /// Get the instantaneous phase at time t
     fn phase(&self, t: f64) -> f64;
 
+    /// Get the signal amplitude at a typed SI [`aequitas::systems::si::quantities::Time`].
+    fn amplitude_at(&self, t: aequitas::systems::si::quantities::Time<f64>) -> f64 {
+        self.amplitude(t.into_base())
+    }
+
+    /// Get the signal duration as a typed SI [`aequitas::systems::si::quantities::Time`], if finite.
+    fn duration_typed(&self) -> Option<aequitas::systems::si::quantities::Time<f64>> {
+        self.duration()
+            .map(aequitas::systems::si::quantities::Time::from_base)
+    }
+
+    /// Get the instantaneous frequency as a typed SI [`aequitas::systems::si::quantities::Frequency`].
+    fn frequency_at(
+        &self,
+        t: aequitas::systems::si::quantities::Time<f64>,
+    ) -> aequitas::systems::si::quantities::Frequency<f64> {
+        aequitas::systems::si::quantities::Frequency::from_base(self.frequency(t.into_base()))
+    }
+
+    /// Get the phase at a typed SI [`aequitas::systems::si::quantities::Time`] as an
+    /// [`aequitas::systems::si::quantities::Angle`] (radians).
+    fn phase_at(
+        &self,
+        t: aequitas::systems::si::quantities::Time<f64>,
+    ) -> aequitas::systems::si::quantities::Angle<f64> {
+        aequitas::systems::si::quantities::Angle::from_base(self.phase(t.into_base()))
+    }
+
     /// Clone the signal into a boxed trait object
     fn clone_box(&self) -> Box<dyn Signal>;
 }

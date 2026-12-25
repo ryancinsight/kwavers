@@ -83,7 +83,53 @@ pub fn helmholtz_residual_field(p: &Array3<f64>, dx_m: f64, f0: f64, c0: f64) ->
     r
 }
 
-/// Convenience wrapper: residual on a [`FocalKernel`]'s field array.
+/// Compute summary statistics for a complex Helmholtz residual field `R = ∇²p + k²p`
+/// evaluated on a true time-harmonic pressure **phasor** (unlike the real peak-rarefaction
+/// envelope stored in [`FocalKernel::field`], which does not satisfy the homogeneous
+/// Helmholtz equation in general).
+#[must_use]
+pub fn helmholtz_residual_complex_field(
+    p: &Array3<kwavers_math::fft::Complex64>,
+    dx_m: f64,
+    f0: f64,
+    c0: f64,
+) -> Array3<kwavers_math::fft::Complex64> {
+    use kwavers_math::fft::Complex64;
+    debug_assert!(dx_m > 0.0);
+    debug_assert!(f0 > 0.0);
+    debug_assert!(c0 > 0.0);
+    let [nx, ny, nz] = p.shape();
+    let mut r = Array3::from_elem([nx, ny, nz], Complex64::new(0.0, 0.0));
+    if nx < 3 || ny < 3 || nz < 3 {
+        return r;
+    }
+    let inv_dx2 = 1.0 / (dx_m * dx_m);
+    let k = TWO_PI * f0 / c0;
+    let k2 = k * k;
+    for i in 1..(nx - 1) {
+        for j in 1..(ny - 1) {
+            for kk in 1..(nz - 1) {
+                let pc = p[[i, j, kk]];
+                let lap = (p[[i + 1, j, kk]]
+                    + p[[i - 1, j, kk]]
+                    + p[[i, j + 1, kk]]
+                    + p[[i, j - 1, kk]]
+                    + p[[i, j, kk + 1]]
+                    + p[[i, j, kk - 1]]
+                    - pc * 6.0)
+                    * inv_dx2;
+                r[[i, j, kk]] = lap + pc * k2;
+            }
+        }
+    }
+    r
+}
+
+/// Convenience wrapper: residual on a [`FocalKernel`]'s real envelope field array.
+///
+/// Note: a peak-rarefaction envelope `|p(x)|` does **not** satisfy `∇²|p| + k²|p| = 0`
+/// for arbitrary propagating fields; use [`helmholtz_residual_complex_field`] when
+/// checking a complex pressure phasor.
 #[must_use]
 pub fn helmholtz_residual_kernel(kernel: &FocalKernel, c0: f64) -> Array3<f64> {
     helmholtz_residual_field(&kernel.field, kernel.dx_m, kernel.f0, c0)

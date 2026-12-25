@@ -1,6 +1,7 @@
 //! The heterogeneous PSTD k-space gate (#1853).
 
 mod absorbing;
+mod reference_policy;
 
 use crate::forward::pstd::config::{BoundaryConfig, PSTDConfig};
 use crate::forward::pstd::PSTDSolver;
@@ -12,7 +13,7 @@ use leto::Array3;
 
 pub(super) const N: usize = 16;
 pub(super) const DX: f64 = 1.0e-3;
-const C_LOW: f64 = 1500.0;
+pub(super) const C_LOW: f64 = 1500.0;
 pub(super) const C_HIGH: f64 = 3000.0;
 
 /// x < 4 slow, the rest fast, uniform density.

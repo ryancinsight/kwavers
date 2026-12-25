@@ -35,7 +35,7 @@ fn test_beta_s_round_trip() {
     for &ba_target in &[1.0_f64, 5.0, 10.0, 15.0] {
         let beta_target = ba_target / 2.0 + 1.0;
         let a1: f64 = 1e-6;
-        let a2 = beta_target * k_s * a1 * a1 * z / 2.0;
+        let a2 = beta_target * k_s * k_s * a1 * a1 * z / 8.0;
 
         let beta_rec = beta_s_from_amplitudes(a1, a2, &config).unwrap();
         let rel_err = (beta_rec - beta_target).abs() / beta_target.abs().max(1e-12);
@@ -88,7 +88,7 @@ fn test_gelatin_phantom_reference_value() {
 
     let beta_ref = 1.8_f64;
     let a1 = 1e-6_f64;
-    let a2 = beta_ref * k_s * a1 * a1 * z / 2.0;
+    let a2 = beta_ref * k_s * k_s * a1 * a1 * z / 8.0;
 
     let beta_rec = beta_s_from_amplitudes(a1, a2, &config).unwrap();
     let ba_rec = ba_from_beta_s(beta_rec);

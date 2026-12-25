@@ -161,7 +161,8 @@ impl VesselCooling {
                 // h [W/(m²·K)] = Nu · k_blood / D,  D = 2·radius (pipe diameter).
                 let diameter = 2.0 * radius;
                 let h = self.nusselt_number(diameter) * THERMAL_CONDUCTIVITY_BLOOD / diameter;
-                total_cooling += h * delta_t;
+                let area_per_volume = 4.0 / diameter;
+                total_cooling += h * area_per_volume * delta_t;
             } else if distance < 2.0 * radius {
                 // Near-vessel boundary layer — taper the vessel-surface h
                 // linearly from its surface value (weight=1 at distance=radius)
@@ -174,7 +175,8 @@ impl VesselCooling {
                 let proximity = 2.0 - distance / radius; // ∈ (0, 1]
                 let velocity_factor = (self.velocity / 0.1).sqrt();
                 let h = h_surface * proximity * velocity_factor;
-                total_cooling += h * delta_t;
+                let area_per_volume = 4.0 / diameter;
+                total_cooling += h * area_per_volume * delta_t;
             }
         }
 

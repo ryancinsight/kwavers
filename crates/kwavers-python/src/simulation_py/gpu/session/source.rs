@@ -33,16 +33,7 @@ impl GpuPstdSession {
         }
 
         self.sensor_indices.clear();
-        for iz in 0..self.nz {
-            for iy in 0..self.ny {
-                for ix in 0..self.nx {
-                    if mask_arr[[ix, iy, iz]] != 0.0 {
-                        let flat = ix * self.ny * self.nz + iy * self.nz + iz;
-                        self.sensor_indices.push(flat as u32);
-                    }
-                }
-            }
-        }
+        self.sensor_indices.extend_from_slice(&self.vel_x_indices);
 
         Ok(())
     }

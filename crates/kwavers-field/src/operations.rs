@@ -39,34 +39,34 @@ impl FieldOperations {
         grid.array_fill(value)
     }
 
-    /// Apply periodic boundary conditions to a field
+    /// Apply periodic ghost-cell wrapping to a field.
     pub fn apply_periodic_boundary(field: &mut Array3<f64>) {
         let [nx, ny, nz] = field.shape();
 
-        // X boundaries - proper periodic wrapping
-        for j in 0..ny {
-            for k in 0..nz {
-                let temp = field[[0, j, k]];
-                field[[0, j, k]] = field[[nx - 1, j, k]];
-                field[[nx - 1, j, k]] = temp;
-            }
-        }
-
-        // Y boundaries - proper periodic wrapping
-        for i in 0..nx {
-            for k in 0..nz {
-                let temp = field[[i, 0, k]];
-                field[[i, 0, k]] = field[[i, ny - 1, k]];
-                field[[i, ny - 1, k]] = temp;
-            }
-        }
-
-        // Z boundaries - proper periodic wrapping
-        for i in 0..nx {
+        if nx >= 2 {
             for j in 0..ny {
-                let temp = field[[i, j, 0]];
-                field[[i, j, 0]] = field[[i, j, nz - 1]];
-                field[[i, j, nz - 1]] = temp;
+                for k in 0..nz {
+                    field[[0, j, k]] = field[[nx - 2, j, k]];
+                    field[[nx - 1, j, k]] = field[[1, j, k]];
+                }
+            }
+        }
+
+        if ny >= 2 {
+            for i in 0..nx {
+                for k in 0..nz {
+                    field[[i, 0, k]] = field[[i, ny - 2, k]];
+                    field[[i, ny - 1, k]] = field[[i, 1, k]];
+                }
+            }
+        }
+
+        if nz >= 2 {
+            for i in 0..nx {
+                for j in 0..ny {
+                    field[[i, j, 0]] = field[[i, j, nz - 2]];
+                    field[[i, j, nz - 1]] = field[[i, j, 1]];
+                }
             }
         }
     }

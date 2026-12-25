@@ -1,4 +1,3 @@
-use kwavers_core::constants::numerical;
 use kwavers_core::error::KwaversResult;
 use kwavers_grid::Grid;
 use kwavers_math::fft::Complex64 as Complex;
@@ -87,22 +86,17 @@ impl NonlinearWave {
             self.max_sound_speed
         };
         let mut result_k = LetoArray3::<Complex>::zeros([nx, ny, nz]);
-        let dt = self.dt;
+        let c_dt = c * self.dt;
 
         if let Some(ref k_squared) = self.k_squared {
             for i in 0..nx {
                 for j in 0..ny {
                     for k in 0..nz {
                         let p = pressure_k[[i, j, k]];
-                        let k2 = k_squared[[i, j, k]];
-                        let k_mag = k2.sqrt();
-                        let sinc_factor = if k_mag > numerical::EPSILON {
-                            (c * k_mag * dt / 2.0).sin() / (c * k_mag * dt / 2.0)
-                        } else {
-                            1.0
-                        };
-                        result_k[[i, j, k]] =
-                            p * Complex::new(sinc_factor * (c * k_mag * dt).cos(), 0.0);
+                        let k_mag = k_squared[[i, j, k]].sqrt();
+                        // Exact k-space 3-level propagator coefficient: cos(c|k|dt),
+                        // used as p^{n+1} = 2 * IFFT[cos(c|k|dt) * p̂^n] - p^{n-1}.
+                        result_k[[i, j, k]] = p * Complex::new((c_dt * k_mag).cos(), 0.0);
                     }
                 }
             }
@@ -117,13 +111,7 @@ impl NonlinearWave {
                         let k_mag_sq =
                             kz_s[k].mul_add(kz_s[k], kx_s[i].mul_add(kx_s[i], ky_s[j] * ky_s[j]));
                         let k_mag = k_mag_sq.sqrt();
-                        let sinc_factor = if k_mag > numerical::EPSILON {
-                            (c * k_mag * dt / 2.0).sin() / (c * k_mag * dt / 2.0)
-                        } else {
-                            1.0
-                        };
-                        result_k[[i, j, k]] =
-                            pk * Complex::new(sinc_factor * (c * k_mag * dt).cos(), 0.0);
+                        result_k[[i, j, k]] = pk * Complex::new((c_dt * k_mag).cos(), 0.0);
                     }
                 }
             }

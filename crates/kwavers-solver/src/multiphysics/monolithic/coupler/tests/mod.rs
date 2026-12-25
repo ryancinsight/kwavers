@@ -132,10 +132,11 @@ fn test_newton_rhs_workspace_reuses_buffer_and_refreshes_values() {
 
     let rhs = coupler.rhs_scratch.as_ref().unwrap();
     let first_ptr = rhs.as_ptr();
-    let expected_first = -dt * mu_a * 5.0;
+    let c_light = aequitas::systems::si::constants::SPEED_OF_LIGHT.into_base();
+    let expected_first = -dt * c_light * mu_a * 5.0;
     assert!(rhs
         .iter()
-        .all(|&value| (value - expected_first).abs() < 1e-15));
+        .all(|&value| (value - expected_first).abs() <= 1e-12 * expected_first.abs()));
 
     fields
         .get_mut(&UnifiedFieldType::LightFluence)
@@ -145,11 +146,11 @@ fn test_newton_rhs_workspace_reuses_buffer_and_refreshes_values() {
     assert!(!second.converged);
 
     let rhs = coupler.rhs_scratch.as_ref().unwrap();
-    let expected_second = -dt * mu_a * 7.0;
+    let expected_second = -dt * c_light * mu_a * 7.0;
     assert_eq!(rhs.as_ptr(), first_ptr);
     assert!(rhs
         .iter()
-        .all(|&value| (value - expected_second).abs() < 1e-15));
+        .all(|&value| (value - expected_second).abs() <= 1e-12 * expected_second.abs()));
 }
 
 /// Invalid timesteps are rejected before solver history or workspaces mutate.

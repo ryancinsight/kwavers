@@ -42,11 +42,13 @@ where
             None
         };
 
-        let mut model_replicas = Vec::new();
+        let mut model_replicas = Vec::with_capacity(config.num_gpus);
 
-        for _gpu_id in 0..config.num_gpus {
-            let model = PinnWave2D::new(base_config.clone())?;
-            model_replicas.push(model);
+        if config.num_gpus > 0 {
+            let initial_model = PinnWave2D::new(base_config.clone())?;
+            for _gpu_id in 0..config.num_gpus {
+                model_replicas.push(initial_model.clone());
+            }
         }
 
         let coordinator = TrainingCoordinator {
@@ -85,7 +87,16 @@ where
             coordinator,
             multi_gpu_manager,
             config,
+            base_config,
+            wave_speed: kwavers_core::constants::fundamental::SOUND_SPEED_WATER_SIM,
         })
+    }
+
+    /// Override the acoustic wave speed (m/s) used in the PDE residual (#1470).
+    #[must_use]
+    pub fn with_wave_speed(mut self, wave_speed: f64) -> Self {
+        self.wave_speed = wave_speed;
+        self
     }
 
     /// Train.
@@ -133,8 +144,8 @@ where
                     gpu_id,
                     epoch_time,
                     memory_usage: 0,
-                    gpu_utilization: 0.8,
-                    communication_time: 0.01,
+                    gpu_utilization: 0.0,
+                    communication_time: 0.0,
                 };
                 self.coordinator.performance_stats.push(stats);
             }

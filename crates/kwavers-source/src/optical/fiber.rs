@@ -53,14 +53,23 @@ impl OpticalSource for FiberSource {
     }
 
     fn beam_profile(&self, x: f64, y: f64, z: f64) -> f64 {
-        // Simple Gaussian beam profile for fiber output
+        // Gaussian fiber output expanding with NA along +z: w(z) = w₀ + |z| * tan(asin(NA)).
         let dx = x - self.position.0;
         let dy = y - self.position.1;
         let dz = z - self.position.2;
-        let r = dz.mul_add(dz, dx.mul_add(dx, dy * dy)).sqrt();
-
-        let radius = self.config.core_diameter / 2.0;
-        (-r * r / (radius * radius)).exp()
+        if dz < 0.0 {
+            return 0.0;
+        }
+        let r_perp_sq = dx.mul_add(dx, dy * dy);
+        let w0 = self.config.core_diameter * 0.5;
+        let na = self.config.numerical_aperture.clamp(0.0, 0.999);
+        let tan_theta = na / (1.0 - na * na).sqrt();
+        let w = w0 + dz * tan_theta;
+        if w > 0.0 {
+            (-2.0 * r_perp_sq / (w * w)).exp()
+        } else {
+            0.0
+        }
     }
 
     fn positions(&self) -> Vec<(f64, f64, f64)> {

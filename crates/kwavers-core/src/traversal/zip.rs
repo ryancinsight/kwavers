@@ -313,7 +313,8 @@ pub fn zip_mut_many_indexed<'a, T, I, const N: usize, const K: usize, F>(
     }
     let mut cursors = outs.map(|out| out.try_iter_mut().expect(ONCE));
     let mut index = row_major_index(0, shape);
-    for refs in inputs.logical() {
+    let total: usize = shape.iter().product();
+    for (_, refs) in (0..total).zip(inputs.logical()) {
         let values: [&mut T; K] = core::array::from_fn(|field| cursors[field].next().expect(RUNS));
         f(index, values, refs);
         advance(&mut index, shape);

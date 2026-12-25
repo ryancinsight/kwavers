@@ -18,7 +18,7 @@ pub struct FastNearfieldSolver {
     /// Configuration
     pub(super) config: FNMConfig,
     /// Cached angular spectrum factors by z-distance
-    pub(super) cached_factors: HashMap<u64, AngularSpectrumFactors>,
+    pub(super) cached_factors: HashMap<i64, AngularSpectrumFactors>,
     /// Current transducer geometry
     pub(super) transducer: Option<RectangularTransducer>,
     /// Wave speed.
@@ -97,7 +97,7 @@ impl FastNearfieldSolver {
             .as_ref()
             .ok_or("Transducer not set. Call set_transducer() first.")?;
 
-        let z_key = (z * 1e9) as u64; // Use nanometer precision for key
+        let z_key = (z * 1e9).round() as i64; // Signed nanometer precision for key
 
         if self.cached_factors.contains_key(&z_key) {
             return Ok(()); // Already computed
@@ -187,7 +187,7 @@ impl FastNearfieldSolver {
             .as_ref()
             .ok_or("Transducer not set. Call set_transducer() first.")?;
 
-        let z_key = (z * 1e9) as u64;
+        let z_key = (z * 1e9).round() as i64;
         let factors = self.cached_factors.get(&z_key).ok_or(format!(
             "Angular spectrum factors not computed for z = {} m. Call precompute_factors() first.",
             z

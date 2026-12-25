@@ -29,10 +29,11 @@ impl MCResult {
         &self.fluence
     }
 
-    /// Get total absorbed energy (J)
+    /// Get total absorbed energy (J) integrated over all voxels.
     #[must_use]
     pub fn total_absorbed_energy(&self) -> f64 {
-        self.absorbed_energy.iter().sum()
+        let voxel_volume = self.dimensions.dx * self.dimensions.dy * self.dimensions.dz;
+        self.absorbed_energy.iter().sum::<f64>() * voxel_volume
     }
 
     /// Get fluence normalized by number of photons

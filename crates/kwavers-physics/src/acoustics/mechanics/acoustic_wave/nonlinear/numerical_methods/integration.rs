@@ -8,29 +8,14 @@ use std::time::Instant;
 use super::super::wave_model::NonlinearWave;
 
 impl NonlinearWave {
-    /// Updates the wave field using the nonlinear acoustic wave equation.
-    ///
-    /// This method implements a pseudo-spectral time-domain (PSTD) solver for the
-    /// nonlinear acoustic wave equation. It uses FFT for spatial derivatives and
-    /// includes nonlinear terms for accurate modeling of high-intensity acoustics.
-    ///
-    /// # Arguments
-    ///
-    /// * `pressure` - Current pressure field \[Pa\]
-    /// * `source` - Source term array [Pa/s²]
-    /// * `medium` - Medium properties
-    /// * `grid` - Computational grid
-    /// * `time_step` - Current time step index
-    ///
-    /// # Returns
-    ///
-    /// Updated pressure field (internal implementation)
+    /// Advance the 3-level k-space nonlinear wave equation using `prev_pressure`:
+    /// `p^{n+1} = 2 * IFFT[cos(c|k|dt) * p̂^n] - p^{n-1} + nl + dt² * source`.
     /// # Errors
     /// - Propagates any `KwaversError` returned by called functions.
-    ///
-    pub fn update_wave_inner(
+    pub fn update_wave_with_prev(
         &mut self,
         pressure: &Array3<f64>,
+        prev_pressure: &Array3<f64>,
         source: &Array3<f64>,
         medium: &dyn Medium,
         grid: &Grid,
@@ -39,7 +24,6 @@ impl NonlinearWave {
         let start_total = Instant::now();
         self.call_count += 1;
 
-        // Validate inputs
         if pressure.shape() != [grid.nx, grid.ny, grid.nz] {
             return Err(kwavers_core::error::KwaversError::InvalidInput(format!(
                 "Pressure array shape [{}, {}, {}] doesn't match grid dimensions [{}, {}, {}]",
@@ -52,32 +36,31 @@ impl NonlinearWave {
             )));
         }
 
-        // Compute nonlinear term
         let start_nonlinear = Instant::now();
         let nonlinear_term = self.compute_nonlinear_term(pressure, medium, grid)?;
         self.nonlinear_time += start_nonlinear.elapsed().as_secs_f64();
 
-        // Apply k-space correction
         let start_fft = Instant::now();
         let linear_term = self.apply_k_space_correction(pressure, medium, grid)?;
         self.fft_time += start_fft.elapsed().as_secs_f64();
 
         let [nx, ny, nz] = source.shape();
         let mut updated_pressure = Array3::from_elem([nx, ny, nz], 0.0);
+        let dt_sq = self.dt * self.dt;
+        let nl_scale = self.nonlinearity_scaling;
 
-        // Combine terms
         let start_combination = Instant::now();
         for i in 0..nx {
             for j in 0..ny {
                 for k in 0..nz {
-                    let nl = nonlinear_term[[i, j, k]] * self.nonlinearity_scaling;
-                    let src = source[[i, j, k]] * self.dt.powi(2);
-                    updated_pressure[[i, j, k]] = linear_term[[i, j, k]] + nl + src;
+                    let nl = nonlinear_term[[i, j, k]] * nl_scale;
+                    let src = source[[i, j, k]] * dt_sq;
+                    updated_pressure[[i, j, k]] =
+                        2.0 * linear_term[[i, j, k]] - prev_pressure[[i, j, k]] + nl + src;
                 }
             }
         }
 
-        // Apply stability constraints if needed
         if self.clamp_gradients {
             self.apply_stability_constraints(&mut updated_pressure);
         }
@@ -94,6 +77,38 @@ impl NonlinearWave {
         );
 
         Ok(updated_pressure)
+    }
+
+    /// Updates the wave field using the nonlinear acoustic wave equation.
+    ///
+    /// This method implements a pseudo-spectral time-domain (PSTD) solver for the
+    /// nonlinear acoustic wave equation. It uses FFT for spatial derivatives and
+    /// includes nonlinear terms for accurate modeling of high-intensity acoustics.
+    ///
+    /// # Arguments
+    ///
+    /// * `pressure` - Current pressure field \[Pa\]
+    /// * `source` - Source term array [Pa/s²]
+    /// * `medium` - Medium properties
+    /// * `grid` - Computational grid
+    /// * `time_step` - Current time step index
+    ///
+    /// # Returns
+    ///
+    /// Updated pressure field. The step starts from rest (`p^{n-1} = p^n`);
+    /// see [`Self::update_wave_with_prev`] for the 3-level update.
+    ///
+    /// # Errors
+    /// - Propagates any `KwaversError` returned by called functions.
+    pub fn update_wave_inner(
+        &mut self,
+        pressure: &Array3<f64>,
+        source: &Array3<f64>,
+        medium: &dyn Medium,
+        grid: &Grid,
+        time_step: usize,
+    ) -> KwaversResult<Array3<f64>> {
+        self.update_wave_with_prev(pressure, pressure, source, medium, grid, time_step)
     }
 }
 

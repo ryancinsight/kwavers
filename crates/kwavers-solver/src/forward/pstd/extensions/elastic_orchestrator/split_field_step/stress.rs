@@ -35,6 +35,9 @@ pub(super) fn update_stress_subfields(
     let op_x_neg = ops.dkx_neg.as_slice().expect("dkx_neg contiguous");
     let op_y_neg = ops.dky_neg.as_slice().expect("dky_neg contiguous");
     let op_z_neg = ops.dkz_neg.as_slice().expect("dkz_neg contiguous");
+    let op_x_pos = ops.dkx_pos.as_slice().expect("dkx_pos contiguous");
+    let op_y_pos = ops.dky_pos.as_slice().expect("dky_pos contiguous");
+    let op_z_pos = ops.dkz_pos.as_slice().expect("dkz_pos contiguous");
     let kappa = &ops.kappa;
     let [nx, ny, nz] = scratch_r.shape();
 
@@ -58,8 +61,8 @@ pub(super) fn update_stress_subfields(
         }
     }
 
-    // ∂_y vx → txy_y (μ)
-    spectral_mul_y(&spec_in.vx, op_y_neg, kappa, &mut spec_scratch.vx);
+    // ∂_y vx → txy_y (μ)  [Virieux shear stagger: pos shift]
+    spectral_mul_y(&spec_in.vx, op_y_pos, kappa, &mut spec_scratch.vx);
     ifft_3d_array_into(&mut spec_scratch.vx, scratch_r);
     for i in 0..nx {
         for j in 0..ny {
@@ -72,8 +75,8 @@ pub(super) fn update_stress_subfields(
         }
     }
 
-    // ∂_z vx → txz_z (μ)
-    spectral_mul_z(&spec_in.vx, op_z_neg, kappa, &mut spec_scratch.vx);
+    // ∂_z vx → txz_z (μ)  [Virieux shear stagger: pos shift]
+    spectral_mul_z(&spec_in.vx, op_z_pos, kappa, &mut spec_scratch.vx);
     ifft_3d_array_into(&mut spec_scratch.vx, scratch_r);
     for i in 0..nx {
         for j in 0..ny {
@@ -89,8 +92,8 @@ pub(super) fn update_stress_subfields(
     // ── Derivatives of vy ────────────────────────────────────────────────
     fft_3d_array_into(&velocity.vy, &mut spec_in.vy);
 
-    // ∂_x vy → txy_x (μ)
-    spectral_mul_x(&spec_in.vy, op_x_neg, kappa, &mut spec_scratch.vx);
+    // ∂_x vy → txy_x (μ)  [Virieux shear stagger: pos shift]
+    spectral_mul_x(&spec_in.vy, op_x_pos, kappa, &mut spec_scratch.vx);
     ifft_3d_array_into(&mut spec_scratch.vx, scratch_r);
     for i in 0..nx {
         let (ax, bx) = (ax_s[i], bx_s[i]);
@@ -120,8 +123,8 @@ pub(super) fn update_stress_subfields(
         }
     }
 
-    // ∂_z vy → tyz_z (μ)
-    spectral_mul_z(&spec_in.vy, op_z_neg, kappa, &mut spec_scratch.vx);
+    // ∂_z vy → tyz_z (μ)  [Virieux shear stagger: pos shift]
+    spectral_mul_z(&spec_in.vy, op_z_pos, kappa, &mut spec_scratch.vx);
     ifft_3d_array_into(&mut spec_scratch.vx, scratch_r);
     for i in 0..nx {
         for j in 0..ny {
@@ -137,8 +140,8 @@ pub(super) fn update_stress_subfields(
     // ── Derivatives of vz ────────────────────────────────────────────────
     fft_3d_array_into(&velocity.vz, &mut spec_in.vz);
 
-    // ∂_x vz → txz_x (μ)
-    spectral_mul_x(&spec_in.vz, op_x_neg, kappa, &mut spec_scratch.vx);
+    // ∂_x vz → txz_x (μ)  [Virieux shear stagger: pos shift]
+    spectral_mul_x(&spec_in.vz, op_x_pos, kappa, &mut spec_scratch.vx);
     ifft_3d_array_into(&mut spec_scratch.vx, scratch_r);
     for i in 0..nx {
         let (ax, bx) = (ax_s[i], bx_s[i]);
@@ -151,8 +154,8 @@ pub(super) fn update_stress_subfields(
         }
     }
 
-    // ∂_y vz → tyz_y (μ)
-    spectral_mul_y(&spec_in.vz, op_y_neg, kappa, &mut spec_scratch.vx);
+    // ∂_y vz → tyz_y (μ)  [Virieux shear stagger: pos shift]
+    spectral_mul_y(&spec_in.vz, op_y_pos, kappa, &mut spec_scratch.vx);
     ifft_3d_array_into(&mut spec_scratch.vx, scratch_r);
     for i in 0..nx {
         for j in 0..ny {

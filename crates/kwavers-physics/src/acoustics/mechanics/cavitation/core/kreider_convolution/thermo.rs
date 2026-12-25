@@ -116,7 +116,7 @@ pub fn vapour_rate_hertz_knudsen(
         return 0.0;
     }
     let kin = KREIDER_ALPHA_ACCOMMODATION
-        * (WATER_MOLAR_MASS / (2.0 * std::f64::consts::PI * R_GAS * t_w)).sqrt();
+        / (2.0 * std::f64::consts::PI * WATER_MOLAR_MASS * R_GAS * t_w).sqrt();
     let mut ndot = 4.0
         * std::f64::consts::PI
         * r

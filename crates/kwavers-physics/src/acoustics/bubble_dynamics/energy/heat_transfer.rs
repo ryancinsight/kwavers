@@ -63,10 +63,9 @@ impl EnergyBalanceCalculator {
         let plasma_rate = self.calculate_plasma_ionization_rate(state);
         let radiation_rate = self.calculate_radiation_losses(state);
 
-        // Total energy rate (sum of all contributions)
-        work_rate
-            + heat_transfer_rate
-            + latent_heat_rate
+        // Total energy rate: outward conduction and evaporative latent heat are
+        // positive-outward by convention, so subtract them from dU/dt.
+        work_rate - heat_transfer_rate - latent_heat_rate
             + chemical_rate
             + plasma_rate
             + radiation_rate

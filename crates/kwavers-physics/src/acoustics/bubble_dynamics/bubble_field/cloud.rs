@@ -111,7 +111,10 @@ impl BubbleCloud {
         match &self.size_distribution {
             BubbleFieldSizeDistribution::Uniform { min, max } => rng.gen_range(*min..*max),
             BubbleFieldSizeDistribution::LogNormal { mean, std_dev } => {
-                let normal = LogNormal::new(mean.ln(), *std_dev / *mean).unwrap();
+                let cv = *std_dev / *mean;
+                let sigma = (1.0 + cv * cv).ln().sqrt();
+                let mu = mean.ln() - 0.5 * sigma * sigma;
+                let normal = LogNormal::new(mu, sigma).unwrap();
                 rng.sample(normal)
             }
             BubbleFieldSizeDistribution::PowerLaw { min, max, exponent } => {

@@ -110,24 +110,24 @@ impl Boundary for DomainPMLBoundary {
                     }
                 }
             }
+        }
 
-            let y_start = t;
-            let y_end = ny - t;
+        let y_start = if apply_y { t } else { 0 };
+        let y_end = if apply_y { ny - t } else { ny };
 
-            if apply_z && y_end > y_start {
-                let exp_z = Self::precompute_exp_factors(&self.acoustic_damping_z);
-                for k in 0..t {
-                    let fz = exp_z[k];
-                    for i in x_start..x_end {
-                        for j in y_start..y_end {
-                            field[[i, j, k]] *= fz;
-                        }
+        if apply_z && x_end > x_start && y_end > y_start {
+            let exp_z = Self::precompute_exp_factors(&self.acoustic_damping_z);
+            for k in 0..t {
+                let fz = exp_z[k];
+                for i in x_start..x_end {
+                    for j in y_start..y_end {
+                        field[[i, j, k]] *= fz;
                     }
-                    let rk = nz - 1 - k;
-                    for i in x_start..x_end {
-                        for j in y_start..y_end {
-                            field[[i, j, rk]] *= fz;
-                        }
+                }
+                let rk = nz - 1 - k;
+                for i in x_start..x_end {
+                    for j in y_start..y_end {
+                        field[[i, j, rk]] *= fz;
                     }
                 }
             }
@@ -247,26 +247,26 @@ impl Boundary for DomainPMLBoundary {
                     }
                 }
             }
+        }
 
-            let y_start = t;
-            let y_end = ny - t;
+        let y_start = if apply_y { t } else { 0 };
+        let y_end = if apply_y { ny - t } else { ny };
 
-            if apply_z && y_end > y_start {
-                let exp_z = Self::precompute_exp_factors(&self.acoustic_damping_z);
-                for k in 0..t {
-                    let fz = exp_z[k];
-                    for i in x_start..x_end {
-                        for j in y_start..y_end {
-                            field[[i, j, k]].re *= fz;
-                            field[[i, j, k]].im *= fz;
-                        }
+        if apply_z && x_end > x_start && y_end > y_start {
+            let exp_z = Self::precompute_exp_factors(&self.acoustic_damping_z);
+            for k in 0..t {
+                let fz = exp_z[k];
+                for i in x_start..x_end {
+                    for j in y_start..y_end {
+                        field[[i, j, k]].re *= fz;
+                        field[[i, j, k]].im *= fz;
                     }
-                    let rk = nz - 1 - k;
-                    for i in x_start..x_end {
-                        for j in y_start..y_end {
-                            field[[i, j, rk]].re *= fz;
-                            field[[i, j, rk]].im *= fz;
-                        }
+                }
+                let rk = nz - 1 - k;
+                for i in x_start..x_end {
+                    for j in y_start..y_end {
+                        field[[i, j, rk]].re *= fz;
+                        field[[i, j, rk]].im *= fz;
                     }
                 }
             }
@@ -278,53 +278,60 @@ impl Boundary for DomainPMLBoundary {
         trace!("Applying light PML at step {}", time_step);
         let (nx, ny, nz) = grid.dimensions();
         let t = self.thickness;
+        let apply_x = nx > 1 && 2 * t < nx;
         let apply_y = ny > 1 && 2 * t < ny;
         let apply_z = nz > 1 && 2 * t < nz;
 
-        for i in 0..t.min(nx.saturating_sub(1)) {
-            let d_x = self.light_damping_x[i];
-            for j in 0..ny {
-                for k in 0..nz {
-                    let d_y = if apply_y {
-                        self.get_damping(j, &self.light_damping_y, ny)
-                    } else {
-                        0.0
-                    };
-                    let d_z = if apply_z {
-                        self.get_damping(k, &self.light_damping_z, nz)
-                    } else {
-                        0.0
-                    };
-                    Self::apply_damping(&mut field[[i, j, k]], d_x + d_y + d_z);
+        if apply_x {
+            for i in 0..t {
+                let d_x = self.light_damping_x[i];
+                for j in 0..ny {
+                    for k in 0..nz {
+                        let d_y = if apply_y {
+                            self.get_damping(j, &self.light_damping_y, ny)
+                        } else {
+                            0.0
+                        };
+                        let d_z = if apply_z {
+                            self.get_damping(k, &self.light_damping_z, nz)
+                        } else {
+                            0.0
+                        };
+                        Self::apply_damping(&mut field[[i, j, k]], d_x + d_y + d_z);
+                    }
                 }
-            }
-            let ri = nx - 1 - i;
-            let d_x_r = self.light_damping_x[i];
-            for j in 0..ny {
-                for k in 0..nz {
-                    let d_y = if apply_y {
-                        self.get_damping(j, &self.light_damping_y, ny)
-                    } else {
-                        0.0
-                    };
-                    let d_z = if apply_z {
-                        self.get_damping(k, &self.light_damping_z, nz)
-                    } else {
-                        0.0
-                    };
-                    Self::apply_damping(&mut field[[ri, j, k]], d_x_r + d_y + d_z);
+                let ri = nx - 1 - i;
+                let d_x_r = self.light_damping_x[i];
+                for j in 0..ny {
+                    for k in 0..nz {
+                        let d_y = if apply_y {
+                            self.get_damping(j, &self.light_damping_y, ny)
+                        } else {
+                            0.0
+                        };
+                        let d_z = if apply_z {
+                            self.get_damping(k, &self.light_damping_z, nz)
+                        } else {
+                            0.0
+                        };
+                        Self::apply_damping(&mut field[[ri, j, k]], d_x_r + d_y + d_z);
+                    }
                 }
             }
         }
 
-        let x_start = t;
-        let x_end = nx - t;
-        if x_end > x_start {
+        let x_start = if apply_x { t } else { 0 };
+        let x_end = if apply_x { nx - t } else { nx };
+        if apply_y && x_end > x_start {
             for j in 0..t {
                 let d_y = self.light_damping_y[j];
                 for i in x_start..x_end {
                     for k in 0..nz {
-                        let d_z = self.get_damping(k, &self.light_damping_z, nz);
+                        let d_z = if apply_z {
+                            self.get_damping(k, &self.light_damping_z, nz)
+                        } else {
+                            0.0
+                        };
                         Self::apply_damping(&mut field[[i, j, k]], d_y + d_z);
                     }
                 }
@@ -332,28 +339,32 @@ impl Boundary for DomainPMLBoundary {
                 let d_y_r = self.light_damping_y[j];
                 for i in x_start..x_end {
                     for k in 0..nz {
-                        let d_z = self.get_damping(k, &self.light_damping_z, nz);
+                        let d_z = if apply_z {
+                            self.get_damping(k, &self.light_damping_z, nz)
+                        } else {
+                            0.0
+                        };
                         Self::apply_damping(&mut field[[i, rj, k]], d_y_r + d_z);
                     }
                 }
             }
+        }
 
-            let y_start = t;
-            let y_end = ny - t;
-            if y_end > y_start {
-                for k in 0..t {
-                    let d_z = self.light_damping_z[k];
-                    for i in x_start..x_end {
-                        for j in y_start..y_end {
-                            Self::apply_damping(&mut field[[i, j, k]], d_z);
-                        }
+        let y_start = if apply_y { t } else { 0 };
+        let y_end = if apply_y { ny - t } else { ny };
+        if apply_z && x_end > x_start && y_end > y_start {
+            for k in 0..t {
+                let d_z = self.light_damping_z[k];
+                for i in x_start..x_end {
+                    for j in y_start..y_end {
+                        Self::apply_damping(&mut field[[i, j, k]], d_z);
                     }
-                    let rk = nz - 1 - k;
-                    let d_z_r = self.light_damping_z[k];
-                    for i in x_start..x_end {
-                        for j in y_start..y_end {
-                            Self::apply_damping(&mut field[[i, j, rk]], d_z_r);
-                        }
+                }
+                let rk = nz - 1 - k;
+                let d_z_r = self.light_damping_z[k];
+                for i in x_start..x_end {
+                    for j in y_start..y_end {
+                        Self::apply_damping(&mut field[[i, j, rk]], d_z_r);
                     }
                 }
             }

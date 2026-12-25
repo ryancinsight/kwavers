@@ -32,7 +32,6 @@ impl ConservationDiagnostics for KZKSolver {
     fn calculate_total_momentum(&self) -> (f64, f64, f64) {
         // Momentum density: ρ₀ u = p/c₀ (acoustic approximation)
         let mut pz = 0.0;
-        let rho0 = self.config.rho0;
         let c0 = self.config.c0;
         let dv = self.config.dx * self.config.dx * self.config.dt * c0;
 
@@ -40,7 +39,7 @@ impl ConservationDiagnostics for KZKSolver {
             for j in 0..self.config.ny {
                 for t in 0..self.config.nt {
                     let p = self.pressure[[i, j, t]].re;
-                    pz += (rho0 * p / c0) * dv;
+                    pz += (p / c0) * dv;
                 }
             }
         }

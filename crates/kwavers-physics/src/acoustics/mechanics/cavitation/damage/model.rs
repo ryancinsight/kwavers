@@ -119,8 +119,10 @@ impl CavitationDamage {
         let impact_energy = IMPACT_ENERGY_COEFFICIENT * impact_pressure * bubble_radius.powi(3);
         let removal_efficiency = MATERIAL_REMOVAL_EFFICIENCY * self.material.erosion_resistance;
         let volume_removed = removal_efficiency * impact_energy / self.material.hardness;
+        let impact_area = std::f64::consts::PI * bubble_radius * bubble_radius;
 
-        self.material.density * volume_removed * collapse_velocity / bubble_radius
+        // Mass flux [kg/(m²·s)] so `erosion_depth = rate * t / ρ` has units [m].
+        self.material.density * volume_removed * (collapse_velocity / bubble_radius) / impact_area
     }
 
     /// Get total accumulated damage

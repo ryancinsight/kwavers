@@ -12,8 +12,8 @@
 //! - Press et al. (2007). *Numerical Recipes*. Chapter 3.
 
 use super::traits::Interpolator;
-use super::trilinear::NumericsTrilinearInterpolator;
-use kwavers_core::error::{KwaversResult, NumericalError};
+use super::trilinear::{interpolate_1d_linear, NumericsTrilinearInterpolator};
+use kwavers_core::error::KwaversResult;
 use leto::{Array1, Array3, ArrayView1, ArrayView3};
 
 /// Piecewise linear interpolator (C⁰, order 1, monotonicity-preserving).
@@ -36,27 +36,7 @@ impl Interpolator for LinearInterpolator {
         data: ArrayView1<f64>,
         target_points: ArrayView1<f64>,
     ) -> KwaversResult<Array1<f64>> {
-        let n = data.shape()[0];
-        let mut result = Array1::zeros([target_points.shape()[0]]);
-
-        for (idx, &x) in target_points.iter().enumerate() {
-            let i_float = x / self.dx;
-            let i = i_float.floor() as usize;
-
-            if i >= n - 1 {
-                return Err(NumericalError::InterpolationOutOfBounds {
-                    point: x,
-                    min: 0.0,
-                    max: ((n - 1) as f64) * self.dx,
-                }
-                .into());
-            }
-
-            let t = i_float - (i as f64);
-            result[idx] = data[i].mul_add(1.0 - t, data[i + 1] * t);
-        }
-
-        Ok(result)
+        interpolate_1d_linear(data, target_points, self.dx)
     }
 
     fn interpolate_3d(

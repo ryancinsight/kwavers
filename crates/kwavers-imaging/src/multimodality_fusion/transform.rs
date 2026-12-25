@@ -62,6 +62,39 @@ impl RegistrationTransform {
         )
     }
 
+    /// Apply this mm-space transform to a 3D point given as typed SI
+    /// [`aequitas::systems::si::quantities::Length`] coordinates.
+    #[must_use]
+    pub fn apply_to_point_typed(
+        &self,
+        point: (
+            aequitas::systems::si::quantities::Length<f64>,
+            aequitas::systems::si::quantities::Length<f64>,
+            aequitas::systems::si::quantities::Length<f64>,
+        ),
+    ) -> (
+        aequitas::systems::si::quantities::Length<f64>,
+        aequitas::systems::si::quantities::Length<f64>,
+        aequitas::systems::si::quantities::Length<f64>,
+    ) {
+        let out_mm = self.apply_to_point((
+            point.0.into_base() * 1.0e3,
+            point.1.into_base() * 1.0e3,
+            point.2.into_base() * 1.0e3,
+        ));
+        (
+            aequitas::systems::si::quantities::Length::from_base(out_mm.0 * 1.0e-3),
+            aequitas::systems::si::quantities::Length::from_base(out_mm.1 * 1.0e-3),
+            aequitas::systems::si::quantities::Length::from_base(out_mm.2 * 1.0e-3),
+        )
+    }
+
+    /// Registration error as a typed SI [`aequitas::systems::si::quantities::Length`] (converted from mm).
+    #[must_use]
+    pub fn registration_error_typed(&self) -> aequitas::systems::si::quantities::Length<f64> {
+        aequitas::systems::si::quantities::Length::from_base(self.registration_error_mm * 1.0e-3)
+    }
+
     /// Invert the homogeneous transformation.
     ///
     /// `Affine` and `NonRigid` (whose matrix holds the affine part) use the

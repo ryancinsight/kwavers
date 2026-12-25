@@ -64,17 +64,24 @@ impl HounsfieldUnits {
         density * sound_speed
     }
 
-    /// Get typical tissue properties from HU value
+    /// Convert standard clinical Hounsfield units (water = 0, air = -1000) to
+    /// k-Wave CT numbers (water = 1000, air = 0).
+    #[must_use]
+    pub const fn standard_hu_to_ct_number(standard_hu: f64) -> f64 {
+        standard_hu + 1000.0
+    }
+
+    /// Get typical tissue properties from a CT number (k-Wave convention: water ≈ 1000 HU, air ≈ 0 HU).
     #[must_use]
     pub fn classify_tissue(hu: f64) -> &'static str {
         match hu {
-            h if h < -1000.0 => "Air",
-            h if h < -100.0 => "Fat",
-            h if h < -10.0 => "Water",
-            h if h < 40.0 => "Soft Tissue",
-            h if h < 100.0 => "Muscle",
-            h if h < 300.0 => "Liver",
-            h if h < 700.0 => "Trabecular Bone",
+            h if h < 100.0 => "Air",
+            h if h < 950.0 => "Fat",
+            h if h < 1015.0 => "Water",
+            h if h < 1045.0 => "Soft Tissue",
+            h if h < 1100.0 => "Muscle",
+            h if h < 1300.0 => "Liver",
+            h if h < 1700.0 => "Trabecular Bone",
             _ => "Cortical Bone",
         }
     }
@@ -156,8 +163,10 @@ mod tests {
 
     #[test]
     fn tissue_classification_boundaries() {
-        assert_eq!(HounsfieldUnits::classify_tissue(-1500.0), "Air");
-        assert_eq!(HounsfieldUnits::classify_tissue(0.0), "Soft Tissue");
-        assert_eq!(HounsfieldUnits::classify_tissue(1000.0), "Cortical Bone");
+        assert_eq!(HounsfieldUnits::classify_tissue(0.0), "Air");
+        assert_eq!(HounsfieldUnits::classify_tissue(1000.0), "Water");
+        assert_eq!(HounsfieldUnits::classify_tissue(1030.0), "Soft Tissue");
+        assert_eq!(HounsfieldUnits::classify_tissue(2000.0), "Cortical Bone");
+        assert_eq!(HounsfieldUnits::standard_hu_to_ct_number(0.0), 1000.0);
     }
 }

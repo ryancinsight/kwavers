@@ -23,6 +23,7 @@ use super::types::TrainingBatch;
 ///
 /// Both terms are O(1) for Helmholtz-consistent predictions and
 /// stay in f32-safe range under squaring + autodiff.
+#[allow(dead_code)]
 pub(super) fn helmholtz_residual_tensor<
     B: coeus_ops::BackendOps<f32> + coeus_ops::CpuBackend + Default,
 >(

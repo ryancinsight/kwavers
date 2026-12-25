@@ -459,8 +459,8 @@ pub const ACOUSTIC_ABSORPTION_BLOOD_PLASMA: f64 = 0.015; // dB/(cm·MHz^y)
 
 /// Acoustic absorption coefficient of whole blood (hematocrit 45%) [dB/(cm·MHz^y)].
 ///
-/// Reference: Duck, F.A. (1990) Table 4.1; Gordon et al. (2009).
-pub const ACOUSTIC_ABSORPTION_WHOLE_BLOOD: f64 = 0.025; // dB/(cm·MHz^y)
+/// Matches [`ACOUSTIC_ABSORPTION_BLOOD`] (Duck 1990 Table 4.1; Szabo 2004 App. B).
+pub const ACOUSTIC_ABSORPTION_WHOLE_BLOOD: f64 = 0.15; // dB/(cm·MHz^y)
 
 /// Acoustic absorption coefficient of cerebrospinal fluid [dB/(cm·MHz)].
 ///

@@ -14,98 +14,37 @@ use leto::Array3;
 use super::core::WaveletTransform;
 
 impl WaveletTransform {
-    /// Daubechies wavelet forward transform (1D)
+    /// Daubechies wavelet forward transform (multi-level separable 3D).
     /// # Errors
     /// - Returns [`Err`] if an internal constraint is violated.
     ///
-    pub(super) fn daubechies_forward(data: &mut Array3<f64>, order: usize) -> KwaversResult<()> {
-        // Get Daubechies filter coefficients
+    pub(super) fn daubechies_forward(
+        data: &mut Array3<f64>,
+        order: usize,
+        levels: usize,
+    ) -> KwaversResult<()> {
         let h = Self::daubechies_coefficients(order);
         let g = Self::wavelet_highpass_from_lowpass(&h);
-
-        // Apply 1D transform along each dimension
-        let [nx, ny, nz] = data.shape();
-
-        // Transform along x-axis
-        for j in 0..ny {
-            for k in 0..nz {
-                let mut row: Vec<f64> = (0..nx).map(|i| data[[i, j, k]]).collect();
-                Self::apply_wavelet_1d(&mut row, &h, &g);
-                for (i, val) in row.iter().enumerate() {
-                    data[[i, j, k]] = *val;
-                }
-            }
-        }
-
-        // Transform along y-axis
-        for i in 0..nx {
-            for k in 0..nz {
-                let mut col: Vec<f64> = (0..ny).map(|j| data[[i, j, k]]).collect();
-                Self::apply_wavelet_1d(&mut col, &h, &g);
-                for (j, val) in col.iter().enumerate() {
-                    data[[i, j, k]] = *val;
-                }
-            }
-        }
-
-        // Transform along z-axis
-        for i in 0..nx {
-            for j in 0..ny {
-                let mut depth: Vec<f64> = (0..nz).map(|k| data[[i, j, k]]).collect();
-                Self::apply_wavelet_1d(&mut depth, &h, &g);
-                for (k, val) in depth.iter().enumerate() {
-                    data[[i, j, k]] = *val;
-                }
-            }
-        }
-
+        Self::apply_separable_3d_forward(data, levels, |line| {
+            Self::apply_wavelet_1d(line, &h, &g);
+        });
         Ok(())
     }
 
-    /// Daubechies wavelet inverse transform
+    /// Daubechies wavelet inverse transform (multi-level separable 3D).
     /// # Errors
     /// - Returns [`Err`] if an internal constraint is violated.
     ///
-    pub(super) fn daubechies_inverse(coeffs: &mut Array3<f64>, order: usize) -> KwaversResult<()> {
-        // Get reconstruction filters (time-reversed analysis filters)
+    pub(super) fn daubechies_inverse(
+        coeffs: &mut Array3<f64>,
+        order: usize,
+        levels: usize,
+    ) -> KwaversResult<()> {
         let h = Self::daubechies_coefficients(order);
         let g = Self::wavelet_highpass_from_lowpass(&h);
-
-        let [nx, ny, nz] = coeffs.shape();
-
-        // Inverse transform along z-axis (reverse order from forward)
-        for i in 0..nx {
-            for j in 0..ny {
-                let mut depth: Vec<f64> = (0..nz).map(|k| coeffs[[i, j, k]]).collect();
-                Self::apply_inverse_wavelet_1d(&mut depth, &h, &g);
-                for (k, val) in depth.iter().enumerate() {
-                    coeffs[[i, j, k]] = *val;
-                }
-            }
-        }
-
-        // Inverse transform along y-axis
-        for i in 0..nx {
-            for k in 0..nz {
-                let mut col: Vec<f64> = (0..ny).map(|j| coeffs[[i, j, k]]).collect();
-                Self::apply_inverse_wavelet_1d(&mut col, &h, &g);
-                for (j, val) in col.iter().enumerate() {
-                    coeffs[[i, j, k]] = *val;
-                }
-            }
-        }
-
-        // Inverse transform along x-axis
-        for j in 0..ny {
-            for k in 0..nz {
-                let mut row: Vec<f64> = (0..nx).map(|i| coeffs[[i, j, k]]).collect();
-                Self::apply_inverse_wavelet_1d(&mut row, &h, &g);
-                for (i, val) in row.iter().enumerate() {
-                    coeffs[[i, j, k]] = *val;
-                }
-            }
-        }
-
+        Self::apply_separable_3d_inverse(coeffs, levels, |line| {
+            Self::apply_inverse_wavelet_1d(line, &h, &g);
+        });
         Ok(())
     }
 
@@ -115,17 +54,12 @@ impl WaveletTransform {
         use std::f64::consts::FRAC_1_SQRT_2;
 
         match order {
-            2 => vec![
-                0.6830127018922193,
-                1.1830127018922193,
-                0.3169872981077807,
-                -0.1830127018922193,
-            ],
-            4 => vec![
-                0.482962913144534,
-                0.836516303737808,
-                0.224143868042013,
-                -0.129409522551260,
+            // Orthonormal Daubechies-4 (4-tap, 2 vanishing moments): Σh = √2, Σh² = 1.
+            2 | 4 => vec![
+                0.4829629131445341,
+                0.8365163037378079,
+                0.2241438680420134,
+                -0.1294095225512603,
             ],
             _ => {
                 // Default to Haar for unsupported orders

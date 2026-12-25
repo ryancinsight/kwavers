@@ -40,7 +40,7 @@ impl EpsteinPlessetStabilitySolver {
         let stability_param = self.compute_stability_parameter();
         let damping = self.compute_damping_coefficient();
         let resonance_freq = self.compute_resonance_frequency();
-        let quality_factor = resonance_freq / (2.0 * damping);
+        let quality_factor = (TWO_PI * resonance_freq) / (2.0 * damping);
 
         let oscillation_type = if stability_param > 0.0 {
             OscillationType::StableHarmonic
@@ -74,7 +74,7 @@ impl EpsteinPlessetStabilitySolver {
         let gamma = self.params.gamma;
 
         let omega0_squared = (3.0 * gamma * self.params.p0) / (rho * r0 * r0);
-        let surface_term = (2.0 * sigma) / (rho * r0 * r0 * r0);
+        let surface_term = (2.0 * sigma * (3.0 * gamma - 1.0)) / (rho * r0 * r0 * r0);
         let viscous_term = (4.0 * mu * mu) / (rho * rho * r0 * r0 * r0 * r0);
 
         // Non-thermal (adiabatic): full Minnaert stiffness 3γP₀/(ρR₀²) = ω₀².
@@ -83,11 +83,8 @@ impl EpsteinPlessetStabilitySolver {
         // stiffness above the isothermal base 3P₀/(ρR₀²) = ω₀²/γ.
         // Both branches include the baseline ω₀²/γ (isothermal) via `omega0_squared`.
         let gas_term = if self.params.use_thermal_effects {
-            // Thermal: effective stiffness ≈ 3κP₀/(ρR₀²) where κ → 1 (isothermal)
-            // Approximated here as the adiabatic-minus-isothermal correction only.
-            // Full stiffness = ω₀²/γ + ω₀²*(γ−1)/γ = ω₀² (same as adiabatic for
-            // the conservative estimate; the reduction enters via added damping).
-            omega0_squared * (gamma - 1.0) / gamma
+            // Isothermal limit: 3P₀/(ρR₀²) = ω₀²/γ
+            omega0_squared / gamma
         } else {
             // Adiabatic: full polytropic gas stiffness dominates the restoring force.
             omega0_squared

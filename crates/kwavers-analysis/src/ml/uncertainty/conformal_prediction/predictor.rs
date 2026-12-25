@@ -317,19 +317,16 @@ impl MlConformalPredictor {
         target: &Array2<f32>,
     ) -> KwaversResult<f64> {
         validate_array_pair(prediction, target)?;
-        let mut errors = Vec::with_capacity(prediction.len());
+        // Simultaneous (L_inf) nonconformity score matches validate_performance's
+        // all-element coverage check.
+        let mut max_err = 0.0_f32;
         for (&predicted, &observed) in prediction.iter().zip(target.iter()) {
-            errors.push((predicted - observed).abs());
+            let err = (predicted - observed).abs();
+            if err > max_err {
+                max_err = err;
+            }
         }
-        errors.sort_by(|a, b| a.total_cmp(b));
-
-        let mid = errors.len() / 2;
-        let median = if errors.len().is_multiple_of(2) {
-            (errors[mid - 1] + errors[mid]) / 2.0
-        } else {
-            errors[mid]
-        };
-        Ok(f64::from(median))
+        Ok(f64::from(max_err))
     }
 
     fn compute_quantile(&self, confidence_level: f64) -> KwaversResult<f64> {

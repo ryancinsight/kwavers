@@ -22,7 +22,7 @@ pub(super) fn shifted_outgoing_green(
     let dy = source.y.in_unit::<Meter>() - receiver.y.in_unit::<Meter>();
     let dz = source.z.in_unit::<Meter>() - receiver.z.in_unit::<Meter>();
     let distance = (dx * dx + dy * dy + dz * dz).sqrt().max(min_distance_m);
-    (Complex64::new(0.0, 1.0) * shifted_wavenumber * distance).exp() / (FOUR_PI * distance)
+    -((Complex64::new(0.0, 1.0) * shifted_wavenumber * distance).exp() / (FOUR_PI * distance))
 }
 
 pub(super) fn apply_shifted_green(

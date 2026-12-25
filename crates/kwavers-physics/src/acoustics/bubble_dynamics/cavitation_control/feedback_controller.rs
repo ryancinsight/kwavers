@@ -97,8 +97,12 @@ impl FeedbackController {
                 control_active: safe,
             },
             ControlStrategy::PulseWidthModulation => {
-                // Use duty cycle based on intensity
-                let duty_cycle = (1.0 - error / self.config.target_intensity).clamp(0.0, 1.0);
+                // Negative-feedback PWM duty: full duty when intensity < target, 0 at/above target.
+                let duty_cycle = if self.config.target_intensity > 0.0 {
+                    (error / self.config.target_intensity).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
                 ControlOutput {
                     amplitude: self.config.max_amplitude,
                     frequency: 0.0,
@@ -126,8 +130,12 @@ impl FeedbackController {
                 }
             }
             ControlStrategy::Combined => {
-                // Combine amplitude and PWM
-                let duty_cycle = (1.0 - error / self.config.target_intensity).clamp(0.0, 1.0);
+                // Combine amplitude and negative-feedback PWM
+                let duty_cycle = if self.config.target_intensity > 0.0 {
+                    (error / self.config.target_intensity).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
                 ControlOutput {
                     amplitude: pid_output.control_signal,
                     frequency: 0.0,

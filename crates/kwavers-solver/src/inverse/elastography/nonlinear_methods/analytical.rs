@@ -14,10 +14,11 @@ pub(super) fn shear_modulus(config: &NonlinearInversionConfig) -> f64 {
     config.density * c_s * c_s
 }
 
-/// β_s from measured displacement amplitudes (Rénier 2008, Eq. 8):
+/// β_s from measured second-harmonic displacement amplitudes
+/// (Cantrell; Hamilton & Blackstock, Nonlinear Acoustics, Ch. 4):
 ///
 /// ```text
-/// β_s = 2 A₂ c_s / (ω A₁² z)
+/// β_s = 8 A₂ / (k_s² A₁² z)   [dimensionless]
 /// ```
 ///
 /// Returns `None` if A₁ < 1e-12 m (below noise floor).
@@ -32,8 +33,9 @@ pub(super) fn beta_s_from_amplitudes(
     }
     let omega = TWO_PI * config.excitation_frequency;
     let c_s = config.shear_wave_speed.max(1e-3);
+    let k_s = omega / c_s;
     let z = config.propagation_distance.max(1e-6);
-    Some(2.0 * a2 * c_s / (omega * a1 * a1 * z))
+    Some(8.0 * a2 / (k_s * k_s * a1 * a1 * z))
 }
 
 /// B/A = 2(β_s − 1)  [acoustic convention; linear medium → 0]
@@ -54,7 +56,7 @@ pub(super) fn a_landau(mu: f64, beta_s: f64) -> f64 {
 ///
 /// ```text
 /// A₁_pred = a1_obs
-/// A₂_pred = β_s k_s a1² z / 2   [Rénier 2008, Eq. 7]
+/// A₂_pred = β_s k_s² a1² z / 8
 /// ```
 #[must_use]
 pub(super) fn forward_model(
@@ -67,7 +69,7 @@ pub(super) fn forward_model(
     let k_s = omega / c_s;
     let z = config.propagation_distance.max(1e-6);
     let beta = ba_ratio / 2.0 + 1.0;
-    let a2_pred = (beta * k_s * a1_obs * a1_obs * z / 2.0).max(0.0);
+    let a2_pred = (beta * k_s * k_s * a1_obs * a1_obs * z / 8.0).max(0.0);
     (a1_obs, a2_pred)
 }
 
@@ -75,7 +77,7 @@ pub(super) fn forward_model(
 ///
 /// ```text
 /// ∂A₁_pred / ∂(B/A) = 0
-/// ∂A₂_pred / ∂(B/A) = k_s A₁² z / 4   (∂β_s/∂(B/A) = 1/2)
+/// ∂A₂_pred / ∂(B/A) = k_s² A₁² z / 16   (∂β_s/∂(B/A) = 1/2)
 /// ```
 #[must_use]
 pub(super) fn forward_model_derivative(
@@ -87,6 +89,6 @@ pub(super) fn forward_model_derivative(
     let c_s = config.shear_wave_speed.max(1e-3);
     let k_s = omega / c_s;
     let z = config.propagation_distance.max(1e-6);
-    let da2_dba = k_s * a1_obs * a1_obs * z / 4.0;
+    let da2_dba = k_s * k_s * a1_obs * a1_obs * z / 16.0;
     (0.0_f64, da2_dba)
 }

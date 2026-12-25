@@ -9,7 +9,69 @@ use kwavers_core::error::KwaversError;
 use kwavers_core::error::KwaversResult;
 use leto::Array3;
 
+/// Build the 1-D Lagrange interpolation matrix `L[i, j]` mapping values at
+/// `src_nodes` to values at `dst_nodes`.
+fn lagrange_transfer_1d(src_nodes: &[f64], dst_nodes: &[f64]) -> Vec<f64> {
+    let n = src_nodes.len();
+    let m = dst_nodes.len();
+    let mut mat = vec![0.0_f64; m * n];
+    for (i, &x) in dst_nodes.iter().enumerate() {
+        for j in 0..n {
+            let xj = src_nodes[j];
+            let mut basis = 1.0_f64;
+            for (k, &xk) in src_nodes.iter().enumerate() {
+                if k != j {
+                    basis *= (x - xk) / (xj - xk);
+                }
+            }
+            mat[i * n + j] = basis;
+        }
+    }
+    mat
+}
+
+/// Apply a 1-D transfer matrix `op` (`n × n`, row-major) separably along each
+/// active axis of a tensor-product element buffer of length `topology.nodes_per_element`.
+fn apply_separable_transfer(
+    topology: CoefficientLayout,
+    op: &[f64],
+    n: usize,
+    buf: &mut [f64],
+    scratch: &mut [f64],
+) {
+    let CoefficientLayout::TensorProduct(topo) = topology else {
+        return;
+    };
+    let n_nodes_elem = topo.nodes_per_element;
+    for (axis, active) in topo.active_axes.iter().copied().enumerate() {
+        if !active {
+            continue;
+        }
+        scratch[..n_nodes_elem].fill(0.0);
+        for dst_node in 0..n_nodes_elem {
+            let dst_coords = topo.node_coords(dst_node);
+            let dst_i = dst_coords[axis];
+            let row = dst_i * n;
+            let mut acc = 0.0_f64;
+            for src_j in 0..n {
+                let src_node = topo.node_with_axis(dst_node, axis, src_j);
+                acc = op[row + src_j].mul_add(buf[src_node], acc);
+            }
+            scratch[dst_node] = acc;
+        }
+        buf[..n_nodes_elem].copy_from_slice(&scratch[..n_nodes_elem]);
+    }
+}
+
 impl DGSolver {
+    /// Equispaced grid-sample reference coordinates on `[-1, 1)` matching the
+    /// element span `n_nodes * dx`: `ξ_grid[j] = -1 + 2*j/n_nodes`.
+    fn equispaced_ref_nodes(&self) -> Vec<f64> {
+        let n = self.n_nodes;
+        let inv_n = 2.0 / n as f64;
+        (0..n).map(|j| (j as f64).mul_add(inv_n, -1.0)).collect()
+    }
+
     pub(super) fn ensure_rk_workspace(&mut self, dim: (usize, usize, usize)) {
         if self.rk_original.shape() != [dim.0, dim.1, dim.2] {
             self.rk_original = Array3::zeros(dim);
@@ -43,19 +105,31 @@ impl DGSolver {
             self.modal_coefficients = Some(Array3::zeros(dim));
         }
 
+        let n = topology.nodes_per_element;
+        let grid_nodes = self.equispaced_ref_nodes();
+        let gll_nodes: Vec<f64> = self.xi_nodes.iter().copied().collect();
+        let op = lagrange_transfer_1d(&grid_nodes, &gll_nodes);
+        let mut buf = vec![0.0_f64; n];
+        let mut scratch = vec![0.0_f64; n];
+        let layout = CoefficientLayout::TensorProduct(topology);
+
         let coeffs = self.modal_coefficients.as_mut().ok_or_else(|| {
             KwaversError::InternalError("DG coefficient allocation failed".to_owned())
         })?;
 
         for elem in 0..topology.n_elements {
-            for node in 0..topology.nodes_per_element {
+            for node in 0..n {
                 let [i, j, k] = topology.grid_index(elem, node);
-                coeffs[[elem, node, 0]] = field[[i, j, k]];
+                buf[node] = field[[i, j, k]];
+            }
+            apply_separable_transfer(layout, &op, self.n_nodes, &mut buf, &mut scratch);
+            for (node, &val) in buf.iter().enumerate() {
+                coeffs[[elem, node, 0]] = val;
             }
         }
 
         self.ensure_rk_workspace(dim);
-        self.coefficient_layout = CoefficientLayout::TensorProduct(topology);
+        self.coefficient_layout = layout;
         Ok(())
     }
 
@@ -88,10 +162,22 @@ impl DGSolver {
                     )));
                 }
 
+                let n = topology.nodes_per_element;
+                let grid_nodes = self.equispaced_ref_nodes();
+                let gll_nodes: Vec<f64> = self.xi_nodes.iter().copied().collect();
+                let op = lagrange_transfer_1d(&gll_nodes, &grid_nodes);
+                let mut buf = vec![0.0_f64; n];
+                let mut scratch = vec![0.0_f64; n];
+                let layout = CoefficientLayout::TensorProduct(topology);
+
                 for elem in 0..topology.n_elements {
-                    for node in 0..topology.nodes_per_element {
+                    for node in 0..n {
+                        buf[node] = coeffs[[elem, node, 0]];
+                    }
+                    apply_separable_transfer(layout, &op, self.n_nodes, &mut buf, &mut scratch);
+                    for (node, &val) in buf.iter().enumerate() {
                         let [i, j, k] = topology.grid_index(elem, node);
-                        field[[i, j, k]] = coeffs[[elem, node, 0]];
+                        field[[i, j, k]] = val;
                     }
                 }
             }

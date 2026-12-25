@@ -61,38 +61,54 @@ where
 
     let _ = physics_params; // not required for the wave equation residual
 
-    // Step size for finite differences (same pattern as other residuals in this file)
-    let h = EPS_FD_F32;
+    // Per-axis scale-aware central-difference step so SI coordinates (e.g. t in ns)
+    // are not aliased by a fixed dimensionless h = 4.9e-3.
+    let axis_step = |coord: &Var<f32, B>| -> f32 {
+        let max_abs = coord
+            .tensor
+            .as_slice()
+            .iter()
+            .map(|v| v.abs())
+            .fold(0.0_f32, f32::max);
+        if max_abs > 0.0 && max_abs.is_finite() {
+            EPS_FD_F32 * max_abs
+        } else {
+            EPS_FD_F32
+        }
+    };
+    let hx = axis_step(x);
+    let hy = axis_step(y);
+    let ht = axis_step(t);
 
     use coeus_autograd::{add, scalar_add, scalar_mul, scalar_sub, sub};
 
-    // --- ∂²Ez/∂x² = (Ez(x+h) − 2·Ez(x) + Ez(x−h)) / h² ---
-    let ez_xp = model.forward(&be(scalar_add(x, h))?, y, t)?;
-    let ez_xm = model.forward(&be(scalar_sub(x, h))?, y, t)?;
+    // --- ∂²Ez/∂x² = (Ez(x+hx) − 2·Ez(x) + Ez(x−hx)) / hx² ---
+    let ez_xp = model.forward(&be(scalar_add(x, hx))?, y, t)?;
+    let ez_xm = model.forward(&be(scalar_sub(x, hx))?, y, t)?;
     let ez_0 = model.forward(x, y, t)?;
     let d2ez_dx2 = be(scalar_mul(
         &be(add(&be(sub(&ez_xp, &be(scalar_mul(&ez_0, 2.0))?))?, &ez_xm))?,
-        1.0 / (h * h),
+        1.0 / (hx * hx),
     ))?;
 
-    // --- ∂²Ez/∂y² = (Ez(y+h) − 2·Ez(y) + Ez(y−h)) / h² ---
-    let ez_yp = model.forward(x, &be(scalar_add(y, h))?, t)?;
-    let ez_ym = model.forward(x, &be(scalar_sub(y, h))?, t)?;
+    // --- ∂²Ez/∂y² = (Ez(y+hy) − 2·Ez(y) + Ez(y−hy)) / hy² ---
+    let ez_yp = model.forward(x, &be(scalar_add(y, hy))?, t)?;
+    let ez_ym = model.forward(x, &be(scalar_sub(y, hy))?, t)?;
     let d2ez_dy2 = be(scalar_mul(
         &be(add(&be(sub(&ez_yp, &be(scalar_mul(&ez_0, 2.0))?))?, &ez_ym))?,
-        1.0 / (h * h),
+        1.0 / (hy * hy),
     ))?;
 
-    // --- ∂²Ez/∂t² = (Ez(t+h) − 2·Ez(t) + Ez(t−h)) / h² ---
-    let ez_tp = model.forward(x, y, &be(scalar_add(t, h))?)?;
-    let ez_tm = model.forward(x, y, &be(scalar_sub(t, h))?)?;
+    // --- ∂²Ez/∂t² = (Ez(t+ht) − 2·Ez(t) + Ez(t−ht)) / ht² ---
+    let ez_tp = model.forward(x, y, &be(scalar_add(t, ht))?)?;
+    let ez_tm = model.forward(x, y, &be(scalar_sub(t, ht))?)?;
     let d2ez_dt2 = be(scalar_mul(
         &be(add(&be(sub(&ez_tp, &be(scalar_mul(&ez_0, 2.0))?))?, &ez_tm))?,
-        1.0 / (h * h),
+        1.0 / (ht * ht),
     ))?;
 
-    // --- ∂Ez/∂t = (Ez(t+h) − Ez(t−h)) / (2h) ---
-    let dez_dt = be(scalar_mul(&be(sub(&ez_tp, &ez_tm))?, 1.0 / (2.0 * h)))?;
+    // --- ∂Ez/∂t = (Ez(t+ht) − Ez(t−ht)) / (2ht) ---
+    let dez_dt = be(scalar_mul(&be(sub(&ez_tp, &ez_tm))?, 1.0 / (2.0 * ht)))?;
 
     // --- Assemble residual: R = ε·μ·∂²Ez/∂t² + μ·σ·∂Ez/∂t − ∂²Ez/∂x² − ∂²Ez/∂y² ---
     let eps_mu = (eps * mu) as f32;

@@ -164,8 +164,8 @@ fn test_shock_steepening() {
         initial_max_gradient = initial_max_gradient.max(gradient);
     }
 
-    // Propagate to allow shock formation
-    for _ in 0..200 {
+    // Propagate to allow shock formation (with exact wave speed c and Godunov flux)
+    for _ in 0..250 {
         let pressure_next = solver.step(&pressure, &pressure_prev, &pressure_prev2);
         pressure_prev2.assign(&pressure_prev);
         pressure_prev.assign(&pressure);

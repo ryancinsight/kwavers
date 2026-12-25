@@ -144,15 +144,16 @@ impl Source for PlaneWaveSource {
                 for ([i, j, k], val) in mask.indexed_iter_mut().expect("valid array layout") {
                     let (x, y, z) = grid.coords(i, j, k);
 
-                    // Spatial phase: k • r = kx*x + ky*y + kz*z
+                    // Spatial phase: k • r + φ
                     let spatial_phase = self.wave_number
-                        * (self.config.direction.2.mul_add(
+                        * self.config.direction.2.mul_add(
                             z,
                             self.config
                                 .direction
                                 .0
                                 .mul_add(x, self.config.direction.1 * y),
-                        ) + self.config.phase);
+                        )
+                        + self.config.phase;
 
                     *val += spatial_phase.cos(); // Spatial variation of the wave
                 }
@@ -182,13 +183,14 @@ impl Source for PlaneWaveSource {
     fn get_source_term(&self, t: f64, x: f64, y: f64, z: f64, _grid: &Grid) -> f64 {
         // Plane wave source term: A * cos(k•r - ωt + φ)
         let spatial_phase = self.wave_number
-            * (self.config.direction.2.mul_add(
+            * self.config.direction.2.mul_add(
                 z,
                 self.config
                     .direction
                     .0
                     .mul_add(x, self.config.direction.1 * y),
-            ) + self.config.phase);
+            )
+            + self.config.phase;
 
         let temporal_phase = self.signal.amplitude(t);
         spatial_phase.cos() * temporal_phase

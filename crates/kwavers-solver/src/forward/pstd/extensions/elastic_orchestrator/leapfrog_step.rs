@@ -53,6 +53,9 @@ pub(super) fn propagate_leapfrog_step(
     let op_x_pos = ops.dkx_pos.as_slice().expect("dkx_pos contiguous");
     let op_y_pos = ops.dky_pos.as_slice().expect("dky_pos contiguous");
     let op_z_pos = ops.dkz_pos.as_slice().expect("dkz_pos contiguous");
+    let op_x_neg = ops.dkx_neg.as_slice().expect("dkx_neg contiguous");
+    let op_y_neg = ops.dky_neg.as_slice().expect("dky_neg contiguous");
+    let op_z_neg = ops.dkz_neg.as_slice().expect("dkz_neg contiguous");
     let kappa = ops.kappa;
 
     // ── PHASE 1 — stress update (real-space λ, μ) ───────────────────────────
@@ -93,7 +96,7 @@ pub(super) fn propagate_leapfrog_step(
     vel(
         spectral_mul_y,
         &spec_stress.txy,
-        op_y_pos,
+        op_y_neg,
         kappa,
         buf,
         scratch_r,
@@ -104,7 +107,7 @@ pub(super) fn propagate_leapfrog_step(
     vel(
         spectral_mul_z,
         &spec_stress.txz,
-        op_z_pos,
+        op_z_neg,
         kappa,
         buf,
         scratch_r,
@@ -116,7 +119,7 @@ pub(super) fn propagate_leapfrog_step(
     vel(
         spectral_mul_x,
         &spec_stress.txy,
-        op_x_pos,
+        op_x_neg,
         kappa,
         buf,
         scratch_r,
@@ -138,7 +141,7 @@ pub(super) fn propagate_leapfrog_step(
     vel(
         spectral_mul_z,
         &spec_stress.tyz,
-        op_z_pos,
+        op_z_neg,
         kappa,
         buf,
         scratch_r,
@@ -150,7 +153,7 @@ pub(super) fn propagate_leapfrog_step(
     vel(
         spectral_mul_x,
         &spec_stress.txz,
-        op_x_pos,
+        op_x_neg,
         kappa,
         buf,
         scratch_r,
@@ -161,7 +164,7 @@ pub(super) fn propagate_leapfrog_step(
     vel(
         spectral_mul_y,
         &spec_stress.tyz,
-        op_y_pos,
+        op_y_neg,
         kappa,
         buf,
         scratch_r,
@@ -196,6 +199,9 @@ fn accumulate_stress(
     let op_x_neg = ops.dkx_neg.as_slice().expect("dkx_neg contiguous");
     let op_y_neg = ops.dky_neg.as_slice().expect("dky_neg contiguous");
     let op_z_neg = ops.dkz_neg.as_slice().expect("dkz_neg contiguous");
+    let op_x_pos = ops.dkx_pos.as_slice().expect("dkx_pos contiguous");
+    let op_y_pos = ops.dky_pos.as_slice().expect("dky_pos contiguous");
+    let op_z_pos = ops.dkz_pos.as_slice().expect("dkz_pos contiguous");
     let kappa = ops.kappa;
 
     spectral_mul_x(&spec_vel.vx, op_x_neg, kappa, buf);
@@ -211,7 +217,7 @@ fn accumulate_stress(
     shear(
         spectral_mul_y,
         &spec_vel.vx,
-        op_y_neg,
+        op_y_pos,
         kappa,
         buf,
         scratch_r,
@@ -222,7 +228,7 @@ fn accumulate_stress(
     shear(
         spectral_mul_x,
         &spec_vel.vy,
-        op_x_neg,
+        op_x_pos,
         kappa,
         buf,
         scratch_r,
@@ -233,7 +239,7 @@ fn accumulate_stress(
     shear(
         spectral_mul_z,
         &spec_vel.vx,
-        op_z_neg,
+        op_z_pos,
         kappa,
         buf,
         scratch_r,
@@ -244,7 +250,7 @@ fn accumulate_stress(
     shear(
         spectral_mul_x,
         &spec_vel.vz,
-        op_x_neg,
+        op_x_pos,
         kappa,
         buf,
         scratch_r,
@@ -255,7 +261,7 @@ fn accumulate_stress(
     shear(
         spectral_mul_z,
         &spec_vel.vy,
-        op_z_neg,
+        op_z_pos,
         kappa,
         buf,
         scratch_r,
@@ -266,7 +272,7 @@ fn accumulate_stress(
     shear(
         spectral_mul_y,
         &spec_vel.vz,
-        op_y_neg,
+        op_y_pos,
         kappa,
         buf,
         scratch_r,

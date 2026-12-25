@@ -946,12 +946,15 @@ impl CavitationCloudDynamics {
                     let r_after = state.radius;
 
                     // Erosion = compression work on the collapsing bubble:
-                    // dE = (p∞ − p_v)·(−dV) when the bubble shrinks under net
+                    // dE = (p0 + p_acoustic − p_v)·(−dV) when the bubble shrinks under net
                     // compression (≈ Rayleigh collapse energy over a full collapse).
+                    // Multiply by voxel volume to convert density [m⁻³] × [J] × [kg/J] → [kg].
                     if r_after < r_before {
-                        let p_drive = (p_total - p_vapor).max(0.0);
+                        let [dx, dy, dz] = self.parameters.cell_spacing;
+                        let cell_vol = dx * dy * dz;
+                        let p_drive = (params.p0 + p_total - p_vapor).max(0.0);
                         let dv = (4.0 / 3.0) * PI * (r_before.powi(3) - r_after.powi(3));
-                        let erosion = density * p_drive * dv * efficiency;
+                        let erosion = density * cell_vol * p_drive * dv * efficiency;
                         self.accumulated_eroded_mass += erosion.max(0.0);
                     }
 

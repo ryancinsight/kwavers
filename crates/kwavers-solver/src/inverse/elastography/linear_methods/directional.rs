@@ -46,37 +46,82 @@ pub(super) fn directional_phase_gradient_inversion(
     let [nx, ny, nz] = displacement.uz.shape();
     let mut shear_wave_speed = Array3::zeros([nx, ny, nz]);
 
-    // 2-D plane-strain input (nz < 3) has no z-variation, so ∂u/∂z = 0; the
-    // in-plane gradients carry the directional wavenumber estimate. Without this
-    // guard the 3-D interior loop is empty for nz = 1 (silent default fill).
+    // 2-D plane-strain input (nz < 3) has no z-variation, so ∂²u/∂z² = 0; the
+    // in-plane curvature carries the directional wavenumber estimate.
+    // For a real harmonic snapshot u = A sin(k·x + φ), the pointwise ratio
+    // |∂u/∂x|/|u| = k|cot(kx+φ)| diverges at zero-crossings and vanishes at crests.
+    // Using the Helmholtz identity k_α² = (-∂²_α u · u) / u² over a 3-point local
+    // energy window recovers k_α without phase-dependent cotangent bias.
     let has_z_interior = nz >= 3;
     let (k_lo, k_hi) = if has_z_interior { (1, nz - 1) } else { (0, nz) };
+    let idx2 = 1.0 / (grid.dx * grid.dx);
+    let idy2 = 1.0 / (grid.dy * grid.dy);
+    let idz2 = 1.0 / (grid.dz * grid.dz);
+    let angular_freq = TWO_PI * frequency;
+    let u = &displacement.uz;
+
     for i in 1..nx.saturating_sub(1) {
         for j in 1..ny.saturating_sub(1) {
             for k in k_lo..k_hi {
-                let displacement_val = displacement.uz[[i, j, k]];
+                let mut u2_x = 0.0;
+                let mut u2_y = 0.0;
+                let mut u2_z = 0.0;
+                let mut kx2_num = 0.0;
+                let mut ky2_num = 0.0;
+                let mut kz2_num = 0.0;
 
-                if displacement_val.abs() > 1e-12 {
-                    let grad_x = (displacement.uz[[i + 1, j, k]] - displacement.uz[[i - 1, j, k]])
-                        / (2.0 * grid.dx);
-                    let grad_y = (displacement.uz[[i, j + 1, k]] - displacement.uz[[i, j - 1, k]])
-                        / (2.0 * grid.dy);
-                    let grad_z = if has_z_interior {
-                        (displacement.uz[[i, j, k + 1]] - displacement.uz[[i, j, k - 1]])
-                            / (2.0 * grid.dz)
+                // 3-point window along each interior axis removes zero-crossing singularities
+                for di in -1..=1_isize {
+                    let ii = (i as isize + di) as usize;
+                    if ii == 0 || ii + 1 >= nx {
+                        continue;
+                    }
+                    let c = u[[ii, j, k]];
+                    let d2x = (u[[ii + 1, j, k]] - 2.0 * c + u[[ii - 1, j, k]]) * idx2;
+                    kx2_num += -d2x * c;
+                    u2_x += c * c;
+                }
+                for dj in -1..=1_isize {
+                    let jj = (j as isize + dj) as usize;
+                    if jj == 0 || jj + 1 >= ny {
+                        continue;
+                    }
+                    let c = u[[i, jj, k]];
+                    let d2y = (u[[i, jj + 1, k]] - 2.0 * c + u[[i, jj - 1, k]]) * idy2;
+                    ky2_num += -d2y * c;
+                    u2_y += c * c;
+                }
+                if has_z_interior {
+                    for dk in -1..=1_isize {
+                        let kk = (k as isize + dk) as usize;
+                        if kk == 0 || kk + 1 >= nz {
+                            continue;
+                        }
+                        let c = u[[i, j, kk]];
+                        let d2z = (u[[i, j, kk + 1]] - 2.0 * c + u[[i, j, kk - 1]]) * idz2;
+                        kz2_num += -d2z * c;
+                        u2_z += c * c;
+                    }
+                }
+
+                if u2_x > 1e-24 || u2_y > 1e-24 || u2_z > 1e-24 {
+                    let kx = if u2_x > 1e-24 {
+                        (kx2_num / u2_x).max(0.0).sqrt()
                     } else {
                         0.0
                     };
-
-                    let kx = grad_x.abs() / displacement_val.abs().max(1e-12);
-                    let ky = grad_y.abs() / displacement_val.abs().max(1e-12);
-                    let kz = grad_z.abs() / displacement_val.abs().max(1e-12);
-
+                    let ky = if u2_y > 1e-24 {
+                        (ky2_num / u2_y).max(0.0).sqrt()
+                    } else {
+                        0.0
+                    };
+                    let kz = if u2_z > 1e-24 {
+                        (kz2_num / u2_z).max(0.0).sqrt()
+                    } else {
+                        0.0
+                    };
                     let dominant_k = kx.max(ky).max(kz).max(0.1);
-
-                    let angular_freq = TWO_PI * frequency;
                     let cs = angular_freq / dominant_k;
-
                     shear_wave_speed[[i, j, k]] = cs.clamp(0.5, 10.0);
                 } else {
                     shear_wave_speed[[i, j, k]] = 3.0;

@@ -202,16 +202,42 @@ pub(super) fn hungarian(cost: &[f64], m: usize, n: usize, big_m: f64) -> Vec<Opt
     loop {
         assignment.fill(usize::MAX);
         col_assignment.fill(usize::MAX);
-        for i in 0..sz {
+        // Maximum-cardinality bipartite matching on zero-cost edges (DFS augmenting paths)
+        // so König's theorem guarantees n_lines == sz implies a perfect matching.
+        fn augment(
+            i: usize,
+            sz: usize,
+            c: &[f64],
+            visited: &mut [bool],
+            col_assignment: &mut [usize],
+            assignment: &mut [usize],
+        ) -> bool {
             for j in 0..sz {
-                if c[i * sz + j].abs() < 1e-9
-                    && assignment[i] == usize::MAX
-                    && col_assignment[j] == usize::MAX
-                {
-                    assignment[i] = j;
-                    col_assignment[j] = i;
+                if !visited[j] && c[i * sz + j].abs() < 1e-9 {
+                    visited[j] = true;
+                    let owner = col_assignment[j];
+                    if owner == usize::MAX
+                        || augment(owner, sz, c, visited, col_assignment, assignment)
+                    {
+                        col_assignment[j] = i;
+                        assignment[i] = j;
+                        return true;
+                    }
                 }
             }
+            false
+        }
+        let mut visited = vec![false; sz];
+        for i in 0..sz {
+            visited.fill(false);
+            let _ = augment(
+                i,
+                sz,
+                &c,
+                &mut visited,
+                &mut col_assignment,
+                &mut assignment,
+            );
         }
 
         let n_assigned = assignment.iter().filter(|&&a| a != usize::MAX).count();

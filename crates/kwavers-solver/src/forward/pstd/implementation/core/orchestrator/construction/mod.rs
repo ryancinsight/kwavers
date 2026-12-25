@@ -144,12 +144,11 @@ impl PSTDSolver {
         }
 
         // Density and sound speed come from the shared sampler, which
-        // carries the homogeneous fast path. `c_ref = max(c0)` of these
-        // samples is the reference speed of every acoustic solver (FDTD,
-        // PSTD, GPU, axisymmetric; #1865), and it refuses a non-finite or
-        // non-positive cell, density included.
+        // carries the homogeneous fast path. `c_ref` of these samples follows
+        // the reference-speed policy FDTD shares (default `max(c0)`; #1865),
+        // and the fold refuses a non-finite or non-positive cell, density too.
         let materials = MaterialFields::sample(medium, &grid);
-        let c_ref = materials.reference_speed()?;
+        let c_ref = materials.reference_speed_with(config.reference_sound_speed)?;
         let (mut k_ops, kappa, k_max, _) = build_spectral_operators(&config, &grid, c_ref);
         let mut k_mag = compute_k_magnitude(&k_ops.kx, &k_ops.ky, &k_ops.kz);
 

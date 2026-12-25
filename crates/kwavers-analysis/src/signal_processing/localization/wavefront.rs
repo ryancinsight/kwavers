@@ -82,61 +82,76 @@ impl WavefrontAnalyzer {
             ));
         }
 
-        // Estimate spatial gradients
-        let mut grad_mag_sq = 0.0;
+        // Estimate spatial gradients and amplitude-invariant mean curvature:
+        //   κ = |∇·(∇p/|∇p|)| / 2 = |∇²p |∇p|² - ∇p·(Hp)∇p| / (2 |∇p|³)  [m⁻¹]
         let mut grad_sum = [0.0_f64; 3];
-        let mut laplacian = 0.0;
-        let mut count = 0;
+        let mut curvature_sum = 0.0;
+        let mut valid_count = 0usize;
+        let h = self.grid_spacing;
+        let h2 = h * h;
+        let two_h = 2.0 * h;
+        let four_h2 = 4.0 * h2;
 
         for i in 1..nx - 1 {
             for j in 1..ny - 1 {
                 for k in 1..nz - 1 {
                     let center = pressure_field[[i, j, k]];
 
-                    // Gradient magnitude squared
-                    let dx = (pressure_field[[i + 1, j, k]] - pressure_field[[i - 1, j, k]])
-                        / (2.0 * self.grid_spacing);
-                    let dy = (pressure_field[[i, j + 1, k]] - pressure_field[[i, j - 1, k]])
-                        / (2.0 * self.grid_spacing);
-                    let dz = (pressure_field[[i, j, k + 1]] - pressure_field[[i, j, k - 1]])
-                        / (2.0 * self.grid_spacing);
+                    let gx =
+                        (pressure_field[[i + 1, j, k]] - pressure_field[[i - 1, j, k]]) / two_h;
+                    let gy =
+                        (pressure_field[[i, j + 1, k]] - pressure_field[[i, j - 1, k]]) / two_h;
+                    let gz =
+                        (pressure_field[[i, j, k + 1]] - pressure_field[[i, j, k - 1]]) / two_h;
 
-                    grad_mag_sq += dx * dx + dy * dy + dz * dz;
-                    grad_sum[0] += dx;
-                    grad_sum[1] += dy;
-                    grad_sum[2] += dz;
+                    grad_sum[0] += gx;
+                    grad_sum[1] += gy;
+                    grad_sum[2] += gz;
 
-                    // Laplacian (curvature)
-                    let d2x = (2.0f64.mul_add(-center, pressure_field[[i + 1, j, k]])
-                        + pressure_field[[i - 1, j, k]])
-                        / (self.grid_spacing * self.grid_spacing);
-                    let d2y = (2.0f64.mul_add(-center, pressure_field[[i, j + 1, k]])
-                        + pressure_field[[i, j - 1, k]])
-                        / (self.grid_spacing * self.grid_spacing);
-                    let d2z = (2.0f64.mul_add(-center, pressure_field[[i, j, k + 1]])
-                        + pressure_field[[i, j, k - 1]])
-                        / (self.grid_spacing * self.grid_spacing);
+                    let g2 = gx * gx + gy * gy + gz * gz;
+                    let g = g2.sqrt();
+                    if g > 1e-12 {
+                        let dxx = (2.0f64.mul_add(-center, pressure_field[[i + 1, j, k]])
+                            + pressure_field[[i - 1, j, k]])
+                            / h2;
+                        let dyy = (2.0f64.mul_add(-center, pressure_field[[i, j + 1, k]])
+                            + pressure_field[[i, j - 1, k]])
+                            / h2;
+                        let dzz = (2.0f64.mul_add(-center, pressure_field[[i, j, k + 1]])
+                            + pressure_field[[i, j, k - 1]])
+                            / h2;
 
-                    laplacian += d2x + d2y + d2z;
+                        let dxy = (pressure_field[[i + 1, j + 1, k]]
+                            - pressure_field[[i + 1, j - 1, k]]
+                            - pressure_field[[i - 1, j + 1, k]]
+                            + pressure_field[[i - 1, j - 1, k]])
+                            / four_h2;
+                        let dxz = (pressure_field[[i + 1, j, k + 1]]
+                            - pressure_field[[i + 1, j, k - 1]]
+                            - pressure_field[[i - 1, j, k + 1]]
+                            + pressure_field[[i - 1, j, k - 1]])
+                            / four_h2;
+                        let dyz = (pressure_field[[i, j + 1, k + 1]]
+                            - pressure_field[[i, j + 1, k - 1]]
+                            - pressure_field[[i, j - 1, k + 1]]
+                            + pressure_field[[i, j - 1, k - 1]])
+                            / four_h2;
 
-                    count += 1;
+                        let lap = dxx + dyy + dzz;
+                        let g_h_g = gx * gx * dxx
+                            + gy * gy * dyy
+                            + gz * gz * dzz
+                            + 2.0 * (gx * gy * dxy + gx * gz * dxz + gy * gz * dyz);
+                        let num = (lap * g2 - g_h_g).abs();
+                        curvature_sum += num / (2.0 * g * g2);
+                        valid_count += 1;
+                    }
                 }
             }
         }
 
-        if count == 0 {
-            return Err(KwaversError::InvalidInput(
-                "Cannot compute gradients in small field".to_owned(),
-            ));
-        }
-
-        grad_mag_sq /= count as f64;
-        laplacian /= count as f64;
-
-        // Estimate curvature: κ = |∇²p| / |∇p|^(3/2)
-        let grad_mag = grad_mag_sq.sqrt();
-        let curvature = if grad_mag > 1e-6 {
-            laplacian.abs() / grad_mag.powf(1.5)
+        let curvature = if valid_count > 0 {
+            curvature_sum / valid_count as f64
         } else {
             0.0
         };

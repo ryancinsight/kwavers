@@ -114,15 +114,14 @@ fn test_material_interface_normal_incidence_water_tissue() {
         r_expected
     );
 
+    // Far inside medium 2 (beyond the smoothing band), existing values must NOT
+    // be overwritten by a single scalar average from medium 1 (kwavers #2005).
     let tissue_side_value = field[[24, 16, 16]];
-    let expected_tissue = t_expected * 1.0;
     assert!(
-        (tissue_side_value - expected_tissue).abs() < 0.1,
-        "Tissue side: got {}, expected {} (T={})",
-        tissue_side_value,
-        expected_tissue,
-        t_expected
+        tissue_side_value.abs() < 1e-12,
+        "Tissue side far from interface should be preserved, got {tissue_side_value}"
     );
+    let _ = t_expected;
 }
 
 #[test]

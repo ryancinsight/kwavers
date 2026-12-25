@@ -30,22 +30,27 @@ impl MultiphysicsFieldCoupler {
         fields: &mut [Array3<f64>],
         gains: &impl Fn([usize; 3]) -> FieldCouplingGains,
     ) -> KwaversResult<()> {
-        let mut previous_fields = fields.to_vec();
+        let initial_fields = fields.to_vec();
+        let mut previous_fields = initial_fields.clone();
+        let mut candidate_fields = initial_fields.clone();
 
         for iteration in 0..self.max_iterations {
-            Self::apply_weak_coupling(fields, gains, self.coupling_strength)?;
-
-            if self.check_convergence(&previous_fields, fields) {
-                break;
-            }
-
-            copy_fields_into(&mut previous_fields, fields);
+            copy_fields_into(&mut candidate_fields, &initial_fields);
+            Self::apply_weak_coupling(&mut candidate_fields, gains, self.coupling_strength)?;
 
             if iteration > 0 {
-                Self::apply_relaxation(&previous_fields, fields);
+                Self::apply_relaxation(&previous_fields, &mut candidate_fields);
             }
+
+            if self.check_convergence(&previous_fields, &candidate_fields) {
+                copy_fields_into(fields, &candidate_fields);
+                return Ok(());
+            }
+
+            copy_fields_into(&mut previous_fields, &candidate_fields);
         }
 
+        copy_fields_into(fields, &candidate_fields);
         Ok(())
     }
 

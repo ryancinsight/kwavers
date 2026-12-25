@@ -147,7 +147,12 @@ impl TranscranialAberrationCorrection {
         let amplitudes = vec![1.0_f64; transducer_positions.len()];
 
         let focal_gain_db = Self::focal_gain_improvement_db(&aberration_phases);
-        let quality_metric = Self::circular_coherence(&phases);
+        let residuals: Vec<f64> = aberration_phases
+            .iter()
+            .zip(phases.iter())
+            .map(|(&ab, &corr)| ab + corr)
+            .collect();
+        let quality_metric = Self::circular_coherence(&residuals);
 
         Ok(PhaseCorrection {
             phases,
@@ -231,9 +236,13 @@ impl TranscranialAberrationCorrection {
                     // Reference coupling has zero differential phase.
                     continue;
                 }
-                let ix = (point[0] / self.grid.dx) as usize;
-                let iy = (point[1] / self.grid.dy) as usize;
-                let iz = (point[2] / self.grid.dz) as usize;
+                let (ox, oy, oz) = self.grid.coords(0, 0, 0);
+                let ix = (((point[0] - ox) / self.grid.dx).max(0.0) as usize)
+                    .min(self.grid.nx.saturating_sub(1));
+                let iy = (((point[1] - oy) / self.grid.dy).max(0.0) as usize)
+                    .min(self.grid.ny.saturating_sub(1));
+                let iz = (((point[2] - oz) / self.grid.dz).max(0.0) as usize)
+                    .min(self.grid.nz.saturating_sub(1));
 
                 let hu = skull_ct_data[[ix, iy, iz]];
                 let local_speed = self

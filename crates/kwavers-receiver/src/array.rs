@@ -4,6 +4,7 @@
 //! Sensor arrays are hardware concepts (domain layer).
 //! Algorithms that use sensor arrays belong in the analysis layer.
 
+use aequitas::systems::si::quantities::{Length, Time, Velocity};
 use serde::{Deserialize, Serialize};
 
 /// Position in 3D space (m)
@@ -44,6 +45,32 @@ impl Position {
     pub fn from_array(arr: [f64; 3]) -> Self {
         Self::new(arr[0], arr[1], arr[2])
     }
+
+    /// Construct from typed SI [`Length`] coordinates.
+    #[must_use]
+    pub fn from_lengths(coords: [Length<f64>; 3]) -> Self {
+        Self::new(
+            coords[0].into_base(),
+            coords[1].into_base(),
+            coords[2].into_base(),
+        )
+    }
+
+    /// Return coordinates as typed SI [`Length`] values.
+    #[must_use]
+    pub fn to_lengths(&self) -> [Length<f64>; 3] {
+        [
+            Length::from_base(self.x),
+            Length::from_base(self.y),
+            Length::from_base(self.z),
+        ]
+    }
+
+    /// Euclidean distance to another position as a typed SI [`Length`].
+    #[must_use]
+    pub fn distance_length(&self, other: &Self) -> Length<f64> {
+        Length::from_base(self.distance_to(other))
+    }
 }
 
 /// Individual sensor in array
@@ -81,6 +108,12 @@ impl Sensor {
     #[must_use]
     pub fn time_of_flight(&self, point: &Position, sound_speed: f64) -> f64 {
         self.distance_to(point) / sound_speed
+    }
+
+    /// Time of flight from a point using typed SI [`Velocity`] and [`Time`].
+    #[must_use]
+    pub fn time_of_flight_typed(&self, point: &Position, sound_speed: Velocity<f64>) -> Time<f64> {
+        self.position.distance_length(point) / sound_speed
     }
 }
 

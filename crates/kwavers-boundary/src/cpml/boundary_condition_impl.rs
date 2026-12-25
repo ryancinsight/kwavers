@@ -89,7 +89,7 @@ impl BoundaryCondition for CPMLBoundary {
     fn reflection_coefficient(&self, angle_degrees: f64, _frequency: f64, sound_speed: f64) -> f64 {
         // Use typical grid spacing for estimation
         let dx = 1e-4;
-        self.estimate_reflection(angle_degrees, dx, sound_speed)
+        self.estimate_reflection(angle_degrees.to_radians(), dx, sound_speed)
     }
 
     fn reset(&mut self) {

@@ -71,9 +71,10 @@ where
         let t_data_var = mk(t_data)?;
         let u_data_var = mk(u_data)?;
 
-        // Generate collocation points for PDE residual
+        // Generate collocation points spanning the caller's time window (#1463).
+        let (t_min_d, t_max_d) = Self::collocation_time_window(t_data);
         let (x_colloc, y_colloc, z_colloc, t_colloc) =
-            self.generate_collocation_points(&self.config.clone())?;
+            self.generate_collocation_points_in_time(&self.config.clone(), t_min_d, t_max_d)?;
         let (x_ic, y_ic, z_ic, t_ic, u_ic) =
             Self::extract_initial_condition_tensors(x_data, y_data, z_data, t_data, u_data)?;
 

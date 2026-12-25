@@ -87,25 +87,18 @@ pub(crate) fn arrhenius_cumulative(
     .collect())
 }
 
-pub(crate) fn arrhenius_cumulative_kelvin(
-    temperatures_k: &[f64],
-    step_s: f64,
+pub(crate) fn arrhenius_rate_kelvin(
+    temperature_k: f64,
     frequency_factor_per_s: f64,
     activation_energy_j_per_mol: f64,
-) -> Result<Vec<f64>, String> {
-    Ok(arrhenius_damage_history_from(
-        temperatures_k
-            .iter()
-            .copied()
-            .map(ThermodynamicTemperature::from_base),
-        temperatures_k.len(),
-        step_s,
-        frequency_factor_per_s,
-        activation_energy_j_per_mol,
-    )?
-    .into_iter()
+) -> Result<f64, String> {
+    let law = arrhenius_law(frequency_factor_per_s, activation_energy_j_per_mol)?;
+    law.increment(
+        ThermodynamicTemperature::from_base(temperature_k),
+        Time::from_base(1.0),
+    )
     .map(DamageIntegral::get)
-    .collect())
+    .map_err(|source| source.to_string())
 }
 
 pub(crate) fn arrhenius_kill_probability(
@@ -213,10 +206,13 @@ mod tests {
 
     #[test]
     fn arrhenius_adapters_preserve_steady_rate_and_cumulative_damage() {
-        let temperature_k = 300.0;
+        // The Celsius adapter shifts by KELVIN_OFFSET_C; build E_a from the
+        // same shifted value so E_a/(RT) is exactly one at the sampled point.
+        let temperature_c = 300.0 - KELVIN_OFFSET_C;
+        let temperature_k = temperature_c + KELVIN_OFFSET_C;
         let activation_energy = GAS_CONSTANT * temperature_k;
-        let cumulative = arrhenius_cumulative_kelvin(
-            &[temperature_k, temperature_k],
+        let cumulative = arrhenius_cumulative(
+            &[temperature_c, temperature_c],
             2.0,
             core::f64::consts::E,
             activation_energy,

@@ -32,8 +32,9 @@ use crate::pstd::utils::{compute_anti_aliasing_filter, compute_wavenumbers};
 
 /// Initialize spectral operators and correction factors for `medium`.
 ///
-/// `c_ref` is [`kwavers_medium::reference_sound_speed`] of `medium` on `grid`,
-/// the policy every acoustic solver shares (#1865); see
+/// `c_ref` is [`kwavers_medium::reference_sound_speed_with`] of `medium` on
+/// `grid` under `config.reference_sound_speed`, the policy FDTD shares
+/// (#1865); see
 /// [`build_spectral_operators`].
 ///
 /// # Errors
@@ -49,7 +50,8 @@ pub fn initialize_spectral_operators(
     grid: &Grid,
     medium: &dyn Medium,
 ) -> KwaversResult<(SpectralOperators, Array3<f64>, f64, f64)> {
-    let c_ref = kwavers_medium::reference_sound_speed(medium, grid)?;
+    let c_ref =
+        kwavers_medium::reference_sound_speed_with(medium, grid, config.reference_sound_speed)?;
     Ok(build_spectral_operators(config, grid, c_ref))
 }
 

@@ -192,12 +192,20 @@ pub fn mvdr_cpu(
         ];
 
         // Pre-compute receive delays (in samples) for every element.
-        let delays_s: Vec<f32> = elem_pos
+        let rx_delays_s: Vec<f32> = elem_pos
             .iter()
             .map(|ep| {
                 let d = [pv[0] - ep[0], pv[1] - ep[1], pv[2] - ep[2]];
                 let dist = d[2].mul_add(d[2], d[0].mul_add(d[0], d[1] * d[1])).sqrt();
                 dist / c * fs
+            })
+            .collect();
+
+        // Pre-compute plane-wave transmit delays (in samples) per frame, matching `cpu/das.rs`.
+        let tx_delays_s: Vec<f32> = (0..frames)
+            .map(|frame| {
+                let u = config.transmit_direction_for_frame(frame);
+                (pv[0] * u[0] as f32 + pv[1] * u[1] as f32 + pv[2] * u[2] as f32) / c * fs
             })
             .collect();
 
@@ -225,28 +233,39 @@ pub fn mvdr_cpu(
                         }
                     }
 
-                    // Build L×N delay-aligned data matrix X (averaged over frames).
-                    // X[i][n] = (1/N_f) Σ_f x_i^f[n + τ_i]
+                    // Build L×N delay-aligned data matrix X (averaged over frames)
+                    // and accumulate unbiased covariance R_q = (1/n_valid) Σ_n x_n x_n^T
+                    // over snapshots that lie within the recorded window.
                     let inv_frames = 1.0 / frames.max(1) as f64;
-                    for (i, &ch) in sub_channels.iter().enumerate() {
-                        let tau = delays_s[ch];
-                        for n in 0..samples {
-                            let sample_sum: f64 = (0..frames)
-                                .map(|f| rf_get(f, ch, tau + n as f32) as f64)
-                                .sum();
+                    let mut n_valid = 0usize;
+                    for n in 0..samples {
+                        let mut any_in_bounds = false;
+                        for (i, &ch) in sub_channels.iter().enumerate() {
+                            let rx_tau = rx_delays_s[ch];
+                            let mut sample_sum = 0.0_f64;
+                            for (f, &tx_tau) in tx_delays_s.iter().enumerate() {
+                                let tau = tx_tau + rx_tau + n as f32;
+                                if tau >= 0.0 && (tau as usize) + 1 < samples {
+                                    any_in_bounds = true;
+                                }
+                                sample_sum += rf_get(f, ch, tau) as f64;
+                            }
                             x_mat[i * samples + n] = sample_sum * inv_frames;
+                        }
+                        if any_in_bounds {
+                            n_valid += 1;
                         }
                     }
 
-                    // R_q = X X^T / N — accumulate into r_accum_flat.
-                    let n_f64 = samples as f64;
+                    // R_q = X X^T / max(n_valid, 1) — accumulate into r_accum_flat.
+                    let denom_n = n_valid.max(1) as f64;
                     for row in 0..l {
                         for col in 0..l {
                             let mut dot = 0.0_f64;
                             for k in 0..samples {
                                 dot += x_mat[row * samples + k] * x_mat[col * samples + k];
                             }
-                            r_accum_flat[row * l + col] += dot / n_f64;
+                            r_accum_flat[row * l + col] += dot / denom_n;
                         }
                     }
                 }
@@ -299,22 +318,36 @@ pub fn mvdr_cpu(
         }
         let p = 1.0_f64 / denom;
 
-        // Beamformed signal: y[n] = P · u^T x[n] for the first frame, n=0
-        // (full-frame average at each voxel for a compact scalar output).
-        let sub0_channels: Vec<usize> = (0..lx)
-            .flat_map(|dx_| {
-                (0..ly).flat_map(move |dy_| {
-                    (0..lz).map(move |dz_| dx_ * nel_y * nel_z + dy_ * nel_z + dz_)
-                })
-            })
-            .collect();
-
+        // Beamformed signal: spatially smoothed average over all sub-arrays,
+        // matching the covariance matrix construction: y = P · u^T x_bar.
         let mut x_bar = vec![0.0_f64; l];
-        for (i, &ch) in sub0_channels.iter().enumerate() {
-            let tau = delays_s[ch];
-            let mean_sample: f64 =
-                (0..frames).map(|f| rf_get(f, ch, tau) as f64).sum::<f64>() / frames.max(1) as f64;
-            x_bar[i] = mean_sample;
+        let inv_frames = 1.0 / frames.max(1) as f64;
+        for qx in 0..n_sub_x {
+            for qy in 0..n_sub_y {
+                for qz in 0..n_sub_z {
+                    let mut sc = 0;
+                    for dx_ in 0..lx {
+                        for dy_ in 0..ly {
+                            for dz_ in 0..lz {
+                                let ch =
+                                    (qx + dx_) * nel_y * nel_z + (qy + dy_) * nel_z + (qz + dz_);
+                                let rx_tau = rx_delays_s[ch];
+                                let mean_sample: f64 = tx_delays_s
+                                    .iter()
+                                    .enumerate()
+                                    .map(|(f, &tx_tau)| rf_get(f, ch, tx_tau + rx_tau) as f64)
+                                    .sum::<f64>()
+                                    * inv_frames;
+                                x_bar[sc] += mean_sample;
+                                sc += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for v in &mut x_bar {
+            *v *= inv_n;
         }
 
         let dot_u_xbar: f64 = (0..l).map(|i| *u.get([i]).unwrap() * x_bar[i]).sum();

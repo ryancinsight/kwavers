@@ -290,12 +290,12 @@ pub(crate) fn time_reversal_reconstruction_impl(
         .rows()
         .expect("sensor_positions is a dense 2-D array")
     {
-        let x = row[[0]] + grid.x(expand_x);
-        let y = row[[1]] + grid.y(expand_y);
-        let z = row[[2]] + grid.z(expand_z);
-        let i = (x / grid.dx).round() as isize;
-        let j = (y / grid.dy).round() as isize;
-        let k = (z / grid.dz).round() as isize;
+        let x = row[[0]] - grid.origin[0];
+        let y = row[[1]] - grid.origin[1];
+        let z = row[[2]] - grid.origin[2];
+        let i = (x / grid.dx).round() as isize + expand_x as isize;
+        let j = (y / grid.dy).round() as isize + expand_y as isize;
+        let k = (z / grid.dz).round() as isize + expand_z as isize;
         if i < 0
             || j < 0
             || k < 0

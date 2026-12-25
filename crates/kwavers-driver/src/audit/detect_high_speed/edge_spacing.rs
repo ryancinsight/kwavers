@@ -21,6 +21,8 @@ pub(crate) fn detect_high_speed_edge_violations(
     let mut count = 0;
     let mut pts = Vec::new();
     let margin = rules.high_speed_edge_clearance.0;
+    let min_x = board.spec.origin.x.0 + margin;
+    let min_y = board.spec.origin.y.0 + margin;
     let limit_x = board.spec.origin.x.0 + board.spec.pitch.0 * (board.spec.nx as i64 - 1) - margin;
     let limit_y = board.spec.origin.y.0 + board.spec.pitch.0 * (board.spec.ny as i64 - 1) - margin;
 
@@ -28,7 +30,7 @@ pub(crate) fn detect_high_speed_edge_violations(
         if is_high_speed(t.net) {
             let mut bad = false;
             for pt in [t.start, t.end] {
-                if pt.x.0 < margin || pt.x.0 > limit_x || pt.y.0 < margin || pt.y.0 > limit_y {
+                if pt.x.0 < min_x || pt.x.0 > limit_x || pt.y.0 < min_y || pt.y.0 > limit_y {
                     bad = true;
                 }
             }

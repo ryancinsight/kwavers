@@ -80,11 +80,17 @@ impl AcousticWaveModel for WesterveltWave {
 
         // Nonlinear term
         let start = Instant::now();
+        // `self.pressure_buffers[next_idx]` still holds p^{n-2} until overwritten below.
+        let pressure_history = if self.current_step >= 2 {
+            Some(&self.pressure_buffers[next_idx])
+        } else {
+            None
+        };
         compute_nonlinear_term_into(
             &mut self.nonlinear_scratch,
             pressure_current,
             pressure_previous,
-            None,
+            pressure_history,
             medium,
             grid,
             dt,

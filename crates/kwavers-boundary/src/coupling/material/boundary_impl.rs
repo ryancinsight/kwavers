@@ -36,6 +36,9 @@ impl BoundaryCondition for MaterialInterface {
                 normal[0].mul_add(normal[0], normal[1] * normal[1]),
             )
             .sqrt();
+        if !normal_mag.is_finite() || normal_mag < 1e-12 {
+            return Ok(());
+        }
         let normal_unit = [
             normal[0] / normal_mag,
             normal[1] / normal_mag,
@@ -43,8 +46,10 @@ impl BoundaryCondition for MaterialInterface {
         ];
 
         let spacing = grid.spacing();
-        let dx = spacing[0];
-        let smooth_thickness = self.thickness.max(2.0 * dx);
+        let dx_eff = normal_unit[0].abs() * spacing[0]
+            + normal_unit[1].abs() * spacing[1]
+            + normal_unit[2].abs() * spacing[2];
+        let smooth_thickness = self.thickness.max(2.0 * dx_eff);
 
         // PASS 1: Estimate incident wave amplitude from material 1 side near interface.
         let mut incident_amplitude = 0.0;
@@ -76,7 +81,9 @@ impl BoundaryCondition for MaterialInterface {
             incident_amplitude /= sample_count as f64;
         }
 
-        // PASS 2: Apply reflection and transmission with smooth blending.
+        // PASS 2: Apply continuous blending strictly inside the interface band
+        // without overwriting propagating waves far inside material 2.
+        let p_mid = 0.5 * (t + 1.0 + r) * incident_amplitude;
         for i in 0..nx {
             for j in 0..ny {
                 for k in 0..nz {
@@ -94,25 +101,10 @@ impl BoundaryCondition for MaterialInterface {
 
                     if signed_distance.abs() <= smooth_thickness {
                         let p_current = field[[i, j, k]];
-                        let blend = signed_distance / smooth_thickness;
-
-                        if signed_distance <= 0.0 {
-                            let p_reflected = r * incident_amplitude;
-                            let reflection_weight = 1.0 - signed_distance.abs() / smooth_thickness;
-
-                            if signed_distance.abs() < 1e-10 {
-                                let p_transmitted = t * incident_amplitude;
-                                field[[i, j, k]] =
-                                    0.5f64.mul_add(p_current + p_reflected, 0.5 * p_transmitted);
-                            } else {
-                                field[[i, j, k]] = p_current + reflection_weight * p_reflected;
-                            }
-                        } else {
-                            let p_transmitted = t * incident_amplitude;
-                            field[[i, j, k]] = blend * p_transmitted + (1.0 - blend) * p_current;
-                        }
-                    } else if signed_distance > smooth_thickness {
-                        field[[i, j, k]] = t * incident_amplitude;
+                        let blend = 1.0 - signed_distance.abs() / smooth_thickness;
+                        // Both sides of the interface blend toward the same
+                        // continuous interface pressure, so no side branch.
+                        field[[i, j, k]] = (1.0 - blend) * p_current + blend * p_mid;
                     }
                 }
             }

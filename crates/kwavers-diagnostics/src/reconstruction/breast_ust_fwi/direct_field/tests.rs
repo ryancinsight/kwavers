@@ -39,10 +39,10 @@ fn point_source_prediction_matches_outgoing_green_formula() {
 
     let self_distance: f64 = 0.5e-3;
     let expected_self =
-        Complex64::new(self_distance.cos(), self_distance.sin()) / (FOUR_PI * self_distance);
+        Complex64::new(self_distance.cos(), -self_distance.sin()) / (FOUR_PI * self_distance);
     let remote_distance = 2.0_f64.sqrt() * 0.003;
     let expected_remote =
-        Complex64::new(remote_distance.cos(), remote_distance.sin()) / (FOUR_PI * remote_distance);
+        Complex64::new(remote_distance.cos(), -remote_distance.sin()) / (FOUR_PI * remote_distance);
     assert_eq!(cube.shape(), [1, 4, 4]);
     assert!((cube[[0, 0, 0]] - expected_self).norm() <= 1.0e-12);
     assert!((cube[[0, 0, 1]] - expected_remote).norm() <= 1.0e-12);

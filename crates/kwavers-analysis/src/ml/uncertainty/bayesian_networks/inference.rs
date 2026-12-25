@@ -42,6 +42,11 @@ impl MlBayesianPINN {
                 "No predictions available for statistics".to_owned(),
             ));
         }
+        if predictions.len() < 2 {
+            return Err(kwavers_core::error::KwaversError::InvalidInput(
+                "At least 2 MC predictions are required for Bessel-corrected variance".to_owned(),
+            ));
+        }
 
         let shape = predictions[0].shape();
         let mut mean_prediction = Array2::zeros(shape);

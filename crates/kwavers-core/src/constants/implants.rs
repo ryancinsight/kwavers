@@ -41,20 +41,20 @@ pub const ACOUSTIC_ABSORPTION_STAINLESS_STEEL_316L: f64 = 0.15;
 pub const ACOUSTIC_ABSORPTION_PLATINUM: f64 = 0.5;
 
 /// PMMA (acrylic bone cement) acoustic absorption coefficient [dB/(cm·MHz)].
-/// Source: Duck (1990) p. 92; Szabo (2004) Table A2.
-pub const ACOUSTIC_ABSORPTION_PMMA: f64 = 0.08;
+/// Source: Duck (1990) p. 92; Szabo (2004) Table A2 (≈ 1.0–1.1 dB/(cm·MHz)).
+pub const ACOUSTIC_ABSORPTION_PMMA: f64 = 1.08;
 
 /// UHMWPE acoustic absorption coefficient [dB/(cm·MHz)].
-/// Source: Szabo (2004) Table A2; low-loss semi-crystalline polymer.
-pub const ACOUSTIC_ABSORPTION_UHMWPE: f64 = 0.05;
+/// Source: Szabo (2004) Table A2; semi-crystalline polyethylene (≈ 1.0–1.5 dB/(cm·MHz)).
+pub const ACOUSTIC_ABSORPTION_UHMWPE: f64 = 1.20;
 
 /// Silicone rubber acoustic absorption coefficient [dB/(cm·MHz)].
-/// Source: Szabo (2004) Table A2; elastomer attenuation ≈ 0.12.
-pub const ACOUSTIC_ABSORPTION_SILICONE_RUBBER: f64 = 0.12;
+/// Source: Szabo (2004) Table A2; elastomer attenuation (≈ 2.5–4+ dB/(cm·MHz)).
+pub const ACOUSTIC_ABSORPTION_SILICONE_RUBBER: f64 = 2.80;
 
 /// Polyurethane acoustic absorption coefficient [dB/(cm·MHz)].
-/// Source: Szabo (2004) Table A2; flexible elastomer ≈ 0.10.
-pub const ACOUSTIC_ABSORPTION_POLYURETHANE: f64 = 0.10;
+/// Source: Szabo (2004) Table A2; flexible elastomer (≈ 1.0–2.0 dB/(cm·MHz)).
+pub const ACOUSTIC_ABSORPTION_POLYURETHANE: f64 = 1.50;
 
 /// Alumina (Al₂O₃) ceramic acoustic absorption coefficient [dB/(cm·MHz)].
 /// Source: Szabo (2004) Table A2; low-loss oxide ceramic.

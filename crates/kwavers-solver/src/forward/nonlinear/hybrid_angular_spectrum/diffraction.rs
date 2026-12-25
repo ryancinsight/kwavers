@@ -83,59 +83,90 @@ impl HybridAsDiffractionOperator {
         Ok(result)
     }
 
-    fn propagate_2d_plane(&self, plane: &Array3<f64>, dz: f64) -> KwaversResult<Array3<f64>> {
-        // Convert to complex Array2
-        let plane_2d = plane.index_axis::<2>(2, 0).unwrap().to_contiguous();
-        let field = LetoArray2::from_shape_vec(
-            [self.nx, self.ny],
-            plane_2d
-                .iter()
-                .copied()
-                .map(|v| Complex64::new(v, 0.0))
-                .collect(),
-        )
-        .expect("hybrid angular-spectrum plane shape must match its Leto FFT shape");
+    /// Propagate a complex 2D phasor plane by distance `dz` using the exact
+    /// angular-spectrum propagator `exp(i * k_z * dz)` for propagating modes
+    /// and `exp(-|k_z| * |dz|)` for evanescent modes.
+    /// # Errors
+    /// - Returns [`Err`] if an internal constraint is violated.
+    pub fn apply_complex(
+        &self,
+        pressure: &Array3<Complex64>,
+        dz: f64,
+    ) -> KwaversResult<Array3<Complex64>> {
+        let nz = pressure.shape()[2];
+        let mut result = Array3::from_elem((self.nx, self.ny, nz), Complex64::new(0.0, 0.0));
+        for k_plane in 0..nz {
+            let mut data = Vec::with_capacity(self.nx * self.ny);
+            for i in 0..self.nx {
+                for j in 0..self.ny {
+                    data.push(pressure[[i, j, k_plane]]);
+                }
+            }
+            let propagated = self.propagate_2d_plane_complex(data, dz);
+            for i in 0..self.nx {
+                for j in 0..self.ny {
+                    result[[i, j, k_plane]] = propagated[[i, j]];
+                }
+            }
+        }
+        Ok(result)
+    }
 
-        // 2D FFT
+    fn propagate_2d_plane_complex(&self, data: Vec<Complex64>, dz: f64) -> LetoArray2<Complex64> {
+        let field = LetoArray2::from_shape_vec([self.nx, self.ny], data)
+            .expect("hybrid angular-spectrum plane shape must match its Leto FFT shape");
         let mut spectrum = fft_2d_complex(&field);
 
-        // Apply propagation phase
         let kx_max = PI / self.dx;
         let ky_max = PI / self.dy;
+        let dkx = TWO_PI / (self.nx as f64 * self.dx);
+        let dky = TWO_PI / (self.ny as f64 * self.dy);
+        let k_sq = self.k * self.k;
+        let abs_dz = dz.abs();
+        let half_nx = self.nx / 2;
+        let half_ny = self.ny / 2;
 
         for i in 0..self.nx {
+            let kx = if i < half_nx {
+                dkx * i as f64
+            } else {
+                dkx * (i as f64 - self.nx as f64)
+            };
+            if kx.abs() > kx_max {
+                continue;
+            }
+            let kx_sq = kx * kx;
             for j in 0..self.ny {
-                let kx = if i < self.nx / 2 {
-                    TWO_PI * i as f64 / (self.nx as f64 * self.dx)
+                let ky = if j < half_ny {
+                    dky * j as f64
                 } else {
-                    TWO_PI * (i as f64 - self.nx as f64) / (self.nx as f64 * self.dx)
+                    dky * (j as f64 - self.ny as f64)
                 };
-
-                let ky = if j < self.ny / 2 {
-                    TWO_PI * j as f64 / (self.ny as f64 * self.dy)
-                } else {
-                    TWO_PI * (j as f64 - self.ny as f64) / (self.ny as f64 * self.dy)
-                };
-
-                if kx.abs() <= kx_max && ky.abs() <= ky_max {
-                    let kz_sq = self.k.mul_add(self.k, -(kx * kx)) - ky * ky;
+                if ky.abs() <= ky_max {
+                    let kz_sq = k_sq - kx_sq - ky * ky;
                     if kz_sq >= 0.0 {
                         let kz = kz_sq.sqrt();
-                        let phase = Complex64::from_polar(1.0, kz * dz);
-                        spectrum[[i, j]] *= phase;
+                        spectrum[[i, j]] *= Complex64::from_polar(1.0, kz * dz);
                     } else {
-                        // Evanescent waves decay
                         let kz = (-kz_sq).sqrt();
-                        spectrum[[i, j]] *= (-kz * dz).exp();
+                        spectrum[[i, j]] *= (-kz * abs_dz).exp();
                     }
                 }
             }
         }
 
-        // 2D IFFT
-        let propagated = ifft_2d_complex(&spectrum);
+        ifft_2d_complex(&spectrum)
+    }
 
-        // Convert back to real Array3
+    fn propagate_2d_plane(&self, plane: &Array3<f64>, dz: f64) -> KwaversResult<Array3<f64>> {
+        let mut data = Vec::with_capacity(self.nx * self.ny);
+        for i in 0..self.nx {
+            for j in 0..self.ny {
+                data.push(Complex64::new(plane[[i, j, 0]], 0.0));
+            }
+        }
+        let propagated = self.propagate_2d_plane_complex(data, dz);
+
         let mut result = Array3::zeros((self.nx, self.ny, 1));
         for i in 0..self.nx {
             for j in 0..self.ny {

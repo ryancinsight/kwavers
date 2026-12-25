@@ -86,7 +86,16 @@ pub fn update_safety_metrics(
     let sum_sq: f64 = acoustic_field.pressure.iter().map(|&p| p * p).sum();
     let pressure_rms = (sum_sq / n).sqrt();
 
-    safety_metrics.thermal_index = pressure_rms * acoustic_params.frequency.sqrt() / MPA_TO_PA;
+    // Estimate soft-tissue Thermal Index (IEC 62359): dimensionless ΔT / 1 °C
+    // from absorbed acoustic intensity (Q = 2·α·I, ΔT = α·I·d²/k, d = 1 cm).
+    let rho0 = kwavers_core::constants::fundamental::DENSITY_WATER_NOMINAL;
+    let c0 = kwavers_core::constants::fundamental::SOUND_SPEED_TISSUE;
+    let k_thermal = kwavers_core::constants::thermodynamic::THERMAL_CONDUCTIVITY_WATER;
+    let alpha_np_m =
+        0.5 * 100.0 * std::f64::consts::LN_10 / 20.0 * (acoustic_params.frequency / MHZ_TO_HZ);
+    let i_spta = (pressure_rms * pressure_rms) / (2.0 * rho0 * c0);
+    let depth_m = 0.01;
+    safety_metrics.thermal_index = alpha_np_m * i_spta * depth_m * depth_m / k_thermal;
 
     // Mechanical Index (FDA 510(k) guidance, IEC 62359):
     // MI = p_neg_peak_derated [MPa] / sqrt(f_center [MHz])

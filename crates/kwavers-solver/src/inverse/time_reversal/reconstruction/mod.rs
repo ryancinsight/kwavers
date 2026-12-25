@@ -142,6 +142,23 @@ impl TimeReversalReconstructor {
                 .expect("invariant: sensor index within pressure data axis 0");
             let mut signal = signal_row.iter().cloned().collect::<Vec<_>>();
 
+            // Apply amplitude correction on the forward time axis (before reversing)
+            // so travel distance d = c₀ · i · dt matches the actual arrival time.
+            if self.config.amplitude_correction {
+                let (x, y, z) = grid.indices_to_coordinates(i, j, k);
+                let position_meters = (x, y, z);
+
+                signal = self.amplitude_corrector.apply_correction(
+                    signal,
+                    dt,
+                    medium,
+                    grid,
+                    frequency,
+                    [position_meters.0, position_meters.1, position_meters.2],
+                    self.config.absorption_compensation,
+                )?;
+            }
+
             // Reverse the signal in time
             signal.reverse();
 
@@ -157,22 +174,6 @@ impl TimeReversalReconstructor {
                         self.frequency_filter
                             .bandpass(&signal, dt, freq_range.0, freq_range.1)?;
                 }
-            }
-
-            // Apply amplitude correction if configured
-            if self.config.amplitude_correction {
-                let (x, y, z) = grid.indices_to_coordinates(i, j, k);
-                let position_meters = (x, y, z);
-
-                signal = self.amplitude_corrector.apply_correction(
-                    signal,
-                    dt,
-                    medium,
-                    grid,
-                    frequency,
-                    [position_meters.0, position_meters.1, position_meters.2],
-                    self.config.absorption_compensation,
-                )?;
             }
 
             // Apply dispersion correction if configured

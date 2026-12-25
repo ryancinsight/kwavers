@@ -8,6 +8,25 @@
 //! ∂²p/∂t² = c₀²∇²p + N(p)
 //! where N(p) = -(β/ρ₀c₀⁴) ∂²(p²)/∂t²
 
+/// Exact Godunov numerical flux for the convex Burgers flux `f(u) = 0.5 * u^2`.
+#[inline]
+fn burgers_godunov_flux(u_left: f64, u_right: f64) -> f64 {
+    if u_left <= u_right {
+        // Rarefaction: min over [u_left, u_right]
+        if u_left >= 0.0 {
+            0.5 * u_left * u_left
+        } else if u_right <= 0.0 {
+            0.5 * u_right * u_right
+        } else {
+            0.0
+        }
+    } else {
+        // Shock: max over [u_right, u_left]
+        let m = u_left.abs().max(u_right.abs());
+        0.5 * m * m
+    }
+}
+
 #[cfg(test)]
 mod tests;
 
@@ -85,42 +104,59 @@ impl OperatorSplittingSolver {
                 );
             }
         } else {
-            // 2D/3D case
-            for k in 1..self.nz.saturating_sub(1).max(1) {
-                for j in 1..self.ny.saturating_sub(1).max(1) {
-                    for i in 1..self.nx.saturating_sub(1).max(1) {
-                        // Compute Laplacian
-                        let laplacian_x = if self.nx > 1 {
-                            (2.0f64.mul_add(-pressure[[i, j, k]], pressure[[i + 1, j, k]])
+            // 2D/3D case (handle singleton y/z axes cleanly)
+            let (k_lo, k_hi) = if self.nz >= 3 {
+                (1, self.nz - 1)
+            } else {
+                (0, self.nz)
+            };
+            let (j_lo, j_hi) = if self.ny >= 3 {
+                (1, self.ny - 1)
+            } else {
+                (0, self.ny)
+            };
+            let (i_lo, i_hi) = if self.nx >= 3 {
+                (1, self.nx - 1)
+            } else {
+                (0, self.nx)
+            };
+            let inv_dx2 = 1.0 / (self.dx * self.dx);
+            let inv_dy2 = 1.0 / (self.dy * self.dy);
+            let inv_dz2 = 1.0 / (self.dz * self.dz);
+            let dt2_c2 = dt2 * c2;
+
+            for k in k_lo..k_hi {
+                for j in j_lo..j_hi {
+                    for i in i_lo..i_hi {
+                        let center = pressure[[i, j, k]];
+                        let laplacian_x = if self.nx >= 3 {
+                            (2.0f64.mul_add(-center, pressure[[i + 1, j, k]])
                                 + pressure[[i - 1, j, k]])
-                                / (self.dx * self.dx)
+                                * inv_dx2
                         } else {
                             0.0
                         };
 
-                        let laplacian_y = if self.ny > 1 {
-                            (2.0f64.mul_add(-pressure[[i, j, k]], pressure[[i, j + 1, k]])
+                        let laplacian_y = if self.ny >= 3 {
+                            (2.0f64.mul_add(-center, pressure[[i, j + 1, k]])
                                 + pressure[[i, j - 1, k]])
-                                / (self.dy * self.dy)
+                                * inv_dy2
                         } else {
                             0.0
                         };
 
-                        let laplacian_z = if self.nz > 1 {
-                            (2.0f64.mul_add(-pressure[[i, j, k]], pressure[[i, j, k + 1]])
+                        let laplacian_z = if self.nz >= 3 {
+                            (2.0f64.mul_add(-center, pressure[[i, j, k + 1]])
                                 + pressure[[i, j, k - 1]])
-                                / (self.dz * self.dz)
+                                * inv_dz2
                         } else {
                             0.0
                         };
 
                         let laplacian = laplacian_x + laplacian_y + laplacian_z;
 
-                        // Leapfrog time integration
-                        pressure_next[[i, j, k]] = (dt2 * c2).mul_add(
-                            laplacian,
-                            2.0f64.mul_add(pressure[[i, j, k]], -pressure_prev[[i, j, k]]),
-                        );
+                        pressure_next[[i, j, k]] = dt2_c2
+                            .mul_add(laplacian, 2.0f64.mul_add(center, -pressure_prev[[i, j, k]]));
                     }
                 }
             }
@@ -166,23 +202,9 @@ impl OperatorSplittingSolver {
                     let u_center = u[[i, j, k]];
                     let u_right = u[[i + 1, j, k]];
 
-                    // Godunov flux at i+1/2
-                    let flux_right = if u_center > 0.0 && u_right > 0.0 {
-                        0.5 * u_center * u_center // Use left state
-                    } else if u_center < 0.0 && u_right < 0.0 {
-                        0.5 * u_right * u_right // Use right state
-                    } else {
-                        0.0 // Sonic point
-                    };
-
-                    // Godunov flux at i-1/2
-                    let flux_left = if u_left > 0.0 && u_center > 0.0 {
-                        0.5 * u_left * u_left // Use left state
-                    } else if u_left < 0.0 && u_center < 0.0 {
-                        0.5 * u_center * u_center // Use right state
-                    } else {
-                        0.0 // Sonic point
-                    };
+                    // Exact Godunov flux for inviscid Burgers f(u) = u² / 2
+                    let flux_right = burgers_godunov_flux(u_center, u_right);
+                    let flux_left = burgers_godunov_flux(u_left, u_center);
 
                     // Conservative update
                     flux_gradient[[i, j, k]] = (flux_right - flux_left) / self.dx;
@@ -220,8 +242,12 @@ impl OperatorSplittingSolver {
         solver_half.linear_step(pressure, pressure_prev)
     }
 
-    /// Complete time step using Strang splitting
-    /// L(dt/2) * N(dt) * L(dt/2)
+    /// Complete time step using symmetric Strang splitting:
+    /// `N(dt/2) · L(dt) · N(dt/2)`.
+    ///
+    /// Using the full-step linear leapfrog `L(dt)` preserves the exact wave
+    /// speed `c` (avoiding the `c/√2` error from applying `dt/2` against a
+    /// full-step `pressure_prev`) and halves the number of Laplacian passes.
     #[must_use]
     pub fn step(
         &self,
@@ -229,20 +255,15 @@ impl OperatorSplittingSolver {
         pressure_prev: &Array3<f64>,
         pressure_prev2: &Array3<f64>,
     ) -> Array3<f64> {
-        // Step 1: Linear propagation for dt/2
-        // p_half = linear_step(p, p_prev, dt/2)
-        let p_half = self.linear_step_half(pressure, pressure_prev);
+        let mut half_nl = *self;
+        half_nl.dt = 0.5 * self.dt;
 
-        // Step 2: Nonlinear correction for full dt
-        // Apply nonlinear term using proper time history
-        let mut p_nonlinear = p_half.clone();
-        // For operator splitting, we need the correct time levels
-        // p_half is at t+dt/2, pressure is at t, pressure_prev is at t-dt
-        self.nonlinear_step(&mut p_nonlinear, pressure_prev, pressure_prev2);
+        let mut p_stage = pressure.clone();
+        half_nl.nonlinear_step(&mut p_stage, pressure_prev, pressure_prev2);
 
-        // Step 3: Linear propagation for dt/2
-        // For the second half step, p_nonlinear is current, p_half is previous
-        self.linear_step_half(&p_nonlinear, &p_half)
+        let mut p_next = self.linear_step(&p_stage, pressure_prev);
+        half_nl.nonlinear_step(&mut p_next, &p_stage, pressure_prev);
+        p_next
     }
 
     /// Apply boundary conditions using zero-gradient (Neumann) conditions

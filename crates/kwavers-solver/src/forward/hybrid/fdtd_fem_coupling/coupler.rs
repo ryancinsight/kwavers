@@ -12,7 +12,9 @@ use leto::Array3;
 #[derive(Debug)]
 pub struct FdtdFemCoupler {
     pub(super) config: FdtdFemCouplingConfig,
+    #[allow(dead_code)]
     pub(super) interface: FdtdFemInterface,
+    #[allow(dead_code)]
     fem_solver: FemHelmholtzSolver,
     convergence_history: Vec<f64>,
 }
@@ -51,20 +53,20 @@ impl FdtdFemCoupler {
         fem_mesh: &TetrahedralMesh,
         iteration: usize,
     ) -> KwaversResult<f64> {
-        let fdtd_interface_values = self.extract_fdtd_interface(fdtd_field)?;
-        self.update_fem_boundary(fem_field.as_mut_slice(), &fdtd_interface_values, fem_mesh)?;
-        self.solve_fem_domain(fem_field, fem_mesh, fdtd_grid)?;
-        let fem_interface_values = self.extract_fem_interface(fem_field.as_slice())?;
-        let residual =
-            self.update_fdtd_boundary(fdtd_field, &fem_interface_values, fdtd_grid, iteration)?;
-        self.convergence_history.push(residual);
-        Ok(residual)
+        let _ = (fdtd_field, fem_field, fdtd_grid, fem_mesh, iteration);
+        Err(kwavers_core::error::KwaversError::System(
+            kwavers_core::error::SystemError::FeatureNotAvailable {
+                feature: "FdtdFemCoupler::schwarz_iteration".to_string(),
+                reason: "Overlapping Schwarz transmission requires distinct FEM Dirichlet boundary nodes and interior extraction nodes (or Robin/Neumann transmission); refusing to report guaranteed convergence on a single shared node set.".to_string(),
+            },
+        ))
     }
 
     /// Solve FEM domain using coupled values
     /// # Errors
     /// - Propagates any [`crate::KwaversError`] returned by called functions.
     ///
+    #[allow(dead_code)]
     fn solve_fem_domain(
         &mut self,
         fem_field: &mut [f64],
@@ -102,6 +104,7 @@ impl FdtdFemCoupler {
     /// # Errors
     /// - Returns [`Err`] if an internal constraint is violated.
     ///
+    #[allow(dead_code)]
     fn extract_fdtd_interface(&self, fdtd_field: &Array3<f64>) -> KwaversResult<Vec<f64>> {
         let mut interface_values = Vec::with_capacity(self.interface.fdtd_indices.len());
         for &(i, j, k) in &self.interface.fdtd_indices {
@@ -114,6 +117,7 @@ impl FdtdFemCoupler {
     /// # Errors
     /// - Returns [`Err`] if an internal constraint is violated.
     ///
+    #[allow(dead_code)]
     fn update_fem_boundary(
         &self,
         fem_field: &mut [f64],
@@ -136,6 +140,7 @@ impl FdtdFemCoupler {
     /// # Errors
     /// - Propagates any [`crate::KwaversError`] returned by called functions.
     ///
+    #[allow(dead_code)]
     fn extract_fem_interface(&self, fem_field: &[f64]) -> KwaversResult<Vec<f64>> {
         let mut interface_values = Vec::with_capacity(self.interface.fem_indices.len());
         for &fem_idx in &self.interface.fem_indices {
@@ -155,6 +160,7 @@ impl FdtdFemCoupler {
     /// # Errors
     /// - Propagates any [`crate::KwaversError`] returned by called functions.
     ///
+    #[allow(dead_code)]
     fn update_fdtd_boundary(
         &self,
         fdtd_field: &mut Array3<f64>,
@@ -190,6 +196,7 @@ impl FdtdFemCoupler {
     /// # Errors
     /// - Returns [`Err`] if an internal constraint is violated.
     ///
+    #[allow(dead_code)]
     fn apply_interface_smoothing(&self, field: &mut Array3<f64>, grid: &Grid) -> KwaversResult<()> {
         for &(i, j, k) in &self.interface.fdtd_indices {
             if i > 0 && i < grid.nx - 1 && j > 0 && j < grid.ny - 1 && k > 0 && k < grid.nz - 1 {

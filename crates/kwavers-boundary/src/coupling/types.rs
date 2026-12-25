@@ -128,7 +128,7 @@ impl FrequencyProfile {
                 bandwidth,
             } => {
                 let df = frequency - center_freq;
-                let sigma = bandwidth / (2.0 * (2.0_f64.ln()).sqrt());
+                let sigma = bandwidth / (2.0 * (2.0 * std::f64::consts::LN_2).sqrt());
                 (-df * df / (2.0 * sigma * sigma)).exp()
             }
             Self::Custom(points) => {

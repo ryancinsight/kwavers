@@ -17,6 +17,65 @@ pub struct ImageData {
     pub dimensions: (usize, usize, usize),
 }
 
+impl ImageData {
+    /// Voxel spacing as typed SI [`aequitas::systems::si::quantities::Length`] values (converted from mm).
+    #[must_use]
+    pub fn voxel_spacing_typed(
+        &self,
+    ) -> (
+        aequitas::systems::si::quantities::Length<f64>,
+        aequitas::systems::si::quantities::Length<f64>,
+        aequitas::systems::si::quantities::Length<f64>,
+    ) {
+        (
+            aequitas::systems::si::quantities::Length::from_base(self.voxel_spacing_mm.0 * 1.0e-3),
+            aequitas::systems::si::quantities::Length::from_base(self.voxel_spacing_mm.1 * 1.0e-3),
+            aequitas::systems::si::quantities::Length::from_base(self.voxel_spacing_mm.2 * 1.0e-3),
+        )
+    }
+
+    /// Image origin as typed SI [`aequitas::systems::si::quantities::Length`] values (converted from mm).
+    #[must_use]
+    pub fn origin_typed(
+        &self,
+    ) -> (
+        aequitas::systems::si::quantities::Length<f64>,
+        aequitas::systems::si::quantities::Length<f64>,
+        aequitas::systems::si::quantities::Length<f64>,
+    ) {
+        (
+            aequitas::systems::si::quantities::Length::from_base(self.origin_mm.0 * 1.0e-3),
+            aequitas::systems::si::quantities::Length::from_base(self.origin_mm.1 * 1.0e-3),
+            aequitas::systems::si::quantities::Length::from_base(self.origin_mm.2 * 1.0e-3),
+        )
+    }
+
+    /// Convert a voxel index `(i, j, k)` to a typed physical position in SI metres.
+    #[must_use]
+    pub fn index_to_physical_typed(
+        &self,
+        i: f64,
+        j: f64,
+        k: f64,
+    ) -> (
+        aequitas::systems::si::quantities::Length<f64>,
+        aequitas::systems::si::quantities::Length<f64>,
+        aequitas::systems::si::quantities::Length<f64>,
+    ) {
+        (
+            aequitas::systems::si::quantities::Length::from_base(
+                (self.origin_mm.0 + i * self.voxel_spacing_mm.0) * 1.0e-3,
+            ),
+            aequitas::systems::si::quantities::Length::from_base(
+                (self.origin_mm.1 + j * self.voxel_spacing_mm.1) * 1.0e-3,
+            ),
+            aequitas::systems::si::quantities::Length::from_base(
+                (self.origin_mm.2 + k * self.voxel_spacing_mm.2) * 1.0e-3,
+            ),
+        )
+    }
+}
+
 /// Image modality type
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ImageModality {

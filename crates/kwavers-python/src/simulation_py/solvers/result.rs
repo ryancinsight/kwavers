@@ -97,7 +97,7 @@ impl Simulation {
             thermal_dose.map(|d| PyArray3::from_owned_array(py, into_ndarray(d)).into());
 
         let n_sensors = sensor_data.shape()[0];
-        if n_sensors <= 1 {
+        if n_sensors == 1 {
             let sensor_1d = sensor_data
                 .index_axis::<1>(0, 0)
                 .expect("sensor row 0 must exist")
@@ -109,7 +109,7 @@ impl Simulation {
                 sensor_data_2d: None,
                 time: time_arr,
                 shape,
-                sensor_data_shape: (1, time_steps),
+                sensor_data_shape: (n_sensors, time_steps),
                 time_steps,
                 dt: dt_actual,
                 final_time: dt_actual * time_steps as f64,

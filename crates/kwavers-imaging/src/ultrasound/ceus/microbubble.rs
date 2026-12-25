@@ -100,11 +100,13 @@ impl Microbubble {
         let rho = liquid_density;
         // Areal shell stiffness G·d (N/m).
         let chi = self.shell_elasticity * self.shell_thickness;
-        // Hoff-Sontum thin-shell linearisation (omega^2 form):
-        //   ω₀² = 3γp₀/(ρR₀²) + 12·χ/(ρR₀³) − 4σ/(ρR₀³)
+        // Minnaert / Hoff-Sontum thin-shell linearisation with surface tension
+        // (Leighton 1994 §4.1; Marmottant 2005 Eq. 4):
+        //   ω₀² = [3κp₀ + 2σ(3κ − 1)/R₀ + 12χ/R₀] / (ρR₀²)
         let omega_sq = (3.0 * self.polytropic_index * ambient_pressure) / (rho * r0 * r0)
             + (12.0 * chi) / (rho * r0.powi(3))
-            - (4.0 * self.surface_tension) / (rho * r0.powi(3));
+            + (2.0 * (3.0 * self.polytropic_index - 1.0) * self.surface_tension)
+                / (rho * r0.powi(3));
         if omega_sq <= 0.0 {
             return 0.0;
         }
@@ -188,8 +190,10 @@ impl Microbubble {
         let denom = (delta_tot * big_omega)
             .mul_add(delta_tot * big_omega, (1.0 - big_omega * big_omega).powi(2));
 
-        // σ_s = 4π R² (ωR/c_L)² / denom
-        let ka = omega * r / c_l; // dimensionless acoustic size parameter
-        FOUR_PI * r * r * ka * ka / denom
+        let omega2 = big_omega * big_omega;
+        let omega4 = omega2 * omega2;
+        // Damped monopole scattering cross-section (Medwin 1977; Leighton Eq. 3.165):
+        //   σ_s(ω) = 4π R² Ω⁴ / [(1 − Ω²)² + (δ_tot Ω)²]
+        FOUR_PI * r * r * omega4 / denom
     }
 }

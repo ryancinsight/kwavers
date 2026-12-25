@@ -30,8 +30,9 @@ impl KerrEffect {
     /// Create Kerr effect for a material
     #[must_use]
     pub fn new(n0: f64, n2: f64) -> Self {
-        // χ³ related to n₂: n₂ ~ (3/8) * χ³ / (c·n₀²)
-        let chi3 = n2 * SPEED_OF_LIGHT * n0 * n0 * (8.0 / 3.0);
+        // SI relation (Boyd, Nonlinear Optics, §4.1): n₂ = 3χ⁽³⁾ / (4 ε₀ c n₀²).
+        let eps0 = *aequitas::systems::si::constants::VACUUM_PERMITTIVITY.as_base();
+        let chi3 = (4.0 / 3.0) * eps0 * SPEED_OF_LIGHT * n0 * n0 * n2;
         Self { n0, n2, chi3 }
     }
 
@@ -71,12 +72,12 @@ impl KerrEffect {
         (TWO_PI / wavelength) * self.n2 * intensity * distance
     }
 
-    /// Critical power for self-focusing (approximate)
+    /// Critical power for self-focusing of a Gaussian beam (Fibich & Gaeta 2000):
     ///
-    /// P_crit ≈ λ² / (8π·n₀·n₂)
+    /// P_crit ≈ 3.77 · λ² / (8π·n₀·n₂)
     #[must_use]
     pub fn critical_power(&self, wavelength: f64) -> f64 {
-        wavelength.powi(2) / (8.0 * std::f64::consts::PI * self.n0 * self.n2)
+        3.77 * wavelength.powi(2) / (8.0 * std::f64::consts::PI * self.n0 * self.n2)
     }
 }
 
