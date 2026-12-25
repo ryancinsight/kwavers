@@ -27,11 +27,11 @@ pub fn pa_axial_resolution(bandwidth_hz: f64, c: f64) -> PyResult<f64> {
 /// Solves: spectra_matrix @ concentrations ≈ measurements
 ///
 /// Args:
-///     spectra_matrix: Absorption spectra matrix (n_wavelengths × n_chromophores).
-///     measurements: Measured PA signals (length n_wavelengths).
+///     spectra_matrix: Natural absorption matrix [m⁻¹/M] (wavelengths × species).
+///     measurements: Absorption [m⁻¹] after dividing initial pressure by Γ and local fluence.
 ///
 /// Returns:
-///     Concentration vector (length n_chromophores).
+///     Concentration vector [mol/L] for those input units.
 #[pyfunction]
 #[pyo3(signature = (spectra_matrix, measurements))]
 pub fn spectroscopic_unmixing_lstsq(

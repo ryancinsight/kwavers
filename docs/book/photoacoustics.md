@@ -377,15 +377,15 @@ which is (10.35). The constant $A$ is fixed by the source strength via the bound
 The "biological optical window" at 700–1000 nm arises from the combined spectral properties of the major tissue chromophores:
 
 - **Oxyhemoglobin (HbO$_2$)**: high absorption peaks at 415 nm (Soret band) and 540/577 nm ($\alpha$/$\beta$ bands); absorption falls sharply above 650 nm.
-- **Deoxyhemoglobin (Hb)**: peaks at 430 and 555 nm; higher than HbO$_2$ above 650 nm, with an isosbestic point near 797 nm.
+- **Deoxyhemoglobin (Hb)**: peaks at 430 and 555 nm; stronger than HbO$_2$ at 760 nm and weaker at 850 nm. The near-infrared spectra cross near 797 nm.
 - **Water**: absorbs strongly below 300 nm and above 1300 nm.
 - **Lipids**: prominent absorption at 1210 nm and 1720 nm.
 
-In the window 700–900 nm, tissue $\mu_a \approx 0.1\text{–}1\,\text{cm}^{-1}$ and $\mu_s' \approx 5\text{–}15\,\text{cm}^{-1}$, giving $\mu_{\text{eff}} \approx 0.5\text{–}3\,\text{cm}^{-1}$ and penetration depths of 3–20 mm for diffuse imaging. The hemoglobin database is implemented in `kwavers_optics::chromophores::HemoglobinDatabase`. Hyperion owns the diffusion-approximation transport quantities of this section — `reduced_scattering` ($\mu_s'=\mu_s(1-g)$), `diffusion_coefficient` ($D$), `effective_attenuation` ($\mu_{\text{eff}}$, Theorem 10.5), `penetration_depth` ($\delta=1/\mu_{\text{eff}}$), and `transmission` ($F(z)/F_0=e^{-\mu_{\text{eff}}z}$). `kwavers_physics::photoacoustics::PhotoacousticGoverningEquations::initial_pressure` owns the coupled source law $p_0=\Gamma\mu_aF$.
+In the window 700–900 nm, tissue $\mu_a \approx 0.1\text{–}1\,\text{cm}^{-1}$ and $\mu_s' \approx 5\text{–}15\,\text{cm}^{-1}$, giving $\mu_{\text{eff}} \approx 0.5\text{–}3\,\text{cm}^{-1}$ and penetration depths of 3–20 mm for diffuse imaging. Hyperion supplies both hemoglobin spectra through `hyperion::coefficient`. Hyperion owns the diffusion-approximation transport quantities of this section — `reduced_scattering` ($\mu_s'=\mu_s(1-g)$), `diffusion_coefficient` ($D$), `effective_attenuation` ($\mu_{\text{eff}}$, Theorem 10.5), `penetration_depth` ($\delta=1/\mu_{\text{eff}}$), and `transmission` ($F(z)/F_0=e^{-\mu_{\text{eff}}z}$). `kwavers_physics::photoacoustics::PhotoacousticGoverningEquations::initial_pressure` owns the coupled source law $p_0=\Gamma\mu_aF$.
 
 ![Near-IR optical absorption spectra of HbO2 and Hb](figures/ch13/fig01_absorption_spectra.png)
 
-*Figure 10.3. Molar absorption spectra of HbO₂ (solid) and Hb (dashed), 450–1000 nm, from `kw.hbo2_molar_absorption` / `kw.hb_molar_absorption` (Prahl 1999 fits). The isosbestic point near 797 nm and the 760/850 nm working pair (§10.5.3) are visible.*
+*Figure 10.3. HbO₂ and Hb share one normalization factor. Water and melanin each use their own maximum. The HbO₂ and Hb curves use linear interpolation of Prahl’s 2 nm data over 650–1000 nm. The marker shows the HbO₂/Hb crossover near 797 nm.*
 
 ---
 
@@ -400,27 +400,27 @@ $$
 \tag{10.39}
 $$
 
-where $\varepsilon_j(\lambda)$ [cm$^{-1}$ M$^{-1}$] is the molar extinction coefficient of chromophore $j$ and $c_j(\mathbf{r})$ [M] is its molar concentration. For blood oxygenation, $N=2$ with chromophores HbO$_2$ and Hb.
+where $\varepsilon_j$ denotes **natural molar absorption** in m$^{-1}$ M$^{-1}$ throughout §10.5. For hemoglobin use tetramer concentrations in mol/L (M). Prahl’s [OMLC table](https://omlc.org/spectra/hemoglobin/summary.html) gives decadic extinction $e_{10}$ in cm$^{-1}$ M$^{-1}$. The Rust and Python functions return $\varepsilon=100\ln(10)e_{10}$, so $\mu_a$ is in m$^{-1}$. At 800 nm, 1 mM of HbO$_2$ gives $\mu_a=187.891$ m$^{-1}$.
 
-The measured PA signal at wavelength $\lambda_i$ is proportional to the local absorbed energy density:
+For calibrated initial pressure $S=p_0$ under confinement,
 
 $$
-S(\mathbf{r}, \lambda_i) \propto \mu_a(\mathbf{r}, \lambda_i)\, \Gamma(\mathbf{r})\, F(\mathbf{r}, \lambda_i),
+S(\mathbf{r}, \lambda_i) = \mu_a(\mathbf{r}, \lambda_i)\, \Gamma(\mathbf{r})\, F(\mathbf{r}, \lambda_i),
 \tag{10.40}
 $$
 
-where $F(\mathbf{r}, \lambda_i)$ is the local optical fluence. Under the approximation of spatially uniform fluence (valid near the surface or after fluence compensation), the system at $M$ wavelengths and $N$ chromophores becomes
+where $F$ is local optical fluence in J/m². Divide calibrated pressure by the positive $\Gamma F$ at each wavelength to obtain the absorption vector $\mathbf{s}$ in m$^{-1}$ before solving
 
 $$
-\underbrace{\begin{pmatrix} S(\lambda_1) \\ S(\lambda_2) \\ \vdots \\ S(\lambda_M) \end{pmatrix}}_{\mathbf{s}} = \underbrace{\begin{pmatrix} \varepsilon_1(\lambda_1) & \cdots & \varepsilon_N(\lambda_1) \\ \varepsilon_1(\lambda_2) & \cdots & \varepsilon_N(\lambda_2) \\ \vdots & & \vdots \\ \varepsilon_1(\lambda_M) & \cdots & \varepsilon_N(\lambda_M) \end{pmatrix}}_{\mathbf{E}} \underbrace{\begin{pmatrix} c_1 \\ \vdots \\ c_N \end{pmatrix}}_{\mathbf{c}},
+\underbrace{\begin{pmatrix} \mu_a(\lambda_1) \\ \mu_a(\lambda_2) \\ \vdots \\ \mu_a(\lambda_M) \end{pmatrix}}_{\mathbf{s}} = \underbrace{\begin{pmatrix} \varepsilon_1(\lambda_1) & \cdots & \varepsilon_N(\lambda_1) \\ \varepsilon_1(\lambda_2) & \cdots & \varepsilon_N(\lambda_2) \\ \vdots & & \vdots \\ \varepsilon_1(\lambda_M) & \cdots & \varepsilon_N(\lambda_M) \end{pmatrix}}_{\mathbf{E}} \underbrace{\begin{pmatrix} c_1 \\ \vdots \\ c_N \end{pmatrix}}_{\mathbf{c}},
 \tag{10.41}
 $$
 
-absorbing the $\Gamma F$ factor into the proportionality constant.
+An unknown common scale cancels in sO₂ but changes absolute concentrations. Wavelength-dependent fluence can bias both.
 
 ### 10.5.2 Two-Wavelength Oxygen Saturation
 
-**Theorem 10.6 (Linear Unmixing).** *Given PA measurements at two wavelengths $\lambda_1$, $\lambda_2$ and the $2\times 2$ extinction matrix*
+**Theorem 10.6 (Linear Unmixing).** *Given calibrated initial pressures at two wavelengths $\lambda_1$, $\lambda_2$ and the $2\times 2$ invertible natural molar absorption matrix*
 
 $$
 \mathbf{E} = \begin{pmatrix} \varepsilon_{\text{HbO}_2}(\lambda_1) & \varepsilon_{\text{Hb}}(\lambda_1) \\ \varepsilon_{\text{HbO}_2}(\lambda_2) & \varepsilon_{\text{Hb}}(\lambda_2) \end{pmatrix},
@@ -448,7 +448,7 @@ $$
 \tag{10.45}
 $$
 
-The condition $\det(\mathbf{E}) = 0$ occurs when $\lambda_1 = \lambda_2$ (trivially) or when the ratio $\varepsilon_{\text{HbO}_2}/\varepsilon_{\text{Hb}}$ is the same at both wavelengths (isosbestic points). Away from these degenerate cases, $\mathbf{E}$ is invertible and the unique solution is (10.43). The sO$_2$ formula (10.44) follows directly from the definition of fractional saturation. $\blacksquare$
+The condition $\det(\mathbf{E}) = 0$ occurs when $\lambda_1 = \lambda_2$ (trivially) or when the ratio $\varepsilon_{\text{HbO}_2}/\varepsilon_{\text{Hb}}$ is the same at both wavelengths. Away from these degenerate cases, $\mathbf{E}$ is invertible and the unique solution is (10.43). The sO$_2$ formula (10.44) follows directly from the definition of fractional saturation. $\blacksquare$
 
 ### 10.5.3 Condition Number and Wavelength Selection
 
@@ -459,20 +459,18 @@ $$
 \tag{10.46}
 $$
 
-**Claim.** $\kappa(\mathbf{E})$ is minimized when the two wavelengths are chosen such that the ratio $\varepsilon_{\text{HbO}_2}(\lambda_1)/\varepsilon_{\text{Hb}}(\lambda_1)$ differs maximally from $\varepsilon_{\text{HbO}_2}(\lambda_2)/\varepsilon_{\text{Hb}}(\lambda_2)$.
-
-**Proof.** Write $r_i = \varepsilon_{\text{HbO}_2}(\lambda_i)/\varepsilon_{\text{Hb}}(\lambda_i)$ and assume $\varepsilon_{\text{Hb}}(\lambda_i) > 0$. Factor out $\text{diag}(\varepsilon_{\text{Hb}}(\lambda_1), \varepsilon_{\text{Hb}}(\lambda_2))$ from $\mathbf{E}$:
+**Wavelength selection.** Write $r_i = \varepsilon_{\text{HbO}_2}(\lambda_i)/\varepsilon_{\text{Hb}}(\lambda_i)$ and assume $\varepsilon_{\text{Hb}}(\lambda_i) > 0$. Factor out $\text{diag}(\varepsilon_{\text{Hb}}(\lambda_1), \varepsilon_{\text{Hb}}(\lambda_2))$ from $\mathbf{E}$:
 
 $$
 \mathbf{E} = \text{diag}(\varepsilon_{\text{Hb}}(\lambda_1), \varepsilon_{\text{Hb}}(\lambda_2)) \begin{pmatrix} r_1 & 1 \\ r_2 & 1 \end{pmatrix}.
 \tag{10.47}
 $$
 
-The determinant of the normalized matrix is $r_1 - r_2$. When $r_1 \approx r_2$, the matrix is nearly singular and $\kappa \to \infty$. The condition number is minimized by maximizing $|r_1 - r_2|$, which is achieved by choosing wavelengths on opposite sides of the isosbestic point (e.g., 760 nm and 850 nm), where HbO$_2$ and Hb absorption exchange dominance. $\blacksquare$
+The determinant of the normalized matrix is $r_1 - r_2$. When $r_1 \approx r_2$, the matrix is nearly singular and $\kappa \to \infty$. Opposite sides of the crossover (e.g., 760 and 850 nm) give distinct ratios. The row magnitudes also affect the condition number, so ratio separation alone cannot establish optimality.
 
 ![Two-chromophore spectroscopic unmixing](figures/ch13/fig05_spectroscopic_unmixing.png)
 
-*Figure 10.4. Least-squares HbO₂/Hb unmixing at 760/850 nm (`kw.spectroscopic_unmixing_so2_sweep`), recovering sO₂ from the 2×2 system (10.43)–(10.44) under deterministic measurement perturbations. Rust/PyO3 owns the perturbation sweep, clipping, and sO₂ ratio calculation; Python plots the returned curves. Wavelengths straddle the isosbestic point to minimize κ(E) (§10.5.3).*
+*Figure 10.4. Least-squares HbO₂/Hb unmixing at 760/850 nm (`kw.spectroscopic_unmixing_so2_sweep`), recovering sO₂ from the 2×2 system (10.43)–(10.44) under deterministic measurement perturbations. Rust/PyO3 owns the perturbation sweep, clipping, and sO₂ ratio calculation; Python plots the returned curves. The wavelengths straddle the crossover (§10.5.3).*
 
 
 The spectral unmixing is implemented in `kwavers_analysis::signal_processing::spectroscopy::SpectralUnmixer`.
@@ -903,8 +901,8 @@ kwavers_solver::inverse::reconstruction::photoacoustic
 kwavers_physics::photoacoustics
 └── thermoelasticity::GrueneisenModel   # Γ(T), soft_tissue() (§10.2.2)
 
-kwavers_optics::chromophores
-└── HemoglobinDatabase                  # HbO₂/Hb molar extinction (§10.4.4)
+hyperion::coefficient
+└── OXYHEMOGLOBIN, DEOXYHEMOGLOBIN      # HbO₂/Hb spectra (§10.4.4)
 
 kwavers_analysis::signal_processing
 └── spectroscopy::SpectralUnmixer       # Tikhonov-regularized unmixing (§10.5)
@@ -1039,7 +1037,7 @@ solver reproduces **both** the Raman–Nath (`Q→0`) and Bragg (`Q≫1`) limits
 
 6. B. E. Treeby, T. K. Varslot, E. Z. Zhang, J. G. Laufer, and P. C. Beard, "Automatic sound speed selection in photoacoustic image reconstruction using an autofocus approach," *Journal of Biomedical Optics*, vol. 16, no. 9, p. 090501, 2011.
 
-7. S. Prahl, "Optical absorption of hemoglobin," Oregon Medical Laser Center, 1999. [Online]. Available: http://omlc.org/spectra/hemoglobin/
+7. S. Prahl, [Tabulated Molar Extinction Coefficient for Hemoglobin in Water](https://omlc.org/spectra/hemoglobin/summary.html), OMLC.
 
 8. V. Ntziachristos, "Going deeper than microscopy: the optical imaging frontier in biology," *Nature Methods*, vol. 7, pp. 603–614, 2010.
 
