@@ -78,8 +78,9 @@ impl TimeReversalReconstructor {
             frequency,
         )?;
 
-        // Initialize reconstruction field
+        // Initialize reconstruction field and previous iterate for convergence checks.
         let mut reconstruction = Array3::<f64>::zeros((grid.nx, grid.ny, grid.nz));
+        let mut previous_iteration: Option<Array3<f64>> = None;
 
         // Perform reconstruction iterations
         for iteration in 0..self.config.iterations {
@@ -104,13 +105,16 @@ impl TimeReversalReconstructor {
             )
             .expect("invariant: reconstruction and iteration result shapes asserted equal");
 
-            // Check convergence for iterative methods
+            // Check convergence between consecutive iteration results (not running sum).
             if self.config.iterations > 1 {
-                let convergence = Self::check_convergence(&reconstruction, &iteration_result)?;
-                if convergence < self.config.tolerance {
-                    info!("Converged after {} iterations", iteration + 1);
-                    break;
+                if let Some(ref prev) = previous_iteration {
+                    let convergence = Self::check_convergence(&iteration_result, prev)?;
+                    if convergence < self.config.tolerance {
+                        info!("Converged after {} iterations", iteration + 1);
+                        break;
+                    }
                 }
+                previous_iteration = Some(iteration_result);
             }
         }
 
@@ -214,8 +218,10 @@ impl TimeReversalReconstructor {
         sensor_indices: &[(usize, usize, usize)],
         _grid: &Grid,
     ) -> KwaversResult<()> {
-        // Clear existing sources
+        // Clear existing sources and reset solver step counter so TimeVaryingSource
+        // replays from t = 0 on every iteration (#1437).
         solver.clear_sources();
+        solver.reset_step();
 
         // Create a time-varying source for each sensor
         let mut sources: Vec<Box<dyn Source>> = Vec::new();
@@ -349,5 +355,17 @@ mod tests {
         assert_eq!(normalized[[0, 1, 0]], 0.25);
         assert_eq!(normalized[[1, 0, 0]], 1.0);
         assert_eq!(normalized[[1, 1, 0]], 0.0);
+    }
+
+    #[test]
+    fn check_convergence_returns_zero_for_identical_iterates() {
+        let a = Array3::from_shape_vec([2, 2, 1], vec![1.0, -2.0, 3.0, 0.5]).unwrap();
+        let b = a.clone();
+        let diff = TimeReversalReconstructor::check_convergence(&a, &b).unwrap();
+        assert_eq!(diff, 0.0);
+
+        let c = Array3::from_shape_vec([2, 2, 1], vec![2.0, -4.0, 6.0, 1.0]).unwrap();
+        let diff_half = TimeReversalReconstructor::check_convergence(&c, &a).unwrap();
+        assert!((diff_half - 0.5).abs() < 1e-12);
     }
 }
