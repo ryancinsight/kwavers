@@ -81,7 +81,7 @@ impl DirectivityPattern {
 /// Stores SI base values (`angle` in radians, `size` in meters) for
 /// compact `Copy` + `serde` ergonomics while exposing typed `aequitas`
 /// [`Angle`] and [`Length`] constructors and accessors.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct SensorDirectivity {
     /// Orientation of maximum sensitivity (radians, measured from the +x axis).
     angle_rad: f64,
@@ -90,6 +90,28 @@ pub struct SensorDirectivity {
     /// Equivalent element width/diameter (meters). `0.0` denotes an
     /// infinitesimal (omnidirectional) element for [`DirectivityPattern::Pressure`].
     size_m: f64,
+}
+
+impl<'de> Deserialize<'de> for SensorDirectivity {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        struct Raw {
+            angle_rad: f64,
+            pattern: DirectivityPattern,
+            size_m: f64,
+        }
+
+        let raw = Raw::deserialize(deserializer)?;
+        Self::new(
+            Angle::from_base(raw.angle_rad),
+            raw.pattern,
+            Length::from_base(raw.size_m),
+        )
+        .map_err(serde::de::Error::custom)
+    }
 }
 
 impl Default for SensorDirectivity {
@@ -206,7 +228,9 @@ impl SensorDirectivity {
     /// at `incidence_angle` with angular `wavenumber` `k = 2π / λ` (rad/m).
     ///
     /// Returns `1.0` for an omnidirectional sensor (`Pressure` with `size == 0`)
-    /// or at `wavenumber == 0.0` for `Pressure`.
+    /// or at `wavenumber == 0.0` for `Pressure`. Returns `0.0` at
+    /// `wavenumber == 0.0` for `Gradient` (matching
+    /// [`Self::response_at_wavevector`]).
     #[must_use]
     pub fn response_at_angle(&self, incidence_angle: Angle<f64>, wavenumber: f64) -> f64 {
         let delta = incidence_angle.into_base() - self.angle_rad;
@@ -218,7 +242,13 @@ impl SensorDirectivity {
                 let arg = 0.5 * wavenumber * self.size_m * delta.sin();
                 normalized_sinc(arg)
             }
-            DirectivityPattern::Gradient => delta.cos(),
+            DirectivityPattern::Gradient => {
+                if wavenumber == 0.0 {
+                    0.0
+                } else {
+                    wavenumber.signum() * delta.cos()
+                }
+            }
         }
     }
 
@@ -240,12 +270,11 @@ impl SensorDirectivity {
                 normalized_sinc(arg)
             }
             DirectivityPattern::Gradient => {
-                let k_sq = kx.mul_add(kx, ky * ky);
-                if k_sq == 0.0 {
+                let k_mag = kx.hypot(ky);
+                if k_mag == 0.0 {
                     return 0.0;
                 }
-                let k_par = kx.mul_add(cos_a, ky * sin_a);
-                k_par / k_sq.sqrt()
+                (kx / k_mag).mul_add(cos_a, (ky / k_mag) * sin_a)
             }
         }
     }
@@ -356,8 +385,14 @@ mod tests {
         assert!((dir_y.response_at_wavevector(0.0, k) - 1.0).abs() < 1e-12);
         assert!(dir_y.response_at_wavevector(k, 0.0).abs() < 1e-12);
         assert!((dir_y.response_at_wavevector(0.0, -k) + 1.0).abs() < 1e-12);
-        // Zero gradient at DC
+        // Zero gradient at DC for both evaluators
         assert_eq!(dir_y.response_at_wavevector(0.0, 0.0), 0.0);
+        assert_eq!(dir_y.response_at_angle(deg(90.0), 0.0), 0.0);
+        // Extreme wavevector magnitudes must not overflow or underflow to 0
+        assert!((dir.response_at_wavevector(1e200, 0.0) - 1.0).abs() < 1e-12);
+        assert!((dir.response_at_wavevector(1e-200, 0.0) - 1.0).abs() < 1e-12);
+        // Negative wavenumber reverses direction, matching response_at_wavevector
+        assert!((dir.response_at_angle(rad(0.0), -k) + 1.0).abs() < 1e-12);
     }
 
     #[test]
@@ -412,5 +447,11 @@ mod tests {
         let json = serde_json::to_string(&dir).unwrap();
         let decoded: SensorDirectivity = serde_json::from_str(&json).unwrap();
         assert_eq!(dir, decoded);
+    }
+
+    #[test]
+    fn serde_rejects_invalid_directivity() {
+        let bad = r#"{"angle_rad":0.0,"pattern":"pressure","size_m":-1.0}"#;
+        assert!(serde_json::from_str::<SensorDirectivity>(bad).is_err());
     }
 }
