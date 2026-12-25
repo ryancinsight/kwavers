@@ -180,7 +180,9 @@ pub(super) fn outgoing_green(
     let dy = source.y.in_unit::<Meter>() - receiver.y.in_unit::<Meter>();
     let dz = source.z.in_unit::<Meter>() - receiver.z.in_unit::<Meter>();
     let distance = (dx * dx + dy * dy + dz * dz).sqrt().max(min_distance);
-    Complex64::from_polar(1.0 / (FOUR_PI * distance), wavenumber * distance)
+    // Outgoing Green's function e^{-ikr}/(4πr) matching the e^{-iωt} DFT
+    // demodulation convention used by PSTD frequency bins and direct_field.
+    Complex64::from_polar(1.0 / (FOUR_PI * distance), -wavenumber * distance)
 }
 
 pub(super) fn voxel_centers(
