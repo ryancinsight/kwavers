@@ -42,9 +42,7 @@ mod tests;
 #[cfg(test)]
 mod validation_tests;
 
-use crate::forward::bem::burton_miller::{
-    AcousticSide, BoundarySystem, Coupling, Discretisation,
-};
+use crate::forward::bem::burton_miller::{AcousticSide, BoundarySystem, Coupling, Discretisation};
 use crate::forward::bem::gmres::ComplexSolveWorkspace;
 use assembly::{Assembled, CbieMatrices};
 use kwavers_boundary::BemBoundaryManager;

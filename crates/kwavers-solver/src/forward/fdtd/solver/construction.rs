@@ -439,31 +439,13 @@ impl GenericFdtdSolver<Array3<f64>> {
                     rate.stagger_half_step,
                     Some(config.dt),
                 );
-                for (dst, src) in fields
-                    .ux
-                    .as_slice_mut()
-                    .expect("FDTD velocity-x field must be contiguous")
-                    .iter_mut()
-                    .zip(ux.iter())
-                {
+                for (dst, src) in fields.ux.iter_mut().zip(ux.iter()) {
                     *dst += *src;
                 }
-                for (dst, src) in fields
-                    .uy
-                    .as_slice_mut()
-                    .expect("FDTD velocity-y field must be contiguous")
-                    .iter_mut()
-                    .zip(uy.iter())
-                {
+                for (dst, src) in fields.uy.iter_mut().zip(uy.iter()) {
                     *dst += *src;
                 }
-                for (dst, src) in fields
-                    .uz
-                    .as_slice_mut()
-                    .expect("FDTD velocity-z field must be contiguous")
-                    .iter_mut()
-                    .zip(uz.iter())
-                {
+                for (dst, src) in fields.uz.iter_mut().zip(uz.iter()) {
                     *dst += *src;
                 }
             }
