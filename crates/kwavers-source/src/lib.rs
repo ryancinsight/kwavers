@@ -21,8 +21,8 @@ pub use config::{
     SourceModel,
 };
 pub use grid_source::{
-    collect_grid_source_points, dp0dt_to_initial_velocity, velocity_source_scale, GridSource,
-    SourceMode,
+    collect_grid_source_points, dp0dt_to_initial_velocity, dp0dt_to_initial_velocity_with_dt,
+    velocity_source_scale, GridSource, InitialPressureRate, SourceMode,
 };
 pub use injection::SourceInjectionMode;
 pub use structs::{CompositeSource, NullSource, PointSource, TimeVaryingSource};

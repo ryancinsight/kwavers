@@ -17,6 +17,8 @@
 //! - Möller, T. & Trumbore, B. (1997). "Fast, minimum storage ray-triangle
 //!   intersection." *J. Graphics Tools* 2(1):21–28.
 
+use super::triangle_rules::seven_point_phase;
+
 #[cfg(test)]
 mod tests;
 
@@ -112,6 +114,9 @@ pub(crate) struct FlatTriangle {
     pub(crate) normal: [f64; 3],
     /// Longest edge ([`triangle_characteristic_length`]).
     pub(crate) diameter: f64,
+    /// Largest k·D of the 7-point rule on this shape
+    /// (`triangle_rules::seven_point_phase`).
+    pub(crate) seven_point_phase: f64,
 }
 
 impl FlatTriangle {
@@ -124,6 +129,7 @@ impl FlatTriangle {
             area,
             normal,
             diameter: triangle_characteristic_length(corners[0], corners[1], corners[2]),
+            seven_point_phase: seven_point_phase(corners),
         }
     }
 

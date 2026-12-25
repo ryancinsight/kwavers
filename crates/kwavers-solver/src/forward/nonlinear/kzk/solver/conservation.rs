@@ -9,12 +9,13 @@ use crate::forward::nonlinear::conservation::ConservationDiagnostics;
 
 impl ConservationDiagnostics for KZKSolver {
     fn calculate_total_energy(&self) -> f64 {
-        // Acoustic energy density: E = p²/(2ρ₀c₀²)
-        // Total energy: ∫∫∫ E dV
+        // Under KZK's quasi-plane-wave approximation (u_z = p/(ρ₀c₀), matching
+        // `calculate_total_momentum`), kinetic and potential energy densities are
+        // equal: E = p²/(2ρ₀c₀²) + (ρ₀/2)u_z² = p²/(ρ₀c₀²).
         let mut total_energy = 0.0;
         let rho0 = self.config.rho0;
         let c0 = self.config.c0;
-        let factor = 1.0 / (2.0 * rho0 * c0 * c0);
+        let factor = 1.0 / (rho0 * c0 * c0);
         let dv = self.config.dx * self.config.dx * self.config.dt * c0;
 
         for i in 0..self.config.nx {

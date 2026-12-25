@@ -261,35 +261,26 @@ where
     ) -> KwaversResult<(Var<f32, B>, Var<f32, B>, Var<f32, B>, Var<f32, B>)> {
         let n_space = 10usize;
         let n_time = 5usize;
-        let n_bc = n_space * n_time;
-        let mut x_bc = Vec::with_capacity(4 * n_bc);
-        let mut y_bc = Vec::with_capacity(4 * n_bc);
-        let mut t_bc = Vec::with_capacity(4 * n_bc);
-        let mut u_bc = Vec::with_capacity(4 * n_bc);
+        let boundary_xy = sample_boundary_xy(&self.geometry, n_space);
+        let n_bc = boundary_xy.len() * n_time;
+        let mut x_bc = Vec::with_capacity(n_bc);
+        let mut y_bc = Vec::with_capacity(n_bc);
+        let mut t_bc = Vec::with_capacity(n_bc);
+        let mut u_bc = Vec::with_capacity(n_bc);
 
-        let (x_min, x_max, y_min, y_max) = self.geometry.bounding_box();
         let t_span = t_hi - t_lo;
-        let s_denom = (n_space - 1) as f64;
         let t_denom = (n_time - 1) as f32;
 
-        // Tensor-product sampling over (edge position × time) so BCs cover the full
+        // Tensor-product sampling over (geometry boundary × time) so BCs lie on
+        // the actual boundary of non-rectangular variants and span the full
         // boundary-time surface rather than a single diagonal line (#1461).
-        for edge in 0..4 {
-            for i in 0..n_space {
-                let s = i as f64 / s_denom;
-                let (x, y) = match edge {
-                    0 => (x_min + (x_max - x_min) * s, y_min), // Bottom
-                    1 => (x_min + (x_max - x_min) * s, y_max), // Top
-                    2 => (x_min, y_min + (y_max - y_min) * s), // Left
-                    _ => (x_max, y_min + (y_max - y_min) * s), // Right
-                };
-                for j in 0..n_time {
-                    let ft = j as f32 / t_denom;
-                    x_bc.push(x as f32);
-                    y_bc.push(y as f32);
-                    t_bc.push(t_lo + t_span * ft);
-                    u_bc.push(0.0);
-                }
+        for (x, y) in boundary_xy {
+            for j in 0..n_time {
+                let ft = j as f32 / t_denom;
+                x_bc.push(x as f32);
+                y_bc.push(y as f32);
+                t_bc.push(t_lo + t_span * ft);
+                u_bc.push(0.0);
             }
         }
 
@@ -342,5 +333,179 @@ where
 
     pub fn pinn(&self) -> &PinnWave2D<B> {
         &self.pinn
+    }
+}
+
+/// Sample points along a closed polyline `vertices` with `n_per_edge` samples
+/// per segment (excluding the duplicated endpoint so adjacent edges join cleanly).
+fn sample_polyline_edges(vertices: &[(f64, f64)], n_per_edge: usize, out: &mut Vec<(f64, f64)>) {
+    let n = vertices.len();
+    if n < 2 || n_per_edge == 0 {
+        return;
+    }
+    let denom = n_per_edge as f64;
+    for i in 0..n {
+        let (x0, y0) = vertices[i];
+        let (x1, y1) = vertices[(i + 1) % n];
+        for s_idx in 0..n_per_edge {
+            let s = s_idx as f64 / denom;
+            out.push((x0 + (x1 - x0) * s, y0 + (y1 - y0) * s));
+        }
+    }
+}
+
+/// Sample boundary points `(x, y)` on the actual boundary of `geometry` (#1461).
+///
+/// Covers `Rectangular`, `Circular`, `LShaped`, `Polygonal` (including holes),
+/// `ParametricCurve`, `AdaptiveMesh`, and `MultiRegion` (excluding shared
+/// internal interfaces covered by another sub-region).
+pub(crate) fn sample_boundary_xy(geometry: &WaveGeometry2D, n_per_segment: usize) -> Vec<(f64, f64)> {
+    let n_seg = n_per_segment.max(1);
+    let mut out = Vec::new();
+    match geometry {
+        WaveGeometry2D::Rectangular {
+            x_min,
+            x_max,
+            y_min,
+            y_max,
+        } => {
+            let corners = [
+                (*x_min, *y_min),
+                (*x_max, *y_min),
+                (*x_max, *y_max),
+                (*x_min, *y_max),
+            ];
+            sample_polyline_edges(&corners, n_seg, &mut out);
+        }
+        WaveGeometry2D::Circular {
+            x_center,
+            y_center,
+            radius,
+        } => {
+            let total = 4 * n_seg;
+            out.reserve(total);
+            for i in 0..total {
+                let theta = std::f64::consts::TAU * (i as f64) / (total as f64);
+                let (sin_t, cos_t) = theta.sin_cos();
+                out.push((x_center + radius * cos_t, y_center + radius * sin_t));
+            }
+        }
+        WaveGeometry2D::LShaped {
+            x_min,
+            x_max,
+            y_min,
+            y_max,
+            notch_x,
+            notch_y,
+        } => {
+            let corners = [
+                (*x_min, *y_min),
+                (*x_max, *y_min),
+                (*x_max, *notch_y),
+                (*notch_x, *notch_y),
+                (*notch_x, *y_max),
+                (*x_min, *y_max),
+            ];
+            sample_polyline_edges(&corners, n_seg, &mut out);
+        }
+        WaveGeometry2D::Polygonal { vertices, holes } => {
+            sample_polyline_edges(vertices, n_seg, &mut out);
+            for hole in holes {
+                sample_polyline_edges(hole, n_seg, &mut out);
+            }
+        }
+        WaveGeometry2D::ParametricCurve {
+            x_func,
+            y_func,
+            t_min,
+            t_max,
+            ..
+        } => {
+            let total = 4 * n_seg;
+            out.reserve(total);
+            let denom = (total - 1).max(1) as f64;
+            for i in 0..total {
+                let t = t_min + (t_max - t_min) * (i as f64) / denom;
+                out.push((x_func(t), y_func(t)));
+            }
+        }
+        WaveGeometry2D::AdaptiveMesh { base_geometry, .. } => {
+            return sample_boundary_xy(base_geometry, n_seg);
+        }
+        WaveGeometry2D::MultiRegion { regions, .. } => {
+            let per_region = (n_seg / regions.len().max(1)).max(1);
+            let mut raw = Vec::new();
+            for (idx, (sub, _)) in regions.iter().enumerate() {
+                for (px, py) in sample_boundary_xy(sub, per_region) {
+                    let covered_by_other = regions
+                        .iter()
+                        .enumerate()
+                        .any(|(j, (other, _))| j != idx && other.contains(px, py));
+                    if !covered_by_other {
+                        out.push((px, py));
+                    }
+                    raw.push((px, py));
+                }
+            }
+            if out.is_empty() {
+                return raw;
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sample_boundary_xy_matches_actual_non_rectangular_boundaries() {
+        // Circular: every point sits at radius r from center.
+        let circle = WaveGeometry2D::circular(1.0, -0.5, 0.75);
+        let pts = sample_boundary_xy(&circle, 10);
+        assert_eq!(pts.len(), 40);
+        for (x, y) in pts {
+            let r = ((x - 1.0).powi(2) + (y + 0.5).powi(2)).sqrt();
+            assert!((r - 0.75).abs() < 1e-12, "circle BC point off boundary: r={r}");
+        }
+
+        // LShaped: no point lies strictly inside the removed notch quadrant.
+        let lshape = WaveGeometry2D::l_shaped(0.0, 2.0, 0.0, 2.0, 1.0, 1.0);
+        let lpts = sample_boundary_xy(&lshape, 8);
+        assert_eq!(lpts.len(), 48);
+        for (x, y) in &lpts {
+            assert!(
+                !(*x > 1.0 + 1e-12 && *y > 1.0 + 1e-12),
+                "LShaped BC point ({x}, {y}) inside removed notch"
+            );
+        }
+        assert!(
+            lpts.iter().any(|(x, y)| (*x - 1.0).abs() < 1e-12 && *y > 1.0 && *y < 2.0),
+            "LShaped inner vertical notch edge missing"
+        );
+
+        // Polygonal (triangle with hole): points lie on outer edges or hole edges.
+        let tri = WaveGeometry2D::polygonal(
+            vec![(0.0, 0.0), (2.0, 0.0), (0.0, 2.0)],
+            vec![vec![(0.2, 0.2), (0.6, 0.2), (0.2, 0.6)]],
+        );
+        let ppts = sample_boundary_xy(&tri, 5);
+        assert_eq!(ppts.len(), 30);
+        assert!(
+            ppts.iter().all(|(x, y)| *x + *y <= 2.0 + 1e-12),
+            "Polygonal BC point outside triangle hypotenuse"
+        );
+
+        // MultiRegion: shared internal edge x = 1.0 is excluded.
+        let left = WaveGeometry2D::rectangular(0.0, 1.0, 0.0, 1.0);
+        let right = WaveGeometry2D::rectangular(1.0, 2.0, 0.0, 1.0);
+        let mr = WaveGeometry2D::multi_region(vec![(left, 0), (right, 1)], Vec::new());
+        let mr_pts = sample_boundary_xy(&mr, 10);
+        assert!(!mr_pts.is_empty());
+        assert!(
+            mr_pts.iter().all(|(x, _)| (*x - 1.0).abs() > 1e-12),
+            "MultiRegion BC sampled shared internal interface x = 1.0"
+        );
     }
 }

@@ -26,6 +26,7 @@
 //! - Szabo, T. L. (2004). "Diagnostic ultrasound imaging: inside out."
 //!   Academic Press.
 
+pub mod compensation;
 pub mod dispersion;
 pub mod fractional;
 pub mod histotripsy;
@@ -37,6 +38,9 @@ pub mod stokes;
 pub mod tissue;
 
 use aequitas::systems::si::quantities::{Frequency, ReciprocalLength, Time, Velocity};
+pub use compensation::{
+    AbsorptionCompensation, BackwardAbsorption, BeyondBand, CompensationCutoff,
+};
 pub use dispersion::{AbsorptionDispersionCorrection, DispersionModel};
 pub use fractional::{FractionalDerivative, FractionalLaplacian};
 pub use histotripsy::{

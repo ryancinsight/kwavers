@@ -10,7 +10,6 @@ use kwavers_core::constants::numerical::MHZ_TO_HZ;
 use kwavers_core::error::KwaversResult;
 use leto::Array3;
 
-use super::super::super::config::QualityPreference;
 #[cfg(not(feature = "gpu"))]
 use super::super::super::simulation::generate_realistic_rf_volume;
 #[cfg(not(feature = "gpu"))]
@@ -45,11 +44,8 @@ impl ClinicalWorkflowOrchestrator {
                 tgc_enabled: true,
             };
 
-            let volume_dims = match self.config.quality_preference {
-                QualityPreference::Quality => (256, 256, 128),
-                QualityPreference::Balanced => (128, 128, 64),
-                QualityPreference::Speed => (64, 64, 32),
-            };
+            let [x, y, z] = self.acquisition_grid();
+            let volume_dims = (x, y, z);
 
             let beamforming_config = BeamformingConfig3D {
                 base_config: kwavers_transducer::beamforming::BeamformingCoreConfig {
@@ -111,11 +107,8 @@ impl ClinicalWorkflowOrchestrator {
                 tgc_enabled: true,
             };
 
-            let volume_dims = match self.config.quality_preference {
-                QualityPreference::Quality => (256, 256, 128),
-                QualityPreference::Balanced => (128, 128, 64),
-                QualityPreference::Speed => (64, 64, 32),
-            };
+            let [x, y, z] = self.acquisition_grid();
+            let volume_dims = (x, y, z);
 
             let rf_data = generate_realistic_rf_volume(
                 volume_dims,

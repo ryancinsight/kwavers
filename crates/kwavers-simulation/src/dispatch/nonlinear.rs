@@ -129,6 +129,7 @@ fn reject_unsupported_excitation(gs: &GridSource) -> KwaversResult<()> {
         ("u_signal", gs.u_signal.is_some()),
         ("u_tone", gs.u_tone.is_some()),
         ("u0", gs.u0.is_some()),
+        ("dp0dt", gs.dp0dt.is_some()),
     ];
     let named: Vec<&str> = unsupported
         .iter()

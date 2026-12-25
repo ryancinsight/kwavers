@@ -78,6 +78,41 @@ mod tests {
     }
 
     #[test]
+    fn test_push_pulse_pseudo_displacement_respects_grid_origin() {
+        let mut grid = Grid::new(10, 10, 10, 1e-3, 1e-3, 1e-3).unwrap();
+        grid.origin = [-0.005, 0.002, 0.010];
+        let medium = HomogeneousMedium::new(
+            DENSITY_WATER_NOMINAL,
+            SOUND_SPEED_WATER_SIM,
+            0.5,
+            1.0,
+            &grid,
+        );
+        let arf = AcousticRadiationForce::new(&grid, &medium).unwrap();
+
+        let target_idx = [7usize, 4usize, 6usize];
+        let push_location: [f64; 3] = grid
+            .coords(target_idx[0], target_idx[1], target_idx[2])
+            .into();
+        let displacement = arf.push_pulse_pseudo_displacement(push_location).unwrap();
+
+        let mut max_idx = [0usize; 3];
+        let mut max_val = f64::NEG_INFINITY;
+        for k in 0..10 {
+            for j in 0..10 {
+                for i in 0..10 {
+                    let v = displacement[[i, j, k]];
+                    if v > max_val {
+                        max_val = v;
+                        max_idx = [i, j, k];
+                    }
+                }
+            }
+        }
+        assert_eq!(max_idx, target_idx);
+    }
+
+    #[test]
     fn test_multi_directional_push_creation() {
         let center = [0.025, 0.025, 0.025];
         let spacing = 0.01;

@@ -14,6 +14,12 @@
 //! | common vertex | Sauter–Schwab, common vertex |
 //! | disjoint | adaptive outer rule on τ_x around the adaptive inner rule of `integrals.rs` |
 //!
+//! Touching pairs take the angular order their phase needs; pairs of
+//! irregular shape are checked by the static gaps of consecutive orders,
+//! which settle that order or a higher one, or send them to graded angular
+//! boxes, as do edge pairs past aspect 3 or folded to a wedge sharper than
+//! 60° and any element past aspect 6 (`sauter_schwab_graded.rs`).
+//!
 //! The outer rule splits a test sub-triangle whose diameter exceeds η times
 //! a lower bound of its distance from τ_y (Sauter & Schwab 2011, §5.3), so
 //! close but disjoint pairs keep the accuracy of far ones. Both rules take
@@ -25,21 +31,24 @@
 use kwavers_math::fft::Complex64;
 
 use super::geometry::{add, norm_sq, point_to_triangle_distance, scale, sub, FlatTriangle};
-use super::green::green_helmholtz;
 use super::integrals::{element_moments, panel_moments, Admissibility};
 use super::kernels::{layer_kernels, ADJOINT, DOUBLE, SINGLE};
 use super::quadrature::{map_to_triangle, QuadPoint};
-use super::sauter_schwab::{reference_lambda, PairPoint, SauterSchwab};
+#[cfg(test)]
+use super::sauter_schwab::PairPoint;
+use super::sauter_schwab::{PairRules, Touch};
+pub(crate) use super::sauter_schwab_graded::PairMoments;
+use super::sauter_schwab_graded::{grading, touching_moments};
+use super::touching_moments::PairFrame;
+#[cfg(test)]
+use super::touching_moments::Wave;
 use super::triangle_rules::MAX_RULE_POINTS;
-
-/// Pair moments of `[S, K, K']`, indexed `[kernel][test node][trial node]`.
-pub(crate) type PairMoments = [[[Complex64; 3]; 3]; 3];
 
 /// Admissibility of a test sub-triangle for the outer rule.
 const OUTER: Admissibility = Admissibility {
     ratio: 0.5,
     max_depth: 6,
-    wavenumber: 0.0,
+    ..Admissibility::STANDARD
 };
 
 /// How two triangles of a mesh touch, with the local vertex orders that put
@@ -112,95 +121,41 @@ pub(crate) fn pair_moments(
     test: &FlatTriangle,
     trial: &FlatTriangle,
     relation: PairRelation,
-    rules: &SauterSchwab,
+    rules: PairRules<'_>,
 ) -> PairMoments {
-    match relation {
-        PairRelation::Coincident { x, y } => {
-            singular_moments(k, test, trial, (x, y), &rules.coincident, true)
-        }
-        PairRelation::Edge { x, y } => singular_moments(k, test, trial, (x, y), &rules.edge, false),
-        PairRelation::Vertex { x, y } => {
-            singular_moments(k, test, trial, (x, y), &rules.vertex, false)
-        }
-        PairRelation::Disjoint => disjoint_moments(k, test, trial),
-    }
+    let (touch, orders) = match relation {
+        PairRelation::Coincident { x, y } => (Touch::Coincident, (x, y)),
+        PairRelation::Edge { x, y } => (Touch::Edge, (x, y)),
+        PairRelation::Vertex { x, y } => (Touch::Vertex, (x, y)),
+        PairRelation::Disjoint => return disjoint_moments(k, test, trial),
+    };
+    let frame = PairFrame::new(test, trial, orders, touch == Touch::Coincident);
+    touching_moments(&frame, touch, k, rules, grading(test, trial, touch, orders))
 }
 
-/// A flat triangle with its vertices reordered for a reference pair rule.
-struct Ordered {
-    origin: [f64; 3],
-    first: [f64; 3],
-    second: [f64; 3],
-    twice_area: f64,
-    normal: [f64; 3],
-}
-
-impl Ordered {
-    fn new(triangle: &FlatTriangle, order: [usize; 3]) -> Self {
-        let q = order.map(|i| triangle.corners[i]);
-        Self {
-            origin: q[0],
-            first: sub(q[1], q[0]),
-            second: sub(q[2], q[1]),
-            twice_area: 2.0 * triangle.area,
-            normal: triangle.normal,
-        }
-    }
-
-    #[inline]
-    fn point(&self, p: [f64; 2]) -> [f64; 3] {
-        add(
-            self.origin,
-            add(scale(self.first, p[0]), scale(self.second, p[1])),
-        )
-    }
-}
-
-/// Sauter–Schwab pair moments. `flat_self`: the pair is one flat triangle,
-/// on which K and K' vanish identically and are not evaluated.
+/// Sauter–Schwab pair moments on the angular points `rule`, the radial
+/// direction integrated in closed form (`sauter_schwab.rs`); `flat_self`:
+/// the pair is one flat triangle, on which K and K' vanish identically and
+/// are not evaluated.
+#[cfg(test)]
 fn singular_moments(
     k: f64,
     test: &FlatTriangle,
     trial: &FlatTriangle,
-    (x_order, y_order): ([usize; 3], [usize; 3]),
+    orders: ([usize; 3], [usize; 3]),
     rule: &[PairPoint],
     flat_self: bool,
 ) -> PairMoments {
-    let tx = Ordered::new(test, x_order);
-    let ty = Ordered::new(trial, y_order);
-    let scale_area = tx.twice_area * ty.twice_area;
-    let mut out = [[[Complex64::ZERO; 3]; 3]; 3];
-    for &(xh, yh, w) in rule {
-        let (x, y) = (tx.point(xh), ty.point(yh));
-        let values = if flat_self {
-            [green_helmholtz(k, x, y).0, Complex64::ZERO, Complex64::ZERO]
-        } else {
-            layer_kernels(k, x, tx.normal, y, ty.normal)
-        };
-        let (lx, ly) = (reference_lambda(xh), reference_lambda(yh));
-        let weight = w * scale_area;
-        for (c, value) in values.into_iter().enumerate() {
-            if flat_self && c != SINGLE {
-                break;
-            }
-            let v = value * weight;
-            for (a, &la) in lx.iter().enumerate() {
-                let va = v * la;
-                for (b, &lb) in ly.iter().enumerate() {
-                    out[c][x_order[a]][y_order[b]] += va * lb;
-                }
-            }
-        }
-    }
-    out
+    let frame = PairFrame::new(test, trial, orders, flat_self);
+    frame.permute(&frame.moments(Wave::new(k), rule))
 }
 
 /// Pair moments of disjoint triangles: adaptive outer rule over the test
 /// element, adaptive inner rule over the trial element at every outer point.
 fn disjoint_moments(k: f64, test: &FlatTriangle, trial: &FlatTriangle) -> PairMoments {
     let (outer_rule, inner_rule) = (
-        OUTER.at_wavenumber(k),
-        Admissibility::STANDARD.at_wavenumber(k),
+        OUTER.at_wavenumber(k).for_element(test),
+        Admissibility::STANDARD.at_wavenumber(k).for_element(trial),
     );
     let separation = separation_lower_bound(test.corners, trial.corners);
     // Every outer point is at least `separation` from the trial element, so
@@ -298,5 +253,17 @@ fn separation_lower_bound(corners: [[f64; 3]; 3], other: [[f64; 3]; 3]) -> f64 {
 }
 
 #[cfg(test)]
+#[path = "tests_graded_pairs.rs"]
+mod graded_tests;
+#[cfg(test)]
+#[path = "tests_jittered_pairs.rs"]
+mod jittered_tests;
+#[cfg(test)]
+#[path = "tests_settled_pairs.rs"]
+mod settled_tests;
+#[cfg(test)]
 #[path = "tests_element_pairs.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "tests_touching_pairs.rs"]
+mod touching_tests;

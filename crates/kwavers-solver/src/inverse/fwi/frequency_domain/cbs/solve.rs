@@ -176,8 +176,8 @@ pub fn solve_volume_field_with_operator(
 /// Solve the Euclidean adjoint of the dense CBS Lippmann-Schwinger system.
 ///
 /// The forward fixed point solves
-/// `(I + G_epsilon diag(V - i epsilon)) u = G_epsilon q`. This function solves
-/// `(I + G_epsilon diag(V - i epsilon))^H lambda = r` for the receiver-adjoint
+/// `(I + G_epsilon diag(V + i epsilon)) u = G_epsilon q`. This function solves
+/// `(I + G_epsilon diag(V + i epsilon))^H lambda = r` for the receiver-adjoint
 /// source `r`. The supplied `epsilon` must be the shift used by the paired
 /// forward solve, making the returned field the exact discrete adjoint of that
 /// linearized dense operator.
@@ -302,8 +302,8 @@ fn solve_adjoint_dense_free_space(
 /// λ_{k+1}    = λ_k + γ^H · residual_k,  γ^H = conj(γ) = −iε / Ṽ^*
 /// ```
 ///
-/// The iteration matrix is `I + γ^H A^H = diag(V/(V + iε)) − iε G_ε^H`.
-/// Its diagonal factor `|V/(V + iε)| < 1` ensures contraction under the same
+/// The iteration matrix is `I + γ^H A^H = diag(V/(V - iε)) + iε G_ε^H`.
+/// Its diagonal factor `|V/(V - iε)| < 1` ensures contraction under the same
 /// `ε ≥ ‖V‖_∞` condition that guarantees forward convergence.
 ///
 /// Cost: `O(max_iterations × N log N)` — identical to the forward solve.
@@ -316,10 +316,10 @@ fn solve_adjoint_spectral_iterative(
     config: CbsConfig,
     operator_kind: GreenOperatorKind,
 ) -> KwaversResult<CbsSolution> {
-    // γ^H = conj(iε / Ṽ) = conj(iε) / conj(Ṽ) = −iε / Ṽ^*
+    // γ^H = conj(-iε / Ṽ) = conj(-iε) / conj(Ṽ) = +iε / Ṽ^*
     let adjoint_gamma: Vec<Complex64> = shifted
         .iter()
-        .map(|&v| Complex64::new(0.0, -epsilon) / v.conj())
+        .map(|&v| Complex64::new(0.0, epsilon) / v.conj())
         .collect();
     let mut field = vec![Complex64::new(0.0, 0.0); grid.len()];
     let mut relative_residual = f64::INFINITY;

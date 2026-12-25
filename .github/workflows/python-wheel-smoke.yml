@@ -141,6 +141,7 @@ jobs:
           "$smoke_python" -m pip install --disable-pip-version-check dist/*.whl
           "$smoke_python" source/crates/kwavers-python/tests/optional_submodule_contract.py base
           "$smoke_python" source/crates/kwavers-python/tests/optional_submodule_contract.py access
+          "$smoke_python" -I source/crates/kwavers-python/tests/test_hemoglobin_absorption.py
 
   kwave-comparison:
     if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
@@ -291,6 +292,7 @@ jobs:
           source wheel-smoke/bin/activate
           python -m pytest --import-mode=importlib --disable-warnings --maxfail=1 -q \
             source/crates/kwavers-python/tests/test_kwave_comparison.py \
+            source/crates/kwavers-python/tests/test_comparison_metrics.py \
             source/crates/kwavers-python/tests/test_angular_spectrum_parity.py \
             source/crates/kwavers-python/tests/test_thermal_acoustic_coupling.py \
             source/crates/kwavers-python/tests/test_kwave_example_catalog.py \

@@ -9,11 +9,11 @@ and k-wave-python across all test categories.
 import json
 import os
 from dataclasses import dataclass, field, asdict
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Dict, List, Optional, Any
 import numpy as np
 
-from pykwavers.comparison import get_solver_tolerance_profile
+from pykwavers.comparison import SOLVER_TOLERANCE_PROFILES, get_solver_tolerance_profile
 
 
 @dataclass
@@ -84,14 +84,14 @@ class ComparisonReportGenerator:
     # Tolerance thresholds for different solver types, from the single
     # source of truth in pykwavers.comparison (#1512).
     SOLVER_TOLERANCES = {
-        solver: asdict(get_solver_tolerance_profile(solver)) for solver in ("fdtd", "pstd")
+        solver: asdict(profile) for solver, profile in SOLVER_TOLERANCE_PROFILES.items()
     }
     
     def __init__(self, pykwavers_version: str = "unknown", kwave_version: str = "unknown"):
         self.pykwavers_version = pykwavers_version
         self.kwave_version = kwave_version
         self.report = ComparisonReport(
-            timestamp=datetime.utcnow().isoformat() + "Z",
+            timestamp=datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
             pykwavers_version=pykwavers_version,
             kwave_version=kwave_version,
         )
@@ -117,6 +117,14 @@ class ComparisonReportGenerator:
         pk = pykwavers_data[:min_len].flatten()
         
         # Basic checks
+        if min_len == 0:
+            return MetricResult(
+                name=name,
+                pykwavers_value=float('nan'),
+                kwave_value=float('nan'),
+                passed=False,
+                notes="Data validation failed (empty input)",
+            )
         kw_finite = np.all(np.isfinite(kw))
         pk_finite = np.all(np.isfinite(pk))
         kw_nonzero = np.max(np.abs(kw)) > 0
@@ -140,9 +148,11 @@ class ComparisonReportGenerator:
         # Correlation
         kw_norm = kw - np.mean(kw)
         pk_norm = pk - np.mean(pk)
-        correlation = np.sum(kw_norm * pk_norm) / (
-            np.sqrt(np.sum(kw_norm ** 2)) * np.sqrt(np.sum(pk_norm ** 2)) + 1e-10
-        )
+        denom = np.sqrt(np.sum(kw_norm ** 2)) * np.sqrt(np.sum(pk_norm ** 2))
+        if denom == 0.0:
+            correlation = 1.0 if np.allclose(kw, pk) else 0.0
+        else:
+            correlation = float(np.sum(kw_norm * pk_norm) / denom)
         
         # RMS ratio
         rms_kw = np.sqrt(np.mean(kw ** 2))
@@ -154,12 +164,15 @@ class ComparisonReportGenerator:
         lags = np.arange(-len(kw) + 1, len(kw))
         best_lag = int(lags[np.argmax(xcorr)])
         
-        # Check against tolerances
-        tolerance = self.SOLVER_TOLERANCES.get(solver_type, self.SOLVER_TOLERANCES["fdtd"])
-        passed = (
-            l2_error < tolerance["l2_max"]
-            and linf_error < tolerance["linf_max"]
-            and correlation > tolerance["corr_min"]
+        # Check against the single-source tolerance profile (including rms_ratio)
+        profile = get_solver_tolerance_profile(solver_type)
+        passed = profile.accepts(
+            {
+                "l2_error": float(l2_error),
+                "linf_error": float(linf_error),
+                "correlation": float(correlation),
+                "rms_ratio": float(rms_ratio),
+            }
         )
         
         return MetricResult(

@@ -10,7 +10,7 @@ Output directory: docs/book/figures/ch13/
 
 Figures produced
 ----------------
-fig01  Optical absorption spectra of HbO₂ and Hb (Prahl 1999 polynomial fits)
+fig01  Optical absorption spectra of HbO₂ and Hb (Prahl/OMLC tabulation)
 fig02  Grüneisen parameter Γ vs temperature for water (Sigrist & Kneubühl 1978)
 fig03  Photoacoustic signal from a spherical absorber (N-wave, Xu & Wang 2006)
 fig04  PA axial resolution δz vs transducer bandwidth (Xu & Wang 2006)
@@ -21,7 +21,7 @@ References
 Xu & Wang (2006) Rev. Sci. Instrum. 77:041101
 Beard (2011) Interface Focus 1:602
 Jacques (2013) Phys. Med. Biol. 58:R37
-Prahl (1999) https://omlc.org/spectra/hemoglobin/
+Prahl https://omlc.org/spectra/hemoglobin/summary.html
 Sigrist & Kneubühl (1978) J. Acoust. Soc. Am. 64:1652
 """
 
@@ -57,20 +57,21 @@ plt.rcParams.update({
 # ── Figure 01: Optical absorption spectra ─────────────────────────────────────
 def fig01_absorption_spectra() -> None:
     """
-    Molar absorption coefficients ε(λ) [m⁻¹/(mol/L)]:
+    Natural molar absorption coefficients k(λ) [m⁻¹/(mol/L)]:
     HbO₂ and Hb: kw.hbo2_molar_absorption / kw.hb_molar_absorption
-        6th-order polynomial fits to Prahl (1999) tabulated data, λ ∈ [650, 1000] nm.
+        linear interpolation of Prahl/OMLC data at 2 nm intervals, λ ∈ [650, 1000] nm.
     Melanin: μ_a ∝ λ^{-3.48} (Jacques 2013) — no Rust binding; kept as Python.
     Water: simplified near-IR model — no Rust binding; kept as Python.
-    All curves normalised to [0, 1] for direct comparison.
+    Both haemoglobin curves share one scale to preserve their crossover.
     """
     lam_nm = np.linspace(650, 1000, 500)
 
     HbO2 = np.asarray(kw.hbo2_molar_absorption(lam_nm))
     Hb = np.asarray(kw.hb_molar_absorption(lam_nm))
-    # Normalise to [0, 1] for visualisation
-    HbO2 = HbO2 / (HbO2.max() + 1e-30)
-    Hb = Hb / (Hb.max() + 1e-30)
+    # Preserve the HbO₂/Hb ratio and the physical crossover.
+    scale = max(HbO2.max(), Hb.max())
+    HbO2 = HbO2 / scale
+    Hb = Hb / scale
 
     # Melanin: power-law decrease (Jacques 2013) — no kw binding
     melanin = (lam_nm / 650.0) ** (-3.48)
@@ -81,15 +82,15 @@ def fig01_absorption_spectra() -> None:
     water /= water.max()
 
     fig, ax = plt.subplots(figsize=(8, 5))
-    ax.plot(lam_nm, HbO2, label=r"$\mathrm{HbO_2}$ (Prahl 1999 poly fit)")
-    ax.plot(lam_nm, Hb, "--", label=r"$\mathrm{Hb}$ (Prahl 1999 poly fit)")
+    ax.plot(lam_nm, HbO2, label=r"$\mathrm{HbO_2}$ (Prahl/OMLC)")
+    ax.plot(lam_nm, Hb, "--", label=r"$\mathrm{Hb}$ (Prahl/OMLC)")
     ax.plot(lam_nm, melanin, "-.", label=r"Melanin $\propto\lambda^{-3.48}$ (Jacques 2013)")
     ax.plot(lam_nm, water, ":", label="Water (simplified NIR model)")
-    ax.axvline(800, color="k", linewidth=0.5, linestyle="--", label="Isosbestic point ~800 nm")
+    ax.axvline(796.8, color="k", linewidth=0.5, linestyle="--", label="HbO₂/Hb crossover ≈ 797 nm")
     ax.set_xlabel(r"Wavelength $\lambda$ (nm)")
-    ax.set_ylabel("Normalised molar absorption (a.u.)")
+    ax.set_ylabel("Normalised absorption (a.u.)")
     ax.set_title("Near-IR optical absorption spectra\n(kw.hbo2_molar_absorption / kw.hb_molar_absorption)")
-    ax.legend()
+    ax.legend(loc="upper center", fontsize=9)
     ax.grid(True, alpha=0.3)
     ax.set_xlim(650, 1000)
     fig.tight_layout()
@@ -202,9 +203,10 @@ def fig04_bandwidth_vs_radius() -> None:
 # ── Figure 05: Spectroscopic unmixing (two chromophores) ──────────────────────
 def fig05_spectroscopic_unmixing() -> None:
     """
-    At N wavelengths, PA amplitude p(λ) = Σ_k ε_k(λ) · c_k · Γ · Φ.
+    At N wavelengths, PA amplitude p(λ) = Σ_i k_i(λ) · c_i · Γ · Φ(λ).
     Two chromophores (HbO₂, Hb) at 760/850 nm:
-      ε from kw.hbo2_molar_absorption / kw.hb_molar_absorption (Prahl 1999).
+      k in m⁻¹/M from kw.hbo2_molar_absorption / kw.hb_molar_absorption.
+    The sweep uses absorption after removing Γ and local fluence.
     Unmixing via kw.spectroscopic_unmixing_lstsq(spectra_matrix, measurements)
       which solves (AᵀA)x = Aᵀb by Gaussian elimination (Beard 2011).
     Plot: sO₂ estimate vs true sO₂ for deterministic measurement perturbations.
