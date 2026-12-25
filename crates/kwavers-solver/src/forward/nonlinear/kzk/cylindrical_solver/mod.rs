@@ -5,6 +5,7 @@
 //! geometry using Crank-Nicolson radial diffraction.
 
 mod operators;
+mod radial_diffraction;
 mod solver;
 
 #[cfg(test)]

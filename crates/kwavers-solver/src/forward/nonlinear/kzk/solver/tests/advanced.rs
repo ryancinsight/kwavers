@@ -125,3 +125,46 @@ fn inhomogeneous_solver_construction() {
         KZKSolver::new(config).expect("inhomogeneous-medium solver must construct cleanly");
     solver.step();
 }
+
+/// Each step multiplies the homogeneous result by `exp(i k₀ δ(x, y, z_n) Δz)`,
+/// with the plane of the map that belongs to the step.
+#[test]
+fn speed_map_screens_each_step_with_its_own_plane() {
+    let delta = Array3::from_shape_fn([8, 10, 4], |[i, j, k]| {
+        0.01 * (i as f64 - 3.0) + 0.004 * j as f64 - 0.02 * k as f64
+    });
+    let config = KZKConfig {
+        nx: 8,
+        ny: 10,
+        nz: 4,
+        nt: 8,
+        dt: 1.0e-8,
+        diffraction_scheme: DiffractionScheme::WideAngle,
+        ..Default::default()
+    };
+    let frequency = config.frequency;
+    let screen = TWO_PI * frequency / config.c0 * config.dz;
+    let source = Array2::from_shape_fn([8, 10], |[i, j]| 1.0e5 / (1 + i + 2 * j) as f64);
+    let mut homogeneous = KZKSolver::new(config.clone()).unwrap();
+    let mut screened = KZKSolver::new(KZKConfig {
+        speed_map: Some(Arc::new(delta.clone())),
+        ..config
+    })
+    .unwrap();
+    homogeneous.set_source(source.clone(), frequency);
+    screened.set_source(source, frequency);
+
+    for step in 0..3 {
+        homogeneous.pressure.assign(&screened.pressure);
+        homogeneous.step();
+        screened.step();
+        for ([i, j, t], value) in screened.pressure.indexed_iter() {
+            let factor = Complex64::from_polar(1.0, screen * delta[[i, j, step]]);
+            let expected = homogeneous.pressure[[i, j, t]] * factor;
+            assert!(
+                (*value - expected).norm() <= 1.0e-9,
+                "step {step}, ({i}, {j}, {t}): {value:?} and {expected:?}"
+            );
+        }
+    }
+}
