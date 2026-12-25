@@ -504,6 +504,16 @@ impl PSTDSolver {
             self.initialize_ivp_velocity()?;
         }
         if let Some(rate) = self.source_handler.initial_pressure_rate() {
+            let expected_shape = [self.grid.nx, self.grid.ny, self.grid.nz];
+            if rate.dp0dt.shape() != expected_shape {
+                return Err(KwaversError::Config(
+                    kwavers_core::error::ConfigError::InvalidValue {
+                        parameter: "dp0dt".to_owned(),
+                        value: format!("{:?}", rate.dp0dt.shape()),
+                        constraint: format!("must match grid shape {expected_shape:?}"),
+                    },
+                ));
+            }
             let (ux, uy, uz) = kwavers_source::dp0dt_to_initial_velocity_with_dt(
                 &rate.dp0dt,
                 [self.grid.dx, self.grid.dy, self.grid.dz],

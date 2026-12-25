@@ -164,6 +164,9 @@ fn reject_unsupported_dg_features(req: &SimulationRunRequest<'_>) -> KwaversResu
     if gs.u0.is_some() {
         unsupported.push("u0");
     }
+    if gs.dp0dt.is_some() {
+        unsupported.push("dp0dt");
+    }
     if unsupported.is_empty() {
         Ok(())
     } else {
