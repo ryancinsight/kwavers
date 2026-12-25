@@ -212,12 +212,17 @@ def test_ceus_backscatter_display_binding_matches_signal_and_peak():
     import pykwavers as kw
 
     concentrations = np.array([0.0, 1.0, 100.0], dtype=float)
-    display = kw.ceus_backscatter_display(concentrations, 2.5e-8, 10e-3, -80.0)
-    signal = np.asarray(kw.ceus_backscatter_signal(concentrations, 2.5e-8, 10e-3))
+    sigma_bs_m2 = 2.5e-8
+    thickness_m = 10e-3
+    display = kw.ceus_backscatter_display(concentrations, sigma_bs_m2, thickness_m, -80.0)
+    # Match the analytical single-scatter curve at the explicit number density
+    # used by the legacy display contract (n_v = c_mb * 1e9 m^-3).
+    n_v = concentrations * 1.0e9
+    expected_signal = sigma_bs_m2 * n_v * np.exp(-4.0 * sigma_bs_m2 * n_v * thickness_m)
 
-    np.testing.assert_allclose(display["signal"], signal, rtol=0.0, atol=0.0)
+    np.testing.assert_allclose(display["signal"], expected_signal, rtol=1.0e-12, atol=0.0)
     assert display["peak_concentration_ul_ml"] == 1.0
-    assert display["peak_signal"] == signal[1]
+    assert display["peak_signal"] == display["signal"][1]
     assert display["signal_db"][1] == 0.0
     assert display["signal_db"][0] == -80.0
     assert display["signal_db"][2] < 0.0

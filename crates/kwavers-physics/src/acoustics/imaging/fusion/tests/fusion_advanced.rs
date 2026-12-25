@@ -26,6 +26,8 @@ fn test_fusion_with_custom_weights() {
         types::RegisteredModality {
             data: Array3::from_elem(shape, 10.0),
             quality_score: 0.8,
+            spacing: None,
+            origin: None,
         },
     );
 
@@ -56,6 +58,8 @@ fn test_probabilistic_fusion_uncertainty() {
         types::RegisteredModality {
             data: Array3::from_elem(shape, 3.0),
             quality_score: 0.8,
+            spacing: None,
+            origin: None,
         },
     );
 
@@ -90,6 +94,8 @@ fn test_nonrigid_fusion_succeeds() {
         types::RegisteredModality {
             data: Array3::from_elem(shape, 2.0),
             quality_score: 0.8,
+            spacing: None,
+            origin: None,
         },
     );
 
