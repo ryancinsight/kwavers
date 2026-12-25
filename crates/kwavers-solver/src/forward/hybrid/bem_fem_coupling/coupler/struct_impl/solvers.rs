@@ -129,6 +129,7 @@ impl BemFemCoupler {
     ///
     /// # Errors
     /// Returns a numerical error when an element Jacobian is singular.
+    #[cfg(test)]
     pub(crate) fn assemble_system_matrix(
         &self,
         fem_mesh: &TetrahedralMesh,
@@ -167,6 +168,7 @@ impl BemFemCoupler {
     ///
     /// # Errors
     /// Propagates errors from Leto's provider-owned complex solver.
+    #[cfg(test)]
     pub(crate) fn solve_linear_system(
         &self,
         matrix: &CompressedSparseRowMatrix<Complex64>,
