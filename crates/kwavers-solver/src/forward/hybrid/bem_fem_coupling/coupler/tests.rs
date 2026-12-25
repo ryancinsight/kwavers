@@ -182,12 +182,15 @@ fn bem_write_back_is_indexed_by_node_not_by_list_position() {
     let shuffled = [7, 3, 5, 1, 6, 2, 4, 0];
     let wavenumber = 2.0;
 
-    let mut by_order = vec![Complex64::new(0.0, 0.0); 8];
+    let mut by_order: Vec<Complex64> = (0..8)
+        .map(|node| Complex64::new(node as f64 + 1.0, -0.25 * node as f64))
+        .collect();
+    let expected = by_order.clone();
     BemFemCoupler::new(BemFemCouplingConfig::default(), &mesh, &ordered)
         .unwrap()
         .solve_bem_system(&mut by_order, wavenumber)
         .unwrap();
-    let mut by_shuffle = vec![Complex64::new(0.0, 0.0); 8];
+    let mut by_shuffle = expected.clone();
     BemFemCoupler::new(BemFemCouplingConfig::default(), &mesh, &shuffled)
         .unwrap()
         .solve_bem_system(&mut by_shuffle, wavenumber)
@@ -200,6 +203,35 @@ fn bem_write_back_is_indexed_by_node_not_by_list_position() {
             "node {node}: {} vs {}",
             by_order[node],
             by_shuffle[node]
+        );
+        assert!(
+            (by_order[node] - expected[node]).norm() < 1e-10,
+            "node {node}: {} vs prescribed {}",
+            by_order[node],
+            expected[node]
+        );
+    }
+}
+
+#[test]
+fn bem_solve_depends_on_interface_trace() {
+    let mesh = five_tet_cube();
+    let nodes: Vec<usize> = (0..8).collect();
+    let wavenumber = 2.0;
+
+    let mut trace_a = vec![Complex64::new(1.0, 0.0); 8];
+    let mut trace_b = vec![Complex64::new(3.0, -1.0); 8];
+
+    let mut coupler = BemFemCoupler::new(BemFemCouplingConfig::default(), &mesh, &nodes).unwrap();
+    coupler.solve_bem_system(&mut trace_a, wavenumber).unwrap();
+    coupler.solve_bem_system(&mut trace_b, wavenumber).unwrap();
+
+    for node in 0..8 {
+        assert!(
+            (trace_b[node] - trace_a[node]).norm() > 1.0,
+            "BEM solution ignored interface trace at node {node}: {} vs {}",
+            trace_a[node],
+            trace_b[node]
         );
     }
 }
