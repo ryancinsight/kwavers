@@ -128,3 +128,41 @@ pub struct SonoluminescenceStatistics {
     /// Event rate (events/s)
     pub event_rate: f64,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detector_config_uses_min_radius_compression_constant() {
+        let cfg = DetectorConfig::default();
+        assert!((cfg.compression_threshold - constants::MIN_RADIUS_COMPRESSION_SL).abs() < 1e-12);
+    }
+
+    #[test]
+    fn sonoluminescence_event_typed_accessors_preserve_si_values() {
+        let ev = SonoluminescenceEvent {
+            time: 1.5e-6,
+            position: (1, 2, 3),
+            physical_position: (0.01, 0.02, 0.03),
+            peak_temperature: 8000.0,
+            peak_pressure: 5.0e8,
+            compression_ratio: 12.0,
+            photon_count: 1.0e5,
+            peak_wavelength: 362.0e-9,
+            duration: 1.0e-10,
+            energy: 2.5e-14,
+        };
+
+        assert!((ev.time_typed().into_base() - ev.time).abs() < 1e-18);
+        let pos = ev.physical_position_typed();
+        assert!((pos[0].into_base() - 0.01).abs() < 1e-15);
+        assert!((pos[1].into_base() - 0.02).abs() < 1e-15);
+        assert!((pos[2].into_base() - 0.03).abs() < 1e-15);
+        assert!((ev.peak_temperature_typed().into_base() - 8000.0).abs() < 1e-12);
+        assert!((ev.peak_pressure_typed().into_base() - 5.0e8).abs() < 1e-6);
+        assert!((ev.peak_wavelength_typed().into_base() - 362.0e-9).abs() < 1e-18);
+        assert!((ev.duration_typed().into_base() - 1.0e-10).abs() < 1e-20);
+        assert!((ev.energy_typed().into_base() - 2.5e-14).abs() < 1e-24);
+    }
+}

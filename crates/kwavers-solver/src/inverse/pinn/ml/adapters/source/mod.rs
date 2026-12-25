@@ -127,21 +127,41 @@ impl PinnAcousticSource {
                 }
             });
         let amplitude = if window_s > 0.0 {
-            const SAMPLES: usize = 256;
-            let dt = window_s / SAMPLES as f64;
-            let peak_from_zero = (0..=SAMPLES)
-                .map(|i| signal.amplitude(i as f64 * dt).abs())
-                .fold(0.0_f64, f64::max);
-            let peak_from_sample = if time_sample.is_finite() && time_sample != 0.0 {
-                (0..=SAMPLES)
-                    .map(|i| signal.amplitude(time_sample + i as f64 * dt).abs())
+            let sample_peak = |t_lo: f64, t_hi: f64| -> f64 {
+                let span = t_hi - t_lo;
+                if !(span.is_finite() && span > 0.0) {
+                    return 0.0;
+                }
+                let t_mid = 0.5 * (t_lo + t_hi);
+                let f_max = [frequency, signal.frequency(t_lo), signal.frequency(t_mid), signal.frequency(t_hi)]
+                    .into_iter()
+                    .filter(|f| f.is_finite() && *f > 0.0)
+                    .fold(0.0_f64, f64::max);
+                let est_samples = if f_max > 0.0 {
+                    (f_max * span * 16.0).ceil() as usize
+                } else {
+                    256
+                };
+                let samples = est_samples.clamp(256, 4096);
+                let dt = span / samples as f64;
+                (0..=samples)
+                    .map(|i| signal.amplitude(t_lo + i as f64 * dt).abs())
                     .fold(0.0_f64, f64::max)
-            } else {
-                0.0
             };
-            peak_from_zero
-                .max(peak_from_sample)
-                .max(signal.amplitude(time_sample).abs())
+
+            let peak = if time_sample.is_finite() && time_sample != 0.0 {
+                let t_lo = (time_sample - window_s).max(0.0);
+                let t_hi = time_sample + window_s;
+                let around_sample = sample_peak(t_lo, t_hi);
+                if t_lo > 0.0 {
+                    around_sample.max(sample_peak(0.0, window_s))
+                } else {
+                    around_sample
+                }
+            } else {
+                sample_peak(0.0, window_s)
+            };
+            peak.max(signal.amplitude(time_sample).abs())
         } else {
             signal.amplitude(time_sample).abs()
         };

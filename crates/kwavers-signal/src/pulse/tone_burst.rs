@@ -167,3 +167,25 @@ impl Signal for ToneBurst {
 
     crate::signal_clone_box!(Signal);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aequitas::systems::si::quantities::{Angle, Frequency, Time};
+
+    #[test]
+    fn tone_burst_from_typed_matches_new_and_phase() {
+        let f = 1.0e6;
+        let t0 = 2.0e-6;
+        let phi = 0.5;
+        let raw = ToneBurst::new(f, 5.0, t0, 2.0).with_phase(phi);
+        let typed =
+            ToneBurst::from_typed(Frequency::from_base(f), 5.0, Time::from_base(t0), 2.0)
+                .with_phase_typed(Angle::from_base(phi));
+
+        let t = t0 + 2.5 / f;
+        assert!((typed.amplitude(t) - raw.amplitude(t)).abs() < 1e-12);
+        assert!((typed.frequency(t) - raw.frequency(t)).abs() < 1e-12);
+        assert!((typed.phase(t) - raw.phase(t)).abs() < 1e-12);
+    }
+}

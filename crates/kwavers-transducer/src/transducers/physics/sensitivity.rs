@@ -161,3 +161,38 @@ impl TransducerSensitivity {
         typical_snr >= min_snr_db
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aequitas::systems::si::quantities::{AcousticImpedance, Area, Frequency, Length};
+
+    #[test]
+    fn typed_sensitivity_wrappers_match_raw_si_rayl_parameters() {
+        let coupling = 0.7;
+        let area = 1.0e-4;
+        let z_rayl = 1.5e6;
+        let freq = 2.0e6;
+
+        let raw = TransducerSensitivity::from_parameters(coupling, area, z_rayl, freq);
+        let typed = TransducerSensitivity::from_parameters_typed(
+            coupling,
+            Area::from_base(area),
+            AcousticImpedance::from_base(z_rayl),
+            Frequency::from_base(freq),
+        );
+
+        assert!((typed.transmit_sensitivity - raw.transmit_sensitivity).abs() < 1e-12);
+        assert!((typed.receive_sensitivity - raw.receive_sensitivity).abs() < 1e-18);
+        assert!((typed.max_pressure_typed().into_base() - raw.max_pressure * 1.0e6).abs() < 1e-6);
+
+        let snr_raw = raw.calculate_snr(0.05, 0.1, 0.5, freq);
+        let snr_typed = typed.calculate_snr_typed(
+            Length::from_base(0.05),
+            0.1,
+            0.5,
+            Frequency::from_base(freq),
+        );
+        assert!((snr_typed - snr_raw).abs() < 1e-12);
+    }
+}

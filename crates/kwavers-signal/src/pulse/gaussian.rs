@@ -121,3 +121,28 @@ impl Signal for GaussianPulse {
 
     crate::signal_clone_box!(Signal);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aequitas::systems::si::quantities::{Angle, Frequency, Time};
+
+    #[test]
+    fn gaussian_pulse_from_typed_matches_new_and_phase() {
+        let f = 1.0e6;
+        let t0 = 5.0e-6;
+        let w = 2.0e-6;
+        let phi = 0.3;
+        let raw = GaussianPulse::new(f, t0, w, 1.5).with_phase(phi);
+        let typed = GaussianPulse::from_typed(
+            Frequency::from_base(f),
+            Time::from_base(t0),
+            Time::from_base(w),
+            1.5,
+        )
+        .with_phase_typed(Angle::from_base(phi));
+
+        assert!((typed.amplitude(t0) - raw.amplitude(t0)).abs() < 1e-12);
+        assert!((typed.phase(t0) - raw.phase(t0)).abs() < 1e-12);
+    }
+}

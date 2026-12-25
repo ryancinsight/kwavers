@@ -826,4 +826,43 @@ mod lens_tests {
         // |x| > F is unphysical.
         assert!(isoplanatic_steering_pose(70.0e-3, f).is_none());
     }
+
+    #[test]
+    fn typed_material_lens_and_steering_wrappers_match_raw_si_values() {
+        use aequitas::systems::si::quantities::{AcousticImpedance, Length, Velocity};
+
+        let pzt = PiezoMaterial::pzt_5h();
+        assert!((pzt.impedance_typed().into_base() - pzt.acoustic_impedance * 1.0e6).abs() < 1e-6);
+
+        let backing = BackingLayer::tungsten_epoxy(5.0e-3);
+        assert!(
+            (backing.impedance_typed().into_base() - backing.acoustic_impedance * 1.0e6).abs()
+                < 1e-6
+        );
+        let z_pzt = AcousticImpedance::from_base(pzt.acoustic_impedance * 1.0e6);
+        assert!(
+            (backing.reflection_coefficient_typed(z_pzt)
+                - backing.reflection_coefficient(pzt.acoustic_impedance))
+            .abs()
+                < 1e-12
+        );
+
+        let lens = AcousticLens::silicone_typed(Length::from_base(0.05), Length::from_base(0.02));
+        let lens_raw = AcousticLens::silicone(0.05, 0.02);
+        assert!((lens.impedance_typed().into_base() - lens.acoustic_impedance * 1.0e6).abs() < 1e-6);
+        let c_tissue = Velocity::from_base(SOUND_SPEED_TISSUE);
+        assert!(
+            (lens.focal_length_typed(c_tissue).into_base()
+                - lens_raw.focal_length(SOUND_SPEED_TISSUE))
+            .abs()
+                < 1e-12
+        );
+
+        let (theta_t, tz_t) =
+            isoplanatic_steering_pose_typed(Length::from_base(11.2e-3), Length::from_base(61.0e-3))
+                .expect("steered");
+        let (theta_r, tz_r) = isoplanatic_steering_pose(11.2e-3, 61.0e-3).expect("steered");
+        assert!((theta_t.into_base() - theta_r).abs() < 1e-12);
+        assert!((tz_t.into_base() - tz_r).abs() < 1e-12);
+    }
 }
