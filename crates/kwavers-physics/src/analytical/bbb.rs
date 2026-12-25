@@ -176,6 +176,9 @@ pub fn ceus_backscatter_signal_from_number_density_typed(
 /// [`ceus_backscatter_signal_from_number_density`] with
 /// [`volume_fraction_to_number_density`] when the bubble radius is known.
 #[must_use]
+#[deprecated(
+    note = "Uses legacy empirical scaling n_v = c_mb_ul_ml * 1e9 m^-3 (~62 um bubble radius). Use ceus_backscatter_signal_from_number_density with volume_fraction_to_number_density instead."
+)]
 pub fn ceus_backscatter_signal(c_mb_ul_ml: &[f64], sigma_bs_m2: f64, thickness_m: f64) -> Vec<f64> {
     let neg_two_sigma_ext_d = -4.0 * sigma_bs_m2 * thickness_m;
     c_mb_ul_ml
@@ -245,6 +248,7 @@ pub fn ceus_backscatter_display(
         }
     }
 
+    #[allow(deprecated)]
     let signal = ceus_backscatter_signal(c_mb_ul_ml, sigma_bs_m2, thickness_m);
     let (peak_idx, peak_signal) = signal
         .iter()
@@ -398,12 +402,14 @@ mod tests {
     // --- CEUS backscatter ---
 
     #[test]
+    #[allow(deprecated)]
     fn ceus_backscatter_zero_concentration_is_zero() {
         let s = ceus_backscatter_signal(&[0.0], 2.5e-8, 10e-3);
         assert!(s[0].abs() < 1e-30, "I(0)={} ≠ 0", s[0]);
     }
 
     #[test]
+    #[allow(deprecated)]
     fn ceus_backscatter_peaks_then_falls() {
         // Analytical peak: N_V* = 1/(2·σ_ext·thickness) = 1/(2·5e-8·10e-3) = 1e9 m⁻³
         // → c_mb* = N_V* / 1e9 = 1.0 µL/mL.
@@ -418,6 +424,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(deprecated)]
     fn ceus_backscatter_display_matches_signal_and_peak() {
         let concentrations = [0.0, 1.0, 100.0];
         let display = ceus_backscatter_display(&concentrations, 2.5e-8, 10e-3, -80.0).unwrap();

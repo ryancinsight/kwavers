@@ -32,6 +32,7 @@ pub fn ceus_backscatter_signal(
     let c_s = c_mb_ul_ml
         .as_slice()
         .map_err(|e| PyRuntimeError::new_err(e.to_string()))?;
+    #[allow(deprecated)]
     let result = bbb_mod::ceus_backscatter_signal(c_s, sigma_bs_m2, thickness_m);
     Ok(result.to_pyarray(py).unbind())
 }

@@ -25,7 +25,7 @@ pub const IDENTITY_HOMOGENEOUS: [f64; 16] = [
 pub use adapter::{
     FusionBenchmarkCase, FusionRegistrationResult, FusionValidationCase, RitkRegistrationEngine,
 };
-pub use coordinates::generate_coordinate_arrays;
+pub use coordinates::{generate_coordinate_arrays, generate_coordinate_arrays_with_origin};
 pub use resampling::resample_to_target_grid;
 pub use validation::validate_registration_compatibility;
 

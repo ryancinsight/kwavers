@@ -24,7 +24,7 @@
 //! while keeping all weights derived from input data and quality metadata.
 
 use super::MultiModalFusion;
-use crate::acoustics::imaging::fusion::registration::generate_coordinate_arrays;
+use super::registration::fused_coordinates;
 use crate::acoustics::imaging::fusion::types::{FusedImageResult, RegisteredModality};
 use kwavers_core::error::{KwaversError, KwaversResult};
 use leto::Array3;
@@ -100,7 +100,7 @@ pub(crate) fn fuse_deep_learning(fusion: &MultiModalFusion) -> KwaversResult<Fus
         uncertainty_map,
         registration_transforms: super::registration::identity_registration_transforms(&modalities),
         modality_quality: super::registration::modality_quality_map(&modalities),
-        coordinates: generate_coordinate_arrays(dims, fusion.config.output_resolution),
+        coordinates: fused_coordinates(&modalities, dims, fusion.config.output_resolution),
     })
 }
 

@@ -15,6 +15,8 @@ fn test_maximum_intensity_projection_selects_voxelwise_maximum() {
         RegisteredModality {
             data: Array3::from_shape_vec(shape, vec![1.0, 7.0, 3.0, 4.0]).unwrap(),
             quality_score: 0.25,
+            spacing: None,
+            origin: None,
         },
     );
     fusion.registered_data.insert(
@@ -22,6 +24,8 @@ fn test_maximum_intensity_projection_selects_voxelwise_maximum() {
         RegisteredModality {
             data: Array3::from_shape_vec(shape, vec![2.0, 5.0, 6.0, 1.0]).unwrap(),
             quality_score: 0.8,
+            spacing: None,
+            origin: None,
         },
     );
 
@@ -58,6 +62,8 @@ fn test_minimum_intensity_projection_selects_voxelwise_minimum() {
         RegisteredModality {
             data: Array3::from_shape_vec(shape, vec![1.0, 7.0]).unwrap(),
             quality_score: 0.3,
+            spacing: None,
+            origin: None,
         },
     );
     fusion.registered_data.insert(
@@ -65,6 +71,8 @@ fn test_minimum_intensity_projection_selects_voxelwise_minimum() {
         RegisteredModality {
             data: Array3::from_shape_vec(shape, vec![2.0, 5.0]).unwrap(),
             quality_score: 0.9,
+            spacing: None,
+            origin: None,
         },
     );
 
@@ -96,6 +104,8 @@ fn test_intensity_projection_rejects_dimension_mismatch() {
         RegisteredModality {
             data: Array3::zeros([2, 2, 1]),
             quality_score: 0.5,
+            spacing: None,
+            origin: None,
         },
     );
     fusion.registered_data.insert(
@@ -103,6 +113,8 @@ fn test_intensity_projection_rejects_dimension_mismatch() {
         RegisteredModality {
             data: Array3::zeros([2, 1, 1]),
             quality_score: 0.5,
+            spacing: None,
+            origin: None,
         },
     );
 
