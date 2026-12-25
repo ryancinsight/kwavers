@@ -174,7 +174,10 @@ impl MultimodalityFusionManager {
         let transform = RegistrationTransform {
             transform_type: TransformationType::Rigid,
             matrix,
-            registration_error_mm: 1.0 - transform_result.quality.normalized_cross_correlation,
+            // ritk only reports dimensionless normalized cross-correlation,
+            // not a geometric distance error in mm.
+            registration_error_mm: None,
+            ncc_deficit: Some(1.0 - transform_result.quality.normalized_cross_correlation),
             iterations: transform_result.quality.iterations,
         };
         session.transformation = Some(transform);
@@ -315,14 +318,22 @@ mod tests {
             .register("aniso")
             .expect("anisotropic volumes with distinct origins must register cleanly");
 
-        let transform = &manager
+        let registration = manager
             .get_session("aniso")
             .unwrap()
             .transformation
             .as_ref()
-            .unwrap()
-            .matrix;
-        assert!(transform.iter().all(|v| v.is_finite()));
+            .unwrap();
+        assert!(registration.matrix.iter().all(|v| v.is_finite()));
+        assert_eq!(registration.registration_error_mm, None);
+        assert!(registration.registration_error_typed().is_none());
+        let ncc_deficit = registration
+            .ncc_deficit
+            .expect("ritk registration must populate ncc_deficit");
+        assert!(
+            ncc_deficit.is_finite() && (0.0..=2.0).contains(&ncc_deficit),
+            "unexpected ncc_deficit: {ncc_deficit}"
+        );
 
         let fused = manager.fuse("aniso").expect("fuse must succeed");
         assert_eq!(fused.shape(), [10, 8, 6]);

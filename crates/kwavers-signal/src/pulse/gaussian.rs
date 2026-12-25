@@ -44,6 +44,22 @@ impl GaussianPulse {
         }
     }
 
+    /// Construct a Gaussian pulse using typed SI [`aequitas`] quantities.
+    #[must_use]
+    pub fn from_typed(
+        center_frequency: aequitas::systems::si::quantities::Frequency<f64>,
+        center_time: aequitas::systems::si::quantities::Time<f64>,
+        pulse_width: aequitas::systems::si::quantities::Time<f64>,
+        amplitude: f64,
+    ) -> Self {
+        Self::new(
+            center_frequency.into_base(),
+            center_time.into_base(),
+            pulse_width.into_base(),
+            amplitude,
+        )
+    }
+
     /// With q factor.
     /// # Panics
     /// - Panics if assertion fails: `Q factor must be positive`.
@@ -59,6 +75,12 @@ impl GaussianPulse {
     pub fn with_phase(mut self, phase: f64) -> Self {
         self.phase = phase;
         self
+    }
+
+    /// Set carrier phase offset using a typed SI [`aequitas::systems::si::quantities::Angle`].
+    #[must_use]
+    pub fn with_phase_typed(self, phase: aequitas::systems::si::quantities::Angle<f64>) -> Self {
+        self.with_phase(phase.into_base())
     }
 
     fn envelope(&self, t: f64) -> f64 {
@@ -98,4 +120,29 @@ impl Signal for GaussianPulse {
     }
 
     crate::signal_clone_box!(Signal);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aequitas::systems::si::quantities::{Angle, Frequency, Time};
+
+    #[test]
+    fn gaussian_pulse_from_typed_matches_new_and_phase() {
+        let f = 1.0e6;
+        let t0 = 5.0e-6;
+        let w = 2.0e-6;
+        let phi = 0.3;
+        let raw = GaussianPulse::new(f, t0, w, 1.5).with_phase(phi);
+        let typed = GaussianPulse::from_typed(
+            Frequency::from_base(f),
+            Time::from_base(t0),
+            Time::from_base(w),
+            1.5,
+        )
+        .with_phase_typed(Angle::from_base(phi));
+
+        assert!((typed.amplitude(t0) - raw.amplitude(t0)).abs() < 1e-12);
+        assert!((typed.phase(t0) - raw.phase(t0)).abs() < 1e-12);
+    }
 }

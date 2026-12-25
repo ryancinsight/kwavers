@@ -59,6 +59,48 @@ impl TransducerSensitivity {
         }
     }
 
+    /// Calculate sensitivity from typed SI [`aequitas`] transducer parameters.
+    ///
+    /// Eliminates the Rayl vs MRayl ambiguity at compile time (`impedance` is SI Rayl).
+    #[must_use]
+    pub fn from_parameters_typed(
+        coupling: f64,
+        area: aequitas::systems::si::quantities::Area<f64>,
+        impedance: aequitas::systems::si::quantities::AcousticImpedance<f64>,
+        frequency: aequitas::systems::si::quantities::Frequency<f64>,
+    ) -> Self {
+        Self::from_parameters(
+            coupling,
+            area.into_base(),
+            impedance.into_base(),
+            frequency.into_base(),
+        )
+    }
+
+    /// Maximum acoustic pressure as a typed SI [`aequitas::systems::si::quantities::Pressure`] (Pa).
+    #[must_use]
+    pub fn max_pressure_typed(&self) -> aequitas::systems::si::quantities::Pressure<f64> {
+        aequitas::systems::si::quantities::Pressure::from_base(self.max_pressure * 1.0e6)
+    }
+
+    /// Calculate SNR using typed SI [`aequitas::systems::si::quantities::Length`] and
+    /// [`aequitas::systems::si::quantities::Frequency`].
+    #[must_use]
+    pub fn calculate_snr_typed(
+        &self,
+        target_distance: aequitas::systems::si::quantities::Length<f64>,
+        reflection_coeff: f64,
+        attenuation_db_per_cm_mhz: f64,
+        frequency: aequitas::systems::si::quantities::Frequency<f64>,
+    ) -> f64 {
+        self.calculate_snr(
+            target_distance.into_base(),
+            reflection_coeff,
+            attenuation_db_per_cm_mhz,
+            frequency.into_base(),
+        )
+    }
+
     /// Calculate pressure at a given distance and voltage
     #[must_use]
     pub fn pressure_at_distance(&self, voltage: f64, distance: f64) -> f64 {
@@ -117,5 +159,40 @@ impl TransducerSensitivity {
         );
 
         typical_snr >= min_snr_db
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aequitas::systems::si::quantities::{AcousticImpedance, Area, Frequency, Length};
+
+    #[test]
+    fn typed_sensitivity_wrappers_match_raw_si_rayl_parameters() {
+        let coupling = 0.7;
+        let area = 1.0e-4;
+        let z_rayl = 1.5e6;
+        let freq = 2.0e6;
+
+        let raw = TransducerSensitivity::from_parameters(coupling, area, z_rayl, freq);
+        let typed = TransducerSensitivity::from_parameters_typed(
+            coupling,
+            Area::from_base(area),
+            AcousticImpedance::from_base(z_rayl),
+            Frequency::from_base(freq),
+        );
+
+        assert!((typed.transmit_sensitivity - raw.transmit_sensitivity).abs() < 1e-12);
+        assert!((typed.receive_sensitivity - raw.receive_sensitivity).abs() < 1e-18);
+        assert!((typed.max_pressure_typed().into_base() - raw.max_pressure * 1.0e6).abs() < 1e-6);
+
+        let snr_raw = raw.calculate_snr(0.05, 0.1, 0.5, freq);
+        let snr_typed = typed.calculate_snr_typed(
+            Length::from_base(0.05),
+            0.1,
+            0.5,
+            Frequency::from_base(freq),
+        );
+        assert!((snr_typed - snr_raw).abs() < 1e-12);
     }
 }

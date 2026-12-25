@@ -48,6 +48,22 @@ impl RectangularPulse {
         }
     }
 
+    /// Construct a rectangular pulse using typed SI [`aequitas`] quantities.
+    #[must_use]
+    pub fn from_typed(
+        center_frequency: aequitas::systems::si::quantities::Frequency<f64>,
+        start_time: aequitas::systems::si::quantities::Time<f64>,
+        pulse_width: aequitas::systems::si::quantities::Time<f64>,
+        amplitude: f64,
+    ) -> Self {
+        Self::new(
+            center_frequency.into_base(),
+            start_time.into_base(),
+            pulse_width.into_base(),
+            amplitude,
+        )
+    }
+
     /// With rise fall times.
     /// # Panics
     /// - Panics if an internal precondition is violated.
@@ -103,4 +119,28 @@ impl Signal for RectangularPulse {
     }
 
     crate::signal_clone_box!(Signal);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use aequitas::systems::si::quantities::{Frequency, Time};
+
+    #[test]
+    fn rectangular_pulse_from_typed_matches_new() {
+        let f = 1.0e6;
+        let t0 = 1.0e-6;
+        let w = 4.0e-6;
+        let raw = RectangularPulse::new(f, t0, w, 2.0);
+        let typed = RectangularPulse::from_typed(
+            Frequency::from_base(f),
+            Time::from_base(t0),
+            Time::from_base(w),
+            2.0,
+        );
+
+        let t = t0 + 0.5 * w;
+        assert!((typed.amplitude(t) - raw.amplitude(t)).abs() < 1e-12);
+        assert_eq!(typed.duration(), raw.duration());
+    }
 }
