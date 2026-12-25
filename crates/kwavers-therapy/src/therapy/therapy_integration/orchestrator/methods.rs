@@ -152,11 +152,14 @@ impl TherapyIntegrationOrchestrator {
     ///
     /// ## Safety stop
     ///
-    /// The step that first exceeds a hard limit has already applied its acoustic field. From the
-    /// next step on the field is zero. Lithotripsy delivers no further shock waves, beginning
-    /// with the step that detects the stop. A power reduction halves the acoustic field but does
-    /// not change the shock waves. Time still advances, so end the session when
-    /// [`Self::should_stop`] returns true.
+    /// The step that detects an exceeded hard limit has already applied its acoustic field. From
+    /// the next step on the field is zero. The cavitation dose of a step is added after the
+    /// check, so an exceeded cavitation limit is detected one step later;
+    /// [`Self::check_safety_limits`] reports it at once. Lithotripsy delivers no further shock
+    /// waves, beginning with the step that detects the stop. A power reduction halves the
+    /// acoustic field but does not change the shock waves. The limits do not include the
+    /// pressure, heating or cavitation of the shock waves. Time still advances, so end the
+    /// session when [`Self::should_stop`] returns true.
     ///
     /// # Errors
     ///
