@@ -122,12 +122,12 @@ impl TissueClassification {
     /// List of detected tissue types.
     #[must_use]
     pub fn tissue_types(&self) -> Vec<String> {
-        let labels: std::collections::BTreeSet<_> = self
-            .dominant_tissue
-            .iter()
-            .copied()
-            .filter(|&x| x != "Unknown")
-            .collect();
+        let mut labels = std::collections::BTreeSet::new();
+        for &label in self.dominant_tissue.iter() {
+            if label != "Unknown" {
+                labels.insert(label);
+            }
+        }
         labels.into_iter().map(str::to_owned).collect()
     }
 
