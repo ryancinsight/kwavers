@@ -392,3 +392,103 @@ fn dp0dt_and_combined_p0_dp0dt_match_exact_standing_wave() {
         );
     }
 }
+
+#[test]
+fn dp0dt_shape_mismatch_and_second_order_contract_are_rejected() {
+    use crate::forward::pstd::config::{BoundaryConfig, KSpaceMethod};
+    use kwavers_source::InitialPressureRate;
+    use leto::Array3;
+    let grid = Grid::new(8, 8, 8, 1e-3, 1e-3, 1e-3).expect("grid");
+    let medium = HomogeneousMedium::new(1000.0, 1500.0, 0.0, 0.0, &grid);
+
+    let bad_source = GridSource {
+        dp0dt: Some(InitialPressureRate {
+            dp0dt: Array3::zeros([4, 8, 8]),
+            rho0: 1000.0,
+            c0: 1500.0,
+            stagger_half_step: true,
+        }),
+        ..GridSource::default()
+    };
+    let err = PSTDSolver::new(PSTDConfig::default(), grid.clone(), &medium, bad_source)
+        .err()
+        .expect("shape mismatch must fail");
+    assert!(
+        matches!(err, kwavers_core::error::KwaversError::Config(_)),
+        "expected Config error, got {err:?}"
+    );
+
+    let valid_source = GridSource {
+        dp0dt: Some(InitialPressureRate {
+            dp0dt: Array3::from_elem([8, 8, 8], 1.0),
+            rho0: 1000.0,
+            c0: 1500.0,
+            stagger_half_step: true,
+        }),
+        ..GridSource::default()
+    };
+    let second_order_cfg = PSTDConfig {
+        kspace_method: KSpaceMethod::KSpaceSecondOrder,
+        boundary: BoundaryConfig::None,
+        ..Default::default()
+    };
+    let err = PSTDSolver::new(second_order_cfg, grid, &medium, valid_source)
+        .err()
+        .expect("KSpaceSecondOrder must reject dp0dt");
+    assert!(
+        matches!(err, kwavers_core::error::KwaversError::FeatureNotAvailable(_)),
+        "expected FeatureNotAvailable, got {err:?}"
+    );
+}
+
+#[test]
+fn fdtd_applies_dp0dt_initial_velocity_instead_of_dropping_it() {
+    use crate::forward::fdtd::{FdtdConfig, FdtdSolver, KSpaceCorrectionMode};
+    use kwavers_source::InitialPressureRate;
+    use leto::Array3;
+    use std::f64::consts::TAU;
+
+    let (nx, ny, nz) = (16, 4, 4);
+    let dx = 1.0e-3;
+    let c0 = 1500.0;
+    let rho0 = 1000.0;
+    let dt = 0.3 * dx / c0;
+    let grid = Grid::new(nx, ny, nz, dx, dx, dx).expect("grid");
+    let medium = HomogeneousMedium::new(rho0, c0, 0.0, 0.0, &grid);
+
+    let kx = TAU * 2.0 / (nx as f64 * dx);
+    let omega = c0 * kx;
+    let mut dp0dt = Array3::<f64>::zeros([nx, ny, nz]);
+    for i in 0..nx {
+        let val = omega * (kx * i as f64 * dx).cos();
+        for j in 0..ny {
+            for k in 0..nz {
+                dp0dt[[i, j, k]] = val;
+            }
+        }
+    }
+
+    let source = GridSource {
+        dp0dt: Some(InitialPressureRate {
+            dp0dt,
+            rho0,
+            c0,
+            stagger_half_step: true,
+        }),
+        ..GridSource::default()
+    };
+    let config = FdtdConfig {
+        nt: 10,
+        dt,
+        kspace_correction: KSpaceCorrectionMode::Spectral,
+        ..Default::default()
+    };
+    let mut solver = FdtdSolver::new(config, &grid, &medium, source).expect("fdtd solver");
+    solver.step_forward().expect("fdtd step_forward");
+    let interior_p = solver.fields.p[[nx / 2, ny / 2, nz / 2]];
+    let expected_p = (omega * dt).sin();
+    assert!(
+        (interior_p - expected_p).abs() < 5.0e-3,
+        "expected FDTD dp0dt first-step interior p ~{expected_p}, got {interior_p}"
+    );
+}
