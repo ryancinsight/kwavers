@@ -44,6 +44,22 @@ impl GaussianPulse {
         }
     }
 
+    /// Construct a Gaussian pulse using typed SI [`aequitas`] quantities.
+    #[must_use]
+    pub fn from_typed(
+        center_frequency: aequitas::systems::si::quantities::Frequency<f64>,
+        center_time: aequitas::systems::si::quantities::Time<f64>,
+        pulse_width: aequitas::systems::si::quantities::Time<f64>,
+        amplitude: f64,
+    ) -> Self {
+        Self::new(
+            center_frequency.into_base(),
+            center_time.into_base(),
+            pulse_width.into_base(),
+            amplitude,
+        )
+    }
+
     /// With q factor.
     /// # Panics
     /// - Panics if assertion fails: `Q factor must be positive`.
@@ -59,6 +75,12 @@ impl GaussianPulse {
     pub fn with_phase(mut self, phase: f64) -> Self {
         self.phase = phase;
         self
+    }
+
+    /// Set carrier phase offset using a typed SI [`aequitas::systems::si::quantities::Angle`].
+    #[must_use]
+    pub fn with_phase_typed(self, phase: aequitas::systems::si::quantities::Angle<f64>) -> Self {
+        self.with_phase(phase.into_base())
     }
 
     fn envelope(&self, t: f64) -> f64 {

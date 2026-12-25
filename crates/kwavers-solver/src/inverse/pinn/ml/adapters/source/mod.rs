@@ -129,9 +129,18 @@ impl PinnAcousticSource {
         let amplitude = if window_s > 0.0 {
             const SAMPLES: usize = 256;
             let dt = window_s / SAMPLES as f64;
-            (0..=SAMPLES)
+            let peak_from_zero = (0..=SAMPLES)
                 .map(|i| signal.amplitude(i as f64 * dt).abs())
-                .fold(0.0_f64, f64::max)
+                .fold(0.0_f64, f64::max);
+            let peak_from_sample = if time_sample.is_finite() && time_sample != 0.0 {
+                (0..=SAMPLES)
+                    .map(|i| signal.amplitude(time_sample + i as f64 * dt).abs())
+                    .fold(0.0_f64, f64::max)
+            } else {
+                0.0
+            };
+            peak_from_zero
+                .max(peak_from_sample)
                 .max(signal.amplitude(time_sample).abs())
         } else {
             signal.amplitude(time_sample).abs()

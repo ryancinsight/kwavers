@@ -118,6 +118,14 @@ impl PiezoMaterial {
         }
     }
 
+    /// Acoustic impedance as a typed SI [`aequitas::systems::si::quantities::AcousticImpedance`] (Rayl).
+    #[must_use]
+    pub fn impedance_typed(&self) -> aequitas::systems::si::quantities::AcousticImpedance<f64> {
+        aequitas::systems::si::quantities::AcousticImpedance::from_base(
+            self.acoustic_impedance * 1.0e6,
+        )
+    }
+
     /// Calculate electromechanical coupling factor
     #[must_use]
     pub fn effective_coupling(&self) -> f64 {
@@ -178,6 +186,24 @@ impl BackingLayer {
             attenuation: 0.0,
             thickness: 0.0,
         }
+    }
+
+    /// Acoustic impedance as a typed SI [`aequitas::systems::si::quantities::AcousticImpedance`] (Rayl).
+    #[must_use]
+    pub fn impedance_typed(&self) -> aequitas::systems::si::quantities::AcousticImpedance<f64> {
+        aequitas::systems::si::quantities::AcousticImpedance::from_base(
+            self.acoustic_impedance * 1.0e6,
+        )
+    }
+
+    /// Calculate reflection coefficient at piezo-backing interface using typed SI
+    /// [`aequitas::systems::si::quantities::AcousticImpedance`].
+    #[must_use]
+    pub fn reflection_coefficient_typed(
+        &self,
+        piezo_impedance: aequitas::systems::si::quantities::AcousticImpedance<f64>,
+    ) -> f64 {
+        self.reflection_coefficient(piezo_impedance.into_base() * 1.0e-6)
     }
 
     /// Calculate reflection coefficient at piezo-backing interface
@@ -362,6 +388,34 @@ impl AcousticLens {
             acoustic_impedance: 1.0,
             attenuation: 1.0,
         }
+    }
+
+    /// Create silicone lens using typed SI [`aequitas::systems::si::quantities::Length`] values.
+    #[must_use]
+    pub fn silicone_typed(
+        focal_length: aequitas::systems::si::quantities::Length<f64>,
+        aperture: aequitas::systems::si::quantities::Length<f64>,
+    ) -> Self {
+        Self::silicone(focal_length.into_base(), aperture.into_base())
+    }
+
+    /// Acoustic impedance as a typed SI [`aequitas::systems::si::quantities::AcousticImpedance`] (Rayl).
+    #[must_use]
+    pub fn impedance_typed(&self) -> aequitas::systems::si::quantities::AcousticImpedance<f64> {
+        aequitas::systems::si::quantities::AcousticImpedance::from_base(
+            self.acoustic_impedance * 1.0e6,
+        )
+    }
+
+    /// Paraxial focal length as a typed SI [`aequitas::systems::si::quantities::Length`].
+    #[must_use]
+    pub fn focal_length_typed(
+        &self,
+        medium_sound_speed: aequitas::systems::si::quantities::Velocity<f64>,
+    ) -> aequitas::systems::si::quantities::Length<f64> {
+        aequitas::systems::si::quantities::Length::from_base(
+            self.focal_length(medium_sound_speed.into_base()),
+        )
     }
 
     /// Paraxial focal length of a plano-curved lens in the medium.
@@ -576,6 +630,23 @@ pub fn isoplanatic_steering_pose(x_offset_m: f64, focal_length_m: f64) -> Option
     let theta_y = (x_offset_m / focal_length_m).asin();
     let t_z = focal_length_m - (focal_length_m * focal_length_m - x_offset_m * x_offset_m).sqrt();
     Some((theta_y, t_z))
+}
+
+/// Isoplanatic mechanical-steering pose using typed SI [`aequitas`] quantities.
+#[must_use]
+pub fn isoplanatic_steering_pose_typed(
+    x_offset: aequitas::systems::si::quantities::Length<f64>,
+    focal_length: aequitas::systems::si::quantities::Length<f64>,
+) -> Option<(
+    aequitas::systems::si::quantities::Angle<f64>,
+    aequitas::systems::si::quantities::Length<f64>,
+)> {
+    isoplanatic_steering_pose(x_offset.into_base(), focal_length.into_base()).map(|(theta, tz)| {
+        (
+            aequitas::systems::si::quantities::Angle::from_base(theta),
+            aequitas::systems::si::quantities::Length::from_base(tz),
+        )
+    })
 }
 
 #[cfg(test)]

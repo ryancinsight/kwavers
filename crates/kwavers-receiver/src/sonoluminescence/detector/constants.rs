@@ -4,9 +4,19 @@
 /// Based on Brenner et al. (2002)
 pub const MIN_TEMPERATURE_SL: f64 = 5000.0;
 
-/// Maximum compression ratio for SL detection
-/// Based on Yasui (1997)
-pub const MAX_COMPRESSION_RATIO: f64 = 10.0;
+/// Minimum radius compression ratio (`R₀/R`) for sonoluminescence detection.
+///
+/// Note: this is a **minimum** threshold on `R₀/R` (> 1 under compression),
+/// distinct from `BubbleStateFields::compression_ratio` (`V/V₀ = (R/R₀)³`).
+/// Based on Yasui (1997).
+pub const MIN_RADIUS_COMPRESSION_SL: f64 = 10.0;
+
+/// Legacy alias for [`MIN_RADIUS_COMPRESSION_SL`].
+///
+/// Deprecated because the name implies a maximum even though the detector uses
+/// it as a minimum threshold on `R₀/R`.
+#[deprecated(note = "use MIN_RADIUS_COMPRESSION_SL (used as a minimum threshold on R0/R)")]
+pub const MAX_COMPRESSION_RATIO: f64 = MIN_RADIUS_COMPRESSION_SL;
 
 /// Minimum acoustic pressure threshold for sonoluminescence onset (Pa).
 ///
