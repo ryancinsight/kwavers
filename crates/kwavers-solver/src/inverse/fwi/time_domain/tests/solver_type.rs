@@ -46,6 +46,7 @@ fn test_fwi_pstd_solver_type_accepted_and_produces_nonzero_data() {
     let source = GridSource {
         p0: None,
         u0: None,
+        dp0dt: None,
         p_mask: Some(p_mask),
         p_signal: Some(p_signal),
         p_mode: SourceMode::Additive,
@@ -110,6 +111,7 @@ fn test_fwi_unsupported_solver_type_returns_error() {
     let source = GridSource {
         p0: None,
         u0: None,
+        dp0dt: None,
         p_mask: Some(Array3::zeros((nx, ny, nz))),
         p_signal: Some(Array2::zeros((1, nt))),
         p_mode: SourceMode::Additive,

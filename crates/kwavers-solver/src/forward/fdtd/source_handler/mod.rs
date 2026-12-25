@@ -196,6 +196,11 @@ impl SourceHandler {
     }
 
     #[must_use]
+    pub fn initial_pressure_rate(&self) -> Option<&kwavers_source::InitialPressureRate> {
+        self.source.dp0dt.as_ref()
+    }
+
+    #[must_use]
     pub fn has_pressure_source(&self) -> bool {
         self.source.p_signal.is_some() && !self.p_indices.is_empty()
     }
