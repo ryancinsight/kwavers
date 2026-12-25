@@ -31,6 +31,21 @@ impl GpuPstdSession {
             let total_t0 = std::time::Instant::now();
             let ss_arr = _sound_speed.as_array();
             let rho_arr = _density.as_array();
+            let expected_shape = [self.nx, self.ny, self.nz];
+            if ss_arr.shape() != expected_shape {
+                return Err(PyRuntimeError::new_err(format!(
+                    "sound_speed shape {:?} does not match session grid shape {:?}",
+                    ss_arr.shape(),
+                    expected_shape
+                )));
+            }
+            if rho_arr.shape() != expected_shape {
+                return Err(PyRuntimeError::new_err(format!(
+                    "density shape {:?} does not match session grid shape {:?}",
+                    rho_arr.shape(),
+                    expected_shape
+                )));
+            }
 
             let c0_flat: Cow<'_, [f64]> = match ss_arr.as_slice() {
                 Some(slice) => Cow::Borrowed(slice),
@@ -45,6 +60,13 @@ impl GpuPstdSession {
                 return Err(PyRuntimeError::new_err(format!(
                     "sound_speed length {} does not match session grid length {}",
                     c0_flat.len(),
+                    self.c0_flat.len()
+                )));
+            }
+            if rho0_flat.len() != self.c0_flat.len() {
+                return Err(PyRuntimeError::new_err(format!(
+                    "density length {} does not match session grid length {}",
+                    rho0_flat.len(),
                     self.c0_flat.len()
                 )));
             }
