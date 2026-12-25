@@ -593,6 +593,8 @@ from ._pykwavers import (
     bbb_closure_kinetics,
     bbb_closure_permeability,
     ceus_backscatter_signal,
+    ceus_backscatter_signal_from_number_density,
+    volume_fraction_to_number_density,
     ceus_backscatter_display,
     # ── Sonogenetics / neuromodulation ───────────────────────────────────────
     compute_acoustic_membrane_tension_py,
@@ -1057,6 +1059,8 @@ __all__ = [
     "bbb_closure_kinetics",
     "bbb_closure_permeability",
     "ceus_backscatter_signal",
+    "ceus_backscatter_signal_from_number_density",
+    "volume_fraction_to_number_density",
     "ceus_backscatter_display",
     # ── Sonogenetics / neuromodulation ───────────────────────────────────────
     "compute_acoustic_membrane_tension_py",
