@@ -14,6 +14,7 @@ import numpy as np
 import pytest
 
 from conftest import requires_kwave
+from parity_test_utils import report_metric_value
 
 
 skip_kwave = os.getenv("KWAVERS_SKIP_KWAVE", "0") == "1"
@@ -41,6 +42,21 @@ def _assert_trace_contract(metrics, thresholds):
     assert np.isfinite(metrics["peak_ratio"])
     assert np.isfinite(metrics["rmse"])
     assert np.isfinite(metrics["max_abs_diff"])
+
+
+def _assert_report_contract(module, text: str):
+    thresholds = module.TRACE_THRESHOLDS
+
+    for sensor_idx in range(1, 4):
+        section = f"sensor_{sensor_idx}: PASS"
+        assert section in text
+        assert report_metric_value(text, "pearson_r", section) >= thresholds["pearson_r"]
+        rms_ratio = report_metric_value(text, "rms_ratio", section)
+        assert thresholds["rms_ratio_min"] <= rms_ratio
+        assert rms_ratio <= thresholds["rms_ratio_max"]
+        assert np.isfinite(report_metric_value(text, "peak_ratio", section))
+        assert np.isfinite(report_metric_value(text, "rmse", section))
+        assert np.isfinite(report_metric_value(text, "max_abs_diff", section))
 
 
 @requires_kwave
