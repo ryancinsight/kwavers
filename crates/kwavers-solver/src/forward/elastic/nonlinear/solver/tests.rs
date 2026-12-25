@@ -339,7 +339,10 @@ fn harmonics_use_leapfrog_grad_dot_and_correct_cascade_1433() {
     // 2. Second-harmonic source uses β · u₁ · ∇²u₁ (zero when u₁ is spatially constant).
     field.reset();
     assert!(field.u_second_prev.iter().all(|&v| v == 0.0));
-    assert!(field.u_harmonics_prev.iter().all(|a| a.iter().all(|&v| v == 0.0)));
+    assert!(field
+        .u_harmonics_prev
+        .iter()
+        .all(|a| a.iter().all(|&v| v == 0.0)));
     field.u_fundamental.fill(1.0);
     solver.generate_harmonics(&mut field, dt);
     assert!(

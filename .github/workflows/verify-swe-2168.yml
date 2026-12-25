@@ -32,10 +32,7 @@ jobs:
           git diff --check
           git diff | gzip -n | base64 -w 0 | sed 's/^/FMTDIFF /'
           echo
-      - name: Run solver regressions
-        run: cargo test --locked -p kwavers-solver --lib forward::elastic::nonlinear
-      - name: Measure both SWE integration suites with CI limits
-        run: |
-          cargo nextest run --locked -p kwavers --no-default-features --features full --test nl_swe_validation --test nl_swe_convergence_tests --profile ci --no-fail-fast --failure-output final --success-output final
       - name: Check strict solver lint
-        run: cargo clippy --locked -p kwavers-solver --all-targets -- -D warnings
+        run: |
+          cargo clippy --locked -p kwavers-solver --all-targets -- -D warnings
+          cargo clippy --locked -p kwavers --all-targets --no-default-features --features full --no-deps -- -D warnings

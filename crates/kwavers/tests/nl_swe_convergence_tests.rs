@@ -416,7 +416,9 @@ mod convergence_tests {
                     for k in 1..7 {
                         let at = [i, j, k];
                         let lap = |u: &Array3<f64>| {
-                            (u[[i - 1, j, k]] + u[[i + 1, j, k]] + u[[i, j - 1, k]]
+                            (u[[i - 1, j, k]]
+                                + u[[i + 1, j, k]]
+                                + u[[i, j - 1, k]]
                                 + u[[i, j + 1, k]]
                                 + u[[i, j, k - 1]]
                                 + u[[i, j, k + 1]]
