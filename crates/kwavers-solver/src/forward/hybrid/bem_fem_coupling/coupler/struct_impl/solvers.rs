@@ -154,6 +154,7 @@ impl BemFemCoupler {
     ///
     /// # Errors
     /// Returns a numerical error when an element Jacobian is singular.
+    #[cfg(test)]
     pub(crate) fn assemble_neumann_system_matrix(
         &self,
         fem_mesh: &TetrahedralMesh,
@@ -162,6 +163,129 @@ impl BemFemCoupler {
         let num_nodes = fem_mesh.nodes.len();
         let coo = Self::assemble_helmholtz_coo(fem_mesh, wavenumber)?;
         Ok(Self::coo_to_csr(num_nodes, coo))
+    }
+
+    /// Compute the exterior spherical radiation admittance `η = 1/r_eq - i k`
+    /// matching the `e^{+ikr}` outgoing convention (`∂p/∂n ≈ (-1/r + i k) p`)
+    /// using the surface-area-equivalent radius `r_eq = sqrt(S / 4π)` (#2181).
+    pub(crate) fn exterior_robin_admittance(
+        fem_mesh: &TetrahedralMesh,
+        wavenumber: f64,
+    ) -> Complex64 {
+        let num_nodes = fem_mesh.nodes.len();
+        let mut area_sum = 0.0_f64;
+        for [n0, n1, n2] in fem_mesh.oriented_boundary_faces() {
+            if n0 >= num_nodes || n1 >= num_nodes || n2 >= num_nodes {
+                continue;
+            }
+            area_sum += Self::triangle_area(
+                fem_mesh.nodes[n0].coordinates,
+                fem_mesh.nodes[n1].coordinates,
+                fem_mesh.nodes[n2].coordinates,
+            );
+        }
+        let inv_r = if area_sum > 0.0 {
+            let r_eq = (area_sum / (2.0 * TWO_PI)).sqrt();
+            1.0 / r_eq
+        } else {
+            0.0
+        };
+        Complex64::new(inv_r, -wavenumber)
+    }
+
+    /// Assemble the Robin-preconditioned FEM Helmholtz matrix
+    /// `K - k² M + η B` (#2181), where `B` is the consistent P1 boundary mass
+    /// matrix over `fem_mesh.oriented_boundary_faces()`.
+    ///
+    /// # Errors
+    /// Returns a numerical error when an element Jacobian is singular.
+    pub(crate) fn assemble_robin_system_matrix(
+        &self,
+        fem_mesh: &TetrahedralMesh,
+        wavenumber: f64,
+        eta: Complex64,
+    ) -> KwaversResult<CompressedSparseRowMatrix<Complex64>> {
+        let num_nodes = fem_mesh.nodes.len();
+        let mut coo = Self::assemble_helmholtz_coo(fem_mesh, wavenumber)?;
+
+        for [n0, n1, n2] in fem_mesh.oriented_boundary_faces() {
+            if n0 >= num_nodes || n1 >= num_nodes || n2 >= num_nodes {
+                continue;
+            }
+            let area = Self::triangle_area(
+                fem_mesh.nodes[n0].coordinates,
+                fem_mesh.nodes[n1].coordinates,
+                fem_mesh.nodes[n2].coordinates,
+            );
+            let diag = eta * (area / 6.0);
+            let off = eta * (area / 12.0);
+            let nodes = [n0, n1, n2];
+            for (i, &r) in nodes.iter().enumerate() {
+                for (j, &c) in nodes.iter().enumerate() {
+                    coo.push(r, c, if i == j { diag } else { off });
+                }
+            }
+        }
+
+        Ok(Self::coo_to_csr(num_nodes, coo))
+    }
+
+    /// Solve the Robin-preconditioned FEM Helmholtz system
+    /// `(K - k² M + η B) p = ∫_Γ N (q + η p_trace) dS` (#2181).
+    ///
+    /// At a fixed point `p = p_trace` with `q = DtN(p)`, the `η B p` terms
+    /// cancel identically, recovering the exact coupled condition
+    /// `(K - k² M) p = B DtN(p)`.
+    ///
+    /// # Errors
+    /// Propagates errors from Leto's provider-owned complex solver.
+    pub(crate) fn solve_robin_linear_system(
+        &self,
+        matrix: &CompressedSparseRowMatrix<Complex64>,
+        fem_mesh: &TetrahedralMesh,
+        boundary_flux: &[Complex64],
+        boundary_trace: &[Complex64],
+        eta: Complex64,
+        fem_field: &mut [Complex64],
+    ) -> KwaversResult<()> {
+        let num_nodes = matrix.rows;
+        let mut rhs = Array1::<Complex64>::from_elem(num_nodes, Complex64::default());
+
+        for [n0, n1, n2] in fem_mesh.oriented_boundary_faces() {
+            if n0 >= num_nodes || n1 >= num_nodes || n2 >= num_nodes {
+                continue;
+            }
+            let area = Self::triangle_area(
+                fem_mesh.nodes[n0].coordinates,
+                fem_mesh.nodes[n1].coordinates,
+                fem_mesh.nodes[n2].coordinates,
+            );
+            let g = |n: usize| {
+                boundary_flux.get(n).copied().unwrap_or_default()
+                    + eta * boundary_trace.get(n).copied().unwrap_or_default()
+            };
+            let g0 = g(n0);
+            let g1 = g(n1);
+            let g2 = g(n2);
+            let g_sum = g0 + g1 + g2;
+            let scale = Complex64::from(area / 12.0);
+            rhs[n0] += scale * (g0 + g_sum);
+            rhs[n1] += scale * (g1 + g_sum);
+            rhs[n2] += scale * (g2 + g_sum);
+        }
+
+        Self::solve_with_rhs(matrix, &rhs, fem_field)
+    }
+
+    fn triangle_area(a: [f64; 3], b: [f64; 3], c: [f64; 3]) -> f64 {
+        let e1 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+        let e2 = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+        let cross = [
+            e1[1] * e2[2] - e1[2] * e2[1],
+            e1[2] * e2[0] - e1[0] * e2[2],
+            e1[0] * e2[1] - e1[1] * e2[0],
+        ];
+        0.5 * (cross[0] * cross[0] + cross[1] * cross[1] + cross[2] * cross[2]).sqrt()
     }
 
     /// Solve the assembled FEM linear system with Dirichlet penalty BCs.
@@ -193,6 +317,7 @@ impl BemFemCoupler {
     ///
     /// # Errors
     /// Propagates errors from Leto's provider-owned complex solver.
+    #[cfg(test)]
     pub(crate) fn solve_neumann_linear_system(
         &self,
         matrix: &CompressedSparseRowMatrix<Complex64>,
@@ -209,17 +334,11 @@ impl BemFemCoupler {
             if n0 >= num_nodes || n1 >= num_nodes || n2 >= num_nodes {
                 continue;
             }
-            let a = fem_mesh.nodes[n0].coordinates;
-            let b = fem_mesh.nodes[n1].coordinates;
-            let c = fem_mesh.nodes[n2].coordinates;
-            let e1 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
-            let e2 = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
-            let cross = [
-                e1[1] * e2[2] - e1[2] * e2[1],
-                e1[2] * e2[0] - e1[0] * e2[2],
-                e1[0] * e2[1] - e1[1] * e2[0],
-            ];
-            let area = 0.5 * (cross[0] * cross[0] + cross[1] * cross[1] + cross[2] * cross[2]).sqrt();
+            let area = Self::triangle_area(
+                fem_mesh.nodes[n0].coordinates,
+                fem_mesh.nodes[n1].coordinates,
+                fem_mesh.nodes[n2].coordinates,
+            );
             let q0 = boundary_flux.get(n0).copied().unwrap_or_default();
             let q1 = boundary_flux.get(n1).copied().unwrap_or_default();
             let q2 = boundary_flux.get(n2).copied().unwrap_or_default();
