@@ -2,7 +2,13 @@ use super::{BoundaryResults, NumericalValidator};
 use kwavers_grid::Grid;
 
 impl NumericalValidator {
-    /// Validate boundaries.
+    /// Validate boundaries using analytical/empirical reference bounds.
+    ///
+    /// NOTE: These checks do not execute a time-domain solver; they evaluate
+    /// published reference reflection bounds (`test_boundary_reflection`) and
+    /// analytical/nominal heuristics (`calculate_absorption_coefficient`,
+    /// `calculate_spurious_reflections`).
+    ///
     /// # Errors
     /// - Propagates any [`crate::KwaversError`] returned by called functions.
     ///

@@ -92,7 +92,7 @@ impl HybridAngularSpectrumSolver {
     ///
     pub fn new(grid: &Grid, config: &HASConfig) -> KwaversResult<Self> {
         let diffraction = HybridAsDiffractionOperator::new(grid, config)?;
-        let nonlinearity = HybridAsNonlinearOperator::new(config);
+        let nonlinearity = HybridAsNonlinearOperator::with_grid_dz(config, grid.dz);
         let absorption = HasAbsorptionOperator::new(config)?;
 
         Ok(Self {
@@ -102,7 +102,12 @@ impl HybridAngularSpectrumSolver {
         })
     }
 
-    /// Propagate pressure field for `num_steps` steps of size `dz`.
+    /// Propagate a real pressure field for `num_steps` steps of size `dz`.
+    ///
+    /// Internally carries the full complex phasor across all Strang-split steps
+    /// via [`Self::propagate_steps_complex`] so diffraction applies a pure
+    /// unitary phase shift `exp(i·k_z·Δz)` rather than truncating to `.re`
+    /// between steps (`#1415`). Takes `.re` only for the returned snapshot.
     ///
     /// ## Algorithm (Strang 1968, Zemp et al. 2003)
     ///
@@ -134,14 +139,33 @@ impl HybridAngularSpectrumSolver {
         num_steps: usize,
         dz: f64,
     ) -> KwaversResult<Array3<f64>> {
+        let initial_complex = initial.mapv(|p| apollo::Complex64::new(p, 0.0));
+        let final_complex = self.propagate_steps_complex(&initial_complex, num_steps, dz)?;
+        Ok(final_complex.mapv(|c| c.re))
+    }
+
+    /// Propagate a complex phasor pressure field for `num_steps` steps of size `dz`
+    /// using Strang splitting without intermediate `.re` truncation.
+    ///
+    /// ```text
+    /// p_{n+1} = D(Δz/2) · N(Δz) · A(Δz) · D(Δz/2)  [p_n]
+    /// ```
+    /// # Errors
+    /// - Propagates any [`crate::KwaversError`] returned by called functions.
+    pub fn propagate_steps_complex(
+        &self,
+        initial: &Array3<apollo::Complex64>,
+        num_steps: usize,
+        dz: f64,
+    ) -> KwaversResult<Array3<apollo::Complex64>> {
         let mut pressure = initial.clone();
 
         for _step in 0..num_steps {
-            // Strang splitting for 2nd order accuracy
-            pressure = self.diffraction.apply(&pressure, dz / 2.0)?;
-            pressure = self.nonlinearity.apply(&pressure, dz)?;
-            pressure = self.absorption.apply(&pressure, dz)?;
-            pressure = self.diffraction.apply(&pressure, dz / 2.0)?;
+            // Strang splitting for 2nd order accuracy on the full complex phasor
+            pressure = self.diffraction.apply_complex(&pressure, dz / 2.0)?;
+            pressure = self.nonlinearity.apply_complex(&pressure, dz)?;
+            pressure = self.absorption.apply_complex(&pressure, dz)?;
+            pressure = self.diffraction.apply_complex(&pressure, dz / 2.0)?;
         }
 
         Ok(pressure)

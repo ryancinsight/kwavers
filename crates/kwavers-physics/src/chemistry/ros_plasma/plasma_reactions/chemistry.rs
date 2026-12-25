@@ -179,6 +179,7 @@ impl PlasmaChemistry {
     /// Update concentrations for one time step
     pub fn update(&mut self, dt: f64) {
         let mut rate_changes: HashMap<String, f64> = HashMap::new();
+        let total_conc: f64 = self.concentrations.values().sum();
 
         // Calculate rates for all reactions
         for reaction in &self.reactions {
@@ -193,6 +194,12 @@ impl PlasmaChemistry {
                     rate = 0.0;
                     break;
                 }
+            }
+
+            // Third-body dissociation reactions (O₂ + M → 2O + M, N₂ + M → 2N + M)
+            // carry bimolecular SI pre-exponentials [m³/(mol·s)] and require [M].
+            if reaction.name == "Oxygen dissociation" || reaction.name == "Nitrogen dissociation" {
+                rate *= total_conc;
             }
 
             // Apply rate changes

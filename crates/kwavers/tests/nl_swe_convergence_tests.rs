@@ -251,85 +251,6 @@ impl HyperelasticValidator {
     }
 }
 
-/// Harmonic generation validation
-struct HarmonicValidator;
-
-impl HarmonicValidator {
-    /// Test second harmonic generation against analytical solution
-    fn validate_second_harmonic() -> (f64, f64) {
-        // Create a test case with known second harmonic generation
-        let grid = Grid::new(32, 8, 8, 0.001, 0.001, 0.001).unwrap();
-        let medium = HomogeneousMedium::new(1000.0, 1500.0, 0.5, 1.0, &grid);
-        let material = HyperelasticModel::neo_hookean_soft_tissue();
-
-        let config = NonlinearSWEConfig {
-            nonlinearity_parameter: 1e-4, // Small but non-zero nonlinearity for stable harmonic generation
-            enable_harmonics: true,       // Enable harmonics
-            ..Default::default()
-        };
-
-        let solver = NonlinearElasticWaveSolver::new(&grid, &medium, material, config).unwrap();
-
-        // Create fundamental frequency input
-        let mut initial_disp = Array3::zeros((32, 8, 8));
-        let k = 2.0 * PI / 0.01; // λ = 1 cm
-
-        for i in 0..32 {
-            let x = i as f64 * 0.001;
-            initial_disp[[i, 4, 4]] = 1e-6 * (k * x).sin(); // Fundamental wave
-        }
-
-        let result = solver.propagate_waves(&initial_disp).unwrap();
-        let final_field = &result[result.len() - 1];
-
-        // Check that harmonics are generated
-        let fundamental_energy: f64 = final_field.u_fundamental.iter().map(|&x| x * x).sum();
-        let second_harmonic_energy: f64 = final_field.u_second.iter().map(|&x| x * x).sum();
-
-        // Debug output
-        eprintln!("Fundamental energy: {:.2e}", fundamental_energy);
-        eprintln!("Second harmonic energy: {:.2e}", second_harmonic_energy);
-        eprintln!(
-            "Max fundamental displacement: {:.2e}",
-            final_field
-                .u_fundamental
-                .iter()
-                .cloned()
-                .fold(f64::NEG_INFINITY, f64::max)
-        );
-        eprintln!(
-            "Max second harmonic displacement: {:.2e}",
-            final_field
-                .u_second
-                .iter()
-                .cloned()
-                .fold(f64::NEG_INFINITY, f64::max)
-        );
-
-        // Check that both fundamental and second harmonic have energy
-        let fundamental_ok = fundamental_energy > 1e-15;
-        let harmonic_ok = second_harmonic_energy > 0.0 && second_harmonic_energy.is_finite(); // Second harmonic should be very small but non-zero
-
-        // Second harmonic should be non-zero and smaller than fundamental
-        let harmonic_ratio = if fundamental_energy > 1e-20 {
-            second_harmonic_energy / fundamental_energy
-        } else {
-            0.0
-        };
-
-        let ratio_ok = harmonic_ratio > 0.0 && harmonic_ratio < 1e-30; // Very small ratio expected for this simplified implementation
-
-        (
-            harmonic_ratio,
-            if fundamental_ok && harmonic_ok && ratio_ok {
-                0.0
-            } else {
-                1.0
-            },
-        )
-    }
-}
-
 #[cfg(test)]
 mod convergence_tests {
     use super::*;
@@ -459,20 +380,68 @@ mod convergence_tests {
 
     #[test]
     fn test_second_harmonic_generation() {
-        let (harmonic_ratio, validity_flag) = HarmonicValidator::validate_second_harmonic();
-
-        assert!(
-            harmonic_ratio > 0.0,
-            "Should generate second harmonic content"
-        );
-        assert_eq!(
-            validity_flag, 0.0,
-            "Harmonic generation should work correctly"
-        );
-        assert!(
-            harmonic_ratio < 1e-8,
-            "Second harmonic should be much smaller than fundamental"
-        );
+        // With no loss and a step below the shear CFL bound, one transit
+        // takes 91 steps. Every step is saved, so we can check the forced
+        // second-order wave equation directly throughout the march.
+        let dx = 0.001;
+        let grid = Grid::new(32, 8, 8, dx, dx, dx).unwrap();
+        let mut medium = HomogeneousMedium::new(1000.0, 1500.0, 0.0, 1.0, &grid);
+        medium.set_acoustic_properties(0.0, 2.0, 0.0).unwrap();
+        let beta = 1e-4;
+        let dt = 2.5e-4;
+        let config = NonlinearSWEConfig {
+            nonlinearity_parameter: beta,
+            max_dt: dt,
+            ..Default::default()
+        };
+        let solver = NonlinearElasticWaveSolver::new(
+            &grid,
+            &medium,
+            HyperelasticModel::neo_hookean_soft_tissue(),
+            config,
+        )
+        .unwrap();
+        let mut initial = Array3::zeros((32, 8, 8));
+        for i in 0..32 {
+            initial[[i, 4, 4]] = 1e-6 * (2.0 * PI * i as f64 / 16.0).sin();
+        }
+        let history = solver.propagate_waves(&initial).unwrap();
+        assert_eq!(history.len(), 92);
+        let mut peak = 0.0_f64;
+        let mut residual = 0.0_f64;
+        for frames in history.windows(2) {
+            let (old, new) = (&frames[0], &frames[1]);
+            for i in 1..31 {
+                for j in 1..7 {
+                    for k in 1..7 {
+                        let at = [i, j, k];
+                        let lap = |u: &Array3<f64>| {
+                            (u[[i - 1, j, k]]
+                                + u[[i + 1, j, k]]
+                                + u[[i, j - 1, k]]
+                                + u[[i, j + 1, k]]
+                                + u[[i, j, k - 1]]
+                                + u[[i, j, k + 1]]
+                                - 6.0 * u[at])
+                                / (dx * dx)
+                        };
+                        // c_s² = μ/ρ = 2 m²/s². The source uses the just-advanced fundamental.
+                        let source = beta * new.u_fundamental[at] * lap(&new.u_fundamental);
+                        let expected = 2.0 * old.u_second[at] - old.u_second_prev[at]
+                            + dt * dt * (2.0 * lap(&old.u_second) + source);
+                        let actual = new.u_second[at];
+                        assert!(actual.is_finite() && expected.is_finite());
+                        peak = peak.max(actual.abs());
+                        residual = residual.max((actual - expected).abs());
+                    }
+                }
+            }
+        }
+        assert!(peak > 0.0 && residual < 1e-12 * peak);
+        let last = history.last().unwrap();
+        let energy = |u: &Array3<f64>| u.iter().map(|v| v * v).sum::<f64>();
+        let ratio = energy(&last.u_second) / energy(&last.u_fundamental);
+        assert!(ratio > 0.0 && ratio < 1e-8);
     }
 
     #[test]

@@ -12,8 +12,9 @@
 //! - Hertzberg et al. (2010): "Ultrasound focusing using magnetic resonance acoustic radiation force imaging"
 //! - Jones et al. (2019): "Transcranial MR-guided focused ultrasound: A review of the technology"
 
-use aequitas::systems::si::quantities::{Dimensionless, Frequency, Length};
-use aequitas::systems::si::units::{Hertz, Meter};
+use aequitas::systems::si::quantities::{Dimensionless, Frequency, Length, Time};
+use aequitas::systems::si::units::{Hertz, Meter, Radian, Second};
+use kwavers_core::constants::numerical::TWO_PI;
 mod constants;
 mod element;
 mod geometry;
@@ -34,8 +35,9 @@ pub use validation::{ArrayValidator, HemisphericalArrayMetrics};
 use kwavers_core::error::KwaversResult;
 use kwavers_grid::Grid;
 use kwavers_signal::{Signal, SineWave};
-use kwavers_source::Source;
+use kwavers_source::{Source, TemporalChannel};
 use leto::Array3;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 /// Hemispherical array transducer
@@ -169,6 +171,78 @@ impl Source for HemisphericalArray {
         self.signal.amplitude(t)
     }
 
+    fn temporal_channels(&self, grid: &Grid) -> KwaversResult<Option<Vec<TemporalChannel>>> {
+        let omega = TWO_PI * self.steering.frequency().in_unit::<Hertz>();
+        if !(omega > 0.0 && omega.is_finite()) {
+            return Ok(None);
+        }
+        let has_nonzero_phase = self
+            .elements
+            .iter()
+            .filter(|e| e.is_active())
+            .any(|e| e.phase_offset.in_unit::<Radian>() != 0.0);
+        if !has_nonzero_phase {
+            return Ok(None);
+        }
+
+        // Match `create_mask_into` last-write semantics per voxel so channel weights
+        // always agree with the logical mask even if elements share a coarse cell.
+        let mut by_cell: BTreeMap<[usize; 3], (f64, f64)> = BTreeMap::new();
+        for element in self.elements.iter().filter(|e| e.is_active()) {
+            if let Some((i, j, k)) = grid.position_to_indices(
+                element.position[0].in_unit::<Meter>(),
+                element.position[1].in_unit::<Meter>(),
+                element.position[2].in_unit::<Meter>(),
+            ) {
+                if i < grid.nx && j < grid.ny && k < grid.nz {
+                    let phase = element.phase_offset.in_unit::<Radian>();
+                    // PreparedChannels evaluates signal(t - delay), so delay = -phase / omega
+                    // produces signal(t + phase / omega) = sin(omega*t + phase).
+                    by_cell.insert([i, j, k], (-phase / omega, element.amplitude.into_base()));
+                }
+            }
+        }
+
+        let channels = by_cell
+            .into_iter()
+            .map(|(cell, (delay_s, weight))| TemporalChannel {
+                delay: Time::from_unit::<Second>(delay_s),
+                weight,
+                cells: vec![cell],
+            })
+            .collect();
+        Ok(Some(channels))
+    }
+
+    fn get_source_term(&self, t: f64, x: f64, y: f64, z: f64, grid: &Grid) -> f64 {
+        let Some((qi, qj, qk)) = grid.position_to_indices(x, y, z) else {
+            return 0.0;
+        };
+        if qi >= grid.nx || qj >= grid.ny || qk >= grid.nz {
+            return 0.0;
+        }
+        let omega = TWO_PI * self.steering.frequency().in_unit::<Hertz>();
+        let inv_omega = if omega > 0.0 && omega.is_finite() {
+            1.0 / omega
+        } else {
+            0.0
+        };
+        let mut term = 0.0;
+        for element in self.elements.iter().filter(|e| e.is_active()) {
+            if let Some((i, j, k)) = grid.position_to_indices(
+                element.position[0].in_unit::<Meter>(),
+                element.position[1].in_unit::<Meter>(),
+                element.position[2].in_unit::<Meter>(),
+            ) {
+                if (i, j, k) == (qi, qj, qk) {
+                    let delay = element.phase_offset.in_unit::<Radian>() * inv_omega;
+                    term = element.amplitude.into_base() * self.signal.amplitude(t + delay);
+                }
+            }
+        }
+        term
+    }
+
     fn positions(&self) -> Vec<(f64, f64, f64)> {
         self.elements
             .iter()
@@ -214,5 +288,77 @@ mod tests {
         source.for_each_position(&mut |position| visited.push(position));
         assert_eq!(visited, source.positions());
         assert!(!visited.is_empty());
+    }
+
+    #[test]
+    fn set_focus_phases_reach_temporal_channels_and_get_source_term() {
+        use aequitas::systems::si::quantities::Pressure;
+        use aequitas::systems::si::units::Pascal;
+        use kwavers_source::PreparedChannels;
+
+        let frequency = Frequency::from_unit::<Hertz>(1.0e6);
+        let mut array =
+            HemisphericalArray::new(Length::from_unit::<Meter>(50.0e-3), 16, frequency).unwrap();
+        let grid = Grid::new(64, 64, 64, 2.0e-3, 2.0e-3, 2.0e-3).unwrap();
+
+        // Before steering, all phases are zero so temporal_channels returns None.
+        assert!(array.temporal_channels(&grid).unwrap().is_none());
+
+        // Steer to an off-center focal point so element phases differ.
+        array
+            .set_focus(FocalPoint {
+                position: [
+                    Length::from_unit::<Meter>(0.01),
+                    Length::from_unit::<Meter>(0.0),
+                    Length::from_unit::<Meter>(0.01),
+                ],
+                amplitude: Pressure::from_unit::<Pascal>(1.0e5),
+                mode: steering::SteeringMode::Geometric,
+            })
+            .unwrap();
+
+        let mask = array.create_mask(&grid);
+        let channels = array
+            .temporal_channels(&grid)
+            .unwrap()
+            .expect("steered array must expose temporal_channels");
+        assert!(!channels.is_empty());
+
+        // Must agree identically with the logical mask contract.
+        let mut prepared = PreparedChannels::new(channels, &mask, false).unwrap();
+        assert!(prepared
+            .sample(&array, Time::from_unit::<Second>(0.0))
+            .unwrap());
+
+        // At t = 0, get_source_term must reflect the per-element phase shift (sin(phi_i)).
+        let omega = TWO_PI * frequency.in_unit::<Hertz>();
+        let mut checked = 0;
+        let mut saw_nonzero = false;
+        for elem in &array.elements {
+            let [ex, ey, ez] = elem.position.map(|v| v.in_unit::<Meter>());
+            let Some((i, j, k)) = grid.position_to_indices(ex, ey, ez) else {
+                continue;
+            };
+            if i >= grid.nx || j >= grid.ny || k >= grid.nz {
+                continue;
+            }
+            let val = array.get_source_term(0.0, ex, ey, ez, &grid);
+            let expected = elem.amplitude.into_base()
+                * array
+                    .signal
+                    .amplitude(elem.phase_offset.in_unit::<Radian>() / omega);
+            assert!(
+                (val - expected).abs() < 1.0e-12,
+                "get_source_term mismatch at ({i},{j},{k}): {val} vs {expected}"
+            );
+            if val.abs() > 1.0e-6 {
+                saw_nonzero = true;
+            }
+            checked += 1;
+        }
+        assert!(
+            checked > 0 && saw_nonzero,
+            "expected nonzero phased source terms at t=0"
+        );
     }
 }

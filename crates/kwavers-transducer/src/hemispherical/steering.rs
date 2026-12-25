@@ -55,6 +55,12 @@ impl SteeringController {
         }
     }
 
+    /// Operating frequency (Hz).
+    #[must_use]
+    pub(crate) fn frequency(&self) -> Frequency<f64> {
+        self.frequency
+    }
+
     /// Set focal point and calculate delays
     /// # Errors
     /// - Returns [`Err`] if an internal constraint is violated.

@@ -176,24 +176,26 @@ fn bem_triangles_and_interface_normals_point_outward() {
 #[test]
 fn bem_write_back_is_indexed_by_node_not_by_list_position() {
     // The BEM vertices are the FEM nodes in node order, so listing the
-    // interface nodes in another order must not permute the pressures (#1421).
+    // interface nodes in another order must not permute the returned normal
+    // flux ∂p/∂n (#1421, #2181), and the Dirichlet pressure trace is preserved.
     let mesh = five_tet_cube();
     let ordered: Vec<usize> = (0..8).collect();
     let shuffled = [7, 3, 5, 1, 6, 2, 4, 0];
     let wavenumber = 2.0;
 
-    let mut by_order = vec![Complex64::new(0.0, 0.0); 8];
-    BemFemCoupler::new(BemFemCouplingConfig::default(), &mesh, &ordered)
+    let trace: Vec<Complex64> = (0..8)
+        .map(|node| Complex64::new(node as f64 + 1.0, -0.25 * node as f64))
+        .collect();
+    let by_order = BemFemCoupler::new(BemFemCouplingConfig::default(), &mesh, &ordered)
         .unwrap()
-        .solve_bem_system(&mut by_order, wavenumber)
+        .solve_bem_system(&trace, wavenumber)
         .unwrap();
-    let mut by_shuffle = vec![Complex64::new(0.0, 0.0); 8];
-    BemFemCoupler::new(BemFemCouplingConfig::default(), &mesh, &shuffled)
+    let by_shuffle = BemFemCoupler::new(BemFemCouplingConfig::default(), &mesh, &shuffled)
         .unwrap()
-        .solve_bem_system(&mut by_shuffle, wavenumber)
+        .solve_bem_system(&trace, wavenumber)
         .unwrap();
 
-    assert!(by_order.iter().any(|p| p.norm() > 1e-6));
+    assert!(by_order.iter().any(|q| q.norm() > 1e-6));
     for node in 0..8 {
         assert!(
             (by_order[node] - by_shuffle[node]).norm() < 1e-10,
@@ -202,4 +204,70 @@ fn bem_write_back_is_indexed_by_node_not_by_list_position() {
             by_shuffle[node]
         );
     }
+}
+
+#[test]
+fn bem_solve_depends_on_interface_trace() {
+    let mesh = five_tet_cube();
+    let nodes: Vec<usize> = (0..8).collect();
+    let wavenumber = 2.0;
+
+    let trace_a = vec![Complex64::new(1.0, 0.0); 8];
+    let trace_b = vec![Complex64::new(3.0, -1.0); 8];
+
+    let mut coupler = BemFemCoupler::new(BemFemCouplingConfig::default(), &mesh, &nodes).unwrap();
+    let flux_a = coupler.solve_bem_system(&trace_a, wavenumber).unwrap();
+    let flux_b = coupler.solve_bem_system(&trace_b, wavenumber).unwrap();
+
+    for node in 0..8 {
+        assert!(
+            (flux_b[node] - flux_a[node]).norm() > 1e-3,
+            "BEM DtN flux ignored interface trace at node {node}: {} vs {}",
+            flux_a[node],
+            flux_b[node]
+        );
+    }
+}
+
+#[test]
+fn neumann_fem_transfer_satisfies_divergence_theorem() {
+    // For the P1 Helmholtz weak form (K - k² M) p = ∫_Γ N q dS on the unit cube
+    // (volume V = 1, surface area S = 6) with constant outward normal flux q = 1,
+    // testing against the constant vector 1 yields -k² ∫_Ω p dV = q * S.
+    let mesh = five_tet_cube();
+    let nodes: Vec<usize> = (0..8).collect();
+    let wavenumber = 1.0_f64;
+    let q_val = Complex64::new(1.0, 0.0);
+    let boundary_flux = vec![q_val; 8];
+
+    let coupler = BemFemCoupler::new(BemFemCouplingConfig::default(), &mesh, &nodes).unwrap();
+    let matrix = coupler
+        .assemble_neumann_system_matrix(&mesh, wavenumber)
+        .unwrap();
+    let mut fem_field = vec![Complex64::default(); 8];
+    coupler
+        .solve_neumann_linear_system(&matrix, &mesh, &boundary_flux, &mut fem_field)
+        .unwrap();
+
+    // Average of linear nodal values weighted by nodal volume = 1^T M p.
+    let mut vol_integral = Complex64::default();
+    for elem in &mesh.elements {
+        let tet = crate::forward::tetrahedron::LinearTetrahedron::new(
+            elem.nodes.map(|n| mesh.nodes[n].coordinates),
+        )
+        .unwrap();
+        let mass = tet.mass();
+        for (i, &ni) in elem.nodes.iter().enumerate() {
+            for (j, &nj) in elem.nodes.iter().enumerate() {
+                vol_integral += Complex64::from(mass[i][j]) * fem_field[nj];
+            }
+            let _ = ni;
+        }
+    }
+    let lhs = Complex64::from(-(wavenumber * wavenumber)) * vol_integral;
+    let expected = q_val * 6.0;
+    assert!(
+        (lhs - expected).norm() < 1e-10,
+        "divergence theorem violated: -k^2 ∫p dV = {lhs}, expected ∫q dS = {expected}"
+    );
 }

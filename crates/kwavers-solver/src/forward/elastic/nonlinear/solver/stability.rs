@@ -22,10 +22,10 @@ impl NonlinearElasticWaveSolver {
         let max_speed = c * beta.mul_add(max_u_over_ref, 1.0);
         let dt_cfl = cfl * self.grid.dx / max_speed.max(f64::EPSILON);
 
-        // The fundamental transports along x. The third and higher orders
+        // The fundamental transports along x. The second and higher orders
         // also use a 3-D leapfrog stencil. Keep the Courant number below
         // 0.45 on each axis, so the sum of its squares is at most 0.6075.
-        let dt = if self.config.enable_harmonics && self.config.n_harmonics >= 3 {
+        let dt = if self.config.enable_harmonics {
             dt_cfl.min(cfl * self.grid.dy.min(self.grid.dz) / c)
         } else {
             dt_cfl
