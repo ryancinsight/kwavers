@@ -1,0 +1,42 @@
+name: Check nonlinear SWE on the hosted test profile
+on:
+  push:
+    branches: ['verify/swe-2168-march']
+permissions:
+  contents: read
+jobs:
+  swe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_BUILD_JOBS: '3'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: '1.97.0'
+          components: rustfmt, clippy
+      - uses: taiki-e/install-action@ea4c0b50b0d394ee91c5bb68a6a295b0556feb8e
+        with:
+          tool: nextest
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+        with:
+          shared-key: kwavers-arch
+          save-if: 'false'
+      - name: Profile a sample of first steps and record horizon
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('crates/kwavers-solver/src/forward/elastic/nonlinear/solver/propagation.rs')
+          s=p.read_text().replace('for step in 0..n_steps {','''let start = std::time::Instant::now();
+                  for step in 0..n_steps {
+                      if step == 100 {
+                          eprintln!("PROFILE grid={nx}x{ny}x{nz} c={} dt={dt} steps={n_steps} sample100={:?} harmonics_finite={}",self.shear_wave_speed,start.elapsed(),field.u_harmonics.iter().all(|a|a.iter().all(|v|v.is_finite())));
+                      }''')
+          p.write_text(s)
+          PY
+          cargo nextest run --locked -p kwavers --no-default-features --features full --test nl_swe_validation --test nl_swe_convergence_tests --profile ci --no-fail-fast --failure-output final --success-output final -E 'test(/test_nonlinear_steepening|test_displacement_convergence_study_runs|test_nonlinear_wave_solver_creation|test_harmonic_ratio_inversion|test_nonlinear_least_squares_inversion/)'
