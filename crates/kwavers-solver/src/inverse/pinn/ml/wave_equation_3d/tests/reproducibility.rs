@@ -37,8 +37,11 @@ fn draw_for(seed: u64) -> KwaversResult<(Vec<f32>, u64)> {
     let wave_speed = |_x: f32, _y: f32, _z: f32| SOUND_SPEED_WATER_SIM as f32;
     let mut solver = PinnWave3D::<TestBackend>::new(config, geometry, wave_speed)?;
 
+    // Draw over the same time window `train` derives from its data below.
+    let t_data = [0.1_f32];
+    let (t_min, t_max) = PinnWave3D::<TestBackend>::collocation_time_window(&t_data);
     let owned = solver.config.clone();
-    let (x, y, z, t) = solver.generate_collocation_points(&owned)?;
+    let (x, y, z, t) = solver.generate_collocation_points_in_time(&owned, t_min, t_max)?;
     let mut points = Vec::new();
     for tensor in [&x, &y, &z, &t] {
         points.extend_from_slice(tensor.tensor.as_slice());
@@ -46,7 +49,7 @@ fn draw_for(seed: u64) -> KwaversResult<(Vec<f32>, u64)> {
 
     // One epoch is enough to see what the result carries; the losses are not
     // compared, for the reason in the module documentation.
-    let metrics = solver.train(&[0.5], &[0.5], &[0.5], &[0.1], &[0.0], None, 1)?;
+    let metrics = solver.train(&[0.5], &[0.5], &[0.5], &t_data, &[0.0], None, 1)?;
     Ok((points, metrics.collocation_seed))
 }
 

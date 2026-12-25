@@ -311,11 +311,7 @@ where
         t_lo: f32,
         backend: &B,
     ) -> KwaversResult<(Var<f32, B>, Var<f32, B>, Var<f32, B>, Var<f32, B>)> {
-        let tol = (t_data
-            .iter()
-            .fold(0.0_f32, |m, &t| m.max((t - t_lo).abs()))
-            * 1e-4)
-            .max(1e-12);
+        let tol = (t_data.iter().fold(0.0_f32, |m, &t| m.max((t - t_lo).abs())) * 1e-4).max(1e-12);
         let mut x_ic_vec = Vec::new();
         let mut y_ic_vec = Vec::new();
         let mut t_ic_vec = Vec::new();

@@ -905,38 +905,57 @@ fn coated_bubble_emission_is_finite() {
     assert!(tr.radius.iter().all(|&r| r > 0.0 && r.is_finite()));
 }
 
+/// Shell buckling lowers the subharmonic threshold: Sijl et al. (2010), J.
+/// Acoust. Soc. Am. 128(5), 3239–3252, measured f₀/2 oscillation from
+/// lipid-coated bubbles at a few kPa when driven near twice their resonance,
+/// and explained it with Marmottant's elasticity change at the buckling radius.
+///
+/// A 3.8 µm bubble at 2.4 MHz and 40 kPa is in that regime. A shell that rests
+/// at its buckling radius (σ(R₀) = 0) period-doubles there. The same shell
+/// resting mid-way between buckling and rupture (σ(R₀) = σ_water/2) stays on
+/// the linear elastic branch, and a free bubble is below its own threshold.
 #[test]
-fn coated_bubble_emits_subharmonic_above_free_bubble() {
-    // The shell buckling/rupture nonlinearity produces a subharmonic (f0/2) that
-    // a free bubble at the same drive does not. Compare the f0/2-band energy
-    // fraction of the coated vs free bubble emission spectra.
-    let f0 = 1.0e6;
-    let band_sub_frac = |emit: &[f64], dt: f64| -> f64 {
-        if emit.len() < 16 {
-            return 0.0;
-        }
-        let (fr, psd) = hann_windowed_power_spectrum(emit, dt, emit.len());
-        let b = decompose_emission_spectrum(&fr, &psd, f0, 0.1, 0.0);
-        b.subharmonic / (b.fundamental + b.subharmonic + b.ultraharmonic + b.broadband + 1e-30)
+fn buckling_shell_emits_subharmonic_above_tense_shell_and_free_bubble() {
+    let f0 = 2.4e6;
+    let r0 = 3.8e-6;
+    let drive = PressureAmplitude::from_pascals(40.0e3);
+    let subharmonic_fraction = |trace: &BubbleEmissionTrace| -> f64 {
+        assert!(trace.converged);
+        let dt = trace.time[1] - trace.time[0];
+        let (freqs, psd) = hann_windowed_power_spectrum(&trace.emission, dt, trace.emission.len());
+        let bands = decompose_emission_spectrum(&freqs, &psd, f0, 0.1, 0.0);
+        bands.subharmonic
+            / (bands.fundamental + bands.subharmonic + bands.ultraharmonic + bands.broadband)
     };
-    // Coated 2 µm bubble in the subharmonic regime (soft shell, 300 kPa): the
-    // Marmottant buckling nonlinearity period-doubles where a free bubble at the
-    // same drive does not.
-    let mut sc = base_shell(PressureAmplitude::from_pascals(300.0e3), 2.0e-6);
-    sc.chi = 0.25;
-    let shell = simulate_coated_bubble_emission(&sc);
-    let dt_s =
-        shell.time.get(1).copied().unwrap_or(1.0) - shell.time.first().copied().unwrap_or(0.0);
-    let free = simulate_bubble_emission(&base_drive(
-        PressureAmplitude::from_pascals(300.0e3),
-        2.0e-6,
-    ));
-    let dt_f = free.time.get(1).copied().unwrap_or(1.0) - free.time.first().copied().unwrap_or(0.0);
-    let sub_shell = band_sub_frac(&shell.emission, dt_s.max(1e-12));
-    let sub_free = band_sub_frac(&free.emission, dt_f.max(1e-12));
+    let coated = |sigma_initial: f64| {
+        let mut config = base_shell(drive, r0);
+        config.drive_freq_hz = f0;
+        config.n_cycles = 40.0;
+        config.steps_per_cycle = 1000;
+        config.chi = 2.5;
+        // Shell dilatational viscosity κ_s = 3·μ_s·d = 6e-9 kg/s.
+        config.shell_viscosity = 6.0e-9 / (3.0 * config.shell_thickness);
+        config.sigma_initial = sigma_initial;
+        subharmonic_fraction(&simulate_coated_bubble_emission(&config))
+    };
+    let mut free = base_drive(drive, r0);
+    free.drive_freq_hz = f0;
+    free.n_cycles = 40.0;
+    free.n_out = 4096;
+
+    let buckling = coated(0.0);
+    let tense = coated(0.036);
+    let free = subharmonic_fraction(&simulate_bubble_emission(&free));
+    // Measured 0.30, 2.0e-3 and 3.3e-3. The margins state the regime, not the
+    // digits.
+    assert!(buckling > 0.1, "buckling shell fraction {buckling}");
     assert!(
-        sub_shell >= sub_free,
-        "coated bubble subharmonic fraction {sub_shell} should be >= free {sub_free}"
+        buckling > 10.0 * free,
+        "buckling shell {buckling} against free bubble {free}"
+    );
+    assert!(
+        buckling > 50.0 * tense,
+        "buckling shell {buckling} against tense shell {tense}"
     );
 }
 

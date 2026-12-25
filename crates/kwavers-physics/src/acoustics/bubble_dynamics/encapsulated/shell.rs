@@ -87,7 +87,8 @@ impl ShellProperties {
             // Marmottant et al. (2005): R_b chosen so σ(R₀) = χ(R₀²/R_b² - 1) = σ_initial.
             self.r_buckling = r0 / (1.0 + sigma_init / self.elastic_modulus).sqrt();
             // Rupture occurs once surface tension reaches break threshold (≥ water surface tension).
-            let sigma_break = sigma_init.max(kwavers_core::constants::cavitation::SURFACE_TENSION_WATER);
+            let sigma_break =
+                sigma_init.max(kwavers_core::constants::cavitation::SURFACE_TENSION_WATER);
             self.r_rupture = self.r_buckling * (1.0 + sigma_break / self.elastic_modulus).sqrt();
         } else {
             self.r_buckling = 0.85 * r0;

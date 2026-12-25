@@ -15,8 +15,12 @@ use std::f64::consts::TAU;
 
 /// Project point-source strengths onto cell-centered source density.
 ///
-/// A unit point source contributes `weight / dV` so that integration by the
-/// Green operator recovers the source strength.
+/// A unit point source contributes `+weight / dV`: this is the raw BLI
+/// stencil of the physical source `S` in `(∇² + k²)p = −S` (Osnabrugge,
+/// Leedumrongwatthanakun & Vellekoop 2016, J. Comput. Phys. 322, 113, Eq. 1).
+/// The CBS solve inverts `(∇² + k²)u = q`, so integrating this density by the
+/// CBS Green operator yields `−e^{ikr} / (4πr)`; the physical sign `q = −S` is
+/// applied in [`source_density_for_operator`].
 ///
 /// # Errors
 /// Returns an error when a source point has no BLI support on the grid.
@@ -24,21 +28,41 @@ pub fn source_density_from_bli(
     grid: GridSpec,
     sources: &[ElementPosition],
 ) -> KwaversResult<Vec<Complex64>> {
-    let mut source_density = vec![Complex64::new(0.0, 0.0); grid.len()];
+    bli_source_mask(grid, sources, grid.cell_volume_m3().recip())
+}
+
+/// Accumulate `scale · weight` of every source's BLI stencil into a
+/// cell-centered (C-order) density.
+fn bli_source_mask(
+    grid: GridSpec,
+    sources: &[ElementPosition],
+    scale: f64,
+) -> KwaversResult<Vec<Complex64>> {
+    let mut mask = vec![Complex64::new(0.0, 0.0); grid.len()];
     for &source in sources {
-        let weights = nonempty_bli_weights(grid, source, "source")?;
-        for contribution in weights {
-            source_density[contribution.linear_index] +=
-                Complex64::new(contribution.weight / grid.cell_volume_m3(), 0.0);
+        for contribution in nonempty_bli_weights(grid, source, "source")? {
+            mask[contribution.linear_index] += Complex64::new(contribution.weight * scale, 0.0);
         }
     }
-    Ok(source_density)
+    Ok(mask)
 }
 
 /// Project sources according to the selected Green-operator discretization.
 ///
 /// Every operator discretizes sources through the same BLI stencil; the PSTD
 /// spectral operator applies its k-space source correction on top.
+///
+/// The CBS solve inverts `(∇² + k(x)²)u = q` (see `solve_volume_field`),
+/// whereas the FWI forward model uses the outgoing monopole
+/// `p = e^{ikr} / (4πr)` of `(∇² + k²)p = -S` (Osnabrugge, Leedumrongwatthanakun
+/// & Vellekoop 2016, J. Comput. Phys. 322, 113, Eq. 1), the convention of the
+/// single-scatter Born operator. The continuous operators and the PSTD operator
+/// without a temporal transfer (whose Green symbol tends to the spectral one as
+/// `Δt → 0`) therefore return `q = -S` (times the PSTD source `κ` symbol), so a
+/// homogeneous solve reproduces `+e^{ikr} / (4πr)`. With a temporal transfer
+/// the PSTD operator instead returns the PSTD solver's own source transfer,
+/// whose sign is carried by the modal bin response and pinned by the generated
+/// PSTD dataset it reproduces.
 ///
 /// # Errors
 /// Returns an error when source support or operator parameters are invalid.
@@ -50,7 +74,7 @@ pub fn source_density_for_operator(
 ) -> KwaversResult<Vec<Complex64>> {
     match operator {
         GreenOperatorKind::DenseFreeSpace | GreenOperatorKind::SpectralPeriodic { .. } => {
-            source_density_from_bli(grid, sources)
+            bli_source_mask(grid, sources, -grid.cell_volume_m3().recip())
         }
         GreenOperatorKind::SpectralPstdPeriodic {
             time_step_s,
@@ -82,21 +106,22 @@ fn source_density_from_pstd_grid_kappa(
         reference_sound_speed_m_s,
         temporal_transfer,
     )?;
+    // Without a temporal transfer the operator is the time-discrete spectral
+    // CBS operator and takes its q = −S source; with one, the modal bin
+    // response already carries the PSTD solver's source sign.
+    let sign = if temporal_transfer.is_some() {
+        1.0
+    } else {
+        -1.0
+    };
     let (nx, ny, nz) = grid.dimensions;
-    let mut mask = Array3::<Complex64>::from_elem([nx, ny, nz], Complex64::default());
-    let mask_data = mask
-        .as_slice_mut()
-        .expect("Array3 over VecStorage is contiguous");
-    for &source in sources {
-        for contribution in nonempty_bli_weights(grid, source, "source")? {
-            mask_data[contribution.linear_index] +=
-                Complex64::new(contribution.weight / grid.cell_volume_m3(), 0.0);
-        }
-    }
+    let mask = Array3::from_vec(
+        [nx, ny, nz],
+        bli_source_mask(grid, sources, sign / grid.cell_volume_m3())?,
+    )?;
 
     let mut spectrum = Array3::<Complex64>::from_elem([nx, ny, nz], Complex64::default());
     fft_3d_complex_into(&mask, &mut spectrum);
-    let (nx, ny, nz) = grid.dimensions;
     for ix in 0..nx {
         let kx = angular_mode(ix, nx, grid.spacing_m);
         for iy in 0..ny {

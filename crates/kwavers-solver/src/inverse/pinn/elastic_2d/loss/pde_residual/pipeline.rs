@@ -12,7 +12,7 @@ use coeus_autograd::Var;
 
 use crate::inverse::pinn::elastic_2d::model::ElasticPINN2D;
 use crate::inverse::pinn::ml::autodiff_utils::{
-    compute_elastic_wave_residual_2d, split_columns, stack_columns,
+    compute_elastic_wave_residual_2d_with_vars, split_columns, stack_columns,
 };
 
 /// Elastic-wave PDE residual components `(residual_x, residual_y)`, each `[N, 1]`.
@@ -64,5 +64,11 @@ where
             model.forward(&x, &y, &t)
         };
 
-    compute_elastic_wave_residual_2d(forward_fn, &input, rho, lambda, mu)
+    compute_elastic_wave_residual_2d_with_vars(
+        forward_fn,
+        &input,
+        (rho, model.rho.as_ref()),
+        (lambda, model.lambda.as_ref()),
+        (mu, model.mu.as_ref()),
+    )
 }

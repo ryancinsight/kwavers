@@ -29,7 +29,11 @@ fn pstd_source_density_uses_grid_mask_and_source_kappa_symbol() {
     )
     .unwrap();
     let q = (0.5 * sound_speed * time_step * PI / grid.spacing_m).cos();
-    let scale = 1.0 / grid.cell_volume_m3();
+    // Without a temporal transfer the PSTD operator takes the continuous
+    // operators' CBS source q = −κS: the solve inverts (∇² + k²)u = q while
+    // the physical field obeys (∇² + k²)p = −S (Osnabrugge et al. 2016,
+    // J. Comput. Phys. 322, 113, Eq. 1).
+    let scale = -1.0 / grid.cell_volume_m3();
 
     assert!((density[0].re - 0.5 * (1.0 + q) * scale).abs() <= 1.0e-6);
     assert!((density[1].re - 0.5 * (1.0 - q) * scale).abs() <= 1.0e-6);
