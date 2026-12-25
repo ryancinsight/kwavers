@@ -111,7 +111,10 @@ impl BemFemCoupler {
         Ok(coo)
     }
 
-    fn coo_to_csr(num_nodes: usize, coo: CooMatrix<Complex64>) -> CompressedSparseRowMatrix<Complex64> {
+    fn coo_to_csr(
+        num_nodes: usize,
+        coo: CooMatrix<Complex64>,
+    ) -> CompressedSparseRowMatrix<Complex64> {
         let csr = coo.to_csr();
         let (values, col_indices, row_pointers) = csr.as_parts();
         CompressedSparseRowMatrix::new(
@@ -156,7 +159,6 @@ impl BemFemCoupler {
     /// Returns a numerical error when an element Jacobian is singular.
     #[cfg(test)]
     pub(crate) fn assemble_neumann_system_matrix(
-        &self,
         fem_mesh: &TetrahedralMesh,
         wavenumber: f64,
     ) -> KwaversResult<CompressedSparseRowMatrix<Complex64>> {
@@ -200,7 +202,6 @@ impl BemFemCoupler {
     /// # Errors
     /// Returns a numerical error when an element Jacobian is singular.
     pub(crate) fn assemble_robin_system_matrix(
-        &self,
         fem_mesh: &TetrahedralMesh,
         wavenumber: f64,
         eta: Complex64,
@@ -240,7 +241,6 @@ impl BemFemCoupler {
     /// # Errors
     /// Propagates errors from Leto's provider-owned complex solver.
     pub(crate) fn solve_robin_linear_system(
-        &self,
         matrix: &CompressedSparseRowMatrix<Complex64>,
         fem_mesh: &TetrahedralMesh,
         boundary_flux: &[Complex64],
@@ -319,7 +319,6 @@ impl BemFemCoupler {
     /// Propagates errors from Leto's provider-owned complex solver.
     #[cfg(test)]
     pub(crate) fn solve_neumann_linear_system(
-        &self,
         matrix: &CompressedSparseRowMatrix<Complex64>,
         fem_mesh: &TetrahedralMesh,
         boundary_flux: &[Complex64],

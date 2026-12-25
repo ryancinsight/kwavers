@@ -409,9 +409,9 @@ mod tests {
             );
         }
 
-        ceus.set_transmit_frequency_typed(
-            aequitas::systems::si::quantities::Frequency::from_base(2.5e6),
-        );
+        ceus.set_transmit_frequency_typed(aequitas::systems::si::quantities::Frequency::from_base(
+            2.5e6,
+        ));
         assert_eq!(ceus.transmit_frequency(), Some(2.5e6));
         assert_eq!(
             ceus.transmit_frequency_typed().map(|f| f.into_base()),

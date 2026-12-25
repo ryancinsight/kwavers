@@ -63,6 +63,10 @@ impl GenericFdtdSolver<Array3<f64>> {
     ///
     /// Returns an error for invalid solver inputs, invalid recorder selection,
     /// or a time-step count that cannot include the initial pressure sample.
+    ///
+    /// # Panics
+    ///
+    /// Panics if pressure-rate initialization encounters a noncontiguous velocity field.
     pub fn new_with_recording(
         config: FdtdConfig,
         grid: &Grid,

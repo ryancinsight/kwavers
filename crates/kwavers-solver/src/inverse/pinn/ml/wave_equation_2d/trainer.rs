@@ -359,7 +359,10 @@ fn sample_polyline_edges(vertices: &[(f64, f64)], n_per_edge: usize, out: &mut V
 /// Covers `Rectangular`, `Circular`, `LShaped`, `Polygonal` (including holes),
 /// `ParametricCurve`, `AdaptiveMesh`, and `MultiRegion` (excluding shared
 /// internal interfaces covered by another sub-region).
-pub(crate) fn sample_boundary_xy(geometry: &WaveGeometry2D, n_per_segment: usize) -> Vec<(f64, f64)> {
+pub(crate) fn sample_boundary_xy(
+    geometry: &WaveGeometry2D,
+    n_per_segment: usize,
+) -> Vec<(f64, f64)> {
     let n_seg = n_per_segment.max(1);
     let mut out = Vec::new();
     match geometry {
@@ -467,7 +470,10 @@ mod tests {
         assert_eq!(pts.len(), 40);
         for (x, y) in pts {
             let r = ((x - 1.0).powi(2) + (y + 0.5).powi(2)).sqrt();
-            assert!((r - 0.75).abs() < 1e-12, "circle BC point off boundary: r={r}");
+            assert!(
+                (r - 0.75).abs() < 1e-12,
+                "circle BC point off boundary: r={r}"
+            );
         }
 
         // LShaped: no point lies strictly inside the removed notch quadrant.
@@ -481,7 +487,8 @@ mod tests {
             );
         }
         assert!(
-            lpts.iter().any(|(x, y)| (*x - 1.0).abs() < 1e-12 && *y > 1.0 && *y < 2.0),
+            lpts.iter()
+                .any(|(x, y)| (*x - 1.0).abs() < 1e-12 && *y > 1.0 && *y < 2.0),
             "LShaped inner vertical notch edge missing"
         );
 
