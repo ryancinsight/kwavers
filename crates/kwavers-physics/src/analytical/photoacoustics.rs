@@ -16,7 +16,7 @@ use hyperion::coefficient::{ExtinctionSpectrum, DEOXYHEMOGLOBIN, OXYHEMOGLOBIN};
 /// Non-finite samples yield NaN. Output order and length match the input.
 #[must_use]
 pub fn hbo2_molar_absorption(wavelength_nm: &[f64]) -> Vec<f64> {
-    molar_absorption(wavelength_nm, OXYHEMOGLOBIN)
+    molar_absorption(wavelength_nm, &OXYHEMOGLOBIN)
 }
 
 /// Natural molar absorption of deoxyhaemoglobin (Hb), in m⁻¹ per mol/L.
@@ -25,28 +25,45 @@ pub fn hbo2_molar_absorption(wavelength_nm: &[f64]) -> Vec<f64> {
 /// and handling of out-of-band and non-finite inputs.
 #[must_use]
 pub fn hb_molar_absorption(wavelength_nm: &[f64]) -> Vec<f64> {
-    molar_absorption(wavelength_nm, DEOXYHEMOGLOBIN)
+    molar_absorption(wavelength_nm, &DEOXYHEMOGLOBIN)
 }
 
-#[inline]
-fn molar_absorption(wavelength_nm: &[f64], species: ExtinctionSpectrum) -> Vec<f64> {
-    wavelength_nm
-        .iter()
-        .map(|&nm| {
-            let nm = if (650.0..=1000.0).contains(&nm) {
-                nm
+#[inline(always)]
+fn at_one_molar(species: &ExtinctionSpectrum, nm: f64) -> f64 {
+    // At 1 M the typed absorption is numerically k in m⁻¹/M.
+    species
+        .absorption_at_one_molar(nm)
+        .expect("650–1000 nm and 1 M are inside Hyperion's domain")
+        .in_unit::<PerMeter>()
+}
+
+#[inline(always)]
+fn molar_absorption(wavelength_nm: &[f64], species: &ExtinctionSpectrum) -> Vec<f64> {
+    let sample = |nm: f64| {
+        if nm >= 650.0 {
+            if nm <= 1000.0 {
+                at_one_molar(species, nm)
             } else if nm.is_finite() {
-                nm.clamp(650.0, 1000.0)
+                at_one_molar(species, 1000.0)
             } else {
-                return f64::NAN;
-            };
-            // Evaluate at 1 M so the typed absorption is numerically k in m⁻¹/M.
-            species
-                .absorption_at_one_molar(nm)
-                .expect("650–1000 nm and 1 M are inside Hyperion's domain")
-                .in_unit::<PerMeter>()
-        })
-        .collect()
+                f64::NAN
+            }
+        } else if nm.is_finite() {
+            at_one_molar(species, 650.0)
+        } else {
+            f64::NAN
+        }
+    };
+
+    // Evaluate short pressure and unmixing inputs before allocating the result.
+    // The general path streams directly into one exactly sized vector.
+    match *wavelength_nm {
+        [a] => [sample(a)].to_vec(),
+        [a, b] => [sample(a), sample(b)].to_vec(),
+        [a, b, c] => [sample(a), sample(b), sample(c)].to_vec(),
+        [a, b, c, d] => [sample(a), sample(b), sample(c), sample(d)].to_vec(),
+        _ => wavelength_nm.iter().copied().map(sample).collect(),
+    }
 }
 
 // ─── Grüneisen parameter ──────────────────────────────────────────────────────
