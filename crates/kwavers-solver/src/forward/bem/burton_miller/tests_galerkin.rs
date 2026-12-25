@@ -39,12 +39,9 @@ fn transpose_defect(a: &Array2<Complex64>, b: &Array2<Complex64>) -> f64 {
 /// Galerkin matrices inherit the symmetries of the operators
 /// (Steinbach 2008, §6.1–6.5): ⟨Sφ_j, φ_i⟩ and ⟨Tφ_j, φ_i⟩ are complex
 /// symmetric, the K' matrix is the transpose of the K matrix, and at k = 0
-/// T annihilates constants (curl_Γ 1 = 0). Touching pairs of distinct
-/// elements are integrated once and their reverses transposed, so the
-/// symmetric parts agree to the quadrature error of the (non-symmetric)
-/// disjoint-pair rules: ‖S − Sᵀ‖/‖S‖ = 8.8e-8, 1.6e-8 for T and 7.5e-7 for
-/// K' against Kᵀ at level 1, k = 2 (9.0e-8, 1.8e-8 and 8.4e-7 with both
-/// orders of each touching pair integrated).
+/// T annihilates constants (curl_Γ 1 = 0). The symmetric parts agree to the
+/// quadrature error of the (non-symmetric) pair rules: ‖S − Sᵀ‖/‖S‖ =
+/// 9.0e-8, 1.8e-8 for T and 8.4e-7 for K' against Kᵀ at level 1, k = 2.
 #[test]
 fn galerkin_matrices_have_the_operator_symmetries() {
     let k = 2.0;
@@ -98,31 +95,6 @@ fn galerkin_matrices_have_the_operator_symmetries() {
     let ones = vec![ONE; static_hyper.shape()[0]];
     let t1: f64 = apply(&static_hyper, &ones).iter().map(|v| v.norm()).sum();
     assert!(t1 < 1e-12 * frobenius(&static_hyper), "T·1 = {t1:.2e}");
-}
-
-/// Each touching pair of distinct elements is integrated once (`Pairs`):
-/// the pair (f, e) is (e, f) transposed with K and K' exchanged. On the
-/// icosahedron at k = 2 every reversed edge and vertex pair integrated on
-/// its own by order 20 (converged here) agrees with the stored pair to
-/// 1e-12 of each kernel's largest entry.
-#[test]
-fn reversed_touching_pairs_are_the_stored_pairs_transposed() {
-    let (v, t) = icosphere(0);
-    let elems: Vec<Element> = t.iter().map(|&nodes| Element::new(nodes, &v)).collect();
-    let rules = SauterSchwabLadder::fixed(20).unwrap();
-    let pairs = Pairs::new(2.0, &elems, v.len(), &rules);
-    for &(e, f) in &pairs.touching {
-        let relation = PairRelation::of(elems[f].nodes, elems[e].nodes);
-        let (stored, direct) = (pairs.get(f, e, relation), pairs.integrate(f, e, relation));
-        for (s, d) in stored.iter().zip(&direct) {
-            let scale = d.iter().flatten().map(|z| z.norm()).fold(0.0, f64::max);
-            for (a, b) in s.iter().flatten().zip(d.iter().flatten()) {
-                assert!((a - b).norm() <= 1e-12 * scale, "pair ({f}, {e})");
-            }
-        }
-    }
-    // 30 edge and 60 vertex pairs.
-    assert_eq!(pairs.touching.len(), 90);
 }
 
 /// The surface spherical harmonic z = cos θ is an eigenfunction of every

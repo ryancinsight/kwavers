@@ -320,21 +320,9 @@ impl PluginBasedSolver {
         &self.time
     }
 
-    /// Clear all sources and their precomputed spatial masks.
+    /// Clear all sources
     pub fn clear_sources(&mut self) {
         self.sources.clear();
-        self.source_masks.clear();
-    }
-
-    /// Reset the time-step counter to zero (e.g. before re-running an iteration).
-    pub fn reset_step(&mut self) {
-        self.current_step = 0;
-    }
-
-    /// Current time-step index.
-    #[must_use]
-    pub fn current_step(&self) -> usize {
-        self.current_step
     }
 
     /// Get field by type
@@ -378,31 +366,5 @@ mod tests {
 
         assert_eq!(solver.current_step, 0);
         assert_eq!(solver.plugin_manager.component_count(), 0);
-    }
-
-    #[test]
-    fn test_clear_sources_and_reset_step() {
-        let grid = Grid::new(10, 10, 10, 1.0, 1.0, 1.0).unwrap();
-        let time = Time::new(0.001, 100);
-        let medium = Arc::new(HomogeneousMedium::from_minimal(
-            SOUND_SPEED_WATER_SIM,
-            1000.0,
-            &grid,
-        ));
-        let boundary = Box::new(DomainPMLBoundary::new(Default::default()).unwrap());
-        let signal = Arc::new(SineWave::new(MHZ_TO_HZ, 1.0, 0.0));
-        let source = Box::new(PointSource::new((5.0, 5.0, 5.0), signal));
-
-        let mut solver = PluginBasedSolver::new(grid, time, medium, boundary, source);
-        solver.step().unwrap();
-        assert_eq!(solver.current_step(), 1);
-        assert!(!solver.sources.is_empty());
-        assert!(!solver.source_masks.is_empty());
-
-        solver.clear_sources();
-        solver.reset_step();
-        assert_eq!(solver.current_step(), 0);
-        assert!(solver.sources.is_empty());
-        assert!(solver.source_masks.is_empty());
     }
 }

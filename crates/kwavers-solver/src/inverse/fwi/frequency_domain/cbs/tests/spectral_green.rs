@@ -7,8 +7,7 @@ fn spectral_green_constant_source_matches_zero_mode_symbol() {
     let reference_wavenumber = 11.0;
     let epsilon = 0.25;
     let field = apply_shifted_green_spectral(grid, reference_wavenumber, epsilon, &source);
-    let expected =
-        source[0] / Complex64::new(reference_wavenumber * reference_wavenumber, -epsilon);
+    let expected = source[0] / Complex64::new(reference_wavenumber * reference_wavenumber, epsilon);
 
     for value in field {
         assert!(
@@ -38,7 +37,7 @@ fn pstd_spectral_green_constant_source_matches_leapfrog_zero_mode_symbol() {
     let scale = reference_sound_speed * time_step;
     let temporal_symbol =
         4.0 * (0.5 * reference_wavenumber * scale).sin().powi(2) / (scale * scale);
-    let expected = source[0] / Complex64::new(temporal_symbol, -epsilon);
+    let expected = source[0] / Complex64::new(temporal_symbol, epsilon);
 
     for value in field {
         assert!(

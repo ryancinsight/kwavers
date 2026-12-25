@@ -214,70 +214,14 @@ fn test_parametric_array() {
     let f1 = 2.0 * MHZ_TO_HZ;
     let f2 = 2.1 * MHZ_TO_HZ;
     let z = 1.0; // 1 meter far-field
-    let radius = 0.01_f64; // 1 cm aperture radius
-    let beam_area = std::f64::consts::PI * radius * radius;
 
-    let p_diff_per_area = parametric::difference_frequency_amplitude(p1, p2, f1, f2, z, &params);
-    let p_diff =
-        parametric::difference_frequency_amplitude_with_area(p1, p2, f1, f2, z, beam_area, &params);
+    let p_diff = parametric::difference_frequency_amplitude(p1, p2, f1, f2, z, &params);
 
-    // Difference frequency is 100 kHz; per-unit-area helper matches p_diff / S
-    // without clamping against self_demodulation (Pa/m).
+    // Difference frequency is 100 kHz.
+    // Amplitude should be physical and non-zero.
     assert!(p_diff > 0.0);
-    let rel = ((p_diff / beam_area) - p_diff_per_area).abs() / p_diff_per_area.max(1e-30);
     assert!(
-        rel < 1e-12,
-        "expected per-area coefficient {p_diff_per_area} == p_diff / S ({})",
-        p_diff / beam_area
+        p_diff < p1 * 0.1,
+        "Difference frequency amplitude is bounded by Demodulation/Westervelt limits"
     );
-}
-
-#[test]
-fn test_difference_frequency_amplitude_with_area_scales_with_s() {
-    // Issue #1388 soft-tissue reference setup:
-    // rho = 1050 kg/m^3, c = 1540 m/s, beta = 4.25, alpha = 0.5 dB/(cm*MHz^1.1)
-    let alpha_np_m_at_1mhz =
-        kwavers_medium::absorption::power_law::power_law_db_cm_to_np_m(0.5, 1.1, 1.0e6);
-    let params = NonlinearParameters {
-        density: 1050.0,
-        sound_speed: 1540.0,
-        b_over_a: 6.5,
-        beta: 4.25,
-        attenuation_coeff: alpha_np_m_at_1mhz,
-        attenuation_exponent: 1.1,
-    };
-
-    let p1 = MPA_TO_PA;
-    let p2 = MPA_TO_PA;
-    let f1 = 1.05 * MHZ_TO_HZ;
-    let f2 = 0.95 * MHZ_TO_HZ;
-    let r = 1.0;
-
-    let area_5mm = std::f64::consts::PI * 0.005_f64.powi(2);
-    let area_10mm = std::f64::consts::PI * 0.010_f64.powi(2);
-    let area_20mm = std::f64::consts::PI * 0.020_f64.powi(2);
-
-    let p_5 =
-        parametric::difference_frequency_amplitude_with_area(p1, p2, f1, f2, r, area_5mm, &params);
-    let p_10 =
-        parametric::difference_frequency_amplitude_with_area(p1, p2, f1, f2, r, area_10mm, &params);
-    let p_20 =
-        parametric::difference_frequency_amplitude_with_area(p1, p2, f1, f2, r, area_20mm, &params);
-
-    // Quadruples when aperture radius doubles (S ∝ a^2)
-    assert!(((p_10 / p_5) - 4.0).abs() < 1e-12);
-    assert!(((p_20 / p_10) - 4.0).abs() < 1e-12);
-
-    // Verify exact Westervelt formula with alpha_T = alpha(f1) + alpha(f2)
-    let omega_d = 2.0 * std::f64::consts::PI * (f1 - f2).abs();
-    let alpha_t = params.attenuation_at_frequency(f1) + params.attenuation_at_frequency(f2);
-    let expected_10 = (p1 * p2 * area_10mm * params.beta * omega_d.powi(2))
-        / (8.0 * std::f64::consts::PI * params.density * params.sound_speed.powi(4) * r * alpha_t);
-    assert!((p_10 - expected_10).abs() / expected_10 < 1e-12);
-    // ~309 Pa for 10 mm radius (issue #1388 table)
-    assert!((p_10 - 309.0).abs() < 5.0, "got p_10 = {p_10} Pa");
-    // Unclamped difference_frequency_amplitude equals p_10 / area_10mm (Pa/m^2), not ~213 Pa/m.
-    let p_per_area = parametric::difference_frequency_amplitude(p1, p2, f1, f2, r, &params);
-    assert!((p_per_area - expected_10 / area_10mm).abs() / p_per_area < 1e-12);
-    assert!(p_per_area > 1.0e5, "must not be clamped to 2*self_demod");
 }

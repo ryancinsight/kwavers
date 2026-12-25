@@ -172,7 +172,6 @@ pub fn encode_shots(
     let source = GridSource {
         p0: reference_geometry.source.p0.clone(),
         u0: reference_geometry.source.u0.clone(),
-        dp0dt: None,
         p_mask: Some(reference_mask.clone()),
         p_signal: Some(encoded_signal),
         p_mode: reference_geometry.source.p_mode,
@@ -335,7 +334,6 @@ mod tests {
         let source = GridSource {
             p0: None,
             u0: None,
-            dp0dt: None,
             p_mask: Some(p_mask),
             p_signal: Some(p_signal),
             p_mode: SourceMode::Additive,

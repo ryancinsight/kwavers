@@ -19,10 +19,6 @@ impl ConservationDiagnostics for KuznetsovWave {
         )
     }
 
-    fn tracks_kinetic_energy(&self) -> bool {
-        false
-    }
-
     fn calculate_total_momentum(&self) -> (f64, f64, f64) {
         // KuznetsovWave is a pressure-only formulation without a vector particle velocity u.
         // Returning zero avoids reporting the non-physical telescoping gradient sum ρ₀∇p/c₀.

@@ -30,7 +30,6 @@ impl MonolithicCoupler {
             line_search_state_scratch: None,
             jvp_state_scratch: RefCell::new(None),
             krylov_workspace: None,
-            pressure_prev2: None,
             grid_spacing: (1e-3, 1e-3, 1e-3),
         }
     }

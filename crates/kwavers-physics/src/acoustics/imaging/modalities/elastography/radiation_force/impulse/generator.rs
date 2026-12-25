@@ -184,9 +184,9 @@ impl AcousticRadiationForce {
         for k in 0..nz {
             for j in 0..ny {
                 for i in 0..nx {
-                    let x = self.grid.x(i);
-                    let y = self.grid.y(j);
-                    let z = self.grid.z(k);
+                    let x = i as f64 * self.grid.dx;
+                    let y = j as f64 * self.grid.dy;
+                    let z = k as f64 * self.grid.dz;
 
                     let dx = x - push_location[0];
                     let dy = y - push_location[1];

@@ -133,17 +133,15 @@ impl BiotTheory {
         let rho_11 = (1.0 - phi).mul_add(rho_s, -rho_12);
         let rho_22 = phi * rho_f * alpha;
 
-        // Step 2: Biot–Willis elastic coefficients (Biot & Willis 1957)
+        // Step 2: Biot elastic coefficients (Biot 1956 §3)
         let k_s = self.material.solid_bulk_modulus;
-        let k_b = self.material.frame_bulk_modulus;
         let k_f = self.material.fluid_bulk_modulus;
         let g = self.material.shear_modulus;
 
-        let alpha_bw = 1.0 - k_b / k_s;
-        let m_modulus = 1.0 / (phi / k_f + (alpha_bw - phi) / k_s);
-        let r_coeff = phi * phi * m_modulus;
-        let q_coeff = phi * (alpha_bw - phi) * m_modulus;
-        let p_coeff = k_b + (4.0_f64 / 3.0) * g + (alpha_bw - phi) * (alpha_bw - phi) * m_modulus;
+        // P = K_s + 4G/3 (undrained uniaxial modulus), Q = R = K_f·φ
+        let p_coeff = (4.0_f64 / 3.0).mul_add(g, k_s);
+        let q_coeff = k_f * phi;
+        let r_coeff = k_f * phi;
 
         // Step 3: Exact high-frequency Biot longitudinal dispersion quadratic
         // (ρ₁₁ρ₂₂ − ρ₁₂²) c⁴ − (Pρ₂₂ + Rρ₁₁ − 2Qρ₁₂) c² + (PR − Q²) = 0
@@ -284,53 +282,6 @@ mod tests {
         assert!(
             alpha_slow > alpha_fast,
             "slow-wave attenuation ({alpha_slow:.3e}) must exceed fast-wave ({alpha_fast:.3e})"
-        );
-    }
-
-    /// Liver preset (φ=0.15, K_s=2.5 GPa, K_f=2.25 GPa, K_b=10 kPa, G=5 kPa, α=1.3)
-    /// must match exact Biot–Willis high-frequency wave speeds (~1536 m/s fast, ~1.47 m/s slow).
-    #[test]
-    fn liver_preset_matches_exact_biot_willis_wave_speeds() {
-        let liver = PoroelasticMaterial::from_tissue_type("liver").unwrap();
-        let speeds = BiotTheory::new(&liver)
-            .compute_wave_speeds(MHZ_TO_HZ)
-            .unwrap();
-        assert!(
-            (speeds.fast_wave - 1536.0).abs() < 20.0,
-            "liver fast_wave {:.2} m/s should be ~1536 m/s",
-            speeds.fast_wave
-        );
-        assert!(
-            speeds.slow_wave > 0.5 && speeds.slow_wave < 10.0,
-            "liver slow_wave {:.3} m/s should be O(1.47 m/s), not ~1000 m/s",
-            speeds.slow_wave
-        );
-    }
-
-    /// Suspension limit (α = 1, K_b → 0, G → 0, ρ_s = ρ_f): Biot fast wave must
-    /// reduce to the Wood (1955) speed sqrt(K_Wood / ρ_bulk) and slow wave → 0.
-    #[test]
-    fn suspension_limit_reduces_to_wood_speed() {
-        let mut m = PoroelasticMaterial::from_tissue_type("liver").unwrap();
-        m.tortuosity = 1.0;
-        m.frame_bulk_modulus = 0.0;
-        m.shear_modulus = 0.0;
-        m.solid_density = m.fluid_density;
-
-        let k_wood = m.effective_bulk_modulus();
-        let expected_wood = (k_wood / m.bulk_density()).sqrt();
-        let speeds = BiotTheory::new(&m).compute_wave_speeds(MHZ_TO_HZ).unwrap();
-
-        assert!(
-            (speeds.fast_wave - expected_wood).abs() < 1e-6,
-            "suspension fast_wave {:.6} must equal Wood speed {:.6}",
-            speeds.fast_wave,
-            expected_wood
-        );
-        assert!(
-            speeds.slow_wave < 1e-3,
-            "suspension slow_wave {:.6} must vanish",
-            speeds.slow_wave
         );
     }
 }

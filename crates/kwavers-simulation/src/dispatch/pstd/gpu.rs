@@ -114,10 +114,7 @@ fn validate_gpu_request(req: &SimulationRunRequest<'_>) -> KwaversResult<()> {
             ));
         }
     }
-    if req.grid_source.p0.is_some()
-        || req.grid_source.u0.is_some()
-        || req.grid_source.dp0dt.is_some()
-    {
+    if req.grid_source.p0.is_some() || req.grid_source.u0.is_some() {
         return Err(KwaversError::FeatureNotAvailable(
             "Hephaestus PSTD does not yet upload pressure or velocity initial conditions"
                 .to_owned(),

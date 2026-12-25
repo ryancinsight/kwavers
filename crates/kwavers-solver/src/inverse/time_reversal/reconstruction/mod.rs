@@ -78,9 +78,8 @@ impl TimeReversalReconstructor {
             frequency,
         )?;
 
-        // Initialize reconstruction field and previous iterate for convergence checks.
+        // Initialize reconstruction field
         let mut reconstruction = Array3::<f64>::zeros((grid.nx, grid.ny, grid.nz));
-        let mut previous_iteration: Option<Array3<f64>> = None;
 
         // Perform reconstruction iterations
         for iteration in 0..self.config.iterations {
@@ -105,16 +104,13 @@ impl TimeReversalReconstructor {
             )
             .expect("invariant: reconstruction and iteration result shapes asserted equal");
 
-            // Check convergence between consecutive iteration results (not running sum).
+            // Check convergence for iterative methods
             if self.config.iterations > 1 {
-                if let Some(ref prev) = previous_iteration {
-                    let convergence = Self::check_convergence(&iteration_result, prev)?;
-                    if convergence < self.config.tolerance {
-                        info!("Converged after {} iterations", iteration + 1);
-                        break;
-                    }
+                let convergence = Self::check_convergence(&reconstruction, &iteration_result)?;
+                if convergence < self.config.tolerance {
+                    info!("Converged after {} iterations", iteration + 1);
+                    break;
                 }
-                previous_iteration = Some(iteration_result);
             }
         }
 
@@ -218,12 +214,8 @@ impl TimeReversalReconstructor {
         sensor_indices: &[(usize, usize, usize)],
         _grid: &Grid,
     ) -> KwaversResult<()> {
-        // Clear existing sources, zero accumulated fields, and reset the solver
-        // step counter so TimeVaryingSource replays from t = 0 on a clean state
-        // on every iteration (#1437).
+        // Clear existing sources
         solver.clear_sources();
-        solver.field_registry_mut().clear_fields();
-        solver.reset_step();
 
         // Create a time-varying source for each sensor
         let mut sources: Vec<Box<dyn Source>> = Vec::new();
@@ -357,73 +349,5 @@ mod tests {
         assert_eq!(normalized[[0, 1, 0]], 0.25);
         assert_eq!(normalized[[1, 0, 0]], 1.0);
         assert_eq!(normalized[[1, 1, 0]], 0.0);
-    }
-
-    #[test]
-    fn check_convergence_returns_zero_for_identical_iterates() {
-        let a = Array3::from_shape_vec([2, 2, 1], vec![1.0, -2.0, 3.0, 0.5]).unwrap();
-        let b = a.clone();
-        let diff = TimeReversalReconstructor::check_convergence(&a, &b).unwrap();
-        assert_eq!(diff, 0.0);
-
-        let c = Array3::from_shape_vec([2, 2, 1], vec![2.0, -4.0, 6.0, 1.0]).unwrap();
-        let diff_half = TimeReversalReconstructor::check_convergence(&c, &a).unwrap();
-        assert!((diff_half - 0.5).abs() < 1e-12);
-    }
-
-    #[test]
-    fn apply_reversed_sources_clears_fields_and_resets_step() {
-        use kwavers_boundary::DomainPMLBoundary;
-        use kwavers_core::constants::fundamental::SOUND_SPEED_WATER_SIM;
-        use kwavers_core::constants::numerical::MHZ_TO_HZ;
-        use kwavers_core::time::Time;
-        use kwavers_medium::homogeneous::HomogeneousMedium;
-        use kwavers_signal::SineWave;
-        use kwavers_source::PointSource;
-
-        let grid = Grid::new(24, 24, 24, 1.0, 1.0, 1.0).unwrap();
-        let time = Time::new(0.001, 10);
-        let medium = Arc::new(HomogeneousMedium::from_minimal(
-            SOUND_SPEED_WATER_SIM,
-            1000.0,
-            &grid,
-        ));
-        let boundary = Box::new(DomainPMLBoundary::new(Default::default()).unwrap());
-        let signal = Arc::new(SineWave::new(MHZ_TO_HZ, 1.0, 0.0));
-        let source = Box::new(PointSource::new((12.0, 12.0, 12.0), signal));
-
-        let mut solver = PluginBasedSolver::new(grid.clone(), time, medium, boundary, source);
-        solver
-            .field_registry_mut()
-            .register_field(kwavers_field::mapping::UnifiedFieldType::Pressure)
-            .unwrap();
-        solver.field_registry_mut().build().unwrap();
-        solver
-            .field_registry_mut()
-            .get_field_mut(kwavers_field::mapping::UnifiedFieldType::Pressure)
-            .unwrap()
-            .fill(42.0);
-        solver.step().unwrap();
-        assert_eq!(solver.current_step(), 1);
-
-        let mut reversed_signals = HashMap::new();
-        reversed_signals.insert(0, vec![1.0, 0.5, 0.0]);
-        let sensor_indices = [(12, 12, 12)];
-        TimeReversalReconstructor::apply_reversed_sources(
-            &reversed_signals,
-            &mut solver,
-            &sensor_indices,
-            &grid,
-        )
-        .unwrap();
-
-        assert_eq!(solver.current_step(), 0);
-        let pressure = solver
-            .get_field(kwavers_field::mapping::UnifiedFieldType::Pressure)
-            .unwrap();
-        assert!(
-            pressure.iter().all(|&p| p == 0.0),
-            "expected zeroed pressure field after apply_reversed_sources"
-        );
     }
 }

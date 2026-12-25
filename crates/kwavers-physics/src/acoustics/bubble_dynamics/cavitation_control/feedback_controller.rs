@@ -212,10 +212,7 @@ mod tests {
 
     #[test]
     fn test_pwm_and_combined_use_sustaining_pid_duty() {
-        for strategy in [
-            ControlStrategy::PulseWidthModulation,
-            ControlStrategy::Combined,
-        ] {
+        for strategy in [ControlStrategy::PulseWidthModulation, ControlStrategy::Combined] {
             let config = FeedbackConfig {
                 strategy,
                 target_intensity: 0.5,

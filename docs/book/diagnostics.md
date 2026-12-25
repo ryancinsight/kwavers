@@ -656,7 +656,7 @@ reparameterization by the change-of-variables theorem. □
 | PA generation | `kwavers_diagnostics::photoacoustic` | thermoelastic source |
 | PA reconstruction | `kwavers_diagnostics::reconstruction` | `AcousticProjectionGeometry` |
 | PA spectroscopy | `kwavers_analysis::signal_processing::spectroscopy` | `SpectralUnmixer` |
-| Hemoglobin spectra | `hyperion::coefficient` | `OXYHEMOGLOBIN, DEOXYHEMOGLOBIN` |
+| Hemoglobin spectra | `kwavers_optics::chromophores` | `HemoglobinDatabase` |
 | ULM localization | `kwavers_analysis::signal_processing::ulm` | `UlmDetector` |
 | ULM tracking | `kwavers_analysis::signal_processing::ulm` | `HungarianTracker` |
 | ULM super-resolution | `kwavers_analysis::signal_processing::ulm` | `SuperResReconstructor` |

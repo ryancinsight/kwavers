@@ -30,7 +30,6 @@ fn minimal_config(c0: f64, rho0: f64, b_over_a: f64, frequency: f64) -> KZKConfi
         include_nonlinearity: true,
         frequency,
         speed_map: None,
-        ..KZKConfig::default()
     }
 }
 

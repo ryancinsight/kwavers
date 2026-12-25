@@ -83,7 +83,7 @@ impl FusionEngine {
     /// # Errors
     /// - Propagates any `KwaversError` from inverting `transform`.
     ///
-    pub(super) fn apply_transform(
+    fn apply_transform(
         reference: &ImageData,
         floating: &ImageData,
         transform: &RegistrationTransform,

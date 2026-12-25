@@ -168,13 +168,6 @@ impl Simulation {
                 continue;
             }
 
-            if src.source_type == "dp0dt" {
-                if let Some(ref dp0dt) = src.dp0dt {
-                    grid_source.dp0dt = Some(dp0dt.clone());
-                }
-                continue;
-            }
-
             if src.source_type == "velocity" {
                 let mask = src
                     .mask

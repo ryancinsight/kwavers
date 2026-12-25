@@ -188,7 +188,6 @@ fn test_fwi_adjoint_gradient_is_valid_descent_direction() {
     let source = GridSource {
         p0: None,
         u0: None,
-        dp0dt: None,
         p_mask: Some(p_mask),
         p_signal: Some(p_signal),
         p_mode: SourceMode::Additive,
@@ -432,7 +431,6 @@ fn test_fwi_pstd_adjoint_gradient_is_valid_descent_direction() {
     let source = GridSource {
         p0: None,
         u0: None,
-        dp0dt: None,
         p_mask: Some(p_mask),
         p_signal: Some(p_signal),
         p_mode: SourceMode::Additive,
@@ -623,7 +621,6 @@ fn test_fwi_heterogeneous_density_gradient_differs_from_baseline() {
     let source = GridSource {
         p0: None,
         u0: None,
-        dp0dt: None,
         p_mask: Some(p_mask),
         p_signal: Some(p_signal),
         p_mode: SourceMode::Additive,

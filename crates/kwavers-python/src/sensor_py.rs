@@ -11,7 +11,7 @@ use pyo3::prelude::*;
 /// - Point sensor: p(t) at nearest grid voxel to (x₀, y₀, z₀)
 /// - Mask sensor: p(t) at multiple positions defined by binary mask
 /// - Grid sensor: p(x, y, z, t) on entire grid
-/// - Snapping: nearest-voxel rounding (raises `ValueError` if outside grid bounds)
+/// - Snapping: nearest-voxel rounding (clamped to grid bounds)
 ///
 /// Equivalent to k-Wave sensor struct.
 ///

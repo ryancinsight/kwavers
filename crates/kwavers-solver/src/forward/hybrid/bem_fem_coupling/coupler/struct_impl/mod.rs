@@ -9,7 +9,6 @@ mod coupled;
 mod interface;
 mod solvers;
 
-use crate::forward::bem::burton_miller::AcousticSide;
 use crate::forward::bem::solver::{BemConfig, BemSolver};
 use kwavers_core::error::KwaversResult;
 use kwavers_math::numerics::operators::NumericsTrilinearInterpolator;
@@ -53,10 +52,7 @@ impl BemFemCoupler {
         let dz = lz / (n1d * lz / l_max).max(1.0);
         let fem_interpolator = NumericsTrilinearInterpolator::new(dx, dy, dz);
 
-        let bem_config = BemConfig {
-            side: AcousticSide::Exterior,
-            ..BemConfig::default()
-        };
+        let bem_config = BemConfig::default();
         let boundary_verts: Vec<[f64; 3]> = fem_mesh.nodes.iter().map(|n| n.coordinates).collect();
         // Outward-wound triangles: the sorted `boundary_faces` keys carry no
         // winding, which left about half of the BEM normals inward (#1421).

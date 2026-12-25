@@ -1,5 +1,4 @@
-//! Shared spectral-index helpers for the KZK diffraction and absorption
-//! operators.
+//! Shared spectral-index helpers for KZK diffraction operators.
 //!
 //! All FFT-based diffraction operators need to convert a linear array index
 //! into a signed wavenumber that accounts for FFT ordering (positive
@@ -79,61 +78,6 @@ pub fn wavenumber_vec(n: usize, d: f64) -> Vec<f64> {
 #[inline(always)]
 pub fn folded_omega(k: usize, nt: usize, dt: f64) -> f64 {
     let domega = TWO_PI / (nt as f64 * dt);
-    folded_bin(k, nt) as f64 * domega
+    let folded_k = if k <= nt / 2 { k } else { nt - k };
+    folded_k as f64 * domega
 }
-
-/// Positive-frequency fold of temporal FFT-ordered index `k`: `k` for
-/// `k ≤ nt/2`, else `nt − k`. The Nyquist bin of an even `nt` folds to
-/// itself, so it is treated as the positive frequency `f_s/2`.
-#[inline(always)]
-const fn folded_bin(k: usize, nt: usize) -> usize {
-    if k <= nt / 2 {
-        k
-    } else {
-        nt - k
-    }
-}
-
-/// Folded non-negative frequency (Hz) of temporal FFT-ordered index `k`:
-/// `f_k = fold(k) / (nt·dt)`, the cyclic-frequency twin of [`folded_omega`].
-#[inline(always)]
-#[must_use]
-pub fn folded_frequency_hz(k: usize, nt: usize, dt: f64) -> f64 {
-    let df = 1.0 / (nt as f64 * dt);
-    folded_bin(k, nt) as f64 * df
-}
-
-/// Power-law absorption rate `α(f_k) = alpha0_np·f_k^power` (Np/m) of every
-/// retarded-time FFT bin, `f_k` from [`folded_frequency_hz`].
-///
-/// The DC bin is `0` (no loss at zero frequency, and no `0^y` evaluation for
-/// `y ≤ 0`). Negative-frequency bins share their positive twin's rate, so a
-/// mask built from the rates keeps a real waveform real. This is the single
-/// per-bin owner behind the KZK and cylindrical-KZK forward masks and the
-/// backward compensation gain (Szabo 1994, J. Acoust. Soc. Am. 96(1),
-/// 491–500, eq. 2).
-#[must_use]
-pub fn power_law_bin_rates(alpha0_np: f64, power: f64, nt: usize, dt: f64) -> Vec<f64> {
-    (0..nt)
-        .map(|k| {
-            if k == 0 {
-                0.0
-            } else {
-                alpha0_np * folded_frequency_hz(k, nt, dt).powf(power)
-            }
-        })
-        .collect()
-}
-
-/// Exact absorption sub-step mask `exp(−rate_k·step_length)` for per-bin
-/// rates from [`power_law_bin_rates`] (Np/m) over `step_length` (m).
-#[must_use]
-pub fn attenuation_mask(rates: &[f64], step_length: f64) -> Vec<f64> {
-    rates
-        .iter()
-        .map(|&rate| (-rate * step_length).exp())
-        .collect()
-}
-
-#[cfg(test)]
-mod tests;

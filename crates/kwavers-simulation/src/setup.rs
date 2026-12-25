@@ -46,7 +46,7 @@ impl SimulationSetup {
         // 1. Create Grid
         // DomainGridParameters has spacing, dimensions.
         // Grid::new(nx, ny, nz, dx, dy, dz)
-        let mut grid = Grid::new(
+        let grid = Grid::new(
             config.grid.dimensions[0],
             config.grid.dimensions[1],
             config.grid.dimensions[2],
@@ -54,7 +54,6 @@ impl SimulationSetup {
             config.grid.spacing[1],
             config.grid.spacing[2],
         )?;
-        grid.origin = config.grid.origin;
 
         // 2. Create Medium
         let medium = MediumBuilder::build(&config.medium, &grid)?;

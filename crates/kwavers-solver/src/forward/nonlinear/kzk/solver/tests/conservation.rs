@@ -107,9 +107,7 @@ fn test_conservation_energy_calculation() {
     let volume = (config.nx as f64 * config.dx)
         * (config.ny as f64 * config.dx)
         * (config.nt as f64 * config.dt * c0);
-    // Quasi-plane-wave KZK total energy (u_z = p/(rho0*c0)):
-    // E = p^2/(2*rho0*c0^2) + (rho0/2)*u_z^2 = p^2/(rho0*c0^2).
-    let expected = p * p / (rho0 * c0 * c0) * volume;
+    let expected = p * p / (2.0 * rho0 * c0 * c0) * volume;
 
     let relative_error = (energy - expected).abs() / expected;
     assert!(

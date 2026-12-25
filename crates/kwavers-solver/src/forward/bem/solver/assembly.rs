@@ -1,6 +1,6 @@
 use super::BemSolver;
 use crate::forward::bem::burton_miller::{
-    BurtonMillerAssembler, BurtonMillerConfig, Coupling, Discretisation,
+    AcousticSide, BurtonMillerAssembler, BurtonMillerConfig, Coupling, Discretisation,
 };
 use crate::forward::bem::gmres::ComplexSolve;
 use kwavers_core::error::KwaversResult;
@@ -83,7 +83,7 @@ impl BemSolver {
     /// Assemble the conventional boundary integral equation `H p = G q` at
     /// the mesh nodes, at [`super::BemConfig::wavenumber`].
     ///
-    /// The medium side comes from [`super::BemConfig::side`], the elements
+    /// The medium is inside the mesh (normals point out of it), the elements
     /// are continuous linear and collocated at the nodes, and the free term
     /// is the polyhedral solid-angle fraction from the rigid-body identity,
     /// all through [`BurtonMillerAssembler`] with α = 0. H and G are stored
@@ -112,7 +112,7 @@ impl BemSolver {
     pub(super) fn cbie_config(&self) -> BurtonMillerConfig {
         self.assembler_config()
             .with_coupling(Coupling::Cbie)
-            .with_side(self.config.side)
+            .with_side(AcousticSide::Interior)
             .with_discretisation(Discretisation::NodalLinear)
     }
 

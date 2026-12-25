@@ -29,8 +29,6 @@ pub(super) fn validate(
         Some("anti-aliasing filters")
     } else if source.u0.is_some() {
         Some("initial particle velocity")
-    } else if source.dp0dt.is_some() {
-        Some("initial pressure rate (dp0dt)")
     } else if source.u_tone.is_some() {
         Some("grid velocity tones")
     } else if source.p_mask.is_some()

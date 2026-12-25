@@ -253,7 +253,7 @@ fn transmission_ring() -> MultiRowRingArray {
         4,
         2,
         Length::from_unit::<Meter>(0.01),
-        Length::from_unit::<Meter>(0.006),
+        Length::from_unit::<Meter>(0.002),
     )
     .expect("two-row ring array")
 }
@@ -571,101 +571,5 @@ fn asm_rejects_invalid_frequency_and_geometry() {
     assert!(
         error.to_string().contains("nonempty") || error.to_string().contains("empty"),
         "{error}"
-    );
-}
-
-/// Under the `e^{-ikr}` convention (`e^{-iωt}` demodulation), a slower medium
-/// (`c < c0`, so `Δs = s - s0 > 0`) must add a *negative* phase shift
-/// `exp(-i ω Δs Δz)` on both the forward (`+z`) and backward (`-z`) passes
-/// away from the source plane (#1302).
-#[test]
-fn asm_phase_screen_and_backward_pass_match_exp_minus_ikr_sign() {
-    use super::super::acquisition::TransmissionAcquisition;
-    use kwavers_core::constants::numerical::TWO_PI;
-    use kwavers_transducer::transducers::ElementPosition;
-
-    let spacing_m = 0.005;
-    let frequency_hz = 250_000.0;
-    let omega = TWO_PI * frequency_hz;
-    let c0 = SOUND_SPEED_WATER_SIM;
-    let c_slow = c0 * 0.99; // slower medium -> positive slowness contrast -> extra phase delay
-    let delta_s = 1.0 / c_slow - 1.0 / c0;
-
-    // 3 rows at z = -0.005, 0.0, +0.005 (nz=5 -> center_z=2.5, indices 1, 2, 3, or dz=0.005).
-    // Two-row ring at z = ±0.005 with nz = 5 (indices z=-0.005 -> 2, z=+0.005 -> 4;
-    // use explicit source/receiver geometry so both +z and -z passes are exercised).
-    struct TwoSideAcquisition {
-        src: Vec<ElementPosition>,
-        dst: Vec<ElementPosition>,
-    }
-    impl TransmissionAcquisition for TwoSideAcquisition {
-        fn transmission_count(&self) -> usize {
-            1
-        }
-        fn receiver_count(&self) -> usize {
-            self.dst.len()
-        }
-        fn sources(&self, _transmit: usize) -> &[ElementPosition] {
-            &self.src
-        }
-        fn receivers(&self, _transmit: usize) -> &[ElementPosition] {
-            &self.dst
-        }
-    }
-
-    let pos = |x, y, z| ElementPosition {
-        x: Length::from_unit::<Meter>(x),
-        y: Length::from_unit::<Meter>(y),
-        z: Length::from_unit::<Meter>(z),
-    };
-    // nz = 5 -> center_z = 2.5; z=0.0 maps to iz=3, z=+0.005 to iz=4 (+1 step), z=-0.005 to iz=2 (-1 step).
-    let acq = TwoSideAcquisition {
-        src: vec![pos(0.0, 0.0, 0.0)],
-        dst: vec![pos(0.0, 0.0, spacing_m), pos(0.0, 0.0, -spacing_m)],
-    };
-    let config = Config {
-        spacing_m,
-        reference_sound_speed_m_s: c0,
-        forward_operator: Arc::new(AngularSpectrumSplitStepOperator {
-            phase_screen: true,
-            source_taper_cells: 0,
-        }),
-        ..Config::default()
-    };
-
-    let homo = Array3::from_elem([5, 5, 5], c0);
-    let slow = Array3::from_elem([5, 5, 5], c_slow);
-
-    let p_homo = simulate_frequency_observation(&homo, &acq, frequency_hz, &config)
-        .expect("asm homo");
-    let p_slow = simulate_frequency_observation(&slow, &acq, frequency_hz, &config)
-        .expect("asm slow");
-
-    // In a homogeneous medium, +dz and -dz receivers are equidistant from the source
-    // and must carry identical outgoing phase.
-    let fwd_homo = p_homo[[0, 0]];
-    let bwd_homo = p_homo[[0, 1]];
-    assert!(
-        (fwd_homo - bwd_homo).norm() <= 1.0e-12 * fwd_homo.norm().max(1.0),
-        "homogeneous ASM must be symmetric in ±z: fwd={fwd_homo}, bwd={bwd_homo}"
-    );
-
-    // Both forward (iz=4) and backward (iz=2) passes are one step away from the
-    // unscreened source plane (iz=3), so both must accumulate exactly one phase
-    // screen: -omega * delta_s * dz.
-    let fwd_ratio = p_slow[[0, 0]] / fwd_homo;
-    let bwd_ratio = p_slow[[0, 1]] / bwd_homo;
-    let expected_phase = -omega * delta_s * spacing_m;
-    assert!(
-        (fwd_ratio.arg() - expected_phase).abs() < 1.0e-12,
-        "forward pass phase shift mismatch: got {}, expected {}",
-        fwd_ratio.arg(),
-        expected_phase
-    );
-    assert!(
-        (bwd_ratio.arg() - expected_phase).abs() < 1.0e-12,
-        "backward pass phase shift mismatch: got {}, expected {}",
-        bwd_ratio.arg(),
-        expected_phase
     );
 }

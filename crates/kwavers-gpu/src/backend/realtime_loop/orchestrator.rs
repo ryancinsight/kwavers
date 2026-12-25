@@ -124,7 +124,7 @@ impl RealtimeSimulationOrchestrator {
         fields: &mut HashMap<String, LetoArray3<f64>>,
         t_start: f64,
         t_end: f64,
-        dt: f64,
+        mut dt: f64,
         grid: &Grid,
     ) -> KwaversResult<GpuRealtimeSimulationStatistics> {
         self.start_time = Some(Instant::now());

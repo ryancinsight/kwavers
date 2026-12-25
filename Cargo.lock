@@ -2016,9 +2016,9 @@ dependencies = [
 
 [[package]]
 name = "hyperion-transport"
-version = "0.3.1"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "75d25c3872ffeefa97845282f1952334376c00c4e39409eabdc883ff112c3b2a"
+checksum = "e388fba851d5719c9acb7d78cf52b0781c58896292d6808ca5b51e543010d5a2"
 dependencies = [
  "aequitas 0.5.0",
  "eunomia 0.12.1",
@@ -2849,7 +2849,6 @@ dependencies = [
  "kwavers-core",
  "kwavers-grid",
  "kwavers-math",
- "kwavers-signal",
  "leto 0.52.2",
  "leto-ops 0.52.0",
  "log",
@@ -6925,91 +6924,3 @@ checksum = "73ab332fe2f6680068f3582b16a24f90ad7096d5d39b974d1c0aff0125116f02"
 dependencies = [
  "simd-adler32",
 ]
-
-[[patch.unused]]
-name = "athena-core"
-version = "0.2.0"
-
-[[patch.unused]]
-name = "athena-leto"
-version = "0.2.0"
-
-[[patch.unused]]
-name = "eunomia"
-version = "0.9.0"
-
-[[patch.unused]]
-name = "iris-viz"
-version = "0.1.1"
-
-[[patch.unused]]
-name = "moirai-runtime"
-version = "0.9.0"
-
-[[patch.unused]]
-name = "moirai-webview"
-version = "0.2.0"
-
-[[patch.unused]]
-name = "mnemosyne-arena"
-version = "0.6.0"
-
-[[patch.unused]]
-name = "mnemosyne-backend"
-version = "0.6.0"
-
-[[patch.unused]]
-name = "mnemosyne-heap"
-version = "0.6.0"
-
-[[patch.unused]]
-name = "mnemosyne-memory"
-version = "0.9.0"
-
-[[patch.unused]]
-name = "mnemosyne-memory-core"
-version = "0.3.0"
-
-[[patch.unused]]
-name = "proteus-mat"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "gaia-mesh"
-version = "0.5.2"
-
-[[patch.unused]]
-name = "hermes-simd"
-version = "0.8.2"
-
-[[patch.unused]]
-name = "horae-time"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "asclepius"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "melinoe"
-version = "0.10.0"
-
-[[patch.unused]]
-name = "aequitas"
-version = "0.2.1"
-
-[[patch.unused]]
-name = "aequitas-python"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "hyperion"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "harmonia"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "themis-topology"
-version = "0.11.1"

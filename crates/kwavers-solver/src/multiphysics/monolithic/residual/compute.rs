@@ -7,21 +7,21 @@ use kwavers_field::UnifiedFieldType;
 use leto::Array3;
 
 impl MonolithicCoupler {
-    /// Compute the implicit multiphysics residual `F(u)`.
+    /// Compute residual F(u) = u − u_prev − Δt·R(u).
     ///
     /// Evaluates the implicit residual for the coupled acoustic-optical-thermal
     /// system. Each physics field occupies a contiguous block of `nx` rows in
     /// the flattened `Array3<f64>` with total shape
     /// `(n_fields * nx, ny, nz)`.
     ///
-    /// **Equations by field type:**
+    /// **Rate terms R(u) by field type:**
     ///
-    /// | Field | Residual `F(u) = 0` |
-    /// |-------|---------------------|
-    /// | Pressure | `(p^{n+1} − 2p^n + p^{n-1}) − Δt²·c²·∇²p^{n+1} − Δt·Γ·μ_a·I = 0` (uses `p^{n-1} = p^n` on step 0) |
-    /// | LightFluence | `(Φ − Φ^n) − Δt·c_light·(D·∇²Φ − μ_a·Φ) = 0` |
-    /// | Temperature | `(T − T^n) − Δt·(κ·∇²T + μ_a·I/(ρ·c_p) + α_ac·p²/(ρ·c·ρ·c_p)) = 0` |
-    /// | Other | `u − u^n = 0` |
+    /// | Field | R(u) |
+    /// |-------|------|
+    /// | Pressure | c²·∇²p + Γ·μ_a·I |
+    /// | LightFluence | D·∇²I − μ_a·I |
+    /// | Temperature | κ·∇²T + μ_a·I/(ρ·c_p) + α_ac·p²/(ρ·c·ρ·c_p) |
+    /// | Other | 0 |
     ///
     /// The assembly borrows field blocks from the stacked state and reuses one
     /// rate scratch buffer across rate-producing blocks. The flattened state
@@ -117,20 +117,6 @@ impl MonolithicCoupler {
             let res_slice = res_block
                 .as_mut_slice()
                 .expect("invariant: residual block is contiguous (leading-axis slice)");
-            if ft == UnifiedFieldType::Pressure {
-                if let Some(prev2) = self
-                    .pressure_prev2
-                    .as_ref()
-                    .filter(|p| p.shape() == [nx, ny, nz])
-                {
-                    let p_prev = field_block_view(u_prev, nx, block);
-                    for ((f_val, p_n), p_nm1) in
-                        res_slice.iter_mut().zip(p_prev.iter()).zip(prev2.iter())
-                    {
-                        *f_val += p_nm1 - p_n;
-                    }
-                }
-            }
             for (f_val, r_val) in res_slice.iter_mut().zip(rate.iter()) {
                 *f_val -= dt * r_val;
             }

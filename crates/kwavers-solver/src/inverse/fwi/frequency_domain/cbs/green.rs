@@ -9,9 +9,7 @@ use kwavers_core::constants::numerical::FOUR_PI;
 use kwavers_transducer::transducers::ElementPosition;
 
 pub(super) fn shifted_wavenumber(reference_wavenumber: f64, epsilon: f64) -> Complex64 {
-    // e^{+iωt} / e^{-iωt}-demodulation convention: k_s = sqrt(k0^2 - iε) has
-    // Re(k_s) > 0 and Im(k_s) < 0 so exp(-i k_s r) decays as r -> ∞.
-    Complex64::new(reference_wavenumber * reference_wavenumber, -epsilon).sqrt()
+    Complex64::new(reference_wavenumber * reference_wavenumber, epsilon).sqrt()
 }
 
 pub(super) fn shifted_outgoing_green(
@@ -24,7 +22,7 @@ pub(super) fn shifted_outgoing_green(
     let dy = source.y.in_unit::<Meter>() - receiver.y.in_unit::<Meter>();
     let dz = source.z.in_unit::<Meter>() - receiver.z.in_unit::<Meter>();
     let distance = (dx * dx + dy * dy + dz * dz).sqrt().max(min_distance_m);
-    -((Complex64::new(0.0, -1.0) * shifted_wavenumber * distance).exp() / (FOUR_PI * distance))
+    -((Complex64::new(0.0, 1.0) * shifted_wavenumber * distance).exp() / (FOUR_PI * distance))
 }
 
 pub(super) fn apply_shifted_green(
@@ -158,7 +156,7 @@ pub(crate) fn apply_shifted_green_adjoint_operator(
 pub enum GreenOperatorKind {
     /// Dense free-space outgoing Green convolution over the finite volume.
     DenseFreeSpace,
-    /// Pseudospectral inverse of `∇² + k0² - i epsilon`.
+    /// Pseudospectral inverse of `∇² + k0² + i epsilon`.
     SpectralPeriodic {
         /// Absorbing boundary policy applied as `W G W`.
         absorbing_boundary: AbsorbingBoundary,

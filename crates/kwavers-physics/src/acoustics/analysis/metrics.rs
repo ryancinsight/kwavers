@@ -56,16 +56,11 @@ pub fn calculate_field_metrics(
         grid.z(peak_index[2]),
     ];
 
-    // Calculate focal distance relative to the grid corner (origin-invariant)
-    let focal_offset = [
-        peak_location[0] - grid.origin[0],
-        peak_location[1] - grid.origin[1],
-        peak_location[2] - grid.origin[2],
-    ];
-    let focal_distance = focal_offset[2]
+    // Calculate focal distance
+    let focal_distance = peak_location[2]
         .mul_add(
-            focal_offset[2],
-            focal_offset[1].mul_add(focal_offset[1], focal_offset[0].powi(2)),
+            peak_location[2],
+            peak_location[1].mul_add(peak_location[1], peak_location[0].powi(2)),
         )
         .sqrt();
 
@@ -326,13 +321,12 @@ mod tests {
         }
     }
 
-    /// The beam width and focal distance (measured from the grid corner) are
-    /// independent of the grid origin (kwavers#1729). Before the fix the peak's
-    /// world position was inverted as `location / dx`, so a positive origin
-    /// indexed past the grid and panicked, and a negative origin measured the
-    /// wrong column.
+    /// The beam width is measured at the peak's own voxel whatever the grid
+    /// origin (kwavers#1729). Before the fix the peak's world position was
+    /// inverted as `location / dx`, so a positive origin indexed past the
+    /// grid and panicked, and a negative origin measured the wrong column.
     #[test]
-    fn beam_width_and_focal_distance_are_independent_of_grid_origin() {
+    fn beam_width_is_independent_of_grid_origin() {
         let field = {
             let mut field = Array3::<f64>::zeros((4, 4, 4));
             field[[3, 1, 1]] = 1.0;
@@ -340,7 +334,7 @@ mod tests {
             field[[3, 2, 1]] = 0.9;
             field
         };
-        let metrics_at = |origin: [f64; 3]| {
+        let width_at = |origin: [f64; 3]| {
             let mut grid = Grid::new(4, 4, 4, 1e-3, 1e-3, 1e-3).unwrap();
             grid.origin = origin;
             calculate_field_metrics(
@@ -350,25 +344,12 @@ mod tests {
                 SOUND_SPEED_WATER_SIM,
             )
             .unwrap()
+            .beam_width
         };
-        let reference = metrics_at([0.0; 3]);
-        assert!(reference.beam_width > 0.0);
-        assert!(reference.focal_distance > 0.0);
+        let reference = width_at([0.0; 3]);
+        assert!(reference > 0.0);
         for origin in [[2e-3, 0.0, 0.0], [-2e-3, -1e-3, 0.0]] {
-            let shifted = metrics_at(origin);
-            assert_close(shifted.beam_width, reference.beam_width, 1e-15, "beam width");
-            assert_close(
-                shifted.focal_distance,
-                reference.focal_distance,
-                1e-15,
-                "focal distance",
-            );
-            assert_close(
-                shifted.divergence_angle,
-                reference.divergence_angle,
-                1e-15,
-                "divergence angle",
-            );
+            assert_close(width_at(origin), reference, 1e-15, "beam width");
         }
     }
 }

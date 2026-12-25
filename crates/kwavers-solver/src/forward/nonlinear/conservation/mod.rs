@@ -136,29 +136,12 @@ pub struct ConservationTolerances {
 pub trait ConservationDiagnostics {
     /// Calculate total acoustic energy
     ///
-    /// For solvers with velocity tracking (`tracks_kinetic_energy() == true`):
     /// E = ∫∫∫ [ρ₀/2 |u|² + p²/(2ρ₀c₀²)] dV
-    ///
-    /// For pressure-only solvers (`tracks_kinetic_energy() == false`), this
-    /// returns potential energy only (`∫∫∫ p²/(2ρ₀c₀²) dV`), which is **not**
-    /// conserved on its own (e.g. a lossless pulse released from rest converts
-    /// 50% of its initial potential energy into kinetic energy; #1429).
     ///
     /// # Returns
     ///
-    /// Total (or potential-only) energy in Joules
+    /// Total energy in Joules
     fn calculate_total_energy(&self) -> f64;
-
-    /// Returns `true` when the solver tracks (or models) the kinetic energy
-    /// term `ρ₀/2 |u|²` in [`Self::calculate_total_energy`] and momentum in
-    /// [`Self::calculate_total_momentum`].
-    ///
-    /// Pressure-only formulations return `false` so
-    /// [`Self::check_all_conservation`] skips the non-conserved potential-only
-    /// energy check and unavailable momentum check (#1429).
-    fn tracks_kinetic_energy(&self) -> bool {
-        true
-    }
 
     /// Calculate total momentum
     ///
@@ -202,9 +185,6 @@ pub trait ConservationDiagnostics {
     /// Check all conservation laws
     ///
     /// Returns diagnostics for energy, momentum, and mass conservation.
-    /// For pressure-only solvers (`tracks_kinetic_energy() == false`), only
-    /// mass conservation is checked because potential energy alone is not
-    /// conserved and vector particle velocity is unavailable (#1429).
     fn check_all_conservation(
         &self,
         initial_energy: f64,
@@ -216,42 +196,35 @@ pub trait ConservationDiagnostics {
     ) -> Vec<ConservationDiagnostic> {
         let mut diagnostics = Vec::new();
 
-        if self.tracks_kinetic_energy() {
-            diagnostics.push(self.check_energy_conservation(
-                initial_energy,
-                step,
-                time,
-                tolerances,
-            ));
+        diagnostics.push(self.check_energy_conservation(initial_energy, step, time, tolerances));
 
-            let current_momentum = self.calculate_total_momentum();
-            let initial_momentum_mag = initial_momentum
-                .2
-                .mul_add(
-                    initial_momentum.2,
-                    initial_momentum
-                        .1
-                        .mul_add(initial_momentum.1, initial_momentum.0.powi(2)),
-                )
-                .sqrt();
-            let current_momentum_mag = current_momentum
-                .2
-                .mul_add(
-                    current_momentum.2,
-                    current_momentum
-                        .1
-                        .mul_add(current_momentum.1, current_momentum.0.powi(2)),
-                )
-                .sqrt();
-            diagnostics.push(ConservationDiagnostic::new(
-                NonlinearConservationLaw::Momentum,
-                initial_momentum_mag,
-                current_momentum_mag,
-                step,
-                time,
-                tolerances,
-            ));
-        }
+        let current_momentum = self.calculate_total_momentum();
+        let initial_momentum_mag = initial_momentum
+            .2
+            .mul_add(
+                initial_momentum.2,
+                initial_momentum
+                    .1
+                    .mul_add(initial_momentum.1, initial_momentum.0.powi(2)),
+            )
+            .sqrt();
+        let current_momentum_mag = current_momentum
+            .2
+            .mul_add(
+                current_momentum.2,
+                current_momentum
+                    .1
+                    .mul_add(current_momentum.1, current_momentum.0.powi(2)),
+            )
+            .sqrt();
+        diagnostics.push(ConservationDiagnostic::new(
+            NonlinearConservationLaw::Momentum,
+            initial_momentum_mag,
+            current_momentum_mag,
+            step,
+            time,
+            tolerances,
+        ));
 
         let current_mass = self.calculate_total_mass();
         diagnostics.push(ConservationDiagnostic::new(

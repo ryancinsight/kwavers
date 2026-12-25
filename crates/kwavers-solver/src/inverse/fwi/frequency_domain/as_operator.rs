@@ -96,18 +96,18 @@ impl AngularSpectrumSplitStepOperator {
         // Forward pass: source plane → deeper z.
         let mut field = source_plane.clone();
         for (iz, slot) in planes.iter_mut().enumerate().skip(source_z_index) {
+            if self.phase_screen {
+                apply_phase_screen(
+                    &mut field,
+                    slowness_s_per_m,
+                    iz,
+                    omega,
+                    reference_slowness,
+                    -dz,
+                )?;
+            }
             *slot = Some(field.clone());
             if iz + 1 < nz {
-                if self.phase_screen {
-                    apply_phase_screen(
-                        &mut field,
-                        slowness_s_per_m,
-                        iz,
-                        omega,
-                        reference_slowness,
-                        dz,
-                    )?;
-                }
                 propagate_plane(
                     &mut field,
                     &mut spectrum,
@@ -119,31 +119,30 @@ impl AngularSpectrumSplitStepOperator {
             }
         }
 
-        // Backward pass: source plane → shallower z (outgoing in -z, so
-        // distance from the source plane still increases by +dz per step).
+        // Backward pass: source plane → shallower z.
         let mut field = source_plane;
         for iz in (0..=source_z_index).rev() {
+            if iz < source_z_index && self.phase_screen {
+                apply_phase_screen(
+                    &mut field,
+                    slowness_s_per_m,
+                    iz,
+                    omega,
+                    reference_slowness,
+                    -dz,
+                )?;
+            }
             if planes[iz].is_none() {
                 planes[iz] = Some(field.clone());
             }
             if iz > 0 {
-                if self.phase_screen {
-                    apply_phase_screen(
-                        &mut field,
-                        slowness_s_per_m,
-                        iz,
-                        omega,
-                        reference_slowness,
-                        dz,
-                    )?;
-                }
-                // Propagate away from the source plane toward smaller z (+dz distance).
+                // Propagate upward by dz (negative z direction).
                 propagate_plane(
                     &mut field,
                     &mut spectrum,
                     &kx_axis,
                     &ky_axis,
-                    dz,
+                    -dz,
                     reference_wavenumber,
                 )?;
             }
@@ -207,11 +206,11 @@ fn build_source_plane(
                 let sy = source.y.in_unit::<Meter>();
                 let sz = source.z.in_unit::<Meter>();
                 let distance = ((x_m - sx).powi(2) + (y_m - sy).powi(2) + sz.powi(2)).sqrt();
-                // Cylindrical-wave Green function: exp(-ikr)/r (outgoing wave
-                // matching the e^{-iωt} DFT demodulation convention).
+                // Cylindrical-wave Green function: exp(ikr)/r (outward wave,
+                // unit amplitude at unit distance).
                 let min_distance = 0.5 * spacing_m;
                 let r = distance.max(min_distance);
-                value += Complex64::from_polar(1.0 / r, -wavenumber * r);
+                value += Complex64::from_polar(1.0 / r, wavenumber * r);
             }
             // Radial taper to suppress FFT wraparound.
             if taper_cells > 0 {
@@ -248,7 +247,7 @@ fn propagate_plane(
             let kz_sq = wavenumber.mul_add(wavenumber, -(kx * kx)) - ky * ky;
             if kz_sq >= 0.0 {
                 let kz = kz_sq.sqrt();
-                let phase = Complex64::from_polar(1.0, -kz * dz);
+                let phase = Complex64::from_polar(1.0, kz * dz);
                 spectrum[[ix, iy]] *= phase;
             } else {
                 // Evanescent waves decay away from the source plane regardless of dz sign.
@@ -288,7 +287,7 @@ fn apply_phase_screen(
                 )));
             }
             let contrast = slowness - reference_slowness;
-            let phase = Complex64::from_polar(1.0, -omega * contrast * dz);
+            let phase = Complex64::from_polar(1.0, omega * contrast * dz);
             field[[ix, iy]] *= phase;
         }
     }

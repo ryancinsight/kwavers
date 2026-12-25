@@ -42,7 +42,7 @@ mod tests;
 #[cfg(test)]
 mod validation_tests;
 
-use crate::forward::bem::burton_miller::{AcousticSide, BoundarySystem, Coupling, Discretisation};
+use crate::forward::bem::burton_miller::{BoundarySystem, Coupling, Discretisation};
 use crate::forward::bem::gmres::ComplexSolveWorkspace;
 use assembly::{Assembled, CbieMatrices};
 use kwavers_boundary::BemBoundaryManager;
@@ -65,12 +65,6 @@ pub struct BemConfig {
     /// [`Discretisation::DiscontinuousLinear`] collocation (cheaper assembly
     /// per unknown, first-order HBIE)
     pub discretisation: Discretisation,
-    /// Side of the closed boundary mesh holding the acoustic medium for
-    /// [`BemSolver::solve`] and [`BemSolver::assemble_system`]. Defaults to
-    /// [`AcousticSide::Interior`] for standalone interior CBIE solves; coupled
-    /// exterior solvers (such as `BemFemCoupler`) select
-    /// [`AcousticSide::Exterior`] (#2181).
-    pub side: AcousticSide,
     /// Relative residual tolerance of the GMRES solve
     pub tolerance: f64,
     /// Maximum GMRES (Krylov) iterations
@@ -89,7 +83,6 @@ impl Default for BemConfig {
             frequency: MHZ_TO_HZ,
             coupling: Coupling::Optimal,
             discretisation: Discretisation::GalerkinLinear,
-            side: AcousticSide::Interior,
             tolerance: 1e-8,
             max_iterations: 1000,
             use_direct_solver: false,

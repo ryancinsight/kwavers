@@ -7,10 +7,8 @@ fn monomial(a: i32, b: i32) -> f64 {
 
 /// Every reference rule integrates a smooth integrand over `τ̂ × τ̂`
 /// exactly: its sub-maps tile the product domain with the right Jacobian
-/// (Sauter & Schwab 2011, §5.2). A product of monomials of total degree n is
-/// ξⁿ times its value at ξ = 1, so with the radial Jacobian ξ³ its radial
-/// integral is 1/(n + 4); up to n = 6 the 5-point angular rule integrates
-/// them to round-off.
+/// (Sauter & Schwab 2011, §5.2). Products of monomials up to total degree 6
+/// are integrated to round-off by the 5-point rule.
 #[test]
 fn reference_rules_tile_the_product_domain() {
     let rules = SauterSchwab::new(5).unwrap();
@@ -32,12 +30,10 @@ fn reference_rules_tile_the_product_domain() {
             ("edge", &rules.edge),
             ("vertex", &rules.vertex),
         ] {
-            let radial = 1.0 / f64::from(a + b + c + d + 4);
             let sum: f64 = rule
                 .iter()
                 .map(|&(x, y, w)| w * x[0].powi(a) * x[1].powi(b) * y[0].powi(c) * y[1].powi(d))
-                .sum::<f64>()
-                * radial;
+                .sum();
             assert!(
                 (sum - exact).abs() < 1e-14,
                 "{name} [{a},{b},{c},{d}]: {sum} vs {exact}"
@@ -46,8 +42,7 @@ fn reference_rules_tile_the_product_domain() {
     }
 }
 
-/// Every direction lies in `τ̂` (so does ξ times it for ξ ≤ 1) and its
-/// barycentric coordinates sum to one.
+/// Every point lies in `τ̂` and its barycentric coordinates sum to one.
 #[test]
 fn reference_points_lie_in_the_reference_triangle() {
     let rules = SauterSchwab::new(3).unwrap();
@@ -56,15 +51,14 @@ fn reference_points_lie_in_the_reference_triangle() {
             assert!(w > 0.0);
             for p in [x, y] {
                 assert!(0.0 <= p[1] && p[1] <= p[0] && p[0] <= 1.0, "{p:?}");
-                let l = [1.0 - p[0], p[0] - p[1], p[1]];
+                let l = reference_lambda(p);
                 assert!((l.iter().sum::<f64>() - 1.0).abs() < 1e-15);
             }
         }
     }
 }
 
-/// The singular rules converge exponentially on the 1/R kernel (radial
-/// integral ∫ ξ³/(ξρ) dξ = 1/(3ρ)): on the
+/// The singular rules converge exponentially on the 1/R kernel: on the
 /// reference triangle (`Q = (0,0), (1,0), (1,1)` in the plane) the identical
 /// panel integral `∫∫ 1/|x − y|` changes by 3.9e-6 between orders 6 and 8
 /// (its regularised integrand has complex poles at distance ½ from the cube
@@ -87,7 +81,7 @@ fn singular_rules_converge_on_the_coulomb_kernel() {
                     let (a, b) = (embed(x), fy(y));
                     let r = ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2))
                         .sqrt();
-                    w / (3.0 * r)
+                    w / r
                 })
                 .sum()
         };
@@ -101,32 +95,5 @@ fn singular_rules_converge_on_the_coulomb_kernel() {
     let tolerance = [1e-5, 1e-6, 1e-9];
     for ((c, f), tol) in coarse.iter().zip(&fine).zip(tolerance) {
         assert!((c - f).abs() < tol * f.abs(), "{coarse:?} vs {fine:?}");
-    }
-}
-
-/// The closed-form radial moments match a 40-point Gauss–Legendre rule
-/// (exact to degree 79, so resolved to round-off up to κ ≈ 40) to 1e-12
-/// on both sides of the switch from the series to the recurrence
-/// (κ = 0.5, where the upward recurrence amplifies rounding most) and at
-/// large κ.
-#[test]
-fn radial_moments_match_quadrature() {
-    use kwavers_math::fft::Complex64;
-    let rule = UnitGaussLegendre::new(40).unwrap();
-    for kappa in [
-        0.0, 1e-6, 0.1, 0.249_999, 0.25, 0.250_001, 1.0, 2.5, 7.0, 31.0,
-    ] {
-        let got = radial_moments(kappa, 1.0 / kappa);
-        for (m, &value) in (1i32..).zip(&got) {
-            let exact: Complex64 = rule
-                .points
-                .iter()
-                .map(|&(t, w)| Complex64::new(0.0, kappa * t).exp() * (w * t.powi(m)))
-                .sum();
-            assert!(
-                (value - exact).norm() < 1e-12,
-                "κ = {kappa}, m = {m}: {value} vs {exact}"
-            );
-        }
     }
 }

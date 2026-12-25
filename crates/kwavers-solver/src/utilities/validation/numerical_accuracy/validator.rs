@@ -29,7 +29,7 @@ impl NumericalValidator {
         let dispersion_tests = self.validate_dispersion()?;
         let stability_tests = self.validate_stability()?;
         let boundary_tests = self.validate_boundaries()?;
-        let conservation_tests = Self::validate_conservation()?;
+        let conservation_tests = self.validate_conservation()?;
         let convergence_tests = ConvergenceResults {
             spatial_order: 2.0,
             temporal_order: 2.0,

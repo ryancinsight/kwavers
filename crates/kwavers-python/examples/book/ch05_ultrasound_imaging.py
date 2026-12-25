@@ -9,7 +9,7 @@ Figures produced:
   fig02: Plane-wave compounding SNR vs number of angles (Theorem 5.2)
   fig03: Doppler spectrum — contrast-agent Doppler with KM-derived scattering amplitude
   fig04: Photoacoustic signal — initial pressure and waveform (d'Alembert 1D solution)
-  fig05: Hemoglobin absorption spectra (HbO₂ and Hb, 680–940 nm, Prahl/OMLC)
+  fig05: Hemoglobin absorption spectra (HbO₂ and Hb, 680–940 nm, Prahl 1999)
   fig06: Shear-wave elastography — stiffness vs shear speed for tissue types
 
 Physics (pykwavers):
@@ -288,18 +288,29 @@ plt.close()
 
 print("[fig05] Hemoglobin absorption spectra")
 
-# Use the same natural m⁻¹/M spectra as the unmixing example in chapter 13.
-wavelengths_nm = np.arange(680.0, 941.0, 2.0)
-eps_HbO2 = kw.hbo2_molar_absorption(wavelengths_nm)
-eps_Hb = kw.hb_molar_absorption(wavelengths_nm)
+# Reference molar extinction coefficients (cm⁻¹/M) from Prahl 1999 tabulation
+# Sampling at discrete wavelengths for illustration
+wavelengths_nm = np.array([680, 700, 720, 740, 760, 780, 800, 820, 840, 860, 880, 900, 920, 940])
+
+# HbO₂ molar extinction coefficients [cm⁻¹ M⁻¹] × 10⁻³ (approximate literature values)
+eps_HbO2 = np.array([
+    0.343, 0.303, 0.258, 0.255, 0.266, 0.295, 0.350, 0.374, 0.354,
+    0.328, 0.313, 0.314, 0.296, 0.277
+])
+
+# Hb molar extinction [cm⁻¹ M⁻¹] × 10⁻³
+eps_Hb = np.array([
+    0.908, 0.804, 0.663, 0.547, 0.427, 0.348, 0.271, 0.232, 0.217,
+    0.208, 0.199, 0.194, 0.188, 0.183
+])
 
 fig, ax = plt.subplots(figsize=(7, 4.5))
-ax.semilogy(wavelengths_nm, eps_HbO2, "C3-o", ms=4, markevery=10, label="HbO₂ (oxygenated)")
-ax.semilogy(wavelengths_nm, eps_Hb, "C0-s", ms=4, markevery=10, label="Hb (deoxygenated)")
-ax.axvline(796.8, color="k", lw=0.8, ls=":", label="Crossover ≈ 797 nm")
+ax.semilogy(wavelengths_nm, eps_HbO2, "C3-o", ms=5, label="HbO₂ (oxygenated)")
+ax.semilogy(wavelengths_nm, eps_Hb, "C0-s", ms=5, label="Hb (deoxygenated)")
+ax.axvline(800, color="k", lw=0.8, ls=":", label="Isosbestic ≈ 800 nm")
 ax.set_xlabel("Wavelength (nm)")
-ax.set_ylabel("Natural molar absorption (m⁻¹ M⁻¹)")
-ax.set_title("Hemoglobin Absorption Spectra (Prahl/OMLC)\nNatural absorption per mole of tetramers per litre")
+ax.set_ylabel(r"Molar extinction $\varepsilon$ (cm⁻¹ M⁻¹ × 10⁻³)")
+ax.set_title("Hemoglobin Absorption Spectra (Prahl 1999)\nUsed for PA spectroscopic sO₂ estimation (Eq. 5.20)")
 ax.legend()
 ax.grid(True, which="both", ls=":", alpha=0.4)
 plt.tight_layout()
@@ -496,6 +507,6 @@ print(
     "  fig02_plane_wave_compounding.*  - SNR and frame rate vs compounding angles\n"
     "  fig03_doppler_spectrum.*        - IQ slow-time signal and Doppler spectrum\n"
     "  fig04_photoacoustic_signal.*    - PA initial pressure and surface waveform\n"
-    "  fig05_hemoglobin_spectra.*      - HbO2 and Hb molar absorption spectra\n"
+    "  fig05_hemoglobin_spectra.*      - HbO2 and Hb molar extinction spectra\n"
     "  fig06_shear_wave_elastography.* - Young's modulus vs shear wave speed\n"
 )

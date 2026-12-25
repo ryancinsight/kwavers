@@ -5,7 +5,6 @@ use leto::Array2;
 use moirai_parallel::{for_each_chunk_mut_enumerated_with, Adaptive};
 
 use super::CylindricalKZKConfig;
-use crate::forward::nonlinear::kzk::spectral_helpers::{attenuation_mask, power_law_bin_rates};
 #[derive(Debug)]
 pub(super) struct CylindricalAbsorption {
     config: CylindricalKZKConfig,
@@ -22,15 +21,44 @@ impl CylindricalAbsorption {
             config.alpha0,
             config.alpha_power,
         );
-        let rates = power_law_bin_rates(alpha0_np, config.alpha_power, config.nt, config.dt);
-        let h_mask_half = attenuation_mask(&rates, config.dz * 0.5);
-        let h_mask_full = attenuation_mask(&rates, config.dz);
+        let h_mask_half = Self::build_mask(
+            alpha0_np,
+            config.alpha_power,
+            config.nt,
+            config.dt,
+            config.dz * 0.5,
+        );
+        let h_mask_full = Self::build_mask(
+            alpha0_np,
+            config.alpha_power,
+            config.nt,
+            config.dt,
+            config.dz,
+        );
 
         Self {
             config: config.clone(),
             h_mask_half,
             h_mask_full,
         }
+    }
+
+    pub(super) fn build_mask(
+        alpha0_np: f64,
+        power: f64,
+        nt: usize,
+        dt: f64,
+        step_size: f64,
+    ) -> Vec<f64> {
+        let df = 1.0 / (nt as f64 * dt);
+        let mut mask = vec![1.0_f64; nt];
+        for (k, elem) in mask.iter_mut().enumerate().skip(1) {
+            let pos_k = if k <= nt / 2 { k } else { nt - k };
+            let freq_hz = pos_k as f64 * df;
+            let alpha = alpha0_np * freq_hz.powf(power);
+            *elem = (-alpha * step_size).exp();
+        }
+        mask
     }
 
     pub(super) fn apply(&mut self, pressure: &mut Array2<Complex64>, step_size: f64) {

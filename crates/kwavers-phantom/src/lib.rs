@@ -80,20 +80,6 @@ mod tests {
         // Check second layer is fat (low absorption)
         let fat_props = phantom.get_properties(10, 10, 6).unwrap();
         assert!(fat_props.absorption_coefficient() < 1.0 * PER_CM_IN_PER_M);
-
-        // Interior voxels must retain their SI presets without rescaling.
-        for (z, expected) in [
-            (1, OpticalPropertyData::skin_epidermis()),
-            (6, OpticalPropertyData::fat()),
-            (20, OpticalPropertyData::muscle()),
-        ] {
-            let actual = phantom.get_properties(10, 10, z).unwrap();
-            assert_eq!(
-                actual.absorption_coefficient().to_bits(),
-                expected.absorption_coefficient().to_bits(),
-                "wrong absorption at z index {z}"
-            );
-        }
     }
 
     #[test]

@@ -58,11 +58,11 @@ fn convergence_epsilon_bounds_potential_norm() {
 }
 
 #[test]
-fn shifted_potential_has_positive_imaginary_part() {
+fn shifted_potential_has_negative_imaginary_part() {
     let shifted = shifted_potential(&[2.0, -1.0], 3.0).unwrap();
 
-    assert_eq!(shifted[0], Complex64::new(2.0, 3.0));
-    assert_eq!(shifted[1], Complex64::new(-1.0, 3.0));
+    assert_eq!(shifted[0], Complex64::new(2.0, -3.0));
+    assert_eq!(shifted[1], Complex64::new(-1.0, -3.0));
 }
 
 #[test]

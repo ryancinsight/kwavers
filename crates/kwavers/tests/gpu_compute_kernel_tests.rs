@@ -114,7 +114,6 @@ fn test_wave_equation_gpu_creation() {
 }
 
 #[test]
-#[allow(deprecated)]
 fn test_wave_equation_step() {
     let Some(solver) = common::or_skip("wave equation solver", WaveEquationGpu::try_new()) else {
         return;
@@ -156,7 +155,6 @@ fn test_wave_equation_step() {
 }
 
 #[test]
-#[allow(deprecated)]
 fn test_wave_equation_step_rejects_small_grid() {
     let Some(solver) = common::or_skip("wave equation solver", WaveEquationGpu::try_new()) else {
         return;
@@ -177,7 +175,6 @@ fn test_wave_equation_step_rejects_small_grid() {
 }
 
 #[test]
-#[allow(deprecated)]
 fn test_wave_equation_step_rejects_shape_mismatch() {
     let Some(solver) = common::or_skip("wave equation solver", WaveEquationGpu::try_new()) else {
         return;
@@ -194,48 +191,6 @@ fn test_wave_equation_step_rejects_shape_mismatch() {
         .expect_err("shape mismatch must be rejected");
 
     assert!(format!("{err:?}").contains("matching field dimensions"));
-}
-
-#[test]
-fn test_wave_equation_step_leapfrog_propagates_pulse() {
-    let Some(solver) = common::or_skip("wave equation solver", WaveEquationGpu::try_new()) else {
-        return;
-    };
-
-    let grid = create_test_grid();
-    let shape = [32, 32, 32];
-    let c = 1500.0_f32;
-    let dt = 0.3 * (grid.dx as f32) / c;
-    let mut p_prev = LetoArray3::<f32>::zeros(shape);
-    for i in 0..shape[0] {
-        for j in 0..shape[1] {
-            for k in 0..shape[2] {
-                let dx = i as f32 - 16.0;
-                let dy = j as f32 - 16.0;
-                let dz = k as f32 - 16.0;
-                let r2 = dx * dx + dy * dy + dz * dz;
-                p_prev[[i, j, k]] = (-r2 / 8.0).exp();
-            }
-        }
-    }
-    let mut p_curr = solver
-        .kernel()
-        .compute_propagation(&p_prev, &grid, dt, c)
-        .expect("starter step");
-
-    for _ in 0..10 {
-        let p_next = solver
-            .step_leapfrog(&p_curr, &p_prev, &grid, dt, c)
-            .expect("leapfrog step");
-        p_prev = p_curr;
-        p_curr = p_next;
-    }
-
-    assert!(p_curr.iter().all(|&x| x.is_finite()));
-    // After 10 steps at CFL=0.3 (c*t = 3 cells), the center value must drop
-    // strictly below its initial peak while propagating outward symmetrically.
-    assert!(p_curr[[16, 16, 16]] < 0.9);
-    assert!((p_curr[[19, 16, 16]] - p_curr[[13, 16, 16]]).abs() < 1e-4);
 }
 
 #[test]

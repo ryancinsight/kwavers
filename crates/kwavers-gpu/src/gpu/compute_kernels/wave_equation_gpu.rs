@@ -110,9 +110,6 @@ where
     /// # Errors
     /// - Returns `KwaversError::InvalidInput` if the precondition for invalid or out-of-range input parameters is violated.
     /// - Propagates any `KwaversError` returned by called functions.
-    #[deprecated(
-        note = "Uses the single-level zero-velocity starter, a scalar |∇p| velocity update, and domain-mean c/ρ; use `WaveEquationGpu::step_leapfrog` for multi-step propagation or `pstd_gpu` for heterogeneous pressure-velocity fields (#1259)."
-    )]
     pub fn step(
         &self,
         pressure: &LetoArray3<f32>,

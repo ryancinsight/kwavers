@@ -157,7 +157,6 @@ fn main() {
         let source = GridSource {
             p0: None,
             u0: None,
-            dp0dt: None,
             p_mask: Some(p_mask),
             p_signal: Some(wavelet(0)),
             p_mode: SourceMode::Additive,

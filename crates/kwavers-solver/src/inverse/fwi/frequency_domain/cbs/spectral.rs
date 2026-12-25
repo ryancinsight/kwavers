@@ -6,8 +6,8 @@
 //! diagonal in the Fourier basis:
 //!
 //! ```text
-//! (∇² + k0² - iε) u = q
-//! û(k) = q̂(k) / (k0² - iε - |k|²)
+//! (∇² + k0² + iε) u = q
+//! û(k) = q̂(k) / (k0² + iε - |k|²)
 //! ```
 //!
 //! The inverse transform in `math::fft` is normalized, so the implementation is
@@ -219,7 +219,7 @@ fn spectral_denominator(
             reference_sound_speed_m_s,
         ),
     };
-    Complex64::new(real, -epsilon)
+    Complex64::new(real, epsilon)
 }
 
 fn angular_mode(index: usize, count: usize, spacing_m: f64) -> f64 {

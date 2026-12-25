@@ -280,7 +280,6 @@ pub fn generate_kzk_acoustic_field(
         sponge_fraction: None,
         frequency,
         speed_map: None,
-        ..KZKConfig::default()
     };
 
     // Attempt to create the complex KZK solver.  If validation fails (e.g.,
@@ -387,7 +386,6 @@ fn generate_kzk_collimated(
         sponge_fraction: None,
         frequency,
         speed_map: None,
-        ..KZKConfig::default()
     };
 
     let mut solver = KZKSolver::new(config).map_err(|e| {

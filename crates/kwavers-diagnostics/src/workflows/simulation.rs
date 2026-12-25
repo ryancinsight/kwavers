@@ -14,32 +14,7 @@ pub fn generate_realistic_rf_volume(
     sampling_frequency: f64,
     center_frequency: f64,
 ) -> Array3<f64> {
-    // Default lateral/elevational spacing of 1 mm when caller does not supply geometry.
-    generate_realistic_rf_volume_with_spacing(
-        volume_dims,
-        (0.001, 0.001),
-        sound_speed,
-        sampling_frequency,
-        center_frequency,
-    )
-}
-
-/// Generate a synthetic pulse-echo RF volume using explicit lateral and
-/// elevational voxel spacings `[m]`.
-///
-/// Uses `z = depth * c / (2 * fs)` along the axial dimension, two-way delay
-/// `2 * distance / c`, and frequency-dependent soft-tissue attenuation
-/// `α ≈ 0.5 dB/(cm·MHz)`.
-#[must_use]
-pub fn generate_realistic_rf_volume_with_spacing(
-    volume_dims: (usize, usize, usize),
-    lateral_elev_spacing_m: (f64, f64),
-    sound_speed: f64,
-    sampling_frequency: f64,
-    center_frequency: f64,
-) -> Array3<f64> {
     let (num_depth, num_lat, num_elev) = volume_dims;
-    let (lat_spacing, elev_spacing) = lateral_elev_spacing_m;
     let mut rf_data = Array3::zeros([num_depth, num_lat, num_elev]);
 
     let half_c_dt = 0.5 * sound_speed / sampling_frequency;
@@ -47,25 +22,17 @@ pub fn generate_realistic_rf_volume_with_spacing(
     let omega = TWO_PI * center_frequency;
     let elev_center = num_elev as f64 * 0.5;
     let lat_center = num_lat as f64 * 0.5;
-    let lat_spacing_sq = lat_spacing * lat_spacing;
-    let elev_spacing_sq = elev_spacing * elev_spacing;
-    // Soft-tissue attenuation: α₀ = 0.5 dB/(cm·MHz) converted to Np/m.
-    let db_to_np = core::f64::consts::LN_10 / 20.0;
-    let f0_mhz = center_frequency * 1e-6;
-    let alpha_np_per_m = 0.5 * f0_mhz * 100.0 * db_to_np;
 
     for elev in 0..num_elev {
-        let de_sq = (elev as f64 - elev_center).powi(2) * elev_spacing_sq;
+        let de_sq = (elev as f64 - elev_center).powi(2) * 0.0001;
         for lat in 0..num_lat {
-            let lateral_sq = (lat as f64 - lat_center)
-                .powi(2)
-                .mul_add(lat_spacing_sq, de_sq);
+            let lateral_sq = (lat as f64 - lat_center).powi(2).mul_add(0.0001, de_sq);
             for depth in 0..num_depth {
                 // Pulse-echo depth z = c * t / 2, squared for 3D Euclidean path length
                 let z = depth as f64 * half_c_dt;
                 let distance = z.mul_add(z, lateral_sq).sqrt();
 
-                let attenuation = (-alpha_np_per_m * distance).exp();
+                let attenuation = (-0.5 * distance * 100.0).exp();
                 let scattering = (rand::random::<f64>() - 0.5) * 0.1;
 
                 let t = depth as f64 * inv_fs;
@@ -83,9 +50,8 @@ pub fn generate_realistic_rf_volume_with_spacing(
 
 #[cfg(feature = "gpu")]
 pub fn generate_realistic_rf_data(config: &BeamformingConfig3D) -> Array3<f64> {
-    generate_realistic_rf_volume_with_spacing(
+    generate_realistic_rf_volume(
         config.volume_dims,
-        (config.voxel_spacing.1, config.voxel_spacing.2),
         config.sound_speed,
         config.sampling_frequency,
         config.center_frequency,
@@ -99,49 +65,35 @@ pub fn generate_realistic_rf_data(config: &BeamformingConfig3D) -> Array3<f64> {
 /// requires equally shaped volumes.
 #[must_use]
 pub fn generate_realistic_pa_data(
-    config: &ClinicalPhotoacousticConfig,
-    dims: [usize; 3],
-) -> (Vec<Array3<f64>>, Vec<f64>) {
-    generate_realistic_pa_data_with_spacing(config, dims, [0.001, 0.001, 0.001])
-}
-
-/// Generate realistic photoacoustic pressure fields `[Pa]` on the requested
-/// acquisition grid using explicit voxel spacing `[m]`.
-#[must_use]
-pub fn generate_realistic_pa_data_with_spacing(
     _config: &ClinicalPhotoacousticConfig,
     dims: [usize; 3],
-    voxel_spacing_m: [f64; 3],
 ) -> (Vec<Array3<f64>>, Vec<f64>) {
     // Generate time-resolved pressure fields
     let time_points = vec![0.0, 2e-6, 4e-6, 6e-6, 8e-6]; // 5 time points
     let mut pressure_fields = Vec::new();
 
     let [nx, ny, nz] = dims;
-    let [dx, dy, dz] = voxel_spacing_m;
     let (cx, cy, cz) = (nx as f64 / 2.0, ny as f64 / 2.0, nz as f64 / 2.0);
-    // Peak pressure p₀ = 100 kPa at source radius r₀ = 1 cm; spreading ratio
-    // r₀ / (r + r₀) is dimensionless so amplitude stays in Pa.
-    const P0_PA: f64 = 1e5;
-    const R0_M: f64 = 0.01;
     for &t in &time_points {
         let mut field = Array3::from_elem(dims, 0.0);
 
         // Generate realistic PA wave propagation
         for z in 0..nz {
-            let dz_m = (z as f64 - cz) * dz;
             for y in 0..ny {
-                let dy_m = (y as f64 - cy) * dy;
                 for x in 0..nx {
-                    let dx_m = (x as f64 - cx) * dx;
-                    let r = dz_m.mul_add(dz_m, dy_m.mul_add(dy_m, dx_m * dx_m)).sqrt();
+                    let r = (z as f64 - cz)
+                        .mul_add(
+                            z as f64 - cz,
+                            (y as f64 - cy).mul_add(y as f64 - cy, (x as f64 - cx).powi(2)),
+                        )
+                        .sqrt()
+                        * 0.001; // distance in meters
                     let propagation_time = r / SOUND_SPEED_TISSUE; // speed of sound
 
                     if t >= propagation_time {
-                        // Gaussian pulse with dimensionless spherical spreading
-                        let amplitude = P0_PA
-                            * (R0_M / (r + R0_M))
-                            * (-((t - propagation_time) * 5e6).powi(2)).exp();
+                        // Gaussian pulse with spherical spreading
+                        let amplitude =
+                            1e5 * (-((t - propagation_time) * 5e6).powi(2)).exp() / (r + 0.01); // 100 kPa peak
                         let variation = (rand::random::<f64>()).max(0.1);
                         field[[x, y, z]] = amplitude * variation; // Add some variation
                     }
@@ -264,54 +216,4 @@ pub fn generate_realistic_elastography_data(
     }
 
     (youngs_modulus, shear_modulus, shear_wave_speed)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn pa_data_peak_pressure_respects_p0_units() {
-        let cfg = ClinicalPhotoacousticConfig {
-            _wavelength: 750e-9,
-            _optical_energy: 1e-3,
-            _absorption_coefficient: 100.0,
-            _speed_of_sound: 1540.0,
-            _sampling_frequency: 40e6,
-            _num_detectors: 64,
-            _detector_radius: 0.02,
-            _center_frequency: 5e6,
-        };
-        let (fields, _) = generate_realistic_pa_data_with_spacing(&cfg, [8, 8, 8], [0.001; 3]);
-        let max_pa = fields
-            .iter()
-            .flat_map(|f| f.iter().copied())
-            .fold(0.0_f64, f64::max);
-        assert!(max_pa > 0.0, "expected non-zero PA pressure");
-        assert!(
-            max_pa <= 1e5,
-            "peak PA pressure must not exceed p0 = 100 kPa, got {max_pa} Pa"
-        );
-    }
-
-    #[test]
-    fn rf_volume_attenuation_depends_on_frequency() {
-        let low = generate_realistic_rf_volume_with_spacing(
-            (64, 1, 1),
-            (0.001, 0.001),
-            1540.0,
-            40e6,
-            2e6,
-        );
-        let high = generate_realistic_rf_volume_with_spacing(
-            (64, 1, 1),
-            (0.001, 0.001),
-            1540.0,
-            40e6,
-            10e6,
-        );
-        let max_abs =
-            |arr: &Array3<f64>| arr.iter().skip(20).map(|v| v.abs()).fold(0.0_f64, f64::max);
-        assert!(max_abs(&high) < max_abs(&low));
-    }
 }

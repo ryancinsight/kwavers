@@ -1,51 +1,48 @@
-//! Tabulated haemoglobin absorption, Grüneisen parameters, photoacoustic
-//! sphere signals, axial resolution and spectroscopic unmixing (chapter 13).
+//! Photoacoustic physics for book chapter ch13.
+//!
+//! Covers: haemoglobin molar absorption spectra (piecewise-linear interpolation
+//! of Prahl 1999 tabulated data), Grüneisen parameter of water vs temperature,
+//! far-field PA sphere pressure signal, axial resolution, and least-squares
+//! spectroscopic unmixing.
 
-use aequitas::systems::si::units::PerMeter;
-use hyperion::coefficient::{ExtinctionSpectrum, DEOXYHEMOGLOBIN, OXYHEMOGLOBIN};
+/// Converts Prahl (1999) decadic molar extinction `[cm⁻¹ / (mol/L)]` to the
+/// Napierian (natural-log) molar absorption coefficient `[m⁻¹ / (mol/L)]` so
+/// that `μ_a = ε · c [mol/L]` yields `[m⁻¹]` for `I = I₀ exp(−μ_a x)`.
+const CM_INV_M_DECADIC_TO_M_INV_M_NATURAL: f64 = 100.0 * std::f64::consts::LN_10;
 
-/// Natural molar absorption of oxyhaemoglobin (HbO₂), in m⁻¹ per mol/L.
+// ─── Absorption spectra ───────────────────────────────────────────────────────
+
+/// Molar absorption coefficient of oxyhaemoglobin (HbO₂) vs wavelength.
 ///
-/// [Prahl's OMLC table](https://omlc.org/spectra/hemoglobin/summary.html)
-/// reports **decadic** extinction ε in cm⁻¹/M per haemoglobin tetramer.
-/// Hyperion converts once to k = 100 ln(10) ε. With c in mol/L and z in m,
-/// μₐ = k c and transmission = exp(−μₐ z). No extra heme factor applies.
+/// Returns `[m⁻¹ per mol/L]` (Napierian), so the absorption coefficient is:
+/// ```text
+/// μ_a = ε_HbO2(λ) · c_HbO2 [mol/L]   [m⁻¹]
+/// ```
+/// Uses piecewise-linear interpolation of the Prahl (1999) tabulated decadic
+/// extinction data scaled by `100 · ln(10)`, valid for λ ∈ [650, 1000] nm.
 ///
-/// Linear interpolation on the 2 nm grid from 650 to 1000 nm. Finite
-/// wavelengths outside this interval clamp to the nearest endpoint.
-/// Non-finite samples yield NaN. Output order and length match the input.
+/// # Reference
+/// Prahl S. (1999) <https://omlc.org/spectra/hemoglobin/>, accessed 2024.
 #[must_use]
 pub fn hbo2_molar_absorption(wavelength_nm: &[f64]) -> Vec<f64> {
-    molar_absorption(wavelength_nm, OXYHEMOGLOBIN)
-}
-
-/// Natural molar absorption of deoxyhaemoglobin (Hb), in m⁻¹ per mol/L.
-///
-/// See [`hbo2_molar_absorption`] for the tetramer convention, interpolation
-/// and handling of out-of-band and non-finite inputs.
-#[must_use]
-pub fn hb_molar_absorption(wavelength_nm: &[f64]) -> Vec<f64> {
-    molar_absorption(wavelength_nm, DEOXYHEMOGLOBIN)
-}
-
-#[inline]
-fn molar_absorption(wavelength_nm: &[f64], species: ExtinctionSpectrum) -> Vec<f64> {
     wavelength_nm
         .iter()
-        .map(|&nm| {
-            let nm = if (650.0..=1000.0).contains(&nm) {
-                nm
-            } else if nm.is_finite() {
-                nm.clamp(650.0, 1000.0)
-            } else {
-                return f64::NAN;
-            };
-            // Evaluate at 1 M so the typed absorption is numerically k in m⁻¹/M.
-            species
-                .absorption_at_one_molar(nm)
-                .expect("650–1000 nm and 1 M are inside Hyperion's domain")
-                .in_unit::<PerMeter>()
-        })
+        .map(|&lam| hbo2_poly(lam) * CM_INV_M_DECADIC_TO_M_INV_M_NATURAL)
+        .collect()
+}
+
+/// Molar absorption coefficient of deoxyhaemoglobin (Hb) vs wavelength.
+///
+/// Same units (`[m⁻¹ per mol/L]`, Napierian) and validity range as
+/// [`hbo2_molar_absorption`].
+///
+/// # Reference
+/// Prahl S. (1999) <https://omlc.org/spectra/hemoglobin/>.
+#[must_use]
+pub fn hb_molar_absorption(wavelength_nm: &[f64]) -> Vec<f64> {
+    wavelength_nm
+        .iter()
+        .map(|&lam| hb_poly(lam) * CM_INV_M_DECADIC_TO_M_INV_M_NATURAL)
         .collect()
 }
 
@@ -290,10 +287,7 @@ pub fn pa_axial_resolution(bandwidth_hz: f64, c: f64) -> f64 {
 ///   of length `n_chrom`
 /// * `measurements` – absorption measurements b `n_wav`
 ///
-/// Returns concentration vector x `n_chrom`. For tetramer mol/L use the
-/// natural m⁻¹/M columns above and measurements in m⁻¹. Convert initial
-/// pressure to μₐ by dividing by Γ and the local fluence at each wavelength
-/// before solving. No unit conversion is performed inside the solver.
+/// Returns concentration vector x `n_chrom`.
 ///
 /// # Panics
 ///
@@ -344,9 +338,7 @@ pub struct SpectroscopicUnmixingSweep {
 
 /// Compute deterministic HbO₂/Hb spectroscopic-unmixing curves.
 ///
-/// For each true saturation `s`, the synthetic total is 1 M and the
-/// concentration vector is `[s, 1-s]` M. A common scale on both columns
-/// cancels from sO₂, so this sweep alone cannot validate absolute units.
+/// For each true saturation `s`, the concentration vector is `[s, 1-s]`.
 /// Measurements are `E·c` at the two supplied wavelengths, optionally perturbed
 /// by the deterministic book fixture
 /// `perturbation * max(PA) * [sin(2πs), cos(2πs)]`. Negative concentration
@@ -419,6 +411,79 @@ pub fn spectroscopic_unmixing_so2_sweep(
 }
 
 // ─── Internal helpers ─────────────────────────────────────────────────────────
+
+/// Linearly interpolate a tabulated spectrum `(wavelength_nm, extinction)` sorted ascending.
+fn interp_spectrum(table: &[(f64, f64)], lam_nm: f64) -> f64 {
+    if lam_nm <= table[0].0 {
+        return table[0].1;
+    }
+    let last = table.len() - 1;
+    if lam_nm >= table[last].0 {
+        return table[last].1;
+    }
+    for w in table.windows(2) {
+        let (x0, y0) = w[0];
+        let (x1, y1) = w[1];
+        if lam_nm <= x1 {
+            let t = (lam_nm - x0) / (x1 - x0);
+            return y0 + t * (y1 - y0);
+        }
+    }
+    table[last].1
+}
+
+/// HbO₂ molar extinction coefficient [cm⁻¹/M], Prahl (1999) tabulation over 650–1000 nm.
+fn hbo2_poly(lam_nm: f64) -> f64 {
+    const TABLE: &[(f64, f64)] = &[
+        (650.0, 368.0),
+        (660.0, 319.6),
+        (680.0, 277.6),
+        (700.0, 290.0),
+        (720.0, 348.0),
+        (740.0, 446.0),
+        (760.0, 586.0),
+        (780.0, 710.0),
+        (800.0, 816.0),
+        (820.0, 916.0),
+        (840.0, 1022.0),
+        (850.0, 1058.0),
+        (880.0, 1154.0),
+        (900.0, 1198.0),
+        (920.0, 1222.0),
+        (940.0, 1214.0),
+        (960.0, 1168.0),
+        (980.0, 1098.0),
+        (1000.0, 1024.0),
+    ];
+    interp_spectrum(TABLE, lam_nm)
+}
+
+/// Deoxy-Hb molar extinction coefficient [cm⁻¹/M], Prahl (1999) tabulation over 650–1000 nm.
+fn hb_poly(lam_nm: f64) -> f64 {
+    const TABLE: &[(f64, f64)] = &[
+        (650.0, 3750.1),
+        (660.0, 3226.6),
+        (680.0, 2407.9),
+        (700.0, 1794.3),
+        (720.0, 1325.9),
+        (740.0, 1115.9),
+        (756.0, 1548.5),
+        (760.0, 1548.5),
+        (780.0, 1075.4),
+        (800.0, 761.7),
+        (820.0, 693.8),
+        (840.0, 692.4),
+        (850.0, 691.3),
+        (880.0, 726.4),
+        (900.0, 761.8),
+        (920.0, 778.1),
+        (940.0, 693.4),
+        (960.0, 563.0),
+        (980.0, 429.7),
+        (1000.0, 206.7),
+    ];
+    interp_spectrum(TABLE, lam_nm)
+}
 
 fn gaussian_absorber_pressure(
     depth_m: f64,

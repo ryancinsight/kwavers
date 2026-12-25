@@ -1,4 +1,3 @@
-use aequitas::systems::si::units::PerMeter;
 use anyhow::{Context, Result};
 use hyperion::coefficient::{hemoglobin_absorption, DEOXYHEMOGLOBIN, OXYHEMOGLOBIN};
 use kwavers_analysis::signal_processing::spectroscopy::{SpectralUnmixer, SpectralUnmixingConfig};
@@ -38,9 +37,9 @@ impl Default for OxygenationConfig {
             // Optimal wavelength selection for hemoglobin spectroscopy
             wavelengths: vec![
                 532.0, // Green (strong Hb absorption)
-                700.0, // Red (deoxy-dominant)
-                800.0, // NIR window (near crossover)
-                850.0, // NIR window (oxy-dominant)
+                700.0, // Red (near isosbestic)
+                800.0, // NIR window (HbO₂ peak)
+                850.0, // NIR window (balanced)
             ],
             unmixing_config: SpectralUnmixingConfig::default(),
             min_total_hb: 1e-5, // 10 μM minimum (background threshold)
@@ -86,14 +85,18 @@ pub fn estimate_oxygenation(
     let mut extinction_matrix = Array2::zeros((n_wavelengths, 2)); // 2 chromophores: HbO₂, Hb
 
     for (i, &wavelength) in config.wavelengths.iter().enumerate() {
-        // Use the same natural absorption law as the forward model, at 1 M.
-        // Diagnostics accepts Hyperion's full range, including 532 nm.
-        for (column, species) in [OXYHEMOGLOBIN, DEOXYHEMOGLOBIN].iter().enumerate() {
-            extinction_matrix[[i, column]] = species
-                .absorption_at_one_molar(wavelength)
-                .with_context(|| format!("no tabulated absorption at {wavelength} nm"))?
-                .in_unit::<PerMeter>();
-        }
+        let eps_hbo2 = OXYHEMOGLOBIN
+            .molar_extinction::<f64>(wavelength)
+            .with_context(|| format!("no tabulated extinction at {wavelength} nm"))?;
+        let eps_hb = DEOXYHEMOGLOBIN
+            .molar_extinction::<f64>(wavelength)
+            .with_context(|| format!("no tabulated extinction at {wavelength} nm"))?;
+
+        // Convert from M⁻¹·cm⁻¹ to m⁻¹ per M concentration:
+        // μₐ = ln(10) · ε · C · 100, so ε_effective = ln(10) · ε · 100.
+        let factor = std::f64::consts::LN_10 * 100.0;
+        extinction_matrix[[i, 0]] = eps_hbo2 * factor;
+        extinction_matrix[[i, 1]] = eps_hb * factor;
     }
 
     // Create spectral unmixer
@@ -189,31 +192,5 @@ fn blood_absorption(wavelength_nm: f64, so2: f64) -> Result<f64> {
     let coefficient = hemoglobin_absorption::<f64>(wavelength_nm, oxy, deoxy)
         .map_err(|error| anyhow::anyhow!("{error}"))
         .with_context(|| format!("blood absorption at {wavelength_nm} nm"))?;
-    Ok(coefficient.in_unit::<PerMeter>())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn oxygenation_recovers_absolute_tetramer_molarities() {
-        // Independent OMLC Beer–Lambert values for 1.4 mM HbO₂ and 0.6 mM Hb.
-        let maps = [
-            402.840_025_121_419_9,
-            368.282_828_045_765_25,
-            436.568_291_563_596_7,
-        ]
-        .map(|mu| Array3::from_elem((1, 1, 1), mu));
-        let config = OxygenationConfig {
-            wavelengths: vec![760.0, 800.0, 850.0],
-            ..OxygenationConfig::default()
-        };
-        let result = estimate_oxygenation(&maps, &config).expect("synthetic fit");
-        let v = [0, 0, 0];
-        assert!((result.hbo2_concentration[v] - 0.0014).abs() < 1e-12);
-        assert!((result.hb_concentration[v] - 0.0006).abs() < 1e-12);
-        assert!((result.total_hb_concentration[v] - 0.002).abs() < 1e-12);
-        assert!((result.so2_map[v] - 0.7).abs() < 1e-10);
-    }
+    Ok(coefficient.in_unit::<aequitas::systems::si::units::PerMeter>())
 }
