@@ -10,18 +10,16 @@
 //! ```
 //!
 //! Kinetic energy is not tracked here because the Westervelt FDTD stores only
-//! the scalar pressure field. The potential-energy proxy is sufficient for
-//! detecting non-physical growth (instability) or excessive decay (over-damping).
+//! the scalar pressure field; `calculate_total_energy` therefore reports only
+//! the potential part `∫ p²/(2ρ₀c₀²) dV` (for a lossless pulse released from
+//! rest, half the energy converts to kinetic energy; see #1429).
 //!
 //! ## Acoustic momentum
 //!
-//! Linear-acoustic momentum density `g = ρ₀·u` where `u ≈ ∇Ψ` and `Ψ` is the
-//! velocity potential. From the linearized momentum equation `ρ₀·∂u/∂t = −∇p`,
-//! the time-integrated gradient gives `ρ₀·u ≈ −∫∇p dt`. For a single time step,
-//! the central-difference estimate of `u` at the current instant is
-//! `u ≈ ∇Ψ ≈ (1/ρ₀)·∇p / (iω)` (frequency domain). Here we track the
-//! instantaneous pressure-gradient components as a proxy for detecting asymmetric
-//! wave distortion.
+//! Momentum density `g = ρ₀·u` requires a vector particle velocity `u`, which
+//! is not stored in this pressure-only formulation. `calculate_total_momentum`
+//! returns `(0.0, 0.0, 0.0)` instead of the former telescoping `∫ ρ₀∇p dV`
+//! proxy (#1429).
 //!
 //! ## Acoustic mass perturbation
 //!
