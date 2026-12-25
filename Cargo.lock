@@ -2849,6 +2849,7 @@ dependencies = [
  "kwavers-core",
  "kwavers-grid",
  "kwavers-math",
+ "kwavers-signal",
  "leto 0.52.2",
  "leto-ops 0.52.0",
  "log",
