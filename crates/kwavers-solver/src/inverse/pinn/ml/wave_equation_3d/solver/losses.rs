@@ -337,7 +337,8 @@ where
         ))?))?;
 
         let ic_loss_raw = if let Some(v_ic_var) = v_ic {
-            let du_dt = self.compute_temporal_derivative_at_t0(x_ic, y_ic, z_ic, t_ic)?;
+            let t_span = (t_hi - t_lo).max(0.0_f32);
+            let du_dt = self.compute_temporal_derivative_at_t0(x_ic, y_ic, z_ic, t_ic, t_span)?;
             let ic_vel_diff = be(coeus_autograd::sub(&du_dt, v_ic_var))?;
             let ic_vel_loss = be(coeus_autograd::mean(&be(coeus_autograd::mul(
                 &ic_vel_diff,
