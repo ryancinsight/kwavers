@@ -41,6 +41,9 @@ pub struct Source {
     /// Initial pressure distribution (for p0 / IVP sources)
     pub(crate) initial_pressure: Option<Array3<f64>>,
     pub(crate) initial_velocity: Option<(Array3<f64>, Array3<f64>, Array3<f64>)>,
+    /// Deferred initial pressure time-derivative (evaluated inside solver
+    /// construction with exact `cos(c₀|k|Δt/2)` time staggering).
+    pub(crate) dp0dt: Option<kwavers_source::InitialPressureRate>,
     /// Velocity signal [3, num_sources, time_steps] for velocity sources
     pub(crate) velocity_signal: Option<leto::Array3<f64>>,
     /// Propagation direction for plane wave sources
@@ -113,6 +116,7 @@ impl Source {
             source_mode: "additive".to_string(),
             initial_pressure: None,
             initial_velocity: None,
+            dp0dt: None,
             velocity_signal: None,
             direction: Some(norm_dir),
             kwave_array: None,
@@ -161,6 +165,7 @@ impl Source {
             source_mode: "additive".to_string(),
             initial_pressure: None,
             initial_velocity: None,
+            dp0dt: None,
             velocity_signal: None,
             direction: None,
             kwave_array: None,
@@ -240,6 +245,7 @@ impl Source {
             source_mode,
             initial_pressure: None,
             initial_velocity: None,
+            dp0dt: None,
             velocity_signal: None,
             direction: None,
             kwave_array: None,
@@ -275,6 +281,7 @@ impl Source {
             source_mode: "additive".to_string(),
             initial_pressure: Some(p0_arr),
             initial_velocity: None,
+            dp0dt: None,
             velocity_signal: None,
             direction: None,
             kwave_array: None,
@@ -323,21 +330,44 @@ impl Source {
         if c0 <= 0.0 || !c0.is_finite() {
             return Err(PyValueError::new_err("c0 must be finite and positive"));
         }
-        if spacing.0 <= 0.0 || spacing.1 <= 0.0 || spacing.2 <= 0.0 {
-            return Err(PyValueError::new_err("grid spacing must be positive"));
+        if spacing.0 <= 0.0
+            || !spacing.0.is_finite()
+            || spacing.1 <= 0.0
+            || !spacing.1.is_finite()
+            || spacing.2 <= 0.0
+            || !spacing.2.is_finite()
+        {
+            return Err(PyValueError::new_err(
+                "grid spacing must be finite and positive",
+            ));
         }
         let dp0dt_arr = extract_2d_or_3d_f64(dp0dt, "Initial pressure derivative dp0dt")?;
         if dp0dt_arr.iter().all(|&v| v == 0.0) {
             return Err(PyValueError::new_err("dp0dt is all zeros"));
         }
-        let (ux, uy, uz) = kwavers_source::dp0dt_to_initial_velocity(
-            &dp0dt_arr,
-            [spacing.0, spacing.1, spacing.2],
-            rho0,
-            c0,
-            stagger_half_step,
-        );
-        Self::from_velocity_tuple(ux, uy, uz)
+        Ok(Self {
+            source_type: "dp0dt".to_string(),
+            frequency: 0.0,
+            amplitude: 0.0,
+            position: None,
+            mask: None,
+            signal: None,
+            source_mode: "additive".to_string(),
+            initial_pressure: None,
+            initial_velocity: None,
+            dp0dt: Some(kwavers_source::InitialPressureRate {
+                dp0dt: dp0dt_arr,
+                rho0,
+                c0,
+                stagger_half_step,
+            }),
+            velocity_signal: None,
+            direction: None,
+            kwave_array: None,
+            elastic_ux_signal_1d: None,
+            elastic_uy_signal_1d: None,
+            elastic_uz_signal_1d: None,
+        })
     }
 }
 
@@ -366,6 +396,7 @@ impl Source {
             source_mode: "additive".to_string(),
             initial_pressure: None,
             initial_velocity: Some((ux, uy, uz)),
+            dp0dt: None,
             velocity_signal: None,
             direction: None,
             kwave_array: None,

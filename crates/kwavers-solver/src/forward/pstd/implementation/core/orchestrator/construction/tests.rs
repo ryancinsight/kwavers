@@ -312,3 +312,83 @@ fn reset_for_source_clears_pml_bypass_and_second_order_leapfrog_state() {
         }
     }
 }
+
+/// Pure `dp0dt` and combined `p0 + dp0dt` standing waves must match the exact
+/// analytic solution `p(t) = p0·cos(ωt) + (dp0dt/ω)·sin(ωt)` to machine
+/// precision over 50 steps at CFL = 0.3 (kwavers#1579).
+#[test]
+fn dp0dt_and_combined_p0_dp0dt_match_exact_standing_wave() {
+    use crate::forward::pstd::config::BoundaryConfig;
+    use kwavers_source::InitialPressureRate;
+    use leto::Array3;
+    use std::f64::consts::TAU;
+
+    let nx = 16;
+    let ny = 4;
+    let nz = 4;
+    let dx = 1.0e-3;
+    let c0 = SOUND_SPEED_WATER_SIM;
+    let rho0 = DENSITY_WATER_NOMINAL;
+    let dt = 0.3 * dx / c0;
+    let nt = 50;
+
+    let grid = Grid::new(nx, ny, nz, dx, dx, dx).expect("grid");
+    let medium = HomogeneousMedium::new(rho0, c0, 0.0, 0.0, &grid);
+
+    // k / k_Nyq = 0.5 -> mode m = 4 on nx = 16
+    let m = 4.0_f64;
+    let kx = TAU * m / (nx as f64 * dx);
+    let omega = c0 * kx;
+    let dp0dt_amp = omega; // so dp0dt / omega = 1.0 Pa
+
+    let mut mode = Array3::<f64>::zeros([nx, ny, nz]);
+    for i in 0..nx {
+        let val = (kx * i as f64 * dx).cos();
+        for j in 0..ny {
+            for k in 0..nz {
+                mode[[i, j, k]] = val;
+            }
+        }
+    }
+
+    let config = PSTDConfig {
+        nt,
+        dt,
+        boundary: BoundaryConfig::None,
+        ..Default::default()
+    };
+
+    for (p0_amp, label) in [(0.0, "pure dp0dt"), (1.0, "combined p0 + dp0dt")] {
+        let source = GridSource {
+            p0: (p0_amp != 0.0).then(|| mode.mapv(|v| p0_amp * v)),
+            dp0dt: Some(InitialPressureRate {
+                dp0dt: mode.mapv(|v| dp0dt_amp * v),
+                rho0,
+                c0,
+                stagger_half_step: true,
+            }),
+            ..GridSource::default()
+        };
+        let mut solver =
+            PSTDSolver::new(config.clone(), grid.clone(), &medium, source).expect(label);
+        let mut max_err = 0.0_f64;
+        for step in 1..=nt {
+            solver.step_forward().expect("step_forward");
+            let t = step as f64 * dt;
+            let expected_amp = p0_amp * (omega * t).cos() + (dp0dt_amp / omega) * (omega * t).sin();
+            for i in 0..nx {
+                for j in 0..ny {
+                    for k in 0..nz {
+                        let expected = expected_amp * mode[[i, j, k]];
+                        let err = (solver.fields.p[[i, j, k]] - expected).abs();
+                        max_err = max_err.max(err);
+                    }
+                }
+            }
+        }
+        assert!(
+            max_err < 1.0e-12,
+            "{label}: relative max error {max_err:e} exceeds 1e-12"
+        );
+    }
+}

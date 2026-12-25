@@ -381,11 +381,7 @@ impl PSTDSolver {
             has_z_dim,
         );
 
-        if solver.source_handler.has_initial_pressure()
-            && !solver.source_handler.has_initial_velocity()
-        {
-            solver.initialize_ivp_velocity()?;
-        }
+        solver.initialize_ivp_and_dp0dt_velocity()?;
 
         Ok(solver)
     }
@@ -495,11 +491,46 @@ impl PSTDSolver {
             has_z_dim,
         );
 
-        if self.source_handler.has_initial_pressure() && !self.source_handler.has_initial_velocity()
-        {
+        self.initialize_ivp_and_dp0dt_velocity()?;
+
+        Ok(())
+    }
+
+    fn initialize_ivp_and_dp0dt_velocity(&mut self) -> KwaversResult<()> {
+        if self.source_handler.has_initial_velocity() {
+            return Ok(());
+        }
+        if self.source_handler.has_initial_pressure() {
             self.initialize_ivp_velocity()?;
         }
-
+        if let Some(rate) = self.source_handler.initial_pressure_rate() {
+            let (ux, uy, uz) = kwavers_source::dp0dt_to_initial_velocity_with_dt(
+                &rate.dp0dt,
+                [self.grid.dx, self.grid.dy, self.grid.dz],
+                rate.rho0,
+                rate.c0,
+                rate.stagger_half_step,
+                Some(self.config.dt),
+            );
+            for ((dst_x, dst_y, dst_z), (src_x, src_y, src_z)) in self
+                .fields
+                .ux
+                .iter_mut()
+                .zip(self.fields.uy.iter_mut())
+                .zip(self.fields.uz.iter_mut())
+                .map(|((x, y), z)| (x, y, z))
+                .zip(
+                    ux.iter()
+                        .zip(uy.iter())
+                        .zip(uz.iter())
+                        .map(|((x, y), z)| (x, y, z)),
+                )
+            {
+                *dst_x += *src_x;
+                *dst_y += *src_y;
+                *dst_z += *src_z;
+            }
+        }
         Ok(())
     }
 }
