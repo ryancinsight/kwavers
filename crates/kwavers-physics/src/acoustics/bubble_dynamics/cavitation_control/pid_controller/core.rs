@@ -9,8 +9,11 @@ pub const DEFAULT_KI: f64 = 0.1;
 /// Default derivative gain
 pub const DEFAULT_KD: f64 = 0.01;
 
-/// Default derivative filter coefficient (0-1, higher = more filtering)
+/// Default derivative filter time constant in seconds (tau >= 0, higher = more filtering; 0 disables filtering)
 pub const DEFAULT_DERIVATIVE_FILTER: f64 = 0.1;
+
+/// Default derivative setpoint weight (0-1; 0.0 = derivative on measurement, no setpoint kick)
+pub const DEFAULT_DERIVATIVE_SETPOINT_WEIGHTING: f64 = 0.0;
 
 /// Maximum integral accumulation to prevent windup
 pub const DEFAULT_INTEGRAL_LIMIT: f64 = 100.0;
@@ -48,8 +51,13 @@ pub struct PIDConfig {
     pub output_min: f64,
     pub output_max: f64,
     pub integral_limit: f64,
+    /// Derivative low-pass filter time constant τ in seconds (τ ≥ 0; 0 disables filtering).
     pub derivative_filter: f64,
-    pub setpoint_weighting: f64, // For 2-DOF control (0-1)
+    /// Proportional setpoint weight β (0-1) for 2-DOF control.
+    pub setpoint_weighting: f64,
+    /// Derivative setpoint weight γ (0-1) for 2-DOF control.
+    /// Defaults to 0.0 (derivative on measurement, eliminating setpoint kick).
+    pub derivative_setpoint_weighting: f64,
 }
 
 impl Default for PIDConfig {
@@ -62,6 +70,7 @@ impl Default for PIDConfig {
             integral_limit: DEFAULT_INTEGRAL_LIMIT,
             derivative_filter: DEFAULT_DERIVATIVE_FILTER,
             setpoint_weighting: 1.0, // Standard PID
+            derivative_setpoint_weighting: DEFAULT_DERIVATIVE_SETPOINT_WEIGHTING,
         }
     }
 }
