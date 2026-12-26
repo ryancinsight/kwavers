@@ -1,6 +1,125 @@
 # Changelog
 
-## Solver 7.0.0 and its providers (unreleased)
+## Facade 7.0.0 and the remaining crates
+
+- Move the facade, Simulation and Therapy to 7.0.0, Analysis and Diagnostics
+  to 8.0.0, GPU to 9.0.0 and Phantom to 6.0.0. Publish Driver 0.7.0, whose
+  changes are in its own changelog.
+- The changed provider crates ship with them: Core, Signal and Receiver 6.1.0,
+  and Transducer, Physics and Solver 7.1.0. Math, Grid, Field, Mesh, Boundary,
+  Source and Imaging stay at 6.0.0 and Medium at 7.0.0.
+- Facade 6.0.0 still resolves the previous major versions. Upgrade all kwavers
+  crates together, because grid, medium and solver types from two majors do not
+  mix.
+- **Results that change.** These crates carry many fixes since their last
+  release on 2026-12-01 (Phantom: 2026-11-22). The most important ones follow, but
+  the list is not complete. Compare the full
+  [source changes](https://github.com/ryancinsight/kwavers/compare/ebc3d44fa63a78cc073f4eedec2b7773798ca747...main)
+  and recompute stored results.
+  - **Therapy stops.** `SafetyController` reports `Stop` as soon as any hard
+    limit is exceeded and keeps reporting it until monitoring restarts. The
+    session then delivers no more lithotripsy shock waves, which used to continue
+    after a stop, and its acoustic field is zero from the next step on. The caller
+    checks `should_stop()` to end the session. Before, a margin on another limit could turn that
+    stop into `ReducePower` or `Warning`, and a stop that followed a warning was
+    not kept. The warning margins are the same.
+  - **Therapy heating.** Session heating uses an absorption of 5.76 Np/m
+    (0.5 dB/cm) instead of 0.5 Np/m, adds up over the steps and no longer falls
+    off with distance from the focus. Thermal index and dose rise, so the stop
+    comes earlier.
+  - **Therapy thermal index.** `update_safety_metrics` estimates it from peak
+    pressure, frequency and duty cycle. For 0.1 MPa continuous at 1 MHz it gives
+    3.1, below the limit of 6. The old value was 71 for a sine wave that fills the
+    grid. The lithotripsy `BioeffectsModel` index is 200 times lower, because the
+    steady conduction formula lacked a length. Neither is the index defined in
+    IEC 62359, and their documentation no longer says so.
+  - **Therapy attenuation and dates.** Abdominal attenuation maps are in Np/m, so
+    their values are 11.5 times higher. Consent expiry and treatment dates use the
+    real calendar; the old one ran about two weeks ahead.
+  - **Liver fibrosis staging** uses other cut-offs, from preliminary supersonic
+    shear imaging data (Bavu), and no longer separates F0 from F1. Analysis
+    stages at shear moduli of 3.04, 3.36 and 4.43 kPa instead of 1.7, 2.9, 4.8
+    and 9.0. Therapy stages at the equal Young's moduli of 9.12, 10.08 and
+    13.30 kPa instead of 6.5, 8.5 and 11.0, and compares the median instead of the
+    mean. The same measurement can get another stage: a shear modulus of 4.5 kPa
+    was F2 and is now F4.
+  - **Doppler and beamforming.** The autocorrelation velocity has the opposite
+    sign: a positive phase progression now gives a positive velocity. The radial
+    windows of the 3D beamformer weight the centre of the aperture instead of its
+    edge.
+  - **Optical units** (#1296). Coefficients that were still in cm⁻¹ are now in
+    m⁻¹, and existing code still compiles. Phantom blood scattering is 20,000 m⁻¹
+    instead of 200, tumour scattering 12,000 instead of 120 and the tumour
+    background absorption 50 instead of 0.5. Photoacoustic pressures from a
+    supplied fluence are roughly 75 to 150 times larger for background soft
+    tissue between 532 and 900 nm, and each wavelength uses its own coefficients.
+    Where the simulator computes the fluence, light also falls off faster with
+    depth. Remove any correction for the old units.
+  - **Temperature solvers.** `TherapyCalculator` integrates the whole time step
+    and returns the temperature; before, it advanced 1 ms per call. The GPU
+    thermal solver divides heating by ρ·c_p, scales perfusion by c_b/(ρ·c_p) and
+    doubles the acoustic heating term.
+- [major] `kwavers-analysis`: Doppler and ultrasound localization microscopy
+  settings (`SuperResConfig`, `VelocityMapConfig`) take Aequitas quantities
+  instead of bare `f64`, and the Doppler velocity helpers return `KwaversResult`.
+  `WallFilter::new` takes the pulse repetition frequency. The microscopy
+  `accumulate` methods take `PhysicalTrack` values, made with
+  `BubbleTrack::to_physical`. `classify_liver_fibrosis` returns an `Option`, with
+  `FibrosisStage::F0F1` in place of `F0` and `F1`. `time_delay_crlb_std`,
+  `time_delay_crlb_variance` and `strain_crlb_std` also take the bandwidth.
+- [major] `kwavers-diagnostics`: workflow results report confidence, GPU use and
+  memory as `Option` and use a `QualityMetrics` struct instead of a string map.
+  `pa_peak_projection` replaces `photoacoustic_result`. `reconstruct_pa_image`,
+  `compute_pa_snr` and `calculate_confidence_score` are removed.
+- [major] `kwavers-therapy`: the fibrosis `stage` is an `Option`, and
+  `LiverFibrosisStage` gains `median_stiffness_kpa`. `calculate_max_mi` and
+  `calculate_depth_profile` take the depth axis and typed plane depths.
+- [major] `kwavers-gpu`: `GpuThermalAcousticConfig` gains `c_p` and `c_b`, and
+  `PstdRunInputs` gains `velocity_drive`. Struct literals must supply them.
+- [major] `kwavers-simulation`: `universal_back_projection` replaces
+  `time_reversal_reconstruction`, and `TherapyCalculator::new` returns a
+  `KwaversResult`. `SimulationRunRequest` gains `sensor_directivity`; struct
+  literals must supply it. The BEM solver and `CEUSOrchestrator::update` refuse to run
+  without a frequency. For the latter, set it with `with_transmit_frequency` or
+  `set_transmit_frequency`; it no longer assumes 1 MHz.
+
+### Core, Signal and Receiver 6.1.0; Transducer, Physics and Solver 7.1.0
+
+- [minor] `kwavers_receiver::SensorDirectivity` describes the k-Wave sensor
+  directivity (angle, pressure or gradient pattern, element size).
+  `PSTDSolver::set_sensor_directivity` applies it to recordings of a 2D Cartesian
+  run, and `kwavers-simulation` takes it as `sensor_directivity`. 3D,
+  axisymmetric and GPU runs refuse it (#1577).
+- [minor] Typed Aequitas accessors and constructors in Core, Signal, Receiver,
+  Transducer and Physics (#1790, #1792, #1799, #1803).
+- [patch] The transcranial research plan (`generate_research_plan`) scales brain
+  absorption with frequency (`f^1.1`) in its temperature, treatment time and brain
+  temperature limit. It used the 1 MHz value at every frequency. The temperature
+  rise is now 0.62 times as large at 650 kHz and 0.19 times at 220 kHz, so a plan
+  that exceeded the limit before can now pass. Above 1 MHz the rise is larger.
+- [patch] Image fusion places the fused grid at the spacing and origin of the
+  registered reference image, when they are set with `set_modality_geometry`.
+- [patch] A PINN source also looks for its peak amplitude within one signal
+  duration of the sample time, and samples long signals more finely. A delayed
+  tone burst now gets its peak when it is sampled near the burst. Sampled at time
+  0, a burst that starts later than its own length still gets zero.
+- [patch] The second and higher harmonics of `NonlinearElasticWaveSolver` propagate
+  at the shear speed of the material. They used 1,500 m/s, which broke the
+  stability limit, so a run could end with infinite or undefined displacements.
+  With harmonics on, the time step also depends on the spacing in y and z. The
+  fundamental is unchanged for the same time step (#2168).
+- [patch] For media whose heat capacity ratio is not 1, the total energy of the
+  time integration monitor uses `p²/(2ρc²)` instead of an ideal gas formula that
+  treated acoustic pressure as absolute pressure (#1812). The built-in media have a
+  ratio of 1. For them the total still counts kinetic energy only;
+  `compute_acoustic_energy_with_velocity` includes both parts.
+- `ceus_backscatter_signal` is deprecated. Use
+  `ceus_backscatter_signal_from_number_density`, which takes bubbles per m³.
+  `volume_fraction_to_number_density` converts a gas volume fraction.
+- Imaging is not released: `RegistrationTransform::registration_error_mm` is now
+  an `Option`, which needs a new major version.
+
+## Solver 7.0.0 and its providers (2026-12-25)
 
 - [major] #2140 changes Rust and Python `hbo2_molar_absorption` and
   `hb_molar_absorption` to natural m⁻¹ per mol/L of haemoglobin tetramers.

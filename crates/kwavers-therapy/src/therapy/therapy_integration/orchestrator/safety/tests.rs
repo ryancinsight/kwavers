@@ -44,10 +44,8 @@ fn test_thermal_index_calculation() {
     let c0 = kwavers_core::constants::fundamental::SOUND_SPEED_TISSUE;
     let k_thermal = kwavers_core::constants::thermodynamic::THERMAL_CONDUCTIVITY_WATER;
     let alpha_np_m = 0.5 * 100.0 * std::f64::consts::LN_10 / 20.0;
-    let expected_ti = alpha_np_m
-        * (0.1 * MPA_TO_PA * MPA_TO_PA / (2.0 * rho0 * c0))
-        * (0.01 * 0.01)
-        / k_thermal;
+    let expected_ti =
+        alpha_np_m * (0.1 * MPA_TO_PA * MPA_TO_PA / (2.0 * rho0 * c0)) * (0.01 * 0.01) / k_thermal;
     assert!(
         (safety_metrics.thermal_index - expected_ti).abs() < 1e-9,
         "TI = {}, expected {expected_ti}",
@@ -75,8 +73,14 @@ fn test_thermal_index_calculation() {
         cavitation_dose: 0.0,
         temperature_rise: Array3::zeros((10, 10, 20)),
     };
-    update_safety_metrics(&mut padded_metrics, &padded_field, &acoustic_params, 0.01, None)
-        .unwrap();
+    update_safety_metrics(
+        &mut padded_metrics,
+        &padded_field,
+        &acoustic_params,
+        0.01,
+        None,
+    )
+    .unwrap();
     assert!((padded_metrics.thermal_index - expected_ti).abs() < 1e-9);
 
     // Linear frequency scaling (IEC 62359 soft-tissue TI ∝ f, not √f).
@@ -104,7 +108,14 @@ fn test_thermal_index_calculation() {
         cavitation_dose: 0.0,
         temperature_rise: Array3::zeros((0, 0, 0)),
     };
-    update_safety_metrics(&mut empty_metrics, &empty_field, &acoustic_params, 0.01, None).unwrap();
+    update_safety_metrics(
+        &mut empty_metrics,
+        &empty_field,
+        &acoustic_params,
+        0.01,
+        None,
+    )
+    .unwrap();
     assert_eq!(empty_metrics.thermal_index, 0.0);
 }
 

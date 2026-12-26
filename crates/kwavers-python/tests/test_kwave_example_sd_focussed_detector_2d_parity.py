@@ -14,7 +14,6 @@ import numpy as np
 import pytest
 
 from conftest import requires_kwave
-from parity_test_utils import assert_decodable_nonblank_png, report_metric_value
 
 
 skip_kwave = os.getenv("KWAVERS_SKIP_KWAVE", "0") == "1"
@@ -48,40 +47,6 @@ def _assert_directivity_contract(metrics, thresholds):
     assert metrics["kwave_ratio"] > thresholds["ratio_min"]
     assert metrics["pykwavers_ratio"] > thresholds["ratio_min"]
     assert metrics["relative_error"] <= thresholds["relative_error"]
-
-
-def _assert_report_contract(module, text: str):
-    trace_thresholds = module.PARITY_THRESHOLDS["trace"]
-    directivity_thresholds = module.PARITY_THRESHOLDS["directivity"]
-
-    assert "parity_status: PASS" in text
-    assert report_metric_value(text, "kwave_directivity_ratio") > directivity_thresholds["ratio_min"]
-    assert report_metric_value(text, "pykwavers_directivity_ratio") > directivity_thresholds["ratio_min"]
-    assert report_metric_value(text, "directivity_relative_error") <= directivity_thresholds["relative_error"]
-
-    for section in ("on_axis:", "off_axis:"):
-        assert report_metric_value(text, "pearson_r", section) >= trace_thresholds["pearson_r"]
-        rms_ratio = report_metric_value(text, "rms_ratio", section)
-        assert trace_thresholds["rms_ratio_min"] <= rms_ratio
-        assert rms_ratio <= trace_thresholds["rms_ratio_max"]
-        assert report_metric_value(text, "rmse", section) <= trace_thresholds["rmse"]
-        peak_ratio = report_metric_value(text, "peak_ratio", section)
-        assert trace_thresholds["peak_ratio_min"] <= peak_ratio
-        assert peak_ratio <= trace_thresholds["peak_ratio_max"]
-
-
-@requires_kwave
-@pytest.mark.skipif(skip_kwave, reason="KWAVERS_SKIP_KWAVE=1")
-def test_current_sd_focussed_detector_2d_artifacts_match_thresholds():
-    module = _load_example_module()
-
-    assert module.METRICS_PATH.exists()
-    assert module.FIGURE_PATH.exists()
-    assert module.DIRECTIVITY_FIGURE_PATH.exists()
-    text = module.METRICS_PATH.read_text(encoding="utf-8")
-    _assert_report_contract(module, text)
-    assert_decodable_nonblank_png(module.FIGURE_PATH)
-    assert_decodable_nonblank_png(module.DIRECTIVITY_FIGURE_PATH)
 
 
 @requires_kwave

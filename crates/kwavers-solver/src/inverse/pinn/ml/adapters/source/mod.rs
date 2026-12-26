@@ -133,10 +133,15 @@ impl PinnAcousticSource {
                     return 0.0;
                 }
                 let t_mid = 0.5 * (t_lo + t_hi);
-                let f_max = [frequency, signal.frequency(t_lo), signal.frequency(t_mid), signal.frequency(t_hi)]
-                    .into_iter()
-                    .filter(|f| f.is_finite() && *f > 0.0)
-                    .fold(0.0_f64, f64::max);
+                let f_max = [
+                    frequency,
+                    signal.frequency(t_lo),
+                    signal.frequency(t_mid),
+                    signal.frequency(t_hi),
+                ]
+                .into_iter()
+                .filter(|f| f.is_finite() && *f > 0.0)
+                .fold(0.0_f64, f64::max);
                 let est_samples = if f_max > 0.0 {
                     (f_max * span * 16.0).ceil() as usize
                 } else {

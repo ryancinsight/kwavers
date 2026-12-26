@@ -308,6 +308,7 @@ impl PSTDSolver {
             alpha_np_m: None, // allocated on demand by populate_alpha_np_m_at_frequency / set_alpha_np_m
             dirichlet_pml_bypass_x: Vec::new(),
             pml_bypass_plane_scratch: leto::Array3::zeros((0, grid.ny, grid.nz)),
+            directional_filter: None,
         };
 
         if solver.config.kspace_method == KSpaceMethod::KSpaceSecondOrder {

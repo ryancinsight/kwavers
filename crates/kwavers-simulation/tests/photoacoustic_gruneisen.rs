@@ -27,8 +27,8 @@ fn simulator_paths_agree_for_singleton_gamma_and_spectral_optics() {
     )
     .unwrap();
 
-    // At these wavelengths the small background-only phantom has
-    // absorption coefficients 0.75 and 1.0 m^-1 respectively.
+    // The background model gives 0.75 and 1.0 cm⁻¹ at 650 and 900 nm.
+    // With μₐ in m⁻¹ and Φ in J/m², Γ μₐ Φ is 66 and 110 Pa.
     let supplied = [
         Array3::from_elem([8, 8, 4], 4.0),
         Array3::from_elem([8, 8, 4], 5.0),
@@ -40,7 +40,7 @@ fn simulator_paths_agree_for_singleton_gamma_and_spectral_optics() {
     assert_eq!(single.pressure, direct[0].pressure);
     assert_eq!(single.max_pressure, direct[0].max_pressure);
     assert_eq!(direct.len(), 2);
-    for (field, expected) in direct.iter().zip([0.66, 1.1]) {
+    for (field, expected) in direct.iter().zip([66.0, 110.0]) {
         for &value in field.pressure.iter() {
             assert!((value - expected).abs() <= 1e-12);
         }
@@ -54,7 +54,7 @@ fn simulator_paths_agree_for_singleton_gamma_and_spectral_optics() {
         .unwrap();
     assert_eq!(full.len(), 2);
     assert_ne!(fields[0][[4, 4, 2]], fields[1][[4, 4, 2]]);
-    for (index, absorption) in [0.75, 1.0].into_iter().enumerate() {
+    for (index, absorption) in [75.0, 100.0].into_iter().enumerate() {
         let (fluence, pressure) = &full[index];
         assert_eq!(fluence, &fields[index]);
         assert_eq!(pressure.pressure, direct[index].pressure);
@@ -209,7 +209,7 @@ fn owning_typed_spectral_output_matches_legacy_and_moves_fluence_buffer() {
         original,
         std::ptr::from_ref(&result.fluence.as_base()[[0, 0, 0]])
     );
-    assert!((result.max_pressure.into_base() - 0.66).abs() <= 1e-12);
+    assert!((result.max_pressure.into_base() - 66.0).abs() <= 1e-12);
 
     let typed = simulator.simulate_multi_wavelength_typed().unwrap();
     let legacy = simulator.simulate_multi_wavelength().unwrap();
@@ -244,6 +244,38 @@ fn owning_typed_spectral_output_matches_legacy_and_moves_fluence_buffer() {
         .compute_fluence_at_typed_wavelength(Length::from_unit::<Nanometer>(900.0))
         .unwrap();
     assert_eq!(typed[1].fluence, expected);
+}
+
+#[test]
+fn typed_pressure_uses_si_absorption_in_reversed_spectral_order() {
+    use aequitas::systems::si::quantities::EnergyPerArea;
+    use kwavers_simulation::modalities::photoacoustic::TypedPhotoacousticParameters;
+
+    let grid = grid();
+    let medium = HomogeneousMedium::new(1000.0, 1500.0, 0.5, 1.0, &grid);
+    let parameters = TypedPhotoacousticParameters::try_from(PhotoacousticParameters {
+        wavelengths: vec![900.0, 650.0],
+        gruneisen_parameters: vec![0.22],
+        ..Default::default()
+    })
+    .unwrap();
+    let simulator = PhotoacousticSimulator::new_typed(grid, parameters, &medium).unwrap();
+
+    // Hold fluence fixed to isolate wavelength selection. Converting 4 J/m^2
+    // to 0.0004 J/cm^2 gives 0.0004 and 0.0003 J/cm^3 after multiplying
+    // by 1 and 0.75 cm^-1. These are 400 and 300 J/m^3 before Gamma.
+    let uniform = || EnergyPerArea::from_base(Array3::from_elem([8, 8, 4], 4.0));
+    let fields = simulator
+        .compute_multi_wavelength_pressure_typed(vec![uniform(), uniform()])
+        .unwrap();
+    assert_eq!(fields.len(), 2);
+    for (field, expected_pa) in fields.iter().zip([88.0, 66.0]) {
+        assert_eq!(field.pressure.as_base().shape(), [8, 8, 4]);
+        for &value in field.pressure.as_base().iter() {
+            assert!((value - expected_pa).abs() <= 1e-12);
+        }
+        assert!((field.max_pressure.into_base() - expected_pa).abs() <= 1e-12);
+    }
 }
 
 #[test]

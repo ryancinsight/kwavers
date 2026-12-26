@@ -2528,7 +2528,7 @@ dependencies = [
 
 [[package]]
 name = "kwavers"
-version = "6.0.0"
+version = "7.0.0"
 dependencies = [
  "aequitas 0.5.0",
  "anyhow",
@@ -2603,7 +2603,7 @@ dependencies = [
 
 [[package]]
 name = "kwavers-analysis"
-version = "7.0.0"
+version = "8.0.0"
 dependencies = [
  "aequitas 0.5.0",
  "anyhow",
@@ -2659,7 +2659,7 @@ dependencies = [
 
 [[package]]
 name = "kwavers-core"
-version = "6.0.0"
+version = "6.1.0"
 dependencies = [
  "aequitas 0.5.0",
  "anyhow",
@@ -2681,7 +2681,7 @@ dependencies = [
 
 [[package]]
 name = "kwavers-diagnostics"
-version = "7.0.0"
+version = "8.0.0"
 dependencies = [
  "aequitas 0.5.0",
  "anyhow",
@@ -2743,7 +2743,7 @@ dependencies = [
 
 [[package]]
 name = "kwavers-gpu"
-version = "8.0.0"
+version = "9.0.0"
 dependencies = [
  "aequitas 0.5.0",
  "apollo-fft 0.32.0",
@@ -2874,7 +2874,7 @@ dependencies = [
 
 [[package]]
 name = "kwavers-phantom"
-version = "5.0.0"
+version = "6.0.0"
 dependencies = [
  "aequitas 0.5.0",
  "eunomia 0.12.1",
@@ -2888,7 +2888,7 @@ dependencies = [
 
 [[package]]
 name = "kwavers-physics"
-version = "7.0.0"
+version = "7.1.0"
 dependencies = [
  "aequitas 0.11.0",
  "aequitas 0.5.0",
@@ -2968,7 +2968,7 @@ dependencies = [
 
 [[package]]
 name = "kwavers-receiver"
-version = "6.0.0"
+version = "6.1.0"
 dependencies = [
  "aequitas 0.5.0",
  "criterion",
@@ -2987,7 +2987,7 @@ dependencies = [
 
 [[package]]
 name = "kwavers-signal"
-version = "6.0.0"
+version = "6.1.0"
 dependencies = [
  "aequitas 0.5.0",
  "anyhow",
@@ -3007,7 +3007,7 @@ dependencies = [
 
 [[package]]
 name = "kwavers-simulation"
-version = "6.0.0"
+version = "7.0.0"
 dependencies = [
  "aequitas 0.5.0",
  "eunomia 0.12.1",
@@ -3039,7 +3039,7 @@ dependencies = [
 
 [[package]]
 name = "kwavers-solver"
-version = "7.0.0"
+version = "7.1.0"
 dependencies = [
  "aequitas 0.5.0",
  "anyhow",
@@ -3108,7 +3108,7 @@ dependencies = [
 
 [[package]]
 name = "kwavers-therapy"
-version = "6.0.0"
+version = "7.0.0"
 dependencies = [
  "aequitas 0.5.0",
  "asclepius",
@@ -3136,7 +3136,7 @@ dependencies = [
 
 [[package]]
 name = "kwavers-transducer"
-version = "7.0.0"
+version = "7.1.0"
 dependencies = [
  "aequitas 0.5.0",
  "eunomia 0.12.1",
@@ -6925,91 +6925,3 @@ checksum = "73ab332fe2f6680068f3582b16a24f90ad7096d5d39b974d1c0aff0125116f02"
 dependencies = [
  "simd-adler32",
 ]
-
-[[patch.unused]]
-name = "athena-core"
-version = "0.2.0"
-
-[[patch.unused]]
-name = "athena-leto"
-version = "0.2.0"
-
-[[patch.unused]]
-name = "eunomia"
-version = "0.9.0"
-
-[[patch.unused]]
-name = "iris-viz"
-version = "0.1.1"
-
-[[patch.unused]]
-name = "moirai-runtime"
-version = "0.9.0"
-
-[[patch.unused]]
-name = "moirai-webview"
-version = "0.2.0"
-
-[[patch.unused]]
-name = "mnemosyne-arena"
-version = "0.6.0"
-
-[[patch.unused]]
-name = "mnemosyne-backend"
-version = "0.6.0"
-
-[[patch.unused]]
-name = "mnemosyne-heap"
-version = "0.6.0"
-
-[[patch.unused]]
-name = "mnemosyne-memory"
-version = "0.9.0"
-
-[[patch.unused]]
-name = "mnemosyne-memory-core"
-version = "0.3.0"
-
-[[patch.unused]]
-name = "proteus-mat"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "gaia-mesh"
-version = "0.5.2"
-
-[[patch.unused]]
-name = "hermes-simd"
-version = "0.8.2"
-
-[[patch.unused]]
-name = "horae-time"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "asclepius"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "melinoe"
-version = "0.10.0"
-
-[[patch.unused]]
-name = "aequitas"
-version = "0.2.1"
-
-[[patch.unused]]
-name = "aequitas-python"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "hyperion"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "harmonia"
-version = "0.1.0"
-
-[[patch.unused]]
-name = "themis-topology"
-version = "0.11.1"

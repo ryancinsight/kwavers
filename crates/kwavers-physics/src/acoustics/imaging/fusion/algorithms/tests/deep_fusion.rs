@@ -15,6 +15,8 @@ fn test_deep_fusion_attention_is_input_sensitive_and_convex() {
         RegisteredModality {
             data: Array3::from_shape_vec(shape, vec![0.0, 1.0]).unwrap(),
             quality_score: 0.5,
+            spacing: None,
+            origin: None,
         },
     );
     fusion.registered_data.insert(
@@ -22,6 +24,8 @@ fn test_deep_fusion_attention_is_input_sensitive_and_convex() {
         RegisteredModality {
             data: Array3::from_shape_vec(shape, vec![1.0, 0.0]).unwrap(),
             quality_score: 0.5,
+            spacing: None,
+            origin: None,
         },
     );
 
@@ -62,6 +66,8 @@ fn test_deep_fusion_quality_prior_changes_attention_weights() {
         RegisteredModality {
             data: Array3::from_shape_vec(shape, vec![0.0, 10.0]).unwrap(),
             quality_score: 0.1,
+            spacing: None,
+            origin: None,
         },
     );
     fusion.registered_data.insert(
@@ -69,6 +75,8 @@ fn test_deep_fusion_quality_prior_changes_attention_weights() {
         RegisteredModality {
             data: Array3::from_shape_vec(shape, vec![2.0, 2.0]).unwrap(),
             quality_score: 0.9,
+            spacing: None,
+            origin: None,
         },
     );
 
@@ -93,6 +101,8 @@ fn test_deep_fusion_rejects_nonfinite_data() {
         RegisteredModality {
             data: Array3::from_shape_vec(shape, vec![1.0, 2.0]).unwrap(),
             quality_score: 0.5,
+            spacing: None,
+            origin: None,
         },
     );
     fusion.registered_data.insert(
@@ -100,6 +110,8 @@ fn test_deep_fusion_rejects_nonfinite_data() {
         RegisteredModality {
             data: Array3::from_shape_vec(shape, vec![1.0, f64::INFINITY]).unwrap(),
             quality_score: 0.5,
+            spacing: None,
+            origin: None,
         },
     );
 

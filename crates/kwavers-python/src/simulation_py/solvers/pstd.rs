@@ -97,14 +97,14 @@ impl Simulation {
                 u0: grid_source
                     .u0
                     .map(|(ux, uy, uz)| (embed(ux), embed(uy), embed(uz))),
-                dp0dt: grid_source.dp0dt.map(|rate| {
-                    kwavers_source::InitialPressureRate {
+                dp0dt: grid_source
+                    .dp0dt
+                    .map(|rate| kwavers_source::InitialPressureRate {
                         dp0dt: embed(rate.dp0dt),
                         rho0: rate.rho0,
                         c0: rate.c0,
                         stagger_half_step: rate.stagger_half_step,
-                    }
-                }),
+                    }),
                 p_mask: grid_source.p_mask.map(&embed),
                 p_signal: grid_source.p_signal,
                 p_mode: grid_source.p_mode,
@@ -162,6 +162,13 @@ impl Simulation {
 
         for source in sources {
             SolverTrait::add_source(&mut solver, source)?;
+        }
+
+        if let Some(s) = sensor {
+            let active_sensor_count = solver.sensor_recorder.sensor_indices().len();
+            if let Some(directivities) = s.build_directivities(active_sensor_count)? {
+                solver.set_sensor_directivity(&directivities)?;
+            }
         }
 
         Ok((solver, sim_grid, sensor_mask))

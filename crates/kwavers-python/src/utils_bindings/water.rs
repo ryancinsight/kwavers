@@ -17,7 +17,7 @@ fn water_absorption(frequency: f64, temp_celsius: f64) -> f64 {
         freq_mhz,
         temp_celsius,
     );
-    db_per_cm / 8.686 * 100.0
+    db_per_cm * kwavers_core::constants::acoustic_parameters::DB_TO_NP * 100.0
 }
 
 #[pyfunction]

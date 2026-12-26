@@ -356,7 +356,12 @@ mod tests {
         assert!(reference.focal_distance > 0.0);
         for origin in [[2e-3, 0.0, 0.0], [-2e-3, -1e-3, 0.0]] {
             let shifted = metrics_at(origin);
-            assert_close(shifted.beam_width, reference.beam_width, 1e-15, "beam width");
+            assert_close(
+                shifted.beam_width,
+                reference.beam_width,
+                1e-15,
+                "beam width",
+            );
             assert_close(
                 shifted.focal_distance,
                 reference.focal_distance,

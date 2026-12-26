@@ -1,5 +1,8 @@
 //! `Sensor` pyclass — acoustic field recorder configuration.
 
+use aequitas::systems::si::quantities::{Angle, Length};
+use kwavers_core::error::{KwaversError, KwaversResult};
+use kwavers_receiver::{DirectivityPattern, SensorDirectivity};
 use leto::Array3;
 use numpy::PyReadonlyArray3;
 use pyo3::exceptions::PyValueError;
@@ -33,6 +36,86 @@ pub struct Sensor {
     pub(crate) record_modes: Vec<String>,
     /// k-Wave 1-based start step for recording (default 1 = all steps).
     pub(crate) record_start_index: usize,
+    /// Per-sensor directivity angles in radians (k-Wave `sensor.directivity_angle`).
+    pub(crate) directivity_angle: Option<Vec<f64>>,
+    /// Directivity pattern: `"pressure"` or `"gradient"` (k-Wave `sensor.directivity_pattern`).
+    pub(crate) directivity_pattern: Option<String>,
+    /// Directivity element size in meters (k-Wave `sensor.directivity_size`).
+    pub(crate) directivity_size: Option<f64>,
+}
+
+impl Sensor {
+    /// Validate and build per-sensor [`SensorDirectivity`] profiles for the solver.
+    ///
+    /// Returns `Ok(None)` when no directivity fields are configured.
+    pub(crate) fn build_directivities(
+        &self,
+        num_active_sensors: usize,
+    ) -> KwaversResult<Option<Vec<SensorDirectivity>>> {
+        if self.directivity_angle.is_none()
+            && self.directivity_pattern.is_none()
+            && self.directivity_size.is_none()
+        {
+            return Ok(None);
+        }
+
+        let Some(ref angles) = self.directivity_angle else {
+            return Err(KwaversError::InvalidInput(
+                "directivity_angle must be set when directivity_pattern or directivity_size is configured"
+                    .to_owned(),
+            ));
+        };
+
+        if angles.len() != num_active_sensors {
+            return Err(KwaversError::InvalidInput(format!(
+                "directivity_angle length ({}) must match active sensor count ({num_active_sensors})",
+                angles.len()
+            )));
+        }
+
+        let pattern = match self.directivity_pattern.as_deref() {
+            None => DirectivityPattern::Pressure,
+            Some(s) => DirectivityPattern::from_kwave_str(s).ok_or_else(|| {
+                KwaversError::InvalidInput(format!(
+                    "Invalid directivity_pattern {s:?}; expected 'pressure' or 'gradient'"
+                ))
+            })?,
+        };
+
+        if let Some(size) = self.directivity_size {
+            if !size.is_finite() || size <= 0.0 {
+                return Err(KwaversError::InvalidInput(format!(
+                    "directivity_size must be finite and > 0, got {size}"
+                )));
+            }
+        }
+
+        let mut directivities = Vec::with_capacity(angles.len());
+        for (idx, &angle) in angles.iter().enumerate() {
+            if !angle.is_finite() {
+                return Err(KwaversError::InvalidInput(format!(
+                    "directivity_angle[{idx}] must be finite, got {angle}"
+                )));
+            }
+            let profile = match pattern {
+                DirectivityPattern::Pressure => {
+                    let size = self.directivity_size.ok_or_else(|| {
+                        KwaversError::InvalidInput(
+                            "directivity_size must be set and > 0 for 'pressure' directivity pattern"
+                                .to_owned(),
+                        )
+                    })?;
+                    SensorDirectivity::pressure(Angle::from_base(angle), Length::from_base(size))?
+                }
+                DirectivityPattern::Gradient => {
+                    SensorDirectivity::gradient(Angle::from_base(angle))?
+                }
+            };
+            directivities.push(profile);
+        }
+
+        Ok(Some(directivities))
+    }
 }
 
 #[pymethods]
@@ -60,6 +143,9 @@ impl Sensor {
             mask: None,
             record_modes: Vec::new(),
             record_start_index: 1,
+            directivity_angle: None,
+            directivity_pattern: None,
+            directivity_size: None,
         }
     }
 
@@ -101,6 +187,9 @@ impl Sensor {
             mask: Some(crate::array_utils::owned::into_leto(mask_arr)),
             record_modes: Vec::new(),
             record_start_index: 1,
+            directivity_angle: None,
+            directivity_pattern: None,
+            directivity_size: None,
         })
     }
 
@@ -122,6 +211,9 @@ impl Sensor {
             mask: None,
             record_modes: Vec::new(),
             record_start_index: 1,
+            directivity_angle: None,
+            directivity_pattern: None,
+            directivity_size: None,
         }
     }
 
@@ -179,6 +271,86 @@ impl Sensor {
         self.record_start_index
     }
 
+    /// Set per-sensor directivity angles in radians (k-Wave `sensor.directivity_angle`).
+    ///
+    /// Parameters
+    /// ----------
+    /// angles : list[float]
+    ///     Orientation angle of maximum sensitivity (radians, measured from +x)
+    ///     for each active sensor point, ordered x-fastest (Fortran order,
+    ///     matching k-Wave's `sensor.mask` and `SensorRecorder`).
+    fn set_directivity_angle(&mut self, angles: Vec<f64>) -> PyResult<()> {
+        if angles.is_empty() {
+            return Err(PyValueError::new_err("directivity_angle must not be empty"));
+        }
+        let expected = self.num_sensors();
+        if expected > 0 && angles.len() != expected {
+            return Err(PyValueError::new_err(format!(
+                "directivity_angle length ({}) must match num_sensors ({expected})",
+                angles.len()
+            )));
+        }
+        for (idx, &angle) in angles.iter().enumerate() {
+            if !angle.is_finite() {
+                return Err(PyValueError::new_err(format!(
+                    "directivity_angle[{idx}] must be finite, got {angle}"
+                )));
+            }
+        }
+        self.directivity_angle = Some(angles);
+        Ok(())
+    }
+
+    /// Per-sensor directivity angles in radians, or `None` if unset.
+    #[getter]
+    fn directivity_angle(&self) -> Option<Vec<f64>> {
+        self.directivity_angle.clone()
+    }
+
+    /// Set sensor directivity pattern (k-Wave `sensor.directivity_pattern`).
+    ///
+    /// Parameters
+    /// ----------
+    /// pattern : str
+    ///     `"pressure"` (finite-aperture sinc response) or `"gradient"` (dipole cos response).
+    fn set_directivity_pattern(&mut self, pattern: String) -> PyResult<()> {
+        let Some(parsed) = DirectivityPattern::from_kwave_str(&pattern) else {
+            return Err(PyValueError::new_err(format!(
+                "Invalid directivity_pattern {pattern:?}; expected 'pressure' or 'gradient'"
+            )));
+        };
+        self.directivity_pattern = Some(parsed.as_kwave_str().to_owned());
+        Ok(())
+    }
+
+    /// Sensor directivity pattern (`"pressure"` or `"gradient"`), or `None` if unset.
+    #[getter]
+    fn directivity_pattern(&self) -> Option<String> {
+        self.directivity_pattern.clone()
+    }
+
+    /// Set sensor directivity element size in meters (k-Wave `sensor.directivity_size`).
+    ///
+    /// Parameters
+    /// ----------
+    /// size : float
+    ///     Equivalent element width/diameter in meters (must be finite and > 0).
+    fn set_directivity_size(&mut self, size: f64) -> PyResult<()> {
+        if !size.is_finite() || size <= 0.0 {
+            return Err(PyValueError::new_err(format!(
+                "directivity_size must be finite and > 0, got {size}"
+            )));
+        }
+        self.directivity_size = Some(size);
+        Ok(())
+    }
+
+    /// Sensor directivity element size in meters, or `None` if unset.
+    #[getter]
+    fn directivity_size(&self) -> Option<f64> {
+        self.directivity_size
+    }
+
     /// Number of active sensor points.
     #[getter]
     fn num_sensors(&self) -> usize {
@@ -214,5 +386,116 @@ impl Sensor {
             }
             _ => "Sensor.grid()".to_string(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mask_sensor(n: usize) -> Sensor {
+        let mut mask = Array3::from_elem((n, 1, 1), false);
+        for i in 0..n {
+            mask[[i, 0, 0]] = true;
+        }
+        Sensor {
+            sensor_type: "mask".to_string(),
+            position: None,
+            mask: Some(mask),
+            record_modes: Vec::new(),
+            record_start_index: 1,
+            directivity_angle: None,
+            directivity_pattern: None,
+            directivity_size: None,
+        }
+    }
+
+    #[test]
+    fn build_directivities_returns_none_when_unset() {
+        let sensor = Sensor::point((0.0, 0.0, 0.0));
+        assert!(sensor.build_directivities(1).unwrap().is_none());
+    }
+
+    #[test]
+    fn build_directivities_pressure_and_gradient_round_trip() {
+        let mut pressure = mask_sensor(2);
+        pressure.set_directivity_angle(vec![0.0, 0.5]).unwrap();
+        pressure
+            .set_directivity_pattern("pressure".to_string())
+            .unwrap();
+        pressure.set_directivity_size(2e-3).unwrap();
+        let built = pressure.build_directivities(2).unwrap().unwrap();
+        assert_eq!(built.len(), 2);
+        assert_eq!(built[0].pattern(), DirectivityPattern::Pressure);
+        assert!((built[1].angle_rad() - 0.5).abs() < 1e-12);
+        assert!((built[0].size_m() - 2e-3).abs() < 1e-12);
+
+        let mut gradient = mask_sensor(2);
+        gradient
+            .set_directivity_angle(vec![0.0, std::f64::consts::FRAC_PI_2])
+            .unwrap();
+        gradient
+            .set_directivity_pattern("GRADIENT".to_string())
+            .unwrap();
+        let built = gradient.build_directivities(2).unwrap().unwrap();
+        assert_eq!(built.len(), 2);
+        assert_eq!(built[0].pattern(), DirectivityPattern::Gradient);
+    }
+
+    #[test]
+    fn build_directivities_rejects_invalid_configurations() {
+        let mut no_angle = mask_sensor(1);
+        no_angle.directivity_size = Some(1e-3);
+        assert!(no_angle.build_directivities(1).is_err());
+
+        let mut pressure_no_size = mask_sensor(1);
+        pressure_no_size.directivity_angle = Some(vec![0.0]);
+        assert!(pressure_no_size.build_directivities(1).is_err());
+
+        let mut bad_len = mask_sensor(2);
+        bad_len.directivity_angle = Some(vec![0.0]);
+        bad_len.directivity_size = Some(1e-3);
+        assert!(bad_len.build_directivities(2).is_err());
+
+        let mut bad_angle = mask_sensor(1);
+        bad_angle.directivity_angle = Some(vec![f64::NAN]);
+        bad_angle.directivity_size = Some(1e-3);
+        assert!(bad_angle.build_directivities(1).is_err());
+
+        let mut bad_size = mask_sensor(1);
+        bad_size.directivity_angle = Some(vec![0.0]);
+        bad_size.directivity_size = Some(0.0);
+        assert!(bad_size.build_directivities(1).is_err());
+
+        let mut neg_size = mask_sensor(1);
+        neg_size.directivity_angle = Some(vec![0.0]);
+        neg_size.directivity_size = Some(-1e-3);
+        assert!(neg_size.build_directivities(1).is_err());
+
+        let mut bad_pattern = mask_sensor(1);
+        bad_pattern.directivity_angle = Some(vec![0.0]);
+        bad_pattern.directivity_pattern = Some("cardioid".to_string());
+        bad_pattern.directivity_size = Some(1e-3);
+        assert!(bad_pattern.build_directivities(1).is_err());
+    }
+
+    #[test]
+    fn py_setters_validate_inputs() {
+        let mut sensor = mask_sensor(2);
+        assert!(sensor.set_directivity_angle(vec![]).is_err());
+        assert!(sensor.set_directivity_angle(vec![0.0]).is_err());
+        assert!(sensor
+            .set_directivity_angle(vec![0.0, f64::INFINITY])
+            .is_err());
+        assert!(sensor
+            .set_directivity_pattern("invalid".to_string())
+            .is_err());
+        assert!(sensor.set_directivity_size(0.0).is_err());
+        assert!(sensor.set_directivity_size(-1e-4).is_err());
+        assert!(sensor.set_directivity_size(f64::NAN).is_err());
+
+        let mut grid_sensor = Sensor::grid();
+        assert!(grid_sensor.set_directivity_angle(vec![0.0, 0.5]).is_ok());
+        assert!(grid_sensor.set_directivity_angle(vec![]).is_err());
     }
 }

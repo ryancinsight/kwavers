@@ -372,8 +372,8 @@ mod tests {
     #[test]
     fn steady_state_temperature_scales_with_power_law_frequency() {
         let intensity = 1.0e5;
-        let dt_1mhz =
-            steady_state_temperature_from_intensity(intensity, MHZ_TO_HZ).unwrap() - BODY_TEMPERATURE_C;
+        let dt_1mhz = steady_state_temperature_from_intensity(intensity, MHZ_TO_HZ).unwrap()
+            - BODY_TEMPERATURE_C;
         let dt_650khz = steady_state_temperature_from_intensity(intensity, 650.0e3).unwrap()
             - BODY_TEMPERATURE_C;
         let dt_220khz = steady_state_temperature_from_intensity(intensity, 220.0e3).unwrap()
@@ -416,6 +416,10 @@ mod tests {
         assert!(estimate_treatment_time_from_intensity_field(&zero, 650.0e3).is_infinite());
         assert!(estimate_treatment_time_from_intensity_field(&invalid, 650.0e3).is_infinite());
         assert!(estimate_treatment_time_from_intensity_field(&negative, 650.0e3).is_infinite());
-        assert!(estimate_treatment_time_from_intensity_field(&Array3::from_elem([1, 1, 1], 10.0), 0.0).is_infinite());
+        assert!(estimate_treatment_time_from_intensity_field(
+            &Array3::from_elem([1, 1, 1], 10.0),
+            0.0
+        )
+        .is_infinite());
     }
 }

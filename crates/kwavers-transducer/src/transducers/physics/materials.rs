@@ -849,7 +849,9 @@ mod lens_tests {
 
         let lens = AcousticLens::silicone_typed(Length::from_base(0.05), Length::from_base(0.02));
         let lens_raw = AcousticLens::silicone(0.05, 0.02);
-        assert!((lens.impedance_typed().into_base() - lens.acoustic_impedance * 1.0e6).abs() < 1e-6);
+        assert!(
+            (lens.impedance_typed().into_base() - lens.acoustic_impedance * 1.0e6).abs() < 1e-6
+        );
         let c_tissue = Velocity::from_base(SOUND_SPEED_TISSUE);
         assert!(
             (lens.focal_length_typed(c_tissue).into_base()
