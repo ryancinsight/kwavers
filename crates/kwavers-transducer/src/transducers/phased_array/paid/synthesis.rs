@@ -417,3 +417,129 @@ pub fn synthesize_paid(
     })
 }
 
+#[cfg(test)]
+mod tests {
+    use super::{focal_superposition_initial_guess, synthesize_paid, PaidParameters};
+    use crate::transducers::phased_array::paid::operator::{
+        PaidArraySpec, PaidFieldGrid, PropagationOperator,
+    };
+    use aequitas::systems::si::quantities::{Frequency, Length, Velocity};
+    use aequitas::systems::si::units::{Hertz, Meter, MeterPerSecond};
+    use eunomia::Complex;
+
+    fn spec() -> PaidArraySpec {
+        PaidArraySpec {
+            element_count: 8,
+            pitch: Length::from_unit::<Meter>(300e-6),
+            element_width: Length::from_unit::<Meter>(270e-6),
+            sub_elements: 15,
+            frequency: Frequency::from_unit::<Hertz>(5.0e6),
+            sound_speed: Velocity::from_unit::<MeterPerSecond>(1500.0),
+        }
+    }
+
+    fn grid() -> PaidFieldGrid {
+        PaidFieldGrid {
+            origin_x: Length::from_unit::<Meter>(-2e-3),
+            origin_z: Length::from_unit::<Meter>(10e-3),
+            spacing: Length::from_unit::<Meter>(200e-6),
+            nx: 21,
+            nz: 11,
+        }
+    }
+
+    #[test]
+    fn paper_parameters_match_table_s_1_1() {
+        let params = PaidParameters::paper();
+        assert_eq!(params.lambda_smooth, 1e-2);
+        assert_eq!(params.lambda_init, 1e-5);
+        assert_eq!(params.lambda_var, 1e1);
+        assert_eq!(params.background_weight, 0.8);
+        assert_eq!(params.tolerance, 1e-7);
+        assert_eq!(params.max_iterations, 10_000);
+    }
+
+    #[test]
+    fn initial_guess_for_a_symmetric_arc_is_symmetric() {
+        let spec = spec();
+        // Shallow arc centred on the axis, bulging away from the array.
+        let centerline: Vec<[f64; 2]> = (0..9)
+            .map(|i| {
+                let x = -1.6e-3 + 0.4e-3 * i as f64;
+                [x, 14e-3 + 0.8e-3 * (x / 1.6e-3).powi(2)]
+            })
+            .collect();
+        let weights = vec![1.0; centerline.len()];
+        let guess = focal_superposition_initial_guess(&spec, &centerline, &weights, 1.0)
+            .expect("initial guess");
+        assert_eq!(guess.len(), spec.element_count);
+        assert!(guess.iter().all(|u| u.norm().is_finite()));
+        assert!(guess.iter().map(|u| u.norm_sqr()).sum::<f64>() > 0.0);
+        for n in 0..spec.element_count {
+            let mirror = guess[spec.element_count - 1 - n];
+            assert!(
+                (guess[n] - mirror).norm() <= 1e-9 * guess[n].norm().max(1.0),
+                "drive {n} breaks mirror symmetry"
+            );
+        }
+    }
+
+    #[test]
+    fn synthesis_reduces_the_amplitude_residual() {
+        let spec = spec();
+        let op = PropagationOperator::build(&spec, &grid()).expect("operator");
+        // Exactly reachable target: the amplitude of the field of
+        // focal drives aimed at the grid centre. The optimizer,
+        // started from uniform drives, must fit it closely (the
+        // paper's regularizers bias the solution slightly, so the
+        // bound is 0.15 rather than numerical zero).
+        let centre = op.point_count() / 2;
+        let focal: Vec<Complex<f64>> = (0..op.element_count())
+            .map(|n| op.matrix()[[centre, n]].conj())
+            .collect();
+        let target_field = op.field(&focal);
+        let amplitude: Vec<f64> = target_field.iter().map(|p| p.norm()).collect();
+        let guess = vec![Complex::new(1.0, 0.0); op.element_count()];
+        let initial_field = op.field(&guess);
+        let target_norm: f64 = amplitude.iter().map(|a| a * a).sum::<f64>().sqrt();
+        let initial_residual: f64 = initial_field
+            .iter()
+            .zip(&amplitude)
+            .map(|(p, a)| {
+                let d = p.norm() - a;
+                d * d
+            })
+            .sum::<f64>()
+            .sqrt()
+            / target_norm;
+        let design =
+            synthesize_paid(&op, &amplitude, &guess, &PaidParameters::paper()).expect("design");
+        assert!(design.drives.iter().all(|u| u.norm().is_finite()));
+        assert!(
+            design.amplitude_residual < initial_residual,
+            "residual {} -> {}",
+            initial_residual,
+            design.amplitude_residual
+        );
+        assert!(
+            design.amplitude_residual < 0.15,
+            "residual {} for a reachable target",
+            design.amplitude_residual
+        );
+    }
+
+    #[test]
+    fn synthesis_rejects_bad_inputs() {
+        let spec = spec();
+        let op = PropagationOperator::build(&spec, &grid()).expect("operator");
+        let amplitude = vec![1.0; op.point_count()];
+        let guess = vec![Complex::new(0.0, 0.0); op.element_count()];
+        let mut params = PaidParameters::paper();
+        params.lambda_smooth = -1.0;
+        assert!(synthesize_paid(&op, &amplitude, &guess, &params).is_err());
+        let short = vec![Complex::new(0.0, 0.0); 2];
+        assert!(synthesize_paid(&op, &amplitude, &short, &PaidParameters::paper()).is_err());
+        let zero_target = vec![0.0; op.point_count()];
+        assert!(synthesize_paid(&op, &zero_target, &guess, &PaidParameters::paper()).is_err());
+    }
+}
