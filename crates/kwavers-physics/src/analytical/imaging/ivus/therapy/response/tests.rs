@@ -40,7 +40,7 @@ fn ivus_therapy_response_matches_closed_forms() {
     .unwrap();
 
     let intensity = 1.0e12 / (2.0 * 1000.0 * 1500.0);
-    let alpha_eff = 1.0 * 100.0 / 8.686 * 2.0;
+    let alpha_eff = 1.0 * 100.0 * kwavers_core::constants::acoustic_parameters::DB_TO_NP * 2.0;
     let expected_delta_t = 2.0 * alpha_eff * intensity * 0.25 * 0.50 / (1000.0 * 4000.0);
     let off_deposition = 1.0 - (-0.6_f64).exp();
     let target_deposition = 1.0 - (-3.0_f64).exp();
