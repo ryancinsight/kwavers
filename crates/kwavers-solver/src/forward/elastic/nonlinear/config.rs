@@ -119,17 +119,8 @@ impl NonlinearSWEConfig {
         base_time * nonlinearity_factor * depth_factor
     }
 
-    /// Get reference sound speed for harmonic generation
-    ///
-    /// # Theorem Reference
-    /// The reference sound speed c_0 is used in the nonlinear wave equation:
-    /// ∂²u/∂t² = c_0²∇²u + β c_0² u/u_ref ∇²u
-    ///
-    /// For soft tissues, c_0 ≈ 1500 m/s (longitudinal wave speed).
-    /// For shear waves, c_s ≈ 1-10 m/s, but the equation is normalized by c_0.
-    ///
-    /// # Returns
-    /// Reference sound speed in m/s
+    /// Legacy fallback speed in m/s for invalid material or density.
+    /// With physical inputs, all orders use the material shear speed √(μ/ρ).
     #[must_use]
     pub fn sound_speed(&self) -> f64 {
         kwavers_core::constants::fundamental::SOUND_SPEED_WATER_SIM // m/s, typical for soft tissue

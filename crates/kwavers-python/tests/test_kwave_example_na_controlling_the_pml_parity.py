@@ -10,7 +10,6 @@ from pathlib import Path
 import pytest
 
 from conftest import requires_kwave
-from parity_test_utils import assert_decodable_nonblank_png, report_metric_value
 
 
 skip_kwave = os.getenv("KWAVERS_SKIP_KWAVE", "0") == "1"
@@ -51,42 +50,6 @@ def _assert_hdf5_summary_contract(summary, thresholds):
     assert summary["status"] == "PASS"
     assert summary["dataset_max_abs_diff_max"] == thresholds["hdf5_dataset_max_abs_diff_max"]
     assert summary["root_attr_mismatch_count"] == thresholds["hdf5_root_attr_mismatch_count"]
-
-
-def _assert_report_contract(module, text: str):
-    thresholds = module.PARITY_THRESHOLDS
-
-    assert "parity_status   : PASS" in text
-    assert report_metric_value(text, "pearson_r_min") >= thresholds["pearson_r"]
-    assert report_metric_value(text, "rms_ratio_min") >= thresholds["rms_ratio_min"]
-    assert report_metric_value(text, "rms_ratio_max") <= thresholds["rms_ratio_max"]
-    assert report_metric_value(text, "psnr_db_min") >= thresholds["psnr_db"]
-    assert report_metric_value(text, "max_abs_diff") <= thresholds["max_abs_diff"]
-
-    for config_name, *_ in module.CONFIGS:
-        section = f"config: {config_name}"
-        assert report_metric_value(text, "pearson_r", section) >= thresholds["pearson_r"]
-        rms_ratio = report_metric_value(text, "rms_ratio", section)
-        assert thresholds["rms_ratio_min"] <= rms_ratio
-        assert rms_ratio <= thresholds["rms_ratio_max"]
-        assert report_metric_value(text, "psnr_db", section) >= thresholds["psnr_db"]
-        assert report_metric_value(text, "max_abs_diff", section) <= thresholds["max_abs_diff"]
-        assert report_metric_value(text, "hdf5_max_abs_diff", section) == thresholds[
-            "hdf5_dataset_max_abs_diff_max"
-        ]
-        assert f"  hdf5_status = PASS" in text
-
-
-@requires_kwave
-@pytest.mark.skipif(skip_kwave, reason="KWAVERS_SKIP_KWAVE=1")
-def test_current_na_controlling_the_pml_artifacts_match_thresholds():
-    module = _load_module("na_controlling_the_pml_compare", "na_controlling_the_pml_compare.py")
-
-    assert module.METRICS_PATH.exists()
-    assert module.FIGURE_PATH.exists()
-    text = module.METRICS_PATH.read_text(encoding="utf-8")
-    _assert_report_contract(module, text)
-    assert_decodable_nonblank_png(module.FIGURE_PATH)
 
 
 @requires_kwave

@@ -19,6 +19,8 @@ fn test_weighted_average_fusion_is_bounded() {
         RegisteredModality {
             data: Array3::from_elem(shape, v_pa),
             quality_score: 0.8,
+            spacing: None,
+            origin: None,
         },
     );
 

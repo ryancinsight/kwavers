@@ -1,6 +1,7 @@
+use crate::acoustics::imaging::fusion::algorithms::registration::fused_coordinates_from_modality;
 use crate::acoustics::imaging::fusion::algorithms::MultiModalFusion;
 use crate::acoustics::imaging::fusion::registration::{
-    generate_coordinate_arrays, FusionBenchmarkCase, FusionValidationCase, RitkRegistrationEngine,
+    FusionBenchmarkCase, FusionValidationCase, RitkRegistrationEngine,
 };
 use crate::acoustics::imaging::fusion::types::FusedImageResult;
 use kwavers_core::error::{KwaversError, KwaversResult};
@@ -158,7 +159,11 @@ pub(crate) fn fuse_weighted_average(fusion: &MultiModalFusion) -> KwaversResult<
         uncertainty_map,
         registration_transforms,
         modality_quality,
-        coordinates: generate_coordinate_arrays(target_dims, fusion.config.output_resolution),
+        coordinates: fused_coordinates_from_modality(
+            reference_modality,
+            target_dims,
+            fusion.config.output_resolution,
+        ),
     })
 }
 

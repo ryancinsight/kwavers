@@ -192,7 +192,10 @@ pub fn ivus_therapy_response(
                 "attenuation_db_cm_mhz[{index}] must be finite and non-negative, got {attenuation}"
             ));
         }
-        let alpha = attenuation * 100.0 / 8.686 * frequency_mhz;
+        let alpha = attenuation
+            * 100.0
+            * kwavers_core::constants::acoustic_parameters::DB_TO_NP
+            * frequency_mhz;
         let range = (radius - catheter_radius_m).max(0.0);
         let wall = eel_mask[index] && !lumen_mask[index];
         let target = fibrous_cap_mask[index] || lipid_mask[index];

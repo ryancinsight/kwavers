@@ -12,9 +12,8 @@ impl NumericalValidator {
     /// # Errors
     /// - Always returns [`KwaversError::System`] with
     ///   [`SystemError::FeatureNotAvailable`] until solver stepping is wired.
-    pub(super) fn validate_conservation(
-        &self,
-    ) -> Result<ConservationResults, Box<dyn std::error::Error>> {
+    pub(super) fn validate_conservation() -> Result<ConservationResults, Box<dyn std::error::Error>>
+    {
         Err(Box::new(KwaversError::System(
             SystemError::FeatureNotAvailable {
                 feature: "NumericalValidator::validate_conservation".to_owned(),

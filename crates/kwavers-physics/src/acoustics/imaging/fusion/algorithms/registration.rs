@@ -78,6 +78,41 @@ pub(crate) fn identity_registration_transforms(
         .collect()
 }
 
+/// Build fused coordinate arrays from a reference modality's physical geometry
+/// when present, falling back to `fallback_resolution` and zero origin when
+/// no modality spacing/origin metadata was supplied.
+pub(crate) fn fused_coordinates_from_modality(
+    reference: &RegisteredModality,
+    dims: [usize; 3],
+    fallback_resolution: [f64; 3],
+) -> [Vec<f64>; 3] {
+    let spacing = reference.spacing.unwrap_or(fallback_resolution);
+    let origin = reference.origin.unwrap_or([0.0, 0.0, 0.0]);
+    crate::acoustics::imaging::fusion::registration::generate_coordinate_arrays_with_origin(
+        dims, spacing, origin,
+    )
+}
+
+/// Build fused coordinate arrays from the first (reference) sorted modality.
+pub(crate) fn fused_coordinates(
+    modalities: &[(&str, &RegisteredModality)],
+    dims: [usize; 3],
+    fallback_resolution: [f64; 3],
+) -> [Vec<f64>; 3] {
+    match modalities.first() {
+        Some((_, reference)) => {
+            fused_coordinates_from_modality(reference, dims, fallback_resolution)
+        }
+        None => {
+            crate::acoustics::imaging::fusion::registration::generate_coordinate_arrays_with_origin(
+                dims,
+                fallback_resolution,
+                [0.0, 0.0, 0.0],
+            )
+        }
+    }
+}
+
 /// Compute robust normalization bounds (1st and 99th percentiles)
 /// # Panics
 /// - Panics if an internal invariant assumed to hold at this call site is violated.

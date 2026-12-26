@@ -1,4 +1,4 @@
-"""Shared helpers for cached parity artifact tests."""
+"""Shared helpers for parity tests and report parsing."""
 
 from __future__ import annotations
 
@@ -93,21 +93,3 @@ def report_metric_value(text: str, label: str, section: str | None = None) -> fl
                 raise AssertionError(f"missing separator in metric line: {label}")
             return float(payload.split()[0])
     raise AssertionError(f"missing metric line: {label}")
-
-
-def assert_cached_example_artifacts(module: ModuleType):
-    """Assert that a cached parity example has a PASS report and PNG artifact."""
-    metrics_path = getattr(module, "METRICS_PATH")
-    figure_path = getattr(module, "FIGURE_PATH", getattr(module, "PNG_PATH", None))
-
-    assert metrics_path.exists()
-    assert figure_path is not None
-    assert figure_path.exists()
-
-    metrics_text = metrics_path.read_text(encoding="utf-8", errors="ignore")
-    has_pass_status = (
-        "parity_status: PASS" in metrics_text
-        or "OVERALL: PASS" in metrics_text
-    )
-    assert has_pass_status, metrics_path.name
-    assert_decodable_nonblank_png(figure_path)

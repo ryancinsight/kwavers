@@ -235,18 +235,13 @@ fn neumann_fem_transfer_satisfies_divergence_theorem() {
     // (volume V = 1, surface area S = 6) with constant outward normal flux q = 1,
     // testing against the constant vector 1 yields -k² ∫_Ω p dV = q * S.
     let mesh = five_tet_cube();
-    let nodes: Vec<usize> = (0..8).collect();
     let wavenumber = 1.0_f64;
     let q_val = Complex64::new(1.0, 0.0);
     let boundary_flux = vec![q_val; 8];
 
-    let coupler = BemFemCoupler::new(BemFemCouplingConfig::default(), &mesh, &nodes).unwrap();
-    let matrix = coupler
-        .assemble_neumann_system_matrix(&mesh, wavenumber)
-        .unwrap();
+    let matrix = BemFemCoupler::assemble_neumann_system_matrix(&mesh, wavenumber).unwrap();
     let mut fem_field = vec![Complex64::default(); 8];
-    coupler
-        .solve_neumann_linear_system(&matrix, &mesh, &boundary_flux, &mut fem_field)
+    BemFemCoupler::solve_neumann_linear_system(&matrix, &mesh, &boundary_flux, &mut fem_field)
         .unwrap();
 
     // Average of linear nodal values weighted by nodal volume = 1^T M p.
@@ -353,12 +348,9 @@ fn solve_coupled_single_step_applies_exterior_robin_flux() {
     let q_ext = ref_coupler.solve_bem_system(&initial, wavenumber).unwrap();
     assert!(q_ext.iter().all(|q| q.re < 0.0));
     let eta = BemFemCoupler::exterior_robin_admittance(&mesh, wavenumber);
-    let matrix = ref_coupler
-        .assemble_robin_system_matrix(&mesh, wavenumber, eta)
-        .unwrap();
+    let matrix = BemFemCoupler::assemble_robin_system_matrix(&mesh, wavenumber, eta).unwrap();
     let mut ref_fem = initial.clone();
-    ref_coupler
-        .solve_robin_linear_system(&matrix, &mesh, &q_ext, &initial, eta, &mut ref_fem)
+    BemFemCoupler::solve_robin_linear_system(&matrix, &mesh, &q_ext, &initial, eta, &mut ref_fem)
         .unwrap();
 
     // Compare against solve_coupled with one iteration and unit relaxation.

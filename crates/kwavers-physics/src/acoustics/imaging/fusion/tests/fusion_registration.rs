@@ -87,6 +87,8 @@ fn test_registration_transforms_stored() {
         types::RegisteredModality {
             data: Array3::from_elem(shape, 2.0),
             quality_score: 0.8,
+            spacing: None,
+            origin: None,
         },
     );
 

@@ -34,6 +34,7 @@ pub(crate) fn request<'a>(
         grid_source: GridSource::default(),
         sensor_mask: None,
         transducer_ordered_indices: None,
+        sensor_directivity: None,
         record_modes: Vec::new(),
         record_start_index: 0,
         transducers_for_rs: &[],

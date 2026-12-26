@@ -214,8 +214,7 @@ fn sample_geometry_boundary_points(
         }
         Geometry3D::Rectangular { .. } => {
             let bbox = geometry.bounding_box();
-            let (bx, by, bz, mut bt) =
-                sample_boundary_points(bbox, n_bc_per_face, t_samples, rng);
+            let (bx, by, bz, mut bt) = sample_boundary_points(bbox, n_bc_per_face, t_samples, rng);
             let span = t_hi - t_lo;
             for t in &mut bt {
                 *t = t_lo + (*t) * span;
@@ -433,15 +432,14 @@ where
 
         let mut rng =
             ChaCha8Rng::seed_from_u64(per_epoch_boundary_seed(self.config.boundary_seed, epoch));
-        let (bc_points_x, bc_points_y, bc_points_z, bc_points_t) =
-            sample_geometry_boundary_points(
-                &self.geometry,
-                n_bc_per_face,
-                t_samples,
-                t_lo,
-                t_hi,
-                &mut rng,
-            );
+        let (bc_points_x, bc_points_y, bc_points_z, bc_points_t) = sample_geometry_boundary_points(
+            &self.geometry,
+            n_bc_per_face,
+            t_samples,
+            t_lo,
+            t_hi,
+            &mut rng,
+        );
 
         let backend = B::default();
         let n = bc_points_x.len();

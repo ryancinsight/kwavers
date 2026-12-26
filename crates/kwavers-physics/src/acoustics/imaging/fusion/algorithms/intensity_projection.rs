@@ -8,8 +8,8 @@
 //! `min_m I_m(x) <= F_min(x) <= F_max(x) <= max_m I_m(x)` and the selected
 //! voxel value is always one of the registered input measurements.
 
+use super::registration::fused_coordinates;
 use super::MultiModalFusion;
-use crate::acoustics::imaging::fusion::registration::generate_coordinate_arrays;
 use crate::acoustics::imaging::fusion::types::FusedImageResult;
 use kwavers_core::error::KwaversResult;
 use leto::Array3;
@@ -75,6 +75,6 @@ pub(crate) fn fuse_intensity_projection(
         uncertainty_map,
         registration_transforms: super::registration::identity_registration_transforms(&modalities),
         modality_quality: super::registration::modality_quality_map(&modalities),
-        coordinates: generate_coordinate_arrays(dims, fusion.config.output_resolution),
+        coordinates: fused_coordinates(&modalities, dims, fusion.config.output_resolution),
     })
 }

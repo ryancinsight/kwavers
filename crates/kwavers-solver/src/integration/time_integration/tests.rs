@@ -210,7 +210,9 @@ fn time_scale_separator_handles_domains_without_central_stencil() -> KwaversResu
 
 #[test]
 fn unimplemented_coupling_strategies_return_feature_not_available() -> KwaversResult<()> {
-    use super::coupling::{AveragingStrategy, PredictorCorrectorStrategy, SubcyclingStrategy, TimeCoupling};
+    use super::coupling::{
+        AveragingStrategy, PredictorCorrectorStrategy, SubcyclingStrategy, TimeCoupling,
+    };
     use kwavers_core::error::{KwaversError, SystemError};
 
     let grid = Grid::new(2, 2, 2, 1.0, 1.0, 1.0)?;
@@ -227,7 +229,10 @@ fn unimplemented_coupling_strategies_return_feature_not_available() -> KwaversRe
             .advance_coupled_system(&mut fields, &plugins, &subcycles, 1e-3, &grid)
             .expect_err("strategy must refuse to run without plugin RHS wiring");
         assert!(
-            matches!(err, KwaversError::System(SystemError::FeatureNotAvailable { .. })),
+            matches!(
+                err,
+                KwaversError::System(SystemError::FeatureNotAvailable { .. })
+            ),
             "expected FeatureNotAvailable, got {err:?}"
         );
     }
@@ -299,6 +304,9 @@ fn stability_analyzer_compute_stable_dt_uses_plugin_constraints() -> KwaversResu
     let dt = analyzer.compute_stable_dt(&bone, &field, &grid)?;
     let dx_min = 0.001_f64;
     let expected = (0.4 * dx_min / 3500.0).min(0.4 * dx_min * dx_min / (2.0 * 1.0e-3));
-    assert!((dt - expected).abs() < 1e-18, "dt={dt}, expected={expected}");
+    assert!(
+        (dt - expected).abs() < 1e-18,
+        "dt={dt}, expected={expected}"
+    );
     Ok(())
 }

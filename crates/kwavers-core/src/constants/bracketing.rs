@@ -27,8 +27,7 @@
 //! maximising skull temperature rise per unit incident energy).
 
 use aequitas::systems::si::quantities::{
-    Dimensionless, MassDensity, ReciprocalTime, SpecificHeatCapacity, ThermalConductivity,
-    Velocity,
+    Dimensionless, MassDensity, ReciprocalTime, SpecificHeatCapacity, ThermalConductivity, Velocity,
 };
 use aequitas::systems::si::units::{
     JoulePerKilogramKelvin, KilogramPerCubicMeter, MeterPerSecond, PerSecond, WattPerMeterKelvin,

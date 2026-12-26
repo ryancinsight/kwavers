@@ -189,7 +189,10 @@ mod tests {
     use kwavers_solver::forward::pstd::config::CompatibilityMode;
     use kwavers_source::GridSource;
 
-    fn make_req<'a>(grid: &'a Grid, medium: &'a dyn kwavers_medium::Medium) -> SimulationRunRequest<'a> {
+    fn make_req<'a>(
+        grid: &'a Grid,
+        medium: &'a dyn kwavers_medium::Medium,
+    ) -> SimulationRunRequest<'a> {
         SimulationRunRequest {
             grid,
             medium,
@@ -208,6 +211,7 @@ mod tests {
             grid_source: GridSource::default(),
             sensor_mask: None,
             transducer_ordered_indices: None,
+            sensor_directivity: None,
             record_modes: Vec::new(),
             record_start_index: 0,
             transducers_for_rs: &[],
