@@ -123,7 +123,13 @@ pub fn simulate_bubble_emission(cfg: &BubbleDriveConfig) -> BubbleEmissionTrace 
         collapse_count: 0,
         converged: true,
     };
-    if !(cfg.drive_freq_hz > 0.0 && cfg.r0_m > 0.0 && cfg.n_cycles > 0.0 && cfg.r_obs_m > 0.0) {
+    if !(cfg.drive_freq_hz > 0.0
+        && cfg.r0_m > 0.0
+        && cfg.n_cycles > 0.0
+        && cfg.r_obs_m > 0.0
+        && cfg.gamma.is_finite()
+        && cfg.gamma > 0.0)
+    {
         trace.converged = false;
         return trace;
     }
@@ -272,7 +278,13 @@ pub fn simulate_coated_bubble_emission(cfg: &ShellDriveConfig) -> BubbleEmission
         collapse_count: 0,
         converged: true,
     };
-    let positive = [cfg.drive_freq_hz, cfg.r0_m, cfg.n_cycles, cfg.r_obs_m];
+    let positive = [
+        cfg.drive_freq_hz,
+        cfg.r0_m,
+        cfg.n_cycles,
+        cfg.r_obs_m,
+        cfg.gamma,
+    ];
     if !positive.iter().all(|x| x.is_finite() && *x > 0.0)
         || !cfg.drive_amp_pa.as_pascals().is_finite()
         || cfg.steps_per_cycle == 0
