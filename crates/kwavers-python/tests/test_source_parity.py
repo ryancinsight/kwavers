@@ -855,7 +855,8 @@ class TestVelocitySourceParity:
         Velocity source: pykwavers waveform vs k-wave-python kSource.u_mask/uz.
 
         Tier 1 (hard): both produce finite, non-zero data.
-        Tier 2 (soft): L2 error < 1.5 (FDTD vs k-space expected to differ).
+        Tier 2 (hard fail): L2 error < 1.5 (FDTD vs k-space expected to differ;
+        threshold retained until re-measured against live k-Wave).
 
         Note: This test is tagged slow and only runs with KWAVERS_RUN_SLOW=1.
         """
