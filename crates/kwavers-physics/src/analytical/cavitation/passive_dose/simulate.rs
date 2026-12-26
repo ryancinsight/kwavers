@@ -307,16 +307,13 @@ pub fn simulate_coated_bubble_emission(cfg: &ShellDriveConfig) -> BubbleEmission
         trace.converged = false;
         return trace;
     };
-    for output in [
-        &mut trace.time,
-        &mut trace.radius,
-        &mut trace.wall_velocity,
-        &mut trace.emission,
-    ] {
-        if output.try_reserve_exact(count).is_err() {
-            trace.converged = false;
-            return trace;
-        }
+    if trace.time.try_reserve_exact(count).is_err()
+        || trace.radius.try_reserve_exact(count).is_err()
+        || trace.wall_velocity.try_reserve_exact(count).is_err()
+        || trace.emission.try_reserve_exact(count).is_err()
+    {
+        trace.converged = false;
+        return trace;
     }
 
     let params = BubbleParameters {
