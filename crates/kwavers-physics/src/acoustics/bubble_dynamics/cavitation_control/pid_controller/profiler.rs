@@ -508,4 +508,89 @@ mod tests {
         let y2 = limiter.apply(-5.0, 0.5);
         assert!((y2 - 0.0).abs() < 1e-12);
     }
+
+    #[test]
+    fn slew_rate_limiter_effective_bounds_when_last_output_outside_limits() {
+        let limiter = SlewRateLimiter::new(2.0).with_initial(5.0);
+        let (lo, hi) = limiter.effective_bounds(0.0, 1.0, 0.05);
+        assert_eq!((lo, hi), (1.0, 1.0));
+
+        let low_limiter = SlewRateLimiter::new(2.0).with_initial(-5.0);
+        let (lo2, hi2) = low_limiter.effective_bounds(0.0, 1.0, 0.05);
+        assert_eq!((lo2, hi2), (0.0, 0.0));
+    }
+
+    #[test]
+    fn initial_velocity_exceeding_v_max_brakes_then_cruises_and_stops() {
+        // x0 = 0, v0 = 6, goal = 30, v_max = 2, a_max = 1.
+        // Brake 6->2: t1 = 4, d1 = (36-4)/2 = 16.
+        // Brake 2->0: t3 = 2, d3 = 4/2 = 2.
+        // Cruise: d2 = 30 - 18 = 12 -> t2 = 6.
+        let p = TrapezoidalProfiler::with_initial_velocity(0.0, 6.0, 30.0, 2.0, 1.0);
+        let (t1, t2, t3) = p.phase_times();
+        assert!((t1 - 4.0).abs() < 1e-12, "t1={t1}");
+        assert!((t2 - 6.0).abs() < 1e-12, "t2={t2}");
+        assert!((t3 - 2.0).abs() < 1e-12, "t3={t3}");
+
+        // Sample during cruise must sit at v_max = 2.0.
+        let cruise = p.sample(7.0);
+        assert!((cruise.velocity - 2.0).abs() < 1e-12);
+        assert!(cruise.acceleration.abs() < 1e-12);
+        assert_eq!(
+            p.sample(p.total_time()),
+            ProfileState {
+                position: 30.0,
+                velocity: 0.0,
+                acceleration: 0.0
+            }
+        );
+    }
+
+    #[test]
+    fn zero_distance_at_rest_and_exact_braking_curve() {
+        let idle = TrapezoidalProfiler::new(3.5, 3.5, 2.0, 1.0);
+        assert_eq!(idle.total_time(), 0.0);
+        assert!(idle.is_finished());
+        assert_eq!(
+            idle.sample(0.0),
+            ProfileState {
+                position: 3.5,
+                velocity: 0.0,
+                acceleration: 0.0
+            }
+        );
+
+        // Exact braking curve: x0 = 0, v0 = 4, a_max = 2 -> x_stop = 4.0 == goal.
+        let brake = TrapezoidalProfiler::with_initial_velocity(0.0, 4.0, 4.0, 10.0, 2.0);
+        let (t1, t2, t3) = brake.phase_times();
+        assert_eq!((t1, t2), (0.0, 0.0));
+        assert!((t3 - 2.0).abs() < 1e-12, "t3={t3}");
+        assert_eq!(
+            brake.sample(brake.total_time()),
+            ProfileState {
+                position: 4.0,
+                velocity: 0.0,
+                acceleration: 0.0
+            }
+        );
+    }
+
+    #[test]
+    fn negative_direction_rest_to_rest_move() {
+        let p = TrapezoidalProfiler::new(10.0, 0.0, 2.0, 1.0);
+        let (t1, t2, t3) = p.phase_times();
+        assert!((t1 - 2.0).abs() < 1e-12);
+        assert!((t2 - 3.0).abs() < 1e-12);
+        assert!((t3 - 2.0).abs() < 1e-12);
+        assert_limits_respected(&p, 2.0, 1.0, 140);
+        assert!((p.sample(3.5).velocity + 2.0).abs() < 1e-12);
+        assert_eq!(
+            p.sample(p.total_time()),
+            ProfileState {
+                position: 0.0,
+                velocity: 0.0,
+                acceleration: 0.0
+            }
+        );
+    }
 }

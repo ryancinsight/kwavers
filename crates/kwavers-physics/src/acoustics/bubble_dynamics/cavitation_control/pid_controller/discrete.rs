@@ -51,6 +51,10 @@ impl TustinPIDController {
 
     /// Construct a controller from a [`PIDConfig`], adopting its gains, sample time,
     /// output limits, and derivative filter time constant.
+    ///
+    /// Note: `config.integral_limit` and `config.setpoint_weighting` are not used because
+    /// `TustinPIDController` uses exact back-calculation anti-windup against the effective
+    /// output limits and standard 1-DOF error (`setpoint - measurement`).
     #[must_use]
     pub fn from_config(config: &PIDConfig) -> Self {
         assert!(
@@ -131,8 +135,14 @@ impl TustinPIDController {
     }
 
     /// Update using discrete-time Tustin (bilinear) equations.
+    ///
+    /// Non-finite inputs return `f64::NAN` without mutating internal controller or
+    /// slew-limiter state, preventing permanent `NaN` poisoning.
     pub fn update(&mut self, setpoint: f64, measurement: f64) -> f64 {
         let error = setpoint - measurement;
+        if !error.is_finite() || !measurement.is_finite() {
+            return f64::NAN;
+        }
 
         // Discrete proportional
         self.proportional_state = self.gains.kp * error;
@@ -164,8 +174,14 @@ impl TustinPIDController {
         };
         let limited_output = output.clamp(eff_min, eff_max);
 
-        if output.is_finite() && limited_output.is_finite() && output != limited_output {
-            // Exact back-calculation anti-windup against the adopted output
+        if self.gains.ki != 0.0
+            && output.is_finite()
+            && limited_output.is_finite()
+            && output != limited_output
+        {
+            // Exact back-calculation anti-windup against the adopted output.
+            // Guarded by `ki != 0.0` so P-only / PD-only controllers never acquire
+            // a phantom integral bias when saturated or slew-limited.
             self.integral_state = limited_output - self.proportional_state + self.derivative_state;
         }
 
@@ -422,6 +438,74 @@ mod tests {
         assert!(
             (post_reset - expected).abs() < 1e-14,
             "post-reset response must equal {expected}; got {post_reset}"
+        );
+    }
+
+    /// Regression: P-only controller (ki=0) must NOT acquire a phantom integral bias
+    /// when saturated by output limits or slew-rate limits.
+    #[test]
+    fn tustin_p_only_saturation_and_slew_do_not_corrupt_integral() {
+        let gains = PIDGains {
+            kp: 2.0,
+            ki: 0.0,
+            kd: 0.0,
+        };
+        let mut ctrl = TustinPIDController::new(gains, 0.01); // default limits (0, 1)
+        assert!((ctrl.update(1.0, 0.0) - 1.0).abs() < 1e-14);
+        assert_eq!(ctrl.integral_state(), 0.0);
+        // Dropping setpoint so kp*error = 1.0 must return 1.0, not 0.0.
+        assert!(
+            (ctrl.update(0.5, 0.0) - 1.0).abs() < 1e-14,
+            "P-only output after saturation must still equal kp*error=1.0"
+        );
+        assert_eq!(ctrl.integral_state(), 0.0);
+
+        // P-only with slew limiter: must ramp up at max_rate * dt per step, not stall.
+        let mut slewed = TustinPIDController::new(
+            PIDGains {
+                kp: 1.0,
+                ki: 0.0,
+                kd: 0.0,
+            },
+            0.05,
+        )
+        .with_output_limits(-1.0, 1.0)
+        .with_slew_limiter(Some(SlewRateLimiter::new(2.0).with_initial(0.0)));
+        for step in 1..=5 {
+            let out = slewed.update(1.0, 0.0);
+            let expected = 0.1 * f64::from(step);
+            assert!(
+                (out - expected).abs() < 1e-12,
+                "step {step}: P-only slewed output must be {expected}; got {out}"
+            );
+            assert_eq!(slewed.integral_state(), 0.0);
+        }
+    }
+
+    /// Regression: non-finite inputs return NaN without poisoning controller state.
+    #[test]
+    fn tustin_nan_input_does_not_poison_state() {
+        let gains = PIDGains {
+            kp: 1.0,
+            ki: 1.0,
+            kd: 0.1,
+        };
+        let dt = 0.01;
+        let mut ctrl = TustinPIDController::new(gains, dt).with_output_limits(-10.0, 10.0);
+        let mut ref_ctrl = TustinPIDController::new(gains, dt).with_output_limits(-10.0, 10.0);
+
+        let a = ctrl.update(1.0, 0.0);
+        let b = ref_ctrl.update(1.0, 0.0);
+        assert!((a - b).abs() < 1e-15);
+
+        assert!(ctrl.update(f64::NAN, 0.0).is_nan());
+        assert!(ctrl.update(1.0, f64::INFINITY).is_nan());
+
+        let after = ctrl.update(1.0, 0.2);
+        let ref_after = ref_ctrl.update(1.0, 0.2);
+        assert!(
+            (after - ref_after).abs() < 1e-15,
+            "state must remain unpoisoned after non-finite input: got {after}, expected {ref_after}"
         );
     }
 }
