@@ -6,8 +6,10 @@
 //!
 //! - With PML only along the propagation axis (`pml_z = 6`, `pml_xy = 0`), FDTD
 //!   matches PSTD to `rms_ratio ≈ 1.0087`, `r ≈ 0.9982`, `L2 ≈ 0.0616` — confirming
-//!   there is no source-scaling bug in FDTD (the residual is 4th-order staggered
-//!   finite-difference dispersion at 7.5 PPW).
+//!   there is no source-scaling bug in FDTD (steady-state 4th-order staggered
+//!   FD + 2nd-order leapfrog dispersion at 7.5 PPW / CFL 0.3 over 14 dx is only
+//!   `c_num/c ≈ 1.00042`, `L2 ≈ 0.0049`; the remaining residual is dominated by
+//!   the broadband wavefront transient from the abrupt `t = 0` sine turn-on).
 //! - With isotropic `pml = 6`, FDTD is invariant to the transverse CPML (because
 //!   `ux = uy = 0` everywhere for a uniform `x-y` plane wave), whereas split-field
 //!   PML in PSTD/k-Wave damps `rho_x` and `rho_y` inside `x, y ∈ PML`, creating a
