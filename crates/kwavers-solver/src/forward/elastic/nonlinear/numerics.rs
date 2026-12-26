@@ -24,9 +24,10 @@
 //! - Fornberg, B. (1988). "Generation of finite difference formulas on arbitrarily
 //!   spaced grids", Mathematics of Computation, 51(184), 699-706.
 
+use crate::forward::lanes::LANE_PARALLEL_BYTES;
 use kwavers_grid::Grid;
 use leto::Array3;
-use moirai_parallel::{for_each_unit_task_mut_with, Adaptive};
+use moirai_parallel::{for_each_unit_task_mut_with, WorkBytes};
 
 /// The samples of a wave field in row-major order.
 ///
@@ -48,22 +49,24 @@ pub(super) fn flat_mut(u: &mut Array3<f64>) -> &mut [f64] {
 
 /// Multiply every sample of a wave field by `factor`.
 pub(super) fn scale(u: &mut Array3<f64>, factor: f64) {
-    for_each_unit_task_mut_with::<Adaptive, _, _, _, _>(
+    for_each_unit_task_mut_with::<WorkBytes<LANE_PARALLEL_BYTES>, _, _, _, _>(
         flat_mut(u),
         1,
         size_of::<f64>(),
         || (),
-        |(), _, run| run.iter_mut().for_each(|x| *x *= factor),
+        |(), _, run| hermes_simd::scale(run, factor),
     );
 }
 
-/// Second-order central stencils at an interior cell of a row-major field.
+/// Second-order central stencils over a row of cells of a row-major field.
 ///
-/// `at` is the flat index of a cell off every face, so a sample costs one
-/// offset instead of a three-axis layout lookup.
+/// `at` is the flat index of the first cell of a z-row that lies off every
+/// face. Each stencil then reads whole neighbouring rows, one offset per row
+/// instead of a three-axis layout lookup per sample.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct InteriorStencil {
-    strides: [usize; 3],
+    /// Flat distance to the neighbour along x and y.
+    strides: [usize; 2],
     /// `1/Δ²` per axis.
     curvature: [f64; 3],
     /// `1/(2Δ)²` per axis.
@@ -74,33 +77,51 @@ impl InteriorStencil {
     fn new(grid: &Grid) -> Self {
         let curvature = [grid.dx, grid.dy, grid.dz].map(|spacing| 1.0 / (spacing * spacing));
         Self {
-            strides: [grid.ny * grid.nz, grid.nz, 1],
+            strides: [grid.ny * grid.nz, grid.nz],
             curvature,
             slope_product: curvature.map(|weight| 0.25 * weight),
         }
     }
 
-    /// `∇²u`.
-    #[inline]
-    pub(super) fn laplacian(&self, u: &[f64], at: usize) -> f64 {
-        let twice = 2.0 * u[at];
-        let along = |axis: usize| {
-            let stride = self.strides[axis];
-            (u[at + stride] - twice + u[at - stride]) * self.curvature[axis]
-        };
-        along(0) + along(1) + along(2)
+    /// The rows before and after the row at `at` along one axis.
+    #[inline(always)]
+    fn beside(u: &[f64], at: usize, stride: usize, len: usize) -> (&[f64], &[f64]) {
+        (&u[at - stride..][..len], &u[at + stride..][..len])
     }
 
-    /// `∇a·∇b`.
-    #[inline]
-    pub(super) fn gradient_dot(&self, a: &[f64], b: &[f64], at: usize) -> f64 {
-        let along = |axis: usize| {
-            let stride = self.strides[axis];
-            (a[at + stride] - a[at - stride])
-                * (b[at + stride] - b[at - stride])
-                * self.slope_product[axis]
-        };
-        along(0) + along(1) + along(2)
+    /// `out ← ∇²u`.
+    #[inline(always)]
+    pub(super) fn laplacian(self, u: &[f64], at: usize, out: &mut [f64]) {
+        let len = out.len();
+        let here = &u[at..][..len];
+        let (x0, x1) = Self::beside(u, at, self.strides[0], len);
+        let (y0, y1) = Self::beside(u, at, self.strides[1], len);
+        let (z0, z1) = Self::beside(u, at, 1, len);
+        let [cx, cy, cz] = self.curvature;
+        for k in 0..len {
+            let twice = 2.0 * here[k];
+            out[k] = (x1[k] - twice + x0[k]) * cx
+                + (y1[k] - twice + y0[k]) * cy
+                + (z1[k] - twice + z0[k]) * cz;
+        }
+    }
+
+    /// `out ← ∇a·∇b`.
+    #[inline(always)]
+    pub(super) fn gradient_dot(self, a: &[f64], b: &[f64], at: usize, out: &mut [f64]) {
+        let len = out.len();
+        let (ax0, ax1) = Self::beside(a, at, self.strides[0], len);
+        let (ay0, ay1) = Self::beside(a, at, self.strides[1], len);
+        let (az0, az1) = Self::beside(a, at, 1, len);
+        let (bx0, bx1) = Self::beside(b, at, self.strides[0], len);
+        let (by0, by1) = Self::beside(b, at, self.strides[1], len);
+        let (bz0, bz1) = Self::beside(b, at, 1, len);
+        let [cx, cy, cz] = self.slope_product;
+        for k in 0..len {
+            out[k] = (ax1[k] - ax0[k]) * (bx1[k] - bx0[k]) * cx
+                + (ay1[k] - ay0[k]) * (by1[k] - by0[k]) * cy
+                + (az1[k] - az0[k]) * (bz1[k] - bz0[k]) * cz;
+        }
     }
 }
 
@@ -123,65 +144,9 @@ impl NumericsOperators {
         Self { grid, stencil }
     }
 
-    /// Advance `∂²u/∂t² = c²∇²u + s` by one leapfrog step, in place of `previous`:
-    /// `previous ← 2u − previous + Δt²(c²∇²u + s)`. Cells on the faces keep
-    /// their values.
-    ///
-    /// `source` gets the stencil and the flat index of the cell; each caller
-    /// compiles to its own loop.
-    ///
-    /// # Panics
-    /// Panics if `current` or `previous` does not have the grid's shape.
-    pub(super) fn leapfrog<S>(
-        &self,
-        current: &Array3<f64>,
-        previous: &mut Array3<f64>,
-        dt: f64,
-        speed_sq: f64,
-        source: S,
-    ) where
-        S: Fn(&InteriorStencil, usize) -> f64 + Send + Sync,
-    {
-        let (nx, ny, nz) = self.grid.dimensions();
-        assert_eq!(
-            current.shape(),
-            [nx, ny, nz],
-            "field and grid shapes differ"
-        );
-        assert_eq!(
-            previous.shape(),
-            [nx, ny, nz],
-            "field and grid shapes differ"
-        );
-        if nx < 3 || ny < 3 || nz < 3 {
-            return;
-        }
-        let u = flat(current);
-        let next = flat_mut(previous);
-        let (stencil, dt_sq, plane) = (&self.stencil, dt * dt, ny * nz);
-        // A unit is one x-plane; its stencil also reads the planes beside it.
-        for_each_unit_task_mut_with::<Adaptive, _, _, _, _>(
-            next,
-            plane,
-            4 * plane * size_of::<f64>(),
-            || (),
-            |(), first, planes| {
-                for (i, values) in (first..).zip(planes.chunks_exact_mut(plane)) {
-                    if i == 0 || i + 1 == nx {
-                        continue;
-                    }
-                    for j in 1..ny - 1 {
-                        for k in 1..nz - 1 {
-                            let within = j * nz + k;
-                            let at = i * plane + within;
-                            let acceleration =
-                                speed_sq * stencil.laplacian(u, at) + source(stencil, at);
-                            values[within] = 2.0 * u[at] - values[within] + dt_sq * acceleration;
-                        }
-                    }
-                }
-            },
-        );
+    /// Row stencils of this grid, for the interior of its fields.
+    pub(super) fn stencil(&self) -> InteriorStencil {
+        self.stencil
     }
 
     /// Compute Laplacian ∇²u at a grid point

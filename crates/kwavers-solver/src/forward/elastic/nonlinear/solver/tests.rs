@@ -767,3 +767,178 @@ fn history_is_bounded_at_the_default_step() {
         );
     }
 }
+
+/// One step of the fundamental on one x-line, sample by sample: the update that
+/// the solver applied before it advanced lines side by side.
+fn line_step(u: &[f64], c: f64, beta: f64, dt: f64, dx: f64, dissipation: f64) -> Vec<f64> {
+    let n = u.len();
+    let (inv_dx, before, after) = (1.0 / dx, |i| (i + n - 1) % n, |i| (i + 1) % n);
+    let minmod = |a: f64, b: f64, c: f64| {
+        if a > 0.0 && b > 0.0 && c > 0.0 {
+            a.min(b).min(c)
+        } else if a < 0.0 && b < 0.0 && c < 0.0 {
+            a.max(b).max(c)
+        } else {
+            0.0
+        }
+    };
+    let flux = |u: f64| c.mul_add(u, 0.5 * c * beta * (u * u) / U_REF);
+    let advance = |u: &[f64]| -> Vec<f64> {
+        let slope = |i: usize| {
+            let (left, here, right) = (u[before(i)], u[i], u[after(i)]);
+            minmod(
+                0.5 * (right - left),
+                2.0 * (here - left),
+                2.0 * (right - here),
+            )
+        };
+        let face = |i: usize| {
+            let below = 0.5f64.mul_add(slope(i), u[i]);
+            let above = 0.5f64.mul_add(-slope(after(i)), u[after(i)]);
+            if c + c * beta * (0.5 * (below + above)) / U_REF >= 0.0 {
+                flux(below)
+            } else {
+                flux(above)
+            }
+        };
+        (0..n)
+            .map(|i| dt.mul_add(-(face(i) - face(before(i))) * inv_dx, u[i]))
+            .collect()
+    };
+    let second = advance(&advance(u));
+    let mut new: Vec<f64> = u
+        .iter()
+        .zip(&second)
+        .map(|(u, second)| 0.5f64.mul_add(*u, 0.5 * second))
+        .collect();
+    if dissipation > 0.0 {
+        for i in 0..n {
+            let laplacian =
+                (2.0f64.mul_add(-new[i], new[after(i)]) + new[before(i)]) * (inv_dx * inv_dx);
+            new[i] += dissipation * c * dt * laplacian;
+        }
+    }
+    new
+}
+
+/// Lines side by side, and every harmonic in one pass, give the bits of the
+/// sample-by-sample update, whatever the instruction set, the number of lines in
+/// the last block and the number of tasks.
+#[test]
+fn a_step_matches_the_sample_by_sample_update_bit_for_bit() {
+    use super::super::wave_field::NonlinearElasticWaveField;
+
+    // A linear congruential generator over (−1, 1): rough data reach every branch.
+    let mut state = 20_261_226_u64;
+    let mut noise = move || {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (state >> 11) as f64 / (1_u64 << 52) as f64 - 1.0
+    };
+    for (shape, beta, dissipation) in [
+        ((1, 3, 3), 0.1, 0.0),
+        ((2, 1, 5), 0.1, 1e-4),
+        ((33, 1, 1), 0.4, 0.0),
+        ((9, 5, 13), -3.0, 1e-4),
+        ((12, 10, 13), 0.3, 0.0),
+        ((40, 33, 35), 1.5, 0.0),
+    ] {
+        let (nx, ny, nz) = shape;
+        let (dx, dy, dz) = (1e-3, 0.7e-3, 1.3e-3);
+        let grid = Grid::new(nx, ny, nz, dx, dy, dz).unwrap();
+        let medium = HomogeneousMedium::new(1000.0, 1500.0, 0.0, 1.0, &grid);
+        let solver = NonlinearElasticWaveSolver::new(
+            &grid,
+            &medium,
+            HyperelasticModel::neo_hookean_soft_tissue(),
+            NonlinearSWEConfig {
+                nonlinearity_parameter: beta,
+                dissipation_coeff: dissipation,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let (c, dt) = (solver.shear_wave_speed, 3e-5_f64);
+
+        let mut field = NonlinearElasticWaveField::new(nx, ny, nz, 5);
+        let orders = [&mut field.u_fundamental, &mut field.u_second]
+            .into_iter()
+            .chain(&mut field.u_harmonics)
+            .chain([&mut field.u_second_prev])
+            .chain(&mut field.u_harmonics_prev);
+        for u in orders {
+            u.iter_mut().for_each(|x| *x = 2e-3 * noise());
+        }
+        let old = field.clone();
+        solver.update_fundamental_frequency(&mut field, dt);
+        solver.generate_harmonics(&mut field, dt);
+
+        for j in 0..ny {
+            for k in 0..nz {
+                let line: Vec<f64> = (0..nx).map(|i| old.u_fundamental[[i, j, k]]).collect();
+                for (i, expected) in line_step(&line, c, beta, dt, dx, dissipation)
+                    .into_iter()
+                    .enumerate()
+                {
+                    let u = field.u_fundamental[[i, j, k]];
+                    assert_eq!(u.to_bits(), expected.to_bits(), "{shape:?} u1 {i} {j} {k}");
+                }
+            }
+        }
+
+        let interior = |i, n| i > 0 && i + 1 < n;
+        for ([i, j, k], &u1) in old.u_fundamental.indexed_iter() {
+            // The value, ∇² and the slopes of an order at tₙ.
+            let sample = |u: &Array3<f64>| {
+                let axis = |up: f64, down: f64, spacing: f64| {
+                    let weight = 1.0 / (spacing * spacing);
+                    ((up - 2.0 * u[[i, j, k]] + down) * weight, up - down)
+                };
+                let x = axis(u[[i + 1, j, k]], u[[i - 1, j, k]], dx);
+                let y = axis(u[[i, j + 1, k]], u[[i, j - 1, k]], dy);
+                let z = axis(u[[i, j, k + 1]], u[[i, j, k - 1]], dz);
+                (u[[i, j, k]], x.0 + y.0 + z.0, [x.1, y.1, z.1])
+            };
+            for order in 2..=5 {
+                let (now, before) = if order == 2 {
+                    (&old.u_second, &old.u_second_prev)
+                } else {
+                    (
+                        &old.u_harmonics[order - 3],
+                        &old.u_harmonics_prev[order - 3],
+                    )
+                };
+                let mut expected = before[[i, j, k]];
+                if interior(i, nx) && interior(j, ny) && interior(k, nz) {
+                    let (_, laplacian_u1, slope_u1) = sample(&old.u_fundamental);
+                    let (u, laplacian, _) = sample(now);
+                    let source = if order == 2 {
+                        beta * u1 * laplacian_u1
+                    } else {
+                        let lower = old.get_harmonic(order - 1);
+                        let (lower, laplacian_lower, slope_lower) = sample(lower);
+                        let products = u1 * laplacian_lower + lower * laplacian_u1;
+                        if order == 3 {
+                            let mixed = |axis: usize, h: f64| {
+                                slope_u1[axis] * slope_lower[axis] * (0.25 * (1.0 / (h * h)))
+                            };
+                            let mixed = mixed(0, dx) + mixed(1, dy) + mixed(2, dz);
+                            beta * (products + 2.0 * mixed)
+                        } else {
+                            beta.powi(order as i32 - 1) / order as f64 * products
+                        }
+                    };
+                    let acceleration = c.powi(2) * laplacian + source;
+                    expected = 2.0 * u - expected + dt * dt * acceleration;
+                }
+                let u = field.get_harmonic(order)[[i, j, k]];
+                assert_eq!(
+                    u.to_bits(),
+                    expected.to_bits(),
+                    "{shape:?} u{order} {i} {j} {k}"
+                );
+            }
+        }
+    }
+}
