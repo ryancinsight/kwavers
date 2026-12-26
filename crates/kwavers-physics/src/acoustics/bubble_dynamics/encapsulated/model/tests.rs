@@ -356,3 +356,78 @@ fn marmottant_shell_rests_at_its_initial_tension_for_every_elasticity() {
         }
     }
 }
+
+#[test]
+fn marmottant_applies_radiation_damping_factor_while_other_shells_stay_incompressible() {
+    use super::shell_model::EncapsulatedShellModel;
+
+    let params = BubbleParameters::default();
+    let shell = ShellProperties::lipid_shell();
+    let marmottant = MarmottantModel::new(params.clone(), shell.clone(), 0.5);
+    let church = ChurchModel::new(params.clone(), shell.clone());
+    let hoff = HoffModel::new(params.clone(), shell);
+    let sarkar = SarkarModel::new(params.clone(), 0.04, 1.0, 1e-8);
+
+    assert!(marmottant.includes_radiation_damping());
+    assert!(!church.includes_radiation_damping());
+    assert!(!hoff.includes_radiation_damping());
+    assert!(!sarkar.includes_radiation_damping());
+
+    // Verify exact Marmottant (2005) eq. 3 factor (1 − 3γṘ/c) on p_gas,
+    // while state.pressure_internal stores the bare internal gas pressure.
+    let mut state = BubbleState::at_equilibrium(&params);
+    state.radius = 0.7 * params.r0;
+    state.wall_velocity = -50.0;
+    let accel = marmottant
+        .calculate_acceleration(&mut state, InstantaneousPressure::ZERO, 0.0)
+        .unwrap();
+
+    let gamma = state.gas_species.gamma();
+    let p_gas = marmottant.equilibrium_gas_pressure() * (params.r0 / state.radius).powf(3.0 * gamma);
+    let p_gas_damped = p_gas * (1.0 - 3.0 * gamma * state.wall_velocity / params.c_liquid);
+    let surf = 2.0 * marmottant.effective_surface_tension(state.radius) / state.radius;
+    let visc = params.viscous_wall_stress(state.wall_velocity, state.radius);
+    let shell_s = marmottant.shell_stress(state.radius, state.wall_velocity);
+    let expected = (p_gas_damped - params.p0 - surf - visc - shell_s)
+        / (params.rho_liquid * state.radius)
+        - 1.5 * state.wall_velocity * state.wall_velocity / state.radius;
+
+    assert!(
+        (accel - expected).abs() < 1e-9 * expected.abs().max(1.0),
+        "accel={accel}, expected={expected}"
+    );
+    assert!(
+        (state.pressure_internal - p_gas).abs() < 1e-9 * p_gas.abs().max(1.0),
+        "pressure_internal must remain bare p_gas={p_gas}, got {}",
+        state.pressure_internal
+    );
+}
+
+#[test]
+fn marmottant_honors_params_gamma_override() {
+    let params_air = BubbleParameters::default();
+    let params_pfc = BubbleParameters {
+        gamma: 1.07,
+        ..BubbleParameters::default()
+    };
+    let shell = ShellProperties::lipid_shell();
+    let m_air = MarmottantModel::new(params_air.clone(), shell.clone(), 0.5);
+    let m_pfc = MarmottantModel::new(params_pfc.clone(), shell, 0.5);
+
+    let mut s_air = BubbleState::at_equilibrium(&params_air);
+    let mut s_pfc = BubbleState::at_equilibrium(&params_pfc);
+    s_air.radius = 0.5 * params_air.r0;
+    s_pfc.radius = 0.5 * params_pfc.r0;
+
+    let a_air = m_air
+        .calculate_acceleration(&mut s_air, InstantaneousPressure::ZERO, 0.0)
+        .unwrap();
+    let a_pfc = m_pfc
+        .calculate_acceleration(&mut s_pfc, InstantaneousPressure::ZERO, 0.0)
+        .unwrap();
+    // Smaller γ gives lower internal gas pressure on compression ⇒ smaller outward accel.
+    assert!(
+        a_pfc < a_air,
+        "params.gamma=1.07 must yield lower compressed accel than 1.4: pfc={a_pfc}, air={a_air}"
+    );
+}

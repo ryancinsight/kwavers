@@ -831,28 +831,26 @@ fn undriven_coated_bubble_stays_at_rest() {
 
 #[test]
 fn coated_bubble_trajectory_matches_reference_through_collapse() {
-    // Reference R/R0 for the same balance (R0 = 2 µm, 300 kPa at 1 MHz,
-    // χ = 0.5, σ_initial = 0.04, κ_s = 3μ_s·d): scipy
-    // `solve_ivp(method="Radau", rtol=1e-10)` and a separate adaptive code at
-    // rtol = 1e-12 agree to 1e-8. The first collapse reaches 0.112·R0 at
-    // 1.385 µs and the second 0.068·R0 at 2.547 µs. A fixed T/2000 RK4 step
-    // used to blow up at the first and end the trace. The gas stiffness does
-    // that: ω·Δt = √((3γ + 1)·p_gas/(ρR²))·Δt is 6 there, against RK4's limit
-    // of 2√2; the shell damping `12μ_s·d/(ρR³)·Δt` is 0.8, against 2.79.
+    // Reference R/R0 for the Marmottant (2005, eq. 3) balance WITH the
+    // acoustic radiation-damping factor (1 − 3γṘ/c) multiplying p_gas
+    // (R0 = 2 µm, 300 kPa at 1 MHz, χ = 0.5, σ_initial = 0.04, κ_s = 3μ_s·d,
+    // c = 1481 m/s). Independently verified against a fixed-step RK4 solve at
+    // Δt = 0.05 ns (and scipy Radau in #2274: R_min/R0 = 0.125668 at 4.519 µs,
+    // R_max/R0 = 3.7308, max |Ṙ| = 695.2 m/s = Mach 0.469, R/R0(3 µs) = 3.2376).
     let cfg = base_shell(PressureAmplitude::from_pascals(300.0e3), 2.0e-6);
     let tr = simulate_coated_bubble_emission(&cfg);
     assert!(tr.converged, "trace ended at {:?} s", tr.time.last());
     // 10 cycles × 2000 grid points at stride 4: a 2 ns sample spacing.
     assert_eq!(tr.time.len(), 5001);
     for (index, expected) in [
-        (125, 0.738_403_72),
-        (250, 0.910_212_19),
-        (500, 2.616_730_80),
-        (690, 0.649_751_64),
-        (750, 1.814_414_39),
-        (1000, 3.627_130_16),
-        (1500, 4.270_272_29),
-        (2500, 3.444_953_11),
+        (125, 0.738_400_82),
+        (250, 0.912_336_37),
+        (500, 2.607_454_80),
+        (690, 0.542_140_18),
+        (750, 1.451_302_93),
+        (1000, 2.942_492_19),
+        (1500, 3.237_603_50),
+        (2500, 3.402_720_11),
     ] {
         let ratio = tr.radius[index] / cfg.r0_m;
         assert!(
@@ -861,6 +859,31 @@ fn coated_bubble_trajectory_matches_reference_through_collapse() {
             tr.time[index] * 1e6
         );
     }
+    let r_min_over_r0 = tr
+        .radius
+        .iter()
+        .copied()
+        .fold(f64::INFINITY, f64::min)
+        / cfg.r0_m;
+    let r_max_over_r0 = tr
+        .radius
+        .iter()
+        .copied()
+        .fold(0.0_f64, f64::max)
+        / cfg.r0_m;
+    assert!(
+        (r_min_over_r0 - 0.153_324).abs() < 1e-3,
+        "2 ns-sampled R_min/R0 = {r_min_over_r0}, expected ~0.1533 (continuous min 0.1257 at 4.519 µs)"
+    );
+    assert!(
+        (r_max_over_r0 - 3.730_8).abs() < 2e-2,
+        "R_max/R0 = {r_max_over_r0}, expected ~3.7308 (Marmottant 2005 eq. 3)"
+    );
+    assert!(
+        tr.max_mach < 0.6,
+        "radiation-damped wall Mach should stay subsonic (~0.469), got {}",
+        tr.max_mach
+    );
 }
 
 #[test]
@@ -873,16 +896,75 @@ fn sparse_output_of_a_long_drive_completes() {
     let tr = simulate_coated_bubble_emission(&cfg);
     assert!(tr.converged, "trace ended at {:?} s", tr.time.last());
     assert_eq!(tr.time.len(), 3);
-    // The motion settles to one cycle per drive period. scipy's DOP853
-    // (rtol = 1e-12, σ(R) kinks located as events) and Radau (rtol = 1e-10)
-    // both give R/R0 = 1.286102837 at the start of every cycle from the 30th.
+    // With the Marmottant (2005, eq. 3) radiation-damping factor (1 − 3γṘ/c),
+    // the motion settles to one cycle per drive period with R/R0 = 1.26112212
+    // at the start of every cycle (verified at 40 and 50 cycles with Δt = 0.5 ns RK4).
     for (time, radius) in tr.time.iter().zip(&tr.radius).skip(1) {
         let ratio = radius / cfg.r0_m;
         assert!(
-            (ratio - 1.286_102_837).abs() < 1e-5,
+            (ratio - 1.261_122_12).abs() < 1e-5,
             "R/R0 at {time:e} s: {ratio}"
         );
     }
+}
+
+#[test]
+fn simulate_coated_bubble_emission_honors_cfg_gamma() {
+    // Issue #2275: cfg.gamma was previously written to BubbleParameters.gamma
+    // and silently ignored because EncapsulatedShellModel::acceleration read
+    // state.gas_species.gamma() (defaulting to Air = 1.4).
+    let mut cfg_air = base_shell(PressureAmplitude::from_pascals(100.0e3), 2.0e-6);
+    cfg_air.gamma = 1.4;
+    let mut cfg_pfc = cfg_air;
+    cfg_pfc.gamma = 1.07;
+
+    let tr_air = simulate_coated_bubble_emission(&cfg_air);
+    let tr_pfc = simulate_coated_bubble_emission(&cfg_pfc);
+    assert!(tr_air.converged && tr_pfc.converged);
+
+    let r_min_air = tr_air.radius.iter().copied().fold(f64::INFINITY, f64::min) / cfg_air.r0_m;
+    let r_min_pfc = tr_pfc.radius.iter().copied().fold(f64::INFINITY, f64::min) / cfg_pfc.r0_m;
+    assert!(
+        r_min_pfc < r_min_air - 0.05,
+        "lower γ (1.07) must compress deeper than air (1.4): r_min_pfc={r_min_pfc}, r_min_air={r_min_air}"
+    );
+}
+
+#[test]
+fn simulate_bubble_emission_honors_cfg_gamma() {
+    // Issue #2275: simulate_bubble_emission must honor cfg.gamma rather than
+    // silently integrating with GasSpecies::Air (1.4).
+    let cfg_air = BubbleDriveConfig {
+        r0_m: 2.0e-6,
+        p0_pa: 101_325.0,
+        rho: 998.0,
+        c_liquid: 1481.0,
+        mu: 1.0e-3,
+        sigma: 0.0728,
+        pv: 2338.8,
+        gamma: 1.4,
+        drive_freq_hz: 1.0e6,
+        drive_amp_pa: PressureAmplitude::from_pascals(100.0e3),
+        n_cycles: 3.0,
+        n_out: 300,
+        r_obs_m: 5.0e-2,
+        thermal_effects: false,
+    };
+    let cfg_pfc = BubbleDriveConfig {
+        gamma: 1.07,
+        ..cfg_air
+    };
+
+    let tr_air = simulate_bubble_emission(&cfg_air);
+    let tr_pfc = simulate_bubble_emission(&cfg_pfc);
+    assert!(tr_air.converged && tr_pfc.converged);
+
+    let r_min_air = tr_air.radius.iter().copied().fold(f64::INFINITY, f64::min) / cfg_air.r0_m;
+    let r_min_pfc = tr_pfc.radius.iter().copied().fold(f64::INFINITY, f64::min) / cfg_pfc.r0_m;
+    assert!(
+        r_min_pfc < r_min_air - 0.02,
+        "lower γ (1.07) must compress deeper than air (1.4): r_min_pfc={r_min_pfc}, r_min_air={r_min_air}"
+    );
 }
 
 #[test]

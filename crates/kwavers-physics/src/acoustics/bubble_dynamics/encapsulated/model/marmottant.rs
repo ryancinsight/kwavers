@@ -140,4 +140,10 @@ impl EncapsulatedShellModel for MarmottantModel {
         let mu_s = self.shell.shear_viscosity;
         12.0 * mu_s * (d / r) * v / r
     }
+
+    fn includes_radiation_damping(&self) -> bool {
+        // Marmottant et al. (2005), JASA 118(6):3499–3505, eq. 3 includes the
+        // first-order acoustic radiation-damping factor (1 − 3κṘ/c) on p_gas.
+        true
+    }
 }

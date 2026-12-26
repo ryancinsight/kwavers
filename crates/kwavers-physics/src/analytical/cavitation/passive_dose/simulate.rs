@@ -7,7 +7,7 @@ use crate::acoustics::bubble_dynamics::encapsulated::ShellIntegrator;
 use crate::acoustics::bubble_dynamics::keller_miksis::KmHistory;
 use crate::acoustics::bubble_dynamics::{
     acoustic_pressure::PressureAmplitude, AdaptiveBubbleConfig, AdaptiveBubbleIntegrator,
-    BubbleParameters, BubbleState, KellerMiksisModel, MarmottantModel, ShellProperties,
+    BubbleParameters, BubbleState, GasSpecies, KellerMiksisModel, MarmottantModel, ShellProperties,
 };
 use kwavers_core::constants::numerical::TWO_PI;
 
@@ -68,6 +68,17 @@ pub struct BubbleEmissionTrace {
     pub converged: bool,
 }
 
+fn gas_species_for_gamma(gamma: f64) -> GasSpecies {
+    if (gamma - GasSpecies::Air.gamma()).abs() <= 1e-12 {
+        GasSpecies::Air
+    } else {
+        GasSpecies::Custom {
+            gamma,
+            molecular_weight: GasSpecies::Air.molecular_weight(),
+        }
+    }
+}
+
 fn build_params(cfg: &BubbleDriveConfig) -> BubbleParameters {
     BubbleParameters {
         r0: cfg.r0_m,
@@ -77,6 +88,7 @@ fn build_params(cfg: &BubbleDriveConfig) -> BubbleParameters {
         mu_liquid: cfg.mu,
         sigma: cfg.sigma,
         pv: cfg.pv,
+        gas_species: gas_species_for_gamma(cfg.gamma),
         gamma: cfg.gamma,
         driving_frequency: cfg.drive_freq_hz,
         driving_amplitude: cfg.drive_amp_pa,
@@ -275,6 +287,7 @@ pub fn simulate_coated_bubble_emission(cfg: &ShellDriveConfig) -> BubbleEmission
         rho_liquid: cfg.rho,
         c_liquid: cfg.c_liquid,
         mu_liquid: cfg.mu,
+        gas_species: gas_species_for_gamma(cfg.gamma),
         gamma: cfg.gamma,
         driving_frequency: cfg.drive_freq_hz,
         driving_amplitude: cfg.drive_amp_pa,
