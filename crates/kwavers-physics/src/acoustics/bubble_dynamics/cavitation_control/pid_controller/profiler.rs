@@ -370,7 +370,12 @@ impl TrapezoidalProfiler {
 mod tests {
     use super::*;
 
-    fn assert_limits_respected(profiler: &TrapezoidalProfiler, v_max: f64, a_max: f64, steps: usize) {
+    fn assert_limits_respected(
+        profiler: &TrapezoidalProfiler,
+        v_max: f64,
+        a_max: f64,
+        steps: usize,
+    ) {
         let total = profiler.total_time();
         for k in 0..=steps {
             let t = total * (k as f64) / (steps as f64);
@@ -424,7 +429,11 @@ mod tests {
         assert!((t3 - expected_t).abs() < 1e-12, "t3={t3}");
 
         let mid = p.sample(expected_t);
-        assert!((mid.position - 0.5).abs() < 1e-12, "mid.pos={}", mid.position);
+        assert!(
+            (mid.position - 0.5).abs() < 1e-12,
+            "mid.pos={}",
+            mid.position
+        );
         assert!(
             (mid.velocity - 2.0_f64.sqrt()).abs() < 1e-12,
             "mid.vel={}",
@@ -455,7 +464,11 @@ mod tests {
 
         // Apex at t = 5.0s must be x = 25, v = 0.
         let apex = p.sample(5.0);
-        assert!((apex.position - 25.0).abs() < 1e-12, "apex.pos={}", apex.position);
+        assert!(
+            (apex.position - 25.0).abs() < 1e-12,
+            "apex.pos={}",
+            apex.position
+        );
         assert!(apex.velocity.abs() < 1e-12, "apex.vel={}", apex.velocity);
 
         let end = p.sample(p.total_time());
