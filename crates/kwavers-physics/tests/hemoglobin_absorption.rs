@@ -130,11 +130,46 @@ fn absolute_concentrations_from_independent_measurements() {
 }
 
 #[test]
+fn short_spectra_match_the_bulk_path_bit_for_bit() {
+    let mut nm = vec![
+        650.0,
+        760.5,
+        850.0,
+        f64::NEG_INFINITY,
+        -f64::MAX,
+        650.0_f64.next_down(),
+    ];
+    nm.extend((0..=1400).map(|i| 650.0 + f64::from(i) / 4.0));
+    nm.extend([
+        1000.0_f64.next_up(),
+        f64::MAX,
+        f64::INFINITY,
+        f64::NAN,
+        650.0,
+        760.5,
+        850.0,
+    ]);
+    for lookup in [hbo2_molar_absorption, hb_molar_absorption] {
+        let bulk = lookup(&nm);
+        assert_eq!(bulk.len(), nm.len());
+        for width in 1..=4 {
+            for (input, expected) in nm.windows(width).zip(bulk.windows(width)) {
+                let got = lookup(input);
+                assert_eq!(got.len(), width);
+                for (a, b) in got.iter().zip(expected) {
+                    assert_eq!(a.to_bits(), b.to_bits(), "input {input:?}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn only_the_return_vector_allocates() {
     for lookup in [hbo2_molar_absorption, hb_molar_absorption] {
-        for n in [0, 1, 2, 176, 65_536] {
+        for n in [0, 1, 2, 3, 4, 5, 176, 65_536] {
             let nm = vec![760.5; n];
-            let (_, delta) = measure(|| drop(black_box(lookup(black_box(&nm)))));
+            let ((), delta) = measure(|| drop(black_box(lookup(black_box(&nm)))));
             assert_eq!(delta.allocations, usize::from(n != 0));
             assert_eq!(delta.reallocations, 0);
             assert_eq!(delta.bytes_allocated, 8 * n);
@@ -146,10 +181,15 @@ fn only_the_return_vector_allocates() {
 #[test]
 #[ignore = "release timing probe, compare on the same machine"]
 fn spectrum_throughput() {
-    for n in [2, 176, 4096, 65_536] {
-        let nm: Vec<_> = (0..n)
-            .map(|i| 650.0 + ((i * 137) % 1401) as f64 / 4.0)
-            .collect();
+    for n in [1, 2, 3, 4, 5, 176, 4096, 65_536] {
+        let nm: Vec<_> = match n {
+            1 => vec![800.0],
+            2 => vec![760.0, 850.0],
+            3 => vec![760.5, 800.0, 850.0],
+            _ => (0..n)
+                .map(|i| 650.0 + ((i * 137) % 1401) as f64 / 4.0)
+                .collect(),
+        };
         let repeats = 1_048_576 / n;
         let mut timings = [0.0_f64; 11];
         for time in &mut timings {
