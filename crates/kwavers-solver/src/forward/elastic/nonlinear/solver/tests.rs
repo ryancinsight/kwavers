@@ -740,3 +740,30 @@ fn harmonics_are_second_order_in_time() {
     eprintln!("u2: order {former} with a leading source from zero, {from_zero} from zero");
     assert!(former < 1.5 && from_zero < 1.5);
 }
+
+/// The default history keeps at most 50 snapshots besides the first and last.
+#[test]
+fn history_is_bounded_at_the_default_step() {
+    for nx in [16_usize, 32, 45, 64] {
+        let grid = Grid::new(nx, 3, 3, 1e-3, 1e-3, 1e-3).unwrap();
+        let medium = HomogeneousMedium::new(1000.0, 1500.0, 0.0, 1.0, &grid);
+        let solver = NonlinearElasticWaveSolver::new(
+            &grid,
+            &medium,
+            HyperelasticModel::neo_hookean_soft_tissue(),
+            NonlinearSWEConfig::default(),
+        )
+        .unwrap();
+        let mut initial = Array3::zeros((nx, 3, 3));
+        initial[[nx / 2, 1, 1]] = 1e-6;
+        let history = solver.propagate_waves(&initial).unwrap();
+        let steps = (nx as f64 / CFL).ceil(); // one crossing
+        assert!((history.len() as f64) >= (steps / 2.0).min(25.0));
+        assert!(history.len() <= 52, "{nx}: {} snapshots", history.len());
+        let end = history.last().unwrap().time * solver.shear_wave_speed;
+        assert!(
+            end >= nx as f64 * 1e-3 * (1.0 - 1e-12),
+            "{nx}: ends at {end} m"
+        );
+    }
+}

@@ -85,8 +85,10 @@ impl NonlinearElasticWaveSolver {
             self.start_harmonics(&mut field, dt);
         }
 
+        // At most 50 snapshots, besides the first and the last. Each holds two
+        // time levels of every order.
         let mut history = vec![field.clone()];
-        let save_stride = (n_steps / 50).max(1);
+        let save_stride = n_steps.div_ceil(50);
 
         for step in 0..n_steps {
             self.time_step(&mut field, dt);
