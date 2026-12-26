@@ -1,91 +1,49 @@
+//! From the numbers in the file to a sound-speed volume.
+
 use crate::reconstruction::breast_ust_fwi::phantom_types::{
     BreastUstPhantomStorageOrder, BreastUstSoundSpeedUnit,
 };
-use consus_core::{decode_to_f64, Datatype};
-use consus_hdf5::dataset::StorageLayout;
-use consus_hdf5::file::Hdf5File;
+use consus_core::Layout;
+use consus_hdf5::file::Hdf5Array;
 use kwavers_core::error::{KwaversError, KwaversResult};
 use leto::Array3;
 
-pub(super) fn read_dataset_payload<R: consus_io::ReadAt + Sync>(
-    hdf5: &Hdf5File<R>,
-    dataset_addr: u64,
-    dataset: &consus_hdf5::dataset::Hdf5Dataset,
-) -> KwaversResult<Vec<u8>> {
-    match dataset.layout {
-        StorageLayout::Contiguous => {
-            let data_addr = dataset.data_address.ok_or_else(|| {
-                KwaversError::InvalidInput("contiguous HDF5 dataset has no data address".to_owned())
-            })?;
-            let elem_size = dataset.datatype.element_size().ok_or_else(|| {
-                KwaversError::InvalidInput(format!(
-                    "variable-length HDF5 datatype is invalid for sound speed: {:?}",
-                    dataset.datatype
-                ))
-            })?;
-            let total_bytes = dataset
-                .shape
-                .num_elements()
-                .checked_mul(elem_size)
-                .ok_or_else(|| {
-                    KwaversError::InvalidInput("HDF5 dataset byte count overflow".into())
-                })?;
-            let mut raw = vec![0u8; total_bytes];
-            hdf5.read_contiguous_dataset_bytes(data_addr, 0, &mut raw)
-                .map_err(|err| {
-                    KwaversError::InvalidInput(format!("HDF5 payload read failed: {err}"))
-                })?;
-            Ok(raw)
-        }
-        StorageLayout::Chunked => {
-            hdf5.read_chunked_dataset_all_bytes(dataset_addr)
-                .map_err(|err| {
-                    KwaversError::InvalidInput(format!("HDF5 chunked payload read failed: {err}"))
-                })
-        }
-        other => Err(KwaversError::InvalidInput(format!(
-            "unsupported HDF5 storage layout for breast phantom: {other:?}"
-        ))),
-    }
-}
-
-pub(super) fn decode_sound_speed_values(
-    raw: &[u8],
-    datatype: &Datatype,
+/// Arrange the values of a dataset as `[nx, ny, nz]` in meters per second.
+///
+/// HDF5 dimensions are row-major. MATLAB and Fortran store a column-major array
+/// with its dimensions reversed, so its dataset is `[nz, ny, nx]`.
+pub(super) fn sound_speed_volume(
+    dataset: Hdf5Array<f64>,
+    order: BreastUstPhantomStorageOrder,
     unit: BreastUstSoundSpeedUnit,
-) -> KwaversResult<Vec<f64>> {
-    let scale = unit.scale_to_meters_per_second();
-    let mut values = decode_to_f64(raw, datatype).map_err(|err| {
-        KwaversError::InvalidInput(format!("sound-speed HDF5 decode failed: {err}"))
+) -> KwaversResult<Array3<f64>> {
+    let layout = match order {
+        BreastUstPhantomStorageOrder::CContiguous => Layout::RowMajor,
+        BreastUstPhantomStorageOrder::FortranContiguous => Layout::ColumnMajor,
+    };
+    let dims: [usize; 3] = dataset.dims(layout).map_err(|err| {
+        KwaversError::DimensionMismatch(format!(
+            "breast phantom sound-speed dataset must be rank 3: {err}"
+        ))
     })?;
+    if dims.contains(&0) {
+        return Err(KwaversError::InvalidInput(format!(
+            "breast phantom dimensions must be nonzero, got {dims:?}"
+        )));
+    }
+
+    let scale = unit.scale_to_meters_per_second();
+    let mut values = dataset.into_values();
     for value in &mut values {
         *value *= scale;
     }
-    Ok(values)
-}
-
-pub(super) fn volume_from_storage_order(
-    dims: [usize; 3],
-    values: Vec<f64>,
-    order: BreastUstPhantomStorageOrder,
-) -> KwaversResult<Array3<f64>> {
-    let expected = dims.iter().product::<usize>();
-    if values.len() != expected {
-        return Err(KwaversError::DimensionMismatch(format!(
-            "decoded sound-speed element count {} does not match dims {:?}",
-            values.len(),
-            dims
-        )));
-    }
-    match order {
-        BreastUstPhantomStorageOrder::CContiguous => {
-            Array3::from_shape_vec((dims[0], dims[1], dims[2]), values)
-                .map_err(|e| KwaversError::Shape(e.to_string()))
-        }
-        BreastUstPhantomStorageOrder::FortranContiguous => Ok(Array3::from_shape_fn(
-            (dims[0], dims[1], dims[2]),
-            |[i, j, k]| values[i + dims[0] * (j + dims[1] * k)],
-        )),
+    let [nx, ny, nz] = dims;
+    match layout {
+        Layout::RowMajor => Array3::from_shape_vec((nx, ny, nz), values)
+            .map_err(|err| KwaversError::Shape(err.to_string())),
+        Layout::ColumnMajor => Ok(Array3::from_shape_fn((nx, ny, nz), |[i, j, k]| {
+            values[i + nx * (j + ny * k)]
+        })),
     }
 }
 

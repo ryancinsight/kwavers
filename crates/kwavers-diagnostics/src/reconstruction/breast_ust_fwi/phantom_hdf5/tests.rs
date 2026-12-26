@@ -1,24 +1,25 @@
 use super::*;
-use consus_core::{ByteOrder as ConsusByteOrder, Datatype, Shape};
-use consus_hdf5::file::writer::{DatasetCreationProps, FileCreationProps, Hdf5FileBuilder};
-use std::num::NonZeroUsize;
+use consus_core::Layout;
+use consus_hdf5::file::writer::{
+    ArraySpec, AttributeSpec, DatasetCreationProps, FileCreationProps, Hdf5FileBuilder,
+};
+use leto::Array3;
 
+/// MATLAB stores a 2 x 3 x 4 volume as a 4 x 3 x 2 dataset.
 #[test]
 fn loader_reads_fortran_order_dataset_with_spacing_attribute() {
     let path = tempfile::NamedTempFile::new()
         .expect("temp")
         .into_temp_path();
-    let dims = [2, 3, 2];
+    let dims = [2, 3, 4];
+    let speed = |[i, j, k]: [usize; 3]| 1450.0 + i as f64 + 10.0 * j as f64 + 100.0 * k as f64;
     let values: Vec<f64> = (0..dims[2])
-        .flat_map(|k| {
-            (0..dims[1]).flat_map(move |j| {
-                (0..dims[0]).map(move |i| 1450.0 + i as f64 + 10.0 * j as f64 + 100.0 * k as f64)
-            })
-        })
+        .flat_map(|k| (0..dims[1]).flat_map(move |j| (0..dims[0]).map(move |i| speed([i, j, k]))))
         .collect();
     write_dataset(
         &path,
         "/phantom/sound_speed_m_s",
+        Layout::ColumnMajor,
         &values,
         dims,
         Some(8.0e-4),
@@ -29,12 +30,15 @@ fn loader_reads_fortran_order_dataset_with_spacing_attribute() {
 
     assert_eq!(phantom.model_family, BREAST_UST_ALI_2025_PHANTOM_MODEL);
     assert_eq!(phantom.dataset_path, "/phantom/sound_speed_m_s");
-    assert_eq!(phantom.dimensions(), (2, 3, 2));
+    assert_eq!(phantom.dimensions(), (2, 3, 4));
     assert_eq!(phantom.spacing_m, 8.0e-4);
-    assert_eq!(phantom.sound_speed_m_s[[1, 2, 1]], 1571.0);
+    assert_eq!(
+        phantom.sound_speed_m_s,
+        Array3::from_shape_fn((2, 3, 4), speed)
+    );
     assert_eq!(
         phantom.physical_extent_m(),
-        [2.0 * 8.0e-4, 3.0 * 8.0e-4, 2.0 * 8.0e-4]
+        [2.0 * 8.0e-4, 3.0 * 8.0e-4, 4.0 * 8.0e-4]
     );
 }
 
@@ -50,7 +54,7 @@ fn loader_reads_chunked_dataset_and_converts_kilometers_per_second() {
         chunk_dims: Some(vec![1, 2, 2]),
         ..DatasetCreationProps::default()
     };
-    write_dataset(&path, "/sos", &values, dims, None, dcpl);
+    write_dataset(&path, "/sos", Layout::RowMajor, &values, dims, None, dcpl);
 
     let phantom = load_ali_2025_breast_phantom_from_hdf5_with_config(
         &path,
@@ -79,6 +83,7 @@ fn loader_rejects_missing_spacing_when_config_omits_spacing() {
     write_dataset(
         &path,
         "/sos",
+        Layout::RowMajor,
         &values,
         dims,
         None,
@@ -90,60 +95,73 @@ fn loader_rejects_missing_spacing_when_config_omits_spacing() {
     assert!(err.to_string().contains("spacing_m missing"));
 }
 
+/// A damaged file must not look like one without a sound-speed dataset.
+#[test]
+fn loader_reports_a_damaged_group() {
+    let path = tempfile::NamedTempFile::new()
+        .expect("temp")
+        .into_temp_path();
+    write_dataset(
+        &path,
+        "/phantom/sos",
+        Layout::RowMajor,
+        &[1500.0],
+        [1, 1, 1],
+        Some(1.0e-3),
+        DatasetCreationProps::default(),
+    );
+    let mut image = std::fs::read(&path).expect("read");
+    // The first object header is that of the dataset, and the second the group's.
+    let group = image
+        .windows(4)
+        .enumerate()
+        .filter(|(_, signature)| signature == b"OHDR")
+        .nth(1)
+        .expect("group header")
+        .0;
+    image[group] = b'X';
+    std::fs::write(&path, image).expect("write");
+
+    let err = load_ali_2025_breast_phantom_from_hdf5(&path).expect_err("damaged");
+
+    assert!(
+        err.to_string()
+            .contains("cannot look up HDF5 path '/phantom/"),
+        "{err}"
+    );
+}
+
 fn write_dataset(
     path: &Path,
     dataset_path: &str,
+    layout: Layout,
     values: &[f64],
     dims: [usize; 3],
     spacing_m: Option<f64>,
     dcpl: DatasetCreationProps,
 ) {
-    let datatype = Datatype::Float {
-        bits: NonZeroUsize::new(64).unwrap(),
-        byte_order: ConsusByteOrder::LittleEndian,
-    };
-    let shape = Shape::fixed(&dims);
-    let raw: Vec<u8> = values
-        .iter()
-        .flat_map(|value| value.to_le_bytes())
+    let attributes: Vec<_> = spacing_m
+        .map(|spacing| AttributeSpec::number("spacing_m", spacing))
+        .into_iter()
         .collect();
-    let spacing_datatype = Datatype::Float {
-        bits: NonZeroUsize::new(64).unwrap(),
-        byte_order: ConsusByteOrder::LittleEndian,
+    let (group, name) = dataset_path.trim_start_matches('/').split_once('/').map_or(
+        (None, dataset_path.trim_start_matches('/')),
+        |(group, name)| (Some(group), name),
+    );
+    let array = ArraySpec {
+        layout,
+        dcpl,
+        attributes: &attributes,
+        ..ArraySpec::new(name, &dims, values)
     };
-    let spacing_shape = Shape::scalar();
-    let spacing_raw = spacing_m.map(f64::to_le_bytes);
-    let attrs = spacing_raw
-        .as_ref()
-        .map(|raw| {
-            vec![(
-                "spacing_m",
-                &spacing_datatype,
-                &spacing_shape,
-                raw.as_slice(),
-            )]
-        })
-        .unwrap_or_default();
 
     let mut builder = Hdf5FileBuilder::new(FileCreationProps::default());
-    let components: Vec<&str> = dataset_path
-        .split('/')
-        .filter(|part| !part.is_empty())
-        .collect();
-    match components.as_slice() {
-        [name] => {
-            builder
-                .add_dataset_with_attributes(name, &datatype, &shape, &raw, &dcpl, &attrs)
-                .expect("dataset");
-        }
-        [group, name] => {
-            let mut group_builder = builder.begin_group(group);
-            group_builder
-                .add_dataset_with_attributes(name, &datatype, &shape, &raw, &dcpl, &attrs)
-                .expect("dataset");
-            group_builder.finish_with_attributes(&[]).expect("group");
-        }
-        _ => panic!("test helper supports root or one group"),
+    if let Some(group) = group {
+        let mut group = builder.begin_group(group);
+        group.add_array(&array).expect("dataset");
+        group.finish_with_attributes(&[]).expect("group");
+    } else {
+        builder.add_array(&array).expect("dataset");
     }
     std::fs::write(path, builder.finish().expect("hdf5 bytes")).expect("write");
 }

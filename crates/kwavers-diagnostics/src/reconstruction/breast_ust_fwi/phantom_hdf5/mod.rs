@@ -11,13 +11,12 @@ mod decode;
 mod tests;
 
 use crate::reconstruction::breast_ust_fwi::phantom_hdf5::decode::{
-    decode_sound_speed_values, read_dataset_payload, validate_sound_speed_domain,
-    volume_from_storage_order,
+    sound_speed_volume, validate_sound_speed_domain,
 };
 use crate::reconstruction::breast_ust_fwi::phantom_types::{
     BreastUstAliPhantom, BreastUstPhantomStorageOrder, BreastUstSoundSpeedUnit,
 };
-use consus_core::AttributeValue;
+use consus_core::{AttributeValue, NodeType, ParseBudget};
 use consus_hdf5::attribute::Hdf5Attribute;
 use consus_hdf5::file::Hdf5File;
 use kwavers_core::error::{KwaversError, KwaversResult};
@@ -41,6 +40,14 @@ const SOUND_SPEED_DATASET_CANDIDATES: &[&str] = &[
     "/SOS",
     "/c",
 ];
+
+/// Limits on a compressed or chunked volume, which can expand from a few bytes: 2
+/// GiB, or 645^3 doubles. MATLAB compresses every large array of a v7.3 file.
+const VOLUME_BUDGET: ParseBudget = ParseBudget::new(
+    i32::MAX as usize,
+    i32::MAX as usize,
+    ParseBudget::DEFAULT.max_depth,
+);
 
 const SPACING_ATTRS_M: &[&str] = &["spacing_m", "voxel_spacing_m", "dx_m", "dxi_m"];
 const SPACING_ATTRS_MM: &[&str] = &["spacing_mm", "voxel_spacing_mm", "dx_mm", "dxi_mm"];
@@ -88,11 +95,14 @@ pub fn load_ali_2025_breast_phantom_from_hdf5<P: AsRef<Path>>(
 /// Load an Ali et al. 2025 breast phantom HDF5 file.
 ///
 /// # Theorem
-/// Let `v[a]` be the raw scalar sequence stored by HDF5 and `D=(nx,ny,nz)`.
-/// For `CContiguous`, output index `(i,j,k)` receives
-/// `v[(i ny + j) nz + k]`. For `FortranContiguous`, output index `(i,j,k)`
-/// receives `v[i + nx (j + ny k)]`. These are exactly the C and MATLAB
-/// contiguous linearization maps for a rank-3 tensor with dimensions `D`.
+/// Let `v[a]` be the raw scalar sequence stored by HDF5 and `D=(nx,ny,nz)` the
+/// dimensions of the output.
+/// For `CContiguous`, the dataset has the dimensions `D`, and output index
+/// `(i,j,k)` receives `v[(i ny + j) nz + k]`. For `FortranContiguous`, the
+/// dataset has the dimensions `(nz,ny,nx)`, as MATLAB and Fortran write them,
+/// and output index `(i,j,k)` receives `v[i + nx (j + ny k)]`. These are exactly
+/// the C and MATLAB contiguous linearization maps for a rank-3 tensor with
+/// dimensions `D`.
 ///
 /// # Errors
 /// Returns an error when file, dataset, datatype, unit, storage order, or
@@ -104,17 +114,15 @@ pub fn load_ali_2025_breast_phantom_from_hdf5_with_config<P: AsRef<Path>>(
     validate_config(&config)?;
     let path_ref = path.as_ref();
     let file = std::fs::File::open(path_ref)?;
-    let hdf5 = Hdf5File::open(file)
+    let hdf5 = Hdf5File::open_with_budget(file, VOLUME_BUDGET)
         .map_err(|err| KwaversError::InvalidInput(format!("HDF5 open failed: {err}")))?;
 
     let (dataset_path, dataset_addr) = resolve_sound_speed_dataset(&hdf5, &config)?;
-    let dataset = hdf5.dataset_at(dataset_addr).map_err(|err| {
-        KwaversError::InvalidInput(format!("HDF5 dataset metadata failed: {err}"))
+    let dataset = hdf5.read_array_at::<f64>(dataset_addr).map_err(|err| {
+        KwaversError::InvalidInput(format!("cannot read HDF5 dataset '{dataset_path}': {err}"))
     })?;
-    let dims = rank3_dims(&dataset.shape.current_dims())?;
-    let raw = read_dataset_payload(&hdf5, dataset_addr, &dataset)?;
-    let values = decode_sound_speed_values(&raw, &dataset.datatype, config.sound_speed_unit)?;
-    let sound_speed_m_s = volume_from_storage_order(dims, values, config.storage_order)?;
+    let sound_speed_m_s =
+        sound_speed_volume(dataset, config.storage_order, config.sound_speed_unit)?;
     validate_sound_speed_domain(&sound_speed_m_s)?;
     let spacing_m = resolve_spacing_m(&hdf5, dataset_addr, &config)?;
 
@@ -154,10 +162,18 @@ fn resolve_sound_speed_dataset<R: consus_io::ReadAt + Sync>(
     }
 
     for candidate in SOUND_SPEED_DATASET_CANDIDATES {
-        if let Ok(addr) = hdf5.open_path(candidate) {
-            if hdf5.dataset_at(addr).is_ok() {
-                return Ok(((*candidate).to_owned(), addr));
-            }
+        let found = hdf5
+            .find_path(candidate)
+            .and_then(|found| {
+                found
+                    .map(|addr| hdf5.node_type_at(addr).map(|kind| (addr, kind)))
+                    .transpose()
+            })
+            .map_err(|err| {
+                KwaversError::InvalidInput(format!("cannot look up HDF5 path '{candidate}': {err}"))
+            })?;
+        if let Some((addr, NodeType::Dataset)) = found {
+            return Ok(((*candidate).to_owned(), addr));
         }
     }
 
@@ -165,22 +181,6 @@ fn resolve_sound_speed_dataset<R: consus_io::ReadAt + Sync>(
         "no breast phantom sound-speed dataset found; tried {}",
         SOUND_SPEED_DATASET_CANDIDATES.join(", ")
     )))
-}
-
-fn rank3_dims(dims: &[usize]) -> KwaversResult<[usize; 3]> {
-    if dims.len() != 3 {
-        return Err(KwaversError::DimensionMismatch(format!(
-            "breast phantom sound-speed dataset must be rank 3, got rank {} with dims {:?}",
-            dims.len(),
-            dims
-        )));
-    }
-    if dims.contains(&0) {
-        return Err(KwaversError::InvalidInput(format!(
-            "breast phantom dimensions must be nonzero, got {dims:?}"
-        )));
-    }
-    Ok([dims[0], dims[1], dims[2]])
 }
 
 fn resolve_spacing_m<R: consus_io::ReadAt + Sync>(
