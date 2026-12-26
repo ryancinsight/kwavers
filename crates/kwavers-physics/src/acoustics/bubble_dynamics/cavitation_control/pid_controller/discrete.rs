@@ -148,7 +148,8 @@ impl TustinPIDController {
         self.proportional_state = self.gains.kp * error;
 
         // Discrete integral (true trapezoidal / Tustin rule)
-        self.integral_state += 0.5 * self.gains.ki * self.sample_time * (error + self.previous_error);
+        self.integral_state +=
+            0.5 * self.gains.ki * self.sample_time * (error + self.previous_error);
 
         // Discrete derivative on measurement (bilinear filtered form when tau_f > 0)
         let dy = measurement - self.previous_input;
@@ -408,7 +409,11 @@ mod tests {
             );
         }
         // Output must drop from 1.0 at exactly the slew rate (0.1 per step) on the first recovery steps.
-        assert!((short_hold[0] - 0.9).abs() < 1e-12, "first recovery step={}", short_hold[0]);
+        assert!(
+            (short_hold[0] - 0.9).abs() < 1e-12,
+            "first recovery step={}",
+            short_hold[0]
+        );
     }
 
     /// reset zeros all state variables including previous_error and slew limiter history.
