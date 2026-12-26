@@ -1,0 +1,60 @@
+name: Qualify Kwavers Miri coverage
+on:
+  push:
+    branches: [ci/validate-miri-coverage]
+permissions:
+  contents: read
+concurrency:
+  group: validate-miri-coverage
+  cancel-in-progress: true
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@7c8d7d138f5c09cef361f8214cf96882cd029cdb
+        with:
+          components: miri
+      - run: cargo +nightly miri setup
+      # The old configuration::builder::tests filter matched no facade tests.
+      # Require both configuration cases, and exercise the pressure scale,
+      # reference curve and all four callers in their owning crates.
+      - name: Check configuration and pressure under Miri
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo +nightly miri test --locked -p kwavers --lib -- \
+            tests::test_config_with_custom_values tests::test_default_config_creation \
+            --exact --test-threads=1 | tee "$RUNNER_TEMP/miri-config.log"
+          grep -q '^test result: ok\. 2 passed;' "$RUNNER_TEMP/miri-config.log"
+          cargo +nightly miri test --locked -p kwavers-core -p kwavers-physics --lib -- \
+            conventional_mercury_scale_matches_the_exact_fraction \
+            antoine_matches_high_precision_references \
+            antoine_at_body_temperature_uses_conventional_mercury \
+            --test-threads=1 | tee "$RUNNER_TEMP/miri-pressure.log"
+          test "$(grep -c '^test .* \.\.\. ok$' "$RUNNER_TEMP/miri-pressure.log")" -ge 6
+
+      - name: Run the entire facade under Miri
+        if: ${{ github.event_name != 'pull_request' }}
+        timeout-minutes: 20
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo +nightly miri test --locked -p kwavers --lib -- --test-threads=1 \
+            | tee "$RUNNER_TEMP/miri-facade.log"
+          grep -Eq '^test result: ok\. [1-9][0-9]* passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/miri-facade.log"
+  native:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+      - name: Test native monitor and facade
+        if: always()
+        run: cargo test --locked -p kwavers --lib -- --nocapture
