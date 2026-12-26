@@ -42,7 +42,8 @@
 //!
 //! ## Safety Standards and Compliance
 //!
-//! - **Thermal Index (TI)**: IEC 62359:2010 compliant
+//! - **Thermal Index (TI)**: Estimated temperature rise in °C, not the
+//!   IEC 62359 index
 //! - **Mechanical Index (MI)**: FDA 510(k) guidance
 //! - **Cavitation Dose**: Based on Apfel & Holland (1991) cavitation
 //!   threshold models
