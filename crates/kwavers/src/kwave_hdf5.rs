@@ -7,23 +7,36 @@
 //!
 //! # Layout Convention
 //!
-//! Array datasets are serialized in **Fortran (column-major) order**, matching
-//! k-Wave / MATLAB linearization:
-//! - 3-D arrays with shape `[nx, ny, nz]`: element `(i, j, k)` sits at linear
-//!   offset `i + nx * (j + ny * k)`.
-//! - 2-D arrays with shape `[nrows, ncols]`: element `(r, c)` sits at linear
-//!   offset `r + nrows * c`.
+//! Following k-Wave / MATLAB (`kwave.utils.io.write_matrix`), HDF5 stores
+//! dataspace dimensions in C (row-major) order while k-Wave arrays are
+//! indexed in Fortran (column-major) order:
+//! - A 3-D array with logical shape `[nx, ny, nz]` is stored with HDF5
+//!   dataspace shape `[nz, ny, nx]` and element `(i, j, k)` at linear offset
+//!   `i + nx * (j + ny * k)` (equivalently C-order `(k, j, i)`).
+//! - A 2-D array with logical shape `[nrows, ncols]` is stored with HDF5
+//!   dataspace shape `[ncols, nrows]` (and `[1, ncols, nrows]` is also accepted
+//!   on read) with element `(r, c)` at linear offset `r + nrows * c`.
 //! - `sensor_mask_index` stores **1-based** linear indices in `1..=nx * ny * nz`.
+//! - Root attributes `file_type` (`"input"` / `"output"`), `major_version`
+//!   (`"1"`), and `minor_version` (`"2"`) are written as fixed-length ASCII
+//!   strings.
 //!
-//! # Known Interoperability Limitation
+//! # Interoperability
 //!
 //! Files produced here are valid HDF5 v2 files written via
-//! `consus_hdf5::file::writer::Hdf5FileBuilder` and round-trip cleanly through
-//! `consus_hdf5::file::Hdf5File`. As documented in
-//! `crates/kwavers-python/tests/test_bindings_surface.py`, `consus-hdf5` 0.5.0
-//! currently cannot parse arbitrary `h5py`-generated files.
+//! `consus_hdf5::file::writer::Hdf5FileBuilder`. Empirically verified against
+//! `h5py 3.16.0` / HDF5 `2.0.0`:
+//! - `h5py` reads files written by [`write_kwave_input`] and
+//!   [`write_kwave_output`] with exact `[nz, ny, nx]` / `[ncols, nrows]`
+//!   dataspace shapes, values, and fixed-length ASCII root attributes.
+//! - [`read_kwave_input`] reads `h5py`-generated files with `libver='earliest'`,
+//!   `libver='latest'`, and chunked 3-D datasets, including k-Wave's
+//!   `[1, 1, 1]` scalars, `[1, nt, n_src]` sources, and `[1, 1, n]` masks.
+//! - Arbitrary nested `h5py` group layouts (e.g., `phantom_hdf5` tracked in
+//!   `crates/kwavers-python/tests/test_bindings_surface.py`) are outside this
+//!   module's flat root-level schema.
 
-use consus_core::{decode_to_f64, decode_to_u64, ByteOrder, Datatype, Shape};
+use consus_core::{decode_to_f64, decode_to_u64, ByteOrder, Datatype, Shape, StringEncoding};
 use consus_hdf5::dataset::StorageLayout;
 use consus_hdf5::file::writer::{DatasetCreationProps, FileCreationProps, Hdf5FileBuilder};
 use consus_hdf5::file::Hdf5File;
@@ -43,6 +56,14 @@ pub const DATASET_P_SOURCE_INPUT: &str = "p_source_input";
 pub const DATASET_SENSOR_MASK_INDEX: &str = "sensor_mask_index";
 pub const DATASET_P_FINAL: &str = "p_final";
 pub const DATASET_P_MAX: &str = "p_max";
+
+pub const ATTR_FILE_TYPE: &str = "file_type";
+pub const ATTR_MAJOR_VERSION: &str = "major_version";
+pub const ATTR_MINOR_VERSION: &str = "minor_version";
+pub const KWAVE_FILE_TYPE_INPUT: &str = "input";
+pub const KWAVE_FILE_TYPE_OUTPUT: &str = "output";
+pub const KWAVE_FILE_MAJOR_VERSION: &str = "1";
+pub const KWAVE_FILE_MINOR_VERSION: &str = "2";
 
 /// Core k-Wave C++ HDF5 input file datasets.
 #[derive(Clone, Debug, PartialEq)]
@@ -84,6 +105,7 @@ pub fn write_kwave_input<P: AsRef<Path>>(path: P, input: &KWaveCppInput) -> Kwav
     validate_input(input)?;
 
     let mut builder = Hdf5FileBuilder::new(FileCreationProps::default());
+    add_kwave_root_attributes(&mut builder, KWAVE_FILE_TYPE_INPUT)?;
     let dcpl = DatasetCreationProps::default();
     let f64_dt = f64_datatype();
     let u64_dt = u64_datatype();
@@ -180,6 +202,7 @@ pub fn write_kwave_output<P: AsRef<Path>>(path: P, output: &KWaveCppOutput) -> K
     validate_output(output)?;
 
     let mut builder = Hdf5FileBuilder::new(FileCreationProps::default());
+    add_kwave_root_attributes(&mut builder, KWAVE_FILE_TYPE_OUTPUT)?;
     let dcpl = DatasetCreationProps::default();
     let f64_dt = f64_datatype();
 
@@ -351,6 +374,23 @@ fn u64_datatype() -> Datatype {
     }
 }
 
+fn add_kwave_root_attributes(builder: &mut Hdf5FileBuilder, file_type: &str) -> KwaversResult<()> {
+    for (name, value) in [
+        (ATTR_FILE_TYPE, file_type),
+        (ATTR_MAJOR_VERSION, KWAVE_FILE_MAJOR_VERSION),
+        (ATTR_MINOR_VERSION, KWAVE_FILE_MINOR_VERSION),
+    ] {
+        let dt = Datatype::FixedString {
+            length: value.len(),
+            encoding: StringEncoding::Ascii,
+        };
+        builder
+            .add_root_attribute(name, &dt, &Shape::scalar(), value.as_bytes())
+            .map_err(|err| hdf5_err(format!("write root attribute '{name}' failed"), err))?;
+    }
+    Ok(())
+}
+
 fn add_array3_f64(
     builder: &mut Hdf5FileBuilder,
     name: &str,
@@ -359,7 +399,8 @@ fn add_array3_f64(
     dcpl: &DatasetCreationProps,
 ) -> KwaversResult<()> {
     let [nx, ny, nz] = array.shape();
-    let shape = Shape::fixed(&[nx, ny, nz]);
+    // HDF5 dataspace is C-order: reversed [nz, ny, nx] matches Fortran-order [nx, ny, nz] bytes.
+    let shape = Shape::fixed(&[nz, ny, nx]);
     let capacity = checked_byte_count(&[nx, ny, nz], std::mem::size_of::<f64>(), name)?;
     let mut raw = Vec::with_capacity(capacity);
     for k in 0..nz {
@@ -383,7 +424,8 @@ fn add_array2_f64(
     dcpl: &DatasetCreationProps,
 ) -> KwaversResult<()> {
     let [nrows, ncols] = array.shape();
-    let shape = Shape::fixed(&[nrows, ncols]);
+    // HDF5 dataspace is C-order: reversed [ncols, nrows] matches Fortran-order [nrows, ncols] bytes.
+    let shape = Shape::fixed(&[ncols, nrows]);
     let capacity = checked_byte_count(&[nrows, ncols], std::mem::size_of::<f64>(), name)?;
     let mut raw = Vec::with_capacity(capacity);
     for c in 0..ncols {
@@ -526,7 +568,7 @@ fn read_required_scalar_f64<R: consus_io::ReadAt + Sync>(
     let (dims, dt, raw) = read_dataset(hdf5, name)?;
     let values =
         decode_to_f64(&raw, &dt).map_err(|err| hdf5_err(format!("decode '{name}' failed"), err))?;
-    if values.len() != 1 || !(dims.is_empty() || dims == [1] || dims == [1, 1]) {
+    if values.len() != 1 || !(dims.is_empty() || dims == [1] || dims == [1, 1] || dims == [1, 1, 1]) {
         return Err(KwaversError::DimensionMismatch(format!(
             "dataset '{name}' must be scalar, got dims {dims:?} ({} elements)",
             values.len()
@@ -541,7 +583,7 @@ fn read_required_scalar_u64<R: consus_io::ReadAt + Sync>(
 ) -> KwaversResult<u64> {
     let (dims, dt, raw) = read_dataset(hdf5, name)?;
     let values = decode_non_negative_u64(name, &raw, &dt)?;
-    if values.len() != 1 || !(dims.is_empty() || dims == [1] || dims == [1, 1]) {
+    if values.len() != 1 || !(dims.is_empty() || dims == [1] || dims == [1, 1] || dims == [1, 1, 1]) {
         return Err(KwaversError::DimensionMismatch(format!(
             "dataset '{name}' must be scalar, got dims {dims:?} ({} elements)",
             values.len()
@@ -569,7 +611,9 @@ fn decode_array3_f64(
             "dataset '{name}' must be non-empty rank-3 array, got dims {dims:?}"
         )));
     }
-    let expected = checked_element_count(dims, name)?;
+    // HDF5 dataspace is [nz, ny, nx] (C-order); convert back to logical [nx, ny, nz].
+    let (nx, ny, nz) = (dims[2], dims[1], dims[0]);
+    let expected = checked_element_count(&[nx, ny, nz], name)?;
     let values =
         decode_to_f64(raw, dt).map_err(|err| hdf5_err(format!("decode '{name}' failed"), err))?;
     if values.len() != expected {
@@ -578,10 +622,9 @@ fn decode_array3_f64(
             values.len()
         )));
     }
-    Ok(Array3::from_shape_fn(
-        (dims[0], dims[1], dims[2]),
-        |[i, j, k]| values[i + dims[0] * (j + dims[1] * k)],
-    ))
+    Ok(Array3::from_shape_fn((nx, ny, nz), |[i, j, k]| {
+        values[i + nx * (j + ny * k)]
+    }))
 }
 
 fn read_optional_array3_f64<R: consus_io::ReadAt + Sync>(
@@ -607,10 +650,11 @@ fn read_optional_array2_f64<R: consus_io::ReadAt + Sync>(
     let (dims, dt, raw) = read_dataset_at(hdf5, &path, addr)?;
     let (nrows, ncols) = match dims.as_slice() {
         [nt] => (1, *nt),
-        [r, c] => (*r, *c),
+        // HDF5 dataspace is [ncols, nrows] (or k-Wave's [1, ncols, nrows]).
+        [c, r] | [1, c, r] => (*r, *c),
         _ => {
             return Err(KwaversError::DimensionMismatch(format!(
-                "dataset '{name}' must be rank-1 or rank-2, got dims {dims:?}"
+                "dataset '{name}' must be rank-1, rank-2, or [1, nt, n_src] rank-3, got dims {dims:?}"
             )));
         }
     };
@@ -645,9 +689,10 @@ fn read_optional_vec_u64<R: consus_io::ReadAt + Sync>(
     let expected = match dims.as_slice() {
         [n] if *n > 0 => *n,
         [1, n] | [n, 1] if *n > 0 => *n,
+        [1, 1, n] | [1, n, 1] | [n, 1, 1] if *n > 0 => *n,
         _ => {
             return Err(KwaversError::DimensionMismatch(format!(
-                "dataset '{name}' must be non-empty 1-D (or singleton-2-D), got dims {dims:?}"
+                "dataset '{name}' must be non-empty 1-D (or singleton-2-D/3-D), got dims {dims:?}"
             )));
         }
     };
@@ -700,8 +745,35 @@ mod tests {
         let input = sample_input();
 
         write_kwave_input(&path, &input).expect("write input");
-        let loaded = read_kwave_input(&path).expect("read input");
 
+        // Verify raw HDF5 dataspace dimensions follow k-Wave C-order reversal [nz, ny, nx].
+        let hdf5 = open_hdf5(&path).expect("open raw");
+        let c0_ds = hdf5
+            .dataset_at(hdf5.open_path("/c0").expect("c0 path"))
+            .expect("c0 metadata");
+        assert_eq!(c0_ds.shape.current_dims().as_slice(), &[4, 3, 2]);
+        let p_src_ds = hdf5
+            .dataset_at(hdf5.open_path("/p_source_input").expect("p_source_input path"))
+            .expect("p_source_input metadata");
+        assert_eq!(p_src_ds.shape.current_dims().as_slice(), &[5, 2]);
+
+        let root_addr = hdf5.open_path("/").expect("root path");
+        let root_attrs = hdf5.attributes_at(root_addr).expect("root attributes");
+        let attr_str = |name: &str| {
+            let attr = root_attrs
+                .iter()
+                .find(|a| a.name == name)
+                .unwrap_or_else(|| panic!("missing root attribute '{name}'"));
+            String::from_utf8(attr.raw_data.clone())
+                .expect("utf8")
+                .trim_end_matches('\0')
+                .to_owned()
+        };
+        assert_eq!(attr_str(ATTR_FILE_TYPE), KWAVE_FILE_TYPE_INPUT);
+        assert_eq!(attr_str(ATTR_MAJOR_VERSION), KWAVE_FILE_MAJOR_VERSION);
+        assert_eq!(attr_str(ATTR_MINOR_VERSION), KWAVE_FILE_MINOR_VERSION);
+
+        let loaded = read_kwave_input(&path).expect("read input");
         assert_eq!(loaded, input);
     }
 
@@ -733,6 +805,21 @@ mod tests {
             p_max: Some(p_max),
         };
         write_kwave_output(&path, &both).expect("write both");
+        let hdf5_out = open_hdf5(&path).expect("open output raw");
+        let out_root_addr = hdf5_out.open_path("/").expect("output root path");
+        let out_attrs = hdf5_out
+            .attributes_at(out_root_addr)
+            .expect("output root attributes");
+        let file_type_attr = out_attrs
+            .iter()
+            .find(|a| a.name == ATTR_FILE_TYPE)
+            .expect("missing file_type");
+        assert_eq!(
+            std::str::from_utf8(&file_type_attr.raw_data)
+                .expect("utf8")
+                .trim_end_matches('\0'),
+            KWAVE_FILE_TYPE_OUTPUT
+        );
         assert_eq!(read_kwave_output(&path).expect("read both"), both);
 
         let only_final = KWaveCppOutput {
@@ -919,6 +1006,79 @@ mod tests {
         write_builder(&path, build_with_nt(7)).expect("write positive signed Nt");
         let loaded = read_kwave_input(&path).expect("positive signed Nt should succeed");
         assert_eq!(loaded.nt, 7);
+    }
+
+    #[test]
+    fn reader_accepts_kwave_3d_promoted_scalars_source_and_mask() {
+        let path = tempfile::NamedTempFile::new().expect("temp").into_temp_path();
+        let mut builder = Hdf5FileBuilder::new(FileCreationProps::default());
+        let f64_dt = f64_datatype();
+        let u64_dt = u64_datatype();
+        let contig = DatasetCreationProps::default();
+
+        // Logical shape [nx=2, ny=3, nz=4] stored in HDF5 C-order [4, 3, 2].
+        let c0_raw: Vec<u8> = (0..24)
+            .flat_map(|idx| (1500.0 + idx as f64).to_le_bytes())
+            .collect();
+        let rho0_raw: Vec<u8> = (0..24)
+            .flat_map(|idx| (1000.0 + idx as f64).to_le_bytes())
+            .collect();
+        builder
+            .add_dataset(DATASET_C0, &f64_dt, &Shape::fixed(&[4, 3, 2]), &c0_raw, &contig)
+            .expect("c0");
+        builder
+            .add_dataset(DATASET_RHO0, &f64_dt, &Shape::fixed(&[4, 3, 2]), &rho0_raw, &contig)
+            .expect("rho0");
+        for (name, val) in [
+            (DATASET_DX, 1.0e-3_f64),
+            (DATASET_DY, 1.0e-3_f64),
+            (DATASET_DZ, 1.0e-3_f64),
+            (DATASET_DT, 1.0e-7_f64),
+        ] {
+            builder
+                .add_dataset(name, &f64_dt, &Shape::fixed(&[1, 1, 1]), &val.to_le_bytes(), &contig)
+                .expect(name);
+        }
+        builder
+            .add_dataset(DATASET_NT, &u64_dt, &Shape::fixed(&[1, 1, 1]), &5_u64.to_le_bytes(), &contig)
+            .expect("Nt");
+        // Logical [n_src=2, nt=5] stored as k-Wave write_matrix shape [1, 5, 2].
+        let p_src_raw: Vec<u8> = (0..10)
+            .flat_map(|idx| (idx as f64 + 1.0).to_le_bytes())
+            .collect();
+        builder
+            .add_dataset(
+                DATASET_P_SOURCE_INPUT,
+                &f64_dt,
+                &Shape::fixed(&[1, 5, 2]),
+                &p_src_raw,
+                &contig,
+            )
+            .expect("p_source_input");
+        let mask_raw: Vec<u8> = [1_u64, 24].iter().flat_map(|v| v.to_le_bytes()).collect();
+        builder
+            .add_dataset(
+                DATASET_SENSOR_MASK_INDEX,
+                &u64_dt,
+                &Shape::fixed(&[1, 1, 2]),
+                &mask_raw,
+                &contig,
+            )
+            .expect("sensor_mask_index");
+
+        write_builder(&path, builder).expect("write");
+        let loaded = read_kwave_input(&path).expect("read");
+        assert_eq!(loaded.c0.shape(), [2, 3, 4]);
+        // Offset i + nx*(j + ny*k) = 1 + 2*(2 + 3*3) = 23.
+        assert_eq!(loaded.c0[[1, 2, 3]], 1523.0);
+        assert_eq!(loaded.c0[[1, 0, 0]], 1501.0);
+        assert_eq!(loaded.c0[[0, 1, 0]], 1502.0);
+        assert_eq!(loaded.c0[[0, 0, 1]], 1506.0);
+        let p_src = loaded.p_source_input.expect("source");
+        assert_eq!(p_src.shape(), [2, 5]);
+        assert_eq!(p_src[[1, 0]], 2.0);
+        assert_eq!(p_src[[0, 1]], 3.0);
+        assert_eq!(loaded.sensor_mask_index.expect("mask"), vec![1, 24]);
     }
 
     #[test]
