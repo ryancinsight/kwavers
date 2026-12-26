@@ -25,6 +25,9 @@ use std::collections::HashMap;
 use std::f64::consts::PI;
 use std::sync::Arc;
 
+/// A recorded grid point: `(recorder_row, i, j)`.
+type RecordedPoint = (usize, usize, usize);
+
 /// Canonical hashable key for grouping identical directivity profiles.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct DirectivityKey {
@@ -59,14 +62,11 @@ impl DirectivityKey {
     }
 }
 
-/// Recorder row and in-plane grid coordinates `(row, i, j)`.
-type SensorSample = (usize, usize, usize);
-
 /// One unique directional response group and its precomputed 2D k-space filter.
 #[derive(Debug)]
 struct DirectivityGroup {
     /// `(recorder_row, i, j)` triples sharing this directivity profile.
-    sensors: Vec<SensorSample>,
+    sensors: Vec<RecordedPoint>,
     /// Precomputed even real filter `H(kx, ky)` of shape `[nx, ny]`.
     filter: Array2<f64>,
 }
@@ -78,7 +78,7 @@ pub struct DirectionalSensorFilter {
     fft: Arc<Fft2d>,
     groups: Vec<DirectivityGroup>,
     /// Omnidirectional sensors `(recorder_row, i, j)` sampled directly (no FFT).
-    omni_sensors: Vec<SensorSample>,
+    omni_sensors: Vec<RecordedPoint>,
     // Reusable scratch buffers (zero per-step allocations).
     slice_buf: Array2<f64>,
     p_hat: Array2<Complex64>,
@@ -144,7 +144,7 @@ impl DirectionalSensorFilter {
 
         let mut omni_sensors = Vec::new();
         let mut group_map: HashMap<DirectivityKey, usize> = HashMap::new();
-        let mut group_specs: Vec<(SensorDirectivity, Vec<SensorSample>)> = Vec::new();
+        let mut group_specs: Vec<(SensorDirectivity, Vec<RecordedPoint>)> = Vec::new();
 
         for (row, (&(i, j, k), &profile)) in
             sensor_indices.iter().zip(directivities.iter()).enumerate()

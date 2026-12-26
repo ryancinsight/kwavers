@@ -103,6 +103,11 @@
   duration of the sample time, and samples long signals more finely. A delayed
   tone burst now gets its peak when it is sampled near the burst. Sampled at time
   0, a burst that starts later than its own length still gets zero.
+- [patch] The second and higher harmonics of `NonlinearElasticWaveSolver` propagate
+  at the shear speed of the material. They used 1,500 m/s, which broke the
+  stability limit, so a run could end with infinite or undefined displacements.
+  With harmonics on, the time step also depends on the spacing in y and z. The
+  fundamental is unchanged for the same time step (#2168).
 - [patch] For media whose heat capacity ratio is not 1, the total energy of the
   time integration monitor uses `p²/(2ρc²)` instead of an ideal gas formula that
   treated acoustic pressure as absolute pressure (#1812). The built-in media have a
