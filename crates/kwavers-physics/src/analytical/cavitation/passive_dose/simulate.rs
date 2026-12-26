@@ -350,6 +350,10 @@ pub fn simulate_coated_bubble_emission(cfg: &ShellDriveConfig) -> BubbleEmission
         return trace;
     };
 
+    // Both output ratios are monotonic for positive radius and sound speed.
+    // Reduce the raw extrema first to avoid two divisions per sample.
+    let mut min_radius = cfg.r0_m;
+    let mut peak_speed = 0.0_f64;
     let samples = (0..n_total).step_by(stride).chain([n_total]);
     for t in samples.map(|step| step as f64 * dt) {
         // Reject physically impossible excursions; truncate rather than emit
@@ -374,8 +378,10 @@ pub fn simulate_coated_bubble_emission(cfg: &ShellDriveConfig) -> BubbleEmission
         trace
             .emission
             .push(cfg.rho * r / cfg.r_obs_m * 2.0_f64.mul_add(v * v, r * a));
-        trace.max_compression = trace.max_compression.max(cfg.r0_m / r);
-        trace.max_mach = trace.max_mach.max((v / cfg.c_liquid).abs());
+        min_radius = min_radius.min(r);
+        peak_speed = peak_speed.max(v.abs());
     }
+    trace.max_compression = cfg.r0_m / min_radius;
+    trace.max_mach = peak_speed / cfg.c_liquid;
     trace
 }
