@@ -8,7 +8,7 @@ use kwavers_medium::HomogeneousMedium;
 use leto::Array3;
 
 /// CFL stability factor used internally by [`NonlinearElasticWaveSolver::calculate_time_step_for_amplitude`].
-const CFL: f64 = 0.45;
+const CFL: f64 = 0.225;
 /// Reference displacement scale used in the nonlinear CFL formula \[m\].
 const U_REF: f64 = 1e-3;
 
@@ -81,7 +81,7 @@ fn test_nonlinear_solver_creation() {
 /// With default config (β=0.1, max_strain=1.0, Δx=1 mm, no `max_dt`):
 /// - `max_abs_u = 1.0 × 10⁻³ m = u_ref` → `max_u_over_ref = 1.0`
 /// - `c₀ = √(μ/ρ)`, the shear speed, and `c_max = 1.1 c₀`
-/// - `dt = 0.45 × 0.001 / c_max`
+/// - `dt = 0.225 × 0.001 / c_max`
 #[test]
 fn cfl_time_step_matches_analytical_formula() {
     let grid = Grid::new(16, 16, 16, 0.001, 0.001, 0.001).unwrap();
@@ -112,7 +112,7 @@ fn cfl_time_step_matches_analytical_formula() {
 
 /// When Δx is large, `dt_cfl = CFL·Δx/c_max > max_dt`, so the cap enforces `dt = max_dt`.
 ///
-/// With Δx = 0.1 m and `c_max ≈ 1.55 m/s`, `dt_cfl ≈ 2.9 × 10⁻² s`, so a cap of
+/// With Δx = 0.1 m and `c_max ≈ 1.55 m/s`, `dt_cfl ≈ 1.4 × 10⁻² s`, so a cap of
 /// 0.9 µs sets the step.
 #[test]
 fn cfl_time_step_capped_by_max_dt_for_coarse_grid() {
@@ -196,8 +196,9 @@ fn wave_propagation_history_is_monotone_in_time() {
 /// `domain_time = NX · Δx / c₀ ≈ 11 ms`, in steps of
 /// `dt = min(CFL·Δx/c_max, max_dt) = max_dt`.
 ///
-/// `n_steps = steps_covering(simulation_time, dt)` ≥ 2, `final_time = n_steps × dt`.
-/// We verify `final_time ≈ domain_time` to within one step tolerance.
+/// `n_steps = steps_covering(simulation_time, dt)` ≥ 2, and the step is shortened
+/// to end on `simulation_time`. We verify `final_time ≈ domain_time` to within
+/// one step tolerance.
 #[test]
 fn wave_propagation_final_time_matches_domain_crossing_time() {
     let nx = 16_usize;
@@ -268,9 +269,10 @@ fn a_whole_multiple_crossing_time_takes_exactly_its_step_count() {
     let rho0 = kwavers_medium::density_at(&medium, 0.0, 0.0, 0.0, &grid).into_base();
     let c = (material.shear_modulus() / rho0).sqrt();
     let domain_time = (nx as f64 * dx) / c;
-    // The first step count whose quotient lands above the integer, so a bare
+    // From 80 steps on, `max_dt` is below the CFL step and sets the count. The
+    // first step count whose quotient lands above the integer, so a bare
     // `ceil` takes one step too many.
-    let (k, max_dt) = (40..400_usize)
+    let (k, max_dt) = (80..400_usize)
         .map(|k| (k, domain_time / k as f64))
         .find(|&(k, dt)| (domain_time / dt).ceil() as usize != k)
         .expect("a step count whose quotient rounds up exists in range");
@@ -532,8 +534,8 @@ fn uncapped_step_is_stable_on_anisotropic_grids() {
 
 /// The step also respects the artificial dissipation `ν = coefficient · c`,
 /// which is explicit: `Δt ≤ Δx²/(2ν)`. The wave then never exceeds its initial
-/// peak. At the CFL step alone, `νΔt/Δx²` would be 4.5 and 45 here and the
-/// march would diverge.
+/// peak. At the CFL step alone, `νΔt/Δx²` would be 2.25 and 22.5 here and
+/// the march would diverge.
 #[test]
 fn dissipation_limits_the_step_and_raises_no_extremum() {
     let dx = 1e-3_f64;
@@ -567,26 +569,28 @@ fn dissipation_limits_the_step_and_raises_no_extremum() {
     }
 }
 
-/// Relative error of the second harmonic on `32r × (7r+1)²` cells of `1/r` mm.
+/// Relative L₂ error of the second harmonic on `32r × (7r+1)²` cells of `1/r` mm,
+/// over every node of every saved frame of one transit.
 ///
-/// The fundamental `u₁ = A sin(k(x − ct)) w(y) w(z)` with `w = sin²(πy/L)` has
+/// The fundamental `u₁ = A sin(k(x − ct)) w(y) w(z)` with `w = sin²(πy/W)` has
 /// two periods of 16 mm. `u₂` is zero at `t = 0` and on the faces of the box,
-/// so the mode `sin(lπx/X) sin(πy/L) sin(πz/L)` of
-/// `∂²u₂/∂t² = c²∇²u₂ + βu₁∇²u₁` is an oscillator, with
-/// `u₁∇²u₁ = A² sin²(k(x − ct)) · w(y)w(z)∇²_{(k)}(w w)`:
+/// so each mode `sin(lπx/X) sin(mπy/W) sin(nπz/W)` of
+/// `∂²u₂/∂t² = c²∇²u₂ + βu₁∇²u₁` is an oscillator,
 ///
 /// `q'' + Ω²q = ½βA²G (1ₗ − Cₗ cos ωt − Sₗ sin ωt)`, `ω = 2ck`,
-/// `Ω² = c²((lπ/X)² + 2(π/L)²)`,
+/// `Ω² = c²((lπ/X)² + (mπ/W)² + (nπ/W)²)`,
 ///
 /// where `1ₗ`, `Cₗ`, `Sₗ` and `G` are the sine coefficients of `1`, `cos 2kx`,
-/// `sin 2kx` and the transverse factor. The closed form below was checked
-/// against SciPy's DOP853 for each kind of mode (relative difference < 1e-11).
-/// The error is the root mean square over `l = 1..=15` and every saved frame.
+/// `sin 2kx` and the transverse factor `−k²w²w² + ww''w² + w²ww''`. The closed
+/// form was checked against SciPy's DOP853 mode by mode (relative difference
+/// below 1e-11).
 fn second_harmonic_error(refinement: usize) -> f64 {
     use std::f64::consts::PI;
     const BETA: f64 = 0.1;
     const AMPLITUDE: f64 = 1e-6;
-    const MODES: usize = 15;
+    /// Modes along x, and odd modes along y and along z. The even ones vanish.
+    const AXIAL: usize = 60;
+    const TRANSVERSE: usize = 8;
 
     let (nx, n) = (32 * refinement, 7 * refinement + 1);
     let h = 1e-3 / refinement as f64;
@@ -613,10 +617,18 @@ fn second_harmonic_error(refinement: usize) -> f64 {
     .unwrap();
 
     let p = PI / width;
-    let (squared, curved) = (32.0 / (15.0 * PI), -16.0 / (5.0 * PI) * p * p);
-    let transverse = -k * k * squared * squared + 2.0 * squared * curved;
+    let odd = |index: usize| (2 * index + 1) as f64;
+    // The coefficient of cos 2qθ on sin mθ over (0, π), for odd m. With
+    // θ = πy/W, w² = (3 − 4 cos 2θ + cos 4θ)/8 and
+    // ww'' = (π/W)²(cos 2θ − ½ − ½ cos 4θ).
+    let cosine = |q: f64, m: f64| 4.0 * m / (PI * (m * m - 4.0 * q * q));
+    let squared = |m: f64| (3.0 * cosine(0.0, m) - 4.0 * cosine(1.0, m) + cosine(2.0, m)) / 8.0;
+    let curved = |m: f64| p * p * (cosine(1.0, m) - 0.5 * cosine(0.0, m) - 0.5 * cosine(2.0, m));
+    let transverse = |m: f64, n: f64| {
+        -k * k * squared(m) * squared(n) + squared(m) * curved(n) + curved(m) * squared(n)
+    };
     let omega = 2.0 * c * k;
-    let exact = |mode: usize, t: f64| {
+    let amplitude = |mode: usize, m: f64, n: f64, t: f64| {
         let g = mode as f64 * PI / length;
         let (above, below) = (g + 2.0 * k, g - 2.0 * k);
         let one = 2.0 * (1.0 - (g * length).cos()) / (g * length);
@@ -624,46 +636,54 @@ fn second_harmonic_error(refinement: usize) -> f64 {
             + (1.0 - (below * length).cos()) / below)
             / length;
         let sine = ((below * length).sin() / below - (above * length).sin() / above) / length;
-        let natural = c * (g * g + 2.0 * p * p).sqrt();
+        let natural = c * (g * g + p * p * (m * m + n * n)).sqrt();
         let detuning = natural * natural - omega * omega;
         let response = one * (1.0 - (natural * t).cos()) / (natural * natural)
             - cosine * ((omega * t).cos() - (natural * t).cos()) / detuning
             - sine * ((omega * t).sin() - omega / natural * (natural * t).sin()) / detuning;
-        0.5 * BETA * AMPLITUDE * AMPLITUDE * transverse * response
+        0.5 * BETA * AMPLITUDE * AMPLITUDE * transverse(m, n) * response
     };
 
+    let across = |mode: usize, j: usize| (odd(mode) * p * j as f64 * h).sin();
     let (mut error, mut norm) = (0.0, 0.0);
     for field in &solver.propagate_waves(&initial).unwrap()[1..] {
-        let mut line = vec![0.0; nx];
-        for ([i, j, l], u) in field.u_second.indexed_iter() {
-            line[i] += u * (p * j as f64 * h).sin() * (p * l as f64 * h).sin();
-        }
-        let scale = 8.0 / ((nx - 1) * (n - 1) * (n - 1)) as f64;
-        for mode in 1..=MODES {
-            let computed = scale
-                * line
-                    .iter()
-                    .enumerate()
-                    .map(|(i, u)| u * (mode as f64 * PI * i as f64 * h / length).sin())
-                    .sum::<f64>();
-            let expected = exact(mode, field.time);
-            error += (computed - expected).powi(2);
-            norm += expected * expected;
+        let modes = Array3::from_shape_fn((AXIAL, TRANSVERSE, TRANSVERSE), |[l, m, n]| {
+            amplitude(l + 1, odd(m), odd(n), field.time)
+        });
+        for i in 0..nx {
+            // Sum the modes along x, then along y, then along z.
+            let mut plane = [[0.0; TRANSVERSE]; TRANSVERSE];
+            for ([l, m, n], q) in modes.indexed_iter() {
+                plane[m][n] += q * ((l + 1) as f64 * PI * i as f64 * h / length).sin();
+            }
+            for j in 0..n {
+                let mut line = [0.0; TRANSVERSE];
+                for (m, row) in plane.iter().enumerate() {
+                    for (sum, value) in line.iter_mut().zip(row) {
+                        *sum += value * across(m, j);
+                    }
+                }
+                for l in 0..n {
+                    let exact: f64 = (0..TRANSVERSE).map(|n| line[n] * across(n, l)).sum();
+                    error += (field.u_second[[i, j, l]] - exact).powi(2);
+                    norm += exact * exact;
+                }
+            }
         }
     }
     (error / norm).sqrt()
 }
 
 /// The second harmonic converges to the solution of its forced wave equation at
-/// the default step. An independent NumPy march of the same scheme gives 0.286,
-/// 0.123 and 0.060; with the source one step ahead and a start from zero it
-/// gives 0.347, 0.167 and 0.102.
+/// the default step. With 16, 32 and 48 cells per wavelength an independent
+/// NumPy evaluation of the closed form gives 34.3, 18.1 and 12.0 %. The limiter of
+/// the fundamental, which clips its crests, holds the rate near first order.
 #[test]
 fn second_harmonic_converges_to_the_forced_wave_solution() {
     let errors = [1, 2, 3].map(second_harmonic_error);
     eprintln!("second-harmonic error by grid: {errors:?}");
-    assert!(errors[0] < 0.30 && errors[1] < 0.13 && errors[2] < 0.065);
-    assert!((errors[1] / errors[2]).ln() / 1.5_f64.ln() > 1.6);
+    assert!(errors[0] < 0.35 && errors[1] < 0.19 && errors[2] < 0.125);
+    assert!((errors[0] / errors[2]).ln() / 3.0_f64.ln() > 0.9);
 }
 
 /// The harmonics are second order in time.
@@ -765,6 +785,70 @@ fn history_is_bounded_at_the_default_step() {
             end >= nx as f64 * 1e-3 * (1.0 - 1e-12),
             "{nx}: ends at {end} m"
         );
+    }
+}
+
+/// A run ends on its target time, also where few steps cover it.
+///
+/// Near the shock the target is 0.95 of `t = u_ref/(cβ·max|∂u/∂x|)`, with the
+/// central slope `A sin(kΔx)/Δx` of the sine. Counting whole CFL steps instead
+/// would end up to one step later: at 1.06 of the formation time here for β = 1.
+#[test]
+fn a_run_ends_on_its_target_time() {
+    let (nx, h, amplitude) = (64_usize, 1e-3_f64, 1e-3_f64);
+    let k = std::f64::consts::TAU / (16.0 * h);
+    let grid = Grid::new(nx, 1, 1, h, h, h).unwrap();
+    let medium = HomogeneousMedium::new(1000.0, 1500.0, 0.0, 1.0, &grid);
+    let initial =
+        Array3::from_shape_fn((nx, 1, 1), |[i, _, _]| amplitude * (k * i as f64 * h).sin());
+    for beta in [0.1, 0.3, 1.0, 5.0] {
+        let solver = NonlinearElasticWaveSolver::new(
+            &grid,
+            &medium,
+            HyperelasticModel::neo_hookean_soft_tissue(),
+            NonlinearSWEConfig {
+                nonlinearity_parameter: beta,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let slope = amplitude * (k * h).sin() / h;
+        let target = 0.95 * U_REF / (2.0_f64.sqrt() * beta * slope);
+        let end = solver
+            .propagate_waves(&initial)
+            .unwrap()
+            .last()
+            .unwrap()
+            .time;
+        assert!((end / target - 1.0).abs() < 1e-12, "β = {beta}: {end:e} s");
+    }
+}
+
+/// Parameters and displacements that cannot give a finite run are refused.
+#[test]
+fn runs_that_cannot_finish_are_refused() {
+    let grid = Grid::new(8, 4, 4, 1e-3, 1e-3, 1e-3).unwrap();
+    let medium = HomogeneousMedium::new(1000.0, 1500.0, 0.0, 1.0, &grid);
+    let solver = |max_dt, dissipation_coeff| {
+        NonlinearElasticWaveSolver::new(
+            &grid,
+            &medium,
+            HyperelasticModel::neo_hookean_soft_tissue(),
+            NonlinearSWEConfig {
+                dissipation_coeff,
+                max_dt,
+                ..Default::default()
+            },
+        )
+    };
+    for (max_dt, dissipation) in [(0.0, 0.0), (f64::NAN, 0.0), (1.0, f64::INFINITY)] {
+        assert!(solver(max_dt, dissipation).is_err());
+    }
+    let solver = solver(f64::INFINITY, 0.0).unwrap();
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let mut initial = Array3::zeros((8, 4, 4));
+        initial[[3, 2, 1]] = bad;
+        assert!(solver.propagate_waves(&initial).is_err());
     }
 }
 

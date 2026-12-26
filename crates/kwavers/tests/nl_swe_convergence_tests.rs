@@ -55,7 +55,10 @@ impl SimpleHarmonicTestCase {
     }
 }
 
-/// March at the production time step; see [`march_with_max_dt`].
+/// The fundamental obeys an independent periodic conservation law on
+/// each x-line. Higher orders never feed back into it. Keep the production
+/// time step and sample the same line without advancing empty transverse
+/// lines. A separate 3-D regression checks both histories bit for bit.
 fn march(
     nx: usize,
     dx: f64,
@@ -63,23 +66,6 @@ fn march(
     amplitude: f64,
     beta: f64,
     alpha: f64,
-) -> (Vec<f64>, f64) {
-    let max_dt = NonlinearSWEConfig::default().max_dt;
-    march_with_max_dt(nx, dx, wavelength_cells, amplitude, beta, alpha, max_dt)
-}
-
-/// The fundamental obeys an independent periodic conservation law on
-/// each x-line. Higher orders never feed back into it. Sample the same
-/// line without advancing empty transverse lines. A separate 3-D
-/// regression checks both histories bit for bit.
-fn march_with_max_dt(
-    nx: usize,
-    dx: f64,
-    wavelength_cells: usize,
-    amplitude: f64,
-    beta: f64,
-    alpha: f64,
-    max_dt: f64,
 ) -> (Vec<f64>, f64) {
     let grid = Grid::new(nx, 1, 1, dx, dx, dx).unwrap();
     let mut medium = HomogeneousMedium::new(1000.0, 1500.0, 0.0, 1.0, &grid);
@@ -91,7 +77,6 @@ fn march_with_max_dt(
     let config = NonlinearSWEConfig {
         nonlinearity_parameter: beta,
         enable_harmonics: false,
-        max_dt,
         ..Default::default()
     };
     let solver = NonlinearElasticWaveSolver::new(
@@ -395,19 +380,17 @@ mod convergence_tests {
 
     #[test]
     fn test_second_harmonic_generation() {
-        // With no loss and a step below the shear CFL bound, one transit
-        // takes 91 steps. The history keeps every second one, and a frame
-        // holds two time levels, so we can check the forced second-order
-        // wave equation at every step of the march.
+        // With no loss, one transit of 16 cells takes 72 steps at the default
+        // Courant number of 0.225. The history keeps every second one, and a
+        // frame holds two time levels, so we can check the forced
+        // second-order wave equation at every step of the march.
         let dx = 0.001;
-        let grid = Grid::new(32, 8, 8, dx, dx, dx).unwrap();
+        let grid = Grid::new(16, 8, 8, dx, dx, dx).unwrap();
         let mut medium = HomogeneousMedium::new(1000.0, 1500.0, 0.0, 1.0, &grid);
         medium.set_acoustic_properties(0.0, 2.0, 0.0).unwrap();
         let beta = 1e-4;
-        let dt = 2.5e-4;
         let config = NonlinearSWEConfig {
             nonlinearity_parameter: beta,
-            max_dt: dt,
             ..Default::default()
         };
         let solver = NonlinearElasticWaveSolver::new(
@@ -417,11 +400,15 @@ mod convergence_tests {
             config,
         )
         .unwrap();
-        let mut initial = Array3::zeros((32, 8, 8));
-        for i in 0..32 {
+        let mut initial = Array3::zeros((16, 8, 8));
+        for i in 0..16 {
             initial[[i, 4, 4]] = 1e-6 * (2.0 * PI * i as f64 / 16.0).sin();
         }
         let history = solver.propagate_waves(&initial).unwrap();
+        // The march shortens the step so that the last one ends on the transit.
+        let transit = history.last().unwrap().time;
+        assert!((transit * 2.0_f64.sqrt() / 0.016 - 1.0).abs() < 1e-14);
+        let dt = transit / 72.0;
         let mut steps = 0;
         let mut peak = 0.0_f64;
         let mut residual = 0.0_f64;
@@ -435,7 +422,7 @@ mod convergence_tests {
                               fundamental_now: &Array3<f64>,
                               after: &Array3<f64>| {
             steps += 1;
-            for i in 1..31 {
+            for i in 1..15 {
                 for j in 1..7 {
                     for k in 1..7 {
                         let at = [i, j, k];
@@ -486,7 +473,7 @@ mod convergence_tests {
                 );
             }
         }
-        assert_eq!(steps, 91);
+        assert_eq!(steps, 72);
         assert!(peak > 0.0 && residual < 1e-12 * peak);
         let last = history.last().unwrap();
         let energy = |u: &Array3<f64>| u.iter().map(|v| v * v).sum::<f64>();
@@ -956,9 +943,7 @@ mod convergence_tests {
         let dx = 0.0005;
         let k = 2.0 * PI / (32.0 * dx);
         let run = |beta, amplitude| {
-            // A run ends on the first whole step past its target. Steps of
-            // 0.9 µs keep that overshoot far below the tolerances here.
-            let (line, time) = march_with_max_dt(128, dx, 32, amplitude, beta, 0.0, 9.0e-7);
+            let (line, time) = march(128, dx, 32, amplitude, beta, 0.0);
             let distance = 2.0_f64.sqrt() * time;
             let ratio = steepening(&line, amplitude, 32);
             let fraction = distance * beta * k * amplitude / 1e-3;

@@ -4,6 +4,8 @@
 //! propagation, including nonlinearity strength, harmonic generation settings,
 //! and stability parameters.
 
+use kwavers_core::error::{KwaversError, KwaversResult};
+
 /// Configuration for nonlinear SWE solver
 ///
 /// # Theorem Reference
@@ -70,14 +72,16 @@ pub struct NonlinearSWEConfig {
 
     /// Maximum allowed time step (s)
     ///
-    /// The solver takes the largest step its stability limits allow, about
-    /// 3e-4 s for a 1 mm grid at 1.4 m/s. A finite value here shortens that
-    /// step; the default, infinity, does not.
+    /// The solver takes a step within its stability limits, about 1.6e-4 s for a
+    /// 1 mm grid at 1.4 m/s, that ends the run on its target time. A finite
+    /// value here shortens that step; the default, infinity, does not. It must
+    /// be positive.
     ///
     /// A shorter step gains little accuracy, because the limiter of the
-    /// fundamental dominates. With 16, 32 and 64 cells per wavelength the
-    /// second-harmonic error is 29 %, 12 % and 3 % at the stable step, and 26 %,
-    /// 10 % and 3 % at a quarter of it. Refine the grid instead.
+    /// fundamental dominates. The relative L₂ error of the second harmonic, over
+    /// every node and saved frame of one transit of a beam 7 mm wide, is 34, 18,
+    /// 12 and 9 % with 16, 32, 48 and 64 cells per wavelength. A fifth of the
+    /// step gives 34, 18, 11 and 8 %. Refine the grid instead.
     pub max_dt: f64,
 }
 
@@ -121,6 +125,32 @@ impl NonlinearSWEConfig {
         base_time * nonlinearity_factor * depth_factor
     }
 
+    /// Check the parameters that set the time step.
+    ///
+    /// # Errors
+    /// - Returns [`KwaversError::InvalidInput`] if `max_dt` is not positive or is
+    ///   NaN, or if `dissipation_coeff` or `nonlinearity_parameter` is not
+    ///   finite. Such a run would never finish, or would ignore the value.
+    pub fn validate(&self) -> KwaversResult<()> {
+        if self.max_dt.is_nan() || self.max_dt <= 0.0 {
+            return Err(KwaversError::InvalidInput(format!(
+                "max_dt must be positive (infinity for no cap), got {}",
+                self.max_dt
+            )));
+        }
+        for (name, value) in [
+            ("dissipation_coeff", self.dissipation_coeff),
+            ("nonlinearity_parameter", self.nonlinearity_parameter),
+        ] {
+            if !value.is_finite() {
+                return Err(KwaversError::InvalidInput(format!(
+                    "{name} must be finite, got {value}"
+                )));
+            }
+        }
+        Ok(())
+    }
+
     /// Legacy fallback speed in m/s for invalid material or density.
     /// With physical inputs, all orders use the material shear speed √(μ/ρ).
     #[must_use]
@@ -143,6 +173,34 @@ mod tests {
         assert!(config.adaptive_timestep);
         assert_eq!(config.dissipation_coeff, 0.0);
         assert_eq!(config.max_dt, f64::INFINITY);
+    }
+
+    #[test]
+    fn step_parameters_that_cannot_run_are_rejected() {
+        let with = |max_dt, dissipation_coeff, nonlinearity_parameter| NonlinearSWEConfig {
+            nonlinearity_parameter,
+            dissipation_coeff,
+            max_dt,
+            ..Default::default()
+        };
+        for (max_dt, dissipation, beta) in [(f64::INFINITY, 0.0, 0.1), (1e-6, 0.01, -0.4)] {
+            assert!(with(max_dt, dissipation, beta).validate().is_ok());
+        }
+        for (config, name) in [
+            (with(0.0, 0.0, 0.1), "max_dt"),
+            (with(-1e-6, 0.0, 0.1), "max_dt"),
+            (with(f64::NAN, 0.0, 0.1), "max_dt"),
+            (with(1e-6, f64::NAN, 0.1), "dissipation_coeff"),
+            (with(1e-6, f64::INFINITY, 0.1), "dissipation_coeff"),
+            (with(1e-6, 0.0, f64::NAN), "nonlinearity_parameter"),
+        ] {
+            match config.validate() {
+                Err(KwaversError::InvalidInput(message)) => {
+                    assert!(message.starts_with(name), "{message}");
+                }
+                other => panic!("{name}: {other:?}"),
+            }
+        }
     }
 
     #[test]

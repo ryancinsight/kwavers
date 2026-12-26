@@ -19,7 +19,7 @@ pub struct NonlinearElasticWaveSolver {
 impl NonlinearElasticWaveSolver {
     /// New.
     /// # Errors
-    /// - Returns [`Err`] if an internal constraint is violated.
+    /// - Returns [`Err`] if [`NonlinearSWEConfig::validate`] rejects `config`.
     ///
     pub fn new(
         grid: &Grid,
@@ -27,6 +27,8 @@ impl NonlinearElasticWaveSolver {
         material: HyperelasticModel,
         config: NonlinearSWEConfig,
     ) -> KwaversResult<Self> {
+        config.validate()?;
+
         // Acoustic attenuation at the medium's reference frequency (Np/m),
         // not the optical Beer–Lambert μa: the two share dimensions (L⁻¹)
         // but describe different physics (KW-SWE-OPTICAL-ATTENUATION). The

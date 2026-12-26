@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- [patch] Behaviour change: kwavers-solver's `NonlinearElasticWaveSolver` takes its own step. `NonlinearSWEConfig::max_dt` defaults to infinity instead of 0.9 µs, which suited waves at 1500 m/s and took 175 times the steps that the shear speed needs on a 1 mm grid. The step has a Courant number of at most 0.225 and respects the explicit limit `Δx²/(2ν)` of `dissipation_coeff`. `max_dt: 9.0e-7` restores the former step (Refs #2168).
+- [patch] Behaviour change: a nonlinear shear march ends on its target time. It used to end on the first whole step past it. The step is now the target divided by a whole number of steps, so a run near a shock stops at 0.95 of the formation time (Refs #2168).
+- [patch] Behaviour change: the nonlinear shear harmonics are second order in time instead of first. Each source is taken at the time level of its own stencil, not one step ahead, and the second harmonic starts from `½Δt²·s(0)` one step before `t = 0`. The relative L₂ error of the second harmonic, over every node and saved frame of one transit of a 7 mm beam, is 34.3, 18.1, 12.0 and 8.8 % with 16, 32, 48 and 64 cells per wavelength. Under the former cap it was 34.1 and 17.7 % with 16 and 32. The limiter of the fundamental dominates (Refs #2168).
+- [patch] Behaviour change: a nonlinear shear march returns at most 52 snapshots, and fewer than before when it takes few steps. It stores one snapshot per step up to 50 steps. Strongly nonlinear waves on a few cells per wavelength reach their target in 2 to 5 steps, so they return 3 to 6 snapshots where the former step gave about 50. Set `max_dt` for more (Refs #2168).
+- [patch] `NonlinearElasticWaveSolver::new` returns an error for a `max_dt` that is zero, negative or NaN and for a non-finite `dissipation_coeff` or `nonlinearity_parameter`, through the new `NonlinearSWEConfig::validate`. `propagate_waves` returns one for a non-finite displacement. Such runs did not finish, ignored the value or returned NaN (Refs #2168).
+- [patch] Nonlinear elastography least squares iterates at every displacement amplitude. Below about 10 µm it used to stop at once and report an unconverged fit, because the squared Jacobian in m² fell under `f64::EPSILON`. A voxel held at a bound of B/A stops after one repeated step instead of running every iteration (Refs #1441).
+
+### Changed
+
+- [patch] `kwavers-solver` nonlinear shear march: the default 32×8×8 march takes 4 ms instead of 16 s, and a step on 64³ cells takes a twentieth of the time, on two shared cores. Neighbouring x-lines advance side by side in rows that vectorize through `hermes-simd`, and one pass advances every harmonic with one Laplacian per order, without layout lookups or an allocation per line. At a given step the fundamental keeps its bits; the harmonic stencils change by rounding only (at most 3e-14 of their peak) (Refs #2168).
+
 ## Facade 7.0.0 and the remaining crates
 
 - Move the facade, Simulation and Therapy to 7.0.0, Analysis and Diagnostics
@@ -149,8 +164,6 @@
 
 ### Changed
 
-- [patch] Behaviour change: `NonlinearSWEConfig::max_dt` defaults to infinity, so the stability limits set the step of kwavers-solver's `NonlinearElasticWaveSolver`. The former 0.9 µs suited waves at 1500 m/s and took about 350 times the steps that the shear speed needs on a 1 mm grid. The harmonics are now second order in time instead of first: each source is taken at the time level of its own stencil, not one step ahead, and the second harmonic starts from `½Δt²·s(0)` one step before `t = 0`. Over a transit the second-harmonic error is 29 %, 12 % and 3 % with 16, 32 and 64 cells per wavelength, against 25 %, 10 % and 2 % under the former cap; the limiter of the fundamental dominates both. `max_dt: 9.0e-7` restores the former step. The history keeps at most 52 snapshots, where a run of 51 to 99 steps used to keep every step. The step also respects the explicit limit `Δx²/(2ν)` of `dissipation_coeff`, which the former cap met only on coarse grids (Refs #2168).
-- [patch] `kwavers-solver` nonlinear shear march: a step takes a sixth of the time in an optimised build and a tenth of the instructions in a development build. The harmonic stencils and the x-line march index flat fields instead of looking up the array layout per sample. For a given step the fundamental is unchanged bit for bit, and the harmonics change by rounding only (at most 3e-14 of their peak) (Refs #2168).
 - [patch] `kwavers-solver` KZK march: a 128×128×1000 step takes 0.84 s instead of 2.09 s, and an axisymmetric 256×1000 step 9 ms instead of 44 ms, on two cores. The single-frequency diffraction schemes share one operator, `TransverseDiffraction<S>`, and differ only in their `TransverseScheme` formula, evaluated once per step size. All schemes, broadband included, transform contiguous lanes of 64 samples at a time. The nonlinear step updates each waveform in place. The axisymmetric march factors its Crank–Nicolson matrix once and solves blocks of samples in parallel. Results are equal to rounding.
 - [patch] `kwavers-solver` KZK memory: the solver no longer keeps a second copy of the field, which nothing read, or a field-sized update buffer: 297 MB instead of 666 MB for 128×128×1000.
 - [patch] `kwavers-solver` KZK: a `speed_map` no longer panics on the first step with a nonzero field.
@@ -222,7 +235,6 @@
 
 ### Fixed
 
-- [patch] Nonlinear elastography least squares iterates at every displacement amplitude. Below about 10 µm it used to stop at once and report an unconverged fit, because the squared Jacobian in m² fell under `f64::EPSILON`. A voxel held at a bound of B/A stops after one repeated step instead of running every iteration (Refs #1441).
 - [patch] Frequency-domain FWI: the dense and spectral convergent Born operators, and the PSTD operator without a temporal transfer (`q = -κS`), project a unit source as `q = -S`, so their data carry the outgoing monopole sign `+e^{ikr}/(4πr)` of the single-scatter Born operator. After #2055 made the dense Green operator `(∇² + k₀² + iε)⁻¹`, dense CBS returned the negative of Born; the spectral and PSTD-without-transfer operators always had (#2055).
 - [patch] PSTD's k-space gate refuses a zero or negative `c_ref`, not only a non-finite one; a fixed `ReferenceSoundSpeed::Value` must be finite and positive. `HeterogeneousTissueMedium` passes a non-finite or non-positive tabulated density or sound speed through to the solvers' construction check instead of flooring it with `max` (#1865).
 - [patch] FEM/BEM Robin and radiation (#1923): `FemBoundaryManager` Robin and radiation add to the assembled `K − k²M` instead of overwriting its diagonal; `BemBoundaryManager::apply_all` forms `(H + G·diag(α)) p = G g` for Robin and treats surface radiation as the impedance `α = −ik` (it set `H_jj` to α or −ik), matching `assemble_bem_system`; `K − k²M` is merged by column, not zipped by storage position; CSR `get_diagonal`/`set_diagonal` handle duplicate stored entries. A Robin duct now converges at second order (O(1) error before). Dirichlet rows no longer depend on the order conditions were added in (FEM applies them last; BEM gives a Dirichlet node precedence). FEM global assembly builds the connectivity pattern once instead of inserting entry by entry (O(nnz²)): 5.9 s → 0.10 s for 196 608 tets, and `K − k²M` on the shared pattern is in place.
