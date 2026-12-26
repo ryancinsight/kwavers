@@ -247,6 +247,38 @@ fn owning_typed_spectral_output_matches_legacy_and_moves_fluence_buffer() {
 }
 
 #[test]
+fn typed_pressure_uses_si_absorption_in_reversed_spectral_order() {
+    use aequitas::systems::si::quantities::EnergyPerArea;
+    use kwavers_simulation::modalities::photoacoustic::TypedPhotoacousticParameters;
+
+    let grid = grid();
+    let medium = HomogeneousMedium::new(1000.0, 1500.0, 0.5, 1.0, &grid);
+    let parameters = TypedPhotoacousticParameters::try_from(PhotoacousticParameters {
+        wavelengths: vec![900.0, 650.0],
+        gruneisen_parameters: vec![0.22],
+        ..Default::default()
+    })
+    .unwrap();
+    let simulator = PhotoacousticSimulator::new_typed(grid, parameters, &medium).unwrap();
+
+    // Hold fluence fixed to isolate wavelength selection. Converting 4 J/m^2
+    // to 0.0004 J/cm^2 gives 0.0004 and 0.0003 J/cm^3 after multiplying
+    // by 1 and 0.75 cm^-1. These are 400 and 300 J/m^3 before Gamma.
+    let uniform = || EnergyPerArea::from_base(Array3::from_elem([8, 8, 4], 4.0));
+    let fields = simulator
+        .compute_multi_wavelength_pressure_typed(vec![uniform(), uniform()])
+        .unwrap();
+    assert_eq!(fields.len(), 2);
+    for (field, expected_pa) in fields.iter().zip([88.0, 66.0]) {
+        assert_eq!(field.pressure.as_base().shape(), [8, 8, 4]);
+        for &value in field.pressure.as_base().iter() {
+            assert!((value - expected_pa).abs() <= 1e-12);
+        }
+        assert!((field.max_pressure.into_base() - expected_pa).abs() <= 1e-12);
+    }
+}
+
+#[test]
 fn typed_propagation_matches_legacy_pressure_snapshots() {
     use aequitas::systems::si::quantities::{Dimensionless, Pressure, Velocity};
     use kwavers_simulation::modalities::photoacoustic::InitialPressure;
