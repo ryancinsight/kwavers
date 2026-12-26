@@ -73,14 +73,15 @@
 pub mod kernel;
 pub mod metrics;
 pub mod operator;
-
-pub use operator::{
-    element_response, PaidArraySpec, PaidFieldGrid, PropagationOperator, PAPER_SUB_ELEMENTS,
-};
+pub mod synthesis;
 
 pub use metrics::{
     attainability, attainability_field, effort, effort_amplitude, PaidSpectrum,
     SINGULAR_VALUE_FLOOR,
 };
-
-pub mod synthesis;
+pub use operator::{
+    element_response, PaidArraySpec, PaidFieldGrid, PropagationOperator, PAPER_SUB_ELEMENTS,
+};
+pub use synthesis::{
+    focal_superposition_initial_guess, synthesize_paid, PaidDesign, PaidParameters,
+};

@@ -243,3 +243,177 @@ fn centerline_tangent(centerline: &[[f64; 2]], j: usize) -> KwaversResult<[f64; 
     Ok([d[0] / norm, d[1] / norm])
 }
 
+/// The `M = W + lambda_var P^dagger P` action of Eq. S-1.7 on a field
+/// vector, without forming `M`.
+struct MetricAction {
+    on_target: Vec<bool>,
+    target_count: usize,
+    background_weight: f64,
+    lambda_var: f64,
+}
+
+impl MetricAction {
+    fn new(amplitude: &[f64], params: &PaidParameters) -> Self {
+        let on_target: Vec<bool> = amplitude.iter().map(|a| *a > 0.0).collect();
+        let target_count = on_target.iter().filter(|flag| **flag).count();
+        Self {
+            on_target,
+            target_count,
+            background_weight: params.background_weight,
+            lambda_var: params.lambda_var,
+        }
+    }
+
+    fn apply(&self, field: &[Complex<f64>]) -> Vec<Complex<f64>> {
+        let mut out: Vec<Complex<f64>> = field
+            .iter()
+            .zip(&self.on_target)
+            .map(|(value, on)| {
+                if *on {
+                    *value
+                } else {
+                    *value * self.background_weight
+                }
+            })
+            .collect();
+        if self.lambda_var > 0.0 && self.target_count > 0 {
+            let mut mean = Complex::new(0.0, 0.0);
+            for (value, on) in field.iter().zip(&self.on_target) {
+                if *on {
+                    mean += *value;
+                }
+            }
+            mean /= self.target_count as f64;
+            for (index, on) in self.on_target.iter().enumerate() {
+                if *on {
+                    out[index] += (field[index] - mean) * self.lambda_var;
+                }
+            }
+        }
+        out
+    }
+}
+
+/// Run the alternating-phase synthesis of Algorithm 1 for one
+/// frequency component, starting from `initial_drives` (typically the
+/// focal-superposition guess).
+///
+/// # Errors
+///
+/// Returns `KwaversError::Numerical` for invalid parameters or
+/// targets, length mismatches, or a singular normal-equations matrix
+/// (possible when `lambda_init = 0` removes the anchor and the
+/// weighted Gram matrix is rank-deficient).
+pub fn synthesize_paid(
+    operator: &PropagationOperator,
+    target_amplitude: &[f64],
+    initial_drives: &[Complex<f64>],
+    params: &PaidParameters,
+) -> KwaversResult<PaidDesign> {
+    params.validate()?;
+    let target_norm_sq = validate_amplitude(operator, target_amplitude)?;
+    if initial_drives.len() != operator.element_count() {
+        return Err(KwaversError::Numerical(NumericalError::MatrixDimension {
+            operation: "PAID synthesis".to_owned(),
+            expected: format!("{} initial drives", operator.element_count()),
+            actual: format!("{} initial drives", initial_drives.len()),
+        }));
+    }
+    let ne = operator.element_count();
+    let h = operator.matrix();
+    let action = MetricAction::new(target_amplitude, params);
+
+    // A = H^dagger M H + lambda_smooth D + lambda_init I (Eq. S-1.9),
+    // assembled column by column through the M action.
+    let mut a_matrix = Array2::from_elem([ne, ne], Complex::new(0.0, 0.0));
+    for n in 0..ne {
+        let column: Vec<Complex<f64>> = (0..operator.point_count()).map(|m| h[[m, n]]).collect();
+        let weighted = action.apply(&column);
+        let back = operator.adjoint(&weighted);
+        for i in 0..ne {
+            a_matrix[[i, n]] = back[i];
+        }
+    }
+    for i in 0..ne {
+        for j in 0..ne {
+            let d_ij = if i == j {
+                2.0
+            } else if i.abs_diff(j) == 1 {
+                -1.0
+            } else {
+                0.0
+            };
+            a_matrix[[i, j]] += Complex::new(params.lambda_smooth * d_ij, 0.0);
+        }
+        a_matrix[[i, i]] += Complex::new(params.lambda_init, 0.0);
+    }
+    let a_inv = leto_ops::complex_inv(&a_matrix).map_err(|err| {
+        KwaversError::Numerical(NumericalError::InvalidOperation(format!(
+            "PAID normal equations are singular: {err}"
+        )))
+    })?;
+
+    // Alternating-phase iteration (Algorithm 1).
+    let mut drives = initial_drives.to_vec();
+    let mut iterations = 0_usize;
+    let mut converged = false;
+    for j in 0..params.max_iterations {
+        let field = operator.field(&drives);
+        let phased: Vec<Complex<f64>> = field
+            .iter()
+            .zip(target_amplitude)
+            .map(|(p, a)| {
+                let phase = p.arg();
+                Complex::new(a * phase.cos(), a * phase.sin())
+            })
+            .collect();
+        let weighted = action.apply(&phased);
+        let mut rhs = operator.adjoint(&weighted);
+        for (slot, u0) in rhs.iter_mut().zip(initial_drives) {
+            *slot += *u0 * params.lambda_init;
+        }
+        // u_{j+1} = A^{-1} b_j.
+        let mut next = vec![Complex::new(0.0, 0.0); ne];
+        for i in 0..ne {
+            let mut acc = Complex::new(0.0, 0.0);
+            for n in 0..ne {
+                acc += a_inv[[i, n]] * rhs[n];
+            }
+            next[i] = acc;
+        }
+        let delta: f64 = drives
+            .iter()
+            .zip(&next)
+            .map(|(a, b)| (*a - *b).norm_sqr())
+            .sum::<f64>()
+            .sqrt();
+        let scale: f64 = drives.iter().map(|u| u.norm_sqr()).sum::<f64>().sqrt();
+        drives = next;
+        iterations = j + 1;
+        let relative = if scale > 0.0 { delta / scale } else { delta };
+        if relative < params.tolerance {
+            converged = true;
+            break;
+        }
+    }
+
+    let field = operator.field(&drives);
+    let residual: f64 = field
+        .iter()
+        .zip(target_amplitude)
+        .map(|(p, a)| {
+            let d = p.norm() - a;
+            d * d
+        })
+        .sum::<f64>()
+        .sqrt()
+        / target_norm_sq.sqrt();
+    Ok(PaidDesign {
+        drives,
+        field,
+        iterations,
+        converged,
+        amplitude_residual: residual,
+    })
+}
+
