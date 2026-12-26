@@ -281,9 +281,7 @@ impl Sensor {
     ///     matching k-Wave's `sensor.mask` and `SensorRecorder`).
     fn set_directivity_angle(&mut self, angles: Vec<f64>) -> PyResult<()> {
         if angles.is_empty() {
-            return Err(PyValueError::new_err(
-                "directivity_angle must not be empty",
-            ));
+            return Err(PyValueError::new_err("directivity_angle must not be empty"));
         }
         let expected = self.num_sensors();
         if expected > 0 && angles.len() != expected {
@@ -486,8 +484,12 @@ mod tests {
         let mut sensor = mask_sensor(2);
         assert!(sensor.set_directivity_angle(vec![]).is_err());
         assert!(sensor.set_directivity_angle(vec![0.0]).is_err());
-        assert!(sensor.set_directivity_angle(vec![0.0, f64::INFINITY]).is_err());
-        assert!(sensor.set_directivity_pattern("invalid".to_string()).is_err());
+        assert!(sensor
+            .set_directivity_angle(vec![0.0, f64::INFINITY])
+            .is_err());
+        assert!(sensor
+            .set_directivity_pattern("invalid".to_string())
+            .is_err());
         assert!(sensor.set_directivity_size(0.0).is_err());
         assert!(sensor.set_directivity_size(-1e-4).is_err());
         assert!(sensor.set_directivity_size(f64::NAN).is_err());
