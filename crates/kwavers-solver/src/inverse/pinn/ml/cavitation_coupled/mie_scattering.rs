@@ -45,7 +45,7 @@ use eunomia::Complex;
 // for n ≳ 15 at ka ≪ 1. All intermediate Mie arithmetic is therefore done in f64;
 // the public API casts back to f32 at the very end.
 
-use kwavers_math::{spherical_bessel_j, spherical_bessel_j_sequence, spherical_bessel_y};
+use leto_special::{spherical_bessel_j, spherical_bessel_j_sequence, spherical_bessel_y};
 
 /// Evaluate −a/(a + ib) for a real, lossless medium.
 fn partial_wave(a: f64, b: f64) -> Complex<f64> {

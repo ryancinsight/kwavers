@@ -91,7 +91,7 @@ fn compare<T: Copy>(args: impl Fn(T) -> Inputs + Copy, name: &str, xs: &[T], rep
 fn main() {
     let mode = std::env::args().nth(1);
     if mode.as_deref() == Some("--spherical") {
-        use kwavers_math::{spherical_bessel_j, spherical_bessel_j_sequence, spherical_bessel_y};
+        use leto_special::{spherical_bessel_j, spherical_bessel_j_sequence, spherical_bessel_y};
         use std::io::BufRead;
         for line in std::io::stdin().lock().lines() {
             let x: f64 = line.expect("input").parse().expect("positive argument");

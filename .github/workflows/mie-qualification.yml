@@ -4,6 +4,9 @@ on:
     paths:
       - 'crates/kwavers-solver/src/inverse/pinn/ml/cavitation_coupled/mie_scattering.rs'
       - 'crates/kwavers-math/src/lib.rs'
+      - 'crates/kwavers-math/Cargo.toml'
+      - 'crates/kwavers-physics/Cargo.toml'
+      - 'crates/kwavers-solver/Cargo.toml'
       - 'crates/kwavers-physics/src/acoustics/mechanics/radiation_force/special.rs'
       - 'scripts/mie_budget.rs'
       - 'scripts/check_mie.py'
@@ -47,6 +50,11 @@ jobs:
               $pkgs[] | select(.name == "kwavers-math" and .source == null) |
               dep(.id; "leto_special") as $ops |
               registry($ops; "leto-ops"; "0.58.0") |
+              # Consumers must work even with the published kwavers-math 6.0.0.
+              def workspace($name):
+                $pkgs[] | select(.name == $name and .source == null) | .id;
+              select(dep(workspace("kwavers-physics"); "leto_special") == $ops) |
+              select(dep(workspace("kwavers-solver"); "leto_special") == $ops) |
               dep($ops; "leto") as $core |
               registry($core; "leto"; "0.56.1") |
               dep($ops; "eunomia") as $provider |

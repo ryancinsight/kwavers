@@ -19,7 +19,7 @@ use kwavers_math::fft::Complex64;
 /// Returns $0$ for $n \ge 1$ at $x = 0$ and $1$ for $n = 0$.
 #[must_use]
 pub fn spherical_bessel_j(n: usize, x: f64) -> f64 {
-    kwavers_math::spherical_bessel_j(n, x)
+    leto_special::spherical_bessel_j(n, x)
 }
 
 /// Spherical Bessel function of the first kind $j_n(z)$, complex argument.
@@ -101,7 +101,7 @@ pub fn spherical_bessel_y(n: usize, x: f64) -> f64 {
         // Preserve the existing complex-axis singularity at signed zero.
         return spherical_bessel_y_complex(n, Complex64::new(x, 0.0)).re;
     }
-    kwavers_math::spherical_bessel_y(n, x)
+    leto_special::spherical_bessel_y(n, x)
 }
 
 /// Spherical Neumann function $y_n(z)$, complex argument, upward recurrence
