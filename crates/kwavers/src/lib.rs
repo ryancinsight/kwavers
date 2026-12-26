@@ -23,6 +23,7 @@
 
 use std::collections::HashMap;
 
+pub mod kwave_hdf5;
 pub mod theranostic;
 
 /// Selectable visualization transfer composition.
