@@ -164,6 +164,13 @@ impl Simulation {
             SolverTrait::add_source(&mut solver, source)?;
         }
 
+        if let Some(s) = sensor {
+            let active_sensor_count = solver.sensor_recorder.sensor_indices().len();
+            if let Some(directivities) = s.build_directivities(active_sensor_count)? {
+                solver.set_sensor_directivity(&directivities)?;
+            }
+        }
+
         Ok((solver, sim_grid, sensor_mask))
     }
 

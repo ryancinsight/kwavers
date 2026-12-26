@@ -304,7 +304,8 @@ impl PSTDSolver {
     /// zero-overhead unfiltered recording path remains active.
     ///
     /// # Errors
-    /// - Returns [`kwavers_core::error::KwaversError::FeatureNotAvailable`] if `grid.nz != 1`.
+    /// - Returns [`kwavers_core::error::KwaversError::FeatureNotAvailable`] if
+    ///   `grid.nz != 1` or the solver uses axisymmetric cylindrical geometry.
     /// - Returns [`kwavers_core::error::KwaversError::InvalidInput`] if called
     ///   after recording starts, or if
     ///   `directivities.len() != self.sensor_recorder.sensor_indices().len()`.
@@ -312,6 +313,12 @@ impl PSTDSolver {
         &mut self,
         directivities: &[kwavers_receiver::SensorDirectivity],
     ) -> KwaversResult<()> {
+        if self.config.geometry == crate::geometry::SolverGeometry::CylindricalAS {
+            return Err(kwavers_core::error::KwaversError::FeatureNotAvailable(
+                "2D k-space sensor directivity is not supported for axisymmetric cylindrical PSTD geometry"
+                    .to_owned(),
+            ));
+        }
         if self.time_step_index != 0 || self.sensor_recorder.recorded_sample_count() != 0 {
             return Err(kwavers_core::error::KwaversError::InvalidInput(
                 "Cannot configure sensor directivity after recording starts".to_owned(),

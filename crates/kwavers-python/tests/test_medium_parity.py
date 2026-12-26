@@ -349,10 +349,10 @@ class TestAbsorptionPhysics:
 
     def test_absorption_neper_per_meter(self):
         """Convert absorption from dB/cm to Np/m."""
-        # 1 dB/cm = 8.686 Np/m
+        # 1 dB/cm = 100 dB/m = 100 * ln(10) / 20 ≈ 11.512925 Np/m
         alpha_db_cm = 0.5
-        alpha_np_m = alpha_db_cm * 8.686 / 0.01  # Convert to Np/m
-        assert abs(alpha_np_m - 434.3) < 0.1
+        alpha_np_m = alpha_db_cm * (np.log(10.0) / 20.0) / 0.01  # Convert to Np/m
+        assert abs(alpha_np_m - 5.756463) < 1e-5
 
 
 # ============================================================================

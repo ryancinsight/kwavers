@@ -61,6 +61,7 @@ class TestKWaveExampleParitySDFocussedDetector3D:
             module.SRC1_IY,
             module.SRC1_IZ,
             use_gpu=False,
+            use_cache=False,
         )
         kw2 = module.run_kwave(
             "src2",
@@ -72,6 +73,7 @@ class TestKWaveExampleParitySDFocussedDetector3D:
             module.SRC2_IY,
             module.SRC2_IZ,
             use_gpu=False,
+            use_cache=False,
         )
         pkw1 = module.run_pykwavers(
             "src1",
@@ -82,6 +84,7 @@ class TestKWaveExampleParitySDFocussedDetector3D:
             module.SRC1_IZ,
             dt,
             nt,
+            use_cache=False,
         )
         pkw2 = module.run_pykwavers(
             "src2",
@@ -92,6 +95,7 @@ class TestKWaveExampleParitySDFocussedDetector3D:
             module.SRC2_IZ,
             dt,
             nt,
+            use_cache=False,
         )
 
         kw1_trace = np.asarray(kw1["trace"], dtype=np.float64)

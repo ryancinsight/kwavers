@@ -208,10 +208,12 @@ def run_kwave(src_tag: str,
               bowl_mask_bool: np.ndarray,
               signal_1d: np.ndarray,
               src_ix: int, src_iy: int, src_iz: int,
-              use_gpu: bool = False) -> dict:
+              use_gpu: bool = False,
+              *,
+              use_cache: bool = True) -> dict:
     """Run k-wave for one source position; return spatially-summed trace."""
     cache = _KWAVE_CACHE[src_tag]
-    if cache.exists():
+    if use_cache and cache.exists():
         print(f"  [k-wave {src_tag}] Loading from cache...")
         d = np.load(cache)
         return {"trace": d["trace"], "dt": float(d["dt"]), "runtime_s": float(d["runtime_s"])}
@@ -253,7 +255,9 @@ def run_pykwavers(src_tag: str,
                   bowl_mask_bool: np.ndarray,
                   signal_1d: np.ndarray,
                   src_ix: int, src_iy: int, src_iz: int,
-                  dt: float, Nt: int) -> dict:
+                  dt: float, Nt: int,
+                  *,
+                  use_cache: bool = True) -> dict:
     """
     Run pykwavers CPU PSTD for one source position.
 
@@ -265,7 +269,7 @@ def run_pykwavers(src_tag: str,
     result.sensor_data shape: (n_bowl, Nt) — sum axis=0 → (Nt,) trace.
     """
     cache = _PKWAV_CACHE[src_tag]
-    if cache.exists():
+    if use_cache and cache.exists():
         print(f"  [pykwavers {src_tag}] Loading from cache...")
         d = np.load(cache)
         return {"trace": d["trace"], "runtime_s": float(d["runtime_s"])}

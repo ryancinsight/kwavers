@@ -52,8 +52,8 @@ class TestKWaveExampleParityIvpPhotoacousticWaveforms:
     def test_ivp_photoacoustic_waveforms_metrics(self):
         module = _load_example_module()
         p0 = module.build_p0()
-        kw = module.run_kwave(p0)
-        pkw = module.run_pykwavers(p0)
+        kw = module.run_kwave(p0, use_cache=False)
+        pkw = module.run_pykwavers(p0, use_cache=False)
 
         kw_trace = np.asarray(kw["trace"], dtype=np.float64)
         pkw_trace = np.asarray(pkw["trace"], dtype=np.float64)

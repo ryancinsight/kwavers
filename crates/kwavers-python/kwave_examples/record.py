@@ -20,9 +20,9 @@ JULIA_NOT_IN_CI = (
 EXCLUDED_HELPERS = ("legacy/us_bmode_linear_transducer/example_utils.py",)
 
 DIRECTIVITY_GAP = (
-    "Requires sensor.directivity_angle, the frequency-dependent directional "
-    "response of a finite element. pykwavers.Sensor records omnidirectional "
-    "nodal pressure and has no directivity angle or size."
+    "pykwavers.Sensor now exposes directivity_angle, directivity_pattern "
+    "('pressure'/'gradient'), and directivity_size (wired into the PSTD solver), "
+    "but live k-Wave parity runners for these examples are not yet wired (#1577)."
 )
 
 

@@ -156,6 +156,9 @@ mod tests {
             mask: None,
             record_modes: Vec::new(),
             record_start_index: 0,
+            directivity_angle: None,
+            directivity_pattern: None,
+            directivity_size: None,
         }
     }
 

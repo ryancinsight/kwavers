@@ -131,6 +131,13 @@ pub struct SimulationRunRequest<'a> {
     /// Hephaestus PSTD rejects any `Some` value with
     /// [`kwavers_core::error::KwaversError::FeatureNotAvailable`].
     pub transducer_ordered_indices: Option<Vec<(usize, usize, usize)>>,
+    /// Optional per-sensor 2D k-space directivity profiles (k-Wave `kSensorDirectivity`).
+    ///
+    /// When `Some(profiles)`, `profiles.len()` must match the active sensor count
+    /// and the simulation must use a 2D grid (`nz == 1`) with the Leto PSTD solver.
+    /// Other solvers and 3D grids reject any `Some` value with
+    /// [`kwavers_core::error::KwaversError::FeatureNotAvailable`].
+    pub sensor_directivity: Option<Vec<kwavers_receiver::SensorDirectivity>>,
     pub record_modes: Vec<String>,
     pub record_start_index: usize,
     pub transducers_for_rs: &'a [kwavers_transducer::array_2d::TransducerArray2D],

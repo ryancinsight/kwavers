@@ -266,7 +266,7 @@ class TestWaterProperties:
     def test_absorption_at_reference(self):
         """Water absorption at 1 MHz, 20°C ≈ 0.002 dB/cm ≈ 0.023 Np/m (Pinkerton 1949)."""
         alpha = kw.water_absorption(1e6, 20.0)
-        # 0.002 dB/cm → 0.002 / 8.686 * 100 ≈ 0.023 Np/m
+        # 0.002 dB/cm → 0.002 * ln(10)/20 * 100 ≈ 0.023 Np/m
         assert alpha == pytest.approx(0.023, abs=0.005)
 
     def test_absorption_frequency_squared(self):
@@ -471,7 +471,7 @@ class TestKWavePythonParity:
         """
         from kwave.utils.mapgen import water_absorption as kw_wa
 
-        NEPER2DB = 8.686  # 20*log10(e)
+        NEPER2DB = 20.0 / np.log(10.0)  # 20*log10(e), exact
         for freq_mhz in [0.5, 1.0, 2.0, 5.0]:
             for temp in [10.0, 20.0, 25.0, 37.0, 50.0]:
                 freq_hz = freq_mhz * 1e6

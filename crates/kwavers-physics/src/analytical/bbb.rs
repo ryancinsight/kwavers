@@ -101,26 +101,11 @@ pub fn bbb_closure_kinetics(t_h: &[f64], tau_close: f64, perm_peak: f64) -> Vec<
 
 // ─── CEUS backscatter signal ──────────────────────────────────────────────────
 
-/// Contrast-enhanced ultrasound (CEUS) backscatter signal vs MB concentration.
-///
-/// Single-scattering model with MB-layer self-attenuation:
-/// ```text
-/// N_V       = c_mb × 10⁹   [m⁻³]   (µL gas/mL → approximate number density)
-/// σ_ext     = 2 · σ_bs      `m²`    (extinction ≈ 2× backscatter, resonant MBs)
-/// I_bs(c)   = σ_bs · N_V · exp(−2 · σ_ext · N_V · thickness)
-/// ```
-///
-/// At low concentrations I_bs is linear in c_mb; self-attenuation causes a
-/// peak followed by roll-off at high concentrations.
-///
-/// # Arguments
-/// * `c_mb_ul_ml`  – MB gas concentration [µL gas / mL tissue]
-/// * `sigma_bs_m2` – backscatter cross-section per bubble `m²`
-/// * `thickness_m` – tissue layer thickness `m`
-///
 /// Convert a monodisperse microbubble gas volume fraction `φ` (dimensionless,
 /// e.g. `1e-3` for `1 µL/mL`) and bubble radius `R` (m) into number density
 /// `n_v = φ / (4/3 · π · R³)` (m⁻³).
+///
+/// Returns `0.0` when `bubble_radius_m` is non-positive or non-finite.
 #[must_use]
 pub fn volume_fraction_to_number_density(volume_fraction: f64, bubble_radius_m: f64) -> f64 {
     if bubble_radius_m <= 0.0 || !bubble_radius_m.is_finite() {
@@ -168,6 +153,23 @@ pub fn ceus_backscatter_signal_from_number_density_typed(
     )
 }
 
+/// Contrast-enhanced ultrasound (CEUS) backscatter signal vs MB concentration.
+///
+/// Single-scattering model with MB-layer self-attenuation:
+/// ```text
+/// N_V       = c_mb × 10⁹   [m⁻³]   (µL gas/mL → approximate number density)
+/// σ_ext     = 2 · σ_bs      `m²`    (extinction ≈ 2× backscatter, resonant MBs)
+/// I_bs(c)   = σ_bs · N_V · exp(−2 · σ_ext · N_V · thickness)
+/// ```
+///
+/// At low concentrations I_bs is linear in c_mb; self-attenuation causes a
+/// peak followed by roll-off at high concentrations.
+///
+/// # Arguments
+/// * `c_mb_ul_ml`  – MB gas concentration [µL gas / mL tissue]
+/// * `sigma_bs_m2` – backscatter cross-section per bubble `m²`
+/// * `thickness_m` – tissue layer thickness `m`
+///
 /// # Reference
 /// de Jong et al. (1991) *Ultrasound Med. Biol.* 17(2), 157–169.
 ///
@@ -448,5 +450,135 @@ mod tests {
 
         let err = ceus_backscatter_display(&[0.0], 2.5e-8, 10e-3, -80.0).unwrap_err();
         assert!(err.contains("peak"));
+    }
+
+    // --- volume_fraction_to_number_density ---
+
+    #[test]
+    fn volume_fraction_to_number_density_matches_monodisperse_sphere_volume() {
+        let phi = 1.0e-3_f64;
+        let radius = 2.0e-6_f64;
+        let expected = phi / ((4.0 / 3.0) * std::f64::consts::PI * radius.powi(3));
+        let got = volume_fraction_to_number_density(phi, radius);
+        let rel_err = (got - expected).abs() / expected;
+        assert!(
+            rel_err < 1e-12,
+            "expected={expected}, got={got}, rel_err={rel_err}"
+        );
+    }
+
+    #[test]
+    fn volume_fraction_to_number_density_zero_fraction_is_zero() {
+        assert_eq!(volume_fraction_to_number_density(0.0, 2.0e-6), 0.0);
+    }
+
+    #[test]
+    fn volume_fraction_to_number_density_invalid_radius_returns_zero() {
+        for radius in [0.0, -1.0e-6, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            assert_eq!(
+                volume_fraction_to_number_density(1.0e-3, radius),
+                0.0,
+                "expected 0.0 for invalid radius {radius}"
+            );
+        }
+    }
+
+    // --- ceus_backscatter_signal_from_number_density ---
+
+    #[test]
+    fn ceus_backscatter_from_number_density_empty_input() {
+        let s = ceus_backscatter_signal_from_number_density(&[], 2.5e-8, 10e-3);
+        assert!(s.is_empty());
+    }
+
+    #[test]
+    fn ceus_backscatter_from_number_density_zero_is_zero() {
+        let s = ceus_backscatter_signal_from_number_density(&[0.0], 2.5e-8, 10e-3);
+        assert_eq!(s[0], 0.0);
+    }
+
+    #[test]
+    fn ceus_backscatter_from_number_density_peak_and_attenuation_rolloff() {
+        let sigma_bs = 2.5e-8_f64;
+        let thickness = 10e-3_f64;
+        // Analytical peak: n_v* = 1 / (4 * sigma_bs * thickness)
+        let n_peak = 1.0 / (4.0 * sigma_bs * thickness);
+        let expected_peak = sigma_bs * n_peak * (-1.0_f64).exp();
+
+        let n_samples = [
+            0.0,
+            1e-4 * n_peak,
+            0.5 * n_peak,
+            n_peak,
+            2.0 * n_peak,
+            10.0 * n_peak,
+            100.0 * n_peak,
+        ];
+        let s = ceus_backscatter_signal_from_number_density(&n_samples, sigma_bs, thickness);
+
+        // Peak value matches closed form
+        let rel_err = (s[3] - expected_peak).abs() / expected_peak;
+        assert!(
+            rel_err < 1e-12,
+            "peak mismatch: got={}, expected={expected_peak}",
+            s[3]
+        );
+        // Rises to peak
+        assert!(s[1] > s[0] && s[2] > s[1] && s[3] > s[2]);
+        // Rolls off monotonically above peak toward zero
+        assert!(s[4] < s[3] && s[5] < s[4] && s[6] < s[5]);
+        assert!(
+            s[6] < 1e-30 * expected_peak,
+            "expected strong attenuation roll-off, got {}",
+            s[6]
+        );
+    }
+
+    #[test]
+    fn ceus_backscatter_from_number_density_clinical_resonant_scale() {
+        // Representative clinical resonant microbubble: R = 2 µm, sigma_bs = 1e-11 m²
+        let r_m = 2.0e-6_f64;
+        let sigma_bs = 1.0e-11_f64;
+        let thickness = 10.0e-3_f64;
+        let n_peak = 1.0 / (4.0 * sigma_bs * thickness); // 2.5e12 m⁻³
+        let phi_peak = n_peak * ((4.0 / 3.0) * std::f64::consts::PI * r_m.powi(3));
+
+        let n_from_phi = volume_fraction_to_number_density(phi_peak, r_m);
+        let s = ceus_backscatter_signal_from_number_density(
+            &[0.25 * n_from_phi, n_from_phi, 4.0 * n_from_phi],
+            sigma_bs,
+            thickness,
+        );
+        let expected_peak = sigma_bs * n_peak * (-1.0_f64).exp();
+        assert!((s[1] - expected_peak).abs() / expected_peak < 1e-12);
+        assert!(s[1] > s[0] && s[1] > s[2]);
+    }
+
+    #[test]
+    fn ceus_backscatter_from_number_density_matches_legacy_at_implied_radius() {
+        // Legacy scaling: n_v = c_mb_ul_ml * 1e9 with volume fraction phi = c_mb_ul_ml * 1e-3
+        // => (4/3) * pi * R^3 = 1e-12 m^3 => R = (3 / (4 * pi * 1e12))^(1/3) ≈ 62.035 µm.
+        let r_legacy = (3.0 / (4.0 * std::f64::consts::PI * 1.0e12)).cbrt();
+        assert!((r_legacy - 62.035e-6).abs() < 1e-8);
+
+        let c_ul_ml = [0.0, 1e-4, 0.1, 1.0, 5.0, 10.0, 50.0];
+        let n_v: Vec<f64> = c_ul_ml
+            .iter()
+            .map(|&c| volume_fraction_to_number_density(c * 1.0e-3, r_legacy))
+            .collect();
+
+        let sigma_bs = 2.5e-8_f64;
+        let thickness = 10e-3_f64;
+        let modern = ceus_backscatter_signal_from_number_density(&n_v, sigma_bs, thickness);
+        #[allow(deprecated)]
+        let legacy = ceus_backscatter_signal(&c_ul_ml, sigma_bs, thickness);
+
+        for (i, (m, l)) in modern.iter().zip(legacy.iter()).enumerate() {
+            let scale = l.abs().max(1.0e-30);
+            assert!(
+                (m - l).abs() / scale < 1e-12,
+                "mismatch at idx {i}: modern={m}, legacy={l}"
+            );
+        }
     }
 }
