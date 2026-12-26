@@ -33,6 +33,11 @@ use kwavers_grid::Grid;
 use kwavers_imaging::ultrasound::ceus::CEUSImagingParameters;
 use leto::Array3;
 
+/// Reference amplitude for log-compression dB conversion (1 µPa convention).
+const DB_REFERENCE_PRESSURE_PA: f64 = 1e-6;
+/// Noise floor applied during log compression (dB re 1 µPa).
+const NOISE_FLOOR_DB: f64 = -60.0;
+
 /// CEUS image reconstruction
 #[derive(Debug)]
 pub struct CEUSReconstruction {
@@ -153,29 +158,30 @@ impl CEUSReconstruction {
         Ok(harmonic_image)
     }
 
+    /// Convert a linear amplitude field to a clamped dB field (re 1 µPa).
+    ///
+    /// Monotone and continuous across the noise floor: values at or below
+    /// `DB_REFERENCE_PRESSURE_PA * 10^(NOISE_FLOOR_DB / 20)` (= 1e-9 Pa) clamp
+    /// cleanly to `NOISE_FLOOR_DB` (−60 dB).
+    fn log_compress_db(harmonic_image: &Array3<f64>) -> Array3<f64> {
+        let mut db_field = harmonic_image.clone();
+        for val in db_field.iter_mut() {
+            let signal = val.abs();
+            *val = if signal > 0.0 {
+                (20.0 * (signal / DB_REFERENCE_PRESSURE_PA).log10()).max(NOISE_FLOOR_DB)
+            } else {
+                NOISE_FLOOR_DB
+            };
+        }
+        db_field
+    }
+
     /// Apply contrast enhancement processing
     /// # Errors
     /// - Returns [`Err`] if an internal constraint is violated.
     ///
     fn contrast_enhancement(harmonic_image: &Array3<f64>) -> KwaversResult<Array3<f64>> {
-        let mut enhanced = harmonic_image.clone();
-
-        // Apply log compression
-        let [nx, ny, nz] = enhanced.shape();
-        for i in 0..nx {
-            for j in 0..ny {
-                for k in 0..nz {
-                    let signal = enhanced[[i, j, k]].abs(); // Ensure positive for log
-                    if signal > 1e-12 {
-                        // Very small threshold to avoid log(0)
-                        // Convert to dB scale
-                        enhanced[[i, j, k]] = 20.0 * (signal / 1e-6).log10();
-                    } else {
-                        enhanced[[i, j, k]] = -60.0; // Noise floor
-                    }
-                }
-            }
-        }
+        let mut enhanced = Self::log_compress_db(harmonic_image);
 
         // Apply dynamic range compression
         let max_intensity = enhanced.iter().copied().fold(f64::NEG_INFINITY, f64::max);
@@ -276,5 +282,44 @@ impl HarmonicFilter {
     fn apply(&self, signal: f64) -> f64 {
         // Simplified filtering - in practice would use proper IIR/FIR filtering
         signal * self.coefficients[0] // Just pass through for now
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_log_compress_db_is_monotone_and_bounded_by_noise_floor() {
+        let samples = [
+            0.0, 1e-15, 1e-12, 1.0001e-12, 1e-11, 1e-10, 1e-9, 1e-8, 1e-6, 1e-3, 1.0,
+        ];
+        let mut field = Array3::<f64>::zeros([samples.len(), 1, 1]);
+        for (i, &s) in samples.iter().enumerate() {
+            field[[i, 0, 0]] = s;
+        }
+
+        let db = CEUSReconstruction::log_compress_db(&field);
+        for i in 0..samples.len() {
+            let v = db[[i, 0, 0]];
+            assert!(
+                v >= NOISE_FLOOR_DB,
+                "sample {} produced {v} dB below noise floor {NOISE_FLOOR_DB} dB",
+                samples[i]
+            );
+            if i > 0 {
+                assert!(
+                    v >= db[[i - 1, 0, 0]],
+                    "log compression not monotone: {} -> {} dB, {} -> {} dB",
+                    samples[i - 1],
+                    db[[i - 1, 0, 0]],
+                    samples[i],
+                    v
+                );
+            }
+        }
+        assert!((db[[0, 0, 0]] - NOISE_FLOOR_DB).abs() < 1e-12);
+        assert!((db[[6, 0, 0]] - NOISE_FLOOR_DB).abs() < 1e-12); // 1e-9 Pa -> -60 dB
+        assert!((db[[8, 0, 0]] - 0.0).abs() < 1e-12); // 1e-6 Pa -> 0 dB
     }
 }
