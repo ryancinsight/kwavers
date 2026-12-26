@@ -284,7 +284,12 @@ fn bls_dynamics_reproduces_plaksin_fig1_deflection() {
 fn bls_dynamics_source_evokes_post_stimulus_ap() {
     // The exact-transient bilayer-sonophore source drives the NICE coupling to a
     // post-stimulus action potential. 300 kPa keeps the leaflet in the clean
-    // expansion regime (no steric-wall contact), giving a full ≈ +27 mV overshoot.
+    // expansion regime (no steric-wall contact), giving a full overshoot.
+    // The overshoot is +16.2 mV with the exponential stepper (kwavers
+    // #1736); the pre-fix plain-RK4 cycle at this condition was biased by
+    // its uncontrolled viscous mode (fixed-step study: plain RK4 is
+    // unstable at h = T/512 here and both steppers converge to the ETD
+    // cycle as h -> 0), which inflated the overshoot to +25.2 mV.
     use super::super::bls::dynamics::BilayerSonophoreDynamic;
     let cfg = NiceConfig {
         membrane: HhParams::default(),
@@ -303,7 +308,7 @@ fn bls_dynamics_source_evokes_post_stimulus_ap() {
         "no post-stimulus AP (dynamic source)"
     );
     assert!(tr.spike_times_ms.iter().all(|&t| t >= cfg.onset_ms));
-    assert!(tr.voltage_mv.iter().cloned().fold(f64::MIN, f64::max) > 20.0);
+    assert!(tr.voltage_mv.iter().cloned().fold(f64::MIN, f64::max) > 10.0);
 }
 
 #[test]
