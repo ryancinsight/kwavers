@@ -5,7 +5,7 @@
 /// Literature: Yasui (1995), Moss et al. (1997)
 #[must_use]
 pub fn calculate_collapse_temperature(
-    bubble_params: &crate::bubble_dynamics::BubbleParameters,
+    bubble_params: &crate::acoustics::bubble_dynamics::BubbleParameters,
     collapse_ratio: f64,
 ) -> f64 {
     // Adiabatic heating during bubble collapse

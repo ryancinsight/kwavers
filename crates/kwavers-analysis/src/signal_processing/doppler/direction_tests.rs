@@ -100,7 +100,7 @@ fn off_bin_phase_and_cw_actual_rate() {
             .map(|i| (TAU * (5e6 + sign * 3125.) * f64::from(i) / 20e6).cos())
             .collect();
         let s = ContinuousWaveDoppler::new(c).spectrum(&rf).unwrap();
-        assert!((s.peak_velocity() - sign * 0.48125).abs() < 1e-12);
+        assert!((s.peak_velocity().into_base() - sign * 0.48125).abs() < 1e-12);
     }
 }
 
@@ -217,7 +217,7 @@ fn odd_cw_record_centres_dc() {
         .map(|i| (TAU * f64::from(i) / 4.).cos())
         .collect();
     let s = ContinuousWaveDoppler::new(cfg).spectrum(&rf).unwrap();
-    assert_eq!(s.peak_velocity(), 0.);
+    assert_eq!(s.peak_velocity().into_base(), 0.);
 }
 
 #[test]

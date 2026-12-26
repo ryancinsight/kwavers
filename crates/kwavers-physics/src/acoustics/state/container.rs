@@ -8,7 +8,7 @@ use kwavers_core::error::{KwaversResult, PhysicsError};
 use kwavers_grid::Grid;
 use leto::{Array3, Array4, ArrayView3, ArrayViewMut3};
 
-pub use kwavers_field::indices as field_indices;
+use kwavers_field::indices as field_indices;
 
 /// Physics state container - Single Source of Truth for all field data
 #[derive(Debug)]

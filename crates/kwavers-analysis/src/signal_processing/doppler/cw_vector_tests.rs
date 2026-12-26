@@ -43,7 +43,7 @@ fn cw_recovers_velocity_from_doppler_shift() {
     );
 
     let spec = cw.spectrum(&rf).unwrap();
-    let v_peak = spec.peak_velocity();
+    let v_peak = spec.peak_velocity().into_base();
     let dv = dv_of(&spec);
     assert!(
         (v_peak - v_true).abs() < 3.0 * dv,
@@ -75,7 +75,7 @@ fn cw_resolves_velocity_beyond_pulsed_wave_nyquist() {
         CW_N,
     );
     let spec = cw.spectrum(&rf).unwrap();
-    let v_peak = spec.peak_velocity();
+    let v_peak = spec.peak_velocity().into_base();
     assert!(
         (v_peak - v_true).abs() < 3.0 * dv_of(&spec),
         "v_peak {v_peak} vs {v_true}"
@@ -99,7 +99,7 @@ fn cw_sign_encodes_flow_direction() {
         CW_N,
     );
     let spec = cw.spectrum(&rf).unwrap();
-    let v_peak = spec.peak_velocity();
+    let v_peak = spec.peak_velocity().into_base();
     assert!(
         v_peak < 0.0,
         "expected negative (away) velocity, got {v_peak}"
@@ -153,9 +153,9 @@ fn overdetermined_three_beams_recover_vector() {
 #[test]
 fn magnitude_and_angle_are_consistent() {
     let v = VectorVelocity { vx: 0.3, vz: 0.4 };
-    assert!((v.magnitude() - 0.5).abs() < 1e-12);
+    assert!((v.magnitude().into_base() - 0.5).abs() < 1e-12);
     // atan2(0.3, 0.4) from the axial axis.
-    assert!((v.angle() - 0.3_f64.atan2(0.4)).abs() < 1e-12);
+    assert!((v.angle().into_base() - 0.3_f64.atan2(0.4)).abs() < 1e-12);
 }
 
 #[test]

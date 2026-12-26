@@ -5,7 +5,9 @@
 
 use kwavers_grid::Grid;
 use kwavers_medium::HomogeneousMedium;
-use kwavers_physics::bubble_dynamics::{BubbleParameters, BubbleState, KellerMiksisModel};
+use kwavers_physics::acoustics::bubble_dynamics::{
+    BubbleParameters, BubbleState, KellerMiksisModel,
+};
 
 use leto::Array3;
 use std::f64::consts::PI;

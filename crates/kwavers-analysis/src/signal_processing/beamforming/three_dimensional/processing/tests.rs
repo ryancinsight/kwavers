@@ -20,7 +20,7 @@ impl super::super::provider::BeamformingGpuProvider for TestBeamformingProvider 
         _apodization_weights: &leto::Array3<f32>,
         _sub_volume_size: Option<(usize, usize, usize)>,
     ) -> kwavers_core::error::KwaversResult<leto::Array3<f32>> {
-        super::super::delay_and_sum_cpu_reference(rf_data, config, apodization_window)
+        super::super::delay_and_sum_cpu(rf_data, config, apodization_window)
     }
 }
 

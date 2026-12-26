@@ -9,7 +9,7 @@ use crate::inverse::pinn::ml::physics::{
 use coeus_autograd::Var;
 use kwavers_core::constants::cavitation::SURFACE_TENSION_WATER;
 use kwavers_core::constants::fundamental::ATMOSPHERIC_PRESSURE;
-use kwavers_physics::bubble_dynamics::{BubbleState, KellerMiksisModel};
+use kwavers_physics::acoustics::bubble_dynamics::{BubbleState, KellerMiksisModel};
 use std::collections::HashMap;
 
 impl<B: coeus_ops::BackendOps<f32> + coeus_ops::CpuBackend + Default> CavitationCoupledDomain<B>

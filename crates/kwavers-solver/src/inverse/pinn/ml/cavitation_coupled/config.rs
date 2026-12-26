@@ -1,5 +1,5 @@
 use kwavers_core::constants::numerical::MHZ_TO_HZ;
-use kwavers_physics::bubble_dynamics::BubbleParameters;
+use kwavers_physics::acoustics::bubble_dynamics::BubbleParameters;
 
 /// Cavitation coupling configuration
 #[derive(Debug, Clone)]

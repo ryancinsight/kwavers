@@ -2,7 +2,7 @@ use kwavers_core::error::KwaversResult;
 use kwavers_field::mapping::FieldAccessorMut;
 use kwavers_grid::Grid;
 use kwavers_medium::Medium;
-use kwavers_physics::traits::AcousticWaveModel;
+use kwavers_physics::AcousticWaveModel;
 use kwavers_source::Source;
 use leto::{Array3, Array4};
 use moirai_parallel::{enumerate_mut_with, Adaptive};

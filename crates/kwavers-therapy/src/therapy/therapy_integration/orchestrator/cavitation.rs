@@ -23,7 +23,7 @@
 //! - Maxwell et al. (2013): "Cavitation clouds in tissue: replication and translation"
 
 use kwavers_core::error::KwaversResult;
-use kwavers_physics::cavitation_control::FeedbackController;
+use kwavers_physics::acoustics::bubble_dynamics::cavitation_control::FeedbackController;
 use leto::Array3;
 
 use super::super::config::AcousticTherapyParams;
@@ -117,7 +117,9 @@ pub fn update_cavitation_control(
 mod tests {
     use super::*;
     use kwavers_core::constants::numerical::{MHZ_TO_HZ, MPA_TO_PA};
-    use kwavers_physics::cavitation_control::{ControlStrategy, FeedbackConfig};
+    use kwavers_physics::acoustics::bubble_dynamics::cavitation_control::{
+        ControlStrategy, FeedbackConfig,
+    };
 
     #[test]
     fn test_cavitation_control_no_activity_below_threshold() {

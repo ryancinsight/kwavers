@@ -112,24 +112,26 @@ pub struct CwSpectrum {
 }
 
 impl CwSpectrum {
-    /// Power-weighted mean velocity (spectral centroid) [m/s].
+    /// Power-weighted mean velocity (spectral centroid).
     #[must_use]
-    pub fn mean_velocity(&self) -> f64 {
+    pub fn mean_velocity(&self) -> Velocity {
         let total: f64 = leto::sum_all(&self.power).unwrap_or(0.0);
         if total <= 0.0 {
-            return 0.0;
+            return Velocity::from_base(0.0);
         }
-        self.velocity
-            .iter()
-            .zip(self.power.iter())
-            .map(|(&v, &p)| v * p)
-            .sum::<f64>()
-            / total
+        Velocity::from_base(
+            self.velocity
+                .iter()
+                .zip(self.power.iter())
+                .map(|(&v, &p)| v * p)
+                .sum::<f64>()
+                / total,
+        )
     }
 
-    /// Peak (modal) velocity [m/s] — the bin of maximum power.
+    /// Peak (modal) velocity — the bin of maximum power.
     #[must_use]
-    pub fn peak_velocity(&self) -> f64 {
+    pub fn peak_velocity(&self) -> Velocity {
         let mut best = 0usize;
         let mut best_p = f64::NEG_INFINITY;
         for (k, &p) in self.power.iter().enumerate() {
@@ -138,7 +140,7 @@ impl CwSpectrum {
                 best = k;
             }
         }
-        self.velocity[best]
+        Velocity::from_base(self.velocity[best])
     }
 }
 

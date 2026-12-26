@@ -4,9 +4,11 @@ use kwavers_core::constants::REFERENCE_FREQUENCY_HZ;
 use kwavers_core::error::KwaversResult;
 use kwavers_grid::Grid;
 use kwavers_medium::Medium;
-use kwavers_physics::cavitation_control::{ControlStrategy, FeedbackConfig, FeedbackController};
+use kwavers_physics::acoustics::bubble_dynamics::cavitation_control::{
+    ControlStrategy, FeedbackConfig, FeedbackController,
+};
+use kwavers_physics::acoustics::transcranial::TranscranialAberrationCorrection;
 use kwavers_physics::chemistry::ChemicalModel;
-use kwavers_physics::transcranial::TranscranialAberrationCorrection;
 use kwavers_simulation::imaging::ceus::ContrastEnhancedUltrasound;
 
 use super::super::super::config::{TherapyIntegrationModality, TherapySessionConfig};

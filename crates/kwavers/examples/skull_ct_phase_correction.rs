@@ -29,10 +29,10 @@ use std::path::{Path, PathBuf};
 use anyhow::{bail, Context, Result};
 use coeus_core::MoiraiBackend;
 use kwavers_grid::Grid;
+use kwavers_physics::acoustics::skull::heterogeneous::SkullLayer;
 use kwavers_physics::acoustics::skull::{
     AberrationCorrection, AcousticSkullProperties, HeterogeneousSkull,
 };
-use kwavers_physics::skull::heterogeneous::SkullLayer;
 use kwavers_transducer::transducers::focused::{BowlConfig, BowlTransducer};
 use leto::{Array1, Array2, Array3};
 use ritk_io::{load_native_dicom_series, scan_dicom_directory};

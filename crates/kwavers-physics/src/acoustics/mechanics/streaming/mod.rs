@@ -207,7 +207,7 @@ impl StreamingModel {
     }
 }
 
-use crate::traits::StreamingModelTrait;
+use crate::acoustics::traits::StreamingModelTrait;
 
 impl StreamingModelTrait for StreamingModel {
     fn update_velocity(

@@ -122,12 +122,14 @@
 mod history;
 mod thermo;
 
+use kwavers_core::constants::GAS_CONSTANT as R_GAS;
+
 pub use history::EllerFlynnHistory;
 pub use thermo::{
     latent_heat_molar, saturation_vapour_pressure, vapour_rate_hertz_knudsen, wall_temperature_scl,
     ALPHA_GAS_STP, ALPHA_LIQ, CP_MOL, D12_298, GAMMA_GAS, KREIDER_ALPHA_ACCOMMODATION, KREIDER_A_H,
-    KREIDER_A_M_FITTED, KREIDER_A_T, KREIDER_F_M_FITTED, K_GAS_W_MK, K_LIQ_W_MK, R_GAS,
-    WATER_MOLAR_MASS, WATER_P_CRIT_PA, WATER_T_CRIT_K,
+    KREIDER_A_M_FITTED, KREIDER_A_T, KREIDER_F_M_FITTED, K_GAS_W_MK, K_LIQ_W_MK, WATER_MOLAR_MASS,
+    WATER_P_CRIT_PA, WATER_T_CRIT_K,
 };
 
 /// Parameters for the Kreider reduced-form integrator.

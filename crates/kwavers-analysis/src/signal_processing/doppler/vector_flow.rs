@@ -28,6 +28,7 @@
 //! - Jensen, J. A., et al. (2016). "Recent advances in blood flow vector
 //!   velocity imaging." *IEEE TUFFC*, 63(11), 1985–2000.
 
+use aequitas::systems::si::quantities::{Angle, Velocity};
 use kwavers_core::error::{KwaversError, KwaversResult};
 
 /// A reconstructed 2-D flow velocity vector.
@@ -40,16 +41,16 @@ pub struct VectorVelocity {
 }
 
 impl VectorVelocity {
-    /// Flow-speed magnitude `‖v‖` [m/s].
+    /// Flow-speed magnitude `‖v‖`.
     #[must_use]
-    pub fn magnitude(&self) -> f64 {
-        self.vz.hypot(self.vx)
+    pub fn magnitude(&self) -> Velocity {
+        Velocity::from_base(self.vz.hypot(self.vx))
     }
 
-    /// Flow direction `atan2(v_x, v_z)` `rad`, measured from the axial (z) axis.
+    /// Flow direction `atan2(v_x, v_z)`, measured from the axial (z) axis.
     #[must_use]
-    pub fn angle(&self) -> f64 {
-        self.vx.atan2(self.vz)
+    pub fn angle(&self) -> Angle {
+        Angle::from_base(self.vx.atan2(self.vz))
     }
 }
 

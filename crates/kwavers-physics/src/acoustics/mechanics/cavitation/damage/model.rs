@@ -1,7 +1,7 @@
 //! Cavitation damage model with Miner's rule fatigue and erosion
 
 use super::material::{CavitationDamageMaterialProperties, DamageParameters};
-use crate::bubble_dynamics::bubble_field::BubbleStateFields;
+use crate::acoustics::bubble_dynamics::bubble_field::BubbleStateFields;
 use kwavers_core::constants::cavitation::{IMPACT_ENERGY_COEFFICIENT, MATERIAL_REMOVAL_EFFICIENCY};
 use kwavers_core::traversal::zip_mut;
 use leto::Array3;

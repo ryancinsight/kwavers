@@ -3,7 +3,7 @@
 use super::model::ChemicalModel;
 use super::parameters::ChemicalUpdateParams;
 use super::reactions::ReactionType;
-use crate::traits::ChemicalModelTrait;
+use crate::acoustics::traits::ChemicalModelTrait;
 use kwavers_grid::Grid;
 use leto::Array3;
 

@@ -234,11 +234,11 @@ fn noise_only_rf_reads_the_pure_noise_asymptote() {
     );
 }
 
-/// Channel `e` seeds with `seed ^ e * GAMMA`: row 1 of seed `s` is row 0 of
-/// seed `s ^ GAMMA`.
+/// Channels are addressed independently via `(seed, channel, draw)`:
+/// repeated runs are bit-identical, different channels differ, and different
+/// seeds differ.
 #[test]
 fn noise_channels_are_seeded_by_channel_index() {
-    const GAMMA: u64 = 0x9E37_79B9_7F4A_7C15;
     const N_SAMPLES: usize = 256;
     let zeros = Array2::zeros([2, N_SAMPLES]);
     let run = |seed: u64| {
@@ -257,11 +257,13 @@ fn noise_channels_are_seeded_by_channel_index() {
         .unwrap()
     };
     let seed = 21_000;
-    let (a, b) = (run(seed), run(seed ^ GAMMA));
+    let (a, a_repeat, b) = (run(seed), run(seed), run(seed + 1));
     for t in 0..N_SAMPLES {
-        assert_eq!(a[[1, t]], b[[0, t]], "sample {t}");
+        assert_eq!(a[[0, t]], a_repeat[[0, t]], "sample {t}");
+        assert_eq!(a[[1, t]], a_repeat[[1, t]], "sample {t}");
     }
     assert!((0..N_SAMPLES).any(|t| a[[0, t]] != a[[1, t]]));
+    assert!((0..N_SAMPLES).any(|t| a[[0, t]] != b[[0, t]]));
 }
 
 /// One element at the origin of a unit-speed, unit-sample geometry: the
