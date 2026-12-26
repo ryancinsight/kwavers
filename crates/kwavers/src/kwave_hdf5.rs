@@ -20,6 +20,9 @@
 //! - Root attributes `file_type` (`"input"` / `"output"`), `major_version`
 //!   (`"1"`), and `minor_version` (`"2"`) are written as fixed-length ASCII
 //!   strings.
+//! - Dataset attributes `domain_type` (`"real"`) and `data_type` (`"float"`
+//!   for floating-point datasets, `"long"` for `uint64` datasets) are written
+//!   as fixed-length ASCII strings matching `kwave.utils.io.write_matrix`.
 //!
 //! # Interoperability
 //!
@@ -28,10 +31,15 @@
 //! `h5py 3.16.0` / HDF5 `2.0.0`:
 //! - `h5py` reads files written by [`write_kwave_input`] and
 //!   [`write_kwave_output`] with exact `[nz, ny, nx]` / `[ncols, nrows]`
-//!   dataspace shapes, values, and fixed-length ASCII root attributes.
+//!   dataspace shapes, values, root attributes, and dataset-level
+//!   `domain_type` / `data_type` attributes.
 //! - [`read_kwave_input`] reads `h5py`-generated files with `libver='earliest'`,
 //!   `libver='latest'`, and chunked 3-D datasets, including k-Wave's
 //!   `[1, 1, 1]` scalars, `[1, nt, n_src]` sources, and `[1, 1, n]` masks.
+//! - Note: this module preserves lossless `f64` values for its public API;
+//!   `kwave.utils.io.write_matrix` / `kspaceFirstOrder-OMP` expect `f32`
+//!   datasets with rank-3 `[1, 1, 1]` / `[1, ncols, nrows]` / `[1, 1, n]`
+//!   shapes.
 //! - Arbitrary nested `h5py` group layouts (e.g., `phantom_hdf5` tracked in
 //!   `crates/kwavers-python/tests/test_bindings_surface.py`) are outside this
 //!   module's flat root-level schema.
@@ -60,10 +68,15 @@ pub const DATASET_P_MAX: &str = "p_max";
 pub const ATTR_FILE_TYPE: &str = "file_type";
 pub const ATTR_MAJOR_VERSION: &str = "major_version";
 pub const ATTR_MINOR_VERSION: &str = "minor_version";
+pub const ATTR_DOMAIN_TYPE: &str = "domain_type";
+pub const ATTR_DATA_TYPE: &str = "data_type";
 pub const KWAVE_FILE_TYPE_INPUT: &str = "input";
 pub const KWAVE_FILE_TYPE_OUTPUT: &str = "output";
 pub const KWAVE_FILE_MAJOR_VERSION: &str = "1";
 pub const KWAVE_FILE_MINOR_VERSION: &str = "2";
+pub const KWAVE_DOMAIN_TYPE_REAL: &str = "real";
+pub const KWAVE_DATA_TYPE_FLOAT: &str = "float";
+pub const KWAVE_DATA_TYPE_LONG: &str = "long";
 
 /// Core k-Wave C++ HDF5 input file datasets.
 #[derive(Clone, Debug, PartialEq)]
@@ -120,20 +133,26 @@ pub fn write_kwave_input<P: AsRef<Path>>(path: P, input: &KWaveCppInput) -> Kwav
         (DATASET_DZ, input.dz),
         (DATASET_DT, input.dt),
     ] {
-        builder
-            .add_dataset(name, &f64_dt, &scalar_shape, &value.to_le_bytes(), &dcpl)
-            .map_err(|err| hdf5_err(format!("write dataset '{name}' failed"), err))?;
+        add_dataset_with_kwave_attrs(
+            &mut builder,
+            name,
+            &f64_dt,
+            &scalar_shape,
+            &value.to_le_bytes(),
+            &dcpl,
+            KWAVE_DATA_TYPE_FLOAT,
+        )?;
     }
 
-    builder
-        .add_dataset(
-            DATASET_NT,
-            &u64_dt,
-            &scalar_shape,
-            &input.nt.to_le_bytes(),
-            &dcpl,
-        )
-        .map_err(|err| hdf5_err(format!("write dataset '{DATASET_NT}' failed"), err))?;
+    add_dataset_with_kwave_attrs(
+        &mut builder,
+        DATASET_NT,
+        &u64_dt,
+        &scalar_shape,
+        &input.nt.to_le_bytes(),
+        &dcpl,
+        KWAVE_DATA_TYPE_LONG,
+    )?;
 
     if let Some(p_source) = &input.p_source_input {
         add_array2_f64(
@@ -148,14 +167,15 @@ pub fn write_kwave_input<P: AsRef<Path>>(path: P, input: &KWaveCppInput) -> Kwav
     if let Some(mask) = &input.sensor_mask_index {
         let shape = Shape::fixed(&[mask.len()]);
         let raw: Vec<u8> = mask.iter().flat_map(|v| v.to_le_bytes()).collect();
-        builder
-            .add_dataset(DATASET_SENSOR_MASK_INDEX, &u64_dt, &shape, &raw, &dcpl)
-            .map_err(|err| {
-                hdf5_err(
-                    format!("write dataset '{DATASET_SENSOR_MASK_INDEX}' failed"),
-                    err,
-                )
-            })?;
+        add_dataset_with_kwave_attrs(
+            &mut builder,
+            DATASET_SENSOR_MASK_INDEX,
+            &u64_dt,
+            &shape,
+            &raw,
+            &dcpl,
+            KWAVE_DATA_TYPE_LONG,
+        )?;
     }
 
     write_builder(path, builder)
@@ -391,6 +411,39 @@ fn add_kwave_root_attributes(builder: &mut Hdf5FileBuilder, file_type: &str) -> 
     Ok(())
 }
 
+fn add_dataset_with_kwave_attrs(
+    builder: &mut Hdf5FileBuilder,
+    name: &str,
+    dt: &Datatype,
+    shape: &Shape,
+    raw: &[u8],
+    dcpl: &DatasetCreationProps,
+    data_type: &str,
+) -> KwaversResult<()> {
+    let scalar = Shape::scalar();
+    let domain_dt = Datatype::FixedString {
+        length: KWAVE_DOMAIN_TYPE_REAL.len(),
+        encoding: StringEncoding::Ascii,
+    };
+    let data_type_dt = Datatype::FixedString {
+        length: data_type.len(),
+        encoding: StringEncoding::Ascii,
+    };
+    let attrs = [
+        (
+            ATTR_DOMAIN_TYPE,
+            &domain_dt,
+            &scalar,
+            KWAVE_DOMAIN_TYPE_REAL.as_bytes(),
+        ),
+        (ATTR_DATA_TYPE, &data_type_dt, &scalar, data_type.as_bytes()),
+    ];
+    builder
+        .add_dataset_with_attributes(name, dt, shape, raw, dcpl, &attrs)
+        .map_err(|err| hdf5_err(format!("write dataset '{name}' failed"), err))?;
+    Ok(())
+}
+
 fn add_array3_f64(
     builder: &mut Hdf5FileBuilder,
     name: &str,
@@ -410,10 +463,7 @@ fn add_array3_f64(
             }
         }
     }
-    builder
-        .add_dataset(name, dt, &shape, &raw, dcpl)
-        .map_err(|err| hdf5_err(format!("write dataset '{name}' failed"), err))?;
-    Ok(())
+    add_dataset_with_kwave_attrs(builder, name, dt, &shape, &raw, dcpl, KWAVE_DATA_TYPE_FLOAT)
 }
 
 fn add_array2_f64(
@@ -433,10 +483,7 @@ fn add_array2_f64(
             raw.extend_from_slice(&array[[r, c]].to_le_bytes());
         }
     }
-    builder
-        .add_dataset(name, dt, &shape, &raw, dcpl)
-        .map_err(|err| hdf5_err(format!("write dataset '{name}' failed"), err))?;
-    Ok(())
+    add_dataset_with_kwave_attrs(builder, name, dt, &shape, &raw, dcpl, KWAVE_DATA_TYPE_FLOAT)
 }
 
 fn write_builder<P: AsRef<Path>>(path: P, builder: Hdf5FileBuilder) -> KwaversResult<()> {
@@ -773,6 +820,35 @@ mod tests {
         assert_eq!(attr_str(ATTR_MAJOR_VERSION), KWAVE_FILE_MAJOR_VERSION);
         assert_eq!(attr_str(ATTR_MINOR_VERSION), KWAVE_FILE_MINOR_VERSION);
 
+        let ds_attr_str = |ds_path: &str, name: &str| {
+            let addr = hdf5.open_path(ds_path).expect("dataset path");
+            let attrs = hdf5.attributes_at(addr).expect("dataset attributes");
+            let attr = attrs
+                .iter()
+                .find(|a| a.name == name)
+                .unwrap_or_else(|| panic!("missing attribute '{name}' on '{ds_path}'"));
+            String::from_utf8(attr.raw_data.clone())
+                .expect("utf8")
+                .trim_end_matches('\0')
+                .to_owned()
+        };
+        for ds_path in [
+            "/c0",
+            "/rho0",
+            "/dx",
+            "/dy",
+            "/dz",
+            "/dt",
+            "/p_source_input",
+        ] {
+            assert_eq!(ds_attr_str(ds_path, ATTR_DOMAIN_TYPE), KWAVE_DOMAIN_TYPE_REAL);
+            assert_eq!(ds_attr_str(ds_path, ATTR_DATA_TYPE), KWAVE_DATA_TYPE_FLOAT);
+        }
+        for ds_path in ["/Nt", "/sensor_mask_index"] {
+            assert_eq!(ds_attr_str(ds_path, ATTR_DOMAIN_TYPE), KWAVE_DOMAIN_TYPE_REAL);
+            assert_eq!(ds_attr_str(ds_path, ATTR_DATA_TYPE), KWAVE_DATA_TYPE_LONG);
+        }
+
         let loaded = read_kwave_input(&path).expect("read input");
         assert_eq!(loaded, input);
     }
@@ -820,6 +896,15 @@ mod tests {
                 .trim_end_matches('\0'),
             KWAVE_FILE_TYPE_OUTPUT
         );
+        let p_final_attrs = hdf5_out
+            .attributes_at(hdf5_out.open_path("/p_final").expect("p_final path"))
+            .expect("p_final attrs");
+        assert!(p_final_attrs
+            .iter()
+            .any(|a| a.name == ATTR_DOMAIN_TYPE && a.raw_data == KWAVE_DOMAIN_TYPE_REAL.as_bytes()));
+        assert!(p_final_attrs
+            .iter()
+            .any(|a| a.name == ATTR_DATA_TYPE && a.raw_data == KWAVE_DATA_TYPE_FLOAT.as_bytes()));
         assert_eq!(read_kwave_output(&path).expect("read both"), both);
 
         let only_final = KWaveCppOutput {
