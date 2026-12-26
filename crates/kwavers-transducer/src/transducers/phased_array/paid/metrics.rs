@@ -438,3 +438,201 @@ pub fn effort_amplitude(
     effort(operator, spectrum, &solution.field)
 }
 
+#[cfg(test)]
+mod tests {
+    use super::{attainability, effort, effort_amplitude, PaidSpectrum};
+    use crate::transducers::phased_array::paid::operator::{
+        PaidArraySpec, PaidFieldGrid, PropagationOperator,
+    };
+    use aequitas::systems::si::quantities::{Frequency, Length, Velocity};
+    use aequitas::systems::si::units::{Hertz, Meter, MeterPerSecond};
+    use eunomia::Complex;
+
+    fn fixture() -> (PropagationOperator, PaidSpectrum) {
+        let spec = PaidArraySpec {
+            element_count: 8,
+            pitch: Length::from_unit::<Meter>(300e-6),
+            element_width: Length::from_unit::<Meter>(270e-6),
+            sub_elements: 15,
+            frequency: Frequency::from_unit::<Hertz>(5.0e6),
+            sound_speed: Velocity::from_unit::<MeterPerSecond>(1500.0),
+        };
+        let grid = PaidFieldGrid {
+            origin_x: Length::from_unit::<Meter>(-2e-3),
+            origin_z: Length::from_unit::<Meter>(10e-3),
+            spacing: Length::from_unit::<Meter>(200e-6),
+            nx: 21,
+            nz: 11,
+        };
+        let op = PropagationOperator::build(&spec, &grid).expect("operator");
+        let spectrum = PaidSpectrum::compute(&op).expect("spectrum");
+        (op, spectrum)
+    }
+
+    #[test]
+    fn singular_values_are_descending_and_complete() {
+        let (op, spectrum) = fixture();
+        let sigma = spectrum.singular_values();
+        assert_eq!(sigma.len(), op.element_count());
+        assert!(sigma[0] > 0.0);
+        assert!(sigma.windows(2).all(|pair| pair[0] >= pair[1]));
+        assert!(spectrum.retained_modes() >= 1);
+    }
+
+    #[test]
+    fn projection_is_idempotent_and_orthogonal() {
+        let (op, spectrum) = fixture();
+        let target: Vec<Complex<f64>> = (0..op.point_count())
+            .map(|m| Complex::new((m as f64 * 0.37).sin(), (m as f64 * 0.11).cos()))
+            .collect();
+        let once = spectrum.project(&op, &target);
+        let twice = spectrum.project(&op, &once);
+        let drift: f64 = once
+            .iter()
+            .zip(&twice)
+            .map(|(a, b)| (a - b).norm_sqr())
+            .sum::<f64>()
+            .sqrt();
+        let scale: f64 = once.iter().map(|p| p.norm_sqr()).sum::<f64>().sqrt();
+        assert!(
+            drift <= 1e-8 * scale.max(1.0),
+            "drift {drift} vs scale {scale}"
+        );
+        // The residual target - projection is orthogonal to the projection.
+        let inner: Complex<f64> = target
+            .iter()
+            .zip(&once)
+            .map(|(t, p)| (*t - *p).conj() * *p)
+            .sum();
+        let target_norm: f64 = target.iter().map(|p| p.norm_sqr()).sum::<f64>().sqrt();
+        assert!(
+            inner.norm() <= 1e-8 * target_norm * scale.max(1.0),
+            "non-orthogonal residual: {inner}"
+        );
+    }
+
+    #[test]
+    fn exactly_reachable_target_has_unit_attainability() {
+        let (op, spectrum) = fixture();
+        // Drives that focus at the grid centre point (phase
+        // conjugation of that row of H): a smooth, physically
+        // generic reachable field.
+        let centre = op.point_count() / 2;
+        let drives: Vec<Complex<f64>> = (0..op.element_count())
+            .map(|n| op.matrix()[[centre, n]].conj())
+            .collect();
+        let field = op.field(&drives);
+        let amplitude: Vec<f64> = field.iter().map(|p| p.norm()).collect();
+        let eta = attainability(&op, &spectrum, &amplitude).expect("eta");
+        assert!(eta >= 1.0 - 1e-7, "eta = {eta} for a reachable target");
+    }
+
+    #[test]
+    fn speckle_target_attainability_gap_is_bounded() {
+        let (op, spectrum) = fixture();
+        // Pseudo-random drive phases: the realized field is speckly
+        // with deep nulls, the hard case for phase retrieval. The
+        // target is exactly reachable, so eta's exact value is 1;
+        // the alternating-phase evaluation is measured to land
+        // within 2.4e-4 of the ceiling (see the attainability docs).
+        let drives: Vec<Complex<f64>> = (0..op.element_count())
+            .map(|n| {
+                let x = n as f64;
+                Complex::new((0.7 * x).cos(), (0.3 * x).sin())
+            })
+            .collect();
+        let field = op.field(&drives);
+        let amplitude: Vec<f64> = field.iter().map(|p| p.norm()).collect();
+        let eta = attainability(&op, &spectrum, &amplitude).expect("eta");
+        assert!(
+            eta >= 1.0 - 1e-3,
+            "eta = {eta} for a reachable speckle target"
+        );
+    }
+
+    #[test]
+    fn point_target_is_unattainable_but_has_finite_effort() {
+        let (op, spectrum) = fixture();
+        let mut amplitude = vec![0.0; op.point_count()];
+        amplitude[op.point_count() / 2] = 1.0;
+        let eta = attainability(&op, &spectrum, &amplitude).expect("eta");
+        assert!(eta < 0.9, "eta = {eta} for a single-point target");
+        assert!(eta >= 0.0);
+        let e = effort_amplitude(&op, &spectrum, &amplitude).expect("effort");
+        assert!(e.is_finite() && e > 0.0, "effort = {e}");
+    }
+
+    #[test]
+    fn effort_equals_minimum_norm_drive_energy() {
+        let (op, spectrum) = fixture();
+        let target: Vec<Complex<f64>> = (0..op.point_count())
+            .map(|m| {
+                let x = m as f64;
+                Complex::new((0.13 * x).exp().recip() * (0.5 * x).cos(), (0.21 * x).sin())
+            })
+            .collect();
+        let e = effort(&op, &spectrum, &target).expect("effort");
+        let drives = spectrum.min_norm_drives(&op, &target);
+        let energy: f64 = drives.iter().map(|u| u.norm_sqr()).sum();
+        assert!(
+            (e - energy).abs() <= 1e-6 * energy.max(1.0),
+            "E = {e}, ||u_minnorm||^2 = {energy}"
+        );
+        // And the min-norm drives reproduce the projection.
+        let realized = op.field(&drives);
+        let projected = spectrum.project(&op, &target);
+        let drift: f64 = realized
+            .iter()
+            .zip(&projected)
+            .map(|(a, b)| (a - b).norm_sqr())
+            .sum::<f64>()
+            .sqrt();
+        assert!(drift <= 1e-8, "projection drift {drift}");
+    }
+
+    #[test]
+    fn effort_amplitude_uses_the_phased_target() {
+        let (op, spectrum) = fixture();
+        // Reachable focal target: the phased effort must match the
+        // effort of the true field, whose drives are known.
+        let centre = op.point_count() / 2;
+        let drives: Vec<Complex<f64>> = (0..op.element_count())
+            .map(|n| op.matrix()[[centre, n]].conj())
+            .collect();
+        let field = op.field(&drives);
+        let amplitude: Vec<f64> = field.iter().map(|p| p.norm()).collect();
+        let phased = effort_amplitude(&op, &spectrum, &amplitude).expect("phased effort");
+        let direct = effort(&op, &spectrum, &field).expect("direct effort");
+        assert!(phased > 0.0);
+        assert!(
+            (phased - direct).abs() <= 1e-3 * direct,
+            "phased effort {phased} vs direct {direct}"
+        );
+        // A smooth bump target (Gaussian in index space): its phased
+        // effort is a real positive number, not the collapsed
+        // zero-phase value.
+        let bump: Vec<f64> = (0..op.point_count())
+            .map(|m| {
+                let d = m as f64 - centre as f64;
+                (-d * d / 50.0).exp()
+            })
+            .collect();
+        let bump_effort = effort_amplitude(&op, &spectrum, &bump).expect("bump effort");
+        assert!(
+            bump_effort.is_finite() && bump_effort > 1e-6,
+            "bump effort = {bump_effort}"
+        );
+    }
+
+    #[test]
+    fn invalid_targets_are_rejected() {
+        let (op, spectrum) = fixture();
+        let zero = vec![0.0; op.point_count()];
+        assert!(attainability(&op, &spectrum, &zero).is_err());
+        let short = vec![1.0; 3];
+        assert!(attainability(&op, &spectrum, &short).is_err());
+        let mut negative = vec![0.0; op.point_count()];
+        negative[0] = -1.0;
+        assert!(attainability(&op, &spectrum, &negative).is_err());
+    }
+}
