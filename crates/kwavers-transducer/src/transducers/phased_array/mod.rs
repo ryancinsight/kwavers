@@ -14,6 +14,7 @@ pub mod beamforming;
 pub mod config;
 pub mod crosstalk;
 pub mod element;
+pub mod paid;
 pub mod transducer;
 
 pub use beamforming::BeamformingMode;
