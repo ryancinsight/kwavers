@@ -67,7 +67,7 @@ class TestKWaveExampleParityUsDefiningTransducer:
 
     def test_us_defining_transducer_metrics(self):
         module = _load_example_module()
-        result = module.run_comparison()
+        result = module.run_comparison(use_cache=False)
 
         kwave = result["kwave"]
         pykwavers = result["pykwavers"]
