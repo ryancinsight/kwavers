@@ -39,7 +39,7 @@
 //! - Brain : 3.5  dB·cm⁻¹·MHz⁻¹.
 //! - Water : 0.002 dB·cm⁻¹·MHz⁻¹.
 //!
-//! Conversion: α\_Np\_m = α\_dB\_cm\_MHz · f\_MHz · 100/8.686.
+//! Conversion: α\_Np\_m = α\_dB\_cm\_MHz · f\_MHz · 100 · ln(10)/20.
 //!
 //! # CEM43 thermal dose
 //!
