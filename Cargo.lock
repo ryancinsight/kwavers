@@ -2538,7 +2538,7 @@ dependencies = [
 
 [[package]]
 name = "kwavers"
-version = "6.0.0"
+version = "7.0.0"
 dependencies = [
  "aequitas 0.5.0",
  "anyhow",
@@ -2613,7 +2613,7 @@ dependencies = [
 
 [[package]]
 name = "kwavers-analysis"
-version = "7.0.0"
+version = "8.0.0"
 dependencies = [
  "aequitas 0.5.0",
  "anyhow",
@@ -2669,7 +2669,7 @@ dependencies = [
 
 [[package]]
 name = "kwavers-core"
-version = "6.0.0"
+version = "6.1.0"
 dependencies = [
  "aequitas 0.5.0",
  "anyhow",
@@ -2691,7 +2691,7 @@ dependencies = [
 
 [[package]]
 name = "kwavers-diagnostics"
-version = "7.0.0"
+version = "8.0.0"
 dependencies = [
  "aequitas 0.5.0",
  "anyhow",
@@ -2753,7 +2753,7 @@ dependencies = [
 
 [[package]]
 name = "kwavers-gpu"
-version = "8.0.0"
+version = "9.0.0"
 dependencies = [
  "aequitas 0.5.0",
  "apollo-fft 0.32.0",
@@ -2885,7 +2885,7 @@ dependencies = [
 
 [[package]]
 name = "kwavers-phantom"
-version = "5.0.0"
+version = "6.0.0"
 dependencies = [
  "aequitas 0.5.0",
  "eunomia 0.12.1",
@@ -2899,7 +2899,7 @@ dependencies = [
 
 [[package]]
 name = "kwavers-physics"
-version = "7.0.0"
+version = "7.1.0"
 dependencies = [
  "aequitas 0.11.0",
  "aequitas 0.5.0",
@@ -2980,7 +2980,7 @@ dependencies = [
 
 [[package]]
 name = "kwavers-receiver"
-version = "6.0.0"
+version = "6.1.0"
 dependencies = [
  "aequitas 0.5.0",
  "criterion",
@@ -2999,7 +2999,7 @@ dependencies = [
 
 [[package]]
 name = "kwavers-signal"
-version = "6.0.0"
+version = "6.1.0"
 dependencies = [
  "aequitas 0.5.0",
  "anyhow",
@@ -3019,7 +3019,7 @@ dependencies = [
 
 [[package]]
 name = "kwavers-simulation"
-version = "6.0.0"
+version = "7.0.0"
 dependencies = [
  "aequitas 0.5.0",
  "eunomia 0.12.1",
@@ -3051,7 +3051,7 @@ dependencies = [
 
 [[package]]
 name = "kwavers-solver"
-version = "7.0.0"
+version = "7.1.0"
 dependencies = [
  "aequitas 0.5.0",
  "anyhow",
@@ -3121,7 +3121,7 @@ dependencies = [
 
 [[package]]
 name = "kwavers-therapy"
-version = "6.0.0"
+version = "7.0.0"
 dependencies = [
  "aequitas 0.5.0",
  "asclepius",
@@ -3149,7 +3149,7 @@ dependencies = [
 
 [[package]]
 name = "kwavers-transducer"
-version = "7.0.0"
+version = "7.1.0"
 dependencies = [
  "aequitas 0.5.0",
  "eunomia 0.12.1",
