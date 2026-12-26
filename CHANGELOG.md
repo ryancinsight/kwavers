@@ -5,10 +5,12 @@
 - Move the facade, Simulation and Therapy to 7.0.0, Analysis and Diagnostics
   to 8.0.0, GPU to 9.0.0 and Phantom to 6.0.0. Publish Driver 0.7.0, whose
   changes are in its own changelog.
-- These crates now require core, math, signal, grid, field, mesh, boundary,
-  source, receiver and imaging 6, and medium, transducer, physics and solver 7.
-  Facade 6.0.0 still resolved the previous versions. Upgrade all kwavers crates
-  together, because grid, medium and solver types from two majors do not mix.
+- The changed provider crates ship with them: Core, Signal and Receiver 6.1.0,
+  and Transducer, Physics and Solver 7.1.0. Math, Grid, Field, Mesh, Boundary,
+  Source and Imaging stay at 6.0.0 and Medium at 7.0.0.
+- Facade 6.0.0 still resolved the versions before those. Upgrade all kwavers
+  crates together, because grid, medium and solver types from two majors do not
+  mix.
 - **Results that change.** These crates carry many fixes since their last
   release on 2026-12-01 (Phantom: 2026-11-22). The most important ones follow, but
   the list is not complete. Compare the full
@@ -79,9 +81,30 @@
   `KwaversResult`. The BEM solver and `CEUSOrchestrator::update` refuse to run
   without a frequency. For the latter, set it with `with_transmit_frequency` or
   `set_transmit_frequency`; it no longer assumes 1 MHz.
-- Provider changes merged after the solver 7.0.0 release, such as
-  `SensorDirectivity`, are not in this release. They ship with the next provider
-  versions.
+
+### Core, Signal and Receiver 6.1.0; Transducer, Physics and Solver 7.1.0
+
+- [minor] `kwavers_receiver::SensorDirectivity` describes the k-Wave sensor
+  directivity (angle, pressure or gradient pattern, element size).
+  `PSTDSolver::set_sensor_directivity` applies it to recordings of a 2D Cartesian
+  run, and `kwavers-simulation` takes it as `sensor_directivity`. 3D,
+  axisymmetric and GPU runs refuse it (#1577).
+- [minor] Typed Aequitas accessors and constructors in Core, Signal, Receiver,
+  Transducer and Physics (#1790, #1792, #1799, #1803).
+- [patch] Transcranial treatment planning scales brain absorption with frequency
+  (`f^1.1`) in its temperature and treatment time. It used the 1 MHz value at
+  every frequency.
+- [patch] Image fusion places the fused grid at the spacing and origin of the
+  registered reference image, when they are set with `set_modality_geometry`.
+- [patch] A PINN source takes its amplitude from the peak of the whole signal, so
+  delayed and windowed tone bursts no longer come out near zero.
+- [patch] The time integration energy monitor uses the acoustic potential energy
+  `p²/(2ρc²)` instead of an ideal gas formula that treated acoustic pressure as
+  absolute pressure (#1812).
+- `ceus_backscatter_signal` is deprecated. Use
+  `ceus_backscatter_signal_from_number_density`.
+- Imaging is not released: `RegistrationTransform::registration_error_mm` is now
+  an `Option`, which needs a new major version.
 
 ## Solver 7.0.0 and its providers (2026-12-25)
 
