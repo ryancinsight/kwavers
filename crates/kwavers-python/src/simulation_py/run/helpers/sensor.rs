@@ -91,19 +91,12 @@ impl Simulation {
         let iy = ((pos[1] - grid.origin[1]) / grid.dy).round() as isize;
         let iz = ((pos[2] - grid.origin[2]) / grid.dz).round() as isize;
 
-        if ix < 0
-            || iy < 0
-            || iz < 0
-            || ix >= nx as isize
-            || iy >= ny as isize
-            || iz >= nz as isize
+        if ix < 0 || iy < 0 || iz < 0 || ix >= nx as isize || iy >= ny as isize || iz >= nz as isize
         {
             return Err(KwaversError::Validation(ValidationError::FieldValidation {
                 field: "sensor.position".to_string(),
                 value: format!("{pos:?}"),
-                constraint: format!(
-                    "must map to a grid node inside [0..{nx}, 0..{ny}, 0..{nz}]"
-                ),
+                constraint: format!("must map to a grid node inside [0..{nx}, 0..{ny}, 0..{nz}]"),
             }));
         }
 

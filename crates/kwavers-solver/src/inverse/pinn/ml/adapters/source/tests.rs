@@ -216,9 +216,8 @@ fn test_delayed_pulse_tail_gaussian_and_chirp_peak_amplitude() {
         GaussianPulse::new(MHZ_TO_HZ, center_time, pulse_width, 3.0).with_q_factor(q_factor),
     );
     let gauss_source = PointSource::new((0.0, 0.0, 0.0), gauss);
-    let pinn_gauss =
-        PinnAcousticSource::from_domain_source(&gauss_source, center_time + 2.0 * tau)
-            .expect("adapt gaussian pulse past peak");
+    let pinn_gauss = PinnAcousticSource::from_domain_source(&gauss_source, center_time + 2.0 * tau)
+        .expect("adapt gaussian pulse past peak");
     assert!(
         pinn_gauss.amplitude > 2.7,
         "expected peak amplitude near 3.0 for Gaussian pulse sampled past peak, got {}",

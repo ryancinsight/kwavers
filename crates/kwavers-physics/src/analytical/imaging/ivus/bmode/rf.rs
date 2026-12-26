@@ -143,7 +143,9 @@ pub fn ivus_polar_bmode_rf(input: IvusPolarBmodeRfInput<'_>) -> Result<Vec<f64>,
             let row = nearest_grid_index(x, x0, dx, n);
             let col = nearest_grid_index(y, y0, dy, n);
             let idx = row * n + col;
-            let alpha_np_m_mhz = attenuation_db_cm_mhz[idx] * 100.0 / 8.686;
+            let alpha_np_m_mhz = attenuation_db_cm_mhz[idx]
+                * 100.0
+                * kwavers_core::constants::acoustic_parameters::DB_TO_NP;
             let attenuation = (-2.0 * alpha_np_m_mhz * frequency_mhz * range).exp();
             rf.push(backscatter[idx] * attenuation + ring);
         }

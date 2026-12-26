@@ -35,7 +35,7 @@ class TestKWaveExampleParity:
     def test_pr_3d_fft_planar_sensor_metrics(self):
         """Exact planar-sensor initial-pressure example matches on trace metrics."""
         module = _load_example_module()
-        result = module.run_comparison()
+        result = module.run_comparison(use_cache=False)
 
         kw_pressure = np.asarray(result["kwave"]["pressure"], dtype=np.float64)
         py_pressure = np.asarray(result["pykwavers"]["pressure"], dtype=np.float64)

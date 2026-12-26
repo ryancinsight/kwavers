@@ -51,7 +51,9 @@ impl SonoluminescenceEvent {
     pub fn peak_temperature_typed(
         &self,
     ) -> aequitas::systems::si::quantities::ThermodynamicTemperature<f64> {
-        aequitas::systems::si::quantities::ThermodynamicTemperature::from_base(self.peak_temperature)
+        aequitas::systems::si::quantities::ThermodynamicTemperature::from_base(
+            self.peak_temperature,
+        )
     }
 
     /// Peak bubble pressure as a typed SI [`aequitas::systems::si::quantities::Pressure`].

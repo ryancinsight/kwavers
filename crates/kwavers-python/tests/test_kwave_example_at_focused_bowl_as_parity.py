@@ -41,7 +41,7 @@ def _run_example() -> Path:
     env["KWAVERS_RUN_SLOW"] = "1"
     env["PYKWAVERS_EXTENSION_PATH"] = str(root / "target" / "maturin" / "pykwavers.dll")
     subprocess.run(
-        [sys.executable, str(script)],
+        [sys.executable, str(script), "--no-cache"],
         cwd=root,
         env=env,
         check=True,

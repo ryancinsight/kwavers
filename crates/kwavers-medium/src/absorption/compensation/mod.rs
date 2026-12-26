@@ -3,8 +3,8 @@
 //!
 //! Solver-neutral: the policy, cutoff and window below depend only on the
 //! power law `α(f) = α₀·f^y`, a march length and a frequency, so any
-//! backward march (the KZK retarded-time march re-exports them from
-//! `kwavers_solver::forward::nonlinear::kzk`) can use them.
+//! backward march can use them. The KZK retarded-time solver re-exports
+//! these definitions for its callers.
 //!
 //! # Problem
 //!
