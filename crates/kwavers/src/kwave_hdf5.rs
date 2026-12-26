@@ -243,6 +243,18 @@ fn validate_input(input: &KWaveCppInput) -> KwaversResult<()> {
                 "{DATASET_P_SOURCE_INPUT} dimensions must be nonzero, got {shape:?}"
             )));
         }
+        let n_time = u64::try_from(shape[1]).map_err(|_| {
+            KwaversError::InvalidInput(format!(
+                "{DATASET_P_SOURCE_INPUT} time dimension {} overflowed u64",
+                shape[1]
+            ))
+        })?;
+        if n_time > input.nt {
+            return Err(KwaversError::DimensionMismatch(format!(
+                "{DATASET_P_SOURCE_INPUT} time length {n_time} exceeds {DATASET_NT} ({})",
+                input.nt
+            )));
+        }
         if let Some(&bad) = p_source.iter().find(|v| !v.is_finite()) {
             return Err(KwaversError::InvalidInput(format!(
                 "{DATASET_P_SOURCE_INPUT} must contain finite values, got {bad}"
@@ -348,7 +360,8 @@ fn add_array3_f64(
 ) -> KwaversResult<()> {
     let [nx, ny, nz] = array.shape();
     let shape = Shape::fixed(&[nx, ny, nz]);
-    let mut raw = Vec::with_capacity(nx * ny * nz * std::mem::size_of::<f64>());
+    let capacity = checked_byte_count(&[nx, ny, nz], std::mem::size_of::<f64>(), name)?;
+    let mut raw = Vec::with_capacity(capacity);
     for k in 0..nz {
         for j in 0..ny {
             for i in 0..nx {
@@ -371,7 +384,8 @@ fn add_array2_f64(
 ) -> KwaversResult<()> {
     let [nrows, ncols] = array.shape();
     let shape = Shape::fixed(&[nrows, ncols]);
-    let mut raw = Vec::with_capacity(nrows * ncols * std::mem::size_of::<f64>());
+    let capacity = checked_byte_count(&[nrows, ncols], std::mem::size_of::<f64>(), name)?;
+    let mut raw = Vec::with_capacity(capacity);
     for c in 0..ncols {
         for r in 0..nrows {
             raw.extend_from_slice(&array[[r, c]].to_le_bytes());
@@ -396,6 +410,64 @@ fn open_hdf5<P: AsRef<Path>>(path: P) -> KwaversResult<Hdf5File<std::fs::File>> 
     Hdf5File::open(file).map_err(|err| hdf5_err("HDF5 open failed".to_owned(), err))
 }
 
+fn checked_element_count(dims: &[usize], name: &str) -> KwaversResult<usize> {
+    dims.iter()
+        .try_fold(1usize, |acc, &d| acc.checked_mul(d))
+        .ok_or_else(|| KwaversError::InvalidInput(format!("element count overflow for '{name}'")))
+}
+
+fn checked_byte_count(dims: &[usize], elem_size: usize, name: &str) -> KwaversResult<usize> {
+    checked_element_count(dims, name)?
+        .checked_mul(elem_size)
+        .ok_or_else(|| KwaversError::InvalidInput(format!("byte count overflow for '{name}'")))
+}
+
+fn decode_non_negative_u64(name: &str, raw: &[u8], dt: &Datatype) -> KwaversResult<Vec<u64>> {
+    if let Datatype::Integer {
+        bits,
+        signed: true,
+        byte_order,
+    } = dt
+    {
+        let width = bits.get() / 8;
+        if width == 0 || !matches!(bits.get(), 8 | 16 | 32 | 64) {
+            return Err(KwaversError::InvalidInput(format!(
+                "decode '{name}' failed: unsupported signed integer width {bits}"
+            )));
+        }
+        if raw.len() % width != 0 {
+            return Err(KwaversError::InvalidInput(format!(
+                "decode '{name}' failed: buffer length {} is not a multiple of element size {width}",
+                raw.len()
+            )));
+        }
+        for chunk in raw.chunks_exact(width) {
+            let sign_byte = match byte_order {
+                ByteOrder::LittleEndian => chunk[width - 1],
+                ByteOrder::BigEndian => chunk[0],
+            };
+            if (sign_byte & 0x80) != 0 {
+                return Err(KwaversError::InvalidInput(format!(
+                    "dataset '{name}' must contain non-negative integers"
+                )));
+            }
+        }
+    }
+    decode_to_u64(raw, dt).map_err(|err| hdf5_err(format!("decode '{name}' failed"), err))
+}
+
+fn open_optional_dataset<R: consus_io::ReadAt + Sync>(
+    hdf5: &Hdf5File<R>,
+    name: &str,
+) -> KwaversResult<Option<u64>> {
+    let path = format!("/{name}");
+    match hdf5.open_path(&path) {
+        Ok(addr) => Ok(Some(addr)),
+        Err(consus_core::Error::NotFound { .. }) => Ok(None),
+        Err(err) => Err(hdf5_err(format!("lookup dataset '{path}' failed"), err)),
+    }
+}
+
 fn read_dataset<R: consus_io::ReadAt + Sync>(
     hdf5: &Hdf5File<R>,
     name: &str,
@@ -404,6 +476,14 @@ fn read_dataset<R: consus_io::ReadAt + Sync>(
     let addr = hdf5
         .open_path(&path)
         .map_err(|err| hdf5_err(format!("missing or unreadable dataset '{path}'"), err))?;
+    read_dataset_at(hdf5, &path, addr)
+}
+
+fn read_dataset_at<R: consus_io::ReadAt + Sync>(
+    hdf5: &Hdf5File<R>,
+    path: &str,
+    addr: u64,
+) -> KwaversResult<(Vec<usize>, Datatype, Vec<u8>)> {
     let dataset = hdf5
         .dataset_at(addr)
         .map_err(|err| hdf5_err(format!("dataset metadata failed for '{path}'"), err))?;
@@ -421,13 +501,7 @@ fn read_dataset<R: consus_io::ReadAt + Sync>(
                     dataset.datatype
                 ))
             })?;
-            let total_bytes = dataset
-                .shape
-                .num_elements()
-                .checked_mul(elem_size)
-                .ok_or_else(|| {
-                    KwaversError::InvalidInput(format!("byte count overflow for '{path}'"))
-                })?;
+            let total_bytes = checked_byte_count(&dims, elem_size, path)?;
             let mut raw = vec![0u8; total_bytes];
             hdf5.read_contiguous_dataset_bytes(data_addr, 0, &mut raw)
                 .map_err(|err| hdf5_err(format!("read contiguous '{path}' failed"), err))?;
@@ -443,10 +517,6 @@ fn read_dataset<R: consus_io::ReadAt + Sync>(
         }
     };
     Ok((dims, dataset.datatype, raw))
-}
-
-fn has_dataset<R: consus_io::ReadAt + Sync>(hdf5: &Hdf5File<R>, name: &str) -> bool {
-    hdf5.open_path(&format!("/{name}")).is_ok()
 }
 
 fn read_required_scalar_f64<R: consus_io::ReadAt + Sync>(
@@ -470,8 +540,7 @@ fn read_required_scalar_u64<R: consus_io::ReadAt + Sync>(
     name: &str,
 ) -> KwaversResult<u64> {
     let (dims, dt, raw) = read_dataset(hdf5, name)?;
-    let values =
-        decode_to_u64(&raw, &dt).map_err(|err| hdf5_err(format!("decode '{name}' failed"), err))?;
+    let values = decode_non_negative_u64(name, &raw, &dt)?;
     if values.len() != 1 || !(dims.is_empty() || dims == [1] || dims == [1, 1]) {
         return Err(KwaversError::DimensionMismatch(format!(
             "dataset '{name}' must be scalar, got dims {dims:?} ({} elements)",
@@ -486,14 +555,23 @@ fn read_required_array3_f64<R: consus_io::ReadAt + Sync>(
     name: &str,
 ) -> KwaversResult<Array3<f64>> {
     let (dims, dt, raw) = read_dataset(hdf5, name)?;
+    decode_array3_f64(name, &dims, &dt, &raw)
+}
+
+fn decode_array3_f64(
+    name: &str,
+    dims: &[usize],
+    dt: &Datatype,
+    raw: &[u8],
+) -> KwaversResult<Array3<f64>> {
     if dims.len() != 3 || dims.contains(&0) {
         return Err(KwaversError::DimensionMismatch(format!(
             "dataset '{name}' must be non-empty rank-3 array, got dims {dims:?}"
         )));
     }
+    let expected = checked_element_count(dims, name)?;
     let values =
-        decode_to_f64(&raw, &dt).map_err(|err| hdf5_err(format!("decode '{name}' failed"), err))?;
-    let expected = dims[0] * dims[1] * dims[2];
+        decode_to_f64(raw, dt).map_err(|err| hdf5_err(format!("decode '{name}' failed"), err))?;
     if values.len() != expected {
         return Err(KwaversError::DimensionMismatch(format!(
             "dataset '{name}' element count {} does not match dims {dims:?}",
@@ -510,20 +588,23 @@ fn read_optional_array3_f64<R: consus_io::ReadAt + Sync>(
     hdf5: &Hdf5File<R>,
     name: &str,
 ) -> KwaversResult<Option<Array3<f64>>> {
-    if !has_dataset(hdf5, name) {
+    let Some(addr) = open_optional_dataset(hdf5, name)? else {
         return Ok(None);
-    }
-    read_required_array3_f64(hdf5, name).map(Some)
+    };
+    let path = format!("/{name}");
+    let (dims, dt, raw) = read_dataset_at(hdf5, &path, addr)?;
+    decode_array3_f64(name, &dims, &dt, &raw).map(Some)
 }
 
 fn read_optional_array2_f64<R: consus_io::ReadAt + Sync>(
     hdf5: &Hdf5File<R>,
     name: &str,
 ) -> KwaversResult<Option<Array2<f64>>> {
-    if !has_dataset(hdf5, name) {
+    let Some(addr) = open_optional_dataset(hdf5, name)? else {
         return Ok(None);
-    }
-    let (dims, dt, raw) = read_dataset(hdf5, name)?;
+    };
+    let path = format!("/{name}");
+    let (dims, dt, raw) = read_dataset_at(hdf5, &path, addr)?;
     let (nrows, ncols) = match dims.as_slice() {
         [nt] => (1, *nt),
         [r, c] => (*r, *c),
@@ -538,9 +619,10 @@ fn read_optional_array2_f64<R: consus_io::ReadAt + Sync>(
             "dataset '{name}' dimensions must be nonzero, got dims {dims:?}"
         )));
     }
+    let expected = checked_element_count(&[nrows, ncols], name)?;
     let values =
         decode_to_f64(&raw, &dt).map_err(|err| hdf5_err(format!("decode '{name}' failed"), err))?;
-    if values.len() != nrows * ncols {
+    if values.len() != expected {
         return Err(KwaversError::DimensionMismatch(format!(
             "dataset '{name}' element count {} does not match dims {dims:?}",
             values.len()
@@ -555,22 +637,27 @@ fn read_optional_vec_u64<R: consus_io::ReadAt + Sync>(
     hdf5: &Hdf5File<R>,
     name: &str,
 ) -> KwaversResult<Option<Vec<u64>>> {
-    if !has_dataset(hdf5, name) {
+    let Some(addr) = open_optional_dataset(hdf5, name)? else {
         return Ok(None);
-    }
-    let (dims, dt, raw) = read_dataset(hdf5, name)?;
-    let valid_shape = match dims.as_slice() {
-        [n] => *n > 0,
-        [1, n] | [n, 1] => *n > 0,
-        _ => false,
     };
-    if !valid_shape {
+    let path = format!("/{name}");
+    let (dims, dt, raw) = read_dataset_at(hdf5, &path, addr)?;
+    let expected = match dims.as_slice() {
+        [n] if *n > 0 => *n,
+        [1, n] | [n, 1] if *n > 0 => *n,
+        _ => {
+            return Err(KwaversError::DimensionMismatch(format!(
+                "dataset '{name}' must be non-empty 1-D (or singleton-2-D), got dims {dims:?}"
+            )));
+        }
+    };
+    let values = decode_non_negative_u64(name, &raw, &dt)?;
+    if values.len() != expected {
         return Err(KwaversError::DimensionMismatch(format!(
-            "dataset '{name}' must be non-empty 1-D (or singleton-2-D), got dims {dims:?}"
+            "dataset '{name}' element count {} does not match dims {dims:?}",
+            values.len()
         )));
     }
-    let values =
-        decode_to_u64(&raw, &dt).map_err(|err| hdf5_err(format!("decode '{name}' failed"), err))?;
     Ok(Some(values))
 }
 
@@ -774,11 +861,64 @@ mod tests {
         bad.p_source_input = Some(Array2::from_elem((1, 2), f64::INFINITY));
         assert!(write_kwave_input(&path, &bad).is_err());
 
+        let mut bad = sample_input();
+        bad.p_source_input = Some(Array2::from_elem((1, 6), 1.0));
+        assert!(write_kwave_input(&path, &bad).is_err());
+
         let bad_out = KWaveCppOutput {
             p_final: Some(Array3::zeros((2, 2, 2))),
             p_max: Some(Array3::zeros((2, 2, 3))),
         };
         assert!(write_kwave_output(&path, &bad_out).is_err());
+    }
+
+    #[test]
+    fn read_rejects_negative_signed_nt_and_accepts_non_negative_signed_nt() {
+        let path = tempfile::NamedTempFile::new().expect("temp").into_temp_path();
+        let i64_dt = Datatype::Integer {
+            bits: NonZeroUsize::new(64).expect("64 is non-zero"),
+            byte_order: ByteOrder::LittleEndian,
+            signed: true,
+        };
+        let f64_dt = f64_datatype();
+        let contig = DatasetCreationProps::default();
+        let shape3 = Shape::fixed(&[1, 1, 1]);
+        let scalar = Shape::scalar();
+
+        let build_with_nt = |nt_val: i64| {
+            let mut builder = Hdf5FileBuilder::new(FileCreationProps::default());
+            builder
+                .add_dataset(DATASET_C0, &f64_dt, &shape3, &1500.0_f64.to_le_bytes(), &contig)
+                .expect("c0");
+            builder
+                .add_dataset(DATASET_RHO0, &f64_dt, &shape3, &1000.0_f64.to_le_bytes(), &contig)
+                .expect("rho0");
+            for (name, val) in [
+                (DATASET_DX, 1.0e-3_f64),
+                (DATASET_DY, 1.0e-3_f64),
+                (DATASET_DZ, 1.0e-3_f64),
+                (DATASET_DT, 1.0e-7_f64),
+            ] {
+                builder
+                    .add_dataset(name, &f64_dt, &scalar, &val.to_le_bytes(), &contig)
+                    .expect(name);
+            }
+            builder
+                .add_dataset(DATASET_NT, &i64_dt, &scalar, &nt_val.to_le_bytes(), &contig)
+                .expect("Nt");
+            builder
+        };
+
+        write_builder(&path, build_with_nt(-5)).expect("write negative Nt");
+        let err = read_kwave_input(&path).expect_err("negative signed Nt must be rejected");
+        assert!(
+            err.to_string().contains("non-negative"),
+            "unexpected error for negative Nt: {err}"
+        );
+
+        write_builder(&path, build_with_nt(7)).expect("write positive signed Nt");
+        let loaded = read_kwave_input(&path).expect("positive signed Nt should succeed");
+        assert_eq!(loaded.nt, 7);
     }
 
     #[test]
