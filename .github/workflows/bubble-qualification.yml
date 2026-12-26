@@ -1,0 +1,96 @@
+name: Bubble qualification
+on:
+  push:
+    branches: [qualify/bubble-2274-2275-55de64a-v2]
+permissions:
+  contents: read
+jobs:
+  bubble:
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 8
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: 1.97.0
+          components: rustfmt
+      - name: Check crate formatting
+        continue-on-error: true
+        run: cargo fmt -p kwavers-physics -- --check
+      - name: Compare same-runner trace output and heap requests
+        run: |
+          d=crates/kwavers-physics/src/analytical/cavitation/passive_dose
+          git show 55de64a84803832b782f48814d04b33a5474b6fb:$d/simulate.rs | sed -n '/^pub fn simulate_coated_bubble_emission/,$p' | sed 's/pub fn simulate_coated_bubble_emission/pub fn baseline/' >> "$d/simulate.rs"
+          grep '^pub fn baseline' "$d/simulate.rs"
+          cat >> "$d/tests.rs" <<'RS'
+          use std::alloc::{GlobalAlloc, Layout, System};
+          use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+          struct Measured;
+          static CALLS: AtomicUsize = AtomicUsize::new(0);
+          static GROW: AtomicUsize = AtomicUsize::new(0);
+          static BYTES: AtomicUsize = AtomicUsize::new(0);
+          #[global_allocator]
+          static ALLOC: Measured = Measured;
+          // Safety: all calls forward the original pointers, sizes and layouts to System.
+          // Atomic counters do not allocate. Only used in this single-test CI binary.
+          unsafe impl GlobalAlloc for Measured {
+              unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+                  CALLS.fetch_add(1, Relaxed);
+                  BYTES.fetch_add(layout.size(), Relaxed);
+                  unsafe { System.alloc(layout) }
+              }
+              unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+                  unsafe { System.dealloc(ptr, layout) }
+              }
+              unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, size: usize) -> *mut u8 {
+                  GROW.fetch_add(1, Relaxed);
+                  BYTES.fetch_add(size, Relaxed);
+                  unsafe { System.realloc(ptr, layout, size) }
+              }
+          }
+          #[test]
+          fn paired_allocation_profile() {
+              use std::hint::black_box;
+              use std::time::Instant;
+              let counters = || [CALLS.load(Relaxed), GROW.load(Relaxed), BYTES.load(Relaxed)];
+              for (gamma, amp) in [(1.4, 20e3), (1.07, 100e3), (1.4, 300e3)] {
+                  let mut cfg = base_shell(PressureAmplitude::from_pascals(amp), 2e-6);
+                  cfg.gamma = gamma;
+                  let reference = super::simulate::baseline(&cfg);
+                  assert!(reference.converged);
+                  let mut times = [[0u128;31];2];
+                  for i in 0..31 {
+                      for k in [i%2,1-i%2] {
+                          let f = if k==0 {super::simulate::baseline} else {simulate_coated_bubble_emission};
+                          let pre = counters();
+                          let start = Instant::now();
+                          let tr = black_box(f(black_box(&cfg)));
+                          times[k][i] = start.elapsed().as_nanos();
+                          let post = counters();
+                          assert!(tr.converged);
+                          assert_eq!(tr.time,reference.time);
+                          assert_eq!(tr.radius,reference.radius);
+                          assert_eq!(tr.wall_velocity,reference.wall_velocity);
+                          assert_eq!(tr.emission,reference.emission);
+                          if i==1 {
+                              let cap = tr.time.capacity()+tr.radius.capacity()+tr.wall_velocity.capacity()+tr.emission.capacity();
+                              eprintln!("PROFILE gamma={gamma} amp={amp} variant={k} allocations={} reallocations={} requested_bytes={} retained_output_bytes={}",post[0]-pre[0],post[1]-pre[1],post[2]-pre[2],cap*8);
+                          }
+                      }
+                  }
+                  for (k,t) in times.iter_mut().enumerate() {
+                      t.sort_unstable();
+                      eprintln!("PROFILE gamma={gamma} amp={amp} variant={k} median_ns={} p90_ns={}",t[15],t[27]);
+                  }
+              }
+          }
+          RS
+          cargo test --locked --release -p kwavers-physics --lib paired_allocation_profile -- --nocapture --test-threads=1
+      - name: Validate clean candidate without instrumentation
+        run: |
+          git restore crates/kwavers-physics/src/analytical/cavitation/passive_dose/{tests,simulate}.rs
+          cargo test --locked --release -p kwavers-physics --lib -- bubble_dynamics passive_dose
+          cargo fmt -p kwavers-physics -- --check
