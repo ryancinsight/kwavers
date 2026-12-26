@@ -123,7 +123,9 @@
   at the shear speed of the material. They used 1,500 m/s, which broke the
   stability limit, so a run could end with infinite or undefined displacements.
   With harmonics on, the time step also depends on the spacing in y and z. The
-  fundamental is unchanged for the same time step (#2168).
+  fundamental is unchanged for the same time step (#2168). Harmonic amplitudes of
+  runs that stayed finite change too, in one case by a factor of two million, so
+  recompute them.
 - [patch] For media whose heat capacity ratio is not 1, the total energy of the
   time integration monitor uses `p²/(2ρc²)` instead of an ideal gas formula that
   treated acoustic pressure as absolute pressure (#1812). The built-in media have a
