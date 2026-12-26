@@ -158,6 +158,13 @@ pub fn synthesize_emission(
 mod tests {
     use super::*;
 
+    // Keep the 24 mm field and 3 mm source offset. Under Miri, sample it
+    // more coarsely and retain the pulse through its last arrival (~46
+    // samples at 2 MHz) plus six pulse half-widths.
+    const SIDE: usize = if cfg!(miri) { 8 } else { 24 };
+    const SAMPLES: usize = if cfg!(miri) { 64 } else { 400 };
+    const SPACING: f64 = 0.024 / SIDE as f64;
+
     /// Ring of `n` elements in the x–z plane at y = `y_slice`, radius `r`,
     /// centred at `(cx, y_slice, cz)`.
     fn ring_xz(n: usize, r: f64, cx: f64, y_slice: f64, cz: f64) -> Vec<[f64; 3]> {
@@ -173,8 +180,8 @@ mod tests {
     fn pam_localizes_a_point_emitter() {
         let c = 1500.0;
         let fs = 2.0e6; // 2 MHz
-        let spacing = 1.0e-3;
-        let (nx, nz) = (24usize, 24usize);
+        let spacing = SPACING;
+        let (nx, nz) = (SIDE, SIDE);
         let y_slice = 0.0;
         // Image grid centred at origin: pixel (0,0) at (-12mm, 0, -12mm).
         let origin = [
@@ -189,13 +196,11 @@ mod tests {
             nx,
             nz,
         };
-        // Emitter at pixel (15, 9).
-        let (sx, sz) = (15usize, 9usize);
+        let (sx, sz) = (5 * nx / 8, 3 * nz / 8);
         let source = pixel_position(&cfg, sx, sz);
-        let elements = ring_xz(24, 0.03, 0.0, y_slice, 0.0);
+        let elements = ring_xz(SIDE, 0.03, 0.0, y_slice, 0.0);
 
-        let n_samples = 400;
-        let data = synthesize_emission(source, &elements, fs, c, n_samples, 3.0).unwrap();
+        let data = synthesize_emission(source, &elements, fs, c, SAMPLES, 3.0).unwrap();
         let map = passive_acoustic_map(&data, &elements, fs, &cfg).unwrap();
 
         // Argmax pixel.
@@ -230,8 +235,8 @@ mod tests {
         // coherent-vs-incoherent contrast that makes PAM a source map.
         let c = 1500.0;
         let fs = 2.0e6;
-        let spacing = 1.0e-3;
-        let (nx, nz) = (24usize, 24usize);
+        let spacing = SPACING;
+        let (nx, nz) = (SIDE, SIDE);
         let origin = [
             -(nx as f64) / 2.0 * spacing,
             0.0,
@@ -244,12 +249,12 @@ mod tests {
             nx,
             nz,
         };
-        let source = pixel_position(&cfg, 12, 12);
-        let elements = ring_xz(24, 0.03, 0.0, 0.0, 0.0);
-        let data = synthesize_emission(source, &elements, fs, c, 400, 3.0).unwrap();
+        let source = pixel_position(&cfg, nx / 2, nz / 2);
+        let elements = ring_xz(SIDE, 0.03, 0.0, 0.0, 0.0);
+        let data = synthesize_emission(source, &elements, fs, c, SAMPLES, 3.0).unwrap();
         let map = passive_acoustic_map(&data, &elements, fs, &cfg).unwrap();
         assert!(
-            map[[12, 12]] > map[[2, 2]] * 2.0,
+            map[[nx / 2, nz / 2]] > map[[2, 2]] * 2.0,
             "source pixel must out-focus a far pixel"
         );
     }

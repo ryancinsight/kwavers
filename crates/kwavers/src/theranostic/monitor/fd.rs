@@ -210,7 +210,43 @@ pub fn differential_lesion_map(
 }
 
 #[cfg(test)]
+pub(super) mod fixture {
+    use super::FdMonitorConfig;
+
+    // Miri interprets each inner Born solve. Keep both frequencies, the physical
+    // contrast and the same accuracy bounds, with a compact ring and grid.
+    pub const RECON_SIDE: usize = if cfg!(miri) { 5 } else { 12 };
+    pub const LESION_HALF: usize = if cfg!(miri) { 0 } else { 1 };
+    pub const OBS_SIDE: usize = if cfg!(miri) { RECON_SIDE } else { 20 };
+
+    pub fn small_config() -> FdMonitorConfig {
+        FdMonitorConfig {
+            ring_elements: if cfg!(miri) { 6 } else { 16 },
+            ring_diameter_m: 0.018,
+            spacing_m: 1.0e-3,
+            // Multiscale continuation: ascending frequencies recover the localized
+            // contrast without cycle-skipping.
+            frequencies_hz: vec![3.0e5, 5.0e5],
+            reference_sound_speed_m_s: 1500.0,
+            min_sound_speed_m_s: 1400.0,
+            max_sound_speed_m_s: 1700.0,
+            // Gauss-Newton converges in a few outer steps.
+            fwi_iterations: if cfg!(miri) { 2 } else { 6 },
+            // Differential mode: source scaling OFF so a per-transmit complex
+            // scale cannot absorb the localized lesion. Dense CBS converges, so the
+            // objective stays finite without scaling.
+            estimate_source_scaling: false,
+            cbs_iterations: 20,
+            cbs_tolerance: 1.0e-3,
+            tikhonov_weight: 0.0,
+            use_gauss_newton: true,
+        }
+    }
+}
+
+#[cfg(test)]
 mod tests {
+    use super::fixture::*;
     use super::*;
     use leto::Array3;
 
@@ -228,37 +264,13 @@ mod tests {
         v
     }
 
-    fn small_config() -> FdMonitorConfig {
-        FdMonitorConfig {
-            ring_elements: 16,
-            ring_diameter_m: 0.018,
-            spacing_m: 1.0e-3,
-            // Multiscale continuation: ascending frequencies recover the localized
-            // contrast without cycle-skipping.
-            frequencies_hz: vec![3.0e5, 5.0e5],
-            reference_sound_speed_m_s: 1500.0,
-            min_sound_speed_m_s: 1400.0,
-            max_sound_speed_m_s: 1700.0,
-            // Gauss-Newton converges in a few outer steps.
-            fwi_iterations: 6,
-            // Differential mode: source scaling OFF so a per-transmit complex
-            // scale cannot absorb the localized lesion. Dense CBS converges, so the
-            // objective stays finite without scaling.
-            estimate_source_scaling: false,
-            cbs_iterations: 20,
-            cbs_tolerance: 1.0e-3,
-            tikhonov_weight: 0.0,
-            use_gauss_newton: true,
-        }
-    }
-
     #[test]
     fn forward_observation_is_finite_and_correctly_shaped() {
         let cfg = small_config();
         let array =
             ring_around_slice(cfg.ring_elements, Length::from_base(cfg.ring_diameter_m)).unwrap();
         let config = build_config(&cfg).expect("CBS config must build");
-        let slice = slice_with_bump(20, 1500.0, 60.0, 1);
+        let slice = slice_with_bump(OBS_SIDE, 1500.0, 60.0, LESION_HALF);
         let obs =
             simulate_frequency_observation(&slice, &RingAcquisition::new(&array), 3.0e5, &config)
                 .unwrap();
@@ -273,7 +285,7 @@ mod tests {
         let cfg = small_config();
         let array =
             ring_around_slice(cfg.ring_elements, Length::from_base(cfg.ring_diameter_m)).unwrap();
-        let homo = slice_with_bump(20, 1500.0, 0.0, 0);
+        let homo = slice_with_bump(OBS_SIDE, 1500.0, 0.0, 0);
         let recon = reconstruct(&homo, &homo, &array, &cfg).unwrap();
         let max_dev = recon
             .iter()
@@ -288,25 +300,26 @@ mod tests {
         // recover the lesion Δc at the centre (the skull cancels). Gauss-Newton +
         // Born makes each reconstruction exact.
         let cfg = small_config();
-        let n = 12;
+        let n = RECON_SIDE;
         let centre = n / 2;
         let array =
             ring_around_slice(cfg.ring_elements, Length::from_base(cfg.ring_diameter_m)).unwrap();
 
+        let radius = (centre - 1) as f64;
         let mut background = Array3::from_elem((n, n, 1), 1540.0);
         for i in 0..n {
             for j in 0..n {
                 let r = ((i as f64 - centre as f64).powi(2) + (j as f64 - centre as f64).powi(2))
                     .sqrt();
-                if (4.5..5.5).contains(&r) {
+                if (radius - 0.5..radius + 0.5).contains(&r) {
                     background[[i, j, 0]] = 1720.0;
                 }
             }
         }
         let true_bump = 60.0;
         let mut perturbed = background.clone();
-        for i in centre - 1..=centre + 1 {
-            for j in centre - 1..=centre + 1 {
+        for i in centre - LESION_HALF..=centre + LESION_HALF {
+            for j in centre - LESION_HALF..=centre + LESION_HALF {
                 perturbed[[i, j, 0]] += true_bump;
             }
         }
@@ -329,13 +342,13 @@ mod tests {
         // lesion inclusion at the correct location — the quantitative capability
         // RTM/time-domain transmission FWI could not deliver (ADR 024, Stage 4b).
         let cfg = small_config();
-        let n = 12;
-        let centre = n / 2; // 6
+        let n = RECON_SIDE;
+        let centre = n / 2;
         let array =
             ring_around_slice(cfg.ring_elements, Length::from_base(cfg.ring_diameter_m)).unwrap();
         let background = slice_with_bump(n, 1500.0, 0.0, 0);
         let true_bump = 60.0;
-        let perturbed = slice_with_bump(n, 1500.0, true_bump, 1); // indices 5..=7, centre 6
+        let perturbed = slice_with_bump(n, 1500.0, true_bump, LESION_HALF);
 
         // Direct reconstruction from the flat background.
         let recon = reconstruct(&perturbed, &background, &array, &cfg).unwrap();
@@ -352,8 +365,11 @@ mod tests {
             }
             s / count
         };
-        let inclusion_mean = region_mean(centre - 1, centre + 1, centre - 1, centre + 1);
-        let corner_mean = region_mean(0, 2, 0, 2);
+        let lo = centre - LESION_HALF;
+        let hi = centre + LESION_HALF;
+        let inclusion_mean = region_mean(lo, hi, lo, hi);
+        let edge = 2 * LESION_HALF;
+        let corner_mean = region_mean(0, edge, 0, edge);
         eprintln!(
             "inclusion-region mean Δc {inclusion_mean:+.2} m/s; corner mean {corner_mean:+.2}; centre {:+.2}; true +{true_bump}",
             recon[[centre, centre, 0]] - 1500.0
