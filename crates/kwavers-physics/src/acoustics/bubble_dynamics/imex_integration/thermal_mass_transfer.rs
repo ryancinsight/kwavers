@@ -13,10 +13,9 @@
 
 use super::integrator::BubbleIMEXIntegrator;
 use crate::acoustics::bubble_dynamics::BubbleState;
-use kwavers_core::constants::numerical::MMHG_TO_PA;
 use kwavers_core::constants::thermodynamic::{
     NUSSELT_CONSTANT, NUSSELT_PECLET_COEFF, SHERWOOD_PECLET_EXPONENT, T_AMBIENT,
-    VAPOR_DIFFUSION_COEFFICIENT, WATER_ANTOINE_A, WATER_ANTOINE_B, WATER_ANTOINE_C,
+    VAPOR_DIFFUSION_COEFFICIENT,
 };
 use kwavers_core::error::KwaversResult;
 
@@ -101,7 +100,15 @@ impl BubbleIMEXIntegrator {
     /// log₁₀(P_mmHg) = A − B / (C + T_celsius); coefficients from Stull (1947).
     pub(crate) fn calculate_equilibrium_vapor_pressure(temperature: f64) -> f64 {
         let t_celsius = kwavers_core::constants::thermodynamic::kelvin_to_celsius(temperature);
-        let log10_p = WATER_ANTOINE_A - WATER_ANTOINE_B / (WATER_ANTOINE_C + t_celsius);
-        10.0_f64.powf(log10_p) * MMHG_TO_PA
+        kwavers_core::constants::thermodynamic::water_antoine_pressure_pa(t_celsius)
+    }
+}
+
+#[cfg(test)]
+mod pressure_tests {
+    #[test]
+    fn antoine_at_body_temperature_uses_conventional_mercury() {
+        let actual = super::BubbleIMEXIntegrator::calculate_equilibrium_vapor_pressure(310.15);
+        assert!((actual - 6_259.931_149_509_713).abs() < 1e-8);
     }
 }

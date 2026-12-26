@@ -808,6 +808,111 @@ fn base_shell(drive_amp_pa: PressureAmplitude, r0_m: f64) -> ShellDriveConfig {
     }
 }
 
+#[test]
+fn undriven_coated_bubble_stays_at_rest() {
+    // The gas pressure balances ambient and capillary pressure at R0, so
+    // nothing may move the wall, integration error included.
+    for sigma_initial in [0.0, 0.04, 0.07] {
+        let mut cfg = base_shell(PressureAmplitude::from_pascals(0.0), 2.0e-6);
+        cfg.sigma_initial = sigma_initial;
+        let tr = simulate_coated_bubble_emission(&cfg);
+        assert!(tr.converged);
+        let drift = tr
+            .radius
+            .iter()
+            .map(|r| (r / cfg.r0_m - 1.0).abs())
+            .fold(0.0_f64, f64::max);
+        assert!(
+            drift < 1e-12,
+            "sigma_initial={sigma_initial}: |R/R0 - 1| reached {drift:e}"
+        );
+    }
+}
+
+#[test]
+fn coated_bubble_trajectory_matches_reference_through_collapse() {
+    // Reference R/R0 for the same balance (R0 = 2 µm, 300 kPa at 1 MHz,
+    // χ = 0.5, σ_initial = 0.04, κ_s = 3μ_s·d): scipy
+    // `solve_ivp(method="Radau", rtol=1e-10)` and a separate adaptive code at
+    // rtol = 1e-12 agree to 1e-8. The first collapse reaches 0.112·R0 at
+    // 1.385 µs and the second 0.068·R0 at 2.547 µs. A fixed T/2000 RK4 step
+    // used to blow up at the first and end the trace. The gas stiffness does
+    // that: ω·Δt = √((3γ + 1)·p_gas/(ρR²))·Δt is 6 there, against RK4's limit
+    // of 2√2; the shell damping `12μ_s·d/(ρR³)·Δt` is 0.8, against 2.79.
+    let cfg = base_shell(PressureAmplitude::from_pascals(300.0e3), 2.0e-6);
+    let tr = simulate_coated_bubble_emission(&cfg);
+    assert!(tr.converged, "trace ended at {:?} s", tr.time.last());
+    // 10 cycles × 2000 grid points at stride 4: a 2 ns sample spacing.
+    assert_eq!(tr.time.len(), 5001);
+    for (index, expected) in [
+        (125, 0.738_403_72),
+        (250, 0.910_212_19),
+        (500, 2.616_730_80),
+        (690, 0.649_751_64),
+        (750, 1.814_414_39),
+        (1000, 3.627_130_16),
+        (1500, 4.270_272_29),
+        (2500, 3.444_953_11),
+    ] {
+        let ratio = tr.radius[index] / cfg.r0_m;
+        assert!(
+            (ratio - expected).abs() < 1e-4 * expected,
+            "R/R0 at {:.3} µs: {ratio}, reference {expected}",
+            tr.time[index] * 1e6
+        );
+    }
+}
+
+#[test]
+fn sparse_output_of_a_long_drive_completes() {
+    // 1000 cycles between samples take more than 100 000 integrator steps.
+    let mut cfg = base_shell(PressureAmplitude::from_pascals(100.0e3), 2.0e-6);
+    cfg.n_cycles = 2000.0;
+    cfg.steps_per_cycle = 10;
+    cfg.n_out = 2;
+    let tr = simulate_coated_bubble_emission(&cfg);
+    assert!(tr.converged, "trace ended at {:?} s", tr.time.last());
+    assert_eq!(tr.time.len(), 3);
+    // The motion settles to one cycle per drive period. scipy's DOP853
+    // (rtol = 1e-12, σ(R) kinks located as events) and Radau (rtol = 1e-10)
+    // both give R/R0 = 1.286102837 at the start of every cycle from the 30th.
+    for (time, radius) in tr.time.iter().zip(&tr.radius).skip(1) {
+        let ratio = radius / cfg.r0_m;
+        assert!(
+            (ratio - 1.286_102_837).abs() < 1e-5,
+            "R/R0 at {time:e} s: {ratio}"
+        );
+    }
+}
+
+#[test]
+fn coated_emission_rejects_an_unusable_drive() {
+    let good = base_shell(PressureAmplitude::from_pascals(100.0e3), 2.0e-6);
+    let rejects = |what: &str, cfg: ShellDriveConfig| {
+        let tr = simulate_coated_bubble_emission(&cfg);
+        assert!(!tr.converged && tr.time.is_empty(), "{what} accepted");
+    };
+    for bad in [f64::INFINITY, f64::NAN, 0.0, -1.0] {
+        let mut cfg = good;
+        cfg.drive_freq_hz = bad;
+        rejects(&format!("drive_freq_hz = {bad}"), cfg);
+        cfg = good;
+        cfg.n_cycles = bad;
+        rejects(&format!("n_cycles = {bad}"), cfg);
+        cfg = good;
+        cfg.r0_m = bad;
+        rejects(&format!("r0_m = {bad}"), cfg);
+        cfg = good;
+        cfg.r_obs_m = bad;
+        rejects(&format!("r_obs_m = {bad}"), cfg);
+    }
+    for bad in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
+        let mut cfg = good;
+        cfg.drive_amp_pa = PressureAmplitude::from_pascals(bad);
+        rejects(&format!("drive_amp_pa = {bad}"), cfg);
+    }
+}
+
 // Measured 2026-08-22: 3.7 s — fits the default suite; the previous bare
 // ignore predates the nextest budget. Re-enabled.
 #[test]

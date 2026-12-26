@@ -1,17 +1,13 @@
 //! Water phase-change property laws used by Keller-Miksis thermodynamics.
 
-use kwavers_core::constants::numerical::MMHG_TO_PA;
-use kwavers_core::constants::thermodynamic::{
-    KELVIN_OFFSET_C, T_CRITICAL_WATER, WATER_ANTOINE_A, WATER_ANTOINE_B, WATER_ANTOINE_C,
-};
+use kwavers_core::constants::thermodynamic::{KELVIN_OFFSET_C, T_CRITICAL_WATER};
 
 /// Saturation vapor pressure of water at `t_celsius` using the Antoine equation.
 ///
 /// Valid for 1-100 C. Returns pressure in Pa.
 #[must_use]
 pub fn p_sat_water_pa(t_celsius: f64) -> f64 {
-    let log_p_mmhg = WATER_ANTOINE_A - WATER_ANTOINE_B / (WATER_ANTOINE_C + t_celsius);
-    10f64.powf(log_p_mmhg) * MMHG_TO_PA
+    kwavers_core::constants::thermodynamic::water_antoine_pressure_pa(t_celsius)
 }
 
 /// Temperature-dependent latent heat of vaporization for water.
@@ -47,7 +43,6 @@ mod tests {
     use kwavers_core::constants::fundamental::ATMOSPHERIC_PRESSURE;
 
     // Antoine constants for verification: A=8.07131, B=1730.63, C=233.426
-    // Unit conversion: 1 mmHg = 133.322 Pa
 
     /// `p_sat_water_pa` at 100 °C equals 1 atm (101 325 Pa) within 0.5%.
     ///
@@ -172,5 +167,11 @@ mod tests {
             latent_heat_water_j_per_kg(373.0) > 0.0,
             "L_v just below T_c must still be positive"
         );
+    }
+
+    #[test]
+    fn antoine_at_body_temperature_uses_conventional_mercury() {
+        let actual = super::p_sat_water_pa(37.0);
+        assert!((actual - 6_259.931_149_509_713).abs() < 1e-8);
     }
 }

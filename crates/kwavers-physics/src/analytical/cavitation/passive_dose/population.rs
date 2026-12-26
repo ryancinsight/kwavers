@@ -51,7 +51,8 @@ pub struct PopulationShell {
     pub shell_thickness: f64,
     /// Initial shell surface tension [N/m].
     pub sigma_initial: f64,
-    /// RK4 sub-steps per drive cycle for coated bubbles.
+    /// Output-grid points per drive cycle for coated bubbles
+    /// (see [`ShellDriveConfig::steps_per_cycle`]).
     pub steps_per_cycle: usize,
 }
 

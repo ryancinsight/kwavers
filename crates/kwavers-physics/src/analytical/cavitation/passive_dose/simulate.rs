@@ -1,8 +1,9 @@
-//! Adaptive Keller–Miksis free-bubble emission and fixed-step coated-bubble
-//! emission. The linear monopole maps wall motion to a pressure proxy at the
-//! observer. A completed free-bubble trace carries its accepted KM history;
+//! Adaptive Keller–Miksis free-bubble emission and adaptive Marmottant
+//! coated-bubble emission. The linear monopole maps wall motion to a pressure
+//! proxy at the observer. A completed free-bubble trace carries its accepted KM history;
 //! high-Mach pressure amplitudes require separate physical validation.
 
+use crate::acoustics::bubble_dynamics::encapsulated::ShellIntegrator;
 use crate::acoustics::bubble_dynamics::keller_miksis::KmHistory;
 use crate::acoustics::bubble_dynamics::{
     acoustic_pressure::PressureAmplitude, AdaptiveBubbleConfig, AdaptiveBubbleIntegrator,
@@ -209,7 +210,8 @@ pub struct ShellDriveConfig {
     pub drive_amp_pa: PressureAmplitude,
     /// Number of drive cycles to simulate.
     pub n_cycles: f64,
-    /// RK4 sub-steps per drive cycle.
+    /// Grid points per drive cycle that the output samples are picked from.
+    /// The integrator chooses its own steps between samples.
     pub steps_per_cycle: usize,
     /// Output samples.
     pub n_out: usize,
@@ -232,10 +234,18 @@ pub struct ShellDriveConfig {
 /// (R > R_rupture, σ→σ_water) make the surface tension a piecewise-nonlinear
 /// function of radius — the mechanism that lets clinical contrast microbubbles
 /// emit a **subharmonic** at low drive pressures, which a free (uncoated) bubble
-/// does not. The shell-damped Rayleigh–Plesset dynamics are integrated with a
-/// fixed-step RK4 (stable at clinical pressures); the emitted far-field pressure
+/// does not. The shell-damped Rayleigh–Plesset dynamics are integrated with the
+/// error-controlled Dormand–Prince 5(4) pair, because a fixed explicit step
+/// that resolves the drive loses stability at an inertial collapse, where the
+/// compressed gas is stiff: the wall then responds at
+/// `ω = √((3γ + 1)·p_gas/(ρR²))`. The emitted far-field pressure
 /// `p_sc = ρ R/r_obs·(2Ṙ² + R R̈)` is recorded on a uniform output grid.
-/// The harmonic / subharmonic / broadband content is emergent.
+/// The harmonic / subharmonic / broadband content is emergent. If a step cannot
+/// meet the error tolerance, the trace ends there with `converged = false`.
+///
+/// The trace is empty, with `converged = false`, unless the drive frequency,
+/// radius, cycle count and observation distance are positive and finite, the
+/// drive amplitude is finite and `steps_per_cycle` is not zero.
 #[must_use]
 pub fn simulate_coated_bubble_emission(cfg: &ShellDriveConfig) -> BubbleEmissionTrace {
     let n_out = cfg.n_out.max(2);
@@ -250,7 +260,9 @@ pub fn simulate_coated_bubble_emission(cfg: &ShellDriveConfig) -> BubbleEmission
         collapse_count: 0,
         converged: true,
     };
-    if !(cfg.drive_freq_hz > 0.0 && cfg.r0_m > 0.0 && cfg.n_cycles > 0.0 && cfg.r_obs_m > 0.0)
+    let positive = [cfg.drive_freq_hz, cfg.r0_m, cfg.n_cycles, cfg.r_obs_m];
+    if !positive.iter().all(|x| x.is_finite() && *x > 0.0)
+        || !cfg.drive_amp_pa.as_pascals().is_finite()
         || cfg.steps_per_cycle == 0
     {
         trace.converged = false;
@@ -276,7 +288,6 @@ pub fn simulate_coated_bubble_emission(cfg: &ShellDriveConfig) -> BubbleEmission
         ..ShellProperties::lipid_shell()
     };
     let model = MarmottantModel::new(params.clone(), shell, cfg.chi);
-    let init = BubbleState::new(&params);
 
     let period = 1.0 / cfg.drive_freq_hz;
     let dt = period / cfg.steps_per_cycle as f64;
@@ -284,69 +295,43 @@ pub fn simulate_coated_bubble_emission(cfg: &ShellDriveConfig) -> BubbleEmission
     // Output stride: record ~n_out evenly-spaced samples of the fine grid.
     let stride = (n_total / n_out).max(1);
 
-    // R̈ as a function of (R, Ṙ, t) on a scratch state. The shell model
-    // takes the INSTANTANEOUS acoustic pressure, so the tone
+    // The shell model takes the INSTANTANEOUS acoustic pressure, so the tone
     // p(t) = amp·sin(ωt) is synthesised here from the drive amplitude
     // (see the drive contract on `EncapsulatedShellModel::acceleration`).
-    let amp = cfg.drive_amp_pa;
     let omega = TWO_PI * cfg.drive_freq_hz;
-    let accel_at = |r: f64, v: f64, t: f64, scratch: &mut BubbleState| -> f64 {
-        scratch.radius = r.max(1e-12);
-        scratch.wall_velocity = v;
-        model
-            .calculate_acceleration(scratch, amp.instantaneous_at(omega, t, 0.0), t)
-            .unwrap_or(0.0)
+    let drive = |t: f64| cfg.drive_amp_pa.instantaneous_at(omega, t, 0.0);
+    let Ok(mut integrator) = ShellIntegrator::new(&model, drive, period) else {
+        trace.converged = false;
+        return trace;
     };
 
-    let mut scratch = init;
-    let mut r = init.radius;
-    let mut v = init.wall_velocity;
-    let mut t = 0.0_f64;
-    for step in 0..=n_total {
-        if step % stride == 0 || step == n_total {
-            let a = accel_at(r, v, t, &mut scratch);
-            trace.time.push(t);
-            trace.radius.push(r);
-            trace.wall_velocity.push(v);
-            trace
-                .emission
-                .push(cfg.rho * r / cfg.r_obs_m * 2.0_f64.mul_add(v * v, r * a));
-            trace.max_compression = trace.max_compression.max(cfg.r0_m / r.max(1e-12));
-            trace.max_mach = trace.max_mach.max((v / cfg.c_liquid).abs());
-        }
-        if step == n_total {
-            break;
-        }
-        // Classic RK4 on (R, Ṙ).
-        let a1 = accel_at(r, v, t, &mut scratch);
-        let (k1r, k1v) = (v, a1);
-        let a2 = accel_at(
-            r + 0.5 * dt * k1r,
-            v + 0.5 * dt * k1v,
-            t + 0.5 * dt,
-            &mut scratch,
-        );
-        let (k2r, k2v) = (v + 0.5 * dt * k1v, a2);
-        let a3 = accel_at(
-            r + 0.5 * dt * k2r,
-            v + 0.5 * dt * k2v,
-            t + 0.5 * dt,
-            &mut scratch,
-        );
-        let (k3r, k3v) = (v + 0.5 * dt * k2v, a3);
-        let a4 = accel_at(r + dt * k3r, v + dt * k3v, t + dt, &mut scratch);
-        let (k4r, k4v) = (v + dt * k3v, a4);
-        r += dt / 6.0 * (k1r + 2.0 * k2r + 2.0 * k3r + k4r);
-        v += dt / 6.0 * (k1v + 2.0 * k2v + 2.0 * k3v + k4v);
-        t += dt;
-        // Reject physically impossible excursions (fixed-step RK4 can push a
-        // violent collapse to absurd compression); truncate rather than emit
+    let mut scratch = BubbleState::new(&params);
+    let samples = (0..n_total).step_by(stride).chain([n_total]);
+    for t in samples.map(|step| step as f64 * dt) {
+        // Reject physically impossible excursions; truncate rather than emit
         // a spurious singular spike.
-        if !r.is_finite() || !v.is_finite() || r < cfg.r0_m * 1.0e-3 || r > cfg.r0_m * 1.0e3 {
+        let Some((r, v)) = integrator
+            .state_at(t)
+            .ok()
+            .filter(|(r, v)| (cfg.r0_m * 1.0e-3..=cfg.r0_m * 1.0e3).contains(r) && v.is_finite())
+        else {
             trace.converged = false;
             break;
-        }
-        r = r.max(1e-12);
+        };
+        scratch.radius = r;
+        scratch.wall_velocity = v;
+        let Ok(a) = model.calculate_acceleration(&mut scratch, drive(t), t) else {
+            trace.converged = false;
+            break;
+        };
+        trace.time.push(t);
+        trace.radius.push(r);
+        trace.wall_velocity.push(v);
+        trace
+            .emission
+            .push(cfg.rho * r / cfg.r_obs_m * 2.0_f64.mul_add(v * v, r * a));
+        trace.max_compression = trace.max_compression.max(cfg.r0_m / r);
+        trace.max_mach = trace.max_mach.max((v / cfg.c_liquid).abs());
     }
     trace
 }

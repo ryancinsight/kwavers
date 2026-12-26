@@ -5,10 +5,7 @@ use aequitas::systems::si::{
 
 use super::StateDependentConstants;
 use crate::constants::cavitation::blake_rarefaction_amplitude;
-use crate::constants::numerical::MMHG_TO_PA;
-use crate::constants::thermodynamic::{
-    KELVIN_OFFSET_C, WATER_ANTOINE_A, WATER_ANTOINE_B, WATER_ANTOINE_C,
-};
+use crate::constants::thermodynamic::KELVIN_OFFSET_C;
 
 impl StateDependentConstants {
     /// Calculate surface tension of water with temperature dependence
@@ -65,10 +62,7 @@ impl StateDependentConstants {
     /// Vapor pressure (Pa)
     #[must_use]
     pub fn vapor_pressure_water(&self, temperature: f64) -> f64 {
-        // Antoine equation: log₁₀(P_mmHg) = A − B/(C+T_°C); Stull (1947).
-        let log_p_mmhg = WATER_ANTOINE_A - WATER_ANTOINE_B / (WATER_ANTOINE_C + temperature);
-        let p_mmhg = 10.0_f64.powf(log_p_mmhg);
-        p_mmhg * MMHG_TO_PA
+        crate::constants::thermodynamic::water_antoine_pressure_pa(temperature)
     }
 
     /// Signed acoustic-pressure excursion (Pa) at the static Blake limit.
@@ -108,5 +102,14 @@ impl StateDependentConstants {
         let vapor = Pressure::from_base(self.vapor_pressure_water(celsius));
         let surface = SurfaceTension::from_base(self.surface_tension_water(celsius));
         -blake_rarefaction_amplitude(surface, radius, ambient, vapor)
+    }
+}
+
+#[cfg(test)]
+mod pressure_tests {
+    #[test]
+    fn antoine_at_body_temperature_uses_conventional_mercury() {
+        let actual = super::StateDependentConstants::default().vapor_pressure_water(37.0);
+        assert!((actual - 6_259.931_149_509_713).abs() < 1e-8);
     }
 }

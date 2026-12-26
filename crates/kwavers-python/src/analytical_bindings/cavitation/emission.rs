@@ -114,7 +114,8 @@ pub fn simulate_bubble_emission(
 /// ruptured) period-doubles the dynamics, so a clinical contrast microbubble
 /// emits a SUBHARMONIC at low drive pressures where a free bubble does not —
 /// the marker BBB-opening controllers track. Shell-damped Rayleigh–Plesset is
-/// integrated with a fixed-step RK4; the emergent emission spectrum is returned.
+/// integrated with an error-controlled Dormand–Prince 5(4) pair; the emergent
+/// emission spectrum is returned.
 ///
 /// Args:
 ///     r0_m, drive_amp_pa, drive_freq_hz, n_cycles, n_out, r_obs_m: as for
@@ -123,7 +124,8 @@ pub fn simulate_bubble_emission(
 ///     shell_viscosity: shell shear viscosity [Pa·s] (lipid ≈ 0.5).
 ///     shell_thickness: shell thickness `m` (lipid ≈ 3e-9).
 ///     sigma_initial: unstressed shell surface tension [N/m] (≈ 0.04).
-///     steps_per_cycle: RK4 sub-steps per drive cycle.
+///     steps_per_cycle: grid points per drive cycle that the output samples
+///         are picked from; the integrator chooses its own steps.
 ///     p0_pa, rho, c_liquid, mu, gamma: liquid/gas properties.
 ///
 /// Returns:

@@ -91,18 +91,19 @@ fn test_marmottant_acceleration_finite() {
     let result = model.calculate_acceleration(&mut state, InstantaneousPressure::ZERO, 0.0);
 
     let accel = result.unwrap();
-    // The Marmottant model computes p_gas = (p0 + 2σ_initial/R0)(R0/R)^3γ
-    // but σ(R0) = χ(R0² - Rb²)/R0² ≠ σ_initial in general.
-    // The residual acceleration is O(ΔP / (ρ·R0)) where
-    // ΔP = 2(σ_initial - σ_marmottant(R0)) / R0.
-    // This is a physical asymmetry of the Marmottant model, not a numerical error.
-    // For typical parameters (σ_initial=0.072 N/m, χ=0.5 N/m, R0~1e-6 m),
-    // |accel| ≈ O(1e7) m/s², which is 4-5 orders of magnitude below collapse accelerations O(1e12).
+    // Static balance at R = R0, v = 0, p_ac = 0: p_eq − p0 − 2σ(R0)/R0 = 0
+    // (Marmottant 2005, Eq. 3 at rest). Only pressure rounding remains.
+    let bound = equilibrium_rounding_bound(&params);
     assert!(
-        accel.abs() < 1e8,
-        "Equilibrium acceleration {} must be small relative to collapse-scale accelerations",
-        accel
+        accel.abs() <= bound,
+        "Equilibrium acceleration {accel} must be zero to rounding ({bound})"
     );
+}
+
+/// Wall acceleration that rounding a few ambient-pressure-sized terms leaves
+/// at `R = R0`: `8ε·p0/(ρR0)`.
+fn equilibrium_rounding_bound(params: &BubbleParameters) -> f64 {
+    8.0 * f64::EPSILON * params.p0 / (params.rho_liquid * params.r0)
 }
 
 #[test]
@@ -126,8 +127,7 @@ fn test_church_vs_marmottant_equilibrium() {
 
     // Both should analytically report exactly zero acceleration due to balanced equilibrium stress.
     assert!(accel_church.abs() < 1e-12);
-    // Marmottant has inherent σ_initial ≠ σ(R0) residual (see test_marmottant_acceleration_finite)
-    assert!(accel_marmottant.abs() < 1e8);
+    assert!(accel_marmottant.abs() <= equilibrium_rounding_bound(&params));
 }
 
 #[test]

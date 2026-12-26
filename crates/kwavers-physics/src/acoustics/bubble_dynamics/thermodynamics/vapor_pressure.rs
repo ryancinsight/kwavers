@@ -1,8 +1,6 @@
 //! Vapor pressure models for phase equilibrium
 
 use kwavers_core::constants::fundamental::{ATMOSPHERIC_PRESSURE, GAS_CONSTANT as R_GAS};
-use kwavers_core::constants::numerical::MMHG_TO_PA;
-use kwavers_core::constants::thermodynamic::{WATER_ANTOINE_A, WATER_ANTOINE_B, WATER_ANTOINE_C};
 use kwavers_core::constants::{
     H_VAP_WATER_100C, M_WATER, P_CRITICAL_WATER, P_TRIPLE_WATER, T_BOILING_WATER, T_CRITICAL_WATER,
     T_TRIPLE_WATER,
@@ -101,9 +99,7 @@ impl ThermodynamicsCalculator {
             return Self::wagner_equation(temperature);
         }
 
-        let log10_p_mmhg = WATER_ANTOINE_A - WATER_ANTOINE_B / (WATER_ANTOINE_C + t_celsius);
-        let p_mmhg = 10_f64.powf(log10_p_mmhg);
-        p_mmhg * MMHG_TO_PA
+        kwavers_core::constants::thermodynamic::water_antoine_pressure_pa(t_celsius)
     }
 
     /// Clausius-Clapeyron relation
@@ -293,5 +289,12 @@ mod tests {
                 w[1]
             );
         }
+    }
+
+    #[test]
+    fn antoine_at_body_temperature_uses_conventional_mercury() {
+        let calc = ThermodynamicsCalculator::new(VaporPressureModel::Antoine);
+        let actual = calc.vapor_pressure(310.15);
+        assert!((actual - 6_259.931_149_509_713).abs() < 1e-8);
     }
 }
