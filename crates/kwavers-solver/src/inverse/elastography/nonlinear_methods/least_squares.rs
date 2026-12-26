@@ -20,6 +20,8 @@ use leto::Array3;
 ///
 /// 1. Seed from harmonic ratio (warm start).
 /// 2. Gauss-Newton: Δ(B/A) = Jᵀr / JᵀJ until |Δ(B/A)| < tolerance.
+/// 3. B/A is kept in [0, 20]. Data that ask for a value outside are fitted at
+///    the bound and reported as unconverged.
 ///
 /// # References
 ///
@@ -76,14 +78,21 @@ pub(super) fn nonlinear_least_squares_inversion(
                         forward_model_derivative(ba_estimate, measured_a1, config);
 
                     let jt_j = da1_dba.mul_add(da1_dba, da2_dba * da2_dba);
-                    if jt_j.abs() < f64::EPSILON {
+                    // `jt_j` scales as (k_s² A₁² z)², about 1e-16 m² at A₁ = 10 µm, so
+                    // only an exact zero marks a residual B/A does not change.
+                    if jt_j == 0.0 {
                         break;
                     }
                     let delta_ba = residual_a1.mul_add(da1_dba, residual_a2 * da2_dba) / jt_j;
+                    let previous = ba_estimate;
                     ba_estimate = (ba_estimate + delta_ba).clamp(0.0, 20.0);
 
                     if delta_ba.abs() < config.tolerance {
                         converged = true;
+                        break;
+                    }
+                    // Held at a bound: every further step would repeat this one.
+                    if ba_estimate == previous {
                         break;
                     }
                 }
