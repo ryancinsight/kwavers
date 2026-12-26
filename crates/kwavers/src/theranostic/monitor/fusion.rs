@@ -206,30 +206,17 @@ mod tests {
         use super::super::{fd, pam};
         use leto::Array3;
 
-        let n = 12usize;
-        let centre = n / 2; // 6
-        let spacing = 1.0e-3;
+        let n = fd::tests::SIDE;
+        let centre = n / 2;
+        let lesion = centre - fd::tests::HALF..=centre + fd::tests::HALF;
 
         // ── Quantitative channel: FD-CBS reconstruct a +60 m/s lesion. ──
-        let cfg = fd::FdMonitorConfig {
-            ring_elements: 16,
-            ring_diameter_m: 0.018,
-            spacing_m: spacing,
-            frequencies_hz: vec![3.0e5, 5.0e5],
-            reference_sound_speed_m_s: 1500.0,
-            min_sound_speed_m_s: 1400.0,
-            max_sound_speed_m_s: 1700.0,
-            fwi_iterations: 6,
-            estimate_source_scaling: false,
-            cbs_iterations: 20,
-            cbs_tolerance: 1.0e-3,
-            tikhonov_weight: 0.0,
-            use_gauss_newton: true,
-        };
+        let cfg = fd::tests::small_config();
+        let spacing = cfg.spacing_m;
         let mut background = Array3::from_elem((n, n, 1), 1500.0);
         let mut perturbed = background.clone();
-        for i in centre - 1..=centre + 1 {
-            for j in centre - 1..=centre + 1 {
+        for i in lesion.clone() {
+            for j in lesion.clone() {
                 perturbed[[i, j, 0]] = 1560.0;
             }
         }
@@ -280,7 +267,7 @@ mod tests {
         // ── Fusion. ──
         let fused = fuse_lesion_map(&quant, &passive, FusionWeights::default()).unwrap();
 
-        // Agreement peak must localize to the lesion region (indices 5..=7).
+        // Agreement peak must localize to the lesion region.
         let (mut pi, mut pj, mut pv) = (0usize, 0usize, f64::NEG_INFINITY);
         for i in 0..n {
             for j in 0..n {
@@ -292,7 +279,7 @@ mod tests {
             }
         }
         assert!(
-            (5..=7).contains(&pi) && (5..=7).contains(&pj),
+            lesion.contains(&pi) && lesion.contains(&pj),
             "fused agreement peak ({pi},{pj}) must localize the lesion (centre {centre})"
         );
         assert!(

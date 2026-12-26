@@ -1,0 +1,28 @@
+name: Qualify Kwavers Miri coverage
+on:
+  push:
+    branches: [ci/verify-miri-2234]
+permissions:
+  contents: read
+concurrency:
+  group: verify-miri-2234
+  cancel-in-progress: true
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@7c8d7d138f5c09cef361f8214cf96882cd029cdb
+        with:
+          components: miri,rustfmt
+      - run: cargo +nightly miri setup
+      - name: PR smoke and pressure
+        run: |
+          cargo +nightly miri test --locked -p kwavers --lib -- tests::test_ --nocapture
+          cargo +nightly miri test --locked -p kwavers-core -p kwavers-physics --lib -- antoine_ conventional_mercury_scale --nocapture
+      - name: Full facade
+        timeout-minutes: 20
+        run: cargo +nightly miri test --locked -p kwavers --lib -- --nocapture --test-threads=1
