@@ -214,7 +214,7 @@ pub struct TherapyIntegrationSafetyLimits {
     /// Maximum thermal index
     ///
     /// TI < 6.0 is generally safe for most applications.
-    /// IEC 62359:2010 compliant.
+    /// Compared with the estimate in `SafetyMetrics::thermal_index`.
     pub thermal_index_max: f64,
 
     /// Maximum mechanical index

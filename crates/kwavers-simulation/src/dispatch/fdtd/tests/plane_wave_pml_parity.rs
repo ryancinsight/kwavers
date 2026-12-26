@@ -47,19 +47,20 @@ fn error_metrics(reference: &[f64], test: &[f64]) -> (f64, f64, f64) {
         .zip(tst_s)
         .map(|(r, t)| (r - mean_r) * (t - mean_t))
         .sum();
-    let dr: f64 = ref_s.iter().map(|r| (r - mean_r).powi(2)).sum::<f64>().sqrt();
-    let dt_: f64 = tst_s.iter().map(|t| (t - mean_t).powi(2)).sum::<f64>().sqrt();
+    let dr: f64 = ref_s
+        .iter()
+        .map(|r| (r - mean_r).powi(2))
+        .sum::<f64>()
+        .sqrt();
+    let dt_: f64 = tst_s
+        .iter()
+        .map(|t| (t - mean_t).powi(2))
+        .sum::<f64>()
+        .sqrt();
     (diff_norm / ref_norm, num / (dr * dt_), tst_norm / ref_norm)
 }
 
-fn plane_wave_source(
-    n: usize,
-    src_z: usize,
-    nt: usize,
-    dt: f64,
-    f0: f64,
-    amp: f64,
-) -> GridSource {
+fn plane_wave_source(n: usize, src_z: usize, nt: usize, dt: f64, f0: f64, amp: f64) -> GridSource {
     let mut p_mask = Array3::zeros([n, n, n]);
     for i in 0..n {
         for j in 0..n {

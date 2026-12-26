@@ -73,12 +73,12 @@ impl Default for SafetyAssessment {
 }
 
 impl SafetyAssessment {
-    /// Check safety limits against FDA/IEC guidelines and populate violations.
+    /// Check the safety limits and populate violations.
     ///
     /// | Parameter | Threshold | Reference |
     /// |-----------|-----------|-----------|
     /// | MI | 1.9 | FDA 510(k) guideline |
-    /// | TI | 6.0 | IEC 62359 |
+    /// | TI | 6.0 | Limit used for this model's heating estimate, not the IEC 62359 index |
     /// | Damage probability | 0.05 | 5 % threshold |
     #[must_use]
     pub fn check_safety_limits(mut self) -> Self {
@@ -92,10 +92,10 @@ impl SafetyAssessment {
             ));
         }
 
-        // Thermal Index limit (IEC 62359)
+        // Limit for the thermal index estimate
         if self.max_thermal_index > TI_LIMIT_SOFT_TISSUE {
             self.violations.push(format!(
-                "TI {:.2} exceeds IEC limit {TI_LIMIT_SOFT_TISSUE:.1}",
+                "TI {:.2} exceeds limit {TI_LIMIT_SOFT_TISSUE:.1}",
                 self.max_thermal_index
             ));
         }
@@ -189,7 +189,7 @@ impl BioeffectsModel {
 
         // ── Thermal Index (simplified SPTA-based estimate) ─────────
         //  I_SPTA = max(intensity)
-        //  ΔT ≈ 2 · α · I_SPTA · d / k   (simplified for soft tissue)
+        //  ΔT ≈ α · I_SPTA · d² / k   (simplified for soft tissue)
         //  where α = IEC_TISSUE_ABSORPTION_DB_CM_MHZ at the active frequency,
         //  d = 1 cm reference depth, k = THERMAL_CONDUCTIVITY_WATER (soft-tissue surrogate).
         //
@@ -208,8 +208,9 @@ impl BioeffectsModel {
             1.0,
             f_mhz * MHZ_TO_HZ,
         );
-        let depth_m = 0.01; // reference depth 1 cm
-                            // 1D steady conduction: Q = 2·α·I [W/m³], ΔT = Q·d² / (2k) = α·I·d² / k [K]
+        // Reference depth 1 cm. 1D steady conduction: Q = 2·α·I [W/m³],
+        // ΔT = Q·d² / (2k) = α·I·d² / k [K]
+        let depth_m = 0.01;
         let delta_t = alpha_np_per_m * i_spta * depth_m * depth_m / THERMAL_CONDUCTIVITY_WATER;
         let ti = delta_t; // TI ≈ ΔT / 1°C
 

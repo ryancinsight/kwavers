@@ -72,12 +72,14 @@ pub fn execute_lithotripsy_step(
     // Advance lithotripsy simulation
     lithotripsy_simulator.advance(dt)?;
 
-    // Calculate treatment progress
+    Ok(treatment_progress(lithotripsy_simulator))
+}
+
+/// Fraction (0-1) of the planned shock waves delivered so far.
+pub(super) fn treatment_progress(lithotripsy_simulator: &LithotripsySimulator) -> f64 {
     let state = lithotripsy_simulator.current_state();
     let params = lithotripsy_simulator.parameters();
-    let progress = state.shock_waves_delivered as f64 / params.num_shock_waves as f64;
-
-    Ok(progress)
+    state.shock_waves_delivered as f64 / params.num_shock_waves as f64
 }
 
 #[cfg(test)]

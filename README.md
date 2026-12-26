@@ -166,15 +166,15 @@ Add the layer crates you need to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-kwavers-grid = "5.0.0"
-kwavers-medium = "6.0.0"
+kwavers-grid = "6.0.0"
+kwavers-medium = "7.0.0"
 ```
 
 For GPU acceleration and advanced features, add the top-level integration crate:
 
 ```toml
 [dependencies]
-kwavers = { version = "5.0.0", features = ["gpu", "pinn"] }
+kwavers = { version = "7.0.0", features = ["gpu", "pinn"] }
 ```
 
 ### Example 1: Basic Grid Setup
