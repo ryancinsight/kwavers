@@ -8,7 +8,7 @@
 - The changed provider crates ship with them: Core, Signal and Receiver 6.1.0,
   and Transducer, Physics and Solver 7.1.0. Math, Grid, Field, Mesh, Boundary,
   Source and Imaging stay at 6.0.0 and Medium at 7.0.0.
-- Facade 6.0.0 still resolved the versions before those. Upgrade all kwavers
+- Facade 6.0.0 still resolves the previous major versions. Upgrade all kwavers
   crates together, because grid, medium and solver types from two majors do not
   mix.
 - **Results that change.** These crates carry many fixes since their last
@@ -78,7 +78,8 @@
   `PstdRunInputs` gains `velocity_drive`. Struct literals must supply them.
 - [major] `kwavers-simulation`: `universal_back_projection` replaces
   `time_reversal_reconstruction`, and `TherapyCalculator::new` returns a
-  `KwaversResult`. The BEM solver and `CEUSOrchestrator::update` refuse to run
+  `KwaversResult`. `SimulationRunRequest` gains `sensor_directivity`; struct
+  literals must supply it. The BEM solver and `CEUSOrchestrator::update` refuse to run
   without a frequency. For the latter, set it with `with_transmit_frequency` or
   `set_transmit_frequency`; it no longer assumes 1 MHz.
 
@@ -91,18 +92,25 @@
   axisymmetric and GPU runs refuse it (#1577).
 - [minor] Typed Aequitas accessors and constructors in Core, Signal, Receiver,
   Transducer and Physics (#1790, #1792, #1799, #1803).
-- [patch] Transcranial treatment planning scales brain absorption with frequency
-  (`f^1.1`) in its temperature and treatment time. It used the 1 MHz value at
-  every frequency.
+- [patch] The transcranial research plan (`generate_research_plan`) scales brain
+  absorption with frequency (`f^1.1`) in its temperature, treatment time and brain
+  temperature limit. It used the 1 MHz value at every frequency. The temperature
+  rise is now 0.62 times as large at 650 kHz and 0.19 times at 220 kHz, so a plan
+  that exceeded the limit before can now pass. Above 1 MHz the rise is larger.
 - [patch] Image fusion places the fused grid at the spacing and origin of the
   registered reference image, when they are set with `set_modality_geometry`.
-- [patch] A PINN source takes its amplitude from the peak of the whole signal, so
-  delayed and windowed tone bursts no longer come out near zero.
-- [patch] The time integration energy monitor uses the acoustic potential energy
-  `p²/(2ρc²)` instead of an ideal gas formula that treated acoustic pressure as
-  absolute pressure (#1812).
+- [patch] A PINN source also looks for its peak amplitude within one signal
+  duration of the sample time, and samples long signals more finely. A delayed
+  tone burst now gets its peak when it is sampled near the burst. Sampled at time
+  0, a burst that starts later than its own length still gets zero.
+- [patch] For media whose heat capacity ratio is not 1, the total energy of the
+  time integration monitor uses `p²/(2ρc²)` instead of an ideal gas formula that
+  treated acoustic pressure as absolute pressure (#1812). The built-in media have a
+  ratio of 1. For them the total still counts kinetic energy only;
+  `compute_acoustic_energy_with_velocity` includes both parts.
 - `ceus_backscatter_signal` is deprecated. Use
-  `ceus_backscatter_signal_from_number_density`.
+  `ceus_backscatter_signal_from_number_density`, which takes bubbles per m³.
+  `volume_fraction_to_number_density` converts a gas volume fraction.
 - Imaging is not released: `RegistrationTransform::registration_error_mm` is now
   an `Option`, which needs a new major version.
 
