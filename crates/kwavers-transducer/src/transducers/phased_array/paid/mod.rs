@@ -82,3 +82,5 @@ pub use metrics::{
     attainability, attainability_field, effort, effort_amplitude, PaidSpectrum,
     SINGULAR_VALUE_FLOOR,
 };
+
+pub mod synthesis;
