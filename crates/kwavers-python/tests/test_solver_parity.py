@@ -984,7 +984,9 @@ class TestP0InitialPressureParity:
         p0 IVP: pykwavers sensor waveform vs k-wave-python.
 
         Tier 1 (hard): both produce finite, non-zero data.
-        Tier 2 (soft): L2 error < 1.5 (FDTD vs k-space expected to differ in amplitude).
+        Tier 2 (soft): passes the ``fdtd`` parity profile in
+        ``pykwavers.comparison`` (``_assert_parity(metrics, "fdtd")``;
+        L2 < 0.25, L∞ < 0.40, r > 0.98, |rms_ratio - 1| < 0.15).
         """
         N = 32
         dx = 0.2e-3
