@@ -125,3 +125,72 @@ fn test_safety_controller_integration() {
         "Safety controller should monitor therapy"
     );
 }
+
+#[test]
+fn a_safety_stop_ends_lithotripsy_shock_waves() {
+    let config = TherapySessionConfig {
+        primary_modality: TherapyIntegrationModality::Lithotripsy,
+        secondary_modalities: vec![],
+        imaging_data_path: None,
+        duration: 100.0,
+        acoustic_params: AcousticTherapyParams {
+            frequency: 0.5 * MHZ_TO_HZ,
+            pnp: 0.1 * MPA_TO_PA,
+            prf: 1.0,
+            duty_cycle: 0.01,
+            focal_depth: 0.02,
+            treatment_volume: 1.0,
+            use_nonlinear_field: false,
+        },
+        safety_limits: TherapyIntegrationSafetyLimits {
+            thermal_index_max: 1.0e6,
+            mechanical_index_max: 1.0e6,
+            cavitation_dose_max: 1.0e6,
+            max_treatment_time: 3.0,
+        },
+        patient_params: PatientParameters {
+            skull_thickness: None,
+            tissue_properties: TissuePropertyMap::liver((8, 8, 8)),
+            target_volume: TherapyTargetVolume {
+                center: (0.02, 0.0, 0.0),
+                dimensions: (0.01, 0.01, 0.01),
+                tissue_type: TherapyTissueType::Kidney,
+            },
+            risk_organs: vec![],
+        },
+    };
+    let grid = kwavers_grid::Grid::new(8, 8, 8, 0.005, 0.005, 0.005).unwrap();
+    let medium = Box::new(HomogeneousMedium::new(
+        DENSITY_WATER_NOMINAL,
+        SOUND_SPEED_TISSUE,
+        0.5,
+        1.0,
+        &grid,
+    ));
+    let mut session = TherapyIntegrationOrchestrator::new(config, grid, medium).unwrap();
+    let shocks = |session: &TherapyIntegrationOrchestrator| {
+        session
+            .lithotripsy_simulator
+            .as_ref()
+            .unwrap()
+            .current_state()
+            .shock_waves_delivered
+    };
+
+    // One shock wave per second until the 3 s time limit.
+    for expected in [1, 2] {
+        session.execute_therapy_step(1.0).unwrap();
+        assert!(!session.should_stop());
+        assert_eq!(shocks(&session), expected);
+    }
+
+    // The step that reaches the limit, and every later one, delivers none.
+    for _ in 0..4 {
+        session.execute_therapy_step(1.0).unwrap();
+        assert!(session.should_stop());
+        assert_eq!(shocks(&session), 2);
+        assert_eq!(session.session_state().progress, 0.02);
+    }
+    let field = session.session_state().acoustic_field.as_ref().unwrap();
+    assert!(field.pressure.iter().all(|&p| p == 0.0));
+}

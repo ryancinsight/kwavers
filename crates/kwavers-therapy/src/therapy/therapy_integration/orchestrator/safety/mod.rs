@@ -1,7 +1,7 @@
 //! Safety Monitoring and Limit Checking
 //!
 //! This module provides real-time safety monitoring for clinical therapy sessions.
-//! All calculations comply with IEC 62359:2010 and FDA 510(k) guidance.
+//! The thermal index is a heating estimate, not the index defined in IEC 62359.
 //!
 //! ## Safety Metrics
 //!
@@ -33,9 +33,8 @@ mod tests;
 
 /// Update safety metrics based on current acoustic field
 ///
-/// Calculates all safety metrics according to IEC 62359:2010 standards and
-/// FDA guidance. This function should be called after each therapy step
-/// to ensure continuous safety monitoring.
+/// Estimates the thermal index and computes the mechanical index and cavitation
+/// dose. Call it after each therapy step.
 ///
 /// # Arguments
 ///
@@ -47,13 +46,15 @@ mod tests;
 ///
 /// # Safety Metrics Calculated
 ///
-/// - **Thermal Index (TI)**: Based on IEC 62359:2010 formula
-///   TI = P_rms * sqrt(f) / 1e6
-///   where P_rms is the root-mean-square pressure and f is frequency
+/// - **Thermal Index (TI)**: Estimated soft-tissue temperature rise in °C, not the
+///   index defined in IEC 62359:
+///   TI = α · I_spta · d² / k, with I_spta = duty cycle · p_peak² / (2 · ρ₀ · c₀),
+///   where α is 0.5 dB/(cm·MHz) in Np/m, d is 1 cm and k is the thermal
+///   conductivity of water
 ///
 /// - **Mechanical Index (MI)**: Based on FDA guidance
-///   MI = PNP / (sqrt(f) * 1e6)
-///   where PNP is peak negative pressure
+///   MI = PNP / sqrt(f)
+///   where PNP is the peak negative pressure in MPa and f the frequency in MHz
 ///
 /// - **Cavitation Dose**: Time-integrated cavitation activity
 ///   Based on Apfel & Holland (1991) cavitation threshold models
