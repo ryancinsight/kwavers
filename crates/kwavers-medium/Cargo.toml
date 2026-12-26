@@ -15,6 +15,7 @@ kwavers-math = { path = "../kwavers-math", version = "6.0.0" }
 eunomia = { workspace = true }
 hyperion = { workspace = true }
 kwavers-grid = { path = "../kwavers-grid", version = "6.0.0" }
+kwavers-signal = { path = "../kwavers-signal", version = "6.0.0" }
 leto = { workspace = true }
 leto-ops = { workspace = true }
 serde = { version = "1.0", features = ["derive"] }

@@ -8,8 +8,13 @@ pub struct RegistrationTransform {
     pub transform_type: TransformationType,
     /// 4×4 transformation matrix (homogeneous coordinates)
     pub matrix: Array2<f64>,
-    /// Registration error (RMS distance after alignment)
-    pub registration_error_mm: f64,
+    /// Registration error (RMS geometric distance in mm after alignment), if
+    /// reported by the registration backend. `None` when only a dimensionless
+    /// similarity metric such as [`Self::ncc_deficit`] is available.
+    pub registration_error_mm: Option<f64>,
+    /// Dimensionless normalized cross-correlation deficit (`1.0 - NCC`, in
+    /// `[0, 2]`), when reported by the registration backend.
+    pub ncc_deficit: Option<f64>,
     /// Number of iterations until convergence
     pub iterations: usize,
 }
@@ -37,7 +42,8 @@ impl RegistrationTransform {
         Self {
             transform_type: TransformationType::Rigid,
             matrix,
-            registration_error_mm: 0.0,
+            registration_error_mm: Some(0.0),
+            ncc_deficit: None,
             iterations: 0,
         }
     }
@@ -89,10 +95,14 @@ impl RegistrationTransform {
         )
     }
 
-    /// Registration error as a typed SI [`aequitas::systems::si::quantities::Length`] (converted from mm).
+    /// Registration error as a typed SI [`aequitas::systems::si::quantities::Length`] (converted from mm),
+    /// or `None` when no geometric distance error was computed.
     #[must_use]
-    pub fn registration_error_typed(&self) -> aequitas::systems::si::quantities::Length<f64> {
-        aequitas::systems::si::quantities::Length::from_base(self.registration_error_mm * 1.0e-3)
+    pub fn registration_error_typed(
+        &self,
+    ) -> Option<aequitas::systems::si::quantities::Length<f64>> {
+        self.registration_error_mm
+            .map(|mm| aequitas::systems::si::quantities::Length::from_base(mm * 1.0e-3))
     }
 
     /// Invert the homogeneous transformation.
@@ -151,6 +161,7 @@ impl RegistrationTransform {
             transform_type: self.transform_type,
             matrix,
             registration_error_mm: self.registration_error_mm,
+            ncc_deficit: self.ncc_deficit,
             iterations: self.iterations,
         })
     }
@@ -332,5 +343,24 @@ mod tests {
         t.transform_type = TransformationType::Affine;
         t.matrix[[2, 2]] = 0.0;
         assert!(t.invert().is_err());
+    }
+
+    #[test]
+    fn test_error_and_ncc_deficit_are_distinct() {
+        let id = RegistrationTransform::identity();
+        assert_eq!(id.registration_error_mm, Some(0.0));
+        assert_eq!(
+            id.registration_error_typed().map(|l| l.into_base()),
+            Some(0.0)
+        );
+        assert_eq!(id.ncc_deficit, None);
+
+        let mut reg = RegistrationTransform::identity();
+        reg.registration_error_mm = None;
+        reg.ncc_deficit = Some(0.25);
+        let inv = reg.invert().unwrap();
+        assert_eq!(inv.registration_error_mm, None);
+        assert!(inv.registration_error_typed().is_none());
+        assert_eq!(inv.ncc_deficit, Some(0.25));
     }
 }

@@ -10,7 +10,7 @@ asclepius = { version = "0.5.0", default-features = false, features = ["std"] }
 # Hyperion photon MC 0.6 exposes Aequitas 0.11 in its packet and observer API.
 aequitas-photon = { package = "aequitas", version = "0.11.0", default-features = false }
 hyperion-photon-mc = "0.6.0"
-hyperion = { package = "hyperion-transport", version = "0.3.0" }
+hyperion = { package = "hyperion-transport", version = "0.3.1" }
 proteus = { package = "proteus-mat", version = "0.3.0" }
 tyche-core = "0.6.0"
 ritk-core = "0.12.0"

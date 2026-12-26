@@ -2,23 +2,18 @@
 //!
 //! This example demonstrates:
 //! 1. Multi-wavelength photoacoustic fluence computation using diffusion solver
-//! 2. Spectral unmixing to decompose HbO₂ and Hb concentrations
+//! 2. Spectral unmixing of synthetic absorption maps in m⁻¹
 //! 3. Blood oxygen saturation (sO₂) mapping
 //! 4. Validation against known arterial/venous values
 //!
 //! # Physics
 //!
 //! - **Optical Diffusion**: ∇·(D∇Φ) - μₐΦ = -S
-//! - **Spectral Unmixing**: μₐ(λ) = ε_HbO₂(λ)[HbO₂] + ε_Hb(λ)[Hb]
+//! - μₐ(λ) = k_HbO₂(λ)[HbO₂] + k_Hb(λ)[Hb] with natural k in m⁻¹/M.
 //! - **Oxygen Saturation**: sO₂ = [HbO₂] / ([HbO₂] + [Hb])
 //!
-//! # Clinical Relevance
-//!
-//! Blood oxygenation imaging enables:
-//! - Tumor hypoxia detection (poor prognosis indicator)
-//! - Vascular disease assessment (arterial vs venous discrimination)
-//! - Tissue viability monitoring (wound healing, transplant)
-//! - Brain functional imaging (hemodynamic response)
+//! The diffusion solution is reported separately. The fit uses the assigned
+//! absorption directly and tests only recovery of the phantom concentrations.
 
 use anyhow::Result;
 use hyperion::coefficient::hemoglobin_absorption;
@@ -46,9 +41,9 @@ fn main() -> Result<()> {
     // Wavelength selection (optimized for hemoglobin spectroscopy)
     let wavelengths = vec![
         532.0, // Green (Nd:YAG doubled) - strong Hb absorption
-        700.0, // Red edge - near isosbestic point
-        800.0, // NIR window - HbO₂ peak
-        850.0, // NIR window - balanced penetration
+        700.0, // Red, deoxy-dominant
+        800.0, // Near the NIR crossover
+        850.0, // NIR, oxy-dominant
     ];
     let _ = writeln!(
         std::io::stdout().lock(),
@@ -234,7 +229,7 @@ fn main() -> Result<()> {
 
         let fluence = solver.solve(&source)?;
 
-        // Extract absorption map (μₐ·Φ for photoacoustic signal)
+        // Use the assigned μₐ in m⁻¹. No pressure reconstruction is performed.
         let mut absorption = Array3::zeros((nx, ny, nz));
         for i in 0..nx {
             for j in 0..ny {
@@ -408,44 +403,11 @@ fn main() -> Result<()> {
     );
 
     // ========================================================================
-    // 6. Clinical Interpretation
-    // ========================================================================
+    // 6. Compare only to the synthetic concentrations assigned above.
     let _ = writeln!(
         std::io::stdout().lock(),
-        "\n=== Clinical Interpretation ==="
+        "\n=== Synthetic unmixing summary ==="
     );
-    let _ = writeln!(std::io::stdout().lock(), "-------------------------------");
-
-    if tumor_mean < 0.6 {
-        let _ = writeln!(
-            std::io::stdout().lock(),
-            "✓ Tumor hypoxia detected (sO₂ < 60%)"
-        );
-        let _ = writeln!(
-            std::io::stdout().lock(),
-            "  → Increased radioresistance likely, consider dose escalation"
-        );
-        let _ = writeln!(
-            std::io::stdout().lock(),
-            "  → Poor prognosis indicator, aggressive treatment recommended"
-        );
-    }
-
-    let arterial_venous_contrast = (arterial_mean - venous_mean).abs();
-    if arterial_venous_contrast > 0.15 {
-        let _ = writeln!(
-            std::io::stdout().lock(),
-            "✓ Clear arterial-venous discrimination (ΔsO₂ = {:.1}%)",
-            arterial_venous_contrast * 100.0
-        );
-        let _ = writeln!(
-            std::io::stdout().lock(),
-            "  → Vascular mapping successful, suitable for treatment planning"
-        );
-    }
-
-    let _ = writeln!(std::io::stdout().lock(), "\n=== Validation Summary ===");
-    let _ = writeln!(std::io::stdout().lock(), "-------------------------");
     let arterial_error = ((arterial_mean - so2_arterial) / so2_arterial * 100.0).abs();
     let venous_error = ((venous_mean - so2_venous) / so2_venous * 100.0).abs();
     let tumor_error = ((tumor_mean - tumor_so2) / tumor_so2 * 100.0).abs();
@@ -461,7 +423,7 @@ fn main() -> Result<()> {
         );
         let _ = writeln!(
             std::io::stdout().lock(),
-            "✓ PASS: Multi-wavelength photoacoustic oxygenation imaging validated"
+            "Scope limited to synthetic absorption maps. Fluence and pressure recovery were not tested."
         );
     } else {
         eprintln!(

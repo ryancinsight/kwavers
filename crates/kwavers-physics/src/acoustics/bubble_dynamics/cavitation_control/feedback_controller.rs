@@ -97,12 +97,9 @@ impl FeedbackController {
                 control_active: safe,
             },
             ControlStrategy::PulseWidthModulation => {
-                // Negative-feedback PWM duty: full duty when intensity < target, 0 at/above target.
-                let duty_cycle = if self.config.target_intensity > 0.0 {
-                    (error / self.config.target_intensity).clamp(0.0, 1.0)
-                } else {
-                    0.0
-                };
+                // Derive duty cycle from the normalized PID output so the loop is
+                // negative-feedback and the integral term sustains the setpoint when error == 0.
+                let duty_cycle = self.duty_from_pid(pid_output.control_signal);
                 ControlOutput {
                     amplitude: self.config.max_amplitude,
                     frequency: 0.0,
@@ -130,12 +127,8 @@ impl FeedbackController {
                 }
             }
             ControlStrategy::Combined => {
-                // Combine amplitude and negative-feedback PWM
-                let duty_cycle = if self.config.target_intensity > 0.0 {
-                    (error / self.config.target_intensity).clamp(0.0, 1.0)
-                } else {
-                    0.0
-                };
+                // Combine PID amplitude with matching normalized-PID PWM duty cycle.
+                let duty_cycle = self.duty_from_pid(pid_output.control_signal);
                 ControlOutput {
                     amplitude: pid_output.control_signal,
                     frequency: 0.0,
@@ -182,6 +175,16 @@ impl FeedbackController {
     pub fn config(&self) -> &FeedbackConfig {
         &self.config
     }
+
+    /// Normalize a PID control signal onto `[0, 1]` over `[min_amplitude, max_amplitude]`.
+    fn duty_from_pid(&self, control_signal: f64) -> f64 {
+        let span = self.config.max_amplitude - self.config.min_amplitude;
+        if span > 0.0 && span.is_finite() {
+            ((control_signal - self.config.min_amplitude) / span).clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    }
 }
 
 #[cfg(test)]
@@ -205,5 +208,93 @@ mod tests {
         let output = controller.process(&signal.view());
         assert!(output.amplitude >= 0.0);
         assert!(output.amplitude <= 1.0);
+    }
+
+    #[test]
+    fn test_pwm_and_combined_use_sustaining_pid_duty() {
+        for strategy in [
+            ControlStrategy::PulseWidthModulation,
+            ControlStrategy::Combined,
+        ] {
+            let config = FeedbackConfig {
+                strategy,
+                target_intensity: 0.5,
+                min_amplitude: 0.0,
+                max_amplitude: 1.0,
+                ..FeedbackConfig::default()
+            };
+            let mut controller = FeedbackController::new(config, MHZ_TO_HZ, 10.0 * MHZ_TO_HZ);
+
+            // Quiescent start (I = 0 < target = 0.5): drive must turn on (duty > 0).
+            let zero_signal = Array1::zeros(1024);
+            let out_zero = controller.process(&zero_signal.view());
+            assert!(
+                out_zero.pulse_width > 0.4,
+                "{strategy:?}: expected positive duty at I=0, got {}",
+                out_zero.pulse_width
+            );
+
+            // Repeated zero-intensity calls accumulate integral action so duty rises.
+            let out_accum = controller.process(&zero_signal.view());
+            assert!(
+                out_accum.pulse_width >= out_zero.pulse_width,
+                "{strategy:?}: expected duty to increase or hold under sustained positive error"
+            );
+
+            // Direct helper check: PID output is mapped linearly onto [0, 1] and clamped.
+            assert!((controller.duty_from_pid(0.0) - 0.0).abs() < 1e-12);
+            assert!((controller.duty_from_pid(0.35) - 0.35).abs() < 1e-12);
+            assert!((controller.duty_from_pid(1.5) - 1.0).abs() < 1e-12);
+            assert!((controller.duty_from_pid(-0.5) - 0.0).abs() < 1e-12);
+        }
+    }
+
+    #[test]
+    fn test_pwm_duty_matches_amplitude_only_pid_and_handles_degenerate_span() {
+        let mut amp_ctrl = FeedbackController::new(
+            FeedbackConfig {
+                strategy: ControlStrategy::AmplitudeOnly,
+                target_intensity: 0.5,
+                min_amplitude: 0.2,
+                max_amplitude: 1.2,
+                ..FeedbackConfig::default()
+            },
+            MHZ_TO_HZ,
+            10.0 * MHZ_TO_HZ,
+        );
+        let mut pwm_ctrl = FeedbackController::new(
+            FeedbackConfig {
+                strategy: ControlStrategy::PulseWidthModulation,
+                target_intensity: 0.5,
+                min_amplitude: 0.2,
+                max_amplitude: 1.2,
+                ..FeedbackConfig::default()
+            },
+            MHZ_TO_HZ,
+            10.0 * MHZ_TO_HZ,
+        );
+
+        let signal = Array1::zeros(1024);
+        let amp_out = amp_ctrl.process(&signal.view());
+        let pwm_out = pwm_ctrl.process(&signal.view());
+        let expected_duty = ((amp_out.amplitude - 0.2) / 1.0).clamp(0.0, 1.0);
+        assert!(
+            (pwm_out.pulse_width - expected_duty).abs() < 1e-12,
+            "PWM duty {} != normalized AmplitudeOnly output {}",
+            pwm_out.pulse_width,
+            expected_duty
+        );
+
+        let mut degenerate = FeedbackController::new(
+            FeedbackConfig {
+                strategy: ControlStrategy::PulseWidthModulation,
+                min_amplitude: 0.5,
+                max_amplitude: 0.5,
+                ..FeedbackConfig::default()
+            },
+            MHZ_TO_HZ,
+            10.0 * MHZ_TO_HZ,
+        );
+        assert_eq!(degenerate.process(&signal.view()).pulse_width, 0.0);
     }
 }

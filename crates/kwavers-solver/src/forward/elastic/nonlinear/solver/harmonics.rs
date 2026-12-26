@@ -19,29 +19,13 @@
 //!
 //! Harmonic amplitudes satisfy `Aₙ ∝ β^(n-1) / n` (Chen 2013, §III).
 //!
-//! ## Theorem (Jacobi correctness, operator-isolation)
+//! ## Time levels and spatial updates
 //!
-//! Each harmonic update computes the full right-hand side evaluated at the
-//! input state before applying any update.  Specifically, the Laplacian of
-//! `uₙ` reads the array values from before the current time step (stored in
-//! a temporary `delta` buffer), then applies `uₙ += delta` in a separate
-//! pass.  This preserves the Jacobi invariant: every RHS evaluation uses a
-//! consistent input state.
-//!
-//! The serial formulation in the original code used Gauss-Seidel ordering
-//! (reading partially-updated values from within the same pass), which
-//! introduces an O(Δt · Δx) order-dependent inconsistency across spatial
-//! neighbours.  The Jacobi formulation here eliminates this inconsistency
-//! and enables race-free parallel execution.
-//!
-//! ## Theorem (race-freedom)
-//!
-//! - Loop 1 writes to `u_second[[i,j,k]]` using only `u_fundamental[[i,j,k]]`
-//!   (immutable view). No cross-cell dependency → race-free.
-//! - Loops 2 and 3 compute `delta[[i,j,k]]` using immutable views of all
-//!   source arrays (including the Laplacian of `uₙ` read from its pre-update
-//!   state). Writes are to `delta` only; `uₙ` is not mutated until after the
-//!   parallel section ends → race-free.
+//! Orders advance in ascending sequence, so each source reads the newly
+//! updated lower orders. Within an order, every stencil reads the same
+//! immutable current field. Each cell replaces its own previous value
+//! with the leapfrog result. Swapping the two buffers after the traversal
+//! keeps adjacent cells independent without an extra allocation.
 //!
 //! ## Reference
 //!
@@ -58,31 +42,40 @@ use super::NonlinearElasticWaveSolver;
 impl NonlinearElasticWaveSolver {
     /// Generate harmonic components using Chen (2013) harmonic motion detection.
     ///
-    /// All three passes (second, third, higher) use Jacobi updates:
-    /// the RHS is evaluated at the **input** state for all grid points, then
-    /// `uₙ += delta` is applied as a single vectorised pass.  See module-level
-    /// theorem documentation.
+    /// Advance the second and higher shear harmonics by one leapfrog step.
     pub(super) fn generate_harmonics(&self, field: &mut NonlinearElasticWaveField, dt: f64) {
         let beta = self.config.nonlinearity_parameter;
         let (nx, ny, nz) = self.grid.dimensions();
 
-        // --- Loop 1: second harmonic generation ---
+        let dt2 = dt * dt;
+        // All orders propagate at the material shear speed. The longitudinal
+        // water speed here would violate the shear CFL bound.
+        let sound_speed_sq = self.shear_wave_speed.powi(2);
+        let numerics = &self.numerics;
+
+        // --- Loop 1: second harmonic generation (3-level leapfrog, zero-alloc swap) ---
         //
-        // `u₂ += harmonic_factor · u₁ · |u₁| · dt`
+        // Source term: β · u₁ · ∇²u₁
+        // Leapfrog: u₂^{n+1} = 2·u₂^n − u₂^{n−1} + dt²·(c²∇²u₂^n + β·u₁·∇²u₁)
         //
-        // Each element of `u_second` depends only on the collocated value of
-        // `u_fundamental` → pure Jacobi, no temporary buffer needed.
-        // Theorem (race-freedom, Loop 1): see module doc.
-        let harmonic_factor = beta * 1e-6;
+        // Reuses `u_second_prev` as the output buffer and swaps in place.
         {
-            let u_fund_v = field.u_fundamental.view();
-            zip_mut_indexed(field.u_second.view_mut(), (), |[i, j, k], u2, ()| {
+            let u_fund = &field.u_fundamental;
+            let u2 = &field.u_second;
+            let u2_prev = &mut field.u_second_prev;
+            zip_mut_indexed(u2_prev.view_mut(), (), |[i, j, k], out, ()| {
                 if i >= 1 && i < nx - 1 && j >= 1 && j < ny - 1 && k >= 1 && k < nz - 1 {
-                    let u1 = u_fund_v[[i, j, k]];
-                    *u2 += harmonic_factor * u1 * u1.abs() * dt;
+                    let u1 = u_fund[[i, j, k]];
+                    let laplacian_u1 = numerics.laplacian(i, j, k, u_fund);
+                    let laplacian_u2 = numerics.laplacian(i, j, k, u2);
+                    let second_harmonic_source = beta * u1 * laplacian_u1;
+                    let acceleration_u2 =
+                        sound_speed_sq.mul_add(laplacian_u2, second_harmonic_source);
+                    *out = 2.0f64.mul_add(u2[[i, j, k]], -*out) + dt2 * acceleration_u2;
                 }
             });
         }
+        std::mem::swap(&mut field.u_second, &mut field.u_second_prev);
 
         // --- Loop 2: third harmonic via cascading (3-level leapfrog, zero-alloc swap) ---
         //
@@ -91,9 +84,6 @@ impl NonlinearElasticWaveSolver {
         //
         // Reuses `u_harmonics_prev[0]` as the output buffer and swaps in place.
         if !field.u_harmonics.is_empty() {
-            let dt2 = dt * dt;
-            let sound_speed_sq = self.config.sound_speed().powi(2);
-            let numerics = &self.numerics;
             let u_fund = &field.u_fundamental;
             let u_second = &field.u_second;
             let u3 = &field.u_harmonics[0];
@@ -106,9 +96,13 @@ impl NonlinearElasticWaveSolver {
                     let laplacian_u1 = numerics.laplacian(i, j, k, u_fund);
                     let laplacian_u2 = numerics.laplacian(i, j, k, u_second);
 
+                    let g1 = numerics.gradient(i, j, k, u_fund);
+                    let g2 = numerics.gradient(i, j, k, u_second);
+                    let grad_dot = g1[0].mul_add(g2[0], g1[1].mul_add(g2[1], g1[2] * g2[2]));
+
                     let term1 = u1 * laplacian_u2;
                     let term2 = u2 * laplacian_u1;
-                    let term3 = 2.0 * numerics.divergence_product(i, j, k, u_fund, u_second);
+                    let term3 = 2.0 * grad_dot;
 
                     let third_harmonic_source = beta * (term1 + term2 + term3);
                     let laplacian_u3 = numerics.laplacian(i, j, k, u3);
@@ -127,20 +121,15 @@ impl NonlinearElasticWaveSolver {
         //
         // For each harmonic order n = harmonic_idx + 3:
         //   amplitude_factor = β^(n-2) / n  [Chen 2013, Eq. 12]
-        let dt2 = dt * dt;
-        let sound_speed_sq = self.config.sound_speed().powi(2);
-        let numerics = &self.numerics;
         for harmonic_idx in 1..(field.u_harmonics.len()) {
             let harmonic_order = harmonic_idx + 3;
             let amplitude_factor = beta.powi(harmonic_order as i32 - 2) / harmonic_order as f64;
 
             {
                 let u_fund = &field.u_fundamental;
-                let u_prev_order: &Array3<f64> = if harmonic_idx == 1 {
-                    &field.u_second
-                } else {
-                    &field.u_harmonics[harmonic_idx - 1]
-                };
+                // Harmonic order n = harmonic_idx + 3 cascades from order n - 1 = harmonic_idx + 2,
+                // which is stored at `u_harmonics[harmonic_idx - 1]` (index 0 holds u₃ for n = 4).
+                let u_prev_order: &Array3<f64> = &field.u_harmonics[harmonic_idx - 1];
                 let u_n = &field.u_harmonics[harmonic_idx];
                 let u_n_prev = &mut field.u_harmonics_prev[harmonic_idx];
                 zip_mut_indexed(u_n_prev.view_mut(), (), |[i, j, k], out, ()| {

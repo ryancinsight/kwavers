@@ -7,20 +7,34 @@ use kwavers_core::constants::fundamental::ACOUSTIC_ABSORPTION_TISSUE;
 use kwavers_core::constants::medical::{
     BLOOD_PERFUSION_RATE_BRAIN, BLOOD_SPECIFIC_HEAT, THERMAL_DOSE_THRESHOLD,
 };
-use kwavers_core::constants::numerical::TWO_PI;
-use kwavers_core::constants::tissue_acoustics::{DENSITY_BLOOD, DENSITY_BRAIN, SOUND_SPEED_BRAIN};
+use kwavers_core::constants::numerical::{MHZ_TO_HZ, TWO_PI};
+use kwavers_core::constants::tissue_acoustics::{
+    DENSITY_BLOOD, DENSITY_BRAIN, SOFT_TISSUE_ABSORPTION_POWER_Y, SOUND_SPEED_BRAIN,
+};
 use kwavers_core::constants::BODY_TEMPERATURE_C;
 use kwavers_core::error::{KwaversError, KwaversResult, ValidationError};
 use leto::Array3;
 
 const MILLIMETERS_TO_METERS: f64 = 1.0e-3;
 // SSOT: SOUND_SPEED_BRAIN and DENSITY_BRAIN imported from core::constants::tissue_acoustics
-// dB/(cm·MHz) → Np/m at 1 MHz through the `const`-capable owner beside
-// `PowerLawAbsorption` (KW-POWER-LAW-INVERSE-FORMS).
-const BRAIN_ABSORPTION_NP_PER_M: f64 =
+// dB/(cm·MHz^y) → Np/m at the 1 MHz reference frequency through the
+// `const`-capable owner beside `PowerLawAbsorption` (KW-POWER-LAW-INVERSE-FORMS).
+const BRAIN_ABSORPTION_NP_PER_M_AT_1MHZ: f64 =
     kwavers_medium::absorption::power_law::db_per_cm_mhz_to_np_per_m_mhz(
         ACOUSTIC_ABSORPTION_TISSUE,
     );
+
+/// Frequency-dependent brain absorption coefficient α(f) [Np/m]:
+/// `α(f) = α₀ · (f / 1 MHz)^y`, with `y = SOFT_TISSUE_ABSORPTION_POWER_Y` (1.1).
+fn brain_absorption_np_per_m(frequency_hz: f64) -> Option<f64> {
+    if !frequency_hz.is_finite() || frequency_hz <= 0.0 {
+        return None;
+    }
+    Some(
+        BRAIN_ABSORPTION_NP_PER_M_AT_1MHZ
+            * (frequency_hz / MHZ_TO_HZ).powf(SOFT_TISSUE_ABSORPTION_POWER_Y),
+    )
+}
 
 impl TreatmentPlanner {
     /// Simulate acoustic intensity field from a phased-array transducer using coherent
@@ -114,7 +128,13 @@ impl TreatmentPlanner {
     ///
     pub(crate) fn calculate_thermal_response(
         acoustic_field: &Array3<f64>,
+        frequency_hz: f64,
     ) -> KwaversResult<Array3<f64>> {
+        if !frequency_hz.is_finite() || frequency_hz <= 0.0 {
+            return Err(validation_error(format!(
+                "Operating frequency {frequency_hz} Hz is outside the finite positive domain"
+            )));
+        }
         let [nx, ny, nz] = acoustic_field.shape();
         let mut temperature_field = Array3::zeros([nx, ny, nz]);
 
@@ -122,7 +142,8 @@ impl TreatmentPlanner {
             for j in 0..ny {
                 for i in 0..nx {
                     let intensity = acoustic_field[[i, j, k]]; // [W/m²]
-                    let Some(temperature) = steady_state_temperature_from_intensity(intensity)
+                    let Some(temperature) =
+                        steady_state_temperature_from_intensity(intensity, frequency_hz)
                     else {
                         return Err(validation_error(format!(
                             "Acoustic intensity {intensity} W/m^2 is outside the finite nonnegative domain"
@@ -140,8 +161,9 @@ impl TreatmentPlanner {
     pub(crate) fn estimate_treatment_time(
         _targets: &[TranscranialTargetVolume],
         acoustic_field: &Array3<f64>,
+        frequency_hz: f64,
     ) -> f64 {
-        estimate_treatment_time_from_intensity_field(acoustic_field)
+        estimate_treatment_time_from_intensity_field(acoustic_field, frequency_hz)
     }
 }
 
@@ -227,13 +249,13 @@ fn harmonic_intensity_at_point(point_m: [f64; 3], setup: &TransducerSetup, k_wav
     p_total.norm_sqr() / (2.0 * DENSITY_BRAIN * SOUND_SPEED_BRAIN)
 }
 
-fn steady_state_temperature_from_intensity(intensity: f64) -> Option<f64> {
+fn steady_state_temperature_from_intensity(intensity: f64, frequency_hz: f64) -> Option<f64> {
     if !intensity.is_finite() || intensity < 0.0 {
         return None;
     }
-
+    let alpha = brain_absorption_np_per_m(frequency_hz)?;
     let perfusion_sink = BLOOD_PERFUSION_RATE_BRAIN * DENSITY_BLOOD * BLOOD_SPECIFIC_HEAT;
-    let heat_source = 2.0 * BRAIN_ABSORPTION_NP_PER_M * intensity;
+    let heat_source = 2.0 * alpha * intensity;
     Some(BODY_TEMPERATURE_C + heat_source / perfusion_sink)
 }
 
@@ -250,14 +272,17 @@ fn max_nonnegative_finite_intensity(acoustic_field: &Array3<f64>) -> Option<f64>
     Some(max_intensity)
 }
 
-fn estimate_treatment_time_from_intensity_field(acoustic_field: &Array3<f64>) -> f64 {
+fn estimate_treatment_time_from_intensity_field(
+    acoustic_field: &Array3<f64>,
+    frequency_hz: f64,
+) -> f64 {
     let Some(max_intensity) = max_nonnegative_finite_intensity(acoustic_field) else {
         return f64::INFINITY;
     };
     if max_intensity <= 0.0 {
         return f64::INFINITY;
     }
-    let Some(t_max) = steady_state_temperature_from_intensity(max_intensity) else {
+    let Some(t_max) = steady_state_temperature_from_intensity(max_intensity, frequency_hz) else {
         return f64::INFINITY;
     };
     // Sapareto–Dewey (1984) time-to-CEM43 threshold in seconds:
@@ -335,27 +360,46 @@ mod tests {
     #[test]
     fn steady_state_temperature_matches_pennes_source_balance() {
         let intensity = 2.0;
-        let temperature = steady_state_temperature_from_intensity(intensity)
+        let temperature = steady_state_temperature_from_intensity(intensity, MHZ_TO_HZ)
             .expect("finite nonnegative intensity must map to temperature");
         let perfusion_sink = BLOOD_PERFUSION_RATE_BRAIN * DENSITY_BLOOD * BLOOD_SPECIFIC_HEAT;
-        let expected =
-            BODY_TEMPERATURE_C + (2.0 * BRAIN_ABSORPTION_NP_PER_M * intensity) / perfusion_sink;
+        let expected = BODY_TEMPERATURE_C
+            + (2.0 * BRAIN_ABSORPTION_NP_PER_M_AT_1MHZ * intensity) / perfusion_sink;
 
         assert!((temperature - expected).abs() < 1.0e-14);
     }
 
     #[test]
+    fn steady_state_temperature_scales_with_power_law_frequency() {
+        let intensity = 1.0e5;
+        let dt_1mhz = steady_state_temperature_from_intensity(intensity, MHZ_TO_HZ).unwrap()
+            - BODY_TEMPERATURE_C;
+        let dt_650khz = steady_state_temperature_from_intensity(intensity, 650.0e3).unwrap()
+            - BODY_TEMPERATURE_C;
+        let dt_220khz = steady_state_temperature_from_intensity(intensity, 220.0e3).unwrap()
+            - BODY_TEMPERATURE_C;
+
+        let expected_650 = 0.65_f64.powf(SOFT_TISSUE_ABSORPTION_POWER_Y);
+        let expected_220 = 0.22_f64.powf(SOFT_TISSUE_ABSORPTION_POWER_Y);
+        assert!((dt_650khz / dt_1mhz - expected_650).abs() < 1.0e-12);
+        assert!((dt_220khz / dt_1mhz - expected_220).abs() < 1.0e-12);
+    }
+
+    #[test]
     fn steady_state_temperature_rejects_invalid_intensity() {
-        assert!(steady_state_temperature_from_intensity(-1.0).is_none());
-        assert!(steady_state_temperature_from_intensity(f64::NAN).is_none());
-        assert!(steady_state_temperature_from_intensity(f64::INFINITY).is_none());
+        assert!(steady_state_temperature_from_intensity(-1.0, MHZ_TO_HZ).is_none());
+        assert!(steady_state_temperature_from_intensity(f64::NAN, MHZ_TO_HZ).is_none());
+        assert!(steady_state_temperature_from_intensity(f64::INFINITY, MHZ_TO_HZ).is_none());
+        assert!(steady_state_temperature_from_intensity(1.0, 0.0).is_none());
+        assert!(steady_state_temperature_from_intensity(1.0, -650.0e3).is_none());
+        assert!(steady_state_temperature_from_intensity(1.0, f64::NAN).is_none());
     }
 
     #[test]
     fn treatment_time_matches_sapareto_dewey_time_to_cem43() {
         let field = Array3::from_shape_vec([2, 1, 1], vec![5.0, 10.0]).expect("shape matches");
-        let time = estimate_treatment_time_from_intensity_field(&field);
-        let t_max = steady_state_temperature_from_intensity(10.0).unwrap();
+        let time = estimate_treatment_time_from_intensity_field(&field, 650.0e3);
+        let t_max = steady_state_temperature_from_intensity(10.0, 650.0e3).unwrap();
         let r = if t_max >= 43.0 { 0.5_f64 } else { 0.25_f64 };
         let expected = THERMAL_DOSE_THRESHOLD * 60.0 * r.powf(t_max - 43.0);
 
@@ -369,8 +413,13 @@ mod tests {
         let invalid = Array3::from_elem([1, 1, 1], f64::NAN);
         let negative = Array3::from_elem([1, 1, 1], -1.0);
 
-        assert!(estimate_treatment_time_from_intensity_field(&zero).is_infinite());
-        assert!(estimate_treatment_time_from_intensity_field(&invalid).is_infinite());
-        assert!(estimate_treatment_time_from_intensity_field(&negative).is_infinite());
+        assert!(estimate_treatment_time_from_intensity_field(&zero, 650.0e3).is_infinite());
+        assert!(estimate_treatment_time_from_intensity_field(&invalid, 650.0e3).is_infinite());
+        assert!(estimate_treatment_time_from_intensity_field(&negative, 650.0e3).is_infinite());
+        assert!(estimate_treatment_time_from_intensity_field(
+            &Array3::from_elem([1, 1, 1], 10.0),
+            0.0
+        )
+        .is_infinite());
     }
 }

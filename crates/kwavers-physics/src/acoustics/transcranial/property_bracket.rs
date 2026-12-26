@@ -19,6 +19,10 @@
 //! this module owns and tests (against the analytic attenuation-only slab,
 //! the same cross-check that reproduces the paper's headline bracket).
 
+use aequitas::systems::si::quantities::{
+    Dimensionless, Intensity, Pressure, ThermodynamicTemperature, Time,
+};
+use aequitas::systems::si::units::{Kelvin, Pascal, Second, WattPerSquareMeter};
 use kwavers_core::constants::bracketing::PropertyBracket;
 
 /// One exposure metric under all three bracket variants.
@@ -62,6 +66,42 @@ pub struct ExposureMetrics {
     pub max_skull_delta_t_k: f64,
     /// CEM43 thermal dose in the skull [min], when the run models it.
     pub cem43_min: Option<f64>,
+}
+
+impl ExposureMetrics {
+    /// Peak brain pressure as a typed SI [`Pressure`].
+    #[must_use]
+    pub fn peak_brain_pressure(&self) -> Pressure<f64> {
+        Pressure::from_unit::<Pascal>(self.peak_brain_pressure_pa)
+    }
+
+    /// Peak brain intensity as a typed SI [`Intensity`].
+    #[must_use]
+    pub fn peak_brain_intensity(&self) -> Intensity<f64> {
+        Intensity::from_unit::<WattPerSquareMeter>(self.peak_brain_intensity_w_m2)
+    }
+
+    /// Mechanical index at the brain focus as a typed [`Dimensionless`] value.
+    #[must_use]
+    pub fn mechanical_index_typed(&self) -> Dimensionless<f64> {
+        Dimensionless::from_base(self.mechanical_index)
+    }
+
+    /// Maximum skull temperature rise magnitude in Kelvin.
+    ///
+    /// Note: `aequitas` 0.5.0 does not provide a separate temperature-interval
+    /// quantity, so this wraps ΔT magnitude in [`ThermodynamicTemperature`].
+    #[must_use]
+    pub fn max_skull_delta_t(&self) -> ThermodynamicTemperature<f64> {
+        ThermodynamicTemperature::from_unit::<Kelvin>(self.max_skull_delta_t_k)
+    }
+
+    /// CEM43 thermal dose converted from minutes to a typed SI [`Time`] (seconds).
+    #[must_use]
+    pub fn cem43(&self) -> Option<Time<f64>> {
+        self.cem43_min
+            .map(|minutes| Time::from_unit::<Second>(minutes * 60.0))
+    }
 }
 
 /// Exposure metrics under all three bracket variants: every metric is a
@@ -207,5 +247,27 @@ mod tests {
         };
         assert_eq!(m.range(), (1.0, 3.0));
         assert_eq!(m.spread_ratio(), 3.0);
+    }
+
+    #[test]
+    fn exposure_metrics_typed_accessors_convert_units() {
+        let metrics = ExposureMetrics {
+            peak_brain_pressure_pa: 6.5e5,
+            peak_brain_intensity_w_m2: 1.2e4,
+            mechanical_index: 0.92,
+            max_skull_delta_t_k: 2.5,
+            cem43_min: Some(1.5),
+        };
+        assert_eq!(metrics.peak_brain_pressure().into_base(), 6.5e5);
+        assert_eq!(metrics.peak_brain_intensity().into_base(), 1.2e4);
+        assert_eq!(metrics.mechanical_index_typed().into_base(), 0.92);
+        assert_eq!(metrics.max_skull_delta_t().into_base(), 2.5);
+        assert_eq!(metrics.cem43().map(Time::into_base), Some(90.0));
+
+        let no_dose = ExposureMetrics {
+            cem43_min: None,
+            ..metrics
+        };
+        assert!(no_dose.cem43().is_none());
     }
 }

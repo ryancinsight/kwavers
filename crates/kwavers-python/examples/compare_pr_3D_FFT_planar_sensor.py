@@ -97,8 +97,12 @@ def _build_example_inputs(scale: int = 1) -> dict[str, object]:
     }
 
 
-def _load_cached_result(path: os.PathLike[str] | str) -> dict[str, np.ndarray | float] | None:
-    if REFRESH_CACHE:
+def _load_cached_result(
+    path: os.PathLike[str] | str,
+    *,
+    use_cache: bool = True,
+) -> dict[str, np.ndarray | float] | None:
+    if not use_cache or REFRESH_CACHE:
         return None
     cache_path = os.fspath(path)
     if not os.path.exists(cache_path):
@@ -115,9 +119,9 @@ def _load_cached_result(path: os.PathLike[str] | str) -> dict[str, np.ndarray | 
     }
 
 
-def run_kwave_reference() -> dict[str, np.ndarray | float]:
+def run_kwave_reference(*, use_cache: bool = True) -> dict[str, np.ndarray | float]:
     """Run the k-wave-python reference simulation."""
-    cached = _load_cached_result(KWAVE_CACHE)
+    cached = _load_cached_result(KWAVE_CACHE, use_cache=use_cache)
     if cached is not None:
         return cached
 
@@ -167,9 +171,9 @@ def run_kwave_reference() -> dict[str, np.ndarray | float]:
     return result
 
 
-def run_pykwavers_reference() -> dict[str, np.ndarray | float]:
+def run_pykwavers_reference(*, use_cache: bool = True) -> dict[str, np.ndarray | float]:
     """Run the equivalent pykwavers simulation."""
-    cached = _load_cached_result(PYKWAVERS_CACHE)
+    cached = _load_cached_result(PYKWAVERS_CACHE, use_cache=use_cache)
     if cached is not None:
         return cached
 
@@ -225,10 +229,10 @@ def run_pykwavers_reference() -> dict[str, np.ndarray | float]:
     return result
 
 
-def run_comparison() -> dict[str, object]:
+def run_comparison(*, use_cache: bool = True) -> dict[str, object]:
     """Run the comparison and return metrics plus raw matrices."""
-    kw_results = run_kwave_reference()
-    py_results = run_pykwavers_reference()
+    kw_results = run_kwave_reference(use_cache=use_cache)
+    py_results = run_pykwavers_reference(use_cache=use_cache)
 
     kw_pressure = np.asarray(kw_results["pressure"], dtype=np.float64)
     py_pressure = np.asarray(py_results["pressure"], dtype=np.float64)

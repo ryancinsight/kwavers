@@ -156,3 +156,83 @@ fn test_unfocused_source_no_focal_properties() {
         "Point source should not have focal properties"
     );
 }
+
+#[test]
+fn test_tone_burst_peak_amplitude_windowed_and_delayed() {
+    use kwavers_signal::pulse::ToneBurst;
+
+    // Hann-windowed 5-cycle 1 MHz tone burst starting at t = 0:
+    // Old t_peak = 1/(4f) sampled at sin^2(pi/(4N)) ~= 0.024 instead of ~1.0.
+    let burst = Arc::new(ToneBurst::new(MHZ_TO_HZ, 5.0, 0.0, 1.0));
+    let source = PointSource::new((0.0, 0.0, 0.0), burst);
+    let pinn = PinnAcousticSource::from_domain_source(&source, 0.0).expect("adapt tone burst");
+    assert!(
+        pinn.amplitude > 0.9,
+        "expected peak amplitude near 1.0 for Hann tone burst, got {}",
+        pinn.amplitude
+    );
+
+    // Delayed burst starting at t = 10 us, sampled at t = 10 us:
+    // Sampling only [0, duration] would miss the burst entirely and return 0.0.
+    let start_time = 10.0e-6;
+    let delayed = Arc::new(ToneBurst::new(MHZ_TO_HZ, 5.0, start_time, 2.5));
+    let delayed_source = PointSource::new((0.0, 0.0, 0.0), delayed);
+    let pinn_delayed = PinnAcousticSource::from_domain_source(&delayed_source, start_time)
+        .expect("adapt delayed tone burst");
+    assert!(
+        pinn_delayed.amplitude > 2.25,
+        "expected peak amplitude near 2.5 for delayed tone burst, got {}",
+        pinn_delayed.amplitude
+    );
+}
+
+#[test]
+fn test_delayed_pulse_tail_gaussian_and_chirp_peak_amplitude() {
+    use kwavers_signal::frequency_sweep::LinearChirp;
+    use kwavers_signal::pulse::{GaussianPulse, ToneBurst};
+
+    // Delayed 5-cycle 1 MHz tone burst on [10 us, 15 us], sampled inside its falling tail
+    // (14.5 us): forward-only sampling [14.5 us, 19.5 us] misses the peak (~0.24 instead of ~2.5).
+    let start_time = 10.0e-6;
+    let duration = 5.0 / MHZ_TO_HZ;
+    let tail_time = start_time + 0.9 * duration;
+    let delayed = Arc::new(ToneBurst::new(MHZ_TO_HZ, 5.0, start_time, 2.5));
+    let delayed_source = PointSource::new((0.0, 0.0, 0.0), delayed);
+    let pinn_tail = PinnAcousticSource::from_domain_source(&delayed_source, tail_time)
+        .expect("adapt delayed tone burst at tail");
+    assert!(
+        pinn_tail.amplitude > 2.25,
+        "expected peak amplitude near 2.5 when sampling in tail, got {}",
+        pinn_tail.amplitude
+    );
+
+    // Gaussian pulse centered at 20 us, sampled past center at center + 2*tau:
+    // forward-only sampling misses the peak at 20 us.
+    let center_time = 20.0e-6;
+    let pulse_width = 5.0e-6;
+    let q_factor = 2.0;
+    let tau = pulse_width / q_factor;
+    let gauss = Arc::new(
+        GaussianPulse::new(MHZ_TO_HZ, center_time, pulse_width, 3.0).with_q_factor(q_factor),
+    );
+    let gauss_source = PointSource::new((0.0, 0.0, 0.0), gauss);
+    let pinn_gauss = PinnAcousticSource::from_domain_source(&gauss_source, center_time + 2.0 * tau)
+        .expect("adapt gaussian pulse past peak");
+    assert!(
+        pinn_gauss.amplitude > 2.7,
+        "expected peak amplitude near 3.0 for Gaussian pulse sampled past peak, got {}",
+        pinn_gauss.amplitude
+    );
+
+    // Multi-cycle LinearChirp (1 -> 5 MHz over 100 us, ~300 cycles):
+    // fixed 256 samples would alias below Nyquist; adaptive sampling recovers ~2.0.
+    let chirp = Arc::new(LinearChirp::new(MHZ_TO_HZ, 5.0 * MHZ_TO_HZ, 100.0e-6, 2.0));
+    let chirp_source = PointSource::new((0.0, 0.0, 0.0), chirp);
+    let pinn_chirp =
+        PinnAcousticSource::from_domain_source(&chirp_source, 50.0e-6).expect("adapt chirp");
+    assert!(
+        pinn_chirp.amplitude > 1.8,
+        "expected peak amplitude near 2.0 for linear chirp, got {}",
+        pinn_chirp.amplitude
+    );
+}

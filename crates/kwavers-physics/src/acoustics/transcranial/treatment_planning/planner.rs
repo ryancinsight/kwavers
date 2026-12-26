@@ -115,7 +115,8 @@ impl TreatmentPlanner {
         let acoustic_field = self.simulate_acoustic_field(&transducer_setup)?;
 
         // Step 4: Calculate thermal response
-        let temperature_field = Self::calculate_thermal_response(&acoustic_field)?;
+        let temperature_field =
+            Self::calculate_thermal_response(&acoustic_field, transducer_spec.frequency)?;
 
         // Step 5: Validate safety constraints
         Self::validate_safety(
@@ -125,7 +126,8 @@ impl TreatmentPlanner {
         )?;
 
         // Step 6: Estimate treatment time
-        let treatment_time = Self::estimate_treatment_time(targets, &acoustic_field);
+        let treatment_time =
+            Self::estimate_treatment_time(targets, &acoustic_field, transducer_spec.frequency);
 
         Ok(TranscranialTreatmentPlan {
             patient_id: patient_id.to_owned(),

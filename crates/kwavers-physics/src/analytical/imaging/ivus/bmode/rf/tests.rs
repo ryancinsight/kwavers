@@ -25,7 +25,7 @@ fn ivus_polar_bmode_rf_matches_two_way_attenuation_and_ring() {
     .unwrap();
 
     assert_eq!(rf[0], 4.0 + 0.10);
-    let alpha = 3.0 * 100.0 / 8.686;
+    let alpha = 3.0 * 100.0 * kwavers_core::constants::acoustic_parameters::DB_TO_NP;
     let expected = 4.0 * (-2.0_f64 * alpha * 20.0 * 0.55e-3).exp()
         + 0.10 * (-(0.55e-3_f64 / 0.22e-3_f64).powi(2)).exp();
     assert!((rf[1] - expected).abs() < 1.0e-12);

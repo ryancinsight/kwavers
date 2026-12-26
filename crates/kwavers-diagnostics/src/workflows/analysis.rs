@@ -1,6 +1,6 @@
 use super::results::{DiagnosticRecommendation, DiagnosticUrgency};
 use kwavers_core::error::KwaversResult;
-use kwavers_imaging::fusion::FusedImageResult;
+
 use leto::Array3;
 use std::collections::HashMap;
 use std::hash::BuildHasher;
@@ -107,7 +107,7 @@ pub fn generate_diagnostic_recommendations<S: BuildHasher>(
         recommendations.push(DiagnosticRecommendation {
             finding: "High suspicion of tissue abnormality requiring immediate attention"
                 .to_owned(),
-            confidence: f64::min(75.0 + diagnostic_score * 0.5, 98.0),
+            confidence: None,
             recommendations: vec![
                 "Urgent biopsy recommended within 1-2 weeks".to_owned(),
                 "Consider MRI or PET-CT for staging".to_owned(),
@@ -122,7 +122,7 @@ pub fn generate_diagnostic_recommendations<S: BuildHasher>(
         // Moderate suspicion case
         recommendations.push(DiagnosticRecommendation {
             finding: "Moderate tissue abnormalities detected - requires monitoring".to_owned(),
-            confidence: f64::min(65.0 + diagnostic_score * 0.75, 85.0),
+            confidence: None,
             recommendations: vec![
                 "Biopsy recommended within 4-6 weeks".to_owned(),
                 "Schedule follow-up imaging in 3 months".to_owned(),
@@ -136,7 +136,7 @@ pub fn generate_diagnostic_recommendations<S: BuildHasher>(
         // Low suspicion case
         recommendations.push(DiagnosticRecommendation {
             finding: "Minor tissue variations detected - low suspicion".to_owned(),
-            confidence: f64::min(80.0 + diagnostic_score, 92.0),
+            confidence: None,
             recommendations: vec![
                 "Continue routine screening schedule".to_owned(),
                 "Annual follow-up imaging recommended".to_owned(),
@@ -146,56 +146,18 @@ pub fn generate_diagnostic_recommendations<S: BuildHasher>(
             evidence,
         });
     } else {
-        // Normal case
+        // No threshold crossed
         recommendations.push(DiagnosticRecommendation {
-            finding: "No significant abnormalities detected - normal findings".to_owned(),
-            confidence: 95.0,
+            finding: "No synthetic rule threshold crossed".to_owned(),
+            confidence: None,
             recommendations: vec![
                 "Continue routine screening schedule".to_owned(),
                 "Annual follow-up as per standard protocol".to_owned(),
             ],
             urgency: DiagnosticUrgency::Normal,
-            evidence: vec![
-                "Homogeneous tissue appearance across all modalities".to_owned(),
-                "All quantitative parameters within normal ranges".to_owned(),
-                "No concerning patterns detected".to_owned(),
-            ],
+            evidence,
         });
     }
 
     Ok(recommendations)
-}
-
-#[must_use]
-pub fn calculate_confidence_score<S: BuildHasher>(
-    fused_result: &FusedImageResult,
-    tissue_properties: &HashMap<String, Array3<f64>, S>,
-) -> f64 {
-    // Calculate overall confidence based on multiple factors
-    let mut confidence = 80.0; // Base confidence
-
-    // Quality factor - handle empty collections
-    if !fused_result.modality_quality.is_empty() {
-        let avg_quality = fused_result.modality_quality.values().sum::<f64>()
-            / fused_result.modality_quality.len() as f64;
-        if avg_quality.is_finite() {
-            confidence += (avg_quality - 0.5) * 10.0; // ±10 based on quality
-        }
-    }
-
-    // Fusion confidence factor - handle empty collections
-    if fused_result.confidence_map.size() > 0 {
-        let avg_confidence = fused_result.confidence_map.iter().sum::<f64>()
-            / fused_result.confidence_map.size() as f64;
-        if avg_confidence.is_finite() {
-            confidence += avg_confidence * 5.0; // ±5 based on fusion confidence
-        }
-    }
-
-    // Tissue property consistency factor
-    if tissue_properties.contains_key("tissue_classification") {
-        confidence += 5.0; // Bonus for having tissue classification
-    }
-
-    confidence.clamp(0.0, 100.0)
 }

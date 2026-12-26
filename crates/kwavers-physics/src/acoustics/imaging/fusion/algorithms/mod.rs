@@ -100,6 +100,8 @@ impl MultiModalFusion {
         let registered_data = RegisteredModality {
             data: ultrasound_data.clone(),
             quality_score,
+            spacing: None,
+            origin: None,
         };
 
         self.registered_data
@@ -118,6 +120,8 @@ impl MultiModalFusion {
         let registered_data = RegisteredModality {
             data: reconstructed_image.clone(),
             quality_score: quality::compute_pa_quality(reconstructed_image),
+            spacing: None,
+            origin: None,
         };
 
         self.registered_data
@@ -136,6 +140,8 @@ impl MultiModalFusion {
         let registered_data = RegisteredModality {
             data: elasticity_map.shear_modulus.clone(),
             quality_score: quality::compute_elastography_quality(elasticity_map),
+            spacing: None,
+            origin: None,
         };
 
         self.registered_data
@@ -164,12 +170,45 @@ impl MultiModalFusion {
         let registered_data = RegisteredModality {
             data: optical_intensity.clone(),
             quality_score: quality::compute_optical_quality(optical_intensity, wavelength),
+            spacing: None,
+            origin: None,
         };
 
         self.registered_data.insert(
             format!("optical_{}nm", (wavelength * 1e9) as usize),
             registered_data,
         );
+        Ok(())
+    }
+
+    /// Attach physical voxel spacing and origin (in metres) to a registered modality.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`KwaversError::InvalidInput`] if the modality is not registered,
+    /// any spacing component is non-finite or non-positive, or any origin
+    /// component is non-finite.
+    pub fn set_modality_geometry(
+        &mut self,
+        modality_name: &str,
+        spacing: [f64; 3],
+        origin: [f64; 3],
+    ) -> KwaversResult<()> {
+        if spacing.iter().any(|&s| !s.is_finite() || s <= 0.0) {
+            return Err(KwaversError::InvalidInput(format!(
+                "Modality spacing must be finite and positive, got {spacing:?}"
+            )));
+        }
+        if origin.iter().any(|&o| !o.is_finite()) {
+            return Err(KwaversError::InvalidInput(format!(
+                "Modality origin must be finite, got {origin:?}"
+            )));
+        }
+        let modality = self.registered_data.get_mut(modality_name).ok_or_else(|| {
+            KwaversError::InvalidInput(format!("Modality {modality_name} is not registered"))
+        })?;
+        modality.spacing = Some(spacing);
+        modality.origin = Some(origin);
         Ok(())
     }
 

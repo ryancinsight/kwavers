@@ -13,7 +13,7 @@ use leto::Array3;
 /// # Algorithm
 ///
 /// 1. For each voxel, read A₁ (fundamental) and A₂ (second-harmonic).
-/// 2. If A₁ ≥ 1e-12 m, compute β_s = 2 A₂ c_s / (ω A₁² z).
+/// 2. If A₁ ≥ 1e-12 m, compute β_s = 8 A₂ / (k_s² A₁² z).
 /// 3. Clamp B/A = 2(β_s−1) to [0, 20] (physiological range).
 /// 4. Compute Landau constant A_L = μ(4β_s − 3) and derive A, B, C, D.
 /// 5. SNR-based estimation uncertainty: σ ≈ (10/SNR) clamped to [0.1, 5.0].

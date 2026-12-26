@@ -51,6 +51,8 @@ fn test_weighted_average_fusion_two_modalities() {
         types::RegisteredModality {
             data: Array3::from_elem(shape, 4.0),
             quality_score: 0.8,
+            spacing: None,
+            origin: None,
         },
     );
 
@@ -97,6 +99,8 @@ fn test_weighted_average_fusion_three_modalities() {
         types::RegisteredModality {
             data: Array3::from_elem(shape, 2.0),
             quality_score: 0.85,
+            spacing: None,
+            origin: None,
         },
     );
 
@@ -105,6 +109,8 @@ fn test_weighted_average_fusion_three_modalities() {
         types::RegisteredModality {
             data: Array3::from_elem(shape, 3.0),
             quality_score: 0.75,
+            spacing: None,
+            origin: None,
         },
     );
 
@@ -155,4 +161,66 @@ fn test_fusion_insufficient_modalities() {
         .unwrap();
     let result = fusion.fuse();
     assert_rejects(result, "At least two modalities");
+}
+
+#[test]
+fn test_fusion_uses_reference_modality_geometry_all_methods() {
+    let shape = [3, 2, 2];
+    let spacing = [0.5e-3, 1.0e-3, 2.0e-3];
+    let origin = [-1.0e-3, 2.0e-3, 0.25e-3];
+    let expected = registration::generate_coordinate_arrays_with_origin(shape, spacing, origin);
+
+    let methods = [
+        ImagingFusionMethod::WeightedAverage,
+        ImagingFusionMethod::FeatureBased,
+        ImagingFusionMethod::Probabilistic,
+        ImagingFusionMethod::DeepFusion,
+        ImagingFusionMethod::MaximumLikelihood,
+        ImagingFusionMethod::MaximumIntensity,
+        ImagingFusionMethod::MinimumIntensity,
+        ImagingFusionMethod::PCA,
+    ];
+
+    for method in methods {
+        let mut config = FusionConfig::default();
+        config.fusion_method = method;
+        let mut fusion = MultiModalFusion::new(config);
+
+        let a = Array3::from_shape_vec(shape, (0..12).map(|i| 1.0 + i as f64).collect()).unwrap();
+        let b =
+            Array3::from_shape_vec(shape, (0..12).map(|i| 2.0 + 0.5 * i as f64).collect()).unwrap();
+        fusion.register_photoacoustic(&a).unwrap();
+        fusion.register_ultrasound(&b).unwrap();
+        // "photoacoustic" sorts before "ultrasound", so it is the reference modality.
+        fusion
+            .set_modality_geometry("photoacoustic", spacing, origin)
+            .unwrap();
+
+        let result = fusion.fuse().unwrap();
+        assert_eq!(result.coordinates, expected, "method {method:?}");
+    }
+}
+
+#[test]
+fn test_set_modality_geometry_validation() {
+    let mut fusion = MultiModalFusion::new(FusionConfig::default());
+    fusion
+        .register_ultrasound(&Array3::from_elem([2, 2, 2], 1.0))
+        .unwrap();
+
+    assert!(fusion
+        .set_modality_geometry("missing", [1e-3, 1e-3, 1e-3], [0.0, 0.0, 0.0])
+        .is_err());
+    assert!(fusion
+        .set_modality_geometry("ultrasound", [0.0, 1e-3, 1e-3], [0.0, 0.0, 0.0])
+        .is_err());
+    assert!(fusion
+        .set_modality_geometry("ultrasound", [-1e-3, 1e-3, 1e-3], [0.0, 0.0, 0.0])
+        .is_err());
+    assert!(fusion
+        .set_modality_geometry("ultrasound", [f64::NAN, 1e-3, 1e-3], [0.0, 0.0, 0.0])
+        .is_err());
+    assert!(fusion
+        .set_modality_geometry("ultrasound", [1e-3, 1e-3, 1e-3], [f64::INFINITY, 0.0, 0.0])
+        .is_err());
 }

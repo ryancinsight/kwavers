@@ -20,6 +20,7 @@ pub mod fk_migration;
 pub mod neural;
 pub mod orchestrator;
 pub mod plane_wave_compounding;
+pub mod quality;
 pub mod results;
 pub mod simulation;
 pub mod state;
@@ -58,9 +59,30 @@ mod tests {
         };
         let mut workflow = ClinicalWorkflowOrchestrator::new(config).unwrap();
 
-        let result = workflow.execute_examination("patient_001").unwrap();
-        assert_eq!(result.patient_id, "patient_001");
-        assert!(result.confidence_score >= 0.0 && result.confidence_score <= 100.0);
+        let result = workflow.execute_examination("synthetic_001").unwrap();
+        assert_eq!(result.patient_id, "synthetic_001");
+        assert_eq!(result.confidence_score, None);
+        assert!(result
+            .diagnostic_recommendations
+            .iter()
+            .all(|r| r.confidence.is_none()));
+        assert_eq!(result.performance_metrics.gpu_utilization, None);
+        assert_eq!(result.performance_metrics.memory_usage_mb, None);
+        assert_eq!(result.quality_metrics.ultrasound_snr_db, None);
+        assert_eq!(result.quality_metrics.pa_normalized_peak_span, Some(1.));
+        assert!(result
+            .quality_metrics
+            .youngs_modulus_span_pa
+            .is_some_and(|width| width > 0.));
+        assert!(
+            result
+                .performance_metrics
+                .stage_times
+                .values()
+                .copied()
+                .sum::<std::time::Duration>()
+                <= result.performance_metrics.total_time
+        );
         assert!(!result.diagnostic_recommendations.is_empty());
     }
 

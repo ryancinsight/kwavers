@@ -66,11 +66,14 @@ pub fn run(req: &SimulationRunRequest<'_>) -> KwaversResult<SimulationRunResult>
             )
         };
 
+    // Solid grain modulus (soft-tissue reference ~2.5 GPa; always >= K_b).
+    const SOFT_TISSUE_GRAIN_BULK_MODULUS: f64 = 2.5e9;
     let material = PoroelasticMaterial {
         porosity,
         solid_density: rho_solid,
         fluid_density,
-        solid_bulk_modulus: k_frame * (1.0 - porosity),
+        solid_bulk_modulus: k_frame.max(SOFT_TISSUE_GRAIN_BULK_MODULUS),
+        frame_bulk_modulus: k_frame,
         fluid_bulk_modulus,
         shear_modulus: lame_mu,
         permeability,
@@ -138,6 +141,7 @@ mod tests {
             grid_source: GridSource::default(),
             sensor_mask: None,
             transducer_ordered_indices: None,
+            sensor_directivity: None,
             record_modes: Vec::new(),
             record_start_index: 0,
             transducers_for_rs: &[],

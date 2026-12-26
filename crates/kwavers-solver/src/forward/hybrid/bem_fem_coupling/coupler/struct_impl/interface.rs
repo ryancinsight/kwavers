@@ -2,7 +2,6 @@
 
 use kwavers_core::error::KwaversResult;
 use kwavers_math::fft::Complex64;
-use kwavers_mesh::tetrahedral::TetrahedralMesh;
 
 use super::BemFemCoupler;
 
@@ -58,57 +57,5 @@ impl BemFemCoupler {
             }
         }
         Ok(())
-    }
-
-    /// Extract BEM solution at the coupling interface elements.
-    ///
-    /// # Errors
-    /// Returns `Err` when a BEM interface element index exceeds the boundary
-    /// value slice length.
-    pub(super) fn extract_bem_interface(
-        &self,
-        bem_boundary_values: &[Complex64],
-    ) -> KwaversResult<Vec<Complex64>> {
-        let mut interface_values = Vec::new();
-        for &bem_element_idx in &self.interface.bem_interface_elements {
-            let value = bem_boundary_values.get(bem_element_idx).ok_or_else(|| {
-                kwavers_core::error::KwaversError::InvalidInput(format!(
-                    "BEM interface element index {} out of bounds (len {})",
-                    bem_element_idx,
-                    (bem_boundary_values.len())
-                ))
-            })?;
-            interface_values.push(*value);
-        }
-        Ok(interface_values)
-    }
-
-    /// Apply BEM interface values to the FEM boundary with relaxation.
-    ///
-    /// Returns the maximum pointwise residual `max_i |new_i − old_i|`.
-    ///
-    /// # Errors
-    /// Always returns `Ok`; signature matches the error-propagation chain.
-    pub(super) fn apply_to_fem_boundary(
-        &self,
-        bem_values: &[Complex64],
-        fem_field: &mut [Complex64],
-        _fem_mesh: &TetrahedralMesh,
-    ) -> KwaversResult<f64> {
-        let mut max_residual: f64 = 0.0;
-        for (i, &bem_value) in bem_values.iter().enumerate() {
-            if i < (self.interface.fem_interface_nodes.len()) {
-                let fem_node_idx = self.interface.fem_interface_nodes[i];
-                if fem_node_idx < (fem_field.len()) {
-                    let current_value = fem_field[fem_node_idx];
-                    let new_value = self.config.relaxation_factor * bem_value
-                        + (1.0 - self.config.relaxation_factor) * current_value;
-                    let residual = (new_value - current_value).norm();
-                    max_residual = max_residual.max(residual);
-                    fem_field[fem_node_idx] = new_value;
-                }
-            }
-        }
-        Ok(max_residual)
     }
 }

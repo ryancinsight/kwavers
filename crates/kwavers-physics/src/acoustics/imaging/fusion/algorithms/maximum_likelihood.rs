@@ -195,7 +195,8 @@ pub(crate) fn fuse_maximum_likelihood(
         uncertainty_map: Some(uncertainty_map),
         registration_transforms,
         modality_quality,
-        coordinates: registration::generate_coordinate_arrays(
+        coordinates: super::registration::fused_coordinates_from_modality(
+            reference_modality,
             target_dims,
             fusion.config.output_resolution,
         ),

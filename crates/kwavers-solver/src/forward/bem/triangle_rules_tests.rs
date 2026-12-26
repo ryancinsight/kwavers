@@ -1,7 +1,7 @@
 use super::*;
 use crate::forward::bem::geometry::{add, cross, dot, scale, sub, triangle_characteristic_length};
 use crate::forward::bem::integrals::{element_moments, Admissibility};
-use crate::forward::bem::quadrature::integrate_shape_weighted;
+use crate::forward::bem::quadrature::{integrate_shape_weighted, TRIANGLE_7PT};
 use kwavers_math::fft::Complex64;
 
 const DEGREES: [usize; 6] = [5, 6, 8, 10, 12, 14];
@@ -57,10 +57,16 @@ fn ladder_follows_the_error_model() {
             "{degree}: {limit} vs {model}"
         );
     }
-    assert_eq!(rule_for_phase(0.0).len(), 7);
-    assert_eq!(rule_for_phase(2.4).len(), 16);
-    assert_eq!(rule_for_phase(MAX_RULE_PHASE).len(), MAX_RULE_POINTS);
-    assert_eq!(rule_for_phase(1e3).len(), MAX_RULE_POINTS);
+    assert_eq!(rule_for_phase(0.0, SEVEN_POINT_NEEDLE_PHASE).len(), 7);
+    assert_eq!(rule_for_phase(2.4, SEVEN_POINT_NEEDLE_PHASE).len(), 16);
+    assert_eq!(
+        rule_for_phase(MAX_RULE_PHASE, SEVEN_POINT_NEEDLE_PHASE).len(),
+        MAX_RULE_POINTS
+    );
+    assert_eq!(
+        rule_for_phase(1e3, SEVEN_POINT_NEEDLE_PHASE).len(),
+        MAX_RULE_POINTS
+    );
 }
 
 /// Triangles of every shape a mesh may hold: the skewed test triangle,
@@ -103,6 +109,7 @@ fn plane_wave_error(nodes: [[f64; 3]; 3], phase: f64, rule: &[QuadPoint]) -> f64
         ratio: 0.0,
         max_depth: 4,
         wavenumber: 1e6,
+        ..Admissibility::STANDARD
     };
     let k = phase / diameter;
     directions
@@ -139,4 +146,64 @@ fn every_rung_meets_the_tolerance_at_its_phase_limit() {
     }
     let fixed = plane_wave_error(shapes()[0], 2.4, LADDER[0].1);
     assert!(fixed > 1e-4, "7-point rule at k·D = 2.4: {fixed:.2e}");
+}
+
+/// Triangles beyond [`shapes`]: right-angled with legs 1 and 0.5, a tall
+/// isosceles triangle on a base of 0.7, an obtuse sliver and needles with
+/// a short base.
+fn more_shapes() -> [[[f64; 3]; 3]; 5] {
+    [
+        [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.5, 0.0]],
+        [[0.0, 0.0, 0.0], [0.7, 0.0, 0.0], [0.35, 1.0, 0.0]],
+        [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.5, 0.05, 0.0]],
+        [[0.0, 0.0, 0.0], [0.08, 0.0, 0.0], [0.04, 1.0, 0.0]],
+        [[0.0, 0.0, 0.0], [0.002, 0.0, 0.0], [0.001, 1.0, 0.3]],
+    ]
+}
+
+/// Each shape takes the 7-point rule up to its own limit and meets the
+/// tolerance there (largest 9.0e-6 over 400 random triangles, kwavers
+/// #1921). Equilateral and skewed triangles reach the model's full-tolerance
+/// limit 1.296 (8.4e-6 there), which the shape-blind rung stopped at 1.155;
+/// needles keep 1.155.
+#[test]
+fn seven_point_limit_follows_the_shape() {
+    for nodes in shapes().into_iter().chain(more_shapes()) {
+        let limit = seven_point_phase(nodes);
+        assert!(
+            (SEVEN_POINT_NEEDLE_PHASE..=SEVEN_POINT_MODEL_PHASE).contains(&limit),
+            "{nodes:?}: {limit}"
+        );
+        let err = plane_wave_error(nodes, limit, &TRIANGLE_7PT);
+        assert!(
+            err <= PHASE_TOLERANCE,
+            "{nodes:?} at k·D = {limit}: {err:.2e}"
+        );
+    }
+    let [skewed, equilateral, ..] = shapes();
+    assert_eq!(seven_point_phase(equilateral), SEVEN_POINT_MODEL_PHASE);
+    assert_eq!(seven_point_phase(skewed), SEVEN_POINT_MODEL_PHASE);
+    let needle = more_shapes()[4];
+    assert!(seven_point_phase(needle) < 1.001 * SEVEN_POINT_NEEDLE_PHASE);
+}
+
+/// An element integral on an equilateral triangle at k·D = 1.25 (about five
+/// elements per wavelength) takes the 7-point rule: 7 kernel evaluations,
+/// where the shape-blind rung took the 12-point degree-6 rule from
+/// k·D = 1.155 on (kwavers #1918 cost 1.3–1.8× assembly time in that band).
+#[test]
+fn well_shaped_elements_keep_the_seven_point_rule() {
+    let nodes = shapes()[1];
+    let k = 1.25;
+    let mut calls = 0;
+    let [_] = element_moments(
+        |_| {
+            calls += 1;
+            [Complex64::new(1.0, 0.0)]
+        },
+        nodes,
+        [0.3, 0.2, 10.0],
+        Admissibility::STANDARD.at_wavenumber(k),
+    );
+    assert_eq!(calls, 7);
 }

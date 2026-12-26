@@ -84,6 +84,14 @@ pub struct MonolithicCoupler {
     /// steps so the Arnoldi basis is allocated once per system dimension.
     pub(super) krylov_workspace: Option<KrylovWorkspace<f64>>,
 
+    /// Pre-allocated previous-step (`p^{n-1}`) pressure snapshot for the
+    /// implicit second-order acoustic wave residual
+    /// `(p^{n+1} - 2p^n + p^{n-1}) - Δt²c²∇²p^{n+1} - Δt·Γ·μ_a·I = 0` (#1402).
+    ///
+    /// `None` on the first coupled step (or after a grid-shape change), which
+    /// corresponds to starting from rest (`p^{n-1} = p^n`, zero initial `∂p/∂t`).
+    pub(super) pressure_prev2: Option<Array3<f64>>,
+
     /// Grid cell spacings `(dx, dy, dz)` in metres from the active solve grid.
     pub(super) grid_spacing: (f64, f64, f64),
 }

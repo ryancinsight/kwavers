@@ -3,6 +3,7 @@
 //! Split by concern:
 //! - [`creation`]     — solver construction and defaults
 //! - [`direction`]    — forward/backward absorption per axial step
+//! - [`backward_gain`] — band-limited backward absorption compensation
 //! - [`beam`]         — Gaussian beam propagation (Tier 1 fast + Tier 3 comprehensive)
 //! - [`conservation`] — energy/momentum conservation diagnostics
 //! - [`solve_api`]    — `solve(n)` API invariants (zero steps, counter, bounds, parity)
@@ -10,6 +11,7 @@
 //! - [`advanced`]     — sponge, broadband, and inhomogeneous-medium variants
 
 mod advanced;
+mod backward_gain;
 mod beam;
 mod conservation;
 mod creation;

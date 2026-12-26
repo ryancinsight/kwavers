@@ -89,12 +89,24 @@ impl Simulation {
             &self.grid.inner,
             self.sensor.as_ref(),
             self.transducer_sensor.as_ref(),
-        );
+        )
+        .map_err(kwavers_error_to_py)?;
 
         let transducer_ordered_indices = self
             .transducer_sensor
             .as_ref()
             .map(|ts| Simulation::create_transducer_ordered_indices(&self.grid.inner, &ts.inner));
+
+        let active_sensor_count = match transducer_ordered_indices {
+            Some(ref indices) => indices.len(),
+            None => sensor_mask.iter().filter(|&&v| v).count(),
+        };
+        let sensor_directivity = match self.sensor.as_ref() {
+            Some(s) => s
+                .build_directivities(active_sensor_count)
+                .map_err(kwavers_error_to_py)?,
+            None => None,
+        };
 
         // ── Config references (moved from config builders, no clone) ────────
         // ── Extract transducer refs for RS solver ───────────────────────────
@@ -129,6 +141,7 @@ impl Simulation {
             grid_source,
             sensor_mask: Some(sensor_mask),
             transducer_ordered_indices,
+            sensor_directivity,
             record_modes,
             record_start_index,
             transducers_for_rs: &kwavers_transducers,

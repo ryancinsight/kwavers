@@ -16,6 +16,8 @@ fn test_maximum_likelihood_fusion_monotonicity() {
         RegisteredModality {
             data: Array3::from_elem(shape, 2.0),
             quality_score: 0.99, // Should have low variance initially
+            spacing: None,
+            origin: None,
         },
     );
 
@@ -24,6 +26,8 @@ fn test_maximum_likelihood_fusion_monotonicity() {
         RegisteredModality {
             data: Array3::from_elem(shape, 10.0),
             quality_score: 0.01, // High variance
+            spacing: None,
+            origin: None,
         },
     );
 

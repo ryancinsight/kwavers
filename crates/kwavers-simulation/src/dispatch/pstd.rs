@@ -256,6 +256,14 @@ pub(crate) fn prepare_solver(
                         embed_leto3(uz, padded_shape, offset),
                     )
                 }),
+                dp0dt: req.grid_source.dp0dt.as_ref().map(|rate| {
+                    kwavers_source::InitialPressureRate {
+                        dp0dt: embed_leto3(&rate.dp0dt, padded_shape, offset),
+                        rho0: rate.rho0,
+                        c0: rate.c0,
+                        stagger_half_step: rate.stagger_half_step,
+                    }
+                }),
                 p_mask: req
                     .grid_source
                     .p_mask
@@ -323,6 +331,10 @@ pub(crate) fn prepare_solver(
 
     for source in sources {
         SolverTrait::add_source(&mut solver, source)?;
+    }
+
+    if let Some(ref directivities) = req.sensor_directivity {
+        solver.set_sensor_directivity(directivities)?;
     }
 
     Ok((solver, sim_grid))

@@ -15,6 +15,8 @@ fn test_pca_fusion_uses_first_principal_component_for_correlated_modalities() {
         RegisteredModality {
             data: Array3::from_shape_vec(shape, vec![1.0, 2.0, 3.0, 4.0]).unwrap(),
             quality_score: 0.6,
+            spacing: None,
+            origin: None,
         },
     );
     fusion.registered_data.insert(
@@ -22,6 +24,8 @@ fn test_pca_fusion_uses_first_principal_component_for_correlated_modalities() {
         RegisteredModality {
             data: Array3::from_shape_vec(shape, vec![3.0, 4.0, 5.0, 6.0]).unwrap(),
             quality_score: 0.8,
+            spacing: None,
+            origin: None,
         },
     );
 
@@ -53,6 +57,8 @@ fn test_pca_fusion_selects_dominant_variance_modality() {
         RegisteredModality {
             data: Array3::from_elem(shape, 10.0),
             quality_score: 0.1,
+            spacing: None,
+            origin: None,
         },
     );
     fusion.registered_data.insert(
@@ -60,6 +66,8 @@ fn test_pca_fusion_selects_dominant_variance_modality() {
         RegisteredModality {
             data: Array3::from_shape_vec(shape, vec![0.0, 2.0, 4.0, 6.0]).unwrap(),
             quality_score: 0.9,
+            spacing: None,
+            origin: None,
         },
     );
 
@@ -88,6 +96,8 @@ fn test_pca_fusion_rejects_nonfinite_data() {
         RegisteredModality {
             data: Array3::from_shape_vec(shape, vec![1.0, 2.0]).unwrap(),
             quality_score: 0.5,
+            spacing: None,
+            origin: None,
         },
     );
     fusion.registered_data.insert(
@@ -95,6 +105,8 @@ fn test_pca_fusion_rejects_nonfinite_data() {
         RegisteredModality {
             data: Array3::from_shape_vec(shape, vec![1.0, f64::NAN]).unwrap(),
             quality_score: 0.5,
+            spacing: None,
+            origin: None,
         },
     );
 

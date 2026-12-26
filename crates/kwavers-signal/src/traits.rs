@@ -55,7 +55,16 @@ pub trait Signal: kwavers_core::ComponentBase {
     /// Get the instantaneous frequency at time t
     fn frequency(&self, t: f64) -> f64;
 
-    /// Get the instantaneous phase at time t
+    /// Get the signal phase at time `t` (radians).
+    ///
+    /// Note: concrete implementors currently follow two conventions:
+    /// - Continuous waveforms and pulses (`SineWave`, `ToneBurst`, `GaussianPulse`,
+    ///   `RectangularPulse`, `PulseTrain`) return their constant carrier phase offset φ.
+    /// - Frequency sweeps and `TimeVaryingSignal` return the accumulated instantaneous
+    ///   phase `2π ∫ f(τ) dτ` (and `0.0` outside finite sweep support).
+    ///
+    /// Callers that need the peak amplitude of a signal must sample `amplitude(t)` over
+    /// the signal's active support rather than solving `sin(2π f t + phase) = 1`.
     fn phase(&self, t: f64) -> f64;
 
     /// Get the signal amplitude at a typed SI [`aequitas::systems::si::quantities::Time`].

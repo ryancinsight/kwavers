@@ -128,7 +128,22 @@ fn reject_unsupported_dg_features(req: &SimulationRunRequest<'_>) -> KwaversResu
     if req.pml.is_some() {
         unsupported.push("PML boundaries");
     }
-    if req.nonlinear.as_ref().is_some_and(|n| n.alpha_coeff > 0.0) {
+    let medium_absorbs = if req.medium.is_homogeneous() {
+        let (x, y, z) = req.grid.indices_to_coordinates(0, 0, 0);
+        let coefficient = req.medium.alpha_coefficient(x, y, z, req.grid).into_base();
+        coefficient > 0.0 || !coefficient.is_finite()
+    } else {
+        (0..req.grid.nx).any(|i| {
+            (0..req.grid.ny).any(|j| {
+                (0..req.grid.nz).any(|k| {
+                    let (x, y, z) = req.grid.indices_to_coordinates(i, j, k);
+                    let coefficient = req.medium.alpha_coefficient(x, y, z, req.grid).into_base();
+                    coefficient > 0.0 || !coefficient.is_finite()
+                })
+            })
+        })
+    };
+    if req.nonlinear.as_ref().is_some_and(|n| n.alpha_coeff > 0.0) || medium_absorbs {
         unsupported.push("absorption");
     }
     if gs.p_mask.is_some() {
@@ -149,6 +164,9 @@ fn reject_unsupported_dg_features(req: &SimulationRunRequest<'_>) -> KwaversResu
     if gs.u0.is_some() {
         unsupported.push("u0");
     }
+    if gs.dp0dt.is_some() {
+        unsupported.push("dp0dt");
+    }
     if unsupported.is_empty() {
         Ok(())
     } else {
@@ -158,5 +176,70 @@ fn reject_unsupported_dg_features(req: &SimulationRunRequest<'_>) -> KwaversResu
              SolverType::PSTD or SolverType::FDTD instead",
             unsupported.join(", ")
         )))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kwavers_grid::Grid;
+    use kwavers_medium::HomogeneousMedium;
+    use kwavers_solver::config::{FftBackend, SolverType};
+    use kwavers_solver::forward::fdtd::config::KSpaceCorrectionMode;
+    use kwavers_solver::forward::pstd::config::CompatibilityMode;
+    use kwavers_source::GridSource;
+
+    fn make_req<'a>(
+        grid: &'a Grid,
+        medium: &'a dyn kwavers_medium::Medium,
+    ) -> SimulationRunRequest<'a> {
+        SimulationRunRequest {
+            grid,
+            medium,
+            time_steps: 1,
+            dt: 1e-8,
+            solver_type: SolverType::DG,
+            fft_backend: FftBackend::default(),
+            pml: None,
+            helmholtz: None,
+            nonlinear: None,
+            thermal: None,
+            poroelastic: None,
+            compatibility_mode: CompatibilityMode::Optimal,
+            kspace_correction: KSpaceCorrectionMode::default(),
+            axisymmetric: false,
+            grid_source: GridSource::default(),
+            sensor_mask: None,
+            transducer_ordered_indices: None,
+            sensor_directivity: None,
+            record_modes: Vec::new(),
+            record_start_index: 0,
+            transducers_for_rs: &[],
+            elastic_velocity_source: None,
+            elastic_ivp_axis: None,
+        }
+    }
+
+    #[test]
+    fn dg_rejects_absorbing_homogeneous_medium() {
+        let grid = Grid::new(4, 4, 4, 1e-3, 1e-3, 1e-3).expect("grid");
+        let medium = HomogeneousMedium::new(1000.0, 1500.0, 0.0, 0.0, &grid);
+        let req = make_req(&grid, &medium);
+        let err = reject_unsupported_dg_features(&req).expect_err("must reject absorption");
+        assert!(
+            matches!(err, KwaversError::FeatureNotAvailable(ref msg) if msg.contains("absorption")),
+            "unexpected error: {err:?}"
+        );
+    }
+
+    #[test]
+    fn dg_accepts_lossless_homogeneous_medium() {
+        let grid = Grid::new(4, 4, 4, 1e-3, 1e-3, 1e-3).expect("grid");
+        let mut medium = HomogeneousMedium::new(1000.0, 1500.0, 0.0, 0.0, &grid);
+        medium
+            .set_acoustic_properties(0.0, 1.0, 0.0)
+            .expect("zero absorption");
+        let req = make_req(&grid, &medium);
+        reject_unsupported_dg_features(&req).expect("lossless homogeneous should pass");
     }
 }

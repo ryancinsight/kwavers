@@ -30,6 +30,16 @@ impl SensorRecorder {
         self.next_step
     }
 
+    /// Returns `true` if the next pressure update will store per-sensor
+    /// pressure values (pressure buffer allocated, at least one sensor, and
+    /// buffer not yet saturated at `expected_steps`).
+    #[must_use]
+    pub fn will_record_pressure(&self) -> bool {
+        self.pressure.is_some()
+            && !self.sensor_indices.is_empty()
+            && self.next_step < self.expected_steps
+    }
+
     // ── Pressure extraction ──────────────────────────────────────────────────
 
     /// Clone the full recorded pressure buffer `(n_sensors, expected_steps)`.

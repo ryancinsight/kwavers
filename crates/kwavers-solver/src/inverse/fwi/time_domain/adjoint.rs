@@ -265,6 +265,7 @@ impl FwiProcessor {
         Ok(GridSource {
             p0: None,
             u0: None,
+            dp0dt: None,
             p_mask: Some(p_mask),
             p_signal: Some(p_signal),
             p_mode: SourceMode::Additive,

@@ -142,6 +142,125 @@ impl LossScales {
     }
 }
 
+/// Sample boundary points `(x, y, z, t)` on the actual surface of `geometry`
+/// over the time window `[t_lo, t_hi]` (#1472).
+///
+/// For `Geometry3D::MultiRegion`, recursively samples each sub-region's true
+/// boundary and drops points that fall on/inside another sub-region so interior
+/// shared interfaces are not forced to `u = 0`.
+fn sample_geometry_boundary_points(
+    geometry: &crate::inverse::pinn::ml::wave_equation_3d::geometry::Geometry3D,
+    n_bc_per_face: usize,
+    t_samples: usize,
+    t_lo: f32,
+    t_hi: f32,
+    rng: &mut ChaCha8Rng,
+) -> (Vec<f32>, Vec<f32>, Vec<f32>, Vec<f32>) {
+    use crate::inverse::pinn::ml::wave_equation_3d::geometry::Geometry3D;
+
+    match geometry {
+        Geometry3D::Spherical {
+            x_center,
+            y_center,
+            z_center,
+            radius,
+        } => {
+            let total = n_bc_per_face * 6;
+            let mut bx = Vec::with_capacity(total);
+            let mut by = Vec::with_capacity(total);
+            let mut bz = Vec::with_capacity(total);
+            let mut bt = Vec::with_capacity(total);
+            for _ in 0..total {
+                let u: f64 = rng.gen_range(-1.0..=1.0);
+                let phi: f64 = rng.gen_range(0.0..std::f64::consts::TAU);
+                let s = (1.0 - u * u).max(0.0).sqrt();
+                let (sin_p, cos_p) = phi.sin_cos();
+                bx.push((x_center + radius * s * cos_p) as f32);
+                by.push((y_center + radius * s * sin_p) as f32);
+                bz.push((z_center + radius * u) as f32);
+                bt.push(t_lo + rng.gen::<f32>() * (t_hi - t_lo));
+            }
+            (bx, by, bz, bt)
+        }
+        Geometry3D::Cylindrical {
+            x_center,
+            y_center,
+            z_min,
+            z_max,
+            radius,
+        } => {
+            let total = n_bc_per_face * 6;
+            let mut bx = Vec::with_capacity(total);
+            let mut by = Vec::with_capacity(total);
+            let mut bz = Vec::with_capacity(total);
+            let mut bt = Vec::with_capacity(total);
+            let n_side = total * 2 / 3;
+            for idx in 0..total {
+                let phi: f64 = rng.gen_range(0.0..std::f64::consts::TAU);
+                let (sin_p, cos_p) = phi.sin_cos();
+                if idx < n_side {
+                    bx.push((x_center + radius * cos_p) as f32);
+                    by.push((y_center + radius * sin_p) as f32);
+                    bz.push(rng.gen_range(*z_min..=*z_max) as f32);
+                } else {
+                    let r = radius * rng.gen::<f64>().sqrt();
+                    bx.push((x_center + r * cos_p) as f32);
+                    by.push((y_center + r * sin_p) as f32);
+                    bz.push((if idx % 2 == 0 { *z_min } else { *z_max }) as f32);
+                }
+                bt.push(t_lo + rng.gen::<f32>() * (t_hi - t_lo));
+            }
+            (bx, by, bz, bt)
+        }
+        Geometry3D::Rectangular { .. } => {
+            let bbox = geometry.bounding_box();
+            let (bx, by, bz, mut bt) = sample_boundary_points(bbox, n_bc_per_face, t_samples, rng);
+            let span = t_hi - t_lo;
+            for t in &mut bt {
+                *t = t_lo + (*t) * span;
+            }
+            (bx, by, bz, bt)
+        }
+        Geometry3D::MultiRegion { regions, .. } => {
+            let mut bx = Vec::new();
+            let mut by = Vec::new();
+            let mut bz = Vec::new();
+            let mut bt = Vec::new();
+            let mut raw_bx = Vec::new();
+            let mut raw_by = Vec::new();
+            let mut raw_bz = Vec::new();
+            let mut raw_bt = Vec::new();
+            let per_region = (n_bc_per_face / regions.len().max(1)).max(1);
+            for (idx, (sub, _)) in regions.iter().enumerate() {
+                let (sx, sy, sz, st) =
+                    sample_geometry_boundary_points(sub, per_region, t_samples, t_lo, t_hi, rng);
+                for k in 0..sx.len() {
+                    let (px, py, pz) = (f64::from(sx[k]), f64::from(sy[k]), f64::from(sz[k]));
+                    let covered_by_other = regions
+                        .iter()
+                        .enumerate()
+                        .any(|(j, (other, _))| j != idx && other.contains(px, py, pz));
+                    if !covered_by_other {
+                        bx.push(sx[k]);
+                        by.push(sy[k]);
+                        bz.push(sz[k]);
+                        bt.push(st[k]);
+                    }
+                    raw_bx.push(sx[k]);
+                    raw_by.push(sy[k]);
+                    raw_bz.push(sz[k]);
+                    raw_bt.push(st[k]);
+                }
+            }
+            if bx.is_empty() {
+                (raw_bx, raw_by, raw_bz, raw_bt)
+            } else {
+                (bx, by, bz, bt)
+            }
+        }
+    }
+}
+
 impl<B: coeus_ops::BackendOps<f32> + coeus_ops::CpuBackend + Default> PinnWave3D<B>
 where
     B::DeviceBuffer<f32>:
@@ -217,7 +336,8 @@ where
         ))?))?;
 
         let ic_loss_raw = if let Some(v_ic_var) = v_ic {
-            let du_dt = self.compute_temporal_derivative_at_t0(x_ic, y_ic, z_ic, t_ic)?;
+            let t_span = (t_hi - t_lo).max(0.0_f32);
+            let du_dt = self.compute_temporal_derivative_at_t0(x_ic, y_ic, z_ic, t_ic, t_span)?;
             let ic_vel_diff = be(coeus_autograd::sub(&du_dt, v_ic_var))?;
             let ic_vel_loss = be(coeus_autograd::mean(&be(coeus_autograd::mul(
                 &ic_vel_diff,
@@ -290,9 +410,12 @@ where
         ))
     }
 
-    /// Compute boundary condition loss for rectangular domains
+    /// Compute boundary condition loss on the geometry's boundary surface over `[t_lo, t_hi]`.
     ///
-    /// Samples points on the 6 boundary faces and evaluates Dirichlet BC (u=0) violations.
+    /// Samples points on the actual domain boundary (faces for rectangular,
+    /// surface for spherical, lateral wall and caps for cylindrical, exterior
+    /// sub-region boundaries for multi-region) and evaluates Dirichlet BC
+    /// (`u = 0`) violations.
     ///
     /// The sample follows the per-epoch stream seeded from `(boundary_seed,
     /// epoch)` (see [`per_epoch_boundary_seed`]), so a run is reproducible from
@@ -304,79 +427,19 @@ where
         t_lo: f32,
         t_hi: f32,
     ) -> KwaversResult<Var<f32, B>> {
-        use crate::inverse::pinn::ml::wave_equation_3d::geometry::Geometry3D;
-        use rand::Rng;
-
         let n_bc_per_face = 100;
         let t_samples = 5;
 
         let mut rng =
             ChaCha8Rng::seed_from_u64(per_epoch_boundary_seed(self.config.boundary_seed, epoch));
-        let (bc_points_x, bc_points_y, bc_points_z, bc_points_t) = match &self.geometry {
-            Geometry3D::Spherical {
-                x_center,
-                y_center,
-                z_center,
-                radius,
-            } => {
-                let total = n_bc_per_face * 6;
-                let mut bx = Vec::with_capacity(total);
-                let mut by = Vec::with_capacity(total);
-                let mut bz = Vec::with_capacity(total);
-                let mut bt = Vec::with_capacity(total);
-                for _ in 0..total {
-                    let u: f64 = rng.gen_range(-1.0..=1.0);
-                    let phi: f64 = rng.gen_range(0.0..std::f64::consts::TAU);
-                    let s = (1.0 - u * u).max(0.0).sqrt();
-                    let (sin_p, cos_p) = phi.sin_cos();
-                    bx.push((x_center + radius * s * cos_p) as f32);
-                    by.push((y_center + radius * s * sin_p) as f32);
-                    bz.push((z_center + radius * u) as f32);
-                    bt.push(t_lo + rng.gen::<f32>() * (t_hi - t_lo));
-                }
-                (bx, by, bz, bt)
-            }
-            Geometry3D::Cylindrical {
-                x_center,
-                y_center,
-                z_min,
-                z_max,
-                radius,
-            } => {
-                let total = n_bc_per_face * 6;
-                let mut bx = Vec::with_capacity(total);
-                let mut by = Vec::with_capacity(total);
-                let mut bz = Vec::with_capacity(total);
-                let mut bt = Vec::with_capacity(total);
-                let n_side = total * 2 / 3;
-                for idx in 0..total {
-                    let phi: f64 = rng.gen_range(0.0..std::f64::consts::TAU);
-                    let (sin_p, cos_p) = phi.sin_cos();
-                    if idx < n_side {
-                        bx.push((x_center + radius * cos_p) as f32);
-                        by.push((y_center + radius * sin_p) as f32);
-                        bz.push(rng.gen_range(*z_min..=*z_max) as f32);
-                    } else {
-                        let r = radius * rng.gen::<f64>().sqrt();
-                        bx.push((x_center + r * cos_p) as f32);
-                        by.push((y_center + r * sin_p) as f32);
-                        bz.push((if idx % 2 == 0 { *z_min } else { *z_max }) as f32);
-                    }
-                    bt.push(t_lo + rng.gen::<f32>() * (t_hi - t_lo));
-                }
-                (bx, by, bz, bt)
-            }
-            Geometry3D::Rectangular { .. } | Geometry3D::MultiRegion { .. } => {
-                let bbox = self.geometry.bounding_box();
-                let (bx, by, bz, mut bt) =
-                    sample_boundary_points(bbox, n_bc_per_face, t_samples, &mut rng);
-                let span = t_hi - t_lo;
-                for t in &mut bt {
-                    *t = t_lo + (*t) * span;
-                }
-                (bx, by, bz, bt)
-            }
-        };
+        let (bc_points_x, bc_points_y, bc_points_z, bc_points_t) = sample_geometry_boundary_points(
+            &self.geometry,
+            n_bc_per_face,
+            t_samples,
+            t_lo,
+            t_hi,
+            &mut rng,
+        );
 
         let backend = B::default();
         let n = bc_points_x.len();
@@ -506,5 +569,55 @@ mod tests {
 
         assert_eq!(metrics.boundary_seed, 42);
         Ok(())
+    }
+
+    #[test]
+    fn multiregion_samples_exterior_subregion_boundaries_only() {
+        let left = Geometry3D::rectangular(0.0, 1.0, 0.0, 1.0, 0.0, 1.0);
+        let right = Geometry3D::rectangular(1.0, 2.0, 0.0, 1.0, 0.0, 1.0);
+        let geom = Geometry3D::MultiRegion {
+            regions: vec![(left, 0), (right, 1)],
+            interfaces: Vec::new(),
+        };
+        let mut rng = ChaCha8Rng::seed_from_u64(7);
+        let (bx, by, bz, bt) = sample_geometry_boundary_points(&geom, 20, 2, 0.25, 0.75, &mut rng);
+        assert!(!bx.is_empty());
+        for i in 0..bx.len() {
+            // Shared internal interface plane x = 1.0 must be excluded.
+            assert!(
+                (bx[i] - 1.0).abs() > 1e-6,
+                "sampled shared internal interface at ({}, {}, {})",
+                bx[i],
+                by[i],
+                bz[i]
+            );
+            assert!(
+                (0.25..=0.75).contains(&bt[i]),
+                "BC time {} outside [0.25, 0.75]",
+                bt[i]
+            );
+        }
+
+        // Disjoint sphere + box: every sphere sample must lie on the sphere surface.
+        let sphere = Geometry3D::spherical(0.0, 0.0, 0.0, 0.5);
+        let far_box = Geometry3D::rectangular(2.0, 3.0, 0.0, 1.0, 0.0, 1.0);
+        let union = Geometry3D::MultiRegion {
+            regions: vec![(sphere, 0), (far_box, 1)],
+            interfaces: Vec::new(),
+        };
+        let (ux, uy, uz, _) = sample_geometry_boundary_points(&union, 20, 2, 0.0, 1.0, &mut rng);
+        assert!(!ux.is_empty());
+        for i in 0..ux.len() {
+            let (x, y, z) = (f64::from(ux[i]), f64::from(uy[i]), f64::from(uz[i]));
+            let r = (x * x + y * y + z * z).sqrt();
+            let on_sphere = (r - 0.5).abs() < 1e-4;
+            let on_box = (x >= 2.0 - 1e-4 && x <= 3.0 + 1e-4)
+                && (y >= -1e-4 && y <= 1.0 + 1e-4)
+                && (z >= -1e-4 && z <= 1.0 + 1e-4);
+            assert!(
+                on_sphere || on_box,
+                "point ({x}, {y}, {z}) not on union boundary"
+            );
+        }
     }
 }

@@ -21,11 +21,12 @@
 //! is (Westervelt 1963, eq. 25):
 //!
 //! ```text
-//! P_d(R) = (β ω_d² P₁ P₂) / (8π ρ₀ c₀⁴ α_T R)
+//! P_d(R) = (β ω_d² P₁ P₂ S) / (8π ρ₀ c₀⁴ α_T R)
 //! ```
 //!
 //! where β = 1 + B/(2A) is the nonlinearity coefficient, ω_d = 2πf_d,
-//! and α_T is the total spatial attenuation of the primary waves [Np/m].
+//! S is the primary beam cross-sectional area [m²], and
+//! α_T = α(f₁) + α(f₂) is the total spatial attenuation of the primary waves [Np/m].
 //!
 //! **Derivation sketch.** Model the primary interaction as a volume distribution
 //! of DFC sources q_d = -(β/ρ₀c₀⁴) P₁P₂ ω_d² cos(ω_d τ) along the propagation
@@ -66,21 +67,20 @@ use super::NonlinearParameters;
 use kwavers_core::constants::numerical::TWO_PI;
 use std::f64::consts::PI;
 
-/// Calculates the amplitude of the difference frequency (parametric array)
+/// Calculates the per-unit-beam-area Westervelt difference-frequency coefficient `[Pa/m²]`.
 ///
 /// Mixing f1 and f2 creates f_diff = |f1 - f2|.
-/// The virtual array created by nonlinear interaction allows a highly
-/// directional low-frequency beam from a small transducer.
+/// Because this legacy signature omits the primary beam cross-sectional area `S`,
+/// it returns `P_d(R) / S` in `[Pa/m²]` rather than pressure in `[Pa]`.
+/// Use [`difference_frequency_amplitude_with_area`] to obtain the physical
+/// on-axis difference-frequency pressure `[Pa]`.
 ///
 /// # Mathematical Model
-/// Westervelt's solution for the difference frequency pressure on axis:
+/// Westervelt (1963) eq. 25, divided by the primary beam area `S`:
 /// ```text
-/// P_diff(R) = (W * β * f_diff²) / (2 * ρ₀ * c₀⁴ * R * α_T)
+/// P_d(R) / S = (β * ω_d² * P₁ * P₂) / (8π * ρ₀ * c₀⁴ * α_T * R)
 /// ```
-/// Where:
-/// - W: Primary acoustical power
-/// - f_diff: Difference frequency
-/// - α_T: Total attenuation of primaries
+/// where `α_T = α(f₁) + α(f₂)`.
 #[must_use]
 pub fn difference_frequency_amplitude(
     p1: f64,
@@ -94,23 +94,13 @@ pub fn difference_frequency_amplitude(
     let omega_diff = TWO_PI * f_diff;
 
     // Primary total attenuation α_T = α(f₁) + α(f₂) [Np/m].
-    let f_avg = (f1 + f2) / 2.0;
     let alpha_t = params.attenuation_at_frequency(f1) + params.attenuation_at_frequency(f2);
 
-    let rho_0 = params.density;
-    let c_0 = params.sound_speed;
-    let beta = params.beta;
-
-    // Far-field DFC amplitude: Westervelt (1963) eq. 25
-    // P_d(R) = (β ω_d² P₁ P₂) / (8π ρ₀ c₀⁴ α_T R)  [unit beam area]
-    let p_diff = (p1 * p2 * beta * omega_diff.powi(2))
-        / (8.0 * PI * rho_0 * c_0.powi(4) * distance * alpha_t);
-
-    // Self-demodulation limits actual performance
-    let self_demod = self_demodulation(p1.max(p2), f_avg, distance, params);
-
-    // Real parametric arrays are often bounded by self-demodulation
-    p_diff.min(self_demod * 2.0)
+    // Far-field DFC pressure per unit primary beam area [Pa/m²]:
+    // P_d(R) / S = (β ω_d² P₁ P₂) / (8π ρ₀ c₀⁴ α_T R)
+    // Do NOT clamp against `self_demodulation` (Pa/m) — that was a dimensional mismatch.
+    (p1 * p2 * params.beta * omega_diff.powi(2))
+        / (8.0 * PI * params.density * params.sound_speed.powi(4) * distance * alpha_t)
 }
 
 /// Westervelt (1963) far-field difference-frequency pressure [Pa] with explicit
@@ -166,10 +156,12 @@ pub fn sum_frequency_amplitude(
     p_sum_raw * survival
 }
 
-/// Estimates self-demodulation (generation of LF envelope)
+/// Simplified self-demodulation dimensional proxy `[Pa/m]`.
 ///
-/// A pulsed wave effectively acts as a primary pair, producing low
-/// frequencies matching its envelope due to parametric interaction.
+/// NOTE: Berktay's full far-field self-demodulation pressure requires the
+/// primary beam area `S` and the second time derivative of the squared
+/// envelope `∂²E²/∂t²`. This simplified helper omits both factors and
+/// therefore has units `[Pa/m]`, not `[Pa]`.
 #[must_use]
 pub fn self_demodulation(
     pulse_pressure: f64,
@@ -177,8 +169,6 @@ pub fn self_demodulation(
     distance: f64,
     params: &NonlinearParameters,
 ) -> f64 {
-    // Westervelt / Berktay far-field formula (simplified bounding)
-
     (params.beta * pulse_pressure.powi(2))
         / (16.0 * params.density * params.sound_speed.powi(2) * distance)
 }

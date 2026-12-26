@@ -56,8 +56,10 @@ pub mod resample;
 mod tests;
 
 pub use cube::KernelCube;
+#[allow(deprecated)]
+pub use helmholtz::helmholtz_residual_kernel;
 pub use helmholtz::{
-    helmholtz_residual_field, helmholtz_residual_kernel, helmholtz_residual_stats,
+    helmholtz_residual_complex_field, helmholtz_residual_field, helmholtz_residual_stats,
     HelmholtzResidualStats, HELMHOLTZ_C0_WATER,
 };
 pub use kernel::FocalKernel;

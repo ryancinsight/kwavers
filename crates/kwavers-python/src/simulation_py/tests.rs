@@ -125,6 +125,9 @@ mod simulation_contract_tests {
             mask: Some(leto::Array3::from_elem([12, 12, 12], false)),
             record_modes: Vec::new(),
             record_start_index: 1,
+            directivity_angle: None,
+            directivity_pattern: None,
+            directivity_size: None,
         };
         let path = std::env::temp_dir().join(format!(
             "kwavers-no-sensor-restore-{}.checkpoint",
