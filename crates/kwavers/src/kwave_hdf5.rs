@@ -615,7 +615,8 @@ fn read_required_scalar_f64<R: consus_io::ReadAt + Sync>(
     let (dims, dt, raw) = read_dataset(hdf5, name)?;
     let values =
         decode_to_f64(&raw, &dt).map_err(|err| hdf5_err(format!("decode '{name}' failed"), err))?;
-    if values.len() != 1 || !(dims.is_empty() || dims == [1] || dims == [1, 1] || dims == [1, 1, 1]) {
+    if values.len() != 1 || !(dims.is_empty() || dims == [1] || dims == [1, 1] || dims == [1, 1, 1])
+    {
         return Err(KwaversError::DimensionMismatch(format!(
             "dataset '{name}' must be scalar, got dims {dims:?} ({} elements)",
             values.len()
@@ -630,7 +631,8 @@ fn read_required_scalar_u64<R: consus_io::ReadAt + Sync>(
 ) -> KwaversResult<u64> {
     let (dims, dt, raw) = read_dataset(hdf5, name)?;
     let values = decode_non_negative_u64(name, &raw, &dt)?;
-    if values.len() != 1 || !(dims.is_empty() || dims == [1] || dims == [1, 1] || dims == [1, 1, 1]) {
+    if values.len() != 1 || !(dims.is_empty() || dims == [1] || dims == [1, 1] || dims == [1, 1, 1])
+    {
         return Err(KwaversError::DimensionMismatch(format!(
             "dataset '{name}' must be scalar, got dims {dims:?} ({} elements)",
             values.len()
@@ -788,7 +790,9 @@ mod tests {
 
     #[test]
     fn round_trip_full_input_preserves_fortran_order_and_all_fields() {
-        let path = tempfile::NamedTempFile::new().expect("temp").into_temp_path();
+        let path = tempfile::NamedTempFile::new()
+            .expect("temp")
+            .into_temp_path();
         let input = sample_input();
 
         write_kwave_input(&path, &input).expect("write input");
@@ -800,7 +804,10 @@ mod tests {
             .expect("c0 metadata");
         assert_eq!(c0_ds.shape.current_dims().as_slice(), &[4, 3, 2]);
         let p_src_ds = hdf5
-            .dataset_at(hdf5.open_path("/p_source_input").expect("p_source_input path"))
+            .dataset_at(
+                hdf5.open_path("/p_source_input")
+                    .expect("p_source_input path"),
+            )
             .expect("p_source_input metadata");
         assert_eq!(p_src_ds.shape.current_dims().as_slice(), &[5, 2]);
 
@@ -841,11 +848,17 @@ mod tests {
             "/dt",
             "/p_source_input",
         ] {
-            assert_eq!(ds_attr_str(ds_path, ATTR_DOMAIN_TYPE), KWAVE_DOMAIN_TYPE_REAL);
+            assert_eq!(
+                ds_attr_str(ds_path, ATTR_DOMAIN_TYPE),
+                KWAVE_DOMAIN_TYPE_REAL
+            );
             assert_eq!(ds_attr_str(ds_path, ATTR_DATA_TYPE), KWAVE_DATA_TYPE_FLOAT);
         }
         for ds_path in ["/Nt", "/sensor_mask_index"] {
-            assert_eq!(ds_attr_str(ds_path, ATTR_DOMAIN_TYPE), KWAVE_DOMAIN_TYPE_REAL);
+            assert_eq!(
+                ds_attr_str(ds_path, ATTR_DOMAIN_TYPE),
+                KWAVE_DOMAIN_TYPE_REAL
+            );
             assert_eq!(ds_attr_str(ds_path, ATTR_DATA_TYPE), KWAVE_DATA_TYPE_LONG);
         }
 
@@ -855,7 +868,9 @@ mod tests {
 
     #[test]
     fn round_trip_minimal_input_without_optional_datasets() {
-        let path = tempfile::NamedTempFile::new().expect("temp").into_temp_path();
+        let path = tempfile::NamedTempFile::new()
+            .expect("temp")
+            .into_temp_path();
         let mut input = sample_input();
         input.p_source_input = None;
         input.sensor_mask_index = None;
@@ -868,7 +883,9 @@ mod tests {
 
     #[test]
     fn round_trip_output_both_and_single_and_empty() {
-        let path = tempfile::NamedTempFile::new().expect("temp").into_temp_path();
+        let path = tempfile::NamedTempFile::new()
+            .expect("temp")
+            .into_temp_path();
         let p_final = Array3::from_shape_fn((2, 3, 4), |[i, j, k]| {
             -10.0 + i as f64 + 3.0 * j as f64 - 5.0 * k as f64
         });
@@ -899,9 +916,12 @@ mod tests {
         let p_final_attrs = hdf5_out
             .attributes_at(hdf5_out.open_path("/p_final").expect("p_final path"))
             .expect("p_final attrs");
-        assert!(p_final_attrs
-            .iter()
-            .any(|a| a.name == ATTR_DOMAIN_TYPE && a.raw_data == KWAVE_DOMAIN_TYPE_REAL.as_bytes()));
+        assert!(
+            p_final_attrs
+                .iter()
+                .any(|a| a.name == ATTR_DOMAIN_TYPE
+                    && a.raw_data == KWAVE_DOMAIN_TYPE_REAL.as_bytes())
+        );
         assert!(p_final_attrs
             .iter()
             .any(|a| a.name == ATTR_DATA_TYPE && a.raw_data == KWAVE_DATA_TYPE_FLOAT.as_bytes()));
@@ -924,7 +944,9 @@ mod tests {
 
     #[test]
     fn reader_accepts_chunked_3d_dataset_and_singleton_2d_mask_and_1d_source() {
-        let path = tempfile::NamedTempFile::new().expect("temp").into_temp_path();
+        let path = tempfile::NamedTempFile::new()
+            .expect("temp")
+            .into_temp_path();
         let mut builder = Hdf5FileBuilder::new(FileCreationProps::default());
         let f64_dt = f64_datatype();
         let u64_dt = u64_datatype();
@@ -957,7 +979,13 @@ mod tests {
             (DATASET_DT, 1.0e-7_f64),
         ] {
             builder
-                .add_dataset(name, &f64_dt, &Shape::fixed(&[1]), &val.to_le_bytes(), &contig)
+                .add_dataset(
+                    name,
+                    &f64_dt,
+                    &Shape::fixed(&[1]),
+                    &val.to_le_bytes(),
+                    &contig,
+                )
                 .expect(name);
         }
         builder
@@ -1003,7 +1031,9 @@ mod tests {
 
     #[test]
     fn write_validation_rejects_invalid_inputs_and_outputs() {
-        let path = tempfile::NamedTempFile::new().expect("temp").into_temp_path();
+        let path = tempfile::NamedTempFile::new()
+            .expect("temp")
+            .into_temp_path();
 
         let mut bad = sample_input();
         bad.rho0 = Array3::from_elem((2, 2, 4), 1000.0);
@@ -1046,7 +1076,9 @@ mod tests {
 
     #[test]
     fn read_rejects_negative_signed_nt_and_accepts_non_negative_signed_nt() {
-        let path = tempfile::NamedTempFile::new().expect("temp").into_temp_path();
+        let path = tempfile::NamedTempFile::new()
+            .expect("temp")
+            .into_temp_path();
         let i64_dt = Datatype::Integer {
             bits: NonZeroUsize::new(64).expect("64 is non-zero"),
             byte_order: ByteOrder::LittleEndian,
@@ -1060,10 +1092,22 @@ mod tests {
         let build_with_nt = |nt_val: i64| {
             let mut builder = Hdf5FileBuilder::new(FileCreationProps::default());
             builder
-                .add_dataset(DATASET_C0, &f64_dt, &shape3, &1500.0_f64.to_le_bytes(), &contig)
+                .add_dataset(
+                    DATASET_C0,
+                    &f64_dt,
+                    &shape3,
+                    &1500.0_f64.to_le_bytes(),
+                    &contig,
+                )
                 .expect("c0");
             builder
-                .add_dataset(DATASET_RHO0, &f64_dt, &shape3, &1000.0_f64.to_le_bytes(), &contig)
+                .add_dataset(
+                    DATASET_RHO0,
+                    &f64_dt,
+                    &shape3,
+                    &1000.0_f64.to_le_bytes(),
+                    &contig,
+                )
                 .expect("rho0");
             for (name, val) in [
                 (DATASET_DX, 1.0e-3_f64),
@@ -1095,7 +1139,9 @@ mod tests {
 
     #[test]
     fn reader_accepts_kwave_3d_promoted_scalars_source_and_mask() {
-        let path = tempfile::NamedTempFile::new().expect("temp").into_temp_path();
+        let path = tempfile::NamedTempFile::new()
+            .expect("temp")
+            .into_temp_path();
         let mut builder = Hdf5FileBuilder::new(FileCreationProps::default());
         let f64_dt = f64_datatype();
         let u64_dt = u64_datatype();
@@ -1109,10 +1155,22 @@ mod tests {
             .flat_map(|idx| (1000.0 + idx as f64).to_le_bytes())
             .collect();
         builder
-            .add_dataset(DATASET_C0, &f64_dt, &Shape::fixed(&[4, 3, 2]), &c0_raw, &contig)
+            .add_dataset(
+                DATASET_C0,
+                &f64_dt,
+                &Shape::fixed(&[4, 3, 2]),
+                &c0_raw,
+                &contig,
+            )
             .expect("c0");
         builder
-            .add_dataset(DATASET_RHO0, &f64_dt, &Shape::fixed(&[4, 3, 2]), &rho0_raw, &contig)
+            .add_dataset(
+                DATASET_RHO0,
+                &f64_dt,
+                &Shape::fixed(&[4, 3, 2]),
+                &rho0_raw,
+                &contig,
+            )
             .expect("rho0");
         for (name, val) in [
             (DATASET_DX, 1.0e-3_f64),
@@ -1121,11 +1179,23 @@ mod tests {
             (DATASET_DT, 1.0e-7_f64),
         ] {
             builder
-                .add_dataset(name, &f64_dt, &Shape::fixed(&[1, 1, 1]), &val.to_le_bytes(), &contig)
+                .add_dataset(
+                    name,
+                    &f64_dt,
+                    &Shape::fixed(&[1, 1, 1]),
+                    &val.to_le_bytes(),
+                    &contig,
+                )
                 .expect(name);
         }
         builder
-            .add_dataset(DATASET_NT, &u64_dt, &Shape::fixed(&[1, 1, 1]), &5_u64.to_le_bytes(), &contig)
+            .add_dataset(
+                DATASET_NT,
+                &u64_dt,
+                &Shape::fixed(&[1, 1, 1]),
+                &5_u64.to_le_bytes(),
+                &contig,
+            )
             .expect("Nt");
         // Logical [n_src=2, nt=5] stored as k-Wave write_matrix shape [1, 5, 2].
         let p_src_raw: Vec<u8> = (0..10)
@@ -1168,7 +1238,9 @@ mod tests {
 
     #[test]
     fn read_rejects_missing_required_dataset_and_corrupt_file() {
-        let path = tempfile::NamedTempFile::new().expect("temp").into_temp_path();
+        let path = tempfile::NamedTempFile::new()
+            .expect("temp")
+            .into_temp_path();
         let builder = Hdf5FileBuilder::new(FileCreationProps::default());
         write_builder(&path, builder).expect("write empty");
         assert!(read_kwave_input(&path).is_err());
