@@ -320,3 +320,102 @@ impl PropagationOperator {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::{element_response, PaidArraySpec, PaidFieldGrid, PropagationOperator};
+    use aequitas::systems::si::quantities::{Frequency, Length, Velocity};
+    use aequitas::systems::si::units::{Hertz, Meter, MeterPerSecond};
+    use eunomia::Complex;
+
+    fn small_spec() -> PaidArraySpec {
+        PaidArraySpec {
+            element_count: 8,
+            pitch: Length::from_unit::<Meter>(300e-6),
+            element_width: Length::from_unit::<Meter>(270e-6),
+            sub_elements: 15,
+            frequency: Frequency::from_unit::<Hertz>(5.0e6),
+            sound_speed: Velocity::from_unit::<MeterPerSecond>(1500.0),
+        }
+    }
+
+    fn small_grid() -> PaidFieldGrid {
+        PaidFieldGrid {
+            origin_x: Length::from_unit::<Meter>(-2e-3),
+            origin_z: Length::from_unit::<Meter>(10e-3),
+            spacing: Length::from_unit::<Meter>(200e-6),
+            nx: 21,
+            nz: 11,
+        }
+    }
+
+    #[test]
+    fn l7_4_preset_matches_the_paper() {
+        let spec = PaidArraySpec::l7_4(
+            Frequency::from_unit::<Hertz>(5.2e6),
+            Velocity::from_unit::<MeterPerSecond>(1500.0),
+        );
+        assert_eq!(spec.element_count, 128);
+        assert_eq!(spec.sub_elements, 15);
+        let centers = spec.element_centers();
+        assert_eq!(centers.len(), 128);
+        assert!((centers[0] + 63.5 * 298e-6).abs() < 1e-15);
+        assert!((centers[127] - 63.5 * 298e-6).abs() < 1e-15);
+    }
+
+    #[test]
+    fn single_element_response_is_the_kernel_mean() {
+        let mut spec = small_spec();
+        spec.element_count = 1;
+        spec.element_width = spec.pitch;
+        let point = [0.0, 25e-3];
+        let row = element_response(&spec, point).expect("valid point");
+        assert_eq!(row.len(), 1);
+        // With one element centred on the axis, the row is the mean of
+        // (i/4) H_0^{(1)}(k d_s) over the sub-elements; recompute it
+        // directly from the kernel definition.
+        let k = spec.wavenumber();
+        let mut expected = Complex::new(0.0, 0.0);
+        for offset in spec.sub_element_offsets() {
+            let d = (offset * offset + point[1] * point[1]).sqrt();
+            expected += super::super::kernel::hankel1_0(k * d);
+        }
+        expected = Complex::new(0.0, 0.25) * expected / 15.0;
+        assert!((row[0] - expected).norm() < 1e-12);
+    }
+
+    #[test]
+    fn adjoint_is_the_conjugate_transpose_action() {
+        let op = PropagationOperator::build(&small_spec(), &small_grid()).expect("operator");
+        let drives: Vec<Complex<f64>> = (0..op.element_count())
+            .map(|n| Complex::new(0.1 * n as f64 - 0.3, 0.05 * (n as f64).sin()))
+            .collect();
+        let weights: Vec<Complex<f64>> = (0..op.point_count())
+            .map(|m| Complex::new(0.02 * (m as f64).cos(), -0.01 * (m as f64).sin()))
+            .collect();
+        // <H u, w> == <u, H^dagger w> for the standard inner product.
+        let field = op.field(&drives);
+        let lhs: Complex<f64> = field.iter().zip(&weights).map(|(p, w)| p.conj() * *w).sum();
+        let back = op.adjoint(&weights);
+        let rhs: Complex<f64> = drives.iter().zip(&back).map(|(u, b)| u.conj() * *b).sum();
+        assert!((lhs - rhs).norm() < 1e-9, "<Hu,w>={lhs}, <u,H+w>={rhs}");
+    }
+
+    #[test]
+    fn field_point_on_the_aperture_is_rejected() {
+        let spec = small_spec();
+        // Element 3's centre (-150 um) carries a sub-element exactly
+        // (odd sub-element count), so this point is at zero distance.
+        let result = element_response(&spec, [-150e-6, 0.0]);
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn invalid_spec_is_rejected() {
+        let mut spec = small_spec();
+        spec.element_count = 0;
+        assert!(PropagationOperator::build(&spec, &small_grid()).is_err());
+        let mut spec = small_spec();
+        spec.frequency = Frequency::from_unit::<Hertz>(-1.0);
+        assert!(PropagationOperator::build(&spec, &small_grid()).is_err());
+    }
+}
