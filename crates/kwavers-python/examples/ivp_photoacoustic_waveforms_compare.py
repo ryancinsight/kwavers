@@ -137,9 +137,9 @@ def build_p0() -> np.ndarray:
 # ---------------------------------------------------------------------------
 # Step 2 — k-wave-python (3D, CPU)
 # ---------------------------------------------------------------------------
-def run_kwave(p0: np.ndarray) -> dict:
+def run_kwave(p0: np.ndarray, *, use_cache: bool = True) -> dict:
     """Run k-wave-python with source.p0 and a single sensor point."""
-    if _KWAVE_CACHE.exists():
+    if use_cache and _KWAVE_CACHE.exists():
         print("  [k-wave] Loading from cache...")
         d = np.load(_KWAVE_CACHE)
         return {"trace": d["trace"], "runtime_s": float(d["runtime_s"])}
@@ -180,14 +180,14 @@ def run_kwave(p0: np.ndarray) -> dict:
 # ---------------------------------------------------------------------------
 # Step 3 — pykwavers CPU PSTD
 # ---------------------------------------------------------------------------
-def run_pykwavers(p0: np.ndarray) -> dict:
+def run_pykwavers(p0: np.ndarray, *, use_cache: bool = True) -> dict:
     """
     Run pykwavers with Source.from_initial_pressure(p0).
 
     Sensor: single-point mask at [SENSOR_IX, SENSOR_IY, SENSOR_IZ].
     result.sensor_data shape: (1, NT) → flatten → (NT,).
     """
-    if _PKWAV_CACHE.exists():
+    if use_cache and _PKWAV_CACHE.exists():
         print("  [pykwavers] Loading from cache...")
         d = np.load(_PKWAV_CACHE)
         return {"trace": d["trace"], "runtime_s": float(d["runtime_s"])}
