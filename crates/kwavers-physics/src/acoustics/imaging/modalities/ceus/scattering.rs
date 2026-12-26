@@ -154,3 +154,35 @@ impl HarmonicImaging {
         real.hypot(imag) / n as f64
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kwavers_core::constants::numerical::MHZ_TO_HZ;
+
+    #[test]
+    fn test_compute_scattering_rarefaction_is_non_negative_and_symmetric() {
+        let model = NonlinearScattering::new().unwrap();
+        let pop = MicrobubblePopulation::new(1e5, 3e-6).unwrap();
+
+        let pos = model
+            .compute_scattering(&pop, 1e6, 1_000_000.0, MHZ_TO_HZ)
+            .unwrap();
+        let neg = model
+            .compute_scattering(&pop, 1e6, -1_000_000.0, MHZ_TO_HZ)
+            .unwrap();
+        let zero = model
+            .compute_scattering(&pop, 1e6, 0.0, MHZ_TO_HZ)
+            .unwrap();
+
+        assert!(neg > 0.0, "scattering must stay positive during rarefaction");
+        assert!(
+            neg > zero,
+            "nonlinear enhancement must exceed linear value during rarefaction"
+        );
+        assert!(
+            (pos - neg).abs() < 1e-12 * pos.max(1.0),
+            "scattering must be symmetric in signed instantaneous pressure"
+        );
+    }
+}
