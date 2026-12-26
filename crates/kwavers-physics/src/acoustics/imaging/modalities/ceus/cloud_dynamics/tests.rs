@@ -117,8 +117,8 @@ fn test_scattered_field_scales_with_incident_pressure_and_superposes() {
         .resonance_frequency(ATMOSPHERIC_PRESSURE, DENSITY_WATER_NOMINAL);
     let omega = TWO_PI * MHZ_TO_HZ;
     let omega0 = TWO_PI * f0;
-    let eff_visc =
-        VISCOSITY_WATER + (bubble.properties.shell_thickness / r0) * bubble.properties.shell_viscosity;
+    let eff_visc = VISCOSITY_WATER
+        + (bubble.properties.shell_thickness / r0) * bubble.properties.shell_viscosity;
     let delta = 4.0 * eff_visc / (omega0 * DENSITY_WATER_NOMINAL * r0 * r0)
         + omega0 * r0 / SOUND_SPEED_WATER_SIM;
     let big_omega = omega / omega0;

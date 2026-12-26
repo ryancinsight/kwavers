@@ -171,11 +171,12 @@ mod tests {
         let neg = model
             .compute_scattering(&pop, 1e6, -1_000_000.0, MHZ_TO_HZ)
             .unwrap();
-        let zero = model
-            .compute_scattering(&pop, 1e6, 0.0, MHZ_TO_HZ)
-            .unwrap();
+        let zero = model.compute_scattering(&pop, 1e6, 0.0, MHZ_TO_HZ).unwrap();
 
-        assert!(neg > 0.0, "scattering must stay positive during rarefaction");
+        assert!(
+            neg > 0.0,
+            "scattering must stay positive during rarefaction"
+        );
         assert!(
             neg > zero,
             "nonlinear enhancement must exceed linear value during rarefaction"

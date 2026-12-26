@@ -383,7 +383,8 @@ fn marmottant_applies_radiation_damping_factor_while_other_shells_stay_incompres
         .unwrap();
 
     let gamma = state.gas_species.gamma();
-    let p_gas = marmottant.equilibrium_gas_pressure() * (params.r0 / state.radius).powf(3.0 * gamma);
+    let p_gas =
+        marmottant.equilibrium_gas_pressure() * (params.r0 / state.radius).powf(3.0 * gamma);
     let p_gas_damped = p_gas * (1.0 - 3.0 * gamma * state.wall_velocity / params.c_liquid);
     let surf = 2.0 * marmottant.effective_surface_tension(state.radius) / state.radius;
     let visc = params.viscous_wall_stress(state.wall_velocity, state.radius);
