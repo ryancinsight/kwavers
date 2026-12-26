@@ -32,8 +32,10 @@
 //! - Stride, E. & Coussios, C. C. (2010). "Nucleation, mapping and control of
 //!   cavitation for drug delivery." Nat. Rev. Drug Discov. 9, 527-536.
 
+mod integration;
 pub mod model;
 pub mod shell;
 
+pub(crate) use integration::ShellIntegrator;
 pub use model::{ChurchModel, EncapsulatedShellModel, HoffModel, MarmottantModel, SarkarModel};
 pub use shell::ShellProperties;

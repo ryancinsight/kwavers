@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- [patch] `simulate_coated_bubble_emission` integrates with Horae's error-controlled Dormand–Prince 5(4) pair instead of a fixed RK4 step, which lost stability at an inertial collapse. Of the 48 cases of the crate's `probe_coated_subharmonic` grid, that ended 18 early (after 1.4 of 10 cycles for a 2 µm bubble at 300 kPa and 1 MHz) and completed 3 with a wrong trajectory (3 µm at 300 kPa: 15 to 28 % RMS relative error in R). `ShellDriveConfig::steps_per_cycle` now only sets the output grid. Coated-bubble spectra and population emission change wherever a trace used to be cut short or wrong. A non-finite drive parameter now gives an empty trace with `converged = false` (Refs #1368).
+
 ## Facade 7.0.0 and the remaining crates
 
 - Move the facade, Simulation and Therapy to 7.0.0, Analysis and Diagnostics
