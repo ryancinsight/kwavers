@@ -71,3 +71,8 @@
 //! input), shear-wave coupling, and any contrast (CNR) evaluation.
 
 pub mod kernel;
+pub mod operator;
+
+pub use operator::{
+    element_response, PaidArraySpec, PaidFieldGrid, PropagationOperator, PAPER_SUB_ELEMENTS,
+};
