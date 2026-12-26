@@ -411,8 +411,7 @@ fn dp0dt_shape_mismatch_and_second_order_contract_are_rejected() {
         ..GridSource::default()
     };
     let err = PSTDSolver::new(PSTDConfig::default(), grid.clone(), &medium, bad_source)
-        .err()
-        .expect("shape mismatch must fail");
+        .expect_err("shape mismatch must fail");
     assert!(
         matches!(err, kwavers_core::error::KwaversError::Config(_)),
         "expected Config error, got {err:?}"
@@ -433,10 +432,12 @@ fn dp0dt_shape_mismatch_and_second_order_contract_are_rejected() {
         ..Default::default()
     };
     let err = PSTDSolver::new(second_order_cfg, grid, &medium, valid_source)
-        .err()
-        .expect("KSpaceSecondOrder must reject dp0dt");
+        .expect_err("KSpaceSecondOrder must reject dp0dt");
     assert!(
-        matches!(err, kwavers_core::error::KwaversError::FeatureNotAvailable(_)),
+        matches!(
+            err,
+            kwavers_core::error::KwaversError::FeatureNotAvailable(_)
+        ),
         "expected FeatureNotAvailable, got {err:?}"
     );
 }

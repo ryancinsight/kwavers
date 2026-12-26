@@ -189,7 +189,10 @@ mod tests {
     use kwavers_solver::forward::pstd::config::CompatibilityMode;
     use kwavers_source::GridSource;
 
-    fn make_req<'a>(grid: &'a Grid, medium: &'a dyn kwavers_medium::Medium) -> SimulationRunRequest<'a> {
+    fn make_req<'a>(
+        grid: &'a Grid,
+        medium: &'a dyn kwavers_medium::Medium,
+    ) -> SimulationRunRequest<'a> {
         SimulationRunRequest {
             grid,
             medium,

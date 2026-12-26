@@ -100,12 +100,16 @@ pub(crate) fn fused_coordinates(
     fallback_resolution: [f64; 3],
 ) -> [Vec<f64>; 3] {
     match modalities.first() {
-        Some((_, reference)) => fused_coordinates_from_modality(reference, dims, fallback_resolution),
-        None => crate::acoustics::imaging::fusion::registration::generate_coordinate_arrays_with_origin(
-            dims,
-            fallback_resolution,
-            [0.0, 0.0, 0.0],
-        ),
+        Some((_, reference)) => {
+            fused_coordinates_from_modality(reference, dims, fallback_resolution)
+        }
+        None => {
+            crate::acoustics::imaging::fusion::registration::generate_coordinate_arrays_with_origin(
+                dims,
+                fallback_resolution,
+                [0.0, 0.0, 0.0],
+            )
+        }
     }
 }
 

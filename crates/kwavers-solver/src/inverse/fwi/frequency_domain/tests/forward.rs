@@ -636,10 +636,10 @@ fn asm_phase_screen_and_backward_pass_match_exp_minus_ikr_sign() {
     let homo = Array3::from_elem([5, 5, 5], c0);
     let slow = Array3::from_elem([5, 5, 5], c_slow);
 
-    let p_homo = simulate_frequency_observation(&homo, &acq, frequency_hz, &config)
-        .expect("asm homo");
-    let p_slow = simulate_frequency_observation(&slow, &acq, frequency_hz, &config)
-        .expect("asm slow");
+    let p_homo =
+        simulate_frequency_observation(&homo, &acq, frequency_hz, &config).expect("asm homo");
+    let p_slow =
+        simulate_frequency_observation(&slow, &acq, frequency_hz, &config).expect("asm slow");
 
     // In a homogeneous medium, +dz and -dz receivers are equidistant from the source
     // and must carry identical outgoing phase.

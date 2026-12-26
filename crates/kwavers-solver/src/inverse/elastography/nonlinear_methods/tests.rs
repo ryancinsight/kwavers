@@ -19,8 +19,8 @@ fn test_config() -> NonlinearInversionConfig {
 
 /// β_s → A₂ → β_s round-trip must return input β_s to within rtol=1e-10.
 ///
-/// Forward: A₂ = β_s k_s A₁² z / 2
-/// Inverse: β_s_rec = 2 A₂ c_s / (ω A₁² z)   [Rénier 2008, Eq. 8]
+/// Forward: A₂ = β_s k_s² A₁² z / 8
+/// Inverse: β_s_rec = 8 A₂ / (k_s² A₁² z)
 /// # Panics
 /// - Panics if an internal invariant assumed to hold at this call site is violated.
 ///

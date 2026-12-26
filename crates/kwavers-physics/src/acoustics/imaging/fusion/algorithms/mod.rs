@@ -204,10 +204,9 @@ impl MultiModalFusion {
                 "Modality origin must be finite, got {origin:?}"
             )));
         }
-        let modality = self
-            .registered_data
-            .get_mut(modality_name)
-            .ok_or_else(|| KwaversError::InvalidInput(format!("Modality {modality_name} is not registered")))?;
+        let modality = self.registered_data.get_mut(modality_name).ok_or_else(|| {
+            KwaversError::InvalidInput(format!("Modality {modality_name} is not registered"))
+        })?;
         modality.spacing = Some(spacing);
         modality.origin = Some(origin);
         Ok(())

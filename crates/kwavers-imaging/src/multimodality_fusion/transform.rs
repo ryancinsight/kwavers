@@ -349,7 +349,10 @@ mod tests {
     fn test_error_and_ncc_deficit_are_distinct() {
         let id = RegistrationTransform::identity();
         assert_eq!(id.registration_error_mm, Some(0.0));
-        assert_eq!(id.registration_error_typed().map(|l| l.into_base()), Some(0.0));
+        assert_eq!(
+            id.registration_error_typed().map(|l| l.into_base()),
+            Some(0.0)
+        );
         assert_eq!(id.ncc_deficit, None);
 
         let mut reg = RegistrationTransform::identity();

@@ -82,17 +82,20 @@ pub fn validate_normalized_momentum_conservation(
         for j in 1..grid.ny - 1 {
             for k in 1..grid.nz - 1 {
                 let rho = density[[i, j, k]];
-                let inertia_x = rho * (velocity_x[[i, j, k]] - velocity_x_previous[[i, j, k]]) * dt_inv;
+                let inertia_x =
+                    rho * (velocity_x[[i, j, k]] - velocity_x_previous[[i, j, k]]) * dt_inv;
                 let grad_p_x = (pressure[[i + 1, j, k]] - pressure[[i - 1, j, k]]) * half_dx_inv;
                 max_err_x = max_err_x.max((inertia_x + grad_p_x).abs());
                 max_scale_x = max_scale_x.max(inertia_x.abs().max(grad_p_x.abs()));
 
-                let inertia_y = rho * (velocity_y[[i, j, k]] - velocity_y_previous[[i, j, k]]) * dt_inv;
+                let inertia_y =
+                    rho * (velocity_y[[i, j, k]] - velocity_y_previous[[i, j, k]]) * dt_inv;
                 let grad_p_y = (pressure[[i, j + 1, k]] - pressure[[i, j - 1, k]]) * half_dy_inv;
                 max_err_y = max_err_y.max((inertia_y + grad_p_y).abs());
                 max_scale_y = max_scale_y.max(inertia_y.abs().max(grad_p_y.abs()));
 
-                let inertia_z = rho * (velocity_z[[i, j, k]] - velocity_z_previous[[i, j, k]]) * dt_inv;
+                let inertia_z =
+                    rho * (velocity_z[[i, j, k]] - velocity_z_previous[[i, j, k]]) * dt_inv;
                 let grad_p_z = (pressure[[i, j, k + 1]] - pressure[[i, j, k - 1]]) * half_dz_inv;
                 max_err_z = max_err_z.max((inertia_z + grad_p_z).abs());
                 max_scale_z = max_scale_z.max(inertia_z.abs().max(grad_p_z.abs()));

@@ -190,9 +190,7 @@ fn test_pstd_kappa_sinc_guards_above_temporal_nyquist() {
 
 #[test]
 fn test_validate_conservation_returns_feature_not_available() {
-    let v = default_validator();
-    let err = v
-        .validate_conservation()
+    let err = NumericalValidator::validate_conservation()
         .expect_err("validate_conservation must not return fabricated literals");
     assert!(
         err.to_string().contains("not wired") || err.to_string().contains("Feature"),
