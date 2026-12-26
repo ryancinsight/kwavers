@@ -1647,3 +1647,64 @@ fn pipeline_drive_raises_emission_and_harmonic_content() {
         high.fundamental
     );
 }
+
+#[test]
+fn reject_invalid_liquid_sound_speed() {
+    let drive = PressureAmplitude::from_pascals(20e3);
+    for bad in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+        let mut free = base_drive(drive, 2e-6);
+        let mut shell = base_shell(drive, 2e-6);
+        free.c_liquid = bad;
+        shell.c_liquid = bad;
+        for trace in [
+            simulate_bubble_emission(&free),
+            simulate_coated_bubble_emission(&shell),
+        ] {
+            assert!(!trace.converged && trace.time.is_empty());
+        }
+    }
+}
+
+#[test]
+fn polytropic_free_drive_matches_independent_reference() {
+    // SI Keller–Miksis balance integrated with Radau and DOP853. The
+    // production driver holds the forcing fixed over each output interval.
+    for (gamma, expected) in [(1.07, 0.988_405_27), (1.4, 1.003_614_61)] {
+        let mut cfg = base_drive(PressureAmplitude::from_pascals(20e3), 2e-6);
+        cfg.gamma = gamma;
+        cfg.n_cycles = 1.0;
+        cfg.n_out = 4097;
+        let trace = simulate_bubble_emission(&cfg);
+        assert!(trace.converged);
+        assert!((trace.radius[2048] / cfg.r0_m - expected).abs() < 5e-4);
+    }
+}
+
+#[test]
+fn coated_non_air_exponent_matches_radau() {
+    let mut cfg = base_shell(PressureAmplitude::from_pascals(100e3), 2e-6);
+    cfg.gamma = 1.07;
+    cfg.n_cycles = 1.0;
+    let trace = simulate_coated_bubble_emission(&cfg);
+    assert!(trace.converged);
+    let expected = [(500, 0.879_525_50), (1000, 0.999_357_25), (2000, 1.273_047_25)];
+    for (index, ratio) in expected {
+        assert!((trace.radius[index] / cfg.r0_m - ratio).abs() < 1e-4);
+    }
+}
+
+#[test]
+fn shell_output_reserves_the_endpoint_on_uneven_grids() {
+    let mut cfg = base_shell(PressureAmplitude::from_pascals(0.0), 2e-6);
+    cfg.n_cycles = 1.0;
+    cfg.steps_per_cycle = 101;
+    for (requested, samples) in [(25, 27), (usize::MAX, 102)] {
+        cfg.n_out = requested;
+        let tr = simulate_coated_bubble_emission(&cfg);
+        assert!(tr.converged);
+        for out in [&tr.time, &tr.radius, &tr.wall_velocity, &tr.emission] {
+            assert_eq!(out.len(), samples);
+            assert_eq!(out.capacity(), samples);
+        }
+    }
+}

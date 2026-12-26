@@ -127,6 +127,8 @@ pub fn simulate_bubble_emission(cfg: &BubbleDriveConfig) -> BubbleEmissionTrace 
         && cfg.r0_m > 0.0
         && cfg.n_cycles > 0.0
         && cfg.r_obs_m > 0.0
+        && cfg.c_liquid.is_finite()
+        && cfg.c_liquid > 0.0
         && cfg.gamma.is_finite()
         && cfg.gamma > 0.0)
     {
@@ -262,16 +264,16 @@ pub struct ShellDriveConfig {
 /// meet the error tolerance, the trace ends there with `converged = false`.
 ///
 /// The trace is empty, with `converged = false`, unless the drive frequency,
-/// radius, cycle count and observation distance are positive and finite, the
+/// radius, cycle count, sound speed, exponent and observation distance are
+/// positive and finite, the
 /// drive amplitude is finite and `steps_per_cycle` is not zero.
 #[must_use]
 pub fn simulate_coated_bubble_emission(cfg: &ShellDriveConfig) -> BubbleEmissionTrace {
-    let n_out = cfg.n_out.max(2);
     let mut trace = BubbleEmissionTrace {
-        time: Vec::with_capacity(n_out),
-        radius: Vec::with_capacity(n_out),
-        wall_velocity: Vec::with_capacity(n_out),
-        emission: Vec::with_capacity(n_out),
+        time: Vec::new(),
+        radius: Vec::new(),
+        wall_velocity: Vec::new(),
+        emission: Vec::new(),
         max_compression: 1.0,
         max_mach: 0.0,
         km_history: None,
@@ -284,6 +286,7 @@ pub fn simulate_coated_bubble_emission(cfg: &ShellDriveConfig) -> BubbleEmission
         cfg.n_cycles,
         cfg.r_obs_m,
         cfg.gamma,
+        cfg.c_liquid,
     ];
     if !positive.iter().all(|x| x.is_finite() && *x > 0.0)
         || !cfg.drive_amp_pa.as_pascals().is_finite()
@@ -291,6 +294,29 @@ pub fn simulate_coated_bubble_emission(cfg: &ShellDriveConfig) -> BubbleEmission
     {
         trace.converged = false;
         return trace;
+    }
+
+    let n_out = cfg.n_out.max(2);
+    let n_total = (cfg.n_cycles * cfg.steps_per_cycle as f64).round().max(1.0) as usize;
+    // Output stride: record ~n_out evenly-spaced samples of the fine grid.
+    let stride = (n_total / n_out).max(1);
+
+    // The stride rounds down and the endpoint is always appended.
+    // Reserve exactly once per output, including non-divisible grids.
+    let Some(count) = n_total.div_ceil(stride).checked_add(1) else {
+        trace.converged = false;
+        return trace;
+    };
+    for output in [
+        &mut trace.time,
+        &mut trace.radius,
+        &mut trace.wall_velocity,
+        &mut trace.emission,
+    ] {
+        if output.try_reserve_exact(count).is_err() {
+            trace.converged = false;
+            return trace;
+        }
     }
 
     let params = BubbleParameters {
@@ -312,14 +338,11 @@ pub fn simulate_coated_bubble_emission(cfg: &ShellDriveConfig) -> BubbleEmission
         sigma_initial: cfg.sigma_initial,
         ..ShellProperties::lipid_shell()
     };
-    let model = MarmottantModel::new(params.clone(), shell, cfg.chi);
+    let mut scratch = BubbleState::new(&params);
+    let model = MarmottantModel::new(params, shell, cfg.chi);
 
     let period = 1.0 / cfg.drive_freq_hz;
     let dt = period / cfg.steps_per_cycle as f64;
-    let n_total = (cfg.n_cycles * cfg.steps_per_cycle as f64).round().max(1.0) as usize;
-    // Output stride: record ~n_out evenly-spaced samples of the fine grid.
-    let stride = (n_total / n_out).max(1);
-
     // The shell model takes the INSTANTANEOUS acoustic pressure, so the tone
     // p(t) = amp·sin(ωt) is synthesised here from the drive amplitude
     // (see the drive contract on `EncapsulatedShellModel::acceleration`).
@@ -330,7 +353,6 @@ pub fn simulate_coated_bubble_emission(cfg: &ShellDriveConfig) -> BubbleEmission
         return trace;
     };
 
-    let mut scratch = BubbleState::new(&params);
     let samples = (0..n_total).step_by(stride).chain([n_total]);
     for t in samples.map(|step| step as f64 * dt) {
         // Reject physically impossible excursions; truncate rather than emit
