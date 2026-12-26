@@ -144,6 +144,24 @@ fn fdtd_plane_wave_matches_pstd_without_transverse_pml_and_is_cpml_invariant() {
     .copied()
     .collect();
 
+    let pstd_iso: Vec<f64> = run_pstd(
+        &SimulationRunRequest {
+            solver_type: SolverType::PSTD,
+            time_steps: nt,
+            dt,
+            grid_source: source.clone(),
+            sensor_mask: Some(sensor_mask.clone()),
+            pml: Some(&pml_iso),
+            ..request(&grid, &medium, &nonlinear)
+        },
+        Vec::new(),
+    )
+    .expect("pstd isotropic PML run")
+    .sensor_data
+    .iter()
+    .copied()
+    .collect();
+
     let fdtd_iso: Vec<f64> = run_fdtd(
         &SimulationRunRequest {
             solver_type: SolverType::FDTD,
@@ -178,5 +196,29 @@ fn fdtd_plane_wave_matches_pstd_without_transverse_pml_and_is_cpml_invariant() {
     assert!(
         max_transverse_diff < 1e-6,
         "FDTD plane wave should be invariant to transverse CPML, max diff={max_transverse_diff:.3e} Pa"
+    );
+
+    let (pstd_iso_l2, _pstd_iso_corr, pstd_iso_vs_z_rms) = error_metrics(&pstd_z, &pstd_iso);
+    assert!(
+        (0.85..=0.95).contains(&pstd_iso_vs_z_rms),
+        "PSTD isotropic PML should drop in amplitude relative to z-only PML, rms_ratio={pstd_iso_vs_z_rms:.4} outside [0.85, 0.95]"
+    );
+    assert!(
+        pstd_iso_l2 > 0.05,
+        "PSTD isotropic vs z-only PML L2={pstd_iso_l2:.4} should show transverse-PML edge wave"
+    );
+
+    let (iso_l2, iso_corr, iso_rms_ratio) = error_metrics(&pstd_iso, &fdtd_iso);
+    assert!(
+        (1.08..=1.16).contains(&iso_rms_ratio),
+        "FDTD vs PSTD (isotropic PML) rms_ratio={iso_rms_ratio:.4} outside [1.08, 1.16]"
+    );
+    assert!(
+        iso_corr > 0.98,
+        "FDTD vs PSTD (isotropic PML) corr={iso_corr:.4}"
+    );
+    assert!(
+        (0.10..=0.25).contains(&iso_l2),
+        "FDTD vs PSTD (isotropic PML) L2={iso_l2:.4} outside [0.10, 0.25]"
     );
 }
