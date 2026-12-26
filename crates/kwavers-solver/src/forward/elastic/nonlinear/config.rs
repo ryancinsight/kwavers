@@ -74,12 +74,10 @@ pub struct NonlinearSWEConfig {
     /// 3e-4 s for a 1 mm grid at 1.4 m/s. A finite value here shortens that
     /// step; the default, infinity, does not.
     ///
-    /// The source of each harmonic is one step ahead of the wave it drives, so
-    /// the phase of the harmonics is first order in the step. With 16, 32 and
-    /// 64 cells per wavelength the second-harmonic error at the stable step is
-    /// 35 %, 17 % and 7 %. A cap at a quarter of the stable step gives 25 %,
-    /// 10 % and 3 %, and shorter steps gain nothing more: the rest comes from
-    /// the spatial scheme.
+    /// A shorter step gains little accuracy, because the limiter of the
+    /// fundamental dominates. With 16, 32 and 64 cells per wavelength the
+    /// second-harmonic error is 29 %, 12 % and 3 % at the stable step, and 26 %,
+    /// 10 % and 3 % at a quarter of it. Refine the grid instead.
     pub max_dt: f64,
 }
 

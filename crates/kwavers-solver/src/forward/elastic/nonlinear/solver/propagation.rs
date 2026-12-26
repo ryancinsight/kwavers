@@ -81,6 +81,9 @@ impl NonlinearElasticWaveSolver {
 
         field.u_fundamental.assign(initial_displacement);
         field.u_fundamental_prev.assign(initial_displacement);
+        if self.config.enable_harmonics {
+            self.start_harmonics(&mut field, dt);
+        }
 
         let mut history = vec![field.clone()];
         let save_stride = (n_steps / 50).max(1);

@@ -440,8 +440,8 @@ mod convergence_tests {
                                 - 6.0 * u[at])
                                 / (dx * dx)
                         };
-                        // c_s² = μ/ρ = 2 m²/s². The source uses the just-advanced fundamental.
-                        let source = beta * new.u_fundamental[at] * lap(&new.u_fundamental);
+                        // c_s² = μ/ρ = 2 m²/s². The source is centred on the leapfrog.
+                        let source = beta * old.u_fundamental[at] * lap(&old.u_fundamental);
                         let expected = 2.0 * old.u_second[at] - old.u_second_prev[at]
                             + dt * dt * (2.0 * lap(&old.u_second) + source);
                         let actual = new.u_second[at];

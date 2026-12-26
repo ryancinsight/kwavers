@@ -335,7 +335,11 @@ fn harmonics_use_leapfrog_grad_dot_and_correct_cascade_1433() {
         .u_harmonics_prev
         .iter()
         .all(|a| a.iter().all(|&v| v == 0.0)));
+    //    The sources read the level the leapfrog is centred on, which the advance
+    //    of the lower orders leaves in the `_prev` buffers. The static fields of
+    //    parts 2 to 4 are the same at both levels.
     field.u_fundamental.fill(1.0);
+    field.u_fundamental_prev.fill(1.0);
     solver.generate_harmonics(&mut field, dt);
     assert!(
         field.u_second.iter().all(|&v| v.abs() < 1e-15),
@@ -351,6 +355,7 @@ fn harmonics_use_leapfrog_grad_dot_and_correct_cascade_1433() {
         for j in 0..nx {
             for k in 0..nx {
                 field.u_fundamental[[i, j, k]] = x;
+                field.u_fundamental_prev[[i, j, k]] = x;
                 field.u_second[[i, j, k]] = x;
                 field.u_second_prev[[i, j, k]] = x;
             }
@@ -372,6 +377,7 @@ fn harmonics_use_leapfrog_grad_dot_and_correct_cascade_1433() {
         for j in 0..nx {
             for k in 0..nx {
                 field.u_fundamental[[i, j, k]] = 1.0;
+                field.u_fundamental_prev[[i, j, k]] = 1.0;
                 field.u_second[[i, j, k]] = x * x; // non-zero Laplacian in u₂
                 field.u_second_prev[[i, j, k]] = x * x;
             }
@@ -576,7 +582,7 @@ fn dissipation_limits_the_step_and_raises_no_extremum() {
 /// `sin 2kx` and the transverse factor. The closed form below was checked
 /// against SciPy's DOP853 for each kind of mode (relative difference < 1e-11).
 /// The error is the root mean square over `l = 1..=15` and every saved frame.
-fn second_harmonic_error(refinement: usize, step_fraction: f64) -> f64 {
+fn second_harmonic_error(refinement: usize) -> f64 {
     use std::f64::consts::PI;
     const BETA: f64 = 0.1;
     const AMPLITUDE: f64 = 1e-6;
@@ -601,7 +607,6 @@ fn second_harmonic_error(refinement: usize, step_fraction: f64) -> f64 {
         NonlinearSWEConfig {
             nonlinearity_parameter: BETA,
             n_harmonics: 2,
-            max_dt: step_fraction * CFL * h / c,
             ..Default::default()
         },
     )
@@ -650,17 +655,88 @@ fn second_harmonic_error(refinement: usize, step_fraction: f64) -> f64 {
 }
 
 /// The second harmonic converges to the solution of its forced wave equation at
-/// the default step, and a shorter step removes the first-order lead of the
-/// source. An independent NumPy march of the same scheme gives 0.347, 0.167 and
-/// 0.102 at the default step and 0.099 at a quarter of it.
+/// the default step. An independent NumPy march of the same scheme gives 0.286,
+/// 0.123 and 0.060; with the source one step ahead and a start from zero it
+/// gives 0.347, 0.167 and 0.102.
 #[test]
 fn second_harmonic_converges_to_the_forced_wave_solution() {
-    let errors = [1, 2, 3].map(|refinement| second_harmonic_error(refinement, f64::INFINITY));
+    let errors = [1, 2, 3].map(second_harmonic_error);
     eprintln!("second-harmonic error by grid: {errors:?}");
-    assert!(errors[0] < 0.36 && errors[1] < 0.18 && errors[2] < 0.11);
-    assert!((errors[0] / errors[2]).ln() / 3.0_f64.ln() > 1.0);
+    assert!(errors[0] < 0.30 && errors[1] < 0.13 && errors[2] < 0.065);
+    assert!((errors[1] / errors[2]).ln() / 1.5_f64.ln() > 1.6);
+}
 
-    let shorter = second_harmonic_error(2, 0.25);
-    eprintln!("at a quarter of the step: {shorter}");
-    assert!(shorter < 0.65 * errors[1]);
+/// The harmonics are second order in time.
+///
+/// `(uⁿ⁺¹ − 2uⁿ + uⁿ⁻¹)/Δt² = ∂²u/∂t²(tₙ) + O(Δt²)`, so a source at `tₙ` gives a
+/// global error `O(Δt²)`, and one at `tₙ₊₁` adds `Δt ∂s/∂t`. The start needs
+/// `u(−Δt) = ½Δt² s(0)`; zero in its place adds an initial velocity `½Δt s(0)`.
+/// Either mistake alone leaves the scheme first order.
+///
+/// The fundamental is the exact travelling wave here, so its limiter does not
+/// hide the order. The grid is fixed, and `log₂(|a − b| / |b − c|)` of the
+/// fields at one time from `n`, `2n` and `4n` steps is the order. A NumPy march
+/// of the same equations gives 2.0, and tends to 1.0 with either mistake.
+#[test]
+fn harmonics_are_second_order_in_time() {
+    use super::super::wave_field::NonlinearElasticWaveField;
+    use std::f64::consts::PI;
+
+    let (nx, n, h) = (24_usize, 8_usize, 1e-3_f64);
+    let grid = Grid::new(nx, n, n, h, h, h).unwrap();
+    let medium = HomogeneousMedium::new(1000.0, 1500.0, 0.0, 1.0, &grid);
+    let solver = NonlinearElasticWaveSolver::new(
+        &grid,
+        &medium,
+        HyperelasticModel::neo_hookean_soft_tissue(),
+        NonlinearSWEConfig::default(),
+    )
+    .unwrap();
+    let c = solver.shear_wave_speed;
+    let window = |j: usize| (PI * j as f64 / (n - 1) as f64).sin().powi(2);
+    let fundamental = |t: f64| {
+        Array3::from_shape_fn((nx, n, n), |[i, j, l]| {
+            1e-6 * (2.0 * PI / 16e-3 * (i as f64 * h - c * t)).sin() * window(j) * window(l)
+        })
+    };
+
+    // `lead` steps separate the source from the level the leapfrog is centred on.
+    let march = |steps: usize, lead: usize, start: bool| {
+        let duration = 7.5e-3;
+        let dt = duration / steps as f64;
+        let mut field = NonlinearElasticWaveField::new(nx, n, n, 4);
+        field.u_fundamental = fundamental(0.0);
+        if start {
+            solver.start_harmonics(&mut field, dt);
+        }
+        for step in 0..steps {
+            field.u_fundamental_prev = fundamental((step + lead) as f64 * dt);
+            field.u_fundamental = fundamental((step + 1) as f64 * dt);
+            solver.generate_harmonics(&mut field, dt);
+        }
+        field
+    };
+    let order_in_time = |harmonic: usize, lead: usize, start: bool| {
+        let fields = [48, 96, 192].map(|steps| march(steps, lead, start));
+        let distance = |a: usize, b: usize| {
+            fields[a]
+                .get_harmonic(harmonic)
+                .iter()
+                .zip(fields[b].get_harmonic(harmonic).iter())
+                .map(|(x, y)| (x - y).powi(2))
+                .sum::<f64>()
+                .sqrt()
+        };
+        (distance(0, 1) / distance(1, 2)).log2()
+    };
+
+    for harmonic in 2..=4 {
+        let order = order_in_time(harmonic, 0, true);
+        eprintln!("u{harmonic}: order {order}");
+        assert!((order - 2.0).abs() < 0.1, "u{harmonic}: order {order}");
+    }
+    // Both mistakes together, as before the source was centred, and the start alone.
+    let (former, from_zero) = (order_in_time(2, 1, false), order_in_time(2, 0, false));
+    eprintln!("u2: order {former} with a leading source from zero, {from_zero} from zero");
+    assert!(former < 1.5 && from_zero < 1.5);
 }
