@@ -968,6 +968,74 @@ fn simulate_bubble_emission_honors_cfg_gamma() {
 }
 
 #[test]
+fn simulate_bubble_emission_thermal_with_isothermal_gamma_is_finite() {
+    let cfg = BubbleDriveConfig {
+        r0_m: 2.0e-6,
+        p0_pa: 101_325.0,
+        rho: 998.0,
+        c_liquid: 1481.0,
+        mu: 1.0e-3,
+        sigma: 0.0728,
+        pv: 2338.8,
+        gamma: 1.0,
+        drive_freq_hz: 1.0e6,
+        drive_amp_pa: PressureAmplitude::from_pascals(100.0e3),
+        n_cycles: 3.0,
+        n_out: 300,
+        r_obs_m: 5.0e-2,
+        thermal_effects: true,
+    };
+    let tr = simulate_bubble_emission(&cfg);
+    assert!(tr.converged, "thermal + gamma=1.0 should converge");
+    assert!(
+        tr.radius.iter().all(|r| r.is_finite() && *r > 0.0)
+            && tr.emission.iter().all(|e| e.is_finite()),
+        "thermal + gamma=1.0 must produce finite radius and emission"
+    );
+}
+
+#[test]
+fn emission_simulators_reject_invalid_gamma() {
+    let good_shell = base_shell(PressureAmplitude::from_pascals(100.0e3), 2.0e-6);
+    let good_free = BubbleDriveConfig {
+        r0_m: 2.0e-6,
+        p0_pa: 101_325.0,
+        rho: 998.0,
+        c_liquid: 1481.0,
+        mu: 1.0e-3,
+        sigma: 0.0728,
+        pv: 2338.8,
+        gamma: 1.4,
+        drive_freq_hz: 1.0e6,
+        drive_amp_pa: PressureAmplitude::from_pascals(100.0e3),
+        n_cycles: 3.0,
+        n_out: 300,
+        r_obs_m: 5.0e-2,
+        thermal_effects: false,
+    };
+    for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 0.0, -1.4] {
+        let mut s_cfg = good_shell;
+        s_cfg.gamma = bad;
+        let tr_s = simulate_coated_bubble_emission(&s_cfg);
+        assert!(
+            !tr_s.converged && tr_s.time.is_empty(),
+            "coated accepted gamma = {bad} (converged={}, len={})",
+            tr_s.converged,
+            tr_s.time.len()
+        );
+        let mut f_cfg = good_free;
+        f_cfg.gamma = bad;
+        let tr_f = simulate_bubble_emission(&f_cfg);
+        assert!(
+            !tr_f.converged && tr_f.time.is_empty(),
+            "free accepted gamma = {bad} (converged={}, len={})",
+            tr_f.converged,
+            tr_f.time.len()
+        );
+    }
+}
+
+#[test]
 fn coated_emission_rejects_an_unusable_drive() {
     let good = base_shell(PressureAmplitude::from_pascals(100.0e3), 2.0e-6);
     let rejects = |what: &str, cfg: ShellDriveConfig| {
