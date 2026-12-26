@@ -30,6 +30,7 @@
 
 ### Changed
 
+- [patch] `kwavers-solver` nonlinear shear march: a step takes a sixth of the time in an optimised build and a tenth of the instructions in a development build. The harmonic stencils and the x-line march index flat fields instead of looking up the array layout per sample. For a given step the fundamental is unchanged bit for bit, and the harmonics change by rounding only (at most 3e-14 of their peak) (Refs #2168).
 - [patch] `kwavers-solver` KZK march: a 128×128×1000 step takes 0.84 s instead of 2.09 s, and an axisymmetric 256×1000 step 9 ms instead of 44 ms, on two cores. The single-frequency diffraction schemes share one operator, `TransverseDiffraction<S>`, and differ only in their `TransverseScheme` formula, evaluated once per step size. All schemes, broadband included, transform contiguous lanes of 64 samples at a time. The nonlinear step updates each waveform in place. The axisymmetric march factors its Crank–Nicolson matrix once and solves blocks of samples in parallel. Results are equal to rounding.
 - [patch] `kwavers-solver` KZK memory: the solver no longer keeps a second copy of the field, which nothing read, or a field-sized update buffer: 297 MB instead of 666 MB for 128×128×1000.
 - [patch] `kwavers-solver` KZK: a `speed_map` no longer panics on the first step with a nonzero field.
