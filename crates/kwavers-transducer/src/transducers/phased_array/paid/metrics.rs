@@ -382,3 +382,59 @@ fn attainability_solution(
     })
 }
 
+/// Effort `E` of a complex target field (Eq. 10):
+/// `E = sum_n |U_n^dagger p_target|^2 / sigma_n^2` over retained
+/// modes. Equivalently, `E` is the squared norm of the minimum-norm
+/// drives that realize the target's projection (verified in tests).
+///
+/// # Errors
+///
+/// Returns `KwaversError::Numerical` for a length-mismatched target.
+pub fn effort(
+    operator: &PropagationOperator,
+    spectrum: &PaidSpectrum,
+    target: &[Complex<f64>],
+) -> KwaversResult<f64> {
+    if target.len() != operator.point_count() {
+        return Err(KwaversError::Numerical(NumericalError::MatrixDimension {
+            operation: "PAID effort".to_owned(),
+            expected: format!("{} target samples", operator.point_count()),
+            actual: format!("{} target samples", target.len()),
+        }));
+    }
+    // c_n = v_n^dagger H^dagger p = sigma_n (U_n^dagger p), so each
+    // term of Eq. 10 is |c_n|^2 / sigma_n^4 (see
+    // PaidSpectrum::effort_contributions).
+    Ok(spectrum.effort_contributions(operator, target).iter().sum())
+}
+
+/// Effort of an amplitude target (Eq. 10), evaluated at the phased
+/// target `p_target = a_t . exp(i phi*)` whose phase `phi*` is the
+/// attainability-optimal phase from the Eq. 9 iteration — the field
+/// whose realization the effort prices. Equivalently, the squared
+/// norm of the minimum-norm drives producing that field.
+///
+/// The zero-phase reading `p_target = a_t` is *not* used: for a
+/// smooth target it is meaningless. Measured on the L7-4 fixture of
+/// the integration tests, the zero-phase projection of a
+/// `sigma = 5 lambda` Gaussian target onto `span(U)` vanishes to
+/// machine precision (`||proj||^2 / ||a_t||^2 ~ 1e-18`): a slowly
+/// varying zero-phase bump is spectrally disjoint from the
+/// propagating-wave field space, so its "effort" collapses to zero
+/// for every smooth target regardless of shape. The paper's Fig. 2
+/// effort maps vary by orders of magnitude across targets, which is
+/// only consistent with the phased reading.
+///
+/// # Errors
+///
+/// Returns `KwaversError::Numerical` for an invalid target (see
+/// [`attainability`]).
+pub fn effort_amplitude(
+    operator: &PropagationOperator,
+    spectrum: &PaidSpectrum,
+    amplitude: &[f64],
+) -> KwaversResult<f64> {
+    let solution = attainability_solution(operator, spectrum, amplitude)?;
+    effort(operator, spectrum, &solution.field)
+}
+
