@@ -78,20 +78,16 @@ fn test_nonlinear_solver_creation() {
 ///
 /// `dt = CFL · Δx / c_max`  where  `c_max = c₀ · (1 + β · |u| / u_ref)`
 ///
-/// With default config (β=0.1, max_strain=1.0, Δx=1 mm, max_dt=9.0×10⁻⁷ s):
+/// With default config (β=0.1, max_strain=1.0, Δx=1 mm, no `max_dt`):
 /// - `max_abs_u = 1.0 × 10⁻³ m = u_ref` → `max_u_over_ref = 1.0`
-/// - `c_max = 1500 × 1.1 = 1650 m/s`
-/// - `dt_cfl = 0.45 × 0.001 / 1650 ≈ 2.727 × 10⁻⁷ s < max_dt`
-///   → `dt = dt_cfl` (cap does not apply)
+/// - `c₀ = √(μ/ρ)`, the shear speed, and `c_max = 1.1 c₀`
+/// - `dt = 0.45 × 0.001 / c_max`
 #[test]
 fn cfl_time_step_matches_analytical_formula() {
     let grid = Grid::new(16, 16, 16, 0.001, 0.001, 0.001).unwrap();
     let medium = HomogeneousMedium::soft_tissue(1000.0, 0.49, &grid);
     let material = HyperelasticModel::neo_hookean_soft_tissue();
-    let config = NonlinearSWEConfig {
-        max_dt: 1.0, // let the CFL limit govern dt
-        ..Default::default()
-    };
+    let config = NonlinearSWEConfig::default();
 
     let solver = NonlinearElasticWaveSolver::new(&grid, &medium, material, config).unwrap();
     let dt = solver.calculate_time_step();
@@ -116,21 +112,22 @@ fn cfl_time_step_matches_analytical_formula() {
 
 /// When Δx is large, `dt_cfl = CFL·Δx/c_max > max_dt`, so the cap enforces `dt = max_dt`.
 ///
-/// With Δx = 0.1 m (100 mm):
-/// - `dt_cfl = 0.45 × 0.1 / 1650 ≈ 2.727 × 10⁻⁵ s >> max_dt = 9.0 × 10⁻⁷ s`
-///   → `dt = max_dt = 9.0 × 10⁻⁷ s`
+/// With Δx = 0.1 m and `c_max ≈ 1.55 m/s`, `dt_cfl ≈ 2.9 × 10⁻² s`, so a cap of
+/// 0.9 µs sets the step.
 #[test]
 fn cfl_time_step_capped_by_max_dt_for_coarse_grid() {
     let dx_coarse = 0.1_f64; // 100 mm → dt_cfl >> max_dt
     let grid = Grid::new(16, 16, 16, dx_coarse, dx_coarse, dx_coarse).unwrap();
     let medium = HomogeneousMedium::soft_tissue(1000.0, 0.49, &grid);
     let material = HyperelasticModel::neo_hookean_soft_tissue();
-    let config = NonlinearSWEConfig::default(); // max_dt = 9.0e-7
+    let config = NonlinearSWEConfig {
+        max_dt: 9.0e-7,
+        ..Default::default()
+    };
 
     let solver = NonlinearElasticWaveSolver::new(&grid, &medium, material, config).unwrap();
     let dt = solver.calculate_time_step();
 
-    // dt_cfl = 0.45 * 0.1 / 1650 ≈ 2.727e-5 >> max_dt; cap applies.
     let expected = 9.0e-7_f64;
     assert!(
         (dt - expected).abs() < 1e-20,
@@ -154,7 +151,6 @@ fn wave_propagation_history_is_monotone_in_time() {
     let config = NonlinearSWEConfig {
         nonlinearity_parameter: 0.05,
         enable_harmonics: false,
-        max_dt: 1e-7,
         ..Default::default()
     };
 
@@ -195,14 +191,10 @@ fn wave_propagation_history_is_monotone_in_time() {
 
 /// Verify the final simulation time matches the expected integration duration.
 ///
-/// For Δx = 1 mm, NX = 16, β = 0.05, max_dt = 1e-7 s, initial amplitude = 1e-6 m:
-///
-/// `domain_time = NX · Δx / c₀ = 16 × 0.001 / 1500 ≈ 1.067 × 10⁻⁵ s`
-///
-/// `dt = min(CFL·Δx/c_max, max_dt)`:
-///   - `c_max = 1500 × (1 + 0.05 × (1e-6/1e-3)) ≈ 1500.075 m/s`
-///   - `dt_cfl ≈ 0.45 × 0.001 / 1500.075 ≈ 3.0×10⁻⁷ s`
-///   - `dt = min(3.0e-7, 1e-7) = 1e-7 s`
+/// For Δx = 1 mm, NX = 16, β = 0.05, max_dt = 1e-4 s, initial amplitude = 1e-6 m
+/// and the shear speed c₀ ≈ 1.4 m/s, the run crosses the domain once,
+/// `domain_time = NX · Δx / c₀ ≈ 11 ms`, in steps of
+/// `dt = min(CFL·Δx/c_max, max_dt) = max_dt`.
 ///
 /// `n_steps = steps_covering(simulation_time, dt)` ≥ 2, `final_time = n_steps × dt`.
 /// We verify `final_time ≈ domain_time` to within one step tolerance.
@@ -241,7 +233,7 @@ fn wave_propagation_final_time_matches_domain_crossing_time() {
     // With max_abs_u < 1e-3 and beta = 0.05: frac = 0.30
     // t_shock: gradient at i=7,9 from single point at [8,4,4]:
     //   grad ~ |initial[9,4,4] - initial[7,4,4]| / (2*dx) = 1e-6 / 0.002 = 5e-4
-    //   t_shock = u_ref / (c*beta*grad) = 1e-3 / (1500*0.05*5e-4) ≈ 0.02667 s
+    //   t_shock = u_ref / (c*beta*grad) = 1e-3 / (1.4*0.05*5e-4) ≈ 28 s
     let max_grad = max_abs_u / (2.0 * dx); // central difference across the single nonzero point
     let t_shock = if beta > 0.0 && max_grad > 0.0 {
         (U_REF / (c * beta * max_grad)).max(dt)
@@ -483,4 +475,192 @@ fn higher_orders_use_shear_speed_and_respect_transverse_spacing() {
     for wave in &field.u_harmonics {
         assert!((wave[[2, 2, 2]] - expected).abs() < 1e-14);
     }
+}
+
+/// Without a cap the CFL step stays below the 3-D leapfrog limit
+/// `c·Δt·√(1/Δx² + 1/Δy² + 1/Δz²) = 1`, also where `Δy` or `Δz` is finer than
+/// `Δx`, and the harmonics stay bounded over a domain crossing.
+#[test]
+fn uncapped_step_is_stable_on_anisotropic_grids() {
+    for [dx, dy, dz] in [
+        [1e-3_f64, 1e-3, 1e-3],
+        [1e-3, 0.4e-3, 0.4e-3],
+        [1e-3, 2e-3, 0.25e-3],
+        [0.5e-3, 1e-3, 1e-3],
+    ] {
+        let grid = Grid::new(16, 16, 16, dx, dy, dz).unwrap();
+        let medium = HomogeneousMedium::soft_tissue(1000.0, 0.49, &grid);
+        let solver = NonlinearElasticWaveSolver::new(
+            &grid,
+            &medium,
+            HyperelasticModel::neo_hookean_soft_tissue(),
+            NonlinearSWEConfig {
+                n_harmonics: 4,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+
+        let source = 1e-6;
+        let dt = solver.calculate_time_step_for_amplitude(source);
+        let courant =
+            solver.shear_wave_speed * dt * (dx.powi(-2) + dy.powi(-2) + dz.powi(-2)).sqrt();
+        assert!(
+            courant < 1.0,
+            "[{dx}, {dy}, {dz}]: Courant number {courant}"
+        );
+
+        let mut initial = Array3::zeros((16, 16, 16));
+        initial[[8, 8, 8]] = source;
+        let history = solver.propagate_waves(&initial).unwrap();
+        let last = history.last().unwrap();
+        for order in 1..=4 {
+            // `all` also rejects NaN, which a `max` fold would skip.
+            assert!(
+                last.get_harmonic(order).iter().all(|u| u.abs() <= source),
+                "[{dx}, {dy}, {dz}]: u{order} must stay below the source"
+            );
+        }
+    }
+}
+
+/// The step also respects the artificial dissipation `ν = coefficient · c`,
+/// which is explicit: `Δt ≤ Δx²/(2ν)`. The wave then never exceeds its initial
+/// peak. At the CFL step alone, `νΔt/Δx²` would be 4.5 and 45 here and the
+/// march would diverge.
+#[test]
+fn dissipation_limits_the_step_and_raises_no_extremum() {
+    let dx = 1e-3_f64;
+    let grid = Grid::new(32, 3, 3, dx, dx, dx).unwrap();
+    let medium = HomogeneousMedium::new(1000.0, 1500.0, 0.0, 1.0, &grid);
+    let amplitude = 1e-6;
+    let initial = Array3::from_shape_fn((32, 3, 3), |[i, _, _]| {
+        amplitude * (std::f64::consts::TAU * i as f64 / 16.0).sin()
+    });
+    for dissipation_coeff in [0.01, 0.1] {
+        let solver = NonlinearElasticWaveSolver::new(
+            &grid,
+            &medium,
+            HyperelasticModel::neo_hookean_soft_tissue(),
+            NonlinearSWEConfig {
+                dissipation_coeff,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let dt = solver.calculate_time_step_for_amplitude(amplitude);
+        let expected = 0.5 * dx * dx / (dissipation_coeff * 2.0_f64.sqrt());
+        assert!((dt / expected - 1.0).abs() < 1e-12, "dt = {dt:e}");
+
+        for field in solver.propagate_waves(&initial).unwrap() {
+            assert!(field
+                .u_fundamental
+                .iter()
+                .all(|u| u.abs() <= amplitude * (1.0 + 1e-12)));
+        }
+    }
+}
+
+/// Relative error of the second harmonic on `32r × (7r+1)²` cells of `1/r` mm.
+///
+/// The fundamental `u₁ = A sin(k(x − ct)) w(y) w(z)` with `w = sin²(πy/L)` has
+/// two periods of 16 mm. `u₂` is zero at `t = 0` and on the faces of the box,
+/// so the mode `sin(lπx/X) sin(πy/L) sin(πz/L)` of
+/// `∂²u₂/∂t² = c²∇²u₂ + βu₁∇²u₁` is an oscillator, with
+/// `u₁∇²u₁ = A² sin²(k(x − ct)) · w(y)w(z)∇²_{(k)}(w w)`:
+///
+/// `q'' + Ω²q = ½βA²G (1ₗ − Cₗ cos ωt − Sₗ sin ωt)`, `ω = 2ck`,
+/// `Ω² = c²((lπ/X)² + 2(π/L)²)`,
+///
+/// where `1ₗ`, `Cₗ`, `Sₗ` and `G` are the sine coefficients of `1`, `cos 2kx`,
+/// `sin 2kx` and the transverse factor. The closed form below was checked
+/// against SciPy's DOP853 for each kind of mode (relative difference < 1e-11).
+/// The error is the root mean square over `l = 1..=15` and every saved frame.
+fn second_harmonic_error(refinement: usize, step_fraction: f64) -> f64 {
+    use std::f64::consts::PI;
+    const BETA: f64 = 0.1;
+    const AMPLITUDE: f64 = 1e-6;
+    const MODES: usize = 15;
+
+    let (nx, n) = (32 * refinement, 7 * refinement + 1);
+    let h = 1e-3 / refinement as f64;
+    let (k, width, length) = (2.0 * PI / 16e-3, 7e-3, (nx - 1) as f64 * h);
+    let window = |j: usize| (PI * j as f64 * h / width).sin().powi(2);
+    let initial = Array3::from_shape_fn((nx, n, n), |[i, j, l]| {
+        AMPLITUDE * (k * i as f64 * h).sin() * window(j) * window(l)
+    });
+
+    let grid = Grid::new(nx, n, n, h, h, h).unwrap();
+    let mut medium = HomogeneousMedium::new(1000.0, 1500.0, 0.0, 1.0, &grid);
+    medium.set_acoustic_properties(0.0, 2.0, 0.0).unwrap();
+    let c = 2.0_f64.sqrt(); // √(μ/ρ) of the Neo-Hookean fixture
+    let solver = NonlinearElasticWaveSolver::new(
+        &grid,
+        &medium,
+        HyperelasticModel::neo_hookean_soft_tissue(),
+        NonlinearSWEConfig {
+            nonlinearity_parameter: BETA,
+            n_harmonics: 2,
+            max_dt: step_fraction * CFL * h / c,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+
+    let p = PI / width;
+    let (squared, curved) = (32.0 / (15.0 * PI), -16.0 / (5.0 * PI) * p * p);
+    let transverse = -k * k * squared * squared + 2.0 * squared * curved;
+    let omega = 2.0 * c * k;
+    let exact = |mode: usize, t: f64| {
+        let g = mode as f64 * PI / length;
+        let (above, below) = (g + 2.0 * k, g - 2.0 * k);
+        let one = 2.0 * (1.0 - (g * length).cos()) / (g * length);
+        let cosine = ((1.0 - (above * length).cos()) / above
+            + (1.0 - (below * length).cos()) / below)
+            / length;
+        let sine = ((below * length).sin() / below - (above * length).sin() / above) / length;
+        let natural = c * (g * g + 2.0 * p * p).sqrt();
+        let detuning = natural * natural - omega * omega;
+        let response = one * (1.0 - (natural * t).cos()) / (natural * natural)
+            - cosine * ((omega * t).cos() - (natural * t).cos()) / detuning
+            - sine * ((omega * t).sin() - omega / natural * (natural * t).sin()) / detuning;
+        0.5 * BETA * AMPLITUDE * AMPLITUDE * transverse * response
+    };
+
+    let (mut error, mut norm) = (0.0, 0.0);
+    for field in &solver.propagate_waves(&initial).unwrap()[1..] {
+        let mut line = vec![0.0; nx];
+        for ([i, j, l], u) in field.u_second.indexed_iter() {
+            line[i] += u * (p * j as f64 * h).sin() * (p * l as f64 * h).sin();
+        }
+        let scale = 8.0 / ((nx - 1) * (n - 1) * (n - 1)) as f64;
+        for mode in 1..=MODES {
+            let computed = scale
+                * line
+                    .iter()
+                    .enumerate()
+                    .map(|(i, u)| u * (mode as f64 * PI * i as f64 * h / length).sin())
+                    .sum::<f64>();
+            let expected = exact(mode, field.time);
+            error += (computed - expected).powi(2);
+            norm += expected * expected;
+        }
+    }
+    (error / norm).sqrt()
+}
+
+/// The second harmonic converges to the solution of its forced wave equation at
+/// the default step, and a shorter step removes the first-order lead of the
+/// source. An independent NumPy march of the same scheme gives 0.347, 0.167 and
+/// 0.102 at the default step and 0.099 at a quarter of it.
+#[test]
+fn second_harmonic_converges_to_the_forced_wave_solution() {
+    let errors = [1, 2, 3].map(|refinement| second_harmonic_error(refinement, f64::INFINITY));
+    eprintln!("second-harmonic error by grid: {errors:?}");
+    assert!(errors[0] < 0.36 && errors[1] < 0.18 && errors[2] < 0.11);
+    assert!((errors[0] / errors[2]).ln() / 3.0_f64.ln() > 1.0);
+
+    let shorter = second_harmonic_error(2, 0.25);
+    eprintln!("at a quarter of the step: {shorter}");
+    assert!(shorter < 0.65 * errors[1]);
 }

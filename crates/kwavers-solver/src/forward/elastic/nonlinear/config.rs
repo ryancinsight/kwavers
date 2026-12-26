@@ -68,14 +68,18 @@ pub struct NonlinearSWEConfig {
     /// - dissipation_coeff > 0.5: Heavy dissipation (wave attenuation)
     pub dissipation_coeff: f64,
 
-    /// Maximum allowed time step (s) for stability and accuracy
+    /// Maximum allowed time step (s)
     ///
-    /// Enforces an upper bound on dt regardless of CFL condition.
-    /// This prevents excessively large time steps when wave speeds are low.
-    /// Typical values:
-    /// - max_dt = 1e-6 s: Standard stability limit
-    /// - max_dt = 1e-7 s: High accuracy requirement
-    /// - max_dt = 1e-5 s: Coarse simulation (low accuracy)
+    /// The solver takes the largest step its stability limits allow, about
+    /// 3e-4 s for a 1 mm grid at 1.4 m/s. A finite value here shortens that
+    /// step; the default, infinity, does not.
+    ///
+    /// The source of each harmonic is one step ahead of the wave it drives, so
+    /// the phase of the harmonics is first order in the step. With 16, 32 and
+    /// 64 cells per wavelength the second-harmonic error at the stable step is
+    /// 35 %, 17 % and 7 %. A cap at a quarter of the stable step gives 25 %,
+    /// 10 % and 3 %, and shorter steps gain nothing more: the rest comes from
+    /// the spatial scheme.
     pub max_dt: f64,
 }
 
@@ -88,7 +92,7 @@ impl Default for NonlinearSWEConfig {
             n_harmonics: 3, // Fundamental + 2 harmonics
             adaptive_timestep: true,
             dissipation_coeff: 0.0,
-            max_dt: 9.0e-7, // Strictly less than 1e-6 to satisfy stability test
+            max_dt: f64::INFINITY, // the CFL condition sets the step
         }
     }
 }
@@ -140,7 +144,7 @@ mod tests {
         assert_eq!(config.n_harmonics, 3);
         assert!(config.adaptive_timestep);
         assert_eq!(config.dissipation_coeff, 0.0);
-        assert!(config.max_dt < 1e-6);
+        assert_eq!(config.max_dt, f64::INFINITY);
     }
 
     #[test]

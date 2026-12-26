@@ -55,10 +55,7 @@ impl SimpleHarmonicTestCase {
     }
 }
 
-/// The fundamental obeys an independent periodic conservation law on
-/// each x-line. Higher orders never feed back into it. Keep the production
-/// time step and sample the same line without advancing empty transverse
-/// lines. A separate 3-D regression checks both histories bit for bit.
+/// March at the production time step; see [`march_with_max_dt`].
 fn march(
     nx: usize,
     dx: f64,
@@ -66,6 +63,23 @@ fn march(
     amplitude: f64,
     beta: f64,
     alpha: f64,
+) -> (Vec<f64>, f64) {
+    let max_dt = NonlinearSWEConfig::default().max_dt;
+    march_with_max_dt(nx, dx, wavelength_cells, amplitude, beta, alpha, max_dt)
+}
+
+/// The fundamental obeys an independent periodic conservation law on
+/// each x-line. Higher orders never feed back into it. Sample the same
+/// line without advancing empty transverse lines. A separate 3-D
+/// regression checks both histories bit for bit.
+fn march_with_max_dt(
+    nx: usize,
+    dx: f64,
+    wavelength_cells: usize,
+    amplitude: f64,
+    beta: f64,
+    alpha: f64,
+    max_dt: f64,
 ) -> (Vec<f64>, f64) {
     let grid = Grid::new(nx, 1, 1, dx, dx, dx).unwrap();
     let mut medium = HomogeneousMedium::new(1000.0, 1500.0, 0.0, 1.0, &grid);
@@ -77,6 +91,7 @@ fn march(
     let config = NonlinearSWEConfig {
         nonlinearity_parameter: beta,
         enable_harmonics: false,
+        max_dt,
         ..Default::default()
     };
     let solver = NonlinearElasticWaveSolver::new(
@@ -906,7 +921,9 @@ mod convergence_tests {
         let dx = 0.0005;
         let k = 2.0 * PI / (32.0 * dx);
         let run = |beta, amplitude| {
-            let (line, time) = march(128, dx, 32, amplitude, beta, 0.0);
+            // A run ends on the first whole step past its target. Steps of
+            // 0.9 µs keep that overshoot far below the tolerances here.
+            let (line, time) = march_with_max_dt(128, dx, 32, amplitude, beta, 0.0, 9.0e-7);
             let distance = 2.0_f64.sqrt() * time;
             let ratio = steepening(&line, amplitude, 32);
             let fraction = distance * beta * k * amplitude / 1e-3;

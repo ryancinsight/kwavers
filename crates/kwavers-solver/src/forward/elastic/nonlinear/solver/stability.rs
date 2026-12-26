@@ -12,6 +12,9 @@ impl NonlinearElasticWaveSolver {
     ///
     /// ## CFL condition for nonlinear waves
     /// `dt ≤ CFL * Δx / c_max`,  where `c_max = c(1 + β |u| / u_ref)`.
+    ///
+    /// `max_dt` can only shorten the step that this and the diffusion limit
+    /// of the artificial dissipation allow.
     pub(super) fn calculate_time_step_for_amplitude(&self, max_abs_u: f64) -> f64 {
         let c = self.shear_wave_speed;
         let beta = self.config.nonlinearity_parameter.abs();
@@ -30,6 +33,13 @@ impl NonlinearElasticWaveSolver {
         } else {
             dt_cfl
         };
-        dt.min(self.config.max_dt).max(f64::EPSILON)
+        // The artificial dissipation is one explicit diffusion step per march
+        // step, with ν = coefficient · c. Up to 2νΔt = Δx² it raises no extremum.
+        let viscosity = self.config.dissipation_coeff.max(0.0) * c;
+        let dt_diffusion = 0.5 * self.grid.dx * self.grid.dx / viscosity;
+
+        dt.min(dt_diffusion)
+            .min(self.config.max_dt)
+            .max(f64::EPSILON)
     }
 }
