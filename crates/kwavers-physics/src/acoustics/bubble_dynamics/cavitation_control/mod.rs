@@ -29,4 +29,7 @@ pub use cavitation_detector::{
     SpectralDetector, SubharmonicDetector,
 };
 
-pub use pid_controller::{ControllerOutput, ErrorIntegral, PIDConfig, PIDController, PIDGains};
+pub use pid_controller::{
+    ControllerOutput, ErrorIntegral, PIDConfig, PIDController, PIDGains, ProfileState,
+    SlewRateLimiter, TrapezoidalProfiler, TustinPIDController,
+};

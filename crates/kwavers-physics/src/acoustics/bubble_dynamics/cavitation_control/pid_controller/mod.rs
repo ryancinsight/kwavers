@@ -9,10 +9,12 @@
 pub mod continuous;
 pub mod core;
 pub mod discrete;
+pub mod profiler;
 
 pub use continuous::PIDController;
 pub use core::{ControllerOutput, ErrorIntegral, PIDConfig, PIDGains};
 pub use discrete::TustinPIDController;
+pub use profiler::{ProfileState, SlewRateLimiter, TrapezoidalProfiler};
 
 #[cfg(test)]
 mod tests;
