@@ -17,7 +17,7 @@ use moirai_parallel::{
 /// runtime and task width (`plan/fft/lanes.rs`, `PARALLEL_BYTES`: 32,768
 /// complex elements, 512 KiB, apollo #442). The `pstd_long_run` bench is the
 /// instrument that moves it for these kernels.
-const LANE_PARALLEL_BYTES: usize = 512 * 1024;
+pub(super) const LANE_PARALLEL_BYTES: usize = 512 * 1024;
 
 /// Axis along which a spectral shift or PML factor varies.
 #[derive(Clone, Copy)]

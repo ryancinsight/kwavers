@@ -380,18 +380,17 @@ mod convergence_tests {
 
     #[test]
     fn test_second_harmonic_generation() {
-        // With no loss and a step below the shear CFL bound, one transit
-        // takes 91 steps. Every step is saved, so we can check the forced
-        // second-order wave equation directly throughout the march.
+        // With no loss, one transit of 16 cells takes 72 steps at the default
+        // Courant number of 0.225. The history keeps every second one, and a
+        // frame holds two time levels, so we can check the forced
+        // second-order wave equation at every step of the march.
         let dx = 0.001;
-        let grid = Grid::new(32, 8, 8, dx, dx, dx).unwrap();
+        let grid = Grid::new(16, 8, 8, dx, dx, dx).unwrap();
         let mut medium = HomogeneousMedium::new(1000.0, 1500.0, 0.0, 1.0, &grid);
         medium.set_acoustic_properties(0.0, 2.0, 0.0).unwrap();
         let beta = 1e-4;
-        let dt = 2.5e-4;
         let config = NonlinearSWEConfig {
             nonlinearity_parameter: beta,
-            max_dt: dt,
             ..Default::default()
         };
         let solver = NonlinearElasticWaveSolver::new(
@@ -401,17 +400,29 @@ mod convergence_tests {
             config,
         )
         .unwrap();
-        let mut initial = Array3::zeros((32, 8, 8));
-        for i in 0..32 {
+        let mut initial = Array3::zeros((16, 8, 8));
+        for i in 0..16 {
             initial[[i, 4, 4]] = 1e-6 * (2.0 * PI * i as f64 / 16.0).sin();
         }
         let history = solver.propagate_waves(&initial).unwrap();
-        assert_eq!(history.len(), 92);
+        // The march shortens the step so that the last one ends on the transit.
+        let transit = history.last().unwrap().time;
+        assert!((transit * 2.0_f64.sqrt() / 0.016 - 1.0).abs() < 1e-14);
+        let dt = transit / 72.0;
+        let mut steps = 0;
         let mut peak = 0.0_f64;
         let mut residual = 0.0_f64;
-        for frames in history.windows(2) {
-            let (old, new) = (&frames[0], &frames[1]);
-            for i in 1..31 {
+        // One leapfrog step takes u₂ from two levels to the next. The
+        // difference (u₂ⁿ⁺¹ − 2u₂ⁿ + u₂ⁿ⁻¹)/dt² is ∂²u₂/∂t² at tₙ to O(dt²),
+        // so the source must be the fundamental at tₙ too. Taken at tₙ₊₁ it
+        // adds dt·∂s/∂t, and the march is first order (see the solver test
+        // `harmonics_are_second_order_in_time`).
+        let mut check_step = |before: &Array3<f64>,
+                              now: &Array3<f64>,
+                              fundamental_now: &Array3<f64>,
+                              after: &Array3<f64>| {
+            steps += 1;
+            for i in 1..15 {
                 for j in 1..7 {
                     for k in 1..7 {
                         let at = [i, j, k];
@@ -425,18 +436,44 @@ mod convergence_tests {
                                 - 6.0 * u[at])
                                 / (dx * dx)
                         };
-                        // c_s² = μ/ρ = 2 m²/s². The source uses the just-advanced fundamental.
-                        let source = beta * new.u_fundamental[at] * lap(&new.u_fundamental);
-                        let expected = 2.0 * old.u_second[at] - old.u_second_prev[at]
-                            + dt * dt * (2.0 * lap(&old.u_second) + source);
-                        let actual = new.u_second[at];
+                        // c_s² = μ/ρ = 2 m²/s².
+                        let source = beta * fundamental_now[at] * lap(fundamental_now);
+                        let expected =
+                            2.0 * now[at] - before[at] + dt * dt * (2.0 * lap(now) + source);
+                        let actual = after[at];
                         assert!(actual.is_finite() && expected.is_finite());
                         peak = peak.max(actual.abs());
                         residual = residual.max((actual - expected).abs());
                     }
                 }
             }
+        };
+        for frames in history.windows(2) {
+            let (old, new) = (&frames[0], &frames[1]);
+            if ((new.time - old.time) / dt).round() == 2.0 {
+                let middle = &new.u_second_prev;
+                check_step(
+                    &old.u_second_prev,
+                    &old.u_second,
+                    &old.u_fundamental,
+                    middle,
+                );
+                check_step(
+                    &old.u_second,
+                    middle,
+                    &new.u_fundamental_prev,
+                    &new.u_second,
+                );
+            } else {
+                check_step(
+                    &old.u_second_prev,
+                    &old.u_second,
+                    &old.u_fundamental,
+                    &new.u_second,
+                );
+            }
         }
+        assert_eq!(steps, 72);
         assert!(peak > 0.0 && residual < 1e-12 * peak);
         let last = history.last().unwrap();
         let energy = |u: &Array3<f64>| u.iter().map(|v| v * v).sum::<f64>();

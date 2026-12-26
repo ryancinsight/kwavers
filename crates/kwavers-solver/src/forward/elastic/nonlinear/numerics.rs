@@ -24,8 +24,106 @@
 //! - Fornberg, B. (1988). "Generation of finite difference formulas on arbitrarily
 //!   spaced grids", Mathematics of Computation, 51(184), 699-706.
 
+use crate::forward::lanes::LANE_PARALLEL_BYTES;
 use kwavers_grid::Grid;
 use leto::Array3;
+use moirai_parallel::{for_each_unit_task_mut_with, WorkBytes};
+
+/// The samples of a wave field in row-major order.
+///
+/// # Panics
+/// Panics if `u` is not dense; every field of the solver is allocated dense.
+pub(super) fn flat(u: &Array3<f64>) -> &[f64] {
+    u.as_slice()
+        .expect("invariant: wave fields are allocated dense and row-major")
+}
+
+/// [`flat`], for writing.
+///
+/// # Panics
+/// Panics if `u` is not dense.
+pub(super) fn flat_mut(u: &mut Array3<f64>) -> &mut [f64] {
+    u.as_slice_mut()
+        .expect("invariant: wave fields are allocated dense and row-major")
+}
+
+/// Multiply every sample of a wave field by `factor`.
+pub(super) fn scale(u: &mut Array3<f64>, factor: f64) {
+    for_each_unit_task_mut_with::<WorkBytes<LANE_PARALLEL_BYTES>, _, _, _, _>(
+        flat_mut(u),
+        1,
+        size_of::<f64>(),
+        || (),
+        |(), _, run| hermes_simd::scale(run, factor),
+    );
+}
+
+/// Second-order central stencils over a row of cells of a row-major field.
+///
+/// `at` is the flat index of the first cell of a z-row that lies off every
+/// face. Each stencil then reads whole neighbouring rows, one offset per row
+/// instead of a three-axis layout lookup per sample.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct InteriorStencil {
+    /// Flat distance to the neighbour along x and y.
+    strides: [usize; 2],
+    /// `1/Δ²` per axis.
+    curvature: [f64; 3],
+    /// `1/(2Δ)²` per axis.
+    slope_product: [f64; 3],
+}
+
+impl InteriorStencil {
+    fn new(grid: &Grid) -> Self {
+        let curvature = [grid.dx, grid.dy, grid.dz].map(|spacing| 1.0 / (spacing * spacing));
+        Self {
+            strides: [grid.ny * grid.nz, grid.nz],
+            curvature,
+            slope_product: curvature.map(|weight| 0.25 * weight),
+        }
+    }
+
+    /// The rows before and after the row at `at` along one axis.
+    #[inline(always)]
+    fn beside(u: &[f64], at: usize, stride: usize, len: usize) -> (&[f64], &[f64]) {
+        (&u[at - stride..][..len], &u[at + stride..][..len])
+    }
+
+    /// `out ← ∇²u`.
+    #[inline(always)]
+    pub(super) fn laplacian(self, u: &[f64], at: usize, out: &mut [f64]) {
+        let len = out.len();
+        let here = &u[at..][..len];
+        let (x0, x1) = Self::beside(u, at, self.strides[0], len);
+        let (y0, y1) = Self::beside(u, at, self.strides[1], len);
+        let (z0, z1) = Self::beside(u, at, 1, len);
+        let [cx, cy, cz] = self.curvature;
+        for k in 0..len {
+            let twice = 2.0 * here[k];
+            out[k] = (x1[k] - twice + x0[k]) * cx
+                + (y1[k] - twice + y0[k]) * cy
+                + (z1[k] - twice + z0[k]) * cz;
+        }
+    }
+
+    /// `out ← ∇a·∇b`.
+    #[inline(always)]
+    pub(super) fn gradient_dot(self, a: &[f64], b: &[f64], at: usize, out: &mut [f64]) {
+        let len = out.len();
+        let (ax0, ax1) = Self::beside(a, at, self.strides[0], len);
+        let (ay0, ay1) = Self::beside(a, at, self.strides[1], len);
+        let (az0, az1) = Self::beside(a, at, 1, len);
+        let (bx0, bx1) = Self::beside(b, at, self.strides[0], len);
+        let (by0, by1) = Self::beside(b, at, self.strides[1], len);
+        let (bz0, bz1) = Self::beside(b, at, 1, len);
+        let [cx, cy, cz] = self.slope_product;
+        for k in 0..len {
+            out[k] = (ax1[k] - ax0[k]) * (bx1[k] - bx0[k]) * cx
+                + (ay1[k] - ay0[k]) * (by1[k] - by0[k]) * cy
+                + (az1[k] - az0[k]) * (bz1[k] - bz0[k]) * cz;
+        }
+    }
+}
 
 /// Numerical operators for nonlinear wave propagation
 ///
@@ -35,13 +133,20 @@ use leto::Array3;
 pub struct NumericsOperators {
     /// Computational grid
     grid: Grid,
+    stencil: InteriorStencil,
 }
 
 impl NumericsOperators {
     /// Create new numerics operators for the given grid
     #[must_use]
     pub fn new(grid: Grid) -> Self {
-        Self { grid }
+        let stencil = InteriorStencil::new(&grid);
+        Self { grid, stencil }
+    }
+
+    /// Row stencils of this grid, for the interior of its fields.
+    pub(super) fn stencil(&self) -> InteriorStencil {
+        self.stencil
     }
 
     /// Compute Laplacian ∇²u at a grid point
