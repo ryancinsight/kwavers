@@ -1687,7 +1687,11 @@ fn coated_non_air_exponent_matches_radau() {
     cfg.n_cycles = 1.0;
     let trace = simulate_coated_bubble_emission(&cfg);
     assert!(trace.converged);
-    let expected = [(500, 0.879_525_50), (1000, 0.999_357_25), (2000, 1.273_047_25)];
+    let expected = [
+        (500, 0.879_525_50),
+        (1000, 0.999_357_25),
+        (2000, 1.273_047_25),
+    ];
     for (index, ratio) in expected {
         assert!((trace.radius[index] / cfg.r0_m - ratio).abs() < 1e-4);
     }
