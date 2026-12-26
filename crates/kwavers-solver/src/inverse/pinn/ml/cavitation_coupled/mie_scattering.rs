@@ -14,19 +14,21 @@ use eunomia::Complex;
 // aₙ = − ─────────────────────────────────────────────────────────────────
 //         ρ_b·jₙ(k_b·R)·D[hₙ](k_l·R)  −  ρ_l·hₙ⁽¹⁾(k_l·R)·D[jₙ](k_b·R)
 //
-// where D[fₙ](x) = x·fₙ₋₁(x) − n·fₙ(x) (logarithmic derivative operator),
+// where D[fₙ](x) = x·fₙ₋₁(x) − n·fₙ(x) (derivative of x·fₙ(x)),
 // jₙ = spherical Bessel first kind, hₙ⁽¹⁾ = jₙ + i·yₙ (Hankel, outgoing).
 //
 // The far-field backscattering (θ = π) form function is:
-//   f_bs = (2i/k_l) Σₙ₌₁^{N_max} (2n+1)·(−1)ⁿ·aₙ
+//   f_bs = (2i/k_l) Σₙ₌₀^{N_max} (2n+1)·(−1)ⁿ·aₙ
 //
 // # Algorithm
 //
-// 1. Compute spherical Bessel j₀, j₁ using analytic formulae; higher orders via
-//    upward recurrence jₙ = (2n−1)/x · jₙ₋₁ − jₙ₋₂ (stable for x > 0).
-// 2. Same upward recurrence for yₙ (Neumann functions).
-// 3. hₙ⁽¹⁾ = jₙ + i·yₙ (assembled from real parts).
-// 4. Sum series until N_max = max(⌈k_l·R⌉ + 10, 5) for convergence.
+// 1. Get regular waves and exterior Neumann values from Leto. Use
+//    adjacent orders for derivatives. For nearly equal wavenumbers
+//    evaluate changes in the regular wave and derivative together.
+// 2. For real media the denominator has the form a + ib, where a is
+//    also the numerator. Evaluate the complex ratio using the smaller
+//    of |a/b| and |b/a| to avoid squaring large Hankel amplitudes.
+// 3. Sum from the monopole through a size-dependent truncation order.
 //
 // # References
 //
@@ -39,115 +41,208 @@ use eunomia::Complex;
 
 // ─── Internal f64 helpers — prevent f32 overflow for large-order Bessel terms ───
 //
-// Spherical Neumann yₙ(x) ~ (2n−1)!!/x^(n+1) for small x, which overflows f32
+// Spherical Neumann yₙ(x) ~ −(2n−1)!!/x^(n+1) for small x, which overflows f32
 // for n ≳ 15 at ka ≪ 1. All intermediate Mie arithmetic is therefore done in f64;
 // the public API casts back to f32 at the very end.
 
-/// Spherical Bessel function of the first kind, jₙ(x)  [f64 internal].
-///
-/// Uses stable upward recurrence (Abramowitz & Stegun §10.1):
-///   j₀(x) = sin(x)/x,  j₁(x) = sin(x)/x² − cos(x)/x
-///   jₙ(x) = (2n−1)/x · jₙ₋₁(x) − jₙ₋₂(x)
-///
-/// Returns 1 for n=0, x→0 (L'Hôpital limit).
-fn spherical_bessel_j(n: usize, x: f64) -> f64 {
-    if x.abs() < 1e-30 {
-        return if n == 0 { 1.0 } else { 0.0 };
-    }
-    match n {
-        0 => x.sin() / x,
-        1 => x.sin() / (x * x) - x.cos() / x,
-        _ => {
-            let mut jm2 = x.sin() / x;
-            let mut jm1 = x.sin() / (x * x) - x.cos() / x;
-            let mut jn = 0.0_f64;
-            for k in 2..=n {
-                jn = (2 * k - 1) as f64 / x * jm1 - jm2;
-                jm2 = jm1;
-                jm1 = jn;
-            }
-            jn
-        }
-    }
-}
+use leto_special::{spherical_bessel_j, spherical_bessel_j_sequence, spherical_bessel_y};
 
-/// Spherical Bessel function of the second kind, yₙ(x)  [f64 internal].
-///
-/// Uses stable upward recurrence (Abramowitz & Stegun §10.1):
-///   y₀(x) = −cos(x)/x,  y₁(x) = −cos(x)/x² − sin(x)/x
-///   yₙ(x) = (2n−1)/x · yₙ₋₁(x) − yₙ₋₂(x)
-///
-/// Diverges as x → 0; callers guard via near-zero xl check.
-fn spherical_bessel_y(n: usize, x: f64) -> f64 {
-    if x.abs() < 1e-30 {
-        return f64::NEG_INFINITY;
-    }
-    match n {
-        0 => -x.cos() / x,
-        1 => -x.cos() / (x * x) - x.sin() / x,
-        _ => {
-            let mut ym2 = -x.cos() / x;
-            let mut ym1 = -x.cos() / (x * x) - x.sin() / x;
-            let mut yn = 0.0_f64;
-            for k in 2..=n {
-                yn = (2 * k - 1) as f64 / x * ym1 - ym2;
-                ym2 = ym1;
-                ym1 = yn;
-            }
-            yn
-        }
-    }
-}
-
-/// D[jₙ](x) = x·jₙ₋₁(x) − n·jₙ(x)  (real, f64).  Defined for n ≥ 0.
-///
-/// For n=0: D[j₀](x) = x·j₋₁(x) = x·(cos x / x) = cos x
-///   (j₋₁(x) = cos(x)/x via downward recurrence; Anderson 1950 eq. 7)
-#[inline]
-fn d_bessel_j(n: usize, x: f64) -> f64 {
-    if n == 0 {
-        x.cos() // x · j₋₁(x) = x · (cos x / x) = cos x
+/// Evaluate −a/(a + ib) for a real, lossless medium.
+fn partial_wave(a: f64, b: f64) -> Complex<f64> {
+    if a.abs() > b.abs() {
+        let ratio = b / a;
+        let scale = 1.0 / (1.0 + ratio * ratio);
+        Complex::new(-scale, ratio * scale)
     } else {
-        x * spherical_bessel_j(n - 1, x) - n as f64 * spherical_bessel_j(n, x)
+        let ratio = a / b;
+        let imag = ratio / (1.0 + ratio * ratio);
+        Complex::new(-ratio * imag, imag)
     }
 }
 
-/// D[hₙ](x) = x·hₙ₋₁(x) − n·hₙ(x)  (complex, f64).  Defined for n ≥ 0.
+/// Interior impedance `D[j_n]/j_n` when the common factor j_n is
+/// too small to use in the scattering fraction. For 0 ≤ x ≤ n,
+/// r_n = x j_{n+1}/j_n = x²/(2n+3 − r_{n+1}). Bracket the tail
+/// by 0 ≤ r_k ≤ x and propagate until both endpoints agree.
+#[cold]
+fn interior_impedance(n: f64, x: f64) -> f64 {
+    let mut depth = 8;
+    loop {
+        let (mut lo, mut hi) = (0.0, x);
+        for offset in (0..depth).rev() {
+            let d = 2.0 * (n + f64::from(offset)) + 3.0;
+            lo = x * x / (d - lo);
+            hi = x * x / (d - hi);
+        }
+        let value = n + 1.0 - lo;
+        if hi - lo <= f64::EPSILON * value || depth >= 4096 {
+            return value;
+        }
+        depth *= 2;
+    }
+}
+
+/// Differences in the interior regular wave and its derivative for
+/// nearly equal wavenumbers. Subtracting two rounded waves can lose
+/// the entire backscatter signal when the media are almost matched.
 ///
-/// For n=0: D[h₀](x) = x·h₋₁(x) = cos x + i·sin x = exp(ix)
-///   (h₋₁(x) = j₋₁(x)+i·y₋₁(x) = cos(x)/x + i·sin(x)/x; Anderson 1950 eq. 7)
-#[inline]
-fn d_bessel_h(n: usize, x: f64) -> Complex<f64> {
-    if n == 0 {
-        Complex::new(x.cos(), x.sin()) // exp(ix)
+/// Write J(t) = j_n(x(1+t)), D(t) = (z j_n(z))' at z = x(1+t).
+/// The radial equation gives (1+t)J' = D-J and
+/// `(1+t)D' = [n(n+1)-x²(1+t)²]J`. Accumulate only nonconstant terms.
+#[cold]
+fn wave_change(n: f64, x: f64, h: f64, j: f64, d: f64) -> (f64, f64) {
+    let x2 = x * x;
+    let eigenvalue = n * (n + 1.0) - x2;
+    let (mut j0, mut j1, mut j2, mut d0) = (j, 0.0, 0.0, d);
+    let (mut dj, mut dd, mut power) = (0.0, 0.0, h);
+    for k in 1..=8 {
+        let k = f64::from(k);
+        let next_j = d0 / k - j0;
+        let next_d = (eigenvalue * j0 - x2 * (2.0 * j1 + j2) - (k - 1.0) * d0) / k;
+        dj += power * next_j;
+        dd += power * next_d;
+        power *= h;
+        (j0, j1, j2, d0) = (next_j, j0, j1, next_d);
+    }
+    (dj, dd)
+}
+
+/// Accumulate the weighted alternating sum with the supplied cutoff.
+/// The common short series fits in two 32-order buffers (512 bytes).
+/// The larger buffers occupy 2 KiB and cover kR up to 91.
+/// Use the scalar provider for any remaining orders without truncating.
+fn mie_sum(xl: f64, xb: f64, rho_l: f64, rho_b: f64, last: usize) -> Complex<f64> {
+    // Bound both the phase change and the fractional change raised
+    // to the highest order. Eight terms suffice for this small interval.
+    let h = (xb - xl) / xl;
+    let close = xl > 0.0 && h.abs() * (last as f64 + 1.0) <= 0.04;
+    // Select the series once so the common loop never evaluates the
+    // weak-contrast branch or looks up orders past the buffer.
+    if close {
+        mie_orders::<128, true>(xl, xb, rho_l, rho_b, last, h)
+    } else if last < 32 {
+        mie_orders::<32, false>(xl, xb, rho_l, rho_b, last, h)
     } else {
-        let h_nm1 = Complex::new(spherical_bessel_j(n - 1, x), spherical_bessel_y(n - 1, x));
-        let h_n = Complex::new(spherical_bessel_j(n, x), spherical_bessel_y(n, x));
-        h_nm1 * x - h_n * n as f64
+        mie_orders::<128, false>(xl, xb, rho_l, rho_b, last, h)
     }
 }
 
-/// Mie partial-wave coefficient aₙ for a compressible fluid sphere (f64 internal).
-///
-/// See module-level theorem block for the full formula (Anderson 1950, eq. 14).
-/// Valid for n ≥ 0 (n=0 is the monopole/compressibility term).
-fn mie_coefficient(n: usize, k_l: f64, k_b: f64, rho_l: f64, rho_b: f64, r: f64) -> Complex<f64> {
-    let xl = k_l * r;
-    let xb = k_b * r;
+fn mie_orders<const CAPACITY: usize, const CLOSE: bool>(
+    xl: f64,
+    xb: f64,
+    rho_l: f64,
+    rho_b: f64,
+    last: usize,
+    h: f64,
+) -> Complex<f64> {
+    let mut exterior = [0.0; CAPACITY];
+    let mut interior = [0.0; CAPACITY];
+    let count = last.saturating_add(1).min(CAPACITY);
+    spherical_bessel_j_sequence(xl, &mut exterior[..count]);
 
-    let jn_xl = spherical_bessel_j(n, xl);
-    let jn_xb = spherical_bessel_j(n, xb);
-    let hn_xl = Complex::new(jn_xl, spherical_bessel_y(n, xl));
+    let mut sum = Complex::new(0.0, 0.0);
+    // A single exterior sequence supplies both fields in the weak-contrast
+    // expansion. Retain both at small arguments for the monopole and the
+    // case where an interior wave needs rescaling before division.
+    let reuse = CLOSE && xl >= 1.0 && xb >= 1.0;
+    if !reuse {
+        spherical_bessel_j_sequence(xb, &mut interior[..count]);
+    }
+    let (mut prev_l, mut prev_b, mut prev_y) = (0.0, 0.0, 0.0);
+    for n in 0..=last {
+        let jl = if CAPACITY == 32 {
+            exterior[n]
+        } else {
+            exterior[..count]
+                .get(n)
+                .copied()
+                .unwrap_or_else(|| spherical_bessel_j(n, xl))
+        };
+        let yl = spherical_bessel_y(n, xl);
+        // For a tiny positive exterior argument, a divergent y_n
+        // makes the regular-to-outgoing ratio smaller than binary32
+        // can represent even after multiplying by 2/k_l. Avoid
+        // forming infinities of opposite signs in the denominator.
+        if yl == f64::NEG_INFINITY
+            && xl > 0.0
+            && xl <= 1.0
+            && xb > 0.0
+            && rho_l > 0.0
+            && rho_b > 0.0
+            && n > 0
+        {
+            break;
+        }
+        let order = n as f64;
+        let (dl, dy) = if n == 0 {
+            (xl.cos(), xl.sin())
+        } else {
+            (xl * prev_l - order * jl, xl * prev_y - order * yl)
+        };
+        (prev_l, prev_y) = (jl, yl);
 
-    let d_jn_xl = d_bessel_j(n, xl); // D[jₙ](k_l·R) — real
-    let d_jn_xb = d_bessel_j(n, xb); // D[jₙ](k_b·R) — real
-    let d_hn_xl = d_bessel_h(n, xl); // D[hₙ](k_l·R) — complex
+        let change = || {
+            let (dj, dd) = wave_change(order, xl, h, jl, dl);
+            let a = (rho_b - rho_l) * jl * dl + (rho_b * dj * dl - rho_l * jl * dd);
+            (a, jl + dj, dl + dd)
+        };
+        let (a, jb, db) = if reuse {
+            change()
+        } else {
+            let jb = if CAPACITY == 32 {
+                interior[n]
+            } else {
+                interior[..count]
+                    .get(n)
+                    .copied()
+                    .unwrap_or_else(|| spherical_bessel_j(n, xb))
+            };
+            let db = if n == 0 {
+                xb.cos()
+            } else {
+                xb * prev_b - order * jb
+            };
+            prev_b = jb;
+            // Scale both terms by the same interior amplitude before
+            // either product can underflow. Keep the unscaled previous
+            // order for the next derivative.
+            let (jb, db) = if jb.abs() < 1e-240 && xb > 0.0 && xb <= order {
+                (1.0, interior_impedance(order, xb))
+            } else {
+                (jb, db)
+            };
+            // At small x, cos(x) and j0(x) both round to one. Use
+            // cos(x) = j0(x) − x j1(x) to retain the O(x²) monopole.
+            let a = if n == 0 && count > 1 && xl.abs().max(xb.abs()) <= 1.0 {
+                (rho_b - rho_l) * jl * jb
+                    + (rho_l * jl * xb * interior[1] - rho_b * jb * xl * exterior[1])
+            } else if CLOSE && jl.abs() >= 1e-230 {
+                change().0
+            } else {
+                rho_b * jb * dl - rho_l * jl * db
+            };
+            (a, jb, db)
+        };
+        let b = rho_b * jb * dy - yl * (rho_l * db);
+        let sign = if n % 2 == 0 { 1.0 } else { -1.0 };
+        sum += partial_wave(a, b) * ((2.0 * order + 1.0) * sign);
+    }
+    sum
+}
 
-    let numerator = Complex::new(rho_b * jn_xb * d_jn_xl - rho_l * jn_xl * d_jn_xb, 0.0);
-    let denominator =
-        Complex::new(rho_b * jn_xb, 0.0) * d_hn_xl - hn_xl * Complex::new(rho_l * d_jn_xb, 0.0);
-
-    -numerator / denominator
+/// The transition region near n = x broadens on the scale x^(1/3).
+/// Ten extra orders suffice at small x but can discard significant
+/// terms at large x, especially in backscatter from similar media.
+/// Eight transition widths is an empirical margin for binary32.
+/// The independent oracle checks the sum at still higher orders.
+fn last_order(x: f64) -> Option<usize> {
+    // Below (10/8)³ the minimum applies without evaluating a cube root.
+    let margin = if x <= 1.953125 {
+        10
+    } else {
+        (8.0 * x.cbrt()).ceil() as usize
+    };
+    (x.ceil() as usize).checked_add(margin)
 }
 
 /// Far-field backscattering form function f_bs for acoustic Mie scattering.
@@ -155,10 +250,9 @@ fn mie_coefficient(n: usize, k_l: f64, k_b: f64, rho_l: f64, rho_b: f64, r: f64)
 /// # Theorem
 /// At θ = π (backscatter):
 /// ```text
-/// f_bs = (2i/k_l) Σₙ₌₁^{N_max} (2n+1)·(−1)ⁿ·aₙ
+/// f_bs = (2i/k_l) Σₙ₌₀^{N_max} (2n+1)·(−1)ⁿ·aₙ
 /// ```
-/// Series truncated at N_max = max(⌈k_l·R⌉ + 10, 5), guaranteeing convergence
-/// to machine precision for k_l·R < 100 (Nussenzveig 1992).
+/// Series truncated at N_max = ⌈x⌉ + max(10, ⌈8∛x⌉), where x = k_l·R.
 ///
 /// Internal arithmetic is f64 to prevent Hankel-function overflow at small ka;
 /// result is downcast to f32 for the PINN computation pipeline.
@@ -185,18 +279,11 @@ pub fn mie_backscatter_form_function(
     let (k_l64, k_b64, rho_l64, rho_b64, r64) =
         (k_l as f64, k_b as f64, rho_l as f64, rho_b as f64, r as f64);
 
-    let n_max = ((k_l64 * r64).ceil() as usize + 10).max(5);
-    let i = Complex::new(0.0_f64, 1.0_f64);
-    let mut sum = Complex::<f64>::new(0.0, 0.0);
-
-    // Sum from n=0 (monopole/compressibility) through n=N_max (multipoles)
-    for n in 0..=n_max {
-        let a_n = mie_coefficient(n, k_l64, k_b64, rho_l64, rho_b64, r64);
-        let sign = if n % 2 == 0 { 1.0_f64 } else { -1.0_f64 };
-        sum += a_n * ((2 * n + 1) as f64 * sign);
-    }
-
-    let result = sum * (i * 2.0_f64 / k_l64);
+    let Some(n_max) = last_order(k_l64 * r64) else {
+        return Complex::new(f32::NAN, f32::NAN);
+    };
+    let sum = mie_sum(k_l64 * r64, k_b64 * r64, rho_l64, rho_b64, n_max);
+    let result = sum * Complex::new(0.0, 2.0 / k_l64);
     Complex::new(result.re as f32, result.im as f32)
 }
 
@@ -291,14 +378,9 @@ mod tests {
         // Manually compute with N_max+5 extra terms using f64 internals
         let (k_l64, k_b64, rho_l64, rho_b64, r64) =
             (k_l as f64, k_b as f64, rho_l as f64, rho_b as f64, r as f64);
-        let n_max_extra = ((k_l64 * r64).ceil() as usize + 15).max(10);
+        let n_max_extra = last_order(k_l64 * r64).expect("finite order") + 5;
+        let sum = mie_sum(k_l64 * r64, k_b64 * r64, rho_l64, rho_b64, n_max_extra);
         let i = Complex::new(0.0_f64, 1.0_f64);
-        let mut sum = Complex::<f64>::new(0.0, 0.0);
-        for n in 0..=n_max_extra {
-            let a_n = mie_coefficient(n, k_l64, k_b64, rho_l64, rho_b64, r64);
-            let sign = if n % 2 == 0 { 1.0_f64 } else { -1.0_f64 };
-            sum += a_n * ((2 * n + 1) as f64 * sign);
-        }
         let f_extra_64 = sum * (i * 2.0_f64 / k_l64);
         let f_extra = Complex::new(f_extra_64.re as f32, f_extra_64.im as f32);
 
@@ -307,5 +389,155 @@ mod tests {
             rel_err < 1e-4,
             "Mie series not converged: rel_err = {rel_err}"
         );
+    }
+
+    #[test]
+    fn mie_preserves_weak_contrast_and_physical_radius() {
+        // Rounded 100-digit references for adjacent binary32 media
+        // and a non-unit radius with both densities specified.
+        for (kl, kb, rl, rb, radius, re, im) in [
+            (
+                117.0,
+                117.0_f32.next_up(),
+                1000.0,
+                1000.0_f32.next_up(),
+                1.0,
+                -3.359_700_3e-10_f32,
+                1.363_809_7e-14_f32,
+            ),
+            (
+                400.0,
+                400.0_f32.next_up(),
+                1000.0,
+                1000.0_f32.next_up(),
+                1.0,
+                -6.992_194_4e-9,
+                -4.837_543_7e-13,
+            ),
+            (
+                921.533_9,
+                4_030.031_5,
+                998.2,
+                1.204,
+                0.002,
+                -0.002_057_672_2,
+                0.000_717_327_5,
+            ),
+        ] {
+            let value = mie_backscatter_form_function(kl, kb, rl, rb, radius);
+            assert!(value.re.to_bits().abs_diff(re.to_bits()) <= 1);
+            assert!(value.im.to_bits().abs_diff(im.to_bits()) <= 1);
+        }
+    }
+
+    #[test]
+    fn seven_and_a_half_mhz_backscatter_converges_past_order_133() {
+        // 4 mm radius, sound speeds 1540 and 1550 m/s. Use the exact
+        // binary32 wavenumbers rounded from 2πf/c. At k_l R ≈ 122.4,
+        // stopping at order 133 leaves 13.5% relative error in the sum.
+        // The 100-digit half-integer reference and a separate 150-digit
+        // recurrence through order 229 give the same rounded components.
+        let z = mie_backscatter_form_function(30_599.928, 30_402.51, 1025.0, 1020.0, 0.004);
+        assert_eq!(z.re.to_bits(), 3.196_347e-7_f32.to_bits());
+        assert_eq!(z.im.to_bits(), (-4.947_388_6e-7_f32).to_bits());
+    }
+
+    #[test]
+    fn nearly_matched_media_retain_the_rounded_real_component() {
+        // Direct complex ratios at 100 digits. Subtracting two independently
+        // rounded waves previously lost one binary32 ULP in each case.
+        for (kb, rho, expected) in [
+            (117.011_7_f32, 1000.0, 2.044_875_1e-6_f32),
+            (117.007_41_f32, 1000.0_f32.next_up(), 1.849_314_7e-6_f32),
+        ] {
+            let z = mie_backscatter_form_function(117.0, kb, 1000.0, rho, 1.0);
+            assert_eq!(z.re.to_bits(), expected.to_bits());
+        }
+    }
+
+    #[test]
+    fn mie_converges_beyond_ten_extra_orders() {
+        // 100-digit half-integer Bessel and Hankel sums. Adding ten
+        // further orders leaves both rounded components unchanged.
+        for (x, y, rho, re, im) in [
+            (117.0_f32, 400.0, 1.2, 0.050_369_095_f32, -1.035_472_f32),
+            (118.0, 420.0, 1.2, -0.962_917_1, 0.361_687_5),
+            (400.0, 10.0, 1000.0, 0.452_427_7, 0.806_233_3),
+        ] {
+            let z = mie_backscatter_form_function(x, y, 1000.0, rho, 1.0);
+            assert!(z.re.to_bits().abs_diff(re.to_bits()) <= 1);
+            assert!(z.im.to_bits().abs_diff(im.to_bits()) <= 1);
+        }
+    }
+
+    #[test]
+    fn mie_matches_independent_fixed_order_references() {
+        // mpmath at 75 digits, exact binary32 inputs, half-integer J and H,
+        // D[f_n]=(n+1)f_n−xf_{n+1}. Same monopole-inclusive cutoff. The last
+        // two inputs exercise both sides of the 128-order cache boundary.
+        for (x, y, density, re, im) in [
+            (
+                1e-6_f32,
+                4.3e-6_f32,
+                1.2_f32,
+                1.997_6_f32,
+                -1.995_202_9e-6_f32,
+            ),
+            (1e-30, 4.3e-30, 1.2, 1.997_6, -1.995_202_9e-30),
+            (1e-12, 2e-12, 1000.0, -2e-24, 0.0),
+            (1e-6, 2e-6, 1000.0, -2e-12, -2e-30),
+            (0.01, 0.043, 1.2, 1.997_266, -0.019_951_336),
+            (1.0, 4.3, 1.2, -0.173_354_64, -1.145_792_7),
+            (1.0, 1.001, 1000.0, -0.000_871_770_6, -5.871_75e-7),
+            (7.0, 3.0, 998.0, 0.124_109_76, 0.377_720_03),
+            (50.0, 40.0, 850.0, 0.048_539_41, -0.005_471_963_4),
+            (95.0, 340.0, 1.2, 0.266_814_65, -0.709_584_36),
+            (118.0, 0.1, 1.2, -0.914_490_34, 0.330_272_23),
+            (400.0, 10.0, 1000.0, 0.470_883_13, 0.806_076_4),
+            (1e-35, 5.0, 1.2, 2.001_622_7, -2.003_246_7e-35),
+            (117.0, 400.0, 1.2, 0.048_660_78, -1.035_470_8),
+            (118.0, 420.0, 1.2, -0.961_158_04, 0.361_686_3),
+        ] {
+            // Preserve a check of the original partial sum separately
+            // from convergence of the public form function.
+            let x64 = f64::from(x);
+            let sum = mie_sum(
+                x64,
+                f64::from(y),
+                1000.0,
+                f64::from(density),
+                x64.ceil() as usize + 10,
+            );
+            let z = Complex::new((-2.0 * sum.im / x64) as f32, (2.0 * sum.re / x64) as f32);
+            for (got, want) in [(z.re, re), (z.im, im)] {
+                assert!(
+                    (got - want).abs() <= f32::EPSILON * want.abs(),
+                    "x={x}: {got} vs {want}"
+                );
+            }
+        }
+        let weak = mie_sum(
+            117.0,
+            f64::from(117.0_f32.next_up()),
+            1000.0,
+            f64::from(1000.0_f32.next_up()),
+            127,
+        );
+        assert!(
+            ((-2.0 * weak.im / 117.0) as f32)
+                .to_bits()
+                .abs_diff((-2.594_068_4e-11_f32).to_bits())
+                <= 1
+        );
+        assert!(
+            ((2.0 * weak.re / 117.0) as f32)
+                .to_bits()
+                .abs_diff(1.363_813_3e-14_f32.to_bits())
+                <= 1
+        );
+        for x in [0.1, 7.0] {
+            let z = mie_backscatter_form_function(x, x, 1000.0, 1000.0, 1.0);
+            assert_eq!(z, Complex::new(0.0, 0.0));
+        }
     }
 }

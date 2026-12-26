@@ -1,0 +1,92 @@
+name: Mie qualification
+on:
+  pull_request:
+    paths:
+      - 'crates/kwavers-solver/src/inverse/pinn/ml/cavitation_coupled/mie_scattering.rs'
+      - 'crates/kwavers-math/src/lib.rs'
+      - 'crates/kwavers-math/Cargo.toml'
+      - 'crates/kwavers-physics/Cargo.toml'
+      - 'crates/kwavers-solver/Cargo.toml'
+      - 'crates/kwavers-physics/src/acoustics/mechanics/radiation_force/special.rs'
+      - 'scripts/mie_budget.rs'
+      - 'scripts/check_mie.py'
+      - '.github/workflows/mie-qualification.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  mie:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      BASE: ${{ github.event.pull_request.base.sha }}
+      CARGO_PROFILE_RELEASE_LTO: "false"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: 1.97.0
+      - name: Verify registry provider and exercise the PINN path
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD
+          rustc -vV
+          cargo metadata --locked --format-version 1 --features kwavers-solver/pinn |
+            jq -e '
+              .packages as $pkgs |
+              .resolve.nodes as $nodes |
+              def dep($id; $alias):
+                $nodes[] | select(.id == $id) | .deps[] | select(.name == $alias) | .pkg;
+              def registry($id; $name; $version):
+                $pkgs[] | select(.id == $id and .name == $name and .version == $version
+                  and .source == "registry+https://github.com/rust-lang/crates.io-index");
+              $pkgs[] | select(.name == "kwavers-math" and .source == null) |
+              dep(.id; "leto_special") as $ops |
+              registry($ops; "leto-ops"; "0.58.0") |
+              # Consumers must work even with the published kwavers-math 6.0.0.
+              def workspace($name):
+                $pkgs[] | select(.name == $name and .source == null) | .id;
+              select(dep(workspace("kwavers-physics"); "leto_special") == $ops) |
+              select(dep(workspace("kwavers-solver"); "leto_special") == $ops) |
+              dep($ops; "leto") as $core |
+              registry($core; "leto"; "0.56.1") |
+              dep($ops; "eunomia") as $provider |
+              select(dep($core; "eunomia") == $provider) |
+              registry($provider; "eunomia"; "0.13.17") |
+              [$ops, $core, $provider]
+            '
+          cargo test --release --locked -p kwavers-math --lib
+          cargo test --release --locked -p kwavers-physics --lib radiation_force
+          cargo test --release --locked -p kwavers-solver --features pinn --lib mie_scattering
+      - name: Alternate base and candidate kernels in the same process
+        run: |
+          set -euo pipefail
+          export OUT_DIR_MIE="$RUNNER_TEMP"
+          file=crates/kwavers-solver/src/inverse/pinn/ml/cavitation_coupled/mie_scattering.rs
+          git show "$BASE:$file" > "$OUT_DIR_MIE/mie_baseline.rs"
+          mkdir -p crates/kwavers-solver/examples
+          cp scripts/mie_budget.rs crates/kwavers-solver/examples/
+          cargo build --release --locked -p kwavers-solver --features pinn --example mie_budget
+          target_dir="$(cargo metadata --no-deps --locked --format-version 1 | jq -er .target_directory)"
+          exe="$target_dir/release/examples/mie_budget"
+          for sample in 1 2 3 4 5; do
+            echo "Timing sample $sample of 5 (15 paired measurements per workload)"
+            /usr/bin/time -v "$exe"
+          done
+          # Six fresh processes per kernel. Reverse the order after each pair.
+          for mode in base head head base base head head base base head head base; do
+            /usr/bin/time -f "$mode peak_rss_kib=%M" "$exe" "--memory-$mode"
+          done
+      - name: Compare both components with 100-digit references
+        run: |
+          set -euo pipefail
+          python3 -m pip install mpmath==1.3.0
+          target_dir="$(cargo metadata --no-deps --locked --format-version 1 | jq -er .target_directory)"
+          python3 scripts/check_mie.py "$target_dir/release/examples/mie_budget"

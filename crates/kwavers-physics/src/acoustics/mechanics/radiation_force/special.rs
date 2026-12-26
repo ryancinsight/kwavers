@@ -19,7 +19,7 @@ use kwavers_math::fft::Complex64;
 /// Returns $0$ for $n \ge 1$ at $x = 0$ and $1$ for $n = 0$.
 #[must_use]
 pub fn spherical_bessel_j(n: usize, x: f64) -> f64 {
-    spherical_bessel_j_complex(n, Complex64::new(x, 0.0)).re
+    leto_special::spherical_bessel_j(n, x)
 }
 
 /// Spherical Bessel function of the first kind $j_n(z)$, complex argument.
@@ -97,7 +97,11 @@ pub fn spherical_bessel_j_complex(n: usize, z: Complex64) -> Complex64 {
 /// Spherical Neumann function $y_n(x)$, real argument, upward recurrence.
 #[must_use]
 pub fn spherical_bessel_y(n: usize, x: f64) -> f64 {
-    spherical_bessel_y_complex(n, Complex64::new(x, 0.0)).re
+    if x == 0.0 {
+        // Preserve the existing complex-axis singularity at signed zero.
+        return spherical_bessel_y_complex(n, Complex64::new(x, 0.0)).re;
+    }
+    leto_special::spherical_bessel_y(n, x)
 }
 
 /// Spherical Neumann function $y_n(z)$, complex argument, upward recurrence
@@ -247,6 +251,17 @@ mod tests {
     }
 
     #[test]
+    fn real_and_complex_neumann_keep_the_origin_singularity() {
+        for x in [-0.0, 0.0] {
+            for n in [0, 1, 4] {
+                let y = spherical_bessel_y_complex(n, Complex64::new(x, 0.0));
+                assert!(y.re.is_nan() && y.im.is_nan());
+                assert!(spherical_bessel_y(n, x).is_nan());
+            }
+        }
+    }
+
+    #[test]
     fn bessel_y_known_values() {
         let x = 2.3;
         assert!(approx(spherical_bessel_y(0, x), -x.cos() / x, 1e-13));
@@ -270,6 +285,16 @@ mod tests {
         let expect = z.sin() / z;
         let got = spherical_bessel_j_complex(0, z);
         assert!((got - expect).norm() < 1e-12);
+    }
+
+    #[test]
+    fn complex_bessel_keeps_absorptive_components() {
+        // At z = 1.3 + 0.4i, mpmath at 100 decimal digits.
+        let z = Complex64::new(1.3, 0.4);
+        let j = Complex64::new(0.014_739_120_979_836_259, 0.016_338_143_525_875_75);
+        let y = Complex64::new(-2.436_675_619_922_985_5, 4.517_198_745_897_402);
+        assert!((spherical_bessel_j_complex(3, z) - j).norm() <= 1e-12 * j.norm());
+        assert!((spherical_bessel_y_complex(3, z) - y).norm() <= 1e-12 * y.norm());
     }
 
     #[test]
