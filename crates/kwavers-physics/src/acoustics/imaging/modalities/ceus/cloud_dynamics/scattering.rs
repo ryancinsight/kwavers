@@ -3,13 +3,16 @@
 //! ## Mathematical Foundation
 //!
 //! Linear monopole scattered pressure from a spherical gas bubble in liquid
-//! (Commander & Prosperetti 1989; Leighton 1994 §4.1):
+//! (Commander & Prosperetti 1989; Leighton 1994 §4.1) driven by an incident
+//! plane wave `p_inc(x, t) = p₀ cos(k_inc · x − ωt + φ)` evaluated at `t = 0`:
 //! ```text
-//! p_s(r) = p_inc · (f_s / r) · cos(kr)        [Pa]
+//! p_s(x) = p₀ · (f_s / r) · cos(k_inc · x_b + k·r + φ)        [Pa]
 //! ```
-//! where `p_inc` [Pa] is the incident acoustic pressure amplitude, `k = 2πf / c`
-//! [rad/m] is the wavenumber, `r` [m] is the distance from the bubble center,
-//! and `f_s` [m] is the damped monopole scattering length:
+//! where `p₀` [Pa] is the incident acoustic pressure amplitude, `k = 2πf / c`
+//! [rad/m] is the scattered wavenumber, `k_inc = (2πf_inc / c) · d` [rad/m] is
+//! the incident wavevector, `x_b` [m] is the bubble center, `r = |x − x_b|` [m]
+//! is the distance from the bubble center, `φ` [rad] is the incident phase
+//! offset, and `f_s` [m] is the damped monopole scattering length:
 //! ```text
 //! f_s = R · (ω/ω₀)² / √((1 − (ω/ω₀)²)² + (δ · ω/ω₀)²)
 //! ```
@@ -17,8 +20,9 @@
 //! `MicrobubblePopulation::effective_scattering`.
 //!
 //! The cloud scattered field is the linear superposition over all active
-//! bubbles (`Σ_j p_{s,j}`), evaluated on `self._grid` when provided or on a
-//! default 64³ grid with 0.1 mm spacing centered on the origin.
+//! bubbles (`Σ_j p_{s,j}`), evaluated on `self._grid` (honoring both spacing
+//! and origin) when provided, or on a default 64³ grid with 0.1 mm spacing
+//! centered on the origin.
 
 use super::config::CloudBubble;
 use super::simulator::CloudDynamics;
@@ -106,11 +110,22 @@ impl CloudDynamics {
             }));
         }
 
-        let (nx, ny, nz, dx, dy, dz) = if let Some(grid) = &self._grid {
+        let (nx, ny, nz, dx, dy, dz, ox, oy, oz) = if let Some(grid) = &self._grid {
             let (nx, ny, nz) = grid.dimensions();
             let (dx, dy, dz) = grid.spacing();
-            (nx, ny, nz, dx, dy, dz)
+            (
+                nx,
+                ny,
+                nz,
+                dx,
+                dy,
+                dz,
+                grid.x(0),
+                grid.y(0),
+                grid.z(0),
+            )
         } else {
+            let half = DEFAULT_GRID_DIM as f64 / 2.0;
             (
                 DEFAULT_GRID_DIM,
                 DEFAULT_GRID_DIM,
@@ -118,6 +133,9 @@ impl CloudDynamics {
                 DEFAULT_GRID_SPACING_M,
                 DEFAULT_GRID_SPACING_M,
                 DEFAULT_GRID_SPACING_M,
+                -half * DEFAULT_GRID_SPACING_M,
+                -half * DEFAULT_GRID_SPACING_M,
+                -half * DEFAULT_GRID_SPACING_M,
             )
         };
 
@@ -147,6 +165,11 @@ impl CloudDynamics {
             SOUND_SPEED_WATER_SIM
         };
         let k: f64 = TWO_PI * frequency / sound_speed;
+        let k_inc: f64 = if field.frequency.is_finite() && field.frequency > 0.0 {
+            TWO_PI * field.frequency / sound_speed
+        } else {
+            k
+        };
 
         for bubble in &self.bubbles {
             if !bubble.active {
@@ -167,22 +190,28 @@ impl CloudDynamics {
 
             let min_distance = bubble.current_radius.max(MIN_DISTANCE_FLOOR_M);
             let bubble_pos = &bubble.position;
+            let incident_phase = k_inc
+                * bubble_pos[2].mul_add(
+                    field.direction[2],
+                    bubble_pos[0].mul_add(field.direction[0], bubble_pos[1] * field.direction[1]),
+                )
+                + field.phase_offset;
 
             for i in 0..nx {
-                let x = (i as f64 - nx as f64 / 2.0) * dx;
+                let x = (i as f64).mul_add(dx, ox);
                 let dx_pos = x - bubble_pos[0];
                 let dx2 = dx_pos * dx_pos;
                 for j in 0..ny {
-                    let y = (j as f64 - ny as f64 / 2.0) * dy;
+                    let y = (j as f64).mul_add(dy, oy);
                     let dy_pos = y - bubble_pos[1];
                     let dx2_dy2 = dx2 + dy_pos * dy_pos;
                     for kz in 0..nz {
-                        let z = (kz as f64 - nz as f64 / 2.0) * dz;
+                        let z = (kz as f64).mul_add(dz, oz);
                         let dz_pos = z - bubble_pos[2];
                         let distance = (dx2_dy2 + dz_pos * dz_pos).sqrt();
 
                         if distance > min_distance {
-                            let phase = k * distance;
+                            let phase = k.mul_add(distance, incident_phase);
                             let contribution = p_inc * (scattering_length / distance) * phase.cos();
                             scattered_pressure[[i, j, kz]] += contribution;
                         }
