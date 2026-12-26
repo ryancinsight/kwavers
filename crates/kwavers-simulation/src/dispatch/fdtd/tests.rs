@@ -68,3 +68,5 @@ fn a_request_with_one_sensor_keeps_its_row() {
 mod ordered_recording;
 
 mod absorption;
+
+mod plane_wave_pml_parity;

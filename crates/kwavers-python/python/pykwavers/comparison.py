@@ -159,9 +159,13 @@ DEFAULT_TOLERANCE_PROFILE = SolverToleranceProfile(
 # (kwavers ca69489, #1512 comment of 2026-12-05) gave plane wave L2 0.172 /
 # L∞ 0.256 / r 0.993 with an RMS ratio of about 1.12, and point source L2 0.148
 # / L∞ 0.312 / r 0.989 with an RMS ratio of about 0.985. The FDTD bounds sit
-# just above that measurement, and a 0.5x or 2x gain error fails them. The
-# 12 % plane-wave amplitude excess is a real mismatch tracked on #1512, not a
-# property of finite differences; tighten this profile when it is fixed.
+# just above that measurement, and a 0.5x or 2x gain error fails them.
+# Investigation on #1512 found that FDTD has no plane-wave source-scaling bug:
+# with z-only PML (pml_xy=0), FDTD matches PSTD to L2 0.0616 / r 0.9982 / RMS
+# ratio 1.0087. The ~12 % ratio with isotropic PML arises because split-field
+# PML in k-Wave/PSTD damps rho_x/rho_y inside the transverse PML even when
+# u_x = u_y = 0, creating a finite-aperture edge wave that drops k-Wave/PSTD
+# from ~100.7 kPa to ~87.9 kPa after step ~70 while FDTD CPML stays unchanged.
 SOLVER_TOLERANCE_PROFILES: dict[str, SolverToleranceProfile] = {
     "fdtd": SolverToleranceProfile(
         l2_max=0.25, linf_max=0.40, corr_min=0.98, amplitude_ratio_tol=0.15

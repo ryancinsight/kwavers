@@ -110,12 +110,12 @@ def build_kwave_configuration():
     sensor.record = ["p"]
 
     return kgrid, medium, not_transducer, sensor, np.asarray(input_signal)
-def run_kwave_reference(use_gpu: bool) -> dict:
+def run_kwave_reference(use_gpu: bool, *, use_cache: bool = True) -> dict:
     """Run the k-wave-python reference simulation."""
     kwave_cache_path = DEFAULT_OUTPUT_DIR / (
         "us_defining_transducer_kwave_cache_gpu.npz" if use_gpu else "us_defining_transducer_kwave_cache_cpu.npz"
     )
-    if kwave_cache_path.exists():
+    if use_cache and kwave_cache_path.exists():
         cached = np.load(kwave_cache_path)
         cache_version = int(np.asarray(cached["cache_version"]).reshape(())) if "cache_version" in cached.files else 0
         if cache_version == CACHE_VERSION:
@@ -246,10 +246,10 @@ def build_pykwavers_inputs(dt: float, input_signal: np.ndarray, n_steps: int):
     source = pkw.Source.from_velocity_mask_2d(source_mask, ux=ux, mode="additive")
     sensor = pkw.Sensor.from_mask(sensor_mask)
     return grid, medium, source, sensor
-def run_pykwavers(dt: float, input_signal: np.ndarray, n_steps: int) -> dict:
+def run_pykwavers(dt: float, input_signal: np.ndarray, n_steps: int, *, use_cache: bool = True) -> dict:
     """Run the pykwavers counterpart simulation."""
     pykwavers_cache_path = DEFAULT_OUTPUT_DIR / "us_defining_transducer_pykwavers_cache.npz"
-    if pykwavers_cache_path.exists():
+    if use_cache and pykwavers_cache_path.exists():
         cached = np.load(pykwavers_cache_path)
         cache_version = int(np.asarray(cached["cache_version"]).reshape(())) if "cache_version" in cached.files else 0
         if cache_version == CACHE_VERSION and abs(float(cached["dt"]) - dt) < 1e-15:
@@ -362,10 +362,15 @@ def build_report_lines(kwave: dict, pykwavers: dict) -> list[str]:
         )
     lines.insert(0, f"parity_status: {'PASS' if all(statuses) else 'FAIL'}")
     return lines
-def run_comparison(use_gpu: bool = False) -> dict[str, dict[str, np.ndarray | float]]:
+def run_comparison(use_gpu: bool = False, *, use_cache: bool = True) -> dict[str, dict[str, np.ndarray | float]]:
     """Run both reference simulations and return their cached-or-fresh outputs."""
-    kwave = run_kwave_reference(use_gpu=use_gpu)
-    pykwavers = run_pykwavers(kwave["dt"], kwave["input_signal"], int(kwave["time_steps"]))
+    kwave = run_kwave_reference(use_gpu=use_gpu, use_cache=use_cache)
+    pykwavers = run_pykwavers(
+        kwave["dt"],
+        kwave["input_signal"],
+        int(kwave["time_steps"]),
+        use_cache=use_cache,
+    )
     return {"kwave": kwave, "pykwavers": pykwavers}
 def main() -> int:
     parser = argparse.ArgumentParser(description="Compare pykwavers with k-wave-python for us_defining_transducer.")
