@@ -5,10 +5,15 @@
 //! balance
 //!
 //! ```text
-//! ρ (R R̈ + 3/2 Ṙ²) = p_gas − p_∞ − 2 σ_eff(R)/R − 4 μ_L Ṙ/R − S_shell(R, Ṙ)
+//! ρ (R R̈ + 3/2 Ṙ²) = p_gas · rad(Ṙ) − p_∞ − 2 σ_eff(R)/R − 4 μ_L Ṙ/R − S_shell(R, Ṙ)
 //! ```
 //!
-//! and differs only in three model-specific pieces:
+//! where `rad(Ṙ) = 1 − 3γṘ/c` when [`EncapsulatedShellModel::includes_radiation_damping`]
+//! is `true` (Marmottant et al. 2005, eq. 3) and `1` for incompressible shell
+//! models (Church 1995, Hoff 2000, Sarkar 2005).
+//!
+//! Individual models differ only in three model-specific pieces (plus the
+//! optional radiation-damping flag):
 //! - the equilibrium gas-pressure reference `p_eq` (gas obeys `p_gas =
 //!   p_eq·(R0/R)^{3γ}`),
 //! - the effective interfacial tension `σ_eff(R)` entering the `2σ/R` term
@@ -44,6 +49,16 @@ pub trait EncapsulatedShellModel {
     /// Shell-contributed stress `S_shell(R, Ṙ)` `Pa` (elastic restoring + viscous
     /// damping) beyond the standard `2σ/R + 4μ_L Ṙ/R`. Positive resists expansion.
     fn shell_stress(&self, r: f64, v: f64) -> f64;
+
+    /// Whether the model includes the first-order acoustic radiation-damping
+    /// factor `(1 − 3γṘ/c)` multiplying the gas pressure term.
+    ///
+    /// Marmottant et al. (2005, JASA 118(6):3499–3505, eq. 3) includes this
+    /// term; incompressible shell models (Church 1995, Hoff 2000, Sarkar 2005)
+    /// leave it disabled (`false`).
+    fn includes_radiation_damping(&self) -> bool {
+        false
+    }
 
     /// Bubble-wall acceleration `R̈` from the modified Rayleigh-Plesset equation.
     ///
@@ -88,12 +103,17 @@ pub trait EncapsulatedShellModel {
 
         let gamma = state.gas_species.gamma();
         let p_gas = self.equilibrium_gas_pressure() * (p.r0 / r).powf(3.0 * gamma);
+        let p_gas_eff = if self.includes_radiation_damping() {
+            p_gas * (1.0 - 3.0 * gamma * v / p.c_liquid)
+        } else {
+            p_gas
+        };
 
         let surface_term = young_laplace_pressure(self.effective_surface_tension(r), r);
         let viscous_liquid = p.viscous_wall_stress(v, r);
         let shell = self.shell_stress(r, v);
 
-        let net_pressure = p_gas - p_inf - surface_term - viscous_liquid - shell;
+        let net_pressure = p_gas_eff - p_inf - surface_term - viscous_liquid - shell;
         let accel = (net_pressure / (p.rho_liquid * r)) - (1.5 * v * v / r);
 
         state.wall_acceleration = accel;

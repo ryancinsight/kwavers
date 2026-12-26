@@ -57,7 +57,7 @@ impl BubbleState {
             pressure_liquid: params.p0,
             n_gas,
             n_vapor: 0.0,
-            gas_species: params.gas_species,
+            gas_species: resolve_gas_species(params),
             is_collapsing: false,
             mach_number: 0.0,
             compression_ratio: 1.0,
@@ -101,7 +101,7 @@ impl BubbleState {
             pressure_liquid: params.p0,
             n_gas,
             n_vapor,
-            gas_species: params.gas_species,
+            gas_species: resolve_gas_species(params),
             is_collapsing: false,
             mach_number: 0.0,
             compression_ratio: 1.0,
@@ -173,6 +173,29 @@ impl BubbleState {
         self.n_gas
             .mul_add(molecular_weight, self.n_vapor * water_molecular_weight)
             / AVOGADRO
+    }
+}
+
+/// Resolve the effective gas species for a state from `params`.
+///
+/// Callers frequently construct `BubbleParameters { gamma, ..Default::default() }`
+/// without overriding `gas_species` (which defaults to `GasSpecies::Air`, γ = 1.4).
+/// When `gas_species` is still the default `Air` and `params.gamma` differs from
+/// `Air`'s γ, promote it to `GasSpecies::Custom` so ODE drivers that read
+/// `state.gas_species.gamma()` honor the requested polytropic index. Explicit
+/// non-Air `gas_species` values are always preserved verbatim.
+fn resolve_gas_species(params: &BubbleParameters) -> GasSpecies {
+    if matches!(params.gas_species, GasSpecies::Air)
+        && params.gamma.is_finite()
+        && params.gamma > 0.0
+        && (params.gamma - GasSpecies::Air.gamma()).abs() > 1e-12
+    {
+        GasSpecies::Custom {
+            gamma: params.gamma,
+            molecular_weight: GasSpecies::Air.molecular_weight(),
+        }
+    } else {
+        params.gas_species
     }
 }
 
@@ -282,5 +305,37 @@ mod tests {
             "p_internal must equal p₀+2σ/R₀ (expected {expected:.2}, got {:.2})",
             s.pressure_internal
         );
+    }
+
+    #[test]
+    fn resolve_gas_species_honors_params_gamma_and_preserves_explicit_species() {
+        // Default params keep Air (γ = 1.4)
+        let p_default = BubbleParameters::default();
+        assert_eq!(BubbleState::new(&p_default).gas_species, GasSpecies::Air);
+        assert_eq!(
+            BubbleState::at_equilibrium(&p_default).gas_species,
+            GasSpecies::Air
+        );
+
+        // Overriding params.gamma while leaving gas_species at default Air promotes Custom
+        let p_custom_gamma = BubbleParameters {
+            gamma: 1.07,
+            ..BubbleParameters::default()
+        };
+        let s_new = BubbleState::new(&p_custom_gamma);
+        let s_eq = BubbleState::at_equilibrium(&p_custom_gamma);
+        assert!((s_new.gas_species.gamma() - 1.07).abs() < 1e-15);
+        assert!((s_eq.gas_species.gamma() - 1.07).abs() < 1e-15);
+
+        // Explicit non-Air gas_species is preserved verbatim even when params.gamma is default
+        let p_explicit = BubbleParameters {
+            gas_species: GasSpecies::Custom {
+                gamma: 1.0,
+                molecular_weight: 0.029,
+            },
+            ..BubbleParameters::default()
+        };
+        assert!((BubbleState::new(&p_explicit).gas_species.gamma() - 1.0).abs() < 1e-15);
+        assert!((BubbleState::at_equilibrium(&p_explicit).gas_species.gamma() - 1.0).abs() < 1e-15);
     }
 }
