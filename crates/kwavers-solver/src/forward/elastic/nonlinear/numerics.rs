@@ -26,6 +26,83 @@
 
 use kwavers_grid::Grid;
 use leto::Array3;
+use moirai_parallel::{for_each_unit_task_mut_with, Adaptive};
+
+/// The samples of a wave field in row-major order.
+///
+/// # Panics
+/// Panics if `u` is not dense; every field of the solver is allocated dense.
+pub(super) fn flat(u: &Array3<f64>) -> &[f64] {
+    u.as_slice()
+        .expect("invariant: wave fields are allocated dense and row-major")
+}
+
+/// [`flat`], for writing.
+///
+/// # Panics
+/// Panics if `u` is not dense.
+pub(super) fn flat_mut(u: &mut Array3<f64>) -> &mut [f64] {
+    u.as_slice_mut()
+        .expect("invariant: wave fields are allocated dense and row-major")
+}
+
+/// Multiply every sample of a wave field by `factor`.
+pub(super) fn scale(u: &mut Array3<f64>, factor: f64) {
+    for_each_unit_task_mut_with::<Adaptive, _, _, _, _>(
+        flat_mut(u),
+        1,
+        size_of::<f64>(),
+        || (),
+        |(), _, run| run.iter_mut().for_each(|x| *x *= factor),
+    );
+}
+
+/// Second-order central stencils at an interior cell of a row-major field.
+///
+/// `at` is the flat index of a cell off every face, so a sample costs one
+/// offset instead of a three-axis layout lookup.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct InteriorStencil {
+    strides: [usize; 3],
+    /// `1/Δ²` per axis.
+    curvature: [f64; 3],
+    /// `1/(2Δ)²` per axis.
+    slope_product: [f64; 3],
+}
+
+impl InteriorStencil {
+    fn new(grid: &Grid) -> Self {
+        let curvature = [grid.dx, grid.dy, grid.dz].map(|spacing| 1.0 / (spacing * spacing));
+        Self {
+            strides: [grid.ny * grid.nz, grid.nz, 1],
+            curvature,
+            slope_product: curvature.map(|weight| 0.25 * weight),
+        }
+    }
+
+    /// `∇²u`.
+    #[inline]
+    pub(super) fn laplacian(&self, u: &[f64], at: usize) -> f64 {
+        let twice = 2.0 * u[at];
+        let along = |axis: usize| {
+            let stride = self.strides[axis];
+            (u[at + stride] - twice + u[at - stride]) * self.curvature[axis]
+        };
+        along(0) + along(1) + along(2)
+    }
+
+    /// `∇a·∇b`.
+    #[inline]
+    pub(super) fn gradient_dot(&self, a: &[f64], b: &[f64], at: usize) -> f64 {
+        let along = |axis: usize| {
+            let stride = self.strides[axis];
+            (a[at + stride] - a[at - stride])
+                * (b[at + stride] - b[at - stride])
+                * self.slope_product[axis]
+        };
+        along(0) + along(1) + along(2)
+    }
+}
 
 /// Numerical operators for nonlinear wave propagation
 ///
@@ -35,13 +112,76 @@ use leto::Array3;
 pub struct NumericsOperators {
     /// Computational grid
     grid: Grid,
+    stencil: InteriorStencil,
 }
 
 impl NumericsOperators {
     /// Create new numerics operators for the given grid
     #[must_use]
     pub fn new(grid: Grid) -> Self {
-        Self { grid }
+        let stencil = InteriorStencil::new(&grid);
+        Self { grid, stencil }
+    }
+
+    /// Advance `∂²u/∂t² = c²∇²u + s` by one leapfrog step, in place of `previous`:
+    /// `previous ← 2u − previous + Δt²(c²∇²u + s)`. Cells on the faces keep
+    /// their values.
+    ///
+    /// `source` gets the stencil and the flat index of the cell; each caller
+    /// compiles to its own loop.
+    ///
+    /// # Panics
+    /// Panics if `current` or `previous` does not have the grid's shape.
+    pub(super) fn leapfrog<S>(
+        &self,
+        current: &Array3<f64>,
+        previous: &mut Array3<f64>,
+        dt: f64,
+        speed_sq: f64,
+        source: S,
+    ) where
+        S: Fn(&InteriorStencil, usize) -> f64 + Send + Sync,
+    {
+        let (nx, ny, nz) = self.grid.dimensions();
+        assert_eq!(
+            current.shape(),
+            [nx, ny, nz],
+            "field and grid shapes differ"
+        );
+        assert_eq!(
+            previous.shape(),
+            [nx, ny, nz],
+            "field and grid shapes differ"
+        );
+        if nx < 3 || ny < 3 || nz < 3 {
+            return;
+        }
+        let u = flat(current);
+        let next = flat_mut(previous);
+        let (stencil, dt_sq, plane) = (&self.stencil, dt * dt, ny * nz);
+        // A unit is one x-plane; its stencil also reads the planes beside it.
+        for_each_unit_task_mut_with::<Adaptive, _, _, _, _>(
+            next,
+            plane,
+            4 * plane * size_of::<f64>(),
+            || (),
+            |(), first, planes| {
+                for (i, values) in (first..).zip(planes.chunks_exact_mut(plane)) {
+                    if i == 0 || i + 1 == nx {
+                        continue;
+                    }
+                    for j in 1..ny - 1 {
+                        for k in 1..nz - 1 {
+                            let within = j * nz + k;
+                            let at = i * plane + within;
+                            let acceleration =
+                                speed_sq * stencil.laplacian(u, at) + source(stencil, at);
+                            values[within] = 2.0 * u[at] - values[within] + dt_sq * acceleration;
+                        }
+                    }
+                }
+            },
+        );
     }
 
     /// Compute Laplacian ∇²u at a grid point

@@ -1,3 +1,4 @@
+use super::super::numerics::{flat, flat_mut};
 use super::super::wave_field::NonlinearElasticWaveField;
 use super::NonlinearElasticWaveSolver;
 use core::cell::RefCell;
@@ -105,6 +106,10 @@ impl NonlinearElasticWaveSolver {
         // Local wave speed: a(u) = c + c·β·u/u_ref
         let wave_speed = |u: f64| -> f64 { c + c * beta * u / u_ref };
 
+        // Periodic neighbours. A remainder here costs an integer division per sample.
+        let before = |i: usize| if i == 0 { nx - 1 } else { i - 1 };
+        let after = |i: usize| if i + 1 == nx { 0 } else { i + 1 };
+
         // Rotate the pre-step state into the history buffer without copying:
         // after the swap, `u_fundamental_prev` holds the state the update reads
         // and `u_fundamental` holds stale data that the write-back pass below
@@ -123,8 +128,8 @@ impl NonlinearElasticWaveSolver {
 
                 // Stage 1: piecewise-linear reconstruction + minmod slopes.
                 for i in 0..nx {
-                    let im1 = (i + nx - 1) % nx;
-                    let ip1 = (i + 1) % nx;
+                    let im1 = before(i);
+                    let ip1 = after(i);
                     let du_l = u_line[i] - u_line[im1];
                     let du_r = u_line[ip1] - u_line[i];
                     let du_c = 0.5 * (u_line[ip1] - u_line[im1]);
@@ -133,7 +138,7 @@ impl NonlinearElasticWaveSolver {
 
                 // Upwind Godunov interface flux.
                 for i in 0..nx {
-                    let ip1 = (i + 1) % nx;
+                    let ip1 = after(i);
                     let u_l = 0.5f64.mul_add(slopes[i], u_line[i]);
                     let u_r = 0.5f64.mul_add(-slopes[ip1], u_line[ip1]);
                     let a = wave_speed(0.5 * (u_l + u_r));
@@ -141,7 +146,7 @@ impl NonlinearElasticWaveSolver {
                 }
 
                 for i in 0..nx {
-                    let im1 = (i + nx - 1) % nx;
+                    let im1 = before(i);
                     rhs0[i] = -(f_iface[i] - f_iface[im1]) * inv_dx;
                 }
 
@@ -151,8 +156,8 @@ impl NonlinearElasticWaveSolver {
 
                 // Stage 2.
                 for i in 0..nx {
-                    let im1 = (i + nx - 1) % nx;
-                    let ip1 = (i + 1) % nx;
+                    let im1 = before(i);
+                    let ip1 = after(i);
                     let du_l = u_stage[i] - u_stage[im1];
                     let du_r = u_stage[ip1] - u_stage[i];
                     let du_c = 0.5 * (u_stage[ip1] - u_stage[im1]);
@@ -160,7 +165,7 @@ impl NonlinearElasticWaveSolver {
                 }
 
                 for i in 0..nx {
-                    let ip1 = (i + 1) % nx;
+                    let ip1 = after(i);
                     let u_l = 0.5f64.mul_add(slopes[i], u_stage[i]);
                     let u_r = 0.5f64.mul_add(-slopes[ip1], u_stage[ip1]);
                     let a = wave_speed(0.5 * (u_l + u_r));
@@ -168,7 +173,7 @@ impl NonlinearElasticWaveSolver {
                 }
 
                 for i in 0..nx {
-                    let im1 = (i + nx - 1) % nx;
+                    let im1 = before(i);
                     rhs1[i] = -(f_iface[i] - f_iface[im1]) * inv_dx;
                 }
 
@@ -181,8 +186,8 @@ impl NonlinearElasticWaveSolver {
                 if dissipation > 0.0 {
                     let nu = dissipation * c;
                     for i in 0..nx {
-                        let ip1 = (i + 1) % nx;
-                        let im1 = (i + nx - 1) % nx;
+                        let ip1 = after(i);
+                        let im1 = before(i);
                         let lap = (2.0f64.mul_add(-u_line[i], u_line[ip1]) + u_line[im1]) * inv_dx2;
                         u_line[i] += nu * dt * lap;
                     }
@@ -203,20 +208,19 @@ impl NonlinearElasticWaveSolver {
             }
         }
 
-        let line_updates = map_collect_index_with::<Adaptive, _, _>(ny * nz, |line_index| {
-            let j = line_index / nz;
-            let k = line_index % nz;
-            let mut u_line = vec![0.0f64; nx];
-            for i in 0..nx {
-                u_line[i] = field.u_fundamental_prev[[i, j, k]];
-            }
+        // Sample i of line `j·nz + k` is at `i·plane + line` in row-major order.
+        let plane = ny * nz;
+        let previous = flat(&field.u_fundamental_prev);
+        let line_updates = map_collect_index_with::<Adaptive, _, _>(plane, |line| {
+            let mut u_line: Vec<f64> = (0..nx).map(|i| previous[i * plane + line]).collect();
             advance(&mut u_line);
-            (j, k, u_line)
+            u_line
         });
 
-        for (j, k, u_line) in line_updates {
-            for (i, u) in u_line.into_iter().enumerate().take(nx) {
-                field.u_fundamental[[i, j, k]] = u;
+        let current = flat_mut(&mut field.u_fundamental);
+        for (line, u_line) in line_updates.iter().enumerate() {
+            for (i, &u) in u_line.iter().enumerate() {
+                current[i * plane + line] = u;
             }
         }
     }

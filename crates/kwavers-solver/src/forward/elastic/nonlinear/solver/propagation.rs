@@ -1,8 +1,8 @@
+use super::super::numerics::scale;
 use super::super::wave_field::NonlinearElasticWaveField;
 use super::NonlinearElasticWaveSolver;
 use kwavers_core::error::KwaversResult;
 use kwavers_core::time::steps_covering;
-use kwavers_core::traversal::zip_mut;
 use log::info;
 
 impl NonlinearElasticWaveSolver {
@@ -81,9 +81,14 @@ impl NonlinearElasticWaveSolver {
 
         field.u_fundamental.assign(initial_displacement);
         field.u_fundamental_prev.assign(initial_displacement);
+        if self.config.enable_harmonics {
+            self.start_harmonics(&mut field, dt);
+        }
 
+        // At most 50 snapshots, besides the first and the last. Each holds two
+        // time levels of every order.
         let mut history = vec![field.clone()];
-        let save_stride = (n_steps / 50).max(1);
+        let save_stride = n_steps.div_ceil(50);
 
         for step in 0..n_steps {
             self.time_step(&mut field, dt);
@@ -118,18 +123,18 @@ impl NonlinearElasticWaveSolver {
 
         if self.attenuation_np_per_m > 0.0 {
             let decay = (-self.attenuation_np_per_m * self.shear_wave_speed * dt).exp();
-            zip_mut(field.u_fundamental.view_mut(), (), |x, ()| *x *= decay);
-            zip_mut(field.u_fundamental_prev.view_mut(), (), |x, ()| *x *= decay);
-            if !self.config.enable_harmonics {
-                return;
-            }
-            zip_mut(field.u_second.view_mut(), (), |x, ()| *x *= decay);
-            zip_mut(field.u_second_prev.view_mut(), (), |x, ()| *x *= decay);
-            for h in &mut field.u_harmonics {
-                zip_mut(h.view_mut(), (), |x, ()| *x *= decay);
-            }
-            for h_prev in &mut field.u_harmonics_prev {
-                zip_mut(h_prev.view_mut(), (), |x, ()| *x *= decay);
+            scale(&mut field.u_fundamental, decay);
+            scale(&mut field.u_fundamental_prev, decay);
+            if self.config.enable_harmonics {
+                scale(&mut field.u_second, decay);
+                scale(&mut field.u_second_prev, decay);
+                for u in field
+                    .u_harmonics
+                    .iter_mut()
+                    .chain(&mut field.u_harmonics_prev)
+                {
+                    scale(u, decay);
+                }
             }
         }
     }

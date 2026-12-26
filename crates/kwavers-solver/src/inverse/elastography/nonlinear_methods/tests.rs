@@ -176,6 +176,78 @@ fn test_nonlinear_least_squares_inversion() {
     );
 }
 
+/// Gauss–Newton converges at tissue displacement amplitudes.
+///
+/// `A₂ = β_s k_s² A₁² z / 8` with β_s = 3.5 gives B/A = 2(β_s − 1) = 5 for every
+/// `A₁`. The iteration used to stop unconverged below `A₁` ≈ 10 µm, where the
+/// squared Jacobian (m²) fell under `f64::EPSILON`.
+#[test]
+fn least_squares_converges_at_every_displacement_amplitude() {
+    let config = NonlinearInversionConfig::new(NonlinearInversionMethod::NonlinearLeastSquares);
+    let grid = kwavers_grid::Grid::new(2, 2, 2, 0.001, 0.001, 0.001).unwrap();
+    let k_s = TWO_PI * config.excitation_frequency / config.shear_wave_speed;
+
+    for a1 in [1e-8_f64, 1e-6, 1e-4] {
+        let mut field = HarmonicDisplacementField::new(2, 2, 2, 1, 4);
+        field.fundamental_magnitude.fill(a1);
+        let a2 = 3.5 * k_s * k_s * a1 * a1 * config.propagation_distance / 8.0;
+        field.harmonic_magnitudes[0].fill(a2);
+
+        let map = nonlinear_least_squares_inversion(&field, &grid, &config).unwrap();
+        for (&ba, &uncertainty) in map
+            .nonlinearity_parameter
+            .iter()
+            .zip(map.nonlinearity_uncertainty.iter())
+        {
+            assert!((ba - 5.0).abs() < 1e-9, "A₁ = {a1:e} m: B/A = {ba}");
+            assert_eq!(uncertainty, 0.1, "A₁ = {a1:e} m must converge");
+        }
+    }
+}
+
+/// Measurement errors move the fit exactly as an independent solver says.
+///
+/// `A₁ = a₁(1 + e₁)` and `A₂ = β_s k_s² a₁² z/8 · (1 + e₂)` with β_s = 3.5. The
+/// expected B/A are from SciPy 1.18.1, one voxel at a time, scaled by the
+/// predicted amplitude `s = k_s² A₁² z/8`:
+/// `least_squares(lambda b: ((b/2 + 1)*s - A2)/s, [5.], bounds=(0, 20))`.
+/// The last voxel asks for B/A = 34.9, so its fit stays at the upper bound and
+/// must not count as converged.
+#[test]
+fn least_squares_fits_noisy_amplitudes_like_scipy() {
+    let config = NonlinearInversionConfig::new(NonlinearInversionMethod::NonlinearLeastSquares);
+    let k_s = TWO_PI * config.excitation_frequency / config.shear_wave_speed;
+    // (e₁, e₂, B/A, converged)
+    let cases = [
+        (0.03, -0.05, 4.268262795739466, true),
+        (-0.02, 0.04, 5.580174927113703, true),
+        (0.1, 0.1, 4.363636363636363, true),
+        (0.4, -0.4, 0.142857142857143, true),
+        (-0.4, 0.9, 20.0, false),
+    ];
+    let grid = kwavers_grid::Grid::new(cases.len(), 1, 1, 0.001, 0.001, 0.001).unwrap();
+
+    for a1 in [1e-8_f64, 1e-6, 1e-4] {
+        let mut field = HarmonicDisplacementField::new(cases.len(), 1, 1, 1, 4);
+        let a2 = 3.5 * k_s * k_s * a1 * a1 * config.propagation_distance / 8.0;
+        for (i, &(e1, e2, _, _)) in cases.iter().enumerate() {
+            field.fundamental_magnitude[[i, 0, 0]] = a1 * (1.0 + e1);
+            field.harmonic_magnitudes[0][[i, 0, 0]] = a2 * (1.0 + e2);
+        }
+
+        let map = nonlinear_least_squares_inversion(&field, &grid, &config).unwrap();
+        for (i, &(_, _, expected, converged)) in cases.iter().enumerate() {
+            let ba = map.nonlinearity_parameter[[i, 0, 0]];
+            assert!(
+                (ba - expected).abs() < 1e-9,
+                "A₁ = {a1:e} m, voxel {i}: B/A = {ba}, expected {expected}"
+            );
+            let quality = if converged { 0.9 } else { 0.5 };
+            assert_eq!(map.estimation_quality[[i, 0, 0]], quality, "voxel {i}");
+        }
+    }
+}
+
 #[test]
 fn test_bayesian_inversion() {
     let grid = kwavers_grid::Grid::new(10, 10, 10, 0.001, 0.001, 0.001).unwrap();
