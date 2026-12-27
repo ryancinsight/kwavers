@@ -160,6 +160,11 @@ impl Simulation {
             solver.sensor_recorder =
                 SensorRecorder::with_spec(Some(&sensor_mask), shape, time_steps + 1, spec)?;
         }
+        if let Some(s) = sensor {
+            solver
+                .sensor_recorder
+                .set_record_start_index(s.record_start_index.max(1).min(time_steps));
+        }
 
         for source in sources {
             SolverTrait::add_source(&mut solver, source)?;
@@ -273,10 +278,13 @@ impl Simulation {
 
         let restored =
             solver.run_from_checkpoint_loaded(checkpoint, checkpoint_path, remaining_steps)?;
+        let record_start_index = solver.sensor_recorder.record_start_skip() + 1;
 
         let stats = solver.sensor_recorder.extract_all_stats();
         let sensor_data = match restored {
-            Some(full_data) => Self::trim_initial_recorder_sample(full_data, total_steps, 1),
+            Some(full_data) => {
+                Self::trim_initial_recorder_sample(full_data, total_steps, record_start_index)
+            }
             // No sensor was requested: the record has no rows, as the PSTD
             // dispatch returns it.
             None if solver.sensor_recorder.sensor_indices().is_empty() => {
@@ -292,27 +300,27 @@ impl Simulation {
         let ux_data = solver
             .sensor_recorder
             .recorded_ux_view()
-            .map(|d| Self::trim_initial_recorder_view(d, total_steps, 1));
+            .map(|d| Self::trim_initial_recorder_view(d, total_steps, record_start_index));
         let uy_data = solver
             .sensor_recorder
             .recorded_uy_view()
-            .map(|d| Self::trim_initial_recorder_view(d, total_steps, 1));
+            .map(|d| Self::trim_initial_recorder_view(d, total_steps, record_start_index));
         let uz_data = solver
             .sensor_recorder
             .recorded_uz_view()
-            .map(|d| Self::trim_initial_recorder_view(d, total_steps, 1));
+            .map(|d| Self::trim_initial_recorder_view(d, total_steps, record_start_index));
         let ix_data = solver
             .sensor_recorder
             .recorded_ix_view()
-            .map(|d| Self::trim_initial_recorder_view(d, total_steps, 1));
+            .map(|d| Self::trim_initial_recorder_view(d, total_steps, record_start_index));
         let iy_data = solver
             .sensor_recorder
             .recorded_iy_view()
-            .map(|d| Self::trim_initial_recorder_view(d, total_steps, 1));
+            .map(|d| Self::trim_initial_recorder_view(d, total_steps, record_start_index));
         let iz_data = solver
             .sensor_recorder
             .recorded_iz_view()
-            .map(|d| Self::trim_initial_recorder_view(d, total_steps, 1));
+            .map(|d| Self::trim_initial_recorder_view(d, total_steps, record_start_index));
         let i_avg_x = solver.sensor_recorder.extract_i_avg_x();
         let i_avg_y = solver.sensor_recorder.extract_i_avg_y();
         let i_avg_z = solver.sensor_recorder.extract_i_avg_z();

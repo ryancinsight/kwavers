@@ -295,3 +295,112 @@ fn test_checkpoint_loads_legacy_file_without_record_start_skip() {
 
     let _ = std::fs::remove_file(&ckpt_path);
 }
+
+#[test]
+fn test_checkpoint_preserves_record_start_index_end_to_end() {
+    use kwavers_receiver::recorder::fields::{SensorRecordField, SensorRecordSpec};
+
+    const NX: usize = 16;
+    const NY: usize = 16;
+    const NZ: usize = 16;
+    const NT: usize = 10;
+    const DT: f64 = 1e-8;
+    const SPLIT: usize = 3;
+    const RECORD_START_INDEX: usize = 6; // skip steps 0..=4; accumulate starting at step 5
+
+    let make_solver = || {
+        let mut solver = build_solver_with_sensor(NX, NY, NZ, NT, DT);
+        let mut mask = Array3::<bool>::from_elem([NX, NY, NZ], false);
+        mask[[NX / 2, NY / 2, NZ / 2]] = true;
+        let spec = SensorRecordSpec::from_fields(&[
+            SensorRecordField::Pressure,
+            SensorRecordField::PressureMax,
+            SensorRecordField::PressureMin,
+            SensorRecordField::PressureRms,
+            SensorRecordField::PressureFinal,
+            SensorRecordField::VelocityMaxX,
+            SensorRecordField::VelocityMinX,
+            SensorRecordField::VelocityRmsX,
+        ]);
+        solver.sensor_recorder =
+            SensorRecorder::with_spec(Some(&mask), (NX, NY, NZ), NT + 1, spec).unwrap();
+        solver.fields.p[[NX / 4, NY / 4, NZ / 4]] = 1.0e5;
+        solver.rhox[[NX / 4, NY / 4, NZ / 4]] = 1.0e5 / (3.0 * SOUND_SPEED_WATER_SIM.powi(2));
+        solver.rhoy[[NX / 4, NY / 4, NZ / 4]] = 1.0e5 / (3.0 * SOUND_SPEED_WATER_SIM.powi(2));
+        solver.rhoz[[NX / 4, NY / 4, NZ / 4]] = 1.0e5 / (3.0 * SOUND_SPEED_WATER_SIM.powi(2));
+        solver
+    };
+
+    let mut solver_ref = make_solver();
+    solver_ref
+        .sensor_recorder
+        .set_record_start_index(RECORD_START_INDEX);
+    let ref_data = solver_ref.run_orchestrated(NT).unwrap().unwrap();
+    let ref_stats = solver_ref.sensor_recorder.extract_all_stats().unwrap();
+    let ref_vstats = solver_ref
+        .sensor_recorder
+        .extract_partial_velocity_stats()
+        .unwrap();
+
+    let ckpt_path = std::env::temp_dir().join(format!(
+        "kwavers_test_ckpt_rsi_{}.kwcp",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&ckpt_path);
+
+    let mut solver_ckpt = make_solver();
+    solver_ckpt
+        .sensor_recorder
+        .set_record_start_index(RECORD_START_INDEX);
+    solver_ckpt.run_to_checkpoint(SPLIT, &ckpt_path).unwrap();
+
+    let mut solver_resume = make_solver();
+    // Intentionally leave record_start_index at default (1 -> skip=0) on the
+    // fresh solver to prove the checkpoint restores skip=5.
+    assert_eq!(solver_resume.sensor_recorder.record_start_skip(), 0);
+    let resumed_data = solver_resume
+        .run_from_checkpoint(&ckpt_path, NT - SPLIT)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        solver_resume.sensor_recorder.record_start_skip(),
+        RECORD_START_INDEX - 1
+    );
+
+    assert_eq!(ref_data.shape(), resumed_data.shape());
+    for col in 0..ref_data.shape()[1] {
+        assert_eq!(
+            ref_data[[0, col]].to_bits(),
+            resumed_data[[0, col]].to_bits(),
+            "pressure mismatch at step {col}"
+        );
+    }
+
+    let res_stats = solver_resume.sensor_recorder.extract_all_stats().unwrap();
+    assert_eq!(ref_stats.p_max[0].to_bits(), res_stats.p_max[0].to_bits());
+    assert_eq!(ref_stats.p_min[0].to_bits(), res_stats.p_min[0].to_bits());
+    assert_eq!(ref_stats.p_rms[0].to_bits(), res_stats.p_rms[0].to_bits());
+    assert_eq!(
+        ref_stats.p_final[0].to_bits(),
+        res_stats.p_final[0].to_bits()
+    );
+
+    let res_vstats = solver_resume
+        .sensor_recorder
+        .extract_partial_velocity_stats()
+        .unwrap();
+    assert_eq!(
+        ref_vstats.ux_max.unwrap()[0].to_bits(),
+        res_vstats.ux_max.unwrap()[0].to_bits()
+    );
+    assert_eq!(
+        ref_vstats.ux_min.unwrap()[0].to_bits(),
+        res_vstats.ux_min.unwrap()[0].to_bits()
+    );
+    assert_eq!(
+        ref_vstats.ux_rms.unwrap()[0].to_bits(),
+        res_vstats.ux_rms.unwrap()[0].to_bits()
+    );
+    assert!(res_vstats.uy_max.is_none());
+    assert!(res_vstats.uz_max.is_none());
+}
