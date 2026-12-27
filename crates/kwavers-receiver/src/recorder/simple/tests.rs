@@ -60,7 +60,9 @@ fn checkpoint_resume_preserves_record_start_skip_for_stats() {
 
     let mut resumed = SensorRecorder::with_modes(Some(&mask), (3, 1, 1), 4, &modes).unwrap();
     resumed.set_record_start_skip(ckpt_skip);
-    resumed.restore_from_checkpoint(ckpt_data, ckpt_next).unwrap();
+    resumed
+        .restore_from_checkpoint(ckpt_data, ckpt_next)
+        .unwrap();
     assert_eq!(resumed.record_start_skip(), 2);
 
     // Step 1 (still < skip=2): excluded from stats.
