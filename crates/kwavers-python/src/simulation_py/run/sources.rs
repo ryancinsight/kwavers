@@ -179,6 +179,7 @@ pub(crate) fn process_source_for_run(
         grid_source.u_mask = Some(mask.clone());
         grid_source.u_signal = Some(u_sig.clone());
         grid_source.u_mode = u_mode;
+        grid_source.u_active_components = src.velocity_active_components;
         return Ok(());
     }
 

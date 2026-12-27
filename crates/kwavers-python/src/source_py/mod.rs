@@ -46,6 +46,8 @@ pub struct Source {
     pub(crate) dp0dt: Option<kwavers_source::InitialPressureRate>,
     /// Velocity signal [3, num_sources, time_steps] for velocity sources
     pub(crate) velocity_signal: Option<leto::Array3<f64>>,
+    /// Explicit per-axis activity flags `[ux, uy, uz]` for velocity sources.
+    pub(crate) velocity_active_components: Option<[bool; 3]>,
     /// Propagation direction for plane wave sources
     pub(crate) direction: Option<(f64, f64, f64)>,
     /// KWaveArray for custom transducer geometry sources
@@ -118,6 +120,7 @@ impl Source {
             initial_velocity: None,
             dp0dt: None,
             velocity_signal: None,
+            velocity_active_components: None,
             direction: Some(norm_dir),
             kwave_array: None,
             elastic_ux_signal_1d: None,
@@ -167,6 +170,7 @@ impl Source {
             initial_velocity: None,
             dp0dt: None,
             velocity_signal: None,
+            velocity_active_components: None,
             direction: None,
             kwave_array: None,
             elastic_ux_signal_1d: None,
@@ -247,6 +251,7 @@ impl Source {
             initial_velocity: None,
             dp0dt: None,
             velocity_signal: None,
+            velocity_active_components: None,
             direction: None,
             kwave_array: None,
             elastic_ux_signal_1d: None,
@@ -283,6 +288,7 @@ impl Source {
             initial_velocity: None,
             dp0dt: None,
             velocity_signal: None,
+            velocity_active_components: None,
             direction: None,
             kwave_array: None,
             elastic_ux_signal_1d: None,
@@ -362,6 +368,7 @@ impl Source {
                 stagger_half_step,
             }),
             velocity_signal: None,
+            velocity_active_components: None,
             direction: None,
             kwave_array: None,
             elastic_ux_signal_1d: None,
@@ -398,6 +405,7 @@ impl Source {
             initial_velocity: Some((ux, uy, uz)),
             dp0dt: None,
             velocity_signal: None,
+            velocity_active_components: None,
             direction: None,
             kwave_array: None,
             elastic_ux_signal_1d: None,

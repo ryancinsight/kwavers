@@ -111,6 +111,7 @@ impl Simulation {
                 u_mask: grid_source.u_mask.map(embed),
                 u_signal: grid_source.u_signal,
                 u_mode: grid_source.u_mode,
+                u_active_components: grid_source.u_active_components,
                 u_tone: grid_source
                     .u_tone
                     .as_ref()

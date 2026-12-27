@@ -88,6 +88,7 @@ fn build_problem() -> (Grid, FwiGeometry, FwiParameters, Array3<f64>, Array3<f64
         u_mask: None,
         u_signal: None,
         u_mode: SourceMode::default(),
+        u_active_components: None,
         u_tone: None,
     };
     let geometry = FwiGeometry::new(source, sensor_mask);
