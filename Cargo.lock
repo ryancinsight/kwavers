@@ -986,10 +986,21 @@ dependencies = [
 ]
 
 [[package]]
-name = "consus-core"
-version = "0.5.0"
+name = "consus-compression"
+version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bbfdf79c009f4d1519e9a7b1525df1b7b69e395fff2ec492a3d5996b9246d98c"
+checksum = "f1c7368614905a7f587228280b63d9dd7caac0417ebc7c141b102e07805cd293"
+dependencies = [
+ "byteorder",
+ "consus-core",
+ "flate2",
+]
+
+[[package]]
+name = "consus-core"
+version = "0.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4849468e94f6ca133bda916dbc60f18d5617651a5b353d35cbac079d5522acf0"
 dependencies = [
  "byteorder",
  "smallvec",
@@ -1003,16 +1014,28 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2b36153f8f29eb741ec0da4a5ab97c9705a7517a9f396738aaf62ba6a5d60c7"
 dependencies = [
  "byteorder",
- "consus-compression",
+ "consus-compression 0.5.0",
+ "consus-core",
+ "consus-io",
+]
+
+[[package]]
+name = "consus-hdf5"
+version = "0.7.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "114298afd70a8121f75db01b647ff4392b589331678f96387e83468d31e707a3"
+dependencies = [
+ "byteorder",
+ "consus-compression 0.6.0",
  "consus-core",
  "consus-io",
 ]
 
 [[package]]
 name = "consus-io"
-version = "0.5.0"
+version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3497b3400e818aa57c15992ade0a246e86916651e76dce7e01a30ac81b843c09"
+checksum = "0a396cfc30817774fabb5a9074f2a11b8cecf6b7020156809e29760bc191fbb4"
 dependencies = [
  "consus-core",
 ]
@@ -1056,7 +1079,7 @@ version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a7ade12110ae8f9960b04fe9c9ab3c4b16773e5434f39cf4dace88d7c3aaac07"
 dependencies = [
- "consus-compression",
+ "consus-compression 0.5.0",
  "consus-core",
  "thiserror 2.0.21",
 ]
@@ -2693,7 +2716,7 @@ dependencies = [
  "aequitas 0.5.0",
  "anyhow",
  "consus-core",
- "consus-hdf5",
+ "consus-hdf5 0.7.0",
  "consus-io",
  "consus-mat",
  "eunomia 0.12.1",
@@ -5004,7 +5027,7 @@ dependencies = [
  "coeus-core",
  "coeus-tensor",
  "consus-core",
- "consus-hdf5",
+ "consus-hdf5 0.5.0",
  "consus-io",
  "eunomia 0.12.1",
  "flate2",
@@ -5110,7 +5133,7 @@ dependencies = [
  "anyhow",
  "coeus-core",
  "consus-core",
- "consus-hdf5",
+ "consus-hdf5 0.5.0",
  "consus-io",
  "ritk-core",
  "ritk-image",

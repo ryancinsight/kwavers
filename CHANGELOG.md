@@ -11,6 +11,8 @@
 - [patch] Behaviour change: a nonlinear shear march returns at most 52 snapshots, and fewer than before when it takes few steps. It stores one snapshot per step up to 50 steps. Strongly nonlinear waves on a few cells per wavelength reach their target in 2 to 5 steps, so they return 3 to 6 snapshots where the former step gave about 50. Set `max_dt` for more (Refs #2168).
 - [patch] `NonlinearElasticWaveSolver::new` returns an error for a `max_dt` that is zero, negative or NaN and for a non-finite `dissipation_coeff` or `nonlinearity_parameter`, through the new `NonlinearSWEConfig::validate`. `propagate_waves` returns one for a non-finite displacement. Such runs did not finish, ignored the value or returned NaN (Refs #2168).
 - [patch] Nonlinear elastography least squares iterates at every displacement amplitude. Below about 10 µm it used to stop at once and report an unconverged fit, because the squared Jacobian in m² fell under `f64::EPSILON`. A voxel held at a bound of B/A stops after one repeated step instead of running every iteration (Refs #1441).
+- [patch] Behaviour change: the HDF5 breast phantom loader of kwavers-diagnostics (`load_ali_2025_breast_phantom_from_hdf5`) reads a Fortran-ordered dataset as MATLAB writes it, with its dimensions reversed. It took them in the order of the file, so a MATLAB volume with `nx != nz` got the wrong shape and mixed voxels. A volume with `nx == nz` and files in C order are read as before.
+- [patch] The same loader reads the data through `consus-hdf5` 0.7.0. Parts of a dataset that were never written have its fill value. An error in the file is reported as such, where it could look like a missing dataset. A compressed volume may have up to 2 GiB, where 64 MiB was the limit.
 
 ### Changed
 
