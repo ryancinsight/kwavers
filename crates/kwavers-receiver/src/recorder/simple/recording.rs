@@ -16,6 +16,16 @@ impl PressureSamples3 for leto::Array3<f64> {
 }
 
 impl SensorRecorder {
+    /// Set the k-Wave 1-based `sensor.record_start_index` for statistics
+    /// accumulation (`p_max`, `p_min`, `p_rms`, `p_final`, and velocity stats).
+    ///
+    /// Both `0` and `1` start accumulating at the first recorded step (skip 0).
+    /// Time-series buffers continue to record every step so callers that trim
+    /// leading columns (e.g. `trim_initial_recorder_view`) keep identical indexing.
+    pub fn set_record_start_index(&mut self, record_start_index: usize) {
+        self.record_start_skip = record_start_index.saturating_sub(1);
+    }
+
     /// Start a new recording with the same sensor selection and capacity.
     ///
     /// Clears samples and statistics in place. Existing buffers are retained,
@@ -76,8 +86,10 @@ impl SensorRecorder {
 
         // Capture the column before pressure advances the cursor.
         self.pending_velocity_step = self.needs_velocity().then_some(self.next_step);
-        if let Some(ref mut stats) = self.stats {
-            stats.update(pressure_field);
+        if self.next_step >= self.record_start_skip {
+            if let Some(ref mut stats) = self.stats {
+                stats.update(pressure_field);
+            }
         }
 
         if self.sensor_indices.is_empty() {
@@ -121,8 +133,10 @@ impl SensorRecorder {
 
         // Capture the column before pressure advances the cursor.
         self.pending_velocity_step = self.needs_velocity().then_some(self.next_step);
-        if let Some(ref mut stats) = self.stats {
-            stats.update(pressure_field);
+        if self.next_step >= self.record_start_skip {
+            if let Some(ref mut stats) = self.stats {
+                stats.update(pressure_field);
+            }
         }
 
         if self.sensor_indices.is_empty() {
