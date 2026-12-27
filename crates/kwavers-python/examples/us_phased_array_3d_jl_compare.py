@@ -2,28 +2,11 @@
 """
 us_phased_array_3d_jl_compare.py
 ================================
-KWave.jl ``KWaveTransducer`` (flat phased array, no focus, no steering)
-vs pykwavers ``Source.from_mask`` parity.
+Reduced flat-array comparison against KWave.jl on a downstream plane.
 
-Why this script exists
-----------------------
-``external/k-wave-python/examples/us_bmode_linear_transducer/`` is a
-*linear* (single-element-row B-mode) transducer driven for B-mode imaging,
-not a multi-element phased-array transmit. KWave.jl publishes a true
-phased-array example in ``examples/us_phased_array_3d.jl`` that has no
-direct k-wave-python equivalent. This script wires the two engines for the
-same flat array geometry and compares the recorded p_max field on a y-z
-plane downstream of the array.
-
-Phased-array geometry (matches the KWave.jl example):
-    32 elements, element_width = 1 cell, element_length = 12 cells,
-    element_spacing = 0, focus_distance = inf, steering = 0.
-
-A flat array with no steering = a binary mask source plane driven with
-one common signal. We use that equivalence on the pykwavers side via
-``Source.from_mask``, which sidesteps any ``KWaveArray`` geometry-mismatch
-issues since both engines must produce the SAME binary mask before either
-solver runs.
+The Julia driver uses a pressure mask with a common signal on 32 elements,
+each 1 by 12 cells. This isolates propagation and does not cover the focused
+Hann-apodized transducer in the full upstream example.
 
 Parity criteria:
     Pearson r (peak-pressure slice) >= 0.92
@@ -108,7 +91,7 @@ def make_signal(nt: int, dt: float) -> np.ndarray:
     in_burst = t < burst_dur
     n_in = int(np.sum(in_burst))
     if n_in > 0:
-        env = 0.5 * (1.0 - np.cos(2 * np.pi * np.arange(n_in) / n_in))
+        env = 0.5 * (1.0 - np.cos(2 * np.pi * t[:n_in] / burst_dur))
         sig[:n_in] = SRC_PEAK * env * np.sin(2 * np.pi * SRC_FREQ * t[:n_in])
     return sig.astype(np.float64)
 
@@ -152,21 +135,14 @@ def run_julia() -> dict:
     return {"pmax": pmax, "mask": mask, "meta": meta}
 
 
-# Empirically determined source-amplitude calibration to match KWave.jl
-# Additive pressure-source convention (KWave.jl: p += sig per step).
-# pykwavers' `additive_no_correction` mode appears to multiply the source
-# update by an additional dt/dx-related prefactor (~1/14 here). This
-# calibration lets the parity test focus on the spatial-structure agreement
-# rather than the engine-internal source-injection prefactor convention.
-PYKWAVERS_SOURCE_CALIBRATION = 14.179
-
-
 def run_pykwavers(mask: np.ndarray, dt: float, nt: int) -> np.ndarray:
     """Returns p_max on the y-z slice at SENSOR_X_1BASED (0-based: -1)."""
     grid = pkw.Grid(nx=NX, ny=NY, nz=NZ, dx=DX, dy=DX, dz=DX)
     medium = pkw.Medium.homogeneous(sound_speed=C0, density=RHO0)
 
-    signal = make_signal(nt, dt) * PYKWAVERS_SOURCE_CALIBRATION
+    # KWave.jl _inject_pressure_source_3d! adds p/(3*c^2) per axis.
+    # Kwavers adds 2*dt*p/(3*c*dx). Match the density increments exactly.
+    signal = make_signal(nt, dt) * (DX / (2 * C0 * dt))
     mask_f64 = mask.astype(np.float64)
     source = pkw.Source.from_mask(
         mask_f64, signal, frequency=SRC_FREQ, mode="additive_no_correction",
@@ -179,26 +155,14 @@ def run_pykwavers(mask: np.ndarray, dt: float, nt: int) -> np.ndarray:
     sim = pkw.Simulation(grid, medium, source, sensor, solver=pkw.SolverType.PSTD)
     sim.set_pml_size(PML_SIZE)
     sim.set_pml_inside(True)
+    # KWave.jl get_pml uses exp(-alpha*dt*pos^4) with alpha in 1/s.
+    # Kwavers expresses the half-step attenuation in nepers per cell.
+    sim.set_pml_alpha(2.0 * 2.0 * DX / C0)
 
     result = sim.run(time_steps=nt, dt=dt)
 
-    # Build the (NY, NZ) p_max slice from the p_max field volume.
-    if hasattr(result, "p_max_field") and result.p_max_field is not None:
-        pmax_volume = np.asarray(result.p_max_field)
-        pmax_slice = pmax_volume[SENSOR_X_1BASED - 1, :, :]
-    else:
-        # Fallback: per-sensor p_max time series → take per-sensor maxima.
-        sd = np.asarray(result.sensor_data)
-        per_sensor_max = np.max(np.abs(sd), axis=1)
-        pmax_slice = np.zeros((NY, NZ))
-        # Reorder per-sensor maxima into (j, k) slice — sens_mask is True at
-        # all (j, k) for the fixed i, traversal order is column-major.
-        idx = 0
-        for k in range(NZ):
-            for j in range(NY):
-                pmax_slice[j, k] = per_sensor_max[idx]
-                idx += 1
-    return pmax_slice
+    # KWave.jl records signed maxima. The first sensor coordinate varies fastest.
+    return np.max(np.asarray(result.sensor_data), axis=1).reshape((NY, NZ), order="F")
 
 
 def main() -> int:
@@ -216,12 +180,7 @@ def main() -> int:
 
     # Crop the PML border before metric computation.
     pad = PML_SIZE + 2
-    if py_pmax.shape != jl_pmax.shape:
-        # pykwavers may return a (NX, NY, NZ) p_max field if asked at the
-        # full sensor mask; squeeze to (NY, NZ).
-        if py_pmax.ndim == 3 and py_pmax.shape[0] == 1:
-            py_pmax = py_pmax[0]
-
+    assert py_pmax.shape == jl_pmax.shape == (NY, NZ)
     s = (slice(pad, NY - pad), slice(pad, NZ - pad))
     jl_inner = jl_pmax[s]
     py_inner = py_pmax[s]

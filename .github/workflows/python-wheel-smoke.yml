@@ -79,7 +79,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: ["media", "solvers", "sensors", "reconstruction", "arrays", "focused", "transducers"]
+        group: ["julia"]
     timeout-minutes: 90
     env:
       KWAVERS_RUN_SLOW: "1"

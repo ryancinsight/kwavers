@@ -24,11 +24,8 @@ Unit conventions (these differ between engines):
     Match: perfusion_rate_julia = perfusion_rate_pykwavers * blood_density.
 
 Domain mapping:
-    KWave.jl runs a strict 1-D grid (Nx). pykwavers' ThermalSimulation is
-    volumetric (nx, ny, nz); we use a thin slab (ny=nz=4) with no transverse
-    gradients, which is mathematically identical to the 1-D problem because
-    the Laplacian's transverse contributions vanish under the symmetric
-    boundary conditions used by both engines.
+    Both solvers run a 1-D domain. Singleton transverse axes disable the
+    corresponding finite differences in the Rust Laplacian.
 
 Parity criteria (matched physics + matched units):
     Pearson r  >= 0.9999
@@ -151,14 +148,8 @@ def run_julia() -> tuple[np.ndarray, np.ndarray, dict]:
 
 
 def run_pykwavers() -> tuple[np.ndarray, np.ndarray]:
-    """Run pykwavers ThermalSimulation as a thick slab equivalent to 1-D.
-
-    A thicker slab (NY=NZ=4) avoids any degenerate-axis behaviour in the
-    volumetric Laplacian when NY=NZ=1; the source has no transverse
-    variation, so the temperature field stays uniform in y, z and the
-    physics is identical to 1-D.
-    """
-    NY = NZ = 4
+    """Embed the Julia line without transverse boundary cells."""
+    NY = NZ = 1
     Q_field = np.zeros((NX, NY, NZ), dtype=np.float64)
     x_centre_julia_1based = NX // 2
     centre_0based = x_centre_julia_1based - 1
@@ -256,7 +247,7 @@ def main() -> int:
 
     lines = [
         f"engine_ref     : KWave.jl/kwave_diffusion (1-D)",
-        f"engine_cand    : pykwavers.ThermalSimulation (slab ny=nz=4)",
+        f"engine_cand    : pykwavers.ThermalSimulation (1D, ny=nz=1)",
         f"nx, dx, nt, dt : {NX}, {DX}, {NT}, {DT}",
         f"k, rho, cp     : {K_TH}, {RHO}, {CP}",
         f"perfusion_jl   : {WB_JULIA}  kg/(m^3*s)",
