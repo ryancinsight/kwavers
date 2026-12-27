@@ -154,6 +154,7 @@ mod simulation_contract_tests {
             true,
             None,
             &path,
+            &[],
         )
         .expect("the run to the checkpoint succeeds");
         let checkpoint = PSTDCheckpoint::load(&path).expect("the saved checkpoint loads");

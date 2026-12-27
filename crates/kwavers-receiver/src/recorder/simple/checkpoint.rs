@@ -125,40 +125,62 @@ impl SensorRecorder {
 
     /// Restore running statistics and intensity-sum accumulators from a checkpoint.
     ///
-    /// Each accumulator present in both `acc` and `self` is restored after checking
-    /// shape compatibility.
+    /// Returns an error if the set of allocated accumulators differs from the
+    /// checkpoint or if any accumulator shape is incompatible.
     ///
     /// # Errors
+    /// - Returns [`KwaversError::InvalidInput`] if an accumulator is present in
+    ///   only one of the checkpoint or recorder.
     /// - Returns [`KwaversError::DimensionMismatch`] if any serialized accumulator
     ///   shape does not match the recorder's allocated accumulator shape.
     pub fn restore_accumulators(
         &mut self,
         acc: &RecorderAccumulatorsCheckpoint,
     ) -> KwaversResult<()> {
-        if let (Some(dst), Some(src)) = (self.stats.as_mut(), acc.pressure_stats.as_ref()) {
-            if dst.shape() != src.shape() {
-                return Err(KwaversError::DimensionMismatch(format!(
-                    "checkpoint pressure stats shape {:?} ≠ recorder shape {:?}",
-                    src.shape(),
-                    dst.shape()
+        match (self.stats.as_mut(), acc.pressure_stats.as_ref()) {
+            (Some(dst), Some(src)) => {
+                if dst.shape() != src.shape() {
+                    return Err(KwaversError::DimensionMismatch(format!(
+                        "checkpoint pressure stats shape {:?} ≠ recorder shape {:?}",
+                        src.shape(),
+                        dst.shape()
+                    )));
+                }
+                *dst = src.clone();
+            }
+            (None, None) => {}
+            (dst, src) => {
+                return Err(KwaversError::InvalidInput(format!(
+                    "checkpoint pressure_stats presence ({}) ≠ recorder pressure_stats presence ({})",
+                    src.is_some(),
+                    dst.is_some()
                 )));
             }
-            *dst = src.clone();
         }
         for (label, dst_opt, src_opt) in [
             ("ux_stats", &mut self.ux_stats, &acc.ux_stats),
             ("uy_stats", &mut self.uy_stats, &acc.uy_stats),
             ("uz_stats", &mut self.uz_stats, &acc.uz_stats),
         ] {
-            if let (Some(dst), Some(src)) = (dst_opt.as_mut(), src_opt.as_ref()) {
-                if dst.shape() != src.shape() {
-                    return Err(KwaversError::DimensionMismatch(format!(
-                        "checkpoint {label} shape {:?} ≠ recorder shape {:?}",
-                        src.shape(),
-                        dst.shape()
+            match (dst_opt.as_mut(), src_opt.as_ref()) {
+                (Some(dst), Some(src)) => {
+                    if dst.shape() != src.shape() {
+                        return Err(KwaversError::DimensionMismatch(format!(
+                            "checkpoint {label} shape {:?} ≠ recorder shape {:?}",
+                            src.shape(),
+                            dst.shape()
+                        )));
+                    }
+                    *dst = src.clone();
+                }
+                (None, None) => {}
+                (dst, src) => {
+                    return Err(KwaversError::InvalidInput(format!(
+                        "checkpoint {label} presence ({}) ≠ recorder {label} presence ({})",
+                        src.is_some(),
+                        dst.is_some()
                     )));
                 }
-                *dst = src.clone();
             }
         }
         for (label, dst_opt, src_opt) in [
@@ -166,15 +188,25 @@ impl SensorRecorder {
             ("iy_sum", &mut self.iy_sum, &acc.iy_sum),
             ("iz_sum", &mut self.iz_sum, &acc.iz_sum),
         ] {
-            if let (Some(dst), Some(src)) = (dst_opt.as_mut(), src_opt.as_ref()) {
-                if dst.len() != src.len() {
-                    return Err(KwaversError::DimensionMismatch(format!(
-                        "checkpoint {label} len {} ≠ recorder len {}",
-                        src.len(),
-                        dst.len()
+            match (dst_opt.as_mut(), src_opt.as_ref()) {
+                (Some(dst), Some(src)) => {
+                    if dst.len() != src.len() {
+                        return Err(KwaversError::DimensionMismatch(format!(
+                            "checkpoint {label} len {} ≠ recorder len {}",
+                            src.len(),
+                            dst.len()
+                        )));
+                    }
+                    dst.assign(&src.view());
+                }
+                (None, None) => {}
+                (dst, src) => {
+                    return Err(KwaversError::InvalidInput(format!(
+                        "checkpoint {label} presence ({}) ≠ recorder {label} presence ({})",
+                        src.is_some(),
+                        dst.is_some()
                     )));
                 }
-                dst.assign(&src.view());
             }
         }
         Ok(())
