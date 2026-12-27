@@ -620,3 +620,175 @@ fn test_checkpoint_rejects_mismatched_recorder_capacity() {
         "expected sensor_expected_steps mismatch error, got {err}"
     );
 }
+
+#[test]
+fn test_checkpoint_rejects_mismatched_accumulator_presence() {
+    use kwavers_receiver::recorder::fields::{SensorRecordField, SensorRecordSpec};
+
+    const NX: usize = 16;
+    const NY: usize = 16;
+    const NZ: usize = 16;
+    const NT: usize = 6;
+    const DT: f64 = 1e-8;
+
+    let mut mask = Array3::<bool>::from_elem([NX, NY, NZ], false);
+    mask[[NX / 2, NY / 2, NZ / 2]] = true;
+
+    let spec_with_stats = SensorRecordSpec::from_fields(&[
+        SensorRecordField::Pressure,
+        SensorRecordField::PressureMax,
+        SensorRecordField::PressureRms,
+    ]);
+    let spec_pressure_only = SensorRecordSpec::from_fields(&[SensorRecordField::Pressure]);
+
+    let mut solver_ckpt = build_solver_with_sensor(NX, NY, NZ, NT, DT);
+    solver_ckpt.sensor_recorder =
+        SensorRecorder::with_spec(Some(&mask), (NX, NY, NZ), NT, spec_with_stats).unwrap();
+    let ckpt_path = std::env::temp_dir().join(format!(
+        "kwavers_test_ckpt_acc_mismatch_{}.kwcp",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&ckpt_path);
+    solver_ckpt.run_to_checkpoint(2, &ckpt_path).unwrap();
+
+    let mut solver_resume = build_solver_with_sensor(NX, NY, NZ, NT, DT);
+    solver_resume.sensor_recorder =
+        SensorRecorder::with_spec(Some(&mask), (NX, NY, NZ), NT, spec_pressure_only).unwrap();
+    let err = solver_resume
+        .run_from_checkpoint(&ckpt_path, NT - 2)
+        .unwrap_err();
+    let _ = std::fs::remove_file(&ckpt_path);
+    assert!(
+        err.to_string().contains("pressure_stats presence"),
+        "expected pressure_stats presence mismatch error, got {err}"
+    );
+}
+
+#[test]
+fn test_checkpoint_time_varying_source_split_past_record_start_skip() {
+    use kwavers_receiver::recorder::fields::{SensorRecordField, SensorRecordSpec};
+    use kwavers_source::GridSource;
+
+    const NX: usize = 16;
+    const NY: usize = 16;
+    const NZ: usize = 16;
+    const NT: usize = 12;
+    const DT: f64 = 1e-8;
+    const SPLIT: usize = 7; // past skip=3
+    const RECORD_START_INDEX: usize = 4; // skip=3
+
+    let make_solver = || {
+        let grid = Grid::new(NX, NY, NZ, 1e-3, 1e-3, 1e-3).unwrap();
+        let medium = HomogeneousMedium::new(
+            DENSITY_WATER_NOMINAL,
+            SOUND_SPEED_WATER_SIM,
+            0.0,
+            0.0,
+            &grid,
+        );
+        let mut mask = Array3::<bool>::from_elem([NX, NY, NZ], false);
+        mask[[NX / 2, NY / 2, NZ / 2]] = true;
+
+        let mut p_mask = Array3::<f64>::zeros([NX, NY, NZ]);
+        p_mask[[NX / 4, NY / 4, NZ / 4]] = 1.0;
+        let signal: Vec<f64> = (0..NT).map(|t| (t as f64 * 0.5).sin() * 1.0e5).collect();
+        let p_signal = leto::Array2::from_shape_vec([1, NT], signal).unwrap();
+        let grid_source = GridSource {
+            p_mask: Some(p_mask),
+            p_signal: Some(p_signal),
+            ..GridSource::new_empty()
+        };
+
+        let config = PSTDConfig {
+            nt: NT,
+            dt: DT,
+            sensor_mask: Some(mask.clone()),
+            boundary: crate::forward::pstd::config::BoundaryConfig::None,
+            ..PSTDConfig::default()
+        };
+        let mut solver = PSTDSolver::new(config, grid, &medium, grid_source).unwrap();
+        let spec = SensorRecordSpec::from_fields(&[
+            SensorRecordField::Pressure,
+            SensorRecordField::PressureMax,
+            SensorRecordField::PressureMin,
+            SensorRecordField::PressureRms,
+            SensorRecordField::PressureFinal,
+            SensorRecordField::VelocityMaxX,
+            SensorRecordField::VelocityMinX,
+            SensorRecordField::VelocityRmsX,
+            SensorRecordField::IntensityAvgX,
+        ]);
+        solver.sensor_recorder =
+            SensorRecorder::with_spec(Some(&mask), (NX, NY, NZ), NT, spec).unwrap();
+        solver
+    };
+
+    let mut solver_ref = make_solver();
+    solver_ref
+        .sensor_recorder
+        .set_record_start_index(RECORD_START_INDEX);
+    let ref_data = solver_ref.run_orchestrated(NT).unwrap().unwrap();
+    let ref_stats = solver_ref.sensor_recorder.extract_all_stats().unwrap();
+    let ref_vstats = solver_ref
+        .sensor_recorder
+        .extract_partial_velocity_stats()
+        .unwrap();
+    let ref_iavg_x = solver_ref.sensor_recorder.extract_i_avg_x().unwrap();
+
+    let ckpt_path = std::env::temp_dir().join(format!(
+        "kwavers_test_ckpt_tv_src_rsi_{}.kwcp",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&ckpt_path);
+
+    let mut solver_ckpt = make_solver();
+    solver_ckpt
+        .sensor_recorder
+        .set_record_start_index(RECORD_START_INDEX);
+    solver_ckpt.run_to_checkpoint(SPLIT, &ckpt_path).unwrap();
+
+    let mut solver_resume = make_solver();
+    let resumed_data = solver_resume
+        .run_from_checkpoint(&ckpt_path, NT - SPLIT)
+        .unwrap()
+        .unwrap();
+    let _ = std::fs::remove_file(&ckpt_path);
+
+    assert_eq!(ref_data.shape(), resumed_data.shape());
+    for col in 0..NT {
+        assert_eq!(
+            ref_data[[0, col]].to_bits(),
+            resumed_data[[0, col]].to_bits(),
+            "pressure mismatch at step {col}"
+        );
+    }
+
+    let res_stats = solver_resume.sensor_recorder.extract_all_stats().unwrap();
+    assert_eq!(ref_stats.p_max[0].to_bits(), res_stats.p_max[0].to_bits());
+    assert_eq!(ref_stats.p_min[0].to_bits(), res_stats.p_min[0].to_bits());
+    assert_eq!(ref_stats.p_rms[0].to_bits(), res_stats.p_rms[0].to_bits());
+    assert_eq!(
+        ref_stats.p_final[0].to_bits(),
+        res_stats.p_final[0].to_bits()
+    );
+
+    let res_vstats = solver_resume
+        .sensor_recorder
+        .extract_partial_velocity_stats()
+        .unwrap();
+    assert_eq!(
+        ref_vstats.ux_max.unwrap()[0].to_bits(),
+        res_vstats.ux_max.unwrap()[0].to_bits()
+    );
+    assert_eq!(
+        ref_vstats.ux_min.unwrap()[0].to_bits(),
+        res_vstats.ux_min.unwrap()[0].to_bits()
+    );
+    assert_eq!(
+        ref_vstats.ux_rms.unwrap()[0].to_bits(),
+        res_vstats.ux_rms.unwrap()[0].to_bits()
+    );
+
+    let res_iavg_x = solver_resume.sensor_recorder.extract_i_avg_x().unwrap();
+    assert_eq!(ref_iavg_x[0].to_bits(), res_iavg_x[0].to_bits());
+}

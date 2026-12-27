@@ -18,7 +18,7 @@
 //! [if has_sensor_data == 1]
 //! 57     |    8 | u64      | n_sensors
 //! 65     |    8 | u64      | n_recorded  (== next_step)
-//! 73     |    8 | u64      | expected_steps (config.nt + 1)
+//! 73     |    8 | u64      | expected_steps (config.nt, or config.nt + 1 for legacy checkpoints)
 //! 81     |    8*n_sensors*n_recorded | f64[] | pressure[sensor, step] row-major
 //!
 //! [after sensor block or at byte 57]
@@ -104,7 +104,7 @@ pub struct PSTDCheckpoint {
     pub previous: Option<LetoArray3<f64>>,
     /// Number of recorder columns already written (`SensorRecorder::next_step`).
     pub sensor_next_step: usize,
-    /// Total recorder capacity (`config.nt + 1`, one slot per step plus initial).
+    /// Total recorder capacity (`config.nt`, or `config.nt + 1` for legacy checkpoints).
     pub sensor_expected_steps: usize,
     /// Leading time steps skipped before statistics accumulation
     /// (`sensor.record_start_index.saturating_sub(1)`).
