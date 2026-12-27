@@ -32,9 +32,12 @@ impl BreastUstSoundSpeedUnit {
 /// Linearization order used by an external tensor payload.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BreastUstPhantomStorageOrder {
-    /// C-contiguous order: `k` is the fastest-varying index.
+    /// C-contiguous order: `k` is the fastest-varying index. An HDF5 dataset has the
+    /// dimensions `[nx, ny, nz]`, as h5py shows them.
     CContiguous,
-    /// MATLAB/Fortran-contiguous order: `i` is the fastest-varying index.
+    /// MATLAB/Fortran-contiguous order: `i` is the fastest-varying index. An HDF5
+    /// dataset has the dimensions `[nz, ny, nx]`, since MATLAB and Fortran store an
+    /// array with its dimensions reversed.
     FortranContiguous,
 }
 

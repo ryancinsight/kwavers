@@ -1,5 +1,10 @@
 use super::*;
-use consus_core::Layout;
+use crate::reconstruction::breast_ust_fwi::{
+    load_ali_2025_breast_phantom_with_config, BreastUstAliPhantomFileFormat,
+    BreastUstAliPhantomLoadConfig,
+};
+use consus_core::{Datatype, Layout, NumericElement, Shape};
+use consus_hdf5::constants::UNDEFINED_ADDRESS;
 use consus_hdf5::file::writer::{
     ArraySpec, AttributeSpec, DatasetCreationProps, FileCreationProps, Hdf5FileBuilder,
 };
@@ -129,6 +134,124 @@ fn loader_reports_a_damaged_group() {
             .contains("cannot look up HDF5 path '/phantom/"),
         "{err}"
     );
+}
+
+/// MATLAB puts 512 bytes before the HDF5 file, and stores a 2 x 3 x 4 array as a
+/// 4 x 3 x 2 dataset. `tests/data/generate_matlab_v73_phantom.py` has the values.
+#[test]
+fn a_file_with_the_header_of_matlab_v73_is_detected_and_read() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data/matlab_v73_phantom.mat");
+    let config = BreastUstAliPhantomLoadConfig {
+        hdf5: BreastUstAliPhantomHdf5Config {
+            sound_speed_unit: BreastUstSoundSpeedUnit::KilometersPerSecond,
+            ..BreastUstAliPhantomHdf5Config::default()
+        },
+        ..BreastUstAliPhantomLoadConfig::default()
+    };
+    assert_eq!(config.format, BreastUstAliPhantomFileFormat::Auto);
+
+    let phantom = load_ali_2025_breast_phantom_with_config(&path, config).expect("phantom");
+
+    assert_eq!(phantom.dataset_path, "/sos");
+    assert_eq!(phantom.dimensions(), (2, 3, 4));
+    assert_eq!(phantom.spacing_m, 0.8 * 1.0e-3);
+    for ([i, j, k], &found) in phantom.sound_speed_m_s.indexed_iter() {
+        // The chunk with the last two planes was never written.
+        let expected = if k < 2 {
+            1450.0 + (i + 10 * j + 100 * k) as f64
+        } else {
+            1500.0
+        };
+        assert!(
+            (found - expected).abs() < 1.0e-9,
+            "[{i}, {j}, {k}]: {found} is not {expected}"
+        );
+    }
+}
+
+#[test]
+fn a_file_of_another_format_is_not_detected() {
+    let path = tempfile::NamedTempFile::new()
+        .expect("temp")
+        .into_temp_path();
+    for content in [&b""[..], b"speed of sound", &[0; 4096]] {
+        std::fs::write(&path, content).expect("write");
+        let error = load_ali_2025_breast_phantom_with_config(
+            &path,
+            BreastUstAliPhantomLoadConfig::default(),
+        )
+        .expect_err("no container");
+        assert!(
+            error
+                .to_string()
+                .contains("unsupported Ali 2025 phantom container"),
+            "{error}"
+        );
+    }
+}
+
+/// Datasets without storage, which state a volume of any size in a small file. The
+/// first is over the 64 MiB that Consus allows by default, and is read: it has zeros,
+/// which are not a speed. The others would take more than 2 GiB as `f64`.
+#[test]
+fn the_size_of_a_volume_is_limited_by_its_values() {
+    let path = tempfile::NamedTempFile::new()
+        .expect("temp")
+        .into_temp_path();
+    let load = |datatype: &Datatype, extent: usize| {
+        let mut builder = Hdf5FileBuilder::new(FileCreationProps::default());
+        builder
+            .add_virtual_dataset(
+                "sos",
+                datatype,
+                &Shape::fixed(&[extent; 3]),
+                UNDEFINED_ADDRESS,
+                &DatasetCreationProps::default(),
+            )
+            .expect("dataset");
+        std::fs::write(&path, builder.finish().expect("hdf5 bytes")).expect("write");
+        let config = BreastUstAliPhantomHdf5Config {
+            spacing_m: Some(1.0e-3),
+            ..BreastUstAliPhantomHdf5Config::default()
+        };
+        load_ali_2025_breast_phantom_from_hdf5_with_config(&path, config)
+            .expect_err("no volume")
+            .to_string()
+    };
+
+    let error = load(&f64::DATATYPE, 204);
+    assert!(
+        error.contains("sound speed must be positive"),
+        "204^3: {error}"
+    );
+    for datatype in [&f64::DATATYPE, &u8::DATATYPE] {
+        let error = load(datatype, 646);
+        assert!(error.contains("budget exceeded"), "646^3: {error}");
+    }
+}
+
+/// A group with the name of a dataset that the search tries first.
+#[test]
+fn a_group_is_not_taken_for_the_dataset() {
+    let path = tempfile::NamedTempFile::new()
+        .expect("temp")
+        .into_temp_path();
+    let mut builder = Hdf5FileBuilder::new(FileCreationProps::default());
+    builder
+        .begin_group("sos")
+        .finish_with_attributes(&[])
+        .expect("group");
+    let attributes = [AttributeSpec::number("spacing_m", 1.0e-3)];
+    let volume = ArraySpec {
+        attributes: &attributes,
+        ..ArraySpec::new("SOS", &[1, 1, 1], &[1500.0_f64])
+    };
+    builder.add_array(&volume).expect("dataset");
+    std::fs::write(&path, builder.finish().expect("hdf5 bytes")).expect("write");
+
+    let phantom = load_ali_2025_breast_phantom_from_hdf5(&path).expect("phantom");
+
+    assert_eq!(phantom.dataset_path, "/SOS");
 }
 
 fn write_dataset(

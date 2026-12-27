@@ -98,11 +98,6 @@ def test_breast_fwi_array_snap_binding_matches_grid_centers():
     np.testing.assert_allclose(elements[0], [0.0035, 0.0005, 0.0])
 
 
-@pytest.mark.skip(
-    reason="consus_hdf5 (Rust HDF5 parser) cannot parse h5py-generated files; "
-    "use consus_hdf5::Hdf5FileBuilder to author compatible test fixtures. "
-    "Rust-side tests in phantom_hdf5/tests.rs validate the loader end-to-end."
-)
 def test_breast_fwi_hdf5_phantom_loader_binding_reads_real_file(tmp_path):
     h5py = pytest.importorskip("h5py")
     path = tmp_path / "ali_phantom_fixture.h5"
