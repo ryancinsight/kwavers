@@ -376,10 +376,10 @@ def run_comparison() -> dict[str, object]:
 
 PARITY_THRESHOLDS = {
     "time_reversal": {
-        "pearson_r": 0.995,
-        "rms_ratio_min": 0.97,
-        "rms_ratio_max": 1.03,
-        "psnr_db": 40.0,
+        "pearson_r": 0.99999,
+        "rms_ratio_min": 0.9999,
+        "rms_ratio_max": 1.0001,
+        "psnr_db": 90.0,
     },
     "reference": {
         "pearson_r": 0.90,

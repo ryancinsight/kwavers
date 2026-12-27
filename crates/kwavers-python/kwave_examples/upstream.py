@@ -37,7 +37,7 @@ def _sensor(grid, raw, histories):
         rows = np.zeros(shape, int, order="F")
         rows.T[mask.T] = np.arange(mask.sum())
         order = rows[mask]
-        return mask, lambda values: values[order]
+        return mask, lambda values, block=slice(None): values[order[block]]
 
     # Record only the interpolation stencil, once per distinct grid point.
     points = mask.T / grid.spacing + grid.N // 2
@@ -54,7 +54,24 @@ def _sensor(grid, raw, histories):
         corners.append((pos, weight))
     rows = np.zeros(shape, int, order="F")
     rows.T[stencil.T] = np.arange(np.count_nonzero(stencil))
-    return stencil, lambda values: sum(w[:, None] * values[rows[pos]] for pos, w in corners)
+    def interpolate(values, block=slice(None)):
+        return sum(w[block, None] * values[rows[pos][block]] for pos, w in corners)
+
+    return stencil, interpolate
+
+
+def _history_report(reference, native, gather):
+    """Gate every time series, limiting row reordering and lag scratch to a block."""
+    reference = np.atleast_2d(reference)
+    native = np.atleast_2d(native)
+    batch = max(1, 1_000_000 // reference.shape[1])
+    reports = []
+    for start in range(0, reference.shape[0], batch):
+        block = slice(start, start + batch)
+        report = evaluate_parity(reference[block], gather(native, block), ROUNDOFF_GATE)
+        assert report.passed, f"rows starting at {start}: {report.summary()}"
+        reports.append(report)
+    return max(reports, key=lambda report: report.l2)
 
 
 def _source(kw, source, grid, options):
@@ -142,24 +159,29 @@ def compare(path: Path):
         ref = upstream(kgrid, medium, source, sensor, **options)
         split = perf_counter()
         traces = "p" in ref
-        final = "p_final" in ref and not traces
+        final = "p_final" in ref
         assert traces or final, ref.keys()
         result, gather = _run(kgrid, medium, source, sensor, options, traces, final)
         elapsed = perf_counter() - split
+        reports = {}
         if traces:
-            pressure = gather(np.atleast_2d(result.sensor_data))
-            report = evaluate_parity(ref["p"], pressure, ROUNDOFF_GATE)
-        else:
+            reports["p"] = _history_report(ref["p"], result.sensor_data, gather)
+        if final:
             field = np.asarray(result.p_final_field).reshape(tuple(kgrid.N))
             width = options.get("pml_size", 20) if options["pml_inside"] else 0
             if width:
-                field = field[(slice(width, -width),) * kgrid.dim]
-            report = evaluate_field_parity(ref["p_final"], field, ROUNDOFF_GATE)
+                # The NumPy solver keeps axes whose damping is zero.
+                damping = np.broadcast_to(options.get("pml_alpha", 2.0), (kgrid.dim,))
+                field = field[tuple(slice(width, -width) if a else slice(None) for a in damping)]
+            reports["p_final"] = evaluate_field_parity(
+                np.atleast_2d(ref["p_final"]), np.atleast_2d(field), ROUNDOFF_GATE
+            )
         count += 1
         print(f"{path.stem} #{count}: reference={split-start:.3f}s rust={elapsed:.3f}s",
-              f"peak_KiB={resource.getrusage(resource.RUSAGE_SELF).ru_maxrss}",
-              report.summary(), flush=True)
-        assert report.passed, report.summary()
+              f"peak_KiB={resource.getrusage(resource.RUSAGE_SELF).ru_maxrss}", flush=True)
+        for key, report in reports.items():
+            print(key, report.summary(), flush=True)
+            assert report.passed, report.summary()
         return ref
 
     module.kspaceFirstOrder = paired

@@ -21,10 +21,7 @@ k-wave sensor ordering:
   sensor_data["p_rms"] is flat in MATLAB Fortran order (x fastest):
     reshape([Ny, Nx]).T  →  (Nx, Ny) image where [ix, iy] = pressure.
 
-pykwavers sensor ordering:
-  Sensor mask set on active-domain xy-slice in the full grid.
-  np.argwhere visits (ix, iy) in C order (y fastest for fixed iz):
-    sensor_data_flat.reshape(Nx, Ny)  →  (Nx, Ny) image.  ✓ same layout.
+pykwavers also enumerates active sensor points with x varying fastest.
 
 Output:
   output/us_beam_patterns_compare.png   — 2×3 comparison figure
@@ -267,20 +264,13 @@ def run_kwave(kgrid, medium, not_transducer, use_gpu: bool = False) -> dict:
 
 
 # ---------------------------------------------------------------------------
-# Step 3 — Build pykwavers source inputs
-# ---------------------------------------------------------------------------
-# Step 4 — pykwavers simulation (CPU PSTD, with caching)
+# Step 3 — pykwavers simulation (CPU PSTD, with caching)
 # ---------------------------------------------------------------------------
 def run_pykwavers(dt: float, Nt: int, drive) -> dict:
     """
     Run pykwavers CPU PSTD and return p_rms / p_max as (NX, NY) images [Pa].
 
-    Sensor data ordering
-    --------------------
-    Sensor mask: sensor_mask[PML_X_SIZE:PML_X_SIZE+NX, PML_Y_SIZE:PML_Y_SIZE+NY, SENSOR_IZ_FULL] = True
-    np.argwhere visits in C order → for fixed iz: x varies slowest, y fastest.
-    Flat sensor point k  →  ix_active = k // NY,  iy_active = k % NY.
-    Therefore: sensor_flat.reshape(NX, NY) → image[ix_active, iy_active].  ✓
+    Both engines record the signed maximum and the time RMS per sensor.
     """
     if PKWAV_CACHE.exists():
         print("  [pykwavers] Loading from cache...")
@@ -330,16 +320,12 @@ def run_pykwavers(dt: float, Nt: int, drive) -> dict:
 
     print("  [pykwavers] Running simulation...")
     t0 = time.perf_counter()
-    result = sim.run(time_steps=Nt, dt=dt)
+    result = sim.run(time_steps=Nt, dt=dt, record_modes=["p_max", "p_rms"])
     elapsed = time.perf_counter() - t0
     print(f"  [pykwavers] Done in {elapsed:.1f} s")
 
-    # sensor_data: (n_sensor_pts, Nt) — one row per sensor point (time series)
-    sd = np.asarray(result.sensor_data, dtype=np.float64)   # (NX*NY, Nt)
-
-    # Compute statistics over time axis
-    p_rms_flat = np.sqrt(np.mean(sd ** 2, axis=1))   # (NX*NY,)
-    p_max_flat = np.max(sd, axis=1)           # (NX*NY,)
+    p_rms_flat = np.asarray(result.p_rms)
+    p_max_flat = np.asarray(result.p_max)
 
     # SensorRecorder iterates sensor voxels in Fortran (MATLAB-compatible) order
     # — x fastest, then y, then z. For a slab at fixed iz the flat index is

@@ -29,3 +29,21 @@ def test_final_field_uses_constant_recorder_rows():
     grid = SimpleNamespace(N=np.array([64, 64, 64]))
     probe, gather = _sensor(grid, np.ones(grid.N), False)
     assert probe.sum() == 1 and gather is None
+
+
+def test_blocked_comparison_checks_the_last_detector():
+    from kwave_examples.upstream import _history_report
+
+    reference = np.broadcast_to(np.sin(np.arange(1000)), (1001, 1000))
+    native = reference.copy()
+    blocks = []
+
+    def gather(values, block):
+        blocks.append(block.start)
+        return values[block]
+
+    assert _history_report(reference, native, gather).passed
+    assert blocks == [0, 1000]
+    native[-1] *= 0.5
+    with pytest.raises(AssertionError, match="rows starting at 1000"):
+        _history_report(reference, native, gather)
