@@ -1,4 +1,7 @@
 use super::*;
+use crate::reconstruction::breast_ust_fwi::{
+    load_ali_2025_breast_phantom_with_config, BreastUstAliPhantomLoadConfig,
+};
 use flate2::write::ZlibEncoder;
 use flate2::Compression;
 use kwavers_core::constants::fundamental::SOUND_SPEED_WATER_SIM;
@@ -14,17 +17,15 @@ fn mat5_loader_decodes_compressed_uint16_mri_and_maps_sound_speed() {
         .collect::<Vec<_>>();
     write_mat5_uint16_volume(&path, "breast_mri", dims, &values, true);
 
-    let phantom = load_ali_2025_breast_phantom_from_mat5_with_config(
-        &path,
-        BreastUstAliPhantomMat5Config {
-            output_shape: [5, 5, 3],
-            grid_spacing_m: 1.0e-3,
-            breast_side: BreastUstMriBreastSide::Right,
-            tissue_threshold: 40.0,
-            ..BreastUstAliPhantomMat5Config::default()
-        },
-    )
-    .expect("mat5 phantom");
+    let mat5 = BreastUstAliPhantomMat5Config {
+        output_shape: [5, 5, 3],
+        grid_spacing_m: 1.0e-3,
+        breast_side: BreastUstMriBreastSide::Right,
+        tissue_threshold: 40.0,
+        ..BreastUstAliPhantomMat5Config::default()
+    };
+    let phantom = load_ali_2025_breast_phantom_from_mat5_with_config(&path, mat5.clone())
+        .expect("mat5 phantom");
 
     assert_eq!(phantom.dimensions(), (5, 5, 3));
     assert_eq!(phantom.dataset_path, "breast_mri");
@@ -37,6 +38,13 @@ fn mat5_loader_decodes_compressed_uint16_mri_and_maps_sound_speed() {
         .sound_speed_m_s
         .iter()
         .any(|&value| value > SOUND_SPEED_WATER_SIM && value <= 1750.0));
+
+    let config = BreastUstAliPhantomLoadConfig {
+        mat5,
+        ..BreastUstAliPhantomLoadConfig::default()
+    };
+    let detected = load_ali_2025_breast_phantom_with_config(&path, config).expect("detected");
+    assert_eq!(detected.sound_speed_m_s, phantom.sound_speed_m_s);
 }
 
 #[test]

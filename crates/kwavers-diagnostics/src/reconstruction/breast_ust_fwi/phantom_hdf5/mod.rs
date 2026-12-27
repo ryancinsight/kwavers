@@ -41,10 +41,10 @@ const SOUND_SPEED_DATASET_CANDIDATES: &[&str] = &[
     "/c",
 ];
 
-/// Limits on a volume: 2 GiB in the file, and as much for its values, which are
-/// `f64` whatever the file has. That is 645^3 voxels. A few bytes can expand to a
-/// large compressed or chunked volume, and MATLAB compresses every large array of a
-/// v7.3 file.
+/// Limits on a compressed or chunked volume, which can expand from a few bytes: 2
+/// GiB decompressed, and as much for its values, which are `f64` whatever the file
+/// has. That is 645^3 voxels. MATLAB compresses every large array of a v7.3 file. A
+/// contiguous volume may be larger, if the file has all its bytes.
 const VOLUME_BUDGET: ParseBudget = ParseBudget::new(
     i32::MAX as usize,
     i32::MAX as usize / size_of::<f64>(),
