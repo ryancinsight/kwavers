@@ -85,8 +85,8 @@ impl PIDController {
         let prev_integral = self.integral.value;
         let dt = self.config.sample_time;
         let delta_i = self.config.gains.ki * error * dt;
-        let mut candidate_i = (prev_integral + delta_i)
-            .clamp(-self.integral.limit, self.integral.limit);
+        let mut candidate_i =
+            (prev_integral + delta_i).clamp(-self.integral.limit, self.integral.limit);
 
         // Derivative term (ISA 2-DOF with backward-Euler low-pass filter):
         //   d[k] = (τ·d[k-1] + Δe_d) / (τ + dt)
@@ -98,8 +98,7 @@ impl PIDController {
 
         // Calculate provisional control signal and saturation state
         let raw_output = p_term + candidate_i + d_term;
-        let saturated =
-            raw_output < self.config.output_min || raw_output > self.config.output_max;
+        let saturated = raw_output < self.config.output_min || raw_output > self.config.output_max;
         let control_signal = raw_output.clamp(self.config.output_min, self.config.output_max);
 
         // Partial-integration anti-windup: limit the integral increment to the remaining

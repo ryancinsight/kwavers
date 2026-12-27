@@ -859,18 +859,8 @@ fn coated_bubble_trajectory_matches_reference_through_collapse() {
             tr.time[index] * 1e6
         );
     }
-    let r_min_over_r0 = tr
-        .radius
-        .iter()
-        .copied()
-        .fold(f64::INFINITY, f64::min)
-        / cfg.r0_m;
-    let r_max_over_r0 = tr
-        .radius
-        .iter()
-        .copied()
-        .fold(0.0_f64, f64::max)
-        / cfg.r0_m;
+    let r_min_over_r0 = tr.radius.iter().copied().fold(f64::INFINITY, f64::min) / cfg.r0_m;
+    let r_max_over_r0 = tr.radius.iter().copied().fold(0.0_f64, f64::max) / cfg.r0_m;
     assert!(
         (r_min_over_r0 - 0.153_324).abs() < 1e-3,
         "2 ns-sampled R_min/R0 = {r_min_over_r0}, expected ~0.1533 (continuous min 0.1257 at 4.519 µs)"

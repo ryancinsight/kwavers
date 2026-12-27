@@ -113,17 +113,7 @@ impl CloudDynamics {
         let (nx, ny, nz, dx, dy, dz, ox, oy, oz) = if let Some(grid) = &self._grid {
             let (nx, ny, nz) = grid.dimensions();
             let (dx, dy, dz) = grid.spacing();
-            (
-                nx,
-                ny,
-                nz,
-                dx,
-                dy,
-                dz,
-                grid.x(0),
-                grid.y(0),
-                grid.z(0),
-            )
+            (nx, ny, nz, dx, dy, dz, grid.x(0), grid.y(0), grid.z(0))
         } else {
             let half = DEFAULT_GRID_DIM as f64 / 2.0;
             (
