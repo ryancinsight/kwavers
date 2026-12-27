@@ -25,6 +25,8 @@ log = "0.4"
 criterion = "0.4"
 proptest = "1.2"
 mnemosyne = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
 
 [lints]
 workspace = true
