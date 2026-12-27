@@ -17,7 +17,8 @@ impl PressureSamples3 for leto::Array3<f64> {
 
 impl SensorRecorder {
     /// Set the k-Wave 1-based `sensor.record_start_index` for statistics
-    /// accumulation (`p_max`, `p_min`, `p_rms`, `p_final`, and velocity stats).
+    /// and time-averaged intensity accumulation (`p_max`, `p_min`, `p_rms`,
+    /// `p_final`, velocity stats, and `I_avg_x`/`I_avg_y`/`I_avg_z`).
     ///
     /// Both `0` and `1` start accumulating at the first recorded step (skip 0).
     /// Time-series buffers continue to record every step so callers that trim

@@ -76,6 +76,10 @@ pub fn run(
         SolverTrait::add_source(&mut solver, source)?;
     }
 
+    solver
+        .sensor_recorder
+        .set_record_start_index(req.record_start_index.max(1).min(req.time_steps));
+
     let recorded = solver.run_orchestrated(req.time_steps)?;
 
     let stats = solver.sensor_recorder.extract_all_stats();

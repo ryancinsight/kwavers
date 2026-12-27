@@ -65,6 +65,51 @@ fn a_request_with_one_sensor_keeps_its_row() {
     assert_eq!(result.sensor_data.shape(), [1, 3]);
 }
 
+#[test]
+fn record_start_index_skips_leading_steps_for_fdtd_stats() {
+    let grid = Grid::new(7, 4, 3, 1.0e-3, 1.0e-3, 1.0e-3).expect("valid grid");
+    let medium = HomogeneousMedium::new(1000.0, 1500.0, 0.0, 0.0, &grid);
+    let nonlinear = NonlinearConfig::default();
+    let mut centre = leto::Array3::from_elem([7, 4, 3], false);
+    centre[[3, 2, 1]] = true;
+
+    let request = SimulationRunRequest {
+        solver_type: SolverType::FDTD,
+        time_steps: 5,
+        dt: 1.0e-7,
+        grid_source: centre_source(),
+        sensor_mask: Some(centre),
+        record_start_index: 3,
+        record_modes: vec![
+            "p".to_string(),
+            "p_max".to_string(),
+            "p_min".to_string(),
+            "p_rms".to_string(),
+            "p_final".to_string(),
+        ],
+        ..request(&grid, &medium, &nonlinear)
+    };
+
+    let result = run(&request, Vec::new()).expect("fdtd run with record_start_index=3 succeeds");
+    assert_eq!(result.sensor_data.shape(), [1, 3]);
+    let stats = result.stats.expect("stats must be present");
+
+    let trace = [
+        result.sensor_data[[0, 0]],
+        result.sensor_data[[0, 1]],
+        result.sensor_data[[0, 2]],
+    ];
+    let expected_max = trace.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let expected_min = trace.iter().copied().fold(f64::INFINITY, f64::min);
+    let expected_rms = (trace.iter().map(|v| v * v).sum::<f64>() / trace.len() as f64).sqrt();
+    let expected_final = trace[2];
+
+    assert!((stats.p_max[0] - expected_max).abs() < 1e-12);
+    assert!((stats.p_min[0] - expected_min).abs() < 1e-12);
+    assert!((stats.p_rms[0] - expected_rms).abs() < 1e-12);
+    assert!((stats.p_final[0] - expected_final).abs() < 1e-12);
+}
+
 mod ordered_recording;
 
 mod absorption;
