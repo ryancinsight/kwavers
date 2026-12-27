@@ -23,7 +23,7 @@ from __future__ import annotations
 from kwave_examples.record import (
     EXCLUDED_HELPERS,
     ExampleRecord,
-    JULIA_NOT_IN_CI,
+    JULIA_COVERAGE,
     KWAVE_JULIA_TREE,
     KWAVE_PYTHON_TREE,
     MATLAB_TREE,
@@ -40,7 +40,7 @@ __all__ = [
     "FROZEN_KWAVE_PYTHON",
     "FROZEN_MATLAB",
     "FROZEN_PYTHON_ALIASES",
-    "JULIA_NOT_IN_CI",
+    "JULIA_COVERAGE",
     "KWAVE_JULIA_TREE",
     "KWAVE_PYTHON_TREE",
     "MATLAB_TREE",

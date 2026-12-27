@@ -94,7 +94,9 @@ def ivp_recording_particle_velocity() -> ExampleComparison:
     mask[cx, cy + 40] = True
     mask[cx, cy - 40] = True
     sensor = kSensor(mask=mask)
-    sensor.record = ["p", "ux", "uy"]
+    # k-wave-python 0.6.2 interpolates ux/uy onto the pressure nodes.
+    # MATLAB and Kwavers report velocities at the staggered half cells.
+    sensor.record = ["p", "ux", "uy", "ux_staggered", "uy_staggered"]
     kwave = _run_kwave(kgrid, medium, source, sensor)
     py = _run_pykwavers(
         grid_shape=(nx, ny, 1),
@@ -122,8 +124,8 @@ def ivp_recording_particle_velocity() -> ExampleComparison:
     parts = [pressure.report.summary()]
     worst = pressure
     for name, reference, candidate in (
-        ("ux", kwave["ux"], py.ux),
-        ("uy", kwave["uy"], py.uy),
+        ("ux", kwave["ux_staggered"], py.ux),
+        ("uy", kwave["uy_staggered"], py.uy),
     ):
         component = _finish(
             "ivp_recording_particle_velocity",
@@ -134,6 +136,12 @@ def ivp_recording_particle_velocity() -> ExampleComparison:
             float(kgrid.dt),
             (name,),
         )
+        collocated = _finish(
+            pressure.example_id, mask, kwave[name], candidate,
+            int(kgrid.Nt), float(kgrid.dt), ("wrong spatial location",),
+        )
+        assert not collocated.report.passed, f"{name} no longer detects a half-cell offset"
+        assert component.gain_rejected and component.half_gain_rejected and component.delay_rejected
         parts.append(f"{name}: {component.report.summary()}")
         if not component.report.passed and (
             worst.report.passed or component.report.l2 > worst.report.l2

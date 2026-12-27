@@ -80,6 +80,10 @@ def bootstrap_example_paths() -> Path:
     case ``PYKWAVERS_EXTENSION_PATH`` is set so ``__init__.py`` loads them via
     ``ExtensionFileLoader``.
     """
+    if os.environ.get("KWAVERS_PYTHON_PACKAGE") == "installed":
+        DEFAULT_OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+        return ROOT
+
     _package_pyd = PYKWAVERS_PYTHON_ROOT / "pykwavers" / "_pykwavers.pyd"
     _raw_candidates = (
         ROOT / "target" / "maturin" / "pykwavers.dll",

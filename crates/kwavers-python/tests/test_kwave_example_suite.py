@@ -1,8 +1,7 @@
 """Fresh k-Wave example comparisons.
 
 Each test runs k-wave-python and pykwavers. A ``pass`` row must meet the PSTD
-gate. A ``fail`` row must miss it: the miss is the finding, and a later match
-fails this test until the catalog is promoted. Gain, half-gain, and a one-step
+gate. Gain, half-gain, and a one-step
 delay of the reference itself must miss the gate on that example's waveform.
 """
 
@@ -21,28 +20,8 @@ sys.path.insert(0, str(_PACKAGE_ROOT))
 from kwave_examples.cases import RUNNERS, ivp_binary_sensor_mask, run_example  # noqa: E402
 from kwave_examples.inventory import BY_ID  # noqa: E402
 from kwave_examples.metrics import (  # noqa: E402
-    KnownFailureSignature,
-    classify_comparison,
     relative_l2,
 )
-
-# Narrow signatures for catalog rows currently expected to fail. Any other
-# failure mode (zero output, sign inversion, timing shift, or drift outside the
-# tracked signature) fails CI normally instead of being hidden as xfail.
-KNOWN_FAILURES: dict[str, KnownFailureSignature] = {
-    # Pending #1622: k-wave-python 0.6.2 returns collocated ux/uy whereas
-    # kwavers records raw staggered ux/uy (L2 0.197, Linf 0.233, RMS 1.000, r 0.981, lag 0).
-    "ivp_recording_particle_velocity": KnownFailureSignature(
-        l2_min=0.15,
-        l2_max=0.25,
-        linf_min=0.18,
-        linf_max=0.30,
-        rms_ratio_min=0.98,
-        rms_ratio_max=1.02,
-        correlation_min=0.97,
-        expected_best_lag=0,
-    ),
-}
 
 _HAVE_KWAVE = True
 try:
@@ -81,22 +60,9 @@ def test_fresh_example_parity(example_id: str) -> None:
     assert comparison.half_gain_rejected, "halving the reference must fail the gate"
     assert comparison.delay_rejected, "a one-step delay of the reference must fail the gate"
     summary = comparison.report.summary()
-    outcome = classify_comparison(
-        record.status,
-        comparison.report,
-        KNOWN_FAILURES.get(example_id),
-    )
-    if outcome == "pass":
-        return
-    if outcome == "xfail":
-        pytest.xfail(f"{record.note}\n{summary}")
-    if record.status == "fail" and comparison.report.passed:
-        pytest.fail(f"{example_id} now meets the PSTD gate; promote it to pass\n{summary}")
-    if record.status == "fail":
-        pytest.fail(f"{example_id} failed outside its tracked failure signature\n{summary}")
-    if record.status == "pass":
-        pytest.fail(summary)
-    pytest.fail(f"{example_id} was measured and is still not_covered\n{summary}")
+    print(example_id, summary, *comparison.notes)
+    assert record.status == "pass", f"{example_id} has no approved live comparison"
+    assert comparison.report.passed, summary
 
 
 @requires_solvers

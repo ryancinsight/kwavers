@@ -9,11 +9,11 @@ KWAVE_PYTHON_TREE = "8a01d50d049a7c294d3084e0cff77e4acc1176f7"
 # HEAD of JClingo/k-wave-julia main. KWave.jl requires Julia >= 1.12.
 KWAVE_JULIA_TREE = "dc5649fb768b18d10c2705fbbd491cfc70437825"
 
-JULIA_NOT_IN_CI = (
-    "Not a live third reference. The k-Wave comparison job has no Julia, and "
-    "KWave.jl requires Julia >= 1.12. The pinned script is also a reduced "
-    "variant: it does not use this example's grid, source, and sensor, so its "
-    "output is not the k-wave-python reference."
+JULIA_COVERAGE = (
+    "CI runs the six KWave.jl comparison drivers on Julia 1.12.6. These "
+    "paired problems have separate acceptance criteria. The pinned Julia "
+    "examples are reduced variants, so passing a driver does not promote "
+    "a MATLAB original to pass."
 )
 
 # Not an example. The B-mode script imports it.

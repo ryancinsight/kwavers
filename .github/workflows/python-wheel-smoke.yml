@@ -2,7 +2,7 @@ name: Python wheel smoke
 
 on:
   push:
-    branches: [main]
+    branches: [main, ci/kwave-originals-1513]
     paths:
       - Cargo.lock
       - Cargo.toml
@@ -83,7 +83,7 @@ jobs:
     # pull-request budget, while the smoke's contract is build-plus-import,
     # not ship-ready optimization. Pushes, the schedule, and the release
     # pipeline keep the release build.
-    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft == false }}
+    if: ${{ github.ref != 'refs/heads/ci/kwave-originals-1513' && (github.event_name != 'pull_request' || github.event.pull_request.draft == false) }}
     name: Base wheel (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     # Twenty minutes on a pull request, not five. Five assumed a warm cache:
@@ -151,12 +151,7 @@ jobs:
     # not. ubuntu-latest moved to 26.04 and failed the step below on the
     # 2026-11-13 schedule (run 43368710771).
     runs-on: ubuntu-24.04
-    # Same debug-on-pull-request split as `base-wheel` above: the release
-    # wheel build measured 11.9m here as well (run 37653455660). The fresh
-    # example suite then runs the original 128² and 1-D k-Wave grids against
-    # k-wave-python, which does not fit the previous 15 minute budget. The
-    # synthetic comparison tests keep a 60s per-test bound; the example suite
-    # raises its own.
+    # One release wheel serves every comparison, including timed CPU tests.
     timeout-minutes: ${{ github.event_name == 'pull_request' && 45 || 60 }}
     steps:
       - name: Checkout candidate source
@@ -169,6 +164,8 @@ jobs:
         uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
         with:
           python-version: "3.10"
+          cache: pip
+          cache-dependency-path: source/crates/kwavers-python/requirements-parity.txt
 
       - name: Prepare Ubuntu package index
         uses: ./source/.github/actions/install-system-dependencies
@@ -210,7 +207,7 @@ jobs:
           manylinux: "2_17"
           sccache: true
           args: >-
-            ${{ github.event_name != 'pull_request' && '--release' || '' }}
+            --release
             --locked
             --compatibility pypi
             --manifest-path source/crates/kwavers-python/Cargo.toml
@@ -224,9 +221,21 @@ jobs:
           python -m venv wheel-smoke
           source wheel-smoke/bin/activate
           python -m pip install --disable-pip-version-check --upgrade pip
-          python -m pip install --disable-pip-version-check "pytest==8.4.2" "pytest-benchmark==5.2.3" "pytest-timeout==2.4.0"
-          python -m pip install --disable-pip-version-check dist/*.whl
-          python -m pip install --disable-pip-version-check "k-wave-python>=0.4.1,<0.7"
+          python -m pip install --disable-pip-version-check dist/*.whl -r source/crates/kwavers-python/requirements-parity.txt
+
+      - name: Restore k-Wave binaries with upstream metadata
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: wheel-smoke/lib/python3.10/site-packages/kwave/bin/linux
+          key: kwave-bin-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('source/crates/kwavers-python/requirements-parity.txt') }}
+
+      - name: Share this run's release wheel
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: parity-wheel
+          path: dist/*.whl
+          retention-days: 1
+          if-no-files-found: error
 
       - name: Run the dimensioned-boundary suite against the installed wheel
         # The boundary accepts a base-unit float or a protocol quantity, and
@@ -292,7 +301,7 @@ jobs:
         run: |
           set -euo pipefail
           source wheel-smoke/bin/activate
-          python -m pytest --import-mode=importlib --disable-warnings --maxfail=1 -q \
+          python -m pytest --import-mode=importlib -s --disable-warnings --maxfail=1 -q \
             source/crates/kwavers-python/tests/test_kwave_comparison.py \
             source/crates/kwavers-python/tests/test_comparison_metrics.py \
             source/crates/kwavers-python/tests/test_angular_spectrum_parity.py \
@@ -312,3 +321,96 @@ jobs:
           source wheel-smoke/bin/activate
           python -m pytest --import-mode=importlib --disable-warnings --maxfail=1 -q \
             source/crates/kwavers-python/tests/test_runtime_export_inventory.py
+
+  originals:
+    needs: kwave-comparison
+    name: Live reference (${{ matrix.group }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        group: ${{ fromJSON(github.event_name == 'push' && github.ref == 'refs/heads/main' && '["julia"]' || '["julia","sensors","reconstruction","arrays","focused"]') }}
+    timeout-minutes: 90
+    env:
+      KWAVERS_RUN_SLOW: "1"
+      KWAVERS_PYTHON_PACKAGE: installed
+      KWAVERS_REFRESH_CACHE: "1"
+      MPLBACKEND: Agg
+      OMP_NUM_THREADS: "2"
+      OPENBLAS_NUM_THREADS: "1"
+      JULIA_NUM_THREADS: "2"
+      JULIA_NUM_PRECOMPILE_TASKS: "2"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.10"
+          cache: pip
+          cache-dependency-path: crates/kwavers-python/requirements-parity.txt
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: parity-wheel
+          path: dist
+      - name: Install release wheel and pinned references
+        run: |
+          python -m venv wheel-smoke
+          echo "$PWD/wheel-smoke/bin" >> "$GITHUB_PATH"
+          wheel-smoke/bin/python -m pip install -q dist/*.whl -r crates/kwavers-python/requirements-parity.txt
+          # Discard historical plots, reports and archives on this ephemeral runner.
+          mv crates/kwavers-python/examples/output "$RUNNER_TEMP/historical"
+          mkdir crates/kwavers-python/examples/output
+      - name: Restore k-Wave binaries with upstream metadata
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: wheel-smoke/lib/python3.10/site-packages/kwave/bin/linux
+          key: kwave-bin-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('crates/kwavers-python/requirements-parity.txt') }}
+      - name: Install k-Wave C++ runtime
+        if: matrix.group != 'julia'
+        uses: ./.github/actions/install-system-dependencies
+        with:
+          packages: libhdf5-dev
+      - name: Fetch original example images
+        if: matrix.group == 'reconstruction'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: waltsims/k-wave-python
+          ref: 8a01d50d049a7c294d3084e0cff77e4acc1176f7
+          path: external/k-wave-python
+          sparse-checkout: tests
+          persist-credentials: false
+      - name: Run original k-Wave CPU examples
+        if: matrix.group != 'julia'
+        run: python crates/kwavers-python/tests/run_originals.py "${{ matrix.group }}"
+      - name: Install Julia
+        if: matrix.group == 'julia'
+        uses: julia-actions/setup-julia@5c9647d97b78a5debe5164e9eec09d653d29bd71 # v2.6.1
+        with:
+          version: "1.12.6"
+      - name: Check out pinned KWave.jl
+        if: matrix.group == 'julia'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: JClingo/k-wave-julia
+          ref: dc5649fb768b18d10c2705fbbd491cfc70437825
+          path: external/k-wave-julia
+          persist-credentials: false
+      - name: Cache Julia packages, native artifacts and compiled modules
+        if: matrix.group == 'julia'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            ~/.julia/registries
+            ~/.julia/packages
+            ~/.julia/artifacts
+            ~/.julia/compiled
+          key: kwave-jl-${{ runner.os }}-${{ runner.arch }}-1.12.6-${{ hashFiles('external/k-wave-julia/KWave.jl/Manifest.toml', 'external/k-wave-julia/KWave.jl/Project.toml', 'crates/kwavers-python/examples/run_kwave_julia_*.jl') }}
+      - name: Instantiate upstream manifest and driver dependencies
+        if: matrix.group == 'julia'
+        run: |
+          julia -e 'using Pkg; Pkg.add([PackageSpec(name="JSON",version="1.5.0"), PackageSpec(name="DelimitedFiles",version="1.9.1")])'
+          julia --project=external/k-wave-julia/KWave.jl -e 'using Pkg; Pkg.instantiate(); using KWave, JSON, DelimitedFiles'
+      - name: Compare six independent Julia runs
+        if: matrix.group == 'julia'
+        run: python crates/kwavers-python/examples/_run_julia_parity_sweep.py

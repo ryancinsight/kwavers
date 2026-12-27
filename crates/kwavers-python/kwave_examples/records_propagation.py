@@ -86,10 +86,10 @@ _IVP = (
         "example_ivp_recording_particle_velocity.m",
         ("ivp_recording_particle_velocity.py",),
         ("p0", "particle velocity", "2d"),
-        "fail",
+        "pass",
         "fast",
-        "Pressure at the four nodes is L2 3.5e-15. Staggered ux and uy are L2 0.197, "
-        "L∞ 0.233, RMS ratio 1.000, r=0.981, lag 0. The velocity shape misses the 0.01 gate. Bound unchanged.",
+        "Pressure and both staggered velocities at four nodes. Comparing to "
+        "collocated ux and uy instead must fail the same gate.",
         runner="ivp_recording_particle_velocity",
     ),
     row(

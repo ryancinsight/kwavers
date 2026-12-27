@@ -1,0 +1,4 @@
+k-wave-python==0.6.2
+pytest==8.4.2
+pytest-benchmark==5.2.3
+pytest-timeout==2.4.0

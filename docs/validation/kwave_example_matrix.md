@@ -10,7 +10,7 @@ NumPy `kspaceFirstOrder` and the current pykwavers PSTD, scored in this
 process. `gap` means kwavers does not have the feature the example exists
 to exercise. `not_covered` is not a pass.
 
-Not a live third reference. The k-Wave comparison job has no Julia, and KWave.jl requires Julia >= 1.12. The pinned script is also a reduced variant: it does not use this example's grid, source, and sensor, so its output is not the k-wave-python reference.
+CI runs the six KWave.jl comparison drivers on Julia 1.12.6. These paired problems have separate acceptance criteria. The pinned Julia examples are reduced variants, so passing a driver does not promote a MATLAB original to pass.
 
 The default PSTD gate is relative L2 < 0.01, relative L∞ < 0.05, and an RMS
 ratio inside [0.99, 1.01]. A one-sample delay fails because the best integer
@@ -50,8 +50,8 @@ Excluded, because it is a helper imported by the B-mode script and not an exampl
 - with both ports: 10
 - k-wave-python only: 1
 - k-Wave.jl only: 5
-- pass: 8
-- fail: 1
+- pass: 9
+- fail: 0
 - gap: 5
 - not covered: 67
 
@@ -68,7 +68,7 @@ The script runs both solvers. It does not read a stored pressure file.
 | `ivp_loading_external_image` | Loading an external image | ivp | `example_ivp_loading_external_image.m` | `ivp_loading_external_image.py` | none | p0, image initial pressure, 2d | missing | not_covered | fast | — |
 | `ivp_heterogeneous_medium` | Heterogeneous propagation medium | ivp | `example_ivp_heterogeneous_medium.m` | `ivp_heterogeneous_medium.py` | `KWave.jl/examples/ivp_heterogeneous_medium_2d.jl` | p0, heterogeneous sound speed and density, 2d | `ivp_heterogeneous_medium` | pass | fast | Heterogeneous sound speed and density PSTD parity fixed on main (#1566); verified live against k-wave-python 0.6.2 in k-Wave comparison CI. |
 | `ivp_saving_movie_files` | Saving movie files | ivp | `example_ivp_saving_movie_files.m` | `ivp_saving_movie_files.py` | none | p0, 2d, movie output | missing | not_covered | fast | The comparable signal is the sensor pressure. The movie container is not a solver output. |
-| `ivp_recording_particle_velocity` | Recording particle velocity | ivp | `example_ivp_recording_particle_velocity.m` | `ivp_recording_particle_velocity.py` | none | p0, particle velocity, 2d | `ivp_recording_particle_velocity` | fail | fast | Pressure at the four nodes is L2 3.5e-15. Staggered ux and uy are L2 0.197, L∞ 0.233, RMS ratio 1.000, r=0.981, lag 0. The velocity shape misses the 0.01 gate. Bound unchanged. |
+| `ivp_recording_particle_velocity` | Recording particle velocity | ivp | `example_ivp_recording_particle_velocity.m` | `ivp_recording_particle_velocity.py` | none | p0, particle velocity, 2d | `ivp_recording_particle_velocity` | pass | fast | Pressure and both staggered velocities at four nodes. Comparing to collocated ux and uy instead must fail the same gate. |
 | `ivp_sensor_frequency_response` | Gaussian sensor frequency response | ivp | `example_ivp_sensor_frequency_response.m` | none | none | p0, sensor frequency response, 2d | missing | not_covered | fast | The Gaussian response is a filter on the recorded trace. No k-wave-python port. |
 | `ivp_comparison_modelling_functions` | Comparison of modelling functions | ivp | `example_ivp_comparison_modelling_functions.m` | none | none | p0, kspaceSecondOrder, acousticFieldPropagator | missing | not_covered | fast | kspaceSecondOrder solves the homogeneous second-order pressure equation with power-law absorption, for which kwavers' dimension-agnostic first-order PSTD is exact (the example itself overlays the two). No new solver is needed; comparison script not yet written (#1513). |
 | `ivp_setting_initial_gradient` | Initial pressure gradient | ivp | `example_ivp_setting_initial_gradient.m` | none | none | p0, initial particle velocity | missing | gap | none | Requires an acoustic initial particle velocity (source.ux/uy, or dp0dt). pykwavers.Source exposes initial pressure and an elastic initial displacement, not an acoustic u0. |
