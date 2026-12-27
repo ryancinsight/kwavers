@@ -43,6 +43,7 @@ impl PSTDSolver {
                 (Some(view.to_contiguous()), ns, es)
             });
         let sensor_record_start_skip = self.sensor_recorder.record_start_skip();
+        let recorder_accumulators = self.sensor_recorder.checkpoint_accumulators();
 
         // Zero-clone: serialize directly from borrowed solver field references.
         // Avoids 6 × Array3<f64>::clone() — for a 256³ grid this saves ~768 MiB
@@ -76,6 +77,7 @@ impl PSTDSolver {
             sensor_expected_steps,
             sensor_record_start_skip,
             previous.as_ref(),
+            recorder_accumulators.as_ref(),
         )
     }
 
@@ -152,11 +154,24 @@ impl PSTDSolver {
             operators.install_previous_pressure(self.c_ref, self.config.dt, previous)?;
         }
 
+        if ckpt.sensor_data.is_some()
+            && ckpt.sensor_expected_steps != self.sensor_recorder.expected_steps()
+        {
+            return Err(KwaversError::InvalidInput(format!(
+                "checkpoint sensor_expected_steps {} ≠ recorder expected_steps {}",
+                ckpt.sensor_expected_steps,
+                self.sensor_recorder.expected_steps()
+            )));
+        }
+
         self.sensor_recorder
             .set_record_start_skip(ckpt.sensor_record_start_skip);
         if let Some(sensor_data) = ckpt.sensor_data {
             self.sensor_recorder
                 .restore_from_checkpoint(sensor_data, ckpt.sensor_next_step)?;
+        }
+        if let Some(accumulators) = ckpt.recorder_accumulators.as_ref() {
+            self.sensor_recorder.restore_accumulators(accumulators)?;
         }
 
         let _ = std::fs::remove_file(path);

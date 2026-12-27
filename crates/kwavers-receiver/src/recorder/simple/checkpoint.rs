@@ -17,13 +17,50 @@
 /// These three invariants together guarantee bit-exact continuation: any step
 /// appended after restoration writes to column `k` (and beyond) in both the
 /// original and the restored recorder.
+use crate::recorder::pressure_statistics::PressureFieldStatistics;
+use crate::recorder::velocity_statistics::VelocityComponentStats;
 use kwavers_core::error::{KwaversError, KwaversResult};
-use leto::{Array2, ArrayView2};
+use leto::{Array1, Array2, ArrayView2};
 
 use super::SensorRecorder;
 
+/// Snapshot of running statistics and intensity-sum accumulators for checkpointing.
+///
+/// Each field is `Some` when the corresponding accumulator was allocated on the
+/// checkpointed recorder.
+#[derive(Debug, Clone, Default)]
+pub struct RecorderAccumulatorsCheckpoint {
+    pub pressure_stats: Option<PressureFieldStatistics>,
+    pub ux_stats: Option<VelocityComponentStats>,
+    pub uy_stats: Option<VelocityComponentStats>,
+    pub uz_stats: Option<VelocityComponentStats>,
+    pub ix_sum: Option<Array1<f64>>,
+    pub iy_sum: Option<Array1<f64>>,
+    pub iz_sum: Option<Array1<f64>>,
+}
+
+impl RecorderAccumulatorsCheckpoint {
+    /// Returns `true` if no accumulators are present.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.pressure_stats.is_none()
+            && self.ux_stats.is_none()
+            && self.uy_stats.is_none()
+            && self.uz_stats.is_none()
+            && self.ix_sum.is_none()
+            && self.iy_sum.is_none()
+            && self.iz_sum.is_none()
+    }
+}
+
 impl SensorRecorder {
     // ── Checkpoint ───────────────────────────────────────────────────────────
+
+    /// Return the configured recorder capacity (`expected_steps`).
+    #[must_use]
+    pub fn expected_steps(&self) -> usize {
+        self.expected_steps
+    }
 
     /// Borrow partial sensor data accumulated so far, for checkpointing.
     ///
@@ -67,6 +104,80 @@ impl SensorRecorder {
     /// Restore the leading statistics-skip count captured in a checkpoint.
     pub fn set_record_start_skip(&mut self, skip: usize) {
         self.record_start_skip = skip;
+    }
+
+    /// Snapshot running pressure/velocity statistics and intensity-sum accumulators.
+    ///
+    /// Returns `None` when none of those accumulators are allocated on this recorder.
+    #[must_use]
+    pub fn checkpoint_accumulators(&self) -> Option<RecorderAccumulatorsCheckpoint> {
+        let acc = RecorderAccumulatorsCheckpoint {
+            pressure_stats: self.stats.clone(),
+            ux_stats: self.ux_stats.clone(),
+            uy_stats: self.uy_stats.clone(),
+            uz_stats: self.uz_stats.clone(),
+            ix_sum: self.ix_sum.clone(),
+            iy_sum: self.iy_sum.clone(),
+            iz_sum: self.iz_sum.clone(),
+        };
+        (!acc.is_empty()).then_some(acc)
+    }
+
+    /// Restore running statistics and intensity-sum accumulators from a checkpoint.
+    ///
+    /// Each accumulator present in both `acc` and `self` is restored after checking
+    /// shape compatibility.
+    ///
+    /// # Errors
+    /// - Returns [`KwaversError::DimensionMismatch`] if any serialized accumulator
+    ///   shape does not match the recorder's allocated accumulator shape.
+    pub fn restore_accumulators(
+        &mut self,
+        acc: &RecorderAccumulatorsCheckpoint,
+    ) -> KwaversResult<()> {
+        if let (Some(dst), Some(src)) = (self.stats.as_mut(), acc.pressure_stats.as_ref()) {
+            if dst.shape() != src.shape() {
+                return Err(KwaversError::DimensionMismatch(format!(
+                    "checkpoint pressure stats shape {:?} ≠ recorder shape {:?}",
+                    src.shape(),
+                    dst.shape()
+                )));
+            }
+            *dst = src.clone();
+        }
+        for (label, dst_opt, src_opt) in [
+            ("ux_stats", &mut self.ux_stats, &acc.ux_stats),
+            ("uy_stats", &mut self.uy_stats, &acc.uy_stats),
+            ("uz_stats", &mut self.uz_stats, &acc.uz_stats),
+        ] {
+            if let (Some(dst), Some(src)) = (dst_opt.as_mut(), src_opt.as_ref()) {
+                if dst.shape() != src.shape() {
+                    return Err(KwaversError::DimensionMismatch(format!(
+                        "checkpoint {label} shape {:?} ≠ recorder shape {:?}",
+                        src.shape(),
+                        dst.shape()
+                    )));
+                }
+                *dst = src.clone();
+            }
+        }
+        for (label, dst_opt, src_opt) in [
+            ("ix_sum", &mut self.ix_sum, &acc.ix_sum),
+            ("iy_sum", &mut self.iy_sum, &acc.iy_sum),
+            ("iz_sum", &mut self.iz_sum, &acc.iz_sum),
+        ] {
+            if let (Some(dst), Some(src)) = (dst_opt.as_mut(), src_opt.as_ref()) {
+                if dst.len() != src.len() {
+                    return Err(KwaversError::DimensionMismatch(format!(
+                        "checkpoint {label} len {} ≠ recorder len {}",
+                        src.len(),
+                        dst.len()
+                    )));
+                }
+                dst.assign(&src.view());
+            }
+        }
+        Ok(())
     }
 
     /// Restore recorder state from a checkpoint.

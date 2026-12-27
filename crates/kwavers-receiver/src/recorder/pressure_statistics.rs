@@ -290,6 +290,43 @@ impl PressureFieldStatistics {
         self.p_final.fill(0.0);
         self.time_step_count = 0;
     }
+
+    /// Reconstruct statistics from serialized checkpoint arrays.
+    ///
+    /// # Errors
+    /// - Returns [`KwaversError::DimensionMismatch`] if the four arrays do not
+    ///   share the same shape.
+    pub fn from_parts(
+        p_max: LetoArray3<f64>,
+        p_min: LetoArray3<f64>,
+        p_squared_sum: LetoArray3<f64>,
+        p_final: LetoArray3<f64>,
+        time_step_count: usize,
+    ) -> KwaversResult<Self> {
+        let shape = p_max.shape();
+        if p_min.shape() != shape || p_squared_sum.shape() != shape || p_final.shape() != shape {
+            return Err(KwaversError::DimensionMismatch(format!(
+                "PressureFieldStatistics checkpoint shape mismatch: p_max={shape:?}, p_min={:?}, p_squared_sum={:?}, p_final={:?}",
+                p_min.shape(),
+                p_squared_sum.shape(),
+                p_final.shape(),
+            )));
+        }
+        Ok(Self {
+            p_max,
+            p_min,
+            p_squared_sum,
+            p_final,
+            time_step_count,
+            shape: (shape[0], shape[1], shape[2]),
+        })
+    }
+
+    /// Shape of the pressure field arrays.
+    #[must_use]
+    pub fn shape(&self) -> (usize, usize, usize) {
+        self.shape
+    }
 }
 
 /// Statistics sampled at specific sensor positions

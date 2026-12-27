@@ -37,6 +37,14 @@
 //! ...    |    8 | u64      | sensor_record_start_skip. Absent on files written
 //!        |      |          | before `record_start_index` was persisted; missing
 //!        |      |          | bytes mean `0`.
+//! ...    |    1 | u8       | has_accumulators (0 or 1). Absent on files written
+//!        |      |          | before running stats/intensity accumulators were
+//!        |      |          | persisted; missing byte means `None`.
+//! [if has_accumulators == 1]
+//! ...    |  ... | ...      | optional pressure_stats (4x Array3 + u64 count),
+//!        |      |          | ux/uy/uz_stats (each 3x Array3 + u64 count),
+//!        |      |          | ix/iy/iz_sum (each u64 len + f64[len]), each gated
+//!        |      |          | by a 1-byte presence flag (0 or 1).
 //! ```
 //!
 //! # Invariants
@@ -46,8 +54,11 @@
 //! - Field arrays are in C (row-major) order, matching ndarray's default layout.
 
 use kwavers_core::error::{KwaversError, KwaversResult};
+use kwavers_receiver::recorder::pressure_statistics::PressureFieldStatistics;
+use kwavers_receiver::recorder::simple::RecorderAccumulatorsCheckpoint;
+use kwavers_receiver::recorder::velocity_statistics::VelocityComponentStats;
 use leto::Array3 as LetoArray3;
-use leto::{Array2, Array3};
+use leto::{Array1, Array2, Array3};
 use std::io::{BufReader, BufWriter, Read, Write};
 use std::path::Path;
 
@@ -98,6 +109,9 @@ pub struct PSTDCheckpoint {
     /// Leading time steps skipped before statistics accumulation
     /// (`sensor.record_start_index.saturating_sub(1)`).
     pub sensor_record_start_skip: usize,
+    /// Optional running pressure/velocity statistics and intensity-sum accumulators.
+    /// `None` for checkpoints saved without stats/intensity modes or by older writers.
+    pub recorder_accumulators: Option<RecorderAccumulatorsCheckpoint>,
 }
 
 impl PSTDCheckpoint {
@@ -129,6 +143,7 @@ impl PSTDCheckpoint {
             self.sensor_expected_steps,
             self.sensor_record_start_skip,
             self.previous.as_ref(),
+            self.recorder_accumulators.as_ref(),
         )
     }
 
@@ -166,6 +181,7 @@ impl PSTDCheckpoint {
         sensor_expected_steps: usize,
         sensor_record_start_skip: usize,
         previous: Option<&LetoArray3<f64>>,
+        recorder_accumulators: Option<&RecorderAccumulatorsCheckpoint>,
     ) -> KwaversResult<()> {
         let file = std::fs::File::create(path)?;
         let mut w = BufWriter::new(file);
@@ -210,6 +226,7 @@ impl PSTDCheckpoint {
             }
         }
         w.write_all(&(sensor_record_start_skip as u64).to_le_bytes())?;
+        write_accumulators(&mut w, recorder_accumulators)?;
 
         w.flush()?;
         Ok(())
@@ -291,6 +308,7 @@ impl PSTDCheckpoint {
                 u64::from_le_bytes(skip_buf) as usize
             }
         };
+        let recorder_accumulators = read_accumulators(&mut r, n, nx, ny, nz)?;
 
         Ok(Self {
             nx,
@@ -311,6 +329,7 @@ impl PSTDCheckpoint {
             sensor_next_step,
             sensor_expected_steps,
             sensor_record_start_skip,
+            recorder_accumulators,
         })
     }
 
@@ -355,15 +374,17 @@ impl PSTDCheckpoint {
             )));
         }
         if self.sensor_data.is_some() {
-            let expected_sensor_steps = expected_total_steps.checked_add(1).ok_or_else(|| {
+            let expected_plus_one = expected_total_steps.checked_add(1).ok_or_else(|| {
                 KwaversError::InvalidInput(
                     "expected_total_steps overflow when computing recorder capacity".to_owned(),
                 )
             })?;
-            if self.sensor_expected_steps != expected_sensor_steps {
+            if self.sensor_expected_steps != expected_total_steps
+                && self.sensor_expected_steps != expected_plus_one
+            {
                 return Err(KwaversError::InvalidInput(format!(
-                    "checkpoint sensor_expected_steps {} ≠ expected {}",
-                    self.sensor_expected_steps, expected_sensor_steps
+                    "checkpoint sensor_expected_steps {} ≠ expected {} or {}",
+                    self.sensor_expected_steps, expected_total_steps, expected_plus_one
                 )));
             }
         } else if self.sensor_next_step != 0 || self.sensor_expected_steps != 0 {
@@ -475,4 +496,169 @@ fn read_leto_array3(
         *v = read_le(r)?;
     }
     LetoArray3::from_shape_vec([nx, ny, nz], flat).map_err(|e| KwaversError::Shape(e.to_string()))
+}
+
+fn write_velocity_stats_opt(
+    w: &mut impl Write,
+    stats: Option<&VelocityComponentStats>,
+) -> KwaversResult<()> {
+    match stats {
+        None => w.write_all(&[0u8])?,
+        Some(s) => {
+            w.write_all(&[1u8])?;
+            write_f64_iter(w, s.u_max.iter())?;
+            write_f64_iter(w, s.u_min.iter())?;
+            write_f64_iter(w, s.u_squared_sum().iter())?;
+            w.write_all(&(s.time_step_count as u64).to_le_bytes())?;
+        }
+    }
+    Ok(())
+}
+
+fn read_velocity_stats_opt(
+    r: &mut impl Read,
+    n: usize,
+    nx: usize,
+    ny: usize,
+    nz: usize,
+) -> KwaversResult<Option<VelocityComponentStats>> {
+    let flag: u8 = read_le(r)?;
+    match flag {
+        0 => Ok(None),
+        1 => {
+            let u_max = read_leto_array3(r, n, nx, ny, nz)?;
+            let u_min = read_leto_array3(r, n, nx, ny, nz)?;
+            let u_squared_sum = read_leto_array3(r, n, nx, ny, nz)?;
+            let time_step_count = read_le::<u64>(r)? as usize;
+            Ok(Some(VelocityComponentStats::from_parts(
+                u_max,
+                u_min,
+                u_squared_sum,
+                time_step_count,
+            )?))
+        }
+        _ => Err(KwaversError::InvalidInput(format!(
+            "invalid checkpoint velocity stats flag {flag}"
+        ))),
+    }
+}
+
+fn write_array1_opt(w: &mut impl Write, arr: Option<&Array1<f64>>) -> KwaversResult<()> {
+    match arr {
+        None => w.write_all(&[0u8])?,
+        Some(a) => {
+            w.write_all(&[1u8])?;
+            w.write_all(&(a.len() as u64).to_le_bytes())?;
+            write_f64_iter(w, a.iter())?;
+        }
+    }
+    Ok(())
+}
+
+fn read_array1_opt(r: &mut impl Read) -> KwaversResult<Option<Array1<f64>>> {
+    let flag: u8 = read_le(r)?;
+    match flag {
+        0 => Ok(None),
+        1 => {
+            let len = read_le::<u64>(r)? as usize;
+            let mut flat = vec![0.0_f64; len];
+            for v in &mut flat {
+                *v = read_le(r)?;
+            }
+            Ok(Some(
+                Array1::from_vec([len], flat).map_err(|e| KwaversError::Shape(e.to_string()))?,
+            ))
+        }
+        _ => Err(KwaversError::InvalidInput(format!(
+            "invalid checkpoint intensity sum flag {flag}"
+        ))),
+    }
+}
+
+fn write_accumulators(
+    w: &mut impl Write,
+    accumulators: Option<&RecorderAccumulatorsCheckpoint>,
+) -> KwaversResult<()> {
+    let Some(acc) = accumulators.filter(|a| !a.is_empty()) else {
+        w.write_all(&[0u8])?;
+        return Ok(());
+    };
+    w.write_all(&[1u8])?;
+    match acc.pressure_stats.as_ref() {
+        None => w.write_all(&[0u8])?,
+        Some(s) => {
+            w.write_all(&[1u8])?;
+            write_f64_iter(w, s.p_max.iter())?;
+            write_f64_iter(w, s.p_min.iter())?;
+            write_f64_iter(w, s.p_squared_sum.iter())?;
+            write_f64_iter(w, s.p_final.iter())?;
+            w.write_all(&(s.time_step_count as u64).to_le_bytes())?;
+        }
+    }
+    write_velocity_stats_opt(w, acc.ux_stats.as_ref())?;
+    write_velocity_stats_opt(w, acc.uy_stats.as_ref())?;
+    write_velocity_stats_opt(w, acc.uz_stats.as_ref())?;
+    write_array1_opt(w, acc.ix_sum.as_ref())?;
+    write_array1_opt(w, acc.iy_sum.as_ref())?;
+    write_array1_opt(w, acc.iz_sum.as_ref())?;
+    Ok(())
+}
+
+fn read_accumulators(
+    r: &mut impl Read,
+    n: usize,
+    nx: usize,
+    ny: usize,
+    nz: usize,
+) -> KwaversResult<Option<RecorderAccumulatorsCheckpoint>> {
+    let mut flag = [0u8; 1];
+    match r.read(&mut flag)? {
+        0 => return Ok(None),
+        _ if flag[0] == 0 => return Ok(None),
+        _ if flag[0] == 1 => {}
+        _ => {
+            return Err(KwaversError::InvalidInput(format!(
+                "invalid checkpoint accumulators flag {}",
+                flag[0]
+            )))
+        }
+    }
+    let p_flag: u8 = read_le(r)?;
+    let pressure_stats = match p_flag {
+        0 => None,
+        1 => {
+            let p_max = read_leto_array3(r, n, nx, ny, nz)?;
+            let p_min = read_leto_array3(r, n, nx, ny, nz)?;
+            let p_squared_sum = read_leto_array3(r, n, nx, ny, nz)?;
+            let p_final = read_leto_array3(r, n, nx, ny, nz)?;
+            let time_step_count = read_le::<u64>(r)? as usize;
+            Some(PressureFieldStatistics::from_parts(
+                p_max,
+                p_min,
+                p_squared_sum,
+                p_final,
+                time_step_count,
+            )?)
+        }
+        _ => {
+            return Err(KwaversError::InvalidInput(format!(
+                "invalid checkpoint pressure stats flag {p_flag}"
+            )))
+        }
+    };
+    let ux_stats = read_velocity_stats_opt(r, n, nx, ny, nz)?;
+    let uy_stats = read_velocity_stats_opt(r, n, nx, ny, nz)?;
+    let uz_stats = read_velocity_stats_opt(r, n, nx, ny, nz)?;
+    let ix_sum = read_array1_opt(r)?;
+    let iy_sum = read_array1_opt(r)?;
+    let iz_sum = read_array1_opt(r)?;
+    Ok(Some(RecorderAccumulatorsCheckpoint {
+        pressure_stats,
+        ux_stats,
+        uy_stats,
+        uz_stats,
+        ix_sum,
+        iy_sum,
+        iz_sum,
+    }))
 }

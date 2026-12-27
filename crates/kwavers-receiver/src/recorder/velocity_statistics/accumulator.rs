@@ -266,4 +266,38 @@ impl VelocityComponentStats {
     pub fn shape(&self) -> (usize, usize, usize) {
         self.shape
     }
+
+    /// Borrow the running sum of squared velocity values for checkpointing.
+    #[must_use]
+    pub fn u_squared_sum(&self) -> &LetoArray3<f64> {
+        &self.u_squared_sum
+    }
+
+    /// Reconstruct a velocity statistics accumulator from serialized checkpoint arrays.
+    ///
+    /// # Errors
+    /// - Returns [`kwavers_core::error::KwaversError::DimensionMismatch`] if the three arrays
+    ///   do not share the same shape.
+    pub fn from_parts(
+        u_max: LetoArray3<f64>,
+        u_min: LetoArray3<f64>,
+        u_squared_sum: LetoArray3<f64>,
+        time_step_count: usize,
+    ) -> KwaversResult<Self> {
+        let shape = u_max.shape();
+        if u_min.shape() != shape || u_squared_sum.shape() != shape {
+            return Err(kwavers_core::error::KwaversError::DimensionMismatch(format!(
+                "VelocityComponentStats checkpoint shape mismatch: u_max={shape:?}, u_min={:?}, u_squared_sum={:?}",
+                u_min.shape(),
+                u_squared_sum.shape(),
+            )));
+        }
+        Ok(Self {
+            u_max,
+            u_min,
+            u_squared_sum,
+            time_step_count,
+            shape: (shape[0], shape[1], shape[2]),
+        })
+    }
 }
