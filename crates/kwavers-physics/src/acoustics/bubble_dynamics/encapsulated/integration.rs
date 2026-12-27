@@ -211,6 +211,7 @@ where
     Model: EncapsulatedShellModel,
     Drive: Fn(f64) -> InstantaneousPressure,
 {
+    #[inline(always)]
     fn acceleration(&self, t: f64, [radius, wall_velocity]: [f64; 2]) -> KwaversResult<f64> {
         let mut bubble = BubbleState {
             radius,
@@ -243,7 +244,7 @@ where
     Model: EncapsulatedShellModel,
     Drive: Fn(f64) -> InstantaneousPressure,
 {
-    #[inline]
+    #[inline(always)]
     fn knot(&self, time: f64, state: [f64; 2]) -> KwaversResult<Knot> {
         let last = self.last.get();
         if last.time.to_bits() == time.to_bits()
@@ -265,6 +266,7 @@ where
 {
     type Error = KwaversError;
 
+    #[inline]
     fn evaluate(
         &self,
         time: Instant<f64>,

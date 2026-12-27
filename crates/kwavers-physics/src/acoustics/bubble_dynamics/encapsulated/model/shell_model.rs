@@ -82,6 +82,9 @@ pub trait EncapsulatedShellModel {
     ///
     /// # Errors
     /// Returns a model error if a sub-step fails; the base RP path is infallible.
+    // Let the trial evaluator discard diagnostic state writes when only
+    // acceleration is needed, and specialize the radiation flag per model.
+    #[inline(always)]
     fn acceleration(
         &self,
         state: &mut BubbleState,
