@@ -9,6 +9,17 @@ negotiated-congestion router, verifies the result against fabrication and electr
 and emits a deterministic artifact set that ties the generated board back to
 [`kwavers-transducer`](https://docs.rs/kwavers-transducer)'s beam-propagation pipeline.
 
+## Delegation to Electra
+
+General-purpose PCB geometry, grid/rules, routing cost, PathFinder routing, simulated-annealing
+placement, DFM post-processing, KiCad import/export, SVG rendering, ERC/LVS/audit verification,
+and board-field physics (ampacity, dielectric, PDN budget, SI/EMI, thermal, co-optimization)
+delegate to [`electra`](https://github.com/ryancinsight/electra) (`electra-board`,
+`electra-board-field`, `electra-schematic`, `electra-review`, `electra-ac`, and
+`electra-network`). `kwavers-driver` retains the ultrasound-pulser domain layer
+(`physics/acoustic`, `experiment`, `validate/kwavers_beam`, `component_db`, `five_level`,
+`pulse_skip`, `tr_switch`, `manifest`, and `stack`).
+
 ## Why not a sequential A\* router
 
 A maze router commits each net greedily, so early nets wall off later ones. In a congested

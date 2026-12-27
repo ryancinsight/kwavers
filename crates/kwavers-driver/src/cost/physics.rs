@@ -7,7 +7,7 @@ use crate::geom::GridSpec;
 use crate::rules::{CreepageRule, DesignRules};
 
 /// High-speed routing via-cost multiplier relative to power/ground.
-#[allow(dead_code)]
+#[cfg(test)]
 pub(super) const HIGH_SPEED_VIA_MULTIPLIER: f64 = 2.0;
 
 /// Precomputed per-cell spatial cost field driving the negotiated-congestion router.

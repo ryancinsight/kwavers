@@ -27,19 +27,6 @@
 //! on [`crate::place::component::Component::placed_pads`] which assumes the slice-internal
 //! `Role::Decoupling` filter on the cap's footprint.
 
-/// Vacuum permeability (H/m). `pub(super)` so the constant is addressable for
-/// `crate::physics::*` siblings via the super-self path: **`crate::physics::MU0`** resolves
-/// here for any sibling module under `crate::physics`, while the canonical path inside the
-/// slice is `crate::physics::emi::MU0` (referenced by [`super::r#loop::loop_inductance_nh`]
-/// and [`super::trace_partial::trace_partial_inductance_nh`]). NOT re-exported from the
-/// slice facade because no part of the SSOT API surface treats µ₀ as a permitted knob
-/// (it's a unit-of-nature constant).
-/// [`trace_partial::trace_partial_inductance_nh`]). Revealed to siblings via [`super::MU0`]
-/// inside `crate::physics::emi::*` (and `crate::physics::*`); NOT re-exported because no part
-/// of the SSOT API surface treats µ₀ as a permitted knob (it's a unit-of-nature constant).
-#[allow(dead_code)]
-pub(super) const MU0: f64 = 1.256_637_062e-6;
-
 // `loop` is a Rust reserved keyword (it's the start of the `loop {}` construct). The file
 // on disk is therefore named `loop.rs` but the module declaration MUST use the raw
 // identifier escape `r#loop` so the parser does not choke on the keyword. Imports and

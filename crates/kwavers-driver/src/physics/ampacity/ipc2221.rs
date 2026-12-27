@@ -3,10 +3,6 @@ use aequitas_014::systems::si::quantities::{ElectricCurrent, Length, Temperature
 use crate::board::{Board, NetId};
 use crate::geom::Nm;
 
-/// Nominal copper foil thickness per oz/ft² weight (m): 1 oz ≈ 34.8 µm.
-#[allow(dead_code)]
-pub(crate) const COPPER_OZ_THICKNESS_M: f64 = 34.8e-6;
-
 /// Annealed copper electrical resistivity at 20 °C (Ω·m).
 pub(crate) const COPPER_RESISTIVITY_OHM_M: f64 = 1.68e-8;
 

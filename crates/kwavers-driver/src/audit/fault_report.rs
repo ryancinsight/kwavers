@@ -18,7 +18,6 @@
 //! * **Antenna / dangling** — a track end not landing on a pad, via, or another track is an
 //!   etch/ESD antenna and a likely open fault.
 
-use crate::board::{Board, NetClassKind, NetId};
 use crate::geom::Point;
 
 /// Structured result of an adversarial audit.
@@ -515,9 +514,4 @@ impl FaultReport {
             hotspots: self.hotspots.clone(),
         }
     }
-}
-
-#[allow(dead_code)]
-pub(crate) fn is_hv(board: &Board, net: NetId) -> bool {
-    matches!(board.class_of(net), NetClassKind::Hv)
 }
