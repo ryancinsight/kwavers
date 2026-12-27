@@ -788,5 +788,56 @@ fn apply_pressure_sources_skips_dpx_zero_when_inactive() {
     );
 }
 
+#[test]
+fn dirichlet_pressure_source_sets_split_density_pre_eos() {
+    let n = 8;
+    let dx = 1.0e-3;
+    let c0 = 1500.0;
+    let rho0 = 1000.0;
+    let dt = 0.2 * dx / c0;
+    let grid = Grid::new(n, n, n, dx, dx, dx).unwrap();
+    let medium = HomogeneousMedium::new(rho0, c0, 0.75, 0.0, &grid);
+
+    let mut p_mask = leto::Array3::<f64>::zeros((n, n, n));
+    p_mask[[4, 4, 4]] = 1.0;
+    let target_p = 12.0;
+    let p_signal = leto::Array2::from_elem([1, 4], target_p);
+    let src = GridSource {
+        p_mask: Some(p_mask),
+        p_signal: Some(p_signal),
+        p_mode: kwavers_source::SourceMode::Dirichlet,
+        ..Default::default()
+    };
+
+    let mut solver = PSTDSolver::new(
+        PSTDConfig {
+            dt,
+            nt: 4,
+            boundary: BoundaryConfig::None,
+            ..Default::default()
+        },
+        grid,
+        &medium,
+        src,
+    )
+    .unwrap();
+    solver.source_time_shift_samples = 0;
+
+    // Seed non-zero densities at the source node and verify Dirichlet overrides
+    // them to target_p / (3 * c0^2) before EOS.
+    solver.rhox[[4, 4, 4]] = 9.0;
+    solver.rhoy[[4, 4, 4]] = -5.0;
+    solver.rhoz[[4, 4, 4]] = 3.0;
+    let expected_rho = target_p / (3.0 * c0 * c0);
+
+    solver.apply_pressure_sources(0, dt).unwrap();
+    assert!((solver.rhox[[4, 4, 4]] - expected_rho).abs() < 1e-18);
+    assert!((solver.rhoy[[4, 4, 4]] - expected_rho).abs() < 1e-18);
+    assert!((solver.rhoz[[4, 4, 4]] - expected_rho).abs() < 1e-18);
+
+    // Non-source neighbor must remain untouched.
+    assert_eq!(solver.rhox[[3, 4, 4]], 0.0);
+}
+
 mod dynamic_source_amplitude_call_count;
 mod velocity_source_kappa;

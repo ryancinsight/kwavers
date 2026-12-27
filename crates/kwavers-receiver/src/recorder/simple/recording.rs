@@ -70,8 +70,11 @@ impl SensorRecorder {
     where
         P: PressureSamples3 + crate::recorder::pressure_statistics::PressureArray3Access,
     {
-        // Capture the column before pressure advances the cursor. A saturated
-        // sample may still contribute to full-grid statistics, but not traces.
+        if self.next_step >= self.expected_steps {
+            return Ok(());
+        }
+
+        // Capture the column before pressure advances the cursor.
         self.pending_velocity_step = self.needs_velocity().then_some(self.next_step);
         if let Some(ref mut stats) = self.stats {
             stats.update(pressure_field);
@@ -79,10 +82,6 @@ impl SensorRecorder {
 
         if self.sensor_indices.is_empty() {
             self.next_step = self.next_step.saturating_add(1);
-            return Ok(());
-        }
-
-        if self.next_step >= self.expected_steps {
             return Ok(());
         }
 
@@ -116,6 +115,11 @@ impl SensorRecorder {
             )));
         }
 
+        if self.next_step >= self.expected_steps {
+            return Ok(());
+        }
+
+        // Capture the column before pressure advances the cursor.
         self.pending_velocity_step = self.needs_velocity().then_some(self.next_step);
         if let Some(ref mut stats) = self.stats {
             stats.update(pressure_field);
@@ -123,10 +127,6 @@ impl SensorRecorder {
 
         if self.sensor_indices.is_empty() {
             self.next_step = self.next_step.saturating_add(1);
-            return Ok(());
-        }
-
-        if self.next_step >= self.expected_steps {
             return Ok(());
         }
 

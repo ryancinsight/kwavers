@@ -237,3 +237,28 @@ fn record_step_values_empty_sensors_and_stats_only_will_not_record_pressure() {
     let stats_only = SensorRecorder::with_spec(Some(&mask), (1, 1, 1), 2, spec).unwrap();
     assert!(!stats_only.will_record_pressure());
 }
+
+#[test]
+fn saturated_record_step_does_not_overwrite_pressure_statistics() {
+    let mut mask = Array3::from_elem([2, 1, 1], false);
+    mask[[0, 0, 0]] = true;
+    let modes = [RecordingMode::TimeSeries, RecordingMode::AllStatistics];
+    let mut recorder = SensorRecorder::with_modes(Some(&mask), (2, 1, 1), 2, &modes).unwrap();
+
+    let s0 = Array3::from_vec([2, 1, 1], vec![1.0, -2.0]).unwrap();
+    let s1 = Array3::from_vec([2, 1, 1], vec![3.0, 4.0]).unwrap();
+    let extra = Array3::from_vec([2, 1, 1], vec![99.0, -99.0]).unwrap();
+
+    recorder.record_step(&s0).unwrap();
+    recorder.record_step(&s1).unwrap();
+    // Saturated call beyond expected_steps must not pollute traces or stats.
+    recorder.record_step(&extra).unwrap();
+    recorder.record_step_values(&extra, &[99.0]).unwrap();
+
+    assert_eq!(recorder.recorded_sample_count(), 2);
+    assert_eq!(recorder.extract_p_final().unwrap()[0], 3.0);
+    assert_eq!(recorder.extract_p_max().unwrap()[0], 3.0);
+    assert_eq!(recorder.extract_p_min().unwrap()[0], 1.0);
+    let expected_rms = ((1.0_f64.powi(2) + 3.0_f64.powi(2)) / 2.0).sqrt();
+    assert!((recorder.extract_p_rms().unwrap()[0] - expected_rms).abs() < 1e-14);
+}
