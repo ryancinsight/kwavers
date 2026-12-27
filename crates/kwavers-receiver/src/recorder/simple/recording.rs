@@ -70,8 +70,6 @@ impl SensorRecorder {
     where
         P: PressureSamples3 + crate::recorder::pressure_statistics::PressureArray3Access,
     {
-        // Capture the column before pressure advances the cursor. A saturated
-        // sample may still contribute to full-grid statistics, but not traces.
         if self.next_step >= self.expected_steps {
             return Ok(());
         }

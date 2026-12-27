@@ -188,6 +188,49 @@ impl SourceHandler {
         wrote
     }
 
+    /// Enforce Dirichlet pressure source on the split density components before
+    /// the equation of state, matching k-Wave's `addPressureSource` ordering
+    /// (`rhox = rhoy = rhoz = p_source / (n_dim · c₀²)` prior to `computePressure`).
+    ///
+    /// In a lossless linear medium this produces the same pressure at the source
+    /// nodes as setting `p` post-EOS; in an absorbing or nonlinear medium the EOS
+    /// loss/dispersion terms depend on the overridden split density, so setting
+    /// density pre-EOS is required for k-Wave parity.
+    pub(crate) fn enforce_density_dirichlet(
+        &self,
+        time_index: usize,
+        rhox: &mut impl Array3Write,
+        mut rhoy: Option<&mut impl Array3Write>,
+        mut rhoz: Option<&mut impl Array3Write>,
+    ) {
+        if self.source.p_mode != SourceMode::Dirichlet {
+            return;
+        }
+
+        if let Some(signal) = &self.source.p_signal {
+            if time_index < signal.shape()[1] {
+                let is_scalar_signal = signal.shape()[0] == 1 && (self.p_indices.len()) > 1;
+
+                for (idx, &(i, j, k, weight)) in self.p_indices.iter().enumerate() {
+                    let val = if is_scalar_signal {
+                        signal[[0, time_index]]
+                    } else {
+                        signal[[idx, time_index]]
+                    };
+                    let scale = self.p_scale_rho.get(idx).copied().unwrap_or(0.0);
+                    let rho_val = weight * val * scale;
+                    rhox.add_or_set(i, j, k, rho_val, SourceMode::Dirichlet);
+                    if let Some(ry) = rhoy.as_deref_mut() {
+                        ry.add_or_set(i, j, k, rho_val, SourceMode::Dirichlet);
+                    }
+                    if let Some(rz) = rhoz.as_deref_mut() {
+                        rz.add_or_set(i, j, k, rho_val, SourceMode::Dirichlet);
+                    }
+                }
+            }
+        }
+    }
+
     /// Enforce Dirichlet pressure source after field updates.
     pub fn enforce_pressure_dirichlet(&self, time_index: usize, p: &mut LetoArray3<f64>) {
         if self.source.p_mode != SourceMode::Dirichlet {

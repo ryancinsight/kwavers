@@ -137,11 +137,26 @@ impl PSTDSolver {
 
         match p_mode {
             kwavers_source::SourceMode::Dirichlet => {
-                // Density evolves naturally at sensor locations. The direct pressure
-                // override p[sensor] = data[t] is applied post-EOS in step_forward
-                // via enforce_pressure_dirichlet, matching KWave.jl's
-                // time_reversal_boundary_data which sets p after the density→pressure
-                // update rather than pre-setting density components.
+                // Override split density components at source nodes pre-EOS:
+                //   ρ_α[src] = p_dir(t) / (n_active · c₀²)
+                // matching k-Wave's KSpaceFirstOrderSolver::addPressureSource()
+                // executed prior to computePressure(). In lossless linear media
+                // this equals a post-EOS pressure override; in absorbing media
+                // the EOS loss/dispersion terms see the overridden density.
+                let (ry, rz) = if is_axisymmetric {
+                    (None, Some(&mut self.rhoz))
+                } else {
+                    (
+                        has_y.then_some(&mut self.rhoy),
+                        has_z.then_some(&mut self.rhoz),
+                    )
+                };
+                self.source_handler.enforce_density_dirichlet(
+                    shifted_time_index,
+                    &mut self.rhox,
+                    ry,
+                    rz,
+                );
             }
             kwavers_source::SourceMode::Additive => {
                 // R2C: dpx (nx,ny,nz) → p_k (nx,ny,nz_c); source_kappa pre-truncated to nz_c.
