@@ -112,6 +112,7 @@ impl SourceHandler {
                 self.source.u_mask = Some(mask);
                 self.source.u_signal = Some(signal);
                 self.u_indices = indices;
+                self.u_active_components = [comp == 0, comp == 1, comp == 2];
 
                 Ok(())
             }

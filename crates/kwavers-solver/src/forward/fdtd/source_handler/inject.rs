@@ -328,9 +328,15 @@ impl SourceHandler {
                     uz[pos] += z;
                 }
                 SourceMode::Dirichlet => {
-                    ux[pos] = x;
-                    uy[pos] = y;
-                    uz[pos] = z;
+                    if self.u_active_components[0] {
+                        ux[pos] = x;
+                    }
+                    if self.u_active_components[1] {
+                        uy[pos] = y;
+                    }
+                    if self.u_active_components[2] {
+                        uz[pos] = z;
+                    }
                 }
             }
         }
