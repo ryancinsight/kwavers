@@ -230,3 +230,54 @@ fn leto_pstd_ordered_sensor_indices_override_the_mask() {
         assert_eq!(result.sensor_data.shape(), [rows, 3]);
     }
 }
+
+#[test]
+fn pstd_ivp_p_final_matches_last_recorded_sensor_sample() {
+    use kwavers_source::GridSource;
+
+    let grid = Grid::new(16, 16, 16, 1.0e-3, 1.0e-3, 1.0e-3).expect("valid grid");
+    let medium = HomogeneousMedium::new(1000.0, 1500.0, 0.0, 0.0, &grid);
+    let nonlinear = NonlinearConfig::default();
+
+    let mut p0 = leto::Array3::zeros([16, 16, 16]);
+    p0[[8, 8, 8]] = 10.0;
+    let source = GridSource {
+        p0: Some(p0),
+        ..GridSource::new_empty()
+    };
+    let mut sensor_mask = leto::Array3::from_elem([16, 16, 16], false);
+    sensor_mask[[8, 8, 8]] = true;
+    sensor_mask[[9, 8, 8]] = true;
+
+    let nt = 6;
+    let req = SimulationRunRequest {
+        time_steps: nt,
+        dt: 2.0e-7,
+        grid_source: source,
+        sensor_mask: Some(sensor_mask),
+        record_modes: vec!["p".to_owned(), "p_max".to_owned(), "p_final".to_owned()],
+        record_start_index: 1,
+        ..request(&grid, &medium, &nonlinear)
+    };
+
+    let result = run(&req, Vec::new()).expect("IVP PSTD run succeeds");
+    assert_eq!(result.sensor_data.shape(), [2, nt]);
+
+    let stats = result.stats.expect("sensor stats recorded");
+    let p_final = stats.p_final;
+    let (_, _, _, p_final_field) = result.full_grid_stats.expect("full grid stats recorded");
+
+    for (row, idx) in [(0, [8, 8, 8]), (1, [9, 8, 8])] {
+        let last_sample = result.sensor_data[[row, nt - 1]];
+        assert_eq!(
+            p_final[row], last_sample,
+            "sensor p_final[{row}] must match sensor_data[{row}, {}]",
+            nt - 1
+        );
+        assert_eq!(
+            p_final_field[idx], last_sample,
+            "full-grid p_final_field{idx:?} must match sensor_data[{row}, {}]",
+            nt - 1
+        );
+    }
+}
