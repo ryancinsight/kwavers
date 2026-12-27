@@ -10,6 +10,8 @@ Thresholds:
   (wider amplitude tolerance: absorption coefficient accuracy depends on
    discrete approximation of the power-law frequency dependence)
 """
+from functools import lru_cache
+
 import numpy as np
 import pytest
 
@@ -41,6 +43,7 @@ ALPHA_COEFF = 0.5   # dB/(MHz·cm)
 ALPHA_POWER = 1.5   # power-law exponent
 
 
+@lru_cache(maxsize=1)
 def run_absorption_comparison():
     """Run absorbing medium comparison and return aligned sensor data."""
     Nx = Ny = Nz = 32
@@ -111,19 +114,14 @@ def run_absorption_comparison():
                             solver=kw.SolverType.PSTD)
     kwa_sim.set_pml_size(pml_size)
     kwa_sim.set_pml_inside(True)
+    kwa_sim.set_pml_alpha(2.0)
     kwa_res = kwa_sim.run(time_steps=Nt, dt=kw_dt)
     kwa_p = np.array(kwa_res.sensor_data).flatten().reshape(1, -1)
 
-    # Align: kwavers records Nt+1 samples (includes t=0), k-Wave records Nt
-    n_kw = kw_p.shape[1]
-    n_kwa = kwa_p.shape[1]
-    if n_kwa == n_kw + 1:
-        return kw_p, kwa_p[:, 1:]
-    elif n_kw == n_kwa:
-        return kw_p[:, 1:], kwa_p[:, :-1]
-    else:
-        n = min(n_kw, n_kwa)
-        return kw_p[:, :n], kwa_p[:, 1:n+1]
+    # Both current recorders expose the same Nt samples. Dropping the
+    # first reference sample concealed a one-step timing regression.
+    assert kw_p.shape == kwa_p.shape == (1, Nt)
+    return kw_p, kwa_p
 
 
 @pytest.mark.slow

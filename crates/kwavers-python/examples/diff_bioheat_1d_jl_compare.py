@@ -25,7 +25,7 @@ Unit conventions (these differ between engines):
 
 Domain mapping:
     KWave.jl runs a strict 1-D grid (Nx). pykwavers' ThermalSimulation is
-    volumetric (nx, ny, nz); we use a thin slab (ny=nz=1) with no transverse
+    volumetric (nx, ny, nz); we use a thin slab (ny=nz=4) with no transverse
     gradients, which is mathematically identical to the 1-D problem because
     the Laplacian's transverse contributions vanish under the symmetric
     boundary conditions used by both engines.
@@ -86,10 +86,8 @@ JL_META = OUTPUT_DIR / "diff_bioheat_1d_jl_meta.json"
 # ---------------------------------------------------------------------------
 NX = 256
 DX = 0.5e-3                       # 0.5 mm
-NT = 200                          # 200 steps
-DT = 0.05                         # 50 ms — well below 0.5 * dx^2 / alpha
-                                  #         alpha = k/(rho*cp) ~ 1.36e-7 m^2/s
-                                  #         dx^2 / alpha ~ 1840 s, so dt is fine.
+NT = 1000
+DT = 0.01  # upstream diff_bioheat_1d.jl, 10 seconds
 
 K_TH = 0.5                        # W/(m*K)
 RHO = 1050.0                      # kg/m^3
@@ -108,16 +106,7 @@ WB_PYKWAVERS = 0.5 / RHO_BLOOD    # 1/s
 WB_JULIA = 0.5                    # kg/(m^3*s)
 
 Q_PEAK = 1.0e6                    # W/m^3 — typical HIFU-region heating
-Q_SIGMA = 8.0e-3                  # 8 mm Gaussian width (= 16 cells)
-                                  # Wider than the example to keep the source
-                                  # spectrum well below k_max so spectral
-                                  # (KWave.jl) and 2nd-order FD (pykwavers)
-                                  # Laplacians agree to >0.9999. Sharp sources
-                                  # produce a ~1% engine-level FD-vs-spectral
-                                  # truncation error that has nothing to do
-                                  # with the bioheat physics being compared.
-
-CENTRE_INDEX_0BASED = NX // 2     # matches Julia driver's Nx ÷ 2 = 128 (1-based)
+Q_SIGMA = 2.0e-3  # upstream Gaussian standard deviation
 
 PARITY_THRESHOLDS = {
     "pearson_r":     0.9999,
@@ -204,6 +193,8 @@ def run_pykwavers() -> tuple[np.ndarray, np.ndarray]:
         sensor_mask=sensor_mask,
     )
     centre_trace = np.asarray(result.temperature_at_sensors)[0, :]
+    # Rust records before stepping. Include the separately exported final field.
+    centre_trace = np.append(centre_trace, result.temperature[centre_0based, NY // 2, NZ // 2])
     times = np.arange(centre_trace.size) * DT
     return times, centre_trace
 
@@ -217,46 +208,35 @@ def main() -> int:
     times_jl, T_jl, meta = run_julia()
     times_pk, T_pk = run_pykwavers()
 
-    # KWave.jl records at t=0 (initial), t=dt, ..., t=Nt*dt (Nt+1 samples).
-    # pykwavers records after each step: t=dt, ..., t=Nt*dt (Nt samples).
-    # Align both to the post-step samples for fair Pearson/RMS comparison.
-    if T_jl.size == T_pk.size + 1:
-        T_jl_aligned = T_jl[1:]
-        times_aligned = times_jl[1:]
-    elif T_jl.size == T_pk.size:
-        T_jl_aligned = T_jl
-        times_aligned = times_jl
-    else:
-        # Fallback: truncate to common length
-        n = min(T_jl.size, T_pk.size)
-        T_jl_aligned = T_jl[-n:]
-        T_pk = T_pk[-n:]
-        times_aligned = times_jl[-n:]
-
-    metrics = compute_trace_metrics(T_jl_aligned, T_pk)
-    linf = float(np.max(np.abs(T_jl_aligned - T_pk)))
+    assert times_jl.shape == times_pk.shape == (NT + 1,)
+    np.testing.assert_allclose(times_jl, times_pk, rtol=1e-14, atol=0)
+    assert T_jl[0] == T0 and np.isclose(T_pk[0], T0)
+    assert np.ptp(T_jl) > 1.0 and np.ptp(T_pk) > 1.0
+    # Remove the common baseline before scoring amplitude.
+    metrics = compute_trace_metrics(T_jl - T0, T_pk - T0)
+    linf = float(np.max(np.abs(T_jl - T_pk)))
     metrics["linf_C"] = linf
 
     # PSNR — compute from L_inf and RMSE in degC; reference dynamic range is
     # the temperature rise above baseline, so PSNR is referenced to peak rise.
-    rise_jl = T_jl_aligned - T0
+    rise_jl = T_jl - T0
     peak_rise = float(np.max(np.abs(rise_jl)))
-    rmse = float(np.sqrt(np.mean((T_pk - T_jl_aligned) ** 2)))
+    rmse = float(np.sqrt(np.mean((T_pk - T_jl) ** 2)))
     psnr_db = 20.0 * np.log10(peak_rise / (rmse + 1e-30)) if rmse > 0 else float("inf")
     metrics["psnr_db"] = psnr_db
 
     # Plot
     fig, axes = plt.subplots(1, 2, figsize=(11, 4))
     ax = axes[0]
-    ax.plot(times_aligned, T_jl_aligned, label="KWave.jl",
+    ax.plot(times_jl, T_jl, label="KWave.jl",
             linewidth=2.0, color="C0")
-    ax.plot(times_aligned, T_pk, label="pykwavers", linewidth=1.2,
+    ax.plot(times_jl, T_pk, label="pykwavers", linewidth=1.2,
             color="C3", linestyle="--")
     ax.set_xlabel("time [s]"); ax.set_ylabel("T at centre [degC]")
     ax.set_title("Bioheat 1D centre trace"); ax.legend(); ax.grid(alpha=0.3)
 
     ax = axes[1]
-    ax.plot(times_aligned, T_pk - T_jl_aligned, color="C2")
+    ax.plot(times_jl, T_pk - T_jl, color="C2")
     ax.set_xlabel("time [s]"); ax.set_ylabel("pykwavers - KWave.jl  [degC]")
     ax.set_title(f"Residual (L_inf = {linf:.4g} degC)")
     ax.grid(alpha=0.3); ax.axhline(0, color="k", linewidth=0.5)
@@ -276,14 +256,14 @@ def main() -> int:
 
     lines = [
         f"engine_ref     : KWave.jl/kwave_diffusion (1-D)",
-        f"engine_cand    : pykwavers.ThermalSimulation (slab ny=nz=1)",
+        f"engine_cand    : pykwavers.ThermalSimulation (slab ny=nz=4)",
         f"nx, dx, nt, dt : {NX}, {DX}, {NT}, {DT}",
         f"k, rho, cp     : {K_TH}, {RHO}, {CP}",
         f"perfusion_jl   : {WB_JULIA}  kg/(m^3*s)",
         f"perfusion_pkw  : {WB_PYKWAVERS:.6e}  1/s",
         f"pennes_coeff   : {PENNES_COEFF:.4f}  W/(m^3*K)",
         f"Q_peak, sigma  : {Q_PEAK} W/m^3, {Q_SIGMA} m",
-        f"T_jl(end)      : {T_jl_aligned[-1]:.6f} degC",
+        f"T_jl(end)      : {T_jl[-1]:.6f} degC",
         f"T_pk(end)      : {T_pk[-1]:.6f} degC",
         f"peak_rise_jl   : {peak_rise:.6f} degC",
         f"pearson_r      : {metrics['pearson_r']:.6f}  "

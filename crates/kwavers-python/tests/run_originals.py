@@ -11,10 +11,18 @@ import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
 GROUPS = {
+    "media": [],
+    "solvers": [],
     "sensors": ["sd_*", "ivp_*", "checkpointing"],
     "reconstruction": ["pr*", "na_*"],
     "arrays": ["at_array*", "at_linear*", "us_defining*"],
     "focused": ["at_circular*", "at_focused*"],
+}
+
+
+PROGRAMS = {
+    "transducers": ["us_beam_patterns", "us_bmode_phased_array_tiny", "at_focused_annular_array_3D"],
+    "supplement": ["ivp_opposing_corners_sensor_mask", "na_modelling_absorption"],
 }
 
 
@@ -28,17 +36,27 @@ def modules(group):
     cpu.remove(ROOT / "tests/test_kwave_example_us_bmode_phased_array_parity.py")
     if set.union(*groups.values()) != cpu or sum(map(len, groups.values())) != len(cpu):
         raise ValueError(f"Unassigned or duplicate parity modules: {cpu ^ set.union(*groups.values())}")
+    if group == "media":
+        return [ROOT / "tests" / f"test_{name}_parity.py" for name in
+                ("ivp", "absorption", "heterogeneous_medium", "heterogeneous")]
+    if group == "solvers":
+        return [ROOT / "tests/test_examples_parity.py", ROOT / "tests/test_solver_parity.py"]
     return sorted(groups[group])
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("group", choices=GROUPS)
+    parser.add_argument("group", choices=GROUPS.keys() | PROGRAMS.keys())
     args = parser.parse_args()
     import pykwavers._pykwavers as native
     import kwave
 
     print(native.__file__, kwave.__file__, flush=True)
+    if args.group in PROGRAMS:
+        for name in PROGRAMS[args.group]:
+            path = ROOT / "examples" / f"{name}_compare.py"
+            subprocess.run([sys.executable, str(path), "--no-cache"], check=True, timeout=1800)
+        return 0
     failed = []
     for path in modules(args.group):
         start = time.perf_counter()

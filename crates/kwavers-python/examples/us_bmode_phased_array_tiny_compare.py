@@ -319,6 +319,7 @@ def run_pykwavers(kgrid, medium_kw, transducer, not_transducer, input_signal, st
             sen = pkw.Sensor.from_mask(base_mask.astype(bool))
             sim = pkw.Simulation(grid, pkw_med, src, sen, solver=pkw.SolverType.PSTD)
             sim.set_pml_size_xyz(px, py, pz)
+            sim.set_pml_alpha(2.0)
             sim.set_nonlinear(True)
             sim.set_alpha_coeff(ALPHA_COEFF)
             sim.set_alpha_power(ALPHA_POWER)

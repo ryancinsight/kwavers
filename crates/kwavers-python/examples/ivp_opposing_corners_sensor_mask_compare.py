@@ -353,6 +353,7 @@ def run_pykwavers(inputs: dict, *, no_cache: bool = False) -> dict:
     sim = pkw.Simulation(grid, medium, source, sensor, solver=pkw.SolverType.PSTD)
     sim.set_pml_size(PML_SIZE)
     sim.set_pml_inside(True)
+    sim.set_pml_alpha(2.0)
 
     print(f"  [pykwavers] Running CPU PSTD  (Nt={nt}, dt={dt:.3e} s)...")
     t0 = time.perf_counter()

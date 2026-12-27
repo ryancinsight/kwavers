@@ -72,6 +72,14 @@ def _versions() -> str:
     return version("k-wave-python")
 
 
+def _pad_time(signal: np.ndarray, n_time: int) -> np.ndarray:
+    rows = np.atleast_2d(np.asarray(signal, dtype=np.float64))
+    padded = np.zeros((rows.shape[0], n_time), dtype=np.float64)
+    count = min(n_time, rows.shape[1])
+    padded[:, :count] = rows[:, :count]
+    return padded
+
+
 def _sensor_matrix(data: np.ndarray, n_sensors: int, n_time: int, label: str) -> NDArray[np.float64]:
     array = np.asarray(data, dtype=np.float64)
     if array.ndim == 1:

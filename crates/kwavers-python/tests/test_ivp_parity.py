@@ -7,6 +7,8 @@ an initial pressure (Gaussian ball) simulation.
 Thresholds confirmed by canonical_comparison.py with Nyquist fix (2026-03-27):
   correlation > 0.999, max_diff < 1e-4 Pa, amp_ratio in [0.99, 1.01]
 """
+from functools import lru_cache
+
 import numpy as np
 import pytest
 
@@ -34,6 +36,7 @@ pytestmark = pytest.mark.skipif(
 )
 
 
+@lru_cache(maxsize=1)
 def run_ivp_comparison():
     """Run IVP comparison and return aligned sensor data from both simulators."""
     Nx = 64
@@ -89,24 +92,20 @@ def run_ivp_comparison():
     kwa_sim = kw.Simulation(
         grid=kwa_grid, medium=kwa_medium,
         source=kwa_source_obj, sensor=kwa_sensor_obj,
-        solver=kw.SolverType.PSTD, pml_size=pml_size,
+        solver=kw.SolverType.PSTD,
     )
+    kwa_sim.set_pml_size(pml_size)
+    kwa_sim.set_pml_inside(True)
+    kwa_sim.set_pml_alpha(2.0)
     kwa_res = kwa_sim.run(time_steps=Nt, dt=dt)
     kwa_data = np.array(kwa_res.sensor_data)
     if kwa_data.ndim == 1:
         kwa_data = kwa_data.reshape(1, -1)
 
-    # Align: kwa has Nt+1 samples (includes t=0 initial)
-    n_kw = kw_data.shape[1]
-    n_kwa = kwa_data.shape[1]
-    if n_kwa == n_kw + 1:
-        kw_aligned = kw_data[:, 1:]
-        kwa_aligned = kwa_data[:, 1:-1]
-    else:
-        kw_aligned = kw_data[:, 1:]
-        kwa_aligned = kwa_data[:, :-1]
-    n = min(kw_aligned.shape[1], kwa_aligned.shape[1])
-    return kw_aligned[:, :n], kwa_aligned[:, :n]
+    # Both current recorders expose the same Nt samples. Dropping the
+    # first reference sample concealed a one-step timing regression.
+    assert kw_data.shape == kwa_data.shape == (1, Nt)
+    return kw_data, kwa_data
 
 
 @pytest.mark.slow

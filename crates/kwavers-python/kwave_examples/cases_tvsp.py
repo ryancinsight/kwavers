@@ -16,6 +16,7 @@ from kwave_examples.cases import (
     EXAMPLE_GATES,
     ExampleComparison,
     _finish,
+    _pad_time,
     _run_kwave,
     _run_pykwavers,
     _sensor_matrix,
@@ -84,14 +85,6 @@ def _score_array_comparison(
         delay_rejected=not delayed.passed,
         notes=notes,
     )
-
-
-def _pad_time(signal: np.ndarray, n_time: int) -> np.ndarray:
-    rows = np.atleast_2d(np.asarray(signal, dtype=np.float64))
-    padded = np.zeros((rows.shape[0], n_time), dtype=np.float64)
-    count = min(n_time, rows.shape[1])
-    padded[:, :count] = rows[:, :count]
-    return padded
 
 
 def _final_pressure(

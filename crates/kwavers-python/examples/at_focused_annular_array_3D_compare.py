@@ -226,6 +226,7 @@ def run_pykwavers(signal_1d: np.ndarray) -> dict:
     sim = pkw.Simulation(grid, medium, source, sensor, solver=pkw.SolverType.PSTD)
     sim.set_pml_size(PML_SIZE)
     sim.set_pml_inside(True)
+    sim.set_pml_alpha(2.0)
 
     print("  [pykwavers] Running CPU PSTD...")
     t0 = time.perf_counter()
