@@ -20,6 +20,7 @@ use horae::integration::{step_embedded_into, EmbeddedOutputs, StepWorkspace};
 use horae::system::ExplicitSystem;
 use horae::time::{Instant, StepSize};
 use kwavers_core::error::{KwaversError, KwaversResult, PhysicsError};
+use std::cell::Cell;
 
 /// Local error allowed per step, relative to `R` and to `|Ṙ| + √(p0/ρ)`.
 const TOLERANCE: f64 = 1e-8;
@@ -124,8 +125,13 @@ where
         let step = StepSize::new(Time::from_base(self.step)).ok()?;
         let mut next = [0.0; 2];
         let mut error = [0.0; 2];
+        // Start from the accepted knot even after a rejected trial.
+        let trial = TrialSystem {
+            system: &self.system,
+            last: Cell::new(self.current),
+        };
         let taken = step_embedded_into(
-            &self.system,
+            &trial,
             DormandPrince,
             Instant::new(Time::from_base(time)).ok()?,
             step,
@@ -140,10 +146,8 @@ where
         }
         let norm = (error[0] / radius).hypot(error[1] / (velocity.abs() + self.velocity_scale));
         let report = self.controller.assess::<4>(step, norm, 0.0).ok()?;
-        let knot = self
-            .system
-            .knot(taken.end().into_time().into_base(), next)
-            .ok()?;
+        let end = taken.end().into_time().into_base();
+        let knot = trial.knot(end, next).ok()?;
         Some((report, knot))
     }
 }
@@ -225,7 +229,36 @@ where
     }
 }
 
-impl<Model, Drive> ExplicitSystem<f64> for ShellSystem<'_, Model, Drive>
+/// Dormand–Prince evaluates the accepted endpoint again as the first stage
+/// of the next step. Keep one evaluation per trial. Stages can share a time
+/// but have different states, so time alone is never a sufficient key.
+/// The model and drive must be deterministic throughout integration.
+struct TrialSystem<'s, 'a, Model, Drive> {
+    system: &'s ShellSystem<'a, Model, Drive>,
+    last: Cell<Knot>,
+}
+
+impl<Model, Drive> TrialSystem<'_, '_, Model, Drive>
+where
+    Model: EncapsulatedShellModel,
+    Drive: Fn(f64) -> InstantaneousPressure,
+{
+    #[inline]
+    fn knot(&self, time: f64, state: [f64; 2]) -> KwaversResult<Knot> {
+        let last = self.last.get();
+        if last.time.to_bits() == time.to_bits()
+            && last.state[0].to_bits() == state[0].to_bits()
+            && last.state[1].to_bits() == state[1].to_bits()
+        {
+            return Ok(last);
+        }
+        let knot = self.system.knot(time, state)?;
+        self.last.set(knot);
+        Ok(knot)
+    }
+}
+
+impl<Model, Drive> ExplicitSystem<f64> for TrialSystem<'_, '_, Model, Drive>
 where
     Model: EncapsulatedShellModel,
     Drive: Fn(f64) -> InstantaneousPressure,
@@ -240,7 +273,8 @@ where
     ) -> Result<(), Self::Error> {
         let (radius, velocity) = (state[0], state[1]);
         derivative[0] = velocity;
-        derivative[1] = self.acceleration(time.into_time().into_base(), [radius, velocity])?;
+        let knot = self.knot(time.into_time().into_base(), [radius, velocity])?;
+        derivative[1] = knot.acceleration;
         Ok(())
     }
 }
@@ -250,6 +284,35 @@ mod tests {
     use super::super::{ChurchModel, ShellProperties};
     use super::*;
     use crate::acoustics::bubble_dynamics::bubble_state::BubbleParameters;
+
+    #[test]
+    fn trial_reuses_only_identical_evaluations() {
+        let calls = Cell::new(0);
+        let model = ChurchModel::new(BubbleParameters::default(), ShellProperties::lipid_shell());
+        let drive = |_| {
+            calls.set(calls.get() + 1);
+            InstantaneousPressure::from_pascals(0.0)
+        };
+        let integrator = ShellIntegrator::new(&model, drive, 1e-6).unwrap();
+        let start = integrator.current;
+        let trial = TrialSystem {
+            system: &integrator.system,
+            last: Cell::new(start),
+        };
+        let [r, v] = start.state;
+        let initial = calls.get();
+        for (time, state, misses) in [
+            (start.time, [r, v], 0),
+            (1e-9, [r, v], 1),
+            (1e-9, [r, -v], 2),
+            (1e-9, [r, 1.0], 3),
+            (1e-9, [r * 1.01, 1.0], 4),
+            (1e-9, [r * 1.01, 1.0], 4),
+        ] {
+            trial.knot(time, state).unwrap();
+            assert_eq!(calls.get(), initial + misses);
+        }
+    }
 
     #[test]
     fn interpolation_reproduces_a_quintic() {
