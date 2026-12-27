@@ -179,6 +179,7 @@ pub fn encode_shots(
         u_mask: reference_geometry.source.u_mask.clone(),
         u_signal: reference_geometry.source.u_signal.clone(),
         u_mode: reference_geometry.source.u_mode,
+        u_active_components: None,
         u_tone: None,
     };
 
@@ -342,7 +343,8 @@ mod tests {
             u_mask: None,
             u_signal: None,
             u_mode: SourceMode::default(),
-            u_tone: None,
+            u_active_components: None,
+        u_tone: None,
         };
         let mut sensor_mask = Array3::from_elem(dims, false);
         for iy in 2..6 {

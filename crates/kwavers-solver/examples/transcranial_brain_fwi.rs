@@ -164,6 +164,7 @@ fn main() {
             u_mask: None,
             u_signal: None,
             u_mode: SourceMode::default(),
+            u_active_components: None,
             u_tone: None,
         };
         let geometry = FwiGeometry::new(source, sensor_mask.clone());

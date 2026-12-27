@@ -53,6 +53,7 @@ fn test_fwi_pstd_solver_type_accepted_and_produces_nonzero_data() {
         u_mask: None,
         u_signal: None,
         u_mode: SourceMode::default(),
+        u_active_components: None,
         u_tone: None,
     };
 
@@ -118,6 +119,7 @@ fn test_fwi_unsupported_solver_type_returns_error() {
         u_mask: None,
         u_signal: None,
         u_mode: SourceMode::default(),
+        u_active_components: None,
         u_tone: None,
     };
 

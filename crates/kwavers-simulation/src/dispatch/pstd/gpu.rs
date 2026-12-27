@@ -286,6 +286,7 @@ fn sample_gpu_pressure_sources(
         u_mask: req.grid_source.u_mask.clone(),
         u_signal: req.grid_source.u_signal.clone(),
         u_mode: req.grid_source.u_mode,
+        u_active_components: req.grid_source.u_active_components,
         u_tone: req.grid_source.u_tone.clone(),
         ..GridSource::default()
     })

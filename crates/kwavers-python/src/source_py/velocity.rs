@@ -78,7 +78,13 @@ impl Source {
         let source_mode = match mode {
             Some("dirichlet") => "dirichlet".to_string(),
             Some("additive_no_correction") => "additive_no_correction".to_string(),
-            _ => "additive".to_string(),
+            Some("additive") | None => "additive".to_string(),
+            Some(other) => {
+                return Err(PyValueError::new_err(format!(
+                    "Invalid source mode '{}'. Use 'additive', 'additive_no_correction', or 'dirichlet'",
+                    other
+                )));
+            }
         };
         let max_amp = u_signal.iter().fold(0.0_f64, |acc, v| acc.max(v.abs()));
 
@@ -94,6 +100,7 @@ impl Source {
             initial_velocity: None,
             dp0dt: None,
             velocity_signal: Some(u_signal),
+            velocity_active_components: Some([ux.is_some(), uy.is_some(), uz.is_some()]),
             direction: None,
             kwave_array: None,
             elastic_ux_signal_1d: None,
@@ -193,7 +200,13 @@ impl Source {
         let source_mode = match mode {
             Some("dirichlet") => "dirichlet".to_string(),
             Some("additive_no_correction") => "additive_no_correction".to_string(),
-            _ => "additive".to_string(),
+            Some("additive") | None => "additive".to_string(),
+            Some(other) => {
+                return Err(PyValueError::new_err(format!(
+                    "Invalid source mode '{}'. Use 'additive', 'additive_no_correction', or 'dirichlet'",
+                    other
+                )));
+            }
         };
         let max_amp = u_signal.iter().fold(0.0_f64, |acc, v| acc.max(v.abs()));
 
@@ -209,6 +222,7 @@ impl Source {
             initial_velocity: None,
             dp0dt: None,
             velocity_signal: Some(u_signal),
+            velocity_active_components: Some([ux.is_some(), uy.is_some(), uz.is_some()]),
             direction: None,
             kwave_array: None,
             elastic_ux_signal_1d: None,

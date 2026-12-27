@@ -65,6 +65,7 @@ fn engine_trace(c: &[f64], src_cell: usize, recv_cell: usize, nt: usize) -> Vec<
         u_mask: None,
         u_signal: None,
         u_mode: SourceMode::default(),
+        u_active_components: None,
         u_tone: None,
     };
     let mut sensor_mask = Array3::from_elem([nx, 1, 1], false);
