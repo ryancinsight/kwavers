@@ -39,6 +39,7 @@ impl MarmottantModel {
 
     /// Calculate effective surface tension based on Marmottant model
     #[must_use]
+    #[inline]
     pub fn surface_tension(&self, radius: f64) -> f64 {
         let r_b = self.shell.r_buckling;
         let r_r = self.shell.r_rupture;
@@ -78,6 +79,7 @@ impl MarmottantModel {
     /// # Errors
     /// - Returns [`Err`] if an internal constraint is violated.
     ///
+    #[inline(always)]
     pub fn calculate_acceleration(
         &self,
         state: &mut BubbleState,

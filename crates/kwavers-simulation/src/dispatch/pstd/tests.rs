@@ -270,12 +270,14 @@ fn pstd_ivp_p_final_matches_last_recorded_sensor_sample() {
     for (row, idx) in [(0, [8, 8, 8]), (1, [9, 8, 8])] {
         let last_sample = result.sensor_data[[row, nt - 1]];
         assert_eq!(
-            p_final[row], last_sample,
+            p_final[row],
+            last_sample,
             "sensor p_final[{row}] must match sensor_data[{row}, {}]",
             nt - 1
         );
         assert_eq!(
-            p_final_field[idx], last_sample,
+            p_final_field[idx],
+            last_sample,
             "full-grid p_final_field{idx:?} must match sensor_data[{row}, {}]",
             nt - 1
         );
