@@ -130,6 +130,7 @@ def _run_pykwavers(N, dx, c, rho, p_mask, signal, sensor_pos, nt, dt, pml_size=1
     sim = kw.Simulation(grid, medium, source, sensor,
                         solver=solver_map.get(solver, kw.SolverType.FDTD),
                         pml_size=pml_size)
+    sim.set_pml_alpha(2.0)
     result = sim.run(time_steps=nt, dt=dt)
     return result.sensor_data
 
@@ -162,9 +163,9 @@ class TestPlaneWaveParity:
         dt = compute_cfl_dt(dx, c)
         nt = int(6e-6 / dt)
 
-        # Source mask: entire z=0 plane
+        # Source mask: plane just inside the undamped domain
         p_mask = np.zeros((N, N, N))
-        p_mask[:, :, 0] = 1.0
+        p_mask[:, :, pml_size + 1] = 1.0
 
         # Sensor mask: single point at center
         sensor_mask = np.zeros((N, N, N))
@@ -218,7 +219,7 @@ class TestPlaneWaveParity:
         nt = int(6e-6 / dt)
 
         p_mask = np.zeros((N, N, N))
-        p_mask[:, :, 0] = 1.0
+        p_mask[:, :, pml_size + 1] = 1.0
 
         sensor_mask = np.zeros((N, N, N))
         ix, iy, iz = N // 2, N // 2, N // 2
@@ -336,7 +337,7 @@ class TestToneBurstParity:
 
         # Source mask: planar
         p_mask = np.zeros((N, N, N))
-        p_mask[:, :, 0] = 1.0
+        p_mask[:, :, pml_size + 1] = 1.0
 
         # Sensor
         ix, iy, iz = N // 2, N // 2, N // 2
@@ -384,7 +385,7 @@ class TestStabilityParity:
         nt = int(20e-6 / dt)  # Long simulation
 
         p_mask = np.zeros((N, N, N))
-        p_mask[:, :, 0] = 1.0
+        p_mask[:, :, pml_size + 1] = 1.0
 
         ix, iy, iz = N // 2, N // 2, N // 2
         sensor_mask = np.zeros((N, N, N))
@@ -431,29 +432,14 @@ class TestSolverConsistency:
         result = sim.run(time_steps=50, dt=1e-8)
         assert np.max(np.abs(result.sensor_data)) > 0
 
-    @pytest.mark.xfail(
-        reason=(
-            "FDTD (4th-order FD, staggered grid) and PSTD (k-space, spectral) have "
-            "different numerical dispersion and stability envelopes; on a 32-point grid "
-            "with nt=200 the cross-solver correlation is ~0.57, below the 0.80 threshold. "
-            "Individual solver parity against k-Wave reference is the primary validation."
-        ),
-        strict=False,
-    )
     def test_fdtd_vs_pstd_correlated(self):
-        """FDTD and PSTD produce correlated results."""
-        grid = kw.Grid(nx=32, ny=32, nz=32, dx=0.1e-3, dy=0.1e-3, dz=0.1e-3)
-        medium = kw.Medium.homogeneous(1500.0, 1000.0)
-        src = kw.Source.plane_wave(grid, frequency=1e6, amplitude=1e5)
-        sensor = kw.Sensor.point((1.6e-3, 1.6e-3, 1.6e-3))
-
-        sim_fdtd = kw.Simulation(grid, medium, src, sensor, solver=kw.SolverType.FDTD)
-        sim_pstd = kw.Simulation(grid, medium, src, sensor, solver=kw.SolverType.PSTD)
-
-        r_fdtd = sim_fdtd.run(time_steps=200, dt=1e-8)
-        r_pstd = sim_pstd.run(time_steps=200, dt=1e-8)
-
-        metrics = compute_error_metrics(r_fdtd.sensor_data, r_pstd.sensor_data)
+        """Drive the same plane outside the absorbing layer in both solvers."""
+        mask = np.zeros((32, 32, 32))
+        mask[:, :, 7] = 1.0
+        dt = 1e-8
+        signal = 1e5 * np.sin(2 * np.pi * 1e6 * np.arange(200) * dt)
+        args = (32, 1e-4, 1500., 1000., mask, signal, (1.6e-3,) * 3, 200, dt, 6)
+        metrics = compute_error_metrics(_run_pykwavers(*args), _run_pykwavers(*args, solver="pstd"))
         assert metrics["correlation"] > 0.80, (
             f"FDTD-PSTD correlation {metrics['correlation']:.3f} too low"
         )
@@ -819,7 +805,7 @@ class TestHeterogeneousMediumParity:
         
         source = kSource()
         p_mask = np.zeros((N, N, N))
-        p_mask[:, :, 0] = 1.0
+        p_mask[:, :, pml_size + 1] = 1.0
         source.p_mask = p_mask.astype(bool)
         t = np.arange(nt) * dt
         signal = amp * np.sin(2 * np.pi * freq * t)
@@ -854,6 +840,7 @@ class TestHeterogeneousMediumParity:
         sensor_pk = kw.Sensor.point((ix * dx, iy * dx, iz * dx))
         
         sim = kw.Simulation(grid, medium_pk, src, sensor_pk, solver=kw.SolverType.FDTD, pml_size=pml_size)
+        sim.set_pml_alpha(2.0)
         result_pk = sim.run(time_steps=nt, dt=dt)
         p_pk = result_pk.sensor_data
         

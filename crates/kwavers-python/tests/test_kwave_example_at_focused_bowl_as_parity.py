@@ -45,7 +45,6 @@ def _run_example() -> Path:
         cwd=root,
         env=env,
         check=True,
-        capture_output=True,
         text=True,
     )
     return metrics_path

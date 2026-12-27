@@ -467,3 +467,19 @@ def save_text_report(path: Path, header: str, lines: Iterable[str]) -> None:
         handle.write(header.rstrip() + "\n")
         for line in lines:
             handle.write(str(line).rstrip() + "\n")
+
+
+def rectangular_transducer_drive(transducer, pml, steps):
+    """Translate a rectangular-apodized k-Wave transducer into velocity rows.
+
+    The OMP transducer kernel reads ahead in the padded pulse using combined
+    azimuth and elevation delays. Both solvers enumerate active points x first.
+    """
+    active = transducer.active_elements_mask.astype(bool)
+    delays = transducer.delay_mask().T[active.T].astype(np.intp)
+    pulse = transducer.input_signal.ravel()
+    signals = np.zeros((delays.size, steps))
+    for row, delay in zip(signals, delays):
+        samples = pulse[delay : delay + steps]
+        row[:len(samples)] = samples
+    return np.pad(active.astype(float), [(n, n) for n in pml]), signals

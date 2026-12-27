@@ -250,6 +250,7 @@ def run_pykwavers_reference() -> dict[str, np.ndarray | float]:
     sim = pkw.Simulation(grid, medium_pk, source, sensor, solver=pkw.SolverType.PSTD)
     sim.set_pml_size(PML_SIZE)
     sim.set_pml_inside(True)
+    sim.set_pml_alpha(2.0)
 
     start = time.perf_counter()
     result = sim.run(time_steps=int(kgrid.Nt), dt=float(kgrid.dt))

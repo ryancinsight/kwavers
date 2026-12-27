@@ -63,6 +63,7 @@ from kwave.kgrid import kWaveGrid
 from kwave.kmedium import kWaveMedium
 from kwave.ksensor import kSensor
 from kwave.kspaceFirstOrder3D import kspaceFirstOrder3D
+from example_parity_utils import rectangular_transducer_drive
 from kwave.ktransducer import NotATransducer, kWaveTransducerSimple
 from kwave.options.simulation_execution_options import SimulationExecutionOptions
 from kwave.utils.dotdictionary import dotdict
@@ -268,97 +269,9 @@ def run_kwave(kgrid, medium, not_transducer, use_gpu: bool = False) -> dict:
 # ---------------------------------------------------------------------------
 # Step 3 — Build pykwavers source inputs
 # ---------------------------------------------------------------------------
-def build_pkw_source(
-    dt: float, Nt: int, input_signal: np.ndarray, not_transducer
-) -> tuple[np.ndarray, np.ndarray]:
-    """
-    Build the 3D source mask and per-source-point velocity signal matrix
-    for use with pkw.Source.from_velocity_mask_2d().
-
-    TX delay model (Thomenius 1996)
-    --------------------------------
-    Azimuth delays are taken directly from not_transducer.beamforming_delays
-    (integer sample offsets, may be negative; we shift so min → 0).
-
-    Rectangular apodization → uniform weight 1.0 for all elements.
-
-    k-Wave additive velocity source scaling
-    ----------------------------------------
-    kwavers applies 2·c₀·dt/d_axis internally for additive velocity sources
-    (commit caabc640). Do NOT apply the factor here; doing so would double-count
-    it and produce a ~0.6× amplitude deficit relative to k-Wave.
-
-    Source mask layout (full grid, 128×64×64)
-    -----------------------------------------
-    Transducer is at x = PML_X_SIZE = 20 (first active voxel).
-    k-wave 1-indexed position [1, 6, 16] → 0-indexed active-domain [0, 5, 15]:
-        y0_active = round(NY/2 − transducer_width/2) − 1 = 5
-        z0_active = round(NZ/2 − ELEM_LENGTH/2)      − 1 = 15
-    Full-grid position:
-        y0 = y0_active + PML_Y_SIZE = 15
-        z0 = z0_active + PML_Z_SIZE = 25
-
-    Returns
-    -------
-    source_mask : ndarray (TNX, TNY, TNZ) float64, 1 at source voxels
-    ux_signals  : ndarray (n_src, Nt) float64  [m/s]
-    """
-    transducer_width = N_ELEMENTS * ELEM_WIDTH + (N_ELEMENTS - 1) * ELEM_SPACING
-
-    # Active-domain corner (0-indexed).
-    # kWaveTransducerSimple.position uses 1-indexed MATLAB convention:
-    #   tr.position = [1, round(NY/2 - tw/2), round(NZ/2 - EL/2)]
-    # The same arithmetic evaluated in Python yields 0-indexed values that are 1 too high.
-    # Subtracting 1 converts the k-wave 1-indexed position to the correct 0-indexed cell.
-    y0_act = int(np.round(NY / 2 - transducer_width / 2)) - 1
-    z0_act = int(np.round(NZ / 2 - ELEM_LENGTH / 2)) - 1
-
-    # Full-grid coordinates
-    x_src = PML_X_SIZE
-    y0    = y0_act + PML_Y_SIZE
-    z0    = z0_act + PML_Z_SIZE
-
-    # Source mask
-    source_mask = np.zeros((TNX, TNY, TNZ), dtype=np.float64)
-    for i in range(N_ELEMENTS):
-        ys = y0 + i * (ELEM_WIDTH + ELEM_SPACING)
-        source_mask[x_src, ys : ys + ELEM_WIDTH, z0 : z0 + ELEM_LENGTH] = 1.0
-    n_src = int(source_mask.sum())   # 32 × 1 × 12 = 384
-
-    # Azimuth TX delays (samples, non-negative)
-    az_delays     = not_transducer.beamforming_delays   # (N_ELEMENTS,) int
-    az_offset     = int(-az_delays.min())               # shift so min = 0
-    az_delays_abs = az_delays + az_offset               # non-negative
-
-    # Build per-source-point signals
-    # Rectangular apodization: weight = 1.0 for all elements.
-    # kwavers applies 2*c0*dt/dx internally; no manual scaling here.
-    input_1d  = np.asarray(input_signal).ravel()
-    L         = len(input_1d)
-    max_delay = int(az_delays_abs.max())
-    base_pad  = np.zeros(L + max_delay)
-    base_pad[:L] = input_1d
-
-    ux_signals = np.zeros((n_src, Nt), dtype=np.float64)
-    p = 0
-    for i in range(N_ELEMENTS):
-        az_d = int(az_delays_abs[i])
-        w = 1.0
-        for _yw in range(ELEM_WIDTH):
-            for _j in range(ELEM_LENGTH):
-                end     = min(az_d + L, Nt)
-                src_end = end - az_d
-                if src_end > 0:
-                    ux_signals[p, az_d:end] = base_pad[:src_end] * w
-                p += 1
-
-    return source_mask, ux_signals
-
-
-# ---------------------------------------------------------------------------
 # Step 4 — pykwavers simulation (CPU PSTD, with caching)
 # ---------------------------------------------------------------------------
-def run_pykwavers(dt: float, Nt: int, input_signal: np.ndarray, not_transducer) -> dict:
+def run_pykwavers(dt: float, Nt: int, drive) -> dict:
     """
     Run pykwavers CPU PSTD and return p_rms / p_max as (NX, NY) images [Pa].
 
@@ -379,7 +292,7 @@ def run_pykwavers(dt: float, Nt: int, input_signal: np.ndarray, not_transducer) 
         }
 
     print("  [pykwavers] Building source inputs...")
-    source_mask, ux_signals = build_pkw_source(dt, Nt, input_signal, not_transducer)
+    source_mask, ux_signals = drive
 
     # Sensor: xy-midplane in the active domain (full-grid coordinates)
     sensor_mask_pkw = np.zeros((TNX, TNY, TNZ), dtype=bool)
@@ -404,7 +317,7 @@ def run_pykwavers(dt: float, Nt: int, input_signal: np.ndarray, not_transducer) 
         nonlinearity=nl_full,
     )
 
-    source = pkw.Source.from_velocity_mask_2d(source_mask, ux=ux_signals, mode="additive")
+    source = pkw.Source.from_velocity_mask_2d(source_mask, ux=ux_signals, mode="additive_no_correction")
     sensor = pkw.Sensor.from_mask(sensor_mask_pkw)
 
     sim = pkw.Simulation(grid, medium, source, sensor, solver=pkw.SolverType.PSTD)
@@ -426,7 +339,7 @@ def run_pykwavers(dt: float, Nt: int, input_signal: np.ndarray, not_transducer) 
 
     # Compute statistics over time axis
     p_rms_flat = np.sqrt(np.mean(sd ** 2, axis=1))   # (NX*NY,)
-    p_max_flat = np.max(np.abs(sd), axis=1)           # (NX*NY,)
+    p_max_flat = np.max(sd, axis=1)           # (NX*NY,)
 
     # SensorRecorder iterates sensor voxels in Fortran (MATLAB-compatible) order
     # — x fastest, then y, then z. For a slab at fixed iz the flat index is
@@ -610,6 +523,7 @@ def main() -> None:
 
     # --- k-wave-python reference ---
     print("\n[2/3] k-wave-python reference...")
+    drive = rectangular_transducer_drive(not_transducer, (PML_X_SIZE, PML_Y_SIZE, PML_Z_SIZE), kgrid.Nt)
     kw = run_kwave(kgrid, medium, not_transducer, use_gpu=args.gpu)
     print(f"  p_rms peak  = {kw['p_rms'].max() * 1e-6:.4f} MPa")
     print(f"  p_max peak  = {kw['p_max'].max() * 1e-6:.4f} MPa")
@@ -617,7 +531,7 @@ def main() -> None:
 
     # --- pykwavers ---
     print("\n[3/3] pykwavers (CPU PSTD)...")
-    pkw_res = run_pykwavers(kgrid.dt, kgrid.Nt, input_signal, not_transducer)
+    pkw_res = run_pykwavers(kgrid.dt, kgrid.Nt, drive)
     print(f"  p_rms peak  = {pkw_res['p_rms'].max() * 1e-6:.4f} MPa")
     print(f"  p_max peak  = {pkw_res['p_max'].max() * 1e-6:.4f} MPa")
     print(f"  runtime     = {pkw_res['runtime_s']:.1f} s")

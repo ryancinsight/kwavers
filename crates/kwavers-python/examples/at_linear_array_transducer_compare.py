@@ -174,7 +174,7 @@ def run_kwave_reference() -> dict[str, np.ndarray | float]:
         data_cast="single",
         save_to_disk=True,
     )
-    exec_opts = SimulationExecutionOptions(is_gpu_simulation=True)
+    exec_opts = SimulationExecutionOptions(is_gpu_simulation=False)
 
     start = time.perf_counter()
     sensor_data = kspaceFirstOrder3D(
@@ -217,6 +217,7 @@ def run_pykwavers_reference() -> dict[str, np.ndarray | float]:
     sim = pkw.Simulation(grid, medium, source, sensor, solver=pkw.SolverType.PSTD)
     sim.set_pml_size(PML_SIZE)
     sim.set_pml_inside(False)
+    sim.set_pml_alpha(2.0)
     sim.set_compatibility_mode(COMPATIBILITY_MODE)
 
     start = time.perf_counter()

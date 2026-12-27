@@ -77,7 +77,7 @@ def run_absorption_comparison():
     # k-Wave
     kw_source_obj = kSource()
     kw_source_obj.p_mask = src_mask
-    kw_source_obj.p = input_signal.reshape(1, -1)
+    kw_source_obj.p = input_signal.copy().reshape(1, -1)
     kw_source_obj.p_mode = "additive"
     kw_sensor_obj = kSensor(sen_mask)
     kw_sensor_obj.record = ["p"]

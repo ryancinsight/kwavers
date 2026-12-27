@@ -337,7 +337,7 @@ class TestExampleMultiFrequency:
         signal = 1e5 * np.sin(2 * np.pi * freq * t)
 
         p_mask = np.zeros((N, N, N))
-        p_mask[:, :, 0] = 1.0
+        p_mask[:, :, pml_size + 1] = 1.0
 
         ix, iy, iz = N // 2, N // 2, N // 2
         sensor_mask = np.zeros((N, N, N))
@@ -363,6 +363,7 @@ class TestExampleMultiFrequency:
         source_pk = kw.Source.from_mask(p_mask, signal, frequency=freq)
         sensor_pk = kw.Sensor.point(sensor_pos)
         sim = kw.Simulation(grid_pk, medium_pk, source_pk, sensor_pk, pml_size=pml_size)
+        sim.set_pml_alpha(2.0)
         p_pk = sim.run(time_steps=nt, dt=dt).sensor_data
 
         assert np.max(np.abs(p_kw)) > 0
@@ -715,44 +716,18 @@ class TestExampleTransducerArray2D:
         
         p_kw = np.vstack([p_kw_sorted[kw_pos_by_lin[lin]] for lin in desired_lin_f])
         
-        # --- pykwavers run with TransducerArray2D ---
-        # Create 3D grid (thin slab for quasi-2D)
-        grid_pk = kw.Grid(nx=N, ny=N, nz=2, dx=dx, dy=dx, dz=dx)
+        # Compare the same 2D domain and map both Fortran-ordered masks
+        # to detector order. A two-slice slab introduces out-of-plane loss.
+        grid_pk = kw.Grid(nx=N, ny=N, nz=1, dx=dx, dy=dx, dz=dx)
         medium_pk = kw.Medium.homogeneous(sound_speed=c, density=rho)
-        
-        # Source
-        source_mask_3d = np.zeros((N, N, 2), dtype=np.float64)
-        source_mask_3d[:, :, 0] = source_mask_2d
-        source_mask_3d[:, :, 1] = source_mask_2d
-        source_pk = kw.Source.from_mask(source_mask_3d, signal.astype(np.float64), frequency=freq)
-        
-        # Sensor
-        sensor_mask_3d = np.zeros((N, N, 2), dtype=bool)
-        for ix, iy in sensor_indices:
-            sensor_mask_3d[ix, iy, 0] = True
-            sensor_mask_3d[ix, iy, 1] = True
-        
-        sensor_pk = kw.Sensor.from_mask(sensor_mask_3d)
-        
-        sim_pk = kw.Simulation(
-            grid_pk,
-            medium_pk,
-            source_pk,
-            sensor_pk,
-            solver=kw.SolverType.FDTD,
-            pml_size=pml_size,
-        )
-        result_pk = sim_pk.run(time_steps=nt, dt=dt)
-        p_pk_raw = np.asarray(result_pk.sensor_data)
-        
-        # Average z-slices per detector
-        if p_pk_raw.ndim == 2 and p_pk_raw.shape[0] == 2 * num_detectors:
-            p_pk = np.zeros((num_detectors, p_pk_raw.shape[1]))
-            for d in range(num_detectors):
-                p_pk[d] = 0.5 * (p_pk_raw[2 * d] + p_pk_raw[2 * d + 1])
-        else:
-            p_pk = p_pk_raw[:num_detectors]
-        
+        source_pk = kw.Source.from_mask(source_mask_2d[:, :, None], signal, frequency=freq)
+        sensor_pk = kw.Sensor.from_mask(sensor_mask_kw[:, :, None])
+        sim_pk = kw.Simulation(grid_pk, medium_pk, source_pk, sensor_pk,
+                               solver=kw.SolverType.PSTD, pml_size=pml_size)
+        sim_pk.set_pml_alpha(2.0)
+        p_pk_raw = np.asarray(sim_pk.run(time_steps=nt, dt=dt).sensor_data)
+        p_pk = p_pk_raw[[kw_pos_by_lin[lin] for lin in desired_lin_f]]
+
         # --- Validation ---
         assert p_kw.shape == p_pk.shape, f"Shape mismatch: {p_kw.shape} vs {p_pk.shape}"
         assert np.all(np.isfinite(p_kw))
@@ -1239,7 +1214,7 @@ class TestExampleAbsorbingMedium:
         medium_pk = kw.Medium.homogeneous(
             sound_speed=c,
             density=rho,
-            alpha_coeff=alpha_coeff,
+            absorption=alpha_coeff,
             alpha_power=alpha_power
         )
         source_pk = kw.Source.from_mask(p_mask, signal, frequency=freq)

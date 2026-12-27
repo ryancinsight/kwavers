@@ -15,6 +15,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 
 from example_parity_utils import (
+    rectangular_transducer_drive,
     DEFAULT_OUTPUT_DIR,
     bootstrap_example_paths,
     compute_trace_metrics,
@@ -59,7 +60,7 @@ TONE_BURST_CYCLES = 5
 
 FIGURE_PATH = DEFAULT_OUTPUT_DIR / "us_defining_transducer_compare.png"
 METRICS_PATH = DEFAULT_OUTPUT_DIR / "us_defining_transducer_metrics.txt"
-CACHE_VERSION = 2
+CACHE_VERSION = 3
 TRACE_THRESHOLDS = {
     "pearson_r": 0.90,
     "rms_ratio_min": 0.80,
@@ -170,36 +171,14 @@ def run_kwave_reference(use_gpu: bool, *, use_cache: bool = True) -> dict:
 def build_pykwavers_inputs(dt: float, input_signal: np.ndarray, n_steps: int):
     """Construct pykwavers source/sensor inputs matching the k-wave transducer example."""
     grid = pkw.Grid(TOTAL_NX, TOTAL_NY, TOTAL_NZ, DX, DY, DZ)
-    medium = pkw.Medium.homogeneous(sound_speed=SOUND_SPEED, density=DENSITY)
+    medium = pkw.Medium.homogeneous(sound_speed=SOUND_SPEED, density=DENSITY, absorption=0.75, nonlinearity=6.0)
 
-    active_mask = np.zeros(72, dtype=bool)
-    active_mask[21:52] = True
-    active_indices = np.where(active_mask)[0]
-
-    focus_distance = 20e-3
-    elevation_focus_distance = 19e-3
-    element_length = 12
-    element_pitch = DY
-    element_index_az = np.arange(-(len(active_indices) - 1) / 2, (len(active_indices) + 1) / 2)
-    az_delays_s = (focus_distance / SOUND_SPEED) * (
-        1 - np.sqrt(1 + (element_index_az * element_pitch / focus_distance) ** 2)
+    grid_kw, _, transducer, _, pulse = build_kwave_configuration()
+    np.testing.assert_array_equal(input_signal.ravel(), pulse.ravel())
+    assert grid_kw.dt == dt
+    source_mask, ux = rectangular_transducer_drive(
+        transducer, (PML_X_SIZE, PML_Y_SIZE, PML_Z_SIZE), n_steps
     )
-    az_delays = -np.round(az_delays_s / dt).astype(int)
-
-    elev_index = np.arange(-(element_length - 1) / 2, (element_length + 1) / 2)
-    elev_delays_s = (
-        elevation_focus_distance
-        - np.sqrt((elev_index * DZ) ** 2 + elevation_focus_distance**2)
-    ) / SOUND_SPEED
-    elev_delays = -np.round(elev_delays_s / dt).astype(int)
-
-    total_delays = np.zeros(len(active_indices) * element_length, dtype=int)
-    for el_idx in range(len(active_indices)):
-        for ev_idx in range(element_length):
-            total_delays[el_idx * element_length + ev_idx] = az_delays[el_idx] + elev_delays[ev_idx]
-    total_delays -= int(total_delays.min())
-
-    source_mask = np.zeros((TOTAL_NX, TOTAL_NY, TOTAL_NZ), dtype=np.float64)
     sensor_mask = np.zeros((TOTAL_NX, TOTAL_NY, TOTAL_NZ), dtype=bool)
     sensor_positions = [
         (NX // 4 + PML_X_SIZE, NY // 2 + PML_Y_SIZE, NZ // 2 + PML_Z_SIZE),
@@ -209,41 +188,7 @@ def build_pykwavers_inputs(dt: float, input_signal: np.ndarray, n_steps: int):
     for pos in sensor_positions:
         sensor_mask[pos] = True
 
-    offset_x = PML_X_SIZE
-    offset_y = int(NY / 2 - NX // 2) - 1 + PML_Y_SIZE
-    offset_z = int(NZ / 2 - element_length // 2) - 1 + PML_Z_SIZE
-
-    # k-Wave's NotATransducer internally prepends stored_appended_zeros = max_delay zeros
-    # to the input_signal (input_signal property in ktransducer.py).  This shifts the
-    # entire injection by max_delay steps so that every element has "room" to read ahead.
-    # Injection rule: at step t, element with delay d injects padded_signal[t + d].
-    # Center (delay=0): injects original_signal[0] at t = max_delay.
-    # Outer (delay=8): injects original_signal[0] at t = max_delay - 8 = 1.
-    # We replicate this exactly:
-    max_delay = int(total_delays.max())
-    padded_signal = np.concatenate([np.zeros(max_delay), input_signal.ravel()])
-
-    ux = np.zeros((len(active_indices) * element_length, n_steps), dtype=np.float64)
-
-    # kwavers applies 2*c0*dt/dx internally for additive velocity sources
-    # (commit caabc640). Do NOT apply the factor here.
-
-    point_index = 0
-    for global_el in active_indices:
-        for elev_idx in range(element_length):
-            iy = offset_y + global_el
-            iz = offset_z + elev_idx
-            source_mask[offset_x, iy, iz] = 1.0
-            delay = total_delays[point_index]
-            # Read-ahead injection: at step t, inject padded_signal[t + delay].
-            # Larger delay = reads further ahead = fires original signal EARLIER.
-            n_inj = min(padded_signal.size - delay, n_steps)
-            if n_inj > 0:
-                ux[point_index, :n_inj] = padded_signal[delay : delay + n_inj]
-            point_index += 1
-
-    # Use additive mode to match k-Wave's NotATransducer source injection semantics.
-    source = pkw.Source.from_velocity_mask_2d(source_mask, ux=ux, mode="additive")
+    source = pkw.Source.from_velocity_mask_2d(source_mask, ux=ux, mode="additive_no_correction")
     sensor = pkw.Sensor.from_mask(sensor_mask)
     return grid, medium, source, sensor
 def run_pykwavers(dt: float, input_signal: np.ndarray, n_steps: int, *, use_cache: bool = True) -> dict:
@@ -265,6 +210,10 @@ def run_pykwavers(dt: float, input_signal: np.ndarray, n_steps: int, *, use_cach
     sim = pkw.Simulation(grid, medium, source, sensor, solver=pkw.SolverType.PSTD)
     sim.set_pml_size_xyz(PML_X_SIZE, PML_Y_SIZE, PML_Z_SIZE)
     sim.set_pml_inside(True)
+    sim.set_pml_alpha(2.0)
+    sim.set_alpha_coeff(0.75)
+    sim.set_alpha_power(1.5)
+    sim.set_nonlinear(True)
     result = sim.run(time_steps=n_steps, dt=dt)
     elapsed = time.perf_counter() - start
     pressure = normalize_sensor_matrix(np.asarray(result.sensor_data))

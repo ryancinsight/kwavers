@@ -83,12 +83,12 @@ def run_heterogeneous_comparison():
     # k-Wave
     kw_source_obj = kSource()
     kw_source_obj.p_mask = src_mask
-    kw_source_obj.p = input_signal.reshape(1, -1)
+    kw_source_obj.p = input_signal.copy().reshape(1, -1)
     kw_source_obj.p_mode = "additive"
     kw_sensor_obj = kSensor(sen_mask)
     kw_sensor_obj.record = ["p"]
     kw_res = kspaceFirstOrder3D(
-        medium=kWaveMedium(sound_speed=c_arr, density=rho_arr),
+        medium=kWaveMedium(sound_speed=c_arr.copy(), density=rho_arr.copy()),
         kgrid=kw_grid,
         source=kw_source_obj,
         sensor=kw_sensor_obj,

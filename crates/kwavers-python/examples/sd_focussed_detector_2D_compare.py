@@ -206,7 +206,7 @@ def run_kwave_reference(source_tag: str, source_offset_y: int) -> dict[str, np.n
 
     input_filename = f"sd_focussed_detector_2D_{source_tag}.h5"
     simulation_options = SimulationOptions(
-        pml_inside=True,
+        pml_inside=False,
         pml_size=Vector(list(PML_SIZE)),
         smooth_p0=False,
         save_to_disk=True,
@@ -277,6 +277,7 @@ def run_pykwavers_reference(source_tag: str, source_offset_y: int) -> dict[str, 
     sim = pkw.Simulation(grid, medium_pk, source_pk, sensor_pk, solver=pkw.SolverType.PSTD)
     sim.set_pml_size(PML_SIZE[0])
     sim.set_pml_inside(True)
+    sim.set_pml_alpha(2.0)
 
     start = time.perf_counter()
     result = sim.run(time_steps=int(kgrid.Nt), dt=float(kgrid.dt))

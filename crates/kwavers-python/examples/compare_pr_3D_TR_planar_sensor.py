@@ -284,6 +284,7 @@ def run_pykwavers_reference() -> dict[str, np.ndarray | float]:
         pml_size=pml_size[0],
     )
     sim.set_pml_inside(True)
+    sim.set_pml_alpha(2.0)
 
     start = time.perf_counter()
     result = sim.run(time_steps=int(kgrid.Nt), dt=float(kgrid.dt))

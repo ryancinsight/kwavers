@@ -224,7 +224,7 @@ def run_kwave(src_tag: str,
 
     source       = kSource()
     source.p_mask = src_mask
-    source.p      = signal_1d.reshape(1, -1)   # (1, Nt) — k-wave expects 2-D
+    source.p      = signal_1d.copy().reshape(1, -1)   # (1, Nt) — k-wave expects 2-D
 
     sensor = kSensor(bowl_mask_bool.astype(np.int32))
 
@@ -287,6 +287,7 @@ def run_pykwavers(src_tag: str,
     sim = pkw.Simulation(grid, medium, source, sensor, solver=pkw.SolverType.PSTD)
     sim.set_pml_size(PML_SIZE)
     sim.set_pml_inside(True)
+    sim.set_pml_alpha(2.0)
 
     print(f"  [pykwavers {src_tag}] Running...")
     t0 = time.perf_counter()
