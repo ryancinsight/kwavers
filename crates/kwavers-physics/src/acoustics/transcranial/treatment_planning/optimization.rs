@@ -4,7 +4,7 @@ use super::planner::TreatmentPlanner;
 use super::types::{
     TranscranialTargetVolume, TranscranialTransducerSpecification, TransducerSetup,
 };
-use crate::transcranial::aberration_correction::TranscranialAberrationCorrection;
+use crate::acoustics::transcranial::aberration_correction::TranscranialAberrationCorrection;
 use kwavers_core::constants::numerical::TWO_PI;
 use kwavers_core::error::{KwaversError, KwaversResult};
 

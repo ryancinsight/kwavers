@@ -219,7 +219,7 @@ impl CollectiveEffects {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::bubble_dynamics::bubble_state::BubbleParameters;
+    use crate::acoustics::bubble_dynamics::bubble_state::BubbleParameters;
     use kwavers_core::constants::fundamental::DENSITY_WATER_NOMINAL;
 
     #[test]

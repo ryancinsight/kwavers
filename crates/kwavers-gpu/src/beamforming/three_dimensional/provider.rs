@@ -231,7 +231,7 @@ fn uniform(binding: u32) -> wgpu::BindGroupLayoutEntry {
 mod tests {
     use super::WgpuBeamformingProvider;
     use kwavers_analysis::signal_processing::beamforming::three_dimensional::{
-        delay_and_sum_cpu_reference, Beamforming3dApodizationWindow, BeamformingAlgorithm3D,
+        delay_and_sum_cpu, Beamforming3dApodizationWindow, BeamformingAlgorithm3D,
         BeamformingConfig3D, BeamformingProcessor3D,
     };
     use leto::Array4;
@@ -255,9 +255,8 @@ mod tests {
             }
         }
 
-        let cpu =
-            delay_and_sum_cpu_reference(&rf, &config, &Beamforming3dApodizationWindow::Rectangular)
-                .expect("CPU DAS reference must accept the deterministic fixture");
+        let cpu = delay_and_sum_cpu(&rf, &config, &Beamforming3dApodizationWindow::Rectangular)
+            .expect("CPU DAS reference must accept the deterministic fixture");
 
         let Ok(provider) = WgpuBeamformingProvider::new() else {
             return;
@@ -331,9 +330,8 @@ mod tests {
                 }
             }
         }
-        let cpu =
-            delay_and_sum_cpu_reference(&rf, &config, &Beamforming3dApodizationWindow::Rectangular)
-                .expect("CPU reference");
+        let cpu = delay_and_sum_cpu(&rf, &config, &Beamforming3dApodizationWindow::Rectangular)
+            .expect("CPU reference");
         let provider = WgpuBeamformingProvider::new().expect("physical GPU required");
         let mut processor = BeamformingProcessor3D::with_provider(config, provider)
             .expect("production WGPU processor");

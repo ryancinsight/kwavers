@@ -1,6 +1,6 @@
 use super::config::{CavitationCouplingConfig, CavitationCouplingType};
 use crate::inverse::pinn::ml::physics::PinnCouplingInterface;
-use kwavers_physics::bubble_dynamics::{BubbleState, KellerMiksisModel};
+use kwavers_physics::acoustics::bubble_dynamics::{BubbleState, KellerMiksisModel};
 
 /// Cavitation coupled physics domain.
 pub struct CavitationCoupledDomain<B: coeus_ops::BackendOps<f32> + coeus_ops::CpuBackend + Default>

@@ -1,6 +1,6 @@
 //! Erosion pattern analysis and cavitation intensity
 
-use crate::bubble_dynamics::bubble_field::BubbleStateFields;
+use crate::acoustics::bubble_dynamics::bubble_field::BubbleStateFields;
 use kwavers_core::constants::cavitation::IMPACT_ENERGY_COEFFICIENT;
 use leto::Array3;
 

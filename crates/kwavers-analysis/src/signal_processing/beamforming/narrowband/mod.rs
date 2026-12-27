@@ -254,7 +254,7 @@ mod tests {
         let steering =
             NarrowbandSteering::new(positions, SOUND_SPEED_WATER_SIM).expect("steering init");
         assert_eq!(steering.num_sensors(), 2);
-        assert_eq!(steering.sound_speed_m_per_s(), SOUND_SPEED_WATER_SIM);
+        assert_eq!(steering.sound_speed().into_base(), SOUND_SPEED_WATER_SIM);
     }
 
     #[test]

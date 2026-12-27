@@ -47,7 +47,7 @@ fn westervelt_step(c: &mut Criterion) {
 }
 /// Measure one complete warm step from the same nonzero periodic pressure state.
 fn spectral_step(c: &mut Criterion) {
-    use kwavers_physics::traits::AcousticWaveModel;
+    use kwavers_physics::AcousticWaveModel;
     use kwavers_solver::forward::nonlinear::westervelt_spectral::WesterveltWave;
     use kwavers_source::NullSource;
     use leto::Array4;

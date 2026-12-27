@@ -8,7 +8,7 @@
 use kwavers_core::error::KwaversResult;
 use leto::{Array1, Array2};
 
-use crate::phase_modulation::phase_shifting::core::{
+use crate::acoustics::analytical::patterns::phase_shifting::core::{
     calculate_wavelength, wrap_phase, MAX_FOCAL_POINTS, MIN_FOCAL_DISTANCE,
 };
 use kwavers_core::constants::numerical::TWO_PI;

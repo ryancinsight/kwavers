@@ -242,7 +242,7 @@ fn congestion_field_pulls_components_to_quiet_regions() {
     };
     let mut comps = vec![comp(0, "U1", 6.0, 10.0)];
     let params = AnnealParams {
-        steps: 6_000,
+        steps: 20_000,
         ..Default::default()
     };
     anneal_fn(&mut comps, &lib, &cfg, &[0], &params, Some(&cg));

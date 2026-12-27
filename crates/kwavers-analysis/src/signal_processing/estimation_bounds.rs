@@ -24,6 +24,7 @@ fn all_positive(values: &[f64]) -> bool {
 }
 
 use core::f64::consts::PI;
+use tyche_core::{Bootstrap, Seed, SplitMix64};
 
 /// CRLB on the **variance** of a time-delay (jitter) estimate from
 /// cross-correlation of narrowband signals in additive white noise.
@@ -144,17 +145,6 @@ pub struct BootstrapCi {
     pub upper: f64,
 }
 
-/// One `splitmix64` step — a small, fully-deterministic PRNG so bootstrap CIs
-/// are reproducible from a seed (no global RNG state, no `rand` dependency).
-#[inline]
-fn splitmix64(state: &mut u64) -> u64 {
-    *state = state.wrapping_add(0x9E37_79B9_7F4A_7C15);
-    let mut z = *state;
-    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-    z ^ (z >> 31)
-}
-
 /// The `q`-quantile (`q ∈ [0, 1]`) of `sorted` (ascending) by linear
 /// interpolation between order statistics.
 #[inline]
@@ -206,12 +196,13 @@ pub fn bootstrap_ci_mean(
         });
     }
 
-    let mut state = seed ^ 0xD1B5_4A32_D192_ED03; // de-bias all-zero seeds
+    let bootstrap = Bootstrap::<SplitMix64>::new(n, n).ok()?;
+    let seed = Seed::new(seed);
     let mut means = Vec::with_capacity(n_resamples);
-    for _ in 0..n_resamples {
+    for replicate in (0..n_resamples).zip(0_u64..).map(|(_, r)| r) {
         let mut acc = 0.0;
-        for _ in 0..n {
-            let idx = (splitmix64(&mut state) % n as u64) as usize;
+        for draw in (0..n).zip(0_u64..).map(|(_, d)| d) {
+            let idx = bootstrap.at(seed, replicate, draw);
             acc += samples[idx];
         }
         means.push(acc / n as f64);

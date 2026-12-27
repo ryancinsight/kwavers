@@ -12,4 +12,4 @@ pub use multi_frequency::MultiFrequencyConfig;
 pub use wave_model::NonlinearWave;
 
 // Re-export commonly used items
-pub use crate::traits::AcousticWaveModel;
+pub use crate::acoustics::traits::AcousticWaveModel;

@@ -731,7 +731,7 @@ fn westervelt_pressure_history_needs_no_step_allocations() {
 /// lossless linear medium the leapfrog amplitude obeys a scalar recurrence.
 #[test]
 fn spectral_westervelt_warm_steps_reuse_storage_and_propagate_a_mode() {
-    use kwavers_physics::traits::AcousticWaveModel;
+    use kwavers_physics::AcousticWaveModel;
     use kwavers_solver::forward::nonlinear::westervelt_spectral::WesterveltWave;
     use kwavers_source::NullSource;
     use leto::Array4;

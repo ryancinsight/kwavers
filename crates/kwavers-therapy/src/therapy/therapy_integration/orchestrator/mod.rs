@@ -28,9 +28,9 @@
 use crate::therapy::lithotripsy::LithotripsySimulator;
 use kwavers_grid::Grid;
 use kwavers_medium::Medium;
-use kwavers_physics::cavitation_control::FeedbackController;
+use kwavers_physics::acoustics::bubble_dynamics::cavitation_control::FeedbackController;
+use kwavers_physics::acoustics::transcranial::TranscranialAberrationCorrection;
 use kwavers_physics::chemistry::ChemicalModel;
-use kwavers_physics::transcranial::TranscranialAberrationCorrection;
 use kwavers_simulation::imaging::ceus::ContrastEnhancedUltrasound;
 
 use super::acoustic::AcousticWaveSolver;

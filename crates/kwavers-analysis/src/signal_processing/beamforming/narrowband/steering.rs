@@ -28,6 +28,7 @@
 //!
 //! This file provides explicit, jargon-aligned helpers to avoid silent convention mismatches.
 
+use aequitas::systems::si::quantities::Velocity;
 use eunomia::Complex64;
 use kwavers_core::constants::numerical::TWO_PI;
 use kwavers_core::error::{KwaversError, KwaversResult};
@@ -100,10 +101,10 @@ impl NarrowbandSteering {
         self.sensor_positions_m.len()
     }
 
-    /// Speed of sound used for TOF calculations (m/s).
+    /// Speed of sound used for TOF calculations.
     #[must_use]
-    pub fn sound_speed_m_per_s(&self) -> f64 {
-        self.sound_speed_m_per_s
+    pub fn sound_speed(&self) -> Velocity {
+        Velocity::from_base(self.sound_speed_m_per_s)
     }
 
     /// Compute absolute propagation delays `τ_i(p)` (seconds) for a candidate point.
