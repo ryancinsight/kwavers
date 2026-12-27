@@ -79,7 +79,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: ["julia"]
+        group: ["focused", "sensors", "transducers"]
     timeout-minutes: 90
     env:
       KWAVERS_RUN_SLOW: "1"
@@ -204,6 +204,9 @@ jobs:
         run: |
           julia -e 'using Pkg; Pkg.add([PackageSpec(name="JSON",version="1.5.0"), PackageSpec(name="DelimitedFiles",version="1.9.1")])'
           julia --project=external/k-wave-julia/KWave.jl -e 'using Pkg; Pkg.instantiate(); using KWave, JSON, DelimitedFiles'
-      - name: Execute nonvisual upstream Julia examples
+      - name: Compare six independent Julia runs
         if: matrix.group == 'julia'
+        run: /usr/bin/time -f "elapsed=%e peak_KiB=%M" python crates/kwavers-python/examples/_run_julia_parity_sweep.py
+      - name: Execute nonvisual upstream Julia examples
+        if: matrix.group == 'julia' && github.event_name != 'push'
         run: /usr/bin/time -f "elapsed=%e peak_KiB=%M" python crates/kwavers-python/tests/run_julia_examples.py

@@ -107,7 +107,7 @@ PYKWAVERS_CACHE = {
     "off_axis": DEFAULT_OUTPUT_DIR / "sd_focussed_detector_2D_pykwavers_off_axis.npz",
 }
 
-CACHE_VERSION = 1
+CACHE_VERSION = 2
 REFRESH_CACHE = os.getenv("KWAVERS_REFRESH_CACHE", "0") == "1"
 
 
@@ -174,14 +174,10 @@ def _align_traces(
     kw_time = np.asarray(kw_time, dtype=np.float64).ravel()
     py_time = np.asarray(py_time, dtype=np.float64).ravel()
 
-    if kw_trace.size > 1 and py_trace.size > 1:
-        kw_trace = kw_trace[1:]
-        py_trace = py_trace[:-1]
-        kw_time = kw_time[1:]
-        py_time = py_time[:-1]
-
-    n = min(kw_trace.size, py_trace.size, kw_time.size, py_time.size)
-    return kw_trace[:n], py_trace[:n], kw_time[:n], py_time[:n]
+    if not (kw_trace.size == py_trace.size == kw_time.size == py_time.size):
+        raise ValueError("Detector histories must cover the same steps")
+    np.testing.assert_allclose(kw_time, py_time, rtol=1e-12, atol=1e-15)
+    return kw_trace, py_trace, kw_time, py_time
 
 
 def run_kwave_reference(source_tag: str, source_offset_y: int) -> dict[str, np.ndarray | float]:

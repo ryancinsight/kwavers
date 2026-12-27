@@ -39,7 +39,6 @@ def _run_example() -> Path:
     metrics_path = root / "examples" / "output" / "at_focused_bowl_AS_metrics.txt"
     env = os.environ.copy()
     env["KWAVERS_RUN_SLOW"] = "1"
-    env["PYKWAVERS_EXTENSION_PATH"] = str(root / "target" / "maturin" / "pykwavers.dll")
     subprocess.run(
         [sys.executable, str(script), "--no-cache"],
         cwd=root,
