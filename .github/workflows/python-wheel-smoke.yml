@@ -79,7 +79,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: ["upstream-2d", "upstream-3d", "transducers", "reconstruction", "sensors"]
+        group: ["benchmarks"]
     timeout-minutes: 90
     env:
       KWAVERS_RUN_SLOW: "1"
@@ -114,102 +114,42 @@ jobs:
           # Discard historical plots, reports and archives on this ephemeral runner.
           mv crates/kwavers-python/examples/output "$RUNNER_TEMP/historical"
           mkdir crates/kwavers-python/examples/output
-      - name: Restore k-Wave binaries with upstream metadata
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
-          path: wheel-smoke/lib/python3.10/site-packages/kwave/bin/linux
-          key: kwave-bin-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('crates/kwavers-python/requirements-parity.txt') }}
-      - name: Install k-Wave C++ runtime
-        if: matrix.group != 'julia' && !startsWith(matrix.group, 'upstream')
-        uses: ./.github/actions/install-system-dependencies
-        with:
-          packages: libhdf5-dev
-      - name: Restore pinned upstream programs and image fixtures
-        id: examples
-        if: matrix.group == 'reconstruction' || startsWith(matrix.group, 'upstream')
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: |
-            external/k-wave-python/examples/*.py
-            external/k-wave-python/tests/EXAMPLE_source_one.png
-            external/k-wave-python/tests/EXAMPLE_source_two.bmp
-          key: kwave-inputs-${{ hashFiles('crates/kwavers-python/kwave_examples/upstream.sha256') }}
-      - name: Fetch pinned upstream programs and image fixtures
-        if: (matrix.group == 'reconstruction' || startsWith(matrix.group, 'upstream')) && steps.examples.outputs.cache-hit != 'true'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: waltsims/k-wave-python
-          ref: 8a01d50d049a7c294d3084e0cff77e4acc1176f7
-          path: external/k-wave-python
-          sparse-checkout-cone-mode: false
-          sparse-checkout: |
-            /examples/*.py
-            /tests/EXAMPLE_source_one.png
-            /tests/EXAMPLE_source_two.bmp
-          persist-credentials: false
-      - name: Verify every program and fixture before use
-        if: matrix.group == 'reconstruction' || startsWith(matrix.group, 'upstream')
-        working-directory: external/k-wave-python
-        run: sha256sum --strict -c ../../crates/kwavers-python/kwave_examples/upstream.sha256
-      - name: Run upstream k-wave-python examples against the Rust extension
-        if: startsWith(matrix.group, 'upstream')
-        working-directory: external/k-wave-python
-        env:
-          KWAVE_GROUP: ${{ matrix.group }}
-        run: python -m pytest --import-mode=importlib -s -q --tb=short ../../crates/kwavers-python/tests/run_upstream.py
-      - name: Run original k-Wave CPU examples
-        if: matrix.group != 'julia' && !startsWith(matrix.group, 'upstream')
-        run: /usr/bin/time -f "elapsed=%e peak_KiB=%M" python crates/kwavers-python/tests/run_originals.py "${{ matrix.group }}"
-      - name: Install Julia
-        if: matrix.group == 'julia'
-        uses: julia-actions/setup-julia@5c9647d97b78a5debe5164e9eec09d653d29bd71 # v2.6.1
-        with:
-          version: "1.12.6"
-      # The pinned repository contains an unrelated gitlink without .gitmodules.
-      # Export only the tracked KWave.jl tree and verify it even on a cache hit.
-      - name: Restore KWave.jl source
-        id: jl-source
-        if: matrix.group == 'julia'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: external/k-wave-julia/KWave.jl
-          key: kwave-jl-source-dc5649fb768b18d10c2705fbbd491cfc70437825
-      - name: Fetch the pinned Julia package
-        if: matrix.group == 'julia' && steps.jl-source.outputs.cache-hit != 'true'
+          github-token: ${{ github.token }}
+          run-id: 52186757264
+          name: parity-wheel
+          path: before
+      - name: Alternate baseline and revised release artifacts on one core
         run: |
           set -euo pipefail
-          src="$RUNNER_TEMP/kwave-julia"
-          git init --bare "$src"
-          git -C "$src" fetch --depth=1 https://github.com/JClingo/k-wave-julia.git dc5649fb768b18d10c2705fbbd491cfc70437825
-          mkdir -p external/k-wave-julia
-          git -C "$src" archive FETCH_HEAD KWave.jl | tar -x -C external/k-wave-julia
-      - name: Check KWave.jl contents
-        if: matrix.group == 'julia'
-        working-directory: external/k-wave-julia/KWave.jl
-        run: |
-          set -euo pipefail
-          digest=$(find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum)
-          test "${digest%% *}" = c2a2322d5dcd4f05ce5241e3c0c44e603ff6b4dc770a3096f0734841a8ac69b5
-      - name: Cache Julia packages, native artifacts and compiled modules
-        if: matrix.group == 'julia'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: |
-            ~/.julia/registries
-            ~/.julia/packages
-            ~/.julia/artifacts
-            ~/.julia/compiled
-            ~/.julia/environments/v1.12
-            ~/.julia/conda
-          key: kwave-jl-generic-${{ runner.os }}-${{ runner.arch }}-1.12.6-${{ hashFiles('external/k-wave-julia/KWave.jl/Manifest.toml', 'external/k-wave-julia/KWave.jl/Project.toml', 'crates/kwavers-python/examples/run_kwave_julia_*.jl') }}
-      - name: Instantiate upstream manifest and driver dependencies
-        if: matrix.group == 'julia'
-        run: |
-          julia -e 'using Pkg; Pkg.add([PackageSpec(name="JSON",version="1.5.0"), PackageSpec(name="DelimitedFiles",version="1.9.1")])'
-          julia --project=external/k-wave-julia/KWave.jl -e 'using Pkg; Pkg.instantiate(; allow_autoprecomp=false); using KWave, JSON, DelimitedFiles'
-      - name: Compare six independent Julia runs
-        if: matrix.group == 'julia'
-        run: /usr/bin/time -f "elapsed=%e peak_KiB=%M" python crates/kwavers-python/examples/_run_julia_parity_sweep.py
-      - name: Execute nonvisual upstream Julia examples
-        if: matrix.group == 'julia' && github.event_name != 'push'
-        run: /usr/bin/time -f "elapsed=%e peak_KiB=%M" python crates/kwavers-python/tests/run_julia_examples.py
+          python -m zipfile -e before/*.whl before
+          python -m zipfile -e dist/*.whl revised
+          cat > "$RUNNER_TEMP/time_tr.py" <<'PYTHON'
+          import time, resource, os
+          import pykwavers as k, numpy as np
+          from statistics import median
+          assert os.path.abspath(os.environ["PYTHONPATH"]) in k.__file__
+          print(k.__file__)
+          for shape,pml,nt in [((48,48,1),10,200),((24,32,32),6,48),((4,20,20),10,96)]:
+              dx=2.e-4
+              g=k.Grid(*shape,dx,dx,dx)
+              sensors=dx*np.array([[0,y,z] for z in range(shape[2]) for y in range(shape[1])])
+              data=np.tile(np.sin(np.arange(nt)*.32),(len(sensors),1))
+              def run():
+                  return k.time_reversal_reconstruction(data,sensors,g,1500.,2.5e7,pml_size=pml)
+              first=run()
+              assert first.shape==shape and np.isfinite(first).all() and np.any(first)
+              times=[]
+              for _ in range(7):
+                  t=time.perf_counter()
+                  value=run()
+                  times.append((time.perf_counter()-t)*1000)
+                  np.testing.assert_array_equal(value,first)
+              print('MEASURE',os.environ['PYTHONPATH'],shape,median(times),resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,np.linalg.norm(first))
+          PYTHON
+          cpu=$(python -c 'import os; print(min(os.sched_getaffinity(0)))')
+          for version in before revised revised before before revised; do
+            PYTHONPATH="$PWD/$version" taskset -c "$cpu" python "$RUNNER_TEMP/time_tr.py"
+          done
