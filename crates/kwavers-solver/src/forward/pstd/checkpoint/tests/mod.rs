@@ -259,10 +259,7 @@ fn test_checkpoint_validate_restore_contract_rejects_mismatch() {
 #[test]
 fn test_checkpoint_loads_legacy_file_without_record_start_skip() {
     let tmp = std::env::temp_dir();
-    let ckpt_path = tmp.join(format!(
-        "kwavers_legacy_skip_{}.kwcp",
-        std::process::id()
-    ));
+    let ckpt_path = tmp.join(format!("kwavers_legacy_skip_{}.kwcp", std::process::id()));
 
     let ckpt = PSTDCheckpoint {
         nx: 2,
@@ -342,10 +339,8 @@ fn test_checkpoint_preserves_record_start_index_end_to_end() {
         .extract_partial_velocity_stats()
         .unwrap();
 
-    let ckpt_path = std::env::temp_dir().join(format!(
-        "kwavers_test_ckpt_rsi_{}.kwcp",
-        std::process::id()
-    ));
+    let ckpt_path =
+        std::env::temp_dir().join(format!("kwavers_test_ckpt_rsi_{}.kwcp", std::process::id()));
     let _ = std::fs::remove_file(&ckpt_path);
 
     let mut solver_ckpt = make_solver();
