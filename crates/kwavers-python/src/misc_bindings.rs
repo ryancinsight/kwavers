@@ -173,23 +173,9 @@ fn time_reversal_reconstruction<'py>(
 
 /// Reconstruct an initial pressure field by replaying time-reversed boundary data.
 ///
-/// # Theorem
-/// Let `u_n` denote the discrete pressure field after `n` forward FDTD steps,
-/// and let `g[t, s]` be the recorded pressure at sensor `s` and time index `t`.
-/// If the same grid, medium, timestep, boundary treatment, and source mask are
-/// used for replay, then a Dirichlet source driven by `g` reversed in time
-/// produces the same discrete time-reversal experiment as the vendored
-/// k-Wave `TimeReversal` example. The returned field is the solver's final
-/// pressure state cropped back to the physical domain when outer PML layers
-/// are requested.
-///
-/// # Proof sketch
-/// The helper constructs the same sensor mask, reverses the same discrete
-/// trace matrix, applies the same Dirichlet boundary condition, and advances
-/// the same FDTD update operator. Outer PML is represented by embedding the
-/// physical domain in a larger computational grid and cropping the final field
-/// back to the interior. This preserves the interior discrete operator on the
-/// physical domain while matching the source replay used by k-Wave.
+/// Replay the recorded rows in Fortran mask order as a Dirichlet source
+/// on the exterior-padded PSTD grid. Return the compensated, signed pressure
+/// cropped to the physical domain. Positivity is a caller-side image prior.
 pub(crate) fn time_reversal_reconstruction_impl(
     sensor_data: Array2<f64>,
     sensor_positions: Array2<f64>,
@@ -235,7 +221,7 @@ pub(crate) fn time_reversal_reconstruction_impl(
     }
 
     let n_sensors = sensor_positions.shape()[0];
-    let sensor_data = match sensor_data.shape() {
+    let mut sensor_data = match sensor_data.shape() {
         [rows, _cols] if rows == n_sensors => sensor_data,
         [_rows, cols] if cols == n_sensors => sensor_data
             .transpose([1, 0])
@@ -316,14 +302,18 @@ pub(crate) fn time_reversal_reconstruction_impl(
         p_mask[[i, j, k]] = 1.0;
     }
 
-    let [signal_rows, signal_cols] = sensor_data.shape();
-    let reversed_signal = leto::Array2::from_shape_fn([signal_rows, signal_cols], |[r, c]| {
-        sensor_data[[r, signal_cols - 1 - c]]
-    });
+    // Both the NumPy import and the transposed branch own dense rows.
+    // Reverse them in place to avoid a second sensors-by-time allocation.
+    let samples = sensor_data.as_slice_mut().ok_or_else(|| {
+        KwaversError::InvalidInput("time reversal needs contiguous sensor rows".to_owned())
+    })?;
+    for trace in samples.chunks_exact_mut(nt) {
+        trace.reverse();
+    }
 
     let grid_source = GridSource {
         p_mask: Some(p_mask),
-        p_signal: Some(reversed_signal),
+        p_signal: Some(sensor_data),
         p_mode: SourceMode::Dirichlet,
         ..GridSource::new_empty()
     };
@@ -346,21 +336,11 @@ pub(crate) fn time_reversal_reconstruction_impl(
 
     SolverTrait::run(&mut solver, nt)?;
     let pressure = SolverTrait::pressure_field(&solver);
-    let mut cropped = Array3::from_shape_fn((grid.nx, grid.ny, grid.nz), |[i, j, k]| {
-        pressure[[i + expand_x, j + expand_y, k + expand_z]]
-    });
-    // Apply the standard Dirichlet half-amplitude compensation (k-Wave
-    // convention): the reverse-time enforced-pressure source radiates into
-    // both half-spaces; only the inward-traveling wave focuses, so the recon
-    // recovers half the original initial pressure and is scaled by 2 here.
-    // Signed values are preserved — the non-negativity prior p₀ ≥ 0 is a
-    // photoacoustic post-processing choice and is left to the caller because
-    // clipping breaks signed-pattern parity against k-Wave's `p_final`.
-    for value in cropped.iter_mut() {
-        *value *= 2.0;
-    }
-
-    Ok(cropped)
+    // Compensate for the half of the Dirichlet wave radiated outwards.
+    let shape = (grid.nx, grid.ny, grid.nz);
+    Ok(Array3::from_shape_fn(shape, |[i, j, k]| {
+        2.0 * pressure[[i + expand_x, j + expand_y, k + expand_z]]
+    }))
 }
 
 // ============================================================================

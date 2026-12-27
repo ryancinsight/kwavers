@@ -167,11 +167,13 @@ def compare(path: Path):
         if traces:
             reports["p"] = _history_report(ref["p"], result.sensor_data, gather)
         if final:
-            field = np.asarray(result.p_final_field).reshape(tuple(kgrid.N))
-            width = options.get("pml_size", 20) if options["pml_inside"] else 0
+            # Rust exposes the computational domain, including exterior
+            # strips. NumPy returns the interior on each damped axis.
+            width = int(options.get("pml_size", 20))
+            shape = kgrid.N if options["pml_inside"] else kgrid.N + 2 * width
+            field = np.asarray(result.p_final_field).reshape(tuple(shape))
+            damping = np.broadcast_to(options.get("pml_alpha", 2.0), (kgrid.dim,))
             if width:
-                # The NumPy solver keeps axes whose damping is zero.
-                damping = np.broadcast_to(options.get("pml_alpha", 2.0), (kgrid.dim,))
                 field = field[tuple(slice(width, -width) if a else slice(None) for a in damping)]
             reports["p_final"] = evaluate_field_parity(
                 np.atleast_2d(ref["p_final"]), np.atleast_2d(field), ROUNDOFF_GATE

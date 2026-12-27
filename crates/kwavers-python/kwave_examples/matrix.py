@@ -34,6 +34,11 @@ def _row(record: ExampleRecord) -> str:
     julia = f"`{record.kwave_jl}`" if record.kwave_jl else "none"
     features = ", ".join(record.features)
     runner = f"`{record.runner}`" if record.runner else "missing"
+    hosted = []
+    if record.kwave_python and "/" not in record.kwave_python[0]:
+        hosted.append("Python pressure")
+    if record.kwave_jl and "/vis_" not in record.kwave_jl:
+        hosted.append("Julia run")
     note = record.note if record.note else "—"
     return "| " + " | ".join(
         [
@@ -43,6 +48,7 @@ def _row(record: ExampleRecord) -> str:
             matlab,
             _one(record.kwave_python),
             julia,
+            ", ".join(hosted) or "—",
             _cell(features),
             runner,
             record.status,
@@ -62,10 +68,15 @@ def render_matrix() -> str:
         "a second row. A k-wave-python file or a Julia file with no MATLAB original",
         "is its own row.",
         "",
-        "A row is `pass` or `fail` only when a fresh comparison ran: k-wave-python's",
-        "NumPy `kspaceFirstOrder` and the current pykwavers PSTD, scored in this",
-        "process. `gap` means kwavers does not have the feature the example exists",
-        "to exercise. `not_covered` is not a pass.",
+        "The status column tracks the dedicated canonical runners. A gap names a",
+        "missing capability. The hosted column separately tracks unmodified upstream",
+        "programs. Python pressure covers the solver calls in 29 Python programs,",
+        "including 53 solves. It does not certify every downstream plotting or",
+        "reconstruction operation in those examples. Julia run means the original",
+        "script executed and produced a finite, nonzero observation.",
+        "",
+        "See [hosted validation](kwave_hosted_validation.md) for the independent",
+        "comparisons, legacy CPU suites, cache policy and numerical limits.",
         "",
         JULIA_COVERAGE,
         "",
@@ -129,8 +140,8 @@ def render_matrix() -> str:
         "",
         "## Matrix",
         "",
-        "| id | title | category | MATLAB | k-wave-python | k-Wave.jl | features | kwavers runner | status | tier | note |",
-        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+        "| id | title | category | MATLAB | k-wave-python | k-Wave.jl | hosted | features | kwavers runner | status | tier | note |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
     )
     rows = "\n".join(_row(record) for record in CATALOG)
     return "\n".join((*header, aliases, *summary, rows, ""))

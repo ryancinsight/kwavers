@@ -31,8 +31,27 @@ function check_example(m, name, output)
             write(joinpath(output, name * "." * field), UInt8.(values))
         end
         meta = (; shape=size(src.p_mask), dx=m.dx, speed=m.c0, dt=m.kgrid.dt[],
-                  steps=m.kgrid.Nt[], history=haskey(result, :p))
+                  steps=m.kgrid.Nt[], refinement=8, history=haskey(result, :p))
         write(joinpath(output, name * ".json"), JSON.json(meta))
+
+        # Preserve the physical duration and rate of pressure injection.
+        # Interpolate the original sampled increments on the finer grid.
+        factor = meta.refinement
+        trace = src.p[1, :]
+        nt = factor * meta.steps
+        fine = zeros(nt)
+        for t in 0:nt-1
+            i, r = divrem(t, factor)
+            fine[t+1] = ((factor-r)*trace[i+1] + r*get(trace, i+2, 0.0)) / factor^2
+        end
+        grid = deepcopy(m.kgrid)
+        grid.Nt[] = nt
+        grid.dt[] = meta.dt / factor
+        drive = KWaveSource(p_mask=src.p_mask, p=repeat(fine', count(src.p_mask), 1))
+        refined = kspace_first_order(grid, m.medium, drive, m.sensor)
+        write(joinpath(output, name * ".fine_drive"), fine)
+        write(joinpath(output, name * ".fine_pressure"),
+              Float64.(refined[meta.history ? :p : :p_max]))
     end
 end
 

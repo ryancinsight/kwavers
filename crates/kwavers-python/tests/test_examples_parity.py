@@ -619,13 +619,12 @@ class TestExampleTransducerArray2D:
         rho = 1000.0
         pml_size = 10
         
-        # Transducer parameters
-        num_elements = 32
-        element_spacing = 0.5e-3
         freq = 1e6
         
         dt = compute_cfl_dt(dx, c)
-        nt = int(8e-6 / dt)
+        # The far side of this ring is about 32 mm from the source.
+        # Record beyond its first arrival instead of scoring roundoff there.
+        nt = int(26e-6 / dt)
         
         t = np.arange(nt) * dt
         signal = 1e5 * np.sin(2.0 * np.pi * freq * t)
@@ -751,9 +750,9 @@ class TestExampleTransducerArray2D:
         print(f"  Median correlation: {corr_median:.3f}")
         print(f"  Median L2 error:    {l2_median:.3f}")
         
-        # With proper 2D array support, we expect improved correlation
-        assert corr_mean > 0.35, f"Mean correlation {corr_mean:.3f} too low (target > 0.35)"
-        assert l2_median < 2.50, f"Median L2 error {l2_median:.3f} too high (target < 2.50)"
+        # A misordered detector must fail even when the median is unchanged.
+        assert min(correlations) > 0.999
+        assert max(l2_errors) < 0.01
 
     def test_transducer_array_steering(self):
         """Test electronic steering capability."""

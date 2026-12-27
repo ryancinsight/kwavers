@@ -10,10 +10,10 @@ KWAVE_PYTHON_TREE = "8a01d50d049a7c294d3084e0cff77e4acc1176f7"
 KWAVE_JULIA_TREE = "dc5649fb768b18d10c2705fbbd491cfc70437825"
 
 JULIA_COVERAGE = (
-    "CI runs the six KWave.jl comparison drivers on Julia 1.12.6. These "
-    "paired problems have separate acceptance criteria. The pinned Julia "
-    "examples are reduced variants, so passing a driver does not promote "
-    "a MATLAB original to pass."
+    "CI runs six paired KWave.jl drivers on Julia 1.12.6. The full suite also "
+    "executes 14 upstream programs and checks their numerical output. Three "
+    "interactive visualization examples require separate front ends. The Julia "
+    "drivers have their own criteria and do not establish MATLAB parity."
 )
 
 # Not an example. The B-mode script imports it.
