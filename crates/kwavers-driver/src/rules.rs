@@ -6,22 +6,12 @@
 //! [`crate::cost::PhysicsCost`], which turns the creepage distance into a spatial gradient rather
 //! than a post-route DRC check.
 
-use crate::geom::Nm;
+use aequitas_014::systems::si::quantities::{
+    Area, Dimensionless, ElectricPotential, ElectricalImpedance, Frequency, Length, Time,
+};
+pub use electra_board::rules::{CreepageRule, DielectricGrade, ViaPolicy};
 
-/// Via-construction technology the board is built with — the dominant cost/manufacturability lever
-/// after layer count.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum ViaPolicy {
-    /// **Standard** stackup: every routed via is a single mechanically-drilled **through-hole**
-    /// (F.Cu→B.Cu), the cheapest process. A via-in-pad escape is a filled+capped through-hole
-    /// (VIPPO). This is the default — an ordinary 4-layer board.
-    #[default]
-    ThroughHole,
-    /// **HDI** stackup: sequential build-up with laser micro-vias on the outer layer pairs and
-    /// mechanical blind/buried vias in the core. The router's actual layer spans are honoured and
-    /// classified, so dense (fine-pitch BGA) escapes route on fewer layers — at higher per-via cost.
-    Hdi,
-}
+use crate::geom::Nm;
 
 /// A fabricator capability / design-rule profile. Defaults follow common 4-layer process floors;
 /// per-class track and clearance are selected by [`crate::board::NetClassKind`].
@@ -355,6 +345,75 @@ impl DesignRules {
         self.microvia_drill + self.microvia_annular * 2
     }
 
+    /// Convert this board-domain rule profile to [`electra_board::rules::DesignRules`].
+    #[must_use]
+    pub(crate) fn to_electra(self) -> electra_board::rules::DesignRules {
+        electra_board::rules::DesignRules {
+            via_policy: self.via_policy,
+            min_track: self.min_track,
+            min_clearance: self.min_clearance,
+            min_via_drill: self.min_via_drill,
+            min_annular: self.min_annular,
+            microvia_drill: self.microvia_drill,
+            microvia_annular: self.microvia_annular,
+            max_microvia_ar: self.max_microvia_ar,
+            max_blind_buried_via_drill: self.max_blind_buried_via_drill,
+            signal_track: self.signal_track,
+            hv_track: self.hv_track,
+            power_track: self.power_track,
+            edge_clearance: self.edge_clearance,
+            assembly_clearance: self.assembly_clearance,
+            min_via_to_via_spacing: self.min_via_to_via_spacing,
+            high_speed_edge_clearance: self.high_speed_edge_clearance,
+            high_speed_component_edge_clearance: self.high_speed_component_edge_clearance,
+            high_speed_termination_distance: self.high_speed_termination_distance,
+            high_speed_reference_plane_margin_widths: self.high_speed_reference_plane_margin_widths,
+            high_speed_transition_ground_via_distance: self
+                .high_speed_transition_ground_via_distance,
+            high_speed_terminal_ground_via_distance: self.high_speed_terminal_ground_via_distance,
+            high_speed_via_pad_distance: self.high_speed_via_pad_distance,
+            decoupling_ground_via_distance: self.decoupling_ground_via_distance,
+            max_decoupling_loop_area: Area::from_base(self.max_decoupling_loop_area_mm2 * 1.0e-6),
+            power_reference_stitching_cap_distance: self.power_reference_stitching_cap_distance,
+            split_plane_stitching_cap_distance: self.split_plane_stitching_cap_distance,
+            high_speed_max_via_stub_layers: self.high_speed_max_via_stub_layers,
+            diff_pair_length_tolerance: self.diff_pair_length_tolerance,
+            diff_pair_segment_length_tolerance: self.diff_pair_segment_length_tolerance,
+            parallel_bus_length_tolerance: self.parallel_bus_length_tolerance,
+            serpentine_compensation_bend_distance: self.serpentine_compensation_bend_distance,
+            diff_pair_spacing_tolerance: self.diff_pair_spacing_tolerance,
+            diff_pair_via_symmetry_tolerance: self.diff_pair_via_symmetry_tolerance,
+            diff_pair_coupling_cap_symmetry_tolerance: self
+                .diff_pair_coupling_cap_symmetry_tolerance,
+            diff_pair_coupling_cap_max_courtyard: self.diff_pair_coupling_cap_max_courtyard,
+            diff_pair_pad_entry_tolerance: self.diff_pair_pad_entry_tolerance,
+            diff_pair_pad_entry_max_length: self.diff_pair_pad_entry_max_length,
+            diff_pair_signal_keepout: self.diff_pair_signal_keepout,
+            diff_pair_clock_keepout: self.diff_pair_clock_keepout,
+            diff_pair_pair_spacing_widths: self.diff_pair_pair_spacing_widths,
+            high_speed_parallel_spacing_widths: self.high_speed_parallel_spacing_widths,
+            high_speed_clock_parallel_keepout: self.high_speed_clock_parallel_keepout,
+            high_speed_preferred_parallel_spacing_widths: self
+                .high_speed_preferred_parallel_spacing_widths,
+            high_speed_parallel_coupling_length: self.high_speed_parallel_coupling_length,
+            diagonal_routing: self.diagonal_routing,
+            build_up_thickness: Length::from_base(self.build_up_mm * 1.0e-3),
+            ic_switching_dv: ElectricPotential::from_base(self.ic_switching_dv_v),
+            ic_switching_risetime: Time::from_base(self.ic_switching_risetime_s),
+            high_speed_frequency: Frequency::from_base(self.high_speed_frequency_hz),
+            dielectric_er: Dimensionless::from_base(self.dielectric_er),
+            dielectric_height: Length::from_base(self.dielectric_height_mm * 1.0e-3),
+            max_decoupling_cap_distance: self.max_decoupling_cap_distance,
+            antenna_impedance: ElectricalImpedance::from_base(self.antenna_impedance_ohm),
+            antenna_impedance_tolerance: ElectricalImpedance::from_base(
+                self.antenna_impedance_tolerance_ohm,
+            ),
+            max_ground_via_stitching_spacing: self.max_ground_via_stitching_spacing,
+            min_signal_via_return_count: self.min_signal_via_return_count,
+            min_decoupling_cap_grade: self.min_decoupling_cap_grade,
+        }
+    }
+
     /// Resolve the physical span, construction class, drill and outer diameter of a via that
     /// *electrically* connects layers `lo..=hi`, honouring the board's [`ViaPolicy`].
     ///
@@ -375,60 +434,24 @@ impl DesignRules {
         Nm,
         Nm,
     ) {
-        use crate::board::{LayerId, Via, ViaKind};
-        match self.via_policy {
-            ViaPolicy::ThroughHole => (
-                LayerId(0),
-                LayerId((nlayers - 1) as u16),
-                ViaKind::Through,
-                self.min_via_drill,
-                self.via_diameter(),
-            ),
-            ViaPolicy::Hdi => {
-                let (from, to) = (LayerId(lo.min(hi)), LayerId(lo.max(hi)));
-                let kind = Via::classify(from, to, nlayers);
-                let (drill, dia) = if matches!(kind, ViaKind::Micro) {
-                    (self.microvia_drill, self.microvia_diameter())
-                } else {
-                    (self.min_via_drill, self.via_diameter())
-                };
-                (from, to, kind, drill, dia)
-            }
-        }
+        let resolved = self.to_electra().resolve_via(
+            crate::board::LayerId(lo),
+            crate::board::LayerId(hi),
+            nlayers,
+        );
+        (
+            resolved.from,
+            resolved.to,
+            resolved.kind,
+            resolved.drill,
+            resolved.diameter,
+        )
     }
 }
 
 impl Default for DesignRules {
     fn default() -> Self {
         DesignRules::holohv()
-    }
-}
-
-/// The high-voltage creepage rule: minimum surface clearance an HV net must hold from any
-/// low-voltage feature. Larger than the bare electrical clearance because surface tracking, not
-/// just air breakdown, governs at the HV/LV boundary.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct CreepageRule {
-    /// Minimum HV-to-LV surface clearance.
-    pub hv_clearance: Nm,
-}
-
-impl CreepageRule {
-    /// The holohv creepage rule: 0.60 mm HV-to-LV (matching the `HV_creepage` DRU rule and
-    /// IPC-2221B Table 6-1 B2 external-uncoated 101–150 V spacing per
-    /// [`crate::physics::dielectric::ipc2221_min_spacing_mm`]). The earlier 0.5 mm floor left a 0.1 mm
-    /// deficit against the B2 rule which `detect_creepage_violations` would still flag.
-    #[must_use]
-    pub fn holohv() -> Self {
-        CreepageRule {
-            hv_clearance: Nm::from_mm(0.60),
-        }
-    }
-}
-
-impl Default for CreepageRule {
-    fn default() -> Self {
-        CreepageRule::holohv()
     }
 }
 

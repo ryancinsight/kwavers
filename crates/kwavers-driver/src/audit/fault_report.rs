@@ -305,8 +305,219 @@ impl FaultReport {
             && self.cap_dielectric_grade_violations == 0
             && self.through_hole_high_speed_violations == 0
     }
+
+    /// Convert an [`electra_board::audit::FaultReport`] plus domain-specific violation counts,
+    /// adding their `risk_score` weights and `extra_hotspots`.
+    #[must_use]
+    pub(crate) fn from_electra(
+        mut ef: electra_board::audit::FaultReport,
+        charge_recycling_violations: usize,
+        pulse_skip_violations: usize,
+        extra_hotspots: Vec<Point>,
+    ) -> Self {
+        ef.hotspots.extend(extra_hotspots);
+        ef.risk_score +=
+            charge_recycling_violations as f64 * 10.0 + pulse_skip_violations as f64 * 8.0;
+        Self::from_electra_scored(ef, charge_recycling_violations, pulse_skip_violations)
+    }
+
+    /// Convert an already domain-scored [`electra_board::audit::FaultReport`] without modifying
+    /// `risk_score` or `hotspots`.
+    #[must_use]
+    pub(crate) fn from_electra_scored(
+        ef: electra_board::audit::FaultReport,
+        charge_recycling_violations: usize,
+        pulse_skip_violations: usize,
+    ) -> Self {
+        Self {
+            crossings: ef.crossings,
+            clearance_violations: ef.clearance_violations,
+            near_shorts: ef.near_shorts,
+            crosstalk: ef.crosstalk,
+            via_adjacency: ef.via_adjacency,
+            acid_traps: ef.acid_traps,
+            via_count: ef.via_count,
+            dangling: ef.dangling,
+            isolation_violations: ef.isolation_violations,
+            ac_coupling_violations: ef.ac_coupling_violations,
+            sharp_bends: ef.sharp_bends,
+            track_crossing_violations: ef.track_crossing_violations,
+            hole_clearance_violations: ef.hole_clearance_violations,
+            serpentine_spacing_violations: ef.serpentine_spacing_violations,
+            serpentine_length_violations: ef.serpentine_length_violations,
+            serpentine_compensation_distance_violations: ef
+                .serpentine_compensation_distance_violations,
+            via_spacing_violations: ef.via_spacing_violations,
+            plane_hotspot_via_spacing_violations: ef.plane_hotspot_via_spacing_violations,
+            diff_pair_violations: ef.diff_pair_violations,
+            diff_pair_layer_mismatch_violations: ef.diff_pair_layer_mismatch_violations,
+            diff_pair_interface_layer_mismatch_violations: ef
+                .diff_pair_interface_layer_mismatch_violations,
+            diff_pair_interface_via_count_mismatch_violations: ef
+                .diff_pair_interface_via_count_mismatch_violations,
+            diff_pair_via_count_violations: ef.diff_pair_via_count_violations,
+            diff_pair_length_mismatch_violations: ef.diff_pair_length_mismatch_violations,
+            diff_pair_segment_length_mismatch_violations: ef
+                .diff_pair_segment_length_mismatch_violations,
+            parallel_bus_length_mismatch_violations: ef.parallel_bus_length_mismatch_violations,
+            diff_pair_spacing_variation_violations: ef.diff_pair_spacing_variation_violations,
+            diff_pair_via_symmetry_violations: ef.diff_pair_via_symmetry_violations,
+            diff_pair_coupling_cap_symmetry_violations: ef
+                .diff_pair_coupling_cap_symmetry_violations,
+            diff_pair_coupling_cap_package_violations: ef.diff_pair_coupling_cap_package_violations,
+            diff_pair_stitching_cap_symmetry_violations: ef
+                .diff_pair_stitching_cap_symmetry_violations,
+            diff_pair_pad_entry_mismatch_violations: ef.diff_pair_pad_entry_mismatch_violations,
+            diff_pair_pad_entry_length_violations: ef.diff_pair_pad_entry_length_violations,
+            diff_pair_total_length_mismatch_mm: ef.diff_pair_total_length_mismatch_mm,
+            charge_recycling_violations,
+            pulse_skip_violations,
+            diff_pair_keepout_violations: ef.diff_pair_keepout_violations,
+            high_speed_edge_violations: ef.high_speed_edge_violations,
+            high_speed_component_edge_violations: ef.high_speed_component_edge_violations,
+            high_speed_termination_placement_violations: ef
+                .high_speed_termination_placement_violations,
+            split_plane_crossings: ef.split_plane_crossings,
+            reference_plane_margin_violations: ef.reference_plane_margin_violations,
+            reference_plane_absence_violations: ef.reference_plane_absence_violations,
+            inner_layer_dual_ground_reference_violations: ef
+                .inner_layer_dual_ground_reference_violations,
+            power_reference_stitching_cap_violations: ef.power_reference_stitching_cap_violations,
+            reference_plane_intrusion_violations: ef.reference_plane_intrusion_violations,
+            ground_plane_fragmentation_violations: ef.ground_plane_fragmentation_violations,
+            split_domain_reference_violations: ef.split_domain_reference_violations,
+            mixed_domain_shared_reference_violations: ef.mixed_domain_shared_reference_violations,
+            virtual_split_crossing_violations: ef.virtual_split_crossing_violations,
+            high_speed_stub_violations: ef.high_speed_stub_violations,
+            high_speed_transition_ground_via_violations: ef
+                .high_speed_transition_ground_via_violations,
+            diff_pair_transition_ground_via_symmetry_violations: ef
+                .diff_pair_transition_ground_via_symmetry_violations,
+            high_speed_terminal_ground_via_violations: ef.high_speed_terminal_ground_via_violations,
+            high_speed_via_pad_proximity_violations: ef.high_speed_via_pad_proximity_violations,
+            high_speed_via_diameter_violations: ef.high_speed_via_diameter_violations,
+            blind_buried_via_drill_violations: ef.blind_buried_via_drill_violations,
+            microvia_aspect_violations: ef.microvia_aspect_violations,
+            decoupling_ground_via_violations: ef.decoupling_ground_via_violations,
+            decoupling_power_layer_violations: ef.decoupling_power_layer_violations,
+            decoupling_loop_area_violations: ef.decoupling_loop_area_violations,
+            active_ic_power_plane_violations: ef.active_ic_power_plane_violations,
+            charge_reservoir_violations: ef.charge_reservoir_violations,
+            high_speed_via_stub_violations: ef.high_speed_via_stub_violations,
+            unfilled_via_in_pad_violations: ef.unfilled_via_in_pad_violations,
+            surge_suppressor_via_violations: ef.surge_suppressor_via_violations,
+            high_speed_parallel_spacing_violations: ef.high_speed_parallel_spacing_violations,
+            high_speed_adjacent_layer_parallel_violations: ef
+                .high_speed_adjacent_layer_parallel_violations,
+            transmission_line_length_violations: ef.transmission_line_length_violations,
+            decoupling_cap_distance_violations: ef.decoupling_cap_distance_violations,
+            antenna_impedance_violations: ef.antenna_impedance_violations,
+            ground_via_stitching_violations: ef.ground_via_stitching_violations,
+            high_speed_via_return_count_violations: ef.high_speed_via_return_count_violations,
+            cap_dielectric_grade_violations: ef.cap_dielectric_grade_violations,
+            through_hole_high_speed_violations: ef.through_hole_high_speed_violations,
+            risk_score: ef.risk_score,
+            hotspots: ef.hotspots,
+        }
+    }
+
+    /// Convert to [`electra_board::audit::FaultReport`] for [`electra_board::audit::weakness_field`].
+    #[must_use]
+    pub(crate) fn to_electra(&self) -> electra_board::audit::FaultReport {
+        electra_board::audit::FaultReport {
+            crossings: self.crossings,
+            clearance_violations: self.clearance_violations,
+            near_shorts: self.near_shorts,
+            crosstalk: self.crosstalk,
+            via_adjacency: self.via_adjacency,
+            acid_traps: self.acid_traps,
+            via_count: self.via_count,
+            dangling: self.dangling,
+            isolation_violations: self.isolation_violations,
+            ac_coupling_violations: self.ac_coupling_violations,
+            sharp_bends: self.sharp_bends,
+            track_crossing_violations: self.track_crossing_violations,
+            hole_clearance_violations: self.hole_clearance_violations,
+            serpentine_spacing_violations: self.serpentine_spacing_violations,
+            serpentine_length_violations: self.serpentine_length_violations,
+            serpentine_compensation_distance_violations: self
+                .serpentine_compensation_distance_violations,
+            via_spacing_violations: self.via_spacing_violations,
+            plane_hotspot_via_spacing_violations: self.plane_hotspot_via_spacing_violations,
+            diff_pair_violations: self.diff_pair_violations,
+            diff_pair_layer_mismatch_violations: self.diff_pair_layer_mismatch_violations,
+            diff_pair_interface_layer_mismatch_violations: self
+                .diff_pair_interface_layer_mismatch_violations,
+            diff_pair_interface_via_count_mismatch_violations: self
+                .diff_pair_interface_via_count_mismatch_violations,
+            diff_pair_via_count_violations: self.diff_pair_via_count_violations,
+            diff_pair_length_mismatch_violations: self.diff_pair_length_mismatch_violations,
+            diff_pair_segment_length_mismatch_violations: self
+                .diff_pair_segment_length_mismatch_violations,
+            parallel_bus_length_mismatch_violations: self.parallel_bus_length_mismatch_violations,
+            diff_pair_spacing_variation_violations: self.diff_pair_spacing_variation_violations,
+            diff_pair_via_symmetry_violations: self.diff_pair_via_symmetry_violations,
+            diff_pair_coupling_cap_symmetry_violations: self
+                .diff_pair_coupling_cap_symmetry_violations,
+            diff_pair_coupling_cap_package_violations: self
+                .diff_pair_coupling_cap_package_violations,
+            diff_pair_stitching_cap_symmetry_violations: self
+                .diff_pair_stitching_cap_symmetry_violations,
+            diff_pair_pad_entry_mismatch_violations: self.diff_pair_pad_entry_mismatch_violations,
+            diff_pair_pad_entry_length_violations: self.diff_pair_pad_entry_length_violations,
+            diff_pair_total_length_mismatch_mm: self.diff_pair_total_length_mismatch_mm,
+            diff_pair_keepout_violations: self.diff_pair_keepout_violations,
+            high_speed_edge_violations: self.high_speed_edge_violations,
+            high_speed_component_edge_violations: self.high_speed_component_edge_violations,
+            high_speed_termination_placement_violations: self
+                .high_speed_termination_placement_violations,
+            split_plane_crossings: self.split_plane_crossings,
+            reference_plane_margin_violations: self.reference_plane_margin_violations,
+            reference_plane_absence_violations: self.reference_plane_absence_violations,
+            inner_layer_dual_ground_reference_violations: self
+                .inner_layer_dual_ground_reference_violations,
+            power_reference_stitching_cap_violations: self.power_reference_stitching_cap_violations,
+            reference_plane_intrusion_violations: self.reference_plane_intrusion_violations,
+            ground_plane_fragmentation_violations: self.ground_plane_fragmentation_violations,
+            split_domain_reference_violations: self.split_domain_reference_violations,
+            mixed_domain_shared_reference_violations: self.mixed_domain_shared_reference_violations,
+            virtual_split_crossing_violations: self.virtual_split_crossing_violations,
+            high_speed_stub_violations: self.high_speed_stub_violations,
+            high_speed_transition_ground_via_violations: self
+                .high_speed_transition_ground_via_violations,
+            diff_pair_transition_ground_via_symmetry_violations: self
+                .diff_pair_transition_ground_via_symmetry_violations,
+            high_speed_terminal_ground_via_violations: self
+                .high_speed_terminal_ground_via_violations,
+            high_speed_via_pad_proximity_violations: self.high_speed_via_pad_proximity_violations,
+            high_speed_via_diameter_violations: self.high_speed_via_diameter_violations,
+            blind_buried_via_drill_violations: self.blind_buried_via_drill_violations,
+            microvia_aspect_violations: self.microvia_aspect_violations,
+            decoupling_ground_via_violations: self.decoupling_ground_via_violations,
+            decoupling_power_layer_violations: self.decoupling_power_layer_violations,
+            decoupling_loop_area_violations: self.decoupling_loop_area_violations,
+            active_ic_power_plane_violations: self.active_ic_power_plane_violations,
+            charge_reservoir_violations: self.charge_reservoir_violations,
+            high_speed_via_stub_violations: self.high_speed_via_stub_violations,
+            unfilled_via_in_pad_violations: self.unfilled_via_in_pad_violations,
+            surge_suppressor_via_violations: self.surge_suppressor_via_violations,
+            high_speed_parallel_spacing_violations: self.high_speed_parallel_spacing_violations,
+            high_speed_adjacent_layer_parallel_violations: self
+                .high_speed_adjacent_layer_parallel_violations,
+            transmission_line_length_violations: self.transmission_line_length_violations,
+            decoupling_cap_distance_violations: self.decoupling_cap_distance_violations,
+            antenna_impedance_violations: self.antenna_impedance_violations,
+            ground_via_stitching_violations: self.ground_via_stitching_violations,
+            high_speed_via_return_count_violations: self.high_speed_via_return_count_violations,
+            cap_dielectric_grade_violations: self.cap_dielectric_grade_violations,
+            through_hole_high_speed_violations: self.through_hole_high_speed_violations,
+            risk_score: self.risk_score,
+            hotspots: self.hotspots.clone(),
+        }
+    }
 }
 
+#[allow(dead_code)]
 pub(crate) fn is_hv(board: &Board, net: NetId) -> bool {
     matches!(board.class_of(net), NetClassKind::Hv)
 }

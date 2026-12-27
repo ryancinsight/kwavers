@@ -50,6 +50,15 @@ impl ThermalField {
         }
         pts
     }
+
+    /// Convert an [`electra_board_field::thermal::ThermalField`] to raw `f64` Kelvin rises.
+    #[must_use]
+    pub(crate) fn from_electra(tf: electra_board_field::thermal::ThermalField) -> Self {
+        Self {
+            spec: tf.spec,
+            temp: tf.temp_rise.into_iter().map(|d| d.into_base()).collect(),
+        }
+    }
 }
 
 pub mod electrothermal;

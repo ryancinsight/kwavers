@@ -860,7 +860,12 @@ fn symmetric_seeding_distributes_identical_ics_without_overlap() {
     // Every pair of IC positions must be distinct (no two ICs co-located after spreading).
     for i in 0..r.comps.len() {
         for j in (i + 1)..r.comps.len() {
-            let d = r.comps[i].placement.pos.euclid(r.comps[j].placement.pos) * 1.0e-6; // nm → mm
+            let d = r.comps[i]
+                .placement
+                .pos
+                .euclid(r.comps[j].placement.pos)
+                .into_base()
+                * 1.0e3; // m → mm
             assert!(
                 d > 1.0,
                 "ICs {i} and {j} are co-located after seeding+anneal: d={d:.2} mm"

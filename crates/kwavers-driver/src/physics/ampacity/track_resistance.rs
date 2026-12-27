@@ -1,11 +1,17 @@
-use super::ipc2221::{copper_thickness_m, COPPER_RESISTIVITY_OHM_M};
+use aequitas_014::systems::si::quantities::Length;
+use electra_ac::conductor::Resistivity;
 
-/// DC resistance (Ω) of a copper track of length/width (metres) and weight (oz).
+use super::ipc2221::COPPER_RESISTIVITY_OHM_M;
+
+/// DC resistance `R = ρ·l / (w·t)` (Ω) of a copper track of length `len_m`, width `width_m`,
+/// and copper weight `copper_oz`.
 #[must_use]
 pub fn track_resistance(len_m: f64, width_m: f64, copper_oz: f64) -> f64 {
-    let t = copper_thickness_m(copper_oz);
-    if width_m <= 0.0 || t <= 0.0 {
-        return 0.0;
-    }
-    COPPER_RESISTIVITY_OHM_M * len_m / (width_m * t)
+    electra_board_field::ampacity::track_resistance(
+        Length::from_base(len_m),
+        Length::from_base(width_m),
+        copper_oz,
+        Resistivity::from_base(COPPER_RESISTIVITY_OHM_M),
+    )
+    .into_base()
 }

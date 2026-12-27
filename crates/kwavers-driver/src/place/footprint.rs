@@ -11,103 +11,13 @@
 //! keeps the footprint-shape and placement-class concerns: `Role`, `IsolationDomain`,
 //! `PadDef`, `FootprintDef` + its builder methods, and the `Model3D` type alias.
 
-use super::rotation::RotationPolicy;
+use aequitas_014::systems::si::quantities::{Capacitance, ElectricCurrent, Length};
+
+pub use super::rotation::RotationPolicy;
 use crate::board::LayerId;
 use crate::geom::{Nm, Point};
-
-/// Ceramic capacitor dielectric material grade (TI SLYP173 §5-17/5-20).
-///
-/// Each grade has materially different capacitance stability over temperature, voltage, and
-/// frequency. The default [`DielectricGrade::Unknown`] leaves the check vacuous so existing
-/// footprints without a grade assigned are never falsely flagged — add a grade only when the
-/// datasheet is known.
-///
-/// Ordering (best→worst): `Cog > X7r > Z5u > Y5v`. `Unknown` is neutral (vacuous).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum DielectricGrade {
-    /// Unknown or unspecified; check is vacuous for this component.
-    #[default]
-    Unknown,
-    /// **COG (NP0)** — ±30 ppm/°C, flat vs. frequency and voltage; best grade.
-    Cog,
-    /// **X7R** — ±15 % over −55 °C … +125 °C; acceptable mid-grade for bypass.
-    X7r,
-    /// **Z5U** — +22 %/−56 % over +10 °C … +85 °C; variable, lower quality.
-    Z5u,
-    /// **Y5V** — +22 %/−82 % over −30 °C … +85 °C; worst grade; avoid for high-speed.
-    Y5v,
-}
-
-impl DielectricGrade {
-    /// `true` if this grade meets or exceeds `min_required`.
-    ///
-    /// `Unknown` is always accepted (no grade information → vacuous pass). The ordering is
-    /// `Cog (4) ≥ X7r (3) ≥ Z5u (2) ≥ Y5v (1)`; `Unknown` (0) bypasses the check.
-    #[must_use]
-    pub fn meets_minimum(self, min_required: Self) -> bool {
-        if self == Self::Unknown || min_required == Self::Unknown {
-            return true;
-        }
-        self.rank() >= min_required.rank()
-    }
-
-    fn rank(self) -> u8 {
-        match self {
-            Self::Unknown => 0,
-            Self::Y5v => 1,
-            Self::Z5u => 2,
-            Self::X7r => 3,
-            Self::Cog => 4,
-        }
-    }
-}
-
-/// Physical package form factor of a component.
-///
-/// Through-hole/leaded packages carry higher lead inductance than SMT equivalents (TI
-/// SLYP173 §5-20/5-21, §5-30). The default [`PackageFormFactor::Unknown`] leaves the check vacuous.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum PackageFormFactor {
-    /// Unknown or unspecified; through-hole check is vacuous for this component.
-    #[default]
-    Unknown,
-    /// **SMT** (surface-mount): 0402, 0603, QFN, SOIC, BGA, etc. Preferred for high-speed.
-    Smt,
-    /// **Through-hole / leaded**: DIP, TO-220, axial/radial resistors, leaded caps.
-    /// High lead inductance; avoid for high-speed signal paths (TI SLYP173 §5-21, §5-30).
-    ThroughHole,
-}
-
-pub use electra_board::place::Role;
-
-/// LV↔HV isolation domain of a footprint/component. Drives the placement
-/// [`crate::place::energy::EnergyTerms::isolation_drift`] term so the annealer lifts HV
-/// components across to the HV side of [`crate::place::energy::PlaceConfig::isolation_axis`]
-/// and parks LV ones on the LV side, producing a clean floor-planned isolation barrier instead
-/// of a mixed scatter. Default [`IsolationDomain::Lv`] because the placement's prevailing
-/// usage is LV-only designs (controllers, FPGAs, signal chains); HV is opt-in per component via
-/// [`crate::place::component::Component::with_isolation_domain`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum IsolationDomain {
-    /// Low-voltage side (≤ ~50 V) — drift toward the axis-min line on the LV side.
-    #[default]
-    Lv,
-    /// High-voltage side (> ~50 V) — drift toward the axis-max line on the HV side.
-    Hv,
-}
-
-/// A pad within a footprint, offset from the footprint centre at `R0`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PadDef {
-    /// Offset from the footprint centre (before rotation).
-    pub offset: Point,
-    /// Copper-pad `(width, height)` at `R0`.
-    pub size: (Nm, Nm),
-    /// Copper layers the pad is accessible on.
-    pub layers: Vec<LayerId>,
-    /// Whether this is a power/ground pin (used by decoupling proximity).
-    pub power_pin: bool,
-}
+pub use crate::rules::DielectricGrade;
+pub use electra_board::place::{IsolationDomain, PackageFormFactor, PadDef, Role};
 
 /// A 3D body model attachment:
 /// `(model path, (dx,dy,dz) mm offset, (rx,ry,rz) deg rotation, optional (w,h) mm envelope)`.
@@ -266,7 +176,7 @@ impl FootprintDef {
         let mut best: Option<i64> = None;
         for (i, a) in self.pads.iter().enumerate() {
             for b in self.pads.iter().skip(i + 1) {
-                let d = a.offset.euclid(b.offset) as i64;
+                let d = (a.offset.euclid(b.offset).into_base() * 1.0e9).round() as i64;
                 best = Some(best.map_or(d, |m| m.min(d)));
             }
         }
@@ -393,5 +303,61 @@ impl FootprintDef {
         }
         FootprintDef::new(name, (Nm(w), Nm(h)), Role::Connector, pads)
             .with_pad_names((1..=(rows * per_row)).map(|i| i.to_string()).collect())
+    }
+}
+
+impl FootprintDef {
+    /// Convert this footprint definition into [`electra_board::place::FootprintDef`].
+    #[must_use]
+    pub(crate) fn to_electra(&self) -> electra_board::place::FootprintDef {
+        electra_board::place::FootprintDef {
+            name: self.name.clone(),
+            courtyard: self.courtyard,
+            role: self.role,
+            rotation_policy: self.rotation_policy,
+            pads: self.pads.clone(),
+            pad_names: self.pad_names.clone(),
+            model: self.model.as_ref().map(|(path, offset, rot, env)| {
+                (
+                    path.clone(),
+                    *offset,
+                    *rot,
+                    env.map(|(w, h)| {
+                        (Length::from_base(w * 1.0e-3), Length::from_base(h * 1.0e-3))
+                    }),
+                )
+            }),
+            ball_pitch: self.ball_pitch,
+            i_dd: ElectricCurrent::from_base(self.i_dd_a),
+            capacitance: Capacitance::from_base(self.capacitance_f),
+            dielectric_grade: self.dielectric_grade,
+            package_form_factor: self.package_form_factor,
+        }
+    }
+
+    /// Convert an [`electra_board::place::FootprintDef`] into this crate's [`FootprintDef`].
+    #[must_use]
+    pub(crate) fn from_electra(ef: electra_board::place::FootprintDef) -> Self {
+        Self {
+            name: ef.name,
+            courtyard: ef.courtyard,
+            role: ef.role,
+            rotation_policy: ef.rotation_policy,
+            pads: ef.pads,
+            pad_names: ef.pad_names,
+            model: ef.model.map(|(path, offset, rot, env)| {
+                (
+                    path,
+                    offset,
+                    rot,
+                    env.map(|(w, h)| (w.into_base() * 1.0e3, h.into_base() * 1.0e3)),
+                )
+            }),
+            ball_pitch: ef.ball_pitch,
+            i_dd_a: ef.i_dd.into_base(),
+            capacitance_f: ef.capacitance.into_base(),
+            dielectric_grade: ef.dielectric_grade,
+            package_form_factor: ef.package_form_factor,
+        }
     }
 }
