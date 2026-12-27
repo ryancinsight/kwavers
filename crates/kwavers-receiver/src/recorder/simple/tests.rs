@@ -310,3 +310,49 @@ fn record_start_index_skips_leading_steps_for_pressure_and_velocity_stats() {
     assert_eq!(ux_stats.global_max(), 2.0);
     assert_eq!(ux_stats.global_min(), -1.0);
 }
+
+#[test]
+fn record_start_index_skips_leading_steps_for_intensity_average() {
+    let mut mask = Array3::from_elem((2, 1, 1), false);
+    mask[[0, 0, 0]] = true;
+    use crate::recorder::fields::{SensorRecordField, SensorRecordSpec};
+    let spec = SensorRecordSpec::from_fields(&[
+        SensorRecordField::Pressure,
+        SensorRecordField::IntensityX,
+        SensorRecordField::IntensityAvgX,
+    ]);
+    let mut recorder = SensorRecorder::with_spec(Some(&mask), (2, 1, 1), 4, spec).unwrap();
+    // 1-based k-Wave convention: skip the first 2 steps (indices 0 and 1).
+    recorder.set_record_start_index(3);
+
+    let p_vals = [100.0, -200.0, 3.0, -4.0];
+    let u_vals = [50.0, -60.0, 2.0, -1.0];
+    let zero = Array3::zeros([2, 1, 1]);
+
+    // Before reaching record_start_skip, average intensity must be 0 (not divide by 0 or negative).
+    for step in 0..2 {
+        let p = Array3::from_elem((2, 1, 1), p_vals[step]);
+        let u = Array3::from_elem((2, 1, 1), u_vals[step]);
+        recorder.record_step(&p).unwrap();
+        recorder.record_velocity_step(&u, &zero, &zero).unwrap();
+        assert_eq!(recorder.extract_i_avg_x().unwrap()[0], 0.0);
+    }
+
+    for step in 2..4 {
+        let p = Array3::from_elem((2, 1, 1), p_vals[step]);
+        let u = Array3::from_elem((2, 1, 1), u_vals[step]);
+        recorder.record_step(&p).unwrap();
+        recorder.record_velocity_step(&u, &zero, &zero).unwrap();
+    }
+
+    // Time-series retains all 4 steps so downstream trimming keeps indices aligned.
+    let ix_trace = recorder.recorded_ix_view().unwrap();
+    assert_eq!(ix_trace.shape(), [1, 4]);
+    assert_eq!(ix_trace[[0, 0]], 5000.0);
+    assert_eq!(ix_trace[[0, 1]], 12000.0);
+    assert_eq!(ix_trace[[0, 2]], 6.0);
+    assert_eq!(ix_trace[[0, 3]], 4.0);
+
+    // Time-averaged intensity reflects only steps 2 and 3: (3*2 + (-4)*(-1)) / 2 = 5.0.
+    assert!((recorder.extract_i_avg_x().unwrap()[0] - 5.0).abs() < 1e-14);
+}

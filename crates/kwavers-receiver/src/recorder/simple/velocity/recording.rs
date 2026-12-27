@@ -107,6 +107,7 @@ impl SensorRecorder {
                 ux,
                 &self.sensor_indices,
                 col,
+                self.record_start_skip,
             );
         }
         if self.record_spec.records_intensity_y() {
@@ -117,6 +118,7 @@ impl SensorRecorder {
                 uy,
                 &self.sensor_indices,
                 col,
+                self.record_start_skip,
             );
         }
         if self.record_spec.records_intensity_z() {
@@ -127,6 +129,7 @@ impl SensorRecorder {
                 uz,
                 &self.sensor_indices,
                 col,
+                self.record_start_skip,
             );
         }
 
@@ -162,6 +165,7 @@ fn record_intensity_component<U: VelocitySamples3>(
     velocity: &U,
     sensor_indices: &[(usize, usize, usize)],
     col: usize,
+    record_start_skip: usize,
 ) {
     let Some(pressure) = pressure else {
         return;
@@ -172,8 +176,10 @@ fn record_intensity_component<U: VelocitySamples3>(
         if let Some(buf) = data.as_mut() {
             buf[[row, col]] = intensity;
         }
-        if let Some(total) = sum.as_mut() {
-            total[row] += intensity;
+        if col >= record_start_skip {
+            if let Some(total) = sum.as_mut() {
+                total[row] += intensity;
+            }
         }
     }
 }
