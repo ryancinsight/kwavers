@@ -14,8 +14,9 @@ impl Simulation {
     /// dt : float, optional
     ///     Time step size `s`. When ``None``, auto-calculated from the CFL
     ///     condition: ``dt = 0.3 * min(dx,dy,dz) / (c_max * sqrt(3))``.
-    /// record_start_index : int, default 1
-    ///     Start index for recording (k-Wave convention).
+    /// record_start_index : int, optional
+    ///     Start index for recording (k-Wave 1-based convention). When ``None``,
+    ///     falls back to ``sensor.record_start_index`` (default ``1``).
     /// record_modes : list[str] or None
     ///     Recording modes: ``["p_max", "p_min", "p_rms", "p_final", "all",
     ///     "ux", "uy", "uz", "ux_non_staggered", ...]``.
@@ -27,13 +28,13 @@ impl Simulation {
     /// The numerical runner executes without the Python GIL. Python object
     /// construction remains attached to the interpreter after the Rust result
     /// is complete.
-    #[pyo3(signature = (time_steps, dt=None, record_start_index=1, record_modes=None))]
+    #[pyo3(signature = (time_steps, dt=None, record_start_index=None, record_modes=None))]
     fn run(
         &mut self,
         py: Python<'_>,
         time_steps: usize,
         dt: Option<f64>,
-        record_start_index: usize,
+        record_start_index: Option<usize>,
         record_modes: Option<Vec<String>>,
     ) -> PyResult<crate::simulation_result_py::SimulationResult> {
         use crate::simulation_result_py::build_simulation_result;
@@ -43,7 +44,10 @@ impl Simulation {
             return Err(PyValueError::new_err("time_steps must be at least 1"));
         }
 
-        // ── Fall back to sensor record modes when not explicitly passed ────
+        // ── Fall back to sensor record settings when not explicitly passed ─
+        let record_start_index = record_start_index
+            .or_else(|| self.sensor.as_ref().map(|s| s.record_start_index))
+            .unwrap_or(1);
         let record_modes = record_modes
             .or_else(|| self.sensor.as_ref().map(|s| s.record_modes.clone()))
             .unwrap_or_default();

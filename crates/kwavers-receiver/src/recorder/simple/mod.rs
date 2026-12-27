@@ -44,6 +44,10 @@ pub struct SensorRecorder {
     pub(super) pressure: Option<Array2<f64>>,
     pub(super) expected_steps: usize,
     pub(super) next_step: usize,
+    /// Number of leading time steps to skip before accumulating statistics
+    /// (derived from k-Wave's 1-based `sensor.record_start_index`: `0` and `1`
+    /// both map to `0`).
+    pub(super) record_start_skip: usize,
     // One velocity transaction per pressure update, including stats-only updates.
     pub(super) pending_velocity_step: Option<usize>,
     pub(super) stats: Option<PressureFieldStatistics>,

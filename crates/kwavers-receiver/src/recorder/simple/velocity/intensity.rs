@@ -155,12 +155,13 @@ impl SensorRecorder {
             )));
         }
 
-        if self.next_step == 0 {
+        let count = self.next_step.saturating_sub(self.record_start_skip);
+        if count == 0 {
             out.fill(0.0);
             return Ok(());
         }
 
-        let inv_steps = 1.0 / self.next_step as f64;
+        let inv_steps = 1.0 / count as f64;
         for (dst, &value) in out.iter_mut().zip(sum.iter()) {
             *dst = value * inv_steps;
         }
