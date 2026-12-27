@@ -25,6 +25,8 @@ from parity_test_utils import report_metric_value
 ROOT = Path(__file__).resolve().parents[1]
 _paths = [ROOT / "python", ROOT / "examples",
           ROOT.parent / "external" / "k-wave-python"]
+if os.environ.get("KWAVERS_PYTHON_PACKAGE") == "installed":
+    _paths = [ROOT / "examples"]
 for _p in _paths:
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
