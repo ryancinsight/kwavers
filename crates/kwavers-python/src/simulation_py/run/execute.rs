@@ -159,6 +159,15 @@ impl Simulation {
             .map_err(kwavers_error_to_py)?;
 
         // ── Build Python result ─────────────────────────────────────────────
-        Python::attach(|py| build_simulation_result(py, &result, &self.grid.inner, time_steps, dt))
+        Python::attach(|py| {
+            build_simulation_result(
+                py,
+                &result,
+                &self.grid.inner,
+                time_steps,
+                dt,
+                record_start_index,
+            )
+        })
     }
 }

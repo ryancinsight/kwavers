@@ -275,17 +275,15 @@ impl Simulation {
             record_modes,
         )?;
 
-        checkpoint.validate_restore_contract(grid.nx, grid.ny, grid.nz, total_steps, dt)?;
-
+        // The solver validates against its actual (possibly padded) grid
+        // before assigning any fields or consuming the checkpoint.
         let restored =
             solver.run_from_checkpoint_loaded(checkpoint, checkpoint_path, remaining_steps)?;
-        let record_start_index = solver.sensor_recorder.record_start_skip() + 1;
+        let record_start_index = solver.sensor_recorder.record_start_skip().saturating_add(1);
 
         let stats = solver.sensor_recorder.extract_all_stats();
-        let sensor_data = match restored {
-            Some(full_data) => {
-                Self::trim_initial_recorder_sample(full_data, total_steps, record_start_index)
-            }
+        let full_data = match restored {
+            Some(data) => data,
             // No sensor was requested: the record has no rows, as the PSTD
             // dispatch returns it.
             None if solver.sensor_recorder.sensor_indices().is_empty() => {
@@ -297,6 +295,9 @@ impl Simulation {
                 )))
             }
         };
+
+        let sensor_data =
+            Self::trim_initial_recorder_sample(full_data, total_steps, record_start_index);
 
         let ux_data = solver
             .sensor_recorder
