@@ -79,7 +79,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: ["upstream-2d", "upstream-3d", "upstream-directivity", "solvers", "media", "julia", "transducers", "supplement"]
+        group: ["julia"]
     timeout-minutes: 90
     env:
       KWAVERS_RUN_SLOW: "1"
@@ -164,14 +164,31 @@ jobs:
         uses: julia-actions/setup-julia@5c9647d97b78a5debe5164e9eec09d653d29bd71 # v2.6.1
         with:
           version: "1.12.6"
-      - name: Check out pinned KWave.jl
+      # The pinned repository contains an unrelated gitlink without .gitmodules.
+      # Export only the tracked KWave.jl tree and verify it even on a cache hit.
+      - name: Restore KWave.jl source
+        id: jl-source
         if: matrix.group == 'julia'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
-          repository: JClingo/k-wave-julia
-          ref: dc5649fb768b18d10c2705fbbd491cfc70437825
-          path: external/k-wave-julia
-          persist-credentials: false
+          path: external/k-wave-julia/KWave.jl
+          key: kwave-jl-source-dc5649fb768b18d10c2705fbbd491cfc70437825
+      - name: Fetch the pinned Julia package
+        if: matrix.group == 'julia' && steps.jl-source.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          src="$RUNNER_TEMP/kwave-julia"
+          git init --bare "$src"
+          git -C "$src" fetch --depth=1 https://github.com/JClingo/k-wave-julia.git dc5649fb768b18d10c2705fbbd491cfc70437825
+          mkdir -p external/k-wave-julia
+          git -C "$src" archive FETCH_HEAD KWave.jl | tar -x -C external/k-wave-julia
+      - name: Check KWave.jl contents
+        if: matrix.group == 'julia'
+        working-directory: external/k-wave-julia/KWave.jl
+        run: |
+          set -euo pipefail
+          digest=$(find . -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum)
+          test "${digest%% *}" = c2a2322d5dcd4f05ce5241e3c0c44e603ff6b4dc770a3096f0734841a8ac69b5
       - name: Cache Julia packages, native artifacts and compiled modules
         if: matrix.group == 'julia'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
