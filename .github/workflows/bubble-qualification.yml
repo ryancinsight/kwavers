@@ -23,10 +23,11 @@ jobs:
       - name: Compare same-runner trace output and heap requests
         run: |
           d=crates/kwavers-physics/src/analytical/cavitation/passive_dose
+          set -o pipefail
           e=crates/kwavers-physics/src/acoustics/bubble_dynamics/encapsulated
-          git show f38051c6141e5803c88d610dc530e724bab1fd97:$e/integration.rs > "$e/previous.rs"
+          git show f38051c6141e5803c88d310dc530e724bab1fd97:$e/integration.rs > "$e/previous.rs"
           echo 'pub(crate) mod previous;' >> "$e/mod.rs"
-          git show f38051c6141e5803c88d610dc530e724bab1fd97:$d/simulate.rs | sed -n '/^pub fn simulate_coated_bubble_emission/,$p' | sed 's/pub fn simulate_coated_bubble_emission/pub fn baseline/;s/ShellIntegrator::new/crate::acoustics::bubble_dynamics::encapsulated::previous::ShellIntegrator::new/' >> "$d/simulate.rs"
+          git show f38051c6141e5803c88d310dc530e724bab1fd97:$d/simulate.rs | sed -n '/^pub fn simulate_coated_bubble_emission/,$p' | sed 's/pub fn simulate_coated_bubble_emission/pub fn baseline/;s/ShellIntegrator::new/crate::acoustics::bubble_dynamics::encapsulated::previous::ShellIntegrator::new/' >> "$d/simulate.rs"
           grep '^pub fn baseline' "$d/simulate.rs"
           cat >> "$d/tests.rs" <<'RS'
           use std::alloc::{GlobalAlloc, Layout, System};
