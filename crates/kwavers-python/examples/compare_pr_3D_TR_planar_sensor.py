@@ -39,7 +39,7 @@ METRICS_PATH = DEFAULT_OUTPUT_DIR / "pr_3D_TR_planar_sensor_metrics.txt"
 TR_FIGURE_PATH = DEFAULT_OUTPUT_DIR / "pr_3D_TR_planar_sensor_time_reversal_compare.png"
 PRESSURE_FIGURE_PATH = DEFAULT_OUTPUT_DIR / "pr_3D_TR_planar_sensor_pressure_compare.png"
 REFRESH_CACHE = os.getenv("KWAVERS_REFRESH_CACHE", "0") == "1"
-CACHE_VERSION = 1
+CACHE_VERSION = 2
 
 import pykwavers as kw
 
@@ -113,16 +113,6 @@ def _load_cached_result(path: os.PathLike[str] | str) -> dict[str, np.ndarray | 
     }
 
 
-def _align_sensor_matrix(pressure: np.ndarray) -> np.ndarray:
-    """Match the sensor-time alignment used by the FFT parity example."""
-    aligned = np.asarray(pressure, dtype=np.float64)
-    if aligned.ndim != 2:
-        raise AssertionError(f"expected a 2-D sensor matrix, got {aligned.shape}")
-    if aligned.shape[1] > 1:
-        aligned = aligned[:, 1:]
-    return aligned
-
-
 def _mask_positions_fortran(mask: np.ndarray, spacing: tuple[float, float, float]) -> np.ndarray:
     """Return Cartesian positions for active voxels in Fortran sensor order."""
     mask_bool = np.asarray(mask, dtype=bool)
@@ -187,7 +177,9 @@ def _reconstruct_time_reversal_pykwavers(
         float(1.0 / dt),
         pml_size=int(pml_size[0]),
     )
-    return np.asarray(reconstruction, dtype=np.float64)
+    # TimeReversal.__call__ applies the photoacoustic positivity prior.
+    # The general-purpose Rust binding deliberately returns signed pressures.
+    return np.maximum(np.asarray(reconstruction, dtype=np.float64), 0.0)
 
 
 def run_kwave_reference() -> dict[str, np.ndarray | float]:
@@ -318,8 +310,8 @@ def run_comparison() -> dict[str, object]:
 
     kw_pressure_raw = np.asarray(kw_results["pressure"], dtype=np.float64)
     py_pressure_raw = np.asarray(py_results["pressure"], dtype=np.float64)
-    kw_pressure = _align_sensor_matrix(kw_pressure_raw)
-    py_pressure = _align_sensor_matrix(py_pressure_raw)
+    kw_pressure = kw_pressure_raw
+    py_pressure = py_pressure_raw
     if kw_pressure.shape != py_pressure.shape:
         raise AssertionError(f"sensor matrix shape mismatch: {kw_pressure.shape} != {py_pressure.shape}")
 

@@ -198,7 +198,6 @@ pub(crate) fn time_reversal_reconstruction_impl(
     sampling_frequency: f64,
     pml_size: Option<usize>,
 ) -> kwavers_core::error::KwaversResult<Array3<f64>> {
-    use kwavers_boundary::cpml::CPMLConfig;
     use kwavers_medium::HomogeneousMedium;
     use kwavers_solver::forward::pstd::config::{BoundaryConfig, CompatibilityMode, PSTDConfig};
     use kwavers_solver::forward::pstd::implementation::core::orchestrator::PSTDSolver;
@@ -267,23 +266,16 @@ pub(crate) fn time_reversal_reconstruction_impl(
     }
     let nt = sensor_data.shape()[1];
 
-    let (default_thickness, max_allowed) =
-        crate::Simulation::cpml_thickness_limits(grid.nx, grid.ny, grid.nz);
-    let pml = pml_size.unwrap_or(default_thickness).min(max_allowed);
-
-    // Expand the grid by `pml` cells on each active side so the TR sensor falls
-    // on the first non-PML cell (sigma = 0) of the expanded domain.
-    let expand_x = if grid.nx > 1 { pml } else { 0 };
-    let expand_y = if grid.ny > 1 { pml } else { 0 };
-    let expand_z = if grid.nz > 1 { pml } else { 0 };
-    let expanded_grid = kwavers_grid::Grid::new(
-        grid.nx + 2 * expand_x,
-        grid.ny + 2 * expand_y,
-        grid.nz + 2 * expand_z,
-        grid.dx,
-        grid.dy,
-        grid.dz,
-    )?;
+    // Keep the existing automatic width. Explicit exterior strips do not
+    // compete with the physical cells, even on thin reconstruction grids.
+    let (default, _) = crate::Simulation::cpml_thickness_limits(grid.nx, grid.ny, grid.nz);
+    let (cpml, [nx, ny, nz], [expand_x, expand_y, expand_z]) =
+        kwavers_simulation::PmlConfig::default()
+            .with_size(pml_size.unwrap_or(default))
+            .with_inside(false)
+            .with_alpha(2.0)
+            .pstd_layout([grid.nx, grid.ny, grid.nz], false)?;
+    let expanded_grid = kwavers_grid::Grid::new(nx, ny, nz, grid.dx, grid.dy, grid.dz)?;
 
     let mut p_mask = Array3::<f64>::zeros((expanded_grid.nx, expanded_grid.ny, expanded_grid.nz));
     for row in sensor_positions
@@ -338,11 +330,7 @@ pub(crate) fn time_reversal_reconstruction_impl(
 
     let medium = HomogeneousMedium::from_minimal(1000.0, sound_speed, &expanded_grid);
     let dt = 1.0 / sampling_frequency;
-    let boundary = if pml > 0 {
-        BoundaryConfig::CPML(CPMLConfig::with_thickness(pml))
-    } else {
-        BoundaryConfig::None
-    };
+    let boundary = cpml.map_or(BoundaryConfig::None, BoundaryConfig::CPML);
 
     let config = PSTDConfig {
         nt,
