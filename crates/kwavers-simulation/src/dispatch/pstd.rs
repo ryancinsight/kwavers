@@ -323,10 +323,10 @@ pub(crate) fn prepare_solver(
     let shape = (sim_grid.nx, sim_grid.ny, sim_grid.nz);
     if let Some(ref ordered) = req.transducer_ordered_indices {
         solver.sensor_recorder =
-            SensorRecorder::from_ordered_indices(ordered.clone(), req.time_steps + 1)?;
+            SensorRecorder::from_ordered_indices(ordered.clone(), req.time_steps)?;
     } else {
         solver.sensor_recorder =
-            SensorRecorder::with_spec(Some(&sensor_mask), shape, req.time_steps + 1, spec)?;
+            SensorRecorder::with_spec(Some(&sensor_mask), shape, req.time_steps, spec)?;
     }
 
     for source in sources {
