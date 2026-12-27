@@ -42,6 +42,48 @@ fn checkpoint_view_matches_owned_checkpoint_state() {
 }
 
 #[test]
+fn checkpoint_resume_preserves_record_start_skip_for_stats() {
+    let mut mask = Array3::from_elem([3, 1, 1], false);
+    mask[[1, 0, 0]] = true;
+    let modes = [RecordingMode::TimeSeries, RecordingMode::AllStatistics];
+    let mut original = SensorRecorder::with_modes(Some(&mask), (3, 1, 1), 4, &modes).unwrap();
+    // k-Wave 1-based record_start_index=3 -> skip steps 0 and 1.
+    original.set_record_start_index(3);
+    assert_eq!(original.record_start_skip(), 2);
+
+    let mut p0 = Array3::zeros([3, 1, 1]);
+    p0[[1, 0, 0]] = 99.0;
+    original.record_step(&p0).unwrap();
+
+    let (ckpt_data, ckpt_next, _ckpt_expected) = original.checkpoint_state().unwrap();
+    let ckpt_skip = original.record_start_skip();
+
+    let mut resumed = SensorRecorder::with_modes(Some(&mask), (3, 1, 1), 4, &modes).unwrap();
+    resumed.set_record_start_skip(ckpt_skip);
+    resumed.restore_from_checkpoint(ckpt_data, ckpt_next).unwrap();
+    assert_eq!(resumed.record_start_skip(), 2);
+
+    // Step 1 (still < skip=2): excluded from stats.
+    let mut p1 = Array3::zeros([3, 1, 1]);
+    p1[[1, 0, 0]] = 77.0;
+    resumed.record_step(&p1).unwrap();
+    // Step 2 (== skip=2): included.
+    let mut p2 = Array3::zeros([3, 1, 1]);
+    p2[[1, 0, 0]] = 4.0;
+    resumed.record_step(&p2).unwrap();
+    // Step 3: included.
+    let mut p3 = Array3::zeros([3, 1, 1]);
+    p3[[1, 0, 0]] = -2.0;
+    resumed.record_step(&p3).unwrap();
+
+    let stats = resumed.extract_all_stats().unwrap();
+    assert_eq!(stats.p_max[0], 4.0);
+    assert_eq!(stats.p_min[0], -2.0);
+    assert!((stats.p_rms[0] - (10.0_f64).sqrt()).abs() < 1e-12);
+    assert_eq!(stats.p_final[0], -2.0);
+}
+
+#[test]
 fn pressure_stat_fill_reuses_caller_storage() {
     let mut mask = Array3::from_elem([3, 1, 1], false);
     mask[[0, 0, 0]] = true;

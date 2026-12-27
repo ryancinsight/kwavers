@@ -158,6 +158,7 @@ fn test_checkpoint_roundtrip_serialisation() {
         previous: Some(make_arr(7000.0)),
         sensor_next_step: 5,
         sensor_expected_steps: 21,
+        sensor_record_start_skip: 3,
     };
 
     ckpt.save(&ckpt_path).unwrap();
@@ -171,6 +172,7 @@ fn test_checkpoint_roundtrip_serialisation() {
     assert!((loaded.dt - 1e-8).abs() < 1e-30);
     assert_eq!(loaded.sensor_next_step, 5);
     assert_eq!(loaded.sensor_expected_steps, 21);
+    assert_eq!(loaded.sensor_record_start_skip, 3);
 
     for idx in 0..n {
         let i = idx / (ny * nz);
@@ -223,6 +225,7 @@ fn test_checkpoint_validate_restore_contract_rejects_mismatch() {
         previous: None,
         sensor_next_step: 0,
         sensor_expected_steps: 0,
+        sensor_record_start_skip: 0,
     };
 
     ckpt.validate_restore_contract(2, 2, 2, 4, 1.0e-8)
@@ -251,4 +254,44 @@ fn test_checkpoint_validate_restore_contract_rejects_mismatch() {
         dt_msg.contains("dt"),
         "expected dt in validation message, got {dt_msg}"
     );
+}
+
+#[test]
+fn test_checkpoint_loads_legacy_file_without_record_start_skip() {
+    let tmp = std::env::temp_dir();
+    let ckpt_path = tmp.join(format!(
+        "kwavers_legacy_skip_{}.kwcp",
+        std::process::id()
+    ));
+
+    let ckpt = PSTDCheckpoint {
+        nx: 2,
+        ny: 2,
+        nz: 2,
+        time_step_index: 1,
+        total_steps: 4,
+        dt: 1.0e-8,
+        p: Array3::zeros((2, 2, 2)),
+        ux: Array3::zeros((2, 2, 2)),
+        uy: Array3::zeros((2, 2, 2)),
+        uz: Array3::zeros((2, 2, 2)),
+        rhox: Array3::zeros((2, 2, 2)),
+        rhoy: Array3::zeros((2, 2, 2)),
+        rhoz: Array3::zeros((2, 2, 2)),
+        sensor_data: None,
+        previous: None,
+        sensor_next_step: 0,
+        sensor_expected_steps: 0,
+        sensor_record_start_skip: 5,
+    };
+
+    ckpt.save(&ckpt_path).unwrap();
+    // Simulate a pre-wave-4 checkpoint by stripping the trailing 8-byte skip field.
+    let bytes = std::fs::read(&ckpt_path).unwrap();
+    std::fs::write(&ckpt_path, &bytes[..bytes.len() - 8]).unwrap();
+
+    let loaded = PSTDCheckpoint::load(&ckpt_path).unwrap();
+    assert_eq!(loaded.sensor_record_start_skip, 0);
+
+    let _ = std::fs::remove_file(&ckpt_path);
 }

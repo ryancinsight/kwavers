@@ -5,7 +5,9 @@
 //! record fields.
 
 use super::super::SensorRecorder;
-use crate::recorder::velocity_statistics::{SampledVelocityStats, VelocityComponentStats};
+use crate::recorder::velocity_statistics::{
+    PartialSampledVelocityStats, SampledVelocityStats, VelocityComponentStats,
+};
 use kwavers_core::error::{KwaversError, KwaversResult};
 use leto::Array1;
 
@@ -243,6 +245,30 @@ impl SensorRecorder {
             uz_max: uz.sample_max(pos),
             uz_min: uz.sample_min(pos),
             uz_rms: uz.sample_rms(pos),
+        })
+    }
+
+    /// Sample whichever velocity-component statistics were initialised via
+    /// [`with_spec`](SensorRecorder::with_spec), without requiring all three
+    /// axes simultaneously.
+    ///
+    /// Returns `None` if no velocity statistics accumulator is active.
+    #[must_use]
+    pub fn extract_partial_velocity_stats(&self) -> Option<PartialSampledVelocityStats> {
+        if self.ux_stats.is_none() && self.uy_stats.is_none() && self.uz_stats.is_none() {
+            return None;
+        }
+        let pos = &self.sensor_indices;
+        Some(PartialSampledVelocityStats {
+            ux_max: self.ux_stats.as_ref().map(|s| s.sample_max(pos)),
+            ux_min: self.ux_stats.as_ref().map(|s| s.sample_min(pos)),
+            ux_rms: self.ux_stats.as_ref().map(|s| s.sample_rms(pos)),
+            uy_max: self.uy_stats.as_ref().map(|s| s.sample_max(pos)),
+            uy_min: self.uy_stats.as_ref().map(|s| s.sample_min(pos)),
+            uy_rms: self.uy_stats.as_ref().map(|s| s.sample_rms(pos)),
+            uz_max: self.uz_stats.as_ref().map(|s| s.sample_max(pos)),
+            uz_min: self.uz_stats.as_ref().map(|s| s.sample_min(pos)),
+            uz_rms: self.uz_stats.as_ref().map(|s| s.sample_rms(pos)),
         })
     }
 

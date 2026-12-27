@@ -42,6 +42,7 @@ impl PSTDSolver {
             .map_or((None, 0, 0), |(view, ns, es)| {
                 (Some(view.to_contiguous()), ns, es)
             });
+        let sensor_record_start_skip = self.sensor_recorder.record_start_skip();
 
         // Zero-clone: serialize directly from borrowed solver field references.
         // Avoids 6 × Array3<f64>::clone() — for a 256³ grid this saves ~768 MiB
@@ -73,6 +74,7 @@ impl PSTDSolver {
             sensor_data_nd.as_ref(),
             sensor_next_step,
             sensor_expected_steps,
+            sensor_record_start_skip,
             previous.as_ref(),
         )
     }
@@ -150,6 +152,8 @@ impl PSTDSolver {
             operators.install_previous_pressure(self.c_ref, self.config.dt, previous)?;
         }
 
+        self.sensor_recorder
+            .set_record_start_skip(ckpt.sensor_record_start_skip);
         if let Some(sensor_data) = ckpt.sensor_data {
             self.sensor_recorder
                 .restore_from_checkpoint(sensor_data, ckpt.sensor_next_step)?;

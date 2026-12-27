@@ -394,7 +394,7 @@ pub(crate) fn extract_result(
     let i_avg_x = solver.sensor_recorder.extract_i_avg_x();
     let i_avg_y = solver.sensor_recorder.extract_i_avg_y();
     let i_avg_z = solver.sensor_recorder.extract_i_avg_z();
-    let velocity_stats = solver.sensor_recorder.extract_sampled_velocity_stats();
+    let velocity_stats = solver.sensor_recorder.extract_partial_velocity_stats();
     let full_grid_stats = extract_full_grid_stats(&solver.sensor_recorder);
 
     Ok(SimulationRunResult {
