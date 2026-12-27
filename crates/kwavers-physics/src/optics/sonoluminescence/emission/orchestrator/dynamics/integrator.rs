@@ -1,7 +1,7 @@
 use crate::acoustics::bubble_dynamics::acoustic_pressure::PressureAmplitude;
-use crate::bubble_dynamics::bubble_state::{BubbleParameters, BubbleState};
-use crate::bubble_dynamics::integration::rk4_weighted_sum;
-use crate::bubble_dynamics::keller_miksis::KellerMiksisModel;
+use crate::acoustics::bubble_dynamics::bubble_state::{BubbleParameters, BubbleState};
+use crate::acoustics::bubble_dynamics::integration::rk4_weighted_sum;
+use crate::acoustics::bubble_dynamics::keller_miksis::KellerMiksisModel;
 use kwavers_core::constants::fundamental::{BOLTZMANN, ELECTRON_MASS, ELEMENTARY_CHARGE};
 use kwavers_core::error::KwaversResult;
 use leto::Array3;

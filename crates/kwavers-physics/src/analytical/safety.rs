@@ -19,8 +19,7 @@ use kwavers_core::constants::numerical::SECONDS_PER_MINUTE;
 use kwavers_core::constants::thermodynamic::KELVIN_OFFSET_C;
 use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_core::validation::{validate_nonnegative_finite, validate_positive_finite};
-use rand::{Rng, SeedableRng};
-use rand_chacha::ChaCha8Rng;
+use tyche_core::{Seed, SplitMix64, StandardNormal};
 
 /// Mechanical Index (MI).
 ///
@@ -394,7 +393,7 @@ pub fn closed_loop_cem43_fixture(
         ));
     }
 
-    let mut rng = ChaCha8Rng::seed_from_u64(seed);
+    let seed = Seed::new(seed);
     let steps: Vec<f64> = (0..n_steps).map(|i| i as f64).collect();
     let time_s: Vec<f64> = steps.iter().map(|&step| step * dt_s).collect();
 
@@ -411,14 +410,15 @@ pub fn closed_loop_cem43_fixture(
 
     let feedback_temperature_c: Vec<f64> = steps
         .iter()
-        .map(|&step| {
+        .zip(0_u64..)
+        .map(|(&step, draw)| {
             if step < 20.0 {
                 body_temperature_c
                     + (target_temperature_c + 10.0 - body_temperature_c) * step / 20.0
             } else {
                 target_temperature_c
                     + 5.0 * (-0.15 * (step - 20.0)).exp()
-                    + 2.0 * sample_standard_normal(&mut rng)
+                    + 2.0 * StandardNormal::<f64, SplitMix64>::at(seed, 0, draw)
             }
         })
         .collect();
@@ -468,12 +468,6 @@ pub fn closed_loop_cem43_fixture(
         feedback_cem43_min,
         underdrive_cem43_min,
     })
-}
-
-fn sample_standard_normal(rng: &mut ChaCha8Rng) -> f64 {
-    let u1 = rng.r#gen::<f64>().clamp(f64::MIN_POSITIVE, 1.0);
-    let u2 = rng.r#gen::<f64>();
-    (-2.0 * u1.ln()).sqrt() * (2.0 * std::f64::consts::PI * u2).cos()
 }
 
 /// FDA ISPTA.3 output limit.

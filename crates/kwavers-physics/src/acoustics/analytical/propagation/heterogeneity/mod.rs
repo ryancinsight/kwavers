@@ -49,7 +49,7 @@ impl HeterogeneityModel {
 }
 
 // ADDED:
-use crate::traits::HeterogeneityModelTrait;
+use crate::acoustics::traits::HeterogeneityModelTrait;
 
 impl HeterogeneityModelTrait for HeterogeneityModel {
     fn adjust_sound_speed(&self, grid: &Grid) -> Array3<f64> {

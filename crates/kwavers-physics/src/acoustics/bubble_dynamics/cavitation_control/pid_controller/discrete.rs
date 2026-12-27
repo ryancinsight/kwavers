@@ -55,6 +55,9 @@ impl TustinPIDController {
     /// Note: `config.integral_limit` and `config.setpoint_weighting` are not used because
     /// `TustinPIDController` uses exact back-calculation anti-windup against the effective
     /// output limits and standard 1-DOF error (`setpoint - measurement`).
+    ///
+    /// # Panics
+    /// Panics if `config.output_min > config.output_max` or either bound is `NaN`.
     #[must_use]
     pub fn from_config(config: &PIDConfig) -> Self {
         assert!(

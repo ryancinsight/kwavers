@@ -218,17 +218,20 @@ pub const NONLINEARITY_COEFFICIENT_OFFSET: f64 = 1.0;
 // Unit Conversion Constants
 // ============================================================================
 
+use aequitas::systems::si::{
+    dimensions::{Energy, Frequency, Length, Pressure},
+    units::{Centimeter, ElectronVolt, Megahertz, Megapascal, MillimeterOfMercury},
+};
+use aequitas::unit::LinearUnit;
+
 /// Conversion from MHz to Hz
-pub const MHZ_TO_HZ: f64 = 1e6;
+pub const MHZ_TO_HZ: f64 = <Megahertz as LinearUnit<Frequency>>::SCALE;
 
 /// Conversion from MPa to Pa
-pub const MPA_TO_PA: f64 = 1e6;
+pub const MPA_TO_PA: f64 = <Megapascal as LinearUnit<Pressure>>::SCALE;
 
 /// Conversion from cm to m
-pub const CM_TO_M: f64 = 0.01;
-
-use aequitas::systems::si::{dimensions::Pressure, units::MillimeterOfMercury};
-use aequitas::unit::LinearUnit;
+pub const CM_TO_M: f64 = <Centimeter as LinearUnit<Length>>::SCALE;
 
 /// Conventional millimetres of mercury to pascals, distinct from Torr.
 pub const MMHG_TO_PA: f64 = <MillimeterOfMercury as LinearUnit<Pressure>>::SCALE;
@@ -236,10 +239,9 @@ pub const MMHG_TO_PA: f64 = <MillimeterOfMercury as LinearUnit<Pressure>>::SCALE
 /// Conversion factor from joules to electronvolts [eV/J].
 ///
 /// Derived from the exact 2019 SI definition: 1 eV = 1.602 176 634 × 10⁻¹⁹ J.
-/// Value: 1 J = 6.241 509 074 × 10¹⁸ eV.
 ///
 /// Reference: BIPM SI Brochure, 9th ed. (2019), Table 4.
-pub const EV_PER_JOULE: f64 = 6.241_509_074e18; // eV/J
+pub const EV_PER_JOULE: f64 = 1.0 / <ElectronVolt as LinearUnit<Energy>>::SCALE; // eV/J
 
 /// Conversion from minutes to seconds [s/min].
 ///

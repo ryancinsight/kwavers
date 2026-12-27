@@ -1,9 +1,9 @@
 //! Light diffusion solver implementation
 
+use crate::acoustics::analytical::propagation::scattering::ScatteringCalculator;
 use crate::acoustics::traits::LightDiffusionModelTrait;
 use crate::optics::polarization::LinearPolarization;
 use crate::optics::PolarizationModel as PolarizationModelTrait;
-use crate::wave_propagation::scattering::ScatteringCalculator;
 use aequitas::systems::si::units::PerMeter;
 use hyperion::{
     transport::{DiffusionCoefficients, OpticalDiffusionCoefficient},

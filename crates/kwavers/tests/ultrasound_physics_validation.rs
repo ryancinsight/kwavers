@@ -454,8 +454,8 @@ fn validate_sonoluminescence_bubble_temperature() {
     // Theorem: Adiabatic heating during collapse: T ∝ (R₀/R)^{3(γ-1)}
     // Literature: Yasui (1995), Moss et al. (1997)
 
-    use kwavers_physics::bubble_dynamics::thermodynamics::calculate_collapse_temperature;
-    use kwavers_physics::bubble_dynamics::BubbleParameters;
+    use kwavers_physics::acoustics::bubble_dynamics::thermodynamics::calculate_collapse_temperature;
+    use kwavers_physics::acoustics::bubble_dynamics::BubbleParameters;
 
     let params = BubbleParameters {
         r0: 5e-6,     // 5 μm bubble
@@ -550,7 +550,7 @@ fn validate_acoustic_to_optic_energy_conversion() {
     // Test the complete acoustic-to-optic energy conversion pathway
     // Theorem: Ultrasound energy → bubble oscillation → plasma formation → light emission
 
-    use kwavers_physics::bubble_dynamics::BubbleParameters;
+    use kwavers_physics::acoustics::bubble_dynamics::BubbleParameters;
     use kwavers_physics::optics::sonoluminescence::{EmissionParameters, SonoluminescenceEmission};
     use leto::Array3;
 
@@ -612,7 +612,7 @@ fn validate_interdisciplinary_coupling_efficiency() {
     // Test quantitative aspects of acoustic-optic coupling
     // Theorem: Energy conversion efficiency η = E_light/E_acoustic
 
-    use kwavers_physics::bubble_dynamics::BubbleParameters;
+    use kwavers_physics::acoustics::bubble_dynamics::BubbleParameters;
     use kwavers_physics::optics::sonoluminescence::{EmissionParameters, SonoluminescenceEmission};
     use leto::Array3;
 

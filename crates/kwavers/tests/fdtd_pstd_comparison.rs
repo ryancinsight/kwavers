@@ -9,7 +9,7 @@ use kwavers_core::error::KwaversResult;
 use kwavers_grid::Grid;
 use kwavers_medium::HomogeneousMedium;
 use kwavers_physics::acoustics::mechanics::absorption::AbsorptionMode;
-use kwavers_physics::traits::AcousticWaveModel;
+use kwavers_physics::AcousticWaveModel;
 use kwavers_solver::fdtd::FdtdConfig;
 use kwavers_solver::fdtd::FdtdPlugin;
 use kwavers_solver::forward::nonlinear::kuznetsov::KuznetsovConfig;

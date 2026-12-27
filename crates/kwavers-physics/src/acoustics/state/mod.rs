@@ -8,7 +8,7 @@ pub mod container;
 pub mod traits;
 
 pub use access::{PluginFieldAccess, PluginFieldAccessMut};
-pub use container::{field_indices, PhysicsState};
+pub use container::PhysicsState;
 pub use traits::{FieldView, FieldViewMut, HasPhysicsState};
 
 #[cfg(test)]

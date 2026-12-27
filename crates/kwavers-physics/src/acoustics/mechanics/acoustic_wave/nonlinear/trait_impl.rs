@@ -2,7 +2,7 @@
 //!
 //! This module contains implementations of various traits for the `NonlinearWave` struct.
 
-use crate::traits::AcousticWaveModel;
+use crate::acoustics::traits::AcousticWaveModel;
 use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_grid::Grid;
 use kwavers_medium::Medium;
@@ -170,7 +170,7 @@ impl NonlinearWave {
 #[cfg(test)]
 mod tests {
     use super::super::wave_model::NonlinearWave;
-    use crate::traits::AcousticWaveModel;
+    use crate::acoustics::traits::AcousticWaveModel;
     use kwavers_core::constants::fundamental::SOUND_SPEED_WATER_SIM;
     use kwavers_core::constants::numerical::MHZ_TO_HZ;
     use kwavers_grid::Grid;

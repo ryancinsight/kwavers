@@ -26,7 +26,7 @@ impl BeamformingGpuProvider for TestBeamformingProvider {
         _apodization_weights: &leto::Array3<f32>,
         _sub_volume_size: Option<(usize, usize, usize)>,
     ) -> kwavers_core::error::KwaversResult<leto::Array3<f32>> {
-        delay_and_sum_cpu_reference(rf_data, config, apodization_window)
+        delay_and_sum_cpu(rf_data, config, apodization_window)
     }
 }
 
@@ -158,9 +158,8 @@ fn das_provider_contract_matches_cpu_reference() {
         }
     }
 
-    let cpu =
-        delay_and_sum_cpu_reference(&rf, &config, &Beamforming3dApodizationWindow::Rectangular)
-            .expect("CPU DAS reference");
+    let cpu = delay_and_sum_cpu(&rf, &config, &Beamforming3dApodizationWindow::Rectangular)
+        .expect("CPU DAS reference");
 
     let mut processor =
         BeamformingProcessor3D::with_provider(config.clone(), TestBeamformingProvider)

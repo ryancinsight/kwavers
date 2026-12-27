@@ -7,9 +7,11 @@ use eunomia::FloatElement;
 use kwavers_core::error::KwaversResult;
 use leto::{Array1, Array2};
 
-use crate::phase_modulation::phase_shifting::beam::BeamSteering;
-use crate::phase_modulation::phase_shifting::core::{calculate_wavelength, wrap_phase};
-use crate::phase_modulation::phase_shifting::focus::DynamicFocusing;
+use crate::acoustics::analytical::patterns::phase_shifting::beam::BeamSteering;
+use crate::acoustics::analytical::patterns::phase_shifting::core::{
+    calculate_wavelength, wrap_phase,
+};
+use crate::acoustics::analytical::patterns::phase_shifting::focus::DynamicFocusing;
 use kwavers_core::constants::numerical::TWO_PI;
 use kwavers_core::constants::SOUND_SPEED_WATER;
 

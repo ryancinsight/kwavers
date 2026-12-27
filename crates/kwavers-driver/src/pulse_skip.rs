@@ -29,31 +29,10 @@
 //! the remaining channels, which this module does not model.
 
 use crate::physics::acoustic::focused_delay_profile_s;
+use tyche_core::{Counter, Seed, SplitMix64, UserDomain};
 
-/// Minimal xorshift-64 PRNG: seeded, deterministic, non-cryptographic, dependency-free.
-/// Replaces `rand::SmallRng` so the crate remains `std`-only per the Cargo manifest.
-/// Period: 2^64 − 1 (Marsaglia, 2003). Produces a u32 by truncating the 64-bit state.
-struct Xorshift64(u64);
-
-impl Xorshift64 {
-    fn new(seed: u64) -> Self {
-        // Xorshift requires a non-zero initial state.
-        Self(if seed == 0 {
-            0xdead_beef_cafe_face
-        } else {
-            seed
-        })
-    }
-
-    fn next_u32(&mut self) -> u32 {
-        let mut x = self.0;
-        x ^= x << 13;
-        x ^= x >> 7;
-        x ^= x << 17;
-        self.0 = x;
-        x as u32
-    }
-}
+const PULSE_SKIP_DOMAIN_TAG: u64 = u64::from_le_bytes(*b"kwpskip\0");
+type PulseSkipStream = Counter<UserDomain<PULSE_SKIP_DOMAIN_TAG>, SplitMix64>;
 
 /// Pulse-skipping configuration for one operating point.
 #[derive(Debug, Clone, Copy)]
@@ -133,9 +112,15 @@ pub fn channel_skip_pattern(
     skip_fraction: f64,
     seed: u64,
 ) -> impl Iterator<Item = bool> {
-    let mut rng = Xorshift64::new(seed.wrapping_add(channel_idx as u64));
-    let threshold = (skip_fraction * u32::MAX as f64) as u32;
-    std::iter::from_fn(move || Some(rng.next_u32() < threshold))
+    let seed = Seed::new(seed);
+    let channel = u64::try_from(channel_idx).unwrap_or(u64::MAX);
+    let threshold = skip_fraction.clamp(0.0, 1.0);
+    let mut draw = 0_u64;
+    std::iter::from_fn(move || {
+        let sample = PulseSkipStream::unit::<f64>(seed, channel, draw);
+        draw = draw.wrapping_add(1);
+        Some(sample < threshold)
+    })
 }
 
 /// Average burst power (W) after applying pulse skipping, given the base power

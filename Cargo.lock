@@ -2738,6 +2738,7 @@ dependencies = [
  "kwavers-transducer",
  "serde_json",
  "thiserror 1.0.69",
+ "tyche-core",
 ]
 
 [[package]]
@@ -2803,6 +2804,8 @@ dependencies = [
  "proptest",
  "serde",
  "thiserror 2.0.21",
+ "tracing",
+ "tracing-subscriber",
  "tyche-core",
 ]
 
@@ -2936,6 +2939,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tracing",
  "tracing-subscriber",
+ "tyche-core",
 ]
 
 [[package]]

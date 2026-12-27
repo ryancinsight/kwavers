@@ -5,12 +5,12 @@
 //! and [`SubharmonicDetector`], all implementing [`CavitationDetector`].
 //!
 //! For end-user code, these detector types are also re-exported from
-//! [`crate::cavitation_control`].
+//! [`crate::acoustics::bubble_dynamics::cavitation_control`].
 //!
 //! # Example
 //!
 //! ```rust
-//! use kwavers_physics::cavitation_control::{CavitationDetector, SpectralDetector};
+//! use kwavers_physics::acoustics::bubble_dynamics::cavitation_control::{CavitationDetector, SpectralDetector};
 //! use leto::Array1;
 //!
 //! let mut detector = SpectralDetector::new(1e6, 10e6);

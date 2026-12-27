@@ -213,7 +213,10 @@ pub const TISSUE_NUCLEATION_RADIUS: f64 = 10e-6; // m
 /// the VdW attraction term in `RayleighPlessetSolver::calculate_internal_pressure`
 /// effectively zero and silently reduced thermal-mode VdW to ideal-gas
 /// behaviour.
-pub const BAR_L2_TO_PA_M6: f64 = 1e-1;
+pub const BAR_L2_TO_PA_M6: f64 = <aequitas::systems::si::units::Bar as aequitas::unit::LinearUnit<
+    aequitas::systems::si::dimensions::Pressure,
+>>::SCALE
+    * L_TO_M3 * L_TO_M3;
 
 /// Conversion factor from liters to cubic meters
 pub const L_TO_M3: f64 = 1e-3;

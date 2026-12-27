@@ -1,6 +1,7 @@
-use super::container::{field_indices, PhysicsState};
+use super::container::PhysicsState;
 use kwavers_core::constants::fundamental::ATMOSPHERIC_PRESSURE;
 use kwavers_core::constants::thermodynamic::{KELVIN_OFFSET_C, ROOM_TEMPERATURE_K};
+use kwavers_field::indices as field_indices;
 use kwavers_grid::Grid;
 use leto::Array3;
 

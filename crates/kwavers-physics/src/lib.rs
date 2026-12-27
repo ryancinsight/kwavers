@@ -56,14 +56,6 @@ pub use acoustics::bubble_dynamics::{
     RayleighPlessetSolver, // Rayleigh-Plesset equation solver
 };
 
-/// Backward-compatible traits re-export module (deprecated path — prefer `crate::`).
-pub mod traits {
-    pub use crate::acoustics::{
-        AcousticWaveModel, CavitationModelBehavior, ChemicalModelTrait, HeterogeneityModelTrait,
-        StreamingModelTrait, ThermalModelTrait,
-    };
-}
-
 // Re-export core physics specifications from foundations
 pub use foundations::{
     AcousticWaveEquation, AutodiffElasticWaveEquation, AutodiffWaveEquation, Domain,
@@ -75,32 +67,3 @@ pub use foundations::{
     AcousticElasticCoupling, AcousticThermalCoupling, CouplingInterfaceCondition, CouplingStrength,
     ElectromagneticAcousticCoupling, ElectromagneticThermalCoupling, MultiPhysicsCoupling,
 };
-
-// Backward-compatible re-exports for moved modules
-// These ensure existing code continues to work during refactoring
-
-/// Re-export wave_propagation from its new location
-pub use acoustics::analytical::propagation as wave_propagation;
-
-/// Re-export bubble_dynamics from its new location
-pub use acoustics::bubble_dynamics;
-
-/// Re-export cavitation_control from its new location
-pub use acoustics::bubble_dynamics::cavitation_control;
-
-/// Re-export skull modeling from acoustics
-pub use acoustics::skull;
-
-/// Re-export transcranial aberration correction from acoustics
-pub use acoustics::transcranial;
-
-/// Re-export phase_modulation from its new location
-pub use acoustics::analytical::patterns as phase_modulation;
-
-/// Re-export sonoluminescence_detector from its new location in sensor module
-pub use kwavers_receiver::sonoluminescence as sonoluminescence_detector;
-
-/// Re-export material properties from domain layer (SSOT for material specifications)
-/// This was previously in physics::materials but has been moved to domain::medium::properties
-/// as material property definitions belong in the domain layer, not physics.
-pub use kwavers_medium::properties::{fluids, implants, tissue, AcousticMaterialProperties};
