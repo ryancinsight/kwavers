@@ -400,7 +400,10 @@ mod tests {
             .inject_force_source(0, 0.0, &mut ux, &mut uy, &mut uz)
             .unwrap();
         assert_eq!(ux[pt], 2.5, "active ux must be overwritten");
-        assert_eq!(uy[pt], 0.0, "explicit all-zero Dirichlet uy must be enforced to 0.0");
+        assert_eq!(
+            uy[pt], 0.0,
+            "explicit all-zero Dirichlet uy must be enforced to 0.0"
+        );
         assert_eq!(uz[pt], -4.0, "absent uz must evolve freely");
     }
 }

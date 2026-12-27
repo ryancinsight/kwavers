@@ -56,6 +56,7 @@ pub use reduction::{
     BreastUstReducedArrayRowPolicy, BreastUstReducedPhantom,
 };
 
+use consus_hdf5::superblock::Superblock;
 use kwavers_core::error::KwaversError;
 use kwavers_core::error::KwaversResult;
 use kwavers_physics::acoustics::imaging::modalities::ultrasound::frequency_domain_fwi::MultiRowRingArray;
@@ -126,20 +127,23 @@ pub fn load_ali_2025_breast_phantom_with_config<P: AsRef<Path>>(
     }
 }
 
+/// Tell the container from what the file has at its start. The HDF5 part of a file
+/// can come after a block of 512 bytes, as MATLAB saves it with `-v7.3`, or of a
+/// larger power of two.
 fn detect_phantom_format(path: &Path) -> KwaversResult<BreastUstAliPhantomFileFormat> {
     let mut file = std::fs::File::open(path)?;
     let mut header = [0u8; 128];
     let read = file.read(&mut header)?;
-    if read >= 8 && &header[..8] == b"\x89HDF\r\n\x1a\n" {
-        return Ok(BreastUstAliPhantomFileFormat::Hdf5);
-    }
     if read >= 128 && &header[..19] == b"MATLAB 5.0 MAT-file" {
         return Ok(BreastUstAliPhantomFileFormat::Mat5);
     }
-    Err(KwaversError::InvalidInput(format!(
-        "unsupported Ali 2025 phantom container: {}",
-        path.display()
-    )))
+    match Superblock::read_from(&file) {
+        Ok(_) => Ok(BreastUstAliPhantomFileFormat::Hdf5),
+        Err(err) => Err(KwaversError::InvalidInput(format!(
+            "unsupported Ali 2025 phantom container: {}: {err}",
+            path.display()
+        ))),
+    }
 }
 
 /// Clinical reconstruction result for breast UST sound speed.

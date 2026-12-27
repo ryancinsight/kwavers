@@ -109,9 +109,6 @@ egui = { version = "0.25", optional = true }
 ritk-registration = { workspace = true }
 ritk-core = { workspace = true }
 ritk-io = { workspace = true }
-consus-core = { workspace = true }
-consus-hdf5 = { workspace = true }
-consus-io = { workspace = true }
 flate2 = { workspace = true }
 
 [dev-dependencies]
