@@ -218,10 +218,9 @@ class TestSensorMask:
 class TestNaOptimisingPerformanceSimulation:
     """Full parity simulation for na_optimising_performance."""
 
-    def test_sensor_data_pearson_r(self, monkeypatch):
-        """Pearson r >= 0.85 between aligned k-wave and pykwavers sensor matrices."""
-        monkeypatch.setenv("KWAVERS_REFRESH_CACHE", "1")
-
+    @pytest.fixture(scope="class")
+    def live_run(self):
+        """Use one new pair of solves for the two observables."""
         import importlib
         spec = importlib.util.spec_from_file_location(
             "na_optimising_performance_compare",
@@ -234,6 +233,10 @@ class TestNaOptimisingPerformanceSimulation:
         kw_res  = mod.run_kwave(inputs, no_cache=True)
         pkw_res = mod.run_pykwavers(inputs, no_cache=True)
 
+        return mod, inputs, kw_res, pkw_res
+
+    def test_sensor_data_pearson_r(self, live_run):
+        mod, inputs, kw_res, pkw_res = live_run
         perm         = inputs["sensor_row_perm"]
         kw_p_aligned = kw_res["pressure"][perm]
         pkw_p        = pkw_res["pressure"]
@@ -247,22 +250,8 @@ class TestNaOptimisingPerformanceSimulation:
             f"pkw peak {float(np.abs(pkw_p).max()):.3e} Pa)"
         )
 
-    def test_p_final_field_pearson_r(self, monkeypatch):
-        """Pearson r >= 0.85 between k-wave and pykwavers p_final fields."""
-        monkeypatch.setenv("KWAVERS_REFRESH_CACHE", "1")
-
-        import importlib
-        spec = importlib.util.spec_from_file_location(
-            "na_optimising_performance_compare",
-            str(ROOT / "examples" / "na_optimising_performance_compare.py"),
-        )
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-
-        inputs  = mod.build_shared_inputs()
-        kw_res  = mod.run_kwave(inputs, no_cache=True)
-        pkw_res = mod.run_pykwavers(inputs, no_cache=True)
-
+    def test_p_final_field_pearson_r(self, live_run):
+        mod, _, kw_res, pkw_res = live_run
         kw_pf  = kw_res["p_final"].ravel()
         pkw_pf = pkw_res["p_final"].ravel()
         corr   = np.corrcoef(kw_pf, pkw_pf)

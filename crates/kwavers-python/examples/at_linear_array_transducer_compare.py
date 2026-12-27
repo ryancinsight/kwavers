@@ -75,7 +75,7 @@ FIGURE_PATH = DEFAULT_OUTPUT_DIR / "at_linear_array_transducer_compare.png"
 METRICS_PATH = DEFAULT_OUTPUT_DIR / "at_linear_array_transducer_metrics.txt"
 KWAVE_CACHE = DEFAULT_OUTPUT_DIR / "at_linear_array_transducer_kwave_cache.npz"
 PYKWAVERS_CACHE = DEFAULT_OUTPUT_DIR / "at_linear_array_transducer_pykwavers_cache.npz"
-CACHE_VERSION = 5
+CACHE_VERSION = 6
 REFRESH_CACHE = os.getenv("KWAVERS_REFRESH_CACHE", "0") == "1"
 
 PARITY_THRESHOLDS = {

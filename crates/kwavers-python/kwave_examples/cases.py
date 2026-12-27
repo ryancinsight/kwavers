@@ -26,7 +26,7 @@ from kwave_examples.metrics import PSTD_GATE, ParityGate, ParityReport, delay_tr
 # Homogeneous PSTD cases reproduced k-wave-python to about 1e-14. The bound
 # sits four orders above that measurement, so a regression to 1e-6 fails.
 # The 1-D layered fluid was measured at L2 3.30e-3; its bound is twice that.
-_ROUNDOFF = ParityGate(
+ROUNDOFF_GATE = ParityGate(
     name="pstd-roundoff",
     l2_max=1e-8,
     linf_max=1e-8,
@@ -41,12 +41,12 @@ _LAYERED_1D = ParityGate(
     rms_ratio_max=1.0 + 1e-5,
 )
 EXAMPLE_GATES: dict[str, ParityGate] = {
-    "ivp_homogeneous_medium": _ROUNDOFF,
-    "ivp_binary_sensor_mask": _ROUNDOFF,
+    "ivp_homogeneous_medium": ROUNDOFF_GATE,
+    "ivp_binary_sensor_mask": ROUNDOFF_GATE,
     "ivp_1D_simulation": _LAYERED_1D,
-    "tvsp_homogeneous_medium_monopole": _ROUNDOFF,
-    "tvsp_steering_linear_array": _ROUNDOFF,
-    "tvsp_snells_law": _ROUNDOFF,
+    "tvsp_homogeneous_medium_monopole": ROUNDOFF_GATE,
+    "tvsp_steering_linear_array": ROUNDOFF_GATE,
+    "tvsp_snells_law": ROUNDOFF_GATE,
 }
 
 

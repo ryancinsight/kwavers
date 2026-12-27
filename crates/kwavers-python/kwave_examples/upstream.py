@@ -14,7 +14,7 @@ from time import perf_counter
 
 import numpy as np
 
-from kwave_examples.cases import _pad_time
+from kwave_examples.cases import ROUNDOFF_GATE, _pad_time
 from kwave_examples.metrics import evaluate_field_parity, evaluate_parity
 
 
@@ -148,13 +148,13 @@ def compare(path: Path):
         elapsed = perf_counter() - split
         if traces:
             pressure = gather(np.atleast_2d(result.sensor_data))
-            report = evaluate_parity(ref["p"], pressure)
+            report = evaluate_parity(ref["p"], pressure, ROUNDOFF_GATE)
         else:
             field = np.asarray(result.p_final_field).reshape(tuple(kgrid.N))
             width = options.get("pml_size", 20) if options["pml_inside"] else 0
             if width:
                 field = field[(slice(width, -width),) * kgrid.dim]
-            report = evaluate_field_parity(ref["p_final"], field)
+            report = evaluate_field_parity(ref["p_final"], field, ROUNDOFF_GATE)
         count += 1
         print(f"{path.stem} #{count}: reference={split-start:.3f}s rust={elapsed:.3f}s",
               f"peak_KiB={resource.getrusage(resource.RUSAGE_SELF).ru_maxrss}",
@@ -164,4 +164,11 @@ def compare(path: Path):
 
     module.kspaceFirstOrder = paired
     module.run(backend="python", device="cpu", quiet=True)
-    assert count, "upstream example did not invoke the live solver"
+    expected = {
+        "sd_focussed_detector_2D": 2,
+        "sd_focussed_detector_3D": 2,
+        "na_source_smoothing": 3,
+        "sd_directivity_modelling_2D": 11,
+        "sd_directivity_modelling_3D": 11,
+    }.get(path.stem, 1)
+    assert count == expected, f"{path.stem} executed {count} of {expected} comparisons"

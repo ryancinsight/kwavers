@@ -15,6 +15,33 @@ from diff_bioheat_1d_jl_compare import run_pykwavers  # noqa: E402
 from kwave_examples.metrics import evaluate_field_parity, evaluate_parity  # noqa: E402
 
 
+def modal_solution(source, sensor, drive, courant, *, julia):
+    """Independent periodic, homogeneous solution for a common pressure drive.
+
+    Eliminating staggered velocity gives p[n] = (2 - omega^2) p[n-1]
+    - p[n-2] + gain * (q[n] - q[n-1]) per Fourier mode. KWave.jl
+    applies sinc once in the equation of state, including the source.
+    Kwavers applies it to each derivative and injects q unfiltered.
+    The Julia default damping of 2/s is negligible over these microsecond
+    windows. This check is restricted to those two lossless setups.
+    """
+    shape = source.shape
+    axes = np.meshgrid(*(np.fft.fftfreq(n) for n in shape), indexing="ij", sparse=True)
+    phase = 2 * np.pi * courant * np.sqrt(sum(axis**2 for axis in axes))
+    kappa = np.sinc(phase / (2 * np.pi))
+    multiplier = 2 - phase**2 * (kappa if julia else kappa**2)
+    spectrum = np.fft.fftn(source)
+    if julia:
+        spectrum *= kappa
+    previous = np.zeros_like(spectrum)
+    current = np.zeros_like(spectrum)
+    values = np.empty((np.count_nonzero(sensor), drive.size))
+    for t, increment in enumerate(np.diff(drive, prepend=0.0)):
+        previous, current = current, multiplier * current - previous + increment * spectrum
+        values[:, t] = np.fft.ifftn(current).real.T[sensor.T]
+    return values
+
+
 def compare(directory, name):
     base = directory / name
     config = json.loads(base.with_suffix(".json").read_text())
@@ -37,12 +64,21 @@ def compare(directory, name):
     sim.set_pml_alpha(2 * 2.0 * dx / speed)  # KWave.jl get_pml uses 2/s per half-step.
     data = np.asarray(sim.run(config["steps"], dt=dt).sensor_data)
     expected = np.fromfile(base.with_suffix(".pressure"))
-    if config["history"]:
-        report = evaluate_parity(expected.reshape(data.shape, order="F"), data)
-    else:
-        report = evaluate_field_parity(expected, np.max(data, axis=1))
-    print(name, report.summary(), flush=True)
-    assert report.passed
+    def observable(traces):
+        if config["history"]:
+            return traces
+        return np.max(traces, axis=1).reshape(shape[1:], order="F")
+
+    evaluate = evaluate_parity if config["history"] else evaluate_field_parity
+    native = observable(data)
+    upstream = expected.reshape(native.shape, order="F")
+    print(name, "direct", evaluate(upstream, native).summary(), flush=True)
+    for engine, measurement in (("Julia", upstream), ("Rust", native)):
+        predicted = modal_solution(mask(".source").reshape(shape), mask(".sensor").reshape(shape).astype(bool),
+                                   drive, speed * dt / dx, julia=engine == "Julia")
+        report = evaluate(observable(predicted), measurement)
+        print(name, engine, "vs modal solution", report.summary(), flush=True)
+        assert report.passed, report.summary()
 
 
 def main():

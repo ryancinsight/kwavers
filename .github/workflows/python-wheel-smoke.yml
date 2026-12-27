@@ -88,6 +88,7 @@ jobs:
       MPLBACKEND: Agg
       OMP_NUM_THREADS: "2"
       OPENBLAS_NUM_THREADS: "1"
+      JULIA_CPU_TARGET: generic
       JULIA_NUM_THREADS: "2"
       JULIA_NUM_PRECOMPILE_TASKS: "2"
     steps:
@@ -198,12 +199,17 @@ jobs:
             ~/.julia/packages
             ~/.julia/artifacts
             ~/.julia/compiled
-          key: kwave-jl-${{ runner.os }}-${{ runner.arch }}-1.12.6-${{ hashFiles('external/k-wave-julia/KWave.jl/Manifest.toml', 'external/k-wave-julia/KWave.jl/Project.toml', 'crates/kwavers-python/examples/run_kwave_julia_*.jl') }}
+            ~/.julia/environments/v1.12
+            ~/.julia/conda
+          key: kwave-jl-generic-${{ runner.os }}-${{ runner.arch }}-1.12.6-${{ hashFiles('external/k-wave-julia/KWave.jl/Manifest.toml', 'external/k-wave-julia/KWave.jl/Project.toml', 'crates/kwavers-python/examples/run_kwave_julia_*.jl') }}
       - name: Instantiate upstream manifest and driver dependencies
         if: matrix.group == 'julia'
         run: |
           julia -e 'using Pkg; Pkg.add([PackageSpec(name="JSON",version="1.5.0"), PackageSpec(name="DelimitedFiles",version="1.9.1")])'
-          julia --project=external/k-wave-julia/KWave.jl -e 'using Pkg; Pkg.instantiate(); using KWave, JSON, DelimitedFiles'
+          julia --project=external/k-wave-julia/KWave.jl -e 'using Pkg; Pkg.instantiate(; allow_autoprecomp=false); using KWave, JSON, DelimitedFiles'
+      - name: Compare six independent Julia runs
+        if: matrix.group == 'julia'
+        run: /usr/bin/time -f "elapsed=%e peak_KiB=%M" python crates/kwavers-python/examples/_run_julia_parity_sweep.py
       - name: Execute nonvisual upstream Julia examples
         if: matrix.group == 'julia'
         run: /usr/bin/time -f "elapsed=%e peak_KiB=%M" python crates/kwavers-python/tests/run_julia_examples.py

@@ -18,10 +18,7 @@ function check_example(m, name, output)
         return
     end
     result = name == "pr_time_reversal_2d" ? m.result_fwd : m.result
-    data = get(result, :p, nothing)
-    if isnothing(data)
-        data = result[:p_max]
-    end
+    data = result[haskey(result, :p) ? :p : :p_max]
     @assert all(isfinite, data) && maximum(abs, data) > 0
     if name in ("us_phased_array_3d", "tvsp_homogeneous_medium_2d")
         # The original scripts repeat the same drive on each active point.

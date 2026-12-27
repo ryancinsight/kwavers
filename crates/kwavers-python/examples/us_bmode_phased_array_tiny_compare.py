@@ -26,6 +26,8 @@ from __future__ import annotations
 
 import argparse
 import os
+import sys
+from pathlib import Path
 import time
 from copy import deepcopy
 
@@ -90,7 +92,7 @@ METRICS_PATH = OUTPUT_DIR / "us_bmode_phased_array_tiny_metrics.txt"
 KWAVE_CACHE = OUTPUT_DIR / "us_bmode_phased_array_tiny_kwave_cache.npz"
 PYKWAVERS_CACHE = OUTPUT_DIR / "us_bmode_phased_array_tiny_pykwavers_cache.npz"
 REFRESH_CACHE = os.getenv("KWAVERS_REFRESH_CACHE", "0") == "1"
-CACHE_VERSION = 1
+CACHE_VERSION = 2
 PARITY_THRESHOLDS: dict[str, float] = {
     "mean_pearson_r": 0.98,
     "mean_rms_ratio_min": 0.90,
@@ -393,6 +395,16 @@ def main() -> int:
         pkw_time = time.perf_counter() - t0
         print(f"pykwavers finished in {pkw_time:.1f}s")
         _save_scan_line_cache(PYKWAVERS_CACHE, pkw_lines, STEERING_ANGLES, kgrid.Nt, args.seed, pkw_time)
+
+    if not args.pykwavers_gpu:
+        # Check every steering angle independently, before averaging metrics.
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+        from kwave_examples.metrics import evaluate_parity
+
+        for angle, reference, candidate in zip(STEERING_ANGLES, kw_lines, pkw_lines, strict=True):
+            report = evaluate_parity(reference, candidate)
+            if not report.passed:
+                raise AssertionError(f"angle {angle}: {report.summary()}")
 
     # ── Metrics per scan line ─────────────────────────────────────────────────
     rms_ratios, peak_ratios, pearson_rs = [], [], []

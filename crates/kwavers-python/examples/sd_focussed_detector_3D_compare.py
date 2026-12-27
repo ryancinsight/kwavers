@@ -150,8 +150,8 @@ _KWAVE_CACHE  = {
     "src2": DEFAULT_OUTPUT_DIR / "sd_focussed_3D_kwave_src2.npz",
 }
 _PKWAV_CACHE  = {
-    "src1": DEFAULT_OUTPUT_DIR / "sd_focussed_3D_pykwavers_src1.npz",
-    "src2": DEFAULT_OUTPUT_DIR / "sd_focussed_3D_pykwavers_src2.npz",
+    "src1": DEFAULT_OUTPUT_DIR / "sd_focussed_3D_pykwavers_v2_src1.npz",
+    "src2": DEFAULT_OUTPUT_DIR / "sd_focussed_3D_pykwavers_v2_src2.npz",
 }
 
 

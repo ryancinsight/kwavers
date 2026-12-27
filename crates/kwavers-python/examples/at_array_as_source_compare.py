@@ -80,7 +80,7 @@ FIGURE_PATH = DEFAULT_OUTPUT_DIR / "at_array_as_source_compare.png"
 METRICS_PATH = DEFAULT_OUTPUT_DIR / "at_array_as_source_metrics.txt"
 KWAVE_CACHE = DEFAULT_OUTPUT_DIR / "at_array_as_source_kwave_cache.npz"
 PYKWAVERS_CACHE = DEFAULT_OUTPUT_DIR / "at_array_as_source_pykwavers_cache.npz"
-CACHE_VERSION = 2
+CACHE_VERSION = 3
 REFRESH_CACHE = os.getenv("KWAVERS_REFRESH_CACHE", "0") == "1"
 
 

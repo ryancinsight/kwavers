@@ -139,7 +139,7 @@ PARITY_THRESHOLDS: dict[str, dict] = {
 FIGURE_PATH  = DEFAULT_OUTPUT_DIR / "us_beam_patterns_compare.png"
 METRICS_PATH = DEFAULT_OUTPUT_DIR / "us_beam_patterns_metrics.txt"
 KWAVE_CACHE  = DEFAULT_OUTPUT_DIR / "us_beam_patterns_kwave_cache.npz"
-PKWAV_CACHE  = DEFAULT_OUTPUT_DIR / "us_beam_patterns_pykwavers_cache.npz"
+PKWAV_CACHE  = DEFAULT_OUTPUT_DIR / "us_beam_patterns_pykwavers_v2_cache.npz"
 
 
 # ---------------------------------------------------------------------------
