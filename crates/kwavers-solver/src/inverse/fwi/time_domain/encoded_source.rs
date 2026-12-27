@@ -344,7 +344,7 @@ mod tests {
             u_signal: None,
             u_mode: SourceMode::default(),
             u_active_components: None,
-        u_tone: None,
+            u_tone: None,
         };
         let mut sensor_mask = Array3::from_elem(dims, false);
         for iy in 2..6 {
