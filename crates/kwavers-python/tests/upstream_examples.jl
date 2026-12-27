@@ -7,9 +7,14 @@ function run_example(path, output)
     name = splitext(basename(path))[1]
     m = Module()
     Base.include(m, path)
+    # Julia 1.12 tracks the world age of globals defined by include.
+    Base.invokelatest(check_example, m, name, output)
+end
+
+function check_example(m, name, output)
     if name == "diff_bioheat_1d"
         @assert all(isfinite, m.T_history) && maximum(m.T_final) > m.T0
-        write(joinpath(output, "temperature"), m.T_final)
+        write(joinpath(output, "temperature"), m.T_history[m.x_center, :])
         return
     end
     result = name == "pr_time_reversal_2d" ? m.result_fwd : m.result

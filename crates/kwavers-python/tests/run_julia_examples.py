@@ -10,6 +10,8 @@ import pykwavers as kw
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / 'examples'))
+from diff_bioheat_1d_jl_compare import run_pykwavers  # noqa: E402
 from kwave_examples.metrics import evaluate_field_parity, evaluate_parity  # noqa: E402
 
 
@@ -49,6 +51,9 @@ def main():
         directory = Path(work)
         subprocess.run(["julia", f"--project={project}", str(ROOT / "tests/upstream_examples.jl"),
                         work], check=True, timeout=1200)
+        julia = np.fromfile(directory / "temperature")
+        _, rust = run_pykwavers()
+        np.testing.assert_allclose(julia, rust[::100], rtol=0, atol=0.005)
         for name in ("tvsp_homogeneous_medium_2d", "us_phased_array_3d"):
             compare(directory, name)
 
