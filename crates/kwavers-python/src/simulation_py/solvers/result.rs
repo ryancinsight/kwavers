@@ -2,7 +2,7 @@ use kwavers_core::constants::thermodynamic::KELVIN_OFFSET_C;
 use numpy::{PyArray1, PyArray2, PyArray3};
 use pyo3::prelude::*;
 
-use crate::array_utils::owned::into_ndarray;
+use crate::array_utils::{owned::into_ndarray, recording_clock};
 use crate::simulation_result_py::{SimulationResult, SimulationRunResult};
 
 use super::super::Simulation;
@@ -81,13 +81,16 @@ impl Simulation {
                 (None, None, None, None, None, None, None, None, None)
             };
 
-        let time_arr = PyArray1::from_vec(
-            py,
-            (0..time_steps)
-                .map(|i| i as f64 * dt_actual)
-                .collect::<Vec<_>>(),
-        )
-        .into();
+        // The restored recorder has already applied the checkpoint's skip,
+        // which can differ from the new Python sensor's setting.
+        let [n_sensors, columns] = sensor_data.shape();
+        let (times, final_time) = recording_clock(
+            time_steps,
+            columns,
+            time_steps.saturating_sub(columns),
+            dt_actual,
+        );
+        let time_arr = PyArray1::from_vec(py, times).into();
 
         // K → °C conversion for thermal outputs at the Python boundary.
         let thermal_temp_py = thermal_temperature.map(|t| {
@@ -96,23 +99,17 @@ impl Simulation {
         let thermal_dose_py =
             thermal_dose.map(|d| PyArray3::from_owned_array(py, into_ndarray(d)).into());
 
-        let n_sensors = sensor_data.shape()[0];
         if n_sensors == 1 {
-            let sensor_1d = sensor_data
-                .index_axis::<1>(0, 0)
-                .expect("sensor row 0 must exist")
-                .to_contiguous();
+            let sensor_1d = sensor_data.into_vec();
             Ok(SimulationResult {
-                sensor_data_1d: Some(
-                    PyArray1::from_owned_array(py, into_ndarray(sensor_1d)).into(),
-                ),
+                sensor_data_1d: Some(PyArray1::from_vec(py, sensor_1d).into()),
                 sensor_data_2d: None,
                 time: time_arr,
                 shape,
-                sensor_data_shape: (n_sensors, time_steps),
+                sensor_data_shape: (n_sensors, columns),
                 time_steps,
                 dt: dt_actual,
-                final_time: dt_actual * time_steps as f64,
+                final_time,
                 p_max,
                 p_min,
                 p_rms,
@@ -158,10 +155,10 @@ impl Simulation {
                 ),
                 time: time_arr,
                 shape,
-                sensor_data_shape: (n_sensors, time_steps),
+                sensor_data_shape: (n_sensors, columns),
                 time_steps,
                 dt: dt_actual,
-                final_time: dt_actual * time_steps as f64,
+                final_time,
                 p_max,
                 p_min,
                 p_rms,

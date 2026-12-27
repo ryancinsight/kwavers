@@ -211,16 +211,23 @@ where
     Ok(arr1.reshape(shape)?.unbind())
 }
 
-/// Build a linearly spaced 1-D `Vec`.
-pub fn linspace_vec(start: f64, end: f64, n: usize) -> Vec<f64> {
-    if n == 0 {
-        return Vec::new();
-    }
-    if n == 1 {
-        return vec![start];
-    }
-    let step = (end - start) / (n - 1) as f64;
-    (0..n).map(|i| start + i as f64 * step).collect()
+/// Build only the recorded suffix of the simulation clock. A steady-state
+/// snapshot is a single sample at zero, not the last sample of a transient.
+pub(crate) fn recording_clock(
+    time_steps: usize,
+    columns: usize,
+    skip: usize,
+    dt: f64,
+) -> (Vec<f64>, f64) {
+    let last = time_steps.saturating_sub(1);
+    let start = skip.min(last);
+    let samples = if columns == time_steps - start {
+        start..time_steps
+    } else {
+        0..columns
+    };
+    let times = samples.map(|i| i as f64 * dt).collect();
+    (times, last as f64 * dt)
 }
 
 #[cfg(test)]
@@ -335,9 +342,11 @@ mod tests {
     }
 
     #[test]
-    fn linspace_handles_empty_singleton_and_regular_ranges() {
-        assert!(linspace_vec(2.0, 5.0, 0).is_empty());
-        assert_eq!(linspace_vec(2.0, 5.0, 1), [2.0]);
-        assert_eq!(linspace_vec(-1.0, 1.0, 5), [-1.0, -0.5, 0.0, 0.5, 1.0]);
+    fn recording_clock_preserves_absolute_times_and_snapshot_origin() {
+        assert_eq!(recording_clock(0, 0, 0, 0.5), (vec![], 0.0));
+        assert_eq!(recording_clock(1, 1, 0, 0.5), (vec![0.0], 0.0));
+        assert_eq!(recording_clock(4, 2, 2, 0.5), (vec![1.0, 1.5], 1.5));
+        assert_eq!(recording_clock(4, 1, 3, 0.5), (vec![1.5], 1.5));
+        assert_eq!(recording_clock(4, 1, 0, 0.5), (vec![0.0], 1.5));
     }
 }

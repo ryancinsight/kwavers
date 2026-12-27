@@ -133,16 +133,21 @@ impl Simulation {
             .as_ref()
             .map(|s| s.record_modes.clone())
             .unwrap_or_default();
-        let checkpoint = kwavers_solver::forward::pstd::checkpoint::PSTDCheckpoint::load(&path)
+        let mut checkpoint = kwavers_solver::forward::pstd::checkpoint::PSTDCheckpoint::load(&path)
             .map_err(kwavers_error_to_py)?;
+        // Check before allocating the solver. Both checkpoint paths prepare a
+        // Cartesian solver, including when the public grid has a singleton axis.
+        let shape = (grid_clone.nx, grid_clone.ny, grid_clone.nz);
+        let (_, [nx, ny, nz], _) = kwavers_simulation::PmlConfig {
+            size: pml_size,
+            size_xyz: pml_size_xyz,
+            inside: pml_inside,
+            alpha_xyz: pml_alpha_xyz,
+        }
+        .pstd_layout([shape.0, shape.1, shape.2], false)
+        .map_err(kwavers_error_to_py)?;
         checkpoint
-            .validate_restore_contract(
-                self.grid.inner.nx,
-                self.grid.inner.ny,
-                self.grid.inner.nz,
-                time_steps,
-                dt_actual,
-            )
+            .validate_restore_contract(nx, ny, nz, time_steps, dt_actual)
             .map_err(kwavers_error_to_py)?;
         let remaining_steps = time_steps
             .checked_sub(checkpoint.time_step_index)
@@ -152,7 +157,24 @@ impl Simulation {
                     checkpoint.time_step_index, time_steps
                 )))
             })?;
-        let shape = (self.grid.inner.nx, self.grid.inner.ny, self.grid.inner.nz);
+
+        // Pre-#2317 Python files reserved an extra IVP slot. Only migrate
+        // pressure-only records after validating the original capacity. Never
+        // reinterpret a stats-bearing checkpoint or change the native contract.
+        if checkpoint.sensor_expected_steps > time_steps
+            && checkpoint.recorder_accumulators.is_none()
+            && sensor_record_modes.iter().all(|mode| mode == "p")
+        {
+            if remaining_steps == 0
+                && checkpoint.sensor_next_step == checkpoint.sensor_expected_steps
+            {
+                checkpoint.sensor_data = checkpoint
+                    .sensor_data
+                    .map(|data| Self::trim_initial_recorder_sample(data, time_steps, 1));
+                checkpoint.sensor_next_step = time_steps;
+            }
+            checkpoint.sensor_expected_steps = time_steps;
+        }
 
         let run_result = py
             .detach(move || {

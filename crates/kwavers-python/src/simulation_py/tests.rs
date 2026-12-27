@@ -99,9 +99,15 @@ mod simulation_contract_tests {
 
     /// A checkpoint restore whose sensor mask has no true element answers
     /// with the record the PSTD dispatch returns for that request: no rows and
-    /// `total_steps` columns, not an `Io` error.
+    /// only the columns in the saved recording window.
     #[test]
     fn a_checkpoint_restore_without_sensors_returns_an_empty_record() {
+        for (start, width) in [(1, 4), (3, 2), (4, 1)] {
+            check_empty_restore(start, width);
+        }
+    }
+
+    fn check_empty_restore(start: usize, width: usize) {
         let grid = KwaversGrid::new(12, 12, 12, 1.0e-3, 1.0e-3, 1.0e-3).expect("a valid 12^3 grid");
         let medium = MediumInner::Homogeneous(Box::new(HomogeneousMedium::new(
             1000.0, 1500.0, 0.0, 0.0, &grid,
@@ -119,12 +125,12 @@ mod simulation_contract_tests {
             ),
             ..GridSource::new_empty()
         };
-        let sensor = Sensor {
+        let mut sensor = Sensor {
             sensor_type: "mask".to_string(),
             position: None,
             mask: Some(leto::Array3::from_elem([12, 12, 12], false)),
             record_modes: Vec::new(),
-            record_start_index: 1,
+            record_start_index: start,
             directivity_angle: None,
             directivity_pattern: None,
             directivity_size: None,
@@ -159,6 +165,8 @@ mod simulation_contract_tests {
         .expect("the run to the checkpoint succeeds");
         let checkpoint = PSTDCheckpoint::load(&path).expect("the saved checkpoint loads");
 
+        assert_eq!(checkpoint.sensor_record_start_skip, start - 1);
+        sensor.record_start_index = 1;
         let result = Simulation::run_pstd_from_checkpoint_loaded(
             &grid,
             &medium,
@@ -184,6 +192,6 @@ mod simulation_contract_tests {
         )
         .expect("a restore without sensors runs");
 
-        assert_eq!(result.sensor_data.shape(), [0, total_steps]);
+        assert_eq!(result.sensor_data.shape(), [0, width]);
     }
 }

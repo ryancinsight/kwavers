@@ -5,7 +5,7 @@
 //! import them from here while they are gradually migrated.
 
 use crate::array_utils::{
-    leto1_to_pyarray1, leto2_to_pyarray2, leto3_to_pyarray3, linspace_vec, vec_to_pyarray1,
+    leto1_to_pyarray1, leto2_to_pyarray2, leto3_to_pyarray3, recording_clock, vec_to_pyarray1,
 };
 use kwavers_core::constants::thermodynamic::KELVIN_OFFSET_C;
 use kwavers_grid::Grid as KwaversGrid;
@@ -30,22 +30,22 @@ pub struct SimulationResult {
     pub(crate) sensor_data_1d: Option<Py<PyArray1<f64>>>,
     /// 2D sensor data (multi-sensor, shape: n_sensors x n_timesteps) `Pa`
     pub(crate) sensor_data_2d: Option<Py<PyArray2<f64>>>,
-    /// Time vector `s`
+    /// Absolute sample times in seconds, one per recorded column.
     #[pyo3(get)]
     pub time: Py<PyArray1<f64>>,
     /// Grid shape (nx, ny, nz)
     #[pyo3(get)]
     pub shape: (usize, usize, usize),
-    /// Sensor data shape as `(num_sensors, time_steps)`.
+    /// Sensor data shape as `(num_sensors, recorded_columns)`, including a single row.
     #[pyo3(get)]
     pub sensor_data_shape: (usize, usize),
-    /// Number of time steps
+    /// Total requested simulation steps before trimming.
     #[pyo3(get)]
     pub time_steps: usize,
     /// Time step `s`
     #[pyo3(get)]
     pub dt: f64,
-    /// Final simulation time `s`
+    /// Final simulation sample time in seconds, (time_steps - 1) * dt.
     #[pyo3(get)]
     pub final_time: f64,
     /// Maximum pressure at each sensor position over all time steps `Pa` (None if not recorded)
@@ -190,19 +190,22 @@ pub(crate) fn build_simulation_result(
     grid: &KwaversGrid,
     time_steps: usize,
     dt: f64,
+    record_start_index: usize,
 ) -> PyResult<SimulationResult> {
     let ny = grid.ny.max(1);
     let nz = grid.nz.max(1);
     let nx = grid.nx;
 
-    let time_vec = linspace_vec(0.0, dt * (time_steps as f64 - 1.0), time_steps);
-    let time_array = vec_to_pyarray1(py, time_vec);
-
-    let final_time = dt * (time_steps as f64 - 1.0);
-
     // Sensor data
     let sensor_data = result.sensor_data.clone();
     let [n_sensors, n_time_steps] = sensor_data.shape();
+    let (times, final_time) = recording_clock(
+        time_steps,
+        n_time_steps,
+        record_start_index.saturating_sub(1),
+        dt,
+    );
+    let time_array = vec_to_pyarray1(py, times);
     let (sensor_data_1d, sensor_data_2d) = if n_sensors == 1 {
         let row_data = sensor_data.into_vec();
         (Some(vec_to_pyarray1(py, row_data)), None)

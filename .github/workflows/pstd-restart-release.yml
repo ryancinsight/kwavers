@@ -1,0 +1,66 @@
+name: PSTD release restart comparison
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/pstd-restart-release.yml
+      - crates/kwavers-python/benchmarks/pstd_restart.py
+      - crates/kwavers-python/tests/test_pstd_restart_window.py
+      - crates/kwavers-python/src/simulation_py/checkpoint.rs
+      - crates/kwavers-python/src/simulation_py/solvers/pstd.rs
+      - crates/kwavers-python/src/simulation_py/solvers/result.rs
+      - crates/kwavers-python/src/simulation_result_py.rs
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pstd-restart-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    env:
+      KWAVERS_PYTHON_PACKAGE: installed
+      CARGO_INCREMENTAL: "0"
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: candidate
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+      - name: Build locked release wheels with identical flags
+        run: |
+          set -euo pipefail
+          python -m pip install maturin==1.14.1 pytest==8.4.2 pytest-benchmark==5.2.3 pytest-timeout==2.4.0 k-wave-python==0.6.2
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/target"
+          for source in base candidate; do
+            git -C "$source" rev-parse HEAD
+            (
+              cd "$source"
+              # Force a new extension even if the shared target has newer timestamps.
+              touch crates/kwavers-python/src/lib.rs
+              maturin build --locked --release --compatibility linux -i python --manifest-path crates/kwavers-python/Cargo.toml --out dist
+            )
+            python -m pip install --no-deps --target "$source-pkg" "$source"/dist/*.whl
+          done
+      - name: Verify the release extension and live reference
+        run: |
+          PYTHONPATH="$PWD/candidate-pkg" python -m pytest -s -q --import-mode=importlib candidate/crates/kwavers-python/tests/test_pstd_restart_window.py
+      - name: Measure paired restart time and resident memory
+        run: |
+          python candidate/crates/kwavers-python/benchmarks/pstd_restart.py "$PWD/base-pkg" "$PWD/candidate-pkg"
+          cat restart.csv
