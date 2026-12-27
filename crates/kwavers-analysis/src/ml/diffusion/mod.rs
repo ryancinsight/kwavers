@@ -28,8 +28,10 @@
 
 pub mod degradation;
 pub mod predictor;
+pub mod sampler;
 pub mod schedule;
 
 pub use degradation::ConvolutionalDegradation;
 pub use predictor::EpsilonPredictor;
+pub use sampler::{DdrmConfig, DdrmSampler};
 pub use schedule::{LinearSchedule, NoiseSchedule};
