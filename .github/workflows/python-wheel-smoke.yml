@@ -204,6 +204,6 @@ jobs:
         run: |
           julia -e 'using Pkg; Pkg.add([PackageSpec(name="JSON",version="1.5.0"), PackageSpec(name="DelimitedFiles",version="1.9.1")])'
           julia --project=external/k-wave-julia/KWave.jl -e 'using Pkg; Pkg.instantiate(); using KWave, JSON, DelimitedFiles'
-      - name: Compare six independent Julia runs
+      - name: Execute nonvisual upstream Julia examples
         if: matrix.group == 'julia'
-        run: /usr/bin/time -f "elapsed=%e peak_KiB=%M" python crates/kwavers-python/examples/_run_julia_parity_sweep.py
+        run: /usr/bin/time -f "elapsed=%e peak_KiB=%M" python crates/kwavers-python/tests/run_julia_examples.py

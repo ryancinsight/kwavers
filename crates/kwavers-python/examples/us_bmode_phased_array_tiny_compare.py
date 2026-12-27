@@ -284,6 +284,9 @@ def run_pykwavers(kgrid, medium_kw, transducer, not_transducer, input_signal, st
     bona_full = np.full((fnx, fny, fnz), BON_A, dtype=np.float64)
 
     active_coords = c_order_active_voxel_coords(not_transducer)
+    if not use_gpu:
+        # Native CPU velocity rows follow x-fastest (Fortran) mask order.
+        active_coords = active_coords[np.lexsort(active_coords.T)]
     base_mask = build_phased_source_mask(active_coords, fnx, fny, fnz, px, py, pz)
     expected_sensors = N_ELEMENTS * ELEMENT_WIDTH * ELEMENT_LENGTH
 
@@ -315,7 +318,7 @@ def run_pykwavers(kgrid, medium_kw, transducer, not_transducer, input_signal, st
                 sound_speed=ss_full, density=rho_full,
                 absorption=absorb_full, nonlinearity=bona_full,
             )
-            src = pkw.Source.from_velocity_mask_2d(base_mask, ux=ux_signals, mode="additive")
+            src = pkw.Source.from_velocity_mask_2d(base_mask, ux=ux_signals, mode="additive_no_correction")
             sen = pkw.Sensor.from_mask(base_mask.astype(bool))
             sim = pkw.Simulation(grid, pkw_med, src, sen, solver=pkw.SolverType.PSTD)
             sim.set_pml_size_xyz(px, py, pz)
