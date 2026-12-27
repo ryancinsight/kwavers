@@ -54,6 +54,10 @@ impl Simulation {
         let alpha_power = self.alpha_power;
         let power_law_dispersion = self.power_law_dispersion;
         let path = std::path::PathBuf::from(checkpoint_path);
+        let sensor_record_modes: Vec<String> = sensor_opt
+            .as_ref()
+            .map(|s| s.record_modes.clone())
+            .unwrap_or_default();
 
         py.detach(move || {
             Simulation::run_pstd_to_checkpoint(
@@ -76,6 +80,7 @@ impl Simulation {
                 pml_inside,
                 pml_alpha_xyz,
                 &path,
+                &sensor_record_modes,
             )
         })
         .map_err(kwavers_error_to_py)

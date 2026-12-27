@@ -155,10 +155,10 @@ impl Simulation {
         let spec = Self::record_modes_to_spec(record_modes);
         let shape = (sim_grid.nx, sim_grid.ny, sim_grid.nz);
         if let Some(ordered) = transducer_ordered_indices {
-            solver.sensor_recorder = SensorRecorder::from_ordered_indices(ordered, time_steps + 1)?;
+            solver.sensor_recorder = SensorRecorder::from_ordered_indices(ordered, time_steps)?;
         } else {
             solver.sensor_recorder =
-                SensorRecorder::with_spec(Some(&sensor_mask), shape, time_steps + 1, spec)?;
+                SensorRecorder::with_spec(Some(&sensor_mask), shape, time_steps, spec)?;
         }
         if let Some(s) = sensor {
             solver
@@ -202,6 +202,7 @@ impl Simulation {
         pml_inside: bool,
         pml_alpha_xyz: Option<(f64, f64, f64)>,
         checkpoint_path: &std::path::Path,
+        record_modes: &[String],
     ) -> KwaversResult<()> {
         let (mut solver, _sim_grid, _sensor_mask) = Self::prepare_pstd_solver(
             grid,
@@ -222,7 +223,7 @@ impl Simulation {
             pml_inside,
             pml_alpha_xyz,
             false,
-            &[],
+            record_modes,
         )?;
         solver.run_to_checkpoint(checkpoint_steps, checkpoint_path)
     }
