@@ -60,14 +60,16 @@ impl SensorRecorder {
             return Ok(());
         };
         // Full-grid statistics (O(N^3), provider-parallelized inside accumulator).
-        if let Some(ref mut s) = self.ux_stats {
-            s.update(ux);
-        }
-        if let Some(ref mut s) = self.uy_stats {
-            s.update(uy);
-        }
-        if let Some(ref mut s) = self.uz_stats {
-            s.update(uz);
+        if col >= self.record_start_skip {
+            if let Some(ref mut s) = self.ux_stats {
+                s.update(ux);
+            }
+            if let Some(ref mut s) = self.uy_stats {
+                s.update(uy);
+            }
+            if let Some(ref mut s) = self.uz_stats {
+                s.update(uz);
+            }
         }
 
         if self.sensor_indices.is_empty() || col >= self.expected_steps {

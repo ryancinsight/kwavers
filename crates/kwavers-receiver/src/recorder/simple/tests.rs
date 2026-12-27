@@ -262,3 +262,51 @@ fn saturated_record_step_does_not_overwrite_pressure_statistics() {
     let expected_rms = ((1.0_f64.powi(2) + 3.0_f64.powi(2)) / 2.0).sqrt();
     assert!((recorder.extract_p_rms().unwrap()[0] - expected_rms).abs() < 1e-14);
 }
+
+#[test]
+fn record_start_index_skips_leading_steps_for_pressure_and_velocity_stats() {
+    let mut mask = Array3::from_elem((2, 1, 1), false);
+    mask[[0, 0, 0]] = true;
+    use crate::recorder::fields::{SensorRecordField, SensorRecordSpec};
+    let spec = SensorRecordSpec::from_fields(&[
+        SensorRecordField::Pressure,
+        SensorRecordField::PressureMax,
+        SensorRecordField::PressureMin,
+        SensorRecordField::PressureRms,
+        SensorRecordField::PressureFinal,
+        SensorRecordField::VelocityMaxX,
+        SensorRecordField::VelocityMinX,
+    ]);
+    let mut recorder = SensorRecorder::with_spec(Some(&mask), (2, 1, 1), 4, spec).unwrap();
+    // 1-based k-Wave convention: skip the first 2 steps (indices 0 and 1).
+    recorder.set_record_start_index(3);
+
+    let p_vals = [100.0, -200.0, 3.0, -4.0];
+    let u_vals = [50.0, -60.0, 2.0, -1.0];
+    let zero = Array3::zeros([2, 1, 1]);
+    for (&pv, &uv) in p_vals.iter().zip(u_vals.iter()) {
+        let p = Array3::from_elem((2, 1, 1), pv);
+        let u = Array3::from_elem((2, 1, 1), uv);
+        recorder.record_step(&p).unwrap();
+        recorder.record_velocity_step(&u, &zero, &zero).unwrap();
+    }
+
+    // Time-series retains all 4 steps so downstream trimming keeps indices aligned.
+    assert_eq!(recorder.recorded_sample_count(), 4);
+    let p_trace = recorder.recorded_pressure_view().unwrap();
+    assert_eq!(p_trace.shape(), [1, 4]);
+    assert_eq!(p_trace[[0, 0]], 100.0);
+    assert_eq!(p_trace[[0, 3]], -4.0);
+
+    // Pressure stats reflect only steps 2 and 3 (values 3.0 and -4.0).
+    assert_eq!(recorder.extract_p_max().unwrap()[0], 3.0);
+    assert_eq!(recorder.extract_p_min().unwrap()[0], -4.0);
+    assert_eq!(recorder.extract_p_final().unwrap()[0], -4.0);
+    let expected_p_rms = ((3.0_f64.powi(2) + (-4.0_f64).powi(2)) / 2.0).sqrt();
+    assert!((recorder.extract_p_rms().unwrap()[0] - expected_p_rms).abs() < 1e-14);
+
+    // Velocity stats reflect only steps 2 and 3 (values 2.0 and -1.0).
+    let ux_stats = recorder.ux_stats.as_ref().unwrap();
+    assert_eq!(ux_stats.global_max(), 2.0);
+    assert_eq!(ux_stats.global_min(), -1.0);
+}

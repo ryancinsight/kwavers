@@ -329,6 +329,9 @@ pub(crate) fn prepare_solver(
         solver.sensor_recorder =
             SensorRecorder::with_spec(Some(&sensor_mask), shape, req.time_steps, spec)?;
     }
+    solver
+        .sensor_recorder
+        .set_record_start_index(req.record_start_index.max(1).min(req.time_steps));
 
     for source in sources {
         SolverTrait::add_source(&mut solver, source)?;
