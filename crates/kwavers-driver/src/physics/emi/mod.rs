@@ -37,6 +37,7 @@
 /// [`trace_partial::trace_partial_inductance_nh`]). Revealed to siblings via [`super::MU0`]
 /// inside `crate::physics::emi::*` (and `crate::physics::*`); NOT re-exported because no part
 /// of the SSOT API surface treats µ₀ as a permitted knob (it's a unit-of-nature constant).
+#[allow(dead_code)]
 pub(super) const MU0: f64 = 1.256_637_062e-6;
 
 // `loop` is a Rust reserved keyword (it's the start of the `loop {}` construct). The file

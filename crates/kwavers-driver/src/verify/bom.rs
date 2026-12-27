@@ -1,42 +1,14 @@
-//! BOM — bill-of-materials sanity.
+//! BOM — bill-of-materials sanity, delegating to [`mod@electra_board::verify::bom`].
+
+pub use electra_board::verify::bom::BomReport;
+
 use crate::place::component::Component;
 use crate::place::footprint::FootprintDef;
 
-/// Bill-of-materials sanity findings.
-#[derive(Debug, Clone, Default)]
-pub struct BomReport {
-    /// Number of distinct placed parts.
-    pub part_count: usize,
-    /// Reference designators used more than once.
-    pub duplicate_refdes: Vec<String>,
-    /// Parts whose footprint carries no 3D model attachment (a render/assembly gap, not fatal).
-    pub missing_model: Vec<String>,
-    /// Whether the BOM is internally consistent (no duplicate refdes).
-    pub pass: bool,
-}
-
-/// Validate the bill of materials: every part has a unique reference designator, and flag parts
-/// whose footprint has no 3D model (an assembly/render completeness gap).
+/// Validate the bill of materials: unique reference designators and 3D model completeness.
 #[must_use]
 pub fn bom(comps: &[Component], lib: &[FootprintDef]) -> BomReport {
-    use std::collections::HashMap;
-    let mut r = BomReport {
-        part_count: comps.len(),
-        ..Default::default()
-    };
-    let mut seen: HashMap<&str, usize> = HashMap::new();
-    for c in comps {
-        *seen.entry(c.refdes.as_str()).or_insert(0) += 1;
-        if lib[c.fp].model.is_none() {
-            r.missing_model.push(c.refdes.clone());
-        }
-    }
-    for (rd, n) in seen {
-        if n > 1 {
-            r.duplicate_refdes.push(rd.to_string());
-        }
-    }
-    r.duplicate_refdes.sort();
-    r.pass = r.duplicate_refdes.is_empty();
-    r
+    let e_comps: Vec<_> = comps.iter().map(Component::to_electra).collect();
+    let e_lib: Vec<_> = lib.iter().map(FootprintDef::to_electra).collect();
+    electra_board::verify::bom::bom(&e_comps, &e_lib)
 }

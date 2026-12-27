@@ -278,6 +278,7 @@ pub(crate) fn prepare_solver(
                     .map(|a| embed_leto3(a, padded_shape, offset)),
                 u_signal: req.grid_source.u_signal.clone(),
                 u_mode: req.grid_source.u_mode,
+                u_active_components: req.grid_source.u_active_components,
                 u_tone: req
                     .grid_source
                     .u_tone

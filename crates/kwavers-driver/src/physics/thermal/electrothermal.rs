@@ -1,17 +1,19 @@
-//! Electro-thermal solve family: Poisson solver, source-field builders, and the convenience
-//! `solve_board` + `solve_electrothermal` entry points that combine device dissipation with
-//! [`super::joule_source()`] track heating into a single [`super::ThermalField`].
+//! Electro-thermal solve family, delegating to [`electra_board_field::thermal`].
+
+use aequitas_014::systems::si::quantities::{
+    ElectricCurrent, Length, Power, ThermalConductivity, VolumetricPowerDensity,
+};
+use electra_ac::conductor::Resistivity;
+use electra_board_field::thermal::HeatTransferCoefficient;
 
 use crate::geom::GridSpec;
+use crate::physics::ampacity::ipc2221::COPPER_RESISTIVITY_OHM_M;
 use crate::place::component::Component;
 use crate::place::footprint::FootprintDef;
 
 use super::ThermalField;
 
 /// Solve `-∇²T + βT = f` on the grid with Dirichlet `T = 0` on the boundary, by Gauss–Seidel.
-/// Here β = 2 * h_conv / (k_eff * thickness) models surface convection (top & bottom faces).
-///
-/// `f` is the per-column source term `q/k_eff` (units K/m²). `iters` Gauss–Seidel sweeps.
 #[must_use]
 pub fn solve_poisson(
     spec: GridSpec,
@@ -21,34 +23,21 @@ pub fn solve_poisson(
     h_conv: f64,
     iters: usize,
 ) -> ThermalField {
-    let (nx, ny) = (spec.nx, spec.ny);
-    let h = spec.pitch.to_mm() * 1.0e-3; // metres
-    let h2 = h * h;
-    let mut t = vec![0.0f64; nx * ny];
-    let beta = if k_eff > 0.0 && thickness > 0.0 {
-        (2.0 * h_conv) / (k_eff * thickness)
-    } else {
-        0.0
-    };
-    let denom = 4.0 + beta * h2;
-    if nx >= 3 && ny >= 3 {
-        for _ in 0..iters {
-            for iy in 1..ny - 1 {
-                for ix in 1..nx - 1 {
-                    let i = iy * nx + ix;
-                    t[i] = (t[i - 1] + t[i + 1] + t[i - nx] + t[i + nx] + h2 * f[i]) / denom;
-                }
-            }
-        }
-    }
-    ThermalField { spec, temp: t }
+    let q: Vec<_> = f
+        .iter()
+        .map(|&fi| VolumetricPowerDensity::from_base(fi * k_eff))
+        .collect();
+    ThermalField::from_electra(electra_board_field::thermal::solve_poisson(
+        spec,
+        &q,
+        ThermalConductivity::from_base(k_eff),
+        Length::from_base(thickness),
+        HeatTransferCoefficient::from_base(h_conv),
+        iters,
+    ))
 }
 
-/// Build the source field `f = q/k_eff` from placed components: each component's dissipation
-/// (from `watts`) is spread uniformly over its courtyard cells.
-///
-/// `k_eff` is the effective in-plane conductivity (W/m·K) of the copper+laminate stack; `thickness`
-/// the effective conducting thickness (m).
+/// Build the source field `f = q/k_eff` from placed components.
 #[must_use]
 pub fn power_source(
     spec: GridSpec,
@@ -58,34 +47,22 @@ pub fn power_source(
     k_eff: f64,
     thickness: f64,
 ) -> Vec<f64> {
-    let mut f = vec![0.0f64; spec.nx * spec.ny];
-    let cell_area = (spec.pitch.to_mm() * 1.0e-3).powi(2);
-    let vol = cell_area * thickness; // m³ per cell
-    for c in comps {
-        let p = watts(&lib[c.fp]);
-        if p <= 0.0 {
-            continue;
-        }
-        let rect = c.courtyard(lib);
-        let cells = spec.cells_in_rect(
-            c.placement.pos,
-            crate::geom::Nm((rect.max.x - rect.min.x).0 / 2),
-            crate::geom::Nm((rect.max.y - rect.min.y).0 / 2),
-        );
-        if cells.is_empty() {
-            continue;
-        }
-        let p_per_cell = p / cells.len() as f64;
-        for (ix, iy) in cells {
-            let q = p_per_cell / vol; // W/m³
-            f[iy * spec.nx + ix] += q / k_eff; // K/m²
-        }
-    }
-    f
+    let e_comps: Vec<_> = comps.iter().map(Component::to_electra).collect();
+    let e_lib: Vec<_> = lib.iter().map(FootprintDef::to_electra).collect();
+    electra_board_field::thermal::power_source(
+        spec,
+        &e_comps,
+        &e_lib,
+        |ef| Power::from_base(watts(&FootprintDef::from_electra(ef.clone()))),
+        Length::from_base(thickness),
+    )
+    .into_iter()
+    .map(|q| q.into_base() / k_eff)
+    .collect()
 }
 
 /// Convenience: solve the board's thermal field from placed components.
-#[allow(clippy::too_many_arguments)] // a thermal kernel: each input is a distinct physical quantity.
+#[allow(clippy::too_many_arguments)]
 #[must_use]
 pub fn solve_board(
     spec: GridSpec,
@@ -97,12 +74,22 @@ pub fn solve_board(
     h_conv: f64,
     iters: usize,
 ) -> ThermalField {
-    let f = power_source(spec, comps, lib, watts, k_eff, thickness);
-    solve_poisson(spec, &f, k_eff, thickness, h_conv, iters)
+    let e_comps: Vec<_> = comps.iter().map(Component::to_electra).collect();
+    let e_lib: Vec<_> = lib.iter().map(FootprintDef::to_electra).collect();
+    ThermalField::from_electra(electra_board_field::thermal::solve_board(
+        spec,
+        &e_comps,
+        &e_lib,
+        |ef| Power::from_base(watts(&FootprintDef::from_electra(ef.clone()))),
+        ThermalConductivity::from_base(k_eff),
+        Length::from_base(thickness),
+        HeatTransferCoefficient::from_base(h_conv),
+        iters,
+    ))
 }
 
 /// Electro-thermal solve: device dissipation plus track Joule heating in one temperature field.
-#[allow(clippy::too_many_arguments)] // an electro-thermal kernel: each input is physical and required
+#[allow(clippy::too_many_arguments)]
 #[must_use]
 pub fn solve_electrothermal(
     spec: GridSpec,
@@ -117,10 +104,20 @@ pub fn solve_electrothermal(
     h_conv: f64,
     iters: usize,
 ) -> ThermalField {
-    let mut f = power_source(spec, comps, lib, watts, k_eff, thickness);
-    let j = super::joule_source::joule_source(spec, board, current_a, copper_oz, k_eff, thickness);
-    for (a, b) in f.iter_mut().zip(j.iter()) {
-        *a += b;
-    }
-    solve_poisson(spec, &f, k_eff, thickness, h_conv, iters)
+    let e_comps: Vec<_> = comps.iter().map(Component::to_electra).collect();
+    let e_lib: Vec<_> = lib.iter().map(FootprintDef::to_electra).collect();
+    ThermalField::from_electra(electra_board_field::thermal::solve_electrothermal(
+        spec,
+        &e_comps,
+        &e_lib,
+        board,
+        |ef| Power::from_base(watts(&FootprintDef::from_electra(ef.clone()))),
+        |n| ElectricCurrent::from_base(current_a(n)),
+        copper_oz,
+        Resistivity::from_base(COPPER_RESISTIVITY_OHM_M),
+        ThermalConductivity::from_base(k_eff),
+        Length::from_base(thickness),
+        HeatTransferCoefficient::from_base(h_conv),
+        iters,
+    ))
 }

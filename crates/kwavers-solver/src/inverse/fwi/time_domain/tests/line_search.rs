@@ -60,6 +60,7 @@ fn case() -> Case {
         u_mask: None,
         u_signal: None,
         u_mode: SourceMode::default(),
+        u_active_components: None,
         u_tone: None,
     };
     let sensor_mask = Array3::from_shape_fn(dims, |[i, j, k]| {

@@ -1,79 +1,27 @@
-//! Transmission-line length checks for high-frequency signal traces.
-//!
-//! A trace becomes a transmission line (requiring controlled impedance / termination) when
-//! its physical length exceeds **λ/10** of the highest-frequency component of the signal it
-//! carries. Beyond that threshold, signal reflections, standing waves, and EMI radiation
-//! become significant — the root cause of PCB article mistake #7 ("excessive trace length").
-//!
-//! # Threshold derivation
-//!
-//! The wavelength in a PCB medium with relative permittivity εᵣ is:
-//!
-//! ```text
-//! λ = c₀ / (f · √εᵣ)
-//! ```
-//!
-//! where c₀ = 2.998 × 10⁸ m/s and εᵣ ≈ 4.5 for FR4 (the √εᵣ = 2.12 factor reduces the
-//! free-space wavelength by the velocity factor of the dielectric). The threshold is λ/10:
-//!
-//! ```text
-//! L_max = c₀ / (10 · f · √εᵣ)   [metres]
-//!       = 29.98 mm / (f_GHz · √εᵣ)
-//! ```
-//!
-//! For FR4 (εᵣ = 4.5, √εᵣ ≈ 2.121):
-//! - f = 100 MHz → L_max ≈ 141 mm
-//! - f = 1 GHz  → L_max ≈ 14.1 mm
-//! - f = 5 GHz  → L_max ≈ 2.83 mm
-//! - f = 10 GHz → L_max ≈ 1.41 mm
-//!
-//! # Evidence tier
-//!
-//! Compile-time derivation from Maxwell's equations + measured FR4 permittivity. The λ/10
-//! boundary is the industry-standard rule-of-thumb cited in IPC-2141A and most SI textbooks.
+//! Transmission-line length checks (λ/10 threshold), delegating to [`electra_board_field::validate::transmission_line`].
+
+use aequitas_014::systems::si::quantities::{Dimensionless, Frequency};
+use aequitas_014::systems::si::units::Millimeter;
 
 use crate::board::{Board, NetId};
-use crate::validate::board_checks::net_length_mm;
 
-/// Speed of light in vacuum [m/s].
-const C0_M_S: f64 = 2.997_924_58e8;
-
-/// Relative permittivity of FR4 (IPC-4101C nominal, loss-tangent 0.02).
-const FR4_EPSILON_R: f64 = 4.5;
-
-/// Velocity factor of FR4: 1/√εᵣ.
-const FR4_VELOCITY_FACTOR: f64 = 1.0 / 2.121_320_344; // 1/√4.5
-
-/// Maximum routed length (mm) before a trace must be treated as a transmission line.
-///
-/// Derived from λ/10 = c₀ / (10 · f · √εᵣ). The result is a physical constraint in the
-/// PCB medium, not a heuristic — the derivation is the evidence.
-///
-/// # Arguments
-///
-/// * `freq_hz` — the highest signal frequency (Hz). For clocks, use the fundamental; for
-///   fast digital edges, use `0.35 / t_rise` where `t_rise` is the 20–80% rise time in seconds.
-/// * `epsilon_r` — relative permittivity of the PCB substrate (pass `None` to use the FR4
-///   default of 4.5).
+/// Maximum routed length (mm) before a trace must be treated as a controlled-impedance
+/// transmission line: `λ / 10 = c₀ / (10 · f · √εr)`.
 #[must_use]
 pub fn transmission_line_threshold_mm(freq_hz: f64, epsilon_r: Option<f64>) -> f64 {
-    if freq_hz <= 0.0 {
-        return f64::INFINITY;
-    }
-    let er = epsilon_r.unwrap_or(FR4_EPSILON_R);
-    let vf = if er > 0.0 {
-        1.0 / er.sqrt()
+    let l = electra_board_field::validate::transmission_line_threshold(
+        Frequency::from_base(freq_hz),
+        epsilon_r.map(Dimensionless::from_base),
+    );
+    let m = l.into_base();
+    if m.is_finite() {
+        m * 1.0e3
     } else {
-        FR4_VELOCITY_FACTOR
-    };
-    // λ/10 in metres, then converted to mm.
-    (C0_M_S * vf / (10.0 * freq_hz)) * 1000.0
+        m
+    }
 }
 
 /// A net whose routed length exceeds the λ/10 transmission-line threshold.
-///
-/// The `margin_mm` is negative (excess over threshold); a positive value means the net is
-/// safely below the threshold. Callers can use `is_violation()` to filter.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TransmissionLineViolation {
     /// The net that is too long.
@@ -100,24 +48,7 @@ impl TransmissionLineViolation {
     }
 }
 
-/// Check every routed net in `board` against the λ/10 transmission-line threshold and return
-/// the subset that exceed it.
-///
-/// Only nets with non-zero routed length are evaluated. Unconnected or unrouted nets are
-/// silently skipped. Pass `signal_nets` to restrict the check to a specific subset (e.g. clock
-/// or differential-pair nets); pass `&[]` or the full `board.nets` slice to check all nets.
-///
-/// # Arguments
-///
-/// * `board` — the board to check.
-/// * `freq_hz` — highest signal frequency in Hz (see [`transmission_line_threshold_mm`]).
-/// * `signal_nets` — the subset of `NetId`s to evaluate; if empty, all nets are checked.
-/// * `epsilon_r` — PCB substrate permittivity (`None` → FR4 default 4.5).
-///
-/// # Returns
-///
-/// A vector of [`TransmissionLineViolation`]s, one per net that exceeds λ/10. Empty if no
-/// net violates the constraint.
+/// Check every routed net in `board` against the λ/10 transmission-line threshold.
 #[must_use]
 pub fn check_transmission_line_lengths(
     board: &Board,
@@ -125,33 +56,20 @@ pub fn check_transmission_line_lengths(
     signal_nets: &[NetId],
     epsilon_r: Option<f64>,
 ) -> Vec<TransmissionLineViolation> {
-    let threshold = transmission_line_threshold_mm(freq_hz, epsilon_r);
-    let nets_to_check: Vec<NetId> = if signal_nets.is_empty() {
-        board.nets.iter().map(|n| n.id).collect()
-    } else {
-        signal_nets.to_vec()
-    };
-    nets_to_check
-        .into_iter()
-        .filter_map(|net| {
-            let length = net_length_mm(board, net);
-            if length <= 0.0 {
-                return None; // unrouted — not a transmission-line concern
-            }
-            let net_name = board
-                .nets
-                .get(net.0 as usize)
-                .map(|n| n.name.clone())
-                .unwrap_or_default();
-            Some(TransmissionLineViolation {
-                net,
-                net_name,
-                length_mm: length,
-                threshold_mm: threshold,
-            })
-        })
-        .filter(|v| v.is_violation())
-        .collect()
+    electra_board_field::validate::check_transmission_line_lengths(
+        board,
+        Frequency::from_base(freq_hz),
+        signal_nets,
+        epsilon_r.map(Dimensionless::from_base),
+    )
+    .into_iter()
+    .map(|v| TransmissionLineViolation {
+        net: v.net,
+        net_name: v.net_name,
+        length_mm: v.length.in_unit::<Millimeter>(),
+        threshold_mm: v.threshold.in_unit::<Millimeter>(),
+    })
+    .collect()
 }
 
 #[cfg(test)]

@@ -26,5 +26,8 @@ pub(super) fn seg(b: &mut Board, net: NetId, x0: f64, y0: f64, x1: f64, y1: f64)
 
 /// Total copper length on a layer — the invariant `merge_collinear` must preserve exactly.
 pub(super) fn total_len(b: &Board) -> f64 {
-    b.tracks.iter().map(|t| t.start.euclid(t.end)).sum()
+    b.tracks
+        .iter()
+        .map(|t| t.start.euclid(t.end).into_base() * 1.0e9)
+        .sum()
 }

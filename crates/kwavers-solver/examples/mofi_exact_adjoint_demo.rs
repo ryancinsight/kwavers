@@ -59,6 +59,7 @@ fn main() {
         u_mask: None,
         u_signal: None,
         u_mode: SourceMode::default(),
+        u_active_components: None,
         u_tone: None,
     };
     let mut sensor_mask = Array3::from_elem((nx, ny, 1), false);

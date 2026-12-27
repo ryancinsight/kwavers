@@ -493,3 +493,60 @@ fn fdtd_applies_dp0dt_initial_velocity_instead_of_dropping_it() {
         "expected FDTD dp0dt first-step interior p ~{expected_p}, got {interior_p}"
     );
 }
+
+#[test]
+fn direct_pstd_solver_records_nt_plus_one_for_ivp_and_nt_for_time_varying() {
+    use leto::Array3;
+    let grid = Grid::new(8, 8, 8, 1.0e-3, 1.0e-3, 1.0e-3).expect("grid");
+    let medium = HomogeneousMedium::new(1000.0, 1500.0, 0.0, 0.0, &grid);
+    let mut sensor_mask = Array3::<bool>::from_elem([8, 8, 8], false);
+    sensor_mask[[4, 4, 4]] = true;
+    let nt = 4;
+
+    // IVP (p0): direct PSTDSolver::new allocates nt + 1 slots and records p0 plus nt steps.
+    let mut p0 = Array3::<f64>::zeros([8, 8, 8]);
+    p0[[4, 4, 4]] = 5.0;
+    let mut ivp = PSTDSolver::new(
+        PSTDConfig {
+            nt,
+            dt: 1.5e-7,
+            sensor_mask: Some(sensor_mask.clone()),
+            ..Default::default()
+        },
+        grid.clone(),
+        &medium,
+        GridSource {
+            p0: Some(p0),
+            ..Default::default()
+        },
+    )
+    .expect("ivp pstd solver");
+    ivp.run_orchestrated(nt).expect("ivp run");
+    let ivp_view = ivp.recorded_pressure_view().expect("ivp pressure view");
+    assert_eq!(ivp_view.shape(), [1, nt + 1]);
+    assert_eq!(ivp_view[[0, 0]], 5.0);
+
+    // Time-varying p_source (no p0): column 0 is after step 1, total nt columns.
+    let mut p_mask = Array3::<f64>::zeros([8, 8, 8]);
+    p_mask[[4, 4, 4]] = 1.0;
+    let p_signal = leto::Array2::<f64>::from_elem([1, nt], 1.0);
+    let mut tv = PSTDSolver::new(
+        PSTDConfig {
+            nt,
+            dt: 1.5e-7,
+            sensor_mask: Some(sensor_mask),
+            ..Default::default()
+        },
+        grid,
+        &medium,
+        GridSource {
+            p_mask: Some(p_mask),
+            p_signal: Some(p_signal),
+            ..Default::default()
+        },
+    )
+    .expect("time-varying pstd solver");
+    tv.run_orchestrated(nt).expect("time-varying run");
+    let tv_view = tv.recorded_pressure_view().expect("tv pressure view");
+    assert_eq!(tv_view.shape(), [1, nt]);
+}

@@ -76,6 +76,14 @@ pub struct GridSource {
     pub u_mask: Option<Array3<f64>>,
     pub u_signal: Option<Array3<f64>>, // [3, num_sources, time_steps]
     pub u_mode: SourceMode,
+    /// Optional explicit per-axis activity flags `[ux, uy, uz]` matching
+    /// k-Wave's `ux_source_flag`/`uy_source_flag`/`uz_source_flag`.
+    /// When `Some`, only axes flagged `true` overwrite the velocity field in
+    /// `Dirichlet` mode (so an explicit all-zero component acts as a rigid
+    /// wall while absent components evolve freely). When `None`, solvers infer
+    /// activity from nonzero samples of `u_signal` (or default to `[true; 3]`
+    /// for procedural `u_tone`).
+    pub u_active_components: Option<[bool; 3]>,
     /// Coordinate-keyed procedural alternative to the paired dense mask and signal.
     pub u_tone: Option<crate::GridVelocityTone>,
 }

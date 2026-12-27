@@ -23,7 +23,29 @@ pub struct SourceHandler {
     pub(super) u_scale_x: Vec<f64>,
     pub(super) u_scale_y: Vec<f64>,
     pub(super) u_scale_z: Vec<f64>,
+    /// Per-axis activity flags `[ux, uy, uz]`. In `Dirichlet` mode only active
+    /// components overwrite the velocity field; inactive components evolve
+    /// freely, matching k-Wave's `ux_source_flag`/`uy_source_flag`/`uz_source_flag`
+    /// semantics.
+    pub(super) u_active_components: [bool; 3],
     pub(super) velocity_scale_dt: Option<f64>,
+}
+
+/// Infer which velocity axes carry a nonzero signal sample.
+fn active_velocity_components(signal: &leto::Array3<f64>) -> [bool; 3] {
+    let [_, n_sources, nt] = signal.shape();
+    let mut active = [false; 3];
+    for (axis, flag) in active.iter_mut().enumerate() {
+        'search: for row in 0..n_sources {
+            for t in 0..nt {
+                if signal[[axis, row, t]] != 0.0 {
+                    *flag = true;
+                    break 'search;
+                }
+            }
+        }
+    }
+    active
 }
 
 impl SourceHandler {
@@ -172,6 +194,11 @@ impl SourceHandler {
             u_indices = tone.points().collect();
         }
 
+        let u_active_components = source
+            .u_active_components
+            .or_else(|| source.u_signal.as_ref().map(active_velocity_components))
+            .unwrap_or([true; 3]);
+
         Ok(Self {
             source,
             p_indices,
@@ -181,6 +208,7 @@ impl SourceHandler {
             u_scale_x: Vec::new(),
             u_scale_y: Vec::new(),
             u_scale_z: Vec::new(),
+            u_active_components,
             velocity_scale_dt: None,
         })
     }
@@ -293,5 +321,86 @@ mod tests {
                 assert_eq!(field, expected, "axis {axis}, time {time}");
             }
         }
+    }
+
+    #[test]
+    fn dirichlet_velocity_source_leaves_inactive_components_untouched() {
+        let grid = Grid::new(4, 4, 4, 1e-3, 1e-3, 1e-3).unwrap();
+        let shape = [grid.nx, grid.ny, grid.nz];
+        let pt = [1, 2, 2];
+        let mut mask = Array3::zeros(shape);
+        mask[pt] = 1.0;
+
+        // Only ux is driven; uy and uz are zero (absent in k-Wave).
+        let mut signal = Array3::zeros([3, 1, 2]);
+        signal[[0, 0, 0]] = 2.5;
+        signal[[0, 0, 1]] = -1.25;
+
+        let handler = SourceHandler::new(
+            GridSource {
+                u_mask: Some(mask),
+                u_signal: Some(signal),
+                u_mode: SourceMode::Dirichlet,
+                ..GridSource::default()
+            },
+            &grid,
+        )
+        .unwrap();
+
+        let mut ux = Array3::from_elem(shape, 9.0);
+        let mut uy = Array3::from_elem(shape, 3.0);
+        let mut uz = Array3::from_elem(shape, -4.0);
+
+        handler
+            .inject_force_source(0, 0.0, &mut ux, &mut uy, &mut uz)
+            .unwrap();
+        assert_eq!(ux[pt], 2.5, "active ux must be overwritten");
+        assert_eq!(uy[pt], 3.0, "inactive uy must evolve freely");
+        assert_eq!(uz[pt], -4.0, "inactive uz must evolve freely");
+
+        handler
+            .inject_force_source(1, 0.0, &mut ux, &mut uy, &mut uz)
+            .unwrap();
+        assert_eq!(ux[pt], -1.25);
+        assert_eq!(uy[pt], 3.0);
+        assert_eq!(uz[pt], -4.0);
+    }
+
+    #[test]
+    fn dirichlet_velocity_source_enforces_explicit_zero_component_and_leaves_absent_untouched() {
+        let grid = Grid::new(4, 4, 4, 1e-3, 1e-3, 1e-3).unwrap();
+        let shape = [grid.nx, grid.ny, grid.nz];
+        let pt = [1, 2, 2];
+        let mut mask = Array3::zeros(shape);
+        mask[pt] = 1.0;
+
+        // ux is driven, uy is explicitly provided as all zeros (rigid wall),
+        // and uz is absent.
+        let mut signal = Array3::zeros([3, 1, 2]);
+        signal[[0, 0, 0]] = 2.5;
+        signal[[0, 0, 1]] = -1.25;
+
+        let handler = SourceHandler::new(
+            GridSource {
+                u_mask: Some(mask),
+                u_signal: Some(signal),
+                u_mode: SourceMode::Dirichlet,
+                u_active_components: Some([true, true, false]),
+                ..GridSource::default()
+            },
+            &grid,
+        )
+        .unwrap();
+
+        let mut ux = Array3::from_elem(shape, 9.0);
+        let mut uy = Array3::from_elem(shape, 3.0);
+        let mut uz = Array3::from_elem(shape, -4.0);
+
+        handler
+            .inject_force_source(0, 0.0, &mut ux, &mut uy, &mut uz)
+            .unwrap();
+        assert_eq!(ux[pt], 2.5, "active ux must be overwritten");
+        assert_eq!(uy[pt], 0.0, "explicit all-zero Dirichlet uy must be enforced to 0.0");
+        assert_eq!(uz[pt], -4.0, "absent uz must evolve freely");
     }
 }

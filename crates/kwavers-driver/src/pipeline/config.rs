@@ -61,18 +61,43 @@ pub struct CoOpt {
 /// IC and its rails carry the switching loss; passives/connectors are effectively cold.
 #[must_use]
 pub(super) fn role_dissipation_w(role: crate::place::footprint::Role) -> f64 {
-    use crate::place::footprint::Role;
-    match role {
-        Role::ActiveIc => 1.0,
-        Role::Power => 0.5,
-        Role::Decoupling | Role::Passive | Role::Connector => 0.0,
-    }
+    let fp = electra_board::place::FootprintDef::new("", (Nm(0), Nm(0)), role, Vec::new());
+    electra_board_field::pipeline::role_footprint_dissipation(&fp).into_base()
 }
 
 /// Default per-footprint dissipation for the thermal-feedback field: the coarse role estimate.
 #[must_use]
 pub fn role_footprint_dissipation_w(fp: &FootprintDef) -> f64 {
     role_dissipation_w(fp.role)
+}
+
+impl CoOpt {
+    /// Convert to [`electra_board_field::pipeline::CoOpt`] using `dissipation` for thermal-field
+    /// sourcing.
+    #[must_use]
+    pub(crate) fn to_electra(
+        self,
+        dissipation: fn(
+            &electra_board::place::FootprintDef,
+        ) -> aequitas_014::systems::si::quantities::Power,
+    ) -> electra_board_field::pipeline::CoOpt {
+        electra_board_field::pipeline::CoOpt {
+            rounds: self.rounds,
+            patience: self.patience,
+            place: self.place,
+            anneal: self.anneal,
+            creepage: self.creepage,
+            creepage_weight: self.creepage_weight,
+            affinity_weight: self.affinity_weight,
+            feedback_weight: self.feedback_weight,
+            thermal_weight: self.thermal_weight,
+            emi_weight: self.emi_weight,
+            density_weight: self.density_weight,
+            dissipation,
+            seed_groups: self.seed_groups,
+            pathfinder_max_iter: self.pathfinder_max_iter,
+        }
+    }
 }
 
 impl Default for CoOpt {

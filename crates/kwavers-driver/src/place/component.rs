@@ -3,28 +3,7 @@
 use crate::board::{LayerId, NetId};
 use crate::geom::{Nm, Point};
 use crate::place::footprint::{FootprintDef, IsolationDomain};
-use crate::place::Rot;
-
-/// Whether a reference designator denotes a diode/TVS surge suppressor.
-#[must_use]
-pub(crate) fn is_surge_suppressor_refdes(refdes: &str) -> bool {
-    refdes.starts_with('D') || refdes.starts_with("TVS")
-}
-
-/// Whether a reference designator denotes a crystal/resonator/oscillator support component.
-#[must_use]
-pub(crate) fn is_crystal_refdes(refdes: &str) -> bool {
-    refdes.starts_with('X') || refdes.starts_with('Y')
-}
-
-/// A placement: where a component sits and how it is turned.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct Placement {
-    /// Footprint-centre position on the board.
-    pub pos: Point,
-    /// Orientation.
-    pub rot: Rot,
-}
+pub use electra_board::place::{Placement, Rect};
 
 /// A component instance: a footprint (by library index), per-pad net assignment, a placement, and
 /// an optional association to the IC it decouples.
@@ -50,34 +29,6 @@ pub struct Component {
     pub isolation_domain: IsolationDomain,
 }
 
-/// An axis-aligned rectangle `[min, max]` in board coordinates.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Rect {
-    /// Lower-left corner.
-    pub min: Point,
-    /// Upper-right corner.
-    pub max: Point,
-}
-
-impl Rect {
-    /// Grow the rectangle by `d` on every side (a clearance ring).
-    #[must_use]
-    pub fn inflate(self, d: Nm) -> Rect {
-        Rect {
-            min: Point::new(self.min.x - d, self.min.y - d),
-            max: Point::new(self.max.x + d, self.max.y + d),
-        }
-    }
-
-    /// Overlap area with another rectangle, in nm² (`0` if disjoint).
-    #[must_use]
-    pub fn overlap_area(self, other: Rect) -> f64 {
-        let ox = (self.max.x.0.min(other.max.x.0) - self.min.x.0.max(other.min.x.0)).max(0);
-        let oy = (self.max.y.0.min(other.max.y.0) - self.min.y.0.max(other.min.y.0)).max(0);
-        ox as f64 * oy as f64
-    }
-}
-
 /// Component-to-component assembly clearance violation.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ComponentClearanceViolation {
@@ -90,34 +41,39 @@ pub struct ComponentClearanceViolation {
 }
 
 /// Find component pairs whose courtyards violate the required assembly clearance.
-///
-/// Each courtyard is inflated by half the required clearance; a non-zero overlap then means the
-/// original courtyards are closer than `clearance`, including the hard intersection case.
 #[must_use]
 pub fn component_clearance_violations(
     comps: &[Component],
     lib: &[FootprintDef],
     clearance: Nm,
 ) -> Vec<ComponentClearanceViolation> {
-    let half = Nm(clearance.0 / 2);
-    let mut violations = Vec::new();
-    for (i, a) in comps.iter().enumerate() {
-        let ar = a.courtyard(lib).inflate(half);
-        for b in comps.iter().skip(i + 1) {
-            let overlap_mm2 = ar.overlap_area(b.courtyard(lib).inflate(half)) * 1.0e-12;
-            if overlap_mm2 > 0.0 {
-                violations.push(ComponentClearanceViolation {
-                    first: a.refdes.clone(),
-                    second: b.refdes.clone(),
-                    overlap_mm2,
-                });
-            }
-        }
-    }
-    violations
+    let e_comps: Vec<_> = comps.iter().map(Component::to_electra).collect();
+    let e_lib: Vec<_> = lib.iter().map(FootprintDef::to_electra).collect();
+    electra_board::place::component_clearance_violations(&e_comps, &e_lib, clearance)
+        .into_iter()
+        .map(|v| ComponentClearanceViolation {
+            first: v.first,
+            second: v.second,
+            overlap_mm2: v.overlap.into_base() * 1.0e6,
+        })
+        .collect()
 }
 
 impl Component {
+    /// Convert this component instance into [`electra_board::place::Component`].
+    #[must_use]
+    pub(crate) fn to_electra(&self) -> electra_board::place::Component {
+        electra_board::place::Component {
+            fp: self.fp,
+            nets: self.nets.clone(),
+            refdes: self.refdes.clone(),
+            placement: self.placement,
+            assoc_ic: self.assoc_ic,
+            locked: self.locked,
+            isolation_domain: self.isolation_domain,
+        }
+    }
+
     /// Absolute position of pad `k` under the current placement.
     #[must_use]
     pub fn pad_pos(&self, lib: &[FootprintDef], k: usize) -> Point {

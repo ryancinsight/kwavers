@@ -67,6 +67,7 @@ fn mofi_recovers_known_rigid_misalignment() {
         u_mask: None,
         u_signal: None,
         u_mode: SourceMode::default(),
+        u_active_components: None,
         u_tone: None,
     };
     let mut sensor_mask = Array3::from_elem([nx, ny, 1], false);
@@ -174,6 +175,7 @@ fn ring_problem() -> (Grid, FwiGeometry, FwiProcessor, Array3<f64>, f64) {
         u_mask: None,
         u_signal: None,
         u_mode: SourceMode::default(),
+        u_active_components: None,
         u_tone: None,
     };
     let mut sensor_mask = Array3::from_elem([nx, ny, 1], false);
@@ -684,6 +686,7 @@ fn mofi_is_stationary_when_already_aligned() {
         u_mask: None,
         u_signal: None,
         u_mode: SourceMode::default(),
+        u_active_components: None,
         u_tone: None,
     };
     let mut sensor_mask = Array3::from_elem([nx, ny, 1], false);

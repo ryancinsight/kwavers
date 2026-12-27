@@ -1,59 +1,23 @@
-//! Fabrication-readiness verification.
-//!
-//! Lesson learned: a board can pass DRC, ERC, LVS, assembly, and the physics suite yet **not be
-//! fabrication-complete**, because it is placed and routed on *synthesized abstraction* footprints
-//! (a generic pad ring, a routed subset of pins) rather than the exact manufacturer footprint. A
-//! green check set then *hides* that limitation. This axis makes it explicit: it reports, per
-//! component, whether it sits on a real imported footprint (one carrying pin identifiers, populated by
-//! [`crate::place::footprint_import::import_kicad_mod`]) or an abstraction, and gates a separate
-//! `ready` flag so the limitation is presented rather than buried under `all_pass`.
+//! Fabrication-readiness verification, delegating to [`electra_board::fabrication`].
+
+pub use electra_board::fabrication::FabReadiness;
 
 use crate::place::component::Component;
 use crate::place::footprint::FootprintDef;
 
-/// Fabrication-readiness findings over the placed components.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct FabReadiness {
-    /// Components placed on a real (imported, pin-named) manufacturer footprint.
-    pub exact: usize,
-    /// Components placed on a synthesized abstraction footprint (no pin map).
-    pub abstraction: usize,
-    /// Distinct abstraction footprint names still in use (the parts that block fabrication).
-    pub abstraction_footprints: Vec<String>,
-    /// True only when **every** component is on a real footprint — i.e. the board is fabrication-ready
-    /// (gerbers would assemble the genuine parts), not merely DRC-clean against abstractions.
-    pub ready: bool,
-}
-
-/// A footprint is treated as the **exact** manufacturer part when it carries pin identifiers
-/// (`pad_names`), which only the `.kicad_mod` importer populates; a synthesized abstraction
-/// (`perimeter_pads`, `bga`, `two_row_header`) leaves them empty.
+/// Whether `fp` carries pin identifiers (`pad_names`), distinguishing real imported footprints
+/// from synthesized abstractions.
 #[must_use]
 pub fn is_exact_footprint(fp: &FootprintDef) -> bool {
-    !fp.pad_names.is_empty()
+    electra_board::fabrication::is_exact_footprint(&fp.to_electra())
 }
 
 /// Assess whether the placed design is fabrication-ready: every component on a real imported footprint.
-/// Reports the count and the distinct abstraction footprints that still need replacing.
 #[must_use]
 pub fn fabrication_readiness(comps: &[Component], lib: &[FootprintDef]) -> FabReadiness {
-    let mut r = FabReadiness::default();
-    // Deduplicate by footprint library index (integer, no heap alloc) so the name is cloned
-    // at most once per distinct abstraction footprint rather than twice per occurrence.
-    let mut seen: std::collections::BTreeSet<usize> = std::collections::BTreeSet::new();
-    for c in comps {
-        let fp = &lib[c.fp];
-        if is_exact_footprint(fp) {
-            r.exact += 1;
-        } else {
-            r.abstraction += 1;
-            if seen.insert(c.fp) {
-                r.abstraction_footprints.push(fp.name.clone());
-            }
-        }
-    }
-    r.ready = r.abstraction == 0 && r.exact > 0;
-    r
+    let e_comps: Vec<_> = comps.iter().map(Component::to_electra).collect();
+    let e_lib: Vec<_> = lib.iter().map(FootprintDef::to_electra).collect();
+    electra_board::fabrication::fabrication_readiness(&e_comps, &e_lib)
 }
 
 #[cfg(test)]
