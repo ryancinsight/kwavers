@@ -26,8 +26,10 @@
 //! despeckling estimator built on many draws is a separate component
 //! (kwavers #1837 family).
 
+pub mod degradation;
 pub mod predictor;
 pub mod schedule;
 
+pub use degradation::ConvolutionalDegradation;
 pub use predictor::EpsilonPredictor;
 pub use schedule::{LinearSchedule, NoiseSchedule};
