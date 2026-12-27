@@ -20,6 +20,17 @@ function check_example(m, name, output)
     result = name == "pr_time_reversal_2d" ? m.result_fwd : m.result
     data = result[haskey(result, :p) ? :p : :p_max]
     @assert all(isfinite, data) && maximum(abs, data) > 0
+    if name in ("ivp_1d_simulation", "ivp_homogeneous_medium_2d", "ivp_3d_simulation",
+                "pr_fft_reconstruction_2d", "pr_time_reversal_2d", "us_beamforming_2d")
+        # Export the actual initial condition after the solver's default smoothing.
+        p0 = smooth(m.source.p0; restore_max=true)
+        write(joinpath(output, name * ".p0"), Float64.(p0))
+        write(joinpath(output, name * ".sensor"), UInt8.(m.sensor_mask))
+        write(joinpath(output, name * ".pressure"), Float64.(data))
+        meta = (; shape=size(p0), dx=m.dx, speed=1500.0, dt=m.kgrid.dt[],
+                  steps=m.kgrid.Nt[], history=haskey(result, :p))
+        write(joinpath(output, name * ".json"), JSON.json(meta))
+    end
     if name in ("us_phased_array_3d", "tvsp_homogeneous_medium_2d")
         # The original scripts repeat the same drive on each active point.
         src = m.source

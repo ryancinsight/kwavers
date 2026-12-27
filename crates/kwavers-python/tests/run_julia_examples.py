@@ -42,6 +42,32 @@ def modal_solution(source, sensor, drive, courant, *, julia):
     return values
 
 
+def initial_solution(p0, sensor, steps, courant, *, julia):
+    """Propagate free Fourier modes with each solver's initial half-step.
+
+    Julia initializes u to -dt*grad(p0)/(2*rho), advances it a full
+    step, then records pressure. Rust records p0 first and staggers the
+    velocity to recover the zero initial derivative cosine solution.
+    """
+    axes = np.meshgrid(*(np.fft.fftfreq(n) for n in p0.shape), indexing="ij", sparse=True)
+    phase = 2 * np.pi * courant * np.sqrt(sum(axis**2 for axis in axes))
+    kappa = np.sinc(phase / (2 * np.pi))
+    spectrum = np.fft.fftn(p0)
+    if julia:
+        multiplier = 2 - phase**2 * kappa
+        previous = kappa * spectrum
+        current = previous * (1 - 1.5 * phase**2)
+    else:
+        multiplier = 2 * np.cos(phase)
+        previous = np.cos(phase) * spectrum
+        current = spectrum
+    samples = np.empty((np.count_nonzero(sensor), steps))
+    for t in range(steps):
+        samples[:, t] = np.fft.ifftn(current).real.T[sensor.T]
+        previous, current = current, multiplier * current - previous
+    return samples
+
+
 def compare(directory, name, *, refined=False):
     base = directory / name
     config = json.loads(base.with_suffix(".json").read_text())
@@ -55,17 +81,23 @@ def compare(directory, name, *, refined=False):
     prefix = ".fine_" if refined else "."
     factor = config["refinement"] if refined else 1
     dt /= factor
-    drive = np.fromfile(base.with_suffix(prefix + "drive"))
-    assert drive.size == config["steps"] * factor
-    # KWave.jl adds a pressure increment. Rust scales its input by 2*c*dt/dx.
-    source = kw.Source.from_mask(mask(".source").astype(float), drive * (dx / (2 * speed * dt)),
-                                 1e6, mode="additive_no_correction")
+    steps = config["steps"] * factor
+    initial = base.with_suffix(".p0").exists()
+    if initial:
+        p0 = np.fromfile(base.with_suffix(".p0")).reshape(shape, order="F")
+        source = kw.Source.from_initial_pressure(np.ascontiguousarray(p0.reshape(volume)))
+    else:
+        drive = np.fromfile(base.with_suffix(prefix + "drive"))
+        assert drive.size == steps
+        # KWave.jl adds a pressure increment. Rust scales its input by 2*c*dt/dx.
+        source = kw.Source.from_mask(mask(".source").astype(float), drive * (dx / (2 * speed * dt)),
+                                     1e6, mode="additive_no_correction")
     sim = kw.Simulation(kw.Grid(*volume, dx, dx, dx), kw.Medium.homogeneous(speed, 1000.),
                         source, kw.Sensor.from_mask(mask(".sensor").astype(bool)),
                         solver=kw.SolverType.PSTD, pml_size=20)
     sim.set_pml_inside(True)
     sim.set_pml_alpha(2 * 2.0 * dx / speed)  # KWave.jl get_pml uses 2/s per half-step.
-    data = np.asarray(sim.run(drive.size, dt=dt).sensor_data)
+    data = np.asarray(sim.run(steps, dt=dt).sensor_data)
     expected = np.fromfile(base.with_suffix(prefix + "pressure"))
 
     def observable(traces):
@@ -74,7 +106,7 @@ def compare(directory, name, *, refined=False):
         return np.max(traces, axis=1).reshape(shape[1:], order="F")
 
     evaluate = evaluate_parity if config["history"] else evaluate_field_parity
-    native = observable(data)
+    native = observable(np.atleast_2d(data))
     upstream = expected.reshape(native.shape, order="F")
     direct = evaluate(upstream, native)
     print(name, f"direct dt/{factor}", direct.summary(), flush=True)
@@ -82,8 +114,12 @@ def compare(directory, name, *, refined=False):
         assert direct.passed, direct.summary()
         return
     for engine, measurement in (("Julia", upstream), ("Rust", native)):
-        predicted = modal_solution(mask(".source").reshape(shape), mask(".sensor").reshape(shape).astype(bool),
-                                   drive, speed * dt / dx, julia=engine == "Julia")
+        sensor = mask(".sensor").reshape(shape).astype(bool)
+        if initial:
+            predicted = initial_solution(p0, sensor, steps, speed * dt / dx, julia=engine == "Julia")
+        else:
+            predicted = modal_solution(mask(".source").reshape(shape), sensor, drive,
+                                       speed * dt / dx, julia=engine == "Julia")
         report = evaluate(observable(predicted), measurement)
         print(name, engine, "vs modal solution", report.summary(), flush=True)
         assert report.passed and report.l2 < 1e-4, report.summary()
@@ -98,6 +134,10 @@ def main():
         julia = np.fromfile(directory / "temperature")
         _, rust = run_pykwavers()
         np.testing.assert_allclose(julia, rust[::100], rtol=0, atol=0.005)
+        fields = sorted(directory.glob("*.p0"))
+        assert len(fields) == 6
+        for path in fields:
+            compare(directory, path.stem)
         for name in ("tvsp_homogeneous_medium_2d", "us_phased_array_3d"):
             compare(directory, name)
             compare(directory, name, refined=True)
