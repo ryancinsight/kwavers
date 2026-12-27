@@ -54,6 +54,21 @@ impl SensorRecorder {
             })
     }
 
+    /// Return the number of leading time steps skipped before statistics accumulation.
+    ///
+    /// Derived from k-Wave's 1-based `sensor.record_start_index` (`0` and `1` both map to `0`).
+    /// Checkpoint writers persist this alongside [`checkpoint_state_view`](Self::checkpoint_state_view)
+    /// without breaking the existing 3-tuple return type.
+    #[must_use]
+    pub fn record_start_skip(&self) -> usize {
+        self.record_start_skip
+    }
+
+    /// Restore the leading statistics-skip count captured in a checkpoint.
+    pub fn set_record_start_skip(&mut self, skip: usize) {
+        self.record_start_skip = skip;
+    }
+
     /// Restore recorder state from a checkpoint.
     ///
     /// `data` must have shape `(n_sensors, next_step)`.

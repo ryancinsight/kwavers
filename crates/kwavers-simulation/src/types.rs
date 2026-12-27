@@ -75,7 +75,7 @@ pub struct SimulationRunResult {
     pub i_avg_z: Option<leto::Array1<f64>>,
     /// Per-component velocity statistics sampled at sensor positions.
     pub velocity_stats:
-        Option<kwavers_receiver::recorder::velocity_statistics::SampledVelocityStats>,
+        Option<kwavers_receiver::recorder::velocity_statistics::PartialSampledVelocityStats>,
     /// Full-grid pressure-statistics field.
     pub full_grid_stats: FullGridStats,
     /// Final temperature field in kelvin. `None` for acoustic-only runs.

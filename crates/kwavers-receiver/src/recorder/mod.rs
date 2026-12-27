@@ -22,5 +22,6 @@ pub use statistics::RecorderStatistics;
 pub use traits::RecorderTrait;
 pub use velocity_statistics::{
     interpolate_staggered_to_collocated, interpolate_staggered_to_collocated_linear,
-    interpolate_staggered_to_collocated_spectral, SampledVelocityStats, VelocityComponentStats,
+    interpolate_staggered_to_collocated_spectral, PartialSampledVelocityStats,
+    SampledVelocityStats, VelocityComponentStats,
 };

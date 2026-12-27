@@ -108,6 +108,17 @@ fn velocity_stats_allocate_only_requested_components() {
             .map(SampledVelocityStats::num_sensors),
         None
     );
+    // Partial aggregate exposes requested axes without requiring all three.
+    let partial = recorder.extract_partial_velocity_stats().unwrap();
+    assert_eq!(partial.ux_max.unwrap()[0], 3.0);
+    assert_eq!(partial.ux_min.unwrap()[0], 3.0);
+    assert_eq!(partial.ux_rms.unwrap()[0], 3.0);
+    assert!(partial.uy_max.is_none());
+    assert!(partial.uy_min.is_none());
+    assert!(partial.uy_rms.is_none());
+    assert!(partial.uz_max.is_none());
+    assert!(partial.uz_min.is_none());
+    assert!(partial.uz_rms.is_none());
 }
 
 #[test]

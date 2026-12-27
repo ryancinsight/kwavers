@@ -20,5 +20,5 @@ pub(crate) use interpolation::linear_sample;
 pub use interpolation::{
     interpolate_staggered_to_collocated, interpolate_staggered_to_collocated_linear,
 };
-pub use sampled::SampledVelocityStats;
+pub use sampled::{PartialSampledVelocityStats, SampledVelocityStats};
 pub use spectral::interpolate_staggered_to_collocated_spectral;

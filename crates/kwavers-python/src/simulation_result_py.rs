@@ -282,19 +282,55 @@ pub(crate) fn build_simulation_result(
         .map(|d| leto1_to_pyarray1(py, d.clone()))
         .transpose()?;
 
-    // Velocity statistics
+    // Velocity statistics (per-axis; each component may be present independently)
     let (ux_max, ux_min, ux_rms, uy_max, uy_min, uy_rms, uz_max, uz_min, uz_rms) =
         if let Some(ref vstats) = result.velocity_stats {
             (
-                Some(leto1_to_pyarray1(py, vstats.ux_max.clone())?),
-                Some(leto1_to_pyarray1(py, vstats.ux_min.clone())?),
-                Some(leto1_to_pyarray1(py, vstats.ux_rms.clone())?),
-                Some(leto1_to_pyarray1(py, vstats.uy_max.clone())?),
-                Some(leto1_to_pyarray1(py, vstats.uy_min.clone())?),
-                Some(leto1_to_pyarray1(py, vstats.uy_rms.clone())?),
-                Some(leto1_to_pyarray1(py, vstats.uz_max.clone())?),
-                Some(leto1_to_pyarray1(py, vstats.uz_min.clone())?),
-                Some(leto1_to_pyarray1(py, vstats.uz_rms.clone())?),
+                vstats
+                    .ux_max
+                    .as_ref()
+                    .map(|d| leto1_to_pyarray1(py, d.clone()))
+                    .transpose()?,
+                vstats
+                    .ux_min
+                    .as_ref()
+                    .map(|d| leto1_to_pyarray1(py, d.clone()))
+                    .transpose()?,
+                vstats
+                    .ux_rms
+                    .as_ref()
+                    .map(|d| leto1_to_pyarray1(py, d.clone()))
+                    .transpose()?,
+                vstats
+                    .uy_max
+                    .as_ref()
+                    .map(|d| leto1_to_pyarray1(py, d.clone()))
+                    .transpose()?,
+                vstats
+                    .uy_min
+                    .as_ref()
+                    .map(|d| leto1_to_pyarray1(py, d.clone()))
+                    .transpose()?,
+                vstats
+                    .uy_rms
+                    .as_ref()
+                    .map(|d| leto1_to_pyarray1(py, d.clone()))
+                    .transpose()?,
+                vstats
+                    .uz_max
+                    .as_ref()
+                    .map(|d| leto1_to_pyarray1(py, d.clone()))
+                    .transpose()?,
+                vstats
+                    .uz_min
+                    .as_ref()
+                    .map(|d| leto1_to_pyarray1(py, d.clone()))
+                    .transpose()?,
+                vstats
+                    .uz_rms
+                    .as_ref()
+                    .map(|d| leto1_to_pyarray1(py, d.clone()))
+                    .transpose()?,
             )
         } else {
             (None, None, None, None, None, None, None, None, None)

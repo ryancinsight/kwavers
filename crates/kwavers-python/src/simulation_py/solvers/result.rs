@@ -67,15 +67,15 @@ impl Simulation {
         let (ux_max, ux_min, ux_rms, uy_max, uy_min, uy_rms, uz_max, uz_min, uz_rms) =
             if let Some(vs) = velocity_stats {
                 (
-                    Some(to_py_array1(&vs.ux_max)),
-                    Some(to_py_array1(&vs.ux_min)),
-                    Some(to_py_array1(&vs.ux_rms)),
-                    Some(to_py_array1(&vs.uy_max)),
-                    Some(to_py_array1(&vs.uy_min)),
-                    Some(to_py_array1(&vs.uy_rms)),
-                    Some(to_py_array1(&vs.uz_max)),
-                    Some(to_py_array1(&vs.uz_min)),
-                    Some(to_py_array1(&vs.uz_rms)),
+                    vs.ux_max.as_ref().map(&to_py_array1),
+                    vs.ux_min.as_ref().map(&to_py_array1),
+                    vs.ux_rms.as_ref().map(&to_py_array1),
+                    vs.uy_max.as_ref().map(&to_py_array1),
+                    vs.uy_min.as_ref().map(&to_py_array1),
+                    vs.uy_rms.as_ref().map(&to_py_array1),
+                    vs.uz_max.as_ref().map(&to_py_array1),
+                    vs.uz_min.as_ref().map(&to_py_array1),
+                    vs.uz_rms.as_ref().map(&to_py_array1),
                 )
             } else {
                 (None, None, None, None, None, None, None, None, None)

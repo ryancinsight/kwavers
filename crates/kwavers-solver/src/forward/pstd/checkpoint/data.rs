@@ -34,6 +34,9 @@
 //!        |      |          | a missing byte means no previous pressure.
 //! [if has_previous == 1]
 //! ...    |    8*nx*ny*nz | f64[] | pⁿ⁻¹ of `KSpaceLeapfrog`
+//! ...    |    8 | u64      | sensor_record_start_skip. Absent on files written
+//!        |      |          | before `record_start_index` was persisted; missing
+//!        |      |          | bytes mean `0`.
 //! ```
 //!
 //! # Invariants
@@ -92,6 +95,9 @@ pub struct PSTDCheckpoint {
     pub sensor_next_step: usize,
     /// Total recorder capacity (`config.nt + 1`, one slot per step plus initial).
     pub sensor_expected_steps: usize,
+    /// Leading time steps skipped before statistics accumulation
+    /// (`sensor.record_start_index.saturating_sub(1)`).
+    pub sensor_record_start_skip: usize,
 }
 
 impl PSTDCheckpoint {
@@ -121,6 +127,7 @@ impl PSTDCheckpoint {
             self.sensor_data.as_ref(),
             self.sensor_next_step,
             self.sensor_expected_steps,
+            self.sensor_record_start_skip,
             self.previous.as_ref(),
         )
     }
@@ -157,6 +164,7 @@ impl PSTDCheckpoint {
         sensor_data: Option<&Array2<f64>>,
         _sensor_next_step: usize,
         sensor_expected_steps: usize,
+        sensor_record_start_skip: usize,
         previous: Option<&LetoArray3<f64>>,
     ) -> KwaversResult<()> {
         let file = std::fs::File::create(path)?;
@@ -201,6 +209,7 @@ impl PSTDCheckpoint {
                 write_f64_iter(&mut w, field.iter())?;
             }
         }
+        w.write_all(&(sensor_record_start_skip as u64).to_le_bytes())?;
 
         w.flush()?;
         Ok(())
@@ -274,6 +283,14 @@ impl PSTDCheckpoint {
                 )))
             }
         };
+        let mut skip_buf = [0u8; 8];
+        let sensor_record_start_skip = match r.read(&mut skip_buf)? {
+            0 => 0,
+            n_read => {
+                r.read_exact(&mut skip_buf[n_read..])?;
+                u64::from_le_bytes(skip_buf) as usize
+            }
+        };
 
         Ok(Self {
             nx,
@@ -293,6 +310,7 @@ impl PSTDCheckpoint {
             previous,
             sensor_next_step,
             sensor_expected_steps,
+            sensor_record_start_skip,
         })
     }
 
