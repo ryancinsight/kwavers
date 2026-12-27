@@ -27,6 +27,7 @@ jobs:
           e=crates/kwavers-physics/src/acoustics/bubble_dynamics/encapsulated
           git show f38051c6141e5803c88d310dc530e724bab1fd97:$e/integration.rs > "$e/previous.rs"
           sed -i 's/super::model::EncapsulatedShellModel/super::previous_model::shell_model::EncapsulatedShellModel/' "$e/previous.rs"
+          sed -i '/^#\[cfg(test)\]/,$d' "$e/previous.rs"
           mkdir -p "$e/previous_model"
           for module in shell_model marmottant; do
             git show f38051c6141e5803c88d310dc530e724bab1fd97:$e/model/$module.rs > "$e/previous_model/$module.rs"
