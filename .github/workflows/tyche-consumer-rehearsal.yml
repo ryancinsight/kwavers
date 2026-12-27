@@ -27,7 +27,7 @@ jobs:
           set -euo pipefail
           git rev-parse HEAD
           rustc -Vv
-          cargo tree --locked -i tyche-core
+          cargo tree --locked -p kwavers-analysis -p kwavers-solver -i tyche-core
           cargo test --locked -p kwavers-analysis --lib sensitivity_analysis
           cargo test --locked -p kwavers-analysis --lib conformal_prediction
           cargo test --locked -p kwavers-solver --features pinn --lib uncertainty_quantification
