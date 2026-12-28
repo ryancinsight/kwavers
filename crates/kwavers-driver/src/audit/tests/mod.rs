@@ -373,3 +373,18 @@ fn dirty_fields_mirrors_every_hard_drc_clean_clause() {
         "every `self.X == 0` clause in hard_drc_clean must have a matching `r.X = N` set              inside dirty_fields (this file, near `hard_drc_clean_covers_optimizer_rejection_fields`)              so adding a clause to hard_drc_clean cannot silently bypass the optimizer-rejection              test. Missing entries: {missing:?}. Extend dirty_fields in that test to add one entry              per missing field, setting that field to 1."
     );
 }
+
+#[test]
+fn differential_mismatch_keeps_millimetres_across_the_board_boundary() {
+    let report = FaultReport {
+        diff_pair_total_length_mismatch_mm: 1.25,
+        ..FaultReport::default()
+    };
+    let board_report = report.to_electra();
+    #[cfg(electra_typed_distances)]
+    assert!((board_report.diff_pair_total_length_mismatch.into_base() - 0.00125).abs() < 1e-18);
+    #[cfg(not(electra_typed_distances))]
+    assert_eq!(board_report.diff_pair_total_length_mismatch_mm, 1.25);
+    let restored = FaultReport::from_electra_scored(board_report, 0, 0);
+    assert!((restored.diff_pair_total_length_mismatch_mm - 1.25).abs() < 1e-14);
+}

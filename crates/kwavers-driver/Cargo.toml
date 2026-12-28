@@ -15,12 +15,11 @@ exclude = ["/docs/datasheets/", "/docs/renders/"]
 authors = ["Ryan Clanton <ryanclanton@outlook.com>"]
 
 [dependencies]
-electra-board = { version = "0.10.0", git = "https://github.com/ryancinsight/electra", rev = "7c237e37a061522d69a0a7991ddd5df434b1abb7" }
-electra-board-field = { version = "0.13.0", git = "https://github.com/ryancinsight/electra", rev = "7c237e37a061522d69a0a7991ddd5df434b1abb7" }
-electra-schematic = { version = "0.9.22", git = "https://github.com/ryancinsight/electra", rev = "7c237e37a061522d69a0a7991ddd5df434b1abb7" }
-electra-review = { version = "0.1.0", git = "https://github.com/ryancinsight/electra", rev = "7c237e37a061522d69a0a7991ddd5df434b1abb7" }
-electra-ac = { version = "0.12.4", git = "https://github.com/ryancinsight/electra", rev = "7c237e37a061522d69a0a7991ddd5df434b1abb7" }
-electra-network = { version = "0.12.1", git = "https://github.com/ryancinsight/electra", rev = "7c237e37a061522d69a0a7991ddd5df434b1abb7" }
+electra-board = { version = "0.10.1", git = "https://github.com/ryancinsight/electra", rev = "0d30568229eb3276f37d1e937bea8d7895868023" }
+electra-board-field = { version = "0.13.1", git = "https://github.com/ryancinsight/electra", rev = "0d30568229eb3276f37d1e937bea8d7895868023" }
+electra-schematic = { version = "0.9.23", git = "https://github.com/ryancinsight/electra", rev = "0d30568229eb3276f37d1e937bea8d7895868023" }
+electra-ac = { version = "0.12.5", git = "https://github.com/ryancinsight/electra", rev = "0d30568229eb3276f37d1e937bea8d7895868023" }
+electra-network = { version = "0.12.1", git = "https://github.com/ryancinsight/electra", rev = "0d30568229eb3276f37d1e937bea8d7895868023" }
 aequitas = { workspace = true }
 aequitas_014 = { package = "aequitas", version = "0.14.0", default-features = false }
 eunomia = { workspace = true }
