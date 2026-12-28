@@ -172,6 +172,7 @@ jobs:
           cat > "$RUNNER_TEMP/compare.py" <<'PYTHON'
           import os, pathlib, time, resource, numpy as np, pykwavers as kw
           import na_optimising_performance as example
+          os.chdir("external/k-wave-python")
           from kwave_examples.upstream import _run
           version=os.environ["VARIANT"]
           assert f"/{version}/" in kw.__file__, kw.__file__
