@@ -3,21 +3,20 @@
 use aequitas::systems::si::quantities::{Angle, Dimensionless, Frequency, Length, Time, Velocity};
 use aequitas::systems::si::units::{Hertz, Meter, MeterPerSecond, One, Radian};
 pub use kwavers_math::ApodizationType;
-use kwavers_source::{
-    Apodization, BlackmanApodization, GaussianApodization, HammingApodization, HanningApodization,
-    RectangularApodization, TukeyApodization,
-};
+use kwavers_source::{Apodization, GaussianApodization};
 
-/// Create an apodization implementation from an `ApodizationType`.
-pub(super) fn create_apodization(apo: &ApodizationType) -> Box<dyn Apodization> {
-    match apo {
-        ApodizationType::Uniform => Box::new(RectangularApodization),
-        ApodizationType::Hanning => Box::new(HanningApodization),
-        ApodizationType::Hamming => Box::new(HammingApodization),
-        ApodizationType::Blackman => Box::new(BlackmanApodization),
-        ApodizationType::Tukey { r } => Box::new(TukeyApodization::new(*r)),
-        ApodizationType::Gaussian { sigma } => Box::new(GaussianApodization::new(*sigma)),
-        ApodizationType::Kaiser { .. } => Box::new(HammingApodization),
+/// The 2D array historically measures Gaussian sigma in element spacings.
+/// Keep that convention and its positive-sigma check. All other windows
+/// use the same prepared evaluator as beamforming.
+pub(super) fn create_apodization(apo: ApodizationType, n: usize) -> impl Fn(usize) -> f64 {
+    let gaussian = match apo {
+        ApodizationType::Gaussian { sigma } => Some(GaussianApodization::new(sigma)),
+        _ => None,
+    };
+    let eval = apo.evaluator(n);
+    move |i| match &gaussian {
+        Some(g) => g.weight(i, n),
+        None => eval(i),
     }
 }
 

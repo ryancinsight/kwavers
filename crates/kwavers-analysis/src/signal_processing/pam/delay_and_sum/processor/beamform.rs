@@ -438,9 +438,7 @@ impl DelayAndSumPAM {
 
     /// Compute apodization weights for sidelobe suppression.
     pub(crate) fn compute_apodization_weights(&self) -> Vec<f64> {
-        (0..self.num_sensors)
-            .map(|i| self.config.apodization.weights(i, self.num_sensors))
-            .collect()
+        self.config.apodization.weight_vector(self.num_sensors)
     }
 
     pub(super) fn noise_threshold(&self, intensity_map: &Array1<f64>) -> f64 {
