@@ -53,6 +53,41 @@ impl RecorderAccumulatorsCheckpoint {
     }
 }
 
+/// Snapshot of optional velocity and intensity time-series buffers for checkpointing.
+///
+/// Each field is `Some` when the corresponding buffer was allocated on the
+/// checkpointed recorder, containing columns `0..next_step` (shape `(n_sensors, next_step)`).
+#[derive(Debug, Clone, Default)]
+pub struct RecorderTimeSeriesCheckpoint {
+    pub ux_data: Option<Array2<f64>>,
+    pub uy_data: Option<Array2<f64>>,
+    pub uz_data: Option<Array2<f64>>,
+    pub ix_data: Option<Array2<f64>>,
+    pub iy_data: Option<Array2<f64>>,
+    pub iz_data: Option<Array2<f64>>,
+}
+
+impl RecorderTimeSeriesCheckpoint {
+    /// Returns `true` if no velocity or intensity time-series buffers are present.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.ux_data.is_none()
+            && self.uy_data.is_none()
+            && self.uz_data.is_none()
+            && self.ix_data.is_none()
+            && self.iy_data.is_none()
+            && self.iz_data.is_none()
+    }
+}
+
+fn slice_recorded_prefix(buffer: Option<&Array2<f64>>, next_step: usize) -> Option<Array2<f64>> {
+    let data = buffer?;
+    let rows = data.shape()[0];
+    data.slice(&[(0, rows, 1), (0, next_step, 1)])
+        .ok()
+        .map(|view| view.to_contiguous())
+}
+
 impl SensorRecorder {
     // ── Checkpoint ───────────────────────────────────────────────────────────
 
@@ -209,6 +244,106 @@ impl SensorRecorder {
                 }
             }
         }
+        Ok(())
+    }
+
+    /// Snapshot optional velocity and intensity time-series prefixes (`0..next_step`).
+    ///
+    /// Returns `None` when none of those time-series buffers are allocated on this recorder.
+    #[must_use]
+    pub fn checkpoint_time_series(&self) -> Option<RecorderTimeSeriesCheckpoint> {
+        let ts = RecorderTimeSeriesCheckpoint {
+            ux_data: slice_recorded_prefix(self.ux_data.as_ref(), self.next_step),
+            uy_data: slice_recorded_prefix(self.uy_data.as_ref(), self.next_step),
+            uz_data: slice_recorded_prefix(self.uz_data.as_ref(), self.next_step),
+            ix_data: slice_recorded_prefix(self.ix_data.as_ref(), self.next_step),
+            iy_data: slice_recorded_prefix(self.iy_data.as_ref(), self.next_step),
+            iz_data: slice_recorded_prefix(self.iz_data.as_ref(), self.next_step),
+        };
+        (!ts.is_empty()).then_some(ts)
+    }
+
+    /// Restore optional velocity and intensity time-series prefixes from a checkpoint.
+    ///
+    /// Returns an error if the set of allocated buffers differs from the
+    /// checkpoint, if sensor counts differ, or if column counts do not match
+    /// `next_step` (or exceed the recorder capacity).
+    ///
+    /// # Errors
+    /// - Returns [`KwaversError::InvalidInput`] if a buffer is present in only
+    ///   one of the checkpoint or recorder, if `next_step > expected_steps`, or
+    ///   if a serialized column count does not equal `next_step`.
+    /// - Returns [`KwaversError::DimensionMismatch`] if a serialized sensor
+    ///   count does not match the recorder's sensor count.
+    pub fn restore_time_series(
+        &mut self,
+        ts: &RecorderTimeSeriesCheckpoint,
+        next_step: usize,
+    ) -> KwaversResult<()> {
+        for (label, dst_opt, src_opt) in [
+            ("ux_data", &mut self.ux_data, &ts.ux_data),
+            ("uy_data", &mut self.uy_data, &ts.uy_data),
+            ("uz_data", &mut self.uz_data, &ts.uz_data),
+            ("ix_data", &mut self.ix_data, &ts.ix_data),
+            ("iy_data", &mut self.iy_data, &ts.iy_data),
+            ("iz_data", &mut self.iz_data, &ts.iz_data),
+        ] {
+            match (dst_opt.as_mut(), src_opt.as_ref()) {
+                (Some(dst), Some(src)) => {
+                    let [dst_sensors, dst_cap] = dst.shape();
+                    let [src_sensors, src_cols] = src.shape();
+                    if src_sensors != dst_sensors {
+                        return Err(KwaversError::DimensionMismatch(format!(
+                            "checkpoint {label} sensor count {src_sensors} ≠ recorder sensor count {dst_sensors}"
+                        )));
+                    }
+                    if next_step > dst_cap {
+                        return Err(KwaversError::InvalidInput(format!(
+                            "checkpoint {label} next_step {next_step} exceeds recorder capacity {dst_cap}"
+                        )));
+                    }
+                    if src_cols != next_step {
+                        return Err(KwaversError::InvalidInput(format!(
+                            "checkpoint {label} has {src_cols} columns but next_step={next_step}"
+                        )));
+                    }
+                    dst.slice_mut(&[(0, dst_sensors, 1), (0, next_step, 1)])
+                        .map_err(|e| {
+                            KwaversError::InternalError(format!(
+                                "checkpoint {label} slice failed: {e}"
+                            ))
+                        })?
+                        .assign(&src.view());
+                }
+                (None, None) => {}
+                (dst, src) => {
+                    return Err(KwaversError::InvalidInput(format!(
+                        "checkpoint {label} presence ({}) ≠ recorder {label} presence ({})",
+                        src.is_some(),
+                        dst.is_some()
+                    )));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Restore the recording step cursor (`next_step`) independently of pressure data.
+    ///
+    /// Used when resuming stats-only, velocity-only, or intensity-only recorders
+    /// that do not allocate a pressure time-series buffer.
+    ///
+    /// # Errors
+    /// - Returns [`KwaversError::InvalidInput`] if `next_step` exceeds `expected_steps`.
+    pub fn restore_next_step(&mut self, next_step: usize) -> KwaversResult<()> {
+        if next_step > self.expected_steps {
+            return Err(KwaversError::InvalidInput(format!(
+                "checkpoint next_step {next_step} exceeds expected_steps {}",
+                self.expected_steps
+            )));
+        }
+        self.next_step = next_step;
+        self.pending_velocity_step = None;
         Ok(())
     }
 

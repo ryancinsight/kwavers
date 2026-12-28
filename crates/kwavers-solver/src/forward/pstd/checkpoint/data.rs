@@ -45,6 +45,20 @@
 //!        |      |          | ux/uy/uz_stats (each 3x Array3 + u64 count),
 //!        |      |          | ix/iy/iz_sum (each u64 len + f64[len]), each gated
 //!        |      |          | by a 1-byte presence flag (0 or 1).
+//! ...    |    1 | u8       | has_sensor_cursor (0 or 1). Absent on files written
+//!        |      |          | before `sensor_next_step` was persisted independently
+//!        |      |          | of pressure time series; missing byte leaves cursor
+//!        |      |          | derived from `has_sensor_data`.
+//! [if has_sensor_cursor == 1]
+//! ...    |    8 | u64      | sensor_next_step
+//! ...    |    8 | u64      | sensor_expected_steps
+//! ...    |    1 | u8       | has_time_series (0 or 1). Absent on files written
+//!        |      |          | before velocity/intensity time series were persisted;
+//!        |      |          | missing byte means `None`.
+//! [if has_time_series == 1]
+//! ...    |  ... | ...      | ux_data, uy_data, uz_data, ix_data, iy_data, iz_data,
+//!        |      |          | each gated by a 1-byte presence flag (0 or 1), then
+//!        |      |          | u64 n_sensors, u64 n_recorded, f64[n_sensors*n_recorded].
 //! ```
 //!
 //! # Invariants
@@ -55,7 +69,9 @@
 
 use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_receiver::recorder::pressure_statistics::PressureFieldStatistics;
-use kwavers_receiver::recorder::simple::RecorderAccumulatorsCheckpoint;
+use kwavers_receiver::recorder::simple::{
+    RecorderAccumulatorsCheckpoint, RecorderTimeSeriesCheckpoint,
+};
 use kwavers_receiver::recorder::velocity_statistics::VelocityComponentStats;
 use leto::Array3 as LetoArray3;
 use leto::{Array1, Array2, Array3};
@@ -112,6 +128,11 @@ pub struct PSTDCheckpoint {
     /// Optional running pressure/velocity statistics and intensity-sum accumulators.
     /// `None` for checkpoints saved without stats/intensity modes or by older writers.
     pub recorder_accumulators: Option<RecorderAccumulatorsCheckpoint>,
+    /// Optional velocity and intensity time-series buffers recorded so far,
+    /// each with shape `(n_sensors, sensor_next_step)`.
+    /// `None` for checkpoints saved without velocity/intensity time-series modes
+    /// or by older writers.
+    pub recorder_time_series: Option<RecorderTimeSeriesCheckpoint>,
 }
 
 impl PSTDCheckpoint {
@@ -144,6 +165,7 @@ impl PSTDCheckpoint {
             self.sensor_record_start_skip,
             self.previous.as_ref(),
             self.recorder_accumulators.as_ref(),
+            self.recorder_time_series.as_ref(),
         )
     }
 
@@ -177,11 +199,12 @@ impl PSTDCheckpoint {
         rhoy: &Array3<f64>,
         rhoz: &Array3<f64>,
         sensor_data: Option<&Array2<f64>>,
-        _sensor_next_step: usize,
+        sensor_next_step: usize,
         sensor_expected_steps: usize,
         sensor_record_start_skip: usize,
         previous: Option<&LetoArray3<f64>>,
         recorder_accumulators: Option<&RecorderAccumulatorsCheckpoint>,
+        recorder_time_series: Option<&RecorderTimeSeriesCheckpoint>,
     ) -> KwaversResult<()> {
         let file = std::fs::File::create(path)?;
         let mut w = BufWriter::new(file);
@@ -227,6 +250,14 @@ impl PSTDCheckpoint {
         }
         w.write_all(&(sensor_record_start_skip as u64).to_le_bytes())?;
         write_accumulators(&mut w, recorder_accumulators)?;
+        if sensor_data.is_some() || sensor_next_step > 0 || sensor_expected_steps > 0 {
+            w.write_all(&[1u8])?;
+            w.write_all(&(sensor_next_step as u64).to_le_bytes())?;
+            w.write_all(&(sensor_expected_steps as u64).to_le_bytes())?;
+        } else {
+            w.write_all(&[0u8])?;
+        }
+        write_time_series(&mut w, recorder_time_series)?;
 
         w.flush()?;
         Ok(())
@@ -309,6 +340,9 @@ impl PSTDCheckpoint {
             }
         };
         let recorder_accumulators = read_accumulators(&mut r, n, nx, ny, nz)?;
+        let (sensor_next_step, sensor_expected_steps) =
+            read_sensor_cursor(&mut r, (sensor_next_step, sensor_expected_steps))?;
+        let recorder_time_series = read_time_series(&mut r)?;
 
         Ok(Self {
             nx,
@@ -330,6 +364,7 @@ impl PSTDCheckpoint {
             sensor_expected_steps,
             sensor_record_start_skip,
             recorder_accumulators,
+            recorder_time_series,
         })
     }
 
@@ -373,7 +408,10 @@ impl PSTDCheckpoint {
                 self.dt, expected_dt
             )));
         }
-        if self.sensor_data.is_some() {
+        let has_sensor_cursor = self.sensor_data.is_some()
+            || self.sensor_expected_steps != 0
+            || self.sensor_next_step != 0;
+        if has_sensor_cursor {
             let expected_plus_one = expected_total_steps.checked_add(1).ok_or_else(|| {
                 KwaversError::InvalidInput(
                     "expected_total_steps overflow when computing recorder capacity".to_owned(),
@@ -387,10 +425,21 @@ impl PSTDCheckpoint {
                     self.sensor_expected_steps, expected_total_steps, expected_plus_one
                 )));
             }
-        } else if self.sensor_next_step != 0 || self.sensor_expected_steps != 0 {
-            return Err(KwaversError::InvalidInput(
-                "checkpoint sensor metadata present without sensor data".to_owned(),
-            ));
+            if self.sensor_next_step > self.sensor_expected_steps {
+                return Err(KwaversError::InvalidInput(format!(
+                    "checkpoint sensor_next_step {} exceeds sensor_expected_steps {}",
+                    self.sensor_next_step, self.sensor_expected_steps
+                )));
+            }
+        }
+        if let Some(data) = self.sensor_data.as_ref() {
+            let n_recorded = data.shape()[1];
+            if n_recorded != self.sensor_next_step {
+                return Err(KwaversError::InvalidInput(format!(
+                    "checkpoint sensor_data has {n_recorded} columns but sensor_next_step={}",
+                    self.sensor_next_step
+                )));
+            }
         }
         Ok(())
     }
@@ -660,5 +709,113 @@ fn read_accumulators(
         ix_sum,
         iy_sum,
         iz_sum,
+    }))
+}
+
+fn read_sensor_cursor(
+    r: &mut impl Read,
+    fallback: (usize, usize),
+) -> KwaversResult<(usize, usize)> {
+    let mut flag = [0u8; 1];
+    match r.read(&mut flag)? {
+        0 => Ok(fallback),
+        _ if flag[0] == 0 => Ok(fallback),
+        _ if flag[0] == 1 => {
+            let next_step = read_le::<u64>(r)? as usize;
+            let expected_steps = read_le::<u64>(r)? as usize;
+            Ok((next_step, expected_steps))
+        }
+        _ => Err(KwaversError::InvalidInput(format!(
+            "invalid checkpoint sensor cursor flag {}",
+            flag[0]
+        ))),
+    }
+}
+
+fn write_array2_opt(w: &mut impl Write, arr: Option<&Array2<f64>>) -> KwaversResult<()> {
+    match arr {
+        None => w.write_all(&[0u8])?,
+        Some(a) => {
+            let [rows, cols] = a.shape();
+            w.write_all(&[1u8])?;
+            w.write_all(&(rows as u64).to_le_bytes())?;
+            w.write_all(&(cols as u64).to_le_bytes())?;
+            write_f64_iter(w, a.iter())?;
+        }
+    }
+    Ok(())
+}
+
+fn read_array2_opt(r: &mut impl Read, label: &str) -> KwaversResult<Option<Array2<f64>>> {
+    let flag: u8 = read_le(r)?;
+    match flag {
+        0 => Ok(None),
+        1 => {
+            let rows = read_le::<u64>(r)? as usize;
+            let cols = read_le::<u64>(r)? as usize;
+            let len = rows.checked_mul(cols).ok_or_else(|| {
+                KwaversError::InvalidInput(format!(
+                    "checkpoint {label} shape ({rows}, {cols}) overflows element count"
+                ))
+            })?;
+            let mut flat = vec![0.0_f64; len];
+            for v in &mut flat {
+                *v = read_le(r)?;
+            }
+            Ok(Some(
+                Array2::from_shape_vec([rows, cols], flat)
+                    .map_err(|e| KwaversError::Shape(e.to_string()))?,
+            ))
+        }
+        _ => Err(KwaversError::InvalidInput(format!(
+            "invalid checkpoint {label} flag {flag}"
+        ))),
+    }
+}
+
+fn write_time_series(
+    w: &mut impl Write,
+    time_series: Option<&RecorderTimeSeriesCheckpoint>,
+) -> KwaversResult<()> {
+    let Some(ts) = time_series.filter(|t| !t.is_empty()) else {
+        w.write_all(&[0u8])?;
+        return Ok(());
+    };
+    w.write_all(&[1u8])?;
+    write_array2_opt(w, ts.ux_data.as_ref())?;
+    write_array2_opt(w, ts.uy_data.as_ref())?;
+    write_array2_opt(w, ts.uz_data.as_ref())?;
+    write_array2_opt(w, ts.ix_data.as_ref())?;
+    write_array2_opt(w, ts.iy_data.as_ref())?;
+    write_array2_opt(w, ts.iz_data.as_ref())?;
+    Ok(())
+}
+
+fn read_time_series(r: &mut impl Read) -> KwaversResult<Option<RecorderTimeSeriesCheckpoint>> {
+    let mut flag = [0u8; 1];
+    match r.read(&mut flag)? {
+        0 => return Ok(None),
+        _ if flag[0] == 0 => return Ok(None),
+        _ if flag[0] == 1 => {}
+        _ => {
+            return Err(KwaversError::InvalidInput(format!(
+                "invalid checkpoint time series flag {}",
+                flag[0]
+            )))
+        }
+    }
+    let ux_data = read_array2_opt(r, "ux_data")?;
+    let uy_data = read_array2_opt(r, "uy_data")?;
+    let uz_data = read_array2_opt(r, "uz_data")?;
+    let ix_data = read_array2_opt(r, "ix_data")?;
+    let iy_data = read_array2_opt(r, "iy_data")?;
+    let iz_data = read_array2_opt(r, "iz_data")?;
+    Ok(Some(RecorderTimeSeriesCheckpoint {
+        ux_data,
+        uy_data,
+        uz_data,
+        ix_data,
+        iy_data,
+        iz_data,
     }))
 }
