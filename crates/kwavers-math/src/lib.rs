@@ -20,7 +20,8 @@ pub use linear_algebra::sparse::{solve_lsqr_matfree, LsqrConfig, MatFreeOperator
 pub use leto_ops::application::optimization::{minimize, LbfgsConfig, LbfgsMemory, LbfgsResult};
 
 // Signal processing (window functions and phase wrapping from leto-ops::application::signal)
-pub use leto_ops::application::signal::{blackman, hamming, hann, tukey, wrap_to_pi};
+pub use leto_ops::application::signal::wrap_to_pi;
+pub use leto_special::application::signal::{blackman, hamming, hann, kaiser, tukey};
 
 // Statistics (from leto-ops::application::statistics)
 pub use leto_ops::application::statistics::{

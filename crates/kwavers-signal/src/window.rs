@@ -1,5 +1,5 @@
 use kwavers_core::error::{KwaversError, KwaversResult};
-use leto_ops::application::signal as window_coeff;
+use kwavers_math as window_coeff;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum SignalWindowType {

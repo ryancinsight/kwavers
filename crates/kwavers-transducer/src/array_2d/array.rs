@@ -84,7 +84,8 @@ impl TransducerArray2D {
         }
         let active_elements = vec![true; num_elements];
 
-        let mut array = Self {
+        // Geometry initializes both uniform weights to one.
+        Ok(Self {
             config,
             sound_speed,
             frequency,
@@ -97,11 +98,7 @@ impl TransducerArray2D {
             active_elements,
             cached_mask: None,
             cached_grid_id: None,
-        };
-
-        array.update_apodization_weights();
-
-        Ok(array)
+        })
     }
 
     pub(super) fn compute_element_positions(
@@ -271,15 +268,21 @@ impl TransducerArray2D {
 
     /// Set transmit apodization type
     pub fn set_transmit_apodization(&mut self, apodization: ApodizationType) {
+        let weight = super::types::create_apodization(apodization, self.elements.len());
+        for (i, element) in self.elements.iter_mut().enumerate() {
+            element.transmit_weight = weight(i);
+        }
         self.transmit_apodization = apodization;
-        self.update_apodization_weights();
         self.invalidate_cache();
     }
 
     /// Set receive apodization type
     pub fn set_receive_apodization(&mut self, apodization: ApodizationType) {
+        let weight = super::types::create_apodization(apodization, self.elements.len());
+        for (i, element) in self.elements.iter_mut().enumerate() {
+            element.receive_weight = weight(i);
+        }
         self.receive_apodization = apodization;
-        self.update_apodization_weights();
         self.invalidate_cache();
     }
 
@@ -428,20 +431,6 @@ impl TransducerArray2D {
         Ok(())
     }
 
-    pub(super) fn update_apodization_weights(&mut self) {
-        let num_elements = self.config.number_elements;
-
-        let tx_apodization = super::types::create_apodization(&self.transmit_apodization);
-        for (i, element) in self.elements.iter_mut().enumerate() {
-            element.transmit_weight = tx_apodization.weight(i, num_elements);
-        }
-
-        let rx_apodization = super::types::create_apodization(&self.receive_apodization);
-        for (i, element) in self.elements.iter_mut().enumerate() {
-            element.receive_weight = rx_apodization.weight(i, num_elements);
-        }
-    }
-
     fn apply_delays(&mut self, delays: Vec<Time<f64>>) {
         for (element, delay) in self.elements.iter_mut().zip(delays) {
             element.time_delay = delay;
@@ -464,5 +453,36 @@ impl TransducerArray2D {
     pub fn satisfies_nyquist(&self) -> bool {
         self.config
             .satisfies_nyquist(self.sound_speed, self.frequency)
+    }
+}
+
+#[cfg(test)]
+mod apodization_tests {
+    use super::*;
+
+    #[test]
+    fn transmit_and_receive_keep_independent_kaiser_parameters() {
+        let mut array = TransducerArray2D::new(
+            TransducerArray2DConfig::default(),
+            Velocity::from_unit::<MeterPerSecond>(1500.0),
+            Frequency::from_unit::<Hertz>(1.5e6),
+        )
+        .expect("valid aperture");
+        array.set_transmit_apodization(ApodizationType::Hamming);
+        let tx = ApodizationType::Kaiser { beta: 0.0 };
+        let rx = ApodizationType::Kaiser { beta: 8.6 };
+        array.set_transmit_apodization(tx);
+        array.set_receive_apodization(rx);
+        let n = array.elements().len();
+        for (i, e) in array.elements().iter().enumerate() {
+            assert_eq!(e.transmit_weight, 1.0);
+            assert_eq!(e.receive_weight.to_bits(), rx.weights(i, n).to_bits());
+        }
+        assert!((array.elements()[0].receive_weight - 0.0013325139979024198).abs() < 1e-14);
+        array.set_transmit_apodization(ApodizationType::Gaussian { sigma: 0.5 });
+        assert_eq!(array.elements()[n / 2].transmit_weight, (-0.5_f64).exp());
+        assert_eq!(array.elements()[0].receive_weight, rx.weights(0, n));
+        array.set_transmit_apodization(ApodizationType::Kaiser { beta: 14.0 });
+        assert!((array.elements()[0].transmit_weight - 7.726866835270368e-6).abs() < 1e-14);
     }
 }
