@@ -93,11 +93,14 @@ def test_kwcp_v1_legacy_and_rejected_restore(tmp_path):
     path = tmp_path / "v1.bin"
     simulation().run_to_checkpoint(NT, 8, str(path), DT)
     original = path.read_bytes()
-    # Remove both the optional skip and the accumulator flag. Pre-#2308
-    # Python writers also reserved an extra IVP column in the v1 header.
-    assert original[-9:] == bytes(9)
-    assert struct.unpack_from("<Q", original, 73) == (NT,)
-    legacy = original[:73] + struct.pack("<Q", NT + 1) + original[81:-9]
+    # A current pressure-only checkpoint has a skip, no accumulators, an
+    # independent cursor matching the pressure header, and no extra series.
+    has_pressure, rows, recorded, capacity = struct.unpack_from("<BQQQ", original, 56)
+    assert (has_pressure, rows, capacity) == (1, 1, NT)
+    trailer = struct.Struct("<QBBQQB")
+    assert trailer.unpack_from(original, -trailer.size) == (0, 0, 1, recorded, NT, 0)
+    # Pre-#2308 files end before the skip and reserve an extra IVP column.
+    legacy = original[:73] + struct.pack("<Q", NT + 1) + original[81:-trailer.size]
     path.write_bytes(legacy)
     for sim, steps, dt, reason in [
         (simulation(inside=True), NT, DT, "checkpoint grid"),

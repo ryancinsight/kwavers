@@ -36,10 +36,8 @@ impl PSTDSolver {
             self.step_forward()?;
         }
 
-        let (sensor_data, sensor_next_step, sensor_expected_steps) = self
-            .sensor_recorder
-            .checkpoint_state_view()
-            .map_or_else(
+        let (sensor_data, sensor_next_step, sensor_expected_steps) =
+            self.sensor_recorder.checkpoint_state_view().map_or_else(
                 || {
                     (
                         None,
@@ -166,8 +164,7 @@ impl PSTDSolver {
         let has_sensor_cursor = ckpt.sensor_data.is_some()
             || ckpt.sensor_expected_steps != 0
             || ckpt.sensor_next_step != 0;
-        if has_sensor_cursor
-            && ckpt.sensor_expected_steps != self.sensor_recorder.expected_steps()
+        if has_sensor_cursor && ckpt.sensor_expected_steps != self.sensor_recorder.expected_steps()
         {
             return Err(KwaversError::InvalidInput(format!(
                 "checkpoint sensor_expected_steps {} ≠ recorder expected_steps {}",
@@ -195,8 +192,7 @@ impl PSTDSolver {
             // A Wave 6+ checkpoint explicitly recorded no velocity/intensity time series;
             // still invoke restore_time_series so resuming into a recorder with those
             // buffers allocated is strictly rejected instead of silently zero-filling.
-            let empty =
-                kwavers_receiver::recorder::simple::RecorderTimeSeriesCheckpoint::default();
+            let empty = kwavers_receiver::recorder::simple::RecorderTimeSeriesCheckpoint::default();
             self.sensor_recorder
                 .restore_time_series(&empty, ckpt.sensor_next_step)?;
         }
