@@ -27,9 +27,19 @@ function check_example(m, name, output)
         write(joinpath(output, name * ".p0"), Float64.(p0))
         write(joinpath(output, name * ".sensor"), UInt8.(m.sensor_mask))
         write(joinpath(output, name * ".pressure"), Float64.(data))
-        meta = (; shape=size(p0), dx=m.dx, speed=1500.0, dt=m.kgrid.dt[],
+        factor = ndims(p0) == 3 ? 4 : 32
+        meta = (; refinement=factor, shape=size(p0), dx=m.dx, speed=1500.0, dt=m.kgrid.dt[],
                   steps=m.kgrid.Nt[], history=haskey(result, :p))
         write(joinpath(output, name * ".json"), JSON.json(meta))
+        grid = deepcopy(m.kgrid)
+        grid.Nt[] = factor * meta.steps
+        grid.dt[] = meta.dt / factor
+        refined = kspace_first_order(grid, m.medium, m.source, m.sensor)
+        # Julia starts u at +dt/2. Its first velocity update reaches
+        # +3dt/2, so pressure following that update is at +2dt.
+        # Sample at t = original_dt, 2*original_dt, ..., (Nt-1)*original_dt.
+        measured = meta.history ? refined[:p][:, factor-1:factor:end-factor] : refined[:p_max]
+        write(joinpath(output, name * ".fine_pressure"), Float64.(measured))
     end
     if name in ("us_phased_array_3d", "tvsp_homogeneous_medium_2d")
         # The original scripts repeat the same drive on each active point.

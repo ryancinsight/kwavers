@@ -8,34 +8,7 @@ transducer driven by a continuous sine wave in a homogeneous absorbing
 medium, recording the time-averaged beam pattern (``p_max``, ``p_rms``)
 and the final wavefield (``p_final``).
 
-## Implementation note — pml_inside=True alignment
-
-The earlier version of this script used ``pml_inside=False`` (matching
-the MATLAB k-Wave default for ``kspaceFirstOrder2D``) and produced a
-4×10⁸-fold amplitude blow-up on the pykwavers side. Root cause traced
-via the diagnostic in ``_diag_tvsp_blowup.py``: pykwavers' grid-
-expansion path for ``pml_inside=False`` combined with ``Source.from_mask``
-continuous time-varying signals has a numerical-stability defect (NOT
-in the kwavers Rust core — the ``at_array_as_source_compare.py``
-parity test which uses the same code path with ``pml_inside=True``
-passes cleanly).
-
-**Workaround**: run both engines with ``pml_inside=True`` and use
-``pml_size`` interior cells. This matches the working
-``at_array_as_source_compare.py`` pattern. The arc transducer source
-position is shifted by ``+pml_size`` on each axis so it remains
-physically positioned in the interior, mirroring the MATLAB script's
-geometry once k-Wave's auto-grid-expansion is undone. The k-wave-python
-side is configured identically for apples-to-apples parity.
-
-The pykwavers ``pml_inside=False`` path issue is filed for separate
-investigation; this script delivers the parity test that the user
-requested using the working configuration.
-
-This is a classic ultrasound imaging demo — the focused beam pattern
-is one of the most visually distinctive figures in acoustics tutorials.
-
-Physical setup (matches the MATLAB script verbatim)
+Physical setup
 ---------------------------------------------------
 Grid    : 216×216 with ``dx = dy = 50e-3 / 216 ≈ 0.231 mm``
 Medium  : homogeneous water with absorption
@@ -48,8 +21,7 @@ Source  : curved-arc transducer at ``arc_pos = (20, 20)`` with
           ``filterTimeSeries``.
 Sensor  : full-grid sensor with ``record_modes = ["p_final", "p_max", "p_rms"]``.
 Time    : ``kgrid.makeTime(c0)`` → CFL-stable ``Nt`` and ``dt``.
-PML     : 20 grid points, **outside** the domain (default in MATLAB
-          k-Wave; ``pml_inside=False``).
+PML     : 20 grid points inside the domain.
 
 Comparison strategy
 -------------------
@@ -133,10 +105,10 @@ PML_SIZE = 20  # MATLAB default for kspaceFirstOrder2D
 # show high agreement; absorption is identically configured in both engines.
 # ---------------------------------------------------------------------------
 PARITY_THRESHOLDS: dict[str, float] = {
-    "pearson_r": 0.95,
-    "rms_ratio_min": 0.85,
-    "rms_ratio_max": 1.15,
-    "psnr_db": 18.0,
+    "pearson_r": 0.999999,
+    "rms_ratio_min": 0.999999,
+    "rms_ratio_max": 1.000001,
+    "psnr_db": 120.0,
 }
 
 FIGURE_PATH = DEFAULT_OUTPUT_DIR / "tvsp_transducer_field_patterns_compare.png"
@@ -145,8 +117,7 @@ _KWAVE_CACHE = DEFAULT_OUTPUT_DIR / "tvsp_transducer_kwave_cache.npz"
 _PKWAV_CACHE = DEFAULT_OUTPUT_DIR / "tvsp_transducer_pykwavers_cache.npz"
 
 REFRESH_CACHE = os.getenv("KWAVERS_REFRESH_CACHE", "0") == "1"
-# Bumped from 1 → 2 when switching pml_inside False→True.
-CACHE_VERSION = 2
+CACHE_VERSION = 3
 
 
 # ---------------------------------------------------------------------------
@@ -329,8 +300,6 @@ def run_kwave(inputs: dict, *, no_cache: bool = False) -> dict:
         source,
         sensor,
         smooth_p0=False,
-        # pml_inside=True for apples-to-apples parity — see implementation
-        # note in module docstring.
         pml_inside=True,
         pml_size=PML_SIZE,
         backend="python",
@@ -382,34 +351,32 @@ def run_pykwavers(inputs: dict, *, no_cache: bool = False) -> dict:
     # is informational — the actual driving signal is the supplied 1-D
     # filtered sinusoid broadcast across the mask points.
     arc_mask_3d = arc_mask[:, :, None].astype(np.float64)
-    # k-wave-python's kspaceFirstOrder applies pressure-mask sources in
-    # `additive_no_correction` mode by default (the kspace source-correction
-    # is disabled when source.p_mode is unset). pykwavers' default
-    # `additive` mode applies a kspace correction that double-counts here
-    # and produces ~3e8× amplitude blow-up; switch explicitly to match
-    # k-wave-python.
     source = pkw.Source.from_mask(
         mask=arc_mask_3d,
         signal=p_signal,
         frequency=SOURCE_FREQ,
-        mode="additive_no_correction",
+        mode="additive",
     )
 
     sensor_mask = np.ones((NX, NY, 1), dtype=bool)
     sensor = pkw.Sensor.from_mask(sensor_mask)
-    sensor.set_record(["p_final", "p_max", "p_rms"])
 
     sim = pkw.Simulation(grid, medium, source, sensor, solver=pkw.SolverType.PSTD)
     sim.set_pml_size(PML_SIZE)
     sim.set_pml_inside(True)
+    sim.set_pml_alpha(2.0)
+    sim.set_compatibility_mode("reference")
+    sim.set_alpha_coeff(ALPHA_COEFF)
+    sim.set_alpha_power(ALPHA_POWER)
+    sim.set_power_law_dispersion(pkw.PowerLawDispersion.Causal)
 
     print(f"  [pykwavers] Running CPU PSTD  (Nt={nt}, dt={dt:.3e} s)...")
     t0 = time.perf_counter()
-    result = sim.run(time_steps=nt, dt=dt)
+    result = sim.run(time_steps=nt, dt=dt, record_modes=["p_final", "p_max", "p_rms"])
     runtime_s = time.perf_counter() - t0
     print(f"  [pykwavers] Done in {runtime_s:.1f} s")
 
-    p_final = _resolve_field(np.asarray(result.p_final), (NX, NY), PML_SIZE)
+    p_final = np.asarray(result.p_final_field)[:, :, 0]
     p_max = _resolve_field(np.asarray(result.p_max), (NX, NY), PML_SIZE)
     p_rms = _resolve_field(np.asarray(result.p_rms), (NX, NY), PML_SIZE)
 
@@ -589,7 +556,7 @@ def main() -> int:
         f"medium: c0={C0}  rho0={RHO0}  alpha={ALPHA_COEFF}  alpha_power={ALPHA_POWER}",
         f"source: arc_pos={ARC_POS} radius={ARC_RADIUS} diameter={ARC_DIAMETER} "
         f"focus={FOCUS_POS} f={SOURCE_FREQ:.3e} Hz A={SOURCE_MAG} Pa",
-        f"pml_size: {PML_SIZE} (outside)",
+        f"pml_size: {PML_SIZE} (inside)",
         f"nt={inputs['nt']}  dt={inputs['dt']:.6e} s",
         f"kwave_runtime_s: {kw['runtime_s']:.3f}",
         f"pykwavers_runtime_s: {pkw_res['runtime_s']:.3f}",

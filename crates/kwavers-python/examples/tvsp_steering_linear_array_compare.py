@@ -14,7 +14,7 @@ Physical setup (matches k-wave-python ``examples/tvsp_steering_linear_array.py``
            driven by a Hann-windowed tone burst (f₀ = 1 MHz, 8 cycles) with
            geometric steering delay:
              offset[n] = 40 + dx * element_index[n] * sin(30°) / (c * dt)
-  Sensor:  full 128×128 binary mask, records pressure time series at all points.
+  Sensor:  compare the final pressure field inside the PML.
   PML:     20 grid points, inside the domain.
 
 Comparison strategy
@@ -24,21 +24,8 @@ k-wave-python's ``tone_burst``) and the **same** dt/Nt from k-wave-python's
 ``makeTime``.  The primary comparison metric is the Pearson correlation and RMS
 ratio of the 2-D final pressure field ``p_final`` (the pressure snapshot at the
 last simulated time step), which captures the steered beam shape and amplitude.
-A secondary metric compares the pressure time trace at a point in the far field
-of the steered beam.
-
-Spatial ordering
-----------------
-k-wave-python records full-grid sensor data with y-fastest (NumPy C-order) layout:
-``flat_kw[i*NY + j]`` = pressure at grid point (x=i, y=j).  Reshape with C-order
-gives ``p_kw[i, j]``.
-
-pykwavers records sensor data with x-fastest (Fortran-order) layout:
-``flat_pkw[i + j*NX]`` = pressure at grid point (x=i, y=j).  Reshape with F-order
-gives ``p_pkw[i, j]``.
-
-Both give ``p[i, j]`` = pressure at (x=i, y=j), so the ravelled arrays correspond
-element-for-element and Pearson correlation is well-defined.
+The native solver returns the final field directly. Only one probe is
+allocated during propagation.
 
 Outputs
 -------
@@ -105,15 +92,11 @@ BASE_OFFSET_SAMP  = 40             # base time offset [samples]
 # PML parameters
 PML_SIZE = 20                       # [grid points], applied inside
 
-# Parity thresholds.
-# A steered 2-D beam is geometrically complex; absorption and PML formulation
-# differences between k-wave-python (Chi/Psi CPML) and kwavers (fractional-
-# Laplacian) shift amplitudes.  Require beam-shape correlation ≥ 0.85 and allow
-# amplitude mismatch up to ±40%.
 PARITY_THRESHOLDS: dict[str, float] = {
-    "pearson_r":     0.85,
-    "rms_ratio_min": 0.60,
-    "rms_ratio_max": 1.60,
+    "pearson_r": 0.999999,
+    "rms_ratio_min": 0.999999,
+    "rms_ratio_max": 1.000001,
+    "psnr_db": 120.,
 }
 
 # ---------------------------------------------------------------------------
@@ -125,7 +108,7 @@ _KWAVE_CACHE = DEFAULT_OUTPUT_DIR / "tvsp_steering_kwave_cache.npz"
 _PKWAV_CACHE = DEFAULT_OUTPUT_DIR / "tvsp_steering_pykwavers_cache.npz"
 
 REFRESH_CACHE = os.getenv("KWAVERS_REFRESH_CACHE", "0") == "1"
-CACHE_VERSION = 1
+CACHE_VERSION = 2
 
 
 # ---------------------------------------------------------------------------
@@ -377,35 +360,28 @@ def run_pykwavers(
     # which matches signals[0..20, :].
     source = pkw.Source.from_mask(src_mask, signals, TONE_BURST_FREQ)
 
-    # --- Sensor: full 128×128 grid ---
-    sens_mask = np.ones((NX, NY, 1), dtype=bool)
+    # Only the final field is needed. Use one probe during propagation.
+    sens_mask = np.zeros((NX, NY, 1), dtype=bool)
+    sens_mask[NX // 2, NY // 2, 0] = True
     sensor = pkw.Sensor.from_mask(sens_mask)
 
     # --- Simulation ---
     sim = pkw.Simulation(grid, medium, source, sensor, solver=pkw.SolverType.PSTD)
     sim.set_pml_size(PML_SIZE)
     sim.set_pml_inside(True)
+    sim.set_pml_alpha(2.0)
+    sim.set_compatibility_mode("reference")
+    sim.set_alpha_coeff(ALPHA_COEFF)
+    sim.set_alpha_power(ALPHA_POWER)
+    sim.set_power_law_dispersion(pkw.PowerLawDispersion.Causal)
 
     print(f"  [pykwavers] Running 2-D PSTD  (Nt={nt}, dt={dt:.3e} s)...")
     t0 = time.perf_counter()
-    result = sim.run(time_steps=nt, dt=dt)
+    result = sim.run(time_steps=nt, dt=dt, record_modes=["p_final"])
     runtime_s = time.perf_counter() - t0
     print(f"  [pykwavers] Done in {runtime_s:.1f} s")
 
-    # sensor_data shape: (NX*NY, nt) — x-fastest (Fortran) ordering.
-    # flat_pkw[i + j*NX] = pressure at (x=i, y=j).
-    # Reshape with Fortran order: p_final[i, j] = flat[i + j*NX] = pressure at (x=i, y=j).
-    sd = np.asarray(result.sensor_data, dtype=np.float64)
-    print(f"  [pykwavers] sensor_data shape: {sd.shape}")
-    if sd.ndim != 2:
-        raise ValueError(f"Expected 2-D sensor_data, got shape {sd.shape}")
-    if sd.shape[0] != NX * NY:
-        raise ValueError(
-            f"Expected sensor_data rows = {NX*NY}, got {sd.shape[0]}"
-        )
-    # Extract final time step as p_final.
-    p_final_flat = sd[:, -1]
-    p_final_2d = p_final_flat.reshape(NX, NY, order="F")  # p[i, j] = pressure at (x=i, y=j)
+    p_final_2d = np.asarray(result.p_final_field)[:, :, 0].copy()
     # Match k-wave's PML-zeroed convention so the comparison is over the
     # physical inner region only.
     p_final_2d[:PML_SIZE, :] = 0.0
@@ -540,6 +516,7 @@ def main() -> int:
 
     thr = PARITY_THRESHOLDS
     checks = {
+        "psnr_db": metrics["psnr_db"] >= thr["psnr_db"],
         "pearson_r": metrics["pearson_r"]  >= thr["pearson_r"],
         "rms_ratio": thr["rms_ratio_min"] <= metrics["rms_ratio"] <= thr["rms_ratio_max"],
     }

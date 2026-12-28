@@ -80,9 +80,12 @@ def compare(directory, name, *, refined=False):
 
     prefix = ".fine_" if refined else "."
     factor = config["refinement"] if refined else 1
-    dt /= factor
-    steps = config["steps"] * factor
     initial = base.with_suffix(".p0").exists()
+    # Rust samples the homogeneous cosine solution at 0, dt, 2dt, ...
+    # Compare at the original physical sample times for histories.
+    native_factor = 1 if initial and config["history"] else factor
+    dt /= native_factor
+    steps = config["steps"] * native_factor
     if initial:
         p0 = np.fromfile(base.with_suffix(".p0")).reshape(shape, order="F")
         source = kw.Source.from_initial_pressure(np.ascontiguousarray(p0.reshape(volume)))
@@ -107,9 +110,11 @@ def compare(directory, name, *, refined=False):
 
     evaluate = evaluate_parity if config["history"] else evaluate_field_parity
     native = observable(np.atleast_2d(data))
+    if initial and refined and config["history"]:
+        native = native[:, 1:]
     upstream = expected.reshape(native.shape, order="F")
     direct = evaluate(upstream, native)
-    print(name, f"direct dt/{factor}", direct.summary(), flush=True)
+    print(name, f"Julia dt/{factor} vs Rust dt/{native_factor}", direct.summary(), flush=True)
     if refined:
         assert direct.passed, direct.summary()
         return
@@ -138,6 +143,7 @@ def main():
         assert len(fields) == 6
         for path in fields:
             compare(directory, path.stem)
+            compare(directory, path.stem, refined=True)
         for name in ("tvsp_homogeneous_medium_2d", "us_phased_array_3d"):
             compare(directory, name)
             compare(directory, name, refined=True)

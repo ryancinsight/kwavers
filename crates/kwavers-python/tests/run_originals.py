@@ -22,7 +22,11 @@ GROUPS = {
 
 PROGRAMS = {
     "transducers": ["us_beam_patterns", "us_bmode_phased_array_tiny", "at_focused_annular_array_3D"],
-    "supplement": ["ivp_opposing_corners_sensor_mask", "na_modelling_absorption"],
+    "supplement": [
+        "ivp_opposing_corners_sensor_mask", "na_modelling_absorption", "ivp_axisymmetric_simulation",
+        "sd_directional_array_elements", "tvsp_angular_spectrum_method", "tvsp_steering_linear_array",
+        "tvsp_transducer_field_patterns",
+    ],
 }
 
 
@@ -55,7 +59,8 @@ def main():
     if args.group in PROGRAMS:
         for name in PROGRAMS[args.group]:
             path = ROOT / "examples" / f"{name}_compare.py"
-            subprocess.run([sys.executable, str(path), "--no-cache"], check=True, timeout=1800)
+            options = [] if name == "tvsp_angular_spectrum_method" else ["--no-cache"]
+            subprocess.run([sys.executable, str(path), *options], check=True, timeout=1800)
         return 0
     failed = []
     for path in modules(args.group):

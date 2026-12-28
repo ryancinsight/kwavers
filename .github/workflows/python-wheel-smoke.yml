@@ -79,7 +79,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: ["julia"]
+        group: ["julia", "supplement"]
     timeout-minutes: 90
     env:
       KWAVERS_RUN_SLOW: "1"
@@ -133,7 +133,7 @@ jobs:
           packages: libhdf5-dev
       - name: Restore pinned upstream programs and image fixtures
         id: examples
-        if: matrix.group == 'reconstruction' || startsWith(matrix.group, 'upstream')
+        if: matrix.group == 'reconstruction' || matrix.group == 'supplement' || startsWith(matrix.group, 'upstream')
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
@@ -142,7 +142,7 @@ jobs:
             external/k-wave-python/tests/EXAMPLE_source_two.bmp
           key: kwave-inputs-${{ hashFiles('crates/kwavers-python/kwave_examples/upstream.sha256') }}
       - name: Fetch pinned upstream programs and image fixtures
-        if: (matrix.group == 'reconstruction' || startsWith(matrix.group, 'upstream')) && steps.examples.outputs.cache-hit != 'true'
+        if: (matrix.group == 'reconstruction' || matrix.group == 'supplement' || startsWith(matrix.group, 'upstream')) && steps.examples.outputs.cache-hit != 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: waltsims/k-wave-python
@@ -155,7 +155,7 @@ jobs:
             /tests/EXAMPLE_source_two.bmp
           persist-credentials: false
       - name: Verify every program and fixture before use
-        if: matrix.group == 'reconstruction' || startsWith(matrix.group, 'upstream')
+        if: matrix.group == 'reconstruction' || matrix.group == 'supplement' || startsWith(matrix.group, 'upstream')
         working-directory: external/k-wave-python
         run: sha256sum --strict -c ../../crates/kwavers-python/kwave_examples/upstream.sha256
       - name: Run upstream k-wave-python examples against the Rust extension
@@ -214,23 +214,6 @@ jobs:
         run: |
           julia -e 'using Pkg; Pkg.add([PackageSpec(name="JSON",version="1.5.0"), PackageSpec(name="DelimitedFiles",version="1.9.1")])'
           julia --project=external/k-wave-julia/KWave.jl -e 'using Pkg; Pkg.instantiate(; allow_autoprecomp=false); using KWave, JSON, DelimitedFiles'
-      - name: Check six original Julia initial pressure experiments
-        run: |
-          cd crates/kwavers-python
-          mkdir -p /tmp/results
-          julia --project=../../external/k-wave-julia/KWave.jl -e '
-            include_string(Main, split(read("tests/upstream_examples.jl", String), "paths = filter")[1])
-            for name in ["ivp_1d_simulation", "ivp_3d_simulation", "ivp_homogeneous_medium_2d", "pr_fft_reconstruction_2d", "pr_time_reversal_2d", "us_beamforming_2d"]
-                run_example(joinpath(dirname(Base.active_project()), "examples", name * ".jl"), "/tmp/results")
-            end'
-          PYTHONPATH=tests python - <<'PYTHON'
-          from run_julia_examples import compare, Path
-          failed = []
-          for x in Path("/tmp/results").glob("*.p0"):
-              try:
-                  compare(x.parent, x.stem)
-              except Exception as e:
-                  print(x, repr(e))
-                  failed.append(x)
-          assert not failed
-          PYTHON
+      - name: Execute nonvisual upstream Julia examples
+        if: matrix.group == 'julia' && (github.event_name != 'push' || github.ref != 'refs/heads/main')
+        run: /usr/bin/time -f "elapsed=%e peak_KiB=%M" python crates/kwavers-python/tests/run_julia_examples.py

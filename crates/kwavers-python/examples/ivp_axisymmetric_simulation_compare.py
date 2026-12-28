@@ -216,27 +216,14 @@ def main() -> int:
     pw_rms = pw["p_rms_2d"]   # (NX, NR) pykwavers
     pw_onaxis = pw_rms[:, 0]  # on-axis profile
 
-    if kw is not None:
-        kw_rms = kw["p_rms_2d"]
-        kw_onaxis = kw_rms[:, 0]
-        # On-axis Pearson
-        r_onaxis, _ = pearsonr(kw_onaxis, pw_onaxis)
-        # Full-field Pearson
-        r_full, _   = pearsonr(kw_rms.flatten(), pw_rms.flatten())
-        ref_label = "k-wave"
-        ref_rms   = kw_rms
-    else:
-        # Fallback: validate physics self-consistently using analytical on-axis peak timing.
-        # The Gaussian IVP produces an outward-propagating wave; check that the on-axis
-        # RMS profile has its maximum at or near the axial center (x=0, i=NX//2).
-        print("  [fallback] k-wave unavailable; using internal physics check")
-        peak_i = int(np.argmax(pw_onaxis))
-        center_i = NX // 2
-        within_two_cells = abs(peak_i - center_i) <= 2
-        r_onaxis = 1.0 if within_two_cells else 0.0
-        r_full   = r_onaxis
-        ref_label = "physics-self"
-        ref_rms   = pw_rms  # compare against itself (trivially 1.0)
+    if kw is None:
+        raise RuntimeError("Live axisymmetric k-Wave comparison requires kspaceFirstOrderASC")
+    kw_rms = kw["p_rms_2d"]
+    kw_onaxis = kw_rms[:, 0]
+    r_onaxis, _ = pearsonr(kw_onaxis, pw_onaxis)
+    r_full, _ = pearsonr(kw_rms.flatten(), pw_rms.flatten())
+    ref_label = "k-wave"
+    ref_rms = kw_rms
 
     passed_onaxis = r_onaxis >= TOL_ONAXIS
     passed_full   = r_full   >= TOL_FULL2D
