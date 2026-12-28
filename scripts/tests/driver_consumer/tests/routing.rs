@@ -1,5 +1,10 @@
 use super::support::{pair, trace};
-use kwavers_driver::{audit, error::Geometry, geom::Nm, rules::DesignRules, Error, GridSpec};
+use kwavers_driver::{
+    audit,
+    geom::{GridError, Nm},
+    rules::DesignRules,
+    GridSpec,
+};
 
 #[test]
 fn pair_skew_and_layer_balance() {
@@ -52,6 +57,6 @@ fn grid_rejects_invalid_pitch_with_typed_error() {
         let result = tracing::info_span!("act", ?pitch)
             .in_scope(|| GridSpec::cover(Nm(1000), Nm(1000), pitch, 2));
         tracing::info_span!("assert")
-            .in_scope(|| assert!(matches!(result, Err(Error::Geometry(Geometry::EmptyGrid)))));
+            .in_scope(|| assert!(matches!(result, Err(GridError::EmptyGrid))));
     }
 }

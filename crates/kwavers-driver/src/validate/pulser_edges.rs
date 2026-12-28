@@ -23,10 +23,9 @@ use super::BeamCheck;
 ///    whenever the per-tile lists are well formed; the report carries the flag without failing
 ///    on it.
 ///
-/// The tile count is the report's own, `lanes / CHANNELS_PER_TILE_V2`. When it is zero or any of
-/// `per_tile_edge_time_s`, `per_tile_step_time_s` and `per_tile_current_limited` has another
-/// length, both rows carry NaN and fail: a short or empty list would otherwise check only the
-/// tiles it holds (an empty one passing with a ratio of 0).
+/// A partial tile, zero tiles or a mismatched list length invalidates both
+/// checks. The edge ratio becomes NaN and the limited tile count is absent.
+/// This prevents a truncated list from passing as a complete measurement.
 ///
 /// [`DriverManifest::validate_v2_energy_budget`]: crate::manifest::DriverManifest::validate_v2_energy_budget
 #[must_use]

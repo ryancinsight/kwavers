@@ -101,7 +101,8 @@ fn signal_delay_and_acoustic_wavelength() {
     let delay = tracing::info_span!("act")
         .in_scope(|| kwavers_driver::microstrip_delay_s_per_m(width, height, er));
     tracing::info_span!("assert").in_scope(|| {
-        near(delay, 1.0 / 299_800_000.0);
+        // Exact vacuum light speed in SI, independent of the implementation.
+        near(delay, 1.0 / 299_792_458.0);
         assert!(kwavers_driver::within_skew(0.006, 0.0063, delay, 2e-12));
         assert!(!kwavers_driver::within_skew(0.006, 0.002, delay, 2e-12));
         near(kwavers_driver::wavelength_m(1540.0, 2e6), 0.00077);
