@@ -428,16 +428,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "athena-core"
-version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f6ec58b2a1f471ba29312314d46bfe0d9db2ad8cf46f6275d9f29a41f1c04164"
-dependencies = [
- "aequitas 0.14.0",
- "eunomia 0.13.17",
-]
-
-[[package]]
 name = "athena-leto"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1291,18 +1281,19 @@ checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
 
 [[package]]
 name = "electra-ac"
-version = "0.12.4"
-source = "git+https://github.com/ryancinsight/electra?rev=54af6b28b92ffd1b2f629726708b4939037dffcf#54af6b28b92ffd1b2f629726708b4939037dffcf"
+version = "0.12.5"
+source = "git+https://github.com/ryancinsight/electra?rev=0d30568229eb3276f37d1e937bea8d7895868023#0d30568229eb3276f37d1e937bea8d7895868023"
 dependencies = [
  "aequitas 0.14.0",
  "electra-network",
  "eunomia 0.13.17",
+ "proteus-mat 0.8.1",
 ]
 
 [[package]]
 name = "electra-board"
-version = "0.10.0"
-source = "git+https://github.com/ryancinsight/electra?rev=54af6b28b92ffd1b2f629726708b4939037dffcf#54af6b28b92ffd1b2f629726708b4939037dffcf"
+version = "0.10.1"
+source = "git+https://github.com/ryancinsight/electra?rev=0d30568229eb3276f37d1e937bea8d7895868023#0d30568229eb3276f37d1e937bea8d7895868023"
 dependencies = [
  "aequitas 0.14.0",
  "tyche-core 0.7.14",
@@ -1310,50 +1301,28 @@ dependencies = [
 
 [[package]]
 name = "electra-board-field"
-version = "0.13.0"
-source = "git+https://github.com/ryancinsight/electra?rev=54af6b28b92ffd1b2f629726708b4939037dffcf#54af6b28b92ffd1b2f629726708b4939037dffcf"
+version = "0.13.1"
+source = "git+https://github.com/ryancinsight/electra?rev=0d30568229eb3276f37d1e937bea8d7895868023#0d30568229eb3276f37d1e937bea8d7895868023"
 dependencies = [
  "aequitas 0.14.0",
  "electra-ac",
  "electra-board",
-]
-
-[[package]]
-name = "electra-circuit"
-version = "0.15.0"
-source = "git+https://github.com/ryancinsight/electra?rev=54af6b28b92ffd1b2f629726708b4939037dffcf#54af6b28b92ffd1b2f629726708b4939037dffcf"
-dependencies = [
- "aequitas 0.14.0",
- "athena-core 0.8.0",
- "electra-ac",
  "electra-network",
- "tyche-core 0.7.14",
+ "proteus-mat 0.8.1",
 ]
 
 [[package]]
 name = "electra-network"
 version = "0.12.1"
-source = "git+https://github.com/ryancinsight/electra?rev=54af6b28b92ffd1b2f629726708b4939037dffcf#54af6b28b92ffd1b2f629726708b4939037dffcf"
+source = "git+https://github.com/ryancinsight/electra?rev=0d30568229eb3276f37d1e937bea8d7895868023#0d30568229eb3276f37d1e937bea8d7895868023"
 dependencies = [
  "aequitas 0.14.0",
-]
-
-[[package]]
-name = "electra-review"
-version = "0.1.0"
-source = "git+https://github.com/ryancinsight/electra?rev=54af6b28b92ffd1b2f629726708b4939037dffcf#54af6b28b92ffd1b2f629726708b4939037dffcf"
-dependencies = [
- "aequitas 0.14.0",
- "electra-board",
- "electra-board-field",
- "electra-circuit",
- "electra-schematic",
 ]
 
 [[package]]
 name = "electra-schematic"
-version = "0.9.22"
-source = "git+https://github.com/ryancinsight/electra?rev=54af6b28b92ffd1b2f629726708b4939037dffcf#54af6b28b92ffd1b2f629726708b4939037dffcf"
+version = "0.9.23"
+source = "git+https://github.com/ryancinsight/electra?rev=0d30568229eb3276f37d1e937bea8d7895868023#0d30568229eb3276f37d1e937bea8d7895868023"
 
 [[package]]
 name = "emath"
@@ -2116,7 +2085,7 @@ checksum = "75d25c3872ffeefa97845282f1952334376c00c4e39409eabdc883ff112c3b2a"
 dependencies = [
  "aequitas 0.5.0",
  "eunomia 0.12.1",
- "proteus-mat",
+ "proteus-mat 0.3.0",
 ]
 
 [[package]]
@@ -2818,7 +2787,6 @@ dependencies = [
  "electra-board",
  "electra-board-field",
  "electra-network",
- "electra-review",
  "electra-schematic",
  "eunomia 0.12.1",
  "kwavers-transducer",
@@ -2955,7 +2923,7 @@ dependencies = [
  "log",
  "moirai-parallel",
  "proptest",
- "proteus-mat",
+ "proteus-mat 0.3.0",
  "serde",
  "tracing",
  "tracing-subscriber",
@@ -3015,7 +2983,7 @@ dependencies = [
  "log",
  "mnemosyne-memory 0.10.2",
  "moirai-parallel",
- "proteus-mat",
+ "proteus-mat 0.3.0",
  "rand 0.8.8",
  "rand_chacha 0.3.1",
  "rand_distr",
@@ -3182,7 +3150,7 @@ dependencies = [
  "mnemosyne-memory 0.10.2",
  "moirai-parallel",
  "parking_lot 0.12.5",
- "proteus-mat",
+ "proteus-mat 0.3.0",
  "rand 0.8.8",
  "rand_chacha 0.3.1",
  "serde",
@@ -4446,6 +4414,16 @@ checksum = "057668fe75d0ac7e85085309149e90e36de1747d6eba7435aa37f551b4dfb85b"
 dependencies = [
  "aequitas 0.5.0",
  "eunomia 0.12.1",
+]
+
+[[package]]
+name = "proteus-mat"
+version = "0.8.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1d81b96a805efb9185b0799b02b1c46c34612141c0981143e4b4646248c0325b"
+dependencies = [
+ "aequitas 0.14.0",
+ "eunomia 0.13.17",
 ]
 
 [[package]]

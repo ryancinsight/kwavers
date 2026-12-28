@@ -35,7 +35,7 @@ pub fn worst_ampacity_margin_mm(
         board,
         |n| ElectricCurrent::from_base(current_of(n)),
         TemperatureDifference::from_base(dt_c),
-        copper_oz,
+        electra_board_field::ampacity::CopperWeight::from_oz_per_ft2(copper_oz),
     );
     let m = d.into_base();
     if m.is_finite() {
@@ -61,8 +61,8 @@ pub fn core_checks(
         TemperatureDifference::from_base(peak_rise_k),
         TemperatureDifference::from_base(dt_max_k),
         Length::from_unit::<Millimeter>(ampacity_margin_mm),
-        copper_imbalance,
-        copper_imbalance_max,
+        aequitas_014::systems::si::quantities::Dimensionless::from_base(copper_imbalance),
+        aequitas_014::systems::si::quantities::Dimensionless::from_base(copper_imbalance_max),
         via_adjacency,
         dangling,
     )

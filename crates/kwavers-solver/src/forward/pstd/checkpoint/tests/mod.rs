@@ -865,9 +865,8 @@ fn test_checkpoint_roundtrip_time_series_and_independent_cursor() {
     let ckpt_path = tmp.join(format!("kwavers_rt_ts_cursor_{}.kwcp", std::process::id()));
     let _ = std::fs::remove_file(&ckpt_path);
 
-    let make_ts = |offset: f64| {
-        leto::Array2::from_shape_fn((2, 4), |[i, j]| (i * 4 + j) as f64 + offset)
-    };
+    let make_ts =
+        |offset: f64| leto::Array2::from_shape_fn((2, 4), |[i, j]| (i * 4 + j) as f64 + offset);
     let ts = RecorderTimeSeriesCheckpoint {
         ux_data: Some(make_ts(1.0)),
         uy_data: Some(make_ts(2.0)),
@@ -1289,7 +1288,8 @@ fn test_restore_time_series_rejects_shape_and_capacity_mismatches() {
 
     let mut mask = Array3::<bool>::from_elem([8, 8, 8], false);
     mask[[4, 4, 4]] = true;
-    let spec = SensorRecordSpec::from_fields(&[SensorRecordField::Pressure, SensorRecordField::VelocityX]);
+    let spec =
+        SensorRecordSpec::from_fields(&[SensorRecordField::Pressure, SensorRecordField::VelocityX]);
     let mut recorder = SensorRecorder::with_spec(Some(&mask), (8, 8, 8), 4, spec).unwrap();
 
     // Sensor count mismatch (2 vs 1).

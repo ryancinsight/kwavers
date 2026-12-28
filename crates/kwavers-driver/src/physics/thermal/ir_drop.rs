@@ -30,7 +30,7 @@ pub fn ir_drop(
         net,
         supply,
         ElectricCurrent::from_base(load_current_a),
-        copper_oz,
+        electra_board_field::ampacity::CopperWeight::from_oz_per_ft2(copper_oz),
         Resistivity::from_base(COPPER_RESISTIVITY_OHM_M),
         iters,
     )

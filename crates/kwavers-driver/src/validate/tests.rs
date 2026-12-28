@@ -48,26 +48,40 @@ fn via(net: crate::board::NetId, x: f64, y: f64, kind: ViaKind, filled: bool) ->
 
 #[test]
 fn check_directions_and_margins() {
-    let u = Check::upper("rise", 22.0, 30.0, "K");
-    assert!(u.pass && (u.margin - 8.0).abs() < 1e-9);
-    let u2 = Check::upper("rise", 35.0, 30.0, "K");
-    assert!(!u2.pass && (u2.margin + 5.0).abs() < 1e-9);
-    let l = Check::lower("creepage", 0.6, 0.4, "mm");
-    assert!(l.pass && (l.margin - 0.2).abs() < 1e-9);
-    let l2 = Check::lower("creepage", 0.3, 0.4, "mm");
-    assert!(!l2.pass && (l2.margin + 0.1).abs() < 1e-9);
+    use aequitas_014::systems::si::{
+        quantities::{Length, TemperatureDifference as Rise},
+        units::Millimeter,
+    };
+    use electra_board_field::validate::Bound;
+    let mm = Length::from_unit::<Millimeter>;
+    let u = Check::Rise(Bound::upper(
+        "rise",
+        Rise::from_base(22.0),
+        Rise::from_base(30.0),
+    ));
+    assert!(u.passes() && (u.readout().margin - 8.0).abs() < 1e-9);
+    let u2 = Check::Rise(Bound::upper(
+        "rise",
+        Rise::from_base(35.0),
+        Rise::from_base(30.0),
+    ));
+    assert!(!u2.passes() && (u2.readout().margin + 5.0).abs() < 1e-9);
+    let l = Check::Length(Bound::lower("creepage", mm(0.6), mm(0.4)));
+    assert!(l.passes() && (l.readout().margin - 0.2).abs() < 1e-9);
+    let l2 = Check::Length(Bound::lower("creepage", mm(0.3), mm(0.4)));
+    assert!(!l2.passes() && (l2.readout().margin + 0.1).abs() < 1e-9);
 }
 
 #[test]
 fn physics_report_all_pass_iff_every_check_passes() {
     let ok = PhysicsReport::new(vec![
-        Check::upper("a", 1.0, 2.0, ""),
-        Check::lower("b", 2.0, 1.0, ""),
+        Check::Count(electra_board_field::validate::Bound::upper("a", 1, 2)),
+        Check::Count(electra_board_field::validate::Bound::lower("b", 2, 1)),
     ]);
     assert!(ok.all_pass);
     let bad = PhysicsReport::new(vec![
-        Check::upper("a", 1.0, 2.0, ""),
-        Check::upper("c", 3.0, 2.0, ""),
+        Check::Count(electra_board_field::validate::Bound::upper("a", 1, 2)),
+        Check::Count(electra_board_field::validate::Bound::upper("c", 3, 2)),
     ]);
     assert!(!bad.all_pass);
     assert!(PhysicsReport::new(vec![]).all_pass, "vacuous report passes");
@@ -82,9 +96,9 @@ fn core_checks_assembles_five_directional_checks() {
     let fail = core_checks(20.0, 30.0, -0.2, 0.1, 0.3, 1, 2);
     let report = PhysicsReport::new(fail);
     assert!(!report.all_pass);
-    assert!(!report.checks[1].pass, "negative ampacity margin fails");
+    assert!(!report.checks[1].passes(), "negative ampacity margin fails");
     assert!(
-        !report.checks[3].pass,
+        !report.checks[3].passes(),
         "via-adjacency 1 fails upper bound 0"
     );
 }
@@ -111,7 +125,7 @@ fn microvia_aspect_check_is_vacuous_without_micro_and_grades_with_one() {
     let rules = DesignRules::holohv();
     let mut b = Board::new(spec());
     // No micro-vias ⇒ AR = 0 ≤ limit, passes.
-    assert!(microvia_aspect_check(&b, &rules, 1.0).pass);
+    assert!(microvia_aspect_check(&b, &rules, 1.0).passes());
 
     let n = b.add_net("N", NetClassKind::Signal);
     b.vias.push(via(n, 1.0, 1.0, ViaKind::Micro, true));
@@ -119,8 +133,8 @@ fn microvia_aspect_check_is_vacuous_without_micro_and_grades_with_one() {
     // build_up just under limit·drill ⇒ AR ≤ limit ⇒ pass; well over ⇒ fail.
     let under = (rules.max_microvia_ar - 0.1) * drill_mm;
     let over = (rules.max_microvia_ar + 0.5) * drill_mm;
-    assert!(microvia_aspect_check(&b, &rules, under).pass);
-    assert!(!microvia_aspect_check(&b, &rules, over).pass);
+    assert!(microvia_aspect_check(&b, &rules, under).passes());
+    assert!(!microvia_aspect_check(&b, &rules, over).passes());
 }
 
 #[test]
@@ -281,17 +295,22 @@ fn validate_against_budget_surfaces_current_limiting_and_fails_unsettled_edges()
         v.report
             .checks
             .iter()
-            .find(|c| c.name == name)
+            .find(|c| c.name() == name)
             .cloned()
             .expect("row present")
     };
     let v = validate_against_budget(&m, &budget).expect("v2 validation");
     let limited = row(&v, CHECK_CURRENT_LIMITED_NAME);
-    assert_eq!((limited.value, limited.limit), (4.0, 4.0));
-    assert!(limited.pass && v.report.all_pass, "{:?}", v.report);
+    use crate::validate::BeamCheck;
+    assert_eq!(limited, BeamCheck::Limited(Some(4), 4));
+    let ratio = |row| match row {
+        BeamCheck::Edge(v) => v.into_base(),
+        _ => panic!("wrong report row"),
+    };
+    assert!(limited.passes() && v.report.all_pass, "{:?}", v.report);
     let settle = row(&v, CHECK_EDGE_SETTLE_NAME);
     assert!(
-        settle.pass && settle.value > 0.0 && settle.value < 0.1,
+        settle.passes() && ratio(settle) > 0.0 && ratio(settle) < 0.1,
         "{settle:?}"
     );
 
@@ -301,14 +320,14 @@ fn validate_against_budget_surfaces_current_limiting_and_fails_unsettled_edges()
     let v = validate_against_budget(&m, &slow).expect("v2 validation");
     let settle = row(&v, CHECK_EDGE_SETTLE_NAME);
     assert!(
-        !settle.pass && (settle.value - 1.2).abs() < 1e-12,
+        !settle.passes() && (ratio(settle) - 1.2).abs() < 1e-12,
         "{settle:?}"
     );
     assert!(!v.report.all_pass);
     slow.per_tile_step_time_s[1] = f64::NAN;
     let v = validate_against_budget(&m, &slow).expect("v2 validation");
     assert!(
-        !row(&v, CHECK_EDGE_SETTLE_NAME).pass,
+        !row(&v, CHECK_EDGE_SETTLE_NAME).passes(),
         "a NaN step time fails"
     );
 
@@ -333,7 +352,7 @@ fn validate_against_budget_surfaces_current_limiting_and_fails_unsettled_edges()
             row(&v, CHECK_CURRENT_LIMITED_NAME),
         );
         assert!(
-            !settle.pass && !limited.pass,
+            !settle.passes() && !limited.passes(),
             "case {i}: {settle:?} {limited:?}"
         );
         assert!(!v.report.all_pass, "case {i}");
@@ -345,4 +364,27 @@ fn validate_against_budget_rejects_non_v2_manifest() {
     let m = four_tile_v2_manifest();
     let budget = v2_budget(&m);
     assert!(validate_against_budget(&non_v2_manifest(), &budget).is_err());
+}
+
+#[test]
+fn electra_adapter_preserves_driver_units_and_rounds_only_at_the_grid() {
+    use crate::physics::{ampacity, dielectric, emi, pdn, si};
+    // Independent decimal references with nominal 34.8 µm copper.
+    assert_eq!(ampacity::ipc2221_min_width(1., 10., 1., false).0, 302_113);
+    let density = ampacity::current_density_a_per_mm2(2., 0.00025, 1.);
+    assert!((density - 229.885_057_471_264_36).abs() < 1e-10);
+    let mttf = ampacity::black_mttf_relative(2., 300., 1., 330., 2., 0.9);
+    assert!((mttf - 0.168_878_760_080_396_56).abs() < 1e-12);
+    let one_pa_m = 76_000. / 101_325.;
+    assert!((dielectric::paschen_breakdown_v(one_pa_m) - 307.225_573_507_514_36).abs() < 1e-10);
+    let (v, pd) = dielectric::paschen_min_air();
+    assert!((v - 305.266_490_435_567_4).abs() < 1e-10);
+    assert!((pd / one_pa_m - 1.115_037_027_519_245_4).abs() < 1e-12);
+    assert!((si::channel_operating_margin_db(10., 1.) - 20.).abs() < 1e-12);
+    assert!((si::return_loss_db(50., 75.) - 13.979_400_086_720_377).abs() < 1e-12);
+    assert!((emi::radiated_emi_dbuv_m(2e6, 100., 1.5, 3.) - 8.411_380_587_898_853).abs() < 1e-12);
+    let rise = si::risetime_degradation_ps_per_m(0.0003, 0.001, 4.3, 0.02, 1e9, 1.);
+    assert!((rise - 162.377_807_995_498_36).abs() < 1e-10);
+    let distance = pdn::max_decoupling_distance_mm(100e-9, 10e6, 0.5, 0.5e-9);
+    assert!((distance - 4.066_059_182_116_889).abs() < 1e-12);
 }

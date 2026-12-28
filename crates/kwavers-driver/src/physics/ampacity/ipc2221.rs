@@ -10,28 +10,35 @@ pub(crate) const COPPER_RESISTIVITY_OHM_M: f64 = 1.68e-8;
 #[inline]
 #[must_use]
 pub fn copper_thickness_m(copper_oz: f64) -> f64 {
-    electra_board_field::ampacity::copper_thickness(copper_oz).into_base()
+    electra_board_field::ampacity::copper_thickness(
+        electra_board_field::ampacity::CopperWeight::from_oz_per_ft2(copper_oz),
+    )
+    .into_base()
 }
 
 /// Minimum IPC-2221 track width for `current_a` at a `dt_c` °C rise.
 #[must_use]
 pub fn ipc2221_min_width(current_a: f64, dt_c: f64, copper_oz: f64, internal: bool) -> Nm {
-    electra_board_field::ampacity::ipc2221_min_width(
+    let width = electra_board_field::ampacity::ipc2221_min_width(
         ElectricCurrent::from_base(current_a),
         TemperatureDifference::from_base(dt_c),
-        copper_oz,
+        electra_board_field::ampacity::CopperWeight::from_oz_per_ft2(copper_oz),
         internal,
-    )
+    );
+    // Only the legacy grid API rounds. Electra checks the continuous threshold.
+    Nm::from_length(width).unwrap_or(Nm(i64::MAX))
 }
 
 /// Current density (A/mm²) in a track of `width_m` and copper weight `copper_oz`.
 #[must_use]
 pub fn current_density_a_per_mm2(current_a: f64, width_m: f64, copper_oz: f64) -> f64 {
-    electra_board_field::ampacity::current_density_a_per_mm2(
+    electra_board_field::ampacity::current_density(
         ElectricCurrent::from_base(current_a),
         Length::from_base(width_m),
-        copper_oz,
+        electra_board_field::ampacity::CopperWeight::from_oz_per_ft2(copper_oz),
     )
+    .into_base()
+        / 1e6
 }
 
 /// A net whose routed track width is below the IPC-2221 minimum for its current.
@@ -56,14 +63,18 @@ pub fn ampacity_check(
         board,
         |n| ElectricCurrent::from_base(current_a(n)),
         TemperatureDifference::from_base(dt_c),
-        copper_oz,
+        electra_board_field::ampacity::CopperWeight::from_oz_per_ft2(copper_oz),
         false,
     )
     .into_iter()
     .map(|d| AmpacityDeficit {
         net: d.net,
-        actual_mm: d.actual.into_base() * 1.0e3,
-        required_mm: d.required.into_base() * 1.0e3,
+        actual_mm: d
+            .actual
+            .in_unit::<aequitas_014::systems::si::units::Millimeter>(),
+        required_mm: d
+            .required
+            .in_unit::<aequitas_014::systems::si::units::Millimeter>(),
     })
     .collect()
 }
