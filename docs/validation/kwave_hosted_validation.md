@@ -39,7 +39,8 @@ group or a skipped CPU comparison fails the job.
 - Six homogeneous initial-pressure cases and two pressure-drive cases
   compare unmodified Julia outputs and native results to independent
   Fourier solutions on the same grids. The log reports the direct
-  difference at the original time step as a diagnostic. KWave.jl applies one sinc factor to density in the equation of
+  difference at the original time step as a diagnostic. KWave.jl
+  applies one sinc factor to density in the equation of
   state. Kwavers applies one to each spatial derivative. These give different
   discrete dispersion at the same time step. Each modal check requires
   relative L2 below 0.01%. The periodic approximation applies to these

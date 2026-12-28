@@ -1,4 +1,4 @@
-"""Coordinate and storage checks independent of either solver."""
+"""Sensor coordinates, bounded recording and reconstruction input ownership."""
 from pathlib import Path
 import sys
 from types import SimpleNamespace
