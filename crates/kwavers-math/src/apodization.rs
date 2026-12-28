@@ -3,6 +3,8 @@
 //! Defines the `ApodizationType` enum used throughout the kwavers stack
 //! for specifying transmit and receive apodization windows.
 
+use leto_special::application::signal::{self, Kaiser};
+
 /// Apodization type for transducer elements.
 ///
 /// Specifies the weighting applied to elements in a transducer array
@@ -20,71 +22,145 @@ pub enum ApodizationType {
     Blackman,
     /// Tukey window with specified cosine fraction `r`
     Tukey { r: f64 },
-    /// Gaussian window with specified sigma
+    /// Kwavers-local Gaussian, with sigma in normalized aperture units.
     Gaussian { sigma: f64 },
-    /// Kaiser window (approximated with Hamming)
+    /// Symmetric Kaiser. The sign of beta is ignored. Zero is uniform and nonfinite beta gives NaN.
     Kaiser { beta: f64 },
 }
 
 impl ApodizationType {
-    /// Create an apodization implementation that can be used for beamforming.
-    ///
-    /// Returns a function that applies the apodization weight to a given element.
+    /// Weight at a valid index. Empty and singleton apertures retain unit gain.
+    #[inline]
     #[must_use]
-    pub fn weights(&self, _element_index: usize, _num_elements: usize) -> f64 {
-        // A singleton has no edge/interior distinction; every window reduces
-        // to the sole element's unit weight.
-        if _num_elements <= 1 {
-            return 1.0;
-        }
+    pub fn weights(&self, element_index: usize, num_elements: usize) -> f64 {
+        self.evaluator(num_elements)(element_index)
+    }
 
-        match self {
-            Self::Uniform => 1.0,
-            Self::Hanning => {
-                0.5 * (1.0
-                    - (2.0 * std::f64::consts::PI * _element_index as f64
-                        / (_num_elements - 1).max(1) as f64)
-                        .cos())
+    /// Build one weight per element in a single allocation. Kaiser evaluates
+    /// each mirrored pair once at the nearer endpoint. This guarantees exact
+    /// symmetry. The right half can differ from direct evaluation by rounding.
+    #[must_use]
+    pub fn weight_vector(self, n: usize) -> Vec<f64> {
+        let weight = self.evaluator(n);
+        if !matches!(self, Self::Kaiser { .. }) {
+            return (0..n).map(weight).collect();
+        }
+        let mut values = Vec::with_capacity(n);
+        values.extend((0..n.div_ceil(2)).map(weight));
+        for i in (0..n / 2).rev() {
+            values.push(values[i]);
+        }
+        values
+    }
+
+    /// Prepare one aperture without allocating. Reuse the Kaiser denominator
+    /// across indices. The caller supplies indices in 0..num_elements.
+    #[inline]
+    pub fn evaluator(self, num_elements: usize) -> impl Fn(usize) -> f64 {
+        let kaiser = Kaiser::new(match self {
+            Self::Kaiser { beta } => beta,
+            _ => 0.0,
+        });
+        move |i| {
+            if num_elements <= 1 {
+                return 1.0;
             }
-            Self::Hamming => {
-                0.54 - 0.46
-                    * (2.0 * std::f64::consts::PI * _element_index as f64
-                        / (_num_elements - 1).max(1) as f64)
-                        .cos()
+            let x = i as f64 / (num_elements - 1) as f64;
+            match self {
+                Self::Uniform => 1.0,
+                Self::Hanning => signal::hann(x),
+                Self::Hamming => signal::hamming(x),
+                Self::Blackman => signal::blackman(x),
+                Self::Tukey { r } => signal::tukey(x, r),
+                Self::Gaussian { sigma } => (-0.5 * ((x - 0.5) / sigma).powi(2)).exp(),
+                Self::Kaiser { .. } => kaiser.weight(x),
             }
-            Self::Blackman => {
-                let n = (_num_elements - 1).max(1) as f64;
-                let i = _element_index as f64;
-                0.42 - 0.5 * (2.0 * std::f64::consts::PI * i / n).cos()
-                    + 0.08 * (4.0 * std::f64::consts::PI * i / n).cos()
-            }
-            Self::Tukey { r } => {
-                let r_val = r.clamp(0.0, 1.0);
-                let n = (_num_elements - 1).max(1) as f64;
-                let i = _element_index as f64;
-                let x = i / n;
-                if x < r_val / 2.0 {
-                    0.5 * (1.0 - (2.0 * std::f64::consts::PI * x / r_val).cos())
-                } else if x > 1.0 - r_val / 2.0 {
-                    0.5 * (1.0 - (2.0 * std::f64::consts::PI * (1.0 - x) / r_val).cos())
-                } else {
-                    1.0
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{signal, ApodizationType as A};
+
+    #[test]
+    fn delegated_coefficients_match_at_every_index() {
+        for n in [2, 3, 8, 17, 64, 127, 1024] {
+            for i in 0..n {
+                let x = i as f64 / (n - 1) as f64;
+                for (kind, expected) in [
+                    (A::Hanning, signal::hann(x)),
+                    (A::Hamming, signal::hamming(x)),
+                    (A::Blackman, signal::blackman(x)),
+                    (A::Tukey { r: 0.3 }, signal::tukey(x, 0.3)),
+                    (A::Kaiser { beta: 8.6 }, signal::kaiser(x, 8.6)),
+                    (A::Kaiser { beta: 0.0 }, 1.0),
+                ] {
+                    assert_eq!(kind.weights(i, n).to_bits(), expected.to_bits());
                 }
             }
-            Self::Gaussian { sigma } => {
-                let n = (_num_elements - 1).max(1) as f64;
-                let i = _element_index as f64;
-                let x = i / n;
-                (-0.5 * ((x - 0.5) / sigma).powi(2)).exp()
+        }
+    }
+
+    #[test]
+    fn kaiser_vector_uses_the_nearer_endpoint() {
+        for n in [0, 1, 2, 3, 16, 63, 64, 257] {
+            for beta in [0.0, 5.0, 8.6, 14.0, 1000.0] {
+                let kind = A::Kaiser { beta };
+                let v = kind.weight_vector(n);
+                assert_eq!(v.len(), n);
+                for (i, w) in v.iter().enumerate() {
+                    assert_eq!(w.to_bits(), v[n - 1 - i].to_bits());
+                    assert_eq!(w.to_bits(), kind.weights(i.min(n - 1 - i), n).to_bits());
+                    assert!((w - kind.weights(i, n)).abs() < 1e-12);
+                }
             }
-            Self::Kaiser { .. } => {
-                // Kaiser with beta ≈ 0 approximates a rectangular window
-                // For simplicity, use Hamming as a close approximation
-                0.54 - 0.46
-                    * (2.0 * std::f64::consts::PI * _element_index as f64
-                        / (_num_elements - 1).max(1) as f64)
-                        .cos()
-            }
+        }
+    }
+
+    #[test]
+    fn aperture_conventions() {
+        for n in [0, 1] {
+            assert_eq!(A::Kaiser { beta: 14.0 }.weights(0, n), 1.0);
+            assert_eq!(A::Hanning.weights(0, n), 1.0);
+        }
+        assert_eq!(A::Gaussian { sigma: 0.25 }.weights(0, 9), (-2.0_f64).exp());
+        let k = A::Kaiser { beta: 8.6 }.evaluator(9);
+        assert!((k(0) - 0.0013325139979024198).abs() < 1e-14);
+        assert_eq!(k(4), 1.0);
+        assert_eq!(k(0), k(8));
+    }
+
+    #[test]
+    fn broadside_pressure_matches_independent_fft() {
+        // 64 isotropic point elements at half-wavelength pitch.
+        // Independent references: scipy.signal.windows.kaiser(64, beta),
+        // abs(rfft(w, 65536)) / sum(w). Bins correspond to sin(theta)=k/32768.
+        // Sample the half-amplitude crossing and strongest sidelobe for
+        // each window. Compute actual pressure by direct complex summation.
+        for (beta, half, peak, peak_db) in [
+            (0.0, 618, 1465, -13.25432382419),
+            (5.0, 941, 2231, -37.24049579771),
+            (8.6, 1192, 3212, -62.78053406813),
+            (14.0, 1496, 4870, -105.72424676188),
+        ] {
+            let weight = A::Kaiser { beta }.evaluator(64);
+            let gain: f64 = (0..64).map(&weight).sum();
+            let pressure = |bin: i32| {
+                let phase = std::f64::consts::PI * f64::from(bin) / 32768.0;
+                let (mut re, mut im) = (0.0_f64, 0.0_f64);
+                for i in 0..64 {
+                    let (s, c) = (phase * i as f64).sin_cos();
+                    let w = weight(i);
+                    re += w * c;
+                    im += w * s;
+                }
+                re.hypot(im) / gain
+            };
+            assert!(pressure(half - 1) > 0.5 && pressure(half) <= 0.5);
+            let p = pressure(peak);
+            assert!(p > pressure(peak - 1) && p > pressure(peak + 1));
+            assert!((20.0 * p.log10() - peak_db).abs() < 1e-7);
         }
     }
 }

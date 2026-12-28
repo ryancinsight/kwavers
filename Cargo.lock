@@ -2921,7 +2921,7 @@ dependencies = [
 
 [[package]]
 name = "kwavers-math"
-version = "6.0.0"
+version = "6.1.0"
 dependencies = [
  "apollo-fft 0.32.0",
  "apollo-sht",
@@ -2932,7 +2932,7 @@ dependencies = [
  "kwavers-core",
  "leto 0.52.2",
  "leto-ops 0.52.0",
- "leto-ops 0.58.0",
+ "leto-ops 0.61.0",
  "log",
  "moirai-parallel",
  "rand 0.8.8",
@@ -3011,7 +3011,7 @@ dependencies = [
  "kwavers-transducer",
  "leto 0.52.2",
  "leto-ops 0.52.0",
- "leto-ops 0.58.0",
+ "leto-ops 0.61.0",
  "log",
  "mnemosyne-memory 0.10.2",
  "moirai-parallel",
@@ -3098,7 +3098,6 @@ dependencies = [
  "kwavers-core",
  "kwavers-math",
  "leto 0.52.2",
- "leto-ops 0.52.0",
  "log",
  "proptest",
  "rand 0.8.8",
@@ -3177,7 +3176,7 @@ dependencies = [
  "kwavers-transducer",
  "leto 0.52.2",
  "leto-ops 0.52.0",
- "leto-ops 0.58.0",
+ "leto-ops 0.61.0",
  "log",
  "mnemosyne-memory 0.10.2",
  "moirai-parallel",
@@ -3370,9 +3369,9 @@ dependencies = [
 
 [[package]]
 name = "leto-ops"
-version = "0.58.0"
+version = "0.61.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e45448a40e2c1bd701cc5e23f22c6018ffd892d3cfb2de2b834b83449251711d"
+checksum = "a7b2f0103411f22d227530af99bd1330859203152378d771c0380722489de66d"
 dependencies = [
  "aequitas 0.14.0",
  "eunomia 0.13.17",

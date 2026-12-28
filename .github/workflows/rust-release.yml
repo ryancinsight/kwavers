@@ -78,6 +78,7 @@ jobs:
       cohort-json: >-
         {
           "kwavers-core": "6.1.0",
+          "kwavers-math": "6.1.0",
           "kwavers-signal": "6.1.0",
           "kwavers-receiver": "6.1.0",
           "kwavers-transducer": "7.1.0",
