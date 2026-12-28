@@ -20,7 +20,7 @@ pub fn joule_source(
         spec,
         board,
         |n| ElectricCurrent::from_base(current_a(n)),
-        copper_oz,
+        electra_board_field::ampacity::CopperWeight::from_oz_per_ft2(copper_oz),
         Resistivity::from_base(COPPER_RESISTIVITY_OHM_M),
         Length::from_base(thickness),
     )

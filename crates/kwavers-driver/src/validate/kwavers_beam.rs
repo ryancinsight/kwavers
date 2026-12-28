@@ -18,8 +18,8 @@ use crate::physics::acoustic::{
 use crate::physics::acoustic::{f_number, pitch_from_aperture_m, wavelength_m};
 use crate::ssot::*;
 
-use super::check::{Check, PhysicsReport};
 use super::pulser_edges::pulser_edge_checks;
+use super::BeamReport;
 
 /// Typed pre-step kwavers-transducer consumes. Every field is a scalar this
 /// crate already computes; the kwavers-side simulator reads them verbatim
@@ -125,7 +125,7 @@ pub fn manifest_to_kwavers_beam_step(
 }
 
 /// Output of the kwavers-side pre-step: every scalar kwavers would emit on a
-/// real propagation call, plus a [`PhysicsReport`] that aggregates the
+/// real propagation call, plus a [`BeamReport`] that aggregates the
 /// pruning-checks against kwavers-grade safety bounds (1 MPa transduction
 /// floor, MI 10 cavitation ceiling, ±90° grating-lobe-free).
 ///
@@ -166,8 +166,8 @@ pub struct KwaversBeamValidation {
     /// doc for full semantics); the 4th [`crate::validate::Check`] against
     /// `KWVERS_MIN_RESISTOR_MARGIN_W` is the sole gatekeeper.
     pub resistor_margin_w: Vec<f64>,
-    /// All kwavers-derivable physics checks aggregated as a [`PhysicsReport`].
-    pub report: PhysicsReport,
+    /// All kwavers-derivable physics checks aggregated as a [`BeamReport`].
+    pub report: BeamReport,
 }
 
 /// Per-element current (A) for the v2 stack — `peak_i_a` divided by the
@@ -312,7 +312,7 @@ fn propagate_beam_step(
 ///    reads verbatim.
 /// 3. Propagate the focused beam through `kwavers-transducer` when the
 ///    `kwavers` feature is enabled, otherwise use the analytical fallback.
-/// 4. Surface predictions + [`PhysicsReport`] aggregation to the caller: the four beam checks,
+/// 4. Surface predictions + [`BeamReport`] aggregation to the caller: the four beam checks,
 ///    then [`crate::validate::pulser_edge_checks`] (a failing check that every tile's pulser
 ///    edges settle within their step time, and a never-failing row counting the tiles whose
 ///    edges are current-limited, read from [`EnergyBudgetReport::per_tile_current_limited`])
@@ -370,43 +370,15 @@ pub fn validate_against_budget(
 
     // 4. Physics checks against article-grade AND safety limits, then the pulser-edge rows: the
     //    edge-settling check and the current-limited flag (#1920).
-    let [edge_settle, current_limited] = pulser_edge_checks(budget);
-    let report = PhysicsReport::new(vec![
-        Check::lower(
-            CHECK_FOCAL_PRESSURE_NAME,
-            propagated.focal_pressure_pa,
-            KWVERS_MIN_FOCAL_PRESSURE_1MPA_IN_PA,
-            "Pa",
-        ),
-        Check::upper(
-            CHECK_MI_NAME,
+    let report = BeamReport::metrics(
+        aequitas_014::systems::si::quantities::Pressure::from_base(propagated.focal_pressure_pa),
+        aequitas_014::systems::si::quantities::Dimensionless::from_base(
             propagated.mechanical_index,
-            KWVERS_MI_CAVITATION_CEILING,
-            "",
         ),
-        Check::lower(
-            CHECK_GRATING_LOBE_NAME,
-            if propagated.grating_lobe_free {
-                1.0
-            } else {
-                0.0
-            },
-            1.0,
-            "bool",
-        ),
-        // Footprint headroom lock: kwavers-side sees the per-tile min margin vs the
-        // IPC-7351 70 °C ceiling. Always passes today (validator rejects over-rated),
-        // locks the safety contract at the seam so a future contributor who removes the
-        // upstream rejection gate is caught at this Check.
-        Check::lower(
-            CHECK_RESISTOR_MARGIN_NAME,
-            min_resistor_margin_w,
-            KWVERS_MIN_RESISTOR_MARGIN_W,
-            "W",
-        ),
-        edge_settle,
-        current_limited,
-    ]);
+        propagated.grating_lobe_free,
+        aequitas_014::systems::si::quantities::Power::from_base(min_resistor_margin_w),
+    )
+    .with_edges(pulser_edge_checks(budget));
 
     // Clone the per-tile margin out of `step` before the struct-literal move consumes `step`.
     // The Vec is duplicated onto `KwaversBeamValidation::resistor_margin_w` so the kwavers

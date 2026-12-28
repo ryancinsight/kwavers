@@ -1,7 +1,7 @@
 //! Deterministic experiment artifact — the immutable output bundle for one `run_experiment` call.
 //!
 //! [`ExperimentRecord`] is a pure-data struct: it carries the pre-step, the aggregated metrics,
-//! and the beam `PhysicsReport` produced by a single `run_experiment` invocation. File emission
+//! and the beam `BeamReport` produced by a single `run_experiment` invocation. File emission
 //! (`.kv`, `.npz`, BMP renders) is gated on the `io` Cargo feature and lives outside this struct;
 //! `ExperimentRecord` itself has no I/O dependencies so it remains testable without file system
 //! access.
@@ -10,7 +10,7 @@
 //! (frequency × lane-count × focal-depth) — suitable as a filename stem, a cache key, or a
 //! log-line tag. It encodes the three axes that make two experiments physically distinct.
 
-use crate::validate::{KwaversBeamStep, PhysicsReport};
+use crate::validate::{BeamReport, KwaversBeamStep};
 
 use super::metrics::ExperimentMetrics;
 
@@ -26,7 +26,7 @@ pub struct ExperimentRecord {
     /// Kwavers-beam physics report: the 4 beam checks (focal pressure / MI / grating / resistor
     /// margin) then the [`crate::validate::pulser_edge_checks`] rows (edge settling, the
     /// current-limited flag) (#1920).
-    pub beam_report: PhysicsReport,
+    pub beam_report: BeamReport,
     /// True iff every check in `beam_report` passed (mirrors `beam_report.all_pass`).
     pub all_pass: bool,
 }
@@ -34,11 +34,7 @@ pub struct ExperimentRecord {
 impl ExperimentRecord {
     /// Assemble the record from its parts.
     #[must_use]
-    pub fn new(
-        step: KwaversBeamStep,
-        metrics: ExperimentMetrics,
-        beam_report: PhysicsReport,
-    ) -> Self {
+    pub fn new(step: KwaversBeamStep, metrics: ExperimentMetrics, beam_report: BeamReport) -> Self {
         let all_pass = beam_report.all_pass;
         Self {
             step,

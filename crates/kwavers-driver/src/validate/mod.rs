@@ -25,6 +25,7 @@
 //! Kwavers safety bounds, `Check` names, water Z₀, and SI-prefix scalars are the single source of
 //! truth in [`crate::ssot`]; the sub-files import them from there.
 
+mod beam_report;
 mod board_checks;
 mod check;
 mod kwavers_beam;
@@ -34,6 +35,7 @@ mod transmission_line;
 #[cfg(test)]
 mod tests;
 
+pub use beam_report::{BeamCheck, BeamReport};
 pub use board_checks::{
     core_checks, group_skew_mm, microvia_aspect_check, min_hv_spacing_mm, net_length_mm,
     via_census, worst_ampacity_margin_mm, ViaCensus,

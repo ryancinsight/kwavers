@@ -4,14 +4,13 @@
 //! template, acceptance test) needs without having to walk two separate structs. All fields are
 //! mirrored verbatim from [`PressureMap`] / [`ThermalState`]; no new computation lives here.
 //!
-//! [`build_beam_report`] assembles the 4-check kwavers-beam [`PhysicsReport`] from the
+//! [`build_beam_report`] assembles the 4-check kwavers-beam [`BeamReport`] from the
 //! already-computed [`PressureMap`] scalars + the per-tile resistor margin minimum. Separating
 //! the report construction from `validate_against_budget` means the runner can source it from
 //! whatever acoustic model ran (in-crate or kwavers) rather than from the analytical pre-step
 //! estimate.
 
-use crate::ssot::*;
-use crate::validate::{Check, KwaversBeamStep, PhysicsReport};
+use crate::validate::{BeamReport, KwaversBeamStep};
 
 use super::acoustic::PressureMap;
 use super::thermal::ThermalState;
@@ -59,42 +58,20 @@ impl ExperimentMetrics {
     }
 }
 
-/// Build the 4-check kwavers-beam [`PhysicsReport`] from an already-computed [`PressureMap`],
+/// Build the 4-check kwavers-beam [`BeamReport`] from an already-computed [`PressureMap`],
 /// the beam geometry in `step`, and the per-tile minimum resistor margin (W).
 ///
-/// This is the SSOT for the 4-check aggregation in the *experiment* layer; the same check
-/// contract lives at [`crate::validate::validate_against_budget`] for the *validate* layer.
-/// The constants (`CHECK_*`, `KWVERS_*`) are sourced from [`crate::ssot`] in both places.
+/// Shares the same typed thresholds with [`crate::validate::validate_against_budget`].
 #[must_use]
 pub fn build_beam_report(
     map: &PressureMap,
     _step: &KwaversBeamStep,
     min_resistor_margin_w: f64,
-) -> PhysicsReport {
-    PhysicsReport::new(vec![
-        Check::lower(
-            CHECK_FOCAL_PRESSURE_NAME,
-            map.focal_pressure_pa,
-            KWVERS_MIN_FOCAL_PRESSURE_1MPA_IN_PA,
-            "Pa",
-        ),
-        Check::upper(
-            CHECK_MI_NAME,
-            map.mechanical_index,
-            KWVERS_MI_CAVITATION_CEILING,
-            "",
-        ),
-        Check::lower(
-            CHECK_GRATING_LOBE_NAME,
-            if map.grating_lobe_free { 1.0 } else { 0.0 },
-            1.0,
-            "bool",
-        ),
-        Check::lower(
-            CHECK_RESISTOR_MARGIN_NAME,
-            min_resistor_margin_w,
-            KWVERS_MIN_RESISTOR_MARGIN_W,
-            "W",
-        ),
-    ])
+) -> BeamReport {
+    BeamReport::metrics(
+        aequitas_014::systems::si::quantities::Pressure::from_base(map.focal_pressure_pa),
+        aequitas_014::systems::si::quantities::Dimensionless::from_base(map.mechanical_index),
+        map.grating_lobe_free,
+        aequitas_014::systems::si::quantities::Power::from_base(min_resistor_margin_w),
+    )
 }

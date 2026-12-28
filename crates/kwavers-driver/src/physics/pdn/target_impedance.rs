@@ -36,9 +36,11 @@ pub fn max_decoupling_distance_mm(
     electra_board_field::pdn_budget::max_decoupling_distance(
         Capacitance::from_base(c_f),
         Frequency::from_base(f_keep_hz),
-        loop_nh_per_mm * 1.0e-6,
+        Inductance::from_base(loop_nh_per_mm * 1e-9)
+            / aequitas_014::systems::si::quantities::Length::from_unit::<
+                aequitas_014::systems::si::units::Millimeter,
+            >(1.),
         Inductance::from_base(fixed_esl_h),
     )
-    .into_base()
-        * 1.0e3
+    .in_unit::<aequitas_014::systems::si::units::Millimeter>()
 }
