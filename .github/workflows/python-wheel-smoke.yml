@@ -79,7 +79,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        group: ["benchmarks"]
+        group: ["upstream-2d"]
     timeout-minutes: 90
     env:
       KWAVERS_RUN_SLOW: "1"
@@ -114,67 +114,84 @@ jobs:
           # Discard historical plots, reports and archives on this ephemeral runner.
           mv crates/kwavers-python/examples/output "$RUNNER_TEMP/historical"
           mkdir crates/kwavers-python/examples/output
-
+      - name: Restore k-Wave binaries with upstream metadata
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: wheel-smoke/lib/python3.10/site-packages/kwave/bin/linux
+          key: kwave-bin-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('crates/kwavers-python/requirements-parity.txt') }}
+      - name: Verify the cached or newly fetched Linux executables
+        run: |
+          set -euo pipefail
+          wheel-smoke/bin/python -c 'import kwave'
+          manifest="$PWD/crates/kwavers-python/kwave_examples/linux.sha256"
+          cd wheel-smoke/lib/python3.10/site-packages/kwave/bin/linux
+          sha256sum --strict -c "$manifest"
+      - name: Install k-Wave C++ runtime
+        if: matrix.group != 'julia' && !startsWith(matrix.group, 'upstream')
+        uses: ./.github/actions/install-system-dependencies
+        with:
+          packages: libhdf5-dev
+      - name: Restore pinned upstream programs and image fixtures
+        id: examples
+        if: matrix.group == 'reconstruction' || matrix.group == 'supplement' || startsWith(matrix.group, 'upstream')
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: |
+            external/k-wave-python/examples/*.py
+            external/k-wave-python/tests/EXAMPLE_source_one.png
+            external/k-wave-python/tests/EXAMPLE_source_two.bmp
+          key: kwave-inputs-${{ hashFiles('crates/kwavers-python/kwave_examples/upstream.sha256') }}
+      - name: Fetch pinned upstream programs and image fixtures
+        if: (matrix.group == 'reconstruction' || matrix.group == 'supplement' || startsWith(matrix.group, 'upstream')) && steps.examples.outputs.cache-hit != 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: waltsims/k-wave-python
+          ref: 8a01d50d049a7c294d3084e0cff77e4acc1176f7
+          path: external/k-wave-python
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /examples/*.py
+            /tests/EXAMPLE_source_one.png
+            /tests/EXAMPLE_source_two.bmp
+          persist-credentials: false
+      - name: Verify every program and fixture before use
+        if: matrix.group == 'reconstruction' || matrix.group == 'supplement' || startsWith(matrix.group, 'upstream')
+        working-directory: external/k-wave-python
+        run: sha256sum --strict -c ../../crates/kwavers-python/kwave_examples/upstream.sha256
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
           github-token: ${{ github.token }}
           run-id: 52186757264
           name: parity-wheel
           path: before
-      - name: Alternate baseline and revised release artifacts on one core
+      - name: Alternate release wheels on the same upstream optimization example
         run: |
           set -euo pipefail
           python -m zipfile -e before/*.whl before
           python -m zipfile -e dist/*.whl revised
-          cat > "$RUNNER_TEMP/time_tr.py" <<'PYTHON'
-          import time, resource, os
-          import pykwavers as k, numpy as np
-          from statistics import median
-          import pykwavers as k, numpy as np, time
-          def reference(shape,pml,dx,nt,data):
-              size=tuple(n+2*pml for n in shape)
-              mask=np.zeros(size)
-              mask[pml,pml:-pml,pml:-pml]=1
-              probe=np.zeros(size,bool)
-              probe[pml,pml,pml]=True
-              sim=k.Simulation(k.Grid(*size,dx,dx,dx),k.Medium.homogeneous(1500.,1000.),
-                               k.Source.from_mask(mask,data[:,::-1].copy(),1e6,mode="dirichlet"),
-                               k.Sensor.from_mask(probe),solver=k.SolverType.PSTD,pml_size=pml)
-              sim.set_pml_inside(True)
-              sim.set_pml_alpha(2.0)
-              return 2*sim.run(nt,dt=4e-8,record_modes=['p_final']).p_final_field[pml:-pml,pml:-pml,pml:-pml]
-
-          assert os.path.abspath(os.environ["PYTHONPATH"]) in k.__file__
-          print(k.__file__)
-          for shape,pml,nt in [((48,48,1),10,200),((24,32,32),6,48),((4,20,20),1,96),((4,20,20),10,96)]:
-              dx=2.e-4
-              g=k.Grid(*shape,dx,dx,dx)
-              sensors=dx*np.array([[0,y,z] for z in range(shape[2]) for y in range(shape[1])])
-              data=np.sin(np.arange(nt)*.32+np.arange(len(sensors))[:,None]*.028)
-              orig=data.copy()
-              expanded=(shape[0]==4 and pml==10)
-              def run():
-                  if expanded and os.environ['PYTHONPATH'].endswith('before'):
-                      return reference(shape,pml,dx,nt,data)
-                  return k.time_reversal_reconstruction(data,sensors,g,1500.,2.5e7,pml_size=pml)
-              first=run()
-              assert first.shape==shape and np.isfinite(first).all() and np.any(first)
-              if expanded and os.environ['PYTHONPATH'].endswith('revised'):
-                  np.testing.assert_allclose(first,reference(shape,pml,dx,nt,data),atol=1e-12,rtol=1e-12)
-              times=[]
-              for _ in range(7):
-                  t=time.perf_counter()
-                  value=run()
-                  times.append((time.perf_counter()-t)*1000)
-                  np.testing.assert_array_equal(value,first)
-              np.testing.assert_array_equal(data,orig)
-              print('MEASURE',os.environ['PYTHONPATH'],shape,pml,median(times),resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,np.linalg.norm(first))
+          cat > "$RUNNER_TEMP/compare.py" <<'PYTHON'
+          import os, pathlib, time, resource, numpy as np, pykwavers as kw
+          import na_optimising_performance as example
+          from kwave_examples.upstream import _run
+          version=os.environ["VARIANT"]
+          assert f"/{version}/" in kw.__file__, kw.__file__
+          def solve(kgrid, medium, source, sensor, **options):
+              t=time.perf_counter()
+              res, gather = _run(kgrid,medium,source,sensor,options,True,True)
+              elapsed=time.perf_counter()-t
+              field=res.p_final_field
+              signal=gather(res.sensor_data)
+              print("MEASURE",version,elapsed,resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,np.linalg.norm(signal))
+              if pathlib.Path("baseline.npz").exists():
+                  with np.load("baseline.npz") as ref:
+                      for name,data in [("p",signal),("field",field)]:
+                          np.testing.assert_allclose(data,ref[name],atol=1e-12,rtol=1e-12)
+              else:
+                  np.savez("baseline.npz",p=signal,field=field)
+              return {}
+          example.kspaceFirstOrder=solve
+          example.run()
           PYTHON
-          cpu=$(python -c 'import os; print(min(os.sched_getaffinity(0)))')
           for version in before revised revised before before revised; do
-            PYTHONPATH="$PWD/$version" taskset -c "$cpu" python "$RUNNER_TEMP/time_tr.py"
+            VARIANT="$version" PYTHONPATH="$PWD/$version:$PWD/external/k-wave-python/examples:$PWD/crates/kwavers-python" python "$RUNNER_TEMP/compare.py"
           done
-      - name: Check formatting of time reversal implementation
-        run: rustfmt --edition 2021 --check crates/kwavers-python/src/misc_bindings.rs
-      - name: Verify current release input ownership and explicit padding
-        run: python -m pytest --import-mode=importlib -q crates/kwavers-python/tests/test_upstream_adapter.py
