@@ -93,14 +93,22 @@ def test_kwcp_v1_legacy_and_rejected_restore(tmp_path):
     path = tmp_path / "v1.bin"
     simulation().run_to_checkpoint(NT, 8, str(path), DT)
     original = path.read_bytes()
-    # A current pressure-only checkpoint has a skip, no accumulators, an
-    # independent cursor matching the pressure header, and no extra series.
-    has_pressure, rows, recorded, capacity = struct.unpack_from("<BQQQ", original, 56)
-    assert (has_pressure, rows, capacity) == (1, 1, NT)
+    # The pressure-only fixture has no accumulators or extra time series.
+    # Verify the explicit cursor (#2324) against the pressure header before
+    # removing all optional sections to reproduce a legacy v1 EOF.
+    sensors = struct.Struct("<BQQQ")
+    present, rows, recorded, capacity = sensors.unpack_from(original, 56)
+    assert (present, rows, capacity) == (1, 1, NT)
+    assert 0 < recorded <= capacity
+    # skip, accumulator flag, cursor flag, next sample, capacity, series flag
     trailer = struct.Struct("<QBBQQB")
     assert trailer.unpack_from(original, -trailer.size) == (0, 0, 1, recorded, NT, 0)
-    # Pre-#2308 files end before the skip and reserve an extra IVP column.
-    legacy = original[:73] + struct.pack("<Q", NT + 1) + original[81:-trailer.size]
+    # Pre-#2308 Python writers reserved an extra IVP column in the header.
+    legacy = (
+        original[:56]
+        + sensors.pack(present, rows, recorded, NT + 1)
+        + original[56 + sensors.size:-trailer.size]
+    )
     path.write_bytes(legacy)
     for sim, steps, dt, reason in [
         (simulation(inside=True), NT, DT, "checkpoint grid"),

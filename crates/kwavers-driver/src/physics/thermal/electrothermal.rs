@@ -113,7 +113,7 @@ pub fn solve_electrothermal(
         board,
         |ef| Power::from_base(watts(&FootprintDef::from_electra(ef.clone()))),
         |n| ElectricCurrent::from_base(current_a(n)),
-        copper_oz,
+        electra_board_field::ampacity::CopperWeight::from_oz_per_ft2(copper_oz),
         Resistivity::from_base(COPPER_RESISTIVITY_OHM_M),
         ThermalConductivity::from_base(k_eff),
         Length::from_base(thickness),

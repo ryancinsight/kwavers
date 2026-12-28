@@ -1,18 +1,20 @@
 //! Board geometry primitives, grid mapping, and mechanical keepout features.
 
-use aequitas_014::systems::si::units::Millimeter;
-pub use electra_board::geom::{convex_hull, segments_cross, GridSpec, MechKind, Nm, Point};
+use aequitas_014::systems::si::units::{Millimeter, Nanometer};
+pub use electra_board::geom::{
+    convex_hull, segments_cross, GridError, GridSpec, MechKind, Nm, Point,
+};
 
 /// Minimum Euclidean distance from point `p` to closed segment `[a, b]` in nm.
 #[must_use]
 pub fn dist_point_seg(p: Point, a: Point, b: Point) -> f64 {
-    electra_board::geom::dist_point_seg(p, a, b).into_base() * 1.0e9
+    electra_board::geom::dist_point_seg(p, a, b).in_unit::<Nanometer>()
 }
 
 /// Minimum Euclidean distance between closed segments `[a, b]` and `[c, d]` in nm.
 #[must_use]
 pub fn dist_seg_seg(a: Point, b: Point, c: Point, d: Point) -> f64 {
-    electra_board::geom::dist_seg_seg(a, b, c, d).into_base() * 1.0e9
+    electra_board::geom::dist_seg_seg(a, b, c, d).in_unit::<Nanometer>()
 }
 
 /// A fixed mechanical feature on the board in millimetres.

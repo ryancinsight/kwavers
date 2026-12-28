@@ -1,14 +1,14 @@
-//! Whole-design **physics validation**: aggregate the per-domain models (ampacity, dielectric,
-//! thermal, manufacturability) into a single pass/fail report with quantified margins, so a design
-//! is signed off against analytical limits rather than eyeballed from a dashboard. Each [`Check`]
-//! carries its measured value, its limit, and the signed headroom; [`PhysicsReport::all_pass`] is the
-//! gate.
+//! Board and driver validation.
+//!
+//! [`PhysicsReport`] aggregates the typed board limits. [`BeamReport`] checks
+//! beam and pulser measurements, preserving flags and counts in their native types.
 //!
 //! # Slice layout
 //!
 //! Carved by **role**. Plain backticks name the slice-private submodules; the public
 //! items each hosts stay clickable.
 //! * `check` — the [`Check`] / [`PhysicsReport`] primitives (measured value vs limit + signed margin).
+//! * `beam_report` — driver measurements and limits in [`BeamCheck`] and [`BeamReport`].
 //! * `board_checks` — board-geometry physics checks: HV creepage ([`min_hv_spacing_mm`]), ampacity
 //!   headroom ([`worst_ampacity_margin_mm`]), the shared [`core_checks`], the [`ViaCensus`] /
 //!   [`via_census`] HDI tally, [`microvia_aspect_check`], and net length / [`group_skew_mm`].
@@ -25,6 +25,7 @@
 //! Kwavers safety bounds, `Check` names, water Z₀, and SI-prefix scalars are the single source of
 //! truth in [`crate::ssot`]; the sub-files import them from there.
 
+mod beam_report;
 mod board_checks;
 mod check;
 mod kwavers_beam;
@@ -34,6 +35,7 @@ mod transmission_line;
 #[cfg(test)]
 mod tests;
 
+pub use beam_report::{BeamCheck, BeamReport};
 pub use board_checks::{
     core_checks, group_skew_mm, microvia_aspect_check, min_hv_spacing_mm, net_length_mm,
     via_census, worst_ampacity_margin_mm, ViaCensus,

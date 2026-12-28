@@ -68,7 +68,7 @@ pub const KWVERS_MI_CAVITATION_CEILING: f64 = 12.5;
 /// acceptance while still flagging anywhere a future contributor widens the pitch above λ/2.
 pub const KWVERS_MIN_GRATING_FREE_STEER_DEG: f64 = 89.0;
 
-/// Min per-tile resistor power margin (W) the kwavers pre-step enforces via the 4th `Check::lower`
+/// Min per-tile resistor power margin (W) the kwavers pre-step enforces via the fourth `BeamCheck`
 /// against the per-tile min of `KwaversBeamStep::resistor_margin_w`. The inline rejection gate was
 /// lifted out of `validate_v2_energy_budget` so this constant is the SOLE gatekeeper.
 ///
@@ -113,24 +113,24 @@ pub const UNIT_MM_PER_M: f64 = 1.0e3;
 // A contributor who accidentally mistypes one of these in `validate.rs` would otherwise break the
 // grep / pattern-match silently.
 
-/// `PhysicsReport` check name for the focal-pressure lower bound.
+/// `BeamReport` check name for the focal-pressure lower bound.
 pub const CHECK_FOCAL_PRESSURE_NAME: &str = "focal pressure ≥ kwavers pre-step floor";
 
-/// `PhysicsReport` check name for the mechanical-index upper bound.
+/// `BeamReport` check name for the mechanical-index upper bound.
 pub const CHECK_MI_NAME: &str = "mechanical index < cavitation ceiling";
 
-/// `PhysicsReport` check name for the grating-lobe-free steer lower bound.
+/// `BeamReport` check name for the grating-lobe-free steer lower bound.
 pub const CHECK_GRATING_LOBE_NAME: &str = "grating-lobe-free steer ≥ 89°";
 
-/// `PhysicsReport` check name for the per-tile resistor-margin lower bound (the SOLE gatekeeper for
+/// `BeamReport` check name for the per-tile resistor-margin lower bound (the SOLE gatekeeper for
 /// the kwavers pre-step's resistor rating contract).
 pub const CHECK_RESISTOR_MARGIN_NAME: &str = "resistor margin (per-tile min) ≥ 0 W";
 
-/// `PhysicsReport` check name for the pulser edge-settling upper bound: the slowest tile's edge
+/// `BeamReport` check name for the pulser edge-settling upper bound: the slowest tile's edge
 /// time over its step time must not exceed 1 (#1920).
 pub const CHECK_EDGE_SETTLE_NAME: &str = "pulser edge time / step time (per-tile max) ≤ 1";
 
-/// `PhysicsReport` row name for the informational current-limited tile count: it never fails,
+/// `BeamReport` row name for the informational current-limited tile count: it never fails,
 /// since a current-limited edge that settles is only slower (#1920).
 pub const CHECK_CURRENT_LIMITED_NAME: &str = "current-limited tiles (flag, not a failure)";
 

@@ -298,7 +298,7 @@ fn run_experiment_returns_valid_report_for_article_class() {
         .beam_report
         .checks
         .iter()
-        .map(|c| c.name)
+        .map(|c| c.name())
         .collect();
     assert_eq!(
         names[4..],

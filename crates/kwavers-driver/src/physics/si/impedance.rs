@@ -64,8 +64,10 @@ pub fn impedance_target(z_driver_ohm: f64, max_reflection_coef: f64) -> f64 {
 /// Return loss (dB) at a controlled-impedance boundary.
 #[must_use]
 pub fn return_loss_db(z_driver: f64, z_line: f64) -> f64 {
-    electra_board_field::si_emi::return_loss_db(
+    electra_board_field::si_emi::return_loss(
         ElectricalImpedance::from_base(z_driver),
         ElectricalImpedance::from_base(z_line),
     )
+    .square_law_power()
+    .in_unit::<aequitas_014::systems::si::levels::Decibel>()
 }
