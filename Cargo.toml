@@ -13,6 +13,8 @@ hyperion-photon-mc = "0.6.0"
 hyperion = { package = "hyperion-transport", version = "0.3.1" }
 proteus = { package = "proteus-mat", version = "0.3.0" }
 tyche-core = "0.6.0"
+# Keep the public 0.6 design and sensitivity types stable. RF noise uses only private values.
+tyche-sampling = { package = "tyche-core", version = "0.7.16", features = ["hermes"] }
 ritk-core = "0.12.0"
 ritk-io = "0.7.0"
 ritk-image = "0.6.0"
