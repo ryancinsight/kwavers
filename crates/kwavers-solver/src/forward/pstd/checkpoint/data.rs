@@ -52,9 +52,11 @@
 //! [if has_sensor_cursor == 1]
 //! ...    |    8 | u64      | sensor_next_step
 //! ...    |    8 | u64      | sensor_expected_steps
+//!
+//! [after sensor cursor block (always written by current format)]
 //! ...    |    1 | u8       | has_time_series (0 or 1). Absent on files written
 //!        |      |          | before velocity/intensity time series were persisted;
-//!        |      |          | missing byte means `None`.
+//!        |      |          | missing byte means `None` (legacy EOF).
 //! [if has_time_series == 1]
 //! ...    |  ... | ...      | ux_data, uy_data, uz_data, ix_data, iy_data, iz_data,
 //!        |      |          | each gated by a 1-byte presence flag (0 or 1), then
@@ -133,6 +135,12 @@ pub struct PSTDCheckpoint {
     /// `None` for checkpoints saved without velocity/intensity time-series modes
     /// or by older writers.
     pub recorder_time_series: Option<RecorderTimeSeriesCheckpoint>,
+    /// Whether the trailing `has_time_series` section byte was present in the
+    /// checkpoint file (`false` only on legacy pre-Wave-6 checkpoints that hit EOF).
+    /// Distinguishes an explicit "no velocity/intensity time series" checkpoint
+    /// (`true`, `recorder_time_series == None`) from a legacy file so mismatched
+    /// resume configurations are strictly rejected without breaking legacy loads.
+    pub time_series_section_present: bool,
 }
 
 impl PSTDCheckpoint {
@@ -342,7 +350,7 @@ impl PSTDCheckpoint {
         let recorder_accumulators = read_accumulators(&mut r, n, nx, ny, nz)?;
         let (sensor_next_step, sensor_expected_steps) =
             read_sensor_cursor(&mut r, (sensor_next_step, sensor_expected_steps))?;
-        let recorder_time_series = read_time_series(&mut r)?;
+        let (recorder_time_series, time_series_section_present) = read_time_series(&mut r)?;
 
         Ok(Self {
             nx,
@@ -365,6 +373,7 @@ impl PSTDCheckpoint {
             sensor_record_start_skip,
             recorder_accumulators,
             recorder_time_series,
+            time_series_section_present,
         })
     }
 
@@ -791,11 +800,13 @@ fn write_time_series(
     Ok(())
 }
 
-fn read_time_series(r: &mut impl Read) -> KwaversResult<Option<RecorderTimeSeriesCheckpoint>> {
+fn read_time_series(
+    r: &mut impl Read,
+) -> KwaversResult<(Option<RecorderTimeSeriesCheckpoint>, bool)> {
     let mut flag = [0u8; 1];
     match r.read(&mut flag)? {
-        0 => return Ok(None),
-        _ if flag[0] == 0 => return Ok(None),
+        0 => return Ok((None, false)),
+        _ if flag[0] == 0 => return Ok((None, true)),
         _ if flag[0] == 1 => {}
         _ => {
             return Err(KwaversError::InvalidInput(format!(
@@ -810,12 +821,15 @@ fn read_time_series(r: &mut impl Read) -> KwaversResult<Option<RecorderTimeSerie
     let ix_data = read_array2_opt(r, "ix_data")?;
     let iy_data = read_array2_opt(r, "iy_data")?;
     let iz_data = read_array2_opt(r, "iz_data")?;
-    Ok(Some(RecorderTimeSeriesCheckpoint {
-        ux_data,
-        uy_data,
-        uz_data,
-        ix_data,
-        iy_data,
-        iz_data,
-    }))
+    Ok((
+        Some(RecorderTimeSeriesCheckpoint {
+            ux_data,
+            uy_data,
+            uz_data,
+            ix_data,
+            iy_data,
+            iz_data,
+        }),
+        true,
+    ))
 }

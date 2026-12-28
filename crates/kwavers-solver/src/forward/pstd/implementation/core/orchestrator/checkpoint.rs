@@ -191,6 +191,14 @@ impl PSTDSolver {
         if let Some(time_series) = ckpt.recorder_time_series.as_ref() {
             self.sensor_recorder
                 .restore_time_series(time_series, ckpt.sensor_next_step)?;
+        } else if ckpt.time_series_section_present {
+            // A Wave 6+ checkpoint explicitly recorded no velocity/intensity time series;
+            // still invoke restore_time_series so resuming into a recorder with those
+            // buffers allocated is strictly rejected instead of silently zero-filling.
+            let empty =
+                kwavers_receiver::recorder::simple::RecorderTimeSeriesCheckpoint::default();
+            self.sensor_recorder
+                .restore_time_series(&empty, ckpt.sensor_next_step)?;
         }
 
         let _ = std::fs::remove_file(path);
