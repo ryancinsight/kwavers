@@ -175,4 +175,6 @@ jobs:
             PYTHONPATH="$PWD/$version" taskset -c "$cpu" python "$RUNNER_TEMP/time_tr.py"
           done
       - name: Check formatting of time reversal implementation
-        run: rustfmt --edition 2024 --check crates/kwavers-python/src/misc_bindings.rs
+        run: rustfmt --edition 2021 --check crates/kwavers-python/src/misc_bindings.rs
+      - name: Verify current release input ownership and explicit padding
+        run: python -m pytest --import-mode=importlib -q crates/kwavers-python/tests/test_upstream_adapter.py
