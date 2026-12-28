@@ -1,0 +1,34 @@
+name: Seeded Tyche replay
+on:
+  pull_request:
+    paths:
+      - Cargo.lock
+      - .github/workflows/tyche-replay.yml
+      - .github/tyche/**
+      - crates/kwavers-analysis/src/signal_processing/triplet_pulse_metrics/noise.rs
+
+permissions:
+  contents: read
+
+jobs:
+  replay:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: candidate
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: baseline
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
+        with:
+          toolchain: '1.97.0'
+      - run: python3 candidate/.github/tyche/compare.py

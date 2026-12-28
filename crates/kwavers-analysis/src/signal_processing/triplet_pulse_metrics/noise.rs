@@ -2,7 +2,7 @@ use super::filter::{kuji_filter_trace, KujiFilterShape};
 use eunomia::FloatElement;
 use kwavers_core::error::{KwaversError, KwaversResult};
 use leto::{Array2, ArrayView2};
-use tyche_core::{Seed, SplitMix64, StandardNormal};
+use tyche_sampling::{HermesSampler, Seed, SplitMix64, StandardNormal};
 
 /// Pure-noise asymptote of the mean-of-ratios reduction statistic
 /// (Build 15 / WS-C): with noise-only channel RF the reduction
@@ -70,6 +70,33 @@ pub fn inband_noise_sigma(tissue_echo_rms_inband: f64, inband_snr_db: f64) -> f6
     tissue_echo_rms_inband * 10f64.powf(-inband_snr_db / 20.0)
 }
 
+// Use the owned output as scratch. A channel is the sample coordinate and
+// time is the draw coordinate, so only channels may share a Tyche fill.
+fn fill_white(seed: Seed, data: &mut [f64], samples: usize) {
+    let mut column = [0.0; 32];
+    let mut first = 0_u64;
+    for tile in data.chunks_mut(samples.saturating_mul(column.len())) {
+        let channels = tile.len() / samples;
+        if channels < 16 {
+            for (channel, row) in (first..).zip(tile.chunks_exact_mut(samples)) {
+                for (draw, value) in (0_u64..).zip(row) {
+                    *value = StandardNormal::<f64, SplitMix64>::at(seed, channel, draw);
+                }
+            }
+        } else {
+            let values = &mut column[..channels];
+            for (t, draw) in (0..samples).zip(0_u64..) {
+                HermesSampler::<f64, SplitMix64>::fill_normal(seed, first, draw, values)
+                    .expect("channel indices fit in the owned RF array");
+                for (row, &value) in tile.chunks_exact_mut(samples).zip(values.iter()) {
+                    row[t] = value;
+                }
+            }
+        }
+        first += channels as u64;
+    }
+}
+
 /// Add a [`DeclaredNoiseFloor`] to one phase's channel RF, before
 /// beamforming (spec step 4's "caller's declared noise model").
 ///
@@ -103,12 +130,10 @@ pub fn add_declared_noise_to_rf(
     let sigma = inband_noise_sigma(tissue_echo_rms_inband, floor.inband_snr_db);
     let seed = Seed::new(floor.seed);
     let mut out = Array2::zeros([n_rows, n_samples]);
-    for (e, channel) in (0..n_rows).zip(0_u64..) {
-        let white: Vec<f64> = (0..n_samples)
-            .zip(0_u64..)
-            .map(|(_, draw)| StandardNormal::<f64, SplitMix64>::at(seed, channel, draw))
-            .collect();
-        let banded = kuji_filter_trace(&white, dt_s, fc_hz, shape, probe_band)?;
+    let data = out.as_slice_mut().expect("new RF array is row-major");
+    fill_white(seed, data, n_samples);
+    for (e, row) in data.chunks_exact_mut(n_samples).enumerate() {
+        let banded = kuji_filter_trace(row, dt_s, fc_hz, shape, probe_band)?;
         let rms = (banded.iter().map(|v| v * v).sum::<f64>() / f64::from_count(n_samples)).sqrt();
         if rms <= 0.0 {
             return Err(KwaversError::InvalidInput(
@@ -117,7 +142,7 @@ pub fn add_declared_noise_to_rf(
         }
         let scale = sigma / rms;
         for t in 0..n_samples {
-            out[[e, t]] = rf[[e, t]] + scale * banded[t];
+            row[t] = rf[[e, t]] + scale * banded[t];
         }
     }
     Ok(out)
@@ -126,6 +151,27 @@ pub fn add_declared_noise_to_rf(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn white_noise_matches_legacy_addresses_through_tiles_and_tails() {
+        use tyche_core::{
+            Seed as OldSeed, SplitMix64 as OldAlgorithm, StandardNormal as OldNormal,
+        };
+        for key in [0, 42, u64::MAX] {
+            for channels in [1, 15, 16, 31, 32, 33, 63, 71] {
+                let mut values = vec![f64::NAN; channels * 37];
+                fill_white(Seed::new(key), &mut values, 37);
+                for (index, value) in values.iter().enumerate() {
+                    let expected = OldNormal::<f64, OldAlgorithm>::at(
+                        OldSeed::new(key),
+                        (index / 37) as u64,
+                        (index % 37) as u64,
+                    );
+                    assert_eq!(value.to_bits(), expected.to_bits());
+                }
+            }
+        }
+    }
 
     /// Tyche's `StandardNormal` counter stream is deterministic for a fixed
     /// `(seed, channel, draw)` address and produces distinct draws across
