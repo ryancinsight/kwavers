@@ -987,9 +987,9 @@ dependencies = [
 
 [[package]]
 name = "consus-compression"
-version = "0.6.0"
+version = "0.6.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f1c7368614905a7f587228280b63d9dd7caac0417ebc7c141b102e07805cd293"
+checksum = "0507785fa8bec855bdc4d191dfb2b0b0ed3a98b0edd06687f379314819e16636"
 dependencies = [
  "byteorder",
  "consus-core",
@@ -998,9 +998,9 @@ dependencies = [
 
 [[package]]
 name = "consus-core"
-version = "0.5.1"
+version = "0.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4849468e94f6ca133bda916dbc60f18d5617651a5b353d35cbac079d5522acf0"
+checksum = "2a2f30cf51bab9f30082a17dd17521f8abb9b40ae4e354872b18238ccd6c5a11"
 dependencies = [
  "byteorder",
  "smallvec",
@@ -1021,41 +1021,42 @@ dependencies = [
 
 [[package]]
 name = "consus-hdf5"
-version = "0.7.0"
+version = "0.7.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "114298afd70a8121f75db01b647ff4392b589331678f96387e83468d31e707a3"
+checksum = "6b84831ca2637c5c6ed0176020c75e036d257d5bad38012fe3847790601865ad"
 dependencies = [
  "byteorder",
- "consus-compression 0.6.0",
+ "consus-compression 0.6.2",
  "consus-core",
  "consus-io",
 ]
 
 [[package]]
 name = "consus-io"
-version = "0.5.1"
+version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0a396cfc30817774fabb5a9074f2a11b8cecf6b7020156809e29760bc191fbb4"
+checksum = "4e83f82aea3f097338f91e3b456af091b18c8be635866ca12e5de9a43be3458c"
 dependencies = [
  "consus-core",
 ]
 
 [[package]]
 name = "consus-mat"
-version = "0.5.0"
+version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "490d2a68e05640f0daa3822b51c44534ddc1cb84f2a1c38afdaae882142f9471"
+checksum = "e8ae4feb9158239e05f6d1b5149f52c55e67f079338f85df7862ab5a34605ee2"
 dependencies = [
  "consus-core",
+ "consus-hdf5 0.7.4",
  "consus-io",
  "flate2",
 ]
 
 [[package]]
 name = "consus-npy"
-version = "0.5.0"
+version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b2f01bcab4df35414b6bf3a637c209e6399fa6cd11985fa1c118837828050af4"
+checksum = "42cbdbe6cc10a6d46b74e20a6d795cc0a5e8824ee21ff63e5b793dce4b89bb30"
 dependencies = [
  "byteorder",
  "consus-io",
@@ -2746,7 +2747,7 @@ dependencies = [
  "aequitas 0.5.0",
  "anyhow",
  "consus-core",
- "consus-hdf5 0.7.0",
+ "consus-hdf5 0.7.4",
  "consus-io",
  "consus-mat",
  "eunomia 0.12.1",
