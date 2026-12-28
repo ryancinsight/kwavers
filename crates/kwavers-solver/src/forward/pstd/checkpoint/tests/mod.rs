@@ -160,6 +160,7 @@ fn test_checkpoint_roundtrip_serialisation() {
         sensor_expected_steps: 21,
         sensor_record_start_skip: 3,
         recorder_accumulators: None,
+        recorder_time_series: None,
     };
 
     ckpt.save(&ckpt_path).unwrap();
@@ -228,6 +229,7 @@ fn test_checkpoint_validate_restore_contract_rejects_mismatch() {
         sensor_expected_steps: 0,
         sensor_record_start_skip: 0,
         recorder_accumulators: None,
+        recorder_time_series: None,
     };
 
     ckpt.validate_restore_contract(2, 2, 2, 4, 1.0e-8)
@@ -283,17 +285,20 @@ fn test_checkpoint_loads_legacy_file_without_record_start_skip() {
         sensor_expected_steps: 0,
         sensor_record_start_skip: 5,
         recorder_accumulators: None,
+        recorder_time_series: None,
     };
 
     ckpt.save(&ckpt_path).unwrap();
-    // Simulate a pre-wave-4 checkpoint by stripping the trailing skip (8 bytes)
-    // and accumulators presence flag (1 byte).
+    // Simulate a pre-wave-4 checkpoint by stripping the trailing skip (8 bytes),
+    // accumulators presence flag (1 byte), sensor cursor flag (1 byte), and
+    // time-series presence flag (1 byte).
     let bytes = std::fs::read(&ckpt_path).unwrap();
-    std::fs::write(&ckpt_path, &bytes[..bytes.len() - 9]).unwrap();
+    std::fs::write(&ckpt_path, &bytes[..bytes.len() - 11]).unwrap();
 
     let loaded = PSTDCheckpoint::load(&ckpt_path).unwrap();
     assert_eq!(loaded.sensor_record_start_skip, 0);
     assert!(loaded.recorder_accumulators.is_none());
+    assert!(loaded.recorder_time_series.is_none());
 
     let _ = std::fs::remove_file(&ckpt_path);
 }
@@ -323,16 +328,19 @@ fn test_checkpoint_loads_legacy_file_without_accumulators() {
         sensor_expected_steps: 0,
         sensor_record_start_skip: 5,
         recorder_accumulators: None,
+        recorder_time_series: None,
     };
 
     ckpt.save(&ckpt_path).unwrap();
-    // Strip only the trailing 1-byte accumulators presence flag.
+    // Strip the trailing accumulators flag (1 byte), sensor cursor flag (1 byte),
+    // and time-series presence flag (1 byte).
     let bytes = std::fs::read(&ckpt_path).unwrap();
-    std::fs::write(&ckpt_path, &bytes[..bytes.len() - 1]).unwrap();
+    std::fs::write(&ckpt_path, &bytes[..bytes.len() - 3]).unwrap();
 
     let loaded = PSTDCheckpoint::load(&ckpt_path).unwrap();
     assert_eq!(loaded.sensor_record_start_skip, 5);
     assert!(loaded.recorder_accumulators.is_none());
+    assert!(loaded.recorder_time_series.is_none());
 
     let _ = std::fs::remove_file(&ckpt_path);
 }
@@ -359,6 +367,7 @@ fn test_checkpoint_validate_restore_contract_accepts_nt_and_nt_plus_one() {
         sensor_expected_steps: 4,
         sensor_record_start_skip: 0,
         recorder_accumulators: None,
+        recorder_time_series: None,
     };
 
     ckpt.validate_restore_contract(2, 2, 2, 4, 1.0e-8)
@@ -791,4 +800,417 @@ fn test_checkpoint_time_varying_source_split_past_record_start_skip() {
 
     let res_iavg_x = solver_resume.sensor_recorder.extract_i_avg_x().unwrap();
     assert_eq!(ref_iavg_x[0].to_bits(), res_iavg_x[0].to_bits());
+}
+
+#[test]
+fn test_checkpoint_loads_legacy_file_without_cursor_and_time_series() {
+    let tmp = std::env::temp_dir();
+    let ckpt_path = tmp.join(format!(
+        "kwavers_legacy_cursor_ts_{}.kwcp",
+        std::process::id()
+    ));
+
+    let sensor_data = leto::Array2::from_shape_fn((2, 3), |[i, j]| (i * 3 + j) as f64);
+    let ckpt = PSTDCheckpoint {
+        nx: 2,
+        ny: 2,
+        nz: 2,
+        time_step_index: 3,
+        total_steps: 6,
+        dt: 1.0e-8,
+        p: Array3::zeros((2, 2, 2)),
+        ux: Array3::zeros((2, 2, 2)),
+        uy: Array3::zeros((2, 2, 2)),
+        uz: Array3::zeros((2, 2, 2)),
+        rhox: Array3::zeros((2, 2, 2)),
+        rhoy: Array3::zeros((2, 2, 2)),
+        rhoz: Array3::zeros((2, 2, 2)),
+        sensor_data: Some(sensor_data),
+        previous: None,
+        sensor_next_step: 3,
+        sensor_expected_steps: 6,
+        sensor_record_start_skip: 2,
+        recorder_accumulators: None,
+        recorder_time_series: None,
+    };
+
+    ckpt.save(&ckpt_path).unwrap();
+    // Strip trailing sensor cursor (1 + 8 + 8 = 17 bytes) and time-series flag (1 byte).
+    let bytes = std::fs::read(&ckpt_path).unwrap();
+    std::fs::write(&ckpt_path, &bytes[..bytes.len() - 18]).unwrap();
+
+    let loaded = PSTDCheckpoint::load(&ckpt_path).unwrap();
+    assert_eq!(loaded.sensor_next_step, 3);
+    assert_eq!(loaded.sensor_expected_steps, 6);
+    assert_eq!(loaded.sensor_record_start_skip, 2);
+    assert!(loaded.recorder_time_series.is_none());
+
+    let _ = std::fs::remove_file(&ckpt_path);
+}
+
+#[test]
+fn test_checkpoint_roundtrip_time_series_and_independent_cursor() {
+    use kwavers_receiver::recorder::simple::RecorderTimeSeriesCheckpoint;
+
+    let tmp = std::env::temp_dir();
+    let ckpt_path = tmp.join(format!("kwavers_rt_ts_cursor_{}.kwcp", std::process::id()));
+    let _ = std::fs::remove_file(&ckpt_path);
+
+    let make_ts = |offset: f64| {
+        leto::Array2::from_shape_fn((2, 4), |[i, j]| (i * 4 + j) as f64 + offset)
+    };
+    let ts = RecorderTimeSeriesCheckpoint {
+        ux_data: Some(make_ts(1.0)),
+        uy_data: Some(make_ts(2.0)),
+        uz_data: Some(make_ts(3.0)),
+        ix_data: Some(make_ts(4.0)),
+        iy_data: Some(make_ts(5.0)),
+        iz_data: Some(make_ts(6.0)),
+    };
+
+    let ckpt = PSTDCheckpoint {
+        nx: 2,
+        ny: 2,
+        nz: 2,
+        time_step_index: 4,
+        total_steps: 10,
+        dt: 1.0e-8,
+        p: Array3::zeros((2, 2, 2)),
+        ux: Array3::zeros((2, 2, 2)),
+        uy: Array3::zeros((2, 2, 2)),
+        uz: Array3::zeros((2, 2, 2)),
+        rhox: Array3::zeros((2, 2, 2)),
+        rhoy: Array3::zeros((2, 2, 2)),
+        rhoz: Array3::zeros((2, 2, 2)),
+        sensor_data: None,
+        previous: None,
+        sensor_next_step: 4,
+        sensor_expected_steps: 10,
+        sensor_record_start_skip: 2,
+        recorder_accumulators: None,
+        recorder_time_series: Some(ts.clone()),
+    };
+
+    ckpt.save(&ckpt_path).unwrap();
+    let loaded = PSTDCheckpoint::load(&ckpt_path).unwrap();
+    let _ = std::fs::remove_file(&ckpt_path);
+
+    assert!(loaded.sensor_data.is_none());
+    assert_eq!(loaded.sensor_next_step, 4);
+    assert_eq!(loaded.sensor_expected_steps, 10);
+    assert_eq!(loaded.sensor_record_start_skip, 2);
+    loaded
+        .validate_restore_contract(2, 2, 2, 10, 1.0e-8)
+        .expect("stats/ts-only checkpoint with independent cursor must validate");
+
+    let loaded_ts = loaded.recorder_time_series.unwrap();
+    for (orig, rest) in [
+        (ts.ux_data.unwrap(), loaded_ts.ux_data.unwrap()),
+        (ts.uy_data.unwrap(), loaded_ts.uy_data.unwrap()),
+        (ts.uz_data.unwrap(), loaded_ts.uz_data.unwrap()),
+        (ts.ix_data.unwrap(), loaded_ts.ix_data.unwrap()),
+        (ts.iy_data.unwrap(), loaded_ts.iy_data.unwrap()),
+        (ts.iz_data.unwrap(), loaded_ts.iz_data.unwrap()),
+    ] {
+        assert_eq!(orig.shape(), rest.shape());
+        for (a, b) in orig.iter().zip(rest.iter()) {
+            assert_eq!(a.to_bits(), b.to_bits());
+        }
+    }
+}
+
+#[test]
+fn test_checkpoint_validate_restore_contract_rejects_invalid_cursor_and_columns() {
+    let mut ckpt = PSTDCheckpoint {
+        nx: 2,
+        ny: 2,
+        nz: 2,
+        time_step_index: 2,
+        total_steps: 4,
+        dt: 1.0e-8,
+        p: Array3::zeros((2, 2, 2)),
+        ux: Array3::zeros((2, 2, 2)),
+        uy: Array3::zeros((2, 2, 2)),
+        uz: Array3::zeros((2, 2, 2)),
+        rhox: Array3::zeros((2, 2, 2)),
+        rhoy: Array3::zeros((2, 2, 2)),
+        rhoz: Array3::zeros((2, 2, 2)),
+        sensor_data: None,
+        previous: None,
+        sensor_next_step: 2,
+        sensor_expected_steps: 4,
+        sensor_record_start_skip: 0,
+        recorder_accumulators: None,
+        recorder_time_series: None,
+    };
+
+    ckpt.validate_restore_contract(2, 2, 2, 4, 1.0e-8)
+        .expect("stats-only cursor must validate");
+
+    ckpt.sensor_next_step = 5;
+    let err = ckpt
+        .validate_restore_contract(2, 2, 2, 4, 1.0e-8)
+        .unwrap_err();
+    assert!(err.to_string().contains("exceeds sensor_expected_steps"));
+
+    ckpt.sensor_next_step = 3;
+    ckpt.sensor_data = Some(leto::Array2::zeros([1, 2]));
+    let err = ckpt
+        .validate_restore_contract(2, 2, 2, 4, 1.0e-8)
+        .unwrap_err();
+    assert!(err.to_string().contains("columns but sensor_next_step"));
+}
+
+#[test]
+fn test_checkpoint_stats_only_preserves_cursor_skip_and_i_avg() {
+    use kwavers_receiver::recorder::fields::{SensorRecordField, SensorRecordSpec};
+
+    const NX: usize = 16;
+    const NY: usize = 16;
+    const NZ: usize = 16;
+    const NT: usize = 12;
+    const DT: f64 = 1e-8;
+    const SPLIT: usize = 6; // past skip=3
+    const RECORD_START_INDEX: usize = 4; // skip=3
+
+    let make_solver = || {
+        let mut solver = build_solver_with_sensor(NX, NY, NZ, NT, DT);
+        let mut mask = Array3::<bool>::from_elem([NX, NY, NZ], false);
+        mask[[NX / 2, NY / 2, NZ / 2]] = true;
+        // Stats-only: NO SensorRecordField::Pressure and NO intensity (which implies pressure).
+        let spec = SensorRecordSpec::from_fields(&[
+            SensorRecordField::PressureMax,
+            SensorRecordField::PressureMin,
+            SensorRecordField::PressureRms,
+            SensorRecordField::PressureFinal,
+            SensorRecordField::VelocityMaxX,
+            SensorRecordField::VelocityMinX,
+            SensorRecordField::VelocityRmsX,
+        ]);
+        solver.sensor_recorder =
+            SensorRecorder::with_spec(Some(&mask), (NX, NY, NZ), NT, spec).unwrap();
+        assert!(solver.sensor_recorder.pressure_data_view().is_none());
+        solver.fields.p[[NX / 4, NY / 4, NZ / 4]] = 1.0e5;
+        solver.rhox[[NX / 4, NY / 4, NZ / 4]] = 1.0e5 / (3.0 * SOUND_SPEED_WATER_SIM.powi(2));
+        solver.rhoy[[NX / 4, NY / 4, NZ / 4]] = 1.0e5 / (3.0 * SOUND_SPEED_WATER_SIM.powi(2));
+        solver.rhoz[[NX / 4, NY / 4, NZ / 4]] = 1.0e5 / (3.0 * SOUND_SPEED_WATER_SIM.powi(2));
+        solver
+    };
+
+    let mut solver_ref = make_solver();
+    solver_ref
+        .sensor_recorder
+        .set_record_start_index(RECORD_START_INDEX);
+    assert!(solver_ref.run_orchestrated(NT).unwrap().is_none());
+    let ref_count = solver_ref.sensor_recorder.recorded_sample_count();
+    let ref_stats = solver_ref.sensor_recorder.extract_all_stats().unwrap();
+    let ref_vstats = solver_ref
+        .sensor_recorder
+        .extract_partial_velocity_stats()
+        .unwrap();
+
+    let ckpt_path = std::env::temp_dir().join(format!(
+        "kwavers_test_ckpt_stats_only_{}.kwcp",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&ckpt_path);
+
+    let mut solver_ckpt = make_solver();
+    solver_ckpt
+        .sensor_recorder
+        .set_record_start_index(RECORD_START_INDEX);
+    solver_ckpt.run_to_checkpoint(SPLIT, &ckpt_path).unwrap();
+
+    let mut solver_resume = make_solver();
+    assert!(solver_resume
+        .run_from_checkpoint(&ckpt_path, NT - SPLIT)
+        .unwrap()
+        .is_none());
+    let _ = std::fs::remove_file(&ckpt_path);
+
+    assert_eq!(
+        solver_resume.sensor_recorder.recorded_sample_count(),
+        ref_count
+    );
+    assert_eq!(
+        solver_resume.sensor_recorder.record_start_skip(),
+        RECORD_START_INDEX - 1
+    );
+
+    let res_stats = solver_resume.sensor_recorder.extract_all_stats().unwrap();
+    assert_eq!(ref_stats.p_max[0].to_bits(), res_stats.p_max[0].to_bits());
+    assert_eq!(ref_stats.p_min[0].to_bits(), res_stats.p_min[0].to_bits());
+    assert_eq!(ref_stats.p_rms[0].to_bits(), res_stats.p_rms[0].to_bits());
+    assert_eq!(
+        ref_stats.p_final[0].to_bits(),
+        res_stats.p_final[0].to_bits()
+    );
+
+    let res_vstats = solver_resume
+        .sensor_recorder
+        .extract_partial_velocity_stats()
+        .unwrap();
+    assert_eq!(
+        ref_vstats.ux_max.unwrap()[0].to_bits(),
+        res_vstats.ux_max.unwrap()[0].to_bits()
+    );
+    assert_eq!(
+        ref_vstats.ux_min.unwrap()[0].to_bits(),
+        res_vstats.ux_min.unwrap()[0].to_bits()
+    );
+    assert_eq!(
+        ref_vstats.ux_rms.unwrap()[0].to_bits(),
+        res_vstats.ux_rms.unwrap()[0].to_bits()
+    );
+}
+
+#[test]
+fn test_checkpoint_velocity_and_intensity_timeseries_bit_exact_past_skip() {
+    use kwavers_receiver::recorder::fields::{SensorRecordField, SensorRecordSpec};
+
+    const NX: usize = 16;
+    const NY: usize = 16;
+    const NZ: usize = 16;
+    const NT: usize = 12;
+    const DT: f64 = 1e-8;
+    const SPLIT: usize = 7; // past skip=3
+    const RECORD_START_INDEX: usize = 4; // skip=3
+
+    let make_solver = || {
+        let mut solver = build_solver_with_sensor(NX, NY, NZ, NT, DT);
+        let mut mask = Array3::<bool>::from_elem([NX, NY, NZ], false);
+        mask[[NX / 2, NY / 2, NZ / 2]] = true;
+        let spec = SensorRecordSpec::from_fields(&[
+            SensorRecordField::Pressure,
+            SensorRecordField::VelocityX,
+            SensorRecordField::VelocityY,
+            SensorRecordField::VelocityZ,
+            SensorRecordField::IntensityX,
+            SensorRecordField::IntensityY,
+            SensorRecordField::IntensityZ,
+            SensorRecordField::IntensityAvgX,
+            SensorRecordField::IntensityAvgY,
+            SensorRecordField::IntensityAvgZ,
+        ]);
+        solver.sensor_recorder =
+            SensorRecorder::with_spec(Some(&mask), (NX, NY, NZ), NT, spec).unwrap();
+        solver.fields.p[[NX / 4, NY / 4, NZ / 4]] = 1.0e5;
+        solver.rhox[[NX / 4, NY / 4, NZ / 4]] = 1.0e5 / (3.0 * SOUND_SPEED_WATER_SIM.powi(2));
+        solver.rhoy[[NX / 4, NY / 4, NZ / 4]] = 1.0e5 / (3.0 * SOUND_SPEED_WATER_SIM.powi(2));
+        solver.rhoz[[NX / 4, NY / 4, NZ / 4]] = 1.0e5 / (3.0 * SOUND_SPEED_WATER_SIM.powi(2));
+        solver
+    };
+
+    let mut solver_ref = make_solver();
+    solver_ref
+        .sensor_recorder
+        .set_record_start_index(RECORD_START_INDEX);
+    let ref_p = solver_ref.run_orchestrated(NT).unwrap().unwrap();
+    let ref_ux = solver_ref.sensor_recorder.extract_ux_data().unwrap();
+    let ref_uy = solver_ref.sensor_recorder.extract_uy_data().unwrap();
+    let ref_uz = solver_ref.sensor_recorder.extract_uz_data().unwrap();
+    let ref_ix = solver_ref.sensor_recorder.extract_ix_data().unwrap();
+    let ref_iy = solver_ref.sensor_recorder.extract_iy_data().unwrap();
+    let ref_iz = solver_ref.sensor_recorder.extract_iz_data().unwrap();
+    let ref_iavg_x = solver_ref.sensor_recorder.extract_i_avg_x().unwrap();
+    let ref_iavg_y = solver_ref.sensor_recorder.extract_i_avg_y().unwrap();
+    let ref_iavg_z = solver_ref.sensor_recorder.extract_i_avg_z().unwrap();
+
+    let ckpt_path = std::env::temp_dir().join(format!(
+        "kwavers_test_ckpt_vel_int_ts_{}.kwcp",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&ckpt_path);
+
+    let mut solver_ckpt = make_solver();
+    solver_ckpt
+        .sensor_recorder
+        .set_record_start_index(RECORD_START_INDEX);
+    solver_ckpt.run_to_checkpoint(SPLIT, &ckpt_path).unwrap();
+
+    let mut solver_resume = make_solver();
+    let res_p = solver_resume
+        .run_from_checkpoint(&ckpt_path, NT - SPLIT)
+        .unwrap()
+        .unwrap();
+    let _ = std::fs::remove_file(&ckpt_path);
+
+    let res_ux = solver_resume.sensor_recorder.extract_ux_data().unwrap();
+    let res_uy = solver_resume.sensor_recorder.extract_uy_data().unwrap();
+    let res_uz = solver_resume.sensor_recorder.extract_uz_data().unwrap();
+    let res_ix = solver_resume.sensor_recorder.extract_ix_data().unwrap();
+    let res_iy = solver_resume.sensor_recorder.extract_iy_data().unwrap();
+    let res_iz = solver_resume.sensor_recorder.extract_iz_data().unwrap();
+
+    for (name, r, c) in [
+        ("p", &ref_p, &res_p),
+        ("ux", &ref_ux, &res_ux),
+        ("uy", &ref_uy, &res_uy),
+        ("uz", &ref_uz, &res_uz),
+        ("ix", &ref_ix, &res_ix),
+        ("iy", &ref_iy, &res_iy),
+        ("iz", &ref_iz, &res_iz),
+    ] {
+        assert_eq!(r.shape(), c.shape(), "{name} shape mismatch");
+        for col in 0..NT {
+            assert_eq!(
+                r[[0, col]].to_bits(),
+                c[[0, col]].to_bits(),
+                "{name} bit mismatch at step {col}"
+            );
+        }
+    }
+
+    assert_eq!(
+        ref_iavg_x[0].to_bits(),
+        solver_resume.sensor_recorder.extract_i_avg_x().unwrap()[0].to_bits()
+    );
+    assert_eq!(
+        ref_iavg_y[0].to_bits(),
+        solver_resume.sensor_recorder.extract_i_avg_y().unwrap()[0].to_bits()
+    );
+    assert_eq!(
+        ref_iavg_z[0].to_bits(),
+        solver_resume.sensor_recorder.extract_i_avg_z().unwrap()[0].to_bits()
+    );
+}
+
+#[test]
+fn test_checkpoint_rejects_mismatched_time_series_presence() {
+    use kwavers_receiver::recorder::fields::{SensorRecordField, SensorRecordSpec};
+
+    const NX: usize = 16;
+    const NY: usize = 16;
+    const NZ: usize = 16;
+    const NT: usize = 6;
+    const DT: f64 = 1e-8;
+
+    let mut mask = Array3::<bool>::from_elem([NX, NY, NZ], false);
+    mask[[NX / 2, NY / 2, NZ / 2]] = true;
+
+    let spec_with_vel =
+        SensorRecordSpec::from_fields(&[SensorRecordField::Pressure, SensorRecordField::VelocityX]);
+    let spec_pressure_only = SensorRecordSpec::from_fields(&[SensorRecordField::Pressure]);
+
+    let mut solver_ckpt = build_solver_with_sensor(NX, NY, NZ, NT, DT);
+    solver_ckpt.sensor_recorder =
+        SensorRecorder::with_spec(Some(&mask), (NX, NY, NZ), NT, spec_with_vel).unwrap();
+    let ckpt_path = std::env::temp_dir().join(format!(
+        "kwavers_test_ckpt_ts_mismatch_{}.kwcp",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&ckpt_path);
+    solver_ckpt.run_to_checkpoint(2, &ckpt_path).unwrap();
+
+    let mut solver_resume = build_solver_with_sensor(NX, NY, NZ, NT, DT);
+    solver_resume.sensor_recorder =
+        SensorRecorder::with_spec(Some(&mask), (NX, NY, NZ), NT, spec_pressure_only).unwrap();
+    let err = solver_resume
+        .run_from_checkpoint(&ckpt_path, NT - 2)
+        .unwrap_err();
+    let _ = std::fs::remove_file(&ckpt_path);
+    assert!(
+        err.to_string().contains("ux_data presence"),
+        "expected ux_data presence mismatch error, got {err}"
+    );
 }

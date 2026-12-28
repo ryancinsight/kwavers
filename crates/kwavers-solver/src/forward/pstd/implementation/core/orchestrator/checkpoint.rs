@@ -39,11 +39,19 @@ impl PSTDSolver {
         let (sensor_data, sensor_next_step, sensor_expected_steps) = self
             .sensor_recorder
             .checkpoint_state_view()
-            .map_or((None, 0, 0), |(view, ns, es)| {
-                (Some(view.to_contiguous()), ns, es)
-            });
+            .map_or_else(
+                || {
+                    (
+                        None,
+                        self.sensor_recorder.recorded_sample_count(),
+                        self.sensor_recorder.expected_steps(),
+                    )
+                },
+                |(view, ns, es)| (Some(view.to_contiguous()), ns, es),
+            );
         let sensor_record_start_skip = self.sensor_recorder.record_start_skip();
         let recorder_accumulators = self.sensor_recorder.checkpoint_accumulators();
+        let recorder_time_series = self.sensor_recorder.checkpoint_time_series();
 
         // Zero-clone: serialize directly from borrowed solver field references.
         // Avoids 6 × Array3<f64>::clone() — for a 256³ grid this saves ~768 MiB
@@ -78,6 +86,7 @@ impl PSTDSolver {
             sensor_record_start_skip,
             previous.as_ref(),
             recorder_accumulators.as_ref(),
+            recorder_time_series.as_ref(),
         )
     }
 
@@ -154,7 +163,10 @@ impl PSTDSolver {
             operators.install_previous_pressure(self.c_ref, self.config.dt, previous)?;
         }
 
-        if ckpt.sensor_data.is_some()
+        let has_sensor_cursor = ckpt.sensor_data.is_some()
+            || ckpt.sensor_expected_steps != 0
+            || ckpt.sensor_next_step != 0;
+        if has_sensor_cursor
             && ckpt.sensor_expected_steps != self.sensor_recorder.expected_steps()
         {
             return Err(KwaversError::InvalidInput(format!(
@@ -169,9 +181,16 @@ impl PSTDSolver {
         if let Some(sensor_data) = ckpt.sensor_data {
             self.sensor_recorder
                 .restore_from_checkpoint(sensor_data, ckpt.sensor_next_step)?;
+        } else if has_sensor_cursor {
+            self.sensor_recorder
+                .restore_next_step(ckpt.sensor_next_step)?;
         }
         if let Some(accumulators) = ckpt.recorder_accumulators.as_ref() {
             self.sensor_recorder.restore_accumulators(accumulators)?;
+        }
+        if let Some(time_series) = ckpt.recorder_time_series.as_ref() {
+            self.sensor_recorder
+                .restore_time_series(time_series, ckpt.sensor_next_step)?;
         }
 
         let _ = std::fs::remove_file(path);

@@ -123,46 +123,24 @@ fn test_checkpoint_velocity_recording_survives_resume() {
         "ux shape mismatch after checkpoint resume"
     );
 
-    // Value invariant: bit-exact match for the post-checkpoint steps.
-    //
-    // Both `run_orchestrated` and `run_to_checkpoint` record the initial pressure
-    // (time_step_index == 0) before entering the time loop, consuming one recorder
-    // slot at column 0 without writing velocity. After SPLIT steps,
-    // `sensor_next_step = SPLIT + 1`. This value is persisted in the checkpoint.
-    //
-    // `restore_from_checkpoint` sets `next_step = SPLIT + 1` on the resumed
-    // recorder. Velocity is NOT stored in the checkpoint, so velocity buffers are
-    // zero-initialised at construction with `expected_steps = NT + 1`.
-    //
-    // `record_velocity_step` writes to column `self.next_step - 1` (after
-    // `record_step` increments `next_step`). Therefore the first post-checkpoint
-    // velocity sample lands at column SPLIT + 1, the second at SPLIT + 2, …,
-    // the last at SPLIT + remaining.
-    //
-    // The reference run follows the same column mapping: velocity at sim step s
-    // occupies column s (not s−1) because the initial slot is col 0.
-    //
-    // Both reference and resumed buffers share the same absolute column index
-    // SPLIT + 1 + i for post-split step i.
-    let vel_offset = SPLIT + 1; // = sensor_next_step captured by checkpoint
-    for i in 0..remaining {
-        let col = vel_offset + i;
+    // Value invariant: bit-exact match across ALL steps (pre- and post-checkpoint),
+    // because velocity time-series prefixes are persisted in the checkpoint.
+    for col in 0..ref_ux.shape()[1] {
         let r = ref_ux[[0, col]];
         let c = resumed_ux[[0, col]];
         assert_eq!(
             r.to_bits(),
             c.to_bits(),
-            "ux bit mismatch at post-split step {i} (sim step {col}): ref={r:.6e} resumed={c:.6e}",
+            "ux bit mismatch at step {col}: ref={r:.6e} resumed={c:.6e}",
         );
     }
-    for i in 0..remaining {
-        let col = vel_offset + i;
+    for col in 0..ref_uy.shape()[1] {
         let r = ref_uy[[0, col]];
         let c = resumed_uy[[0, col]];
         assert_eq!(
             r.to_bits(),
             c.to_bits(),
-            "uy bit mismatch at post-split step {i} (sim step {col}): ref={r:.6e} resumed={c:.6e}",
+            "uy bit mismatch at step {col}: ref={r:.6e} resumed={c:.6e}",
         );
     }
     let _ = std::fs::remove_file(&ckpt_path);
