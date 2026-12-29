@@ -46,7 +46,10 @@ jobs:
           set -euo pipefail
           config=()
           if [[ "$GITHUB_EVENT_NAME" == push ]]; then
-            config=(--config "patch.crates-io.tyche-core.path='$PWD/.candidate/tyche/crates/tyche-core'")
+            candidate="$RUNNER_TEMP/tyche-candidate"
+            rm -rf "$candidate"
+            cp -a "$PWD/.candidate/tyche" "$candidate"
+            config=(--config "patch.crates-io.tyche-core.path='$candidate/crates/tyche-core'")
             cargo "${config[@]}" tree -p kwavers-transducer --depth 1 | grep -F "tyche-core v0.7.17 ("
           else
             cargo tree --locked -p kwavers-transducer --depth 1 | grep -E 'tyche-core v0\.7\.17$'
