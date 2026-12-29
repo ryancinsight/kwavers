@@ -368,9 +368,6 @@ impl FaultReport {
                 .diff_pair_stitching_cap_symmetry_violations,
             diff_pair_pad_entry_mismatch_violations: ef.diff_pair_pad_entry_mismatch_violations,
             diff_pair_pad_entry_length_violations: ef.diff_pair_pad_entry_length_violations,
-            #[cfg(not(electra_typed_distances))]
-            diff_pair_total_length_mismatch_mm: ef.diff_pair_total_length_mismatch_mm,
-            #[cfg(electra_typed_distances)]
             diff_pair_total_length_mismatch_mm: ef
                 .diff_pair_total_length_mismatch
                 .in_unit::<aequitas_014::systems::si::units::Millimeter>(
@@ -470,9 +467,6 @@ impl FaultReport {
                 .diff_pair_stitching_cap_symmetry_violations,
             diff_pair_pad_entry_mismatch_violations: self.diff_pair_pad_entry_mismatch_violations,
             diff_pair_pad_entry_length_violations: self.diff_pair_pad_entry_length_violations,
-            #[cfg(not(electra_typed_distances))]
-            diff_pair_total_length_mismatch_mm: self.diff_pair_total_length_mismatch_mm,
-            #[cfg(electra_typed_distances)]
             diff_pair_total_length_mismatch:
                 aequitas_014::systems::si::quantities::Length::from_unit::<
                     aequitas_014::systems::si::units::Millimeter,

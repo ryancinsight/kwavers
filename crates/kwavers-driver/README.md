@@ -15,7 +15,7 @@ General-purpose PCB geometry, grid/rules, routing cost, PathFinder routing, simu
 placement, DFM post-processing, KiCad import/export, SVG rendering, ERC/LVS/audit verification,
 and board-field physics (ampacity, dielectric, PDN budget, SI/EMI, thermal, co-optimization)
 delegate to [`electra`](https://github.com/ryancinsight/electra) (`electra-board`,
-`electra-board-field`, `electra-schematic`, `electra-review`, `electra-ac`, and
+`electra-board-field`, `electra-schematic`, `electra-ac`, and
 `electra-network`). `kwavers-driver` retains the ultrasound-pulser domain layer
 (`physics/acoustic`, `experiment`, `validate/kwavers_beam`, `component_db`, `five_level`,
 `pulse_skip`, `tr_switch`, `manifest`, and `stack`).
