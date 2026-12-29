@@ -1282,8 +1282,9 @@ checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
 
 [[package]]
 name = "electra-ac"
-version = "0.12.5"
-source = "git+https://github.com/ryancinsight/electra?rev=0d30568229eb3276f37d1e937bea8d7895868023#0d30568229eb3276f37d1e937bea8d7895868023"
+version = "0.12.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6219ad9316a54e58d00d439166299a6f4aa5ec4333dff094a1886f95e89f8b61"
 dependencies = [
  "aequitas 0.14.0",
  "electra-network",
@@ -1293,17 +1294,19 @@ dependencies = [
 
 [[package]]
 name = "electra-board"
-version = "0.10.1"
-source = "git+https://github.com/ryancinsight/electra?rev=0d30568229eb3276f37d1e937bea8d7895868023#0d30568229eb3276f37d1e937bea8d7895868023"
+version = "0.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "db035856ddfe1554200f4698e0ea191b24919d5ea5ab049a712fd2f0cbe3473d"
 dependencies = [
  "aequitas 0.14.0",
- "tyche-core 0.7.14",
+ "tyche-core 0.7.17",
 ]
 
 [[package]]
 name = "electra-board-field"
-version = "0.13.1"
-source = "git+https://github.com/ryancinsight/electra?rev=0d30568229eb3276f37d1e937bea8d7895868023#0d30568229eb3276f37d1e937bea8d7895868023"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "72d6748ae95567335ef1083ca131667723f1ba48897a48e638ee40075a0420c2"
 dependencies = [
  "aequitas 0.14.0",
  "electra-ac",
@@ -1315,7 +1318,8 @@ dependencies = [
 [[package]]
 name = "electra-network"
 version = "0.12.1"
-source = "git+https://github.com/ryancinsight/electra?rev=0d30568229eb3276f37d1e937bea8d7895868023#0d30568229eb3276f37d1e937bea8d7895868023"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "43505b6d9eed6ecdbf78efdab27d49824d4be5b024c7607478d5aea6351429c2"
 dependencies = [
  "aequitas 0.14.0",
 ]
@@ -1323,7 +1327,8 @@ dependencies = [
 [[package]]
 name = "electra-schematic"
 version = "0.9.23"
-source = "git+https://github.com/ryancinsight/electra?rev=0d30568229eb3276f37d1e937bea8d7895868023#0d30568229eb3276f37d1e937bea8d7895868023"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4b70f085c5ab67c9d6e78523f306b488d6bf4052c06cbd22ef8f99ac59a43c9e"
 
 [[package]]
 name = "emath"
@@ -6208,9 +6213,9 @@ dependencies = [
 
 [[package]]
 name = "tyche-core"
-version = "0.7.14"
+version = "0.7.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "adbb0c4c1b0af5de5834fb36b75fa065f8c6ae49b401127b31762f1f0d1e8151"
+checksum = "0e781c97a57017234a71c33e8b64dd6d16a34b7bb72dc66b68af9be0b212ce9c"
 dependencies = [
  "eunomia 0.13.17",
 ]

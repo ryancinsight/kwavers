@@ -15,11 +15,11 @@ exclude = ["/docs/datasheets/", "/docs/renders/"]
 authors = ["Ryan Clanton <ryanclanton@outlook.com>"]
 
 [dependencies]
-electra-board = { version = "0.10.1", git = "https://github.com/ryancinsight/electra", rev = "0d30568229eb3276f37d1e937bea8d7895868023" }
-electra-board-field = { version = "0.13.1", git = "https://github.com/ryancinsight/electra", rev = "0d30568229eb3276f37d1e937bea8d7895868023" }
-electra-schematic = { version = "0.9.23", git = "https://github.com/ryancinsight/electra", rev = "0d30568229eb3276f37d1e937bea8d7895868023" }
-electra-ac = { version = "0.12.5", git = "https://github.com/ryancinsight/electra", rev = "0d30568229eb3276f37d1e937bea8d7895868023" }
-electra-network = { version = "0.12.1", git = "https://github.com/ryancinsight/electra", rev = "0d30568229eb3276f37d1e937bea8d7895868023" }
+electra-board = "0.11.0"
+electra-board-field = "0.14.0"
+electra-schematic = "0.9.23"
+electra-ac = "0.12.6"
+electra-network = "0.12.1"
 aequitas = { workspace = true }
 aequitas_014 = { package = "aequitas", version = "0.14.0", default-features = false }
 eunomia = { workspace = true }

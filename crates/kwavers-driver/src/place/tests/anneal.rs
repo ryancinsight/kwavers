@@ -150,9 +150,6 @@ fn annealing_pulls_termination_resistor_toward_active_pad() {
         steps: 500,
         t0: 1.0,
         cooling: 0.995,
-        #[cfg(not(electra_typed_distances))]
-        step_mm: 3.0,
-        #[cfg(electra_typed_distances)]
         step: crate::geom::Nm::from_mm(3.).length(),
         rot_prob: 0.0,
         seed: 0xA11C_EE55,
