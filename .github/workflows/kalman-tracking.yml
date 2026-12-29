@@ -1,10 +1,9 @@
 name: Kalman tracking qualification
 
 on:
-  push:
-    branches: [codex/2329-shared-tracking]
   pull_request:
     paths:
+      - Cargo.lock
       - crates/kwavers-transducer/src/flexible/**
       - crates/kwavers-transducer/Cargo.toml
       - tools/tracking-qualification/**
@@ -39,6 +38,7 @@ jobs:
           cargo tree --locked -p kwavers-transducer --depth 1 | grep -E 'tyche-core v0\.7\.17$'
           git diff --exit-code -- Cargo.lock
           cargo test --locked --release -p kwavers-transducer --lib kalman
+          cargo test --locked --release -p kwavers-transducer --lib
           mkdir -p crates/kwavers-transducer/examples
           cp tools/tracking-qualification/src/main.rs crates/kwavers-transducer/examples/tracking_qualification.rs
           cargo build --locked --release -p kwavers-transducer --example tracking_qualification
