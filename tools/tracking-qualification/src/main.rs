@@ -34,7 +34,6 @@ fn end() -> (usize, usize) {
 }
 
 fn benchmark(reuse: bool) {
-    let mut timings = Vec::new();
     println!(
         "elements,median_ns,p90_ns,init_allocs,init_bytes,frame_allocs,frame_bytes,core_allocs,core_bytes"
     );
@@ -119,19 +118,64 @@ fn benchmark(reuse: bool) {
             "{n},{:.1},{:.1},{},{},{},{},{},{}",
             samples[10], samples[18], initial.0, initial.1, steady.0, steady.1, kernel.0, kernel.1
         );
-        timings.push(samples[10]);
     }
     if reuse {
-        // Detect the page-release cliff without relying on a specific CPU frequency.
-        assert!(
-            timings[8] / timings[7] < 3.35,
-            "4096 element scaling regression"
-        );
-        assert!(
-            timings[8] / timings[4] < 32.0,
-            "superlinear growth from 256 to 4096 elements"
-        );
+        // Consecutive independent size sweeps can see different CPU load.
+        // Keep the limits while measuring adjacent batches in alternating order.
+        paired_scaling(2048, 3.35);
+        paired_scaling(256, 32.0);
     }
+}
+
+fn stream_batch(n: usize) -> impl FnMut() -> f64 {
+    let mut manager = CalibrationManager::new();
+    let frame = Array2::zeros([n, 3]);
+    let mut output = Array2::zeros([n, 3]);
+    let mut tick = 0u32;
+    let reps = 262144 / n;
+    move || {
+        let clock = Instant::now();
+        for _ in 0..reps {
+            tick += 1;
+            manager
+                .process_external_tracking_into(
+                    black_box(&frame),
+                    0.0001,
+                    f64::from(tick) * 0.01,
+                    &mut output,
+                )
+                .expect("tracking");
+            black_box(&output);
+            manager.data.geometry_history.clear();
+        }
+        clock.elapsed().as_secs_f64() / reps as f64
+    }
+}
+
+fn paired_scaling(n: usize, limit: f64) {
+    let mut small = stream_batch(n);
+    let mut large = stream_batch(4096);
+    small();
+    large();
+    let mut ratios = [0.0; 31];
+    for (index, ratio) in ratios.iter_mut().enumerate() {
+        let (a, b) = if index % 2 == 0 {
+            (small(), large())
+        } else {
+            let b = large();
+            (small(), b)
+        };
+        *ratio = b / a;
+    }
+    ratios.sort_by(f64::total_cmp);
+    eprintln!(
+        "4096/{n} paired median ratio {:.3} (limit {limit})",
+        ratios[15]
+    );
+    assert!(
+        ratios[15] < limit,
+        "tracking scaling regression at 4096 elements"
+    );
 }
 
 fn trace() {
