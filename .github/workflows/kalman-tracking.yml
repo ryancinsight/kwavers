@@ -36,16 +36,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cargo tree --locked -p kwavers-transducer --depth 1 | grep -E 'tyche-core v0\.7\.17      - name: Measure both APIs and check allocation and scaling budgets
-        run: |
-          target/release/examples/tracking_qualification owned
-          target/release/examples/tracking_qualification
-      - name: Compare every frame to an independent dense solver
-        run: |
-          python3 -m venv "$RUNNER_TEMP/oracle"
-          "$RUNNER_TEMP/oracle/bin/pip" install --only-binary=:all: numpy==2.3.5 scipy==1.17.0
-          "$RUNNER_TEMP/oracle/bin/python" tools/tracking-qualification/reference.py target/release/examples/tracking_qualification
-
+          cargo tree --locked -p kwavers-transducer --depth 1 | grep -E 'tyche-core v0\.7\.17$'
           git diff --exit-code -- Cargo.lock
           cargo test --locked --release -p kwavers-transducer --lib kalman
           mkdir -p crates/kwavers-transducer/examples
