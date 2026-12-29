@@ -1297,7 +1297,7 @@ version = "0.10.1"
 source = "git+https://github.com/ryancinsight/electra?rev=0d30568229eb3276f37d1e937bea8d7895868023#0d30568229eb3276f37d1e937bea8d7895868023"
 dependencies = [
  "aequitas 0.14.0",
- "tyche-core 0.7.14",
+ "tyche-core 0.7.17",
 ]
 
 [[package]]
@@ -6208,9 +6208,9 @@ dependencies = [
 
 [[package]]
 name = "tyche-core"
-version = "0.7.14"
+version = "0.7.17"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "adbb0c4c1b0af5de5834fb36b75fa065f8c6ae49b401127b31762f1f0d1e8151"
+checksum = "0e781c97a57017234a71c33e8b64dd6d16a34b7bb72dc66b68af9be0b212ce9c"
 dependencies = [
  "eunomia 0.13.17",
 ]
