@@ -24,7 +24,7 @@ kwavers-source = { path = "../kwavers-source", version = "6.0.0" }
 kwavers-boundary = { path = "../kwavers-boundary", version = "6.0.0" }
 kwavers-medium = { path = "../kwavers-medium", version = "7.0.0" }
 kwavers-physics = { path = "../kwavers-physics", features = ["clinical-imaging"], version = "7.1.0" }
-kwavers-solver = { path = "../kwavers-solver", features = ["clinical-imaging"], version = "7.1.0" }
+kwavers-solver = { path = "../kwavers-solver", features = ["clinical-imaging"], version = "7.1.1" }
 leto = { workspace = true }
 # Concrete GPU backend (the breast-UST FWI adapter's GPU path routes through it).
 kwavers-gpu = { path = "../kwavers-gpu", optional = true, version = "9.0.0" }

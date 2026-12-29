@@ -2597,7 +2597,7 @@ dependencies = [
 
 [[package]]
 name = "kwavers"
-version = "7.0.0"
+version = "7.0.1"
 dependencies = [
  "aequitas 0.5.0",
  "anyhow",
@@ -2937,7 +2937,7 @@ dependencies = [
 
 [[package]]
 name = "kwavers-mesh"
-version = "6.0.0"
+version = "7.0.0"
 dependencies = [
  "eunomia 0.12.1",
  "gaia-mesh",
@@ -3082,7 +3082,7 @@ dependencies = [
 
 [[package]]
 name = "kwavers-simulation"
-version = "7.0.0"
+version = "7.0.1"
 dependencies = [
  "aequitas 0.5.0",
  "eunomia 0.12.1",
@@ -3114,7 +3114,7 @@ dependencies = [
 
 [[package]]
 name = "kwavers-solver"
-version = "7.1.0"
+version = "7.1.1"
 dependencies = [
  "aequitas 0.5.0",
  "anyhow",

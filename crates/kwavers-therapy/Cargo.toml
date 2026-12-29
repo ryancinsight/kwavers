@@ -21,9 +21,9 @@ kwavers-transducer = { path = "../kwavers-transducer", version = "7.1.0" }
 kwavers-source = { path = "../kwavers-source", version = "6.0.0" }
 kwavers-medium = { path = "../kwavers-medium", version = "7.0.0" }
 kwavers-physics = { path = "../kwavers-physics", version = "7.1.0" }
-kwavers-solver = { path = "../kwavers-solver", version = "7.1.0" }
+kwavers-solver = { path = "../kwavers-solver", version = "7.1.1" }
 kwavers-analysis = { path = "../kwavers-analysis", version = "8.0.0" }
-kwavers-simulation = { path = "../kwavers-simulation", version = "7.0.0" }
+kwavers-simulation = { path = "../kwavers-simulation", version = "7.0.1" }
 moirai-parallel = { workspace = true }
 leto = { workspace = true }
 leto-ops = { workspace = true }

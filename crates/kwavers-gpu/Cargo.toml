@@ -23,7 +23,7 @@ kwavers-boundary = { path = "../kwavers-boundary", version = "6.0.0" }
 kwavers-medium = { path = "../kwavers-medium", version = "7.0.0" }
 kwavers-signal = { path = "../kwavers-signal", version = "6.1.0" }
 kwavers-physics = { path = "../kwavers-physics", version = "7.1.0" }
-kwavers-solver = { path = "../kwavers-solver", version = "7.1.0" }
+kwavers-solver = { path = "../kwavers-solver", version = "7.1.1" }
 kwavers-field = { path = "../kwavers-field", version = "6.0.0" }
 kwavers-analysis = { path = "../kwavers-analysis", features = ["gpu"], optional = true, version = "8.0.0" }
 
@@ -88,4 +88,4 @@ cuda-runtime = ["cuda-provider", "hephaestus-cuda/cuda"]
 eunomia = { workspace = true }
 mnemosyne = { workspace = true }
 tracing-subscriber = { workspace = true }
-kwavers-solver = { path = "../kwavers-solver", features = ["test-util"], version = "7.1.0" }
+kwavers-solver = { path = "../kwavers-solver", features = ["test-util"], version = "7.1.1" }

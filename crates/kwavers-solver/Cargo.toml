@@ -1,6 +1,6 @@
 [package]
 name = "kwavers-solver"
-version = "7.1.0"
+version = "7.1.1"
 publish = true
 edition = "2021"
 authors = ["Ryan Clanton PhD <ryanclanton@outlook.com>"]
@@ -21,7 +21,7 @@ kwavers-transducer = { path = "../kwavers-transducer", version = "7.1.0" }
 kwavers-receiver = { path = "../kwavers-receiver", version = "6.1.0" }
 kwavers-source = { path = "../kwavers-source", version = "6.0.0" }
 kwavers-boundary = { path = "../kwavers-boundary", version = "6.0.0" }
-kwavers-mesh = { path = "../kwavers-mesh", version = "6.0.0" }
+kwavers-mesh = { path = "../kwavers-mesh", version = "7.0.0" }
 kwavers-medium = { path = "../kwavers-medium", version = "7.0.0" }
 kwavers-field = { path = "../kwavers-field", version = "6.0.0" }
 kwavers-signal = { path = "../kwavers-signal", version = "6.1.0" }

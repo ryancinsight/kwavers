@@ -1,6 +1,6 @@
 [package]
 name = "kwavers-simulation"
-version = "7.0.0"
+version = "7.0.1"
 publish = true
 edition = "2021"
 authors = ["Ryan Clanton PhD <ryanclanton@outlook.com>"]
@@ -20,12 +20,12 @@ kwavers-transducer = { path = "../kwavers-transducer", version = "7.1.0" }
 kwavers-receiver = { path = "../kwavers-receiver", version = "6.1.0" }
 kwavers-source = { path = "../kwavers-source", version = "6.0.0" }
 kwavers-boundary = { path = "../kwavers-boundary", version = "6.0.0" }
-kwavers-mesh = { path = "../kwavers-mesh", version = "6.0.0" }
+kwavers-mesh = { path = "../kwavers-mesh", version = "7.0.0" }
 kwavers-medium = { path = "../kwavers-medium", version = "7.0.0" }
 kwavers-field = { path = "../kwavers-field", version = "6.0.0" }
 kwavers-signal = { path = "../kwavers-signal", version = "6.1.0" }
 kwavers-physics = { path = "../kwavers-physics", features = ["clinical-imaging"], version = "7.1.0" }
-kwavers-solver = { path = "../kwavers-solver", features = ["clinical-imaging"], version = "7.1.0" }
+kwavers-solver = { path = "../kwavers-solver", features = ["clinical-imaging"], version = "7.1.1" }
 leto = { workspace = true }
 # Concrete GPU backend (the GPU-PSTD adapter routes through it). Optional —
 # only pulled by the `gpu` feature.
