@@ -73,7 +73,7 @@ jobs:
   semver:
     needs: plan
     if: needs.plan.outputs.count != '0'
-    uses: ryancinsight/atlas/.github/workflows/semver-gate.yml@4afb6483587438cb41aba1aa11adde826da29bda
+    uses: ryancinsight/atlas/.github/workflows/semver-gate.yml@e8830407d7086bcb142a0cfa309041555a1faced
     permissions:
       contents: read
     with:
