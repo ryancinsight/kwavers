@@ -65,7 +65,7 @@ impl FlexibleTransducerArray {
         let measurement_data = leto::Array2::try_from(measurement_data.to_contiguous())
             .map_err(|err| KwaversError::Shape(err.to_string()))?;
         // Process calibration based on configured method
-        let new_positions = match &self.config.calibration_method {
+        let noise = match &self.config.calibration_method {
             CalibrationMethod::SelfCalibration {
                 reference_reflectors: _,
                 calibration_interval,
@@ -80,11 +80,7 @@ impl FlexibleTransducerArray {
                 // 1mm position uncertainty as a typed length; scalar extraction
                 // at the Kalman-filter boundary below.
                 const TRACKING_NOISE_LEVEL: Length<f64> = Length::from_base(1e-3);
-                self.calibration_processor.process_external_tracking(
-                    &measurement_data,
-                    TRACKING_NOISE_LEVEL.in_unit::<Meter>(),
-                    timestamp.in_unit::<Second>(),
-                )?
+                TRACKING_NOISE_LEVEL.in_unit::<Meter>()
             }
             CalibrationMethod::ExternalTracking {
                 tracking_system: _,
@@ -92,11 +88,7 @@ impl FlexibleTransducerArray {
             } => {
                 // In real implementation, would interface with tracking system.
                 // Scalar extraction at the process boundary: noise level in metres.
-                self.calibration_processor.process_external_tracking(
-                    &measurement_data,
-                    measurement_noise.in_unit::<Meter>(),
-                    timestamp.in_unit::<Second>(),
-                )?
+                measurement_noise.in_unit::<Meter>()
             }
             _ => {
                 // Other calibration methods would be implemented here
@@ -104,9 +96,23 @@ impl FlexibleTransducerArray {
             }
         };
 
-        // Update geometry state
-        let normals = Self::calculate_normals(&new_positions, &self.geometry_state.element_normals);
-        self.geometry_state.update_positions(new_positions, normals);
+        let expected = [self.config.num_elements, 3];
+        if measurement_data.shape() != expected {
+            return Err(KwaversError::Shape(format!(
+                "expected tracking data {expected:?}, got {:?}",
+                measurement_data.shape()
+            )));
+        }
+        self.calibration_processor.process_external_tracking_into(
+            &measurement_data,
+            noise,
+            timestamp.in_unit::<Second>(),
+            &mut self.geometry_state.element_positions,
+        )?;
+        self.geometry_state.element_normals = Self::calculate_normals(
+            &self.geometry_state.element_positions,
+            &self.geometry_state.element_normals,
+        );
         self.geometry_state.timestamp = timestamp;
 
         // Update deformation state

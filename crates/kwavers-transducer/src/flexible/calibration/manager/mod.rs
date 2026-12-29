@@ -158,40 +158,59 @@ impl CalibrationManager {
     }
 
     /// Process external tracking data with Kalman filtering.
-    /// # Errors
-    /// - Propagates any [`kwavers_core::error::KwaversError`] returned by called functions.
     ///
+    /// Each frame supplies its own nonnegative position standard deviation
+    /// in metres. A first sample at zero observes the initial prior directly.
+    /// Positive initial times retain the transition from the zero epoch.
+    ///
+    /// # Errors
+    /// Rejects malformed or non-finite data, changes in element count,
+    /// invalid noise, negative or non-increasing times, and numerical failures.
+    /// A rejected frame leaves the estimate, history and clock unchanged.
     pub fn process_external_tracking(
         &mut self,
         tracking_data: &Array2<f64>,
         measurement_noise: f64,
         timestamp: f64,
     ) -> KwaversResult<Array2<f64>> {
-        let dt = timestamp - self.last_calibration_time;
-        let num_elements = tracking_data.shape()[0];
+        let mut output = Array2::zeros(tracking_data.shape());
+        self.process_external_tracking_into(
+            tracking_data,
+            measurement_noise,
+            timestamp,
+            &mut output,
+        )?;
+        Ok(output)
+    }
 
-        if self.kalman_state.is_none() {
-            self.initialize_kalman_filter(num_elements, measurement_noise)?;
+    /// Track a synchronous frame using caller-owned position storage.
+    ///
+    /// The manager appends an independent history snapshot on success.
+    /// A failed update leaves the output and the committed estimate untouched.
+    ///
+    /// # Errors
+    /// As for [`Self::process_external_tracking`]. The output shape must match the input.
+    pub fn process_external_tracking_into(
+        &mut self,
+        tracking_data: &Array2<f64>,
+        measurement_noise: f64,
+        timestamp: f64,
+        output: &mut Array2<f64>,
+    ) -> KwaversResult<()> {
+        if output.shape() != tracking_data.shape() {
+            return Err(kwavers_core::error::KwaversError::Shape(
+                "tracking output shape mismatch".to_owned(),
+            ));
         }
-
-        let filtered_positions = self.kalman_filter_update(tracking_data, dt)?;
-
+        self.kalman_filter_update(tracking_data, measurement_noise, timestamp, output)?;
+        let num_elements = tracking_data.shape()[0];
         self.data.geometry_history.push(GeometrySnapshot {
             timestamp: Time::from_unit::<Second>(timestamp),
-            positions: filtered_positions.clone(),
-            confidence: {
-                let scale = 1.0 / (1.0 + measurement_noise);
-                let mut arr = Array1::ones([num_elements]);
-                for x in arr.iter_mut() {
-                    *x *= scale;
-                }
-                arr
-            },
+            positions: output.clone(),
+            confidence: Array1::from_elem([num_elements], 1.0 / (1.0 + measurement_noise)),
         });
-
         self.last_calibration_time = timestamp;
-
-        Ok(filtered_positions)
+        Ok(())
     }
 
     /// Get calibration confidence from the last geometry snapshot.

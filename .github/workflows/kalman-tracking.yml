@@ -1,0 +1,67 @@
+name: Kalman tracking qualification
+
+on:
+  push:
+    branches: [codex/2329-shared-tracking]
+  pull_request:
+    paths:
+      - crates/kwavers-transducer/src/flexible/**
+      - crates/kwavers-transducer/Cargo.toml
+      - tools/tracking-qualification/**
+      - .github/workflows/kalman-tracking.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tracking:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: 1.97.0
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+        with:
+          shared-key: tracking-release
+      - name: Prepare pinned prepublication candidate for branch qualification only
+        if: github.event_name == 'push'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ryancinsight/tyche
+          ref: 26605bce1af17541bbf14aa7d08c2b78d3db59e7
+          path: .candidate/tyche
+          persist-credentials: false
+      - name: Check real tracking wrappers and build the allocation probe
+        shell: bash
+        run: |
+          set -euo pipefail
+          config=()
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            config=(--config "patch.crates-io.tyche-core.path='$PWD/.candidate/tyche/crates/tyche-core'")
+            cargo "${config[@]}" tree -p kwavers-transducer --depth 1 | grep -F "tyche-core v0.7.17 ("
+          else
+            cargo tree --locked -p kwavers-transducer --depth 1 | grep -E 'tyche-core v0\.7\.17$'
+            git diff --exit-code -- Cargo.lock
+          fi
+          cargo "${config[@]}" test --locked --release -p kwavers-transducer --lib kalman
+          mkdir -p crates/kwavers-transducer/examples
+          cp tools/tracking-qualification/src/main.rs crates/kwavers-transducer/examples/tracking_qualification.rs
+          cargo "${config[@]}" build --locked --release -p kwavers-transducer --example tracking_qualification
+      - name: Measure both APIs and check allocation and scaling budgets
+        run: |
+          target/release/examples/tracking_qualification owned
+          target/release/examples/tracking_qualification
+      - name: Compare every frame to an independent dense solver
+        run: |
+          python3 -m venv "$RUNNER_TEMP/oracle"
+          "$RUNNER_TEMP/oracle/bin/pip" install --only-binary=:all: numpy==2.3.5 scipy==1.17.0
+          "$RUNNER_TEMP/oracle/bin/python" tools/tracking-qualification/reference.py target/release/examples/tracking_qualification

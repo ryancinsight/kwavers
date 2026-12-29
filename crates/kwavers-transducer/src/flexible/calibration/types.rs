@@ -1,8 +1,9 @@
 //! Data types for flexible array calibration.
 
 use aequitas::systems::si::quantities::{Angle, Dimensionless, Length, Time};
-use leto::{Array1, Array2};
+use leto::Array2;
 use leto::{Array1 as NdArray1, Array2 as NdArray2};
+use tyche_core::uncertainty::kalman::{AxisCovariance, Motion};
 
 /// Calibration data storage
 #[derive(Debug, Clone)]
@@ -37,16 +38,11 @@ pub struct CalibrationQualityMetrics {
     pub confidence: Dimensionless<f64>,
 }
 
-/// Kalman filter state for position tracking
+/// All axes share an identical prior, noise and observation schedule.
+/// The spare buffer makes a failed frame atomic without per-frame state allocation.
 #[derive(Debug, Clone)]
 pub(super) struct KalmanState {
-    /// State estimate (positions and velocities)
-    pub(super) state: Array1<f64>,
-    /// Error covariance matrix
-    pub(super) covariance: Array2<f64>,
-    /// White acceleration-noise variance σ_a² \[m²/s⁴\]; the per-step
-    /// process noise is built from it and `dt`.
-    pub(super) accel_variance: f64,
-    /// Measurement noise covariance
-    pub(super) measurement_noise: Array2<f64>,
+    pub(super) tracks: Vec<Motion<f64, 3>>,
+    pub(super) spare: Vec<Motion<f64, 3>>,
+    pub(super) covariance: AxisCovariance<f64>,
 }
