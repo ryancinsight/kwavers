@@ -101,6 +101,6 @@ jobs:
         run: |
           cargo package -p kwavers-driver --no-verify
           python3 scripts/tests/driver_consumer/replay.py --cargo-test \
-            --archive target/package/kwavers-driver-0.7.0.crate \
+            --archive target/package/kwavers-driver-0.8.0.crate \
             --output "$RUNNER_TEMP/driver-results"
           cat "$RUNNER_TEMP/driver-results/results.json"
