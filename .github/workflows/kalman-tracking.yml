@@ -16,14 +16,24 @@ permissions:
 jobs:
   tracking:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     env:
+      CARGO_BUILD_JOBS: "2"
       OPENBLAS_NUM_THREADS: "1"
       OMP_NUM_THREADS: "1"
       CARGO_TARGET_DIR: ${{ github.workspace }}/target
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          persist-credentials: false
+          # The PR merge commit has the exact base as its first parent.
+          fetch-depth: 2
+      - name: Read the metric Theia consumer used for the interoperability test
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ryancinsight/theia
+          ref: 6b3d4ae167b16f2b4ad561a9bc0744b4f0f245bc
+          path: .tracking-theia
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
         with:
@@ -35,13 +45,29 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cargo tree --locked -p kwavers-transducer --depth 1 | grep -E 'tyche-core v0\.7\.17$'
+          cargo tree --locked -p kwavers-transducer --depth 1
+          python3 - <<'PYTHON'
+          import tomllib
+          packages = tomllib.load(open("Cargo.lock", "rb"))["package"]
+          consumer, = (p for p in packages if p["name"] == "kwavers-transducer")
+          for name, floor in [("tyche-core", (0,8,2)), ("horae-time", (0,10,2)), ("aequitas", (0,14,4))]:
+              match, = (p for p in packages if p["name"] == name and
+                        (name in consumer["dependencies"] or f"{name} {p['version']}" in consumer["dependencies"]) and
+                        tuple(map(int, p["version"].split("."))) >= floor)
+              assert match.get("source", "").startswith("registry+") and match.get("checksum"), match
+          PYTHON
+          cargo test --locked --release -p kwavers-transducer --doc process_external_tracking
           git diff --exit-code -- Cargo.lock
           cargo test --locked --release -p kwavers-transducer --lib kalman
           cargo test --locked --release -p kwavers-transducer --lib
           mkdir -p crates/kwavers-transducer/examples
           cp tools/tracking-qualification/src/main.rs crates/kwavers-transducer/examples/tracking_qualification.rs
-          cargo build --locked --release -p kwavers-transducer --example tracking_qualification
+          cargo build --locked --release -p kwavers-transducer --example tracking_qualification \
+            --message-format=json-render-diagnostics > "$RUNNER_TEMP/tracking.jsonl"
+      - name: Require valid callers, 21 E0308 rejections and identical Theia tracks
+        run: |
+          python3 tools/tracking-qualification/interop.py "$RUNNER_TEMP/tracking.jsonl" \
+            .tracking-theia/crates/theia-features/src/lib.rs
       - name: Measure both APIs and check allocation and scaling budgets
         run: |
           target/release/examples/tracking_qualification owned
@@ -51,3 +77,24 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/oracle"
           "$RUNNER_TEMP/oracle/bin/pip" install --only-binary=:all: numpy==2.3.5 scipy==1.17.0
           "$RUNNER_TEMP/oracle/bin/python" tools/tracking-qualification/reference.py target/release/examples/tracking_qualification
+      - name: Compare the PR with its base on the same runner
+        if: github.event_name == 'pull_request'
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          probe=target/release/examples/tracking_qualification
+          cp "$probe" "$RUNNER_TEMP/candidate"
+          git worktree add --detach "$RUNNER_TEMP/base" "$BASE_SHA"
+          (
+            cd "$RUNNER_TEMP/base"
+            mkdir -p crates/kwavers-transducer/examples
+            cp tools/tracking-qualification/src/main.rs crates/kwavers-transducer/examples/tracking_qualification.rs
+            cargo build --locked --release -p kwavers-transducer --example tracking_qualification
+          )
+          cp "$probe" "$RUNNER_TEMP/baseline"
+          "$RUNNER_TEMP/oracle/bin/python" tools/tracking-qualification/trace_parity.py \
+            "$RUNNER_TEMP/baseline" "$RUNNER_TEMP/candidate"
+          python3 tools/tracking-qualification/compare.py \
+            "$RUNNER_TEMP/baseline" "$RUNNER_TEMP/candidate" "$RUNNER_TEMP/trials"

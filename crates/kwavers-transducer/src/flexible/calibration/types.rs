@@ -1,9 +1,8 @@
 //! Data types for flexible array calibration.
 
-use aequitas::systems::si::quantities::{Angle, Dimensionless, Length, Time};
-use leto::Array2;
-use leto::{Array1 as NdArray1, Array2 as NdArray2};
-use tyche_core::uncertainty::kalman::{AxisCovariance, Motion};
+use super::{Dimensionless, Instant, Point};
+use aequitas_tracking::systems::si::quantities::{Angle, Length};
+use tyche_core::uncertainty::kalman::si::{AxisCovariance, Motion};
 
 /// Calibration data storage
 #[derive(Debug, Clone)]
@@ -13,18 +12,18 @@ pub struct CalibrationData {
     /// Calibration quality metrics
     pub quality_metrics: CalibrationQualityMetrics,
     /// Reference configuration
-    pub reference_geometry: Option<Array2<f64>>,
+    pub reference_geometry: Option<Vec<Point>>,
 }
 
 /// Geometry snapshot at a specific time
 #[derive(Debug, Clone)]
 pub struct GeometrySnapshot {
     /// Timestamp
-    pub timestamp: Time<f64>,
+    pub timestamp: Instant<f64>,
     /// Element positions [`n_elements` x 3]
-    pub positions: NdArray2<f64>,
+    pub positions: Vec<Point>,
     /// Confidence scores per element
-    pub confidence: NdArray1<f64>,
+    pub confidence: Vec<Dimensionless<f64>>,
 }
 
 /// Calibration quality metrics

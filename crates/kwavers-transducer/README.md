@@ -61,6 +61,41 @@ let mask = array.create_mask(&grid);
 assert!(mask.iter().any(|&w| w > 0.0));
 ```
 
+## Migrating flexible tracking from 8.x
+
+Import the tracking quantities from `flexible::calibration`. They share the
+Aequitas and Horae versions used by Tyche and Theia. A frame is a borrowed
+slice of absolute XYZ points in one calibrated coordinate system. Convert
+sensor units when decoding the frame, before entering the tracking loop.
+
+```rust
+use kwavers_transducer::flexible::calibration::{
+    CalibrationManager, Instant, Length, Position, Time, units::{Millimeter, Millisecond},
+};
+let origin = Position::from_base(0.0_f64);
+let points = [[origin + Length::from_unit::<Millimeter>(12.0), origin, origin]];
+let sigma = Length::from_unit::<Millimeter>(0.1);
+let at = Instant::new(Time::from_unit::<Millisecond>(10.0)).expect("finite time");
+let mut manager = CalibrationManager::new();
+let mut output = [[origin; 3]];
+manager.process_external_tracking_into(&points, sigma, at, &mut output).expect("frame");
+assert_eq!(manager.data().geometry_history[0].timestamp, at);
+```
+
+Pass the same point slice and instant to `FlexibleTransducerArray::update_geometry`.
+The first manager sample at zero observes the prior. Later samples must advance
+on the same clock. The filter assumes synchronous observations with identical
+isotropic noise and independent tracks. Use separate filters for missed
+observations or different noise schedules. Correlated measurements require
+a different covariance model.
+
+The owned API returns a vector of points. The reuse API writes a caller slice
+only after validating every track. Both retain an independent history with
+32 bytes of payload per element per successful frame. Clear or drain history
+according to the application's retention policy. Clearing history does not
+reset the filter clock. Confidence is a dimensionless heuristic
+`1 / (1 + σ / 1 m)`. It is independent of the Kalman gain.
+
 ## Documentation
 
 - API reference: <https://docs.rs/kwavers-transducer>

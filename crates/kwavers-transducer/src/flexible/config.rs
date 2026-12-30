@@ -3,10 +3,11 @@
 //! This module defines the configuration structures and enums for flexible
 //! transducer arrays, following SSOT and SOLID principles.
 
+use super::calibration::{units::Second, Length as TrackingLength, Time};
 use aequitas::systems::si::quantities::{
-    Dimensionless, Frequency, Length, MagneticFluxDensity, Pressure, SpringStiffness, Time,
+    Dimensionless, Frequency, Length, MagneticFluxDensity, Pressure, SpringStiffness,
 };
-use aequitas::systems::si::units::{Hertz, Meter, Pascal, Second};
+use aequitas::systems::si::units::{Hertz, Meter, Pascal};
 use kwavers_core::constants::numerical::MHZ_TO_HZ;
 use serde::{Deserialize, Serialize};
 
@@ -93,7 +94,7 @@ pub enum CalibrationMethod {
         /// Tracking system configuration.
         tracking_system: TrackingSystem,
         /// Estimated position measurement noise (1-σ).
-        measurement_noise: Length<f64>,
+        measurement_noise: TrackingLength<f64>,
     },
     /// Image-based calibration.
     ImageBased {

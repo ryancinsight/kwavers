@@ -1,8 +1,8 @@
 //! Acoustic peak detection and quality metric helpers for [`CalibrationManager`].
 
 use super::CalibrationManager;
-use aequitas::systems::si::quantities::{Angle, Dimensionless, Length};
-use aequitas::systems::si::units::{Meter, Radian};
+use aequitas_tracking::systems::si::quantities::{Angle, Dimensionless, Length};
+use aequitas_tracking::systems::si::units::{Meter, Radian};
 use kwavers_core::error::KwaversResult;
 use kwavers_grid::Grid;
 use kwavers_math::geometry::distance3;

@@ -24,7 +24,7 @@ asclepius = { workspace = true }
 kwavers-core = { path = "../kwavers-core", features = ["channels", "registration"], version = "6.1.0" }
 kwavers-math = { path = "../kwavers-math", version = "6.0.0" }
 kwavers-grid = { path = "../kwavers-grid", version = "6.0.0" }
-kwavers-transducer = { path = "../kwavers-transducer", version = "8.0.0" }
+kwavers-transducer = { path = "../kwavers-transducer", version = "9.0.0" }
 kwavers-receiver = { path = "../kwavers-receiver", version = "6.2.0" }
 kwavers-source = { path = "../kwavers-source", version = "7.0.0" }
 kwavers-boundary = { path = "../kwavers-boundary", version = "6.0.0" }

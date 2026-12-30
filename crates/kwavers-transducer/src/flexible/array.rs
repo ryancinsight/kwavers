@@ -7,16 +7,19 @@ use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_grid::Grid;
 use kwavers_signal::Signal;
 use kwavers_source::Source;
-use leto::{Array3, ArrayView2};
+use leto::Array3;
 use std::sync::Arc;
 
-use super::calibration::CalibrationManager;
+use super::calibration::{
+    calibration_epoch, CalibrationManager, Dimensionless as Score, Instant,
+    Length as TrackingLength, Point,
+};
 use super::config::{CalibrationMethod, FlexibilityModel, FlexibleTransducerConfig};
 use super::geometry::{DeformationState, GeometryState};
 use aequitas::systems::si::quantities::{
     Dimensionless, EnergyPerVolume, Length, Pressure, Time, Velocity,
 };
-use aequitas::systems::si::units::{Meter, NewtonPerMeter, Pascal, Second};
+use aequitas::systems::si::units::{Meter, NewtonPerMeter, Pascal};
 use kwavers_math::geometry::{dot3, unit3};
 
 /// Flexible transducer array with real-time geometry tracking
@@ -31,7 +34,7 @@ pub struct FlexibleTransducerArray {
     /// Signal generator
     signal: Arc<dyn Signal>,
     /// Last update timestamp
-    last_update_time: Time<f64>,
+    last_update_time: Instant<f64>,
 }
 
 impl FlexibleTransducerArray {
@@ -49,7 +52,7 @@ impl FlexibleTransducerArray {
             geometry_state,
             calibration_processor,
             signal,
-            last_update_time: Time::from_unit::<Second>(0.0),
+            last_update_time: calibration_epoch(),
         })
     }
 
@@ -59,56 +62,52 @@ impl FlexibleTransducerArray {
     ///
     pub fn update_geometry(
         &mut self,
-        measurement_data: ArrayView2<f64>,
-        timestamp: Time<f64>,
+        measurement_data: &[Point],
+        timestamp: Instant<f64>,
     ) -> KwaversResult<()> {
-        let measurement_data = leto::Array2::try_from(measurement_data.to_contiguous())
-            .map_err(|err| KwaversError::Shape(err.to_string()))?;
-        // Process calibration based on configured method
         let noise = match &self.config.calibration_method {
             CalibrationMethod::SelfCalibration {
-                reference_reflectors: _,
                 calibration_interval,
-                // Scalar extraction at the timestamp boundary: `calibration_interval` is typed Time.
-            } if timestamp.in_unit::<Second>() - self.last_update_time.in_unit::<Second>()
-                > calibration_interval.in_unit::<Second>() =>
-            {
-                // For 2D measurement data, we use external tracking instead of self-calibration
-                // Self-calibration requires 3D pressure field data
-                // Measurement noise level based on typical ultrasound tracking accuracy
-                // Reference: Mercier et al. (2012) IEEE Trans. Ultrason. Ferroelectr. Freq. Control
-                // 1mm position uncertainty as a typed length; scalar extraction
-                // at the Kalman-filter boundary below.
-                const TRACKING_NOISE_LEVEL: Length<f64> = Length::from_base(1e-3);
-                TRACKING_NOISE_LEVEL.in_unit::<Meter>()
+                ..
+            } => {
+                // The 2-D fallback is active only strictly after the configured interval.
+                let elapsed = timestamp.into_time() - self.last_update_time.into_time();
+                if !calibration_interval.as_base().is_finite()
+                    || *calibration_interval < super::calibration::Time::from_base(0.0)
+                {
+                    return Err(KwaversError::InvalidInput(
+                        "invalid calibration interval".to_owned(),
+                    ));
+                }
+                if elapsed <= *calibration_interval {
+                    return Ok(());
+                }
+                TrackingLength::from_base(1e-3)
             }
             CalibrationMethod::ExternalTracking {
-                tracking_system: _,
-                measurement_noise,
-            } => {
-                // In real implementation, would interface with tracking system.
-                // Scalar extraction at the process boundary: noise level in metres.
-                measurement_noise.in_unit::<Meter>()
-            }
-            _ => {
-                // Other calibration methods would be implemented here
-                return Ok(());
-            }
+                measurement_noise, ..
+            } => *measurement_noise,
+            _ => return Ok(()),
         };
-
-        let expected = [self.config.num_elements, 3];
-        if measurement_data.shape() != expected {
+        if measurement_data.len() != self.config.num_elements {
             return Err(KwaversError::Shape(format!(
-                "expected tracking data {expected:?}, got {:?}",
-                measurement_data.shape()
+                "expected {} tracking points, got {}",
+                self.config.num_elements,
+                measurement_data.len()
             )));
         }
-        self.calibration_processor.process_external_tracking_into(
-            &measurement_data,
-            noise,
-            timestamp.in_unit::<Second>(),
-            &mut self.geometry_state.element_positions,
-        )?;
+        let frame =
+            self.calibration_processor
+                .track_snapshot(measurement_data, noise, timestamp)?;
+        // The only dense boundary. Write validated positions straight into the existing mesh.
+        for (i, row) in frame.positions.iter().enumerate() {
+            for (j, coordinate) in row.iter().enumerate() {
+                self.geometry_state.element_positions[[i, j]] = coordinate.into_base();
+            }
+        }
+        self.geometry_state
+            .position_confidence
+            .copy_from_slice(&frame.confidence);
         self.geometry_state.element_normals = Self::calculate_normals(
             &self.geometry_state.element_positions,
             &self.geometry_state.element_normals,
@@ -311,7 +310,7 @@ impl FlexibleTransducerArray {
 
     /// Get calibration confidence
     #[must_use]
-    pub fn calibration_confidence(&self) -> Dimensionless<f64> {
+    pub fn calibration_confidence(&self) -> Score<f64> {
         self.calibration_processor.get_confidence()
     }
 

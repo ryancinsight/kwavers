@@ -1,5 +1,6 @@
 //! Tests for [`FlexibleTransducerArray`](super::FlexibleTransducerArray).
 
+use super::super::calibration::{Position, Time as Elapsed};
 use super::*;
 use kwavers_signal::NullSignal;
 
@@ -127,7 +128,7 @@ fn s_shaped_array_normals_stay_continuous_through_update_geometry() {
                 marker_positions: Vec::new(),
                 camera_count: 1,
             },
-            measurement_noise: Length::from_unit::<Meter>(1e-6),
+            measurement_noise: TrackingLength::from_base(1e-6),
         },
         ..FlexibleTransducerConfig::default()
     };
@@ -148,8 +149,11 @@ fn s_shaped_array_normals_stay_continuous_through_update_geometry() {
             .collect();
         array
             .update_geometry(
-                rows_to_array(&rows).view(),
-                Time::from_unit::<Second>(0.01 * f64::from(step)),
+                &rows
+                    .iter()
+                    .map(|row| row.map(Position::from_base))
+                    .collect::<Vec<_>>(),
+                Instant::new(Elapsed::from_base(0.01 * f64::from(step))).expect("finite time"),
             )
             .expect("tracking update");
         let state = array.geometry_state();
@@ -188,4 +192,27 @@ fn s_shaped_array_normals_stay_continuous_through_update_geometry() {
         }
         previous = normals.clone();
     }
+}
+
+#[test]
+fn kalman_interval_and_geometry_use_the_same_clock() {
+    let mut array =
+        FlexibleTransducerArray::new(FlexibleTransducerConfig::default(), Arc::new(NullSignal))
+            .expect("array");
+    let frame = vec![[Position::from_base(0.0); 3]; array.config.num_elements];
+    let at = |t| Instant::new(Elapsed::from_base(t)).expect("finite");
+    array
+        .update_geometry(&frame, at(1.0))
+        .expect("at threshold");
+    assert_eq!(array.geometry_state.timestamp, calibration_epoch());
+    array.update_geometry(&frame, at(1.25)).expect("due");
+    assert_eq!(array.geometry_state.timestamp, at(1.25));
+    assert_eq!(
+        array.geometry_state.position_confidence,
+        array.calibration_processor.data.geometry_history[0].confidence
+    );
+    array
+        .update_geometry(&frame, at(2.25))
+        .expect("at next threshold");
+    assert_eq!(array.last_update_time, at(1.25));
 }

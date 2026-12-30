@@ -1,8 +1,8 @@
 //! Calibration manager for flexible transducer arrays.
 
 use super::types::{CalibrationData, CalibrationQualityMetrics, GeometrySnapshot, KalmanState};
-use aequitas::systems::si::quantities::{Dimensionless, Length, Time};
-use aequitas::systems::si::units::{Meter, Second};
+use super::{calibration_epoch, Dimensionless, Instant, Length, Point, Position};
+use aequitas_tracking::systems::si::units::Meter;
 use kwavers_core::error::KwaversResult;
 use kwavers_grid::Grid;
 use leto::{Array1, Array2, Array3};
@@ -19,7 +19,7 @@ pub struct CalibrationManager {
     /// Kalman filter state for tracking
     pub(super) kalman_state: Option<KalmanState>,
     /// Last calibration timestamp
-    pub(super) last_calibration_time: f64,
+    pub(super) last_calibration_time: Instant<f64>,
 }
 
 impl Default for CalibrationManager {
@@ -37,15 +37,14 @@ impl CalibrationManager {
                 geometry_history: Vec::new(),
                 quality_metrics: CalibrationQualityMetrics {
                     position_uncertainty: Length::from_unit::<Meter>(1e-3),
-                    orientation_uncertainty: aequitas::systems::si::quantities::Angle::from_base(
-                        1e-2,
-                    ),
+                    orientation_uncertainty:
+                        aequitas_tracking::systems::si::quantities::Angle::from_base(1e-2),
                     confidence: Dimensionless::from_base(0.0),
                 },
                 reference_geometry: None,
             },
             kalman_state: None,
-            last_calibration_time: 0.0,
+            last_calibration_time: calibration_epoch(),
         }
     }
 
@@ -91,7 +90,12 @@ impl CalibrationManager {
         let correspondences = Self::match_reflectors(&peaks, known_reflectors)?;
         let positions = Self::estimate_positions(&correspondences, known_reflectors)?;
 
-        self.data.reference_geometry = Some(positions.clone());
+        // Acoustic QR and the mesh use dense SI metres (ADR 070).
+        self.data.reference_geometry = Some(
+            (0..positions.shape()[0])
+                .map(|i| core::array::from_fn(|j| Position::from_base(positions[[i, j]])))
+                .collect(),
+        );
         self.update_quality_metrics(&positions, &correspondences);
 
         Ok(positions)
@@ -167,63 +171,98 @@ impl CalibrationManager {
     /// Rejects malformed or non-finite data, changes in element count,
     /// invalid noise, negative or non-increasing times, and numerical failures.
     /// A rejected frame leaves the estimate, history and clock unchanged.
+    ///
+    /// A duration cannot substitute for the acquisition instant.
+    /// ```compile_fail,E0308
+    /// use kwavers_transducer::flexible::calibration::*;
+    /// fn bad(m: &mut CalibrationManager, z: &[Point], s: Length<f64>, dt: Time<f64>) {
+    ///     let _ = m.process_external_tracking(z, s, dt);
+    /// }
+    /// ```
+    /// ```compile_fail,E0308
+    /// use kwavers_transducer::flexible::calibration::*;
+    /// fn bad(m: &mut CalibrationManager, z: &[Point], s: Length<f64>, t: Instant<f64>) {
+    ///     let _ = m.process_external_tracking(z, t, s);
+    /// }
+    /// ```
+    /// ```compile_fail,E0308
+    /// use kwavers_transducer::flexible::calibration::*;
+    /// fn bad(m: &mut CalibrationManager, z: &[[Length<f64>; 3]], s: Length<f64>, t: Instant<f64>) {
+    ///     let _ = m.process_external_tracking(z, s, t);
+    /// }
+    /// ```
     pub fn process_external_tracking(
         &mut self,
-        tracking_data: &Array2<f64>,
-        measurement_noise: f64,
-        timestamp: f64,
-    ) -> KwaversResult<Array2<f64>> {
-        let mut output = Array2::zeros(tracking_data.shape());
-        self.process_external_tracking_into(
-            tracking_data,
-            measurement_noise,
-            timestamp,
-            &mut output,
-        )?;
-        Ok(output)
+        tracking_data: &[Point],
+        measurement_noise: Length<f64>,
+        timestamp: Instant<f64>,
+    ) -> KwaversResult<Vec<Point>> {
+        Ok(self
+            .track_snapshot(tracking_data, measurement_noise, timestamp)?
+            .positions
+            .clone())
     }
 
-    /// Track a synchronous frame using caller-owned position storage.
-    ///
-    /// The manager appends an independent history snapshot on success.
-    /// A failed update leaves the output and the committed estimate untouched.
+    /// Track into caller-owned storage. Rejection leaves output and prior untouched.
     ///
     /// # Errors
-    /// As for [`Self::process_external_tracking`]. The output shape must match the input.
+    /// As for [`Self::process_external_tracking`]. Input and output lengths must agree.
     pub fn process_external_tracking_into(
         &mut self,
-        tracking_data: &Array2<f64>,
-        measurement_noise: f64,
-        timestamp: f64,
-        output: &mut Array2<f64>,
+        tracking_data: &[Point],
+        measurement_noise: Length<f64>,
+        timestamp: Instant<f64>,
+        output: &mut [Point],
     ) -> KwaversResult<()> {
-        if output.shape() != tracking_data.shape() {
+        if output.len() != tracking_data.len() {
             return Err(kwavers_core::error::KwaversError::Shape(
                 "tracking output shape mismatch".to_owned(),
             ));
         }
-        self.kalman_filter_update(tracking_data, measurement_noise, timestamp, output)?;
-        let num_elements = tracking_data.shape()[0];
-        self.data.geometry_history.push(GeometrySnapshot {
-            timestamp: Time::from_unit::<Second>(timestamp),
-            positions: output.clone(),
-            confidence: Array1::from_elem([num_elements], 1.0 / (1.0 + measurement_noise)),
-        });
-        self.last_calibration_time = timestamp;
+        let frame = self.track_snapshot(tracking_data, measurement_noise, timestamp)?;
+        output.copy_from_slice(&frame.positions);
         Ok(())
     }
 
-    /// Get calibration confidence from the last geometry snapshot.
+    // The array can consume this independent snapshot directly into its SI mesh.
+    pub(in crate::flexible) fn track_snapshot(
+        &mut self,
+        tracking_data: &[Point],
+        measurement_noise: Length<f64>,
+        timestamp: Instant<f64>,
+    ) -> KwaversResult<&GeometrySnapshot> {
+        let positions = self.kalman_filter_update(tracking_data, measurement_noise, timestamp)?;
+        // Preserve the original metre-based score. It is not a probability.
+        const REFERENCE: Length<f64> = Length::from_base(1.0);
+        let ratio: Dimensionless<f64> = measurement_noise / REFERENCE;
+        let one = Dimensionless::from_base(1.0);
+        let confidence = one / (one + ratio);
+        self.data.geometry_history.push(GeometrySnapshot {
+            timestamp,
+            positions,
+            confidence: vec![confidence; tracking_data.len()],
+        });
+        self.last_calibration_time = timestamp;
+        Ok(self
+            .data
+            .geometry_history
+            .last()
+            .expect("just appended a snapshot"))
+    }
+
+    /// Mean confidence of the most recent snapshot, or zero without observations.
     #[must_use]
     pub fn get_confidence(&self) -> Dimensionless<f64> {
-        if let Some(last_snapshot) = self.data.geometry_history.last() {
-            {
-                let c = &last_snapshot.confidence;
-                Dimensionless::from_base(c.iter().sum::<f64>() / c.shape()[0] as f64)
-            }
-        } else {
-            Dimensionless::from_base(0.0)
-        }
+        let Some(frame) = self
+            .data
+            .geometry_history
+            .last()
+            .filter(|s| !s.confidence.is_empty())
+        else {
+            return Dimensionless::from_base(0.0);
+        };
+        let sum = frame.confidence.iter().map(|x| x.into_base()).sum::<f64>();
+        Dimensionless::from_base(sum / frame.confidence.len() as f64)
     }
 
     /// Borrow calibration data.

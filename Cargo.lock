@@ -105,6 +105,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "01a9056974be1a07c31c70e1dc112e510618acc9bf03ed5232537091709d2013"
 dependencies = [
  "eunomia 0.14.1",
+ "serde",
  "typenum",
 ]
 
@@ -1310,7 +1311,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1dca08ffb048a322b0f9576f6c288a0ac53d83daf94b27a140170701fc831283"
 dependencies = [
  "aequitas 0.14.4",
- "tyche-core 0.8.1",
+ "tyche-core 0.8.2",
 ]
 
 [[package]]
@@ -1698,7 +1699,7 @@ dependencies = [
  "slotmap",
  "thiserror 2.0.21",
  "tracing",
- "tyche-core 0.8.1",
+ "tyche-core 0.8.2",
 ]
 
 [[package]]
@@ -2029,6 +2030,16 @@ checksum = "fbe6cf53dba3b6524581c792ef625e83960986af6a532cee2242da2764e8e32f"
 dependencies = [
  "aequitas 0.5.0",
  "eunomia 0.12.1",
+]
+
+[[package]]
+name = "horae-time"
+version = "0.10.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1006da67dd71f4cd618de0644b35eff7bd2d373f0ac28053d5b52a50d9383b65"
+dependencies = [
+ "aequitas 0.14.4",
+ "eunomia 0.14.1",
 ]
 
 [[package]]
@@ -3038,7 +3049,7 @@ dependencies = [
  "asclepius",
  "consus-npy",
  "eunomia 0.12.1",
- "horae-time",
+ "horae-time 0.4.0",
  "hyperion-photon-mc",
  "hyperion-transport",
  "kwavers-core",
@@ -3279,10 +3290,12 @@ dependencies = [
 
 [[package]]
 name = "kwavers-transducer"
-version = "8.0.0"
+version = "9.0.0"
 dependencies = [
+ "aequitas 0.14.4",
  "aequitas 0.5.0",
  "eunomia 0.12.1",
+ "horae-time 0.10.2",
  "kwavers-core",
  "kwavers-field",
  "kwavers-grid",
@@ -3296,7 +3309,7 @@ dependencies = [
  "log",
  "moirai-parallel",
  "serde",
- "tyche-core 0.7.17",
+ "tyche-core 0.8.2",
 ]
 
 [[package]]
@@ -6379,19 +6392,11 @@ dependencies = [
 
 [[package]]
 name = "tyche-core"
-version = "0.7.17"
+version = "0.8.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0e781c97a57017234a71c33e8b64dd6d16a34b7bb72dc66b68af9be0b212ce9c"
+checksum = "6eab8f69a84e021d38d2c2c8364d7b498bb146ed1bea658c4f63c92d943559e9"
 dependencies = [
- "eunomia 0.13.17",
-]
-
-[[package]]
-name = "tyche-core"
-version = "0.8.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c4bc1ce8f6e06a8263b6379805182e3fe7440b09b681ef4d65a7e47053acddda"
-dependencies = [
+ "aequitas 0.14.4",
  "eunomia 0.14.1",
 ]
 

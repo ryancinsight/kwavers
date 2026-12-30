@@ -1,6 +1,6 @@
 [package]
 name = "kwavers-transducer"
-version = "8.0.0"
+version = "9.0.0"
 publish = true
 edition = "2021"
 authors = ["Ryan Clanton PhD <ryanclanton@outlook.com>"]
@@ -21,7 +21,10 @@ kwavers-source = { path = "../kwavers-source", version = "7.0.0" }
 kwavers-receiver = { path = "../kwavers-receiver", version = "6.2.0" }
 leto = { workspace = true }
 leto-ops = { workspace = true }
-tyche-core = { version = "0.7.17", default-features = false }
+# The tracking ABI matches Horae and Tyche. Other transducer APIs still use workspace units.
+aequitas-tracking = { package = "aequitas", version = "0.14.4", default-features = false, features = ["serde"] }
+horae-time = { version = "0.10.2", default-features = false }
+tyche-core = { version = "0.8.2", default-features = false, features = ["aequitas"] }
 moirai-parallel = { workspace = true }
 serde = { version = "1.0", features = ["derive"] }
 log = "0.4"
