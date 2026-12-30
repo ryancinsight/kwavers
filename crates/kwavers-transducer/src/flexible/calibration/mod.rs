@@ -20,6 +20,10 @@ pub use horae::time::Instant;
 pub type Point = [Position<f64>; 3];
 
 /// The prior is defined at zero seconds on the calibration clock.
+///
+/// # Panics
+/// Panics only if Horae rejects the fixed finite instant at zero seconds,
+/// which its constructor guarantees to accept. No caller input is involved.
 #[must_use]
 pub fn calibration_epoch() -> Instant<f64> {
     Instant::new(Time::from_base(0.0)).expect("zero is a finite instant")
