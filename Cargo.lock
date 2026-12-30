@@ -1293,44 +1293,44 @@ checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
 
 [[package]]
 name = "electra-ac"
-version = "0.12.6"
+version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6219ad9316a54e58d00d439166299a6f4aa5ec4333dff094a1886f95e89f8b61"
+checksum = "df6e84efe2a78e6de38c27107665bc712c2080f55b84a94d808627cbab21b946"
 dependencies = [
  "aequitas 0.14.4",
  "electra-network",
- "eunomia 0.13.17",
- "proteus-mat 0.8.1",
+ "eunomia 0.14.1",
+ "proteus-mat 0.8.4",
 ]
 
 [[package]]
 name = "electra-board"
-version = "0.11.0"
+version = "0.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "db035856ddfe1554200f4698e0ea191b24919d5ea5ab049a712fd2f0cbe3473d"
+checksum = "1dca08ffb048a322b0f9576f6c288a0ac53d83daf94b27a140170701fc831283"
 dependencies = [
  "aequitas 0.14.4",
- "tyche-core 0.7.17",
+ "tyche-core 0.8.1",
 ]
 
 [[package]]
 name = "electra-board-field"
-version = "0.14.0"
+version = "0.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "72d6748ae95567335ef1083ca131667723f1ba48897a48e638ee40075a0420c2"
+checksum = "52b3bc82aa668d709c554e35ed43c757dcf6e2ad80783417442e4d379d02096e"
 dependencies = [
  "aequitas 0.14.4",
  "electra-ac",
  "electra-board",
  "electra-network",
- "proteus-mat 0.8.1",
+ "proteus-mat 0.8.4",
 ]
 
 [[package]]
 name = "electra-network"
-version = "0.12.1"
+version = "0.12.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "43505b6d9eed6ecdbf78efdab27d49824d4be5b024c7607478d5aea6351429c2"
+checksum = "1868bc6a06f61eeadc596a7c58e5ad429f6d3c78fd535084414a8b13f1fcd8d9"
 dependencies = [
  "aequitas 0.14.4",
 ]
@@ -4589,12 +4589,12 @@ dependencies = [
 
 [[package]]
 name = "proteus-mat"
-version = "0.8.1"
+version = "0.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1d81b96a805efb9185b0799b02b1c46c34612141c0981143e4b4646248c0325b"
+checksum = "a6749ec484704c7ac06192bcdb5eaf1d29fe8d47fcce66ce730a807b5390fcfa"
 dependencies = [
  "aequitas 0.14.4",
- "eunomia 0.13.17",
+ "eunomia 0.14.1",
 ]
 
 [[package]]

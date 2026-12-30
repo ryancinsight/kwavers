@@ -15,18 +15,18 @@ exclude = ["/docs/datasheets/", "/docs/renders/"]
 authors = ["Ryan Clanton <ryanclanton@outlook.com>"]
 
 [dependencies]
-electra-board = "0.11.0"
-electra-board-field = "0.14.0"
+electra-board = "0.12.0"
+electra-board-field = "0.15.0"
 electra-schematic = "0.9.23"
-electra-ac = "0.12.6"
-electra-network = "0.12.1"
+electra-ac = "0.13.0"
+electra-network = "0.12.2"
 aequitas = { workspace = true }
-aequitas_014 = { package = "aequitas", version = "0.14.0", default-features = false }
+aequitas_014 = { package = "aequitas", version = "0.14.4", default-features = false }
 eunomia = { workspace = true }
 tyche-core = { workspace = true }
 thiserror = "1"
 serde_json = { workspace = true, optional = true }
-kwavers-transducer = { path = "../kwavers-transducer", optional = true, version = "8.0.0" }
+kwavers-transducer = { path = "../kwavers-transducer", optional = true, version = ">=6.0.0, <9.0.0" }
 
 [features]
 default = ["io"]
