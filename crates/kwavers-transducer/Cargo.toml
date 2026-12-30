@@ -1,6 +1,6 @@
 [package]
 name = "kwavers-transducer"
-version = "7.1.0"
+version = "8.0.0"
 publish = true
 edition = "2021"
 authors = ["Ryan Clanton PhD <ryanclanton@outlook.com>"]
@@ -17,8 +17,8 @@ kwavers-grid = { path = "../kwavers-grid", version = "6.0.0" }
 kwavers-signal = { path = "../kwavers-signal", version = "6.1.0" }
 kwavers-field = { path = "../kwavers-field", version = "6.0.0" }
 kwavers-medium = { path = "../kwavers-medium", version = "7.0.0" }
-kwavers-source = { path = "../kwavers-source", version = "6.0.0" }
-kwavers-receiver = { path = "../kwavers-receiver", version = "6.1.0" }
+kwavers-source = { path = "../kwavers-source", version = "7.0.0" }
+kwavers-receiver = { path = "../kwavers-receiver", version = "6.2.0" }
 leto = { workspace = true }
 leto-ops = { workspace = true }
 tyche-core = { version = "0.7.17", default-features = false }
