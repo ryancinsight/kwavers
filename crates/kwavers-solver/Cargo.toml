@@ -42,6 +42,8 @@ bitflags = "2.4"
 parking_lot = "0.12"
 tracing = { version = "0.1", features = ["attributes"] }
 apollo = { workspace = true }
+complex-bessel = "0.6.0"
+libm = "0.2.16"
 athena-core = { workspace = true }
 athena-leto = { workspace = true }
 athena-core-complex = { workspace = true }

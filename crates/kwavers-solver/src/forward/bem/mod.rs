@@ -63,6 +63,7 @@ pub mod green;
 mod hypersingular;
 mod integrals;
 pub mod kernels;
+pub mod planar;
 pub mod quadrature;
 mod sauter_schwab;
 mod sauter_schwab_graded;
