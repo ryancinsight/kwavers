@@ -118,3 +118,17 @@ runs on an otherwise idle machine to establish release performance.
 - [NIST DLMF §10.23(ii)](https://dlmf.nist.gov/10.23#ii), in particular
   Graf's addition theorem, and [§10.6](https://dlmf.nist.gov/10.6) for
   cylindrical-function derivatives.
+
+## Optional reuse near the plane
+
+For repeated right-hand sides, call `plan.with_image_cache(max_bytes)`
+before the first solve. The method consumes the geometry-bound plan. It
+caches only the direct image contribution between neighboring cells in
+the bottom row. Point pairs use reciprocity during setup. Oriented panel
+pairs are evaluated in both directions. If the coefficient budget or
+the limit of eight coefficients per unknown would be exceeded, the
+streaming implementation remains active. `image_bytes()` reports the
+retained coefficient capacity. Allow one additional vector descriptor
+per bottom cell. This cache does not retain any right-hand side or
+alter the free-space near field. Measure preparation separately from
+reuse with the ignored `cache_cost` test.

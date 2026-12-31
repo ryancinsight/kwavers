@@ -242,3 +242,60 @@ fn impedance_scale() {
     assert!(norm.is_finite() && norm > 0.);
     eprintln!("n={n} k=10 eta=2 setup={setup:.6} apply={secs:.6} norm={norm:e}");
 }
+
+#[test]
+fn cache_budget_and_orientation() {
+    // Include first and last cells, empty cells and a nonsymmetric panel trace.
+    let m = Medium::new(10., Some(2.)).unwrap();
+    let edges: Vec<_> = [0.04, 0.12, 0.26, 0.79, 0.96]
+        .into_iter()
+        .enumerate()
+        .map(|(j, x)| Segment::new([x, 0.15], [x + 0.01, 0.15 + 0.002 * j as f64]).unwrap())
+        .collect();
+    let plan = Wideband::panels(m, edges, 1., 1e-6)
+        .unwrap()
+        .with_image_cache(1)
+        .unwrap();
+    assert_eq!(plan.image_bytes(), 0);
+    let (_, q) = cloud(5);
+    let mut expected = vec![C::ZERO; 5];
+    plan.apply(&q, &mut expected).unwrap();
+    let plan = plan.with_image_cache(1024).unwrap();
+    assert!((1..=1024).contains(&plan.image_bytes()));
+    let mut actual = vec![C::ZERO; 5];
+    plan.apply(&q, &mut actual).unwrap();
+    assert!(relative(&actual, &expected) < 1e-13);
+}
+
+#[test]
+#[ignore = "streamed versus reusable near-image coefficients"]
+fn cache_cost() {
+    let n = 4096;
+    let (points, q) = cloud(n);
+    let m = Medium::new(10., Some(2.)).unwrap();
+    let plan = Wideband::points(m, points, 1., 1e-5).unwrap();
+    let mut expected = vec![C::ZERO; n];
+    let mut actual = vec![C::ZERO; n];
+    let t = Instant::now();
+    plan.apply(&q, &mut expected).unwrap();
+    let streamed = t.elapsed().as_secs_f64();
+    let t = Instant::now();
+    let plan = plan.with_image_cache(n * 128).unwrap();
+    let setup = t.elapsed().as_secs_f64();
+    assert!((1..=n * 128).contains(&plan.image_bytes()));
+    let mut times = [0.; 3];
+    for dt in &mut times {
+        let t = Instant::now();
+        plan.apply(&q, &mut actual).unwrap();
+        *dt = t.elapsed().as_secs_f64();
+    }
+    let err = relative(&actual, &expected);
+    eprintln!("cache n={n} streamed={streamed:.6} setup={setup:.6} cached={times:?} bytes={} relative={err:e}",plan.image_bytes());
+    assert!(err < 1e-11);
+    let q: Vec<_> = q.iter().map(|&z| -z).collect();
+    plan.apply(&q, &mut actual).unwrap();
+    for z in &mut actual {
+        *z = -*z;
+    }
+    assert!(relative(&actual, &expected) < 1e-11);
+}

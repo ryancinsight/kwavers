@@ -16,6 +16,7 @@ pub struct Wideband {
     segments: Option<Vec<Segment>>,
     bins: Vec<Vec<usize>>,
     rule: UnitGaussLegendre,
+    image_cache: Vec<Vec<Z>>,
     levels: RefCell<Vec<Level>>,
 }
 
@@ -107,8 +108,82 @@ impl Wideband {
             segments,
             bins,
             rule,
+            image_cache: Vec::new(),
             levels: RefCell::new(levels),
         })
+    }
+
+    /// Prepare repeated applications by retaining only the direct image
+    /// coefficients of adjacent bottom cells. A plan without an interface
+    /// or with insufficient budget keeps the streaming path. The coefficient
+    /// cap is also bounded by eight entries per unknown over the entire plan.
+    /// Metadata adds one Vec descriptor per bottom cell.
+    pub fn with_image_cache(mut self, max_bytes: usize) -> Result<Self, &'static str> {
+        if self.medium.eta.is_none() || !self.image_cache.is_empty() {
+            return Ok(self);
+        }
+        let side = self.levels.get_mut().last().ok_or("empty tree")?.side;
+        let mut remaining =
+            (max_bytes / std::mem::size_of::<Z>()).min(self.points.len().saturating_mul(8));
+        let mut cache = Vec::with_capacity(side);
+        for a in 0..side {
+            let count: usize = self.bins[a.saturating_sub(1)..=(a + 1).min(side - 1)]
+                .iter()
+                .map(Vec::len)
+                .sum();
+            let len = self.bins[a]
+                .len()
+                .checked_mul(count)
+                .ok_or("image block overflow")?;
+            if len > remaining {
+                return Ok(self);
+            }
+            remaining -= len;
+            let mut values = Vec::new();
+            values
+                .try_reserve_exact(len)
+                .map_err(|_| "image cache allocation")?;
+            cache.push(values);
+        }
+        for a in 0..side {
+            for (i, &target) in self.bins[a].iter().enumerate() {
+                let x = self.points[target];
+                for b in a.saturating_sub(1)..=(a + 1).min(side - 1) {
+                    for (j, &source) in self.bins[b].iter().enumerate() {
+                        let z = if let Some(edges) = &self.segments {
+                            // Source normals break point-pair reciprocity.
+                            edges[source].integrate(x, self.medium, true, &self.rule)?
+                        } else if b < a || (a == b && j < i) {
+                            // The transposed row was computed earlier.
+                            let left = if b == 0 { 0 } else { self.bins[b - 1].len() };
+                            let middle = self.bins[b].len();
+                            let right = if b + 1 == side {
+                                0
+                            } else {
+                                self.bins[b + 1].len()
+                            };
+                            cache[b][j * (left + middle + right)
+                                + left
+                                + if a == b { i } else { middle + i }]
+                        } else {
+                            let y = self.points[source];
+                            self.medium.reaction(x[0] - y[0], x[1] + y[1], 0)?
+                        };
+                        cache[a].push(z);
+                    }
+                }
+            }
+        }
+        self.image_cache = cache;
+        Ok(self)
+    }
+
+    /// Bytes retained for cached coefficients, excluding cell descriptors.
+    pub fn image_bytes(&self) -> usize {
+        self.image_cache
+            .iter()
+            .map(|v| v.capacity() * std::mem::size_of::<Z>())
+            .sum()
     }
 
     fn project(&self, l: &mut Level, input: &[C]) -> Result<(), &'static str> {
@@ -158,6 +233,7 @@ impl Wideband {
             let c = l.center(id);
             let a = id % side;
             let b = id / side;
+            let mut cached = self.image_cache.get(id).into_iter().flatten();
             for &i in bin {
                 let x = self.points[i];
                 basis(m.k, [x[0] - c[0], x[1] - c[1]], &mut temp[..n])?;
@@ -179,7 +255,9 @@ impl Wideband {
                                 free(m.k * (dx * dx + (x[1] - y[1]).powi(2)).sqrt())
                             };
                             if image {
-                                v += if let Some(edges) = &self.segments {
+                                v += if let Some(&z) = cached.next() {
+                                    z
+                                } else if let Some(edges) = &self.segments {
                                     edges[j].integrate(x, m, true, &self.rule)?
                                 } else {
                                     m.reaction(dx, x[1] + y[1], 0)?
