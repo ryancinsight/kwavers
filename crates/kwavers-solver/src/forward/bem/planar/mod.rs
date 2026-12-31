@@ -4,3 +4,5 @@
 mod images;
 mod spectral;
 pub use spectral::{Medium, Point};
+mod panel;
+pub use panel::{Jet, Segment};
