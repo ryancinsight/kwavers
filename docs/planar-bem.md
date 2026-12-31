@@ -97,7 +97,7 @@ cargo test --locked --release -p kwavers-solver --test planar_spectral -- --incl
 cargo test --locked --release -p kwavers-solver --test planar_wideband -- --nocapture --test-threads=1
 cargo test --locked --release -p kwavers-solver --test planar_wideband direct_comparison -- --ignored --nocapture
 cargo test --locked --release -p kwavers-solver --test allocation_contracts planar_matvec -- --nocapture
-cargo test --locked --release -p kwavers-solver --test bem_complex_benchmark burton_miller_240 -- --ignored --nocapture
+cargo test --locked --release -p kwavers-solver --test bem_operator burton_miller_240 -- --nocapture
 python3 scripts/check_sommerfeld.py
 python3 scripts/qualify_planar.py --k 10 100 200 500
 python3 scripts/qualify_planar.py --impedance-throughput

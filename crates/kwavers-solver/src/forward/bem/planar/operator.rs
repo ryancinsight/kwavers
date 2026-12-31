@@ -23,6 +23,9 @@ pub struct Wideband {
 impl Wideband {
     /// Construct a point plan on [0,extent]^2. Accuracy is a design target,
     /// not an a posteriori error bound. Qualify unusual distributions separately.
+    ///
+    /// # Errors
+    /// Rejects invalid points, tolerances and unrepresentable expansions.
     pub fn points(
         m: Medium,
         points: Vec<Point>,
@@ -32,6 +35,9 @@ impl Wideband {
         Self::build(m, points, None, extent, tol, None)
     }
     /// Use a single expansion order at all levels for convergence experiments.
+    ///
+    /// # Errors
+    /// Rejects invalid geometry or an order outside the representable range.
     pub fn fixed_order(
         m: Medium,
         points: Vec<Point>,
@@ -42,6 +48,9 @@ impl Wideband {
     }
     /// Plan for 1/2 + D - ik S. Resolve each wavelength and each narrow gap
     /// with the input mesh. The exterior trace assumes counterclockwise edges.
+    ///
+    /// # Errors
+    /// Rejects invalid geometry, underresolved segments and unsupported expansions.
     pub fn panels(
         m: Medium,
         edges: Vec<Segment>,
@@ -118,6 +127,9 @@ impl Wideband {
     /// or with insufficient budget keeps the streaming path. The coefficient
     /// cap is also bounded by eight entries per unknown over the entire plan.
     /// Metadata adds one Vec descriptor per bottom cell.
+    ///
+    /// # Errors
+    /// Returns an error if storage or a requested coefficient cannot be computed.
     pub fn with_image_cache(mut self, max_bytes: usize) -> Result<Self, &'static str> {
         if self.medium.eta.is_none() || !self.image_cache.is_empty() {
             return Ok(self);

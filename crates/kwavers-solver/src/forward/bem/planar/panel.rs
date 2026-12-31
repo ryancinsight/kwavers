@@ -14,6 +14,9 @@ pub struct Jet {
 
 impl Medium {
     /// Evaluate a distinct pair. Plane traces use the downward normal.
+    ///
+    /// # Errors
+    /// Rejects coincident points, invalid ground geometry and nonfinite potentials.
     pub fn green(self, x: Point, y: Point) -> Result<Jet, &'static str> {
         let [a, b] = [x[0] - y[0], x[1] - y[1]];
         let r = a.hypot(b);
@@ -59,6 +62,9 @@ pub struct Segment {
 }
 impl Segment {
     /// Construct a nondegenerate edge entirely above the interface.
+    ///
+    /// # Errors
+    /// Rejects zero length, nonfinite endpoints and edges touching or crossing the ground.
     pub fn new(a: Point, b: Point) -> Result<Self, &'static str> {
         let dx = b[0] - a[0];
         let dy = b[1] - a[1];
@@ -90,6 +96,9 @@ impl Segment {
     }
     /// Midpoint collocation of 1/2 + D - ik S. Supply the same edge for the
     /// principal value. Refine the mesh to resolve near touches and wavelengths.
+    ///
+    /// # Errors
+    /// Returns an error for invalid quadrature or an unrepresentable kernel.
     pub fn entry(self, medium: Medium, source: Self) -> Result<Z, &'static str> {
         let rule = UnitGaussLegendre::new(20).map_err(|_| "Gauss rule unavailable")?;
         let mut value = source.integrate(self.mid, medium, false, &rule)?;

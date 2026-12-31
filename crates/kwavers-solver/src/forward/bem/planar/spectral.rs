@@ -25,6 +25,9 @@ pub(super) fn free(z: f64) -> Z {
 }
 impl Medium {
     /// None selects free space. Zero selects a rigid plane.
+    ///
+    /// # Errors
+    /// Rejects nonpositive wavenumbers, negative impedance and nonfinite inputs.
     pub fn new(k: f64, eta: Option<f64>) -> Result<Self, &'static str> {
         if !(k > 0. && k.is_finite()) || eta.is_some_and(|e| e < 0. || !e.is_finite()) {
             return Err("expected positive finite k and nonnegative finite eta");
@@ -34,6 +37,9 @@ impl Medium {
     /// Signed-order reaction integral. h is the **sum** of source and target heights.
     /// The fixed normalized fit covers kz/eta through 268435456. Reject unsupported
     /// ratios before evaluating images. Use quadrature there instead.
+    ///
+    /// # Errors
+    /// Rejects missing ground, invalid separation, orders above 64 and unsupported fit ranges.
     pub fn reaction(self, dx: f64, h: f64, s: i32) -> Result<Z, &'static str> {
         let n = s.unsigned_abs() as usize;
         if n > 64 {
@@ -112,6 +118,9 @@ impl Medium {
     }
     /// Independent composite Gauss rule on the propagating angle and
     /// both hyperbolic tails. Increase panels to check convergence.
+    ///
+    /// # Errors
+    /// Rejects invalid inputs, missing ground, unresolved tails and nonfinite results.
     pub fn quadrature(self, x: f64, h: f64, s: i32, panels: usize) -> Result<Z, &'static str> {
         if s.unsigned_abs() > 64 || panels == 0 || !x.is_finite() || !(h > 0. && h.is_finite()) {
             return Err("invalid Sommerfeld quadrature input");
