@@ -975,6 +975,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "complex-bessel"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "644ead803fc1e72761c55b19b62278dbb21e17ebab4fd8be5ed6df17446304ea"
+dependencies = [
+ "num-complex",
+ "num-traits",
+]
+
+[[package]]
 name = "consus-compression"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3197,6 +3207,7 @@ dependencies = [
  "coeus-ops",
  "coeus-optim",
  "coeus-tensor",
+ "complex-bessel",
  "criterion",
  "eunomia 0.12.1",
  "gaia-cartesian 0.1.8",
@@ -3218,6 +3229,7 @@ dependencies = [
  "leto 0.52.2",
  "leto-ops 0.52.0",
  "leto-ops 0.61.0",
+ "libm",
  "log",
  "mnemosyne-memory 0.10.2",
  "moirai-parallel",

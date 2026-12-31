@@ -172,30 +172,48 @@ impl ComplexSolveWorkspace {
             a,
             scratch: RefCell::new(&mut prepared.scratch),
         };
-        let report = prepared
-            .krylov
-            .solve(
-                &operator,
-                &jacobi,
-                &prepared.rhs,
-                &mut prepared.solution,
-                policy,
-            )
-            .map_err(|error| solve_failure(&error))?;
-        if report.converged() {
-            Ok(Array1::from_shape_fn([n], |[i]| {
-                let z = prepared.solution[i];
-                Complex64::new(z.re, z.im)
-            }))
-        } else {
-            Err(crate::krylov::convergence_failure_parts(
-                "BEM complex GMRES",
-                report.termination,
-                report.iterations,
-                report.initial_residual_norm,
-                report.final_residual_norm,
-            ))
-        }
+        let _ = solve_operator(
+            &mut prepared.krylov,
+            &operator,
+            &jacobi,
+            &prepared.rhs,
+            &mut prepared.solution,
+            policy,
+        )?;
+        Ok(Array1::from_shape_fn([n], |[i]| {
+            let z = prepared.solution[i];
+            Complex64::new(z.re, z.im)
+        }))
+    }
+}
+
+/// Run Athena flexible GMRES for any complex BEM operator. The caller owns the
+/// workspace, preconditioner and initial guess. A failed true-residual check
+/// returns a numerical error, including when the budget ends mid-restart.
+///
+/// # Errors
+/// Returns a numerical error on malformed operands, failed application or nonconvergence.
+pub fn solve_operator<O: ComplexLinearOperator, P: athena_core_complex::ComplexPreconditioner>(
+    workspace: &mut ComplexGmresWorkspace,
+    operator: &O,
+    preconditioner: &P,
+    rhs: &[AthenaComplex64],
+    solution: &mut [AthenaComplex64],
+    policy: ConvergencePolicy<f64>,
+) -> KwaversResult<athena_core_complex::SolveReport<f64>> {
+    let report = workspace
+        .solve(operator, preconditioner, rhs, solution, policy)
+        .map_err(|error| solve_failure(&error))?;
+    if report.converged() {
+        Ok(report)
+    } else {
+        Err(crate::krylov::convergence_failure_parts(
+            "BEM complex GMRES",
+            report.termination,
+            report.iterations,
+            report.initial_residual_norm,
+            report.final_residual_norm,
+        ))
     }
 }
 

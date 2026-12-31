@@ -109,7 +109,9 @@ pub fn solve_gmres(
 
 // Preserve the public BEM solve facade. The complex path uses Athena's native
 // recurrence (rather than the expanded real system).
-pub use super::gmres_complex::{solve_complex, ComplexSolve, ComplexSolveWorkspace};
+pub use super::gmres_complex::{
+    solve_complex, solve_operator, ComplexSolve, ComplexSolveWorkspace,
+};
 
 /// Total operator applications the restarted solve may spend.
 fn budget(max_iter: usize, restart: usize) -> KwaversResult<usize> {
