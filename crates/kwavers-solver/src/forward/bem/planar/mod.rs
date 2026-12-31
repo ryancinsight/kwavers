@@ -6,3 +6,6 @@ mod spectral;
 pub use spectral::{Medium, Point};
 mod panel;
 pub use panel::{Jet, Segment};
+mod operator;
+mod translation;
+pub use operator::Wideband;
