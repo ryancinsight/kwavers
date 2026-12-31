@@ -175,3 +175,70 @@ fn scale() {
     eprintln!("n={n} k={k} eta={eta:?} setup={setup:.6} apply={secs:.6} relative8={err:e}");
     assert!(err < 1e-5);
 }
+#[test]
+#[ignore = "dense reference allocates up to 256 MiB"]
+fn direct_comparison() {
+    for n in [512, 2048, 4096] {
+        let (x, q) = cloud(n);
+        let m = Medium::new(10., None).unwrap();
+        let start = Instant::now();
+        let a = Wideband::points(m, x.clone(), 1., 1e-5).unwrap();
+        let setup = start.elapsed().as_secs_f64();
+        let mut y = vec![C::ZERO; n];
+        a.apply(&q, &mut y).unwrap();
+        let mut times = [0.; 3];
+        for time in &mut times {
+            let t = Instant::now();
+            a.apply(&q, &mut y).unwrap();
+            *time = t.elapsed().as_secs_f64();
+        }
+        times.sort_by(f64::total_cmp);
+        // Only the scalar fundamental solution is evaluated by the dense
+        // reference. Reuse the reciprocity Gij=Gji at assembly.
+        let start = Instant::now();
+        let mut matrix = vec![C::ZERO; n * n];
+        for i in 0..n {
+            for j in 0..i {
+                let z = 10. * (x[i][0] - x[j][0]).hypot(x[i][1] - x[j][1]);
+                let v = C::new(-libm::y0(z) * 0.25, libm::j0(z) * 0.25);
+                matrix[i * n + j] = v;
+                matrix[j * n + i] = v;
+            }
+        }
+        let assembly = start.elapsed().as_secs_f64();
+        let mut r = vec![C::ZERO; n];
+        let mut dense = [0.; 3];
+        for time in &mut dense {
+            let t = Instant::now();
+            for (out, row) in r.iter_mut().zip(matrix.chunks_exact(n)) {
+                *out = C::ZERO;
+                for (&z, &v) in row.iter().zip(&q) {
+                    *out += z * v;
+                }
+            }
+            std::hint::black_box(&r);
+            *time = t.elapsed().as_secs_f64();
+        }
+        dense.sort_by(f64::total_cmp);
+        let err = relative(&y, &r);
+        eprintln!("n={n} plan={setup:.6} fmm3={times:?} assembly={assembly:.6} dense3={dense:?} relative={err:e}");
+        assert!(err < 1e-5);
+    }
+}
+#[test]
+#[ignore = "large half-plane throughput, separate from accuracy checks"]
+fn impedance_scale() {
+    let n = std::env::var("BEM_N").unwrap().parse().unwrap();
+    let (x, q) = cloud(n);
+    let m = Medium::new(10., Some(2.)).unwrap();
+    let mut out = vec![C::ZERO; n];
+    let t = Instant::now();
+    let plan = Wideband::points(m, x, 1., 1e-5).unwrap();
+    let setup = t.elapsed().as_secs_f64();
+    let t = Instant::now();
+    plan.apply(&q, &mut out).unwrap();
+    let secs = t.elapsed().as_secs_f64();
+    let norm = out.iter().map(|z| z.norm_sqr()).sum::<f64>().sqrt();
+    assert!(norm.is_finite() && norm > 0.);
+    eprintln!("n={n} k=10 eta=2 setup={setup:.6} apply={secs:.6} norm={norm:e}");
+}
