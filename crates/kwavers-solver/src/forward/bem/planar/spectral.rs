@@ -46,7 +46,7 @@ impl Medium {
             return Err("order outside scalar image range");
         }
         let mut row = [ZERO; 129];
-        self.orders(dx, h, &mut row[..2 * n + 1])?;
+        self.orders(dx, h, &mut row[..=2 * n])?;
         Ok(row[(n as i32 + s) as usize])
     }
     pub(super) fn orders(self, x: f64, h: f64, row: &mut [Z]) -> Result<(), &'static str> {
@@ -65,7 +65,6 @@ impl Medium {
         // when the homogeneous roots are on the unit circle. This avoids
         // evaluating long complex-angle tails at high frequency.
         let recur = n >= 2 && eta > 0. && eta < 0.99 * self.k;
-        let mut direct = [ZERO; 1537];
         // For positive orders use (-1)^s H_s exp(-is theta). For negative
         // orders H_-s=(-1)^s H_s cancels that sign. Never conjugate a complex height.
         let mut add = |y: Z, weight: Z, limit: usize, row: &mut [Z]| -> Result<(), &'static str> {
@@ -90,9 +89,9 @@ impl Medium {
             Ok(())
         };
         add(Z::new(h, 0.), Z::new(1., 0.), n, row)?;
-        if recur {
-            direct[..row.len()].copy_from_slice(row);
-        }
+        // Only the central three direct terms are overwritten by the image
+        // seeds. Subsequent direct terms stay in the row until consumed.
+        let seeds = recur.then(|| [row[n - 1], row[n], row[n + 1]]);
         if eta > 0. {
             for &(a, b, c, d) in IMAGES {
                 add(
@@ -103,11 +102,19 @@ impl Medium {
                 )?;
             }
         }
-        if recur {
-            for j in 1..n {
-                for (a, b, c) in [(n + j - 1, n + j, n + j + 1), (n - j + 1, n - j, n - j - 1)] {
-                    row[c] = direct[c] + (direct[a] - row[a])
-                        - (2. * eta / self.k) * (direct[b] + row[b]);
+        if let Some([minus, center, plus]) = seeds {
+            for (positive, mut current) in [(false, minus), (true, plus)] {
+                let mut previous = center;
+                for j in 1..n {
+                    let (a, b, c) = if positive {
+                        (n + j - 1, n + j, n + j + 1)
+                    } else {
+                        (n - j + 1, n - j, n - j - 1)
+                    };
+                    let next = row[c];
+                    row[c] = next + (previous - row[a]) - (2. * eta / self.k) * (current + row[b]);
+                    previous = current;
+                    current = next;
                 }
             }
         }
