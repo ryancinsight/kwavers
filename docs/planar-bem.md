@@ -132,3 +132,17 @@ retained coefficient capacity. Allow one additional vector descriptor
 per bottom cell. This cache does not retain any right-hand side or
 alter the free-space near field. Measure preparation separately from
 reuse with the ignored `cache_cost` test.
+
+## Hosted performance checks
+
+The planar workflow builds the test binary once and runs each frequency
+on a fresh Linux runner with a fixed CPU affinity. Each size uses three
+processes in different size orders. Peak RSS must stay below 512 MiB.
+Use the median product time at each size and retain every observation.
+The endpoint ratio may exceed the N log₂ N reference ratio by at most
+15%, and the fitted log-log slope across all five sizes by at most 0.05.
+These are finite-range noise allowances for the tested uniform clouds.
+They do not establish an asymptotic bound. At 100k, 400k and 1.6M the
+average number of points per leaf is identical. The two other sizes
+have half that occupancy. Use the archived raw data to check for noise
+and changes in near-field work before interpreting the fits.

@@ -1,0 +1,95 @@
+name: Planar BEM qualification
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'crates/kwavers-solver/src/forward/bem/**'
+      - 'crates/kwavers-solver/tests/planar_*.rs'
+      - 'crates/kwavers-solver/tests/bem_operator.rs'
+      - 'scripts/*planar*.py'
+      - 'scripts/*sommerfeld*.py'
+      - '.github/workflows/planar-bem.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: planar-bem-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CARGO_PROFILE_RELEASE_LTO: "false"
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+      CARGO_INCREMENTAL: "0"
+      OPENBLAS_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: 1.97.0
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6
+        with:
+          shared-key: planar-bem-release
+      - name: Independent line images and normalized fit
+        run: |
+          python3 -m venv "$RUNNER_TEMP/oracle"
+          "$RUNNER_TEMP/oracle/bin/pip" install --only-binary=:all: numpy==2.3.5 scipy==1.17.0
+          "$RUNNER_TEMP/oracle/bin/python" scripts/check_sommerfeld.py
+          cd "$RUNNER_TEMP"
+          oracle/bin/python "$GITHUB_WORKSPACE/scripts/fit_sommerfeld.py"
+      - name: Spectral orders, boundary trace, refinement, panel solves and 3D compatibility
+        run: |
+          cargo test --locked --release -p kwavers-solver --test planar_spectral --test bem_operator -- --include-ignored --nocapture --test-threads=1
+          cargo test --locked --release -p kwavers-solver --test planar_wideband -- --include-ignored --skip scale --nocapture --test-threads=1
+          cargo test --locked --release -p kwavers-solver --test allocation_contracts planar_matvec -- --nocapture
+          git diff --exit-code -- Cargo.lock
+      - name: Stage the tested binary and scale driver
+        run: |
+          mkdir -p "$RUNNER_TEMP/benchmark"
+          python3 -c 'import scripts.qualify_planar as q, shutil, os; shutil.copyfile(q.binary(), os.environ["RUNNER_TEMP"]+"/benchmark/planar")'
+          cp scripts/check_planar_scaling.py "$RUNNER_TEMP/benchmark/"
+          git rev-parse HEAD > "$RUNNER_TEMP/benchmark/revision"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: planar-bin
+          path: ${{ runner.temp }}/benchmark/
+          retention-days: 3
+          if-no-files-found: error
+
+  scaling:
+    needs: validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        case: ['10', '100', '200', '500', 'image']
+    steps:
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: planar-bin
+      - name: Three repetitions, pinned CPU, five sizes, 1e-5 design tolerance
+        env:
+          CASE: ${{ matrix.case }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat revision
+          lscpu
+          chmod +x planar
+          python3 check_planar_scaling.py ./planar "$CASE" | tee timings.log
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: ${{ !cancelled() }}
+        with:
+          name: planar-${{ matrix.case }}
+          path: |
+            revision
+            timings.log
+            observations.json
