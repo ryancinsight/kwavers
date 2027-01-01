@@ -35,7 +35,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cargo tree --locked -p kwavers-transducer --depth 1 | grep -E 'tyche-core v0\.7\.17$'
+          cargo tree --locked -p kwavers-transducer --depth 1 | grep -E 'tyche-core v0\.8\.4$'
           git diff --exit-code -- Cargo.lock
           cargo test --locked --release -p kwavers-transducer --lib kalman
           cargo test --locked --release -p kwavers-transducer --lib
