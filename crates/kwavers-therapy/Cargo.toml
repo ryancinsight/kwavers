@@ -1,6 +1,6 @@
 [package]
 name = "kwavers-therapy"
-version = "8.0.0"
+version = "8.0.1"
 publish = true
 edition = "2021"
 authors = ["Ryan Clanton PhD <ryanclanton@outlook.com>"]
@@ -35,7 +35,7 @@ tracing = { workspace = true }
 
 [dev-dependencies]
 # Rejection assertions shared across the workspace's test modules.
-kwavers-core = { path = "../kwavers-core", features = ["test-util"] }
+kwavers-core = { workspace = true, features = ["test-util"] }
 eunomia = { workspace = true }
 
 [lints]

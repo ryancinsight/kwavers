@@ -1,5 +1,15 @@
 # kwavers Atlas v1 release handoffs
 
+## Package test targets (#2373)
+
+Math 6.1.1, Medium 7.0.1, Transducer 8.0.1, Physics 8.0.1, Solver 8.0.3, Analysis 9.0.1, Diagnostics 9.0.1 and Therapy 8.0.1.
+
+- [x] [patch] Reproduce omitted development dependencies in all eight base manifests after packaging.
+- [x] [patch] Inherit the published Core version on development edges only. Refresh the yanked parser lock entry (#2374).
+- [ ] [patch] Verify the normalized manifests, isolated archive tests and doctests, optional Analysis UI, hosted checks and published consumer graph.
+
+## Atlas v1 baseline
+
 Atlas audited [`6e126dc5`](https://github.com/ryancinsight/kwavers/commit/6e126dc57a7d6fb41ff42d6b5ea7ca7e1ecb79f4) on 2026-12-02. Default [`bd5b39f7`](https://github.com/ryancinsight/kwavers/commit/bd5b39f708766d626cbc9e64a2e012bea610a966) is a separate candidate (docs(driver): Explain Electra type migration). Compare its manifest changes before moving Atlas. Start with **Driver 0.5.x → 0.6.x, deployed majors 5–8 stay on their supported lines** and choose exact package candidate numbers through the local release plan.
 
 [Atlas provider and consumer contracts](https://github.com/ryancinsight/atlas/blob/a126c0e81cb5838f98be61808035f0dcd23b8423/docs/coordination/v1-release/README.md#provider-changes-and-consumer-acceptance) · [Atlas patch sprint checklist](https://github.com/ryancinsight/atlas/blob/a126c0e81cb5838f98be61808035f0dcd23b8423/docs/coordination/v1-release/sprints.md) · [Full crate dependency inventory](https://github.com/ryancinsight/atlas/blob/a126c0e81cb5838f98be61808035f0dcd23b8423/docs/coordination/v1-release/dependencies.tsv)

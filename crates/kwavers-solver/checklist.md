@@ -1,3 +1,8 @@
+# kwavers-solver 8.0.3
+
+- [x] [patch] Keep Core test helpers available in the standalone archive (#2373).
+- [ ] [patch] Verify archive execution and release gates in the [workspace checklist](../../docs/atlas-v1-handoffs.md).
+
 # kwavers-solver 8.0.2
 
 - [x] [patch] Reproduce the three public geometry failures on the 8.0.1 candidate and verify the Gaia implementation (#2365).

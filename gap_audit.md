@@ -1,3 +1,18 @@
+## [patch] Core helpers in packaged tests (#2373)
+
+Cargo removes path-only development dependencies during normalization. At
+`f2c0bc3c0` all eight affected archives contain tests importing Core helpers
+without the required feature. Math, Medium and Transducer reproduce E0432
+in isolation. Workspace tests alone cannot detect this loss.
+
+Use the workspace Core dependency with an explicit version and opt into
+`test-util` only in each development table. For each package, run
+`cargo package --locked --no-verify -p PACKAGE`, check the extracted
+`Cargo.toml` for the development feature and its absence from normal
+dependencies, then run `cargo nextest run --locked` and `cargo test --locked --doc`
+from that archive with fresh build directories. Keep Imaging on its own
+candidate (#2371). Analysis also requires the parser lock refresh (#2374).
+
 ## [patch] BEM face scaling and orientation (#2365)
 
 At f5f736449, triangles with perpendicular legs of length 2^-300 lost area
