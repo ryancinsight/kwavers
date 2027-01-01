@@ -140,3 +140,28 @@ fn range_preserves_invalid_samples_in_every_position() {
         }
     }
 }
+
+#[test]
+fn spatial_reader_reports_extrema_without_applying_ct_limits() {
+    let _guard = trace();
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("spatial.nii");
+    for sample in [f32::NAN, f32::NEG_INFINITY, f32::INFINITY, -2001., 4001.] {
+        info_span!("arrange", sample).in_scope(|| {
+            std::fs::write(&file, scan(1., sample)).unwrap();
+        });
+        let volume = info_span!("act", sample)
+            .in_scope(|| kwavers_imaging::medical::read_spatial_nifti(&file).unwrap());
+        info_span!("assert", sample).in_scope(|| {
+            let voxel = volume.voxels[[1, 1, 0]];
+            let (min, max) = volume.intensity_range;
+            if sample.is_nan() {
+                assert!(voxel.is_nan() && min.is_nan() && max.is_nan());
+            } else {
+                let expected = f64::from(sample);
+                assert_eq!(voxel, expected);
+                assert_eq!((min, max), (expected.min(-1000.), expected.max(1100.)));
+            }
+        });
+    }
+}

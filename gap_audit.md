@@ -1,5 +1,7 @@
 ## CT intensity admission (#2369)
 
+The path-only Core test dependency disappeared from the normalized archive, blocking three test modules (#2372). Imaging now specifies the published Core 6.2.0 test dependency.
+
 At `588074a53` a NaN between finite extrema passed the CT loader. Comparisons
 ignored NaN, the bridge replaced infinite extrema with zero and the public
 validator accepted inverted intervals. Imaging 6.0.1 reduces intensities during
