@@ -5,7 +5,9 @@
 use crate::structure::{Grid, GridDimension};
 use aequitas::systems::si::quantities::Length;
 use eunomia::FloatElement;
-use gaia_cartesian::{nearest_sample_index, sample_coordinate, uniform_position};
+use gaia_cartesian::{
+    nearest_sample_index, sample_coordinate, uniform_position, AxisSpacing, WorldPosition,
+};
 use leto::{Array1, Array3};
 
 /// Continuous (fractional) sample index of `position` on a uniform axis.
@@ -198,9 +200,24 @@ impl CoordinateSystem {
             None
         } else {
             Some((
-                sample_coordinate(f64::from_count(i) + 0.5, grid.dx, grid.origin[0]),
-                sample_coordinate(f64::from_count(j) + 0.5, grid.dy, grid.origin[1]),
-                sample_coordinate(f64::from_count(k) + 0.5, grid.dz, grid.origin[2]),
+                sample_coordinate(
+                    f64::from_count(i) + 0.5,
+                    WorldPosition::from_base(grid.origin[0]),
+                    AxisSpacing::from_base(grid.dx),
+                )
+                .base(),
+                sample_coordinate(
+                    f64::from_count(j) + 0.5,
+                    WorldPosition::from_base(grid.origin[1]),
+                    AxisSpacing::from_base(grid.dy),
+                )
+                .base(),
+                sample_coordinate(
+                    f64::from_count(k) + 0.5,
+                    WorldPosition::from_base(grid.origin[2]),
+                    AxisSpacing::from_base(grid.dz),
+                )
+                .base(),
             ))
         }
     }
@@ -222,7 +239,14 @@ impl CoordinateSystem {
         let length =
             *gaia_cartesian::uniform_displacement(n as f64, Length::from_base(d)).as_base();
         Array1::from_shape_fn([n], |[i]| {
-            sample_coordinate(i as f64, d, o) - length / 2.0 + d / 2.0
+            sample_coordinate(
+                i as f64,
+                WorldPosition::from_base(o),
+                AxisSpacing::from_base(d),
+            )
+            .base()
+                - length / 2.0
+                + d / 2.0
         })
     }
 
@@ -247,10 +271,10 @@ impl CoordinateSystem {
         let y_off = -ly / 2.0 + dy / 2.0 + origin[1];
         let z_off = -lz / 2.0 + dz / 2.0 + origin[2];
         let positions = |count, offset, spacing| {
-            let origin = Length::from_base(offset);
-            let spacing = Length::from_base(spacing);
+            let origin = WorldPosition::from_base(offset);
+            let spacing = AxisSpacing::from_base(spacing);
             (0..count)
-                .map(|index| uniform_position(origin, index as f64, spacing).into_base())
+                .map(|index| uniform_position(origin, spacing, index as f64).base())
                 .collect::<Vec<_>>()
         };
         let xs = positions(nx, x_off, dx);

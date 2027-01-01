@@ -9,10 +9,7 @@ use kwavers_core::constants::{
 const ATMOSPHERE_PA: f64 = 101_325.0;
 
 fn assert_close(actual: f64, expected: f64, tolerance: f64) {
-    assert!(
-        (actual - expected).abs() < tolerance,
-        "{actual} vs {expected} (tol {tolerance})"
-    );
+    eunomia::assert_close!(actual, expected, eunomia::Tol::Abs(tolerance));
 }
 #[test]
 fn pure_water_compression_matches_measured_pressure_dependence() {

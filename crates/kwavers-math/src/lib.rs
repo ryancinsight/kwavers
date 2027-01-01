@@ -21,17 +21,30 @@ pub use leto_ops::application::optimization::{minimize, LbfgsConfig, LbfgsMemory
 
 // Signal processing (window functions and phase wrapping from leto-ops::application::signal)
 pub use leto_ops::application::signal::wrap_to_pi;
-pub use leto_special::application::signal::{blackman, hamming, hann, kaiser, tukey};
+pub use leto_ops::application::signal::{blackman, hamming, hann, kaiser, tukey};
 
 // Statistics (from leto-ops::application::statistics)
 pub use leto_ops::application::statistics::{
-    normalized_rmse, nrmse, pearson, percentile_range, phase_error_degrees_for_correlation,
+    normalized_rmse, nrmse, pearson, percentile_range, phase_error_for_correlation,
     phase_shift_correlation_curve, psnr, rmse, validation_psnr_from_relative_rmse,
 };
 
+/// Phase error in degrees corresponding to a same-frequency sinusoid correlation.
+///
+/// Wraps [`phase_error_for_correlation`] and converts the returned typed angle
+/// into degrees using `aequitas`.
+///
+/// # Errors
+///
+/// Returns an error when `correlation` is non-finite or outside `[-1, 1]`.
+pub fn phase_error_degrees_for_correlation(correlation: f64) -> Result<f64, String> {
+    phase_error_for_correlation(correlation)
+        .map(|angle| angle.in_unit::<aequitas::systems::si::units::Degree>())
+}
+
 // Special functions (from leto-ops::application::special)
 pub use leto_ops::application::special::{erf, sinc};
-pub use leto_special::{
+pub use leto_ops::{
     j0, j1, jn, spherical_bessel_j, spherical_bessel_j_sequence, spherical_bessel_y,
 };
 
