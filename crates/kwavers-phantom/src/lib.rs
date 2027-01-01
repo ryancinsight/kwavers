@@ -173,8 +173,12 @@ mod tests {
                 minimum,
                 maximum,
             })) => {
-                assert_eq!(value, wavelength);
-                assert!(wavelength < minimum || wavelength > maximum);
+                use aequitas::systems::si::units::Nanometer;
+                assert_eq!(value.in_unit::<Nanometer>(), wavelength);
+                assert!(
+                    wavelength < minimum.in_unit::<Nanometer>()
+                        || wavelength > maximum.in_unit::<Nanometer>()
+                );
             }
             Err(error) => panic!("expected a wavelength error, got {error:?}"),
             Ok(_) => panic!("expected an invalid wavelength to be rejected"),
