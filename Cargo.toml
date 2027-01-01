@@ -3,81 +3,71 @@ members = ["crates/kwavers", "xtask", "crates/kwavers-python", "crates/kwavers-c
 resolver = "2"
 
 [workspace.dependencies]
-aequitas = { version = "0.5.0", default-features = false, features = ["std", "serde"] }
+aequitas = { version = "0.14.4", default-features = false, features = ["std", "serde"] }
 # The published quantity protocol reader and `Dimensioned<D>` adapter.
-aequitas_python = { package = "aequitas-python", version = "0.1.0" }
-asclepius = { version = "0.5.0", default-features = false, features = ["std"] }
-# Hyperion photon MC 0.6 exposes Aequitas 0.11 in its packet and observer API.
-aequitas-photon = { package = "aequitas", version = "0.11.0", default-features = false }
-hyperion-photon-mc = "0.6.0"
-hyperion = { package = "hyperion-transport", version = "0.3.1" }
-proteus = { package = "proteus-mat", version = "0.3.0" }
-tyche-core = "0.6.0"
-ritk-core = "0.12.0"
-ritk-io = "0.7.0"
-ritk-image = "0.6.0"
-ritk-block-matching = "0.3.0"
-ritk-spatial = "0.6.0"
-ritk-registration = "0.57.0"
-coeus-core = "0.14.0"
-coeus-tensor = "0.14.0"
-coeus-autograd = "0.14.0"
-coeus-nn = "0.14.0"
-coeus-optim = "0.14.0"
-coeus-ops = "0.14.0"
-apollo = { package = "apollo-fft", version = "0.32.0" }
-apollo-sht = { version = "0.14.0", default-features = false }
+aequitas_python = { package = "aequitas-python", version = "0.7.2" }
+asclepius = { version = "0.10.1", default-features = false, features = ["std"] }
+hyperion-photon-mc = "0.10.0"
+hyperion = { package = "hyperion-transport", version = "0.8.2" }
+proteus = { package = "proteus-mat", version = "0.8.5" }
+tyche-core = "0.8.4"
+ritk-core = "0.18.0"
+ritk-io = "0.25.0"
+ritk-image = "0.12.0"
+ritk-block-matching = "0.6.0"
+ritk-spatial = "0.12.0"
+ritk-registration = "0.65.0"
+coeus-core = "0.17.1"
+coeus-tensor = "0.45.1"
+coeus-autograd = "0.45.2"
+coeus-nn = "0.46.1"
+coeus-optim = "0.45.1"
+coeus-ops = "0.45.1"
+apollo = { package = "apollo-fft", version = "0.35.1" }
+apollo-sht = { version = "0.15.0", default-features = false }
 # athena: Atlas SSOT for Krylov recurrences, the linear-operator and
 # preconditioner seams, and convergence policy (Atlas ADR 0033).
 # athena-core = backend-neutral contracts, athena-leto = Leto CPU backend.
-athena-core = "0.4.0"
-athena-leto = "0.5.0"
-# Native complex Krylov cohort. Keep the legacy real-solver dependencies
-# until the full Kwavers Leto/Eunomia cohort is migrated.
-athena-core-complex = { package = "athena-core", version = "0.6.1" }
-athena-leto-complex = { package = "athena-leto", version = "0.7.1" }
-hephaestus-core = { version = "0.33.0", default-features = false }
-hephaestus-wgpu = { version = "0.33.0", default-features = false, features = ["decomposition"] }
-hephaestus-cuda = { version = "0.33.0", default-features = false }
-hermes-simd = { version = "0.10.0", default-features = false, features = ["std"] }
-themis = { package = "themis-topology", version = "0.11.5", default-features = false, features = ["std"] }
-moirai-parallel = { version = "0.12.0", default-features = false, features = ["parallel"] }
-leto = { version = "0.52.2", default-features = false, features = ["std"] }
-leto-ops = { version = "0.52.0", default-features = false, features = ["std"] }
-# The scalar Bessel and window APIs exchange only f64 and slices. Keep array and
-# complex-valued operations on the workspace's existing type versions.
-leto-special = { package = "leto-ops", version = "0.61.0", default-features = false, features = ["std"] }
+athena-core = "0.9.0"
+athena-leto = "0.10.2"
+hephaestus-core = { version = "0.53.5", default-features = false }
+hephaestus-wgpu = { version = "0.51.18", default-features = false, features = ["decomposition"] }
+hephaestus-cuda = { version = "0.51.8", default-features = false }
+hermes-simd = { version = "0.13.1", default-features = false, features = ["std"] }
+themis = { package = "themis-topology", version = "0.11.6", default-features = false, features = ["std"] }
+moirai-parallel = { version = "0.15.1", default-features = false }
+leto = { version = "0.58.0", default-features = false, features = ["std"] }
+leto-ops = { version = "0.63.2", default-features = false, features = ["std"] }
 # Mnemosyne: Allocation / arenas / staging memory (Atlas first-party).
 # `kwavers-core` consumes the arena, backend, and memory-core seam directly
 # (`crates/kwavers-core/src/arena/**`) â€” see ADR 0006 Â§Failure modes for the
 # `mnemosyne::scratch::ScratchElement for eunomia::Complex<f64>` coupling point.
-mnemosyne-arena = { version = "0.7.2" }
-mnemosyne-backend = { version = "0.6.0" }
+mnemosyne-arena = { version = "0.14.1" }
+mnemosyne-backend = { version = "0.11.1" }
 # mnemosyne-core is the public crate name; maps to mnemosyne-memory-core package internally.
-mnemosyne-core = { version = "0.3.0", package = "mnemosyne-memory-core" }
+mnemosyne-core = { version = "0.9.1", package = "mnemosyne-memory-core" }
 # mnemosyne-heap owns NUMA memory-policy execution (bind / interleave / first-touch).
-mnemosyne-heap = { version = "0.7.0" }
+mnemosyne-heap = { version = "0.14.1" }
 # mnemosyne-memory is the allocator facade: the `Mnemosyne` global allocator
 # every Kwavers process installs. Atlas providers use the registry
 # allocator family so their arenas and scratch buffers share
 # one crate identity.
-mnemosyne = { version = "0.10.2", package = "mnemosyne-memory" }
-eunomia = { version = "0.12.1", default-features = false, features = ["std"] }
+mnemosyne = { version = "0.17.1", package = "mnemosyne-memory" }
+eunomia = { version = "0.14.7", default-features = false, features = ["std"] }
 numpy = "0.30"
-iris = { package = "iris-viz", version = "0.2.7" }
-iris-plot-html = "0.2.1"
+iris = { package = "iris-viz", version = "0.4.2" }
+iris-plot-html = "0.4.0"
 horae-civil-time = "0.1.0"
-horae-time = "0.4.0"
+horae-time = "0.10.3"
 
 anyhow = "1.0"
 thiserror = "2.0"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-bytemuck = "1.0"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-gaia = { package = "gaia-mesh", version = "0.17.0", default-features = false }
-gaia-cartesian = "0.1.8"
+gaia = { package = "gaia-mesh", version = "0.17.2", default-features = false }
+gaia-cartesian = "0.7.1"
 tempfile = "3.10"
 proptest = "1.0"
 walkdir = "2.4"
@@ -97,8 +87,8 @@ openjp2 = { version = "0.6.1", default-features = false, features = ["std"] }
 jpeg2k = { version = "0.10.1", default-features = false, features = ["openjp2"] }
 consus-hdf5 = { version = "0.7.4", features = ["std"] }
 consus-core = { version = "0.5.2", features = ["std"] }
-consus-io = { version = "0.5.3", features = ["std"] }
-consus-npy = { version = "0.6.0" }
+consus-io = { version = "0.5.4", features = ["std"] }
+consus-npy = { version = "0.6.1" }
 consus-mat = { version = "0.6.1", default-features = false, features = ["compress"] }
 rand = "0.9"
 criterion = "0.5"
