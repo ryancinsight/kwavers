@@ -86,7 +86,7 @@ fn pstd_test_required_limits() -> hephaestus_core::DeviceLimits {
 /// - Panics if `buffer readback callback`.
 /// - Panics if `buffer map`.
 ///
-pub(super) fn read_buffer<T: bytemuck::Pod>(
+pub(super) fn read_buffer<T: eunomia::Pod>(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     buffer: &wgpu::Buffer,
@@ -118,7 +118,7 @@ pub(super) fn read_buffer<T: bytemuck::Pod>(
     let mapped = slice
         .get_mapped_range()
         .expect("map_async success must expose the staging-buffer range");
-    let data = bytemuck::cast_slice(&mapped).to_vec();
+    let data = eunomia::layout::cast_slice(&mapped).to_vec();
     drop(mapped);
     staging.unmap();
     data

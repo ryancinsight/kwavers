@@ -25,7 +25,7 @@ where
         .expect("PSTD test command submission");
 }
 
-fn read_buffer<T: bytemuck::Pod>(
+fn read_buffer<T: eunomia::Pod>(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     buffer: &wgpu::Buffer,
@@ -56,7 +56,7 @@ fn read_buffer<T: bytemuck::Pod>(
     let mapped = slice
         .get_mapped_range()
         .expect("mapped FFT roundtrip staging range");
-    let values = bytemuck::cast_slice(&mapped).to_vec();
+    let values = eunomia::layout::cast_slice(&mapped).to_vec();
     drop(mapped);
     staging.unmap();
     values
@@ -121,7 +121,7 @@ fn pstd_copy_fft_inverse_roundtrip_preserves_pressure_field() {
     solver.state.queue().write_buffer(
         &solver.state.field_buffers.p,
         0,
-        bytemuck::cast_slice(&pressure),
+        eunomia::layout::cast_slice(&pressure),
     );
     solver.state.build_run_cache(
         PstdRunScalars {
@@ -271,7 +271,7 @@ fn pstd_copy_fft_inverse_roundtrip_preserves_pressure_field() {
     state.queue().write_buffer(
         &state.field_buffers.ux,
         0,
-        bytemuck::cast_slice(&zero_velocity),
+        eunomia::layout::cast_slice(&zero_velocity),
     );
     submit_sequence(state, "pstd_x_velocity", |sequence| {
         state.dispatch(
@@ -356,7 +356,7 @@ fn pstd_copy_fft_inverse_roundtrip_preserves_pressure_field() {
     state.queue().write_buffer(
         &state.field_buffers.rhox,
         0,
-        bytemuck::cast_slice(&zero_velocity),
+        eunomia::layout::cast_slice(&zero_velocity),
     );
     submit_sequence(state, "pstd_x_density", |sequence| {
         state.dispatch(
@@ -406,12 +406,16 @@ fn pstd_copy_fft_inverse_roundtrip_preserves_pressure_field() {
                     * (core::f32::consts::TAU * (coordinate as f32 + 0.5) / n as f32).cos()
             })
             .collect::<Vec<_>>();
-        state
-            .queue()
-            .write_buffer(velocity_field, 0, bytemuck::cast_slice(&component_velocity));
-        state
-            .queue()
-            .write_buffer(density_field, 0, bytemuck::cast_slice(&zero_velocity));
+        state.queue().write_buffer(
+            velocity_field,
+            0,
+            eunomia::layout::cast_slice(&component_velocity),
+        );
+        state.queue().write_buffer(
+            density_field,
+            0,
+            eunomia::layout::cast_slice(&zero_velocity),
+        );
         submit_sequence(state, "pstd_component_density", |sequence| {
             state.dispatch(
                 sequence,

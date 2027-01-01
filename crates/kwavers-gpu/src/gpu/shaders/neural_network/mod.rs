@@ -14,7 +14,7 @@ mod tests;
 ///
 /// Layout must match the WGSL `Params` struct exactly (24 bytes, all 4-byte aligned).
 #[repr(C)]
-#[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
+#[derive(Copy, Clone, eunomia::Pod, eunomia::Zeroable)]
 pub(super) struct GpuParams {
     pub batch_size: u32,
     pub input_size: u32,

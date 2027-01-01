@@ -75,7 +75,6 @@ use std::collections::HashMap;
 
 pub use performance_monitor::{BudgetAnalysis, GpuStepMetrics};
 pub use physics_kernels::{PhysicsKernel, WorkgroupConfig};
-#[cfg(feature = "cuda-provider")]
 pub use provider::CudaElementWiseProvider;
 pub use provider::{
     ElementWiseMultiplyProvider, GpuComputeProvider, GpuKernelProvider, GpuProviderBackend,

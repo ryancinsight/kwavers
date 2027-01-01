@@ -3,7 +3,7 @@
 //! This module provides safe, high-level abstractions for GPU buffer operations including:
 //! - Buffer creation with automatic memory management
 //! - Asynchronous data transfer between CPU and GPU
-//! - Type-safe buffer operations using bytemuck traits
+//! - Type-safe buffer operations using Eunomia layout traits
 //! - Staging buffer patterns for GPU-to-CPU reads
 //!
 //! # Examples

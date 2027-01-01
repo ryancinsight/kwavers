@@ -319,14 +319,14 @@ impl WgpuAcousticFieldProvider {
 
         let input_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Input Pressure Buffer"),
-            contents: bytemuck::cast_slice(pressure_values),
+            contents: eunomia::layout::cast_slice(pressure_values),
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
         });
 
         let prev_buffer = prev_values.map(|values| {
             device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("Previous Pressure Buffer"),
-                contents: bytemuck::cast_slice(values),
+                contents: eunomia::layout::cast_slice(values),
                 usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             })
         });
@@ -339,7 +339,7 @@ impl WgpuAcousticFieldProvider {
         });
 
         #[repr(C)]
-        #[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
+        #[derive(Copy, Clone, eunomia::Pod, eunomia::Zeroable)]
         struct Params {
             nx: u32,
             ny: u32,
@@ -369,7 +369,7 @@ impl WgpuAcousticFieldProvider {
 
         let params_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Parameters Buffer"),
-            contents: bytemuck::bytes_of(&params),
+            contents: eunomia::layout::bytes_of(&params),
             usage: wgpu::BufferUsages::UNIFORM,
         });
 
@@ -466,7 +466,7 @@ impl WgpuAcousticFieldProvider {
         let data = buffer_slice.get_mapped_range().map_err(|error| {
             crate::gpu::map_buffer_range_error("acoustic field readback", error)
         })?;
-        let result_f32: &[f32] = bytemuck::cast_slice(&data);
+        let result_f32: &[f32] = eunomia::layout::cast_slice(&data);
         let result_values = result_f32.to_vec();
 
         drop(data);

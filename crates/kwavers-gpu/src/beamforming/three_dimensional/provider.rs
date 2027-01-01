@@ -189,6 +189,8 @@ fn beamforming_required_limits() -> DeviceLimits {
         max_storage_buffers_per_shader_stage: base.max_storage_buffers_per_shader_stage,
         max_buffers_and_acceleration_structures_per_shader_stage: base
             .max_buffers_and_acceleration_structures_per_shader_stage,
+        max_storage_buffer_binding_size: base.max_storage_buffer_binding_size,
+        max_uniform_buffer_binding_size: base.max_uniform_buffer_binding_size,
         max_immediate_size: base.max_immediate_size,
     }
 }

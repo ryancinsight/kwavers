@@ -181,7 +181,7 @@ impl WgpuThermalAcousticBuffers {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        queue.write_buffer(&config_buffer, 0, bytemuck::bytes_of(config));
+        queue.write_buffer(&config_buffer, 0, eunomia::layout::bytes_of(config));
 
         Ok(Self {
             dims,
@@ -243,11 +243,27 @@ impl WgpuThermalAcousticBuffers {
             ));
         }
 
-        queue.write_buffer(&self.pressure_curr, 0, bytemuck::cast_slice(p_data));
-        queue.write_buffer(&self.velocity_x_curr, 0, bytemuck::cast_slice(vx_data));
-        queue.write_buffer(&self.velocity_y_curr, 0, bytemuck::cast_slice(vy_data));
-        queue.write_buffer(&self.velocity_z_curr, 0, bytemuck::cast_slice(vz_data));
-        queue.write_buffer(&self.temperature_curr, 0, bytemuck::cast_slice(t_data));
+        queue.write_buffer(&self.pressure_curr, 0, eunomia::layout::cast_slice(p_data));
+        queue.write_buffer(
+            &self.velocity_x_curr,
+            0,
+            eunomia::layout::cast_slice(vx_data),
+        );
+        queue.write_buffer(
+            &self.velocity_y_curr,
+            0,
+            eunomia::layout::cast_slice(vy_data),
+        );
+        queue.write_buffer(
+            &self.velocity_z_curr,
+            0,
+            eunomia::layout::cast_slice(vz_data),
+        );
+        queue.write_buffer(
+            &self.temperature_curr,
+            0,
+            eunomia::layout::cast_slice(t_data),
+        );
 
         Ok(())
     }
@@ -291,7 +307,7 @@ impl WgpuThermalAcousticBuffers {
             let data = slice.get_mapped_range().map_err(|error| {
                 crate::gpu::map_buffer_range_error("thermal acoustic readback", error)
             })?;
-            let float_data: &[f32] = bytemuck::cast_slice(&data);
+            let float_data: &[f32] = eunomia::layout::cast_slice(&data);
             let output = LetoArray3::from_shape_vec(dims, float_data.to_vec())
                 .map_err(|e| KwaversError::GpuError(format!("Array creation error: {}", e)))?;
             drop(data);

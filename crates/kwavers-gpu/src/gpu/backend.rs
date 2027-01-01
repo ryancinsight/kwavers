@@ -32,7 +32,6 @@ mod tests {
         assert_alias_accepts_provider::<WgpuDevice>();
     }
 
-    #[cfg(feature = "cuda-provider")]
     #[test]
     fn gpu_backend_alias_accepts_cuda_provider() {
         assert_alias_accepts_provider::<hephaestus_cuda::CudaDevice>();

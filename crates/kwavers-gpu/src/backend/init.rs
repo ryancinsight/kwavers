@@ -107,7 +107,6 @@ impl GpuProviderContext<WgpuDevice> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[cfg(feature = "cuda-provider")]
     use hephaestus_cuda::CudaDevice;
 
     #[test]
@@ -139,7 +138,6 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "cuda-provider")]
     #[test]
     fn test_cuda_provider_context_is_type_valid() {
         assert!(std::mem::size_of::<GpuProviderContext<CudaDevice>>() > 0);
