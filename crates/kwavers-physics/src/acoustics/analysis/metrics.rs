@@ -185,10 +185,7 @@ mod tests {
     }
 
     fn assert_close(actual: f64, expected: f64, tolerance: f64, context: &str) {
-        assert!(
-            (actual - expected).abs() <= tolerance,
-            "{context}: expected {expected:.12e}, got {actual:.12e}"
-        );
+        eunomia::assert_close!(context, actual, expected, eunomia::Tol::Abs(tolerance));
     }
 
     /// `find_peak_pressure` returns position of the maximum |pressure| cell.

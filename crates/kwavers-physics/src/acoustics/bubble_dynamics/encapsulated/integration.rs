@@ -13,8 +13,11 @@
 use super::model::EncapsulatedShellModel;
 use crate::acoustics::bubble_dynamics::acoustic_pressure::InstantaneousPressure;
 use crate::acoustics::bubble_dynamics::bubble_state::BubbleState;
-use aequitas::systems::si::quantities::Time;
-use horae::adaptive::{AdaptiveController, AdaptiveReport, StepDecision};
+use aequitas::systems::si::quantities::{Dimensionless, Time};
+use horae::adaptive::{
+    AdaptiveController, AdaptiveObservation, AdaptiveReport, AdaptiveTolerances, StepDecision,
+    StepScaleLimits,
+};
 use horae::integration::tableau::DormandPrince;
 use horae::integration::{step_embedded_into, EmbeddedOutputs, StepWorkspace};
 use horae::system::ExplicitSystem;
@@ -69,8 +72,18 @@ where
         let start = system.knot(0.0, [rest.radius, rest.wall_velocity])?;
         Ok(Self {
             workspace: StepWorkspace::new(2).map_err(|_| convergence_failure(0, period))?,
-            controller: AdaptiveController::new(TOLERANCE, 0.0, 0.9, 0.2, 5.0)
-                .map_err(|_| convergence_failure(0, period))?,
+            controller: AdaptiveController::from_tolerances(
+                AdaptiveTolerances {
+                    absolute: TOLERANCE,
+                    relative: Dimensionless::from_base(0.0),
+                },
+                StepScaleLimits {
+                    safety: Dimensionless::from_base(0.9),
+                    min: Dimensionless::from_base(0.2),
+                    max: Dimensionless::from_base(5.0),
+                },
+            )
+            .map_err(|_| convergence_failure(0, period))?,
             velocity_scale: (params.p0 / params.rho_liquid).sqrt(),
             max_step: period / 20.0,
             step: period / 1000.0,
@@ -145,7 +158,16 @@ where
             return None;
         }
         let norm = (error[0] / radius).hypot(error[1] / (velocity.abs() + self.velocity_scale));
-        let report = self.controller.assess::<4>(step, norm, 0.0).ok()?;
+        let report = self
+            .controller
+            .assess::<4>(
+                step,
+                AdaptiveObservation {
+                    absolute_error: norm,
+                    reference_scale: 0.0,
+                },
+            )
+            .ok()?;
         let end = taken.end().into_time().into_base();
         let knot = trial.knot(end, next).ok()?;
         Some((report, knot))

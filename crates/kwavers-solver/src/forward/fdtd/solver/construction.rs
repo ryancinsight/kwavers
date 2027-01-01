@@ -80,8 +80,14 @@ impl GenericFdtdSolver<Array3<f64>> {
         info!("Initializing FDTD solver with config: {:?}", config);
 
         let spatial_order = config.spatial_order;
-        let leapfrog_operator =
-            StaggeredLeapfrog3D::new(config.spatial_order, grid.dx, grid.dy, grid.dz)?;
+        let leapfrog_operator = StaggeredLeapfrog3D::new(
+            config.spatial_order,
+            leto_ops::application::diff::Spacing3::new(
+                aequitas::systems::si::quantities::Length::from_base(grid.dx),
+                aequitas::systems::si::quantities::Length::from_base(grid.dy),
+                aequitas::systems::si::quantities::Length::from_base(grid.dz),
+            ),
+        )?;
         // The collocated pair needs the grid shape, not just the spacing: a
         // summation-by-parts boundary block only exists where it fits, and an
         // axis too short for the requested order falls back to one that does.

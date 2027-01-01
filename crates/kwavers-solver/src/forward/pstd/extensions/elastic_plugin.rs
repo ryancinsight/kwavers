@@ -169,8 +169,9 @@ mod tests {
     /// c_p = 1500, c_s = 80 m/s, ρ = 1000, giving μ = ρc_s² > 0.
     fn solid_medium(grid: &Grid) -> HomogeneousMedium {
         let moduli = IsotropicModuli::<f64>::from_wave_speeds(
-            Velocity::from_base(1500.0),
-            Velocity::from_base(80.0),
+            proteus::elastic::CompressionalWaveSpeed::new(Velocity::from_base(1500.0))
+                .expect("valid c_p"),
+            proteus::elastic::ShearWaveSpeed::new(Velocity::from_base(80.0)).expect("valid c_s"),
             MassDensity::from_base(1000.0),
         )
         .expect("soft-tissue-like wave speeds satisfy K > 0");

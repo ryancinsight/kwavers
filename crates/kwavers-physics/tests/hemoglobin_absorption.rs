@@ -120,10 +120,20 @@ fn absolute_concentrations_from_independent_measurements() {
     close(fit[1], 0.0006);
     close(fit[0] / (fit[0] + fit[1]), 0.7);
     for (w, expected) in nm.into_iter().zip(mu) {
+        use aequitas::systems::si::{
+            quantities::{Length, MolarConcentration},
+            units::{MolePerLiter, Nanometer},
+        };
         close(
-            hemoglobin_absorption(w, 0.0014, 0.0006)
-                .unwrap()
-                .in_unit::<PerMeter>(),
+            hemoglobin_absorption(
+                Length::from_unit::<Nanometer>(w),
+                hyperion::coefficient::HemoglobinConcentrations {
+                    oxy: MolarConcentration::from_unit::<MolePerLiter>(0.0014),
+                    deoxy: MolarConcentration::from_unit::<MolePerLiter>(0.0006),
+                },
+            )
+            .unwrap()
+            .in_unit::<PerMeter>(),
             expected,
         );
     }

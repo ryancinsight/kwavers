@@ -56,7 +56,7 @@ fn burton_miller_240() {
     assert!(relative_difference(&apply(&system.h, &direct), &rhs) <= TOL);
     // This is a solver-contract check on the original 3D coefficients.
     // A 2D Hankel multipole must never be applied to these 3D triangle kernels.
-    use athena_core_complex::{
+    use athena_core::{
         AbsoluteTolerance, Complex64 as C, ComplexGmresWorkspace, ComplexIdentity,
         ComplexLinearOperator, ComplexWorkspaceError, ConvergencePolicy, RelativeTolerance,
     };
