@@ -1,5 +1,7 @@
 ## Migration rules
 
+Use exclusive test directories to avoid the [parallel fixture race](https://github.com/ryancinsight/kwavers/issues/2362).
+
 [Atlas #953](https://github.com/ryancinsight/atlas/issues/953) supplies the xtask policy snapshot. Use MoiraiBackend directly in the PINN example. Report Shape::new and AutodiffBackend in the Burn audit (#2361). Existing clean audit output remains byte-identical.
 
 ## Capability surveys by keyword produce false positives on name collisions

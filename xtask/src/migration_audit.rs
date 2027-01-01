@@ -6,6 +6,8 @@ use std::process::Command;
 
 mod burn;
 use burn::{burn_source_reference_count, BURN_MANIFEST_DEPS};
+#[cfg(test)]
+mod fixture;
 mod legacy;
 use legacy::{
     has_any_manifest_dep, legacy_source_reference_count, ATLAS_MANIFEST_DEPS, LEGACY_MANIFEST_DEPS,
@@ -565,8 +567,8 @@ fn normalized(path: &Path) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::fixture::temp_root;
     use super::*;
-    use std::time::{SystemTime, UNIX_EPOCH};
 
     #[test]
     fn burn_audit_detects_manifest_and_source_surface() {
@@ -672,13 +674,5 @@ mod tests {
         assert_eq!(forbidden_stack("burnaby"), None);
         assert_eq!(forbidden_stack("combustion"), None);
         assert_eq!(forbidden_stack("coeus-tensor"), None);
-    }
-
-    fn temp_root() -> PathBuf {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        std::env::temp_dir().join(format!("kwavers-migration-audit-{nanos}"))
     }
 }
