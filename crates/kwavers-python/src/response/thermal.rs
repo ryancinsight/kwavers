@@ -1,15 +1,13 @@
 //! Thermal-response quantity conversion.
 
 use aequitas::systems::si::quantities::{
-    MolarEnergy, MolarHeatCapacity, ReciprocalTime, ThermodynamicTemperature, Time,
+    MolarEnergy, ReciprocalTime, ThermodynamicTemperature, Time,
 };
 use asclepius::{
     response::thermal::{ArrheniusDamage, Cem43, TemperatureSamples},
     DamageIntegral, EquivalentExposure,
 };
-use kwavers_core::constants::{
-    fundamental::GAS_CONSTANT, numerical::SECONDS_PER_MINUTE, thermodynamic::KELVIN_OFFSET_C,
-};
+use kwavers_core::constants::{numerical::SECONDS_PER_MINUTE, thermodynamic::KELVIN_OFFSET_C};
 
 pub(crate) fn cem43_cumulative(temperatures_c: &[f64], step_s: f64) -> Result<Vec<f64>, String> {
     let observation = TemperatureSamples::new(
@@ -184,7 +182,6 @@ fn arrhenius_law(
     ArrheniusDamage::new(
         ReciprocalTime::from_base(frequency_factor_per_s),
         MolarEnergy::from_base(activation_energy_j_per_mol),
-        MolarHeatCapacity::from_base(GAS_CONSTANT),
     )
     .map_err(|source| source.to_string())
 }
