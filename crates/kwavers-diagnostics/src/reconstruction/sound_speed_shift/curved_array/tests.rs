@@ -116,8 +116,5 @@ fn assert_point(actual: PlanarPoint, expected: PlanarPoint) {
 }
 
 fn assert_close(actual: f64, expected: f64) {
-    assert!(
-        (actual - expected).abs() <= 1.0e-12,
-        "expected {expected:.12e}, got {actual:.12e}"
-    );
+    eunomia::assert_close!(actual, expected, eunomia::Tol::Abs(1.0e-12));
 }

@@ -1,7 +1,7 @@
 use crate::signal_processing::localization::SourceLocation;
 use aequitas::systems::si::quantities::Length;
 use eunomia::Complex64;
-use gaia_cartesian::{sample_coordinate, uniform_interval_spacing};
+use gaia_cartesian::{sample_coordinate, uniform_interval_spacing, AxisSpacing, WorldPosition};
 use kwavers_core::error::KwaversResult;
 use leto::Array2;
 use leto_ops::application::linalg::{hermitian_eigen_jacobi, HermitianEigenConfig};
@@ -234,9 +234,10 @@ fn search_grid_positions(
         core::array::from_fn(|axis| {
             sample_coordinate(
                 indices[axis] as f64,
-                spacing[axis].into_base(),
-                origins[axis].into_base(),
+                WorldPosition::from_length(origins[axis]),
+                AxisSpacing::from_length(spacing[axis]),
             )
+            .base()
         })
     }
 }

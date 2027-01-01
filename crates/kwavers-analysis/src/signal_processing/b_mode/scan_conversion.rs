@@ -29,8 +29,8 @@
 //!   §10.4 (scan conversion). Academic Press.
 
 use aequitas::systems::si::quantities::{Angle, Length};
-use aequitas::systems::si::units::{Meter, Radian};
-use gaia_cartesian::{uniform_interval_spacing, uniform_position};
+use aequitas::systems::si::units::{Meter, Millimeter, Radian};
+use gaia_cartesian::{uniform_interval_spacing, uniform_position, AxisSpacing, WorldPosition};
 use kwavers_core::error::{KwaversError, KwaversResult};
 use leto::{Array2, ArrayView2};
 use ritk_spatial::CurvilinearArray;
@@ -117,8 +117,13 @@ impl ScanConverter {
         }
         // `angle_min` is the fan's angular origin, which the geometry carries
         // explicitly — a centred fan is not assumed.
-        let fan = CurvilinearArray::try_new(range_step, radius_offset, angle_step, angle_min)
-            .map_err(|error| KwaversError::InvalidInput(error.to_string()))?;
+        let fan = CurvilinearArray::try_new(
+            geometry.range_step,
+            geometry.radius_offset,
+            geometry.angle_step,
+            geometry.angle_min,
+        )
+        .map_err(|error| KwaversError::InvalidInput(error.to_string()))?;
         Ok(Self {
             fan,
             shape: [grid.height, grid.width],
@@ -166,14 +171,25 @@ impl ScanConverter {
         let [dx, dz] = self.spacing;
         let mut image = Array2::zeros((height, width));
         for row in 0..height {
-            let z = uniform_position(z_origin, row as f64, dz);
+            let z = uniform_position(
+                WorldPosition::from_length(z_origin),
+                AxisSpacing::from_length(dz),
+                row as f64,
+            )
+            .length();
             for col in 0..width {
-                let x = uniform_position(x_origin, col as f64, dx);
+                let x = uniform_position(
+                    WorldPosition::from_length(x_origin),
+                    AxisSpacing::from_length(dx),
+                    col as f64,
+                )
+                .length();
                 // Lateral = x, axial = z. Points behind the apex plane have no
-                // beam and stay background.
+                // beam and stay background. `ritk_spatial::CurvilinearArray`
+                // takes Cartesian coordinates in millimetres.
                 let Some((sample, line)) = self
                     .fan
-                    .index_from_cartesian(x.in_unit::<Meter>(), z.in_unit::<Meter>())
+                    .index_from_cartesian(x.in_unit::<Millimeter>(), z.in_unit::<Millimeter>())
                 else {
                     continue;
                 };

@@ -1,7 +1,10 @@
 //! Exact straight-segment intersection lengths for square imaging pixels.
 
 use aequitas::systems::si::quantities::Length;
-use gaia_cartesian::{sample_coordinate, uniform_displacement, uniform_position, UniformGrid};
+use gaia_cartesian::{
+    sample_coordinate, uniform_displacement, uniform_position, AxisSpacing, UniformGrid,
+    WorldPosition,
+};
 use kwavers_solver::inverse::same_aperture::PlanarPoint;
 
 const PARAM_EPS: f64 = 1.0e-12;
@@ -57,8 +60,8 @@ pub(super) fn segment_grid_lengths(
         return Vec::new();
     };
     let [x_axis, y_axis] = geometry.axes();
-    let [xmin, xmax] = x_axis.bounds();
-    let [ymin, ymax] = y_axis.bounds();
+    let [xmin, xmax] = x_axis.bounds().map(WorldPosition::base);
+    let [ymin, ymax] = y_axis.bounds().map(WorldPosition::base);
     let mut t_min = 0.0;
     let mut t_max = 1.0;
     if !clip_axis(transmitter.x_m, dx, xmin, xmax, &mut t_min, &mut t_max) {
@@ -116,7 +119,7 @@ pub(super) fn segment_grid_lengths(
         {
             continue;
         }
-        let point = [x.clamp(xmin, xmax), y.clamp(ymin, ymax)];
+        let point = [x.clamp(xmin, xmax), y.clamp(ymin, ymax)].map(WorldPosition::from_base);
         if let Some([ix, iy]) = geometry.locate_including_upper(point) {
             let segment = (exit - enter) * length;
             if let Some((last_idx, last_length)) = out.last_mut() {
@@ -168,7 +171,12 @@ fn append_axis_cuts(cuts: &mut Vec<f64>, start: f64, delta: f64, spec: AxisCutSp
         return;
     }
     for boundary in 1..spec.cells {
-        let coordinate = sample_coordinate(boundary as f64, spec.spacing_m, spec.lower);
+        let coordinate = sample_coordinate(
+            boundary as f64,
+            WorldPosition::from_base(spec.lower),
+            AxisSpacing::from_base(spec.spacing_m),
+        )
+        .base();
         let t = (coordinate - start) / delta;
         if t > spec.t_min + PARAM_EPS && t < spec.t_max - PARAM_EPS {
             cuts.push(t);
@@ -199,10 +207,10 @@ pub(super) fn cell_center(
     spacing_m: f64,
 ) -> PlanarPoint {
     let (xmin, _, ymin, _) = grid_bounds(shape, spacing_m);
-    let spacing = Length::from_base(spacing_m);
+    let spacing = AxisSpacing::from_base(spacing_m);
     PlanarPoint {
-        x_m: uniform_position(Length::from_base(xmin), ix as f64 + 0.5, spacing).into_base(),
-        y_m: uniform_position(Length::from_base(ymin), iy as f64 + 0.5, spacing).into_base(),
+        x_m: uniform_position(WorldPosition::from_base(xmin), spacing, ix as f64 + 0.5).base(),
+        y_m: uniform_position(WorldPosition::from_base(ymin), spacing, iy as f64 + 0.5).base(),
     }
 }
 
@@ -222,7 +230,12 @@ fn grid_bounds(shape: (usize, usize), spacing_m: f64) -> (f64, f64, f64, f64) {
 pub(super) fn prepare_pixel_grid(shape: (usize, usize), spacing_m: f64) -> Option<UniformGrid<2>> {
     let (nx, ny) = shape;
     let (xmin, _, ymin, _) = grid_bounds(shape, spacing_m);
-    UniformGrid::try_new([nx, ny], [spacing_m; 2], [xmin, ymin]).ok()
+    UniformGrid::try_new(
+        [nx, ny],
+        [xmin, ymin].map(WorldPosition::from_base),
+        [spacing_m; 2].map(AxisSpacing::from_base),
+    )
+    .ok()
 }
 
 #[cfg(test)]
