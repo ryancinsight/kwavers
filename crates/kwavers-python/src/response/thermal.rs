@@ -207,7 +207,7 @@ mod tests {
         // same shifted value so E_a/(RT) is exactly one at the sampled point.
         let temperature_c = 300.0 - KELVIN_OFFSET_C;
         let temperature_k = temperature_c + KELVIN_OFFSET_C;
-        let activation_energy = GAS_CONSTANT * temperature_k;
+        let activation_energy = kwavers_core::constants::GAS_CONSTANT * temperature_k;
         let cumulative = arrhenius_cumulative(
             &[temperature_c, temperature_c],
             2.0,
