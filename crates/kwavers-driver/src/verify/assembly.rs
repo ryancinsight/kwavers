@@ -1,6 +1,6 @@
 //! Assembly — component overlap, 3D model envelope, and side checks, delegating to [`mod@electra_board::verify::assembly`].
 
-use aequitas_014::systems::si::units::Millimeter;
+use aequitas::systems::si::units::Millimeter;
 #[cfg(test)]
 pub(super) use electra_board::verify::assembly::model_dims_mm;
 pub use electra_board::verify::assembly::AssemblySideViolation;

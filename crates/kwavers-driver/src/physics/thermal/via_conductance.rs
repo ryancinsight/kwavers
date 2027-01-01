@@ -1,6 +1,6 @@
 //! Thermal-via conductance to the back/inner plane, delegating to [`electra_board_field::thermal`].
 
-use aequitas_014::systems::si::quantities::{Length, ThermalConductivity};
+use aequitas::systems::si::quantities::{Length, ThermalConductivity};
 
 /// Thermal conductance to the back/inner plane (W/K) provided by `n` thermal vias.
 #[must_use]

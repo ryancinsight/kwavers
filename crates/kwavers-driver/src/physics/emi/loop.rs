@@ -1,6 +1,6 @@
 //! Planar commutation-loop inductance, delegating to [`electra_board_field::si_emi`].
 
-use aequitas_014::systems::si::quantities::Area;
+use aequitas::systems::si::quantities::Area;
 
 /// First-order partial-inductance estimate (nH) for a planar loop of area `a_mm2`.
 #[must_use]

@@ -1,6 +1,6 @@
 //! PDN target-impedance sizing kernel, delegating to [`electra_board_field::pdn_budget`].
 
-use aequitas_014::systems::si::quantities::{
+use aequitas::systems::si::quantities::{
     Capacitance, ElectricCurrent, ElectricPotential, Frequency, Inductance, Time,
 };
 
@@ -37,10 +37,10 @@ pub fn max_decoupling_distance_mm(
         Capacitance::from_base(c_f),
         Frequency::from_base(f_keep_hz),
         Inductance::from_base(loop_nh_per_mm * 1e-9)
-            / aequitas_014::systems::si::quantities::Length::from_unit::<
-                aequitas_014::systems::si::units::Millimeter,
+            / aequitas::systems::si::quantities::Length::from_unit::<
+                aequitas::systems::si::units::Millimeter,
             >(1.),
         Inductance::from_base(fixed_esl_h),
     )
-    .in_unit::<aequitas_014::systems::si::units::Millimeter>()
+    .in_unit::<aequitas::systems::si::units::Millimeter>()
 }

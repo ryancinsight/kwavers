@@ -1,6 +1,6 @@
 //! Board geometry primitives, grid mapping, and mechanical keepout features.
 
-use aequitas_014::systems::si::units::{Millimeter, Nanometer};
+use aequitas::systems::si::units::{Millimeter, Nanometer};
 pub use electra_board::geom::{
     convex_hull, segments_cross, GridError, GridSpec, MechKind, Nm, Point,
 };

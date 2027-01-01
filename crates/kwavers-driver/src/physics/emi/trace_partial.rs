@@ -1,7 +1,7 @@
 //! Partial self-inductance (Grover/IPC) for a straight rectangular trace,
 //! delegating to [`electra_board_field::si_emi`].
 
-use aequitas_014::systems::si::quantities::Length;
+use aequitas::systems::si::quantities::Length;
 
 /// Partial self-inductance (nH) of a straight rectangular trace.
 #[must_use]

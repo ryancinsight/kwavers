@@ -1,4 +1,4 @@
-use aequitas_014::systems::si::quantities::{ElectricCurrent, Length, TemperatureDifference};
+use aequitas::systems::si::quantities::{ElectricCurrent, Length, TemperatureDifference};
 
 use crate::board::{Board, NetId};
 use crate::geom::Nm;
@@ -71,10 +71,10 @@ pub fn ampacity_check(
         net: d.net,
         actual_mm: d
             .actual
-            .in_unit::<aequitas_014::systems::si::units::Millimeter>(),
+            .in_unit::<aequitas::systems::si::units::Millimeter>(),
         required_mm: d
             .required
-            .in_unit::<aequitas_014::systems::si::units::Millimeter>(),
+            .in_unit::<aequitas::systems::si::units::Millimeter>(),
     })
     .collect()
 }
