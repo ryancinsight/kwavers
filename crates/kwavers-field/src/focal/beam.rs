@@ -193,4 +193,36 @@ mod tests {
             .is_err());
         }
     }
+
+    #[test]
+    fn tilted_longitudinal_width_converges_under_grid_refinement() {
+        let s = std::f64::consts::FRAC_1_SQRT_2;
+        let axes = [[s, 0., -s], [0., 1., 0.], [s, 0., s]];
+        let mut previous = f64::INFINITY;
+        for half in [8, 16, 32] {
+            let step = 0.004 / half as f64;
+            let side = 2 * half + 1;
+            let field = Array3::from_shape_fn([side; 3], |index| {
+                let p = index.map(|n| (n as f64 - half as f64) * step);
+                let r2 = (dot(axes[0], p) / 0.002).powi(2)
+                    + (p[1] / 0.002).powi(2)
+                    + (dot(axes[2], p) / 0.006).powi(2);
+                (-4. * std::f64::consts::LN_2 * r2).exp()
+            });
+            let m = measure_in_frame(
+                &field,
+                FieldKind::Pressure,
+                [Length::from_base(step); 3],
+                [Length::from_base(-0.004); 3],
+                [Length::from_base(0.); 3],
+                axes,
+            )
+            .unwrap();
+            let error = (m.fwhm_m[2].unwrap() - 0.006).abs();
+            assert!(error < previous);
+            previous = error;
+            assert!((m.cartesian.fwhm_m[2].unwrap() - 0.006 / 5_f64.sqrt()).abs() < 0.00005);
+        }
+        assert!(previous < 0.00003);
+    }
 }
