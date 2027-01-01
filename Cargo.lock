@@ -3159,7 +3159,7 @@ dependencies = [
 
 [[package]]
 name = "kwavers-simulation"
-version = "8.0.0"
+version = "8.0.1"
 dependencies = [
  "aequitas 0.5.0",
  "eunomia 0.12.1",

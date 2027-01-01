@@ -52,6 +52,8 @@ pub struct SimulationRunResult {
     ///
     /// A PSTD or FDTD request without sensors yields `n_sensors = 0` (see
     /// [`SimulationRunRequest::sensor_mask`]).
+    /// BEM, Helmholtz and Rayleigh–Sommerfeld return one magnitude column
+    /// with shape `(n_sensors, 1)`, including `(0, 1)` for no sensors.
     pub sensor_data: leto::Array2<f64>,
     /// Pressure spatial statistics (p_max/min/rms/final sampled at sensors).
     pub stats: Option<SampledStatistics>,

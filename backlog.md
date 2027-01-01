@@ -1,5 +1,8 @@
 # Backlog / Strategy
 
+- [patch] Frequency dispatch #2351 and #2353 share checked sensor recording in the 8.0.1 candidate. Extend checked selection to DG time series in #2354.
+- [arch] Resolve structured vertex numbering with Gaia in #1664 and the import unit contract in #2352 before replacing mesh construction.
+
 [Atlas v1 dependency backlog and release checklist](docs/atlas-v1-handoffs.md)
 
 <a id="atlas-kwavers-hephaestus-vis-104"></a>- [ATLAS-KWAVERS-HEPHAESTUS-VIS-104](backlog/atlas-kwavers-hephaestus-vis-104.md) — Multi-field hand-off and fallback render entries have no value test [patch] — todo
