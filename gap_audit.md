@@ -1,3 +1,17 @@
+## [patch] BEM face scaling and orientation (#2365)
+
+At f5f736449, triangles with perpendicular legs of length 2^-300 lost area
+2^-601 and tetrahedron interface normals collapsed to +Z. At scale 2^300
+squaring finite area vectors overflowed and produced zero vertex normals.
+The three public regressions now pass. A six-face fan also revealed that
+finite incident components can have an overflowing total length. Normalize
+relative to the largest component so the scaled length lies in [1, √3]. The assembly, field and interface
+paths share Gaia's triangle cross product without constructing another mesh.
+The scale contract assumes representable edges, squared edge lengths,
+cross products and incident sums. Other quadrature and distance kernels
+have their own numerical domains. Interface weight semantics remain open
+in #2366.
+
 ## Capability surveys by keyword produce false positives on name collisions
 
 Recorded 2026-08-12 from the Fullwave 2.5 parity comparison.

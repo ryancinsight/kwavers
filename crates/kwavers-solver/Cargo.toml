@@ -1,6 +1,6 @@
 [package]
 name = "kwavers-solver"
-version = "8.0.1"
+version = "8.0.2"
 publish = true
 edition = "2021"
 authors = ["Ryan Clanton PhD <ryanclanton@outlook.com>"]
@@ -9,6 +9,7 @@ license = "MIT"
 repository = "https://github.com/ryancinsight/kwavers"
 
 [dependencies]
+gaia.workspace = true
 gaia-cartesian.workspace = true
 aequitas = { workspace = true }
 hyperion = { workspace = true }

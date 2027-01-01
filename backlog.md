@@ -2,6 +2,8 @@
 
 [Atlas v1 dependency backlog and release checklist](docs/atlas-v1-handoffs.md)
 
+- [patch] Qualify the shared Gaia face measurements in Solver 8.0.2 ([#2365](https://github.com/ryancinsight/kwavers/issues/2365)). Track the independent interface quadrature and indexing contract in [#2366](https://github.com/ryancinsight/kwavers/issues/2366).
+
 <a id="atlas-kwavers-hephaestus-vis-104"></a>- [ATLAS-KWAVERS-HEPHAESTUS-VIS-104](backlog/atlas-kwavers-hephaestus-vis-104.md) — Multi-field hand-off and fallback render entries have no value test [patch] — todo
 <a id="kw-arch-036"></a>- [KW-ARCH-036](backlog/kw-arch-036.md) — Clinical-imaging dependency boundary [major] — todo
 <a id="kw-arch-065"></a>- [KW-ARCH-065](backlog/kw-arch-065.md) — Consolidate optical transport in Hyperion [major] [arch] — todo

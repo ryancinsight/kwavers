@@ -1,4 +1,5 @@
 mod elastic;
+mod face_measures;
 mod fdtd;
 mod field_storage;
 #[cfg(feature = "pinn")]
