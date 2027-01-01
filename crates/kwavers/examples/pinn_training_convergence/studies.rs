@@ -1,7 +1,7 @@
 //! PINN training loop, h-refinement study, and gradient validation for the convergence study.
 
 use super::analytical_data::{generate_training_data, ExperimentConfig, PlaneWaveAnalytical};
-use super::AutodiffBackend;
+use super::MoiraiBackend;
 use coeus_autograd::{mean, mul, sub, Var};
 use coeus_tensor::Tensor;
 use kwavers_core::error::KwaversError;
@@ -14,11 +14,11 @@ use std::time::Instant;
 
 /// Training loop with convergence tracking
 pub(crate) fn train_pinn(
-    mut model: ElasticPINN2D<AutodiffBackend>,
+    mut model: ElasticPINN2D<MoiraiBackend>,
     inputs: &[[f64; 3]],
     targets: &[[f64; 2]],
     config: &ExperimentConfig,
-) -> Result<(ElasticPINN2D<AutodiffBackend>, Vec<f64>), Box<dyn Error>> {
+) -> Result<(ElasticPINN2D<MoiraiBackend>, Vec<f64>), Box<dyn Error>> {
     let _ = writeln!(std::io::stdout().lock(), "Starting PINN training...");
     let _ = writeln!(std::io::stdout().lock(), "Configuration: {:?}", config);
     let _ = writeln!(
@@ -66,7 +66,7 @@ pub(crate) fn train_pinn(
         .flat_map(|u| [u[0] as f32, u[1] as f32])
         .collect();
 
-    let backend = AutodiffBackend::default();
+    let backend = MoiraiBackend::default();
     let t_tensor = be(Var::new(
         be(Tensor::from_slice_on(
             vec![inputs.len(), 1],
@@ -165,7 +165,7 @@ pub(crate) fn h_refinement_study(
             n_epochs: 500,
             ..Default::default()
         };
-        let model = ElasticPINN2D::<AutodiffBackend>::new(&pinn_config)?;
+        let model = ElasticPINN2D::<MoiraiBackend>::new(&pinn_config)?;
 
         // Training config
         let config = ExperimentConfig {
@@ -209,13 +209,13 @@ pub(crate) fn h_refinement_study(
 
 /// Validate gradients: autodiff vs finite-difference
 pub(crate) fn validate_gradients(
-    model: &ElasticPINN2D<AutodiffBackend>,
+    model: &ElasticPINN2D<MoiraiBackend>,
     test_point: [f64; 3],
 ) -> Result<(), Box<dyn Error>> {
     let _ = writeln!(std::io::stdout().lock(), "\n=== Gradient Validation ===");
 
     let eps = 1e-5;
-    let backend = AutodiffBackend::default();
+    let backend = MoiraiBackend::default();
 
     let t = be(Var::new(
         be(Tensor::from_slice_on(
