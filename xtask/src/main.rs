@@ -23,8 +23,11 @@ use architecture::validate_architecture;
 
 mod errors_doc_audit;
 mod fixes;
+#[cfg(test)]
+mod fixture;
 mod migration_audit;
 mod readme_audit;
+mod tensor_graph;
 
 #[derive(Parser)]
 #[command(name = "xtask")]

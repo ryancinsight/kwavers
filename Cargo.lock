@@ -7122,6 +7122,8 @@ dependencies = [
  "horae-civil-time",
  "mnemosyne-memory 0.10.2",
  "regex",
+ "serde",
+ "serde_json",
  "wait-timeout",
  "walkdir",
 ]

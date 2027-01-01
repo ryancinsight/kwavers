@@ -1,5 +1,7 @@
 ## Migration rules
 
+The architecture job runs the audit on eligible code pull requests. The standalone job covers pushes, schedules and manual runs. The `burn-migration-audit` gate now reads all-feature Cargo metadata without a platform filter. The original command passed with a transitive burn-std dependency behind an optional WebAssembly edge. The revised command rejects it and preserves the clean output. See [Atlas #1038](https://github.com/ryancinsight/atlas/issues/1038).
+
 Use exclusive test directories to avoid the [parallel fixture race](https://github.com/ryancinsight/kwavers/issues/2362).
 
 [Atlas #953](https://github.com/ryancinsight/atlas/issues/953) supplies the xtask policy snapshot. Use MoiraiBackend directly in the PINN example. Report Shape::new and AutodiffBackend in the Burn audit (#2361). Existing clean audit output remains byte-identical.

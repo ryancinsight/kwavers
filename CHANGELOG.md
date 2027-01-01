@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- [patch] Check all resolved tensor dependencies in `burn-migration-audit`, including optional and target-specific edges ([Atlas #1038](https://github.com/ryancinsight/atlas/issues/1038)).
+
 - [patch] Adopt shared Atlas migration rules in xtask. Use MoiraiBackend directly in the PINN example. Report Shape::new and AutodiffBackend in the Burn audit (#2361).
 
 ### Fixed
