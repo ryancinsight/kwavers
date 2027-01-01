@@ -120,10 +120,12 @@ fn parse_drc_json_handles_kicad_format_variants() {
     assert_eq!(r.violations, 2);
     assert_eq!(r.unconnected_items, 3);
     assert_eq!(r.warnings, 0);
-    // Missing fields yield zero rather than failing the build.
+    // An empty object cannot certify DRC success.
     let empty = "{}";
     let r = parse_drc_json(empty);
-    assert_eq!(r.violations, 0);
+    assert!(!r.passes());
+    assert_eq!(r.violations, 1);
+    assert_eq!(r.defect_counts[0].kind, "drc_json_parse_error");
     assert_eq!(r.unconnected_items, 0);
     assert_eq!(r.warnings, 0);
 }
@@ -148,4 +150,18 @@ fn locate_finds_pwd_relative_binary_or_fails_cleanly() {
     // either a path or a clean "not found". Probe a known-good relative path that doesn't
     // exist to assert the negative branch.
     assert!(locate_on_path("definitely-not-a-real-binary-987654321").is_err());
+}
+
+#[test]
+fn ambiguous_or_fractional_drc_evidence_never_passes() {
+    for json in [
+        r#"{"violations":[],"violation_count":1}"#,
+        r#"{"violations":1e-400}"#,
+        r#"{"violations":0,"violations":1}"#,
+    ] {
+        let report = parse_drc_json(json);
+        assert!(!report.passes(), "{json}");
+        assert_eq!(report.raw_json, json);
+        assert_eq!(report.defect_counts[0].kind, "drc_json_parse_error");
+    }
 }

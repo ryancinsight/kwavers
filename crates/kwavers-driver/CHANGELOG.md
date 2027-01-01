@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.9.0
+
+### Breaking
+
+- [minor] Move direct dependencies together when passing types through `board` or `validate`. Driver 0.9 uses Electra Board 0.13, Board Field 0.16, AC 0.14 and Schematic 0.9.24. Network stays at 0.12.2. An object from Board 0.12 cannot be passed as a 0.13 board.
+- [minor] Recheck spacing against copper edges. Two 0.6 mm vias at 3 mm centre spacing have 2.4 mm clearance. Thermal relief retains the design clearance without forcing solid pad connections.
+- [minor] Check the automatic mounting layout before relying on it. A 10 mm square uses a 2 mm mounting inset. A 5 mm square cannot contain the template, so the feature set is empty. Place required features explicitly and rerun DRC.
+- [minor] Treat missing, ambiguous or malformed KiCad output as failure. Use `DrcReport::passes()`, which includes schematic parity. A failed DRC invocation can leave an earlier report intact. Check the invocation result before consuming the output.
+
+## 0.8.0
+
+### Changed
+
+- The registry release aligned Electra and Proteus with Aequitas 0.14.4. It provides the baseline for [#2349](https://github.com/ryancinsight/kwavers/issues/2349).
+
 ## 0.7.0
 
 ### Breaking

@@ -40,7 +40,9 @@ impl MechFeature {
     }
 }
 
-/// Generate the standard corner mounting holes and tooling fiducials for a board.
+/// Generate the complete mounting and fiducial layout. An empty result
+/// means the automatic template does not fit at KiCad output precision.
+/// Confirm the required mounting features separately before fabrication.
 #[must_use]
 pub fn mechanical_features(w_mm: f64, h_mm: f64) -> Vec<MechFeature> {
     electra_board::geom::mechanical_features(Nm::from_mm(w_mm), Nm::from_mm(h_mm))

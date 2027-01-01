@@ -1,6 +1,10 @@
-# kicad-routing backlog
+# Kwavers Driver backlog
 
-Change-class tags per SemVer. Sprint target: 0.1.0 (Foundation).
+Target 0.9.0 · [#2349](https://github.com/ryancinsight/kwavers/issues/2349)
+
+- [minor] Adopt the reviewed Electra packages and align the standalone consumer with the public Board and Field types.
+- [patch] Verify the packaged and published feature combinations with one registry identity per Electra provider. Track actual receipts in #2349.
+- [major] Keep the stable public surface decision separate from this pre-1.0 update.
 
 ## Done — 0.1.0 Foundation
 - [x] [minor] **Physics vertical-slice migration (Phase 3a + 3b)** — `src/ampacity.rs` carved

@@ -79,8 +79,8 @@ fn emitted_pcb_has_well_formed_structure() {
     assert!(pcb.contains("(segment"));
     assert!(pcb.contains("\"Edge.Cuts\""));
     assert!(
-        pcb.contains("(connect_pads yes (clearance 0.130))"),
-        "zone clearance must follow the design rules rather than overriding KiCad to zero"
+        pcb.contains("(connect_pads (clearance 0.130))"),
+        "thermal relief must retain the 0.130 mm design clearance and omit solid pad connection"
     );
     // The HV track carries net 1 (VPP) at 0.3 mm.
     assert!(pcb.contains("(width 0.3000) (layer \"F.Cu\") (net 1)"));
@@ -222,19 +222,22 @@ fn emitted_schematic_has_symbols_labels_and_balances() {
     // emission, separate from mechanical-feature-rule coverage.)
 }
 
-/// Boundary-case coverage for the `(w.min(h) * 0.09).clamp(3.0, 8.0)` mounting-hole
+/// Boundary-case coverage for the dimension-capped mounting-hole
 /// inset formula at `mechanical_features`. Pinned to specific sizes so a contributor
 /// silently widening the clamp range fails the test rather than emitting holes in
 /// wrong places.
 #[test]
 fn mechanical_features_scales_with_board_and_clamps() {
-    // Small board (10×10): 0.09·10 = 0.9 → clamp-lo to 3.0.
+    // At 10 mm the compact-board cap of 0.2 × 10 = 2 mm controls over the 3 mm floor.
     let f_small = mechanical_features(10.0, 10.0);
     assert!(
-        (f_small[0].x - 3.0).abs() < 1e-9 && (f_small[0].y - 3.0).abs() < 1e-9,
-        "small-board clamp-low: {:?}",
+        (f_small[0].x - 2.0).abs() < 1e-9 && (f_small[0].y - 2.0).abs() < 1e-9,
+        "small-board inset cap: {:?}",
         f_small[0]
     );
+    // At 20 mm the cap is 4 mm and the usual 3 mm floor still applies.
+    let f_low = mechanical_features(20.0, 20.0);
+    assert_eq!((f_low[0].x, f_low[0].y), (3.0, 3.0));
     // Mid board (50×50): 0.09·50 = 4.5 → no clamp, value passes through.
     let f_mid = mechanical_features(50.0, 50.0);
     assert!(
@@ -252,4 +255,11 @@ fn mechanical_features_scales_with_board_and_clamps() {
     // Sanity: 7 features every time (4 corner mounting holes + 3 fiducials).
     assert_eq!(f_small.len(), 7);
     assert_eq!(f_large.len(), 7);
+}
+
+#[test]
+fn automatic_features_require_clear_drills() {
+    // At 5 mm, the 20% inset is less than the 1.6 mm drill radius.
+    assert!(mechanical_features(5.0, 5.0).is_empty());
+    assert_eq!(mechanical_features(10.0, 10.0).len(), 7);
 }

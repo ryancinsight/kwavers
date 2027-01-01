@@ -60,3 +60,25 @@ fn grid_rejects_invalid_pitch_with_typed_error() {
             .in_scope(|| assert!(matches!(result, Err(GridError::EmptyGrid))));
     }
 }
+
+#[test]
+fn mounting_template_has_physical_drill_clearance() {
+    use kwavers_driver::geom::{mechanical_features, MechKind};
+    let _trace = trace("compact mounting layout");
+    let sizes = tracing::info_span!("arrange").in_scope(|| [5.0, 10.0, 20.0]);
+    let [tiny, compact, normal] =
+        tracing::info_span!("act").in_scope(|| sizes.map(|side| mechanical_features(side, side)));
+    tracing::info_span!("assert").in_scope(|| {
+        // A 1 mm inset would cut through both edges with a 1.6 mm drill radius.
+        assert!(tiny.is_empty());
+        for (layout, inset) in [(compact, 2.0), (normal, 3.0)] {
+            assert_eq!(layout.len(), 7);
+            let holes: Vec<_> = layout
+                .iter()
+                .filter(|feature| feature.kind == MechKind::MountingHole)
+                .collect();
+            assert_eq!(holes.len(), 4);
+            assert_eq!((holes[0].x, holes[0].y), (inset, inset));
+        }
+    });
+}

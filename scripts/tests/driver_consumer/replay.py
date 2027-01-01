@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parent
 CRATES_IO = "registry+https://github.com/rust-lang/crates.io-index"
 DRIVER_PIN = tomllib.loads((ROOT / "Cargo.toml").read_text())["dependencies"]["kwavers-driver"]["version"]
 assert DRIVER_PIN.startswith("=")
+ELECTRA = {"electra-ac", "electra-board", "electra-board-field", "electra-network", "electra-schematic"}
 ROWS = {
     "neither": (["--no-default-features"], []),
     "default": ([], ["default", "io"]),
@@ -54,9 +55,12 @@ def replay(options, stage):
     run(["generate-lockfile"], work)
     shutil.copyfile(lockfile, output / "Cargo.lock")
     lock = tomllib.loads(lockfile.read_text())
-    providers = [p for p in lock["package"] if p["name"] in
-                 ("kwavers-driver", "kwavers-transducer", "aequitas", "eunomia",
-                  "electra-board", "electra-network")]
+    tracked = ELECTRA | {"kwavers-driver", "kwavers-transducer", "aequitas", "eunomia"}
+    providers = [p for p in lock["package"] if p["name"] in tracked]
+    # Shared Board and Field types require one identity per provider.
+    for provider in sorted(ELECTRA):
+        entry, = (p for p in providers if p["name"] == provider)
+        assert entry["source"] == CRATES_IO and entry["checksum"], entry
     driver_lock, = (p for p in providers if p["name"] == "kwavers-driver")
     assert driver_lock["version"] == version
     if not options.archive:
@@ -76,6 +80,7 @@ def replay(options, stage):
         local = sorted(p["name"] for p in packages.values() if p["source"] != CRATES_IO)
         assert local == (["driver-qualification","kwavers-driver"] if options.archive else ["driver-qualification"])
         deps = sorted(packages[edge["pkg"]]["name"] for edge in driver["deps"])
+        assert ELECTRA == {dep for dep in deps if dep.startswith("electra-")}, deps
         assert ("kwavers-transducer" in deps) == ("kwavers" in expected)
         assert any(packages[n["id"]]["name"] == "kwavers-transducer" for n in nodes) == ("kwavers" in expected)
         cmd = ["nextest", "run", "--locked", "--no-fail-fast", "--success-output", "immediate",
