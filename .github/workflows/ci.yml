@@ -323,6 +323,12 @@ jobs:
     - name: Audit per-crate READMEs
       run: cargo run --locked -p xtask -- check-readmes
 
+    # The standalone audit runs outside pull requests. Reuse the binary
+    # built above so code PRs exercise the same graph without another job.
+    - name: Check resolved tensor packages on pull requests
+      if: github.event_name == 'pull_request'
+      run: cargo run --locked -p xtask -- burn-migration-audit
+
     # A file walk, so it costs a second and rides the job that already built
     # xtask. It fails only when the count of `# Errors` sections on infallible
     # functions rises above its baseline.
