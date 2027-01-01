@@ -71,7 +71,7 @@ jobs:
           set -euo pipefail
           export OUT_DIR_MIE="$RUNNER_TEMP"
           file=crates/kwavers-solver/src/inverse/pinn/ml/cavitation_coupled/mie_scattering.rs
-          git show "$BASE:$file" > "$OUT_DIR_MIE/mie_baseline.rs"
+          git show "$BASE:$file" | sed 's/use leto_special::/use leto_ops::/' > "$OUT_DIR_MIE/mie_baseline.rs"
           mkdir -p crates/kwavers-solver/examples
           cp scripts/mie_budget.rs crates/kwavers-solver/examples/
           cargo build --release --locked -p kwavers-solver --features pinn --example mie_budget

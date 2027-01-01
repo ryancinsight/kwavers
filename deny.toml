@@ -33,6 +33,10 @@ crate = "epaint@0.25.0"
 allow = ["CDLA-Permissive-2.0"]
 crate = "webpki-root-certs@1.0.12"
 
+[[licenses.exceptions]]
+allow = ["NCSA"]
+crate = "libfuzzer-sys@0.4.13"
+
 [bans]
 deny = [{ crate = "chrono" }]
 multiple-versions = "warn"
