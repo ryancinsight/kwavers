@@ -1,5 +1,7 @@
 # Backlog / Strategy
 
+- [patch] Verify the locked `burn-migration-audit` gate in hosted CI before closing [Atlas #1038](https://github.com/ryancinsight/atlas/issues/1038).
+
 - [patch] Check migration rule updates against [Atlas #953](https://github.com/ryancinsight/atlas/issues/953) before changing allowlists.
 
 [Atlas v1 dependency backlog and release checklist](docs/atlas-v1-handoffs.md)
