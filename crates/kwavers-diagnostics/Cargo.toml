@@ -1,6 +1,6 @@
 [package]
 name = "kwavers-diagnostics"
-version = "9.0.0"
+version = "9.0.1"
 publish = true
 edition = "2021"
 authors = ["Ryan Clanton PhD <ryanclanton@outlook.com>"]
@@ -47,7 +47,7 @@ pinn = ["kwavers-solver/pinn", "kwavers-analysis/pinn"]
 
 [dev-dependencies]
 # Rejection assertions shared across the workspace's test modules.
-kwavers-core = { path = "../kwavers-core", features = ["test-util"] }
+kwavers-core = { workspace = true, features = ["test-util"] }
 tempfile = { workspace = true }
 flate2 = { workspace = true }
 

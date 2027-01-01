@@ -2,6 +2,8 @@
 
 [Atlas v1 dependency backlog and release checklist](docs/atlas-v1-handoffs.md)
 
+- [patch] [#2373](https://github.com/ryancinsight/kwavers/issues/2373) shares the Core development version across eight packages. Verify each standalone test suite and keep test helpers out of production dependencies.
+
 - [patch] Qualify the shared Gaia face measurements in Solver 8.0.2 ([#2365](https://github.com/ryancinsight/kwavers/issues/2365)). Track the independent interface quadrature and indexing contract in [#2366](https://github.com/ryancinsight/kwavers/issues/2366).
 
 <a id="atlas-kwavers-hephaestus-vis-104"></a>- [ATLAS-KWAVERS-HEPHAESTUS-VIS-104](backlog/atlas-kwavers-hephaestus-vis-104.md) — Multi-field hand-off and fallback render entries have no value test [patch] — todo

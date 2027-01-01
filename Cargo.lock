@@ -4,9 +4,9 @@ version = 4
 
 [[package]]
 name = "ab_glyph"
-version = "0.2.32"
+version = "0.2.33"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "01c0457472c38ea5bd1c3b5ada5e368271cb550be7a4ca4a0b4634e9913f6cc2"
+checksum = "b197ad61b81eb8cd7e6feaab2e6c3bbca6c3a6f0ab37555c193658a7ff2bffe9"
 dependencies = [
  "ab_glyph_rasterizer",
  "owned_ttf_parser",
@@ -2746,7 +2746,7 @@ dependencies = [
 
 [[package]]
 name = "kwavers-analysis"
-version = "9.0.0"
+version = "9.0.1"
 dependencies = [
  "aequitas 0.5.0",
  "anyhow",
@@ -2824,7 +2824,7 @@ dependencies = [
 
 [[package]]
 name = "kwavers-diagnostics"
-version = "9.0.0"
+version = "9.0.1"
 dependencies = [
  "aequitas 0.5.0",
  "anyhow",
@@ -2972,7 +2972,7 @@ dependencies = [
 
 [[package]]
 name = "kwavers-math"
-version = "6.1.0"
+version = "6.1.1"
 dependencies = [
  "apollo-fft 0.32.0",
  "apollo-sht",
@@ -2992,7 +2992,7 @@ dependencies = [
 
 [[package]]
 name = "kwavers-medium"
-version = "7.0.0"
+version = "7.0.1"
 dependencies = [
  "aequitas 0.5.0",
  "eunomia 0.12.1",
@@ -3039,7 +3039,7 @@ dependencies = [
 
 [[package]]
 name = "kwavers-physics"
-version = "8.0.0"
+version = "8.0.1"
 dependencies = [
  "aequitas 0.11.0",
  "aequitas 0.5.0",
@@ -3191,7 +3191,7 @@ dependencies = [
 
 [[package]]
 name = "kwavers-solver"
-version = "8.0.2"
+version = "8.0.3"
 dependencies = [
  "aequitas 0.5.0",
  "anyhow",
@@ -3264,7 +3264,7 @@ dependencies = [
 
 [[package]]
 name = "kwavers-therapy"
-version = "8.0.0"
+version = "8.0.1"
 dependencies = [
  "aequitas 0.5.0",
  "asclepius",
@@ -3292,7 +3292,7 @@ dependencies = [
 
 [[package]]
 name = "kwavers-transducer"
-version = "8.0.0"
+version = "8.0.1"
 dependencies = [
  "aequitas 0.5.0",
  "eunomia 0.12.1",
@@ -4377,9 +4377,9 @@ checksum = "e2355d85b9a3786f481747ced0e0ff2ba35213a1f9bd406ed906554d7af805a1"
 
 [[package]]
 name = "owned_ttf_parser"
-version = "0.25.1"
+version = "0.25.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "36820e9051aca1014ddc75770aab4d68bc1e9e632f0f5627c4086bc216fb583b"
+checksum = "9940e65afd456f5d960fb31337ddc19f3ab0d29683527145bde9b68d6a1cf17f"
 dependencies = [
  "ttf-parser",
 ]

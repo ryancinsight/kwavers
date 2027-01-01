@@ -4,6 +4,8 @@
 
 ### Fixed
 
+- [patch] Math 6.1.1, Medium 7.0.1, Transducer 8.0.1, Physics 8.0.1, Solver 8.0.3, Analysis 9.0.1, Diagnostics 9.0.1 and Therapy 8.0.1 retain Core test helpers in Cargo archives (#2373). The lockfile pairs `owned_ttf_parser` 0.25.3 with `ab_glyph` 0.2.33 for the optional Analysis UI (#2374).
+
 - [patch] `simulate_coated_bubble_emission` integrates with Horae's error-controlled Dormand–Prince 5(4) pair instead of a fixed RK4 step, which lost stability at an inertial collapse. Of the 48 cases of the crate's `probe_coated_subharmonic` grid, that ended 18 early (after 1.4 of 10 cycles for a 2 µm bubble at 300 kPa and 1 MHz) and completed 3 with a wrong trajectory (3 µm at 300 kPa: 15 to 28 % RMS relative error in R). `ShellDriveConfig::steps_per_cycle` now only sets the output grid. Coated-bubble spectra and population emission change wherever a trace used to be cut short or wrong. A non-finite drive parameter now gives an empty trace with `converged = false` (Refs #1368).
 - [patch] Behaviour change: kwavers-solver's `NonlinearElasticWaveSolver` takes its own step. `NonlinearSWEConfig::max_dt` defaults to infinity instead of 0.9 µs, which suited waves at 1500 m/s and took 175 times the steps that the shear speed needs on a 1 mm grid. The step has a Courant number of at most 0.225 and respects the explicit limit `Δx²/(2ν)` of `dissipation_coeff`. `max_dt: 9.0e-7` restores the former step (Refs #2168).
 - [patch] Behaviour change: a nonlinear shear march ends on its target time. It used to end on the first whole step past it. The step is now the target divided by a whole number of steps, so a run near a shock stops at 0.95 of the formation time (Refs #2168).
