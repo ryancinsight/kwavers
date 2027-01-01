@@ -1,18 +1,3 @@
-## Frequency dispatch — kwavers-simulation 8.0.1
-
-On 588074a53, a 3×4×3 mask passes on a 4×3×3 grid and an empty selection returns one row. The candidate checks each axis and records one magnitude per selected sensor (#2353). DG retains its separate time-series path (#2354).
-
-For #2351, a dense n³ grid has B = n³ − (n−2)³ exterior vertices. Disjoint rows replace overlapping faces and quadratic membership scans. An optimized test-profile probe used Mnemosyne counting around only boundary assignment after constructing a fresh solver, with unit pressure everywhere. Counts exclude mesh creation and solving.
-
-| n | B | Allocations before → after | Reallocations before → after | Allocated bytes before → after |
-|---|---|---|---|---|
-| 4 | 56 | 58 → 2 | 8 → 4 | 3904 → 1664 |
-| 8 | 296 | 298 → 2 | 14 → 7 | 27584 → 12416 |
-| 12 | 728 | 730 → 2 | 16 → 8 | 58432 → 24704 |
-| 16 | 1352 | 1354 → 2 | 18 → 9 | 114368 → 49280 |
-
-The full-volume reference checks signed corner loads, ignored interior pressure, dense and zero pressure, absent initialization, sensor order and all four statistics. Structured vertex numbering remains coupled to the mesh provider pending #1664.
-
 ## Capability surveys by keyword produce false positives on name collisions
 
 Recorded 2026-08-12 from the Fullwave 2.5 parity comparison.
@@ -3225,18 +3210,14 @@ do not assert an unconfirmed physics error.
   kwavers-solver` passes, and `cargo nextest run -p kwavers-solver
   time_integration --status-level fail --no-fail-fast` passes 12/12.
 - **kwavers-solver Helmholtz FEM direct Rayon edge - RESOLVED [patch].**
-  `forward::helmholtz::fem::assembly` now collects per-element FEM
-  contributions through `moirai_parallel::map_collect_index_with::<Adaptive>`,
-  preserving ordered serial accumulation into global sparse matrices. The
-  assembly boundary now rejects mismatched element/stiffness/mass/RHS array
-  lengths with `KwaversError::InvalidInput` instead of silently truncating the
-  zipped contribution stream. Evidence tier: source audit plus compile-time
-  and focused empirical validation; scoped `rg` finds no direct Rayon token in
-  `assembly.rs`, `cargo check -p kwavers-solver` passes, `cargo clippy -p
-  kwavers-solver --lib -- -D warnings` passes, and focused `cargo nextest run
-  -p kwavers-solver -E "test(helmholtz) or
-  test(assembly_rejects_mismatched_element_contribution_lengths)"` passes
-  10/10.
+  `forward::helmholtz::fem::assembly` uses `moirai_parallel::map_collect_index_with::<Adaptive>`
+  with ordered serial global assembly. Mismatched element, stiffness, mass or
+  RHS lengths return `KwaversError::InvalidInput` before zipping. The original
+  source audit found no direct Rayon in `assembly.rs`. Solver check, strict
+  library Clippy and all 10 focused Helmholtz and assembly rejection tests passed.
+  Simulation 8.0.1 also checks the input axes before vertex indexing (#2353).
+  Structured vertex numbering still depends on the mesh provider (#1664).
+  See the simulation checklist for BEM allocation measurements and #2354 for DG.
 - **kwavers-solver Westervelt conservation direct Rayon edge - RESOLVED
   [patch].** `forward::nonlinear::westervelt::conservation` now computes
   total acoustic energy, pressure-gradient momentum proxy, and acoustic mass
