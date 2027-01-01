@@ -1,5 +1,7 @@
 //! Focal measurements on a Cartesian grid, shared with transcranial validation.
 //! The conventional −6 dB contour here means half amplitude (−6.0206 dB).
+pub mod beam;
+
 use kwavers_core::error::{KwaversError, KwaversResult, ValidationError};
 use leto::Array3;
 use std::collections::VecDeque;

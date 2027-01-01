@@ -343,3 +343,87 @@ fn eikonal_delay_matrix_dedups_coincident_receivers() {
         "all eikonal delays must be finite and non-negative"
     );
 }
+
+/// Independent spherical-wave traces. The two emitters are fixed in the
+/// receiver frame, and the expected image indices are specified separately.
+/// This qualifies spectral localization in water, not biological efficacy.
+#[test]
+fn registered_dual_band_pam_tracks_a_known_pose_error() {
+    use std::f64::consts::TAU;
+
+    const FS: f64 = 8.0e6;
+    const C: f64 = 1500.0;
+    const SAMPLES: usize = 1024;
+    const SIDE: usize = 13;
+    const DRIVE: f64 = 250_000.0;
+    const BANDS: [f64; 2] = [1.5 * DRIVE, 2.0 * DRIVE];
+    const SOURCES: [[f64; 2]; 2] = [[0.003, -0.004], [-0.002, 0.001]];
+
+    let aperture: Vec<_> = (0..16)
+        .map(|i| {
+            let angle = TAU * f64::from(i) / 16.0;
+            [0.020 * angle.cos(), 0.020 * angle.sin(), 0.0]
+        })
+        .collect();
+    let sensors = aperture
+        .iter()
+        .map(|p| p.map(Length::from_unit::<Meter>))
+        .collect();
+    let pam = DelayAndSumPAM::new(
+        sensors,
+        DelayAndSumConfig {
+            sound_speed: Velocity::from_unit::<MeterPerSecond>(C),
+            sampling_frequency: Frequency::from_unit::<Hertz>(FS),
+            window_size: SAMPLES,
+            apodization: ApodizationType::Uniform,
+            ..DelayAndSumConfig::default()
+        },
+    )
+    .expect("valid receive geometry");
+
+    // Analytic 1/r Green function with a Gaussian pulse delayed by 45 µs.
+    let traces = Array2::from_shape_fn((aperture.len(), SAMPLES), |[i, n]| {
+        let [x, y, _] = aperture[i];
+        SOURCES
+            .iter()
+            .zip(BANDS)
+            .map(|(&[sx, sy], f)| {
+                let r = (x - sx).hypot(y - sy);
+                let t = n as f64 / FS - r / C - 45e-6;
+                0.020 / r * (-0.5 * (t / 9e-6).powi(2)).exp() * (TAU * f * t).cos()
+            })
+            .sum::<f64>()
+    });
+
+    // Image axes rotated +90° with origin (1,-1) mm. Moving that assumed
+    // origin +2 mm in receiver x should shift both image peaks +2 pixels in j.
+    for offset in [0_usize, 2] {
+        let points = Array2::from_shape_fn((SIDE * SIDE, 3), |[pixel, axis]| {
+            let i = (pixel / SIDE) as f64 - 6.0;
+            let j = (pixel % SIDE) as f64 - 6.0;
+            [1.0 - j + offset as f64, i - 1.0, 0.0][axis] * 0.001
+        });
+        let signals = pam
+            .beamform_signals_view(traces.view(), points.view())
+            .expect("DAS");
+        let maps =
+            BANDS.map(|f| band_power_per_point(&signals, FS, f, DRIVE * BAND_BANDWIDTH_FRACTION));
+        for (band, (i, j)) in [(3, 4), (8, 9)].into_iter().enumerate() {
+            let map = &maps[band];
+            assert!(map.iter().all(|e| e.is_finite() && *e >= 0.0));
+            let (pixel, &peak) = map
+                .iter()
+                .enumerate()
+                .max_by(|a, b| a.1.total_cmp(b.1))
+                .expect("pixel");
+            assert_eq!((pixel / SIDE, pixel % SIDE), (i, j + offset));
+            // Independent NumPy FFT + fractional-delay oracle yields
+            // 12.52 and 15.37 dB rejection at the respective source pixels.
+            let rejection_db = 10.0 * (peak / maps[1 - band][pixel]).log10();
+            assert!(
+                (rejection_db - [12.52, 15.37][band]).abs() < 0.05,
+                "band {band}: {rejection_db} dB"
+            );
+        }
+    }
+}
