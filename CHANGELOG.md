@@ -20,6 +20,12 @@
 - [patch] Require the current Consus crates: `consus-hdf5` 0.7.4, `consus-core` 0.5.2, `consus-io` 0.5.3, `consus-mat` 0.6.1 and `consus-npy` 0.6.0. An NPZ member now has the name of its array and `.npy` in every case; the field loader uses no name that this changes.
 - [patch] `kwavers-solver` nonlinear shear march: the default 32×8×8 march takes 4 ms instead of 16 s, and a step on 64³ cells takes a twentieth of the time, on two shared cores. Neighbouring x-lines advance side by side in rows that vectorize through `hermes-simd`, and one pass advances every harmonic with one Laplacian per order, without layout lookups or an allocation per line. At a given step the fundamental keeps its bits; the harmonic stencils change by rounding only (at most 3e-14 of their peak) (Refs #2168).
 
+## Solver 8.0.1
+
+### Changed
+
+- [patch] Transfer the ordered BEM scattered field into Leto without a second allocation or element copy (#2356). The allocation test binary retains one counting allocator across domain modules (#2359).
+
 ## Driver 0.9.0
 
 ### Breaking
