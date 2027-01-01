@@ -17,6 +17,8 @@
 //! - Möller, T. & Trumbore, B. (1997). "Fast, minimum storage ray-triangle
 //!   intersection." *J. Graphics Tools* 2(1):21–28.
 
+pub(crate) mod face;
+
 use super::triangle_rules::seven_point_phase;
 
 #[cfg(test)]
@@ -89,15 +91,12 @@ pub(crate) fn triangle_characteristic_length(p1: [f64; 3], p2: [f64; 3], p3: [f6
 /// Computes `n = (p2 − p1) × (p3 − p1)` and returns `(area, n̂)` where
 /// `area = ‖n‖ / 2` and `n̂ = n / ‖n‖`.
 ///
-/// For degenerate triangles (area < ε), returns `(0, [0, 0, 1])`.
+/// For triangles rejected by Gaia’s relative altitude test, returns `(0, [0, 0, 1])`.
 #[must_use]
 pub fn triangle_area_normal(p1: [f64; 3], p2: [f64; 3], p3: [f64; 3]) -> (f64, [f64; 3]) {
-    let n = cross(sub(p2, p1), sub(p3, p1));
-    let norm = norm_sq(n).sqrt();
-    if norm < 1e-30 {
-        (0.0, [0.0, 0.0, 1.0])
-    } else {
-        (0.5 * norm, scale(n, 1.0 / norm))
+    match face::measure(p1, p2, p3) {
+        Some((n, length)) => (0.5 * length, face::components(n, length)),
+        None => (0.0, [0.0, 0.0, 1.0]),
     }
 }
 

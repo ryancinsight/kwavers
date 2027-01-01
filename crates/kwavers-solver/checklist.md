@@ -1,4 +1,10 @@
-# kwavers-solver 8.0.1
+# kwavers-solver 8.0.2
+
+- [x] [patch] Reproduce the three public geometry failures on the 8.0.1 candidate and verify the Gaia implementation (#2365).
+- [x] [patch] Check the relative altitude boundary and one allocation for the vertex result.
+- [ ] [patch] Verify CI, release qualification and registry consumer resolution.
+
+## kwavers-solver 8.0.1
 
 - [x] [patch] Reproduce the extra BEM allocation and transfer ownership of the computed vector (#2356).
 - [x] [patch] Retain all existing allocation functions in domain modules under a single counting allocator (#2359).

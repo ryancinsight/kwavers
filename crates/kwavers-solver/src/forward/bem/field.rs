@@ -32,39 +32,22 @@ pub struct BemSolution {
 /// *Journal of Graphics Tools*, 4(2), 1–6.
 #[must_use]
 pub fn compute_vertex_normals(vertices: &[[f64; 3]], triangles: &[[usize; 3]]) -> Vec<[f64; 3]> {
-    let nv = vertices.len();
-    let mut normals = vec![[0.0f64; 3]; nv];
+    use super::geometry::face;
+    use gaia::domain::core::scalar::Vector3r;
 
-    for tri in triangles {
-        let p0 = vertices[tri[0]];
-        let p1 = vertices[tri[1]];
-        let p2 = vertices[tri[2]];
-
-        let e1 = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
-        let e2 = [p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]];
-
-        // Cross product e1 × e2 (magnitude = 2 × triangle area)
-        let cx = e1[1].mul_add(e2[2], -(e1[2] * e2[1]));
-        let cy = e1[2].mul_add(e2[0], -(e1[0] * e2[2]));
-        let cz = e1[0].mul_add(e2[1], -(e1[1] * e2[0]));
-
-        for &vi in tri {
-            normals[vi][0] += cx;
-            normals[vi][1] += cy;
-            normals[vi][2] += cz;
-        }
-    }
-
-    // Normalise
+    let mut normals = vec![[0.0; 3]; vertices.len()];
+    face::accumulate(
+        triangles.iter().copied(),
+        |i| vertices[i],
+        |i, cross| {
+            for (axis, value) in normals[i].iter_mut().enumerate() {
+                *value += cross[axis];
+            }
+        },
+    );
     for n in &mut normals {
-        let len = n[2].mul_add(n[2], n[0].mul_add(n[0], n[1] * n[1])).sqrt();
-        if len > 1e-15 {
-            n[0] /= len;
-            n[1] /= len;
-            n[2] /= len;
-        }
+        *n = face::direction(Vector3r::new(n[0], n[1], n[2])).unwrap_or([0.0; 3]);
     }
-
     normals
 }
 

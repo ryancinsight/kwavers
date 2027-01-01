@@ -150,72 +150,27 @@ impl BemFemInterface {
         fem_nodes: &[usize],
         fem_mesh: &TetrahedralMesh,
     ) -> Vec<(f64, f64, f64)> {
-        let mut normals = Vec::new();
-        let mut accumulated_normals: HashMap<usize, [f64; 3]> = HashMap::new();
+        use crate::forward::bem::geometry::face;
+        use gaia::domain::core::scalar::Vector3r;
 
-        // Accumulate area-weighted normals of the outward-wound boundary
-        // faces (unnormalised cross products are twice the face area).
-        for face in fem_mesh.oriented_boundary_faces() {
-            let [v1, v2, v3] = face.map(|n| fem_mesh.nodes[n].coordinates);
-            let face_normal = vec3_cross(vec3_sub(v2, v1), vec3_sub(v3, v1));
-            for idx in face {
-                accumulated_normals
-                    .entry(idx)
-                    .and_modify(|n| *n = vec3_add(*n, face_normal))
-                    .or_insert(face_normal);
-            }
-        }
-
-        for &node_idx in fem_nodes {
-            if let Some(normal) = accumulated_normals.get(&node_idx) {
-                let norm = vec3_norm(*normal);
-                if norm > 1e-12 {
-                    let n = vec3_scale(*normal, 1.0 / norm);
-                    normals.push((n[0], n[1], n[2]));
-                } else {
-                    normals.push((0.0, 0.0, 1.0)); // Fallback for degenerate geometry
-                }
-            } else {
-                // Node might not be on the boundary mesh stored in boundary_faces
-                // or mesh connectivity issue. Return default.
-                normals.push((0.0, 0.0, 1.0));
-            }
-        }
-
-        normals
+        let mut sums = HashMap::<usize, Vector3r>::new();
+        face::accumulate(
+            fem_mesh.oriented_boundary_faces(),
+            |i| fem_mesh.nodes[i].coordinates,
+            |i, cross| {
+                sums.entry(i).and_modify(|n| *n += cross).or_insert(cross);
+            },
+        );
+        fem_nodes
+            .iter()
+            .map(|i| {
+                let [x, y, z] = sums
+                    .get(i)
+                    .copied()
+                    .and_then(face::direction)
+                    .unwrap_or([0.0, 0.0, 1.0]);
+                (x, y, z)
+            })
+            .collect()
     }
-}
-
-#[inline]
-fn vec3_sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-
-#[inline]
-fn vec3_add(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
-}
-
-#[inline]
-fn vec3_scale(v: [f64; 3], s: f64) -> [f64; 3] {
-    [v[0] * s, v[1] * s, v[2] * s]
-}
-
-#[inline]
-fn vec3_dot(a: [f64; 3], b: [f64; 3]) -> f64 {
-    a[0].mul_add(b[0], a[1].mul_add(b[1], a[2] * b[2]))
-}
-
-#[inline]
-fn vec3_cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
-    [
-        a[1].mul_add(b[2], -(a[2] * b[1])),
-        a[2].mul_add(b[0], -(a[0] * b[2])),
-        a[0].mul_add(b[1], -(a[1] * b[0])),
-    ]
-}
-
-#[inline]
-fn vec3_norm(v: [f64; 3]) -> f64 {
-    vec3_dot(v, v).sqrt()
 }

@@ -3191,7 +3191,7 @@ dependencies = [
 
 [[package]]
 name = "kwavers-solver"
-version = "8.0.1"
+version = "8.0.2"
 dependencies = [
  "aequitas 0.5.0",
  "anyhow",
@@ -3211,6 +3211,7 @@ dependencies = [
  "criterion",
  "eunomia 0.12.1",
  "gaia-cartesian 0.1.8",
+ "gaia-mesh 0.17.0",
  "hermes-simd 0.10.0",
  "hyperion-transport",
  "kwavers-boundary",

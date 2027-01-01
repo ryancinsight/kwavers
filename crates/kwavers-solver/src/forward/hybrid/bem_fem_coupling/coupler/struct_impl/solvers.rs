@@ -9,6 +9,7 @@ use kwavers_core::error::{KwaversError, KwaversResult, NumericalError};
 use kwavers_mesh::tetrahedral::TetrahedralMesh;
 
 use super::BemFemCoupler;
+use crate::forward::bem::geometry::face;
 use crate::forward::tetrahedron::LinearTetrahedron;
 use kwavers_core::constants::numerical::TWO_PI;
 
@@ -180,7 +181,7 @@ impl BemFemCoupler {
             if n0 >= num_nodes || n1 >= num_nodes || n2 >= num_nodes {
                 continue;
             }
-            area_sum += Self::triangle_area(
+            area_sum += face::area(
                 fem_mesh.nodes[n0].coordinates,
                 fem_mesh.nodes[n1].coordinates,
                 fem_mesh.nodes[n2].coordinates,
@@ -213,7 +214,7 @@ impl BemFemCoupler {
             if n0 >= num_nodes || n1 >= num_nodes || n2 >= num_nodes {
                 continue;
             }
-            let area = Self::triangle_area(
+            let area = face::area(
                 fem_mesh.nodes[n0].coordinates,
                 fem_mesh.nodes[n1].coordinates,
                 fem_mesh.nodes[n2].coordinates,
@@ -255,7 +256,7 @@ impl BemFemCoupler {
             if n0 >= num_nodes || n1 >= num_nodes || n2 >= num_nodes {
                 continue;
             }
-            let area = Self::triangle_area(
+            let area = face::area(
                 fem_mesh.nodes[n0].coordinates,
                 fem_mesh.nodes[n1].coordinates,
                 fem_mesh.nodes[n2].coordinates,
@@ -275,17 +276,6 @@ impl BemFemCoupler {
         }
 
         Self::solve_with_rhs(matrix, &rhs, fem_field)
-    }
-
-    fn triangle_area(a: [f64; 3], b: [f64; 3], c: [f64; 3]) -> f64 {
-        let e1 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
-        let e2 = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
-        let cross = [
-            e1[1] * e2[2] - e1[2] * e2[1],
-            e1[2] * e2[0] - e1[0] * e2[2],
-            e1[0] * e2[1] - e1[1] * e2[0],
-        ];
-        0.5 * (cross[0] * cross[0] + cross[1] * cross[1] + cross[2] * cross[2]).sqrt()
     }
 
     /// Solve the assembled FEM linear system with Dirichlet penalty BCs.
@@ -333,7 +323,7 @@ impl BemFemCoupler {
             if n0 >= num_nodes || n1 >= num_nodes || n2 >= num_nodes {
                 continue;
             }
-            let area = Self::triangle_area(
+            let area = face::area(
                 fem_mesh.nodes[n0].coordinates,
                 fem_mesh.nodes[n1].coordinates,
                 fem_mesh.nodes[n2].coordinates,
