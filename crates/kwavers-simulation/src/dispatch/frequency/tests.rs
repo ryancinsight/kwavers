@@ -8,6 +8,18 @@ use kwavers_solver::config::SolverType;
 use leto::Array3;
 use tracing::info_span;
 
+use aequitas::systems::si::quantities::{Frequency, Velocity};
+use aequitas::systems::si::units::{Hertz, MeterPerSecond};
+use kwavers_transducer::array_2d::{TransducerArray2D, TransducerArray2DConfig};
+fn transducer() -> TransducerArray2D {
+    TransducerArray2D::new(
+        TransducerArray2DConfig::default(),
+        Velocity::from_unit::<MeterPerSecond>(1500.),
+        Frequency::from_unit::<Hertz>(50000.),
+    )
+    .unwrap()
+}
+
 fn trace() -> tracing::subscriber::DefaultGuard {
     tracing::subscriber::set_default(
         tracing_subscriber::fmt()
@@ -50,17 +62,9 @@ fn reject_mismatched_volume_shapes() {
 
 #[test]
 fn empty_frequency_selection_has_no_rows() {
-    use aequitas::systems::si::quantities::{Frequency, Velocity};
-    use aequitas::systems::si::units::{Hertz, MeterPerSecond};
-    use kwavers_transducer::array_2d::{TransducerArray2D, TransducerArray2DConfig};
     let _guard = trace();
     let grid = info_span!("arrange").in_scope(|| Grid::new(4, 3, 3, 0.001, 0.001, 0.001).unwrap());
-    let transducers = [TransducerArray2D::new(
-        TransducerArray2DConfig::default(),
-        Velocity::from_unit::<MeterPerSecond>(1500.),
-        Frequency::from_unit::<Hertz>(50000.),
-    )
-    .unwrap()];
+    let transducers = [transducer()];
     let medium = HomogeneousMedium::from_minimal(1000., 1500., &grid);
     let nonlinear = NonlinearConfig::default();
     let frequency = HelmholtzConfig::default().with_frequency(50000.);
@@ -96,8 +100,8 @@ fn bem_matches_full_volume_classification() {
     use kwavers_solver::forward::bem::{BemConfig, BemSolver};
     let _guard = trace();
     let mut grid =
-        info_span!("arrange").in_scope(|| Grid::new(4, 3, 3, 0.001, 0.0015, 0.002).unwrap());
-    grid.origin = [-0.003, 0.002, 0.001];
+        info_span!("arrange").in_scope(|| Grid::new(4, 3, 3, 0.0012, 0.0015, 0.002).unwrap());
+    grid.origin = [-0.0036, 0.002, 0.001];
     let medium = HomogeneousMedium::from_minimal(1000., 1500., &grid);
     let nonlinear = NonlinearConfig::default();
     let frequency = HelmholtzConfig::default().with_frequency(50000.);
@@ -109,6 +113,9 @@ fn bem_matches_full_volume_classification() {
     sparse[[3, 2, 2]] = -2.;
     sparse[[1, 1, 1]] = 17.; // interior load must be ignored
     let mesh = TetrahedralMesh::from_grid_vertices(&grid).unwrap();
+    // The translated last vertex distinguishes a fused coordinate from
+    // separately rounded multiplication and addition (which give zero).
+    assert_ne!(mesh.nodes[3].coordinates[0], 3.0 * grid.dx + grid.origin[0]);
     let wavenumber = std::f64::consts::TAU * 50000. / 1500.;
     for p0 in [
         Some(sparse),
@@ -155,8 +162,7 @@ fn bem_matches_full_volume_classification() {
                 for j in 0..3 {
                     for k in 0..3 {
                         if mask[[i, j, k]] {
-                            let (x, y, z) = grid.indices_to_coordinates(i, j, k);
-                            points.push([x, y, z]);
+                            points.push(mesh.nodes[i + 4 * j + 12 * k].coordinates);
                         }
                     }
                 }
@@ -190,6 +196,57 @@ fn bem_matches_full_volume_classification() {
                 ] {
                     assert_eq!(got.to_bits(), magnitude.to_bits());
                 }
+            }
+        }
+    }
+}
+
+#[test]
+fn multi_plane_records_match_individual_sensors() {
+    let _guard = trace();
+    let grid = info_span!("arrange").in_scope(|| Grid::new(8, 8, 8, 0.001, 0.001, 0.001).unwrap());
+    let transducers = [transducer()];
+
+    let medium = HomogeneousMedium::from_minimal(1000., 1500., &grid);
+    let nonlinear = NonlinearConfig::default();
+    let frequency = HelmholtzConfig::default().with_frequency(50000.);
+    let mut req = request(&grid, &medium, &nonlinear);
+    req.transducers_for_rs = &transducers;
+    req.helmholtz = Some(&frequency);
+    let indices = [[1, 2, 3], [2, 4, 5], [4, 3, 3]];
+    for solver in [SolverType::RayleighSommerfeld, SolverType::Helmholtz] {
+        req.solver_type = solver;
+        if matches!(solver, SolverType::Helmholtz) {
+            let mut load = Array3::zeros([8, 8, 8]);
+            load[[1, 2, 3]] = 1.;
+            req.grid_source.p0 = Some(load);
+        }
+        let mut sample = |selected: &[[usize; 3]]| {
+            let mut mask = Array3::from_elem([8, 8, 8], false);
+            for &index in selected {
+                mask[index] = true;
+            }
+            req.sensor_mask = Some(mask);
+            info_span!("act", ?solver, ?selected)
+                .in_scope(|| SimulationRunner::run(&req, Vec::new()))
+                .unwrap()
+        };
+        let expected = indices.map(|index| sample(&[index]).sensor_data[[0, 0]]);
+        let result = sample(&indices);
+        let _assert = info_span!("assert").entered();
+        assert_eq!(result.sensor_data.shape(), [3, 1]);
+        assert!(expected.iter().all(|v| v.is_finite() && *v > 0.));
+        assert_ne!(expected[0].to_bits(), expected[1].to_bits());
+        let stats = result.stats.unwrap();
+        for (row, value) in expected.into_iter().enumerate() {
+            for got in [
+                result.sensor_data[[row, 0]],
+                stats.p_min[row],
+                stats.p_max[row],
+                stats.p_rms[row],
+                stats.p_final[row],
+            ] {
+                assert_eq!(got.to_bits(), value.to_bits());
             }
         }
     }

@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- [patch] BEM evaluates sensor positions with the same fused coordinate calculation as mesh vertices. Translated grids can produce different magnitudes near a boundary (#2358).
 - [patch] BEM assigns each exterior vertex once and batches boundary conditions (#2351). BEM, Helmholtz and Rayleigh–Sommerfeld borrow sensor masks and return zero rows for empty selections. Invalid mask shapes and mismatched BEM or Helmholtz initial pressure shapes return an input error (#2353).
 
 ## Unreleased
