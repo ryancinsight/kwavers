@@ -1,3 +1,16 @@
+## CT intensity admission (#2369)
+
+At `588074a53` a NaN between finite extrema passed the CT loader. Comparisons
+ignored NaN, the bridge replaced infinite extrema with zero and the public
+validator accepted inverted intervals. Imaging 6.0.1 reduces intensities during
+the existing transpose and checks both bounds and their order before storing
+the scan. The two pointer identity tests also pass strict Clippy (#2370).
+
+Separate gap #1810 remains. The locked CT path reports metre pitch 1/512
+as 0.001953125 mm instead of 1.953125 mm. Updating RITK alone removes Gaia
+0.8 from Imaging but fails to compile against the current Coeus and Aequitas
+types. See [the dependency probe](https://github.com/ryancinsight/kwavers/issues/2367).
+
 ## Capability surveys by keyword produce false positives on name collisions
 
 Recorded 2026-08-12 from the Fullwave 2.5 parity comparison.

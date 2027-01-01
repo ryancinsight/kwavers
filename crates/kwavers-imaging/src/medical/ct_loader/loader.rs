@@ -152,21 +152,14 @@ impl MedicalImageLoader for CTImageLoader {
 
 impl CTImageLoader {
     /// Compute min/max Hounsfield Unit values in the CT volume.
+    /// NaN propagates to both bounds. Empty input yields an inverted interval.
     #[must_use]
     pub fn compute_hu_range(hounsfield: &Array3<f64>) -> (f64, f64) {
-        let mut min_hu = f64::INFINITY;
-        let mut max_hu = f64::NEG_INFINITY;
-
-        for &val in hounsfield.iter() {
-            if val < min_hu {
-                min_hu = val;
-            }
-            if val > max_hu {
-                max_hu = val;
-            }
+        let mut range = crate::medical::intensity::IntensityRange::empty();
+        for &value in hounsfield {
+            range.include(value);
         }
-
-        (min_hu, max_hu)
+        range.endpoints()
     }
 
     /// Validate that HU values are within physically reasonable range (-2000 to +4000).
@@ -177,12 +170,12 @@ impl CTImageLoader {
         const MIN_VALID_HU: f64 = -2000.0;
         const MAX_VALID_HU: f64 = 4000.0;
 
-        if min_hu < MIN_VALID_HU || max_hu > MAX_VALID_HU {
+        if !(MIN_VALID_HU <= min_hu && min_hu <= max_hu && max_hu <= MAX_VALID_HU) {
             return Err(KwaversError::Validation(ValidationError::FieldValidation {
                 field: "hounsfield_units".to_owned(),
                 value: format!("({:.0}, {:.0})", min_hu, max_hu),
                 constraint: format!(
-                    "must be within valid CT range ({:.0}, {:.0})",
+                    "must be ordered and within valid CT range ({:.0}, {:.0})",
                     MIN_VALID_HU, MAX_VALID_HU
                 ),
             }));

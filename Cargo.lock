@@ -2948,7 +2948,7 @@ dependencies = [
 
 [[package]]
 name = "kwavers-imaging"
-version = "6.0.0"
+version = "6.0.1"
 dependencies = [
  "aequitas 0.5.0",
  "coeus-core",
@@ -2968,6 +2968,8 @@ dependencies = [
  "ritk-registration",
  "ritk-spatial",
  "tempfile",
+ "tracing",
+ "tracing-subscriber",
 ]
 
 [[package]]

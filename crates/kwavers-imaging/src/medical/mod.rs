@@ -36,6 +36,7 @@
 
 pub mod ct_loader;
 mod ct_resampling;
+mod intensity;
 mod spatial_nifti;
 pub use spatial_nifti::{read_calibrated_nifti, read_spatial_nifti};
 pub mod dicom_loader;
