@@ -156,10 +156,10 @@ fn min_hv_spacing_finds_closest_different_net_hv_pair() {
     let mut b = Board::new(spec());
     let hv = b.add_net("VPP", NetClassKind::Hv);
     let gnd = b.add_net("GND", NetClassKind::Ground);
-    // Vias (not pads) so the <1 mm same-component pad exemption does not apply; 3 mm apart.
+    // Copper edges of two 0.6 mm diameter vias with 3 mm center spacing are 2.4 mm apart.
     b.vias.push(via(hv, 2.0, 2.0, ViaKind::Through, false));
     b.vias.push(via(gnd, 5.0, 2.0, ViaKind::Through, false));
-    assert!((min_hv_spacing_mm(&b) - 3.0).abs() < 1e-6);
+    assert!((min_hv_spacing_mm(&b) - (3.0 - 0.3 - 0.3)).abs() < 1e-6);
     // No HV pair ⇒ infinity.
     let mut b2 = Board::new(spec());
     let s1 = b2.add_net("S1", NetClassKind::Signal);

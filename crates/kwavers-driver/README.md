@@ -9,6 +9,10 @@ negotiated-congestion router, verifies the result against fabrication and electr
 and emits a deterministic artifact set that ties the generated board back to
 [`kwavers-transducer`](https://docs.rs/kwavers-transducer)'s beam-propagation pipeline.
 
+## Updating to 0.9
+
+Follow the [migration notes](CHANGELOG.md) when sharing Electra types or comparing generated layouts. Review both the automatic mounting feature set and the current DRC invocation before using a previously saved report.
+
 ## Delegation to Electra
 
 General-purpose PCB geometry, grid/rules, routing cost, PathFinder routing, simulated-annealing

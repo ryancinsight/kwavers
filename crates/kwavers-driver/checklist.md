@@ -1,8 +1,15 @@
-# kicad-routing checklist
+# Kwavers Driver checklist
 
-Sprint target: 0.1.0
-Phase: Closure
-In-flight item: [patch] CLOSED — `nsf_neuromod_phased_array` uses exact local `TC8020K6_G`
+Sprint target 0.9.0 · [#2349](https://github.com/ryancinsight/kwavers/issues/2349)
+
+- [x] [patch] Establish the 539-test baseline and reproduce six changed assertions and the external mounting failure in four feature combinations.
+- [x] [minor] Update the Electra dependency lines, Driver version, migration notes and consumer pin together.
+- [x] [patch] Verify 541 default and 543 all-feature tests, strict Driver Clippy and 229 applicable forced-patch API checks.
+- [patch] Require the release archive and registry-only replay to pass without duplicate Electra providers. Record exact CI and publication evidence on #2349.
+
+## Historical 0.1.0 closure
+
+[patch] CLOSED — `nsf_neuromod_phased_array` uses exact local `TC8020K6_G`
 CAD/footprint assets; generated board is LVS-clean but inspection-only until clearance cleanup.
 
 ## Driver 0.5.1 qualification candidate

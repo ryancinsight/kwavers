@@ -20,6 +20,12 @@
 - [patch] Require the current Consus crates: `consus-hdf5` 0.7.4, `consus-core` 0.5.2, `consus-io` 0.5.3, `consus-mat` 0.6.1 and `consus-npy` 0.6.0. An NPZ member now has the name of its array and `.npy` in every case; the field loader uses no name that this changes.
 - [patch] `kwavers-solver` nonlinear shear march: the default 32×8×8 march takes 4 ms instead of 16 s, and a step on 64³ cells takes a twentieth of the time, on two shared cores. Neighbouring x-lines advance side by side in rows that vectorize through `hermes-simd`, and one pass advances every harmonic with one Laplacian per order, without layout lookups or an allocation per line. At a given step the fundamental keeps its bits; the harmonic stencils change by rounding only (at most 3e-14 of their peak) (Refs #2168).
 
+## Driver 0.9.0
+
+### Breaking
+
+- [minor] The public board and field types now come from Electra Board 0.13 and Board Field 0.16. Coordinate those dependencies with AC 0.14 and Schematic 0.9.24. See the [Driver migration notes](crates/kwavers-driver/CHANGELOG.md) for layout, spacing, thermal relief and DRC changes. Other workspace packages retain their versions.
+
 ## Facade 7.0.0 and the remaining crates
 
 - Move the facade, Simulation and Therapy to 7.0.0, Analysis and Diagnostics

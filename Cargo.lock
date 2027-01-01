@@ -1303,9 +1303,9 @@ checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
 
 [[package]]
 name = "electra-ac"
-version = "0.13.0"
+version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "df6e84efe2a78e6de38c27107665bc712c2080f55b84a94d808627cbab21b946"
+checksum = "66d85730912991b9dd68d03f0607fe7f78e1ed4cfbc229b93910e378096e51d9"
 dependencies = [
  "aequitas 0.14.4",
  "electra-network",
@@ -1315,9 +1315,9 @@ dependencies = [
 
 [[package]]
 name = "electra-board"
-version = "0.12.0"
+version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1dca08ffb048a322b0f9576f6c288a0ac53d83daf94b27a140170701fc831283"
+checksum = "4449c8fa42ff75140b8d13c07fbfa390d4b7001d0c6a82e1d37eaf138f97c9b4"
 dependencies = [
  "aequitas 0.14.4",
  "tyche-core 0.8.1",
@@ -1325,9 +1325,9 @@ dependencies = [
 
 [[package]]
 name = "electra-board-field"
-version = "0.15.0"
+version = "0.16.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "52b3bc82aa668d709c554e35ed43c757dcf6e2ad80783417442e4d379d02096e"
+checksum = "59b7fe16c7c90d78a6ea870600976d670b79a0d53e819cc283729a8f8d1be9aa"
 dependencies = [
  "aequitas 0.14.4",
  "electra-ac",
@@ -1347,9 +1347,9 @@ dependencies = [
 
 [[package]]
 name = "electra-schematic"
-version = "0.9.23"
+version = "0.9.24"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4b70f085c5ab67c9d6e78523f306b488d6bf4052c06cbd22ef8f99ac59a43c9e"
+checksum = "ebd8a64bbfd0a780260d53c72f945fd3030ca82099b89c6f752c9abf3d455f12"
 
 [[package]]
 name = "emath"
@@ -2862,7 +2862,7 @@ dependencies = [
 
 [[package]]
 name = "kwavers-driver"
-version = "0.8.0"
+version = "0.9.0"
 dependencies = [
  "aequitas 0.14.4",
  "aequitas 0.5.0",

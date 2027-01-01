@@ -1,4 +1,10 @@
-# kicad-routing gap audit
+# Kwavers Driver gap audit
+
+## Electra migration · 0.9.0
+
+[Issue #2349](https://github.com/ryancinsight/kwavers/issues/2349) tracks qualification against [Electra #477](https://github.com/ryancinsight/electra/pull/477). At `9f98ffa` the unchanged Driver 0.8 graph passes 539 library tests. The updated assertions expose six differences before migration. The independent consumer also detects the invalid 5 mm template in every feature combination. At a 20% inset the 1.6 mm radius exceeds the available 1 mm. A 10 mm square retains the full layout at 2 mm inset. Public type identity requires a new compatibility line even where names are unchanged.
+
+Reproduce with `cargo nextest run --locked -p kwavers-driver` and the [external replay](../../scripts/tests/driver_consumer/README.md). The latter tests the actual archive with registry dependencies and separate IO and transducer choices. Keep archive verification distinct from the final registry receipt. Hardware fit, creepage certification and production release of a board remain outside this software migration.
 
 ## Closed This Cycle
 - [patch] Exact TC8020 CAD provenance gap: `nsf_neuromod_phased_array` previously used a synthesized

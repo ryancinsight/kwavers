@@ -15,7 +15,7 @@
 //! stay clickable.
 //! * `cli` — the [`KiCadCli`] process wrapper + [`DrcOptions`]: locate/spawn the external binary and
 //!   drive `pcb drc` / `pcb render` / fab export.
-//! * `drc` — the [`DrcReport`] / [`DrcDefectCount`] model and the permissive, version-tolerant
+//! * `drc` — the [`DrcReport`] / [`DrcDefectCount`] model and the version-tolerant, fail-closed
 //!   KiCad-DRC JSON parser.
 //! * `fab` — the [`FabBundle`] artifact set produced by [`KiCadCli::export_fab`].
 

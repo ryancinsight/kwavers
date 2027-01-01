@@ -99,8 +99,9 @@ jobs:
       - name: Rehearse packaged consumer with registry dependencies
         if: ${{ !cancelled() }}
         run: |
-          cargo package -p kwavers-driver --no-verify
+          version=$(python3 -c 'import tomllib, pathlib; print(tomllib.loads(pathlib.Path("crates/kwavers-driver/Cargo.toml").read_text())["package"]["version"])')
+          cargo package --locked -p kwavers-driver
           python3 scripts/tests/driver_consumer/replay.py --cargo-test \
-            --archive target/package/kwavers-driver-0.8.0.crate \
+            --archive "target/package/kwavers-driver-${version}.crate" \
             --output "$RUNNER_TEMP/driver-results"
           cat "$RUNNER_TEMP/driver-results/results.json"

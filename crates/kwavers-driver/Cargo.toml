@@ -4,7 +4,7 @@
 
 [package]
 name = "kwavers-driver"
-version = "0.8.0"
+version = "0.9.0"
 publish = true
 edition = "2021"
 rust-version = "1.97"
@@ -15,10 +15,10 @@ exclude = ["/docs/datasheets/", "/docs/renders/"]
 authors = ["Ryan Clanton <ryanclanton@outlook.com>"]
 
 [dependencies]
-electra-board = "0.12.0"
-electra-board-field = "0.15.0"
-electra-schematic = "0.9.23"
-electra-ac = "0.13.0"
+electra-board = "0.13.0"
+electra-board-field = "0.16.0"
+electra-schematic = "0.9.24"
+electra-ac = "0.14.0"
 electra-network = "0.12.2"
 aequitas = { workspace = true }
 aequitas_014 = { package = "aequitas", version = "0.14.4", default-features = false }
