@@ -7,6 +7,10 @@ on:
       - '.github/workflows/focal.yml'
       - 'scripts/focal_compare.py'
       - 'crates/kwavers-field/src/focal.rs'
+      - 'crates/kwavers-field/src/focal/**'
+      - 'crates/kwavers-transducer/tests/symphony.rs'
+      - 'crates/kwavers-transducer/tests/coupling_pose.rs'
+      - 'crates/kwavers-therapy/src/therapy/theranostic_guidance/**'
       - 'crates/kwavers-analysis/tests/aperture.rs'
       - 'crates/kwavers-physics/src/acoustics/transcranial/aberration_correction/validation/**'
       - 'crates/kwavers-transducer/src/kwave_array/**'
@@ -43,7 +47,9 @@ jobs:
         with:
           toolchain: 1.97.0
           components: rustfmt
-      - run: cargo test --locked --release -p kwavers-field --lib focal::tests
+      - run: cargo test --locked --release -p kwavers-field --lib focal
+      - run: cargo test --locked --release -p kwavers-transducer --test symphony --test coupling_pose -- --nocapture
+      - run: cargo test --locked --release -p kwavers-therapy --lib theranostic_guidance
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false

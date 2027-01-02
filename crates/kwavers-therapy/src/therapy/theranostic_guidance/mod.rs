@@ -10,6 +10,7 @@
 
 mod abdominal3d;
 mod aperture;
+pub mod blocking;
 mod config;
 mod context;
 mod elastic_shear;
