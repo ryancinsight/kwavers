@@ -9,6 +9,10 @@ describe an imaging study — while the physics and solver layers supply the num
 implement them. Clinical code therefore depends on imaging abstractions rather than on
 solver internals.
 
+`CTImageLoader::load` checks every decoded intensity during volume conversion.
+It accepts finite values in the inclusive range −2000 to 4000 HU. If a scan
+fails validation, the loader retains the previous voxels and metadata.
+
 ## Layers
 
 1. **Domain models** (`ultrasound`, `photoacoustic`) — data structures for imaging concepts

@@ -1,6 +1,6 @@
 [package]
 name = "kwavers-imaging"
-version = "6.0.0"
+version = "6.0.1"
 publish = true
 edition = "2021"
 authors = ["Ryan Clanton PhD <ryanclanton@outlook.com>"]
@@ -28,8 +28,10 @@ ritk-spatial = { workspace = true }
 ritk-registration = { workspace = true }
 
 [dev-dependencies]
+tracing.workspace = true
+tracing-subscriber.workspace = true
 # Rejection assertions shared across the workspace's test modules.
-kwavers-core = { path = "../kwavers-core", features = ["test-util"] }
+kwavers-core = { path = "../kwavers-core", version = "6.2.0", features = ["test-util"] }
 # Per-test temporary files: the single-file rejection needs a path that exists.
 tempfile = { workspace = true }
 

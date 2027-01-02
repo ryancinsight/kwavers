@@ -25,7 +25,7 @@ pub struct RitkVolume {
     /// 4×4 affine from kwavers XYZ voxel indices to world millimetres,
     /// with the RITK world origin as the translation column.
     pub affine: [[f64; 4]; 4],
-    /// `(min, max)` intensity over the volume.
+    /// `(min, max)` intensity over the volume. Any NaN propagates to both bounds.
     pub intensity_range: (f64, f64),
 }
 
@@ -76,25 +76,15 @@ fn image_components_to_volume(
     // Repack ritk-io's `[depth, rows, cols]` (z, y, x) layout into kwavers'
     // `(x, y, z)` indexing while tracking the intensity range.
     let mut voxels = Array3::<f64>::zeros([cols, rows, depth]);
-    let mut min_val = f64::INFINITY;
-    let mut max_val = f64::NEG_INFINITY;
+    let mut range = super::intensity::IntensityRange::empty();
     for z in 0..depth {
         for y in 0..rows {
             for x in 0..cols {
                 let v = f64::from(values[z * rows * cols + y * cols + x]);
                 voxels[[x, y, z]] = v;
-                if v < min_val {
-                    min_val = v;
-                }
-                if v > max_val {
-                    max_val = v;
-                }
+                range.include(v);
             }
         }
-    }
-    if !min_val.is_finite() || !max_val.is_finite() {
-        min_val = 0.0;
-        max_val = 0.0;
     }
 
     // The voxel transpose permutes the input axes (direction columns and
@@ -115,7 +105,7 @@ fn image_components_to_volume(
         dimensions: (cols, rows, depth),
         voxel_spacing_mm: (dx, dy, dz),
         affine,
-        intensity_range: (min_val, max_val),
+        intensity_range: range.endpoints(),
     })
 }
 
