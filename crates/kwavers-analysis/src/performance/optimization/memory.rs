@@ -446,12 +446,14 @@ mod tests {
             .expect("aligned allocation must succeed");
         assert!(!ptr.is_null());
         assert_eq!(ptr.addr() % 64, 0);
-        // SAFETY: `ptr` owns space for 8 initialized `f64` elements.
+        // SAFETY: `ptr` owns writable storage for 8 `f64` elements. Initialize
+        // every element through the raw pointer before forming references.
         unsafe {
-            let slice = std::slice::from_raw_parts_mut(ptr, 8);
-            for (i, slot) in slice.iter_mut().enumerate() {
-                *slot = f64::from(u32::try_from(i).expect("small index"));
+            for i in 0..8 {
+                ptr.add(i)
+                    .write(f64::from(u32::try_from(i).expect("small index")));
             }
+            let slice = std::slice::from_raw_parts(ptr, 8);
             assert_eq!(slice[0], 0.0);
             assert_eq!(slice[7], 7.0);
             optimizer.deallocate_aligned(ptr, 8);
