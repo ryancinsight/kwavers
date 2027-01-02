@@ -68,7 +68,14 @@ impl MemoryOptimizer {
     /// - Propagates any `KwaversError` returned by called functions.
     ///
     pub fn allocate_aligned<T>(&self, count: usize) -> KwaversResult<*mut T> {
-        let size = count * std::mem::size_of::<T>();
+        let size = count.checked_mul(std::mem::size_of::<T>()).ok_or_else(|| {
+            kwavers_core::error::KwaversError::System(
+                kwavers_core::error::SystemError::MemoryAllocation {
+                    requested_bytes: usize::MAX,
+                    reason: "Allocation size overflow".to_owned(),
+                },
+            )
+        })?;
         let align = self.alignment.max(std::mem::align_of::<T>());
 
         let layout = Layout::from_size_align(size, align).map_err(|e| {
@@ -80,6 +87,11 @@ impl MemoryOptimizer {
             )
         })?;
 
+        if size == 0 {
+            // Non-null, aligned dangling pointer; calling `alloc` with size 0 is UB.
+            return Ok(core::ptr::without_provenance_mut::<T>(align));
+        }
+
         // SAFETY: Aligned memory allocation with OOM handling and type cast
         //   - Layout: size = count × sizeof(T), align = max(alignment, align_of::<T>())
         //   - Allocation: alloc(layout) returns pointer to aligned memory or null
@@ -87,7 +99,7 @@ impl MemoryOptimizer {
         //   - Null check: Returns None on allocation failure (caller handles OOM)
         //   - Caller responsibility: Must deallocate with matching layout via deallocate_aligned()
         // INVARIANTS:
-        //   - Precondition: count × sizeof(T) ≤ isize::MAX (enforced by Layout construction)
+        //   - Precondition: 0 < count × sizeof(T) ≤ isize::MAX (checked above)
         //   - Precondition: alignment is power of 2 and ≤ system max alignment
         //   - Postcondition: ptr is aligned to max(alignment, align_of::<T>())
         //   - Postcondition: ptr is valid for count × sizeof(T) bytes (if non-null)
@@ -144,11 +156,16 @@ impl MemoryOptimizer {
         // PERFORMANCE:
         //   - Deallocation cost: Similar to free (~50-200 cycles)
         //   - Layout reconstruction: Negligible overhead (~2-3 cycles)
-        unsafe {
-            let size = count * std::mem::size_of::<T>();
-            let align = self.alignment.max(std::mem::align_of::<T>());
+        let Some(size) = count.checked_mul(std::mem::size_of::<T>()) else {
+            return;
+        };
+        if size == 0 {
+            return;
+        }
+        let align = self.alignment.max(std::mem::align_of::<T>());
 
-            if let Ok(layout) = Layout::from_size_align(size, align) {
+        if let Ok(layout) = Layout::from_size_align(size, align) {
+            unsafe {
                 dealloc(ptr.cast::<u8>(), layout);
             }
         }
@@ -170,7 +187,11 @@ impl MemoryOptimizer {
         rows: usize,
         cols: usize,
     ) -> Vec<T> {
-        assert_eq!(data.len(), rows * cols);
+        assert_eq!(
+            Some(data.len()),
+            rows.checked_mul(cols),
+            "transpose dimensions overflow or do not match data length"
+        );
 
         // Use vec![T::default(); size] for safe initialization
         let mut transposed = vec![T::default(); data.len()];
@@ -200,16 +221,18 @@ impl PerfMemoryPool {
         Self {
             buffer: vec![0u8; size],
             offset: 0,
-            alignment,
+            alignment: alignment.max(1),
         }
     }
 
     /// Allocate from the pool
     pub fn allocate(&mut self, size: usize) -> Option<*mut u8> {
-        // Align the offset
-        let aligned_offset = self.offset.div_ceil(self.alignment) * self.alignment;
+        // Align the offset safely without divide-by-zero or wraparound.
+        let align = self.alignment.max(1);
+        let aligned_offset = self.offset.checked_next_multiple_of(align)?;
+        let new_offset = aligned_offset.checked_add(size)?;
 
-        if aligned_offset + size > self.buffer.len() {
+        if new_offset > self.buffer.len() {
             return None;
         }
 
@@ -235,7 +258,7 @@ impl PerfMemoryPool {
         //   - Use case: Per-frame allocations in real-time rendering/simulation
         #[allow(unsafe_code)]
         let ptr = unsafe { self.buffer.as_mut_ptr().add(aligned_offset) };
-        self.offset = aligned_offset + size;
+        self.offset = new_offset;
 
         Some(ptr)
     }
@@ -385,5 +408,64 @@ mod tests {
             p1, p2,
             "post-reset allocation must return same base pointer as first allocation"
         );
+    }
+
+    #[test]
+    fn allocate_aligned_zero_count_is_non_null_aligned_and_safe_to_deallocate() {
+        let optimizer = MemoryOptimizer::default();
+        let ptr = optimizer
+            .allocate_aligned::<f64>(0)
+            .expect("zero-count allocation must succeed");
+        assert!(!ptr.is_null());
+        assert_eq!(ptr.addr() % 64, 0);
+        // SAFETY: paired with `allocate_aligned::<f64>(0)` on the same optimizer.
+        unsafe { optimizer.deallocate_aligned(ptr, 0) };
+    }
+
+    #[test]
+    fn allocate_aligned_zst_is_non_null_aligned_and_safe_to_deallocate() {
+        let optimizer = MemoryOptimizer::default();
+        let ptr = optimizer
+            .allocate_aligned::<()>(16)
+            .expect("ZST allocation must succeed");
+        assert!(!ptr.is_null());
+        assert_eq!(ptr.addr() % 64, 0);
+        // SAFETY: paired with `allocate_aligned::<()>(16)` on the same optimizer.
+        unsafe { optimizer.deallocate_aligned(ptr, 16) };
+    }
+
+    #[test]
+    fn allocate_aligned_overflow_returns_err() {
+        let optimizer = MemoryOptimizer::default();
+        assert!(optimizer.allocate_aligned::<u64>(usize::MAX).is_err());
+    }
+
+    #[test]
+    fn allocate_aligned_round_trips_values() {
+        let optimizer = MemoryOptimizer::default();
+        let ptr = optimizer
+            .allocate_aligned::<f64>(8)
+            .expect("aligned allocation must succeed");
+        assert!(!ptr.is_null());
+        assert_eq!(ptr.addr() % 64, 0);
+        // SAFETY: `ptr` owns space for 8 initialized `f64` elements.
+        unsafe {
+            let slice = std::slice::from_raw_parts_mut(ptr, 8);
+            for (i, slot) in slice.iter_mut().enumerate() {
+                *slot = f64::from(u32::try_from(i).expect("small index"));
+            }
+            assert_eq!(slice[0], 0.0);
+            assert_eq!(slice[7], 7.0);
+            optimizer.deallocate_aligned(ptr, 8);
+        }
+    }
+
+    #[test]
+    fn memory_pool_handles_zero_alignment_and_size_overflow() {
+        let mut pool = PerfMemoryPool::new(16, 0);
+        assert!(pool.allocate(4).is_some());
+
+        let mut overflow_pool = PerfMemoryPool::new(16, 8);
+        assert!(overflow_pool.allocate(usize::MAX).is_none());
     }
 }
