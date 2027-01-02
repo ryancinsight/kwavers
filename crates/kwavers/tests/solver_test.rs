@@ -9,7 +9,7 @@ use kwavers_solver::pstd::config::BoundaryConfig;
 use kwavers_solver::pstd::{PSTDConfig, PSTDPlugin};
 use kwavers_source::Source;
 use leto::Array4;
-use leto_ops::StaggeredLeapfrog3D;
+use leto_ops::{Spacing3, StaggeredLeapfrog3D};
 use std::sync::Arc;
 
 /// The largest timestep the FDTD plugin will accept for this test's grid.
@@ -29,9 +29,7 @@ fn fdtd_stable_dt(spatial_order: usize) -> f64 {
     const STABILITY_MARGIN: f64 = 0.9;
     let operator = StaggeredLeapfrog3D::<f64>::new(
         spatial_order,
-        TEST_GRID_SPACING,
-        TEST_GRID_SPACING,
-        TEST_GRID_SPACING,
+        Spacing3::from_metres(TEST_GRID_SPACING, TEST_GRID_SPACING, TEST_GRID_SPACING),
     )
     .expect("the test's spatial order is one the operator supports");
     STABILITY_MARGIN * FDTD_CFL_FACTOR * operator.cfl_limit(3) * TEST_GRID_SPACING

@@ -42,8 +42,11 @@ fn bench_fdtd_derivatives(c: &mut Criterion) {
             let _grid = Grid::new(size, size, size, 0.001, 0.001, 0.001).expect("Grid creation");
             let field = Array3::<f64>::ones((size, size, size));
             let spacing = 0.001;
-            let op =
-                FiniteDifference3D::new(scheme, spacing, spacing, spacing).expect("Valid spacing");
+            let op = FiniteDifference3D::new(
+                scheme,
+                leto_ops::Spacing3::from_metres(spacing, spacing, spacing),
+            )
+            .expect("Valid spacing");
 
             group.bench_with_input(
                 BenchmarkId::new(format!("order_{order}"), size),

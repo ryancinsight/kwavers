@@ -15,8 +15,12 @@
 //! The diffusion solution is reported separately. The fit uses the assigned
 //! absorption directly and tests only recovery of the phantom concentrations.
 
+use aequitas::systems::si::{
+    quantities::{Length, MolarConcentration},
+    units::{MolePerLiter, Nanometer},
+};
 use anyhow::Result;
-use hyperion::coefficient::hemoglobin_absorption;
+use hyperion::coefficient::{hemoglobin_absorption, HemoglobinConcentrations};
 use kwavers_analysis::signal_processing::spectroscopy::SpectralUnmixingConfig;
 use kwavers_diagnostics::workflows::blood_oxygenation::{estimate_oxygenation, OxygenationConfig};
 use kwavers_grid::Grid;
@@ -147,15 +151,33 @@ fn main() -> Result<()> {
         let mut optical_map = Array3::from_elem((nx, ny, nz), background);
 
         // Get wavelength-dependent absorption for blood
-        let arterial_mu_a = hemoglobin_absorption::<f64>(wavelength, arterial_hbo2, arterial_hb)
-            .map_err(|error| anyhow::anyhow!("{error}"))?
-            .in_unit::<aequitas::systems::si::units::PerMeter>();
-        let venous_mu_a = hemoglobin_absorption::<f64>(wavelength, venous_hbo2, venous_hb)
-            .map_err(|error| anyhow::anyhow!("{error}"))?
-            .in_unit::<aequitas::systems::si::units::PerMeter>();
-        let tumor_mu_a = hemoglobin_absorption::<f64>(wavelength, tumor_hbo2, tumor_hb)
-            .map_err(|error| anyhow::anyhow!("{error}"))?
-            .in_unit::<aequitas::systems::si::units::PerMeter>();
+        let arterial_mu_a = hemoglobin_absorption::<f64>(
+            Length::from_unit::<Nanometer>(wavelength),
+            HemoglobinConcentrations {
+                oxy: MolarConcentration::from_unit::<MolePerLiter>(arterial_hbo2),
+                deoxy: MolarConcentration::from_unit::<MolePerLiter>(arterial_hb),
+            },
+        )
+        .map_err(|error| anyhow::anyhow!("{error}"))?
+        .in_unit::<aequitas::systems::si::units::PerMeter>();
+        let venous_mu_a = hemoglobin_absorption::<f64>(
+            Length::from_unit::<Nanometer>(wavelength),
+            HemoglobinConcentrations {
+                oxy: MolarConcentration::from_unit::<MolePerLiter>(venous_hbo2),
+                deoxy: MolarConcentration::from_unit::<MolePerLiter>(venous_hb),
+            },
+        )
+        .map_err(|error| anyhow::anyhow!("{error}"))?
+        .in_unit::<aequitas::systems::si::units::PerMeter>();
+        let tumor_mu_a = hemoglobin_absorption::<f64>(
+            Length::from_unit::<Nanometer>(wavelength),
+            HemoglobinConcentrations {
+                oxy: MolarConcentration::from_unit::<MolePerLiter>(tumor_hbo2),
+                deoxy: MolarConcentration::from_unit::<MolePerLiter>(tumor_hb),
+            },
+        )
+        .map_err(|error| anyhow::anyhow!("{error}"))?
+        .in_unit::<aequitas::systems::si::units::PerMeter>();
 
         // Insert structures into phantom
         for i in 0..nx {

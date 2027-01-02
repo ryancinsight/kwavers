@@ -45,7 +45,7 @@ use kwavers_solver::forward::fdtd::config::TemporalScheme;
 use kwavers_solver::forward::fdtd::{FdtdConfig, FdtdSolver};
 use kwavers_source::GridSource;
 use leto::{Array2, Array3};
-use leto_ops::StaggeredLeapfrog3D;
+use leto_ops::{Spacing3, StaggeredLeapfrog3D};
 use std::time::Duration;
 
 /// Benchmark configuration
@@ -72,7 +72,7 @@ impl Default for FdtdBenchmarkConfig {
 /// Select a step inside the production staggered Leapfrog limit on a cubic 3D water grid.
 fn water_config(dx: f64, nt: usize, spatial_order: usize) -> FdtdConfig {
     const CFL_MARGIN: f64 = 0.95;
-    let stencil = StaggeredLeapfrog3D::<f64>::new(spatial_order, dx, dx, dx)
+    let stencil = StaggeredLeapfrog3D::<f64>::new(spatial_order, Spacing3::from_metres(dx, dx, dx))
         .expect("the benchmark order is supported");
     FdtdConfig {
         nt,
