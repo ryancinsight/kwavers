@@ -1,0 +1,55 @@
+name: Arena safety
+on:
+  pull_request:
+    paths:
+      - 'crates/kwavers-core/src/arena/**'
+      - 'crates/kwavers-core/tests/arena*.rs'
+      - 'scripts/arena_*.rs'
+      - '.github/workflows/arena.yml'
+permissions:
+  contents: read
+concurrency:
+  group: arena-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: 1.97.0
+      - name: Check ownership, first touch, affinity and loans
+        run: cargo test --release --locked -p kwavers-core --test arena_safety --test arena_provider --test arena_numa
+      - name: Record allocation counts and timings
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp scripts/arena_{memory,timing}.rs crates/kwavers-core/examples/
+          cargo run --release --locked -p kwavers-core --example arena_memory
+          cargo run --release --locked -p kwavers-core --example arena_timing
+  miri:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@7c8d7d138f5c09cef361f8214cf96882cd029cdb
+        with:
+          components: miri
+      - name: Strict provenance with both borrow models
+        shell: bash
+        run: |
+          set -euo pipefail
+          for model in '' '-Zmiri-tree-borrows'; do
+            export MIRIFLAGS="-Zmiri-strict-provenance -Zmiri-isolation-error=warn -Zmiri-num-cpus=2 $model"
+            cargo +nightly miri test --locked -p kwavers-core --test arena_safety --test arena_numa -- --test-threads=1
+          done

@@ -1,6 +1,6 @@
-#[cfg(any(target_os = "linux", target_os = "windows"))]
-use themis::CpuTopology;
 use themis::NumaNodeId;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+use themis::{bind_current_thread_to, current_thread_affinity, ThreadAffinity as Target};
 
 use crate::error::KwaversResult;
 #[cfg(any(target_os = "linux", target_os = "windows"))]
@@ -44,116 +44,72 @@ impl ThreadAffinity {
     }
 }
 
-/// Logical processors assigned to a NUMA node, from the themis topology table.
+/// Apply a validated mask through Themis. An unrestricted request with
+/// respect_existing set leaves the existing mask intact. Explicit requests
+/// with that flag are intersected with the current mask. As before, a node
+/// takes precedence over a CPU list and unsupported platforms do nothing.
 ///
-/// Returns an empty set when the node is not present in the snapshot.
-#[cfg(any(target_os = "linux", target_os = "windows"))]
-fn node_processors(topology: &CpuTopology, node: NumaNodeId) -> Vec<u32> {
-    topology
-        .node_index(node)
-        .and_then(|index| topology.numa_nodes().get(index))
-        .map(|n| n.processors.to_vec())
-        .unwrap_or_default()
-}
-
-/// Set thread affinity.
 /// # Errors
-/// - Returns [`Err`] if an internal constraint is violated.
-///
+/// Rejects absent nodes, empty or unrepresentable masks and OS failures.
 pub fn set_thread_affinity(affinity: &ThreadAffinity) -> KwaversResult<()> {
     set_current_thread_affinity(affinity)
 }
 
-#[cfg(target_os = "linux")]
-fn set_current_thread_affinity(affinity: &ThreadAffinity) -> KwaversResult<()> {
-    use libc::{cpu_set_t, sched_setaffinity, CPU_SET, CPU_ZERO};
-
-    unsafe {
-        let mut set: cpu_set_t = std::mem::zeroed();
-        let topology = detect_topology();
-
-        if let Some(node) = affinity.node {
-            CPU_ZERO(&mut set);
-            for cpu in node_processors(&topology, node) {
-                if (cpu as usize) < topology.logical_processors() {
-                    CPU_SET(cpu as usize, &mut set);
-                }
-            }
-        } else if let Some(ref cpus) = affinity.cpus {
-            CPU_ZERO(&mut set);
-            for &cpu in cpus {
-                CPU_SET(cpu, &mut set);
-            }
-        } else {
-            CPU_ZERO(&mut set);
-            for cpu in 0..topology.logical_processors() {
-                CPU_SET(cpu, &mut set);
-            }
-        }
-
-        let result = sched_setaffinity(0, std::mem::size_of::<cpu_set_t>(), &raw const set);
-        if result != 0 {
-            return Err(KwaversError::System(
-                crate::error::SystemError::ResourceUnavailable {
-                    resource: format!(
-                        "CPU affinity binding failed: errno {}",
-                        std::io::Error::last_os_error().raw_os_error().unwrap_or(-1)
-                    ),
-                },
-            ));
-        }
-    }
-
-    Ok(())
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+fn rejected(error: impl std::fmt::Display) -> KwaversError {
+    KwaversError::System(crate::error::SystemError::ResourceUnavailable {
+        resource: format!("CPU affinity: {error}"),
+    })
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+fn target(cpus: impl Iterator<Item = usize> + Clone, respect: bool) -> KwaversResult<Target> {
+    #[cfg(target_os = "linux")]
+    const LIMIT: usize = libc::CPU_SETSIZE as usize;
+    #[cfg(target_os = "windows")]
+    const LIMIT: usize = usize::BITS as usize;
+    // Validate every id before narrowing or filtering. Retain the public
+    // single-mask bound even when Themis supports a wider native mask.
+    if cpus.clone().any(|id| id >= LIMIT) {
+        return Err(rejected("processor outside mask"));
+    }
+    let existing = respect
+        .then(current_thread_affinity)
+        .transpose()
+        .map_err(rejected)?;
+    let ids = cpus
+        .filter_map(|id| u32::try_from(id).ok())
+        .filter(|&id| existing.as_ref().is_none_or(|mask| mask.contains(id)));
+    Target::from_processors(ids).map_err(rejected)
+}
+
+#[cfg(any(target_os = "linux", target_os = "windows"))]
 fn set_current_thread_affinity(affinity: &ThreadAffinity) -> KwaversResult<()> {
-    extern "system" {
-        fn GetCurrentThread() -> *mut std::ffi::c_void;
-        fn SetThreadAffinityMask(
-            hThread: *mut std::ffi::c_void,
-            dwThreadAffinityMask: usize,
-        ) -> usize;
-    }
-
-    unsafe {
+    let mask = if let Some(node) = affinity.node {
         let topology = detect_topology();
-        let mask = if let Some(node) = affinity.node {
-            node_processors(&topology, node)
-                .into_iter()
-                .fold(0usize, |acc, cpu| {
-                    if cpu < usize::BITS {
-                        acc | (1usize << cpu)
-                    } else {
-                        acc
-                    }
-                })
-        } else if let Some(ref cpus) = affinity.cpus {
-            cpus.iter().fold(0usize, |acc, &cpu| {
-                if cpu < usize::BITS as usize {
-                    acc | (1usize << cpu)
-                } else {
-                    acc
-                }
-            })
-        } else {
-            !0usize
-        };
-
-        let handle = GetCurrentThread();
-        let old_mask = SetThreadAffinityMask(handle, mask);
-
-        if old_mask == 0 {
-            return Err(KwaversError::System(
-                crate::error::SystemError::ResourceUnavailable {
-                    resource: "Failed to set thread affinity mask".to_owned(),
-                },
-            ));
-        }
-    }
-
-    Ok(())
+        let info = topology
+            .node_index(node)
+            .and_then(|i| topology.numa_nodes().get(i))
+            .ok_or_else(|| rejected("unknown NUMA node"))?;
+        target(
+            info.processors.iter().map(|&id| id as usize),
+            affinity.respect_existing,
+        )?
+    } else if let Some(cpus) = &affinity.cpus {
+        target(cpus.iter().copied(), affinity.respect_existing)?
+    } else if affinity.respect_existing {
+        return Ok(());
+    } else {
+        let topology = detect_topology();
+        target(
+            topology
+                .numa_nodes()
+                .iter()
+                .flat_map(|n| n.processors.iter().map(|&id| id as usize)),
+            false,
+        )?
+    };
+    bind_current_thread_to(&mask).map(|_| ()).map_err(rejected)
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "windows")))]

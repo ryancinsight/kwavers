@@ -1,119 +1,97 @@
-// Simulation arena — thread-local arena for concurrent field management.
-//
-// [`ThreadLocalArena`] wraps a [`FieldArena`] in `Rc<RefCell<_>>` so that
-// multiple handles can share ownership within a single thread.
-// [`ThreadLocalFieldGuard`] provides RAII slot release when the guard is
-// dropped, making it safe to hold field borrows across function boundaries
-// without lifetime parameters on the caller.
+//! Thread-local field loans. Slots and storage have separate lifetimes.
 
 use std::cell::RefCell;
 use std::rc::{Rc, Weak};
 
-use crate::error::{KwaversError, KwaversResult};
+use super::field_arena::{exhausted, ArenaConfig, ArenaStats, FieldArena};
+use crate::error::KwaversResult;
 
-use super::field_arena::{ArenaConfig, ArenaStats, FieldArena};
+struct Slots {
+    live: Vec<bool>,
+    count: usize,
+}
 
-// ─── ThreadLocalFieldGuard ────────────────────────────────────────────────────
-
-/// RAII guard for a field slot allocated from a [`ThreadLocalArena`].
-///
-/// The slot is automatically marked free when this guard is dropped.
+/// An exclusive slot reservation. Keeps the bytes alive even if the last
+/// arena handle is dropped while a slice is outstanding.
 #[allow(missing_debug_implementations)]
 pub struct ThreadLocalFieldGuard {
-    /// Weak reference prevents the guard from extending arena lifetime.
-    arena: Weak<RefCell<FieldArena>>,
-    field_index: usize,
+    storage: Rc<FieldArena>,
+    slots: Weak<RefCell<Slots>>,
+    index: usize,
 }
 
 impl ThreadLocalFieldGuard {
-    /// Obtain a mutable slice to the allocated field.
-    ///
-    /// Returns `None` if the arena has been freed (weak pointer dangled).
-    #[allow(clippy::bind_instead_of_map)]
+    /// Returns None after the last arena handle is dropped. Existing
+    /// slices remain valid for their full borrow of the guard.
     pub fn field(&mut self) -> Option<&mut [f64]> {
-        self.arena.upgrade().and_then(|arena| {
-            let arena = arena.borrow_mut();
-            let offset = self.field_index * arena.config.field_size * arena.config.element_size;
-
-            // SAFETY: `field_index < max_fields` (enforced by allocation bitmap).
-            // `offset + field_size * element_size ≤ layout.size()`.
-            // `RefCell::borrow_mut` guarantees exclusive access.
-            let field_ptr = unsafe { arena.memory.as_ptr().add(offset) as *mut f64 };
-            Some(unsafe { std::slice::from_raw_parts_mut(field_ptr, arena.config.field_size) })
-        })
+        self.slots.upgrade()?;
+        // SAFETY: this guard owns the only reservation for this in-bounds
+        // initialized slot and retains the slab for the entire borrow.
+        Some(unsafe { &mut *self.storage.slot(self.index) })
     }
 }
 
 impl Drop for ThreadLocalFieldGuard {
     fn drop(&mut self) {
-        if let Some(arena) = self.arena.upgrade() {
-            let arena = arena.borrow_mut();
-            let mut state = arena.allocation_state.borrow_mut();
-            if self.field_index < state.allocated.len() {
-                state.allocated[self.field_index] = false;
-                state.allocated_count = state.allocated_count.saturating_sub(1);
-            }
+        if let Some(slots) = self.slots.upgrade() {
+            let mut slots = slots.borrow_mut();
+            slots.live[self.index] = false;
+            slots.count -= 1;
         }
     }
 }
 
-// ─── ThreadLocalArena ─────────────────────────────────────────────────────────
-
-/// Thread-local arena that allows multiple shared handles within one thread.
-///
-/// Uses `Rc<RefCell<FieldArena>>` so that handles (e.g. guards) can outlive
-/// the immediate scope while still receiving automatic cleanup.
+/// Shared arena handles with individually recyclable field slots.
 #[derive(Clone)]
 #[allow(missing_debug_implementations)]
 pub struct ThreadLocalArena {
-    arena: Rc<RefCell<FieldArena>>,
+    storage: Rc<FieldArena>,
+    slots: Rc<RefCell<Slots>>,
 }
 
 impl ThreadLocalArena {
-    /// Create a thread-local arena from the given configuration.
-    /// # Errors
-    /// - Propagates any `KwaversError` returned by called functions.
+    /// Create a thread-local arena.
     ///
+    /// # Errors
+    /// Propagates field layout or allocation failure.
     pub fn new(config: ArenaConfig) -> KwaversResult<Self> {
-        let arena = Rc::new(RefCell::new(FieldArena::new(config)?));
-        Ok(Self { arena })
+        let storage = Rc::new(FieldArena::new(config)?);
+        let live = vec![false; storage.config.max_fields];
+        Ok(Self {
+            storage,
+            slots: Rc::new(RefCell::new(Slots { live, count: 0 })),
+        })
     }
 
-    /// Allocate a field slot and return an RAII guard.
+    /// Reserve one cleared field until guard drop.
     ///
-    /// The slot is released automatically when the guard is dropped.
     /// # Errors
-    /// - Propagates any `KwaversError` returned by called functions.
-    ///
+    /// Returns an error if all slots are occupied.
     pub fn allocate_field(&self) -> KwaversResult<ThreadLocalFieldGuard> {
-        let field_index = {
-            let arena = self.arena.borrow_mut();
-            let mut state = arena.allocation_state.borrow_mut();
-
-            let slot = state
-                .allocated
-                .iter()
-                .position(|&in_use| !in_use)
-                .ok_or_else(|| {
-                    KwaversError::System(crate::error::SystemError::ResourceUnavailable {
-                        resource: "arena field slot".to_owned(),
-                    })
-                })?;
-
-            state.allocated[slot] = true;
-            state.allocated_count += 1;
-            slot
-        };
+        let mut slots = self.slots.borrow_mut();
+        let index = slots
+            .live
+            .iter()
+            .position(|&used| !used)
+            .ok_or_else(exhausted)?;
+        slots.live[index] = true;
+        slots.count += 1;
+        // SAFETY: only this new guard has reserved this in-range slot.
+        unsafe { self.storage.initialize_slot(index) };
 
         Ok(ThreadLocalFieldGuard {
-            arena: Rc::downgrade(&self.arena),
-            field_index,
+            storage: Rc::clone(&self.storage),
+            slots: Rc::downgrade(&self.slots),
+            index,
         })
     }
 
     /// Snapshot of current allocation statistics.
     #[must_use]
     pub fn stats(&self) -> ArenaStats {
-        self.arena.borrow().stats()
+        ArenaStats {
+            allocated_fields: self.slots.borrow().count,
+            ..self.storage.stats()
+        }
     }
 }
