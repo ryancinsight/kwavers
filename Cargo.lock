@@ -1315,7 +1315,8 @@ checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
 [[package]]
 name = "electra-ac"
 version = "0.17.0"
-source = "git+https://github.com/ryancinsight/electra?rev=9f3c9c4301192b3dd76670c70066c3006b019cc4#9f3c9c4301192b3dd76670c70066c3006b019cc4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e20622f15081a33cfecfec86547c160f6fc757de45a7015e5a6f0cb636f19536"
 dependencies = [
  "aequitas 0.14.6",
  "electra-network",
@@ -1326,7 +1327,8 @@ dependencies = [
 [[package]]
 name = "electra-board"
 version = "0.14.0"
-source = "git+https://github.com/ryancinsight/electra?rev=9f3c9c4301192b3dd76670c70066c3006b019cc4#9f3c9c4301192b3dd76670c70066c3006b019cc4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a10f0a7023adf2201b913e1ecd0a8f35b0f63b872007b8b7e907914d39a1804c"
 dependencies = [
  "aequitas 0.14.6",
  "tyche-core 0.8.1",
@@ -1335,7 +1337,8 @@ dependencies = [
 [[package]]
 name = "electra-board-field"
 version = "0.19.0"
-source = "git+https://github.com/ryancinsight/electra?rev=9f3c9c4301192b3dd76670c70066c3006b019cc4#9f3c9c4301192b3dd76670c70066c3006b019cc4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1499f6cb1c6130b8653a42117d923855dc6c41746c65fef1b8b23bc51d0535aa"
 dependencies = [
  "aequitas 0.14.6",
  "electra-ac",
@@ -1347,7 +1350,8 @@ dependencies = [
 [[package]]
 name = "electra-circuit"
 version = "0.21.0"
-source = "git+https://github.com/ryancinsight/electra?rev=9f3c9c4301192b3dd76670c70066c3006b019cc4#9f3c9c4301192b3dd76670c70066c3006b019cc4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3c8ffa08bb3296baebc546b9ecec9708ab942a3dc892fb665e7d4645734fd663"
 dependencies = [
  "aequitas 0.14.6",
  "athena-core 0.9.0",
@@ -1361,7 +1365,8 @@ dependencies = [
 [[package]]
 name = "electra-network"
 version = "0.12.2"
-source = "git+https://github.com/ryancinsight/electra?rev=9f3c9c4301192b3dd76670c70066c3006b019cc4#9f3c9c4301192b3dd76670c70066c3006b019cc4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1868bc6a06f61eeadc596a7c58e5ad429f6d3c78fd535084414a8b13f1fcd8d9"
 dependencies = [
  "aequitas 0.14.6",
 ]
@@ -1369,7 +1374,8 @@ dependencies = [
 [[package]]
 name = "electra-schematic"
 version = "0.9.24"
-source = "git+https://github.com/ryancinsight/electra?rev=9f3c9c4301192b3dd76670c70066c3006b019cc4#9f3c9c4301192b3dd76670c70066c3006b019cc4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ebd8a64bbfd0a780260d53c72f945fd3030ca82099b89c6f752c9abf3d455f12"
 
 [[package]]
 name = "emath"

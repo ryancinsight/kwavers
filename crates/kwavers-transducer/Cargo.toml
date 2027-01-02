@@ -11,7 +11,7 @@ repository = "https://github.com/ryancinsight/kwavers"
 [dependencies]
 aequitas = { workspace = true }
 aequitas_014 = { package = "aequitas", version = "0.14.6", default-features = false }
-electra-ac = { version = "0.17.0", git = "https://github.com/ryancinsight/electra", rev = "9f3c9c4301192b3dd76670c70066c3006b019cc4" }
+electra-ac = "0.17.0"
 kwavers-core = { path = "../kwavers-core", version = "6.1.0" }
 kwavers-math = { path = "../kwavers-math", version = "6.1.0" }
 eunomia = { workspace = true }

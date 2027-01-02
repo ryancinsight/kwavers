@@ -35,6 +35,7 @@
 use eunomia::Complex64;
 use kwavers_core::constants::numerical::TWO_PI;
 use kwavers_core::error::{KwaversError, KwaversResult};
+use kwavers_math::ApodizationType;
 use leto::{Array1, ArrayView1, ArrayView2};
 
 /// Apodization windows supported by the imaging-DAS primitive.
@@ -45,6 +46,17 @@ pub enum ImagingDasApodization {
     Hamming,
     Hanning,
     Blackman,
+}
+
+impl From<ImagingDasApodization> for ApodizationType {
+    fn from(window: ImagingDasApodization) -> Self {
+        match window {
+            ImagingDasApodization::Rectangular => Self::Uniform,
+            ImagingDasApodization::Hanning => Self::Hanning,
+            ImagingDasApodization::Hamming => Self::Hamming,
+            ImagingDasApodization::Blackman => Self::Blackman,
+        }
+    }
 }
 
 impl ImagingDasApodization {
@@ -431,24 +443,12 @@ fn zero_transmit_delays(pixel_count: usize) -> KwaversResult<Array1<f64>> {
 }
 
 fn apodization_weights(n: usize, kind: ImagingDasApodization) -> Vec<f64> {
-    use kwavers_math::{blackman, hamming, hann};
-    if n == 0 {
-        return Vec::new();
+    let window = ApodizationType::from(kind);
+    if n == 1 {
+        // Imaging DAS samples the left endpoint even on a single channel.
+        return vec![window.linear_weight(0.0)];
     }
-    // Normalized symmetric position x = i/(n-1) ∈ [0, 1]; n=1 → x=0 (single element).
-    // Window coefficients delegate to the kwavers-math SSOT.
-    let denom = n.saturating_sub(1).max(1) as f64;
-    (0..n)
-        .map(|i| {
-            let x = i as f64 / denom;
-            match kind {
-                ImagingDasApodization::Rectangular => 1.0,
-                ImagingDasApodization::Hamming => hamming(x),
-                ImagingDasApodization::Hanning => hann(x),
-                ImagingDasApodization::Blackman => blackman(x),
-            }
-        })
-        .collect()
+    window.weight_vector(n)
 }
 
 #[cfg(test)]
@@ -735,5 +735,19 @@ mod tests {
         let hamm = apodization_weights(n, ImagingDasApodization::Hamming);
         assert!((hamm[0] - 0.08).abs() < 1e-12);
         assert!((hamm[n - 1] - 0.08).abs() < 1e-12);
+    }
+
+    #[test]
+    fn apodization_singleton_uses_left_endpoint() {
+        use ImagingDasApodization as D;
+        for (window, expected) in [
+            (D::Rectangular, 1.),
+            (D::Hamming, 0.08),
+            (D::Hanning, 0.),
+            (D::Blackman, 0.),
+        ] {
+            assert!(window.weights(0).is_empty());
+            assert!((window.weights(1)[0] - expected).abs() < 1e-14);
+        }
     }
 }
