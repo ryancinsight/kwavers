@@ -1,5 +1,5 @@
 use kwavers_core::error::{KwaversError, KwaversResult};
-use kwavers_math as window_coeff;
+use kwavers_math::ApodizationType;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum SignalWindowType {
@@ -11,27 +11,26 @@ pub enum SignalWindowType {
     Tukey { alpha: f64 },
 }
 
+impl From<SignalWindowType> for ApodizationType {
+    fn from(window: SignalWindowType) -> Self {
+        match window {
+            SignalWindowType::Rectangular => Self::Uniform,
+            SignalWindowType::Hann => Self::Hanning,
+            SignalWindowType::Hamming => Self::Hamming,
+            SignalWindowType::Blackman => Self::Blackman,
+            SignalWindowType::Gaussian => Self::Gaussian { sigma: 0.4 },
+            SignalWindowType::Tukey { alpha } => Self::Tukey { r: alpha },
+        }
+    }
+}
+
 #[must_use]
 pub fn window_value(window: SignalWindowType, normalized_time: f64) -> f64 {
     if !(0.0..=1.0).contains(&normalized_time) {
         return 0.0;
     }
 
-    match window {
-        SignalWindowType::Rectangular => 1.0,
-        // Hann/Hamming/Blackman delegate to the kwavers-math window-coefficient SSOT.
-        SignalWindowType::Hann => window_coeff::hann(normalized_time),
-        SignalWindowType::Hamming => window_coeff::hamming(normalized_time),
-        SignalWindowType::Blackman => window_coeff::blackman(normalized_time),
-        SignalWindowType::Gaussian => {
-            let sigma = 0.4;
-            let arg = (normalized_time - 0.5) / sigma;
-            (-0.5 * arg * arg).exp()
-        }
-        // Tukey delegates to the kwavers-math window SSOT (`alpha` = cosine
-        // fraction `r`, clamped to [0, 1]: rectangular at 0, Hann at 1).
-        SignalWindowType::Tukey { alpha } => window_coeff::tukey(normalized_time, alpha),
-    }
+    ApodizationType::from(window).linear_weight(normalized_time)
 }
 
 /// Apodization weight of a symmetric window at a normalized frequency
@@ -59,10 +58,26 @@ pub fn get_win(window: SignalWindowType, n: usize, symmetric: bool) -> Vec<f64> 
         return vec![1.0; n];
     }
 
-    let denom = if symmetric { (n - 1) as f64 } else { n as f64 };
-    (0..n)
-        .map(|i| window_value(window, i as f64 / denom))
-        .collect()
+    let kind = ApodizationType::from(window);
+    // Only Tukey has parameter-dependent endpoint branches. Preserve
+    // its direct evaluation at each position, even for subnormal alpha.
+    let span = if symmetric { n - 1 } else { n };
+    if let ApodizationType::Tukey { r } = kind {
+        return (0..n)
+            .map(|i| kwavers_math::tukey(i as f64 / span as f64, r))
+            .collect();
+    }
+    if kind == ApodizationType::Uniform {
+        return vec![1.0; n];
+    }
+    // Mirror around span/2. A periodic window omits the final copy of
+    // sample zero. Right-half coefficients may differ by roundoff.
+    let mut values = Vec::with_capacity(n);
+    values.extend((0..=span / 2).map(|i| kind.linear_weight(i as f64 / span as f64)));
+    for i in values.len()..n {
+        values.push(values[span - i]);
+    }
+    values
 }
 /// Apply window.
 /// # Errors
@@ -149,5 +164,57 @@ mod tests {
             let y = window_value(SignalWindowType::Hann, x);
             prop_assert_eq!(y, 0.0);
         }
+    }
+
+    #[test]
+    fn symmetric_and_periodic_indices_include_even_and_odd_tails() {
+        use SignalWindowType as W;
+        for window in [
+            W::Rectangular,
+            W::Hann,
+            W::Hamming,
+            W::Blackman,
+            W::Gaussian,
+            W::Tukey { alpha: 0.35 },
+            W::Tukey {
+                alpha: f64::from_bits(1),
+            },
+        ] {
+            for n in [2, 3, 8, 9, 127, 1024] {
+                for symmetric in [true, false] {
+                    let span = if symmetric { n - 1 } else { n };
+                    let values = get_win(window, n, symmetric);
+                    assert_eq!(values.len(), n);
+                    for (i, w) in values.iter().enumerate() {
+                        assert!((w - window_value(window, i as f64 / span as f64)).abs() < 2e-15);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn gaussian_keeps_full_span_in_time_and_frequency() {
+        // scipy.signal.windows.gaussian(5, std=1.6)
+        let expected = [
+            0.45783336177161427,
+            0.8225775623986646,
+            1.,
+            0.8225775623986646,
+            0.45783336177161427,
+        ];
+        let g = SignalWindowType::Gaussian;
+        for (n, symmetric) in [(5, true), (4, false)] {
+            for (actual, reference) in get_win(g, n, symmetric).iter().zip(expected) {
+                assert!((actual - reference).abs() < 1e-14);
+            }
+        }
+        assert!((apodization_value(g, -0.5) - expected[1]).abs() < 1e-14);
+        assert_eq!(window_value(g, f64::NAN), 0.);
+        assert_eq!(get_win(g, 1, false), [1.]);
+        assert_eq!(
+            get_win(SignalWindowType::Tukey { alpha: 0.5 }, 5, true),
+            [0., 1., 1., 1., 0.]
+        );
     }
 }
