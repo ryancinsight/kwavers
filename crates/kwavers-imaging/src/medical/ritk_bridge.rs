@@ -122,6 +122,7 @@ fn image_components_to_volume(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ritk_spatial::{ContinuousIndex, TensorOrder};
 
     #[test]
     fn native_anisotropic_volume_preserves_world_geometry() {
@@ -146,7 +147,10 @@ mod tests {
             ([3.0, 2.0, 1.0], [13.0, -21.5, 27.5]),
         ] {
             let [x, y, z] = index_xyz;
-            let ritk_world = image.continuous_index_to_physical_point(&Point::new([z, y, x]));
+            let ritk_world =
+                image.continuous_index_to_physical_point(&ContinuousIndex::<3, TensorOrder>::new(
+                    [z, y, x],
+                ));
             let kwavers_world = std::array::from_fn(|i| {
                 volume.affine[i][0] * x
                     + volume.affine[i][1] * y

@@ -275,7 +275,12 @@ fn read_stack(
 ) -> KwaversResult<(RitkVolume, Stack)> {
     let mut series = scan_dicom_files(paths).map_err(|e| invalid(&e.to_string()))?;
     let stack = qualify(&mut series, landmarks)?;
-    let mut raw = if stack.planes.is_empty() {
+    // ritk-io 0.25 regularizes a tilted stack into an expanded axis-aligned
+    // volume (the measured shear is baked into the grid) instead of returning
+    // the acquired planes. The measured-affine overwrite below would then
+    // apply the shear a second time, so tilted stacks take the per-frame
+    // decode path, exactly as irregular stacks already do.
+    let mut raw = if stack.planes.is_empty() && stack.tilt.magnitude_deg == 0.0 {
         let (image, _) = load_dicom_from_series(series, &SequentialBackend)
             .map_err(|e| invalid(&e.to_string()))?;
         native_image_to_volume(&image)?
