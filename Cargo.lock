@@ -2795,6 +2795,7 @@ dependencies = [
  "mnemosyne-arena 0.14.3",
  "mnemosyne-backend 0.11.3",
  "mnemosyne-heap 0.14.2",
+ "mnemosyne-memory 0.17.2",
  "mnemosyne-memory-core 0.9.3",
  "moirai-parallel 0.15.1",
  "ritk-registration",
