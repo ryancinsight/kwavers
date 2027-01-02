@@ -20,18 +20,43 @@ pub use linear_algebra::sparse::{solve_lsqr_matfree, LsqrConfig, MatFreeOperator
 pub use leto_ops::application::optimization::{minimize, LbfgsConfig, LbfgsMemory, LbfgsResult};
 
 // Signal processing (window functions and phase wrapping from leto-ops::application::signal)
-pub use leto_ops::application::signal::wrap_to_pi;
-pub use leto_special::application::signal::{blackman, hamming, hann, kaiser, tukey};
+// leto-ops 0.63 types `wrap_to_pi` over an aequitas `Angle`; kwavers-math
+// keeps its established f64 seam and delegates through the quantity.
+pub fn wrap_to_pi(theta: f64) -> f64 {
+    *leto_ops::application::signal::wrap_to_pi(aequitas::systems::si::quantities::Angle::from_base(
+        theta,
+    ))
+    .as_base()
+}
+pub use leto_ops::application::signal::{blackman, hamming, hann, kaiser, tukey};
 
 // Statistics (from leto-ops::application::statistics)
+// leto-ops 0.63 renamed `phase_error_degrees_for_correlation` to
+// `phase_error_for_correlation` and typed it over an aequitas `Angle`
+// (radians in base); kwavers-math keeps its established f64-in-degrees
+// seam. `phase_shift_correlation_curve` is likewise typed over `Angle`
+// upstream; the f64 seam wraps and unwraps.
+pub fn phase_error_degrees_for_correlation(correlation: f64) -> Result<f64, String> {
+    leto_ops::application::statistics::phase_error_for_correlation(correlation)
+        .map(|angle| angle.in_unit::<aequitas::systems::si::units::Degree>())
+}
+
+pub fn phase_shift_correlation_curve(phase: &[f64]) -> Result<Vec<f64>, String> {
+    let angles: Vec<aequitas::systems::si::quantities::Angle<f64>> = phase
+        .iter()
+        .map(|&p| aequitas::systems::si::quantities::Angle::from_base(p))
+        .collect();
+    leto_ops::application::statistics::phase_shift_correlation_curve(&angles)
+}
+
 pub use leto_ops::application::statistics::{
-    normalized_rmse, nrmse, pearson, percentile_range, phase_error_degrees_for_correlation,
-    phase_shift_correlation_curve, psnr, rmse, validation_psnr_from_relative_rmse,
+    normalized_rmse, nrmse, pearson, percentile_range, psnr, rmse,
+    validation_psnr_from_relative_rmse,
 };
 
 // Special functions (from leto-ops::application::special)
 pub use leto_ops::application::special::{erf, sinc};
-pub use leto_special::{
+pub use leto_ops::{
     j0, j1, jn, spherical_bessel_j, spherical_bessel_j_sequence, spherical_bessel_y,
 };
 

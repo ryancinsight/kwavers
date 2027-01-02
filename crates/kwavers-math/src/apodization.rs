@@ -3,7 +3,7 @@
 //! Defines the `ApodizationType` enum used throughout the kwavers stack
 //! for specifying transmit and receive apodization windows.
 
-use leto_special::application::signal::{self, Kaiser};
+use leto_ops::application::signal::{self, Kaiser};
 
 /// Apodization type for transducer elements.
 ///

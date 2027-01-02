@@ -10,7 +10,10 @@
 //! call sites keep their field names; it maps onto
 //! [`athena_core::ConvergencePolicy`] plus the Tikhonov `damping` scalar.
 
-use athena_core::{ConvergencePolicy, Lsqr, LsqrWorkspace, RectangularOperator};
+use athena_core::{
+    AbsoluteTolerance, ConvergencePolicy, Lsqr, LsqrWorkspace, RectangularOperator,
+    RelativeTolerance,
+};
 use athena_leto::LetoBackend;
 use leto::Array1;
 
@@ -175,14 +178,18 @@ impl<Op: MatFreeOperator> RectangularOperator<LetoBackend<f64>> for MatFreeOpera
 fn lsqr_policy(config: &LsqrConfig) -> ConvergencePolicy<f64> {
     let max_iterations = config.max_iterations.max(1);
     ConvergencePolicy::new(
-        config.atol.max(config.btol),
-        config.tolerance,
+        AbsoluteTolerance::from_residual_units(config.atol.max(config.btol)),
+        RelativeTolerance::from_ratio(config.tolerance),
         max_iterations,
     )
     .unwrap_or_else(|_| {
         let fallback = LsqrConfig::default();
-        ConvergencePolicy::new(fallback.atol, fallback.tolerance, max_iterations)
-            .expect("fallback policy is valid")
+        ConvergencePolicy::new(
+            AbsoluteTolerance::from_residual_units(fallback.atol),
+            RelativeTolerance::from_ratio(fallback.tolerance),
+            max_iterations,
+        )
+        .expect("fallback policy is valid")
     })
 }
 
