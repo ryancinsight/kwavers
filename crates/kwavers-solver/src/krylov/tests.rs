@@ -319,8 +319,8 @@ fn the_policy_budget_is_the_total_operator_application_count() {
     let policy = config.policy().expect("invariant: valid policy");
 
     assert_eq!(policy.max_iterations(), 35);
-    assert_relative_eq!(policy.absolute_tolerance(), 1e-12, epsilon = 0.0);
-    assert_relative_eq!(policy.relative_tolerance(), 1e-8, epsilon = 0.0);
+    assert_relative_eq!(policy.absolute_tolerance().value(), 1e-12, epsilon = 0.0);
+    assert_relative_eq!(policy.relative_tolerance().ratio(), 1e-8, epsilon = 0.0);
 }
 
 /// A zero iteration budget is rejected rather than silently solved.

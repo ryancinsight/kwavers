@@ -4,7 +4,7 @@ mod conservative;
 mod cubic;
 mod linear;
 
-use gaia_cartesian::sample_coordinate;
+use gaia_cartesian::{sample_coordinate, AxisSpacing, WorldPosition};
 use kwavers_core::error::KwaversResult;
 use kwavers_grid::sample_index;
 use leto::Array3;
@@ -79,7 +79,12 @@ impl SourceIndexMap {
 
     /// Physical coordinate of integer index `index` along `axis`.
     pub(super) fn coordinate(&self, axis: usize, index: usize) -> f64 {
-        sample_coordinate(index as f64, self.spacing[axis], self.origin[axis])
+        sample_coordinate(
+            index as f64,
+            WorldPosition::from_base(self.origin[axis]),
+            AxisSpacing::from_base(self.spacing[axis]),
+        )
+        .base()
     }
 
     /// Cell measure `Δx·Δy·Δz` of the source samples.

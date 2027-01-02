@@ -159,7 +159,7 @@ mod tests {
     use kwavers_grid::Grid;
     use kwavers_medium::HomogeneousMedium;
     use leto::Array4;
-    use proteus::elastic::IsotropicModuli;
+    use proteus::elastic::{CompressionalWaveSpeed, IsotropicModuli, ShearWaveSpeed};
 
     fn grid() -> Grid {
         Grid::new(24, 24, 1, 1e-3, 1e-3, 1e-3).expect("grid")
@@ -169,8 +169,10 @@ mod tests {
     /// c_p = 1500, c_s = 80 m/s, ρ = 1000, giving μ = ρc_s² > 0.
     fn solid_medium(grid: &Grid) -> HomogeneousMedium {
         let moduli = IsotropicModuli::<f64>::from_wave_speeds(
-            Velocity::from_base(1500.0),
-            Velocity::from_base(80.0),
+            CompressionalWaveSpeed::new(Velocity::from_base(1500.0))
+                .expect("1500 m/s is a valid compressional wave speed"),
+            ShearWaveSpeed::new(Velocity::from_base(80.0))
+                .expect("80 m/s is a valid shear wave speed"),
             MassDensity::from_base(1000.0),
         )
         .expect("soft-tissue-like wave speeds satisfy K > 0");

@@ -26,7 +26,7 @@ use kwavers_core::constants::fundamental::DENSITY_WATER_NOMINAL;
 
 use kwavers_grid::Grid;
 use leto::Array3;
-use leto_ops::{Axis, FiniteDifference3D};
+use leto_ops::{Axis, FiniteDifference3D, Spacing3};
 
 /// Cells per axis, the grid the FDTD and PSTD splits use.
 const N: usize = 64;
@@ -168,8 +168,9 @@ fn swe_step_phase_split() {
     // displacement components and nine of the stress components, written into
     // the same scratch fields the evaluation writes. The difference is the
     // pointwise assembly — six stress components and three divergence sums.
-    let derivatives = FiniteDifference3D::central_fourth_order(grid.dx, grid.dy, grid.dz)
-        .expect("a grid has positive spacing");
+    let derivatives =
+        FiniteDifference3D::central_fourth_order(Spacing3::from_metres(grid.dx, grid.dy, grid.dz))
+            .expect("a grid has positive spacing");
     let sweeps = |s: &mut State| {
         let State { field, scratch } = s;
         let sweep = |axis: Axis, from: &Array3<f64>, into: &mut Array3<f64>| {

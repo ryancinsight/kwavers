@@ -21,7 +21,7 @@ use kwavers_core::traversal::{zip_mut, zip_mut_pair};
 use kwavers_grid::Grid;
 
 use leto::{Array3, ArrayView3, ArrayViewMut3};
-use leto_ops::{Axis, FiniteDifference3D, PlaneWindow, PlaneWindowMut};
+use leto_ops::{Axis, FiniteDifference3D, PlaneWindow, PlaneWindowMut, Spacing3};
 
 pub(super) fn validate_stress_divergence_shapes(
     grid: &Grid,
@@ -82,7 +82,7 @@ pub(crate) enum Lame<'a> {
 
 /// Fourth-order central first derivatives on the grid's spacing.
 pub(super) fn derivatives(grid: &Grid) -> FiniteDifference3D<f64> {
-    FiniteDifference3D::central_fourth_order(grid.dx, grid.dy, grid.dz)
+    FiniteDifference3D::central_fourth_order(Spacing3::from_metres(grid.dx, grid.dy, grid.dz))
         .expect("invariant: a grid has positive spacing")
 }
 

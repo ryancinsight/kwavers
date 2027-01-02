@@ -6,7 +6,7 @@
 //! cutoff. We refuse a nonconverged sparse solve rather than silently return
 //! a capped image with a misleading successful result.
 
-use athena_core::{ConvergencePolicy, Lsqr, LsqrWorkspace};
+use athena_core::{AbsoluteTolerance, ConvergencePolicy, Lsqr, LsqrWorkspace, RelativeTolerance};
 use athena_leto::{LetoBackend, RectangularCsrOperator};
 use kwavers_core::error::{KwaversError, KwaversResult, NumericalError};
 use leto::Array1;
@@ -81,12 +81,14 @@ impl PhotoacousticLinearSolver {
         }
         let backend = LetoBackend::<f64>::default();
         let operator = RectangularCsrOperator::new(csr);
-        let policy =
-            ConvergencePolicy::new(0.0, self.tolerance, self.max_iterations).map_err(|error| {
-                NumericalError::InvalidOperation(format!(
-                    "PA sparse LSQR convergence policy: {error}"
-                ))
-            })?;
+        let policy = ConvergencePolicy::new(
+            AbsoluteTolerance::from_residual_units(0.0),
+            RelativeTolerance::from_ratio(self.tolerance),
+            self.max_iterations,
+        )
+        .map_err(|error| {
+            NumericalError::InvalidOperation(format!("PA sparse LSQR convergence policy: {error}"))
+        })?;
         let mut x = Array1::zeros(n);
         let mut workspace = LsqrWorkspace::new(&backend, m, n)
             .map_err(|error| crate::krylov::backend_failure("PA sparse LSQR workspace", &error))?;

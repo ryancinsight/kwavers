@@ -1,6 +1,6 @@
 //! GMRES configuration in kwavers vocabulary.
 
-use athena_core::ConvergencePolicy;
+use athena_core::{AbsoluteTolerance, ConvergencePolicy, RelativeTolerance};
 use kwavers_core::error::{KwaversError, KwaversResult, NumericalError};
 
 /// GMRES solver configuration.
@@ -69,12 +69,15 @@ pub(crate) fn policy(
     relative_tolerance: f64,
     max_iterations: usize,
 ) -> KwaversResult<ConvergencePolicy<f64>> {
-    ConvergencePolicy::new(absolute_tolerance, relative_tolerance, max_iterations).map_err(
-        |reason| {
-            KwaversError::Numerical(NumericalError::InvalidOperation(format!(
-                "invalid GMRES convergence policy (absolute {absolute_tolerance:.3e}, \
-                 relative {relative_tolerance:.3e}, budget {max_iterations}): {reason}"
-            )))
-        },
+    ConvergencePolicy::new(
+        AbsoluteTolerance::from_residual_units(absolute_tolerance),
+        RelativeTolerance::from_ratio(relative_tolerance),
+        max_iterations,
     )
+    .map_err(|reason| {
+        KwaversError::Numerical(NumericalError::InvalidOperation(format!(
+            "invalid GMRES convergence policy (absolute {absolute_tolerance:.3e}, \
+                 relative {relative_tolerance:.3e}, budget {max_iterations}): {reason}"
+        )))
+    })
 }

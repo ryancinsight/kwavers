@@ -22,7 +22,7 @@ use kwavers_medium::{material_fields::MaterialFields, Medium};
 use kwavers_receiver::recorder::config::RecordingMode;
 use kwavers_receiver::recorder::simple::SensorRecorder;
 use kwavers_source::grid_source::GridSource;
-use leto_ops::StaggeredLeapfrog3D;
+use leto_ops::{Spacing3, StaggeredLeapfrog3D};
 
 use super::super::absorption::{PowerLawRelaxationSettings, RelaxationAbsorption, SplatAbsorption};
 use super::super::config::{
@@ -80,8 +80,10 @@ impl GenericFdtdSolver<Array3<f64>> {
         info!("Initializing FDTD solver with config: {:?}", config);
 
         let spatial_order = config.spatial_order;
-        let leapfrog_operator =
-            StaggeredLeapfrog3D::new(config.spatial_order, grid.dx, grid.dy, grid.dz)?;
+        let leapfrog_operator = StaggeredLeapfrog3D::new(
+            config.spatial_order,
+            Spacing3::from_metres(grid.dx, grid.dy, grid.dz),
+        )?;
         // The collocated pair needs the grid shape, not just the spacing: a
         // summation-by-parts boundary block only exists where it fits, and an
         // axis too short for the requested order falls back to one that does.

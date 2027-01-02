@@ -4,7 +4,7 @@ use super::{
     translation::{basis, Level},
     Medium, Point, Segment,
 };
-use athena_core_complex::{Complex64 as C, ComplexLinearOperator, ComplexWorkspaceError as Error};
+use athena_core::{Complex64 as C, ComplexLinearOperator, ComplexWorkspaceError as Error};
 use std::cell::RefCell;
 
 /// Uniform quadtree for point interactions (omit the free-space self term)
