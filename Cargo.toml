@@ -13,7 +13,7 @@ hyperion = { package = "hyperion-transport", version = "0.8.2" }
 proteus = { package = "proteus-mat", version = "0.8.5" }
 tyche-core = "0.8.4"
 ritk-core = "0.18.0"
-ritk-io = "0.25.0"
+ritk-io = "0.26.0"
 ritk-image = "0.12.0"
 ritk-block-matching = "0.6.0"
 ritk-spatial = "0.12.0"

@@ -4,6 +4,8 @@ on:
     branches: [fix/1938-waveform-budget]
   pull_request:
     paths:
+      - 'Cargo.toml'
+      - 'Cargo.lock'
       - 'crates/kwavers-driver/**'
       - 'crates/kwavers-transducer/**'
       - 'scripts/tests/driver_consumer/**'
