@@ -1,6 +1,8 @@
 //! `GpuBufferData`: GPU buffer allocation, write, and accessor methods.
 
 mod readback;
+#[cfg(test)]
+mod tests;
 
 use once_cell::sync::OnceCell;
 use wgpu::util::DeviceExt;
@@ -49,6 +51,9 @@ pub struct GpuBufferData {
     pub(super) size: usize,
     /// Usage flags queried by `read_to_vec` to select MAP_READ vs COPY_SRC readback path.
     pub(super) usage: wgpu::BufferUsages,
+    /// Serializes concurrent `read_to_vec` calls so they do not race on
+    /// `self.buffer` (direct `MAP_READ`) or `readback_staging` (`COPY_SRC`).
+    readback_lock: readback::ReadbackLock,
     /// Lazily initialized readback staging buffer reused across `read_to_vec`
     /// calls. This avoids reallocating a fresh staging buffer for every read.
     pub(super) readback_staging: OnceCell<wgpu::Buffer>,
@@ -78,6 +83,7 @@ impl GpuBufferData {
             buffer,
             size,
             usage,
+            readback_lock: readback::ReadbackLock::default(),
             readback_staging: OnceCell::new(),
         }
     }
@@ -113,6 +119,7 @@ impl GpuBufferData {
             buffer,
             size: bytes.len(),
             usage,
+            readback_lock: readback::ReadbackLock::default(),
             readback_staging: OnceCell::new(),
         }
     }
