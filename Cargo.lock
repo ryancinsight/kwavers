@@ -421,7 +421,7 @@ dependencies = [
  "leto 0.58.0",
  "leto-ops 0.63.2",
  "tracing",
- "tyche-core 0.8.4",
+ "tyche-core",
 ]
 
 [[package]]
@@ -899,7 +899,7 @@ dependencies = [
  "leto-ops 0.63.2",
  "smallvec",
  "thiserror 2.0.21",
- "tyche-core 0.8.4",
+ "tyche-core",
 ]
 
 [[package]]
@@ -987,7 +987,7 @@ dependencies = [
  "moirai-runtime 0.12.1",
  "smallvec",
  "thiserror 2.0.21",
- "tyche-core 0.8.4",
+ "tyche-core",
 ]
 
 [[package]]
@@ -1055,7 +1055,7 @@ dependencies = [
  "leto 0.58.0",
  "leto-ops 0.63.2",
  "thiserror 2.0.21",
- "tyche-core 0.8.4",
+ "tyche-core",
 ]
 
 [[package]]
@@ -1506,7 +1506,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4449c8fa42ff75140b8d13c07fbfa390d4b7001d0c6a82e1d37eaf138f97c9b4"
 dependencies = [
  "aequitas 0.14.6",
- "tyche-core 0.8.4",
+ "tyche-core",
 ]
 
 [[package]]
@@ -1876,7 +1876,7 @@ dependencies = [
  "slotmap",
  "thiserror 2.0.21",
  "tracing",
- "tyche-core 0.8.4",
+ "tyche-core",
 ]
 
 [[package]]
@@ -2427,7 +2427,7 @@ dependencies = [
  "aequitas 0.14.6",
  "eunomia 0.14.10",
  "gaia-cartesian",
- "tyche-core 0.8.4",
+ "tyche-core",
 ]
 
 [[package]]
@@ -3142,7 +3142,7 @@ dependencies = [
  "tempfile",
  "tracing",
  "tracing-subscriber",
- "tyche-core 0.8.4",
+ "tyche-core",
 ]
 
 [[package]]
@@ -3235,7 +3235,7 @@ dependencies = [
  "kwavers-transducer",
  "serde_json",
  "thiserror 1.0.69",
- "tyche-core 0.8.4",
+ "tyche-core",
 ]
 
 [[package]]
@@ -3303,7 +3303,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tracing",
  "tracing-subscriber",
- "tyche-core 0.8.4",
+ "tyche-core",
 ]
 
 [[package]]
@@ -3435,7 +3435,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tracing",
  "tracing-subscriber",
- "tyche-core 0.8.4",
+ "tyche-core",
 ]
 
 [[package]]
@@ -3598,7 +3598,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tracing",
  "tracing-subscriber",
- "tyche-core 0.8.4",
+ "tyche-core",
 ]
 
 [[package]]
@@ -3665,7 +3665,7 @@ dependencies = [
  "log",
  "moirai-parallel 0.12.0",
  "serde",
- "tyche-core 0.7.17",
+ "tyche-core",
 ]
 
 [[package]]
@@ -6351,7 +6351,7 @@ dependencies = [
  "ritk-tensor-ops",
  "smallvec",
  "tracing",
- "tyche-core 0.8.4",
+ "tyche-core",
 ]
 
 [[package]]
@@ -6379,7 +6379,7 @@ dependencies = [
  "moirai-parallel 0.15.1",
  "serde",
  "thiserror 2.0.21",
- "tyche-core 0.8.4",
+ "tyche-core",
 ]
 
 [[package]]
@@ -6398,7 +6398,7 @@ dependencies = [
  "ritk-spatial 0.12.0",
  "ritk-tensor-ops",
  "thiserror 2.0.21",
- "tyche-core 0.8.4",
+ "tyche-core",
 ]
 
 [[package]]
@@ -7290,15 +7290,6 @@ name = "ttf-parser"
 version = "0.25.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d2df906b07856748fa3f6e0ad0cbaa047052d4a7dd609e231c4f72cee8c36f31"
-
-[[package]]
-name = "tyche-core"
-version = "0.7.17"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0e781c97a57017234a71c33e8b64dd6d16a34b7bb72dc66b68af9be0b212ce9c"
-dependencies = [
- "eunomia 0.13.17",
-]
 
 [[package]]
 name = "tyche-core"

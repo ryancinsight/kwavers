@@ -21,7 +21,7 @@ kwavers-source = { path = "../kwavers-source", version = "7.0.0" }
 kwavers-receiver = { path = "../kwavers-receiver", version = "6.2.0" }
 leto = { workspace = true }
 leto-ops = { workspace = true }
-tyche-core = { version = "0.7.17", default-features = false }
+tyche-core = { workspace = true, default-features = false }
 moirai-parallel = { workspace = true }
 serde = { version = "1.0", features = ["derive"] }
 log = "0.4"
