@@ -19,8 +19,8 @@ use aequitas::systems::si::quantities::{
     Pressure, SurfaceChargeDensity, Velocity, VolumeChargeDensity,
 };
 use aequitas::systems::si::units::{
-    CoulombPerCubicMeter, CoulombPerSquareMeter, Farad, Hertz, KilogramPerCubicMeter, Meter,
-    MeterPerSecond, Pascal, SquareMeter, Volt, Watt,
+    CoulombPerCubicMeter, CoulombPerSquareMeter, Hertz, KilogramPerCubicMeter, Meter,
+    MeterPerSecond, Pascal, SquareMeter, Volt,
 };
 use core::f64::consts::{PI, TAU};
 use kwavers_core::constants::fundamental::VACUUM_PERMITTIVITY;
@@ -187,9 +187,10 @@ impl PmutCell {
     /// Film capacitance `C₀ = ε₀ ε_r A / t_p` \[F].
     #[must_use]
     pub fn capacitance(&self) -> Capacitance {
-        let (r, tp, _ts) = self.raw_dims();
-        Capacitance::from_unit::<Farad>(
-            VACUUM_PERMITTIVITY * self.film.rel_permittivity().into_base() * PI * r * r / tp,
+        super::plate_capacitance(
+            self.area(),
+            self.piezo_thickness,
+            self.film.rel_permittivity(),
         )
     }
 
@@ -214,13 +215,11 @@ impl PmutCell {
         drive_voltage_ac: ElectricPotential,
         freq: Frequency,
     ) -> Power {
-        let (_r, _tp, _ts) = self.raw_dims();
-        Power::from_unit::<Watt>(
-            PI * freq.in_unit::<Hertz>()
-                * self.capacitance().in_unit::<Farad>()
-                * drive_voltage_ac.in_unit::<Volt>()
-                * drive_voltage_ac.in_unit::<Volt>()
-                * self.film.loss_tangent().into_base(),
+        super::dielectric_loss(
+            freq,
+            self.capacitance(),
+            drive_voltage_ac,
+            self.film.loss_tangent(),
         )
     }
 
@@ -331,6 +330,7 @@ impl PmutCell {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use aequitas::systems::si::units::{Farad, Watt};
 
     fn meters(value: f64) -> Length<f64> {
         Length::from_unit::<Meter>(value)

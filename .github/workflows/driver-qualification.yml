@@ -5,6 +5,7 @@ on:
   pull_request:
     paths:
       - 'crates/kwavers-driver/**'
+      - 'crates/kwavers-transducer/**'
       - 'scripts/tests/driver_consumer/**'
       - 'scripts/driver_budget.rs'
       - 'scripts/compare_driver_budget.py'
@@ -73,7 +74,9 @@ jobs:
           python3 scripts/compare_driver_budget.py "$RUNNER_TEMP/base-run" "$RUNNER_TEMP/head-run"
 
       - name: Exercise workspace transducer integration
-        run: cargo test --locked -p kwavers-driver --all-features
+        run: |
+          cargo test --locked -p kwavers-transducer --lib mems
+          cargo test --locked -p kwavers-driver --all-features
 
   consumer:
     runs-on: ubuntu-latest

@@ -154,8 +154,24 @@ impl ElementGeometry {
     /// * `dielectric_constant` - Relative dielectric constant
     #[must_use]
     pub fn capacitance(&self, dielectric_constant: f64) -> f64 {
-        use kwavers_core::constants::fundamental::VACUUM_PERMITTIVITY;
-        VACUUM_PERMITTIVITY * dielectric_constant * self.area() / self.thickness
+        self.capacitance_typed(aequitas::systems::si::quantities::Dimensionless::from_base(
+            dielectric_constant,
+        ))
+        .into_base()
+    }
+
+    /// Clamped capacitance of the active area using Electra's plate law.
+    #[must_use]
+    pub fn capacitance_typed(
+        &self,
+        relative: aequitas::systems::si::quantities::Dimensionless,
+    ) -> aequitas::systems::si::quantities::Capacitance {
+        use aequitas::systems::si::quantities::{Area, Length};
+        crate::mems::plate_capacitance(
+            Area::from_base(self.area()),
+            Length::from_base(self.thickness),
+            relative,
+        )
     }
 
     /// Calculate mechanical compliance

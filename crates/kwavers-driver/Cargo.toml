@@ -15,12 +15,12 @@ exclude = ["/docs/datasheets/", "/docs/renders/"]
 authors = ["Ryan Clanton <ryanclanton@outlook.com>"]
 
 [dependencies]
-electra-board = { version = "0.13.2", git = "https://github.com/ryancinsight/electra", rev = "88d09848de0dc9402e9abfa63319874a8a3a532a" }
-electra-board-field = { version = "0.18.0", git = "https://github.com/ryancinsight/electra", rev = "88d09848de0dc9402e9abfa63319874a8a3a532a" }
-electra-schematic = { version = "0.9.24", git = "https://github.com/ryancinsight/electra", rev = "88d09848de0dc9402e9abfa63319874a8a3a532a" }
-electra-ac = { version = "0.16.0", git = "https://github.com/ryancinsight/electra", rev = "88d09848de0dc9402e9abfa63319874a8a3a532a" }
-electra-circuit = { version = "0.20.0", git = "https://github.com/ryancinsight/electra", rev = "88d09848de0dc9402e9abfa63319874a8a3a532a" }
-electra-network = { version = "0.12.2", git = "https://github.com/ryancinsight/electra", rev = "88d09848de0dc9402e9abfa63319874a8a3a532a" }
+electra-board = { version = "0.13.2", git = "https://github.com/ryancinsight/electra", rev = "46b2b5f74974c0f448076cb64eb9c3c145de08b0" }
+electra-board-field = { version = "0.18.0", git = "https://github.com/ryancinsight/electra", rev = "46b2b5f74974c0f448076cb64eb9c3c145de08b0" }
+electra-schematic = { version = "0.9.24", git = "https://github.com/ryancinsight/electra", rev = "46b2b5f74974c0f448076cb64eb9c3c145de08b0" }
+electra-ac = { version = "0.16.0", git = "https://github.com/ryancinsight/electra", rev = "46b2b5f74974c0f448076cb64eb9c3c145de08b0" }
+electra-circuit = { version = "0.20.0", git = "https://github.com/ryancinsight/electra", rev = "46b2b5f74974c0f448076cb64eb9c3c145de08b0" }
+electra-network = { version = "0.12.2", git = "https://github.com/ryancinsight/electra", rev = "46b2b5f74974c0f448076cb64eb9c3c145de08b0" }
 # The optional transducer API still exchanges Aequitas 0.5 quantities.
 aequitas = { workspace = true, optional = true }
 aequitas_014 = { package = "aequitas", version = "0.14.6", default-features = false, features = ["std", "serde"] }
