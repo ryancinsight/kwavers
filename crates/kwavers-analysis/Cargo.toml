@@ -21,6 +21,8 @@ kwavers-field = { path = "../kwavers-field", version = "6.0.0" }
 kwavers-signal = { path = "../kwavers-signal", version = "6.1.0" }
 kwavers-solver = { path = "../kwavers-solver", version = "8.0.0" }
 apollo = { workspace = true }
+coeus-core = { workspace = true }
+coeus-tensor = { workspace = true }
 eunomia = { workspace = true }
 leto = { workspace = true }
 # Curvilinear/phased acquisition geometry SSOT (atlas ADR 0042). Geometry only:
