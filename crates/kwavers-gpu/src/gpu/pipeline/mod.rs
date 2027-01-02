@@ -5,6 +5,7 @@ use kwavers_math::fft::Complex64;
 use leto::{Array3 as LetoArray3, Array4 as LetoArray4};
 use std::cell::RefCell;
 use std::collections::VecDeque;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -65,7 +66,7 @@ pub enum PipelineState {
 pub struct StreamingDataSource {
     pub(super) config: StreamingConfig,
     pub(super) generation_thread: Option<std::thread::JoinHandle<()>>,
-    pub(super) stop_signal: Arc<Mutex<bool>>,
+    pub(super) stop_signal: Arc<AtomicBool>,
 }
 
 /// Configuration for streaming data source

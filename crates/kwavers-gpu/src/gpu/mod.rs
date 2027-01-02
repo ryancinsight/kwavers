@@ -60,6 +60,38 @@ pub(crate) fn map_buffer_range_error(
     KwaversError::GpuError(format!("{context}: {err}"))
 }
 
+/// RAII guard that runs an unmap callback when a mapped GPU buffer leaves scope.
+///
+/// Bind to a named variable immediately after `map_async` succeeds (and before
+/// `get_mapped_range`) so the buffer is unmapped on normal completion, early
+/// `?`, and unwinding.
+#[must_use = "bind to a named variable so the buffer stays mapped for the scope"]
+pub(crate) struct MappedBufferGuard<F: FnOnce()> {
+    on_drop: Option<F>,
+}
+
+impl<F: FnOnce()> MappedBufferGuard<F> {
+    pub(crate) fn new(on_drop: F) -> Self {
+        Self {
+            on_drop: Some(on_drop),
+        }
+    }
+}
+
+impl<F: FnOnce()> Drop for MappedBufferGuard<F> {
+    fn drop(&mut self) {
+        if let Some(on_drop) = self.on_drop.take() {
+            on_drop();
+        }
+    }
+}
+
+/// Construct an RAII drop guard that unmaps `buffer` when dropped.
+#[must_use = "bind to a named variable so the buffer stays mapped for the scope"]
+pub(crate) fn mapped_buffer_guard(buffer: &wgpu::Buffer) -> MappedBufferGuard<impl FnOnce() + '_> {
+    MappedBufferGuard::new(move || buffer.unmap())
+}
+
 /// GPU device capabilities
 #[derive(Debug, Clone)]
 pub struct CoreGpuCapabilities {

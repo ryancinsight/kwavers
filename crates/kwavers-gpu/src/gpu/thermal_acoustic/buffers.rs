@@ -287,6 +287,7 @@ impl WgpuThermalAcousticBuffers {
                 .map_err(|e| KwaversError::GpuError(format!("Channel error: {}", e)))?;
             result
                 .map_err(|e| crate::gpu::map_buffer_async_error("thermal acoustic readback", e))?;
+            let _unmap_guard = crate::gpu::mapped_buffer_guard(staging);
 
             let data = slice.get_mapped_range().map_err(|error| {
                 crate::gpu::map_buffer_range_error("thermal acoustic readback", error)
@@ -295,7 +296,7 @@ impl WgpuThermalAcousticBuffers {
             let output = LetoArray3::from_shape_vec(dims, float_data.to_vec())
                 .map_err(|e| KwaversError::GpuError(format!("Array creation error: {}", e)))?;
             drop(data);
-            staging.unmap();
+            drop(_unmap_guard);
             Ok(output)
         }
 

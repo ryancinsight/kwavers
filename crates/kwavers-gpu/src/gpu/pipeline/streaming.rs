@@ -1,7 +1,8 @@
-use kwavers_core::error::KwaversResult;
+use kwavers_core::error::{KwaversError, KwaversResult, SystemError};
 use leto::Array4 as LetoArray4;
 use moirai_parallel::{for_each_chunk_mut_enumerated_with, Adaptive};
 use rand::Rng;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -13,44 +14,52 @@ impl StreamingDataSource {
         Self {
             config,
             generation_thread: None,
-            stop_signal: Arc::new(Mutex::new(false)),
+            stop_signal: Arc::new(AtomicBool::new(false)),
         }
     }
     /// Start streaming.
-    /// # Errors
-    /// - Returns [`Err`] if an internal constraint is violated.
     ///
+    /// Stops and joins any previously running generation thread before spawning
+    /// a new one, and resets the stop flag so streaming can be restarted cleanly.
+    ///
+    /// # Errors
+    /// - Returns `KwaversError::InvalidInput` if `config.frame_rate` is not
+    ///   finite and positive, or produces a frame interval that cannot be
+    ///   represented as a [`Duration`].
+    /// - Propagates any error returned when stopping an existing thread.
     pub fn start_streaming(
         &mut self,
         pipeline: Arc<Mutex<RealtimeImagingPipeline>>,
     ) -> KwaversResult<()> {
+        let frame_interval = frame_interval_from_rate(self.config.frame_rate)?;
+        self.stop_streaming()?;
+        self.stop_signal.store(false, Ordering::Release);
+
         let config = self.config.clone();
         let stop_signal = Arc::clone(&self.stop_signal);
 
-        let handle = std::thread::spawn(move || {
-            let frame_interval = Duration::from_secs_f64(1.0 / config.frame_rate);
+        let handle = std::thread::spawn(move || loop {
+            let start_time = Instant::now();
 
-            loop {
-                let start_time = Instant::now();
+            if stop_signal.load(Ordering::Acquire) {
+                break;
+            }
 
-                {
-                    let stop = stop_signal.lock().unwrap_or_else(|e| e.into_inner());
-                    if *stop {
-                        break;
-                    }
+            let rf_data = Self::generate_rf_frame(&config);
+
+            {
+                let mut pipeline_lock = pipeline.lock().unwrap_or_else(|e| e.into_inner());
+                if let Err(err) = pipeline_lock.submit_rf_data(rf_data) {
+                    log::warn!(
+                        "StreamingDataSource '{}' failed to submit RF frame: {err}",
+                        config.source_id
+                    );
                 }
+            }
 
-                let rf_data = Self::generate_rf_frame(&config);
-
-                {
-                    let mut pipeline_lock = pipeline.lock().unwrap_or_else(|e| e.into_inner());
-                    let _ = pipeline_lock.submit_rf_data(rf_data);
-                }
-
-                let elapsed = start_time.elapsed();
-                if elapsed < frame_interval {
-                    std::thread::sleep(frame_interval.saturating_sub(elapsed));
-                }
+            let elapsed = start_time.elapsed();
+            if elapsed < frame_interval {
+                sleep_until_stopped(&stop_signal, frame_interval.saturating_sub(elapsed));
             }
         });
 
@@ -59,16 +68,17 @@ impl StreamingDataSource {
     }
     /// Stop streaming.
     /// # Errors
-    /// - Returns [`Err`] if an internal constraint is violated.
-    ///
+    /// - Returns `KwaversError::System` if the generation thread panicked.
     pub fn stop_streaming(&mut self) -> KwaversResult<()> {
-        {
-            let mut stop = self.stop_signal.lock().unwrap_or_else(|e| e.into_inner());
-            *stop = true;
-        }
+        self.stop_signal.store(true, Ordering::Release);
 
         if let Some(handle) = self.generation_thread.take() {
-            let _ = handle.join();
+            handle.join().map_err(|_| {
+                KwaversError::System(SystemError::InvalidOperation {
+                    operation: "stop_streaming".to_string(),
+                    reason: "Streaming generation thread panicked".to_string(),
+                })
+            })?;
         }
 
         Ok(())
@@ -119,5 +129,50 @@ fn fill_rf_rx_slice(
             let noise = config.noise_level * rng.gen::<f64>();
             rx_slice[sample * n_frames + frame] = (signal + noise) as f32;
         }
+    }
+}
+
+impl Drop for StreamingDataSource {
+    fn drop(&mut self) {
+        if let Err(err) = self.stop_streaming() {
+            log::warn!(
+                "StreamingDataSource '{}' encountered an error while stopping on drop: {err}",
+                self.config.source_id
+            );
+        }
+    }
+}
+
+fn frame_interval_from_rate(frame_rate: f64) -> KwaversResult<Duration> {
+    if !frame_rate.is_finite() || frame_rate <= 0.0 {
+        return Err(KwaversError::InvalidInput(format!(
+            "Streaming frame_rate must be finite and positive, got {frame_rate}"
+        )));
+    }
+    let interval_secs = 1.0 / frame_rate;
+    if !interval_secs.is_finite() {
+        return Err(KwaversError::InvalidInput(format!(
+            "Streaming frame_rate {frame_rate} produces a non-finite frame interval"
+        )));
+    }
+    Duration::try_from_secs_f64(interval_secs).map_err(|err| {
+        KwaversError::InvalidInput(format!(
+            "Streaming frame_rate {frame_rate} produces an invalid frame interval ({interval_secs} s): {err}"
+        ))
+    })
+}
+
+fn sleep_until_stopped(stop_signal: &AtomicBool, total: Duration) {
+    const MAX_SLEEP_SLICE: Duration = Duration::from_millis(10);
+    let start = Instant::now();
+    loop {
+        if stop_signal.load(Ordering::Acquire) {
+            return;
+        }
+        let elapsed = start.elapsed();
+        if elapsed >= total {
+            return;
+        }
+        std::thread::sleep(total.saturating_sub(elapsed).min(MAX_SLEEP_SLICE));
     }
 }

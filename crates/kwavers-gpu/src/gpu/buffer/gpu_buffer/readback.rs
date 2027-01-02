@@ -1,10 +1,129 @@
 //! `GpuBufferData::read_to_vec`: async GPU-to-CPU readback with lazy staging buffer.
 
+use std::collections::VecDeque;
+use std::sync::Mutex;
+
 use kwavers_core::error::{KwaversError, KwaversResult};
 
 use crate::gpu::{CoreGpuContext, GpuDevice};
 
 use super::GpuBufferData;
+
+/// Cancellation-safe async mutex for serializing GPU buffer readbacks without
+/// holding a `std::sync::MutexGuard` across `.await`.
+#[derive(Debug, Default)]
+pub(super) struct ReadbackLock {
+    state: Mutex<ReadbackLockState>,
+}
+
+#[derive(Debug, Default)]
+struct ReadbackLockState {
+    locked: bool,
+    next_id: u64,
+    waiters: VecDeque<(u64, flume::Sender<()>)>,
+}
+
+impl ReadbackLock {
+    pub(super) async fn acquire(&self) -> ReadbackPermit<'_> {
+        let (id, rx) = {
+            let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if !state.locked {
+                state.locked = true;
+                return ReadbackPermit { lock: self };
+            }
+            let id = state.next_id;
+            state.next_id = state.next_id.wrapping_add(1);
+            let (tx, rx) = flume::bounded(1);
+            state.waiters.push_back((id, tx));
+            (id, rx)
+        };
+
+        // Drop order: `guard` drops before `rx`, so if this future is cancelled
+        // after a token was sent, `WaiterGuard::drop` still passes ownership on.
+        let mut guard = WaiterGuard {
+            lock: self,
+            id,
+            completed: false,
+        };
+        let _ = rx.recv_async().await;
+        guard.completed = true;
+        ReadbackPermit { lock: self }
+    }
+
+    fn release(&self) {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        release_locked(&mut state);
+    }
+}
+
+fn release_locked(state: &mut ReadbackLockState) {
+    while let Some((_id, tx)) = state.waiters.pop_front() {
+        if tx.try_send(()).is_ok() {
+            return;
+        }
+    }
+    state.locked = false;
+}
+
+pub(super) struct ReadbackPermit<'a> {
+    lock: &'a ReadbackLock,
+}
+
+impl Drop for ReadbackPermit<'_> {
+    fn drop(&mut self) {
+        self.lock.release();
+    }
+}
+
+struct WaiterGuard<'a> {
+    lock: &'a ReadbackLock,
+    id: u64,
+    completed: bool,
+}
+
+impl Drop for WaiterGuard<'_> {
+    fn drop(&mut self) {
+        if self.completed {
+            return;
+        }
+        let mut state = self.lock.state.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(pos) = state.waiters.iter().position(|(id, _)| *id == self.id) {
+            state.waiters.remove(pos);
+        } else {
+            // Ownership was already transferred to this waiter; forward it.
+            release_locked(&mut state);
+        }
+    }
+}
+
+async fn map_and_read_buffer<T: bytemuck::Pod>(
+    device: &wgpu::Device,
+    buffer: &wgpu::Buffer,
+    context: &'static str,
+) -> KwaversResult<Vec<T>> {
+    let buffer_slice = buffer.slice(..);
+    let (sender, receiver) = flume::bounded(1);
+    buffer_slice.map_async(wgpu::MapMode::Read, move |result| {
+        let _ = sender.send(result);
+    });
+
+    let _ = device.poll(wgpu::PollType::wait_indefinitely());
+
+    receiver
+        .recv_async()
+        .await
+        .map_err(|e| KwaversError::Io(std::io::Error::other(format!("Failed to map buffer: {e}"))))?
+        .map_err(|e| crate::gpu::map_buffer_async_error(context, e))?;
+
+    let _unmap_guard = crate::gpu::mapped_buffer_guard(buffer);
+    let data = buffer_slice
+        .get_mapped_range()
+        .map_err(|error| crate::gpu::map_buffer_range_error(context, error))?;
+    let result = bytemuck::cast_slice(&data).to_vec();
+    drop(data);
+    drop(_unmap_guard);
+    Ok(result)
+}
 
 impl GpuBufferData {
     /// Read buffer data from GPU to CPU.
@@ -12,7 +131,9 @@ impl GpuBufferData {
     /// Asynchronously reads buffer contents.
     /// If the buffer was created with `MAP_READ`, the buffer is mapped directly.
     /// Otherwise the buffer must have `COPY_SRC` usage and a staging buffer is
-    /// allocated lazily and cached for reuse after the first read. This operation:
+    /// allocated lazily and cached for reuse after the first read. Concurrent
+    /// calls on the same `GpuBufferData` are serialized so buffer copies,
+    /// mappings, and unmappings cannot race. This operation:
     ///
     /// 1. Maps the buffer directly when `MAP_READ` is available, or
     /// 2. Creates a staging buffer with `MAP_READ` + `COPY_DST` usage
@@ -69,31 +190,10 @@ impl GpuBufferData {
         }
 
         if self.usage.contains(wgpu::BufferUsages::MAP_READ) {
-            let buffer_slice = self.buffer.slice(..);
-            let (sender, receiver) = flume::bounded(1);
+            let _permit = self.readback_lock.acquire().await;
             // Flush any queued `write_buffer` staging copy before mapping.
             queue.submit([]);
-            buffer_slice.map_async(wgpu::MapMode::Read, move |result| {
-                let _ = sender.send(result);
-            });
-
-            let _ = device.poll(wgpu::PollType::wait_indefinitely());
-
-            receiver
-                .recv_async()
-                .await
-                .map_err(|e| {
-                    KwaversError::Io(std::io::Error::other(format!("Failed to map buffer: {e}")))
-                })?
-                .map_err(|e| crate::gpu::map_buffer_async_error("primary buffer readback", e))?;
-
-            let data = buffer_slice.get_mapped_range().map_err(|error| {
-                crate::gpu::map_buffer_range_error("primary buffer readback", error)
-            })?;
-            let result = bytemuck::cast_slice(&data).to_vec();
-            drop(data);
-            self.buffer.unmap();
-            return Ok(result);
+            return map_and_read_buffer(device, &self.buffer, "primary buffer readback").await;
         }
 
         if !self.usage.contains(wgpu::BufferUsages::COPY_SRC) {
@@ -105,6 +205,7 @@ impl GpuBufferData {
             ));
         }
 
+        let _permit = self.readback_lock.acquire().await;
         let staging = self.readback_staging.get_or_init(|| {
             device.create_buffer(&wgpu::BufferDescriptor {
                 label: Some("staging_buffer"),
@@ -122,31 +223,7 @@ impl GpuBufferData {
 
         queue.submit(Some(encoder.finish()));
 
-        let buffer_slice = staging.slice(..);
-        let (sender, receiver) = flume::bounded(1);
-        buffer_slice.map_async(wgpu::MapMode::Read, move |result| {
-            let _ = sender.send(result);
-        });
-
-        let _ = device.poll(wgpu::PollType::wait_indefinitely());
-
-        receiver
-            .recv_async()
-            .await
-            .map_err(|e| {
-                KwaversError::Io(std::io::Error::other(format!("Failed to map buffer: {e}")))
-            })?
-            .map_err(|e| crate::gpu::map_buffer_async_error("staging buffer readback", e))?;
-
-        let data = buffer_slice.get_mapped_range().map_err(|error| {
-            crate::gpu::map_buffer_range_error("staging buffer readback", error)
-        })?;
-        let result = bytemuck::cast_slice(&data).to_vec();
-
-        drop(data);
-        staging.unmap();
-
-        Ok(result)
+        map_and_read_buffer(device, staging, "staging buffer readback").await
     }
 
     /// Read buffer data through a provider-owned context without requiring the
