@@ -58,35 +58,31 @@ impl<'a> DelaySumGPU<'a> {
             self.config.volume_dims.2,
         );
 
-        let rf_data_flat: Vec<f32> = rf_data.as_slice().unwrap_or(&[]).to_vec();
+        let rf_data_flat = rf_data.as_slice().ok_or_else(|| {
+            KwaversError::InvalidInput("3D DAS requires contiguous rf_data".into())
+        })?;
         let rf_buffer = self
             .device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("RF Data Buffer"),
-                contents: eunomia::layout::cast_slice(&rf_data_flat),
+                contents: eunomia::layout::cast_slice(rf_data_flat),
                 usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             });
 
-        let output_volume = Array3::<f32>::zeros((vol_x, vol_y, vol_z));
-        let output_flat: Vec<f32> = output_volume.as_slice().unwrap_or(&[]).to_vec();
-        let output_buffer = self
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("Output Volume Buffer"),
-                contents: eunomia::layout::cast_slice(&output_flat),
-                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
-            });
+        let output_buffer = super::output_buffer(self.device, self.config)?;
 
-        let apodization_flat: Vec<f32> = apodization_weights.as_slice().unwrap_or(&[]).to_vec();
+        let apodization_flat = apodization_weights.as_slice().ok_or_else(|| {
+            KwaversError::InvalidInput("3D DAS requires contiguous apodization_weights".into())
+        })?;
         let apodization_buffer =
             self.device
                 .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: Some("Apodization Weights Buffer"),
-                    contents: eunomia::layout::cast_slice(&apodization_flat),
+                    contents: eunomia::layout::cast_slice(apodization_flat),
                     usage: wgpu::BufferUsages::STORAGE,
                 });
 
-        let element_positions = self.create_element_positions();
+        let element_positions = super::element_positions(self.config);
         let element_positions_buffer =
             self.device
                 .create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -111,15 +107,6 @@ impl<'a> DelaySumGPU<'a> {
                     contents: eunomia::layout::cast_slice(&steering_dirs),
                     usage: wgpu::BufferUsages::STORAGE,
                 });
-
-        let apodization_window_u32 = match apodization_window {
-            Beamforming3dApodizationWindow::Rectangular => 0,
-            Beamforming3dApodizationWindow::Hamming => 1,
-            Beamforming3dApodizationWindow::Hann => 2,
-            Beamforming3dApodizationWindow::Blackman => 3,
-            Beamforming3dApodizationWindow::Gaussian { .. } => 0,
-            Beamforming3dApodizationWindow::Custom(_) => 0,
-        };
 
         let params = Params {
             volume_dims: [vol_x as u32, vol_y as u32, vol_z as u32],
@@ -149,7 +136,7 @@ impl<'a> DelaySumGPU<'a> {
             num_frames: frames as u32,
             num_samples: samples as u32,
             dynamic_focusing: u32::from(dynamic_focusing),
-            apodization_window: apodization_window_u32,
+            apodization_window: apodization_window.to_shader_id(),
         };
 
         let params_buffer = self
@@ -246,11 +233,28 @@ impl<'a> DelaySumGPU<'a> {
 
         let staging_buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("Staging Buffer"),
-            size: (vol_x * vol_y * vol_z * std::mem::size_of::<f32>()) as u64,
+            size: output_buffer.size(),
             usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
 
+        #[cfg(test)]
+        {
+            // Logical WGPU buffer sizes are also available on Metal, where
+            // the backend allocator may not expose a heap report.
+            let bytes = rf_buffer.size()
+                + apodization_buffer.size()
+                + element_positions_buffer.size()
+                + output_buffer.size()
+                + params_buffer.size()
+                + steering_dirs_buffer.size()
+                + staging_buffer.size();
+            let channels = rf_dims[1] as u64;
+            let common =
+                (rf_data.len() as u64 * 4) + 16 * channels + 8 * (vol_x * vol_y * vol_z) as u64;
+            assert_eq!(bytes, common + 96 + 16 * frames as u64);
+            eprintln!("static DAS logical_buffer_bytes={bytes}");
+        }
         encoder.copy_buffer_to_buffer(&output_buffer, 0, &staging_buffer, 0, staging_buffer.size());
 
         self.queue.submit(Some(encoder.finish()));

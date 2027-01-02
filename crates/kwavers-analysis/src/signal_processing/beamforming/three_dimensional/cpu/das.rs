@@ -134,7 +134,7 @@ pub fn delay_and_sum_cpu(
 
     // Apodization weights — flat, indexed by channel (same order as elem_pos).
     let apod_3d = create_apodization_weights((nel_x, nel_y, nel_z), apodization);
-    let apod_flat: Vec<f32> = apod_3d.iter().copied().collect();
+    let apod_flat = apod_3d.into_vec();
 
     // Safe RF accessor: returns the linearly interpolated value at fractional
     // sample index `tau_s` for channel `ch` in `frame`.  Returns 0.0 if the
@@ -227,6 +227,22 @@ mod tests {
             sampling_frequency,
             ..BeamformingConfig3D::default()
         }
+    }
+
+    #[test]
+    fn das_custom_apodization_preserves_channel_order() {
+        let config = make_config(
+            (2, 2, 2),
+            (1e-3, 1e-3, 1e-3),
+            (1, 1, 1),
+            SOUND_SPEED_WATER_SIM,
+            SiFrequency::<f64>::from_unit::<Megahertz>(1.0).into_base(),
+        );
+        let rf = Array4::from_shape_fn((1, 8, 4, 1), |[_, ch, _, _]| ch as f32 + 1.);
+        let window = Beamforming3dApodizationWindow::Custom(vec![0.5, 2., 0., -1.]);
+        let result = delay_and_sum_cpu(&rf, &config, &window).unwrap();
+        // 0.5 + 4 + 0 - 4 + 5 + 6 + 7 + 8
+        assert!((result[[0, 0, 0]] - 26.5).abs() < 1e-5);
     }
 
     /// ## Theorem: Zero-delay passthrough
