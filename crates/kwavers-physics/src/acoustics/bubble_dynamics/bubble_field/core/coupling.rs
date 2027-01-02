@@ -1,5 +1,3 @@
-use std::collections::HashMap;
-
 use super::model::BubbleField;
 
 impl BubbleField {
@@ -18,43 +16,53 @@ impl BubbleField {
     ///
     /// Pairs with `d_ij = 0` and pairs where `R_i / d_ij < coupling_threshold`
     /// are skipped.
-    /// # Panics
-    /// - Panics if an internal invariant assumed to hold at this call site is violated.
     ///
-    pub(super) fn compute_secondary_pressures(&self) -> HashMap<(usize, usize, usize), f64> {
-        let positions: Vec<(usize, usize, usize)> = self.bubbles.keys().copied().collect();
-        let mut corrections: HashMap<(usize, usize, usize), f64> =
-            positions.iter().map(|&pos| (pos, 0.0)).collect();
-
+    /// Returns one `(position, pressure)` entry per bubble, in the map's
+    /// iteration order.
+    #[must_use]
+    pub fn secondary_pressures(&self) -> Vec<((usize, usize, usize), f64)> {
         let (dx, dy, dz) = self.grid_spacing;
 
-        for (idx_j, &pos_j) in positions.iter().enumerate() {
-            for (idx_i, &pos_i) in positions.iter().enumerate() {
-                if idx_i == idx_j {
-                    continue;
+        // One pass over the map gathers each source's grid coordinates,
+        // radius and monopole strength ρ_L (R²R̈ + 2RṘ²) into contiguous
+        // storage; the O(N²) pair sum then reads flat memory instead of
+        // hashing every source position for every receiver.
+        let sources: Vec<([f64; 3], f64, f64)> = self
+            .bubbles
+            .iter()
+            .map(|(&(i, j, k), state)| {
+                let r = state.radius;
+                let rdot = state.wall_velocity;
+                let strength = self.rho_liquid
+                    * (r * r).mul_add(state.wall_acceleration, 2.0 * r * rdot * rdot);
+                ([i as f64, j as f64, k as f64], r, strength)
+            })
+            .collect();
+
+        self.bubbles
+            .keys()
+            .zip(&sources)
+            .enumerate()
+            .map(|(idx_j, (&pos_j, &(x_j, _, _)))| {
+                let mut p_j = 0.0;
+                for (idx_i, &(x_i, r_i, strength_i)) in sources.iter().enumerate() {
+                    if idx_i == idx_j {
+                        continue;
+                    }
+                    let delta_x = (x_i[0] - x_j[0]) * dx;
+                    let delta_y = (x_i[1] - x_j[1]) * dy;
+                    let delta_z = (x_i[2] - x_j[2]) * dz;
+                    let d_ij = delta_z
+                        .mul_add(delta_z, delta_x.mul_add(delta_x, delta_y * delta_y))
+                        .sqrt();
+
+                    if d_ij == 0.0 || r_i / d_ij < self.coupling_threshold {
+                        continue;
+                    }
+                    p_j += strength_i / d_ij;
                 }
-
-                let state_i = &self.bubbles[&pos_i];
-                let delta_x = (pos_i.0 as f64 - pos_j.0 as f64) * dx;
-                let delta_y = (pos_i.1 as f64 - pos_j.1 as f64) * dy;
-                let delta_z = (pos_i.2 as f64 - pos_j.2 as f64) * dz;
-                let d_ij = delta_z
-                    .mul_add(delta_z, delta_x.mul_add(delta_x, delta_y * delta_y))
-                    .sqrt();
-
-                if d_ij == 0.0 || state_i.radius / d_ij < self.coupling_threshold {
-                    continue;
-                }
-
-                let r = state_i.radius;
-                let rdot = state_i.wall_velocity;
-                let rddot = state_i.wall_acceleration;
-                let p_ij = self.rho_liquid * (r * r).mul_add(rddot, 2.0 * r * rdot * rdot) / d_ij;
-
-                *corrections.get_mut(&pos_j).unwrap() += p_ij;
-            }
-        }
-
-        corrections
+                (pos_j, p_j)
+            })
+            .collect()
     }
 }

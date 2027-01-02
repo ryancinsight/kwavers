@@ -3028,13 +3028,14 @@ dependencies = [
 
 [[package]]
 name = "kwavers-physics"
-version = "10.0.0"
+version = "11.0.0"
 dependencies = [
  "aequitas",
  "anyhow",
  "apollo-fft",
  "asclepius",
  "consus-npy",
+ "criterion",
  "eunomia",
  "horae-time",
  "hyperion-photon-mc",

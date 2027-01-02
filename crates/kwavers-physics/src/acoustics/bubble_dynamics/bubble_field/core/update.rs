@@ -1,5 +1,4 @@
-use std::collections::HashMap;
-
+use kwavers_receiver::SensorTraces;
 use leto::Array3;
 
 use crate::acoustics::bubble_dynamics::{
@@ -31,21 +30,25 @@ impl BubbleField {
         dt: f64,
         t: f64,
     ) {
-        let secondary_pressures: HashMap<(usize, usize, usize), f64> = if self.bubbles.len() > 1 {
-            self.compute_secondary_pressures()
+        let secondary_pressures = if self.bubbles.len() > 1 {
+            self.secondary_pressures()
         } else {
-            HashMap::new()
+            Vec::new()
         };
 
-        for (&pos, state) in &mut self.bubbles {
+        // An unmodified map yields `iter` and `iter_mut` in the same order, so
+        // entry `n` of the coupling pass belongs to the `n`-th bubble here.
+        for (n, (&pos, state)) in self.bubbles.iter_mut().enumerate() {
             let (i, j, k) = pos;
             // Dense field arrays stay scalar numerical storage (ADR 070);
             // each sampled value is wrapped at the model boundary.
             let p_acoustic = InstantaneousPressure::from_pascals(pressure_field[[i, j, k]]);
             let dp_dt = PressureRate::from_base(dp_dt_field[[i, j, k]]);
-            let p_secondary = InstantaneousPressure::from_pascals(
-                secondary_pressures.get(&pos).copied().unwrap_or(0.0),
-            );
+            let p_secondary = secondary_pressures.get(n).map_or(0.0, |&(source, p)| {
+                debug_assert_eq!(source, pos, "invariant: coupling order matches the map");
+                p
+            });
+            let p_secondary = InstantaneousPressure::from_pascals(p_secondary);
             let p_effective = p_acoustic + p_secondary;
 
             let integrate = match &self.solver {
@@ -71,22 +74,24 @@ impl BubbleField {
         self.record_history(t);
     }
 
-    /// Record time history of bubble states.
+    /// Record one time-major step of the tracked bubbles' radius and
+    /// temperature. The tracked set is fixed, in ascending grid order, at the
+    /// first recorded step.
     fn record_history(&mut self, t: f64) {
+        if self.time_history.is_empty() {
+            self.history_positions = self.bubbles.keys().copied().collect();
+            self.history_positions.sort_unstable();
+            let n_tracked = self.history_positions.len();
+            self.radius_history = SensorTraces::new(n_tracked);
+            self.temperature_history = SensorTraces::new(n_tracked);
+        }
         self.time_history.push(t);
 
-        if self.radius_history.is_empty() {
-            for _ in 0..self.bubbles.len() {
-                self.radius_history.push(Vec::new());
-                self.temperature_history.push(Vec::new());
-            }
-        }
-
-        for (idx, (_, state)) in self.bubbles.iter().enumerate() {
-            if idx < self.radius_history.len() {
-                self.radius_history[idx].push(state.radius);
-                self.temperature_history[idx].push(state.temperature);
-            }
-        }
+        let bubbles = &self.bubbles;
+        let tracked = || self.history_positions.iter().map(|pos| bubbles.get(pos));
+        self.radius_history
+            .push_step(tracked().map(|state| state.map_or(f64::NAN, |s| s.radius)));
+        self.temperature_history
+            .push_step(tracked().map(|state| state.map_or(f64::NAN, |s| s.temperature)));
     }
 }

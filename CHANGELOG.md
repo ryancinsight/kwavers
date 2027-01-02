@@ -21,6 +21,21 @@
 - [patch] Require the current Consus crates: `consus-hdf5` 0.7.4, `consus-core` 0.5.2, `consus-io` 0.5.3, `consus-mat` 0.6.1 and `consus-npy` 0.6.0. An NPZ member now has the name of its array and `.npy` in every case; the field loader uses no name that this changes.
 - [patch] `kwavers-solver` nonlinear shear march: the default 32×8×8 march takes 4 ms instead of 16 s, and a step on 64³ cells takes a twentieth of the time, on two shared cores. Neighbouring x-lines advance side by side in rows that vectorize through `hermes-simd`, and one pass advances every harmonic with one Laplacian per order, without layout lookups or an allocation per line. At a given step the fundamental keeps its bits; the harmonic stencils change by rounding only (at most 3e-14 of their peak) (Refs #2168).
 
+## Physics 11.0.0
+
+### Breaking
+
+- [major] `BubbleField::radius_history` and `temperature_history` are time-major `kwavers_receiver::SensorTraces` instead of one `Vec<f64>` per bubble, and the new `history_positions` names the bubble of each column, in ascending grid order. Read one bubble's trace with `radius_history.sensor(s)` and one step with `radius_history.step(t)`. The same crates' requirements move to `kwavers-physics` 11.0.0; their own versions are unchanged.
+
+### Fixed
+
+- [patch] A bubble field's history kept each column with its bubble only while the map was never resized. The columns followed the `HashMap` iteration order, so adding a bubble after the first step could move every later sample to another bubble's column, and the new bubble was never recorded. The tracked set is now fixed at the first step; a bubble added later is not recorded and a removed one records `NaN`.
+- [patch] The bubble-field module documentation gave the secondary Bjerknes pressure a minus sign. The code uses `p_ij = ρ_L (R_i² R̈_i + 2 R_i Ṙ_i²) / d_ij` (Brennen 1995, Eq. 3.78), which is unchanged.
+
+### Changed
+
+- [patch] `BubbleField::update` gathers each bubble's position, radius and monopole strength into one contiguous buffer before the O(N²) secondary Bjerknes sum, instead of hashing every source position for every receiver and building two maps per step. Pressures are bit-for-bit the same.
+
 ## Driver 0.9.0
 
 ### Breaking

@@ -37,7 +37,7 @@ kwavers-phantom = { path = "../kwavers-phantom", version = "7.0.0" }
 kwavers-medium = { path = "../kwavers-medium", version = "8.0.0" }
 kwavers-field = { path = "../kwavers-field", version = "7.0.0" }
 kwavers-signal = { path = "../kwavers-signal", version = "7.0.0" }
-kwavers-physics = { path = "../kwavers-physics", features = ["clinical-imaging"], version = "10.0.0" }
+kwavers-physics = { path = "../kwavers-physics", features = ["clinical-imaging"], version = "11.0.0" }
 kwavers-solver = { path = "../kwavers-solver", features = ["clinical-imaging"], version = "10.0.0" }
 kwavers-analysis = { path = "../kwavers-analysis", version = "11.0.0" }
 kwavers-simulation = { path = "../kwavers-simulation", version = "10.0.0" }
