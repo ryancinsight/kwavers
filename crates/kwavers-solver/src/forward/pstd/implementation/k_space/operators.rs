@@ -87,22 +87,6 @@ fn apply_spectral_axis_multiplier(
     }
 }
 
-fn leto_complex_field(field: &Array3<Complex64>) -> LetoArray3<Complex64> {
-    let [nx, ny, nz] = field.shape();
-    LetoArray3::from_shape_vec([nx, ny, nz], field.iter().copied().collect())
-        .expect("PSTD complex field length must match Leto field shape")
-}
-
-fn leto_real_field(field: LetoArray3<f64>) -> Array3<f64> {
-    let [nx, ny, nz] = field.shape();
-    Array3::from_shape_vec([nx, ny, nz], field.into_vec())
-        .expect("Leto real field length must match PSTD field shape")
-}
-
-fn clone_complex_field(field: LetoArray3<Complex64>) -> Array3<Complex64> {
-    field.to_contiguous()
-}
-
 /// k-Space operators for PSTD spectral computations
 #[derive(Debug, Clone)]
 pub struct PSTDKSOperators {
@@ -260,16 +244,14 @@ impl PSTDKSOperators {
     /// - Returns [`Err`] if an internal constraint is violated.
     ///
     pub fn forward_fft_3d(&self, input: &LetoArray3<f64>) -> KwaversResult<Array3<Complex64>> {
-        let output = self.fft_processor.forward(input);
-        Ok(clone_complex_field(output))
+        Ok(self.fft_processor.forward(input))
     }
     /// Inverse fft 3d.
     /// # Errors
     /// - Returns [`Err`] if an internal constraint is violated.
     ///
     pub fn inverse_fft_3d(&self, input: &Array3<Complex64>) -> KwaversResult<Array3<f64>> {
-        let output = self.fft_processor.inverse(&leto_complex_field(input));
-        Ok(leto_real_field(output))
+        Ok(self.fft_processor.inverse(input))
     }
 
     // ── Spectral gradient operators ──────────────────────────────────────────

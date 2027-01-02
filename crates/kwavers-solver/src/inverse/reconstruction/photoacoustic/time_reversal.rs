@@ -52,7 +52,6 @@ use kwavers_core::error::{KwaversError, KwaversResult};
 use kwavers_grid::Grid;
 use kwavers_math::fft::Complex64;
 use kwavers_math::fft::{get_fft_for_grid, Fft3dInOutExt};
-use leto::Array3 as LetoArray3;
 use leto::{Array3, ArrayView2};
 use moirai_parallel::{enumerate_mut_with, Adaptive};
 
@@ -185,6 +184,8 @@ impl PhotoacousticTimeReversal {
         // `n_time − 1 − s` (Treeby et al. 2010, §2.3).
         let mut pressure = Array3::<f64>::zeros((nx, ny, nz));
         let mut pressure_prev = Array3::<f64>::zeros((nx, ny, nz));
+        let mut pressure_next = Array3::<f64>::zeros((nx, ny, nz));
+        let mut scratch = TimeReversalScratch::new([nx, ny, nz]);
 
         for s in 0..n_time {
             // Reversed sensor time index.
@@ -200,11 +201,17 @@ impl PhotoacousticTimeReversal {
             }
 
             // k-space leapfrog: p_next = 2·cos(c·|k|·dt)·p − p_prev.
-            let pressure_next =
-                self.k_space_step(&pressure, &pressure_prev, &propagator, fft.as_ref())?;
+            Self::k_space_step_into(
+                &pressure,
+                &pressure_prev,
+                &propagator,
+                fft.as_ref(),
+                &mut scratch,
+                &mut pressure_next,
+            );
 
-            pressure_prev = pressure;
-            pressure = pressure_next;
+            std::mem::swap(&mut pressure_prev, &mut pressure);
+            std::mem::swap(&mut pressure, &mut pressure_next);
 
             // Re-apply hard source after propagation so the source is active
             // at every step (overrides what the propagator wrote at sensor sites).
@@ -217,61 +224,68 @@ impl PhotoacousticTimeReversal {
         Ok(pressure)
     }
 
-    /// One k-space leapfrog time step.
+    /// One k-space leapfrog time step into caller-owned output and scratch buffers.
     ///
     /// Computes `p_next(r) = IFFT{ 2·cos(c·|k|·dt)·FFT{p}(k) − FFT{p_prev}(k) }`.
     ///
     /// The propagator `cos(c·|k|·dt)` is real, so the update is exact and
     /// dispersion-free. (Tabei et al. 2002, Eq. 2.)
-    fn k_space_step(
-        &self,
+    fn k_space_step_into(
         pressure: &Array3<f64>,
         pressure_prev: &Array3<f64>,
         propagator: &Array3<f64>,
         fft: &kwavers_math::fft::Fft3d,
-    ) -> KwaversResult<Array3<f64>> {
-        let [nx, ny, nz] = self.grid_size;
-
+        scratch: &mut TimeReversalScratch,
+        out: &mut Array3<f64>,
+    ) {
         // Forward FFT of current and previous pressure fields.
-        let pressure = LetoArray3::from_shape_vec([nx, ny, nz], pressure.iter().copied().collect())
-            .expect("time-reversal pressure shape must match its Leto FFT shape");
-        let pressure_prev =
-            LetoArray3::from_shape_vec([nx, ny, nz], pressure_prev.iter().copied().collect())
-                .expect("time-reversal previous pressure shape must match its Leto FFT shape");
-        let mut p_hat = LetoArray3::<Complex64>::from_elem([nx, ny, nz], Complex64::default());
-        let mut p_prev_hat = LetoArray3::<Complex64>::from_elem([nx, ny, nz], Complex64::default());
-        fft.forward_into(&pressure, &mut p_hat);
-        fft.forward_into(&pressure_prev, &mut p_prev_hat);
+        fft.forward_into(pressure, &mut scratch.p_hat);
+        fft.forward_into(pressure_prev, &mut scratch.p_prev_hat);
 
         // Leapfrog update in k-space: p̂_next = 2·cos·p̂ − p̂_prev.
         // `propagator` is real (f64); multiply real cosine by complex spectrum.
-        let mut p_next_hat = LetoArray3::<Complex64>::from_elem([nx, ny, nz], Complex64::default());
         if let (Some(next_values), Some(propagator_values), Some(p_values), Some(prev_values)) = (
-            p_next_hat.as_slice_mut(),
+            scratch.p_next_hat.as_slice_mut(),
             propagator.as_slice(),
-            p_hat.as_slice(),
-            p_prev_hat.as_slice(),
+            scratch.p_hat.as_slice(),
+            scratch.p_prev_hat.as_slice(),
         ) {
             enumerate_mut_with::<Adaptive, _, _>(next_values, |idx, next| {
                 *next = Complex64::from(2.0 * propagator_values[idx]) * p_values[idx]
                     - prev_values[idx];
             });
         } else {
-            for (((next, &cos_val), &p), &prev) in p_next_hat
+            for (((next, &cos_val), &p), &prev) in scratch
+                .p_next_hat
                 .iter_mut()
                 .zip(propagator.iter())
-                .zip(p_hat.iter())
-                .zip(p_prev_hat.iter())
+                .zip(scratch.p_hat.iter())
+                .zip(scratch.p_prev_hat.iter())
             {
                 *next = Complex64::from(2.0 * cos_val) * p - prev;
             }
         }
 
         // Inverse FFT → real output.
-        let mut out = LetoArray3::<f64>::zeros([nx, ny, nz]);
-        let mut scratch = LetoArray3::<Complex64>::from_elem([nx, ny, nz], Complex64::default());
-        fft.inverse_into(&p_next_hat, &mut out, &mut scratch);
-        Ok(Array3::from_shape_vec([nx, ny, nz], out.into_vec())
-            .expect("time-reversal inverse FFT output shape must match its grid"))
+        fft.inverse_into(&scratch.p_next_hat, out, &mut scratch.ifft_scratch);
+    }
+}
+
+struct TimeReversalScratch {
+    p_hat: Array3<Complex64>,
+    p_prev_hat: Array3<Complex64>,
+    p_next_hat: Array3<Complex64>,
+    ifft_scratch: Array3<Complex64>,
+}
+
+impl TimeReversalScratch {
+    fn new(shape: [usize; 3]) -> Self {
+        let zero = Complex64::default();
+        Self {
+            p_hat: Array3::from_elem(shape, zero),
+            p_prev_hat: Array3::from_elem(shape, zero),
+            p_next_hat: Array3::from_elem(shape, zero),
+            ifft_scratch: Array3::from_elem(shape, zero),
+        }
     }
 }

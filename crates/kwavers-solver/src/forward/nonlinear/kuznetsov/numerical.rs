@@ -35,7 +35,6 @@
 use kwavers_grid::Grid;
 use kwavers_math::fft::Complex64;
 use kwavers_math::fft::{get_fft_for_grid, Fft3dInOutExt};
-use leto::Array3 as LetoArray3;
 use leto::Array3;
 
 use crate::forward::nonlinear::kzk::spectral_helpers::wavenumber_vec;
@@ -50,10 +49,8 @@ use crate::forward::nonlinear::kzk::spectral_helpers::wavenumber_vec;
 pub fn compute_laplacian(field: &Array3<f64>, grid: &Grid) -> Array3<f64> {
     let fft = get_fft_for_grid(grid.nx, grid.ny, grid.nz);
     let (nx, ny, nz) = (grid.nx, grid.ny, grid.nz);
-    let field_leto = LetoArray3::from_shape_vec([nx, ny, nz], field.iter().copied().collect())
-        .expect("Kuznetsov field shape must match its Leto FFT shape");
-    let mut field_hat = LetoArray3::<Complex64>::from_elem([nx, ny, nz], Complex64::default());
-    fft.forward_into(&field_leto, &mut field_hat);
+    let mut field_hat = Array3::<Complex64>::from_elem([nx, ny, nz], Complex64::default());
+    fft.forward_into(field, &mut field_hat);
 
     // Apply Laplacian in k-space: ∇²f = -(kx² + ky² + kz²) * f_hat
     let kxs = wavenumber_vec(nx, grid.dx);
@@ -70,8 +67,7 @@ pub fn compute_laplacian(field: &Array3<f64>, grid: &Grid) -> Array3<f64> {
         }
     }
 
-    Array3::from_shape_vec([nx, ny, nz], fft.inverse(&field_hat).into_vec())
-        .expect("Kuznetsov Laplacian output shape must match the solver grid")
+    fft.inverse(&field_hat)
 }
 
 /// Compute gradient using spectral methods
@@ -86,17 +82,15 @@ pub fn compute_gradient(
 ) -> (Array3<f64>, Array3<f64>, Array3<f64>) {
     let fft = get_fft_for_grid(grid.nx, grid.ny, grid.nz);
     let (nx, ny, nz) = (grid.nx, grid.ny, grid.nz);
-    let field_leto = LetoArray3::from_shape_vec([nx, ny, nz], field.iter().copied().collect())
-        .expect("Kuznetsov field shape must match its Leto FFT shape");
-    let field_hat = fft.forward(&field_leto);
+    let field_hat = fft.forward(field);
 
     let kxs = wavenumber_vec(nx, grid.dx);
     let kys = wavenumber_vec(ny, grid.dy);
     let kzs = wavenumber_vec(nz, grid.dz);
 
-    let mut grad_x_hat = LetoArray3::<Complex64>::from_elem([nx, ny, nz], Complex64::default());
-    let mut grad_y_hat = LetoArray3::<Complex64>::from_elem([nx, ny, nz], Complex64::default());
-    let mut grad_z_hat = LetoArray3::<Complex64>::from_elem([nx, ny, nz], Complex64::default());
+    let mut grad_x_hat = Array3::<Complex64>::from_elem([nx, ny, nz], Complex64::default());
+    let mut grad_y_hat = Array3::<Complex64>::from_elem([nx, ny, nz], Complex64::default());
+    let mut grad_z_hat = Array3::<Complex64>::from_elem([nx, ny, nz], Complex64::default());
 
     // Apply gradient operators in k-space
     for i in 0..nx {
@@ -114,12 +108,9 @@ pub fn compute_gradient(
     }
 
     // Transform back to real space
-    let grad_x_real = Array3::from_shape_vec([nx, ny, nz], fft.inverse(&grad_x_hat).into_vec())
-        .expect("Kuznetsov x-gradient output shape must match the solver grid");
-    let grad_y_real = Array3::from_shape_vec([nx, ny, nz], fft.inverse(&grad_y_hat).into_vec())
-        .expect("Kuznetsov y-gradient output shape must match the solver grid");
-    let grad_z_real = Array3::from_shape_vec([nx, ny, nz], fft.inverse(&grad_z_hat).into_vec())
-        .expect("Kuznetsov z-gradient output shape must match the solver grid");
+    let grad_x_real = fft.inverse(&grad_x_hat);
+    let grad_y_real = fft.inverse(&grad_y_hat);
+    let grad_z_real = fft.inverse(&grad_z_hat);
 
     (grad_x_real, grad_y_real, grad_z_real)
 }
