@@ -4,9 +4,9 @@ resolver = "2"
 
 [workspace.dependencies]
 kwavers-core = { path = "crates/kwavers-core", version = "7.0.0" }
-aequitas = { version = "0.14.6", default-features = false, features = ["std", "serde"] }
+aequitas = { version = "0.14.7", default-features = false, features = ["std", "serde"] }
 # The published quantity protocol reader and `Dimensioned<D>` adapter.
-aequitas_python = { package = "aequitas-python", version = "0.7.2" }
+aequitas_python = { package = "aequitas-python", version = "0.7.5" }
 asclepius = { version = "0.10.1", default-features = false, features = ["std"] }
 hyperion-photon-mc = "0.10.0"
 hyperion = { package = "hyperion-transport", version = "0.8.2" }
@@ -54,7 +54,7 @@ mnemosyne-heap = { version = "0.14.2" }
 # allocator family so their arenas and scratch buffers share
 # one crate identity.
 mnemosyne = { version = "0.17.2", package = "mnemosyne-memory" }
-eunomia = { version = "0.14.7", default-features = false, features = ["std"] }
+eunomia = { version = "0.14.10", default-features = false, features = ["std"] }
 numpy = "0.30"
 iris = { package = "iris-viz", version = "0.4.2" }
 iris-plot-html = "0.4.0"
@@ -67,7 +67,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-gaia = { package = "gaia-mesh", version = "0.17.2", default-features = false }
+gaia = { package = "gaia-mesh", version = "0.17.4", default-features = false }
 gaia-cartesian = "0.7.1"
 tempfile = "3.10"
 proptest = "1.0"
