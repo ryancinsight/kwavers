@@ -11,7 +11,6 @@ use crate::error::KwaversResult;
 pub struct BatchFieldHandle {
     pub primary: SoAFieldBuffer<f64>,
     pub temp: SoAFieldBuffer<f64>,
-    config: BatchFieldConfig,
 }
 
 impl BatchFieldHandle {
@@ -24,11 +23,7 @@ impl BatchFieldHandle {
         let temp_config = BatchFieldConfig::for_3d_fields(nx, ny, nz, 2);
         let primary = SoAFieldBuffer::new(primary_config)?;
         let temp = SoAFieldBuffer::new(temp_config)?;
-        Ok(Self {
-            primary,
-            temp,
-            config: primary_config,
-        })
+        Ok(Self { primary, temp })
     }
 
     /// Get pressure field (index 0).
@@ -55,25 +50,12 @@ impl BatchFieldHandle {
     }
 
     /// Get mutable velocity components.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `self.primary` has fewer than 4 fields.
     pub fn velocity_mut(&mut self) -> (&mut [f64], &mut [f64], &mut [f64]) {
-        // SAFETY: Non-overlapping field indices guarantee no aliasing.
-        let config = self.config;
-        let ptr = self.primary.memory.as_ptr() as *mut f64;
-        unsafe {
-            let vx = std::slice::from_raw_parts_mut(
-                ptr.add(config.field_elements),
-                config.field_elements,
-            );
-            let vy = std::slice::from_raw_parts_mut(
-                ptr.add(2 * config.field_elements),
-                config.field_elements,
-            );
-            let vz = std::slice::from_raw_parts_mut(
-                ptr.add(3 * config.field_elements),
-                config.field_elements,
-            );
-            (vx, vy, vz)
-        }
+        self.primary.split_velocity_mut()
     }
 
     /// Get mutable temporary buffer 0.

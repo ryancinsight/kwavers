@@ -120,6 +120,29 @@ impl SoAFieldBuffer<f64> {
         unsafe { std::slice::from_raw_parts_mut(ptr.add(start), self.field_elements) }
     }
 
+    /// Split velocity fields (indices 1, 2, 3) into disjoint mutable slices.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `self.num_fields < 4`.
+    pub(super) fn split_velocity_mut(&mut self) -> (&mut [f64], &mut [f64], &mut [f64]) {
+        assert!(
+            self.num_fields >= 4,
+            "velocity_mut requires at least 4 fields, found {}",
+            self.num_fields
+        );
+        let total = self.num_fields * self.field_elements;
+        // SAFETY: `SoAFieldBuffer::new` validates and zero-initializes
+        // `num_fields * field_elements` `f64` elements at `SEGMENT_ALIGN` alignment.
+        let all =
+            unsafe { std::slice::from_raw_parts_mut(self.memory.as_ptr().cast::<f64>(), total) };
+        let (_pressure, rest) = all.split_at_mut(self.field_elements);
+        let (vx, rest) = rest.split_at_mut(self.field_elements);
+        let (vy, rest) = rest.split_at_mut(self.field_elements);
+        let (vz, _tail) = rest.split_at_mut(self.field_elements);
+        (vx, vy, vz)
+    }
+
     /// Get immutable slice for field `field_index`.
     ///
     /// # Panics
