@@ -293,3 +293,38 @@ fn derived_metrics_reject_invalid_typed_inputs() {
         .max_spatial_frequency(Velocity::from_unit::<MeterPerSecond>(1_500.0))
         .is_err());
 }
+
+#[test]
+fn window_strides_tails_and_empty_axes() {
+    let beamformer = SensorBeamformer::new(
+        create_test_array(5),
+        Frequency::from_unit::<Hertz>(MHZ_TO_HZ),
+    );
+    for shape in [[5, 0], [0, 7], [1, 3], [5, 17]] {
+        let input = Array2::ones(shape);
+        let result = beamformer
+            .apply_windowing(&input, BeamformerWindowType::Hanning)
+            .unwrap();
+        assert_eq!(result.shape(), shape);
+        if shape[0] == 1 {
+            assert_eq!(result[[0, 2]], 1.0);
+        }
+        if shape == [5, 17] {
+            assert!((result[[1, 16]] - 0.5).abs() < 1e-14);
+        }
+    }
+    let layout = leto::Layout::f_contiguous([5, 7]).unwrap();
+    let input = Array2::new(
+        layout,
+        leto::VecStorage::new((1..=35).map(f64::from).collect()),
+    )
+    .unwrap();
+    let result = beamformer
+        .apply_windowing(&input, BeamformerWindowType::Hamming)
+        .unwrap();
+    for (i, expected) in [0.08, 0.54, 1., 0.54, 0.08].into_iter().enumerate() {
+        for j in 0..7 {
+            assert!((result[[i, j]] / input[[i, j]] - expected).abs() < 1e-14);
+        }
+    }
+}

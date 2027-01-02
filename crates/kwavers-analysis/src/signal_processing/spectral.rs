@@ -48,8 +48,8 @@
 
 use apollo::{fft_1d_array, Complex64};
 use eunomia::FloatElement;
-use kwavers_core::constants::numerical::TWO_PI;
 use kwavers_core::error::{KwaversError, KwaversResult};
+use kwavers_math::ApodizationType;
 use leto::{Array1, ArrayView1};
 
 /// Spectral analysis configuration
@@ -126,17 +126,14 @@ impl SpectralAnalysis {
             return Ok(psd_sum);
         }
 
-        // ── Hann window ────────────────────────────────────────────────────────
-        // w[n] = ½·(1 − cos(2πn/(M−1)))   for n = 0,…,M−1
-        let window: Array1<f64> = Array1::from_shape_fn([m], |idx| {
-            let n = idx[0];
-            if m == 2 {
-                // A two-point symmetric Hann is all zeros.
-                1.0
-            } else {
-                0.5 * (1.0 - (TWO_PI * f64::from_count(n) / f64::from_count(m - 1)).cos())
-            }
-        });
+        // The two-point symmetric Hann has zero power.
+        let kind = if m == 2 {
+            ApodizationType::Uniform
+        } else {
+            ApodizationType::Hanning
+        };
+        let weight = kind.evaluator(m);
+        let window = Array1::from_shape_fn([m], |[n]| weight(n));
 
         // Window power normalisation factor: U = (1/M) Σ w[n]²
         // For Hann window U = 3/8 analytically; compute numerically for generality.

@@ -5,11 +5,11 @@
 //! 1. CPU pre-computes focus delays: for each focus zone *z* and each element
 //!    *e*, the delay (in samples) is
 //!    ```text
-//!    delay[z, e] = |focal_pos(z) − element_pos(e)| / c · f_s
+//!    delay[z, e] = (|depth(z)| − |focal_pos(z) − element_pos(e)|) / c · f_s
 //!    ```
 //!    where the focal point for zone *z* is `(0, 0, min_depth + z·Δz)` and
 //!    `Δz = (max_depth − min_depth) / (num_zones − 1)`.
-//! 2. CPU uploads the delay table and a zeroed aperture-mask buffer (variable
+//! 2. CPU uploads the delay table and binds one inactive mask word (variable
 //!    aperture is disabled at this tier; the mask buffer must be bound even
 //!    though the shader ignores it when `enable_variable_aperture == 0`).
 //! 3. GPU runs `dynamic_focus_main` (workgroup 8×8×8), reads the delay table
@@ -66,7 +66,7 @@ impl<'a> DynamicFocusGPU<'a> {
     pub fn process(
         &self,
         rf_data: &Array4<f32>,
-        apodization_window: &Beamforming3dApodizationWindow,
+        _apodization_window: &Beamforming3dApodizationWindow,
         apodization_weights: &Array3<f32>,
     ) -> KwaversResult<Array3<f32>> {
         let rf_dims = rf_data.shape();
@@ -90,18 +90,7 @@ impl<'a> DynamicFocusGPU<'a> {
             * self.config.num_elements_3d.2;
 
         // --- CPU pre-computation of delay table [num_focus_zones × total_elements] ---
-        let element_positions = self.create_element_positions();
-        // element_positions is flat [x0,y0,z0, x1,y1,z1, …] → repack as [(x,y,z)]
-        let elem_pos: Vec<[f32; 3]> = (0..total_elements)
-            .map(|i| {
-                [
-                    element_positions[3 * i],
-                    element_positions[3 * i + 1],
-                    element_positions[3 * i + 2],
-                ]
-            })
-            .collect();
-
+        let element_positions = super::element_positions(self.config);
         let mut focus_delays = vec![0.0f32; num_focus_zones as usize * total_elements];
         let c = self.config.sound_speed as f32;
         let fs = self.config.sampling_frequency as f32;
@@ -112,7 +101,7 @@ impl<'a> DynamicFocusGPU<'a> {
                 (min_depth + max_depth) * 0.5
             };
             let focus = [0.0f32, 0.0, depth];
-            for (elem_idx, ep) in elem_pos.iter().enumerate() {
+            for (elem_idx, ep) in element_positions.iter().enumerate() {
                 let dx = focus[0] - ep[0];
                 let dy = focus[1] - ep[1];
                 let dz = focus[2] - ep[2];
@@ -124,35 +113,28 @@ impl<'a> DynamicFocusGPU<'a> {
             }
         }
 
-        // Aperture-mask buffer (zeroed — variable aperture is disabled).
-        let aperture_mask_elements = num_focus_zones as usize * total_elements.div_ceil(32);
-        let aperture_masks = vec![0u32; aperture_mask_elements];
-
         // --- GPU buffer uploads ---
-        let rf_flat: Vec<f32> = rf_data.as_slice().unwrap_or(&[]).to_vec();
+        let rf_flat = rf_data.as_slice().ok_or_else(|| {
+            KwaversError::InvalidInput("3D DAS requires contiguous rf_data".into())
+        })?;
         let rf_buffer = self
             .device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("DF RF Data"),
-                contents: eunomia::layout::cast_slice(&rf_flat),
+                contents: eunomia::layout::cast_slice(rf_flat),
                 usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             });
 
-        let output_flat = vec![0.0f32; vol_x * vol_y * vol_z];
-        let output_buffer = self
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("DF Output Volume"),
-                contents: eunomia::layout::cast_slice(&output_flat),
-                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
-            });
+        let output_buffer = super::output_buffer(self.device, self.config)?;
 
-        let apodization_flat: Vec<f32> = apodization_weights.as_slice().unwrap_or(&[]).to_vec();
+        let apodization_flat = apodization_weights.as_slice().ok_or_else(|| {
+            KwaversError::InvalidInput("3D DAS requires contiguous apodization_weights".into())
+        })?;
         let apodization_buffer =
             self.device
                 .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: Some("DF Apodization"),
-                    contents: eunomia::layout::cast_slice(&apodization_flat),
+                    contents: eunomia::layout::cast_slice(apodization_flat),
                     usage: wgpu::BufferUsages::STORAGE,
                 });
 
@@ -176,18 +158,10 @@ impl<'a> DynamicFocusGPU<'a> {
             self.device
                 .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: Some("DF Aperture Masks"),
-                    contents: eunomia::layout::cast_slice(&aperture_masks),
+                    // The shader never reads this binding with variable aperture disabled.
+                    contents: eunomia::layout::bytes_of(&0u32),
                     usage: wgpu::BufferUsages::STORAGE,
                 });
-
-        let apodization_window_u32 = match apodization_window {
-            Beamforming3dApodizationWindow::Rectangular => 0,
-            Beamforming3dApodizationWindow::Hamming => 1,
-            Beamforming3dApodizationWindow::Hann => 2,
-            Beamforming3dApodizationWindow::Blackman => 3,
-            _ => 0,
-        };
-        let _ = apodization_window_u32; // used only for static DAS Params; DF shader uses weights directly
 
         let params = DynamicFocusParams {
             volume_dims: [vol_x as u32, vol_y as u32, vol_z as u32],
@@ -291,10 +265,31 @@ impl<'a> DynamicFocusGPU<'a> {
 
         let staging = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("DF Staging"),
-            size: (vol_x * vol_y * vol_z * std::mem::size_of::<f32>()) as u64,
+            size: output_buffer.size(),
             usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        #[cfg(test)]
+        {
+            // Logical WGPU buffer sizes are also available on Metal, where
+            // the backend allocator may not expose a heap report.
+            let bytes = rf_buffer.size()
+                + apodization_buffer.size()
+                + element_positions_buffer.size()
+                + output_buffer.size()
+                + params_buffer.size()
+                + focus_delays_buffer.size()
+                + aperture_masks_buffer.size()
+                + staging.size();
+            let channels = rf_dims[1] as u64;
+            let common =
+                (rf_data.len() as u64 * 4) + 16 * channels + 8 * (vol_x * vol_y * vol_z) as u64;
+            assert_eq!(
+                bytes,
+                common + 112 + 4 + 4 * channels * u64::from(num_focus_zones)
+            );
+            eprintln!("dynamic DAS logical_buffer_bytes={bytes}");
+        }
         encoder.copy_buffer_to_buffer(&output_buffer, 0, &staging, 0, staging.size());
         self.queue.submit(Some(encoder.finish()));
 
@@ -318,27 +313,9 @@ impl<'a> DynamicFocusGPU<'a> {
         let result = Array3::from_shape_fn([vol_x, vol_y, vol_z], |[x, y, z]| {
             result_f32[x + y * vol_x + z * vol_x * vol_y]
         });
+        drop(mapped);
         staging.unmap();
 
         Ok(result)
-    }
-
-    /// Build element positions flat buffer — reuses the same geometry as static DAS.
-    fn create_element_positions(&self) -> Vec<f32> {
-        let mut positions = Vec::new();
-        for ex in 0..self.config.num_elements_3d.0 {
-            for ey in 0..self.config.num_elements_3d.1 {
-                for ez in 0..self.config.num_elements_3d.2 {
-                    let x = ((self.config.num_elements_3d.0 - 1) as f32).mul_add(-0.5, ex as f32)
-                        * self.config.element_spacing_3d.0 as f32;
-                    let y = ((self.config.num_elements_3d.1 - 1) as f32).mul_add(-0.5, ey as f32)
-                        * self.config.element_spacing_3d.1 as f32;
-                    let z = ((self.config.num_elements_3d.2 - 1) as f32).mul_add(-0.5, ez as f32)
-                        * self.config.element_spacing_3d.2 as f32;
-                    positions.extend_from_slice(&[x, y, z]);
-                }
-            }
-        }
-        positions
     }
 }
