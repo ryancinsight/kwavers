@@ -9,6 +9,8 @@ Atlas audited [`6e126dc5`](https://github.com/ryancinsight/kwavers/commit/6e126d
 - Incoming gates **F01, F02, F03, F04, F06, F07, F08, F09, F10, F11, F12, F13, F14, F16, F18, F19, F20, F21, F22**. Inspect the actual dependency version, source and activated feature before changing a product path.
 - Outgoing gates **F20, F23**. Qualify Driver’s Electra adoption and Photon MC artifacts independently. Verify mixed existing package majors, reference solver evidence, Python result units and released sources before promoting the qualified stack.
 
+- [x] [patch] Verify legacy and Burn audits against the shared Atlas policy and unchanged allowlists.
+
 ## Release checklist
 
 - [ ] Select the next local patch or an existing artifact for evidence-only work. Record the source, resolved crate graph and acceptance target for spectral and acoustic output, thermal deposition, and board/driver boundary.

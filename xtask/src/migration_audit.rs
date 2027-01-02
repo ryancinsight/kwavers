@@ -4,52 +4,18 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const BURN_MANIFEST_DEPS: &[&str] = &["burn", "burn-ndarray"];
-
-const BURN_SOURCE_TOKENS: &[&str] = &[
-    "burn::",
-    "burn_ndarray",
-    "GradientsParams",
-    "TensorData",
-    "Param<",
-    "Conv1d",
-    "Conv2d",
-    "Conv3d",
-    "BurnPINN",
-    "BurnWave",
-    "burn_wave_equation",
-];
+mod burn;
+use burn::{burn_source_reference_count, BURN_MANIFEST_DEPS};
+#[cfg(test)]
+mod fixture;
+mod legacy;
+use legacy::{
+    has_any_manifest_dep, legacy_source_reference_count, ATLAS_MANIFEST_DEPS, LEGACY_MANIFEST_DEPS,
+};
 
 /// The tensor stacks Coeus replaced. Coeus is the only tensor stack (Atlas
 /// policy, 2026-09-25), so these are denied outright, with no exemption.
 const FORBIDDEN_RUNTIME_STACKS: &[&str] = &["burn", "tch"];
-
-const LEGACY_MANIFEST_DEPS: &[&str] = &[
-    "nalgebra",
-    "nalgebra-sparse",
-    "ndarray",
-    "burn",
-    "burn-ndarray",
-    "tokio",
-    "rayon",
-    "approx",
-    "num-traits",
-    "rustfft",
-];
-
-const LEGACY_SOURCE_TOKENS: &[&str] = &[
-    "nalgebra::",
-    "ndarray::",
-    "burn::",
-    "burn_ndarray",
-    "tokio::",
-    "rayon::",
-    "approx::",
-    "num_traits::",
-    "rustfft::",
-];
-
-const ATLAS_MANIFEST_DEPS: &[&str] = &["moirai", "leto", "hephaestus", "coeus"];
 
 const ALLOWLIST_REL_PATH: &str = "xtask/legacy_surface.allowlist";
 const BURN_ALLOWLIST_REL_PATH: &str = "xtask/burn_surface.allowlist";
@@ -321,7 +287,7 @@ pub(crate) fn scan_legacy_migration_surface(root: &Path) -> Result<LegacyMigrati
         } else if path.extension().and_then(|ext| ext.to_str()) == Some("rs") {
             let text = fs::read_to_string(path)
                 .with_context(|| format!("failed reading {}", path.display()))?;
-            let count = legacy_source_reference_count(&text);
+            let count = legacy_source_reference_count::<true>(&text);
             if count > 0 {
                 source_references.push(SourceReference {
                     path: relative(root, path),
@@ -342,21 +308,6 @@ pub(crate) fn scan_legacy_migration_surface(root: &Path) -> Result<LegacyMigrati
         source_references,
         atlas_manifest_references,
     })
-}
-
-fn legacy_source_reference_count(text: &str) -> usize {
-    LEGACY_SOURCE_TOKENS
-        .iter()
-        .map(|token| {
-            text.match_indices(token)
-                // NumPy's PyO3 facade re-exports ndarray types. It is an FFI
-                // boundary, not a direct legacy-compute dependency.
-                .filter(|(offset, _)| {
-                    *token != "ndarray::" || !text[..*offset].ends_with("numpy::")
-                })
-                .count()
-        })
-        .sum()
 }
 
 /// The forbidden stack a resolved crate name belongs to, if any.
@@ -440,10 +391,7 @@ pub(crate) fn scan_burn_migration_surface(root: &Path) -> Result<BurnMigrationRe
         } else if path.extension().and_then(|ext| ext.to_str()) == Some("rs") {
             let text = fs::read_to_string(path)
                 .with_context(|| format!("failed reading {}", path.display()))?;
-            let count = BURN_SOURCE_TOKENS
-                .iter()
-                .map(|token| text.matches(token).count())
-                .sum::<usize>();
+            let count = burn_source_reference_count(&text);
             if count > 0 {
                 if let Some(crate_name) = crate_name_from_source(root, path) {
                     by_crate
@@ -553,23 +501,6 @@ fn load_allowlist(path: &Path) -> Result<BTreeSet<String>> {
     Ok(entries)
 }
 
-fn has_any_manifest_dep(text: &str, deps: &[&str]) -> bool {
-    text.lines().any(|line| {
-        let trimmed = line.trim();
-        if trimmed.is_empty() || trimmed.starts_with('#') || trimmed.starts_with('[') {
-            return false;
-        }
-
-        let Some((raw_key, _)) = trimmed.split_once('=') else {
-            return false;
-        };
-
-        let key = raw_key.trim();
-        deps.iter()
-            .any(|dep| key == *dep || key == format!("{dep}.workspace"))
-    })
-}
-
 fn visit_files(root: &Path, visit: &mut impl FnMut(&Path) -> Result<()>) -> Result<()> {
     if should_skip(root) {
         return Ok(());
@@ -636,8 +567,8 @@ fn normalized(path: &Path) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::fixture::temp_root;
     use super::*;
-    use std::time::{SystemTime, UNIX_EPOCH};
 
     #[test]
     fn burn_audit_detects_manifest_and_source_surface() {
@@ -672,6 +603,20 @@ mod tests {
         );
 
         fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn burn_audit_counts_shape_and_backend_tokens_in_the_same_file() {
+        let root = temp_root();
+        fs::create_dir_all(root.join("crates/audit-probe/src")).unwrap();
+        fs::write(
+            root.join("crates/audit-probe/src/lib.rs"),
+            "type Candidate = AutodiffBackend;\nfn shape() { Shape::new([2, 3]); }\n",
+        )
+        .unwrap();
+        let report = scan_burn_migration_surface(&root).unwrap();
+        fs::remove_dir_all(root).unwrap();
+        assert_eq!(report.by_crate["audit-probe"].source_reference_count, 2);
     }
 
     #[test]
@@ -729,13 +674,5 @@ mod tests {
         assert_eq!(forbidden_stack("burnaby"), None);
         assert_eq!(forbidden_stack("combustion"), None);
         assert_eq!(forbidden_stack("coeus-tensor"), None);
-    }
-
-    fn temp_root() -> PathBuf {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        std::env::temp_dir().join(format!("kwavers-migration-audit-{nanos}"))
     }
 }

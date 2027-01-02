@@ -44,9 +44,6 @@ use std::error::Error;
 use std::io::Write;
 
 #[cfg(feature = "pinn")]
-type AutodiffBackend = MoiraiBackend;
-
-#[cfg(feature = "pinn")]
 #[path = "pinn_training_convergence/analytical_data.rs"]
 mod analytical_data;
 #[cfg(feature = "pinn")]
@@ -119,7 +116,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         n_epochs: 1000,
         ..Default::default()
     };
-    let model = ElasticPINN2D::<AutodiffBackend>::new(&pinn_config)?;
+    let model = ElasticPINN2D::<MoiraiBackend>::new(&pinn_config)?;
 
     let config = ExperimentConfig::default();
     let (model, _loss_history) = train_pinn(model, &inputs, &targets, &config)?;
