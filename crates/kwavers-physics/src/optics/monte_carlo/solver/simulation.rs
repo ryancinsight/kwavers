@@ -1,7 +1,7 @@
 //! Parallel Monte Carlo launch and result assembly.
 
 use super::{tally::Fields, MonteCarloSolver};
-use aequitas_photon::systems::si::quantities::Dimensionless;
+use aequitas::systems::si::quantities::Dimensionless;
 use anyhow::Result;
 use moirai_parallel::{for_each_index_with, Adaptive};
 use std::sync::atomic::{AtomicU64, Ordering};

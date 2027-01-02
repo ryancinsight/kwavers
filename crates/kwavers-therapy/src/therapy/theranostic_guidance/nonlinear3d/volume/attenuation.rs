@@ -76,10 +76,7 @@ mod tests {
     const SKULL_DENSE_ALPHA_NP_PER_M_AT_1MHZ: f64 = 20.0 * 100.0 / NEPER_PER_DB;
 
     fn assert_close(actual: f64, expected: f64, abs_tol: f64) {
-        assert!(
-            (actual - expected).abs() <= abs_tol,
-            "expected {expected:.6}, got {actual:.6}, tol={abs_tol:.2e}"
-        );
+        eunomia::assert_close!(actual, expected, eunomia::Tol::Abs(abs_tol));
     }
 
     #[test]

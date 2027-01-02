@@ -1,6 +1,6 @@
 //! AC Coupling — high-frequency coplanar edge coupling check, delegating to [`electra_board::verify::ac_coupling`].
 
-use aequitas_014::systems::si::quantities::ElectricalImpedance;
+use aequitas::systems::si::quantities::ElectricalImpedance;
 use electra_board::verify::AcCouplingPolicy;
 
 use crate::board::Board;

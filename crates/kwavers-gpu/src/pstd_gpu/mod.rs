@@ -101,7 +101,7 @@ pub struct GpuPstdRunProfile {
 // Immediate-data struct; must match `PstdParams` in `pstd.wgsl` exactly.
 // 12 x u32/f32 = 48 bytes. `max_immediate_size` must be at least 48 bytes.
 #[repr(C)]
-#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+#[derive(Clone, Copy, eunomia::Pod, eunomia::Zeroable)]
 pub(super) struct PstdParams {
     pub(super) nx: u32,
     pub(super) ny: u32,

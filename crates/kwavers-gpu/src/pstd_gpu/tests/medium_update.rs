@@ -124,8 +124,8 @@ fn absorption_update_uploads_each_tau_eta_pair_bit_for_bit() {
         .map(|(&tau, &eta)| [tau, eta])
         .collect();
     assert_eq!(
-        bytemuck::cast_slice::<_, u32>(&packed),
-        bytemuck::cast_slice::<_, u32>(&expected)
+        eunomia::layout::cast_slice::<_, u32>(&packed),
+        eunomia::layout::cast_slice::<_, u32>(&expected)
     );
 }
 

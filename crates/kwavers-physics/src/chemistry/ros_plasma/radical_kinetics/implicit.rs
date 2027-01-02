@@ -287,7 +287,7 @@ fn implicit_step(
         state,
         output,
         workspace,
-        NEWTON_TOL,
+        horae::integration::ResidualTolerance::absolute(NEWTON_TOL),
     )
     .is_ok()
         && output.iter().copied().all(valid_nonnegative)

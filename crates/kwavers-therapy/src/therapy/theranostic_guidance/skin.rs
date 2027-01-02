@@ -49,8 +49,18 @@ pub(crate) fn nearest_external_skin_point(
                 continue;
             }
             let point = SkinPoint2 {
-                x_m: *centered_sample_position(nx, ix as f64, dx).as_base(),
-                y_m: *centered_sample_position(ny, iy as f64, dy).as_base(),
+                x_m: *centered_sample_position(
+                    nx,
+                    ix as f64,
+                    gaia_cartesian::AxisSpacing::from_length(dx),
+                )
+                .as_base(),
+                y_m: *centered_sample_position(
+                    ny,
+                    iy as f64,
+                    gaia_cartesian::AxisSpacing::from_length(dy),
+                )
+                .as_base(),
             };
             let distance = (point.x_m - focus_x_m).hypot(point.y_m - focus_y_m);
             if distance < best_distance {

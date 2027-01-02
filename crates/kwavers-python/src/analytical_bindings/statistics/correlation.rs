@@ -26,8 +26,13 @@ pub fn phase_shift_correlation_curve(
     let phase_rad = phase_rad
         .as_slice()
         .map_err(|e| PyRuntimeError::new_err(e.to_string()))?;
+    let phases: Vec<aequitas::systems::si::quantities::Angle<f64>> = phase_rad
+        .iter()
+        .copied()
+        .map(aequitas::systems::si::quantities::Angle::from_base)
+        .collect();
     let result = py
-        .detach(|| kwavers_math::phase_shift_correlation_curve(phase_rad))
+        .detach(|| kwavers_math::phase_shift_correlation_curve(&phases))
         .map_err(PyValueError::new_err)?;
     Ok(result.to_pyarray(py).unbind())
 }

@@ -793,7 +793,7 @@ fn spectral_westervelt_warm_steps_reuse_storage_and_propagate_a_mode() {
 
 #[test]
 fn planar_matvec_reuses_storage() {
-    use athena_core_complex::{Complex64, ComplexLinearOperator};
+    use athena_core::{Complex64, ComplexLinearOperator};
     use kwavers_solver::forward::bem::planar::{Medium, Wideband};
     let points: Vec<_> = (0..256)
         .map(|i| {

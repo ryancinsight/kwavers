@@ -1,7 +1,7 @@
 //! IPC-2221B Table 6-1 B2 (external uncoated, sea level to 3050 m) minimum spacing curve,
 //! delegating to [`electra_board_field::dielectric`].
 
-use aequitas_014::systems::si::quantities::ElectricPotential;
+use aequitas::systems::si::quantities::ElectricPotential;
 
 /// IPC-2221B minimum conductor spacing (mm) for peak working voltage `voltage_v` (V).
 #[must_use]

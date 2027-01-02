@@ -10,27 +10,27 @@ pub trait PstdBufferProvider {
     /// Create a read-only storage buffer initialized from host data.
     fn read_only_storage<T>(&self, data: &[T], label: &'static str) -> Self::Buffer
     where
-        T: bytemuck::Pod;
+        T: eunomia::Pod;
 
     /// Create a static read-only storage buffer initialized from host data.
     fn static_storage<T>(&self, data: &[T], label: &'static str) -> Self::Buffer
     where
-        T: bytemuck::Pod;
+        T: eunomia::Pod;
 
     /// Create a storage buffer used for host-to-device uploads.
     fn upload_storage<T>(&self, data: &[T], label: &'static str) -> Self::Buffer
     where
-        T: bytemuck::Pod;
+        T: eunomia::Pod;
 
     /// Create a read/write storage buffer.
     fn read_write_storage<T>(&self, len: usize, label: &'static str) -> Self::Buffer
     where
-        T: bytemuck::Pod;
+        T: eunomia::Pod;
 
     /// Create a host-readable staging buffer.
     fn map_read_buffer<T>(&self, len: usize, label: &'static str) -> Self::Buffer
     where
-        T: bytemuck::Pod;
+        T: eunomia::Pod;
 }
 
 /// WGPU PSTD buffer allocation provider.
@@ -51,12 +51,12 @@ impl PstdBufferProvider for WgpuPstdBufferFactory<'_> {
 
     fn read_only_storage<T>(&self, data: &[T], label: &'static str) -> Self::Buffer
     where
-        T: bytemuck::Pod,
+        T: eunomia::Pod,
     {
         self.device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some(label),
-                contents: bytemuck::cast_slice(data),
+                contents: eunomia::layout::cast_slice(data),
                 usage: wgpu::BufferUsages::STORAGE
                     | wgpu::BufferUsages::COPY_DST
                     | wgpu::BufferUsages::COPY_SRC,
@@ -65,31 +65,31 @@ impl PstdBufferProvider for WgpuPstdBufferFactory<'_> {
 
     fn static_storage<T>(&self, data: &[T], label: &'static str) -> Self::Buffer
     where
-        T: bytemuck::Pod,
+        T: eunomia::Pod,
     {
         self.device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some(label),
-                contents: bytemuck::cast_slice(data),
+                contents: eunomia::layout::cast_slice(data),
                 usage: wgpu::BufferUsages::STORAGE,
             })
     }
 
     fn upload_storage<T>(&self, data: &[T], label: &'static str) -> Self::Buffer
     where
-        T: bytemuck::Pod,
+        T: eunomia::Pod,
     {
         self.device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some(label),
-                contents: bytemuck::cast_slice(data),
+                contents: eunomia::layout::cast_slice(data),
                 usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             })
     }
 
     fn read_write_storage<T>(&self, len: usize, label: &'static str) -> Self::Buffer
     where
-        T: bytemuck::Pod,
+        T: eunomia::Pod,
     {
         self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some(label),
@@ -103,7 +103,7 @@ impl PstdBufferProvider for WgpuPstdBufferFactory<'_> {
 
     fn map_read_buffer<T>(&self, len: usize, label: &'static str) -> Self::Buffer
     where
-        T: bytemuck::Pod,
+        T: eunomia::Pod,
     {
         self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some(label),

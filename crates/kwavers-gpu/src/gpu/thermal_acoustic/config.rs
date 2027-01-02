@@ -14,12 +14,12 @@ use kwavers_core::error::{KwaversError, KwaversResult};
 /// Field names use physics notation (dc_dT = ∂c/∂T) to match the
 /// mathematical specification and WGSL shader variable names.
 ///
-/// The struct is uploaded raw (`bytemuck::bytes_of`) into the WGSL `Config`
+/// The struct is uploaded raw (`eunomia::layout::bytes_of`) into the WGSL `Config`
 /// uniform, so the field order here and in `shader.rs` must stay in sync.
 /// New fields are appended at the end so existing field offsets never move.
 #[derive(Debug, Clone, Copy)]
 #[repr(C)]
-#[derive(bytemuck::Pod, bytemuck::Zeroable)]
+#[derive(eunomia::Pod, eunomia::Zeroable)]
 #[allow(non_snake_case)]
 pub struct GpuThermalAcousticConfig {
     /// Grid cells along x (count).

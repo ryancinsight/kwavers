@@ -34,13 +34,11 @@ fn round_trip<const N: usize>() -> usize {
 }
 
 fn expected_delta<const N: usize>() -> AllocationDelta {
-    AllocationDelta {
-        allocations: 1,
-        deallocations: 1,
-        reallocations: 0,
-        bytes_allocated: N,
-        bytes_deallocated: N,
-    }
+    AllocationDelta::default()
+        .with_allocations(1)
+        .with_deallocations(1)
+        .with_bytes_allocated(N)
+        .with_bytes_deallocated(N)
 }
 
 fn overlapping_round_trip<const N: usize>(barrier: &Barrier) -> (usize, AllocationDelta) {
@@ -118,13 +116,11 @@ fn nested_window_preserves_outer_traffic_before_and_after_it() {
         assert_eq!(after, sizes[2] * 0x53);
         assert_eq!(
             outer,
-            AllocationDelta {
-                allocations: sizes.len(),
-                deallocations: sizes.len(),
-                reallocations: 0,
-                bytes_allocated: sizes.iter().sum(),
-                bytes_deallocated: sizes.iter().sum(),
-            }
+            AllocationDelta::default()
+                .with_allocations(sizes.len())
+                .with_deallocations(sizes.len())
+                .with_bytes_allocated(sizes.iter().sum())
+                .with_bytes_deallocated(sizes.iter().sum())
         );
         assert_eq!(outer.bytes_retained(), 0);
     });

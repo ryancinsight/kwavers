@@ -168,7 +168,12 @@ fn swe_step_phase_split() {
     // displacement components and nine of the stress components, written into
     // the same scratch fields the evaluation writes. The difference is the
     // pointwise assembly — six stress components and three divergence sums.
-    let derivatives = FiniteDifference3D::central_fourth_order(grid.dx, grid.dy, grid.dz)
+    let derivatives =
+        FiniteDifference3D::central_fourth_order(leto_ops::application::diff::Spacing3::new(
+            aequitas::systems::si::quantities::Length::from_base(grid.dx),
+            aequitas::systems::si::quantities::Length::from_base(grid.dy),
+            aequitas::systems::si::quantities::Length::from_base(grid.dz),
+        ))
         .expect("a grid has positive spacing");
     let sweeps = |s: &mut State| {
         let State { field, scratch } = s;

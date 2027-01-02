@@ -1,7 +1,7 @@
 //! Transmission-line length checks (λ/10 threshold), delegating to [`electra_board_field::validate::transmission_line`].
 
-use aequitas_014::systems::si::quantities::{Dimensionless, Frequency};
-use aequitas_014::systems::si::units::Millimeter;
+use aequitas::systems::si::quantities::{Dimensionless, Frequency};
+use aequitas::systems::si::units::Millimeter;
 
 use crate::board::{Board, NetId};
 

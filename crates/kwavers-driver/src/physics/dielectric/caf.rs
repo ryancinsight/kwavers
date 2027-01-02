@@ -1,6 +1,6 @@
 //! Conductive-anodic-filament (CAF) time-to-failure scaling, delegating to [`electra_board_field::dielectric`].
 
-use aequitas_014::systems::si::quantities::{ElectricPotential, Length};
+use aequitas::systems::si::quantities::{ElectricPotential, Length};
 
 /// Relative conductive-anodic-filament (CAF) time-to-failure: `(spacing/s_ref)² · (v_ref/voltage)`.
 #[must_use]

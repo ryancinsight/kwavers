@@ -22,8 +22,18 @@ pub fn compute_blood_properties(
 
     // Hyperion owns the spectra and the Beer-Lambert conversion, so the
     // extinction lookup and the cm-to-m factor no longer live here.
-    let mu_a = hemoglobin_absorption::<f64>(wavelength_nm, c_hbo2, c_hb)?
-        .in_unit::<aequitas::systems::si::units::PerMeter>();
+    use aequitas::systems::si::{
+        quantities::{Length, MolarConcentration},
+        units::{MolePerLiter, Nanometer},
+    };
+    let mu_a = hemoglobin_absorption::<f64>(
+        Length::from_unit::<Nanometer>(wavelength_nm),
+        hyperion::coefficient::HemoglobinConcentrations {
+            oxy: MolarConcentration::from_unit::<MolePerLiter>(c_hbo2),
+            deoxy: MolarConcentration::from_unit::<MolePerLiter>(c_hb),
+        },
+    )?
+    .in_unit::<aequitas::systems::si::units::PerMeter>();
 
     // Blood scattering coefficient in SI units (m⁻¹): ~200 cm⁻¹ = 20_000 m⁻¹.
     let mu_s = 20_000.0;

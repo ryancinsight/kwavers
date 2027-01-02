@@ -24,7 +24,7 @@ impl WgpuPstdState {
     ) {
         let cpass = sequence.raw_pass_mut();
         cpass.set_pipeline(pipeline);
-        cpass.set_immediates(0, bytemuck::bytes_of(params));
+        cpass.set_immediates(0, eunomia::layout::bytes_of(params));
         cpass.set_bind_group(0, &self.permanent_bind_groups.fields, &[]);
         cpass.set_bind_group(1, &self.permanent_bind_groups.kspace, &[]);
         cpass.set_bind_group(2, bg_sensor, &[]);
@@ -48,7 +48,7 @@ impl WgpuPstdState {
     ) {
         let cpass = sequence.raw_pass_mut();
         cpass.set_pipeline(pipeline);
-        cpass.set_immediates(0, bytemuck::bytes_of(params));
+        cpass.set_immediates(0, eunomia::layout::bytes_of(params));
         cpass.set_bind_group(0, &self.permanent_bind_groups.fields, &[]);
         cpass.set_bind_group(1, &self.permanent_bind_groups.kspace, &[]);
         cpass.set_bind_group(2, bg_sensor, &[]);

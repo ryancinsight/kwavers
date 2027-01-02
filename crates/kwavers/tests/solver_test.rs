@@ -27,11 +27,10 @@ use std::sync::Arc;
 /// equality against the rejection threshold.
 fn fdtd_stable_dt(spatial_order: usize) -> f64 {
     const STABILITY_MARGIN: f64 = 0.9;
+    let step = aequitas::systems::si::quantities::Length::from_base(TEST_GRID_SPACING);
     let operator = StaggeredLeapfrog3D::<f64>::new(
         spatial_order,
-        TEST_GRID_SPACING,
-        TEST_GRID_SPACING,
-        TEST_GRID_SPACING,
+        leto_ops::application::diff::Spacing3::new(step, step, step),
     )
     .expect("the test's spatial order is one the operator supports");
     STABILITY_MARGIN * FDTD_CFL_FACTOR * operator.cfl_limit(3) * TEST_GRID_SPACING

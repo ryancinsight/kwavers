@@ -1,10 +1,10 @@
 //! Native complex BEM solves through Athena. No expanded real coefficient block.
 
-use athena_core_complex::{
+use athena_core::{
     AbsoluteTolerance, Complex64 as AthenaComplex64, ComplexGmresWorkspace, ComplexLinearOperator,
     ComplexWorkspaceError, ConvergencePolicy, RelativeTolerance, SolveError,
 };
-use athena_leto_complex::BorrowedComplexJacobi;
+use athena_leto::BorrowedComplexJacobi;
 use kwavers_core::error::{KwaversError, KwaversResult, NumericalError};
 use kwavers_math::{complex_solve, fft::Complex64};
 use leto::{Array1, Array2};
@@ -193,14 +193,14 @@ impl ComplexSolveWorkspace {
 ///
 /// # Errors
 /// Returns a numerical error on malformed operands, failed application or nonconvergence.
-pub fn solve_operator<O: ComplexLinearOperator, P: athena_core_complex::ComplexPreconditioner>(
+pub fn solve_operator<O: ComplexLinearOperator, P: athena_core::ComplexPreconditioner>(
     workspace: &mut ComplexGmresWorkspace,
     operator: &O,
     preconditioner: &P,
     rhs: &[AthenaComplex64],
     solution: &mut [AthenaComplex64],
     policy: ConvergencePolicy<f64>,
-) -> KwaversResult<athena_core_complex::SolveReport<f64>> {
+) -> KwaversResult<athena_core::SolveReport<f64>> {
     let report = workspace
         .solve(operator, preconditioner, rhs, solution, policy)
         .map_err(|error| solve_failure(&error))?;

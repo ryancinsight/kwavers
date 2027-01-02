@@ -83,9 +83,12 @@ fn source_frame_grid_point_m(idx: GridIndex, volume: &Nonlinear3dVolume, n: usiz
     let y = source_axis_index(idx.y, bounds[2], bounds[3], n);
     let z = source_axis_index(idx.z, bounds[4], bounds[5], n);
     Point3 {
-        x_m: *centered_sample_position(nx, x, dx).as_base(),
-        y_m: *centered_sample_position(ny, y, dy).as_base(),
-        z_m: *centered_sample_position(nz, z, dz).as_base(),
+        x_m: *centered_sample_position(nx, x, gaia_cartesian::AxisSpacing::from_length(dx))
+            .as_base(),
+        y_m: *centered_sample_position(ny, y, gaia_cartesian::AxisSpacing::from_length(dy))
+            .as_base(),
+        z_m: *centered_sample_position(nz, z, gaia_cartesian::AxisSpacing::from_length(dz))
+            .as_base(),
     }
 }
 

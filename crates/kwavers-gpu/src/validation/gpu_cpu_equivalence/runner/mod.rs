@@ -119,33 +119,34 @@ fn cpu_step(
     let nx = params.nx() as usize;
     let ny = params.ny() as usize;
     let nz = params.nz() as usize;
+    let dx = params.dx().into_base();
+    let dy = params.dy().into_base();
+    let dz = params.dz().into_base();
+    let dt = params.dt().into_base();
     for z in 0..nz {
         for y in 0..ny {
             for x in 0..nx {
                 let index = flat_index(x, y, z, nx, ny);
                 if x == 0 || x + 1 == nx || y == 0 || y + 1 == ny || z == 0 || z + 1 == nz {
-                    velocity[index] = FdtdVelocity {
-                        components: [0.0; 3],
-                        padding: 0.0,
-                    };
+                    velocity[index] = FdtdVelocity::new([Velocity::from_base(0.0); 3]);
                     continue;
                 }
                 let gradient = [
-                    (pressure[index + 1] - pressure[index - 1]) / (2.0 * params.dx()),
-                    (pressure[index + nx] - pressure[index - nx]) / (2.0 * params.dy()),
-                    (pressure[index + nx * ny] - pressure[index - nx * ny]) / (2.0 * params.dz()),
+                    (pressure[index + 1] - pressure[index - 1]) / (2.0 * dx),
+                    (pressure[index + nx] - pressure[index - nx]) / (2.0 * dy),
+                    (pressure[index + nx * ny] - pressure[index - nx * ny]) / (2.0 * dz),
                 ];
                 let cell = medium[index];
-                let scale = params.dt() / cell.density();
-                let previous = velocity[index];
-                velocity[index] = FdtdVelocity {
-                    components: [
-                        previous.components[0] - scale * gradient[0],
-                        previous.components[1] - scale * gradient[1],
-                        previous.components[2] - scale * gradient[2],
-                    ],
-                    padding: 0.0,
-                };
+                let scale = dt / cell.density().into_base();
+                let previous = velocity[index].components().map(Velocity::into_base);
+                velocity[index] = FdtdVelocity::new(
+                    [
+                        previous[0] - scale * gradient[0],
+                        previous[1] - scale * gradient[1],
+                        previous[2] - scale * gradient[2],
+                    ]
+                    .map(Velocity::from_base),
+                );
             }
         }
     }
@@ -157,20 +158,19 @@ fn cpu_step(
                     pressure[index] = 0.0;
                     continue;
                 }
-                let divergence = (velocity[index + 1].components[0]
-                    - velocity[index - 1].components[0])
-                    / (2.0 * params.dx())
-                    + (velocity[index + nx].components[1] - velocity[index - nx].components[1])
-                        / (2.0 * params.dy())
-                    + (velocity[index + nx * ny].components[2]
-                        - velocity[index - nx * ny].components[2])
-                        / (2.0 * params.dz());
+                let divergence = (velocity[index + 1].components()[0].into_base()
+                    - velocity[index - 1].components()[0].into_base())
+                    / (2.0 * dx)
+                    + (velocity[index + nx].components()[1].into_base()
+                        - velocity[index - nx].components()[1].into_base())
+                        / (2.0 * dy)
+                    + (velocity[index + nx * ny].components()[2].into_base()
+                        - velocity[index - nx * ny].components()[2].into_base())
+                        / (2.0 * dz);
                 let cell = medium[index];
-                pressure[index] -= params.dt()
-                    * cell.density()
-                    * cell.sound_speed()
-                    * cell.sound_speed()
-                    * divergence;
+                let density = cell.density().into_base();
+                let sound_speed = cell.sound_speed().into_base();
+                pressure[index] -= dt * density * sound_speed * sound_speed * divergence;
             }
         }
     }
@@ -195,13 +195,7 @@ fn run_simulation_cpu(
             "FDTD CPU reference storage does not match provider geometry".to_owned(),
         ));
     }
-    let mut velocity = vec![
-        FdtdVelocity {
-            components: [0.0; 3],
-            padding: 0.0,
-        };
-        expected
-    ];
+    let mut velocity = vec![FdtdVelocity::new([Velocity::from_base(0.0); 3]); expected];
     for _ in 0..nt {
         cpu_step(&mut pressure, &mut velocity, medium, params);
     }
@@ -228,13 +222,7 @@ fn run_simulation_gpu(
     let pressure_buffer = device
         .upload(pressure)
         .map_err(|error| KwaversError::GpuError(format!("FDTD pressure upload: {error}")))?;
-    let velocity = vec![
-        FdtdVelocity {
-            components: [0.0; 3],
-            padding: 0.0,
-        };
-        pressure.len()
-    ];
+    let velocity = vec![FdtdVelocity::new([Velocity::from_base(0.0); 3]); pressure.len()];
     let velocity_buffer = device
         .upload(&velocity)
         .map_err(|error| KwaversError::GpuError(format!("FDTD velocity upload: {error}")))?;

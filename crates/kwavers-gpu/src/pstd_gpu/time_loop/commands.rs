@@ -22,12 +22,12 @@ pub(in crate::pstd_gpu) trait PstdCommandProvider {
     /// Read a mapped staging buffer range into host scalars.
     fn read_mapped<T>(&self, buffer: &Self::Buffer, size_bytes: u64) -> Vec<T>
     where
-        T: bytemuck::Pod;
+        T: eunomia::Pod;
 
     /// Write host scalar data into a provider-owned buffer.
     fn write_buffer<T>(&self, buffer: &Self::Buffer, offset_bytes: u64, data: &[T])
     where
-        T: bytemuck::Pod;
+        T: eunomia::Pod;
 
     /// Wait for provider work to complete.
     fn poll_wait(&self);
@@ -82,7 +82,7 @@ impl PstdCommandProvider for WgpuPstdCommandProvider<'_> {
 
     fn read_mapped<T>(&self, buffer: &Self::Buffer, size_bytes: u64) -> Vec<T>
     where
-        T: bytemuck::Pod,
+        T: eunomia::Pod,
     {
         let slice = buffer.slice(..size_bytes);
         let (tx, rx) = std::sync::mpsc::channel();
@@ -96,7 +96,7 @@ impl PstdCommandProvider for WgpuPstdCommandProvider<'_> {
         let mapped = slice
             .get_mapped_range()
             .expect("invariant: successful map callback yields an accessible PSTD buffer range");
-        let result = bytemuck::cast_slice(&mapped).to_vec();
+        let result = eunomia::layout::cast_slice(&mapped).to_vec();
         drop(mapped);
         buffer.unmap();
         result
@@ -104,10 +104,10 @@ impl PstdCommandProvider for WgpuPstdCommandProvider<'_> {
 
     fn write_buffer<T>(&self, buffer: &Self::Buffer, offset_bytes: u64, data: &[T])
     where
-        T: bytemuck::Pod,
+        T: eunomia::Pod,
     {
         self.queue
-            .write_buffer(buffer, offset_bytes, bytemuck::cast_slice(data));
+            .write_buffer(buffer, offset_bytes, eunomia::layout::cast_slice(data));
     }
 
     fn poll_wait(&self) {

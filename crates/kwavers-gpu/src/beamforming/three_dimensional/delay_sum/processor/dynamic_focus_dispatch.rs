@@ -121,7 +121,7 @@ impl<'a> DynamicFocusGPU<'a> {
             .device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("DF RF Data"),
-                contents: bytemuck::cast_slice(rf_flat),
+                contents: eunomia::layout::cast_slice(rf_flat),
                 usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             });
 
@@ -134,7 +134,7 @@ impl<'a> DynamicFocusGPU<'a> {
             self.device
                 .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: Some("DF Apodization"),
-                    contents: bytemuck::cast_slice(apodization_flat),
+                    contents: eunomia::layout::cast_slice(apodization_flat),
                     usage: wgpu::BufferUsages::STORAGE,
                 });
 
@@ -142,7 +142,7 @@ impl<'a> DynamicFocusGPU<'a> {
             self.device
                 .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: Some("DF Element Positions"),
-                    contents: bytemuck::cast_slice(&element_positions),
+                    contents: eunomia::layout::cast_slice(&element_positions),
                     usage: wgpu::BufferUsages::STORAGE,
                 });
 
@@ -150,7 +150,7 @@ impl<'a> DynamicFocusGPU<'a> {
             self.device
                 .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: Some("DF Focus Delays"),
-                    contents: bytemuck::cast_slice(&focus_delays),
+                    contents: eunomia::layout::cast_slice(&focus_delays),
                     usage: wgpu::BufferUsages::STORAGE,
                 });
 
@@ -159,7 +159,7 @@ impl<'a> DynamicFocusGPU<'a> {
                 .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                     label: Some("DF Aperture Masks"),
                     // The shader never reads this binding with variable aperture disabled.
-                    contents: bytemuck::bytes_of(&0u32),
+                    contents: eunomia::layout::bytes_of(&0u32),
                     usage: wgpu::BufferUsages::STORAGE,
                 });
 
@@ -202,7 +202,7 @@ impl<'a> DynamicFocusGPU<'a> {
             .device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("DF Params"),
-                contents: bytemuck::bytes_of(&params),
+                contents: eunomia::layout::bytes_of(&params),
                 usage: wgpu::BufferUsages::UNIFORM,
             });
 
@@ -309,7 +309,7 @@ impl<'a> DynamicFocusGPU<'a> {
         let mapped = slice
             .get_mapped_range()
             .map_err(|error| crate::gpu::map_buffer_range_error("dynamic-focus readback", error))?;
-        let result_f32: &[f32] = bytemuck::cast_slice(&mapped);
+        let result_f32: &[f32] = eunomia::layout::cast_slice(&mapped);
         let result = Array3::from_shape_fn([vol_x, vol_y, vol_z], |[x, y, z]| {
             result_f32[x + y * vol_x + z * vol_x * vol_y]
         });

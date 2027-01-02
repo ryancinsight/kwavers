@@ -17,10 +17,7 @@ use std::f64::consts::{PI, TAU};
 const K: f64 = TAU * 1.0e6 / 1500.0; // 1 MHz in water
 
 fn assert_close(actual: f64, expected: f64, tol: f64, what: &str) {
-    assert!(
-        (actual - expected).abs() <= tol,
-        "{what}: actual {actual}, expected {expected}, tol {tol}"
-    );
+    eunomia::assert_close!(what, actual, expected, eunomia::Tol::Abs(tol));
 }
 
 mod aperture;

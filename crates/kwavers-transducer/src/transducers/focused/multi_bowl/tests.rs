@@ -150,10 +150,7 @@ fn beam_steering_retargets_focus_without_moving_elements() {
 
 fn assert_close(actual: f64, expected: f64) {
     let tolerance = 64.0 * f64::EPSILON * expected.abs().max(1.0);
-    assert!(
-        (actual - expected).abs() <= tolerance,
-        "actual {actual}, expected {expected}, tolerance {tolerance}"
-    );
+    eunomia::assert_close!(actual, expected, eunomia::Tol::Abs(tolerance));
 }
 
 fn small_bowl_config() -> BowlConfig {

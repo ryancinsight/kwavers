@@ -196,8 +196,18 @@ fn active_voxels(medium: &AcousticSlice) -> Vec<ActiveVoxel> {
                 active.push(ActiveVoxel {
                     ix,
                     iy,
-                    x_m: *centered_sample_position(nx, ix as f64, spacing).as_base(),
-                    y_m: *centered_sample_position(ny, iy as f64, spacing).as_base(),
+                    x_m: *centered_sample_position(
+                        nx,
+                        ix as f64,
+                        gaia_cartesian::AxisSpacing::from_length(spacing),
+                    )
+                    .as_base(),
+                    y_m: *centered_sample_position(
+                        ny,
+                        iy as f64,
+                        gaia_cartesian::AxisSpacing::from_length(spacing),
+                    )
+                    .as_base(),
                     z_m: medium.slice_offset_m,
                     target_contrast: speed / SOUND_SPEED_TISSUE - 1.0,
                 });

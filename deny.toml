@@ -26,16 +26,16 @@ allow = [
 confidence-threshold = 0.8
 
 [[licenses.exceptions]]
-allow = ["GPL-3.0-or-later"]
-crate = "cuda-oxide@0.4.0"
-
-[[licenses.exceptions]]
 allow = ["OFL-1.1", "LicenseRef-UFL-1.0"]
 crate = "epaint@0.25.0"
 
 [[licenses.exceptions]]
 allow = ["CDLA-Permissive-2.0"]
 crate = "webpki-root-certs@1.0.12"
+
+[[licenses.exceptions]]
+allow = ["NCSA"]
+crate = "libfuzzer-sys@0.4.13"
 
 [bans]
 deny = [{ crate = "chrono" }]

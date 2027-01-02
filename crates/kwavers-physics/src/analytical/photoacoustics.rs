@@ -1,7 +1,6 @@
 //! Tabulated haemoglobin absorption, Grüneisen parameters, photoacoustic
 //! sphere signals, axial resolution and spectroscopic unmixing (chapter 13).
 
-use aequitas::systems::si::units::PerMeter;
 use hyperion::coefficient::{ExtinctionSpectrum, DEOXYHEMOGLOBIN, OXYHEMOGLOBIN};
 
 /// Natural molar absorption of oxyhaemoglobin (HbO₂), in m⁻¹ per mol/L.
@@ -30,11 +29,13 @@ pub fn hb_molar_absorption(wavelength_nm: &[f64]) -> Vec<f64> {
 
 #[inline(always)]
 fn at_one_molar(species: &ExtinctionSpectrum, nm: f64) -> f64 {
-    // At 1 M the typed absorption is numerically k in m⁻¹/M.
+    use aequitas::systems::si::{quantities::Length, units::Nanometer};
+    // Prahl's ε is decadic cm⁻¹/M; convert once to natural m⁻¹/M via 100·ln(10)·ε.
     species
-        .absorption_at_one_molar(nm)
-        .expect("650–1000 nm and 1 M are inside Hyperion's domain")
-        .in_unit::<PerMeter>()
+        .molar_extinction(Length::from_unit::<Nanometer>(nm))
+        .expect("650–1000 nm is inside Hyperion's domain")
+        * 100.0
+        * core::f64::consts::LN_10
 }
 
 #[inline(always)]
