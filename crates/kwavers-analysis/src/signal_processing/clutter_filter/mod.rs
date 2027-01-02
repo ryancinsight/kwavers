@@ -193,6 +193,7 @@
 pub mod adaptive_filter;
 pub mod iir_filter;
 pub mod polynomial_filter;
+pub mod rpca_filter;
 pub mod svd_filter;
 
 // Public API re-exports
@@ -201,6 +202,10 @@ pub use adaptive_filter::{
 };
 pub use iir_filter::{IirFilter, IirFilterConfig};
 pub use polynomial_filter::{PolynomialFilter, PolynomialFilterConfig};
+pub use rpca_filter::{
+    grouped::{fmas_compound, grouped_power_doppler, GroupedAngleRpcaFilter},
+    RpcaConfig, RpcaDecomposition, RpcaFilter,
+};
 pub use svd_filter::{
     IqSvdClutterFilter, IqSvdClutterResult, SignalSvdClutterFilter, SvdClutterFilterConfig,
 };
