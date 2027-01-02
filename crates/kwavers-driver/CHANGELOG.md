@@ -7,7 +7,7 @@
 - Driver electrical and temperature quantities now share Aequitas 0.14.6 with Electra. Import them from `kwavers_driver::electrical::quantities`. Only the optional transducer adapter still uses the older workspace quantities.
 - `compare_drive_topologies` and `tr_switch_profiles` return three-entry arrays. Iterate or borrow them directly. Use `.to_vec()` if a growable collection is required.
 - Supply trace width and height in metres to `risetime_degradation_ps_per_m`. The old adapter guessed millimetres above 10 mm. The model now includes the dielectric filling factor.
-- The direct provider set includes Electra Circuit 0.20, AC 0.16, Board 0.13.2 and Board Field 0.18. Ampacity checks select external and internal copper limits from the routed layers.
+- The direct provider set includes Electra Circuit 0.21, AC 0.17, Board 0.14 and Board Field 0.19. Ampacity checks select external and internal copper limits from the routed layers.
 - `FreqSweepPoint` includes `edges_settle`. The minimum-loss selector skips unsettled or invalid points. `PulserOp::electrical_sweep` streams typed estimates over borrowed frequencies. `PulserOp::update_matching` gates Electra feedback on settling and device dissipation.
 - Use `PulserOp::electrical_dissipation` for a checked operating point. Invalid scalar estimates report nonfinite losses and cannot satisfy the settling check.
 

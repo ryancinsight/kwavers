@@ -1314,8 +1314,8 @@ checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
 
 [[package]]
 name = "electra-ac"
-version = "0.16.0"
-source = "git+https://github.com/ryancinsight/electra?rev=3bedaa843787b744d34ad7e8e53c1c24597904e3#3bedaa843787b744d34ad7e8e53c1c24597904e3"
+version = "0.17.0"
+source = "git+https://github.com/ryancinsight/electra?rev=9f3c9c4301192b3dd76670c70066c3006b019cc4#9f3c9c4301192b3dd76670c70066c3006b019cc4"
 dependencies = [
  "aequitas 0.14.6",
  "electra-network",
@@ -1325,8 +1325,8 @@ dependencies = [
 
 [[package]]
 name = "electra-board"
-version = "0.13.2"
-source = "git+https://github.com/ryancinsight/electra?rev=3bedaa843787b744d34ad7e8e53c1c24597904e3#3bedaa843787b744d34ad7e8e53c1c24597904e3"
+version = "0.14.0"
+source = "git+https://github.com/ryancinsight/electra?rev=9f3c9c4301192b3dd76670c70066c3006b019cc4#9f3c9c4301192b3dd76670c70066c3006b019cc4"
 dependencies = [
  "aequitas 0.14.6",
  "tyche-core 0.8.1",
@@ -1334,8 +1334,8 @@ dependencies = [
 
 [[package]]
 name = "electra-board-field"
-version = "0.18.0"
-source = "git+https://github.com/ryancinsight/electra?rev=3bedaa843787b744d34ad7e8e53c1c24597904e3#3bedaa843787b744d34ad7e8e53c1c24597904e3"
+version = "0.19.0"
+source = "git+https://github.com/ryancinsight/electra?rev=9f3c9c4301192b3dd76670c70066c3006b019cc4#9f3c9c4301192b3dd76670c70066c3006b019cc4"
 dependencies = [
  "aequitas 0.14.6",
  "electra-ac",
@@ -1346,8 +1346,8 @@ dependencies = [
 
 [[package]]
 name = "electra-circuit"
-version = "0.20.0"
-source = "git+https://github.com/ryancinsight/electra?rev=3bedaa843787b744d34ad7e8e53c1c24597904e3#3bedaa843787b744d34ad7e8e53c1c24597904e3"
+version = "0.21.0"
+source = "git+https://github.com/ryancinsight/electra?rev=9f3c9c4301192b3dd76670c70066c3006b019cc4#9f3c9c4301192b3dd76670c70066c3006b019cc4"
 dependencies = [
  "aequitas 0.14.6",
  "athena-core 0.9.0",
@@ -1361,7 +1361,7 @@ dependencies = [
 [[package]]
 name = "electra-network"
 version = "0.12.2"
-source = "git+https://github.com/ryancinsight/electra?rev=3bedaa843787b744d34ad7e8e53c1c24597904e3#3bedaa843787b744d34ad7e8e53c1c24597904e3"
+source = "git+https://github.com/ryancinsight/electra?rev=9f3c9c4301192b3dd76670c70066c3006b019cc4#9f3c9c4301192b3dd76670c70066c3006b019cc4"
 dependencies = [
  "aequitas 0.14.6",
 ]
@@ -1369,7 +1369,7 @@ dependencies = [
 [[package]]
 name = "electra-schematic"
 version = "0.9.24"
-source = "git+https://github.com/ryancinsight/electra?rev=3bedaa843787b744d34ad7e8e53c1c24597904e3#3bedaa843787b744d34ad7e8e53c1c24597904e3"
+source = "git+https://github.com/ryancinsight/electra?rev=9f3c9c4301192b3dd76670c70066c3006b019cc4#9f3c9c4301192b3dd76670c70066c3006b019cc4"
 
 [[package]]
 name = "emath"
